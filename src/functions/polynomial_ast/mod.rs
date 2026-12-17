@@ -25,6 +25,7 @@ mod helpers;
 mod homotopy;
 pub mod horner;
 mod interpolating_polynomial;
+pub mod inverse_ranges;
 mod linear_programming;
 mod mfactor;
 mod minimal_polynomial;

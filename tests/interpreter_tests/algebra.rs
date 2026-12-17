@@ -32005,3 +32005,254 @@ mod systems_with_periodic_functions {
     }
   }
 }
+
+mod inverse_functions_in_equations {
+  use super::*;
+
+  // Special functions are inverted, and an inverse function takes the values in its range only.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("InverseBetaRegularized[1/2, 2, 2]", "1/2"),
+      ("InverseBetaRegularized[1/3, 1, 2]", "(3 - Sqrt[6])/3"),
+      (
+        "InverseBetaRegularized[1/3, 2, 2]",
+        "Root[1 - 9*#1^2 + 6*#1^3 & , 2, 0]",
+      ),
+      ("InverseBetaRegularized[1/3, 3, 1]", "3^(-1/3)"),
+      (
+        "InverseBetaRegularized[2, 2, 3]",
+        "InverseBetaRegularized[2, 2, 3]",
+      ),
+      (
+        "InverseBetaRegularized[2/5, 3, 4]",
+        "Root[2 - 100*#1^3 + 225*#1^4 - 180*#1^5 + 50*#1^6 & , 1, 0]",
+      ),
+      ("Reduce[ArcSin[z] == 2, z]", "False"),
+      ("Reduce[ArcTan[z] == 1, z]", "z == Tan[1]"),
+      (
+        "Reduce[Log[2 z] == c, z]",
+        "Inequality[-Pi, Less, Im[c], LessEqual, Pi] && z == E^c/2",
+      ),
+      ("Reduce[Log[x] == 2, x]", "x == E^2"),
+      ("Reduce[Log[x] == c, x, Reals]", "x == E^c"),
+      (
+        "Reduce[Log[z] == -c, z]",
+        "Inequality[-Pi, LessEqual, Im[c], Less, Pi] && z == E^(-c)",
+      ),
+      (
+        "Reduce[Log[z] == 2 c, z]",
+        "Inequality[-1/2*Pi, Less, Im[c], LessEqual, Pi/2] && z == E^(2*c)",
+      ),
+      ("Reduce[Log[z] == 4 I, z]", "False"),
+      (
+        "Reduce[Log[z] == c + 1, z]",
+        "Inequality[-Pi, Less, Im[c], LessEqual, Pi] && z == E^(1 + c)",
+      ),
+      (
+        "Reduce[Log[z] == c, z]",
+        "Inequality[-Pi, Less, Im[c], LessEqual, Pi] && z == E^c",
+      ),
+      (
+        "Reduce[Log[z] == c/3, z]",
+        "Inequality[-3*Pi, Less, Im[c], LessEqual, 3*Pi] && z == E^(c/3)",
+      ),
+      (
+        "SolveValues[Log[z] == c, z]",
+        "{ConditionalExpression[E^c, Inequality[-Pi, Less, Im[c], LessEqual, Pi]]}",
+      ),
+      (
+        "Solve[(1 + Erf[z/Sqrt[2]])/2 == p, z]",
+        "{{z -> Sqrt[2]*InverseErf[-1 + 2*p]}}",
+      ),
+      (
+        "Solve[(x - 1) (Erf[x] - c) == 0, x]",
+        "{{x -> 1}, {x -> InverseErf[c]}}",
+      ),
+      ("Solve[(x - 2) Log[x] == 0, x]", "{{x -> 1}, {x -> 2}}"),
+      (
+        "Solve[2 ArcSin[z] + 1 == c, z]",
+        "{{z -> ConditionalExpression[Sin[(-1 + c)/2], ((-1 + Re[c])/2 == -1/2*Pi && Im[c]/2 >= 0) || -1/2*Pi < (-1 + Re[c])/2 < Pi/2 || ((-1 + Re[c])/2 == Pi/2 && Im[c]/2 <= 0)]}}",
+      ),
+      (
+        "Solve[2 Erf[x/a] - 1 == c, x]",
+        "{{x -> a*InverseErf[(1 + c)/2]}}",
+      ),
+      ("Solve[ArcCos[z] == -1, z]", "{}"),
+      ("Solve[ArcCos[z] == 1, z]", "{{z -> Cos[1]}}"),
+      (
+        "Solve[ArcCos[z] == c, z]",
+        "{{z -> ConditionalExpression[Cos[c], (Re[c] == 0 && Im[c] >= 0) || 0 < Re[c] < Pi || (Re[c] == Pi && Im[c] <= 0)]}}",
+      ),
+      ("Solve[ArcCosh[z] == -2, z]", "{}"),
+      (
+        "Solve[ArcCosh[z] == c, z]",
+        "{{z -> ConditionalExpression[Cosh[c], (Re[c] > 0 && Inequality[-Pi, Less, Im[c], LessEqual, Pi]) || (Re[c] == 0 && 0 <= Im[c] <= Pi)]}}",
+      ),
+      (
+        "Solve[ArcCot[z] == c, z]",
+        "{{z -> ConditionalExpression[Cot[c], (Re[c] == -1/2*Pi && Im[c] < 0) || (-1/2*Pi < Re[c] < Pi/2 && c != 0) || (Re[c] == Pi/2 && Im[c] >= 0)]}}",
+      ),
+      (
+        "Solve[ArcCoth[z] == c, z]",
+        "{{z -> ConditionalExpression[Coth[c], (Re[c] < 0 && Inequality[-1/2*Pi, Less, Im[c], LessEqual, Pi/2]) || (Re[c] == 0 && Im[c] != 0 && Inequality[-1/2*Pi, Less, Im[c], LessEqual, Pi/2]) || (Re[c] > 0 && Inequality[-1/2*Pi, LessEqual, Im[c], Less, Pi/2])]}}",
+      ),
+      (
+        "Solve[ArcCsc[z] == c, z]",
+        "{{z -> ConditionalExpression[Csc[c], (Re[c] == -1/2*Pi && Im[c] >= 0) || (-1/2*Pi < Re[c] < Pi/2 && c != 0) || (Re[c] == Pi/2 && Im[c] <= 0)]}}",
+      ),
+      (
+        "Solve[ArcCsch[z] == c, z]",
+        "{{z -> ConditionalExpression[Csch[c], (Re[c] < 0 && Inequality[-1/2*Pi, LessEqual, Im[c], Less, Pi/2]) || (Re[c] == 0 && Im[c] != 0 && -1/2*Pi <= Im[c] <= Pi/2) || (Re[c] > 0 && Inequality[-1/2*Pi, Less, Im[c], LessEqual, Pi/2])]}}",
+      ),
+      (
+        "Solve[ArcSec[z] == c, z]",
+        "{{z -> ConditionalExpression[Sec[c], (Re[c] == 0 && Im[c] >= 0) || (0 < Re[c] < Pi && c != Pi/2) || (Re[c] == Pi && Im[c] <= 0)]}}",
+      ),
+      (
+        "Solve[ArcSech[z] == c, z]",
+        "{{z -> ConditionalExpression[Sech[c], (Re[c] == 0 && 0 <= Im[c] <= Pi && Im[c] != Pi/2) || (Re[c] > 0 && Inequality[-Pi, Less, Im[c], LessEqual, Pi])]}}",
+      ),
+      (
+        "Solve[ArcSin[2 z] == c, z]",
+        "{{z -> ConditionalExpression[Sin[c]/2, (Re[c] == -1/2*Pi && Im[c] >= 0) || -1/2*Pi < Re[c] < Pi/2 || (Re[c] == Pi/2 && Im[c] <= 0)]}}",
+      ),
+      ("Solve[ArcSin[z] == -Pi/2, z]", "{{z -> -1}}"),
+      ("Solve[ArcSin[z] == 1/2, z]", "{{z -> Sin[1/2]}}"),
+      ("Solve[ArcSin[z] == 2, z]", "{}"),
+      ("Solve[ArcSin[z] == 2.5, z]", "{}"),
+      ("Solve[ArcSin[z] == Pi/2, z]", "{{z -> 1}}"),
+      (
+        "Solve[ArcSin[z] == c, z]",
+        "{{z -> ConditionalExpression[Sin[c], (Re[c] == -1/2*Pi && Im[c] >= 0) || -1/2*Pi < Re[c] < Pi/2 || (Re[c] == Pi/2 && Im[c] <= 0)]}}",
+      ),
+      ("Solve[ArcSinh[z] == 2, z]", "{{z -> Sinh[2]}}"),
+      (
+        "Solve[ArcSinh[z] == c, z]",
+        "{{z -> ConditionalExpression[Sinh[c], (Re[c] < 0 && Inequality[-1/2*Pi, LessEqual, Im[c], Less, Pi/2]) || (Re[c] == 0 && -1/2*Pi <= Im[c] <= Pi/2) || (Re[c] > 0 && Inequality[-1/2*Pi, Less, Im[c], LessEqual, Pi/2])]}}",
+      ),
+      ("Solve[ArcTan[z] == 2, z]", "{}"),
+      (
+        "Solve[ArcTan[z] == c, z]",
+        "{{z -> ConditionalExpression[Tan[c], (Re[c] == -1/2*Pi && Im[c] < 0) || -1/2*Pi < Re[c] < Pi/2 || (Re[c] == Pi/2 && Im[c] > 0)]}}",
+      ),
+      ("Solve[ArcTanh[z] == 2, z]", "{{z -> Tanh[2]}}"),
+      (
+        "Solve[ArcTanh[z] == c, z]",
+        "{{z -> ConditionalExpression[Tanh[c], (Re[c] < 0 && Inequality[-1/2*Pi, Less, Im[c], LessEqual, Pi/2]) || (Re[c] == 0 && -1/2*Pi < Im[c] < Pi/2) || (Re[c] > 0 && Inequality[-1/2*Pi, LessEqual, Im[c], Less, Pi/2])]}}",
+      ),
+      (
+        "Solve[BetaRegularized[x, 2, 3] == 1/2, x]",
+        "{{x -> Root[-1 + 12*#1^2 - 16*#1^3 + 6*#1^4 & , 2, 0]}}",
+      ),
+      (
+        "Solve[BetaRegularized[x, 2, 3] == c, x]",
+        "{{x -> InverseBetaRegularized[c, 2, 3]}}",
+      ),
+      (
+        "Solve[BetaRegularized[x, a, b] == c, x]",
+        "{{x -> InverseBetaRegularized[c, a, b]}}",
+      ),
+      (
+        "Solve[Erf[2 z + 1] == 1/3, z]",
+        "{{z -> (-1 + InverseErf[1/3])/2}}",
+      ),
+      ("Solve[Erf[z] == 0, z]", "{{z -> 0}}"),
+      ("Solve[Erf[z] == 1/3, z, Reals]", "{{z -> InverseErf[1/3]}}"),
+      ("Solve[Erf[z] == 1/3, z]", "{{z -> InverseErf[1/3]}}"),
+      ("Solve[Erf[z] == 2, z]", "{{z -> InverseErf[2]}}"),
+      ("Solve[Erf[z] == c, z]", "{{z -> InverseErf[c]}}"),
+      ("Solve[Erfc[x] == 1, x]", "{{x -> 0}}"),
+      ("Solve[Erfc[z] == 1/3, z]", "{{z -> InverseErfc[1/3]}}"),
+      ("Solve[Erfc[z] == c, z]", "{{z -> InverseErfc[c]}}"),
+      (
+        "Solve[GammaRegularized[2, x] == 1/2, x]",
+        "{{x -> InverseGammaRegularized[2, 1/2]}}",
+      ),
+      ("Solve[InverseErf[x] == c, x]", "{{x -> Erf[c]}}"),
+      (
+        "Solve[Log10[z] == c, z]",
+        "{{z -> ConditionalExpression[10^c, Inequality[-Pi, Less, Im[c]*Log[10], LessEqual, Pi]]}}",
+      ),
+      (
+        "Solve[Log[2 z + 1] == c, z]",
+        "{{z -> ConditionalExpression[(-1 + E^c)/2, Inequality[-Pi, Less, Im[c], LessEqual, Pi]]}}",
+      ),
+      (
+        "Solve[Log[2, z] == c, z]",
+        "{{z -> ConditionalExpression[2^c, Inequality[-Pi, Less, Im[c]*Log[2], LessEqual, Pi]]}}",
+      ),
+      (
+        "Solve[Log[b, z] == c, z]",
+        "{{z -> ConditionalExpression[b^c, Inequality[-Pi, Less, Im[c*Log[b]], LessEqual, Pi]]}}",
+      ),
+      (
+        "Solve[Log[z] + Log[2] == c, z]",
+        "{{z -> ConditionalExpression[E^c/2, Inequality[-Pi, Less, Im[c], LessEqual, Pi]]}}",
+      ),
+      ("Solve[Log[z] == -I Pi, z]", "{}"),
+      ("Solve[Log[z] == 2 + I, z]", "{{z -> E^(2 + I)}}"),
+      (
+        "Solve[Log[z] == 2 c, z]",
+        "{{z -> ConditionalExpression[E^(2*c), Inequality[-Pi, Less, 2*Im[c], LessEqual, Pi]]}}",
+      ),
+      ("Solve[Log[z] == 3, z]", "{{z -> E^3}}"),
+      ("Solve[Log[z] == 4 I, z]", "{}"),
+      ("Solve[Log[z] == I Pi, z]", "{{z -> -1}}"),
+      (
+        "Solve[Log[z] == Log[a], z]",
+        "{{z -> ConditionalExpression[a, Inequality[-Pi, Less, Im[Log[a]], LessEqual, Pi]]}}",
+      ),
+      ("Solve[Log[z] == c, z, Reals]", "{{z -> E^c}}"),
+      (
+        "Solve[Log[z] == c, z]",
+        "{{z -> ConditionalExpression[E^c, Inequality[-Pi, Less, Im[c], LessEqual, Pi]]}}",
+      ),
+      (
+        "Solve[Log[z^2] == c, z]",
+        "{{z -> ConditionalExpression[-Sqrt[E^c], Inequality[-Pi, Less, Im[c], LessEqual, Pi]]}, {z -> ConditionalExpression[Sqrt[E^c], Inequality[-Pi, Less, Im[c], LessEqual, Pi]]}}",
+      ),
+      ("Solve[ProductLog[x] == c, x]", "{{x -> c*E^c}}"),
+      ("Solve[ProductLog[z] == c, z]", "{{z -> c*E^c}}"),
+      (
+        "Solve[Sin[x]==0 && Cos[x]==1, x]",
+        "{{x -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      ("Solve[Sqrt[z] == c, z]", "{{z -> c^2}}"),
+      ("Solve[a Erf[z] == c, z]", "{{z -> InverseErf[c/a]}}"),
+      (
+        "Solve[a Log[z] + b == c, z]",
+        "{{z -> ConditionalExpression[E^((-b + c)/a), Inequality[-Pi, Less, Im[(-b + c)/a], LessEqual, Pi]]}}",
+      ),
+      (
+        "Solve[a Log[z] == c, z]",
+        "{{z -> ConditionalExpression[E^(c/a), Inequality[-Pi, Less, Im[c/a], LessEqual, Pi]]}}",
+      ),
+      ("Solve[x Log[x] == 0, x]", "{{x -> 1}}"),
+      (
+        "Solve[y == Log[x] + c, x]",
+        "{{x -> ConditionalExpression[E^(-c + y), Inequality[-Pi, Less, Im[-c + y], LessEqual, Pi]]}}",
+      ),
+      (
+        "Solve[y == Log[x], x]",
+        "{{x -> ConditionalExpression[E^y, Inequality[-Pi, Less, Im[y], LessEqual, Pi]]}}",
+      ),
+      (
+        "Solve[y == a Log[x - b], x]",
+        "{{x -> ConditionalExpression[b + E^(y/a), Inequality[-Pi, Less, Im[y/a], LessEqual, Pi]]}}",
+      ),
+      ("Solve[z^(1/3) == c, z]", "{{z -> c^3}}"),
+      (
+        "Solve[{Log[z] == c}, {z}]",
+        "{{z -> ConditionalExpression[E^c, Inequality[-Pi, Less, Im[c], LessEqual, Pi]]}}",
+      ),
+      (
+        "Solve[{y == Log[x], z == 2 x}, {x, z}]",
+        "{{x -> E^y, z -> 2*E^y}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

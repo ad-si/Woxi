@@ -1540,10 +1540,74 @@ fn inverse_beta_regularized_numeric(s: f64, a: f64, b: f64) -> f64 {
   f64::midpoint(lo, hi)
 }
 
+/// `InverseBetaRegularized[s, a, b]` for a rational `0 < s < 1` and positive
+/// integers `a`, `b`: there `BetaRegularized` is the polynomial
+/// `Sum[Binomial[n, j] z^j (1 - z)^(n - j), {j, a, n}]` with `n = a + b - 1`,
+/// and the value is its one root between 0 and 1.
+fn inverse_beta_regularized_exact(
+  s: &Expr,
+  a: &Expr,
+  b: &Expr,
+) -> Option<Expr> {
+  const MAX_DEGREE: i128 = 30;
+  let (Expr::Integer(a), Expr::Integer(b)) = (a, b) else {
+    return None;
+  };
+  let n = a + b - 1;
+  if *a < 1 || *b < 1 || n > MAX_DEGREE {
+    return None;
+  }
+  crate::functions::math_ast::expr_to_rational(s)?;
+  if !expr_to_f64(s).is_some_and(|s| 0.0 < s && s < 1.0) {
+    return None;
+  }
+  let z = id_expr("WoxiInverseBeta");
+  let integer = Expr::Integer;
+  let mut terms: Vec<Expr> = (*a..=n)
+    .map(|j| {
+      times(vec![
+        call("Binomial", vec![integer(n), integer(j)]),
+        pow(z.clone(), integer(j)),
+        pow(minus2(integer(1), z.clone()), integer(n - j)),
+      ])
+    })
+    .collect();
+  terms.push(neg1(s.clone()));
+  let polynomial =
+    crate::evaluator::evaluate_function_call_ast("Expand", &[plus(terms)])
+      .ok()?;
+  let solved = crate::functions::polynomial_ast::solve_ast(&[
+    Expr::Comparison {
+      operands: vec![polynomial, integer(0)],
+      operators: vec![ComparisonOp::Equal],
+    },
+    z,
+  ])
+  .ok()?;
+  let Expr::List(solutions) = &solved else {
+    return None;
+  };
+  solutions.iter().find_map(|solution| {
+    let Expr::List(rules) = solution else {
+      return None;
+    };
+    let Some(Expr::Rule { replacement, .. }) = rules.first() else {
+      return None;
+    };
+    let value =
+      crate::functions::math_ast::n_ast(&[replacement.as_ref().clone()])
+        .ok()?;
+    let (re, im) = crate::functions::math_ast::try_extract_complex_f64(&value)?;
+    (im.abs() < 1e-12 && 0.0 < re && re < 1.0)
+      .then(|| replacement.as_ref().clone())
+  })
+}
+
 /// InverseBetaRegularized[s, a, b] - inverse of the regularized incomplete beta
-/// function: returns z with BetaRegularized[z, a, b] == s. Exact non-elementary
-/// inputs stay symbolic (wolframscript returns an algebraic Root object there);
-/// inexact (machine-real) inputs evaluate numerically by bisection.
+/// function: returns z with BetaRegularized[z, a, b] == s. A rational `s` with
+/// positive integers `a`, `b` gives an algebraic number, other exact
+/// non-elementary inputs stay symbolic; inexact (machine-real) inputs
+/// evaluate numerically by bisection.
 pub fn inverse_beta_regularized_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -1588,6 +1652,9 @@ pub fn inverse_beta_regularized_ast(
     if matches!(s, Expr::Integer(1)) {
       return Ok(Expr::Integer(1));
     }
+  }
+  if let Some(root) = inverse_beta_regularized_exact(s, a, b) {
+    return Ok(root);
   }
 
   // I_z(1, 1) = z, so the inverse is the identity for a numeric s.

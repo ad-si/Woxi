@@ -1595,7 +1595,13 @@ pub fn dispatch_polynomial_functions(
         return Some(Ok(unevaluated(name, args)));
       }
       // 1-arg Solve[eqns] auto-detects the variables.
-      return Some(crate::functions::polynomial_ast::solve_ast(args));
+      return Some(crate::functions::polynomial_ast::solve_ast(args).map(
+        |solved| {
+          crate::functions::polynomial_ast::inverse_ranges::restrict_to_inverse_range(
+            args, solved,
+          )
+        },
+      ));
     }
     "SolveValues" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::polynomial_ast::solve_values_ast(args));

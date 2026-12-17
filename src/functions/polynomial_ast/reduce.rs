@@ -1741,6 +1741,16 @@ fn reduce_equation(
       None => families,
     });
   }
+  // An inverse function takes the values in its range only.
+  let in_range = if domain.is_none() {
+    super::inverse_ranges::reduced_range_condition(&eq_expr, var)
+      .filter(|c| !matches!(c, Expr::Identifier(b) if b == "True"))
+  } else {
+    None
+  };
+  if matches!(&in_range, Some(Expr::Identifier(b)) if b == "False") {
+    return Ok(bool_expr(false));
+  }
   let solve_result = solve_ast(&[eq_expr.clone(), id_expr(var)])?;
 
   // Convert Solve result (list of rules) to Or of equalities
@@ -1794,7 +1804,11 @@ fn reduce_equation(
     // Deduplicate
     equalities.dedup_by(|a, b| expr_to_string(a) == expr_to_string(b));
 
-    return Ok(build_or(equalities));
+    let solutions = build_or(equalities);
+    return Ok(match in_range {
+      Some(condition) => and2(condition, solutions),
+      None => solutions,
+    });
   }
 
   // Solve returned unevaluated — try factoring

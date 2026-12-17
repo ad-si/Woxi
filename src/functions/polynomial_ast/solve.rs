@@ -13068,6 +13068,40 @@ fn try_solve_lambert(
   Ok(Some(Expr::List(solutions.into())))
 }
 
+/// The argument of a special function and the value its inverse function
+/// gives it: `Erf[u] == c` has the solution `u == InverseErf[c]`.
+fn special_function_inverse(
+  name: &str,
+  args: &[Expr],
+  value: &Expr,
+  var: &str,
+) -> Option<(Expr, Expr)> {
+  let value = value.clone();
+  let i = || id_expr("I");
+  match (name, args) {
+    ("Erf", [u]) => Some((u.clone(), call1("InverseErf", value))),
+    ("Erfc", [u]) => Some((u.clone(), call1("InverseErfc", value))),
+    // Erfi[u] is -I Erf[I u].
+    ("Erfi", [u]) => Some((
+      u.clone(),
+      neg1(times2(i(), call1("InverseErf", times2(i(), value)))),
+    )),
+    ("BetaRegularized", [u, a, b])
+      if is_constant_wrt(a, var) && is_constant_wrt(b, var) =>
+    {
+      Some((
+        u.clone(),
+        call("InverseBetaRegularized", vec![value, a.clone(), b.clone()]),
+      ))
+    }
+    ("GammaRegularized", [a, u]) if is_constant_wrt(a, var) => Some((
+      u.clone(),
+      call("InverseGammaRegularized", vec![a.clone(), value]),
+    )),
+    _ => None,
+  }
+}
+
 fn try_solve_inverse_function(
   eq: &Expr,
   var: &str,
@@ -13295,6 +13329,25 @@ fn try_solve_inverse_function(
     return Some(solved);
   }
 
+  if let Expr::FunctionCall { name, args } = func_call
+    && let Some((inner, inverse_value)) =
+      special_function_inverse(name, args, val, var)
+  {
+    let inverse_value =
+      crate::evaluator::evaluate_expr_to_expr(&inverse_value).ok()?;
+    let solved = solve_ast(&[
+      Expr::Comparison {
+        operands: vec![inner, inverse_value],
+        operators: vec![ComparisonOp::Equal],
+      },
+      id_expr(var),
+    ]);
+    if solved.is_ok() {
+      report_inverse_function_use();
+    }
+    return Some(solved);
+  }
+
   if let Expr::FunctionCall { name, args } = func_call {
     if args.len() != 1 {
       return None;
@@ -13339,7 +13392,15 @@ fn try_solve_inverse_function(
         // Log2[inner] == val → inner == 2^val
         pow2(Expr::Integer(2), val.clone())
       }
-      _ => return None,
+      "InverseErf" => call1("Erf", val.clone()),
+      "InverseErfc" => call1("Erfc", val.clone()),
+      // ProductLog[inner] == val → inner == val E^val
+      "ProductLog" => times2(val.clone(), pow2(const_expr("E"), val.clone())),
+      // ArcSin[inner] == val → inner == Sin[val]
+      inverse => call1(
+        super::inverse_ranges::inverted_function(inverse)?,
+        val.clone(),
+      ),
     };
 
     // Simplify the inverse value
