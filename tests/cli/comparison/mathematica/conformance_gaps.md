@@ -14933,3 +14933,86 @@ RegionDistance[{1, 2}, {3, 0}]
   Wolfram: RegionEmbeddingDimension::reg (for 1 and for 2), RegionDistance::reg
   Woxi:    RegionDistance::reg
 ```
+
+## Digits beyond the precision of an arbitrary-precision `ProductLog`
+
+Both agree to the stated precision; the guard digits behind it differ, and a
+complex value carries slightly different precision marks.
+
+```text
+N[ProductLog[1], 30]
+  Wolfram: 0.5671432904097838729999686622103555497525469988492467573857`30.
+  Woxi:    0.5671432904097838729999686622103555497538157871865125081352`30.
+```
+
+`Beta[1/3, 1/4] == Gamma[1/3] Gamma[1/4]/Gamma[7/12]` is `True` in wolframscript
+and stays unevaluated in Woxi, like the other identities of special functions.
+
+## Solutions of systems in product form
+
+`Solve` finds the same solutions as wolframscript for systems such as
+`{x^2 y == 1, x y^3 == 1}`, but differs in their spelling and order.
+
+```text
+Solve[{x y^2 == 2, x^2 y == 2}, {x, y}]
+  Wolfram: {{x -> -(-2)^(1/3), y -> -(-2)^(1/3)}, ...}
+  Woxi:    {{x -> -(-2)^(1/3), y -> -((-1)^(1/3)*2^(1/3))}, ...}
+Solve[{x y == 1, x^2 + y^2 == 3}, {x, y}]
+  Wolfram: {{x -> (-1 - Sqrt[5])/2, y -> (1 - Sqrt[5])/2}, ...}
+  Woxi:    {{x -> (-1 - Sqrt[5])/2, y -> 2/(-1 - Sqrt[5])}, ...}
+Solve[{x^3 == 1, y^3 == 1}, {x, y}]   (Wolfram varies x fastest, Woxi y)
+Solve[{x^2 y == 1, x y^3 == 1}, {x, y}]   (order of the fifth roots)
+```
+
+## Order and last digits of `NSolve` for polynomial systems
+
+`NSolve` finds all solutions of systems such as `{x + 2 y == k x, 3 x + 4 y ==
+k y, x^2 + y^2 == 1}`. They differ from wolframscript's in the last digits, and
+for some systems in their order.
+
+```text
+NSolve[{x^2 + y^2 == 1, x == y}, {x, y}]
+  Wolfram: {{x -> -0.7071067811865476, y -> -0.7071067811865476}, {x -> 0.7071067811865476, y -> 0.7071067811865476}}
+  Woxi:    {{x -> 0.7071067811865475, y -> 0.7071067811865475}, {x -> -0.7071067811865475, y -> -0.7071067811865475}}
+```
+
+## Forms of the solutions of polynomial systems with parameters
+
+The values are equal; whether each one is written over a single denominator,
+and how the cube roots of Cardano's formula are distributed, differs.
+
+```text
+Solve[{a == x + y, c == x^2 + y}, {x, y}]
+  Wolfram: {..., {x -> (1 + Sqrt[1 - 4*a + 4*c])/2, y -> (-1 + 2*a - Sqrt[1 - 4*a + 4*c])/2}}
+  Woxi:    {..., {x -> (1 + Sqrt[1 - 4*a + 4*c])/2, y -> -1/2 + a - Sqrt[1 - 4*a + 4*c]/2}}
+Solve[{a == x + y, c == x^3 + y}, {x, y}]
+```
+
+## Powers with symbolic exponents in `Solve`
+
+Woxi drops a factor `u^a` consistently. Wolfram does so for `x^a (1 - x) == 0`
+but not always, and once drops a solution of another factor as well.
+
+```text
+Solve[(1 - x)^b (x^2 - 2) == 0, x]
+  Wolfram: {{x -> Sqrt[2]}}
+  Woxi:    {{x -> -Sqrt[2]}, {x -> Sqrt[2]}}
+Solve[x^a Log[x] == 0, x]
+  Wolfram: {{x -> 1}, {x -> 0^a^(-1)}}
+  Woxi:    {{x -> 1}}
+Solve[x^(a - 1) (1 - x)^(b - 1) (a (1 - x) - b x) == 0, x]
+  Wolfram: {{x -> 1 - 0^b^(-1)}, {x -> a/(a + b)}}
+  Woxi:    {{x -> a/(a + b)}}
+```
+
+## `Solve` for an unknown next to its own logarithm or Gaussian
+
+`Solve` does not bring these equations into the form that `ProductLog` solves
+and leaves them, and systems that contain them, unevaluated.
+
+```text
+Solve[x E^(-x^2) == 1, x]
+  Wolfram: {{x -> -I*Sqrt[ProductLog[-2]/2]}}
+Solve[{x Log[x] + y == 1, y == 0}, {x, y}]
+  Wolfram: {{x -> ProductLog[1]^(-1), y -> 0}}
+```

@@ -1048,14 +1048,7 @@ pub(super) fn solve_periodic_system(
   equations: &[Expr],
   unknowns: &[String],
 ) -> Option<Expr> {
-  let periodic = |e: &Expr| {
-    unknowns.iter().any(|v| {
-      let mut calls = Vec::new();
-      collect_calls(e, v, &mut calls);
-      !calls.is_empty()
-    })
-  };
-  if !equations.iter().any(periodic)
+  if !is_transcendental_system(equations, unknowns)
     || !equations.iter().all(|e| sides(e).is_some())
   {
     return None;
@@ -1098,6 +1091,51 @@ pub(super) fn solve_periodic_system(
   Some(Expr::List(sorted(out).into()))
 }
 
+/// Solve a polynomial system that no elimination handles one unknown at a
+/// time, as [`solve_stepwise`] does; each value over one denominator.
+pub(super) fn solve_system_stepwise(
+  equations: &[Expr],
+  unknowns: &[String],
+) -> Option<Expr> {
+  if !equations.iter().all(|e| sides(e).is_some()) {
+    return None;
+  }
+  let solutions = solve_stepwise(equations.to_vec(), unknowns)?;
+  let solutions = solutions
+    .iter()
+    .map(|solution| {
+      let rules = unknowns
+        .iter()
+        .filter_map(|unknown| {
+          let (_, value) = solution.iter().find(|(v, _)| v == unknown)?;
+          // Cardano's radicals stay a sum.
+          let combined = if super::solve::has_radical(value) {
+            eval(value.clone())
+          } else {
+            eval(call1("Together", call1("Expand", value.clone())))
+          };
+          Some(combined.map(|value| rule_expr(id_expr(unknown), value)))
+        })
+        .collect::<Option<Vec<_>>>()?;
+      Some(Expr::List(rules.into()))
+    })
+    .collect::<Option<Vec<_>>>()?;
+  Some(Expr::List(solutions.into()))
+}
+
+/// Whether some equation holds an unknown in anything but arithmetic and
+/// numeric powers.
+pub(super) fn is_transcendental_system(
+  equations: &[Expr],
+  unknowns: &[String],
+) -> bool {
+  equations.iter().filter_map(sides).any(|(lhs, rhs)| {
+    unknowns
+      .iter()
+      .any(|v| !is_algebraic_in(&lhs, v) || !is_algebraic_in(&rhs, v))
+  })
+}
+
 fn holds_constant(e: &Expr) -> bool {
   same(e, &constant())
     || crate::syntax::expr_children(e)
@@ -1113,7 +1151,9 @@ fn solve_stepwise(
   let mut open = Vec::new();
   for equation in equations {
     let (lhs, rhs) = sides(&equation)?;
-    let difference = eval(minus2(lhs, rhs))?;
+    // Expanded, so that unknowns that cancel are gone.
+    let difference = eval(call1("Expand", minus2(lhs, rhs)))?;
+    let equation = equals(difference.clone(), Expr::Integer(0));
     if unknowns.iter().any(|v| contains_var(&difference, v)) {
       open.push(equation);
     } else if !is_zero(&eval(call1("Simplify", difference))?) {
@@ -1169,7 +1209,7 @@ fn solve_stepwise(
   for (i, equation) in open.iter().enumerate() {
     let (lhs, rhs) = sides(equation)?;
     let difference = minus2(lhs, rhs);
-    for var in in_equation(equation) {
+    for var in in_equation(equation).into_iter().rev() {
       let Some((slope, offset)) =
         super::apart::extract_linear_coeffs(&difference, var)
       else {

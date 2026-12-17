@@ -311,7 +311,7 @@ fn has_radical_power(expr: &Expr) -> bool {
 /// Whether `expr` holds a square root or any other non-integer power. The
 /// exact elimination of such equations is slow and squares radicals into
 /// spurious roots, so inexact radical systems skip it.
-fn has_radical(expr: &Expr) -> bool {
+pub(super) fn has_radical(expr: &Expr) -> bool {
   is_sqrt(expr).is_some()
     || match expr {
       Expr::BinaryOp {
@@ -8991,8 +8991,17 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         return Ok(result);
       }
+      // An elimination that takes the equations for polynomials proves nothing
+      // about a transcendental one by finding no solution.
+      let transcendental =
+        super::solve_periodic::is_transcendental_system(eqs, &var_names);
+      let proves_nothing = |result: &Expr| {
+        transcendental
+          && matches!(result, Expr::List(solutions) if solutions.is_empty())
+      };
       if let Some(result) =
         solve_rational_system(eqs, vars_exprs, &var_names, &args[2..])?
+        && !proves_nothing(&result)
       {
         return Ok(result);
       }
@@ -9008,7 +9017,9 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       // Nonlinear polynomial systems are eliminated with resultants, which
       // keeps every intermediate a polynomial.
-      if let Some(result) = try_solve_polynomial_system(eqs, &var_names) {
+      if let Some(result) = try_solve_polynomial_system(eqs, &var_names)
+        && !proves_nothing(&result)
+      {
         return Ok(result);
       }
       // High-degree coupled systems (e.g. a quintic in x plus a quintic
@@ -9023,6 +9034,13 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .any(|v| max_degree_of_var(e, v).unwrap_or(0) >= 3)
         })
       {
+        // One unknown at a time, through the equations in a single one and
+        // those linear in another.
+        if let Some(result) =
+          super::solve_periodic::solve_system_stepwise(eqs, &var_names)
+        {
+          return Ok(result);
+        }
         // An equation that just names an unknown's value (`u == x`, the
         // other side free of the unknowns) is substituted into the rest,
         // which is solved on its own.
@@ -9117,7 +9135,11 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // Sort solutions: real solutions first, then complex
         solutions.sort_by_key(|sol| i32::from(contains_complex(sol)));
       }
-      return Ok(complete_parametric_solutions(wrapped, eqs, &var_names));
+      let solutions = complete_parametric_solutions(wrapped, eqs, &var_names);
+      if proves_nothing(&solutions) {
+        return Ok(unevaluated("Solve", args));
+      }
+      return Ok(solutions);
     }
   }
 

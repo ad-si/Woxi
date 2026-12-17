@@ -32666,6 +32666,52 @@ mod numeric_solutions_of_eigenvector_systems {
   }
 }
 
+mod polynomial_systems_with_parameters {
+  use super::*;
+
+  // https://github.com/ad-si/Woxi/issues/4002
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Solve[{a == x + y + z, b == x - y - z, c == x^3 + y - z}, {x, y, z}]",
+        "{{x -> (a + b)/2, y -> (4*a - a^3 - 4*b - 3*a^2*b - 3*a*b^2 - b^3 + 8*c)/16, z -> (4*a + a^3 - 4*b + 3*a^2*b + 3*a*b^2 + b^3 - 8*c)/16}}",
+      ),
+      (
+        "Solve[{a == x + y + z, b == x - y - z, c == x^4 + y - z}, {x, y, z}]",
+        "{{x -> (a + b)/2, y -> (8*a - a^4 - 8*b - 4*a^3*b - 6*a^2*b^2 - 4*a*b^3 - b^4 + 16*c)/32, z -> (8*a + a^4 - 8*b + 4*a^3*b + 6*a^2*b^2 + 4*a*b^3 + b^4 - 16*c)/32}}",
+      ),
+      (
+        "Solve[{a == x + y, b == x - y}, {x, y}]",
+        "{{x -> (a + b)/2, y -> (a - b)/2}}",
+      ),
+      (
+        "Solve[{a == x + y, b == x - y, z == x^3 y}, {x, y, z}]",
+        "{{x -> (a + b)/2, y -> (a - b)/2, z -> ((a - b)*(a + b)^3)/16}}",
+      ),
+      (
+        "Solve[{a == 2 x, c == x^3 + y}, {x, y}]",
+        "{{x -> a/2, y -> (-a^3 + 8*c)/8}}",
+      ),
+      (
+        "Solve[{a == 2 x, c == x^5 + y}, {x, y}]",
+        "{{x -> a/2, y -> (-a^5 + 32*c)/32}}",
+      ),
+      (
+        "Solve[{a == x + y, b == 2 x + 2 y + z, c == z^3 + x}, {x, y, z}]",
+        "{{x -> 8*a^3 - 12*a^2*b + 6*a*b^2 - b^3 + c, y -> a - 8*a^3 + 12*a^2*b - 6*a*b^2 + b^3 - c, z -> -2*a + b}}",
+      ),
+      (
+        "Solve[{a x == 1, x^3 + y == c}, {x, y}]",
+        "{{x -> a^(-1), y -> (-1 + a^3*c)/a^3}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 mod powers_with_symbolic_exponents_in_equations {
   use super::*;
 
