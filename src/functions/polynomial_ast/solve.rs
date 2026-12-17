@@ -3419,7 +3419,7 @@ thread_local! {
 /// Runs `f` with `ifun` held back, then reports it at most once if any part
 /// of `f` asked for it — several sub-solves (one per root of a polynomial
 /// in `E^x`) give one message, as in wolframscript.
-fn with_single_ifun<T>(f: impl FnOnce() -> T) -> T {
+pub(super) fn with_single_ifun<T>(f: impl FnOnce() -> T) -> T {
   let outer = IFUN_SWALLOWED.with(|w| w.replace(false));
   let result = {
     let _quiet = SuppressIfun::new(true);
@@ -3512,7 +3512,7 @@ pub(crate) fn solver_head() -> &'static str {
 }
 
 /// Report that an inverted function may have cost some solutions.
-fn report_inverse_function_use() {
+pub(super) fn report_inverse_function_use() {
   if IFUN_SUPPRESS.with(std::cell::Cell::get) > 0 {
     IFUN_SWALLOWED.with(|w| w.set(true));
     return;
@@ -8630,6 +8630,32 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(roots);
     }
+    if dom == "Reals"
+      && let Expr::Identifier(var) = match &args[1] {
+        Expr::List(vars) if vars.len() == 1 => &vars[0],
+        spec => spec,
+      }
+      && let Some(found) =
+        super::solve_periodic::real_periodic_solutions(&args[0], var)
+    {
+      let solutions = found.values.into_iter().map(|value| {
+        let mut conditions = found.conditions.clone();
+        if contains_var(&value, "C") || expr_to_string(&value).contains("C[1]")
+        {
+          conditions.insert(0, super::solve_periodic::constant_is_integer());
+        }
+        let value = match conditions.len() {
+          0 => value,
+          1 => call("ConditionalExpression", vec![value, conditions.remove(0)]),
+          _ => call(
+            "ConditionalExpression",
+            vec![value, call("And", conditions)],
+          ),
+        };
+        Expr::List(vec![rule_expr(id_expr(var), value)].into())
+      });
+      return Ok(Expr::List(solutions.collect()));
+    }
     // Over the reals the solutions found are all there are: wolframscript
     // reports no use of inverse functions.
     let base_solutions = {
@@ -9000,6 +9026,16 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
             continue;
           }
+          if let Expr::List(rules) = sol
+            && let [Expr::Rule { replacement, .. }] = &rules[..]
+            && let Some(constrained) =
+              constrain_periodic_solution(&var_name, replacement, &ineqs)
+          {
+            out.push(Expr::List(
+              vec![rule_expr(args[1].clone(), constrained)].into(),
+            ));
+            continue;
+          }
           // Otherwise keep the solution unless an inequality is definitely
           // violated.
           let ineq_false = |ineq: &Expr, replacement: &Expr| -> bool {
@@ -9055,23 +9091,13 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
           }
         }
-        // Specialized periodic solutions are returned in ascending value order,
-        // matching wolframscript.
+        // Specialized periodic solutions are returned in canonical order,
+        // matching wolframscript: `0` before `-Pi`.
         if specialized {
-          let key = |sol: &Expr| -> f64 {
-            if let Expr::List(rules) = sol
-              && let Some(Expr::Rule { replacement, .. }) = rules.first()
-            {
-              try_eval_to_f64(replacement).unwrap_or(f64::INFINITY)
-            } else {
-              f64::INFINITY
-            }
-          };
-          out.sort_by(|a, b| {
-            key(a)
-              .partial_cmp(&key(b))
-              .unwrap_or(std::cmp::Ordering::Equal)
-          });
+          return crate::evaluator::evaluate_function_call_ast(
+            "Sort",
+            &[Expr::List(out.into())],
+          );
         }
         return Ok(Expr::List(out.into()));
       }
@@ -11810,37 +11836,6 @@ fn try_solve_abs_eq(
   Some(Ok(Expr::List(solutions.into())))
 }
 
-/// Drop a leading nonzero constant factor (one free of `var`) from a product,
-/// returning the remaining factor. Anything that is not such a product comes
-/// back unchanged.
-fn strip_constant_factor(expr: &Expr, var: &str) -> Expr {
-  let is_nonzero_const = |e: &Expr| -> bool {
-    !contains_var(e, var) && try_eval_to_f64(e).is_some_and(|v| v != 0.0)
-  };
-  match expr {
-    Expr::UnaryOp {
-      op: UnaryOperator::Minus,
-      operand,
-    } => (**operand).clone(),
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } if is_nonzero_const(left) => (**right).clone(),
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } if is_nonzero_const(right) => (**left).clone(),
-    Expr::FunctionCall { name, args }
-      if name == "Times" && args.len() == 2 && is_nonzero_const(&args[0]) =>
-    {
-      args[1].clone()
-    }
-    other => other.clone(),
-  }
-}
-
 /// Whether `expr` is `b^g` with a positive constant base `b` and an exponent
 /// depending on `var` (`E^x`, `2^(1 - x/3)`): a factor that is never zero.
 fn is_nonvanishing_exponential(expr: &Expr, var: &str) -> bool {
@@ -11991,175 +11986,7 @@ fn try_solve_trig_eq(eq: &Expr, var: &str) -> Option<Expr> {
   if let Some(result) = try_solve_trig_pair_eq(lhs, rhs, var) {
     return Some(result);
   }
-  // A nonzero constant factor does not change the roots of `… == 0`, so peel
-  // it off: `-Cos[x] == 0` and `3*Sin[x] == 0` solve like `Cos[x] == 0` and
-  // `Sin[x] == 0`.
-  let stripped;
-  let lhs = if matches!(rhs, Expr::Integer(0)) {
-    stripped = strip_constant_factor(lhs, var);
-    &stripped
-  } else {
-    lhs
-  };
-
-  // lhs must be `Trig[var]` for some trig head.
-  let (trig_name, trig_arg) = match lhs {
-    Expr::FunctionCall { name, args } if args.len() == 1 => {
-      (name.as_str(), &args[0])
-    }
-    _ => return None,
-  };
-  if !matches!(trig_name, "Sin" | "Cos" | "Tan" | "Cot") {
-    return None;
-  }
-  // Inner argument has to be linear in the solve variable: `a*var + b`.
-  // The solutions are found for the whole argument and then mapped back
-  // through `var = (arg - b)/a`.
-  let (lin_a, lin_b) = if matches!(trig_arg, Expr::Identifier(s) if s == var) {
-    (Expr::Integer(1), Expr::Integer(0))
-  } else {
-    super::apart::extract_linear_coeffs(trig_arg, var)?
-  };
-  if contains_var(&lin_a, var) || contains_var(&lin_b, var) {
-    return None;
-  }
-  // A negative `a` is turned positive the way wolframscript does it, through
-  // the parity of the function: `Sin[1 - x] == 1/2` is solved as
-  // `Sin[-1 + x] == -1/2`, giving `1 + (7*Pi)/6 + 2*Pi*C[1]`.
-  let evaluated =
-    |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).unwrap_or(e);
-  let flipped_rhs;
-  let (lin_a, lin_b, rhs) = if try_eval_to_f64(&lin_a).is_some_and(|v| v < 0.0)
-  {
-    let rhs = if trig_name == "Cos" {
-      rhs
-    } else {
-      flipped_rhs = evaluated(neg1(rhs.clone()));
-      &flipped_rhs
-    };
-    (evaluated(neg1(lin_a)), evaluated(neg1(lin_b)), rhs)
-  } else {
-    (lin_a, lin_b, rhs)
-  };
-  // Constant rhs. The simplified special forms below apply to Sin/Cos at
-  // {-1, 0, 1} and Tan/Cot at 0; every other numeric constant (including
-  // Tan/Cot at ±1) uses the general inverse-trig family.
-  let rhs_special = match (trig_name, rhs) {
-    ("Sin" | "Cos", Expr::Integer(n)) if matches!(*n, -1..=1) => Some(*n),
-    ("Tan" | "Cot", Expr::Integer(0)) => Some(0),
-    _ => None,
-  };
-  if rhs_special.is_none() {
-    // General case: rhs must be a numeric constant. A magnitude > 1 for
-    // Sin/Cos is still solved symbolically via ArcSin/ArcCos (the inverse is
-    // complex-valued), matching wolframscript's ConditionalExpression form —
-    // e.g. Solve[Cos[x] == 2, x] -> ±ArcCos[2] + 2*Pi*C[1].
-    let _c = try_eval_to_f64(rhs)?;
-  }
-
-  let var_expr = id_expr(var);
-  let pi = const_expr("Pi");
-  let c1 = call1("C", Expr::Integer(1));
-  let element_c1_integers =
-    call("Element", vec![c1.clone(), id_expr("Integers")]);
-  let two_pi_c1 = times2(Expr::Integer(2), times2(pi.clone(), c1.clone()));
-  let pi_c1 = times2(pi.clone(), c1.clone());
-  let neg_half_pi = times2(make_rational(-1, 2), pi.clone());
-  let half_pi = div2(pi.clone(), Expr::Integer(2));
-  // Helper: build `ConditionalExpression[expr, Element[C[1], Integers]]`.
-  let cond = |body: Expr| {
-    call(
-      "ConditionalExpression",
-      vec![body, element_c1_integers.clone()],
-    )
-  };
-  let make_rule_list = |bodies: Vec<Expr>| -> Expr {
-    Expr::List(
-      bodies
-        .into_iter()
-        .map(|body| {
-          Expr::List(vec![rule_expr(var_expr.clone(), cond(body))].into())
-        })
-        .collect(),
-    )
-  };
-
-  // Build "base + 2*Pi*C[1]" / "base + Pi*C[1]" expressions.
-
-  // Evaluate an expression (simplifies e.g. ArcSin[1/2] → Pi/6).
-  let eval = |e: Expr| {
-    crate::evaluator::evaluate_expr_to_expr(&e).unwrap_or_else(|_| e.clone())
-  };
-  let inverse = |head: &str| eval(call1(head, rhs.clone()));
-  let negate = |e: Expr| eval(neg1(e));
-
-  let solutions: Vec<Expr> = match (trig_name, rhs_special) {
-    ("Sin", Some(0)) => {
-      vec![two_pi_c1.clone(), plus2(pi.clone(), two_pi_c1.clone())]
-    }
-    ("Sin", Some(1)) => vec![plus2(half_pi.clone(), two_pi_c1.clone())],
-    ("Sin", Some(-1)) => vec![plus2(neg_half_pi.clone(), two_pi_c1.clone())],
-    ("Cos", Some(0)) => vec![
-      plus2(neg_half_pi.clone(), two_pi_c1.clone()),
-      plus2(half_pi.clone(), two_pi_c1.clone()),
-    ],
-    ("Cos", Some(1)) => vec![two_pi_c1.clone()],
-    ("Cos", Some(-1)) => {
-      // Wolframscript returns the two-solution list `{x -> -Pi + 2*Pi*C[1],
-      // x -> Pi + 2*Pi*C[1]}` even though they coincide modulo 2*Pi.
-      let neg_pi = neg1(pi.clone());
-      vec![
-        plus2(neg_pi, two_pi_c1.clone()),
-        plus2(pi.clone(), two_pi_c1.clone()),
-      ]
-    }
-    ("Tan", Some(0)) => vec![pi_c1.clone()],
-    ("Cot", Some(0)) => vec![plus2(half_pi.clone(), pi_c1.clone())],
-    // General numeric rhs c: x = ArcSin[c] + 2πC, Pi - ArcSin[c] + 2πC for
-    // Sin; -ArcCos[c] + 2πC, ArcCos[c] + 2πC for Cos; ArcTan[c] + πC for Tan.
-    ("Sin", None) => {
-      let a = inverse("ArcSin");
-      let arcsin_sol = plus2(a.clone(), two_pi_c1.clone());
-      let pi_minus_sol = plus2(
-        eval(plus2(pi.clone(), negate(a.clone()))),
-        two_pi_c1.clone(),
-      );
-      // wolframscript orders the two branches by canonical form: when
-      // `ArcSin[c]` stays symbolic (|c| is not a special value) it lists
-      // `Pi - ArcSin[c]` first; when it simplifies to a concrete multiple of Pi
-      // the pair is in ascending value order (`ArcSin[c]` first, since
-      // `ArcSin[c] < Pi - ArcSin[c]` for every real c).
-      if matches!(&a, Expr::FunctionCall { name, .. } if name == "ArcSin") {
-        vec![pi_minus_sol, arcsin_sol]
-      } else {
-        vec![arcsin_sol, pi_minus_sol]
-      }
-    }
-    ("Cos", None) => {
-      let a = inverse("ArcCos");
-      vec![
-        plus2(negate(a.clone()), two_pi_c1.clone()),
-        plus2(a, two_pi_c1.clone()),
-      ]
-    }
-    ("Tan", None) => vec![plus2(inverse("ArcTan"), pi_c1.clone())],
-    _ => return None,
-  };
-
-  let solutions = if matches!(&lin_a, Expr::Integer(1))
-    && matches!(&lin_b, Expr::Integer(0))
-  {
-    solutions
-  } else {
-    // `var = (family - b)/a`, as wolframscript leaves it — not expanded:
-    // `(Pi/2 + 2*Pi*C[1])/2`.
-    solutions
-      .into_iter()
-      .map(|body| eval(div2(minus2(body, lin_b.clone()), lin_a.clone())))
-      .collect()
-  };
-
-  Some(make_rule_list(solutions))
+  super::solve_periodic::solve_periodic_equation(eq, var)
 }
 
 /// An inexact equation that is a polynomial in `Sin[u]`, `Cos[u]` or `Tan[u]`
@@ -13446,18 +13273,6 @@ fn try_solve_inverse_function(
       "Exp" => {
         // Exp[inner] == val → inner == Log[val]
         call1("Log", val.clone())
-      }
-      "ArcSin" => {
-        // ArcSin[inner] == val → inner == Sin[val]
-        call1("Sin", val.clone())
-      }
-      "ArcCos" => {
-        // ArcCos[inner] == val → inner == Cos[val]
-        call1("Cos", val.clone())
-      }
-      "ArcTan" => {
-        // ArcTan[inner] == val → inner == Tan[val]
-        call1("Tan", val.clone())
       }
       // ArcXxxDegrees[inner] == val → inner == Xxx[val Degree]. The
       // degree-flavored arc functions invert to ordinary trig functions
@@ -25631,17 +25446,16 @@ fn specialize_periodic_solution(
     ))
   };
   // Linear coefficients: a = body | C=0, b = Coefficient[body, C, 1].
-  let a = try_eval_to_f64(&subst_param(Expr::Integer(0))?)?;
-  let b_expr = eval(call(
+  let complex = |e: &Expr| -> Option<(f64, f64)> {
+    try_extract_complex_f64(&eval(call1("N", e.clone()))?)
+  };
+  let (a, a_im) = complex(&subst_param(Expr::Integer(0))?)?;
+  let (b, b_im) = complex(&eval(call(
     "Coefficient",
     vec![body.clone(), param.clone(), Expr::Integer(1)],
-  ))?;
-  let b = try_eval_to_f64(&b_expr)?;
-  if b.abs() < 1e-12 {
-    return None;
-  }
+  ))?)?;
 
-  // Finite numeric bounds on `var` taken from the inequality operands.
+  // Numeric bounds on `var` taken from the inequality operands.
   let mut x_bounds: Vec<f64> = Vec::new();
   for ineq in ineqs {
     if let Expr::Comparison { operands, .. } = ineq {
@@ -25655,13 +25469,44 @@ fn specialize_periodic_solution(
       }
     }
   }
-  if x_bounds.len() < 2 {
-    return None; // not bounded on both sides
+  if x_bounds.is_empty() {
+    return None;
   }
+  let holds = |k: i64| -> Option<bool> {
+    let value = subst_param(Expr::Integer(i128::from(k)))?;
+    Some(ineqs.iter().all(|ineq| {
+      let subst = crate::syntax::substitute_variable(ineq, var_name, &value);
+      matches!(crate::evaluator::evaluate_expr_to_expr(&subst),
+        Ok(Expr::Identifier(ref s)) if s == "True")
+    }))
+  };
+  let solution =
+    |value: Expr| Expr::List(vec![rule_expr(id_expr(var_name), value)].into());
+  let member = |k: i64| -> Option<Expr> {
+    Some(solution(subst_param(Expr::Integer(i128::from(k)))?))
+  };
+
+  // A family that leaves the real line (`Log[2] + 2 I Pi C[1]`) has at most
+  // one real member, and only a real number can be compared.
+  if b_im.abs() > 1e-12 {
+    let k = -a_im / b_im;
+    if b.abs() > 1e-12 {
+      return None;
+    }
+    if (k - k.round()).abs() > 1e-9 || !holds(k.round() as i64)? {
+      return Some(vec![]);
+    }
+    return Some(vec![member(k.round() as i64)?]);
+  }
+  if b.abs() < 1e-12 || a_im.abs() > 1e-12 {
+    return None;
+  }
+
   let x_lo = x_bounds.iter().copied().fold(f64::INFINITY, f64::min);
   let x_hi = x_bounds.iter().copied().fold(f64::NEG_INFINITY, f64::max);
   // Parameter range from x = a + b·C ∈ [x_lo, x_hi], with a margin so that
-  // boundary integers are tested by the exact inequality check below.
+  // boundary integers are tested by the exact inequality check below and the
+  // ends of the range lie outside of all bounds.
   let c1 = (x_lo - a) / b;
   let c2 = (x_hi - a) / b;
   let (c_lo, c_hi) = (c1.min(c2), c1.max(c2));
@@ -25670,21 +25515,84 @@ fn specialize_periodic_solution(
   if k_hi - k_lo > 100_000 {
     return None; // runaway guard
   }
+  let members: Vec<i64> = (k_lo..=k_hi)
+    .filter_map(|k| match holds(k) {
+      Some(true) => Some(Some(k)),
+      Some(false) => None,
+      None => Some(None),
+    })
+    .collect::<Option<_>>()?;
+  let (Some(&first), Some(&last)) = (members.first(), members.last()) else {
+    return Some(vec![]);
+  };
+  // Bounded on one side only: the rest of the family stays, from its first
+  // (or up to its last) member on.
+  if first == k_lo || last == k_hi {
+    let gapless = last - first + 1 == members.len() as i64;
+    let (bound, op) = match (first == k_lo, last == k_hi) {
+      (false, true) if gapless => (first, ComparisonOp::GreaterEqual),
+      (true, false) if gapless => (last, ComparisonOp::LessEqual),
+      _ => return None,
+    };
+    let value = eval(call1("Together", body.clone()))?;
+    let condition = call(
+      "And",
+      vec![
+        args[1].clone(),
+        Expr::Comparison {
+          operands: vec![param.clone(), Expr::Integer(i128::from(bound))],
+          operators: vec![op],
+        },
+      ],
+    );
+    return Some(vec![solution(call(
+      "ConditionalExpression",
+      vec![value, condition],
+    ))]);
+  }
+  members.into_iter().map(member).collect()
+}
 
-  let mut result: Vec<Expr> = Vec::new();
-  for k in k_lo..=k_hi {
-    let value = subst_param(Expr::Integer(k as i128))?;
-    // Keep k only if every inequality holds for var = value.
-    let ok = ineqs.iter().all(|ineq| {
-      let subst = crate::syntax::substitute_variable(ineq, var_name, &value);
-      matches!(crate::evaluator::evaluate_expr_to_expr(&subst),
-        Ok(Expr::Identifier(ref s)) if s == "True")
-    });
-    if ok {
-      result.push(Expr::List(vec![rule_expr(id_expr(var_name), value)].into()));
+/// A periodic family of solutions under those ordering constraints that are
+/// not settled for all of its members: they join its condition.
+fn constrain_periodic_solution(
+  var_name: &str,
+  replacement: &Expr,
+  ineqs: &[Expr],
+) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = replacement else {
+    return None;
+  };
+  let ("ConditionalExpression", [value, condition]) =
+    (name.as_str(), &args[..])
+  else {
+    return None;
+  };
+  let mut conditions = vec![condition.clone()];
+  for ineq in ineqs {
+    let is_ordering = matches!(ineq, Expr::Comparison { operators, .. }
+      if operators.iter().any(|o| matches!(o,
+        ComparisonOp::Less
+          | ComparisonOp::LessEqual
+          | ComparisonOp::Greater
+          | ComparisonOp::GreaterEqual)));
+    if !is_ordering {
+      continue;
+    }
+    let open = crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(ineq, var_name, value),
+    )
+    .ok()?;
+    if !matches!(&open, Expr::Identifier(b) if b == "True") {
+      conditions.push(open);
     }
   }
-  Some(result)
+  (conditions.len() > 1).then(|| {
+    call(
+      "ConditionalExpression",
+      vec![value.clone(), call("And", conditions)],
+    )
+  })
 }
 
 /// Check if an expression is zero.

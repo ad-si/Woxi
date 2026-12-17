@@ -11202,9 +11202,8 @@ mod reduce {
   fn trig_unbounded_keeps_family() {
     assert_eq!(
       interpret("Reduce[Cos[x] == 1/2, x]").unwrap(),
-      "x == ConditionalExpression[-1/3*Pi + 2*Pi*C[1], \
-       Element[C[1], Integers]] || x == ConditionalExpression[Pi/3 + \
-       2*Pi*C[1], Element[C[1], Integers]]"
+      "Element[C[1], Integers] && \
+       (x == -1/3*Pi + 2*Pi*C[1] || x == Pi/3 + 2*Pi*C[1])"
     );
   }
 
@@ -20957,7 +20956,10 @@ mod cases {
   fn solve_product_with_sqrt_of_variable_stays_unevaluated() {
     // A zero product holding a square root next to a transcendental factor
     // used to re-enter Solve forever and hit $RecursionLimit.
-    assert_case(r#"Head[Solve[Sin[t] Sqrt[t + 2] == 0, t]]"#, r#"Solve"#);
+    assert_case(
+      r#"Solve[Sin[t] Sqrt[t + 2] == 0, t]"#,
+      r#"{{t -> -2}, {t -> 0}}"#,
+    );
   }
   #[test]
   fn minimize_sqrt_of_trig_sum_finds_the_minimum() {
@@ -31353,6 +31355,468 @@ mod solve_with_variables_to_eliminate {
       (
         "Solve[x == t + 1 && y == t^2, y, {t}]",
         "{{y -> (-1 + x)^2}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod periodic_equations {
+  use super::*;
+
+  // Every circular and hyperbolic function has a family per root.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Reduce[2 E^(3 x) == c, x]",
+        "Element[C[1], Integers] && c != 0 && x == ((2*I)*Pi*C[1] + Log[c/2])/3",
+      ),
+      (
+        "Reduce[Cos[x] == 1/3, x]",
+        "Element[C[1], Integers] && (x == -ArcCos[1/3] + 2*Pi*C[1] || x == ArcCos[1/3] + 2*Pi*C[1])",
+      ),
+      (
+        "Reduce[Cos[x]^2 == 1, x]",
+        "Element[C[1], Integers] && (x == -Pi + 2*Pi*C[1] || x == Pi + 2*Pi*C[1] || x == 2*Pi*C[1])",
+      ),
+      (
+        "Reduce[Cos[x^2] == 0, x]",
+        "Element[C[1], Integers] && (x == -Sqrt[-1/2*Pi + 2*Pi*C[1]] || x == Sqrt[-1/2*Pi + 2*Pi*C[1]] || x == -Sqrt[Pi/2 + 2*Pi*C[1]] || x == Sqrt[Pi/2 + 2*Pi*C[1]])",
+      ),
+      (
+        "Reduce[Cos[y] == c, y]",
+        "Element[C[1], Integers] && (y == -ArcCos[c] + 2*Pi*C[1] || y == ArcCos[c] + 2*Pi*C[1])",
+      ),
+      (
+        "Reduce[Cot[x] == c, x]",
+        "Element[C[1], Integers] && 1 + c^2 != 0 && x == ArcCot[c] + Pi*C[1]",
+      ),
+      (
+        "Reduce[Coth[x] == c, x]",
+        "Element[C[1], Integers] && -1 + c^2 != 0 && x == ArcCoth[c] + I*Pi*C[1]",
+      ),
+      (
+        "Reduce[Csch[x] == c, x]",
+        "Element[C[1], Integers] && c != 0 && (x == I*Pi - ArcSinh[c^(-1)] + (2*I)*Pi*C[1] || x == ArcSinh[c^(-1)] + (2*I)*Pi*C[1])",
+      ),
+      (
+        "Reduce[E^(2 x) - 3 E^x + 2 == 0, x]",
+        "Element[C[1], Integers] && (x == (2*I)*Pi*C[1] || x == (2*I)*Pi*C[1] + Log[2])",
+      ),
+      (
+        "Reduce[E^x == -c, x]",
+        "Element[C[1], Integers] && c != 0 && x == (2*I)*Pi*C[1] + Log[-c]",
+      ),
+      (
+        "Reduce[E^x == 5, x]",
+        "Element[C[1], Integers] && x == (2*I)*Pi*C[1] + Log[5]",
+      ),
+      (
+        "Reduce[E^x == c, x]",
+        "Element[C[1], Integers] && c != 0 && x == (2*I)*Pi*C[1] + Log[c]",
+      ),
+      (
+        "Reduce[Sec[x] == c, x]",
+        "Element[C[1], Integers] && c != 0 && (x == -ArcCos[c^(-1)] + 2*Pi*C[1] || x == ArcCos[c^(-1)] + 2*Pi*C[1])",
+      ),
+      (
+        "Reduce[Sin[2 x] == c, x]",
+        "Element[C[1], Integers] && (x == (Pi - ArcSin[c] + 2*Pi*C[1])/2 || x == (ArcSin[c] + 2*Pi*C[1])/2)",
+      ),
+      (
+        "Reduce[Sin[x] == -1, x]",
+        "Element[C[1], Integers] && (x == -1/2*Pi + 2*Pi*C[1] || x == (3*Pi)/2 + 2*Pi*C[1])",
+      ),
+      (
+        "Reduce[Sin[x] == 0 && Cos[x] == 1, x]",
+        "Element[C[1], Integers] && x == 2*Pi*C[1]",
+      ),
+      (
+        "Reduce[Sin[x] == 0, x, Reals]",
+        "Element[C[1], Integers] && (x == 2*Pi*C[1] || x == Pi + 2*Pi*C[1])",
+      ),
+      (
+        "Reduce[Sin[x] == 0, x]",
+        "Element[C[1], Integers] && (x == 2*Pi*C[1] || x == Pi + 2*Pi*C[1])",
+      ),
+      (
+        "Reduce[Sin[x] == 1, x]",
+        "Element[C[1], Integers] && x == Pi/2 + 2*Pi*C[1]",
+      ),
+      (
+        "Reduce[Sin[x] == 1/2 && 0 < x < Pi, x]",
+        "x == Pi/6 || x == (5*Pi)/6",
+      ),
+      (
+        "Reduce[Sin[x] == 1/2, x]",
+        "Element[C[1], Integers] && (x == Pi/6 + 2*Pi*C[1] || x == (5*Pi)/6 + 2*Pi*C[1])",
+      ),
+      (
+        "Reduce[Sin[x] == c, x, Reals]",
+        "Element[C[1], Integers] && Inequality[-1, LessEqual, c, LessEqual, 1] && (x == Pi - ArcSin[c] + 2*Pi*C[1] || x == ArcSin[c] + 2*Pi*C[1])",
+      ),
+      ("Reduce[Sin[x] > 0 && x == 1, x]", "x == 1"),
+      (
+        "Reduce[Sin[x] Cos[x] == 0, x]",
+        "Element[C[1], Integers] && (x == -1/2*Pi + 2*Pi*C[1] || x == Pi/2 + 2*Pi*C[1] || x == 2*Pi*C[1] || x == Pi + 2*Pi*C[1])",
+      ),
+      (
+        "Reduce[Sin[x]^2 == c, x]",
+        "Element[C[1], Integers] && (x == -ArcSin[Sqrt[c]] + 2*Pi*C[1] || x == Pi + ArcSin[Sqrt[c]] + 2*Pi*C[1] || x == Pi - ArcSin[Sqrt[c]] + 2*Pi*C[1] || x == ArcSin[Sqrt[c]] + 2*Pi*C[1])",
+      ),
+      (
+        "Reduce[Sin[y] == c, y]",
+        "Element[C[1], Integers] && (y == Pi - ArcSin[c] + 2*Pi*C[1] || y == ArcSin[c] + 2*Pi*C[1])",
+      ),
+      (
+        "Reduce[Sinh[x] == c, x]",
+        "Element[C[1], Integers] && (x == I*Pi - ArcSinh[c] + (2*I)*Pi*C[1] || x == ArcSinh[c] + (2*I)*Pi*C[1])",
+      ),
+      (
+        "Reduce[Tan[x] == 1, x]",
+        "Element[C[1], Integers] && x == Pi/4 + Pi*C[1]",
+      ),
+      (
+        "Reduce[Tan[y] == c, y]",
+        "Element[C[1], Integers] && 1 + c^2 != 0 && y == ArcTan[c] + Pi*C[1]",
+      ),
+      (
+        "Reduce[Tanh[x] == c, x]",
+        "Element[C[1], Integers] && -1 + c^2 != 0 && x == ArcTanh[c] + I*Pi*C[1]",
+      ),
+      (
+        "Reduce[a Sin[x] == c, x]",
+        "(a == 0 && c == 0) || (Element[C[1], Integers] && a != 0 && (x == Pi - ArcSin[c/a] + 2*Pi*C[1] || x == ArcSin[c/a] + 2*Pi*C[1]))",
+      ),
+      (
+        "Reduce[x Cos[x] == 0, x]",
+        "(Element[C[1], Integers] && (x == -1/2*Pi + 2*Pi*C[1] || x == Pi/2 + 2*Pi*C[1])) || x == 0",
+      ),
+      (
+        "Solve[(Sin[x] - a) (Cos[x] - b) == 0, x]",
+        "{{x -> ConditionalExpression[ArcTan[-Sqrt[1 - a^2], a] + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[ArcTan[Sqrt[1 - a^2], a] + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[ArcTan[b, -Sqrt[1 - b^2]] + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[ArcTan[b, Sqrt[1 - b^2]] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      ("Solve[(x - a) Sin[x] == 0, x]", "{{x -> 0}, {x -> a}}"),
+      (
+        "Solve[(x^2 - 1) Sin[x] == 0, x]",
+        "{{x -> -1}, {x -> 0}, {x -> 1}}",
+      ),
+      (
+        "Solve[2 Sin[y] + 1 == c, y]",
+        "{{y -> ConditionalExpression[Pi - ArcSin[(-1 + c)/2] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcSin[(-1 + c)/2] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[2 Sin[y]^2 - 3 Sin[y] + 1 == 0, y]",
+        "{{y -> ConditionalExpression[Pi/6 + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[(5*Pi)/6 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cos[1 - 2 y] == c, y]",
+        "{{y -> ConditionalExpression[(1 - ArcCos[c] + 2*Pi*C[1])/2, Element[C[1], Integers]]}, {y -> ConditionalExpression[(1 + ArcCos[c] + 2*Pi*C[1])/2, Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cos[2 y + 1] == c, y]",
+        "{{y -> ConditionalExpression[(-1 - ArcCos[c] + 2*Pi*C[1])/2, Element[C[1], Integers]]}, {y -> ConditionalExpression[(-1 + ArcCos[c] + 2*Pi*C[1])/2, Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cos[2 y] == c, y]",
+        "{{y -> ConditionalExpression[(-ArcCos[c] + 2*Pi*C[1])/2, Element[C[1], Integers]]}, {y -> ConditionalExpression[(ArcCos[c] + 2*Pi*C[1])/2, Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cos[x]^2 == 1/2 && 0 <= x <= 2 Pi, x]",
+        "{{x -> Pi/4}, {x -> (3*Pi)/4}, {x -> (5*Pi)/4}, {x -> (7*Pi)/4}}",
+      ),
+      (
+        "Solve[Cos[y] == 0 && y < -2, y]",
+        "{{y -> ConditionalExpression[(-Pi + 4*Pi*C[1])/2, Element[C[1], Integers] && C[1] <= -1]}, {y -> ConditionalExpression[(Pi + 4*Pi*C[1])/2, Element[C[1], Integers] && C[1] <= -1]}}",
+      ),
+      (
+        "Solve[Cos[y] == 1/3, y]",
+        "{{y -> ConditionalExpression[-ArcCos[1/3] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcCos[1/3] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cos[y] == c, y, Reals]",
+        "{{y -> ConditionalExpression[-ArcCos[c] + 2*Pi*C[1], Element[C[1], Integers] && Inequality[-1, LessEqual, c, LessEqual, 1]]}, {y -> ConditionalExpression[ArcCos[c] + 2*Pi*C[1], Element[C[1], Integers] && Inequality[-1, LessEqual, c, LessEqual, 1]]}}",
+      ),
+      (
+        "Solve[Cos[y] == c, y]",
+        "{{y -> ConditionalExpression[-ArcCos[c] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcCos[c] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cos[y]^2 == c, y]",
+        "{{y -> ConditionalExpression[-ArcCos[-Sqrt[c]] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcCos[-Sqrt[c]] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[-ArcCos[Sqrt[c]] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcCos[Sqrt[c]] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cos[y]^3 == Cos[y], y]",
+        "{{y -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[-Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[-1/2*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cosh[y] + Sinh[y] == 2, y]",
+        "{{y -> ConditionalExpression[(2*I)*Pi*C[1] + Log[2], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cosh[y] == 1, y]",
+        "{{y -> ConditionalExpression[(2*I)*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cosh[y] == 2, y]",
+        "{{y -> ConditionalExpression[-ArcCosh[2] + (2*I)*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcCosh[2] + (2*I)*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cosh[y] == c, y, Reals]",
+        "{{y -> ConditionalExpression[-ArcCosh[c], c >= 1]}, {y -> ConditionalExpression[ArcCosh[c], c >= 1]}}",
+      ),
+      (
+        "Solve[Cosh[y] == c, y]",
+        "{{y -> ConditionalExpression[-ArcCosh[c] + (2*I)*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcCosh[c] + (2*I)*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cot[y] == 1, y]",
+        "{{y -> ConditionalExpression[Pi/4 + Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cot[y] == c, y]",
+        "{{y -> ConditionalExpression[ArcCot[c] + Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Coth[y] == c, y]",
+        "{{y -> ConditionalExpression[ArcCoth[c] + I*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Csc[y] == 2, y]",
+        "{{y -> ConditionalExpression[Pi/6 + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[(5*Pi)/6 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Csc[y] == c, y]",
+        "{{y -> ConditionalExpression[Pi - ArcSin[c^(-1)] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcSin[c^(-1)] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Csch[y] == c, y]",
+        "{{y -> ConditionalExpression[I*Pi - ArcSinh[c^(-1)] + (2*I)*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcSinh[c^(-1)] + (2*I)*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      ("Solve[E^y == 1/2 && y > 0, y]", "{}"),
+      ("Solve[E^y == 2 && y > 0, y]", "{{y -> Log[2]}}"),
+      ("Solve[Sec[y] == 0, y]", "{}"),
+      (
+        "Solve[Sec[y] == 2, y]",
+        "{{y -> ConditionalExpression[-1/3*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi/3 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sec[y] == c, y]",
+        "{{y -> ConditionalExpression[-ArcCos[c^(-1)] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcCos[c^(-1)] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sech[y] == c, y]",
+        "{{y -> ConditionalExpression[-ArcCosh[c^(-1)] + (2*I)*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcCosh[c^(-1)] + (2*I)*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[-w y] == c, y]",
+        "{{y -> ConditionalExpression[(-ArcSin[c] + 2*Pi*C[1])/w, Element[C[1], Integers]]}, {y -> ConditionalExpression[(Pi + ArcSin[c] + 2*Pi*C[1])/w, Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[1 - y] == c, y]",
+        "{{y -> ConditionalExpression[1 - ArcSin[c] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[1 + Pi + ArcSin[c] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[1/x] == 0, x]",
+        "{{x -> ConditionalExpression[1/(2*Pi*C[1]), Element[C[1], Integers]]}, {x -> ConditionalExpression[(Pi + 2*Pi*C[1])^(-1), Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[2 y] == c, y]",
+        "{{y -> ConditionalExpression[(Pi - ArcSin[c] + 2*Pi*C[1])/2, Element[C[1], Integers]]}, {y -> ConditionalExpression[(ArcSin[c] + 2*Pi*C[1])/2, Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[w y] == c, y]",
+        "{{y -> ConditionalExpression[(Pi - ArcSin[c] + 2*Pi*C[1])/w, Element[C[1], Integers]]}, {y -> ConditionalExpression[(ArcSin[c] + 2*Pi*C[1])/w, Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[x] == Sin[2 x], x]",
+        "{{x -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[-1/3*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi/3 + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[x]^3 == c, x]",
+        "{{x -> ConditionalExpression[Pi - ArcSin[c^(1/3)] + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[ArcSin[c^(1/3)] + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[-ArcSin[(-1)^(1/3)*c^(1/3)] + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi + ArcSin[(-1)^(1/3)*c^(1/3)] + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi - ArcSin[(-1)^(2/3)*c^(1/3)] + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[ArcSin[(-1)^(2/3)*c^(1/3)] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y + a] == c, y]",
+        "{{y -> ConditionalExpression[-a + Pi - ArcSin[c] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[-a + ArcSin[c] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y/2] == c, y]",
+        "{{y -> ConditionalExpression[2*(Pi - ArcSin[c] + 2*Pi*C[1]), Element[C[1], Integers]]}, {y -> ConditionalExpression[2*(ArcSin[c] + 2*Pi*C[1]), Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y] + Cos[y] == c, y]",
+        "{{y -> ConditionalExpression[ArcTan[(c - Sqrt[2 - c^2])/2, (c + Sqrt[2 - c^2])/2] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcTan[(c + Sqrt[2 - c^2])/2, (c - Sqrt[2 - c^2])/2] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y] == -1, y]",
+        "{{y -> ConditionalExpression[-1/2*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[(3*Pi)/2 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y] == -c, y]",
+        "{{y -> ConditionalExpression[-ArcSin[c] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi + ArcSin[c] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y] == 0 && -10 <= y < 10, y]",
+        "{{y -> 0}, {y -> -3*Pi}, {y -> -2*Pi}, {y -> -Pi}, {y -> Pi}, {y -> 2*Pi}, {y -> 3*Pi}}",
+      ),
+      ("Solve[Sin[y] == 1.5 c, y]", "{{y -> ArcSin[1.5*c]}}"),
+      (
+        "Solve[Sin[y] == 1/2 && y != 0, y]",
+        "{{y -> ConditionalExpression[Pi/6 + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[(5*Pi)/6 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y] == 1/2 && y > 0, y]",
+        "{{y -> ConditionalExpression[(Pi + 12*Pi*C[1])/6, Element[C[1], Integers] && C[1] >= 0]}, {y -> ConditionalExpression[(5*Pi + 12*Pi*C[1])/6, Element[C[1], Integers] && C[1] >= 0]}}",
+      ),
+      (
+        "Solve[Sin[y] == 2 Cos[y], y]",
+        "{{y -> ConditionalExpression[ArcTan[2] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[-Pi + ArcTan[2] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y] == Sqrt[c], y]",
+        "{{y -> ConditionalExpression[Pi - ArcSin[Sqrt[c]] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcSin[Sqrt[c]] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y] == a + b, y]",
+        "{{y -> ConditionalExpression[Pi - ArcSin[a + b] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcSin[a + b] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y] == c, y, Reals]",
+        "{{y -> ConditionalExpression[Pi - ArcSin[c] + 2*Pi*C[1], Element[C[1], Integers] && Inequality[-1, LessEqual, c, LessEqual, 1]]}, {y -> ConditionalExpression[ArcSin[c] + 2*Pi*C[1], Element[C[1], Integers] && Inequality[-1, LessEqual, c, LessEqual, 1]]}}",
+      ),
+      (
+        "Solve[Sin[y] == c, y]",
+        "{{y -> ConditionalExpression[Pi - ArcSin[c] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcSin[c] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y] == f[1], y]",
+        "{{y -> ConditionalExpression[Pi - ArcSin[f[1]] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcSin[f[1]] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      ("Solve[Sin[y] == y, y]", "Solve[Sin[y] == y, y]"),
+      (
+        "Solve[Sin[y] Cos[y] == 0, y]",
+        "{{y -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[-1/2*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y]/(1 + Cos[y]) == 1, y]",
+        "{{y -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y]/Cos[y] == 1, y]",
+        "{{y -> ConditionalExpression[Pi/4 + Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y]==1/2 && Element[y, Reals], y]",
+        "{{y -> ConditionalExpression[Pi/6 + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[(5*Pi)/6 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y]^2 + Cos[y] == 1, y]",
+        "{{y -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[-1/2*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y]^2 - Sin[y] == 0, y]",
+        "{{y -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y]^2 == c, y]",
+        "{{y -> ConditionalExpression[-ArcSin[Sqrt[c]] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi - ArcSin[Sqrt[c]] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcSin[Sqrt[c]] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi + ArcSin[Sqrt[c]] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sinh[y] == 0, y]",
+        "{{y -> ConditionalExpression[(2*I)*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[I*Pi + (2*I)*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sinh[y] == 1, y]",
+        "{{y -> ConditionalExpression[I*Pi - ArcSinh[1] + (2*I)*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcSinh[1] + (2*I)*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      ("Solve[Sinh[y] == c, y, Reals]", "{{y -> ArcSinh[c]}}"),
+      (
+        "Solve[Sinh[y] == c, y]",
+        "{{y -> ConditionalExpression[I*Pi - ArcSinh[c] + (2*I)*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcSinh[c] + (2*I)*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sinh[y]^2 == 4, y]",
+        "{{y -> ConditionalExpression[-ArcSinh[2] + (2*I)*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[I*Pi - ArcSinh[2] + (2*I)*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcSinh[2] + (2*I)*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[I*Pi + ArcSinh[2] + (2*I)*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Tan[2 y] == c, y]",
+        "{{y -> ConditionalExpression[(ArcTan[c] + Pi*C[1])/2, Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Tan[y] + Cot[y] == 4, y]",
+        "{{y -> ConditionalExpression[Pi/12 + Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[(5*Pi)/12 + Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Tan[y] == 1 && y > 0, y]",
+        "{{y -> ConditionalExpression[(Pi + 4*Pi*C[1])/4, Element[C[1], Integers] && C[1] >= 0]}}",
+      ),
+      (
+        "Solve[Tan[y] == 2 Sin[y], y]",
+        "{{y -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[-1/3*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi/3 + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Tan[y] == 2, y]",
+        "{{y -> ConditionalExpression[ArcTan[2] + Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      ("Solve[Tan[y] == I, y]", "{}"),
+      (
+        "Solve[Tan[y] == c, y]",
+        "{{y -> ConditionalExpression[ArcTan[c] + Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Tan[y]^2 == 3, y]",
+        "{{y -> ConditionalExpression[-1/3*Pi + Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi/3 + Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Tanh[y] == 0, y]",
+        "{{y -> ConditionalExpression[I*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      ("Solve[Tanh[y] == 1, y]", "{}"),
+      (
+        "Solve[Tanh[y] == 1/2, y]",
+        "{{y -> ConditionalExpression[ArcTanh[1/2] + I*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Tanh[y] == c, y, Reals]",
+        "{{y -> ConditionalExpression[ArcTanh[c], Inequality[-1, Less, c, Less, 1]]}}",
+      ),
+      (
+        "Solve[Tanh[y] == c, y]",
+        "{{y -> ConditionalExpression[ArcTanh[c] + I*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[a - b Sin[y] == c, y]",
+        "{{y -> ConditionalExpression[Pi - ArcSin[(a - c)/b] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcSin[(a - c)/b] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[a Cos[y]^2 + b Cos[y] == 0, y]",
+        "{{y -> ConditionalExpression[-1/2*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[-ArcCos[-(b/a)] + 2*Pi*C[1], Element[C[1], Integers]]}, {y -> ConditionalExpression[ArcCos[-(b/a)] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      ("Solve[x (Sin[x] - 1/2) == 0, x]", "{{x -> 0}, {x -> Pi/6}}"),
+      (
+        "Solve[x (Sin[x] - 1/3) == 0, x]",
+        "{{x -> 0}, {x -> ArcSin[1/3]}}",
+      ),
+      (
+        "Solve[x Sin[x] Cos[x] == 0, x]",
+        "{{x -> 0}, {x -> -1/2*Pi}, {x -> Pi/2}}",
+      ),
+      ("Solve[x Tan[x] == x, x]", "{{x -> 0}, {x -> Pi/4}}"),
+      (
+        "Solve[{Sin[x] == a, Cos[y] == b}, {x, y}]",
+        "{{x -> ConditionalExpression[Pi - ArcSin[a] + 2*Pi*C[2], Element[C[2], Integers]], y -> ConditionalExpression[-ArcCos[b] + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi - ArcSin[a] + 2*Pi*C[2], Element[C[2], Integers]], y -> ConditionalExpression[ArcCos[b] + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[ArcSin[a] + 2*Pi*C[2], Element[C[2], Integers]], y -> ConditionalExpression[-ArcCos[b] + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[ArcSin[a] + 2*Pi*C[2], Element[C[2], Integers]], y -> ConditionalExpression[ArcCos[b] + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[{Sin[x] == a, y == 2 x}, {x, y}]",
+        "{{x -> ArcSin[a], y -> 2*ArcSin[a]}}",
+      ),
+      (
+        "Solve[{x == Cos[t], y == t + 1}, {t, y}]",
+        "{{t -> -ArcCos[x], y -> 1 - ArcCos[x]}, {t -> ArcCos[x], y -> 1 + ArcCos[x]}}",
       ),
     ] {
       clear_state();

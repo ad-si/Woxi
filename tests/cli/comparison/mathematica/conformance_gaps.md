@@ -14631,11 +14631,7 @@ numericizes the exact solutions to `p` digits. Two differences remain:
   `x == y` on the unit circle gives `…`19.699`); Woxi marks every part
   with the requested precision.
 
-## `Roots` orders the roots of a factor differently
-
-Found by a differential argument sweep (2026-12-10). Woxi lists `Roots` in
-the order of `Solve`; Wolfram factors first and orders each factor's roots
-its own way:
+## `Roots` of some cubics and quartics
 
 ```text
 Roots[x^3 == 8, x]

@@ -799,7 +799,13 @@ fn try_reduce_bounded_trig(
   let Some(eq) = eq_opt else {
     return Ok(None);
   };
-  if ineqs.is_empty() || !is_trig_equation(&eq, var) {
+  if ineqs.is_empty()
+    || ineqs
+      .iter()
+      .any(|c| super::solve_periodic::sides(c).is_some())
+    || !(is_trig_equation(&eq, var)
+      || super::solve_periodic::periodic_solutions(&eq, var).is_some())
+  {
     return Ok(None);
   }
   let sols = solve_ast(&[expr.clone(), id_expr(var)])?;
@@ -823,7 +829,13 @@ fn try_reduce_bounded_trig(
     if contains_conditional_expression(replacement) {
       return Ok(None);
     }
-    eqs.push(make_equality(&var_expr, replacement));
+    let equality = make_equality(&var_expr, replacement);
+    if !eqs
+      .iter()
+      .any(|e| crate::evaluator::pattern_matching::expr_equal(e, &equality))
+    {
+      eqs.push(equality);
+    }
   }
   if eqs.is_empty() {
     return Ok(Some(bool_expr(false)));
@@ -1590,6 +1602,39 @@ fn primitive_condition_var(c1: &Expr) -> Option<Expr> {
   }
 }
 
+/// Equalities `x == ConditionalExpression[v, c]` with one condition `c` in
+/// common as `c && (x == v1 || x == v2 || ...)`; None for any others.
+/// `assumed` is a further condition on all of them.
+fn join_conditional_values(
+  equalities: &[Expr],
+  assumed: Option<Expr>,
+) -> Option<Expr> {
+  let mut condition: Option<Expr> = None;
+  let mut parts = Vec::new();
+  for equality in equalities {
+    let (lhs, rhs, CompOp::Equal) = extract_comparison(equality)? else {
+      return None;
+    };
+    let Expr::FunctionCall { name, args } = &rhs else {
+      return None;
+    };
+    let ("ConditionalExpression", [value, own]) = (name.as_str(), &args[..])
+    else {
+      return None;
+    };
+    match &condition {
+      None => condition = Some(own.clone()),
+      Some(c) if crate::evaluator::pattern_matching::expr_equal(c, own) => {}
+      Some(_) => return None,
+    }
+    parts.push(make_equality(&lhs, value));
+  }
+  let mut conjuncts = vec![condition?];
+  conjuncts.extend(assumed);
+  conjuncts.push(build_or(parts));
+  Some(and_chain(&conjuncts))
+}
+
 fn reduce_equation(
   lhs: &Expr,
   rhs: &Expr,
@@ -1648,7 +1693,55 @@ fn reduce_equation(
     operands: vec![lhs.clone(), rhs.clone()],
     operators: vec![ComparisonOp::Equal],
   };
-  let solve_result = solve_ast(&[eq_expr, id_expr(var)])?;
+  let periodic = match domain {
+    None => super::solve_periodic::periodic_solutions(&eq_expr, var),
+    Some("Reals") => {
+      super::solve_periodic::real_periodic_solutions(&eq_expr, var)
+    }
+    _ => None,
+  };
+  // Every factor of a product with a periodic one is reduced on its own.
+  if periodic.is_none()
+    && domain.is_none()
+    && let Some(factors) =
+      super::solve_periodic::partly_periodic_factors(&eq_expr, var)
+  {
+    let mut cases = Vec::new();
+    for factor in factors {
+      let case = reduce_equation(&factor, &Expr::Integer(0), var, domain)?;
+      if !matches!(&case, Expr::Identifier(b) if b == "False") {
+        cases.push(case);
+      }
+    }
+    return Ok(if cases.is_empty() {
+      bool_expr(false)
+    } else {
+      build_or(cases)
+    });
+  }
+  if let Some(found) = periodic
+    && !matches!(&found.identity, Some(Expr::Identifier(_)))
+  {
+    let parts: Vec<Expr> = found
+      .values
+      .iter()
+      .map(|value| make_equality(&id_expr(var), value))
+      .collect();
+    if parts.is_empty() {
+      return Ok(bool_expr(false));
+    }
+    let mut conjuncts = found.conditions;
+    if parts.iter().any(|p| expr_to_string(p).contains("C[1]")) {
+      conjuncts.insert(0, super::solve_periodic::constant_is_integer());
+    }
+    conjuncts.push(build_or(parts));
+    let families = and_chain(&conjuncts);
+    return Ok(match found.identity {
+      Some(identity) => or2(identity, families),
+      None => families,
+    });
+  }
+  let solve_result = solve_ast(&[eq_expr.clone(), id_expr(var)])?;
 
   // Convert Solve result (list of rules) to Or of equalities
   if let Expr::List(solutions) = &solve_result {
@@ -1686,6 +1779,13 @@ fn reduce_equation(
 
     if equalities.is_empty() {
       return Ok(bool_expr(false));
+    }
+
+    if let Some(families) = join_conditional_values(
+      &equalities,
+      super::solve_periodic::exponential_is_nonzero(&eq_expr, var),
+    ) {
+      return Ok(families);
     }
 
     // Sort equalities for canonical output
@@ -2862,6 +2962,26 @@ fn reduce_and(
 
   if vars.len() == 1 {
     let var = &vars[0];
+
+    if equations.len() >= 2
+      && inequalities.is_empty()
+      && other.is_empty()
+      && domain.is_none()
+      && let Some(values) =
+        super::solve_periodic::periodic_system_solutions(&constraints, var)
+    {
+      if values.is_empty() {
+        return Ok(bool_expr(false));
+      }
+      let parts = values
+        .iter()
+        .map(|v| make_equality(&id_expr(var), v))
+        .collect();
+      return Ok(and2(
+        super::solve_periodic::constant_is_integer(),
+        build_or(parts),
+      ));
+    }
 
     // If we have equations, solve them first and check inequalities
     if !equations.is_empty() {
