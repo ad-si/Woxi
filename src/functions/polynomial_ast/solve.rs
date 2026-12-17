@@ -10682,8 +10682,11 @@ fn try_solve_polynomial_system(eqs: &[Expr], vars: &[String]) -> Option<Expr> {
       )
     })
     .collect();
-  // Real solutions come before complex ones, as everywhere else in Solve.
-  wrapped.sort_by_key(|sol| i32::from(contains_complex(sol)));
+  if !wrapped.iter().any(contains_inexact_real) {
+    crate::functions::list_helpers_ast::stable_sort_by(&mut wrapped, |a, b| {
+      crate::functions::list_helpers_ast::canonical_cmp(a, b)
+    });
+  }
   Some(Expr::List(wrapped.into()))
 }
 
@@ -10914,6 +10917,16 @@ fn poly_system_solutions(
       .iter()
       .map(|p| drop_rounding_noise(&substitute_values(p, outer_vars, outer)))
       .collect();
+    // An equation that no longer holds `var` and is not satisfied rules
+    // these values out: the resultant of `x^2 y - 1` and `x y^2 - 1` has the
+    // root `x == 0`, where both leading coefficients vanish.
+    if substituted.iter().any(|p| {
+      max_power_int(p, var).unwrap_or(0) <= 0
+        && !contains_var(p, var)
+        && !poly_vanishes_at(p, &[], &[])
+    }) {
+      continue;
+    }
     // The equation elimination left in `var` is a candidate too: for two
     // circles it is the line through their intersections, which pins `var`
     // down where a circle on its own has a (numerically) double root.
