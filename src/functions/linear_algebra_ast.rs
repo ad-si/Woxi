@@ -8,6 +8,10 @@ use crate::functions::math_ast::{
   expr_to_rational, gcd_i128, make_sqrt, rat_reduce, try_eval_to_f64,
 };
 
+mod machine_rank;
+
+use machine_rank::MachineMatrix;
+
 /// Transpose a matrix (Vec<Vec<Expr>>)
 fn transpose_matrix(m: &[Vec<Expr>]) -> Vec<Vec<Expr>> {
   if m.is_empty() {
@@ -315,6 +319,19 @@ pub fn orthogonalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some(matrix) = expr_to_matrix(vectors) else {
     return unevaluated();
   };
+  // Arbitrary-precision vectors: the exact result for their digits, to the
+  // lowest of their precisions.
+  if let Some(precision) = lowest_precision(&matrix) {
+    let mut exact = args.to_vec();
+    exact[0] = evaluate_expr_to_expr(&call(
+      "SetPrecision",
+      vec![vectors.clone(), id_expr("Infinity")],
+    ))?;
+    return evaluate_expr_to_expr(&call(
+      "N",
+      vec![orthogonalize_ast(&exact)?, Expr::Real(precision)],
+    ));
+  }
   // Machine vectors are orthogonalized numerically; Reorthogonalization is
   // then the default.
   let inexact = matrix
@@ -9005,17 +9022,127 @@ fn numeric_null_space_basis(m: &[Vec<f64>], n: usize) -> Vec<Vec<f64>> {
     .collect()
 }
 
+/// The value of the option `Tolerance -> t` of `RowReduce`, `MatrixRank` and
+/// `NullSpace` among the arguments after the matrix: `Some(None)` for the
+/// automatic choice, `None` for anything that is no such option.
+fn tolerance_option(options: &[Expr]) -> Option<Option<f64>> {
+  match options {
+    [] => Some(None),
+    [option] => match crate::functions::expr_form::rule_parts(option)? {
+      (Expr::Identifier(name), value, _) if name == "Tolerance" => {
+        if matches!(value, Expr::Identifier(a) if a == "Automatic") {
+          Some(None)
+        } else {
+          try_eval_to_f64(value).filter(|t| *t >= 0.0).map(Some)
+        }
+      }
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 /// RowReduce[matrix] - Gaussian elimination to reduced row echelon form
 pub fn row_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 1 {
-    return Err(InterpreterError::EvaluationError(
-      "RowReduce expects exactly 1 argument".into(),
-    ));
-  }
+  let Some(tolerance) = args.get(1..).and_then(tolerance_option) else {
+    return Ok(unevaluated("RowReduce", args));
+  };
   let Some(matrix) = expr_to_matrix(&args[0]) else {
     return Ok(unevaluated("RowReduce", args));
   };
-  Ok(matrix_to_expr(row_reduce_impl(&matrix)))
+  if let Some(machine) = MachineMatrix::new(&matrix) {
+    let (reduced, doubtful) = machine.row_reduce(tolerance);
+    if doubtful {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RowReduce::luc: Result for RowReduce of badly conditioned matrix ",
+        &args[0],
+        " may contain significant numerical errors.",
+      ));
+    }
+    return Ok(reduced);
+  }
+  let mut reduced = row_reduce_impl(&matrix);
+  if matrix.iter().flatten().any(is_inexact_entry) {
+    exact_pivot_columns(&mut reduced);
+  }
+  // Wolfram gives every number the precision of the matrix.
+  if let Some(precision) = lowest_precision(&matrix) {
+    for x in reduced.iter_mut().flatten() {
+      *x = with_precision(x, precision);
+    }
+  }
+  Ok(matrix_to_expr(reduced))
+}
+
+/// The lowest precision among the arbitrary-precision numbers of a matrix
+/// that holds some and no machine numbers.
+fn lowest_precision(matrix: &[Vec<Expr>]) -> Option<f64> {
+  fn visit(e: &Expr, lowest: &mut Option<f64>) -> bool {
+    match e {
+      Expr::Real(_) => false,
+      Expr::BigFloat(_, p) => {
+        *lowest = Some(lowest.map_or(*p, |l| l.min(*p)));
+        true
+      }
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .all(|c| visit(c, lowest)),
+    }
+  }
+  let mut lowest = None;
+  matrix
+    .iter()
+    .flatten()
+    .all(|e| visit(e, &mut lowest))
+    .then_some(lowest)
+    .flatten()
+}
+
+/// An array with its arbitrary-precision numbers marked with `precision`.
+fn with_precision(e: &Expr, precision: f64) -> Expr {
+  match e {
+    Expr::BigFloat(digits, _) => Expr::BigFloat(digits.clone(), precision),
+    Expr::List(items) => {
+      Expr::List(items.iter().map(|x| with_precision(x, precision)).collect())
+    }
+    _ => e.clone(),
+  }
+}
+
+/// Whether an entry holds a machine or an arbitrary-precision number.
+fn is_inexact_entry(e: &Expr) -> bool {
+  matches!(e, Expr::Real(_) | Expr::BigFloat(..))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(is_inexact_entry)
+}
+
+/// The pivots of a reduced inexact matrix and the zeros around them are
+/// exact.
+fn exact_pivot_columns(reduced: &mut [Vec<Expr>]) {
+  for i in 0..reduced.len() {
+    let pivot = reduced[i].iter().position(|e| !is_zero_expr(e));
+    for x in reduced[i].iter_mut().take(pivot.unwrap_or(usize::MAX)) {
+      *x = Expr::Integer(0);
+    }
+    if let Some(column) = pivot {
+      for (k, row) in reduced.iter_mut().enumerate() {
+        row[column] = Expr::Integer(i128::from(k == i));
+      }
+    }
+  }
+}
+
+/// An orthonormal basis, each vector with fewer leading components than the
+/// next, of the space that `basis` spans.
+fn orthonormal_echelon_basis(
+  basis: Vec<Expr>,
+) -> Result<Expr, InterpreterError> {
+  let reduced = row_reduce_ast(&[Expr::List(basis.into())])?;
+  evaluate_expr_to_expr(&crate::helpers::times2(
+    Expr::Integer(-1),
+    call1("Reverse", call1("Orthogonalize", call1("Reverse", reduced))),
+  ))
 }
 
 /// RankDecomposition[m] factors an m×n matrix of rank r into {C, F} where C is
@@ -9365,6 +9492,8 @@ fn row_reduce_impl(matrix: &[Vec<Expr>]) -> Vec<Vec<Expr>> {
 /// Check if an expression is zero
 fn is_zero_expr(e: &Expr) -> bool {
   matches!(e, Expr::Integer(0))
+    || matches!(e, Expr::BigFloat(digits, _)
+      if crate::functions::math_ast::bigfloat_digits_are_zero(digits))
     || matches!(e, Expr::Real(x) if *x == 0.0)
     || matches!(e, Expr::BigInteger(n) if n == &BigInt::from(0))
 }
@@ -9390,11 +9519,9 @@ fn is_one_expr(e: &Expr) -> bool {
 
 /// MatrixRank[matrix] - rank of a matrix
 pub fn matrix_rank_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 1 {
-    return Err(InterpreterError::EvaluationError(
-      "MatrixRank expects exactly 1 argument".into(),
-    ));
-  }
+  let Some(tolerance) = args.get(1..).and_then(tolerance_option) else {
+    return Ok(unevaluated("MatrixRank", args));
+  };
   let is_matrix = matches!(
     crate::functions::list_helpers_ast::matrix_q_ast(&args[0]),
     Ok(Expr::Identifier(ref t)) if t == "True"
@@ -9420,6 +9547,11 @@ pub fn matrix_rank_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(unevaluated("MatrixRank", args));
   };
+  if let Some(rank) =
+    MachineMatrix::new(&matrix).and_then(|m| m.rank(tolerance))
+  {
+    return Ok(Expr::Integer(rank as i128));
+  }
   let rref = row_reduce_impl(&matrix);
   // Count non-zero rows
   let rank = rref
@@ -9431,11 +9563,9 @@ pub fn matrix_rank_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// NullSpace[matrix] - find null space basis vectors
 pub fn null_space_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 1 {
-    return Err(InterpreterError::EvaluationError(
-      "NullSpace expects exactly 1 argument".into(),
-    ));
-  }
+  let Some(tolerance) = args.get(1..).and_then(tolerance_option) else {
+    return Ok(unevaluated("NullSpace", args));
+  };
   let Some(matrix) = expr_to_matrix(&args[0]) else {
     if is_matsq_subject(&args[0]) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -9446,6 +9576,11 @@ pub fn null_space_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(unevaluated("NullSpace", args));
   };
+  if let Some(basis) =
+    MachineMatrix::new(&matrix).and_then(|m| m.null_space(tolerance))
+  {
+    return Ok(basis);
+  }
   let nrows = matrix.len();
   if nrows == 0 {
     return Ok(Expr::List(vec![].into()));
@@ -9496,6 +9631,20 @@ pub fn null_space_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Wolfram emits the basis in order of decreasing free-variable index, i.e.
   // the reverse of the ascending free-column order built above.
   basis.reverse();
+  let is_approximate = |e: &Expr| matches!(e, Expr::BigFloat(..));
+  if !basis.is_empty()
+    && matrix.iter().flatten().any(is_approximate)
+    && matrix
+      .iter()
+      .flatten()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+  {
+    let basis = orthonormal_echelon_basis(basis)?;
+    return Ok(match lowest_precision(&matrix) {
+      Some(precision) => with_precision(&basis, precision),
+      None => basis,
+    });
+  }
   Ok(Expr::List(basis.into()))
 }
 

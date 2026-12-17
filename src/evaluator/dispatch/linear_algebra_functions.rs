@@ -625,53 +625,19 @@ pub fn dispatch_linear_algebra_functions(
     "Det" if args.len() == 1 => {
       return Some(crate::functions::linear_algebra_ast::det_ast(args));
     }
-    // Tolerance -> t on a real matrix: Gaussian elimination that takes
-    // every candidate pivot of magnitude at most t to be zero.
-    "RowReduce" | "MatrixRank"
+    "RowReduce" | "MatrixRank" | "NullSpace"
       if args.len() == 2
         && matches!(
           crate::functions::expr_form::rule_parts(&args[1]),
           Some((Expr::Identifier(n), _, _)) if n == "Tolerance"
         ) =>
     {
-      let (_, tol, _) = crate::functions::expr_form::rule_parts(&args[1])?;
-      if matches!(tol, Expr::Identifier(a) if a == "Automatic")
-        || !contains_approximate_number(&args[0])
-      {
-        return dispatch_linear_algebra_functions(name, &args[..1]);
-      }
-      let t =
-        crate::functions::math_ast::try_eval_to_f64(tol).filter(|t| *t >= 0.0);
-      let rows: Option<Vec<Vec<f64>>> = match &args[0] {
-        Expr::List(rows) => rows
-          .iter()
-          .map(|r| match r {
-            Expr::List(xs) => xs
-              .iter()
-              .map(crate::functions::math_ast::try_eval_to_f64)
-              .collect(),
-            _ => None,
-          })
-          .collect(),
-        _ => None,
-      };
-      let (Some(t), Some(rows)) = (t, rows) else {
-        return Some(Ok(unevaluated(name, args)));
-      };
-      if rows.is_empty() || rows.iter().any(|r| r.len() != rows[0].len()) {
-        return Some(Ok(unevaluated(name, args)));
-      }
-      let (rref, rank) = row_reduce_with_tolerance(rows, t);
-      return Some(Ok(if name == "MatrixRank" {
-        Expr::Integer(rank as i128)
-      } else {
-        Expr::List(
-          rref
-            .into_iter()
-            .map(|r| Expr::List(r.into_iter().map(Expr::Real).collect()))
-            .collect(),
-        )
-      }));
+      use crate::functions::linear_algebra_ast as la;
+      return Some(match name {
+        "RowReduce" => la::row_reduce_ast(args),
+        "MatrixRank" => la::matrix_rank_ast(args),
+        _ => la::null_space_ast(args),
+      });
     }
     // Modulus -> m variants (Modulus -> 0 means ordinary arithmetic).
     "Det" | "Inverse" | "RowReduce" | "NullSpace" | "MatrixRank"
@@ -7243,52 +7209,6 @@ fn matrix_q_with_same_test(
 /// Whether two matrices agree entry by entry: by `same_test[x, y]` giving
 /// True when one is given; otherwise within `tolerance` for numeric entries
 /// (and exactly, after simplifying their difference, for the others).
-/// Reduced row echelon form of a real matrix by Gauss–Jordan elimination
-/// with partial pivoting, where a pivot candidate of magnitude at most `tol`
-/// counts as zero. Returns the reduced matrix and its rank.
-fn row_reduce_with_tolerance(
-  mut m: Vec<Vec<f64>>,
-  tol: f64,
-) -> (Vec<Vec<f64>>, usize) {
-  let (nrows, ncols) = (m.len(), m.first().map_or(0, Vec::len));
-  let mut rank = 0;
-  for col in 0..ncols {
-    if rank == nrows {
-      break;
-    }
-    let (best, magnitude) = (rank..nrows)
-      .map(|r| (r, m[r][col].abs()))
-      .fold((rank, -1.0), |acc, x| if x.1 > acc.1 { x } else { acc });
-    if magnitude <= tol {
-      for row in m.iter_mut().skip(rank) {
-        row[col] = 0.0;
-      }
-      continue;
-    }
-    m.swap(rank, best);
-    let pivot = m[rank][col];
-    for x in &mut m[rank] {
-      *x /= pivot;
-    }
-    m[rank][col] = 1.0;
-    let pivot_row = m[rank].clone();
-    for (r, row) in m.iter_mut().enumerate() {
-      if r == rank {
-        continue;
-      }
-      let factor = row[col];
-      if factor != 0.0 {
-        for (x, p) in row.iter_mut().zip(&pivot_row) {
-          *x -= factor * p;
-        }
-        row[col] = 0.0;
-      }
-    }
-    rank += 1;
-  }
-  (m, rank)
-}
-
 fn matrices_agree(
   a: &Expr,
   b: &Expr,

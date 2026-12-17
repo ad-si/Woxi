@@ -177,11 +177,11 @@ mod matrix_predicate_options {
     let m = "N[{{1, 0, 1}, {1, 10^-20, 0}, {0, 0, 1}}]";
     assert_eq!(
       interpret(&format!("RowReduce[{m}, Tolerance -> 0]")).unwrap(),
-      "{{1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}}"
+      "{{1, 0., 0.}, {0, 1, 0.}, {0, 0, 1}}"
     );
     assert_eq!(
       interpret(&format!("RowReduce[{m}, Tolerance -> 10^-10]")).unwrap(),
-      "{{1., 0., 0.}, {0., 0., 1.}, {0., 0., 0.}}"
+      "{{1, 0., 0.}, {0, 0, 1}, {0, 0, 0}}"
     );
   }
 

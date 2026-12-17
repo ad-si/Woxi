@@ -15036,3 +15036,21 @@ Order["2\n", "2.\n"]
   Wolfram: 1
   Woxi:    -1
 ```
+
+## Last digits and phases of `RowReduce` and `NullSpace` of machine matrices
+
+`RowReduce`, `MatrixRank` and `NullSpace` use Wolfram's rank tolerances, and
+the null vectors come from the same Householder reflections. Their last digits
+depend on the BLAS kernels. The sign of the null vector of a singular square
+matrix agrees in most cases (14 of 16 samples); its basis, where the null space
+has more than one dimension, and the phase of a complex one follow rounding
+noise in Wolfram.
+
+```text
+RowReduce[{{0.1, 0.2, 0.3}, {0.4, 0.5, 0.6}, {0.7, 0.8, 0.9}}]
+  Wolfram: {{1, 0., -0.9999999999999998}, {0, 1, 2.}, {0, 0, 0}}
+  Woxi:    {{1, 0., -1.0000000000000002}, {0, 1, 2.}, {0, 0, 0}}
+NullSpace[{{1. + I, 2.}, {2. + 2. I, 4.}}]
+  Wolfram: {{-0.6898979485566357 + 0.43670068381445487*I, 0.5632993161855451 + 0.1265986323710904*I}}
+  Woxi:    {{0.816496580927726 + 5.733167046599009*^-17*I, -0.40824829046386313 - 0.4082482904638631*I}}
+```
