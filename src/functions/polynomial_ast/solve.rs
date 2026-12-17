@@ -1,3 +1,5 @@
+use super::exact_optimize::{ExactMinimum, exact_minimum};
+use super::nonlinear_program::NonlinearProgram;
 use super::together::negate_expr;
 use super::*;
 use crate::functions::calculus_ast::{
@@ -21499,6 +21501,341 @@ fn minimize_by_shape_basis(
   Ok(Some((value, values)))
 }
 
+/// `{value, {var -> x, …}}` for the minimizer `point` of the sign-normalized
+/// objective: `f` itself evaluated there, so that a maximum needs no second
+/// negation.
+fn optimum_at(
+  f: &Expr,
+  vars: &[String],
+  point: Vec<Expr>,
+) -> Result<Expr, InterpreterError> {
+  let mut value = crate::evaluator::evaluate_expr_to_expr(&substitute_values(
+    f, vars, &point,
+  ))?;
+  if crate::functions::math_ast::contains_inexact_real(&value) {
+    value = minimize_eval_exact_multi(f, vars, &point)?;
+  } else if let Some(x) = try_eval_to_f64(&value)
+    && !matches!(minimize_recognize_exact(x), Expr::Real(_))
+  {
+    // Radicals that cancel.
+    let simple = crate::evaluator::evaluate_function_call_ast(
+      "Simplify",
+      std::slice::from_ref(&value),
+    )?;
+    if is_rational(&simple) {
+      value = simple;
+    }
+  }
+  let rules: Vec<Expr> = vars
+    .iter()
+    .zip(point)
+    .map(|(v, x)| rule_expr(Expr::Identifier(v.clone()), x))
+    .collect();
+  Ok(Expr::List(vec![value, Expr::List(rules.into())].into()))
+}
+
+fn emit_not_attained(maximize: bool) {
+  crate::emit_message(&format!(
+    "{}::natt: The {} is not attained at any point satisfying the given \
+     constraints.",
+    if maximize { "Maximize" } else { "Minimize" },
+    if maximize { "maximum" } else { "minimum" }
+  ));
+}
+
+/// `{value, {var -> Indeterminate, …}}`
+fn optimum_nowhere(value: Expr, vars: &[String]) -> Expr {
+  let rules: Vec<Expr> = vars
+    .iter()
+    .map(|v| rule_expr(id_expr(v), id_expr("Indeterminate")))
+    .collect();
+  Expr::List(vec![value, Expr::List(rules.into())].into())
+}
+
+/// The exact optimum [`exact_minimum`] finds for a rational objective under
+/// rational constraints, `::natt` included.
+fn optimize_exactly(
+  f: &Expr,
+  constraints: &[Expr],
+  vars: &[String],
+  maximize: bool,
+) -> Result<Option<Expr>, InterpreterError> {
+  let mut comparisons = Vec::with_capacity(constraints.len());
+  for c in constraints {
+    let Expr::Comparison {
+      operands,
+      operators,
+    } = c
+    else {
+      return Ok(None);
+    };
+    let ([left, right], [op]) = (operands.as_slice(), operators.as_slice())
+    else {
+      return Ok(None);
+    };
+    if matches!(
+      op,
+      ComparisonOp::NotEqual | ComparisonOp::SameQ | ComparisonOp::UnsameQ
+    ) {
+      return Ok(None);
+    }
+    comparisons.push((left.clone(), *op, right.clone()));
+  }
+  let objective = if maximize {
+    simplify(negate_expr(f))
+  } else {
+    f.clone()
+  };
+  match exact_minimum(&objective, &comparisons, vars) {
+    ExactMinimum::Attained(point) => optimum_at(f, vars, point).map(Some),
+    ExactMinimum::Infimum(value) => {
+      emit_not_attained(maximize);
+      let value = if maximize {
+        simplify(negate_expr(&value))
+      } else {
+        value
+      };
+      Ok(Some(optimum_nowhere(value, vars)))
+    }
+    ExactMinimum::Unbounded => {
+      emit_not_attained(maximize);
+      Ok(Some(optimum_nowhere(signed_infinity(maximize), vars)))
+    }
+    ExactMinimum::Unknown => Ok(None),
+  }
+}
+
+/// The optimum of a sum of terms with one variable each, put together from
+/// their own optima. `None` when some term mixes variables, or when the
+/// optimum of some part is not known.
+fn optimize_separable(
+  f: &Expr,
+  vars: &[String],
+  maximize: bool,
+  func_name: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let mut parts: Vec<Vec<Expr>> = vec![Vec::new(); vars.len()];
+  let mut values = Vec::new();
+  let mut attained = true;
+  for term in collect_additive_terms(f) {
+    let mut own = (0..vars.len()).filter(|&i| contains_var(&term, &vars[i]));
+    match (own.next(), own.next()) {
+      (Some(i), None) => parts[i].push(term),
+      (None, _) => values.push(term),
+      _ => return Ok(None),
+    }
+  }
+  let mut point = Vec::with_capacity(vars.len());
+  for (terms, var) in parts.into_iter().zip(vars) {
+    if terms.is_empty() {
+      point.push(Expr::Integer(0));
+      continue;
+    }
+    let part = crate::evaluator::evaluate_function_call_ast("Plus", &terms)?;
+    let best =
+      crate::quietly(|| minimize_single_var(&part, var, maximize, func_name))?;
+    let Expr::List(pair) = &best else {
+      return Ok(None);
+    };
+    let Some(Expr::List(rules)) = pair.get(1) else {
+      return Ok(None);
+    };
+    let Some(Expr::Rule { replacement, .. }) = rules.first() else {
+      return Ok(None);
+    };
+    let infinite = crate::functions::calculus_ast::is_infinity(replacement)
+      || crate::functions::calculus_ast::is_negative_infinity(replacement);
+    if !infinite
+      && (crate::functions::math_ast::contains_inexact_real(replacement)
+        || try_eval_to_f64(replacement).is_none())
+    {
+      return Ok(None);
+    }
+    attained &= !infinite;
+    values.push(pair[0].clone());
+    point.push((**replacement).clone());
+  }
+  if attained {
+    return optimum_at(f, vars, point).map(Some);
+  }
+  // The infimum is approached far out in some variables.
+  emit_not_attained(maximize);
+  let value = crate::evaluator::evaluate_function_call_ast("Plus", &values)?;
+  Ok(Some(optimum_nowhere(value, vars)))
+}
+
+/// The optimum of a rational function of exponentials, as one of a rational
+/// function of `E^x` for the variables that occur only in exponents.
+fn optimize_exponentials(
+  f: &Expr,
+  vars: &[String],
+  maximize: bool,
+) -> Result<Option<Expr>, InterpreterError> {
+  let logarithm = |v: &str| call1("Log", id_expr(v));
+  let mut objective = f.clone();
+  let mut replaced = Vec::new();
+  for v in vars {
+    let with_log = crate::evaluator::evaluate_function_call_ast(
+      "ReplaceAll",
+      &[objective.clone(), rule_expr(id_expr(v), logarithm(v))],
+    )?;
+    let free = crate::evaluator::evaluate_function_call_ast(
+      "FreeQ",
+      &[with_log.clone(), logarithm(v)],
+    )?;
+    if matches!(&free, Expr::Identifier(t) if t == "True") {
+      objective = with_log;
+      replaced.push(v);
+    }
+  }
+  if replaced.is_empty() {
+    return Ok(None);
+  }
+  let positive: Vec<Expr> = replaced
+    .iter()
+    .map(|v| Expr::Comparison {
+      operands: vec![id_expr(v), Expr::Integer(0)],
+      operators: vec![ComparisonOp::Greater],
+    })
+    .collect();
+  let Some(result) =
+    crate::quietly(|| optimize_exactly(&objective, &positive, vars, maximize))?
+  else {
+    return Ok(None);
+  };
+  let Expr::List(pair) = &result else {
+    return Ok(None);
+  };
+  let Some(Expr::List(rules)) = pair.get(1) else {
+    return Ok(None);
+  };
+  let mut point = Vec::with_capacity(vars.len());
+  for (v, rule) in vars.iter().zip(rules.iter()) {
+    let Expr::Rule { replacement, .. } = rule else {
+      return Ok(None);
+    };
+    if try_eval_to_f64(replacement)
+      .is_none_or(|x| replaced.contains(&v) && x <= 0.0)
+    {
+      return Ok(None);
+    }
+    point.push(if replaced.contains(&v) {
+      crate::evaluator::evaluate_function_call_ast(
+        "Log",
+        std::slice::from_ref(replacement),
+      )?
+    } else {
+      (**replacement).clone()
+    });
+  }
+  optimum_at(f, vars, point).map(Some)
+}
+
+/// Whether `e` has a function of the variables with infinitely many branches
+/// to its inverse. `Solve` takes very long on systems of such equations, and
+/// has no finite list of the critical points to give.
+fn has_periodic_function(e: &Expr, vars: &[String]) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } => {
+      (matches!(
+        name.as_str(),
+        "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc" | "Sinc"
+      ) && vars.iter().any(|v| contains_var(e, v)))
+        || args.iter().any(|a| has_periodic_function(a, vars))
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      has_periodic_function(left, vars) || has_periodic_function(right, vars)
+    }
+    Expr::UnaryOp { operand, .. } => has_periodic_function(operand, vars),
+    _ => false,
+  }
+}
+
+/// A critical point per solution of `gradient == 0`, as far as `Solve` finds
+/// them. A critical set left in terms of a free variable (`y -> 3/x` where
+/// the objective is constant along it) is represented by the free variable
+/// at 1.
+fn critical_points(
+  gradient: &[Expr],
+  vars: &[String],
+) -> Result<Vec<Vec<Expr>>, InterpreterError> {
+  let equal_zero = |g: &Expr| Expr::Comparison {
+    operands: vec![g.clone(), Expr::Integer(0)],
+    operators: vec![ComparisonOp::Equal],
+  };
+  // Equations in one variable each are solved one by one.
+  let separate = gradient.iter().zip(vars).all(|(g, v)| {
+    contains_var(g, v) && !vars.iter().any(|w| w != v && contains_var(g, w))
+  });
+  if separate {
+    let mut point = Vec::with_capacity(vars.len());
+    for (g, v) in gradient.iter().zip(vars) {
+      let solved = crate::quietly(|| solve_ast(&[equal_zero(g), id_expr(v)]))?;
+      if let Expr::List(sets) = &solved
+        && let [Expr::List(rules)] = sets.as_slice()
+        && let [Expr::Rule { replacement, .. }] = rules.as_slice()
+        && try_eval_to_f64(replacement).is_some()
+      {
+        point.push((**replacement).clone());
+      }
+    }
+    if point.len() == vars.len() {
+      return Ok(vec![point]);
+    }
+  }
+  if gradient.iter().any(|g| has_periodic_function(g, vars)) {
+    return Ok(Vec::new());
+  }
+  let equations: Vec<Expr> = gradient.iter().map(equal_zero).collect();
+  let var_list = Expr::List(vars.iter().map(|v| id_expr(v)).collect());
+  let solved =
+    crate::quietly(|| solve_ast(&[Expr::List(equations.into()), var_list]));
+  let Ok(Expr::List(sets)) = &solved else {
+    return Ok(Vec::new());
+  };
+  let mut points = Vec::new();
+  'sets: for set in sets {
+    let Expr::List(rules) = set else { continue };
+    let solution = |v: &String| {
+      rules.iter().find_map(|r| match r {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::Identifier(p) if p == v) => {
+          Some((**replacement).clone())
+        }
+        _ => None,
+      })
+    };
+    let free: Vec<Expr> = vars
+      .iter()
+      .filter(|v| solution(v).is_none())
+      .map(|v| rule_expr(id_expr(v), Expr::Integer(1)))
+      .collect();
+    let mut point = Vec::with_capacity(vars.len());
+    for v in vars {
+      let value = match solution(v) {
+        Some(value) => {
+          // Of the branches of an inverse function only the main one can be
+          // real when no periodic function is left.
+          let value = minimize_instantiate_periodic_roots(&[value])
+            .into_iter()
+            .next()
+            .unwrap_or(Expr::Integer(1));
+          substitute_rules(&value, &free)?
+        }
+        None => Expr::Integer(1),
+      };
+      if try_eval_to_f64(&value).is_none() {
+        continue 'sets;
+      }
+      point.push(value);
+    }
+    points.push(point);
+  }
+  Ok(points)
+}
+
 fn minimize_multi_var(
   f: &Expr,
   vars: &[String],
@@ -21510,8 +21847,6 @@ fn minimize_multi_var(
   } else {
     f.clone()
   };
-
-  let n = vars.len();
 
   // Sqrt[q] is smallest where q is: minimize the radicand, then take the
   // root of its minimum.
@@ -21557,228 +21892,68 @@ fn minimize_multi_var(
     return Ok(Expr::List(vec![value, pair[1].clone()].into()));
   }
 
-  // Compute symbolic gradient
-  let mut grad: Vec<Expr> = Vec::new();
-  for var in vars {
-    let dfi =
-      crate::functions::calculus_ast::differentiate_expr(&f_inner, var)?;
-    grad.push(simplify(dfi));
+  if let Some(result) = optimize_exactly(f, &[], vars, maximize)? {
+    return Ok(result);
+  }
+  if let Some(result) = optimize_separable(f, vars, maximize, func_name)? {
+    return Ok(result);
   }
 
-  // Try to solve the gradient system symbolically
-  // For independent linear equations in each variable, solve separately
-  let mut solutions: Vec<Option<Expr>> = vec![None; n];
-  let mut all_solved = true;
-
-  for (i, var) in vars.iter().enumerate() {
-    let grad_eq = Expr::Comparison {
-      operands: vec![grad[i].clone(), Expr::Integer(0)],
-      operators: vec![ComparisonOp::Equal],
-    };
-    if let Ok(sol) = solve_ast(&[grad_eq, Expr::Identifier(var.clone())]) {
-      if let Expr::List(sol_sets) = &sol
-        && sol_sets.len() == 1
-        && let Some(Expr::List(rules)) = sol_sets.first()
-        && rules.len() == 1
-        && let Some(Expr::Rule { replacement, .. }) = rules.first()
-        // A coupled gradient (x in terms of y) is no critical point.
-        && !vars.iter().any(|v| contains_var(replacement, v))
-      {
-        solutions[i] = Some(*replacement.clone());
-        continue;
-      }
-      all_solved = false;
-      break;
-    }
-    all_solved = false;
-    break;
+  if let Some(result) = optimize_exponentials(f, vars, maximize)? {
+    return Ok(result);
   }
 
-  if all_solved {
-    let vals: Vec<Expr> = solutions.into_iter().flatten().collect();
-    if vals.len() == n {
-      // Evaluate f at the critical point
-      let fval = minimize_eval_exact_multi(&f_inner, vars, &vals)?;
-      let result_val = if maximize {
-        simplify(negate_expr(&fval))
-      } else {
-        fval
-      };
-      let rules: Vec<Expr> = vars
-        .iter()
-        .zip(vals.iter())
-        .map(|(v, val)| rule_expr(Expr::Identifier(v.clone()), val.clone()))
-        .collect();
-      return Ok(Expr::List(
-        vec![result_val, Expr::List(rules.into())].into(),
-      ));
-    }
-  }
-
-  if let Some((value, values)) = minimize_by_shape_basis(&f_inner, &grad, vars)?
-  {
-    let value = if maximize {
-      simplify(negate_expr(&value))
-    } else {
-      value
-    };
-    let rules: Vec<Expr> = vars
-      .iter()
-      .zip(values)
-      .map(|(v, val)| rule_expr(Expr::Identifier(v.clone()), val))
-      .collect();
-    return Ok(Expr::List(vec![value, Expr::List(rules.into())].into()));
-  }
-
-  // The gradient solved jointly: the least value over its exact critical
-  // points. A critical set left in terms of a free variable (`y -> 3/x`
-  // where f is constant along it) is represented by the free variable at 1.
-  {
-    let equations: Vec<Expr> = grad
-      .iter()
-      .map(|g| Expr::Comparison {
-        operands: vec![g.clone(), Expr::Integer(0)],
-        operators: vec![ComparisonOp::Equal],
-      })
-      .collect();
-    let var_list =
-      Expr::List(vars.iter().map(|v| Expr::Identifier(v.clone())).collect());
-    crate::push_quiet();
-    let solved = solve_ast(&[Expr::List(equations.into()), var_list]);
-    crate::pop_quiet();
-    let mut best: Option<(f64, Expr, Vec<Expr>)> = None;
-    if let Ok(Expr::List(sets)) = &solved {
-      for set in sets {
-        let Expr::List(rules) = set else { continue };
-        let mut point = Vec::with_capacity(n);
-        let mut ok = true;
-        for v in vars {
-          let found = rules.iter().find_map(|r| match r {
-            Expr::Rule {
-              pattern,
-              replacement,
-            } if matches!(pattern.as_ref(), Expr::Identifier(p) if p == v) => {
-              Some((**replacement).clone())
-            }
-            _ => None,
-          });
-          point.push(found.unwrap_or(Expr::Integer(1)));
-        }
-        // Free variables at 1, then the solved ones in terms of them.
-        let free_at_one: Vec<Expr> = vars
-          .iter()
-          .zip(point.iter())
-          .filter(|(v, p)| matches!(p, Expr::Integer(1)) && !rules.iter().any(|r| matches!(r, Expr::Rule { pattern, .. } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == *v))))
-          .map(|(v, _)| rule_expr(Expr::Identifier(v.clone()), Expr::Integer(1)))
-          .collect();
-        let mut values = Vec::with_capacity(n);
-        for p in &point {
-          let at = substitute_rules(p, &free_at_one)?;
-          if vars.iter().any(|v| contains_var(&at, v))
-            || crate::functions::math_ast::try_eval_to_f64(&at).is_none()
-          {
-            ok = false;
-            break;
-          }
-          values.push(at);
-        }
-        if !ok {
-          continue;
-        }
-        let Ok(value) = minimize_eval_exact_multi(&f_inner, vars, &values)
-        else {
-          continue;
-        };
-        let Some(numeric) = crate::functions::math_ast::try_eval_to_f64(&value)
-        else {
-          continue;
-        };
-        if best.as_ref().is_none_or(|(b, _, _)| numeric < *b) {
-          best = Some((numeric, value, values));
-        }
-      }
-    }
-    if let Some((_, value, values)) = best {
-      let value = if maximize {
-        simplify(negate_expr(&value))
-      } else {
-        value
-      };
-      let rules: Vec<Expr> = vars
-        .iter()
-        .zip(values)
-        .map(|(v, val)| rule_expr(Expr::Identifier(v.clone()), val))
-        .collect();
-      return Ok(Expr::List(vec![value, Expr::List(rules.into())].into()));
-    }
-  }
-
-  // Fallback: numerical multi-variable minimize (gradient descent from origin)
-  let mut x: Vec<f64> = vec![0.0; n];
-  let tol = 1e-12;
-  let max_iter = 500;
-
-  for _ in 0..max_iter {
-    let mut grad_vals = vec![0.0f64; n];
-    let mut grad_norm = 0.0f64;
-    for i in 0..n {
-      // For multi-var we need proper substitution, use eval_at_multi
-      let mut gexpr = grad[i].clone();
-      for (j, vj) in vars.iter().enumerate() {
-        gexpr =
-          crate::syntax::substitute_variable(&gexpr, vj, &Expr::Real(x[j]));
-      }
-      let gval = crate::evaluator::evaluate_expr_to_expr(&gexpr)
-        .ok()
-        .and_then(|e| minimize_try_f64(&e))
-        .unwrap_or(0.0);
-      grad_vals[i] = gval;
-      grad_norm += gval * gval;
-    }
-    grad_norm = grad_norm.sqrt();
-    if grad_norm < tol {
-      break;
-    }
-
-    // Gradient descent step
-    let alpha = 0.01 / (1.0 + grad_norm);
-    for i in 0..n {
-      x[i] -= alpha * grad_vals[i];
-    }
-  }
-
-  // Evaluate f at the numerical minimum
-  let mut fexpr = f_inner.clone();
-  for (i, var) in vars.iter().enumerate() {
-    fexpr = crate::syntax::substitute_variable(&fexpr, var, &Expr::Real(x[i]));
-  }
-  let fval = crate::evaluator::evaluate_expr_to_expr(&fexpr)
-    .ok()
-    .and_then(|e| minimize_try_f64(&e))
-    .unwrap_or(f64::NAN);
-
-  if !fval.is_finite() {
-    return Ok(call(
-      func_name,
-      vec![
-        f.clone(),
-        Expr::List(vars.iter().map(|v| Expr::Identifier(v.clone())).collect()),
-      ],
-    ));
-  }
-
-  let result_val = if maximize {
-    Expr::Real(-fval)
-  } else {
-    Expr::Real(fval)
-  };
-  let rules: Vec<Expr> = vars
+  let gradient: Vec<Expr> = vars
     .iter()
-    .zip(x.iter())
-    .map(|(v, &val)| rule_expr(Expr::Identifier(v.clone()), Expr::Real(val)))
-    .collect();
-  Ok(Expr::List(
-    vec![result_val, Expr::List(rules.into())].into(),
+    .map(|v| {
+      crate::functions::calculus_ast::differentiate_expr(&f_inner, v)
+        .map(simplify)
+    })
+    .collect::<Result<_, _>>()?;
+  // A critical point may be a saddle or a local minimum only, and `Solve` may
+  // miss some: the least value over them counts when the numeric search finds
+  // none below it.
+  let least = NonlinearProgram::new(&f_inner, false, &[], vars)
+    .filter(|program| !program.slow)
+    .and_then(|program| program.minimize_global().into_iter().next());
+  if least.as_ref().is_some_and(|end| end.unbounded) {
+    emit_not_attained(maximize);
+    return Ok(optimum_nowhere(signed_infinity(maximize), vars));
+  }
+  let is_least = |value: f64| {
+    least
+      .as_ref()
+      .is_none_or(|end| value <= end.value + 1e-8 * end.value.abs().max(1.0))
+  };
+  if let Some((value, point)) =
+    minimize_by_shape_basis(&f_inner, &gradient, vars)?
+    && try_eval_to_f64(&value).is_some_and(is_least)
+  {
+    return optimum_at(f, vars, point);
+  }
+  let mut best: Option<(f64, Vec<Expr>)> = None;
+  for point in critical_points(&gradient, vars)? {
+    let Ok(value) =
+      crate::quietly(|| minimize_eval_exact_multi(&f_inner, vars, &point))
+    else {
+      continue;
+    };
+    if let Some(value) = try_eval_to_f64(&value)
+      && is_least(value)
+      && best.as_ref().is_none_or(|(b, _)| value < *b)
+    {
+      best = Some((value, point));
+    }
+  }
+  if let Some((_, point)) = best {
+    return optimum_at(f, vars, point);
+  }
+  Ok(call(
+    func_name,
+    vec![
+      f.clone(),
+      Expr::List(vars.iter().map(|v| Expr::Identifier(v.clone())).collect()),
+    ],
   ))
 }
 
@@ -28062,6 +28237,22 @@ fn nminimize_ast_impl(
       if improves || (ties && dist2(&x_near) < dist2(&x)) {
         x = x_near;
       }
+    }
+  }
+
+  // The grid sees one valley. Of an objective with many of them, the search
+  // from several starts often finds a deeper one.
+  if n >= 2
+    && let Some(program) =
+      coupled_program(&objective, &constraints, &vars, maximize)
+    && !program.slow
+    && let Some(end) = program.minimize_global().into_iter().next()
+    && end.feasible()
+    && !end.unbounded
+  {
+    let current = signed_objective(&x);
+    if end.value < current - 1e-8 * (1.0 + current.abs()) {
+      x = end.x;
     }
   }
 

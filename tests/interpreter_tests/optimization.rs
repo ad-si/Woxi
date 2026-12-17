@@ -574,3 +574,163 @@ mod start_without_convexity {
     }
   }
 }
+
+/// Issue #4066: without constraints, the exact optimizers give the exact
+/// global optimum or leave the call alone.
+mod exact_without_constraints {
+  use super::*;
+
+  #[test]
+  fn no_exact_solution() {
+    for (code, expected) in [
+      (
+        "Minimize[(x - 20)^2 + Cosh[y - x/10] + y^2, {x, y}]",
+        "Minimize[(-20 + x)^2 + y^2 + Cosh[x/10 - y], {x, y}]",
+      ),
+      (
+        "Minimize[x^2 + y^2 + Sin[x] + Sin[y], {x, y}]",
+        "Minimize[x^2 + y^2 + Sin[x] + Sin[y], {x, y}]",
+      ),
+    ] {
+      assert_case(code, expected);
+    }
+  }
+
+  /// Wolfram leaves these unevaluated, though it finds the minimum of
+  /// `E^x + x^2 + (y - x)^2`. The closed form has to be the true minimum.
+  #[test]
+  fn solutions_with_product_logs() {
+    for (code, expected) in [
+      (
+        "N[Minimize[(x - 20)^2 + Exp[x/10] + x + (y - x)^2, {x, y}]]",
+        "{26.6593290353174, {x -> 19.160303242584, y -> 19.160303242584}}",
+      ),
+      (
+        "N[Maximize[-(x - 20)^2 - Exp[x/10] - x - (y - x)^2, {x, y}]]",
+        "{-26.6593290353174, {x -> 19.160303242584, y -> 19.160303242584}}",
+      ),
+      (
+        "N[ArgMin[(x - 20)^2 + Exp[x/10] + x + (y - x)^2, {x, y}]]",
+        "{19.160303242584, 19.160303242584}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-10);
+    }
+  }
+
+  /// A machine number in the objective asks for a numeric answer.
+  #[test]
+  fn inexact_objective() {
+    assert_near(
+      "Minimize[(x - 20)^2 + Exp[x/10.] + x + (y - x)^2, {x, y}]",
+      "{26.6593290, {x -> 19.1603032, y -> 19.1603032}}",
+      1e-5,
+    );
+  }
+
+  #[test]
+  fn sums_of_one_variable_each() {
+    for (code, expected) in [
+      (
+        "Minimize[Sin[3 Pi x]^2 + (x - 1)^2 + (y - 1)^2, {x, y}]",
+        "{0, {x -> 1, y -> 1}}",
+      ),
+      ("MinValue[1 - Cos[2 Pi x] + (x - 3)^2 + y^2, {x, y}]", "0"),
+      (
+        "Minimize[Exp[x] - x + y^2 - y, {x, y}]",
+        "{3/4, {x -> 0, y -> 1/2}}",
+      ),
+      (
+        "Minimize[Abs[x - 1] + Abs[y - 2], {x, y}]",
+        "{0, {x -> 1, y -> 2}}",
+      ),
+      ("MinValue[Sin[x] + Sin[y], {x, y}]", "-2"),
+    ] {
+      assert_case(code, expected);
+    }
+    assert_message(
+      "Minimize[Exp[x] + y^2, {x, y}]",
+      "{0, {x -> Indeterminate, y -> Indeterminate}}",
+      "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+    );
+  }
+
+  #[test]
+  fn exponentials() {
+    for (code, expected) in [
+      (
+        "Minimize[Exp[x + y] + Exp[x - y] + Exp[-x], {x, y}]",
+        "{2*Sqrt[2], {x -> -1/2*Log[2], y -> 0}}",
+      ),
+      (
+        "Minimize[Exp[x] + Exp[-x] + y^2, {x, y}]",
+        "{2, {x -> 0, y -> 0}}",
+      ),
+    ] {
+      assert_case(code, expected);
+    }
+  }
+
+  #[test]
+  fn polynomials() {
+    for (code, expected) in [
+      (
+        "Minimize[x^4 + y^4 - 3 x y, {x, y}]",
+        "{-9/8, {x -> -1/2*Sqrt[3], y -> -1/2*Sqrt[3]}}",
+      ),
+      (
+        "Minimize[x^4 + y^4 - x^2 - y^2, {x, y}]",
+        "{-1/2, {x -> -(1/Sqrt[2]), y -> -(1/Sqrt[2])}}",
+      ),
+      (
+        "Maximize[1/(x^2 + y^2 + 1), {x, y}]",
+        "{1, {x -> 0, y -> 0}}",
+      ),
+      ("Minimize[(x - y)^2, {x, y}]", "{0, {x -> 0, y -> 0}}"),
+      ("Minimize[(x + y - 1)^2, {x, y}]", "{0, {x -> 0, y -> 1}}"),
+    ] {
+      assert_case(code, expected);
+    }
+  }
+
+  /// A saddle point is no minimum.
+  #[test]
+  fn not_attained() {
+    for (code, value) in [
+      (
+        "Minimize[x^3 + y^2 + x y, {x, y}]",
+        "{-Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+      ),
+      (
+        "Minimize[(x y - 1)^2 + x^2, {x, y}]",
+        "{0, {x -> Indeterminate, y -> Indeterminate}}",
+      ),
+      (
+        "Minimize[1/(x^2 + y^2 + 1), {x, y}]",
+        "{0, {x -> Indeterminate, y -> Indeterminate}}",
+      ),
+    ] {
+      assert_message(
+        code,
+        value,
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      );
+    }
+  }
+
+  #[test]
+  fn numeric_search_with_many_valleys() {
+    for (code, expected) in [
+      (
+        "NMinimize[Sin[3 Pi x]^2 + (x - 1)^2 (1 + Sin[3 Pi y]^2) + (y - 1)^2 (1 + Sin[2 Pi y]^2), {x, y}]",
+        "{0., {x -> 1., y -> 1.}}",
+      ),
+      (
+        "NMinimize[Sin[x]^2 + (x - 1)^2 (1 + Sin[y]^2) + (y - 1)^2 (1 + Sin[y]^2), {x, y}]",
+        "{0.5676367726, {x -> 0.7071096897, y -> 0.9762383642}}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-6);
+    }
+  }
+}

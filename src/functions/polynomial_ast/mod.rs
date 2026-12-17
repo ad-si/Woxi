@@ -16,6 +16,7 @@ pub(crate) mod cyclotomic;
 mod decompose;
 mod discriminant;
 mod eliminate;
+mod exact_optimize;
 mod expand;
 mod exponent;
 mod factor;

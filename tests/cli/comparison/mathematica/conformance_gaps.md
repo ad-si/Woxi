@@ -4574,17 +4574,30 @@ case WL still gets exactly right is a **triple root**
 (`x^3 - 2.25 x^2 + 1.6875 x - 0.421875` → `{0.75, 0.75, 0.75}`), which it
 resolves at raised internal precision; f64 Durand–Kerner cannot.
 
-### `Minimize` does not detect an unattained infimum
+### `Minimize` in several variables picks other points
 
-`Minimize[1/(1+x^2), x]` returns a bogus large-x numeric instead of WL's
-`natt` message and 0.
+Where the minimum is not attained, or only tends to minus infinity, Woxi
+reports `Indeterminate` for every variable. wolframscript sometimes adds the
+sample points of its cylindrical decomposition: `Minimize[x^2 - y^2, {x, y}]`
+is `{-Infinity, {x -> -12/5, y -> -Infinity}}` and `Minimize[x y, {x, y}]`
+is `{-Infinity, {x -> -Infinity, y -> 27}}` there.
 
-Unbounded non-convex polynomials go the same way: `Minimize[x^2 - y^2,
-{x, y}]` reports the saddle `{0, {x -> 0, y -> 0}}` where WL says
-`-Infinity`. And where the minimum is attained along a whole curve
-(`Minimize[(x y - 3)^2 + 1, {x, y}]`), the value matches but Woxi reports
-the point with the free variable at 1 (`{x -> 1, y -> 3}`), WL
-`{x -> -1, y -> -3}`.
+Where infinitely many points share the minimum, the two can pick different
+ones: `Minimize[Sin[x] + Sin[y], {x, y}]` is at `{-Pi/2, -Pi/2}` in Woxi and
+at `{-97 Pi/2, -21 Pi/2}` in wolframscript, `Minimize[{Abs[x] + Abs[y],
+x + y >= 1}, {x, y}]` at `{0, 1}` and `{1, 0}`.
+
+A value with a `Root` object of high degree is left as a polynomial in that
+root by Woxi, while wolframscript gives its own minimal polynomial
+(`Minimize[x^4 + y^4 + x + 2 y + x y, {x, y}]`).
+
+Some transcendental objectives wolframscript leaves alone have a minimum
+Woxi can state: `Minimize[Sin[3 Pi x]^2 + (x - 1)^2 + (y - 1)^2, {x, y}]` is
+`{0, {x -> 1, y -> 1}}`. So does `Minimize[(x - 20)^2 + Exp[x/10] + x +
+(y - x)^2, {x, y}]`, with a `ProductLog` in Woxi. (For `x^2 + Exp[x] + y^2`
+wolframscript writes `Root[{E^#1 + 2 #1 &, -0.35…}]`, Woxi
+`-ProductLog[1/2]`.) The other way round, `Minimize[Cos[x] Cos[y], {x,
+y}]` is solved by wolframscript only.
 
 ### Symbolic `Fit` and `LinearModelFit`
 
