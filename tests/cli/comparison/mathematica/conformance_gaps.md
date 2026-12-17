@@ -15240,3 +15240,24 @@ replaces the copy of the first. `k[h[1], 2] = "down"; h /: k[h[x_], f_] :=
 "up"; k[h[1], 2]` is `up` there and `down` in Woxi; with the two definitions
 the other way round both give `up`. `g /: N[f[g]] = 2` reports
 `TagSet::tagpos` instead of `N::tag`.
+
+## `Reduce` over the reals in several variables ignores where roots are real
+
+```sh
+wolframscript -code 'Reduce[x^2 + y^2 == 1, {x, y}, Reals]'
+# Inequality[-1, LessEqual, x, LessEqual, 1] && (y == -Sqrt[1 - x^2] || y == Sqrt[1 - x^2])
+woxi eval 'Reduce[x^2 + y^2 == 1, {x, y}, Reals]'
+# y == -Sqrt[1 - x^2] || y == Sqrt[1 - x^2]
+```
+
+Woxi solves for the last variable and does not state (or check) that the
+radicand is nonnegative. Where it never is, the answer is wrong:
+`Reduce[x^2 + y^2 == -1, {x, y}, Reals]` is `False` in wolframscript and
+`y == -Sqrt[-1 - x^2] || y == Sqrt[-1 - x^2]` in Woxi, and
+`Reduce[y^2 == -x^2, {x, y}, Reals]` is `x == 0 && y == 0` there. A parameter
+is treated the same way: `Reduce[y^2 == a, y, Reals]` lacks `a >= 0`.
+Inequalities such as `x^2 + y^2 < 1` or `x^2 + y^2 <= -1` stay unevaluated.
+
+`Reduce[1 <= x^2 <= 5, {x, y}, Integers]`, where `y` does not occur in the
+condition, stays unevaluated too; wolframscript gives `Element[y, Integers]
+&& (x == -2 || x == -1 || x == 1 || x == 2)`.
