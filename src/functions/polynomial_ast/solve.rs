@@ -23663,8 +23663,9 @@ pub(super) fn solve_dense_linear_system(
   Some(x)
 }
 
-/// Solve `(h + shift·I)·d = -g` by a Cholesky factorization; None when the
-/// shifted matrix is not (numerically) positive definite.
+/// Solve `(h + shift·I)·d = -g` by the root-free Cholesky factorization
+/// `l·diag(p)·lᵀ`; None when the shifted matrix is not (numerically) positive
+/// definite.
 fn shifted_cholesky_solve(
   h: &[Vec<f64>],
   shift: f64,
@@ -23672,27 +23673,29 @@ fn shifted_cholesky_solve(
 ) -> Option<Vec<f64>> {
   let n = g.len();
   let mut l = vec![vec![0.0; n]; n];
+  let mut p = vec![0.0; n];
   for i in 0..n {
     for j in 0..=i {
       let a = h[i][j] + if i == j { shift } else { 0.0 };
-      let s = a - (0..j).map(|k| l[i][k] * l[j][k]).sum::<f64>();
+      let s = a - (0..j).map(|k| l[i][k] * p[k] * l[j][k]).sum::<f64>();
       if i == j {
         if !(s > 0.0 && s.is_finite()) {
           return None;
         }
-        l[i][i] = s.sqrt();
+        p[i] = s;
+        l[i][i] = 1.0;
       } else {
-        l[i][j] = s / l[j][j];
+        l[i][j] = s / p[j];
       }
     }
   }
   let mut y = vec![0.0; n];
   for i in 0..n {
-    y[i] = (-g[i] - (0..i).map(|k| l[i][k] * y[k]).sum::<f64>()) / l[i][i];
+    y[i] = -g[i] - (0..i).map(|k| l[i][k] * y[k]).sum::<f64>();
   }
   let mut d = vec![0.0; n];
   for i in (0..n).rev() {
-    d[i] = (y[i] - ((i + 1)..n).map(|k| l[k][i] * d[k]).sum::<f64>()) / l[i][i];
+    d[i] = y[i] / p[i] - ((i + 1)..n).map(|k| l[k][i] * d[k]).sum::<f64>();
   }
   d.iter().all(|v| v.is_finite()).then_some(d)
 }
@@ -25789,124 +25792,88 @@ fn find_minimum_inner(
     };
     let norm = |v: &[f64]| v.iter().map(|g| g * g).sum::<f64>().sqrt();
 
-    if newton_trust_region && bounds.iter().all(Option::is_none) {
-      // `Method -> "Newton"` controls its steps with a trust region (the
-      // default "StepControl" of Wolfram's Newton method): each step
-      // minimizes the quadratic model within a radius that grows while the
-      // model predicts the objective well and shrinks when it does not.
-      // Unlike a line search along a steepest-descent fallback, a start
-      // near a saddle or a maximum then moves a bounded distance along the
-      // negative curvature instead of being flung far away.
-      let mut radius = 1.0f64;
-      let mut current_f = eval_obj(f, &x)? * sign;
-      for _ in 0..max_iter {
-        let Some((grad, hess)) = signed_derivatives(&x)? else {
-          report_nonreal(&x);
-          break;
-        };
-        let grad_norm = norm(&grad);
-        if grad_norm < tol {
-          break;
-        }
-        let Some(step) = trust_region_step(&hess, &grad, radius) else {
-          break;
-        };
-        let step_norm = norm(&step);
-        if step_norm < tol * (1.0 + norm(&x))
-          || goals_met(grad_norm, step_norm, &x)
-        {
-          break;
-        }
-        let predicted = -(0..n)
-          .map(|i| {
-            step[i]
-              * (grad[i]
-                + 0.5 * (0..n).map(|j| hess[i][j] * step[j]).sum::<f64>())
-          })
-          .sum::<f64>();
-        let trial: Vec<f64> =
-          x.iter().zip(&step).map(|(xi, si)| xi + si).collect();
-        let Ok(trial_f) = eval_obj(f, &trial).map(|v| v * sign) else {
-          report_nonreal(&trial);
-          break;
-        };
-        let ratio = if predicted > 0.0 {
-          (current_f - trial_f) / predicted
-        } else {
-          -1.0
-        };
-        if ratio < 0.25 {
-          radius = 0.25 * step_norm;
-        } else if ratio > 0.75 && step_norm >= 0.99 * radius {
-          radius *= 2.0;
-        }
-        if ratio > 1e-4 {
-          x = trial;
-          current_f = trial_f;
-          fire_step_monitor(step_monitor, &vars, &x);
-        }
-        if radius.is_nan() || radius <= tol {
-          break;
-        }
+    // Newton steps controlled by a trust region: each step minimizes the
+    // quadratic model within a radius that grows while the model predicts
+    // the objective well and shrinks when it does not. Unlike a line search
+    // along the Newton direction, it moves a bounded distance along the
+    // negative curvature where the Hessian is indefinite (curve fits far
+    // from their solution) instead of being flung away.
+    let mut radius = 1.0f64;
+    let mut current_f = eval_obj(f, &x)? * sign;
+    for iteration in 0..max_iter {
+      let Some((grad, hess)) = signed_derivatives(&x)? else {
+        report_nonreal(&x);
+        break;
+      };
+      // A variable pressed against its bound stays there, as does one the
+      // model does not depend on.
+      let free: Vec<usize> = (0..n)
+        .filter(|&i| {
+          bounds[i].is_none_or(|(lo, hi)| {
+            !(x[i] <= lo && grad[i] > 0.0 || x[i] >= hi && grad[i] < 0.0)
+          }) && (grad[i] != 0.0 || hess[i].iter().any(|h| *h != 0.0))
+        })
+        .collect();
+      let free_grad: Vec<f64> = free.iter().map(|&i| grad[i]).collect();
+      let grad_norm = norm(&free_grad);
+      if grad_norm < tol {
+        break;
       }
-    } else {
-      // Multivariable: damped Newton on sign*f using the symbolic Hessian.
-      // Falls back to steepest descent when the Newton system is singular
-      // or its direction is not a descent direction (e.g. near a saddle).
-      // Plain gradient descent only converges linearly and used to stall
-      // short of the optimum within the iteration budget.
-      'newton: for _ in 0..max_iter {
-        let Some((grad, hess)) = signed_derivatives(&x)? else {
-          report_nonreal(&x);
-          break 'newton;
-        };
-        let grad_norm = norm(&grad);
-        if grad_norm < tol {
-          break;
-        }
-
-        // Newton direction: hess * d = -grad
-        let neg_grad: Vec<f64> = grad.iter().map(|g| -g).collect();
-        let dir = match solve_dense_linear_system(&hess, &neg_grad) {
-          Some(d)
-            if grad.iter().zip(d.iter()).map(|(g, di)| g * di).sum::<f64>()
-              < 0.0 =>
-          {
-            d
-          }
-          _ => neg_grad,
-        };
-
-        let step_norm: f64 = dir.iter().map(|d| d * d).sum::<f64>().sqrt();
-        if step_norm < tol || goals_met(grad_norm, step_norm, &x) {
-          break;
-        }
-
-        // Backtracking line search (Armijo condition on sign*f)
-        let c = 1e-4;
-        let current_f = eval_obj(f, &x)? * sign;
-        let decrease: f64 =
-          grad.iter().zip(dir.iter()).map(|(g, d)| g * d).sum::<f64>();
-        let mut alpha = 1.0;
-
-        for _ in 0..50 {
-          let mut x_new: Vec<f64> = x
-            .iter()
-            .zip(dir.iter())
-            .map(|(xi, di)| xi + alpha * di)
-            .collect();
-          clamp(&mut x_new);
-          let Ok(new_f) = eval_obj(f, &x_new).map(|v| v * sign) else {
-            report_nonreal(&x_new);
-            break 'newton;
-          };
-          if new_f <= current_f + c * alpha * decrease || alpha < 1e-15 {
-            x = x_new;
-            fire_step_monitor(step_monitor, &vars, &x);
-            break;
-          }
-          alpha *= 0.5;
-        }
+      let free_hess: Vec<Vec<f64>> = free
+        .iter()
+        .map(|&i| free.iter().map(|&j| hess[i][j]).collect())
+        .collect();
+      // The default method first tries the whole Newton step from a start in
+      // a convex region: it solves a quadratic exactly.
+      if iteration == 0
+        && !newton_trust_region
+        && let Some(step) = shifted_cholesky_solve(&free_hess, 0.0, &free_grad)
+      {
+        radius = norm(&step).clamp(1.0, 1e3 * norm(&x).max(1.0));
+      }
+      let Some(step) = trust_region_step(&free_hess, &free_grad, radius) else {
+        break;
+      };
+      let step_norm = norm(&step);
+      if step_norm < tol * (1.0 + norm(&x))
+        || goals_met(grad_norm, step_norm, &x)
+      {
+        break;
+      }
+      let mut trial = x.clone();
+      for (&i, d) in free.iter().zip(&step) {
+        trial[i] += d;
+      }
+      clamp(&mut trial);
+      let moved: Vec<f64> = trial.iter().zip(&x).map(|(t, x)| t - x).collect();
+      let predicted = -(0..n)
+        .map(|i| {
+          moved[i]
+            * (grad[i]
+              + 0.5 * (0..n).map(|j| hess[i][j] * moved[j]).sum::<f64>())
+        })
+        .sum::<f64>();
+      let Ok(trial_f) = eval_obj(f, &trial).map(|v| v * sign) else {
+        report_nonreal(&trial);
+        break;
+      };
+      let ratio = if predicted > 0.0 {
+        (current_f - trial_f) / predicted
+      } else {
+        -1.0
+      };
+      if ratio < 0.25 {
+        radius = 0.25 * step_norm;
+      } else if ratio > 0.75 && step_norm >= 0.99 * radius {
+        radius *= 2.0;
+      }
+      if ratio > 1e-4 {
+        x = trial;
+        current_f = trial_f;
+        fire_step_monitor(step_monitor, &vars, &x);
+      }
+      if radius.is_nan() || radius <= tol {
+        break;
       }
     }
   }

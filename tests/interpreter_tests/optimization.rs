@@ -490,3 +490,87 @@ mod constrained_local_search {
     );
   }
 }
+
+/// Issue #4070: from a start where the Hessian is not positive definite the
+/// search takes bounded steps instead of running off.
+mod start_without_convexity {
+  use super::*;
+
+  #[test]
+  fn curve_fits() {
+    for (code, expected) in [
+      (
+        "FindMinimum[(1 - a/(b + 1))^2 + (2 - 3 a/(b + 3))^2, {{a, 1}, {b, 1}}]",
+        "{0., {a -> 4., b -> 3.}}",
+      ),
+      (
+        "FindMinimum[(1 - a/(b + 1))^2 + (2 - 3 a/(b + 3))^2, {a, b}]",
+        "{0., {a -> 4., b -> 3.}}",
+      ),
+      (
+        "FindMinimum[(1 - a/(1 + b))^2 + (2 - 3 a/(3 + b))^2 + (2.5 - 5 a/(5 + b))^2 + (3 - 9 a/(9 + b))^2, {{a, 2}, {b, 2}}]",
+        "{0., {a -> 4., b -> 3.}}",
+      ),
+      (
+        "FindMinimum[(1.3 - a (1 - Exp[-b]))^2 + (2.3 - a (1 - Exp[-2 b]))^2 + (3.5 - a (1 - Exp[-4 b]))^2 + (4.5 - a (1 - Exp[-8 b]))^2, {{a, 1}, {b, 0.1}}]",
+        "{0.000657446, {a -> 4.8984267, b -> 0.3138477}}",
+      ),
+      (
+        "FindMinimum[(2 - a)^2 + (2.8284 - a 2^b)^2 + (4 - a 4^b)^2 + (5.6569 - a 8^b)^2, {{a, 5}, {b, 1}}]",
+        "{0., {a -> 1.999981, b -> 0.500008}}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-5);
+    }
+  }
+
+  /// The search ends in the valley the start leads to.
+  #[test]
+  fn nearest_valley() {
+    for (code, expected) in [
+      (
+        "FindMinimum[(x^2 + y - 11)^2 + (x + y^2 - 7)^2, {{x, 0}, {y, 0}}]",
+        "{0., {x -> 3., y -> 2.}}",
+      ),
+      (
+        "FindMinimum[(x^2 + y - 11)^2 + (x + y^2 - 7)^2, {{x, -1}, {y, 1}}]",
+        "{0., {x -> -2.8051181, y -> 3.1313125}}",
+      ),
+      (
+        "FindMinimum[x^4 - 3 x y + y^4, {{x, -0.5}, {y, 0.1}}]",
+        "{-1.125, {x -> -0.8660254, y -> -0.8660254}}",
+      ),
+      (
+        "FindMinimum[Cos[x] Cos[y], {{x, 0.2}, {y, 0.1}}]",
+        "{-1., {x -> 3.1415927, y -> 0.}}",
+      ),
+      (
+        "FindMinimum[Sin[x] + Cos[y] + (x^2 + y^2)/20, {{x, 2}, {y, 0.5}}]",
+        "{-0.5437523, {x -> 4.2710953, y -> 2.8523419}}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-5);
+    }
+  }
+
+  /// Within bounds, the search goes on along the bound it reaches.
+  #[test]
+  fn bounded_variables() {
+    for (code, expected) in [
+      (
+        "FindMinimum[(1 - a/(b + 1))^2 + (2 - 3 a/(b + 3))^2, {{a, 1, 0, 10}, {b, 1, 0, 10}}]",
+        "{0., {a -> 4., b -> 3.}}",
+      ),
+      (
+        "FindMinimum[(1 - a/(b + 1))^2 + (2 - 3 a/(b + 3))^2, {{a, 1, 0, 3}, {b, 1, 0, 10}}]",
+        "{0.01923789, {a -> 3., b -> 1.7320508}}",
+      ),
+      (
+        "FindMinimum[(x - 3)^2 + (y - 4)^2 + x y, {{x, 0, -1, 1}, {y, 0, -1, 1}}]",
+        "{14., {x -> 1., y -> 1.}}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-5);
+    }
+  }
+}
