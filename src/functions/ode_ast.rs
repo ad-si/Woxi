@@ -617,7 +617,12 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(solution) =
       dsolve_mathieu_equation(&ode_normalized, &y_name, &x_name)
   {
-    return Ok(build_dsolve_result(solution, y_name, x_name, function_form));
+    return Ok(build_dsolve_result(
+      solution,
+      &y_name,
+      &x_name,
+      function_form,
+    ));
   }
 
   // Collect terms: classify each additive term by derivative order
@@ -641,7 +646,12 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && let Some(solution) =
           solve_power_riccati(&ode_normalized, &y_name, &x_name) =>
     {
-      return Ok(build_dsolve_result(solution, y_name, x_name, function_form));
+      return Ok(build_dsolve_result(
+        solution,
+        &y_name,
+        &x_name,
+        function_form,
+      ));
     }
     Err(err) => match solve_separable_first_order(
       &ode_expr,
@@ -652,8 +662,8 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(solution) => {
         return Ok(build_dsolve_result(
           solution,
-          y_name,
-          x_name,
+          &y_name,
+          &x_name,
           function_form,
         ));
       }
@@ -686,7 +696,21 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let no_unknown_term =
     !terms.iter().any(|t| t.order == 0) && terms.iter().any(|t| t.order == 1);
   let general_solution = if max_order == 1 {
-    solve_first_order_linear(&terms, &x_name)?
+    // Primitives without a closed form start at the initial point.
+    let start = match &initial_conditions[..] {
+      [condition] => condition_parts(condition, &y_name)
+        .filter(|(order, point, _)| {
+          *order == 0
+            && crate::functions::math_ast::try_eval_to_f64(point).is_some()
+        })
+        .map(|(_, point, _)| point),
+      _ => None,
+    };
+    solve_first_order_linear(
+      &terms,
+      &x_name,
+      &start.unwrap_or(Expr::Integer(1)),
+    )?
   } else if max_order == 2
     && no_unknown_term
     && all_constant_coeffs
@@ -697,6 +721,14 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     solution
   } else if all_constant_coeffs && forcing_is_constant {
     solve_constant_coefficient_ode(&terms, max_order as usize, &x_name)?
+  } else if max_order == 2
+    && all_constant_coeffs
+    && !terms.iter().any(|t| t.order == 0)
+    && let Err(_) = solve_constant_coefficient_ode(&terms, 2, &x_name)
+    && let Some(solution) = solve_second_order_without_unknown(&terms, &x_name)?
+  {
+    // The forcing has no closed double integral.
+    solution
   } else if all_constant_coeffs {
     // Constant-coefficient with non-constant forcing — solve homogeneous part
     // TODO: add variation of parameters for non-constant forcing
@@ -746,7 +778,12 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     together_leading_positive(&solution).unwrap_or(solution)
   };
 
-  Ok(build_dsolve_result(solution, y_name, x_name, function_form))
+  Ok(build_dsolve_result(
+    solution,
+    &y_name,
+    &x_name,
+    function_form,
+  ))
 }
 
 /// `Together[expr]` with wolframscript's sign convention for the numerator:
@@ -1393,23 +1430,48 @@ fn dsolve_mathieu_equation(
 
 fn build_dsolve_result(
   solution: Expr,
-  y_name: String,
-  x_name: String,
+  y_name: &str,
+  x_name: &str,
   function_form: bool,
 ) -> Expr {
-  let rule = if function_form {
-    function_form_rule(y_name, x_name, solution)
-  } else {
-    rule_expr(
-      Expr::FunctionCall {
-        name: y_name,
-        args: vec![Expr::Identifier(x_name)].into(),
-      },
-      solution,
-    )
-  };
+  build_dsolve_results(vec![solution], y_name, x_name, function_form)
+}
 
-  Expr::List(vec![Expr::List(vec![rule].into())].into())
+fn build_dsolve_results(
+  solutions: Vec<Expr>,
+  y_name: &str,
+  x_name: &str,
+  function_form: bool,
+) -> Expr {
+  let rule = |solution: Expr| {
+    if function_form {
+      function_form_rule(y_name.to_string(), x_name.to_string(), solution)
+    } else {
+      rule_expr(call1(y_name, id_expr(x_name)), solution)
+    }
+  };
+  Expr::List(
+    solutions
+      .into_iter()
+      .map(|s| Expr::List(vec![rule(s)].into()))
+      .collect(),
+  )
+}
+
+/// The order, point and value of the condition `y'[0] == 1`.
+fn condition_parts(
+  condition: &Expr,
+  y_name: &str,
+) -> Option<(usize, Expr, Expr)> {
+  let (lhs, rhs) = as_equal_pair(condition)?;
+  if let Expr::FunctionCall { name, args } = lhs
+    && name == y_name
+    && args.len() == 1
+  {
+    return Some((0, args[0].clone(), rhs.clone()));
+  }
+  let (order, point) = extract_derivative_order_and_point(lhs, y_name)?;
+  Some((order, point, rhs.clone()))
 }
 
 // ─── NDSolve ───────────────────────────────────────────────────────────
@@ -15210,10 +15272,13 @@ fn f64_to_nice_expr(f: f64) -> Expr {
 // ─── First-order Linear ODE Solver ─────────────────────────────────────
 
 /// Solve first-order linear ODE: y' + P(x)*y = Q(x)
+/// A primitive without a closed form becomes an inert integral from `start`.
 fn solve_first_order_linear(
   terms: &[OdeTerm],
   x_name: &str,
+  start: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  use crate::functions::dsolve_tools::{has_inert_integral, primitive};
   // Collect coefficients: a1*y' + a0*y + forcing = 0
   let mut a1 = Expr::Integer(0);
   let mut a0 = Expr::Integer(0);
@@ -15264,11 +15329,7 @@ fn solve_first_order_linear(
     || matches!(&p_expr, Expr::Real(f) if f.abs() < 1e-15);
   if p_is_zero {
     // y = ∫Q(x)dx + C[1]
-    let integral = crate::functions::calculus_ast::integrate_ast(&[
-      q_expr,
-      id_expr(x_name),
-    ])?;
-    return Ok(plus2(integral, make_c(1)));
+    return Ok(plus2(primitive(&q_expr, x_name, 1, start), make_c(1)));
   }
 
   // Case 2: y' + a*y = 0 (constant coefficient, homogeneous)
@@ -15286,18 +15347,36 @@ fn solve_first_order_linear(
   // Case 3: General integrating factor method
   // μ(x) = E^(∫P(x)dx)
   // y = (1/μ) * (∫μ*Q(x)dx + C[1])
-  let p_integral = crate::functions::calculus_ast::integrate_ast(&[
-    p_expr.clone(),
-    id_expr(x_name),
-  ])?;
+  let p_integral = primitive(&p_expr, x_name, 1, start);
+  if has_inert_integral(&p_integral) {
+    // y = E^∫-P dx * (C[1] + ∫(Q/E^∫-P dx) dx)
+    let eval = crate::evaluator::evaluate_expr_to_expr;
+    let growth = |to: &Expr| -> Result<Expr, InterpreterError> {
+      let minus_p = eval(&call1("Expand", negate_expr(&p_expr)))?;
+      let inner = primitive(&minus_p, x_name, 1, start);
+      Ok(pow2(
+        const_expr("E"),
+        crate::syntax::substitute_variable(&inner, x_name, to),
+      ))
+    };
+    let factor = growth(&id_expr(x_name))?;
+    let homogeneous = times2(factor.clone(), make_c(1));
+    if q_is_zero {
+      return eval(&homogeneous);
+    }
+    let integrand = div2(q_expr, factor.clone());
+    return eval(&plus2(
+      homogeneous,
+      times2(factor, primitive(&integrand, x_name, 2, start)),
+    ));
+  }
 
   let mu = pow2(const_expr("E"), p_integral.clone());
 
   let mu_q =
     crate::functions::calculus_ast::simplify(times2(mu.clone(), q_expr));
 
-  let mu_q_integral =
-    crate::functions::calculus_ast::integrate_ast(&[mu_q, id_expr(x_name)])?;
+  let mu_q_integral = primitive(&mu_q, x_name, 1, start);
 
   // y = E^(-∫P dx) * (∫(μ*Q)dx + C[1])
   let neg_p_integral = negate_expr(&p_integral);
@@ -15396,8 +15475,10 @@ fn solve_exact_second_order(
       coefficient: times(vec![Expr::Integer(-1), k.clone()]),
     },
   ];
-  let first = solve_first_order_linear(&reduced, x_name)?;
-  if crate::syntax::expr_to_string(&first).contains("Integrate[") {
+  let first = solve_first_order_linear(&reduced, x_name, &Expr::Integer(1))?;
+  if mentions_head(&first, "Integrate")
+    || crate::functions::dsolve_tools::has_inert_integral(&first)
+  {
     return Ok(None);
   }
   let renamed = crate::syntax::substitute_variable(
@@ -15442,17 +15523,16 @@ fn solve_second_order_without_unknown(
     if matches!(q, Expr::Integer(0)) {
       return Ok(Some(homogeneous));
     }
-    let integrate =
-      |e: Expr| crate::functions::calculus_ast::integrate_ast(&[e, x.clone()]);
-    let is_unevaluated = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Integrate");
-    let once = integrate(q)?;
-    if is_unevaluated(&once) {
-      return Ok(None);
-    }
-    let twice = integrate(once)?;
-    if is_unevaluated(&twice) {
-      return Ok(None);
-    }
+    use crate::functions::dsolve_tools::{
+      has_inert_integral, inert_integral, primitive,
+    };
+    let one = Expr::Integer(1);
+    let once = primitive(&q, x_name, 1, &one);
+    let twice = if has_inert_integral(&once) {
+      inert_integral(&once, x_name, 2, &one, x)
+    } else {
+      primitive(&once, x_name, 1, &one)
+    };
     return Ok(Some(plus2(homogeneous, twice)));
   }
   let reduced: Vec<OdeTerm> = terms
@@ -15462,8 +15542,11 @@ fn solve_second_order_without_unknown(
       coefficient: t.coefficient.clone(),
     })
     .collect();
-  let v = solve_first_order_linear(&reduced, x_name)?;
+  let v = solve_first_order_linear(&reduced, x_name, &Expr::Integer(1))?;
   let v = crate::evaluator::evaluate_expr_to_expr(&v).unwrap_or(v);
+  if crate::functions::dsolve_tools::has_inert_integral(&v) {
+    return Ok(None);
+  }
   let integral =
     crate::functions::calculus_ast::integrate_ast(&[v, id_expr(x_name)])?;
   if matches!(&integral, Expr::FunctionCall { name, .. } if name == "Integrate")
@@ -15604,13 +15687,25 @@ fn replace_first_derivative(
   x_name: &str,
   value: &Expr,
 ) -> Expr {
-  if let Some((1, point)) = extract_derivative_order_and_point(expr, y_name)
+  replace_derivative(expr, 1, y_name, x_name, value)
+}
+
+/// Replace every derivative of `y[x]` of the given order with `value`.
+fn replace_derivative(
+  expr: &Expr,
+  order: usize,
+  y_name: &str,
+  x_name: &str,
+  value: &Expr,
+) -> Expr {
+  if let Some((n, point)) = extract_derivative_order_and_point(expr, y_name)
+    && n == order
     && matches!(&point, Expr::Identifier(n) if n == x_name)
   {
     return value.clone();
   }
   map_children(expr, &|child| {
-    replace_first_derivative(child, y_name, x_name, value)
+    replace_derivative(child, order, y_name, x_name, value)
   })
 }
 
@@ -16027,6 +16122,8 @@ fn apply_initial_conditions(
       // Substitute x = point
       let substituted =
         crate::syntax::substitute_variable(&deriv_solution, x_name, &point);
+      let substituted =
+        crate::functions::dsolve_tools::without_empty_integrals(&substituted);
       let evaluated = crate::evaluator::evaluate_expr_to_expr(&substituted)
         .unwrap_or(substituted);
 

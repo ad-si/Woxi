@@ -54,6 +54,7 @@ pub mod density_histogram;
 pub mod difference_root;
 pub mod dirichlet_ast;
 pub mod distribution_chart;
+pub mod dsolve_tools;
 pub mod element_data;
 pub mod entity_ast;
 pub mod example_data;

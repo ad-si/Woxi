@@ -6292,6 +6292,33 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
     // CurriedCall: handles Derivative[n1,...,nk][f][g1,...,gk] expressions
     // and InverseFunction[f][x]
     Expr::CurriedCall { func, args } => {
+      // Leibniz's rule for an inert integral.
+      if let Some((f, k, from, to)) =
+        crate::functions::dsolve_tools::as_inert_integral(expr)
+      {
+        let at = |end: &Expr| -> Result<Expr, InterpreterError> {
+          let rate = differentiate(end, var)?;
+          if matches!(rate, Expr::Integer(0)) {
+            return Ok(rate);
+          }
+          let value = crate::evaluator::evaluate_expr_to_expr(&call(
+            "ReplaceAll",
+            vec![f.clone(), rule_expr(k.clone(), end.clone())],
+          ))?;
+          Ok(times2(value, rate))
+        };
+        let inner = differentiate(f, var)?;
+        let mut terms = vec![at(to)?, neg(at(from)?)];
+        if !matches!(inner, Expr::Integer(0)) {
+          let mut args = args.clone();
+          args[0] = inner;
+          terms.push(Expr::CurriedCall {
+            func: func.clone(),
+            args,
+          });
+        }
+        return crate::evaluator::evaluate_expr_to_expr(&plus(terms));
+      }
       // Handle InverseFunction[f][x]:
       // D[InverseFunction[f][x], x] = 1 / Derivative[1][f][InverseFunction[f][x]]
       if let Expr::FunctionCall {

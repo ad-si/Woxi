@@ -2263,3 +2263,102 @@ mod comparisons_beyond_machine_precision {
     }
   }
 }
+
+mod odes_with_inert_integrals {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "DSolve[y''[x] == E^Cos[x], y[x], x]",
+        "{{y[x] -> C[1] + x*C[2] + Inactive[Integrate][Inactive[Integrate][E^Cos[K[1]], {K[1], 1, K[2]}], {K[2], 1, x}]}}",
+      ),
+      (
+        "DSolve[y'[t] == E^Cos[t], y[t], t]",
+        "{{y[t] -> C[1] + Inactive[Integrate][E^Cos[K[1]], {K[1], 1, t}]}}",
+      ),
+      (
+        "DSolve[y'[x] + p[x] y[x] == 0, y[x], x]",
+        "{{y[x] -> E^Inactive[Integrate][-p[K[1]], {K[1], 1, x}]*C[1]}}",
+      ),
+      (
+        "DSolve[y'[x] + p[x] y[x] == q[x], y[x], x]",
+        "{{y[x] -> E^Inactive[Integrate][-p[K[1]], {K[1], 1, x}]*C[1] + E^Inactive[Integrate][-p[K[1]], {K[1], 1, x}]*Inactive[Integrate][q[K[2]]/E^Inactive[Integrate][-p[K[1]], {K[1], 1, K[2]}], {K[2], 1, x}]}}",
+      ),
+      (
+        "DSolve[y'[x] + y[x] == E^Cos[x], y[x], x]",
+        "{{y[x] -> C[1]/E^x + Inactive[Integrate][E^(Cos[K[1]] + K[1]), {K[1], 1, x}]/E^x}}",
+      ),
+      (
+        "DSolve[y'[x] == E^Cos[x], y[x], x]",
+        "{{y[x] -> C[1] + Inactive[Integrate][E^Cos[K[1]], {K[1], 1, x}]}}",
+      ),
+      (
+        "DSolve[y'[x] == f[x], y[x], x]",
+        "{{y[x] -> C[1] + Inactive[Integrate][f[K[1]], {K[1], 1, x}]}}",
+      ),
+      (
+        "DSolve[y'[x] == x + E^Cos[x], y[x], x]",
+        "{{y[x] -> C[1] + Inactive[Integrate][E^Cos[K[1]] + K[1], {K[1], 1, x}]}}",
+      ),
+      (
+        "DSolve[{y'[x] + p[x] y[x] == 0, y[0] == 1}, y[x], x]",
+        "{{y[x] -> E^Inactive[Integrate][-p[K[1]], {K[1], 0, x}]}}",
+      ),
+      (
+        "DSolve[{y'[x] + y[x] == E^Cos[x], y[0] == 1}, y[x], x]",
+        "{{y[x] -> (1 + Inactive[Integrate][E^(Cos[K[1]] + K[1]), {K[1], 0, x}])/E^x}}",
+      ),
+      (
+        "DSolve[{y'[x] == Cos[x], y[0] == 2}, y[x], x]",
+        "{{y[x] -> 2 + Sin[x]}}",
+      ),
+      (
+        "DSolve[{y'[x] == E^Cos[x], y[0] == 2}, y[x], x]",
+        "{{y[x] -> 2 + Inactive[Integrate][E^Cos[K[1]], {K[1], 0, x}]}}",
+      ),
+      (
+        "DSolve[{y'[x] == E^Cos[x], y[1] == 2}, y, x]",
+        "{{y -> Function[{x}, 2 + Inactive[Integrate][E^Cos[K[1]], {K[1], 1, x}]]}}",
+      ),
+      (
+        "DSolve[{y'[x] == Sin[x]^Cos[x], y[0] == 2}, y[x], x]",
+        "{{y[x] -> 2 + Inactive[Integrate][Sin[K[1]]^Cos[K[1]], {K[1], 0, x}]}}",
+      ),
+      (
+        "DSolve[{y'[x] == f[x], y[0] == 2}, y[x], x]",
+        "{{y[x] -> 2 + Inactive[Integrate][f[K[1]], {K[1], 0, x}]}}",
+      ),
+      (
+        "DSolve[{y'[x] == f[x], y[a] == b}, y[x], x]",
+        "{{y[x] -> b - Inactive[Integrate][f[K[1]], {K[1], 1, a}] + Inactive[Integrate][f[K[1]], {K[1], 1, x}]}}",
+      ),
+      (
+        "DSolve[{y'[x] == y[x] f[x], y[0] == 1}, y[x], x]",
+        "{{y[x] -> E^Inactive[Integrate][f[K[1]], {K[1], 0, x}]}}",
+      ),
+      (
+        "D[Inactive[Integrate][E^Cos[K[1]], {K[1], 0, x}], x]",
+        "E^Cos[x]",
+      ),
+      (
+        "D[Inactive[Integrate][E^Cos[K[1]], {K[1], x, x^2}], x]",
+        "-E^Cos[x] + 2*E^Cos[x^2]*x",
+      ),
+      (
+        "D[Inactive[Integrate][f[K[1], x], {K[1], 0, x}], x]",
+        "f[x, x] + Inactive[Integrate][Derivative[0, 1][f][K[1], x], {K[1], 0, x}]",
+      ),
+      ("D[Inactive[Integrate][f[K[1]], {K[1], 0, 1}], x]", "0"),
+      (
+        "D[E^-x Inactive[Integrate][f[K[1]], {K[1], 1, x}], x]",
+        "f[x]/E^x - Inactive[Integrate][f[K[1]], {K[1], 1, x}]/E^x",
+      ),
+      ("D[Inactive[Integrate][f[K[1]], {K[1], a, b}], a]", "-f[a]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
