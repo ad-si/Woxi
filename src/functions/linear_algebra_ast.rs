@@ -5288,38 +5288,41 @@ pub fn characteristic_polynomial_int(
   Some(crate::evaluator::evaluate_expr_to_expr(&sum))
 }
 
-/// Get all divisors of |n| (including 1 and |n|). Returns empty if n == 0.
-fn divisors(n: i128) -> Vec<i128> {
-  if n == 0 {
-    return vec![];
-  }
-  let n = n.abs();
-  let mut divs = Vec::new();
-  let mut i = 1i128;
-  while i * i <= n {
-    if n % i == 0 {
-      divs.push(i);
-      if i != n / i {
-        divs.push(n / i);
-      }
-    }
-    i += 1;
-  }
-  divs.sort_unstable();
-  divs
+/// The positive integers that can be up to sign a root of the polynomial with
+/// the given coefficients (ascending, leading one 1, constant one nonzero):
+/// the divisors of the constant coefficient up to Fujiwara's bound for the
+/// size of a root.
+fn integer_root_candidates(coeffs: &[i128]) -> Vec<i128> {
+  let degree = coeffs.len() - 1;
+  let bound = 2.0
+    * coeffs[..degree]
+      .iter()
+      .enumerate()
+      .map(|(i, &c)| (c.abs() as f64).powf(1.0 / (degree - i) as f64))
+      .fold(1.0, f64::max);
+  crate::functions::math_ast::divisors_u128(coeffs[0].unsigned_abs())
+    .unwrap_or_default()
+    .into_iter()
+    .take_while(|&d| d as f64 <= bound)
+    .filter_map(|d| i128::try_from(d).ok())
+    .collect()
 }
 
-/// Evaluate polynomial (ascending coefficient order) at integer x.
-fn poly_eval(coeffs: &[i128], x: i128) -> i128 {
-  let mut result = 0i128;
-  let mut power = 1i128;
-  for &c in coeffs {
-    result = result
-      .checked_add(c.checked_mul(power).unwrap_or(0))
-      .unwrap_or(0);
-    power = power.checked_mul(x).unwrap_or(0);
+/// Whether the integer `x != 0` is a root, dividing upwards from the constant
+/// coefficient so that no intermediate number is larger than the
+/// coefficients.
+fn is_integer_root(coeffs: &[i128], x: i128) -> bool {
+  let mut rest = 0i128;
+  for &c in &coeffs[..coeffs.len() - 1] {
+    let Some(sum) = rest.checked_add(c) else {
+      return false;
+    };
+    if sum % x != 0 {
+      return false;
+    }
+    rest = sum / x;
   }
-  result
+  rest.checked_add(coeffs[coeffs.len() - 1]) == Some(0)
 }
 
 /// Synthetic division: divide polynomial by (x - root).
@@ -6682,11 +6685,11 @@ fn find_polynomial_roots(coeffs: &[i128]) -> Vec<Expr> {
       current = current[1..].to_vec();
       found = true;
     } else {
-      let candidates = divisors(c0);
+      let candidates = integer_root_candidates(&current);
       for &d in &candidates {
         for &sign in &[1i128, -1] {
           let candidate = d * sign;
-          if poly_eval(&current, candidate) == 0 {
+          if is_integer_root(&current, candidate) {
             roots.push(Expr::Integer(candidate));
             current = synthetic_div(&current, candidate);
             found = true;

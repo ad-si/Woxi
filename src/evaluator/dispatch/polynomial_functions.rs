@@ -1913,23 +1913,6 @@ pub fn dispatch_polynomial_functions(
       }
       return Some(Ok(unevaluated(name, args)));
     }
-    "Minimize" | "Maximize"
-      if args.len() == 2
-        && matches!(
-          &args[0],
-          Expr::List(items) if items.len() == 2
-        )
-        && matches!(
-          &args[1],
-          Expr::List(items) if items.len() == 2
-            && items.iter().all(|v| matches!(v, Expr::Identifier(_)))
-        ) =>
-    {
-      if let Some(result) = try_constrained_linear_disk_symbolic(name, args) {
-        return Some(Ok(result));
-      }
-      return Some(minimize_or_numeric_fallback(args, name == "Maximize"));
-    }
     "LinearOptimization" if (2..=3).contains(&args.len()) => {
       return Some(crate::functions::polynomial_ast::linear_optimization_ast(
         args,
@@ -1957,27 +1940,13 @@ pub fn dispatch_polynomial_functions(
     // so the optimizer runs quietly with the message buffers restored.
     "MinValue" | "MaxValue" if args.len() == 2 || args.len() == 3 => {
       let maximize = name == "MaxValue";
-      let opt_name = if maximize { "Maximize" } else { "Minimize" };
-      // Of the optimizer's messages only a bad variable is reported
-      // (`MaxValue::ivar`).
-      let renamed = optimizer_messages_as(name, |m| m.contains("::ivar:"));
-      let optimized = renamed.run(|| if args.len() == 2
-        && matches!(&args[0], Expr::List(items) if items.len() == 2)
-        && matches!(
-          &args[1],
-          Expr::List(items) if items.len() == 2
-            && items.iter().all(|v| matches!(v, Expr::Identifier(_)))
-        ) {
-        if let Some(result) =
-          try_constrained_linear_disk_symbolic(opt_name, args)
-        {
-          Ok(result)
-        } else {
-          crate::functions::polynomial_ast::minimize_ast(args, maximize)
-        }
-      } else {
-        crate::functions::polynomial_ast::minimize_ast(args, maximize)
+      // Of the optimizer's messages only a bad variable and contradictory
+      // constraints are reported (`MaxValue::ivar`, `MaxValue::infeas`).
+      let renamed = optimizer_messages_as(name, |m| {
+        m.contains("::ivar:") || m.contains("::infeas:")
       });
+      let optimized = renamed
+        .run(|| crate::functions::polynomial_ast::minimize_ast(args, maximize));
       match optimized {
         Ok(Expr::List(ref result)) if result.len() == 2 => {
           return Some(Ok(result[0].clone()));
@@ -2007,27 +1976,8 @@ pub fn dispatch_polynomial_functions(
       // Determine how many variables were requested, so we know whether to
       // return a scalar (single variable) or a list (multiple variables).
       let single_var = matches!(&args[1], Expr::Identifier(_));
-      // Reuse the exact optimizer used by Maximize/Minimize. For the
-      // constrained `{f, cons}, {v1, v2}` form, the same closed-form
-      // disk/linear path that Maximize uses is tried first.
-      let opt_name = if maximize { "Maximize" } else { "Minimize" };
-      let optimized = renamed.run(|| if args.len() == 2
-        && matches!(&args[0], Expr::List(items) if items.len() == 2)
-        && matches!(
-          &args[1],
-          Expr::List(items) if items.len() == 2
-            && items.iter().all(|v| matches!(v, Expr::Identifier(_)))
-        ) {
-        if let Some(result) =
-          try_constrained_linear_disk_symbolic(opt_name, args)
-        {
-          Ok(result)
-        } else {
-          crate::functions::polynomial_ast::minimize_ast(args, maximize)
-        }
-      } else {
-        crate::functions::polynomial_ast::minimize_ast(args, maximize)
-      });
+      let optimized = renamed
+        .run(|| crate::functions::polynomial_ast::minimize_ast(args, maximize));
       match optimized {
         Ok(Expr::List(ref result)) if result.len() == 2 => {
           if let Expr::List(rules) = &result[1] {
@@ -2076,14 +2026,8 @@ pub fn dispatch_polynomial_functions(
       crate::functions::calculus_ast::emit_invalid_variable(name, bad);
       return Some(Ok(unevaluated(name, args)));
     }
-    // The optimum value or position of the NMinimize / NMaximize problem. A
-    // linear objective on a disk has a closed form.
+    // The optimum value or position of the NMinimize / NMaximize problem.
     "NMaxValue" | "NMinValue" | "NArgMax" | "NArgMin" if args.len() >= 2 => {
-      if args.len() == 2
-        && let Some(result) = try_constrained_linear_disk(name, args)
-      {
-        return Some(Ok(result));
-      }
       return Some(numeric_optimum_part(name, args));
     }
     "Tuples" if args.len() == 1 || args.len() == 2 => {
@@ -2761,272 +2705,6 @@ fn try_reduce_modulus(expr: &Expr, vars: &Expr, opt: &Expr) -> Option<Expr> {
     call("Or", clauses)
   };
   Some(result)
-}
-
-/// The optimum of `{f, cons}` over two variables in closed form, when
-///   * f is linear in v1, v2 with numeric coefficients,
-///   * cons is `v1^2 + v2^2 op R^2` (with op being `LessEqual`, `Less`,
-///     `GreaterEqual`, `Greater`, or `Equal`),
-///     returning the optimum value or argument depending on `name`. Linear
-///     objective on a disk has the closed form `R * sqrt(a^2 + b^2)`.
-fn try_constrained_linear_disk(name: &str, args: &[Expr]) -> Option<Expr> {
-  let (f, cons) = match &args[0] {
-    Expr::List(items) if items.len() == 2 => (&items[0], &items[1]),
-    _ => return None,
-  };
-  let (v1, v2) = match &args[1] {
-    Expr::List(items) if items.len() == 2 => match (&items[0], &items[1]) {
-      (Expr::Identifier(a), Expr::Identifier(b)) => (a.clone(), b.clone()),
-      _ => return None,
-    },
-    _ => return None,
-  };
-
-  // Linearity check: f must have zero second partial derivatives in v1, v2.
-  // Coefficients: a = ∂f/∂v1|origin, b = ∂f/∂v2|origin.
-  let zero_at = |expr: &Expr| -> Option<f64> {
-    let with_v1 =
-      crate::syntax::substitute_variable(expr, &v1, &Expr::Integer(0));
-    let with_v2 =
-      crate::syntax::substitute_variable(&with_v1, &v2, &Expr::Integer(0));
-    let evaluated = crate::evaluator::evaluate_expr_to_expr(&with_v2).ok()?;
-    crate::functions::math_ast::expr_to_f64(&evaluated)
-  };
-  let diff = |expr: &Expr, var: &str| -> Option<Expr> {
-    crate::functions::calculus_ast::differentiate_expr(expr, var).ok()
-  };
-  let df_dv1 = diff(f, &v1)?;
-  let df_dv2 = diff(f, &v2)?;
-  let d2f_dv1 = diff(&df_dv1, &v1)?;
-  let d2f_dv2 = diff(&df_dv2, &v2)?;
-  let d2f_mixed = diff(&df_dv1, &v2)?;
-  if zero_at(&d2f_dv1)? != 0.0
-    || zero_at(&d2f_dv2)? != 0.0
-    || zero_at(&d2f_mixed)? != 0.0
-  {
-    return None;
-  }
-  let a = zero_at(&df_dv1)?;
-  let b = zero_at(&df_dv2)?;
-  let c0 = zero_at(f)?;
-
-  // Constraint must be `g op c` where g = v1^2 + v2^2 (plus possible
-  // linear/constant term we leave out for now) and c is a real number.
-  let (g_expr, c_val) = match cons {
-    Expr::Comparison {
-      operands,
-      operators,
-    } if operands.len() == 2
-      && operators.len() == 1
-      && matches!(
-        operators[0],
-        ComparisonOp::LessEqual
-          | ComparisonOp::Less
-          | ComparisonOp::GreaterEqual
-          | ComparisonOp::Greater
-          | ComparisonOp::Equal
-      ) =>
-    {
-      let c = crate::functions::math_ast::expr_to_f64(&operands[1])?;
-      (operands[0].clone(), c)
-    }
-    Expr::FunctionCall {
-      name: cn,
-      args: cargs,
-    } if matches!(
-      cn.as_str(),
-      "LessEqual" | "Less" | "GreaterEqual" | "Greater" | "Equal"
-    ) && cargs.len() == 2 =>
-    {
-      let c = crate::functions::math_ast::expr_to_f64(&cargs[1])?;
-      (cargs[0].clone(), c)
-    }
-    _ => return None,
-  };
-  // Quadratic form: ∂²g/∂v1² = 2, ∂²g/∂v2² = 2, mixed = 0,
-  // and g(0,0) = 0, ∂g/∂v1(0,0) = 0, ∂g/∂v2(0,0) = 0.
-  let dg_dv1 = diff(&g_expr, &v1)?;
-  let dg_dv2 = diff(&g_expr, &v2)?;
-  let d2g_dv1 = diff(&dg_dv1, &v1)?;
-  let d2g_dv2 = diff(&dg_dv2, &v2)?;
-  let d2g_mixed = diff(&dg_dv1, &v2)?;
-  if zero_at(&d2g_dv1)? != 2.0
-    || zero_at(&d2g_dv2)? != 2.0
-    || zero_at(&d2g_mixed)? != 0.0
-    || zero_at(&dg_dv1)? != 0.0
-    || zero_at(&dg_dv2)? != 0.0
-    || zero_at(&g_expr)? != 0.0
-  {
-    return None;
-  }
-
-  // c_val is the upper (or lower) bound on g, equal to R^2.
-  if c_val < 0.0 {
-    return None;
-  }
-  let radius = c_val.sqrt();
-  let norm = (a * a + b * b).sqrt();
-  if norm == 0.0 {
-    // Constant objective: every feasible point is optimal; return c0 or {0, 0}.
-    return Some(match name {
-      "NMaxValue" | "NMinValue" => Expr::Real(c0),
-      _ => Expr::List(vec![Expr::Real(0.0), Expr::Real(0.0)].into()),
-    });
-  }
-  let max_val = c0 + radius * norm;
-  let min_val = c0 - radius * norm;
-  let max_pt = (radius * a / norm, radius * b / norm);
-  let min_pt = (-max_pt.0, -max_pt.1);
-
-  let result = match name {
-    "NMaxValue" => Expr::Real(max_val),
-    "NMinValue" => Expr::Real(min_val),
-    "NArgMax" => {
-      Expr::List(vec![Expr::Real(max_pt.0), Expr::Real(max_pt.1)].into())
-    }
-    "NArgMin" => {
-      Expr::List(vec![Expr::Real(min_pt.0), Expr::Real(min_pt.1)].into())
-    }
-    _ => return None,
-  };
-  Some(result)
-}
-
-/// Symbolic closed form for Minimize/Maximize on a linear objective with a
-/// disk constraint: `{a*v1 + b*v2 + c0, v1^2 + v2^2 <= R^2}`. Returns
-/// `{value, {v1 -> px, v2 -> py}}` evaluated through the AST evaluator so
-/// perfect-square radicals collapse to rationals.
-fn try_constrained_linear_disk_symbolic(
-  name: &str,
-  args: &[Expr],
-) -> Option<Expr> {
-  let (f, cons) = match &args[0] {
-    Expr::List(items) if items.len() == 2 => (&items[0], &items[1]),
-    _ => return None,
-  };
-  let (v1, v2) = match &args[1] {
-    Expr::List(items) if items.len() == 2 => match (&items[0], &items[1]) {
-      (Expr::Identifier(a), Expr::Identifier(b)) => (a.clone(), b.clone()),
-      _ => return None,
-    },
-    _ => return None,
-  };
-
-  let diff = |expr: &Expr, var: &str| -> Option<Expr> {
-    crate::functions::calculus_ast::differentiate_expr(expr, var).ok()
-  };
-  let zero_at = |expr: &Expr| -> Option<Expr> {
-    let with_v1 =
-      crate::syntax::substitute_variable(expr, &v1, &Expr::Integer(0));
-    let with_v2 =
-      crate::syntax::substitute_variable(&with_v1, &v2, &Expr::Integer(0));
-    crate::evaluator::evaluate_expr_to_expr(&with_v2).ok()
-  };
-
-  // Linearity check on f.
-  let df_dv1 = diff(f, &v1)?;
-  let df_dv2 = diff(f, &v2)?;
-  let d2_11 = diff(&df_dv1, &v1)?;
-  let d2_22 = diff(&df_dv2, &v2)?;
-  let d2_12 = diff(&df_dv1, &v2)?;
-  let is_zero = |e: &Expr| matches!(e, Expr::Integer(0));
-  if !is_zero(&zero_at(&d2_11)?)
-    || !is_zero(&zero_at(&d2_22)?)
-    || !is_zero(&zero_at(&d2_12)?)
-  {
-    return None;
-  }
-  let a_expr = zero_at(&df_dv1)?;
-  let b_expr = zero_at(&df_dv2)?;
-  let c0_expr = zero_at(f)?;
-
-  // Constraint: relational form with rhs equal to R^2.
-  let (g_expr, rhs) = match cons {
-    Expr::Comparison {
-      operands,
-      operators,
-    } if operands.len() == 2
-      && operators.len() == 1
-      && matches!(
-        operators[0],
-        ComparisonOp::LessEqual
-          | ComparisonOp::Less
-          | ComparisonOp::GreaterEqual
-          | ComparisonOp::Greater
-          | ComparisonOp::Equal
-      ) =>
-    {
-      (operands[0].clone(), operands[1].clone())
-    }
-    Expr::FunctionCall {
-      name: cn,
-      args: cargs,
-    } if matches!(
-      cn.as_str(),
-      "LessEqual" | "Less" | "GreaterEqual" | "Greater" | "Equal"
-    ) && cargs.len() == 2 =>
-    {
-      (cargs[0].clone(), cargs[1].clone())
-    }
-    _ => return None,
-  };
-
-  // Standard x^2+y^2 form check.
-  let dg_dv1 = diff(&g_expr, &v1)?;
-  let dg_dv2 = diff(&g_expr, &v2)?;
-  let d2g_11 = diff(&dg_dv1, &v1)?;
-  let d2g_22 = diff(&dg_dv2, &v2)?;
-  let d2g_12 = diff(&dg_dv1, &v2)?;
-  let is_two = |e: &Expr| matches!(e, Expr::Integer(2));
-  if !is_two(&zero_at(&d2g_11)?)
-    || !is_two(&zero_at(&d2g_22)?)
-    || !is_zero(&zero_at(&d2g_12)?)
-    || !is_zero(&zero_at(&dg_dv1)?)
-    || !is_zero(&zero_at(&dg_dv2)?)
-    || !is_zero(&zero_at(&g_expr)?)
-  {
-    return None;
-  }
-  let r2_expr = crate::evaluator::evaluate_expr_to_expr(&rhs).ok()?;
-
-  let eval = |e: Expr| -> Expr {
-    crate::evaluator::evaluate_expr_to_expr(&e).unwrap_or(Expr::Integer(0))
-  };
-  let plus = |x: Expr, y: Expr| -> Expr { eval(plus2(x, y)) };
-  let minus = |x: Expr, y: Expr| -> Expr { eval(minus2(x, y)) };
-  let times = |x: Expr, y: Expr| -> Expr { eval(times2(x, y)) };
-  let div = |x: Expr, y: Expr| -> Expr { eval(div2(x, y)) };
-  let neg = |x: Expr| -> Expr { eval(minus2(Expr::Integer(0), x)) };
-  let square = |x: Expr| -> Expr { times(x.clone(), x) };
-  let sqrt_e = |e: Expr| -> Expr { eval(call1("Sqrt", e)) };
-
-  let radius = sqrt_e(r2_expr);
-  let norm_sq = plus(square(a_expr.clone()), square(b_expr.clone()));
-  let norm = sqrt_e(norm_sq);
-  if matches!(&norm, Expr::Integer(0)) {
-    return None;
-  }
-
-  let want_max = name == "Maximize";
-  let r_times_norm = times(radius.clone(), norm.clone());
-  let value = if want_max {
-    plus(c0_expr.clone(), r_times_norm)
-  } else {
-    minus(c0_expr.clone(), r_times_norm)
-  };
-  let r_over_norm = div(radius, norm);
-  let x_coord = times(r_over_norm.clone(), a_expr);
-  let y_coord = times(r_over_norm, b_expr);
-  let (px, py) = if want_max {
-    (x_coord, y_coord)
-  } else {
-    (neg(x_coord), neg(y_coord))
-  };
-
-  let rule =
-    |var: &str, val: Expr| -> Expr { call("Rule", vec![id_expr(var), val]) };
-  let argmap = Expr::List(vec![rule(&v1, px), rule(&v2, py)].into());
-  Some(Expr::List(vec![value, argmap].into()))
 }
 
 /// Match `c0 + c1*Sin[...]` / `c0 + c1*Cos[...]` (rational c0, c1, with

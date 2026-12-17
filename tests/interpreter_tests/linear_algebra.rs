@@ -2025,6 +2025,7 @@ mod projection {
 
 mod eigenvalues {
   use super::*;
+  use crate::interpreter_tests::case_helpers::assert_case;
 
   // A real machine matrix lists a conjugate pair upper half first.
   #[test]
@@ -2116,6 +2117,20 @@ mod eigenvalues {
       )
       .unwrap(),
       "{4, 2}"
+    );
+  }
+
+  /// The search for integer eigenvalues does not try every number up to the
+  /// root of the determinant.
+  #[test]
+  fn eigenvalues_of_large_entries() {
+    assert_case(
+      "Eigenvalues[{{-20000000, 0, 20000000}, {0, 120000000, 0}, {20000000, 0, -40000000}}]",
+      "{120000000, 10000000*(-3 - Sqrt[5]), 10000000*(-3 + Sqrt[5])}",
+    );
+    assert_case(
+      "Eigenvalues[DiagonalMatrix[{10^9, 10^8 + 7, -3, 5}]]",
+      "{1000000000, 100000007, 5, -3}",
     );
   }
 

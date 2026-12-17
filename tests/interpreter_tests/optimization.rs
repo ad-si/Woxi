@@ -734,3 +734,301 @@ mod exact_without_constraints {
     }
   }
 }
+
+/// Issue #4061: exact optima under constraints.
+mod exact_with_constraints {
+  use super::*;
+
+  #[test]
+  fn polynomials() {
+    for (code, expected) in [
+      (
+        "Minimize[{x y, x^2 + y^2 <= 4}, {x, y}]",
+        "{-2, {x -> -Sqrt[2], y -> Sqrt[2]}}",
+      ),
+      (
+        "Maximize[{x y, x^2 + y^2 <= 4}, {x, y}]",
+        "{2, {x -> -Sqrt[2], y -> -Sqrt[2]}}",
+      ),
+      (
+        "Maximize[{x^2 + y^2, x^2 + y^2 <= 1}, {x, y}]",
+        "{1, {x -> 0, y -> -1}}",
+      ),
+      (
+        "Minimize[{x y, -1 <= x <= 1, -1 <= y <= 1}, {x, y}]",
+        "{-1, {x -> -1, y -> 1}}",
+      ),
+      (
+        "Minimize[{x + y, x^2 + y^2 == 2}, {x, y}]",
+        "{-2, {x -> -1, y -> -1}}",
+      ),
+      (
+        "Minimize[{x^2 + y^2, x y >= 1}, {x, y}]",
+        "{2, {x -> -1, y -> -1}}",
+      ),
+      (
+        "Minimize[{(x - 3)^2 + (y - 2)^2, x^2 + y^2 <= 1}, {x, y}]",
+        "{(-2 + 2/Sqrt[13])^2 + (-3 + 3/Sqrt[13])^2, {x -> 3/Sqrt[13], y -> 2/Sqrt[13]}}",
+      ),
+      (
+        "Minimize[{(x - 3)^2 + (y - 2)^2, x + y <= 1, x >= 0, y >= 0}, {x, y}]",
+        "{8, {x -> 1, y -> 0}}",
+      ),
+      (
+        "Maximize[{x + y + z, x^2 + y^2 + z^2 <= 1}, {x, y, z}]",
+        "{Sqrt[3], {x -> 1/Sqrt[3], y -> 1/Sqrt[3], z -> 1/Sqrt[3]}}",
+      ),
+      (
+        "Maximize[{x y z, x + y + z == 1, x >= 0, y >= 0, z >= 0}, {x, y, z}]",
+        "{1/27, {x -> 1/3, y -> 1/3, z -> 1/3}}",
+      ),
+      (
+        "Minimize[{x, x^2 + y^2 <= 1, y >= 1/2}, {x, y}]",
+        "{-1/2*Sqrt[3], {x -> -1/2*Sqrt[3], y -> 1/2}}",
+      ),
+      (
+        "Minimize[{x^2 y, x^2 + y^2 == 3}, {x, y}]",
+        "{-2, {x -> -Sqrt[2], y -> -1}}",
+      ),
+      (
+        "Minimize[{x/y, 1 <= x <= 2, 1 <= y <= 3}, {x, y}]",
+        "{1/3, {x -> 1, y -> 3}}",
+      ),
+      ("MaxValue[{x y, x^2 + y^2 <= 4}, {x, y}]", "2"),
+      (
+        "ArgMin[{x y, x^2 + y^2 <= 4}, {x, y}]",
+        "{-Sqrt[2], Sqrt[2]}",
+      ),
+    ] {
+      assert_case(code, expected);
+    }
+  }
+
+  /// The points of an optimum of higher degree are `Root` objects.
+  #[test]
+  fn roots() {
+    assert_case(
+      "ArgMax[{x^2 + 2 x - 3 y, x^2 + y^2 <= 1, x + y >= 0}, {x, y}][[1]]",
+      "Root[-4 - 8*#1 + 9*#1^2 + 8*#1^3 + 4*#1^4 & , 2, 0]",
+    );
+    assert_near(
+      "N[Minimize[{x^2 + 4 x y + 2 y^2 + x, x^2 + y^2 <= 4}, {x, y}]]",
+      "{-3.8445383857, {x -> -1.6192428382, y -> 1.1739048645}}",
+      1e-8,
+    );
+  }
+
+  /// The set where two constraints touch is a single point.
+  #[test]
+  fn touching_constraints() {
+    for (code, expected) in [
+      (
+        "Minimize[{x - 3 y, x^2 + y^2 <= 1, x <= -1}, {x, y}]",
+        "{-1, {x -> -1, y -> 0}}",
+      ),
+      (
+        "Minimize[{-4 x - 4 y, x^2 + y^2 <= 9, 3 y == y^2}, {x, y}]",
+        "{-12, {x -> 0, y -> 3}}",
+      ),
+    ] {
+      assert_case(code, expected);
+    }
+  }
+
+  #[test]
+  fn kinks_and_alternatives() {
+    for (code, expected) in [
+      (
+        "Minimize[{Abs[x - y] + (x - 2)^2, x^2 + y^2 <= 2}, {x, y}]",
+        "{1, {x -> 1, y -> 1}}",
+      ),
+      (
+        "Minimize[{Max[x, y], x + y >= 2}, {x, y}]",
+        "{1, {x -> 1, y -> 1}}",
+      ),
+      (
+        "Minimize[Max[x, y] + x^2 + y^2, {x, y}]",
+        "{-1/8, {x -> -1/4, y -> -1/4}}",
+      ),
+      (
+        "Minimize[{x^2 + y^2, x + y >= 1 || x - y >= 3}, {x, y}]",
+        "{1/2, {x -> 1/2, y -> 1/2}}",
+      ),
+      (
+        "Minimize[{x + y, x^2 + y^2 <= 1 || (x - 4)^2 + y^2 <= 1}, {x, y}]",
+        "{-Sqrt[2], {x -> -(1/Sqrt[2]), y -> -(1/Sqrt[2])}}",
+      ),
+    ] {
+      assert_case(code, expected);
+    }
+  }
+
+  const NO_MINIMUM: &str = "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.";
+  const NO_MAXIMUM: &str = "Maximize::natt: The maximum is not attained at any point satisfying the given constraints.";
+
+  #[test]
+  fn unbounded() {
+    for code in [
+      "Minimize[{-x - y, x >= 0, y >= 0}, {x, y}]",
+      "Minimize[{-x - y, x - 2 y <= 3, x >= 0, y >= 0}, {x, y}]",
+      "Minimize[{x + y, x <= y^2}, {x, y}]",
+      "Minimize[{x + y, x^2 + y^2 >= 1}, {x, y}]",
+    ] {
+      assert_message(
+        code,
+        "{-Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+        NO_MINIMUM,
+      );
+    }
+    for (code, value, message) in [
+      (
+        "Minimize[{1/(x - 1), x < 1}, x]",
+        "{-Infinity, {x -> 1}}",
+        NO_MINIMUM,
+      ),
+      (
+        "Minimize[{1/((x - 1) (x - 2)), 0 <= x <= 5}, x]",
+        "{-Infinity, {x -> 1}}",
+        NO_MINIMUM,
+      ),
+      (
+        "Minimize[{Log[x], 0 < x < 1}, x]",
+        "{-Infinity, {x -> 0}}",
+        NO_MINIMUM,
+      ),
+      (
+        "Maximize[{1/(x - 1), x > 1}, x]",
+        "{Infinity, {x -> 1}}",
+        NO_MAXIMUM,
+      ),
+      (
+        "Minimize[{E^x, x < 0}, x]",
+        "{0, {x -> -Infinity}}",
+        NO_MINIMUM,
+      ),
+      (
+        "Minimize[{-x^2, (x >= 2 || x <= -3) && x < 5}, x]",
+        "{-Infinity, {x -> -Infinity}}",
+        NO_MINIMUM,
+      ),
+    ] {
+      assert_message(code, value, message);
+    }
+  }
+
+  #[test]
+  fn contradictory_constraints() {
+    for (code, value, message) in [
+      (
+        "Minimize[{x + y, x + y >= 1, x + y <= 0}, {x, y}]",
+        "{Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+        "Minimize::infeas: There are no values of {x, y} for which the constraints x + y >= 1 && x + y <= 0 are satisfied and the objective function x + y is real valued.",
+      ),
+      (
+        "Maximize[{x + y, x^2 + y^2 <= 4, x y >= 3}, {x, y}]",
+        "{-Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+        "Maximize::infeas: There are no values of {x, y} for which the constraints x^2 + y^2 <= 4 && x*y >= 3 are satisfied and the objective function x + y is real valued.",
+      ),
+      (
+        "Minimize[{x, x > 3, x < 2}, x]",
+        "{Infinity, {x -> Indeterminate}}",
+        "Minimize::infeas: There are no values of {x} for which the constraints x > 3 && x < 2 are satisfied and the objective function x is real valued.",
+      ),
+      (
+        "Minimize[{x, 3 <= 1}, x]",
+        "{Infinity, {x -> Indeterminate}}",
+        "Minimize::infeas: There are no values of {x} for which the constraints False are satisfied and the objective function x is real valued.",
+      ),
+    ] {
+      assert_message(code, value, message);
+    }
+  }
+
+  #[test]
+  fn open_region() {
+    for (code, value, message) in [
+      (
+        "Maximize[{x - y, x^2 + y^2 < 1}, {x, y}]",
+        "{Sqrt[2], {x -> 1/Sqrt[2], y -> -(1/Sqrt[2])}}",
+        "Maximize::wksol: Warning: there is no maximum in the region in which the objective function is defined and the constraints are satisfied; a result on the boundary will be returned.",
+      ),
+      (
+        "Maximize[{Sin[x]/x, 0 < x < 1}, x]",
+        "{1, {x -> 0}}",
+        "Maximize::wksol: Warning: there is no maximum in the region in which the objective function is defined and the constraints are satisfied; a result on the boundary will be returned.",
+      ),
+      (
+        "Minimize[{x^2, x != 0}, x]",
+        "{0, {x -> 0}}",
+        "Minimize::wksol: Warning: there is no minimum in the region in which the objective function is defined and the constraints are satisfied; returning a result on the boundary.",
+      ),
+    ] {
+      assert_message(code, value, message);
+    }
+  }
+
+  #[test]
+  fn one_variable() {
+    for (code, expected) in [
+      (
+        "Minimize[{Abs[x - 1] + Abs[x - 2] + Abs[x - 6], -20 <= x <= 20}, x]",
+        "{5, {x -> 2}}",
+      ),
+      (
+        "Minimize[{Abs[x^2 - 2], 0 <= x <= 5}, x]",
+        "{0, {x -> Sqrt[2]}}",
+      ),
+      (
+        "Minimize[{Abs[x - 1] Abs[x + 2], -5 <= x <= 5}, x]",
+        "{0, {x -> -2}}",
+      ),
+      ("Minimize[{x^2, x >= Pi}, x]", "{Pi^2, {x -> Pi}}"),
+      (
+        "Minimize[{x, x^2 >= 2, x >= 0}, x]",
+        "{Sqrt[2], {x -> Sqrt[2]}}",
+      ),
+      (
+        "Minimize[{x^3 - x, x^2 == 2}, x]",
+        "{-Sqrt[2], {x -> -Sqrt[2]}}",
+      ),
+      ("Minimize[{x^2, (x >= 2 || x <= -3)}, x]", "{4, {x -> 2}}"),
+      ("Minimize[{x Log[x], x > 0}, x]", "{-E^(-1), {x -> E^(-1)}}"),
+      (
+        "Minimize[{x - 2 Sin[x], 0 <= x <= Pi}, x]",
+        "{-Sqrt[3] + Pi/3, {x -> Pi/3}}",
+      ),
+      (
+        "Minimize[{x^4 - 3 x^3 + x, x >= 0}, x]",
+        "{Root[1 - 9*#1^2 + 4*#1^3 & , 3, 0] - 3*Root[1 - 9*#1^2 + 4*#1^3 & , 3, 0]^3 + Root[1 - 9*#1^2 + 4*#1^3 & , 3, 0]^4, {x -> Root[1 - 9*#1^2 + 4*#1^3 & , 3, 0]}}",
+      ),
+    ] {
+      assert_case(code, expected);
+    }
+  }
+
+  /// All the periods within the bounds count, and the first optimal one is
+  /// reported.
+  #[test]
+  fn periodic_objective() {
+    for (code, expected) in [
+      (
+        "Minimize[{Sin[x], 100 <= x <= 120}, x]",
+        "{-1, {x -> (67*Pi)/2}}",
+      ),
+      (
+        "Minimize[{Cos[x], -10 <= x <= 10}, x]",
+        "{-1, {x -> -3*Pi}}",
+      ),
+    ] {
+      assert_case(code, expected);
+    }
+  }
+
+  #[test]
+  fn parametric_radius() {
+    assert_case(
+      "MaxValue[{x + y, x^2 + y^2 <= r^2}, {x, y}]",
+      "Sqrt[2]*Sqrt[r^2]",
+    );
+  }
+}

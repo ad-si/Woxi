@@ -11,10 +11,10 @@
 
 use super::coefficient::expr_contains_identifier;
 use super::nonlinear_program::{NonlinearProgram, Optimum};
-use super::solve::{NumNode, compile_numeric};
+use super::solve::{NumNode, compile_numeric, substitute_expr};
 use crate::evaluator::evaluate_function_call_ast;
 use crate::functions::math_ast::{contains_inexact_real, try_eval_to_f64};
-use crate::syntax::{ComparisonOp, Expr};
+use crate::syntax::{BinaryOperator, ComparisonOp, Expr, UnaryOperator};
 
 /// A comparison `left op right`.
 pub(super) type Comparison = (Expr, ComparisonOp, Expr);
@@ -25,11 +25,16 @@ pub(super) enum ExactMinimum {
   /// The infimum, which the objective only tends to far out.
   Infimum(Expr),
   Unbounded,
+  /// The search found no point that satisfies the constraints.
+  Empty,
   Unknown,
 }
 
 /// Largest product of the degrees of the equations to solve exactly.
 const MAX_DEGREE_PRODUCT: usize = 64;
+
+/// Most pieces to split a problem with `Abs`, `Max` and `Min` into.
+const MAX_PIECES: usize = 64;
 
 fn eval(name: &str, args: &[Expr]) -> Option<Expr> {
   evaluate_function_call_ast(name, args).ok()
@@ -60,16 +65,197 @@ fn at_value(e: &Expr, var: &str, value: &Expr) -> Option<Expr> {
   .ok()
 }
 
-/// The global minimum of `f` under `comparisons`, strict ones taken as their
-/// closure. The problem has to be exact, and the objective and the
-/// constraints rational functions of `vars`.
+/// The global minimum of `f` where all the comparisons of one of `branches`
+/// hold, strict ones taken as their closure. The problem has to be exact, and
+/// the objective and the constraints rational functions of `vars`, except for
+/// `Abs`, `Max` and `Min`.
 pub(super) fn exact_minimum(
   f: &Expr,
-  comparisons: &[Comparison],
+  branches: &[Vec<Comparison>],
   vars: &[String],
 ) -> ExactMinimum {
-  crate::quietly(|| Problem::new(f, comparisons, vars).map(|p| p.minimum()))
-    .unwrap_or(ExactMinimum::Unknown)
+  crate::quietly(|| {
+    let mut pieces = Vec::new();
+    for branch in branches {
+      if split_at_kinks(f.clone(), branch.clone(), vars, &mut pieces).is_none()
+      {
+        return ExactMinimum::Unknown;
+      }
+    }
+    let mut best: Option<(f64, Vec<f64>, ExactMinimum)> = None;
+    // The least value of a piece without an exact answer.
+    let mut doubtful = f64::INFINITY;
+    for (f, comparisons) in &pieces {
+      let Some(problem) = Problem::new(f, comparisons, vars) else {
+        return ExactMinimum::Unknown;
+      };
+      let ends = problem.program.minimize_global();
+      let end = problem.minimum(&ends);
+      let (value, place) = match &end {
+        ExactMinimum::Unbounded => return end,
+        ExactMinimum::Empty => continue,
+        ExactMinimum::Unknown => {
+          let least = ends.first().map_or(f64::NEG_INFINITY, |e| e.value);
+          doubtful = doubtful.min(least);
+          continue;
+        }
+        ExactMinimum::Infimum(value) => (try_eval_to_f64(value), None),
+        ExactMinimum::Attained(point) => {
+          let place: Option<Vec<f64>> =
+            point.iter().map(try_eval_to_f64).collect();
+          (place.as_ref().map(|x| problem.program.value(x)), place)
+        }
+      };
+      let Some(value) = value else {
+        return ExactMinimum::Unknown;
+      };
+      // An infimum counts only below all the values that are attained.
+      let place = place.unwrap_or_else(|| vec![f64::INFINITY; vars.len()]);
+      let slack = 1e-10 * value.abs().max(1.0);
+      if best.as_ref().is_none_or(|(least, at, _)| {
+        value < least - slack || (value <= least + slack && place < *at)
+      }) {
+        best = Some((value, place, end));
+      }
+    }
+    match best {
+      None if doubtful.is_finite() => ExactMinimum::Unknown,
+      None => ExactMinimum::Empty,
+      // The doubtful value is off by the tolerance of the search.
+      Some((value, _, _))
+        if doubtful <= value + 1e-4 * value.abs().max(1.0) =>
+      {
+        ExactMinimum::Unknown
+      }
+      Some((_, _, end)) => end,
+    }
+  })
+}
+
+/// Whether the constraints contradict each other: one of them fails all over
+/// the region the others leave.
+pub(super) fn is_contradiction(
+  comparisons: &[Comparison],
+  vars: &[String],
+) -> bool {
+  (0..comparisons.len()).any(|i| {
+    let (left, op, right) = &comparisons[i];
+    let mut others = comparisons.to_vec();
+    others.remove(i);
+    let sides = match op {
+      ComparisonOp::Less | ComparisonOp::LessEqual => vec![(left, right)],
+      ComparisonOp::Greater | ComparisonOp::GreaterEqual => {
+        vec![(right, left)]
+      }
+      _ => vec![(left, right), (right, left)],
+    };
+    sides.into_iter().any(|(small, big)| {
+      let Some(excess) = difference(small, big) else {
+        return false;
+      };
+      let ExactMinimum::Attained(point) =
+        exact_minimum(&excess, std::slice::from_ref(&others), vars)
+      else {
+        return false;
+      };
+      let mut least = excess;
+      for (v, x) in vars.iter().zip(&point) {
+        least = match at_value(&least, v, x) {
+          Some(least) => least,
+          None => return false,
+        };
+      }
+      try_eval_to_f64(&least).is_some_and(|v| v > 1e-9)
+    })
+  })
+}
+
+/// The problem with each `Abs`, `Max` and `Min` of the variables replaced by
+/// what it is on the region the added comparisons describe.
+pub(super) fn split_at_kinks(
+  f: Expr,
+  comparisons: Vec<Comparison>,
+  vars: &[String],
+  pieces: &mut Vec<(Expr, Vec<Comparison>)>,
+) -> Option<()> {
+  let kink = std::iter::once(&f)
+    .chain(comparisons.iter().flat_map(|(l, _, r)| [l, r]))
+    .find_map(|e| innermost_kink(e, vars))
+    .cloned();
+  let Some(kink) = kink else {
+    pieces.push((f, comparisons));
+    return (pieces.len() <= MAX_PIECES).then_some(());
+  };
+  let Expr::FunctionCall { name, args } = &kink else {
+    return None;
+  };
+  let zero = Expr::Integer(0);
+  let branches: Vec<(Expr, Vec<Comparison>)> = if name == "Abs" {
+    let g = &args[0];
+    vec![
+      (
+        g.clone(),
+        vec![(g.clone(), ComparisonOp::GreaterEqual, zero.clone())],
+      ),
+      (
+        eval("Minus", std::slice::from_ref(g))?,
+        vec![(g.clone(), ComparisonOp::LessEqual, zero)],
+      ),
+    ]
+  } else {
+    let op = if name == "Max" {
+      ComparisonOp::GreaterEqual
+    } else {
+      ComparisonOp::LessEqual
+    };
+    (0..args.len())
+      .map(|i| {
+        let beats = (0..args.len())
+          .filter(|&j| j != i)
+          .map(|j| (args[i].clone(), op, args[j].clone()))
+          .collect();
+        (args[i].clone(), beats)
+      })
+      .collect()
+  };
+  for (value, conditions) in branches {
+    let replace = |e: &Expr| {
+      crate::evaluator::evaluate_expr_to_expr(&substitute_expr(
+        e, &kink, &value,
+      ))
+      .ok()
+    };
+    let mut reduced = Vec::with_capacity(comparisons.len() + conditions.len());
+    for (l, op, r) in &comparisons {
+      reduced.push((replace(l)?, *op, replace(r)?));
+    }
+    reduced.extend(conditions);
+    split_at_kinks(replace(&f)?, reduced, vars, pieces)?;
+  }
+  Some(())
+}
+
+/// An `Abs`, `Max` or `Min` of the variables with no other inside.
+fn innermost_kink<'e>(e: &'e Expr, vars: &[String]) -> Option<&'e Expr> {
+  match e {
+    Expr::FunctionCall { name, args } => args
+      .iter()
+      .find_map(|a| innermost_kink(a, vars))
+      .or_else(|| {
+        let kinked = match name.as_str() {
+          "Abs" => args.len() == 1,
+          "Max" | "Min" => args.len() > 1,
+          _ => false,
+        };
+        (kinked && vars.iter().any(|v| expr_contains_identifier(e, v)))
+          .then_some(e)
+      }),
+    Expr::BinaryOp { left, right, .. } => {
+      innermost_kink(left, vars).or_else(|| innermost_kink(right, vars))
+    }
+    Expr::UnaryOp { operand, .. } => innermost_kink(operand, vars),
+    _ => None,
+  }
 }
 
 struct Problem<'a> {
@@ -92,6 +278,13 @@ impl<'a> Problem<'a> {
     {
       return None;
     }
+    if !is_rational_in(f, vars)
+      || comparisons
+        .iter()
+        .any(|(l, _, r)| !is_rational_in(l, vars) || !is_rational_in(r, vars))
+    {
+      return None;
+    }
     let borrowed: Vec<(&Expr, ComparisonOp, &Expr)> =
       comparisons.iter().map(|(l, op, r)| (l, *op, r)).collect();
     let program = NonlinearProgram::new(f, false, &borrowed, vars)?;
@@ -110,19 +303,22 @@ impl<'a> Problem<'a> {
       })
   }
 
-  fn minimum(&self) -> ExactMinimum {
+  /// The minimum out of the `ends` of the numeric search.
+  fn minimum(&self, ends: &[Optimum]) -> ExactMinimum {
     // A variable nothing depends on is 0.
     if let Some(i) = self.vars.iter().position(|v| !self.mentions(v)) {
       return self.with_fixed(i, &Expr::Integer(0));
     }
-    let ends = self.program.minimize_global();
     let Some(best) = ends.first() else {
-      return ExactMinimum::Unknown;
+      return ExactMinimum::Empty;
     };
     if best.unbounded {
       return ExactMinimum::Unbounded;
     }
-    if !best.feasible() || !best.value.is_finite() {
+    if !best.feasible() {
+      return ExactMinimum::Empty;
+    }
+    if !best.value.is_finite() {
       return ExactMinimum::Unknown;
     }
     let slack = 1e-8 * best.value.abs().max(1.0);
@@ -166,7 +362,7 @@ impl<'a> Problem<'a> {
     let Some(problem) = Problem::new(&f, &comparisons, &rest) else {
       return ExactMinimum::Unknown;
     };
-    match problem.minimum() {
+    match problem.minimum(&problem.program.minimize_global()) {
       ExactMinimum::Attained(mut point) => {
         point.insert(i, value.clone());
         ExactMinimum::Attained(point)
@@ -278,7 +474,11 @@ impl<'a> Problem<'a> {
     let mut order: Vec<&Comparison> = self.comparisons.iter().collect();
     order.sort_by_key(|(_, op, _)| *op != ComparisonOp::Equal);
     let mut active: Vec<Expr> = Vec::new();
+    let mut dependent: Vec<Expr> = Vec::new();
     let mut basis: Vec<Vec<f64>> = Vec::new();
+    // Where curves merely touch, the tolerance of the numeric search lets it
+    // slip further from the point they share.
+    let mut slack = 1e-6;
     for (l, op, r) in order {
       let value = |e: &Expr| compile_numeric(e, self.vars).map(|c| c.eval(x));
       let (a, b) = (value(l)?, value(r)?);
@@ -297,7 +497,14 @@ impl<'a> Problem<'a> {
         }
       }
       let left = norm(&g);
-      if size == 0.0 || left <= 1e-6 * size {
+      if size == 0.0 {
+        continue;
+      }
+      if left <= 1e-3 * size {
+        slack = 1e-3;
+      }
+      if left <= 1e-6 * size {
+        dependent.push(p);
         continue;
       }
       for g in &mut g {
@@ -309,63 +516,90 @@ impl<'a> Problem<'a> {
         break;
       }
     }
-    let mut equations = active.clone();
-    if active.len() < n {
-      let rows: Vec<Vec<Expr>> = std::iter::once(self.f)
-        .chain(&active)
-        .map(|e| {
-          self
-            .vars
-            .iter()
-            .map(|v| derivative(e, v))
-            .collect::<Option<_>>()
-        })
-        .collect::<Option<_>>()?;
-      for columns in subsets(n, rows.len()) {
-        let minor = if rows.len() == 1 {
-          rows[0][columns[0]].clone()
-        } else {
-          let matrix: Vec<Expr> = rows
-            .iter()
-            .map(|row| {
-              Expr::List(columns.iter().map(|&c| row[c].clone()).collect())
-            })
-            .collect();
-          eval("Det", &[Expr::List(matrix.into())])?
-        };
-        equations.push(numerator(minor)?);
-      }
-    }
+    let solve = |gradients: &[&Expr], mut equations: Vec<Expr>| {
+      equations.extend(self.dependence(gradients)?);
+      let point = self.common_zero(&equations, x)?;
+      self.confirmed(&point, end, slack).then_some(point)
+    };
+    let with_objective: Vec<&Expr> =
+      std::iter::once(self.f).chain(&active).collect();
+    solve(&with_objective, active.clone()).or_else(|| {
+      dependent.iter().find_map(|d| {
+        let all: Vec<&Expr> = active.iter().chain([d]).collect();
+        solve(&all, all.iter().map(|&e| e.clone()).collect())
+      })
+    })
+  }
+
+  /// The equations for the gradients of `functions` to be linearly
+  /// dependent: the minors of the matrix they form.
+  fn dependence(&self, functions: &[&Expr]) -> Option<Vec<Expr>> {
+    let rows: Vec<Vec<Expr>> = functions
+      .iter()
+      .map(|e| {
+        self
+          .vars
+          .iter()
+          .map(|v| derivative(e, v))
+          .collect::<Option<_>>()
+      })
+      .collect::<Option<_>>()?;
+    subsets(self.vars.len(), rows.len())
+      .into_iter()
+      .map(|columns| {
+        if rows.len() == 1 {
+          return numerator(rows[0][columns[0]].clone());
+        }
+        let matrix: Vec<Expr> = rows
+          .iter()
+          .map(|row| {
+            Expr::List(columns.iter().map(|&c| row[c].clone()).collect())
+          })
+          .collect();
+        numerator(eval("Det", &[Expr::List(matrix.into())])?)
+      })
+      .collect()
+  }
+
+  /// The common zero of `equations` next to `x`.
+  fn common_zero(&self, equations: &[Expr], x: &[f64]) -> Option<Vec<Expr>> {
     let mut system = Vec::new();
     for e in equations {
-      if matches!(e, Expr::Integer(0)) {
-        continue;
+      if !matches!(e, Expr::Integer(0)) {
+        system.push(vanishing_factor(e, self.vars, x)?);
       }
-      system.push(vanishing_factor(&e, self.vars, x)?);
     }
     let mut degrees: Vec<usize> = system
       .iter()
       .map(|e| total_degree(e, self.vars))
       .collect::<Option<_>>()?;
     degrees.sort_unstable();
-    if degrees.iter().take(n).product::<usize>() > MAX_DEGREE_PRODUCT {
+    if degrees.iter().take(self.vars.len()).product::<usize>()
+      > MAX_DEGREE_PRODUCT
+    {
       return None;
     }
-    let point = self.separate(&system, x)?;
-    self.confirmed(&point, end).then_some(point)
+    self.separate(&system, x)
   }
 
   /// The coordinates of the common zero of `system` next to `x`.
   fn separate(&self, system: &[Expr], x: &[f64]) -> Option<Vec<Expr>> {
     let n = self.vars.len();
     let mut point: Vec<Expr> = Vec::with_capacity(n);
-    // The basis that ends in the first variable, for the others in terms of
-    // a first one that is a `Root` object.
+    // The basis that ends in the first variable and that variable's own
+    // polynomial, for the others in terms of a first one that is a `Root`
+    // object.
     let mut first_basis: Vec<Expr> = Vec::new();
+    let mut first_polynomial = Expr::Integer(0);
     for i in 0..n {
       if matches!(point.first(), Some(root) if is_root_object(root))
-        && let Some(value) =
-          self.in_terms_of_first(i, &first_basis, &point[0], x[i])
+        && let Some(value) = self.in_terms_of_first(
+          i,
+          &first_basis,
+          &first_polynomial,
+          &point[0],
+          x[i],
+        )
       {
         point.push(value);
         continue;
@@ -391,9 +625,12 @@ impl<'a> Problem<'a> {
           .enumerate()
           .all(|(j, v)| expr_contains_identifier(p, v) == (j == i))
       })?;
-      point.push(real_root_near(own, &self.vars[i], x[i])?);
+      let own =
+        vanishing_factor(own, &self.vars[i..=i], std::slice::from_ref(&x[i]))?;
+      point.push(real_root_near(&own, &self.vars[i], x[i])?);
       if i == 0 {
         first_basis = basis.to_vec();
+        first_polynomial = own;
       }
     }
     Some(point)
@@ -405,6 +642,7 @@ impl<'a> Problem<'a> {
     &self,
     i: usize,
     basis: &[Expr],
+    first_polynomial: &Expr,
     first: &Expr,
     near: f64,
   ) -> Option<Expr> {
@@ -425,14 +663,18 @@ impl<'a> Problem<'a> {
         "Expand",
         &[eval("Divide", &[eval("Minus", &[rest])?, slope])?],
       )?;
+      let value = eval(
+        "PolynomialRemainder",
+        &[value, first_polynomial.clone(), symbol(&self.vars[0])],
+      )?;
       let value = at_value(&value, &self.vars[0], first)?;
       close(try_eval_to_f64(&value)?, near).then_some(value)
     })
   }
 
   /// Whether the exact point satisfies the constraints and has the value of
-  /// the numeric minimum.
-  fn confirmed(&self, point: &[Expr], end: &Optimum) -> bool {
+  /// the numeric minimum, up to `slack`.
+  fn confirmed(&self, point: &[Expr], end: &Optimum, slack: f64) -> bool {
     let Some(x) = point
       .iter()
       .map(try_eval_to_f64)
@@ -442,8 +684,47 @@ impl<'a> Problem<'a> {
     };
     let scale = end.value.abs().max(1.0);
     self.program.violation(&x) <= 1e-9
-      && (self.program.value(&x) - end.value).abs() <= 1e-6 * scale
+      && (self.program.value(&x) - end.value).abs() <= slack * scale
   }
+}
+
+/// Whether `e` is put together from `vars` and constants by arithmetic alone.
+fn is_rational_in(e: &Expr, vars: &[String]) -> bool {
+  let constant =
+    |e: &Expr| !vars.iter().any(|v| expr_contains_identifier(e, v));
+  let integer = |e: &Expr| {
+    matches!(e, Expr::Integer(_))
+      || matches!(e, Expr::UnaryOp { operand, .. }
+        if matches!(operand.as_ref(), Expr::Integer(_)))
+  };
+  constant(e)
+    || match e {
+      Expr::Identifier(_) => true,
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "Plus" | "Times" | "Subtract" | "Minus" | "Divide" => {
+          args.iter().all(|a| is_rational_in(a, vars))
+        }
+        "Power" => {
+          args.len() == 2 && is_rational_in(&args[0], vars) && integer(&args[1])
+        }
+        _ => false,
+      },
+      Expr::BinaryOp { op, left, right } => match op {
+        BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide => {
+          is_rational_in(left, vars) && is_rational_in(right, vars)
+        }
+        BinaryOperator::Power => is_rational_in(left, vars) && integer(right),
+        _ => false,
+      },
+      Expr::UnaryOp {
+        op: UnaryOperator::Minus,
+        operand,
+      } => is_rational_in(operand, vars),
+      _ => false,
+    }
 }
 
 fn norm(v: &[f64]) -> f64 {
@@ -515,7 +796,7 @@ fn vanishing_factor(p: &Expr, vars: &[String], x: &[f64]) -> Option<Expr> {
       .iter()
       .map(|&(i, d)| d.abs() * x[i].abs().max(1.0))
       .sum();
-    if value.abs() <= 1e-5 * slope || value.abs() <= 1e-9 {
+    if value.abs() <= 1e-4 * slope || value.abs() <= 1e-9 {
       kept.push(base.clone());
     }
   }
@@ -528,9 +809,7 @@ fn vanishing_factor(p: &Expr, vars: &[String], x: &[f64]) -> Option<Expr> {
 
 /// The real root of the polynomial `p` next to `near`.
 fn real_root_near(p: &Expr, var: &str, near: f64) -> Option<Expr> {
-  let own = [var.to_string()];
-  let p = vanishing_factor(p, &own, &[near])?;
-  let equation = eval("Equal", &[p, Expr::Integer(0)])?;
+  let equation = eval("Equal", &[p.clone(), Expr::Integer(0)])?;
   let Expr::List(ref solutions) =
     eval("SolveValues", &[equation, symbol(var), symbol("Reals")])?
   else {
