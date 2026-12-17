@@ -2886,7 +2886,7 @@ DerivativeFilter,"",🚫,,8.0,2889
 DifferenceDelta,"Compute the forward difference of an expression",✅,pure,7.0,2889
 GraphPeriphery,"Vertices with maximum eccentricity",✅,1,8.0,2889
 HankelMatrix,"Hankel matrix from a list",✅,none,6.0,2889
-MaxLimit,"Compute the largest limiting value from above",✅,pure,11.2,2889
+MaxLimit,"Limit superior: the largest limiting value from either side",✅,pure,11.2,2889
 QueueingNetworkProcess,"",🚫,,9.0,2889
 ReadLine,"Read a single line from a stream or file",✅,io,10.0,2889
 DeviceRead,"",🚫,,10.0,2894
@@ -2930,7 +2930,7 @@ StringEndsQ,"Checks if a string ends with a specific substring; supports the one
 DiffusionPDETerm,"Represents a diffusion PDE term div(c*grad(u))",✅,pure,12.2,2944
 FindGraphIsomorphism,"Finds vertex mapping between isomorphic graphs",✅,pure,8.0,2944
 FindSpanningTree,"Finds a minimum spanning tree of a graph using Kruskal's algorithm",✅,pure,10.0,2944
-MinLimit,"Compute the smallest limiting value from below",✅,pure,11.2,2944
+MinLimit,"Limit inferior: the smallest limiting value from either side",✅,pure,11.2,2944
 NormalizedSquaredEuclideanDistance,"Normalized squared Euclidean distance between vectors",✅,1,8.0,2944
 PermutationPower,"Power of a permutation",✅,1,8.0,2944
 RegionWithin,"Tests if one geometric region is contained within another",✅,pure,11.1,2944

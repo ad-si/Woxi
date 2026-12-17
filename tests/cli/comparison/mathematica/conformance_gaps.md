@@ -2999,6 +2999,35 @@ woxi eval 'Order[(m - s^2/2) t, (s^2 t)/2]'             # 1
 `Order` (`compare_exprs`) answers the other way round (verified
 2026-12-10).
 
+### Limits of powers of zero, `MaxLimit` of non-real functions
+
+```sh
+wolframscript -code 'Limit[0^(t - Sin[t]), t -> 0, Direction -> "FromAbove"]'  # 1
+woxi eval 'Limit[0^(t - Sin[t]), t -> 0, Direction -> "FromAbove"]'            # 0
+
+wolframscript -code 'Limit[Abs[0^t], t -> 0, Direction -> "FromBelow"]'  # ComplexInfinity
+woxi eval 'Limit[Abs[0^t], t -> 0, Direction -> "FromBelow"]'            # Infinity
+
+wolframscript -code 'Limit[0^(I t), t -> 1]'  # E^((2*I)*Interval[{0, Pi}])
+woxi eval 'Limit[0^(I t), t -> 1]'            # Indeterminate
+
+wolframscript -code 'Limit[0^Sqrt[t], t -> 0]'  # unevaluated
+woxi eval 'Limit[0^Sqrt[t], t -> 0]'            # Indeterminate
+
+wolframscript -code 'Limit[0^(Sqrt[a] + t), t -> 0]'  # 0^Sqrt[a]
+woxi eval 'Limit[0^(Sqrt[a] + t), t -> 0]'
+# ConditionalExpression[0^Sqrt[a], Re[Sqrt[a]] > 0]
+
+wolframscript -code 'MaxLimit[Sqrt[x], x -> 0]'  # MaxLimit::compl, unevaluated
+woxi eval 'MaxLimit[Sqrt[x], x -> 0]'            # 0
+```
+
+The first is an error of WL: `t - Sin[t]` is positive for `t > 0`, so
+`0^(t - Sin[t])` is 0 there. For `Limit[0^(I t), t -> 0]` both give
+`Indeterminate`, but WL reports `Power::indet` for `0^0` twice. `MaxLimit`
+and `MinLimit` do not check that the function is real on both sides (also
+`Log[x]`; verified 2026-12-17).
+
 ### Integrals with parameters: conditions and forms
 
 ```sh

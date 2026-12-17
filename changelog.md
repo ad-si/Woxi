@@ -2,6 +2,18 @@
 
 # Unreleased
 
+- `Limit` takes a power of zero from either side: `Limit[0^t, t -> 0]` is
+    `Indeterminate`, `0` from above and `ComplexInfinity` from below, where
+    it used to stay unevaluated. Its trial evaluations no longer print
+    `Power::infy` and `Power::indet` messages. (#3812)
+- `Limit` respects the side next to symbolic coefficients
+    (`Limit[a Sign[x], x -> 0, Direction -> "FromAbove"]` is `a`, not `0`),
+    gives its plain value under `GenerateConditions -> False`, and warns that
+    it ignores assumptions on the limit variable (`Limit::alimv`).
+- `MaxLimit` and `MinLimit` compare both sides (`MaxLimit[-Sign[x], x -> 0]`
+    is `1`, not `-1`), accept the options of `Limit`, and cover shifted and
+    scaled oscillations such as `3 + Sin[x]`.
+- Every power with the exponent `ComplexInfinity` reports `Infinity::indet`.
 - `Integrate` handles the exponential of any quadratic by completing the
     square, so shifted Gaussians (`E^(-(x - y)^2)`) and quadratic phases
     (`E^(I k (x - y)^2)`) integrate to `Erf`/`Erfi` forms.

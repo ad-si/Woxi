@@ -640,7 +640,7 @@ pub fn dispatch_calculus_functions(
       }
       return Some(Ok(unevaluated("DiscreteLimit", args)));
     }
-    "MaxLimit" if args.len() == 2 => {
+    "MaxLimit" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::max_limit_ast(args));
     }
     "AsymptoticLess"
@@ -655,7 +655,7 @@ pub fn dispatch_calculus_functions(
         name, args,
       ));
     }
-    "MinLimit" if args.len() == 2 => {
+    "MinLimit" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::min_limit_ast(args));
     }
     "Series" if args.len() >= 2 => {

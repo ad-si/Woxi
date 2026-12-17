@@ -35892,3 +35892,674 @@ mod binomial_theorem_with_a_weight {
     }
   }
 }
+
+/// Limits of powers of zero, of step functions next to parameters, and limits
+/// superior and inferior (#3812). Values verified against wolframscript.
+mod one_sided_constants {
+  use super::*;
+
+  fn check(cases: &[(&str, &str)]) {
+    for (input, expected) in cases {
+      clear_state();
+      let result = interpret_with_stdout(input).unwrap();
+      assert_eq!(result.result, *expected, "{input}");
+      // Values at and next to the point are no business of the caller.
+      assert_eq!(result.warnings, Vec::<String>::new(), "{input}");
+    }
+  }
+
+  // `0^e` is 0 where `Re[e] > 0` and `ComplexInfinity` where `Re[e] < 0`; the
+  // sides of `0^t` at 0 disagree.
+  #[test]
+  fn powers_of_zero() {
+    check(&[
+      ("Limit[0^t, t -> 0]", "Indeterminate"),
+      ("Limit[0^t, t -> 0, Direction -> -1]", "0"),
+      ("Limit[0^t, t -> 0, Direction -> 1]", "ComplexInfinity"),
+      (r#"Limit[0^t, t -> 0, Direction -> "FromAbove"]"#, "0"),
+      (
+        r#"Limit[0^t, t -> 0, Direction -> "FromBelow"]"#,
+        "ComplexInfinity",
+      ),
+      ("Limit[0^t, t -> 0, Direction -> Reals]", "Indeterminate"),
+      (
+        "Limit[0^t, t -> 0, Direction -> Complexes]",
+        "Indeterminate",
+      ),
+      ("Limit[0^t, t -> 1]", "0"),
+      ("Limit[0^t, t -> -1]", "ComplexInfinity"),
+      ("Limit[0^t, t -> Infinity]", "0"),
+      ("Limit[0^t, t -> -Infinity]", "ComplexInfinity"),
+      ("Limit[0^(-t), t -> 0]", "Indeterminate"),
+      (
+        r#"Limit[0^(-t), t -> 0, Direction -> "FromAbove"]"#,
+        "ComplexInfinity",
+      ),
+      (r#"Limit[0^(-t), t -> 0, Direction -> "FromBelow"]"#, "0"),
+      ("Limit[0^(2 t), t -> 0]", "Indeterminate"),
+      ("Limit[0^(t^2), t -> 0]", "0"),
+      ("Limit[0^(-t^2), t -> 0]", "ComplexInfinity"),
+      ("Limit[0^(t - 1), t -> 1]", "Indeterminate"),
+      (r#"Limit[0^(t - 1), t -> 1, Direction -> "FromAbove"]"#, "0"),
+      ("Limit[0^(t + 1), t -> 0]", "0"),
+      (r#"Limit[0^Sin[t], t -> 0, Direction -> "FromAbove"]"#, "0"),
+      ("Limit[0^Sin[t], t -> 0]", "Indeterminate"),
+      (r#"Limit[3 0^t, t -> 0, Direction -> "FromAbove"]"#, "0"),
+      (r#"Limit[1 + 0^t, t -> 0, Direction -> "FromAbove"]"#, "1"),
+      (
+        r#"Limit[1 + 0^t, t -> 0, Direction -> "FromBelow"]"#,
+        "ComplexInfinity",
+      ),
+      ("Limit[1 + 0^t, t -> 0]", "Indeterminate"),
+      ("Limit[t 0^t, t -> 0]", "Indeterminate"),
+      (r#"Limit[t 0^t, t -> 0, Direction -> "FromAbove"]"#, "0"),
+      (
+        r#"Limit[t 0^t, t -> 0, Direction -> "FromBelow"]"#,
+        "ComplexInfinity",
+      ),
+      (r#"Limit[0^t/t, t -> 0, Direction -> "FromAbove"]"#, "0"),
+      (r#"Limit[Cos[0^t], t -> 0, Direction -> "FromAbove"]"#, "1"),
+      ("Limit[0^t + t, t -> 2]", "2"),
+      ("Limit[0.^t, t -> 0]", "Indeterminate"),
+      (r#"Limit[0.^t, t -> 0, Direction -> "FromAbove"]"#, "0."),
+      ("Limit[0^(1/t), t -> 0]", "Indeterminate"),
+      (r#"Limit[0^(1/t), t -> 0, Direction -> "FromAbove"]"#, "0"),
+      (
+        r#"Limit[0^(1/t), t -> 0, Direction -> "FromBelow"]"#,
+        "ComplexInfinity",
+      ),
+      ("Limit[0^(1/t), t -> Infinity]", "0"),
+      ("Limit[0^Abs[t], t -> 0]", "0"),
+      ("Limit[0^(t + I), t -> 0]", "Indeterminate"),
+      ("Limit[0^t, {t -> 0}]", "Indeterminate"),
+      ("Limit[{0^t, t}, t -> 0]", "{Indeterminate, 0}"),
+      (
+        r#"Limit[(0^t + 1)^2, t -> 0, Direction -> "FromAbove"]"#,
+        "1",
+      ),
+      (r#"Limit[0^t 2^t, t -> 0, Direction -> "FromAbove"]"#, "0"),
+      (
+        r#"Limit[0^t - 0^(2 t), t -> 0, Direction -> "FromBelow"]"#,
+        "Indeterminate",
+      ),
+      (r#"Limit[0^(I + t), t -> 0, Direction -> "FromAbove"]"#, "0"),
+      (
+        r#"Limit[0^(I + t), t -> 0, Direction -> "FromBelow"]"#,
+        "ComplexInfinity",
+      ),
+      ("Limit[0^(I + t), t -> 1]", "0"),
+      ("Limit[0^(t + I t), t -> Infinity]", "0"),
+      ("Limit[0^(1 - Cos[t]), t -> 0]", "0"),
+      ("Limit[0^(Cos[t] - 1), t -> 0]", "ComplexInfinity"),
+      ("Limit[0^Log[t], t -> 1]", "Indeterminate"),
+      ("Limit[0^Log[t], t -> 0]", "ComplexInfinity"),
+      (
+        r#"Limit[0^Log[t], t -> 0, Direction -> "FromAbove"]"#,
+        "ComplexInfinity",
+      ),
+      ("Limit[0^Sin[1/t], t -> 0]", "Indeterminate"),
+      ("Limit[0^Sin[t], t -> Infinity]", "Indeterminate"),
+      ("Limit[0^Exp[-t], t -> Infinity]", "0"),
+      ("Limit[0^(-Exp[-t]), t -> Infinity]", "ComplexInfinity"),
+      ("Limit[0^(1/t), t -> -Infinity]", "ComplexInfinity"),
+      ("Limit[1 + 0^(1/t), t -> Infinity]", "1"),
+      ("Limit[t 0^(1/t), t -> Infinity]", "0"),
+      ("Limit[t + 0^(1/t), t -> Infinity]", "Infinity"),
+      ("Limit[t + 0^t, t -> Infinity]", "Infinity"),
+      ("Limit[0^Floor[t], t -> 1]", "Indeterminate"),
+      ("Limit[0^Floor[t], t -> 0]", "Indeterminate"),
+      (
+        r#"Limit[0^Floor[t], t -> 0, Direction -> "FromAbove"]"#,
+        "Indeterminate",
+      ),
+      (r#"Limit[0^Abs[t], t -> 0, Direction -> "FromBelow"]"#, "0"),
+      (r#"Limit[0^Sqrt[t], t -> 0, Direction -> "FromAbove"]"#, "0"),
+      ("Limit[0^(t - t^2), t -> 1]", "Indeterminate"),
+      ("Limit[0^(t^3), t -> 0]", "Indeterminate"),
+      ("Limit[0^(t^4 - t^2), t -> 0]", "ComplexInfinity"),
+      ("Limit[0^f[t], t -> 0]", "Limit[0^f[t], t -> 0]"),
+      (
+        r#"Limit[0.^t, t -> 0, Direction -> "FromBelow"]"#,
+        "ComplexInfinity",
+      ),
+      ("Limit[0.^(1 + t), t -> 0]", "0."),
+      (r#"Limit[0^t x^t, t -> 0, Direction -> "FromAbove"]"#, "0"),
+      (
+        r#"Limit[Sin[t]/t + 0^t, t -> 0, Direction -> "FromAbove"]"#,
+        "1",
+      ),
+      ("Limit[Sin[t]/t + 0^t, t -> 0]", "Indeterminate"),
+      (
+        r#"Limit[Sin[t]/t 0^t, t -> 0, Direction -> "FromBelow"]"#,
+        "ComplexInfinity",
+      ),
+      (
+        r#"Limit[(0^t + t)/t, t -> 0, Direction -> "FromAbove"]"#,
+        "1",
+      ),
+      (r#"Limit[2^0^t, t -> 0, Direction -> "FromAbove"]"#, "1"),
+      (
+        r#"Limit[2^0^t, t -> 0, Direction -> "FromBelow"]"#,
+        "Indeterminate",
+      ),
+      (
+        r#"Limit[Exp[0^t], t -> 0, Direction -> "FromBelow"]"#,
+        "Indeterminate",
+      ),
+      (
+        r#"Limit[Cos[0^t], t -> 0, Direction -> "FromBelow"]"#,
+        "Indeterminate",
+      ),
+      (
+        r#"Limit[ArcTan[0^t], t -> 0, Direction -> "FromBelow"]"#,
+        "Indeterminate",
+      ),
+      ("Limit[Abs[0^t], t -> 0]", "Indeterminate"),
+      (
+        r#"Limit[1/(1 + 0^t), t -> 0, Direction -> "FromBelow"]"#,
+        "0",
+      ),
+      (
+        r#"Limit[1/(1 + 0^t), t -> 0, Direction -> "FromAbove"]"#,
+        "1",
+      ),
+      ("Limit[1/(1 + 0^t), t -> 0]", "Indeterminate"),
+      (
+        r#"Limit[0^t - 0^(2 t), t -> 0, Direction -> "FromAbove"]"#,
+        "0",
+      ),
+      (
+        r#"Limit[0^t 0^(-2 t), t -> 0, Direction -> "FromBelow"]"#,
+        "0",
+      ),
+      ("Limit[0^t + 0^(-t), t -> 0]", "ComplexInfinity"),
+      (
+        r#"Limit[0^t - 2 0^t, t -> 0, Direction -> "FromBelow"]"#,
+        "ComplexInfinity",
+      ),
+      ("Limit[0^t, t -> I]", "Indeterminate"),
+      ("Limit[0^t, t -> 1 + I]", "0"),
+      ("Limit[0^t, t -> Pi]", "0"),
+      (
+        r#"Limit[0^(t - Pi), t -> Pi, Direction -> "FromAbove"]"#,
+        "0",
+      ),
+      ("Limit[0^t, t -> 0.]", "Indeterminate"),
+      (r#"Limit[0^t, t -> 0., Direction -> "FromAbove"]"#, "0."),
+      (r#"Limit[Sqrt[0^t], t -> 0, Direction -> "FromAbove"]"#, "0"),
+      (
+        r#"Limit[(0^t)^2, t -> 0, Direction -> "FromBelow"]"#,
+        "ComplexInfinity",
+      ),
+      ("Limit[0^(t^(1/3)), t -> 0]", "0"),
+      (
+        r#"Limit[Log[0^t], t -> 0, Direction -> "FromBelow"]"#,
+        "Infinity",
+      ),
+      (
+        r#"Limit[Log[0^t], t -> 0, Direction -> "FromAbove"]"#,
+        "-Infinity",
+      ),
+      ("Limit[0^(2 + Sin[1/t]), t -> 0]", "0"),
+      (
+        "Limit[0^(t Sin[1/t]), t -> 0]",
+        "Limit[0^(t*Sin[t^(-1)]), t -> 0]",
+      ),
+    ]);
+  }
+
+  // The sign of an exponent with parameters comes from the assumptions, or
+  // is stated as a condition.
+  #[test]
+  fn powers_of_zero_with_parameters() {
+    check(&[
+      ("Limit[0^(a t), t -> 0]", "Limit[0^(a*t), t -> 0]"),
+      (
+        "Limit[0^(t + a), t -> 0]",
+        "ConditionalExpression[0^a, Re[a] > 0]",
+      ),
+      (
+        "Limit[0^t, t -> a]",
+        "ConditionalExpression[0^a, Re[a] > 0]",
+      ),
+      ("Limit[x^t, x -> 0]", "ConditionalExpression[0, t > 0]"),
+      ("Limit[0^(a t), t -> 0]", "Limit[0^(a*t), t -> 0]"),
+      (
+        r#"Limit[0^(a t), t -> 0, Direction -> "FromAbove"]"#,
+        "Limit[0^(a*t), t -> 0, Direction -> FromAbove]",
+      ),
+      (
+        r#"Limit[0^(a t), t -> 0, Direction -> "FromBelow"]"#,
+        "Limit[0^(a*t), t -> 0, Direction -> FromBelow]",
+      ),
+      (
+        r#"Limit[0^(a t), t -> 0, Direction -> "FromAbove", Assumptions -> a > 0]"#,
+        "0",
+      ),
+      (
+        r#"Limit[0^(a t), t -> 0, Direction -> "FromAbove", Assumptions -> a < 0]"#,
+        "ComplexInfinity",
+      ),
+      (
+        "Limit[0^(a t), t -> 0, Assumptions -> a > 0]",
+        "Indeterminate",
+      ),
+      ("Limit[0^(a + t), t -> 0, Assumptions -> a > 0]", "0"),
+      (
+        "Limit[0^(a + t), t -> 0, Assumptions -> a < 0]",
+        "ComplexInfinity",
+      ),
+      (
+        "Limit[0^(a + t), t -> 0, GenerateConditions -> False]",
+        "0^a",
+      ),
+      (
+        r#"Limit[0^(a + t), t -> 0, Direction -> "FromAbove"]"#,
+        "ConditionalExpression[0^a, Re[a] > 0]",
+      ),
+      (
+        r#"Limit[0^(a + t), t -> 0, Direction -> "FromBelow"]"#,
+        "ConditionalExpression[0^a, Re[a] > 0]",
+      ),
+      (
+        "Limit[0^(a - t), t -> 0]",
+        "ConditionalExpression[0^a, Re[a] > 0]",
+      ),
+      (
+        "Limit[0^(a + 2 t), t -> 1]",
+        "ConditionalExpression[0^(2 + a), Re[a] > -2]",
+      ),
+      (
+        "Limit[0^(a b + t), t -> 0]",
+        "ConditionalExpression[0^(a*b), Re[a*b] > 0]",
+      ),
+      (
+        "Limit[0^(a t), t -> 2]",
+        "ConditionalExpression[0^(2*a), Re[a] > 0]",
+      ),
+      (
+        "Limit[0^(a^2 + t), t -> 0]",
+        "ConditionalExpression[0^a^2, Re[a^2] > 0]",
+      ),
+      (
+        "Limit[b 0^(a + t), t -> 0]",
+        "ConditionalExpression[0^a*b, Re[a] > 0]",
+      ),
+      (
+        "Limit[1 + 0^(a + t), t -> 0]",
+        "ConditionalExpression[1 + 0^a, Re[a] > 0]",
+      ),
+      ("Limit[0^t, t -> a, Assumptions -> a > 0]", "0"),
+      (
+        "Limit[0^t, t -> a, Assumptions -> a < 0]",
+        "ComplexInfinity",
+      ),
+      (
+        "Limit[0^t, t -> a, Assumptions -> Element[a, Reals]]",
+        "ConditionalExpression[0, a > 0]",
+      ),
+      (
+        "Limit[0^(t^2), t -> a]",
+        "ConditionalExpression[0^a^2, Re[a^2] > 0]",
+      ),
+      ("Limit[a 0^t, t -> 0]", "Indeterminate"),
+      (r#"Limit[a 0^t, t -> 0, Direction -> "FromAbove"]"#, "0"),
+      (
+        r#"Limit[a 0^t, t -> 0, Direction -> "FromBelow"]"#,
+        "ComplexInfinity",
+      ),
+      (r#"Limit[a + 0^t, t -> 0, Direction -> "FromAbove"]"#, "a"),
+      (
+        r#"Limit[a + 0^t, t -> 0, Direction -> "FromBelow"]"#,
+        "ComplexInfinity",
+      ),
+      ("Limit[a + 0^t, t -> 0]", "Indeterminate"),
+      (
+        "Limit[E^(-s t), t -> Infinity]",
+        "ConditionalExpression[0, s > 0]",
+      ),
+      (
+        r#"Limit[t^a, t -> 0, Direction -> "FromAbove", GenerateConditions -> False]"#,
+        "0",
+      ),
+      (
+        r#"Limit[t^a, t -> 0, Direction -> "FromAbove"]"#,
+        "ConditionalExpression[0, a > 0]",
+      ),
+      (
+        "Limit[t + 0^(a + t), t -> 0]",
+        "ConditionalExpression[0^a, Re[a] > 0]",
+      ),
+      (
+        "Limit[0^(a + t) + 0^(b + t), t -> 0]",
+        "ConditionalExpression[0^a + 0^b, Re[a] > 0 && Re[b] > 0]",
+      ),
+      (
+        "Limit[0^(a + t) - 0^(2 a + t), t -> 0]",
+        "ConditionalExpression[0^a - 0^(2*a), Re[a] > 0]",
+      ),
+      ("Limit[0^(a + t), t -> Infinity]", "0"),
+      (
+        "Limit[0^(a t), t -> Infinity]",
+        "Limit[0^(a*t), t -> Infinity]",
+      ),
+      ("Limit[0^(a t), t -> Infinity, Assumptions -> a > 0]", "0"),
+      (
+        "Limit[0^(a t), t -> Infinity, Assumptions -> a < 0]",
+        "ComplexInfinity",
+      ),
+      (
+        "Limit[0^(a + t), t -> 0, Assumptions -> Element[a, Reals]]",
+        "ConditionalExpression[0, a > 0]",
+      ),
+      (
+        "Limit[0^(2 a + 3 + t), t -> 0, Assumptions -> Element[a, Reals]]",
+        "ConditionalExpression[0, a > -3/2]",
+      ),
+      (
+        "Limit[0^(2 a + 3 + t), t -> 0]",
+        "ConditionalExpression[0^(3 + 2*a), Re[a] > -3/2]",
+      ),
+      (
+        "Limit[0^(3 - 2 a + t), t -> 0]",
+        "ConditionalExpression[0^(3 - 2*a), Re[a] < 3/2]",
+      ),
+      (
+        "Limit[0^(-a + t), t -> 0]",
+        "ConditionalExpression[0^(-a), Re[a] < 0]",
+      ),
+      (
+        "Limit[0^(a + b + t), t -> 0]",
+        "ConditionalExpression[0^(a + b), Re[a + b] > 0]",
+      ),
+      (
+        "Limit[0^(a/2 + t), t -> 0]",
+        "ConditionalExpression[0^(a/2), Re[a] > 0]",
+      ),
+      ("Limit[0^(a + t), t -> 0, Assumptions -> a > 1]", "0"),
+    ]);
+  }
+
+  // `GenerateConditions -> False` leaves the conditions out.
+  #[test]
+  fn other_limits() {
+    check(&[
+      ("Limit[2^t, t -> 0]", "1"),
+      ("Limit[t^t, t -> 0]", "1"),
+      (
+        "Limit[E^(-s t), t -> Infinity, GenerateConditions -> False]",
+        "0",
+      ),
+      ("Limit[ArcTan[1/x], x -> 0]", "Indeterminate"),
+      (
+        r#"Limit[1/x, x -> 0, Direction -> "FromBelow"]"#,
+        "-Infinity",
+      ),
+      (
+        r#"Limit[1/Sqrt[t], t -> 0, Direction -> "FromBelow"]"#,
+        "DirectedInfinity[-I]",
+      ),
+    ]);
+  }
+
+  // `MaxLimit` and `MinLimit` compare the two sides of a finite point and
+  // take `Direction`.
+  #[test]
+  fn limits_superior_and_inferior() {
+    check(&[
+      ("MaxLimit[0^t, t -> 0]", "MaxLimit[0^t, t -> 0]"),
+      ("MinLimit[0^t, t -> 0]", "MinLimit[0^t, t -> 0]"),
+      ("MaxLimit[0^(t^2), t -> 0]", "0"),
+      ("MinLimit[0^(t^2), t -> 0]", "0"),
+      ("MaxLimit[0^t, t -> 1]", "0"),
+      ("MinLimit[0^t, t -> 1]", "0"),
+      ("MaxLimit[0^t, t -> Infinity]", "0"),
+      (r#"MaxLimit[0^t, t -> 0, Direction -> "FromAbove"]"#, "0"),
+      ("MaxLimit[Sign[x], x -> 0]", "1"),
+      ("MinLimit[Sign[x], x -> 0]", "-1"),
+      ("MaxLimit[-Sign[x], x -> 0]", "1"),
+      ("MinLimit[-Sign[x], x -> 0]", "-1"),
+      ("MaxLimit[1/x, x -> 0]", "Infinity"),
+      ("MinLimit[1/x, x -> 0]", "-Infinity"),
+      ("MaxLimit[1/x^2, x -> 0]", "Infinity"),
+      ("MinLimit[Floor[x], x -> 2]", "1"),
+      ("MaxLimit[Floor[x], x -> 2]", "2"),
+      ("MaxLimit[-Floor[x], x -> 2]", "-1"),
+      ("MinLimit[-Floor[x], x -> 2]", "-2"),
+      (
+        r#"MaxLimit[Sign[x], x -> 0, Direction -> "FromBelow"]"#,
+        "-1",
+      ),
+      (
+        r#"MinLimit[Sign[x], x -> 0, Direction -> "FromAbove"]"#,
+        "1",
+      ),
+      ("MaxLimit[Sign[x], x -> 0, Direction -> Reals]", "1"),
+      ("MaxLimit[x^2, x -> 3]", "9"),
+      ("MaxLimit[a x, x -> 2]", "2*a"),
+      ("MaxLimit[a Sign[x], x -> 0]", "Max[-a, a]"),
+      ("MaxLimit[Abs[x]/x, x -> 0]", "1"),
+      ("MinLimit[Abs[x]/x, x -> 0]", "-1"),
+      ("MaxLimit[Sin[1/x], x -> 0]", "1"),
+      ("MinLimit[Sin[1/x], x -> 0]", "-1"),
+      ("MaxLimit[-Sin[1/x], x -> 0]", "1"),
+      ("MaxLimit[2 Sin[1/x], x -> 0]", "2"),
+      ("MaxLimit[Sin[x], x -> Infinity]", "1"),
+      ("MaxLimit[Exp[1/x], x -> 0]", "Infinity"),
+      ("MinLimit[Exp[1/x], x -> 0]", "0"),
+      ("MaxLimit[ArcTan[1/x], x -> 0]", "Pi/2"),
+      ("MinLimit[ArcTan[1/x], x -> 0]", "-1/2*Pi"),
+      ("MaxLimit[{Sign[x], -Sign[x]}, x -> 0]", "{1, 1}"),
+      ("MaxLimit[f[x], x -> 0]", "MaxLimit[f[x], x -> 0]"),
+      ("MaxLimit[Sign[x], x -> Infinity]", "1"),
+      ("MaxLimit[0^(-t^2), t -> 0]", "MaxLimit[0^(-t^2), t -> 0]"),
+      (
+        r#"MaxLimit[0^t, t -> 0, Direction -> "FromBelow"]"#,
+        "MaxLimit[0^t, t -> 0, Direction -> FromBelow]",
+      ),
+      ("MaxLimit[0^t, t -> -1]", "MaxLimit[0^t, t -> -1]"),
+      ("MaxLimit[UnitStep[x] + x, x -> 0]", "1"),
+      ("MinLimit[UnitStep[x] + x, x -> 0]", "0"),
+      ("MaxLimit[3, x -> 0]", "3"),
+      (
+        r#"MaxLimit[1 + 1/x, x -> 0, Direction -> "FromBelow"]"#,
+        "-Infinity",
+      ),
+      (
+        "MaxLimit[Piecewise[{{1, x < 0}, {-1, x > 0}}], x -> 0]",
+        "1",
+      ),
+      (
+        "MinLimit[Piecewise[{{1, x < 0}, {-1, x > 0}}], x -> 0]",
+        "-1",
+      ),
+      ("MaxLimit[-Sign[x], {x -> 0}]", "1"),
+      (
+        "MaxLimit[Sign[x] Sign[y], {x -> 0, y -> 0}]",
+        "MaxLimit[Sign[x]*Sign[y], {x -> 0, y -> 0}]",
+      ),
+      ("MaxLimit[-Sign[x], x -> 0, Assumptions -> True]", "1"),
+      ("MaxLimit[x Sin[x], x -> Infinity]", "Infinity"),
+      ("MinLimit[x Sin[x], x -> Infinity]", "-Infinity"),
+      ("MaxLimit[Sin[x]/x, x -> Infinity]", "0"),
+      ("MaxLimit[3 + Sin[x], x -> Infinity]", "4"),
+      ("MaxLimit[-3 Cos[1/x], x -> 0]", "3"),
+      ("MinLimit[-3 Cos[1/x], x -> 0]", "-3"),
+      ("MaxLimit[a Sin[x], x -> Infinity]", "RealAbs[a]"),
+      ("MaxLimit[Tan[x], x -> Pi/2]", "Infinity"),
+      ("MinLimit[Tan[x], x -> Pi/2]", "-Infinity"),
+      (
+        r#"MaxLimit[1/x, x -> 0, Direction -> "FromBelow"]"#,
+        "-Infinity",
+      ),
+      (
+        r#"MinLimit[1/x, x -> 0, Direction -> "FromAbove"]"#,
+        "Infinity",
+      ),
+      (
+        r#"MinLimit[Sin[1/x], x -> 0, Direction -> "FromAbove"]"#,
+        "-1",
+      ),
+      ("MaxLimit[x, x -> a]", "a"),
+      ("MaxLimit[a + Sign[x], x -> 0]", "Max[-1 + a, 1 + a]"),
+      ("MaxLimit[b Sign[x] + a, x -> 0]", "Max[a - b, a + b]"),
+      ("MinLimit[{Sign[x], x}, x -> 0]", "{-1, 0}"),
+      ("MaxLimit[x y, {x -> 1, y -> 2}]", "2"),
+      ("MinLimit[Sign[x], x -> 0, Direction -> 1]", "-1"),
+      (r#"MaxLimit[Sign[x], x -> 0, Direction -> "TwoSided"]"#, "1"),
+      (
+        "MaxLimit[E^(-a x), x -> Infinity]",
+        "ConditionalExpression[0, a > 0]",
+      ),
+      (
+        "MaxLimit[E^(-a x), x -> Infinity, Assumptions -> a > 0]",
+        "0",
+      ),
+      (r#"MinLimit[0^t, t -> 0, Direction -> "FromAbove"]"#, "0"),
+      (
+        "MaxLimit[0^(a + t), t -> 0]",
+        "ConditionalExpression[0^a, Re[a] > 0]",
+      ),
+      ("MaxLimit[Floor[x], x -> 5/2]", "2"),
+      ("MinLimit[FractionalPart[x], x -> 1]", "0"),
+      ("MaxLimit[FractionalPart[x], x -> 1]", "1"),
+      ("MaxLimit[Mod[x, 3], x -> 3]", "3"),
+      ("MinLimit[Mod[x, 3], x -> 3]", "0"),
+    ]);
+  }
+
+  // A step function next to a parameter is a constant on either side.
+  #[test]
+  fn steps_with_symbolic_coefficients() {
+    check(&[
+      (r#"Limit[a Sign[x], x -> 0, Direction -> "FromAbove"]"#, "a"),
+      (
+        r#"Limit[a Sign[x], x -> 0, Direction -> "FromBelow"]"#,
+        "-a",
+      ),
+      ("Limit[a Sign[x], x -> 0]", "Indeterminate"),
+      (
+        r#"Limit[a + Sign[x], x -> 0, Direction -> "FromBelow"]"#,
+        "-1 + a",
+      ),
+      ("Limit[a + Sign[x], x -> 0]", "Indeterminate"),
+      (
+        r#"Limit[a Floor[x], x -> 2, Direction -> "FromBelow"]"#,
+        "a",
+      ),
+      (
+        r#"Limit[(a + b) Floor[x] + b, x -> 2, Direction -> "FromBelow"]"#,
+        "a + 2*b",
+      ),
+      (
+        r#"Limit[a Floor[x] x, x -> 2, Direction -> "FromBelow"]"#,
+        "2*a",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn integral_of_a_symbolic_power() {
+    check(&[
+      (
+        "Integrate[x^t, {x, 0, 1}]",
+        "ConditionalExpression[(1 + t)^(-1), Re[t] > -1]",
+      ),
+      (
+        "Integrate[x^t, {x, 0, 1}, Assumptions -> t > -1]",
+        "(1 + t)^(-1)",
+      ),
+    ]);
+  }
+
+  // wolframscript answers 1 here, although `t - Sin[t]` has the sign of `t`.
+  #[test]
+  fn exponent_vanishing_to_third_order() {
+    check(&[
+      (
+        "Limit[0^(t - Sin[t]), t -> 0, Direction -> \"FromAbove\"]",
+        "0",
+      ),
+      (
+        "Limit[0^(t - Sin[t]), t -> 0, Direction -> \"FromBelow\"]",
+        "ComplexInfinity",
+      ),
+    ]);
+  }
+
+  // On an imaginary exponent a power of zero is undefined all along.
+  #[test]
+  fn imaginary_exponent() {
+    check(&[("Limit[0^(I t), t -> 0]", "Indeterminate")]);
+  }
+
+  #[test]
+  fn assumptions_on_the_limit_variable_are_ignored() {
+    for (input, expected, message) in [
+      (
+        "Limit[0^t, t -> 0, Assumptions -> t > 0]",
+        "Indeterminate",
+        "Limit::alimv: Warning: Assumptions that involve the limit variable \
+         are ignored.",
+      ),
+      (
+        "Assuming[t > 0, Limit[0^t, t -> 0]]",
+        "Indeterminate",
+        "Limit::alimv: Warning: Assumptions that involve the limit variable \
+         are ignored.",
+      ),
+      (
+        "Limit[a x, x -> 1, Assumptions -> a > 0 && x > 0]",
+        "a",
+        "Limit::alimv: Warning: Assumptions that involve the limit variable \
+         are ignored.",
+      ),
+      (
+        "Limit[x y, {x -> 0, y -> 0}, Assumptions -> x > 0]",
+        "0",
+        "Limit::alimvs: Warning: Assumptions that involve the limit variables \
+         are ignored.",
+      ),
+      (
+        "MaxLimit[x, x -> 0, Assumptions -> x > 0]",
+        "0",
+        "MaxLimit::alimv: Warning: Assumptions that involve the limit \
+         variable are ignored.",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(input).unwrap();
+      assert_eq!(result.result, expected, "{input}");
+      assert_eq!(result.warnings, vec![message.to_string()], "{input}");
+    }
+  }
+
+  // A probe's message must not fail a `Check` around the limit either.
+  #[test]
+  fn check_does_not_see_probes() {
+    check(&[
+      (
+        "Check[Limit[0^t, t -> 0, Direction -> \"FromAbove\"], failed]",
+        "0",
+      ),
+      ("Limit[0^t, t -> 0]; $MessageList", "{}"),
+    ]);
+  }
+
+  #[test]
+  fn power_with_complex_infinity_reports() {
+    for base in ["2", "E", "Sqrt[2]", "0", "Infinity"] {
+      clear_state();
+      let result =
+        interpret_with_stdout(&format!("{base}^ComplexInfinity")).unwrap();
+      assert_eq!(result.result, "Indeterminate", "{base}");
+      assert!(
+        result.warnings.iter().any(|w| w.contains(&format!(
+          "Infinity::indet: Indeterminate expression {base}"
+        ))),
+        "{base}: {:?}",
+        result.warnings
+      );
+    }
+  }
+}

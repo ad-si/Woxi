@@ -1067,7 +1067,10 @@ pub fn assuming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// `Assuming[n == 1, Integrate[x^n, ...]]` substitutes.
 fn contains_assumption_consumer(expr: &Expr) -> bool {
   fn is_consumer(name: &str) -> bool {
-    matches!(name, "Integrate" | "Sum" | "Product" | "Limit")
+    matches!(
+      name,
+      "Integrate" | "Sum" | "Product" | "Limit" | "MaxLimit" | "MinLimit"
+    )
   }
   match expr {
     Expr::FunctionCall { name, args } => {

@@ -17038,8 +17038,13 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // n^ComplexInfinity → Indeterminate for most cases
+  // An exponent of no known direction settles nothing, whatever the base.
   if exp_is_complex_inf {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Infinity::indet: Indeterminate expression ",
+      &pow2(base.clone(), exp.clone()),
+      " encountered.",
+    ));
     return Ok(id_expr("Indeterminate"));
   }
 

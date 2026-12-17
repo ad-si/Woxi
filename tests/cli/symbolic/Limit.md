@@ -54,6 +54,24 @@ $ wo 'Limit[1/x^3, x -> 0]'
 Indeterminate
 ```
 
+A power of zero vanishes for a positive exponent and is infinite for a negative
+one, so the two sides of `0^t` disagree:
+
+```scrut
+$ wo 'Limit[0^t, t -> 0]'
+Indeterminate
+```
+
+```scrut
+$ wo 'Limit[0^t, t -> 0, Direction -> "FromAbove"]'
+0
+```
+
+```scrut
+$ wo 'Limit[0^(a + t), t -> 0]'
+ConditionalExpression[0^a, Re[a] > 0]
+```
+
 Naming a direction gives the one-sided answer:
 
 ```scrut

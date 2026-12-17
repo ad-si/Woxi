@@ -1097,36 +1097,40 @@ fn definite_by_antiderivative(
     // Where it depends on the sign of a parameter, the integral converges
     // under a condition.
     let mut conditions: Vec<Expr> = Vec::new();
-    let mut at_end = |end: &Expr,
-                      other: &Expr|
-     -> Result<Expr, InterpreterError> {
-      if is_infinity(end) || is_negative_infinity(end) {
-        if !symbols.is_empty()
-          && let Some((value, open)) =
-            crate::functions::limit_growth::limit_at_integration_end(
-              &antideriv, var, end, 1,
-            )
-        {
-          conditions.extend(open.iter().map(|(form, sign)| {
-            crate::functions::integrate_kernels::convergence_condition(
-              form, *sign,
-            )
-          }));
-          return Ok(value);
+    let mut at_end =
+      |end: &Expr, other: &Expr| -> Result<Expr, InterpreterError> {
+        if is_infinity(end) || is_negative_infinity(end) {
+          if !symbols.is_empty()
+            && let Some((value, open)) =
+              crate::functions::limit_growth::limit_at_integration_end(
+                &antideriv, var, end, 1,
+              )
+          {
+            conditions.extend(open.iter().map(|(form, sign)| {
+              crate::functions::integrate_kernels::convergence_condition(
+                form, *sign,
+              )
+            }));
+            return Ok(value);
+          }
+          return crate::with_messages_dropped(&["Limit::alimv"], || {
+            crate::evaluator::evaluate_expr_to_expr(&call(
+              "Limit",
+              vec![
+                antideriv.clone(),
+                call(
+                  "Rule",
+                  vec![Expr::Identifier(var.to_string()), end.clone()],
+                ),
+              ],
+            ))
+          });
         }
-        return crate::evaluator::evaluate_expr_to_expr(&call(
-          "Limit",
-          vec![
-            antideriv.clone(),
-            call("Rule", vec![Expr::Identifier(var.to_string()), end.clone()]),
-          ],
-        ));
-      }
-      match branch_point_value(&antideriv, var, end, other, &radicands) {
-        Some(v) => Ok(v),
-        None => finite_bound_value(&antideriv, var, end, other),
-      }
-    };
+        match branch_point_value(&antideriv, var, end, other, &radicands) {
+          Some(v) => Ok(v),
+          None => finite_bound_value(&antideriv, var, end, other),
+        }
+      };
     let at_hi = at_end(hi, lo)?;
     let at_lo = at_end(lo, hi)?;
     // Apply Horner form to polynomial factors in products,
@@ -15127,7 +15131,7 @@ pub fn simplify(mut expr: Expr) -> Expr {
 }
 
 /// Extract base and exponent from Power expressions (both BinaryOp and FunctionCall forms)
-fn extract_power(expr: &Expr) -> Option<(Expr, Expr)> {
+pub(crate) fn extract_power(expr: &Expr) -> Option<(Expr, Expr)> {
   match expr {
     Expr::BinaryOp {
       op: BinaryOperator::Power,
@@ -17072,54 +17076,170 @@ fn is_clean_value(expr: &Expr) -> bool {
   }
 }
 
-/// MaxLimit[f, x -> a] - largest limiting value (from above/right)
-/// MinLimit[f, x -> a] - smallest limiting value (from below/left)
+/// MaxLimit[f, x -> a] - the limit superior: the largest value that `f`
+/// keeps coming back to as `x` approaches `a` from either side.
 pub fn max_limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  one_sided_limit_ast(args, "MaxLimit", LimitDirection::FromAbove)
+  extremal_limit_ast(args, "MaxLimit")
 }
 
+/// MinLimit[f, x -> a] - the limit inferior, the smallest such value.
 pub fn min_limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  one_sided_limit_ast(args, "MinLimit", LimitDirection::FromBelow)
+  extremal_limit_ast(args, "MinLimit")
 }
 
-fn one_sided_limit_ast(
+fn extremal_limit_ast(
   args: &[Expr],
   fn_name: &str,
-  direction: LimitDirection,
 ) -> Result<Expr, InterpreterError> {
-  if args.len() != 2 {
-    return Ok(unevaluated(fn_name, args));
-  }
+  limit_under_options(fn_name, args, |effective, conditional| {
+    if let Expr::List(items) = &effective[0] {
+      let limits = items
+        .iter()
+        .map(|item| {
+          let mut item_args = effective.to_vec();
+          item_args[0] = item.clone();
+          Ok(
+            extremal_limit(&item_args, fn_name, conditional)?
+              .unwrap_or_else(|| unevaluated(fn_name, &item_args)),
+          )
+        })
+        .collect::<Result<Vec<_>, InterpreterError>>()?;
+      return Ok(Expr::List(limits.into()));
+    }
+    Ok(
+      extremal_limit(effective, fn_name, conditional)?
+        .unwrap_or_else(|| unevaluated(fn_name, effective)),
+    )
+  })
+}
 
-  // Build Limit[expr, rule, Direction -> dir]
-  let dir_str = match direction {
-    LimitDirection::FromAbove => "FromAbove",
-    LimitDirection::FromBelow => "FromBelow",
-    LimitDirection::TwoSided => "FromAbove",
+/// Whether a limit came out as a value that can be compared with others: not
+/// unevaluated, and neither undefined nor infinite in no real direction.
+fn is_comparable_limit(limit: &Expr) -> bool {
+  !matches!(limit, Expr::FunctionCall { name, .. }
+    if name == "Limit" || name == "DirectedInfinity")
+    && !matches!(limit, Expr::Identifier(s) | Expr::Constant(s)
+      if s == "Indeterminate" || s == "ComplexInfinity")
+}
+
+/// The limit superior (`MaxLimit`) or inferior (`MinLimit`) of `f` for the
+/// arguments `f, x -> a` and maybe a `Direction`. `None` when it stays open.
+fn extremal_limit(
+  args: &[Expr],
+  fn_name: &str,
+  conditional: bool,
+) -> Result<Option<Expr>, InterpreterError> {
+  let limit = |args: &[Expr]| {
+    if conditional {
+      conditional_limit_ast(args)
+    } else {
+      limit_ast(args)
+    }
   };
-  let direction_opt = rule_expr(id_expr("Direction"), str_expr(dir_str));
-
-  let result = limit_ast(&[args[0].clone(), args[1].clone(), direction_opt])?;
-
-  let is_indeterminate =
-    matches!(&result, Expr::Identifier(s) if s == "Indeterminate");
-  let is_unevaluated =
-    matches!(&result, Expr::FunctionCall { name, .. } if name == "Limit");
-
-  // When the directional limit does not resolve, a bounded oscillation still
-  // has a definite limit superior / inferior. Sin[g] and Cos[g] with an
-  // argument g that grows without bound oscillate over [-1, 1], so their
-  // MaxLimit is 1 and MinLimit is -1 (matching wolframscript).
-  if is_indeterminate || is_unevaluated {
-    if let Some(v) = bounded_trig_extremum(&args[0], &args[1], fn_name)? {
-      return Ok(v);
+  // A limit that exists is superior and inferior limit in one.
+  let common = limit(args)?;
+  if is_comparable_limit(&common) {
+    return Ok(Some(common));
+  }
+  let rule = match &args[1] {
+    Expr::List(rules) if rules.len() == 1 => &rules[0],
+    rule => rule,
+  };
+  let Expr::Rule { replacement, .. } = rule else {
+    return Ok(None);
+  };
+  if let Some(v) = oscillation_extremum(&args[0], rule, &args[2..], fn_name)? {
+    return Ok(Some(v));
+  }
+  if args.get(2).and_then(parse_direction).is_some()
+    || is_infinity(replacement)
+    || is_negative_infinity(replacement)
+  {
+    return Ok(None);
+  }
+  // The two sides have limits of their own.
+  let mut sides = Vec::with_capacity(2);
+  for direction in ["FromBelow", "FromAbove"] {
+    let side = limit(&[
+      args[0].clone(),
+      rule.clone(),
+      rule_expr(id_expr("Direction"), str_expr(direction)),
+    ])?;
+    if !is_comparable_limit(&side)
+      || matches!(&side, Expr::FunctionCall { name, .. }
+        if name == "ConditionalExpression")
+    {
+      return Ok(None);
     }
-    if is_unevaluated {
-      return Ok(unevaluated(fn_name, args));
+    sides.push(side);
+  }
+  let pick = if fn_name == "MaxLimit" { "Max" } else { "Min" };
+  crate::evaluator::evaluate_expr_to_expr(&call(pick, sides)).map(Some)
+}
+
+/// The limit superior or inferior of an undamped oscillation: what
+/// [`bounded_trig_extremum`] covers, and `g + h Sin[k]` with `g` settling,
+/// `h` settling or diverging, and `k` unbounded (`3 + Sin[x]`, `x Sin[x]` at
+/// Infinity).
+fn oscillation_extremum(
+  expr: &Expr,
+  rule: &Expr,
+  direction: &[Expr],
+  fn_name: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  if let Some(v) = bounded_trig_extremum(expr, rule, fn_name)? {
+    return Ok(Some(v));
+  }
+  let limit = |e: Expr| -> Result<Option<Expr>, InterpreterError> {
+    let mut args = vec![e, rule.clone()];
+    args.extend(direction.iter().cloned());
+    Ok(Some(limit_ast(&args)?).filter(is_comparable_limit))
+  };
+  let mut settled = Vec::new();
+  let mut oscillating = None;
+  for term in collect_additive_terms(expr) {
+    match limit(term.clone())? {
+      Some(v) if !is_infinite_value(&v) => settled.push(v),
+      None if oscillating.is_none() => oscillating = Some(term),
+      _ => return Ok(None),
     }
   }
-
-  Ok(result)
+  let Some(term) = oscillating else {
+    return Ok(None);
+  };
+  let mut amplitude = collect_multiplicative_factors(&term);
+  let mut wave = None;
+  for (i, factor) in amplitude.iter().enumerate() {
+    if matches!(factor, Expr::FunctionCall { name, .. }
+      if name == "Sin" || name == "Cos")
+      && bounded_trig_extremum(factor, rule, "MaxLimit")?.is_some()
+    {
+      wave = Some(i);
+      break;
+    }
+  }
+  let Some(i) = wave else {
+    return Ok(None);
+  };
+  amplitude.remove(i);
+  let Some(amplitude) = limit(product_of(amplitude))? else {
+    return Ok(None);
+  };
+  // The wave reaches both ends of [-1, 1], whatever sign its amplitude has.
+  let size = if is_infinite_value(&amplitude) {
+    id_expr("Infinity")
+  } else {
+    call1("RealAbs", amplitude)
+  };
+  settled.push(if fn_name == "MaxLimit" {
+    size
+  } else {
+    neg1(size)
+  });
+  crate::evaluator::evaluate_expr_to_expr(&call("Plus", settled)).map(Some)
 }
 
 /// For `Sin[g]` / `Cos[g]` whose argument `g` tends to (complex) infinity at
@@ -17129,7 +17249,7 @@ fn one_sided_limit_ast(
 /// Two wrappers ride along, because they are what an asymptotic comparison
 /// hands to `MaxLimit`: `Abs[Sin[g]]` sweeps [0, 1], so its liminf is 0 rather
 /// than -1, and its reciprocal `1/Abs[Sin[g]]` sweeps [1, Infinity).
-fn bounded_trig_extremum(
+pub(crate) fn bounded_trig_extremum(
   expr: &Expr,
   rule: &Expr,
   fn_name: &str,
@@ -17218,6 +17338,17 @@ enum LimitDirection {
   FromAbove,
   /// From below (x -> x0-), i.e. from the left
   FromBelow,
+}
+
+impl LimitDirection {
+  /// The sides a finite point is approached from: `1` above, `-1` below.
+  fn sides(self) -> &'static [i128] {
+    match self {
+      LimitDirection::FromAbove => &[1],
+      LimitDirection::FromBelow => &[-1],
+      LimitDirection::TwoSided => &[1, -1],
+    }
+  }
 }
 
 /// Parse the Direction option from a Rule like `Direction -> "FromAbove"`
@@ -18601,7 +18732,7 @@ fn eval_near_point(
 /// Heads that introduce a jump discontinuity (the function is piecewise
 /// constant or otherwise steps). A two-sided limit at such a step does not
 /// exist even though direct substitution returns a finite value.
-fn contains_jump_discontinuous_head(expr: &Expr) -> bool {
+pub(crate) fn contains_jump_discontinuous_head(expr: &Expr) -> bool {
   match expr {
     Expr::FunctionCall { name, args } => {
       matches!(
@@ -19552,6 +19683,19 @@ thread_local! {
 /// The `Limit` of a user expression: `limit_ast` under its options, with
 /// conditions on the parameters where the limit depends on them.
 pub fn limit_call_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  limit_under_options("Limit", args, |effective, _| {
+    conditional_limit_ast(effective)
+  })
+}
+
+/// `limit` of `f, x -> a` and maybe a `Direction` under the remaining
+/// options of the call `head[args]`. It is told whether its result may carry
+/// conditions; one that is the unevaluated call stands for `head[args]`.
+fn limit_under_options(
+  head: &str,
+  args: &[Expr],
+  limit: impl Fn(&[Expr], bool) -> Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
   let option = |name: &str| {
     args[2..].iter().find_map(|a| match a {
       Expr::Rule {
@@ -19569,25 +19713,248 @@ pub fn limit_call_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let conditional = !matches!(option("GenerateConditions"),
     Some(Expr::Identifier(ref v)) if v == "False");
-  let result = if let Some(assumptions) = option("Assumptions") {
-    let mut inner = effective.clone();
-    if !conditional {
-      inner.push(rule_expr(id_expr("GenerateConditions"), bool_expr(false)));
+  let given = option("Assumptions");
+  let vars = limit_variables(&args[1]);
+  let usable = given
+    .clone()
+    .or_else(crate::functions::polynomial_ast::current_assumptions)
+    .map(|assumptions| assumptions_without(&assumptions, &vars));
+  let ignored = matches!(&usable, Some((_, true)));
+  if ignored {
+    let (tag, variables) = if vars.len() > 1 {
+      ("alimvs", "variables")
+    } else {
+      ("alimv", "variable")
+    };
+    crate::emit_message(&format!(
+      "{head}::{tag}: Warning: Assumptions that involve the limit \
+       {variables} are ignored."
+    ));
+  }
+  let result = match usable {
+    Some((assumptions, _)) if given.is_some() || ignored => {
+      let mut inner = effective;
+      if !conditional {
+        inner.push(rule_expr(id_expr("GenerateConditions"), bool_expr(false)));
+      }
+      crate::evaluator::assuming_ast(&[assumptions, call(head, inner)])?
     }
-    crate::evaluator::assuming_ast(&[assumptions, call("Limit", inner)])?
-  } else {
-    CONDITIONAL_LIMIT.with(|c| c.set(conditional));
-    let result = limit_ast(&effective);
-    CONDITIONAL_LIMIT.with(|c| c.set(false));
-    result?
+    _ => {
+      let result = limit(&effective, conditional)?;
+      if conditional {
+        result
+      } else {
+        without_conditions(result)
+      }
+    }
   };
   Ok(match &result {
-    Expr::FunctionCall { name, .. } if name == "Limit" => {
-      unevaluated("Limit", args)
-    }
+    Expr::FunctionCall { name, .. } if name == head => unevaluated(head, args),
     _ => result,
   })
 }
+
+/// The variables of a limit specification `x -> a` or `{x -> a, …}`.
+fn limit_variables(specification: &Expr) -> Vec<String> {
+  match specification {
+    Expr::Rule { pattern, .. } => match pattern.as_ref() {
+      Expr::Identifier(n) => vec![n.clone()],
+      _ => Vec::new(),
+    },
+    Expr::List(rules) => rules.iter().flat_map(limit_variables).collect(),
+    _ => Vec::new(),
+  }
+}
+
+/// `assumptions` without the conjuncts that involve one of `vars`, and
+/// whether there were any.
+fn assumptions_without(assumptions: &Expr, vars: &[String]) -> (Expr, bool) {
+  fn conjuncts(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::FunctionCall { name, args } if name == "And" => {
+        args.iter().for_each(|a| conjuncts(a, out));
+      }
+      Expr::List(items) => items.iter().for_each(|a| conjuncts(a, out)),
+      Expr::BinaryOp {
+        op: BinaryOperator::And,
+        left,
+        right,
+      } => {
+        conjuncts(left, out);
+        conjuncts(right, out);
+      }
+      _ => out.push(e.clone()),
+    }
+  }
+  let mut all = Vec::new();
+  conjuncts(assumptions, &mut all);
+  let total = all.len();
+  all.retain(|c| {
+    !vars
+      .iter()
+      .any(|v| crate::functions::polynomial_ast::contains_var(c, v))
+  });
+  if all.len() == total {
+    return (assumptions.clone(), false);
+  }
+  let kept = match all.len() {
+    0 => bool_expr(true),
+    1 => all.swap_remove(0),
+    _ => call("And", all),
+  };
+  (kept, true)
+}
+
+/// `limit_ast` whose result may carry conditions on the parameters.
+pub(crate) fn conditional_limit_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  CONDITIONAL_LIMIT.with(|c| c.set(true));
+  let result = limit_ast(args);
+  CONDITIONAL_LIMIT.with(|c| c.set(false));
+  result
+}
+
+/// A limit under `GenerateConditions -> False`: the value without the
+/// conditions it holds under.
+fn without_conditions(limit: Expr) -> Expr {
+  match &limit {
+    Expr::FunctionCall { name, args }
+      if name == "ConditionalExpression" && args.len() == 2 =>
+    {
+      args[0].clone()
+    }
+    Expr::List(items) => {
+      Expr::List(items.iter().cloned().map(without_conditions).collect())
+    }
+    _ => limit,
+  }
+}
+
+/// The limit at a finite point of an expression in which a step function of
+/// the limit variable occurs next to parameters (`a Sign[x]`, `a + Floor[x]`).
+/// On one side of the point the step function is a constant, which replaces
+/// it. Without parameters the strategies compare numerical values instead.
+fn limit_through_steps(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::assumed_sign::parameters;
+  fn is_step(e: &Expr, var: &str) -> bool {
+    matches!(e, Expr::FunctionCall { name, args } if matches!(
+      name.as_str(),
+      "Floor"
+        | "Ceiling"
+        | "Round"
+        | "IntegerPart"
+        | "Sign"
+        | "RealSign"
+        | "UnitStep"
+        | "HeavisideTheta"
+        | "Quotient"
+    ) && args
+      .iter()
+      .any(|a| crate::functions::polynomial_ast::contains_var(a, var)))
+  }
+  fn steps(e: &Expr, var: &str, out: &mut Vec<Expr>) {
+    if is_step(e, var) {
+      out.push(e.clone());
+      return;
+    }
+    for c in crate::syntax::expr_children(e) {
+      steps(c, var, out);
+    }
+  }
+  fn replaced(e: &Expr, var: &str, values: &[(String, Expr)]) -> Expr {
+    if is_step(e, var) {
+      let text = expr_to_string(e);
+      return values
+        .iter()
+        .find(|(step, _)| *step == text)
+        .map_or_else(|| e.clone(), |(_, v)| v.clone());
+    }
+    crate::syntax::map_children(e, &|c| replaced(c, var, values))
+  }
+  let [f, rule, direction @ ..] = args else {
+    return Ok(None);
+  };
+  let Expr::Rule {
+    pattern,
+    replacement: point,
+  } = rule
+  else {
+    return Ok(None);
+  };
+  let Expr::Identifier(var) = pattern.as_ref() else {
+    return Ok(None);
+  };
+  if !contains_jump_discontinuous_head(f)
+    || is_infinity(point)
+    || is_negative_infinity(point)
+  {
+    return Ok(None);
+  }
+  let mut names = std::collections::BTreeSet::new();
+  parameters(f, &mut names);
+  names.remove(var);
+  let mut found = Vec::new();
+  steps(f, var, &mut found);
+  if names.is_empty()
+    || found.is_empty()
+    || contains_unknown_function_of_var(f, var)
+  {
+    return Ok(None);
+  }
+  let sides: &[LimitDirection] =
+    match direction.first().and_then(parse_direction) {
+      Some(LimitDirection::FromAbove) => &[LimitDirection::FromAbove],
+      Some(LimitDirection::FromBelow) => &[LimitDirection::FromBelow],
+      _ => &[LimitDirection::FromAbove, LimitDirection::FromBelow],
+    };
+  let mut result: Option<Expr> = None;
+  for side in sides {
+    let mut values = Vec::with_capacity(found.len());
+    for step in &found {
+      let Some(value @ Expr::Integer(_)) =
+        crate::quietly(|| numerical_one_sided_limit(step, var, point, *side))
+      else {
+        return Ok(None);
+      };
+      values.push((expr_to_string(step), value));
+    }
+    let rest =
+      crate::evaluator::evaluate_expr_to_expr(&replaced(f, var, &values))?;
+    let name = if *side == LimitDirection::FromAbove {
+      "FromAbove"
+    } else {
+      "FromBelow"
+    };
+    let limit = limit_ast(&[
+      rest,
+      rule.clone(),
+      rule_expr(id_expr("Direction"), str_expr(name)),
+    ])?;
+    if !is_finite_limit_value(&limit) {
+      return Ok(None);
+    }
+    match &result {
+      Some(other) if expr_to_string(other) != expr_to_string(&limit) => {
+        return Ok(Some(id_expr("Indeterminate")));
+      }
+      _ => result = Some(limit),
+    }
+  }
+  Ok(result)
+}
+
+/// The messages of trial evaluations at and next to the limit point, where
+/// the expression may well be singular. They say nothing about the limit.
+const LIMIT_PROBE_MESSAGES: [&str; 5] = [
+  "Infinity::indet",
+  "Power::infy",
+  "Power::indet",
+  "General::munfl",
+  "General::ovfl",
+];
 
 pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let conditional = CONDITIONAL_LIMIT.with(|c| c.replace(false));
@@ -19624,6 +19991,32 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(Expr::List(limits.into()));
   }
+  // `0^t` is a constant on either side of 0, which the strategies, taking
+  // values at the point and close to it, would not tell from a singularity.
+  if let Some(Expr::Rule {
+    pattern,
+    replacement: point,
+  }) = args.get(1)
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && !contains_unknown_function_of_var(&args[0], var)
+    && let Some(limit) =
+      crate::functions::limit_zero_power::limit_through_zero_powers(
+        &args[0],
+        var,
+        point,
+        args
+          .get(2)
+          .and_then(parse_direction)
+          .unwrap_or(LimitDirection::TwoSided)
+          .sides(),
+        conditional,
+      )
+  {
+    return Ok(limit);
+  }
+  if let Some(limit) = limit_through_steps(args)? {
+    return Ok(limit);
+  }
   // The strategies evaluate an integral of the limit variable again and
   // again (at probe points, rewritten): its messages were reported when the
   // argument was evaluated, so they are not repeated for each attempt.
@@ -19637,8 +20030,7 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if probes_operations {
     crate::push_quiet();
   }
-  // A probe that raises a symbolic base to an infinite power is no answer.
-  let result = crate::with_messages_dropped(&["Infinity::indet"], || {
+  let result = crate::with_messages_dropped(&LIMIT_PROBE_MESSAGES, || {
     limit_strategies(args, conditional)
   });
   if probes_operations {
@@ -20046,11 +20438,7 @@ fn limit_strategies(
   }
 
   // Growth analysis in `t`, with `x = point ± 1/t`.
-  let sides: &[i128] = match direction {
-    LimitDirection::FromAbove => &[1],
-    LimitDirection::FromBelow => &[-1],
-    LimitDirection::TwoSided => &[1, -1],
-  };
+  let sides = direction.sides();
   if let GrowthLimit::Value(v) =
     limit_by_growth_at(&args[0], &var_name, &point, sides, conditional)
   {
@@ -33043,8 +33431,7 @@ fn is_literal_zero(e: &Expr) -> bool {
 /// True when the expression is a definite (non-symbolic) limit value, i.e. the
 /// limit resolved to something we can decide on.
 fn limit_resolved(e: &Expr) -> bool {
-  !matches!(e, Expr::FunctionCall { name, .. }
-    if name == "Limit" || name == "MaxLimit" || name == "MinLimit")
+  !matches!(e, Expr::FunctionCall { name, .. } if name == "Limit")
 }
 
 /// `f/g`, evaluated. `Limit` is much stronger on a canonicalized quotient
@@ -33092,10 +33479,10 @@ fn big_o(f: &Expr, g: &Expr, rule: &Expr) -> Result<Verdict, InterpreterError> {
   // once `Abs` has been pushed through it (`Abs[1/Sin[x]]` → `1/Abs[Sin[x]]`).
   let abs_ratio =
     crate::evaluator::evaluate_expr_to_expr(&abs_ratio).unwrap_or(abs_ratio);
-  let m = max_limit_ast(&[abs_ratio, rule.clone()])?;
-  if !limit_resolved(&m) {
+  let Some(m) = extremal_limit(&[abs_ratio, rule.clone()], "MaxLimit", false)?
+  else {
     return Ok(Verdict::Unknown);
-  }
+  };
   if is_infinite_value(&m) {
     return Ok(Verdict::False);
   }
