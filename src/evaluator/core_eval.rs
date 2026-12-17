@@ -7063,10 +7063,16 @@ pub fn compare_values(
           // BigFloat precision, exact radicals that round apart) live
           // in `Equal`'s single implementation.
           let pair = [left.clone(), right.clone()];
-          matches!(
-            crate::functions::boolean_ast::equal_ast(&pair)?,
-            Expr::Identifier(ref s) if s == "True"
-          )
+          match crate::functions::boolean_ast::equal_ast(&pair)? {
+            Expr::Identifier(ref verdict) => verdict == "True",
+            // Exact numbers that agree but are not proven equal.
+            _ => {
+              return Ok(Expr::Comparison {
+                operands: values,
+                operators: operators.clone(),
+              });
+            }
+          }
         } else if let Some(equal) =
           crate::functions::boolean_ast::complex_constants_equal(&[
             left.clone(),
@@ -7141,19 +7147,20 @@ pub fn compare_values(
           !crate::evaluator::pattern_matching::expr_equal(left, right)
         } else if let Some(ord) = exact_integer_ord(left, right) {
           !matches!(ord, std::cmp::Ordering::Equal)
-        } else if let (Some(l), Some(r)) =
+        } else if let (Some(_), Some(_)) =
           (try_eval_to_f64(left), try_eval_to_f64(right))
         {
           // Same tolerance as `Equal` (`0.1 + 0.2 != 0.3` is False), so
           // defer to its single implementation instead of comparing bits.
-          if l == r {
-            false
-          } else {
-            let pair = [left.clone(), right.clone()];
-            !matches!(
-              crate::functions::boolean_ast::equal_ast(&pair)?,
-              Expr::Identifier(ref s) if s == "True"
-            )
+          let pair = [left.clone(), right.clone()];
+          match crate::functions::boolean_ast::equal_ast(&pair)? {
+            Expr::Identifier(ref verdict) => verdict != "True",
+            _ => {
+              return Ok(Expr::Comparison {
+                operands: values,
+                operators: operators.clone(),
+              });
+            }
           }
         } else if let Some(equal) =
           crate::functions::boolean_ast::complex_constants_equal(&[

@@ -38,6 +38,7 @@ mod hypergeometric;
 pub(crate) mod hypergeometric_bigfloat;
 pub(crate) mod integrals;
 mod jacobi;
+pub(crate) mod lambert_bigfloat;
 mod mathieu;
 mod misc_special;
 mod number_theory;

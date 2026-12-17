@@ -13714,3 +13714,81 @@ mod hypergeometric2f1_log_forms_at_rational_points {
     }
   }
 }
+
+mod equality_of_special_function_values {
+  use super::*;
+
+  // Identities between special functions are not proven numerically.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "E^(5 - ProductLog[E^5]) + 5 - ProductLog[E^5] == 5",
+        "5 + E^(5 - ProductLog[E^5]) - ProductLog[E^5] == 5",
+      ),
+      (
+        "ProductLog[5] + Log[ProductLog[5]] == Log[5]",
+        "Log[ProductLog[5]] + ProductLog[5] == Log[5]",
+      ),
+      (
+        "ProductLog[5] + Log[ProductLog[5]] != Log[5]",
+        "Log[ProductLog[5]] + ProductLog[5] != Log[5]",
+      ),
+      ("Sin[1]^2 + Cos[1]^2 == 1", "True"),
+      ("Sin[1]^2 + Cos[1]^2 != 1", "False"),
+      ("Log[6] == Log[2] + Log[3]", "True"),
+      ("Exp[Log[2] + Log[3]] == 6", "True"),
+      ("Sin[2] == 2 Sin[1] Cos[1]", "True"),
+      (
+        "Gamma[1/3] Gamma[2/3] == 2 Pi/Sqrt[3]",
+        "Gamma[1/3]*Gamma[2/3] == (2*Pi)/Sqrt[3]",
+      ),
+      ("ArcTan[1/2] + ArcTan[1/3] == Pi/4", "True"),
+      ("Sqrt[2] + Sqrt[3] == Sqrt[5 + 2 Sqrt[6]]", "True"),
+      ("Erf[1] + Erfc[1] == 1", "Erf[1] + Erfc[1] == 1"),
+      ("Cosh[1] + Sinh[1] == E", "True"),
+      ("2^Log[3] == 3^Log[2]", "True"),
+      ("Log[2, 3] == Log[3]/Log[2]", "True"),
+      ("Erf[1] == 4/5", "False"),
+      ("ProductLog[2] == 1", "False"),
+      ("Sin[1]^2 + Cos[1]^2 > 1", "False"),
+      (
+        "N[ProductLog[-1/3], 25]",
+        "-0.6190612867359451121523269940209222333`25.",
+      ),
+      (
+        "N[ProductLog[E^5], 30]",
+        "3.6934413589606498043237393457001682208355937651972007928427`30.",
+      ),
+      (
+        "N[ProductLog[-1, -1/10^500], 25]",
+        "-1158.34729602039930485858259642307788484246`25.",
+      ),
+      ("Zeta[3] == PolyLog[3, 1]", "True"),
+      (
+        "BesselJ[0, 1] + BesselJ[2, 1] == 2 BesselJ[1, 1]",
+        "BesselJ[0, 1] + BesselJ[2, 1] == 2*BesselJ[1, 1]",
+      ),
+      (
+        "BesselJ[1/2, 1] == Sqrt[2/Pi] Sin[1]",
+        "BesselJ[1/2, 1] == Sqrt[2/Pi]*Sin[1]",
+      ),
+      ("Gamma[1/3] == Gamma[4/3] 3", "Gamma[1/3] == 3*Gamma[4/3]"),
+      (
+        "Erf[1] - Erf[1/2] == Erfc[1/2] - Erfc[1]",
+        "-Erf[1/2] + Erf[1] == Erfc[1/2] - Erfc[1]",
+      ),
+      (
+        "Solve[{E^x + x == 5, y == 1}, {x, y}]",
+        "{{x -> 5 - ProductLog[E^5], y -> 1}}",
+      ),
+      (
+        "Solve[{E^x + x == 5, y == x}, {x, y}]",
+        "{{x -> 5 - ProductLog[E^5], y -> 5 - ProductLog[E^5]}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

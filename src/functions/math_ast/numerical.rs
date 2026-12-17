@@ -3040,6 +3040,31 @@ pub(crate) fn user_n_value(
   Ok(None)
 }
 
+/// `ProductLog[z]` or `ProductLog[k, z]` in the complex plane.
+fn product_log_bigfloat(
+  args: &[Expr],
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Result<(astro_float::BigFloat, astro_float::BigFloat), InterpreterError> {
+  let no_value = || {
+    InterpreterError::EvaluationError(
+      "N: cannot evaluate ProductLog[...] to arbitrary precision".into(),
+    )
+  };
+  let (branch, z) = match args {
+    [z] => (0, z),
+    [k, z] => {
+      let k = expr_to_bigfloat(k, bits, rm, cc)?;
+      (bigfloat_integer_value(&k).ok_or_else(no_value)?, z)
+    }
+    _ => return Err(no_value()),
+  };
+  let z = expr_to_complex_bigfloat(z, bits, rm, cc)?;
+  super::lambert_bigfloat::lambert_w_bigfloat(branch, &z, bits, rm, cc)
+    .ok_or_else(no_value)
+}
+
 /// Recursively convert an Expr to a BigFloat with the given precision.
 pub fn expr_to_bigfloat(
   expr: &Expr,
@@ -3422,6 +3447,15 @@ pub fn expr_to_bigfloat(
           })
         }
         // Gudermannian[x] = 2 ArcTan[Tanh[x/2]].
+        "ProductLog" if matches!(args.len(), 1 | 2) => {
+          let (re, im) = product_log_bigfloat(args, bits, rm, cc)?;
+          if !im.is_zero() {
+            return Err(InterpreterError::EvaluationError(
+              "N: complex value".into(),
+            ));
+          }
+          Ok(re)
+        }
         "Gudermannian" if args.len() == 1 => {
           let x = expr_to_bigfloat(&args[0], bits, rm, cc)?;
           let half = x.div(&BigFloat::from_i32(2, bits), bits, rm);
@@ -4243,6 +4277,9 @@ fn expr_to_complex_bigfloat(
       }
       "InverseJacobiDN" | "InverseJacobiND" => {
         elliptic_first_kind_bigfloat(name, args, bits, rm, cc)
+      }
+      "ProductLog" if matches!(args.len(), 1 | 2) => {
+        product_log_bigfloat(args, bits, rm, cc)
       }
       "ExpIntegralEi" if args.len() == 1 => {
         let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;

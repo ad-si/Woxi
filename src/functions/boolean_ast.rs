@@ -918,18 +918,19 @@ pub fn equality_undecidable(a: &Expr, b: &Expr) -> bool {
   }
 }
 
-/// Whether two exact numeric quantities whose machine values `fa` and `fb`
-/// differ are nonetheless equal. Radicals such as `Sqrt[3/2] - 1/Sqrt[6]`
-/// and `Sqrt[2/3]` round differently in machine arithmetic, so a difference
-/// within a few ULPs is settled the way wolframscript settles it: by the
-/// difference at high precision.
 /// Whether two exact numbers whose machine values differ are nonetheless
 /// equal. The machine difference is judged against the size of the terms
 /// that cancel in it (`numeric_real_sign`), not of the values: comparing a
 /// long radical expression with 0, the value itself is the rounding noise.
 /// An algebraic difference that stays 0 through the extra precision is 0;
-/// anything else is left to [`exact_numbers_coincide`].
-fn exact_difference_vanishes(a: &Expr, b: &Expr, fa: f64, fb: f64) -> bool {
+/// anything else is left to [`exact_numbers_coincide`]. `None` when the
+/// numbers agree as far as can be told but nothing proves them equal.
+fn exact_difference_vanishes(
+  a: &Expr,
+  b: &Expr,
+  fa: f64,
+  fb: f64,
+) -> Option<bool> {
   fn algebraic(e: &Expr) -> bool {
     match e {
       Expr::Integer(_) | Expr::BigInteger(_) => true,
@@ -954,8 +955,8 @@ fn exact_difference_vanishes(a: &Expr, b: &Expr, fa: f64, fb: f64) -> bool {
   if algebraic(&difference) {
     use crate::functions::math_ast::{NumericSign, numeric_real_sign};
     match quietly_sign(&difference) {
-      Some(NumericSign::Known(s)) => return s == 0,
-      Some(NumericSign::Undecidable) => return true,
+      Some(NumericSign::Known(s)) => return Some(s == 0),
+      Some(NumericSign::Undecidable) => return Some(true),
       None => {}
     }
     fn quietly_sign(e: &Expr) -> Option<NumericSign> {
@@ -972,7 +973,65 @@ fn exact_difference_vanishes(a: &Expr, b: &Expr, fa: f64, fb: f64) -> bool {
   exact_numbers_coincide(a, b, fa, fb)
 }
 
-fn exact_numbers_coincide(a: &Expr, b: &Expr, fa: f64, fb: f64) -> bool {
+/// Whether `e` is built from elementary functions, whose identities
+/// wolframscript proves. It proves none of those between special functions
+/// (`Erf[1] + Erfc[1] == 1` stays unevaluated).
+fn is_elementary_number(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } => {
+      !matches!(
+        name.as_str(),
+        "ProductLog"
+          | "Gamma"
+          | "LogGamma"
+          | "Beta"
+          | "PolyGamma"
+          | "Zeta"
+          | "PolyLog"
+          | "Erf"
+          | "Erfc"
+          | "Erfi"
+          | "InverseErf"
+          | "InverseErfc"
+          | "FresnelS"
+          | "FresnelC"
+          | "ExpIntegralE"
+          | "ExpIntegralEi"
+          | "LogIntegral"
+          | "SinIntegral"
+          | "CosIntegral"
+          | "SinhIntegral"
+          | "CoshIntegral"
+          | "BesselJ"
+          | "BesselY"
+          | "BesselI"
+          | "BesselK"
+          | "AiryAi"
+          | "AiryBi"
+          | "EllipticK"
+          | "EllipticE"
+          | "EllipticF"
+          | "EllipticPi"
+          | "Hypergeometric0F1"
+          | "Hypergeometric1F1"
+          | "Hypergeometric2F1"
+          | "HypergeometricPFQ"
+      ) && args.iter().all(is_elementary_number)
+    }
+    _ => crate::syntax::expr_children(e)
+      .into_iter()
+      .all(is_elementary_number),
+  }
+}
+
+fn exact_numbers_coincide(
+  a: &Expr,
+  b: &Expr,
+  fa: f64,
+  fb: f64,
+) -> Option<bool> {
+  let proven = is_elementary_number(a) && is_elementary_number(b);
+  let agree = proven.then_some(true);
   let scale = fa.abs().max(fb.abs());
   // Against zero the machine values carry only rounding noise (an exact
   // zero written as `-g + g (2 + g)/(2 + g)` evaluates to `-1.1*^-16`), so
@@ -982,7 +1041,7 @@ fn exact_numbers_coincide(a: &Expr, b: &Expr, fa: f64, fb: f64) -> bool {
   // by far more than a few ulps, so only a clear gap is rejected on them;
   // anything closer is decided by the high-precision difference below.
   if (fa - fb).abs() > scale.max(1.0) * 1e-6 {
-    return false;
+    return Some(false);
   }
   let difference = crate::helpers::call(
     "N",
@@ -1007,13 +1066,25 @@ fn exact_numbers_coincide(a: &Expr, b: &Expr, fa: f64, fb: f64) -> bool {
       if mantissa == 0.0 {
         0.0
       } else {
-        return mantissa.abs().log10() + f64::from(exponent)
-          < scale.max(f64::MIN_POSITIVE).log10() - 70.0;
+        return if mantissa.abs().log10() + f64::from(exponent)
+          < scale.max(f64::MIN_POSITIVE).log10() - 70.0
+        {
+          agree
+        } else {
+          Some(false)
+        };
       }
     }
-    _ => return false,
+    // No arbitrary-precision value: only a gap the machine numbers resolve
+    // tells the two apart.
+    _ if !proven && (fa - fb).abs() <= scale.max(1.0) * 1e-13 => return None,
+    _ => return Some(false),
   };
-  magnitude.abs() <= scale * 1e-70
+  if magnitude.abs() <= scale * 1e-70 {
+    agree
+  } else {
+    Some(false)
+  }
 }
 
 /// Verdict for `Equal` over numeric complex constants such as `1 + I`.
@@ -1190,6 +1261,7 @@ pub fn equal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // correctly while values that agree up to the shared precision (e.g.
     // `N[E, 100]` vs `N[E, 150]`) remain equal.
     let first = nums[0].unwrap();
+    let mut undecided = false;
     for (i, n) in nums.iter().enumerate().skip(1) {
       let v = n.unwrap();
       if let (Expr::BigFloat(d0, p0), Expr::BigFloat(d1, p1)) =
@@ -1230,9 +1302,16 @@ pub fn equal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       // Exact operands compare exactly even when their machine values
       // coincide: `Equal[1, 1 + 10^-17]` is False.
-      } else if !exact_difference_vanishes(&args[0], &args[i], first, v) {
-        return Ok(bool_expr(false));
+      } else {
+        match exact_difference_vanishes(&args[0], &args[i], first, v) {
+          Some(true) => {}
+          Some(false) => return Ok(bool_expr(false)),
+          None => undecided = true,
+        }
       }
+    }
+    if undecided {
+      return Ok(symbolic_comparison_chain(args, ComparisonOp::Equal));
     }
     return Ok(bool_expr(true));
   }
@@ -1396,13 +1475,21 @@ pub fn unequal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Structurally different numbers can still be `Equal` within machine
     // tolerance (`0.1 + 0.2 != 0.3` is False), so decide each pair with the
     // canonical `Equal` rather than assuming they differ.
+    let mut undecided = false;
     for i in 0..args.len() {
       for j in i + 1..args.len() {
         let pair = [args[i].clone(), args[j].clone()];
-        if matches!(equal_ast(&pair)?, Expr::Identifier(ref s) if s == "True") {
-          return Ok(bool_expr(false));
+        match equal_ast(&pair)? {
+          Expr::Identifier(ref s) if s == "True" => {
+            return Ok(bool_expr(false));
+          }
+          Expr::Identifier(_) => {}
+          _ => undecided = true,
         }
       }
+    }
+    if undecided {
+      return Ok(symbolic_comparison_chain(args, ComparisonOp::NotEqual));
     }
     return Ok(bool_expr(true));
   }

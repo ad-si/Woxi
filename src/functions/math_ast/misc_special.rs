@@ -645,6 +645,24 @@ fn lambert_w_complex(k: i128, zr: f64, zi: f64) -> Option<(f64, f64)> {
   Some(w)
 }
 
+/// The principal branch W_0(x) for real x >= -1/E, by Halley's method; NaN
+/// below that.
+pub(crate) fn lambert_w0(x: f64) -> f64 {
+  if x < -1.0 / std::f64::consts::E {
+    return f64::NAN;
+  }
+  let mut w = if x < 1.0 { x } else { x.ln() };
+  for _ in 0..50 {
+    let ew = w.exp();
+    let delta = w * ew - x;
+    if delta.abs() < 1e-15 {
+      break;
+    }
+    w -= delta / (ew * (w + 1.0) - (w + 2.0) * delta / (2.0 * (w + 1.0)));
+  }
+  w
+}
+
 pub fn product_log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -663,6 +681,19 @@ pub fn product_log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // ProductLog[0, z] == ProductLog[z] (principal branch)
     if branch == Some(0) {
       return product_log_ast(&args[1..]);
+    }
+    // Arbitrary-precision arguments.
+    if let Some(precision) = args
+      .iter()
+      .filter_map(|e| match e {
+        Expr::BigFloat(_, p) => Some(*p),
+        _ => None,
+      })
+      .reduce(f64::min)
+      && let Some(value) =
+        bigfloat_function_value(&unevaluated("ProductLog", args), precision)
+    {
+      return Ok(value);
     }
     // Exact special value W_{-1}(-1/e) = -1.
     if branch == Some(-1) && is_neg_inv_e(&args[1]) {
@@ -704,19 +735,7 @@ pub fn product_log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Constant(s) if s == "E" => return Ok(Expr::Integer(1)),
     // ProductLog[x.] for float
     Expr::Real(f) if *f >= -1.0 / std::f64::consts::E => {
-      // Use iterative approximation (Halley's method)
-      let x = *f;
-      let mut w = if x < 1.0 { x } else { x.ln() };
-      for _ in 0..50 {
-        let ew = w.exp();
-        let wew = w * ew;
-        let delta = wew - x;
-        if delta.abs() < 1e-15 {
-          break;
-        }
-        w -= delta / (ew * (w + 1.0) - (w + 2.0) * delta / (2.0 * (w + 1.0)));
-      }
-      return Ok(Expr::Real(w));
+      return Ok(Expr::Real(lambert_w0(*f)));
     }
     // ProductLog[x.] for x < -1/E — principal branch goes complex.
     // The series expansion W_0(z) = -1 + p - p²/3 + 11p³/72 - … with

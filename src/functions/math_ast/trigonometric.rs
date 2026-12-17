@@ -2247,6 +2247,7 @@ fn bigfloat_unary(
 /// (`Tanh`/`Coth`, `Sinh`/`Csch`, `Cosh`/`Sech`) visibly shares one
 /// expression, which it must: `f` and `1/f` have the same condition number.
 fn unary_condition_number(name: &str, x: f64) -> Option<f64> {
+  use crate::functions::math_ast::misc_special::lambert_w0;
   use crate::functions::math_ast::number_theory::digamma;
   use crate::functions::math_ast::numeric_utils::{erf_f64, ln_gamma};
   // 2/Sqrt[Pi], the derivative constant of Erf/Erfc.
@@ -2276,6 +2277,8 @@ fn unary_condition_number(name: &str, x: f64) -> Option<f64> {
     "LogGamma" => x * digamma(x) / ln_gamma(x),
     "Erf" => x * TWO_OVER_SQRT_PI * (-x * x).exp() / erf_f64(x),
     "Erfc" => x * TWO_OVER_SQRT_PI * (-x * x).exp() / (1.0 - erf_f64(x)),
+    // W'(x) = W/(x (1 + W)).
+    "ProductLog" => 1.0 / (1.0 + lambert_w0(x)),
     _ => return None,
   };
   Some(c)
