@@ -31165,3 +31165,59 @@ mod eliminate_matches_the_groebner_normal_form {
     }
   }
 }
+
+mod reduce_recognizes_vanishing_coefficients {
+  use super::*;
+
+  // A coefficient that is zero only over a common denominator (`1 - a/(1 + a) -\n1/(1 + a)`) drops its variable from the equation.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Reduce[x == (a x + x)/(a + 1), x]", "True"),
+      ("Solve[x == (a x + x)/(a + 1), x]", "{{}}"),
+      ("Reduce[x (a + 1) == a x + x, x]", "True"),
+      (
+        "Reduce[{p, q} == ((p u + q v)/(u^2 + v^2)) {u, v} + ((p v - q u)/(u^2 + v^2)) {v, -u}, {p, q}]",
+        "True",
+      ),
+      ("Reduce[x/(a + 1) == (x a + x)/(a + 1)^2, x]", "True"),
+      ("Solve[(a x + x)/(a + 1) == 2, x]", "{{x -> 2}}"),
+      ("Reduce[(a x + x)/(a + 1) == 2, x]", "x == 2"),
+      (
+        "Solve[{x == (a x + x)/(a + 1), y == 1}, {x, y}]",
+        "{{y -> 1}}",
+      ),
+      ("Reduce[(x^2 - 1)/(x - 1) == x + 1, x]", "True"),
+      ("Solve[(x^2 - 1)/(x - 1) == x + 1, x]", "{{}}"),
+      ("Reduce[x == (a x - x)/(a - 1) + 1, x]", "False"),
+      ("Solve[x == (a x - x)/(a - 1) + 1, x]", "{}"),
+      ("Reduce[x == (a x + x)/(a + 1) + b, x]", "b == 0"),
+      ("Solve[x == (a x + x)/(a + 1) + b, x]", "{}"),
+      ("Reduce[x == (a x + x)/(a + 1) && x > 0, x]", "x > 0"),
+      ("Reduce[x == (a x + x)/(a + 1) && y == 2, {x, y}]", "y == 2"),
+      (
+        "Solve[{x == (a x + x)/(a + 1), y == 2}, {x, y}]",
+        "{{y -> 2}}",
+      ),
+      ("Reduce[x^2 == (a x^2 + x^2)/(a + 1), x]", "True"),
+      (
+        "Solve[x^2 + x == (a x^2 + x^2)/(a + 1) + 3, x]",
+        "{{x -> 3}}",
+      ),
+      ("Reduce[x^2 + x == (a x^2 + x^2)/(a + 1) + 3, x]", "x == 3"),
+      ("Reduce[x == x/a + (a - 1) x/a + y, x]", "y == 0"),
+      ("Reduce[x == x/a + (a - 1) x/a + y, {x, y}]", "y == 0"),
+      ("Solve[x == x/a + (a - 1) x/a, {x, y}]", "{{}}"),
+      ("Reduce[1/(1 + a) + a/(1 + a) == 1, x]", "True"),
+      ("Reduce[1/(1 + a) + a/(1 + a) == 1, a]", "True"),
+      ("Solve[1/(1 + a) + a/(1 + a) == 1, a]", "{{}}"),
+      ("Reduce[x + y == x, x]", "y == 0"),
+      ("Reduce[x (a + 1) + y == x a + x, x]", "y == 0"),
+      ("Reduce[x (a + 1) + y == x a + x + 2, x]", "y == 2"),
+      ("Solve[x (a + 1) + y == x a + x + 2, x]", "{}"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

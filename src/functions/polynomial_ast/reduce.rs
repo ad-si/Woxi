@@ -127,6 +127,14 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return reduce_ast(&rewritten);
     }
   }
+  if let [system, spec, ..] = args
+    && let Some(reduced) =
+      super::solve::drop_vanishing_coefficients(system, spec)
+  {
+    let mut rewritten = args.to_vec();
+    rewritten[0] = reduced;
+    return reduce_ast(&rewritten);
+  }
   // Reduce[expr, dom]: a domain in the variable slot reduces over every
   // variable of `expr`, listed in canonical order.
   if args.len() == 2
@@ -1597,11 +1605,15 @@ fn reduce_equation(
   if is_constant_wrt(&expanded, var) {
     // No variable — check if constant is zero
     let simplified = simplify(expanded);
-    return Ok(if matches!(simplified, Expr::Integer(0)) {
-      bool_expr(true)
-    } else {
-      bool_expr(false)
-    });
+    if matches!(simplified, Expr::Integer(0)) {
+      return Ok(bool_expr(true));
+    }
+    // A condition on the other symbols is left: `x + y == x` is `y == 0`.
+    let condition = make_equality(&simplified, &Expr::Integer(0));
+    return match variables_outside(&condition, &[var.to_string()]) {
+      Some(own) => reduce_expr(&condition, &own, domain),
+      None => Ok(bool_expr(false)),
+    };
   }
 
   // Linear equation with a symbolic leading coefficient: include the a==0 case.

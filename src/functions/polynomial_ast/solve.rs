@@ -4277,6 +4277,13 @@ fn solve_ast_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     normalized[0] = expanded;
     return solve_ast(&normalized);
   }
+  if let [system, spec, ..] = args
+    && let Some(reduced) = drop_vanishing_coefficients(system, spec)
+  {
+    let mut normalized = args.to_vec();
+    normalized[0] = reduced;
+    return solve_ast(&normalized);
+  }
   // `{x, y} == {1, 2}` inside a logical combination is `x == 1 && y == 2`.
   let threaded = match args.first() {
     Some(Expr::List(items)) => {
@@ -4377,6 +4384,147 @@ fn solve_ast_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(roots);
   }
   Ok(numericize_inexact_components(args, solved))
+}
+
+/// `system` with every equation rewritten in which a coefficient of one of
+/// the variables `spec` is zero only over a common denominator: the
+/// coefficient of `x` in `x == (a x + x)/(a + 1)` is `1 - a/(1 + a) -
+/// 1/(1 + a)`. Such an equation becomes `numerator == 0`, or its truth value.
+/// None when no coefficient vanishes that way.
+pub(super) fn drop_vanishing_coefficients(
+  system: &Expr,
+  spec: &Expr,
+) -> Option<Expr> {
+  /// Whether a sum stands as a denominator free of `vars` and not numeric.
+  fn has_symbolic_denominator(e: &Expr, vars: &[&str]) -> bool {
+    let symbolic = |d: &Expr| {
+      !crate::functions::predicate_ast::is_numeric_q(d)
+        && !vars.iter().any(|v| super::eliminate::contains_var(d, v))
+    };
+    match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        right,
+        ..
+      } if symbolic(right) => true,
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } if matches!(right.as_ref(), Expr::Integer(n) if *n < 0)
+        && symbolic(left) =>
+      {
+        true
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Power"
+          && matches!(&args[..], [b, Expr::Integer(n)]
+            if *n < 0 && symbolic(b)) =>
+      {
+        true
+      }
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .any(|c| has_symbolic_denominator(c, vars)),
+    }
+  }
+
+  fn rewrite(e: &Expr, vars: &[&str]) -> Option<Expr> {
+    let all = |items: &[Expr]| -> Option<Vec<Expr>> {
+      let rewritten: Vec<Option<Expr>> =
+        items.iter().map(|i| rewrite(i, vars)).collect();
+      rewritten.iter().any(Option::is_some).then(|| {
+        items
+          .iter()
+          .zip(rewritten)
+          .map(|(i, r)| r.unwrap_or_else(|| i.clone()))
+          .collect()
+      })
+    };
+    match e {
+      Expr::List(items) => Some(Expr::List(all(items)?.into())),
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "And" | "Or") =>
+      {
+        crate::evaluator::evaluate_expr_to_expr(&call(name, all(args)?)).ok()
+      }
+      Expr::BinaryOp {
+        op: op @ (BinaryOperator::And | BinaryOperator::Or),
+        left,
+        right,
+      } => {
+        let sides = all(&[left.as_ref().clone(), right.as_ref().clone()])?;
+        let name = if *op == BinaryOperator::And {
+          "And"
+        } else {
+          "Or"
+        };
+        crate::evaluator::evaluate_expr_to_expr(&call(name, sides)).ok()
+      }
+      Expr::Comparison {
+        operands,
+        operators,
+      } if matches!(&operators[..], [ComparisonOp::Equal]) => {
+        let used: Vec<&str> = vars
+          .iter()
+          .copied()
+          .filter(|v| super::eliminate::contains_var(e, v))
+          .collect();
+        if used.is_empty()
+          || operands.iter().any(|o| matches!(o, Expr::List(_)))
+          || crate::functions::math_ast::contains_inexact_real(e)
+          || !has_symbolic_denominator(e, vars)
+        {
+          return None;
+        }
+        let difference = minus2(operands[0].clone(), operands[1].clone());
+        let written = expand_and_combine(&difference);
+        let together = crate::evaluator::evaluate_function_call_ast(
+          "Together",
+          &[difference],
+        )
+        .ok()?;
+        let (numerator, denominator) =
+          super::together::extract_num_den(&together);
+        if used
+          .iter()
+          .any(|v| super::eliminate::contains_var(&denominator, v))
+        {
+          return None;
+        }
+        let numerator = expand_and_combine(&numerator);
+        used
+          .iter()
+          .any(|v| {
+            matches!(
+              (max_power_int(&written, v), max_power_int(&numerator, v)),
+              (Some(before), Some(after)) if after == 0 || after < before
+            )
+          })
+          .then(|| {
+            crate::evaluator::evaluate_function_call_ast(
+              "Equal",
+              &[numerator, Expr::Integer(0)],
+            )
+            .ok()
+          })
+          .flatten()
+      }
+      _ => None,
+    }
+  }
+
+  let vars: Vec<&str> = match spec {
+    Expr::List(items) => items.iter().collect(),
+    single => vec![single],
+  }
+  .into_iter()
+  .filter_map(|v| match v {
+    Expr::Identifier(name) => Some(name.as_str()),
+    _ => None,
+  })
+  .collect();
+  rewrite(system, &vars)
 }
 
 /// `args` with every machine-zero addend of a sum in the equations removed
