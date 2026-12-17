@@ -81,11 +81,6 @@ fn abort_deferred() -> bool {
   ABORT_HANDLERS.with(|h| h.borrow().last() == Some(&true))
 }
 
-/// Compare two operands as exact integers when both are `Integer` /
-/// `BigInteger`. f64 conversion silently rounds 1-ULP differences to
-/// a tie above ~2^53, so `2^60 < 2^60 + 1` would otherwise return
-/// False. Returns `None` if either side isn't an exact integer, in
-/// which case the f64 path takes over.
 /// The order of two real numbers at least one of which is an
 /// arbitrary-precision number outside the machine range, where the f64
 /// values both overflow (`1.*^400 > 10^399`) or underflow. Compared in
@@ -110,7 +105,7 @@ fn big_range_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
   let machine = |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e);
   let decided = |v: Option<f64>| v.is_some_and(|x| x.is_finite() && x != 0.0);
   if decided(machine(a)) && decided(machine(b)) {
-    return None;
+    return precise_ord(a, b);
   }
   // Numbers of different sign are ordered by it, however far outside
   // even arbitrary-precision range their magnitudes lie (`$MinNumber > 0`).
@@ -142,6 +137,71 @@ fn big_range_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
   })
 }
 
+/// The order of two real numbers whose machine values nearly coincide, when
+/// the less precise one has more digits than a machine number. As in
+/// Wolfram, they count as equal while they differ by at most the last seven
+/// bits of the shared precision.
+pub(crate) fn precise_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
+  let precision = |e: &Expr| match e {
+    Expr::BigFloat(_, p) => Some(*p),
+    _ => None,
+  };
+  let shared = match (precision(a), precision(b)) {
+    (Some(p), Some(q)) => p.min(q),
+    (Some(p), None) | (None, Some(p)) => p,
+    (None, None) => return None,
+  };
+  let inexact = |e: &Expr| {
+    crate::functions::math_ast::numeric_utils::contains_inexact_real(e)
+  };
+  if shared <= 16.0 || matches!(a, Expr::Real(_)) || matches!(b, Expr::Real(_))
+  {
+    return None;
+  }
+  // `Pi + 1.` is as precise as its machine real.
+  if [a, b].iter().any(|e| precision(e).is_none() && inexact(e)) {
+    return None;
+  }
+  let (x, y) = (
+    crate::functions::math_ast::try_eval_to_f64(a)?,
+    crate::functions::math_ast::try_eval_to_f64(b)?,
+  );
+  if (x - y).abs() > x.abs().max(y.abs()) * 2f64.powi(-40) {
+    return x.partial_cmp(&y);
+  }
+  let rm = astro_float::RoundingMode::ToEven;
+  let mut cc = crate::functions::math_ast::numerical::astro_consts().ok()?;
+  let bits =
+    crate::functions::math_ast::nominal_bits(shared.ceil() as usize + 20);
+  let x =
+    crate::functions::math_ast::expr_to_bigfloat(a, bits, rm, &mut cc).ok()?;
+  let y =
+    crate::functions::math_ast::expr_to_bigfloat(b, bits, rm, &mut cc).ok()?;
+  let d = x.sub(&y, bits, rm);
+  if d.is_zero() {
+    return Some(std::cmp::Ordering::Equal);
+  }
+  // The ratio is far inside the machine range.
+  let ratio = d.div(&x, bits, rm).abs();
+  let digits = crate::functions::math_ast::numerical::bigfloat_to_string(
+    &ratio, None, rm, &mut cc,
+  )
+  .ok()?;
+  let ratio: f64 = digits.replace("*^", "e").parse().ok()?;
+  Some(if ratio <= 128.0 * 10f64.powf(-shared) {
+    std::cmp::Ordering::Equal
+  } else if d.is_positive() {
+    std::cmp::Ordering::Greater
+  } else {
+    std::cmp::Ordering::Less
+  })
+}
+
+/// Compare two operands as exact integers when both are `Integer` /
+/// `BigInteger`. f64 conversion silently rounds 1-ULP differences to
+/// a tie above ~2^53, so `2^60 < 2^60 + 1` would otherwise return
+/// False. Returns `None` if either side isn't an exact integer, in
+/// which case the f64 path takes over.
 fn exact_integer_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
   // Each side as an exact fraction with a positive denominator. Rationals are
   // included so a value too small for an f64 still compares correctly: without

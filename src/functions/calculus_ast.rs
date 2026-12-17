@@ -25508,6 +25508,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "Trapezoidal",
   ];
   let mut bad_method_call = false;
+  let mut sampled = false;
   for opt in &args[2..] {
     let (opt_name, opt_value) = match opt {
       Expr::FunctionCall { name, args: rargs }
@@ -25586,6 +25587,9 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
           },
           _ => None,
         };
+        sampled = method_name
+          .as_deref()
+          .is_some_and(|m| matches!(m, "MonteCarlo" | "AdaptiveMonteCarlo"));
         if let Some(name) = method_name
           && !KNOWN_METHODS.contains(&name.as_str())
         {
@@ -25621,6 +25625,69 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     matches!(e, Expr::List(items)
       if items.len() >= 3 && matches!(&items[0], Expr::Identifier(_)))
   };
+  let ranges: Option<Vec<(String, Expr, Expr)>> = args[1..]
+    .iter()
+    .filter(|a| is_range(a))
+    .map(|a| match a {
+      Expr::List(items) => match &items[..] {
+        [Expr::Identifier(v), lo, hi] => {
+          Some((v.clone(), lo.clone(), hi.clone()))
+        }
+        _ => None,
+      },
+      _ => None,
+    })
+    .collect();
+  if let Some(ranges) = ranges.filter(|r| !r.is_empty() && monitor.is_none()) {
+    use crate::functions::nintegrate_methods as methods;
+    if let Some(p) = working_precision
+      && let Some(value) = methods::precise_integral(&args[0], &ranges, p)
+    {
+      return Ok(value);
+    }
+    if sampled
+      && let Some(result) = methods::monte_carlo(
+        &args[0],
+        &ranges,
+        goal_tolerance.unwrap_or(1e-2),
+        max_points.unwrap_or(50_000),
+      )
+    {
+      if !result.converged {
+        crate::emit_message(
+          &crate::functions::string_ast::format_message_template(
+            "NIntegrate::maxp: ",
+            "The integral failed to converge after `1` integrand \
+             evaluations. NIntegrate obtained `2` and `3` for the integral \
+             and error estimates.",
+            &[
+              Expr::Integer(i128::from(result.points)),
+              message_real(result.value),
+              message_real(result.error),
+            ],
+          ),
+        );
+      }
+      return Ok(Expr::Real(result.value));
+    }
+    let vars: Vec<String> = ranges.iter().map(|r| r.0.clone()).collect();
+    if ranges.len() > 1
+      && let Some(parts) = methods::region_parts(&args[0], &vars)
+    {
+      let mut total = 0.0;
+      for part in parts {
+        let mut part_args = args.to_vec();
+        part_args[0] = part;
+        let value = nintegrate_ast_impl(&part_args)?;
+        let Some(v) = crate::functions::math_ast::try_eval_to_f64(&value)
+        else {
+          return Ok(unevaluated("NIntegrate", args));
+        };
+        total += v;
+      }
+      return Ok(Expr::Real(total));
+    }
+  }
   if args[2..].iter().any(is_range) {
     let mut inner_ranges: Vec<Expr> = Vec::new();
     let mut options: Vec<Expr> = Vec::new();

@@ -1990,3 +1990,186 @@ mod numeric_integrals_with_peaks_near_an_end {
     }
   }
 }
+
+mod numeric_integrals_with_a_working_precision {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Precision[NIntegrate[Boole[x^2 + y^2 < 1], {x, 0, 1}, {y, 0, 1}, WorkingPrecision -> 20]]",
+        "20.",
+      ),
+      (
+        "Round[NIntegrate[Boole[x^2 + y^2 < 1], {x, 0, 1}, {y, 0, 1}, WorkingPrecision -> 20], 10^-9]",
+        "785398163/1000000000",
+      ),
+      (
+        "Precision[NIntegrate[x y, {x, 0, 1}, {y, 0, 1}, WorkingPrecision -> 20]]",
+        "20.",
+      ),
+      (
+        "NIntegrate[x y, {x, 0, 1}, {y, 0, 1}, WorkingPrecision -> 20] == 1/4",
+        "True",
+      ),
+      (
+        "Precision[NIntegrate[E^(-x^2), {x, 0, 1}, WorkingPrecision -> 20]]",
+        "20.",
+      ),
+      (
+        "Round[NIntegrate[E^(-x^2), {x, 0, 1}, WorkingPrecision -> 20], 10^-12]",
+        "186706033203/250000000000",
+      ),
+      (
+        "Round[NIntegrate[Sin[x], {x, 0, 1}, WorkingPrecision -> 20], 10^-15]",
+        "22984884706593/50000000000000",
+      ),
+      (
+        "Round[NIntegrate[Sin[x], {x, 0, 1}, WorkingPrecision -> 40], 10^-25]",
+        "2298488470659301412995317/5000000000000000000000000",
+      ),
+      (
+        "Precision[NIntegrate[Sin[x], {x, 0, 1}, WorkingPrecision -> 40]]",
+        "40.",
+      ),
+      (
+        "Round[NIntegrate[1/(1 + x^2), {x, 0, Infinity}, WorkingPrecision -> 25], 10^-15]",
+        "1570796326794897/1000000000000000",
+      ),
+      (
+        "Round[NIntegrate[E^(-x^2), {x, -Infinity, Infinity}, WorkingPrecision -> 30], 10^-18]",
+        "1772453850905516027/1000000000000000000",
+      ),
+      (
+        "Round[NIntegrate[Log[x], {x, 0, 1}, WorkingPrecision -> 25], 10^-15]",
+        "-1",
+      ),
+      (
+        "Round[NIntegrate[Sqrt[x], {x, 0, 2}, WorkingPrecision -> 25], 10^-15]",
+        "1885618083164127/1000000000000000",
+      ),
+      (
+        "Round[NIntegrate[Abs[x - 1/3], {x, 0, 1}, WorkingPrecision -> 25], 10^-15]",
+        "138888888888889/500000000000000",
+      ),
+      (
+        "Round[NIntegrate[E^(x y), {x, 0, 1}, {y, 0, x}, WorkingPrecision -> 20], 10^-12]",
+        "658951075727/1000000000000",
+      ),
+      (
+        "Round[NIntegrate[x + y + z, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, WorkingPrecision -> 20], 10^-12]",
+        "3/2",
+      ),
+      (
+        "Round[NIntegrate[E^(-x - y), {x, 0, Infinity}, {y, 0, Infinity}, WorkingPrecision -> 20], 10^-12]",
+        "1",
+      ),
+      ("Precision[NIntegrate[x, {x, 0, 1}]]", "MachinePrecision"),
+      (
+        "Round[NIntegrate[BesselJ[0, x], {x, 0, 5}, WorkingPrecision -> 20], 10^-12]",
+        "143062383557/200000000000",
+      ),
+      (
+        "Round[NIntegrate[Sin[x] + I x, {x, 0, 1}, WorkingPrecision -> 20], 10^-12]",
+        "114924423533/250000000000 + I/2",
+      ),
+      (
+        "Round[NIntegrate[1/Sqrt[x], {x, 0, 1}, WorkingPrecision -> 20], 10^-9]",
+        "2",
+      ),
+      (
+        "Round[NIntegrate[Boole[x > 1/3] x, {x, 0, 1}, WorkingPrecision -> 20], 10^-12]",
+        "111111111111/250000000000",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod comparisons_beyond_machine_precision {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "{N[1-10^-20,37] < 1, N[1-10^-20,37] == 1, N[1-10^-20,37] < N[1,37], N[1-10^-20,37] < 1., N[2-10^-20,37] < 2}",
+        "{True, False, True, False, True}",
+      ),
+      (
+        "{N[Pi,30]<Pi, N[Pi,30]==Pi, N[Pi,30]!=Pi, N[Pi,30]<=Pi, N[1-10^-20,37]>=1, N[1-10^-20,37]!=1}",
+        "{False, True, False, True, False, True}",
+      ),
+      (
+        "{N[1-10^-35,37] < 1, N[1-10^-36,37] < 1, N[1-5 10^-37,37] <1, Max[N[1-10^-20,37],1]}",
+        "{False, False, False, 1}",
+      ),
+      (
+        "{N[1-10^-20,37] == N[1,37],N[1-10^-20,37] == N[1,10], N[1-10^-20,37] < N[1,10]}",
+        "{False, True, False}",
+      ),
+      (
+        "{N[1-10^-34,37] < 1,N[1-9 10^-35,37] < 1,N[1-5 10^-36,37] < 1, N[1-10^-35,37] == 1}",
+        "{True, True, False, True}",
+      ),
+      (
+        "{N[1-10^-18,20]==1,N[1-10^-19,20]==1,N[1-10^-18,20]<1,N[1-10^-19,20]<1}",
+        "{True, True, False, False}",
+      ),
+      (
+        "Table[N[1+10^-k,30]>1,{k,24,31}]",
+        "{True, True, True, True, False, False, False, False}",
+      ),
+      (
+        "Table[N[7+10^-k,30]==7,{k,24,31}]",
+        "{False, False, False, False, True, True, True, True}",
+      ),
+      (
+        "Table[N[1+10^-k,20]>N[1,30],{k,14,21}]",
+        "{True, True, True, True, False, False, False, False}",
+      ),
+      (
+        "Table[N[1,30]==N[1+d 10^-30,30],{d,{60,70,100,125,130,140,180,200}}]",
+        "{True, True, True, True, False, False, False, False}",
+      ),
+      (
+        "Table[N[1/3,20]<1/3+d 10^-20,{d,{10,20,30,40,50,60,100,130}}]",
+        "{False, False, False, False, True, True, True, True}",
+      ),
+      (
+        "Table[N[10^-3+d 10^-33,30]==10^-3,{d,100,150,10}]",
+        "{True, True, True, False, False, False}",
+      ),
+      (
+        "Table[N[-7-7 d 10^-30,30]<=-7,{d,100,150,10}]",
+        "{True, True, True, True, True, True}",
+      ),
+      (
+        "Table[N[-7-7 d 10^-30,30]<-7,{d,100,150,10}]",
+        "{False, False, False, True, True, True}",
+      ),
+      (
+        "{3.14`2==5`2, 3`2==4`2,1`2==2`2,1`2==100,3.1416==3.14`2}",
+        "{False, False, False, False, True}",
+      ),
+      (
+        "{N[E,100]==N[E,150], N[Sqrt[2],40]==Sqrt[2], N[Sqrt[2],40]<=Sqrt[2], Boole[N[1-10^-30,37] < 1]}",
+        "{True, True, True, 1}",
+      ),
+      (
+        "{N[Pi,30]==N[Pi], N[Pi,30]<N[Pi], N[Pi,30]>3, N[10^400+1,30]>10^400, N[10^-400,30]>0}",
+        "{True, False, True, False, True}",
+      ),
+      (
+        "{Sort[{N[1,30], N[1-10^-20,30]}, Less], N[1-10^-20,30] < 1 < N[1+10^-20,30], N[1-10^-20,30] == 1 == N[1+10^-20,30]}",
+        "{{0.99999999999999999999`30., 1.`30.}, True, False}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
