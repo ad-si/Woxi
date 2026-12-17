@@ -21,5 +21,6 @@ mod interpreter_tests {
   mod control_systems;
   mod limits_integrals_and_odes_with_parameters;
   mod linear_algebra;
+  mod optimization;
   mod wavelets;
 }
