@@ -2372,6 +2372,22 @@ pub fn roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  if let Expr::Comparison { operands, .. } = &args[0]
+    && let [lhs, rhs] = &operands[..]
+  {
+    let difference = if matches!(rhs, Expr::Integer(0)) {
+      lhs.clone()
+    } else {
+      crate::evaluator::evaluate_expr_to_expr(&minus2(
+        lhs.clone(),
+        rhs.clone(),
+      ))?
+    };
+    if let Some(roots) = roots_in_own_order(&difference, &var) {
+      return Ok(build_or_of_roots(&var, roots));
+    }
+  }
+
   // Use Solve to find solutions
   let solutions = solve_ast(args)?;
 
@@ -2429,6 +2445,149 @@ pub fn roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Solve returned unevaluated
     _ => Ok(unevaluated("Roots", args)),
   }
+}
+
+fn build_or_of_roots(var: &str, roots: Vec<Expr>) -> Expr {
+  let mut equalities: Vec<Expr> = roots
+    .into_iter()
+    .map(|root| Expr::Comparison {
+      operands: vec![id_expr(var), root],
+      operators: vec![ComparisonOp::Equal],
+    })
+    .collect();
+  if equalities.len() == 1 {
+    return equalities.remove(0);
+  }
+  call("Or", equalities)
+}
+
+/// The roots of a polynomial whose order in `Roots` differs from that in
+/// `Solve`: the factors of a written product one after the other, those of
+/// `x^n == c` counterclockwise around the circle, a rational root of a
+/// cubic after the roots of the remaining quadratic, and a positive square
+/// root before the negative one.
+fn roots_in_own_order(poly: &Expr, var: &str) -> Option<Vec<Expr>> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let of = |factor: &Expr| -> Option<Vec<Expr>> {
+    roots_in_own_order(factor, var).or_else(|| {
+      let equation = Expr::Comparison {
+        operands: vec![factor.clone(), Expr::Integer(0)],
+        operators: vec![ComparisonOp::Equal],
+      };
+      let solved = solve_ast(&[equation, id_expr(var)]).ok()?;
+      super::solve_periodic::rule_values(&solved)
+    })
+  };
+  if contains_inexact_real(poly) {
+    return None;
+  }
+  let factors: Vec<Expr> = extract_times_factors(poly)
+    .into_iter()
+    .filter(|f| !is_constant_wrt(f, var))
+    .collect();
+  let is_power = |f: &Expr| matches!(power_base_exponent(f), Some((_, Expr::Integer(n))) if *n >= 2);
+  if factors.len() > 1 || factors.iter().any(is_power) {
+    let mut roots = Vec::new();
+    for factor in &factors {
+      let (base, multiplicity) = match power_base_exponent(factor) {
+        Some((base, Expr::Integer(n))) if (2..=64).contains(n) => {
+          (base.clone(), *n as usize)
+        }
+        _ => (factor.clone(), 1),
+      };
+      for root in of(&base)? {
+        roots.extend(std::iter::repeat_n(root, multiplicity));
+      }
+    }
+    return Some(roots);
+  }
+
+  let listed = eval(call("CoefficientList", vec![poly.clone(), id_expr(var)]))?;
+  let Expr::List(coeffs) = &listed else {
+    return None;
+  };
+  if !coeffs.iter().all(|c| is_constant_wrt(c, var)) {
+    return None;
+  }
+  let n = coeffs.len().checked_sub(1)?;
+  let zero = |c: &Expr| matches!(c, Expr::Integer(0));
+  let minus_one = || Expr::Integer(-1);
+  let reciprocal = |k: usize| div2(Expr::Integer(1), Expr::Integer(k as i128));
+  // x^n == c
+  if n >= 2 && !zero(&coeffs[0]) && coeffs[1..n].iter().all(zero) {
+    let value = eval(div2(neg1(coeffs[0].clone()), coeffs[n].clone()))?;
+    let principal = eval(pow(value.clone(), reciprocal(n)))?;
+    let root = |k: usize| {
+      let turn = pow(
+        minus_one(),
+        div2(Expr::Integer(2 * k as i128), Expr::Integer(n as i128)),
+      );
+      eval(times2(principal.clone(), turn))
+    };
+    let mut roots = (0..n).map(root).collect::<Option<Vec<_>>>()?;
+    let rational = |e: &Expr| expr_to_rational(e).is_some();
+    let magnitude = eval(pow(call1("Abs", value), reciprocal(n)))?;
+    if n > 2 {
+      let start = match roots.iter().position(rational) {
+        Some(k) => k,
+        None if rational(&magnitude) => 0,
+        None => 1,
+      };
+      roots.rotate_left(start);
+    }
+    return Some(roots);
+  }
+  // A single factor x.
+  if n >= 3 && zero(&coeffs[0]) && !zero(&coeffs[1]) {
+    let quotient = eval(call1("Expand", div2(poly.clone(), id_expr(var))))?;
+    let mut roots = vec![Expr::Integer(0)];
+    roots.extend(of(&quotient)?);
+    return Some(roots);
+  }
+  let factored = || -> Option<Vec<Expr>> {
+    let product = eval(call1("Factor", poly.clone()))?;
+    Some(
+      extract_times_factors(&product)
+        .into_iter()
+        .filter(|f| !is_constant_wrt(f, var))
+        .collect(),
+    )
+  };
+  if n == 3 && !zero(&coeffs[0]) {
+    let factors = factored()?;
+    let [linear, quadratic] = &factors[..] else {
+      return None;
+    };
+    if is_power(linear) || is_power(quadratic) {
+      return None;
+    }
+    let mut roots = of(quadratic)?;
+    roots.extend(of(linear)?);
+    return Some(roots);
+  }
+  // A quadratic in x^2.
+  if n == 4 && !zero(&coeffs[0]) && zero(&coeffs[1]) && zero(&coeffs[3]) {
+    let solved = solve_ast(&[
+      Expr::Comparison {
+        operands: vec![poly.clone(), Expr::Integer(0)],
+        operators: vec![ComparisonOp::Equal],
+      },
+      id_expr(var),
+    ])
+    .ok()?;
+    let mut roots = super::solve_periodic::rule_values(&solved)?;
+    for pair in roots.chunks_mut(2) {
+      let [a, b] = pair else {
+        return None;
+      };
+      let opposite = eval(plus2(a.clone(), b.clone()))?;
+      if zero(&opposite) && expr_to_rational(a).is_none() {
+        pair.swap(0, 1);
+      }
+    }
+    return Some(roots);
+  }
+  None
 }
 
 /// `Roots[eqn, var, opts]` with the options `Modulus`, `Multiplicity`,
@@ -10180,6 +10339,23 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
 
+      // The roots are those of the polynomial with a positive leading
+      // coefficient, and `Root` objects name that one.
+      let negative_leading = coeffs.last().is_some_and(|c| {
+        matches!(c, Expr::Integer(_) | Expr::BigInteger(_))
+          && expr_to_f64(c).is_ok_and(|v| v < 0.0)
+          || matches!(c, Expr::FunctionCall { name, .. } if name == "Rational")
+            && expr_to_f64(c).is_ok_and(|v| v < 0.0)
+      });
+      let (expanded, coeffs) = if negative_leading {
+        let negated = coeffs
+          .iter()
+          .map(|c| crate::evaluator::evaluate_expr_to_expr(&neg1(c.clone())))
+          .collect::<Result<Vec<_>, _>>()?;
+        (expand_and_combine(&neg1(expanded.clone())), negated)
+      } else {
+        (expanded.clone(), coeffs.clone())
+      };
       // Higher degree: try Factor-based solving. Arbitrary-precision
       // coefficients are left to the numeric solver below: factoring their
       // exact rational images (`N[BernoulliB[20, z], 10]`) runs a GCD on
@@ -10228,8 +10404,12 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
           }
           if !all_solutions.is_empty() {
-            sort_solutions(&mut all_solutions);
-            return Ok(Expr::List(all_solutions.into()));
+            // wolframscript lists them in canonical order: `1` before
+            // `-Sqrt[2]`, and the two roots of `x^2 - 2` side by side.
+            return crate::evaluator::evaluate_function_call_ast(
+              "Sort",
+              &[Expr::List(all_solutions.into())],
+            );
           }
         }
       }

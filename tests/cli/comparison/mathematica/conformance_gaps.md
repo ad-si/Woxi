@@ -1342,6 +1342,36 @@ Solve[{x == t + 1, y == t^2}, y, {t}, Reals]   (* y -> 1 - 2*x + x^2; Woxi: (-1 
 The second root of the radical equation satisfies it for no sampled value of
 `a`, so Woxi drops it.
 
+### `Solve` and `Reduce` of periodic equations: form of some families
+
+```wl
+Solve[Sin[x] Cos[2 x] == 0, x]             (* four families … + 2*Pi*C[1] for the second factor; Woxi: (±Pi/2 + 2*Pi*C[1])/2 *)
+Solve[Sin[a x^2 + b] == 0, x]              (* -(Sqrt[-b + 2*Pi*C[1]]/Sqrt[a]); Woxi: -(Sqrt[-(a*b) + 2*a*Pi*C[1]]/a) *)
+Solve[Sin[E^x] == 0, x]                    (* two constants C[1], C[2]; Woxi: unevaluated *)
+Solve[Cosh[y]^2 + Sinh[y] == 3, y]         (* in Log; Woxi: in ArcSinh *)
+Solve[Sin[x] == 0 || Cos[x] == 0, x]       (* sorted over both alternatives; Woxi: one after the other *)
+Solve[Sin[x]^2 == Cos[x]^2 && 0 <= x <= Pi, x]   (* x -> -2*ArcTan[1 - Sqrt[2]], …; Woxi: Pi/4, (3*Pi)/4 *)
+Solve[a Sin[y] == b Cos[y], y]             (* ArcTan[a/Sqrt[a^2 + b^2], …]; Woxi: not simplified *)
+Solve[Tan[y] == c, y, Reals]               (* unevaluated with Solve::nsmet; Woxi: the family *)
+Solve[a Sin[y] + b == 0, y, Reals]         (* bounds solved for b by the sign of a; Woxi: -1 <= -(b/a) <= 1 *)
+Solve[Sin[y] == c && y > 0, y]             (* bounds on C[1] and c; Woxi: the inequality as a condition *)
+Reduce[2^x == 8, x]                        (* x == 3 + …; Woxi: x == … + Log[8]/Log[2] *)
+```
+
+### Inverse functions in `Solve` and `Reduce`
+
+```wl
+Solve[Log[z]^2 == c, z]                    (* E^(±Sqrt[c]) with conditions; Woxi: unevaluated *)
+Solve[Log[x] + x == c, x]                  (* ProductLog[E^c]; Woxi: unevaluated *)
+Solve[Log[z] == c && z > 0, z]             (* with the condition Element[c, Reals]; Woxi: without *)
+Reduce[a Log[z] == c, z]                   (* split by the signs of Re[a] and Im[a]; Woxi: z == E^(c/a) *)
+Reduce[ArcSin[z] == c, z]                  (* z == Sin[c] repeated in every case; Woxi: once, after the cases *)
+Reduce[Log[z] + b == c, z]                 (* solved for Im[c]; Woxi: for Im[-b + c] *)
+Solve[Erf[z] == 0.5, z]                    (* 0.47693627620446993; Woxi: 0.4769362762044699 *)
+Solve[CDF[NormalDistribution[m, s], x] == p, x]   (* m - Sqrt[2]*s*InverseErfc[2*p]; Woxi: over Sqrt[2] *)
+NSolve[Erf[z] == 1/2, z]                   (* also lists complex roots; Woxi: the real one *)
+```
+
 ### Built-ins receive the `Unevaluated` wrapper instead of its content
 
 ```sh
@@ -14634,12 +14664,15 @@ numericizes the exact solutions to `p` digits. Two differences remain:
 ## `Roots` of some cubics and quartics
 
 ```text
-Roots[x^3 == 8, x]
-  Wolfram: x == 2 || x == 2*(-1)^(2/3) || x == -2*(-1)^(1/3)
-  Woxi:    x == 2 || x == -2*(-1)^(1/3) || x == 2*(-1)^(2/3)
-Roots[(x - 1)(x^2 + 2 x + 4) == 0, x]
-  Wolfram: x == 1 || x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3]
-  Woxi:    x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3] || x == 1
+Roots[x^3 - 3 x + 1 == 0, x]
+  Wolfram: Cardano's radicals (Cubics -> True is the default)
+  Woxi:    x == Root[1 - 3*#1 + #1^3 & , 1, 0] || ...
+Roots[x^3 - x^2 == 0, x]
+  Wolfram: x == 1 || x == 0 || x == 0
+  Woxi:    x == 0 || x == 0 || x == 1
+Roots[x^4 + x^2 - 2 == 0, x]
+  Wolfram: x == I*Sqrt[2] || x == -I*Sqrt[2] || x == -1 || x == 1
+  Woxi:    x == -1 || x == 1 || x == I*Sqrt[2] || x == -I*Sqrt[2]
 ```
 
 ## `Break` and `Continue` aimed at a head that is not a loop
