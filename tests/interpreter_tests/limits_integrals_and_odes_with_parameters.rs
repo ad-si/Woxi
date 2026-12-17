@@ -1724,3 +1724,199 @@ mod integrals_agree_with_their_numeric_value {
     }
   }
 }
+
+mod deltas_and_steps_over_symbolic_ranges {
+  use super::*;
+
+  // Issue 4001: whether the range reaches the delta is a HeavisideTheta of
+  // its end.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Integrate[DiracDelta[s - 2] Cos[s], {s, 0, t}]",
+        "ConditionalExpression[Cos[2]*HeavisideTheta[-2 + t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2], {s, 0, t}]",
+        "ConditionalExpression[HeavisideTheta[-2 + t], Element[t, Reals]]",
+      ),
+      ("Integrate[DiracDelta[s - 2] Cos[s], {s, 0, 5}]", "Cos[2]"),
+      (
+        "Integrate[DiracDelta[s - 2], {s, t, 5}]",
+        "ConditionalExpression[HeavisideTheta[2 - t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2], {s, t, Infinity}]",
+        "ConditionalExpression[HeavisideTheta[2 - t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s], {s, 0, t}]",
+        "ConditionalExpression[-1 + 2*HeavisideTheta[t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2] Cos[s], {s, 0, t}, Assumptions -> t > 0]",
+        "Cos[2]*HeavisideTheta[-2 + t]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2] Cos[s], {s, 0, t}, Assumptions -> t > 3]",
+        "Cos[2]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2] Cos[s], {s, 0, t}, Assumptions -> 0 < t < 1]",
+        "0",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2] Cos[s], {s, 0, t}, Assumptions -> Element[t, Reals]]",
+        "Cos[2]*HeavisideTheta[-2 + t]",
+      ),
+      (
+        "Integrate[DiracDelta[2 s - 2] s^2, {s, 0, t}]",
+        "ConditionalExpression[HeavisideTheta[-1 + t]/2, Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[3 - s] E^s, {s, 0, t}]",
+        "ConditionalExpression[E^3*HeavisideTheta[-3 + t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s + 2] Cos[s], {s, 0, t}]",
+        "ConditionalExpression[-(Cos[2]*HeavisideTheta[-2 - t]), Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s + 2] Cos[s], {s, -5, t}]",
+        "ConditionalExpression[Cos[2]*HeavisideTheta[2 + t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2] Cos[s], {s, 3, t}]",
+        "ConditionalExpression[-(Cos[2]*HeavisideTheta[2 - t]), Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - a], {s, 0, 5}]",
+        "ConditionalExpression[HeavisideTheta[5 - a]*HeavisideTheta[a], Element[a, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - a], {s, 0, Infinity}]",
+        "ConditionalExpression[HeavisideTheta[a], Element[a, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - a] f[s], {s, 0, Infinity}, Assumptions -> a > 0]",
+        "f[a]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2] f[s], {s, 0, t}]",
+        "ConditionalExpression[f[2]*HeavisideTheta[-2 + t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2], {s, a, b}]",
+        "ConditionalExpression[(-1 + 2*HeavisideTheta[-a + b])*HeavisideTheta[2 - b*HeavisideTheta[a - b] - a*HeavisideTheta[-a + b]]*HeavisideTheta[-2 + a*HeavisideTheta[a - b] + b*HeavisideTheta[-a + b]], Element[a, Reals] && Element[b, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2] g[s], {s, a, b}]",
+        "ConditionalExpression[g[2]*(-1 + 2*HeavisideTheta[-a + b])*HeavisideTheta[2 - b*HeavisideTheta[a - b] - a*HeavisideTheta[-a + b]]*HeavisideTheta[-2 + a*HeavisideTheta[a - b] + b*HeavisideTheta[-a + b]], Element[a, Reals] && Element[b, Reals]]",
+      ),
+      (
+        "Integrate[a DiracDelta[s - 2], {s, 0, t}]",
+        "ConditionalExpression[a*HeavisideTheta[-2 + t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2] + s, {s, 0, t}]",
+        "ConditionalExpression[t^2/2 + HeavisideTheta[-2 + t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[x - 1/2] x^2, {x, 0, y}]",
+        "ConditionalExpression[HeavisideTheta[-1/2 + y]/4, Element[y, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2] Cos[s], s]",
+        "Cos[2]*HeavisideTheta[-2 + s]",
+      ),
+      (
+        "Integrate[DiracDelta[s - t], {s, 0, t}]",
+        "ConditionalExpression[-1 + 2*HeavisideTheta[t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2] E^(t - s), {s, 0, t}]",
+        "ConditionalExpression[E^(-2 + t)*HeavisideTheta[-2 + t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[UnitStep[s - 2], {s, 0, t}]",
+        "ConditionalExpression[(-2 + t)*UnitStep[-2 + t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[HeavisideTheta[s - 2], {s, 0, t}]",
+        "ConditionalExpression[(-2 + t)*HeavisideTheta[-2 + t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[E^(-s t) UnitStep[t - a], {t, 0, Infinity}, Assumptions -> s > 0 && a > 0]",
+        "1/(E^(a*s)*s)",
+      ),
+      (
+        "Integrate[E^(-s t) HeavisideTheta[t - 3], {t, 0, Infinity}]",
+        "ConditionalExpression[1/(E^(3*s)*s), Re[s] > 0]",
+      ),
+      ("Integrate[E^(-t) UnitStep[t + 2], {t, 0, Infinity}]", "1"),
+      (
+        "Integrate[E^(-t^2) UnitStep[t], {t, -Infinity, Infinity}]",
+        "Sqrt[Pi]/2",
+      ),
+      ("Integrate[E^(-t) UnitStep[-t - 2], {t, 0, Infinity}]", "0"),
+      ("Integrate[UnitStep[s - 2], {s, 0, 5}]", "3"),
+      (
+        "Integrate[UnitStep[s], {s, -1, t}]",
+        "ConditionalExpression[t*UnitStep[t], Element[t, Reals]]",
+      ),
+      ("Integrate[DiracDelta[s - 2] + s, {s, 0, 5}]", "27/2"),
+      (
+        "Integrate[DiracDelta[s - 1] + DiracDelta[s - 2], {s, 0, t}]",
+        "ConditionalExpression[HeavisideTheta[-2 + t] + HeavisideTheta[-1 + t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[(DiracDelta[s - 1] - 2 DiracDelta[s - 3]) E^(-s), {s, 0, t}]",
+        "ConditionalExpression[(-2*HeavisideTheta[-3 + t])/E^3 + HeavisideTheta[-1 + t]/E, Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[2 s - 6] s^2, s]",
+        "(9*HeavisideTheta[-3 + s])/2",
+      ),
+      (
+        "Integrate[DiracDelta[s - a] f[s], s]",
+        "Integrate[DiracDelta[-a + s]*f[s], s]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2] + s, s]",
+        "s^2/2 + HeavisideTheta[-2 + s]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2], {s, t, 1}, Assumptions -> t > 3]",
+        "-1",
+      ),
+      (
+        "Integrate[DiracDelta[s - a] s, {s, b, c}, Assumptions -> b < a < c]",
+        "a",
+      ),
+      (
+        "Integrate[DiracDelta[s - a] s, {s, b, c}, Assumptions -> a < b < c]",
+        "0",
+      ),
+      (
+        "Integrate[DiracDelta[s - a], {s, -Infinity, Infinity}]",
+        "ConditionalExpression[1, Element[a, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[t - s] f[s], {s, 0, Infinity}]",
+        "ConditionalExpression[f[t]*HeavisideTheta[t], Element[t, Reals]]",
+      ),
+      (
+        "Integrate[DiracDelta[s - 2] E^(-s), {s, 0, 2 t}]",
+        "ConditionalExpression[HeavisideTheta[-1 + t]/E^2, Element[t, Reals]]",
+      ),
+      (
+        "Integrate[E^(-s t) UnitStep[t - 1], {t, 0, Infinity}, Assumptions -> s > 0]",
+        "1/(E^s*s)",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

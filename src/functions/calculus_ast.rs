@@ -939,6 +939,47 @@ fn definite_integral(
   let mut symbols = std::collections::BTreeSet::new();
   crate::functions::assumed_sign::parameters(&args[0], &mut symbols);
   symbols.remove(var);
+  // A delta is integrated apart from the other terms of a sum.
+  let terms = if mentions_head_of_var(&args[0], &["DiracDelta"], var) {
+    crate::functions::polynomial_ast::collect_additive_terms(
+      &crate::evaluator::evaluate_function_call_ast(
+        "Expand",
+        &[args[0].clone()],
+      )?,
+    )
+  } else {
+    Vec::new()
+  };
+  if terms.len() > 1 {
+    let parts = terms
+      .into_iter()
+      .map(|t| call("Integrate", vec![t, args[1].clone()]))
+      .collect();
+    let sum = crate::evaluator::evaluate_expr_to_expr(&plus(parts))?;
+    return Ok(if expr_contains_head(&sum, "Integrate") {
+      unevaluated("Integrate", args)
+    } else {
+      sum
+    });
+  }
+  if infinite && let Some((rest, lo, hi)) = range_of_step(&args[0], var, lo, hi)
+  {
+    return match rest {
+      Some(g) => {
+        let range = Expr::List(vec![id_expr(var), lo, hi].into());
+        let result = crate::evaluator::evaluate_expr_to_expr(&call(
+          "Integrate",
+          vec![g, range],
+        ))?;
+        Ok(if expr_contains_head(&result, "Integrate") {
+          unevaluated("Integrate", args)
+        } else {
+          result
+        })
+      }
+      None => Ok(Expr::Integer(0)),
+    };
+  }
   let kernel_first = infinite || !symbols.is_empty();
   if is_exponential_times_wave(&args[0], var)
     && !infinite
@@ -954,6 +995,14 @@ fn definite_integral(
   let result = definite_by_antiderivative(args, var, lo, hi, &symbols)?;
   let unresolved = matches!(&result, Expr::FunctionCall { name, .. }
     if name == "Integrate");
+  // Where a step switches says something about a real range only.
+  if !unresolved
+    && !matches!(result, Expr::Integer(0))
+    && mentions_head_of_var(&args[0], STEP_HEADS, var)
+  {
+    let reals = reality_conditions(&[lo, hi]);
+    return Ok(conditional(result, reals));
+  }
   if unresolved
     && !kernel_first
     && let Some(result) = by_kernel()
@@ -2138,18 +2187,9 @@ fn bound_to_f64(e: &Expr) -> Option<f64> {
   crate::functions::math_ast::try_eval_to_f64(e)
 }
 
-/// Evaluate `∫ g(x) DiracDelta[c x + d] dx` over `(lo, hi)` via the sifting
-/// property. Requires the delta argument to be linear in `var` with a constant
-/// nonzero coefficient. Handles a root strictly inside (→ `g(x0)/|c|`), outside
-/// (→ `0`), on a boundary (→ `g(x0)/|c| * HeavisideTheta[0]`), and a symbolic
-/// root over the whole real line (→ `ConditionalExpression[g(x0)/|c|, x0 ∈
-/// Reals]`). Symbolic roots with finite bounds are left unevaluated.
-fn try_dirac_delta_integral(
-  integrand: &Expr,
-  var: &str,
-  lo: &Expr,
-  hi: &Expr,
-) -> Option<Expr> {
+/// `g(var) DiracDelta[c var + d]` as the root `-d/c` and `g(-d/c)/|c|`, the
+/// integral over a range the root lies in.
+fn sifted_delta(integrand: &Expr, var: &str) -> Option<(Expr, Expr)> {
   let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
   let at = |e: &Expr, v: Expr| crate::syntax::substitute_variable(e, var, &v);
 
@@ -2206,37 +2246,244 @@ fn try_dirac_delta_integral(
   // root is symbolic.
   let g_at_root = eval(at(&g, root.clone()))?;
   let sifted = eval(div(g_at_root, call1("Abs", c)))?;
-
-  match crate::functions::math_ast::try_eval_to_f64(&root) {
-    // Numeric root: position it relative to the (numeric) bounds.
-    Some(root_f) => {
-      let lo_f = bound_to_f64(lo)?;
-      let hi_f = bound_to_f64(hi)?;
-      if root_f > lo_f && root_f < hi_f {
-        // Strictly inside the interval.
-        Some(sifted)
-      } else if root_f < lo_f || root_f > hi_f {
-        // Strictly outside: the delta never fires.
-        Some(Expr::Integer(0))
-      } else {
-        // Root exactly on a boundary: g(x0)/|c| * HeavisideTheta[0].
-        eval(times(vec![
-          sifted,
-          call1("HeavisideTheta", Expr::Integer(0)),
-        ]))
-      }
-    }
-    // Symbolic root over the whole real line: the delta always fires for a
-    // real root → ConditionalExpression[g(x0)/|c|, x0 ∈ Reals].
-    None if is_negative_infinity(lo) && is_infinity(hi) => Some(call(
-      "ConditionalExpression",
-      vec![sifted, call("Element", vec![root, id_expr("Reals")])],
-    )),
-    // Symbolic root with finite bounds: position is undetermined — leave it
-    // unevaluated (Wolfram returns a Piecewise/HeavisideTheta form).
-    None => None,
-  }
+  Some((root, sifted))
 }
+
+/// Evaluate `∫ g(x) DiracDelta[c x + d] dx` over `(lo, hi)` via the sifting
+/// property. Requires the delta argument to be linear in `var` with a constant
+/// nonzero coefficient. Handles a root strictly inside (→ `g(x0)/|c|`), outside
+/// (→ `0`), on a boundary (→ `g(x0)/|c| * HeavisideTheta[0]`), and symbolic
+/// ends or roots (see [`delta_passage`]).
+fn try_dirac_delta_integral(
+  integrand: &Expr,
+  var: &str,
+  lo: &Expr,
+  hi: &Expr,
+) -> Option<Expr> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let (root, sifted) = sifted_delta(integrand, var)?;
+  let numbers = (
+    crate::functions::math_ast::try_eval_to_f64(&root),
+    bound_to_f64(lo),
+    bound_to_f64(hi),
+  );
+  if let (Some(root), Some(lo), Some(hi)) = numbers {
+    return if root > lo && root < hi {
+      Some(sifted)
+    } else if root < lo || root > hi {
+      Some(Expr::Integer(0))
+    } else {
+      // Root exactly on a boundary: g(x0)/|c| * HeavisideTheta[0].
+      eval(times(vec![
+        sifted,
+        call1("HeavisideTheta", Expr::Integer(0)),
+      ]))
+    };
+  }
+  let (passed, reals) = delta_passage(&root, lo, hi)?;
+  let value = eval(times2(sifted, passed))?;
+  if matches!(value, Expr::Integer(0)) {
+    return Some(value);
+  }
+  Some(crate::functions::integrate_kernels::conditional(
+    value, reals,
+  ))
+}
+
+/// How often the way from `lo` to `hi` passes `root` upwards (0, 1, or -1
+/// backwards) in terms of `HeavisideTheta`, for ends and a root that are not
+/// all numbers, and the conditions that the symbolic ones are real. Signs
+/// known from the assumptions are put in.
+fn delta_passage(
+  root: &Expr,
+  lo: &Expr,
+  hi: &Expr,
+) -> Option<(Expr, Vec<Expr>)> {
+  let facts = crate::functions::assumed_sign::AssumedSigns::active();
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let one = Expr::Integer(1);
+  // `HeavisideTheta[a - b]`.
+  let step = |a: &Expr, b: &Expr| -> Option<Expr> {
+    if is_infinity(a) || is_negative_infinity(b) {
+      return Some(Expr::Integer(1));
+    }
+    if is_negative_infinity(a) || is_infinity(b) {
+      return Some(Expr::Integer(0));
+    }
+    let difference = eval(minus2(a.clone(), b.clone()))?;
+    Some(match facts.sign(&difference) {
+      Some(1) => Expr::Integer(1),
+      Some(-1) => Expr::Integer(0),
+      _ => {
+        // `2 t - 2` switches where `t - 1` does.
+        let scale =
+          crate::functions::polynomial_ast::collect_additive_terms(&difference)
+            .iter()
+            .filter_map(numeric_multiple)
+            .map(|(k, _)| k)
+            .collect::<Vec<_>>();
+        match scale[..] {
+          [(n, d)] if n.abs() != d => {
+            let by = make_rational(d, n.abs());
+            let scaled = times2(by, difference);
+            call1("HeavisideTheta", eval(call1("Expand", scaled))?)
+          }
+          _ => call1("HeavisideTheta", difference),
+        }
+      }
+    })
+  };
+  let same =
+    |a: &Expr, b: &Expr| crate::evaluator::pattern_matching::expr_equal(a, b);
+  // `1` upwards, `-1` downwards.
+  let direction = |upwards: Expr| {
+    eval(minus2(times2(Expr::Integer(2), upwards), one.clone()))
+  };
+  let number = |e: &Expr| bound_to_f64(e).is_some() || facts.sign(e) == Some(0);
+  let upwards = step(hi, lo)?;
+  let passed = if same(root, lo) || same(root, hi) {
+    direction(upwards)?
+  } else if matches!(upwards, Expr::Integer(1)) {
+    times2(step(hi, root)?, step(root, lo)?)
+  } else if matches!(upwards, Expr::Integer(0)) {
+    neg(times2(step(lo, root)?, step(root, hi)?))
+  } else if number(root) && number(lo) {
+    match facts.sign(&eval(minus2(root.clone(), lo.clone()))?)? {
+      1 => step(hi, root)?,
+      _ => neg(step(root, hi)?),
+    }
+  } else if number(root) && number(hi) {
+    match facts.sign(&eval(minus2(hi.clone(), root.clone()))?)? {
+      1 => step(root, lo)?,
+      _ => neg(step(lo, root)?),
+    }
+  } else {
+    let downwards = step(lo, hi)?;
+    let lower = plus2(
+      times2(hi.clone(), downwards.clone()),
+      times2(lo.clone(), upwards.clone()),
+    );
+    let upper = plus2(
+      times2(lo.clone(), downwards),
+      times2(hi.clone(), upwards.clone()),
+    );
+    times(vec![
+      direction(upwards)?,
+      step(root, &eval(lower)?)?,
+      step(&eval(upper)?, root)?,
+    ])
+  };
+  Some((eval(passed)?, reality_conditions(&[root, lo, hi])))
+}
+
+/// `k symbol` as `(k, symbol)`, for a rational `k` and any non-numeric
+/// `symbol`.
+fn numeric_multiple(e: &Expr) -> Option<((i128, i128), Expr)> {
+  use crate::functions::math_ast::expr_to_rational;
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(e);
+  let (numbers, symbols): (Vec<Expr>, Vec<Expr>) = factors
+    .into_iter()
+    .partition(|f| expr_to_rational(f).is_some());
+  if symbols.is_empty() {
+    return None;
+  }
+  let product =
+    crate::evaluator::evaluate_expr_to_expr(&times(numbers)).ok()?;
+  Some((expr_to_rational(&product)?, times(symbols)))
+}
+
+/// `Element[e, Reals]` for each of `ends` that is not known to be real.
+fn reality_conditions(ends: &[&Expr]) -> Vec<Expr> {
+  let facts = crate::functions::assumed_sign::AssumedSigns::active();
+  let mut conditions: Vec<(String, Expr)> = Vec::new();
+  for e in ends {
+    let mut symbols = std::collections::BTreeSet::new();
+    crate::functions::assumed_sign::parameters(e, &mut symbols);
+    if symbols.iter().all(|s| facts.is_real_symbol(s)) {
+      continue;
+    }
+    let e = &numeric_multiple(e).map_or_else(
+      || (*e).clone(),
+      |(_, symbol)| {
+        crate::evaluator::evaluate_expr_to_expr(&symbol).unwrap_or(symbol)
+      },
+    );
+    let text = expr_to_string(e);
+    if !conditions.iter().any(|(t, _)| *t == text) {
+      let real = call("Element", vec![e.clone(), id_expr("Reals")]);
+      conditions.push((text, real));
+    }
+  }
+  conditions.sort_by(|a, b| a.0.cmp(&b.0));
+  conditions.into_iter().map(|(_, c)| c).collect()
+}
+
+/// Whether `f` contains one of `heads` applied to something in `var`.
+fn mentions_head_of_var(f: &Expr, heads: &[&str], var: &str) -> bool {
+  matches!(f, Expr::FunctionCall { name, args }
+    if heads.contains(&name.as_str())
+      && args.iter().any(|a| !is_constant_wrt(a, var)))
+    || crate::syntax::expr_children(f)
+      .into_iter()
+      .any(|c| mentions_head_of_var(c, heads, var))
+}
+
+/// `f = g(var) UnitStep[c var + d]` over `(lo, hi)` as `g` and the part of
+/// the range the step is 1 on, where that is known. `None` for `g` when the
+/// step is 0 on all of it.
+fn range_of_step(
+  f: &Expr,
+  var: &str,
+  lo: &Expr,
+  hi: &Expr,
+) -> Option<(Option<Expr>, Expr, Expr)> {
+  let factors = flatten_times_factors(f);
+  let is_step = |e: &&Expr| mentions_head_of_var(e, STEP_HEADS, var);
+  let [Expr::FunctionCall { name, args }] =
+    factors.iter().filter(is_step).collect::<Vec<_>>()[..]
+  else {
+    return None;
+  };
+  let [argument] = &args[..] else {
+    return None;
+  };
+  if !STEP_HEADS.contains(&name.as_str()) {
+    return None;
+  }
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let slope = eval(call("D", vec![argument.clone(), id_expr(var)]))?;
+  let rising = crate::functions::math_ast::try_eval_to_f64(&slope)
+    .filter(|c| *c != 0.0)?
+    > 0.0;
+  let offset =
+    crate::syntax::substitute_variable(argument, var, &Expr::Integer(0));
+  let root = eval(neg(div2(offset, slope)))?;
+  let facts = crate::functions::assumed_sign::AssumedSigns::active();
+  let above = |a: &Expr, b: &Expr| -> Option<bool> {
+    if is_infinity(a) || is_negative_infinity(b) {
+      return Some(true);
+    }
+    if is_negative_infinity(a) || is_infinity(b) {
+      return Some(false);
+    }
+    let difference = eval(minus2(a.clone(), b.clone()))?;
+    facts.sign(&difference).map(|s| s > 0)
+  };
+  let rest = eval(times(
+    factors.iter().filter(|e| !is_step(e)).cloned().collect(),
+  ))?;
+  let (above_lo, below_hi) = (above(&root, lo)?, above(hi, &root)?);
+  let (lo, hi) = (lo.clone(), hi.clone());
+  Some(match (rising, above_lo, below_hi) {
+    (true, true, true) => (Some(rest), root, hi),
+    (false, true, true) => (Some(rest), lo, root),
+    (true, false, _) | (false, _, false) => (Some(rest), lo, hi),
+    _ => (None, lo, hi),
+  })
+}
+
+const STEP_HEADS: &[&str] = &["UnitStep", "HeavisideTheta"];
 
 /// Try to evaluate a definite integral using known closed-form results
 fn try_definite_integral(
@@ -12897,6 +13144,14 @@ fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
     exponential_primitive, incomplete_gamma_primitive,
     is_exponential_times_wave,
   };
+  let mut unknown = Vec::new();
+  collect_unknown_function_calls(expr, var, &mut unknown);
+  if unknown.is_empty()
+    && let Some((root, sifted)) = sifted_delta(expr, var)
+  {
+    let step = call1("HeavisideTheta", minus2(id_expr(var), root));
+    return crate::evaluator::evaluate_expr_to_expr(&times2(sifted, step)).ok();
+  }
   // Integration by parts does not end for an exponential that cancels one
   // in the other factor, nor for a symbolic power.
   if let Some(primitive) = is_exponential_times_wave(expr, var)

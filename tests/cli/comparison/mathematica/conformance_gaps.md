@@ -3025,6 +3025,25 @@ the values agree, the form differs (also `Integrate[Sin[2 t] E^(-I t),
 {t, 0, 1}]`). WL drops `Re[b] > 0` from the condition of
 `Integrate[E^(-a x - b y), {x, 0, Infinity}, {y, 0, Infinity}]`.
 
+### `DiracDelta` integrals from `-Infinity` to a symbol
+
+```sh
+wolframscript -code 'Integrate[DiracDelta[s - 2], {s, -Infinity, t}]'
+# ConditionalExpression[HeavisideTheta[-2 + t], Re[t] > 0 && Im[t] == 0]
+woxi eval 'Integrate[DiracDelta[s - 2], {s, -Infinity, t}]'
+# ConditionalExpression[HeavisideTheta[-2 + t], Element[t, Reals]]
+
+wolframscript -code 'Integrate[DiracDelta[s - 2], {s, t, 1}]'
+# ConditionalExpression[DiscreteDelta[-1 + t] - HeavisideTheta[-2 + t], Element[t, Reals]]
+woxi eval 'Integrate[DiracDelta[s - 2], {s, t, 1}]'
+# ConditionalExpression[-HeavisideTheta[-2 + t], Element[t, Reals]]
+```
+
+The condition `Re[t] > 0` is narrower than needed, and the `DiscreteDelta` is
+wrong for `t == 1`, where the range is empty. `{x, 0, 3}, {y, 0, t}` over a
+product of two deltas gives `UnitStep` in WL, `HeavisideTheta` with the
+condition in Woxi.
+
 ### `Integrate` does not recognize a product-rule total derivative
 
 ```sh
