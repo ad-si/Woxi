@@ -1290,6 +1290,157 @@ mod conditions_of_convergence {
   }
 }
 
+mod gamma_and_beta_integrals {
+  use super::*;
+
+  // Issue 3999: symbolic exponents lead to gamma functions.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Integrate[x^a E^(-x), {x, 0, Infinity}, Assumptions -> a > 0]",
+        "Gamma[1 + a]",
+      ),
+      (
+        "Integrate[x^a (1 - x)^b, {x, 0, 1}, Assumptions -> a > 0 && b > 0]",
+        "(Gamma[1 + a]*Gamma[1 + b])/Gamma[2 + a + b]",
+      ),
+      ("Integrate[x^3 E^(-x), {x, 0, Infinity}]", "6"),
+      (
+        "Integrate[x^a E^(-x), {x, 0, Infinity}]",
+        "ConditionalExpression[Gamma[1 + a], Re[a] > -1]",
+      ),
+      (
+        "Integrate[x^a (1 - x)^b, {x, 0, 1}]",
+        "ConditionalExpression[(Gamma[1 + a]*Gamma[1 + b])/Gamma[2 + a + b], Re[a] > -1 && Re[b] > -1]",
+      ),
+      (
+        "Integrate[x^(a - 1) E^(-x), {x, 0, Infinity}, Assumptions -> a > 0]",
+        "Gamma[a]",
+      ),
+      (
+        "Integrate[x^(a - 1) (1 - x)^(b - 1), {x, 0, 1}, Assumptions -> a > 0 && b > 0]",
+        "(Gamma[a]*Gamma[b])/Gamma[a + b]",
+      ),
+      (
+        "Integrate[x^a E^(-s x), {x, 0, Infinity}, Assumptions -> a > 0 && s > 0]",
+        "s^(-1 - a)*Gamma[1 + a]",
+      ),
+      (
+        "Integrate[x^a E^(-s x), {x, 0, Infinity}]",
+        "ConditionalExpression[s^(-1 - a)*Gamma[1 + a], Re[a] > -1 && Re[s] > 0]",
+      ),
+      (
+        "Integrate[x^a E^(-2 x), {x, 0, Infinity}, Assumptions -> a > 0]",
+        "2^(-1 - a)*Gamma[1 + a]",
+      ),
+      (
+        "Integrate[c x^a E^(-x), {x, 0, Infinity}, Assumptions -> a > 0]",
+        "c*Gamma[1 + a]",
+      ),
+      (
+        "Integrate[y^n E^(-y), {y, 0, Infinity}, Assumptions -> n > 3]",
+        "Gamma[1 + n]",
+      ),
+      (
+        "Integrate[x^a E^(-x^2), {x, 0, Infinity}, Assumptions -> a > 0]",
+        "Gamma[(1 + a)/2]/2",
+      ),
+      (
+        "Integrate[x^a E^(-x^2), {x, 0, Infinity}]",
+        "ConditionalExpression[Gamma[(1 + a)/2]/2, Re[a] > -1]",
+      ),
+      (
+        "Integrate[x^a E^(-x^3), {x, 0, Infinity}, Assumptions -> a > 0]",
+        "Gamma[(1 + a)/3]/3",
+      ),
+      ("Integrate[Sqrt[x] E^(-x), {x, 0, Infinity}]", "Sqrt[Pi]/2"),
+      (
+        "Integrate[x^(5/2) E^(-2 x), {x, 0, Infinity}]",
+        "(15*Sqrt[Pi/2])/64",
+      ),
+      ("Integrate[x^(1/3) E^(-x), {x, 0, Infinity}]", "Gamma[4/3]"),
+      (
+        "Integrate[x^(1/3) E^(-s x), {x, 0, Infinity}, Assumptions -> s > 0]",
+        "Gamma[4/3]/s^(4/3)",
+      ),
+      ("Integrate[E^(-x)/Sqrt[x], {x, 0, Infinity}]", "Sqrt[Pi]"),
+      ("Integrate[E^(-x^3), {x, 0, Infinity}]", "Gamma[4/3]"),
+      ("Integrate[E^(-x^4), {x, 0, Infinity}]", "Gamma[5/4]"),
+      (
+        "Integrate[x^a (1 - x)^2, {x, 0, 1}, Assumptions -> a > 0]",
+        "2/(6 + 11*a + 6*a^2 + a^3)",
+      ),
+      (
+        "Integrate[x^a (1 - x), {x, 0, 1}, Assumptions -> a > 0]",
+        "(2 + 3*a + a^2)^(-1)",
+      ),
+      (
+        "Integrate[x^2 (1 - x)^b, {x, 0, 1}, Assumptions -> b > 0]",
+        "(2*Gamma[1 + b])/Gamma[4 + b]",
+      ),
+      (
+        "Integrate[x^a Sqrt[1 - x], {x, 0, 1}, Assumptions -> a > 0]",
+        "(Sqrt[Pi]*Gamma[1 + a])/(2*Gamma[5/2 + a])",
+      ),
+      ("Integrate[Sqrt[x] Sqrt[1 - x], {x, 0, 1}]", "Pi/8"),
+      ("Integrate[x^(-1/2) (1 - x)^(-1/2), {x, 0, 1}]", "Pi"),
+      (
+        "Integrate[x^(-1/3) (1 - x)^(-2/3), {x, 0, 1}]",
+        "(2*Pi)/Sqrt[3]",
+      ),
+      (
+        "Integrate[x^a, {x, 0, 1}, Assumptions -> a > 0]",
+        "(1 + a)^(-1)",
+      ),
+      (
+        "Integrate[x^a, {x, 0, 1}]",
+        "ConditionalExpression[(1 + a)^(-1), Re[a] > -1]",
+      ),
+      (
+        "Integrate[x^a (1 - x^2)^b, {x, 0, 1}, Assumptions -> a > 0 && b > 0]",
+        "(Gamma[(1 + a)/2]*Gamma[1 + b])/(2*Gamma[3/2 + a/2 + b])",
+      ),
+      (
+        "Integrate[x^a/(1 + x)^b, {x, 0, Infinity}, Assumptions -> a > 0 && b > a + 1]",
+        "(Gamma[1 + a]*Gamma[-1 - a + b])/Gamma[b]",
+      ),
+      (
+        "Integrate[x^(a - 1)/(1 + x), {x, 0, Infinity}, Assumptions -> 0 < a < 1]",
+        "Pi*Csc[a*Pi]",
+      ),
+      (
+        "Integrate[x^a Log[x], {x, 0, 1}, Assumptions -> a > 0]",
+        "-(1 + a)^(-2)",
+      ),
+      ("Integrate[x^a E^(-x), x]", "-Gamma[1 + a, x]"),
+      (
+        "Integrate[x^a E^(-x), {x, 1, Infinity}, Assumptions -> a > 0]",
+        "Gamma[1 + a, 1]",
+      ),
+      (
+        "Integrate[x^a E^(-x), {x, 0, 1}, Assumptions -> a > 0]",
+        "Gamma[1 + a] - Gamma[1 + a, 1]",
+      ),
+      (
+        "Integrate[x^n E^(-x), {x, 0, Infinity}, Assumptions -> Element[n, Integers] && n > 0]",
+        "Gamma[1 + n]",
+      ),
+      (
+        "Integrate[x^a (2 - x)^b, {x, 0, 2}, Assumptions -> a > 0 && b > 0]",
+        "(2^(1 + a + b)*Gamma[1 + a]*Gamma[1 + b])/Gamma[2 + a + b]",
+      ),
+      (
+        "Integrate[Sin[x]^a, {x, 0, Pi/2}, Assumptions -> a > 0]",
+        "(Sqrt[Pi]*Gamma[(1 + a)/2])/(2*Gamma[1 + a/2])",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 mod primitives_of_exponentials_times_hyperbolic_sines {
   use super::*;
 
