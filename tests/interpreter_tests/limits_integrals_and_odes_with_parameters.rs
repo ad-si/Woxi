@@ -616,6 +616,90 @@ mod limits_with_symbolic_rates {
   }
 }
 
+mod limits_of_radicals_with_parameters {
+  use super::*;
+
+  // Issue 4003: a vanishing radicand with a symbolic coefficient.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Limit[Sqrt[h^4 (1 + a^2)]/h^2, h -> 0]", "Sqrt[1 + a^2]"),
+      (
+        "Limit[Sqrt[h^4 (1 + a^2)]/h^2, h -> 0, Assumptions -> Element[a, Reals]]",
+        "Sqrt[1 + a^2]",
+      ),
+      ("Limit[Sqrt[2 h^4]/h^2, h -> 0]", "Sqrt[2]"),
+      ("Limit[Sqrt[a h^4]/h^2, h -> 0]", "Sqrt[a]"),
+      (
+        "Limit[Sqrt[a h^4]/h^2, h -> 0, Assumptions -> a > 0]",
+        "Sqrt[a]",
+      ),
+      ("Limit[Sqrt[a^2 h^4]/h^2, h -> 0]", "Sqrt[a^2]"),
+      ("Limit[Sqrt[a h^2]/h, h -> 0]", "Indeterminate"),
+      (
+        "Limit[Sqrt[a h^2]/h, h -> 0, Assumptions -> a > 0]",
+        "Indeterminate",
+      ),
+      (
+        r#"Limit[Sqrt[a h^2]/h, h -> 0, Direction -> "FromAbove", Assumptions -> a > 0]"#,
+        "Sqrt[a]",
+      ),
+      (
+        r#"Limit[Sqrt[a h^2]/h, h -> 0, Direction -> "FromBelow", Assumptions -> a > 0]"#,
+        "-Sqrt[a]",
+      ),
+      ("Limit[Sqrt[a h^2]/Abs[h], h -> 0]", "Sqrt[a]"),
+      ("Limit[(a h^6)^(1/3)/h^2, h -> 0]", "a^(1/3)"),
+      ("Limit[Sqrt[a h^4 + b h^5]/h^2, h -> 0]", "Sqrt[a]"),
+      (
+        "Limit[Sqrt[a h^4 + b h^5]/h^2, h -> 0, Assumptions -> a > 0]",
+        "Sqrt[a]",
+      ),
+      (
+        "Limit[Sqrt[(x - 1)^4 (1 + c^2)]/(x - 1)^2, x -> 1]",
+        "Sqrt[1 + c^2]",
+      ),
+      (
+        "Limit[Sqrt[(x - b)^4 (1 + c^2)]/(x - b)^2, x -> b]",
+        "Sqrt[1 + c^2]",
+      ),
+      ("Limit[(Sqrt[a + h] - Sqrt[a])/h, h -> 0]", "1/(2*Sqrt[a])"),
+      (
+        "Limit[(Sqrt[x] - Sqrt[a])/(x - a), x -> a]",
+        "1/(2*Sqrt[a])",
+      ),
+      ("Limit[Sqrt[a^2 x^2 + x]/x, x -> Infinity]", "Sqrt[a^2]"),
+      (
+        "Limit[Sqrt[a^2 x^2 + x]/x, x -> Infinity, Assumptions -> a > 0]",
+        "a",
+      ),
+      ("Limit[Sqrt[a x^4]/x^2, x -> Infinity]", "Sqrt[a]"),
+      ("Limit[Sqrt[a x^4 + x]/x^2, x -> -Infinity]", "Sqrt[a]"),
+      ("Limit[Sqrt[x^2 + a x] - x, x -> Infinity]", "a/2"),
+      ("Limit[Sqrt[x^2 + a x] + x, x -> -Infinity]", "-1/2*a"),
+      ("Limit[(x^2 + a x)/(b x^2 + 1), x -> -Infinity]", "b^(-1)"),
+      ("Limit[(E^(a h) - 1)/h, h -> 0]", "a"),
+      ("Limit[(Sin[a h])^2/h^2, h -> 0]", "a^2"),
+      ("Limit[(1 - Cos[a h])/h^2, h -> 0]", "a^2/2"),
+      ("Limit[(1 + a h)^(1/h), h -> 0]", "E^a"),
+      ("Limit[(a^h - 1)/h, h -> 0]", "Log[a]"),
+      ("Limit[(a^h - b^h)/h, h -> 0]", "Log[a] - Log[b]"),
+      ("Limit[Log[1 + a h]/h, h -> 0]", "a"),
+      ("Limit[((x + h)^n - x^n)/h, h -> 0]", "n*x^(-1 + n)"),
+      ("Limit[(x^n - a^n)/(x - a), x -> a]", "a^(-1 + n)*n"),
+      ("Limit[Tan[a x]/Sin[b x], x -> 0]", "a/b"),
+      ("Limit[Abs[a h]/h, h -> 0]", "Indeterminate"),
+      (
+        r#"Limit[Abs[a h]/h, h -> 0, Direction -> "FromAbove"]"#,
+        "Abs[a]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 mod signs_under_assumptions {
   use super::*;
 
