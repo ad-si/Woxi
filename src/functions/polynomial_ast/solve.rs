@@ -8948,6 +8948,34 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       })
       .collect();
     if var_names.len() == vars_exprs.len() && !var_names.is_empty() {
+      // An exponential is never zero: `E^(-x^2 - y^2) x == 0` is `x == 0`.
+      let without_exponentials: Vec<Expr> = eqs
+        .iter()
+        .map(|eq| {
+          split_zero_product(eq, |base, _| {
+            crate::functions::predicate_ast::is_numeric_q(base)
+              && !is_zero_expr(base)
+          })
+          .filter(|(rest, _)| {
+            var_names.iter().any(|v| !is_constant_wrt(rest, v))
+          })
+          .map_or_else(|| eq.clone(), |(rest, _)| rest)
+        })
+        .collect();
+      if without_exponentials
+        .iter()
+        .zip(eqs)
+        .any(|(a, b)| expr_to_string(a) != expr_to_string(b))
+      {
+        let solved = solve_ast(&[
+          Expr::List(without_exponentials.into()),
+          args[1].clone(),
+        ])?;
+        if matches!(solved, Expr::List(_)) {
+          report_inverse_function_use();
+        }
+        return Ok(solved);
+      }
       if let Some(result) =
         super::solve_periodic::solve_periodic_system(eqs, &var_names)
       {

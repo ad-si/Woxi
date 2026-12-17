@@ -32700,3 +32700,52 @@ mod powers_with_symbolic_exponents_in_equations {
     }
   }
 }
+
+mod exponential_factors_in_systems {
+  use super::*;
+
+  // https://github.com/ad-si/Woxi/issues/3985
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Solve[{E^(-x^2 - y^2) x == 0, E^(-x^2 - y^2) y == 0}, {x, y}]",
+        "{{x -> 0, y -> 0}}",
+      ),
+      (
+        "Solve[{E^(-x^2) x == 0, y == 0}, {x, y}]",
+        "{{x -> 0, y -> 0}}",
+      ),
+      (
+        "Solve[{E^(x y) (x - 1) == 0, E^x (y - 2) == 0}, {x, y}]",
+        "{{x -> 1, y -> 2}}",
+      ),
+      (
+        "Solve[{E^(-x^2 - y^2) (1 - 2 x^2) == 0, -2 E^(-x^2 - y^2) x y == 0}, {x, y}]",
+        "{{x -> -(1/Sqrt[2]), y -> 0}, {x -> 1/Sqrt[2], y -> 0}}",
+      ),
+      ("Solve[E^(-x^2) x == 0, x]", "{{x -> 0}}"),
+      ("Solve[E^x (x^2 - 1) == 0, x]", "{{x -> -1}, {x -> 1}}"),
+      (
+        "Solve[D[x E^(-x^2 - y^2), {{x, y}}] == 0, {x, y}]",
+        "{{x -> -(1/Sqrt[2]), y -> 0}, {x -> 1/Sqrt[2], y -> 0}}",
+      ),
+      ("Solve[{E^x == 0, y == 1}, {x, y}]", "{}"),
+      (
+        "Solve[{E^(-x) x == 0, y == 1}, {x, y}, Reals]",
+        "{{x -> 0, y -> 1}}",
+      ),
+      (
+        "Solve[{2^x (x + y) == 0, x - y == 2}, {x, y}]",
+        "{{x -> 1, y -> -1}}",
+      ),
+      (
+        "Solve[{x/E^x^2 == 1, y == 0}, {x, y}]",
+        "Solve[{x/E^x^2 == 1, y == 0}, {x, y}]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
