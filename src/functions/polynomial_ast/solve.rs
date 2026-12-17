@@ -8752,6 +8752,11 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       })
       .collect();
     if var_names.len() == vars_exprs.len() && !var_names.is_empty() {
+      if let Some(result) =
+        super::solve_periodic::solve_periodic_system(eqs, &var_names)
+      {
+        return Ok(result);
+      }
       // Equations with the unknowns in denominators: solve the numerators
       // of `lhs - rhs` brought together as a polynomial system, then drop
       // the solutions that make a denominator vanish. `-19/a^5 + 31/a^3 -

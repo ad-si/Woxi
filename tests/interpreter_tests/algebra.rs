@@ -20953,7 +20953,7 @@ mod cases {
     assert_case(r#"ArgMax[-(x^2) + 4 x + 1, x]"#, r#"2"#);
   }
   #[test]
-  fn solve_product_with_sqrt_of_variable_stays_unevaluated() {
+  fn solve_product_with_sqrt_of_variable() {
     // A zero product holding a square root next to a transcendental factor
     // used to re-enter Solve forever and hit $RecursionLimit.
     assert_case(
@@ -31925,6 +31925,80 @@ mod powers_of_periodic_functions {
         "Solve[Sin[x]^3 == 0 && 0 <= x <= 4, x]",
         "{{x -> 0}, {x -> 0}, {x -> 0}, {x -> Pi}, {x -> Pi}, {x -> Pi}}",
       ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod systems_with_periodic_functions {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Solve[{x == 0, y Cos[y^2] == 0}, {x, y}]",
+        "{{x -> 0, y -> 0}, {x -> 0, y -> -Sqrt[Pi/2]}, {x -> 0, y -> -I*Sqrt[Pi/2]}, {x -> 0, y -> I*Sqrt[Pi/2]}, {x -> 0, y -> Sqrt[Pi/2]}}",
+      ),
+      (
+        "Solve[y Cos[y^2] == 0, y]",
+        "{{y -> 0}, {y -> -Sqrt[Pi/2]}, {y -> -I*Sqrt[Pi/2]}, {y -> I*Sqrt[Pi/2]}, {y -> Sqrt[Pi/2]}}",
+      ),
+      (
+        "Solve[Cos[y^2] == 0, y]",
+        "{{y -> ConditionalExpression[-Sqrt[-1/2*Pi + 2*Pi*C[1]], Element[C[1], Integers]]}, {y -> ConditionalExpression[Sqrt[-1/2*Pi + 2*Pi*C[1]], Element[C[1], Integers]]}, {y -> ConditionalExpression[-Sqrt[Pi/2 + 2*Pi*C[1]], Element[C[1], Integers]]}, {y -> ConditionalExpression[Sqrt[Pi/2 + 2*Pi*C[1]], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[{x == 0, y Cos[y] == 0}, {x, y}]",
+        "{{x -> 0, y -> 0}, {x -> 0, y -> -1/2*Pi}, {x -> 0, y -> Pi/2}}",
+      ),
+      (
+        "Solve[y Cos[y] == 0, y]",
+        "{{y -> 0}, {y -> -1/2*Pi}, {y -> Pi/2}}",
+      ),
+      ("Solve[y Sin[y^2] == 0, y]", "{{y -> 0}}"),
+      (
+        "Solve[Sin[y^2] == 0, y]",
+        "{{y -> ConditionalExpression[-(Sqrt[2*Pi]*Sqrt[C[1]]), Element[C[1], Integers]]}, {y -> ConditionalExpression[Sqrt[2*Pi]*Sqrt[C[1]], Element[C[1], Integers]]}, {y -> ConditionalExpression[-Sqrt[Pi + 2*Pi*C[1]], Element[C[1], Integers]]}, {y -> ConditionalExpression[Sqrt[Pi + 2*Pi*C[1]], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[y^2] == 1/2, y]",
+        "{{y -> ConditionalExpression[-Sqrt[Pi/6 + 2*Pi*C[1]], Element[C[1], Integers]]}, {y -> ConditionalExpression[Sqrt[Pi/6 + 2*Pi*C[1]], Element[C[1], Integers]]}, {y -> ConditionalExpression[-Sqrt[(5*Pi)/6 + 2*Pi*C[1]], Element[C[1], Integers]]}, {y -> ConditionalExpression[Sqrt[(5*Pi)/6 + 2*Pi*C[1]], Element[C[1], Integers]]}}",
+      ),
+      ("Solve[y Sin[y] == 0, y]", "{{y -> 0}}"),
+      ("Solve[(y - 1) Sin[y] == 0, y]", "{{y -> 0}, {y -> 1}}"),
+      (
+        "Solve[Tan[y^2] == 0, y]",
+        "{{y -> ConditionalExpression[-(Sqrt[Pi]*Sqrt[C[1]]), Element[C[1], Integers]]}, {y -> ConditionalExpression[Sqrt[Pi]*Sqrt[C[1]], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cos[y^3] == 0, y]",
+        "{{y -> ConditionalExpression[(-1/2*Pi + 2*Pi*C[1])^(1/3), Element[C[1], Integers]]}, {y -> ConditionalExpression[-((-1)^(1/3)*(-1/2*Pi + 2*Pi*C[1])^(1/3)), Element[C[1], Integers]]}, {y -> ConditionalExpression[(-1)^(2/3)*(-1/2*Pi + 2*Pi*C[1])^(1/3), Element[C[1], Integers]]}, {y -> ConditionalExpression[(Pi/2 + 2*Pi*C[1])^(1/3), Element[C[1], Integers]]}, {y -> ConditionalExpression[-((-1)^(1/3)*(Pi/2 + 2*Pi*C[1])^(1/3)), Element[C[1], Integers]]}, {y -> ConditionalExpression[(-1)^(2/3)*(Pi/2 + 2*Pi*C[1])^(1/3), Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cos[2 y] == 0, y]",
+        "{{y -> ConditionalExpression[(-1/2*Pi + 2*Pi*C[1])/2, Element[C[1], Integers]]}, {y -> ConditionalExpression[(Pi/2 + 2*Pi*C[1])/2, Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cos[y^2 + 1] == 0, y]",
+        "{{y -> ConditionalExpression[-Sqrt[-1 - Pi/2 + 2*Pi*C[1]], Element[C[1], Integers]]}, {y -> ConditionalExpression[Sqrt[-1 - Pi/2 + 2*Pi*C[1]], Element[C[1], Integers]]}, {y -> ConditionalExpression[-Sqrt[-1 + Pi/2 + 2*Pi*C[1]], Element[C[1], Integers]]}, {y -> ConditionalExpression[Sqrt[-1 + Pi/2 + 2*Pi*C[1]], Element[C[1], Integers]]}}",
+      ),
+      ("Solve[Sin[Sqrt[y]] == 0, y]", "{{y -> 0}}"),
+      (
+        "Solve[{x == 0, Cos[y^2] == 0}, {x, y}]",
+        "{{x -> 0, y -> ConditionalExpression[-Sqrt[-1/2*Pi + 2*Pi*C[1]], Element[C[1], Integers]]}, {x -> 0, y -> ConditionalExpression[Sqrt[-1/2*Pi + 2*Pi*C[1]], Element[C[1], Integers]]}, {x -> 0, y -> ConditionalExpression[-Sqrt[Pi/2 + 2*Pi*C[1]], Element[C[1], Integers]]}, {x -> 0, y -> ConditionalExpression[Sqrt[Pi/2 + 2*Pi*C[1]], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[{x == 0, Cos[y] == 0}, {x, y}]",
+        "{{x -> 0, y -> ConditionalExpression[-1/2*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> 0, y -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[{x == 1, y Sin[y] == 0}, {x, y}]",
+        "{{x -> 1, y -> 0}}",
+      ),
+      ("Solve[y Tan[y] == 0, y]", "{{y -> 0}}"),
     ] {
       clear_state();
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
