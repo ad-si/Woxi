@@ -1,5 +1,5 @@
 //! Closed forms for nonlinear equations in `DSolve`: first-order ones that
-//! separate or are Bernoulli equations.
+//! separate or are Bernoulli equations, and the pendulum.
 
 use crate::functions::calculus_ast::{differentiate_expr, is_constant_wrt};
 use crate::functions::dsolve_tools::*;
@@ -654,4 +654,116 @@ fn solve_bernoulli(
     x,
     start,
   )?))
+}
+
+/// Solves `y'' == acceleration`, where that is `-a Sin[b u]` in the symbol
+/// `u` for `y`. `start` is `(t0, y0, v0)`.
+pub fn solve_pendulum(
+  acceleration: &Expr,
+  u: &str,
+  t: &str,
+  start: Option<&(Expr, Expr, Expr)>,
+) -> Option<FirstOrder> {
+  let acceleration = eval(acceleration);
+  let (with, without): (Vec<_>, Vec<_>) =
+    collect_multiplicative_factors(&acceleration)
+      .into_iter()
+      .partition(|f| contains_var(f, u));
+  let [Expr::FunctionCall { name, args }] = &with[..] else {
+    return None;
+  };
+  if name != "Sin" || args.len() != 1 {
+    return None;
+  }
+  let b = eval(&div2(args[0].clone(), id_expr(u)));
+  let a = eval(&neg(times(without)));
+  if [&a, &b]
+    .iter()
+    .any(|e| contains_var(e, u) || !is_constant_wrt(e, t))
+  {
+    return None;
+  }
+  let t_expr = id_expr(t);
+  let two = || Expr::Integer(2);
+  let b_half = eval(&div2(b.clone(), two()));
+  // (y')^2 == speed (1 - parameter Sin[b y/2]^2)
+  let lift = eval(&div2(times2(two(), a.clone()), b.clone()));
+  let amplitude = |argument: Expr, speed: &Expr, sign: i128| {
+    let parameter = together(div2(times2(two(), lift.clone()), speed.clone()));
+    eval(&times(vec![
+      Expr::Integer(sign),
+      pow2(b_half.clone(), neg1_int()),
+      call("JacobiAmplitude", vec![argument, parameter]),
+    ]))
+  };
+  let Some((t0, y0, v0)) = start else {
+    let speed = eval(&plus2(lift.clone(), constant(1)));
+    let argument = times2(
+      b_half.clone(),
+      call1(
+        "Sqrt",
+        times2(speed.clone(), pow2(plus2(t_expr, constant(2)), two())),
+      ),
+    );
+    return Some(FirstOrder {
+      solutions: vec![
+        amplitude(argument.clone(), &speed, -1),
+        amplitude(argument, &speed, 1),
+      ],
+      inverse_functions: true,
+    });
+  };
+  let time = eval(&minus2(t_expr, t0.clone()));
+  if is_zero(y0) {
+    if is_zero(v0) {
+      return Some(FirstOrder::of(vec![Expr::Integer(0)]));
+    }
+    let backward = try_eval_to_f64(v0).is_some_and(|v| v < 0.0);
+    let v = if backward {
+      eval(&neg(v0.clone()))
+    } else {
+      v0.clone()
+    };
+    let speed = eval(&pow2(v.clone(), two()));
+    return Some(FirstOrder::of(vec![amplitude(
+      times(vec![b_half.clone(), v, time]),
+      &speed,
+      if backward { -1 } else { 1 },
+    )]));
+  }
+  // From another angle, only with numbers: the sign of the velocity
+  // decides the branch.
+  let velocity = try_eval_to_f64(v0)?;
+  let angle = eval(&times2(b_half.clone(), y0.clone()));
+  if try_eval_to_f64(&angle)?.abs() > std::f64::consts::FRAC_PI_2 {
+    return None;
+  }
+  let speed = simplify(plus2(
+    pow2(v0.clone(), two()),
+    times2(
+      lift.clone(),
+      minus2(
+        Expr::Integer(1),
+        call1("Cos", times2(b.clone(), y0.clone())),
+      ),
+    ),
+  ));
+  if try_eval_to_f64(&speed)? <= 0.0 {
+    return None;
+  }
+  let parameter = together(div2(times2(two(), lift.clone()), speed.clone()));
+  let argument = plus2(
+    times(vec![
+      Expr::Integer(if velocity > 0.0 { 1 } else { -1 }),
+      b_half.clone(),
+      call1("Sqrt", speed.clone()),
+      time,
+    ]),
+    call("EllipticF", vec![angle, parameter]),
+  );
+  Some(FirstOrder::of(vec![amplitude(
+    together(argument),
+    &speed,
+    1,
+  )]))
 }

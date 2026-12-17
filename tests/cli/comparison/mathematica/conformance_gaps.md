@@ -3029,6 +3029,7 @@ the values agree, the form differs (also `Integrate[Sin[2 t] E^(-I t),
 
 ```sh
 wolframscript -code 'Integrate[DiracDelta[s - 2], {s, -Infinity, t}]'
+
 # ConditionalExpression[HeavisideTheta[-2 + t], Re[t] > 0 && Im[t] == 0]
 woxi eval 'Integrate[DiracDelta[s - 2], {s, -Infinity, t}]'
 # ConditionalExpression[HeavisideTheta[-2 + t], Element[t, Reals]]
@@ -3043,6 +3044,65 @@ The condition `Re[t] > 0` is narrower than needed, and the `DiscreteDelta` is
 wrong for `t == 1`, where the range is empty. `{x, 0, 3}, {y, 0, t}` over a
 product of two deltas gives `UnitStep` in WL, `HeavisideTheta` with the
 condition in Woxi.
+
+### `DSolve` solutions written differently
+
+Woxi's solutions below satisfy the equations (checked by substitution):
+
+```sh
+wolframscript -code "DSolve[y'[x] + y[x]/x == y[x]^2, y[x], x]"
+# {{y[x] -> 1/(x*(C[1] - Log[x]))}}
+woxi eval "DSolve[y'[x] + y[x]/x == y[x]^2, y[x], x]"
+# {{y[x] -> 1/((C[1] - Log[x])*x)}}
+
+wolframscript -code "DSolve[y'[x] == Sin[y[x]], y[x], x]"
+# {{y[x] -> -ArcCos[-Tanh[x + C[1]]]}, {y[x] -> ArcCos[-Tanh[x + C[1]]]}}
+woxi eval "DSolve[y'[x] == Sin[y[x]], y[x], x]"
+# {{y[x] -> 2*ArcTan[E^(x + C[1])]}}
+
+wolframscript -code "DSolve[x y''[x] + y[x] == 0, y[x], x]"
+# {{y[x] -> Sqrt[x]*BesselJ[1, 2*Sqrt[x]]*C[1] + (2*I)*Sqrt[x]*BesselY[1, 2*Sqrt[x]]*C[2]}}
+woxi eval "DSolve[x y''[x] + y[x] == 0, y[x], x]"
+# {{y[x] -> Sqrt[x]*BesselJ[1, 2*Sqrt[x]]*C[1] + Sqrt[x]*BesselY[1, 2*Sqrt[x]]*C[2]}}
+```
+
+The same holds for `y' == Cos[2 y]`, `y' == y + y^3` (Wolfram's has factors
+`I`), `x y'' + y' + y == 0`, `y'' == (x^2 + 2 x) y` and
+`y'' - 2 x y' + 2 n y == 0` with an even `n`, where the second solution stays a
+`Hypergeometric1F1`.
+
+On the separatrix of the pendulum Wolfram finds nothing, while Woxi gives the
+solution `2 Gudermannian[t]`:
+
+```sh
+wolframscript -code "DSolve[{y''[t] == -Sin[y[t]], y[0] == 0, y'[0] == 2}, y[t], t]"
+# DSolve::bvfail: For some branches of the general solution, unable to solve the conditions.
+# {}
+```
+
+Still unevaluated in Woxi: `y' == y^2 + x` (Wolfram: Bessel functions), a
+cubic with three roots such as `y' == (1 - y) (2 - y) (3 - y)`,
+`y'' + y^2 == 0` (`WeierstrassP`) and `y'''[x] == E^Cos[x]` (a triple inert
+integral). `DSolve::bvnul`, which tells that a branch does not fit the initial
+condition (`{y' == x/y, y[0] == 1}`), is not emitted.
+
+### `NIntegrate` with narrow peaks and random points
+
+Wolfram misses half of a peak in the middle of a long range; Woxi gives
+`Sqrt[Pi]`:
+
+```sh
+wolframscript -code 'NIntegrate[Exp[-(x - 500)^2], {x, 0, 1000}]'
+# 0.886228 (with NIntegrate::slwcon)
+woxi eval 'NIntegrate[Exp[-(x - 500)^2], {x, 0, 1000}]'
+# 1.77245
+```
+
+`Method -> "MonteCarlo"` and `"AdaptiveMonteCarlo"` draw other points than
+Wolfram, so only the leading digits agree. The quasi Monte Carlo methods use the
+deterministic quadrature. With a `WorkingPrecision` the digits beyond it differ,
+and an integral that does not reach it (slowly convergent, complex-valued) is
+returned in machine precision.
 
 ### `Integrate` does not recognize a product-rule total derivative
 

@@ -5586,7 +5586,8 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
             simplify(times2(dz, g))
           })
         }
-        // D[ParabolicCylinderD[n, z], z] == z D_n(z)/2 - D_(n+1)(z)
+        // D[ParabolicCylinderD[n, z], z] == z D_n(z)/2 - D_(n+1)(z) and
+        // D[JacobiAmplitude[t, m], t] == JacobiDN[t, m]
         "ParabolicCylinderD" if is_constant_wrt_first(args, var) => {
           let (n, z) = (&args[0], &args[1]);
           let next = plus2(Expr::Integer(1), n.clone());
@@ -5602,6 +5603,32 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
           );
           crate::evaluator::evaluate_expr_to_expr(&times2(
             differentiate(z, var)?,
+            slope,
+          ))
+        }
+        "JacobiAmplitude"
+          if args.len() == 2 && is_constant_wrt(&args[1], var) =>
+        {
+          Ok(simplify(times2(
+            differentiate(&args[0], var)?,
+            call_expr("JacobiDN", args),
+          )))
+        }
+        "JacobiSN" | "JacobiCN" | "JacobiDN"
+          if args.len() == 2 && is_constant_wrt(&args[1], var) =>
+        {
+          let jacobi = |h: &str| call_expr(h, args);
+          let slope = match name.as_str() {
+            "JacobiSN" => times2(jacobi("JacobiCN"), jacobi("JacobiDN")),
+            "JacobiCN" => neg(times2(jacobi("JacobiDN"), jacobi("JacobiSN"))),
+            _ => neg(times(vec![
+              args[1].clone(),
+              jacobi("JacobiCN"),
+              jacobi("JacobiSN"),
+            ])),
+          };
+          crate::evaluator::evaluate_expr_to_expr(&times2(
+            differentiate(&args[0], var)?,
             slope,
           ))
         }

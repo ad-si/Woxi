@@ -2851,3 +2851,127 @@ mod odes_solved_by_special_functions {
     }
   }
 }
+
+mod pendulum_equation {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "DSolve[y''[t] == -Sin[y[t]], y[t], t]",
+        "{{y[t] -> -2*JacobiAmplitude[Sqrt[(2 + C[1])*(t + C[2])^2]/2, 4/(2 + C[1])]}, {y[t] -> 2*JacobiAmplitude[Sqrt[(2 + C[1])*(t + C[2])^2]/2, 4/(2 + C[1])]}}",
+      ),
+      (
+        "DSolve[y''[t] == -w^2 Sin[y[t]], y[t], t]",
+        "{{y[t] -> -2*JacobiAmplitude[Sqrt[(2*w^2 + C[1])*(t + C[2])^2]/2, (4*w^2)/(2*w^2 + C[1])]}, {y[t] -> 2*JacobiAmplitude[Sqrt[(2*w^2 + C[1])*(t + C[2])^2]/2, (4*w^2)/(2*w^2 + C[1])]}}",
+      ),
+      (
+        "DSolve[{y''[t] + Sin[y[t]] == 0, y[0] == 0, y'[0] == 1}, y, t]",
+        "{{y -> Function[{t}, 2*JacobiAmplitude[t/2, 4]]}}",
+      ),
+      (
+        "DSolve[{y''[t] == -4 Sin[y[t]], y[0] == 0, y'[0] == 1}, y[t], t]",
+        "{{y[t] -> 2*JacobiAmplitude[t/2, 16]}}",
+      ),
+      (
+        "DSolve[{y''[t] == -Sin[2 y[t]], y[0] == 0, y'[0] == 1}, y[t], t]",
+        "{{y[t] -> JacobiAmplitude[t, 2]}}",
+      ),
+      (
+        "DSolve[{y''[t] == -Sin[y[t]], y[0] == 0, y'[0] == -1}, y[t], t]",
+        "{{y[t] -> -2*JacobiAmplitude[t/2, 4]}}",
+      ),
+      (
+        "DSolve[{y''[t] == -Sin[y[t]], y[0] == 0, y'[0] == 1}, y[t], t]",
+        "{{y[t] -> 2*JacobiAmplitude[t/2, 4]}}",
+      ),
+      (
+        "DSolve[{y''[t] == -Sin[y[t]], y[0] == 0, y'[0] == 3}, y[t], t]",
+        "{{y[t] -> 2*JacobiAmplitude[(3*t)/2, 4/9]}}",
+      ),
+      (
+        "DSolve[{y''[t] == -Sin[y[t]], y[0] == 0, y'[0] == v}, y[t], t]",
+        "{{y[t] -> 2*JacobiAmplitude[(t*v)/2, 4/v^2]}}",
+      ),
+      (
+        "DSolve[{y''[t] == -Sin[y[t]], y[0] == Pi/2, y'[0] == 0}, y[t], t]",
+        "{{y[t] -> 2*JacobiAmplitude[(-(Sqrt[2]*t) + 2*EllipticF[Pi/4, 2])/2, 2]}}",
+      ),
+      (
+        "DSolve[{y''[t] == -Sin[y[t]], y[1] == 0, y'[1] == 1}, y[t], t]",
+        "{{y[t] -> 2*JacobiAmplitude[(-1 + t)/2, 4]}}",
+      ),
+      (
+        "DSolve[{y''[t] == -g/l Sin[y[t]], y[0] == 0, y'[0] == w0}, y[t], t]",
+        "{{y[t] -> 2*JacobiAmplitude[(t*w0)/2, (4*g)/(l*w0^2)]}}",
+      ),
+      (
+        "DSolve[{y''[t] == -w^2 Sin[y[t]], y[0] == 0, y'[0] == v}, y[t], t]",
+        "{{y[t] -> 2*JacobiAmplitude[(t*v)/2, (4*w^2)/v^2]}}",
+      ),
+      (
+        "DSolve[{y''[t] == -y[t], y[0] == 0, y'[0] == 1}, y[t], t]",
+        "{{y[t] -> Sin[t]}}",
+      ),
+      (
+        "DSolve[{y''[t] == Sin[y[t]], y[0] == 0, y'[0] == 1}, y[t], t]",
+        "{{y[t] -> 2*JacobiAmplitude[t/2, -4]}}",
+      ),
+      (
+        "DSolve[{y''[x] == -3 Sin[y[x]], y[0] == 0, y'[0] == 1/2}, y[x], x]",
+        "{{y[x] -> 2*JacobiAmplitude[x/4, 48]}}",
+      ),
+      ("D[JacobiAmplitude[t, m], t]", "JacobiDN[t, m]"),
+      ("D[2 JacobiAmplitude[t/2, 4], t]", "JacobiDN[t/2, 4]"),
+      (
+        "D[2 JacobiAmplitude[t/2, 4], {t, 2}]",
+        "-2*JacobiCN[t/2, 4]*JacobiSN[t/2, 4]",
+      ),
+      ("D[JacobiDN[t, m], t]", "-(m*JacobiCN[t, m]*JacobiSN[t, m])"),
+      (
+        "D[JacobiSN[2 t, m], t]",
+        "2*JacobiCN[2*t, m]*JacobiDN[2*t, m]",
+      ),
+      (
+        "D[JacobiCN[t, 1/2], t]",
+        "-(JacobiDN[t, 1/2]*JacobiSN[t, 1/2])",
+      ),
+      (
+        "D[JacobiSN[t, 1/2], {t, 2}]",
+        "-1/2*(JacobiCN[t, 1/2]^2*JacobiSN[t, 1/2]) - JacobiDN[t, 1/2]^2*JacobiSN[t, 1/2]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod solutions_satisfy_their_equations {
+  use super::*;
+
+  // Solutions Wolfram writes differently, substituted into the equation.
+  #[test]
+  fn residuals_vanish() {
+    for (lhs, rhs) in [
+      ("y'[x]", "Sin[y[x]]"),
+      ("y'[x]", "Cos[2 y[x]]"),
+      ("y'[x]", "y[x] + y[x]^3"),
+      ("y'[x]", "y[x]^2 - y[x]/x"),
+      ("x y''[x] + y[x]", "0"),
+      ("x y''[x] + y'[x] + y[x]", "0"),
+      ("y''[x]", "(x^2 + 2 x) y[x]"),
+      ("y''[x] - 2 x y'[x] + 4 y[x]", "0"),
+      ("y''[x]", "-Sin[y[x]]"),
+      ("y''[x] + x^2 y[x]", "0"),
+    ] {
+      let code = format!(
+        "Chop[N[({lhs} - ({rhs})) /. DSolve[{lhs} == {rhs}, y, x] \
+         /. {{C[1] -> -3/2, C[2] -> 1/3}} /. x -> 13/10], 10^-7] // Union"
+      );
+      clear_state();
+      assert_eq!(interpret(&code).unwrap(), "{0}", "{code}");
+    }
+  }
+}

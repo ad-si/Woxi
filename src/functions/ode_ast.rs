@@ -1504,8 +1504,8 @@ fn build_dsolve_results(
   )
 }
 
-/// An equation nonlinear in the unknown: `y' == g(x) h(y)` or a Bernoulli
-/// equation.
+/// An equation nonlinear in the unknown: `y' == g(x) h(y)`, a Bernoulli
+/// equation, or the pendulum `y'' == -a Sin[b y]`.
 fn solve_nonlinear(
   ode_normalized: &Expr,
   conditions: &[Expr],
@@ -1548,6 +1548,17 @@ fn solve_nonlinear(
       x_name,
       Some(&(x0.clone(), y0.clone())),
     ),
+    (2, []) => closed::solve_pendulum(&highest, &u, x_name, None),
+    (2, [(0, t0, y0), (1, t1, v0)] | [(1, t1, v0), (0, t0, y0)])
+      if exprs_match(t0, t1) =>
+    {
+      closed::solve_pendulum(
+        &highest,
+        &u,
+        x_name,
+        Some(&(t0.clone(), y0.clone(), v0.clone())),
+      )
+    }
     _ => None,
   }?;
   if solved.inverse_functions {
