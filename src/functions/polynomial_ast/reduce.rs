@@ -1700,6 +1700,26 @@ fn reduce_equation(
     }
     _ => None,
   };
+  // `x^a == 0` holds at `x == 0` where `Re[a] > 0`.
+  if domain.is_none()
+    && let Some((rest, powers)) =
+      super::solve::split_zero_product(&eq_expr, |_, exponent| {
+        super::solve::is_symbolic(exponent)
+      })
+    && let Some((rest, _)) = super::solve_periodic::sides(&rest)
+  {
+    let zero = Expr::Integer(0);
+    let mut cases = vec![reduce_equation(&rest, &zero, var, domain)?];
+    for (base, exponent) in powers {
+      let positive =
+        crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
+          operands: vec![call1("Re", exponent), zero.clone()],
+          operators: vec![ComparisonOp::Greater],
+        })?;
+      cases.push(and2(positive, reduce_equation(&base, &zero, var, domain)?));
+    }
+    return Ok(build_or(cases));
+  }
   // Every factor of a product with a periodic one is reduced on its own.
   if periodic.is_none()
     && domain.is_none()

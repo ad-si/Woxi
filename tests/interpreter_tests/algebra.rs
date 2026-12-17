@@ -32665,3 +32665,38 @@ mod numeric_solutions_of_eigenvector_systems {
     }
   }
 }
+
+mod powers_with_symbolic_exponents_in_equations {
+  use super::*;
+
+  // https://github.com/ad-si/Woxi/issues/4006
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Solve[x^a (1 - x)^b (2 - 3 x) == 0, x]", "{{x -> 2/3}}"),
+      ("Solve[x^a (2 - 3 x) == 0, x]", "{{x -> 2/3}}"),
+      (
+        "Solve[x^2 (1 - x)^3 (2 - 3 x) == 0, x]",
+        "{{x -> 0}, {x -> 0}, {x -> 2/3}, {x -> 1}, {x -> 1}, {x -> 1}}",
+      ),
+      ("Solve[x^a == 0, x]", "{{x -> 0^a^(-1)}}"),
+      ("Solve[x^a (1 - x) == 0, x]", "{{x -> 1}}"),
+      ("Solve[a^x (x - 1) == 0, x]", "{{x -> 1}}"),
+      ("Solve[x^a (x - c) == 0, x]", "{{x -> c}}"),
+      ("Solve[x^(1/2) (x - 1) == 0, x]", "{{x -> 0}, {x -> 1}}"),
+      ("Solve[x^(-1/2) (x - 1) == 0, x]", "{{x -> 1}}"),
+      ("Solve[x^a x^2 == 0, x]", "{{x -> 0^(2 + a)^(-1)}}"),
+      ("Solve[E^(-x) (x^2 - 1) == 0, x]", "{{x -> -1}, {x -> 1}}"),
+      ("Solve[x^a (x - 1)^2 == 0, x]", "{{x -> 1}, {x -> 1}}"),
+      ("Solve[(2 - 3 x)/x^a == 0, x]", "{{x -> 2/3}}"),
+      ("Solve[x^a y == 0, y]", "{{y -> 0}}"),
+      (
+        "Reduce[x^a (2 - 3 x) == 0, x]",
+        "x == 2/3 || (Re[a] > 0 && x == 0)",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

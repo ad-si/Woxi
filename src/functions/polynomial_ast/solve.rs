@@ -2461,6 +2461,43 @@ fn build_or_of_roots(var: &str, roots: Vec<Expr>) -> Expr {
   call("Or", equalities)
 }
 
+/// An equation `product == 0` without its factors `base^exponent` that
+/// `drops` selects, and those powers. `None` if there are none, or if
+/// nothing else is left.
+pub(super) fn split_zero_product(
+  equation: &Expr,
+  drops: impl Fn(&Expr, &Expr) -> bool,
+) -> Option<(Expr, Vec<(Expr, Expr)>)> {
+  let (lhs, rhs) = super::solve_periodic::sides(equation)?;
+  let product = match (&lhs, &rhs) {
+    (product, zero) | (zero, product) if is_zero_expr(zero) => product,
+    _ => return None,
+  };
+  let mut dropped = Vec::new();
+  let mut rest = Vec::new();
+  for factor in extract_times_factors(product) {
+    match power_base_exponent(&factor) {
+      Some((base, exponent)) if drops(base, exponent) => {
+        dropped.push((base.clone(), exponent.clone()));
+      }
+      _ => rest.push(factor),
+    }
+  }
+  if dropped.is_empty() || rest.is_empty() {
+    return None;
+  }
+  let equation = Expr::Comparison {
+    operands: vec![times(rest), Expr::Integer(0)],
+    operators: vec![ComparisonOp::Equal],
+  };
+  Some((equation, dropped))
+}
+
+/// Whether `e` is no number but depends on parameters.
+pub(super) fn is_symbolic(e: &Expr) -> bool {
+  !crate::functions::predicate_ast::is_numeric_q(e)
+}
+
 /// The roots of a polynomial whose order in `Roots` differs from that in
 /// `Solve`: the factors of a written product one after the other, those of
 /// `x^n == c` counterclockwise around the circle, a rational root of a
@@ -9153,6 +9190,16 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // None succeeded — return unevaluated
       return Ok(unevaluated("Solve", args));
     }
+  }
+
+  // A power with a symbolic exponent adds no solution to those of the other
+  // factors: `x^a (2 - 3 x) == 0` is `x == 2/3`.
+  if let Expr::Identifier(var) = &args[1]
+    && let Some((rest, _)) =
+      split_zero_product(&args[0], |_, exponent| is_symbolic(exponent))
+    && !is_constant_wrt(&rest, var)
+  {
+    return solve_ast(&[rest, args[1].clone()]);
   }
 
   // Handle equation + inequality: Solve[eq && ineq, var]
