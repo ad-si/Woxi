@@ -6,6 +6,7 @@ use super::assignment::{
   rule_dominates, rule_guards, rule_positions_and_guards, same_rule_lhs,
   slots_reconstructible,
 };
+use super::definitions::WrittenRule;
 use crate::syntax::{Expr, expr_to_string};
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
@@ -38,7 +39,21 @@ pub(crate) struct StoredRule {
   /// How `rule_dominates` compares the rule, see there.
   stored_structurally: bool,
   slots_reconstructible: bool,
+  /// The definition this rule came from. The copy of an up value kept
+  /// among the rules of the outer head has none: it is no DownValue.
+  written: Option<Rc<WrittenRule>>,
 }
+
+super::saved_state::saved_struct!(StoredRule {
+  parts,
+  lhs_key,
+  guards,
+  guard_bits,
+  is_literal,
+  stored_structurally,
+  slots_reconstructible,
+  written,
+});
 
 impl std::ops::Deref for StoredRule {
   type Target = RuleParts;
@@ -75,7 +90,22 @@ impl StoredRule {
       stored_structurally: is_structurally_stored(params, conditions),
       slots_reconstructible: slots_reconstructible(params),
       parts: Rc::new(parts),
+      written: None,
     }
+  }
+
+  pub(crate) fn written_as(mut self, written: WrittenRule) -> Self {
+    self.written = Some(Rc::new(written));
+    self
+  }
+
+  pub(crate) fn written(&self) -> Option<&WrittenRule> {
+    self.written.as_deref()
+  }
+
+  /// Whether this is the copy of an up value. Those precede the DownValues.
+  pub(crate) fn is_up_value(&self) -> bool {
+    self.written.is_none()
   }
 
   pub(crate) fn parts(&self) -> &RuleParts {
@@ -85,7 +115,7 @@ impl StoredRule {
   /// Whether both rules have the same left-hand side up to the names of
   /// their pattern variables — `f[x_]` and `f[y_]`, or `f[x_] /; x > 0` and
   /// `f[y_] /; y > 0`.
-  fn has_same_lhs(&self, other: &Self) -> bool {
+  pub(crate) fn has_same_lhs(&self, other: &Self) -> bool {
     self.lhs_key == other.lhs_key && same_rule_lhs(self, other)
   }
 
@@ -107,7 +137,18 @@ impl StoredRule {
   }
 }
 
-/// Store `rule` among the DownValues of `symbol` and return its position. A
+/// Whether an up value applies to calls of `symbol`.
+pub(crate) fn has_up_values(symbol: &str) -> bool {
+  crate::FUNC_DEFS.with(|m| {
+    m.borrow()
+      .get(symbol)
+      .and_then(|rules| rules.first())
+      .is_some_and(StoredRule::is_up_value)
+  })
+}
+
+/// Store `rule` among the DownValues of `symbol`, or the up values for its
+/// calls if it is one, and return its position. A
 /// rule with the same left-hand side is replaced in place. Otherwise the new
 /// one goes in front of the first that it is strictly more specific than —
 /// rules that are not comparable keep the order they were given in — or to
@@ -127,7 +168,9 @@ pub(crate) fn insert_down_value(
       let rules = defs.get(symbol)?;
       (from..rules.len())
         .find(|&i| {
-          if rule.is_literal {
+          if rules[i].is_up_value() != rule.is_up_value() {
+            false
+          } else if rule.is_literal {
             !rules[i].is_literal
           } else {
             !in_given_order
@@ -150,15 +193,24 @@ pub(crate) fn insert_down_value(
   crate::FUNC_DEFS.with(|m| {
     let mut defs = m.borrow_mut();
     let rules = defs.entry(symbol.to_string()).or_default();
-    let position = match rules.iter().position(|r| r.has_same_lhs(&rule)) {
+    let up_values = rules.iter().take_while(|r| r.is_up_value()).count();
+    let (start, end) = if rule.is_up_value() {
+      (0, up_values)
+    } else {
+      (up_values, rules.len())
+    };
+    let same_lhs = rules[start..end]
+      .iter()
+      .position(|r| r.has_same_lhs(&rule))
+      .map(|i| start + i);
+    let position = match same_lhs {
       Some(old) => {
         rules.remove(old);
         old
       }
-      None => position.unwrap_or(rules.len()),
+      // A guard evaluated above could itself have changed the rules.
+      None => position.unwrap_or(end).clamp(start, end),
     };
-    // A guard evaluated above could itself have changed the rules.
-    let position = position.min(rules.len());
     rules.insert(position, rule);
     position
   })
@@ -183,10 +235,20 @@ fn lhs_key(rule: &RuleParts) -> u64 {
       key.expr(default);
     }
   }
-  for (wrappers, test) in rule_guards(conditions, body) {
-    wrappers.len().hash(&mut key.hasher);
-    key.expr(test);
-  }
+  // The order of the guards does not matter.
+  let guards = rule_guards(conditions, body)
+    .into_iter()
+    .map(|(wrappers, test)| {
+      let mut guard = LhsKey {
+        names: &names,
+        hasher: FxHasher::default(),
+      };
+      wrappers.len().hash(&mut guard.hasher);
+      guard.expr(test);
+      guard.hasher.finish()
+    })
+    .fold(0, u64::wrapping_add);
+  guards.hash(&mut key.hasher);
   key.hasher.finish()
 }
 

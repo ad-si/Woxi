@@ -107,10 +107,13 @@ pub fn resolve_context(context: &str) -> Option<PathBuf> {
     for segment in &segments {
       stem.push(segment);
     }
-    // `Foo.wl` wins over `Foo.m`, and both over `Foo/init.wl`.
+    // `Foo.wl` wins over `Foo.m`, and both over `Foo/Kernel/init.wl` and
+    // then `Foo/init.wl`.
     let candidates = [
       stem.with_extension("wl"),
       stem.with_extension("m"),
+      stem.join("Kernel").join("init.wl"),
+      stem.join("Kernel").join("init.m"),
       stem.join("init.wl"),
       stem.join("init.m"),
     ];
@@ -161,7 +164,10 @@ fn paclet_context_file(
     let extension_root = match &option_value(&extension, "Root") {
       Some(Expr::String(sub)) => {
         let mut path = root.to_path_buf();
-        for segment in sub.split(['/', '\\']).filter(|s| !s.is_empty()) {
+        for segment in sub
+          .split(['/', '\\'])
+          .filter(|s| !s.is_empty() && *s != ".")
+        {
           path.push(segment);
         }
         path
@@ -172,28 +178,43 @@ fn paclet_context_file(
     let Some(file) = declared_context_file(&extension, context) else {
       continue;
     };
-    // An explicitly declared file wins; otherwise the extension's
-    // `init.wl`/`init.m` is loaded, and only then a file named after the
-    // context. (Verified against wolframscript.)
+    // An explicitly declared file wins.
     let candidates: Vec<PathBuf> = if let Some(name) = file {
       vec![extension_root.join(name)]
     } else {
-      let mut stem = extension_root.clone();
-      for segment in segments {
-        stem.push(segment);
-      }
-      vec![
-        extension_root.join("init.wl"),
-        extension_root.join("init.m"),
-        stem.with_extension("wl"),
-        stem.with_extension("m"),
-      ]
+      context_file_candidates(&extension_root, segments)
     };
     if let Some(found) = candidates.into_iter().find(|p| p.is_file()) {
       return Some(found);
     }
   }
   None
+}
+
+/// Where wolframscript looks below the root of an extension for the context
+/// with these segments: in the `init` files if it has one segment, and in the
+/// files named after it, where leading segments may be left out
+/// (`A/B.wl`, `A/B.m`, `B.wl`, `B.m` and `B/B.m` for ``A`B` ``).
+fn context_file_candidates(root: &Path, segments: &[&str]) -> Vec<PathBuf> {
+  let mut candidates = Vec::new();
+  if segments.len() == 1 {
+    for init in ["init.wl", "init.m"] {
+      candidates.push(root.join("Kernel").join(init));
+      candidates.push(root.join(init));
+    }
+  }
+  for skipped in 0..segments.len() {
+    let mut stem = root.to_path_buf();
+    stem.extend(&segments[skipped..]);
+    candidates.push(stem.with_extension("wl"));
+    candidates.push(stem.with_extension("m"));
+  }
+  if let Some(last) = segments.last() {
+    let stem = root.join(last).join(last);
+    candidates.push(stem.with_extension("m"));
+    candidates.push(stem.with_extension("wl"));
+  }
+  candidates
 }
 
 /// The `"Kernel"` extensions of a parsed paclet-info expression.
@@ -276,7 +297,7 @@ fn declared_context_file(
     Expr::List(items) => items.iter().map(Expr::clone).collect(),
     other => vec![(*other).clone()],
   };
-  entries.iter().find_map(|entry| match entry {
+  let exact = entries.iter().find_map(|entry| match entry {
     Expr::String(declared) if declared == context => Some(None),
     Expr::List(pair) => match (pair.first(), pair.get(1)) {
       (Some(Expr::String(declared)), Some(Expr::String(file)))
@@ -288,5 +309,19 @@ fn declared_context_file(
       _ => None,
     },
     _ => None,
+  });
+  // A paclet that declares `A`` also provides ``A`B` ``.
+  exact.or_else(|| {
+    entries
+      .iter()
+      .any(|entry| {
+        let declared = match entry {
+          Expr::List(pair) => pair.first(),
+          other => Some(other),
+        };
+        matches!(declared, Some(Expr::String(declared))
+          if context.starts_with(declared.as_str()))
+      })
+      .then_some(None)
   })
 }

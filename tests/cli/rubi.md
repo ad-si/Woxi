@@ -48,17 +48,36 @@ $LoadShowSteps = False;
 Needs["Rubi`"];
 ```
 
-Both read the same 200 rule files and end with about 7400 `Int` down-values.
+Both read the same 200 rule files and end with 7300 `Int` down-values.
 `$RubiVersion` reports which version is loaded.
 
-Loading takes under a minute and about a gigabyte of memory, and it happens
-again in every process — the `.mx` fast-load path in the paclet's
-`Kernel/init.m` needs `DumpSave`, which Woxi does not implement, so nothing is
-cached between runs.
+Loading takes under a minute and about 650 MB of memory. `Needs` does that
+only once: the paclet then saves its state with `DumpSave` as an `.mx` file in
+its `Kernel/` directory, and later processes load that in a fraction of a
+second. The file is in Woxi's own format, so let `wolframscript` use another
+copy of the paclet.
+
+After such a fast load, answers are full of `⋆`
+(`1/3 ⋆ Log[1 + x]`), in `wolframscript` as well: Rubi's `Star`, which
+multiplies them out, is a `System`` symbol and not part of what the paclet
+saves. Saving it too gives the usual answers:
+
+```wolfram
+$LoadShowSteps = False;
+Get["Rubi-4.17.3.0/Rubi.m"];
+DumpSave["rubi.mx", {"Rubi`", "Rubi`Private`", Star}];
+```
+
+and in later processes:
+
+```wolfram
+Get["rubi.mx"];
+AppendTo[$ContextPath, "Rubi`"];
+```
 
 `$LoadShowSteps = False` switches off Rubi's step-display machinery. Left at
-its default of `True`, Rubi additionally rewrites all 7400 rules to record
-the steps they take, which costs about two more minutes of loading and makes
+its default of `True`, Rubi additionally rewrites all 7300 rules to record
+the steps they take, which doubles the loading time and makes
 `Steps`, `Step` and `Stats` available (see below). `Int` itself is the same
 either way.
 
@@ -157,9 +176,9 @@ reproduces three of its four notebook examples exactly; in the fourth
 (`Sqrt[Tan[x]]`) one intermediate sum lists two `Subst` terms the other way
 round. What is left:
 
-- **Loading is slow.** Under a minute against roughly twenty seconds under
-  `wolframscript` (three minutes with the step display), and there is no
-  `.mx` cache to make the second run faster. Rubi's progress bar is a
+- **The first load is slow.** About 45 seconds against 16 under
+  `wolframscript` (90 against 25 with the step display). Later loads read the
+  saved state. Rubi's progress bar is a
   `Monitor`, which Woxi evaluates without drawing, so the load also reports
   that no front end is available.
 - **Two integrals exhaust memory.** `Int[Sin[x]^3*Cos[x]^2, x]` and

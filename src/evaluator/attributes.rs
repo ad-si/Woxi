@@ -915,6 +915,10 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     | "Once"
     | "Enclose" => A::HoldFirst | A::Protected | A::ReadProtected,
 
+    "Language`ExtendedDefinition" | "Language`ExtendedFullDefinition" => {
+      A::HoldFirst
+    }
+
     // HoldFirst + Protected
     "Message" | "AddTo" | "SubtractFrom" | "TimesBy" | "DivideBy"
     | "ClearAttributes" | "AssociateTo" | "KeyDropFrom" | "Inactivate"
@@ -939,7 +943,7 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     | "TagSet" => A::HoldAll | A::Protected | A::SequenceHold,
 
     // HoldRest + Protected
-    "If" | "PatternTest" | "Save"
+    "If" | "PatternTest" | "Save" | "DumpSave"
     // Switch evaluates its first argument and then
     // each pattern in turn; First and Last hold their default so it is only
     // evaluated when there is no element to return.
@@ -1421,60 +1425,28 @@ pub fn dispatch_attributes(
       }
       return Some(Ok(Expr::List(unprotected_syms.into())));
     }
-    "Clear" => {
-      for arg in args {
-        match arg {
-          Expr::Identifier(sym) | Expr::Constant(sym) => {
-            // A Protected symbol keeps its definitions; wolframscript
-            // reports `Clear::wrsym` and moves on to the next argument.
-            if crate::evaluator::pattern_matching::is_symbol_protected(sym) {
-              crate::emit_message(&format!(
-                "Clear::wrsym: Symbol {sym} is Protected."
-              ));
-              continue;
-            }
-            ENV.with(|e| e.borrow_mut().remove(sym));
-            crate::FUNC_DEFS.with(|m| m.borrow_mut().remove(sym));
-            crate::MEMO_VALUES.with(|m| m.borrow_mut().remove(sym));
-          }
-          Expr::String(pattern) => {
-            for sym in matching_user_symbols(pattern) {
-              ENV.with(|e| e.borrow_mut().remove(&sym));
-              crate::FUNC_DEFS.with(|m| m.borrow_mut().remove(&sym));
-              crate::MEMO_VALUES.with(|m| m.borrow_mut().remove(&sym));
-            }
-          }
-          _ => {}
-        }
+    // `ClearAll` is `Block`'s localization without the putting-back: take
+    // everything the symbol has, and drop the snapshot on the floor.
+    // `Clear` leaves the attributes, options, defaults and messages.
+    "Clear" | "ClearAll" => {
+      use crate::evaluator::symbol_values::{take_symbol_values, take_values};
+      for sym in writable_symbols(name, args) {
+        drop(if name == "Clear" {
+          take_values(&sym)
+        } else {
+          take_symbol_values(&sym)
+        });
       }
       return Some(Ok(null_expr()));
     }
-    "ClearAll" => {
-      // `ClearAll` is `Block`'s localization without the putting-back: take
-      // every value the symbol has — own, down, sub, up, n, format, options,
-      // messages, attributes — and drop the snapshot on the floor.
-      let clear_one = |sym: &str| {
-        drop(crate::evaluator::symbol_values::take_symbol_values(sym));
-      };
-      for arg in args {
-        match arg {
-          Expr::Identifier(sym) | Expr::Constant(sym) => {
-            // Same Protected guard as `Clear`, with the `ClearAll` tag.
-            if crate::evaluator::pattern_matching::is_symbol_protected(sym) {
-              crate::emit_message(&format!(
-                "ClearAll::wrsym: Symbol {sym} is Protected."
-              ));
-              continue;
-            }
-            clear_one(sym);
-          }
-          Expr::String(pattern) => {
-            for sym in matching_user_symbols(pattern) {
-              clear_one(&sym);
-            }
-          }
-          _ => {}
-        }
+    // A removed symbol is gone from `Names`, unlike a cleared one.
+    "Remove" => {
+      for sym in writable_symbols(name, args) {
+        drop(crate::evaluator::symbol_values::take_symbol_values(&sym));
+        // The attributes a built-in symbol lost with its values are no
+        // longer worth a note either.
+        crate::FUNC_ATTRS_REMOVED.with(|m| m.borrow_mut().remove(&sym));
+        crate::evaluator::contexts::forget_symbol(&sym);
       }
       return Some(Ok(null_expr()));
     }
@@ -1483,33 +1455,54 @@ pub fn dispatch_attributes(
   None
 }
 
-/// Resolve a Wolfram-style symbol pattern (e.g. `"Global`*"`, `"x*"`,
-/// `"Global`x"`) to the matching user-defined symbols tracked by Woxi.
-/// Woxi stores user symbols without a context prefix, so `Global`x` and
-/// `x` refer to the same symbol here.
-fn matching_user_symbols(pattern: &str) -> Vec<String> {
-  let simple_pattern = pattern.strip_prefix("Global`").unwrap_or(pattern);
-  // Pre-compute the user-defined symbol list once so we don't borrow
-  // ENV/FUNC_DEFS while they are being mutated by the caller.
-  let names = crate::get_defined_names();
-  if !simple_pattern.contains('*') && !simple_pattern.contains('@') {
-    return if names.iter().any(|n| n == simple_pattern) {
-      vec![simple_pattern.to_string()]
-    } else {
-      Vec::new()
-    };
+/// The symbols the arguments of `Clear`, `ClearAll` or `Remove` (`head`)
+/// name: symbols, their names, name patterns (`"x*"`, `"Pkg`*"`) and lists of
+/// these. A protected symbol is reported and left out.
+fn writable_symbols(head: &str, args: &[Expr]) -> Vec<String> {
+  let mut symbols = Vec::new();
+  let mut add = |spec: &Expr| match spec {
+    Expr::Identifier(sym) | Expr::Constant(sym) => symbols.push(sym.clone()),
+    Expr::String(pattern) => {
+      let names = crate::evaluator::contexts::names_matching(pattern);
+      if names.is_empty() && head == "Remove" {
+        crate::emit_message(&format!(
+          "Remove::rmnsm: There are no symbols matching \"{pattern}\"."
+        ));
+      }
+      symbols.extend(
+        names
+          .iter()
+          .map(|name| crate::evaluator::contexts::resolve_existing(name)),
+      );
+    }
+    other => crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::ssym: "),
+      other,
+      " is not a symbol or a valid string pattern.",
+    )),
+  };
+  for arg in args {
+    match arg {
+      Expr::List(items) => items.iter().for_each(&mut add),
+      other => add(other),
+    }
   }
-  let regex_pattern = format!(
-    "^{}$",
-    simple_pattern
-      .replace('.', "\\.")
-      .replace('*', ".*")
-      .replace('@', "[a-z]+")
-  );
-  match regex::Regex::new(&regex_pattern) {
-    Ok(re) => names.into_iter().filter(|n| re.is_match(n)).collect(),
-    Err(_) => Vec::new(),
-  }
+  symbols.retain(|sym| {
+    let protected =
+      crate::evaluator::pattern_matching::is_symbol_protected(sym);
+    if protected {
+      let shown = crate::evaluator::contexts::display_name(sym);
+      crate::emit_message(&if head == "Remove" {
+        format!(
+          "Remove::rmptc: Symbol {shown} is Protected and cannot be removed."
+        )
+      } else {
+        format!("{head}::wrsym: Symbol {shown} is Protected.")
+      });
+    }
+    !protected
+  });
+  symbols
 }
 
 #[cfg(test)]

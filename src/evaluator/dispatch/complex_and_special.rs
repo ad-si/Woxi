@@ -764,12 +764,12 @@ pub fn dispatch_complex_and_special(
           let env = e.borrow();
           env.get(sym).cloned()
         });
-        let down_values = crate::down_values_with_memo(sym);
         let user_attrs =
           crate::FUNC_ATTRS.with(|m| m.borrow().get(sym).copied());
 
         let has_own = own_value.is_some();
-        let has_down = down_values.is_some();
+        let has_down =
+          !crate::evaluator::definitions::down_values(sym).is_empty();
         let has_attrs = user_attrs.as_ref().is_some_and(|a| !a.is_empty());
 
         // The `?sym` REPL form returns `Missing[UnknownSymbol, sym]` when
@@ -787,11 +787,7 @@ pub fn dispatch_complex_and_special(
         // value-set fields = None and Attributes = {}) for unknown
         // user-context symbols, rather than `Missing[…]`.
         return Some(Ok(format_user_information(
-          sym,
-          own_value,
-          down_values,
-          user_attrs,
-          is_full,
+          sym, own_value, user_attrs, is_full,
         )));
       }
       // String form `Information["sym"]` (without wildcards): treat as a
@@ -802,15 +798,10 @@ pub fn dispatch_complex_and_special(
         && !sym.contains('*')
       {
         let own_value = crate::ENV.with(|e| e.borrow().get(sym).cloned());
-        let down_values = crate::down_values_with_memo(sym);
         let user_attrs =
           crate::FUNC_ATTRS.with(|m| m.borrow().get(sym).copied());
         return Some(Ok(format_user_information(
-          sym,
-          own_value,
-          down_values,
-          user_attrs,
-          is_full,
+          sym, own_value, user_attrs, is_full,
         )));
       }
 
@@ -874,17 +865,17 @@ pub fn dispatch_complex_and_special(
     // `Definition[sym]` stays unevaluated the way wolframscript keeps it
     // (`Head` is `Definition`, part 1 the symbol); the definition text is
     // produced by the formatter via `definition_text`.
-    "Definition" if args.len() == 1 => {
+    "Definition" if !args.is_empty() => {
       return Some(Ok(unevaluated("Definition", args)));
     }
 
     // FullDefinition[symbol] - show definition of a symbol and all its dependencies
     // Held like wolframscript keeps it; the text comes from the formatter.
-    "FullDefinition" if args.len() == 1 => {
+    "FullDefinition" if !args.is_empty() => {
       match &args[0] {
         Expr::Identifier(_) => {}
         // A string names the symbol.
-        Expr::String(sym) => {
+        Expr::String(sym) if args.len() == 1 => {
           return Some(Ok(unevaluated(
             "FullDefinition",
             &[Expr::Identifier(sym.clone())],
@@ -1457,11 +1448,14 @@ pub fn dispatch_complex_and_special(
       return Some(Ok(call));
     }
     "MakeBoxes" if args.len() == 1 || args.len() == 2 => {
+      if was_asked_for_user_boxes(args) {
+        return Some(Ok(unevaluated("MakeBoxes", args)));
+      }
       if matches!(args.get(1), Some(Expr::Identifier(f)) if f == "TraditionalForm")
       {
-        return Some(Ok(expr_to_box_form_traditional_text(&args[0])));
+        return Some(Ok(with_tf_box_text(|| default_tf(&args[0]))));
       }
-      return Some(Ok(expr_to_box_form(&args[0])));
+      return Some(Ok(default_box_form(&args[0])));
     }
     // RawBoxes[boxes] — wrapper that tells the display system to render boxes directly
     // It simply returns itself; the rendering pipeline in generate_output_svg() handles it.
@@ -3006,17 +3000,19 @@ fn lookup_usage_message(sym: &str) -> Option<String> {
 /// wrapper Wolfram emits in `Information[sym]`. Returns `None` when no
 /// UpValues are stored.
 fn format_upvalues_field(sym: &str) -> Option<String> {
-  let entries = crate::UPVALUES.with(|m| m.borrow().get(sym).cloned())?;
+  let entries = crate::evaluator::definitions::up_values(sym);
   if entries.is_empty() {
     return None;
   }
   let rules: Vec<String> = entries
     .iter()
-    .map(
-      |(_outer, _params, _conds, _defs, _heads, _body, lhs, body)| {
-        format!("{} :> {}", expr_to_string(lhs), expr_to_string(body))
-      },
-    )
+    .map(|rule| {
+      format!(
+        "{} :> {}",
+        expr_to_string(&rule.lhs),
+        expr_to_string(&rule.rhs)
+      )
+    })
     .collect();
   Some(format!(
     "Information`InformationValueForm[UpValues, {}, {{{}}}]",
@@ -3029,7 +3025,6 @@ fn format_upvalues_field(sym: &str) -> Option<String> {
 fn format_user_information(
   sym: &str,
   own_value: Option<crate::StoredValue>,
-  down_values: Option<Vec<crate::evaluator::stored_rule::StoredRule>>,
   user_attrs: Option<Attributes>,
   is_full: bool,
 ) -> Expr {
@@ -3058,34 +3053,18 @@ fn format_user_information(
   };
 
   // Build DownValues field
-  let down_str = if let Some(overloads) = down_values {
-    let rules: Vec<String> = overloads
+  let rules = crate::evaluator::definitions::down_values(sym);
+  let down_str = if rules.is_empty() {
+    "None".to_string()
+  } else {
+    let rules: Vec<String> = rules
       .iter()
-      .map(crate::evaluator::stored_rule::StoredRule::parts)
-      .map(|(params, conds, _defaults, heads, _blank_types, body)| {
-        let params_str = params
-          .iter()
-          .enumerate()
-          .map(|(i, p)| {
-            if let Some(Some(Expr::Comparison {
-              operands,
-              operators,
-            })) = conds.get(i)
-              && operators.iter().any(|op| matches!(op, ComparisonOp::SameQ))
-              && let Some(literal_val) = operands.get(1)
-            {
-              return expr_to_string(literal_val);
-            }
-            if let Some(head) = heads.get(i).and_then(|h| h.as_ref()) {
-              format!("{p}_{head}")
-            } else {
-              format!("{p}_")
-            }
-          })
-          .collect::<Vec<_>>()
-          .join(", ");
-        let body_str = expr_to_string(body);
-        format!("{sym}[{params_str}] :> {body_str}")
+      .map(|rule| {
+        format!(
+          "{} :> {}",
+          expr_to_string(&rule.lhs),
+          expr_to_string(&rule.rhs)
+        )
       })
       .collect();
     format!(
@@ -3093,8 +3072,6 @@ fn format_user_information(
       crate::evaluator::contexts::display_name(sym),
       rules.join(", ")
     )
-  } else {
-    "None".to_string()
   };
 
   // Build Attributes field
@@ -3248,15 +3225,6 @@ pub fn builtin_default_value_at_position(
     ("Plus", _) => Some(Expr::Integer(0)),
     ("Times", _) => Some(Expr::Integer(1)),
     ("Power", 2) => Some(Expr::Integer(1)),
-    _ => None,
-  }
-}
-
-/// Return the string representation of the built-in Default value for a symbol, if one exists.
-fn builtin_default_value_str(sym: &str) -> Option<&'static str> {
-  match sym {
-    "Plus" => Some("0"),
-    "Times" => Some("1"),
     _ => None,
   }
 }
@@ -3433,6 +3401,25 @@ fn row_box(row: Vec<Expr>) -> Expr {
   call1("RowBox", Expr::List(row.into()))
 }
 
+/// The number an unevaluated `1/2` or `-1/2` stands for: as an exponent it
+/// sets as a radical, like the evaluated one.
+fn written_half(exp: &Expr) -> Option<Expr> {
+  let half =
+    |n: i128| call("Rational", vec![Expr::Integer(n), Expr::Integer(2)]);
+  let Expr::FunctionCall { name, args } = &canonical_operator_call(exp) else {
+    return None;
+  };
+  match (name.as_str(), args.as_slice()) {
+    ("Power", [Expr::Integer(2), Expr::Integer(-1)]) => Some(half(1)),
+    ("Times", [Expr::Integer(-1), factor])
+      if written_half(factor).is_some() =>
+    {
+      Some(half(-1))
+    }
+    _ => None,
+  }
+}
+
 /// An exponent that is a quotient is written inline in StandardForm, as
 /// wolframscript does: `x^(3/2)` boxes as `SuperscriptBox["x",
 /// RowBox[{"3", "/", "2"}]]` rather than a stacked `FractionBox`, and
@@ -3599,7 +3586,7 @@ fn needs_paren_in_product(expr: &Expr) -> bool {
   match expr {
     // A held term draws as its content and is bracketed like it.
     Expr::FunctionCall { name, args }
-      if name == "HoldForm" && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "Defer") && args.len() == 1 =>
     {
       needs_paren_in_product(&args[0])
     }
@@ -3822,7 +3809,7 @@ fn box_signed_operand(expr: &Expr) -> Expr {
 /// negative numbers do: `(1+x)^2`, `(x y)^z`, `(-x)^y`, `(-2)^y`.
 fn needs_paren_as_power_base(base: &Expr) -> bool {
   if let Expr::FunctionCall { name, args } = base
-    && name == "HoldForm"
+    && matches!(name.as_str(), "HoldForm" | "Defer")
     && args.len() == 1
   {
     return needs_paren_as_power_base(&args[0]);
@@ -4172,7 +4159,7 @@ pub fn lookup_format_rule(
     None => vec![""],
   };
   for phase in phases {
-    for (rule_form, lhs, rhs) in &rules {
+    for (rule_form, lhs, rhs, _) in &rules {
       if rule_form != phase {
         continue;
       }
@@ -4182,6 +4169,19 @@ pub fn lookup_format_rule(
         let substituted = bindings.iter().fold(rhs.clone(), |acc, (k, v)| {
           crate::syntax::substitute_variable(&acc, k, v)
         });
+        // `Format[pattern] := body /; test`
+        if let Expr::FunctionCall { name, args } = &substituted
+          && name == "Condition"
+          && args.len() == 2
+        {
+          match crate::evaluator::evaluate_expr_to_expr(&args[1]) {
+            Ok(Expr::Identifier(ref holds)) if holds == "True" => {
+              return Some(crate::evaluator::evaluate_expr_to_expr(&args[0]));
+            }
+            Ok(_) => continue,
+            Err(e) => return Some(Err(e)),
+          }
+        }
         return Some(crate::evaluator::evaluate_expr_to_expr(&substituted));
       }
     }
@@ -4243,51 +4243,74 @@ pub fn apply_format_recursively(expr: &Expr, target_form: &str) -> Expr {
   recursed
 }
 
-/// Box a sub-expression while honoring any user-defined `Format[…]`
-/// or `MakeBoxes[…]` DownValues. `Format` is checked first — when it
-/// is defined, the formatted result is what gets boxed (this matches
-/// wolframscript: `Format` definitions take precedence over user
-/// `MakeBoxes` definitions). With neither rule defined, the
-/// evaluator's default branch falls back to `expr_to_box_form`, so
-/// untouched sub-expressions render the same as before.
-fn box_subexpr_via_user_rules(expr: &Expr) -> Expr {
-  if let Expr::FunctionCall { name: head, .. } = expr {
-    let has_format_rule = crate::evaluator::assignment::FORMAT_VALUES
-      .with(|m| m.borrow().contains_key(head));
-    if has_format_rule {
-      let format_call =
-        call("Format", vec![expr.clone(), id_expr("StandardForm")]);
-      if let Ok(formatted) =
-        crate::evaluator::evaluate_expr_to_expr(&format_call)
-      {
-        // The Format dispatcher returns `args[0].clone()` when no user
-        // rule matches; only treat the result as a real substitution
-        // when it actually differs from the input.
-        let is_format_wrapper = matches!(
-          &formatted,
-          Expr::FunctionCall { name, args }
-            if name == "Format"
-              && (args.len() == 1 || args.len() == 2)
-              && crate::evaluator::pattern_matching::expr_equal(&args[0], expr)
-        );
-        let unchanged = is_format_wrapper
-          || crate::evaluator::pattern_matching::expr_equal(&formatted, expr);
-        if !unchanged {
-          return expr_to_box_form(&formatted);
-        }
-      }
+thread_local! {
+  /// The `MakeBoxes` call `user_boxes` is evaluating.
+  static ASKED_FOR_USER_BOXES: std::cell::RefCell<Option<[Expr; 2]>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+/// Whether `MakeBoxes[args…]` is the call `user_boxes` made, which wants no
+/// built-in boxes.
+fn was_asked_for_user_boxes(args: &[Expr]) -> bool {
+  ASKED_FOR_USER_BOXES.with(|asked| {
+    let mut asked = asked.borrow_mut();
+    let is_asked = asked.as_ref().is_some_and(|asked| {
+      args.len() == 2
+        && asked
+          .iter()
+          .zip(args)
+          .all(|(a, b)| crate::evaluator::pattern_matching::expr_equal(a, b))
+    });
+    if is_asked {
+      *asked = None;
     }
+    is_asked
+  })
+}
+
+/// What a user's `Format[…]` definition makes of `expr` in `form`.
+fn user_format(expr: &Expr, form: &str) -> Option<Expr> {
+  use crate::evaluator::pattern_matching::expr_equal;
+  let Expr::FunctionCall { name: head, .. } = expr else {
+    return None;
+  };
+  if !crate::evaluator::assignment::FORMAT_VALUES
+    .with(|m| m.borrow().contains_key(head))
+  {
+    return None;
   }
-  let has_user_rule =
-    crate::FUNC_DEFS.with(|m| m.borrow().contains_key("MakeBoxes"));
-  if !has_user_rule {
-    return expr_to_box_form(expr);
+  let format_call = call("Format", vec![expr.clone(), id_expr(form)]);
+  let formatted = crate::evaluator::evaluate_expr_to_expr(&format_call).ok()?;
+  // Without a matching rule, `Format[expr, form]` or `expr` comes back.
+  let unchanged = expr_equal(&formatted, expr)
+    || matches!(&formatted, Expr::FunctionCall { name, args }
+      if name == "Format"
+        && matches!(args.len(), 1 | 2)
+        && expr_equal(&args[0], expr));
+  (!unchanged).then_some(formatted)
+}
+
+/// The boxes a user's `MakeBoxes[…]` definition gives for `expr`.
+fn user_boxes(expr: &Expr, form: &str) -> Option<Expr> {
+  if !crate::FUNC_DEFS.with(|m| m.borrow().contains_key("MakeBoxes")) {
+    return None;
   }
-  let call = call("MakeBoxes", vec![expr.clone(), id_expr("StandardForm")]);
-  match crate::evaluator::evaluate_expr_to_expr(&call) {
-    Ok(result) => result,
-    Err(_) => expr_to_box_form(expr),
+  let args = [expr.clone(), id_expr(form)];
+  let call = call("MakeBoxes", args.to_vec());
+  let outer = ASKED_FOR_USER_BOXES.replace(Some(args));
+  let boxes = crate::evaluator::evaluate_expr_to_expr(&call);
+  let none_given = ASKED_FOR_USER_BOXES.replace(outer).is_none();
+  boxes.ok().filter(|_| !none_given)
+}
+
+/// The StandardForm boxes of `expr`, with any user-defined `Format[…]` or
+/// `MakeBoxes[…]` for it and its parts. `Format` takes precedence, as in
+/// wolframscript.
+pub fn expr_to_box_form(expr: &Expr) -> Expr {
+  if let Some(formatted) = user_format(expr, "StandardForm") {
+    return expr_to_box_form(&formatted);
   }
+  user_boxes(expr, "StandardForm").unwrap_or_else(|| default_box_form(expr))
 }
 
 /// Box form of a `ScientificForm`/`EngineeringForm`/`NumberForm` call, matching
@@ -5169,7 +5192,8 @@ fn tooltip_box(content: Expr, label: &Expr) -> Expr {
   call("TagBox", vec![tooltip, annotation])
 }
 
-pub fn expr_to_box_form(expr: &Expr) -> Expr {
+/// The StandardForm boxes of `expr` itself without a user's definitions.
+fn default_box_form(expr: &Expr) -> Expr {
   // A number format around a `Style` typesets as the style around the
   // formatted number (wolframscript's `StyleBox[InterpretationBox[…]]`).
   if let Some(styled) =
@@ -5766,6 +5790,12 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
       row_box(parts)
     }
     Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      if let Some(half) = written_half(&args[1]) {
+        return expr_to_box_form(&unevaluated(
+          "Power",
+          &[args[0].clone(), half],
+        ));
+      }
       if let Expr::FunctionCall { name: rn, args: ra } = &args[1]
         && rn == "Rational"
         && ra.len() == 2
@@ -6027,14 +6057,14 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
       parts.push(str_expr("{"));
       if !items.is_empty() {
         if items.len() == 1 {
-          parts.push(box_subexpr_via_user_rules(&items[0]));
+          parts.push(expr_to_box_form(&items[0]));
         } else {
           let mut inner = Vec::new();
           for (i, item) in items.iter().enumerate() {
             if i > 0 {
               inner.push(str_expr(","));
             }
-            inner.push(box_subexpr_via_user_rules(item));
+            inner.push(expr_to_box_form(item));
           }
           parts.push(row_box(inner));
         }
@@ -6143,6 +6173,10 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
           rule_expr(id_expr("StripOnInput"), bool_expr(false)),
         ],
       )
+    }
+    // `Defer[expr]` leaves no trace in the boxes.
+    Expr::FunctionCall { name, args } if name == "Defer" && args.len() == 1 => {
+      expr_to_box_form(&args[0])
     }
     // `HoldForm[expr]` draws as its content but marks the box tree with a
     // `TagBox` naming it, as the TraditionalForm boxes do.
@@ -6454,14 +6488,14 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
     {
       let (open, close) = crate::syntax::bracket_display_glyphs(name).unwrap();
       let inner = if args.len() == 1 {
-        box_subexpr_via_user_rules(&args[0])
+        expr_to_box_form(&args[0])
       } else {
         let mut inner = Vec::new();
         for (i, arg) in args.iter().enumerate() {
           if i > 0 {
             inner.push(str_expr(","));
           }
-          inner.push(box_subexpr_via_user_rules(arg));
+          inner.push(expr_to_box_form(arg));
         }
         row_box(inner)
       };
@@ -6474,14 +6508,14 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
       parts.push(str_expr("["));
       if !args.is_empty() {
         if args.len() == 1 {
-          parts.push(box_subexpr_via_user_rules(&args[0]));
+          parts.push(expr_to_box_form(&args[0]));
         } else {
           let mut inner = Vec::new();
           for (i, arg) in args.iter().enumerate() {
             if i > 0 {
               inner.push(str_expr(","));
             }
-            inner.push(box_subexpr_via_user_rules(arg));
+            inner.push(expr_to_box_form(arg));
           }
           parts.push(row_box(inner));
         }
@@ -6496,14 +6530,14 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
       let mut parts = vec![postfix_template_operand(func), str_expr("[")];
       match args.as_slice() {
         [] => {}
-        [arg] => parts.push(box_subexpr_via_user_rules(arg)),
+        [arg] => parts.push(expr_to_box_form(arg)),
         args => {
           let mut inner = Vec::new();
           for (i, arg) in args.iter().enumerate() {
             if i > 0 {
               inner.push(str_expr(","));
             }
-            inner.push(box_subexpr_via_user_rules(arg));
+            inner.push(expr_to_box_form(arg));
           }
           parts.push(row_box(inner));
         }
@@ -7460,7 +7494,7 @@ fn tf_needs_paren_factor(expr: &Expr) -> bool {
     Expr::Comparison { .. } => true,
     // A held term draws as its content and is bracketed like it.
     Expr::FunctionCall { name, args }
-      if name == "HoldForm" && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "Defer") && args.len() == 1 =>
     {
       tf_needs_paren_factor(&args[0])
     }
@@ -7508,6 +7542,9 @@ fn tf_factor_boxed(expr: &Expr) -> Expr {
 /// TraditionalForm box of `base^exp`, with trig special-casing (`sin²(x)`)
 /// and half-integer exponents rendered as radicals.
 fn tf_power(base: &Expr, exp: &Expr) -> Expr {
+  if let Some(half) = written_half(exp) {
+    return tf_power(base, &half);
+  }
   // sin[x]^2 → sin²(x), and so `sin^n(x)`, `log^2(x)`, `exp^n(x)` (a
   // held `Exp[x]^n`).
   if let Expr::FunctionCall { name, args } = base
@@ -9529,7 +9566,7 @@ fn tf_prec(expr: &Expr) -> f64 {
     Expr::FunctionCall { name, args } => match name.as_str() {
       // `HoldForm` draws as its content, so it binds like its content:
       // `HoldForm[a b/c]^2` sets as `(a b/c)²`.
-      "HoldForm" if args.len() == 1 => tf_prec(&args[0]),
+      "HoldForm" | "Defer" if args.len() == 1 => tf_prec(&args[0]),
       "Plus" if args.len() >= 2 => of("Plus"),
       "Times" if args.len() >= 2 => of("Times"),
       "Power" if args.len() == 2 => of("Power"),
@@ -9637,7 +9674,7 @@ fn tf_script_base(expr: &Expr) -> Expr {
 fn tf_script_needs_parens(expr: &Expr) -> bool {
   // `HoldForm` draws nothing, so what it holds decides.
   if let Expr::FunctionCall { name, args } = expr
-    && name == "HoldForm"
+    && matches!(name.as_str(), "HoldForm" | "Defer")
     && args.len() == 1
   {
     return tf_script_needs_parens(&args[0]);
@@ -10900,8 +10937,17 @@ fn tf_hypergeometric(
   tf_row(vec![head, tf_string("("), row_box(items), tf_string(")")])
 }
 
-/// Core TraditionalForm typesetter: expression → 2D box tree.
+/// Core TraditionalForm typesetter: expression → 2D box tree, with any
+/// user-defined `Format[…]` or `MakeBoxes[…]` for it and its parts.
 fn tf(expr: &Expr) -> Expr {
+  if let Some(formatted) = user_format(expr, "TraditionalForm") {
+    return tf(&formatted);
+  }
+  user_boxes(expr, "TraditionalForm").unwrap_or_else(|| default_tf(expr))
+}
+
+/// The TraditionalForm boxes of `expr` itself without a user's definitions.
+fn default_tf(expr: &Expr) -> Expr {
   match expr {
     Expr::Identifier(s) | Expr::Constant(s) => tf_string(&tf_symbol(s)),
     // A string's box is its quoted source — that is what makes the box
@@ -11225,6 +11271,10 @@ pub fn expr_to_box_form_traditional_quoted(expr: &Expr) -> Expr {
 /// built from: a `Row` becomes wolframscript's `TemplateBox[…, "RowDefault"]`
 /// instead of a flat `RowBox`, and a styled string keeps its quotes.
 pub fn expr_to_box_form_traditional_text(expr: &Expr) -> Expr {
+  with_tf_box_text(|| tf(expr))
+}
+
+fn with_tf_box_text(make_boxes: impl FnOnce() -> Expr) -> Expr {
   struct Reset(bool);
   impl Drop for Reset {
     fn drop(&mut self) {
@@ -11232,7 +11282,7 @@ pub fn expr_to_box_form_traditional_text(expr: &Expr) -> Expr {
     }
   }
   let _reset = Reset(TF_BOX_TEXT.replace(true));
-  tf(expr)
+  make_boxes()
 }
 
 /// A number-display form (`NumberForm`, `ScientificForm`, …) wrapped around
@@ -21975,635 +22025,6 @@ fn number_list(values: &[f64], source: &Expr) -> Expr {
   )
 }
 
-/// Render a rule's right-hand side for a hand-assembled `lhs := rhs` /
-/// `lhs = rhs` / `lhs ^:= rhs` display line, parenthesizing a `;`-sequence
-/// body (`CompoundExpression` has the lowest precedence of any operator, so
-/// printing it unparenthesized after `:=` would re-parse as separate
-/// top-level statements instead of one delayed definition).
-fn format_assignment_rhs(body: &Expr) -> String {
-  let s = expr_to_string(body);
-  if crate::syntax::assignment_rhs_needs_parens(body) {
-    format!("({s})")
-  } else {
-    s
-  }
-}
-
-/// The text `Definition[sym]` displays: attributes, defaults, options and
-/// the symbol's own rules, one per paragraph. `None` when the symbol
-/// carries nothing at all (wolframscript shows a blank panel then).
-pub fn definition_text(sym: &str) -> Option<String> {
-  // The symbol arrives under the name it is *written* with, which is the
-  // short one while its context is on `$ContextPath`; its definitions are
-  // filed under its full name.
-  let full = crate::evaluator::contexts::resolve_existing(sym);
-  // Looked up under the full name, printed under the visible one.
-  let printed = crate::evaluator::contexts::display_name(&full);
-  let sym = &full;
-  let mut lines: Vec<String> = Vec::new();
-
-  // 1. Show user-set attributes if present, otherwise fall back to
-  // built-in attributes — `Definition[In]` should print
-  // `Attributes[In] = {Listable, NHoldFirst, Protected}` even with no
-  // user-installed attrs, matching wolframscript.
-  let user_attrs = crate::FUNC_ATTRS.with(|m| m.borrow().get(sym).copied());
-  let attrs_to_show: Attributes = match &user_attrs {
-    Some(a) if !a.is_empty() => *a,
-    _ => get_builtin_attributes(sym),
-  };
-  if !attrs_to_show.is_empty() {
-    let vals = attrs_to_show.to_vec().join(", ");
-    lines.push(format!("Attributes[{printed}] = {{{vals}}}"));
-  }
-
-  // 2. Show OwnValues (variable assignments)
-  let own_value = crate::ENV.with(|e| {
-    let env = e.borrow();
-    env.get(sym).cloned()
-  });
-  if let Some(stored) = own_value {
-    let val_str = match stored {
-      crate::StoredValue::ExprVal(e) => expr_to_string(&e),
-      crate::StoredValue::Raw(val) => val,
-      crate::StoredValue::Association(items) => {
-        let items_expr: Vec<(Expr, Expr)> = items
-          .iter()
-          .map(|(k, v)| {
-            let key_expr = crate::syntax::string_to_expr(k)
-              .unwrap_or(Expr::Identifier(k.clone()));
-            (key_expr, v.clone())
-          })
-          .collect();
-        expr_to_string(&Expr::Association(items_expr))
-      }
-    };
-    lines.push(format!("{printed} = {val_str}"));
-  }
-
-  // ReadProtected hides the symbol's implementation details
-  // (DownValues, UpValues, Format/MakeBoxes, NValues, SubValues),
-  // surfacing only Attributes / Default / Options. Skip those
-  // sections when the symbol is read-protected.
-  let read_protected = attrs_to_show.contains(Attributes::ReadProtected);
-  // 3. Show UpValues first (rules attached via Real /: F[x_Real] := x
-  // etc.), matching wolframscript's ordering. UpValues precede
-  // DownValues in Definition output.
-  let up_values = if read_protected {
-    None
-  } else {
-    crate::UPVALUES.with(|m| {
-      let defs = m.borrow();
-      defs.get(sym).cloned()
-    })
-  };
-  if let Some(entries) = up_values {
-    for (
-      _outer,
-      _params,
-      _rule_conds,
-      _defaults,
-      _heads,
-      _body,
-      orig_lhs,
-      orig_body,
-    ) in &entries
-    {
-      lines.push(format!(
-        "{} ^:= {}",
-        expr_to_string(orig_lhs),
-        format_assignment_rhs(orig_body)
-      ));
-    }
-  }
-
-  // 4. Show DownValues (function definitions). Filter out entries
-  // that were stored via TagSet/TagSetDelayed — those belong in
-  // UpValues, not DownValues, even though Woxi stores them in
-  // FUNC_DEFS too so ordinary dispatch can find them.
-  let upvalue_keys: std::collections::HashSet<(
-    Vec<String>,
-    Vec<Option<String>>,
-  )> = crate::UPVALUES.with(|m| {
-    let defs = m.borrow();
-    let mut keys = std::collections::HashSet::new();
-    for entries in defs.values() {
-      for (outer, params, _, _, heads, _, _, _) in entries {
-        if outer == sym {
-          keys.insert((params.clone(), heads.clone()));
-        }
-      }
-    }
-    keys
-  });
-  let down_values = if read_protected {
-    None
-  } else {
-    crate::down_values_with_memo(sym)
-  };
-  if let Some(overloads) = down_values {
-    for (params, conds, _defaults, heads, blank_types, body) in overloads
-      .iter()
-      .map(crate::evaluator::stored_rule::StoredRule::parts)
-      .filter(|(params, _, _, heads, _, _)| {
-        !upvalue_keys.contains(&(params.clone(), heads.clone()))
-      })
-    {
-      // List-pattern params reconstruct to a surface `{…}` pattern with
-      // the original element names, body, and `/;` guard.
-      if let Some((pattern_args, display_body)) =
-        crate::evaluator::assignment::reconstruct_list_downvalue(
-          params,
-          conds,
-          heads,
-          blank_types,
-          body,
-        )
-      {
-        let params_str = pattern_args
-          .iter()
-          .map(expr_to_string)
-          .collect::<Vec<_>>()
-          .join(", ");
-        lines.push(format!(
-          "{}[{}] := {}",
-          printed,
-          params_str,
-          format_assignment_rhs(&display_body)
-        ));
-        continue;
-      }
-      // Check if this is a specific-value definition (SameQ conditions)
-      let has_sameq_conds = conds.iter().any(|c| {
-        if let Some(Expr::Comparison { operators, .. }) = c {
-          operators.iter().any(|op| matches!(op, ComparisonOp::SameQ))
-        } else {
-          false
-        }
-      });
-
-      if has_sameq_conds {
-        // Reconstruct f[val1, val2] = body
-        let args_strs: Vec<String> = params
-          .iter()
-          .zip(conds.iter())
-          .map(|(p, c)| {
-            if let Some(Expr::Comparison {
-              operands,
-              operators,
-              ..
-            }) = c
-              && operators.iter().any(|op| matches!(op, ComparisonOp::SameQ))
-              && operands.len() == 2
-              && matches!(&operands[0], Expr::Identifier(n) if n == p)
-            {
-              return expr_to_string(&operands[1]);
-            }
-            format!("{p}_")
-          })
-          .collect();
-        lines.push(format!(
-          "{}[{}] = {}",
-          printed,
-          args_strs.join(", "),
-          format_assignment_rhs(body)
-        ));
-      } else {
-        // Reconstruct f[x_, y_Integer] := body
-        let params_str: Vec<String> = (0..params.len())
-          .map(|i| {
-            expr_to_string(
-              &crate::evaluator::assignment::downvalue_param_pattern(
-                params,
-                conds,
-                heads,
-                blank_types,
-                i,
-              ),
-            )
-          })
-          .collect();
-        lines.push(format!(
-          "{}[{}] := {}",
-          printed,
-          params_str.join(", "),
-          format_assignment_rhs(body)
-        ));
-      }
-    }
-  }
-
-  // 4b. Show SubValues (rules like `f[1][x_] := x` keyed under f).
-  let sub_value_entries = if read_protected {
-    None
-  } else {
-    crate::evaluator::assignment::SUB_VALUES
-      .with(|m| m.borrow().get(sym).cloned())
-  };
-  if let Some(entries) = sub_value_entries {
-    for (lhs, rhs) in &entries {
-      lines.push(format!(
-        "{} := {}",
-        expr_to_string(lhs),
-        format_assignment_rhs(rhs)
-      ));
-    }
-  }
-
-  // For built-in symbols: show attributes
-  if lines.is_empty() {
-    let builtin_attrs = get_builtin_attributes(sym);
-    if !builtin_attrs.is_empty() {
-      let vals = builtin_attrs.to_vec().join(", ");
-      lines.push(format!("Attributes[{printed}] = {{{vals}}}"));
-    }
-  }
-
-  // Show built-in DefaultValues (e.g. Default[Plus] := 0)
-  if let Some(def_str) = builtin_default_value_str(sym) {
-    lines.push(format!("Default[{sym}] := {def_str}"));
-  }
-  // Show user-set DefaultValues. They live in `FUNC_DEFS["Default"]`
-  // because that's how Default[r, n] := v is dispatched, but
-  // wolframscript surfaces them as a TagSet line: `r /: Default[r, n] := v`.
-  let default_defs = crate::FUNC_DEFS
-    .with(|m| m.borrow().get("Default").cloned().unwrap_or_default());
-  for rule in &default_defs {
-    let (params, rule_conds, _, _, _, body) = rule.parts();
-    // Our SetDelayed stores `Default[r, 1]` with the first param named
-    // `"r"` (a pattern variable named after the symbol). Match by name.
-    if params.first().is_none_or(|p| p != sym) {
-      continue;
-    }
-    // Reconstruct the inner Default[sym, …] arguments. The first
-    // arg is the literal symbol; trailing slot-literal conditions
-    // give the additional args (e.g. `1` for `Default[r, 1]`).
-    let mut default_args = vec![sym.clone()];
-    for p in params.iter().skip(1) {
-      // Skip the param name; the actual literal lives in the
-      // SameQ condition on this slot. Reconstruct via the same
-      // helper used by DefaultValues.
-      let lit = rule_conds.iter().find_map(|c| {
-        if let Some(Expr::Comparison {
-          operands,
-          operators,
-        }) = c
-          && operators.len() == 1
-          && matches!(operators[0], ComparisonOp::SameQ)
-          && operands.len() == 2
-          && let Expr::Identifier(name) = &operands[0]
-          && name == p
-        {
-          Some(expr_to_string(&operands[1]))
-        } else {
-          None
-        }
-      });
-      if let Some(s) = lit {
-        default_args.push(s);
-      }
-    }
-    lines.push(format!(
-      "{} /: Default[{}] := {}",
-      printed,
-      default_args.join(", "),
-      format_assignment_rhs(body)
-    ));
-  }
-
-  // Show Options if the symbol has any (user-stored or built-in).
-  let stored_opts = crate::FUNC_OPTIONS.with(|m| m.borrow().get(sym).cloned());
-  let is_user_stored = stored_opts.is_some();
-  let opts = stored_opts.unwrap_or_else(|| {
-    crate::evaluator::dispatch::predicate_functions::builtin_default_options(
-      sym,
-    )
-  });
-  if !opts.is_empty() {
-    let opts_str: Vec<String> = opts.iter().map(expr_to_string).collect();
-    // For user-stored options, use the operator the user wrote
-    // (tracked in `FUNC_OPTIONS_DELAYED`). For built-in options,
-    // wolframscript prints `:=` when the symbol carries
-    // `ReadProtected` and `=` otherwise — matches the Definition
-    // outputs of `D`/`Integrate` (`:=`) vs. `Solve`/`Reduce` (`=`).
-    let user_delayed =
-      crate::FUNC_OPTIONS_DELAYED.with(|m| m.borrow().contains(sym));
-    let op = if is_user_stored {
-      if user_delayed { ":=" } else { "=" }
-    } else if get_builtin_attributes(sym).contains(Attributes::ReadProtected) {
-      ":="
-    } else {
-      "="
-    };
-    lines.push(format!(
-      "Options[{}] {} {{{}}}",
-      sym,
-      op,
-      opts_str.join(", ")
-    ));
-  }
-
-  if lines.is_empty() {
-    // Undefined symbol — wolframscript displays a blank
-    // `Definition[…]` panel, so the formatter prints nothing.
-    return None;
-  }
-  Some(lines.join("\n \n"))
-}
-
-/// The text `FullDefinition[sym]` displays: the symbol's own definition
-/// followed by the definitions of every symbol it refers to. `None` when
-/// nothing is defined (wolframscript shows a blank panel then).
-pub fn full_definition_text(sym: &str) -> Option<String> {
-  let sym = &crate::evaluator::contexts::resolve_existing(sym);
-  // Helper: collect all Identifier names referenced in an expression
-  fn collect_identifiers(expr: &Expr, out: &mut Vec<String>) {
-    match expr {
-      Expr::Identifier(name) => out.push(name.clone()),
-      Expr::FunctionCall { name, args } => {
-        out.push(name.clone());
-        for a in args {
-          collect_identifiers(a, out);
-        }
-      }
-      Expr::List(elems) => {
-        for e in elems {
-          collect_identifiers(e, out);
-        }
-      }
-      Expr::CompoundExpr(elems) => {
-        for e in elems {
-          collect_identifiers(e, out);
-        }
-      }
-      Expr::BinaryOp { left, right, .. } => {
-        collect_identifiers(left, out);
-        collect_identifiers(right, out);
-      }
-      Expr::UnaryOp { operand, .. } => collect_identifiers(operand, out),
-      Expr::Comparison { operands, .. } => {
-        for o in operands {
-          collect_identifiers(o, out);
-        }
-      }
-      Expr::Rule {
-        pattern,
-        replacement,
-      }
-      | Expr::RuleDelayed {
-        pattern,
-        replacement,
-      } => {
-        collect_identifiers(pattern, out);
-        collect_identifiers(replacement, out);
-      }
-      Expr::ReplaceAll { expr, rules }
-      | Expr::ReplaceRepeated { expr, rules } => {
-        collect_identifiers(expr, out);
-        collect_identifiers(rules, out);
-      }
-      Expr::Map { func, list }
-      | Expr::Apply { func, list }
-      | Expr::MapApply { func, list } => {
-        collect_identifiers(func, out);
-        collect_identifiers(list, out);
-      }
-      Expr::PrefixApply { func, arg } => {
-        collect_identifiers(func, out);
-        collect_identifiers(arg, out);
-      }
-      Expr::Postfix { expr, func } => {
-        collect_identifiers(expr, out);
-        collect_identifiers(func, out);
-      }
-      Expr::Part { expr, index } => {
-        collect_identifiers(expr, out);
-        collect_identifiers(index, out);
-      }
-      Expr::CurriedCall { func, args } => {
-        collect_identifiers(func, out);
-        for a in args {
-          collect_identifiers(a, out);
-        }
-      }
-      Expr::Function { body } | Expr::NamedFunction { body, .. } => {
-        collect_identifiers(body, out);
-      }
-      Expr::Association(pairs) => {
-        for (k, v) in pairs {
-          collect_identifiers(k, out);
-          collect_identifiers(v, out);
-        }
-      }
-      Expr::PatternOptional {
-        default: Some(d), ..
-      } => collect_identifiers(d, out),
-      Expr::PatternTest { test, .. } => collect_identifiers(test, out),
-      _ => {}
-    }
-  }
-
-  // Helper: get definition lines for a symbol (same logic as Definition)
-  fn get_definition_lines(sym: &str) -> Vec<String> {
-    let mut lines = Vec::new();
-
-    let user_attrs = crate::FUNC_ATTRS.with(|m| m.borrow().get(sym).copied());
-    if let Some(attrs) = &user_attrs
-      && !attrs.is_empty()
-    {
-      let vals = attrs.to_vec().join(", ");
-      lines.push(format!("Attributes[{sym}] = {{{vals}}}"));
-    }
-
-    let own_value = crate::ENV.with(|e| {
-      let env = e.borrow();
-      env.get(sym).cloned()
-    });
-    if let Some(stored) = own_value {
-      let val_str = match stored {
-        crate::StoredValue::ExprVal(e) => expr_to_string(&e),
-        crate::StoredValue::Raw(val) => val,
-        crate::StoredValue::Association(items) => {
-          let items_expr: Vec<(Expr, Expr)> = items
-            .iter()
-            .map(|(k, v)| {
-              let key_expr = crate::syntax::string_to_expr(k)
-                .unwrap_or(Expr::Identifier(k.clone()));
-              (key_expr, v.clone())
-            })
-            .collect();
-          expr_to_string(&Expr::Association(items_expr))
-        }
-      };
-      lines.push(format!("{sym} = {val_str}"));
-    }
-
-    let down_values = crate::down_values_with_memo(sym);
-    if let Some(overloads) = down_values {
-      for rule in &overloads {
-        let (params, conds, _, heads, _, body) = rule.parts();
-        let has_sameq_conds = conds.iter().any(|c| {
-          if let Some(Expr::Comparison { operators, .. }) = c {
-            operators.iter().any(|op| matches!(op, ComparisonOp::SameQ))
-          } else {
-            false
-          }
-        });
-
-        if has_sameq_conds {
-          let args_strs: Vec<String> = params
-            .iter()
-            .zip(conds.iter())
-            .map(|(p, c)| {
-              if let Some(Expr::Comparison {
-                operands,
-                operators,
-                ..
-              }) = c
-                && operators.iter().any(|op| matches!(op, ComparisonOp::SameQ))
-                && operands.len() == 2
-                && matches!(&operands[0], Expr::Identifier(n) if n == p)
-              {
-                return expr_to_string(&operands[1]);
-              }
-              format!("{p}_")
-            })
-            .collect();
-          lines.push(format!(
-            "{}[{}] = {}",
-            sym,
-            args_strs.join(", "),
-            format_assignment_rhs(body)
-          ));
-        } else {
-          let params_str: Vec<String> = params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-              if let Some(head) = heads.get(i).and_then(|h| h.as_ref()) {
-                format!("{p}_{head}")
-              } else {
-                format!("{p}_")
-              }
-            })
-            .collect();
-          lines.push(format!(
-            "{}[{}] := {}",
-            sym,
-            params_str.join(", "),
-            format_assignment_rhs(body)
-          ));
-        }
-      }
-    }
-
-    if lines.is_empty() {
-      let builtin_attrs = get_builtin_attributes(sym);
-      if !builtin_attrs.is_empty() {
-        let vals = builtin_attrs.to_vec().join(", ");
-        lines.push(format!("Attributes[{sym}] = {{{vals}}}"));
-      }
-    }
-
-    // Show built-in DefaultValues (e.g. Default[Plus] := 0)
-    if let Some(def_str) = builtin_default_value_str(sym) {
-      lines.push(format!("Default[{sym}] := {def_str}"));
-    }
-
-    lines
-  }
-
-  // Helper: check if a symbol has user-defined values
-  fn has_user_definition(sym: &str) -> bool {
-    let has_own = crate::ENV.with(|e| e.borrow().contains_key(sym));
-    let has_down = crate::FUNC_DEFS.with(|m| m.borrow().contains_key(sym));
-    let has_attrs = crate::FUNC_ATTRS.with(|m| m.borrow().contains_key(sym));
-    has_own || has_down || has_attrs
-  }
-
-  // Helper: collect body expressions from a symbol's definitions
-  fn get_body_exprs(sym: &str) -> Vec<Expr> {
-    let mut bodies = Vec::new();
-
-    // OwnValues body
-    let own_value = crate::ENV.with(|e| {
-      let env = e.borrow();
-      env.get(sym).cloned()
-    });
-    if let Some(crate::StoredValue::ExprVal(e)) = own_value {
-      bodies.push(e);
-    }
-
-    // DownValues bodies
-    let down_values = crate::down_values_with_memo(sym);
-    if let Some(overloads) = down_values {
-      bodies.extend(overloads.iter().map(|rule| rule.5.clone()));
-    }
-
-    bodies
-  }
-
-  // Get main definition
-  let main_lines = get_definition_lines(sym);
-  if main_lines.is_empty() {
-    return None;
-  }
-
-  let mut all_sections: Vec<String> = vec![main_lines.join("\n \n")];
-  let mut seen: std::collections::HashSet<String> =
-    std::collections::HashSet::new();
-  seen.insert(sym.clone());
-
-  // BFS for dependent symbols
-  let mut queue: std::collections::VecDeque<String> =
-    std::collections::VecDeque::new();
-
-  // Collect symbols from main symbol's bodies
-  let bodies = get_body_exprs(sym);
-  let mut referenced = Vec::new();
-  for body in &bodies {
-    collect_identifiers(body, &mut referenced);
-  }
-  // Deduplicate while preserving first-occurrence order
-  let mut seen_in_queue: std::collections::HashSet<String> =
-    std::collections::HashSet::new();
-  for name in &referenced {
-    if !seen.contains(name) && seen_in_queue.insert(name.clone()) {
-      queue.push_back(name.clone());
-    }
-  }
-
-  while let Some(dep_sym) = queue.pop_front() {
-    if !seen.insert(dep_sym.clone()) {
-      continue;
-    }
-    if !has_user_definition(&dep_sym) {
-      continue;
-    }
-
-    let dep_lines = get_definition_lines(&dep_sym);
-    if !dep_lines.is_empty() {
-      all_sections.push(dep_lines.join("\n \n"));
-    }
-
-    // Collect further dependencies
-    let dep_bodies = get_body_exprs(&dep_sym);
-    let mut dep_referenced = Vec::new();
-    for body in &dep_bodies {
-      collect_identifiers(body, &mut dep_referenced);
-    }
-    for name in &dep_referenced {
-      if !seen.contains(name) {
-        queue.push_back(name.clone());
-      }
-    }
-  }
-
-  if all_sections.is_empty() {
-    return None;
-  }
-  Some(all_sections.join("\n \n"))
-}
-
 /// One field of a symbol's `Information` record, as
 /// `Information[sym, "Property"]` reports it.
 fn information_property(sym: &str, property: &str) -> Expr {
@@ -22631,7 +22052,6 @@ fn information_property(sym: &str, property: &str) -> Expr {
   let record = format_user_information(
     sym,
     crate::ENV.with(|e| e.borrow().get(sym).cloned()),
-    crate::down_values_with_memo(sym),
     crate::FUNC_ATTRS.with(|m| m.borrow().get(sym).copied()),
     true,
   );

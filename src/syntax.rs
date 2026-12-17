@@ -7771,8 +7771,22 @@ fn inert_infix_operand(
     if args.len() < 2
       && (inert_infix_char(name).is_some()
         || output_only_infix_char(name).is_some()));
+  // `-a` and `a/b` are products as far as these operators are concerned:
+  // `(-a) ⊗ b`, `(a/b) ⊗ c`, but `-a ⋆ b`.
+  let product = matches!(
+    operand,
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      ..
+    } | Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      ..
+    }
+  ) || matches!(operand, Expr::FunctionCall { name, args }
+      if name == "Times" && args.len() >= 2);
   match crate::evaluator::dispatch::precedence_table::tabulated_precedence(head)
   {
+    Some(p) if product && p >= 400.0 => format!("({text})"),
     Some(p) if !chained && bracketed_display_operand(operand, p as i64) => {
       format!("({text})")
     }
@@ -10119,7 +10133,12 @@ fn format_times_with_denominator(
   let numer_str = if numer_factors.is_empty() {
     "1".to_string()
   } else if numer_factors.len() == 1 {
-    fmt_factor(numer_factors[0])
+    let only = numer_factors[0];
+    if is_looser_than_quotient_infix(only) {
+      format!("({})", formatter(only))
+    } else {
+      fmt_factor(only)
+    }
   } else {
     let inner = numer_factors
       .iter()
@@ -10148,7 +10167,9 @@ fn format_times_with_denominator(
   };
   let denom_str = if denom_exprs.len() == 1 {
     let s = formatter(&denom_exprs[0]);
-    if needs_parens(&denom_exprs[0]) {
+    if needs_parens(&denom_exprs[0])
+      || is_looser_than_quotient_infix(&denom_exprs[0])
+    {
       format!("({s})")
     } else {
       s
@@ -10316,6 +10337,19 @@ thread_local! {
   /// Set while a formatting call is already showing context-resolved
   /// symbols under their visible names.
   static DISPLAY_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`expr_to_string`] with every symbol under the name that reads back as
+/// it, also while another expression is being formatted.
+pub(crate) fn expr_to_string_visible(expr: &Expr) -> String {
+  struct Restore(bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      DISPLAY_PASS.with(|p| p.set(self.0));
+    }
+  }
+  let _guard = Restore(DISPLAY_PASS.with(|p| p.replace(false)));
+  expr_to_string(expr)
 }
 
 /// Render `expr` with every symbol written the way it reads back: `P`pub`
@@ -10771,9 +10805,68 @@ fn printed_infix_precedence(e: &Expr) -> Option<u8> {
       "CompoundExpression" if args.len() >= 2 => Some(1),
       "Power" if args.len() == 2 => Some(48),
       "PermutationProduct" if args.len() >= 2 => Some(46),
+      _ if args.len() >= 2 && inert_infix_char(name).is_some() => {
+        crate::evaluator::dispatch::precedence_table::tabulated_precedence(name)
+          .map(printed_precedence_level)
+      }
       _ => None,
     },
     _ => None,
+  }
+}
+
+/// The level (see [`printed_infix_precedence`]) of a call that prints with
+/// an operator character of its own: `a ⊗ b`, `a → b`, `a ± b`.
+fn operator_character_level(e: &Expr) -> Option<u8> {
+  match e {
+    Expr::FunctionCall { name, args }
+      if args.len() >= 2
+        && (inert_infix_char(name).is_some()
+          || matches!(name.as_str(), "PlusMinus" | "MinusPlus")) =>
+    {
+      printed_infix_precedence(e)
+    }
+    _ => None,
+  }
+}
+
+/// A call printing with an operator character looser than a prefix `-`
+/// (480), bracketed behind it: `-(a ⊗ b)`, but `-a ⊙ b`.
+fn binds_looser_than_minus(e: &Expr) -> bool {
+  operator_character_level(e).is_some_and(|p| p < 39)
+}
+
+/// A side of `/` (470) that has to be bracketed: `(a ⊗ b)/c`, `c/(a ⋆ b)`,
+/// but `a ⊙ b/c`.
+fn is_looser_than_quotient_infix(e: &Expr) -> bool {
+  is_looser_than_times_infix(e)
+    || operator_character_level(e).is_some_and(|p| p <= 38)
+}
+
+/// A `Precedence[…]` on the scale of [`printed_infix_precedence`].
+fn printed_precedence_level(precedence: f64) -> u8 {
+  match precedence {
+    p if p < 120.0 => 11,
+    p if p < 160.0 => 14,
+    p if p < 230.0 => 19,
+    p if p < 290.0 => 20,
+    p if p < 310.0 => 21,
+    p if p < 320.0 => 30,
+    p if p < 390.0 => 31,
+    p if p < 400.0 => 32,
+    p if p < 410.0 => 33,
+    p if p < 420.0 => 34,
+    p if p < 430.0 => 35,
+    p if p < 440.0 => 36,
+    p if p < 450.0 => 37,
+    p if p < 480.0 => 38,
+    p if p < 490.0 => 39,
+    p if p < 510.0 => 40,
+    p if p < 520.0 => 44,
+    p if p < 530.0 => 45,
+    p if p < 590.0 => 46,
+    p if p < 620.0 => 48,
+    _ => 49,
   }
 }
 
@@ -11449,24 +11542,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
     }
     // `Definition[sym]` and `FullDefinition[sym]` stay held (like
     // wolframscript) and print as the symbol's definition text.
-    Expr::FunctionCall { name, args }
-      if (name == "Definition" || name == "FullDefinition")
-        && args.len() == 1
-        && matches!(&args[0], Expr::Identifier(_)) =>
-    {
-      match &args[0] {
-        Expr::Identifier(sym) if name == "Definition" => {
-          crate::evaluator::dispatch::complex_and_special::definition_text(sym)
-            .unwrap_or_default()
-        }
-        Expr::Identifier(sym) => {
-          crate::evaluator::dispatch::complex_and_special::full_definition_text(
-            sym,
-          )
-          .unwrap_or_default()
-        }
-        _ => unreachable!(),
-      }
+    Expr::FunctionCall { name, .. } if is_definition_display(name, expr) => {
+      crate::evaluator::definitions::displayed_definitions(expr)
+        .unwrap_or_default()
     }
     Expr::FunctionCall { name, args } => {
       // `CompoundExpression[a, b]` written out is the same expression as
@@ -12932,7 +13010,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
                   ..
                 }
               )
-              || is_looser_than_times_infix(&args[1])
+              || is_looser_than_quotient_infix(&args[1])
             {
               format!("({inner})")
             } else {
@@ -12950,7 +13028,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
                 ..
               }
             )
-            || is_looser_than_times_infix(&args[1])
+            || is_looser_than_quotient_infix(&args[1])
           {
             format!("({inner})")
           } else {
@@ -13146,8 +13224,8 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
               && rargs2.len() >= 2
               && !rargs2.iter().any(is_denominator_factor)
           } else {
-            is_looser_than_times_infix(&rest)
-          };
+            false
+          } || is_looser_than_times_infix(&rest);
           let formatted = if needs_parens {
             format!("({rest_str})")
           } else {
@@ -13310,6 +13388,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           // keeps `-I*x` as `Times[-1, I, x]` where Wolfram folds it into
           // `Times[Complex[0, -1], x]`, which prints `-I*x`.)
           let needs_neg_parens = needs_neg_parens
+            || (args.len() == 2
+              && !is_looser_than_times_infix(&args[1])
+              && binds_looser_than_minus(&args[1]))
             || (in_held_format()
               && rest_factors.len() >= 2
               && !rest_factors.iter().any(is_i_unit_factor))
@@ -14567,7 +14648,13 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // (`operand_str` below already brackets an assignment.) A nested
       // `Alternatives` call is an explicit group: `(a | b) | c`.
       let looser_operand = |e: &Expr| {
-        (!is_loose_assignment(e)
+        operator_character_level(e).is_some_and(|p| match op {
+          BinaryOperator::Plus | BinaryOperator::Minus => p <= 30,
+          BinaryOperator::Times => p < 33,
+          BinaryOperator::Divide => p <= 38,
+          BinaryOperator::Power => p < 48,
+          _ => false,
+        }) || (!is_loose_assignment(e)
           && arith_prec.is_some_and(|prec| {
             printed_infix_precedence(e).is_some_and(|p| p < prec.min(30))
           }))
@@ -16815,11 +16902,7 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
     }
     // `Definition[sym]` / `FullDefinition[sym]` print as the definition text
     // in every form, InputForm included (as wolframscript does).
-    Expr::FunctionCall { name, args }
-      if (name == "Definition" || name == "FullDefinition")
-        && args.len() == 1
-        && matches!(&args[0], Expr::Identifier(_)) =>
-    {
+    Expr::FunctionCall { name, .. } if is_definition_display(name, expr) => {
       expr_to_string(expr)
     }
     // Reused for an OutputForm render's operator text, strings stay
@@ -17251,15 +17334,18 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
     // (`MessageName[{}, 1]`, a symbol for the tag) keep the call form.
     Expr::FunctionCall { name, args }
       if name == "MessageName"
-        && args.len() == 2
+        && matches!(args.len(), 2 | 3)
         && matches!(&args[0], Expr::Identifier(_))
-        && matches!(&args[1], Expr::String(_)) =>
+        && args[1..].iter().all(|tag| matches!(tag, Expr::String(_))) =>
     {
-      let sym = expr_to_input_form(&args[0]);
-      let Expr::String(tag) = &args[1] else {
-        unreachable!()
-      };
-      format!("{sym}::{tag}")
+      let mut text = expr_to_input_form(&args[0]);
+      for tag in &args[1..] {
+        if let Expr::String(tag) = tag {
+          text.push_str("::");
+          text.push_str(tag);
+        }
+      }
+      text
     }
     // StringExpression[a, b, c]: InputForm shows a~~b~~c with quoted strings.
     // A single-element StringExpression has no infix form, so it keeps the
@@ -20712,10 +20798,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       tb
     }
     // `Definition[sym]` / `FullDefinition[sym]` print as the definition text.
-    Expr::FunctionCall { name, args }
-      if (name == "Definition" || name == "FullDefinition")
-        && args.len() == 1
-        && matches!(&args[0], Expr::Identifier(_)) =>
+    Expr::FunctionCall { name, .. } if is_definition_display(name, expr) =>
     {
       TextBox::atom(&expr_to_string(expr))
     }
@@ -23280,6 +23363,16 @@ fn tensor_wedge_operand_needs_parens(a: &Expr) -> bool {
 /// Report `FullDefinition::ssym` for each of the arguments (or elements of a
 /// list argument) of a FullDefinition that is no symbol; whether there was
 /// one, in which case nothing is shown.
+/// Whether `expr`, a call of `name`, prints as the definitions it names.
+fn is_definition_display(name: &str, expr: &Expr) -> bool {
+  matches!(name, "Definition" | "FullDefinition")
+    && matches!(expr, Expr::FunctionCall { args, .. }
+    if !args.is_empty() && args.iter().all(|arg| matches!(
+      arg,
+      Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_)
+    )))
+}
+
 fn full_definition_non_symbols(args: &[Expr]) -> bool {
   fn leaves<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
     match e {

@@ -1134,13 +1134,11 @@ fn evaluate_expr_to_expr_early_dispatch(
       return Ok(Some(evaluate_function_call_ast(name, args)?));
     }
     #[cfg(not(target_arch = "wasm32"))]
-    "Save" if args.len() == 2 => {
-      // HoldRest: evaluate first arg (filename), hold second (symbols)
-      let filename_expr = evaluate_expr_to_expr(&args[0])?;
-      return Ok(Some(evaluate_function_call_ast(
-        name,
-        &[filename_expr, args[1].clone()],
-      )?));
+    "Save" | "DumpSave" if !args.is_empty() => {
+      // HoldRest: evaluate the file name, hold the symbols.
+      let mut given = args.to_vec();
+      given[0] = evaluate_expr_to_expr(&args[0])?;
+      return Ok(Some(evaluate_function_call_ast(name, &given)?));
     }
     "CompoundExpression" => {
       if args.is_empty() {
@@ -3118,7 +3116,8 @@ fn evaluate_expr_to_expr_uncached(
         // its argument is evaluated like any other call. The `?symbol` REPL
         // shortcut wraps the arg in `Unevaluated` to preserve symbol
         // inspection (handled in the Information dispatcher).
-        if (name == "Definition" || name == "FullDefinition") && args.len() == 1
+        if (name == "Definition" || name == "FullDefinition")
+          && !args.is_empty()
         {
           return evaluate_function_call_ast(name, args);
         }

@@ -1,3 +1,4 @@
+use super::definitions::WrittenRule;
 use super::stored_rule::{RuleParts, StoredRule, insert_down_value};
 use super::*;
 use std::cell::Cell;
@@ -16,29 +17,39 @@ thread_local! {
     const { crate::epoch::EpochCell::new(Vec::new()) };
 
   /// Format rules registered via `Format[pat, FORM] := body`, keyed by the
-  /// head symbol of `pat`. Stored as `(form_name, lhs_pattern, rhs_body)`
-  /// triples in source order.
+  /// head symbol of `pat`. Stored as `(form_name, lhs_pattern, rhs_body,
+  /// definition)`, for each form in the order they are tried.
   pub static FORMAT_VALUES: crate::epoch::EpochCell<
-    std::collections::HashMap<String, Vec<(String, Expr, Expr)>>,
+    std::collections::HashMap<String, Vec<FormatValue>>,
   > = crate::epoch::EpochCell::new(std::collections::HashMap::new());
 
   /// SubValue rules registered via `f[a][b] := …` (and deeper curried
   /// forms), keyed by the outermost head symbol `f`. Stored as
-  /// `(lhs_curried_call, rhs_body)` pairs in source order.
+  /// `(lhs_curried_call, rhs_body)` pairs in source order, with the
+  /// definition each came from.
   pub static SUB_VALUES: crate::epoch::EpochCell<
-    std::collections::HashMap<String, Vec<(Expr, Expr)>>,
+    std::collections::HashMap<String, Vec<SubValue>>,
   > = crate::epoch::EpochCell::new(std::collections::HashMap::new());
 
   /// NValue rules registered via `N[sym, …] := …` / `N[sym, …] = …`,
   /// keyed by the symbol that the `N` head wraps. Stored as
-  /// `(lhs_pattern, rhs_body)` pairs in source order, where
+  /// `(lhs_pattern, rhs_body, delayed)` in source order, where
   /// `lhs_pattern` is the canonical
   /// `N[sym, {MachinePrecision, MachinePrecision}]` form Wolfram
   /// reports under `NValues`.
   pub static N_VALUES: crate::epoch::EpochCell<
-    std::collections::HashMap<String, Vec<(Expr, Expr)>>,
+    std::collections::HashMap<String, Vec<(Expr, Expr, bool)>>,
+  > = crate::epoch::EpochCell::new(std::collections::HashMap::new());
+
+  /// The symbols defined with `x := value`, with that value. An own value
+  /// itself does not tell which of `=` and `:=` gave it.
+  pub static DELAYED_OWN_VALUES: crate::epoch::EpochCell<
+    std::collections::HashMap<String, Expr>,
   > = crate::epoch::EpochCell::new(std::collections::HashMap::new());
 }
+
+pub(crate) type FormatValue = (String, Expr, Expr, std::rc::Rc<WrittenRule>);
+pub(crate) type SubValue = (Expr, Expr, std::rc::Rc<WrittenRule>);
 
 /// If `expr` is a pattern with a head constraint (e.g. `_Q`, `x_Q`, `Blank[Q]`,
 /// `Pattern[x, Blank[Q]]`), return that head symbol so it can be used as the
@@ -203,13 +214,10 @@ pub(crate) fn own_value_expr(value: &Expr) -> Expr {
   }
 }
 
-/// Returns true when a rule body carries a whole-rule `/;` guard, i.e. it is
-/// stored as a `Condition[body, test]` wrapper (`f[...] := body /; test`).
+/// Whether the body of a rule decides with a `/;` if the rule applies, see
+/// [`body_guards`].
 fn body_has_condition(body: &Expr) -> bool {
-  matches!(
-    body,
-    Expr::FunctionCall { name, args } if name == "Condition" && args.len() == 2
-  )
+  !body_guards(body).is_empty()
 }
 
 /// Whether two rules have the same left-hand side up to the names of their
@@ -243,13 +251,15 @@ pub(crate) fn same_rule_lhs(a: &RuleParts, b: &RuleParts) -> bool {
   let ga = rule_guards(ca, ba);
   let gb = rule_guards(cb, bb);
   ga.len() == gb.len()
-    && ga.iter().zip(gb.iter()).all(|((wa, ta), (wb, tb))| {
-      wa.len() == wb.len()
-        && wa
-          .iter()
-          .zip(wb.iter())
-          .all(|((na, xa), (nb, xb))| na == nb && names.same_expr(xa, xb))
-        && names.same_expr(ta, tb)
+    && ga.iter().all(|(wa, ta)| {
+      gb.iter().any(|(wb, tb)| {
+        wa.len() == wb.len()
+          && wa
+            .iter()
+            .zip(wb.iter())
+            .all(|((na, xa), (nb, xb))| na == nb && names.same_expr(xa, xb))
+          && names.same_expr(ta, tb)
+      })
     })
 }
 
@@ -279,43 +289,49 @@ pub(crate) fn canonical_rule_vars(
   seen
 }
 
-/// The guards of a rule: its condition slots plus a `/;` on the body. A body
-/// guard is kept inside the With/Module/Block that binds the names it uses —
-/// `With[{k = …}, b /; t]` guards with `With[{k = …}, t]` — so each guard is
-/// the chain of `(scoping head, its variable list)` wrappers and the test.
+/// One guard of a rule. A guard in the body is kept inside the
+/// With/Module/Block that binds the names it uses — `With[{k = …}, b /; t]`
+/// guards with `With[{k = …}, t]` — so it is the chain of `(scoping head,
+/// its variable list)` wrappers and the test.
 pub(crate) type RuleGuard<'a> = (Vec<(&'a str, &'a Expr)>, &'a Expr);
 
+/// The guards of a rule: its condition slots plus those of the body.
 pub(crate) fn rule_guards<'a>(
   conds: &'a [Option<Expr>],
   body: &'a Expr,
 ) -> Vec<RuleGuard<'a>> {
-  fn body_guard<'a>(
-    body: &'a Expr,
-    wrappers: &mut Vec<(&'a str, &'a Expr)>,
-  ) -> Option<&'a Expr> {
-    match body {
+  let mut guards: Vec<RuleGuard<'a>> =
+    conds.iter().flatten().map(|c| (Vec::new(), c)).collect();
+  guards.extend(body_guards(body));
+  guards
+}
+
+/// Every `/;` that can make a rule with this body not apply: on the body
+/// itself, on the body inside another `/;`, on that of a scoping construct
+/// and on the last expression of a sequence.
+fn body_guards(body: &Expr) -> Vec<RuleGuard<'_>> {
+  let mut guards = Vec::new();
+  let mut wrappers = Vec::new();
+  let mut body = body;
+  loop {
+    body = match body {
       Expr::FunctionCall { name, args }
         if name == "Condition" && args.len() == 2 =>
       {
-        Some(&args[1])
+        guards.push((wrappers.clone(), &args[1]));
+        &args[0]
       }
       Expr::FunctionCall { name, args }
         if matches!(name.as_str(), "With" | "Module" | "Block")
           && args.len() == 2 =>
       {
         wrappers.push((name.as_str(), &args[0]));
-        body_guard(&args[1], wrappers)
+        &args[1]
       }
-      _ => None,
-    }
+      Expr::CompoundExpr(steps) if !steps.is_empty() => &steps[steps.len() - 1],
+      _ => return guards,
+    };
   }
-  let mut guards: Vec<RuleGuard<'a>> =
-    conds.iter().flatten().map(|c| (Vec::new(), c)).collect();
-  let mut wrappers = Vec::new();
-  if let Some(test) = body_guard(body, &mut wrappers) {
-    guards.push((wrappers, test));
-  }
-  guards
 }
 
 /// Compares two expressions up to a renaming of pattern variables: a name
@@ -940,7 +956,7 @@ fn slot_patterns(
       out.push(args[1].clone());
       continue;
     }
-    if name.starts_with("_dv")
+    if (name.starts_with("_dv") || name.starts_with("_up"))
       && let Some(Expr::Comparison {
         operands,
         operators,
@@ -1266,7 +1282,7 @@ fn accept_frozen(pattern: &Expr) -> Expr {
 /// slots (empty param name, line ~2149) contribute a guard but not a position;
 /// a real position whose condition slot holds a `/;` guard contributes both a
 /// position and a guard. `__StructuralPattern__` markers are structural, not
-/// guards. A whole-rule `Condition[body, test]` wrapper also contributes a guard.
+/// guards. The `/;` conditions of the body also contribute guards.
 pub(crate) fn rule_positions_and_guards<'a>(
   params: &[String],
   heads: &'a [Option<String>],
@@ -1303,12 +1319,7 @@ pub(crate) fn rule_positions_and_guards<'a>(
   for cond in conditions.iter().skip(heads.len()).flatten() {
     guards.push(cond);
   }
-  if let Expr::FunctionCall { name, args } = body
-    && name == "Condition"
-    && args.len() == 2
-  {
-    guards.push(&args[1]);
-  }
+  guards.extend(body_guards(body).into_iter().map(|(_, test)| test));
   (positions, guards)
 }
 
@@ -1727,35 +1738,40 @@ pub fn constrain_repeated_params(
   }
 }
 
-/// The key a pattern node is tracked under while it stands in for a
-/// placeholder identifier. A named pattern keys on its name, so every
-/// occurrence of `x_` collapses onto one variable. An anonymous blank has no
-/// name to key on, and keying them all on the empty string made distinct
-/// blanks collide — `_Symbol | _Integer` was stored as `_Symbol | _Symbol` —
-/// so an anonymous one keys on its own written shape instead, which is
-/// exactly what tells two of them apart.
-fn pattern_var_key(name: &str, expr: &Expr) -> String {
-  if !name.is_empty() {
-    return name.to_string();
-  }
-  let shape: String = expr_to_string(expr)
-    .chars()
-    .map(|c| if c.is_ascii_alphanumeric() { c } else { 'x' })
-    .collect();
-  format!("anon{shape}")
+/// A pattern node of a left-hand side and the key of the placeholder that
+/// stands in for it. Equal nodes share one, so `x_ + x_` still adds up, but
+/// `d_` and `d_.`, or `_Symbol` and `_Integer`, are told apart.
+struct PatternVar {
+  key: String,
+  node: Expr,
 }
 
-/// Collect all pattern variables from an expression.
-/// Returns tuples of (key, name, head, is_optional, blank_type) for each
-/// Pattern/PatternOptional node found.
+impl PatternVar {
+  fn name(&self) -> &str {
+    pattern_node_name(&self.node).unwrap_or_default()
+  }
+}
+
+/// The variable a blank, optional blank or blank with a test binds: `""` for
+/// an anonymous one, `None` for any other expression.
+fn pattern_node_name(expr: &Expr) -> Option<&str> {
+  match expr {
+    Expr::Pattern { name, .. }
+    | Expr::PatternOptional { name, .. }
+    | Expr::PatternTest { name, .. } => Some(name),
+    _ => None,
+  }
+}
+
 /// `expr` spelled with its pattern variables renamed in order of
 /// appearance, so two left-hand sides that differ only in those names
 /// (`G[t_].m[]`, `G[s_].m[]`) spell alike.
-fn pattern_canonical_string(expr: &Expr) -> String {
+pub(crate) fn pattern_canonical_string(expr: &Expr) -> String {
   let mut renamed = expr.clone();
-  for (i, (_, name, ..)) in collect_pattern_vars(expr).iter().enumerate() {
+  let vars = collect_pattern_vars(expr);
+  for (i, var) in vars.iter().enumerate() {
     renamed =
-      crate::syntax::rename_symbol(&renamed, name, &format!("\u{1}p{i}"));
+      crate::syntax::rename_symbol(&renamed, var.name(), &format!("\u{1}p{i}"));
   }
   expr_to_string(&renamed)
 }
@@ -1775,60 +1791,33 @@ fn shares_pattern_names(lhs_args: &[Expr], i: usize) -> bool {
     })
 }
 
-fn collect_pattern_vars(
-  expr: &Expr,
-) -> Vec<(String, String, Option<String>, bool, u8)> {
+fn collect_pattern_vars(expr: &Expr) -> Vec<PatternVar> {
   let mut vars = Vec::new();
   collect_pattern_vars_inner(expr, &mut vars);
   vars
 }
 
-fn collect_pattern_vars_inner(
-  expr: &Expr,
-  vars: &mut Vec<(String, String, Option<String>, bool, u8)>,
-) {
+fn collect_pattern_vars_inner(expr: &Expr, vars: &mut Vec<PatternVar>) {
+  if let Some(name) = pattern_node_name(expr)
+    && !vars.iter().any(|var| guards_equal(&var.node, expr))
+  {
+    let same_name = vars.iter().filter(|var| var.name() == name).count();
+    let key = if same_name == 0 {
+      name.to_string()
+    } else {
+      format!("{name}$${same_name}")
+    };
+    vars.push(PatternVar {
+      key,
+      node: expr.clone(),
+    });
+  }
   match expr {
-    Expr::Pattern {
-      name,
-      head,
-      blank_type,
-    } if !vars
-      .iter()
-      .any(|(k, _, _, _, _)| *k == pattern_var_key(name, expr)) =>
-    {
-      vars.push((
-        pattern_var_key(name, expr),
-        name.clone(),
-        head.clone(),
-        false,
-        *blank_type,
-      ));
-    }
     Expr::PatternOptional {
-      name,
-      head,
-      default,
-    } => {
-      let key = pattern_var_key(name, expr);
-      if !vars.iter().any(|(k, _, _, _, _)| *k == key) {
-        vars.push((key, name.clone(), head.clone(), true, 1));
-      }
-      if let Some(d) = default {
-        collect_pattern_vars_inner(d, vars);
-      }
-    }
-    Expr::PatternTest {
-      name,
-      test,
-      blank_type,
+      default: Some(default),
       ..
-    } => {
-      let key = pattern_var_key(name, expr);
-      if !vars.iter().any(|(k, _, _, _, _)| *k == key) {
-        vars.push((key, name.clone(), None, false, *blank_type));
-      }
-      collect_pattern_vars_inner(test, vars);
-    }
+    } => collect_pattern_vars_inner(default, vars),
+    Expr::PatternTest { test, .. } => collect_pattern_vars_inner(test, vars),
     Expr::BinaryOp { left, right, .. } => {
       collect_pattern_vars_inner(left, vars);
       collect_pattern_vars_inner(right, vars);
@@ -1865,19 +1854,18 @@ fn collect_pattern_vars_inner(
 /// Returns the substituted expression.
 fn replace_patterns_with_placeholders(
   expr: &Expr,
-  vars: &[(String, String, Option<String>, bool, u8)],
+  vars: &[PatternVar],
 ) -> Expr {
   match expr {
-    Expr::Pattern { name, .. }
-    | Expr::PatternOptional { name, .. }
-    | Expr::PatternTest { name, .. } => {
-      let key = pattern_var_key(name, expr);
-      if vars.iter().any(|(k, _, _, _, _)| *k == key) {
-        Expr::Identifier(format!("__patvar{key}__"))
-      } else {
-        expr.clone()
-      }
-    }
+    Expr::Pattern { .. }
+    | Expr::PatternOptional { .. }
+    | Expr::PatternTest { .. } => vars
+      .iter()
+      .find(|var| guards_equal(&var.node, expr))
+      .map_or_else(
+        || expr.clone(),
+        |var| Expr::Identifier(format!("__patvar{}__", var.key)),
+      ),
     Expr::BinaryOp { op, left, right } => binop(
       *op,
       replace_patterns_with_placeholders(left, vars),
@@ -1918,34 +1906,17 @@ fn replace_patterns_with_placeholders(
   }
 }
 
-/// Replace placeholder identifiers back with Pattern or PatternOptional nodes.
+/// Replace placeholder identifiers back with the pattern nodes.
 fn replace_placeholders_with_patterns(
   expr: &Expr,
-  vars: &[(String, String, Option<String>, bool, u8)],
+  vars: &[PatternVar],
 ) -> Expr {
   match expr {
-    Expr::Identifier(name) => {
-      if let Some(stripped) = name
-        .strip_prefix("__patvar")
-        .and_then(|s| s.strip_suffix("__"))
-        && let Some((_, pat_name, head, is_optional, blank_type)) =
-          vars.iter().find(|(k, _, _, _, _)| k == stripped)
-      {
-        if *is_optional {
-          return Expr::PatternOptional {
-            name: pat_name.clone(),
-            head: head.clone(),
-            default: None, // system-determined default
-          };
-        }
-        return Expr::Pattern {
-          name: pat_name.clone(),
-          head: head.clone(),
-          blank_type: *blank_type,
-        };
-      }
-      expr.clone()
-    }
+    Expr::Identifier(name) => name
+      .strip_prefix("__patvar")
+      .and_then(|s| s.strip_suffix("__"))
+      .and_then(|key| vars.iter().find(|var| var.key == key))
+      .map_or_else(|| expr.clone(), |var| var.node.clone()),
     Expr::BinaryOp { op, left, right } => binop(
       *op,
       replace_placeholders_with_patterns(left, vars),
@@ -2034,28 +2005,6 @@ fn contains_mutating_head(expr: &Expr) -> bool {
   }
 }
 
-/// Whether `expr` holds a `p_?test` anywhere. The placeholder round trip in
-/// `normalize_structural_pattern` keeps only a variable's name, head and
-/// blank type, so it would silently drop the test (`f[g[x_?EvenQ]]` would
-/// then match `g[3]`). Such patterns are stored as written.
-fn contains_pattern_test(expr: &Expr) -> bool {
-  match expr {
-    Expr::PatternTest { .. } => true,
-    Expr::FunctionCall { name, args } => {
-      name == "PatternTest" || args.iter().any(contains_pattern_test)
-    }
-    Expr::BinaryOp { left, right, .. } => {
-      contains_pattern_test(left) || contains_pattern_test(right)
-    }
-    Expr::UnaryOp { operand, .. } => contains_pattern_test(operand),
-    Expr::List(items) => items.iter().any(contains_pattern_test),
-    Expr::CurriedCall { func, args } => {
-      contains_pattern_test(func) || args.iter().any(contains_pattern_test)
-    }
-    _ => false,
-  }
-}
-
 /// Whether the `index`-th argument of a call to `head` is held by the
 /// head's attributes. Such an argument on a definition's left-hand side is
 /// stored as written rather than evaluated: with `q` HoldFirst, `q[n] := 2`
@@ -2117,10 +2066,7 @@ pub(crate) fn lhs_slot_is_held(head: &str, index: usize) -> bool {
 /// E.g., `1/x_` (BinaryOp Divide) → `Power[x_, -1]` (canonical form).
 fn normalize_structural_pattern(pattern: &Expr) -> Expr {
   let vars = collect_pattern_vars(pattern);
-  if vars.is_empty()
-    || contains_mutating_head(pattern)
-    || contains_pattern_test(pattern)
-  {
+  if vars.is_empty() || contains_mutating_head(pattern) {
     return pattern.clone();
   }
   let with_placeholders = replace_patterns_with_placeholders(pattern, &vars);
@@ -2335,10 +2281,9 @@ fn set_extended_full_definition(
       continue;
     };
     // Install in the order `DEFINITION_SECTIONS` lists, not the order the
-    // list happens to carry, so attributes land last.
-    for head in
-      crate::evaluator::dispatch::predicate_functions::DEFINITION_SECTIONS
-    {
+    // list happens to carry, so that the attributes, which may protect the
+    // symbol, come last.
+    for head in crate::evaluator::definitions::DEFINITION_SECTIONS {
       for section in section_rules {
         let (Expr::Rule {
           pattern,
@@ -2381,15 +2326,28 @@ fn symbol_named_by(key: &Expr, fallback: &str) -> String {
 /// `UPVALUES[sym]` (for introspection) and `FUNC_DEFS[outer_head]` (where
 /// dispatch looks), so both have to be dropped. Used by `UpValues[sym] =.`
 /// and by `UpValues[sym] = rules`, which replaces the list rather than
-/// adding to it.
+/// adding to it. The rules for `MakeBoxes` are format values and stay.
 pub(crate) fn clear_upvalues_of(sym: &str) {
-  let Some(up_defs) = crate::UPVALUES.with(|m| m.borrow_mut().remove(sym))
-  else {
-    return;
-  };
-  for (outer_func, params, _conds, _defaults, _heads, body, _lhs, _rhs) in
-    &up_defs
-  {
+  clear_tagged_rules_of(sym, false);
+}
+
+/// Remove the rules for `MakeBoxes` tagged on `sym` (`of_boxes`) or all
+/// others.
+fn clear_tagged_rules_of(sym: &str, of_boxes: bool) {
+  let up_defs = crate::UPVALUES.with(|m| {
+    let mut map = m.borrow_mut();
+    let Some(rules) = map.remove(sym) else {
+      return Vec::new();
+    };
+    let (removed, kept): (Vec<_>, Vec<_>) = rules
+      .into_iter()
+      .partition(|(outer, ..)| (outer == "MakeBoxes") == of_boxes);
+    if !kept.is_empty() {
+      map.insert(sym.to_string(), kept);
+    }
+    removed
+  });
+  for (outer_func, params, _, _, _, body, ..) in &up_defs {
     let body_str = expr_to_string(body);
     crate::FUNC_DEFS.with(|m| {
       if let Some(entry) = m.borrow_mut().get_mut(outer_func) {
@@ -2515,7 +2473,8 @@ fn set_downvalues_from_rules(
   if let Some(head) = clear_head {
     touched_heads.push(head.to_string());
   }
-  for rule in &rules {
+  // Without one the rules are stored among those of other symbols.
+  for rule in rules.iter().filter(|_| clear_head.is_some()) {
     let Some((pat, _, _)) = crate::functions::expr_form::rule_parts(rule)
     else {
       continue;
@@ -2535,8 +2494,11 @@ fn set_downvalues_from_rules(
     }
   }
   for head in &touched_heads {
+    // The up values of other symbols stay, they are no values of `head`.
     crate::FUNC_DEFS.with(|m| {
-      m.borrow_mut().remove(head);
+      if let Some(rules) = m.borrow_mut().get_mut(head) {
+        rules.retain(|rule| rule.written().is_none());
+      }
     });
     // A literal-argument definition (`f[1] = 42`, and the `f[x_] := f[x] = …`
     // memoization idiom) is kept in `MEMO_VALUES` rather than `FUNC_DEFS`.
@@ -2853,6 +2815,7 @@ fn is_value_redirect_head(name: &str) -> bool {
       | "DefaultValues"
       | "DownValues"
       | "Format"
+      | "FormatValues"
       | "MessageName"
       | "Messages"
       | "N"
@@ -2997,7 +2960,7 @@ fn try_assignment_upvalue(
     else {
       continue;
     };
-    for (outer_func, .., original_lhs, original_body) in &entries {
+    for (outer_func, .., original_lhs, original_body, _) in &entries {
       if outer_func != head {
         continue;
       }
@@ -3288,6 +3251,7 @@ fn downvalue_arg_info(
     Vec<u8>,
     Vec<(String, Expr)>,
     Option<Vec<Expr>>,
+    Vec<Expr>,
   ),
   InterpreterError,
 > {
@@ -3302,8 +3266,12 @@ fn downvalue_arg_info(
   // `Part` paths (see `collect_list_pattern_bindings`).
   let mut body_substitutions: Vec<(String, Expr)> = Vec::new();
   let mut inline_opts_defaults: Option<Vec<Expr>> = None;
+  // The arguments as a definition shows them: those without patterns
+  // evaluated.
+  let mut written_args: Vec<Expr> = Vec::with_capacity(lhs_args.len());
 
   for (i, arg) in lhs_args.iter().enumerate() {
+    written_args.push(arg.clone());
     let arg = unwrap_longest_shortest(arg);
     // `Optional[p, d]` in call form — the shape a default written on
     // anything richer than a named blank parses to (`x_?NumericQ : 2`,
@@ -3339,6 +3307,9 @@ fn downvalue_arg_info(
     } else {
       None
     };
+    if let Some(evaluated) = &evaluated {
+      written_args[i] = evaluated.clone();
+    }
     let arg = evaluated.as_ref().unwrap_or(arg);
     let slot_start = params.len();
     match arg {
@@ -3427,9 +3398,6 @@ fn downvalue_arg_info(
       }
       // PatternTest: x_?test or x_Head?test — store as structural pattern
       // to preserve the test condition during dispatch.
-      // Use the original PatternTest expression directly: round-tripping
-      // it through normalize_structural_pattern drops the `?test` part
-      // (collect_pattern_vars only records name/head/optional, not tests).
       Expr::PatternTest {
         name,
         head,
@@ -3716,6 +3684,28 @@ fn downvalue_arg_info(
         *slot = Some(d.clone());
       }
     }
+    // A pattern is normalized (`1/x_` is `x_^(-1)`) where it was stored
+    // whole; one with a default or a preference for its length is stored
+    // without it.
+    if let [param] = &params[slot_start..]
+      && let Some(Some(condition)) = conditions.get(slot_start)
+    {
+      match condition {
+        Expr::Comparison { operands, .. }
+          if condition_is_literal_arg(&params[slot_start..], condition) =>
+        {
+          written_args[i] = operands[1].clone();
+        }
+        Expr::FunctionCall { name, args }
+          if name == "__StructuralPattern__"
+            && matches!(&args[0], Expr::Identifier(p) if p == param)
+            && std::ptr::eq(arg, &raw const lhs_args[i]) =>
+        {
+          written_args[i] = args[1].clone();
+        }
+        _ => {}
+      }
+    }
   }
 
   Ok((
@@ -3726,6 +3716,7 @@ fn downvalue_arg_info(
     blank_types,
     body_substitutions,
     inline_opts_defaults,
+    written_args,
   ))
 }
 
@@ -4007,7 +3998,11 @@ fn n_value_tag(lhs_args: &[Expr]) -> Option<String> {
 /// NValues with the canonical left side Wolfram reports: `N[target]` is
 /// `N[target, {MachinePrecision, MachinePrecision}]` and a numeric `p`
 /// becomes `N[target, {p., Infinity}]`. A same-LHS rule is replaced.
-fn store_n_value(lhs_args: &[Expr], rhs: Expr) -> Result<(), InterpreterError> {
+fn store_n_value(
+  lhs_args: &[Expr],
+  rhs: Expr,
+  delayed: bool,
+) -> Result<(), InterpreterError> {
   // `N` holds nothing, so the target evaluates first: with `F[x_] = G[x]`
   // in effect, `N[F[x_]] = v` is an NValue of `G`.
   let target = match &lhs_args[0] {
@@ -4047,10 +4042,10 @@ fn store_n_value(lhs_args: &[Expr], rhs: Expr) -> Result<(), InterpreterError> {
   N_VALUES.with(|m| {
     let mut map = m.borrow_mut();
     let entries = map.entry(tag).or_default();
-    entries.retain(|(lhs_p, _)| {
+    entries.retain(|(lhs_p, ..)| {
       !crate::evaluator::pattern_matching::expr_equal(lhs_p, &canonical_lhs)
     });
-    entries.push((canonical_lhs, rhs));
+    entries.push((canonical_lhs, rhs, delayed));
   });
   Ok(())
 }
@@ -4089,7 +4084,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     let value = evaluate_expr_to_expr(rhs)?;
     let conditional =
       call("Condition", vec![lhs.clone(), lhs_condition.clone()]);
-    set_delayed_ast(&conditional, &value)?;
+    store_definition(&conditional, &value, false)?;
     return Ok(value);
   }
 
@@ -4166,9 +4161,12 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   // they should still be assignable (subject to the Protected check),
   // matching wolframscript's `Pi = 4` → emits Set::wrsym and returns 4.
   if let Expr::Identifier(var_name) | Expr::Constant(var_name) = lhs {
-    // Whatever the symbol held, it is about to be replaced by an evaluated
-    // right-hand side, so nothing is left over from a Part assignment.
-    crate::evaluator::part_extraction::forget_part_assigned(var_name);
+    // Whatever the symbol held, it is replaced by an evaluated right-hand
+    // side, so nothing is left over from a Part assignment or a `:=`.
+    let forget_old_value = || {
+      note_delayed_own_value(var_name, None);
+      crate::evaluator::part_extraction::forget_part_assigned(var_name);
+    };
     // Fast path for `var = var <> rhs` when the RHS evaluates to a string
     // and `var` already holds a string. Mutates the stored String in
     // place so a tight `Do[s = s <> c, …]` accumulator stays linear in
@@ -4181,6 +4179,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       && let Expr::Identifier(left_name) = left.as_ref()
       && left_name == var_name
       && !expr_references_identifier(right, var_name)
+      && !is_symbol_protected(var_name)
     {
       let evaluated_right = evaluate_expr_to_expr(right)?;
       if let Expr::String(rhs_str) = &evaluated_right {
@@ -4196,6 +4195,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
           }
         });
         if let Some(result) = mutated {
+          forget_old_value();
           return Ok(result);
         }
         // Variable wasn't yet bound to a String — fall through to the
@@ -4213,6 +4213,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       ));
       return Ok(rhs_value);
     }
+    forget_old_value();
 
     // `$MessageList` (once unprotected) takes the list as its contents, and
     // the messages issued afterwards are appended to it.
@@ -4391,7 +4392,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && n_value_tag(lhs_args).is_some()
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
-    store_n_value(lhs_args, rhs_value.clone())?;
+    store_n_value(lhs_args, rhs_value.clone(), false)?;
     return Ok(rhs_value);
   }
 
@@ -4433,7 +4434,10 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     name: func_name,
     args: lhs_args,
   } = lhs
-    && func_name == "Language`ExtendedFullDefinition"
+    && matches!(
+      func_name.as_str(),
+      "Language`ExtendedDefinition" | "Language`ExtendedFullDefinition"
+    )
     && lhs_args.len() == 1
     && let Expr::Identifier(fallback) = &lhs_args[0]
   {
@@ -4480,9 +4484,10 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   } = lhs
     && func_name == "DefaultValues"
     && lhs_args.len() == 1
-    && matches!(&lhs_args[0], Expr::Identifier(_))
+    && let Expr::Identifier(sym) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
+    crate::evaluator::symbol_values::clear_default_values(sym);
     return set_downvalues_from_rules(&rhs_value, None);
   }
 
@@ -4564,6 +4569,23 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(rhs_value);
   }
 
+  if matches!(lhs, Expr::FunctionCall { name, args }
+    if name == "FormatValues" && args.len() == 1)
+  {
+    let value = evaluate_expr_to_expr(rhs)?;
+    assign_format_values(lhs, &value)?;
+    return Ok(value);
+  }
+  // `Format[pattern] = value` is `Format[pattern] := value` with the value
+  // computed now.
+  if matches!(lhs, Expr::FunctionCall { name, args }
+    if name == "Format" && matches!(args.len(), 1 | 2))
+  {
+    let value = evaluate_expr_to_expr(rhs)?;
+    store_definition(lhs, &value, false)?;
+    return Ok(value);
+  }
+
   // Handle NValues[sym] = rules / NValues[sym] := rules — store
   // the rule list directly into N_VALUES under sym, stripping any
   // outer HoldPattern wrappers so the LHS round-trips. Each rule's
@@ -4583,7 +4605,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       Expr::List(items) => items.to_vec(),
       _ => vec![],
     };
-    let mut entries: Vec<(Expr, Expr)> = Vec::new();
+    let mut entries: Vec<(Expr, Expr, bool)> = Vec::new();
     for item in &rule_items {
       let (pat, rep) = match item {
         Expr::Rule {
@@ -4604,7 +4626,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
         }
         _ => pat.clone(),
       };
-      entries.push((unwrapped_pat, rep));
+      entries.push((unwrapped_pat, rep, true));
     }
     N_VALUES.with(|m| {
       let mut map = m.borrow_mut();
@@ -4656,6 +4678,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       blank_types,
       body_substitutions,
       _inline_opts_defaults,
+      written_args,
     ) = downvalue_arg_info(func_name, lhs_args, false)?;
 
     // Evaluate the right-hand side once, exactly as written — the pattern
@@ -4671,6 +4694,11 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     // destructured leaf variable reads back as the `Part[…]` accessor into
     // the bound list parameter rather than a bare, never-substituted symbol.
     let rhs_value_raw = evaluate_expr_to_expr(rhs)?;
+    let written = WrittenRule {
+      lhs: call(func_name.as_str(), written_args),
+      rhs: rhs_value_raw.clone(),
+      delayed: false,
+    };
     let rhs_value = body_substitutions.iter().fold(
       rhs_value_raw,
       |acc, (name, replacement)| {
@@ -4708,6 +4736,8 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     // looser check previously here treated `Length[_lpN] === 0` as if `0`
     // were the call's actual argument, corrupting the memoized key.
     let all_literal_sameq = !is_builtin_head
+      // The cache is read first, but up values precede any definition.
+      && !super::stored_rule::has_up_values(func_name)
       && !conditions.is_empty()
       && conditions.iter().all(|c| {
         c.as_ref()
@@ -4790,7 +4820,8 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
         heads,
         blank_types,
         rhs_value.clone(),
-      )),
+      ))
+      .written_as(written),
       suppress_specificity_sort(),
     );
 
@@ -4857,7 +4888,12 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       SUB_VALUES.with(|m| {
         let mut m = m.borrow_mut();
         let rules = m.entry(head).or_default();
-        install_sub_value(rules, evaluated_lhs, rhs_value.clone());
+        let written = WrittenRule {
+          lhs: evaluated_lhs.clone(),
+          rhs: rhs_value.clone(),
+          delayed: false,
+        };
+        install_sub_value(rules, evaluated_lhs, rhs_value.clone(), written);
       });
       return Ok(rhs_value);
     }
@@ -5033,6 +5069,16 @@ pub fn set_delayed_ast(
   lhs: &Expr,
   body: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  store_definition(lhs, body, true)
+}
+
+/// [`set_delayed_ast`], which also stores the definitions `Set` hands it
+/// with the value already computed; those are not `delayed`.
+fn store_definition(
+  lhs: &Expr,
+  body: &Expr,
+  delayed: bool,
+) -> Result<Expr, InterpreterError> {
   let lhs = &normalize_symbol_lhs(lhs);
   // `s[[i]] := rhs` puts `rhs` unevaluated into that position; the symbol's
   // value evaluates it whenever it is used.
@@ -5112,7 +5158,7 @@ pub fn set_delayed_ast(
     && func_name == "N"
     && n_value_tag(lhs_args).is_some()
   {
-    store_n_value(lhs_args, body.clone())?;
+    store_n_value(lhs_args, body.clone(), delayed)?;
     return Ok(null_expr());
   }
 
@@ -5196,13 +5242,21 @@ pub fn set_delayed_ast(
     }
   }
   rhs_conditions.reverse();
+  // The definition with its guards where they were given, for `head`.
+  let written = |head: Expr| WrittenRule {
+    lhs: with_conditions(head, &lhs_conditions),
+    rhs: with_conditions(body_stripped.clone(), &rhs_conditions),
+    delayed,
+  };
   let body = body_stripped;
 
   // A named left-hand side, `a : f[x_] := body`, defines `f` (not `Pattern`)
   // and binds `a` to the matched call in `body`.
   let body_with_alias;
+  let mut named = None;
   let (lhs, body) = match unwrap_named_lhs(lhs) {
     Some((alias, inner)) => {
+      named = Some(alias);
       let matched = pattern_vars_to_values(inner);
       body_with_alias =
         crate::syntax::substitute_variable(body, alias, &matched);
@@ -5213,8 +5267,8 @@ pub fn set_delayed_ast(
 
   // Combine all conditions into a single And[..] expression.
   let mut all_conditions: Vec<Expr> = Vec::new();
-  all_conditions.extend(lhs_conditions);
-  all_conditions.extend(rhs_conditions);
+  all_conditions.extend(lhs_conditions.iter().cloned());
+  all_conditions.extend(rhs_conditions.iter().cloned());
   let combined = match all_conditions.len() {
     0 => None,
     1 => Some(all_conditions.into_iter().next().unwrap()),
@@ -5242,6 +5296,14 @@ pub fn set_delayed_ast(
     return Ok(null_expr());
   }
 
+  if matches!(lhs, Expr::FunctionCall { name, args }
+    if name == "FormatValues" && args.len() == 1)
+  {
+    let value = evaluate_expr_to_expr(body)?;
+    assign_format_values(lhs, &value)?;
+    return Ok(null_expr());
+  }
+
   // Handle `NValues[sym] := rules` — same store as the Set form,
   // but SetDelayed returns Null at top level.
   if let Expr::FunctionCall {
@@ -5258,7 +5320,7 @@ pub fn set_delayed_ast(
       Expr::List(items) => items.to_vec(),
       _ => vec![],
     };
-    let mut entries: Vec<(Expr, Expr)> = Vec::new();
+    let mut entries: Vec<(Expr, Expr, bool)> = Vec::new();
     for item in &rule_items {
       let (pat, rep) = match item {
         Expr::Rule {
@@ -5279,7 +5341,7 @@ pub fn set_delayed_ast(
         }
         _ => pat.clone(),
       };
-      entries.push((unwrapped_pat, rep));
+      entries.push((unwrapped_pat, rep, true));
     }
     N_VALUES.with(|m| {
       let mut map = m.borrow_mut();
@@ -5315,13 +5377,17 @@ pub fn set_delayed_ast(
         register_user_print_form(&form_name);
       }
       if let Some(head) = format_pattern_head(&lhs_args[0]) {
-        FORMAT_VALUES.with(|m| {
-          m.borrow_mut().entry(head).or_default().push((
-            form_name,
-            lhs_args[0].clone(),
-            body.clone(),
-          ));
-        });
+        let body = match body_condition {
+          Some(cond) => call("Condition", vec![body.clone(), cond.clone()]),
+          None => body.clone(),
+        };
+        store_format_rule(
+          head,
+          &form_name,
+          lhs_args[0].clone(),
+          body,
+          written(lhs_args[0].clone()),
+        );
       }
       return Ok(null_expr());
     }
@@ -5418,7 +5484,13 @@ pub fn set_delayed_ast(
       blank_types,
       body_substitutions,
       inline_opts_defaults,
+      written_args,
     ) = downvalue_arg_info(func_name, lhs_args, true)?;
+    let head = call(func_name.as_str(), written_args);
+    let written = written(match named {
+      Some(alias) => call("Pattern", vec![id_expr(alias), head]),
+      None => head,
+    });
 
     // Apply all list-destructuring substitutions to an expression: each
     // element name is replaced with `Part[param, idx+1]`, except a named
@@ -5471,7 +5543,8 @@ pub fn set_delayed_ast(
         heads,
         blank_types,
         final_body,
-      )),
+      ))
+      .written_as(written),
       // DownValues[f] := {...} keeps the order of the list.
       suppress_specificity_sort(),
     );
@@ -5552,6 +5625,7 @@ pub fn set_delayed_ast(
       call(CONDITIONAL_OWN_VALUES, args)
     };
     // Store the unevaluated body — it will be re-evaluated each time the symbol is accessed
+    note_delayed_own_value(var_name, delayed.then_some(&stored));
     ENV.with(|e| {
       e.borrow_mut_own_value(var_name)
         .insert(var_name.clone(), StoredValue::ExprVal(stored))
@@ -5593,7 +5667,8 @@ pub fn set_delayed_ast(
       SUB_VALUES.with(|m| {
         let mut m = m.borrow_mut();
         let rules = m.entry(head).or_default();
-        install_sub_value(rules, evaluated_lhs, stored_body);
+        let written = written(evaluated_lhs.clone());
+        install_sub_value(rules, evaluated_lhs, stored_body, written);
       });
       return Ok(null_expr());
     }
@@ -5608,6 +5683,22 @@ pub fn set_delayed_ast(
 /// the conditional rules in the order they are tried and the optional
 /// unconditional value.
 pub(crate) const CONDITIONAL_OWN_VALUES: &str = "Internal`ConditionalOwnValues";
+
+/// Remember that `name := value` gave the own value, or with no `value` that
+/// the next one is given by `name = …`.
+pub(crate) fn note_delayed_own_value(name: &str, value: Option<&Expr>) {
+  DELAYED_OWN_VALUES.with(|m| match value {
+    Some(value) => {
+      m.borrow_mut_unversioned()
+        .insert(name.to_string(), value.clone());
+    }
+    None => {
+      if m.borrow().contains_key(name) {
+        m.borrow_mut_unversioned().remove(name);
+      }
+    }
+  });
+}
 
 /// The conditional rules and the fallback of a stored own value written
 /// with `CONDITIONAL_OWN_VALUES`.
@@ -5627,9 +5718,176 @@ pub(crate) fn conditional_own_values(
   }
 }
 
-fn is_condition_call(e: &Expr) -> bool {
+fn with_conditions(expr: Expr, conditions: &[Expr]) -> Expr {
+  conditions.iter().fold(expr, |expr, condition| {
+    call("Condition", vec![expr, condition.clone()])
+  })
+}
+
+pub(crate) fn is_condition_call(e: &Expr) -> bool {
   matches!(e, Expr::FunctionCall { name, args }
     if name == "Condition" && args.len() == 2)
+}
+
+/// The rule `MakeBoxes[p, form] := Format[b, form]` as the one for `Format`
+/// it is made from: `Format[p, form]`, or `Format[p]` where `form` is the
+/// pattern `FormatType_`, and `b`.
+fn format_of_boxes(lhs: &Expr, body: &Expr) -> Option<(Expr, Expr)> {
+  let call_args = |e: &Expr, head: &str| match e {
+    Expr::FunctionCall { name, args } if name == head && args.len() == 2 => {
+      Some((args[0].clone(), args[1].clone()))
+    }
+    _ => None,
+  };
+  let (pattern, form) = call_args(lhs, "MakeBoxes")?;
+  let (body, body_form) = call_args(body, "Format")?;
+  let Expr::Identifier(body_form) = &body_form else {
+    return None;
+  };
+  let args = match &form {
+    Expr::Identifier(form) if form == body_form => {
+      vec![pattern, Expr::Identifier(form.clone())]
+    }
+    Expr::Pattern {
+      name, head: None, ..
+    } if name == body_form => vec![pattern],
+    _ => return None,
+  };
+  Some((call("Format", args), body))
+}
+
+/// Store `lhs ^:= body` or `sym /: lhs := body` (with `=`, if not `delayed`)
+/// like `lhs := body`, where `lhs` is `Format[p]`, `N[p]`, `Default[p]`, … (or
+/// the `MakeBoxes[…]` a `Format` rule is also listed as) with or without a
+/// guard. Those belong to the symbol that `p` is for and are no up values.
+/// `false` for any other left-hand side, and where they would not belong to
+/// `tag`.
+fn store_as_value_of_argument(
+  lhs: &Expr,
+  body: &Expr,
+  delayed: bool,
+  tag: Option<&str>,
+) -> Result<bool, InterpreterError> {
+  let boxes = format_of_boxes(lhs, body);
+  let (lhs, body) = match &boxes {
+    Some((lhs, body)) => (lhs, body),
+    None => (lhs, body),
+  };
+  let mut target = lhs;
+  while is_condition_call(target)
+    && let Expr::FunctionCall { args, .. } = target
+  {
+    target = &args[0];
+  }
+  let Expr::FunctionCall { name, args } = target else {
+    return Ok(false);
+  };
+  let takes = match name.as_str() {
+    "Format" | "N" | "Default" => 1..=2,
+    "MessageName" => 2..=3,
+    "Options" | "Attributes" => 1..=1,
+    _ => return Ok(false),
+  };
+  if !takes.contains(&args.len()) {
+    return Ok(false);
+  }
+  let Some(head) = format_pattern_head(&args[0]) else {
+    return Ok(false);
+  };
+  if tag.is_some_and(|tag| tag != head) {
+    return Ok(false);
+  }
+  store_definition(lhs, body, delayed)?;
+  Ok(true)
+}
+
+/// `FormatValues[sym] = rules`, where `lhs` is that call and the rules are
+/// as [`super::definitions::format_values`] lists them. `false` for any other
+/// left-hand side.
+fn assign_format_values(
+  lhs: &Expr,
+  rules: &Expr,
+) -> Result<bool, InterpreterError> {
+  let Expr::FunctionCall { name, args } = lhs else {
+    return Ok(false);
+  };
+  let [Expr::Identifier(sym)] = args.as_slice() else {
+    return Ok(false);
+  };
+  if name != "FormatValues" {
+    return Ok(false);
+  }
+  FORMAT_VALUES.with(|m| m.borrow_mut().remove(sym));
+  clear_tagged_rules_of(sym, true);
+  let Expr::List(rules) = rules else {
+    return Ok(true);
+  };
+  for rule in rules {
+    let Some((pattern, body, delayed)) =
+      crate::functions::expr_form::rule_parts(rule)
+    else {
+      continue;
+    };
+    let pattern = match pattern {
+      Expr::FunctionCall { name, args }
+        if name == "HoldPattern" && args.len() == 1 =>
+      {
+        &args[0]
+      }
+      other => other,
+    };
+    if let Some((lhs, body)) = format_of_boxes(pattern, body) {
+      // The boxes for every form come with the rule for the text.
+      if matches!(&lhs, Expr::FunctionCall { args, .. } if args.len() == 2) {
+        store_definition(&lhs, &body, delayed)?;
+      }
+      continue;
+    }
+    let mut pattern = pattern;
+    let mut conditions = Vec::new();
+    while is_condition_call(pattern)
+      && let Expr::FunctionCall { args, .. } = pattern
+    {
+      conditions.insert(0, args[1].clone());
+      pattern = &args[0];
+    }
+    let format = match pattern {
+      Expr::FunctionCall { name, .. } if name == "Format" => pattern.clone(),
+      Expr::FunctionCall { name, .. } if name == "MakeBoxes" => {
+        let lhs = with_conditions(pattern.clone(), &conditions);
+        tag_set_delayed_ast(&id_expr(sym), &lhs, body, !delayed)?;
+        continue;
+      }
+      _ => call("Format", vec![pattern.clone()]),
+    };
+    store_definition(&with_conditions(format, &conditions), body, delayed)?;
+  }
+  Ok(true)
+}
+
+/// Add the rule of `Format[lhs, form] := body` to the FormatValues of `head`,
+/// in the order SubValues are kept in too: the most specific first.
+pub(crate) fn store_format_rule(
+  head: String,
+  form: &str,
+  lhs: Expr,
+  body: Expr,
+  written: WrittenRule,
+) {
+  // Comparing rules can evaluate, so the table is not borrowed meanwhile.
+  let mut rules: Vec<FormatValue> =
+    FORMAT_VALUES.with(|m| m.borrow_mut().remove(&head).unwrap_or_default());
+  let (mut same_form, mut others): (Vec<_>, Vec<_>) =
+    rules.drain(..).partition(|(f, ..)| *f == form);
+  let mut of_form: Vec<SubValue> =
+    same_form.drain(..).map(|(_, l, b, w)| (l, b, w)).collect();
+  install_sub_value(&mut of_form, lhs, body, written);
+  others.extend(
+    of_form
+      .into_iter()
+      .map(|(l, b, w)| (form.to_string(), l, b, w)),
+  );
+  FORMAT_VALUES.with(|m| m.borrow_mut().insert(head, others));
 }
 
 /// Add the SubValue rule `lhs :> body` (`f[a][b] := …`) to `rules`.
@@ -5645,11 +5903,13 @@ fn is_condition_call(e: &Expr) -> bool {
 /// is still tried first, and so is a guarded `f[a_][x_] := … /; test`
 /// after an unguarded `f[a_][x_]`. A rule whose guard the new one lacks
 /// keeps its place.
-fn install_sub_value(
-  rules: &mut Vec<(Expr, Expr)>,
+pub(crate) fn install_sub_value(
+  rules: &mut Vec<SubValue>,
   mut lhs: Expr,
   mut body: Expr,
+  written: WrittenRule,
 ) {
+  let written = std::rc::Rc::new(written);
   // Every call looks the rules up by copying them; a body holding a table
   // (an InterpolatingFunction's, say) is copied in O(1) once it is shared.
   crate::evaluator::core_eval::share_large_lists(&mut lhs, 0);
@@ -5658,17 +5918,17 @@ fn install_sub_value(
   let condition = rhs_condition(&body);
   // Atoms that differ in place tell two left-hand sides apart without
   // printing every stored one.
-  if let Some(idx) = rules.iter().position(|(l, b)| {
+  if let Some(idx) = rules.iter().position(|(l, b, _)| {
     !crate::evaluator::function_application::literal_atoms_differ(&lhs, l)
       && expr_to_string(l) == lhs_str
       && rhs_condition(b) == condition
   }) {
-    rules[idx] = (lhs, body);
+    rules[idx] = (lhs, body, written);
     return;
   }
   let groups = curried_argument_groups(&lhs);
   let position = groups.as_ref().and_then(|new_groups| {
-    rules.iter().position(|(l, b)| {
+    rules.iter().position(|(l, b, _)| {
       let guard_kept = match rhs_condition(b) {
         Some(g) => condition.as_ref() == Some(&g),
         None => true,
@@ -5690,8 +5950,8 @@ fn install_sub_value(
     })
   });
   match position {
-    Some(idx) => rules.insert(idx, (lhs, body)),
-    None => rules.push((lhs, body)),
+    Some(idx) => rules.insert(idx, (lhs, body, written)),
+    None => rules.push((lhs, body, written)),
   }
 }
 
@@ -6075,430 +6335,6 @@ fn list_pattern_repeat_guards(
   (guards, first)
 }
 
-/// Replace every subexpression structurally equal to `from` with `to`. Used to
-/// turn the lowered `Part[_lp, i]` element accessors back into their original
-/// names when reconstructing a list-pattern rule for display.
-fn replace_subexpr(expr: &Expr, from: &Expr, to: &Expr) -> Expr {
-  if crate::evaluator::pattern_matching::expr_equal(expr, from) {
-    return to.clone();
-  }
-  match expr {
-    Expr::List(items) => {
-      Expr::List(items.iter().map(|e| replace_subexpr(e, from, to)).collect())
-    }
-    Expr::FunctionCall { name, args } => call(
-      name.as_str(),
-      args.iter().map(|e| replace_subexpr(e, from, to)).collect(),
-    ),
-    Expr::BinaryOp { op, left, right } => binop(
-      *op,
-      replace_subexpr(left, from, to),
-      replace_subexpr(right, from, to),
-    ),
-    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
-      op: *op,
-      operand: Box::new(replace_subexpr(operand, from, to)),
-    },
-    Expr::Comparison {
-      operands,
-      operators,
-    } => Expr::Comparison {
-      operands: operands
-        .iter()
-        .map(|e| replace_subexpr(e, from, to))
-        .collect(),
-      operators: operators.clone(),
-    },
-    Expr::Part { expr: e, index } => Expr::Part {
-      expr: Box::new(replace_subexpr(e, from, to)),
-      index: Box::new(replace_subexpr(index, from, to)),
-    },
-    Expr::CompoundExpr(es) => Expr::CompoundExpr(
-      es.iter().map(|e| replace_subexpr(e, from, to)).collect(),
-    ),
-    Expr::Rule {
-      pattern,
-      replacement,
-    } => rule_expr(
-      replace_subexpr(pattern, from, to),
-      replace_subexpr(replacement, from, to),
-    ),
-    Expr::RuleDelayed {
-      pattern,
-      replacement,
-    } => rule_delayed_expr(
-      replace_subexpr(pattern, from, to),
-      replace_subexpr(replacement, from, to),
-    ),
-    Expr::Association(items) => Expr::Association(
-      items
-        .iter()
-        .map(|(k, v)| {
-          (replace_subexpr(k, from, to), replace_subexpr(v, from, to))
-        })
-        .collect(),
-    ),
-    other => other.clone(),
-  }
-}
-
-/// Map each leaf pattern variable in `pat` to the `Part[…]` accessor `path`
-/// that extracts it, recursing through nested list patterns. Used to undo the
-/// element-accessor substitution when displaying a list-pattern rule.
-fn map_part_names(pat: &Expr, path: &Expr, out: &mut Vec<(Expr, String)>) {
-  let part = |p: &Expr, j: usize| {
-    call("Part", vec![p.clone(), Expr::Integer(j as i128)])
-  };
-  match pat {
-    Expr::Pattern { name, .. }
-    | Expr::PatternTest { name, .. }
-    | Expr::PatternOptional { name, .. }
-      if !name.is_empty() =>
-    {
-      out.push((path.clone(), name.clone()));
-    }
-    Expr::List(inner) => {
-      for (j, ip) in inner.iter().enumerate() {
-        map_part_names(ip, &part(path, j + 1), out);
-      }
-    }
-    // Mirrors `collect_element_bindings`: names bound inside a constructor
-    // sub-pattern are read from `Part[…, j]`, so the display has to map those
-    // accessors back too.
-    Expr::FunctionCall { name, args }
-      if name == "Pattern" && args.len() == 2 =>
-    {
-      if let Expr::Identifier(n) = &args[0] {
-        out.push((path.clone(), n.clone()));
-      }
-      map_part_names(&args[1], path, out);
-    }
-    Expr::FunctionCall { name, args }
-      if (name == "Condition" || name == "HoldPattern") && !args.is_empty() =>
-    {
-      map_part_names(&args[0], path, out);
-    }
-    Expr::FunctionCall { name, args } if !is_pattern_construct_head(name) => {
-      let n = args.len();
-      let seqs: Vec<usize> = args
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| extract_pattern_info(a).2 >= 2)
-        .map(|(j, _)| j)
-        .collect();
-      if seqs.len() > 1 {
-        return;
-      }
-      let seq = seqs.first().copied();
-      for (j, ip) in args.iter().enumerate() {
-        match seq {
-          Some(k) if j == k => {}
-          Some(k) if j > k => {
-            let neg = call(
-              "Part",
-              vec![path.clone(), Expr::Integer(-((n - j) as i128))],
-            );
-            map_part_names(ip, &neg, out);
-          }
-          _ => map_part_names(ip, &part(path, j + 1), out),
-        }
-      }
-    }
-    _ => {}
-  }
-}
-
-/// Reconstruct the surface list pattern (`{p1, p2, …}`), the element-accessor →
-/// name map, and any `/;` guard clauses for a lowered list-pattern parameter
-/// `param` from its stored dispatch condition `cond`.
-fn reconstruct_list_param(
-  param: &str,
-  cond: Option<&Expr>,
-) -> (Expr, Vec<(Expr, String)>, Vec<Expr>) {
-  let fallback = || Expr::Pattern {
-    name: param.to_string(),
-    head: Some("List".to_string()),
-    blank_type: 1,
-  };
-  let Some(cond) = cond else {
-    return (fallback(), vec![], vec![]);
-  };
-  // Flatten nested And[…] into individual clauses.
-  fn flatten<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
-    if let Expr::FunctionCall { name, args } = e
-      && name == "And"
-    {
-      for a in args {
-        flatten(a, out);
-      }
-    } else {
-      out.push(e);
-    }
-  }
-  let mut clauses = Vec::new();
-  flatten(cond, &mut clauses);
-
-  let mut length: Option<i128> = None;
-  let mut fixed = true;
-  let mut elem_pats: Vec<(usize, Expr)> = Vec::new();
-  let mut guards: Vec<Expr> = Vec::new();
-  // The trailing sequence element, recorded as `MatchQ[Drop[lp, k], {pat}]`.
-  let mut tail: Option<(i128, Expr)> = None;
-  for c in clauses {
-    match c {
-      Expr::FunctionCall { name, args }
-        if name == "MatchQ"
-          && args.len() == 2
-          && let Expr::FunctionCall { name: d, args: dargs } = &args[0]
-          && d == "Drop"
-          && matches!(dargs.first(), Some(Expr::Identifier(id)) if id == param)
-          && let Some(Expr::Integer(k)) = dargs.get(1)
-          && let Expr::List(items) = &args[1]
-          && items.len() == 1 =>
-      {
-        tail = Some((*k, items[0].clone()));
-      }
-      Expr::Comparison {
-        operands,
-        operators,
-      } if matches!(
-        operands.first(),
-        Some(Expr::FunctionCall { name, .. }) if name == "Length"
-      ) =>
-      {
-        if let Some(Expr::Integer(n)) = operands.get(1) {
-          length = Some(*n);
-          fixed = operators.iter().any(|o| matches!(o, ComparisonOp::SameQ));
-        }
-      }
-      Expr::FunctionCall { name, args }
-        if name == "MatchQ"
-          && args.len() == 2
-          && matches!(&args[0],
-            Expr::FunctionCall { name: pn, args: pargs }
-              if pn == "Part"
-                && matches!(pargs.first(), Some(Expr::Identifier(id)) if id == param)
-                && matches!(pargs.get(1), Some(Expr::Integer(_)))) =>
-      {
-        if let Expr::FunctionCall { args: pargs, .. } = &args[0]
-          && let Some(Expr::Integer(idx)) = pargs.get(1)
-        {
-          elem_pats.push((*idx as usize, args[1].clone()));
-        }
-      }
-      // A repeated-variable guard (`Part[lp, i] === Part[lp, j]`, emitted for
-      // `f[{a_, a_}]`) is already implied by the reconstructed surface
-      // pattern, which shows the same name twice — displaying it as well
-      // would print a redundant `/; a === a`.
-      Expr::Comparison {
-        operands,
-        operators,
-      } if operators.iter().any(|o| matches!(o, ComparisonOp::SameQ))
-        && operands.iter().all(|o| {
-          matches!(o, Expr::FunctionCall { name: pn, args: pargs }
-            if pn == "Part"
-              && matches!(pargs.first(), Some(Expr::Identifier(id)) if id == param))
-        }) => {}
-      other => guards.push(other.clone()),
-    }
-  }
-
-  let mut part_names = Vec::new();
-  for (idx, pat) in &elem_pats {
-    let path = call("Part", vec![id_expr(param), Expr::Integer(*idx as i128)]);
-    map_part_names(pat, &path, &mut part_names);
-  }
-
-  // Surface elements: a MatchQ-guarded element uses its recorded sub-pattern;
-  // a gap is an unconstrained blank. A non-fixed length (trailing sequence)
-  // appends one `__`/`___` element whose name is not recoverable.
-  let n_fixed = elem_pats.iter().map(|(i, _)| *i).max().unwrap_or(0);
-  let mut elems: Vec<Expr> = Vec::new();
-  for i in 1..=n_fixed {
-    if let Some((_, p)) = elem_pats.iter().find(|(idx, _)| *idx == i) {
-      elems.push(p.clone());
-    } else {
-      elems.push(Expr::Pattern {
-        name: String::new(),
-        head: None,
-        blank_type: 1,
-      });
-    }
-  }
-  if let Some((k, pat)) = tail {
-    let (name, _, _) = extract_pattern_info(&pat);
-    if !name.is_empty() {
-      part_names.push((
-        list_element_accessor(&id_expr(param), k as usize, true),
-        name,
-      ));
-    }
-    elems.push(pat);
-  } else if !fixed {
-    let bt = if length == Some(n_fixed as i128 + 1) {
-      2
-    } else {
-      3
-    };
-    elems.push(Expr::Pattern {
-      name: String::new(),
-      head: None,
-      blank_type: bt,
-    });
-  }
-  (Expr::List(elems.into()), part_names, guards)
-}
-
-/// The surface pattern that argument slot `i` of a stored rule was written as,
-/// for `DownValues` / `Definition` display.
-///
-/// A slot whose pattern could not be expressed as a plain named blank — a
-/// nested pattern (`f[g[x_]]`), or the second occurrence of a repeated
-/// variable (`f[i_, i_]`) — is lowered to a synthetic `__sp…` parameter that
-/// keeps the original pattern inside a `__StructuralPattern__` condition.
-/// Reading it back from there prints what the user wrote instead of the
-/// internal placeholder.
-pub fn downvalue_param_pattern(
-  params: &[String],
-  conditions: &[Option<Expr>],
-  heads: &[Option<String>],
-  blank_types: &[u8],
-  i: usize,
-) -> Expr {
-  let name = params.get(i).cloned().unwrap_or_default();
-  // A slot whose constraint could not be expressed as a head keeps the whole
-  // pattern in a `__StructuralPattern__` condition — `assoc : Except[_Symbol]
-  // ? AssociationQ` among them. Write that pattern back out, or the rule
-  // reads as an unconstrained `assoc_` and claims every call.
-  if let Some(pattern) = conditions.iter().flatten().find_map(|c| match c {
-    Expr::FunctionCall { name: marker, args }
-      if marker == "__StructuralPattern__"
-        && args.len() == 2
-        && matches!(&args[0], Expr::Identifier(p) if *p == name) =>
-    {
-      Some(args[1].clone())
-    }
-    _ => None,
-  }) {
-    return pattern;
-  }
-  // An options slot is stored under a synthetic `__opts{i}` name with a
-  // BlankNullSequence blank; written out as such it reads back as nonsense
-  // (`___opts0___`). Show it as the `name : OptionsPattern[]` it came from,
-  // which is also what re-installing the rule needs to see.
-  if name.starts_with("__opts") {
-    return call(
-      "Pattern",
-      vec![Expr::Identifier(name), call0("OptionsPattern")],
-    );
-  }
-  Expr::Pattern {
-    name,
-    head: heads.get(i).and_then(std::clone::Clone::clone),
-    blank_type: blank_types.get(i).copied().unwrap_or(1),
-  }
-}
-
-/// Re-attach the guards a stored rule keeps in condition slots that no
-/// parameter answers to.
-///
-/// A rule's `/; test` guard is a property of the rule rather than of any one
-/// argument, so it is stored in a condition slot past the end of `params`.
-/// Reading those back is what lets a rule's printed form show the guard —
-/// `HoldPattern[f[g[x_]]] :> body /; test` — and so what lets `DownValues[f]`
-/// round-trip through `DownValues[f] = …` with its guards intact.
-pub fn attach_trailing_guards(
-  params: &[String],
-  conditions: &[Option<Expr>],
-  body: Expr,
-) -> Expr {
-  let mut guards: Vec<Expr> = conditions
-    .iter()
-    .skip(params.len())
-    .flatten()
-    .cloned()
-    .collect();
-  if guards.is_empty() {
-    return body;
-  }
-  let guard = if guards.len() == 1 {
-    guards.pop().unwrap()
-  } else {
-    call("And", guards)
-  };
-  call("Condition", vec![body, guard])
-}
-
-/// Rebuild a displayable DownValue (pattern args + body) for a stored rule that
-/// uses one or more lowered list-pattern parameters (`_lp{i}`), turning them
-/// back into surface `{…}` patterns and un-substituting the `Part[_lp, i]`
-/// element accessors in the body/guard. Returns `None` when no list-pattern
-/// parameter is present (the caller keeps its normal reconstruction).
-pub fn reconstruct_list_downvalue(
-  params: &[String],
-  conditions: &[Option<Expr>],
-  heads: &[Option<String>],
-  blank_types: &[u8],
-  body: &Expr,
-) -> Option<(Vec<Expr>, Expr)> {
-  if !params.iter().any(|p| p.starts_with("_lp")) {
-    return None;
-  }
-  let mut display_body = body.clone();
-  // The rule's own `/;` guard, which lives past the end of `params`. It talks
-  // about the destructured elements by name, so it needs the same
-  // `Part[_lp, i]` un-substitution the body does.
-  let mut guards: Vec<Expr> = conditions
-    .iter()
-    .skip(params.len())
-    .flatten()
-    .cloned()
-    .collect();
-  let mut pattern_args: Vec<Expr> = Vec::with_capacity(params.len());
-  for (i, p) in params.iter().enumerate() {
-    let cond = conditions.get(i).and_then(|c| c.as_ref());
-    if p.starts_with("_lp") {
-      let (list_pat, part_names, mut g) = reconstruct_list_param(p, cond);
-      for (path, name) in &part_names {
-        let name_expr = Expr::Identifier(name.clone());
-        display_body = replace_subexpr(&display_body, path, &name_expr);
-        for gg in guards.iter_mut().chain(g.iter_mut()) {
-          *gg = replace_subexpr(gg, path, &name_expr);
-        }
-      }
-      guards.append(&mut g);
-      pattern_args.push(list_pat);
-    } else if let Some(Expr::Comparison {
-      operands,
-      operators,
-    }) = cond
-      && operators.iter().any(|op| matches!(op, ComparisonOp::SameQ))
-      && let Some(lit) = operands.get(1)
-    {
-      pattern_args.push(lit.clone());
-    } else {
-      pattern_args.push(downvalue_param_pattern(
-        params,
-        conditions,
-        heads,
-        blank_types,
-        i,
-      ));
-    }
-  }
-  let final_body = if guards.is_empty() {
-    display_body
-  } else {
-    let guard = if guards.len() == 1 {
-      guards.pop().unwrap()
-    } else {
-      call("And", guards)
-    };
-    call("Condition", vec![display_body, guard])
-  };
-  Some((pattern_args, final_body))
-}
-
 /// Extract a pattern name, optional head constraint, and blank type from a pattern expression.
 /// Returns (name, head, blank_type) where blank_type is:
 ///   1 = Blank (_), 2 = BlankSequence (__), 3 = BlankNullSequence (___)
@@ -6710,6 +6546,10 @@ pub fn tag_set_delayed_ast(
     body.clone()
   };
 
+  if store_as_value_of_argument(lhs, &body, !evaluate_rhs, Some(&tag_name))? {
+    return Ok(if evaluate_rhs { body } else { null_expr() });
+  }
+
   // The tag has to sit where a rule stored under it can be found again: at
   // the head of the left-hand side, or in one of its arguments. Anything
   // deeper — `obj /: Set[f[obj], v_] := …`, where `obj` is an argument of
@@ -6732,6 +6572,7 @@ pub fn tag_set_delayed_ast(
     return Ok(if evaluate_rhs { body } else { fail_expr() });
   }
 
+  let original_body = body.clone();
   // Extract Condition from body: Condition[actual_body, test] → (actual_body, Some(test))
   let (body, body_condition) = if let Expr::FunctionCall { name, args } = &body
     && name == "Condition"
@@ -6943,7 +6784,37 @@ pub fn tag_set_delayed_ast(
     }
   }
 
-  // Store in UPVALUES for introspection and cleanup.
+  blank_types.resize(params.len(), 1);
+  // The copy under the outer head, where the rule is looked up.
+  let position = super::stored_rule::insert_down_value(
+    &outer_func,
+    StoredRule::new((
+      params.clone(),
+      conditions.clone(),
+      defaults.clone(),
+      heads.clone(),
+      blank_types,
+      final_body.clone(),
+    )),
+    false,
+  );
+  // Whether the copy of an up value comes after the new one's.
+  let is_later = |other: &super::symbol_values::UpValue| {
+    let (func, params, _, _, _, body, ..) = other;
+    *func == outer_func && {
+      let body = expr_to_string(body);
+      crate::FUNC_DEFS.with(|m| {
+        m.borrow().get(&outer_func).is_some_and(|rules| {
+          rules[position + 1..]
+            .iter()
+            .take_while(|rule| rule.is_up_value())
+            .any(|rule| rule.0 == *params && expr_to_string(&rule.5) == body)
+        })
+      })
+    }
+  };
+
+  // Store in UPVALUES for introspection and cleanup, in the same order.
   // If an upvalue with the same original LHS already exists, replace it —
   // the same up to the names of its pattern variables, as Wolfram compares
   // (`G /: G[t_].m[] := 1; G /: G[s_].m[] := 2` leaves one rule).
@@ -6952,82 +6823,27 @@ pub fn tag_set_delayed_ast(
   crate::UPVALUES.with(|m| {
     let mut defs = m.borrow_mut();
     let entry = defs.entry(tag_name).or_insert_with(Vec::new);
+    let new = (
+      outer_func.clone(),
+      params,
+      conditions,
+      defaults,
+      heads,
+      final_body,
+      original_lhs.clone(),
+      original_body,
+      !evaluate_rhs,
+    );
     if let Some(pos) =
-      entry.iter().position(|(_, _, _, _, _, _, orig_lhs, _)| {
+      entry.iter().position(|(_, _, _, _, _, _, orig_lhs, ..)| {
         pattern_canonical_string(orig_lhs) == lhs_str
       })
     {
-      entry[pos] = (
-        outer_func.clone(),
-        params.clone(),
-        conditions.clone(),
-        defaults.clone(),
-        heads.clone(),
-        final_body.clone(),
-        original_lhs.clone(),
-        body.clone(),
-      );
+      entry[pos] = new;
     } else {
-      entry.push((
-        outer_func.clone(),
-        params.clone(),
-        conditions.clone(),
-        defaults.clone(),
-        heads.clone(),
-        final_body.clone(),
-        original_lhs.clone(),
-        body.clone(),
-      ));
+      let at = entry.iter().position(is_later).unwrap_or(entry.len());
+      entry.insert(at, new);
     }
-  });
-
-  // Store in FUNC_DEFS under the outer function name.
-  // Remove any existing upvalue definition with the same params/heads/conditions
-  // before inserting the new one (to avoid duplicates on redefinition).
-  // Only remove if conditions also match (different conditions = different rules).
-  blank_types.resize(params.len(), 1);
-  // All the slot conditions together, so a variable shared between slots
-  // stays one variable when the names are canonicalized.
-  let conditions_key = |c: &[Option<Expr>]| {
-    pattern_canonical_string(&Expr::List(
-      c.iter()
-        .map(|cond| {
-          cond
-            .clone()
-            .unwrap_or_else(|| Expr::Identifier("None".to_string()))
-        })
-        .collect(),
-    ))
-  };
-  let cond_key = conditions_key(&conditions);
-  crate::FUNC_DEFS.with(|m| {
-    let mut defs = m.borrow_mut();
-    let entry = defs.entry(outer_func).or_insert_with(Vec::new);
-    entry.retain(|rule| {
-      let (p, c, _, h, bt, _) = rule.parts();
-      // Only remove if conditions also match
-      !(p == &params
-        && h == &heads
-        && bt == &blank_types
-        && conditions_key(c) == cond_key)
-    });
-    // Insert after existing upvalue entries (params starting with _up)
-    // to maintain definition order, but before DownValues.
-    let upvalue_count = entry
-      .iter()
-      .take_while(|rule| rule.0.iter().any(|name| name.starts_with("_up")))
-      .count();
-    entry.insert(
-      upvalue_count,
-      StoredRule::new((
-        params,
-        conditions,
-        defaults,
-        heads,
-        blank_types,
-        final_body,
-      )),
-    );
   });
 
   if evaluate_rhs {
@@ -7074,16 +6890,7 @@ pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
     let mut removed_entries = Vec::new();
     if let Some(entry) = defs.get_mut(&tag_name) {
       entry.retain(
-        |(
-          _of,
-          rule_params,
-          _conds,
-          _defaults,
-          _heads,
-          body,
-          orig_lhs,
-          _orig_body,
-        )| {
+        |(_of, rule_params, _conds, _defaults, _heads, body, orig_lhs, ..)| {
           let orig_lhs_str = expr_to_string(orig_lhs);
           if orig_lhs_str == lhs_str {
             removed_entries.push((rule_params.clone(), expr_to_string(body)));
@@ -7140,6 +6947,18 @@ fn normalize_lhs_for_upset(lhs: &Expr) -> Expr {
     Expr::List(items) => call("List", items.to_vec()),
     _ => lhs.clone(),
   }
+}
+
+/// Whether `lhs ^= …` would define something for `sym` and nothing else.
+pub(crate) fn only_upvalue_tag(lhs: &Expr, sym: &str) -> bool {
+  let mut target = lhs;
+  while is_condition_call(target)
+    && let Expr::FunctionCall { args, .. } = target
+  {
+    target = &args[0];
+  }
+  matches!(&normalize_lhs_for_upset(target), Expr::FunctionCall { args, .. }
+    if upvalue_tags(args) == [sym])
 }
 
 /// The symbols an `UpSet`/`UpSetDelayed` left-hand side attaches its rule
@@ -7264,17 +7083,15 @@ pub fn upset_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   // Evaluate the RHS
   let eval_rhs = evaluate_expr_to_expr(rhs)?;
 
-  // `Format[sym] ^= value` goes to FormatValues, not UpValues, in
-  // Wolfram. Woxi doesn't implement FormatValues yet, but we still
-  // skip UPVALUES storage so UpValues[sym] stays empty.
-  if lhs_head == "Format" {
+  // `Format[sym] ^= value` goes to FormatValues, not UpValues.
+  if store_as_value_of_argument(lhs, &eval_rhs, false, None)? {
     return Ok(eval_rhs);
   }
 
   // `N[target, …] ^= value` goes to NValues, not UpValues — the same
   // store as `N[target, …] = value`.
   if lhs_head == "N" && n_value_tag(&lhs_args).is_some() {
-    store_n_value(&lhs_args, eval_rhs.clone())?;
+    store_n_value(&lhs_args, eval_rhs.clone(), false)?;
     return Ok(eval_rhs);
   }
 
@@ -7293,6 +7110,9 @@ pub fn upset_delayed_ast(
   lhs: &Expr,
   rhs: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  if store_as_value_of_argument(lhs, rhs, true, None)? {
+    return Ok(null_expr());
+  }
   // `lhs /; test ^:= rhs` attaches to the tags of `lhs` itself.
   if let Expr::FunctionCall { name, args } = lhs
     && name == "Condition"
@@ -7352,19 +7172,6 @@ pub fn upset_delayed_ast(
     return Ok(Expr::Identifier("$Failed".to_string()));
   }
   Ok(null_expr())
-}
-
-/// Drop every message (`sym::tag = "…"`) declared on `sym`. Messages live as
-/// `MessageName` down-values keyed by the symbol in their first slot, so
-/// removing the symbol has to reach in and take them out.
-pub fn remove_messages_of(sym: &str) {
-  crate::FUNC_DEFS.with(|m| {
-    let mut map = m.borrow_mut();
-    let Some(defs) = map.get_mut("MessageName") else {
-      return;
-    };
-    defs.retain(|rule| !is_message_of(sym, &rule.0, &rule.1));
-  });
 }
 
 /// Whether a `MessageName` down-value is a message declared on `sym`.

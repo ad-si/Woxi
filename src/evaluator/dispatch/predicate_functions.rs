@@ -1,4 +1,13 @@
 use super::*;
+use crate::evaluator::definitions::{
+  WrittenRule, down_values, format_values, messages, n_values, options_of,
+  own_values, sub_values, up_values, user_default_values,
+};
+
+/// `{HoldPattern[lhs] :> rhs, …}`
+fn listed_rules(rules: &[WrittenRule]) -> Expr {
+  Expr::List(rules.iter().map(WrittenRule::to_rule).collect())
+}
 
 /// True if `expr` contains any Real or BigFloat node — used to decide
 /// between exact and inexact number predicates.
@@ -1340,23 +1349,9 @@ pub fn dispatch_predicate_functions(
     }
     "OwnValues" if args.len() == 1 => {
       if let Expr::Identifier(name) = &args[0] {
-        let value_expr = crate::lookup_env_as_expr(name);
-        if let Some(v) = value_expr {
-          let rule = |body: Expr| {
-            rule_delayed_expr(
-              call1("HoldPattern", Expr::Identifier(name.clone())),
-              body,
-            )
-          };
-          // Conditional own values come first, the unconditional one last.
-          let values =
-            match crate::evaluator::assignment::conditional_own_values(&v) {
-              Some((rules, fallback)) => {
-                rules.into_iter().chain(fallback).collect()
-              }
-              None => vec![v],
-            };
-          return Some(Ok(Expr::List(values.into_iter().map(rule).collect())));
+        let values = own_values(name);
+        if !values.is_empty() {
+          return Some(Ok(listed_rules(&values)));
         }
         // The system symbols whose value is an own value
         // (wolframscript-verified).
@@ -1376,149 +1371,34 @@ pub fn dispatch_predicate_functions(
       }
       return Some(Ok(Expr::List(vec![].into())));
     }
-    // Messages[sym] — return all stored MessageName DownValues that
-    // target this symbol. `sym::tag = "text"` is stored as a DownValue
-    // on MessageName itself (`MessageName[sym, "tag"] :> "text"`); pull
-    // out the ones whose first argument is `sym`.
     "Messages" if args.len() == 1 => {
-      let sym = match &args[0] {
-        Expr::Identifier(s) => s.clone(),
-        _ => return Some(Ok(Expr::List(vec![].into()))),
+      let rules = match &args[0] {
+        Expr::Identifier(sym) | Expr::Constant(sym) => messages(sym),
+        _ => Vec::new(),
       };
-      let func_defs = crate::FUNC_DEFS
-        .with(|m| m.borrow().get("MessageName").cloned().unwrap_or_default());
-      let rules: Vec<Expr> = func_defs
-        .iter()
-        .map(crate::evaluator::stored_rule::StoredRule::parts)
-        .filter_map(
-          |(params, rule_conds, _defaults, _heads, _blank_types, body)| {
-            // MessageName has exactly two slots: first is the symbol literal
-            // (matched as a SameQ condition with param `_dv0`), second is
-            // the tag string (`_dv1`). Re-derive the literal MessageName
-            // pattern from `body`'s associated structural-pattern conditions.
-            // The simpler path: use the conditions to read the literal sym
-            // value matched in slot 0. If the rule's slot-0 SameQ value
-            // doesn't equal `sym`, skip it.
-            let slot0_literal = rule_conds.iter().find_map(|c| {
-              if let Some(Expr::Comparison {
-                operands,
-                operators,
-              }) = c
-                && operators.len() == 1
-                && matches!(operators[0], ComparisonOp::SameQ)
-                && operands.len() == 2
-                && let Expr::Identifier(name) = &operands[0]
-                && name == &params[0]
-              {
-                Some(operands[1].clone())
-              } else {
-                None
-              }
-            })?;
-            if !matches!(&slot0_literal, Expr::Identifier(s) if s == &sym) {
-              return None;
-            }
-            // Slot 1 is the tag string (or symbol). It's matched the same
-            // way; pull its literal value out of the conditions.
-            let slot1_literal = rule_conds.iter().find_map(|c| {
-              if let Some(Expr::Comparison {
-                operands,
-                operators,
-              }) = c
-                && operators.len() == 1
-                && matches!(operators[0], ComparisonOp::SameQ)
-                && operands.len() == 2
-                && let Expr::Identifier(name) = &operands[0]
-                && name == &params[1]
-              {
-                Some(operands[1].clone())
-              } else {
-                None
-              }
-            })?;
-            Some(rule_delayed_expr(
-              call(
-                "HoldPattern",
-                vec![call("MessageName", vec![slot0_literal, slot1_literal])],
-              ),
-              body.clone(),
-            ))
-          },
-        )
-        .collect();
-      return Some(Ok(Expr::List(rules.into())));
+      return Some(Ok(listed_rules(&rules)));
     }
-    // NValues[sym] — read the rules registered via `N[sym, …] = value`
-    // (stored in N_VALUES under sym), formatted with HoldPattern wrappers.
+    // The rules `N[sym, …] = value` made.
     "NValues" if args.len() == 1 => {
-      let head = match &args[0] {
-        Expr::Identifier(s) => s.clone(),
-        _ => return Some(Ok(Expr::List(vec![].into()))),
+      let rules = match &args[0] {
+        Expr::Identifier(sym) | Expr::Constant(sym) => n_values(sym),
+        _ => Vec::new(),
       };
-      let rules: Vec<Expr> = crate::evaluator::assignment::N_VALUES.with(|m| {
-        m.borrow().get(&head).map_or_default(|entries| {
-          entries
-            .iter()
-            .map(|(lhs, rhs)| {
-              rule_delayed_expr(call1("HoldPattern", lhs.clone()), rhs.clone())
-            })
-            .collect()
-        })
-      });
-      return Some(Ok(Expr::List(rules.into())));
+      return Some(Ok(listed_rules(&rules)));
     }
     "SubValues" if args.len() == 1 => {
-      let head = match &args[0] {
-        Expr::Identifier(s) => s.clone(),
-        _ => return Some(Ok(Expr::List(vec![].into()))),
+      let rules = match &args[0] {
+        Expr::Identifier(sym) | Expr::Constant(sym) => sub_values(sym),
+        _ => Vec::new(),
       };
-      let rules: Vec<Expr> =
-        crate::evaluator::assignment::SUB_VALUES.with(|m| {
-          m.borrow().get(&head).map_or_default(|entries| {
-            entries
-              .iter()
-              .map(|(lhs, rhs)| {
-                rule_delayed_expr(
-                  call1("HoldPattern", lhs.clone()),
-                  rhs.clone(),
-                )
-              })
-              .collect()
-          })
-        });
-      return Some(Ok(Expr::List(rules.into())));
+      return Some(Ok(listed_rules(&rules)));
     }
     "FormatValues" if args.len() == 1 => {
-      let head = match &args[0] {
-        Expr::Identifier(s) => s.clone(),
-        _ => return Some(Ok(Expr::List(vec![].into()))),
+      let rules = match &args[0] {
+        Expr::Identifier(sym) | Expr::Constant(sym) => format_values(sym),
+        _ => Vec::new(),
       };
-      let rules: Vec<Expr> =
-        crate::evaluator::assignment::FORMAT_VALUES.with(|m| {
-          m.borrow().get(&head).map_or_default(|entries| {
-            entries
-              .iter()
-              .map(|(form, lhs, rhs)| {
-                // OutputForm rules use the LHS pattern verbatim;
-                // box-form rules wrap the LHS in
-                // `MakeBoxes[lhs, FORM]` (Wolfram's canonical form).
-                let pattern_inner = if form == "OutputForm" {
-                  lhs.clone()
-                } else {
-                  call(
-                    "MakeBoxes",
-                    vec![lhs.clone(), Expr::Identifier(form.clone())],
-                  )
-                };
-                rule_delayed_expr(
-                  call1("HoldPattern", pattern_inner),
-                  rhs.clone(),
-                )
-              })
-              .collect()
-          })
-        });
-      return Some(Ok(Expr::List(rules.into())));
+      return Some(Ok(listed_rules(&rules)));
     }
     // DefaultValues exposes the built-in identity elements used by
     // Optional/OneIdentity pattern matching: Plus → 0, Times → 1, and
@@ -1544,177 +1424,28 @@ pub fn dispatch_predicate_functions(
           )],
           _ => vec![],
         };
-        // User-installed defaults: `Default[sym, n] = v` is stored as a
-        // DownValue on `Default` itself. Walk FUNC_DEFS["Default"] and pull
-        // the entries whose first slot literally equals `sym`.
-        let func_defs = crate::FUNC_DEFS
-          .with(|m| m.borrow().get("Default").cloned().unwrap_or_default());
-        let slot_literal_for =
-          |conds: &[Option<Expr>], param: &str| -> Option<Expr> {
-            conds.iter().find_map(|c| {
-              if let Some(Expr::Comparison {
-                operands,
-                operators,
-              }) = c
-                && operators.len() == 1
-                && matches!(operators[0], ComparisonOp::SameQ)
-                && operands.len() == 2
-                && let Expr::Identifier(name) = &operands[0]
-                && name == param
-              {
-                Some(operands[1].clone())
-              } else {
-                None
-              }
-            })
-          };
-        for stored in &func_defs {
-          let (params, conds, _, _, _, body) = stored.parts();
-          // Default's first slot is the symbol literal (matched as SameQ).
-          let Some(slot0) = slot_literal_for(conds, &params[0]) else {
-            continue;
-          };
-          if !matches!(&slot0, Expr::Identifier(s) if s == sym) {
-            continue;
-          }
-          // Reconstruct the pattern as Default[sym] / Default[sym, n] /
-          // Default[sym, n, m] depending on how many slots were captured.
-          let mut pat_args = vec![slot0];
-          for p in params.iter().skip(1) {
-            if let Some(lit) = slot_literal_for(conds, p) {
-              pat_args.push(lit);
-            }
-          }
-          let pattern = call("Default", pat_args);
-          values.push(rule(pattern, body.clone()));
+        values
+          .extend(user_default_values(sym).iter().map(WrittenRule::to_rule));
+        // The options are default values too, except where a ReadProtected
+        // built-in symbol hides them.
+        if let Some((options, _)) = options_of(sym)
+          && (crate::FUNC_OPTIONS.with(|m| m.borrow().contains_key(sym))
+            || !crate::evaluator::attributes::get_builtin_attributes(sym)
+              .contains(Attributes::ReadProtected))
+        {
+          let options = Expr::List(options.into());
+          values.push(rule(call1("Options", id_expr(sym)), options));
         }
         return Some(Ok(Expr::List(values.into())));
       }
       return Some(Ok(Expr::List(vec![].into())));
     }
     "DownValues" if args.len() == 1 => {
-      if let Expr::Identifier(sym) = &args[0] {
-        let func_defs = crate::FUNC_DEFS
-          .with(|m| m.borrow().get(sym).cloned().unwrap_or_default());
-        // Memoized literal-argument values (stored in MEMO_VALUES, not
-        // FUNC_DEFS) are reconstructed here as HoldPattern[f[args]] :> value
-        // rules so DownValues still reports them.
-        let memo_rules: Vec<Expr> = crate::MEMO_VALUES.with(|m| {
-          m.borrow().get(sym).map_or_default(|cache| {
-            // In canonical order of the left-hand sides, as Wolfram lists
-            // its hashed literal definitions.
-            let mut entries: Vec<_> = cache.values().collect();
-            crate::functions::list_helpers_ast::stable_sort_by(
-              &mut entries,
-              |(a, _), (b, _)| {
-                crate::functions::list_helpers_ast::sorting::canonical_cmp(
-                  &call(sym.as_str(), a.clone()),
-                  &call(sym.as_str(), b.clone()),
-                )
-              },
-            );
-            entries
-              .into_iter()
-              .map(|(arg_exprs, value)| {
-                rule_delayed_expr(
-                  call1("HoldPattern", call(sym.as_str(), arg_exprs.clone())),
-                  value.clone(),
-                )
-              })
-              .collect()
-          })
-        });
-        if func_defs.is_empty() && memo_rules.is_empty() {
-          return Some(Ok(Expr::List(vec![].into())));
-        }
-        // TagSet/TagSetDelayed definitions are also stored in FUNC_DEFS so
-        // the usual dispatch picks them up, but they belong to UpValues,
-        // not DownValues of the outer head. Collect (params, heads) pairs
-        // for every UPVALUES entry whose outer_func matches this symbol,
-        // then filter those entries out below.
-        let upvalue_keys: std::collections::HashSet<(
-          Vec<String>,
-          Vec<Option<String>>,
-        )> = crate::UPVALUES.with(|m| {
-          let defs = m.borrow();
-          let mut keys = std::collections::HashSet::new();
-          for entries in defs.values() {
-            for (outer, params, _, _, heads, _, _, _) in entries {
-              if outer == sym {
-                keys.insert((params.clone(), heads.clone()));
-              }
-            }
-          }
-          keys
-        });
-        let rules: Vec<Expr> = func_defs
-          .iter()
-          .map(crate::evaluator::stored_rule::StoredRule::parts)
-          .filter(|(params, _, _, heads, _, _)| {
-            !upvalue_keys.contains(&(params.clone(), heads.clone()))
-          })
-          .map(|(params, conds, _defaults, heads, blank_types, body)| {
-            // List-pattern params (`_lp{i}`) are lowered to a single param with
-            // a synthetic condition; reconstruct the surface `{…}` pattern,
-            // un-substitute the `Part[_lp, i]` element accessors in the body,
-            // and re-attach any `/;` guard.
-            let (pattern_args, display_body) =
-              crate::evaluator::assignment::reconstruct_list_downvalue(
-                params,
-                conds,
-                heads,
-                blank_types,
-                body,
-              )
-              .unwrap_or_else(|| {
-                let args: Vec<Expr> = (0..params.len())
-                  .map(|i| {
-                    // Check if this param has a literal-match condition (SameQ)
-                    if let Some(Some(Expr::Comparison {
-                      operands,
-                      operators,
-                    })) = conds.get(i)
-                      && operators
-                        .iter()
-                        .any(|op| matches!(op, ComparisonOp::SameQ))
-                      && let Some(literal_val) = operands.get(1)
-                    {
-                      return literal_val.clone();
-                    }
-                    crate::evaluator::assignment::downvalue_param_pattern(
-                      params,
-                      conds,
-                      heads,
-                      blank_types,
-                      i,
-                    )
-                  })
-                  .collect();
-                // A rule's `/;` guard has no parameter slot of its own; put
-                // it back on the body so the rule prints — and replays
-                // through `DownValues[f] = …` — as it was written. The
-                // list-pattern reconstruction above does this itself, having
-                // to un-substitute the guard's element accessors first.
-                let guarded =
-                  crate::evaluator::assignment::attach_trailing_guards(
-                    params,
-                    conds,
-                    body.clone(),
-                  );
-                (args, guarded)
-              });
-            rule_delayed_expr(
-              call1("HoldPattern", call(sym.as_str(), pattern_args)),
-              display_body,
-            )
-          })
-          .collect();
-        // Literal definitions come before the pattern ones.
-        let mut all = memo_rules;
-        all.extend(rules);
-        return Some(Ok(Expr::List(all.into())));
-      }
-      return Some(Ok(Expr::List(vec![].into())));
+      let rules = match &args[0] {
+        Expr::Identifier(sym) | Expr::Constant(sym) => down_values(sym),
+        _ => Vec::new(),
+      };
+      return Some(Ok(listed_rules(&rules)));
     }
     // `Language`ExtendedFullDefinition[sym]` gathers every kind of
     // definition attached to `sym` into one inert expression, which
@@ -1722,70 +1453,31 @@ pub fn dispatch_predicate_functions(
     // whole behavior onto a new one — `Language`ExtendedFullDefinition[b] =
     // Language`ExtendedFullDefinition[a] /. a -> b` — is how object systems
     // written in the Wolfram Language derive a type from a parent type.
-    "Language`ExtendedFullDefinition" if args.len() == 1 => {
-      let Expr::Identifier(sym) = &args[0] else {
-        return Some(Ok(unevaluated(name, args)));
+    "Language`ExtendedDefinition" | "Language`ExtendedFullDefinition"
+      if args.len() == 1 =>
+    {
+      let full = name == "Language`ExtendedFullDefinition";
+      let items = match &args[0] {
+        Expr::List(items) if full => items.as_slice(),
+        item => std::slice::from_ref(item),
       };
-      let mut sections: Vec<Expr> = Vec::new();
-      for head in DEFINITION_SECTIONS {
-        // Most section heads hold their argument, but `Options` does not:
-        // handed a symbol that owns a value it would report the options of
-        // that value (`Options[3]`). `Unevaluated` keeps the symbol itself
-        // as the subject, which is what a definition listing is about.
-        let subject = Expr::Identifier(sym.clone());
-        let subject = if crate::evaluator::core_eval::holds_argument_at(head, 0)
-        {
-          subject
-        } else {
-          call1("Unevaluated", subject)
-        };
-        let value = match crate::evaluator::evaluate_expr_to_expr(&call1(
-          head, subject,
-        )) {
-          Ok(value) => value,
-          Err(e) => return Some(Err(e)),
-        };
-        sections.push(rule_expr(id_expr(head), value));
-      }
-      return Some(Ok(call1(
-        "Language`DefinitionList",
-        rule_expr(
-          call1("HoldForm", Expr::Identifier(sym.clone())),
-          Expr::List(sections.into()),
-        ),
+      let symbols: Vec<String> = items
+        .iter()
+        .filter_map(|item| match item {
+          Expr::Identifier(sym) => Some(sym.clone()),
+          _ => None,
+        })
+        .collect();
+      return Some(Ok(crate::evaluator::definitions::definition_list(
+        &symbols, full,
       )));
     }
     "UpValues" if args.len() == 1 => {
-      if let Expr::Identifier(sym) | Expr::Constant(sym) = &args[0] {
-        let up_defs = crate::UPVALUES
-          .with(|m| m.borrow().get(sym).cloned().unwrap_or_default());
-        if up_defs.is_empty() {
-          return Some(Ok(Expr::List(vec![].into())));
-        }
-        // Return a list of RuleDelayed expressions using the original LHS and body
-        let rules: Vec<Expr> = up_defs
-          .iter()
-          .map(
-            |(
-              _outer_func,
-              _params,
-              _conds,
-              _defaults,
-              _heads,
-              _body,
-              orig_lhs,
-              orig_body,
-            )| {
-              rule_delayed_expr(
-                call1("HoldPattern", orig_lhs.clone()),
-                orig_body.clone(),
-              )
-            },
-          )
-          .collect();
-        return Some(Ok(Expr::List(rules.into())));
-      }
-      return Some(Ok(Expr::List(vec![].into())));
+      let rules = match &args[0] {
+        Expr::Identifier(sym) | Expr::Constant(sym) => up_values(sym),
+        _ => Vec::new(),
+      };
+      return Some(Ok(listed_rules(&rules)));
     }
     // FullForm - returns full form representation (unevaluated)
     "FullForm" if args.len() == 1 => {
@@ -3024,21 +2716,6 @@ fn known_contexts() -> Vec<String> {
   contexts.dedup();
   contexts
 }
-
-/// The kinds of definition `Language`ExtendedFullDefinition` carries, in the
-/// order they are installed: values first, then the option and message
-/// tables, and attributes last so a copied `Protected` cannot lock the
-/// symbol before the rest arrives.
-pub(crate) const DEFINITION_SECTIONS: &[&str] = &[
-  "OwnValues",
-  "DownValues",
-  "SubValues",
-  "UpValues",
-  "DefaultValues",
-  "Options",
-  "Messages",
-  "Attributes",
-];
 
 /// The option names `Options[obj, spec]` asks for: one symbol, or a list
 /// of them (`Options[obj, {a, b}]`), answered in the order requested.

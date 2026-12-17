@@ -5970,17 +5970,18 @@ mod extended_full_definition {
            Options[f] = {"o" -> 1};
            f::u = "d";
            SetAttributes[f, Listable];
-           ToString[Language`ExtendedFullDefinition[f], InputForm]"#
+           ToString[Language`ExtendedDefinition[f], InputForm]"#
       )
       .unwrap(),
       "Language`DefinitionList[HoldForm[f] -> \
        {OwnValues -> {}, \
-       DownValues -> {HoldPattern[f[x_]] :> x^2}, \
        SubValues -> {HoldPattern[f[a][b]] :> a - b}, \
        UpValues -> {}, \
-       DefaultValues -> {HoldPattern[Default[f]] :> 0}, \
-       Options -> {\"o\" -> 1}, \
-       Messages -> {HoldPattern[f::u] :> \"d\"}, \
+       DownValues -> {HoldPattern[f[x_]] :> x^2}, \
+       NValues -> {}, FormatValues -> {}, \
+       DefaultValues -> {HoldPattern[Default[f]] -> 0, \
+       HoldPattern[Options[f]] -> {\"o\" -> 1}}, \
+       Messages -> {HoldPattern[f::u] -> \"d\"}, \
        Attributes -> {Listable}}]"
     );
   }

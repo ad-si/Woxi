@@ -3015,7 +3015,7 @@ pub(crate) fn user_n_value(
       name: "N".to_string(),
       args: vec![expr.clone(), candidate.clone()].into(),
     };
-    for (lhs, rhs) in &entries {
+    for (lhs, rhs, _) in &entries {
       let Expr::FunctionCall { name, args } = lhs else {
         continue;
       };

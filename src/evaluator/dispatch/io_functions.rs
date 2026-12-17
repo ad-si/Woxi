@@ -1341,7 +1341,11 @@ fn get_path_option(opts: &[Expr]) -> Vec<String> {
 pub(crate) fn evaluate_file(
   path: &std::path::Path,
 ) -> Option<Result<Expr, InterpreterError>> {
-  let content = std::fs::read_to_string(path).ok()?;
+  let bytes = std::fs::read(path).ok()?;
+  if crate::evaluator::saved_state::is_state_file(&bytes) {
+    return Some(Ok(load_state_file(&bytes, path)));
+  }
+  let content = String::from_utf8(bytes).ok()?;
   // The read file is the input file for the duration of the read, so
   // `$InputFileName` must point at it and not at the enclosing script.
   let _input_file_name = InputFileNameGuard::install(path);
@@ -1365,6 +1369,164 @@ pub(crate) fn evaluate_file(
     }
     other => other,
   })
+}
+
+/// Load the definitions `DumpSave` wrote to the file at `path`.
+#[cfg(not(target_arch = "wasm32"))]
+fn load_state_file(bytes: &[u8], path: &std::path::Path) -> Expr {
+  use crate::evaluator::saved_state::{Unreadable, load_state};
+  match load_state(bytes) {
+    Ok(()) => {}
+    Err(Unreadable::OtherVersion) => crate::emit_message(&format!(
+      "DumpGet::bgver: File {} has been written by another version of \
+       DumpSave and cannot be loaded.",
+      path.display()
+    )),
+    Err(Unreadable::Corrupted) => crate::emit_message(&format!(
+      "DumpGet::bgcor: Binary file {} is corrupted.",
+      path.display()
+    )),
+  }
+  // Like Wolfram, whose `Get` does not give `$Failed` here.
+  null_expr()
+}
+
+/// `DumpSave[file, spec]`: write what `spec` names — symbols, their names,
+/// contexts or a list of these, every symbol of the session without it — to
+/// a file that `Get` loads quickly.
+#[cfg(not(target_arch = "wasm32"))]
+fn dump_save(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  use crate::evaluator::{contexts, definitions, saved_state};
+  let unchanged = || Ok(unevaluated("DumpSave", args));
+  let Expr::String(filename) = &args[0] else {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DumpSave::string: String expected at position 1 in ",
+      &unevaluated("DumpSave", args),
+      ".",
+    ));
+    return unchanged();
+  };
+  let items: &[Expr] = match args.get(1) {
+    None => &[],
+    Some(Expr::List(items)) => &items.to_vec(),
+    Some(item) => std::slice::from_ref(item),
+  };
+  let mut symbols = Vec::new();
+  let mut saved_contexts = Vec::new();
+  for item in items {
+    match item {
+      Expr::String(name) if name.ends_with('`') => {
+        saved_contexts.push(contexts::expand_alias(name));
+      }
+      Expr::String(name) if name.contains(['*', '@']) => {
+        crate::emit_message(&format!(
+          "List::cxt: Invalid context specified at position 1 in {{{name}}}. \
+           A context must consist of valid symbol names separated by and \
+           ending with `."
+        ));
+        return unchanged();
+      }
+      Expr::String(_) | Expr::Identifier(_) | Expr::Constant(_) => {}
+      other => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "DumpSave::bsnosym: ",
+          other,
+          " is not defined as a symbol or a context.",
+        ));
+        return unchanged();
+      }
+    }
+    // Every accepted item names something.
+    let _ = definitions::named_symbols(item, &mut symbols);
+  }
+  if args.len() == 1 {
+    symbols = contexts::known_symbols()
+      .into_iter()
+      .filter(|(context, _)| context != "System`")
+      .map(|(context, name)| contexts::full_name(&context, &name))
+      .collect();
+    saved_contexts = crate::current_context_path();
+    saved_contexts.retain(|c| c != "System`" && c != "Global`");
+  }
+  let state = saved_state::write_state(&symbols, &saved_contexts);
+  if std::fs::write(crate::vfs::resolve(filename), state).is_err() {
+    crate::emit_message(&format!("DumpSave::noopen: Cannot open {filename}."));
+    return unchanged();
+  }
+  if args.len() == 1 {
+    return Ok(bool_expr(true));
+  }
+  let saved = crate::evaluator::evaluate_expr_to_expr(&Expr::List(
+    items.to_vec().into(),
+  ))?;
+  match args.get(2) {
+    Some(wrapper)
+      if !matches!(
+        wrapper,
+        Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
+      ) =>
+    {
+      crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+        func: Box::new(wrapper.clone()),
+        args: vec![saved],
+      })
+    }
+    _ => Ok(saved),
+  }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn save_definitions(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  use crate::evaluator::definitions::{full_definition_text, named_symbols};
+  let is_stream = matches!(&args[0], Expr::FunctionCall { name, .. }
+    if name == "OutputStream" || name == "InputStream");
+  if !is_stream && !matches!(&args[0], Expr::String(_)) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Save::stream: ",
+      &args[0],
+      " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+    ));
+    return Ok(unevaluated("Save", args));
+  }
+  let mut symbols = Vec::new();
+  if let Err(wrong) = named_symbols(&args[1], &mut symbols) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Save::sym: Argument ",
+      &wrong,
+      " at position 2 is expected to be a symbol.",
+    ));
+    return Ok(unevaluated("Save", args));
+  }
+  // The file holds InputForm, which spells messages `f::tag`, in ASCII.
+  let definitions =
+    crate::syntax::rendering_for_to_string(|| full_definition_text(&symbols));
+  let content =
+    format!("{}\n", crate::syntax::ascii_character_escapes(&definitions));
+  let Expr::String(filename) = &args[0] else {
+    return write_string_to_channel(
+      &[args[0].clone(), Expr::String(content)],
+      "",
+      "WriteString",
+    );
+  };
+  if filename == "stdout" {
+    if !crate::is_quiet_print() {
+      print!("{content}");
+    }
+    crate::capture_stdout(content.trim_end());
+    return Ok(null_expr());
+  }
+  use std::io::Write;
+  let written = std::fs::OpenOptions::new()
+    .create(true)
+    .append(true)
+    .open(crate::vfs::resolve(filename))
+    .and_then(|mut file| file.write_all(content.as_bytes()));
+  if written.is_err() {
+    crate::emit_message(&format!("Save::noopen: Cannot open {filename}."));
+    return Ok(fail_expr());
+  }
+  Ok(null_expr())
 }
 
 /// Evaluate Wolfram source, returning its last result — what `Get` yields
@@ -4261,198 +4423,15 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     "WriteLine" if args.len() == 2 => {
       return Some(write_string_to_channel(args, "\n", "WriteLine"));
     }
-    // Save["filename", symbol] or Save["filename", {sym1, sym2, ...}]
-    // Saves symbol definitions (OwnValues, DownValues, Attributes, Options) to a file
+    // Save["file", symbols] — append the definitions of the symbols, and of
+    // what they refer to, to the file.
     #[cfg(not(target_arch = "wasm32"))]
     "Save" if args.len() == 2 => {
-      let filename = match &args[0] {
-        Expr::String(s) => s.clone(),
-        _ => {
-          return Some(Ok(unevaluated("Save", args)));
-        }
-      };
-
-      // Collect symbol names from the second argument (held)
-      let symbols: Vec<String> = match &args[1] {
-        Expr::Identifier(s) => vec![s.clone()],
-        Expr::String(s) => vec![s.clone()],
-        Expr::List(items) => items
-          .iter()
-          .filter_map(|item| match item {
-            Expr::Identifier(s) => Some(s.clone()),
-            Expr::String(s) => Some(s.clone()),
-            _ => None,
-          })
-          .collect(),
-        _ => {
-          return Some(Ok(unevaluated("Save", args)));
-        }
-      };
-
-      // Collect all definition lines for all symbols
-      let mut all_lines: Vec<String> = Vec::new();
-
-      for sym in &symbols {
-        let mut sym_lines: Vec<String> = Vec::new();
-
-        // 1. Attributes (user-set only)
-        let user_attrs =
-          crate::FUNC_ATTRS.with(|m| m.borrow().get(sym).copied());
-        if let Some(attrs) = user_attrs
-          && !attrs.is_empty()
-        {
-          let vals = attrs.to_vec().join(", ");
-          sym_lines.push(format!("Attributes[{sym}] = {{{vals}}}"));
-        }
-
-        // 2. DownValues (function definitions). Includes literal-argument
-        // memoizations (e.g. `f[1] = 42`), which live in MEMO_VALUES.
-        let down_values = crate::down_values_with_memo(sym);
-        if let Some(overloads) = down_values {
-          for rule in &overloads {
-            let (params, conditions, defaults, heads, blank_types, body) =
-              rule.parts();
-            // List-pattern params (`_lp{i}`) reconstruct to a surface `{…}`
-            // pattern with the original element names, body, and `/;` guard.
-            if let Some((pattern_args, display_body)) =
-              crate::evaluator::assignment::reconstruct_list_downvalue(
-                params,
-                conditions,
-                heads,
-                blank_types,
-                body,
-              )
-            {
-              let params_str = pattern_args
-                .iter()
-                .map(expr_to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-              sym_lines.push(format!(
-                "{}[{}] := {}",
-                sym,
-                params_str,
-                expr_to_string(&display_body)
-              ));
-              continue;
-            }
-            let params_str = params
-              .iter()
-              .enumerate()
-              .map(|(i, p)| {
-                // Check if this is a literal-dispatch parameter (_dvN with SameQ condition)
-                if (p.starts_with("_dv") || p.starts_with("_lp"))
-                  && let Some(Some(cond)) = conditions.get(i)
-                  && let Expr::Comparison {
-                    operands,
-                    operators,
-                  } = cond
-                  && operators
-                    .iter()
-                    .any(|op| matches!(op, ComparisonOp::SameQ))
-                  && operands.len() == 2
-                {
-                  // Literal value dispatch: use the value directly
-                  return expr_to_string(&operands[1]);
-                }
-
-                let head = heads.get(i).and_then(|h| h.as_ref());
-                let default = defaults.get(i).and_then(|d| d.as_ref());
-                let condition = conditions.get(i).and_then(|c| c.as_ref());
-
-                let mut param_str = if let Some(h) = head {
-                  format!("{p}_{h}")
-                } else {
-                  format!("{p}_")
-                };
-
-                if let Some(def) = default {
-                  param_str = format!("{}:{}", param_str, expr_to_string(def));
-                }
-
-                if let Some(cond) = condition {
-                  param_str =
-                    format!("{} /; {}", param_str, expr_to_string(cond));
-                }
-
-                param_str
-              })
-              .collect::<Vec<_>>()
-              .join(", ");
-
-            let body_str = expr_to_string(body);
-
-            // Use = for literal-dispatch (all params are _dvN), := otherwise
-            let is_literal_dispatch = params
-              .iter()
-              .all(|p| p.starts_with("_dv") || p.starts_with("_lp"));
-            let assign_op = if is_literal_dispatch { "=" } else { ":=" };
-
-            sym_lines
-              .push(format!("{sym}[{params_str}] {assign_op} {body_str}"));
-          }
-        }
-
-        // 3. OwnValues (variable assignments)
-        let own_value = crate::ENV.with(|e| {
-          let env = e.borrow();
-          env.get(sym).cloned()
-        });
-        if let Some(stored) = own_value {
-          let val_str = match stored {
-            crate::StoredValue::ExprVal(e) => expr_to_string(&e),
-            crate::StoredValue::Raw(val) => val,
-            crate::StoredValue::Association(items) => {
-              let parts: Vec<String> = items
-                .iter()
-                .map(|(k, v)| format!("{} -> {}", k, expr_to_string(v)))
-                .collect();
-              format!("<|{}|>", parts.join(", "))
-            }
-          };
-          sym_lines.push(format!("{sym} = {val_str}"));
-        }
-
-        // 4. Options
-        let options =
-          crate::FUNC_OPTIONS.with(|m| m.borrow().get(sym).cloned());
-        if let Some(opts) = options
-          && !opts.is_empty()
-        {
-          let opts_str = opts
-            .iter()
-            .map(expr_to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-          sym_lines.push(format!("Options[{sym}] = {{{opts_str}}}"));
-        }
-
-        all_lines.extend(sym_lines);
-      }
-
-      // Join definitions with "\n \n" separator and add trailing newline
-      let content = if all_lines.is_empty() {
-        "\n".to_string()
-      } else {
-        format!("{}\n", all_lines.join("\n \n"))
-      };
-
-      if filename == "stdout" {
-        print!("{content}");
-        crate::capture_stdout(content.trim_end());
-      } else {
-        match std::fs::write(crate::vfs::resolve(&filename), &content) {
-          Ok(()) => {}
-          Err(_e) => {
-            crate::emit_message(&format!(
-              "Save::noopen: Cannot open {filename}."
-            ));
-            return Some(Ok(fail_expr()));
-          }
-        }
-      }
-
-      return Some(Ok(null_expr()));
+      return Some(save_definitions(args));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    "DumpSave" if matches!(args.len(), 1..=3) => {
+      return Some(dump_save(args));
     }
     // FileNames[] — list all files in current directory
     // FileNames["pattern"] — list files matching pattern

@@ -2529,9 +2529,10 @@ fn evaluate_function_call_ast_inner(
   // stores upvalues in FUNC_DEFS too (their params start with `_up`), so
   // when the head carries HoldAllComplete we drop those entries before
   // dispatch — DownValues for the same head are still tried as usual.
-  let head_has_hold_all_complete =
-    crate::func_attrs_contains(name, Attributes::HoldAllComplete)
-      || get_builtin_attributes(name).contains(Attributes::HoldAllComplete);
+  // `h /: MakeBoxes[h[x_], form_] := …` is a format value of `h`, no up value.
+  let head_has_hold_all_complete = name != "MakeBoxes"
+    && (crate::func_attrs_contains(name, Attributes::HoldAllComplete)
+      || get_builtin_attributes(name).contains(Attributes::HoldAllComplete));
   // A head can carry thousands of literal rules (the `Subscript[a, b] = …`
   // definitions a notebook saved with its Manipulate). Matching against them
   // all on every call made each further definition and each use quadratic,
@@ -3800,27 +3801,6 @@ fn evaluate_function_call_ast_inner(
     }
     return Ok(null_expr());
   }
-  // Remove[syms...] - fully remove the named symbols (drop env, defs,
-  // attrs, options). Unlike Clear, a Removed symbol is gone from Names.
-  if name == "Remove" {
-    for arg in args {
-      if let Expr::Identifier(sym) = arg {
-        crate::ENV.with(|e| e.borrow_mut().remove(sym));
-        crate::FUNC_DEFS.with(|m| m.borrow_mut().remove(sym));
-        crate::MEMO_VALUES.with(|m| m.borrow_mut().remove(sym));
-        crate::FUNC_ATTRS.with(|m| m.borrow_mut().remove(sym));
-        crate::FUNC_OPTIONS.with(|m| m.borrow_mut().remove(sym));
-        crate::UPVALUES.with(|m| m.borrow_mut().remove(sym));
-        // A Removed symbol stops existing, so its context no longer claims
-        // the name and `Names` no longer reports it — including through the
-        // messages it declared, which go with it.
-        crate::evaluator::contexts::forget_symbol(sym);
-        crate::evaluator::assignment::remove_messages_of(sym);
-      }
-    }
-    return Ok(null_expr());
-  }
-
   // SetOptions[f] (no rules) returns the current options of `f`, matching
   // wolframscript. The variant with option rules is not implemented yet —
   // fall through to the unevaluated form for that case.

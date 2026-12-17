@@ -1737,8 +1737,8 @@ fn try_sub_value_curried_match(
       m.borrow().get(&head).map(|rules| {
         rules
           .iter()
-          .filter(|(lhs, _)| !literal_atoms_rule_out(&actual, lhs))
-          .cloned()
+          .filter(|(lhs, ..)| !literal_atoms_rule_out(&actual, lhs))
+          .map(|(lhs, body, _)| (lhs.clone(), body.clone()))
           .collect()
       })
     })?;

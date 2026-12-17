@@ -2767,8 +2767,8 @@ mod high_level_functions {
     fn set_delayed_variable_dependency() {
       let r = interpret("Clear[a, b]; a := 5; b := a + 1; FullDefinition[b]")
         .unwrap();
-      assert!(r.contains("b = a + 1"), "should contain b: {r}");
-      assert!(r.contains("a = 5"), "should contain a: {r}");
+      assert!(r.contains("b := a + 1"), "should contain b: {r}");
+      assert!(r.contains("a := 5"), "should contain a: {r}");
     }
   }
 

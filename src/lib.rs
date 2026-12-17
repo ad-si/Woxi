@@ -63,9 +63,9 @@ thread_local! {
     // Obsolete package functions that already issued their one-per-session
     // `General::obsfun` warning.
     pub static OBSOLETE_WARNED: crate::epoch::EpochCell<std::collections::HashSet<String>> = crate::epoch::EpochCell::new(std::collections::HashSet::new());
-    // UpValues: tag symbol -> Vec of (outer_func_name, params, conditions, defaults, heads, body, original_lhs, original_body)
+    // UpValues: tag symbol -> its rules
     // Stored by tag symbol; checked during evaluation when a function's arguments contain the tag as head
-    pub static UPVALUES: crate::epoch::EpochCell<HashMap<String, Vec<(String, Vec<String>, Vec<Option<syntax::Expr>>, Vec<Option<syntax::Expr>>, Vec<Option<String>>, syntax::Expr, syntax::Expr, syntax::Expr)>>> = crate::epoch::EpochCell::new(HashMap::new());
+    pub(crate) static UPVALUES: crate::epoch::EpochCell<HashMap<String, Vec<evaluator::symbol_values::UpValue>>> = crate::epoch::EpochCell::new(HashMap::new());
     // Track Part evaluation nesting depth for Part::partd warnings
     static PART_DEPTH: RefCell<usize> = const { RefCell::new(0) };
     // Track evaluation recursion depth for $RecursionLimit enforcement
@@ -2384,13 +2384,10 @@ pub fn get_defined_names() -> Vec<String> {
     }
   });
   FUNC_DEFS.with(|m| {
-    for key in m.borrow().keys() {
-      if !names.contains(key) {
-        names.push(key.clone());
-      }
-    }
+    names.extend(m.borrow().keys().cloned());
   });
   names.sort();
+  names.dedup();
   names
 }
 
@@ -3068,6 +3065,7 @@ pub fn clear_state() {
   evaluator::assignment::USER_PRINT_FORMS.with(|v| v.borrow_mut().clear());
   evaluator::assignment::FORMAT_VALUES.with(|m| m.borrow_mut().clear());
   evaluator::assignment::SUB_VALUES.with(|m| m.borrow_mut().clear());
+  evaluator::assignment::DELAYED_OWN_VALUES.with(|m| m.borrow_mut().clear());
   evaluator::assignment::N_VALUES.with(|m| m.borrow_mut().clear());
   functions::entity_ast::clear_entity_stores();
   // Closes this thread's sockets and stops the threads behind them, so a
@@ -10042,7 +10040,28 @@ fn store_function_definition(
     }
   }
 
+  // The arguments as they were written.
+  let mut written_args: Vec<syntax::Expr> = Vec::new();
+
   for item in inner {
+    match item.as_rule() {
+      Rule::Expression
+      | Rule::ExpressionNoImplicit
+      | Rule::CompoundExpression => {}
+      // Its expression is kept as text.
+      Rule::PatternCondition => {
+        let mut parts = item.clone().into_inner();
+        let name = parts.next().unwrap().as_str().to_owned();
+        let test = syntax::pair_to_expr(parts.next().unwrap());
+        let pattern = syntax::Expr::Pattern {
+          name,
+          head: None,
+          blank_type: 1,
+        };
+        written_args.push(helpers::call("Condition", vec![pattern, test]));
+      }
+      _ => written_args.push(syntax::pair_to_expr(item.clone())),
+    }
     match item.as_rule() {
       Rule::PatternCondition => {
         // PatternCondition = { PatternName ~ "_" ~ "/;" ~ ConditionExpr }
@@ -10271,7 +10290,7 @@ fn store_function_definition(
   // line is read: the head, the pattern variables (symbols of their own in
   // the Wolfram Language), the head constraints and everything in the body.
   // Outside a package every one of these resolves to itself.
-  let (func_name, params, conditions, defaults, heads, body_expr) = {
+  let (func_name, params, conditions, defaults, heads, body_expr, written) = {
     use evaluator::contexts::{resolve, rewrite};
     let rewrite_opt = |e: &Option<syntax::Expr>| e.as_ref().map(rewrite);
     (
@@ -10284,6 +10303,11 @@ fn store_function_definition(
         .map(|h| h.as_ref().map(|h| resolve(h)))
         .collect::<Vec<_>>(),
       rewrite(&body_expr),
+      evaluator::definitions::WrittenRule {
+        lhs: rewrite(&helpers::call(&func_name, written_args)),
+        rhs: rewrite(&body_expr),
+        delayed: true,
+      },
     )
   };
 
@@ -10296,7 +10320,8 @@ fn store_function_definition(
       heads,
       blank_types,
       body_expr,
-    )),
+    ))
+    .written_as(written),
     false,
   );
   Ok(None)
@@ -10373,16 +10398,7 @@ fn execute_tag_unset(pair: Pair<Rule>) {
     let mut should_remove_key = false;
     if let Some(entry) = defs.get_mut(&tag_name) {
       entry.retain(
-        |(
-          _of,
-          rule_params,
-          _conds,
-          _defaults,
-          _heads,
-          body,
-          orig_lhs,
-          _orig_body,
-        )| {
+        |(_of, rule_params, _conds, _defaults, _heads, body, orig_lhs, ..)| {
           let orig_lhs_str = syntax::expr_to_string(orig_lhs);
           if orig_lhs_str == lhs_str {
             removed_entries

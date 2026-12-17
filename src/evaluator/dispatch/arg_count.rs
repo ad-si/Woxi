@@ -379,7 +379,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
       Some((1, 2))
     }
     "Default" => Some((1, 3)),
-    "Definition" => Some((1, 1)),
+    "Definition" => Some((1, usize::MAX)),
     "Delete" => Some((1, 2)),
     "DeleteAdjacentDuplicates" => Some((1, 2)),
     "DeleteCases" => Some((1, 4)),
@@ -1309,6 +1309,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Run" => Some((1, 1)),
     "RunProcess" => Some((1, usize::MAX)),
     "Save" => Some((2, 2)),
+    "DumpSave" => Some((1, 3)),
     "SawtoothWave" => Some((1, 2)),
     "ScalarTripleProduct" => Some((3, 3)),
     "ScalingMatrix" => Some((1, 2)),

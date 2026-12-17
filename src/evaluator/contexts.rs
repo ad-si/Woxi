@@ -210,7 +210,7 @@ pub fn short_name(full_name: &str) -> &str {
 /// Whether `name` is an ordinary user symbol — one that resolution applies
 /// to. Symbols that ship with the language are `System`` symbols and keep
 /// their short name, and so do the `$…` system variables.
-fn is_user_symbol(name: &str) -> bool {
+pub(crate) fn is_user_symbol(name: &str) -> bool {
   // A `$`-prefixed name is a symbol like any other — `$state` written inside
   // a package belongs to that package's private context, not to `Global``.
   // The built-in check below is what keeps `$Context`, `$Path` and the rest
@@ -291,21 +291,18 @@ pub(crate) fn create_symbol(full_name: &str) {
   let own_context = context_of(full_name);
   let mut visible = crate::current_context_path();
   visible.push("Global`".to_string());
-  let mut others: Vec<String> = created_symbols()
-    .iter()
-    .filter(|other| short_name(other) == bare && **other != full_name)
-    .map(|other| context_of(other))
-    .collect();
-  // Symbols that predate any context live in Global`.
-  if own_context != "Global`"
-    && crate::get_defined_names().iter().any(|n| n == bare)
-  {
-    others.push("Global`".to_string());
+  if !visible.contains(&own_context) {
+    return;
   }
-  others.retain(|ctx| visible.contains(ctx));
+  let mut others: Vec<String> = visible
+    .into_iter()
+    .filter(|context| {
+      *context != own_context && symbol_exists(&key_for(context, bare))
+    })
+    .collect();
   others.sort();
   others.dedup();
-  if others.is_empty() || !visible.contains(&own_context) {
+  if others.is_empty() {
     return;
   }
   let contexts = std::iter::once(own_context.clone())
@@ -546,25 +543,21 @@ pub fn names_matching_with(
     ),
     None => (None, pattern.clone()),
   };
-  let to_regex = |glob: &str| {
+  let to_regex = |glob: &str, ignore_case: bool| {
     regex::Regex::new(&format!(
-      "^{}$",
-      glob
-        .replace('.', "\\.")
-        .replace('*', ".*")
+      "{}^{}$",
+      if ignore_case { "(?i)" } else { "" },
+      regex::escape(glob)
+        .replace("\\*", ".*")
         .replace('@', "[a-z]+")
     ))
   };
-  let name_regex = if ignore_case {
-    to_regex(&format!("(?i){name_pattern}"))
-  } else {
-    to_regex(&name_pattern)
-  };
+  let name_regex = to_regex(&name_pattern, ignore_case);
   let (Ok(name_re), Some(context_re)) = (
     name_regex,
     match &context_pattern {
       None => Some(None),
-      Some(ctx) => to_regex(ctx).ok().map(Some),
+      Some(ctx) => to_regex(ctx, false).ok().map(Some),
     },
   ) else {
     return Vec::new();
@@ -651,6 +644,16 @@ pub fn rewrite(expr: &Expr) -> Expr {
 /// short name that reads back as it, and its full name otherwise.
 pub fn to_display(expr: &Expr) -> Expr {
   map_symbols(expr, &display_name)
+}
+
+/// The names of the symbols in `expr`, in the order they occur.
+pub(crate) fn symbols_in(expr: &Expr) -> Vec<String> {
+  let names = std::cell::RefCell::new(Vec::new());
+  map_symbols(expr, &|name| {
+    names.borrow_mut().push(name.to_string());
+    name.to_string()
+  });
+  names.into_inner()
 }
 
 /// The head of a call, resolved — including when that head is itself a

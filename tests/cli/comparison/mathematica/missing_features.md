@@ -633,7 +633,6 @@ Woxi does **not** support.
     `MathieuCPrime`, `MathieuCharacteristicA`, `MathieuCharacteristicB`
     (`MathieuS` is supported)
 - Weierstrass auxiliary functions: `WeierstrassSigma`, `WeierstrassZeta`
-- `DumpSave` binary definition files
 - `TrigFactorList`
 - Hundreds of extensible operator symbols without built-in meanings
     (`LeftRightArrow`, `SquareSubset`, `Precedes`, `CupCap`, …)

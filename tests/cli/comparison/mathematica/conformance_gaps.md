@@ -5978,18 +5978,6 @@ TerminatedEvaluation[RecursionLimit]
 
 Woxi returns `2*x` and treats the own-value as a fixed-point substitution.
 
-### `Format` upvalues are stored as UpValues rather than FormatValues
-
-```sh
-wolframscript -code 'c /: Format[c] := "see"; ToString[UpValues[c], InputForm]'  # {}
-woxi eval 'ClearAll[c]; c /: Format[c] := "see"; UpValues[c]'
-# {HoldPattern[Format[c]] :> see}
-```
-
-Wolfram files a `Format` definition made through `/:` under `FormatValues`,
-not `UpValues`, so `UpValues[c]` comes back empty. Woxi has no separate
-`FormatValues` table and reports the rule as an upvalue. The rest of the
-`UpValues` / `TagSet` / `TagUnset` family agrees with wolframscript.
 
 ### `Format[…]` is neither held nor form-aware
 
@@ -6041,19 +6029,6 @@ explicit cell window against it; Woxi checks the window's length
 arithmetically and declines rather than collecting a billion indices. The
 tspec grammar and every window that fits in memory agree with WL exactly.
 
-### `DownValues` drops a `/;` guard on a compound left-hand side
-
-`f[x_] := x^2 /; x > 0` round-trips, but
-`k[(a_. + b_.*x_)^m_., x_Symbol] := … /; FreeQ[…]` reports
-`{HoldPattern[k[…]] :> a + b + m}` with no `/;`. The guard *is* enforced at
-call time — it lives in a per-parameter condition slot the reconstruction
-never re-attaches. This is the single remaining blocker for running Rubi's
-`FixIntRules[]`, which reads `DownValues[Int]`, sees unguarded rules and writes
-them back, destroying the rule base.
-
-A related display-only residue: a trailing-sequence list rule's `DownValues`
-shows `{a_, __}` rather than `{a_, b__}`, because the trailing element's name
-is not recoverable.
 
 ### `ToExpression` of a definition
 
@@ -6175,13 +6150,6 @@ isotope$`); a global function reading a control name is not.
 `Hold[With[{y = 5}, {x = 1}, {x, y}]]` in wolframscript; Woxi renames the
 inner `y` to `y$` because it does not see that the later `{x = 1}` shadows
 the outer `x` in the body.
-
-### `Get` returns raw text
-
-`Get` returns an `Expr::Raw`, so `List @@ Get["PacletInfo.m"]` fails, and
-`System`Private`$InputFileName` is never set, so a package cannot locate its
-own directory. `DumpSave` is unimplemented, so a paclet's MX fast-load path
-can never work.
 
 
 ### A written `Derivative[n, f]` is read as `Derivative[n][f]`
@@ -11302,17 +11270,6 @@ need not be the minimizer wolframscript reports.
   `n^2*(m/n)^(n/2)`; wolframscript writes `(m/n)^(n/2)*n^2`.
 - Numeric PDF/CDF/Quantile values can differ in the last digit.
 
-## A left-hand-side `/;` guard is printed on the right-hand side
-
-```sh
-wolframscript -code 'f[p_] /; p == 1/2 := 2; DownValues[f]'
-# {HoldPattern[f[p_] /; p == 1/2] :> 2}
-woxi eval 'f[p_] /; p == 1/2 := 2; DownValues[f]'
-# {HoldPattern[f[p_]] :> 2 /; p == 1/2}
-```
-
-A rule stores its guard in a trailing condition slot whichever side it was
-written on. The two forms match the same calls; only the printed rule differs.
 
 ## Maximize of `(1 - x)/(Log[1/x] + 1)` on `[0, 1]` is numeric, not `ProductLog`
 
@@ -15232,3 +15189,54 @@ the unit square, wolframscript gives a complete graph without
 reported with `args` instead of `optx`. Distributions and regions from which
 `RandomVariate` and `RandomPoint` cannot draw (`ImplicitRegion`,
 `MultinomialDistribution`) leave `RandomGraph` unevaluated.
+
+## Listing and saving definitions
+
+`DownValues`, `Definition`, `Save` and their relatives print what
+wolframscript prints, with these exceptions:
+
+- The terms of a sum or product of patterns are in another order:
+  `f[d_ + d_. g[x_]] := d; DownValues[f]` is
+  `{HoldPattern[f[g[x_]*(d_.) + (d_)]] :> d}` in wolframscript and
+  `{HoldPattern[f[(d_) + (d_.)*g[x_]]] :> d}` in Woxi.
+- `x /; c := v` is listed as `HoldPattern[x] :> v /; c` instead of
+  `HoldPattern[x /; c] :> v`.
+- `x = Unevaluated[1 + 1]` keeps the `Unevaluated` in `OwnValues[x]`.
+- A held `<|"a" -> y|>` is listed as `Association["a" -> y]` in wolframscript.
+- A held `1/x` after a minus sign is `x^(-1)`: `f[x_] := x^2/3 - 1/x` lists
+  `x^2/3 - x^(-1)`.
+- `Save` does not wrap lines at the page width.
+- Rules whose left sides destructure lists are ordered by a score, not by
+  which of them matches less.
+
+## `Format` and `MakeBoxes` definitions
+
+- `Format[h[x_]] := "a"; ToString[h[7]]` is `a` in wolframscript and `h[7]`
+  in Woxi, which applies the rule only to boxes. For the same reason
+  `TeXForm[h[1]]` ignores a `MakeBoxes` definition of `h`.
+- `FormatValues[h] = {HoldPattern[h[x_]] :> "H"}` also makes the rule for
+  `MakeBoxes` that belongs to `Format[h[x_]] := "H"`.
+- `Format[h[x_], TeXForm] := "a"; FormatValues[h]` is
+  `{HoldPattern[\text{a}] :> "a"}` in wolframscript, where the listing is
+  itself formatted with the new rule.
+- `h /: MakeBoxes[h[x_], f_] := …` and `Format[h[x_]] := …` replace each
+  other's rule for the boxes in wolframscript. Woxi keeps both, and `Format`
+  wins.
+- A rule given without a tag, `MakeBoxes[h[x_], StandardForm] := …`, is in
+  `FormatValues[MakeBoxes]` in wolframscript and in `DownValues[MakeBoxes]`
+  in Woxi.
+- `MakeBoxes[b^(-1/3), StandardForm]` has the exponent
+  `RowBox[{RowBox[{"-", "1"}], "/", "3"}]` in wolframscript and
+  `RowBox[{"-", RowBox[{"1", "/", "3"}]}]` in Woxi.
+  `MakeBoxes[b^(1/3), TraditionalForm]` is `RadicalBox["b", "3"]` there.
+- `ToString[Defer[1 + 1], StandardForm]` is the text of a `DisplayForm`
+  instead of a `\!\(\*…\)` escape.
+
+## Up values of several symbols for the same call
+
+`a /: k[a, b] = 1; b /: k[a, b] = 2; k[a, b]` is 1 in wolframscript, which
+tries the up values of the first argument first; in Woxi the later definition
+replaces the copy of the first. `k[h[1], 2] = "down"; h /: k[h[x_], f_] :=
+"up"; k[h[1], 2]` is `up` there and `down` in Woxi; with the two definitions
+the other way round both give `up`. `g /: N[f[g]] = 2` reports
+`TagSet::tagpos` instead of `N::tag`.

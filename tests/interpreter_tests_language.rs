@@ -29,6 +29,7 @@ mod interpreter_tests {
   mod code_parser;
   mod contexts;
   mod control_flow;
+  mod definitions;
   mod evaluation_reuse;
   mod function_application;
   mod function_definitions;
