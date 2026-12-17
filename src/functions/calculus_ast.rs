@@ -28481,6 +28481,10 @@ impl GkOutcome {
   }
 }
 
+/// Evaluations spent on the relative error of an integral that looks small
+/// next to the absolute tolerance.
+const SMALL_VALUE_POINTS: u32 = 2000;
+
 /// Refine the interval with the largest error first, evaluating both
 /// children before choosing the next interval. This avoids concentrating
 /// evaluations at the endpoints of already-converged smooth intervals.
@@ -28533,7 +28537,12 @@ fn adaptive_gk11(
   loop {
     let value: f64 = panels.iter().map(|p| p.value).sum();
     let error: f64 = panels.iter().map(|p| p.error).sum();
-    if error <= tol * (1.0 + value.abs()) {
+    // An estimate far below 1 may have missed a narrow peak, whose traces
+    // show as a large relative error: refine a while before taking it.
+    let size: f64 = panels.iter().map(|p| p.value.abs()).sum();
+    if error <= tol * (1.0 + value.abs())
+      && (error <= tol * size || budget.used.get() > SMALL_VALUE_POINTS)
+    {
       return Some(GkOutcome::of(&panels, true));
     }
     if budget.used.get() + 22 > cap {

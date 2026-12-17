@@ -1920,3 +1920,73 @@ mod deltas_and_steps_over_symbolic_ranges {
     }
   }
 }
+
+mod numeric_integrals_with_peaks_near_an_end {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Round[NIntegrate[E^(-(x - 3)^2), {x, 0, 1000}], 10^-6]",
+        "886217/500000",
+      ),
+      (
+        "Round[NIntegrate[E^(-(x - 3)^2), {x, 0, 200}], 10^-6]",
+        "886217/500000",
+      ),
+      (
+        "Round[NIntegrate[E^(-(x - 3)^2), {x, 0, Infinity}], 10^-6]",
+        "886217/500000",
+      ),
+      (
+        "Round[NIntegrate[E^(-x^2) Cos[x]^2, {x, 0, 1000}], 10^-6]",
+        "303063/500000",
+      ),
+      (
+        "Round[NIntegrate[E^(-(x + 3)^2), {x, -1000, 0}], 10^-6]",
+        "886217/500000",
+      ),
+      (
+        "Round[NIntegrate[E^(-(x - 3)^2/2) x^2, {x, 0, 2000}], 10^-6]",
+        "25065773/1000000",
+      ),
+      (
+        "Round[NIntegrate[1/(1 + (x - 5)^4), {x, 0, 5000}], 10^-6]",
+        "2218777/1000000",
+      ),
+      (
+        "Round[NIntegrate[Sech[x - 2]^2, {x, 0, 1000}], 10^-6]",
+        "491007/250000",
+      ),
+      ("Round[NIntegrate[x E^(-x), {x, 0, 10000}], 10^-6]", "1"),
+      ("Round[NIntegrate[Sin[x], {x, 0, 2 Pi}], 10^-6]", "0"),
+      ("Round[NIntegrate[Sin[x]^3, {x, 0, 4 Pi}], 10^-6]", "0"),
+      (
+        "Round[NIntegrate[10^-12 x^2, {x, 0, 1}]*10^12, 10^-6]",
+        "333333/1000000",
+      ),
+      (
+        "Round[NIntegrate[Cos[x] 10^-20, {x, 0, 1}]*10^20, 10^-6]",
+        "841471/1000000",
+      ),
+      (
+        "Round[NIntegrate[E^(-100 (x - 1/3)^2), {x, 0, 20}], 10^-6]",
+        "35449/200000",
+      ),
+      (
+        "Round[NIntegrate[E^(-(x - 3)^2 - (y - 2)^2), {x, 0, 100}, {y, 0, 100}], 10^-4]",
+        "15671/5000",
+      ),
+      ("NIntegrate[0, {x, 0, 1000}]", "0."),
+      ("Round[NIntegrate[x^3 - x, {x, -1, 1}], 10^-6]", "0"),
+      (
+        "Round[NIntegrate[E^(-x), {x, 20, 1000}]*10^9, 10^-6]",
+        "1030577/500000",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
