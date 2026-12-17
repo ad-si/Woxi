@@ -1441,6 +1441,51 @@ mod gamma_and_beta_integrals {
   }
 }
 
+mod exponentials_cancelling_in_sines {
+  use super::*;
+
+  // Issue 4008: an exponential cancels one of those in the sine.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Integrate[Sin[t] E^(-I t), {t, 0, 2}]",
+        "(1/4 - I) - 1/(4*E^(4*I))",
+      ),
+      (
+        "N[Integrate[Sin[t] E^(-I t), {t, 0, 2}]]",
+        "0.41341090521590296 - 1.189200623826982*I",
+      ),
+      (
+        "N[Integrate[t Sin[t] E^(-I t), {t, 0, 2}]]",
+        "0.23222149851831492 - 1.5851067002619157*I",
+      ),
+      (
+        "Integrate[Sin[2 t] E^(-2 I t), {t, 0, 1}]",
+        "((1 - 4*I) - E^(-4*I))/8",
+      ),
+      ("Integrate[Sin[t] E^(-I t), {t, 0, Pi}]", "(-1/2*I)*Pi"),
+      ("Integrate[Cos[t] E^(-I t), {t, 0, 2 Pi}]", "Pi"),
+      (
+        "Integrate[Sin[t] E^(-2 I t), {t, 0, 2}]",
+        "(-2 + 3/E^(2*I) - E^(-6*I))/6",
+      ),
+      (
+        "Integrate[Cos[3 t] E^(3 I t), {t, 0, x}]",
+        "(I - I*E^((6*I)*x) + 6*x)/12",
+      ),
+      ("Integrate[t E^(-I t), {t, 0, 2}]", "-1 + (1 + 2*I)/E^(2*I)"),
+      ("Integrate[Sinh[t] E^(-t), {t, 0, 2}]", "(3 + E^(-4))/4"),
+      ("Integrate[Sinh[t] E^(-t), t]", "1/(4*E^(2*t)) + t/2"),
+      ("Integrate[Cosh[2 t] E^(2 t), {t, 0, 1}]", "(3 + E^4)/8"),
+      ("Integrate[t Sinh[t] E^(-t), {t, 0, 2}]", "7/8 + 5/(8*E^4)"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 mod primitives_of_exponentials_times_hyperbolic_sines {
   use super::*;
 
