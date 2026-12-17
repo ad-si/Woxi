@@ -386,12 +386,17 @@ More samples of the order: `a + b + Sin[a]` is `a+sin(a)+b`, `3 + a + Cos[b]`
 is `a+cos(b)+3`, and `Cos[x] + Sin[x] + Tan[x]` is `sin(x)+cos(x)+tan(x)`.
 
 Terms that tie in `TraditionalFormDump`ordplus` (the same variables to the
-same powers) keep the order of the older typesetting, which is only known
-from samples: partial fractions read `1/x`, `1/(x + 2)`, `1/(x - 1)`
-(stored Demonstration output). Woxi sorts tied terms of equal power by the
-canonical order of their boxes less the numeric coefficient, which
-reproduces those samples; other ties (`1/(x + 1) + 1/(x + 2)`,
-`Sin[x] + Sin[2 x]`) are unverified.
+same powers) go by the canonical order of their boxes less the numeric
+coefficient, and partial fractions in one variable keep their canonical order
+with the first one moved to the end. Both rules come from samples. With mixed
+powers of shifted variables Wolfram orders some terms differently:
+
+```sh
+# 1/(x+1)^2 + 1/(x+2), Woxi: 1/(x+2) + 1/(x+1)^2
+wolframscript -code 'ToBoxes[1/(x + 1)^2 + 1/(x + 2), TraditionalForm]'
+# 1/(x+3) + 1/(x+1)^2 + 1/(x+2), Woxi: 1/(x+3) + 1/(x+2) + 1/(x+1)^2
+wolframscript -code 'ToBoxes[1/(x + 1)^2 + 1/(x + 2) + 1/(x + 3), TraditionalForm]'
+```
 
 ### TeXForm writes a rational exponent's quotient with a `\left.` bar
 
@@ -15015,4 +15020,19 @@ Solve[x E^(-x^2) == 1, x]
   Wolfram: {{x -> -I*Sqrt[ProductLog[-2]/2]}}
 Solve[{x Log[x] + y == 1, y == 0}, {x, y}]
   Wolfram: {{x -> ProductLog[1]^(-1), y -> 0}}
+```
+
+## Order of strings that differ in their whitespace
+
+`Order` of two strings matches wolframscript on random strings of listed and
+unlisted characters. Of 2,500 random pairs full of spaces, tabs and newlines, 8
+differ: where the letters tie and the whitespace stands at different places.
+
+```text
+Order["A ", "\[CapitalAGrave]+ "]
+  Wolfram: 1
+  Woxi:    -1
+Order["2\n", "2.\n"]
+  Wolfram: 1
+  Woxi:    -1
 ```

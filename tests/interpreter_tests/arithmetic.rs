@@ -10118,6 +10118,11 @@ mod cases {
       order("-1/(2 x^2) - 11/(4 x) + 2/(x - 1) + 3/(4 (x + 2))"),
       ["x^2", "x", "x+2", "x-1"]
     );
+    assert_eq!(order("2/(x - 1) + 3/(x + 3) + 4"), ["x+3", "x-1"]);
+    assert_eq!(
+      order("1/(x - 1) + 1/(x + 2) + 1/(x + 3)"),
+      ["x+2", "x+3", "x-1"]
+    );
     // The numerators play no part.
     assert_eq!(order("7/(x - 1) + 1/(5 (x + 3))"), ["x+3", "x-1"]);
     assert_eq!(

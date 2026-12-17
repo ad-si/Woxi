@@ -4119,7 +4119,7 @@ fn scaled_sum_vs_symbol_order(
   };
   // Ordering of the sum relative to the symbol.
   let sum_vs_symbol =
-    match crate::functions::list_helpers_ast::wolfram_string_order(t, &sym) {
+    match crate::functions::list_helpers_ast::rendered_form_order(t, &sym) {
       o if o > 0 => Ordering::Less,
       o if o < 0 => Ordering::Greater,
       _ if top_coeff < 0.0 => Ordering::Less,
@@ -5013,9 +5013,8 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       if let Some(cname) = constant_symbol_name(&none_base) {
         let (_, pair_base) = decompose_term(pair_term);
         if let Some(pv) = extract_earliest_variable(&pair_base) {
-          let ord = crate::functions::list_helpers_ast::wolfram_string_order(
-            cname, &pv,
-          );
+          let ord =
+            crate::functions::list_helpers_ast::rendered_form_order(cname, &pv);
           if ord != 0 {
             let const_first = ord > 0;
             return if const_first == a_has_pairs {
@@ -5165,9 +5164,8 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         if let Some(cname) = constant_symbol_name(cbase)
           && let Some(ov) = extract_earliest_variable(obase)
         {
-          let ord = crate::functions::list_helpers_ast::wolfram_string_order(
-            cname, &ov,
-          );
+          let ord =
+            crate::functions::list_helpers_ast::rendered_form_order(cname, &ov);
           if ord != 0 {
             let const_first = ord > 0;
             return if const_first == a_is_const {
@@ -5217,13 +5215,13 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       let fn_a = extract_primary_fn_name(&base_a);
       let fn_b = extract_primary_fn_name(&base_b);
       if let (Some(ref na), Some(ref nb)) = (fn_a, fn_b) {
-        let cmp = match crate::functions::list_helpers_ast::wolfram_string_order(
-          na, nb,
-        ) {
-          0 => std::cmp::Ordering::Equal,
-          ord if ord > 0 => std::cmp::Ordering::Less,
-          _ => std::cmp::Ordering::Greater,
-        };
+        let cmp =
+          match crate::functions::list_helpers_ast::rendered_form_order(na, nb)
+          {
+            0 => std::cmp::Ordering::Equal,
+            ord if ord > 0 => std::cmp::Ordering::Less,
+            _ => std::cmp::Ordering::Greater,
+          };
         if cmp != std::cmp::Ordering::Equal {
           return cmp;
         }
@@ -5495,7 +5493,7 @@ fn call_head_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     (true, false) => std::cmp::Ordering::Greater,
     (false, true) => std::cmp::Ordering::Less,
     (false, false) => {
-      match crate::functions::list_helpers_ast::wolfram_string_order(a, b) {
+      match crate::functions::list_helpers_ast::rendered_form_order(a, b) {
         0 => std::cmp::Ordering::Equal,
         ord if ord > 0 => std::cmp::Ordering::Less,
         _ => std::cmp::Ordering::Greater,
@@ -6136,7 +6134,7 @@ fn wl_arg_order_pass(
     return ra.cmp(&rb);
   }
   let by_name = |x: &str, y: &str| -> Ordering {
-    match crate::functions::list_helpers_ast::wolfram_string_order(x, y) {
+    match crate::functions::list_helpers_ast::rendered_form_order(x, y) {
       0 => Ordering::Equal,
       o if o > 0 => Ordering::Less,
       _ => Ordering::Greater,
@@ -6527,7 +6525,7 @@ fn extract_primary_fn_name(e: &Expr) -> Option<String> {
         if let Some(n) = extract_primary_fn_name(arg) {
           best = Some(match best {
             Some(b)
-              if crate::functions::list_helpers_ast::wolfram_string_order(
+              if crate::functions::list_helpers_ast::rendered_form_order(
                 &b, &n,
               ) < 0 =>
             {
@@ -6558,8 +6556,7 @@ fn extract_primary_fn_name(e: &Expr) -> Option<String> {
       let r = extract_primary_fn_name(right);
       match (l, r) {
         (Some(a), Some(b)) => Some(
-          if crate::functions::list_helpers_ast::wolfram_string_order(&a, &b)
-            < 0
+          if crate::functions::list_helpers_ast::rendered_form_order(&a, &b) < 0
           {
             a
           } else {
@@ -7667,10 +7664,10 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       x.partial_cmp(y).unwrap_or(Ordering::Equal)
     }
     (Expr::String(x), Expr::String(y)) => {
-      crate::functions::list_helpers_ast::text_string_cmp(x, y)
+      crate::functions::list_helpers_ast::wolfram_string_cmp(x, y)
     }
     (Expr::Identifier(x), Expr::Identifier(y)) => {
-      let ord = crate::functions::list_helpers_ast::wolfram_string_order(x, y);
+      let ord = crate::functions::list_helpers_ast::rendered_form_order(x, y);
       if ord > 0 {
         Ordering::Less
       } else if ord < 0 {
@@ -7680,7 +7677,7 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       }
     }
     (Expr::Constant(x), Expr::Constant(y)) => {
-      let ord = crate::functions::list_helpers_ast::wolfram_string_order(x, y);
+      let ord = crate::functions::list_helpers_ast::rendered_form_order(x, y);
       if ord > 0 {
         Ordering::Less
       } else if ord < 0 {
@@ -7693,7 +7690,7 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     // (Wolfram doesn't separate these by type in Times ordering)
     (Expr::Constant(x), Expr::Identifier(y))
     | (Expr::Identifier(x), Expr::Constant(y)) => {
-      let ord = crate::functions::list_helpers_ast::wolfram_string_order(x, y);
+      let ord = crate::functions::list_helpers_ast::rendered_form_order(x, y);
       if ord > 0 {
         Ordering::Less
       } else if ord < 0 {
@@ -8549,7 +8546,7 @@ fn order_factor_vs_additive(
   let ord = if matches!(fb, Expr::Identifier(_) | Expr::Constant(_))
     && matches!(hb, Expr::Identifier(_) | Expr::Constant(_))
   {
-    crate::functions::list_helpers_ast::wolfram_string_order(
+    crate::functions::list_helpers_ast::rendered_form_order(
       &expr_to_string(&fb),
       &expr_to_string(&hb),
     )
@@ -9161,8 +9158,8 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     && na != nb
   {
     let (na, nb) = (na.as_str(), nb.as_str());
-    // wolfram_string_order returns 1 when the first name comes first.
-    let ord = crate::functions::list_helpers_ast::wolfram_string_order(na, nb);
+    // rendered_form_order returns 1 when the first name comes first.
+    let ord = crate::functions::list_helpers_ast::rendered_form_order(na, nb);
     if ord > 0 {
       return std::cmp::Ordering::Less;
     }
@@ -9308,7 +9305,7 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       {
         let bk = crate::functions::list_helpers_ast::sorting::expr_sort_key(b);
         let ord =
-          crate::functions::list_helpers_ast::wolfram_string_order(&base, &bk);
+          crate::functions::list_helpers_ast::rendered_form_order(&base, &bk);
         if ord != 0 {
           return if ord > 0 {
             std::cmp::Ordering::Less
@@ -9326,7 +9323,7 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         let ak = crate::functions::list_helpers_ast::sorting::expr_sort_key(a);
         let bk = crate::functions::list_helpers_ast::sorting::expr_sort_key(b);
         let ord =
-          crate::functions::list_helpers_ast::wolfram_string_order(&bk, &ak);
+          crate::functions::list_helpers_ast::rendered_form_order(&bk, &ak);
         if ord > 0 {
           return std::cmp::Ordering::Greater; // additive first
         }
@@ -9348,7 +9345,7 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       {
         let ak = crate::functions::list_helpers_ast::sorting::expr_sort_key(a);
         let ord =
-          crate::functions::list_helpers_ast::wolfram_string_order(&ak, &base);
+          crate::functions::list_helpers_ast::rendered_form_order(&ak, &base);
         if ord != 0 {
           return if ord > 0 {
             std::cmp::Ordering::Less
@@ -9364,7 +9361,7 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         let ak = crate::functions::list_helpers_ast::sorting::expr_sort_key(a);
         let bk = crate::functions::list_helpers_ast::sorting::expr_sort_key(b);
         let ord =
-          crate::functions::list_helpers_ast::wolfram_string_order(&ak, &bk);
+          crate::functions::list_helpers_ast::rendered_form_order(&ak, &bk);
         if ord > 0 {
           return std::cmp::Ordering::Less; // additive first
         }
@@ -9421,7 +9418,7 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       let bk =
         crate::functions::list_helpers_ast::sorting::expr_sort_key(&ab[0]);
       let ord =
-        crate::functions::list_helpers_ast::wolfram_string_order(&ak, &bk);
+        crate::functions::list_helpers_ast::rendered_form_order(&ak, &bk);
       if ord > 0 {
         return std::cmp::Ordering::Less;
       }
@@ -9433,7 +9430,7 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       // but "-1 + x" < "1 + x" lexicographically
       let full_a = expr_to_string(&aa[0]);
       let full_b = expr_to_string(&ab[0]);
-      let full_ord = crate::functions::list_helpers_ast::wolfram_string_order(
+      let full_ord = crate::functions::list_helpers_ast::rendered_form_order(
         &full_a, &full_b,
       );
       if full_ord > 0 {
@@ -9510,8 +9507,7 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     }
     let ak = crate::functions::list_helpers_ast::sorting::expr_sort_key(a);
     let bk = crate::functions::list_helpers_ast::sorting::expr_sort_key(b);
-    let ord =
-      crate::functions::list_helpers_ast::wolfram_string_order(&ak, &bk);
+    let ord = crate::functions::list_helpers_ast::rendered_form_order(&ak, &bk);
     if ord > 0 {
       return std::cmp::Ordering::Less;
     } else if ord < 0 {
@@ -9607,9 +9603,8 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     if len_cmp != std::cmp::Ordering::Equal {
       return len_cmp;
     }
-    let str_ord = crate::functions::list_helpers_ast::wolfram_string_order(
-      &as_str, &bs_str,
-    );
+    let str_ord =
+      crate::functions::list_helpers_ast::rendered_form_order(&as_str, &bs_str);
     if str_ord > 0 {
       return std::cmp::Ordering::Less;
     } else if str_ord < 0 {
@@ -9620,13 +9615,12 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   if std::mem::discriminant(a) == std::mem::discriminant(b) {
     compare_expr_canonical(a, b)
   } else {
-    // Use sort-key based comparison with wolfram_string_order (case-insensitive)
+    // Use sort-key based comparison with rendered_form_order (case-insensitive)
     // to avoid ASCII case artifacts (e.g. 'S' < 'a' in ASCII would incorrectly
     // put Sqrt[x] before identifier a).
     let ak = crate::functions::list_helpers_ast::sorting::expr_sort_key(a);
     let bk = crate::functions::list_helpers_ast::sorting::expr_sort_key(b);
-    let ord =
-      crate::functions::list_helpers_ast::wolfram_string_order(&ak, &bk);
+    let ord = crate::functions::list_helpers_ast::rendered_form_order(&ak, &bk);
     if ord > 0 {
       std::cmp::Ordering::Less
     } else if ord < 0 {

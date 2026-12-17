@@ -7,6 +7,7 @@ use super::*;
 use num_bigint::Sign;
 
 mod aggregation;
+mod collation;
 mod combinatorics;
 mod construction;
 mod element_access;

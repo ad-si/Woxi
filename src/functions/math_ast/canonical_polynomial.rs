@@ -13,7 +13,7 @@
 //! general code.
 
 use super::*;
-use crate::functions::list_helpers_ast::wolfram_string_order;
+use crate::functions::list_helpers_ast::rendered_form_order;
 use std::collections::{HashMap, HashSet};
 
 /// The base and exponent of a plain symbol or its integer power ≥ 2, in the
@@ -47,7 +47,7 @@ pub(crate) fn is_plain_symbol(name: &str) -> bool {
 pub(crate) fn symbol_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   match (a, b) {
     (Expr::Identifier(a), Expr::Identifier(b)) => {
-      wolfram_string_order(a, b).cmp(&0).reverse()
+      rendered_form_order(a, b).cmp(&0).reverse()
     }
     _ => std::cmp::Ordering::Equal,
   }

@@ -385,7 +385,7 @@ fn extract_pi_phase(arg: &Expr) -> Option<(i64, bool, (i64, i64), Vec<Expr>)> {
   let pi_leads = pn != 0 && !rest0_is_number && {
     let key =
       crate::functions::list_helpers_ast::sorting::expr_sort_key(&rest[0]);
-    crate::functions::list_helpers_ast::wolfram_string_order("Pi", &key) > 0
+    crate::functions::list_helpers_ast::rendered_form_order("Pi", &key) > 0
   };
   let flip = if pi_leads {
     pn < 0

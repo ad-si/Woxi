@@ -8245,8 +8245,7 @@ fn tf_sum_keeps_order(expr: &Expr) -> bool {
 /// The older TraditionalForm order of a sum's terms: by descending power,
 /// numbers last, a two-term sum not leading with its negative term. Terms
 /// of the same power go by the canonical order of their boxes less any
-/// numeric coefficient, so partial fractions read `1/x`, `1/(x + 2)`,
-/// `1/(x - 1)` whatever their numerators are.
+/// numeric coefficient; see [`tf_sums_reciprocals`] for partial fractions.
 /// The `TraditionalOrder` option of a `PolynomialForm`: `Some(true)` or
 /// `Some(false)` when given as such, `None` for the default `Automatic`
 /// (which follows the order of the form it is typeset in).
@@ -8337,15 +8336,23 @@ fn tf_sort_by_degree(terms: &mut [(bool, Expr)]) {
       )));
     }
   }
+  let reciprocals = tf_sums_reciprocals(terms);
   keyed.sort_by(|(ka, ba, _), (kb, bb, _)| {
     ka.0
       .cmp(&kb.0)
       .then(ka.1.total_cmp(&kb.1))
       .then_with(|| match (ba, bb) {
-        (Some(a), Some(b)) => canonical_cmp(a, b),
+        (Some(a), Some(b)) if !reciprocals => canonical_cmp(a, b),
         _ => std::cmp::Ordering::Equal,
       })
   });
+  if reciprocals {
+    for tied in keyed.chunk_by_mut(|(a, _, _), (b, _, _)| a == b) {
+      if !tied[0].0.0 {
+        tied.rotate_left(1);
+      }
+    }
+  }
   for (slot, (_, _, term)) in terms.iter_mut().zip(keyed) {
     *slot = term;
   }
@@ -8353,6 +8360,20 @@ fn tf_sort_by_degree(terms: &mut [(bool, Expr)]) {
   if terms.len() == 2 && negative(&terms[0]) && !negative(&terms[1]) {
     terms.swap(0, 1);
   }
+}
+
+/// Whether the terms, numbers aside, are all negative powers in one and the
+/// same variable (partial fractions). Of those with the same power Wolfram
+/// sets the canonically first one last: `1/(x+2) + 1/(x+3) + 1/(x+1)`.
+fn tf_sums_reciprocals(terms: &[(bool, Expr)]) -> bool {
+  let mut variables = std::collections::HashSet::new();
+  for (_, term) in terms.iter().filter(|(_, t)| !tf_is_number(t)) {
+    if tf_degree(term) >= 0.0 {
+      return false;
+    }
+    crate::functions::polynomial_ast::collect_variables(term, &mut variables);
+  }
+  variables.len() == 1
 }
 
 /// A box with each string of digits in it read as the integer it shows,

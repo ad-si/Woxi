@@ -28316,3 +28316,93 @@ mod sort_powers_of_complex_numbers {
     }
   }
 }
+
+mod canonical_order_of_strings {
+  use super::*;
+
+  // https://github.com/ad-si/Woxi/issues/3988
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        r#"ToCharacterCode[Sort[{"\[HeartSuit]", "\[SpadeSuit]", "\[ClubSuit]", "\[DiamondSuit]"}]]"#,
+        "{{9827}, {9826}, {9825}, {9824}}",
+      ),
+      (
+        "ToCharacterCode[Sort[FromCharacterCode /@ {9825, 9824, 9827, 9826}]]",
+        "{{9827}, {9826}, {9825}, {9824}}",
+      ),
+      (
+        "Order[FromCharacterCode[9825], FromCharacterCode[9824]]",
+        "1",
+      ),
+      (
+        r#"ToCharacterCode[Sort[{"6\[HeartSuit]", "6\[SpadeSuit]", "A\[HeartSuit]", "A\[SpadeSuit]"}]]"#,
+        "{{54, 9825}, {54, 9824}, {65, 9825}, {65, 9824}}",
+      ),
+      (
+        "ToCharacterCode[Sort[FromCharacterCode /@ {945, 946, 913, 914}]]",
+        "{{945}, {913}, {946}, {914}}",
+      ),
+      (
+        "ToCharacterCode[Sort[FromCharacterCode /@ {8364, 163, 36, 9733, 9734}]]",
+        "{{9734}, {36}, {8364}, {9733}, {163}}",
+      ),
+      (
+        r#"Order @@@ {{"\:2665", "a"}, {"\:2665b", "a"}, {"\:4e2d", "\:0431"}, {"\:0431", "\:0411"}, {"\:2661a", "b"}}"#,
+        "{1, -1, -1, -1, -1}",
+      ),
+      (
+        r#"Order @@@ {{"a-b", "ab"}, {"a-b", "aa"}, {"a_b", "a-b"}, {"-a", "b"}, {"a b", "ab"}, {"ab", "a c"}, {"a1", "a-1"}, {"ab-", "a-b"}}"#,
+        "{1, -1, 1, 1, 1, 1, -1, -1}",
+      ),
+      (
+        r#"Order @@@ {{"\[EAcute]b", "ea"}, {"eb", "\[EAcute]a"}, {"e", "\[CapitalEAcute]"}, {"a\[EAcute]a", "aeb"}, {"aB", "Ab"}, {"a\[EAcute]b", "aea"}}"#,
+        "{-1, -1, 1, 1, 1, -1}",
+      ),
+      (
+        "Sort[{$x, a, z, b$1, b, ba, b1}]",
+        "{a, b, b1, ba, b$1, z, $x}",
+      ),
+      ("Sort[{a$b, aa, ac, a$}]", "{aa, ac, a$, a$b}"),
+      ("Sort[{a`x, b, x, a}]", "{a, b, a`x, x}"),
+      ("Order[$x, a]", "-1"),
+      (
+        r#"ToCharacterCode[Sort[{"\[Alpha]", "z", "\[Beta]", "\[CapitalAlpha]", "\[ScriptCapitalA]", "\[GothicA]", "\[Aleph]", "9", "\[Infinity]"}]]"#,
+        "{{57}, {122}, {63344}, {63180}, {945}, {913}, {946}, {8501}, {8734}}",
+      ),
+      (
+        r#"Sort[{"\[FormalY]", "\[FormalX]", "a"}] == {"\[FormalX]", "\[FormalY]", "a"}"#,
+        "True",
+      ),
+      (
+        r#"Union[{"\[SpadeSuit]", "\[HeartSuit]", "\[SpadeSuit]"}] == {"\[HeartSuit]", "\[SpadeSuit]"}"#,
+        "True",
+      ),
+      (
+        r#"Sort[{"\[ARing]", "\[ADoubleDot]", "z", "a", "b"}] == {"a", "\[ARing]", "\[ADoubleDot]", "b", "z"}"#,
+        "True",
+      ),
+      (
+        "Expand[($x + a + z)^2]",
+        "a^2 + 2*a*z + z^2 + 2*a*$x + 2*z*$x + $x^2",
+      ),
+      (
+        "Sort[{b`x, x, a`x, Global`y, w, a`y}]",
+        "{w, a`x, b`x, x, a`y, y}",
+      ),
+      ("a`x + w + y + b`b", "b`b + w + a`x + y"),
+      (
+        r##"Sort[{"a$b", "aa", "ac", "a$", "B", "$", "1", "-", "#"}]"##,
+        "{#, -, 1, aa, ac, a$, a$b, B, $}",
+      ),
+      (
+        r#"Sort[{"MAT", "Ab", "aB", "file10", "file9", "file_1", "file-1"}]"#,
+        "{aB, Ab, file_1, file-1, file10, file9, MAT}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

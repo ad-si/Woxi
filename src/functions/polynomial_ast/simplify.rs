@@ -13166,7 +13166,7 @@ pub fn find_single_variable(expr: &Expr) -> Option<String> {
 }
 
 /// Collect all variable names from an expression.
-pub(super) fn collect_variables(
+pub(crate) fn collect_variables(
   expr: &Expr,
   vars: &mut std::collections::HashSet<String>,
 ) {

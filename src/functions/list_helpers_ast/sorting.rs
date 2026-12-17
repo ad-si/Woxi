@@ -1,3 +1,6 @@
+pub use super::collation::{
+  wolfram_string_cmp, wolfram_string_order, wolfram_symbol_cmp,
+};
 use super::utilities::*;
 use super::*;
 
@@ -322,11 +325,11 @@ fn plain_canonical_cmp(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
   }
   Some(match (a, b) {
     (Expr::Integer(x), Expr::Integer(y)) => x.cmp(y),
-    (Expr::Identifier(x), Expr::Identifier(y)) => wolfram_string_cmp(x, y),
+    (Expr::Identifier(x), Expr::Identifier(y)) => wolfram_symbol_cmp(x, y),
     (
       Expr::FunctionCall { name: na, args: aa },
       Expr::FunctionCall { name: nb, args: ab },
-    ) => wolfram_string_cmp(na, nb)
+    ) => wolfram_symbol_cmp(na, nb)
       .then_with(|| aa.len().cmp(&ab.len()))
       .then_with(|| {
         aa.iter()
@@ -926,7 +929,7 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
             args: b_args,
           },
         ) => {
-          let name_ord = wolfram_string_cmp(a_name, b_name);
+          let name_ord = wolfram_symbol_cmp(a_name, b_name);
           if name_ord != std::cmp::Ordering::Equal {
             return name_ord;
           }
@@ -986,7 +989,7 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         ) => {
           let a_h = a_head.as_deref().unwrap_or("");
           let b_h = b_head.as_deref().unwrap_or("");
-          let head_ord = wolfram_string_cmp(a_h, b_h);
+          let head_ord = wolfram_symbol_cmp(a_h, b_h);
           if head_ord != std::cmp::Ordering::Equal {
             return head_ord;
           }
@@ -994,7 +997,7 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
           if bt_ord != std::cmp::Ordering::Equal {
             return bt_ord;
           }
-          return wolfram_string_cmp(a_name, b_name);
+          return wolfram_symbol_cmp(a_name, b_name);
         }
         // Patterns (`_Symbol`, `x_Integer`, etc.) sort like function calls:
         // an atomic Identifier comes before a Pattern. Matches
@@ -1010,12 +1013,12 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       // `"complex" " roots are\n"` in that order (the snapshot of a
       // Demonstration shows "The complex roots are").
       if let (Expr::String(sa), Expr::String(sb)) = (a, b) {
-        return text_string_cmp(sa, sb);
+        return wolfram_string_cmp(sa, sb);
       }
       // Atomic non-numeric: string/symbol comparison
       let sa = expr_to_string(a);
       let sb = expr_to_string(b);
-      wolfram_string_cmp(&sa, &sb)
+      0.cmp(&rendered_form_order(&sa, &sb))
     }
   }
 }
@@ -2516,10 +2519,13 @@ pub fn compare_exprs(a: &Expr, b: &Expr) -> i64 {
     // Same category: use standard ordering
     match (a_is_atom, b_is_atom) {
       (true, true) => {
+        if let (Expr::String(x), Expr::String(y)) = (a, b) {
+          return wolfram_string_order(x, y);
+        }
         // Both atoms: alphabetical comparison
         let a_str = expr_to_string(a);
         let b_str = expr_to_string(b);
-        wolfram_string_order(&a_str, &b_str)
+        rendered_form_order(&a_str, &b_str)
       }
       (true, false) => {
         // Atom vs compound: compare atom with compound's sort key
@@ -2536,7 +2542,7 @@ pub fn compare_exprs(a: &Expr, b: &Expr) -> i64 {
         }
         let b_key = expr_sort_key(b);
         let a_str = expr_to_string(a);
-        let cmp = wolfram_string_order(&a_str, &b_key);
+        let cmp = rendered_form_order(&a_str, &b_key);
         if cmp == 0 {
           1 // atom comes before compound with same key
         } else {
@@ -2553,7 +2559,7 @@ pub fn compare_exprs(a: &Expr, b: &Expr) -> i64 {
         }
         let a_key = expr_sort_key(a);
         let b_str = expr_to_string(b);
-        let cmp = wolfram_string_order(&a_key, &b_str);
+        let cmp = rendered_form_order(&a_key, &b_str);
         if cmp == 0 {
           -1 // compound comes after atom with same key
         } else {
@@ -2577,7 +2583,7 @@ pub fn compare_exprs(a: &Expr, b: &Expr) -> i64 {
         // Both compounds: compare sort keys, then by full string
         let a_key = expr_sort_key(a);
         let b_key = expr_sort_key(b);
-        let cmp = wolfram_string_order(&a_key, &b_key);
+        let cmp = rendered_form_order(&a_key, &b_key);
         if cmp != 0 {
           return cmp;
         }
@@ -2587,7 +2593,7 @@ pub fn compare_exprs(a: &Expr, b: &Expr) -> i64 {
         }
         let a_str = order_string(a);
         let b_str = order_string(b);
-        wolfram_string_order(&a_str, &b_str)
+        rendered_form_order(&a_str, &b_str)
       }
     }
   }
@@ -3333,7 +3339,7 @@ pub fn expr_sort_key(e: &Expr) -> String {
           // For binary plus/times: use the "larger" operand
           let l = expr_to_string(left);
           let r = expr_to_string(right);
-          if wolfram_string_order(&l, &r) >= 0 {
+          if rendered_form_order(&l, &r) >= 0 {
             r
           } else {
             l
@@ -3346,80 +3352,35 @@ pub fn expr_sort_key(e: &Expr) -> String {
   }
 }
 
-/// Canonical order of two string atoms: compared first with their
-/// whitespace left out, then (on a tie) as they are written.
-pub fn text_string_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-  let squeeze =
-    |s: &str| -> String { s.chars().filter(|c| !c.is_whitespace()).collect() };
-  match wolfram_string_cmp(&squeeze(a), &squeeze(b)) {
-    std::cmp::Ordering::Equal => wolfram_string_cmp(a, b),
-    ord => ord,
+/// The order of two expressions by their printed forms (or the sort keys made
+/// from them): 1 if `a` comes first, -1 if `b` does. Names compare as
+/// symbols do. In any other form the punctuation stands for structure (the
+/// braces of a list, the quotes of a string, the `#` of a slot) and counts
+/// from the start, by code point.
+pub fn rendered_form_order(a: &str, b: &str) -> i64 {
+  let is_name = |s: &str| {
+    s.chars()
+      .all(|c| c.is_alphanumeric() || c == '$' || c == '`' || !c.is_ascii())
+  };
+  if is_name(a) && is_name(b) {
+    return i64::from(wolfram_symbol_cmp(b, a) as i8);
   }
-}
-
-/// Wolfram canonical string comparison (returns std::cmp::Ordering)
-fn wolfram_string_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-  match wolfram_string_order(a, b) {
-    n if n > 0 => std::cmp::Ordering::Less,
-    n if n < 0 => std::cmp::Ordering::Greater,
-    _ => std::cmp::Ordering::Equal,
+  let folded = |s: &str| -> Vec<char> {
+    s.chars()
+      .map(|c| c.to_lowercase().next().unwrap_or(c))
+      .collect()
+  };
+  // Lowercase comes first among forms that only differ in case.
+  let capitals =
+    |s: &str| -> Vec<bool> { s.chars().map(char::is_uppercase).collect() };
+  match folded(a)
+    .cmp(&folded(b))
+    .then_with(|| capitals(a).cmp(&capitals(b)))
+  {
+    std::cmp::Ordering::Less => 1,
+    std::cmp::Ordering::Equal => 0,
+    std::cmp::Ordering::Greater => -1,
   }
-}
-
-/// Wolfram canonical string ordering: case-insensitive alphabetical, then lowercase < uppercase
-pub fn wolfram_string_order(a: &str, b: &str) -> i64 {
-  // Collation rank: Wolfram sorts the Nordic letters å/ä/ö/æ/ø after
-  // `z` (in that order) and ñ after the plain Latin letters, not by
-  // Unicode codepoint. wolframscript: Sort[{"ä", "å"}] = {å, ä}.
-  fn collate(c: char) -> u32 {
-    match c {
-      'å' | 'Å' => 0x110000 + 27,
-      'ä' | 'Ä' => 0x110000 + 28,
-      'ö' | 'Ö' => 0x110000 + 29,
-      'æ' | 'Æ' => 0x110000 + 30,
-      'ø' | 'Ø' => 0x110000 + 31,
-      'ñ' | 'Ñ' => 0x100000 + ('n' as u32) + 1,
-      // The formal letters (`\[FormalX]`, private use U+F800–U+F8FF) come
-      // before every other character, among themselves by code point:
-      // Sort[{a, \[FormalY], \[FormalX]}] = {\[FormalX], \[FormalY], a}.
-      '\u{F800}'..='\u{F8FF}' => c as u32 - 0xF800,
-      other => other as u32,
-    }
-  }
-  // Equal strings tie in both passes below. Ordering compares a string
-  // with itself often (a head against the same head), so skip the walk.
-  if a == b {
-    return 0;
-  }
-
-  // Pass 1: case-insensitive comparison over the whole strings, with a
-  // shorter string sorting first on a prefix match. wolframscript:
-  // Sort[{"MathML", "MAT"}] = {MAT, MathML} — the case difference at
-  // the second letter must not outrank the length/letter comparison.
-  for (ac, bc) in a.chars().zip(b.chars()) {
-    let al = ac.to_lowercase().next().unwrap_or(ac);
-    let bl = bc.to_lowercase().next().unwrap_or(bc);
-    if collate(al) != collate(bl) {
-      return if collate(al) < collate(bl) { 1 } else { -1 };
-    }
-  }
-  match a.chars().count().cmp(&b.chars().count()) {
-    std::cmp::Ordering::Less => return 1,
-    std::cmp::Ordering::Greater => return -1,
-    std::cmp::Ordering::Equal => {}
-  }
-  // Pass 2: case-insensitively equal strings tie-break at the first
-  // case difference, lowercase first: Sort[{"Ab", "aB"}] = {aB, Ab}.
-  for (ac, bc) in a.chars().zip(b.chars()) {
-    if ac != bc {
-      if ac.is_lowercase() && bc.is_uppercase() {
-        return 1;
-      } else if ac.is_uppercase() && bc.is_lowercase() {
-        return -1;
-      }
-    }
-  }
-  0
 }
 
 /// Helper: compare two Expr values for ordering (less-or-equal)
