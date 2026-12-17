@@ -700,6 +700,71 @@ mod limits_of_radicals_with_parameters {
   }
 }
 
+mod limits_at_minus_infinity_with_parameters {
+  use super::*;
+
+  // Issue 4009: the leading term decides next to a symbolic constant.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Limit[x^3 - x + y^2, x -> -Infinity]", "-Infinity"),
+      ("Limit[x^3 - x, x -> -Infinity]", "-Infinity"),
+      ("Limit[x^3 + y, x -> -Infinity]", "-Infinity"),
+      ("Limit[x^3 - x + y^2, x -> Infinity]", "Infinity"),
+      ("Limit[x^4 - x + y^2, x -> -Infinity]", "Infinity"),
+      ("Limit[-x^4 + a x^3 + b, x -> -Infinity]", "-Infinity"),
+      ("Limit[a x^3 + x, x -> -Infinity]", "a*-Infinity"),
+      ("Limit[a x^2 + x, x -> -Infinity]", "a*Infinity"),
+      (
+        "Limit[a x^3 + x, x -> -Infinity, Assumptions -> a > 0]",
+        "-Infinity",
+      ),
+      (
+        "Limit[a x^3 + x, x -> Infinity, Assumptions -> a < 0]",
+        "-Infinity",
+      ),
+      ("Limit[(x^3 + y)/(x^2 + z), x -> -Infinity]", "-Infinity"),
+      ("Limit[(x^3 + y)/(2 x^3 + z), x -> -Infinity]", "1/2"),
+      ("Limit[(a x + b)/(c x + d), x -> -Infinity]", "a/c"),
+      ("Limit[(a x + b)/(c x + d), x -> Infinity]", "a/c"),
+      ("Limit[Sqrt[x^2 + y]/x, x -> -Infinity]", "-1"),
+      (
+        "Limit[x^(1/3) + y, x -> -Infinity]",
+        "DirectedInfinity[(-1)^(1/3)]",
+      ),
+      ("Limit[x^2 + Sin[x] + y, x -> -Infinity]", "Infinity"),
+      ("Limit[x + E^x + y, x -> -Infinity]", "-Infinity"),
+      ("Limit[x + E^(-x) + y, x -> -Infinity]", "Infinity"),
+      ("Limit[1/x + y, x -> -Infinity]", "y"),
+      ("Limit[y/x, x -> -Infinity]", "0"),
+      ("Limit[z^3 - w z + w^2, z -> -Infinity]", "-Infinity"),
+      (
+        "Limit[x^5 - y x^3 + y^2 x - 1, x -> -Infinity]",
+        "-Infinity",
+      ),
+      ("Limit[Log[x^2 + y], x -> -Infinity]", "Infinity"),
+      ("Limit[ArcTan[x + y], x -> -Infinity]", "-1/2*Pi"),
+      ("Limit[x y - x^2, x -> -Infinity]", "-Infinity"),
+      ("Limit[(x - y)^3, x -> -Infinity]", "-Infinity"),
+      ("Limit[(x - y)^2 (x + z), x -> -Infinity]", "-Infinity"),
+      ("Limit[Pi x^3 + y, x -> -Infinity]", "-Infinity"),
+      ("Limit[-2 x + y, x -> -Infinity]", "Infinity"),
+      ("Limit[I x + 1, x -> Infinity]", "DirectedInfinity[I]"),
+      (
+        "Limit[(2 + 2 I) x, x -> Infinity]",
+        "DirectedInfinity[(1 + I)/Sqrt[2]]",
+      ),
+      ("Limit[Sign[a x], x -> Infinity]", "Sign[a]"),
+      ("Limit[Abs[a x]/x, x -> Infinity]", "Abs[a]"),
+      ("Limit[Abs[x]/x, x -> Infinity]", "1"),
+      ("Limit[Sign[x^3 - 100 x], x -> -Infinity]", "-1"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 mod signs_under_assumptions {
   use super::*;
 
