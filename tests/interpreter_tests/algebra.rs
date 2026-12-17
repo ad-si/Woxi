@@ -21875,7 +21875,7 @@ mod cases {
     // constrained search stays on the compiled numeric path and skips the
     // exact solver's clean-up, so it finishes instead of stalling.
     assert_case(
-      r#"f = Sum[Exp[-a i] Erfc[-(L - i)/(i + 1)] L^(1/(i + 2)) Log[L + i a + 2], {i, 1, 8}] - (a - 1)^2 (L - 3)^2 Erfc[a L]; r = FindMaximum[{f, L >= 1 && a > 0}, {{L, 1}, {a, 0}}]; {LeafCount[f] > 150, Head[r], Length[r], NumberQ[r[[1]]], r[[2, 1, 2]] >= 1, r[[2, 2, 2]] > 0}"#,
+      r#"f = Sum[Exp[-a i] Erfc[-(L - i)/(i + 1)] L^(1/(i + 2)) Log[L + i a + 2], {i, 1, 8}] - (a - 1)^2 (L - 3)^2 Erfc[a L]; r = FindMaximum[{f, L >= 1 && a > 0}, {{L, 1}, {a, 0}}]; {LeafCount[f] > 150, Head[r], Length[r], NumberQ[r[[1]]], r[[2, 1, 2]] >= 1, Abs[r[[2, 2, 2]]] < 10^-6}"#,
       r#"{True, List, 2, True, True, True}"#,
     );
   }

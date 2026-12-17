@@ -23980,24 +23980,11 @@ fn polynomial_degree_at_most(e: &Expr, vars: &[String], max: i64) -> bool {
   )
 }
 
-/// A local `FindMinimum` of `f` from the given starting values under
-/// equalities and inequalities. The linear equalities (the mass balances of
-/// a chemical-equilibrium Gibbs minimization) are solved for some of the
-/// variables and each nonlinear one (an equation of state) defines one more
-/// implicitly, so the search runs over the rest; the inequalities are kept
-/// strictly, every trial point outside them being rejected — a logarithm of
-/// a mole number must never see a negative argument. `monitor` is the
-/// caller's name and `StepMonitor`. `None` when the problem has another
-/// shape (or no feasible point is found), for the general solver.
-fn find_minimum_local_constrained(
-  f: &Expr,
-  constraints: &[Expr],
+/// The variables and starting values of `{x, x0}` specifications (each
+/// possibly in one list), with the bounds `{x, x0, xmin, xmax}` sets.
+fn local_search_start(
   var_specs: &[Expr],
-  maximize: bool,
-  monitor: Option<(&str, &Expr)>,
-) -> Option<Expr> {
-  use super::reduce::{CompOp, extract_comparison};
-  // Variables and starting values, `{x, x0}` each (possibly in one list).
+) -> Option<(Vec<String>, Vec<f64>, Vec<Expr>)> {
   let mut vars: Vec<String> = Vec::new();
   let mut start: Vec<f64> = Vec::new();
   // `{x, x0, xmin, xmax}` also confines x to [xmin, xmax].
@@ -24032,6 +24019,91 @@ fn find_minimum_local_constrained(
       other => take_spec(other)?,
     }
   }
+  Some((vars, start, spec_bounds))
+}
+
+/// A local `FindMinimum` under constraints: the end of
+/// [`find_minimum_interior`], unless that stopped short of a local minimum —
+/// at a bound it should leave again, or where the variable an equation was
+/// solved for turns back. The SQP search then goes on from there.
+fn find_minimum_local_constrained(
+  f: &Expr,
+  constraints: &[Expr],
+  var_specs: &[Expr],
+  maximize: bool,
+  monitor: Option<(&str, &Expr)>,
+) -> Option<Expr> {
+  let first =
+    find_minimum_interior(f, constraints, var_specs, maximize, monitor);
+  let refined = || -> Option<Expr> {
+    let (vars, start, spec_bounds) = local_search_start(var_specs)?;
+    let all: Vec<Expr> =
+      constraints.iter().chain(&spec_bounds).cloned().collect();
+    let mut parts = Vec::new();
+    for c in &all {
+      flatten_and_constraints_ref(c, &mut parts);
+    }
+    // `False` or a domain is no comparison the search could follow.
+    if !parts.iter().all(|c| matches!(c, Expr::Comparison { .. })) {
+      return None;
+    }
+    let program = coupled_program(f, &all, &vars, maximize)?;
+    let from = match &first {
+      Some(Expr::List(parts)) => match &parts[1] {
+        Expr::List(rules) => rules
+          .iter()
+          .map(|r| match r {
+            Expr::Rule { replacement, .. } => try_eval_to_f64(replacement),
+            _ => None,
+          })
+          .collect::<Option<Vec<f64>>>()?,
+        _ => return None,
+      },
+      _ => start.clone(),
+    };
+    if program.slow {
+      return None;
+    }
+    let end = program.minimize_from(&from)?;
+    if !end.feasible() || end.unbounded || !end.value.is_finite() {
+      return None;
+    }
+    let before = program.value(&from);
+    let improved = first.is_none()
+      || program.violation(&from) > 1e-6
+      || end.value < before - 1e-7 * before.abs().max(1e-3);
+    if !improved {
+      return None;
+    }
+    // The first search led astray: the second one from the same start may
+    // know better.
+    let end = match program.minimize_from(&start) {
+      Some(other) if other.better_than(&end) && !other.unbounded => other,
+      _ => end,
+    };
+    Some(optimum_rules(&end, &vars, maximize))
+  };
+  refined().or(first)
+}
+
+/// A local `FindMinimum` of `f` from the given starting values under
+/// equalities and inequalities. The linear equalities (the mass balances of
+/// a chemical-equilibrium Gibbs minimization) are solved for some of the
+/// variables and each nonlinear one (an equation of state) defines one more
+/// implicitly, so the search runs over the rest; the inequalities are kept
+/// strictly, every trial point outside them being rejected — a logarithm of
+/// a mole number must never see a negative argument. `monitor` is the
+/// caller's name and `StepMonitor`. `None` when the problem has another
+/// shape (or no feasible point is found).
+fn find_minimum_interior(
+  f: &Expr,
+  constraints: &[Expr],
+  var_specs: &[Expr],
+  maximize: bool,
+  monitor: Option<(&str, &Expr)>,
+) -> Option<Expr> {
+  use super::reduce::{CompOp, extract_comparison};
+  let (vars, start, spec_bounds) = local_search_start(var_specs)?;
   let n = vars.len();
   if n == 0 {
     return None;
@@ -24468,7 +24540,7 @@ fn find_minimum_local_constrained(
         Expr::List(vec![Expr::Identifier(v.clone()), Expr::Real(*xv)].into())
       })
       .collect();
-    if let Some(r) = find_minimum_local_constrained(
+    if let Some(r) = find_minimum_interior(
       f,
       &tightened,
       &[Expr::List(specs.into())],
@@ -25002,6 +25074,25 @@ fn find_minimum_inner(
     if let Ok(value) = probe
       && !crate::functions::predicate_ast::is_numeric_q(&value)
     {
+      return Ok(unevaluated(func_name, args));
+    }
+  }
+  // A constraint that can never hold has evaluated to `False`, which is no
+  // equation or inequality. wolframscript repeats the report.
+  if let Expr::List(items) = &args[0] {
+    let mut parts = Vec::new();
+    for c in items.iter().skip(1) {
+      flatten_and_constraints_ref(c, &mut parts);
+    }
+    if parts
+      .iter()
+      .any(|c| matches!(c, Expr::Identifier(t) if t == "False"))
+    {
+      for _ in 0..4 {
+        crate::emit_message(&format!(
+          "{func_name}::eqineq: Constraints in {{False}} are not all equality or inequality constraints. With the exception of integer domain constraints for linear programming, domain constraints or constraints with Unequal (!=) are not supported."
+        ));
+      }
       return Ok(unevaluated(func_name, args));
     }
   }
@@ -29473,42 +29564,59 @@ pub(super) fn nelder_mead_min(
   simplex[best].clone()
 }
 
+/// The problem of minimizing `objective` under the comparisons among
+/// `constraints`, compiled for [`super::nonlinear_program`].
+fn coupled_program(
+  objective: &Expr,
+  constraints: &[Expr],
+  vars: &[String],
+  maximize: bool,
+) -> Option<super::nonlinear_program::NonlinearProgram> {
+  let comparisons = collect_atomic_comparisons(constraints);
+  let comparisons: Vec<(&Expr, ComparisonOp, &Expr)> = comparisons
+    .iter()
+    .map(|c| (&c.left, c.op, &c.right))
+    .collect();
+  super::nonlinear_program::NonlinearProgram::new(
+    objective,
+    maximize,
+    &comparisons,
+    vars,
+  )
+}
+
+/// `{value, {x -> x0, …}}` for the end of a numeric search.
+fn optimum_rules(
+  end: &super::nonlinear_program::Optimum,
+  vars: &[String],
+  maximize: bool,
+) -> Expr {
+  let value = if maximize { -end.value } else { end.value };
+  let rules: Vec<Expr> = vars
+    .iter()
+    .zip(&end.x)
+    .map(|(var, x)| rule_expr(Expr::Identifier(var.clone()), Expr::Real(*x)))
+    .collect();
+  Expr::List(vec![Expr::Real(value), Expr::List(rules.into())].into())
+}
+
 /// The optimum under constraints that couple several variables (`x*y >= 1`,
-/// `x^2 + y^2 <= 4`), found by [`super::nonlinear_program`]. `None` when the
-/// search finds no feasible point.
+/// `x^2 + y^2 <= 4`). `None` when the search finds no feasible point.
 fn nminimize_coupled(
   objective: &Expr,
   constraints: &[Expr],
   vars: &[String],
   maximize: bool,
 ) -> Option<Expr> {
-  let comparisons = collect_atomic_comparisons(constraints);
-  let comparisons: Vec<(&Expr, ComparisonOp, &Expr)> = comparisons
-    .iter()
-    .map(|c| (&c.left, c.op, &c.right))
-    .collect();
-  let program = super::nonlinear_program::NonlinearProgram::new(
-    objective,
-    maximize,
-    &comparisons,
-    vars,
-  )?;
-  let best = program.minimize_global().into_iter().next()?;
+  let best = coupled_program(objective, constraints, vars, maximize)?
+    .minimize_global()
+    .into_iter()
+    .next()?;
   if best.unbounded {
     return Some(nminimize_unbounded_result(vars, maximize));
   }
-  if !best.feasible() || !best.value.is_finite() {
-    return None;
-  }
-  let value = if maximize { -best.value } else { best.value };
-  let rules: Vec<Expr> = vars
-    .iter()
-    .zip(&best.x)
-    .map(|(var, x)| rule_expr(Expr::Identifier(var.clone()), Expr::Real(*x)))
-    .collect();
-  Some(Expr::List(
-    vec![Expr::Real(value), Expr::List(rules.into())].into(),
-  ))
+  (best.feasible() && best.value.is_finite())
+    .then(|| optimum_rules(&best, vars, maximize))
 }
 
 /// How far the numeric optimizers search along a side of a variable that

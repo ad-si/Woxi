@@ -409,3 +409,84 @@ mod coupled_constraints {
     );
   }
 }
+
+/// Issue #4064: a constrained `FindMinimum` ends in a local minimum, also
+/// when it has to leave a bound again or an equation's curve turns back.
+mod constrained_local_search {
+  use super::*;
+
+  #[test]
+  fn leaves_a_bound_again() {
+    for (code, expected) in [
+      (
+        "FindMinimum[{11 x^2 + 6 x y + 16 x z + 2 y^2 + 4 y z + 18 z^2 + 8 x - 6 y + 7 z, 3 x + 4 y + 2 z >= 4}, {{x, 2.9}, {y, 0.1}, {z, 0.3}}]",
+        "{-15.6155063, {x -> -1.3101266, y -> 3.4620253, z -> 0.0031646}}",
+      ),
+      (
+        "FindMaximum[{x y, x + 2 y <= 4, x >= 0, y >= 0}, {{x, 1}, {y, 1}}]",
+        "{2., {x -> 2., y -> 1.}}",
+      ),
+      (
+        "FindMinimum[{-x - y, x^2 + y^2 <= 1, x >= 0.9}, {{x, 0.95}, {y, -0.2}}]",
+        "{-1.3358899, {x -> 0.9, y -> 0.4358899}}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-5);
+    }
+  }
+
+  #[test]
+  fn follows_the_curve_of_an_equation() {
+    for (code, expected) in [
+      (
+        "FindMinimum[{x + y, x^2 + y^2 == 2}, {{x, 0.5}, {y, 1.2}}]",
+        "{-2., {x -> -1., y -> -1.}}",
+      ),
+      (
+        "FindMinimum[{x + y, x^2 + y^2 == 2}, {{x, 1.2}, {y, 0.5}}]",
+        "{-2., {x -> -1., y -> -1.}}",
+      ),
+      (
+        "FindArgMin[{x + y, x^2 + y^2 == 2}, {{x, 0.5}, {y, 1.2}}]",
+        "{-1., -1.}",
+      ),
+      (
+        "FindMinimum[{(x - 4)^2 + (y - 3)^2, x^2 + y^2 == 9}, {{x, -1}, {y, -1}}]",
+        "{4., {x -> 2.4, y -> 1.8}}",
+      ),
+      (
+        "FindMinimum[{(x - 1)^2 + (y - 2)^2 + (z - 3)^2, x^2 + y^2 + z^2 == 1}, {{x, -1}, {y, 0}, {z, 0}}]",
+        "{7.5166852, {x -> 0.2672612, y -> 0.5345225, z -> 0.8017837}}",
+      ),
+      (
+        "FindMinimum[{z, x^2 + y^2 + z^2 == 1, x + y + z == 0}, {{x, 0.5}, {y, 0.4}, {z, 0.3}}]",
+        "{-0.8164966, {x -> 0.4082483, y -> 0.4082483, z -> -0.8164966}}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-5);
+    }
+  }
+
+  /// Problem 71 of Hock and Schittkowski.
+  #[test]
+  fn equation_and_inequality() {
+    for start in ["2.6, 2.6, 2.6, 2.6", "1, 5, 5, 1"] {
+      assert_near(
+        &format!(
+          "FindMinimum[{{x1 x4 (x1 + x2 + x3) + x3, x1 x2 x3 x4 >= 25, x1^2 + x2^2 + x3^2 + x4^2 == 40, 1 <= x1 <= 5, 1 <= x2 <= 5, 1 <= x3 <= 5, 1 <= x4 <= 5}}, Transpose[{{{{x1, x2, x3, x4}}, {{{start}}}}}]]"
+        ),
+        "{17.0140173, {x1 -> 1., x2 -> 4.7429996, x3 -> 3.82115, x4 -> 1.3794083}}",
+        1e-5,
+      );
+    }
+  }
+
+  #[test]
+  fn constraint_that_never_holds() {
+    assert_message(
+      "FindMinimum[{x^2 + y^2, 3 y - 3 y <= -2}, {{x, 1}, {y, 1}}]",
+      "FindMinimum[{x^2 + y^2, 3*y - 3*y <= -2}, {{x, 1}, {y, 1}}]",
+      "FindMinimum::eqineq: Constraints in {False} are not all equality",
+    );
+  }
+}
