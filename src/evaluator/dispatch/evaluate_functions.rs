@@ -1596,10 +1596,10 @@ fn numeric_array_plot(
 /// recursive function cost.
 fn user_overloads(
   name: &str,
-) -> Option<std::rc::Rc<Vec<crate::evaluator::symbol_values::FuncDef>>> {
+) -> Option<std::rc::Rc<Vec<crate::evaluator::stored_rule::StoredRule>>> {
   type Snapshot = (
     u64,
-    std::rc::Rc<Vec<crate::evaluator::symbol_values::FuncDef>>,
+    std::rc::Rc<Vec<crate::evaluator::stored_rule::StoredRule>>,
   );
   thread_local! {
     static SNAPSHOTS: std::cell::RefCell<rustc_hash::FxHashMap<String, Snapshot>> =
@@ -2549,7 +2549,7 @@ fn evaluate_function_call_ast_inner(
     let defs = if skip_mismatched_literals {
       let kept: Vec<usize> = (0..defs.len())
         .filter(|&i| {
-          let (params, conditions, _, _, blank_types, _) = &defs[i];
+          let (params, conditions, _, _, blank_types, _) = defs[i].parts();
           !(params.len() == args.len()
             && blank_types.iter().all(|&bt| bt < 2)
             && literal_slot_mismatch(conditions, args))
@@ -2570,9 +2570,7 @@ fn evaluate_function_call_ast_inner(
       std::rc::Rc::new(
         defs
           .iter()
-          .filter(|(params, _, _, _, _, _)| {
-            !params.iter().any(|p| p.starts_with("_up"))
-          })
+          .filter(|rule| !rule.0.iter().any(|p| p.starts_with("_up")))
           .cloned()
           .collect::<Vec<_>>(),
       )
@@ -17603,7 +17601,7 @@ fn literal_slot_mismatch(conditions: &[Option<Expr>], args: &[Expr]) -> bool {
 fn apply_user_overloads(
   name: &str,
   args: &[Expr],
-  overloads: &[crate::evaluator::symbol_values::FuncDef],
+  overloads: &[crate::evaluator::stored_rule::StoredRule],
   inline_opts_overloads: Option<&Vec<Option<Vec<Expr>>>>,
   has_orderless: bool,
 ) -> Result<Option<Expr>, InterpreterError> {
@@ -17612,7 +17610,10 @@ fn apply_user_overloads(
     for (
       overload_idx,
       (params, conditions, param_defaults, param_heads, blank_types, body_expr),
-    ) in overloads.iter().enumerate()
+    ) in overloads
+      .iter()
+      .map(crate::evaluator::stored_rule::StoredRule::parts)
+      .enumerate()
     {
       // Check if any parameter is a sequence pattern (BlankSequence/BlankNullSequence)
       let has_sequence_param = blank_types.iter().any(|&bt| bt >= 2);
@@ -18323,7 +18324,7 @@ fn apply_user_overloads(
 fn apply_user_overloads_to_subsets(
   name: &str,
   args: &[Expr],
-  overloads: &[crate::evaluator::symbol_values::FuncDef],
+  overloads: &[crate::evaluator::stored_rule::StoredRule],
   inline_opts_overloads: Option<&Vec<Option<Vec<Expr>>>>,
 ) -> Result<Option<Expr>, InterpreterError> {
   let flat_orderless = |attr| {
@@ -18338,6 +18339,7 @@ fn apply_user_overloads_to_subsets(
   }
   let mut arities: Vec<usize> = overloads
     .iter()
+    .map(crate::evaluator::stored_rule::StoredRule::parts)
     .filter(|(params, _, defaults, _, blank_types, _)| {
       blank_types.iter().all(|&bt| bt < 2)
         && defaults.iter().all(Option::is_none)

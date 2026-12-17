@@ -3052,50 +3052,49 @@ fn evaluate_expr_to_expr_uncached(
               let mut map = m.borrow_mut();
               if let Some(entries) = map.get_mut(head) {
                 let original_len = entries.len();
-                entries.retain(
-                  |(params, conds, _defaults, heads, blank_types, _body)| {
-                    let pattern_args: Vec<Expr> = params
-                      .iter()
-                      .enumerate()
-                      .map(|(i, p)| {
-                        // Structural pattern: pull the original pattern AST
-                        // out of the __StructuralPattern__ marker.
-                        if let Some(Some(Expr::FunctionCall {
-                          name: cn,
-                          args: ca,
-                        })) = conds.get(i)
-                          && cn == "__StructuralPattern__"
-                          && ca.len() == 2
-                        {
-                          return ca[1].clone();
-                        }
-                        // Literal-match (SameQ): use the literal value.
-                        if let Some(Some(Expr::Comparison {
-                          operands,
-                          operators,
-                        })) = conds.get(i)
-                          && operators
-                            .iter()
-                            .any(|op| matches!(op, ComparisonOp::SameQ))
-                          && let Some(literal_val) = operands.get(1)
-                        {
-                          return literal_val.clone();
-                        }
-                        Expr::Pattern {
-                          name: p.clone(),
-                          head: heads.get(i).and_then(std::clone::Clone::clone),
-                          blank_type: blank_types.get(i).copied().unwrap_or(1),
-                        }
-                      })
-                      .collect();
-                    let entry_lhs = Expr::FunctionCall {
-                      name: head.clone(),
-                      args: pattern_args.into(),
-                    };
-                    let entry_lhs_str = expr_to_string(&entry_lhs);
-                    entry_lhs_str != target_lhs_str
-                  },
-                );
+                entries.retain(|rule| {
+                  let (params, conds, _, heads, blank_types, _) = rule.parts();
+                  let pattern_args: Vec<Expr> = params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                      // Structural pattern: pull the original pattern AST
+                      // out of the __StructuralPattern__ marker.
+                      if let Some(Some(Expr::FunctionCall {
+                        name: cn,
+                        args: ca,
+                      })) = conds.get(i)
+                        && cn == "__StructuralPattern__"
+                        && ca.len() == 2
+                      {
+                        return ca[1].clone();
+                      }
+                      // Literal-match (SameQ): use the literal value.
+                      if let Some(Some(Expr::Comparison {
+                        operands,
+                        operators,
+                      })) = conds.get(i)
+                        && operators
+                          .iter()
+                          .any(|op| matches!(op, ComparisonOp::SameQ))
+                        && let Some(literal_val) = operands.get(1)
+                      {
+                        return literal_val.clone();
+                      }
+                      Expr::Pattern {
+                        name: p.clone(),
+                        head: heads.get(i).and_then(std::clone::Clone::clone),
+                        blank_type: blank_types.get(i).copied().unwrap_or(1),
+                      }
+                    })
+                    .collect();
+                  let entry_lhs = Expr::FunctionCall {
+                    name: head.clone(),
+                    args: pattern_args.into(),
+                  };
+                  let entry_lhs_str = expr_to_string(&entry_lhs);
+                  entry_lhs_str != target_lhs_str
+                });
                 removed_any = entries.len() < original_len;
                 if entries.is_empty() {
                   map.remove(head);

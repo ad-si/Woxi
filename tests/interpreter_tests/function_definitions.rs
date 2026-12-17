@@ -7820,3 +7820,66 @@ mod inert_user_heads {
     );
   }
 }
+
+mod many_definitions {
+  use super::*;
+
+  // Issue 4030: each new definition copied all stored ones and compared
+  // their left-hand sides. These took several minutes; now both are done in
+  // well under a second, so the limit leaves room for a busy machine.
+  fn in_reasonable_time(code: &str, expected: &str) {
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    let seconds = start.elapsed().as_secs_f64();
+    assert!(seconds < 20., "{code} took {seconds} s");
+  }
+
+  #[test]
+  fn with_literal_arguments() {
+    in_reasonable_time(
+      "Do[With[{i = i}, f[i] := i^2], {i, 16000}]; \
+       {Length[DownValues[f]], f[7], f[16000], f[16001]}",
+      "{16000, 49, 256000000, f[16001]}",
+    );
+  }
+
+  #[test]
+  fn with_patterns_and_conditions() {
+    in_reasonable_time(
+      "Do[With[{i = i, h = Symbol[\"h\" <> ToString[Mod[i, 300]]]}, \
+         f[h[(a_. + b_.*x_)^m_.*(c_. + d_.*x_)^i], x_Symbol] := \
+           {i, a, b, c, d, m} /; FreeQ[{a, b, c, d, m}, x] && m != -i], \
+         {i, 2, 4001}]; \
+       {Length[DownValues[f]], f[h5[(1 + 2 y)^3 (4 + y)^305], y], \
+        f[h5[y], y]}",
+      "{4000, {305, 1, 2, 4, 1, 3}, f[h5[y], y]}",
+    );
+  }
+
+  #[test]
+  fn the_same_left_hand_side_replaces_its_rule_in_place() {
+    for (code, expected) in [
+      (
+        "f[1] := a; f[2] := b; f[3] := c; f[2] := d; DownValues[f]",
+        "{HoldPattern[f[1]] :> a, HoldPattern[f[2]] :> d, \
+         HoldPattern[f[3]] :> c}",
+      ),
+      (
+        "f[h1[x_], y_Symbol] := 1 /; FreeQ[x, y]; \
+         f[h2[x_], y_Symbol] := 2 /; FreeQ[x, y]; \
+         f[h1[z_], w_Symbol] := 3 /; FreeQ[z, w]; \
+         {Length[DownValues[f]], f[h1[1], a], f[h2[1], a]}",
+        "{2, 3, 2}",
+      ),
+      (
+        "f[x_] := g[x] /; x > 3; f[x_] := h[x]; f[x_] := k[x] /; x > 3; \
+         {f[5], f[1], Length[DownValues[f]]}",
+        "{k[5], h[1], 2}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

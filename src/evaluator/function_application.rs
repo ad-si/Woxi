@@ -2090,10 +2090,13 @@ fn multi_derivative_of_definition(
   }
   let overloads =
     crate::FUNC_DEFS.with(|m| m.borrow().get(func_name).cloned())?;
-  overloads.iter().find(|(params, conditions, ..)| {
-    params.len() == orders.len()
-      && conditions.iter().all(std::option::Option::is_none)
-  })?;
+  overloads
+    .iter()
+    .map(crate::evaluator::stored_rule::StoredRule::parts)
+    .find(|(params, conditions, ..)| {
+      params.len() == orders.len()
+        && conditions.iter().all(std::option::Option::is_none)
+    })?;
   let dummies: Vec<String> = (0..orders.len())
     .map(|i| format!("__derivative_var_{i}__"))
     .collect();

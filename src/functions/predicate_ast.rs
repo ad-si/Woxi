@@ -647,9 +647,8 @@ pub fn is_numeric_q(expr: &Expr) -> bool {
       crate::FUNC_DEFS.with(|m| {
         let defs = m.borrow();
         if let Some(overloads) = defs.get("NumericQ") {
-          for (params, conditions, _defaults, _heads, _blank_types, body) in
-            overloads
-          {
+          for rule in overloads {
+            let (params, conditions, _, _, _, body) = rule.parts();
             if params.len() == 1 {
               // Try to match this symbol against the DownValue conditions
               if let Some(Some(cond)) = conditions.first()

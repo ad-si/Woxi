@@ -70983,7 +70983,7 @@ fn expand_dynamic_module_call(body: &Expr) -> Option<Expr> {
   let defs = crate::FUNC_DEFS.with(|m| m.borrow().get(name).cloned())?;
   let mut same_arity = defs.iter().filter(|d| d.0.len() == args.len());
   let (params, conditions, defaults, heads, blank_types, rhs) =
-    same_arity.next()?;
+    same_arity.next()?.parts();
   if same_arity.next().is_some()
     || conditions.iter().any(Option::is_some)
     || defaults.iter().any(Option::is_some)

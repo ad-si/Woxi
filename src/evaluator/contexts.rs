@@ -609,7 +609,9 @@ fn message_symbols() -> Vec<String> {
     return Vec::new();
   };
   let mut symbols = Vec::new();
-  for (params, conds, ..) in &defs {
+  for (params, conds, ..) in
+    defs.iter().map(super::stored_rule::StoredRule::parts)
+  {
     for cond in conds {
       if let Some(Expr::Comparison {
         operands,

@@ -24,6 +24,7 @@ mod pattern_functions;
 pub(crate) mod pattern_matching;
 pub(crate) mod resource_limits;
 pub mod scoping;
+pub(crate) mod stored_rule;
 mod string_replace;
 pub(crate) mod symbol_values;
 mod type_helpers;

@@ -1389,6 +1389,7 @@ pub fn dispatch_predicate_functions(
         .with(|m| m.borrow().get("MessageName").cloned().unwrap_or_default());
       let rules: Vec<Expr> = func_defs
         .iter()
+        .map(crate::evaluator::stored_rule::StoredRule::parts)
         .filter_map(
           |(params, rule_conds, _defaults, _heads, _blank_types, body)| {
             // MessageName has exactly two slots: first is the symbol literal
@@ -1567,8 +1568,8 @@ pub fn dispatch_predicate_functions(
               }
             })
           };
-        for (params, conds, _defaults, _heads, _blank_types, body) in &func_defs
-        {
+        for stored in &func_defs {
+          let (params, conds, _, _, _, body) = stored.parts();
           // Default's first slot is the symbol literal (matched as SameQ).
           let Some(slot0) = slot_literal_for(conds, &params[0]) else {
             continue;
@@ -1648,6 +1649,7 @@ pub fn dispatch_predicate_functions(
         });
         let rules: Vec<Expr> = func_defs
           .iter()
+          .map(crate::evaluator::stored_rule::StoredRule::parts)
           .filter(|(params, _, _, heads, _, _)| {
             !upvalue_keys.contains(&(params.clone(), heads.clone()))
           })

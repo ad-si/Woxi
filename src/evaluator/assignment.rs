@@ -1,3 +1,4 @@
+use super::stored_rule::{RuleParts, StoredRule, insert_down_value};
 use super::*;
 use std::cell::Cell;
 
@@ -211,74 +212,52 @@ fn body_has_condition(body: &Expr) -> bool {
   )
 }
 
-/// One stored DownValue: parameter names, per-slot conditions (a body
-/// guard may sit in an extra slot past the parameters), defaults, heads,
-/// blank types and body.
-pub(crate) type StoredRule = (
-  Vec<String>,
-  Vec<Option<Expr>>,
-  Vec<Option<Expr>>,
-  Vec<Option<String>>,
-  Vec<u8>,
-  Expr,
-);
-
-/// A predicate telling which stored rules have the same left-hand side as
-/// `new` up to the names of their pattern variables — `f[x_]` and `f[y_]`,
-/// or `f[x_] /; x > 0` and `f[y_] /; y > 0` — so the newer one replaces the
-/// older (wolframscript keeps one DownValue per left-hand side). A guarded
-/// rule only replaces a rule with the same guard; it never replaces an
-/// unguarded one, and vice versa.
-///
-/// The new rule's canonical variables and guards are worked out once, and
-/// each stored rule costs one allocation-free structural comparison that
-/// stops at the first difference: adding `n` rules to one symbol used to
-/// clone, rename and render the guards of every existing rule on each
-/// addition (#3397).
-pub(crate) fn same_rule_lhs_matcher(
-  new: &StoredRule,
-) -> impl Fn(&StoredRule) -> bool + '_ {
-  let (pb, cb, db, hb, btb, bb) = new;
-  let vb = canonical_rule_vars(pb, cb);
-  let gb = rule_guards(cb, bb);
-  move |old: &StoredRule| {
-    let (pa, ca, da, ha, bta, ba) = old;
-    if pa.len() != pb.len() || ha != hb || bta != btb {
-      return false;
-    }
-    let va = canonical_rule_vars(pa, ca);
-    let names = RenamedNames { a: &va, b: &vb };
-    if !pa.iter().zip(pb.iter()).all(|(x, y)| names.same(x, y)) {
-      return false;
-    }
-    let same_opt = |x: &Option<Expr>, y: &Option<Expr>| match (x, y) {
-      (Some(x), Some(y)) => names.same_expr(x, y),
-      (None, None) => true,
-      _ => false,
-    };
-    if da.len() != db.len()
-      || !da.iter().zip(db.iter()).all(|(x, y)| same_opt(x, y))
-    {
-      return false;
-    }
-    let ga = rule_guards(ca, ba);
-    ga.len() == gb.len()
-      && ga.iter().zip(gb.iter()).all(|((wa, ta), (wb, tb))| {
-        wa.len() == wb.len()
-          && wa
-            .iter()
-            .zip(wb.iter())
-            .all(|((na, xa), (nb, xb))| na == nb && names.same_expr(xa, xb))
-          && names.same_expr(ta, tb)
-      })
+/// Whether two rules have the same left-hand side up to the names of their
+/// pattern variables — `f[x_]` and `f[y_]`, or `f[x_] /; x > 0` and
+/// `f[y_] /; y > 0` — so that the newer one replaces the older (wolframscript
+/// keeps one DownValue per left-hand side). A guarded rule only replaces a
+/// rule with the same guard; it never replaces an unguarded one, and vice
+/// versa.
+pub(crate) fn same_rule_lhs(a: &RuleParts, b: &RuleParts) -> bool {
+  let (pa, ca, da, ha, bta, ba) = a;
+  let (pb, cb, db, hb, btb, bb) = b;
+  if pa.len() != pb.len() || ha != hb || bta != btb {
+    return false;
   }
+  let va = canonical_rule_vars(pa, ca);
+  let vb = canonical_rule_vars(pb, cb);
+  let names = RenamedNames { a: &va, b: &vb };
+  if !pa.iter().zip(pb.iter()).all(|(x, y)| names.same(x, y)) {
+    return false;
+  }
+  let same_opt = |x: &Option<Expr>, y: &Option<Expr>| match (x, y) {
+    (Some(x), Some(y)) => names.same_expr(x, y),
+    (None, None) => true,
+    _ => false,
+  };
+  if da.len() != db.len()
+    || !da.iter().zip(db.iter()).all(|(x, y)| same_opt(x, y))
+  {
+    return false;
+  }
+  let ga = rule_guards(ca, ba);
+  let gb = rule_guards(cb, bb);
+  ga.len() == gb.len()
+    && ga.iter().zip(gb.iter()).all(|((wa, ta), (wb, tb))| {
+      wa.len() == wb.len()
+        && wa
+          .iter()
+          .zip(wb.iter())
+          .all(|((na, xa), (nb, xb))| na == nb && names.same_expr(xa, xb))
+        && names.same_expr(ta, tb)
+    })
 }
 
 /// A rule's pattern variables in order of first occurrence: the parameters',
 /// then those named inside structural slot patterns (`a[{v1_, v2_}, v2_]`
 /// and `a[{v1_, v2_}, v1_]` are different rules). Two rules are compared
 /// with each variable standing for its position in this list.
-fn canonical_rule_vars(
+pub(crate) fn canonical_rule_vars(
   params: &[String],
   conds: &[Option<Expr>],
 ) -> Vec<String> {
@@ -304,9 +283,9 @@ fn canonical_rule_vars(
 /// guard is kept inside the With/Module/Block that binds the names it uses —
 /// `With[{k = …}, b /; t]` guards with `With[{k = …}, t]` — so each guard is
 /// the chain of `(scoping head, its variable list)` wrappers and the test.
-type RuleGuard<'a> = (Vec<(&'a str, &'a Expr)>, &'a Expr);
+pub(crate) type RuleGuard<'a> = (Vec<(&'a str, &'a Expr)>, &'a Expr);
 
-fn rule_guards<'a>(
+pub(crate) fn rule_guards<'a>(
   conds: &'a [Option<Expr>],
   body: &'a Expr,
 ) -> Vec<RuleGuard<'a>> {
@@ -343,17 +322,19 @@ fn rule_guards<'a>(
 /// in `a` matches a name in `b` when both are the same canonical variable
 /// (same position in their rule's variable list) or both are the same
 /// non-variable symbol.
-struct RenamedNames<'a> {
+pub(crate) struct RenamedNames<'a> {
   a: &'a [String],
   b: &'a [String],
 }
 
 impl RenamedNames<'_> {
+  /// The place of a canonical variable in its rule's list.
+  pub(crate) fn position(names: &[String], name: &str) -> Option<usize> {
+    names.iter().position(|v| v == name)
+  }
+
   fn same(&self, x: &str, y: &str) -> bool {
-    match (
-      self.a.iter().position(|v| v == x),
-      self.b.iter().position(|v| v == y),
-    ) {
+    match (Self::position(self.a, x), Self::position(self.b, y)) {
       (Some(i), Some(j)) => i == j,
       (None, None) => x == y,
       _ => false,
@@ -621,7 +602,7 @@ fn forget_memo_value(func_name: &str, args: &[Expr]) {
   });
 }
 
-fn condition_is_literal_arg(params: &[String], c: &Expr) -> bool {
+pub(crate) fn condition_is_literal_arg(params: &[String], c: &Expr) -> bool {
   let Expr::Comparison {
     operators,
     operands,
@@ -923,7 +904,7 @@ fn guards_equal(a: &Expr, b: &Expr) -> bool {
 
 /// Whether `slot_patterns` can rebuild a rule's argument patterns: it
 /// cannot for list-destructuring and option-pattern slots.
-fn slots_reconstructible(params: &[String]) -> bool {
+pub(crate) fn slots_reconstructible(params: &[String]) -> bool {
   !params
     .iter()
     .any(|p| p.starts_with("_lp") || p.starts_with("__opts"))
@@ -1179,7 +1160,7 @@ fn freeze_patterns(patterns: &[Expr]) -> Option<Vec<Expr>> {
 /// a real position whose condition slot holds a `/;` guard contributes both a
 /// position and a guard. `__StructuralPattern__` markers are structural, not
 /// guards. A whole-rule `Condition[body, test]` wrapper also contributes a guard.
-fn rule_positions_and_guards<'a>(
+pub(crate) fn rule_positions_and_guards<'a>(
   params: &[String],
   heads: &'a [Option<String>],
   blank_types: &[u8],
@@ -1224,6 +1205,20 @@ fn rule_positions_and_guards<'a>(
   (positions, guards)
 }
 
+/// Whether some constraints of a rule are opaque conditions: those of a
+/// list-destructuring (`_lp`) or a structural (`__sp`) parameter.
+pub(crate) fn is_structurally_stored(
+  params: &[String],
+  conds: &[Option<Expr>],
+) -> bool {
+  params
+    .iter()
+    .any(|p| p.starts_with("_lp") || p.starts_with("__sp"))
+    || conds.iter().flatten().any(|c| {
+      matches!(c, Expr::FunctionCall { name, .. } if name == "__StructuralPattern__")
+    })
+}
+
 /// Partial order on rules: returns true when rule `a`'s match set is a strict
 /// subset of rule `b`'s, i.e. `a` is strictly more specific and must be tried
 /// before `b`. Returns false when the two rules are incomparable (neither match
@@ -1255,14 +1250,6 @@ pub fn rule_dominates(
   //     marker condition on a `__sp` param.
   // For those, fall back to the linear specificity score (`score(a) < score(b)`
   // ⇔ `a` is more specific), preserving their established ordering.
-  let needs_score_fallback = |params: &[String], conds: &[Option<Expr>]| {
-    params
-      .iter()
-      .any(|p| p.starts_with("_lp") || p.starts_with("__sp"))
-      || conds.iter().flatten().any(|c| {
-        matches!(c, Expr::FunctionCall { name, .. } if name == "__StructuralPattern__")
-      })
-  };
   let has_guard =
     |gs: &[&Expr], g: &Expr| gs.iter().any(|h| guards_equal(h, g));
   let (a_pos, a_guards) = rule_positions_and_guards(
@@ -1271,8 +1258,8 @@ pub fn rule_dominates(
   let (b_pos, b_guards) = rule_positions_and_guards(
     b_params, b_heads, b_bt, b_conds, b_defaults, b_body,
   );
-  if needs_score_fallback(a_params, a_conds)
-    || needs_score_fallback(b_params, b_conds)
+  if is_structurally_stored(a_params, a_conds)
+    || is_structurally_stored(b_params, b_conds)
   {
     // A nested structural pattern (`f[g[x_]]`, most of Rubi's 7000 rules)
     // is compared the way the language does it: `a` is more specific than
@@ -2285,7 +2272,8 @@ pub(crate) fn clear_upvalues_of(sym: &str) {
     let body_str = expr_to_string(body);
     crate::FUNC_DEFS.with(|m| {
       if let Some(entry) = m.borrow_mut().get_mut(outer_func) {
-        entry.retain(|(p, _, _, _, _, b)| {
+        entry.retain(|rule| {
+          let (p, _, _, _, _, b) = rule.parts();
           !(p == params && expr_to_string(b) == body_str)
         });
       }
@@ -4396,7 +4384,8 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     crate::FUNC_DEFS.with(|m| {
       let mut map = m.borrow_mut();
       if let Some(defs) = map.get_mut("MessageName") {
-        defs.retain(|(params, conds, _defaults, _heads, _blanks, _body)| {
+        defs.retain(|rule| {
+          let (params, conds, ..) = rule.parts();
           let slot0_literal = conds.iter().find_map(|c| {
             if let Some(Expr::Comparison {
               operands,
@@ -4575,13 +4564,6 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       &blank_types,
     );
 
-    // Check if all args are literal (non-pattern) — if so, insert at beginning
-    // for priority over general patterns (matching Mathematica specificity ordering)
-    let has_literal_conditions = conditions
-      .iter()
-      .flatten()
-      .any(|c| condition_is_literal_arg(&params, c));
-
     // Pure literal-argument definition `f[lit, …] = value` (every argument is
     // a literal matched by SameQ, no pattern blanks) — the memoization idiom
     // `f[x_] := f[x] = …`. Store it in the O(1) MEMO_VALUES cache rather than
@@ -4628,7 +4610,8 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
         // (`f[1] := 2; f[1] = 3` leaves only `f[1] = 3`).
         crate::FUNC_DEFS.with(|m| {
           if let Some(entry) = m.borrow_mut().get_mut(func_name.as_str()) {
-            entry.retain(|(p, c, _, _, _, _)| {
+            entry.retain(|rule| {
+              let (p, c, ..) = rule.parts();
               literal_rule_args(p, c).is_none_or(|stored| {
                 stored.len() != arg_exprs.len()
                   || !stored.iter().zip(&arg_exprs).all(|(a, b)| {
@@ -4677,102 +4660,18 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       }
     }
 
-    crate::FUNC_DEFS.with(|m| {
-      let mut defs = m.borrow_mut();
-      let entry = defs.entry(func_name.clone()).or_insert_with(Vec::new);
-      if has_literal_conditions {
-        // Literal-match definitions go before pattern definitions but after
-        // existing literal definitions (preserving definition order).
-        // Re-defining the same literal pattern (e.g. NumericQ[a] = True
-        // followed by NumericQ[a] = False) replaces the prior definition
-        // rather than shadowing it — match Wolfram's "second Set wins"
-        // semantics. Compare on params + conditions structurally.
-        let same_condition = |a: &Option<Expr>, b: &Option<Expr>| match (a, b) {
-          (None, None) => true,
-          (Some(a), Some(b)) => {
-            crate::evaluator::pattern_matching::expr_equal(a, b)
-          }
-          _ => false,
-        };
-        entry.retain(|(p, c, _, _, _, _)| {
-          p != &params
-            || c.len() != conditions.len()
-            || !c.iter().zip(&conditions).all(|(a, b)| same_condition(a, b))
-        });
-        let pos = entry
-          .iter()
-          .position(|(pp, c, _, _, _, _)| {
-            // Find the first non-literal (pattern) definition
-            !c.iter()
-              .flatten()
-              .any(|cc| condition_is_literal_arg(pp, cc))
-          })
-          .unwrap_or(entry.len());
-        entry.insert(
-          pos,
-          (
-            params,
-            conditions,
-            defaults,
-            heads,
-            blank_types,
-            rhs_value.clone(),
-          ),
-        );
-      } else {
-        // Insert by the rule partial order: place the new rule before the first
-        // existing rule it strictly dominates (is more specific than). Rules it
-        // does not dominate — including incomparable ones — keep definition
-        // order, matching Wolfram.
-        // The dominance check matches patterns, which can evaluate user
-        // code (`x_?(#>0&)` tests) that reads `FUNC_DEFS`; run it on the
-        // rules lifted out of the table so no borrow is held meanwhile.
-        let existing = std::mem::take(entry);
-        drop(defs);
-        let pos = existing
-          .iter()
-          .position(|(p, c, d, h, bt, b)| {
-            rule_dominates(
-              &params,
-              &heads,
-              &blank_types,
-              &conditions,
-              &defaults,
-              &rhs_value,
-              p,
-              h,
-              bt,
-              c,
-              d,
-              b,
-            )
-          })
-          .unwrap_or(existing.len());
-        let mut defs = m.borrow_mut();
-        let entry = defs.entry(func_name.clone()).or_default();
-        // A rule defined while the check ran stays after the old ones.
-        let added = std::mem::replace(entry, existing);
-        entry.extend(added);
-        let new_rule: StoredRule = (
-          params,
-          conditions,
-          defaults,
-          heads,
-          blank_types,
-          rhs_value.clone(),
-        );
-        // A rule with the same left-hand side is replaced in place.
-        let pos = match entry.iter().position(same_rule_lhs_matcher(&new_rule))
-        {
-          Some(old) => {
-            entry.remove(old);
-            old
-          }
-          None => pos.min(entry.len()),
-        };
-        entry.insert(pos, new_rule);
-      }
-    });
+    insert_down_value(
+      func_name,
+      StoredRule::new((
+        params,
+        conditions,
+        defaults,
+        heads,
+        blank_types,
+        rhs_value.clone(),
+      )),
+      suppress_specificity_sort(),
+    );
 
     return Ok(rhs_value);
   }
@@ -5436,133 +5335,41 @@ pub fn set_delayed_ast(
       conditions.push(Some(body_cond.clone()));
     }
 
-    // Check if all args are literal (non-pattern) — if so, insert at beginning
-    // for priority over general patterns (matching Mathematica specificity ordering)
-    let has_literal_conditions = conditions
-      .iter()
-      .flatten()
-      .any(|c| condition_is_literal_arg(&params, c));
-
-    // Where the new rule goes among the ones already stored. Comparing two
-    // rules *matches patterns*, and matching evaluates — a `/;` guard, a
-    // `?test` — and evaluation reads the definition table back (a symbol's
-    // context is resolved against the defined names). So the table must not
-    // stay borrowed across the scan: read one rule at a time, letting go of
-    // the borrow before each comparison.
-    let stored_rule_count = crate::FUNC_DEFS.with(|m| {
-      m.borrow()
-        .get(func_name.as_str())
-        .map_or(0, std::vec::Vec::len)
-    });
-    let stored_rule = |index: usize| {
-      crate::FUNC_DEFS.with(|m| {
-        m.borrow()
-          .get(func_name.as_str())
-          .and_then(|entry| entry.get(index))
-          .cloned()
-      })
-    };
-    let insert_pos = if suppress_specificity_sort() {
-      // DownValues[f] := {...} replay: append in source order so the
-      // caller's listing is preserved.
-      stored_rule_count
-    } else if has_literal_conditions {
-      // Literal-match definitions go before pattern definitions but after
-      // existing literal definitions (preserving definition order) — unless
-      // the new rule is strictly more specific than one of those, as
-      // `f[0, 1]` is than `f[l_, 1]`.
-      (0..stored_rule_count)
-        .find(|&index| {
-          stored_rule(index).is_some_and(|(pp, c, d, h, bt, b)| {
-            !c.iter()
-              .flatten()
-              .any(|cc| condition_is_literal_arg(&pp, cc))
-              || rule_dominates(
-                &params,
-                &heads,
-                &blank_types,
-                &conditions,
-                &defaults,
-                &final_body,
-                &pp,
-                &h,
-                &bt,
-                &c,
-                &d,
-                &b,
-              )
-          })
-        })
-        .unwrap_or(stored_rule_count)
-    } else {
-      // Insert by the rule partial order: place the new rule before the first
-      // existing rule it strictly dominates (is more specific than). Rules it
-      // does not dominate — including incomparable ones — keep definition
-      // order, matching Wolfram.
-      (0..stored_rule_count)
-        .find(|&index| {
-          stored_rule(index).is_some_and(|(p, c, d, h, bt, b)| {
-            rule_dominates(
-              &params,
-              &heads,
-              &blank_types,
-              &conditions,
-              &defaults,
-              &final_body,
-              &p,
-              &h,
-              &bt,
-              &c,
-              &d,
-              &b,
-            )
-          })
-        })
-        .unwrap_or(stored_rule_count)
-    };
-
     // A delayed definition replaces an immediate one (`f[1] = 2; f[1] := 3`)
     // for the same literal arguments.
     if let Some(args) = literal_rule_args(&params, &conditions) {
       forget_memo_value(func_name, &args);
     }
 
+    let position = insert_down_value(
+      func_name,
+      StoredRule::new((
+        params,
+        conditions,
+        defaults,
+        heads,
+        blank_types,
+        final_body,
+      )),
+      // DownValues[f] := {...} keeps the order of the list.
+      suppress_specificity_sort(),
+    );
+
     crate::FUNC_DEFS.with(|m| {
-      let mut defs = m.borrow_mut();
-      let entry = defs.entry(func_name.clone()).or_insert_with(Vec::new);
-      // A guard evaluated during the scan above could itself have defined a
-      // rule for the same symbol; never index past what is there now.
-      let mut insert_pos = insert_pos.min(entry.len());
-      // A rule with the same left-hand side is replaced in place.
-      let new_rule: StoredRule = (
-        params.clone(),
-        conditions.clone(),
-        defaults.clone(),
-        heads.clone(),
-        blank_types.clone(),
-        final_body.clone(),
-      );
-      if let Some(old) = entry.iter().position(same_rule_lhs_matcher(&new_rule))
-      {
-        entry.remove(old);
-        insert_pos = old.min(entry.len());
-      }
-      entry.insert(
-        insert_pos,
-        (params, conditions, defaults, heads, blank_types, final_body),
-      );
+      let defs = m.borrow();
+      let rule_count = defs.get(func_name.as_str()).map_or(0, Vec::len);
       // Store inline OptionsPattern defaults, keeping in sync with FUNC_DEFS entries
       crate::FUNC_OPTS_INLINE.with(|oi| {
         let mut inline_map = oi.borrow_mut();
         let inline_entry =
           inline_map.entry(func_name.clone()).or_insert_with(Vec::new);
         // Ensure the inline_entry has the same length as the FUNC_DEFS entry
-        while inline_entry.len() < entry.len() {
+        while inline_entry.len() < rule_count {
           inline_entry.push(None);
         }
         // Set the inline defaults for this overload at the correct position
         if let Some(ref opts) = inline_opts_defaults {
-          inline_entry[insert_pos] = Some(opts.clone());
+          inline_entry[position] = Some(opts.clone());
         }
       });
     });
@@ -7075,7 +6882,8 @@ pub fn tag_set_delayed_ast(
   crate::FUNC_DEFS.with(|m| {
     let mut defs = m.borrow_mut();
     let entry = defs.entry(outer_func).or_insert_with(Vec::new);
-    entry.retain(|(p, c, _, h, bt, _)| {
+    entry.retain(|rule| {
+      let (p, c, _, h, bt, _) = rule.parts();
       // Only remove if conditions also match
       !(p == &params
         && h == &heads
@@ -7086,13 +6894,18 @@ pub fn tag_set_delayed_ast(
     // to maintain definition order, but before DownValues.
     let upvalue_count = entry
       .iter()
-      .take_while(|(p, _, _, _, _, _)| {
-        p.iter().any(|name| name.starts_with("_up"))
-      })
+      .take_while(|rule| rule.0.iter().any(|name| name.starts_with("_up")))
       .count();
     entry.insert(
       upvalue_count,
-      (params, conditions, defaults, heads, blank_types, final_body),
+      StoredRule::new((
+        params,
+        conditions,
+        defaults,
+        heads,
+        blank_types,
+        final_body,
+      )),
     );
   });
 
@@ -7171,7 +6984,8 @@ pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
     crate::FUNC_DEFS.with(|m| {
       if let Some(entry) = m.borrow_mut().get_mut(&outer_func) {
         for (params, body_str) in &removed {
-          entry.retain(|(p, _, _, _, _, b)| {
+          entry.retain(|rule| {
+            let (p, _, _, _, _, b) = rule.parts();
             !(p == params && expr_to_string(b) == *body_str)
           });
         }
@@ -7428,7 +7242,7 @@ pub fn remove_messages_of(sym: &str) {
     let Some(defs) = map.get_mut("MessageName") else {
       return;
     };
-    defs.retain(|(params, conds, ..)| !is_message_of(sym, params, conds));
+    defs.retain(|rule| !is_message_of(sym, &rule.0, &rule.1));
   });
 }
 

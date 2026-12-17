@@ -2964,7 +2964,8 @@ fn format_builtin_information(
 fn lookup_usage_message(sym: &str) -> Option<String> {
   let func_defs = crate::FUNC_DEFS
     .with(|m| m.borrow().get("MessageName").cloned().unwrap_or_default());
-  for (params, conds, _defaults, _heads, _blank_types, body) in &func_defs {
+  for rule in &func_defs {
+    let (params, conds, _, _, _, body) = rule.parts();
     if params.len() != 2 {
       continue;
     }
@@ -3028,16 +3029,7 @@ fn format_upvalues_field(sym: &str) -> Option<String> {
 fn format_user_information(
   sym: &str,
   own_value: Option<crate::StoredValue>,
-  down_values: Option<
-    Vec<(
-      Vec<String>,
-      Vec<Option<Expr>>,
-      Vec<Option<Expr>>,
-      Vec<Option<String>>,
-      Vec<u8>,
-      Expr,
-    )>,
-  >,
+  down_values: Option<Vec<crate::evaluator::stored_rule::StoredRule>>,
   user_attrs: Option<Attributes>,
   is_full: bool,
 ) -> Expr {
@@ -3069,6 +3061,7 @@ fn format_user_information(
   let down_str = if let Some(overloads) = down_values {
     let rules: Vec<String> = overloads
       .iter()
+      .map(crate::evaluator::stored_rule::StoredRule::parts)
       .map(|(params, conds, _defaults, heads, _blank_types, body)| {
         let params_str = params
           .iter()
@@ -22108,8 +22101,10 @@ pub fn definition_text(sym: &str) -> Option<String> {
     crate::down_values_with_memo(sym)
   };
   if let Some(overloads) = down_values {
-    for (params, conds, _defaults, heads, blank_types, body) in
-      overloads.iter().filter(|(params, _, _, heads, _, _)| {
+    for (params, conds, _defaults, heads, blank_types, body) in overloads
+      .iter()
+      .map(crate::evaluator::stored_rule::StoredRule::parts)
+      .filter(|(params, _, _, heads, _, _)| {
         !upvalue_keys.contains(&(params.clone(), heads.clone()))
       })
     {
@@ -22232,7 +22227,8 @@ pub fn definition_text(sym: &str) -> Option<String> {
   // wolframscript surfaces them as a TagSet line: `r /: Default[r, n] := v`.
   let default_defs = crate::FUNC_DEFS
     .with(|m| m.borrow().get("Default").cloned().unwrap_or_default());
-  for (params, rule_conds, _defaults, _heads, _blanks, body) in &default_defs {
+  for rule in &default_defs {
+    let (params, rule_conds, _, _, _, body) = rule.parts();
     // Our SetDelayed stores `Default[r, 1]` with the first param named
     // `"r"` (a pattern variable named after the symbol). Match by name.
     if params.first().is_none_or(|p| p != sym) {
@@ -22443,7 +22439,8 @@ pub fn full_definition_text(sym: &str) -> Option<String> {
 
     let down_values = crate::down_values_with_memo(sym);
     if let Some(overloads) = down_values {
-      for (params, conds, _defaults, heads, _blank_types, body) in &overloads {
+      for rule in &overloads {
+        let (params, conds, _, heads, _, body) = rule.parts();
         let has_sameq_conds = conds.iter().any(|c| {
           if let Some(Expr::Comparison { operators, .. }) = c {
             operators.iter().any(|op| matches!(op, ComparisonOp::SameQ))
@@ -22539,10 +22536,7 @@ pub fn full_definition_text(sym: &str) -> Option<String> {
     // DownValues bodies
     let down_values = crate::down_values_with_memo(sym);
     if let Some(overloads) = down_values {
-      for (_params, _conds, _defaults, _heads, _blank_types, body) in overloads
-      {
-        bodies.push(body);
-      }
+      bodies.extend(overloads.iter().map(|rule| rule.5.clone()));
     }
 
     bodies

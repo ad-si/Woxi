@@ -12,16 +12,7 @@
 
 use super::*;
 
-/// One `FUNC_DEFS` entry: `(params, conditions, defaults, head_constraints,
-/// blank_types, body)`.
-pub(crate) type FuncDef = (
-  Vec<String>,
-  Vec<Option<Expr>>,
-  Vec<Option<Expr>>,
-  Vec<Option<String>>,
-  Vec<u8>,
-  Expr,
-);
+use super::stored_rule::StoredRule as FuncDef;
 
 /// One `UPVALUES` entry: `(outer_func, params, conditions, defaults, heads,
 /// body, original_lhs, original_body)`.

@@ -51,7 +51,7 @@ Needs["Rubi`"];
 Both read the same 200 rule files and end with about 7400 `Int` down-values.
 `$RubiVersion` reports which version is loaded.
 
-Loading takes roughly a minute and about a gigabyte of memory, and it happens
+Loading takes under a minute and about a gigabyte of memory, and it happens
 again in every process — the `.mx` fast-load path in the paclet's
 `Kernel/init.m` needs `DumpSave`, which Woxi does not implement, so nothing is
 cached between runs.
@@ -157,7 +157,7 @@ reproduces three of its four notebook examples exactly; in the fourth
 (`Sqrt[Tan[x]]`) one intermediate sum lists two `Subst` terms the other way
 round. What is left:
 
-- **Loading is slow.** About a minute against roughly twenty seconds under
+- **Loading is slow.** Under a minute against roughly twenty seconds under
   `wolframscript` (three minutes with the step display), and there is no
   `.mx` cache to make the second run faster. Rubi's progress bar is a
   `Monitor`, which Woxi evaluates without drawing, so the load also reports

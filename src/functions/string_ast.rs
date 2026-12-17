@@ -6228,7 +6228,8 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .with(|m| m.borrow().contains_key(head));
       let has_user_mb = crate::FUNC_DEFS.with(|m| {
         m.borrow().get("MakeBoxes").is_some_and(|entries| {
-          entries.iter().any(|(_, conditions, _, _, _, _)| {
+          entries.iter().any(|rule| {
+            let conditions = &rule.1;
             // User MakeBoxes patterns like `MakeBoxes[F[x__], fmt_]`
             // are stored as `__StructuralPattern__[__sp0, F[x__]]` in
             // the conditions of the first slot. Check whether any

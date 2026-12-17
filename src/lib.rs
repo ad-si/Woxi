@@ -39,9 +39,8 @@ enum StoredValue {
 }
 thread_local! {
     static ENV: crate::epoch::EpochCell<HashMap<String, StoredValue>> = crate::epoch::EpochCell::new(HashMap::new());
-    //            name         Vec of (param_names, conditions, defaults, head_constraints, blank_types, body_AST) for multi-arity + condition + optional support
-    //            blank_types: 1=Blank, 2=BlankSequence, 3=BlankNullSequence
-    static FUNC_DEFS: crate::epoch::EpochCell<HashMap<String, Vec<(Vec<String>, Vec<Option<syntax::Expr>>, Vec<Option<syntax::Expr>>, Vec<Option<String>>, Vec<u8>, syntax::Expr)>>> = crate::epoch::EpochCell::new(HashMap::new());
+    // The DownValues of each symbol, in the order they are tried.
+    static FUNC_DEFS: crate::epoch::EpochCell<HashMap<String, Vec<evaluator::stored_rule::StoredRule>>> = crate::epoch::EpochCell::new(HashMap::new());
     // Memoized literal-argument definitions (the `f[x_] := f[x] = …` idiom):
     // function name -> (joined argument key -> (arg Exprs, stored value)).
     // Kept separate from FUNC_DEFS so dispatch is O(1) per memoized value
@@ -2791,19 +2790,9 @@ pub fn memo_key<S: std::hash::BuildHasher>(
 /// deterministic order. Returns None only when the symbol has neither.
 /// Used by Definition / Information so they still report `f[0] = 42`-style
 /// literal definitions after the memoization fast-path routed them aside.
-#[allow(clippy::type_complexity)]
-pub fn down_values_with_memo(
+pub(crate) fn down_values_with_memo(
   sym: &str,
-) -> Option<
-  Vec<(
-    Vec<String>,
-    Vec<Option<syntax::Expr>>,
-    Vec<Option<syntax::Expr>>,
-    Vec<Option<String>>,
-    Vec<u8>,
-    syntax::Expr,
-  )>,
-> {
+) -> Option<Vec<evaluator::stored_rule::StoredRule>> {
   let memo_entries = MEMO_VALUES.with(|m| {
     m.borrow().get(sym).map(|cache| {
       let mut entries: Vec<_> = cache.iter().collect();
@@ -2826,14 +2815,14 @@ pub fn down_values_with_memo(
               })
             })
             .collect();
-          (
+          evaluator::stored_rule::StoredRule::new((
             params,
             conditions,
             vec![None; n],
             vec![None; n],
             vec![1u8; n],
             value.clone(),
-          )
+          ))
         })
         .collect::<Vec<_>>()
     })
@@ -3225,6 +3214,32 @@ fn with_entry_stack<R>(f: impl FnOnce() -> R) -> R {
 
 pub fn interpret(input: &str) -> Result<String, InterpreterError> {
   with_entry_stack(|| interpret_on_stack(input))
+}
+
+/// Line numbers of ascending positions in a source text. Each is counted on
+/// from the one before; pest's `line_col` starts over at the beginning of the
+/// text, which adds up over the statements of a long file.
+struct LineCounter<'a> {
+  source: &'a str,
+  counted_to: usize,
+  line: usize,
+}
+
+impl<'a> LineCounter<'a> {
+  fn new(source: &'a str) -> Self {
+    Self {
+      source,
+      counted_to: 0,
+      line: 1,
+    }
+  }
+
+  /// The line, from 1, of a position not before the previous one.
+  fn line_at(&mut self, position: usize) -> usize {
+    self.line += self.source[self.counted_to..position].matches('\n').count();
+    self.counted_to = position;
+    self.line
+  }
 }
 
 fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
@@ -3634,8 +3649,9 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
   let mut stmt_lines: Vec<usize> = Vec::new();
   // Keep in step with `is_statement_rule`; this arm needs the pest pair
   // rather than an `Expr`, so it cannot use the predicate directly.
+  let mut lines = LineCounter::new(&preprocessed);
   for node in program.into_inner() {
-    let line = node.as_span().start_pos().line_col().0;
+    let line = lines.line_at(node.as_span().start());
     match node.as_rule() {
       Rule::Expression => {
         let expr = syntax::read_expr(node);
@@ -9722,13 +9738,14 @@ fn parse_statements_with_lines(
         program.as_rule()
       )));
     }
+    let mut lines = LineCounter::new(&normalized);
     Ok(
       program
         .into_inner()
         .filter(|node| is_statement_rule(node.as_rule()))
         .map(|node| {
           (
-            node.as_span().start_pos().line_col().0,
+            lines.line_at(node.as_span().start()),
             syntax::read_expr(node),
           )
         })
@@ -10270,69 +10287,18 @@ fn store_function_definition(
     )
   };
 
-  // `rule_dominates` below may evaluate a candidate rule's default/condition
-  // expressions (e.g. to compare `x_:f[]` against another optional default)
-  // and that evaluation can reach `get_defined_names`, which reads
-  // `FUNC_DEFS` itself. Holding this thread local's `borrow_mut` across that
-  // call would panic on the reentrant borrow, so the retain — the only step
-  // that actually mutates `entry` — runs under its own short borrow, and the
-  // rule-ordering comparison runs against a snapshot taken after it, with no
-  // borrow of `FUNC_DEFS` live.
-  let snapshot: Vec<_> = FUNC_DEFS.with(|m| {
-    let mut defs = m.borrow_mut();
-    let entry = defs.entry(func_name.clone()).or_insert_with(Vec::new);
-    // A rule with the same left-hand side (up to the names of its pattern
-    // variables, and with the same guards) is replaced. Rules that differ in
-    // blank types, heads, defaults, repeated variables or guards are
-    // distinct overloads and stay.
-    let new_rule = (
-      params.clone(),
-      conditions.clone(),
-      defaults.clone(),
-      heads.clone(),
-      blank_types.clone(),
-      body_expr.clone(),
-    );
-    let same_lhs = evaluator::assignment::same_rule_lhs_matcher(&new_rule);
-    entry.retain(|r| !same_lhs(r));
-    entry.clone()
-  });
-  // Add the new definition with parsed AST, conditions, defaults, and head constraints.
-  // Insert by the rule partial order: place the new rule before the first
-  // existing rule it strictly dominates (is more specific than). Rules it does
-  // not dominate — including incomparable ones, such as a guarded but
-  // structurally looser rule vs an unguarded tighter one — keep definition
-  // order, matching Wolfram.
-  let pos = snapshot
-    .iter()
-    .position(|(p, c, d, h, bt, b)| {
-      crate::evaluator::assignment::rule_dominates(
-        &params,
-        &heads,
-        &blank_types,
-        &conditions,
-        &defaults,
-        &body_expr,
-        p,
-        h,
-        bt,
-        c,
-        d,
-        b,
-      )
-    })
-    .unwrap_or(snapshot.len());
-  FUNC_DEFS.with(|m| {
-    let mut defs = m.borrow_mut();
-    let entry = defs.entry(func_name).or_insert_with(Vec::new);
-    // `entry` may have grown or shrunk since the snapshot if `rule_dominates`
-    // reentrantly stored another definition; clamp rather than panic.
-    let pos = pos.min(entry.len());
-    entry.insert(
-      pos,
-      (params, conditions, defaults, heads, blank_types, body_expr),
-    );
-  });
+  evaluator::stored_rule::insert_down_value(
+    &func_name,
+    evaluator::stored_rule::StoredRule::new((
+      params,
+      conditions,
+      defaults,
+      heads,
+      blank_types,
+      body_expr,
+    )),
+    false,
+  );
   Ok(None)
 }
 
@@ -10442,7 +10408,8 @@ fn execute_tag_unset(pair: Pair<Rule>) {
     FUNC_DEFS.with(|m| {
       if let Some(entry) = m.borrow_mut().get_mut(&outer_func) {
         for (params, body_str) in &removed {
-          entry.retain(|(p, _, _, _, _, b)| {
+          entry.retain(|rule| {
+            let (p, _, _, _, _, b) = rule.parts();
             !(p == params && syntax::expr_to_string(b) == *body_str)
           });
         }

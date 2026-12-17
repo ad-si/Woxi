@@ -4309,9 +4309,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         // memoizations (e.g. `f[1] = 42`), which live in MEMO_VALUES.
         let down_values = crate::down_values_with_memo(sym);
         if let Some(overloads) = down_values {
-          for (params, conditions, defaults, heads, blank_types, body) in
-            &overloads
-          {
+          for rule in &overloads {
+            let (params, conditions, defaults, heads, blank_types, body) =
+              rule.parts();
             // List-pattern params (`_lp{i}`) reconstruct to a surface `{…}`
             // pattern with the original element names, body, and `/;` guard.
             if let Some((pattern_args, display_body)) =
