@@ -21941,7 +21941,7 @@ fn minimize_constrained(
   // A linear objective under linear constraints is a linear program, solved
   // exactly when its coefficients are integers.
   if vars.len() > 1
-    && let Some(result) =
+    && let LinearProgram::Optimum(result) =
       minimize_linear_program(f, &constraints, vars, maximize, false)
   {
     return Ok(result);
@@ -22173,19 +22173,43 @@ fn sparse_linear_form(
   Some((coeffs, constant))
 }
 
+/// What [`minimize_linear_program`] finds.
+enum LinearProgram {
+  /// `{value, {var -> val, …}}`
+  Optimum(Expr),
+  /// `coupled`: more than bounds on single real variables constrain it.
+  Unbounded {
+    coupled: bool,
+  },
+  Infeasible,
+  /// Not a linear program, or (for an exact result) one with a coefficient
+  /// whose machine value is not exact.
+  Other,
+}
+
 /// Minimize/NMinimize of a linear objective under linear constraints (some
 /// variables possibly restricted by `Element[…, Integers]`), solved exactly by
-/// `LinearProgramming`'s simplex / branch and bound. Returns
-/// `{value, {var -> val, …}}`, or `None` when the problem is not linear, is
-/// infeasible or unbounded, or (with `numeric` false) has a non-integral
-/// coefficient whose machine value would not be exact.
+/// `LinearProgramming`'s simplex / branch and bound. With `numeric` a strict
+/// inequality counts as its closure, the way wolframscript's numerical
+/// optimizers read it.
 fn minimize_linear_program(
   objective: &Expr,
   constraints: &[Expr],
   vars: &[String],
   maximize: bool,
   numeric: bool,
-) -> Option<Expr> {
+) -> LinearProgram {
+  linear_program_outcome(objective, constraints, vars, maximize, numeric)
+    .unwrap_or(LinearProgram::Other)
+}
+
+fn linear_program_outcome(
+  objective: &Expr,
+  constraints: &[Expr],
+  vars: &[String],
+  maximize: bool,
+  numeric: bool,
+) -> Option<LinearProgram> {
   use std::collections::{HashMap, HashSet};
   let index: HashMap<&str, usize> = vars
     .iter()
@@ -22216,7 +22240,7 @@ fn minimize_linear_program(
         }
       }
       Expr::Identifier(t) if t == "True" => {}
-      other => linear.push(other),
+      other => linear.push(other.clone()),
     }
   }
   let all_integer = |terms: &[(usize, f64)]| {
@@ -22224,15 +22248,28 @@ fn minimize_linear_program(
       .iter()
       .all(|&(i, c)| integer.contains(&vars[i]) && c.fract() == 0.0)
   };
-  for c in linear {
+  linear.reverse();
+  while let Some(c) = linear.pop() {
     let Expr::Comparison {
       operands,
       operators,
-    } = c
+    } = &c
     else {
       return None;
     };
-    let ([l, r], [op]) = (operands.as_slice(), operators.as_slice()) else {
+    let [l, r] = operands.as_slice() else {
+      // `a <= x <= b` is one condition for each of its steps.
+      if operands.len() != operators.len() + 1 {
+        return None;
+      }
+      let steps = operands.windows(2).zip(operators).rev();
+      linear.extend(steps.map(|(sides, op)| Expr::Comparison {
+        operands: sides.to_vec(),
+        operators: vec![*op],
+      }));
+      continue;
+    };
+    let [op] = operators.as_slice() else {
       return None;
     };
     let (terms, k) = sparse_linear_form(&minus2(l.clone(), r.clone()), &index)?;
@@ -22251,6 +22288,8 @@ fn minimize_linear_program(
         rhs = rhs.ceil() - 1.0;
         -1
       }
+      ComparisonOp::Greater if numeric => 1,
+      ComparisonOp::Less if numeric => -1,
       _ => return None,
     };
     let nonzero: Vec<(usize, f64)> =
@@ -22263,7 +22302,7 @@ fn minimize_linear_program(
           _ => 0.0 <= rhs,
         };
         if !ok {
-          return None;
+          return Some(LinearProgram::Infeasible);
         }
       }
       (&[(i, a)], s) if s != 0 => {
@@ -22313,7 +22352,8 @@ fn minimize_linear_program(
   for &(i, c) in &obj_terms {
     cvec[i] += sign * c;
   }
-  if rows.is_empty() {
+  let coupled = !rows.is_empty();
+  if !coupled {
     rows.push((Vec::new(), 0.0, 1));
   }
   let m: Vec<Expr> = rows
@@ -22360,14 +22400,18 @@ fn minimize_linear_program(
     .ok()?
   };
   let Expr::List(values) = &solution else {
-    return None;
+    return Some(LinearProgram::Infeasible);
   };
-  if values.len() != n
-    || values
-      .iter()
-      .any(|v| matches!(v, Expr::Identifier(s) if s == "Indeterminate"))
-  {
+  if values.len() != n {
     return None;
+  }
+  if values
+    .iter()
+    .any(|v| matches!(v, Expr::Identifier(s) if s == "Indeterminate"))
+  {
+    return Some(LinearProgram::Unbounded {
+      coupled: coupled && integer.is_empty(),
+    });
   }
   let values: Vec<Expr> = values
     .iter()
@@ -22396,7 +22440,9 @@ fn minimize_linear_program(
     .zip(values)
     .map(|(v, x)| rule_expr(Expr::Identifier(v.clone()), x))
     .collect();
-  Some(Expr::List(vec![value, Expr::List(rules.into())].into()))
+  Some(LinearProgram::Optimum(Expr::List(
+    vec![value, Expr::List(rules.into())].into(),
+  )))
 }
 
 /// Try Integer Linear Programming. Returns Some(result) if ILP was solved, None if unsupported.
@@ -27272,11 +27318,23 @@ fn nminimize_ast_impl(
 
   // Linear objective and constraints: solve the linear (integer) program
   // directly instead of searching numerically.
-  if !constraints.is_empty()
-    && let Some(result) =
-      minimize_linear_program(&objective, &constraints, &vars, maximize, true)
-  {
-    return Ok(result);
+  if !constraints.is_empty() {
+    match minimize_linear_program(
+      &objective,
+      &constraints,
+      &vars,
+      maximize,
+      true,
+    ) {
+      LinearProgram::Optimum(result) => return Ok(result),
+      LinearProgram::Unbounded { .. } => {
+        return Ok(nminimize_unbounded_result(&vars, maximize));
+      }
+      LinearProgram::Infeasible => {
+        return Ok(nminimize_infeasible_result(&vars, maximize));
+      }
+      LinearProgram::Other => {}
+    }
   }
 
   // Equality constraints that are linear in the optimization variables
@@ -29114,9 +29172,28 @@ fn report_missing_optimum(problem: &Expr, result: &Expr, maximize: bool) {
     return;
   }
   if positive == maximize {
-    crate::emit_message(&format!(
-      "{func_name}::ubnd: The problem is unbounded."
-    ));
+    // The interior-point method behind a linear program sees only that its
+    // dual has no feasible point.
+    let vars: Vec<String> = rules
+      .iter()
+      .filter_map(|r| match r {
+        Expr::Rule { pattern, .. } => Some(expr_to_string(pattern)),
+        _ => None,
+      })
+      .collect();
+    let (objective, constraints) = minimize_parse_objective(problem);
+    let program =
+      minimize_linear_program(&objective, &constraints, &vars, maximize, true);
+    crate::emit_message(&if matches!(
+      program,
+      LinearProgram::Unbounded { coupled: true }
+    ) {
+      format!(
+        "{func_name}::dinfeas: The dual appears to be infeasible, which implies that the primal optimization is either unbounded or infeasible. Reducing the tolerance may help resolve the dual infeasibility."
+      )
+    } else {
+      format!("{func_name}::ubnd: The problem is unbounded.")
+    });
     return;
   }
   // List each constraint as wolframscript does: flatten `&&`, split chained
