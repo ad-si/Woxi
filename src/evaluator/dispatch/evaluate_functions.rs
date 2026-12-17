@@ -9095,262 +9095,30 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return Ok(bool_expr(false));
   }
 
-  // GraphDistance[g, s, t] — length of the shortest path from s to t.
-  // GraphDistance[g, s] — list of distances from s to every vertex,
-  //   ordered as in VertexList[g].
-  // Unreachable vertices yield Infinity. Directed edges are honored;
-  // undirected edges are traversable in both directions. If any vertex
-  // argument is not a vertex of the graph, the call stays unevaluated.
-  if name == "GraphDistance"
-    && (args.len() == 2 || args.len() == 3)
-    && let Expr::FunctionCall {
-      name: gname,
-      args: gargs,
-    } = &args[0]
-    && gname == "Graph"
-    && gargs.len() >= 2
-    && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
+  if matches!(
+    name,
+    "GraphDistance"
+      | "GraphDistanceMatrix"
+      | "VertexEccentricity"
+      | "GraphDiameter"
+      | "GraphRadius"
+      | "GraphCenter"
+      | "GraphPeriphery"
+      | "EccentricityCentrality"
+      | "ClosenessCentrality"
+      | "RadialityCentrality"
+      | "MeanGraphDistance"
+      | "GraphLinkEfficiency"
+  ) && !args.is_empty()
   {
-    let n = vertices.len();
-    let vertex_strs: Vec<String> =
-      vertices.iter().map(expr_to_string).collect();
-    let index_of = |v: &Expr| -> Option<usize> {
-      let s = expr_to_string(v);
-      vertex_strs.iter().position(|x| x == &s)
+    return match crate::functions::graph_distance::graph_distance_function(
+      name, args,
+    ) {
+      Some(result) => crate::evaluator::evaluate_expr_to_expr(&result),
+      None => Ok(unevaluated(name, args)),
     };
-
-    // Build a directed adjacency list. Undirected edges (UndirectedEdge or
-    // a 2-arg edge that is not DirectedEdge/Rule) go both ways; directed
-    // edges (DirectedEdge or Rule) go one way only.
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for edge in edges {
-      let (directed, src, dst) = match edge {
-        Expr::FunctionCall {
-          name: ename,
-          args: eargs,
-        } if eargs.len() == 2 => {
-          (ename == "DirectedEdge", &eargs[0], &eargs[1])
-        }
-        Expr::Rule {
-          pattern,
-          replacement,
-        } => (true, pattern.as_ref(), replacement.as_ref()),
-        _ => continue,
-      };
-      if let (Some(si), Some(di)) = (index_of(src), index_of(dst)) {
-        adj[si].push(di);
-        if !directed {
-          adj[di].push(si);
-        }
-      }
-    }
-
-    // Graphs carrying an EdgeWeight option use Dijkstra and return
-    // machine reals, as wolframscript does ("7." for integer weights)
-    let edge_weights: Option<Vec<f64>> = gargs[2..].iter().find_map(|g| {
-      if let Expr::Rule {
-        pattern,
-        replacement,
-      } = g
-        && matches!(pattern.as_ref(), Expr::Identifier(s) if s == "EdgeWeight")
-        && let Expr::List(ws) = replacement.as_ref()
-        && ws.len() == edges.len()
-      {
-        ws.iter().map(crate::functions::try_eval_to_f64).collect()
-      } else {
-        None
-      }
-    });
-    if let Some(weights) = &edge_weights {
-      let mut wadj: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
-      for (edge, &w) in edges.iter().zip(weights.iter()) {
-        let (directed, src, dst) = match edge {
-          Expr::FunctionCall {
-            name: ename,
-            args: eargs,
-          } if eargs.len() == 2 => {
-            (ename == "DirectedEdge", &eargs[0], &eargs[1])
-          }
-          Expr::Rule {
-            pattern,
-            replacement,
-          } => (true, pattern.as_ref(), replacement.as_ref()),
-          _ => continue,
-        };
-        if let (Some(si), Some(di)) = (index_of(src), index_of(dst)) {
-          wadj[si].push((di, w));
-          if !directed {
-            wadj[di].push((si, w));
-          }
-        }
-      }
-      // O(n^2) Dijkstra (graphs here are small)
-      let dijkstra = |start: usize| -> Vec<f64> {
-        let mut dist = vec![f64::INFINITY; n];
-        let mut done = vec![false; n];
-        dist[start] = 0.0;
-        for _ in 0..n {
-          let mut u = usize::MAX;
-          let mut best = f64::INFINITY;
-          for i in 0..n {
-            if !done[i] && dist[i] < best {
-              best = dist[i];
-              u = i;
-            }
-          }
-          if u == usize::MAX {
-            break;
-          }
-          done[u] = true;
-          for &(v, w) in &wadj[u] {
-            if dist[u] + w < dist[v] {
-              dist[v] = dist[u] + w;
-            }
-          }
-        }
-        dist
-      };
-      let wdist_to_expr = |d: f64| -> Expr {
-        if d.is_infinite() {
-          id_expr("Infinity")
-        } else {
-          Expr::Real(d)
-        }
-      };
-      if let Some(s) = index_of(&args[1]) {
-        let dist = dijkstra(s);
-        if args.len() == 3 {
-          if let Some(t) = index_of(&args[2]) {
-            return Ok(wdist_to_expr(dist[t]));
-          }
-        } else {
-          return Ok(Expr::List(dist.into_iter().map(wdist_to_expr).collect()));
-        }
-      }
-      return Ok(unevaluated(name, args));
-    }
-
-    // BFS over unit-weight edges from `start`, returning distances
-    // (-1 == unreachable).
-    let bfs = |start: usize| -> Vec<i128> {
-      let mut dist = vec![-1i128; n];
-      let mut queue = std::collections::VecDeque::new();
-      dist[start] = 0;
-      queue.push_back(start);
-      while let Some(u) = queue.pop_front() {
-        for &w in &adj[u] {
-          if dist[w] == -1 {
-            dist[w] = dist[u] + 1;
-            queue.push_back(w);
-          }
-        }
-      }
-      dist
-    };
-
-    let dist_to_expr = |d: i128| -> Expr {
-      if d < 0 {
-        id_expr("Infinity")
-      } else {
-        Expr::Integer(d)
-      }
-    };
-
-    let start_idx = index_of(&args[1]);
-    if args.len() == 3 {
-      let target_idx = index_of(&args[2]);
-      if let (Some(s), Some(t)) = (start_idx, target_idx) {
-        let dist = bfs(s);
-        return Ok(dist_to_expr(dist[t]));
-      }
-    } else if let Some(s) = start_idx {
-      let dist = bfs(s);
-      return Ok(Expr::List(dist.into_iter().map(dist_to_expr).collect()));
-    }
-    // Fall through to unevaluated when a vertex argument is invalid.
   }
 
-  // GraphDistanceMatrix[g] — matrix whose (i, j) entry is the shortest-path
-  // distance from vertex i to vertex j (both ordered as in VertexList[g]).
-  // Unreachable pairs yield Infinity; the diagonal is 0. Directed edges are
-  // honored; undirected edges are traversable in both directions. An empty
-  // graph stays unevaluated (matching wolframscript).
-  if name == "GraphDistanceMatrix"
-    && args.len() == 1
-    && let Expr::FunctionCall {
-      name: gname,
-      args: gargs,
-    } = &args[0]
-    && gname == "Graph"
-    && gargs.len() >= 2
-    && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
-    && !vertices.is_empty()
-  {
-    let n = vertices.len();
-    let vertex_strs: Vec<String> =
-      vertices.iter().map(expr_to_string).collect();
-    let index_of = |v: &Expr| -> Option<usize> {
-      let s = expr_to_string(v);
-      vertex_strs.iter().position(|x| x == &s)
-    };
-
-    // Build a directed adjacency list. Undirected edges go both ways;
-    // directed edges (DirectedEdge or Rule) go one way only.
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for edge in edges {
-      let (directed, src, dst) = match edge {
-        Expr::FunctionCall {
-          name: ename,
-          args: eargs,
-        } if eargs.len() == 2 => {
-          (ename == "DirectedEdge", &eargs[0], &eargs[1])
-        }
-        Expr::Rule {
-          pattern,
-          replacement,
-        } => (true, pattern.as_ref(), replacement.as_ref()),
-        _ => continue,
-      };
-      if let (Some(si), Some(di)) = (index_of(src), index_of(dst)) {
-        adj[si].push(di);
-        if !directed {
-          adj[di].push(si);
-        }
-      }
-    }
-
-    // BFS over unit-weight edges from `start` (-1 == unreachable).
-    let bfs = |start: usize| -> Vec<i128> {
-      let mut dist = vec![-1i128; n];
-      let mut queue = std::collections::VecDeque::new();
-      dist[start] = 0;
-      queue.push_back(start);
-      while let Some(u) = queue.pop_front() {
-        for &w in &adj[u] {
-          if dist[w] == -1 {
-            dist[w] = dist[u] + 1;
-            queue.push_back(w);
-          }
-        }
-      }
-      dist
-    };
-
-    let dist_to_expr = |d: i128| -> Expr {
-      if d < 0 {
-        id_expr("Infinity")
-      } else {
-        Expr::Integer(d)
-      }
-    };
-
-    let rows = (0..n)
-      .map(|s| Expr::List(bfs(s).into_iter().map(dist_to_expr).collect()))
-      .collect();
-    return Ok(Expr::List(rows));
-  }
-
-  // GraphDiameter, VertexEccentricity, GraphCenter, GraphPeriphery, GraphRadius
   if name == "GraphAssortativity" && args.len() == 1 {
     return crate::functions::graph::graph_assortativity_ast(args);
   }
@@ -9372,9 +9140,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     "GlobalClusteringCoefficient"
       | "MeanClusteringCoefficient"
       | "GraphDensity"
-      | "MeanGraphDistance"
       | "MeanDegreeConnectivity"
-      | "GraphLinkEfficiency"
   ) && args.len() == 1
   {
     return crate::functions::graph::graph_metric_ast(name, args);
@@ -9438,134 +9204,6 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     && (args.len() == 1 || args.len() == 3)
   {
     return crate::functions::graph::connectivity_ast(name, args);
-  }
-
-  if (name == "GraphDiameter"
-    || name == "VertexEccentricity"
-    || name == "GraphCenter"
-    || name == "GraphPeriphery"
-    || name == "GraphRadius"
-    || name == "EccentricityCentrality")
-    && (args.len() == 1 || (name == "VertexEccentricity" && args.len() == 2))
-  {
-    // The graph is the first argument in every one of these forms,
-    // including the two-argument `VertexEccentricity[g, v]`.
-    let graph = &args[0];
-    if let Expr::FunctionCall {
-      name: gname,
-      args: gargs,
-    } = graph
-      && gname == "Graph"
-      && gargs.len() >= 2
-      && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
-    {
-      let n = vertices.len();
-      let key = expr_to_string;
-      let index: std::collections::HashMap<String, usize> = vertices
-        .iter()
-        .enumerate()
-        .map(|(i, v)| (key(v), i))
-        .collect();
-      // Directed adjacency: undirected edges point both ways.
-      let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-      for edge in edges {
-        if let Expr::FunctionCall { name: en, args: ea } = edge
-          && ea.len() == 2
-          && let (Some(&u), Some(&v)) =
-            (index.get(&key(&ea[0])), index.get(&key(&ea[1])))
-        {
-          adj[u].push(v);
-          if en == "UndirectedEdge" {
-            adj[v].push(u);
-          }
-        }
-      }
-      // Shortest-path distances from every source (BFS, -1 = unreachable).
-      let all_dists: Vec<Vec<i128>> = (0..n)
-        .map(|s| {
-          let mut dist = vec![-1i128; n];
-          dist[s] = 0;
-          let mut q = std::collections::VecDeque::from([s]);
-          while let Some(u) = q.pop_front() {
-            for &w in &adj[u] {
-              if dist[w] < 0 {
-                dist[w] = dist[u] + 1;
-                q.push_back(w);
-              }
-            }
-          }
-          dist
-        })
-        .collect();
-      // Eccentricity = greatest distance to a reachable vertex (0 for a sink).
-      let ecc: Vec<i128> = all_dists
-        .iter()
-        .map(|d| d.iter().filter(|&&x| x >= 0).copied().max().unwrap_or(0))
-        .collect();
-      // Radius/diameter/center/periphery are only finite/non-empty when the
-      // graph is strongly connected (every vertex reaches every other).
-      let strongly_connected =
-        all_dists.iter().all(|d| d.iter().all(|&x| x >= 0));
-      let infinity = || id_expr("Infinity");
-
-      match name {
-        "GraphDiameter" => {
-          return Ok(if strongly_connected {
-            Expr::Integer(ecc.iter().copied().max().unwrap_or(0))
-          } else {
-            infinity()
-          });
-        }
-        "GraphRadius" => {
-          return Ok(if strongly_connected {
-            Expr::Integer(ecc.iter().copied().min().unwrap_or(0))
-          } else {
-            infinity()
-          });
-        }
-        "VertexEccentricity" if args.len() == 2 => {
-          let target = key(&args[1]);
-          if let Some(&idx) = index.get(&target) {
-            return Ok(Expr::Integer(ecc[idx]));
-          }
-        }
-        "GraphCenter" => {
-          if !strongly_connected {
-            return Ok(Expr::List(vec![].into()));
-          }
-          let min_ecc = ecc.iter().copied().min().unwrap_or(0);
-          let center: Vec<Expr> = vertices
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| ecc[*i] == min_ecc)
-            .map(|(_, v)| v.clone())
-            .collect();
-          return Ok(Expr::List(center.into()));
-        }
-        "GraphPeriphery" => {
-          if !strongly_connected {
-            return Ok(Expr::List(vec![].into()));
-          }
-          let max_ecc = ecc.iter().copied().max().unwrap_or(0);
-          let periphery: Vec<Expr> = vertices
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| ecc[*i] == max_ecc)
-            .map(|(_, v)| v.clone())
-            .collect();
-          return Ok(Expr::List(periphery.into()));
-        }
-        "EccentricityCentrality" => {
-          // 1 / eccentricity as a machine real (0 for a sink), vertex order.
-          let result: Vec<Expr> = ecc
-            .iter()
-            .map(|&e| Expr::Real(if e == 0 { 0.0 } else { 1.0 / e as f64 }))
-            .collect();
-          return Ok(Expr::List(result.into()));
-        }
-        _ => {}
-      }
-    }
   }
 
   // DegreeCentrality[graph] — degree centrality of each vertex
@@ -9799,79 +9437,6 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       args,
       name == "VertexOutComponent",
     );
-  }
-
-  // ClosenessCentrality[graph] — closeness centrality for each vertex
-  if name == "ClosenessCentrality"
-    && args.len() == 1
-    && let Expr::FunctionCall {
-      name: gname,
-      args: gargs,
-    } = &args[0]
-    && gname == "Graph"
-    && gargs.len() >= 2
-    && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
-  {
-    // Closeness centrality of v = (number of vertices reachable from v) /
-    // (sum of directed distances to them); 0 when nothing is reachable. For a
-    // connected undirected graph this reduces to (n-1) / total distance.
-    let all_dists = graph_directed_distances(vertices, edges);
-    let centralities: Vec<Expr> = all_dists
-      .iter()
-      .map(|dists| {
-        let reachable: Vec<i128> =
-          dists.iter().filter(|&&d| d > 0).copied().collect();
-        let count = reachable.len();
-        let sum: i128 = reachable.iter().sum();
-        if count > 0 {
-          Expr::Real(count as f64 / sum as f64)
-        } else {
-          Expr::Real(0.0)
-        }
-      })
-      .collect();
-    return Ok(Expr::List(centralities.into()));
-  }
-
-  // RadialityCentrality[graph] — for each vertex v,
-  //   (sum over reachable w of (D + 1 - d(v, w))) / ((n - 1) * D)
-  // where D is the largest finite directed shortest-path distance. Distances
-  // honor edge direction (undirected edges point both ways).
-  if name == "RadialityCentrality"
-    && args.len() == 1
-    && let Expr::FunctionCall {
-      name: gname,
-      args: gargs,
-    } = &args[0]
-    && gname == "Graph"
-    && gargs.len() >= 2
-    && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
-  {
-    let n = vertices.len();
-    let all_dists = graph_directed_distances(vertices, edges);
-    // Diameter = largest finite (positive) shortest-path distance.
-    let diameter = all_dists
-      .iter()
-      .flat_map(|d| d.iter().copied())
-      .filter(|&d| d > 0)
-      .max()
-      .unwrap_or(0);
-    let result: Vec<Expr> = if n <= 1 || diameter == 0 {
-      (0..n).map(|_| Expr::Real(0.0)).collect()
-    } else {
-      all_dists
-        .iter()
-        .map(|dists| {
-          let sum: i128 = dists
-            .iter()
-            .filter(|&&d| d > 0)
-            .map(|&d| diameter + 1 - d)
-            .sum();
-          Expr::Real(sum as f64 / ((n as f64 - 1.0) * diameter as f64))
-        })
-        .collect()
-    };
-    return Ok(Expr::List(result.into()));
   }
 
   // EigenvectorCentrality[graph] — principal eigenvector of the (undirected)
@@ -10439,25 +10004,17 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         .map(|(i, v)| (expr_to_string(v), i))
         .collect();
 
-      // Extract the EdgeWeight option from the Graph options (gargs[2..]).
-      let mut weights: Vec<Expr> = Vec::new();
-      for opt in &gargs[2..] {
-        if let Expr::Rule {
-          pattern,
-          replacement,
-        } = opt
-          && matches!(pattern.as_ref(), Expr::Identifier(s) if s == "EdgeWeight")
-          && let Expr::List(ws) = replacement.as_ref()
-        {
-          weights = ws.to_vec();
-        }
-      }
+      let weights = crate::functions::graph_distance::edge_weights(
+        &gargs[2..],
+        edges.len(),
+      );
 
       // Accumulate the list of weight expressions contributed to each cell.
       let mut cells: Vec<Vec<Vec<Expr>>> = vec![vec![Vec::new(); n]; n];
       for (ei, edge) in edges.iter().enumerate() {
-        // Default weight is 1 when EdgeWeight is absent or too short.
-        let w = weights.get(ei).cloned().unwrap_or(Expr::Integer(1));
+        let w = weights
+          .as_ref()
+          .map_or(Expr::Integer(1), |weights| weights[ei].clone());
         // Determine (from, to, directed?) for both edge spellings.
         let endpoints = match edge {
           Expr::FunctionCall {
@@ -11468,18 +11025,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return Ok(unevaluated(name, args));
   }
 
-  // FindSpanningTree[Graph[verts, edges]] — minimum spanning tree (Kruskal's)
-  if name == "FindSpanningTree"
-    && args.len() == 1
-    && let Expr::FunctionCall {
-      name: gname,
-      args: gargs,
-    } = &args[0]
-    && gname == "Graph"
-    && gargs.len() >= 2
-    && let (Expr::List(verts), Expr::List(edges)) = (&gargs[0], &gargs[1])
-  {
-    return Ok(find_spanning_tree_impl(verts, edges));
+  if name == "FindSpanningTree" && !args.is_empty() {
+    return Ok(
+      crate::functions::graph_distance::find_spanning_tree(args)?
+        .unwrap_or_else(|| unevaluated(name, args)),
+    );
   }
 
   // GraphPropertyDistribution[property[g], Distributed[g, graphDist]]
@@ -15347,54 +14897,6 @@ fn is_connected_pg(graph: &petgraph::graph::UnGraph<usize, ()>) -> bool {
   petgraph::algo::connected_components(graph) == 1
 }
 
-/// BFS from start vertex using petgraph, return all distances.
-/// All-pairs shortest-path distances honoring edge direction: directed edges
-/// only point forwards, undirected edges point both ways. `result[s][t]` is
-/// the hop distance from `s` to `t`, `0` for `s == t`, and `-1` when `t` is
-/// unreachable from `s`.
-fn graph_directed_distances(
-  vertices: &[Expr],
-  edges: &[Expr],
-) -> Vec<Vec<i128>> {
-  let n = vertices.len();
-  let index: std::collections::HashMap<String, usize> = vertices
-    .iter()
-    .enumerate()
-    .map(|(i, v)| (expr_to_string(v), i))
-    .collect();
-  let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-  for edge in edges {
-    if let Expr::FunctionCall { name: en, args: ea } = edge
-      && ea.len() == 2
-      && let (Some(&u), Some(&v)) = (
-        index.get(&expr_to_string(&ea[0])),
-        index.get(&expr_to_string(&ea[1])),
-      )
-    {
-      adj[u].push(v);
-      if en == "UndirectedEdge" {
-        adj[v].push(u);
-      }
-    }
-  }
-  (0..n)
-    .map(|s| {
-      let mut dist = vec![-1i128; n];
-      dist[s] = 0;
-      let mut q = std::collections::VecDeque::from([s]);
-      while let Some(u) = q.pop_front() {
-        for &w in &adj[u] {
-          if dist[w] < 0 {
-            dist[w] = dist[u] + 1;
-            q.push_back(w);
-          }
-        }
-      }
-      dist
-    })
-    .collect()
-}
-
 /// Build a rational or integer Expr from (num, den).
 fn rational_to_expr(num: i128, den: i128) -> Expr {
   if den == 1 {
@@ -16613,65 +16115,6 @@ fn find_graph_isomorphism_impl(
 
   let result = Expr::List(assocs.into());
   crate::evaluator::evaluate_expr_to_expr(&result)
-}
-
-/// FindSpanningTree using petgraph's min_spanning_tree (unit weights)
-fn find_spanning_tree_impl(verts: &[Expr], edges: &[Expr]) -> Expr {
-  if verts.is_empty() {
-    return call(
-      "Graph",
-      vec![Expr::List(vec![].into()), Expr::List(vec![].into())],
-    );
-  }
-
-  let (pg_graph, _) = build_undirected_graph(verts, edges);
-
-  // Use petgraph's min_spanning_tree (Kruskal's with unit weights)
-  use petgraph::algo::min_spanning_tree;
-  use petgraph::data::FromElements;
-
-  let mst: petgraph::graph::UnGraph<usize, ()> =
-    petgraph::graph::UnGraph::from_elements(min_spanning_tree(&pg_graph));
-
-  // Convert MST edges back to Wolfram Expr edges
-  let mut tree_edges: Vec<Expr> = Vec::new();
-  for edge_ref in mst.edge_references() {
-    use petgraph::visit::EdgeRef;
-    let si = edge_ref.source().index();
-    let di = edge_ref.target().index();
-    // Find the corresponding original edge expression
-    let src_str = expr_to_string(&verts[si]);
-    let dst_str = expr_to_string(&verts[di]);
-    // Look up in original edges to preserve edge type
-    let original_edge = edges.iter().find(|e| {
-      if let Expr::FunctionCall { args: eargs, .. } = e
-        && eargs.len() == 2
-      {
-        let a = expr_to_string(&eargs[0]);
-        let b = expr_to_string(&eargs[1]);
-        (a == src_str && b == dst_str) || (a == dst_str && b == src_str)
-      } else {
-        false
-      }
-    });
-    if let Some(edge) = original_edge {
-      tree_edges.push(edge.clone());
-    } else {
-      // Fallback: create UndirectedEdge
-      tree_edges.push(call(
-        "UndirectedEdge",
-        vec![verts[si].clone(), verts[di].clone()],
-      ));
-    }
-  }
-
-  call(
-    "Graph",
-    vec![
-      Expr::List(verts.to_vec().into()),
-      Expr::List(tree_edges.into()),
-    ],
-  )
 }
 
 /// Built-in message template lookup.
@@ -19328,6 +18771,8 @@ fn graph_utilities_graph(g: &Expr) -> Result<Option<Expr>, InterpreterError> {
 /// Graph functions that read a list of edges through the graph it makes.
 const EDGE_LIST_AS_GRAPH: &[&str] = &[
   "FindShortestPath",
+  "FindSpanningTree",
+  "MeanGraphDistance",
   "NeighborhoodGraph",
   "GraphCenter",
   "GraphDiameter",
@@ -19483,6 +18928,10 @@ fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
       "Blank" | "BlankSequence" | "BlankNullSequence" | "Pattern"
         | "PatternTest" | "Optional" | "Condition" | "Alternatives"
     ))
+    // FindSpanningTree also takes {graph, vertex}.
+    && !(name == "FindSpanningTree"
+      && matches!(first, Expr::List(parts)
+        if matches!(parts.as_slice(), [Expr::FunctionCall { name, .. }, _] if name == "Graph")))
     // FindMinimumCostFlow also takes a cost matrix.
     && !(name == "FindMinimumCostFlow"
       && matches!(first, Expr::List(rows)

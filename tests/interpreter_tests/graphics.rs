@@ -63307,7 +63307,7 @@ mod find_spanning_tree {
         "EdgeList[FindSpanningTree[Graph[{1, 2, 3}, {1  2, 2  3, 1  3}]]]"
       )
       .unwrap(),
-      "{1  2, 2  3}"
+      "{1  2, 1  3}"
     );
   }
 

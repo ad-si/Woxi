@@ -15201,3 +15201,24 @@ f[3] := 1; f[1] := 2; f[2] := 3; DownValues[f]
   Wolfram: {HoldPattern[f[1]] :> 2, HoldPattern[f[2]] :> 3, HoldPattern[f[3]] :> 1}
   Woxi:    {HoldPattern[f[3]] :> 1, HoldPattern[f[1]] :> 2, HoldPattern[f[2]] :> 3}
 ```
+
+## Distances and spanning trees of weighted graphs
+
+- Among several least spanning trees of an undirected graph, Woxi takes the
+  edges of the same weight in the order of their vertices; wolframscript's
+  order is not decoded (`List @@@ EdgeList[FindSpanningTree[Graph[{4 <-> 3,
+  4 <-> 5, 3 <-> 1, 2 <-> 3, 5 <-> 2, 1 <-> 2, 4 <-> 2, 1 <-> 4}, EdgeWeight
+  -> {1, 1, 1, 1, 1, 1, 1, 1}]]]` is `{{4, 5}, {4, 2}, {3, 1}, {1, 2}}`
+  there). Directed and unweighted trees agree.
+- `FindSpanningTree[Graph[{3 -> 4}, EdgeWeight -> {3}]]` has no edge in
+  wolframscript; Woxi keeps `3 -> 4`.
+- Around a cycle of negative length there are no shortest paths, and Woxi
+  leaves the functions unevaluated. An undirected edge of negative weight is
+  such a cycle. wolframscript returns the intermediate numbers of its
+  algorithm (`GraphDiameter[Graph[{1 <-> 2, 2 <-> 3}, EdgeWeight -> {-1,
+  3}]]` is `-2.`).
+- `GraphDiameter[g, Method -> "Dijkstra"]` is a machine number in
+  wolframscript even without weights.
+- `Graph[{Property[1 <-> 2, EdgeWeight -> 7], 2 <-> 3}]` stays unevaluated in
+  Woxi. A list of the wrong length as `EdgeWeight` is ignored there instead
+  of leaving the graph unevaluated.

@@ -75,6 +75,7 @@ pub mod geometric_test_ast;
 pub mod geometric_transform;
 pub mod graph;
 pub mod graph_data;
+pub(crate) mod graph_distance;
 pub mod graphics;
 pub mod graphicsbox;
 pub mod groebner_ast;

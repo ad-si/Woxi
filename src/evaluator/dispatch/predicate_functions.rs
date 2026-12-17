@@ -2904,6 +2904,17 @@ pub fn builtin_default_options(func_name: &str) -> Vec<Expr> {
       make_rule("Quartics", id("False")),
       make_rule("WorkingPrecision", id("Infinity")),
     ],
+    "GraphDistance"
+    | "GraphDistanceMatrix"
+    | "GraphDiameter"
+    | "GraphRadius"
+    | "GraphCenter"
+    | "GraphPeriphery"
+    | "VertexEccentricity"
+    | "MeanGraphDistance" => vec![
+      make_rule("Method", id("Automatic")),
+      make_rule("WorkingPrecision", id("Automatic")),
+    ],
     "NIntegrate" => vec![
       make_rule("AccuracyGoal", id("Infinity")),
       make_rule("Compiled", id("Automatic")),

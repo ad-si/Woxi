@@ -13354,3 +13354,295 @@ mod vertex_label_tooltips {
     );
   }
 }
+
+mod edge_lengths {
+  use super::super::case_helpers::assert_case;
+
+  /// `code` with `g` a triangle with the weights 4, 3, 2 and `d` a directed
+  /// one with a detour shorter than the direct edge.
+  fn on_weighted_graphs(code: &str, expected: &str) {
+    assert_case(
+      &format!(
+        "g = Graph[{{1 <-> 2, 2 <-> 3, 1 <-> 3}}, EdgeWeight -> {{4, 3, 2}}]; \
+         d = Graph[{{1 -> 2, 2 -> 3, 3 -> 1, 1 -> 3}}, \
+         EdgeWeight -> {{1, 2, 5, 9}}]; {code}"
+      ),
+      expected,
+    );
+  }
+
+  #[test]
+  fn distances_and_eccentricities() {
+    on_weighted_graphs(
+      "Normal[GraphDistanceMatrix[g]]",
+      "{{0., 4., 2.}, {4., 0., 3.}, {2., 3., 0.}}",
+    );
+    on_weighted_graphs(
+      "Normal[GraphDistanceMatrix[d]]",
+      "{{0., 1., 3.}, {7., 0., 2.}, {5., 6., 0.}}",
+    );
+    on_weighted_graphs(
+      "{GraphDistance[g, 1], GraphDistance[g, 1, 2], GraphDistance[g, 1, 1]}",
+      "{{0, 4., 2.}, 4., 0}",
+    );
+    on_weighted_graphs(
+      "{GraphDiameter[#], GraphRadius[#], VertexEccentricity[#, 1], \
+       GraphCenter[#], GraphPeriphery[#]} & /@ {g, d}",
+      "{{4., 3., 4., {3}, {1, 2}}, {7., 3., 3., {1}, {2}}}",
+    );
+  }
+
+  #[test]
+  fn centralities() {
+    on_weighted_graphs(
+      "{EccentricityCentrality[g], ClosenessCentrality[g], \
+       RadialityCentrality[g], MeanGraphDistance[g]}",
+      "{{0.25, 0.25, 0.3333333333333333}, \
+       {0.3333333333333333, 0.2857142857142857, 0.4}, {0.5, 0.375, 0.625}, 3.}",
+    );
+    // This one counts edges.
+    on_weighted_graphs("GraphLinkEfficiency[g]", "2/3");
+    assert_case("GraphLinkEfficiency[Graph[{1, 2, 3}, {}]]", "-Infinity");
+  }
+
+  #[test]
+  fn distances_up_to_a_limit() {
+    on_weighted_graphs(
+      "Normal[GraphDistanceMatrix[g, 3]]",
+      "{{0., Infinity, 2.}, {Infinity, 0., 3.}, {2., 3., 0.}}",
+    );
+    assert_case(
+      "Normal[GraphDistanceMatrix[Graph[{1 <-> 2, 2 <-> 3}], #]] & /@ \
+       {-1, 1, Infinity}",
+      "{{{0, Infinity, Infinity}, {Infinity, 0, Infinity}, \
+       {Infinity, Infinity, 0}}, {{0, 1, Infinity}, {1, 0, 1}, \
+       {Infinity, 1, 0}}, {{0, 1, 2}, {1, 0, 1}, {2, 1, 0}}}",
+    );
+  }
+
+  #[test]
+  fn weights_decide_where_vertices_are_out_of_reach() {
+    // With weights every vertex counts, without them only those in reach.
+    for (weights, expected) in [
+      (
+        "EdgeWeight -> {4, 3, 2}",
+        "{{1, 2, 3, 4, 5}, {1, 2, 3, 4, 5}, Infinity, Infinity}",
+      ),
+      ("EdgeWeight -> Automatic", "{{}, {}, 2, Infinity}"),
+    ] {
+      assert_case(
+        &format!(
+          "g = Graph[{{1 <-> 2, 2 <-> 3, 4 <-> 5}}, {weights}]; \
+           {{GraphCenter[g], GraphPeriphery[g], VertexEccentricity[g, 1], \
+           GraphDiameter[g]}}"
+        ),
+        expected,
+      );
+    }
+    assert_case(
+      "g = Graph[{1 -> 2, 2 -> 3, 1 -> 3}, EdgeWeight -> {4, 3, 2}]; \
+       {GraphCenter[g], GraphPeriphery[g], GraphRadius[g], GraphDiameter[g]}",
+      "{{1}, {2, 3}, 4., Infinity}",
+    );
+  }
+
+  #[test]
+  fn unusual_weights() {
+    // A shorter way may lead over an edge of negative length.
+    assert_case(
+      "Normal[GraphDistanceMatrix[Graph[{1 -> 2, 2 -> 3, 1 -> 3}, \
+       EdgeWeight -> {4, -3, 2}]]]",
+      "{{0., 4., 1.}, {Infinity, 0., -3.}, {Infinity, Infinity, 0.}}",
+    );
+    // The shortest of several edges, exact weights, loops.
+    assert_case(
+      "GraphDiameter[Graph[{1 <-> 2, 1 <-> 2, 2 <-> 3, 1 <-> 1}, \
+       EdgeWeight -> {5, 2, 1/2, 9}]]",
+      "2.5",
+    );
+    assert_case(
+      "{GraphDiameter[g], GraphDistance[g, 1, 3], \
+       EdgeCount[FindSpanningTree[g]]} /. {} /. \
+       g -> Graph[{1 <-> 2, 2 <-> 3, 1 <-> 3}, EdgeWeight -> {Pi, 3, 2}]",
+      "{3.141592653589793, 2., 2}",
+    );
+    // No distances with a symbol for a length or around a cycle of negative
+    // length.
+    for weights in ["{x, 3, 2}", "{-1, 3, 2}"] {
+      assert_case(
+        &format!(
+          "Head[GraphDiameter[Graph[{{1 <-> 2, 2 <-> 3, 1 <-> 3}}, \
+           EdgeWeight -> {weights}]]]"
+        ),
+        "GraphDiameter",
+      );
+    }
+    assert_case(
+      "Normal[WeightedAdjacencyMatrix[Graph[{1 <-> 2, 2 <-> 3}, \
+       EdgeWeight -> {(1 <-> 2) -> 5}]]]",
+      "{{0, 1, 0}, {1, 0, 1}, {0, 1, 0}}",
+    );
+  }
+
+  #[test]
+  fn large_weighted_grid() {
+    assert_case(
+      "g = GridGraph[{20, 20}, EdgeWeight -> ConstantArray[1/2, 760]]; \
+       {GraphDiameter[g], GraphRadius[g], EdgeCount[FindSpanningTree[g]], \
+       Union[EdgeWeight /. Options[FindSpanningTree[g]]]}",
+      "{19., 10., 399, {1/2}}",
+    );
+  }
+
+  #[test]
+  fn options_and_invalid_vertices() {
+    on_weighted_graphs(
+      "{GraphDiameter[g, Method -> \"Dijkstra\"], \
+       GraphDistance[g, 1, 2, Method -> \"Dijkstra\"]}",
+      "{4., 4.}",
+    );
+    let messages = |code: &str| {
+      woxi::interpret_with_stdout(code)
+        .unwrap()
+        .warnings
+        .join("\n")
+    };
+    for (call, vertex) in [
+      ("VertexEccentricity[g, 7]", "7"),
+      ("GraphDistance[g, 1, {2, 3}]", "{2, 3}"),
+      ("FindSpanningTree[{g, 9}]", "9"),
+    ] {
+      let code = format!("g = Graph[{{1 <-> 2, 2 <-> 3, 1 <-> 3}}]; {call}");
+      let name = call.split('[').next().unwrap();
+      let shown = call.replace('g', "Graph[<3>, <3>]");
+      let shown = shown.replace("FindSpanninGraph[<3>, <3>]", "FindSpanning");
+      assert!(
+        messages(&code).contains(&format!(
+          "{name}::inv: The argument {vertex} in {shown} is not a valid vertex."
+        )),
+        "{}",
+        messages(&code)
+      );
+    }
+  }
+}
+
+mod spanning_tree {
+  use super::super::case_helpers::assert_case;
+
+  fn edges(graph: &str, expected: &str) {
+    assert_case(
+      &format!("List @@@ EdgeList[FindSpanningTree[{graph}]]"),
+      expected,
+    );
+  }
+
+  #[test]
+  fn least_weight() {
+    edges(
+      "Graph[{1 <-> 2, 2 <-> 3, 1 <-> 3}, EdgeWeight -> {4, 3, 2}]",
+      "{{1, 3}, {2, 3}}",
+    );
+    edges(
+      "Graph[{1 <-> 2, 1 <-> 2, 2 <-> 3, 1 <-> 1}, EdgeWeight -> {5, 2, 3, 1}]",
+      "{{1, 2}, {2, 3}}",
+    );
+    edges(
+      "Graph[{8 <-> 4, 3 <-> 6, 5 <-> 8, 8 <-> 1, 2 <-> 8, 8 <-> 6, 1 <-> 5, \
+       2 <-> 1, 5 <-> 6, 2 <-> 6, 7 <-> 3}, \
+       EdgeWeight -> {29, 1, 10, 27, 12, 27, 3, 3, 18, 15, 13}]",
+      "{{8, 4}, {8, 5}, {3, 6}, {3, 7}, {6, 2}, {5, 1}, {1, 2}}",
+    );
+    edges(
+      "Graph[{1, 2, 3, 4, 5}, {1 <-> 2, 2 <-> 3, 1 <-> 3, 4 <-> 5}, \
+       EdgeWeight -> {4, 3, 2, 6}]",
+      "{{1, 3}, {2, 3}, {4, 5}}",
+    );
+  }
+
+  #[test]
+  fn weights_of_the_tree() {
+    assert_case(
+      "t = FindSpanningTree[Graph[{1 <-> 2, 2 <-> 3, 1 <-> 3}, \
+       EdgeWeight -> {4, 3, 2}, VertexWeight -> {5, 6, 7}]]; \
+       {Normal[WeightedAdjacencyMatrix[t]], \
+       {EdgeWeight, VertexWeight} /. Options[t], GraphDiameter[t]}",
+      "{{{0, 0, 2}, {0, 0, 3}, {2, 3, 0}}, {{2, 3}, {5, 6, 7}}, 5.}",
+    );
+    assert_case(
+      "t = FindSpanningTree[Graph[{1 <-> 2, 2 <-> 3, 1 <-> 3}], \
+       EdgeWeight -> {4, 3, 2}]; {List @@@ EdgeList[t], Options[t]}",
+      "{{{1, 3}, {2, 3}}, {}}",
+    );
+  }
+
+  #[test]
+  fn unweighted_breadth_first() {
+    edges(
+      "Graph[{3 <-> 6, 4 <-> 5, 6 <-> 1, 6 <-> 7, 7 <-> 3, 1 <-> 2, 4 <-> 6, \
+       5 <-> 2, 3 <-> 1, 4 <-> 2}]",
+      "{{3, 6}, {3, 1}, {3, 7}, {6, 4}, {4, 5}, {1, 2}}",
+    );
+    edges("CompleteGraph[4]", "{{1, 2}, {1, 3}, {1, 4}}");
+    edges("{1 <-> 2, 2 <-> 3, 1 <-> 3}", "{{1, 2}, {1, 3}}");
+  }
+
+  #[test]
+  fn directed_from_the_best_root() {
+    for (graph, expected) in [
+      ("{1 -> 2, 2 -> 3, 1 -> 3}", "{{1, 2}, {1, 3}}"),
+      ("{2 -> 1, 3 -> 1}", "{{3, 1}}"),
+      (
+        "{4 -> 6, 4 -> 2, 6 -> 1, 4 -> 3, 1 -> 5, 2 -> 6, 1 -> 4, 5 -> 3, \
+         3 -> 2, 2 -> 1}",
+        "{{4, 6}, {4, 2}, {4, 3}, {6, 1}, {1, 5}}",
+      ),
+      (
+        "{1 -> 3, 3 -> 6, 7 -> 6, 1 -> 7, 6 -> 1, 4 -> 7, 5 -> 2}",
+        "{{1, 3}, {6, 1}, {7, 6}, {4, 7}, {5, 2}}",
+      ),
+      (
+        "{4 -> 6, 4 -> 2, 6 -> 1, 4 -> 3, 1 -> 5, 2 -> 6, 1 -> 4, 5 -> 3, \
+         3 -> 2, 2 -> 1}, EdgeWeight -> {10, 1, 30, 10, 19, 23, 29, 10, 28, \
+         25}",
+        "{{4, 6}, {4, 2}, {2, 1}, {1, 5}, {5, 3}}",
+      ),
+      // Cycles within cycles of the cheapest edges.
+      (
+        "{5 -> 2, 1 -> 2, 5 -> 1, 3 -> 1, 4 -> 1, 5 -> 3, 4 -> 3, 2 -> 4}, \
+         EdgeWeight -> {1, 1, 1, 1, 1, 1, 1, 1}",
+        "{{5, 3}, {2, 4}, {1, 2}, {3, 1}}",
+      ),
+      ("{1 -> 2, 2 -> 1}, EdgeWeight -> {4, 3}", "{{2, 1}}"),
+      ("{3 -> 4}, EdgeWeight -> {3}", "{{3, 4}}"),
+    ] {
+      edges(&format!("Graph[{graph}]"), expected);
+    }
+  }
+
+  #[test]
+  fn from_a_vertex() {
+    assert_case(
+      "{VertexList[#], List @@@ EdgeList[#]} & /@ \
+       {FindSpanningTree[{Graph[{1 <-> 2, 2 <-> 3, 4 <-> 5}], 4}], \
+       FindSpanningTree[{Graph[{1 -> 3, 2 -> 3, 3 -> 4}], 3}], \
+       FindSpanningTree[{Graph[{1 -> 2, 2 -> 3, 3 -> 1}, \
+       EdgeWeight -> {5, 1, 1}], 1}]}",
+      "{{{4, 5}, {{4, 5}}}, {{3, 4}, {{3, 4}}}, \
+       {{1, 2, 3}, {{1, 2}, {2, 3}}}}",
+    );
+  }
+
+  #[test]
+  fn mixed_graph() {
+    let result = woxi::interpret_with_stdout(
+      "FindSpanningTree[Graph[{1 -> 2, 2 <-> 3, 1 <-> 3}]]",
+    )
+    .unwrap();
+    assert_eq!(result.result, "FindSpanningTree[Graph[<3>, <3>]]");
+    assert!(result.warnings.join("").contains(
+      "FindSpanningTree::ngen: The generalized \
+       FindSpanningTree[Graph[<3>, <3>]] is not implemented."
+    ));
+  }
+}
