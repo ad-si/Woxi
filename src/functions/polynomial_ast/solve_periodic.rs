@@ -24,8 +24,8 @@ pub(super) struct PeriodicSolutions {
 
 const MAX_DEGREE: i128 = 12;
 
-fn eval(e: Expr) -> Option<Expr> {
-  crate::evaluator::evaluate_expr_to_expr(&e).ok()
+fn eval(e: &Expr) -> Option<Expr> {
+  crate::evaluator::evaluate_expr_to_expr(e).ok()
 }
 
 fn same(a: &Expr, b: &Expr) -> bool {
@@ -158,7 +158,7 @@ fn factors_of(equation: &Expr, var: &str) -> Option<Vec<Expr>> {
     let mut calls = Vec::new();
     collect_calls(&factors[0], var, &mut calls);
     if !calls.is_empty()
-      && let Some(factored) = eval(call1("Factor", factors[0].clone()))
+      && let Some(factored) = eval(&call1("Factor", factors[0].clone()))
     {
       factors.clear();
       dependent_factors(&factored, var, &mut factors);
@@ -192,8 +192,8 @@ fn inverse_values(
   let symbolic = !crate::functions::predicate_ast::is_numeric_q(root);
   let mut nonzero = |e: Expr| {
     if symbolic {
-      conditions.extend(eval(Expr::Comparison {
-        operands: vec![eval(e)?, Expr::Integer(0)],
+      conditions.extend(eval(&Expr::Comparison {
+        operands: vec![eval(&e)?, Expr::Integer(0)],
         operators: vec![ComparisonOp::NotEqual],
       }));
     }
@@ -204,11 +204,12 @@ fn inverse_values(
       return Some((vec![], Expr::Integer(0)));
     }
     nonzero(root.clone())?;
-    eval(pow2(root.clone(), Expr::Integer(-1)))?
+    eval(&pow2(root.clone(), Expr::Integer(-1)))?
   } else {
     root.clone()
   };
-  let inverse = |name: &str| crate::quietly(|| eval(call1(name, root.clone())));
+  let inverse =
+    |name: &str| crate::quietly(|| eval(&call1(name, root.clone())));
   let square = pow2(root.clone(), Expr::Integer(2));
   let period = match head {
     "Sin" | "Cos" => times2(Expr::Integer(2), pi()),
@@ -245,7 +246,7 @@ fn inverse_values(
   if values.iter().any(is_infinite) {
     return Some((vec![], period));
   }
-  let values = values.into_iter().map(eval).collect::<Option<_>>()?;
+  let values = values.iter().map(eval).collect::<Option<_>>()?;
   Some((values, period))
 }
 
@@ -270,7 +271,7 @@ fn rising(argument: &Expr, var: &str) -> (Expr, bool) {
   let falling = super::apart::extract_linear_coeffs(argument, var)
     .is_some_and(|(slope, _)| try_eval_to_f64(&slope).is_some_and(|s| s < 0.0));
   match falling
-    .then(|| eval(call1("Expand", neg1(argument.clone()))))
+    .then(|| eval(&call1("Expand", neg1(argument.clone()))))
     .flatten()
   {
     Some(flipped) => (flipped, true),
@@ -309,11 +310,11 @@ fn solve_argument_in(
   {
     vec![div2(minus2(placeholder.clone(), offset), slope)]
   } else {
-    let rational = eval(call1("Together", argument.clone()))
+    let rational = eval(&call1("Together", argument.clone()))
       .and_then(|t| {
         let is_polynomial = |part: &str| {
-          let part = eval(call1(part, t.clone()))?;
-          eval(call("PolynomialQ", vec![part, id_expr(var)]))
+          let part = eval(&call1(part, t.clone()))?;
+          eval(&call("PolynomialQ", vec![part, id_expr(var)]))
         };
         Some([is_polynomial("Numerator")?, is_polynomial("Denominator")?])
       })
@@ -343,7 +344,7 @@ fn solve_argument_in(
   let mut out = Vec::new();
   for value in values {
     for s in &solved {
-      out.push(eval(substitute_expr(s, &placeholder, &value))?);
+      out.push(eval(&substitute_expr(s, &placeholder, &value))?);
     }
   }
   Some(out)
@@ -400,7 +401,7 @@ pub(super) fn rule_values(solutions: &Expr) -> Option<Vec<Expr>> {
 /// The roots of `polynomial` in `unknown`, each once.
 fn roots_of(polynomial: &Expr, unknown: &Expr) -> Option<Vec<Expr>> {
   let degree =
-    eval(call("Exponent", vec![polynomial.clone(), unknown.clone()]))?;
+    eval(&call("Exponent", vec![polynomial.clone(), unknown.clone()]))?;
   if !matches!(degree, Expr::Integer(n) if (1..=MAX_DEGREE).contains(&n)) {
     return None;
   }
@@ -463,13 +464,13 @@ impl FunctionPolynomial {
       argument,
       heads,
       symbols,
-      polynomial: eval(polynomial)?,
+      polynomial: eval(&polynomial)?,
     })
   }
 
   /// The polynomial in the symbols, without denominators.
   fn numerator(e: Expr) -> Option<Expr> {
-    eval(call1("Numerator", call1("Together", e)))
+    eval(&call1("Numerator", call1("Together", e)))
   }
 
   /// `Sin` and `Cos` of the argument as one function of it: the square of
@@ -509,7 +510,7 @@ impl FunctionPolynomial {
         };
         let polynomial = Self::numerator(self.polynomial.clone())?;
         let only_even = |symbol: &Expr| {
-          let coefficients = eval(call(
+          let coefficients = eval(&call(
             "CoefficientList",
             vec![polynomial.clone(), symbol.clone()],
           ));
@@ -533,7 +534,7 @@ impl FunctionPolynomial {
       Expr::Integer(constant),
       times2(Expr::Integer(sign), pow2(other.clone(), Expr::Integer(2))),
     );
-    let coefficients = eval(call(
+    let coefficients = eval(&call(
       "CoefficientList",
       vec![Self::numerator(self.polynomial.clone())?, square_of.clone()],
     ))?;
@@ -551,7 +552,7 @@ impl FunctionPolynomial {
     Some((
       self.heads[odd].clone(),
       other.clone(),
-      eval(call1("Expand", plus(terms)))?,
+      eval(&call1("Expand", plus(terms)))?,
     ))
   }
 
@@ -570,10 +571,10 @@ impl FunctionPolynomial {
       };
       polynomial = substitute_expr(&polynomial, symbol, &value);
     }
-    let fraction = eval(call1("Together", polynomial))?;
+    let fraction = eval(&call1("Together", polynomial))?;
     Some((
-      eval(call1("Numerator", fraction.clone()))?,
-      eval(call1("Denominator", fraction))?,
+      eval(&call1("Numerator", fraction.clone()))?,
+      eval(&call1("Denominator", fraction))?,
     ))
   }
 
@@ -660,7 +661,7 @@ fn circle_values(functions: &[&FunctionPolynomial]) -> Option<Vec<Expr>> {
   let mut values = Vec::new();
   for point in points {
     let at =
-      |e: &Expr| eval(call("ReplaceAll", vec![e.clone(), point.clone()]));
+      |e: &Expr| eval(&call("ReplaceAll", vec![e.clone(), point.clone()]));
     let mut pole = false;
     for denominator in &denominators {
       pole |= is_zero(&at(denominator)?);
@@ -668,14 +669,14 @@ fn circle_values(functions: &[&FunctionPolynomial]) -> Option<Vec<Expr>> {
     if pole {
       continue;
     }
-    let coordinate = |e: &Expr| eval(call1("Together", at(e)?));
+    let coordinate = |e: &Expr| eval(&call1("Together", at(e)?));
     let (x, y) = (coordinate(&c)?, coordinate(&s)?);
     if contains_var(&x, "WoxiSolvePointSin")
       || contains_var(&y, "WoxiSolvePointCos")
     {
       return None;
     }
-    values.push(eval(call("ArcTan", vec![x, y]))?);
+    values.push(eval(&call("ArcTan", vec![x, y]))?);
   }
   Some(values)
 }
@@ -686,7 +687,7 @@ fn with_period(values: Vec<Expr>, period: &Expr) -> Vec<Expr> {
   sorted(
     values
       .into_iter()
-      .filter_map(|v| eval(plus2(v, shift.clone())))
+      .filter_map(|v| eval(&plus2(v, shift.clone())))
       .collect(),
   )
 }
@@ -708,7 +709,7 @@ pub(super) fn periodic_system_solutions(
         return None;
       }
       let (lhs, rhs) = sides(e)?;
-      FunctionPolynomial::of(&eval(minus2(lhs, rhs))?, var)
+      FunctionPolynomial::of(&eval(&minus2(lhs, rhs))?, var)
     })
     .collect::<Option<_>>()?;
   let argument = functions.first()?.argument.clone();
@@ -753,7 +754,7 @@ pub(super) fn periodic_solutions(
   let mut values: Vec<Expr> = Vec::new();
   for polynomial in &polynomials {
     if let Some((_, symbol, p)) = polynomial.in_one_function() {
-      let leading = eval(call(
+      let leading = eval(&call(
         "Coefficient",
         vec![
           p.clone(),
@@ -762,23 +763,23 @@ pub(super) fn periodic_solutions(
         ],
       ))?;
       if !crate::functions::predicate_ast::is_numeric_q(&leading) {
-        let constant = eval(substitute_expr(&p, &symbol, &Expr::Integer(0)))?;
+        let constant = eval(&substitute_expr(&p, &symbol, &Expr::Integer(0)))?;
         conditions.push(Expr::Comparison {
           operands: vec![leading.clone(), Expr::Integer(0)],
           operators: vec![ComparisonOp::NotEqual],
         });
-        let linear = eval(minus2(
+        let linear = eval(&minus2(
           p.clone(),
           plus2(times2(leading.clone(), symbol.clone()), constant.clone()),
         ))
-        .and_then(|rest| eval(call1("Expand", rest)))
+        .and_then(|rest| eval(&call1("Expand", rest)))
         .is_some_and(|rest| is_zero(&rest));
         identity = Some(if linear && polynomials.len() == 1 {
           let constant = match &constant {
             Expr::Integer(0) => None,
             c => Some(equals(
-              eval(call1("FactorTermsList", c.clone()))
-                .and_then(|l| eval(call("Part", vec![l, Expr::Integer(2)])))?,
+              eval(&call1("FactorTermsList", c.clone()))
+                .and_then(|l| eval(&call("Part", vec![l, Expr::Integer(2)])))?,
               Expr::Integer(0),
             )),
           };
@@ -852,7 +853,7 @@ pub(super) fn real_periodic_solutions(
   };
   let mut conditions = Vec::new();
   if let Some(condition) = condition {
-    let decided = eval(condition)?;
+    let decided = eval(&condition)?;
     match &decided {
       Expr::Identifier(b) if b == "True" => {}
       Expr::Identifier(b) if b == "False" => {
@@ -935,7 +936,7 @@ fn solve_by_exponentials(equation: &Expr, var: &str) -> Option<Expr> {
   }
   let (lhs, rhs) = sides(equation)?;
   let exponential =
-    eval(call1("Expand", call1("TrigToExp", minus2(lhs, rhs))))?;
+    eval(&call1("Expand", call1("TrigToExp", minus2(lhs, rhs))))?;
   let solved =
     solve_ast(&[equals(exponential, Expr::Integer(0)), id_expr(var)]).ok()?;
   matches!(solved, Expr::List(_)).then_some(solved)
@@ -955,7 +956,7 @@ fn inverse_function_values(
     !calls.is_empty()
   };
   let transcendental = factors.iter().any(|f| !is_algebraic_in(f, var));
-  if !factors.iter().any(periodic) && !(transcendental && factors.len() > 1) {
+  if !factors.iter().any(periodic) && (!transcendental || factors.len() < 2) {
     return None;
   }
   with_single_ifun(|| {
@@ -974,7 +975,7 @@ fn inverse_function_values(
     // A zero of one factor may be a pole of another: `x Cot[x] == 0`.
     let (lhs, _) = sides(equation)?;
     values.retain(|v| {
-      crate::quietly(|| eval(substitute_expr(&lhs, &id_expr(var), v)))
+      crate::quietly(|| eval(&substitute_expr(&lhs, &id_expr(var), v)))
         .is_none_or(|at| !is_infinite(&at))
     });
     Some(values)
@@ -1110,9 +1111,9 @@ pub(super) fn solve_system_stepwise(
           let (_, value) = solution.iter().find(|(v, _)| v == unknown)?;
           // Cardano's radicals stay a sum.
           let combined = if super::solve::has_radical(value) {
-            eval(value.clone())
+            eval(value)
           } else {
-            eval(call1("Together", call1("Expand", value.clone())))
+            eval(&call1("Together", call1("Expand", value.clone())))
           };
           Some(combined.map(|value| rule_expr(id_expr(unknown), value)))
         })
@@ -1152,11 +1153,11 @@ fn solve_stepwise(
   for equation in equations {
     let (lhs, rhs) = sides(&equation)?;
     // Expanded, so that unknowns that cancel are gone.
-    let difference = eval(call1("Expand", minus2(lhs, rhs)))?;
+    let difference = eval(&call1("Expand", minus2(lhs, rhs)))?;
     let equation = equals(difference.clone(), Expr::Integer(0));
     if unknowns.iter().any(|v| contains_var(&difference, v)) {
       open.push(equation);
-    } else if !is_zero(&eval(call1("Simplify", difference))?) {
+    } else if !is_zero(&eval(&call1("Simplify", difference))?) {
       // A relation between the parameters, or a contradiction.
       return Some(vec![]);
     }
@@ -1220,7 +1221,7 @@ fn solve_stepwise(
       {
         continue;
       }
-      let value = eval(div2(neg1(offset), slope))?;
+      let value = eval(&div2(neg1(offset), slope))?;
       let mut out = Vec::new();
       for mut tail in
         solve_stepwise(substitute(&others(i), var, &value), unknowns)?
@@ -1229,7 +1230,7 @@ fn solve_stepwise(
         for (v, known) in &tail {
           own = crate::syntax::substitute_variable(&own, v, known);
         }
-        tail.push((var.clone(), eval(own)?));
+        tail.push((var.clone(), eval(&own)?));
         out.push(tail);
       }
       return Some(out);
@@ -1270,7 +1271,7 @@ pub(super) fn exponential_is_nonzero(
     }
   }
   let (lhs, rhs) = sides(equation)?;
-  let difference = eval(minus2(lhs, rhs))?;
+  let difference = eval(&minus2(lhs, rhs))?;
   let mut exponentials = Vec::new();
   collect(&difference, var, &mut exponentials);
   let [exponential] = &exponentials[..] else {
@@ -1282,13 +1283,13 @@ pub(super) fn exponential_is_nonzero(
     return None;
   }
   let (slope, offset) = super::apart::extract_linear_coeffs(&linear, power)?;
-  let value = eval(div2(neg1(offset), slope))?;
+  let value = eval(&div2(neg1(offset), slope))?;
   if crate::functions::predicate_ast::is_numeric_q(&value) {
     return None;
   }
   // `-c/2 != 0` is `c != 0`.
-  let numerator = eval(call1("Numerator", call1("Together", value)))?;
-  let primitive = eval(call(
+  let numerator = eval(&call1("Numerator", call1("Together", value)))?;
+  let primitive = eval(&call(
     "Part",
     vec![call1("FactorTermsList", numerator), Expr::Integer(2)],
   ))?;

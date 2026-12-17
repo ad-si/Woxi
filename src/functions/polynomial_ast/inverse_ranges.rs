@@ -87,8 +87,8 @@ const RANGES: [(&str, &str, &str); 13] = [
   ),
 ];
 
-fn eval(e: Expr) -> Option<Expr> {
-  crate::evaluator::evaluate_expr_to_expr(&e).ok()
+fn eval(e: &Expr) -> Option<Expr> {
+  crate::evaluator::evaluate_expr_to_expr(e).ok()
 }
 
 /// The function that `name` is the inverse of: `Sinh` for `ArcSinh`.
@@ -127,7 +127,7 @@ fn collect_calls(e: &Expr, var: &str, out: &mut Vec<Expr>) {
 /// other equation.
 fn called_value(equation: &Expr, var: &str) -> Option<(String, Expr, Expr)> {
   let (lhs, rhs) = super::solve_periodic::sides(equation)?;
-  let difference = eval(minus2(lhs, rhs))?;
+  let difference = eval(&minus2(lhs, rhs))?;
   let mut calls = Vec::new();
   collect_calls(&difference, var, &mut calls);
   let [only] = &calls[..] else {
@@ -138,16 +138,16 @@ fn called_value(equation: &Expr, var: &str) -> Option<(String, Expr, Expr)> {
   };
   let symbol = "WoxiInverseCall";
   let linear = substitute_expr(&difference, only, &id_expr(symbol));
-  let slope = eval(call("D", vec![linear.clone(), id_expr(symbol)]))?;
+  let slope = eval(&call("D", vec![linear.clone(), id_expr(symbol)]))?;
   if contains_var(&linear, var) || contains_var(&slope, symbol) {
     return None;
   }
-  let offset = eval(substitute_expr(
+  let offset = eval(&substitute_expr(
     &linear,
     &id_expr(symbol),
     &Expr::Integer(0),
   ))?;
-  let value = eval(div2(neg1(offset), slope.clone()))?;
+  let value = eval(&div2(neg1(offset), slope.clone()))?;
   Some((name.clone(), value, slope))
 }
 
@@ -156,7 +156,7 @@ fn called_value(equation: &Expr, var: &str) -> Option<(String, Expr, Expr)> {
 fn range_condition(name: &str, value: &Expr) -> Option<Expr> {
   let (_, _, range) = RANGES.iter().find(|(inverse, ..)| *inverse == name)?;
   let template = crate::syntax::string_to_expr(range).ok()?;
-  eval(substitute_expr(&template, &id_expr("v"), value))
+  eval(&substitute_expr(&template, &id_expr("v"), value))
 }
 
 /// The condition `Reduce` puts in front of the solutions of an equation in
@@ -175,8 +175,8 @@ pub(super) fn reduced_range_condition(
   if name != "Log" || matches!(condition, Expr::Identifier(_)) {
     return Some(condition);
   }
-  let imaginary = eval(call1("Im", value))?;
-  let listed = eval(call1("FactorTermsList", imaginary))?;
+  let imaginary = eval(&call1("Im", value))?;
+  let listed = eval(&call1("FactorTermsList", imaginary))?;
   let Expr::List(parts) = &listed else {
     return Some(condition);
   };
@@ -186,14 +186,14 @@ pub(super) fn reduced_range_condition(
   if im != "Im" {
     return Some(condition);
   }
-  let bound = eval(div2(const_expr("Pi"), call1("Abs", factor.clone())))?;
+  let bound = eval(&div2(const_expr("Pi"), call1("Abs", factor.clone())))?;
   let (lower, upper) =
     if crate::functions::math_ast::try_eval_to_f64(factor)? < 0.0 {
       ("LessEqual", "Less")
     } else {
       ("Less", "LessEqual")
     };
-  eval(call(
+  eval(&call(
     "Inequality",
     vec![
       neg1(bound.clone()),
@@ -267,5 +267,5 @@ pub fn restrict_to_inverse_range(args: &[Expr], solved: Expr) -> Expr {
       )
     })
     .collect();
-  eval(Expr::List(restricted)).unwrap_or(solved)
+  eval(&Expr::List(restricted)).unwrap_or(solved)
 }
