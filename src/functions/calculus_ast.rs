@@ -917,6 +917,215 @@ fn invalid_integration_spec(spec: &Expr) -> bool {
   }
 }
 
+/// `Integrate[f, {var, lo, hi}]`, `args` being the arguments of the call.
+fn definite_integral(
+  args: &[Expr],
+  var: &str,
+  lo: &Expr,
+  hi: &Expr,
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::integrate_kernels::{
+    KernelIntegral, conditional, exponential_primitive,
+    is_exponential_times_wave, kernel_integral, shortest,
+  };
+  let by_kernel = || match kernel_integral(&args[0], var, lo, hi)? {
+    KernelIntegral::Value(v, conditions) => Some(conditional(v, conditions)),
+    KernelIntegral::Divergent => {
+      crate::functions::integrate_singular::emit_idiv(&args[0], lo, hi);
+      Some(unevaluated("Integrate", args))
+    }
+  };
+  let infinite = is_negative_infinity(lo) || is_infinity(hi);
+  let mut symbols = std::collections::BTreeSet::new();
+  crate::functions::assumed_sign::parameters(&args[0], &mut symbols);
+  symbols.remove(var);
+  let kernel_first = infinite || !symbols.is_empty();
+  if is_exponential_times_wave(&args[0], var)
+    && !infinite
+    && let Some(primitive) = exponential_primitive(&args[0], var)
+  {
+    let at = |end: &Expr| finite_bound_value(&primitive, var, end, end);
+    return crate::evaluator::evaluate_expr_to_expr(&minus2(at(hi)?, at(lo)?))
+      .map(shortest);
+  }
+  if kernel_first && let Some(result) = by_kernel() {
+    return Ok(result);
+  }
+  let result = definite_by_antiderivative(args, var, lo, hi, &symbols)?;
+  let unresolved = matches!(&result, Expr::FunctionCall { name, .. }
+    if name == "Integrate");
+  if unresolved
+    && !kernel_first
+    && let Some(result) = by_kernel()
+  {
+    return Ok(result);
+  }
+  Ok(result)
+}
+
+/// [`definite_integral`] by the known integrals and from an antiderivative.
+fn definite_by_antiderivative(
+  args: &[Expr],
+  var: &str,
+  lo: &Expr,
+  hi: &Expr,
+  symbols: &std::collections::BTreeSet<String>,
+) -> Result<Expr, InterpreterError> {
+  // Try known definite integrals first
+  if let Some(result) = try_definite_integral(&args[0], var, lo, hi) {
+    return Ok(result);
+  }
+
+  // ∫_lo^hi Sqrt[a + b*x^2] dx for a monic quadratic radicand (b = ±1,
+  // positive constant a): use the continuous ArcSin/ArcSinh antiderivative
+  // so the closed form is exact (e.g. the semicircle area Pi/2).
+  if let Some(result) = try_definite_sqrt_quadratic(&args[0], var, lo, hi) {
+    return Ok(result);
+  }
+
+  // A `Piecewise`/`If` switching in `var` that the paths above could not
+  // split has a piecewise antiderivative that may jump where a condition
+  // changes (`Piecewise[{{x, x^2 < 1}}, 0]` for `Piecewise[{{1, x^2 < 1}}]`),
+  // so F(hi) - F(lo) would be wrong: leave the integral unevaluated.
+  if has_piecewise_switch(&args[0], var) {
+    return Ok(unevaluated("Integrate", args));
+  }
+  // Nor is an undefined function of `var` known to be continuous on the
+  // interval: `Integrate[f'[x], {x, 0, 1}]` stays, as in Wolfram.
+  let mut unknown = Vec::new();
+  collect_unknown_function_calls(&args[0], var, &mut unknown);
+  if !unknown.is_empty() {
+    return Ok(unevaluated("Integrate", args));
+  }
+
+  // Fall back: compute indefinite integral and evaluate at bounds
+  // An enclosing integral keeps the radicands noted so far, plus these.
+  let outer = BRANCH_RADICANDS.with(|r| std::mem::take(&mut *r.borrow_mut()));
+  let antideriv = integrate(&args[0], var);
+  let radicands = BRANCH_RADICANDS.with(|r| {
+    let mut r = r.borrow_mut();
+    let inner = std::mem::replace(&mut *r, outer);
+    r.extend(inner.iter().cloned());
+    inner
+  });
+  if antideriv.is_some()
+    && radicands
+      .iter()
+      .any(|q| radicand_vanishes_inside(q, var, lo, hi))
+  {
+    if let Some(result) =
+      integrate_across_branch_points(&args[0], var, lo, hi, &radicands)?
+    {
+      return Ok(result);
+    }
+    return Ok(unevaluated("Integrate", args));
+  }
+  if let Some(antideriv) = antideriv {
+    let antideriv = simplify(antideriv);
+    let antideriv =
+      crate::evaluator::evaluate_expr_to_expr(&antideriv).unwrap_or(antideriv);
+    if antiderivative_is_contradicted(&args[0], &antideriv, var) {
+      return Ok(unevaluated("Integrate", args));
+    }
+    // A pole or a jump of the antiderivative inside the range: the
+    // integral diverges, or F(hi) - F(lo) misses the jumps.
+    use crate::functions::integrate_singular::{
+      SingularCheck, check_singular_points, emit_idiv,
+    };
+    let jumps = match check_singular_points(&args[0], &antideriv, var, lo, hi) {
+      SingularCheck::Continuous => None,
+      SingularCheck::Jumps(j) => Some(j),
+      SingularCheck::Divergent => {
+        emit_idiv(&args[0], lo, hi);
+        return Ok(unevaluated("Integrate", args));
+      }
+      SingularCheck::Unknown => {
+        return Ok(unevaluated("Integrate", args));
+      }
+    };
+    // F(hi) - F(lo)
+    // At ±Infinity a Limit handles indeterminate forms like 0 * Infinity.
+    // Where it depends on the sign of a parameter, the integral converges
+    // under a condition.
+    let mut conditions: Vec<Expr> = Vec::new();
+    let mut at_end = |end: &Expr,
+                      other: &Expr|
+     -> Result<Expr, InterpreterError> {
+      if is_infinity(end) || is_negative_infinity(end) {
+        if !symbols.is_empty()
+          && let Some((value, open)) =
+            crate::functions::limit_growth::limit_at_integration_end(
+              &antideriv, var, end, 1,
+            )
+        {
+          conditions.extend(open.iter().map(|(form, sign)| {
+            crate::functions::integrate_kernels::convergence_condition(
+              form, *sign,
+            )
+          }));
+          return Ok(value);
+        }
+        return crate::evaluator::evaluate_expr_to_expr(&call(
+          "Limit",
+          vec![
+            antideriv.clone(),
+            call("Rule", vec![Expr::Identifier(var.to_string()), end.clone()]),
+          ],
+        ));
+      }
+      match branch_point_value(&antideriv, var, end, other, &radicands) {
+        Some(v) => Ok(v),
+        None => finite_bound_value(&antideriv, var, end, other),
+      }
+    };
+    let at_hi = at_end(hi, lo)?;
+    let at_lo = at_end(lo, hi)?;
+    // Apply Horner form to polynomial factors in products,
+    // matching Wolfram's canonical output for definite integrals.
+    let at_hi = hornerize_product_polys(at_hi);
+    let at_lo = hornerize_product_polys(at_lo);
+    let mut result = simplify(minus2(at_hi, at_lo));
+    if let Some(jumps) = jumps {
+      result = crate::evaluator::evaluate_function_call_ast(
+        "Simplify",
+        &[call("Plus", vec![result, jumps])],
+      )?;
+    }
+    // Resolve boundary terms like `0^(1 + n)` using any active assumptions
+    // (e.g. from an enclosing `Assuming[n > 0, …]` / the `Assumptions` option):
+    // `0^k -> 0` when `k` is provably positive. A no-op when no assumptions
+    // are active. Matches wolframscript's Integrate[x^n, {x, 0, 1}] under
+    // `n > 0` giving `1/(1 + n)` rather than leaving the `0^(1+n)` term.
+    let result =
+      crate::functions::polynomial_ast::apply_active_assumptions(&result);
+    let result =
+      crate::evaluator::evaluate_expr_to_expr(&result).unwrap_or(result);
+    // Divergent improper integral: if at least one bound is infinite and
+    // the evaluated difference is non-finite (±Infinity, ComplexInfinity,
+    // Indeterminate), treat the integral as divergent and return it
+    // unevaluated — matching wolframscript's Integrate::idiv behavior.
+    let has_infinite_bound = is_infinity(lo)
+      || is_negative_infinity(lo)
+      || is_infinity(hi)
+      || is_negative_infinity(hi);
+    if has_infinite_bound && is_nonfinite_result(&result) {
+      emit_idiv(&args[0], lo, hi);
+      return Ok(unevaluated("Integrate", args));
+    }
+    if !symbols.is_empty() && has_infinite_bound {
+      let mut seen = std::collections::BTreeSet::new();
+      conditions.retain(|c| seen.insert(expr_to_string(c)));
+      return Ok(crate::functions::integrate_kernels::conditional(
+        crate::functions::integrate_kernels::shorter(result),
+        conditions,
+      ));
+    }
+    return Ok(result);
+  }
+
+  Ok(unevaluated("Integrate", args))
+}
+
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
@@ -1043,6 +1252,7 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let mut assumption: Option<Expr> = None;
     let mut had_option = false;
+    let mut states_conditions = true;
     let mut effective: Vec<Expr> = vec![args[0].clone()];
     for arg in &args[1..] {
       if let Expr::Rule {
@@ -1055,16 +1265,37 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           assumption = Some(replacement.as_ref().clone());
         }
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "GenerateConditions")
+          && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "False")
+        {
+          states_conditions = false;
+        }
         continue;
       }
       effective.push(arg.clone());
     }
     if had_option {
-      let inner = call("Integrate", effective);
-      return match assumption {
-        Some(cond) => crate::evaluator::assuming_ast(&[cond, inner]),
-        None => crate::evaluator::evaluate_expr_to_expr(&inner),
+      let inner = call("Integrate", effective.clone());
+      let result = match assumption {
+        Some(cond) => crate::evaluator::assuming_ast(&[cond, inner])?,
+        None => crate::evaluator::evaluate_expr_to_expr(&inner)?,
       };
+      return Ok(match &result {
+        // An integral that stays keeps its options.
+        Expr::FunctionCall { name, args: left }
+          if name == "Integrate" && left.len() == effective.len() =>
+        {
+          unevaluated("Integrate", args)
+        }
+        Expr::FunctionCall { name, args: parts }
+          if name == "ConditionalExpression"
+            && parts.len() == 2
+            && !states_conditions =>
+        {
+          parts[0].clone()
+        }
+        _ => result,
+      });
     }
   }
 
@@ -1075,7 +1306,41 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut inner_args = vec![args[0].clone()];
     inner_args.extend_from_slice(&args[2..]);
     let inner = call("Integrate", inner_args);
-    let inner_result = crate::evaluator::evaluate_expr_to_expr(&inner)?;
+    let mut inner_result = crate::evaluator::evaluate_expr_to_expr(&inner)?;
+    let conditional = |e: &Expr| match e {
+      Expr::FunctionCall { name, args }
+        if name == "ConditionalExpression" && args.len() == 2 =>
+      {
+        Some((args[0].clone(), args[1].clone()))
+      }
+      _ => None,
+    };
+    // The inner integral may need no condition for the outer variable
+    // between its ends.
+    if conditional(&inner_result).is_some()
+      && let Expr::List(range) = &args[1]
+      && let [v, lo, hi] = &range[..]
+    {
+      let inside = Expr::Comparison {
+        operands: vec![lo.clone(), v.clone(), hi.clone()],
+        operators: vec![ComparisonOp::Less, ComparisonOp::Less],
+      };
+      inner_result = crate::evaluator::assuming_ast(&[inside, inner])?;
+      if let Some((value, condition)) = conditional(&inner_result)
+        && let Expr::Identifier(v) = v
+        && is_constant_wrt(&condition, v)
+      {
+        let outer = integrate_ast(&[value, args[1].clone()])?;
+        let (value, condition) = match conditional(&outer) {
+          Some((value, more)) => (value, call("And", vec![more, condition])),
+          None => (outer, condition),
+        };
+        return crate::evaluator::evaluate_expr_to_expr(&call(
+          "ConditionalExpression",
+          vec![value, condition],
+        ));
+      }
+    }
     return integrate_ast(&[inner_result, args[1].clone()]);
   }
 
@@ -1201,153 +1466,7 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
 
-    // Try known definite integrals first
-    if let Some(result) = try_definite_integral(&args[0], &var_name, lo, hi) {
-      return Ok(result);
-    }
-
-    // ∫_lo^hi Sqrt[a + b*x^2] dx for a monic quadratic radicand (b = ±1,
-    // positive constant a): use the continuous ArcSin/ArcSinh antiderivative
-    // so the closed form is exact (e.g. the semicircle area Pi/2).
-    if let Some(result) =
-      try_definite_sqrt_quadratic(&args[0], &var_name, lo, hi)
-    {
-      return Ok(result);
-    }
-
-    // A `Piecewise`/`If` switching in `var` that the paths above could not
-    // split has a piecewise antiderivative that may jump where a condition
-    // changes (`Piecewise[{{x, x^2 < 1}}, 0]` for `Piecewise[{{1, x^2 < 1}}]`),
-    // so F(hi) - F(lo) would be wrong: leave the integral unevaluated.
-    if has_piecewise_switch(&args[0], &var_name) {
-      return Ok(unevaluated("Integrate", args));
-    }
-    // Nor is an undefined function of `var` known to be continuous on the
-    // interval: `Integrate[f'[x], {x, 0, 1}]` stays, as in Wolfram.
-    let mut unknown = Vec::new();
-    collect_unknown_function_calls(&args[0], &var_name, &mut unknown);
-    if !unknown.is_empty() {
-      return Ok(unevaluated("Integrate", args));
-    }
-
-    // Fall back: compute indefinite integral and evaluate at bounds
-    // An enclosing integral keeps the radicands noted so far, plus these.
-    let outer = BRANCH_RADICANDS.with(|r| std::mem::take(&mut *r.borrow_mut()));
-    let antideriv = integrate(&args[0], &var_name);
-    let radicands = BRANCH_RADICANDS.with(|r| {
-      let mut r = r.borrow_mut();
-      let inner = std::mem::replace(&mut *r, outer);
-      r.extend(inner.iter().cloned());
-      inner
-    });
-    if antideriv.is_some()
-      && radicands
-        .iter()
-        .any(|q| radicand_vanishes_inside(q, &var_name, lo, hi))
-    {
-      if let Some(result) =
-        integrate_across_branch_points(&args[0], &var_name, lo, hi, &radicands)?
-      {
-        return Ok(result);
-      }
-      return Ok(unevaluated("Integrate", args));
-    }
-    if let Some(antideriv) = antideriv {
-      let antideriv = simplify(antideriv);
-      let antideriv = crate::evaluator::evaluate_expr_to_expr(&antideriv)
-        .unwrap_or(antideriv);
-      if antiderivative_is_contradicted(&args[0], &antideriv, &var_name) {
-        return Ok(unevaluated("Integrate", args));
-      }
-      // A pole or a jump of the antiderivative inside the range: the
-      // integral diverges, or F(hi) - F(lo) misses the jumps.
-      use crate::functions::integrate_singular::{
-        SingularCheck, check_singular_points, emit_idiv,
-      };
-      let jumps =
-        match check_singular_points(&args[0], &antideriv, &var_name, lo, hi) {
-          SingularCheck::Continuous => None,
-          SingularCheck::Jumps(j) => Some(j),
-          SingularCheck::Divergent => {
-            emit_idiv(&args[0], lo, hi);
-            return Ok(unevaluated("Integrate", args));
-          }
-          SingularCheck::Unknown => {
-            return Ok(unevaluated("Integrate", args));
-          }
-        };
-      // F(hi) - F(lo)
-      // When a boundary is ±Infinity, use Limit instead of direct substitution
-      // to correctly handle indeterminate forms like 0 * Infinity.
-      let at_hi = if is_infinity(hi) || is_negative_infinity(hi) {
-        let limit_expr = call(
-          "Limit",
-          vec![
-            antideriv.clone(),
-            call("Rule", vec![Expr::Identifier(var_name.clone()), hi.clone()]),
-          ],
-        );
-        crate::evaluator::evaluate_expr_to_expr(&limit_expr)?
-      } else if let Some(v) =
-        branch_point_value(&antideriv, &var_name, hi, lo, &radicands)
-      {
-        v
-      } else {
-        finite_bound_value(&antideriv, &var_name, hi, lo)?
-      };
-      let at_lo = if is_infinity(lo) || is_negative_infinity(lo) {
-        let limit_expr = call(
-          "Limit",
-          vec![
-            antideriv.clone(),
-            call("Rule", vec![Expr::Identifier(var_name.clone()), lo.clone()]),
-          ],
-        );
-        crate::evaluator::evaluate_expr_to_expr(&limit_expr)?
-      } else if let Some(v) =
-        branch_point_value(&antideriv, &var_name, lo, hi, &radicands)
-      {
-        v
-      } else {
-        finite_bound_value(&antideriv, &var_name, lo, hi)?
-      };
-      // Apply Horner form to polynomial factors in products,
-      // matching Wolfram's canonical output for definite integrals.
-      let at_hi = hornerize_product_polys(at_hi);
-      let at_lo = hornerize_product_polys(at_lo);
-      let mut result = simplify(minus2(at_hi, at_lo));
-      if let Some(jumps) = jumps {
-        result = crate::evaluator::evaluate_function_call_ast(
-          "Simplify",
-          &[call("Plus", vec![result, jumps])],
-        )?;
-      }
-      // Resolve boundary terms like `0^(1 + n)` using any active assumptions
-      // (e.g. from an enclosing `Assuming[n > 0, …]` / the `Assumptions` option):
-      // `0^k -> 0` when `k` is provably positive. A no-op when no assumptions
-      // are active. Matches wolframscript's Integrate[x^n, {x, 0, 1}] under
-      // `n > 0` giving `1/(1 + n)` rather than leaving the `0^(1+n)` term.
-      let result =
-        crate::functions::polynomial_ast::apply_active_assumptions(&result);
-      let result =
-        crate::evaluator::evaluate_expr_to_expr(&result).unwrap_or(result);
-      // Divergent improper integral: if at least one bound is infinite and
-      // the evaluated difference is non-finite (±Infinity, ComplexInfinity,
-      // Indeterminate), treat the integral as divergent and return it
-      // unevaluated — matching wolframscript's Integrate::idiv behavior.
-      let has_infinite_bound = is_infinity(lo)
-        || is_negative_infinity(lo)
-        || is_infinity(hi)
-        || is_negative_infinity(hi);
-      if has_infinite_bound && is_nonfinite_result(&result) {
-        emit_idiv(&args[0], lo, hi);
-        return Ok(unevaluated("Integrate", args));
-      }
-      return Ok(result);
-    }
-
-    // Return unevaluated
-    return Ok(unevaluated("Integrate", args));
+    return definite_integral(args, &var_name, lo, hi);
   }
 
   // Indefinite integral: Integrate[expr, var]
@@ -1585,6 +1704,14 @@ fn antiderivative_is_contradicted(
     return false;
   };
   let residual = minus2(derivative, integrand.clone());
+  // Where the terms of the primitive are large, rounding leaves a residual of
+  // their size times the machine precision.
+  let expanded = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1("Expand", primitive.clone()))
+      .unwrap_or_else(|_| primitive.clone())
+  });
+  let terms =
+    crate::functions::polynomial_ast::collect_additive_terms(&expanded);
   // Non-special sample values, distinct per symbol and per point.
   let points: [&[f64]; 2] = [
     &[0.3719, 0.6143, 1.2387, 0.8521, 1.4733],
@@ -1623,6 +1750,13 @@ fn antiderivative_is_contradicted(
       continue;
     };
     if r <= 1e-6 * (1.0 + f) {
+      return false;
+    }
+    let size: f64 = terms
+      .iter()
+      .filter_map(|t| bind(t).and_then(magnitude))
+      .sum();
+    if r <= 1e-11 * size {
       return false;
     }
     decided += 1;
@@ -6245,6 +6379,13 @@ fn try_integrate_exp_trig_product(
       pow2(a.clone(), Expr::Integer(2)),
       pow2(b.clone(), Expr::Integer(2)),
     ]);
+    // `Sin[x] E^(-I x)`: one of the exponentials of the sine cancels.
+    if matches!(
+      crate::evaluator::evaluate_expr_to_expr(&call1("Expand", denom.clone())),
+      Ok(Expr::Integer(0))
+    ) {
+      return None;
+    }
     let result = div2(times(ef.clone(), combo), denom);
     return crate::evaluator::evaluate_expr_to_expr(&result).ok();
   }
@@ -12752,6 +12893,19 @@ fn try_integrate_rational_times_sqrt_quadratic(
 }
 
 fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
+  use crate::functions::integrate_kernels::{
+    exponential_primitive, incomplete_gamma_primitive,
+    is_exponential_times_wave,
+  };
+  // Integration by parts does not end for an exponential that cancels one
+  // in the other factor, nor for a symbolic power.
+  if let Some(primitive) = is_exponential_times_wave(expr, var)
+    .then(|| exponential_primitive(expr, var))
+    .flatten()
+    .or_else(|| incomplete_gamma_primitive(expr, var))
+  {
+    return Some(primitive);
+  }
   integrate_by_rules(expr, var)
     .or_else(|| try_integrate_through_sqrt_quadratic(expr, var))
     .or_else(|| try_integrate_exp_quadratic(expr, var))

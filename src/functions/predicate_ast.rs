@@ -2865,9 +2865,46 @@ pub fn leaf_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if is_atomic_traversal_object(expr) {
       return 1;
     }
-    // A complex number is the atom-like `Complex[re, im]`.
+    // A complex number is the atom-like `Complex[re, im]`, its parts being
+    // integers, reals or `Rational[n, d]`.
+    let complex_leaves = |e: &Expr| {
+      let part = |(n, d): (i128, i128)| {
+        if n % d == 0 { 1 } else { 2 + heads as i128 }
+      };
+      let parts = match crate::functions::math_ast::try_extract_complex_exact(e)
+      {
+        Some((re, im)) => part(re) + part(im),
+        None => 2,
+      };
+      parts + heads as i128
+    };
     if is_complex_number(expr) {
-      return 2 + heads as i128;
+      return complex_leaves(expr);
+    }
+    // A product has one numeric factor: `I x/2` is `Times[Complex[0, 1/2], x]`.
+    if let Expr::FunctionCall { name, args } = expr
+      && name == "Times"
+      && args.iter().any(is_complex_number)
+    {
+      let (numbers, rest): (Vec<&Expr>, Vec<&Expr>) =
+        args.iter().partition(|a| {
+          is_complex_number(a)
+            || matches!(a, Expr::Integer(_))
+            || matches!(a, Expr::FunctionCall { name, .. } if name == "Rational")
+        });
+      if numbers.len() > 1 {
+        let product = crate::functions::math_ast::times_ast(
+          &numbers.into_iter().cloned().collect::<Vec<_>>(),
+        );
+        if let Ok(product) = product {
+          if rest.is_empty() {
+            return complex_leaves(&product);
+          }
+          return heads as i128
+            + complex_leaves(&product)
+            + rest.iter().map(|e| count_leaves(e, heads)).sum::<i128>();
+        }
+      }
     }
     // A rendered graphic counts the leaves of the symbolic expression it
     // displays as, matching `Part`'s reach into `Graphics3D[primitives,

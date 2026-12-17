@@ -879,3 +879,652 @@ mod limits_by_growth {
     }
   }
 }
+
+mod definite_integrals_of_exponentials_with_parameters {
+  use super::*;
+
+  // Issue 3992: Laplace-type and Gaussian integrals for symbolic rates.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Integrate[t E^(-s t), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "s^(-2)",
+      ),
+      (
+        "Integrate[Cos[t] E^(-s t), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "s/(1 + s^2)",
+      ),
+      (
+        "Integrate[Sin[t] E^(-s t), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "(1 + s^2)^(-1)",
+      ),
+      (
+        "Integrate[E^(-s t), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "s^(-1)",
+      ),
+      ("Integrate[x^10 E^(-x/3), {x, 0, Infinity}]", "642831033600"),
+      ("Integrate[x^6 E^(-x/2), {x, 0, Infinity}]", "92160"),
+      ("Integrate[x^7 E^(-x/2), {x, 0, Infinity}]", "1290240"),
+      (
+        "Integrate[x^12 E^(-2 x/5), {x, 0, Infinity}]",
+        "571014404296875/8",
+      ),
+      ("Integrate[x^10 E^(-x), {x, 0, Infinity}]", "3628800"),
+      ("Integrate[x^9 E^(-3 x), {x, 0, Infinity}]", "4480/729"),
+      (
+        "Integrate[t^2 E^(-s t), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "2/s^3",
+      ),
+      (
+        "Integrate[t^3 E^(-s t), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "6/s^4",
+      ),
+      (
+        "Integrate[(1 + t) E^(-s t), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "(1 + s)/s^2",
+      ),
+      (
+        "Integrate[t E^(-s t), {t, 0, Infinity}]",
+        "ConditionalExpression[s^(-2), Re[s] > 0]",
+      ),
+      (
+        "Integrate[E^(-s t), {t, 0, Infinity}]",
+        "ConditionalExpression[s^(-1), Re[s] > 0]",
+      ),
+      (
+        "Integrate[E^(-a x^2), {x, -Infinity, Infinity}, Assumptions -> a > 0]",
+        "Sqrt[Pi]/Sqrt[a]",
+      ),
+      (
+        "Integrate[x^2 E^(-a x^2), {x, 0, Infinity}, Assumptions -> a > 0]",
+        "Sqrt[Pi]/(4*a^(3/2))",
+      ),
+      ("Integrate[x^10 E^(x/3), {x, -Infinity, 0}]", "642831033600"),
+      (
+        "Integrate[x^10 E^(-x/3), {x, 1, Infinity}]",
+        "897142977723/E^(1/3)",
+      ),
+      (
+        "Integrate[t Cos[t] E^(-s t), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "(-1 + s^2)/(1 + s^2)^2",
+      ),
+      (
+        "Integrate[Cos[w t] E^(-s t), {t, 0, Infinity}, Assumptions -> s > 0 && w > 0]",
+        "s/(s^2 + w^2)",
+      ),
+      (
+        "Integrate[t^2 E^(-s t), {t, 0, Infinity}]",
+        "ConditionalExpression[2/s^3, Re[s] > 0]",
+      ),
+      (
+        "Integrate[Cos[t] E^(-s t), {t, 0, Infinity}]",
+        "ConditionalExpression[s/(1 + s^2), Re[s] > 0]",
+      ),
+      (
+        "Integrate[Cos[w t] E^(-s t), {t, 0, Infinity}]",
+        "ConditionalExpression[s/(s^2 + w^2), Abs[Im[w]] < Re[s]]",
+      ),
+      (
+        "Integrate[Sin[w t] E^(-s t), {t, 0, Infinity}, Assumptions -> s > 0 && Element[w, Reals]]",
+        "w/(s^2 + w^2)",
+      ),
+      (
+        "Integrate[(a t^2 + b) E^(-s t), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "(2*a + b*s^2)/s^3",
+      ),
+      (
+        "Integrate[E^(s t), {t, 0, Infinity}, Assumptions -> s < 0]",
+        "-s^(-1)",
+      ),
+      (
+        "Integrate[E^(s t), {t, 0, Infinity}]",
+        "ConditionalExpression[-s^(-1), Re[s] < 0]",
+      ),
+      (
+        "Integrate[E^(s t), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "Integrate[E^(s*t), {t, 0, Infinity}, Assumptions -> s > 0]",
+      ),
+      (
+        "Integrate[E^(s t), {t, -Infinity, 0}, Assumptions -> s > 0]",
+        "s^(-1)",
+      ),
+      (
+        "Integrate[E^(s t), {t, -Infinity, 0}]",
+        "ConditionalExpression[s^(-1), Re[s] > 0]",
+      ),
+      (
+        "Integrate[E^(-s Abs[t]), {t, -Infinity, Infinity}, Assumptions -> s > 0]",
+        "2/s",
+      ),
+      (
+        "Integrate[t E^(-s t), {t, 1, Infinity}, Assumptions -> s > 0]",
+        "(1 + s)/(E^s*s^2)",
+      ),
+      (
+        "Integrate[E^(-s t), {t, a, Infinity}, Assumptions -> s > 0]",
+        "1/(E^(a*s)*s)",
+      ),
+      (
+        "Integrate[t E^(-s t), {t, 0, Infinity}, Assumptions -> s > 2]",
+        "s^(-2)",
+      ),
+      (
+        "Integrate[y^3 E^(-k y), {y, 0, Infinity}, Assumptions -> k > 0]",
+        "6/k^4",
+      ),
+      (
+        "Integrate[y^3 E^(-y/k), {y, 0, Infinity}, Assumptions -> k > 0]",
+        "6*k^4",
+      ),
+      (
+        "Integrate[t E^(-(a + b) t), {t, 0, Infinity}, Assumptions -> a > 0 && b > 0]",
+        "(a + b)^(-2)",
+      ),
+      (
+        "Integrate[E^(-a t) - E^(-b t), {t, 0, Infinity}, Assumptions -> a > 0 && b > 0]",
+        "a^(-1) - b^(-1)",
+      ),
+      (
+        "Integrate[x^20 E^(-x/7), {x, 0, Infinity}]",
+        "1358887354386978281296257342996480000",
+      ),
+      (
+        "Integrate[x^4 E^(-x/3) Sin[x], {x, 0, Infinity}]",
+        "-2187/3125",
+      ),
+      (
+        "Integrate[x^3 E^(-2 x) Cos[3 x], {x, 0, Infinity}]",
+        "-714/28561",
+      ),
+      (
+        "Integrate[E^(-x/3) (x^10 + x^2 - 1), {x, 0, Infinity}]",
+        "642831033651",
+      ),
+      (
+        "Integrate[x^10 E^(-x/3), x]",
+        "(-642831033600 - 214277011200*x - 35712835200*x^2 - 3968092800*x^3 - 330674400*x^4 - 22044960*x^5 - 1224720*x^6 - 58320*x^7 - 2430*x^8 - 90*x^9 - 3*x^10)/E^(x/3)",
+      ),
+      (
+        "Integrate[t Sin[t] E^(-s t), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "(2*s)/(1 + s^2)^2",
+      ),
+      (
+        "Integrate[x E^(-a x^2), {x, 0, Infinity}, Assumptions -> a > 0]",
+        "1/(2*a)",
+      ),
+      (
+        "Integrate[x E^(-a x^2), {x, 0, Infinity}]",
+        "ConditionalExpression[1/(2*a), Re[a] > 0]",
+      ),
+      (
+        "Integrate[E^(-a x^2), {x, 0, Infinity}, Assumptions -> a > 0]",
+        "Sqrt[Pi]/(2*Sqrt[a])",
+      ),
+      (
+        "Integrate[E^(-a x^2), {x, -Infinity, Infinity}]",
+        "ConditionalExpression[Sqrt[Pi]/Sqrt[a], Re[a] > 0]",
+      ),
+      (
+        "Integrate[x^2 E^(-a x^2), {x, -Infinity, Infinity}]",
+        "ConditionalExpression[Sqrt[Pi]/(2*a^(3/2)), Re[a] > 0]",
+      ),
+      (
+        "Integrate[E^(-x^2/(2 s^2)), {x, -Infinity, Infinity}, Assumptions -> s > 0]",
+        "Sqrt[2*Pi]*s",
+      ),
+      (
+        "Integrate[1/x^a, {x, 1, Infinity}, Assumptions -> a > 1]",
+        "(-1 + a)^(-1)",
+      ),
+      (
+        "Integrate[x^(-a), {x, 1, Infinity}]",
+        "ConditionalExpression[(-1 + a)^(-1), Re[a] > 1]",
+      ),
+      (
+        "Integrate[1/(x^2 + a^2), {x, 0, Infinity}, Assumptions -> a > 0]",
+        "Pi/(2*a)",
+      ),
+      (
+        "Integrate[1/(x^2 + a^2), {x, -Infinity, Infinity}, Assumptions -> a > 0]",
+        "Pi/a",
+      ),
+      (
+        "Integrate[1/(x + a)^2, {x, 0, Infinity}, Assumptions -> a > 0]",
+        "a^(-1)",
+      ),
+      ("Integrate[a E^(-t), {t, 0, Infinity}]", "a"),
+      ("Integrate[Exp[-x] + a/x^2, {x, 1, Infinity}]", "a + E^(-1)"),
+      (
+        "Integrate[2^(-s t), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "1/(s*Log[2])",
+      ),
+      (
+        "Integrate[E^(-s t) Sinh[t], {t, 0, Infinity}, Assumptions -> s > 1]",
+        "(-1 + s^2)^(-1)",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod conditions_of_convergence {
+  use super::*;
+
+  // The conditions under which integrals with symbolic rates converge.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Integrate[E^(-(a + b) t), {t, 0, Infinity}]",
+        "ConditionalExpression[(a + b)^(-1), Re[a + b] > 0]",
+      ),
+      (
+        "Integrate[E^(-a b t), {t, 0, Infinity}]",
+        "ConditionalExpression[1/(a*b), Re[a*b] > 0]",
+      ),
+      (
+        "Integrate[t E^(-2 s t), {t, 0, Infinity}]",
+        "ConditionalExpression[1/(4*s^2), Re[s] > 0]",
+      ),
+      (
+        "Integrate[E^((1 - s) t), {t, 0, Infinity}]",
+        "ConditionalExpression[(-1 + s)^(-1), Re[s] > 1]",
+      ),
+      (
+        "Integrate[E^(-(s - 2) t), {t, 0, Infinity}]",
+        "ConditionalExpression[(-2 + s)^(-1), Re[s] > 2]",
+      ),
+      (
+        "Integrate[E^(-s t) Cos[w t], {t, 0, Infinity}, Assumptions -> s > 0]",
+        "ConditionalExpression[s/(s^2 + w^2), s > Abs[Im[w]]]",
+      ),
+      (
+        "Integrate[E^(-s t) Sin[w t], {t, 0, Infinity}]",
+        "ConditionalExpression[w/(s^2 + w^2), Abs[Im[w]] < Re[s]]",
+      ),
+      (
+        "Integrate[E^(-t) Sin[w t], {t, 0, Infinity}]",
+        "ConditionalExpression[w/(1 + w^2), Abs[Im[w]] < 1]",
+      ),
+      (
+        "Integrate[E^(-t) Cos[w t], {t, 0, Infinity}, Assumptions -> w > 0]",
+        "(1 + w^2)^(-1)",
+      ),
+      (
+        "Integrate[E^(-t) t Cos[w t], {t, 0, Infinity}, Assumptions -> w > 0]",
+        "(1 - w^2)/(1 + w^2)^2",
+      ),
+      (
+        "Integrate[E^(-s t) Sin[t + c], {t, 0, Infinity}, Assumptions -> s > 0]",
+        "(Cos[c] + s*Sin[c])/(1 + s^2)",
+      ),
+      (
+        "Integrate[E^(-s t) Sin[t]^2, {t, 0, Infinity}, Assumptions -> s > 0]",
+        "2/(4*s + s^3)",
+      ),
+      (
+        "Integrate[E^(-s t) Sin[t] Cos[2 t], {t, 0, Infinity}, Assumptions -> s > 0]",
+        "(-3 + s^2)/(9 + 10*s^2 + s^4)",
+      ),
+      (
+        "Integrate[E^(-s t) Sinh[a t], {t, 0, Infinity}, Assumptions -> s > a > 0]",
+        "-(a/(a^2 - s^2))",
+      ),
+      (
+        "Integrate[E^(-s t - I w t), {t, 0, Infinity}, Assumptions -> s > 0 && Element[w, Reals]]",
+        "(s + I*w)^(-1)",
+      ),
+      (
+        "Integrate[E^(-s t - I w t), {t, 0, Infinity}]",
+        "ConditionalExpression[(s + I*w)^(-1), Re[s] > Im[w]]",
+      ),
+      (
+        "Integrate[E^(I w t), {t, 0, Infinity}, Assumptions -> w > 0]",
+        "Integrate[E^(I*t*w), {t, 0, Infinity}, Assumptions -> w > 0]",
+      ),
+      (
+        "Integrate[t E^(-t - I w t), {t, 0, Infinity}, Assumptions -> Element[w, Reals]]",
+        "(1 + I*w)^(-2)",
+      ),
+      (
+        "Integrate[E^(-s t), {t, 0, Infinity}, GenerateConditions -> False]",
+        "s^(-1)",
+      ),
+      (
+        "Integrate[E^(-s t), {t, 1, Infinity}]",
+        "ConditionalExpression[1/(E^s*s), Re[s] > 0]",
+      ),
+      (
+        "Integrate[E^(-s t), {t, a, Infinity}]",
+        "ConditionalExpression[1/(E^(a*s)*s), Re[s] > 0]",
+      ),
+      (
+        "Integrate[a E^(-t) + E^(-s t), {t, 0, Infinity}]",
+        "ConditionalExpression[a + s^(-1), Re[s] > 0]",
+      ),
+      ("Integrate[E^(-x y), {x, 1, 2}, {y, 0, Infinity}]", "Log[2]"),
+      ("Integrate[y E^(-x y), {y, 0, Infinity}, {x, 1, 2}]", "1/2"),
+      (
+        "Integrate[E^(-a x - b y), {x, 0, Infinity}, {y, 0, Infinity}, Assumptions -> a > 0 && b > 0]",
+        "1/(a*b)",
+      ),
+      (
+        "Integrate[E^(-(x - m)^2/(2 s^2)), {x, -Infinity, Infinity}, Assumptions -> s > 0]",
+        "Sqrt[2*Pi]*s",
+      ),
+      (
+        "Integrate[x E^(-(x - m)^2/(2 s^2)), {x, -Infinity, Infinity}, Assumptions -> s > 0]",
+        "m*Sqrt[2*Pi]*s",
+      ),
+      (
+        "Integrate[E^(-a x^2 + b x), {x, -Infinity, Infinity}, Assumptions -> a > 0]",
+        "(E^(b^2/(4*a))*Sqrt[Pi])/Sqrt[a]",
+      ),
+      (
+        "Integrate[E^(-a x^2 + b x), {x, -Infinity, Infinity}]",
+        "ConditionalExpression[(E^(b^2/(4*a))*Sqrt[Pi])/Sqrt[a], Re[a] > 0]",
+      ),
+      (
+        "Integrate[x^4 E^(-a x^2), {x, -Infinity, Infinity}, Assumptions -> a > 0]",
+        "(3*Sqrt[Pi])/(4*a^(5/2))",
+      ),
+      (
+        "Integrate[x^3 E^(-a x^2), {x, 0, Infinity}, Assumptions -> a > 0]",
+        "1/(2*a^2)",
+      ),
+      (
+        "Integrate[x^3 E^(-a x^2), {x, -Infinity, Infinity}]",
+        "ConditionalExpression[0, Re[a] > 0]",
+      ),
+      (
+        "Integrate[c x^4 E^(-a x^2), {x, 0, Infinity}]",
+        "ConditionalExpression[(3*c*Sqrt[Pi])/(8*a^(5/2)), Re[a] > 0]",
+      ),
+      (
+        "Integrate[E^(-a x^2) Cos[b x], {x, -Infinity, Infinity}, Assumptions -> a > 0]",
+        "Sqrt[Pi]/(Sqrt[a]*E^(b^2/(4*a)))",
+      ),
+      (
+        "Integrate[E^(-x^2) Cos[b x], {x, -Infinity, Infinity}]",
+        "Sqrt[Pi]/E^(b^2/4)",
+      ),
+      (
+        "Integrate[E^(-x^2) Cos[2 x], {x, 0, Infinity}]",
+        "Sqrt[Pi]/(2*E)",
+      ),
+      (
+        "Integrate[E^(-a x^2), {x, 0, b}]",
+        "(Sqrt[Pi]*Erf[Sqrt[a]*b])/(2*Sqrt[a])",
+      ),
+      (
+        "Integrate[x^2 E^(-a Abs[x]), {x, -Infinity, Infinity}, Assumptions -> a > 0]",
+        "4/a^3",
+      ),
+      (
+        "Integrate[x^(-a), {x, 1, Infinity}, Assumptions -> a > 2]",
+        "(-1 + a)^(-1)",
+      ),
+      (
+        "Integrate[x^a, {x, 1, Infinity}]",
+        "ConditionalExpression[-(1 + a)^(-1), Re[a] < -1]",
+      ),
+      (
+        "Integrate[1/(1 + x^2)^a, {x, 0, Infinity}, Assumptions -> a > 1]",
+        "(Sqrt[Pi]*Gamma[-1/2 + a])/(2*Gamma[a])",
+      ),
+      (
+        "Integrate[1/(a^2 + x^2)^2, {x, 0, Infinity}, Assumptions -> a > 0]",
+        "Pi/(4*a^3)",
+      ),
+      (
+        "Integrate[x/(a + x^2)^2, {x, 0, Infinity}, Assumptions -> a > 0]",
+        "1/(2*a)",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod primitives_of_exponentials_times_hyperbolic_sines {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Integrate[E^(2 t) Sinh[t], t]", "(E^t*(-3 + E^(2*t)))/6"),
+      ("Integrate[E^(2 t) Sinh[3 t], t]", "(5 + E^(6*t))/(10*E^t)"),
+      ("Integrate[E^t Cosh[t], t]", "E^(2*t)/4 + t/2"),
+      (
+        "Integrate[E^t Sinh[t]^2, t]",
+        "(-3 - 6*E^(2*t) + E^(4*t))/(12*E^t)",
+      ),
+      (
+        "Integrate[E^(I t) Cos[t]^2, t]",
+        "((-1/12*I)*(-3 + 6*E^((2*I)*t) + E^((4*I)*t)))/E^(I*t)",
+      ),
+      (
+        "Integrate[E^(I a t) Cos[a t], t]",
+        "((-1/4*I)*E^((2*I)*a*t))/a + t/2",
+      ),
+      (
+        "Integrate[E^((1 + I) x) Sin[x], x]",
+        "((5*I)*E^x - (2 + I)*E^((1 + 2*I)*x))/10",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod leaf_count_of_complex_numbers {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "{LeafCount[I/2],LeafCount[I],LeafCount[2 I],LeafCount[1/2+I/3],LeafCount[1.5 I], LeafCount[I x/2]}",
+        "{5, 3, 3, 7, 3, 7}",
+      ),
+      (
+        "{LeafCount[1 + I x/2], LeafCount[x/2+I y], LeafCount[E^(-4 I)], LeafCount[(-I/2) x],LeafCount[I x],LeafCount[-I x]}",
+        "{9, 11, 5, 7, 5, 5}",
+      ),
+      (
+        "{LeafCount[I/2, Heads -> False], LeafCount[I x/2, Heads -> False], LeafCount[(1/4 - I) - 1/(4*E^(4*I))]}",
+        "{3, 4, 15}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod arithmetic_with_conditional_expressions {
+  use super::*;
+
+  // Functions of a conditional value keep the condition outside.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "2*ConditionalExpression[x, y > 0]",
+        "ConditionalExpression[2*x, y > 0]",
+      ),
+      (
+        "ConditionalExpression[x, y > 0] + 1",
+        "ConditionalExpression[1 + x, y > 0]",
+      ),
+      (
+        "ConditionalExpression[x, y > 0] + ConditionalExpression[z, w > 0]",
+        "ConditionalExpression[x + z, w > 0 && y > 0]",
+      ),
+      (
+        "ConditionalExpression[x, y > 0] - ConditionalExpression[z, y > 0]",
+        "ConditionalExpression[x - z, y > 0]",
+      ),
+      (
+        "ConditionalExpression[x, y > 0]^2",
+        "ConditionalExpression[x^2, y > 0]",
+      ),
+      (
+        "2^ConditionalExpression[x, y > 0]",
+        "ConditionalExpression[2^x, y > 0]",
+      ),
+      (
+        "-ConditionalExpression[x, y > 0]",
+        "ConditionalExpression[-x, y > 0]",
+      ),
+      (
+        "1/ConditionalExpression[x, y > 0]",
+        "ConditionalExpression[x^(-1), y > 0]",
+      ),
+      (
+        "Sqrt[ConditionalExpression[x, y > 0]]",
+        "ConditionalExpression[Sqrt[x], y > 0]",
+      ),
+      (
+        "Sin[ConditionalExpression[x, y > 0]]",
+        "ConditionalExpression[Sin[x], y > 0]",
+      ),
+      (
+        "ConditionalExpression[x, y > 0]*ConditionalExpression[z, y > 0]",
+        "ConditionalExpression[x*z, y > 0]",
+      ),
+      (
+        "ConditionalExpression[1, a > 0] ConditionalExpression[1, b > 0]",
+        "ConditionalExpression[1, a > 0 && b > 0]",
+      ),
+      (
+        "f[ConditionalExpression[x, y > 0]]",
+        "f[ConditionalExpression[x, y > 0]]",
+      ),
+      (
+        "{ConditionalExpression[x, y > 0]}",
+        "{ConditionalExpression[x, y > 0]}",
+      ),
+      (
+        "D[ConditionalExpression[x, y > 0], x]",
+        "ConditionalExpression[1, y > 0]",
+      ),
+      (
+        "{1, 2} + ConditionalExpression[x, y > 0]",
+        "{ConditionalExpression[1 + x, y > 0], ConditionalExpression[2 + x, y > 0]}",
+      ),
+      (
+        "Max[ConditionalExpression[x, y > 0], 3]",
+        "ConditionalExpression[Max[3, x], y > 0]",
+      ),
+      (
+        "Gamma[ConditionalExpression[x, y > 0]]",
+        "ConditionalExpression[Gamma[x], y > 0]",
+      ),
+      (
+        "Abs[ConditionalExpression[-2, y > 0]]",
+        "ConditionalExpression[2, y > 0]",
+      ),
+      (
+        "Expand[ConditionalExpression[(x + 1)^2, y > 0]]",
+        "ConditionalExpression[1 + 2*x + x^2, y > 0]",
+      ),
+      (
+        "Together[ConditionalExpression[1/x + 1, y > 0]]",
+        "ConditionalExpression[(1 + x)/x, y > 0]",
+      ),
+      ("ConditionalExpression[x, y > 0] /. y -> 1", "x"),
+      ("(ConditionalExpression[x, y > 0] + 1) /. y -> 1", "1 + x"),
+      (
+        "(ConditionalExpression[x, y > 0] + 1) /. y -> -1",
+        "Undefined",
+      ),
+      (
+        "2 + Limit[E^(-a t), t -> Infinity]",
+        "ConditionalExpression[2, a > 0]",
+      ),
+      (
+        "Integrate[E^(-a t), {t, 0, Infinity}] + 1/a",
+        "ConditionalExpression[2/a, Re[a] > 0]",
+      ),
+      (
+        "Simplify[ConditionalExpression[x, y > 0] + 1]",
+        "ConditionalExpression[1 + x, y > 0]",
+      ),
+      (
+        "Integrate[ConditionalExpression[x, y > 0], x]",
+        "ConditionalExpression[x^2/2, y > 0]",
+      ),
+      (
+        "Sin[x] + ConditionalExpression[x, y > 0] + Cos[x]",
+        "ConditionalExpression[x + Cos[x] + Sin[x], y > 0]",
+      ),
+      (
+        "Head[ConditionalExpression[x, y > 0] + 1]",
+        "ConditionalExpression",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod integrals_agree_with_their_numeric_value {
+  use super::*;
+
+  // Closed forms Wolfram writes differently.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Chop[N[(D[Integrate[E^(a t) Sinh[b t], t], t] - E^(a t) Sinh[b t]) /. {a -> 13/10, b -> 7/10, t -> 11/10}], 10^-6]",
+        "0",
+      ),
+      (
+        "Chop[N[(D[Integrate[E^(I a t) Cos[b t], t], t] - E^(I a t) Cos[b t]) /. {a -> 13/10, b -> 7/10, t -> 11/10}], 10^-6]",
+        "0",
+      ),
+      (
+        "Chop[N[(D[Integrate[t E^(2 t) Cosh[t], t], t] - t E^(2 t) Cosh[t]) /. t -> 11/10], 10^-6]",
+        "0",
+      ),
+      (
+        "Chop[N[Integrate[t Sin[t] E^(-I t), {t, 0, 2}]] - NIntegrate[t Sin[t] E^(-I t), {t, 0, 2}], 10^-6]",
+        "0",
+      ),
+      (
+        "Chop[N[Integrate[Sin[2 t] E^(-I t), {t, 0, 1}]] - NIntegrate[Sin[2 t] E^(-I t), {t, 0, 1}], 10^-6]",
+        "0",
+      ),
+      (
+        "Chop[N[Integrate[Sin[t]^2 E^(-2 I t), {t, 0, 2}]] - NIntegrate[Sin[t]^2 E^(-2 I t), {t, 0, 2}], 10^-6]",
+        "0",
+      ),
+      (
+        "Chop[N[Integrate[t^2 Cos[t] E^(-I t), {t, 0, 1}]] - NIntegrate[t^2 Cos[t] E^(-I t), {t, 0, 1}], 10^-6]",
+        "0",
+      ),
+      (
+        "Chop[N[Integrate[t^(1/3) (1 - t)^(1/2), {t, 0, 1}]] - NIntegrate[t^(1/3) (1 - t)^(1/2), {t, 0, 1}], 10^-6]",
+        "0",
+      ),
+      (
+        "Round[N[Integrate[E^(I t^3) Sin[t], {t, 0, 2}]], 10^-8]",
+        "32265387/100000000 + (3500883*I)/10000000",
+      ),
+      (
+        "Round[N[Integrate[Sqrt[1 + I t^5], {t, 0, 1}]], 10^-8]",
+        "100995849/100000000 + (125283*I)/1562500",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

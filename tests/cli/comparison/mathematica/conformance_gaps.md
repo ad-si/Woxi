@@ -2999,6 +2999,32 @@ woxi eval 'Order[(m - s^2/2) t, (s^2 t)/2]'             # 1
 `Order` (`compare_exprs`) answers the other way round (verified
 2026-12-10).
 
+### Integrals with parameters: conditions and forms
+
+```sh
+wolframscript -code 'Integrate[1/(x + a)^3, {x, 0, Infinity}]'
+# ConditionalExpression[1/(2*a^2), Im[a] != 0 || Re[a] >= 0]
+woxi eval 'Integrate[1/(x + a)^3, {x, 0, Infinity}]'      # 1/(2*a^2)
+
+wolframscript -code 'Integrate[x^a Cos[x], {x, 0, Infinity}, Assumptions -> -1 < a < 0]'
+# -(a*Gamma[a]*Sin[(a*Pi)/2])
+woxi eval 'Integrate[x^a Cos[x], {x, 0, Infinity}, Assumptions -> -1 < a < 0]'
+# unevaluated
+
+wolframscript -code 'Integrate[E^(a t) Sinh[b t], t]'
+# (E^(a*t)*(-(b*Cosh[b*t]) + a*Sinh[b*t]))/((a - b)*(a + b))
+woxi eval 'Integrate[E^(a t) Sinh[b t], t]'
+# (-(E^((a - b)*t)/(a - b)) + E^((a + b)*t)/(a + b))/2
+```
+
+Woxi states the condition under which an exponential decays at infinity, but
+not that a pole stays off the path (`1/(x + a)^3`, `1/(x^2 + a^2)`). Mellin
+integrals of a sine times a symbolic power are missing. Products of
+exponentials with (hyperbolic) sines are integrated as sums of exponentials;
+the values agree, the form differs (also `Integrate[Sin[2 t] E^(-I t),
+{t, 0, 1}]`). WL drops `Re[b] > 0` from the condition of
+`Integrate[E^(-a x - b y), {x, 0, Infinity}, {y, 0, Infinity}]`.
+
 ### `Integrate` does not recognize a product-rule total derivative
 
 ```sh

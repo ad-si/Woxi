@@ -438,7 +438,7 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
         && spec.len() == 3
         && matches!(&spec[0], Expr::Identifier(_))
         && let Ok(r) = crate::functions::calculus_ast::nintegrate_ast(args)
-        && matches!(&r, Expr::Real(_) | Expr::Integer(_))
+        && crate::functions::math_ast::try_extract_complex_f64(&r).is_some()
       {
         return Ok(r);
       }

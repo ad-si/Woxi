@@ -1,5 +1,11 @@
 use super::*;
 
+/// Whether `e` is a `ConditionalExpression[value, condition]`.
+fn is_conditional_expression(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+    if name == "ConditionalExpression" && args.len() == 2)
+}
+
 /// Report that an in-place modification has nothing to modify:
 /// `<Fn>::rvalue: <target> is not a variable with a value, so its value
 /// cannot be changed.` The target renders in OutputForm, so a string shows
@@ -4857,6 +4863,12 @@ fn evaluate_expr_to_expr_uncached(
           {
             return result;
           }
+          if is_conditional_expression(&val) {
+            return evaluate_function_call_ast(
+              "Times",
+              &[Expr::Integer(-1), val],
+            );
+          }
           // Use times_ast for proper distribution: -(a+b) → -a - b
           crate::functions::math_ast::times_ast(&[Expr::Integer(-1), val])
         }
@@ -6010,6 +6022,19 @@ fn evaluate_binary_op_pair(
     // built-in plus_ast path. Matches Wolfram: `Plus = Q; a + b` → `Q[a, b]`.
     if let Some(new_head) = head_own_value(name) {
       return evaluate_function_call_ast(&new_head, &[left_val, right_val]);
+    }
+  }
+
+  if is_conditional_expression(&left_val)
+    || is_conditional_expression(&right_val)
+  {
+    let name = func_name.or(match op {
+      BinaryOperator::Minus => Some("Subtract"),
+      BinaryOperator::Divide => Some("Divide"),
+      _ => None,
+    });
+    if let Some(name) = name {
+      return evaluate_function_call_ast(name, &[left_val, right_val]);
     }
   }
 

@@ -510,6 +510,73 @@ fn promote_lists_for_substitution(values: &mut [Expr]) {
   }
 }
 
+/// `f[…, ConditionalExpression[x, c], …]` as `ConditionalExpression[f[…, x,
+/// …], c]` for a numeric function or an algebraic transformation `f`; the
+/// conditions of several arguments are joined.
+fn move_into_conditional_expression(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let parts = |e: &Expr| match e {
+    Expr::FunctionCall { name, args }
+      if name == "ConditionalExpression" && args.len() == 2 =>
+    {
+      Some((args[0].clone(), args[1].clone()))
+    }
+    _ => None,
+  };
+  if !args.iter().any(|a| parts(a).is_some()) {
+    return None;
+  }
+  let transformation =
+    matches!(
+      name,
+      "Expand" | "Together" | "Factor" | "Cancel" | "Apart" | "D" | "Integrate"
+    ) && args.iter().skip(1).all(|a| !matches!(a, Expr::List(_)));
+  if !transformation
+    && !crate::evaluator::attributes::get_builtin_attributes(name)
+      .contains(Attributes::NumericFunction)
+  {
+    return None;
+  }
+  let mut conditions: Vec<Expr> = Vec::new();
+  let values: Vec<Expr> = args
+    .iter()
+    .map(|a| {
+      let Some((value, condition)) = parts(a) else {
+        return a.clone();
+      };
+      match &condition {
+        Expr::FunctionCall { name, args } if name == "And" => {
+          conditions.extend(args.iter().cloned());
+        }
+        _ => conditions.push(condition),
+      }
+      value
+    })
+    .collect();
+  if args.iter().filter(|a| parts(a).is_some()).count() > 1 {
+    let mut keyed: Vec<(String, Expr)> = conditions
+      .into_iter()
+      .map(|c| (expr_to_string(&c), c))
+      .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    keyed.dedup_by(|a, b| a.0 == b.0);
+    conditions = keyed.into_iter().map(|(_, c)| c).collect();
+  }
+  let condition = if conditions.len() == 1 {
+    conditions.remove(0)
+  } else {
+    call("And", conditions)
+  };
+  Some(evaluate_function_call_ast(name, &values).and_then(|value| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "ConditionalExpression",
+      vec![value, condition],
+    ))
+  }))
+}
+
 /// Whether assigning `candidate` to parameter `param_idx` agrees with what an
 /// earlier slot of the same pattern-variable name already consumed. A
 /// non-linear pattern like `f[a__, a__]` repeats a name across slots, and the
@@ -2327,6 +2394,10 @@ fn evaluate_function_call_ast_inner(
     && let Some(result) = thread_listable(name, args)?
   {
     return Ok(result);
+  }
+
+  if let Some(result) = move_into_conditional_expression(name, args) {
+    return result;
   }
 
   // Apply Orderless attribute: sort arguments into canonical order.

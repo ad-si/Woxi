@@ -91,6 +91,9 @@ struct Analysis {
   /// The rates of the waves met (`w` in `Cos[w t]`).
   frequencies: Vec<Expr>,
   unknown_sign: bool,
+  /// Whether an open sign is taken so that the growth it belongs to decays,
+  /// the case in which an improper integral converges.
+  prefer_decay: bool,
   steps: usize,
 }
 
@@ -269,6 +272,12 @@ impl Analysis {
   /// The sign of the real coefficient `e`, from the facts or, when the
   /// caller accepts conditions, from a condition taken on it.
   fn sign(&mut self, e: &Expr) -> Option<i8> {
+    self.sign_preferring(e, None)
+  }
+
+  /// [`Self::sign`], with the sign a condition is to give `e` if it comes to
+  /// that.
+  fn sign_preferring(&mut self, e: &Expr, wanted: Option<i8>) -> Option<i8> {
     if is_zero(e) {
       return Some(0);
     }
@@ -309,7 +318,7 @@ impl Analysis {
       return None;
     };
     let (form, flip) = primitive_form(e);
-    let s = probable_sign(&form);
+    let s = wanted.map_or_else(|| probable_sign(&form), |w| w * flip);
     conditions.push((form.clone(), s));
     self.facts.assume(&comparison(&form, s));
     self.needs_real.extend(unknown);
@@ -319,19 +328,27 @@ impl Analysis {
   fn compare(&mut self, a: &Growth, b: &Growth) -> Option<Ordering> {
     self.step()?;
     let ratio = a.times(&b.inverse());
-    Some(self.sign_of_growth(&ratio)?.cmp(&0))
+    Some(self.sign_of_growth_preferring(&ratio, None)?.cmp(&0))
   }
 
   /// `1` for a growth that tends to infinity, `-1` for one that tends to 0.
   fn sign_of_growth(&mut self, g: &Growth) -> Option<i8> {
+    self.sign_of_growth_preferring(g, self.prefer_decay.then_some(-1))
+  }
+
+  fn sign_of_growth_preferring(
+    &mut self,
+    g: &Growth,
+    wanted: Option<i8>,
+  ) -> Option<i8> {
     for r in &g.rates {
-      let s = self.sign(&r.c)?;
+      let s = self.sign_preferring(&r.c, wanted)?;
       if s != 0 {
         return Some(s);
       }
     }
     for e in [&g.pow, &g.lg, &g.llg] {
-      let s = self.sign(e)?;
+      let s = self.sign_preferring(e, wanted)?;
       if s != 0 {
         return Some(s);
       }
@@ -1306,7 +1323,7 @@ fn comparison(form: &Expr, sign: i8) -> Expr {
 
 /// The condition `form > 0` or `form < 0` as Wolfram writes it: solved for a
 /// lone parameter (`s > 1`), a difference compared (`a > b`).
-fn written_condition(form: &Expr, sign: i8) -> Expr {
+pub fn written_condition(form: &Expr, sign: i8) -> Expr {
   let plain = comparison(form, sign);
   let mut names = BTreeSet::new();
   parameters(form, &mut names);
@@ -1428,6 +1445,78 @@ fn with_conditions(value: Expr, analysis: &Analysis, f: &Expr) -> Expr {
   call("ConditionalExpression", vec![value, condition])
 }
 
+/// `f` written in `far`, where `var -> point` (from the side `1` above or
+/// `-1` below when `point` is finite) is `far -> Infinity`.
+fn moved_to_infinity(
+  f: &Expr,
+  var: &str,
+  point: &Expr,
+  side: i128,
+  far: &str,
+) -> Expr {
+  let t = id_expr(far);
+  let replacement = if crate::functions::calculus_ast::is_infinity(point) {
+    t
+  } else if crate::functions::calculus_ast::is_negative_infinity(point) {
+    neg(t)
+  } else {
+    plus2(
+      point.clone(),
+      times2(Expr::Integer(side), pow2(t, Expr::Integer(-1))),
+    )
+  };
+  let moved = crate::syntax::substitute_variable(f, var, &replacement);
+  crate::quietly(|| evaluate(&moved))
+}
+
+/// The limit of an antiderivative at an end of an improper integral, and the
+/// conditions `(form, sign)` under which it has that value: where the facts
+/// leave it open, every term is taken to decay.
+pub fn limit_at_integration_end(
+  antiderivative: &Expr,
+  var: &str,
+  point: &Expr,
+  side: i128,
+) -> Option<(Expr, Vec<(Expr, i8)>)> {
+  let far = format!("{var}$far");
+  let moved = moved_to_infinity(antiderivative, var, point, side, &far);
+  crate::quietly(|| {
+    let terms = collect_additive_terms(&moved);
+    let mut facts = AssumedSigns::active();
+    let mut conditions: Vec<(Expr, i8)> = Vec::new();
+    let mut values = Vec::with_capacity(terms.len());
+    for term in terms {
+      let mut analysis = Analysis {
+        var: far.clone(),
+        facts: facts.clone(),
+        conditions: Some(Vec::new()),
+        needs_real: BTreeSet::new(),
+        frequencies: Vec::new(),
+        unknown_sign: false,
+        prefer_decay: true,
+        steps: 0,
+      };
+      let germ = analysis.germ(&term)?;
+      let value = analysis.limit_of(&germ)?;
+      if !is_plain_value(&value) {
+        return None;
+      }
+      values.push(value);
+      conditions.extend(analysis.conditions.unwrap_or_default());
+      // An oscillation is bounded for a real frequency only.
+      for w in &analysis.frequencies {
+        let mut names = BTreeSet::new();
+        parameters(w, &mut names);
+        if !names.iter().all(|n| facts.is_real_symbol(n)) {
+          conditions.push((w.clone(), 0));
+        }
+      }
+      facts = analysis.facts;
+    }
+    Some((evaluate(&plus(values)), conditions))
+  })
+}
+
 /// The limit of `f` as `var -> Infinity`. With `conditional`, a sign that the
 /// assumptions leave open is settled by a condition on the result.
 pub fn limit_by_growth(f: &Expr, var: &str, conditional: bool) -> GrowthLimit {
@@ -1440,6 +1529,7 @@ pub fn limit_by_growth(f: &Expr, var: &str, conditional: bool) -> GrowthLimit {
     needs_real: BTreeSet::new(),
     frequencies: Vec::new(),
     unknown_sign: false,
+    prefer_decay: false,
     steps: 0,
   };
   let value = analysis
@@ -1465,33 +1555,18 @@ pub fn limit_by_growth_at(
   sides: &[i128],
   conditional: bool,
 ) -> GrowthLimit {
-  match point {
-    Expr::Identifier(s) if s == "Infinity" => {
-      return limit_by_growth(f, var, conditional);
-    }
-    _ => {}
+  if crate::functions::calculus_ast::is_infinity(point) {
+    return limit_by_growth(f, var, conditional);
   }
   let far = format!("{var}$far");
-  let moved = |replacement: Expr| {
-    let moved = crate::syntax::substitute_variable(f, var, &replacement);
-    let saved = crate::snapshot_warnings();
-    crate::push_quiet();
-    let value = evaluate(&moved);
-    crate::pop_quiet();
-    crate::restore_warnings(saved);
-    value
-  };
-  let t = id_expr(&far);
   if crate::functions::calculus_ast::is_negative_infinity(point) {
-    return limit_by_growth(&moved(neg(t)), &far, conditional);
+    let moved = moved_to_infinity(f, var, point, 1, &far);
+    return limit_by_growth(&moved, &far, conditional);
   }
   let mut result: Option<Expr> = None;
   for side in sides {
-    let near = plus2(
-      point.clone(),
-      times2(Expr::Integer(*side), pow2(t.clone(), Expr::Integer(-1))),
-    );
-    match limit_by_growth(&moved(near), &far, conditional) {
+    let near = moved_to_infinity(f, var, point, *side, &far);
+    match limit_by_growth(&near, &far, conditional) {
       GrowthLimit::Value(v) => match &result {
         Some(r) if expr_to_string(r) != expr_to_string(&v) => {
           return GrowthLimit::Value(id_expr("Indeterminate"));
