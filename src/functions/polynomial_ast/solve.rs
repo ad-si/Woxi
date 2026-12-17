@@ -4277,6 +4277,9 @@ fn solve_ast_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     normalized[0] = expanded;
     return solve_ast(&normalized);
   }
+  if let Some(solved) = solve_with_parameter_symbols(args) {
+    return solved;
+  }
   if let [system, spec, ..] = args
     && let Some(reduced) = drop_vanishing_coefficients(system, spec)
   {
@@ -9211,6 +9214,9 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return result;
   }
+  if let Some(result) = try_solve_radical_quotient(&poly, &args[0], var) {
+    return result;
+  }
   if let Some(result) = try_solve_radical_equation(&poly, &args[0], var) {
     return result;
   }
@@ -13702,6 +13708,120 @@ fn keep_solutions_satisfying(
   Ok(Expr::List(kept.into()))
 }
 
+/// Solve an equation whose roots of the unknown stand in a denominator:
+/// `(t^2 - a)/Sqrt[1 + t^2] == 0` is `t^2 - a == 0`. Splitting the quotient
+/// into its terms and squaring would solve `t^4 == a^2` instead.
+fn try_solve_radical_quotient(
+  poly: &Expr,
+  equation: &Expr,
+  var: &str,
+) -> Option<Result<Expr, InterpreterError>> {
+  if has_inequality(equation)
+    || crate::functions::math_ast::contains_inexact_real(equation)
+    || !has_radical(poly)
+  {
+    return None;
+  }
+  let together = crate::evaluator::evaluate_function_call_ast(
+    "Together",
+    std::slice::from_ref(poly),
+  )
+  .ok()?;
+  let (numerator, denominator) = super::together::extract_num_den(&together);
+  if !has_radical(&denominator)
+    || !super::eliminate::contains_var(&denominator, var)
+    || !super::eliminate::contains_var(&numerator, var)
+    || expr_to_string(&numerator) == expr_to_string(poly)
+  {
+    return None;
+  }
+  let cleared = Expr::Comparison {
+    operands: vec![numerator, Expr::Integer(0)],
+    operators: vec![ComparisonOp::Equal],
+  };
+  let solved = solve_ast(&[cleared, id_expr(var)]).ok()?;
+  matches!(solved, Expr::List(_))
+    .then(|| keep_solutions_satisfying(Ok(solved), equation, var))
+}
+
+/// The calls of undefined functions in `system` free of the unknowns `vars`
+/// (`a[1]`, `Subscript[a, 1]`): parameters like any symbol.
+fn parameter_calls(system: &Expr, vars: &[&str]) -> Vec<Expr> {
+  fn collect(e: &Expr, vars: &[&str], out: &mut Vec<Expr>) {
+    let undefined = match e {
+      Expr::FunctionCall { name, .. } => {
+        name == "Subscript"
+          || !crate::evaluator::functions::is_builtin_symbol(name)
+      }
+      Expr::CurriedCall { .. } => true,
+      _ => false,
+    };
+    if undefined && !vars.iter().any(|v| super::eliminate::contains_var(e, v)) {
+      if !out
+        .iter()
+        .any(|o| crate::evaluator::pattern_matching::expr_equal(o, e))
+      {
+        out.push(e.clone());
+      }
+      return;
+    }
+    for child in crate::syntax::expr_children(e) {
+      collect(child, vars, out);
+    }
+  }
+  let mut out = Vec::new();
+  collect(system, vars, &mut out);
+  out
+}
+
+/// Solve an equation with radicals whose parameters are calls (`a[1]`) with
+/// a plain symbol for each of them: the roots squaring adds are told apart by
+/// sampling the parameters, and polynomial algebra treats symbols best.
+fn solve_with_parameter_symbols(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let [system, spec, ..] = args else {
+    return None;
+  };
+  if !has_radical(system) {
+    return None;
+  }
+  let vars: Vec<&str> = match spec {
+    Expr::List(items) => items.iter().collect(),
+    single => vec![single],
+  }
+  .into_iter()
+  .map(|v| match v {
+    Expr::Identifier(name) => Some(name.as_str()),
+    _ => None,
+  })
+  .collect::<Option<_>>()?;
+  let mut calls = parameter_calls(system, &vars);
+  if calls.is_empty() {
+    return None;
+  }
+  calls.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+  let symbols: Vec<Expr> = (0..calls.len())
+    .map(|i| Expr::Identifier(format!("WoxiSolveParameter{i}")))
+    .collect();
+  let mut renamed = args.to_vec();
+  for (call, symbol) in calls.iter().zip(&symbols) {
+    renamed[0] = substitute_expr(&renamed[0], call, symbol);
+  }
+  let solved = match solve_ast(&renamed) {
+    Ok(solved) if matches!(solved, Expr::List(_)) => solved,
+    Ok(_) => return None,
+    Err(e) => return Some(Err(e)),
+  };
+  let restored = calls
+    .iter()
+    .zip(&symbols)
+    .fold(solved, |e, (call, symbol)| {
+      substitute_expr(&e, symbol, call)
+    });
+  Some(crate::evaluator::evaluate_expr_to_expr(&restored))
+}
+
 /// Solve an equation that takes a root of the unknown.
 ///
 /// One radical term is put on its own and both sides are raised to that
@@ -14915,7 +15035,13 @@ fn holds_generically(
     equation_holds_at(&equation, var, &value)
   };
   let shift = |k: usize| 0.3127 * k as f64;
-  let points: [&dyn Fn(usize) -> Expr; 4] = [
+  // Symbols of one sign, and of opposite signs: the root of `a/Sqrt[t] + b
+  // == 0` holds only for those.
+  let alternating =
+    |k: usize, sign: f64| if k.is_multiple_of(2) { sign } else { -sign };
+  let points: [&dyn Fn(usize) -> Expr; 6] = [
+    &|k| Expr::Real(alternating(k, 1.0) * (1.2149 + shift(k))),
+    &|k| Expr::Real(alternating(k, -1.0) * (2.7349 + shift(k))),
     &|k| Expr::Real(0.7349 + shift(k)),
     &|k| Expr::Real(-1.3127 - shift(k)),
     &|k| Expr::Real(7.3149 + shift(k)),

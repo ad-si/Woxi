@@ -31221,3 +31221,71 @@ mod reduce_recognizes_vanishing_coefficients {
     }
   }
 }
+
+mod solve_radical_quotients_with_indexed_parameters {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Solve[(t - a[1])/Sqrt[1 + t^2] == 0, t]", "{{t -> a[1]}}"),
+      (
+        "Solve[(t b[1] - a[1])/Sqrt[1 + t^2] == 0, t]",
+        "{{t -> a[1]/b[1]}}",
+      ),
+      ("Solve[(t - a)/Sqrt[1 + t^2] == 0, t]", "{{t -> a}}"),
+      ("Solve[(t b - a)/Sqrt[1 + t^2] == 0, t]", "{{t -> a/b}}"),
+      (
+        "Solve[(t^2 - a[1])/Sqrt[1 + t^2] == 0, t]",
+        "{{t -> -Sqrt[a[1]]}, {t -> Sqrt[a[1]]}}",
+      ),
+      ("Solve[(t - a[1])/Sqrt[t] == 0, t]", "{{t -> a[1]}}"),
+      (
+        "Solve[(t - Subscript[a, 1])/Sqrt[1 + t^2] == 0, t]",
+        "{{t -> Subscript[a, 1]}}",
+      ),
+      (
+        "Solve[(t - a[1]) Sqrt[1 + t^2] == 0, t]",
+        "{{t -> -I}, {t -> I}, {t -> a[1]}}",
+      ),
+      ("Solve[(t - a[1])/(1 + t^2)^(3/2) == 0, t]", "{{t -> a[1]}}"),
+      (
+        "Solve[(t - a[1])/Sqrt[1 + t^2] == 1, t]",
+        "{{t -> (-1 + a[1]^2)/(2*a[1])}}",
+      ),
+      ("Solve[Sqrt[t + a[1]] == 2, t]", "{{t -> 4 - a[1]}}"),
+      (
+        "Solve[(x[1] - a[1])/Sqrt[1 + x[1]^2] == 0, x[1]]",
+        "{{x[1] -> a[1]}}",
+      ),
+      (
+        "Solve[(t - a)/Sqrt[1 + t^2] == 1, t]",
+        "{{t -> (-1 + a^2)/(2*a)}}",
+      ),
+      (
+        "Solve[(t^2 - a)/Sqrt[1 + t^2] == 0, t]",
+        "{{t -> -Sqrt[a]}, {t -> Sqrt[a]}}",
+      ),
+      ("Solve[(t^2 - 3 t + 2)/Sqrt[t - 1] == 0, t]", "{{t -> 2}}"),
+      ("Solve[t/Sqrt[1 + t^2] == 1/2, t]", "{{t -> 1/Sqrt[3]}}"),
+      ("Solve[1/Sqrt[t] + 1/Sqrt[t + 1] == 0, t]", "{}"),
+      ("Solve[a[1]/Sqrt[t] == 2, t]", "{{t -> a[1]^2/4}}"),
+      (
+        "Solve[a[1]/Sqrt[t] + b[2] == 0, t]",
+        "{{t -> a[1]^2/b[2]^2}}",
+      ),
+      (
+        "Solve[Sqrt[t + a[1]] == b[1], t]",
+        "{{t -> -a[1] + b[1]^2}}",
+      ),
+      ("Solve[Sqrt[t + f[a, b]] == 2, t]", "{{t -> 4 - f[a, b]}}"),
+      (
+        "Solve[{Sqrt[x] == a[1], y == x + a[2]}, {x, y}]",
+        "{{x -> a[1]^2, y -> a[1]^2 + a[2]}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
