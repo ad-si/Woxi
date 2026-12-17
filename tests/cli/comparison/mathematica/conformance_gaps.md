@@ -1331,6 +1331,17 @@ The first two are wrong in Woxi: logarithms of the eliminated variable and
 sines or cosines of different multiples of it get no variable of their own
 in the Groebner basis. The others differ in form only.
 
+### `Solve` with parameters: conditions over the reals, branches that never hold
+
+```wl
+Solve[y == (x - 1)^2, x, Reals]            (* each root in ConditionalExpression[…, y > 0]; Woxi: without the condition *)
+Solve[(t - a)/Sqrt[1 + t^2] == 1/2, t]     (* also lists (4*a - Sqrt[3 + 4*a^2])/3 with Solve::nongen *)
+Solve[{x == t + 1, y == t^2}, y, {t}, Reals]   (* y -> 1 - 2*x + x^2; Woxi: (-1 + x)^2 *)
+```
+
+The second root of the radical equation satisfies it for no sampled value of
+`a`, so Woxi drops it.
+
 ### Built-ins receive the `Unevaluated` wrapper instead of its content
 
 ```sh

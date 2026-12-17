@@ -1538,9 +1538,10 @@ pub fn dispatch_polynomial_functions(
           .split(|c: char| !(c.is_alphanumeric() || c == '$' || c == '`'))
           .any(|tok| tok == d)
         {
-          return Some(Ok(unevaluated("Solve", args)));
+          positional[2] = Expr::List(vec![Expr::Identifier(d)].into());
+        } else {
+          positional.remove(2);
         }
-        positional.remove(2);
       }
       // The remaining arguments (other options included) go through
       // Solve as usual.
@@ -1565,7 +1566,7 @@ pub fn dispatch_polynomial_functions(
         None => Ok(solved),
       });
     }
-    "Solve" if !args.is_empty() && args.len() <= 3 => {
+    "Solve" if !args.is_empty() && args.len() <= 4 => {
       // A system with something other than an equation, inequality or
       // logical combination of them is naqs.
       // (After the variables are checked.)

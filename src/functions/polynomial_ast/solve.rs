@@ -6920,19 +6920,29 @@ crate::syntax::MessagePiece::Text(" of the MaxRoots option is not a positive int
     }
   }
 
-  // `Solve[eqns, vars, elims]` solves for `vars` with the `elims` eliminated.
-  if positional.len() == 3
-    && let (Expr::List(vars), Expr::List(elims)) =
-      (&positional[1], &positional[2])
-    && !elims.is_empty()
-    && vars
+  // `Solve[eqns, vars, elims]` solves for `vars` with the `elims`
+  // eliminated, `Solve[eqns, vars, elims, dom]` over a domain.
+  if let [system, spec, Expr::List(elims), domain @ ..] = positional.as_slice()
+    && domain.len() <= 1
+  {
+    let vars: &[Expr] = match spec {
+      Expr::List(vars) => vars.as_slice(),
+      single => std::slice::from_ref(single),
+    };
+    if elims.is_empty() {
+      let mut direct = vec![system.clone(), spec.clone()];
+      direct.extend_from_slice(domain);
+      return solve_ast(&direct);
+    }
+    if vars
       .iter()
       .chain(elims.iter())
       .all(|v| matches!(v, Expr::Identifier(_)))
-    && let Some(solved) =
-      solve_with_eliminated(&positional[0], vars.as_slice(), elims.as_slice())
-  {
-    return solved;
+      && let Some(solved) =
+        solve_with_eliminated(system, vars, elims.as_slice(), domain)
+    {
+      return solved;
+    }
   }
 
   let mut squared_abs = false;
@@ -30353,6 +30363,35 @@ fn solution_is_real(sol: &Expr) -> bool {
   }
 }
 
+/// `Solve[eqns, vars, elims, dom]` by `Eliminate`: what it leaves of the
+/// system is solved for `vars`. For systems in which an eliminated unknown
+/// occurs in no equation linearly (`{x == Cos[t], y == Sin[t]}`).
+fn solve_what_eliminate_leaves(
+  eqns: &Expr,
+  vars: &[Expr],
+  elims: &[Expr],
+  domain: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let left = super::eliminate::eliminate_ast(&[
+    eqns.clone(),
+    Expr::List(elims.to_vec().into()),
+  ])
+  .ok()?;
+  let remains = |e: &Expr| matches!(e, Expr::Identifier(n) if super::eliminate::contains_var(&left, n));
+  if elims.iter().any(remains)
+    || matches!(&left, Expr::FunctionCall { name, .. } if name == "Eliminate")
+  {
+    return None;
+  }
+  let spec = match vars {
+    [single] => single.clone(),
+    _ => Expr::List(vars.to_vec().into()),
+  };
+  let mut rest = vec![left, spec];
+  rest.extend_from_slice(domain);
+  Some(solve_ast(&rest))
+}
+
 /// `Solve[eqns, vars, elims]`: the unknowns are taken one at a time, the
 /// eliminated ones first, each from an equation linear in it, and substituted
 /// into the remaining equations; whatever is left is handed to `Solve`. The
@@ -30362,6 +30401,7 @@ fn solve_with_eliminated(
   eqns: &Expr,
   vars: &[Expr],
   elims: &[Expr],
+  domain: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   let same = crate::evaluator::pattern_matching::expr_equal;
   let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
@@ -30445,6 +30485,12 @@ fn solve_with_eliminated(
     .filter(|v| !steps.iter().any(|(s, _)| same(s, v)))
     .cloned()
     .collect();
+  if unsolved.iter().any(|v| elims.iter().any(|e| same(e, v)))
+    && !polys.is_empty()
+    && let Some(solved) = solve_what_eliminate_leaves(eqns, vars, elims, domain)
+  {
+    return Some(solved);
+  }
   let tails: Vec<Vec<(Expr, Expr)>> = if polys.is_empty() {
     vec![vec![]]
   } else {
@@ -30458,7 +30504,9 @@ fn solve_with_eliminated(
         .collect::<Vec<_>>()
         .into(),
     );
-    let solved = match solve_ast(&[rest, Expr::List(unsolved.into())]) {
+    let mut rest = vec![rest, Expr::List(unsolved.into())];
+    rest.extend_from_slice(domain);
+    let solved = match solve_ast(&rest) {
       Ok(s) => s,
       Err(e) => return Some(Err(e)),
     };
@@ -30495,11 +30543,18 @@ fn solve_with_eliminated(
           v = crate::syntax::substitute_variable(&v, kn, kv);
         }
       }
+      // Written over one denominator with a simplified numerator:
+      // `(3 + 2 x)/3`, `2 (-1 + x)`, `(x^2 - y^2)/4`.
       let v = eval(call("Together", vec![v]))?;
-      known.push((
-        var.clone(),
-        eval(call("Cancel", vec![v.clone()])).unwrap_or(v),
-      ));
+      let (numerator, denominator) = super::together::extract_num_den(&v);
+      let v = if matches!(denominator, Expr::Integer(1)) {
+        eval(call1("Simplify", v.clone()))
+      } else {
+        let numerator = call1("Simplify", call1("Expand", numerator));
+        eval(call1("Cancel", div2(eval(numerator)?, denominator)))
+      }
+      .unwrap_or(v);
+      known.push((var.clone(), v));
     }
     let mut rules = Vec::new();
     for var in vars {

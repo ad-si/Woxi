@@ -31289,3 +31289,74 @@ mod solve_radical_quotients_with_indexed_parameters {
     }
   }
 }
+
+mod solve_with_variables_to_eliminate {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Solve[{x == t + 1, y == t^2}, y, {t}]",
+        "{{y -> (-1 + x)^2}}",
+      ),
+      (
+        "Solve[{x == t + 1, y == 2 t}, y, {t}]",
+        "{{y -> 2*(-1 + x)}}",
+      ),
+      ("Solve[{x == 2 t, y == t^3}, {y}, {t}]", "{{y -> x^3/8}}"),
+      ("Solve[{x == 2 t, y == t^3}, y, t]", "{{y -> x^3/8}}"),
+      (
+        "Solve[{x == t + 1, y == t^2}, x, {t}]",
+        "{{x -> 1 - Sqrt[y]}, {x -> 1 + Sqrt[y]}}",
+      ),
+      (
+        "Solve[{x == t + s, y == t - s, z == t s}, z, {t, s}]",
+        "{{z -> (x^2 - y^2)/4}}",
+      ),
+      (
+        "Solve[{f[1] == t + 1, y == t^2}, y, {t}]",
+        "{{y -> (-1 + f[1])^2}}",
+      ),
+      (
+        "Solve[{x == 3 t, y == 2 t + 1}, y, {t}]",
+        "{{y -> (3 + 2*x)/3}}",
+      ),
+      (
+        "Solve[{x == t + 1, y == t^2 + t}, y, {t}]",
+        "{{y -> (-1 + x)*x}}",
+      ),
+      (
+        "Solve[{x == Cos[t], y == Sin[t]}, y, {t}]",
+        "{{y -> -Sqrt[1 - x^2]}, {y -> Sqrt[1 - x^2]}}",
+      ),
+      (
+        "Solve[{x == t^2, y == t^3}, y, {t}]",
+        "{{y -> -x^(3/2)}, {y -> x^(3/2)}}",
+      ),
+      (
+        "Solve[{x == 2 s + t, y == s - t, z == s + 3 t}, {z}, {s, t}]",
+        "{{z -> (4*x - 5*y)/3}}",
+      ),
+      (
+        "Solve[{x == 2 s + t, y == s - t, z == s + 3 t}, z, {s, t}]",
+        "{{z -> (4*x - 5*y)/3}}",
+      ),
+      (
+        "Solve[{x == t, y == t + 1, z == t^2}, {y, z}, {t}]",
+        "{{y -> 1 + x, z -> x^2}}",
+      ),
+      ("Solve[{x == 1, y == 2}, y, {}]", "{}"),
+      ("Solve[{x == a t, y == b t}, y, {t}]", "{{y -> (b*x)/a}}"),
+      ("Solve[{x == a t, y == b t}, y, t]", "{{y -> (b*x)/a}}"),
+      ("Solve[{x == t, x == t + 1}, x, {t}]", "{}"),
+      (
+        "Solve[x == t + 1 && y == t^2, y, {t}]",
+        "{{y -> (-1 + x)^2}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
