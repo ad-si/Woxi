@@ -3,8 +3,8 @@
 use woxi::lsp::analysis::{
   Definition, DefinitionKind, LineIndex, MODIFIER_DECLARATION,
   MODIFIER_DEFAULT_LIBRARY, SEMANTIC_TOKEN_TYPES, Severity, TokenKind,
-  diagnostics, find_definitions, occurrences, scan, semantic_tokens,
-  spelling_suggestion, symbol_at, tokenize,
+  diagnostics, enclosing_call, find_definitions, occurrences, scan,
+  semantic_tokens, spelling_suggestion, symbol_at, tokenize,
 };
 
 /// The `(kind, text)` of every token of `source`.
@@ -655,4 +655,35 @@ fn a_symbol_the_file_introduces_is_never_a_misspelling() {
       "spelling reported for: {source}"
     );
   }
+}
+
+/// The head and argument index `enclosing_call` finds at `offset`.
+fn call_at(source: &str, offset: usize) -> Option<(&str, usize)> {
+  let tokens = tokenize(source);
+  enclosing_call(source, &tokens, offset)
+    .map(|call| (call.head.text(source), call.argument))
+}
+
+#[test]
+fn enclosing_call_counts_top_level_commas() {
+  assert_eq!(call_at("f[a, g[b, c], ", 14), Some(("f", 2)));
+  assert_eq!(call_at("f[a, g[b, ", 10), Some(("g", 1)));
+  assert_eq!(call_at("f[a, {b, c}, ", 13), Some(("f", 2)));
+  assert_eq!(call_at("f[a, <|b -> 1, ", 15), Some(("f", 1)));
+}
+
+#[test]
+fn enclosing_call_ignores_part_and_computed_heads() {
+  assert_eq!(call_at("f[v[[1, ", 8), Some(("f", 0)));
+  assert_eq!(call_at("f[v[[1]], ", 10), Some(("f", 1)));
+  assert_eq!(call_at("f[g[1][", 7), Some(("f", 0)));
+}
+
+#[test]
+fn enclosing_call_is_none_outside_calls_and_in_strings() {
+  assert_eq!(call_at("f[1] + ", 7), None);
+  assert_eq!(call_at("f[\"a, ", 6), None);
+  assert_eq!(call_at("f[\"a\\\"", 7), None);
+  assert_eq!(call_at("f[\"a\", ", 7), Some(("f", 1)));
+  assert_eq!(call_at("f[(* a, *) ", 11), Some(("f", 0)));
 }

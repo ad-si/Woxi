@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `woxi lsp` provides signature help (`textDocument/signatureHelp`):
+    inside a call's brackets it shows the forms of the function, from the
+    file's own definitions or a built-in's argument counts and options,
+    with the argument being typed marked. (#4197)
 - `Limit` takes a power of zero from either side: `Limit[0^t, t -> 0]` is
     `Indeterminate`, `0` from above and `ComplexInfinity` from below, where
     it used to stay unevaluated. Its trial evaluations no longer print

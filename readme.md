@@ -210,6 +210,8 @@ provides
 - **Hover documentation** and **completion** for every built-in symbol,
     from the same registry the interpreter uses, and for the symbols the
     edited file defines itself
+- **Signature help** inside a call's brackets, marking the argument
+    being typed
 - **Go to definition**, **find references**, occurrence highlighting and
     the **document outline**, computed from the file's assignments
 

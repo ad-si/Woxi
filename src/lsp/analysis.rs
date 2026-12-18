@@ -399,6 +399,134 @@ pub fn symbol_at(tokens: &[Token], offset: usize) -> Option<Token> {
     .copied()
 }
 
+/// A function call the cursor is inside of, as signature help sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnclosingCall {
+  /// The symbol being called, e.g. `Plot` in `Plot[Sin[x], |`.
+  pub head: Token,
+  /// Index of the token opening the call's argument list.
+  pub open: usize,
+  /// Zero-based index of the argument the cursor is in.
+  pub argument: usize,
+}
+
+/// The innermost call `f[…]` whose argument list contains `offset`.
+///
+/// Lists, parentheses and associations between the call and the cursor
+/// are looked through — in `Plot[{Sin[x], |` the cursor is in `Plot`'s
+/// first argument — and so is `Part` (`v[[i, |`), which is not a call.
+/// Calls with a computed head, like `f[1][|`, are skipped too: their head
+/// is no symbol whose signature could be shown.
+pub fn enclosing_call(
+  source: &str,
+  tokens: &[Token],
+  offset: usize,
+) -> Option<EnclosingCall> {
+  // The brackets still open at the cursor, innermost last.
+  let mut open: Vec<usize> = Vec::new();
+  for (i, token) in tokens.iter().enumerate() {
+    if token.start >= offset {
+      break;
+    }
+    // A string the cursor is inside of is not code — nor is one still
+    // being typed, which runs up to the cursor without its closing quote.
+    if token.end > offset
+      || (token.kind == TokenKind::Str
+        && !is_terminated_string(token.text(source)))
+    {
+      return None;
+    }
+    match token.kind {
+      TokenKind::Open => open.push(i),
+      TokenKind::Close => {
+        open.pop();
+      }
+      _ => {}
+    }
+  }
+
+  let is_bracket = |i: usize| tokens[i].text(source) == "[";
+  let mut stack = open.iter().rev().copied().peekable();
+  while let Some(index) = stack.next() {
+    if !is_bracket(index) || index == 0 {
+      continue;
+    }
+    // `[[`: the inner bracket of a `Part`, whose outer one is the next
+    // open bracket and which is not a call either.
+    let previous = tokens[index - 1];
+    if is_bracket(index - 1) && previous.end == tokens[index].start {
+      if stack.peek() == Some(&(index - 1)) {
+        stack.next();
+      }
+      continue;
+    }
+    if previous.kind != TokenKind::Symbol {
+      continue;
+    }
+    let mut depth = 0_usize;
+    let mut argument = 0;
+    for token in &tokens[index + 1..] {
+      if token.start >= offset {
+        break;
+      }
+      match token.kind {
+        TokenKind::Open => depth += 1,
+        TokenKind::Close => depth = depth.saturating_sub(1),
+        _ if depth == 0 && token.text(source) == "," => argument += 1,
+        _ => {}
+      }
+    }
+    return Some(EnclosingCall {
+      head: previous,
+      open: index,
+      argument,
+    });
+  }
+  None
+}
+
+/// Whether a string token ends in its closing quote rather than running
+/// to the end of the input. The quote counts only if an even number of
+/// backslashes precede it: `"\"` is still open.
+fn is_terminated_string(text: &str) -> bool {
+  let Some(body) = text.get(1..).and_then(|rest| rest.strip_suffix('"')) else {
+    return false;
+  };
+  body.chars().rev().take_while(|&c| c == '\\').count() % 2 == 0
+}
+
+/// The argument lists of a call or definition whose `[` is token `open`:
+/// the byte range of each argument, and the index of the closing `]` if
+/// there is one.
+pub fn call_arguments(
+  source: &str,
+  tokens: &[Token],
+  open: usize,
+) -> (Vec<(usize, usize)>, Option<usize>) {
+  let close = matching_bracket(tokens, open);
+  let end = close.unwrap_or(tokens.len());
+  let mut arguments = Vec::new();
+  let mut current: Option<(usize, usize)> = None;
+  let mut depth = 0_usize;
+  for token in &tokens[open + 1..end] {
+    match token.kind {
+      TokenKind::Open => depth += 1,
+      TokenKind::Close => depth = depth.saturating_sub(1),
+      _ if depth == 0 && token.text(source) == "," => {
+        arguments.extend(current.take());
+        continue;
+      }
+      _ => {}
+    }
+    current = Some(match current {
+      Some((start, _)) => (start, token.end),
+      None => (token.start, token.end),
+    });
+  }
+  arguments.extend(current);
+  (arguments, close)
+}
+
 /// Every occurrence of the symbol `name` in the token stream.
 pub fn occurrences(source: &str, tokens: &[Token], name: &str) -> Vec<Token> {
   tokens

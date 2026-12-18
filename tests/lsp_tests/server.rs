@@ -128,6 +128,10 @@ fn initialize_advertises_the_supported_features() {
   assert_eq!(capabilities["documentSymbolProvider"], json!(true));
   assert_eq!(capabilities["documentHighlightProvider"], json!(true));
   assert!(capabilities["completionProvider"].is_object());
+  assert_eq!(
+    capabilities["signatureHelpProvider"]["triggerCharacters"],
+    json!(["[", ","])
+  );
   assert_eq!(capabilities["documentFormattingProvider"], json!(true));
   assert_eq!(capabilities["documentRangeFormattingProvider"], json!(true));
   assert_eq!(capabilities["semanticTokensProvider"]["full"], json!(true));
@@ -818,4 +822,158 @@ fn the_new_requests_need_an_open_document() {
     }));
     assert_eq!(responses[0]["error"]["code"], json!(-32602), "{method}");
   }
+}
+
+/// The signature help at `character` of the first line of `source`.
+fn signature_help(source: &str, character: u64) -> Value {
+  let mut server = initialized_server();
+  open(&mut server, source);
+  request(
+    &mut server,
+    "textDocument/signatureHelp",
+    &position_params(0, character),
+  )
+}
+
+/// The text of each parameter of a `SignatureInformation`.
+fn parameter_texts(signature: &Value) -> Vec<String> {
+  let label: Vec<u16> = signature["label"]
+    .as_str()
+    .unwrap()
+    .encode_utf16()
+    .collect();
+  signature["parameters"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|parameter| {
+      let start = parameter["label"][0].as_u64().unwrap() as usize;
+      let end = parameter["label"][1].as_u64().unwrap() as usize;
+      String::from_utf16(&label[start..end]).unwrap()
+    })
+    .collect()
+}
+
+#[test]
+fn signature_help_shows_a_user_defined_function() {
+  let source = "f[x_, y_Integer] := x + y; f[1, ";
+  let result = signature_help(source, source.len() as u64);
+  let signature = &result["signatures"][0];
+  assert_eq!(signature["label"], json!("f[x_, y_Integer]"));
+  assert_eq!(parameter_texts(signature), vec!["x_", "y_Integer"]);
+  assert_eq!(result["activeParameter"], json!(1));
+  assert_eq!(signature["activeParameter"], json!(1));
+  assert!(
+    signature["documentation"]["value"]
+      .as_str()
+      .unwrap()
+      .contains("f[x_, y_Integer] := x + y")
+  );
+}
+
+#[test]
+fn signature_help_picks_the_overload_taking_the_argument() {
+  let source = "g[x_] := x\ng[x_, y_] := x y\n";
+  let mut server = initialized_server();
+  open(&mut server, &format!("{source}g[a, b"));
+  let result = request(
+    &mut server,
+    "textDocument/signatureHelp",
+    &position_params(2, 4),
+  );
+  assert_eq!(result["signatures"].as_array().unwrap().len(), 2);
+  assert_eq!(result["activeSignature"], json!(1));
+  assert_eq!(result["activeParameter"], json!(1));
+  // The one-argument form takes no second argument.
+  assert_eq!(result["signatures"][0]["activeParameter"], json!(1));
+  assert_eq!(
+    result["signatures"][0]["parameters"]
+      .as_array()
+      .unwrap()
+      .len(),
+    1
+  );
+}
+
+#[test]
+fn signature_help_repeats_a_sequence_pattern() {
+  let source = "h[x_, rest__] := {x, rest}; h[1, 2, 3, ";
+  let result = signature_help(source, source.len() as u64);
+  assert_eq!(result["activeParameter"], json!(1));
+}
+
+#[test]
+fn signature_help_shows_the_forms_of_a_builtin() {
+  let result = signature_help("FactorInteger[12, ", 18);
+  let labels: Vec<&str> = result["signatures"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|signature| signature["label"].as_str().unwrap())
+    .collect();
+  assert_eq!(
+    labels,
+    vec!["FactorInteger[arg1]", "FactorInteger[arg1, arg2]"]
+  );
+  assert_eq!(result["activeSignature"], json!(1));
+  assert_eq!(result["activeParameter"], json!(1));
+  assert!(
+    result["signatures"][0]["documentation"]["value"]
+      .as_str()
+      .unwrap()
+      .contains("### FactorInteger")
+  );
+}
+
+#[test]
+fn signature_help_lists_the_options_of_a_builtin() {
+  let source = "Plot[Sin[x], {x, 0, 1}, ";
+  let result = signature_help(source, source.len() as u64);
+  let signature = &result["signatures"][0];
+  assert_eq!(signature["label"], json!("Plot[arg1, arg2, options…]"));
+  assert_eq!(result["activeParameter"], json!(2));
+  assert!(
+    signature["documentation"]["value"]
+      .as_str()
+      .unwrap()
+      .contains("AspectRatio")
+  );
+}
+
+#[test]
+fn signature_help_looks_through_lists_and_inner_calls() {
+  // Inside `Sin[` the inner call is the one shown …
+  let result = signature_help("Plot[{Sin[x", 11);
+  assert_eq!(result["signatures"][0]["label"], json!("Sin[arg1]"));
+  // … and once it is closed, the list's comma does not count for `Plot`.
+  let result = signature_help("Plot[{Sin[x], Cos[x]}", 21);
+  assert_eq!(
+    result["signatures"][0]["label"],
+    json!("Plot[arg1, arg2, options…]")
+  );
+  assert_eq!(result["activeParameter"], json!(0));
+}
+
+#[test]
+fn signature_help_skips_part() {
+  let result = signature_help("Take[v[[1, ", 11);
+  assert_eq!(
+    result["signatures"][0]["label"]
+      .as_str()
+      .unwrap()
+      .split('[')
+      .next(),
+    Some("Take")
+  );
+  assert_eq!(result["activeParameter"], json!(0));
+}
+
+#[test]
+fn signature_help_is_null_outside_a_call() {
+  assert_eq!(signature_help("x + y", 3), Value::Null);
+  assert_eq!(signature_help("Sin[x]", 6), Value::Null);
+  // Inside a string argument nothing is offered.
+  assert_eq!(signature_help("StringLength[\"a, b", 16), Value::Null);
+  // An unknown head has nothing to show.
+  assert_eq!(signature_help("unknownThing[1, ", 16), Value::Null);
 }
