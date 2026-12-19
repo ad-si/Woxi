@@ -1681,3 +1681,27 @@ mod polynomial_power_coefficient_claim {
     );
   }
 }
+
+// NDSolve compiled a complex right-hand side only from a fixed set of
+// functions; a constant such as Gamma[1 + I] (or I!) left it evaluating
+// the equation symbolically at every step, 30 s for one unit of time.
+mod ndsolve_complex_constants {
+  use super::*;
+
+  #[test]
+  fn special_function_constants_compile() {
+    let start = std::time::Instant::now();
+    let with_constant = interpret(
+      "x[t] /. NDSolve[{x'[t] == Sqrt[2 + I! x[t]] Sqrt[2 - I x[t]], \
+       x[0] == 0}, x[t], {t, 0, 1}][[1]] /. t -> 1",
+    )
+    .unwrap();
+    let with_number = interpret(
+      "x[t] /. NDSolve[{x'[t] == Sqrt[2 + N[Gamma[1 + I]] x[t]] \
+       Sqrt[2 - I x[t]], x[0] == 0}, x[t], {t, 0, 1}][[1]] /. t -> 1",
+    )
+    .unwrap();
+    assert_eq!(with_constant, with_number);
+    assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
+  }
+}
