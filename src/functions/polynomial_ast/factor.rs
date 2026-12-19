@@ -706,6 +706,75 @@ fn contains_complex(e: &Expr) -> bool {
   }
 }
 
+/// `(base, n)` for `base^n` with `base` a sum and `n` an integer above 1.
+fn positive_integer_power_of_sum(e: &Expr) -> Option<(Expr, Expr)> {
+  let (base, exponent) = match e {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      (&args[0], &args[1])
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => (left.as_ref(), right.as_ref()),
+    _ => return None,
+  };
+  let above_one = match exponent {
+    Expr::Integer(n) => *n > 1,
+    Expr::BigInteger(n) => n.sign() == num_bigint::Sign::Plus,
+    _ => false,
+  };
+  let is_sum = matches!(base, Expr::FunctionCall { name, .. } if name == "Plus")
+    || matches!(
+      base,
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus,
+        ..
+      }
+    );
+  (above_one && is_sum && rational_polynomial(base))
+    .then(|| (base.clone(), exponent.clone()))
+}
+
+/// Whether `e` is built from symbols and rational numbers by `Plus`,
+/// `Times` and non-negative integer powers: a polynomial with rational
+/// coefficients, whose factors are those of its expansion. (A radical or
+/// `I` is factored over the integers by expanding instead.)
+fn rational_polynomial(e: &Expr) -> bool {
+  match e {
+    Expr::Integer(_) | Expr::BigInteger(_) => true,
+    Expr::Identifier(s) => s != "I",
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Rational" => true,
+      "Plus" | "Times" => args.iter().all(rational_polynomial),
+      "Power" if args.len() == 2 => {
+        matches!(&args[1], Expr::Integer(n) if *n >= 0)
+          && rational_polynomial(&args[0])
+      }
+      _ => false,
+    },
+    Expr::BinaryOp { op, left, right } => match op {
+      BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times => {
+        rational_polynomial(left) && rational_polynomial(right)
+      }
+      BinaryOperator::Divide => {
+        rational_polynomial(left)
+          && matches!(right.as_ref(), Expr::Integer(n) if *n != 0)
+      }
+      BinaryOperator::Power => {
+        matches!(right.as_ref(), Expr::Integer(n) if *n >= 0)
+          && rational_polynomial(left)
+      }
+      _ => false,
+    },
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => rational_polynomial(operand),
+    _ => false,
+  }
+}
+
 fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Factor[poly, GaussianIntegers -> True] factors over Q(I), and
   // Factor[poly, Extension -> Sqrt[d]] over Q(Sqrt[d]).
@@ -751,6 +820,35 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map(|item| factor_ast(std::slice::from_ref(item)))
       .collect();
     return Ok(Expr::List(results?.into()));
+  }
+
+  // A positive integer power of a sum factors as its base does: expanding
+  // `(x - 1)^100000` first never finished (and `(x - 1)^2^63` cannot be
+  // expanded at all), while the factors of `b^n` are those of `b`, each
+  // raised to the n-th power.
+  if let Some((base, exponent)) = positive_integer_power_of_sum(&args[0]) {
+    // Each factor of FactorList (the content with its sign included) is
+    // raised on its own: `(1 - x)^3` is `-(-1 + x)^3`, as the expanded
+    // polynomial factors.
+    let listed = factor_list_ast(&[base])?;
+    let Expr::List(pairs) = &listed else {
+      return Ok(unevaluated("Factor", args));
+    };
+    let mut factors = Vec::with_capacity(pairs.len());
+    for pair in pairs {
+      let Expr::List(fe) = pair else {
+        return Ok(unevaluated("Factor", args));
+      };
+      let [factor, multiplicity] = &fe[..] else {
+        return Ok(unevaluated("Factor", args));
+      };
+      let power = crate::evaluator::evaluate_function_call_ast(
+        "Times",
+        &[multiplicity.clone(), exponent.clone()],
+      )?;
+      factors.push(pow2(factor.clone(), power));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&times(factors));
   }
 
   // Thread over Comparison / Equal / Inequality: factor each operand.

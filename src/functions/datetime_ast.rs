@@ -206,9 +206,10 @@ pub fn day_count_weekday_ast(
 fn date_to_absolute_days(year: i64, month: i64, day: i64) -> i64 {
   // Months outside 1..=12 roll the year over, in either direction, so that
   // e.g. month 0 is the previous December and month 25 is January two years on.
-  let zero_based = month - 1;
-  let year = year as i128 + zero_based.div_euclid(12) as i128;
-  let month = zero_based.rem_euclid(12) as i128 + 1;
+  // In i128: a month saturated to i64::MIN must not overflow `month - 1`.
+  let zero_based = month as i128 - 1;
+  let year = year as i128 + zero_based.div_euclid(12);
+  let month = zero_based.rem_euclid(12) + 1;
   // Closed form (proleptic Gregorian, 400-year eras) instead of summing year
   // lengths one by one, which never finished for a year like 10^20.
   let days = days_from_civil(year, month, 1) - days_from_civil(1900, 1, 1)
@@ -5236,8 +5237,11 @@ pub fn date_within_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut c = [0.0f64; 6];
     for (i, item) in items.iter().enumerate() {
       c[i] = match item {
+        // As in extract_date_components: a component past 2^53 is not read
+        // (it saturated the day arithmetic).
+        Expr::Integer(n) if n.unsigned_abs() > 1 << 53 => return None,
         Expr::Integer(n) => *n as f64,
-        Expr::Real(v) => *v,
+        Expr::Real(v) if v.abs() < 9.007_199_254_740_992e15 => *v,
         _ => return None,
       };
     }

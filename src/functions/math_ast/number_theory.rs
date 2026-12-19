@@ -7659,33 +7659,57 @@ fn bell_y_composition(
   k: usize,
   cols: &[Vec<Expr>],
 ) -> Result<Expr, InterpreterError> {
-  let partial = |n: usize, k: usize, col: &[Expr]| {
-    bell_y_ast(&[
-      Expr::Integer(n as i128),
-      Expr::Integer(k as i128),
-      Expr::List(col.to_vec().into()),
-    ])
-  };
-  match cols {
-    [] => Ok(Expr::Integer(i128::from(n == k))),
-    [col] => partial(n, k, col),
-    [g, rest @ ..] => {
+  if k > n {
+    return Ok(Expr::Integer(0));
+  }
+  Ok(bell_y_compositions(n, cols)?.swap_remove(k))
+}
+
+/// B(n, k, cols) for every k in 0..=n, by dynamic programming from the
+/// innermost function out. The recursion of the defining sum went one
+/// stack frame deep per column and branched n ways at each, so a matrix of
+/// a thousand columns overflowed the stack (and its time was exponential).
+fn bell_y_compositions(
+  n: usize,
+  cols: &[Vec<Expr>],
+) -> Result<Vec<Expr>, InterpreterError> {
+  // B(n, j, {}) = δ(n, j).
+  let mut inner: Vec<Expr> =
+    (0..=n).map(|j| Expr::Integer(i128::from(j == n))).collect();
+  for (depth, col) in cols.iter().enumerate().rev() {
+    crate::evaluator::check_limits()?;
+    let partial = |j: usize, k: usize| {
+      bell_y_ast(&[
+        Expr::Integer(j as i128),
+        Expr::Integer(k as i128),
+        Expr::List(col.clone().into()),
+      ])
+    };
+    // The innermost function alone: its own partial polynomials.
+    if depth + 1 == cols.len() {
+      inner = (0..=n).map(|k| partial(n, k)).collect::<Result<_, _>>()?;
+      continue;
+    }
+    let mut outer = Vec::with_capacity(n + 1);
+    for k in 0..=n {
       let mut terms = Vec::new();
-      for j in k..=n {
-        let outer = partial(j, k, g)?;
-        if matches!(outer, Expr::Integer(0)) {
+      for (j, w) in inner.iter().enumerate().skip(k) {
+        if matches!(w, Expr::Integer(0)) {
           continue;
         }
-        terms.push(crate::helpers::times2(
-          outer,
-          bell_y_composition(n, j, rest)?,
-        ));
+        let b = partial(j, k)?;
+        if matches!(b, Expr::Integer(0)) {
+          continue;
+        }
+        terms.push(crate::helpers::times2(b, w.clone()));
       }
-      crate::evaluator::evaluate_expr_to_expr(&crate::helpers::call(
-        "Plus", terms,
-      ))
+      outer.push(crate::evaluator::evaluate_expr_to_expr(
+        &crate::helpers::call("Plus", terms),
+      )?);
     }
+    inner = outer;
   }
+  Ok(inner)
 }
 
 /// BellY[m]: the generalized Bell polynomial of the matrix m, whose first
@@ -7695,9 +7719,9 @@ pub fn bell_y_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("BellY", args));
   };
   let n = cols[0].len();
+  let compositions = bell_y_compositions(n, &cols[1..])?;
   let mut terms = Vec::new();
-  for k in 1..=n {
-    let inner = bell_y_composition(n, k, &cols[1..])?;
+  for (k, inner) in compositions.into_iter().enumerate().skip(1) {
     terms.push(crate::helpers::times2(cols[0][k - 1].clone(), inner));
   }
   crate::evaluator::evaluate_expr_to_expr(&crate::helpers::call("Plus", terms))

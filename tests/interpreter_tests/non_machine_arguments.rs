@@ -1416,3 +1416,115 @@ mod intransitive_factor_order {
     }
   }
 }
+
+// Fuzzing finds: inputs that overflowed the stack or ran forever.
+mod huge_powers_and_deep_compositions {
+  use super::*;
+
+  #[test]
+  fn roots_of_a_high_power() {
+    // Was a stack overflow from 65 on: a power taken as a single factor
+    // came straight back to the same splitting.
+    assert_eq!(
+      interpret("r = Roots[(x - 1)^70 == 0, x]; {Length[r], Union[List @@ r]}")
+        .unwrap(),
+      "{70, {x == 1}}"
+    );
+    assert_eq!(
+      interpret("Length[Roots[(x - 1)^65 (x + 1)^2 == 0, x]]").unwrap(),
+      "67"
+    );
+  }
+
+  #[test]
+  fn factor_of_a_power_factors_its_base() {
+    assert_eq!(
+      interpret("Factor[(x - 1)^100000]").unwrap(),
+      "(-1 + x)^100000"
+    );
+    assert_eq!(
+      interpret("Factor[(1 - x)^2^63]").unwrap(),
+      "(-1 + x)^9223372036854775808"
+    );
+    assert_eq!(interpret("Factor[(1 - x)^3]").unwrap(), "-(-1 + x)^3");
+    assert_eq!(interpret("Factor[(1 - x)^4]").unwrap(), "(-1 + x)^4");
+    assert_eq!(interpret("Factor[(y - x)^3]").unwrap(), "-(x - y)^3");
+    assert_eq!(interpret("Factor[(2*x - 2)^3]").unwrap(), "8*(-1 + x)^3");
+    assert_eq!(
+      interpret("Factor[(1 - x^2)^3]").unwrap(),
+      "-((-1 + x)^3*(1 + x)^3)"
+    );
+    assert_eq!(interpret("Factor[(x^2 + 2*x + 1)^3]").unwrap(), "(1 + x)^6");
+    assert_eq!(
+      interpret("Factor[(1/2 + x/3)^2]").unwrap(),
+      "(3 + 2*x)^2/36"
+    );
+    assert_eq!(
+      interpret("Factor[1/(x - 1)^100000]").unwrap(),
+      "(-1 + x)^(-100000)"
+    );
+  }
+
+  #[test]
+  fn exponent_of_a_product_of_powers() {
+    assert_eq!(
+      interpret("Exponent[(x - 1)^2^63, x]").unwrap(),
+      "9223372036854775808"
+    );
+    assert_eq!(
+      interpret("Exponent[(x - 1)^2^63 (x^2 + 1), x]").unwrap(),
+      "9223372036854775810"
+    );
+    assert_eq!(interpret("Exponent[(x^2 - 1)^3 x^-5, x]").unwrap(), "1");
+    assert_eq!(
+      interpret("Exponent[(x^2 - 1)^3 x^-5, x, Min]").unwrap(),
+      "-5"
+    );
+    assert_eq!(
+      interpret("Exponent[(x^2 - 1)^3 x^-5, x, List]").unwrap(),
+      "{-5, -3, -1, 1}"
+    );
+  }
+
+  #[test]
+  fn expanding_an_impossible_power_runs_out_of_memory() {
+    for input in [
+      "Expand[(x - 1)^2^63]",
+      "Expand[(x - 1)^2^40]",
+      "Expand[(x + y + z)^(2^35)]",
+      "Roots[(x - 1)^2^63 == 0, x]",
+    ] {
+      let (_, w) = eval(input);
+      assert_eq!(w, [NOMEM_MSG, SYSEXC_MSG], "messages of {input}");
+    }
+  }
+
+  #[test]
+  fn bell_y_of_many_columns() {
+    // One stack frame per column, and n-way branching at each.
+    assert_eq!(
+      interpret("BellY[ConstantArray[1, {3, 1000}]]").unwrap(),
+      "1499500"
+    );
+    assert_eq!(
+      interpret("BellY[{{a1, a2, a3}, {b1, b2, b3}, {c1, c2, c3}}]").unwrap(),
+      "b1*(3*a2*a3^3*b2 + 3*a2^2*a3*b3) + a2^3*a3^3*c1 + \
+       a1*(3*a3*b2*b3 + a3^3*c2 + a2*c3)"
+    );
+    assert_eq!(
+      interpret("BellY[3, 5, {{a1, a2, a3}, {b1, b2, b3}}]").unwrap(),
+      "0"
+    );
+  }
+
+  #[test]
+  fn date_within_q_with_a_huge_month() {
+    // Was a subtract overflow in the day arithmetic.
+    let (out, w) = eval(
+      "DateWithinQ[DateObject[{2025, 1, 1}], DateObject[{2025, -10^20, 1}]]",
+    );
+    assert!(out.starts_with("DateWithinQ["), "{out}");
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].starts_with("DateWithinQ::arg"), "{w:?}");
+  }
+}

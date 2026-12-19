@@ -96,6 +96,71 @@ pub fn max_power_int(expr: &Expr, var: &str) -> Option<i128> {
 // ─── Exponent ───────────────────────────────────────────────────────
 
 /// Exponent[expr, var] - Returns the maximum power of var in expr
+/// `base^n` with `base` a sum and `n` an integer above 1, as `(base, n)`.
+fn power_of_sum(e: &Expr) -> Option<(&Expr, &Expr)> {
+  let (base, n) = match e {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      (&args[0], &args[1])
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => (left.as_ref(), right.as_ref()),
+    _ => return None,
+  };
+  let above_one = match n {
+    Expr::Integer(k) => *k > 1,
+    Expr::BigInteger(k) => k.sign() == num_bigint::Sign::Plus,
+    _ => false,
+  };
+  let is_sum = matches!(base, Expr::FunctionCall { name, .. } if name == "Plus")
+    || matches!(
+      base,
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus,
+        ..
+      }
+    );
+  (above_one && is_sum).then_some((base, n))
+}
+
+/// Exponent[e, var] (or with Max / Min) of a product containing a power of
+/// a sum, from its factors' exponents; None unless every factor's is a
+/// number.
+fn product_exponent(
+  e: &Expr,
+  var: &Expr,
+  head: Option<&Expr>,
+) -> Result<Option<Expr>, InterpreterError> {
+  let factors = collect_multiplicative_factors(e);
+  if !factors.iter().any(|f| power_of_sum(f).is_some()) {
+    return Ok(None);
+  }
+  let mut total = Vec::with_capacity(factors.len());
+  for factor in &factors {
+    let exponent_of = |e: &Expr| {
+      let mut args = vec![e.clone(), var.clone()];
+      args.extend(head.cloned());
+      exponent_ast(&args)
+    };
+    let part = match power_of_sum(factor) {
+      Some((base, n)) => crate::evaluator::evaluate_function_call_ast(
+        "Times",
+        &[exponent_of(base)?, n.clone()],
+      )?,
+      None => exponent_of(factor)?,
+    };
+    if !matches!(&part, Expr::Integer(_) | Expr::BigInteger(_))
+      && !matches!(&part, Expr::FunctionCall { name, .. } if name == "Rational")
+    {
+      return Ok(None);
+    }
+    total.push(part);
+  }
+  crate::evaluator::evaluate_function_call_ast("Plus", &total).map(Some)
+}
+
 pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 || args.len() > 3 {
     return Err(InterpreterError::EvaluationError(
@@ -154,6 +219,16 @@ pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(Expr::Identifier(h)) if h == "Min" => id_expr("Infinity"),
       _ => neg1(id_expr("Infinity")),
     });
+  }
+
+  // The highest and lowest powers of a product are the sums of its
+  // factors', and those of a power of a sum the base's times the exponent:
+  // no expansion, which for `(x - 1)^2^63` is impossible.
+  if (args.len() == 2
+    || matches!(&args[2], Expr::Identifier(s) if s == "Max" || s == "Min"))
+    && let Some(r) = product_exponent(&args[0], &args[1], args.get(2))?
+  {
+    return Ok(r);
   }
 
   // Expand and combine like terms first to handle things like (x^2+1)^3-1

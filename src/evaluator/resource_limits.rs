@@ -217,7 +217,9 @@ pub(crate) fn check_limits() -> Result<(), InterpreterError> {
 /// expressions grow — while the result is discarded anyway.
 #[inline]
 pub(crate) fn limit_reached() -> bool {
-  check_limits().is_err()
+  // A termination on its way out (`General::nomem` from a memory claim)
+  // stops the computation just as a fired limit does.
+  check_limits().is_err() || crate::termination_in_flight().is_some()
 }
 
 #[inline(never)]

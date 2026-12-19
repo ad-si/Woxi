@@ -2538,6 +2538,10 @@ fn roots_in_own_order(poly: &Expr, var: &str) -> Option<Vec<Expr>> {
         Some((base, Expr::Integer(n))) if (2..=64).contains(n) => {
           (base.clone(), *n as usize)
         }
+        // A higher power is left to Solve: taken as a factor of
+        // multiplicity 1 it came straight back here, recursing until the
+        // stack overflowed (`Roots[(x - 1)^70 == 0, x]`).
+        Some((_, Expr::Integer(n))) if *n > 64 => return None,
         _ => (factor.clone(), 1),
       };
       for root in of(&base)? {

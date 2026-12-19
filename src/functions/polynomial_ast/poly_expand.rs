@@ -546,6 +546,9 @@ fn to_poly<'e>(
 /// `p^n` by repeated multiplication with the (usually short) base, which for
 /// sparse multivariate bases is cheaper than squaring the growing result.
 fn pow(p: &Poly, n: u32) -> Option<Poly> {
+  if p.t.len() > 1 && !super::expand::claim_power_expansion(n as u128) {
+    return None;
+  }
   if let Some(r) = multinomial_pow(p, n) {
     return r;
   }
