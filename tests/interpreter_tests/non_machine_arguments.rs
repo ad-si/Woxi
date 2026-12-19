@@ -1653,3 +1653,31 @@ mod large_two_by_two_eigensystems {
     );
   }
 }
+
+// A power of a polynomial whose coefficients cannot cancel claims their
+// size up front: `(x + y)^1000000` has binomial coefficients totaling
+// over 40 GB and ran until killed.
+mod polynomial_power_coefficient_claim {
+  use super::*;
+
+  #[test]
+  fn huge_powers_fail_fast() {
+    for input in [
+      "Expand[(x + y)^1000000]",
+      "Expand[(x - y)^1000000]",
+      "Expand[(x^2 + 3 x y + 5 y + 7)^1000000]",
+      "Factor[Expand[Expand[(x + y)^2 + 9 (2 + x) (x + y)]^1000000]]",
+    ] {
+      assert_eq!(eval(input).1, [NOMEM_MSG, SYSEXC_MSG], "{input}");
+    }
+  }
+
+  #[test]
+  fn feasible_powers_still_expand() {
+    assert_eq!(interpret("Length[Expand[(x + y)^3000]]").unwrap(), "3001");
+    assert_eq!(
+      interpret("Coefficient[Expand[(2 x + 3)^100], x, 50]").unwrap(),
+      interpret("Binomial[100, 50] 2^50 3^50").unwrap()
+    );
+  }
+}

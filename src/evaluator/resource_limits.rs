@@ -366,7 +366,11 @@ pub(crate) fn reserve_memory(bytes: u128) -> Result<(), InterpreterError> {
     return Err(raise_limit_abort());
   }
   if bytes > physical_memory() {
-    report_out_of_memory();
+    // A second claim made while the first failure unwinds (a caller that
+    // falls back to another method) reports nothing more.
+    if crate::termination_in_flight() != Some(OUT_OF_MEMORY) {
+      report_out_of_memory();
+    }
     return Err(crate::start_termination(OUT_OF_MEMORY));
   }
   Ok(())

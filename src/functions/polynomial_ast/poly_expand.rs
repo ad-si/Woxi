@@ -546,7 +546,11 @@ fn to_poly<'e>(
 /// `p^n` by repeated multiplication with the (usually short) base, which for
 /// sparse multivariate bases is cheaper than squaring the growing result.
 fn pow(p: &Poly, n: u32) -> Option<Poly> {
-  if p.t.len() > 1 && !super::expand::claim_power_expansion(n as u128) {
+  if p.t.len() > 1
+    && (!super::expand::claim_power_expansion(n as u128)
+      || crate::evaluator::reserve_memory(coefficient_bytes_lower_bound(p, n))
+        .is_err())
+  {
     return None;
   }
   if let Some(r) = multinomial_pow(p, n) {
@@ -560,6 +564,26 @@ fn pow(p: &Poly, n: u32) -> Option<Poly> {
     acc = acc.mul(p);
   }
   Some(acc)
+}
+
+/// A lower bound on the bytes the coefficients of `p^n` take, nonzero only
+/// where nothing can cancel: integer coefficients, and either two terms or
+/// all of them positive. Then the n + 1 products m1^k m2^(n-k) of two terms
+/// are distinct monomials whose coefficients are at least C(n, k), and
+/// Σ_k log2 C(n, k) ≥ n² / (4 ln 2) once n ≥ 64 (its leading term is
+/// n² / (2 ln 2)). `(x + y)^1000000` needs over 40 GB that way.
+fn coefficient_bytes_lower_bound(p: &Poly, n: u32) -> u128 {
+  if n < 64 || p.t.len() < 2 {
+    return 0;
+  }
+  let integral = p.t.values().all(|c| c.d.is_one());
+  let no_cancellation =
+    p.t.len() == 2 || p.t.values().all(|c| c.n.is_positive());
+  if !(integral && no_cancellation) {
+    return 0;
+  }
+  let n = n as f64;
+  (n * n / (4.0 * std::f64::consts::LN_2) / 8.0) as u128
 }
 
 /// `p^n` by the multinomial theorem: one term per composition
