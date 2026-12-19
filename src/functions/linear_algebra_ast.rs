@@ -3666,7 +3666,7 @@ pub fn companion_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         clorpoly();
         return unevaluated();
       }
-      let list = crate::functions::polynomial_ast::coefficient_list_ast(&[
+      let list = crate::functions::polynomial_ast::coefficient_list_quiet(&[
         args[0].clone(),
         var.clone(),
       ])?;

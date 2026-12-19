@@ -1081,3 +1081,53 @@ mod graph_families_past_memory {
     );
   }
 }
+
+mod huge_polynomial_degrees {
+  use super::*;
+
+  #[test]
+  fn negative_exponents_past_machine_integers_keep_their_sign() {
+    // Together read a negative integer exponent through an `i64`: -2^63
+    // came back as +2^63 and -2^64 as 0, so the power moved into the
+    // numerator or vanished.
+    check("Together[k/a^2^63]", "k/a^9223372036854775808", &[]);
+    check("FullSimplify[k/a^(2^64)]", "k/a^18446744073709551616", &[]);
+    check("Factor[k/a^2^63]", "k/a^9223372036854775808", &[]);
+  }
+
+  #[test]
+  fn no_dense_coefficient_list_past_the_dense_degrees() {
+    // Found by fuzzing: each of these built a coefficient vector of length
+    // degree + 1 and panicked with a capacity overflow.
+    for input in [
+      "FactorList[(x^10^20 - 1)/2]",
+      "InverseLaplaceTransform[s/(s^2^63 + 1), s, t]",
+      "Simplify[Sqrt[x^10^20], x > 3]",
+      "Root[#1^2^63 - 10^5 #1 + 1 &, 1]",
+      "Simplify[(-1 - 5 x - 5 x^2^63)/(-5 + 2 x - 5 x^2 - 2 x^3)]",
+      "Integrate[1/(x^-10^20 + 2*x + 1), x]",
+      "DSolve[x^10^20 y''[x] - 2 y[x] == x, y[x], x]",
+      "NRoots[x^(2^63) - 1 == 0, x]",
+    ] {
+      assert!(interpret(input).is_ok(), "{input}");
+    }
+    check(
+      "InverseLaplaceTransform[s/(s^2^63 + 1), s, t]",
+      "InverseLaplaceTransform[s/(1 + s^9223372036854775808), s, t]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn huge_power_of_the_variable() {
+    check("Minimize[x^2^63, x, Integers]", "{0, {x -> 0}}", &[]);
+    // Isolating x^n of the bare variable re-entered Solve without end
+    // (RecursionLimit); past the dense degrees the call now stays as given.
+    check(
+      "Solve[x^(2^63) == 1, x]",
+      "Solve[x^9223372036854775808 == 1, x]",
+      &[],
+    );
+    check("Solve[x^5 == 3, x] // Length", "5", &[]);
+  }
+}

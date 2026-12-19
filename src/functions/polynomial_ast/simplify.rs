@@ -13279,6 +13279,12 @@ pub fn extract_poly_coeffs(expr: &Expr, var: &str) -> Option<Vec<i128>> {
     .collect()
 }
 
+/// The highest degree a dense coefficient vector is built for. Past it a
+/// polynomial (`x^(10^20) - 1`) is treated like any other expression that
+/// has no dense form: building the vector would exhaust memory, or overflow
+/// its capacity and abort the process.
+pub const MAX_DENSE_DEGREE: i128 = 1 << 24;
+
 /// [`extract_poly_coeffs`] with arbitrary-size integer coefficients.
 pub fn extract_poly_coeffs_big(expr: &Expr, var: &str) -> Option<Vec<BigInt>> {
   let terms = collect_additive_terms(expr);
@@ -13305,6 +13311,9 @@ pub fn extract_poly_coeffs_big(expr: &Expr, var: &str) -> Option<Vec<BigInt>> {
     };
     max_pow = max_pow.max(power);
     term_data.push((power, int_coeff));
+  }
+  if max_pow > MAX_DENSE_DEGREE {
+    return None;
   }
 
   let mut coeffs = vec![BigInt::from(0); (max_pow + 1) as usize];

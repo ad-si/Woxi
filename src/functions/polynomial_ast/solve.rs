@@ -2801,7 +2801,9 @@ pub fn nroots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let terms = collect_additive_terms(&expanded);
   let degree = match max_power_int(&expanded, &var) {
-    Some(d) if d >= 1 => d as usize,
+    Some(d) if (1..=super::simplify::MAX_DENSE_DEGREE).contains(&d) => {
+      d as usize
+    }
     _ => return Ok(unevaluated()),
   };
 
@@ -7196,6 +7198,11 @@ fn solve_by_isolating_power(eq: &Expr, var: &str) -> Option<Expr> {
   let mut found = Vec::new();
   powers(&g, var, &mut found);
   let (power, base, n) = found.first().copied()?;
+  // A power of the bare variable isolates to the very same equation in a
+  // fresh symbol, which would come back here without end.
+  if matches!(base, Expr::Identifier(v) if v == var) {
+    return None;
+  }
   let u = id_expr("Woxi`IsolatedPower");
   let replaced = eval(call(
     "ReplaceAll",
@@ -9923,6 +9930,12 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(result) = try_solve_exponential_polynomial(&expanded, var) {
       return result;
     }
+    return Ok(unevaluated("Solve", args));
+  }
+
+  // Past the dense degrees (`x^(2^63)`) there is no coefficient list to
+  // read, and walking every power would never end.
+  if degree > super::simplify::MAX_DENSE_DEGREE {
     return Ok(unevaluated("Solve", args));
   }
 
@@ -20604,39 +20617,7 @@ fn reduce_fraction(n: i128, d: i128) -> (i128, i128) {
 /// Returns Some(coeffs) where coeffs[i] = coefficient of var^i.
 /// Returns None if not a polynomial with integer coefficients.
 fn minimize_extract_int_coeffs(poly: &Expr, var: &str) -> Option<Vec<i128>> {
-  let expanded = expand_and_combine(poly);
-  // A negative max power means a Laurent/rational expression (e.g. 1/x^2), not
-  // a plain polynomial; bail out (also avoids `degree + 1` overflowing when the
-  // sentinel -1 is cast to usize).
-  let degree_raw = max_power_int(&expanded, var)?;
-  if degree_raw < 0 {
-    return None;
-  }
-  let degree = degree_raw as usize;
-  let terms = collect_additive_terms(&expanded);
-  // Pre-check: ensure all terms are polynomial in var. A negative power is
-  // either the sentinel -1 (var appears non-polynomially, e.g. E^x, Sin[x]) or
-  // a genuine negative exponent (x^-2); neither is a plain polynomial.
-  for term in &terms {
-    let (power, _) = term_var_power_and_coeff(term, var);
-    if power < 0 {
-      return None;
-    }
-  }
-  let mut coeffs = vec![0i128; degree + 1];
-  for d in 0..=degree {
-    let mut sum = 0i128;
-    for term in &terms {
-      if let Some(c) = extract_coefficient_of_power(term, var, d as i128) {
-        match c {
-          Expr::Integer(n) => sum += n,
-          _ => return None, // non-integer coefficient
-        }
-      }
-    }
-    coeffs[d] = sum;
-  }
-  Some(coeffs)
+  super::simplify::extract_poly_coeffs(&expand_and_combine(poly), var)
 }
 
 /// Check if a polynomial f in var is bounded below.

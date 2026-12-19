@@ -2059,7 +2059,7 @@ fn regularized_infinite_sum(
     return Ok(None);
   }
   let coefficients =
-    crate::functions::polynomial_ast::coefficient_list_ast(&[
+    crate::functions::polynomial_ast::coefficient_list_quiet(&[
       polynomial,
       id_expr(var),
     ])?;
@@ -3193,7 +3193,7 @@ fn sum_polynomial_over_var(
   var_name: &str,
   upper: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  let coeffs = crate::functions::polynomial_ast::coefficient_list_ast(&[
+  let coeffs = crate::functions::polynomial_ast::coefficient_list_quiet(&[
     poly.clone(),
     id_expr(var_name),
   ])?;
@@ -3523,7 +3523,7 @@ fn try_symbolic_sum(
     && (-64..=64).contains(&a)
     && crate::functions::polynomial_ast::is_polynomial(body, var_name)
     && let Ok(Expr::List(ref coeffs)) =
-      crate::functions::polynomial_ast::coefficient_list_ast(&[
+      crate::functions::polynomial_ast::coefficient_list_quiet(&[
         body.clone(),
         id_expr(var_name),
       ])

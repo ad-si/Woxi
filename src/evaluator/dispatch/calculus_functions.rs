@@ -3341,7 +3341,7 @@ fn dirac_delta_derivative(k: i128, t: &str) -> Expr {
 /// numeric path.
 fn polynomial_exact_coeffs(poly: &Expr, var: &Expr) -> Option<Vec<Expr>> {
   let list =
-    crate::functions::coefficient_list_ast(&[poly.clone(), var.clone()])
+    crate::functions::coefficient_list_quiet(&[poly.clone(), var.clone()])
       .ok()?;
   let Expr::List(ref items) = list else {
     return None;
@@ -3494,7 +3494,7 @@ pub(crate) fn polynomial_f64_coeffs(
   var: &Expr,
 ) -> Option<Vec<f64>> {
   let list =
-    crate::functions::coefficient_list_ast(&[poly.clone(), var.clone()])
+    crate::functions::coefficient_list_quiet(&[poly.clone(), var.clone()])
       .ok()?;
   let Expr::List(ref items) = list else {
     return None;

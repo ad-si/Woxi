@@ -1059,15 +1059,28 @@ fn split_integer_offset_exponent(
   Some((pow(base.clone(), join(positive)), den))
 }
 
-/// Check if an expression is a negative integer and return its absolute value
-fn get_negative_integer(expr: &Expr) -> Option<i64> {
+/// Check if an expression is a negative integer and return its absolute
+/// value, exactly (an exponent like `-2^63` or `-10^20` must not wrap).
+fn get_negative_integer(expr: &Expr) -> Option<Expr> {
+  use num_traits::Signed;
+  let magnitude = |n: &Expr| match n {
+    Expr::Integer(n) => Some(crate::functions::math_ast::bigint_to_expr(
+      -BigInt::from(*n),
+    )),
+    Expr::BigInteger(n) => {
+      Some(crate::functions::math_ast::bigint_to_expr(-n.clone()))
+    }
+    _ => None,
+  };
   match expr {
-    Expr::Integer(n) if *n < 0 => Some((-*n) as i64),
+    Expr::Integer(n) if *n < 0 => magnitude(expr),
+    Expr::BigInteger(n) if n.is_negative() => magnitude(expr),
     Expr::UnaryOp {
       op: UnaryOperator::Minus,
       operand,
     } => match operand.as_ref() {
-      Expr::Integer(n) if *n > 0 => Some(*n as i64),
+      Expr::Integer(n) if *n > 0 => Some(operand.as_ref().clone()),
+      Expr::BigInteger(n) if n.is_positive() => Some(operand.as_ref().clone()),
       _ => None,
     },
     _ => None,
@@ -1079,7 +1092,7 @@ fn get_negative_integer(expr: &Expr) -> Option<i64> {
 fn get_negative_exponent(expr: &Expr) -> Option<Expr> {
   // Try integer first
   if let Some(neg) = get_negative_integer(expr) {
-    return Some(Expr::Integer(neg as i128));
+    return Some(neg);
   }
   // Try Rational[-n, d]
   if let Expr::FunctionCall { name, args } = expr

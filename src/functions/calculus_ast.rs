@@ -8351,7 +8351,7 @@ fn try_integrate_poly_over_sqrt_quadratic(
   let rad_eval = crate::evaluator::evaluate_expr_to_expr(&radicand)
     .unwrap_or_else(|_| radicand.clone());
   let x = id_expr(var);
-  let rc_expr = crate::functions::polynomial_ast::coefficient_list_ast(&[
+  let rc_expr = crate::functions::polynomial_ast::coefficient_list_quiet(&[
     rad_eval,
     x.clone(),
   ])
@@ -8388,9 +8388,11 @@ fn try_integrate_poly_over_sqrt_quadratic(
   if !crate::functions::polynomial_ast::is_polynomial(&numer, var) {
     return laurent_over_sqrt_quadratic(&numer, &radicand, &a, &b, var);
   }
-  let pc_expr =
-    crate::functions::polynomial_ast::coefficient_list_ast(&[numer, x.clone()])
-      .ok()?;
+  let pc_expr = crate::functions::polynomial_ast::coefficient_list_quiet(&[
+    numer,
+    x.clone(),
+  ])
+  .ok()?;
   let Expr::List(pc) = &pc_expr else {
     return None;
   };
@@ -8463,7 +8465,7 @@ fn laurent_over_sqrt_quadratic(
   if !crate::functions::polynomial_ast::is_polynomial(&shifted, var) {
     return None;
   }
-  let pc_expr = crate::functions::polynomial_ast::coefficient_list_ast(&[
+  let pc_expr = crate::functions::polynomial_ast::coefficient_list_quiet(&[
     shifted,
     x.clone(),
   ])
@@ -8553,10 +8555,11 @@ fn try_integrate_inverse_sqrt(base: &Expr, var: &str) -> Option<Expr> {
   let var_expr = id_expr(var);
 
   // Use CoefficientList to extract coefficients
-  let coeff_result = crate::functions::polynomial_ast::coefficient_list_ast(&[
-    base_eval, var_expr,
-  ])
-  .ok()?;
+  let coeff_result =
+    crate::functions::polynomial_ast::coefficient_list_quiet(&[
+      base_eval, var_expr,
+    ])
+    .ok()?;
   let Expr::List(coeffs) = &coeff_result else {
     return None;
   };
@@ -8614,10 +8617,11 @@ fn sqrt_quadratic_antiderivative(base: &Expr, var: &str) -> Option<Expr> {
   let base_eval = crate::evaluator::evaluate_expr_to_expr(base)
     .unwrap_or_else(|_| base.clone());
   let var_expr = id_expr(var);
-  let coeff_result = crate::functions::polynomial_ast::coefficient_list_ast(&[
-    base_eval, var_expr,
-  ])
-  .ok()?;
+  let coeff_result =
+    crate::functions::polynomial_ast::coefficient_list_quiet(&[
+      base_eval, var_expr,
+    ])
+    .ok()?;
   let Expr::List(coeffs) = &coeff_result else {
     return None;
   };
@@ -12639,7 +12643,7 @@ fn sqrt_quadratic_radicand(
     Some(None)
   })?;
   let q = radicand.filter(|_| ok)?;
-  let rc_expr = crate::functions::polynomial_ast::coefficient_list_ast(&[
+  let rc_expr = crate::functions::polynomial_ast::coefficient_list_quiet(&[
     q.clone(),
     id_expr(var),
   ])
@@ -12713,7 +12717,7 @@ fn try_integrate_elliptic_radical_pair(expr: &Expr, var: &str) -> Option<Expr> {
     return None;
   }
   let coefficients = |q: &Expr| -> Option<((i128, i128), (i128, i128))> {
-    let list = crate::functions::polynomial_ast::coefficient_list_ast(&[
+    let list = crate::functions::polynomial_ast::coefficient_list_quiet(&[
       q.clone(),
       x.clone(),
     ])
@@ -13086,7 +13090,7 @@ fn try_integrate_rational_times_sqrt_quadratic(
     return None;
   }
   let coefficients = |e: &Expr| -> Option<Vec<Expr>> {
-    let c_expr = crate::functions::polynomial_ast::coefficient_list_ast(&[
+    let c_expr = crate::functions::polynomial_ast::coefficient_list_quiet(&[
       e.clone(),
       x.clone(),
     ])

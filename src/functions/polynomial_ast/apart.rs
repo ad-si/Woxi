@@ -31,7 +31,7 @@ fn apart_polynomial_in(
   let expanded =
     crate::evaluator::evaluate_expr_to_expr(&expand_and_combine(poly))?;
   let Expr::List(ref coeffs) =
-    coefficient_list_ast(&[expanded, Expr::Identifier(var.to_string())])?
+    coefficient_list_quiet(&[expanded, Expr::Identifier(var.to_string())])?
   else {
     return Ok(None);
   };
@@ -1377,10 +1377,18 @@ fn flatten_product_factors(expr: &Expr, out: &mut Vec<Expr>) {
 
 /// Check if expr is a polynomial of degree exactly 1 in var.
 /// Returns Some((coeff_of_var, constant_term)) if linear.
+///
+/// The check evaluates `expr` at a few points, which for a factor that is
+/// no polynomial can complain (`2^(2^63)` overflows); those complaints are
+/// the probe's own business and stay quiet.
 pub(super) fn extract_linear_coeffs(
   expr: &Expr,
   var: &str,
 ) -> Option<(Expr, Expr)> {
+  crate::quietly(|| extract_linear_coeffs_probe(expr, var))
+}
+
+fn extract_linear_coeffs_probe(expr: &Expr, var: &str) -> Option<(Expr, Expr)> {
   let expanded = expand_and_combine(expr);
   // Constant term: substitute var=0
   let constant =
@@ -1693,7 +1701,7 @@ fn symbolic_coeffs_padded(
     return None;
   }
   let Expr::List(ref items) =
-    coefficient_list_ast(&[expanded, Expr::Identifier(var.to_string())])
+    coefficient_list_quiet(&[expanded, Expr::Identifier(var.to_string())])
       .ok()?
   else {
     return None;
@@ -1759,7 +1767,7 @@ fn apart_undetermined_coefficients(
       return Ok(None);
     }
     let Expr::List(ref cl) =
-      coefficient_list_ast(&[base.clone(), var_expr.clone()])?
+      coefficient_list_quiet(&[base.clone(), var_expr.clone()])?
     else {
       return Ok(None);
     };
