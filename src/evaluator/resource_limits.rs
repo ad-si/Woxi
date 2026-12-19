@@ -370,6 +370,24 @@ pub(crate) fn reserve_memory(bytes: u128) -> Result<(), InterpreterError> {
   Ok(())
 }
 
+/// Claim the memory of a nested array of `dims` before building it, so a
+/// request no machine can satisfy (`RandomReal[1, {10^9, 10^9}]`) fails
+/// with `General::nomem` instead of aborting the process (see
+/// [`reserve_memory`]). Every list node
+/// counts, not just the leaves: `{10^18, 0}` holds no element but still
+/// 10^18 empty rows.
+pub(crate) fn reserve_nested_array(
+  dims: &[usize],
+) -> Result<(), InterpreterError> {
+  let mut nodes: u128 = 0;
+  let mut level: u128 = 1;
+  for &d in dims {
+    level = level.saturating_mul(d as u128);
+    nodes = nodes.saturating_add(level);
+  }
+  reserve_memory(nodes.saturating_mul(std::mem::size_of::<Expr>() as u128))
+}
+
 /// wolframscript's message for a computation aborted for want of memory.
 /// The `SystemException` it throws is reported when it reaches the top
 /// level ([`report_uncaught_system_exception`]), outside any `Quiet`.

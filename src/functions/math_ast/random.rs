@@ -44,23 +44,6 @@ pub(crate) fn array_dims(spec: &Expr) -> Option<Vec<usize>> {
   product.is_some().then_some(dims)
 }
 
-/// Claim the memory of a nested array of `dims` before building it, so a
-/// request no machine can satisfy (`RandomReal[1, {10^9, 10^9}]`) fails
-/// with `General::nomem` instead of aborting the process. Every list node
-/// counts, not just the leaves: `{10^18, 0}` holds no element but still
-/// 10^18 empty rows.
-pub(crate) fn reserve_array(dims: &[usize]) -> Result<(), InterpreterError> {
-  let mut nodes: u128 = 0;
-  let mut level: u128 = 1;
-  for &d in dims {
-    level = level.saturating_mul(d as u128);
-    nodes = nodes.saturating_add(level);
-  }
-  crate::evaluator::reserve_memory(
-    nodes.saturating_mul(std::mem::size_of::<Expr>() as u128),
-  )
-}
-
 /// The validated dimensions of position 2 for `name`, or the call left
 /// unevaluated after its `::array` message.
 fn checked_array_dims(
@@ -70,7 +53,7 @@ fn checked_array_dims(
   let Some(dims) = array_dims(&args[1]) else {
     return Ok(Err(random_array_dims_error(name, args)));
   };
-  reserve_array(&dims)?;
+  crate::evaluator::reserve_nested_array(&dims)?;
   Ok(Ok(dims))
 }
 
@@ -390,7 +373,7 @@ pub fn random_real_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(max) => Some((Expr::Integer(0), max.clone())),
     } && let Some(dims) = random_dims(args.get(1))
     {
-      reserve_array(&dims)?;
+      crate::evaluator::reserve_nested_array(&dims)?;
       return fill_with(&dims, &mut || {
         uniform_at_precision(&bounds.0, &bounds.1, p)
       });
@@ -720,7 +703,7 @@ pub fn random_complex_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     && let Some(dims) = random_dims(args.get(1))
   {
-    reserve_array(&dims)?;
+    crate::evaluator::reserve_nested_array(&dims)?;
     let part = |head: &str, e: &Expr| {
       crate::evaluator::evaluate_expr_to_expr(&call1(head, e.clone()))
     };
@@ -3549,7 +3532,7 @@ pub fn random_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     Vec::new()
   };
-  reserve_array(&dims)?;
+  crate::evaluator::reserve_nested_array(&dims)?;
   // Build a flat-then-nested list of `total` primes, then reshape into
   // the requested dims (skipping reshape when dims is empty/scalar or a
   // single-dim list).
@@ -3674,7 +3657,7 @@ fn random_big_prime(
       _ => return Ok(unevaluated("RandomPrime", args)),
     },
   };
-  reserve_array(&dims)?;
+  crate::evaluator::reserve_nested_array(&dims)?;
   fn nested(dims: &[usize], prime: &dyn Fn() -> Expr) -> Expr {
     match dims.split_first() {
       None => prime(),

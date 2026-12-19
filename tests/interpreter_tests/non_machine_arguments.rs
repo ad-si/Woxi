@@ -1131,3 +1131,23 @@ mod huge_polynomial_degrees {
     check("Solve[x^5 == 3, x] // Length", "5", &[]);
   }
 }
+
+mod sparse_array_densification {
+  use super::*;
+
+  #[test]
+  fn dense_form_past_physical_memory() {
+    // Found by fuzzing: densifying a huge sparse array allocated its full
+    // dense form and panicked with a capacity overflow.
+    for input in [
+      "Normal[SparseArray[{}, {2^62}]]",
+      "Append[SparseArray[{1 -> 1}, 2^64 - 1, 2], 5]",
+      "ReplacePart[SparseArray[{}, {2, 2^63}], {1, 1} -> 5]",
+      "Delete[SparseArray[{}, {10^20}], 1]",
+    ] {
+      let r = interpret_with_stdout(input).unwrap();
+      assert_eq!(r.warnings, [NOMEM_MSG, SYSEXC_MSG], "{input}");
+    }
+    check("Normal[SparseArray[{1 -> 2}, {3}]]", "{2, 0, 0}", &[]);
+  }
+}
