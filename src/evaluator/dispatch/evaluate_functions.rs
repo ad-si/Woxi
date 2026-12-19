@@ -198,6 +198,97 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
   }
 }
 
+/// An upper estimate of the expressions an integer-parameterized graph
+/// family builds — vertices plus three per edge (`UndirectedEdge[a, b]`) —
+/// from its machine-integer size arguments, saturating; `None` for a family
+/// or argument shape not listed (symbolic sizes included). Used to refuse a
+/// graph no memory could hold before building it: unchecked,
+/// `CycleGraph[10^12]` aborted the process on allocation and
+/// `HypercubeGraph[100]` overflowed its vertex count.
+fn graph_family_part_count(name: &str, args: &[Expr]) -> Option<u128> {
+  let int = |e: &Expr| match e {
+    Expr::Integer(n) => u128::try_from(*n).ok(),
+    _ => None,
+  };
+  let ints = |e: &Expr| match e {
+    Expr::List(items) => items.iter().map(int).collect::<Option<Vec<_>>>(),
+    other => int(other).map(|n| vec![n]),
+  };
+  let pow = |b: u128, e: u128| {
+    u32::try_from(e)
+      .ok()
+      .and_then(|e| b.checked_pow(e))
+      .unwrap_or(u128::MAX)
+  };
+  let product =
+    |ds: &[u128]| ds.iter().fold(1u128, |acc, &d| acc.saturating_mul(d));
+  let sum =
+    |ds: &[u128]| ds.iter().fold(0u128, |acc, &d| acc.saturating_add(d));
+  let arg = |i: usize| args.get(i).and_then(int);
+  let (vertices, edges) = match name {
+    "CompleteGraph" => {
+      let v = sum(&ints(args.first()?)?);
+      (v, v.saturating_mul(v) / 2)
+    }
+    "CycleGraph" | "StarGraph" | "WheelGraph" => {
+      let n = arg(0)?;
+      (n, n.saturating_mul(2))
+    }
+    "GridGraph" | "TorusGraph" => {
+      let dims = ints(args.first()?)?;
+      let v = product(&dims);
+      (v, v.saturating_mul(dims.len() as u128))
+    }
+    "HypercubeGraph" => {
+      let n = arg(0)?;
+      let v = pow(2, n);
+      (v, v.saturating_mul(n))
+    }
+    "ButterflyGraph" => {
+      let n = arg(0)?;
+      let b = args.get(1).map_or(Some(2), int)?;
+      let v = pow(b, n).saturating_mul(n.saturating_add(1));
+      (v, v.saturating_mul(b))
+    }
+    "CompleteKaryTree" => {
+      let n = arg(0)?;
+      let k = args.get(1).map_or(Some(2), int)?;
+      let v = pow(k, n);
+      (v, v)
+    }
+    "KaryTree" => {
+      let n = arg(0)?;
+      (n, n)
+    }
+    "KnightTourGraph" => {
+      let v = arg(0)?.saturating_mul(arg(1)?);
+      (v, v.saturating_mul(4))
+    }
+    "TuranGraph" => {
+      let n = arg(0)?;
+      (n, n.saturating_mul(n) / 2)
+    }
+    "CirculantGraph" => {
+      let n = arg(0)?;
+      let jumps = ints(args.get(1)?)?.len() as u128;
+      (n, n.saturating_mul(jumps))
+    }
+    "HararyGraph" => {
+      let k = arg(0)?;
+      let n = arg(1)?;
+      (n, n.saturating_mul(k) / 2 + n)
+    }
+    "DeBruijnGraph" => {
+      let m = arg(0)?;
+      let n = arg(1)?;
+      let v = pow(m, n);
+      (v, v.saturating_mul(m))
+    }
+    _ => return None,
+  };
+  Some(vertices.saturating_add(edges.saturating_mul(3)))
+}
+
 fn delete_missing_type(type_expr: &Expr) -> Expr {
   if let Expr::FunctionCall { name, args } = type_expr
     && name == "TypeSystem`Vector"
@@ -4979,6 +5070,13 @@ fn evaluate_function_call_ast_inner(
   if let Some(message) = graph_family_size_message(name, args) {
     crate::emit_message(&message);
     return Ok(unevaluated(name, args));
+  }
+  // A size that is valid but describes more vertices and edges than fit in
+  // memory fails before anything is built.
+  if let Some(parts) = graph_family_part_count(name, args) {
+    crate::evaluator::reserve_memory(
+      parts.saturating_mul(std::mem::size_of::<Expr>() as u128),
+    )?;
   }
 
   // A named graph family with trailing options (`StarGraph[5, ImageSize ->

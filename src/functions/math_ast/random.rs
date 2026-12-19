@@ -4099,7 +4099,7 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let count = |e: &Expr| match expr_to_i128(e) {
-    Some(n) if n >= 0 => Some(n as usize),
+    Some(n) if n >= 0 => usize::try_from(n).ok(),
     _ => None,
   };
   let probability = |e: &Expr| match try_eval_to_f64(e) {
@@ -4107,7 +4107,8 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => None,
   };
 
-  // Each spec becomes a vertex count plus a sampler for one edge set.
+  // Each spec becomes a vertex count plus a sampler for one edge set, and
+  // an estimate of the edges it draws (to refuse a graph no memory holds).
   type Sampler = Box<dyn Fn() -> Vec<(usize, usize)>>;
   let invalid = || {
     crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -4154,7 +4155,15 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ),
     }
   }
+  let graphs = shape
+    .as_deref()
+    .unwrap_or(&[])
+    .iter()
+    .fold(1u128, |acc, &k| acc.saturating_mul(k as u128));
   if let Some(spatial) = spatial {
+    crate::evaluator::reserve_memory(
+      graphs.saturating_mul(std::mem::size_of::<Expr>() as u128),
+    )?;
     let total = shape.as_deref().unwrap_or(&[]).iter().product();
     let mut graphs = Vec::new();
     for _ in 0..total {
@@ -4169,6 +4178,7 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }));
   }
   let mut directed = false;
+  let mut edge_estimate: u128 = 0;
   let (n, sample): (usize, Sampler) = match positional[0] {
     Expr::List(items) if items.len() == 2 => {
       let (Some(n), Some(m)) = (count(&items[0]), count(&items[1])) else {
@@ -4177,6 +4187,7 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if m > n.saturating_mul(n.saturating_sub(1)) / 2 {
         return Ok(unevaluated());
       }
+      edge_estimate = m as u128;
       (n, Box::new(move || uniform_random_edges(n, m)))
     }
     Expr::FunctionCall { name, args: d } => match (name.as_str(), d.len()) {
@@ -4187,6 +4198,7 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if m > n.saturating_mul(n.saturating_sub(1)) / 2 {
           return Ok(unevaluated());
         }
+        edge_estimate = m as u128;
         (n, Box::new(move || uniform_random_edges(n, m)))
       }
       // Erdős–Rényi G(n, p): each potential edge is independently
@@ -4195,6 +4207,7 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let (Some(n), Some(p)) = (count(&d[0]), probability(&d[1])) else {
           return Ok(unevaluated());
         };
+        edge_estimate = ((n as f64).powi(2) / 2.0 * p) as u128;
         let sampler = move || {
           let mut edges = Vec::new();
           crate::with_rng(|rng| {
@@ -4217,6 +4230,7 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if k == 0 {
           return Ok(unevaluated());
         }
+        edge_estimate = (n as u128).saturating_mul(k as u128);
         (n, Box::new(move || barabasi_albert_edges(n, k)))
       }
       // A random simple graph with the given degree sequence: a
@@ -4263,6 +4277,7 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if k == 0 || a < 0.0 {
           return Ok(unevaluated());
         }
+        edge_estimate = (n as u128).saturating_mul(k as u128);
         (n, Box::new(move || price_edges(n, k, a)))
       }
       ("WattsStrogatzGraphDistribution", 2 | 3) => {
@@ -4271,15 +4286,24 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         else {
           return Ok(unevaluated());
         };
-        if k == 0 || 2 * k >= n {
+        if k == 0 || k.saturating_mul(2) >= n {
           return Ok(unevaluated());
         }
+        edge_estimate = (n as u128).saturating_mul(k as u128);
         (n, Box::new(move || watts_strogatz_edges(n, p, k)))
       }
       _ => return Ok(unevaluated()),
     },
     _ => return Ok(unevaluated()),
   };
+
+  // Vertices plus three expressions per edge, for every graph drawn.
+  let parts = (n as u128).saturating_add(edge_estimate.saturating_mul(3));
+  crate::evaluator::reserve_memory(
+    graphs
+      .saturating_mul(parts)
+      .saturating_mul(std::mem::size_of::<Expr>() as u128),
+  )?;
 
   let make_graph = |edges: Vec<(usize, usize)>| -> Expr {
     let vertex_list: Vec<Expr> =

@@ -1031,3 +1031,53 @@ mod beyond_machine_reals {
     );
   }
 }
+
+mod graph_families_past_memory {
+  use super::*;
+
+  #[test]
+  fn machine_sizes_no_memory_holds() {
+    // Found by fuzzing: valid machine-sized sizes whose graphs no memory
+    // holds aborted the process on allocation, overflowed a vertex count
+    // (HypercubeGraph[100], ButterflyGraph[100], CompleteKaryTree[100, 3],
+    // TorusGraph[Range[30]]) or ran for hours.
+    for input in [
+      "CycleGraph[10^12]",
+      "StarGraph[10^12]",
+      "WheelGraph[10^12]",
+      "CompleteGraph[{10^6, 10^6}]",
+      "GridGraph[{10^10, 10^10}]",
+      "TorusGraph[Range[30]]",
+      "HypercubeGraph[100]",
+      "ButterflyGraph[100]",
+      "CompleteKaryTree[100, 3]",
+      "KaryTree[10^12]",
+      "KnightTourGraph[10^6, 10^6]",
+      "TuranGraph[10^12, 3]",
+      "CirculantGraph[10^12, {1}]",
+      "HararyGraph[3, 10^12]",
+      "DeBruijnGraph[10, 20]",
+      "RandomGraph[{10^12, 10}]",
+      "RandomGraph[BernoulliGraphDistribution[10^7, 0.5]]",
+      "RandomGraph[{5, 3}, {10^12}]",
+      "RandomGraph[SpatialGraphDistribution[10, 0.3], {10^10, 10^10}]",
+    ] {
+      let r = interpret_with_stdout(input).unwrap();
+      assert_eq!(r.warnings, [NOMEM_MSG, SYSEXC_MSG], "{input}");
+    }
+  }
+
+  #[test]
+  fn ordinary_sizes_still_build() {
+    check("VertexCount[HypercubeGraph[3]]", "8", &[]);
+    check("EdgeCount[TorusGraph[{3, 3}]]", "18", &[]);
+    check("VertexCount[CompleteKaryTree[3, 2]]", "7", &[]);
+    check("EdgeCount[RandomGraph[{5, 3}]]", "3", &[]);
+    // A count past the machine integers is no vertex count.
+    check(
+      "RandomGraph[{10^20, 10}]",
+      "RandomGraph[{100000000000000000000, 10}]",
+      &[],
+    );
+  }
+}
