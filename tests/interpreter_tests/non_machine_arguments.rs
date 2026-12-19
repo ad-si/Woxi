@@ -1705,3 +1705,37 @@ mod ndsolve_complex_constants {
     assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
   }
 }
+
+// The i128 polynomial gcd kept every content in its pseudo-remainder
+// sequence and overflowed from about degree 27, so a square-free check
+// failed and Integrate left 1/(5 + 5 x + 3 x^27) unevaluated.
+mod integer_polynomial_gcd_past_i128 {
+  use super::*;
+
+  #[test]
+  fn rootsum_for_higher_degree_denominators() {
+    assert_eq!(
+      interpret("Integrate[(x - 1)/(5 + 5 x + 3 x^27), x]").unwrap(),
+      "RootSum[5 + 5*#1 + 3*#1^27 & , \
+       (-Log[x - #1] + Log[x - #1]*#1)/(5 + 81*#1^26) & ]"
+    );
+    assert_eq!(
+      interpret("Integrate[(x - 1)/(5 + 5 x + 3 x^40), x]").unwrap(),
+      "RootSum[5 + 5*#1 + 3*#1^40 & , \
+       (-Log[x - #1] + Log[x - #1]*#1)/(1 + 24*#1^39) & ]/5"
+    );
+  }
+
+  #[test]
+  fn shared_factor_of_high_degree() {
+    assert_eq!(
+      interpret("Cancel[(x^30 - 1)/(x^45 - 1)]").unwrap(),
+      "(1 + x^15)/(1 + x^15 + x^30)"
+    );
+    assert_eq!(
+      interpret("PolynomialGCD[3 + 5 x^31 + 2 x^62, 1 + 7 x^31 + 6 x^62]")
+        .unwrap(),
+      "1 + x^31"
+    );
+  }
+}
