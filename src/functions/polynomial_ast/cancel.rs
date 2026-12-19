@@ -215,7 +215,9 @@ fn cancel_factorwise(expr: &Expr) -> Result<Option<Expr>, InterpreterError> {
       for j in 0..den_factors.len() {
         let (b, k) = num_factors[i].clone();
         let (d, m) = den_factors[j].clone();
-        if !is_sum(&b) || !is_sum(&d) {
+        // A sum against a sum, or against a monomial factor of the other
+        // side: `(a^2 x + a^3 y)/(a^2 x)` shares `a^2` and `x`.
+        if !is_sum(&b) && !is_sum(&d) {
           continue;
         }
         if super::mfactor::cancel_polynomial_gcd(&b, &d).is_none() {

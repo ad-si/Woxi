@@ -2267,6 +2267,22 @@ pub fn together_expr(expr: &Expr) -> Expr {
           return canceled;
         }
       }
+      // In several variables the polynomial gcd is divided out as well:
+      // Together[(a x + a y)/a] is x + y, Together[(x^2 - y^2)/((x - y) z)]
+      // is (x + y)/z. Only a gcd that is no number triggers it.
+      if !matches!(&ed, Expr::Integer(_))
+        && !single_variable_fraction(&en, &ed)
+        && super::mfactor::cancel_polynomial_gcd(
+          &crate::functions::polynomial_ast::expand::expand_and_combine(&en),
+          &crate::functions::polynomial_ast::expand::expand_and_combine(&ed),
+        )
+        .is_some()
+      {
+        let canceled = super::cancel::cancel_expr_keep_quotient_sign(&expr_rec);
+        if expr_to_string(&canceled) != expr_to_string(&expr_rec) {
+          return canceled;
+        }
+      }
       // A nested purely numeric denominator folds to a single number:
       // wolframscript shows Together[(a + b/6)/2] as (6*a + b)/12,
       // never (6*a + b)/(2*6).

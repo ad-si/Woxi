@@ -32899,3 +32899,37 @@ mod gcd_with_monomials_and_strings {
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
   }
 }
+
+// A sum over a product of monomials kept their common factors: Cancel only
+// paired a sum with a sum, and Together divided out a gcd only in one
+// variable.
+mod cancel_monomial_factors_of_a_product {
+  use super::*;
+
+  #[test]
+  fn cancel() {
+    for (input, expected) in [
+      ("Cancel[(a^2 x + a^3 y)/(a^2 x)]", "(x + a*y)/x"),
+      ("Cancel[(a^2 x + a^3 y)/(2 a^2 x)]", "(x + a*y)/(2*x)"),
+      ("Cancel[(a^2 b + a^3 c)/(a^2 d)]", "(b + a*c)/d"),
+      ("Cancel[(a x)/(a^2 + a b)]", "x/(a + b)"),
+      ("Cancel[(x + a y)/(a x)]", "(x + a*y)/(a*x)"),
+      ("Cancel[(x^2 - 1)/((x - 1) y)]", "(1 + x)/y"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn together() {
+    for (input, expected) in [
+      ("Together[(a x + a y)/a]", "x + y"),
+      ("Together[(a x + a y)/(a z)]", "(x + y)/z"),
+      ("Together[(x^2 - y^2)/((x - y) z)]", "(x + y)/z"),
+      ("Together[(a^2 x + a^3 y)/(a^2 x)]", "(x + a*y)/x"),
+      ("Together[(x + y)/(x y)]", "(x + y)/(x*y)"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}
