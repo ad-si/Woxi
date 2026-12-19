@@ -8806,14 +8806,19 @@ pub fn sort_symbolic_factors(symbolic_args: &mut [Expr]) {
     .iter()
     .map(|e| (as_calls(e), e.clone()))
     .collect();
-  keyed.sort_by(|a, b| times_factor_order(&a.0, &b.0));
+  crate::functions::list_helpers_ast::sort_by_tolerant(&mut keyed, |a, b| {
+    times_factor_order(&a.0, &b.0)
+  });
   for (slot, (_, original)) in symbolic_args.iter_mut().zip(keyed) {
     *slot = original;
   }
 }
 
 fn sort_symbolic_factors_inner(symbolic_args: &mut [Expr]) {
-  symbolic_args.sort_by(times_factor_order);
+  crate::functions::list_helpers_ast::sort_by_tolerant(
+    symbolic_args,
+    times_factor_order,
+  );
 }
 
 /// `times_factor_order` of two calls of the same head: by their arguments
@@ -13277,7 +13282,10 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     args
   } else {
     let mut sorted = args.clone();
-    sorted.sort_by(canonical);
+    crate::functions::list_helpers_ast::sort_by_tolerant(
+      &mut sorted,
+      canonical,
+    );
     sorted_storage = sorted;
     &sorted_storage
   };

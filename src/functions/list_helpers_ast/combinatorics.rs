@@ -278,7 +278,7 @@ pub fn combinatorica_next_permutation_ast(
     .rev()
     .find(|&i| cmp(&v[i], &v[i + 1]) == Less)
   else {
-    v.sort_by(cmp);
+    crate::functions::list_helpers_ast::sort_by_tolerant(&mut v, cmp);
     return Ok(Expr::List(v.into()));
   };
   let j = (i + 1..v.len())

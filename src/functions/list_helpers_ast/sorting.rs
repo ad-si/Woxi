@@ -406,6 +406,30 @@ where
   }
 }
 
+/// Sort `v` by `cmp` exactly as `slice::sort_by` does, but without
+/// panicking when `cmp` is not a total order.
+///
+/// Up to 20 elements `slice::sort_by` runs an insertion sort, which never
+/// panics; the same one here gives the same order even for an intransitive
+/// `cmp` (the order the canonical-order conformance tests were matched
+/// against). Longer slices, where `slice::sort_by` may detect an
+/// inconsistency and panic, go through [`stable_sort_by`].
+pub fn sort_by_tolerant<T, F>(v: &mut [T], mut cmp: F)
+where
+  F: FnMut(&T, &T) -> std::cmp::Ordering,
+{
+  if v.len() > 20 {
+    return stable_sort_by(v, cmp);
+  }
+  for i in 1..v.len() {
+    let mut j = i;
+    while j > 0 && cmp(&v[i], &v[j - 1]) == std::cmp::Ordering::Less {
+      j -= 1;
+    }
+    v[j..=i].rotate_right(1);
+  }
+}
+
 /// Whether `e` is an atomic object that sorts right after the numbers
 /// (a graph, an explicit sparse array): `{1, Graph[…], "s", a, f[x]}`.
 fn sorts_after_numbers(e: &Expr) -> bool {
@@ -3610,7 +3634,32 @@ mod plain_order_tests {
 
 #[cfg(test)]
 mod stable_sort_by_tests {
-  use super::stable_sort_by;
+  use super::{sort_by_tolerant, stable_sort_by};
+
+  #[test]
+  fn tolerant_sort_matches_slice_sort_by_for_short_slices() {
+    // Rock-paper-scissors with ties: for up to 20 elements the result is
+    // slice::sort_by's own, whatever the comparator.
+    let cmp = |a: &(u8, usize), b: &(u8, usize)| match (a.0 % 3, b.0 % 3) {
+      (x, y) if x == y => std::cmp::Ordering::Equal,
+      (0, 1) | (1, 2) | (2, 0) => std::cmp::Ordering::Less,
+      _ => std::cmp::Ordering::Greater,
+    };
+    for len in 0..=20 {
+      let v: Vec<(u8, usize)> =
+        (0..len).map(|i| (((i * 7 + 3) % 5) as u8, i)).collect();
+      let mut expected = v.clone();
+      expected.sort_by(cmp);
+      let mut got = v.clone();
+      sort_by_tolerant(&mut got, cmp);
+      assert_eq!(got, expected, "length {len}");
+    }
+    // Longer ones do not panic.
+    let mut long: Vec<(u8, usize)> =
+      (0..200).map(|i| (((i * 7 + 3) % 5) as u8, i)).collect();
+    sort_by_tolerant(&mut long, cmp);
+    assert_eq!(long.len(), 200);
+  }
   use std::cmp::Ordering;
 
   #[test]

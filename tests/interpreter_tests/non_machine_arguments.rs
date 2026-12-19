@@ -1397,3 +1397,22 @@ mod fuzz_crash_artifacts {
     check("Hold[1.5`1000000000000000000000]", "Hold[1.5`1.*^21]", &[]);
   }
 }
+
+// Found by fuzzing Sort/Times with random mixes of numbers, strings,
+// symbols, powers, calls and patterns: the canonical order is not
+// transitive on every such mix, and the factor sorts of Times panicked
+// (`slice::sort_by` detects the inconsistency). They now sort without
+// panicking, keeping slice::sort_by's order where it does not panic.
+mod intransitive_factor_order {
+  use super::*;
+
+  #[test]
+  fn products_of_mixed_factors_do_not_panic() {
+    for input in [
+      r##"Expand[Times @@ {-1, Hold["b"], (0/5 + ("a")^(2)), (-((z)^(-1) + __)), (Abs[__] + -2*"x"*"x"), {"x", (4)^(n)*-1.92}, (2)^(3), (-{Hold[-4], {"x", -1}}), -1 + 3 I, (_Integer)^(3), (f[2.94] + 0/3), p:_Real, ((-(-"a")))^(n), (2.12 + Sin[-1*a]), f["a b"], {1 + 3 I, ((-1.31)^(3) + ("1" + ", "))}, ("a" + ({3, -2 + 1 I})^((z)^(-1))), (-(("Z" + "Z"))^(n)), (I + E), E, "Z", x_, " && ", " && ", -2.90, (-((0.19)^(2) + Hold["a"]))}]"##,
+      r##"Times @@ {_Integer, "#", Abs[Sqrt[Log[4]]], ({Hold[0 + -1 I], -1/4})^(-2), (3)^("x"), ((-Hold[2]) + Exp[Hold[0.81]]), f[Hold[{EulerGamma, 0 + -3 I}]], 4, 1/5, p:_Real, f[x], -5, ((-""))^(1/2), E*"b", (a)^(1/2), 1 + -3 I, (-5)^(3), "", " && ", (Hold[__] + {"#", (-t)}), (y)^(-2), -1/2, ", ", ((0.53)^(n) + _Integer), (-"a")}"##,
+    ] {
+      assert!(interpret(input).is_ok(), "{input}");
+    }
+  }
+}

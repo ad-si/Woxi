@@ -557,7 +557,7 @@ fn flatten_plus_terms(e: &Expr, out: &mut Vec<Expr>) {
 /// entries from the last (largest) variable backwards. Terms with shorter
 /// signatures come first when all compared entries match.
 fn sort_collect_terms(terms: &mut [Expr]) {
-  terms.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::sort_by_tolerant(terms, |a, b| {
     let sig_a = monomial_signature(a);
     let sig_b = monomial_signature(b);
     compare_monomial_signatures(&sig_a, &sig_b)

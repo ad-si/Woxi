@@ -41,7 +41,9 @@ pub(super) fn expand_polynomial(expr: &Expr) -> Option<Expr> {
     return None;
   }
   let mut gens: Vec<String> = names.into_iter().collect();
-  gens.sort_by(|a, b| rendered_form_order(a, b).cmp(&0).reverse());
+  crate::functions::list_helpers_ast::sort_by_tolerant(&mut gens, |a, b| {
+    rendered_form_order(a, b).cmp(&0).reverse()
+  });
   let p = to_poly(expr, gens.len(), &|e| symbol_index(e, &gens))?;
   let gens: Vec<Expr> = gens.into_iter().map(Expr::Identifier).collect();
   poly_to_canonical_expr(&p, &gens)

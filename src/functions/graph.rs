@@ -15701,13 +15701,16 @@ pub(crate) fn graph_plot3d_ast(
       picture_options.push((name.to_string(), value));
     }
   }
-  picture_options.sort_by(|(a, _), (b, _)| {
-    let ord = crate::functions::list_helpers_ast::compare_exprs(
-      &Expr::Identifier(a.clone()),
-      &Expr::Identifier(b.clone()),
-    );
-    0.cmp(&ord)
-  });
+  crate::functions::list_helpers_ast::sort_by_tolerant(
+    &mut picture_options,
+    |(a, _), (b, _)| {
+      let ord = crate::functions::list_helpers_ast::compare_exprs(
+        &Expr::Identifier(a.clone()),
+        &Expr::Identifier(b.clone()),
+      );
+      0.cmp(&ord)
+    },
+  );
   // The options follow the primitives one by one, as in Wolfram's result.
   let args: Vec<Expr> = std::iter::once(complex)
     .chain(picture_options.into_iter().map(|(n, v)| rule(&n, v)))

@@ -3994,10 +3994,13 @@ fn order_square_free_factors(
     let key = int_coeffs_to_canonical_expr(&deflated, var);
     keyed.push((deflated.len(), key, entry.clone()));
   }
-  keyed.sort_by(|(la, ka, _), (lb, kb, _)| {
-    la.cmp(lb)
-      .then_with(|| crate::functions::list_helpers_ast::canonical_cmp(ka, kb))
-  });
+  crate::functions::list_helpers_ast::sort_by_tolerant(
+    &mut keyed,
+    |(la, ka, _), (lb, kb, _)| {
+      la.cmp(lb)
+        .then_with(|| crate::functions::list_helpers_ast::canonical_cmp(ka, kb))
+    },
+  );
   Some(keyed.into_iter().map(|(_, _, entry)| entry).collect())
 }
 
@@ -5515,7 +5518,7 @@ fn factor_inexact(
   let mut vars = std::collections::HashSet::new();
   super::simplify::collect_variables(expr, &mut vars);
   let mut vars: Vec<String> = vars.into_iter().collect();
-  vars.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::sort_by_tolerant(&mut vars, |a, b| {
     let ord = crate::functions::list_helpers_ast::compare_exprs(
       &Expr::Identifier(a.clone()),
       &Expr::Identifier(b.clone()),

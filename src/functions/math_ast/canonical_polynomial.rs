@@ -160,7 +160,9 @@ pub(super) fn plain_factor_product(args: &[Expr]) -> Option<Expr> {
   if factors.is_empty() || coeff.is_zero() || (has_sum && !coeff.is_one()) {
     return None;
   }
-  factors.sort_by(|a, b| super::arithmetic::times_factor_order(a, b));
+  crate::functions::list_helpers_ast::sort_by_tolerant(&mut factors, |a, b| {
+    super::arithmetic::times_factor_order(a, b)
+  });
   // Equal neighbors would merge into a power.
   if !factors
     .windows(2)
@@ -384,7 +386,10 @@ fn plain_call_term_order(terms: &[&Expr]) -> Option<Vec<usize>> {
     members[id] = factor.0;
   }
   let mut in_times_order: Vec<usize> = (0..members.len()).collect();
-  in_times_order.sort_by(|&a, &b| times_factor_order(members[a], members[b]));
+  crate::functions::list_helpers_ast::sort_by_tolerant(
+    &mut in_times_order,
+    |&a, &b| times_factor_order(members[a], members[b]),
+  );
   let mut times_rank = vec![0; members.len()];
   let mut rank = 0;
   for (i, &id) in in_times_order.iter().enumerate() {

@@ -14316,7 +14316,10 @@ fn solve_with_parameter_symbols(
   if calls.is_empty() {
     return None;
   }
-  calls.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+  crate::functions::list_helpers_ast::sort_by_tolerant(
+    &mut calls,
+    crate::functions::list_helpers_ast::sorting::canonical_cmp,
+  );
   let symbols: Vec<Expr> = (0..calls.len())
     .map(|i| Expr::Identifier(format!("WoxiSolveParameter{i}")))
     .collect();

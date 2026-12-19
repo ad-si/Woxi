@@ -672,7 +672,7 @@ impl ExprList {
   {
     self.invalidate_tree_cache();
     let mut v = self.to_vec();
-    v.sort_by(compare);
+    crate::functions::list_helpers_ast::sort_by_tolerant(&mut v, compare);
     self.inner = Inner::Vec(v);
   }
 

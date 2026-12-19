@@ -20757,7 +20757,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
         other => vec![other.clone()],
       };
       // Numbers lead, Infinity follows them, then the other factors.
-      factors.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+      crate::functions::list_helpers_ast::sort_by_tolerant(&mut factors, crate::functions::list_helpers_ast::sorting::canonical_cmp);
       let at = factors
         .iter()
         .position(|f| !crate::functions::predicate_ast::is_numeric_expr(f))
