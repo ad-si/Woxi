@@ -753,7 +753,8 @@ pub fn nominal_bits(precision: usize) -> usize {
 /// the precision: `N[10^40/7, 3]` rounds away 19 integer digits.
 pub fn wl_fraction_digits(bf: &astro_float::BigFloat, precision: f64) -> i64 {
   let fraction_limbs = wl_fraction_limbs(bf, precision);
-  ((64 * fraction_limbs + 1) as f64 * std::f64::consts::LOG10_2).floor() as i64
+  ((64.0 * fraction_limbs as f64 + 1.0) * std::f64::consts::LOG10_2).floor()
+    as i64
 }
 
 /// The number of 64-bit limbs below the binary point WL keeps for `bf` at
@@ -762,10 +763,12 @@ fn wl_fraction_limbs(bf: &astro_float::BigFloat, precision: f64) -> i64 {
   // `bf` is `0.1… × 2^e` (leading mantissa bit set), so it has `e` bits
   // above the binary point.
   let int_bits = bf.exponent().map_or(0, |e| e as i64);
-  let kept_bits =
-    (precision.max(0.0) * std::f64::consts::LOG2_10).ceil() as i64 + 33;
-  (kept_bits - int_bits).div_euclid(64)
-    + i64::from((kept_bits - int_bits).rem_euclid(64) != 0)
+  // Saturating: a precision such as 4.4*^30 (`4444`4444…`) leaves i64.
+  let kept_bits = ((precision.max(0.0) * std::f64::consts::LOG2_10).ceil()
+    as i64)
+    .saturating_add(33);
+  let below = kept_bits.saturating_sub(int_bits);
+  below.div_euclid(64) + i64::from(below.rem_euclid(64) != 0)
 }
 
 /// Extract an integer value from an Expr, if it is one.

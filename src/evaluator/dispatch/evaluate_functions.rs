@@ -15529,8 +15529,10 @@ fn expr_list_to_f64(list: &[Expr]) -> Option<Vec<f64>> {
 }
 
 /// Helper to extract a numeric 2D matrix from Expr::List(List(...))
+/// A rectangular numeric matrix; None for a ragged one, which the
+/// morphology passes would index out of bounds.
 fn expr_matrix_to_f64(rows: &[Expr]) -> Option<Vec<Vec<f64>>> {
-  rows
+  let matrix: Vec<Vec<f64>> = rows
     .iter()
     .map(|row| {
       if let Expr::List(cols) = row {
@@ -15539,7 +15541,9 @@ fn expr_matrix_to_f64(rows: &[Expr]) -> Option<Vec<Vec<f64>>> {
         None
       }
     })
-    .collect()
+    .collect::<Option<_>>()?;
+  let width = matrix.first().map_or(0, Vec::len);
+  matrix.iter().all(|r| r.len() == width).then_some(matrix)
 }
 
 /// Morphological operations: Opening, Closing, Erosion, Dilation

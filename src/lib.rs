@@ -8519,8 +8519,14 @@ pub(crate) fn bigfloat_shown_digits(digits: &str, prec: f64) -> usize {
     }
     _ => 1.0,
   };
-  ((prec - mantissa.log10() - 1e-9).ceil() as i64).max(1) as usize
+  // Capped: a held literal such as `1.5`10^21` claims more figures than
+  // any display could pad to (the allocation would abort the process).
+  ((prec - mantissa.log10() - 1e-9).ceil() as i64).clamp(1, MAX_SHOWN_DIGITS)
+    as usize
 }
+
+/// The most figures a typeset arbitrary-precision number is padded to.
+const MAX_SHOWN_DIGITS: i64 = 1 << 20;
 
 /// Convert a single numeric token in Wolfram backtick notation to its typeset
 /// notebook display form. Returns `None` when `token` is not a number with a

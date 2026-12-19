@@ -2213,7 +2213,17 @@ fn evaluate_expr_to_expr_uncached(
     Expr::Integer(n) => Ok(Expr::Integer(*n)),
     Expr::BigInteger(n) => Ok(Expr::BigInteger(n.clone())),
     Expr::Real(f) => Ok(Expr::Real(*f)),
-    Expr::BigFloat(d, p) => Ok(Expr::BigFloat(d.clone(), *p)),
+    Expr::BigFloat(d, p) => {
+      // A literal such as `1.5`10^21` claims a precision no memory holds;
+      // like N[x, p] it fails before anything formats or computes with it.
+      // A precision of a few million digits is far below the check.
+      if *p > 1e7 {
+        crate::evaluator::reserve_memory(
+          (*p * std::f64::consts::LOG2_10 / 8.0) as u128,
+        )?;
+      }
+      Ok(Expr::BigFloat(d.clone(), *p))
+    }
     Expr::String(s) => Ok(Expr::String(s.clone())),
     Expr::Identifier(name) => {
       // A qualified spelling of a system variable reads through to the one

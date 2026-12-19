@@ -2490,6 +2490,27 @@ pub fn compare_exprs(a: &Expr, b: &Expr) -> i64 {
     }
   }
 
+  // A power against a string, or a power of a string against any atom,
+  // orders by base and then exponent (the atom being itself^1), with the
+  // bases compared by the one string order. The rendered-form comparison
+  // below quotes strings, so it disagreed with the string-to-string order
+  // and made the order intransitive: Sort's comparator then panicked on a
+  // product of strings and their powers.
+  for (p, atom, sign) in [(a, b, 1), (b, a, -1)] {
+    if let Some((base, exp)) = power_parts(p)
+      && is_atom_expr(atom)
+      && (matches!(atom, Expr::String(_)) || matches!(base, Expr::String(_)))
+    {
+      let ord = compare_exprs(&base, atom);
+      let ord = if ord != 0 {
+        ord
+      } else {
+        compare_exprs(&exp, &Expr::Integer(1))
+      };
+      return sign * ord;
+    }
+  }
+
   // Wolfram canonical ordering: symbols and compounds are compared structurally
   // Classification: atom-like (atoms, constants, powers) sort before function calls
   let a_is_atom = is_atom_expr(a);

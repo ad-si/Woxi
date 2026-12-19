@@ -1352,3 +1352,48 @@ mod results_past_memory {
     );
   }
 }
+
+// Found by cargo-fuzz: crash inputs reduced to what they exercise.
+mod fuzz_crash_artifacts {
+  use super::*;
+
+  #[test]
+  fn product_of_strings_and_their_powers_sorts() {
+    // The factor order compared a string with a power of a string by a
+    // different string order than two strings, so it was intransitive and
+    // Rust's sort panicked on this product.
+    check(
+      "Head[Times[MovingAverage, \" &&\\n    #[[1]] != \", \" && #[[1]] != \", \", \"^2, \"] > 1 &&\\n    Abs[#~p~\", \" && #[[5]] != \", \" &&\\n    Abs[#~p~\", \"Baker\", \"}],\\nMovingAverage  #[[5]] != \", \" &&\\n    #~p~\", \" - #~~p\", \" - #~p~\", \" > #~p~\", Baker, Cooper^3, Fletch, Fletcher^3, letcher, Miller^2, Smi8th, Smith]]",
+      "Times",
+      &[],
+    );
+    check("Order[\", \"^2, \" && \"]", "1", &[]);
+    check("\"b\"^2 \"a\" x", "a*b^2*x", &[]);
+  }
+
+  #[test]
+  fn morphology_of_a_ragged_matrix_stays_unevaluated() {
+    check(
+      "Erosion[{{1, 1, 1}, {1, 1}, {1, 1, 1}}, 1]",
+      "Erosion[{{1, 1, 1}, {1, 1}, {1, 1, 1}}, 1]",
+      &[],
+    );
+    check(
+      "Erosion[{{1, 1, 1}, {1, 1, 1}}, {{1, 1}, {1}}]",
+      "Erosion[{{1, 1, 1}, {1, 1, 1}}, {{1, 1}, {1}}]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn precision_literal_past_memory() {
+    // Like N[x, p], a literal whose precision no memory holds fails
+    // before it is formatted or computed with (an overflow, then an
+    // aborting allocation).
+    for input in ["1.5`1000000000000000000000", "x - 4444`4444444400000075"] {
+      let (_, w) = eval(input);
+      assert_eq!(w, [NOMEM_MSG, SYSEXC_MSG], "messages of {input}");
+    }
+    check("Hold[1.5`1000000000000000000000]", "Hold[1.5`1.*^21]", &[]);
+  }
+}

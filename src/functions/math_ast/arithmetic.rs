@@ -8862,6 +8862,17 @@ fn sum_constant_and_rest(e: &Expr) -> Option<((f64, f64), Vec<&Expr>)> {
 }
 
 pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // Strings and their powers order as Sort orders them: the rules below
+  // are for algebraic factors, and mixing them with the string order made
+  // the comparison intransitive (and the factor sort panic).
+  {
+    let stringy = |e: &Expr| {
+      matches!(extract_base_exponent_ref(e).0.as_ref(), Expr::String(_))
+    };
+    if stringy(a) || stringy(b) {
+      return crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+    }
+  }
   // An infinity orders as the `DirectedInfinity[…]` call it is: after `x`,
   // `x^2` and `(1 + x)`, before `f[x]`.
   {

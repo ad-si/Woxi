@@ -9241,7 +9241,11 @@ fn format_real_scientific(f: f64) -> String {
 /// Format a precision value for backtick notation.
 /// Integer precisions display as "2.", non-integer as full float "2.041392685158225".
 fn format_precision(prec: f64) -> String {
-  if prec == prec.floor() {
+  // Past 10^15 the precision is shown like any machine real (`1.*^21`)
+  // rather than cast to an integer, which saturated at 2^63 - 1.
+  if prec.abs() >= 1e15 {
+    format_real(prec)
+  } else if prec == prec.floor() {
     format!("{}.", prec as i64)
   } else {
     // Format with full precision, trimming trailing zeros but keeping at least one decimal
