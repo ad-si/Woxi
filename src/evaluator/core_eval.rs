@@ -5344,6 +5344,12 @@ fn evaluate_expr_to_expr_uncached(
       // a second, wrong diagnosis.
       let mut failure_reported = false;
       let base_val = eval_part_base(base_expr)?;
+      // Indices that splice away to nothing (`{1, 2}[[Sequence[]]]`) leave
+      // `Part[expr]`, which is the object itself.
+      if indices.is_empty() {
+        PART_DEPTH.with(|d| *d.borrow_mut() -= 1);
+        return Ok(base_val);
+      }
       // Read off the base's head before the too-deep branch below consumes
       // the value: `base_val` is the whole object, and cloning it a second
       // time just to ask what its head is doubled the cost of every failing

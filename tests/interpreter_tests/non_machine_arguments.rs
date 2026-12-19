@@ -1739,3 +1739,53 @@ mod integer_polynomial_gcd_past_i128 {
     );
   }
 }
+
+// Part indices that splice away to nothing panicked on an empty index
+// list; Part[expr] with no index is the object itself.
+mod part_with_no_indices_left {
+  use super::*;
+
+  #[test]
+  fn sequence_splices_to_nothing() {
+    assert_eq!(interpret("{1, 2}[[Sequence[]]]").unwrap(), "{1, 2}");
+    assert_eq!(interpret("Hold[a][[Sequence[]]]").unwrap(), "Hold[a]");
+    assert_eq!(interpret("x = {1, 2}; x[[Sequence[]]]").unwrap(), "{1, 2}");
+    assert_eq!(interpret("{{1, 2}}[[Sequence[], 1]]").unwrap(), "{1, 2}");
+  }
+}
+
+// Fibonacci[n, x] for symbolic x nested the recurrence x*b + a without
+// expanding, a tree that grows like the Fibonacci numbers: n = 20 did not
+// finish.
+mod fibonacci_polynomial_closed_form {
+  use super::*;
+
+  #[test]
+  fn symbolic_argument() {
+    assert_eq!(
+      interpret("Table[Fibonacci[n, x], {n, 0, 6}]").unwrap(),
+      "{0, 1, x, 1 + x^2, 2*x + x^3, 1 + 3*x^2 + x^4, 3*x + 4*x^3 + x^5}"
+    );
+    assert_eq!(
+      interpret("Fibonacci[-14, x]").unwrap(),
+      "-7*x - 56*x^3 - 126*x^5 - 120*x^7 - 55*x^9 - 12*x^11 - x^13"
+    );
+    assert_eq!(
+      interpret("Fibonacci[3, a + b]").unwrap(),
+      "1 + a^2 + 2*a*b + b^2"
+    );
+  }
+
+  #[test]
+  fn high_degree_agrees_with_the_numbers() {
+    assert_eq!(
+      interpret("{Fibonacci[200, x] /. x -> 1, Fibonacci[200]}").unwrap(),
+      "{280571172992510140037611932413038677189525, \
+       280571172992510140037611932413038677189525}"
+    );
+    assert_eq!(
+      interpret("Fibonacci[-100, x] /. x -> 2").unwrap(),
+      interpret("Fibonacci[-100, 2]").unwrap()
+    );
+  }
+}
