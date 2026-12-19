@@ -32818,3 +32818,36 @@ mod exponential_factors_in_systems {
     }
   }
 }
+
+// A term that is no `c x^k` (a radical, a symbolic power, a quotient by a
+// sum, a pattern) reported the NON_POWER marker as its power, and Collect
+// built `x^NON_POWER` from it: `3/x^(85070591730234615865843651857942052863/2)`
+// for `3 Sqrt[x]`. Such terms are kept as they are.
+mod collect_non_power_terms {
+  use super::*;
+
+  #[test]
+  fn kept_as_they_are() {
+    assert_eq!(
+      interpret("Collect[Sqrt[x] + x + 2 Sqrt[x], x]").unwrap(),
+      "3*Sqrt[x] + x"
+    );
+    assert_eq!(
+      interpret("Collect[a x + b x + Sqrt[x] c, x]").unwrap(),
+      "c*Sqrt[x] + (a + b)*x"
+    );
+    assert_eq!(
+      interpret("Collect[x^y + x + a x^y, x]").unwrap(),
+      "x + x^y + a*x^y"
+    );
+    assert_eq!(
+      interpret("Collect[1/(1 + x) + x + a x, x]").unwrap(),
+      "(1 + a)*x + (1 + x)^(-1)"
+    );
+    assert_eq!(interpret("Collect[__ + x, x]").unwrap(), "x + __");
+    assert_eq!(
+      interpret("Collect[2 Sin[z] (Sqrt[x] + x + y x), x]").unwrap(),
+      "2*x*(1 + y)*Sin[z] + 2*Sqrt[x]*Sin[z]"
+    );
+  }
+}
