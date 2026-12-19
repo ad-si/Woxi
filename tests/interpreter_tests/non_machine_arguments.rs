@@ -1597,3 +1597,23 @@ mod invalid_cycles {
     );
   }
 }
+
+// A message past its three General::stop repetitions is not laid out: a
+// loop tripping one that quotes a large expression spent milliseconds per
+// iteration formatting text that went nowhere.
+mod suppressed_messages_are_not_formatted {
+  use super::*;
+
+  #[test]
+  fn repeated_message_quoting_a_large_list() {
+    let start = std::time::Instant::now();
+    let (out, w) = eval(
+      "r = Table[{i} -> i, {i, 2000}]; Do[SparseArray[r, {3}], {3000}]; \
+       {Length[$MessageList], Check[SparseArray[r, {3}], caught]}",
+    );
+    assert_eq!(out, "{4, caught}");
+    assert_eq!(w.len(), 4, "{w:?}");
+    assert!(w[3].starts_with("General::stop"), "{w:?}");
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+  }
+}

@@ -1318,6 +1318,15 @@ pub fn emit_message_with(name: &str, build: impl FnOnce() -> String) {
   emit_message(&build());
 }
 
+/// Whether a message `Head::tag` would go nowhere if emitted now: it is
+/// `Off`, dropped, or past its three `General::stop` repetitions. Its text
+/// then need not be laid out (see [`crate::syntax::format_message_pieces`]).
+pub(crate) fn message_name_is_suppressed(name: &str) -> bool {
+  message_name_is_off(name)
+    || message_name_is_dropped(name)
+    || (message_stop_count(name) >= 3 && !message_is_off("General::stop: "))
+}
+
 /// Whether `Off` covers a `Head::tag`, without a message to scan. Mirrors
 /// the tag matching in [`message_is_off`], including `Off[General::tag]`
 /// standing in for every symbol's `tag`.

@@ -22318,6 +22318,21 @@ pub enum MessagePiece<'a> {
 /// form of [`format_message_with_expr`]. Text spanning several lines has no
 /// baseline to align on, so such a message keeps its expressions flat.
 pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
+  // A message that will be suppressed is only counted, by its name: laying
+  // out the expressions it quotes cost a loop that trips it on a large
+  // object (`s[[i, j]]` on an invalid 300-rule SparseArray) milliseconds
+  // per iteration. (`Set::` messages may still be renamed to `SetDelayed::`,
+  // which counts separately, so they are always laid out.)
+  if let Some(MessagePiece::Text(first)) = pieces.first()
+    && let Some(dc) = first.find("::")
+    && let Some(colon) = first[dc + 2..].find(':')
+    && let name = &first[..dc + 2 + colon]
+    && !name.contains(' ')
+    && !name.starts_with("Set::")
+    && crate::message_name_is_suppressed(name)
+  {
+    return format!("{name}: ");
+  }
   // A call run on the parts of a compound-head expression names that
   // expression, not the placeholder it ran under.
   let restored: Vec<Option<Expr>> = pieces
