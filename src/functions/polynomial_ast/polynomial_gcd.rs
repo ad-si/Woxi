@@ -883,6 +883,35 @@ fn gcd_with_kernels_as_variables(
       .collect::<Vec<_>>(),
     _ => return None,
   };
+  // A string is a generator too, though Variables leaves it out: kept as a
+  // coefficient, it swelled every Euclidean step (seconds for a gcd of a
+  // sum of eight terms with two strings).
+  let mut kernels = kernels;
+  fn strings(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::String(s) => {
+        if !out.iter().any(|o| matches!(o, Expr::String(t) if t == s)) {
+          out.push(e.clone());
+        }
+      }
+      Expr::FunctionCall { name, args } if name != "Hold" => {
+        args.iter().for_each(|a| strings(a, out));
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        strings(left, out);
+        strings(right, out);
+      }
+      Expr::UnaryOp { operand, .. } => strings(operand, out),
+      Expr::List(items) => items.iter().for_each(|a| strings(a, out)),
+      _ => {}
+    }
+  }
+  let mut string_atoms = Vec::new();
+  for p in polys {
+    strings(p, &mut string_atoms);
+  }
+  // Kernels first: a string inside one (`f["a"]`) goes with it.
+  kernels.extend(string_atoms);
   if kernels.is_empty() {
     return None;
   }

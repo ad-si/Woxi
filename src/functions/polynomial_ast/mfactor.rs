@@ -365,6 +365,22 @@ fn gcd(a: &Poly, b: &Poly) -> Poly {
   if a.is_const() || b.is_const() {
     return Poly::one(a.nv);
   }
+  // A monomial divides the other polynomial's terms only through each
+  // variable's lowest power among them: the gcd is that monomial. The
+  // general algorithms below took seconds for a monomial against a sum
+  // in eight generators (recursing on contents variable by variable).
+  if a.t.len() == 1 || b.t.len() == 1 {
+    let (mono, other) = if a.t.len() == 1 { (a, b) } else { (b, a) };
+    let mut m = mono.t.keys().next().unwrap().clone();
+    for om in other.t.keys() {
+      for (e, &o) in m.iter_mut().zip(om) {
+        *e = (*e).min(o);
+      }
+    }
+    let mut g = Poly::zero(a.nv);
+    g.t.insert(m, Q::one());
+    return g;
+  }
   let var = (0..a.nv).find(|&v| a.deg(v) > 0 || b.deg(v) > 0).unwrap();
   // Several variables: the heuristic gcd's evaluation images grow by a
   // factor ξ^deg per variable and soon exceed its size cap, after which only

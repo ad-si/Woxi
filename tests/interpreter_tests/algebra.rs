@@ -32851,3 +32851,51 @@ mod collect_non_power_terms {
     );
   }
 }
+
+// Strings among the terms of a sum made Together, Cancel and Simplify
+// factorially slow (53 s for nine terms): PolynomialGCD read them as
+// coefficients, and the multivariate gcd of a sum and a monomial recursed
+// on contents variable by variable.
+mod gcd_with_monomials_and_strings {
+  use super::*;
+
+  #[test]
+  fn gcd_with_a_monomial_is_its_lowest_common_powers() {
+    assert_eq!(
+      interpret("PolynomialGCD[x^2 y^3 z, x y^5 + x^3 y^2]").unwrap(),
+      "x*y^2"
+    );
+    assert_eq!(
+      interpret("PolynomialGCD[4 x^2 y^3 z, 6 x y^5 + 2 x^3 y^2 + 8 x y^2 w]")
+        .unwrap(),
+      "2*x*y^2"
+    );
+    assert_eq!(
+      interpret("PolynomialGCD[6 x^2 y, 4 x y^3 + 2 x^2]").unwrap(),
+      "2*x"
+    );
+  }
+
+  #[test]
+  fn sums_with_strings_combine_quickly() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "Together[Plus[2, Pi, \"a\", Hold[\"a\"], ((\"#\"^(-2))^n)^(E^__), \
+         __, (9*b)/\"a\"^2, -\"x\", Hold[\"q\"]]]"
+      )
+      .unwrap(),
+      "(2*a^2 + a^3 + 9*b + a^2*Pi + ((#^(-2))^n)^E^__*a^2 + a^2*Hold[a] + \
+       a^2*Hold[q] - a^2*x + a^2*__)/a^2"
+    );
+    assert_eq!(
+      interpret(
+        "Simplify[Plus[2, Pi, \"a\", Hold[\"a\"], ((\"#\"^(-2))^n)^(E^__), \
+         __, (9*b)/\"a\"^2, -\"x\"]]"
+      )
+      .unwrap(),
+      "2 + Pi + a + Hold[a] + ((#^(-2))^n)^E^__ - x + __ + (9*b)/a^2"
+    );
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+  }
+}
