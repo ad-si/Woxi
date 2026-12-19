@@ -7244,6 +7244,9 @@ fn rat_literal(e: &Expr) -> Option<(i128, i128)> {
 /// a univariate polynomial with number coefficients (sums of number /
 /// k*var / k*var^n terms, or a bare monomial). Returns (var, coeffs) or
 /// None for anything else.
+/// Largest degree [`univar_rat_coeffs`] lays out as a dense list.
+const MAX_DENSE_ORDERING_DEGREE: usize = 1 << 16;
+
 fn univar_rat_coeffs(e: &Expr) -> Option<(String, Vec<(i128, i128)>)> {
   fn monomial(e: &Expr) -> Option<(Option<String>, usize, (i128, i128))> {
     if let Some(c) = rat_literal(e) {
@@ -7338,6 +7341,11 @@ fn univar_rat_coeffs(e: &Expr) -> Option<(String, Vec<(i128, i128)>)> {
         Some(existing) if *existing == v => {}
         _ => return None,
       }
+    }
+    // The coefficient list is dense: a sparse polynomial of huge degree
+    // (`a x^(10^20)`) is not one of the polynomials ordered this way.
+    if d > MAX_DENSE_ORDERING_DEGREE {
+      return None;
     }
     if coeffs.len() <= d {
       coeffs.resize(d + 1, (0, 1));

@@ -1953,3 +1953,43 @@ mod orthogonal_polynomials_past_i128 {
     );
   }
 }
+
+// Dense coefficient lists sized by the degree: `x^(10^20)` in NSolve's
+// numeric coefficient extractors and in Times' polynomial ordering
+// overflowed the allocation and panicked.
+mod huge_degree_dense_coefficients {
+  use super::*;
+
+  #[test]
+  fn nsolve_pure_power_claims_one_rule_per_root() {
+    assert_eq!(
+      eval("NSolve[x^2^63 - 2 == 0, x]").1,
+      [NOMEM_MSG, SYSEXC_MSG]
+    );
+  }
+
+  #[test]
+  fn nsolve_reals_stays_unevaluated() {
+    assert_eq!(
+      interpret("NSolve[x^2 x^10^20 == 2, x, Reals]").unwrap(),
+      "NSolve[x^100000000000000000002 == 2, x, Reals]"
+    );
+  }
+
+  #[test]
+  fn times_of_huge_degree_polynomials_does_not_panic() {
+    assert_eq!(interpret("Head[(a + x^10^20) (2 + x)]").unwrap(), "Times");
+  }
+
+  #[test]
+  fn ordinary_degrees_unchanged() {
+    assert_eq!(
+      interpret("NSolve[x^4 - 3. x + 1 == 0, x, Reals]").unwrap(),
+      "{{x -> 0.3376667656428015}, {x -> 1.3074861009619814}}"
+    );
+    assert_eq!(
+      interpret("NRoots[x^3 - 2 x + 1 == 0, x]").unwrap(),
+      "x == -1.618033988749895 || x == 0.6180339887498949 || x == 1."
+    );
+  }
+}

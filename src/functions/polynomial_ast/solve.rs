@@ -1253,23 +1253,47 @@ fn numeric_complex_coefficients(
   poly: &Expr,
   var: &str,
 ) -> Option<Vec<(f64, f64)>> {
-  let expanded = expand_and_combine(poly);
-  let degree = max_power_int(&expanded, var)?.max(0) as usize;
-  let terms = collect_additive_terms(&expanded);
-  let mut coeffs = vec![(0.0f64, 0.0f64); degree + 1];
-  for (d, slot) in coeffs.iter_mut().enumerate() {
-    for term in &terms {
-      if let Some(c) = extract_coefficient_of_power(term, var, d as i128) {
-        let c = simplify(c);
-        let (re, im) = try_eval_to_f64(&c)
-          .map(|v| (v, 0.0))
-          .or_else(|| try_extract_complex_float(&c))?;
-        slot.0 += re;
-        slot.1 += im;
-      }
+  dense_numeric_coefficients(&expand_and_combine(poly), var)
+}
+
+/// The numeric coefficients (index = degree, complex as `(re, im)`) of the
+/// expanded polynomial `expanded` in `var`, one pass over its terms. `None`
+/// when a term is not a number times a power of `var` or its degree is
+/// beyond [`super::simplify::MAX_DENSE_DEGREE`] (`x^(10^20)` has no dense
+/// coefficient list).
+fn dense_numeric_coefficients(
+  expanded: &Expr,
+  var: &str,
+) -> Option<Vec<(f64, f64)>> {
+  let terms = collect_additive_terms(expanded);
+  let mut by_degree: Vec<(usize, (f64, f64))> = Vec::with_capacity(terms.len());
+  let mut degree = 0usize;
+  for term in &terms {
+    let d = max_power_int(term, var)?;
+    if !(0..=super::simplify::MAX_DENSE_DEGREE).contains(&d) {
+      return None;
     }
+    let c = simplify(extract_coefficient_of_power(term, var, d)?);
+    let value = try_eval_to_f64(&c)
+      .map(|v| (v, 0.0))
+      .or_else(|| try_extract_complex_float(&c))?;
+    degree = degree.max(d as usize);
+    by_degree.push((d as usize, value));
+  }
+  let mut coeffs = vec![(0.0f64, 0.0f64); degree + 1];
+  for (d, (re, im)) in by_degree {
+    coeffs[d].0 += re;
+    coeffs[d].1 += im;
   }
   Some(coeffs)
+}
+
+/// [`dense_numeric_coefficients`] when every coefficient is real.
+fn dense_real_coefficients(expanded: &Expr, var: &str) -> Option<Vec<f64>> {
+  dense_numeric_coefficients(expanded, var)?
+    .into_iter()
+    .map(|(re, im)| (im == 0.0).then_some(re))
+    .collect()
 }
 
 fn complex_number_expr(re: f64, im: f64) -> Expr {
@@ -1998,19 +2022,19 @@ fn try_nsolve_pure_power(
     _ => return None,
   };
   let expanded = expand_and_combine(&poly);
-  let terms = collect_additive_terms(&expanded);
-  let degree = max_power_int(&expanded, &var)? as usize;
+  let degree = max_power_int(&expanded, &var)?;
   if degree < 3 {
     return None;
   }
-  let mut coeffs_f64 = vec![0.0f64; degree + 1];
-  for (d, slot) in coeffs_f64.iter_mut().enumerate() {
-    for term in &terms {
-      if let Some(c) = extract_coefficient_of_power(term, &var, d as i128) {
-        *slot += try_eval_to_f64(&simplify(c))?;
-      }
-    }
+  // One rule per root: x^(2^63) == 2 has more roots than fit in memory.
+  if let Err(err) = crate::evaluator::reserve_memory(
+    (degree as u128 + 1)
+      .saturating_mul(4 * std::mem::size_of::<Expr>() as u128),
+  ) {
+    return Some(Err(err));
   }
+  let degree = degree as usize;
+  let coeffs_f64 = dense_real_coefficients(&expanded, &var)?;
   if coeffs_f64[1..degree].iter().any(|c| *c != 0.0) {
     return None;
   }
@@ -2803,26 +2827,13 @@ pub fn nroots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => expanded_raw,
     }
   };
-  let terms = collect_additive_terms(&expanded);
-  let degree = match max_power_int(&expanded, &var) {
-    Some(d) if (1..=super::simplify::MAX_DENSE_DEGREE).contains(&d) => {
-      d as usize
-    }
-    _ => return Ok(unevaluated()),
-  };
-
   // Numeric f64 coefficients (index = degree).
-  let mut coeffs = vec![0.0f64; degree + 1];
-  for d in 0..=degree {
-    for term in &terms {
-      if let Some(c) = extract_coefficient_of_power(term, &var, d as i128) {
-        let val = try_eval_to_f64(&simplify(c));
-        match val {
-          Some(v) => coeffs[d] += v,
-          None => return Ok(unevaluated()),
-        }
-      }
-    }
+  let Some(coeffs) = dense_real_coefficients(&expanded, &var) else {
+    return Ok(unevaluated());
+  };
+  let degree = coeffs.len() - 1;
+  if degree == 0 {
+    return Ok(unevaluated());
   }
   if coeffs[degree].abs() < 1e-300 {
     return Ok(unevaluated());
@@ -2934,18 +2945,8 @@ fn accurate_exact_roots(
 /// The coefficients of a polynomial in `var` as f64 (index = degree), or
 /// None when one is not a number.
 fn polynomial_f64_coefficients(poly: &Expr, var: &str) -> Option<Vec<f64>> {
-  let expanded = expand_and_combine(poly);
-  let degree = max_power_int(&expanded, var).filter(|d| *d >= 1)? as usize;
-  let terms = collect_additive_terms(&expanded);
-  let mut coeffs = vec![0.0f64; degree + 1];
-  for (d, slot) in coeffs.iter_mut().enumerate() {
-    for term in &terms {
-      if let Some(c) = extract_coefficient_of_power(term, var, d as i128) {
-        *slot += try_eval_to_f64(&simplify(c))?;
-      }
-    }
-  }
-  Some(coeffs)
+  dense_real_coefficients(&expand_and_combine(poly), var)
+    .filter(|coeffs| coeffs.len() >= 2)
 }
 
 /// The roots of `a x^2 + b x + c` the way wolframscript computes them for
@@ -16454,26 +16455,9 @@ fn transcendental_root_ast(arg: &Expr) -> Result<Expr, InterpreterError> {
 /// polynomial `poly` in `var`, or `None` when one is not numeric or the
 /// leading one vanishes.
 pub(crate) fn inexact_poly_coeffs(poly: &Expr, var: &str) -> Option<Vec<f64>> {
-  let degree = match max_power_int(poly, var) {
-    Some(d) if d >= 1 => d as usize,
-    _ => return None,
-  };
-  let terms = collect_additive_terms(poly);
-  let mut coeffs = vec![0.0f64; degree + 1];
-  for term in &terms {
-    let mut matched = false;
-    for (d, slot) in coeffs.iter_mut().enumerate() {
-      if let Some(c) = extract_coefficient_of_power(term, var, d as i128) {
-        *slot += try_eval_to_f64(&simplify(c))?;
-        matched = true;
-        break;
-      }
-    }
-    if !matched {
-      return None;
-    }
-  }
-  (coeffs[degree] != 0.0 && coeffs.iter().all(|c| c.is_finite()))
+  let coeffs = dense_real_coefficients(poly, var)?;
+  let degree = coeffs.len() - 1;
+  (degree >= 1 && coeffs[degree] != 0.0 && coeffs.iter().all(|c| c.is_finite()))
     .then_some(coeffs)
 }
 
