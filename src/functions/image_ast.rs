@@ -7518,8 +7518,11 @@ pub fn random_image_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Some(other) => try_eval_to_f64(other).map(|max| (0.0, max)),
   };
-  // A range that is not real is a distribution that cannot be sampled.
-  let Some((min_val, max_val)) = range else {
+  // A range that is not real is a distribution that cannot be sampled;
+  // neither is one past the machine reals (`RandomImage[10.^400]`).
+  let Some((min_val, max_val)) =
+    range.filter(|(lo, hi)| lo.is_finite() && hi.is_finite())
+  else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "RandomImage::bddist: The specified random distribution ",
       &args[0],
@@ -7569,9 +7572,14 @@ pub fn random_image_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   use rand::RngExt;
   let channels = 1u8; // Grayscale by default (matches Wolfram)
   let len = (w as usize) * (h as usize) * (channels as usize);
+  // Interpolated rather than offset by `max - min`, which overflows for a
+  // range like {-1.*^308, 1.*^308}.
   let data: Vec<f64> = crate::with_rng(|rng| {
     (0..len)
-      .map(|_| rng.random_range(min_val..max_val))
+      .map(|_| {
+        let u: f64 = rng.random_range(0.0..1.0);
+        (1.0 - u) * min_val + u * max_val
+      })
       .collect()
   });
 

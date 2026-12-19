@@ -195,6 +195,35 @@ fn normalized_shape_radius(radius: &Expr) -> Option<Expr> {
     Expr::Integer(_) | Expr::BigInteger(_) => None,
     Expr::Real(x) if *x < 0.0 => Some(Expr::Real((-x - 1.0).max(0.0))),
     Expr::Real(_) => None,
+    // Past the machine reals (`10.^400`) the radius stays arbitrary-precision
+    // instead of overflowing to an infinite machine real.
+    Expr::BigFloat(digits, _)
+      if !crate::functions::math_ast::try_eval_to_f64(radius)
+        .is_some_and(f64::is_finite) =>
+    {
+      digits.starts_with('-').then(|| {
+        let reflected = Expr::FunctionCall {
+          name: "Max".into(),
+          args: vec![
+            Expr::FunctionCall {
+              name: "Plus".into(),
+              args: vec![
+                Expr::FunctionCall {
+                  name: "Times".into(),
+                  args: vec![Expr::Integer(-1), radius.clone()].into(),
+                },
+                Expr::Integer(-1),
+              ]
+              .into(),
+            },
+            Expr::Integer(0),
+          ]
+          .into(),
+        };
+        crate::evaluator::evaluate_expr_to_expr(&reflected)
+          .unwrap_or_else(|_| radius.clone())
+      })
+    }
     other if crate::functions::predicate_ast::is_numeric_q(other) => {
       let x = crate::functions::math_ast::try_eval_to_f64(other)?;
       Some(Expr::Real(if x < 0.0 { (-x - 1.0).max(0.0) } else { x }))
@@ -214,6 +243,20 @@ fn kernel_dims(radius: &Expr) -> Option<Vec<num_bigint::BigInt>> {
       Expr::BigInteger(n) => n.clone(),
       Expr::Real(r) if r.is_finite() => {
         num_traits::FromPrimitive::from_f64(r.round())?
+      }
+      // A radius past the machine reals (`10.^400`) rounds exactly.
+      Expr::BigFloat(..) => {
+        let rounded =
+          crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+            name: "Round".into(),
+            args: vec![e.clone()].into(),
+          })
+          .ok()?;
+        match &rounded {
+          Expr::Integer(n) => BigInt::from(*n),
+          Expr::BigInteger(n) => n.clone(),
+          _ => return None,
+        }
       }
       _ => return None,
     };

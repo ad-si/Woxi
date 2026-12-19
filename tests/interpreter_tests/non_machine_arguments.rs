@@ -994,3 +994,40 @@ mod random_array_dimensions {
     check("Dimensions[RandomChoice[{a, b}, {2, 2}]]", "{2, 2}", &[]);
   }
 }
+
+mod beyond_machine_reals {
+  use super::*;
+
+  #[test]
+  fn shape_matrix_radius() {
+    // `10.^400` is an arbitrary-precision real; it used to become an
+    // infinite machine real and overflow the matrix width.
+    for head in ["DiskMatrix", "BoxMatrix"] {
+      let (r, w) = eval(&format!("{head}[10.^400]"));
+      assert!(r.starts_with(&format!("{head}[")), "{r}");
+      assert_eq!(w.len(), 1, "{w:?}");
+      assert!(w[0].contains(&format!("{head}::size:")), "{w:?}");
+    }
+    // A precise radius that fits a machine real still draws.
+    check(
+      "DiskMatrix[1.5`30]",
+      "{{0, 0, 1, 0, 0}, {0, 1, 1, 1, 0}, {1, 1, 1, 1, 1}, {0, 1, 1, 1, 0}, \
+       {0, 0, 1, 0, 0}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn random_image_range() {
+    let (r, w) = eval("RandomImage[10.^400]");
+    assert!(r.starts_with("RandomImage["), "{r}");
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains("RandomImage::bddist:"), "{w:?}");
+    // A finite range whose width overflows a machine real samples fine.
+    check(
+      "ImageDimensions[RandomImage[{-1.*^308, 1.*^308}, {2, 3}]]",
+      "{2, 3}",
+      &[],
+    );
+  }
+}
