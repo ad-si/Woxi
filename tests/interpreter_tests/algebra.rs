@@ -4875,6 +4875,29 @@ mod together {
 mod apart {
   use super::*;
 
+  #[test]
+  fn residues_past_the_i128_range() {
+    // Found by fuzzing: the products of root differences overflowed i128
+    // (a panic in debug builds, a wrapped-around wrong residue in release).
+    assert_eq!(
+      interpret("Apart[1/((x + 1)(x - 10^20)(x + 3))]").unwrap(),
+      "1/(10000000000000000000400000000000000000003*(-100000000000000000000 + \
+       x)) - 1/(200000000000000000002*(1 + x)) + 1/(200000000000000000006*(3 \
+       + x))"
+    );
+    assert_eq!(
+      interpret("InverseLaplaceTransform[1/((s + 1)(s - 10^20)(s + 3)), s, t]")
+        .unwrap(),
+      "1/(200000000000000000006*E^(3*t)) - 1/(200000000000000000002*E^t) + \
+       E^(100000000000000000000*t)/10000000000000000000400000000000000000003"
+    );
+    // The general solver gives up instead of overflowing.
+    assert!(interpret("Apart[x/((x^2 - 10^20)(x^2 + 4))]").is_ok());
+    assert!(
+      interpret("ApartSquareFree[(x^2 + 1)/((x - 1)^2 (x + 10^20)^2)]").is_ok()
+    );
+  }
+
   // Without a variable, a multivariate expression whose denominator has a
   // single variable decomposes in it, also when that is `y[x]`.
   #[test]
