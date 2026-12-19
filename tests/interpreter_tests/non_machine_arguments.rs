@@ -1789,3 +1789,29 @@ mod fibonacci_polynomial_closed_form {
     );
   }
 }
+
+// A negative derivative order was cast to usize and differentiated
+// ~2^64 times; Derivative[-n][f] is the n-th indefinite integral.
+mod negative_derivative_order {
+  use super::*;
+
+  #[test]
+  fn indefinite_integrals() {
+    assert_eq!(interpret("Derivative[-1][Sin]").unwrap(), "-Cos[#1] & ");
+    assert_eq!(interpret("Derivative[-2][Sin]").unwrap(), "-Sin[#1] & ");
+    assert_eq!(interpret("Derivative[-1][Sin][x]").unwrap(), "-Cos[x]");
+    assert_eq!(
+      interpret("f[x_] := x^2; Derivative[-1][f]").unwrap(),
+      "#1^3/3 & "
+    );
+  }
+
+  #[test]
+  fn unknown_integrals_stay_unevaluated() {
+    assert_eq!(interpret("Derivative[-1][g]").unwrap(), "Derivative[-1][g]");
+    assert_eq!(
+      interpret("Derivative[-1][Gamma]").unwrap(),
+      "Derivative[-1][Gamma]"
+    );
+  }
+}
