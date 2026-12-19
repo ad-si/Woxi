@@ -1216,14 +1216,14 @@ mod large_a_incomplete_gamma {
 
   #[test]
   fn matches_high_precision_values() {
-    assert_close("GammaRegularized[1000000., 1000000.]", 0.49986701923912741);
+    assert_close("GammaRegularized[1000000., 1000000.]", 0.4998670192391274);
     assert_close(
       "GammaRegularized[1000000., 1003000.]",
       0.0013617406462175915,
     );
     assert_close("GammaRegularized[1000000., 998000.]", 0.9773038859932632);
-    assert_close("GammaRegularized[100000., 102846.]", 2.3974968735886508e-19);
-    assert_close("GammaRegularized[3000., 5190.89]", 7.3900162452527011e-240);
+    assert_close("GammaRegularized[100000., 102846.]", 2.397496873588651e-19);
+    assert_close("GammaRegularized[3000., 5190.89]", 7.390016245252701e-240);
     assert_close("GammaRegularized[500., 500.]", 0.49405285382923964);
     assert_close("GammaRegularized[150., 156.124]", 0.3013558624474836);
   }

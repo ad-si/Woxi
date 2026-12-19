@@ -688,16 +688,13 @@ pub fn legendre_p_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => {
       // Symbolic: build the polynomial expression
-      if let Some(expr) = legendre_polynomial_symbolic(n, &args[1]) {
-        // Evaluate so a monomial argument like `2 x` distributes `(2 x)^k`
-        // to `2^k x^k` (matching wolframscript); sum arguments stay factored.
-        // Then reduce the polynomial-over-factorial fraction to lowest terms.
-        let evaluated = crate::evaluator::evaluate_expr_to_expr(&expr)?;
-        let reduced = reduce_poly_over_integer(evaluated)?;
-        collect_or_distribute(reduced, &args[1])
-      } else {
-        Ok(unevaluated("LegendreP", args))
-      }
+      let expr = legendre_polynomial_symbolic(n, &args[1]);
+      // Evaluate so a monomial argument like `2 x` distributes `(2 x)^k`
+      // to `2^k x^k` (matching wolframscript); sum arguments stay factored.
+      // Then reduce the polynomial-over-factorial fraction to lowest terms.
+      let evaluated = crate::evaluator::evaluate_expr_to_expr(&expr)?;
+      let reduced = reduce_poly_over_integer(evaluated)?;
+      collect_or_distribute(reduced, &args[1])
     }
   }
 }
@@ -1180,12 +1177,12 @@ pub fn spherical_harmonic_y_ast(
 }
 
 /// Build the symbolic Legendre polynomial expression for P_n(x)
-fn legendre_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
+fn legendre_polynomial_symbolic(n: usize, x: &Expr) -> Expr {
   if n == 0 {
-    return Some(Expr::Integer(1));
+    return Expr::Integer(1);
   }
   if n == 1 {
-    return Some(x.clone());
+    return x.clone();
   }
 
   // n! P_n has integer coefficients; divide out their common content with
@@ -1225,9 +1222,9 @@ fn legendre_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
   };
 
   if lcm.is_one() {
-    Some(numerator)
+    numerator
   } else {
-    Some(div2(numerator, bigint_to_expr(lcm)))
+    div2(numerator, bigint_to_expr(lcm))
   }
 }
 
@@ -1833,11 +1830,8 @@ pub fn chebyshev_t_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Real(f) => Ok(Expr::Real(chebyshev_t_eval_f64(n, *f))),
     _ => {
       // Symbolic: build the polynomial expression
-      if let Some(expr) = chebyshev_t_polynomial_symbolic(n, &args[1]) {
-        crate::evaluator::evaluate_expr_to_expr(&expr)
-      } else {
-        Ok(unevaluated("ChebyshevT", args))
-      }
+      let expr = chebyshev_t_polynomial_symbolic(n, &args[1]);
+      crate::evaluator::evaluate_expr_to_expr(&expr)
     }
   }
 }
@@ -1879,16 +1873,16 @@ fn chebyshev_t_eval_f64(n: usize, x: f64) -> f64 {
 
 /// Build symbolic Chebyshev polynomial T_n(x)
 /// T_n has coefficients that can be computed via recurrence
-fn chebyshev_t_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
+fn chebyshev_t_polynomial_symbolic(n: usize, x: &Expr) -> Expr {
   // Compute coefficients: T_n(x) = Σ c_k x^k
   let coeffs = chebyshev_t_coefficients(n);
   let mut terms = integer_coefficient_terms(&coeffs, x);
 
   if terms.is_empty() {
-    return Some(Expr::Integer(0));
+    return Expr::Integer(0);
   }
   if terms.len() == 1 {
-    return Some(terms.pop().unwrap());
+    return terms.pop().unwrap();
   }
 
   // Build sum from left to right using Plus
@@ -1896,7 +1890,7 @@ fn chebyshev_t_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
   for t in terms.iter().skip(1) {
     result = plus2(result, t.clone());
   }
-  Some(result)
+  result
 }
 
 /// Compute Chebyshev T coefficients as (numerator, denominator) pairs
@@ -1971,11 +1965,8 @@ pub fn chebyshev_u_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Expr::Real(f) => Ok(Expr::Real(chebyshev_u_eval_f64(n, *f))),
     _ => {
-      if let Some(expr) = chebyshev_u_polynomial_symbolic(n, &args[1]) {
-        crate::evaluator::evaluate_expr_to_expr(&expr)
-      } else {
-        Ok(unevaluated("ChebyshevU", args))
-      }
+      let expr = chebyshev_u_polynomial_symbolic(n, &args[1]);
+      crate::evaluator::evaluate_expr_to_expr(&expr)
     }
   }
 }
@@ -2014,22 +2005,22 @@ fn chebyshev_u_eval_f64(n: usize, x: f64) -> f64 {
 }
 
 /// Build symbolic Chebyshev U polynomial
-fn chebyshev_u_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
+fn chebyshev_u_polynomial_symbolic(n: usize, x: &Expr) -> Expr {
   let coeffs = chebyshev_u_coefficients(n);
   let mut terms = integer_coefficient_terms(&coeffs, x);
 
   if terms.is_empty() {
-    return Some(Expr::Integer(0));
+    return Expr::Integer(0);
   }
   if terms.len() == 1 {
-    return Some(terms.pop().unwrap());
+    return terms.pop().unwrap();
   }
 
   let mut result = terms[0].clone();
   for t in terms.iter().skip(1) {
     result = plus2(result, t.clone());
   }
-  Some(result)
+  result
 }
 
 /// Compute Chebyshev U coefficients
@@ -2217,15 +2208,12 @@ pub fn gegenbauer_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => {
       // Symbolic: build polynomial
-      if let Some(expr) = gegenbauer_polynomial_symbolic(n, lam, &args[2]) {
-        // Evaluate so a monomial argument like `2 x` distributes `(2 x)^k`
-        // to `2^k x^k` (matching wolframscript); sum arguments stay factored.
-        // Then reduce the polynomial-over-factorial fraction to lowest terms.
-        let evaluated = crate::evaluator::evaluate_expr_to_expr(&expr)?;
-        reduce_poly_over_integer(evaluated)
-      } else {
-        Ok(unevaluated("GegenbauerC", args))
-      }
+      let expr = gegenbauer_polynomial_symbolic(n, lam, &args[2]);
+      // Evaluate so a monomial argument like `2 x` distributes `(2 x)^k`
+      // to `2^k x^k` (matching wolframscript); sum arguments stay factored.
+      // Then reduce the polynomial-over-factorial fraction to lowest terms.
+      let evaluated = crate::evaluator::evaluate_expr_to_expr(&expr)?;
+      reduce_poly_over_integer(evaluated)
     }
   }
 }
@@ -2455,7 +2443,7 @@ fn gegenbauer_polynomial_symbolic(
   n: usize,
   lam: (i128, i128),
   x: &Expr,
-) -> Option<Expr> {
+) -> Expr {
   let coeffs = gegenbauer_coefficients(n, lam);
 
   let mut terms: Vec<Expr> = Vec::new();
@@ -2477,17 +2465,17 @@ fn gegenbauer_polynomial_symbolic(
   }
 
   if terms.is_empty() {
-    return Some(Expr::Integer(0));
+    return Expr::Integer(0);
   }
   if terms.len() == 1 {
-    return Some(terms.pop().unwrap());
+    return terms.pop().unwrap();
   }
 
   let mut result = terms[0].clone();
   for t in terms.iter().skip(1) {
     result = plus2(result, t.clone());
   }
-  Some(result)
+  result
 }
 
 /// Compute Gegenbauer polynomial coefficients as (numerator, denominator) pairs
@@ -2975,26 +2963,23 @@ pub fn hermite_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Expr::Real(f) => Ok(Expr::Real(hermite_eval_f64(n, *f))),
     _ => {
-      if let Some(expr) = hermite_polynomial_symbolic(n, &args[1]) {
-        // For purely numeric x (Integer/Real/Complex combinations), expand
-        // the polynomial so `HermiteH[3, 1 + I]` collapses to `-28 + 4 I`
-        // rather than staying as `-12 (1 + I) + 8 (1 + I)^3`. Symbolic x
-        // keeps the polynomial form unchanged.
-        if is_fully_numeric_arg(&args[1]) {
-          // Expand collapses `(1 + I)^3` etc.; evaluate the result so the
-          // resulting numeric sum folds to a single number (HermiteH[3, 1/2]
-          // = -5, not the un-summed -6 + 1).
-          let expanded =
-            crate::evaluator::evaluate_function_call_ast("Expand", &[expr])?;
-          return crate::evaluator::evaluate_expr_to_expr(&expanded);
-        }
-        // Evaluate (not Expand) the substituted polynomial: a monomial argument
-        // like `2 x` distributes `(2 x)^k` to `2^k x^k` (matching wolframscript),
-        // while a sum argument like `1 + x` keeps `(1 + x)^k` factored.
-        crate::evaluator::evaluate_expr_to_expr(&expr)
-      } else {
-        Ok(unevaluated("HermiteH", args))
+      let expr = hermite_polynomial_symbolic(n, &args[1]);
+      // For purely numeric x (Integer/Real/Complex combinations), expand
+      // the polynomial so `HermiteH[3, 1 + I]` collapses to `-28 + 4 I`
+      // rather than staying as `-12 (1 + I) + 8 (1 + I)^3`. Symbolic x
+      // keeps the polynomial form unchanged.
+      if is_fully_numeric_arg(&args[1]) {
+        // Expand collapses `(1 + I)^3` etc.; evaluate the result so the
+        // resulting numeric sum folds to a single number (HermiteH[3, 1/2]
+        // = -5, not the un-summed -6 + 1).
+        let expanded =
+          crate::evaluator::evaluate_function_call_ast("Expand", &[expr])?;
+        return crate::evaluator::evaluate_expr_to_expr(&expanded);
       }
+      // Evaluate (not Expand) the substituted polynomial: a monomial argument
+      // like `2 x` distributes `(2 x)^k` to `2^k x^k` (matching wolframscript),
+      // while a sum argument like `1 + x` keeps `(1 + x)^k` factored.
+      crate::evaluator::evaluate_expr_to_expr(&expr)
     }
   }
 }
@@ -3066,22 +3051,22 @@ fn hermite_eval_f64(n: usize, x: f64) -> f64 {
 }
 
 /// Build symbolic Hermite polynomial using coefficient recurrence
-fn hermite_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
+fn hermite_polynomial_symbolic(n: usize, x: &Expr) -> Expr {
   let coeffs = hermite_coefficients(n);
   let mut terms = integer_coefficient_terms(&coeffs, x);
 
   if terms.is_empty() {
-    return Some(Expr::Integer(0));
+    return Expr::Integer(0);
   }
   if terms.len() == 1 {
-    return Some(terms.pop().unwrap());
+    return terms.pop().unwrap();
   }
 
   let mut result = terms[0].clone();
   for t in terms.iter().skip(1) {
     result = plus2(result, t.clone());
   }
-  Some(result)
+  result
 }
 
 /// Compute Hermite polynomial coefficients H_n(x) = Σ c_k x^k

@@ -7970,14 +7970,12 @@ fn eigenvectors_2x2_symbolic(
   // Discriminant: (a-d)^2 + 4bc. Past 10^12 (or on overflow) the general
   // algebraic path takes over: this one's square-free split of the
   // discriminant is trial division (`{{-10^20, 2}, {3, 4}}` overflowed it).
-  let Some((diff, disc)) = a.checked_sub(d).and_then(|diff| {
+  let (diff, disc) = a.checked_sub(d).and_then(|diff| {
     let disc = diff
       .checked_mul(diff)?
       .checked_add(b.checked_mul(c)?.checked_mul(4)?)?;
     Some((diff, disc))
-  }) else {
-    return None;
-  };
+  })?;
   if c.unsigned_abs() > 1 << 60 {
     return None;
   }
