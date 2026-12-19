@@ -3003,9 +3003,39 @@ fn fibonacci_polynomial_ast(
     return Ok(Expr::Integer(1));
   }
 
-  // Iterative recurrence: a = F_{k-2}, b = F_{k-1}, next = x*b + a.
-  // We let the regular evaluator simplify each step so that integer x
-  // collapses to a number while symbolic x builds up the polynomial.
+  // A symbolic x takes the closed form F_n(x) = Σ_k C(n-1-k, k)
+  // x^(n-1-2k), expanded: the recurrence below nests x*b + a unexpanded,
+  // and that tree grows like the Fibonacci numbers themselves
+  // (Fibonacci[20, x] did not finish).
+  if !crate::functions::predicate_ast::is_numeric_expr(x) {
+    let n = n as usize;
+    let mut terms = Vec::with_capacity(n / 2 + 1);
+    let mut c = BigInt::from(1);
+    for k in 0..=(n - 1) / 2 {
+      let power = (n - 1 - 2 * k) as i128;
+      let monomial = match power {
+        0 => Expr::Integer(1),
+        1 => x.clone(),
+        _ => Expr::FunctionCall {
+          name: "Power".into(),
+          args: vec![x.clone(), Expr::Integer(power)].into(),
+        },
+      };
+      terms.push(Expr::FunctionCall {
+        name: "Times".into(),
+        args: vec![bigint_to_expr(c.clone()), monomial].into(),
+      });
+      // C(n-2-k, k+1) = C(n-1-k, k) (n-1-2k)(n-2-2k) / ((k+1)(n-1-k)).
+      if 2 * k + 2 < n {
+        c = c * (n - 1 - 2 * k) * (n - 2 - 2 * k) / ((k + 1) * (n - 1 - k));
+      }
+    }
+    let sum = crate::evaluator::evaluate_function_call_ast("Plus", &terms)?;
+    return crate::evaluator::evaluate_function_call_ast("Expand", &[sum]);
+  }
+
+  // Iterative recurrence: a = F_{k-2}, b = F_{k-1}, next = x*b + a, which
+  // collapses to a number at every step.
   let mut a = Expr::Integer(0);
   let mut b = Expr::Integer(1);
   for _ in 2..=n {
