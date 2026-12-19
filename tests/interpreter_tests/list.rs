@@ -12982,6 +12982,20 @@ mod join_non_list {
   }
 
   #[test]
+  fn array_origin_count_differs_from_dimensions() {
+    // Found by fuzzing: more origins than dimensions indexed past the
+    // dimension list and panicked; fewer silently dropped dimensions.
+    assert_eq!(
+      interpret("Array[f, {1}, {1, 2, 3}]").unwrap(),
+      "Array[f, {1}, {1, 2, 3}]"
+    );
+    assert_eq!(
+      interpret("Array[f, {2, 2}, {1}]").unwrap(),
+      "Array[f, {2, 2}, {1}]"
+    );
+  }
+
+  #[test]
   fn array_multi_dim_with_head() {
     assert_eq!(
       interpret("Array[f, {2, 3}, 1, Plus]").unwrap(),

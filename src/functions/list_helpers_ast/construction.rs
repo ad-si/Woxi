@@ -2096,6 +2096,10 @@ pub fn array_multi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::List(items) if dims.len() == 1 && items.len() == 2 => {
         vec![build_range_indices(dims[0], &items[0], &items[1])?]
       }
+      // Per-dimension origins must name one origin per dimension.
+      Expr::List(items) if items.len() != dims.len() => {
+        return Ok(unevaluated("Array", args));
+      }
       Expr::List(items) => items
         .iter()
         .enumerate()
