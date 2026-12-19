@@ -1,5 +1,90 @@
 #[allow(unused_imports)]
 use super::*;
+use num_traits::{One, Zero};
+
+/// The integer polynomials (coefficients from the constant term up) of a
+/// three-term recurrence P_{m+1} = a_m x P_m - c_m P_{m-1}, from P_0 = 1 and
+/// the given P_1, to degree n. `step(m)` gives (a_m, c_m). Big integers
+/// throughout: the i128 versions overflowed (and gave up) from around
+/// degree 30 to 60.
+fn integer_three_term(
+  n: usize,
+  p1: Vec<BigInt>,
+  step: impl Fn(usize) -> (BigInt, BigInt),
+) -> Vec<BigInt> {
+  if n == 0 {
+    return vec![BigInt::from(1)];
+  }
+  let mut prev = vec![BigInt::from(1)];
+  let mut curr = p1;
+  for m in 1..n {
+    let (a, c) = step(m);
+    let mut next = vec![BigInt::from(0); curr.len() + 1];
+    for (j, v) in curr.iter().enumerate() {
+      next[j + 1] += &a * v;
+    }
+    for (j, v) in prev.iter().enumerate() {
+      next[j] -= &c * v;
+    }
+    prev = curr;
+    curr = next;
+  }
+  curr
+}
+
+/// The value at p/q of the same recurrence, as an integer K_n with
+/// P_n(p/q) = K_n / q^n: K_{m+1} = a_m p K_m - c_m q^2 K_{m-1}. One
+/// reduction at the end instead of a fraction reduced at every step,
+/// which made large degrees cubic.
+fn integer_three_term_at(
+  n: usize,
+  p1_at: BigInt,
+  step: impl Fn(usize) -> (BigInt, BigInt),
+  x: &(BigInt, BigInt),
+) -> BigInt {
+  let (p, q) = x;
+  if n == 0 {
+    return BigInt::from(1);
+  }
+  let q2 = q * q;
+  let mut prev = BigInt::from(1);
+  let mut curr = p1_at;
+  for m in 1..n {
+    let (a, c) = step(m);
+    let next = &a * p * &curr - &c * &q2 * &prev;
+    prev = curr;
+    curr = next;
+  }
+  curr
+}
+
+/// The nonzero terms c_k x^k of an integer polynomial, in ascending order:
+/// a bare power for c = 1, its negation for c = -1.
+fn integer_coefficient_terms(coeffs: &[BigInt], x: &Expr) -> Vec<Expr> {
+  let mut terms = Vec::new();
+  for (k, c) in coeffs.iter().enumerate() {
+    if c.is_zero() {
+      continue;
+    }
+    let x_power = match k {
+      0 => None,
+      1 => Some(x.clone()),
+      _ => Some(pow2(x.clone(), Expr::Integer(k as i128))),
+    };
+    terms.push(match x_power {
+      None => bigint_to_expr(c.clone()),
+      Some(xp) if c.is_one() => xp,
+      Some(xp) if (-c).is_one() => neg(xp),
+      Some(xp) => times2(bigint_to_expr(c.clone()), xp),
+    });
+  }
+  terms
+}
+
+/// n! as a big integer.
+fn factorial_big_usize(n: usize) -> BigInt {
+  (2..=n).fold(BigInt::from(1), |acc, k| acc * k)
+}
 
 /// Visit every additive term of a polynomial expression, flattening nested and
 /// n-ary `Plus`. Anything that is not a `Plus` is a single term.
@@ -475,20 +560,12 @@ fn jacobi_p_rational_ab(
   let mut terms: Vec<Expr> = Vec::with_capacity(n + 1);
   for s in 0..=n {
     // Denominator 2^s · s! · (n-s)!.
-    let s_fact = fact(s);
-    let ns_fact = fact(n - s);
-    let Some(den) = (1i128 << s)
-      .checked_mul(s_fact)
-      .and_then(|v| v.checked_mul(ns_fact))
-    else {
-      return Ok(call(
-        "JacobiP",
-        vec![Expr::Integer(n as i128), a.clone(), b.clone(), x.clone()],
-      ));
-    };
+    let den = (BigInt::from(1) << s)
+      * factorial_big_usize(s)
+      * factorial_big_usize(n - s);
 
     let mut factors: Vec<Expr> = Vec::new();
-    factors.push(call("Rational", vec![Expr::Integer(1), Expr::Integer(den)]));
+    factors.push(make_rational_expr(&BigInt::from(1), &den));
     // Pochhammer[1+a+s, n-s] = (1+s+a)(2+s+a)…(n+a).
     for j in 0..(n - s) {
       factors.push(plus_a((1 + s + j) as i128));
@@ -795,38 +872,29 @@ fn associated_legendre_p_ast(
 
 /// Evaluate P_n(p/q) as a rational number using the recurrence
 fn legendre_eval_rational(n: usize, x: (BigInt, BigInt)) -> (BigInt, BigInt) {
-  // BigInt throughout: the former i128 recurrence multiplied unchecked and
-  // panicked / produced wrong values for moderate n and x (LegendreP[20, 100]).
-  let (xn, xd) = x;
+  // P_n has integer coefficients over 2^n, so at x = p/q the value
+  // B_n = 2^n q^n P_n(p/q) is an integer, and the three-term recurrence
+  // (m+1) P_{m+1} = (2m+1) x P_m - m P_{m-1} becomes
+  //   B_{m+1} = (2 (2m+1) p B_m - 4 m q^2 B_{m-1}) / (m+1),
+  // an exact division. Reducing a fraction at every step instead made the
+  // whole computation cubic in n (LegendreP[10000, 1/2] took minutes).
+  let (p, q) = x;
   if n == 0 {
     return (BigInt::from(1), BigInt::from(1));
   }
   if n == 1 {
-    return (xn, xd);
+    return (p, q);
   }
-
-  let (mut prev_n, mut prev_d) = (BigInt::from(1), BigInt::from(1)); // P_0 = 1/1
-  let (mut curr_n, mut curr_d) = (xn.clone(), xd.clone()); // P_1 = x
-
+  let q2_4 = &q * &q * 4;
+  let mut prev = BigInt::from(1); // B_0
+  let mut curr = &p * 2; // B_1 = 2 p
   for m in 1..n {
-    // P_{m+1} = ((2m+1)*x*P_m - m*P_{m-1}) / (m+1)
-    let m_i = BigInt::from(m);
-
-    let term1_n = (BigInt::from(2) * &m_i + BigInt::from(1)) * &xn * &curr_n;
-    let term1_d = &xd * &curr_d;
-
-    let term2_n = &m_i * &prev_n;
-    let term2_d = prev_d.clone();
-
-    let diff_n = &term1_n * &term2_d - &term2_n * &term1_d;
-    let diff_d = &term1_d * &term2_d * (&m_i + BigInt::from(1));
-    let (next_n, next_d) = rat_reduce_bigint(&diff_n, &diff_d);
-
-    (prev_n, prev_d) = (curr_n, curr_d);
-    (curr_n, curr_d) = (next_n, next_d);
+    let next = (&curr * &p * (2 * (2 * m + 1)) - &prev * &q2_4 * m) / (m + 1);
+    prev = curr;
+    curr = next;
   }
-
-  (curr_n, curr_d)
+  let den = (BigInt::from(1) << n) * num_traits::pow::pow(q, n);
+  (curr, den)
 }
 
 /// Evaluate P_n(x) numerically using the recurrence
@@ -1120,47 +1188,35 @@ fn legendre_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
     return Some(x.clone());
   }
 
-  // Compute polynomial coefficients as rationals
-  let coeffs = legendre_coefficients(n)?;
-
-  // Find LCM of all denominators
-  let mut lcm: i128 = 1;
-  for &(_, d) in &coeffs {
-    if d != 0 {
-      lcm = lcm_i128(lcm, d);
-    }
-  }
-
-  // Build integer coefficients: int_coeff[k] = coeff[k] * lcm
-  let mut int_coeffs: Vec<i128> = Vec::new();
-  for &(cn, cd) in &coeffs {
-    int_coeffs.push(cn * (lcm / cd));
-  }
-
-  // Build the polynomial sum: int_coeff_0 + int_coeff_1*x + int_coeff_2*x^2 + ...
-  let mut terms: Vec<Expr> = Vec::new();
-  for (k, &c) in int_coeffs.iter().enumerate() {
-    if c == 0 {
-      continue;
-    }
-    let term = if k == 0 {
-      Expr::Integer(c)
-    } else {
+  // n! P_n has integer coefficients; divide out their common content with
+  // n! to leave the numerator over the least common denominator.
+  let (coeffs, den) = legendre_coefficients(n);
+  let g = coeffs.iter().fold(den.clone(), |g, c| {
+    crate::functions::math_ast::gcd_bigint(&g, c)
+  });
+  let int_coeffs: Vec<BigInt> = coeffs.iter().map(|c| c / &g).collect();
+  let lcm = den / &g;
+  let terms: Vec<Expr> = int_coeffs
+    .iter()
+    .enumerate()
+    .filter(|(_, c)| !c.is_zero())
+    .map(|(k, c)| {
+      let c_expr = bigint_to_expr(c.clone());
+      if k == 0 {
+        return c_expr;
+      }
       let x_power = if k == 1 {
         x.clone()
       } else {
         pow2(x.clone(), Expr::Integer(k as i128))
       };
-      if c == 1 {
+      if c.is_one() {
         x_power
-      } else if c == -1 {
-        times2(Expr::Integer(-1), x_power)
       } else {
-        times2(Expr::Integer(c), x_power)
+        times2(c_expr, x_power)
       }
-    };
-    terms.push(term);
-  }
+    })
+    .collect();
 
   let numerator = if terms.len() == 1 {
     terms.into_iter().next().unwrap()
@@ -1168,68 +1224,22 @@ fn legendre_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
     plus(terms)
   };
 
-  if lcm == 1 {
+  if lcm.is_one() {
     Some(numerator)
   } else {
-    Some(div2(numerator, Expr::Integer(lcm)))
+    Some(div2(numerator, bigint_to_expr(lcm)))
   }
 }
 
 /// Compute Legendre polynomial coefficients using the recurrence relation.
 /// Returns coefficients [a_0, a_1, ..., a_n] as (numerator, denominator) pairs.
-fn legendre_coefficients(n: usize) -> Option<Vec<(i128, i128)>> {
-  if n == 0 {
-    return Some(vec![(1, 1)]);
-  }
-  if n == 1 {
-    return Some(vec![(0, 1), (1, 1)]);
-  }
-
-  let mut prev = vec![(1_i128, 1_i128)]; // P_0
-  let mut curr = vec![(0_i128, 1_i128), (1_i128, 1_i128)]; // P_1
-
-  for m in 1..n {
-    let m_i = m as i128;
-    let mut next = vec![(0_i128, 1_i128); m + 2];
-
-    // (2m+1)*x*P_m(x): shift curr right by 1 and multiply by (2m+1)
-    for (k, &(cn, cd)) in curr.iter().enumerate() {
-      if cn == 0 {
-        continue;
-      }
-      let term_n = (2 * m_i + 1).checked_mul(cn)?;
-      let (nn, nd) = next[k + 1];
-      let new_n = nn.checked_mul(cd)?.checked_add(term_n.checked_mul(nd)?)?;
-      let new_d = nd.checked_mul(cd)?;
-      next[k + 1] = rat_reduce(new_n, new_d);
-    }
-
-    // -m*P_{m-1}(x)
-    for (k, &(cn, cd)) in prev.iter().enumerate() {
-      if cn == 0 {
-        continue;
-      }
-      let term_n = (-m_i).checked_mul(cn)?;
-      let (nn, nd) = next[k];
-      let new_n = nn.checked_mul(cd)?.checked_add(term_n.checked_mul(nd)?)?;
-      let new_d = nd.checked_mul(cd)?;
-      next[k] = rat_reduce(new_n, new_d);
-    }
-
-    // Divide by (m+1)
-    for coeff in &mut next {
-      if coeff.0 == 0 {
-        continue;
-      }
-      let new_d = coeff.1.checked_mul(m_i + 1)?;
-      *coeff = rat_reduce(coeff.0, new_d);
-    }
-
-    prev = curr;
-    curr = next;
-  }
-
-  Some(curr)
+fn legendre_coefficients(n: usize) -> (Vec<BigInt>, BigInt) {
+  // B_m = m! P_m has integer coefficients:
+  // B_{m+1} = (2m+1) x B_m - m^2 B_{m-1}.
+  let b = integer_three_term(n, vec![BigInt::from(0), BigInt::from(1)], |m| {
+    (BigInt::from(2 * m + 1), BigInt::from(m * m))
+  });
+  (b, factorial_big_usize(n))
 }
 
 /// LegendreQ[n, x] / LegendreQ[n, m, x] - Legendre function of the second kind.
@@ -1842,25 +1852,10 @@ fn chebyshev_t_eval_rational(
   n: usize,
   x: (BigInt, BigInt),
 ) -> (BigInt, BigInt) {
-  let (xn, xd) = x;
-  if n == 0 {
-    return (BigInt::from(1), BigInt::from(1));
-  }
-  if n == 1 {
-    return (xn, xd);
-  }
-  let mut tm1 = (BigInt::from(1), BigInt::from(1)); // T_0
-  let mut t = (xn.clone(), xd.clone()); // T_1
-  for _ in 2..=n {
-    // T_k = 2x * T_{k-1} - T_{k-2}
-    let a_n = BigInt::from(2) * &xn * &t.0;
-    let a_d = &xd * &t.1;
-    let new_n = &a_n * &tm1.1 - &tm1.0 * &a_d;
-    let new_d = &a_d * &tm1.1;
-    tm1 = t;
-    t = rat_reduce_bigint(&new_n, &new_d);
-  }
-  t
+  let p1 = x.0.clone();
+  let value =
+    integer_three_term_at(n, p1, |_| (BigInt::from(2), BigInt::from(1)), &x);
+  (value, num_traits::pow::pow(x.1, n))
 }
 
 /// Evaluate T_n(x) numerically
@@ -1886,32 +1881,8 @@ fn chebyshev_t_eval_f64(n: usize, x: f64) -> f64 {
 /// T_n has coefficients that can be computed via recurrence
 fn chebyshev_t_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
   // Compute coefficients: T_n(x) = Σ c_k x^k
-  let coeffs = chebyshev_t_coefficients(n)?;
-
-  // Build expression as sum of terms
-  let mut terms: Vec<Expr> = Vec::new();
-  for (k, (cn, cd)) in coeffs.iter().enumerate() {
-    if *cn == 0 {
-      continue;
-    }
-    let coeff = (*cn, *cd);
-    let x_power = if k == 0 {
-      None
-    } else if k == 1 {
-      Some(x.clone())
-    } else {
-      Some(pow2(x.clone(), Expr::Integer(k as i128)))
-    };
-
-    let term = match (coeff, x_power) {
-      ((c, 1), None) => Expr::Integer(c),
-      ((1, 1), Some(xp)) => xp,
-      ((-1, 1), Some(xp)) => neg(xp),
-      ((c, 1), Some(xp)) => times2(Expr::Integer(c), xp),
-      _ => return None, // Should not happen for Chebyshev (all integer coefficients)
-    };
-    terms.push(term);
-  }
+  let coeffs = chebyshev_t_coefficients(n);
+  let mut terms = integer_coefficient_terms(&coeffs, x);
 
   if terms.is_empty() {
     return Some(Expr::Integer(0));
@@ -1930,34 +1901,11 @@ fn chebyshev_t_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
 
 /// Compute Chebyshev T coefficients as (numerator, denominator) pairs
 /// T_n(x) = Σ c_k x^k where all c_k are integers (denom = 1)
-fn chebyshev_t_coefficients(n: usize) -> Option<Vec<(i128, i128)>> {
-  if n == 0 {
-    return Some(vec![(1, 1)]);
-  }
-  if n == 1 {
-    return Some(vec![(0, 1), (1, 1)]);
-  }
-
-  let mut prev: Vec<i128> = vec![1]; // T_0 coefficients
-  let mut curr: Vec<i128> = vec![0, 1]; // T_1 coefficients
-
-  for _ in 2..=n {
-    // T_{k} = 2x * T_{k-1} - T_{k-2}
-    // 2x * curr: shift coefficients right and multiply by 2
-    let mut next = vec![0i128; curr.len() + 1];
-    for (j, c) in curr.iter().enumerate() {
-      next[j + 1] = next[j + 1].checked_add(2i128.checked_mul(*c)?)?;
-    }
-    // Subtract prev
-    for (j, c) in prev.iter().enumerate() {
-      next[j] = next[j].checked_sub(*c)?;
-    }
-
-    prev = curr;
-    curr = next;
-  }
-
-  Some(curr.into_iter().map(|c| (c, 1i128)).collect())
+fn chebyshev_t_coefficients(n: usize) -> Vec<BigInt> {
+  // T_{k+1} = 2x T_k - T_{k-1}
+  integer_three_term(n, vec![BigInt::from(0), BigInt::from(1)], |_| {
+    (BigInt::from(2), BigInt::from(1))
+  })
 }
 
 /// ChebyshevU[n, x] - Chebyshev polynomial of the second kind
@@ -2040,25 +1988,10 @@ fn chebyshev_u_eval_rational(
   n: usize,
   x: (BigInt, BigInt),
 ) -> (BigInt, BigInt) {
-  let (xn, xd) = x;
-  if n == 0 {
-    return (BigInt::from(1), BigInt::from(1));
-  }
-  if n == 1 {
-    return (BigInt::from(2) * &xn, xd);
-  }
-  let mut um1 = (BigInt::from(1), BigInt::from(1)); // U_0
-  let mut u = (BigInt::from(2) * &xn, xd.clone()); // U_1
-  for _ in 2..=n {
-    // U_k = 2x * U_{k-1} - U_{k-2}
-    let a_n = BigInt::from(2) * &xn * &u.0;
-    let a_d = &xd * &u.1;
-    let new_n = &a_n * &um1.1 - &um1.0 * &a_d;
-    let new_d = &a_d * &um1.1;
-    um1 = u;
-    u = rat_reduce_bigint(&new_n, &new_d);
-  }
-  u
+  let p1 = &x.0 * 2;
+  let value =
+    integer_three_term_at(n, p1, |_| (BigInt::from(2), BigInt::from(1)), &x);
+  (value, num_traits::pow::pow(x.1, n))
 }
 
 /// Evaluate U_n(x) numerically
@@ -2082,31 +2015,8 @@ fn chebyshev_u_eval_f64(n: usize, x: f64) -> f64 {
 
 /// Build symbolic Chebyshev U polynomial
 fn chebyshev_u_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
-  let coeffs = chebyshev_u_coefficients(n)?;
-
-  let mut terms: Vec<Expr> = Vec::new();
-  for (k, (cn, cd)) in coeffs.iter().enumerate() {
-    if *cn == 0 {
-      continue;
-    }
-    let coeff = (*cn, *cd);
-    let x_power = if k == 0 {
-      None
-    } else if k == 1 {
-      Some(x.clone())
-    } else {
-      Some(pow2(x.clone(), Expr::Integer(k as i128)))
-    };
-
-    let term = match (coeff, x_power) {
-      ((c, 1), None) => Expr::Integer(c),
-      ((1, 1), Some(xp)) => xp,
-      ((-1, 1), Some(xp)) => neg(xp),
-      ((c, 1), Some(xp)) => times2(Expr::Integer(c), xp),
-      _ => return None,
-    };
-    terms.push(term);
-  }
+  let coeffs = chebyshev_u_coefficients(n);
+  let mut terms = integer_coefficient_terms(&coeffs, x);
 
   if terms.is_empty() {
     return Some(Expr::Integer(0));
@@ -2124,31 +2034,11 @@ fn chebyshev_u_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
 
 /// Compute Chebyshev U coefficients
 /// U_0 = [1], U_1 = [0, 2], U_{n+1} = 2x*U_n - U_{n-1}
-fn chebyshev_u_coefficients(n: usize) -> Option<Vec<(i128, i128)>> {
-  if n == 0 {
-    return Some(vec![(1, 1)]);
-  }
-  if n == 1 {
-    return Some(vec![(0, 1), (2, 1)]);
-  }
-
-  let mut prev: Vec<i128> = vec![1]; // U_0
-  let mut curr: Vec<i128> = vec![0, 2]; // U_1
-
-  for _ in 2..=n {
-    let mut next = vec![0i128; curr.len() + 1];
-    for (j, c) in curr.iter().enumerate() {
-      next[j + 1] = next[j + 1].checked_add(2i128.checked_mul(*c)?)?;
-    }
-    for (j, c) in prev.iter().enumerate() {
-      next[j] = next[j].checked_sub(*c)?;
-    }
-
-    prev = curr;
-    curr = next;
-  }
-
-  Some(curr.into_iter().map(|c| (c, 1i128)).collect())
+fn chebyshev_u_coefficients(n: usize) -> Vec<BigInt> {
+  // U_{k+1} = 2x U_k - U_{k-1}
+  integer_three_term(n, vec![BigInt::from(0), BigInt::from(2)], |_| {
+    (BigInt::from(2), BigInt::from(1))
+  })
 }
 
 /// GegenbauerC[n, x] - two-argument (renormalized) Gegenbauer polynomial.
@@ -2340,14 +2230,6 @@ pub fn gegenbauer_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
-fn fact(n: usize) -> i128 {
-  let mut r = 1i128;
-  for i in 2..=n {
-    r *= i as i128;
-  }
-  r
-}
-
 /// GegenbauerC[n, λ, x] for a non-negative integer n and a symbolic order λ,
 /// built from the explicit series
 ///   C_n^λ(x) = Σ_{k=0}^{⌊n/2⌋} (-1)^k · Pochhammer[λ, n-k]/(k! (n-2k)!) · (2x)^{n-2k}.
@@ -2359,21 +2241,13 @@ fn gegenbauer_symbolic_lambda(n: usize, lambda: &Expr, x: &Expr) -> Expr {
     let power = n - 2 * k; // exponent of x
     let m = n - k; // number of Pochhammer factors
     // Rational coefficient (-1)^k · 2^power / (k! · power!), reduced.
-    let mut num: i128 = if k % 2 == 0 { 1 } else { -1 };
-    num *= 1i128 << power;
-    let den = fact(k) * fact(power);
-    let (num, den) = rat_reduce(num, den);
+    let num = BigInt::from(if k % 2 == 0 { 1 } else { -1 }) << power;
+    let den = factorial_big_usize(k) * factorial_big_usize(power);
+    let coeff = make_rational_expr(&num, &den);
 
     let mut factors: Vec<Expr> = Vec::new();
-    if den == 1 {
-      if num != 1 {
-        factors.push(Expr::Integer(num));
-      }
-    } else {
-      factors.push(call(
-        "Rational",
-        vec![Expr::Integer(num), Expr::Integer(den)],
-      ));
+    if !matches!(coeff, Expr::Integer(1)) {
+      factors.push(coeff);
     }
     // Pochhammer[λ, m] = λ · (1+λ) · … · (m-1+λ).
     for i in 0..m {
@@ -2411,52 +2285,22 @@ fn gegenbauer_eval_rational(
   lam: &(BigInt, BigInt),
   x: &(BigInt, BigInt),
 ) -> (BigInt, BigInt) {
-  // BigInt throughout: the former i128 recurrence substituted 0 on overflow,
-  // corrupting GegenbauerC[20, 3, 100] (value ≈ 2.4×10^39).
-  if n == 0 {
-    return (BigInt::from(1), BigInt::from(1));
-  }
-  // C_1 = 2λx = (2*lam_n*x_n, lam_d*x_d)
-  let c1_n = BigInt::from(2) * &lam.0 * &x.0;
-  let c1_d = &lam.1 * &x.1;
-  let c1 = rat_reduce_bigint(&c1_n, &c1_d);
-  if n == 1 {
-    return c1;
-  }
-
-  let mut cm1 = (BigInt::from(1), BigInt::from(1));
-  let mut c = c1;
-
-  for k in 1..n {
-    let kk = BigInt::from(k);
-    // coeff_a = 2(k + λ) = 2*(k*lam_d + lam_n)/lam_d
-    let k_plus_lam_n = &kk * &lam.1 + &lam.0;
-    let k_plus_lam_d = &lam.1;
-    // 2*(k+λ)*x * C_k: numerator = 2 * k_plus_lam_n * x_n * c_n
-    let a_n = BigInt::from(2) * &k_plus_lam_n * &x.0 * &c.0;
-    let a_d = k_plus_lam_d * &x.1 * &c.1;
-
-    // coeff_b = (k + 2λ - 1) = (k*lam_d + 2*lam_n - lam_d)/lam_d
-    let b_n = &kk * &lam.1 + BigInt::from(2) * &lam.0 - &lam.1;
-    let b_d = &lam.1;
-
-    // b * C_{k-1}: b_n * cm1_n / (b_d * cm1_d)
-    let sub_n = &b_n * &cm1.0;
-    let sub_d = b_d * &cm1.1;
-
-    // (a - sub) / (k+1)
-    // a/a_d - sub/sub_d = (a*sub_d - sub*a_d) / (a_d * sub_d)
-    let diff_n = &a_n * &sub_d - &sub_n * &a_d;
-    let diff_d = &a_d * &sub_d;
-
-    // Divide by (k+1)
-    let new_n = diff_n;
-    let new_d = diff_d * (&kk + BigInt::from(1));
-
-    cm1 = c;
-    c = rat_reduce_bigint(&new_n, &new_d);
-  }
-  c
+  // n! s^n q^n C_n^λ(p/q) with λ = r/s, from the integer recurrence of
+  // [`gegenbauer_coefficients`] evaluated at p/q.
+  let (r, s) = lam;
+  let value = integer_three_term_at(
+    n,
+    r * &x.0 * 2,
+    |m| {
+      let sm = s * m;
+      ((&sm + r) * 2, s * m * (&sm + r * 2 - s))
+    },
+    x,
+  );
+  let den = factorial_big_usize(n)
+    * num_traits::pow::pow(s.clone(), n)
+    * num_traits::pow::pow(x.1.clone(), n);
+  (value, den)
 }
 
 /// Complex/inexact associated LegendreP via the hypergeometric form:
@@ -2612,40 +2456,24 @@ fn gegenbauer_polynomial_symbolic(
   lam: (i128, i128),
   x: &Expr,
 ) -> Option<Expr> {
-  let coeffs = gegenbauer_coefficients(n, lam)?;
+  let coeffs = gegenbauer_coefficients(n, lam);
 
   let mut terms: Vec<Expr> = Vec::new();
-  for (k, (cn, cd)) in coeffs.iter().enumerate() {
-    if *cn == 0 {
+  for (k, c) in coeffs.into_iter().enumerate() {
+    if matches!(c, Expr::Integer(0)) {
       continue;
     }
-    let x_power = if k == 0 {
-      None
-    } else if k == 1 {
-      Some(x.clone())
-    } else {
-      Some(pow2(x.clone(), Expr::Integer(k as i128)))
+    let x_power = match k {
+      0 => None,
+      1 => Some(x.clone()),
+      _ => Some(pow2(x.clone(), Expr::Integer(k as i128))),
     };
-
-    let coeff_expr = if *cd == 1 {
-      Expr::Integer(*cn)
-    } else {
-      make_rational(*cn, *cd)
-    };
-
-    let term = match x_power {
-      None => coeff_expr,
-      Some(xp) => {
-        if *cn == 1 && *cd == 1 {
-          xp
-        } else if *cn == -1 && *cd == 1 {
-          neg(xp)
-        } else {
-          times2(coeff_expr, xp)
-        }
-      }
-    };
-    terms.push(term);
+    terms.push(match (x_power, &c) {
+      (None, _) => c,
+      (Some(xp), Expr::Integer(1)) => xp,
+      (Some(xp), Expr::Integer(-1)) => neg(xp),
+      (Some(xp), _) => times2(c, xp),
+    });
   }
 
   if terms.is_empty() {
@@ -2663,74 +2491,16 @@ fn gegenbauer_polynomial_symbolic(
 }
 
 /// Compute Gegenbauer polynomial coefficients as (numerator, denominator) pairs
-fn gegenbauer_coefficients(
-  n: usize,
-  lam: (i128, i128),
-) -> Option<Vec<(i128, i128)>> {
-  if n == 0 {
-    return Some(vec![(1, 1)]);
-  }
-  if n == 1 {
-    // 2λx: coefficient of x^1 is 2λ = 2*lam_n/lam_d
-    let cn = 2i128.checked_mul(lam.0)?;
-    return Some(vec![(0, 1), rat_reduce(cn, lam.1)]);
-  }
-
-  // Store coefficients as (numerator, denominator) vectors
-  let mut prev: Vec<(i128, i128)> = vec![(1, 1)]; // C_0
-  let cn = 2i128.checked_mul(lam.0)?;
-  let mut curr: Vec<(i128, i128)> = vec![(0, 1), rat_reduce(cn, lam.1)]; // C_1
-
-  for k in 1..n {
-    let kk = k as i128;
-    // C_{k+1} = (2(k+λ)x * C_k - (k+2λ-1) * C_{k-1}) / (k+1)
-    // coeff_a = 2(k+λ) = 2*(k*lam_d + lam_n) / lam_d
-    let a_n = 2i128.checked_mul(kk.checked_mul(lam.1)?.checked_add(lam.0)?)?;
-    let a_d = lam.1;
-
-    // coeff_b = (k + 2λ - 1) = (k*lam_d + 2*lam_n - lam_d) / lam_d
-    let b_n = kk
-      .checked_mul(lam.1)?
-      .checked_add(2i128.checked_mul(lam.0)?)?
-      .checked_sub(lam.1)?;
-    let b_d = lam.1;
-
-    // 2(k+λ)x * curr: shift right and multiply by a_n/a_d
-    let mut next: Vec<(i128, i128)> = vec![(0, 1); curr.len() + 1];
-    for (j, (cn, cd)) in curr.iter().enumerate() {
-      // a_n/a_d * cn/cd = a_n*cn / (a_d*cd)
-      let nn = a_n.checked_mul(*cn)?;
-      let nd = a_d.checked_mul(*cd)?;
-      next[j + 1] = rat_reduce(nn, nd);
-    }
-
-    // Subtract b * prev
-    for (j, (pn, pd)) in prev.iter().enumerate() {
-      // Subtract b_n/b_d * pn/pd
-      let sub_n = b_n.checked_mul(*pn)?;
-      let sub_d = b_d.checked_mul(*pd)?;
-      // next[j] = next[j] - sub_n/sub_d
-      let (ref nn, ref nd) = next[j];
-      // nn/nd - sub_n/sub_d = (nn*sub_d - sub_n*nd) / (nd*sub_d)
-      let res_n = nn
-        .checked_mul(sub_d)?
-        .checked_sub(sub_n.checked_mul(*nd)?)?;
-      let res_d = nd.checked_mul(sub_d)?;
-      next[j] = rat_reduce(res_n, res_d);
-    }
-
-    // Divide by (k+1)
-    let div = kk + 1;
-    for (cn, cd) in &mut next {
-      *cd = cd.checked_mul(div)?;
-      (*cn, *cd) = rat_reduce(*cn, *cd);
-    }
-
-    prev = curr;
-    curr = next;
-  }
-
-  Some(curr)
+fn gegenbauer_coefficients(n: usize, lam: (i128, i128)) -> Vec<Expr> {
+  // With λ = r/s, G_m = m! s^m C_m^λ has integer coefficients:
+  // G_{m+1} = 2 (s m + r) x G_m - m s (s m + 2 r - s) G_{m-1}.
+  let (r, s) = (BigInt::from(lam.0), BigInt::from(lam.1));
+  let g = integer_three_term(n, vec![BigInt::from(0), &r * 2], |m| {
+    let sm = &s * m;
+    ((&sm + &r) * 2, &s * m * (&sm + &r * 2 - &s))
+  });
+  let den = factorial_big_usize(n) * num_traits::pow::pow(s, n);
+  g.iter().map(|c| make_rational_expr(c, &den)).collect()
 }
 
 /// LaguerreL[n, x] - Laguerre polynomial
@@ -2950,17 +2720,11 @@ fn generalized_laguerre_l_ast(
   // Expand n! · (that sum) into an integer-coefficient polynomial in a and x,
   // then divide by n! so the result prints as a single fraction the way
   // wolframscript does (e.g. (2 + 3 a + a^2 - 4 x - 2 a x + x^2)/2).
-  let Some(n_fact) = (1..=n as i128).try_fold(1i128, i128::checked_mul) else {
-    // n! overflows i128 (n > 20): leave unevaluated rather than risk garbage.
-    return Ok(call(
-      "LaguerreL",
-      vec![n_expr.clone(), a_expr.clone(), x_expr.clone()],
-    ));
-  };
+  let n_fact = bigint_to_expr(factorial_big_usize(n));
   let pow = |b: Expr, e: i128| pow(b, Expr::Integer(e));
   let mut sum_terms: Vec<Expr> = Vec::with_capacity(n + 1);
   for k in 0..=n {
-    let k_fact = fact(k);
+    let k_fact = bigint_to_expr(factorial_big_usize(k));
     sum_terms.push(times(vec![
       call(
         "Binomial",
@@ -2971,11 +2735,11 @@ fn generalized_laguerre_l_ast(
       ),
       pow(Expr::Integer(-1), k as i128),
       pow(x_expr.clone(), k as i128),
-      pow(Expr::Integer(k_fact), -1),
+      pow(k_fact, -1),
     ]));
   }
-  let scaled = times(vec![Expr::Integer(n_fact), plus(sum_terms)]);
-  let result = div2(call1("Expand", scaled), Expr::Integer(n_fact));
+  let scaled = times(vec![n_fact.clone(), plus(sum_terms)]);
+  let result = div2(call1("Expand", scaled), n_fact);
   crate::evaluator::evaluate_expr_to_expr(&result)
 }
 
@@ -3002,36 +2766,23 @@ fn generalized_laguerre_f64(n: usize, a: f64, x: f64) -> f64 {
 /// silently substituted 0 on overflow (`checked_mul(...).unwrap_or(0)`), so
 /// LaguerreL[30, 100] returned 0 instead of ≈ -2.4×10^38.
 fn laguerre_eval_rational(n: usize, x: (BigInt, BigInt)) -> (BigInt, BigInt) {
-  let (xn, xd) = x;
+  // E_m = m! q^m L_m(p/q) is an integer, and the recurrence
+  // (m+1) L_{m+1} = (2m+1-x) L_m - m L_{m-1} becomes
+  //   E_{m+1} = (q (2m+1) - p) E_m - m^2 q^2 E_{m-1}
+  // with no division: one reduction at the end instead of one per step.
+  let (p, q) = x;
   if n == 0 {
     return (BigInt::from(1), BigInt::from(1));
   }
-  if n == 1 {
-    return (&xd - &xn, xd);
+  let q2 = &q * &q;
+  let mut prev = BigInt::from(1);
+  let mut curr = &q - &p;
+  for m in 1..n {
+    let next = (&q * (2 * m + 1) - &p) * &curr - &q2 * (m * m) * &prev;
+    prev = curr;
+    curr = next;
   }
-
-  let mut lm1 = (BigInt::from(1), BigInt::from(1));
-  let mut l = (&xd - &xn, xd.clone());
-
-  for k in 1..n {
-    let kf = BigInt::from(k);
-    // L_{k+1} = ((2k+1-x)*L_k - k*L_{k-1}) / (k+1)
-    let coeff_n = (BigInt::from(2) * &kf + BigInt::from(1)) * &xd - &xn;
-    let coeff_d = &xd;
-
-    let a_n = &coeff_n * &l.0;
-    let a_d = coeff_d * &l.1;
-
-    let b_n = &kf * &lm1.0;
-    let b_d = &lm1.1;
-
-    let sub_n = &a_n * b_d - &b_n * &a_d;
-    let sub_d = &a_d * b_d * (&kf + BigInt::from(1));
-
-    lm1 = l;
-    l = rat_reduce_bigint(&sub_n, &sub_d);
-  }
-  l
+  (curr, factorial_big_usize(n) * num_traits::pow::pow(q, n))
 }
 
 /// Evaluate L_n(x) numerically
@@ -3208,6 +2959,20 @@ pub fn hermite_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let result = hermite_eval_big(n, &BigInt::from(*x));
       Ok(bigint_to_expr(result))
     }
+    Expr::FunctionCall { name, args: r }
+      if name == "Rational"
+        && let [Expr::Integer(p), Expr::Integer(q)] = r.as_slice() =>
+    {
+      // q^n H_n(p/q) from H_{k+1} = 2x H_k - 2k H_{k-1}.
+      let x = (BigInt::from(*p), BigInt::from(*q));
+      let value = integer_three_term_at(
+        n,
+        &x.0 * 2,
+        |k| (BigInt::from(2), BigInt::from(2 * k)),
+        &x,
+      );
+      Ok(make_rational_expr(&value, &num_traits::pow::pow(x.1, n)))
+    }
     Expr::Real(f) => Ok(Expr::Real(hermite_eval_f64(n, *f))),
     _ => {
       if let Some(expr) = hermite_polynomial_symbolic(n, &args[1]) {
@@ -3302,29 +3067,8 @@ fn hermite_eval_f64(n: usize, x: f64) -> f64 {
 
 /// Build symbolic Hermite polynomial using coefficient recurrence
 fn hermite_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
-  let coeffs = hermite_coefficients(n)?;
-
-  let mut terms: Vec<Expr> = Vec::new();
-  for (k, c) in coeffs.iter().enumerate() {
-    if *c == 0 {
-      continue;
-    }
-    let x_power = if k == 0 {
-      None
-    } else if k == 1 {
-      Some(x.clone())
-    } else {
-      Some(pow2(x.clone(), Expr::Integer(k as i128)))
-    };
-
-    let term = match x_power {
-      None => Expr::Integer(*c),
-      Some(xp) if *c == 1 => xp,
-      Some(xp) if *c == -1 => neg(xp),
-      Some(xp) => times2(Expr::Integer(*c), xp),
-    };
-    terms.push(term);
-  }
+  let coeffs = hermite_coefficients(n);
+  let mut terms = integer_coefficient_terms(&coeffs, x);
 
   if terms.is_empty() {
     return Some(Expr::Integer(0));
@@ -3341,33 +3085,11 @@ fn hermite_polynomial_symbolic(n: usize, x: &Expr) -> Option<Expr> {
 }
 
 /// Compute Hermite polynomial coefficients H_n(x) = Σ c_k x^k
-fn hermite_coefficients(n: usize) -> Option<Vec<i128>> {
-  if n == 0 {
-    return Some(vec![1]);
-  }
-  if n == 1 {
-    return Some(vec![0, 2]);
-  }
-
-  let mut prev: Vec<i128> = vec![1];
-  let mut curr: Vec<i128> = vec![0, 2];
-
-  for k in 1..n {
-    // H_{k+1} = 2x * H_k - 2k * H_{k-1}
-    let mut next = vec![0i128; curr.len() + 1];
-    for (j, c) in curr.iter().enumerate() {
-      next[j + 1] = next[j + 1].checked_add(2i128.checked_mul(*c)?)?;
-    }
-    let kf = k as i128;
-    for (j, c) in prev.iter().enumerate() {
-      next[j] = next[j].checked_sub(2i128.checked_mul(kf)?.checked_mul(*c)?)?;
-    }
-
-    prev = curr;
-    curr = next;
-  }
-
-  Some(curr)
+fn hermite_coefficients(n: usize) -> Vec<BigInt> {
+  // H_{k+1} = 2x H_k - 2k H_{k-1}
+  integer_three_term(n, vec![BigInt::from(0), BigInt::from(2)], |k| {
+    (BigInt::from(2), BigInt::from(2 * k))
+  })
 }
 
 /// Recursively rewrite `(1 - Cos[θ]^2)^(1/2)` (i.e. `Sqrt[1 - Cos[θ]^2]`)
@@ -3552,9 +3274,7 @@ pub fn zernike_r_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Coefficients as (power, integer-coefficient) for the *full* polynomial
   // Sum c_k x^(n-2k). Returns None on i128 overflow so we stay symbolic.
-  let Some(coeffs) = zernike_r_coefficients(n, m) else {
-    return Ok(unevaluated("ZernikeR", args));
-  };
+  let coeffs = zernike_r_coefficients(n, m);
 
   match &args[2] {
     Expr::Integer(x) => Ok(zernike_eval_rational(&coeffs, (*x, 1))),
@@ -3573,121 +3293,61 @@ pub fn zernike_r_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// Coefficients of R_n^m(x) as (power, integer coefficient) pairs ordered by
-/// ascending power (lowest power = m, step 2). Returns None on overflow.
-fn zernike_r_coefficients(n: i128, m: i128) -> Option<Vec<(i128, i128)>> {
-  let s = (n - m) / 2; // number of terms minus one
-  // c_0 corresponds to power n (k = 0); recurrence:
-  //   c_k = c_{k-1} * (-1) * ((n+m)/2 - k + 1) * ((n-m)/2 - k + 1)
-  //                  / ((n - k + 1) * k)
-  // c_0 = n! / (((n+m)/2)! * ((n-m)/2)!) = C(n, (n-m)/2) * C((n+m)/2, ...)
-  // Compute c_0 = multinomial n! / (a! b!) with a=(n+m)/2, b=(n-m)/2.
+/// ascending power (lowest power = m, step 2), from c_0 = C(n, (n+m)/2) at
+/// power n and
+///   c_k = -c_{k-1} ((n+m)/2 - k + 1) ((n-m)/2 - k + 1) / ((n - k + 1) k),
+/// an exact division. Big integers: the i128 version gave up (and left
+/// ZernikeR unevaluated) from about n = 70.
+fn zernike_r_coefficients(n: i128, m: i128) -> Vec<(i128, BigInt)> {
+  let s = (n - m) / 2;
   let a = i128::midpoint(n, m);
   let b = (n - m) / 2;
-  let mut c0 = zernike_multinomial(n, a, b)?;
-
-  let mut out: Vec<(i128, i128)> = Vec::with_capacity((s + 1) as usize);
-  // k = 0 term: power n.
-  out.push((n, c0));
-  let mut prev = c0;
+  let mut c = crate::functions::binomial_coeff_big(n, a);
+  let mut out: Vec<(i128, BigInt)> = Vec::with_capacity((s + 1) as usize);
+  out.push((n, c.clone()));
   for k in 1..=s {
-    // numerator factors
-    let num = prev
-      .checked_mul(a - k + 1)?
-      .checked_mul(b - k + 1)?
-      .checked_neg()?;
-    let den = (n - k + 1).checked_mul(k)?;
-    // Result is guaranteed integer.
-    c0 = num.checked_div(den)?;
-    out.push((n - 2 * k, c0));
-    prev = c0;
+    c = -(c * (a - k + 1) * (b - k + 1)) / ((n - k + 1) * k);
+    out.push((n - 2 * k, c.clone()));
   }
-  // Return ascending power order (lowest first).
   out.reverse();
-  Some(out)
+  out
 }
 
-/// n! / (a! * b!) for non-negative a, b with a + b = n. Integer result via
-/// incremental product to limit overflow. Returns None on i128 overflow.
-fn zernike_multinomial(n: i128, a: i128, b: i128) -> Option<i128> {
-  // n! / (a! b!) = C(n, a) * (n - a)! / b!  = C(n, a) since b = n - a.
-  // a + b == n here, so this is just the binomial coefficient C(n, a).
-  let _ = b;
-  let k = a.min(n - a);
-  let mut result: i128 = 1;
-  for i in 0..k {
-    result = result.checked_mul(n - i)?;
-    result = result.checked_div(i + 1)?;
-  }
-  Some(result)
-}
-
-/// Evaluate Sum c_k x^power at rational x = p/q, returning an exact Expr.
-fn zernike_eval_rational(coeffs: &[(i128, i128)], x: (i128, i128)) -> Expr {
-  let (xp, xq) = x;
-  // Accumulate as a single rational num/den.
-  let mut acc_n: i128 = 0;
-  let mut acc_d: i128 = 1;
-  let mut overflow = false;
+/// Evaluate Sum c_k x^power at rational x = p/q, returning an exact Expr:
+/// Sum c_k p^power q^(n - power) over q^n, with n the highest power.
+fn zernike_eval_rational(coeffs: &[(i128, BigInt)], x: (i128, i128)) -> Expr {
+  let (p, q) = (BigInt::from(x.0), BigInt::from(x.1));
+  let top = coeffs.iter().map(|(power, _)| *power).max().unwrap_or(0) as usize;
+  let mut num = BigInt::from(0);
   for (power, coeff) in coeffs {
-    // term = coeff * (xp/xq)^power = coeff * xp^power / xq^power
-    let Some(tn) =
-      pow_i128(xp, *power as u32).and_then(|v| v.checked_mul(*coeff))
-    else {
-      overflow = true;
-      break;
-    };
-    let Some(td) = pow_i128(xq, *power as u32) else {
-      overflow = true;
-      break;
-    };
-    // acc = acc + tn/td
-    let Some(new_n) = acc_n
-      .checked_mul(td)
-      .and_then(|a| tn.checked_mul(acc_d).map(|b| a + b))
-    else {
-      overflow = true;
-      break;
-    };
-    let Some(new_d) = acc_d.checked_mul(td) else {
-      overflow = true;
-      break;
-    };
-    (acc_n, acc_d) = rat_reduce(new_n, new_d);
+    let power = *power as usize;
+    num += coeff
+      * num_traits::pow::pow(p.clone(), power)
+      * num_traits::pow::pow(q.clone(), top - power);
   }
-  if overflow {
-    // Fall back to floating point if exact arithmetic overflows.
-    return Expr::Real(zernike_eval_f64(coeffs, xp as f64 / xq as f64));
-  }
-  make_rational(acc_n, acc_d)
-}
-
-fn pow_i128(base: i128, exp: u32) -> Option<i128> {
-  let mut result: i128 = 1;
-  for _ in 0..exp {
-    result = result.checked_mul(base)?;
-  }
-  Some(result)
+  make_rational_expr(&num, &num_traits::pow::pow(q, top))
 }
 
 /// Evaluate the polynomial at a floating-point x.
-fn zernike_eval_f64(coeffs: &[(i128, i128)], x: f64) -> f64 {
+fn zernike_eval_f64(coeffs: &[(i128, BigInt)], x: f64) -> f64 {
+  use num_traits::ToPrimitive;
   let mut acc = 0.0;
   for (power, coeff) in coeffs {
-    acc += (*coeff as f64) * x.powi(*power as i32);
+    acc += coeff.to_f64().unwrap_or(f64::NAN) * x.powi(*power as i32);
   }
   acc
 }
 
 /// Build the symbolic form x^m * (polynomial in x), matching wolframscript.
 fn zernike_r_polynomial_symbolic(
-  coeffs: &[(i128, i128)],
+  coeffs: &[(i128, BigInt)],
   m: i128,
   x: &Expr,
 ) -> Expr {
   // Factor out x^m: each term has power >= m, write inner power as (power - m).
   let mut terms: Vec<Expr> = Vec::new();
   for (power, coeff) in coeffs {
-    if *coeff == 0 {
+    if coeff.is_zero() {
       continue;
     }
     let inner = power - m;
@@ -3698,11 +3358,11 @@ fn zernike_r_polynomial_symbolic(
     } else {
       Some(pow2(x.clone(), Expr::Integer(inner)))
     };
-    let term = match (*coeff, x_power) {
-      (c, None) => Expr::Integer(c),
-      (1, Some(xp)) => xp,
-      (-1, Some(xp)) => neg(xp),
-      (c, Some(xp)) => times2(Expr::Integer(c), xp),
+    let term = match x_power {
+      None => bigint_to_expr(coeff.clone()),
+      Some(xp) if coeff.is_one() => xp,
+      Some(xp) if (-coeff).is_one() => neg(xp),
+      Some(xp) => times2(bigint_to_expr(coeff.clone()), xp),
     };
     terms.push(term);
   }

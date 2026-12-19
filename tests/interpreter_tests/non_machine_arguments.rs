@@ -1866,3 +1866,90 @@ mod factorial_power_long_products {
     );
   }
 }
+
+// Orthogonal polynomials built their coefficients in i128: from about
+// degree 30 to 70 they were left unevaluated (HermiteH[100, x],
+// LegendreP[100, x], GegenbauerC[100, 2, x], ZernikeR[100, 2, x]) or
+// panicked (JacobiP[40, 1/2, 1/3, x], GegenbauerC[80, a, x]), and the
+// exact evaluators reduced a fraction at every step, cubic in the degree.
+mod orthogonal_polynomials_past_i128 {
+  use super::*;
+
+  #[test]
+  fn high_degree_polynomials_agree_with_their_values() {
+    for f in [
+      "LegendreP[100, #] &",
+      "HermiteH[100, #] &",
+      "ChebyshevT[100, #] &",
+      "ChebyshevU[100, #] &",
+      "LaguerreL[100, #] &",
+      "GegenbauerC[100, 2, #] &",
+      "GegenbauerC[60, 1/3, #] &",
+      "ZernikeR[100, 2, #] &",
+    ] {
+      assert_eq!(
+        interpret(&format!("({f})[x] /. x -> 1/3")).unwrap(),
+        interpret(&format!("({f})[1/3]")).unwrap(),
+        "{f}"
+      );
+    }
+  }
+
+  #[test]
+  fn no_overflow_panics() {
+    for input in [
+      "Head[JacobiP[100, 1/2, 1/3, x]]",
+      "Head[GegenbauerC[80, a, x]]",
+    ] {
+      assert_eq!(interpret(input).unwrap(), "Plus", "{input}");
+    }
+    // A polynomial over 30!.
+    assert_eq!(interpret("Head[LaguerreL[30, a, x]]").unwrap(), "Times");
+    assert_eq!(
+      interpret("Head[JacobiP[40, 1/2, 1/3, 1/3]]").unwrap(),
+      "Rational"
+    );
+    assert_eq!(interpret("Head[ZernikeR[60, 4, 7/3]]").unwrap(), "Rational");
+  }
+
+  #[test]
+  fn large_degrees_at_rationals_are_fast() {
+    let start = std::time::Instant::now();
+    for f in [
+      "LegendreP",
+      "HermiteH",
+      "ChebyshevT",
+      "ChebyshevU",
+      "LaguerreL",
+    ] {
+      assert_eq!(
+        interpret(&format!("Head[{f}[4000, 1/3]]")).unwrap(),
+        "Rational",
+        "{f}"
+      );
+    }
+    assert_eq!(
+      interpret("Head[GegenbauerC[4000, 2, 1/3]]").unwrap(),
+      "Rational"
+    );
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+  }
+
+  #[test]
+  fn low_degrees_unchanged() {
+    assert_eq!(
+      interpret("Table[LegendreP[n, 1/2], {n, 0, 6}]").unwrap(),
+      "{1, 1/2, -1/8, -7/16, -37/128, 23/256, 331/1024}"
+    );
+    assert_eq!(
+      interpret("{LegendreP[4, x], HermiteH[4, x], GegenbauerC[3, 2, x]}")
+        .unwrap(),
+      "{(3 - 30*x^2 + 35*x^4)/8, 12 - 48*x^2 + 16*x^4, -12*x + 32*x^3}"
+    );
+    assert_eq!(
+      interpret("{LaguerreL[3, 1/3], HermiteH[5, -2/5], ZernikeR[4, 2, x]}")
+        .unwrap(),
+      "{13/81, -119024/3125, x^2*(-3 + 4*x^2)}"
+    );
+  }
+}
