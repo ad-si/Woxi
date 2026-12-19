@@ -1993,3 +1993,39 @@ mod huge_degree_dense_coefficients {
     );
   }
 }
+
+// Subfactorial ran a quadratic step-by-step recurrence (2 s at 10^5).
+mod subfactorial_binary_splitting {
+  use super::*;
+
+  #[test]
+  fn small_values() {
+    assert_eq!(
+      interpret("Table[Subfactorial[n], {n, 0, 12}]").unwrap(),
+      "{1, 0, 1, 2, 9, 44, 265, 1854, 14833, 133496, 1334961, 14684570, \
+       176214841}"
+    );
+  }
+
+  #[test]
+  fn matches_rounded_factorial_over_e() {
+    assert_eq!(
+      interpret(
+        "And @@ Table[Subfactorial[n] == Round[N[n!/E, 3 n + 20]], \
+         {n, {40, 97, 1001}}]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn large_argument_is_fast() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret("IntegerLength[Subfactorial[100000]]").unwrap(),
+      "456574"
+    );
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+  }
+}

@@ -941,15 +941,7 @@ pub fn subfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else if n == 1 {
       Expr::Integer(0)
     } else {
-      // Use recurrence: !n = (n-1) * (!(n-1) + !(n-2))
-      let mut prev2 = BigInt::from(1); // !0 = 1
-      let mut prev1 = BigInt::from(0); // !1 = 0
-      for i in 2..=n {
-        let current = BigInt::from(i - 1) * (&prev1 + &prev2);
-        prev2 = prev1;
-        prev1 = current;
-      }
-      bigint_to_expr(prev1)
+      bigint_to_expr(subfactorial_big(n as u64))
     };
     if is_float_input {
       // Convert integer result to Real for float inputs (matches Wolfram).
@@ -964,6 +956,35 @@ pub fn subfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     Ok(unevaluated("Subfactorial", args))
   }
+}
+
+/// !n from !m = m !(m-1) + (-1)^m, !0 = 1. Each step is the affine map
+/// D -> m D + (-1)^m; the maps of a range compose to D -> A D + B, and
+/// splitting the range in halves keeps the big multiplications balanced,
+/// where the step-by-step recurrence was quadratic in the digit count.
+fn subfactorial_big(n: u64) -> BigInt {
+  /// The composed map (A, B) of steps lo..=hi.
+  fn affine(lo: u64, hi: u64) -> (BigInt, BigInt) {
+    if hi - lo < 32 {
+      let mut a = BigInt::from(1);
+      let mut b = BigInt::from(0);
+      for m in lo..=hi {
+        a *= m;
+        b = b * m + if m % 2 == 0 { 1 } else { -1 };
+      }
+      return (a, b);
+    }
+    let mid = lo + (hi - lo) / 2;
+    let (a1, b1) = affine(lo, mid);
+    let (a2, b2) = affine(mid + 1, hi);
+    // Apply the lower half first: A2 (A1 D + B1) + B2.
+    (&a2 * a1, a2 * b1 + b2)
+  }
+  if n == 0 {
+    return BigInt::from(1);
+  }
+  let (a, b) = affine(1, n);
+  a + b
 }
 
 /// Whether `x` is a numeric quantity that is not an explicit number
