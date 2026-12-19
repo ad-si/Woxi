@@ -17,6 +17,63 @@ crate::syntax::MessagePiece::Text(" should be a list of non-negative machine-siz
   call
 }
 
+/// One dimension of a random array: a non-negative machine-sized integer.
+fn machine_dim(e: &Expr) -> Option<usize> {
+  match e {
+    Expr::Integer(n) if (0..=i128::from(i64::MAX)).contains(n) => {
+      usize::try_from(*n).ok()
+    }
+    _ => None,
+  }
+}
+
+/// The dimensions `n` or `{n1, n2, …}` given in position 2 of a Random*
+/// array generator, each a non-negative machine-sized integer and with a
+/// machine-sized product; `None` for any other spec, which the caller
+/// reports with `<Name>::array`.
+pub(crate) fn array_dims(spec: &Expr) -> Option<Vec<usize>> {
+  let dims: Vec<usize> = match spec {
+    Expr::List(items) => {
+      items.iter().map(machine_dim).collect::<Option<_>>()?
+    }
+    other => vec![machine_dim(other)?],
+  };
+  let product = dims
+    .iter()
+    .try_fold(1i64, |acc, &d| acc.checked_mul(i64::try_from(d).ok()?));
+  product.is_some().then_some(dims)
+}
+
+/// Claim the memory of a nested array of `dims` before building it, so a
+/// request no machine can satisfy (`RandomReal[1, {10^9, 10^9}]`) fails
+/// with `General::nomem` instead of aborting the process. Every list node
+/// counts, not just the leaves: `{10^18, 0}` holds no element but still
+/// 10^18 empty rows.
+pub(crate) fn reserve_array(dims: &[usize]) -> Result<(), InterpreterError> {
+  let mut nodes: u128 = 0;
+  let mut level: u128 = 1;
+  for &d in dims {
+    level = level.saturating_mul(d as u128);
+    nodes = nodes.saturating_add(level);
+  }
+  crate::evaluator::reserve_memory(
+    nodes.saturating_mul(std::mem::size_of::<Expr>() as u128),
+  )
+}
+
+/// The validated dimensions of position 2 for `name`, or the call left
+/// unevaluated after its `::array` message.
+fn checked_array_dims(
+  name: &str,
+  args: &[Expr],
+) -> Result<Result<Vec<usize>, Expr>, InterpreterError> {
+  let Some(dims) = array_dims(&args[1]) else {
+    return Ok(Err(random_array_dims_error(name, args)));
+  };
+  reserve_array(&dims)?;
+  Ok(Ok(dims))
+}
+
 /// The arguments with a dimension spec in position 2 given as whole-valued
 /// reals (`RandomReal[1, {50., 50.}]`, `n = 50.` used as a count) read as
 /// the integers they are, which Wolfram accepts; any other spec is left for
@@ -154,19 +211,9 @@ pub fn random_integer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // RandomInteger[range, n] or RandomInteger[range, {n}] or RandomInteger[range, {n, m, ...}]
       // Wolframscript accepts non-negative dimensions; `n == 0` yields an
       // empty list, `{3, 0}` yields three empty inner lists, etc.
-      let dims = match &args[1] {
-        Expr::Integer(n) if *n >= 0 => vec![*n as usize],
-        Expr::List(items) => {
-          let mut dims = Vec::new();
-          for item in items {
-            match item {
-              Expr::Integer(n) if *n >= 0 => dims.push(*n as usize),
-              _ => return Ok(random_array_dims_error("RandomInteger", args)),
-            }
-          }
-          dims
-        }
-        _ => return Ok(random_array_dims_error("RandomInteger", args)),
+      let dims = match checked_array_dims("RandomInteger", args)? {
+        Ok(dims) => dims,
+        Err(call) => return Ok(call),
       };
 
       let (min, max) = match &args[0] {
@@ -343,6 +390,7 @@ pub fn random_real_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(max) => Some((Expr::Integer(0), max.clone())),
     } && let Some(dims) = random_dims(args.get(1))
     {
+      reserve_array(&dims)?;
       return fill_with(&dims, &mut || {
         uniform_at_precision(&bounds.0, &bounds.1, p)
       });
@@ -418,19 +466,9 @@ crate::syntax::MessagePiece::Text(" for the endpoints of the uniform distributio
       // RandomReal[range, n] or RandomReal[range, {n}] or RandomReal[range, {n, m, ...}]
       // Wolframscript accepts non-negative dimensions; `n == 0` yields an
       // empty list, matching RandomInteger.
-      let dims = match &args[1] {
-        Expr::Integer(n) if *n >= 0 => vec![*n as usize],
-        Expr::List(items) => {
-          let mut dims = Vec::new();
-          for item in items {
-            match item {
-              Expr::Integer(n) if *n >= 0 => dims.push(*n as usize),
-              _ => return Ok(random_array_dims_error("RandomReal", args)),
-            }
-          }
-          dims
-        }
-        _ => return Ok(random_array_dims_error("RandomReal", args)),
+      let dims = match checked_array_dims("RandomReal", args)? {
+        Ok(dims) => dims,
+        Err(call) => return Ok(call),
       };
 
       let Some((min, max)) = range(&args[0]) else {
@@ -503,15 +541,7 @@ fn extended_precision(wp: &Expr) -> Option<f64> {
 fn random_dims(spec: Option<&Expr>) -> Option<Vec<usize>> {
   match spec {
     None => Some(Vec::new()),
-    Some(Expr::Integer(n)) if *n >= 0 => Some(vec![*n as usize]),
-    Some(Expr::List(items)) => items
-      .iter()
-      .map(|i| match i {
-        Expr::Integer(n) if *n >= 0 => Some(*n as usize),
-        _ => None,
-      })
-      .collect(),
-    _ => None,
+    Some(spec) => array_dims(spec),
   }
 }
 
@@ -690,6 +720,7 @@ pub fn random_complex_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     && let Some(dims) = random_dims(args.get(1))
   {
+    reserve_array(&dims)?;
     let part = |head: &str, e: &Expr| {
       crate::evaluator::evaluate_expr_to_expr(&call1(head, e.clone()))
     };
@@ -773,19 +804,9 @@ pub fn random_complex_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     })),
     2 => {
       // Non-negative dimensions match wolframscript; `n == 0` yields `{}`.
-      let dims = match &args[1] {
-        Expr::Integer(n) if *n >= 0 => vec![*n as usize],
-        Expr::List(items) => {
-          let mut dims = Vec::new();
-          for item in items {
-            match item {
-              Expr::Integer(n) if *n >= 0 => dims.push(*n as usize),
-              _ => return Ok(random_array_dims_error("RandomComplex", args)),
-            }
-          }
-          dims
-        }
-        _ => return Ok(random_array_dims_error("RandomComplex", args)),
+      let dims = match checked_array_dims("RandomComplex", args)? {
+        Ok(dims) => dims,
+        Err(call) => return Ok(call),
       };
 
       fn build(
@@ -1503,19 +1524,12 @@ pub fn random_choice_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     // Accept either a non-negative integer (flat list) or a list of
     // positive integers (nested array of that shape). Matches Wolfram.
-    let dims: Vec<usize> = match &args[1] {
-      Expr::Integer(n) if *n >= 0 => vec![*n as usize],
-      Expr::List(ds) if !ds.is_empty() => {
-        let mut out = Vec::with_capacity(ds.len());
-        for d in ds {
-          match d {
-            Expr::Integer(k) if *k >= 0 => out.push(*k as usize),
-            _ => return Ok(random_array_dims_error("RandomChoice", args)),
-          }
-        }
-        out
-      }
-      _ => return Ok(random_array_dims_error("RandomChoice", args)),
+    if matches!(&args[1], Expr::List(ds) if ds.is_empty()) {
+      return Ok(random_array_dims_error("RandomChoice", args));
+    }
+    let dims = match checked_array_dims("RandomChoice", args)? {
+      Ok(dims) => dims,
+      Err(call) => return Ok(call),
     };
     fn build(items: &[Expr], dims: &[usize], cdf: Option<&[f64]>) -> Expr {
       use rand::RngExt;
@@ -2406,23 +2420,19 @@ pub fn random_variate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     match &args[1] {
       // A zero count yields an empty list (matching wolframscript).
       Expr::Integer(0) => return Ok(Expr::List(vec![].into())),
-      Expr::Integer(n) if *n > 0 => Some(*n as usize),
+      Expr::Integer(_) => match checked_array_dims("RandomVariate", args)? {
+        Ok(dims) => Some(dims[0]),
+        Err(call) => return Ok(call),
+      },
       // A dimension list {d1, d2, …} produces a nested array of that shape:
       // draw prod(d) samples flat, then reshape.
-      Expr::List(dims_expr) => {
-        let mut dims = Vec::with_capacity(dims_expr.len());
-        for d in dims_expr {
-          match d {
-            Expr::Integer(k) if *k >= 0 => dims.push(*k as usize),
-            _ => return Ok(random_array_dims_error("RandomVariate", args)),
-          }
-        }
-        // Dimensions whose product overflows can never be allocated.
-        let Some(total) =
-          dims.iter().try_fold(1usize, |acc, &d| acc.checked_mul(d))
-        else {
-          return Ok(random_array_dims_error("RandomVariate", args));
+      Expr::List(_) => {
+        let dims = match checked_array_dims("RandomVariate", args)? {
+          Ok(dims) => dims,
+          Err(call) => return Ok(call),
         };
+        // `reserve_array` accepted the shape, so its product fits.
+        let total: usize = dims.iter().product();
         // A zero total means some dimension is 0; build the empty nested
         // shape directly (ArrayReshape does not reduce zero-size specs).
         if total == 0 {
@@ -3464,7 +3474,7 @@ pub fn random_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (2i128, *imax)
     }
     Expr::BigInteger(imax) if imax.sign() == num_bigint::Sign::Plus => {
-      return Ok(random_big_prime(&num_bigint::BigInt::from(2), imax, args));
+      return random_big_prime(&num_bigint::BigInt::from(2), imax, args);
     }
     Expr::Real(_) => {
       crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -3507,11 +3517,7 @@ pub fn random_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let (Some(a), Some(b)) = (big(&items[0]), big(&items[1])) else {
           return uneval();
         };
-        return Ok(random_big_prime(
-          &a.clone().min(b.clone()),
-          &a.max(b),
-          args,
-        ));
+        return random_big_prime(&a.clone().min(b.clone()), &a.max(b), args);
       }
     }
     _ => return uneval(),
@@ -3534,22 +3540,16 @@ pub fn random_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let dims: Vec<usize> = if args.len() == 2 {
     match &args[1] {
-      Expr::Integer(n) if *n > 0 => vec![*n as usize],
-      Expr::List(items) if !items.is_empty() => {
-        let mut ds = Vec::with_capacity(items.len());
-        for it in items {
-          match it {
-            Expr::Integer(n) if *n > 0 => ds.push(*n as usize),
-            _ => return posdim(),
-          }
-        }
-        ds
-      }
-      _ => return posdim(),
+      Expr::List(items) if items.is_empty() => return posdim(),
+      spec => match array_dims(spec) {
+        Some(ds) if ds.iter().all(|&d| d > 0) => ds,
+        _ => return posdim(),
+      },
     }
   } else {
     Vec::new()
   };
+  reserve_array(&dims)?;
   // Build a flat-then-nested list of `total` primes, then reshape into
   // the requested dims (skipping reshape when dims is empty/scalar or a
   // single-dim list).
@@ -3630,7 +3630,7 @@ fn random_big_prime(
   min: &num_bigint::BigInt,
   max: &num_bigint::BigInt,
   args: &[Expr],
-) -> Expr {
+) -> Result<Expr, InterpreterError> {
   use num_bigint::BigInt;
   use rand::RngExt;
   let span = max - min + BigInt::from(1);
@@ -3664,20 +3664,18 @@ fn random_big_prime(
       return crate::functions::math_ast::bigint_to_expr(candidate);
     }
   };
-  let dims: Vec<i128> = match args.get(1) {
-    None => return prime(),
-    Some(Expr::Integer(n)) if *n > 0 => vec![*n],
-    Some(Expr::List(ds))
-      if !ds.is_empty()
-        && ds.iter().all(|d| matches!(d, Expr::Integer(n) if *n > 0)) =>
-    {
-      ds.iter()
-        .map(|d| if let Expr::Integer(n) = d { *n } else { 0 })
-        .collect()
+  let dims = match args.get(1) {
+    None => return Ok(prime()),
+    Some(Expr::List(ds)) if ds.is_empty() => {
+      return Ok(unevaluated("RandomPrime", args));
     }
-    _ => return unevaluated("RandomPrime", args),
+    Some(spec) => match array_dims(spec) {
+      Some(ds) if ds.iter().all(|&d| d > 0) => ds,
+      _ => return Ok(unevaluated("RandomPrime", args)),
+    },
   };
-  fn nested(dims: &[i128], prime: &dyn Fn() -> Expr) -> Expr {
+  reserve_array(&dims)?;
+  fn nested(dims: &[usize], prime: &dyn Fn() -> Expr) -> Expr {
     match dims.split_first() {
       None => prime(),
       Some((n, rest)) => Expr::List(
@@ -3688,7 +3686,7 @@ fn random_big_prime(
       ),
     }
   }
-  nested(&dims, &prime)
+  Ok(nested(&dims, &prime))
 }
 
 /// Collect all primes in [min, max] (for small ranges)

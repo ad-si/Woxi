@@ -900,3 +900,97 @@ mod display {
     );
   }
 }
+
+mod random_array_dimensions {
+  use super::*;
+
+  fn array_message(head: &str, dims: &str, call: &str) -> String {
+    format!(
+      "{head}::array: The array dimensions {dims} given in position 2 of \
+       {call} should be a list of non-negative machine-sized integers \
+       giving the dimensions for the result."
+    )
+  }
+
+  #[test]
+  fn non_machine_dimension_is_reported() {
+    // A dimension past 2^63 used to overflow the allocation and panic.
+    for head in ["RandomReal", "RandomInteger", "RandomComplex"] {
+      let call = format!("{head}[1, 100000000000000000000]");
+      check(
+        &format!("{head}[1, 10^20]"),
+        &call,
+        &[&array_message(head, "100000000000000000000", &call)],
+      );
+    }
+    let call = "RandomChoice[{1, 2}, {2, 100000000000000000000}]";
+    check(
+      "RandomChoice[{1, 2}, {2, 10^20}]",
+      call,
+      &[&array_message(
+        "RandomChoice",
+        "{2, 100000000000000000000}",
+        call,
+      )],
+    );
+    let call = "RandomVariate[NormalDistribution[0, 1], 100000000000000000000]";
+    check(
+      "RandomVariate[NormalDistribution[], 10^20]",
+      call,
+      &[&array_message(
+        "RandomVariate",
+        "100000000000000000000",
+        call,
+      )],
+    );
+  }
+
+  #[test]
+  fn non_machine_element_count_is_reported() {
+    // Each dimension is machine-sized, their product is not.
+    let call = "RandomReal[1, {10000000000, 10000000000}]";
+    check(
+      "RandomReal[1, {10^10, 10^10}]",
+      call,
+      &[&array_message(
+        "RandomReal",
+        "{10000000000, 10000000000}",
+        call,
+      )],
+    );
+  }
+
+  #[test]
+  fn random_prime_non_machine_dimension() {
+    check(
+      "RandomPrime[100, 10^20]",
+      "RandomPrime[100, 100000000000000000000]",
+      &["RandomPrime::posdim: The dimensions parameter \
+         100000000000000000000 is expected to be a positive integer or a \
+         list of positive integers."],
+    );
+  }
+
+  #[test]
+  fn machine_dimension_past_physical_memory() {
+    // Machine-sized but unallocatable: aborted like any request for more
+    // memory than the machine has, instead of killing the process.
+    for input in [
+      "RandomInteger[1, 2^40]",
+      "RandomReal[1, {2^31, 2^31}]",
+      "RandomInteger[1, {2^62, 0}]",
+      "RandomPrime[{10^30, 10^31}, 2^50]",
+    ] {
+      let r = interpret_with_stdout(input).unwrap();
+      assert_eq!(r.warnings, [NOMEM_MSG, SYSEXC_MSG], "{input}");
+    }
+  }
+
+  #[test]
+  fn ordinary_dimensions_still_work() {
+    check("Dimensions[RandomReal[1, {2, 3}]]", "{2, 3}", &[]);
+    check("RandomReal[1, {3, 0}]", "{{}, {}, {}}", &[]);
+    check("Length[RandomPrime[{10^30, 10^31}, 2]]", "2", &[]);
+    check("Dimensions[RandomChoice[{a, b}, {2, 2}]]", "{2, 2}", &[]);
+  }
+}
