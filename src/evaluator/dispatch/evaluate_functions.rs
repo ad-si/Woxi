@@ -8997,7 +8997,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     {
       let n = vertices.len();
       // A tree has exactly n-1 edges and is connected
-      if edges.len() != n - 1 {
+      if edges.len() + 1 != n {
         return Ok(bool_expr(false));
       }
       // Check connectivity via BFS/DFS

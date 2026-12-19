@@ -10100,6 +10100,13 @@ mod batch_unevaluated_wrappers_2 {
     assert_eq!(interpret("TreeGraphQ[StarGraph[4]]").unwrap(), "True");
   }
   #[test]
+  fn tree_graph_q_null_graph() {
+    // Found by fuzzing: the edge count n - 1 underflowed for no vertices.
+    assert_eq!(interpret("TreeGraphQ[{}]").unwrap(), "False");
+    assert_eq!(interpret("TreeGraphQ[Graph[{}, {}]]").unwrap(), "False");
+    assert_eq!(interpret("TreeGraphQ[Graph[{1}, {}]]").unwrap(), "True");
+  }
+  #[test]
   fn tree_graph_q_cycle() {
     assert_eq!(interpret("TreeGraphQ[CompleteGraph[3]]").unwrap(), "False");
   }
