@@ -2653,11 +2653,12 @@ pub fn dispatch_list_operations(
       }
       if let Expr::List(items) = &args[1]
         && let Some(n) = match &args[2] {
-          Expr::Integer(n) => Some(*n as usize),
+          // A negative width stays unevaluated (it used to wrap around).
+          Expr::Integer(n) if *n >= 0 => usize::try_from(*n).ok(),
           // A single-element window spec {r} is the same as the scalar r for
           // a one-dimensional list, matching wolframscript.
           Expr::List(spec) if spec.len() == 1 => match &spec[0] {
-            Expr::Integer(r) if *r >= 0 => Some(*r as usize),
+            Expr::Integer(r) if *r >= 0 => usize::try_from(*r).ok(),
             _ => None,
           },
           _ => None,
@@ -2666,14 +2667,23 @@ pub fn dispatch_list_operations(
         let items: Vec<Expr> = items.iter().cloned().collect();
         let windows = match args.get(3) {
           None => {
-            if n + 1 > items.len() {
+            if n >= items.len() {
               return Some(Ok(Expr::List(vec![].into())));
             }
             (0..(items.len() - n))
               .map(|i| items[i..=(i + n)].to_vec())
               .collect()
           }
-          Some(padding) => moving_map_padded_windows(&items, n, padding)?,
+          Some(padding) => {
+            // One window of n + 1 elements per input position.
+            if let Err(e) = crate::evaluator::reserve_nested_array(&[
+              items.len(),
+              n.saturating_add(1),
+            ]) {
+              return Some(Err(e));
+            }
+            moving_map_padded_windows(&items, n, padding)?
+          }
         };
         let f = &args[0];
         let mut results = Vec::new();

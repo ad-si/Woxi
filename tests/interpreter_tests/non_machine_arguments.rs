@@ -1257,3 +1257,98 @@ mod large_a_incomplete_gamma {
     );
   }
 }
+
+// Sizes that only fail when their result is built: the memory is claimed
+// first, so they end in General::nomem instead of a capacity overflow (or an
+// enumeration that would never finish).
+mod results_past_memory {
+  use super::*;
+
+  fn nomem(input: &str) {
+    let (_, w) = eval(input);
+    assert_eq!(w, [NOMEM_MSG, SYSEXC_MSG], "messages of {input}");
+  }
+
+  #[test]
+  fn group_enumerations() {
+    nomem("GroupElements[CyclicGroup[2^63]]");
+    nomem("GroupElements[DihedralGroup[2^63]]");
+    nomem("GroupElements[SymmetricGroup[25]]");
+    nomem("GroupElements[CyclicGroup[10^6]]");
+    nomem("GroupElements[AbelianGroup[{2^62, 2^62}]]");
+    nomem("GroupMultiplicationTable[CyclicGroup[2^63]]");
+    nomem("CycleIndexPolynomial[CyclicGroup[2^63], x]");
+    nomem("GroupStabilizer[CyclicGroup[2^63], {1}]");
+    // Small groups are unaffected.
+    check(
+      "GroupMultiplicationTable[CyclicGroup[3]]",
+      "{{1, 2, 3}, {2, 3, 1}, {3, 1, 2}}",
+      &[],
+    );
+    check(
+      "GroupMultiplicationTable[AbelianGroup[{2, 2}]]",
+      "{{1, 2, 3, 4}, {2, 1, 4, 3}, {3, 4, 1, 2}, {4, 3, 2, 1}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn padding() {
+    nomem("PadLeft[{1, 2}, 2^63 - 1]");
+    nomem("PadLeft[{{1, 2}, {3, 4}}, {2^63 - 1, 3}]");
+    // A negative length pads on the other side, to the same size.
+    nomem("PadRight[{1, 2}, -2^62]");
+    nomem("PadLeft[{1, 2, 3}, 2^62, \"Periodic\"]");
+    check(
+      "PadLeft[{{1, 2}, {3, 4}}, {2^63, 3}]",
+      "PadLeft[{{1, 2}, {3, 4}}, {9223372036854775808, 3}]",
+      &[
+        "PadLeft::ilsm: List of machine-sized integers expected at position \
+         2 in PadLeft[{{1, 2}, {3, 4}}, {9223372036854775808, 3}].",
+      ],
+    );
+    check("PadRight[{1, 2}, -3]", "{0, 1, 2}", &[]);
+  }
+
+  #[test]
+  fn moving_map_windows() {
+    nomem("MovingMap[Total, {1, 2, 3, 5}, 2^62, 0]");
+    nomem("MovingMap[Identity, {1, 2, 3, 5}, 2^63, \"Periodic\"]");
+    // A negative width used to wrap around to a huge one.
+    check(
+      "MovingMap[Total, {1, 2, 3, 5}, -1]",
+      "MovingMap[Total, {1, 2, 3, 5}, -1]",
+      &[],
+    );
+    check("MovingMap[Total, {1, 2, 3, 5}, 3]", "{11}", &[]);
+  }
+
+  #[test]
+  fn standard_simplex() {
+    nomem("RegionCentroid[Simplex[2^63]]");
+    nomem("RegionBounds[Simplex[2^63]]");
+    check(
+      "RegionEmbeddingDimension[Simplex[2^63]]",
+      "9223372036854775808",
+      &[],
+    );
+    // 1/n! past the i128 range.
+    check(
+      "RegionMeasure[Simplex[40]]",
+      "1/815915283247897734345611269596115894272000000000",
+      &[],
+    );
+    check(
+      "RegionMoment[Triangle[{{1, 0}, {2, 0}, {0, 1}}], {12, 12}]",
+      "8191/1757701400",
+      &[],
+    );
+    check(
+      "RegionMoment[Rectangle[{1, 1}, {2, 3}], {2^126, 2^126}]",
+      "RegionMoment[Rectangle[{1, 1}, {2, 3}], \
+       {85070591730234615865843651857942052864, \
+       85070591730234615865843651857942052864}]",
+      &[],
+    );
+  }
+}

@@ -1889,11 +1889,19 @@ pub fn dispatch_complex_and_special(
       ));
     }
     "RegionBounds" if args.len() == 1 => {
-      return Some(Ok(compute_region_bounds(strip_region_wrapper(&args[0]))));
+      let region = strip_region_wrapper(&args[0]);
+      if let Err(e) = claim_region_bounds(region) {
+        return Some(Err(e));
+      }
+      return Some(Ok(compute_region_bounds(region)));
     }
     "RegionBounds" if args.len() == 2 => {
+      let region = strip_region_wrapper(&args[0]);
+      if let Err(e) = claim_region_bounds(region) {
+        return Some(Err(e));
+      }
       return Some(Ok(
-        compute_region_bounds_typed(strip_region_wrapper(&args[0]), &args[1])
+        compute_region_bounds_typed(region, &args[1])
           .unwrap_or_else(|| unevaluated("RegionBounds", args)),
       ));
     }
@@ -13935,16 +13943,22 @@ fn compute_region_measure(expr: &Expr) -> Result<Expr, InterpreterError> {
           && let Expr::Integer(n) = &args[0]
           && *n >= 1
         {
-          return Ok(crate::functions::math_ast::make_rational(
-            1,
-            factorial_small(*n as usize),
+          return crate::evaluator::evaluate_expr_to_expr(&div2(
+            Expr::Integer(1),
+            Expr::FunctionCall {
+              name: "Factorial".to_string(),
+              args: vec![args[0].clone()].into(),
+            },
           ));
         }
         if args.len() == 1
           && let Expr::List(pts) = &args[0]
           && let Some(edges) = simplex_edges(pts)
         {
-          return det_measure(edges, factorial_small(pts.len() - 1));
+          return match factorial_small(pts.len() - 1) {
+            Some(f) => det_measure(edges, f),
+            None => unevaluated(),
+          };
         }
         return unevaluated();
       }
@@ -14111,6 +14125,10 @@ fn compute_region_dimension(expr: &Expr) -> Result<Expr, InterpreterError> {
 fn compute_region_embedding_dimension(expr: &Expr) -> Expr {
   if let Expr::FunctionCall { name, args } = expr {
     match name.as_str() {
+      // The standard n-simplex lives in n dimensions.
+      "Simplex" if matches!(args.as_slice(), [Expr::Integer(n)] if *n >= 1) => {
+        return args[0].clone();
+      }
       "StadiumShape" if stadium_parts(args).is_some() => {
         return Expr::Integer(2);
       }
@@ -14225,6 +14243,20 @@ fn compute_region_bounds_typed(region: &Expr, kind: &Expr) -> Option<Expr> {
     }
     _ => None,
   }
+}
+
+/// Claims the memory of a region's bounds when its dimension is given as a
+/// number (`Simplex[n]`), so `Simplex[2^63]` fails with General::nomem.
+fn claim_region_bounds(expr: &Expr) -> Result<(), InterpreterError> {
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Simplex"
+    && let [Expr::Integer(n)] = args.as_slice()
+    && *n >= 1
+  {
+    let n = usize::try_from(*n).unwrap_or(usize::MAX);
+    crate::evaluator::reserve_nested_array(&[n, 2])?;
+  }
+  Ok(())
 }
 
 /// Compute the axis-aligned bounding box of a geometric region as a list of
@@ -14835,13 +14867,9 @@ fn simplex_edges(pts: &[Expr]) -> Option<Vec<Expr>> {
   )
 }
 
-/// `n!` as an `i128` for small `n`.
-fn factorial_small(n: usize) -> i128 {
-  let mut r = 1i128;
-  for i in 2..=n {
-    r *= i as i128;
-  }
-  r
+/// `n!` as an `i128`; None from 34! on, which leaves its range.
+fn factorial_small(n: usize) -> Option<i128> {
+  (2..=n).try_fold(1i128, |r, i| r.checked_mul(i as i128))
 }
 
 /// Decompose Parallelogram arguments into (base point, v1, v2), applying the
@@ -15067,7 +15095,8 @@ fn compute_region_moment(
     );
     return unevaluated();
   };
-  if powers.iter().sum::<i128>() > 24 {
+  // Saturating: the sum of indices such as {2^126, 2^126} overflowed.
+  if powers.iter().fold(0i128, |acc, &p| acc.saturating_add(p)) > 24 {
     return unevaluated();
   }
 
@@ -15200,8 +15229,17 @@ fn triangle_moment_parts(
     times(vec![d1[0].clone(), d2[1].clone()]),
     times(vec![int(-1), d1[1].clone(), d2[0].clone()]),
   ]))?;
-  let factorial = |m: i128| factorial_small(m as usize);
-  let multinom = |m: i128, a: i128, b: i128| -> i128 {
+  // Exact factorials (the callers keep i + j small).
+  let factorials: Vec<num_bigint::BigInt> = {
+    let top = (i_pow + j_pow + 2).max(0) as usize;
+    let mut f = vec![num_bigint::BigInt::from(1); top + 1];
+    for k in 1..=top {
+      f[k] = &f[k - 1] * k;
+    }
+    f
+  };
+  let factorial = |m: i128| &factorials[m as usize];
+  let multinom = |m: i128, a: i128, b: i128| -> num_bigint::BigInt {
     factorial(m) / (factorial(a) * factorial(b) * factorial(m - a - b))
   };
   let mut terms: Vec<Expr> = Vec::new();
@@ -15226,18 +15264,10 @@ fn triangle_moment_parts(
             * factorial(a)
             * factorial(b);
           let den = factorial(a + b + 2);
-          let g = {
-            let mut x = num;
-            let mut y = den;
-            while y != 0 {
-              let t = x % y;
-              x = y;
-              y = t;
-            }
-            x.max(1)
-          };
+          let g = crate::functions::math_ast::gcd_bigint(&num, den);
+          let big = crate::functions::math_ast::bigint_to_expr;
           terms.push(times(vec![
-            ratio(int(num / g), int(den / g)),
+            ratio(big(num / &g), big(den / &g)),
             pow(&v[0][0], k1),
             pow(&d1[0], k2),
             pow(&d2[0], k3),
@@ -16266,10 +16296,7 @@ fn compute_volume(expr: &Expr) -> Result<Expr, InterpreterError> {
           && *n >= 0
         {
           return if *n == 3 {
-            Ok(crate::functions::math_ast::make_rational(
-              1,
-              factorial_small(3),
-            ))
+            Ok(crate::functions::math_ast::make_rational(1, 6))
           } else {
             Ok(id_expr("Undefined"))
           };
@@ -16278,7 +16305,7 @@ fn compute_volume(expr: &Expr) -> Result<Expr, InterpreterError> {
           && pts.len() == 4
           && let Some(edges) = simplex_edges(pts)
         {
-          return det_measure(edges, factorial_small(3));
+          return det_measure(edges, 6);
         }
       }
       // Parallelepiped[p, {v1, v2, v3}] — Volume = |Det[{v1, v2, v3}]|.
@@ -17481,6 +17508,9 @@ fn compute_region_centroid(expr: &Expr) -> Result<Expr, InterpreterError> {
           && let Expr::Integer(n) = &args[0]
           && *n >= 1
         {
+          crate::evaluator::reserve_nested_array(&[
+            usize::try_from(*n).unwrap_or(usize::MAX)
+          ])?;
           let coord = crate::functions::math_ast::make_rational(1, *n + 1);
           return Ok(Expr::List(vec![coord; *n as usize].into()));
         }
@@ -18143,7 +18173,7 @@ fn try_polynomial(vals: &[(i128, i128)], var_name: &str) -> Option<Expr> {
       terms.push(rational_to_expr(diffs[k].0, diffs[k].1));
     } else {
       // Compute coefficient: diffs[k] / k!
-      let factorial = factorial_small(k);
+      let factorial = factorial_small(k)?;
       let coeff = rat_div(diffs[k], (factorial, 1))?;
 
       // Build product (n-1)(n-2)...(n-k) as a polynomial

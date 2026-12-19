@@ -1923,13 +1923,10 @@ pub fn pad_ast(fname: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
       show(&original())
     ));
   };
+  // Lengths and margins are machine-sized integers.
   let strict_int = |e: &Expr| -> Option<i128> {
     match e {
-      Expr::Integer(n) => Some(*n),
-      Expr::BigInteger(n) => {
-        use num_traits::ToPrimitive;
-        n.to_i128()
-      }
+      Expr::Integer(n) if i64::try_from(*n).is_ok() => Some(*n),
       _ => None,
     }
   };
@@ -1956,6 +1953,7 @@ pub fn pad_ast(fname: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
     && matches!(scheme.as_str(), "Periodic" | "Cyclic" | "Reflected")
   {
     let len = items.len() as i128;
+    crate::evaluator::reserve_nested_array(&[n as usize])?;
     let n = n as usize;
     if (n as i128) <= len {
       let sub: Vec<Expr> = if is_left {
@@ -2089,6 +2087,10 @@ pub fn pad_ast(fname: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // A negative length pads on the other side, to the same size.
+  let dims: Vec<usize> =
+    spec.iter().map(|n| n.unsigned_abs() as usize).collect();
+  crate::evaluator::reserve_nested_array(&dims)?;
   pad_level(subject, &spec, &margins, &pad, is_left)
 }
 
