@@ -1815,3 +1815,54 @@ mod negative_derivative_order {
     );
   }
 }
+
+// FactorialPower multiplied every factor: 2^63 of them for
+// FactorialPower[5, 2^63] (whose product is 0 from the sixth on), and a
+// vector of 2^63 factors for a rational argument (a capacity panic).
+mod factorial_power_long_products {
+  use super::*;
+
+  #[test]
+  fn zero_factors_end_the_product() {
+    assert_eq!(interpret("FactorialPower[5, 2^63]").unwrap(), "0");
+    assert_eq!(interpret("FactorialPower[5/2, 2^63, 1/2]").unwrap(), "0");
+    assert_eq!(
+      interpret("FactorialPower[-3, -2^63]").unwrap(),
+      "ComplexInfinity"
+    );
+    assert_eq!(interpret("FactorialPower[2., 5]").unwrap(), "0.");
+  }
+
+  #[test]
+  fn reciprocals_past_i128() {
+    assert_eq!(
+      interpret("FactorialPower[1, -40]").unwrap(),
+      "1/33452526613163807108170062053440751665152000000000"
+    );
+  }
+
+  #[test]
+  fn impossible_sizes_fail_fast() {
+    for input in [
+      "FactorialPower[-1, 2^63]",
+      "FactorialPower[1/2, 2^63]",
+      "FactorialPower[1/3, 2^40, 0]",
+    ] {
+      assert_eq!(eval(input).1, [NOMEM_MSG, SYSEXC_MSG], "{input}");
+    }
+  }
+
+  #[test]
+  fn ordinary_values_unchanged() {
+    assert_eq!(
+      interpret(
+        "{FactorialPower[10, 3, 2], FactorialPower[10, -2, 3], \
+         FactorialPower[7, -3, -2], FactorialPower[1/2, 4], \
+         FactorialPower[3/2, -2], FactorialPower[1/3, 4, 0], \
+         FactorialPower[2.5, 5]}"
+      )
+      .unwrap(),
+      "{480, 1/208, 1/15, -15/16, 4/35, 1/81, 1.40625}"
+    );
+  }
+}

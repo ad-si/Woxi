@@ -213,24 +213,67 @@ pub fn factorial_power_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if k == 0 {
       return Ok(Expr::Integer(1));
     }
-    let mut result = BigInt::from(1);
-    if k > 0 {
-      for i in 0..k {
-        result *= BigInt::from(n - i * h);
+    // The factors are n - i h for 0 <= i < k, or n + i h for
+    // 1 <= i <= -k. One of them is zero exactly when n is that multiple
+    // of h: the product is then 0 (its reciprocal ComplexInfinity) however
+    // long it is, without multiplying through `FactorialPower[5, 2^63]`.
+    let count = k.unsigned_abs();
+    let zero_factor = if h == 0 {
+      n == 0
+    } else if n % h != 0 {
+      false
+    } else {
+      let q = n / h;
+      if k > 0 {
+        q >= 0 && q.unsigned_abs() < count
+      } else {
+        q < 0 && q.unsigned_abs() <= count
       }
+    };
+    if zero_factor {
+      return Ok(if k > 0 {
+        Expr::Integer(0)
+      } else {
+        id_expr("ComplexInfinity")
+      });
+    }
+    // Every factor is a nonzero integer. With h = 0 they are all n; with
+    // h != 0 they are distinct, so at most two are ±1 and the product of
+    // `count` of them has at least count (log2 count - 3) bits.
+    let bits = if h == 0 {
+      (count as f64) * (n.unsigned_abs() as f64).log2()
+    } else {
+      (count as f64) * ((count as f64).log2() - 3.0).max(0.0)
+    };
+    crate::evaluator::reserve_memory((bits / 8.0) as u128)?;
+    let (n_big, h_big) = (BigInt::from(n), BigInt::from(h));
+    let mut result = BigInt::from(1);
+    if h == 0 {
+      result = num_traits::pow::pow(n_big, usize::try_from(count).unwrap_or(0));
+    } else {
+      let mut i: u128 = u128::from(k <= 0);
+      let end = if k > 0 { count } else { count + 1 };
+      while i < end {
+        if crate::evaluator::limit_reached() {
+          return Ok(unevaluated(args));
+        }
+        let offset = &h_big * BigInt::from(i);
+        result *= if k > 0 {
+          &n_big - offset
+        } else {
+          &n_big + offset
+        };
+        i += 1;
+      }
+    }
+    if k > 0 {
       return Ok(bigint_to_expr(result));
     }
-    // k < 0: reciprocal of (n+h)*(n+2h)*...*(n+|k|h)
-    for i in 1..=(-k) {
-      result *= BigInt::from(n + i * h);
-    }
-    if result == BigInt::from(0) {
-      return Ok(id_expr("ComplexInfinity"));
-    }
-    if let Ok(den) = i128::try_from(result) {
-      return Ok(make_rational(1, den));
-    }
-    return Ok(unevaluated(args));
+    // k < 0: the reciprocal of (n + h)(n + 2h)…(n + |k| h).
+    return Ok(super::number_theory::make_rational_expr(
+      &BigInt::from(1),
+      &result,
+    ));
   }
 
   // General numeric path (Real or Rational n/h): build the product as
@@ -246,12 +289,77 @@ pub fn factorial_power_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         times(vec![Expr::Integer(i), h_expr.clone()]),
       ])
     };
-    let factors: Vec<Expr> = if k > 0 {
-      (0..k).map(|i| term(-i)).collect()
-    } else {
-      (1..=(-k)).map(term).collect()
+    // An exact n that is a multiple of h within reach has a zero factor
+    // (`FactorialPower[1/2, 2^63, 1/4]`): no need to multiply through.
+    if expr_to_num(&h_expr).is_some_and(|h| h != 0.0)
+      && let Ok(q) = crate::evaluator::evaluate_function_call_ast(
+        "Divide",
+        &[args[0].clone(), h_expr.clone()],
+      )
+      && let Some(q) = expr_to_i128(&q)
+      && (if k > 0 {
+        q >= 0 && q < k
+      } else {
+        q < 0 && q >= k
+      })
+    {
+      return Ok(if k > 0 {
+        Expr::Integer(0)
+      } else {
+        id_expr("ComplexInfinity")
+      });
+    }
+    // An exact product claims its size first. Over a common denominator c
+    // the factors are (a - i b)/c with distinct nonzero numerators, whose
+    // product has at least count (log2 count - 3) bits against the
+    // denominator's count log2 c; with h = 0 it is x^count.
+    let exact_parts = |e: &Expr| match e {
+      Expr::Integer(v) => Some((*v, 1i128)),
+      Expr::FunctionCall { name, args: r } if name == "Rational" => {
+        match r.as_slice() {
+          [Expr::Integer(a), Expr::Integer(b)] => Some((*a, *b)),
+          _ => None,
+        }
+      }
+      _ => None,
     };
-    let product = crate::evaluator::evaluate_expr_to_expr(&times(factors))?;
+    if let (Some((xa, xd)), Some((ha, hd))) =
+      (exact_parts(&args[0]), exact_parts(&h_expr))
+    {
+      let count = k.unsigned_abs() as f64;
+      let bits = if ha == 0 {
+        count * (xa.unsigned_abs().max(xd.unsigned_abs()) as f64).log2()
+      } else {
+        let c = (xd as f64) * (hd as f64);
+        count * (count.log2() - 3.0 - c.log2()).max(0.0)
+      };
+      crate::evaluator::reserve_memory((bits / 8.0) as u128)?;
+    }
+    // The factors in order, multiplied a block at a time so a long product
+    // never holds them all (`FactorialPower[1/2, 2^63]` asked for a vector
+    // of 2^63 factors).
+    const BLOCK: i128 = 1 << 14;
+    let indices: Box<dyn Fn(i128) -> i128> = if k > 0 {
+      Box::new(|j| -j)
+    } else {
+      Box::new(|j| j + 1)
+    };
+    let count = k.abs();
+    let mut product: Option<Expr> = None;
+    let mut start = 0i128;
+    while start < count {
+      if crate::evaluator::limit_reached() {
+        return Ok(unevaluated(args));
+      }
+      let end = (start + BLOCK).min(count);
+      let mut factors: Vec<Expr> =
+        Vec::with_capacity((end - start) as usize + 1);
+      factors.extend(product.take());
+      factors.extend((start..end).map(|j| term(indices(j))));
+      product = Some(crate::evaluator::evaluate_expr_to_expr(&times(factors))?);
+      start = end;
+    }
+    let product = product.unwrap_or(Expr::Integer(1));
     if k > 0 {
       return Ok(product);
     }
