@@ -1617,3 +1617,39 @@ mod suppressed_messages_are_not_formatted {
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
   }
 }
+
+// 2x2 eigenvectors: the discriminant overflowed i128 (a panic for
+// {{-10^20, 2}, {3, 4}}), and its square-free split was trial division to
+// its square root (14 s for an entry of 10^10).
+mod large_two_by_two_eigensystems {
+  use super::*;
+
+  #[test]
+  fn huge_entries() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret("Eigenvalues[{{10^12, 2}, {3, 4}}]").unwrap(),
+      "{500000000002 + Sqrt[249999999998000000000010], \
+       500000000002 - Sqrt[249999999998000000000010]}"
+    );
+    assert_eq!(
+      interpret("Eigenvectors[{{10^12, 2}, {3, 4}}]").unwrap(),
+      "{{(499999999998 + Sqrt[249999999998000000000010])/3, 1}, \
+       {(499999999998 - Sqrt[249999999998000000000010])/3, 1}}"
+    );
+    assert_eq!(
+      interpret("Eigenvectors[{{10^7, 2}, {3, 4}}]").unwrap(),
+      "{{(4999998 + Sqrt[24999980000010])/3, 1}, \
+       {(4999998 - Sqrt[24999980000010])/3, 1}}"
+    );
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    // Past i128: the general algebraic path, an exact eigenpair.
+    assert_eq!(
+      interpret(
+        "Chop[N[Module[{m = {{-10^20, 2}, {3, 4}}, e},          e = Eigensystem[m, 1]; m . e[[2, 1]] - e[[1, 1]] e[[2, 1]]], 40],          10^-15]"
+      )
+      .unwrap(),
+      "{0, 0}"
+    );
+  }
+}
