@@ -1528,3 +1528,72 @@ mod huge_powers_and_deep_compositions {
     assert!(w[0].starts_with("DateWithinQ::arg"), "{w:?}");
   }
 }
+
+// A `Cycles` point that is not positive, repeats, or lies past the end of
+// the list panicked (index -1, capacity overflow) or never finished. Such
+// a permutation is not valid (PermutationCyclesQ) and stays unevaluated.
+mod invalid_cycles {
+  use super::*;
+
+  #[test]
+  fn group_functions_leave_invalid_generators_unevaluated() {
+    for input in [
+      "GroupOrbits[PermutationGroup[{Cycles[{{0, 4}}], Cycles[{{2, 3, 7}}]}]]",
+      "GroupOrder[PermutationGroup[{Cycles[{{-3, 2}}]}]]",
+      "GroupElements[PermutationGroup[{Cycles[{{0, 4}}]}]]",
+      "GroupOrder[PermutationGroup[{Cycles[{{1, 2, 1}}]}]]",
+      "GroupMultiplicationTable[PermutationGroup[{Cycles[{{1, 2, 1}}]}]]",
+      "GroupStabilizer[PermutationGroup[{Cycles[{{1, 2, 1}}]}], {1}]",
+    ] {
+      assert_eq!(interpret(input).unwrap(), input);
+    }
+    assert_eq!(
+      interpret(
+        "GroupOrbits[PermutationGroup[{Cycles[{{1, 3}}], Cycles[{{2, 5}}]}]]"
+      )
+      .unwrap(),
+      "{{1, 3}, {2, 5}, {4}}"
+    );
+    assert_eq!(
+      interpret(
+        "GroupElements[PermutationGroup[{Cycles[{{1, 3}}], Cycles[{{2, 5}}]}]]"
+      )
+      .unwrap(),
+      "{Cycles[{}], Cycles[{{2, 5}}], Cycles[{{1, 3}}], Cycles[{{1, 3}, {2, 5}}]}"
+    );
+  }
+
+  #[test]
+  fn group_orbits_of_a_huge_degree_runs_out_of_memory() {
+    let (_, w) = eval("GroupOrbits[PermutationGroup[{Cycles[{{1, 10^12}}]}]]");
+    assert_eq!(w, [NOMEM_MSG, SYSEXC_MSG]);
+  }
+
+  #[test]
+  fn permute_and_permutation_list() {
+    for input in [
+      "Permute[{a, b, c, d}, Cycles[{{0, 4}}]]",
+      "Permute[{a, b, c, d}, Cycles[{{-3, 2}}]]",
+      "Permute[{a, b, c, d}, Cycles[{{1, 10^12}}]]",
+      "Permute[{a, b, c}, Cycles[{{1, 5}}]]",
+      "PermutationList[Cycles[{{-3, 2}}]]",
+    ] {
+      let expected = input.replace("10^12", "1000000000000");
+      assert_eq!(interpret(input).unwrap(), expected);
+    }
+    assert_eq!(
+      interpret("Permute[{a, b, c, d}, Cycles[{{1, 3}, {2, 4}}]]").unwrap(),
+      "{c, d, a, b}"
+    );
+    assert_eq!(
+      interpret("PermutationList[Cycles[{{1, 3}, {2, 5}}]]").unwrap(),
+      "{3, 5, 1, 4, 2}"
+    );
+    let (_, w) = eval("PermutationList[Cycles[{{1, 10^12}}]]");
+    assert_eq!(w, [NOMEM_MSG, SYSEXC_MSG]);
+    assert_eq!(
+      interpret("PermutationCyclesQ[Cycles[{{1, 2, 1}}]]").unwrap(),
+      "False"
+    );
+  }
+}

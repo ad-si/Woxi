@@ -1051,11 +1051,26 @@ pub fn dispatch_math_functions(
           Err(e) => return Some(Err(e)),
         }
       }
+      if let Err(e) = crate::evaluator::reserve_nested_array(&[
+        usize::try_from(max).unwrap_or(usize::MAX),
+      ]) {
+        return Some(Err(e));
+      }
       let domain = Expr::List((1..=max).map(Expr::Integer).collect());
-      return Some(crate::functions::math_ast::group_orbits_ast(&[
-        args[0].clone(),
-        domain,
-      ]));
+      // A group GroupOrbits[group, points] cannot evaluate (an invalid
+      // generator) leaves the one-argument call as it was.
+      return Some(
+        crate::functions::math_ast::group_orbits_ast(&[
+          args[0].clone(),
+          domain,
+        ])
+        .map(|r| match &r {
+          Expr::FunctionCall { name, .. } if name == "GroupOrbits" => {
+            unevaluated("GroupOrbits", args)
+          }
+          _ => r,
+        }),
+      );
     }
     "GroupOrbits" if args.len() == 2 => {
       return Some(crate::functions::math_ast::group_orbits_ast(args));

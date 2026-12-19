@@ -4673,36 +4673,29 @@ fn evaluate_function_call_ast_inner(
         }
         return Ok(Expr::List(out.into()));
       }
-      // Permute[expr, Cycles[{...}]] — cycle notation
-      if let Expr::FunctionCall {
-        name: cname,
-        args: cargs,
-      } = &args[1]
-        && cname == "Cycles"
-        && cargs.len() == 1
-        && let Expr::List(cycle_list) = &cargs[0]
+      // Permute[expr, Cycles[{...}]] — cycle notation. Every point must
+      // be a valid position of `expr` (a zero, a negative or a point past
+      // the end indexed out of bounds).
+      if let Some(cycle_list) =
+        crate::evaluator::dispatch::valid_cycles(&args[1])
       {
+        if cycle_list
+          .iter()
+          .flatten()
+          .any(|&p| p as u128 > list.len() as u128)
+        {
+          return Ok(unevaluated(name, args));
+        }
         let mut result = list.to_vec();
-        for cycle in cycle_list {
-          if let Expr::List(c) = cycle {
-            let indices: Vec<usize> = c
-              .iter()
-              .filter_map(|e| {
-                if let Expr::Integer(n) = e {
-                  Some(*n as usize)
-                } else {
-                  None
-                }
-              })
-              .collect();
-            if indices.len() >= 2 {
-              // Cycle (a,b,c): position a gets value from c, b from a, c from b
-              let last_val = list[indices[indices.len() - 1] - 1].clone();
-              for i in (1..indices.len()).rev() {
-                result[indices[i] - 1] = list[indices[i - 1] - 1].clone();
-              }
-              result[indices[0] - 1] = last_val;
+        for c in &cycle_list {
+          let indices: Vec<usize> = c.iter().map(|&n| n as usize).collect();
+          if indices.len() >= 2 {
+            // Cycle (a,b,c): position a gets value from c, b from a, c from b
+            let last_val = list[indices[indices.len() - 1] - 1].clone();
+            for i in (1..indices.len()).rev() {
+              result[indices[i] - 1] = list[indices[i - 1] - 1].clone();
             }
+            result[indices[0] - 1] = last_val;
           }
         }
         return Ok(rebuild(result));
@@ -4732,27 +4725,18 @@ fn evaluate_function_call_ast_inner(
       ));
       return Ok(unevaluated(name, args));
     }
-    if let Expr::FunctionCall {
-      name: cname,
-      args: cargs,
-    } = &args[0]
-      && cname == "Cycles"
-      && cargs.len() == 1
-      && let Expr::List(cycle_list) = &cargs[0]
+    if let Some(cycle_list) = crate::evaluator::dispatch::valid_cycles(&args[0])
     {
-      // Find the maximum element to determine list length
-      let mut max_elem: usize = 0;
-      for cycle in cycle_list {
-        if let Expr::List(c) = cycle {
-          for elem in c {
-            if let Expr::Integer(n) = elem
-              && *n as usize > max_elem
-            {
-              max_elem = *n as usize;
-            }
-          }
-        }
+      // The largest point sets the list length.
+      let max_elem_wide =
+        cycle_list.iter().flatten().copied().max().unwrap_or(0);
+      if args.len() == 1 {
+        crate::evaluator::reserve_nested_array(&[usize::try_from(
+          max_elem_wide,
+        )
+        .unwrap_or(usize::MAX)])?;
       }
+      let mut max_elem = usize::try_from(max_elem_wide).unwrap_or(usize::MAX);
       // Allow explicit length via second argument, which must cover the
       // support.
       if args.len() == 2
@@ -4779,26 +4763,15 @@ fn evaluate_function_call_ast_inner(
       // Build identity permutation
       let mut perm: Vec<usize> = (0..=max_elem).collect();
       // Apply each cycle
-      for cycle in cycle_list {
-        if let Expr::List(c) = cycle {
-          let indices: Vec<usize> = c
-            .iter()
-            .filter_map(|e| {
-              if let Expr::Integer(n) = e {
-                Some(*n as usize)
-              } else {
-                None
-              }
-            })
-            .collect();
-          if indices.len() >= 2 {
-            // Cycle (a, b, c) means a->b, b->c, c->a
-            let first = indices[0];
-            for i in 0..indices.len() - 1 {
-              perm[indices[i]] = indices[i + 1];
-            }
-            perm[indices[indices.len() - 1]] = first;
+      for c in &cycle_list {
+        let indices: Vec<usize> = c.iter().map(|&n| n as usize).collect();
+        if indices.len() >= 2 {
+          // Cycle (a, b, c) means a->b, b->c, c->a
+          let first = indices[0];
+          for i in 0..indices.len() - 1 {
+            perm[indices[i]] = indices[i + 1];
           }
+          perm[indices[indices.len() - 1]] = first;
         }
       }
       let result: Vec<Expr> = (1..=max_elem)

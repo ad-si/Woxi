@@ -9646,39 +9646,7 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     }
     // PermutationCyclesQ[Cycles[{...}]] — True if valid Cycles form
     "PermutationCyclesQ" if args.len() == 1 => {
-      if let Expr::FunctionCall {
-        name: cname,
-        args: cargs,
-      } = &args[0]
-        && cname == "Cycles"
-        && cargs.len() == 1
-        && let Expr::List(cycles) = &cargs[0]
-      {
-        let mut valid = true;
-        let mut seen = std::collections::HashSet::new();
-        for cycle in cycles {
-          if let Expr::List(c) = cycle {
-            for elem in c {
-              if let Expr::Integer(v) = elem {
-                if *v < 1 || !seen.insert(*v) {
-                  valid = false;
-                  break;
-                }
-              } else {
-                valid = false;
-                break;
-              }
-            }
-          } else {
-            valid = false;
-          }
-          if !valid {
-            break;
-          }
-        }
-        return Some(Ok(bool_expr(valid)));
-      }
-      return Some(Ok(bool_expr(false)));
+      return Some(Ok(bool_expr(valid_cycles(&args[0]).is_some())));
     }
     // PermutationSupport[perm] — set of elements moved by the permutation
     "PermutationSupport" if args.len() == 1 => {
@@ -10063,6 +10031,18 @@ use crate::functions::math_ast::lcm_i128;
 /// If `expr` is `Cycles[{{...}, {...}, ...}]` with all-integer cycles,
 /// return each cycle as `Vec<i128>`. Returns `None` for any other shape
 /// so callers can fall through to list-form handling.
+/// The cycles of a valid `Cycles[{…}]` permutation (`PermutationCyclesQ`):
+/// positive integer points, none repeated. Anything else is None.
+pub fn valid_cycles(expr: &Expr) -> Option<Vec<Vec<i128>>> {
+  let cycles = cycles_arg(expr)?;
+  let mut seen = std::collections::HashSet::new();
+  cycles
+    .iter()
+    .flatten()
+    .all(|&v| v >= 1 && seen.insert(v))
+    .then_some(cycles)
+}
+
 fn cycles_arg(expr: &Expr) -> Option<Vec<Vec<i128>>> {
   let Expr::FunctionCall { name, args } = expr else {
     return None;
