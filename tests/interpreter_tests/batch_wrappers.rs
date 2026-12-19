@@ -1312,6 +1312,32 @@ mod batch_unevaluated_wrappers_2 {
   }
 
   #[test]
+  fn boolean_counting_function_huge_counts() {
+    // Found by fuzzing: the spec check enumerated every count up to the
+    // number of variables (capacity overflow for 10^20), and a stepped
+    // spec looped up to k_max even past the variables.
+    assert_eq!(
+      interpret("BooleanCountingFunction[10^20, 10^20]").unwrap(),
+      "BooleanCountingFunction[100000000000000000000, 100000000000000000000]"
+    );
+    assert_eq!(
+      interpret("BooleanCountingFunction[{0, 10^18, 1}, {a, b}]").unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("BooleanCountingFunction[{1, 10^20}, 3][True, False, True]")
+        .unwrap(),
+      "True"
+    );
+    // Counts entirely past the variables never match (the lower bound used
+    // to be clamped down to the variable count, matching "exactly n").
+    assert_eq!(
+      interpret("BooleanCountingFunction[{5, 7}, {a, b, c}]").unwrap(),
+      "False"
+    );
+  }
+
+  #[test]
   fn boolean_counting_function_audit_case_evaluates() {
     // Audit regression: previously returned unevaluated. Now produces a
     // minimized DNF that is logically equivalent to "between 2 and 3 of
