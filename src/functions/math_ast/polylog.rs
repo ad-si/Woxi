@@ -285,8 +285,9 @@ fn polylog_negative_s(
 
   // Build numerator: Σ A(n, k) * x^{k+1}
   let mut terms: Vec<Expr> = Vec::new();
-  for (k, &a) in eulerian.iter().enumerate() {
-    if a == 0 {
+  for (k, a) in eulerian.into_iter().enumerate() {
+    use num_traits::{One, Zero};
+    if a.is_zero() {
       continue;
     }
     let x_power = if k + 1 == 1 {
@@ -294,10 +295,10 @@ fn polylog_negative_s(
     } else {
       pow2(z_expr.clone(), Expr::Integer((k + 1) as i128))
     };
-    let term = if a == 1 {
+    let term = if a.is_one() {
       x_power
     } else {
-      times2(Expr::Integer(a), x_power)
+      times2(crate::functions::math_ast::bigint_to_expr(a), x_power)
     };
     terms.push(term);
   }
@@ -323,21 +324,23 @@ fn polylog_negative_s(
 }
 
 /// Compute Eulerian numbers A(n, k) for k = 0, ..., n-1
-fn eulerian_numbers(n: usize) -> Vec<i128> {
+/// (exactly: they leave the i128 range from n = 35 on).
+fn eulerian_numbers(n: usize) -> Vec<BigInt> {
+  use num_traits::{One, Zero};
   if n == 0 {
     return vec![];
   }
-  let mut a = vec![0_i128; n];
-  a[0] = 1;
+  let mut a = vec![BigInt::zero(); n];
+  a[0] = BigInt::one();
   for m in 2..=n {
-    let mut new_a = vec![0_i128; n];
-    new_a[0] = 1;
+    let mut new_a = vec![BigInt::zero(); n];
+    new_a[0] = BigInt::one();
     for k in 1..m {
-      new_a[k] = (k as i128 + 1) * a[k] + (m as i128 - k as i128) * a[k - 1];
+      new_a[k] = (k + 1) * &a[k] + (m - k) * &a[k - 1];
     }
     a = new_a;
   }
-  a[..n].to_vec()
+  a
 }
 
 /// PolyLog[s, -1] = -(1 - 2^{1-s}) * Zeta[s] for s >= 2
@@ -554,7 +557,10 @@ fn polylog_nonpositive_integer(n: usize, z: f64) -> f64 {
   let numerator: f64 = eulerian_numbers(n)
     .iter()
     .enumerate()
-    .map(|(k, &a)| a as f64 * z.powi(k as i32 + 1))
+    .map(|(k, a)| {
+      num_traits::ToPrimitive::to_f64(a).unwrap_or(f64::INFINITY)
+        * z.powi(k as i32 + 1)
+    })
     .sum();
   numerator / (1.0 - z).powi(n as i32 + 1)
 }

@@ -1799,14 +1799,21 @@ pub fn gamma_regularized_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || matches!(z_expr, Expr::FunctionCall { name, .. } if name == "Rational"))
   {
     let mut terms: Vec<Expr> = Vec::new();
-    let mut k_fact = 1i128;
+    // k! leaves the i128 range from k = 34 on.
+    let mut k_fact = num_bigint::BigInt::from(1);
     for k in 0..*m {
       if k > 0 {
         k_fact *= k;
       }
       let z_pow = pow(z_expr.clone(), Expr::Integer(k));
       terms.push(times(vec![
-        call("Rational", vec![Expr::Integer(1), Expr::Integer(k_fact)]),
+        call(
+          "Rational",
+          vec![
+            Expr::Integer(1),
+            crate::functions::math_ast::bigint_to_expr(k_fact.clone()),
+          ],
+        ),
         z_pow,
       ]));
     }
@@ -2148,6 +2155,9 @@ pub(crate) fn gamma_regularized_pq(a: f64, z: f64) -> (f64, f64) {
   if z <= 0.0 {
     return (0.0, 1.0);
   }
+  if a >= GAMMA_QUADRATURE_MIN_A && a.is_finite() && z.is_finite() {
+    return gamma_regularized_quadrature(a, z);
+  }
   if z < a + 1.0 {
     let p = gamma_regularized_lower_series(a, z);
     (p, 1.0 - p)
@@ -2155,6 +2165,91 @@ pub(crate) fn gamma_regularized_pq(a: f64, z: f64) -> (f64, f64) {
     let q = gamma_regularized_upper_cf(a, z);
     (1.0 - q, q)
   }
+}
+
+/// From this `a` on, both tails come from [`gamma_regularized_quadrature`].
+const GAMMA_QUADRATURE_MIN_A: f64 = 100.0;
+
+/// `(P(a, z), Q(a, z))` for large `a` by Gauss–Legendre quadrature of the
+/// Gamma(a) density over the tail starting at z (after Numerical Recipes'
+/// `gammpapprox`). The series and the continued fraction fail there twice
+/// over: near z = a they need about 9 sqrt(a) terms, and their common factor
+/// `exp(a ln z - z - lnGamma(a))` subtracts numbers of size a ln a, losing
+/// all digits by a = 10^14 (`GammaRegularized[10.^14, 10.^14]` came out
+/// 0.59, `GammaRegularized[10.^20, 10.^20]` 0). Here the density is taken
+/// relative to its mode, `exp(a1 ln1p(d/a1) - d)` with d = t - a1, and the
+/// normalization `exp(a1 (ln a1 - 1) - lnGamma(a))` comes from Stirling's
+/// series, so no large terms cancel.
+fn gamma_regularized_quadrature(a: f64, z: f64) -> (f64, f64) {
+  let a1 = a - 1.0;
+  let s = a1.sqrt();
+  // z relative to the mode a - 1. Not `z - a1`: past 2^53 `a - 1` rounds to
+  // `a`, losing the shift of the mode by 1, which is worth sqrt(a) ulps of
+  // the result. The window is likewise measured from z, as `a1 - 7.5 s`
+  // rounds back to `a1` once s is below the ulp of a.
+  let offset = (z - a) + 1.0;
+  // The log-density falls at least as fast as its slope at z, so the tail
+  // has dropped below e^-40 within 40 / slope; that bound keeps a single
+  // 40-point panel accurate when z is far out in a tail.
+  let slope = (a1 / z - 1.0).abs();
+  let reach = if slope > 0.0 {
+    40.0 / slope
+  } else {
+    f64::INFINITY
+  };
+  let upper = offset > 0.0;
+  let width = if upper {
+    (11.5 * s - offset).max(6.0 * s).min(reach)
+  } else {
+    (-7.5 * s - offset).min(-5.0 * s).max(-reach).max(-z)
+  };
+  let sum: f64 = gamma_quadrature_nodes()
+    .iter()
+    .map(|&(u, w)| {
+      let d = offset + width * u;
+      w * (a1 * ln1p_minus_x(d / a1)).exp()
+    })
+    .sum();
+  // lnGamma(a1 + 1) = a1 ln a1 - a1 + ln(2 pi a1) / 2 + corr(a1).
+  let inv = 1.0 / a1;
+  let inv2 = inv * inv;
+  let corr = inv
+    * (1.0 / 12.0
+      - inv2 * (1.0 / 360.0 - inv2 * (1.0 / 1260.0 - inv2 / 1680.0)));
+  let norm = (-corr).exp() / (2.0 * std::f64::consts::PI * a1).sqrt();
+  let tail = (sum * width * norm).abs().min(1.0);
+  if upper {
+    (1.0 - tail, tail)
+  } else {
+    (tail, 1.0 - tail)
+  }
+}
+
+/// `ln(1 + x) - x` without the cancellation of forming both terms: near
+/// x = 0 the difference is -x^2/2, far below either term.
+fn ln1p_minus_x(x: f64) -> f64 {
+  if x.abs() >= 0.25 {
+    return x.ln_1p() - x;
+  }
+  // -x^2/2 + x^3/3 - x^4/4 + ...
+  let mut power = x * x;
+  let mut sum = 0.0;
+  for k in 2..200 {
+    let term = power / k as f64;
+    sum += if k % 2 == 0 { -term } else { term };
+    if term.abs() <= 1e-17 * sum.abs() {
+      break;
+    }
+    power *= x;
+  }
+  sum
+}
+
+/// The 40-point Gauss–Legendre rule on [0, 1].
+fn gamma_quadrature_nodes() -> &'static [(f64, f64)] {
+  static NODES: std::sync::OnceLock<Vec<(f64, f64)>> =
+    std::sync::OnceLock::new();
+  NODES.get_or_init(|| crate::functions::mesh_region::gauss_legendre_unit(40))
 }
 
 /// `z^a e^(-z) / Gamma[a]`, the common factor of the incomplete gamma

@@ -1151,3 +1151,109 @@ mod sparse_array_densification {
     check("Normal[SparseArray[{1 -> 2}, {3}]]", "{2, 0, 0}", &[]);
   }
 }
+
+// Intermediate values past the i128 range, computed exactly now. They used
+// to overflow (a panic in debug builds, a wrapped-around result in release).
+mod past_i128_intermediates {
+  use super::*;
+
+  #[test]
+  fn squared_distances_and_norms() {
+    // The far point is everyone's last neighbor, not the nearest.
+    check(
+      "List @@@ EdgeList[NearestNeighborGraph[{{0, 0}, {1, 0}, {5, 5}, \
+       {-10^20, 5}}]]",
+      "{{{0, 0}, {1, 0}}, {{0, 0}, {-100000000000000000000, 5}}, {{1, 0}, \
+       {5, 5}}}",
+      &[],
+    );
+    check("Normalize[{0, 0, 2^64 - 1}]", "{0, 0, 1}", &[]);
+    check("Normalize[{2^64, 2^64}]", "{1/Sqrt[2], 1/Sqrt[2]}", &[]);
+  }
+
+  #[test]
+  fn eulerian_numbers_and_factorials() {
+    // Li_{-n}(z) = Sum[A(n, k) z^(k+1)]/(1 - z)^(n+1); A(40, k) passes 2^127.
+    check(
+      "PolyLog[-40, I]",
+      "(14851150718114980017877156781405826684425*I)/2",
+      &[],
+    );
+    check(
+      // Li_{-n}(1/2) is twice the n-th Fubini number.
+      "PolyLog[-40, 1/2] == 2 Sum[StirlingS2[40, j] j!, {j, 0, 40}]",
+      "True",
+      &[],
+    );
+    // GammaRegularized[m, z] = E^-z Sum[z^k/k!, {k, 0, m - 1}]: 39! > 2^127.
+    check(
+      "GammaRegularized[40, 2] == E^-2 Sum[2^k/k!, {k, 0, 39}]",
+      "True",
+      &[],
+    );
+  }
+}
+
+// GammaRegularized for large a, by quadrature of the Gamma density. The
+// series and continued fraction lost every digit there (0.59 for
+// GammaRegularized[10.^14, 10.^14], 0.5227 at 10^6, which also made the
+// Poisson median one too small). The references are 50-digit values.
+mod large_a_incomplete_gamma {
+  use super::*;
+
+  fn assert_close(input: &str, expected: f64) {
+    let got: f64 = interpret(input)
+      .unwrap()
+      .replace("*^", "e")
+      .parse()
+      .unwrap();
+    let rel = ((got - expected) / expected).abs();
+    assert!(
+      rel < 1e-13,
+      "{input} = {got}, expected {expected} (rel {rel})"
+    );
+  }
+
+  #[test]
+  fn matches_high_precision_values() {
+    assert_close("GammaRegularized[1000000., 1000000.]", 0.49986701923912741);
+    assert_close(
+      "GammaRegularized[1000000., 1003000.]",
+      0.0013617406462175915,
+    );
+    assert_close("GammaRegularized[1000000., 998000.]", 0.9773038859932632);
+    assert_close("GammaRegularized[100000., 102846.]", 2.3974968735886508e-19);
+    assert_close("GammaRegularized[3000., 5190.89]", 7.3900162452527011e-240);
+    assert_close("GammaRegularized[500., 500.]", 0.49405285382923964);
+    assert_close("GammaRegularized[150., 156.124]", 0.3013558624474836);
+  }
+
+  #[test]
+  fn asymptotic_center_for_huge_a() {
+    // Q(a, a) = 1/2 - 1/(3 Sqrt[2 Pi a]) + O(1/a).
+    for k in [14, 20, 40, 100, 300] {
+      let a = 10f64.powi(k);
+      let expected =
+        0.5 - 1.0 / (3.0 * (2.0 * std::f64::consts::PI * a).sqrt());
+      let got: f64 = interpret(&format!("GammaRegularized[10.^{k}, 10.^{k}]"))
+        .unwrap()
+        .parse()
+        .unwrap();
+      assert!((got - expected).abs() < 1e-14, "a = 10^{k}: {got}");
+    }
+  }
+
+  #[test]
+  fn poisson_median() {
+    // The median of Poisson(mu) lies in [mu - Log[2], mu + 1/3]. Discrete
+    // quantiles bisect the CDF now; the scan from 0 took 10^6 CDF
+    // evaluations here and gave up past that.
+    check("Median[PoissonDistribution[1000000]]", "1000000", &[]);
+    check("Median[PoissonDistribution[10^12]]", "1000000000000", &[]);
+    check(
+      "Quantile[PoissonDistribution[3], {0, 0.1, 1/2, 0.99, 1}]",
+      "{0, 1, 3, 8, Infinity}",
+      &[],
+    );
+  }
+}

@@ -5311,8 +5311,13 @@ pub fn normalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // canonicalization wolframscript applies component-wise
       // (`3/Sqrt[18]` → `1/Sqrt[2]`, `5/Sqrt[70]` → `Sqrt[5/14]`). Built
       // literally the components came out as `3/Sqrt[18]`.
-      let sum_sq: i128 = int_vals.iter().map(|x| x * x).sum();
-      let norm_expr = make_sqrt(Expr::Integer(sum_sq));
+      // Exact: components as large as 2^64 square past the i128 range.
+      let sum_sq: num_bigint::BigInt = int_vals
+        .iter()
+        .map(|x| num_bigint::BigInt::from(*x).pow(2u32))
+        .sum();
+      let norm_expr =
+        make_sqrt(crate::functions::math_ast::bigint_to_expr(sum_sq));
       let result: Vec<Expr> = int_vals
         .iter()
         .map(|x| {

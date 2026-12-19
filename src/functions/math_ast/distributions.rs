@@ -1797,24 +1797,49 @@ fn quantile_discrete(
     return Some(kmax.map_or_else(infinity, int));
   }
   let dist = unevaluated(dist_name, dargs);
-  let mut k = kmin;
-  loop {
+  // Whether CDF[dist, k] >= q; None when that is undecided.
+  let reached = |k: i128| -> Option<bool> {
     let cdf_k = eval(&call("CDF", vec![dist.clone(), int(k)])).ok()?;
-    let cmp =
-      eval(&comparison(cdf_k, ComparisonOp::GreaterEqual, q.clone())).ok()?;
-    if matches!(&cmp, Expr::Identifier(s) if s == "True") {
-      return Some(int(k));
+    match &eval(&comparison(cdf_k, ComparisonOp::GreaterEqual, q.clone()))
+      .ok()?
+    {
+      Expr::Identifier(s) if s == "True" => Some(true),
+      Expr::Identifier(s) if s == "False" => Some(false),
+      _ => None,
     }
-    k += 1;
+  };
+  // The smallest k with CDF[dist, k] >= q. The CDF is non-decreasing, so
+  // gallop up from kmin and then bisect: O(log k) CDF evaluations instead
+  // of one per integer (Median[PoissonDistribution[10^6]] took 10^6 of
+  // them, and the scan gave up past that).
+  if reached(kmin)? {
+    return Some(int(kmin));
+  }
+  let mut lo = kmin; // CDF[lo] < q
+  let mut step: i128 = 1;
+  let mut hi = loop {
+    let k = kmin.checked_add(step)?;
     if let Some(m) = kmax
       && k >= m
     {
-      return Some(int(m));
+      break m;
     }
-    if k - kmin > 1_000_000 {
-      return None; // safety valve for pathological inputs
+    if reached(k)? {
+      break k;
+    }
+    lo = k;
+    step = step.checked_mul(2).filter(|&s| s < 1 << 100)?;
+  };
+  // CDF[lo] < q <= CDF[hi] (at kmax the CDF is 1).
+  while hi - lo > 1 {
+    let mid = lo + (hi - lo) / 2;
+    if reached(mid)? {
+      hi = mid;
+    } else {
+      lo = mid;
     }
   }
+  Some(int(hi))
 }
 
 /// Numerical inverse-CDF for distributions whose CDF Woxi can compute
