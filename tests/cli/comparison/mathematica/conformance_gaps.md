@@ -1961,6 +1961,26 @@ A fix stores precision in bits throughout. The formulas themselves match:
 `x^y` with an arbitrary-precision exponent has relative error
 `|y| 10^-p + |Log[x]| |y| 10^-q`.
 
+### Logarithms to a base of a negative arbitrary-precision real
+
+`Log[b, z]`, `Log2` and `Log10` of a negative arbitrary-precision `z`
+give the right value and real part, but the imaginary part's precision
+is `Im[Log[z]]`'s, while wolframscript's is lower and differs between
+the three forms:
+
+```sh
+wolframscript -code 'Precision[Im[Log10[-2.`10]]]'       # 26.37905303123522 (Woxi 26.75276963854912)
+wolframscript -code 'Precision[Im[Log[-2.`10]/Log[10]]]' # 26.45686973419462 (Woxi 26.75276963854912)
+wolframscript -code 'Precision[Im[Log2[-0.5`30]]]'       # 46.00985919478407 (Woxi 46.75276963854912)
+```
+
+The quotient of the same imaginary number alone by `Log[10]` keeps
+26.7528 in both, so wolframscript divides the complex logarithm by a
+`Log[b]` numericized at some precision of the whole complex value. The
+model is not decoded. The real parts of these quotients also show
+Woxi's decimal rounding (`Log2[0.5`30]` is `-1.000…0002`, wolframscript
+`-1.`).
+
 ### A symbolic constant raised to a BigFloat exponent stays symbolic
 
 `Pi^0.5`20`` stays `Pi^0.5`20.`, so `N[Gamma[1/2], 20]` comes out malformed and

@@ -20613,3 +20613,36 @@ mod norms_of_arbitrary_precision_arrays {
     );
   }
 }
+
+/// `N[expr, p]` of a complex value with a machine number in it is a machine
+/// complex number, as N leaves machine reals machine (regression: the
+/// machine parts were lifted to precision p with their binary tails).
+mod n_of_machine_complex_values {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn stays_machine() {
+    assert_eq!(eval("N[1.5 + 2.5 I, 60]"), "1.5 + 2.5*I");
+    assert_eq!(
+      eval("N[ArcSin[2.], 60]"),
+      "1.5707963267948966 - 1.3169578969248166*I"
+    );
+    assert_eq!(eval("N[Sqrt[-2.], 30]"), "0. + 1.4142135623730951*I");
+    assert_eq!(
+      eval("N[{1.5 + I, x + 2.5 I}, 30]"),
+      "{1.5 + 1.*I, (0. + 2.5*I) + x}"
+    );
+    assert_eq!(eval("N[(1.5 + 2.5 I) x, 30]"), "(1.5 + 2.5*I)*x");
+    assert_eq!(eval("N[1.5`40 + 2.5 I, 30]"), "1.5 + 2.5*I");
+    // Exact complex values still go to precision p.
+    assert_eq!(
+      eval("N[Sqrt[-2], 30]"),
+      "1.4142135623730950488016887242096980785696718753769480731767`30.*I"
+    );
+  }
+}

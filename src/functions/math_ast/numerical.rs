@@ -4793,6 +4793,13 @@ fn n_complex_value(
   rm: astro_float::RoundingMode,
   cc: &mut astro_float::Consts,
 ) -> Option<Result<Expr, InterpreterError>> {
+  // A machine number makes the whole value a machine number, whatever the
+  // requested precision (`N[1.5 + 2.5 I, 60]` is `1.5 + 2.5*I`).
+  if crate::functions::math_ast::jacobi::contains_machine_real(expr) {
+    return Some(crate::functions::math_ast::n_ast(std::slice::from_ref(
+      expr,
+    )));
+  }
   let (mut re, im) = expr_to_complex_bigfloat(expr, bits, rm, cc).ok()?;
   // A real part below the working precision of the imaginary one is
   // rounding noise of an exactly imaginary value (`N[ArcCosh[1/2], 20]`
