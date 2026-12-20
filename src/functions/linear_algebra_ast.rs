@@ -3666,7 +3666,7 @@ pub fn companion_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         clorpoly();
         return unevaluated();
       }
-      let list = crate::functions::polynomial_ast::coefficient_list_ast(&[
+      let list = crate::functions::polynomial_ast::coefficient_list_quiet(&[
         args[0].clone(),
         var.clone(),
       ])?;
@@ -5485,6 +5485,30 @@ fn divide_exact_root(root: &Expr, d: i128) -> Option<Expr> {
       let pos = divide_exact_root(&args[1], d)?;
       crate::evaluator::evaluate_expr_to_expr(&neg(pos)).ok()
     }
+    // Root[p, k] / d is Root[p[d #1], k] for d > 0, which `Root`
+    // normalizes to a primitive integer polynomial (wolframscript's form
+    // for the eigenvalues of a rational matrix).
+    Expr::FunctionCall { name, args }
+      if name == "Root"
+        && d > 0
+        && args.len() >= 2
+        && let Expr::Function { body } = &args[0] =>
+    {
+      let scaled = crate::syntax::substitute_slots(
+        body,
+        &[times(vec![Expr::Integer(d), Expr::Slot(1)])],
+      );
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "Root",
+        vec![
+          Expr::Function {
+            body: Box::new(scaled),
+          },
+          args[1].clone(),
+        ],
+      ))
+      .ok()
+    }
     _ => crate::evaluator::evaluate_expr_to_expr(&div2(
       root.clone(),
       Expr::Integer(d),
@@ -5660,6 +5684,56 @@ fn simplify_sqrt(n: u128) -> (u128, u128) {
   if n == 0 {
     return (0, 1);
   }
+  // Trial division runs to the square root of what is left: past 10^12
+  // that is Sqrt's own factorization's job.
+  if n > 1_000_000_000_000 {
+    let big = Expr::BigInteger(num_bigint::BigInt::from(n));
+    let parts = |e: &Expr| -> Option<(u128, u128)> {
+      let as_u128 = |e: &Expr| match e {
+        Expr::Integer(k) => u128::try_from(*k).ok(),
+        Expr::BigInteger(k) => u128::try_from(k).ok(),
+        _ => None,
+      };
+      let half = |e: &Expr| {
+        matches!(e, Expr::FunctionCall { name, args: r }
+          if name == "Rational"
+            && matches!(&r[..], [Expr::Integer(1), Expr::Integer(2)]))
+      };
+      let radicand = |e: &Expr| match e {
+        Expr::FunctionCall { name, args }
+          if name == "Power" && args.len() == 2 && half(&args[1]) =>
+        {
+          as_u128(&args[0])
+        }
+        Expr::BinaryOp {
+          op: crate::syntax::BinaryOperator::Power,
+          left,
+          right,
+        } if half(right) => as_u128(left),
+        _ => None,
+      };
+      if let Some(k) = as_u128(e) {
+        return Some((k, 1));
+      }
+      if let Some(m) = radicand(e) {
+        return Some((1, m));
+      }
+      match e {
+        Expr::FunctionCall { name, args }
+          if name == "Times" && args.len() == 2 =>
+        {
+          Some((as_u128(&args[0])?, radicand(&args[1])?))
+        }
+        _ => None,
+      }
+    };
+    if let Ok(root) =
+      crate::evaluator::evaluate_function_call_ast("Sqrt", &[big])
+      && let Some(p) = parts(&root)
+    {
+      return p;
+    }
+  }
   let mut outer = 1u128;
   let mut inner = n;
   let mut factor = 2u128;
@@ -5810,11 +5884,6 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(coeffs) = char_poly_coefficients(&int_matrix)
   {
     let mut scaled_roots = find_polynomial_roots(&coeffs);
-    // Root objects cannot be rescaled into wolframscript's form; fall
-    // through to the generic paths instead.
-    if !scaled_roots
-      .iter()
-      .any(|e| expr_to_string(e).contains("Root["))
     {
       // A positive scale preserves the magnitude order, so sorting the
       // scaled roots sorts the eigenvalues.
@@ -7676,7 +7745,12 @@ fn integer_eigenvectors(
 
   if !all_integer && n == 2 {
     // 2x2 with symbolic eigenvalues: build eigenvectors directly
-    let vecs = eigenvectors_2x2_symbolic(int_matrix);
+    let Some(vecs) = eigenvectors_2x2_symbolic(int_matrix) else {
+      // Past machine integers: the general algebraic path.
+      return algebraic_eigenvectors(matrix, n, wanted).unwrap_or_else(|| {
+        call1("Eigenvectors", matrix_to_expr(matrix.to_vec()))
+      });
+    };
     if !vecs.is_empty() {
       return Expr::List(
         vecs.into_iter().map(|v| Expr::List(v.into())).collect(),
@@ -7903,31 +7977,43 @@ fn null_space_for_integer_eigenvalue(
 
 /// Build eigenvector expressions for 2x2 symbolic case (irrational eigenvalues).
 /// Returns eigenvectors in the same order as eigenvalues (sorted by absolute value).
-fn eigenvectors_2x2_symbolic(int_matrix: &[Vec<i128>]) -> Vec<Vec<Expr>> {
+/// None when the entries overflow machine-integer arithmetic.
+fn eigenvectors_2x2_symbolic(
+  int_matrix: &[Vec<i128>],
+) -> Option<Vec<Vec<Expr>>> {
   let a = int_matrix[0][0];
   let b = int_matrix[0][1];
   let c = int_matrix[1][0];
   let d = int_matrix[1][1];
 
-  // Discriminant: (a-d)^2 + 4bc
-  let diff = a - d;
-  let disc = diff * diff + 4 * b * c;
+  // Discriminant: (a-d)^2 + 4bc. Past 10^12 (or on overflow) the general
+  // algebraic path takes over: this one's square-free split of the
+  // discriminant is trial division (`{{-10^20, 2}, {3, 4}}` overflowed it).
+  let (diff, disc) = a.checked_sub(d).and_then(|diff| {
+    let disc = diff
+      .checked_mul(diff)?
+      .checked_add(b.checked_mul(c)?.checked_mul(4)?)?;
+    Some((diff, disc))
+  })?;
+  if c.unsigned_abs() > 1 << 60 {
+    return None;
+  }
 
   if disc <= 0 {
     // Complex eigenvalues or zero discriminant (should be handled elsewhere)
-    return vec![];
+    return Some(vec![]);
   }
 
   // Check if disc is a perfect square (should have been handled by integer path)
   let sqrt_disc_approx = (disc as f64).sqrt().round() as i128;
   if sqrt_disc_approx * sqrt_disc_approx == disc {
-    return vec![]; // Integer eigenvalues, should be handled elsewhere
+    return Some(vec![]); // Integer eigenvalues, should be handled elsewhere
   }
 
   // Simplify sqrt(disc)
   let (outer, inner) = simplify_sqrt(disc.unsigned_abs());
 
-  if c != 0 {
+  Some(if c != 0 {
     // Eigenvector: {(diff ± outer*sqrt(inner)) / (2c), 1}
     let denom = 2 * c;
 
@@ -7997,7 +8083,7 @@ fn eigenvectors_2x2_symbolic(int_matrix: &[Vec<i128>]) -> Vec<Vec<Expr>> {
     vec![]
   } else {
     vec![]
-  }
+  })
 }
 
 /// Compute eigenvectors for a 3×3 matrix with symbolic eigenvalues (e.g.
@@ -9482,7 +9568,12 @@ fn row_reduce_impl(matrix: &[Vec<Expr>]) -> Vec<Vec<Expr>> {
     let pivot = m[row][col].clone();
     if !is_one_expr(&pivot) && !is_zero_expr(&pivot) {
       for j in 0..ncols {
-        if !is_zero_expr(&m[row][j]) {
+        if j == col {
+          // The pivot itself becomes an exact 1, as in wolframscript's
+          // `RowReduce[{{0.1`20, 0.2`20}}]` = `{{1, 2.`20.}}` (an inexact
+          // pivot divided by itself is `1.` of some precision).
+          m[row][j] = Expr::Integer(1);
+        } else if !is_zero_expr(&m[row][j]) {
           m[row][j] = simplify_expr(&eval_divide(&m[row][j], &pivot));
         }
       }

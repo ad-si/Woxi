@@ -2233,11 +2233,14 @@ fn try_reduce_infinite_bound(
     None => {
       let expanded = expand_and_combine(f);
       let linear_real = max_power_int(&expanded, var) == Some(1)
-        && super::coefficient::coefficient_list_ast(&[expanded, id_expr(var)])
-          .is_ok_and(|c| {
-            matches!(&c, Expr::List(cs)
+        && super::coefficient::coefficient_list_quiet(&[
+          expanded,
+          id_expr(var),
+        ])
+        .is_ok_and(|c| {
+          matches!(&c, Expr::List(cs)
             if cs.iter().all(|c| try_eval_to_f64(c).is_some()))
-          });
+        });
       linear_real
         .then(|| Ok(call("Element", vec![id_expr(var), id_expr("Reals")])))
     }

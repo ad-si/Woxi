@@ -508,6 +508,24 @@ fn self_append_as_append_to(lhs: &Expr, rhs: &Expr) -> Option<Expr> {
   holds_list.then(|| call(in_place, args.to_vec()))
 }
 
+thread_local! {
+  /// Tells the next `Expr::Part` evaluation that its base and indices are
+  /// evaluated already (see `evaluate_part_of_evaluated`).
+  static PART_ARGS_EVALUATED: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Evaluates `part`, an `Expr::Part` chain built from the evaluated
+/// arguments of a `Part[expr, i, …]` call, without evaluating them again.
+pub(crate) fn evaluate_part_of_evaluated(
+  part: &Expr,
+) -> Result<Expr, InterpreterError> {
+  PART_ARGS_EVALUATED.with(|c| c.set(true));
+  let result = evaluate_expr_to_expr(part);
+  PART_ARGS_EVALUATED.with(|c| c.set(false));
+  result
+}
+
 /// Might re-evaluating `expr`, the stored value of `self_name`, give a
 /// different result? A value that mentions only unbound symbols is already
 /// at its fixed point and is returned as is; one that mentions a bound
@@ -2213,7 +2231,17 @@ fn evaluate_expr_to_expr_uncached(
     Expr::Integer(n) => Ok(Expr::Integer(*n)),
     Expr::BigInteger(n) => Ok(Expr::BigInteger(n.clone())),
     Expr::Real(f) => Ok(Expr::Real(*f)),
-    Expr::BigFloat(d, p) => Ok(Expr::BigFloat(d.clone(), *p)),
+    Expr::BigFloat(d, p) => {
+      // A literal such as `1.5`10^21` claims a precision no memory holds;
+      // like N[x, p] it fails before anything formats or computes with it.
+      // A precision of a few million digits is far below the check.
+      if *p > 1e7 {
+        crate::evaluator::reserve_memory(
+          (*p * std::f64::consts::LOG2_10 / 8.0) as u128,
+        )?;
+      }
+      Ok(Expr::BigFloat(d.clone(), *p))
+    }
     Expr::String(s) => Ok(Expr::String(s.clone())),
     Expr::Identifier(name) => {
       // A qualified spelling of a system variable reads through to the one
@@ -5182,6 +5210,10 @@ fn evaluate_expr_to_expr_uncached(
       apply_postfix_ast(&evaluated_expr, &evaluated_func)
     }
     Expr::Part { expr: e, index } => {
+      // Set by the `Part[expr, i, …]` call form, whose arguments were
+      // evaluated already: evaluating them again would report a failure
+      // among them twice (`Part[Sqrt[1, 2], 1]`, `Part[x[[1]], 2]`).
+      let args_evaluated = PART_ARGS_EVALUATED.with(|c| c.replace(false));
       // Fast path: `var[[k]]` where `var` is an Identifier bound to a
       // List in ENV and `k` is an Integer literal (or evaluates to one
       // without needing the surrounding Part machinery). Clone only the
@@ -5231,9 +5263,6 @@ fn evaluate_expr_to_expr_uncached(
         }
       }
 
-      // Track Part nesting depth for Part::partd warnings
-      PART_DEPTH.with(|d| *d.borrow_mut() += 1);
-
       // Collect the full chain of Part indices (innermost first)
       // e.g. Part[Part[Part[base, i], j], k] -> base, [i, j, k]
       let mut indices_unevaluated = vec![index.as_ref().clone()];
@@ -5251,6 +5280,10 @@ fn evaluate_expr_to_expr_uncached(
       // Evaluate all indices
       let mut indices = Vec::with_capacity(indices_unevaluated.len());
       for idx in &indices_unevaluated {
+        if args_evaluated {
+          indices.push(idx.clone());
+          continue;
+        }
         if let Expr::FunctionCall { name, args } = idx
           && name == "Span"
           && (args.len() == 2 || args.len() == 3)
@@ -5320,7 +5353,6 @@ fn evaluate_expr_to_expr_uncached(
           Some(current.clone())
         });
         if let Some(v) = elem {
-          PART_DEPTH.with(|d| *d.borrow_mut() -= 1);
           return part_extraction::evaluate_if_part_assigned(var_name, v);
         }
       }
@@ -5333,7 +5365,28 @@ fn evaluate_expr_to_expr_uncached(
       // out of range, a span that cannot be taken), so Part::partd would be
       // a second, wrong diagnosis.
       let mut failure_reported = false;
-      let base_val = eval_part_base(base_expr)?;
+      let base_val = if args_evaluated {
+        base_expr.clone()
+      } else {
+        eval_part_base(base_expr)?
+      };
+      // Only the extraction counts as inside this Part: the base and the
+      // indices are evaluations of their own, which report their own failed
+      // parts (`x[[1]][[2]]` reports `x[[1]]`, as `{1, 2}[[x[[1]]]]` does).
+      // The guard also restores the depth on an early or failed return.
+      struct PartDepthGuard;
+      impl Drop for PartDepthGuard {
+        fn drop(&mut self) {
+          PART_DEPTH.with(|d| *d.borrow_mut() -= 1);
+        }
+      }
+      PART_DEPTH.with(|d| *d.borrow_mut() += 1);
+      let depth_guard = PartDepthGuard;
+      // Indices that splice away to nothing (`{1, 2}[[Sequence[]]]`) leave
+      // `Part[expr]`, which is the object itself.
+      if indices.is_empty() {
+        return Ok(base_val);
+      }
       // Read off the base's head before the too-deep branch below consumes
       // the value: `base_val` is the whole object, and cloning it a second
       // time just to ask what its head is doubled the cost of every failing
@@ -5356,7 +5409,6 @@ fn evaluate_expr_to_expr_uncached(
       // (`Hold[a][[x]]`) from re-evaluating the unevaluated Part below.
       if let Some(bad) = part_extraction::invalid_part_spec(&indices) {
         part_extraction::emit_pkspec1(bad);
-        PART_DEPTH.with(|d| *d.borrow_mut() -= 1);
         return Ok(indices.into_iter().fold(base_val, |acc, idx| Expr::Part {
           expr: Box::new(acc),
           index: Box::new(idx),
@@ -5460,7 +5512,7 @@ fn evaluate_expr_to_expr_uncached(
 
         result
       };
-      PART_DEPTH.with(|d| *d.borrow_mut() -= 1);
+      drop(depth_guard);
 
       // Taking a part out of a held expression lifts it out of the wrapper
       // that was suppressing evaluation, so the extracted piece evaluates:

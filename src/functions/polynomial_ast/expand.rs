@@ -1210,6 +1210,18 @@ pub fn negate_term(t: &Expr) -> Expr {
   }
 }
 
+/// Claim the memory of the n-th power of a sum before multiplying it out:
+/// the result holds at least n + 1 terms, so `(x - 1)^2^40` cannot be
+/// expanded and fails with `General::nomem` instead of running forever.
+/// False when the claim failed (the evaluation is being aborted).
+pub(super) fn claim_power_expansion(n: u128) -> bool {
+  crate::evaluator::reserve_memory(
+    n.saturating_add(1)
+      .saturating_mul(std::mem::size_of::<Expr>() as u128),
+  )
+  .is_ok()
+}
+
 /// Expand (sum)^n by repeated distribution.
 fn expand_power(base: &Expr, n: i128) -> Expr {
   if n == 0 {
@@ -1217,6 +1229,9 @@ fn expand_power(base: &Expr, n: i128) -> Expr {
   }
   if n == 1 {
     return base.clone();
+  }
+  if !claim_power_expansion(n as u128) {
+    return pow2(base.clone(), Expr::Integer(n));
   }
   if let Some(result) =
     super::poly_expand::expand_polynomial(&pow2(base.clone(), Expr::Integer(n)))

@@ -334,7 +334,7 @@ pub fn fold_piecewise(expr: &Expr) -> Result<Option<Expr>, InterpreterError> {
     return Ok(Some(default));
   }
   // wolframscript lists the cases in canonical order of their values.
-  cases.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::sort_by_tolerant(&mut cases, |a, b| {
     let (Expr::List(a), Expr::List(b)) = (a, b) else {
       return std::cmp::Ordering::Equal;
     };

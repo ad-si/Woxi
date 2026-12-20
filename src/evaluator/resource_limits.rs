@@ -217,7 +217,9 @@ pub(crate) fn check_limits() -> Result<(), InterpreterError> {
 /// expressions grow — while the result is discarded anyway.
 #[inline]
 pub(crate) fn limit_reached() -> bool {
-  check_limits().is_err()
+  // A termination on its way out (`General::nomem` from a memory claim)
+  // stops the computation just as a fired limit does.
+  check_limits().is_err() || crate::termination_in_flight().is_some()
 }
 
 #[inline(never)]
@@ -364,10 +366,32 @@ pub(crate) fn reserve_memory(bytes: u128) -> Result<(), InterpreterError> {
     return Err(raise_limit_abort());
   }
   if bytes > physical_memory() {
-    report_out_of_memory();
+    // A second claim made while the first failure unwinds (a caller that
+    // falls back to another method) reports nothing more.
+    if crate::termination_in_flight() != Some(OUT_OF_MEMORY) {
+      report_out_of_memory();
+    }
     return Err(crate::start_termination(OUT_OF_MEMORY));
   }
   Ok(())
+}
+
+/// Claim the memory of a nested array of `dims` before building it, so a
+/// request no machine can satisfy (`RandomReal[1, {10^9, 10^9}]`) fails
+/// with `General::nomem` instead of aborting the process (see
+/// [`reserve_memory`]). Every list node
+/// counts, not just the leaves: `{10^18, 0}` holds no element but still
+/// 10^18 empty rows.
+pub(crate) fn reserve_nested_array(
+  dims: &[usize],
+) -> Result<(), InterpreterError> {
+  let mut nodes: u128 = 0;
+  let mut level: u128 = 1;
+  for &d in dims {
+    level = level.saturating_mul(d as u128);
+    nodes = nodes.saturating_add(level);
+  }
+  reserve_memory(nodes.saturating_mul(std::mem::size_of::<Expr>() as u128))
 }
 
 /// wolframscript's message for a computation aborted for want of memory.

@@ -1804,7 +1804,10 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // literal as a regex and route it through RegexDelayed. With IgnoreCase,
     // compile the escaped literal as a case-insensitive regex instead.
     if let Expr::String(pat_str) = pattern_expr {
-      if (is_delayed || !replacement_is_string) && !pat_str.is_empty() {
+      // The empty string matches between every two characters and at both
+      // ends (`StringReplace["ab", "" -> "-"]` is `-a-b-`), which only the
+      // regex paths model.
+      if is_delayed || !replacement_is_string {
         let prefix = if ignore_case { "(?i)" } else { "" };
         let re =
           compile_regex(&format!("{}{}", prefix, regex::escape(pat_str)))
@@ -1822,8 +1825,9 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         });
       }
       let replacement = expr_to_str(replacement_expr);
-      if ignore_case && !pat_str.is_empty() {
-        let re = compile_regex(&format!("(?i){}", regex::escape(pat_str)))
+      if ignore_case || pat_str.is_empty() {
+        let prefix = if ignore_case { "(?i)" } else { "" };
+        let re = compile_regex(&format!("{prefix}{}", regex::escape(pat_str)))
           .map_err(|e| {
             InterpreterError::EvaluationError(format!(
               "StringReplace: invalid pattern regex: {e}"
@@ -1961,59 +1965,24 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut buffer = String::new();
     let mut count = 0usize;
     let mut i = 0;
-    // Try the zero-width (empty) regex matches anchored at position `pos`.
-    // Returns Some(replacement) for the first rule that matches empty there.
-    // These are assertions like WordBoundary (\b), StartOfString, etc. that
-    // consume no characters but still trigger a replacement.
-    fn zero_width_match<'a>(
+    // The first rule, in the order given, that matches at `pos`: the length
+    // it matches (possibly zero) and its replacement.
+    fn match_at(
       s: &str,
-      rules: &'a [ReplaceRule],
+      rules: &[ReplaceRule],
       pos: usize,
-    ) -> Option<&'a str> {
-      for rule in rules {
-        if let ReplaceRule::Regex {
-          regex, replacement, ..
-        } = rule
-          && let Some(m) = regex.find_at(s, pos)
-          && m.start() == pos
-          && m.as_str().is_empty()
-        {
-          return Some(replacement.as_str());
-        }
-      }
-      None
-    }
-    while i < s.len() {
-      if max.is_some() && count >= max.unwrap() {
-        buffer.push_str(&s[i..]);
-        break;
-      }
-      // Zero-width assertion matches (e.g. WordBoundary) are emitted before
-      // the character at the current position, without consuming it.
-      if let Some(replacement) = zero_width_match(s, rules, i) {
-        buffer.push_str(replacement);
-        count += 1;
-        if max.is_some() && count >= max.unwrap() {
-          buffer.push_str(&s[i..]);
-          break;
-        }
-      }
-      let mut matched = false;
+    ) -> Result<Option<(usize, Expr)>, InterpreterError> {
       for rule in rules {
         match rule {
           ReplaceRule::Simple {
             pattern,
             replacement,
           } => {
-            if pattern.is_empty() {
-              continue;
-            }
-            if s[i..].starts_with(pattern.as_str()) {
-              buffer.push_str(replacement);
-              i += pattern.len();
-              count += 1;
-              matched = true;
-              break;
+            if s[pos..].starts_with(pattern.as_str()) {
+              return Ok(Some((
+                pattern.len(),
+                Expr::String(replacement.clone()),
+              )));
             }
           }
           ReplaceRule::Regex {
@@ -2024,22 +1993,18 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           } => {
             // Use captures_at on the full string so anchors like ^ and \b can
             // inspect surrounding characters. Require the match to start
-            // exactly at position i.
-            if let Some(caps) = regex.captures_at(s, i)
+            // exactly at position pos.
+            if let Some(caps) = regex.captures_at(s, pos)
               && let Some(m) = caps.get(0)
-              && m.start() == i
-              && !m.as_str().is_empty()
+              && m.start() == pos
               && caps_satisfy_constraints(&caps, constraints)
             {
-              if *expand_dollar {
-                buffer.push_str(&expand_dollar_replacement(replacement, &caps));
+              let text = if *expand_dollar {
+                expand_dollar_replacement(replacement, &caps)
               } else {
-                buffer.push_str(replacement);
-              }
-              i += m.len();
-              count += 1;
-              matched = true;
-              break;
+                replacement.clone()
+              };
+              return Ok(Some((m.len(), Expr::String(text))));
             }
           }
           ReplaceRule::RegexDelayed {
@@ -2049,10 +2014,9 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             constraints,
             expand_dollar,
           } => {
-            if let Some(caps) = regex.captures_at(s, i)
+            if let Some(caps) = regex.captures_at(s, pos)
               && let Some(m) = caps.get(0)
-              && m.start() == i
-              && !m.as_str().is_empty()
+              && m.start() == pos
               && caps_satisfy_constraints(&caps, constraints)
             {
               // A `/;` condition must hold for this match. Substitute the
@@ -2072,43 +2036,48 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               if *expand_dollar {
                 substituted = expand_dollar_in_expr(&substituted, &caps);
               }
-              // Evaluate the substituted expression
               let evaluated =
                 crate::evaluator::evaluate_expr_to_expr(&substituted)?;
-              // A string RHS joins into the running buffer; a non-string RHS
-              // flushes the buffer and becomes its own segment, so the final
-              // result is a StringExpression rather than a coerced string.
-              if let Expr::String(rs) = &evaluated {
-                buffer.push_str(rs);
-              } else {
-                if !buffer.is_empty() {
-                  segments.push(Expr::String(std::mem::take(&mut buffer)));
-                }
-                segments.push(evaluated);
-              }
-              i += m.len();
-              count += 1;
-              matched = true;
-              break;
+              return Ok(Some((m.len(), evaluated)));
             }
           }
         }
       }
-      if !matched {
-        let ch = s[i..].chars().next().unwrap();
-        buffer.push(ch);
-        i += ch.len_utf8();
-      }
+      Ok(None)
     }
-    // Zero-width assertions can also match at the very end of the string
-    // (e.g. WordBoundary after the final word character). The main loop
-    // stops at `i == s.len()`, so check that final position here. Honor the
-    // replacement limit so we don't exceed `max`.
-    if max.is_none_or(|m| count < m)
-      && zero_width_match(s, rules, s.len()).is_some()
-      && let Some(replacement) = zero_width_match(s, rules, s.len())
-    {
-      buffer.push_str(replacement);
+    // Scan every position, the end of the string included, where only an
+    // empty match (`""`, `WordBoundary`, `EndOfString`) can occur. An empty
+    // match inserts its replacement and keeps the character after it
+    // (`StringReplace["ab", "" -> "-"]` is `-a-b-`).
+    while i <= s.len() {
+      let found = if max.is_some_and(|m| count >= m) {
+        None
+      } else {
+        match_at(s, rules, i)?
+      };
+      if let Some((len, replacement)) = found {
+        count += 1;
+        // A string replacement joins the running buffer; any other flushes
+        // the buffer and becomes its own segment, so the final result is a
+        // StringExpression rather than a coerced string.
+        if let Expr::String(rs) = &replacement {
+          buffer.push_str(rs);
+        } else {
+          if !buffer.is_empty() {
+            segments.push(Expr::String(std::mem::take(&mut buffer)));
+          }
+          segments.push(replacement);
+        }
+        if len > 0 {
+          i += len;
+          continue;
+        }
+      }
+      let Some(ch) = s[i..].chars().next() else {
+        break;
+      };
+      buffer.push(ch);
+      i += ch.len_utf8();
     }
     if !buffer.is_empty() {
       segments.push(Expr::String(buffer));
@@ -17960,8 +17929,22 @@ pub fn string_partition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The block size (position 2) must be a positive machine integer; anything
   // else (0, negative, non-integer, symbolic) emits ::intpm and leaves the
   // call unevaluated — matching wolframscript, rather than raising an error.
-  let n = match &args[1] {
-    Expr::Integer(n) if *n > 0 => *n as usize,
+  // `UpTo[n]` takes blocks of n characters, or the fewer that remain at
+  // the end (`StringPartition["abcdefg", UpTo[3]]` is `{abc, def, g}`).
+  let (n, up_to) = match &args[1] {
+    Expr::Integer(n) if *n > 0 && *n <= i64::MAX as i128 => {
+      (*n as usize, false)
+    }
+    Expr::FunctionCall { name, args: up }
+      if name == "UpTo"
+        && up.len() == 1
+        && matches!(&up[0], Expr::Integer(n) if *n > 0 && *n <= i64::MAX as i128) =>
+    {
+      let Expr::Integer(n) = &up[0] else {
+        return Ok(unevaluated());
+      };
+      (*n as usize, true)
+    }
     _ => {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "StringPartition::intpm: Positive machine-sized integer expected at position 2 in ",
@@ -17992,8 +17975,9 @@ pub fn string_partition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let chars: Vec<char> = s.chars().collect();
   let mut parts = Vec::new();
   let mut i = 0;
-  while i + n <= chars.len() {
-    let part: String = chars[i..i + n].iter().collect();
+  while i + n <= chars.len() || (up_to && i < chars.len()) {
+    let end = (i + n).min(chars.len());
+    let part: String = chars[i..end].iter().collect();
     parts.push(Expr::String(part));
     i += d;
   }

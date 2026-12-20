@@ -37,6 +37,8 @@ use std::time::{Duration, Instant};
 
 use clap::Parser;
 
+#[path = "diff_fuzz/edge.rs"]
+mod edge;
 #[path = "diff_fuzz/lang.rs"]
 mod lang;
 
@@ -67,8 +69,10 @@ struct Cli {
   max_depth: u32,
 
   /// Which cases to generate: "all" (the default mix), "lang" (only
-  /// language-construct programs) or "held" (only held syntax trees, which
-  /// test parsing and printing)
+  /// language-construct programs), "held" (only held syntax trees, which
+  /// test parsing and printing), "precision" (arbitrary-precision
+  /// arithmetic) or "lists" (list, string and association functions with
+  /// edge-case arguments)
   #[arg(long, default_value = "all")]
   kind: String,
 
@@ -158,6 +162,9 @@ enum Expr {
   Sym(&'static str),
   /// Raw code printed verbatim (pure functions like "#^2 &")
   Raw(&'static str),
+  /// Code printed verbatim without parentheses — a literal such as
+  /// `1.5`20`, `x_ /; x == "a"` or `UpTo[3]` (see `edge.rs`)
+  Lit(String),
   List(Vec<Expr>),
   Call(&'static str, Vec<Expr>),
 
@@ -197,6 +204,7 @@ impl Expr {
       Expr::Str(s) => format!("\"{s}\""),
       Expr::Sym(s) => (*s).to_string(),
       Expr::Raw(s) => format!("({s})"),
+      Expr::Lit(s) => s.clone(),
       Expr::List(xs) => {
         let inner: Vec<String> = xs.iter().map(Expr::to_code).collect();
         format!("{{{}}}", inner.join(", "))
@@ -237,7 +245,7 @@ impl Expr {
       Expr::Rational(a, b) => 2 + a.unsigned_abs() + b.unsigned_abs(),
       Expr::RealTenths(t) => 2 + t.unsigned_abs(),
       Expr::Str(s) => 1 + s.len() as u64,
-      Expr::Sym(_) | Expr::Raw(_) | Expr::Fixed(_) => 1,
+      Expr::Sym(_) | Expr::Raw(_) | Expr::Lit(_) | Expr::Fixed(_) => 1,
       Expr::List(xs)
       | Expr::Call(_, xs)
       | Expr::Infix(_, xs)
@@ -987,6 +995,8 @@ enum CaseKind {
   All,
   Lang,
   Held,
+  Precision,
+  Lists,
 }
 
 impl Generator {
@@ -1015,6 +1025,8 @@ impl Generator {
     match self.kind {
       CaseKind::Lang => return self.gen_lang(rng),
       CaseKind::Held => return lang::gen_held_syntax(rng),
+      CaseKind::Precision => return edge::gen_precision(rng),
+      CaseKind::Lists => return edge::gen_lists(rng),
       CaseKind::All => {}
     }
     match rng.below(20) {
@@ -1860,7 +1872,7 @@ fn shrink_candidates(expr: &Expr) -> Vec<Expr> {
         out.push(Expr::Str(shorter));
       }
     }
-    Expr::Sym(_) | Expr::Raw(_) | Expr::Fixed(_) => {}
+    Expr::Sym(_) | Expr::Raw(_) | Expr::Lit(_) | Expr::Fixed(_) => {}
     Expr::List(xs) => shrink_elements(xs, 0, Expr::List, &mut out),
     Expr::AssocLit(xs) => shrink_elements(xs, 0, Expr::AssocLit, &mut out),
     Expr::Seq(xs) => {
@@ -2103,8 +2115,12 @@ fn main() {
     "all" => CaseKind::All,
     "lang" => CaseKind::Lang,
     "held" => CaseKind::Held,
+    "precision" => CaseKind::Precision,
+    "lists" => CaseKind::Lists,
     other => {
-      eprintln!("unknown --kind '{other}' (expected all|lang|held)");
+      eprintln!(
+        "unknown --kind '{other}' (expected all|lang|held|precision|lists)"
+      );
       std::process::exit(2);
     }
   };
@@ -2375,6 +2391,33 @@ mod tests {
         woxi::parse(&code).is_ok(),
         "seed {seed} generated unparsable code: {code}"
       );
+    }
+  }
+
+  /// The `precision` and `lists` kinds print their literals verbatim, so a
+  /// typo in one of their tables would only surface as a syntax error in
+  /// both tools — a silent non-finding. Every branch must parse.
+  #[test]
+  fn edge_kinds_generate_parsable_code() {
+    let mut generator = test_generator();
+    for kind in [CaseKind::Precision, CaseKind::Lists] {
+      generator.kind = kind;
+      for seed in 0..2000u64 {
+        let expr = generator.gen_case(&mut Rng::new(seed));
+        let code = expr.to_code();
+        assert!(
+          woxi::parse(&code).is_ok(),
+          "seed {seed} generated unparsable code: {code}"
+        );
+        assert_eq!(
+          code,
+          generator.gen_case(&mut Rng::new(seed)).to_code(),
+          "seed {seed} is not deterministic"
+        );
+        for cand in shrink_candidates(&expr) {
+          assert!(cand.size() < expr.size());
+        }
+      }
     }
   }
 

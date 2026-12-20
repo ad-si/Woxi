@@ -31,7 +31,7 @@ fn apart_polynomial_in(
   let expanded =
     crate::evaluator::evaluate_expr_to_expr(&expand_and_combine(poly))?;
   let Expr::List(ref coeffs) =
-    coefficient_list_ast(&[expanded, Expr::Identifier(var.to_string())])?
+    coefficient_list_quiet(&[expanded, Expr::Identifier(var.to_string())])?
   else {
     return Ok(None);
   };
@@ -688,12 +688,19 @@ fn apart_proper_fraction(expr: &Expr, var: &str) -> Expr {
   let mut result_terms = Vec::new();
   let overall_factor = gcd_coeff * sign;
 
+  // The residues are computed exactly: the products of root differences
+  // leave the i128 range for roots as large as 10^20.
   for (i, &root) in roots.iter().enumerate() {
-    let num_at_root = evaluate_poly(&num_coeffs, root);
-    let mut den_product = 1i128;
+    use num_traits::{One, Signed, Zero};
+    let big_root = BigInt::from(root);
+    let num_at_root = num_coeffs
+      .iter()
+      .rev()
+      .fold(BigInt::zero(), |acc, &c| acc * &big_root + c);
+    let mut den_product = BigInt::one();
     for (j, &other_root) in roots.iter().enumerate() {
       if i != j {
-        den_product *= root - other_root;
+        den_product *= BigInt::from(root) - other_root;
       }
     }
     // Handle the remaining factor
@@ -702,19 +709,27 @@ fn apart_proper_fraction(expr: &Expr, var: &str) -> Expr {
     }
     den_product *= overall_factor;
 
-    if den_product == 0 {
+    if den_product.is_zero() {
       return expr.clone();
     }
 
     // A_i = num_at_root / den_product
     // Term = A_i / (x - root) which in canonical form is A_i / (-root + x)
-    let (an, ad) = rat_reduce(num_at_root, den_product);
+    let g = crate::functions::math_ast::gcd_bigint(&num_at_root, &den_product);
+    let sign = if den_product.is_negative() { -1 } else { 1 };
+    let an_big: BigInt = num_at_root / &g * sign;
+    let ad_big: BigInt = den_product / &g * sign;
 
     // A zero residue contributes nothing — skip it rather than emitting a
     // spurious `0/(...)` term (e.g. Apart[(x + 1)/(x^2 + x)] is just 1/x).
-    if an == 0 {
+    if an_big.is_zero() {
       continue;
     }
+    let an_neg = an_big.is_negative();
+    let an_unit = an_big.abs().is_one();
+    let ad_one = ad_big.is_one();
+    let an = crate::functions::math_ast::bigint_to_expr(an_big);
+    let ad = crate::functions::math_ast::bigint_to_expr(ad_big);
 
     // Build linear factor: when root is 0, just use the variable directly
     let linear_factor = if root == 0 {
@@ -723,20 +738,20 @@ fn apart_proper_fraction(expr: &Expr, var: &str) -> Expr {
       plus2(Expr::Integer(-root), id_expr(var))
     };
 
-    if ad == 1 && an.abs() == 1 {
+    if ad_one && an_unit {
       // Wolfram canonical form: (expr)^(-1), negated via UnaryOp so it
       // renders -(-1 + x)^(-1).
       let pow = pow2(linear_factor, Expr::Integer(-1));
-      result_terms.push(if an < 0 { neg1(pow) } else { pow });
+      result_terms.push(if an_neg { neg1(pow) } else { pow });
     } else {
       // Signed numerator over the (possibly scaled) factor so negatives
       // render -2/(1 + x) / -1/(2*(-1 + x)), matching wolframscript.
-      let denom = if ad == 1 {
+      let denom = if ad_one {
         linear_factor
       } else {
-        times2(Expr::Integer(ad), linear_factor)
+        times2(ad, linear_factor)
       };
-      result_terms.push(div2(Expr::Integer(an), denom));
+      result_terms.push(div2(an, denom));
     }
   }
 
@@ -747,18 +762,19 @@ fn apart_proper_fraction(expr: &Expr, var: &str) -> Expr {
   }
 }
 
-/// Multiply two ascending-coefficient integer polynomials.
-fn poly_mul_i128(a: &[i128], b: &[i128]) -> Vec<i128> {
+/// Multiply two ascending-coefficient integer polynomials; `None` when a
+/// coefficient leaves the i128 range.
+fn poly_mul_i128(a: &[i128], b: &[i128]) -> Option<Vec<i128>> {
   if a.is_empty() || b.is_empty() {
-    return vec![];
+    return Some(vec![]);
   }
   let mut out = vec![0i128; a.len() + b.len() - 1];
   for (i, &ai) in a.iter().enumerate() {
     for (j, &bj) in b.iter().enumerate() {
-      out[i + j] += ai * bj;
+      out[i + j] = out[i + j].checked_add(ai.checked_mul(bj)?)?;
     }
   }
-  out
+  Some(out)
 }
 
 /// Solve the square rational system `mat * x = rhs` by Gauss–Jordan
@@ -777,13 +793,13 @@ fn solve_rat_system(
       if r == col || mat[r][col].is_zero() {
         continue;
       }
-      let factor = mat[r][col].div(pivot);
+      let factor = mat[r][col].div(pivot)?;
       for c in col..n {
-        let v = mat[col][c].mul(factor);
-        mat[r][c] = mat[r][c].sub(v);
+        let v = mat[col][c].mul(factor)?;
+        mat[r][c] = mat[r][c].sub(v)?;
       }
-      let v = rhs[col].mul(factor);
-      rhs[r] = rhs[r].sub(v);
+      let v = rhs[col].mul(factor)?;
+      rhs[r] = rhs[r].sub(v)?;
     }
   }
   let mut sol = vec![Rat::int(0); n];
@@ -791,7 +807,7 @@ fn solve_rat_system(
     if mat[i][i].is_zero() {
       return None;
     }
-    sol[i] = rhs[i].div(mat[i][i]);
+    sol[i] = rhs[i].div(mat[i][i])?;
   }
   Some(sol)
 }
@@ -861,12 +877,15 @@ fn build_apart_term(
   factor: &[i128],
   k: usize,
   var: &str,
-) -> Expr {
+) -> Option<Expr> {
   let mut l: i128 = 1;
   for r in pnum {
-    l = lcm_i128(l, r.d);
+    l = l.checked_div(gcd_i128(l, r.d))?.checked_mul(r.d)?.abs();
   }
-  let mut inum: Vec<i128> = pnum.iter().map(|r| r.n * (l / r.d)).collect();
+  let mut inum: Vec<i128> = pnum
+    .iter()
+    .map(|r| r.n.checked_mul(l / r.d))
+    .collect::<Option<_>>()?;
   let mut g = l.abs();
   for &c in &inum {
     g = gcd_i128(g, c);
@@ -900,7 +919,7 @@ fn build_apart_term(
   } else {
     times2(Expr::Integer(l), factor_pow)
   };
-  div2(num_expr, denom)
+  Some(div2(num_expr, denom))
 }
 
 /// Partial-fraction decomposition for a proper fraction whose denominator has
@@ -963,7 +982,7 @@ fn apart_general(
 
   let mut prod_nc = vec![1i128];
   for f in &factors {
-    prod_nc = poly_mul_i128(&prod_nc, f);
+    prod_nc = poly_mul_i128(&prod_nc, f)?;
   }
   let scale = poly_exact_divide(den_coeffs, &prod_nc)?;
   if scale.len() != 1 || scale[0] == 0 {
@@ -990,7 +1009,7 @@ fn apart_general(
     for k in 1..=*e {
       let mut fk = vec![1i128];
       for _ in 0..k {
-        fk = poly_mul_i128(&fk, f);
+        fk = poly_mul_i128(&fk, f)?;
       }
       let base = poly_exact_divide(&prod_nc, &fk)?;
       for t in 0..dfi {
@@ -1049,7 +1068,7 @@ fn apart_general(
       if pnum.iter().all(|r| r.is_zero()) {
         continue;
       }
-      terms.push(build_apart_term(pnum, f, *k, var));
+      terms.push(build_apart_term(pnum, f, *k, var)?);
     }
   }
   if terms.is_empty() {
@@ -1078,14 +1097,27 @@ impl Rat {
   fn is_zero(self) -> bool {
     self.n == 0
   }
-  fn sub(self, o: Self) -> Self {
-    Self::new(self.n * o.d - o.n * self.d, self.d * o.d)
+  // The operations are checked: a coefficient past the i128 range (as
+  // `Apart[x/((x^2 - 10^20)(x^2 + 4))]` meets) gives up on the
+  // decomposition rather than wrapping around to a wrong one.
+  fn sub(self, o: Self) -> Option<Self> {
+    let n = self
+      .n
+      .checked_mul(o.d)?
+      .checked_sub(o.n.checked_mul(self.d)?)?;
+    Some(Self::new(n, self.d.checked_mul(o.d)?))
   }
-  fn mul(self, o: Self) -> Self {
-    Self::new(self.n * o.n, self.d * o.d)
+  fn mul(self, o: Self) -> Option<Self> {
+    Some(Self::new(
+      self.n.checked_mul(o.n)?,
+      self.d.checked_mul(o.d)?,
+    ))
   }
-  fn div(self, o: Self) -> Self {
-    Self::new(self.n * o.d, self.d * o.n)
+  fn div(self, o: Self) -> Option<Self> {
+    Some(Self::new(
+      self.n.checked_mul(o.d)?,
+      self.d.checked_mul(o.n)?,
+    ))
   }
 }
 
@@ -1185,16 +1217,16 @@ fn apart_repeated_roots(
     rhs.swap(col, pivot);
     let inv = mat[col][col];
     for j in col..degree {
-      mat[col][j] = mat[col][j].div(inv);
+      mat[col][j] = mat[col][j].div(inv)?;
     }
-    rhs[col] = rhs[col].div(inv);
+    rhs[col] = rhs[col].div(inv)?;
     for r in 0..degree {
       if r != col && !mat[r][col].is_zero() {
         let factor = mat[r][col];
         for j in col..degree {
-          mat[r][j] = mat[r][j].sub(factor.mul(mat[col][j]));
+          mat[r][j] = mat[r][j].sub(factor.mul(mat[col][j])?)?;
         }
-        rhs[r] = rhs[r].sub(factor.mul(rhs[col]));
+        rhs[r] = rhs[r].sub(factor.mul(rhs[col])?)?;
       }
     }
   }
@@ -1377,10 +1409,18 @@ fn flatten_product_factors(expr: &Expr, out: &mut Vec<Expr>) {
 
 /// Check if expr is a polynomial of degree exactly 1 in var.
 /// Returns Some((coeff_of_var, constant_term)) if linear.
+///
+/// The check evaluates `expr` at a few points, which for a factor that is
+/// no polynomial can complain (`2^(2^63)` overflows); those complaints are
+/// the probe's own business and stay quiet.
 pub(super) fn extract_linear_coeffs(
   expr: &Expr,
   var: &str,
 ) -> Option<(Expr, Expr)> {
+  crate::quietly(|| extract_linear_coeffs_probe(expr, var))
+}
+
+fn extract_linear_coeffs_probe(expr: &Expr, var: &str) -> Option<(Expr, Expr)> {
   let expanded = expand_and_combine(expr);
   // Constant term: substitute var=0
   let constant =
@@ -1693,7 +1733,7 @@ fn symbolic_coeffs_padded(
     return None;
   }
   let Expr::List(ref items) =
-    coefficient_list_ast(&[expanded, Expr::Identifier(var.to_string())])
+    coefficient_list_quiet(&[expanded, Expr::Identifier(var.to_string())])
       .ok()?
   else {
     return None;
@@ -1759,7 +1799,7 @@ fn apart_undetermined_coefficients(
       return Ok(None);
     }
     let Expr::List(ref cl) =
-      coefficient_list_ast(&[base.clone(), var_expr.clone()])?
+      coefficient_list_quiet(&[base.clone(), var_expr.clone()])?
     else {
       return Ok(None);
     };
@@ -2022,7 +2062,10 @@ pub fn apart_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut prod_nc = vec![1i128];
   for (f, m) in &groups {
     for _ in 0..*m {
-      prod_nc = poly_mul_i128(&prod_nc, f);
+      let Some(next) = poly_mul_i128(&prod_nc, f) else {
+        return unchanged();
+      };
+      prod_nc = next;
     }
   }
   let deg_d = prod_nc.len() - 1;
@@ -2036,10 +2079,16 @@ pub fn apart_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let l = *rem.last().unwrap();
     let pos = rem.len() - 1 - deg_d;
     if !l.is_zero() {
-      let c = l.div(lead);
+      let Some(c) = l.div(lead) else {
+        return unchanged();
+      };
       quot[pos] = c;
       for (i, &p) in prod_nc.iter().enumerate() {
-        rem[pos + i] = rem[pos + i].sub(c.mul(Rat::int(p)));
+        let Some(v) = c.mul(Rat::int(p)).and_then(|cp| rem[pos + i].sub(cp))
+        else {
+          return unchanged();
+        };
+        rem[pos + i] = v;
       }
     }
     rem.pop();
@@ -2056,7 +2105,10 @@ pub fn apart_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     for k in 1..=*e {
       let mut fk = vec![1i128];
       for _ in 0..k {
-        fk = poly_mul_i128(&fk, f);
+        let Some(next) = poly_mul_i128(&fk, f) else {
+          return unchanged();
+        };
+        fk = next;
       }
       let Some(base) =
         crate::functions::polynomial_ast::poly_exact_divide(&prod_nc, &fk)
@@ -2134,7 +2186,10 @@ pub fn apart_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if pnum.iter().all(|r| r.is_zero()) {
         continue;
       }
-      terms.push(build_apart_term(pnum, f, *k, &var));
+      let Some(term) = build_apart_term(pnum, f, *k, &var) else {
+        return unchanged();
+      };
+      terms.push(term);
     }
   }
   if terms.is_empty() {

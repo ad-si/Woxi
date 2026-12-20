@@ -198,6 +198,97 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
   }
 }
 
+/// An upper estimate of the expressions an integer-parameterized graph
+/// family builds — vertices plus three per edge (`UndirectedEdge[a, b]`) —
+/// from its machine-integer size arguments, saturating; `None` for a family
+/// or argument shape not listed (symbolic sizes included). Used to refuse a
+/// graph no memory could hold before building it: unchecked,
+/// `CycleGraph[10^12]` aborted the process on allocation and
+/// `HypercubeGraph[100]` overflowed its vertex count.
+fn graph_family_part_count(name: &str, args: &[Expr]) -> Option<u128> {
+  let int = |e: &Expr| match e {
+    Expr::Integer(n) => u128::try_from(*n).ok(),
+    _ => None,
+  };
+  let ints = |e: &Expr| match e {
+    Expr::List(items) => items.iter().map(int).collect::<Option<Vec<_>>>(),
+    other => int(other).map(|n| vec![n]),
+  };
+  let pow = |b: u128, e: u128| {
+    u32::try_from(e)
+      .ok()
+      .and_then(|e| b.checked_pow(e))
+      .unwrap_or(u128::MAX)
+  };
+  let product =
+    |ds: &[u128]| ds.iter().fold(1u128, |acc, &d| acc.saturating_mul(d));
+  let sum =
+    |ds: &[u128]| ds.iter().fold(0u128, |acc, &d| acc.saturating_add(d));
+  let arg = |i: usize| args.get(i).and_then(int);
+  let (vertices, edges) = match name {
+    "CompleteGraph" => {
+      let v = sum(&ints(args.first()?)?);
+      (v, v.saturating_mul(v) / 2)
+    }
+    "CycleGraph" | "StarGraph" | "WheelGraph" => {
+      let n = arg(0)?;
+      (n, n.saturating_mul(2))
+    }
+    "GridGraph" | "TorusGraph" => {
+      let dims = ints(args.first()?)?;
+      let v = product(&dims);
+      (v, v.saturating_mul(dims.len() as u128))
+    }
+    "HypercubeGraph" => {
+      let n = arg(0)?;
+      let v = pow(2, n);
+      (v, v.saturating_mul(n))
+    }
+    "ButterflyGraph" => {
+      let n = arg(0)?;
+      let b = args.get(1).map_or(Some(2), int)?;
+      let v = pow(b, n).saturating_mul(n.saturating_add(1));
+      (v, v.saturating_mul(b))
+    }
+    "CompleteKaryTree" => {
+      let n = arg(0)?;
+      let k = args.get(1).map_or(Some(2), int)?;
+      let v = pow(k, n);
+      (v, v)
+    }
+    "KaryTree" => {
+      let n = arg(0)?;
+      (n, n)
+    }
+    "KnightTourGraph" => {
+      let v = arg(0)?.saturating_mul(arg(1)?);
+      (v, v.saturating_mul(4))
+    }
+    "TuranGraph" => {
+      let n = arg(0)?;
+      (n, n.saturating_mul(n) / 2)
+    }
+    "CirculantGraph" => {
+      let n = arg(0)?;
+      let jumps = ints(args.get(1)?)?.len() as u128;
+      (n, n.saturating_mul(jumps))
+    }
+    "HararyGraph" => {
+      let k = arg(0)?;
+      let n = arg(1)?;
+      (n, n.saturating_mul(k) / 2 + n)
+    }
+    "DeBruijnGraph" => {
+      let m = arg(0)?;
+      let n = arg(1)?;
+      let v = pow(m, n);
+      (v, v.saturating_mul(m))
+    }
+    _ => return None,
+  };
+  Some(vertices.saturating_add(edges.saturating_mul(3)))
+}
+
 fn delete_missing_type(type_expr: &Expr) -> Expr {
   if let Expr::FunctionCall { name, args } = type_expr
     && name == "TypeSystem`Vector"
@@ -3136,6 +3227,22 @@ fn evaluate_function_call_ast_inner(
   {
     return result;
   }
+  if let [arg] = args
+    && let Some(result) =
+      crate::functions::math_ast::numerical::bigfloat_complex_function(
+        name, arg,
+      )
+  {
+    return result;
+  }
+  if let [arg] = args
+    && let Some(result) =
+      crate::functions::math_ast::numerical::bigfloat_inverse_off_domain(
+        name, arg,
+      )
+  {
+    return result;
+  }
   if let Some(result) = math_functions::dispatch_math_functions(name, args) {
     return result;
   }
@@ -4582,36 +4689,29 @@ fn evaluate_function_call_ast_inner(
         }
         return Ok(Expr::List(out.into()));
       }
-      // Permute[expr, Cycles[{...}]] — cycle notation
-      if let Expr::FunctionCall {
-        name: cname,
-        args: cargs,
-      } = &args[1]
-        && cname == "Cycles"
-        && cargs.len() == 1
-        && let Expr::List(cycle_list) = &cargs[0]
+      // Permute[expr, Cycles[{...}]] — cycle notation. Every point must
+      // be a valid position of `expr` (a zero, a negative or a point past
+      // the end indexed out of bounds).
+      if let Some(cycle_list) =
+        crate::evaluator::dispatch::valid_cycles(&args[1])
       {
+        if cycle_list
+          .iter()
+          .flatten()
+          .any(|&p| p as u128 > list.len() as u128)
+        {
+          return Ok(unevaluated(name, args));
+        }
         let mut result = list.to_vec();
-        for cycle in cycle_list {
-          if let Expr::List(c) = cycle {
-            let indices: Vec<usize> = c
-              .iter()
-              .filter_map(|e| {
-                if let Expr::Integer(n) = e {
-                  Some(*n as usize)
-                } else {
-                  None
-                }
-              })
-              .collect();
-            if indices.len() >= 2 {
-              // Cycle (a,b,c): position a gets value from c, b from a, c from b
-              let last_val = list[indices[indices.len() - 1] - 1].clone();
-              for i in (1..indices.len()).rev() {
-                result[indices[i] - 1] = list[indices[i - 1] - 1].clone();
-              }
-              result[indices[0] - 1] = last_val;
+        for c in &cycle_list {
+          let indices: Vec<usize> = c.iter().map(|&n| n as usize).collect();
+          if indices.len() >= 2 {
+            // Cycle (a,b,c): position a gets value from c, b from a, c from b
+            let last_val = list[indices[indices.len() - 1] - 1].clone();
+            for i in (1..indices.len()).rev() {
+              result[indices[i] - 1] = list[indices[i - 1] - 1].clone();
             }
+            result[indices[0] - 1] = last_val;
           }
         }
         return Ok(rebuild(result));
@@ -4641,27 +4741,18 @@ fn evaluate_function_call_ast_inner(
       ));
       return Ok(unevaluated(name, args));
     }
-    if let Expr::FunctionCall {
-      name: cname,
-      args: cargs,
-    } = &args[0]
-      && cname == "Cycles"
-      && cargs.len() == 1
-      && let Expr::List(cycle_list) = &cargs[0]
+    if let Some(cycle_list) = crate::evaluator::dispatch::valid_cycles(&args[0])
     {
-      // Find the maximum element to determine list length
-      let mut max_elem: usize = 0;
-      for cycle in cycle_list {
-        if let Expr::List(c) = cycle {
-          for elem in c {
-            if let Expr::Integer(n) = elem
-              && *n as usize > max_elem
-            {
-              max_elem = *n as usize;
-            }
-          }
-        }
+      // The largest point sets the list length.
+      let max_elem_wide =
+        cycle_list.iter().flatten().copied().max().unwrap_or(0);
+      if args.len() == 1 {
+        crate::evaluator::reserve_nested_array(&[usize::try_from(
+          max_elem_wide,
+        )
+        .unwrap_or(usize::MAX)])?;
       }
+      let mut max_elem = usize::try_from(max_elem_wide).unwrap_or(usize::MAX);
       // Allow explicit length via second argument, which must cover the
       // support.
       if args.len() == 2
@@ -4688,26 +4779,15 @@ fn evaluate_function_call_ast_inner(
       // Build identity permutation
       let mut perm: Vec<usize> = (0..=max_elem).collect();
       // Apply each cycle
-      for cycle in cycle_list {
-        if let Expr::List(c) = cycle {
-          let indices: Vec<usize> = c
-            .iter()
-            .filter_map(|e| {
-              if let Expr::Integer(n) = e {
-                Some(*n as usize)
-              } else {
-                None
-              }
-            })
-            .collect();
-          if indices.len() >= 2 {
-            // Cycle (a, b, c) means a->b, b->c, c->a
-            let first = indices[0];
-            for i in 0..indices.len() - 1 {
-              perm[indices[i]] = indices[i + 1];
-            }
-            perm[indices[indices.len() - 1]] = first;
+      for c in &cycle_list {
+        let indices: Vec<usize> = c.iter().map(|&n| n as usize).collect();
+        if indices.len() >= 2 {
+          // Cycle (a, b, c) means a->b, b->c, c->a
+          let first = indices[0];
+          for i in 0..indices.len() - 1 {
+            perm[indices[i]] = indices[i + 1];
           }
+          perm[indices[indices.len() - 1]] = first;
         }
       }
       let result: Vec<Expr> = (1..=max_elem)
@@ -4979,6 +5059,13 @@ fn evaluate_function_call_ast_inner(
   if let Some(message) = graph_family_size_message(name, args) {
     crate::emit_message(&message);
     return Ok(unevaluated(name, args));
+  }
+  // A size that is valid but describes more vertices and edges than fit in
+  // memory fails before anything is built.
+  if let Some(parts) = graph_family_part_count(name, args) {
+    crate::evaluator::reserve_memory(
+      parts.saturating_mul(std::mem::size_of::<Expr>() as u128),
+    )?;
   }
 
   // A named graph family with trailing options (`StarGraph[5, ImageSize ->
@@ -8997,7 +9084,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     {
       let n = vertices.len();
       // A tree has exactly n-1 edges and is connected
-      if edges.len() != n - 1 {
+      if edges.len() + 1 != n {
         return Ok(bool_expr(false));
       }
       // Check connectivity via BFS/DFS
@@ -15431,8 +15518,10 @@ fn expr_list_to_f64(list: &[Expr]) -> Option<Vec<f64>> {
 }
 
 /// Helper to extract a numeric 2D matrix from Expr::List(List(...))
+/// A rectangular numeric matrix; None for a ragged one, which the
+/// morphology passes would index out of bounds.
 fn expr_matrix_to_f64(rows: &[Expr]) -> Option<Vec<Vec<f64>>> {
-  rows
+  let matrix: Vec<Vec<f64>> = rows
     .iter()
     .map(|row| {
       if let Expr::List(cols) = row {
@@ -15441,7 +15530,9 @@ fn expr_matrix_to_f64(rows: &[Expr]) -> Option<Vec<Vec<f64>>> {
         None
       }
     })
-    .collect()
+    .collect::<Option<_>>()?;
+  let width = matrix.first().map_or(0, Vec::len);
+  matrix.iter().all(|r| r.len() == width).then_some(matrix)
 }
 
 /// Morphological operations: Opening, Closing, Erosion, Dilation

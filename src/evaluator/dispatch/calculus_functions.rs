@@ -421,7 +421,41 @@ pub fn dispatch_calculus_functions(
       }
       // Derivative[n][f] → compute the nth derivative symbolically
       // and return as a pure function body&
-      if let Expr::Integer(n) = &args[0] {
+      // A negative order is that many indefinite integrals:
+      // `Derivative[-1][Sin]` is `-Cos[#1] &`. One that does not come out
+      // in closed form keeps the derivative unevaluated.
+      if let (Expr::Integer(n), Expr::Identifier(func_name)) =
+        (&args[0], &args[1])
+        && *n < 0
+      {
+        let dummy = "__d_slot__";
+        let mut body = call1(func_name, id_expr(dummy));
+        for _ in 0..n.unsigned_abs() {
+          if crate::evaluator::limit_reached() {
+            return Some(Ok(curried_derivative(args)));
+          }
+          body = match crate::evaluator::evaluate_function_call_ast(
+            "Integrate",
+            &[body, id_expr(dummy)],
+          ) {
+            Ok(b) => b,
+            Err(e) => return Some(Err(e)),
+          };
+          if crate::functions::dsolve_tools::mentions_head(&body, "Integrate") {
+            return Some(Ok(curried_derivative(args)));
+          }
+        }
+        return Some(Ok(Expr::Function {
+          body: Box::new(crate::syntax::substitute_variable(
+            &body,
+            dummy,
+            &Expr::Slot(1),
+          )),
+        }));
+      }
+      if let Expr::Integer(n) = &args[0]
+        && *n >= 0
+      {
         let n = *n as usize;
         if let Expr::Identifier(func_name) = &args[1] {
           // Differentiate in a dummy variable, then replace it with Slot[1].
@@ -3341,7 +3375,7 @@ fn dirac_delta_derivative(k: i128, t: &str) -> Expr {
 /// numeric path.
 fn polynomial_exact_coeffs(poly: &Expr, var: &Expr) -> Option<Vec<Expr>> {
   let list =
-    crate::functions::coefficient_list_ast(&[poly.clone(), var.clone()])
+    crate::functions::coefficient_list_quiet(&[poly.clone(), var.clone()])
       .ok()?;
   let Expr::List(ref items) = list else {
     return None;
@@ -3494,7 +3528,7 @@ pub(crate) fn polynomial_f64_coeffs(
   var: &Expr,
 ) -> Option<Vec<f64>> {
   let list =
-    crate::functions::coefficient_list_ast(&[poly.clone(), var.clone()])
+    crate::functions::coefficient_list_quiet(&[poly.clone(), var.clone()])
       .ok()?;
   let Expr::List(ref items) = list else {
     return None;

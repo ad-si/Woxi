@@ -10,8 +10,9 @@
 //! `a_k(ν) = a_{k−1}(ν) (4ν² − (2k−1)²)/(8k)`. Machine values are rounded from
 //! a 64-bit result.
 
-#[allow(unused_imports)]
 use super::*;
+#[allow(unused_imports)]
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use astro_float::{BigFloat, Consts, RoundingMode};
 
 /// Which Bessel function a computation is for.
@@ -199,7 +200,7 @@ fn power_series(
       let gamma = cached_gamma(&nu.add(&one, w, rm), w, rm, cc);
       crate::functions::math_ast::ln_above_integer(&half_x, w, rm, cc)
         .mul(nu, w, rm)
-        .exp(w, rm, cc)
+        .exp_fast(w, rm, cc)
         .div(&gamma, w, rm)
     }
   };
@@ -465,11 +466,13 @@ fn hankel_asymptotic(
     }
     BesselKind::I => {
       let denom = two.mul(&pi, w, rm).mul(x, w, rm).sqrt(w, rm);
-      x.exp(w, rm, cc).div(&denom, w, rm).mul(&single, w, rm)
+      x.exp_fast(w, rm, cc).div(&denom, w, rm).mul(&single, w, rm)
     }
     BesselKind::K => {
       let amp = pi.div(&two.mul(x, w, rm), w, rm).sqrt(w, rm);
-      amp.mul(&x.neg().exp(w, rm, cc), w, rm).mul(&single, w, rm)
+      amp
+        .mul(&x.neg().exp_fast(w, rm, cc), w, rm)
+        .mul(&single, w, rm)
     }
   }
 }
@@ -534,7 +537,7 @@ pub(crate) fn struve_bigfloat(
       .mul(
         &crate::functions::math_ast::ln_above_integer(&half_x, w, rm, cc)
           .mul(&nu.sub(&BigFloat::from_i32(1, w), w, rm), w, rm)
-          .exp(w, rm, cc),
+          .exp_fast(w, rm, cc),
         w,
         rm,
       );
@@ -605,7 +608,7 @@ pub(crate) fn struve_bigfloat(
           w,
           rm,
         )
-        .exp(w, rm, cc);
+        .exp_fast(w, rm, cc);
     let mut term = power
       .div(&gamma(&m0_bf.add(&three_halves, w, rm), cc), w, rm)
       .div(&gamma(&m0_bf.add(&b, w, rm), cc), w, rm);
@@ -797,7 +800,7 @@ pub(crate) fn scorer_bigfloat(
         w,
         rm,
       )
-      .exp(w, rm, cc);
+      .exp_fast(w, rm, cc);
     let y = cbrt3.mul(x, w, rm);
     let x3 = x.mul(x, w, rm).mul(x, w, rm);
     let mut terms = [

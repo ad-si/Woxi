@@ -10559,11 +10559,16 @@ pub fn nearest_neighbor_graph_ast(
     }
     Some(acc)
   };
-  let dist2_int = |a: &[Expr], b: &[Expr]| -> i128 {
+  // Exact squared distances: coordinates as far apart as 10^20 square past
+  // the i128 range.
+  let dist2_int = |a: &[Expr], b: &[Expr]| -> num_bigint::BigInt {
     a.iter()
       .zip(b)
       .map(|(x, y)| match (x, y) {
-        (Expr::Integer(p), Expr::Integer(q)) => (p - q) * (p - q),
+        (Expr::Integer(p), Expr::Integer(q)) => {
+          let d = num_bigint::BigInt::from(*p) - *q;
+          &d * &d
+        }
         _ => unreachable!(),
       })
       .sum()
@@ -10574,7 +10579,7 @@ pub fn nearest_neighbor_graph_ast(
   for i in 0..n {
     // distances to all other points
     if all_integer {
-      let mut ds: Vec<(i128, usize)> = (0..n)
+      let mut ds: Vec<(num_bigint::BigInt, usize)> = (0..n)
         .filter(|&j| j != i)
         .map(|j| (dist2_int(&coords[i], &coords[j]), j))
         .collect();
@@ -10582,10 +10587,10 @@ pub fn nearest_neighbor_graph_ast(
       if ds.is_empty() {
         continue;
       }
-      let cutoff = ds[(k - 1).min(ds.len() - 1)].0;
-      for &(d, j) in &ds {
-        if d <= cutoff {
-          pair_set.insert((i.min(j), i.max(j)));
+      let cutoff = ds[(k - 1).min(ds.len() - 1)].0.clone();
+      for (d, j) in &ds {
+        if *d <= cutoff {
+          pair_set.insert((i.min(*j), i.max(*j)));
         }
       }
     } else {
@@ -15696,13 +15701,16 @@ pub(crate) fn graph_plot3d_ast(
       picture_options.push((name.to_string(), value));
     }
   }
-  picture_options.sort_by(|(a, _), (b, _)| {
-    let ord = crate::functions::list_helpers_ast::compare_exprs(
-      &Expr::Identifier(a.clone()),
-      &Expr::Identifier(b.clone()),
-    );
-    0.cmp(&ord)
-  });
+  crate::functions::list_helpers_ast::sort_by_tolerant(
+    &mut picture_options,
+    |(a, _), (b, _)| {
+      let ord = crate::functions::list_helpers_ast::compare_exprs(
+        &Expr::Identifier(a.clone()),
+        &Expr::Identifier(b.clone()),
+      );
+      0.cmp(&ord)
+    },
+  );
   // The options follow the primitives one by one, as in Wolfram's result.
   let args: Vec<Expr> = std::iter::once(complex)
     .chain(picture_options.into_iter().map(|(n, v)| rule(&n, v)))

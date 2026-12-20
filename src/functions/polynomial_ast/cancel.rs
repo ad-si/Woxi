@@ -215,7 +215,9 @@ fn cancel_factorwise(expr: &Expr) -> Result<Option<Expr>, InterpreterError> {
       for j in 0..den_factors.len() {
         let (b, k) = num_factors[i].clone();
         let (d, m) = den_factors[j].clone();
-        if !is_sum(&b) || !is_sum(&d) {
+        // A sum against a sum, or against a monomial factor of the other
+        // side: `(a^2 x + a^3 y)/(a^2 x)` shares `a^2` and `x`.
+        if !is_sum(&b) && !is_sum(&d) {
           continue;
         }
         if super::mfactor::cancel_polynomial_gcd(&b, &d).is_none() {
@@ -1376,6 +1378,12 @@ pub fn poly_gcd(a: &[i128], b: &[i128]) -> Option<Vec<i128>> {
     r1.pop();
   }
 
+  // Exact over big integers: the pseudo-remainder sequence below keeps
+  // every content, so its coefficients overflow i128 from about degree 27
+  // (`5 + 5 x + 3 x^27` against its derivative).
+  if let Some(g) = super::mfactor::univariate_integer_gcd(&r0, &r1) {
+    return Some(g);
+  }
   // Euclidean algorithm for polynomials
   for _ in 0..100 {
     if r1.iter().all(|&c| c == 0) || r1.is_empty() {

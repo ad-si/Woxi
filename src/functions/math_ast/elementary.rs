@@ -3040,13 +3040,14 @@ fn mod2_ast(m: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(make_rational(rem, common_d));
   }
 
-  // Exact symbolic path: when both operands are exact (no machine reals)
-  // but at least one is an exact real constant such as Pi, E, GoldenRatio,
-  // or Sqrt[2] (so the rational fast-path above did not fire), keep the
-  // result exact via the defining identity Mod[m, n] = m - n*Floor[m/n].
-  // wolframscript: Mod[Pi, 1] = -3 + Pi, Mod[5, Pi] = 5 - Pi.
-  if !mod_contains_inexact(m)
-    && !mod_contains_inexact(n)
+  // Without a machine real, when an operand is an exact real constant such
+  // as Pi, E, GoldenRatio or Sqrt[2] (so the rational fast-path above did
+  // not fire) or an arbitrary-precision number, use the defining identity
+  // Mod[m, n] = m - n*Floor[m/n]: the result stays exact, or carries the
+  // error in arbitrary-precision arithmetic. wolframscript: Mod[Pi, 1] =
+  // -3 + Pi, Mod[5, Pi] = 5 - Pi, Mod[6.7`20, 2] = 0.7`19.019.
+  if !mod_contains_machine_real(m)
+    && !mod_contains_machine_real(n)
     && let (Some(_), Some(b)) = (try_eval_to_f64(m), try_eval_to_f64(n))
   {
     if b == 0.0 {
@@ -3110,16 +3111,17 @@ fn mod2_ast(m: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
   Ok(call("Mod", vec![m.clone(), n.clone()]))
 }
 
-/// True if `expr` contains any machine real (`Real`/`BigFloat`) atom, i.e.
-/// it is not an exact expression.
-fn mod_contains_inexact(expr: &Expr) -> bool {
+/// Whether `expr` holds a machine-precision real.
+fn mod_contains_machine_real(expr: &Expr) -> bool {
   match expr {
-    Expr::Real(_) | Expr::BigFloat(_, _) => true,
-    Expr::UnaryOp { operand, .. } => mod_contains_inexact(operand),
+    Expr::Real(_) => true,
+    Expr::UnaryOp { operand, .. } => mod_contains_machine_real(operand),
     Expr::BinaryOp { left, right, .. } => {
-      mod_contains_inexact(left) || mod_contains_inexact(right)
+      mod_contains_machine_real(left) || mod_contains_machine_real(right)
     }
-    Expr::FunctionCall { args, .. } => args.iter().any(mod_contains_inexact),
+    Expr::FunctionCall { args, .. } => {
+      args.iter().any(mod_contains_machine_real)
+    }
     _ => false,
   }
 }
@@ -3153,12 +3155,13 @@ fn mod3_ast(m: &Expr, n: &Expr, d: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(make_rational(res_n, res_d));
   }
 
-  // Exact symbolic path: keep the result exact via the defining identity
-  // Mod[m, n, d] = m - n*Floor[(m - d)/n] when all operands are exact and
-  // numerically real. wolframscript: Mod[Pi, 2, -1] = -4 + Pi.
-  if !mod_contains_inexact(m)
-    && !mod_contains_inexact(n)
-    && !mod_contains_inexact(d)
+  // Without a machine real, use the defining identity
+  // Mod[m, n, d] = m - n*Floor[(m - d)/n] on numerically real operands,
+  // exactly or in arbitrary-precision arithmetic. wolframscript:
+  // Mod[Pi, 2, -1] = -4 + Pi, Mod[6.7`20, 2, 1] = 2.7`19.605.
+  if !mod_contains_machine_real(m)
+    && !mod_contains_machine_real(n)
+    && !mod_contains_machine_real(d)
     && let (Some(_), Some(b), Some(_)) =
       (try_eval_to_f64(m), try_eval_to_f64(n), try_eval_to_f64(d))
   {
@@ -3364,17 +3367,31 @@ pub fn clip_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  // Handle list first argument: thread Clip over each element
+  // The default bounds written out are dropped: `Clip[x, {-1, 1}]` is
+  // `Clip[x]`.
+  if args.len() == 2
+    && matches!(&args[1], Expr::List(b)
+      if b.len() == 2
+        && matches!(b[0], Expr::Integer(-1))
+        && matches!(b[1], Expr::Integer(1)))
+  {
+    return clip_ast(&args[..1]);
+  }
+
+  // Handle list first argument: thread Clip over each element. An element
+  // it cannot clip leaves the whole call unevaluated (`Clip[{x, 2}]`).
   if let Expr::List(items) = &args[0] {
-    let results: Result<Vec<Expr>, _> = items
-      .iter()
-      .map(|item| {
-        let mut new_args = args.to_vec();
-        new_args[0] = item.clone();
-        clip_ast(&new_args)
-      })
-      .collect();
-    return Ok(Expr::List(results?.into()));
+    let mut results = Vec::with_capacity(items.len());
+    for item in items {
+      let mut new_args = args.to_vec();
+      new_args[0] = item.clone();
+      let clipped = clip_ast(&new_args)?;
+      if matches!(&clipped, Expr::FunctionCall { name, .. } if name == "Clip") {
+        return Ok(unevaluated("Clip", args));
+      }
+      results.push(clipped);
+    }
+    return Ok(Expr::List(results.into()));
   }
 
   let unevaluated = || Ok(unevaluated("Clip", args));

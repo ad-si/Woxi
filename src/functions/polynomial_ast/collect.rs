@@ -182,6 +182,10 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut buckets: Vec<(i128, Vec<Expr>)> = Vec::new();
     for t in &inner_plus_terms {
       let (p, c) = term_var_power_and_coeff(t, var);
+      if is_non_power(p) {
+        buckets.push((NON_POWER, vec![c]));
+        continue;
+      }
       if let Some(entry) = buckets.iter_mut().find(|(bp, _)| *bp == p) {
         entry.1.push(c);
       } else {
@@ -209,7 +213,7 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         plus(coeffs)
       };
       // Build the var^power part.
-      let var_part = if power == 0 {
+      let var_part = if power == 0 || is_non_power(power) {
         None
       } else if power == 1 {
         Some(id_expr(var))
@@ -247,6 +251,14 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   for term in &terms {
     let (power, coeff) = term_var_power_and_coeff(term, var);
+    if is_non_power(power) {
+      // Expansion leaves it in internal form (`(1 + x)^-1`): evaluated, it
+      // reads as itself (`1/(1 + x)`).
+      let term =
+        crate::evaluator::evaluate_expr_to_expr(&coeff).unwrap_or(coeff);
+      power_groups.push((NON_POWER, vec![term]));
+      continue;
+    }
     if let Some(entry) = power_groups.iter_mut().find(|(p, _)| *p == power) {
       entry.1.push(coeff);
     } else {
@@ -291,7 +303,7 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       combined_coeff
     };
 
-    let var_part = if power == 0 {
+    let var_part = if power == 0 || is_non_power(power) {
       None
     } else if power == 1 {
       Some(id_expr(var))
@@ -342,6 +354,14 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       result_terms.into_iter().map(|(_, t)| t).collect(),
     ))
   }
+}
+
+/// Whether a term's power of the variable is the `NON_POWER` marker
+/// (`Sqrt[x]`, `x^y`, `1/(1 + x)`): such a term is no `coefficient * x^k`,
+/// so Collect keeps it as it is. Building `x^NON_POWER` from it gave
+/// `3/x^(85070591730234615865843651857942052863/2)` for `3 Sqrt[x]`.
+fn is_non_power(power: i128) -> bool {
+  power <= NON_POWER / 2
 }
 
 /// If `expr` is a Times whose factors split cleanly into a non-empty
@@ -557,7 +577,7 @@ fn flatten_plus_terms(e: &Expr, out: &mut Vec<Expr>) {
 /// entries from the last (largest) variable backwards. Terms with shorter
 /// signatures come first when all compared entries match.
 fn sort_collect_terms(terms: &mut [Expr]) {
-  terms.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::sort_by_tolerant(terms, |a, b| {
     let sig_a = monomial_signature(a);
     let sig_b = monomial_signature(b);
     compare_monomial_signatures(&sig_a, &sig_b)

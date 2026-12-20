@@ -1,4 +1,5 @@
 use super::*;
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use crate::functions::math_ast::{
   expr_to_rational, gcd_i128, make_rational, make_sqrt, rat_reduce,
 };
@@ -1051,11 +1052,26 @@ pub fn dispatch_math_functions(
           Err(e) => return Some(Err(e)),
         }
       }
+      if let Err(e) = crate::evaluator::reserve_nested_array(&[
+        usize::try_from(max).unwrap_or(usize::MAX),
+      ]) {
+        return Some(Err(e));
+      }
       let domain = Expr::List((1..=max).map(Expr::Integer).collect());
-      return Some(crate::functions::math_ast::group_orbits_ast(&[
-        args[0].clone(),
-        domain,
-      ]));
+      // A group GroupOrbits[group, points] cannot evaluate (an invalid
+      // generator) leaves the one-argument call as it was.
+      return Some(
+        crate::functions::math_ast::group_orbits_ast(&[
+          args[0].clone(),
+          domain,
+        ])
+        .map(|r| match &r {
+          Expr::FunctionCall { name, .. } if name == "GroupOrbits" => {
+            unevaluated("GroupOrbits", args)
+          }
+          _ => r,
+        }),
+      );
     }
     "GroupOrbits" if args.len() == 2 => {
       return Some(crate::functions::math_ast::group_orbits_ast(args));
@@ -2876,7 +2892,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         // log(α + sqrt(α² − 1))
         let alpha_sq_m1 = alpha.mul(&alpha, bits, rm).sub(&one, bits, rm);
         let log_arg = alpha.add(&alpha_sq_m1.sqrt(bits, rm), bits, rm);
-        let asin_im_bf = log_arg.ln(bits, rm, &mut cc);
+        let asin_im_bf = log_arg.ln_fast(bits, rm, &mut cc);
         let asin_im_bf = if b >= 0.0 {
           asin_im_bf
         } else {

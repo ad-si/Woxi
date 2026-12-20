@@ -1,4 +1,5 @@
 use super::*;
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 
 /// Check if an expression contains any float-valued components (Real or BigFloat).
 fn contains_float(expr: &Expr) -> bool {
@@ -2699,7 +2700,7 @@ fn zeta_half_plus_it_accurate(
   for i in 2..=n {
     let p = spf[i];
     let v = if p == i {
-      BigFloat::from_u64(i as u64, bits).ln(bits, rm, &mut cc)
+      BigFloat::from_u64(i as u64, bits).ln_fast(bits, rm, &mut cc)
     } else {
       ln[p].add(&ln[i / p], bits, rm)
     };

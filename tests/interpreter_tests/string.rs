@@ -17485,3 +17485,67 @@ mod to_string_non_commutative_multiply {
     assert_eq!(interpret("a ** b").unwrap(), "a**b");
   }
 }
+
+/// Regressions from string-function differential fuzzing (2026-12-20).
+mod string_fuzz_2026_12_20 {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn string_replace_with_empty_matches() {
+    assert_eq!(eval("StringReplace[\"abc\", \"\" -> \"-\"]"), "-a-b-c-");
+    assert_eq!(eval("StringReplace[\"abc\", x : \"\" :> \"-\"]"), "-a-b-c-");
+    assert_eq!(eval("StringReplace[\"abc\", \"\" -> \"-\", 2]"), "-a-bc");
+    assert_eq!(eval("StringReplace[\"\", \"\" -> \"-\"]"), "-");
+    // The first rule that matches at a position wins, empty or not.
+    assert_eq!(
+      eval("StringReplace[\"ab\", {\"\" -> \"-\", \"a\" -> \"A\"}]"),
+      "-a-b-"
+    );
+    assert_eq!(
+      eval("StringReplace[\"ab\", {\"a\" -> \"A\", \"\" -> \"-\"}]"),
+      "A-b-"
+    );
+    assert_eq!(
+      eval("StringReplace[\"abc\", \"\" :> ToUpperCase[\"x\"]]"),
+      "XaXbXcX"
+    );
+    assert_eq!(
+      eval("StringReplace[\"abc\", \"\" -> 5]"),
+      "StringExpression[5, a, 5, b, 5, c, 5]"
+    );
+    assert_eq!(
+      eval("StringReplace[\"ab\", {\"a\" -> \"A\", WordBoundary -> \"|\"}]"),
+      "Ab|"
+    );
+    assert_eq!(
+      eval("StringReplace[\"axbc\", \"x\"... -> \"-\"]"),
+      "-a--b-c-"
+    );
+  }
+
+  #[test]
+  fn string_partition_up_to() {
+    assert_eq!(
+      eval("StringPartition[\"abcdefg\", UpTo[3]]"),
+      "{abc, def, g}"
+    );
+    assert_eq!(
+      eval("StringPartition[\"abcdefg\", UpTo[3], 2]"),
+      "{abc, cde, efg, g}"
+    );
+    assert_eq!(
+      eval("StringPartition[\"abcdefg\", UpTo[3], 4]"),
+      "{abc, efg}"
+    );
+    assert_eq!(eval("StringPartition[\"\", UpTo[2]]"), "{}");
+    assert_eq!(
+      eval("StringPartition[\"abcdefg\", UpTo[0]]"),
+      "StringPartition[abcdefg, UpTo[0]]"
+    );
+  }
+}

@@ -2670,8 +2670,12 @@ mod eigenvalues {
        {0.688191`6, -0.425325`6, 0.262866`6}}]",
     )
     .unwrap();
-    let v: f64 = result.parse().unwrap_or_else(|_| panic!("{result}"));
-    assert!((v - 1.2311941871353818).abs() < 1e-9, "{v}");
+    // wolframscript: 1.2311941871353818242`6. (the exact values' norm at
+    // the entries' precision; its last digit is its own rounding).
+    assert!(
+      result.starts_with("1.231194187135381824") && result.ends_with("`6."),
+      "{result}"
+    );
   }
 
   #[test]
@@ -14301,5 +14305,31 @@ mod matrix_power_singular {
       let r = interpret_with_stdout(code).unwrap();
       assert_eq!(r.warnings, vec![message.to_string()], "{code}");
     }
+  }
+}
+
+/// Eigenvalues of an exact rational matrix with an irreducible
+/// characteristic polynomial are Root objects of its primitive integer
+/// polynomial (regression: they stayed unevaluated, and Norm gave
+/// `Sqrt[Eigenvalues[…]]`).
+mod rational_matrix_root_eigenvalues {
+  use super::*;
+
+  #[test]
+  fn root_objects() {
+    clear_state();
+    assert_eq!(
+      interpret("Eigenvalues[{{1/2, 1, 0}, {1, 0, 1}, {0, 1, 3}}]").unwrap(),
+      "{Root[7 - #1 - 7*#1^2 + 2*#1^3 & , 3, 0], Root[7 - #1 - 7*#1^2 + 2*#1^3 & , 2, 0], Root[7 - #1 - 7*#1^2 + 2*#1^3 & , 1, 0]}"
+    );
+    assert_eq!(
+      interpret("Norm[{{1/3, 0, 1/5}, {2/7, 0, 0}, {1/2, -1/3, 1/5}}]")
+        .unwrap(),
+      "Sqrt[Root[-144 + 13297*#1 - 251577*#1^2 + 396900*#1^3 & , 3, 0]]"
+    );
+    assert_eq!(
+      interpret("Eigenvalues[{{1/2, 1, 0}, {1, 0, 1}, {0, 1, 2}}]").unwrap(),
+      "{5/2, -1, 1}"
+    );
   }
 }

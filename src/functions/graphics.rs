@@ -71775,7 +71775,7 @@ fn split_implicit_product(e: &Expr) -> Vec<Expr> {
   let slots: Vec<usize> =
     (0..out.len()).filter(|&i| !is_blank(&out[i])).collect();
   let mut visible: Vec<Expr> = slots.iter().map(|&i| out[i].clone()).collect();
-  visible.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::sort_by_tolerant(&mut visible, |a, b| {
     crate::functions::list_helpers_ast::compare_exprs(a, b)
       .cmp(&0)
       .reverse()

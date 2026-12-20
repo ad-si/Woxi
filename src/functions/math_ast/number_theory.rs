@@ -1,4 +1,5 @@
 use super::*;
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use num_traits::{Signed, Zero};
 use std::cell::RefCell;
 
@@ -941,15 +942,7 @@ pub fn subfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else if n == 1 {
       Expr::Integer(0)
     } else {
-      // Use recurrence: !n = (n-1) * (!(n-1) + !(n-2))
-      let mut prev2 = BigInt::from(1); // !0 = 1
-      let mut prev1 = BigInt::from(0); // !1 = 0
-      for i in 2..=n {
-        let current = BigInt::from(i - 1) * (&prev1 + &prev2);
-        prev2 = prev1;
-        prev1 = current;
-      }
-      bigint_to_expr(prev1)
+      bigint_to_expr(subfactorial_big(n as u64))
     };
     if is_float_input {
       // Convert integer result to Real for float inputs (matches Wolfram).
@@ -964,6 +957,35 @@ pub fn subfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     Ok(unevaluated("Subfactorial", args))
   }
+}
+
+/// !n from !m = m !(m-1) + (-1)^m, !0 = 1. Each step is the affine map
+/// D -> m D + (-1)^m; the maps of a range compose to D -> A D + B, and
+/// splitting the range in halves keeps the big multiplications balanced,
+/// where the step-by-step recurrence was quadratic in the digit count.
+fn subfactorial_big(n: u64) -> BigInt {
+  /// The composed map (A, B) of steps lo..=hi.
+  fn affine(lo: u64, hi: u64) -> (BigInt, BigInt) {
+    if hi - lo < 32 {
+      let mut a = BigInt::from(1);
+      let mut b = BigInt::from(0);
+      for m in lo..=hi {
+        a *= m;
+        b = b * m + if m % 2 == 0 { 1 } else { -1 };
+      }
+      return (a, b);
+    }
+    let mid = lo + (hi - lo) / 2;
+    let (a1, b1) = affine(lo, mid);
+    let (a2, b2) = affine(mid + 1, hi);
+    // Apply the lower half first: A2 (A1 D + B1) + B2.
+    (&a2 * a1, a2 * b1 + b2)
+  }
+  if n == 0 {
+    return BigInt::from(1);
+  }
+  let (a, b) = affine(1, n);
+  a + b
 }
 
 /// Whether `x` is a numeric quantity that is not an explicit number
@@ -1780,10 +1802,11 @@ fn catalan_number_stirling(m: f64) -> Result<Expr, InterpreterError> {
       let half = big(0.5);
       let mut sum = z
         .sub(&half, BITS, rm)
-        .mul(&z.ln(BITS, rm, cc), BITS, rm)
+        .mul(&z.ln_fast(BITS, rm, cc), BITS, rm)
         .sub(z, BITS, rm);
       let two_pi = cc.pi(BITS, rm).mul(&big(2.0), BITS, rm);
-      sum = sum.add(&two_pi.ln(BITS, rm, cc).mul(&half, BITS, rm), BITS, rm);
+      sum =
+        sum.add(&two_pi.ln_fast(BITS, rm, cc).mul(&half, BITS, rm), BITS, rm);
       // B₂ₖ / (2k (2k − 1)) for k = 1..5 as exact fractions.
       let terms: [(f64, f64); 5] = [
         (1.0, 12.0),
@@ -1811,7 +1834,7 @@ fn catalan_number_stirling(m: f64) -> Result<Expr, InterpreterError> {
     let log10 = ln_c.div(&ln10, BITS, rm);
     let exponent = log10.floor();
     let fraction = log10.sub(&exponent, BITS, rm);
-    let mantissa = fraction.mul(&ln10, BITS, rm).exp(BITS, rm, cc);
+    let mantissa = fraction.mul(&ln10, BITS, rm).exp_fast(BITS, rm, cc);
     let exponent: i64 = exponent
       .format(astro_float::Radix::Dec, rm, cc)
       .ok()
@@ -3003,9 +3026,39 @@ fn fibonacci_polynomial_ast(
     return Ok(Expr::Integer(1));
   }
 
-  // Iterative recurrence: a = F_{k-2}, b = F_{k-1}, next = x*b + a.
-  // We let the regular evaluator simplify each step so that integer x
-  // collapses to a number while symbolic x builds up the polynomial.
+  // A symbolic x takes the closed form F_n(x) = Σ_k C(n-1-k, k)
+  // x^(n-1-2k), expanded: the recurrence below nests x*b + a unexpanded,
+  // and that tree grows like the Fibonacci numbers themselves
+  // (Fibonacci[20, x] did not finish).
+  if !crate::functions::predicate_ast::is_numeric_expr(x) {
+    let n = n as usize;
+    let mut terms = Vec::with_capacity(n / 2 + 1);
+    let mut c = BigInt::from(1);
+    for k in 0..=(n - 1) / 2 {
+      let power = (n - 1 - 2 * k) as i128;
+      let monomial = match power {
+        0 => Expr::Integer(1),
+        1 => x.clone(),
+        _ => Expr::FunctionCall {
+          name: "Power".into(),
+          args: vec![x.clone(), Expr::Integer(power)].into(),
+        },
+      };
+      terms.push(Expr::FunctionCall {
+        name: "Times".into(),
+        args: vec![bigint_to_expr(c.clone()), monomial].into(),
+      });
+      // C(n-2-k, k+1) = C(n-1-k, k) (n-1-2k)(n-2-2k) / ((k+1)(n-1-k)).
+      if 2 * k + 2 < n {
+        c = c * (n - 1 - 2 * k) * (n - 2 - 2 * k) / ((k + 1) * (n - 1 - k));
+      }
+    }
+    let sum = crate::evaluator::evaluate_function_call_ast("Plus", &terms)?;
+    return crate::evaluator::evaluate_function_call_ast("Expand", &[sum]);
+  }
+
+  // Iterative recurrence: a = F_{k-2}, b = F_{k-1}, next = x*b + a, which
+  // collapses to a number at every step.
   let mut a = Expr::Integer(0);
   let mut b = Expr::Integer(1);
   for _ in 2..=n {
@@ -7659,33 +7712,57 @@ fn bell_y_composition(
   k: usize,
   cols: &[Vec<Expr>],
 ) -> Result<Expr, InterpreterError> {
-  let partial = |n: usize, k: usize, col: &[Expr]| {
-    bell_y_ast(&[
-      Expr::Integer(n as i128),
-      Expr::Integer(k as i128),
-      Expr::List(col.to_vec().into()),
-    ])
-  };
-  match cols {
-    [] => Ok(Expr::Integer(i128::from(n == k))),
-    [col] => partial(n, k, col),
-    [g, rest @ ..] => {
+  if k > n {
+    return Ok(Expr::Integer(0));
+  }
+  Ok(bell_y_compositions(n, cols)?.swap_remove(k))
+}
+
+/// B(n, k, cols) for every k in 0..=n, by dynamic programming from the
+/// innermost function out. The recursion of the defining sum went one
+/// stack frame deep per column and branched n ways at each, so a matrix of
+/// a thousand columns overflowed the stack (and its time was exponential).
+fn bell_y_compositions(
+  n: usize,
+  cols: &[Vec<Expr>],
+) -> Result<Vec<Expr>, InterpreterError> {
+  // B(n, j, {}) = δ(n, j).
+  let mut inner: Vec<Expr> =
+    (0..=n).map(|j| Expr::Integer(i128::from(j == n))).collect();
+  for (depth, col) in cols.iter().enumerate().rev() {
+    crate::evaluator::check_limits()?;
+    let partial = |j: usize, k: usize| {
+      bell_y_ast(&[
+        Expr::Integer(j as i128),
+        Expr::Integer(k as i128),
+        Expr::List(col.clone().into()),
+      ])
+    };
+    // The innermost function alone: its own partial polynomials.
+    if depth + 1 == cols.len() {
+      inner = (0..=n).map(|k| partial(n, k)).collect::<Result<_, _>>()?;
+      continue;
+    }
+    let mut outer = Vec::with_capacity(n + 1);
+    for k in 0..=n {
       let mut terms = Vec::new();
-      for j in k..=n {
-        let outer = partial(j, k, g)?;
-        if matches!(outer, Expr::Integer(0)) {
+      for (j, w) in inner.iter().enumerate().skip(k) {
+        if matches!(w, Expr::Integer(0)) {
           continue;
         }
-        terms.push(crate::helpers::times2(
-          outer,
-          bell_y_composition(n, j, rest)?,
-        ));
+        let b = partial(j, k)?;
+        if matches!(b, Expr::Integer(0)) {
+          continue;
+        }
+        terms.push(crate::helpers::times2(b, w.clone()));
       }
-      crate::evaluator::evaluate_expr_to_expr(&crate::helpers::call(
-        "Plus", terms,
-      ))
+      outer.push(crate::evaluator::evaluate_expr_to_expr(
+        &crate::helpers::call("Plus", terms),
+      )?);
     }
+    inner = outer;
   }
+  Ok(inner)
 }
 
 /// BellY[m]: the generalized Bell polynomial of the matrix m, whose first
@@ -7695,9 +7772,9 @@ pub fn bell_y_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("BellY", args));
   };
   let n = cols[0].len();
+  let compositions = bell_y_compositions(n, &cols[1..])?;
   let mut terms = Vec::new();
-  for k in 1..=n {
-    let inner = bell_y_composition(n, k, &cols[1..])?;
+  for (k, inner) in compositions.into_iter().enumerate().skip(1) {
     terms.push(crate::helpers::times2(cols[0][k - 1].clone(), inner));
   }
   crate::evaluator::evaluate_expr_to_expr(&crate::helpers::call("Plus", terms))

@@ -4875,6 +4875,29 @@ mod together {
 mod apart {
   use super::*;
 
+  #[test]
+  fn residues_past_the_i128_range() {
+    // Found by fuzzing: the products of root differences overflowed i128
+    // (a panic in debug builds, a wrapped-around wrong residue in release).
+    assert_eq!(
+      interpret("Apart[1/((x + 1)(x - 10^20)(x + 3))]").unwrap(),
+      "1/(10000000000000000000400000000000000000003*(-100000000000000000000 + \
+       x)) - 1/(200000000000000000002*(1 + x)) + 1/(200000000000000000006*(3 \
+       + x))"
+    );
+    assert_eq!(
+      interpret("InverseLaplaceTransform[1/((s + 1)(s - 10^20)(s + 3)), s, t]")
+        .unwrap(),
+      "1/(200000000000000000006*E^(3*t)) - 1/(200000000000000000002*E^t) + \
+       E^(100000000000000000000*t)/10000000000000000000400000000000000000003"
+    );
+    // The general solver gives up instead of overflowing.
+    assert!(interpret("Apart[x/((x^2 - 10^20)(x^2 + 4))]").is_ok());
+    assert!(
+      interpret("ApartSquareFree[(x^2 + 1)/((x - 1)^2 (x + 10^20)^2)]").is_ok()
+    );
+  }
+
   // Without a variable, a multivariate expression whose denominator has a
   // single variable decomposes in it, also when that is `y[x]`.
   #[test]
@@ -32792,6 +32815,121 @@ mod exponential_factors_in_systems {
     ] {
       clear_state();
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+// A term that is no `c x^k` (a radical, a symbolic power, a quotient by a
+// sum, a pattern) reported the NON_POWER marker as its power, and Collect
+// built `x^NON_POWER` from it: `3/x^(85070591730234615865843651857942052863/2)`
+// for `3 Sqrt[x]`. Such terms are kept as they are.
+mod collect_non_power_terms {
+  use super::*;
+
+  #[test]
+  fn kept_as_they_are() {
+    assert_eq!(
+      interpret("Collect[Sqrt[x] + x + 2 Sqrt[x], x]").unwrap(),
+      "3*Sqrt[x] + x"
+    );
+    assert_eq!(
+      interpret("Collect[a x + b x + Sqrt[x] c, x]").unwrap(),
+      "c*Sqrt[x] + (a + b)*x"
+    );
+    assert_eq!(
+      interpret("Collect[x^y + x + a x^y, x]").unwrap(),
+      "x + x^y + a*x^y"
+    );
+    assert_eq!(
+      interpret("Collect[1/(1 + x) + x + a x, x]").unwrap(),
+      "(1 + a)*x + (1 + x)^(-1)"
+    );
+    assert_eq!(interpret("Collect[__ + x, x]").unwrap(), "x + __");
+    assert_eq!(
+      interpret("Collect[2 Sin[z] (Sqrt[x] + x + y x), x]").unwrap(),
+      "2*x*(1 + y)*Sin[z] + 2*Sqrt[x]*Sin[z]"
+    );
+  }
+}
+
+// Strings among the terms of a sum made Together, Cancel and Simplify
+// factorially slow (53 s for nine terms): PolynomialGCD read them as
+// coefficients, and the multivariate gcd of a sum and a monomial recursed
+// on contents variable by variable.
+mod gcd_with_monomials_and_strings {
+  use super::*;
+
+  #[test]
+  fn gcd_with_a_monomial_is_its_lowest_common_powers() {
+    assert_eq!(
+      interpret("PolynomialGCD[x^2 y^3 z, x y^5 + x^3 y^2]").unwrap(),
+      "x*y^2"
+    );
+    assert_eq!(
+      interpret("PolynomialGCD[4 x^2 y^3 z, 6 x y^5 + 2 x^3 y^2 + 8 x y^2 w]")
+        .unwrap(),
+      "2*x*y^2"
+    );
+    assert_eq!(
+      interpret("PolynomialGCD[6 x^2 y, 4 x y^3 + 2 x^2]").unwrap(),
+      "2*x"
+    );
+  }
+
+  #[test]
+  fn sums_with_strings_combine_quickly() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "Together[Plus[2, Pi, \"a\", Hold[\"a\"], ((\"#\"^(-2))^n)^(E^__), \
+         __, (9*b)/\"a\"^2, -\"x\", Hold[\"q\"]]]"
+      )
+      .unwrap(),
+      "(2*a^2 + a^3 + 9*b + a^2*Pi + ((#^(-2))^n)^E^__*a^2 + a^2*Hold[a] + \
+       a^2*Hold[q] - a^2*x + a^2*__)/a^2"
+    );
+    assert_eq!(
+      interpret(
+        "Simplify[Plus[2, Pi, \"a\", Hold[\"a\"], ((\"#\"^(-2))^n)^(E^__), \
+         __, (9*b)/\"a\"^2, -\"x\"]]"
+      )
+      .unwrap(),
+      "2 + Pi + a + Hold[a] + ((#^(-2))^n)^E^__ - x + __ + (9*b)/a^2"
+    );
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+  }
+}
+
+// A sum over a product of monomials kept their common factors: Cancel only
+// paired a sum with a sum, and Together divided out a gcd only in one
+// variable.
+mod cancel_monomial_factors_of_a_product {
+  use super::*;
+
+  #[test]
+  fn cancel() {
+    for (input, expected) in [
+      ("Cancel[(a^2 x + a^3 y)/(a^2 x)]", "(x + a*y)/x"),
+      ("Cancel[(a^2 x + a^3 y)/(2 a^2 x)]", "(x + a*y)/(2*x)"),
+      ("Cancel[(a^2 b + a^3 c)/(a^2 d)]", "(b + a*c)/d"),
+      ("Cancel[(a x)/(a^2 + a b)]", "x/(a + b)"),
+      ("Cancel[(x + a y)/(a x)]", "(x + a*y)/(a*x)"),
+      ("Cancel[(x^2 - 1)/((x - 1) y)]", "(1 + x)/y"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn together() {
+    for (input, expected) in [
+      ("Together[(a x + a y)/a]", "x + y"),
+      ("Together[(a x + a y)/(a z)]", "(x + y)/z"),
+      ("Together[(x^2 - y^2)/((x - y) z)]", "(x + y)/z"),
+      ("Together[(a^2 x + a^3 y)/(a^2 x)]", "(x + a*y)/x"),
+      ("Together[(x + y)/(x y)]", "(x + y)/(x*y)"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
     }
   }
 }

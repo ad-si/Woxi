@@ -13849,11 +13849,35 @@ fn compile_complex(expr: &Expr, var_names: &[String]) -> Option<CExpr> {
           }
           Some(acc)
         }
-        _ => None,
+        // Any other function of constants alone (`Gamma[1 + I]`) is one
+        // complex number, computed once here rather than at every step.
+        _ => complex_constant(expr, var_names),
       }
     }
     _ => None,
   }
+}
+
+/// `expr` as a machine complex constant when it mentions none of the
+/// variables and evaluates numerically to a number.
+fn complex_constant(expr: &Expr, var_names: &[String]) -> Option<CExpr> {
+  fn mentions_var(e: &Expr, vars: &[String]) -> bool {
+    match e {
+      Expr::Identifier(n) => vars.iter().any(|v| v == n),
+      _ => expr_children(e).into_iter().any(|c| mentions_var(c, vars)),
+    }
+  }
+  if mentions_var(expr, var_names) {
+    return None;
+  }
+  let value = crate::evaluator::evaluate_function_call_ast(
+    "N",
+    std::slice::from_ref(expr),
+  )
+  .ok()?;
+  let (re, im) =
+    crate::functions::list_helpers_ast::expr_to_complex_parts(&value)?;
+  Some(CExpr::Const(Cx { re, im }))
 }
 
 // ─── ODE Term Structures ───────────────────────────────────────────────

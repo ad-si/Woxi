@@ -4929,8 +4929,10 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     for factor in &factors {
       evaluated.push(evaluate_expr_to_expr(factor)?);
     }
-    evaluated
-      .sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+    crate::functions::list_helpers_ast::sort_by_tolerant(
+      &mut evaluated,
+      crate::functions::list_helpers_ast::sorting::canonical_cmp,
+    );
     let shown = Expr::FunctionCall {
       name: "Times".to_string(),
       args: evaluated.into(),

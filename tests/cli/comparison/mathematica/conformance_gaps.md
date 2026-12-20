@@ -1471,6 +1471,16 @@ OS. glibc rounds `Cos[2.0943951023931953]` (`N[2 Pi/3]`) correctly to
 (`CompleteGraph[3]`, …) show it on Linux. Matching Wolfram everywhere would
 need its own trigonometric kernel.
 
+`Sin[4.]` is another case: glibc gives the correctly rounded
+`-0.7568024953079282`, wolframscript `-0.7568024953079283`. It carries into
+`N[Integrate[t Sin[t] E^(-I t), {t, 0, 2}]]`, which is
+`0.23222149851831492 - 1.5851067002619157*I` in wolframscript and
+`0.23222149851831494 - …` in Woxi on Linux. That last digit is not
+`N`'s rounding: evaluating exact expressions with guard digits and rounding
+once breaks many other matches (`N[1/Sqrt[2]]` is `0.7071067811865475`
+in wolframscript, not the correctly rounded `…476`), so wolframscript's `N`
+uses machine arithmetic too.
+
 ### Machine `Binomial` of a real with an integer k
 
 Woxi computes `Binomial[x, k]` for a machine real `x` and an integer
@@ -1535,28 +1545,71 @@ Both leave the call unevaluated.
 
 ### Arbitrary-precision complex numbers print every working digit
 
-`N[(1 + I)/3, 20]` is right but shows 58 digits per part,
-`0.3333…3334`20.`, where wolframscript shows 38, `0.33333333333333333333333333333333333333`20.`.
-Only a complex result of a one-argument function (`N[Sin[1 + I], 20]`)
-gets wolframscript's per-part precision markers; others, including complex
-powers like `N[(1 + 2 I)^(3/2), 20]`, carry a flat `20.` where WL tracks
-`19.10381839395503` and `20.148756595204922`. So does a one-argument
-result whose input is tiny next to its output (`N[Log[-10^-17 + I/10^40],
-10]`, WL `10.149…` and `9.0536…`), and the imaginary part of `Log` of a
-negative arbitrary-precision real (`Log[-2.5`20]`: WL `36.75…`, Woxi
-`20.497…`, the accuracy of the real part).
+`N`, `SetPrecision` and `SetAccuracy` of a complex value share the error
+evenly between the parts, as wolframscript does (`N[1 + 2 I, 20]` is
+`1.`19.801 + 2.`20.102 I`), and show its digit count. The last digit of a
+tag can differ by one unit (`N[Sin[1 + 2 I], 20]`: WL `20.080079603948683`,
+Woxi `20.08007960394868`), and so can the last shown digit of a value,
+where wolframscript's working value is not correctly rounded.
+`N` of a sum with a complex value spreads the error unevenly in
+wolframscript (`N[3 + Sin[1 + I], 20]` is `…`20.0289 + …`19.3153 I`),
+by a rule not reproduced: Woxi shares it evenly over the whole sum
+(`…`20.1458 + …`19.3153 I`).
+(Arithmetic on numbers that already are arbitrary-precision complex
+tracks each part's error as WL does, except for exact rational exponents
+other than `k + 1/2`: `(N[1,20] + N[2,20] I)^(1/3)` stays flat where WL
+has `20.5973…`, `20.1848…`.) The imaginary part of `Log` of a negative
+arbitrary-precision real has wolframscript's tag (`Log[-2.5`20]`:
+`36.75…`), but its digits past about the 47th are wolframscript's own
+rounding of Pi (`…058151208`, not a correct rounding of `…0582097494`).
+`SetPrecision` of an arbitrary-precision number to a higher precision
+shows Woxi's decimal digits padded, where wolframscript shows its binary
+value's further digits. Woxi keeps an arbitrary-precision number as decimal
+digits, so a value rounded on the way can show in the last digit where
+wolframscript's binary value rounds away: `(0.75`10 y)/(0.75`10 y)` is
+`1.00000000000000000000000000000000000001`9.699` (the stored reciprocal
+of `0.75`10 y`), wolframscript `1.`9.699`.
 
-### Inverse trigonometric functions of arbitrary-precision reals off their real domain stay unevaluated
+An arbitrary-precision complex argument (`f[N[3,20] + N[4,25] I]`) gets
+wolframscript's per-part tags for `Exp`, `Sin`, `Cos`, `Sinh`, `Cosh`
+(first-order error through the Cauchy–Riemann Jacobian: with `f' = a + b I`
+the real part is off by `|a| e_x + |b| e_y`, the imaginary part by
+`|b| e_x + |a| e_y`) and `Log` (`|f'| √(e_x² + e_y²) / √2` on each part),
+and so does `(-a)^y` with an inexact `y` (`Exp[y Log[-a]]`). The other
+analytic functions (`Tan`, `Sec`, the inverse functions, `Gamma`, `Zeta`,
+`Erf`, …) compose their tags from wolframscript's internal steps, which
+neither rule reproduces (the Jacobian is off by up to 1.6 digits for
+them), and Woxi still evaluates them to machine numbers. Neither rule holds where a part of the result
+is zero within its error: `Exp[N[1,20] + N[Pi/2,20] I]` and
+`(-2.`20)^0.5`20` tag the nonzero part `19.5899…` and `19.6166…` in WL
+(the error of the zero part's derivative counted at the full `|f|`), Woxi
+`20.` and `20.0723…`. Real functions behave alike and inconsistently with
+each other there (`Sin[N[Pi/2, 20]]` resets to the input's accuracy,
+`Cos[N[2 Pi, 20]]` gets a second-order `38.70…`). The last digit shown can
+differ by one because wolframscript's arbitrary-precision `Exp` is not
+correctly rounded (`Exp[N[1,20] + N[2,20] I]` shows `…471062` where the
+value is `…4710628868`).
+
+For a real arbitrary-precision argument Woxi tags `Gamma`, `LogGamma`
+and `Erf` with the first-order condition number (`x PolyGamma[x]` for
+`Gamma`). wolframscript's error comes from its algorithm instead: a few
+percent above `x PolyGamma[x]` for most `x`, exactly 1 at `x = 1` and
+`x = 2`, and 0.5 at `x = 3/2`; for `Erf` well below its precision:
 
 ```sh
-wolframscript -code 'ArcSin[3`20]'  # 1.5707963267948966192313216916397514421`36.42616338166145 - 1.76274717403908605046521864995958461806`20.220613765883606*I
-woxi eval 'ArcSin[3`20]'            # ArcSin[3.`20.]
+wolframscript -code 'Precision[Gamma[3.7`20]]'  # 19.361734738869348 (Woxi 19.364670284573755)
+wolframscript -code 'Precision[Gamma[1.5`20]]'  # 20.30102999566398  (Woxi 21.26173518727999)
+wolframscript -code 'Precision[Erf[0.5`20]]'    # 19.0187…           (Woxi 20.0736…)
+wolframscript -code 'Precision[Erf[2.`50]]'     # 48.61…             (Woxi 51.38…)
 ```
 
-`N[ArcSin[3], 20]` of an exact argument is complex as in Wolfram, but an
-already arbitrary-precision argument (`ArcCos[-2.`30]`, `ArcCosh[0.5`20]`
-except at 0) stays unevaluated: the functions' own arbitrary-precision
-paths are real-only.
+An exact term in an arbitrary-precision sum is numericized at the least
+accuracy of the other numbers plus `$MachinePrecision + Log10[2]`, which
+reproduces wolframscript's tag where the exact term is alone in a real part
+(`Pi + 1.`30 I`: `46.7527…`). For the imaginary part of an exact complex
+term beside a real number the offset differs and is not modeled:
+`3.`30 + Sqrt[2] I` tags it `46.0795…` in WL, `45.9290…` in Woxi, and
+shows more digits.
 
 ### Inexact `Solve` of `b^x == v` with negative `v` is 1 ULP off
 
@@ -1930,6 +1983,26 @@ wolframscript -code 'Precision[2.`30^3.5`30]'       # 29.22723724389237 (Woxi 29
 A fix stores precision in bits throughout. The formulas themselves match:
 `x^y` with an arbitrary-precision exponent has relative error
 `|y| 10^-p + |Log[x]| |y| 10^-q`.
+
+### Logarithms to a base of a negative arbitrary-precision real
+
+`Log[b, z]`, `Log2` and `Log10` of a negative arbitrary-precision `z`
+give the right value and real part, but the imaginary part's precision
+is `Im[Log[z]]`'s, while wolframscript's is lower and differs between
+the three forms:
+
+```sh
+wolframscript -code 'Precision[Im[Log10[-2.`10]]]'       # 26.37905303123522 (Woxi 26.75276963854912)
+wolframscript -code 'Precision[Im[Log[-2.`10]/Log[10]]]' # 26.45686973419462 (Woxi 26.75276963854912)
+wolframscript -code 'Precision[Im[Log2[-0.5`30]]]'       # 46.00985919478407 (Woxi 46.75276963854912)
+```
+
+The quotient of the same imaginary number alone by `Log[10]` keeps
+26.7528 in both, so wolframscript divides the complex logarithm by a
+`Log[b]` numericized at some precision of the whole complex value. The
+model is not decoded. The real parts of these quotients also show
+Woxi's decimal rounding (`Log2[0.5`30]` is `-1.000…0002`, wolframscript
+`-1.`).
 
 ### A symbolic constant raised to a BigFloat exponent stays symbolic
 
@@ -3606,7 +3679,10 @@ woxi eval 'Integrate[Sin[x + y], x]'
 ```
 
 Woxi integrates a shifted argument by substitution, so the antiderivative
-keeps the argument it was given. wolframscript applies the angle-sum identity
+keeps the argument it was given. That substitution also divides the whole
+antiderivative by the slope where wolframscript divides each term:
+`Integrate[Sec[2 x + 1]^3, x]` is `(ArcTanh[Sin[1 + 2*x]]/2 + …)/2` in
+Woxi, `ArcTanh[Sin[1 + 2*x]]/4 + …/4` in wolframscript. wolframscript applies the angle-sum identity
 to the `Sin`/`Cos` results — but not to `Tan`, `Cot` or `Sec`, which agree,
 and not to `Integrate[Sin[2*x + 1], x]`, which it leaves as
 `-1/2*Cos[1 + 2*x]` while expanding `Integrate[Sin[x + 1], x]`. The same

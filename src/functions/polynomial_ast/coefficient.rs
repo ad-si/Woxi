@@ -540,6 +540,14 @@ fn coefficient_list_multi(
   Ok(Expr::List(items.into()))
 }
 
+/// [`coefficient_list_ast`] for a computation's own use: the messages a
+/// user's `CoefficientList` call would print (an exponent out of bounds, a
+/// non-polynomial) are the computation's business, not the user's — it
+/// reads an unevaluated result as "no coefficient list" and moves on.
+pub fn coefficient_list_quiet(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  crate::quietly(|| coefficient_list_ast(args))
+}
+
 /// CoefficientList[poly, var] - list of coefficients from power 0 to degree.
 /// CoefficientList[poly, {x1, x2, …}] - rectangular nested list of coefficients
 /// indexed by (x1^p1, x2^p2, …).

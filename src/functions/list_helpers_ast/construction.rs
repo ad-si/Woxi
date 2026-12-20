@@ -2096,6 +2096,10 @@ pub fn array_multi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::List(items) if dims.len() == 1 && items.len() == 2 => {
         vec![build_range_indices(dims[0], &items[0], &items[1])?]
       }
+      // Per-dimension origins must name one origin per dimension.
+      Expr::List(items) if items.len() != dims.len() => {
+        return Ok(unevaluated("Array", args));
+      }
       Expr::List(items) => items
         .iter()
         .enumerate()
@@ -4390,8 +4394,8 @@ pub fn sparse_array_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => {
       let mut d = Vec::with_capacity(items.len());
       for it in items {
-        match expr_to_i128(it) {
-          Some(n) if n >= 0 => d.push(n as usize),
+        match expr_to_i128(it).and_then(|n| usize::try_from(n).ok()) {
+          Some(n) => d.push(n),
           _ => {
             return Ok(normalized.clone());
           }
@@ -4403,6 +4407,9 @@ pub fn sparse_array_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(normalized);
     }
   };
+  // The dense form of a huge sparse array (`SparseArray[{}, {2, 2^63}]`)
+  // does not fit in memory; claim it before building anything.
+  crate::evaluator::reserve_nested_array(&dims)?;
   let default = &sa_args[2];
   let rules_list = sparse_array_extract_rules(&dims, &sa_args[3]);
   Ok(build_dense_from_rules(&dims, default, &rules_list))

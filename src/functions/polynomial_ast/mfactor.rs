@@ -365,6 +365,22 @@ fn gcd(a: &Poly, b: &Poly) -> Poly {
   if a.is_const() || b.is_const() {
     return Poly::one(a.nv);
   }
+  // A monomial divides the other polynomial's terms only through each
+  // variable's lowest power among them: the gcd is that monomial. The
+  // general algorithms below took seconds for a monomial against a sum
+  // in eight generators (recursing on contents variable by variable).
+  if a.t.len() == 1 || b.t.len() == 1 {
+    let (mono, other) = if a.t.len() == 1 { (a, b) } else { (b, a) };
+    let mut m = mono.t.keys().next().unwrap().clone();
+    for om in other.t.keys() {
+      for (e, &o) in m.iter_mut().zip(om) {
+        *e = (*e).min(o);
+      }
+    }
+    let mut g = Poly::zero(a.nv);
+    g.t.insert(m, Q::one());
+    return g;
+  }
   let var = (0..a.nv).find(|&v| a.deg(v) > 0 || b.deg(v) > 0).unwrap();
   // Several variables: the heuristic gcd's evaluation images grow by a
   // factor ξ^deg per variable and soon exceed its size cap, after which only
@@ -1481,6 +1497,33 @@ pub(super) fn gcd_multivariate_polys(exprs: &[Expr]) -> Option<Expr> {
 /// `num/den` with the polynomial gcd of numerator and denominator divided
 /// out of both, when that gcd involves any generator. None when there is
 /// nothing to cancel or a coefficient is not rational.
+/// The gcd of two integer polynomials in one variable, each given by its
+/// coefficients from the constant term up: primitive, with a positive
+/// leading coefficient. None when a coefficient of it does not fit in i128.
+pub(super) fn univariate_integer_gcd(
+  a: &[i128],
+  b: &[i128],
+) -> Option<Vec<i128>> {
+  let to_poly = |c: &[i128]| {
+    let mut p = Poly::zero(1);
+    for (k, &v) in c.iter().enumerate() {
+      if v != 0 {
+        p.t.insert(vec![k as u32], Q::int(BigInt::from(v)));
+      }
+    }
+    p
+  };
+  let g = gcd(&to_poly(a), &to_poly(b));
+  let mut out = vec![0i128; g.deg(0) as usize + 1];
+  for (m, c) in &g.t {
+    if !c.d.is_one() {
+      return None;
+    }
+    out[m[0] as usize] = c.n.to_i128()?;
+  }
+  Some(out)
+}
+
 pub(super) fn cancel_polynomial_gcd(
   num: &Expr,
   den: &Expr,

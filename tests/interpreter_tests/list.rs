@@ -12982,6 +12982,20 @@ mod join_non_list {
   }
 
   #[test]
+  fn array_origin_count_differs_from_dimensions() {
+    // Found by fuzzing: more origins than dimensions indexed past the
+    // dimension list and panicked; fewer silently dropped dimensions.
+    assert_eq!(
+      interpret("Array[f, {1}, {1, 2, 3}]").unwrap(),
+      "Array[f, {1}, {1, 2, 3}]"
+    );
+    assert_eq!(
+      interpret("Array[f, {2, 2}, {1}]").unwrap(),
+      "Array[f, {2, 2}, {1}]"
+    );
+  }
+
+  #[test]
   fn array_multi_dim_with_head() {
     assert_eq!(
       interpret("Array[f, {2, 3}, 1, Plus]").unwrap(),
@@ -28539,5 +28553,242 @@ mod null_space_and_rank_of_machine_matrices {
       clear_state();
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
+  }
+}
+
+/// A part that cannot be taken is the expression `Part[x, i, …]`: its own
+/// parts, its place in a sum and its messages are those of that call.
+mod failed_part_expressions {
+  use super::*;
+
+  fn check(code: &str, result: &str, messages: &[&str]) {
+    clear_state();
+    let r = interpret_with_stdout(code).unwrap();
+    assert_eq!(r.result, result, "{code}");
+    assert_eq!(r.warnings, messages, "{code}");
+  }
+
+  const PARTD_X1: &str =
+    "Part::partd: Part specification x[[1]] is longer than depth of object.";
+
+  #[test]
+  fn part_of_a_failed_part() {
+    check("Part[x[[1]], 2]", "1", &[PARTD_X1]);
+    check("Part[x[[1]], 1]", "x", &[PARTD_X1]);
+    check("x[[1]][[2]]", "1", &[PARTD_X1]);
+    check(
+      "x[[1]][[2]][[3]]",
+      "1[[3]]",
+      &[
+        PARTD_X1,
+        "Part::partd: Part specification 1[[3]] is longer than depth of \
+         object.",
+      ],
+    );
+    check(
+      "h[x[[1,2]]] + h[Part[x[[1]], 2]]",
+      "h[1] + h[x[[1,2]]]",
+      &[
+        "Part::partd: Part specification x[[1,2]] is longer than depth of \
+         object.",
+        PARTD_X1,
+      ],
+    );
+  }
+
+  #[test]
+  fn arguments_of_the_part_call_evaluate_once() {
+    check(
+      "Part[Sqrt[1, 2], 1]",
+      "1",
+      &["Sqrt::argx: Sqrt called with 2 arguments; 1 argument is expected."],
+    );
+  }
+
+  #[test]
+  fn base_and_index_report_their_own_failures() {
+    check(
+      "{1,2}[[x[[1]]]]",
+      "{1, 2}[[x[[1]]]]",
+      &[
+        PARTD_X1,
+        "Part::pkspec1: The expression x[[1]] cannot be used as a part \
+         specification.",
+      ],
+    );
+    clear_state();
+    let r = interpret_with_stdout("(Print[x[[1]]]; {1,2})[[1]]").unwrap();
+    assert_eq!(r.result, "1");
+    assert_eq!(r.stdout, "x[[1]]\n");
+    assert_eq!(r.warnings, [PARTD_X1]);
+  }
+
+  #[test]
+  fn sums_order_parts_as_part_calls() {
+    check(
+      "Quiet[x[[2]] + x[[10]] + x[[1, 1]] + x[[1]] + y[[3]]]",
+      "x[[1]] + x[[2]] + x[[10]] + y[[3]] + x[[1,1]]",
+      &[],
+    );
+    check(
+      "Quiet[2 x[[2]] + x[[10]] + 3 x[[1]] + y]",
+      "y + 3*x[[1]] + 2*x[[2]] + x[[10]]",
+      &[],
+    );
+    check(
+      "Quiet[x[[1]] + x[[1]] + 2 x[[2]]]",
+      "2*x[[1]] + 2*x[[2]]",
+      &[],
+    );
+    check(
+      "f[{a, b}] + f[{a, b}] + f[a -> b] + 2 f[a -> b] + f[a :> b]",
+      "2*f[{a, b}] + 3*f[a -> b] + f[a :> b]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn summing_failed_parts_of_a_large_object_is_fast() {
+    // Found by cargo-fuzz: each failed `s[[i, j]]` printed the whole
+    // SparseArray, when it was compared and when it was summed.
+    clear_state();
+    let start = std::time::Instant::now();
+    let r = interpret_with_stdout(
+      "s = SparseArray[Table[{i, Mod[7 i, 300] + 1} -> i, {i, 300}], \
+       {300, 150}]; Head[Total[Table[s[[i, j]], {i, 60}, {j, 60}], 2]]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "Plus");
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+  }
+}
+
+/// Regressions from list-function differential fuzzing (2026-12-20).
+mod list_fuzz_2026_12_20 {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn apply_at_a_level_keeps_atoms_and_reaches_infinities() {
+    assert_eq!(
+      eval("Apply[f, {-Infinity, 0., I, Null}, {1}]"),
+      "{f[-1], 0., I, Null}"
+    );
+    assert_eq!(
+      eval("Apply[f, {Infinity, ComplexInfinity}, {1}]"),
+      "{f[1], f[]}"
+    );
+    assert_eq!(eval("Apply[f, {{-Infinity}}, {1}]"), "{f[-Infinity]}");
+    assert_eq!(
+      eval("Apply[f, {1.`20, 2 + I, x, a}, 2]"),
+      "{1.`20., 2 + I, x, a}"
+    );
+    assert_eq!(eval("Apply[f, {1/2, g[1/2]}, -1]"), "{1/2, f[1/2]}");
+    assert_eq!(
+      eval("Apply[f, {1/2, g[1/2], -Infinity}, {-2}]"),
+      "{1/2, f[1/2], f[-1]}"
+    );
+    assert_eq!(
+      eval("Apply[f, {{1, 2}, 3 - I}, {0, Infinity}]"),
+      "f[f[1, 2], 3 - I]"
+    );
+  }
+
+  #[test]
+  fn take_largest_by_counts_past_the_length() {
+    assert_eq!(
+      eval("TakeSmallestBy[{}, Abs, 2]"),
+      "TakeSmallestBy[{}, Abs, 2]"
+    );
+    assert_eq!(
+      eval("TakeLargestBy[{1, 2}, Abs, 3, Less]"),
+      "TakeLargestBy[{1, 2}, Abs, 3, Less]"
+    );
+    assert_eq!(
+      eval("TakeLargestBy[<|a -> 1|>, Abs, Infinity]"),
+      "TakeLargestBy[<|a -> 1|>, Abs, Infinity]"
+    );
+    assert_eq!(eval("TakeLargestBy[{1, 2}, Abs, UpTo[5]]"), "{2, 1}");
+    assert_eq!(eval("TakeSmallestBy[{3, 1, 2}, Abs, 2]"), "{1, 2}");
+    assert_eq!(
+      eval("TakeLargest[{1, 2}, 10^30]"),
+      "TakeLargest[{1, 2}, 1000000000000000000000000000000]"
+    );
+    // MaximalBy and MinimalBy give what there is, with a warning.
+    assert_eq!(eval("MaximalBy[{1, 2}, Abs, 3]"), "{2, 1}");
+    assert_eq!(eval("MinimalBy[{1, 2}, Abs, 3, Greater]"), "{2, 1}");
+  }
+
+  #[test]
+  fn clip_of_a_list_with_an_unclippable_element() {
+    assert_eq!(eval("Clip[{x, 2}]"), "Clip[{x, 2}]");
+    assert_eq!(
+      eval("Clip[{{1, 2}, {x, 3}}, {0, 1}]"),
+      "Clip[{{1, 2}, {x, 3}}, {0, 1}]"
+    );
+    assert_eq!(eval("Clip[{1, 2}, {a, b}]"), "Clip[{1, 2}, {a, b}]");
+    assert_eq!(eval("Clip[{Pi, 2, -1/2}]"), "{1, 1, -1/2}");
+    assert_eq!(eval("Clip[{{1, 2}, {-3, 3}}, {0, 2}]"), "{{1, 2}, {0, 2}}");
+  }
+
+  #[test]
+  fn canonical_order_of_equal_real_parts() {
+    assert_eq!(
+      eval(
+        "Sort[{1., I, 1, 0.5, 1/2 + I, 0.5 + 0.1 I, 2 I, 1. I, 1/2, 1/2 - I, 0.5 - 2. I, 3, -I, 0.5`20, 1/2 + 2 I, 1 + I, 1. + 1. I}]"
+      ),
+      "{-I, I, 2*I, 0. + 1.*I, 0.5, 0.5 + 0.1*I, 0.5 - 2.*I, 0.5`20., 1/2, 1/2 - I, 1/2 + I, 1/2 + 2*I, 1, 1 + I, 1., 1. + 1.*I, 3}"
+    );
+    assert_eq!(
+      eval("Sort[{0., I, 0, 1, -I, 1. I, 2 I}]"),
+      "{0, -I, I, 2*I, 0., 0. + 1.*I, 1}"
+    );
+    assert_eq!(eval("Sort[{2.`20, 2, 2 + I}]"), "{2, 2 + I, 2.`20.}");
+    assert_eq!(
+      eval("Union[{I, 10^20}, {2.5, I, y, \"ab\", -7, 0.}]"),
+      "{-7, I, 0., 2.5, 100000000000000000000, ab, y}"
+    );
+  }
+
+  #[test]
+  fn empty_span_past_the_end_with_a_negative_step() {
+    assert_eq!(eval("Take[Range[6], {-1, 7, -1}]"), "{}");
+    assert_eq!(eval("Take[Range[6], {1, 2, -1}]"), "{}");
+    assert_eq!(
+      eval("Take[Range[6], {7, 8, -1}]"),
+      "Take[{1, 2, 3, 4, 5, 6}, {7, 8, -1}]"
+    );
+    assert_eq!(
+      eval("Take[Range[6], {0, 1, -1}]"),
+      "Take[{1, 2, 3, 4, 5, 6}, {0, 1, -1}]"
+    );
+    assert_eq!(eval("Drop[Range[6], {6, 7, -1}]"), "{1, 2, 3, 4, 5, 6}");
+    assert_eq!(eval("StringTake[\"abcabc\", {-1, 7, -1}]"), "");
+    assert_eq!(eval("Take[Range[6], {7, 6}]"), "{}");
+  }
+}
+
+/// `Clip[x, {-1, 1}]` drops the default bounds (regression: they stayed).
+mod clip_default_bounds {
+  use super::*;
+
+  #[test]
+  fn dropped() {
+    clear_state();
+    assert_eq!(interpret("Clip[x, {-1, 1}]").unwrap(), "Clip[x]");
+    assert_eq!(
+      interpret("Clip[{x, 0.}, {-1, 1}]").unwrap(),
+      "Clip[{x, 0.}]"
+    );
+    assert_eq!(interpret("Clip[{0.5, -3}, {-1, 1}]").unwrap(), "{0.5, -1}");
+    assert_eq!(
+      interpret("Clip[x, {-1, 1}, {a, b}]").unwrap(),
+      "Clip[x, {-1, 1}, {a, b}]"
+    );
+    assert_eq!(interpret("Clip[x, {-1., 1}]").unwrap(), "Clip[x, {-1., 1}]");
   }
 }

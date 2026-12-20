@@ -406,6 +406,30 @@ where
   }
 }
 
+/// Sort `v` by `cmp` exactly as `slice::sort_by` does, but without
+/// panicking when `cmp` is not a total order.
+///
+/// Up to 20 elements `slice::sort_by` runs an insertion sort, which never
+/// panics; the same one here gives the same order even for an intransitive
+/// `cmp` (the order the canonical-order conformance tests were matched
+/// against). Longer slices, where `slice::sort_by` may detect an
+/// inconsistency and panic, go through [`stable_sort_by`].
+pub fn sort_by_tolerant<T, F>(v: &mut [T], mut cmp: F)
+where
+  F: FnMut(&T, &T) -> std::cmp::Ordering,
+{
+  if v.len() > 20 {
+    return stable_sort_by(v, cmp);
+  }
+  for i in 1..v.len() {
+    let mut j = i;
+    while j > 0 && cmp(&v[i], &v[j - 1]) == std::cmp::Ordering::Less {
+      j -= 1;
+    }
+    v[j..=i].rotate_right(1);
+  }
+}
+
 /// Whether `e` is an atomic object that sorts right after the numbers
 /// (a graph, an explicit sparse array): `{1, Graph[…], "s", a, f[x]}`.
 fn sorts_after_numbers(e: &Expr) -> bool {
@@ -551,43 +575,41 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         a_re.total_cmp(&b_re)
       } {
         std::cmp::Ordering::Equal => {
-          // Same real part: pure reals (im=0) come first
-          if a_im == 0.0 && b_im != 0.0 {
-            return std::cmp::Ordering::Less;
-          }
-          if a_im != 0.0 && b_im == 0.0 {
-            return std::cmp::Ordering::Greater;
-          }
-          match a_im.abs().total_cmp(&b_im.abs()).then_with(|| {
-            if a_im == b_im {
-              std::cmp::Ordering::Equal
+          // Numerically equal real parts tie-break by the real part's type,
+          // Integer before machine Real before arbitrary-precision Real
+          // before Rational, and only then by the imaginary part's
+          // magnitude and sign. wolframscript: Sort[{1., 1}] = {1, 1.},
+          // Sort[{3/2, 1.5}] = {1.5, 3/2}, Sort[{0., I}] = {I, 0.},
+          // Sort[{1/2, 0.5 + 0.1 I}] = {0.5 + 0.1*I, 1/2}.
+          let type_rank = |e: &Expr| -> u8 {
+            let parts = if crate::functions::predicate_ast::is_complex_number(e)
+            {
+              crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(e)
             } else {
-              a_im.total_cmp(&b_im)
+              None
+            };
+            // A machine complex number's parts are both machine reals
+            // (`1. I` is `Complex[0., 1.]`).
+            if matches!(&parts, Some((_, Expr::Real(_)))) {
+              return 1;
             }
-          }) {
-            std::cmp::Ordering::Equal => {
-              // Numerically equal number atoms tie-break by type:
-              // Integer before Real before Rational. wolframscript:
-              // Sort[{1., 1}] = {1, 1.}, Sort[{3/2, 1.5}] = {1.5, 3/2}.
-              let type_rank = |e: &Expr| -> Option<u8> {
-                match e {
-                  Expr::Integer(_) | Expr::BigInteger(_) => Some(0),
-                  Expr::Real(_) | Expr::BigFloat(..) => Some(1),
-                  Expr::FunctionCall { name, args }
-                    if name == "Rational" && args.len() == 2 =>
-                  {
-                    Some(2)
-                  }
-                  _ => None,
-                }
-              };
-              match (type_rank(a), type_rank(b)) {
-                (Some(ra), Some(rb)) => ra.cmp(&rb),
-                _ => std::cmp::Ordering::Equal,
+            match parts.as_ref().map_or(e, |(re, _)| re) {
+              Expr::Integer(_) | Expr::BigInteger(_) => 0,
+              Expr::Real(_) => 1,
+              Expr::BigFloat(..) => 2,
+              _ => 3,
+            }
+          };
+          type_rank(a)
+            .cmp(&type_rank(b))
+            .then_with(|| a_im.abs().total_cmp(&b_im.abs()))
+            .then_with(|| {
+              if a_im == b_im {
+                std::cmp::Ordering::Equal
+              } else {
+                a_im.total_cmp(&b_im)
               }
-            }
-            other => other,
-          }
+            })
         }
         other => other,
       }
@@ -2490,6 +2512,27 @@ pub fn compare_exprs(a: &Expr, b: &Expr) -> i64 {
     }
   }
 
+  // A power against a string, or a power of a string against any atom,
+  // orders by base and then exponent (the atom being itself^1), with the
+  // bases compared by the one string order. The rendered-form comparison
+  // below quotes strings, so it disagreed with the string-to-string order
+  // and made the order intransitive: Sort's comparator then panicked on a
+  // product of strings and their powers.
+  for (p, atom, sign) in [(a, b, 1), (b, a, -1)] {
+    if let Some((base, exp)) = power_parts(p)
+      && is_atom_expr(atom)
+      && (matches!(atom, Expr::String(_)) || matches!(base, Expr::String(_)))
+    {
+      let ord = compare_exprs(&base, atom);
+      let ord = if ord != 0 {
+        ord
+      } else {
+        compare_exprs(&exp, &Expr::Integer(1))
+      };
+      return sign * ord;
+    }
+  }
+
   // Wolfram canonical ordering: symbols and compounds are compared structurally
   // Classification: atom-like (atoms, constants, powers) sort before function calls
   let a_is_atom = is_atom_expr(a);
@@ -3589,7 +3632,32 @@ mod plain_order_tests {
 
 #[cfg(test)]
 mod stable_sort_by_tests {
-  use super::stable_sort_by;
+  use super::{sort_by_tolerant, stable_sort_by};
+
+  #[test]
+  fn tolerant_sort_matches_slice_sort_by_for_short_slices() {
+    // Rock-paper-scissors with ties: for up to 20 elements the result is
+    // slice::sort_by's own, whatever the comparator.
+    let cmp = |a: &(u8, usize), b: &(u8, usize)| match (a.0 % 3, b.0 % 3) {
+      (x, y) if x == y => std::cmp::Ordering::Equal,
+      (0, 1) | (1, 2) | (2, 0) => std::cmp::Ordering::Less,
+      _ => std::cmp::Ordering::Greater,
+    };
+    for len in 0..=20 {
+      let v: Vec<(u8, usize)> =
+        (0..len).map(|i| (((i * 7 + 3) % 5) as u8, i)).collect();
+      let mut expected = v.clone();
+      expected.sort_by(cmp);
+      let mut got = v.clone();
+      sort_by_tolerant(&mut got, cmp);
+      assert_eq!(got, expected, "length {len}");
+    }
+    // Longer ones do not panic.
+    let mut long: Vec<(u8, usize)> =
+      (0..200).map(|i| (((i * 7 + 3) % 5) as u8, i)).collect();
+    sort_by_tolerant(&mut long, cmp);
+    assert_eq!(long.len(), 200);
+  }
   use std::cmp::Ordering;
 
   #[test]

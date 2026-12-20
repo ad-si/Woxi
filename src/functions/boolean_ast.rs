@@ -4499,16 +4499,13 @@ pub fn boolean_counting_function_ast(
     }
     return boolean_convert_ast(&[built, args[2].clone()]);
   }
-  // The number of variables the spec is read against: a count, or the length
-  // of an explicit variable list.
-  let width = match &args[1] {
-    Expr::Integer(n) if *n >= 0 => Some(*n as usize),
-    Expr::List(items) => Some(items.len()),
-    _ => None,
-  };
-  if let Some(width) = width
-    && parse_counting_spec(&args[0], width).is_none()
-  {
+  // A spec read against a count of variables or an explicit variable list
+  // must be well-formed. Whether it is does not depend on how many variables
+  // there are (counts past them simply never match), so it is checked
+  // against none: a count like `10^20` must not be enumerated.
+  let has_width = matches!(&args[1], Expr::Integer(n) if *n >= 0)
+    || matches!(&args[1], Expr::List(_));
+  if has_width && parse_counting_spec(&args[0], 0).is_none() {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "BooleanCountingFunction::bspec: ",
       &unevaluated("BooleanCountingFunction", args),
@@ -4594,33 +4591,35 @@ pub fn counting_spec_counts(spec: &Expr, n: usize) -> Option<Vec<usize>> {
 /// shapes; counts outside [0, n] are dropped so out-of-range specs
 /// degrade to False gracefully.
 fn parse_counting_spec(spec: &Expr, n: usize) -> Option<Vec<usize>> {
-  let in_range = |k: i128| -> Option<usize> {
-    if (0..=n as i128).contains(&k) {
-      Some(k as usize)
-    } else {
-      None
+  // Counts past `n` never match, so every range is cut at `n` before it is
+  // enumerated; the arithmetic stays in i128 so huge bounds cannot wrap.
+  let n = n as i128;
+  let counts = |lo: i128, hi: i128, step: i128| -> Vec<usize> {
+    let hi = hi.min(n);
+    if lo > hi {
+      return Vec::new();
     }
+    (0..=(hi - lo) / step)
+      .map(|i| (lo + i * step) as usize)
+      .collect()
   };
   match spec {
     // `k_max` — at most k_max true.
-    Expr::Integer(k) if *k >= 0 => {
-      let kmax = (*k as usize).min(n);
-      Some((0..=kmax).collect())
-    }
+    Expr::Integer(k) if *k >= 0 => Some(counts(0, *k, 1)),
     Expr::List(items) => match items.len() {
       // {k} — exactly k; {{k1, k2, …}} — any of those counts.
       1 => match &items[0] {
         // A count past the number of variables simply never matches.
-        Expr::Integer(k) if *k >= 0 => Some(in_range(*k).into_iter().collect()),
+        Expr::Integer(k) if *k >= 0 => Some(counts(*k, *k, 1)),
         Expr::Integer(_) => None,
-        Expr::List(counts) => {
-          let mut out = Vec::with_capacity(counts.len());
-          for c in counts {
+        Expr::List(ks) => {
+          let mut out = Vec::with_capacity(ks.len());
+          for c in ks {
             let Expr::Integer(k) = c else {
               return None;
             };
-            if let Some(v) = in_range(*k) {
-              out.push(v);
+            if (0..=n).contains(k) {
+              out.push(*k as usize);
             }
           }
           out.sort_unstable();
@@ -4630,42 +4629,21 @@ fn parse_counting_spec(spec: &Expr, n: usize) -> Option<Vec<usize>> {
         _ => None,
       },
       // {kmin, kmax} — between kmin and kmax inclusive.
-      2 => {
-        if let (Expr::Integer(a), Expr::Integer(b)) = (&items[0], &items[1])
-          && *a >= 0
-          && *b >= *a
-        {
-          let kmin = (*a as usize).min(n);
-          let kmax = (*b as usize).min(n);
-          Some((kmin..=kmax).collect())
-        } else {
-          None
+      2 => match (&items[0], &items[1]) {
+        (Expr::Integer(a), Expr::Integer(b)) if *a >= 0 && *b >= *a => {
+          Some(counts(*a, *b, 1))
         }
-      }
+        _ => None,
+      },
       // {kmin, kmax, step} — counts {kmin, kmin+step, …} ≤ kmax.
-      3 => {
-        if let (Expr::Integer(a), Expr::Integer(b), Expr::Integer(s)) =
-          (&items[0], &items[1], &items[2])
-          && *a >= 0
-          && *b >= *a
-          && *s >= 1
+      3 => match (&items[0], &items[1], &items[2]) {
+        (Expr::Integer(a), Expr::Integer(b), Expr::Integer(st))
+          if *a >= 0 && *b >= *a && *st >= 1 =>
         {
-          let kmin = *a as usize;
-          let kmax = *b as usize;
-          let step = *s as usize;
-          let mut out = Vec::new();
-          let mut k = kmin;
-          while k <= kmax {
-            if k <= n {
-              out.push(k);
-            }
-            k += step;
-          }
-          Some(out)
-        } else {
-          None
+          Some(counts(*a, *b, *st))
         }
-      }
+        _ => None,
+      },
       _ => None,
     },
     _ => None,

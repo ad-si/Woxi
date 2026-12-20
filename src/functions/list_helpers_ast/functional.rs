@@ -1383,6 +1383,9 @@ pub fn apply_at_level_heads_ast(
 /// Mathematica-style Depth: atoms have depth 1, compound expressions are
 /// 1 + max(depth of children).
 fn expr_depth(expr: &Expr) -> usize {
+  if crate::functions::predicate_ast::is_atomic_number(expr) {
+    return 1;
+  }
   let children: Vec<&Expr> = match expr {
     Expr::List(items) => items.iter().collect(),
     Expr::FunctionCall { args, .. } => args.iter().collect(),
@@ -1409,6 +1412,36 @@ fn apply_at_level_recursive(
   max_level: i128,
   heads: bool,
 ) -> Result<Expr, InterpreterError> {
+  // Rational and Complex numbers and the other atomic objects have no
+  // head to replace (`Apply[f, {1/2}, {1}]` is `{1/2}`).
+  if crate::functions::predicate_ast::is_atomic_number(expr)
+    || crate::functions::predicate_ast::is_fully_atomic_object(expr)
+  {
+    return Ok(expr.clone());
+  }
+  // The infinities are DirectedInfinity calls: `Apply[f, {-Infinity}, {1}]`
+  // is `{f[-1]}`.
+  if let Some(children) = crate::functions::expr_form::infinity_children(expr) {
+    let directed = Expr::FunctionCall {
+      name: "DirectedInfinity".to_string(),
+      args: children.into(),
+    };
+    let applied = apply_at_level_recursive(
+      func,
+      &directed,
+      current_level,
+      min_level,
+      max_level,
+      heads,
+    )?;
+    return Ok(
+      if crate::evaluator::pattern_matching::expr_equal(&applied, &directed) {
+        expr.clone()
+      } else {
+        applied
+      },
+    );
+  }
   // Normalize BinaryOp / UnaryOp into a FunctionCall so Apply can descend
   // into Plus/Times/Power and other operators that the parser sometimes
   // leaves as Expr::BinaryOp rather than FunctionCall.

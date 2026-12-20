@@ -1,4 +1,5 @@
 use super::*;
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use contains_inexact_real as contains_real;
 use std::borrow::Cow;
 
@@ -1838,6 +1839,17 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // Exact numeric terms (`Sqrt[2]`, `Cosh[1]`, `E^I`) beside
+  // arbitrary-precision numbers are numericized and the numbers summed to
+  // one, also next to symbolic terms (`x + 3.`30 + Sqrt[2]` is
+  // `4.414…`30.17 + x`). Beside a complex sum the exact terms are taken
+  // to the accuracy of the other numbers' sum plus $MachinePrecision +
+  // Log10[2], as wolframscript does (`Pi + 1.`30 I` has a real part of
+  // accuracy 46.2556), else with 20 guard digits.
+  if let Some(sum) = sum_numericizing_exact_terms(&flat_args)? {
+    return Ok(sum);
+  }
+
   // If all numeric but has Reals, fold to f64 as the balanced machine
   // tree over the terms in input order (see machine_sum).
   if all_numeric && !has_bigfloat {
@@ -1995,7 +2007,12 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         !is_bigfloat
       });
-      bigfloat_total = Some(bigfloat_plus(&parts));
+      // A lone arbitrary-precision number is already a sum: re-adding it
+      // would round its digits to its precision afresh.
+      bigfloat_total = Some(match parts.as_slice() {
+        [single @ Expr::BigFloat(..)] => single.clone(),
+        _ => bigfloat_plus(&parts),
+      });
     }
 
     // Build final args: numeric sum first (if non-zero), then symbolic terms sorted
@@ -2083,16 +2100,29 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let limit_reached = std::cell::Cell::new(false);
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
+    // `a[[i, j]]` orders as the call `Part[a, i, j]`, as in `Sort` and
+    // `Times` (`y + 3*x[[1]] + 2*x[[2]] + x[[10]] + x[[1,1]]`); the terms
+    // holding one are sorted by that spelling, converted once up front.
+    let part_keys: Option<Vec<Expr>> = sorted_symbolic
+      .iter()
+      .any(term_has_top_level_part)
+      .then(|| {
+        sorted_symbolic
+          .iter()
+          .map(top_level_parts_as_calls)
+          .collect()
+      });
+    let sort_terms: &[Expr] = part_keys.as_deref().unwrap_or(&sorted_symbolic);
     let sort_result =
       std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        with_plus_term_factor_memo(&sorted_symbolic, || {
+        with_plus_term_factor_memo(sort_terms, || {
           order.sort_by(|&i, &j| {
             if limit_reached.get() || crate::evaluator::check_limits().is_err()
             {
               limit_reached.set(true);
               return std::cmp::Ordering::Equal;
             }
-            compare_plus_terms(&sorted_symbolic[i], &sorted_symbolic[j])
+            compare_plus_terms(&sort_terms[i], &sort_terms[j])
           });
         });
       }));
@@ -3151,6 +3181,21 @@ fn is_canonical_tree(e: &Expr) -> bool {
       op: UnaryOperator::Minus,
       operand,
     } => is_canonical_tree(operand),
+    // Lists, rules and parts print by their elements too: `{a, b}`,
+    // `a -> b`, `s[[1, 2]]` (a failed part of a large SparseArray, summed
+    // over a table of them, was printed for every term).
+    Expr::List(items) => items.iter().all(is_canonical_tree),
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => is_canonical_tree(pattern) && is_canonical_tree(replacement),
+    Expr::Part { expr, index } => {
+      is_canonical_tree(expr) && is_canonical_tree(index)
+    }
     _ => false,
   }
 }
@@ -3218,6 +3263,42 @@ impl<'a> TreeView<'a> {
       }
       TreeView::Node(e) => e,
     };
+    match e {
+      Expr::List(items) => {
+        return Some(("List", items.iter().map(TreeView::Node).collect()));
+      }
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => {
+        return Some((
+          "Rule",
+          vec![TreeView::Node(pattern), TreeView::Node(replacement)],
+        ));
+      }
+      Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } => {
+        return Some((
+          "RuleDelayed",
+          vec![TreeView::Node(pattern), TreeView::Node(replacement)],
+        ));
+      }
+      // `s[[i]][[j]]` chains print as one `s[[i, j]]`: `Part[s, i, j]`.
+      Expr::Part { .. } => {
+        let mut operands = Vec::new();
+        let mut base = e;
+        while let Expr::Part { expr, index } = base {
+          operands.push(TreeView::Node(index));
+          base = expr;
+        }
+        operands.push(TreeView::Node(base));
+        operands.reverse();
+        return Some(("Part", operands));
+      }
+      _ => {}
+    }
     let head = match e {
       Expr::FunctionCall { name, .. } => name.as_str(),
       Expr::BinaryOp {
@@ -6086,6 +6167,63 @@ fn with_plus_term_factor_memo<R>(
   sort()
 }
 
+/// Whether a Plus term is a `Part` or a product or power with one as a
+/// factor or base (`3*x[[1]]`, `x[[1]]^2`).
+fn term_has_top_level_part(term: &Expr) -> bool {
+  match term {
+    Expr::Part { .. } => true,
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.iter().any(term_has_top_level_part)
+    }
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      term_has_top_level_part(&args[0])
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Times | BinaryOperator::Divide,
+      left,
+      right,
+    } => term_has_top_level_part(left) || term_has_top_level_part(right),
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      ..
+    } => term_has_top_level_part(left),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => term_has_top_level_part(operand),
+    _ => false,
+  }
+}
+
+/// A Plus term with the `Part`s `term_has_top_level_part` finds spelled as
+/// the `Part[a, i, …]` calls they are.
+fn top_level_parts_as_calls(term: &Expr) -> Expr {
+  if !term_has_top_level_part(term) {
+    return term.clone();
+  }
+  match term {
+    Expr::Part { .. } => {
+      crate::functions::list_helpers_ast::sorting::slot_as_call(term)
+        .unwrap_or_else(|| term.clone())
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(top_level_parts_as_calls).collect(),
+    },
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(top_level_parts_as_calls(left)),
+      right: Box::new(top_level_parts_as_calls(right)),
+    },
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(top_level_parts_as_calls(operand)),
+    },
+    other => other.clone(),
+  }
+}
+
 /// Base and exponent of a factor (`x` → (`x`, 1)).
 fn wl_base_exp(f: &Expr) -> (&Expr, Cow<'_, Expr>) {
   match f {
@@ -7244,6 +7382,9 @@ fn rat_literal(e: &Expr) -> Option<(i128, i128)> {
 /// a univariate polynomial with number coefficients (sums of number /
 /// k*var / k*var^n terms, or a bare monomial). Returns (var, coeffs) or
 /// None for anything else.
+/// Largest degree [`univar_rat_coeffs`] lays out as a dense list.
+const MAX_DENSE_ORDERING_DEGREE: usize = 1 << 16;
+
 fn univar_rat_coeffs(e: &Expr) -> Option<(String, Vec<(i128, i128)>)> {
   fn monomial(e: &Expr) -> Option<(Option<String>, usize, (i128, i128))> {
     if let Some(c) = rat_literal(e) {
@@ -7338,6 +7479,11 @@ fn univar_rat_coeffs(e: &Expr) -> Option<(String, Vec<(i128, i128)>)> {
         Some(existing) if *existing == v => {}
         _ => return None,
       }
+    }
+    // The coefficient list is dense: a sparse polynomial of huge degree
+    // (`a x^(10^20)`) is not one of the polynomials ordered this way.
+    if d > MAX_DENSE_ORDERING_DEGREE {
+      return None;
     }
     if coeffs.len() <= d {
       coeffs.resize(d + 1, (0, 1));
@@ -8806,14 +8952,19 @@ pub fn sort_symbolic_factors(symbolic_args: &mut [Expr]) {
     .iter()
     .map(|e| (as_calls(e), e.clone()))
     .collect();
-  keyed.sort_by(|a, b| times_factor_order(&a.0, &b.0));
+  crate::functions::list_helpers_ast::sort_by_tolerant(&mut keyed, |a, b| {
+    times_factor_order(&a.0, &b.0)
+  });
   for (slot, (_, original)) in symbolic_args.iter_mut().zip(keyed) {
     *slot = original;
   }
 }
 
 fn sort_symbolic_factors_inner(symbolic_args: &mut [Expr]) {
-  symbolic_args.sort_by(times_factor_order);
+  crate::functions::list_helpers_ast::sort_by_tolerant(
+    symbolic_args,
+    times_factor_order,
+  );
 }
 
 /// `times_factor_order` of two calls of the same head: by their arguments
@@ -8862,6 +9013,17 @@ fn sum_constant_and_rest(e: &Expr) -> Option<((f64, f64), Vec<&Expr>)> {
 }
 
 pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // Strings and their powers order as Sort orders them: the rules below
+  // are for algebraic factors, and mixing them with the string order made
+  // the comparison intransitive (and the factor sort panic).
+  {
+    let stringy = |e: &Expr| {
+      matches!(extract_base_exponent_ref(e).0.as_ref(), Expr::String(_))
+    };
+    if stringy(a) || stringy(b) {
+      return crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+    }
+  }
   // An infinity orders as the `DirectedInfinity[…]` call it is: after `x`,
   // `x^2` and `(1 + x)`, before `f[x]`.
   {
@@ -13266,7 +13428,10 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     args
   } else {
     let mut sorted = args.clone();
-    sorted.sort_by(canonical);
+    crate::functions::list_helpers_ast::sort_by_tolerant(
+      &mut sorted,
+      canonical,
+    );
     sorted_storage = sorted;
     &sorted_storage
   };
@@ -13362,17 +13527,14 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       })
       .collect::<Result<_, _>>()?;
     if numericized.iter().all(is_bigfloat_evaluable_factor) {
-      let total_rel_err: f64 = args
-        .iter()
-        .filter_map(factor_precision_contribution)
-        .map(|p| 10f64.powf(-p))
-        .sum();
+      let combined = crate::combined_error_digits(
+        args.iter().filter_map(factor_precision_contribution),
+      );
       let product = bigfloat_times(&numericized)?;
-      return Ok(match &product {
-        Expr::BigFloat(digits, _) if total_rel_err > 0.0 => Expr::BigFloat(
-          digits.clone(),
-          crate::clamp_to_precision_bounds(-total_rel_err.log10()),
-        ),
+      return Ok(match (&product, combined) {
+        (Expr::BigFloat(digits, _), Some(prec)) => {
+          Expr::BigFloat(digits.clone(), crate::clamp_to_precision_bounds(prec))
+        }
         _ => product,
       });
     }
@@ -13817,6 +13979,10 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(Expr::Real(0.0));
     }
     symbolic_args = combine_like_bases(symbolic_args)?;
+    // The symbolic factors may cancel (`1.5 y 0.6666666666666666 / y`).
+    if symbolic_args.is_empty() {
+      return Ok(Expr::Real(total));
+    }
     sort_symbolic_factors(&mut symbolic_args);
     let mut final_args: Vec<Expr> = Vec::new();
     // Keep the Real coefficient even when it equals 1.0, so `1. * a` stays
@@ -15509,8 +15675,44 @@ pub fn divide_two(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
 
     // x / x → 1 for identical symbolic expressions (compared structurally:
     // printing both on every division was the cost of dividing big
-    // symbolic matrices).
-    if crate::evaluator::pattern_matching::expr_equal(a, b) {
+    // symbolic matrices). An inexact number, or a product with one, divides
+    // numerically: `0.75`10/0.75`10` is `1.`9.699`, `(1.5 y)/(1.5 y)` is
+    // `1.`.
+    // A quotient of arbitrary-precision numbers divides in one step: the
+    // reciprocal rounded on its own showed in the last digit
+    // (`0.75`10/0.75`10` was `1.000…001`).
+    if matches!(b, Expr::BigFloat(..))
+      && is_bigfloat_evaluable_factor(a)
+      && is_bigfloat_evaluable_factor(b)
+      && !matches!(a, Expr::Real(_))
+      && !is_big_zero(b)
+      && let Ok(quotient) = bigfloat_times(&[
+        a.clone(),
+        Expr::FunctionCall {
+          name: "Power".to_string(),
+          args: vec![b.clone(), Expr::Integer(-1)].into(),
+        },
+      ])
+    {
+      return Ok(quotient);
+    }
+    let inexact_factor = |e: &Expr| match e {
+      Expr::Real(_) | Expr::BigFloat(..) => true,
+      Expr::FunctionCall { name, args } if name == "Times" => args
+        .iter()
+        .any(|f| matches!(f, Expr::Real(_) | Expr::BigFloat(..))),
+      Expr::BinaryOp {
+        op: BinaryOperator::Times,
+        left,
+        right,
+      } => [left, right]
+        .iter()
+        .any(|f| matches!(f.as_ref(), Expr::Real(_) | Expr::BigFloat(..))),
+      _ => false,
+    };
+    if !inexact_factor(a)
+      && crate::evaluator::pattern_matching::expr_equal(a, b)
+    {
       return Ok(Expr::Integer(1));
     }
 
@@ -16205,6 +16407,9 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     && !matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational")
     && !super::numeric_utils::contains_inexact_real(exp)
     && crate::functions::predicate_ast::is_numeric_q(exp)
+    // An exact Gaussian rational exponent stays exact (`2.`10^I` has the
+    // error of the base alone).
+    && try_extract_complex_exact(exp).is_none()
   {
     // An arbitrary-precision base numericizes the exponent so that its
     // error, magnified by Log[base], matches the base's own:
@@ -16333,8 +16538,11 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return times_ast(&[real_power, unit_power]);
   }
   // An arbitrary-precision complex base keeps its precision:
-  // `(2.1`30 + 0.3`30 I)^-1`.
-  if super::numeric_utils::contains_inexact_real(base)
+  // `(2.1`30 + 0.3`30 I)^-1`; so does an exact base to an
+  // arbitrary-precision complex exponent (`2^(1.`20 + 1.`20 I)`).
+  if (super::numeric_utils::contains_inexact_real(base)
+    || super::numeric_utils::contains_inexact_real(exp))
+    && crate::functions::predicate_ast::is_numeric_q(base)
     && crate::functions::predicate_ast::is_numeric_q(exp)
     && let Some(value) =
       super::numerical::fold_complex_bigfloat(&Expr::FunctionCall {
@@ -18798,6 +19006,148 @@ pub fn try_around_unary(
   Some(Ok(make_around_general(fa, m, p, ar.asym)))
 }
 
+/// The sum of `terms` with its exact numeric terms that are not Gaussian
+/// rationals numericized beside its arbitrary-precision numbers, and the
+/// numbers summed to one (see the call in `plus_ast`); `None` when that
+/// does not apply.
+fn sum_numericizing_exact_terms(
+  terms: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  if !terms.iter().any(needs_numericizing) {
+    return Ok(None);
+  }
+  let (numeric, symbolic): (Vec<&Expr>, Vec<&Expr>) = terms
+    .iter()
+    .partition(|t| crate::functions::predicate_ast::is_numeric_q(t));
+  let (exact, inexact): (Vec<&Expr>, Vec<&Expr>) =
+    numeric.into_iter().partition(|t| needs_numericizing(t));
+  if inexact.is_empty() || inexact.iter().any(|t| has_machine_real(t)) {
+    return Ok(None);
+  }
+  // All numeric and real: the dedicated path above handles it.
+  let complex = inexact.iter().any(|t| contains_imaginary_unit(t))
+    || exact.iter().any(|t| contains_imaginary_unit(t));
+  if symbolic.is_empty() && !complex {
+    return Ok(None);
+  }
+  let inexact: Vec<Expr> = inexact.into_iter().cloned().collect();
+  let inexact_sum = if inexact.len() == 1 {
+    inexact[0].clone()
+  } else {
+    plus_ast(&inexact)?
+  };
+  let Some(least_accuracy) =
+    least_bigfloat_accuracy(std::slice::from_ref(&inexact_sum))
+  else {
+    return Ok(None);
+  };
+  let least_precision = least_bigfloat_precision(&inexact_sum);
+  let mut numbers = vec![inexact_sum];
+  for term in exact {
+    let precision = if complex {
+      let magnitude =
+        crate::functions::list_helpers_ast::sorting::expr_to_complex_parts(
+          term,
+        )
+        .map_or(1.0, |(re, im)| re.hypot(im));
+      least_accuracy
+        + crate::functions::math_ast::numerical::MACHINE_PRECISION_DIGITS
+        + 2f64.log10()
+        + if magnitude > 0.0 {
+          magnitude.log10()
+        } else {
+          0.0
+        }
+    } else {
+      least_precision.unwrap_or(least_accuracy) + 20.0
+    };
+    let value = crate::functions::math_ast::n_ast(&[
+      term.clone(),
+      Expr::Real(precision),
+    ])?;
+    if needs_numericizing(&value) {
+      return Ok(None);
+    }
+    numbers.push(value);
+  }
+  let numeric_sum = plus_ast(&numbers)?;
+  if symbolic.is_empty() {
+    return Ok(Some(numeric_sum));
+  }
+  let mut all = vec![numeric_sum];
+  all.extend(symbolic.into_iter().cloned());
+  plus_ast(&all).map(Some)
+}
+
+/// The least precision among the arbitrary-precision numbers in `e`.
+fn least_bigfloat_precision(e: &Expr) -> Option<f64> {
+  match e {
+    Expr::BigFloat(_, p) => Some(*p),
+    _ => crate::syntax::expr_children(e)
+      .into_iter()
+      .filter_map(least_bigfloat_precision)
+      .reduce(f64::min),
+  }
+}
+
+/// An exact numeric term that is not a Gaussian rational (`Sqrt[2]`,
+/// `Cosh[1]`, `E^I`): one an arbitrary-precision sum numericizes.
+fn needs_numericizing(e: &Expr) -> bool {
+  fn gaussian_rational(e: &Expr) -> bool {
+    match e {
+      Expr::Integer(_) | Expr::BigInteger(_) => true,
+      Expr::Identifier(n) => n == "I",
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "Rational" => true,
+        "Complex" => args.iter().all(gaussian_rational),
+        "Times" => args.iter().all(gaussian_rational),
+        _ => false,
+      },
+      _ => crate::functions::math_ast::try_extract_complex_exact(e).is_some(),
+    }
+  }
+  fn inexact(e: &Expr) -> bool {
+    matches!(e, Expr::Real(_) | Expr::BigFloat(..))
+      || crate::syntax::expr_children(e).into_iter().any(inexact)
+  }
+  !gaussian_rational(e)
+    && !inexact(e)
+    && crate::functions::predicate_ast::is_numeric_q(e)
+}
+
+/// Whether a machine real occurs anywhere in `e`.
+fn has_machine_real(e: &Expr) -> bool {
+  matches!(e, Expr::Real(_))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(has_machine_real)
+}
+
+/// The least accuracy (-log10 of the absolute error) among the
+/// arbitrary-precision numbers in `terms`.
+fn least_bigfloat_accuracy(terms: &[Expr]) -> Option<f64> {
+  fn walk(e: &Expr, least: &mut Option<f64>) {
+    if let Expr::BigFloat(digits, p) = e {
+      let magnitude = digits.parse::<f64>().map_or(0.0, f64::abs);
+      let accuracy = if magnitude > 0.0 {
+        p - magnitude.log10()
+      } else {
+        *p
+      };
+      *least = Some(least.map_or(accuracy, |l: f64| l.min(accuracy)));
+      return;
+    }
+    for child in crate::syntax::expr_children(e) {
+      walk(child, least);
+    }
+  }
+  let mut least = None;
+  for t in terms {
+    walk(t, &mut least);
+  }
+  least
+}
+
 /// Structurally complex: the expression mentions the imaginary unit, even
 /// when its numeric imaginary part works out to `0.` (as in `0.5 + 0.*I`).
 /// Such operands must still numericize in the complex power path of
@@ -20076,7 +20426,9 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
     } else {
       max_prec
     };
-    let bits = nominal_bits(max_prec.ceil() as usize);
+    // One more word than the digits need: wolframscript keeps whole words
+    // below the binary point, above the integer bits.
+    let bits = nominal_bits(max_prec.ceil() as usize) + 64;
     if let Ok(mut cc) = crate::functions::math_ast::numerical::astro_consts() {
       let mut sum = BigFloat::from_i32(0, bits);
       let mut ok = true;
@@ -20101,6 +20453,13 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
         }
         let result_prec = precision_of(log_value);
         let digits = wl_fraction_digits(&sum, result_prec);
+        let limbs = crate::functions::math_ast::numerical::wl_fraction_limbs(
+          &sum,
+          result_prec,
+        );
+        if limbs > 0 {
+          sum = sum.round(64 * limbs as usize, rm);
+        }
         if let Ok(s) = bigfloat_to_string(&sum, Some(digits), rm, &mut cc) {
           sum_str = s;
           return Expr::BigFloat(sum_str, result_prec);
@@ -20242,6 +20601,17 @@ fn try_bigfloat_power(
 ) -> Option<Result<Expr, InterpreterError>> {
   use astro_float::RoundingMode;
 
+  // A machine number on either side makes the power a machine number:
+  // `1.5`30^1.3` and `1.3^1.5`30` are both machine reals.
+  if let (Expr::BigFloat(b, _), Expr::Real(_))
+  | (Expr::Real(_), Expr::BigFloat(b, _)) = (base, exp)
+  {
+    let machine = |e: &Expr| match e {
+      Expr::BigFloat(..) => b.parse::<f64>().ok().map(Expr::Real),
+      other => Some(other.clone()),
+    };
+    return Some(power_two(&machine(base)?, &machine(exp)?));
+  }
   let base_prec = match base {
     Expr::BigFloat(_, p) if *p > 0.0 => *p,
     _ => return exact_base_bigfloat_power(base, exp),
@@ -20274,8 +20644,14 @@ fn try_bigfloat_power(
         _ => 0.0,
       };
       let y = exp_val.abs();
-      -(y * 10f64.powf(-base_prec) + log_base * y * 10f64.powf(-exp_prec))
-        .log10()
+      // -log10(y·10^-p_base + |Log[x]|·y·10^-p_exp).
+      let from_exp = if log_base > 0.0 {
+        *exp_prec - (log_base * y).log10()
+      } else {
+        f64::INFINITY
+      };
+      crate::combined_error_digits([base_prec - y.log10(), from_exp])
+        .unwrap_or(f64::INFINITY)
     }
     _ => base_prec - exp_val.abs().log10(),
   });
@@ -20296,6 +20672,18 @@ fn try_bigfloat_power(
   } else {
     // A negative base under a real non-integer exponent is the principal
     // value |b|^p (Cos[p Pi] + I Sin[p Pi]).
+    if base_bf.is_negative()
+      && let Expr::BigFloat(_, exp_prec) = exp
+    {
+      return Some(negative_base_inexact_power(
+        &base_bf.abs(),
+        base_prec,
+        exp,
+        *exp_prec,
+        bits,
+        &mut cc,
+      ));
+    }
     if base_bf.is_negative() {
       return Some(bigfloat_negative_base_power(
         &base_bf.abs(),
@@ -20316,7 +20704,7 @@ fn try_bigfloat_power(
         Ok(e) => e,
         Err(e) => return Some(Err(e)),
       };
-      base_bf.pow(&exp_bf, bits, rm, &mut cc)
+      base_bf.pow_fast(&exp_bf, bits, rm, &mut cc)
     }
   };
 
@@ -20385,11 +20773,68 @@ fn exact_base_bigfloat_power(
     Ok(e) => e,
     Err(e) => return Some(Err(e)),
   };
-  let result = base_bf.pow(&exp_bf, bits, rm, &mut cc);
+  let result = base_bf.pow_fast(&exp_bf, bits, rm, &mut cc);
   let digits = wl_fraction_digits(&result, result_prec);
   Some(
     bigfloat_to_string(&result, Some(digits), rm, &mut cc)
       .map(|s| Expr::BigFloat(s, result_prec)),
+  )
+}
+
+/// `(-a)^y` for arbitrary-precision `a > 0` and `y`: wolframscript's
+/// `Exp[y Log[-a]]`. The exponent `w = y Log[a] + y Pi I` is off by
+/// `|Log[a]| e_y + |y| e_a / a` in its real part and `Pi e_y` in its
+/// imaginary part, and the exponential carries those errors through its
+/// Jacobian (see `bigfloat_complex_function`).
+fn negative_base_inexact_power(
+  magnitude: &astro_float::BigFloat,
+  base_prec: f64,
+  exp: &Expr,
+  exp_prec: f64,
+  bits: usize,
+  cc: &mut astro_float::Consts,
+) -> Result<Expr, InterpreterError> {
+  use astro_float::RoundingMode;
+  let rm = RoundingMode::ToEven;
+  // Guard digits: the parts are rounded to their own precision at the end.
+  let bits = bits + 128;
+  let y = expr_to_bigfloat(exp, bits, rm, cc)?;
+  let modulus = magnitude.pow_fast(&y, bits, rm, cc);
+  let angle = y.mul(&cc.pi(bits, rm), bits, rm);
+  let u = modulus.mul(&angle.cos(bits, rm, cc), bits, rm);
+  let v = modulus.mul(&angle.sin(bits, rm, cc), bits, rm);
+
+  let f64_of = |x: &astro_float::BigFloat| {
+    crate::functions::math_ast::numerical::bigfloat_to_f64_approx(x)
+      .unwrap_or(0.0)
+  };
+  let (a, y_val) = (f64_of(magnitude), f64_of(&y));
+  // Accuracies (-log10 of the absolute errors) of the exponent's parts.
+  let acc_y = exp_prec - y_val.abs().log10();
+  let rel_a = base_prec; // -log10(e_a / a)
+  let acc_wu = crate::combined_error_digits([
+    acc_y - a.ln().abs().log10(),
+    rel_a - y_val.abs().log10(),
+  ])
+  .unwrap_or(f64::INFINITY);
+  let acc_wv = acc_y - std::f64::consts::PI.log10();
+  // e_u = |Re f| e_wu + |Im f| e_wv, e_v = |Im f| e_wu + |Re f| e_wv.
+  let term = |c: f64, acc: f64| {
+    if c == 0.0 {
+      f64::INFINITY
+    } else {
+      acc - c.abs().log10()
+    }
+  };
+  let (re, im) = (f64_of(&u), f64_of(&v));
+  let acc_u =
+    crate::combined_error_digits([term(re, acc_wu), term(im, acc_wv)])
+      .unwrap_or(f64::INFINITY);
+  let acc_v =
+    crate::combined_error_digits([term(im, acc_wu), term(re, acc_wv)])
+      .unwrap_or(f64::INFINITY);
+  crate::functions::math_ast::numerical::complex_bigfloat_with_accuracies(
+    &u, &v, acc_u, acc_v, cc,
   )
 }
 
@@ -20414,7 +20859,7 @@ fn bigfloat_negative_base_power(
       root
     }
   } else {
-    magnitude.pow(&expr_to_bigfloat(exp, bits, rm, cc)?, bits, rm, cc)
+    magnitude.pow_fast(&expr_to_bigfloat(exp, bits, rm, cc)?, bits, rm, cc)
   };
   let to_expr = |v: &BigFloat, cc: &mut astro_float::Consts| {
     let digits = wl_fraction_digits(v, precision);
@@ -20491,14 +20936,14 @@ fn bigfloat_times(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   let min_contrib = contribs.iter().copied().fold(f64::INFINITY, f64::min);
-  let total_rel_err: f64 = contribs.iter().map(|p| 10f64.powf(-p)).sum();
-  let result_prec = crate::clamp_to_precision_bounds(if total_rel_err > 0.0 {
-    -total_rel_err.log10()
-  } else {
-    min_contrib
-  });
+  let result_prec = crate::clamp_to_precision_bounds(
+    crate::combined_error_digits(contribs.iter().copied())
+      .unwrap_or(min_contrib),
+  );
 
-  let bits = nominal_bits(min_contrib.max(result_prec).ceil() as usize);
+  // One more word than the digits need, so the product rounded to
+  // wolframscript's limb grid below the binary point is correct there.
+  let bits = nominal_bits(min_contrib.max(result_prec).ceil() as usize) + 64;
   let rm = RoundingMode::ToEven;
   let mut cc = crate::functions::math_ast::numerical::astro_consts()
     .map_err(|e| InterpreterError::EvaluationError(format!("{e}")))?;
@@ -20507,6 +20952,13 @@ fn bigfloat_times(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for arg in args {
     let factor = expr_to_bigfloat(arg, bits, rm, &mut cc)?;
     product = product.mul(&factor, bits, rm);
+  }
+  let limbs = crate::functions::math_ast::numerical::wl_fraction_limbs(
+    &product,
+    result_prec,
+  );
+  if limbs > 0 && !product.is_inf() {
+    product = product.round(64 * limbs as usize, rm);
   }
   // Past the range of the number type itself.
   if product.is_inf() {

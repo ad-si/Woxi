@@ -2259,13 +2259,27 @@ fn unary_condition_number(name: &str, x: f64) -> Option<f64> {
     "Cosh" | "Sech" => x * x.tanh(),
     // Tanh' = Sech^2, so cond = x/(Sinh[x] Cosh[x]) = 2x/Sinh[2x].
     // Coth = 1/Tanh shares it.
+    // Below |x| = 1 wolframscript's error bound is 2x/Tanh[2x] instead
+    // (Tanh[0.75`50] has precision 49.78, not 50.15).
+    "Tanh" | "Coth" if x.abs() < 1.0 => 2.0 * x / (2.0 * x).tanh(),
     "Tanh" | "Coth" => 2.0 * x / (2.0 * x).sinh(),
+    "ArcSin" => x / ((1.0 - x * x).sqrt() * x.asin()),
+    "ArcCos" => x / ((1.0 - x * x).sqrt() * x.acos()),
     "ArcTan" => x / ((1.0 + x * x) * x.atan()),
     "ArcCot" => x / ((1.0 + x * x) * (1.0 / x).atan()),
     "ArcSinh" => x / ((1.0 + x * x).sqrt() * x.asinh()),
     "ArcCosh" => x / ((x * x - 1.0).sqrt() * x.acosh()),
-    "ArcTanh" => x / ((1.0 - x * x) * x.atanh()),
-    "ArcCoth" => x / ((1.0 - x * x) * (1.0 / x).atanh()),
+    // wolframscript loses log10(1 + 2|x|) more digits for a negative
+    // argument (ArcTanh[-0.5`20] has precision 19.61, ArcTanh[0.5`20]
+    // 19.92), and ArcCoth[x] = ArcTanh[1/x] likewise.
+    "ArcTanh" => {
+      x / ((1.0 - x * x) * x.atanh())
+        * if x < 0.0 { 1.0 + 2.0 * x.abs() } else { 1.0 }
+    }
+    "ArcCoth" => {
+      x / ((1.0 - x * x) * (1.0 / x).atanh())
+        * if x < 0.0 { 1.0 + 2.0 / x.abs() } else { 1.0 }
+    }
     // ArcSec[x] = ArcCos[1/x], ArcCsc[x] = ArcSin[1/x]: the |x| in the
     // derivative cancels the x of the condition number.
     "ArcSec" => 1.0 / ((x * x - 1.0).sqrt() * (1.0 / x).acos()),
@@ -2298,9 +2312,74 @@ pub fn bigfloat_unary_dispatch(
   }
   // Membership in the table is the gate; `1.0` is just a probe value.
   unary_condition_number(name, 1.0)?;
+  if let Some(result) = bigfloat_inverse_at_unit(name, &args[0]) {
+    return Some(result);
+  }
   bigfloat_unary(name, &args[0], |x| {
     unary_condition_number(name, x).unwrap_or(1.0)
   })
+}
+
+/// An inverse function at `±1.`p`, where its derivative is infinite or
+/// zero, as wolframscript evaluates it: `ArcSin` and `ArcCsc` give `±Pi/2`
+/// as accurate as the argument; `ArcCos`, `ArcSec`, `ArcCosh` and `ArcSech`
+/// a value off by `Sqrt[2 e]` for an argument off by `e` (`ArcCos[1.`20]` is
+/// `0``9.85`, `ArcCos[-1.`20]` is `Pi` to accuracy 9.85, times `I` for the
+/// hyperbolic ones); `ArcTanh` and `ArcCoth` are `Indeterminate`.
+fn bigfloat_inverse_at_unit(
+  name: &str,
+  x: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  use astro_float::{BigFloat, RoundingMode};
+  let Expr::BigFloat(digits, prec) = x else {
+    return None;
+  };
+  let abs = digits.strip_prefix('-').unwrap_or(digits);
+  let is_unit = abs.strip_prefix('1').is_some_and(|rest| {
+    rest
+      .strip_prefix('.')
+      .map_or(rest.is_empty(), |frac| frac.bytes().all(|b| b == b'0'))
+  });
+  if !is_unit || *prec <= 0.0 {
+    return None;
+  }
+  let negative = digits.starts_with('-');
+  if matches!(name, "ArcTanh" | "ArcCoth") {
+    return Some(Ok(Expr::Identifier("Indeterminate".to_string())));
+  }
+  let rm = RoundingMode::ToEven;
+  let mut cc = crate::functions::math_ast::numerical::astro_consts().ok()?;
+  let bits = nominal_bits(prec.ceil() as usize + 20) + 128;
+  let pi = cc.pi(bits, rm);
+  let zero = BigFloat::from_i32(0, bits);
+  let root_accuracy = prec / 2.0 - 0.5 * std::f64::consts::LOG10_2;
+  let (value, accuracy, imaginary) = match name {
+    "ArcSin" | "ArcCsc" => {
+      let half_pi = pi.div(&BigFloat::from_i32(2, bits), bits, rm);
+      (if negative { half_pi.neg() } else { half_pi }, *prec, false)
+    }
+    "ArcCos" | "ArcSec" => (
+      if negative { pi } else { zero.clone() },
+      root_accuracy,
+      false,
+    ),
+    "ArcCosh" | "ArcSech" => (
+      if negative { pi } else { zero.clone() },
+      root_accuracy,
+      negative,
+    ),
+    _ => return None,
+  };
+  let (u, v, acc_u, acc_v) = if imaginary {
+    (zero, value, f64::INFINITY, accuracy)
+  } else {
+    (value, zero, accuracy, f64::INFINITY)
+  };
+  Some(
+    crate::functions::math_ast::numerical::complex_bigfloat_with_accuracies(
+      &u, &v, acc_u, acc_v, &mut cc,
+    ),
+  )
 }
 
 /// Evaluate a circular function ratio at an arbitrary-precision argument, e.g.

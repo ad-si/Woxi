@@ -215,19 +215,28 @@ fn extremal_by_subject(name: &str, args: &[Expr]) -> Option<Expr> {
 
 fn extremal_by_count(name: &str, args: &[Expr]) -> Result<i128, Expr> {
   let arg3 = &args[2];
+  let len = match &args[0] {
+    Expr::List(items) => items.len() as i128,
+    Expr::Association(pairs) => pairs.len() as i128,
+    _ => i128::MAX,
+  };
   let valid = match arg3 {
+    // More elements than there are gives them all, with a warning.
     Expr::Integer(_) | Expr::BigInteger(_) => {
-      expr_to_i128(arg3).filter(|k| *k >= 0)
+      expr_to_i128(arg3).filter(|k| *k >= 0).inspect(|k| {
+        if *k > len {
+          crate::emit_message(&format!(
+            "{name}::dstlms: The requested number of elements {k} is \
+             greater than the number of elements {len}. Only {len} elements \
+             will be returned."
+          ));
+        }
+      })
     }
     // UpTo[n] asks for n elements, or all there are when there are fewer.
     Expr::FunctionCall { name: up, args: ua }
       if up == "UpTo" && ua.len() == 1 =>
     {
-      let len = match &args[0] {
-        Expr::List(items) => items.len() as i128,
-        Expr::Association(pairs) => pairs.len() as i128,
-        _ => i128::MAX,
-      };
       expr_to_i128(&ua[0]).filter(|k| *k >= 0).map(|k| k.min(len))
     }
     _ => None,
@@ -335,7 +344,8 @@ fn validate_take_extreme(name: &str, args: &[Expr]) -> Option<TakeExtreme> {
     )));
   }
   if let Some(n) = expr_to_i128(spec) {
-    if n < 0 {
+    // A count must be a machine-sized integer.
+    if n < 0 || n > i64::MAX as i128 {
       return Some(reject_innfup());
     }
     if n > len {
@@ -2653,11 +2663,12 @@ pub fn dispatch_list_operations(
       }
       if let Expr::List(items) = &args[1]
         && let Some(n) = match &args[2] {
-          Expr::Integer(n) => Some(*n as usize),
+          // A negative width stays unevaluated (it used to wrap around).
+          Expr::Integer(n) if *n >= 0 => usize::try_from(*n).ok(),
           // A single-element window spec {r} is the same as the scalar r for
           // a one-dimensional list, matching wolframscript.
           Expr::List(spec) if spec.len() == 1 => match &spec[0] {
-            Expr::Integer(r) if *r >= 0 => Some(*r as usize),
+            Expr::Integer(r) if *r >= 0 => usize::try_from(*r).ok(),
             _ => None,
           },
           _ => None,
@@ -2666,14 +2677,23 @@ pub fn dispatch_list_operations(
         let items: Vec<Expr> = items.iter().cloned().collect();
         let windows = match args.get(3) {
           None => {
-            if n + 1 > items.len() {
+            if n >= items.len() {
               return Some(Ok(Expr::List(vec![].into())));
             }
             (0..(items.len() - n))
               .map(|i| items[i..=(i + n)].to_vec())
               .collect()
           }
-          Some(padding) => moving_map_padded_windows(&items, n, padding)?,
+          Some(padding) => {
+            // One window of n + 1 elements per input position.
+            if let Err(e) = crate::evaluator::reserve_nested_array(&[
+              items.len(),
+              n.saturating_add(1),
+            ]) {
+              return Some(Err(e));
+            }
+            moving_map_padded_windows(&items, n, padding)?
+          }
         };
         let f = &args[0];
         let mut results = Vec::new();
@@ -6429,9 +6449,16 @@ pub fn dispatch_list_operations(
       let Expr::List(items) = &args[0] else {
         return None;
       };
-      let n = match &args[2] {
-        Expr::Integer(n) if *n >= 0 => (*n as usize).min(items.len()),
-        _ => return Some(Ok(unevaluated(name, args))),
+      let n = if matches!(name, "TakeLargestBy" | "TakeSmallestBy") {
+        match list_helpers_ast::take_by_count(name, &args[2], items.len()) {
+          Some(n) => n,
+          None => return Some(Ok(unevaluated(name, args))),
+        }
+      } else {
+        match extremal_by_count(name, args) {
+          Ok(n) => (n as usize).min(items.len()),
+          Err(unevaluated) => return Some(Ok(unevaluated)),
+        }
       };
       let keys = match items
         .iter()
@@ -6932,8 +6959,18 @@ pub fn dispatch_list_operations(
       return Some(Ok(args[0].clone()));
     }
     "Part" if args.len() >= 2 => {
+      // An evaluated first argument that is itself a part that could not be
+      // taken (`x[[1]]`, x a symbol) is the expression `Part[x, 1]`, whose
+      // parts are `x` and `1` — not the start of a longer `x[[1, 2]]`.
+      let object = match &args[0] {
+        Expr::Part { .. } => {
+          crate::functions::list_helpers_ast::sorting::slot_as_call(&args[0])
+            .unwrap_or_else(|| args[0].clone())
+        }
+        other => other.clone(),
+      };
       let mut part_expr = Expr::Part {
-        expr: Box::new(args[0].clone()),
+        expr: Box::new(object),
         index: Box::new(args[1].clone()),
       };
       for idx in &args[2..] {
@@ -6942,7 +6979,9 @@ pub fn dispatch_list_operations(
           index: Box::new(idx.clone()),
         };
       }
-      return Some(evaluate_expr_to_expr(&part_expr));
+      return Some(crate::evaluator::core_eval::evaluate_part_of_evaluated(
+        &part_expr,
+      ));
     }
     "Insert" if args.len() == 3 => {
       return Some(list_helpers_ast::insert_ast(&args[0], &args[1], &args[2]));
@@ -9636,39 +9675,7 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     }
     // PermutationCyclesQ[Cycles[{...}]] — True if valid Cycles form
     "PermutationCyclesQ" if args.len() == 1 => {
-      if let Expr::FunctionCall {
-        name: cname,
-        args: cargs,
-      } = &args[0]
-        && cname == "Cycles"
-        && cargs.len() == 1
-        && let Expr::List(cycles) = &cargs[0]
-      {
-        let mut valid = true;
-        let mut seen = std::collections::HashSet::new();
-        for cycle in cycles {
-          if let Expr::List(c) = cycle {
-            for elem in c {
-              if let Expr::Integer(v) = elem {
-                if *v < 1 || !seen.insert(*v) {
-                  valid = false;
-                  break;
-                }
-              } else {
-                valid = false;
-                break;
-              }
-            }
-          } else {
-            valid = false;
-          }
-          if !valid {
-            break;
-          }
-        }
-        return Some(Ok(bool_expr(valid)));
-      }
-      return Some(Ok(bool_expr(false)));
+      return Some(Ok(bool_expr(valid_cycles(&args[0]).is_some())));
     }
     // PermutationSupport[perm] — set of elements moved by the permutation
     "PermutationSupport" if args.len() == 1 => {
@@ -10053,6 +10060,18 @@ use crate::functions::math_ast::lcm_i128;
 /// If `expr` is `Cycles[{{...}, {...}, ...}]` with all-integer cycles,
 /// return each cycle as `Vec<i128>`. Returns `None` for any other shape
 /// so callers can fall through to list-form handling.
+/// The cycles of a valid `Cycles[{…}]` permutation (`PermutationCyclesQ`):
+/// positive integer points, none repeated. Anything else is None.
+pub fn valid_cycles(expr: &Expr) -> Option<Vec<Vec<i128>>> {
+  let cycles = cycles_arg(expr)?;
+  let mut seen = std::collections::HashSet::new();
+  cycles
+    .iter()
+    .flatten()
+    .all(|&v| v >= 1 && seen.insert(v))
+    .then_some(cycles)
+}
+
 fn cycles_arg(expr: &Expr) -> Option<Vec<Vec<i128>>> {
   let Expr::FunctionCall { name, args } = expr else {
     return None;

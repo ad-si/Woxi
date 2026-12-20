@@ -7796,6 +7796,186 @@ fn try_integrate_trig_squared(base: &Expr, var: &str) -> Option<Expr> {
   }
 }
 
+/// `∫ f[a x + b]^n dx` for a reciprocal function `f` (`Sec`, `Csc`, `Sech`,
+/// `Csch`) and `3 <= n <= 30`, in the forms wolframscript gives:
+/// even powers of `Sec`/`Sech` as a polynomial in `Tan`/`Tanh`; odd powers
+/// of `Sec`/`Sech` and even powers of `Csc`/`Csch` by the reduction
+/// formula down to `ArcTanh[Sin[u]]`, `ArcTan[Sinh[u]]`, `-Cot[u]` or
+/// `-Coth[u]`; odd powers of `Csc`/`Csch` through the half-angle
+/// substitution, as powers of `Sec[u/2]`, `Csc[u/2]` (`Sech`, `Csch`) and
+/// `Log[Tan[u/2]]` (`ArcTanh[E^u]`).
+fn try_integrate_reciprocal_trig_power(
+  base: &Expr,
+  n: i128,
+  var: &str,
+) -> Option<Expr> {
+  if !(3..=30).contains(&n) {
+    return None;
+  }
+  let Expr::FunctionCall { name, args } = base else {
+    return None;
+  };
+  if args.len() != 1
+    || !matches!(name.as_str(), "Sec" | "Csc" | "Sech" | "Csch")
+  {
+    return None;
+  }
+  let u = &args[0];
+  // Any linear argument a x + b (the shift stays inside the calls).
+  let coeff = try_match_linear_arg(u, var)
+    .or_else(|| extract_linear_coefficient(u, var))?;
+
+  // Exact rationals as reduced (numerator, denominator) pairs.
+  type Q = (i128, i128);
+  fn q_norm((a, b): Q) -> Q {
+    let g = gcd_i128(a.abs(), b.abs()).max(1);
+    let (a, b) = (a / g, b / g);
+    if b < 0 { (-a, -b) } else { (a, b) }
+  }
+  fn q_add(x: Q, y: Q) -> Option<Q> {
+    Some(q_norm((
+      x.0.checked_mul(y.1)?.checked_add(y.0.checked_mul(x.1)?)?,
+      x.1.checked_mul(y.1)?,
+    )))
+  }
+  fn q_mul(x: Q, y: Q) -> Option<Q> {
+    Some(q_norm((x.0.checked_mul(y.0)?, x.1.checked_mul(y.1)?)))
+  }
+  let binom = crate::functions::binomial_coeff;
+
+  let power_of = |head: &str, arg: &Expr, k: i128| -> Expr {
+    let call = call1(head, arg.clone());
+    if k == 1 {
+      call
+    } else {
+      pow2(call, Expr::Integer(k))
+    }
+  };
+  let mut terms: Vec<(Q, Expr)> = Vec::new();
+  let is_hyperbolic = matches!(name.as_str(), "Sech" | "Csch");
+  match (name.as_str(), n % 2 == 0) {
+    ("Sec" | "Sech", true) => {
+      // ∫ Sec^(2m) = Σ C(m-1, k) Tan^(2k+1)/(2k+1); Sech alternates.
+      let m = n / 2;
+      let head = if is_hyperbolic { "Tanh" } else { "Tan" };
+      for k in 0..m {
+        let sign = if is_hyperbolic && k % 2 == 1 { -1 } else { 1 };
+        terms.push((
+          q_norm((sign * binom(m - 1, k), 2 * k + 1)),
+          power_of(head, u, 2 * k + 1),
+        ));
+      }
+    }
+    ("Sec" | "Sech" | "Csc" | "Csch", _)
+      if matches!(name.as_str(), "Sec" | "Sech") || n % 2 == 0 =>
+    {
+      // I_k = s f^(k-2) g/(k-1) + σ (k-2)/(k-1) I_(k-2), with
+      //   Sec:  g = Tan,   s = 1,  σ = 1,  I_1 = ArcTanh[Sin[u]];
+      //   Sech: g = Tanh,  s = 1,  σ = 1,  I_1 = ArcTan[Sinh[u]];
+      //   Csc:  g = Cot,   s = -1, σ = 1,  I_2 = -Cot[u];
+      //   Csch: g = Coth,  s = -1, σ = -1, I_2 = -Coth[u].
+      let (g, s, sigma) = match name.as_str() {
+        "Sec" => ("Tan", 1, 1),
+        "Sech" => ("Tanh", 1, 1),
+        "Csc" => ("Cot", -1, 1),
+        _ => ("Coth", -1, -1),
+      };
+      let mut scale: Q = (1, 1);
+      let mut k = n;
+      let floor = if n % 2 == 0 { 2 } else { 1 };
+      while k > floor {
+        let c = q_mul(scale, (s, k - 1))?;
+        terms.push((c, times2(power_of(name, u, k - 2), call1(g, u.clone()))));
+        scale = q_mul(scale, (sigma * (k - 2), k - 1))?;
+        k -= 2;
+      }
+      let last = match name.as_str() {
+        "Sec" => call1("ArcTanh", call1("Sin", u.clone())),
+        "Sech" => call1("ArcTan", call1("Sinh", u.clone())),
+        _ => call1(g, u.clone()),
+      };
+      let scale = if floor == 2 {
+        q_mul(scale, (-1, 1))?
+      } else {
+        scale
+      };
+      terms.push((scale, last));
+    }
+    _ => {
+      // Odd powers 2m + 1 of Csc / Csch, with t = Tan[u/2] (Tanh[u/2]):
+      // 2^(-2m) Σ_k C(2m, k) ε^k t^(2(k-m)) / (2(k-m)) plus the logarithm
+      // for k = m, where ε = 1 for Csc and -1 for Csch. Each t^(±2j) is
+      // a power of Sec^2 - 1 / Csc^2 - 1 (1 - Sech^2 / Csch^2 + 1) whose
+      // constants cancel between the pair.
+      let m = n / 2;
+      let half = simplify(div2(u.clone(), Expr::Integer(2)));
+      let scale: Q = (1, 1i128.checked_shl(2 * m as u32)?);
+      let mut up: Vec<Q> = vec![(0, 1); m as usize + 1];
+      let mut down: Vec<Q> = vec![(0, 1); m as usize + 1];
+      for j in 1..=m {
+        let sign = if is_hyperbolic && (m + j) % 2 == 1 {
+          -1
+        } else {
+          1
+        };
+        let c = q_mul(scale, (sign * binom(2 * m, m + j), 2 * j))?;
+        for i in 1..=j {
+          let b = binom(j, i);
+          if is_hyperbolic {
+            // t^(2j) = (1 - Sech^2)^j, t^(-2j) = (1 + Csch^2)^j with -c.
+            let su = if i % 2 == 1 { -b } else { b };
+            up[i as usize] = q_add(up[i as usize], q_mul(c, (su, 1))?)?;
+            down[i as usize] = q_add(down[i as usize], q_mul(c, (-b, 1))?)?;
+          } else {
+            // t^(2j) = (Sec^2 - 1)^j, t^(-2j) = (Csc^2 - 1)^j with -c.
+            let sign_i = if (j - i) % 2 == 1 { -1 } else { 1 };
+            up[i as usize] = q_add(up[i as usize], q_mul(c, (sign_i * b, 1))?)?;
+            down[i as usize] =
+              q_add(down[i as usize], q_mul(c, (-sign_i * b, 1))?)?;
+          }
+        }
+      }
+      let (up_head, down_head) = if is_hyperbolic {
+        ("Sech", "Csch")
+      } else {
+        ("Sec", "Csc")
+      };
+      for i in 1..=m {
+        terms.push((up[i as usize], power_of(up_head, &half, 2 * i)));
+        terms.push((down[i as usize], power_of(down_head, &half, 2 * i)));
+      }
+      let log_coeff = q_mul(scale, (binom(2 * m, m), 1))?;
+      if is_hyperbolic {
+        // ε^m C(2m, m) Log[Tanh[u/2]] = -2 ε^m C(2m, m) ArcTanh[E^u].
+        let sign = if m % 2 == 1 { 2 } else { -2 };
+        terms.push((
+          q_mul(log_coeff, (sign, 1))?,
+          call1("ArcTanh", pow2(Expr::Constant("E".into()), u.clone())),
+        ));
+      } else {
+        terms.push((log_coeff, call1("Log", call1("Tan", half.clone()))));
+      }
+    }
+  }
+  // The 1/a of the linear argument goes into each term, as in
+  // wolframscript's `ArcTanh[Sin[1 + 2*x]]/4 + (Sec[1 + 2*x]*Tan[1 + 2*x])/4`.
+  let sum: Vec<Expr> = terms
+    .into_iter()
+    .filter(|(c, _)| c.0 != 0)
+    .map(|((a, b), e)| {
+      make_divided(
+        times2(crate::functions::math_ast::make_rational(a, b), e),
+        coeff.clone(),
+      )
+    })
+    .collect();
+  crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+    name: "Plus".to_string(),
+    args: sum.into(),
+  })
+  .ok()
+}
+
 /// Try to integrate Sin[a*x]^n or Cos[a*x]^n for positive integer n ≥ 3
 /// using Chebyshev expansion (multiple angle formula).
 ///
@@ -8351,7 +8531,7 @@ fn try_integrate_poly_over_sqrt_quadratic(
   let rad_eval = crate::evaluator::evaluate_expr_to_expr(&radicand)
     .unwrap_or_else(|_| radicand.clone());
   let x = id_expr(var);
-  let rc_expr = crate::functions::polynomial_ast::coefficient_list_ast(&[
+  let rc_expr = crate::functions::polynomial_ast::coefficient_list_quiet(&[
     rad_eval,
     x.clone(),
   ])
@@ -8388,9 +8568,11 @@ fn try_integrate_poly_over_sqrt_quadratic(
   if !crate::functions::polynomial_ast::is_polynomial(&numer, var) {
     return laurent_over_sqrt_quadratic(&numer, &radicand, &a, &b, var);
   }
-  let pc_expr =
-    crate::functions::polynomial_ast::coefficient_list_ast(&[numer, x.clone()])
-      .ok()?;
+  let pc_expr = crate::functions::polynomial_ast::coefficient_list_quiet(&[
+    numer,
+    x.clone(),
+  ])
+  .ok()?;
   let Expr::List(pc) = &pc_expr else {
     return None;
   };
@@ -8463,7 +8645,7 @@ fn laurent_over_sqrt_quadratic(
   if !crate::functions::polynomial_ast::is_polynomial(&shifted, var) {
     return None;
   }
-  let pc_expr = crate::functions::polynomial_ast::coefficient_list_ast(&[
+  let pc_expr = crate::functions::polynomial_ast::coefficient_list_quiet(&[
     shifted,
     x.clone(),
   ])
@@ -8553,10 +8735,11 @@ fn try_integrate_inverse_sqrt(base: &Expr, var: &str) -> Option<Expr> {
   let var_expr = id_expr(var);
 
   // Use CoefficientList to extract coefficients
-  let coeff_result = crate::functions::polynomial_ast::coefficient_list_ast(&[
-    base_eval, var_expr,
-  ])
-  .ok()?;
+  let coeff_result =
+    crate::functions::polynomial_ast::coefficient_list_quiet(&[
+      base_eval, var_expr,
+    ])
+    .ok()?;
   let Expr::List(coeffs) = &coeff_result else {
     return None;
   };
@@ -8614,10 +8797,11 @@ fn sqrt_quadratic_antiderivative(base: &Expr, var: &str) -> Option<Expr> {
   let base_eval = crate::evaluator::evaluate_expr_to_expr(base)
     .unwrap_or_else(|_| base.clone());
   let var_expr = id_expr(var);
-  let coeff_result = crate::functions::polynomial_ast::coefficient_list_ast(&[
-    base_eval, var_expr,
-  ])
-  .ok()?;
+  let coeff_result =
+    crate::functions::polynomial_ast::coefficient_list_quiet(&[
+      base_eval, var_expr,
+    ])
+    .ok()?;
   let Expr::List(coeffs) = &coeff_result else {
     return None;
   };
@@ -12639,7 +12823,7 @@ fn sqrt_quadratic_radicand(
     Some(None)
   })?;
   let q = radicand.filter(|_| ok)?;
-  let rc_expr = crate::functions::polynomial_ast::coefficient_list_ast(&[
+  let rc_expr = crate::functions::polynomial_ast::coefficient_list_quiet(&[
     q.clone(),
     id_expr(var),
   ])
@@ -12713,7 +12897,7 @@ fn try_integrate_elliptic_radical_pair(expr: &Expr, var: &str) -> Option<Expr> {
     return None;
   }
   let coefficients = |q: &Expr| -> Option<((i128, i128), (i128, i128))> {
-    let list = crate::functions::polynomial_ast::coefficient_list_ast(&[
+    let list = crate::functions::polynomial_ast::coefficient_list_quiet(&[
       q.clone(),
       x.clone(),
     ])
@@ -13086,7 +13270,7 @@ fn try_integrate_rational_times_sqrt_quadratic(
     return None;
   }
   let coefficients = |e: &Expr| -> Option<Vec<Expr>> {
-    let c_expr = crate::functions::polynomial_ast::coefficient_list_ast(&[
+    let c_expr = crate::functions::polynomial_ast::coefficient_list_quiet(&[
       e.clone(),
       x.clone(),
     ])
@@ -13857,6 +14041,7 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
             } else {
               try_integrate_trig_power(left, *n, var)
                 .or_else(|| try_integrate_tan_cot_power(left, *n, var))
+                .or_else(|| try_integrate_reciprocal_trig_power(left, *n, var))
             }
           {
             return Some(result);

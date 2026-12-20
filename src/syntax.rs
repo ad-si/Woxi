@@ -9241,7 +9241,11 @@ fn format_real_scientific(f: f64) -> String {
 /// Format a precision value for backtick notation.
 /// Integer precisions display as "2.", non-integer as full float "2.041392685158225".
 fn format_precision(prec: f64) -> String {
-  if prec == prec.floor() {
+  // Past 10^15 the precision is shown like any machine real (`1.*^21`)
+  // rather than cast to an integer, which saturated at 2^63 - 1.
+  if prec.abs() >= 1e15 {
+    format_real(prec)
+  } else if prec == prec.floor() {
     format!("{}.", prec as i64)
   } else {
     // Format with full precision, trimming trailing zeros but keeping at least one decimal
@@ -13439,54 +13443,85 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           let any_bigfloat = symbolic_factors
             .iter()
             .any(|a| matches!(a, Expr::BigFloat(_, _) | Expr::BigInteger(_)));
-          if !symbolic_factors.is_empty() && !any_bigfloat {
-            let i_part_opt: Option<String> = if numeric_factors.is_empty() {
-              Some("I".to_string())
-            } else if numeric_factors.len() == 1 {
-              match numeric_factors[0] {
-                Expr::Integer(1) => Some("I".to_string()),
-                Expr::Integer(-1) => {
-                  // InputForm: "(-I)", OutputForm: "-I"
-                  if in_true_input_form() {
-                    Some("(-I)".to_string())
-                  } else {
-                    Some("-I".to_string())
-                  }
-                }
-                Expr::Integer(n) => Some(format!("({n}*I)")),
-                Expr::FunctionCall { name: rn, args: ra }
-                  if rn == "Rational" && ra.len() == 2 =>
-                {
-                  if let (Expr::Integer(num), Expr::Integer(den)) =
-                    (&ra[0], &ra[1])
-                  {
-                    // InputForm: wolframscript parenthesizes the imaginary
-                    // coefficient (`(I/2)*x`). OutputForm uses the bare
-                    // `I/2*x` 1D form. Negative rationals stay parenthesized
-                    // (`(-1/2*I)*x`) so the leading `-` is not pulled out as
-                    // unary minus by the parser.
-                    if *num == 1 {
-                      if in_true_input_form() {
-                        Some(format!("(I/{den})"))
-                      } else {
-                        Some(format!("I/{den}"))
-                      }
-                    } else if *num == -1 {
-                      Some(format!("(-1/{den}*I)"))
-                    } else if in_true_input_form() {
-                      Some(format!("(({num}*I)/{den})"))
+          // One arbitrary-precision coefficient with other factors is the
+          // imaginary number `(2.`10.*I)`, parenthesized like `(2*I)`:
+          // `(2.`10.*I)*x`, `((2.`10.*I)*x)/y`.
+          let bigfloat_coefficient = match symbolic_factors
+            .iter()
+            .filter(|a| matches!(a, Expr::BigFloat(..)))
+            .collect::<Vec<_>>()
+            .as_slice()
+          {
+            [bf]
+              if numeric_factors.is_empty()
+                && symbolic_factors.len() > 1
+                && !symbolic_factors
+                  .iter()
+                  .any(|a| matches!(a, Expr::BigInteger(_)))
+                && symbolic_factors.iter().any(|a| {
+                  !matches!(a, Expr::BigFloat(..)) && !is_denominator_factor(a)
+                }) =>
+            {
+              Some(format!("({}*I)", fmt(bf)))
+            }
+            _ => None,
+          };
+          if bigfloat_coefficient.is_some() {
+            symbolic_factors.retain(|a| !matches!(a, Expr::BigFloat(..)));
+          }
+          if !symbolic_factors.is_empty()
+            && (!any_bigfloat || bigfloat_coefficient.is_some())
+          {
+            let i_part_opt: Option<String> =
+              if let Some(c) = bigfloat_coefficient {
+                Some(c)
+              } else if numeric_factors.is_empty() {
+                Some("I".to_string())
+              } else if numeric_factors.len() == 1 {
+                match numeric_factors[0] {
+                  Expr::Integer(1) => Some("I".to_string()),
+                  Expr::Integer(-1) => {
+                    // InputForm: "(-I)", OutputForm: "-I"
+                    if in_true_input_form() {
+                      Some("(-I)".to_string())
                     } else {
-                      Some(format!("({num}*I)/{den}"))
+                      Some("-I".to_string())
                     }
-                  } else {
-                    None
                   }
+                  Expr::Integer(n) => Some(format!("({n}*I)")),
+                  Expr::FunctionCall { name: rn, args: ra }
+                    if rn == "Rational" && ra.len() == 2 =>
+                  {
+                    if let (Expr::Integer(num), Expr::Integer(den)) =
+                      (&ra[0], &ra[1])
+                    {
+                      // InputForm: wolframscript parenthesizes the imaginary
+                      // coefficient (`(I/2)*x`). OutputForm uses the bare
+                      // `I/2*x` 1D form. Negative rationals stay parenthesized
+                      // (`(-1/2*I)*x`) so the leading `-` is not pulled out as
+                      // unary minus by the parser.
+                      if *num == 1 {
+                        if in_true_input_form() {
+                          Some(format!("(I/{den})"))
+                        } else {
+                          Some(format!("I/{den}"))
+                        }
+                      } else if *num == -1 {
+                        Some(format!("(-1/{den}*I)"))
+                      } else if in_true_input_form() {
+                        Some(format!("(({num}*I)/{den})"))
+                      } else {
+                        Some(format!("({num}*I)/{den}"))
+                      }
+                    } else {
+                      None
+                    }
+                  }
+                  _ => None,
                 }
-                _ => None,
-              }
-            } else {
-              None
-            };
+              } else {
+                None
+              };
             if let Some(i_part) = i_part_opt {
               // If the symbolic side contains a denominator factor
               // (Power[base, negative]) split it out as `(<i_part>*<numer>)/<denom>`,
@@ -15463,6 +15498,32 @@ fn printed_order_with(
     || (expr_to_string(a) + a_suffix).cmp(&(expr_to_string(b) + b_suffix));
   if expr_equal(a, b) {
     return a_suffix.cmp(b_suffix);
+  }
+  // `base[[i, j]]` against `base[[k]]`: the printed base is a common prefix,
+  // so only the indices are printed (a sum of failed `s[[i, j]]` on one
+  // large object compared the object's text at every step of its sort).
+  if let (Expr::Part { .. }, Expr::Part { .. }) = (a, b) {
+    fn chain(e: &Expr) -> (&Expr, Vec<&Expr>) {
+      let mut indices = Vec::new();
+      let mut base = e;
+      while let Expr::Part { expr, index } = base {
+        indices.push(index.as_ref());
+        base = expr.as_ref();
+      }
+      indices.reverse();
+      (base, indices)
+    }
+    let ((base_a, ia), (base_b, ib)) = (chain(a), chain(b));
+    if expr_equal(base_a, base_b) {
+      let tail = |indices: &[&Expr], suffix: &str| {
+        let printed: Vec<String> = indices
+          .iter()
+          .map(|i| expr_to_part_index_string(i, ExprForm::Input))
+          .collect();
+        printed.join(",") + "]]" + suffix
+      };
+      return tail(&ia, a_suffix).cmp(&tail(&ib, b_suffix));
+    }
   }
   // `f[x][y]`: the heads first, each followed by "[".
   if let (
@@ -20753,7 +20814,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
         other => vec![other.clone()],
       };
       // Numbers lead, Infinity follows them, then the other factors.
-      factors.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+      crate::functions::list_helpers_ast::sort_by_tolerant(&mut factors, crate::functions::list_helpers_ast::sorting::canonical_cmp);
       let at = factors
         .iter()
         .position(|f| !crate::functions::predicate_ast::is_numeric_expr(f))
@@ -22314,6 +22375,21 @@ pub enum MessagePiece<'a> {
 /// form of [`format_message_with_expr`]. Text spanning several lines has no
 /// baseline to align on, so such a message keeps its expressions flat.
 pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
+  // A message that will be suppressed is only counted, by its name: laying
+  // out the expressions it quotes cost a loop that trips it on a large
+  // object (`s[[i, j]]` on an invalid 300-rule SparseArray) milliseconds
+  // per iteration. (`Set::` messages may still be renamed to `SetDelayed::`,
+  // which counts separately, so they are always laid out.)
+  if let Some(MessagePiece::Text(first)) = pieces.first()
+    && let Some(dc) = first.find("::")
+    && let Some(colon) = first[dc + 2..].find(':')
+    && let name = &first[..dc + 2 + colon]
+    && !name.contains(' ')
+    && !name.starts_with("Set::")
+    && crate::message_name_is_suppressed(name)
+  {
+    return format!("{name}: ");
+  }
   // A call run on the parts of a compound-head expression names that
   // expression, not the placeholder it ran under.
   let restored: Vec<Option<Expr>> = pieces

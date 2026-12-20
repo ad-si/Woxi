@@ -8,6 +8,7 @@
 //! guard bits grown until the series' cancellation is absorbed. Machine values
 //! are rounded from a 64-bit result.
 
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use astro_float::{BigFloat, Consts, RoundingMode};
 
 use crate::syntax::Expr;
@@ -433,7 +434,7 @@ pub(crate) fn orthogonal_bigfloat(
     ("LogisticSigmoid", [z]) => {
       let wp = bits + 64;
       let one = BigFloat::from_i32(1, wp);
-      Some(one.div(&one.add(&z.neg().exp(wp, rm, cc), wp, rm), bits, rm))
+      Some(one.div(&one.add(&z.neg().exp_fast(wp, rm, cc), wp, rm), bits, rm))
     }
     _ => None,
   }

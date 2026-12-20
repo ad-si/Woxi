@@ -251,18 +251,18 @@ fn bigfloat_value_prec(expr: &Expr) -> Option<(f64, f64)> {
 
 /// Compute result precision for addition/subtraction using error propagation.
 fn precision_for_add(lv: f64, lp: f64, rv: f64, rp: f64, result: f64) -> f64 {
-  let le = if lp.is_finite() {
-    lv.abs() * 10f64.powf(-lp)
-  } else {
-    0.0
+  // log10 of the absolute errors |v|·10^-p, summed in logarithms: the
+  // powers of ten underflow past 308 digits.
+  let error_digits = |v: f64, p: f64| {
+    if p.is_finite() && v != 0.0 {
+      p - v.abs().log10()
+    } else {
+      f64::INFINITY
+    }
   };
-  let re = if rp.is_finite() {
-    rv.abs() * 10f64.powf(-rp)
-  } else {
-    0.0
-  };
-  let total_error = le + re;
-  if result.abs() < 1e-300 || total_error <= 0.0 {
+  let total =
+    crate::combined_error_digits([error_digits(lv, lp), error_digits(rv, rp)]);
+  if result.abs() < 1e-300 || total.is_none() {
     if lp.is_finite() && rp.is_finite() {
       lp.min(rp).max(1.0)
     } else if lp.is_finite() {
@@ -271,7 +271,7 @@ fn precision_for_add(lv: f64, lp: f64, rv: f64, rp: f64, result: f64) -> f64 {
       rp.max(1.0)
     }
   } else {
-    let p = result.abs().log10() - total_error.log10();
+    let p = result.abs().log10() + total.unwrap_or(f64::INFINITY);
     p.max(1.0)
   }
 }

@@ -1848,7 +1848,7 @@ mod arbitrary_precision_complex_powers {
     );
     assert_eq!(
       interpret("{N[(2 + I)^5, 20], N[(1 + I)^(-2), 20]}").unwrap(),
-      "{-38.`20. + 41.`20.*I, -0.5`20.*I}"
+      "{-38.`19.982873583608754 + 41.`20.01587384371168*I, -0.5`20.*I}"
     );
   }
 }
@@ -12572,7 +12572,7 @@ mod arbitrary_precision_transcendentals {
     );
     assert_eq!(
       interpret("Coth[N[1/2, 20]]").unwrap(),
-      "2.16395341373865284877000401021802311709`20.070112223892355"
+      "2.16395341373865284877000401021802311709`19.881723602858166"
     );
   }
 
@@ -15170,7 +15170,8 @@ mod bigfloat_exp_log {
   #[test]
   fn log_of_bigfloat_one() {
     assert_eq!(interpret("Log[N[1, 20]]").unwrap(), "0``20.");
-    assert_eq!(interpret("Re[Log[N[-1, 20]]]").unwrap(), "0");
+    // A zero known to accuracy 20, as for Log[N[1, 20]].
+    assert_eq!(interpret("Re[Log[N[-1, 20]]]").unwrap(), "0``20.");
     assert_eq!(
       interpret("Round[Log[1.0000000000000000001`30] 10^19, 10^-6]").unwrap(),
       "1"
@@ -19043,10 +19044,11 @@ mod machine_times_arbitrary_precision_complex {
         "(1.5 - 2.*I)/(0.5`30 + 0.25`30*I)",
         "0.8000000000000003 - 4.4*I",
       ),
-      // Without a machine factor the product keeps its precision.
+      // Without a machine factor the product keeps its precision, with
+      // the parts' errors propagated.
       (
         "(0.5`30 + 0.25`30*I)*(0.5`30 + 0.25`30*I)",
-        "0.1875`30. + 0.25`30.*I",
+        "0.1875`29.477121254719663 + 0.25`29.69897000433602*I",
       ),
     ] {
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
@@ -19924,5 +19926,795 @@ mod divide_head_and_nested_constant_products {
     ] {
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
+  }
+}
+
+/// Arbitrary-precision numbers with more than 308 digits: error estimates
+/// in powers of ten underflowed in machine arithmetic, and the series for
+/// Log and Exp took minutes at hundreds of thousands of digits.
+mod precision_past_machine_range {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn propagated_precision() {
+    assert_eq!(eval("Precision[1.5`400 * 2.5`400]"), "399.69897000433605");
+    assert_eq!(eval("Precision[1.5`400 2.5`400 x]"), "399.69897000433605");
+    assert_eq!(eval("Precision[1.5`400 - 1.4`400]"), "398.53760200210104");
+    assert_eq!(eval("Accuracy[1.5`400 + 2.5`400 I]"), "399.5352905371428");
+    assert_eq!(eval("Precision[1.5`400^1.3`400]"), "399.73823657935355");
+    // Below the machine range the estimates are what they were.
+    assert_eq!(eval("Precision[1.5`30 * 2.5`30]"), "29.69897000433602");
+  }
+
+  #[test]
+  fn power_of_two_high_precision_reals() {
+    // The result's precision read as infinite, and formatting failed.
+    assert_eq!(
+      eval("StringTake[ToString[3.7`2000^2.2`2000], 30]"),
+      "17.784587354193258550134868680"
+    );
+    assert_eq!(eval("Head[1.5`400^1.3`400]"), "Real");
+  }
+
+  #[test]
+  fn fast_log_exp_and_power_agree_with_exact_values() {
+    for code in [
+      "Log[1.5`3000] - N[Log[3/2], 3000]",
+      "Exp[2.25`5000] - N[Exp[9/4], 5000]",
+      "Exp[-1234.5`5000] - N[Exp[-2469/2], 5000]",
+      "Log[1.0000000001`5000] - N[Log[1 + 10^-10], 5000]",
+      "3.7`5000^2.2`5000 - N[(37/10)^(11/5), 5000]",
+      "10^1.25`5000 - N[10^(5/4), 5000]",
+    ] {
+      let r = eval(code);
+      assert!(r.starts_with("0``"), "{code}: {r}");
+    }
+  }
+
+  #[test]
+  fn high_precision_log_and_exp_are_fast() {
+    let start = std::time::Instant::now();
+    assert_eq!(eval("Head[Log[1.5`80000]]"), "Real");
+    assert_eq!(eval("Head[Exp[1.5`80000]]"), "Real");
+    assert_eq!(eval("Head[10^-15.954589770191003298111`80000]"), "Real");
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+  }
+}
+
+/// Machine numbers make a power a machine number, and exact-valued powers
+/// of arbitrary-precision numbers terminate.
+mod mixed_precision_powers {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn a_machine_side_gives_a_machine_power() {
+    assert_eq!(eval("1.5`30^1.3"), "1.6940204031852832");
+    assert_eq!(eval("1.3^1.5`30"), "1.4822280526288794");
+    assert_eq!(eval("1.5`30^2."), "2.25");
+    assert_eq!(eval("2.`30^-1."), "0.5");
+    assert_eq!(
+      eval("(-1.5`30)^1.3"),
+      "-0.995720210074859 - 1.3704912949947943*I"
+    );
+  }
+
+  #[test]
+  fn exact_valued_powers_terminate() {
+    // astro-float's pow never decided the rounding of an exact result.
+    assert_eq!(eval("Head[1.5`30^2.`30]"), "Real");
+    assert_eq!(eval("Head[4.`20^1.5`20]"), "Real");
+    assert_eq!(eval("Precision[1.5`20^-3.`20]"), "19.375058676940707");
+  }
+
+  #[test]
+  fn negative_base_with_inexact_exponent() {
+    // Exp[y Log[-a]]: an integer-valued exponent is real up to a zero
+    // imaginary part, not imaginary.
+    assert_eq!(
+      eval("(-2.`20)^3.`20"),
+      "-8.`19.29418403352299 + 0``18.12263888559426*I"
+    );
+    assert_eq!(
+      eval("{Precision[Re[#]], Precision[Im[#]]} &[(-2.`30)^0.3`20]"),
+      "{19.82241919183762, 20.04929721162388}"
+    );
+    assert_eq!(
+      eval("{Precision[Re[#]], Precision[Im[#]]} &[(-2.5`25)^-1.25`20]"),
+      "{19.29478935452452, 19.29478935452452}"
+    );
+  }
+}
+
+/// Analytic functions of an arbitrary-precision complex number keep its
+/// precision, part by part, instead of dropping to machine numbers.
+mod arbitrary_precision_complex_functions {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  fn tags(f: &str) -> Vec<f64> {
+    let out = eval(&format!(
+      "z = {f}[N[3,20] + N[4,25] I]; {{Precision[Re[z]], Precision[Im[z]]}}"
+    ));
+    out
+      .trim_matches(|c| c == '{' || c == '}')
+      .split(", ")
+      .map(|t| t.parse().unwrap())
+      .collect()
+  }
+
+  #[test]
+  fn part_precisions_follow_wolfram() {
+    // wolframscript's tags; it is not correctly rounded in the last bits.
+    for (f, want) in [
+      ("Exp", [19.52287204086017, 19.52287374402511]),
+      ("Sin", [18.676834610013522, 20.36888140783806]),
+      ("Cos", [20.368881462342255, 18.67683460890592]),
+      ("Sinh", [19.520719052820713, 19.525026740364105]),
+      ("Cosh", [19.52502502873486, 19.520720747563193]),
+      ("Log", [20.579037974900864, 20.339581767571378]),
+    ] {
+      let got = tags(f);
+      for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < 1e-12, "{f}: {got:?} vs {want:?}");
+      }
+    }
+  }
+
+  #[test]
+  fn digits_and_zero_parts() {
+    assert_eq!(
+      eval("Log[N[3,20] + N[4,25] I]"),
+      "1.60943791243410037460075933322618763952`20.579037974900864 + \
+       0.92729521800161223242851246292242880406`20.33958176757137*I"
+    );
+    // A part below its own error is a zero of that accuracy.
+    assert_eq!(
+      eval("Re[Exp[N[1,20] + N[Pi/2,20] I]]"),
+      "0``19.369585641066596"
+    );
+    // A machine part makes the whole computation a machine one.
+    assert_eq!(
+      eval("Exp[1.`20 + 1.5 I]"),
+      "0.19228364988935967 + 2.7114724960648*I"
+    );
+  }
+
+  #[test]
+  fn precision_of_a_complex_number() {
+    // log10(|z| / √(e_x² + e_y²)).
+    assert_eq!(eval("Precision[N[1,20] + N[2,20] I]"), "20.");
+    assert_eq!(eval("Precision[N[3,20] + N[4,25] I]"), "20.221848749577752");
+    assert_eq!(eval("Precision[N[1,20] + 2 I]"), "20.34948500216801");
+    assert_eq!(eval("Precision[0``20 + N[2,20] I]"), "19.951544993495972");
+  }
+}
+
+/// Sums, products and powers of arbitrary-precision complex numbers carry
+/// each part's error as wolframscript's significance arithmetic does,
+/// instead of tagging both parts with the least input precision.
+mod arbitrary_precision_complex_arithmetic {
+  use super::*;
+
+  fn tags(code: &str) -> Vec<f64> {
+    clear_state();
+    let out = interpret(&format!(
+      "z = {code}; {{Precision[Re[z]], Precision[Im[z]]}}"
+    ))
+    .unwrap();
+    out
+      .trim_matches(|c| c == '{' || c == '}')
+      .split(", ")
+      .map(|t| {
+        if t == "Infinity" {
+          f64::INFINITY
+        } else {
+          t.parse().unwrap()
+        }
+      })
+      .collect()
+  }
+
+  #[test]
+  fn part_precisions_follow_wolfram() {
+    let z1 = "(N[1,20] + N[2,20] I)";
+    let z2 = "(N[3,20] + N[4,25] I)";
+    // wolframscript's tags.
+    for (code, want) in [
+      (
+        format!("{z1} (N[3,20] + N[1,20] I)"),
+        [19.0, 19.698970004336026],
+      ),
+      (
+        format!("{z1} 3.`25"),
+        [19.999995657076894, 19.999995657076894],
+      ),
+      (format!("{z1} (3 + I)"), [19.301029995663985, 20.0]),
+      (
+        format!("{z1}/(N[3,20] + N[1,20] I)"),
+        [19.397940008672037, 19.2518119729938],
+      ),
+      (format!("1/{z1}"), [19.522878745280337, 19.522878745280337]),
+      // A square is (a + b)(a - b) + 2 a b I, not z z.
+      (format!("{z1}^2"), [19.397940008672045, 19.69897000433602]),
+      (
+        format!("{z1} {z1}"),
+        [19.477121254719663, 19.698970004336026],
+      ),
+      (format!("{z2}^7"), [19.08566019768895, 18.394014794540386]),
+      (format!("{z2}^-3"), [19.236751062328796, 19.016067278350544]),
+      (
+        format!("{z1}^(1/2)"),
+        [20.30102999566398, 19.82390874094432],
+      ),
+      (
+        format!("{z2}^(5/2)"),
+        [19.658611318011737, 19.665835776911898],
+      ),
+      (
+        format!("{z1}^N[1/3,20]"),
+        [20.132036701552185, 19.68454675526288],
+      ),
+    ] {
+      let got = tags(&code);
+      for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < 1e-12, "{code}: {got:?} vs {want:?}");
+      }
+    }
+  }
+
+  #[test]
+  fn absolute_values_exact_factors_and_complex_exponents() {
+    for (code, want) in [
+      // |z| is off by (|a| e_a + |b| e_b) / |z|.
+      ("Abs[2.`30 - 2.`35 I]", [30.301025652740876, f64::INFINITY]),
+      // An exact factor has no error.
+      (
+        "(3.`30 + 4.`30 I)/(3.`25 - 2.`25 I)/Cosh[3/2]",
+        [23.292428376256197, 24.522877297634473],
+      ),
+      // Complex and inexact exponents are Exp[y Log[z]], with the real
+      // logarithm for a real base.
+      (
+        "0.3`25^(2.`40 + 1.`45 I)",
+        [24.336985359604807, 24.62265489256877],
+      ),
+      (
+        "(-0.3`25)^(2.`40 + 1.`45 I)",
+        [24.336985359604807, 24.62265489256877],
+      ),
+      (
+        "(0.3`40 (3.`40 + 4.`45 I))^I",
+        [39.836373725937676, 39.46908425363374],
+      ),
+      (
+        "2^(1.`20 + 1.`20 I)",
+        [19.896571383107794, 19.815984683096833],
+      ),
+      (
+        "E^(1.`20 + 1.`20 I)",
+        [19.592200027369927, 19.784602351811653],
+      ),
+      // An irrational base is numericized at the exponent's precision.
+      ("Pi^(0.5`30 I)", [30.160562398238913, 29.778752386035368]),
+      (
+        "Sqrt[2]^(1.`20 + 2.`25 I)",
+        [19.813399397774052, 19.728022037947735],
+      ),
+    ] {
+      let got = tags(code);
+      for (g, w) in got.iter().zip(want) {
+        assert!(
+          (g - w).abs() < 1e-12 || (g.is_infinite() && w.is_infinite()),
+          "{code}: {got:?} vs {want:?}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn cancelled_parts_are_zeros_with_an_accuracy() {
+    assert_eq!(
+      interpret("(1.`20 + 1.`20 I)^2").unwrap(),
+      "0``19.397940008672037 + 2.`19.69897000433602*I"
+    );
+    assert_eq!(
+      interpret("(1.`20 + 1.`20 I)(1.`20 - 1.`20 I)").unwrap(),
+      "2.`19.69897000433602 + 0``19.397940008672037*I"
+    );
+  }
+}
+
+/// Exact numeric terms join an arbitrary-precision sum as numbers, also
+/// beside complex numbers and symbolic terms.
+mod arbitrary_precision_sums_with_exact_terms {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn numericized_beside_symbols() {
+    assert_eq!(
+      eval("x + 3.`30 + Sqrt[2]"),
+      "4.4142135623730950488016887242096980785696718753769480731767`30.167732086049 + x"
+    );
+    assert_eq!(
+      eval("x 2.5 + 3.`30 + Pi"),
+      "6.1415926535897932384626433832795028841971693993751058209749`30.3111597533879 + 2.5*x"
+    );
+  }
+
+  #[test]
+  fn numericized_beside_complex_numbers() {
+    assert_eq!(
+      eval("(3.`30 + 1.`30 I) + Cosh[1]"),
+      "4.5430806348152437784779056207570616826015291123658637047374`30.18022919042526 + 1.`30.*I"
+    );
+    // Alone in its part the exact term shows its numericized accuracy:
+    // the sum's least plus $MachinePrecision + Log10[2].
+    assert_eq!(
+      eval("1.`30 I + Pi"),
+      "3.1415926535897932384626433832795028841971693993751058209749`46.75276963854912 + 1.`30.*I"
+    );
+    assert_eq!(
+      eval("x + 1.`30 I + Pi"),
+      "(3.1415926535897932384626433832795028841971693993751058209749`46.75276963854912 + 1.`30.*I) + x"
+    );
+    assert_eq!(
+      eval("x + y + 3.`30 + Pi + 2.`20 I"),
+      "(6.1415926535897932384626433832795028841971693993751058209749`30.311159592666687 + 2.`20.*I) + x + y"
+    );
+  }
+
+  #[test]
+  fn sums_keep_whole_words_below_the_binary_point() {
+    // One digit was lost to the integer bits.
+    assert_eq!(
+      eval(
+        "3.`30 + 1.5430806348152437784779056207570616826015291123658637047374`46"
+      ),
+      "4.5430806348152437784779056207570616826015291123658637047374`30.18022919042526"
+    );
+    // A lone arbitrary-precision number beside symbols is not re-rounded.
+    assert_eq!(
+      eval("Plus[3.`30, N[Pi, 50]] + x"),
+      "6.1415926535897932384626433832795028841971693993751058209749`30.3111597533879 + x"
+    );
+  }
+}
+
+/// Log of a negative arbitrary-precision real: Pi joins Log[|x|] as an
+/// exact term numericized at its accuracy plus $MachinePrecision +
+/// Log10[2].
+mod log_of_negative_bigfloat {
+  use super::*;
+
+  #[test]
+  fn imaginary_part_precision() {
+    clear_state();
+    assert_eq!(
+      interpret("Precision[Im[Log[-2.5`20]]]").unwrap(),
+      "36.75276963854912"
+    );
+    assert_eq!(
+      interpret("Accuracy[Im[Log[-1000.`30]]]").unwrap(),
+      "46.25561976585499"
+    );
+    assert_eq!(
+      interpret("Precision[Sqrt[Log[-2.`400]] + 3.7`30]").unwrap(),
+      "30.149515964563506"
+    );
+  }
+
+  #[test]
+  fn minus_one_has_a_zero_real_part() {
+    clear_state();
+    assert_eq!(
+      interpret("Log[-1.`20]").unwrap(),
+      "0``20. + 3.1415926535897932384626433832795028841971693993751058209749`36.75276963854912*I"
+    );
+  }
+}
+
+/// `N`, `SetPrecision` and `SetAccuracy` of a complex value share its
+/// error evenly between the parts, as wolframscript does.
+mod complex_values_at_a_precision {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn n_shares_the_error_between_the_parts() {
+    assert_eq!(
+      eval("N[1 + 2 I, 20]"),
+      "1.`19.80102999566398 + 2.`20.102059991327963*I"
+    );
+    assert_eq!(
+      eval("N[Log[-10^-17 + I/10^40], 10]"),
+      "-39.1439465808987766283`10.149120782419166 + 3.1415926535897932385`9.053606045035563*I"
+    );
+    // A part below the shared error is a zero as accurate as it is small.
+    assert_eq!(eval("N[I + 10^-30, 20]"), "0``30. + 1.`20.15051499783199*I");
+    assert_eq!(
+      eval("N[10^30 + I, 20]"),
+      "1.`20.15051499783199*^30 + 0``0*I"
+    );
+    // An exactly imaginary value keeps the requested precision.
+    assert_eq!(
+      eval("N[Sqrt[-2], 20]"),
+      "1.41421356237309504880168872420969807857`20.*I"
+    );
+  }
+
+  #[test]
+  fn n_takes_a_complex_subexpression_as_one_unit() {
+    // wolframscript: 20.10395574252491 and 19.79327702094135 (Woxi's
+    // last digit of a tag may differ).
+    assert_eq!(
+      eval("Round[10^6 Precision /@ ReIm[N[x + Sin[1 + I], 20] - x]]"),
+      "{20103956, 19793277}"
+    );
+  }
+
+  #[test]
+  fn n_keeps_exact_gaussian_exponents() {
+    assert_eq!(eval("N[x^(1/2 + I), 20]"), "x^(1/2 + I)");
+    assert_eq!(eval("N[x^(2 I)]"), "x^(2*I)");
+    assert_eq!(eval("SetPrecision[x^(1 + I), 20]"), "x^(1 + I)");
+    assert_eq!(eval("N[x^(Sqrt[2] I)]"), "x^(0. + 1.4142135623730951*I)");
+  }
+
+  #[test]
+  fn set_precision_of_complex_numbers_and_zeros() {
+    assert_eq!(
+      eval("SetPrecision[f[1 + 2 I], 20]"),
+      "f[1.`19.80102999566398 + 2.`20.102059991327963*I]"
+    );
+    // The machine 2.5 I has an inexact zero real part sharing the error.
+    assert_eq!(eval("SetPrecision[2.5 I, 20]"), "2.5`20.15051499783199*I");
+    assert_eq!(eval("SetPrecision[2 I, 20]"), "2.`20.*I");
+    assert_eq!(
+      eval("SetPrecision[{0, 0., 0``5, 1/2}, 20]"),
+      "{0, 0, 0, 0.5`20.}"
+    );
+  }
+
+  #[test]
+  fn set_accuracy_of_complex_numbers() {
+    assert_eq!(
+      eval("SetAccuracy[1 + 2 I, 20]"),
+      "1.`20.15051499783199 + 2.`20.451544993495972*I"
+    );
+    assert_eq!(
+      eval("SetAccuracy[2 I, 20]"),
+      "0``20.15051499783199 + 2.`20.451544993495972*I"
+    );
+  }
+}
+
+/// Mod of arbitrary-precision reals carries the error through
+/// m - n Floor[m/n] instead of falling back to machine numbers.
+mod mod_of_arbitrary_precision_reals {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn keeps_arbitrary_precision() {
+    assert_eq!(eval("Mod[6.7`20, 2]"), "0.7`19.01902323731343");
+    assert_eq!(eval("Mod[-6.7`20, 2]"), "1.3`19.28786854960601");
+    assert_eq!(eval("Mod[6.7`20, 2, 1]"), "2.7`19.60528896145816");
+    assert_eq!(
+      eval("Mod[3.7`20 + E, 2]"),
+      "0.41828182845904523536028747135266249776`19.053267273740065"
+    );
+    // Only the integer part is known: a zero of negative accuracy.
+    assert_eq!(eval("Mod[1.`20*^30, 7]"), "0``-10.");
+    // A machine number still makes the result machine.
+    assert_eq!(eval("Mod[6.7`20, 2.]"), "0.7000000000000002");
+  }
+
+  #[test]
+  fn gaussian_operands() {
+    assert_eq!(eval("Mod[6.7`20 + 2 I, 2]"), "0.7`19.01902323731343");
+  }
+}
+
+/// An exact Gaussian rational stays exact beside an arbitrary-precision
+/// real (regression: `6.7`20 + 2 I` numericized the `2 I`).
+mod exact_imaginary_beside_arbitrary_precision {
+  use super::*;
+
+  #[test]
+  fn stays_exact() {
+    clear_state();
+    assert_eq!(
+      interpret("FullForm[6.7`20 + 2 I]").unwrap(),
+      "FullForm[6.7`20. + 2*I]"
+    );
+    assert_eq!(
+      interpret("FullForm[6.7`20 + 1/2 I]").unwrap(),
+      "FullForm[6.7`20. + I/2]"
+    );
+    assert_eq!(interpret("(6.7`20 + 2 I) - 3 I").unwrap(), "6.7`20. - I");
+    assert_eq!(
+      interpret("(1.5`20 + 2 I) + (1.5`20 - 2 I)").unwrap(),
+      "3.`20."
+    );
+  }
+}
+
+/// Inverse trigonometric and hyperbolic functions of arbitrary-precision
+/// reals: inside the real domain, at its ends, and off it.
+mod inverse_functions_of_arbitrary_precision_reals {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn inside_the_domain() {
+    // Regression: ArcSin[0.5`20] was the exact Pi/6 and ArcSin[0.25`20]
+    // stayed unevaluated.
+    assert_eq!(
+      eval("ArcSin[0.5`20]"),
+      "0.52359877559829887307710723054658381403`19.95755924967032"
+    );
+    assert_eq!(eval("Round[10^6 Precision[ArcSin[0.25`20]]]"), "19990617");
+    assert_eq!(eval("Round[10^6 Precision[ArcCos[0.25`20]]]"), "20707999");
+    // A negative argument loses Log10[1 + 2 Abs[x]] more digits.
+    assert_eq!(eval("Round[10^6 Precision[ArcTanh[-0.5`20]]]"), "19614876");
+    assert_eq!(eval("Round[10^6 Precision[ArcCoth[-3`20]]]"), "19743915");
+  }
+
+  #[test]
+  fn at_the_ends_of_the_domain() {
+    assert_eq!(eval("ArcCos[1.`20]"), "0``9.84948500216801");
+    assert_eq!(eval("Round[10^6 Precision[ArcCos[-1.`20]]]"), "10346635");
+    assert_eq!(eval("Round[10^6 Precision[ArcSin[1.`20]]]"), "20196120");
+    assert_eq!(eval("Head[ArcCosh[-1.`20] / I]"), "Real");
+    assert_eq!(eval("ArcTanh[1.`20]"), "Indeterminate");
+  }
+
+  #[test]
+  fn off_the_domain() {
+    assert_eq!(
+      eval("ArcSin[-2.`30]"),
+      "-1.5707963267948966192313216916397514420985846996875529104875`46.38927027458099 + 1.3169578969248167086250463473079684440269819714675164797685`30.057102522507666*I"
+    );
+    assert_eq!(
+      eval("ArcCos[3`20]"),
+      "1.76274717403908605046521864995958461806`20.2206137658836*I"
+    );
+    assert_eq!(
+      eval("Round[10^6 Precision /@ ReIm[ArcTanh[3`20]]]"),
+      "{19965764, 36877708}"
+    );
+    assert_eq!(
+      eval("Round[10^6 Precision /@ ReIm[ArcSech[-0.7`30]]]"),
+      "{29805893, 46606555}"
+    );
+    // Next to 1 the cancellation in 1 - x^2 is resolved.
+    assert_eq!(
+      eval("Round[10^6 Precision[ArcCosh[0.99999999999999999999`30] / I]]"),
+      "10301030"
+    );
+  }
+}
+
+/// A quotient of equal inexact numbers is an inexact 1, not the exact 1 of
+/// `x/x` for symbolic `x`.
+mod quotient_of_equal_inexact_numbers {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    assert_eq!(eval("(-0.75`10)/(-0.75`10)"), "1.`9.698970004336019");
+    assert_eq!(eval("x = 0.75`10; x/x"), "1.`9.698970004336019");
+    assert_eq!(
+      eval("Round[10^6 Precision[Sin[0.75`10]/Sin[0.75`10]]]"),
+      "9793137"
+    );
+    // Symbolic quotients still cancel exactly.
+    assert_eq!(eval("(y + 0.5`10)/(y + 0.5`10)"), "1");
+    assert_eq!(eval("x/x"), "1");
+  }
+
+  #[test]
+  fn machine_coefficients_that_multiply_to_one() {
+    // Regression: the empty product `Times[]` was returned.
+    assert_eq!(eval("(1.5 y)/(1.5 y)"), "1.");
+    assert_eq!(eval("Times[1.5, 0.6666666666666666, y, 1/y]"), "1.");
+    assert_eq!(eval("(2.5 x y)/(2.5 x y)"), "1.");
+  }
+
+  #[test]
+  fn row_reduction_keeps_exact_pivots() {
+    assert_eq!(
+      eval("RowReduce[{{0.1`20, 0.2`20}, {0.2`20, 0.4`20}}]"),
+      "{{1, 2.`20.}, {0, 0}}"
+    );
+    assert_eq!(
+      eval("NullSpace[{{0.1`20, 0.2`20}, {0.2`20, 0.4`20}}]"),
+      "{{-0.89442719099991587856366946749251049418`20., 0.44721359549995793928183473374625524709`20.}}"
+    );
+  }
+}
+
+/// Norm and Normalize of real arbitrary-precision vectors and matrices:
+/// the exact values' norm at precision Log10[Max[Abs[v]] / Max[error]].
+mod norms_of_arbitrary_precision_arrays {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn vector_and_matrix_norms() {
+    // Regression: these were machine numbers.
+    assert_eq!(
+      eval("Norm[{-2.`20, 1}]"),
+      "2.23606797749978969640917366873127623544`20."
+    );
+    assert_eq!(
+      eval("Round[10^6 Precision[Norm[{3.`20, 4.`30}]]]"),
+      "20124939"
+    );
+    assert_eq!(eval("Norm[{3.`20, 4.`30}, Infinity] == 4"), "True");
+    assert_eq!(
+      eval(
+        "Round[10^6 Precision /@ {Norm[{{1.`20, 2}, {3, 4.`25}}, 1], Norm[{{1.`20, 2}, {3, 4.`25}}, \"Frobenius\"]}]"
+      ),
+      "{20602060, 20602060}"
+    );
+    assert_eq!(eval("Norm[{0``20, 1}]"), "1.`20.");
+  }
+
+  #[test]
+  fn normalize() {
+    assert_eq!(
+      eval("Normalize[{-2.`20, 1}]"),
+      "{-0.89442719099991587856366946749251049418`20., 0.44721359549995793928183473374625524709`20.}"
+    );
+    assert_eq!(
+      eval("Round[10^6 Precision /@ Normalize[{3.`20, 4.`30}]]"),
+      "{20124939, 20124939}"
+    );
+  }
+}
+
+/// `N[expr, p]` of a complex value with a machine number in it is a machine
+/// complex number, as N leaves machine reals machine (regression: the
+/// machine parts were lifted to precision p with their binary tails).
+mod n_of_machine_complex_values {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn stays_machine() {
+    assert_eq!(eval("N[1.5 + 2.5 I, 60]"), "1.5 + 2.5*I");
+    assert_eq!(
+      eval("N[ArcSin[2.], 60]"),
+      "1.5707963267948966 - 1.3169578969248166*I"
+    );
+    assert_eq!(eval("N[Sqrt[-2.], 30]"), "0. + 1.4142135623730951*I");
+    assert_eq!(
+      eval("N[{1.5 + I, x + 2.5 I}, 30]"),
+      "{1.5 + 1.*I, (0. + 2.5*I) + x}"
+    );
+    assert_eq!(eval("N[(1.5 + 2.5 I) x, 30]"), "(1.5 + 2.5*I)*x");
+    assert_eq!(eval("N[1.5`40 + 2.5 I, 30]"), "1.5 + 2.5*I");
+    // Exact complex values still go to precision p.
+    assert_eq!(
+      eval("N[Sqrt[-2], 30]"),
+      "1.4142135623730950488016887242096980785696718753769480731767`30.*I"
+    );
+  }
+}
+
+/// Tanh and Coth of an arbitrary-precision real below |x| = 1 lose
+/// Log10[2x/Tanh[2x]] digits, as wolframscript computes them; from |x| = 1
+/// on, the condition number 2x/Sinh[2x] (regression: Tanh[-0.75`50] had
+/// precision 50.15, wolframscript 49.78).
+mod tanh_precision_below_one {
+  use super::*;
+
+  #[test]
+  fn precision() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Round[10^6 Precision /@ {Tanh[-0.75`50], Tanh[0.5`30], Coth[-0.25`30], Tanh[1.`30], Tanh[1.5`30]}]"
+      )
+      .unwrap(),
+      "{49780628, 29881724, 29965782, 30258501, 30523654}"
+    );
+  }
+}
+
+/// SetPrecision gives the imaginary unit its precision too, and a power of
+/// an inexact base to an exact Gaussian-rational exponent keeps the exponent
+/// exact (regression: `2.`10^I` numericized `I` and doubled the error).
+mod imaginary_unit_and_exact_complex_exponents {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn set_precision_of_i() {
+    assert_eq!(eval("SetPrecision[I, 10]"), "1.`10.*I");
+    assert_eq!(
+      eval("SetPrecision[Pi I, 10]"),
+      "3.1415926535897932385`9.698970004336019*I"
+    );
+    assert_eq!(
+      eval("SetPrecision[Log[-5], 10]"),
+      "1.60943791243410037460075933322618763952`10.206674227491119 + 3.1415926535897932385`9.698970004336019*I"
+    );
+    assert_eq!(eval("SetPrecision[{I, -I}, 20]"), "{1.`20.*I, -1.`20.*I}");
+  }
+
+  #[test]
+  fn exact_complex_exponent() {
+    assert_eq!(
+      eval("Round[10^6 Precision /@ ReIm[2.`10^I]]"),
+      "{10080587, 9919413}"
+    );
+    assert_eq!(
+      eval("Round[10^6 Precision /@ ReIm[SetPrecision[E^(2 I), 10]]]"),
+      "{9359511, 10038429}"
+    );
+    assert_eq!(
+      eval("Round[10^6 Precision /@ ReIm[2.`10^(1/2 + I)]]"),
+      "{9875939, 9768559}"
+    );
+    assert_eq!(eval("2.^I"), "0.7692389013639721 + 0.6389612763136348*I");
+  }
+
+  #[test]
+  fn arbitrary_precision_imaginary_coefficient_display() {
+    assert_eq!(eval("SetPrecision[I x, 10]"), "(1.`10.*I)*x");
+    assert_eq!(eval("(-2.`10 I) x"), "(-2.`10.*I)*x");
+    assert_eq!(eval("(2.`10 I) x/y"), "((2.`10.*I)*x)/y");
+    assert_eq!(eval("y + (2.`10 I) x"), "(2.`10.*I)*x + y");
+    assert_eq!(eval("(2.`10 I)/x"), "(2.`10.*I)/x");
   }
 }

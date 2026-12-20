@@ -698,7 +698,7 @@ pub fn dispatch_string_functions(
           }
         }
         let mut items: Vec<Expr> = elems.to_vec();
-        items.sort_by(cmp);
+        crate::functions::list_helpers_ast::sort_by_tolerant(&mut items, cmp);
         return Some(Ok(Expr::List(items.into())));
       }
     }

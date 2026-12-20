@@ -1,5 +1,6 @@
 use super::*;
 use crate::evaluator::Attributes;
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use crate::syntax::substitute_variable;
 
 pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -185,7 +186,7 @@ fn log10_abs_of_digits(digits: &str) -> Option<f64> {
   let mut cc = astro_consts().ok()?;
   let x = parse_bigfloat_digits(abs_digits, bits, rm, &mut cc);
   let ln_10 = cc.ln_10(bits, rm);
-  let log10 = x.ln(bits, rm, &mut cc).div(&ln_10, bits, rm);
+  let log10 = x.ln_fast(bits, rm, &mut cc).div(&ln_10, bits, rm);
   bigfloat_to_string(&log10, Some(30), rm, &mut cc)
     .ok()?
     .replace("*^", "e")
@@ -237,14 +238,29 @@ fn n_eval_arbitrary_precision_form(
 /// `z^20` term keeps its integer exponent. A non-rational exponent is still
 /// numericized (`N[x^Pi]` → `x^3.14159…`).
 fn keeps_exact_exponent(op: BinaryOperator, exponent: &Expr) -> bool {
-  op == BinaryOperator::Power && is_exact_rational(exponent)
+  op == BinaryOperator::Power && is_exact_exponent(exponent)
+}
+
+/// An exact rational or Gaussian rational exponent, which `N` leaves
+/// alone (`N[x^(1/2 + I)]` is `x^(1/2 + I)`).
+fn is_exact_exponent(exponent: &Expr) -> bool {
+  is_exact_rational(exponent)
+    || matches!(exponent, Expr::Identifier(s) if s == "I")
+    || (crate::functions::list_helpers_ast::sorting::expr_to_complex_parts(
+      exponent,
+    )
+    .is_some()
+      && crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(
+        exponent,
+      )
+      .is_some_and(|(re, im)| is_exact_rational(&re) && is_exact_rational(&im)))
 }
 
 /// Does `N` (and so `SetPrecision` / `SetAccuracy`) leave argument `index`
 /// of `name[…]` exact? True for the exact rational exponent of a `Power`
 /// call, the function-call form of `keeps_exact_exponent`.
 fn keeps_exact_power_arg(name: &str, index: usize, arg: &Expr) -> bool {
-  name == "Power" && index == 1 && is_exact_rational(arg)
+  name == "Power" && index == 1 && is_exact_exponent(arg)
 }
 
 /// Is this an exact rational literal (integer, big integer, `p/q`, or a
@@ -753,19 +769,25 @@ pub fn nominal_bits(precision: usize) -> usize {
 /// the precision: `N[10^40/7, 3]` rounds away 19 integer digits.
 pub fn wl_fraction_digits(bf: &astro_float::BigFloat, precision: f64) -> i64 {
   let fraction_limbs = wl_fraction_limbs(bf, precision);
-  ((64 * fraction_limbs + 1) as f64 * std::f64::consts::LOG10_2).floor() as i64
+  ((64.0 * fraction_limbs as f64 + 1.0) * std::f64::consts::LOG10_2).floor()
+    as i64
 }
 
 /// The number of 64-bit limbs below the binary point WL keeps for `bf` at
 /// `precision` (see [`wl_fraction_digits`]).
-fn wl_fraction_limbs(bf: &astro_float::BigFloat, precision: f64) -> i64 {
+pub(crate) fn wl_fraction_limbs(
+  bf: &astro_float::BigFloat,
+  precision: f64,
+) -> i64 {
   // `bf` is `0.1… × 2^e` (leading mantissa bit set), so it has `e` bits
   // above the binary point.
   let int_bits = bf.exponent().map_or(0, |e| e as i64);
-  let kept_bits =
-    (precision.max(0.0) * std::f64::consts::LOG2_10).ceil() as i64 + 33;
-  (kept_bits - int_bits).div_euclid(64)
-    + i64::from((kept_bits - int_bits).rem_euclid(64) != 0)
+  // Saturating: a precision such as 4.4*^30 (`4444`4444…`) leaves i64.
+  let kept_bits = ((precision.max(0.0) * std::f64::consts::LOG2_10).ceil()
+    as i64)
+    .saturating_add(33);
+  let below = kept_bits.saturating_sub(int_bits);
+  below.div_euclid(64) + i64::from(below.rem_euclid(64) != 0)
 }
 
 /// Extract an integer value from an Expr, if it is one.
@@ -982,7 +1004,7 @@ pub fn machine_power_out_of_range(
             .map(|(_, v)| v.clone())
         })
         .unwrap_or_else(|| {
-          let log = base.ln(bits, rm, cc);
+          let log = base.ln_fast(bits, rm, cc);
           RECENT_LOGS.with(|c| {
             let mut recent = c.borrow_mut();
             if recent.len() >= 64 {
@@ -992,7 +1014,7 @@ pub fn machine_power_out_of_range(
           });
           log
         });
-      log.mul(&exponent, bits, rm).exp(bits, rm, cc)
+      log.mul(&exponent, bits, rm).exp_fast(bits, rm, cc)
     };
     let digits = wl_fraction_digits(&result, result_prec);
     bigfloat_to_string(&result, Some(digits), rm, cc)
@@ -1090,7 +1112,7 @@ pub fn bigfloat_exp(
     }
   };
   let x = parse_bigfloat_digits(digits, bits, rm, &mut cc);
-  let result = x.exp(bits, rm, &mut cc);
+  let result = x.exp_fast(bits, rm, &mut cc);
   let result_prec = if x_val == 0.0 {
     prec
   } else {
@@ -1129,22 +1151,32 @@ pub fn bigfloat_log(
         .map_or(rest.is_empty(), |frac| frac.bytes().all(|b| b == b'0'))
     })
   };
-  // Log[-x] = Log[x] + I Pi, both parts known to the same accuracy.
+  // Log[-x] = Log[x] + I Pi. The real part has accuracy `prec`; Pi joins
+  // it as an exact term numericized at that accuracy plus $MachinePrecision
+  // + Log10[2], as in any arbitrary-precision sum (wolframscript:
+  // `Log[-2.5`20]` has an imaginary part of precision 36.75).
   if let Some(abs_digits) = digits.strip_prefix('-')
     && !is_zero
   {
-    let im_prec = prec + std::f64::consts::PI.log10();
+    let im_prec = prec
+      + MACHINE_PRECISION_DIGITS
+      + 2f64.log10()
+      + std::f64::consts::PI.log10();
     let rm = RoundingMode::ToEven;
-    let bits = nominal_bits(im_prec.ceil() as usize);
+    let bits = nominal_bits(im_prec.ceil() as usize) + 64;
     let mut cc = crate::functions::math_ast::numerical::astro_consts().ok()?;
-    let pi = cc.pi(bits, rm);
+    let limbs = wl_fraction_limbs(&cc.pi(bits, rm), im_prec);
+    let pi = cc.pi(bits, rm).round(64 * limbs.max(0) as usize, rm);
     let pi_digits = wl_fraction_digits(&pi, im_prec);
     let im_term = match bigfloat_to_string(&pi, Some(pi_digits), rm, &mut cc) {
       Ok(s) => times(vec![Expr::BigFloat(s, im_prec), id_expr("I")]),
       Err(e) => return Some(Err(e)),
     };
     if is_unit {
-      return Some(Ok(im_term));
+      return Some(Ok(plus(vec![
+        Expr::BigFloat("0".to_string(), prec),
+        im_term,
+      ])));
     }
     return Some(
       bigfloat_log(abs_digits, prec)?.map(|re| plus(vec![re, im_term])),
@@ -1166,7 +1198,7 @@ pub fn bigfloat_log(
     }
   };
   let x = parse_bigfloat_digits(digits, bits, rm, &mut cc);
-  let result = x.ln(bits, rm, &mut cc);
+  let result = x.ln_fast(bits, rm, &mut cc);
   // ln x itself, not ln of x read as a machine number: x may lie past the
   // machine range (1.*^308 * 10. is 1.*^309), where that reads as Infinity.
   let ln_val: f64 = bigfloat_to_string(&result, Some(17), rm, &mut cc)
@@ -1358,11 +1390,11 @@ pub fn hurwitz_zeta_bigfloat(
     let mut x = a.clone();
     let first = neg_s
       .mul(&ln_above_integer(&x, wp, rm, cc), wp, rm)
-      .exp(wp, rm, cc);
+      .exp_fast(wp, rm, cc);
     for _ in 0..64 {
       let term = neg_s
         .mul(&ln_above_integer(&x, wp, rm, cc), wp, rm)
-        .exp(wp, rm, cc);
+        .exp_fast(wp, rm, cc);
       if term.is_zero()
         || (!first.is_zero()
           && bf_exponent(&first) - bf_exponent(&term) > wp as i64)
@@ -1380,8 +1412,8 @@ pub fn hurwitz_zeta_bigfloat(
     Some(n) => bigfloat_powi(x, -n, wp, rm),
     None if x.is_positive() => neg_s
       .mul(&ln_above_integer(x, wp, rm, cc), wp, rm)
-      .exp(wp, rm, cc),
-    None => x.pow(&neg_s, wp, rm, cc),
+      .exp_fast(wp, rm, cc),
+    None => x.pow_fast(&neg_s, wp, rm, cc),
   };
 
   let target = BigFloat::from_u64(
@@ -1582,7 +1614,7 @@ pub(crate) fn ln_above_integer(
       if bigfloat_to_f64_approx(&scaled)
         .is_none_or(|w| !(16.0..32.0).contains(&w))
       {
-        return x.ln(bits, rm, cc);
+        return x.ln_fast(bits, rm, cc);
       }
       let ln2 = cc.ln_2(bits, rm);
       return ln_above_integer(&scaled, bits, rm, cc).sub(
@@ -1591,14 +1623,14 @@ pub(crate) fn ln_above_integer(
         rm,
       );
     }
-    _ => return x.ln(bits, rm, cc),
+    _ => return x.ln_fast(bits, rm, cc),
   };
   let n_bf = BigFloat::from_u64(n, bits);
   let ln_n = LN_CACHE.with(|cache| {
     cache
       .borrow_mut()
       .entry((bits, n))
-      .or_insert_with(|| n_bf.ln(bits, rm, cc))
+      .or_insert_with(|| n_bf.ln_fast(bits, rm, cc))
       .clone()
   });
   let delta = x.sub(&n_bf, bits, rm);
@@ -1783,8 +1815,8 @@ pub(crate) fn gamma_bigfloat(
       let a_minus_k = BigFloat::from_i64(a_int - k, w);
       let half_offset = BigFloat::from_i64(k - 1, w).add(&half, w, rm);
       let c_k = a_minus_k
-        .pow(&half_offset, w, rm, cc)
-        .mul(&a_minus_k.exp(w, rm, cc), w, rm)
+        .pow_fast(&half_offset, w, rm, cc)
+        .mul(&a_minus_k.exp_fast(w, rm, cc), w, rm)
         .div(&factorial, w, rm);
       c.push(if k % 2 == 0 { c_k.neg() } else { c_k });
     }
@@ -1800,7 +1832,7 @@ pub(crate) fn gamma_bigfloat(
   let outer = ln_above_integer(&z_plus_a, w, rm, cc)
     .mul(&z.add(&half, w, rm), w, rm)
     .sub(&z_plus_a, w, rm)
-    .exp(w, rm, cc);
+    .exp_fast(w, rm, cc);
   // Σ c_k/(z+k) as a single fraction num/den: software division is far
   // slower than multiplication, so divide once at the end.
   let mut num = BigFloat::from_i32(0, w);
@@ -2138,6 +2170,13 @@ fn set_precision_walk(
   rm: astro_float::RoundingMode,
   cc: &mut astro_float::Consts,
 ) -> Result<Expr, InterpreterError> {
+  // A zero has no digits to keep: SetPrecision makes it exact.
+  if is_numeric_zero_leaf(expr) {
+    return Ok(Expr::Integer(0));
+  }
+  if let Some((re, im, both_parts)) = complex_number_leaf(expr, bits, rm, cc) {
+    return complex_at_precision_sharing(&re, &im, precision, both_parts, cc);
+  }
   match expr {
     Expr::Integer(_)
     | Expr::BigInteger(_)
@@ -2361,6 +2400,55 @@ pub fn set_accuracy_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   set_accuracy_walk(&args[0], accuracy, RoundingMode::ToEven, &mut cc)
 }
 
+/// A zero numeric leaf: `0`, `0.` or a zero of some accuracy.
+fn is_numeric_zero_leaf(expr: &Expr) -> bool {
+  match expr {
+    Expr::Integer(0) => true,
+    Expr::BigInteger(n) => n.sign() == Sign::NoSign,
+    Expr::Real(f) => *f == 0.0,
+    Expr::BigFloat(digits, _) => {
+      let mantissa =
+        split_compact_digits(digits).map_or(digits.as_str(), |(m, _)| m);
+      !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b))
+    }
+    _ => false,
+  }
+}
+
+/// The parts of a complex number with numeric (rational or inexact)
+/// parts, at `bits`, and whether its zero part, if any, is inexact (any
+/// machine part makes a machine complex number, `Complex[0., 2.5]`).
+fn complex_number_leaf(
+  expr: &Expr,
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Option<(astro_float::BigFloat, astro_float::BigFloat, bool)> {
+  let imaginary_unit = matches!(expr, Expr::Identifier(s) if s == "I");
+  if !(imaginary_unit
+    || matches!(expr, Expr::FunctionCall { .. } | Expr::BinaryOp { .. }))
+    || !crate::functions::predicate_ast::is_complex_number(expr)
+  {
+    return None;
+  }
+  let (re, im) =
+    crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(
+      expr,
+    )?;
+  let number = |e: &Expr| {
+    is_exact_rational(e) || matches!(e, Expr::Real(_) | Expr::BigFloat(..))
+  };
+  if !number(&re) || !number(&im) || is_numeric_zero_leaf(&im) {
+    return None;
+  }
+  let both_parts = !is_numeric_zero_leaf(&re)
+    || matches!(re, Expr::Real(_))
+    || matches!(im, Expr::Real(_));
+  let re_bf = expr_to_bigfloat(&re, bits, rm, cc).ok()?;
+  let im_bf = expr_to_bigfloat(&im, bits, rm, cc).ok()?;
+  Some((re_bf, im_bf, both_parts))
+}
+
 /// Walk `expr`, setting every numeric leaf to `accuracy` (see `set_accuracy_ast`).
 fn set_accuracy_walk(
   expr: &Expr,
@@ -2368,6 +2456,21 @@ fn set_accuracy_walk(
   rm: astro_float::RoundingMode,
   cc: &mut astro_float::Consts,
 ) -> Result<Expr, InterpreterError> {
+  // A complex number's error is shared by its parts, each of accuracy
+  // `accuracy + Log10[Sqrt[2]]`, a zero part included
+  // (`SetAccuracy[2 I, 20]` is `0``20.15 + 2.`20.45*I`).
+  if accuracy.is_finite()
+    && accuracy < 1.0e6
+    && let Some((re, im, _)) = complex_number_leaf(
+      expr,
+      nominal_bits(accuracy.max(1.0) as usize + 20) + 64,
+      rm,
+      cc,
+    )
+  {
+    let part = accuracy + 0.5 * std::f64::consts::LOG10_2;
+    return complex_bigfloat_with_accuracies(&re, &im, part, part, cc);
+  }
   match expr {
     Expr::Integer(_)
     | Expr::BigInteger(_)
@@ -2671,10 +2774,20 @@ pub fn fold_complex_bigfloat(expr: &Expr) -> Option<Expr> {
   IN_COMPLEX_BIGFLOAT_FOLD.with(|flag| flag.set(true));
   let mut cc = astro_consts().ok();
   let rm = astro_float::RoundingMode::ToEven;
+  let tracked = TrackedComplex::of(expr);
   let prec_usize = precision.floor().max(1.0) as usize;
-  let bits = nominal_bits(prec_usize) + 64;
+  // A part can be more precise than the least precise input (`3.`25 +
+  // (1.`20 + 2.`20 I)` has a real part of precision 20.6).
+  let bits =
+    nominal_bits(prec_usize) + if tracked.is_some() { 128 } else { 64 };
   let value = cc.as_mut().and_then(|cc| {
     let (re, im) = expr_to_complex_bigfloat(expr, bits, rm, cc).ok()?;
+    if let Some(t) = tracked {
+      return complex_bigfloat_with_accuracies(
+        &re, &im, t.acc_re, t.acc_im, cc,
+      )
+      .ok();
+    }
     if im.is_zero() {
       let re_str = bigfloat_to_string(&re, None, rm, cc).ok()?;
       return Some(Expr::BigFloat(re_str, precision));
@@ -2683,6 +2796,361 @@ pub fn fold_complex_bigfloat(expr: &Expr) -> Option<Expr> {
   });
   IN_COMPLEX_BIGFLOAT_FOLD.with(|flag| flag.set(false));
   value
+}
+
+/// A complex number known to first order, as wolframscript's
+/// significance arithmetic tracks it: the value (in machine numbers; it
+/// only scales the errors) and the accuracy of each part, -log10 of its
+/// absolute error (infinite for an exact part). The operations reproduce
+/// wolframscript's tags: sums and products propagate the parts' errors
+/// linearly, a square is `(a + b)(a - b) + 2 a b I`, a reciprocal
+/// `(a - b I) / (a² + b²)`, an integer power is binary powering from the
+/// leading bit, `√z` is the real algorithm `t = √((|a| + |z|) / 2)`,
+/// `b / (2 t) I`, `z^(k + 1/2)` is `z^k √z` and an inexact exponent is
+/// `Exp[y Log[z]]`.
+#[derive(Clone, Copy, Debug)]
+struct TrackedComplex {
+  re: f64,
+  im: f64,
+  acc_re: f64,
+  acc_im: f64,
+}
+
+/// A numeric expression with no inexact number in it.
+fn is_exact_numeric(expr: &Expr) -> bool {
+  fn inexact(e: &Expr) -> bool {
+    match e {
+      Expr::Real(_) | Expr::BigFloat(..) => true,
+      _ => crate::syntax::expr_children(e).into_iter().any(inexact),
+    }
+  }
+  !inexact(expr) && crate::functions::predicate_ast::is_numeric_q(expr)
+}
+
+/// log10 |v|; -∞ for 0, so an error term it scales vanishes.
+fn lg(v: f64) -> f64 {
+  if v == 0.0 {
+    f64::NEG_INFINITY
+  } else {
+    v.abs().log10()
+  }
+}
+
+/// The accuracy of a sum of errors given by their accuracies.
+fn acc_sum<const N: usize>(terms: [f64; N]) -> f64 {
+  crate::combined_error_digits(terms).unwrap_or(f64::INFINITY)
+}
+
+impl TrackedComplex {
+  fn exact(re: f64, im: f64) -> Self {
+    TrackedComplex {
+      re,
+      im,
+      acc_re: f64::INFINITY,
+      acc_im: f64::INFINITY,
+    }
+  }
+
+  /// `expr` tracked, when it is a sum, product or supported power of
+  /// arbitrary-precision numbers, exact numbers and `I`.
+  fn of(expr: &Expr) -> Option<Self> {
+    let t = match expr {
+      Expr::Integer(n) => Self::exact(*n as f64, 0.0),
+      Expr::BigInteger(n) => {
+        Self::exact(num_traits::ToPrimitive::to_f64(n)?, 0.0)
+      }
+      Expr::Identifier(n) if n == "I" => Self::exact(0.0, 1.0),
+      Expr::BigFloat(digits, p) => {
+        let v: f64 = digits.parse().ok()?;
+        TrackedComplex {
+          re: v,
+          im: 0.0,
+          acc_re: if v == 0.0 { *p } else { p - v.abs().log10() },
+          acc_im: f64::INFINITY,
+        }
+      }
+      Expr::FunctionCall { name, .. } if name == "Rational" => {
+        Self::exact(crate::functions::math_ast::try_eval_to_f64(expr)?, 0.0)
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Plus" && !args.is_empty() =>
+      {
+        let mut acc = Self::of(&args[0])?;
+        for a in &args[1..] {
+          acc = acc.add(&Self::of(a)?);
+        }
+        acc
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Times" && !args.is_empty() =>
+      {
+        let mut acc = Self::of(&args[0])?;
+        for a in &args[1..] {
+          acc = acc.mul(&Self::of(a)?);
+        }
+        acc
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        let mut base = Self::of(&args[0])?;
+        // An exact irrational base (`Pi`, `Sqrt[2]`; `E^y` is `Exp[y]`)
+        // is numericized at the precision of an inexact exponent (that of
+        // the whole complex number).
+        let irrational = !matches!(
+          &args[0],
+          Expr::Integer(_) | Expr::BigInteger(_)
+        ) && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+          && !matches!(&args[0], Expr::Identifier(n) | Expr::Constant(n) if n == "I" || n == "E")
+          && base.im == 0.0
+          && base.acc_re.is_infinite();
+        if irrational
+          && let Ok(Expr::Real(p)) =
+            precision_ast(std::slice::from_ref(&args[1]))
+        {
+          base.acc_re = p - lg(base.re);
+        }
+        base.power(&args[1])?
+      }
+      Expr::FunctionCall { name, args } if name == "Abs" && args.len() == 1 => {
+        Self::of(&args[0])?.abs()
+      }
+      // An exact numeric value (`Cosh[3/2]`, `Sqrt[2]`) has no error.
+      other if is_exact_numeric(other) => {
+        let mut cc = astro_consts().ok()?;
+        let (re, im) = expr_to_complex_bigfloat(
+          other,
+          128,
+          astro_float::RoundingMode::ToEven,
+          &mut cc,
+        )
+        .ok()?;
+        Self::exact(bigfloat_to_f64_approx(&re)?, bigfloat_to_f64_approx(&im)?)
+      }
+      Expr::UnaryOp {
+        op: crate::syntax::UnaryOperator::Minus,
+        operand,
+      } => {
+        let t = Self::of(operand)?;
+        TrackedComplex {
+          re: -t.re,
+          im: -t.im,
+          ..t
+        }
+      }
+      Expr::BinaryOp { op, left, right } => {
+        use crate::syntax::BinaryOperator as B;
+        let (l, r) = (Self::of(left)?, Self::of(right)?);
+        match op {
+          B::Plus => l.add(&r),
+          B::Minus => l.add(&TrackedComplex {
+            re: -r.re,
+            im: -r.im,
+            ..r
+          }),
+          B::Times => l.mul(&r),
+          B::Divide => l.mul(&r.recip()),
+          B::Power => return Self::of(left)?.power(right),
+          _ => return None,
+        }
+      }
+      _ => return None,
+    };
+    (t.re.is_finite() && t.im.is_finite()).then_some(t)
+  }
+
+  /// |z| = √(a² + b²), off by (|a| e_a + |b| e_b) / |z|.
+  fn abs(&self) -> Self {
+    let (n, acc_n) = self.norm();
+    let m = n.sqrt();
+    TrackedComplex {
+      re: m,
+      im: 0.0,
+      acc_re: acc_n + 2f64.log10() + lg(m),
+      acc_im: f64::INFINITY,
+    }
+  }
+
+  fn add(&self, o: &Self) -> Self {
+    TrackedComplex {
+      re: self.re + o.re,
+      im: self.im + o.im,
+      acc_re: acc_sum([self.acc_re, o.acc_re]),
+      acc_im: acc_sum([self.acc_im, o.acc_im]),
+    }
+  }
+
+  fn mul(&self, o: &Self) -> Self {
+    let (a, b, c, d) = (self.re, self.im, o.re, o.im);
+    TrackedComplex {
+      re: a * c - b * d,
+      im: a * d + b * c,
+      acc_re: acc_sum([
+        self.acc_re - lg(c),
+        o.acc_re - lg(a),
+        self.acc_im - lg(d),
+        o.acc_im - lg(b),
+      ]),
+      acc_im: acc_sum([
+        self.acc_re - lg(d),
+        o.acc_im - lg(a),
+        self.acc_im - lg(c),
+        o.acc_re - lg(b),
+      ]),
+    }
+  }
+
+  fn square(&self) -> Self {
+    let (a, b) = (self.re, self.im);
+    // a + b and a - b both carry the error of a plus that of b.
+    let acc_sm = acc_sum([self.acc_re, self.acc_im]);
+    TrackedComplex {
+      re: (a + b) * (a - b),
+      im: 2.0 * a * b,
+      acc_re: acc_sum([acc_sm - lg(a - b), acc_sm - lg(a + b)]),
+      acc_im: acc_sum([self.acc_re - lg(b), self.acc_im - lg(a)])
+        - 2f64.log10(),
+    }
+  }
+
+  /// a² + b² and its accuracy.
+  fn norm(&self) -> (f64, f64) {
+    let (a, b) = (self.re, self.im);
+    (
+      a * a + b * b,
+      acc_sum([self.acc_re - lg(a), self.acc_im - lg(b)]) - 2f64.log10(),
+    )
+  }
+
+  fn recip(&self) -> Self {
+    let (a, b) = (self.re, self.im);
+    let (n, acc_n) = self.norm();
+    // a/n is off by e_a / n + |a| e_n / n².
+    TrackedComplex {
+      re: a / n,
+      im: -b / n,
+      acc_re: acc_sum([self.acc_re + lg(n), acc_n - lg(a) + 2.0 * lg(n)]),
+      acc_im: acc_sum([self.acc_im + lg(n), acc_n - lg(b) + 2.0 * lg(n)]),
+    }
+  }
+
+  fn powi(&self, n: u64) -> Self {
+    let mut result = *self;
+    for bit in (0..n.ilog2()).rev() {
+      result = result.square();
+      if n >> bit & 1 == 1 {
+        result = result.mul(self);
+      }
+    }
+    result
+  }
+
+  fn sqrt(&self) -> Self {
+    let (a, b) = (self.re, self.im);
+    let (s, acc_s) = self.norm();
+    let m = s.sqrt();
+    let acc_m = acc_s + 2f64.log10() + lg(m);
+    let u = f64::midpoint(a.abs(), m);
+    let acc_u = acc_sum([self.acc_re, acc_m]) + 2f64.log10();
+    let t = u.sqrt();
+    let acc_t = acc_u + 2f64.log10() + lg(t);
+    // b / (2 t) is off by e_b / (2 t) + |b| e_t / (2 t²).
+    let other = b / (2.0 * t);
+    let acc_other = acc_sum([
+      self.acc_im + lg(2.0 * t),
+      acc_t + lg(2.0 * t) + lg(t) - lg(b),
+    ]);
+    if a >= 0.0 {
+      TrackedComplex {
+        re: t,
+        im: other,
+        acc_re: acc_t,
+        acc_im: acc_other,
+      }
+    } else {
+      TrackedComplex {
+        re: other.abs(),
+        im: t.copysign(b),
+        acc_re: acc_other,
+        acc_im: acc_t,
+      }
+    }
+  }
+
+  /// Log z with the error `|dz| / |z| / √2` on each part; for a real z
+  /// `Log[|z|]`, off by z's relative error, plus an exact `0` or `Pi I`.
+  fn log(&self) -> Self {
+    if self.im == 0.0 && self.acc_im.is_infinite() && self.re != 0.0 {
+      return TrackedComplex {
+        re: self.re.abs().ln(),
+        im: if self.re < 0.0 {
+          std::f64::consts::PI
+        } else {
+          0.0
+        },
+        acc_re: self.acc_re + lg(self.re),
+        acc_im: f64::INFINITY,
+      };
+    }
+    let modulus = self.re.hypot(self.im);
+    let acc =
+      crate::combined_error_digits([2.0 * self.acc_re, 2.0 * self.acc_im])
+        .map_or(f64::INFINITY, |d| d / 2.0)
+        + lg(modulus)
+        + 0.5 * 2f64.log10();
+    TrackedComplex {
+      re: modulus.ln(),
+      im: self.im.atan2(self.re),
+      acc_re: acc,
+      acc_im: acc,
+    }
+  }
+
+  /// Exp z through its Jacobian.
+  fn exp(&self) -> Self {
+    let modulus = self.re.exp();
+    let (u, v) = (modulus * self.im.cos(), modulus * self.im.sin());
+    TrackedComplex {
+      re: u,
+      im: v,
+      acc_re: acc_sum([self.acc_re - lg(u), self.acc_im - lg(v)]),
+      acc_im: acc_sum([self.acc_re - lg(v), self.acc_im - lg(u)]),
+    }
+  }
+
+  fn power(&self, exponent: &Expr) -> Option<Self> {
+    match exponent {
+      Expr::Integer(n) if *n != 0 => {
+        let positive = self.powi(n.unsigned_abs() as u64);
+        Some(if *n < 0 { positive.recip() } else { positive })
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Rational"
+          && args.len() == 2
+          && matches!(args[1], Expr::Integer(2))
+          && matches!(args[0], Expr::Integer(k) if k > 0) =>
+      {
+        let Expr::Integer(k) = args[0] else {
+          return None;
+        };
+        let root = self.sqrt();
+        Some(if k == 1 {
+          root
+        } else {
+          self.powi(((k - 1) / 2) as u64).mul(&root)
+        })
+      }
+      // An inexact or complex exponent: Exp[y Log[z]].
+      _ => {
+        let y = Self::of(exponent)?;
+        if y.acc_re.is_infinite() && y.acc_im.is_infinite() && y.im == 0.0 {
+          // An exact real exponent other than k + 1/2: not modeled.
+          return None;
+        }
+        Some(y.mul(&self.log()).exp())
+      }
+    }
+  }
 }
 
 /// N[expr, precision] — arbitrary-precision numeric evaluation using BigFloat
@@ -2749,46 +3217,8 @@ pub fn n_eval_arbitrary(
     Ok(result)
   } else {
     // Try complex BigFloat evaluation (handles expressions with I)
-    if let Ok((mut re, im)) = expr_to_complex_bigfloat(expr, bits, rm, &mut cc)
-    {
-      // A real part below the working precision of the imaginary one is
-      // rounding noise of an exactly imaginary value (`N[ArcCosh[1/2], 20]`
-      // is ln|1/2 + Sqrt[3]/2 I| = 0 plus Pi/3 I).
-      if let (Some(re_exp), Some(im_exp)) = (re.exponent(), im.exponent())
-        && !re.is_zero()
-        && !im.is_zero()
-        && i64::from(re_exp) + bits as i64 - 16 < i64::from(im_exp)
-      {
-        re = astro_float::BigFloat::from_i32(0, bits);
-      }
-      // For complex function results, compute per-component precision markers
-      if let Expr::FunctionCall { name: _, args } = expr
-        && !im.is_zero()
-        && args.len() == 1
-        && let Ok(input_complex) =
-          expr_to_complex_bigfloat(&args[0], bits, rm, &mut cc)
-        && let Ok((prec_re_str, prec_im_str)) =
-          compute_complex_precision_markers(
-            &input_complex.0,
-            &input_complex.1,
-            &re,
-            &im,
-            precision,
-            rm,
-            &mut cc,
-          )
-      {
-        return build_complex_result_with_string_precision(
-          &re,
-          &im,
-          &prec_re_str,
-          &prec_im_str,
-          precision,
-          rm,
-          &mut cc,
-        );
-      }
-      return build_complex_bigfloat_result(&re, &im, precision, rm, &mut cc);
+    if let Some(result) = n_complex_value(expr, precision, bits, rm, &mut cc) {
+      return result;
     }
     // Fall back to partial evaluation: convert numeric sub-expressions
     // to arbitrary precision while leaving symbolic parts as-is
@@ -2841,6 +3271,12 @@ fn n_eval_arbitrary_partial(
   // If the whole expression can be converted to BigFloat, do it
   if let Ok(result) = wl_bigfloat_expr(expr, precision, bits, rm, cc) {
     return Ok(result);
+  }
+  // A numeric subexpression with a complex value is one unit too.
+  if crate::functions::predicate_ast::is_numeric_q(expr)
+    && let Some(result) = n_complex_value(expr, precision, bits, rm, cc)
+  {
+    return result;
   }
 
   match expr {
@@ -3179,8 +3615,8 @@ pub fn expr_to_bigfloat(
     Expr::Identifier(name) if name == "MachinePrecision" => {
       let two = BigFloat::from_i32(2, bits);
       let ten = BigFloat::from_i32(10, bits);
-      let log2 = two.ln(bits, rm, cc);
-      let log10 = ten.ln(bits, rm, cc);
+      let log2 = two.ln_fast(bits, rm, cc);
+      let log10 = ten.ln_fast(bits, rm, cc);
       let log10_2 = log2.div(&log10, bits, rm);
       let fifty_three = BigFloat::from_i32(53, bits);
       Ok(fifty_three.mul(&log10_2, bits, rm))
@@ -3214,7 +3650,7 @@ pub fn expr_to_bigfloat(
             "N: complex power of a negative base".into(),
           ))
         }
-        BinaryOperator::Power => Ok(l.pow(&r, bits, rm, cc)),
+        BinaryOperator::Power => Ok(l.pow_fast(&r, bits, rm, cc)),
         _ => Err(InterpreterError::EvaluationError(
           "N: unsupported binary operator for arbitrary precision".into(),
         )),
@@ -3255,11 +3691,11 @@ pub fn expr_to_bigfloat(
         }
         "Exp" if args.len() == 1 => {
           let v = expr_to_bigfloat(&args[0], bits, rm, cc)?;
-          Ok(v.exp(bits, rm, cc))
+          Ok(v.exp_fast(bits, rm, cc))
         }
         "Log" if args.len() == 1 => {
           let v = expr_to_bigfloat(&args[0], bits, rm, cc)?;
-          Ok(v.ln(bits, rm, cc))
+          Ok(v.ln_fast(bits, rm, cc))
         }
         "Log" if args.len() == 2 => {
           let base = expr_to_bigfloat(&args[0], bits, rm, cc)?;
@@ -3500,7 +3936,7 @@ pub fn expr_to_bigfloat(
         }
         "LogGamma" if args.len() == 1 => {
           let z = expr_to_bigfloat(&args[0], bits, rm, cc)?;
-          Ok(gamma_bigfloat(&z, bits, rm, cc).ln(bits, rm, cc))
+          Ok(gamma_bigfloat(&z, bits, rm, cc).ln_fast(bits, rm, cc))
         }
         "Plus" => {
           // Evaluated Plus[a, b, c, ...] as a function call
@@ -3531,7 +3967,7 @@ pub fn expr_to_bigfloat(
             ));
           }
           let exp = expr_to_bigfloat(&args[1], bits, rm, cc)?;
-          Ok(base.pow(&exp, bits, rm, cc))
+          Ok(base.pow_fast(&exp, bits, rm, cc))
         }
         "AiryAi" | "AiryBi" | "AiryAiPrime" | "AiryBiPrime"
           if args.len() == 1 =>
@@ -3955,13 +4391,14 @@ fn complex_bigfloat_pow(
     }
   };
   let modulus_sq = zr.mul(zr, bits, rm).add(&zi.mul(zi, bits, rm), bits, rm);
-  let ln_modulus =
-    modulus_sq
-      .ln(bits, rm, cc)
-      .div(&BigFloat::from_i32(2, bits), bits, rm);
+  let ln_modulus = modulus_sq.ln_fast(bits, rm, cc).div(
+    &BigFloat::from_i32(2, bits),
+    bits,
+    rm,
+  );
   // w log z
   let (er, ei) = mul((wr, wi), (&ln_modulus, &arg));
-  let scale = er.exp(bits, rm, cc);
+  let scale = er.exp_fast(bits, rm, cc);
   Ok((
     scale.mul(&ei.cos(bits, rm, cc), bits, rm),
     scale.mul(&ei.sin(bits, rm, cc), bits, rm),
@@ -4120,7 +4557,7 @@ fn expr_to_complex_bigfloat(
       "Exp" if args.len() == 1 => {
         let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
         // exp(a+bi) = exp(a)*(cos(b) + i*sin(b))
-        let exp_a = a.exp(bits, rm, cc);
+        let exp_a = a.exp_fast(bits, rm, cc);
         let cos_b = b.cos(bits, rm, cc);
         let sin_b = b.sin(bits, rm, cc);
         Ok((exp_a.mul(&cos_b, bits, rm), exp_a.mul(&sin_b, bits, rm)))
@@ -4165,7 +4602,7 @@ fn expr_to_complex_bigfloat(
         // |z| = sqrt(a^2 + b^2), arg(z) = atan2(b, a)
         let abs_sq = a.mul(&a, bits, rm).add(&b.mul(&b, bits, rm), bits, rm);
         let abs_val = abs_sq.sqrt(bits, rm);
-        let ln_abs = abs_val.ln(bits, rm, cc);
+        let ln_abs = abs_val.ln_fast(bits, rm, cc);
         // atan2(b, a) implemented using atan
         let arg = if a.is_zero() {
           let half_pi =
@@ -4349,6 +4786,36 @@ fn elliptic_first_kind_bigfloat(
 }
 
 /// Build a properly formatted complex result from BigFloat real and imaginary parts.
+/// `N[expr, precision]` of a numeric expression with a complex value,
+/// computed as one unit (`Sin[1 + I]` is not `Sin` of `N[1 + I]`).
+fn n_complex_value(
+  expr: &Expr,
+  precision: f64,
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Option<Result<Expr, InterpreterError>> {
+  // A machine number makes the whole value a machine number, whatever the
+  // requested precision (`N[1.5 + 2.5 I, 60]` is `1.5 + 2.5*I`).
+  if crate::functions::math_ast::jacobi::contains_machine_real(expr) {
+    return Some(crate::functions::math_ast::n_ast(std::slice::from_ref(
+      expr,
+    )));
+  }
+  let (mut re, im) = expr_to_complex_bigfloat(expr, bits, rm, cc).ok()?;
+  // A real part below the working precision of the imaginary one is
+  // rounding noise of an exactly imaginary value (`N[ArcCosh[1/2], 20]`
+  // is ln|1/2 + Sqrt[3]/2 I| = 0 plus Pi/3 I).
+  if let (Some(re_exp), Some(im_exp)) = (re.exponent(), im.exponent())
+    && !re.is_zero()
+    && !im.is_zero()
+    && i64::from(re_exp) + bits as i64 - 16 < i64::from(im_exp)
+  {
+    re = astro_float::BigFloat::from_i32(0, bits);
+  }
+  Some(build_complex_bigfloat_result(&re, &im, precision, rm, cc))
+}
+
 fn build_complex_bigfloat_result(
   re: &astro_float::BigFloat,
   im: &astro_float::BigFloat,
@@ -4360,21 +4827,79 @@ fn build_complex_bigfloat_result(
     let re_str = bigfloat_to_string(re, None, rm, cc)?;
     return Ok(Expr::BigFloat(re_str, precision));
   }
-  complex_bigfloat_expr(re, im, precision, precision, rm, cc)
+  complex_at_precision(re, im, precision, cc)
 }
 
-/// Build a complex result with per-component precision markers.
-fn build_complex_result_with_string_precision(
+/// `log10|x|` of a nonzero `x`, also far outside the machine range.
+fn bigfloat_log10_abs(x: &astro_float::BigFloat) -> Option<f64> {
+  if x.is_zero() {
+    return None;
+  }
+  let exponent = x.exponent()?;
+  let mut mantissa = x.abs();
+  mantissa.set_exponent(0);
+  let m = bigfloat_to_f64_approx(&mantissa)?;
+  Some(f64::from(exponent) * std::f64::consts::LOG10_2 + m.log10())
+}
+
+/// The complex number `re + im I` at precision `precision`, as `N` and
+/// `SetPrecision` make it: the error is shared evenly by both parts, each
+/// of accuracy `precision - Log10[Abs[z]] + Log10[Sqrt[2]]`
+/// (`N[1 + 2 I, 20]` is `1.`19.801 + 2.`20.102 I`). A part smaller than
+/// that error is a zero as accurate as the part is small
+/// (`N[I + 10^-30, 20]` has a real part `0``30.`), a zero part is left
+/// out.
+pub(crate) fn complex_at_precision(
   re: &astro_float::BigFloat,
   im: &astro_float::BigFloat,
-  prec_re_str: &str,
-  prec_im_str: &str,
   precision: f64,
-  rm: astro_float::RoundingMode,
   cc: &mut astro_float::Consts,
 ) -> Result<Expr, InterpreterError> {
-  let parse = |s: &str| s.parse::<f64>().unwrap_or(precision);
-  complex_bigfloat_expr(re, im, parse(prec_re_str), parse(prec_im_str), rm, cc)
+  complex_at_precision_sharing(re, im, precision, false, cc)
+}
+
+/// [`complex_at_precision`], with `both_parts` set for a number whose zero
+/// part is inexact (the machine `2.5 I` is `Complex[0., 2.5]`): the error
+/// is then shared with that part, which is left out all the same
+/// (`SetPrecision[2.5 I, 20]` is `2.5`20.1505*I`).
+fn complex_at_precision_sharing(
+  re: &astro_float::BigFloat,
+  im: &astro_float::BigFloat,
+  precision: f64,
+  both_parts: bool,
+  cc: &mut astro_float::Consts,
+) -> Result<Expr, InterpreterError> {
+  let (lx, ly) = (bigfloat_log10_abs(re), bigfloat_log10_abs(im));
+  let log_abs = match (lx, ly) {
+    (Some(a), Some(b)) => {
+      let (hi, lo) = (a.max(b), a.min(b));
+      hi + 0.5 * (10f64.powf(2.0 * (lo - hi))).ln_1p() / std::f64::consts::LN_10
+    }
+    (Some(a), None) | (None, Some(a)) => a,
+    (None, None) => {
+      return Ok(Expr::Integer(0));
+    }
+  };
+  // With one part zero the other carries the whole error
+  // (`N[Sqrt[-2], 20]` is `1.414…`20.*I`).
+  let shared = if both_parts || (lx.is_some() && ly.is_some()) {
+    0.5 * std::f64::consts::LOG10_2
+  } else {
+    0.0
+  };
+  let accuracy = precision - log_abs + shared;
+  let part_accuracy = |log_part: Option<f64>| match log_part {
+    None => f64::INFINITY,
+    Some(l) if accuracy + l <= 0.0 => -l,
+    Some(_) => accuracy,
+  };
+  complex_bigfloat_with_accuracies(
+    re,
+    im,
+    part_accuracy(lx),
+    part_accuracy(ly),
+    cc,
+  )
 }
 
 /// The canonical evaluated form of an arbitrary-precision complex number,
@@ -4398,102 +4923,6 @@ fn complex_bigfloat_expr(
   }
   let re_bf = Expr::BigFloat(bigfloat_to_string(re, None, rm, cc)?, prec_re);
   Ok(plus(vec![re_bf, im_term]))
-}
-
-/// Compute per-component precision markers for a complex function evaluation.
-///
-/// Uses the formula:
-///   accuracy = p + log10(|input|) - log10(|output|)
-///   precision_component = accuracy + log10(|component|)
-///
-/// Computes using BigFloat arithmetic for accuracy, then converts to f64.
-fn compute_complex_precision_markers(
-  in_re: &astro_float::BigFloat,
-  in_im: &astro_float::BigFloat,
-  out_re: &astro_float::BigFloat,
-  out_im: &astro_float::BigFloat,
-  precision: f64,
-  rm: astro_float::RoundingMode,
-  cc: &mut astro_float::Consts,
-) -> Result<(String, String), InterpreterError> {
-  use astro_float::BigFloat;
-  let pbits = 256; // high precision for the log computations
-
-  // |input| = sqrt(in_re^2 + in_im^2)
-  let in_abs_sq =
-    in_re
-      .mul(in_re, pbits, rm)
-      .add(&in_im.mul(in_im, pbits, rm), pbits, rm);
-  let in_abs = in_abs_sq.sqrt(pbits, rm);
-
-  // |output| = sqrt(out_re^2 + out_im^2)
-  let out_abs_sq = out_re.mul(out_re, pbits, rm).add(
-    &out_im.mul(out_im, pbits, rm),
-    pbits,
-    rm,
-  );
-  let out_abs = out_abs_sq.sqrt(pbits, rm);
-
-  // log10(x) = ln(x) / ln(10)
-  let ln10 = BigFloat::from_i32(10, pbits).ln(pbits, rm, cc);
-  let log10_in = in_abs.ln(pbits, rm, cc).div(&ln10, pbits, rm);
-  let log10_out = out_abs.ln(pbits, rm, cc).div(&ln10, pbits, rm);
-  let log10_re = out_re.abs().ln(pbits, rm, cc).div(&ln10, pbits, rm);
-  let log10_im = out_im.abs().ln(pbits, rm, cc).div(&ln10, pbits, rm);
-
-  let p_bf = BigFloat::from_f64(precision, pbits);
-  // accuracy = p + log10(|input|) - log10(|output|)
-  let accuracy = p_bf.add(&log10_in, pbits, rm).sub(&log10_out, pbits, rm);
-
-  // precision_re = accuracy + log10(|re|)
-  let prec_re_bf = accuracy.add(&log10_re, pbits, rm);
-  // precision_im = accuracy + log10(|im|)
-  let prec_im_bf = accuracy.add(&log10_im, pbits, rm);
-
-  // The rule models a function whose output scales like its input (Sin,
-  // Exp near 1 + I). Where it does not (`Log` of a number near 0 has a
-  // large output from a tiny input) it would claim a precision far from the
-  // requested one, even a negative one; the caller then marks both parts
-  // with the requested precision instead.
-  let leading = bigfloat_to_f64_approx(&prec_re_bf)
-    .zip(bigfloat_to_f64_approx(&prec_im_bf))
-    .map(|(a, b)| a.max(b));
-  if !leading.is_some_and(|l| (l - precision).abs() <= 1.0) {
-    return Err(InterpreterError::EvaluationError(
-      "N: precision markers do not apply".into(),
-    ));
-  }
-
-  // Format precision markers directly from BigFloat with f64-like precision
-  // This avoids f64 rounding issues by going from BigFloat → string directly
-  let prec_re_s = format_bigfloat_as_precision_marker(&prec_re_bf, rm, cc)?;
-  let prec_im_s = format_bigfloat_as_precision_marker(&prec_im_bf, rm, cc)?;
-
-  Ok((prec_re_s, prec_im_s))
-}
-
-/// Format a BigFloat as a precision marker string, matching Wolfram's formatting.
-/// Wolfram displays precision markers with ~15-17 significant digits (f64-like precision),
-/// stripping trailing zeros.
-fn format_bigfloat_as_precision_marker(
-  bf: &astro_float::BigFloat,
-  rm: astro_float::RoundingMode,
-  cc: &mut astro_float::Consts,
-) -> Result<String, InterpreterError> {
-  // Format with ~17 significant digits (matching f64 precision)
-  let full_str = bigfloat_to_string(bf, Some(17), rm, cc)?;
-
-  // Parse to f64 and back to get Wolfram-style formatting
-  // Wolfram uses a formatting that shows all distinguishing digits
-  let val: f64 = full_str.trim_end_matches('.').parse().unwrap_or(0.0);
-
-  if val.fract() == 0.0 {
-    Ok(format!("{}.", val as i64))
-  } else {
-    // Use Rust's Debug format which shows the exact f64 representation
-    // with minimum digits to uniquely represent the value
-    Ok(format!("{val:?}"))
-  }
 }
 
 /// Rescale[x, {xmin, xmax}] - rescales x to [0,1]
@@ -4846,6 +5275,86 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Normalize[{0, 0, 0}] => {0, 0, 0}
 /// Norm[v] - Euclidean norm (L2) of a vector
 /// Norm[v, p] - Lp norm
+/// The 1-, 2- or Infinity-norm (or Frobenius norm) of a real vector or
+/// matrix with arbitrary-precision entries and no machine number, as
+/// wolframscript gives it: the norm of the entries' exact values at the
+/// precision `Log10[Max[Abs[v]] / Max[e]]`, with `e` the entries' errors
+/// (`Norm[{3.`20, 4.`30}]` is `5.`20.1249`).
+fn arbitrary_precision_norm(
+  arg: &Expr,
+  p_expr: Option<&Expr>,
+  p_val: Option<f64>,
+  is_infinity: bool,
+) -> Option<Result<Expr, InterpreterError>> {
+  let supported = is_infinity
+    || matches!(p_val, Some(p) if p == 1.0 || p == 2.0)
+    || matches!(p_expr, Some(Expr::String(s)) if s == "Frobenius");
+  if !supported {
+    return None;
+  }
+  let Expr::List(items) = arg else {
+    return None;
+  };
+  let mut entries: Vec<&Expr> = Vec::new();
+  for item in items {
+    match item {
+      Expr::List(row) => entries.extend(row.iter()),
+      other => entries.push(other),
+    }
+  }
+  if entries.iter().any(|e| matches!(e, Expr::List(_))) {
+    return None;
+  }
+  let exact_real = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  if !entries.iter().any(|e| matches!(e, Expr::BigFloat(..)))
+    || !entries
+      .iter()
+      .all(|e| exact_real(e) || matches!(e, Expr::BigFloat(..)))
+  {
+    return None;
+  }
+  let mut max_abs = 0.0f64;
+  let mut max_error_log: Option<f64> = None;
+  for e in &entries {
+    let v = try_eval_to_f64(e)?.abs();
+    max_abs = max_abs.max(v);
+    if let Expr::BigFloat(_, p) = e {
+      // log10 of the entry's error: a zero's tag is its accuracy.
+      let log_error = if v > 0.0 { v.log10() - p } else { -p };
+      max_error_log =
+        Some(max_error_log.map_or(log_error, |m| m.max(log_error)));
+    }
+  }
+  if max_abs == 0.0 || !max_abs.is_finite() {
+    return None;
+  }
+  let precision = max_abs.log10() - max_error_log?;
+  if precision <= 0.0 {
+    return None;
+  }
+  let exact = set_precision_exact(arg);
+  let mut norm_args = vec![exact];
+  if let Some(p) = p_expr {
+    norm_args.push(p.clone());
+  }
+  let exact_norm =
+    match crate::evaluator::evaluate_function_call_ast("Norm", &norm_args) {
+      Ok(v) => v,
+      Err(e) => return Some(Err(e)),
+    };
+  // A norm with no closed form here falls back to the numeric path.
+  if !crate::functions::predicate_ast::is_numeric_q(&exact_norm) {
+    return None;
+  }
+  Some(crate::functions::math_ast::n_ast(&[
+    exact_norm,
+    Expr::Real(precision),
+  ]))
+}
+
 pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -4894,6 +5403,12 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => p_val == Some(f64::INFINITY),
   };
+
+  if let Some(result) =
+    arbitrary_precision_norm(&args[0], p_expr.as_ref(), p_val, is_infinity)
+  {
+    return result;
+  }
 
   // Emit Norm::ptype and leave the call unevaluated for an out-of-range norm
   // parameter (a numeric p < 1 for a vector, or a non-{1,2,Infinity,
@@ -5248,6 +5763,21 @@ pub fn normalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Normalize expects 1 or 2 arguments".into(),
     ));
   }
+  // A real arbitrary-precision vector: its exact values normalized, each at
+  // the precision of its norm (`Normalize[{3.`20, 4.`30}]` is
+  // `{0.6`20.1249, 0.8`20.1249}`).
+  if let Some(Ok(Expr::BigFloat(_, precision))) =
+    arbitrary_precision_norm(&args[0], None, Some(2.0), false)
+    && matches!(&args[0], Expr::List(items)
+      if !items.iter().any(|e| matches!(e, Expr::List(_))))
+  {
+    let exact = set_precision_exact(&args[0]);
+    let unit = crate::evaluator::evaluate_function_call_ast(
+      "Normalize",
+      std::slice::from_ref(&exact),
+    )?;
+    return crate::functions::math_ast::n_ast(&[unit, Expr::Real(precision)]);
+  }
   if let Expr::List(items) = &args[0] {
     if items.is_empty() {
       return Ok(Expr::List(vec![].into()));
@@ -5311,8 +5841,13 @@ pub fn normalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // canonicalization wolframscript applies component-wise
       // (`3/Sqrt[18]` → `1/Sqrt[2]`, `5/Sqrt[70]` → `Sqrt[5/14]`). Built
       // literally the components came out as `3/Sqrt[18]`.
-      let sum_sq: i128 = int_vals.iter().map(|x| x * x).sum();
-      let norm_expr = make_sqrt(Expr::Integer(sum_sq));
+      // Exact: components as large as 2^64 square past the i128 range.
+      let sum_sq: num_bigint::BigInt = int_vals
+        .iter()
+        .map(|x| num_bigint::BigInt::from(*x).pow(2u32))
+        .sum();
+      let norm_expr =
+        make_sqrt(crate::functions::math_ast::bigint_to_expr(sum_sq));
       let result: Vec<Expr> = int_vals
         .iter()
         .map(|x| {
@@ -5445,6 +5980,11 @@ pub fn precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if name == "Infinity" || name == "ComplexInfinity" =>
     {
       Ok(id_expr("Infinity"))
+    }
+    // An arbitrary-precision complex number: |z| over the length of its
+    // error vector, `√(e_x² + e_y²)`.
+    arg if let Some(precision) = bigfloat_complex_precision(arg) => {
+      Ok(Expr::Real(precision))
     }
     Expr::BinaryOp {
       op: BinaryOperator::Divide,
@@ -5749,9 +6289,9 @@ fn try_complex_accuracy(expr: &Expr) -> Option<Expr> {
   let Expr::Real(im_acc) = accuracy_ast(&[im_part]).ok()? else {
     return None;
   };
-  let combined = -((10f64.powf(-2.0 * re_acc) + 10f64.powf(-2.0 * im_acc))
-    .sqrt()
-    .log10());
+  // -log10(Sqrt[10^(-2 a_re) + 10^(-2 a_im)]).
+  let combined =
+    crate::combined_error_digits([2.0 * re_acc, 2.0 * im_acc])? / 2.0;
   Some(Expr::Real(combined))
 }
 
@@ -8212,7 +8752,7 @@ fn bigfloat_erfc_cf(
   // erfc(x) = exp(-x²) / (f * sqrt(π))
   let x2 = x.mul(x, work_bits, rm);
   let neg_x2 = x2.neg();
-  let exp_neg_x2 = neg_x2.exp(work_bits, rm, cc);
+  let exp_neg_x2 = neg_x2.exp_fast(work_bits, rm, cc);
   let pi = cc.pi(work_bits, rm);
   let sqrt_pi = pi.sqrt(work_bits, rm);
   let denom = f.mul(&sqrt_pi, work_bits, rm);
@@ -8372,7 +8912,7 @@ pub(crate) fn owen_t_bigfloat(
   loop {
     let wp = bits + guard;
     let x = h.mul(&h, wp, rm).div(&BigFloat::from_i32(2, wp), wp, rm);
-    let ex = x.neg().exp(wp, rm, cc);
+    let ex = x.neg().exp_fast(wp, rm, cc);
     let a2 = a.mul(a, wp, rm);
     let mut apow = a.clone();
     let mut xterm = ex.clone(); // e^-x x^i / i!
@@ -8612,7 +9152,7 @@ fn exp_integral_family_bigfloat(
         return Err(fail());
       }
       // li(x) = Ei(ln|x| + iπ) for x < 0.
-      let t = x.abs().ln(bits + 128, rm, cc);
+      let t = x.abs().ln_fast(bits + 128, rm, cc);
       let pi = cc.pi(bits + 128, rm);
       Ok(complex_exp_integral_ei(&t, &pi, bits, rm, cc))
     }
@@ -8649,7 +9189,7 @@ pub(crate) fn complex_exp_integral_ei(
     a.mul(a, work_bits, rm)
       .add(&b.mul(b, work_bits, rm), work_bits, rm);
   let abs_z = abs_sq.sqrt(work_bits, rm);
-  let ln_abs_z = abs_z.ln(work_bits, rm, cc);
+  let ln_abs_z = abs_z.ln_fast(work_bits, rm, cc);
   // atan2(b, a) via atan and quadrant adjustment
   let arg_z = {
     let zero = BigFloat::from_i32(0, work_bits);
@@ -8842,7 +9382,8 @@ pub(crate) fn compute_euler_gamma(
   let w = bits + 64;
   let n = (bits as f64 * std::f64::consts::LN_2 / 4.0).ceil() as u64 + 2;
   let n2 = n * n;
-  let mut a = -bigfloat_to_fixed(&BigFloat::from_u64(n, w).ln(w, rm, cc), w);
+  let mut a =
+    -bigfloat_to_fixed(&BigFloat::from_u64(n, w).ln_fast(w, rm, cc), w);
   let mut b = num_bigint::BigInt::from(1) << w;
   let mut u = a.clone();
   let mut v = b.clone();
@@ -8896,7 +9437,7 @@ fn compute_catalan(
   let log_term = three
     .sqrt(w, rm)
     .add(&BigFloat::from_i32(2, w), w, rm)
-    .ln(w, rm, cc);
+    .ln_fast(w, rm, cc);
   cc.pi(w, rm)
     .mul(&log_term, w, rm)
     .add(&three.mul(&sum, w, rm), w, rm)
@@ -8936,13 +9477,13 @@ fn compute_glaisher(
   for k in 2..n {
     let k_bf = BigFloat::from_u64(k, w);
     sum = sum.add(
-      &k_bf.ln(w, rm, cc).div(&k_bf.mul(&k_bf, w, rm), w, rm),
+      &k_bf.ln_fast(w, rm, cc).div(&k_bf.mul(&k_bf, w, rm), w, rm),
       w,
       rm,
     );
   }
   let n_bf = BigFloat::from_u64(n, w);
-  let ln_n = n_bf.ln(w, rm, cc);
+  let ln_n = n_bf.ln_fast(w, rm, cc);
   let n2 = n_bf.mul(&n_bf, w, rm);
   // ∫_N^∞ f = (ln N + 1)/N, plus f(N)/2.
   sum = sum
@@ -8977,10 +9518,10 @@ fn compute_glaisher(
   let two_pi = pi.add(&pi, w, rm);
   let gamma = compute_euler_gamma(w, rm, cc);
   let ln_a = gamma
-    .add(&two_pi.ln(w, rm, cc), w, rm)
+    .add(&two_pi.ln_fast(w, rm, cc), w, rm)
     .div(&BigFloat::from_i32(12, w), w, rm)
     .sub(&zeta_prime_2.div(&two_pi.mul(&pi, w, rm), w, rm), w, rm);
-  ln_a.exp(bits, rm, cc)
+  ln_a.exp_fast(bits, rm, cc)
 }
 
 /// Khinchin's constant K₀ to `bits` bits: a 102-digit literal up to 330 bits,
@@ -9023,7 +9564,7 @@ fn compute_khinchin(
     let factor = (2..=k).take_while(|p| p * p <= k).find(|p| k % p == 0);
     let ln_k = match factor {
       Some(p) => ln_table[p as usize].add(&ln_table[(k / p) as usize], w, rm),
-      None => BigFloat::from_u64(k, w).ln(w, rm, cc),
+      None => BigFloat::from_u64(k, w).ln_fast(w, rm, cc),
     };
     ln_table.push(ln_k);
   }
@@ -9066,7 +9607,7 @@ fn compute_khinchin(
       break;
     }
   }
-  sum.div(&cc.ln_2(w, rm), w, rm).exp(bits, rm, cc)
+  sum.div(&cc.ln_2(w, rm), w, rm).exp_fast(bits, rm, cc)
 }
 
 /// The decimal expansion of the base-b Champernowne constant — the digits
@@ -12070,4 +12611,372 @@ mod compiled_complex_sum_tests {
 /// The binary exponent of a BigFloat (0 for zero).
 fn bf_exponent(x: &astro_float::BigFloat) -> i64 {
   x.exponent().map_or(0, i64::from)
+}
+
+/// How wolframscript propagates the error of an arbitrary-precision complex
+/// argument through a one-argument analytic function.
+#[derive(Clone, Copy, PartialEq)]
+enum ComplexErrorModel {
+  /// First order through the Cauchy–Riemann Jacobian: with `f' = a + b I`
+  /// and part errors `e_x`, `e_y`, the real part is off by
+  /// `|a| e_x + |b| e_y` and the imaginary part by `|b| e_x + |a| e_y`.
+  Jacobian,
+  /// The error `|f'| √(e_x² + e_y²)` split evenly between the parts:
+  /// `|f'| √(e_x² + e_y²) / √2` each.
+  Isotropic,
+}
+
+/// The functions whose arbitrary-precision complex results match
+/// wolframscript's precision tags, and the model each follows. The others
+/// (Tan, the inverse functions, Zeta, Erf, …) compose their tags from
+/// wolframscript's internal steps, which neither model reproduces.
+fn complex_error_model(name: &str) -> Option<ComplexErrorModel> {
+  match name {
+    "Exp" | "Sin" | "Cos" | "Sinh" | "Cosh" => {
+      Some(ComplexErrorModel::Jacobian)
+    }
+    "Log" => Some(ComplexErrorModel::Isotropic),
+    _ => None,
+  }
+}
+
+/// The parts of an arbitrary-precision complex number `x + y I` with at
+/// least one arbitrary-precision part and none of machine precision (which
+/// would make the whole computation a machine one).
+fn bigfloat_complex_parts(arg: &Expr) -> Option<(Expr, Expr)> {
+  let shape = match arg {
+    Expr::FunctionCall { name, .. } => name == "Plus" || name == "Times",
+    Expr::BinaryOp { .. } => true,
+    _ => false,
+  };
+  if !shape {
+    return None;
+  }
+  let (re, im) =
+    crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(
+      arg,
+    )?;
+  let exact = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  let ok = |e: &Expr| exact(e) || matches!(e, Expr::BigFloat(_, p) if *p > 0.0);
+  let inexact = |e: &Expr| matches!(e, Expr::BigFloat(..));
+  if matches!(im, Expr::Integer(0))
+    || !ok(&re)
+    || !ok(&im)
+    || !(inexact(&re) || inexact(&im))
+  {
+    return None;
+  }
+  Some((re, im))
+}
+
+/// The accuracy (-log10 of the absolute error) of one part of a complex
+/// number: `None` for an exact part. A zero part's tag is its accuracy.
+fn part_accuracy(part: &Expr) -> Option<f64> {
+  let Expr::BigFloat(digits, p) = part else {
+    return None;
+  };
+  let magnitude = digits.parse::<f64>().ok()?.abs();
+  if magnitude == 0.0 {
+    Some(*p)
+  } else {
+    Some(*p - magnitude.log10())
+  }
+}
+
+/// The precision of an arbitrary-precision complex number,
+/// `log10(|z| / √(e_x² + e_y²))` with the absolute errors of its parts.
+fn bigfloat_complex_precision(z: &Expr) -> Option<f64> {
+  let (re, im) = bigfloat_complex_parts(z)?;
+  let value = |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e);
+  let (x, y) = (value(&re)?, value(&im)?);
+  let magnitude = x.hypot(y);
+  if magnitude == 0.0 || !magnitude.is_finite() {
+    return None;
+  }
+  let accuracies: Vec<f64> = [part_accuracy(&re), part_accuracy(&im)]
+    .into_iter()
+    .flatten()
+    .collect();
+  let errors: Vec<f64> = accuracies.iter().map(|a| 10f64.powf(-a)).collect();
+  if errors.iter().all(|e| e.is_normal()) {
+    let error = errors.iter().fold(0.0f64, |acc, e| acc.hypot(*e));
+    return Some((magnitude / error).log10());
+  }
+  // Errors past the machine range: -log10(√(Σ 10^(-2 aᵢ))) is
+  // combined(2 aᵢ) / 2.
+  let error_digits =
+    crate::combined_error_digits(accuracies.iter().map(|a| 2.0 * a))? / 2.0;
+  Some(error_digits + magnitude.log10())
+}
+
+/// `name[x + y I]` for an arbitrary-precision complex argument, with the
+/// precision of each part propagated as wolframscript does (see
+/// [`ComplexErrorModel`]). A part smaller than its error is a zero of that
+/// accuracy (`0``19.6`).
+pub(crate) fn bigfloat_complex_function(
+  name: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  use astro_float::RoundingMode;
+  let model = complex_error_model(name)?;
+  let (re, im) = bigfloat_complex_parts(arg)?;
+  let (acc_x, acc_y) = (part_accuracy(&re), part_accuracy(&im));
+  let input_precision = [&re, &im]
+    .iter()
+    .filter_map(|e| match e {
+      Expr::BigFloat(_, p) => Some(*p),
+      _ => None,
+    })
+    .fold(0.0f64, f64::max);
+
+  let rm = RoundingMode::ToEven;
+  let mut cc = astro_consts().ok()?;
+  // Digits beyond the input's: a result can be more precise than its
+  // argument (Sin near a maximum) and its tags are rounded from these.
+  let bits = nominal_bits((input_precision + 30.0).ceil() as usize) + 64;
+  let call = Expr::FunctionCall {
+    name: name.to_string(),
+    args: vec![arg.clone()].into(),
+  };
+  let (u, v) = expr_to_complex_bigfloat(&call, bits, rm, &mut cc).ok()?;
+  if u.is_nan() || v.is_nan() || u.is_inf() || v.is_inf() {
+    return None;
+  }
+
+  // f' at the argument, to machine accuracy.
+  let var = "System`$WoxiComplexArgument";
+  let derivative = crate::functions::calculus_ast::d_ast(&[
+    Expr::FunctionCall {
+      name: name.to_string(),
+      args: vec![Expr::Identifier(var.into())].into(),
+    },
+    Expr::Identifier(var.into()),
+  ])
+  .ok()?;
+  let derivative = crate::syntax::substitute_variable(&derivative, var, arg);
+  let (a, b) = expr_to_complex_bigfloat(&derivative, 128, rm, &mut cc).ok()?;
+  let (a, b) = (bigfloat_to_f64_approx(&a)?, bigfloat_to_f64_approx(&b)?);
+  if !a.is_finite() || !b.is_finite() {
+    return None;
+  }
+  // -log10(|c| 10^-acc) for each term with an error.
+  let term = |c: f64, acc: Option<f64>| match acc {
+    Some(acc) if c != 0.0 => acc - c.abs().log10(),
+    _ => f64::INFINITY,
+  };
+  let (acc_u, acc_v) = match model {
+    ComplexErrorModel::Jacobian => (
+      crate::combined_error_digits([term(a, acc_x), term(b, acc_y)])?,
+      crate::combined_error_digits([term(b, acc_x), term(a, acc_y)])?,
+    ),
+    ComplexErrorModel::Isotropic => {
+      // -log10(|f'| √(e_x² + e_y²) / √2).
+      let error_vector = crate::combined_error_digits(
+        [acc_x, acc_y].into_iter().flatten().map(|acc| 2.0 * acc),
+      )? / 2.0;
+      let acc = error_vector - a.hypot(b).log10() + 0.5 * 2f64.log10();
+      (acc, acc)
+    }
+  };
+
+  Some(complex_bigfloat_with_accuracies(
+    &u, &v, acc_u, acc_v, &mut cc,
+  ))
+}
+
+/// The complex number `u + v I` whose parts have the given accuracies
+/// (-log10 of their absolute errors). A part smaller than its error is a
+/// zero of that accuracy (`0``19.6`).
+pub(crate) fn complex_bigfloat_with_accuracies(
+  u: &astro_float::BigFloat,
+  v: &astro_float::BigFloat,
+  acc_u: f64,
+  acc_v: f64,
+  cc: &mut astro_float::Consts,
+) -> Result<Expr, InterpreterError> {
+  let rm = astro_float::RoundingMode::ToEven;
+  let part = |value: &astro_float::BigFloat,
+              accuracy: f64,
+              cc: &mut astro_float::Consts| {
+    let magnitude = bigfloat_to_f64_approx(value).map_or(0.0, f64::abs);
+    let precision = if magnitude > 0.0 {
+      accuracy + magnitude.log10()
+    } else {
+      0.0
+    };
+    if precision <= 0.0 {
+      return Ok(Expr::BigFloat("0".into(), accuracy));
+    }
+    let precision = crate::clamp_to_precision_bounds(precision);
+    // The value rounded to wolframscript's limb grid below the binary
+    // point, as `N` rounds it, so the digits shown are the ones it shows.
+    let limbs = wl_fraction_limbs(value, precision);
+    let value = if limbs > 0 {
+      value.round(64 * limbs as usize, rm)
+    } else {
+      value.clone()
+    };
+    let digits = wl_fraction_digits(&value, precision);
+    bigfloat_to_string(&value, Some(digits), rm, cc)
+      .map(|s| Expr::BigFloat(s, precision))
+  };
+  // An exact zero part (no error) is left out.
+  let exact_zero = |value: &astro_float::BigFloat, accuracy: f64| {
+    value.is_zero() && accuracy.is_infinite()
+  };
+  if exact_zero(v, acc_v) {
+    return part(u, acc_u, cc);
+  }
+  let im_term = times(vec![part(v, acc_v, cc)?, id_expr("I")]);
+  if exact_zero(u, acc_u) {
+    return Ok(im_term);
+  }
+  Ok(plus(vec![part(u, acc_u, cc)?, im_term]))
+}
+
+/// An inverse trigonometric or hyperbolic function of an arbitrary-precision
+/// real `x` off its real domain (`ArcSin[3`20]`, `ArcCosh[0.5`20]`), whose
+/// value is complex: one part is computed and carries its first order error
+/// `|f'(x)| e_x`, the other, if any, is an exact multiple of `Pi/2`
+/// numericized the way an arbitrary-precision sum numericizes an exact
+/// term: at that accuracy plus `$MachinePrecision + Log10[2]`.
+pub(crate) fn bigfloat_inverse_off_domain(
+  name: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  use astro_float::{BigFloat, RoundingMode};
+  let Expr::BigFloat(digits, prec) = arg else {
+    return None;
+  };
+  if !matches!(
+    name,
+    "ArcSin"
+      | "ArcCos"
+      | "ArcCosh"
+      | "ArcTanh"
+      | "ArcSec"
+      | "ArcCsc"
+      | "ArcCoth"
+      | "ArcSech"
+  ) || *prec <= 0.0
+  {
+    return None;
+  }
+  let x: f64 = digits.parse().ok()?;
+  if !x.is_finite() {
+    return None;
+  }
+  let rm = RoundingMode::ToEven;
+  let mut cc = astro_consts().ok()?;
+  let bits = nominal_bits((*prec).ceil() as usize + 30) + 128;
+  let xb = parse_bigfloat_digits(digits, bits, rm, &mut cc);
+  if xb.is_zero() {
+    return None;
+  }
+  let negative = xb.is_negative();
+  let ab = xb.abs();
+  let one = BigFloat::from_i32(1, bits);
+  // |x| against 1; at ±1 itself the functions have their own rules.
+  let big = match ab.cmp(&one)? {
+    0 => return None,
+    c => c > 0,
+  };
+  // Off the real domain: |x| > 1 for ArcSin, ArcCos, ArcTanh; |x| < 1 for
+  // ArcSec, ArcCsc, ArcCoth; x < 1 for ArcCosh; outside (0, 1] for ArcSech.
+  let off = match name {
+    "ArcSin" | "ArcCos" | "ArcTanh" => big,
+    "ArcSec" | "ArcCsc" | "ArcCoth" => !big,
+    "ArcCosh" => negative || !big,
+    _ => negative || big,
+  };
+  if !off {
+    return None;
+  }
+  let a = x.abs();
+  let s = if negative { -1.0 } else { 1.0 };
+  let acosh = |v: &BigFloat, cc: &mut astro_float::Consts| {
+    // ln(v + sqrt(v^2 - 1)) for v > 1
+    let r = v.mul(v, bits, rm).sub(&one, bits, rm).sqrt(bits, rm);
+    v.add(&r, bits, rm).ln_fast(bits, rm, cc)
+  };
+  let atanh = |v: &BigFloat, cc: &mut astro_float::Consts| {
+    // ln((1 + v)/(1 - v))/2 for |v| < 1
+    let q = one
+      .add(v, bits, rm)
+      .div(&one.sub(v, bits, rm), bits, rm)
+      .ln_fast(bits, rm, cc);
+    q.div(&BigFloat::from_i32(2, bits), bits, rm)
+  };
+  let pi = cc.pi(bits, rm);
+  let half_pi = pi.div(&BigFloat::from_i32(2, bits), bits, rm);
+  // ArcCos[t] for |t| < 1, as Pi/2 - ArcTan[t/Sqrt[1 - t^2]].
+  let acos = |t: &BigFloat, cc: &mut astro_float::Consts| {
+    let r = one.sub(&t.mul(t, bits, rm), bits, rm).sqrt(bits, rm);
+    half_pi.sub(&t.div(&r, bits, rm).atan(bits, rm, cc), bits, rm)
+  };
+  let recip = one.div(&ab, bits, rm);
+  let signed = |v: BigFloat, sign: f64| if sign < 0.0 { v.neg() } else { v };
+  // (real part, imaginary part), each with whether it is the exact
+  // constant; `None` for an exact zero part.
+  type Part = Option<(BigFloat, bool)>;
+  let (re, im): (Part, Part) = match name {
+    "ArcSin" => (
+      Some((signed(half_pi.clone(), s), true)),
+      Some((signed(acosh(&ab, &mut cc), -s), false)),
+    ),
+    "ArcCsc" => (
+      Some((signed(half_pi.clone(), s), true)),
+      Some((signed(acosh(&recip, &mut cc), -s), false)),
+    ),
+    "ArcCos" if !negative => (None, Some((acosh(&ab, &mut cc), false))),
+    "ArcCos" => (Some((pi, true)), Some((acosh(&ab, &mut cc).neg(), false))),
+    "ArcSec" if !negative => (None, Some((acosh(&recip, &mut cc), false))),
+    "ArcSec" => (
+      Some((pi, true)),
+      Some((acosh(&recip, &mut cc).neg(), false)),
+    ),
+    // i ArcCos[x] inside (-1, 1).
+    "ArcCosh" if !big => (None, Some((acos(&xb, &mut cc), false))),
+    "ArcCosh" => (Some((acosh(&ab, &mut cc), false)), Some((pi, true))),
+    // ArcSech[x] = ArcCosh[1/x].
+    "ArcSech" if big => {
+      (None, Some((acos(&one.div(&xb, bits, rm), &mut cc), false)))
+    }
+    "ArcSech" => (Some((acosh(&recip, &mut cc), false)), Some((pi, true))),
+    "ArcTanh" => (
+      Some((signed(atanh(&recip, &mut cc), s), false)),
+      Some((signed(half_pi.clone(), -s), true)),
+    ),
+    _ => (
+      // ArcCoth
+      Some((signed(atanh(&ab, &mut cc), s), false)),
+      Some((signed(half_pi.clone(), -s), true)),
+    ),
+  };
+  // Accuracy of the computed part: that of x less log10 |f'(x)|.
+  let acc_x = prec - a.log10();
+  // log10 |1 - x^2|, which cancels near |x| = 1.
+  let gap = bigfloat_log10_abs(&one.sub(&xb.mul(&xb, bits, rm), bits, rm))?;
+  let acc_computed = acc_x
+    + match name {
+      "ArcTanh" | "ArcCoth" => gap,
+      "ArcSec" | "ArcCsc" | "ArcSech" => a.log10() + 0.5 * gap,
+      _ => 0.5 * gap,
+    };
+  let acc_constant =
+    acc_computed + MACHINE_PRECISION_DIGITS + std::f64::consts::LOG10_2;
+  let zero = BigFloat::from_i32(0, bits);
+  let unpack = |p: Part| match p {
+    None => (zero.clone(), f64::INFINITY),
+    Some((v, true)) => (v, acc_constant),
+    Some((v, false)) => (v, acc_computed),
+  };
+  let (u, acc_u) = unpack(re);
+  let (v, acc_v) = unpack(im);
+  Some(complex_bigfloat_with_accuracies(
+    &u, &v, acc_u, acc_v, &mut cc,
+  ))
 }

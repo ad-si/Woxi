@@ -1318,6 +1318,15 @@ pub fn emit_message_with(name: &str, build: impl FnOnce() -> String) {
   emit_message(&build());
 }
 
+/// Whether a message `Head::tag` would go nowhere if emitted now: it is
+/// `Off`, dropped, or past its three `General::stop` repetitions. Its text
+/// then need not be laid out (see [`crate::syntax::format_message_pieces`]).
+pub(crate) fn message_name_is_suppressed(name: &str) -> bool {
+  message_name_is_off(name)
+    || message_name_is_dropped(name)
+    || (message_stop_count(name) >= 3 && !message_is_off("General::stop: "))
+}
+
 /// Whether `Off` covers a `Head::tag`, without a message to scan. Mirrors
 /// the tag matching in [`message_is_off`], including `Off[General::tag]`
 /// standing in for every symbol's `tag`.
@@ -2283,6 +2292,22 @@ pub(crate) fn clamp_to_precision_bounds(prec: f64) -> f64 {
   } else {
     prec
   }
+}
+
+/// `-log10(Σ 10^-dᵢ)`: the digits left when errors of 10^-dᵢ add up, for
+/// any magnitude of the dᵢ (10^-d underflows past 308 digits, and a sum of
+/// zeros read as infinite precision). Infinite dᵢ contribute nothing;
+/// `None` when every one is infinite or there are none.
+pub(crate) fn combined_error_digits(
+  digits: impl IntoIterator<Item = f64>,
+) -> Option<f64> {
+  let digits: Vec<f64> = digits.into_iter().filter(|d| d.is_finite()).collect();
+  let least = digits.iter().copied().fold(f64::INFINITY, f64::min);
+  if !least.is_finite() {
+    return None;
+  }
+  let scaled: f64 = digits.iter().map(|d| 10f64.powf(least - d)).sum();
+  Some(least - scaled.log10())
 }
 
 /// Report a `$RecursionLimit` overrun the way wolframscript does and raise
@@ -8519,8 +8544,14 @@ pub(crate) fn bigfloat_shown_digits(digits: &str, prec: f64) -> usize {
     }
     _ => 1.0,
   };
-  ((prec - mantissa.log10() - 1e-9).ceil() as i64).max(1) as usize
+  // Capped: a held literal such as `1.5`10^21` claims more figures than
+  // any display could pad to (the allocation would abort the process).
+  ((prec - mantissa.log10() - 1e-9).ceil() as i64).clamp(1, MAX_SHOWN_DIGITS)
+    as usize
 }
+
+/// The most figures a typeset arbitrary-precision number is padded to.
+const MAX_SHOWN_DIGITS: i64 = 1 << 20;
 
 /// Convert a single numeric token in Wolfram backtick notation to its typeset
 /// notebook display form. Returns `None` when `token` is not a number with a

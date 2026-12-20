@@ -1253,23 +1253,47 @@ fn numeric_complex_coefficients(
   poly: &Expr,
   var: &str,
 ) -> Option<Vec<(f64, f64)>> {
-  let expanded = expand_and_combine(poly);
-  let degree = max_power_int(&expanded, var)?.max(0) as usize;
-  let terms = collect_additive_terms(&expanded);
-  let mut coeffs = vec![(0.0f64, 0.0f64); degree + 1];
-  for (d, slot) in coeffs.iter_mut().enumerate() {
-    for term in &terms {
-      if let Some(c) = extract_coefficient_of_power(term, var, d as i128) {
-        let c = simplify(c);
-        let (re, im) = try_eval_to_f64(&c)
-          .map(|v| (v, 0.0))
-          .or_else(|| try_extract_complex_float(&c))?;
-        slot.0 += re;
-        slot.1 += im;
-      }
+  dense_numeric_coefficients(&expand_and_combine(poly), var)
+}
+
+/// The numeric coefficients (index = degree, complex as `(re, im)`) of the
+/// expanded polynomial `expanded` in `var`, one pass over its terms. `None`
+/// when a term is not a number times a power of `var` or its degree is
+/// beyond [`super::simplify::MAX_DENSE_DEGREE`] (`x^(10^20)` has no dense
+/// coefficient list).
+fn dense_numeric_coefficients(
+  expanded: &Expr,
+  var: &str,
+) -> Option<Vec<(f64, f64)>> {
+  let terms = collect_additive_terms(expanded);
+  let mut by_degree: Vec<(usize, (f64, f64))> = Vec::with_capacity(terms.len());
+  let mut degree = 0usize;
+  for term in &terms {
+    let d = max_power_int(term, var)?;
+    if !(0..=super::simplify::MAX_DENSE_DEGREE).contains(&d) {
+      return None;
     }
+    let c = simplify(extract_coefficient_of_power(term, var, d)?);
+    let value = try_eval_to_f64(&c)
+      .map(|v| (v, 0.0))
+      .or_else(|| try_extract_complex_float(&c))?;
+    degree = degree.max(d as usize);
+    by_degree.push((d as usize, value));
+  }
+  let mut coeffs = vec![(0.0f64, 0.0f64); degree + 1];
+  for (d, (re, im)) in by_degree {
+    coeffs[d].0 += re;
+    coeffs[d].1 += im;
   }
   Some(coeffs)
+}
+
+/// [`dense_numeric_coefficients`] when every coefficient is real.
+fn dense_real_coefficients(expanded: &Expr, var: &str) -> Option<Vec<f64>> {
+  dense_numeric_coefficients(expanded, var)?
+    .into_iter()
+    .map(|(re, im)| (im == 0.0).then_some(re))
+    .collect()
 }
 
 fn complex_number_expr(re: f64, im: f64) -> Expr {
@@ -1998,19 +2022,19 @@ fn try_nsolve_pure_power(
     _ => return None,
   };
   let expanded = expand_and_combine(&poly);
-  let terms = collect_additive_terms(&expanded);
-  let degree = max_power_int(&expanded, &var)? as usize;
+  let degree = max_power_int(&expanded, &var)?;
   if degree < 3 {
     return None;
   }
-  let mut coeffs_f64 = vec![0.0f64; degree + 1];
-  for (d, slot) in coeffs_f64.iter_mut().enumerate() {
-    for term in &terms {
-      if let Some(c) = extract_coefficient_of_power(term, &var, d as i128) {
-        *slot += try_eval_to_f64(&simplify(c))?;
-      }
-    }
+  // One rule per root: x^(2^63) == 2 has more roots than fit in memory.
+  if let Err(err) = crate::evaluator::reserve_memory(
+    (degree as u128 + 1)
+      .saturating_mul(4 * std::mem::size_of::<Expr>() as u128),
+  ) {
+    return Some(Err(err));
   }
+  let degree = degree as usize;
+  let coeffs_f64 = dense_real_coefficients(&expanded, &var)?;
   if coeffs_f64[1..degree].iter().any(|c| *c != 0.0) {
     return None;
   }
@@ -2538,6 +2562,10 @@ fn roots_in_own_order(poly: &Expr, var: &str) -> Option<Vec<Expr>> {
         Some((base, Expr::Integer(n))) if (2..=64).contains(n) => {
           (base.clone(), *n as usize)
         }
+        // A higher power is left to Solve: taken as a factor of
+        // multiplicity 1 it came straight back here, recursing until the
+        // stack overflowed (`Roots[(x - 1)^70 == 0, x]`).
+        Some((_, Expr::Integer(n))) if *n > 64 => return None,
         _ => (factor.clone(), 1),
       };
       for root in of(&base)? {
@@ -2799,24 +2827,13 @@ pub fn nroots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => expanded_raw,
     }
   };
-  let terms = collect_additive_terms(&expanded);
-  let degree = match max_power_int(&expanded, &var) {
-    Some(d) if d >= 1 => d as usize,
-    _ => return Ok(unevaluated()),
-  };
-
   // Numeric f64 coefficients (index = degree).
-  let mut coeffs = vec![0.0f64; degree + 1];
-  for d in 0..=degree {
-    for term in &terms {
-      if let Some(c) = extract_coefficient_of_power(term, &var, d as i128) {
-        let val = try_eval_to_f64(&simplify(c));
-        match val {
-          Some(v) => coeffs[d] += v,
-          None => return Ok(unevaluated()),
-        }
-      }
-    }
+  let Some(coeffs) = dense_real_coefficients(&expanded, &var) else {
+    return Ok(unevaluated());
+  };
+  let degree = coeffs.len() - 1;
+  if degree == 0 {
+    return Ok(unevaluated());
   }
   if coeffs[degree].abs() < 1e-300 {
     return Ok(unevaluated());
@@ -2928,18 +2945,8 @@ fn accurate_exact_roots(
 /// The coefficients of a polynomial in `var` as f64 (index = degree), or
 /// None when one is not a number.
 fn polynomial_f64_coefficients(poly: &Expr, var: &str) -> Option<Vec<f64>> {
-  let expanded = expand_and_combine(poly);
-  let degree = max_power_int(&expanded, var).filter(|d| *d >= 1)? as usize;
-  let terms = collect_additive_terms(&expanded);
-  let mut coeffs = vec![0.0f64; degree + 1];
-  for (d, slot) in coeffs.iter_mut().enumerate() {
-    for term in &terms {
-      if let Some(c) = extract_coefficient_of_power(term, var, d as i128) {
-        *slot += try_eval_to_f64(&simplify(c))?;
-      }
-    }
-  }
-  Some(coeffs)
+  dense_real_coefficients(&expand_and_combine(poly), var)
+    .filter(|coeffs| coeffs.len() >= 2)
 }
 
 /// The roots of `a x^2 + b x + c` the way wolframscript computes them for
@@ -7196,6 +7203,11 @@ fn solve_by_isolating_power(eq: &Expr, var: &str) -> Option<Expr> {
   let mut found = Vec::new();
   powers(&g, var, &mut found);
   let (power, base, n) = found.first().copied()?;
+  // A power of the bare variable isolates to the very same equation in a
+  // fresh symbol, which would come back here without end.
+  if matches!(base, Expr::Identifier(v) if v == var) {
+    return None;
+  }
   let u = id_expr("Woxi`IsolatedPower");
   let replaced = eval(call(
     "ReplaceAll",
@@ -9923,6 +9935,12 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(result) = try_solve_exponential_polynomial(&expanded, var) {
       return result;
     }
+    return Ok(unevaluated("Solve", args));
+  }
+
+  // Past the dense degrees (`x^(2^63)`) there is no coefficient list to
+  // read, and walking every power would never end.
+  if degree > super::simplify::MAX_DENSE_DEGREE {
     return Ok(unevaluated("Solve", args));
   }
 
@@ -14303,7 +14321,10 @@ fn solve_with_parameter_symbols(
   if calls.is_empty() {
     return None;
   }
-  calls.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+  crate::functions::list_helpers_ast::sort_by_tolerant(
+    &mut calls,
+    crate::functions::list_helpers_ast::sorting::canonical_cmp,
+  );
   let symbols: Vec<Expr> = (0..calls.len())
     .map(|i| Expr::Identifier(format!("WoxiSolveParameter{i}")))
     .collect();
@@ -16434,26 +16455,9 @@ fn transcendental_root_ast(arg: &Expr) -> Result<Expr, InterpreterError> {
 /// polynomial `poly` in `var`, or `None` when one is not numeric or the
 /// leading one vanishes.
 pub(crate) fn inexact_poly_coeffs(poly: &Expr, var: &str) -> Option<Vec<f64>> {
-  let degree = match max_power_int(poly, var) {
-    Some(d) if d >= 1 => d as usize,
-    _ => return None,
-  };
-  let terms = collect_additive_terms(poly);
-  let mut coeffs = vec![0.0f64; degree + 1];
-  for term in &terms {
-    let mut matched = false;
-    for (d, slot) in coeffs.iter_mut().enumerate() {
-      if let Some(c) = extract_coefficient_of_power(term, var, d as i128) {
-        *slot += try_eval_to_f64(&simplify(c))?;
-        matched = true;
-        break;
-      }
-    }
-    if !matched {
-      return None;
-    }
-  }
-  (coeffs[degree] != 0.0 && coeffs.iter().all(|c| c.is_finite()))
+  let coeffs = dense_real_coefficients(poly, var)?;
+  let degree = coeffs.len() - 1;
+  (degree >= 1 && coeffs[degree] != 0.0 && coeffs.iter().all(|c| c.is_finite()))
     .then_some(coeffs)
 }
 
@@ -19979,23 +19983,76 @@ fn optimize_parametric_quadratic(
 /// every entry is a valid variable (or the spec is an empty list, which is
 /// handled separately).
 pub(crate) fn minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
-  // A symbol or an indexed variable `x[1]`, but no number: `Infinity`, `I`
-  // and an exact rational or complex number are not variables.
-  fn is_valid_var(item: &Expr) -> bool {
-    match item {
-      Expr::Identifier(s) => !matches!(
-        s.as_str(),
-        "Infinity" | "ComplexInfinity" | "Indeterminate" | "I"
-      ),
-      Expr::FunctionCall { name, .. } => {
-        !matches!(name.as_str(), "Rational" | "Complex" | "DirectedInfinity")
-      }
-      _ => false,
-    }
+  first_invalid_optimization_var(expr, false)
+}
+
+/// Whether `item` can be an optimization variable. A symbol, an indexed
+/// variable `x[1]`, `Subscript[x, 1]` or any other inert call is one; a
+/// number (`Pi`, `I`, `1/2`), a string, an infinity, and an arithmetic,
+/// logical, relational, rule or list form (`q x`, `-x`, `Sqrt[x]`,
+/// `x == 1`, `x -> 1`, `{x}`) is not (`Minimize::ivar`). The numerical
+/// optimizers also refuse a call of a numeric function (`Sin[x]`,
+/// `Gamma[x]`, `Max[x, y]`) and an `Interval`; all wolframscript-verified.
+fn is_valid_optimization_var(item: &Expr, numerical: bool) -> bool {
+  if crate::functions::predicate_ast::is_numeric_q(item) {
+    return false;
   }
+  match item {
+    Expr::Identifier(s) => !matches!(
+      s.as_str(),
+      "Infinity" | "ComplexInfinity" | "Indeterminate" | "I"
+    ),
+    Expr::FunctionCall { name, .. } => {
+      !matches!(
+        name.as_str(),
+        "Rational"
+          | "Complex"
+          | "DirectedInfinity"
+          | "Plus"
+          | "Times"
+          | "Power"
+          | "Not"
+          | "And"
+          | "Or"
+          | "Xor"
+          | "Nand"
+          | "Nor"
+          | "Implies"
+          | "Equivalent"
+          | "Equal"
+          | "Unequal"
+          | "Less"
+          | "LessEqual"
+          | "Greater"
+          | "GreaterEqual"
+          | "Inequality"
+          | "Rule"
+          | "RuleDelayed"
+          | "List"
+      ) && !(numerical
+        && (name == "Interval"
+          || crate::functions::predicate_ast::is_numeric_function(name)))
+    }
+    Expr::BinaryOp { op, .. } => {
+      matches!(
+        op,
+        BinaryOperator::StringJoin | BinaryOperator::Alternatives
+      )
+    }
+    Expr::CurriedCall { .. } => true,
+    _ => false,
+  }
+}
+
+fn first_invalid_optimization_var(
+  expr: &Expr,
+  numerical: bool,
+) -> Option<&Expr> {
   match expr {
-    Expr::List(items) => items.iter().find(|it| !is_valid_var(it)),
-    _ if !is_valid_var(expr) => Some(expr),
+    Expr::List(items) => items
+      .iter()
+      .find(|it| !is_valid_optimization_var(it, numerical)),
+    _ if !is_valid_optimization_var(expr, numerical) => Some(expr),
     _ => None,
   }
 }
@@ -20007,11 +20064,11 @@ pub(crate) fn numeric_minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
     Expr::List(items) if is_single_region_spec(items) => None,
     Expr::List(items) => items.iter().find_map(|it| match it {
       Expr::List(spec) if (2..=4).contains(&spec.len()) => {
-        minimize_first_invalid_var(&spec[0])
+        first_invalid_optimization_var(&spec[0], true)
       }
-      other => minimize_first_invalid_var(other),
+      other => first_invalid_optimization_var(other, true),
     }),
-    _ => minimize_first_invalid_var(expr),
+    _ => first_invalid_optimization_var(expr, true),
   }
 }
 
@@ -20604,39 +20661,7 @@ fn reduce_fraction(n: i128, d: i128) -> (i128, i128) {
 /// Returns Some(coeffs) where coeffs[i] = coefficient of var^i.
 /// Returns None if not a polynomial with integer coefficients.
 fn minimize_extract_int_coeffs(poly: &Expr, var: &str) -> Option<Vec<i128>> {
-  let expanded = expand_and_combine(poly);
-  // A negative max power means a Laurent/rational expression (e.g. 1/x^2), not
-  // a plain polynomial; bail out (also avoids `degree + 1` overflowing when the
-  // sentinel -1 is cast to usize).
-  let degree_raw = max_power_int(&expanded, var)?;
-  if degree_raw < 0 {
-    return None;
-  }
-  let degree = degree_raw as usize;
-  let terms = collect_additive_terms(&expanded);
-  // Pre-check: ensure all terms are polynomial in var. A negative power is
-  // either the sentinel -1 (var appears non-polynomially, e.g. E^x, Sin[x]) or
-  // a genuine negative exponent (x^-2); neither is a plain polynomial.
-  for term in &terms {
-    let (power, _) = term_var_power_and_coeff(term, var);
-    if power < 0 {
-      return None;
-    }
-  }
-  let mut coeffs = vec![0i128; degree + 1];
-  for d in 0..=degree {
-    let mut sum = 0i128;
-    for term in &terms {
-      if let Some(c) = extract_coefficient_of_power(term, var, d as i128) {
-        match c {
-          Expr::Integer(n) => sum += n,
-          _ => return None, // non-integer coefficient
-        }
-      }
-    }
-    coeffs[d] = sum;
-  }
-  Some(coeffs)
+  super::simplify::extract_poly_coeffs(&expand_and_combine(poly), var)
 }
 
 /// Check if a polynomial f in var is bounded below.
@@ -27234,7 +27259,7 @@ fn nminimize_ast_checked(
     return nminimize_ast_checked(&reduced, maximize);
   }
   if positional.len() == 2
-    && let Some(bad) = minimize_first_invalid_var(&positional[1])
+    && let Some(bad) = numeric_minimize_first_invalid_var(&positional[1])
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{func_name}::ivar: "),
