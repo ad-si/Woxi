@@ -18963,11 +18963,10 @@ pub fn try_around_unary(
   Some(Ok(make_around_general(fa, m, p, ar.asym)))
 }
 
-/// Structurally complex: the expression mentions the imaginary unit, even
-/// when its numeric imaginary part works out to `0.` (as in `0.5 + 0.*I`).
-/// Such operands must still numericize in the complex power path of
-/// `power_two` — the zero imaginary part alone is no reason to leave
-/// `E^(0.5 + 0.*I)` symbolic.
+/// The sum of `terms` with its exact numeric terms that are not Gaussian
+/// rationals numericized beside its arbitrary-precision numbers, and the
+/// numbers summed to one (see the call in `plus_ast`); `None` when that
+/// does not apply.
 fn sum_numericizing_exact_terms(
   terms: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
@@ -19061,7 +19060,7 @@ fn needs_numericizing(e: &Expr) -> bool {
         "Times" => args.iter().all(gaussian_rational),
         _ => false,
       },
-      _ => false,
+      _ => crate::functions::math_ast::try_extract_complex_exact(e).is_some(),
     }
   }
   fn inexact(e: &Expr) -> bool {
@@ -19106,6 +19105,11 @@ fn least_bigfloat_accuracy(terms: &[Expr]) -> Option<f64> {
   least
 }
 
+/// Structurally complex: the expression mentions the imaginary unit, even
+/// when its numeric imaginary part works out to `0.` (as in `0.5 + 0.*I`).
+/// Such operands must still numericize in the complex power path of
+/// `power_two` — the zero imaginary part alone is no reason to leave
+/// `E^(0.5 + 0.*I)` symbolic.
 pub(crate) fn contains_imaginary_unit(e: &Expr) -> bool {
   match e {
     Expr::Identifier(name) => name == "I",

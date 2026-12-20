@@ -20410,3 +20410,58 @@ mod complex_values_at_a_precision {
     );
   }
 }
+
+/// Mod of arbitrary-precision reals carries the error through
+/// m - n Floor[m/n] instead of falling back to machine numbers.
+mod mod_of_arbitrary_precision_reals {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn keeps_arbitrary_precision() {
+    assert_eq!(eval("Mod[6.7`20, 2]"), "0.7`19.01902323731343");
+    assert_eq!(eval("Mod[-6.7`20, 2]"), "1.3`19.28786854960601");
+    assert_eq!(eval("Mod[6.7`20, 2, 1]"), "2.7`19.60528896145816");
+    assert_eq!(
+      eval("Mod[3.7`20 + E, 2]"),
+      "0.41828182845904523536028747135266249776`19.053267273740065"
+    );
+    // Only the integer part is known: a zero of negative accuracy.
+    assert_eq!(eval("Mod[1.`20*^30, 7]"), "0``-10.");
+    // A machine number still makes the result machine.
+    assert_eq!(eval("Mod[6.7`20, 2.]"), "0.7000000000000002");
+  }
+
+  #[test]
+  fn gaussian_operands() {
+    assert_eq!(eval("Mod[6.7`20 + 2 I, 2]"), "0.7`19.01902323731343");
+  }
+}
+
+/// An exact Gaussian rational stays exact beside an arbitrary-precision
+/// real (regression: `6.7`20 + 2 I` numericized the `2 I`).
+mod exact_imaginary_beside_arbitrary_precision {
+  use super::*;
+
+  #[test]
+  fn stays_exact() {
+    clear_state();
+    assert_eq!(
+      interpret("FullForm[6.7`20 + 2 I]").unwrap(),
+      "FullForm[6.7`20. + 2*I]"
+    );
+    assert_eq!(
+      interpret("FullForm[6.7`20 + 1/2 I]").unwrap(),
+      "FullForm[6.7`20. + I/2]"
+    );
+    assert_eq!(interpret("(6.7`20 + 2 I) - 3 I").unwrap(), "6.7`20. - I");
+    assert_eq!(
+      interpret("(1.5`20 + 2 I) + (1.5`20 - 2 I)").unwrap(),
+      "3.`20."
+    );
+  }
+}
