@@ -6612,7 +6612,9 @@ fn simplify_expr_with_together(expr: &Expr) -> Expr {
           a
         },
       );
-      let g_den = coeffs.iter().map(|(_, d)| *d).fold(1i128, |a, b| {
+      // The lcm of the denominators; None when it leaves i128, and then
+      // so would every product the costing below forms with it.
+      let g_den = coeffs.iter().map(|(_, d)| *d).try_fold(1i128, |a, b| {
         let g = {
           let (mut x, mut y) = (a.abs(), b.abs());
           while y != 0 {
@@ -6622,11 +6624,13 @@ fn simplify_expr_with_together(expr: &Expr) -> Expr {
           }
           x.max(1)
         };
-        (a / g) * b
+        (a / g).checked_mul(b)
       });
       let all_negative = coeffs.iter().all(|(n, _)| *n < 0);
       let content = if all_negative { -g_num } else { g_num };
-      if g_num > 1 || g_den > 1 {
+      if let Some(g_den) = g_den
+        && (g_num > 1 || g_den > 1)
+      {
         let content_expr = Expr::Integer(content);
         let divisor = if g_den == 1 {
           Expr::Integer(content)
@@ -6673,10 +6677,13 @@ fn simplify_expr_with_together(expr: &Expr) -> Expr {
             Some(parsed) => {
               let has_const = parsed.iter().any(|&(_, _, e)| e == 0);
               let plain_cost = quotient_cost::sc_sum(&parsed);
-              let divided_terms: Vec<(i128, i128, i128)> = parsed
+              // A cofactor coefficient past i128 makes the extracted form
+              // uncostable here; it then never wins.
+              let divided_terms: Option<Vec<(i128, i128, i128)>> = parsed
                 .iter()
                 .map(|&(n, d, e)| {
-                  let (mut nn, mut dd) = (n * g_den, d * content);
+                  let (mut nn, mut dd) =
+                    (n.checked_mul(g_den)?, d.checked_mul(content)?);
                   let g = {
                     let (mut a, mut b) = (nn.abs(), dd.abs());
                     while b != 0 {
@@ -6692,15 +6699,12 @@ fn simplify_expr_with_together(expr: &Expr) -> Expr {
                     nn = -nn;
                     dd = -dd;
                   }
-                  (nn, dd, e)
+                  Some((nn, dd, e))
                 })
                 .collect();
-              let extracted_cost = quotient_cost::sc_quotient(
-                (content, g_den),
-                &divided_terms,
-                None,
-                None,
-              );
+              let extracted_cost = divided_terms.map_or(i64::MAX, |dt| {
+                quotient_cost::sc_quotient((content, g_den), &dt, None, None)
+              });
               has_const && content > 0 && extracted_cost < plain_cost
             }
             // Radical/transcendental sums follow the exact SimplifyCount:
@@ -6726,7 +6730,11 @@ fn simplify_expr_with_together(expr: &Expr) -> Expr {
               let best_cost = wl_simplify_count(&best);
               let all_unit = coeffs
                 .iter()
-                .all(|(n, d)| n.abs() * g_den == d.abs() * g_num);
+                // Both n/d and g_num/g_den are in lowest terms.
+                .all(|(n, d)| {
+                  n.unsigned_abs() == g_num.unsigned_abs()
+                    && d.unsigned_abs() == g_den.unsigned_abs()
+                });
               let all_sqrt =
                 terms.iter().all(|t| term_sqrt_radicand(t).is_some());
               let first_negative = coeffs.first().is_some_and(|(n, _)| *n < 0);
@@ -6750,6 +6758,10 @@ fn simplify_expr_with_together(expr: &Expr) -> Expr {
             && let Some(parsed) = parse_neg_power_mono_sum(&terms)
             && let Some(k) = parsed.iter().map(|&(_, _, e)| e).min()
             && k < 0
+            // The cofactors -n·g_den/d must stay machine-sized.
+            && parsed.iter().all(|&(n, _, _)| {
+              n.checked_neg().and_then(|m| m.checked_mul(g_den)).is_some()
+            })
           {
             // All-negative neg-power sums recombine over the common
             // x^(-k). With UNIT cofactors the full content -g/d comes
@@ -6761,7 +6773,7 @@ fn simplify_expr_with_together(expr: &Expr) -> Expr {
             // while Simplify[-4 - 2/x] keeps its form (12 > 10); all
             // wolframscript-verified.
             let unit_cofactors =
-              parsed.iter().all(|&(n, d, _)| -n * g_den == g_num * d);
+              parsed.iter().all(|&(n, d, _)| -n == g_num && d == g_den);
             let cof = |n: i128, d: i128| -> i128 {
               if unit_cofactors { 1 } else { -n * g_den / d }
             };
@@ -12053,7 +12065,11 @@ mod quotient_cost {
       && (*n, *d) != (1, 1)
     {
       let (cn, cd) = coeff;
-      let (pn, pd) = (cn * n, cd * d);
+      // A merged coefficient past i128 is no candidate worth costing.
+      let (Some(pn), Some(pd)) = (cn.checked_mul(*n), cd.checked_mul(*d))
+      else {
+        return i64::MAX;
+      };
       let g = gcd(pn.abs(), pd.abs()).max(1);
       let sign = if pd < 0 { -1 } else { 1 };
       return sc_quotient(
