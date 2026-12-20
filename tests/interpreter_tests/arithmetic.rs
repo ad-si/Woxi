@@ -20666,3 +20666,55 @@ mod tanh_precision_below_one {
     );
   }
 }
+
+/// SetPrecision gives the imaginary unit its precision too, and a power of
+/// an inexact base to an exact Gaussian-rational exponent keeps the exponent
+/// exact (regression: `2.`10^I` numericized `I` and doubled the error).
+mod imaginary_unit_and_exact_complex_exponents {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn set_precision_of_i() {
+    assert_eq!(eval("SetPrecision[I, 10]"), "1.`10.*I");
+    assert_eq!(
+      eval("SetPrecision[Pi I, 10]"),
+      "3.1415926535897932385`9.698970004336019*I"
+    );
+    assert_eq!(
+      eval("SetPrecision[Log[-5], 10]"),
+      "1.60943791243410037460075933322618763952`10.206674227491119 + 3.1415926535897932385`9.698970004336019*I"
+    );
+    assert_eq!(eval("SetPrecision[{I, -I}, 20]"), "{1.`20.*I, -1.`20.*I}");
+  }
+
+  #[test]
+  fn exact_complex_exponent() {
+    assert_eq!(
+      eval("Round[10^6 Precision /@ ReIm[2.`10^I]]"),
+      "{10080587, 9919413}"
+    );
+    assert_eq!(
+      eval("Round[10^6 Precision /@ ReIm[SetPrecision[E^(2 I), 10]]]"),
+      "{9359511, 10038429}"
+    );
+    assert_eq!(
+      eval("Round[10^6 Precision /@ ReIm[2.`10^(1/2 + I)]]"),
+      "{9875939, 9768559}"
+    );
+    assert_eq!(eval("2.^I"), "0.7692389013639721 + 0.6389612763136348*I");
+  }
+
+  #[test]
+  fn arbitrary_precision_imaginary_coefficient_display() {
+    assert_eq!(eval("SetPrecision[I x, 10]"), "(1.`10.*I)*x");
+    assert_eq!(eval("(-2.`10 I) x"), "(-2.`10.*I)*x");
+    assert_eq!(eval("(2.`10 I) x/y"), "((2.`10.*I)*x)/y");
+    assert_eq!(eval("y + (2.`10 I) x"), "(2.`10.*I)*x + y");
+    assert_eq!(eval("(2.`10 I)/x"), "(2.`10.*I)/x");
+  }
+}

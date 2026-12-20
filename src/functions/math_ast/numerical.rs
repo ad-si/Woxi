@@ -2424,7 +2424,9 @@ fn complex_number_leaf(
   rm: astro_float::RoundingMode,
   cc: &mut astro_float::Consts,
 ) -> Option<(astro_float::BigFloat, astro_float::BigFloat, bool)> {
-  if !matches!(expr, Expr::FunctionCall { .. } | Expr::BinaryOp { .. })
+  let imaginary_unit = matches!(expr, Expr::Identifier(s) if s == "I");
+  if !(imaginary_unit
+    || matches!(expr, Expr::FunctionCall { .. } | Expr::BinaryOp { .. }))
     || !crate::functions::predicate_ast::is_complex_number(expr)
   {
     return None;

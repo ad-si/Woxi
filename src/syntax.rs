@@ -13443,54 +13443,85 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           let any_bigfloat = symbolic_factors
             .iter()
             .any(|a| matches!(a, Expr::BigFloat(_, _) | Expr::BigInteger(_)));
-          if !symbolic_factors.is_empty() && !any_bigfloat {
-            let i_part_opt: Option<String> = if numeric_factors.is_empty() {
-              Some("I".to_string())
-            } else if numeric_factors.len() == 1 {
-              match numeric_factors[0] {
-                Expr::Integer(1) => Some("I".to_string()),
-                Expr::Integer(-1) => {
-                  // InputForm: "(-I)", OutputForm: "-I"
-                  if in_true_input_form() {
-                    Some("(-I)".to_string())
-                  } else {
-                    Some("-I".to_string())
-                  }
-                }
-                Expr::Integer(n) => Some(format!("({n}*I)")),
-                Expr::FunctionCall { name: rn, args: ra }
-                  if rn == "Rational" && ra.len() == 2 =>
-                {
-                  if let (Expr::Integer(num), Expr::Integer(den)) =
-                    (&ra[0], &ra[1])
-                  {
-                    // InputForm: wolframscript parenthesizes the imaginary
-                    // coefficient (`(I/2)*x`). OutputForm uses the bare
-                    // `I/2*x` 1D form. Negative rationals stay parenthesized
-                    // (`(-1/2*I)*x`) so the leading `-` is not pulled out as
-                    // unary minus by the parser.
-                    if *num == 1 {
-                      if in_true_input_form() {
-                        Some(format!("(I/{den})"))
-                      } else {
-                        Some(format!("I/{den}"))
-                      }
-                    } else if *num == -1 {
-                      Some(format!("(-1/{den}*I)"))
-                    } else if in_true_input_form() {
-                      Some(format!("(({num}*I)/{den})"))
+          // One arbitrary-precision coefficient with other factors is the
+          // imaginary number `(2.`10.*I)`, parenthesized like `(2*I)`:
+          // `(2.`10.*I)*x`, `((2.`10.*I)*x)/y`.
+          let bigfloat_coefficient = match symbolic_factors
+            .iter()
+            .filter(|a| matches!(a, Expr::BigFloat(..)))
+            .collect::<Vec<_>>()
+            .as_slice()
+          {
+            [bf]
+              if numeric_factors.is_empty()
+                && symbolic_factors.len() > 1
+                && !symbolic_factors
+                  .iter()
+                  .any(|a| matches!(a, Expr::BigInteger(_)))
+                && symbolic_factors.iter().any(|a| {
+                  !matches!(a, Expr::BigFloat(..)) && !is_denominator_factor(a)
+                }) =>
+            {
+              Some(format!("({}*I)", fmt(bf)))
+            }
+            _ => None,
+          };
+          if bigfloat_coefficient.is_some() {
+            symbolic_factors.retain(|a| !matches!(a, Expr::BigFloat(..)));
+          }
+          if !symbolic_factors.is_empty()
+            && (!any_bigfloat || bigfloat_coefficient.is_some())
+          {
+            let i_part_opt: Option<String> =
+              if let Some(c) = bigfloat_coefficient {
+                Some(c)
+              } else if numeric_factors.is_empty() {
+                Some("I".to_string())
+              } else if numeric_factors.len() == 1 {
+                match numeric_factors[0] {
+                  Expr::Integer(1) => Some("I".to_string()),
+                  Expr::Integer(-1) => {
+                    // InputForm: "(-I)", OutputForm: "-I"
+                    if in_true_input_form() {
+                      Some("(-I)".to_string())
                     } else {
-                      Some(format!("({num}*I)/{den}"))
+                      Some("-I".to_string())
                     }
-                  } else {
-                    None
                   }
+                  Expr::Integer(n) => Some(format!("({n}*I)")),
+                  Expr::FunctionCall { name: rn, args: ra }
+                    if rn == "Rational" && ra.len() == 2 =>
+                  {
+                    if let (Expr::Integer(num), Expr::Integer(den)) =
+                      (&ra[0], &ra[1])
+                    {
+                      // InputForm: wolframscript parenthesizes the imaginary
+                      // coefficient (`(I/2)*x`). OutputForm uses the bare
+                      // `I/2*x` 1D form. Negative rationals stay parenthesized
+                      // (`(-1/2*I)*x`) so the leading `-` is not pulled out as
+                      // unary minus by the parser.
+                      if *num == 1 {
+                        if in_true_input_form() {
+                          Some(format!("(I/{den})"))
+                        } else {
+                          Some(format!("I/{den}"))
+                        }
+                      } else if *num == -1 {
+                        Some(format!("(-1/{den}*I)"))
+                      } else if in_true_input_form() {
+                        Some(format!("(({num}*I)/{den})"))
+                      } else {
+                        Some(format!("({num}*I)/{den}"))
+                      }
+                    } else {
+                      None
+                    }
+                  }
+                  _ => None,
                 }
-                _ => None,
-              }
-            } else {
-              None
-            };
+              } else {
+                None
+              };
             if let Some(i_part) = i_part_opt {
               // If the symbolic side contains a denominator factor
               // (Power[base, negative]) split it out as `(<i_part>*<numer>)/<denom>`,

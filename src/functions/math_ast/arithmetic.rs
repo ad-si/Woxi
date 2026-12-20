@@ -16407,6 +16407,9 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     && !matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational")
     && !super::numeric_utils::contains_inexact_real(exp)
     && crate::functions::predicate_ast::is_numeric_q(exp)
+    // An exact Gaussian rational exponent stays exact (`2.`10^I` has the
+    // error of the base alone).
+    && try_extract_complex_exact(exp).is_none()
   {
     // An arbitrary-precision base numericizes the exponent so that its
     // error, magnified by Log[base], matches the base's own:
