@@ -28662,3 +28662,112 @@ mod failed_part_expressions {
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
   }
 }
+
+/// Regressions from list-function differential fuzzing (2026-12-20).
+mod list_fuzz_2026_12_20 {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn apply_at_a_level_keeps_atoms_and_reaches_infinities() {
+    assert_eq!(
+      eval("Apply[f, {-Infinity, 0., I, Null}, {1}]"),
+      "{f[-1], 0., I, Null}"
+    );
+    assert_eq!(
+      eval("Apply[f, {Infinity, ComplexInfinity}, {1}]"),
+      "{f[1], f[]}"
+    );
+    assert_eq!(eval("Apply[f, {{-Infinity}}, {1}]"), "{f[-Infinity]}");
+    assert_eq!(
+      eval("Apply[f, {1.`20, 2 + I, x, a}, 2]"),
+      "{1.`20., 2 + I, x, a}"
+    );
+    assert_eq!(eval("Apply[f, {1/2, g[1/2]}, -1]"), "{1/2, f[1/2]}");
+    assert_eq!(
+      eval("Apply[f, {1/2, g[1/2], -Infinity}, {-2}]"),
+      "{1/2, f[1/2], f[-1]}"
+    );
+    assert_eq!(
+      eval("Apply[f, {{1, 2}, 3 - I}, {0, Infinity}]"),
+      "f[f[1, 2], 3 - I]"
+    );
+  }
+
+  #[test]
+  fn take_largest_by_counts_past_the_length() {
+    assert_eq!(
+      eval("TakeSmallestBy[{}, Abs, 2]"),
+      "TakeSmallestBy[{}, Abs, 2]"
+    );
+    assert_eq!(
+      eval("TakeLargestBy[{1, 2}, Abs, 3, Less]"),
+      "TakeLargestBy[{1, 2}, Abs, 3, Less]"
+    );
+    assert_eq!(
+      eval("TakeLargestBy[<|a -> 1|>, Abs, Infinity]"),
+      "TakeLargestBy[<|a -> 1|>, Abs, Infinity]"
+    );
+    assert_eq!(eval("TakeLargestBy[{1, 2}, Abs, UpTo[5]]"), "{2, 1}");
+    assert_eq!(eval("TakeSmallestBy[{3, 1, 2}, Abs, 2]"), "{1, 2}");
+    assert_eq!(
+      eval("TakeLargest[{1, 2}, 10^30]"),
+      "TakeLargest[{1, 2}, 1000000000000000000000000000000]"
+    );
+    // MaximalBy and MinimalBy give what there is, with a warning.
+    assert_eq!(eval("MaximalBy[{1, 2}, Abs, 3]"), "{2, 1}");
+    assert_eq!(eval("MinimalBy[{1, 2}, Abs, 3, Greater]"), "{2, 1}");
+  }
+
+  #[test]
+  fn clip_of_a_list_with_an_unclippable_element() {
+    assert_eq!(eval("Clip[{x, 2}]"), "Clip[{x, 2}]");
+    assert_eq!(
+      eval("Clip[{{1, 2}, {x, 3}}, {0, 1}]"),
+      "Clip[{{1, 2}, {x, 3}}, {0, 1}]"
+    );
+    assert_eq!(eval("Clip[{1, 2}, {a, b}]"), "Clip[{1, 2}, {a, b}]");
+    assert_eq!(eval("Clip[{Pi, 2, -1/2}]"), "{1, 1, -1/2}");
+    assert_eq!(eval("Clip[{{1, 2}, {-3, 3}}, {0, 2}]"), "{{1, 2}, {0, 2}}");
+  }
+
+  #[test]
+  fn canonical_order_of_equal_real_parts() {
+    assert_eq!(
+      eval(
+        "Sort[{1., I, 1, 0.5, 1/2 + I, 0.5 + 0.1 I, 2 I, 1. I, 1/2, 1/2 - I, 0.5 - 2. I, 3, -I, 0.5`20, 1/2 + 2 I, 1 + I, 1. + 1. I}]"
+      ),
+      "{-I, I, 2*I, 0. + 1.*I, 0.5, 0.5 + 0.1*I, 0.5 - 2.*I, 0.5`20., 1/2, 1/2 - I, 1/2 + I, 1/2 + 2*I, 1, 1 + I, 1., 1. + 1.*I, 3}"
+    );
+    assert_eq!(
+      eval("Sort[{0., I, 0, 1, -I, 1. I, 2 I}]"),
+      "{0, -I, I, 2*I, 0., 0. + 1.*I, 1}"
+    );
+    assert_eq!(eval("Sort[{2.`20, 2, 2 + I}]"), "{2, 2 + I, 2.`20.}");
+    assert_eq!(
+      eval("Union[{I, 10^20}, {2.5, I, y, \"ab\", -7, 0.}]"),
+      "{-7, I, 0., 2.5, 100000000000000000000, ab, y}"
+    );
+  }
+
+  #[test]
+  fn empty_span_past_the_end_with_a_negative_step() {
+    assert_eq!(eval("Take[Range[6], {-1, 7, -1}]"), "{}");
+    assert_eq!(eval("Take[Range[6], {1, 2, -1}]"), "{}");
+    assert_eq!(
+      eval("Take[Range[6], {7, 8, -1}]"),
+      "Take[{1, 2, 3, 4, 5, 6}, {7, 8, -1}]"
+    );
+    assert_eq!(
+      eval("Take[Range[6], {0, 1, -1}]"),
+      "Take[{1, 2, 3, 4, 5, 6}, {0, 1, -1}]"
+    );
+    assert_eq!(eval("Drop[Range[6], {6, 7, -1}]"), "{1, 2, 3, 4, 5, 6}");
+    assert_eq!(eval("StringTake[\"abcabc\", {-1, 7, -1}]"), "");
+    assert_eq!(eval("Take[Range[6], {7, 6}]"), "{}");
+  }
+}

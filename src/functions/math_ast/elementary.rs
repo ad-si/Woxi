@@ -3367,17 +3367,20 @@ pub fn clip_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  // Handle list first argument: thread Clip over each element
+  // Handle list first argument: thread Clip over each element. An element
+  // it cannot clip leaves the whole call unevaluated (`Clip[{x, 2}]`).
   if let Expr::List(items) = &args[0] {
-    let results: Result<Vec<Expr>, _> = items
-      .iter()
-      .map(|item| {
-        let mut new_args = args.to_vec();
-        new_args[0] = item.clone();
-        clip_ast(&new_args)
-      })
-      .collect();
-    return Ok(Expr::List(results?.into()));
+    let mut results = Vec::with_capacity(items.len());
+    for item in items {
+      let mut new_args = args.to_vec();
+      new_args[0] = item.clone();
+      let clipped = clip_ast(&new_args)?;
+      if matches!(&clipped, Expr::FunctionCall { name, .. } if name == "Clip") {
+        return Ok(unevaluated("Clip", args));
+      }
+      results.push(clipped);
+    }
+    return Ok(Expr::List(results.into()));
   }
 
   let unevaluated = || Ok(unevaluated("Clip", args));

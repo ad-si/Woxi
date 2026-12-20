@@ -575,43 +575,41 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         a_re.total_cmp(&b_re)
       } {
         std::cmp::Ordering::Equal => {
-          // Same real part: pure reals (im=0) come first
-          if a_im == 0.0 && b_im != 0.0 {
-            return std::cmp::Ordering::Less;
-          }
-          if a_im != 0.0 && b_im == 0.0 {
-            return std::cmp::Ordering::Greater;
-          }
-          match a_im.abs().total_cmp(&b_im.abs()).then_with(|| {
-            if a_im == b_im {
-              std::cmp::Ordering::Equal
+          // Numerically equal real parts tie-break by the real part's type,
+          // Integer before machine Real before arbitrary-precision Real
+          // before Rational, and only then by the imaginary part's
+          // magnitude and sign. wolframscript: Sort[{1., 1}] = {1, 1.},
+          // Sort[{3/2, 1.5}] = {1.5, 3/2}, Sort[{0., I}] = {I, 0.},
+          // Sort[{1/2, 0.5 + 0.1 I}] = {0.5 + 0.1*I, 1/2}.
+          let type_rank = |e: &Expr| -> u8 {
+            let parts = if crate::functions::predicate_ast::is_complex_number(e)
+            {
+              crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(e)
             } else {
-              a_im.total_cmp(&b_im)
+              None
+            };
+            // A machine complex number's parts are both machine reals
+            // (`1. I` is `Complex[0., 1.]`).
+            if matches!(&parts, Some((_, Expr::Real(_)))) {
+              return 1;
             }
-          }) {
-            std::cmp::Ordering::Equal => {
-              // Numerically equal number atoms tie-break by type:
-              // Integer before Real before Rational. wolframscript:
-              // Sort[{1., 1}] = {1, 1.}, Sort[{3/2, 1.5}] = {1.5, 3/2}.
-              let type_rank = |e: &Expr| -> Option<u8> {
-                match e {
-                  Expr::Integer(_) | Expr::BigInteger(_) => Some(0),
-                  Expr::Real(_) | Expr::BigFloat(..) => Some(1),
-                  Expr::FunctionCall { name, args }
-                    if name == "Rational" && args.len() == 2 =>
-                  {
-                    Some(2)
-                  }
-                  _ => None,
-                }
-              };
-              match (type_rank(a), type_rank(b)) {
-                (Some(ra), Some(rb)) => ra.cmp(&rb),
-                _ => std::cmp::Ordering::Equal,
+            match parts.as_ref().map_or(e, |(re, _)| re) {
+              Expr::Integer(_) | Expr::BigInteger(_) => 0,
+              Expr::Real(_) => 1,
+              Expr::BigFloat(..) => 2,
+              _ => 3,
+            }
+          };
+          type_rank(a)
+            .cmp(&type_rank(b))
+            .then_with(|| a_im.abs().total_cmp(&b_im.abs()))
+            .then_with(|| {
+              if a_im == b_im {
+                std::cmp::Ordering::Equal
+              } else {
+                a_im.total_cmp(&b_im)
               }
-            }
-            other => other,
-          }
+            })
         }
         other => other,
       }

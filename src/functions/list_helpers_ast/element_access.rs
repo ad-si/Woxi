@@ -594,10 +594,14 @@ pub(crate) fn step_range_positions(
   let adjacent_empty = real_end == real_start - step.signum();
   let in_range =
     real_start >= 1 && real_end >= 1 && real_start <= len && real_end <= len;
-  let empty_in_range = real_start >= 1
-    && real_start <= len + 1
-    && real_end >= 0
-    && real_end <= len;
+  // The empty span sits one past the end its step points away from:
+  // {n + 1, n} for a positive step, {n, n + 1} for a negative one
+  // (`Take[Range[6], {6, 7, -1}]` is `{}`).
+  let empty_in_range = if step > 0 {
+    real_start >= 1 && real_start <= len + 1 && real_end >= 0 && real_end <= len
+  } else {
+    real_start >= 1 && real_start <= len && real_end <= len + 1
+  };
   let proper = (step > 0 && real_end >= real_start)
     || (step < 0 && real_end <= real_start);
   if !((in_range && proper) || (adjacent_empty && (in_range || empty_in_range)))

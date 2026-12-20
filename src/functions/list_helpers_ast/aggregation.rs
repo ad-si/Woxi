@@ -2653,19 +2653,45 @@ pub fn histogram_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   ))
 }
 
-/// TakeLargestBy[list, f, n] - take the n largest elements sorted by f
-/// Resolve a `TakeLargestBy`/`TakeSmallestBy` count: a non-negative integer,
-/// or `UpTo[n]` clamped to `len`. Returns `None` for anything else.
-fn take_count_or_upto(spec: &Expr, len: usize) -> Option<usize> {
+/// Resolve the count of `TakeLargestBy`/`TakeSmallestBy` over `len`
+/// elements: a non-negative integer up to `len`, or `UpTo[n]` clamped to it.
+/// Anything else emits wolframscript's message (`insuff` for more elements
+/// than there are, `Infinity` included; `innfup` for a malformed count) and
+/// gives `None`.
+pub(crate) fn take_by_count(
+  name: &str,
+  spec: &Expr,
+  len: usize,
+) -> Option<usize> {
+  let insuff = |n: &str| {
+    crate::emit_message(&format!(
+      "{name}::insuff: Cannot take {n} element(s) from a list of length {len}."
+    ));
+    None
+  };
   match spec {
-    Expr::Integer(n) if *n >= 0 => Some(*n as usize),
-    Expr::FunctionCall { name, args } if name == "UpTo" && args.len() == 1 => {
-      match &args[0] {
-        Expr::Integer(n) if *n >= 0 => Some((*n as usize).min(len)),
-        _ => None,
+    Expr::Integer(n) if (0..=i64::MAX as i128).contains(n) => {
+      if *n as u128 > len as u128 {
+        insuff(&n.to_string())
+      } else {
+        Some(*n as usize)
       }
     }
-    _ => None,
+    Expr::Identifier(s) if s == "Infinity" => insuff("Infinity"),
+    Expr::FunctionCall { name: up, args }
+      if up == "UpTo"
+        && args.len() == 1
+        && matches!(&args[0], Expr::Integer(n) if *n >= 0) =>
+    {
+      let Expr::Integer(n) = &args[0] else {
+        return None;
+      };
+      Some((*n as usize).min(len))
+    }
+    _ => {
+      take_count_shape_message(name, spec);
+      None
+    }
   }
 }
 
@@ -2710,7 +2736,7 @@ pub fn take_largest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if let Expr::Association(pairs) = &args[0] {
-    match take_count_or_upto(&args[2], pairs.len()) {
+    match take_by_count("TakeLargestBy", &args[2], pairs.len()) {
       Some(n) => return take_by_assoc(pairs, &args[1], n, true),
       None => {
         return Ok(unevaluated("TakeLargestBy", args));
@@ -2721,8 +2747,7 @@ pub fn take_largest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("TakeLargestBy", args));
   };
   let f = &args[1];
-  let Some(n) = take_count_or_upto(&args[2], list.len()) else {
-    take_count_shape_message("TakeLargestBy", &args[2]);
+  let Some(n) = take_by_count("TakeLargestBy", &args[2], list.len()) else {
     return Ok(unevaluated("TakeLargestBy", args));
   };
 
@@ -2758,8 +2783,7 @@ pub fn take_largest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// `UpTo` specification (one too large for the list is reported elsewhere).
 fn take_count_shape_message(name: &str, spec: &Expr) {
   let well_formed = match spec {
-    Expr::Integer(n) => *n >= 0,
-    Expr::BigInteger(_) => true,
+    Expr::Integer(n) => (0..=i64::MAX as i128).contains(n),
     Expr::Identifier(s) => s == "Infinity",
     Expr::FunctionCall { name, .. } => {
       name == "UpTo" || name == "DirectedInfinity"
@@ -2785,7 +2809,7 @@ pub fn take_smallest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if let Expr::Association(pairs) = &args[0] {
-    match take_count_or_upto(&args[2], pairs.len()) {
+    match take_by_count("TakeSmallestBy", &args[2], pairs.len()) {
       Some(n) => return take_by_assoc(pairs, &args[1], n, false),
       None => {
         return Ok(unevaluated("TakeSmallestBy", args));
@@ -2796,8 +2820,7 @@ pub fn take_smallest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("TakeSmallestBy", args));
   };
   let f = &args[1];
-  let Some(n) = take_count_or_upto(&args[2], list.len()) else {
-    take_count_shape_message("TakeSmallestBy", &args[2]);
+  let Some(n) = take_by_count("TakeSmallestBy", &args[2], list.len()) else {
     return Ok(unevaluated("TakeSmallestBy", args));
   };
 

@@ -215,19 +215,28 @@ fn extremal_by_subject(name: &str, args: &[Expr]) -> Option<Expr> {
 
 fn extremal_by_count(name: &str, args: &[Expr]) -> Result<i128, Expr> {
   let arg3 = &args[2];
+  let len = match &args[0] {
+    Expr::List(items) => items.len() as i128,
+    Expr::Association(pairs) => pairs.len() as i128,
+    _ => i128::MAX,
+  };
   let valid = match arg3 {
+    // More elements than there are gives them all, with a warning.
     Expr::Integer(_) | Expr::BigInteger(_) => {
-      expr_to_i128(arg3).filter(|k| *k >= 0)
+      expr_to_i128(arg3).filter(|k| *k >= 0).inspect(|k| {
+        if *k > len {
+          crate::emit_message(&format!(
+            "{name}::dstlms: The requested number of elements {k} is \
+             greater than the number of elements {len}. Only {len} elements \
+             will be returned."
+          ));
+        }
+      })
     }
     // UpTo[n] asks for n elements, or all there are when there are fewer.
     Expr::FunctionCall { name: up, args: ua }
       if up == "UpTo" && ua.len() == 1 =>
     {
-      let len = match &args[0] {
-        Expr::List(items) => items.len() as i128,
-        Expr::Association(pairs) => pairs.len() as i128,
-        _ => i128::MAX,
-      };
       expr_to_i128(&ua[0]).filter(|k| *k >= 0).map(|k| k.min(len))
     }
     _ => None,
@@ -335,7 +344,8 @@ fn validate_take_extreme(name: &str, args: &[Expr]) -> Option<TakeExtreme> {
     )));
   }
   if let Some(n) = expr_to_i128(spec) {
-    if n < 0 {
+    // A count must be a machine-sized integer.
+    if n < 0 || n > i64::MAX as i128 {
       return Some(reject_innfup());
     }
     if n > len {
@@ -6439,9 +6449,16 @@ pub fn dispatch_list_operations(
       let Expr::List(items) = &args[0] else {
         return None;
       };
-      let n = match &args[2] {
-        Expr::Integer(n) if *n >= 0 => (*n as usize).min(items.len()),
-        _ => return Some(Ok(unevaluated(name, args))),
+      let n = if matches!(name, "TakeLargestBy" | "TakeSmallestBy") {
+        match list_helpers_ast::take_by_count(name, &args[2], items.len()) {
+          Some(n) => n,
+          None => return Some(Ok(unevaluated(name, args))),
+        }
+      } else {
+        match extremal_by_count(name, args) {
+          Ok(n) => (n as usize).min(items.len()),
+          Err(unevaluated) => return Some(Ok(unevaluated)),
+        }
       };
       let keys = match items
         .iter()
