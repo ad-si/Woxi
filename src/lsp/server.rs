@@ -11,12 +11,14 @@ use std::collections::HashMap;
 
 use super::analysis::{
   Definition, DefinitionKind, LineIndex, SEMANTIC_TOKEN_MODIFIERS,
-  SEMANTIC_TOKEN_TYPES, Severity, Token, find_definitions, occurrences,
-  spelling_suggestion, symbol_at, tokenize,
+  SEMANTIC_TOKEN_TYPES, Severity, Token, call_arguments, enclosing_call,
+  find_definitions, occurrences, spelling_suggestion, symbol_at, tokenize,
 };
 use super::protocol::{
   INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_NOT_INITIALIZED,
 };
+use crate::evaluator::dispatch::arg_count::get_arg_count_range;
+use crate::evaluator::dispatch::predicate_functions::builtin_default_options;
 use crate::evaluator::functions::{
   ImplementationStatus, all_builtin_symbol_names, get_builtin_function_info,
   get_doc_url, implementation_status,
@@ -210,6 +212,7 @@ impl Server {
       }
       "textDocument/hover" => self.hover(params),
       "textDocument/completion" => self.completion(params),
+      "textDocument/signatureHelp" => self.signature_help(params),
       "textDocument/definition" => self.definition(params),
       "textDocument/references" => self.references(params),
       "textDocument/documentHighlight" => self.document_highlight(params),
@@ -446,6 +449,48 @@ impl Server {
     }
 
     Ok(json!({ "isIncomplete": truncated, "items": items }))
+  }
+
+  /// `textDocument/signatureHelp`: the forms of the function whose
+  /// argument list the cursor is in, with the argument being typed marked.
+  fn signature_help(&self, params: &Value) -> Result<Value, (i64, String)> {
+    let (document, offset) = self.document_and_offset(params)?;
+    let Some(call) = enclosing_call(&document.text, &document.tokens, offset)
+    else {
+      return Ok(Value::Null);
+    };
+    let name = call.head.text(&document.text);
+    let mut signatures = defined_signatures(document, name);
+    if signatures.is_empty() {
+      signatures = builtin_signatures(name);
+    }
+    if signatures.is_empty() {
+      return Ok(Value::Null);
+    }
+    // The first form with a parameter of its own at the cursor's
+    // position, so that typing a comma moves on to the longer forms; else
+    // the first form whose repeated last parameter takes the argument.
+    let active = signatures
+      .iter()
+      .position(|signature| signature.has_own_parameter(call.argument))
+      .or_else(|| {
+        signatures.iter().position(|signature| {
+          signature.active_parameter(call.argument).is_some()
+        })
+      })
+      .unwrap_or(0);
+    let active_parameter = signatures[active]
+      .active_parameter(call.argument)
+      .unwrap_or(call.argument);
+    let signatures: Vec<Value> = signatures
+      .iter()
+      .map(|signature| signature.to_json(call.argument))
+      .collect();
+    Ok(json!({
+      "signatures": signatures,
+      "activeSignature": active,
+      "activeParameter": active_parameter,
+    }))
   }
 
   fn definition(&self, params: &Value) -> Result<Value, (i64, String)> {
@@ -921,6 +966,177 @@ fn symbol_documentation(document: &Document, name: &str) -> Option<String> {
   None
 }
 
+/// One form of a function, as signature help presents it.
+struct Signature {
+  label: String,
+  /// Byte range of each parameter within `label`.
+  parameters: Vec<(usize, usize)>,
+  /// Whether the last parameter stands for any number of arguments
+  /// (`x__`, `opts___`, `OptionsPattern[]`, or a built-in's options).
+  variadic: bool,
+  documentation: String,
+}
+
+impl Signature {
+  /// Whether the argument at `argument` has a parameter of its own in this
+  /// form, rather than being one of a repeated last parameter's.
+  fn has_own_parameter(&self, argument: usize) -> bool {
+    argument + usize::from(self.variadic) < self.parameters.len()
+  }
+
+  /// The parameter the argument at `argument` is passed to, or `None`
+  /// if this form takes no argument there.
+  fn active_parameter(&self, argument: usize) -> Option<usize> {
+    if argument < self.parameters.len() {
+      Some(argument)
+    } else if self.variadic {
+      Some(self.parameters.len() - 1)
+    } else {
+      None
+    }
+  }
+
+  fn to_json(&self, argument: usize) -> Value {
+    let utf16 =
+      |byte: usize| self.label[..byte].chars().map(char::len_utf16).sum();
+    let parameters: Vec<Value> = self
+      .parameters
+      .iter()
+      .map(|&(start, end)| {
+        let label: [usize; 2] = [utf16(start), utf16(end)];
+        json!({ "label": label })
+      })
+      .collect();
+    let mut signature = json!({
+      "label": self.label,
+      "documentation": { "kind": "markdown", "value": self.documentation },
+      "parameters": parameters,
+    });
+    // Out of range when the form takes no argument at the cursor, which
+    // the specification defines as no parameter being active.
+    signature["activeParameter"] = json!(
+      self
+        .active_parameter(argument)
+        .unwrap_or(self.parameters.len())
+    );
+    signature
+  }
+}
+
+/// The forms of a function defined in `document`: the left-hand side of
+/// each `f[…] := …` definition, its patterns as parameters.
+fn defined_signatures(document: &Document, name: &str) -> Vec<Signature> {
+  let source = &document.text;
+  let tokens = &document.tokens;
+  let mut signatures: Vec<Signature> = Vec::new();
+  for definition in &document.definitions {
+    if definition.name != name || definition.kind != DefinitionKind::Function {
+      continue;
+    }
+    let Some(open) = tokens
+      .iter()
+      .position(|token| token.start == definition.name_range.1)
+    else {
+      continue;
+    };
+    let (arguments, Some(close)) = call_arguments(source, tokens, open) else {
+      continue;
+    };
+    let start = definition.name_range.0;
+    let label = source[start..tokens[close].end].to_string();
+    if signatures.iter().any(|signature| signature.label == label) {
+      continue;
+    }
+    let variadic = arguments.last().is_some_and(|&(from, to)| {
+      let pattern = &source[from..to];
+      pattern.contains("__") || pattern.starts_with("OptionsPattern")
+    });
+    let (definition_start, definition_end) = definition.full_range;
+    signatures.push(Signature {
+      parameters: arguments
+        .iter()
+        .map(|&(from, to)| (from - start, to - start))
+        .collect(),
+      label,
+      variadic,
+      documentation: format!(
+        "Defined in this file:\n\n```wolfram\n{}\n```\n",
+        source[definition_start..definition_end].trim_end()
+      ),
+    });
+  }
+  signatures
+}
+
+/// Largest number of optional arguments spelled out as forms of their own;
+/// a built-in taking more is shown with a trailing `…` instead.
+const MAX_OPTIONAL_FORMS: usize = 4;
+
+/// The forms of a built-in, derived from the number of arguments it takes
+/// (`FactorInteger[arg1]`, `FactorInteger[arg1, arg2]`) and whether it
+/// takes options.
+fn builtin_signatures(name: &str) -> Vec<Signature> {
+  if implementation_status(name).is_none() {
+    return Vec::new();
+  }
+  let options: Vec<String> = builtin_default_options(name)
+    .iter()
+    .filter_map(|option| match option {
+      crate::syntax::Expr::Rule { pattern, .. }
+      | crate::syntax::Expr::RuleDelayed { pattern, .. } => {
+        match pattern.as_ref() {
+          crate::syntax::Expr::Identifier(option) => Some(option.clone()),
+          crate::syntax::Expr::String(option) => Some(option.clone()),
+          _ => None,
+        }
+      }
+      _ => None,
+    })
+    .collect();
+  let mut documentation = builtin_markdown(name);
+  if !options.is_empty() {
+    documentation.push_str(&format!("\n**Options:** {}\n", options.join(", ")));
+  }
+
+  // Each form as its argument count and whether it repeats its last one.
+  let forms: Vec<(usize, bool)> = match get_arg_count_range(name) {
+    Some((min, max)) if max - min <= MAX_OPTIONAL_FORMS => {
+      (min..=max).map(|count| (count, false)).collect()
+    }
+    Some((min, _)) => vec![(min, true)],
+    None => vec![(0, true)],
+  };
+  forms
+    .into_iter()
+    .map(|(count, repeats)| {
+      let mut label = format!("{name}[");
+      let mut parameters = Vec::new();
+      let mut names: Vec<String> =
+        (1..=count).map(|i| format!("arg{i}")).collect();
+      if repeats {
+        names.push("…".to_string());
+      }
+      if !options.is_empty() {
+        names.push("options…".to_string());
+      }
+      for (i, parameter) in names.iter().enumerate() {
+        if i > 0 {
+          label.push_str(", ");
+        }
+        parameters.push((label.len(), label.len() + parameter.len()));
+        label.push_str(parameter);
+      }
+      label.push(']');
+      Signature {
+        label,
+        parameters,
+        variadic: repeats || !options.is_empty(),
+        documentation: documentation.clone(),
+      }
+    })
+    .collect()
+}
+
 /// Whether `token` is the symbol a definition assigns to.
 fn is_definition_name(document: &Document, token: Token) -> bool {
   document
@@ -938,6 +1154,10 @@ fn initialize_result() -> Value {
       "textDocumentSync": { "openClose": true, "change": 1 },
       "hoverProvider": true,
       "completionProvider": { "resolveProvider": false },
+      "signatureHelpProvider": {
+        "triggerCharacters": ["[", ","],
+        "retriggerCharacters": [","],
+      },
       "definitionProvider": true,
       "referencesProvider": true,
       "documentHighlightProvider": true,

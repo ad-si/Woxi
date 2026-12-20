@@ -37,6 +37,12 @@ Completion
 : Every built-in symbol, with the ones Woxi implements ranked first, plus
   the symbols defined in the edited file.
 
+Signature help
+: Inside the brackets of a call, the forms of the function with the
+  argument being typed marked: the left-hand sides of its definitions for
+  a function the file defines (`f[x_, y_Integer]`), and for a built-in its
+  forms by argument count plus the options it takes.
+
 Go to definition, find references, document highlight
 : Resolved from the assignments in the file.
 
