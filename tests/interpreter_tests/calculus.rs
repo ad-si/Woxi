@@ -36563,3 +36563,69 @@ mod one_sided_constants {
     }
   }
 }
+
+/// Powers of Sec, Csc, Sech and Csch integrate in wolframscript's forms:
+/// Tan/Tanh polynomials, the reduction formula, or the half-angle
+/// substitution for odd powers of Csc/Csch.
+mod reciprocal_trig_powers {
+  use super::*;
+
+  fn int(f: &str) -> String {
+    clear_state();
+    interpret(&format!("ToString[Integrate[{f}, x], InputForm]")).unwrap()
+  }
+
+  #[test]
+  fn sec_and_sech() {
+    assert_eq!(int("Sec[x]^3"), "ArcTanh[Sin[x]]/2 + (Sec[x]*Tan[x])/2");
+    assert_eq!(int("Sec[x]^6"), "Tan[x] + (2*Tan[x]^3)/3 + Tan[x]^5/5");
+    assert_eq!(
+      int("Sech[x]^5"),
+      "(3*ArcTan[Sinh[x]])/8 + (3*Sech[x]*Tanh[x])/8 + (Sech[x]^3*Tanh[x])/4"
+    );
+    assert_eq!(int("Sech[2 x]^4"), "Tanh[2*x]/2 - Tanh[2*x]^3/6");
+  }
+
+  #[test]
+  fn csc_and_csch() {
+    assert_eq!(
+      int("Csc[x]^6"),
+      "(-8*Cot[x])/15 - (4*Cot[x]*Csc[x]^2)/15 - (Cot[x]*Csc[x]^4)/5"
+    );
+    assert_eq!(int("Csch[x]^4"), "(2*Coth[x])/3 - (Coth[x]*Csch[x]^2)/3");
+    assert_eq!(
+      int("Csc[2 x]^3"),
+      "-1/16*Csc[x]^2 + Log[Tan[x]]/4 + Sec[x]^2/16"
+    );
+    assert_eq!(
+      int("Csch[3 x]^3"),
+      "ArcTanh[E^(3*x)]/3 - Csch[(3*x)/2]^2/24 - Sech[(3*x)/2]^2/24"
+    );
+    assert_eq!(
+      int("Csch[x]^7"),
+      "(5*ArcTanh[E^x])/8 - (5*Csch[x/2]^2)/64 + Csch[x/2]^4/64 - Csch[x/2]^6/384 - (5*Sech[x/2]^2)/64 - Sech[x/2]^4/64 - Sech[x/2]^6/384"
+    );
+  }
+
+  #[test]
+  fn shifted_and_symbolic_arguments() {
+    assert_eq!(
+      int("Csc[a x]^4"),
+      "(-2*Cot[a*x])/(3*a) - (Cot[a*x]*Csc[a*x]^2)/(3*a)"
+    );
+    assert_eq!(int("Sech[x + y]^4"), "Tanh[x + y] - Tanh[x + y]^3/3");
+    assert_eq!(int("Sec[x^2]^3"), "Integrate[Sec[x^2]^3, x]");
+  }
+
+  #[test]
+  fn derivative_gives_back_the_integrand() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Table[Simplify[D[Integrate[f[x]^n, x], x] - f[x]^n] /. x -> 0.7, {f, {Sec, Csc, Sech, Csch}}, {n, 3, 8}] // Flatten // Chop // Union"
+      )
+      .unwrap(),
+      "{0}"
+    );
+  }
+}

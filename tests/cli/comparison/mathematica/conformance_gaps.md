@@ -3632,7 +3632,10 @@ woxi eval 'Integrate[Sin[x + y], x]'
 ```
 
 Woxi integrates a shifted argument by substitution, so the antiderivative
-keeps the argument it was given. wolframscript applies the angle-sum identity
+keeps the argument it was given. That substitution also divides the whole
+antiderivative by the slope where wolframscript divides each term:
+`Integrate[Sec[2 x + 1]^3, x]` is `(ArcTanh[Sin[1 + 2*x]]/2 + …)/2` in
+Woxi, `ArcTanh[Sin[1 + 2*x]]/4 + …/4` in wolframscript. wolframscript applies the angle-sum identity
 to the `Sin`/`Cos` results — but not to `Tan`, `Cot` or `Sec`, which agree,
 and not to `Integrate[Sin[2*x + 1], x]`, which it leaves as
 `-1/2*Cos[1 + 2*x]` while expanding `Integrate[Sin[x + 1], x]`. The same
