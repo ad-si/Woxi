@@ -19043,10 +19043,11 @@ mod machine_times_arbitrary_precision_complex {
         "(1.5 - 2.*I)/(0.5`30 + 0.25`30*I)",
         "0.8000000000000003 - 4.4*I",
       ),
-      // Without a machine factor the product keeps its precision.
+      // Without a machine factor the product keeps its precision, with
+      // the parts' errors propagated.
       (
         "(0.5`30 + 0.25`30*I)*(0.5`30 + 0.25`30*I)",
-        "0.1875`30. + 0.25`30.*I",
+        "0.1875`29.477121254719663 + 0.25`29.69897000433602*I",
       ),
     ] {
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
@@ -20098,5 +20099,85 @@ mod arbitrary_precision_complex_functions {
     assert_eq!(eval("Precision[N[3,20] + N[4,25] I]"), "20.221848749577752");
     assert_eq!(eval("Precision[N[1,20] + 2 I]"), "20.34948500216801");
     assert_eq!(eval("Precision[0``20 + N[2,20] I]"), "19.951544993495972");
+  }
+}
+
+/// Sums, products and powers of arbitrary-precision complex numbers carry
+/// each part's error as wolframscript's significance arithmetic does,
+/// instead of tagging both parts with the least input precision.
+mod arbitrary_precision_complex_arithmetic {
+  use super::*;
+
+  fn tags(code: &str) -> Vec<f64> {
+    clear_state();
+    let out = interpret(&format!(
+      "z = {code}; {{Precision[Re[z]], Precision[Im[z]]}}"
+    ))
+    .unwrap();
+    out
+      .trim_matches(|c| c == '{' || c == '}')
+      .split(", ")
+      .map(|t| t.parse().unwrap())
+      .collect()
+  }
+
+  #[test]
+  fn part_precisions_follow_wolfram() {
+    let z1 = "(N[1,20] + N[2,20] I)";
+    let z2 = "(N[3,20] + N[4,25] I)";
+    // wolframscript's tags.
+    for (code, want) in [
+      (
+        format!("{z1} (N[3,20] + N[1,20] I)"),
+        [19.0, 19.698970004336026],
+      ),
+      (
+        format!("{z1} 3.`25"),
+        [19.999995657076894, 19.999995657076894],
+      ),
+      (format!("{z1} (3 + I)"), [19.301029995663985, 20.0]),
+      (
+        format!("{z1}/(N[3,20] + N[1,20] I)"),
+        [19.397940008672037, 19.2518119729938],
+      ),
+      (format!("1/{z1}"), [19.522878745280337, 19.522878745280337]),
+      // A square is (a + b)(a - b) + 2 a b I, not z z.
+      (format!("{z1}^2"), [19.397940008672045, 19.69897000433602]),
+      (
+        format!("{z1} {z1}"),
+        [19.477121254719663, 19.698970004336026],
+      ),
+      (format!("{z2}^7"), [19.08566019768895, 18.394014794540386]),
+      (format!("{z2}^-3"), [19.236751062328796, 19.016067278350544]),
+      (
+        format!("{z1}^(1/2)"),
+        [20.30102999566398, 19.82390874094432],
+      ),
+      (
+        format!("{z2}^(5/2)"),
+        [19.658611318011737, 19.665835776911898],
+      ),
+      (
+        format!("{z1}^N[1/3,20]"),
+        [20.132036701552185, 19.68454675526288],
+      ),
+    ] {
+      let got = tags(&code);
+      for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < 1e-12, "{code}: {got:?} vs {want:?}");
+      }
+    }
+  }
+
+  #[test]
+  fn cancelled_parts_are_zeros_with_an_accuracy() {
+    assert_eq!(
+      interpret("(1.`20 + 1.`20 I)^2").unwrap(),
+      "0``19.397940008672037 + 2.`19.69897000433602*I"
+    );
+    assert_eq!(
+      interpret("(1.`20 + 1.`20 I)(1.`20 - 1.`20 I)").unwrap(),
+      "2.`19.69897000433602 + 0``19.397940008672037*I"
+    );
   }
 }

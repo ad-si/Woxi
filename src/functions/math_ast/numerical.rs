@@ -2675,10 +2675,20 @@ pub fn fold_complex_bigfloat(expr: &Expr) -> Option<Expr> {
   IN_COMPLEX_BIGFLOAT_FOLD.with(|flag| flag.set(true));
   let mut cc = astro_consts().ok();
   let rm = astro_float::RoundingMode::ToEven;
+  let tracked = TrackedComplex::of(expr);
   let prec_usize = precision.floor().max(1.0) as usize;
-  let bits = nominal_bits(prec_usize) + 64;
+  // A part can be more precise than the least precise input (`3.`25 +
+  // (1.`20 + 2.`20 I)` has a real part of precision 20.6).
+  let bits =
+    nominal_bits(prec_usize) + if tracked.is_some() { 128 } else { 64 };
   let value = cc.as_mut().and_then(|cc| {
     let (re, im) = expr_to_complex_bigfloat(expr, bits, rm, cc).ok()?;
+    if let Some(t) = tracked {
+      return complex_bigfloat_with_accuracies(
+        &re, &im, t.acc_re, t.acc_im, cc,
+      )
+      .ok();
+    }
     if im.is_zero() {
       let re_str = bigfloat_to_string(&re, None, rm, cc).ok()?;
       return Some(Expr::BigFloat(re_str, precision));
@@ -2687,6 +2697,289 @@ pub fn fold_complex_bigfloat(expr: &Expr) -> Option<Expr> {
   });
   IN_COMPLEX_BIGFLOAT_FOLD.with(|flag| flag.set(false));
   value
+}
+
+/// A complex number known to first order, as wolframscript's
+/// significance arithmetic tracks it: the value (in machine numbers; it
+/// only scales the errors) and the accuracy of each part, -log10 of its
+/// absolute error (infinite for an exact part). The operations reproduce
+/// wolframscript's tags: sums and products propagate the parts' errors
+/// linearly, a square is `(a + b)(a - b) + 2 a b I`, a reciprocal
+/// `(a - b I) / (a² + b²)`, an integer power is binary powering from the
+/// leading bit, `√z` is the real algorithm `t = √((|a| + |z|) / 2)`,
+/// `b / (2 t) I`, `z^(k + 1/2)` is `z^k √z` and an inexact exponent is
+/// `Exp[y Log[z]]`.
+#[derive(Clone, Copy, Debug)]
+struct TrackedComplex {
+  re: f64,
+  im: f64,
+  acc_re: f64,
+  acc_im: f64,
+}
+
+/// log10 |v|; -∞ for 0, so an error term it scales vanishes.
+fn lg(v: f64) -> f64 {
+  if v == 0.0 {
+    f64::NEG_INFINITY
+  } else {
+    v.abs().log10()
+  }
+}
+
+/// The accuracy of a sum of errors given by their accuracies.
+fn acc_sum<const N: usize>(terms: [f64; N]) -> f64 {
+  crate::combined_error_digits(terms).unwrap_or(f64::INFINITY)
+}
+
+impl TrackedComplex {
+  fn exact(re: f64, im: f64) -> Self {
+    TrackedComplex {
+      re,
+      im,
+      acc_re: f64::INFINITY,
+      acc_im: f64::INFINITY,
+    }
+  }
+
+  /// `expr` tracked, when it is a sum, product or supported power of
+  /// arbitrary-precision numbers, exact numbers and `I`.
+  fn of(expr: &Expr) -> Option<Self> {
+    let t = match expr {
+      Expr::Integer(n) => Self::exact(*n as f64, 0.0),
+      Expr::BigInteger(n) => {
+        Self::exact(num_traits::ToPrimitive::to_f64(n)?, 0.0)
+      }
+      Expr::Identifier(n) if n == "I" => Self::exact(0.0, 1.0),
+      Expr::BigFloat(digits, p) => {
+        let v: f64 = digits.parse().ok()?;
+        TrackedComplex {
+          re: v,
+          im: 0.0,
+          acc_re: if v == 0.0 { *p } else { p - v.abs().log10() },
+          acc_im: f64::INFINITY,
+        }
+      }
+      Expr::FunctionCall { name, .. } if name == "Rational" => {
+        Self::exact(crate::functions::math_ast::try_eval_to_f64(expr)?, 0.0)
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Plus" && !args.is_empty() =>
+      {
+        let mut acc = Self::of(&args[0])?;
+        for a in &args[1..] {
+          acc = acc.add(&Self::of(a)?);
+        }
+        acc
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Times" && !args.is_empty() =>
+      {
+        let mut acc = Self::of(&args[0])?;
+        for a in &args[1..] {
+          acc = acc.mul(&Self::of(a)?);
+        }
+        acc
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        Self::of(&args[0])?.power(&args[1])?
+      }
+      Expr::UnaryOp {
+        op: crate::syntax::UnaryOperator::Minus,
+        operand,
+      } => {
+        let t = Self::of(operand)?;
+        TrackedComplex {
+          re: -t.re,
+          im: -t.im,
+          ..t
+        }
+      }
+      Expr::BinaryOp { op, left, right } => {
+        use crate::syntax::BinaryOperator as B;
+        let (l, r) = (Self::of(left)?, Self::of(right)?);
+        match op {
+          B::Plus => l.add(&r),
+          B::Minus => l.add(&TrackedComplex {
+            re: -r.re,
+            im: -r.im,
+            ..r
+          }),
+          B::Times => l.mul(&r),
+          B::Divide => l.mul(&r.recip()),
+          B::Power => return Self::of(left)?.power(right),
+          _ => return None,
+        }
+      }
+      _ => return None,
+    };
+    (t.re.is_finite() && t.im.is_finite()).then_some(t)
+  }
+
+  fn add(&self, o: &Self) -> Self {
+    TrackedComplex {
+      re: self.re + o.re,
+      im: self.im + o.im,
+      acc_re: acc_sum([self.acc_re, o.acc_re]),
+      acc_im: acc_sum([self.acc_im, o.acc_im]),
+    }
+  }
+
+  fn mul(&self, o: &Self) -> Self {
+    let (a, b, c, d) = (self.re, self.im, o.re, o.im);
+    TrackedComplex {
+      re: a * c - b * d,
+      im: a * d + b * c,
+      acc_re: acc_sum([
+        self.acc_re - lg(c),
+        o.acc_re - lg(a),
+        self.acc_im - lg(d),
+        o.acc_im - lg(b),
+      ]),
+      acc_im: acc_sum([
+        self.acc_re - lg(d),
+        o.acc_im - lg(a),
+        self.acc_im - lg(c),
+        o.acc_re - lg(b),
+      ]),
+    }
+  }
+
+  fn square(&self) -> Self {
+    let (a, b) = (self.re, self.im);
+    // a + b and a - b both carry the error of a plus that of b.
+    let acc_sm = acc_sum([self.acc_re, self.acc_im]);
+    TrackedComplex {
+      re: (a + b) * (a - b),
+      im: 2.0 * a * b,
+      acc_re: acc_sum([acc_sm - lg(a - b), acc_sm - lg(a + b)]),
+      acc_im: acc_sum([self.acc_re - lg(b), self.acc_im - lg(a)])
+        - 2f64.log10(),
+    }
+  }
+
+  /// a² + b² and its accuracy.
+  fn norm(&self) -> (f64, f64) {
+    let (a, b) = (self.re, self.im);
+    (
+      a * a + b * b,
+      acc_sum([self.acc_re - lg(a), self.acc_im - lg(b)]) - 2f64.log10(),
+    )
+  }
+
+  fn recip(&self) -> Self {
+    let (a, b) = (self.re, self.im);
+    let (n, acc_n) = self.norm();
+    // a/n is off by e_a / n + |a| e_n / n².
+    TrackedComplex {
+      re: a / n,
+      im: -b / n,
+      acc_re: acc_sum([self.acc_re + lg(n), acc_n - lg(a) + 2.0 * lg(n)]),
+      acc_im: acc_sum([self.acc_im + lg(n), acc_n - lg(b) + 2.0 * lg(n)]),
+    }
+  }
+
+  fn powi(&self, n: u64) -> Self {
+    let mut result = *self;
+    for bit in (0..n.ilog2()).rev() {
+      result = result.square();
+      if n >> bit & 1 == 1 {
+        result = result.mul(self);
+      }
+    }
+    result
+  }
+
+  fn sqrt(&self) -> Self {
+    let (a, b) = (self.re, self.im);
+    let (s, acc_s) = self.norm();
+    let m = s.sqrt();
+    let acc_m = acc_s + 2f64.log10() + lg(m);
+    let u = f64::midpoint(a.abs(), m);
+    let acc_u = acc_sum([self.acc_re, acc_m]) + 2f64.log10();
+    let t = u.sqrt();
+    let acc_t = acc_u + 2f64.log10() + lg(t);
+    // b / (2 t) is off by e_b / (2 t) + |b| e_t / (2 t²).
+    let other = b / (2.0 * t);
+    let acc_other = acc_sum([
+      self.acc_im + lg(2.0 * t),
+      acc_t + lg(2.0 * t) + lg(t) - lg(b),
+    ]);
+    if a >= 0.0 {
+      TrackedComplex {
+        re: t,
+        im: other,
+        acc_re: acc_t,
+        acc_im: acc_other,
+      }
+    } else {
+      TrackedComplex {
+        re: other.abs(),
+        im: t.copysign(b),
+        acc_re: acc_other,
+        acc_im: acc_t,
+      }
+    }
+  }
+
+  /// Log z with the error `|dz| / |z| / √2` on each part.
+  fn log(&self) -> Self {
+    let modulus = self.re.hypot(self.im);
+    let acc =
+      crate::combined_error_digits([2.0 * self.acc_re, 2.0 * self.acc_im])
+        .map_or(f64::INFINITY, |d| d / 2.0)
+        + lg(modulus)
+        + 0.5 * 2f64.log10();
+    TrackedComplex {
+      re: modulus.ln(),
+      im: self.im.atan2(self.re),
+      acc_re: acc,
+      acc_im: acc,
+    }
+  }
+
+  /// Exp z through its Jacobian.
+  fn exp(&self) -> Self {
+    let modulus = self.re.exp();
+    let (u, v) = (modulus * self.im.cos(), modulus * self.im.sin());
+    TrackedComplex {
+      re: u,
+      im: v,
+      acc_re: acc_sum([self.acc_re - lg(u), self.acc_im - lg(v)]),
+      acc_im: acc_sum([self.acc_re - lg(v), self.acc_im - lg(u)]),
+    }
+  }
+
+  fn power(&self, exponent: &Expr) -> Option<Self> {
+    match exponent {
+      Expr::Integer(n) if *n != 0 => {
+        let positive = self.powi(n.unsigned_abs() as u64);
+        Some(if *n < 0 { positive.recip() } else { positive })
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Rational"
+          && args.len() == 2
+          && matches!(args[1], Expr::Integer(2))
+          && matches!(args[0], Expr::Integer(k) if k > 0) =>
+      {
+        let Expr::Integer(k) = args[0] else {
+          return None;
+        };
+        let root = self.sqrt();
+        Some(if k == 1 {
+          root
+        } else {
+          self.powi(((k - 1) / 2) as u64).mul(&root)
+        })
+      }
+      Expr::BigFloat(..) => {
+        let y = Self::of(exponent)?;
+        Some(y.mul(&self.log()).exp())
+      }
+      _ => None,
+    }
+  }
 }
 
 /// N[expr, precision] — arbitrary-precision numeric evaluation using BigFloat
@@ -12298,7 +12591,16 @@ pub(crate) fn complex_bigfloat_with_accuracies(
     bigfloat_to_string(&value, Some(digits), rm, cc)
       .map(|s| Expr::BigFloat(s, precision))
   };
-  let re_part = part(u, acc_u, cc)?;
-  let im_part = part(v, acc_v, cc)?;
-  Ok(plus(vec![re_part, times(vec![im_part, id_expr("I")])]))
+  // An exact zero part (no error) is left out.
+  let exact_zero = |value: &astro_float::BigFloat, accuracy: f64| {
+    value.is_zero() && accuracy.is_infinite()
+  };
+  if exact_zero(v, acc_v) {
+    return part(u, acc_u, cc);
+  }
+  let im_term = times(vec![part(v, acc_v, cc)?, id_expr("I")]);
+  if exact_zero(u, acc_u) {
+    return Ok(im_term);
+  }
+  Ok(plus(vec![part(u, acc_u, cc)?, im_term]))
 }

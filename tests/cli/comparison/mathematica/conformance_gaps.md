@@ -1540,7 +1540,11 @@ Both leave the call unevaluated.
 Only a complex result of a one-argument function (`N[Sin[1 + I], 20]`)
 gets wolframscript's per-part precision markers; others, including complex
 powers like `N[(1 + 2 I)^(3/2), 20]`, carry a flat `20.` where WL tracks
-`19.10381839395503` and `20.148756595204922`. So does a one-argument
+`19.10381839395503` and `20.148756595204922`. (Arithmetic on numbers that
+already are arbitrary-precision complex tracks each part's error as WL
+does, except for exact rational exponents other than `k + 1/2`:
+`(N[1,20] + N[2,20] I)^(1/3)` stays flat where WL has `20.5973…`,
+`20.1848…`.) So does a one-argument
 result whose input is tiny next to its output (`N[Log[-10^-17 + I/10^40],
 10]`, WL `10.149…` and `9.0536…`), and the imaginary part of `Log` of a
 negative arbitrary-precision real (`Log[-2.5`20]`: WL `36.75…`, Woxi
