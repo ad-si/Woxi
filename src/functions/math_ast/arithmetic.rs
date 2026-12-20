@@ -2083,16 +2083,29 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let limit_reached = std::cell::Cell::new(false);
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
+    // `a[[i, j]]` orders as the call `Part[a, i, j]`, as in `Sort` and
+    // `Times` (`y + 3*x[[1]] + 2*x[[2]] + x[[10]] + x[[1,1]]`); the terms
+    // holding one are sorted by that spelling, converted once up front.
+    let part_keys: Option<Vec<Expr>> = sorted_symbolic
+      .iter()
+      .any(term_has_top_level_part)
+      .then(|| {
+        sorted_symbolic
+          .iter()
+          .map(top_level_parts_as_calls)
+          .collect()
+      });
+    let sort_terms: &[Expr] = part_keys.as_deref().unwrap_or(&sorted_symbolic);
     let sort_result =
       std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        with_plus_term_factor_memo(&sorted_symbolic, || {
+        with_plus_term_factor_memo(sort_terms, || {
           order.sort_by(|&i, &j| {
             if limit_reached.get() || crate::evaluator::check_limits().is_err()
             {
               limit_reached.set(true);
               return std::cmp::Ordering::Equal;
             }
-            compare_plus_terms(&sorted_symbolic[i], &sorted_symbolic[j])
+            compare_plus_terms(&sort_terms[i], &sort_terms[j])
           });
         });
       }));
@@ -3151,6 +3164,21 @@ fn is_canonical_tree(e: &Expr) -> bool {
       op: UnaryOperator::Minus,
       operand,
     } => is_canonical_tree(operand),
+    // Lists, rules and parts print by their elements too: `{a, b}`,
+    // `a -> b`, `s[[1, 2]]` (a failed part of a large SparseArray, summed
+    // over a table of them, was printed for every term).
+    Expr::List(items) => items.iter().all(is_canonical_tree),
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => is_canonical_tree(pattern) && is_canonical_tree(replacement),
+    Expr::Part { expr, index } => {
+      is_canonical_tree(expr) && is_canonical_tree(index)
+    }
     _ => false,
   }
 }
@@ -3218,6 +3246,42 @@ impl<'a> TreeView<'a> {
       }
       TreeView::Node(e) => e,
     };
+    match e {
+      Expr::List(items) => {
+        return Some(("List", items.iter().map(TreeView::Node).collect()));
+      }
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => {
+        return Some((
+          "Rule",
+          vec![TreeView::Node(pattern), TreeView::Node(replacement)],
+        ));
+      }
+      Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } => {
+        return Some((
+          "RuleDelayed",
+          vec![TreeView::Node(pattern), TreeView::Node(replacement)],
+        ));
+      }
+      // `s[[i]][[j]]` chains print as one `s[[i, j]]`: `Part[s, i, j]`.
+      Expr::Part { .. } => {
+        let mut operands = Vec::new();
+        let mut base = e;
+        while let Expr::Part { expr, index } = base {
+          operands.push(TreeView::Node(index));
+          base = expr;
+        }
+        operands.push(TreeView::Node(base));
+        operands.reverse();
+        return Some(("Part", operands));
+      }
+      _ => {}
+    }
     let head = match e {
       Expr::FunctionCall { name, .. } => name.as_str(),
       Expr::BinaryOp {
@@ -6084,6 +6148,63 @@ fn with_plus_term_factor_memo<R>(
     PLUS_TERM_REST.with(|m| std::mem::take(&mut *m.borrow_mut())),
   ));
   sort()
+}
+
+/// Whether a Plus term is a `Part` or a product or power with one as a
+/// factor or base (`3*x[[1]]`, `x[[1]]^2`).
+fn term_has_top_level_part(term: &Expr) -> bool {
+  match term {
+    Expr::Part { .. } => true,
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.iter().any(term_has_top_level_part)
+    }
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      term_has_top_level_part(&args[0])
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Times | BinaryOperator::Divide,
+      left,
+      right,
+    } => term_has_top_level_part(left) || term_has_top_level_part(right),
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      ..
+    } => term_has_top_level_part(left),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => term_has_top_level_part(operand),
+    _ => false,
+  }
+}
+
+/// A Plus term with the `Part`s `term_has_top_level_part` finds spelled as
+/// the `Part[a, i, …]` calls they are.
+fn top_level_parts_as_calls(term: &Expr) -> Expr {
+  if !term_has_top_level_part(term) {
+    return term.clone();
+  }
+  match term {
+    Expr::Part { .. } => {
+      crate::functions::list_helpers_ast::sorting::slot_as_call(term)
+        .unwrap_or_else(|| term.clone())
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(top_level_parts_as_calls).collect(),
+    },
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(top_level_parts_as_calls(left)),
+      right: Box::new(top_level_parts_as_calls(right)),
+    },
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(top_level_parts_as_calls(operand)),
+    },
+    other => other.clone(),
+  }
 }
 
 /// Base and exponent of a factor (`x` → (`x`, 1)).

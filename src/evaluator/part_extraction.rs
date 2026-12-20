@@ -213,9 +213,15 @@ pub fn part_failed(obj: &Expr, taken: &Expr, index: &Expr) -> bool {
   let Expr::Part { expr, index: i } = taken else {
     return false;
   };
-  let form =
-    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
-  form(i) == form(index) && form(expr) == form(obj)
+  // A structural match settles it without printing: rendering a large
+  // object on every failed access made `s[[i, j]]` over an n×n Table cost
+  // the object's size n² times.
+  let same = |a: &Expr, b: &Expr| {
+    crate::evaluator::pattern_matching::expr_equal(a, b)
+      || crate::syntax::format_expr(a, crate::syntax::ExprForm::Output)
+        == crate::syntax::format_expr(b, crate::syntax::ExprForm::Output)
+  };
+  same(i, index) && same(expr, obj)
 }
 
 /// Get the innermost base of nested Part expressions

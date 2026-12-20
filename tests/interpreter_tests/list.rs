@@ -28555,3 +28555,110 @@ mod null_space_and_rank_of_machine_matrices {
     }
   }
 }
+
+/// A part that cannot be taken is the expression `Part[x, i, …]`: its own
+/// parts, its place in a sum and its messages are those of that call.
+mod failed_part_expressions {
+  use super::*;
+
+  fn check(code: &str, result: &str, messages: &[&str]) {
+    clear_state();
+    let r = interpret_with_stdout(code).unwrap();
+    assert_eq!(r.result, result, "{code}");
+    assert_eq!(r.warnings, messages, "{code}");
+  }
+
+  const PARTD_X1: &str =
+    "Part::partd: Part specification x[[1]] is longer than depth of object.";
+
+  #[test]
+  fn part_of_a_failed_part() {
+    check("Part[x[[1]], 2]", "1", &[PARTD_X1]);
+    check("Part[x[[1]], 1]", "x", &[PARTD_X1]);
+    check("x[[1]][[2]]", "1", &[PARTD_X1]);
+    check(
+      "x[[1]][[2]][[3]]",
+      "1[[3]]",
+      &[
+        PARTD_X1,
+        "Part::partd: Part specification 1[[3]] is longer than depth of \
+         object.",
+      ],
+    );
+    check(
+      "h[x[[1,2]]] + h[Part[x[[1]], 2]]",
+      "h[1] + h[x[[1,2]]]",
+      &[
+        "Part::partd: Part specification x[[1,2]] is longer than depth of \
+         object.",
+        PARTD_X1,
+      ],
+    );
+  }
+
+  #[test]
+  fn arguments_of_the_part_call_evaluate_once() {
+    check(
+      "Part[Sqrt[1, 2], 1]",
+      "1",
+      &["Sqrt::argx: Sqrt called with 2 arguments; 1 argument is expected."],
+    );
+  }
+
+  #[test]
+  fn base_and_index_report_their_own_failures() {
+    check(
+      "{1,2}[[x[[1]]]]",
+      "{1, 2}[[x[[1]]]]",
+      &[
+        PARTD_X1,
+        "Part::pkspec1: The expression x[[1]] cannot be used as a part \
+         specification.",
+      ],
+    );
+    clear_state();
+    let r = interpret_with_stdout("(Print[x[[1]]]; {1,2})[[1]]").unwrap();
+    assert_eq!(r.result, "1");
+    assert_eq!(r.stdout, "x[[1]]\n");
+    assert_eq!(r.warnings, [PARTD_X1]);
+  }
+
+  #[test]
+  fn sums_order_parts_as_part_calls() {
+    check(
+      "Quiet[x[[2]] + x[[10]] + x[[1, 1]] + x[[1]] + y[[3]]]",
+      "x[[1]] + x[[2]] + x[[10]] + y[[3]] + x[[1,1]]",
+      &[],
+    );
+    check(
+      "Quiet[2 x[[2]] + x[[10]] + 3 x[[1]] + y]",
+      "y + 3*x[[1]] + 2*x[[2]] + x[[10]]",
+      &[],
+    );
+    check(
+      "Quiet[x[[1]] + x[[1]] + 2 x[[2]]]",
+      "2*x[[1]] + 2*x[[2]]",
+      &[],
+    );
+    check(
+      "f[{a, b}] + f[{a, b}] + f[a -> b] + 2 f[a -> b] + f[a :> b]",
+      "2*f[{a, b}] + 3*f[a -> b] + f[a :> b]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn summing_failed_parts_of_a_large_object_is_fast() {
+    // Found by cargo-fuzz: each failed `s[[i, j]]` printed the whole
+    // SparseArray, when it was compared and when it was summed.
+    clear_state();
+    let start = std::time::Instant::now();
+    let r = interpret_with_stdout(
+      "s = SparseArray[Table[{i, Mod[7 i, 300] + 1} -> i, {i, 300}], \
+       {300, 150}]; Head[Total[Table[s[[i, j]], {i, 60}, {j, 60}], 2]]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "Plus");
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+  }
+}

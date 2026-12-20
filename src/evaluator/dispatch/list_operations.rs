@@ -6942,8 +6942,18 @@ pub fn dispatch_list_operations(
       return Some(Ok(args[0].clone()));
     }
     "Part" if args.len() >= 2 => {
+      // An evaluated first argument that is itself a part that could not be
+      // taken (`x[[1]]`, x a symbol) is the expression `Part[x, 1]`, whose
+      // parts are `x` and `1` — not the start of a longer `x[[1, 2]]`.
+      let object = match &args[0] {
+        Expr::Part { .. } => {
+          crate::functions::list_helpers_ast::sorting::slot_as_call(&args[0])
+            .unwrap_or_else(|| args[0].clone())
+        }
+        other => other.clone(),
+      };
       let mut part_expr = Expr::Part {
-        expr: Box::new(args[0].clone()),
+        expr: Box::new(object),
         index: Box::new(args[1].clone()),
       };
       for idx in &args[2..] {
@@ -6952,7 +6962,9 @@ pub fn dispatch_list_operations(
           index: Box::new(idx.clone()),
         };
       }
-      return Some(evaluate_expr_to_expr(&part_expr));
+      return Some(crate::evaluator::core_eval::evaluate_part_of_evaluated(
+        &part_expr,
+      ));
     }
     "Insert" if args.len() == 3 => {
       return Some(list_helpers_ast::insert_ast(&args[0], &args[1], &args[2]));

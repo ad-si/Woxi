@@ -15468,6 +15468,32 @@ fn printed_order_with(
   if expr_equal(a, b) {
     return a_suffix.cmp(b_suffix);
   }
+  // `base[[i, j]]` against `base[[k]]`: the printed base is a common prefix,
+  // so only the indices are printed (a sum of failed `s[[i, j]]` on one
+  // large object compared the object's text at every step of its sort).
+  if let (Expr::Part { .. }, Expr::Part { .. }) = (a, b) {
+    fn chain(e: &Expr) -> (&Expr, Vec<&Expr>) {
+      let mut indices = Vec::new();
+      let mut base = e;
+      while let Expr::Part { expr, index } = base {
+        indices.push(index.as_ref());
+        base = expr.as_ref();
+      }
+      indices.reverse();
+      (base, indices)
+    }
+    let ((base_a, ia), (base_b, ib)) = (chain(a), chain(b));
+    if expr_equal(base_a, base_b) {
+      let tail = |indices: &[&Expr], suffix: &str| {
+        let printed: Vec<String> = indices
+          .iter()
+          .map(|i| expr_to_part_index_string(i, ExprForm::Input))
+          .collect();
+        printed.join(",") + "]]" + suffix
+      };
+      return tail(&ia, a_suffix).cmp(&tail(&ib, b_suffix));
+    }
+  }
   // `f[x][y]`: the heads first, each followed by "[".
   if let (
     Expr::CurriedCall { func: fa, args: aa },
