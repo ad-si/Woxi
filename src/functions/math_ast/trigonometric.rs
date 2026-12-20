@@ -2259,6 +2259,9 @@ fn unary_condition_number(name: &str, x: f64) -> Option<f64> {
     "Cosh" | "Sech" => x * x.tanh(),
     // Tanh' = Sech^2, so cond = x/(Sinh[x] Cosh[x]) = 2x/Sinh[2x].
     // Coth = 1/Tanh shares it.
+    // Below |x| = 1 wolframscript's error bound is 2x/Tanh[2x] instead
+    // (Tanh[0.75`50] has precision 49.78, not 50.15).
+    "Tanh" | "Coth" if x.abs() < 1.0 => 2.0 * x / (2.0 * x).tanh(),
     "Tanh" | "Coth" => 2.0 * x / (2.0 * x).sinh(),
     "ArcSin" => x / ((1.0 - x * x).sqrt() * x.asin()),
     "ArcCos" => x / ((1.0 - x * x).sqrt() * x.acos()),

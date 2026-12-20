@@ -1580,6 +1580,19 @@ differ by one because wolframscript's arbitrary-precision `Exp` is not
 correctly rounded (`Exp[N[1,20] + N[2,20] I]` shows `…471062` where the
 value is `…4710628868`).
 
+For a real arbitrary-precision argument Woxi tags `Gamma`, `LogGamma`
+and `Erf` with the first-order condition number (`x PolyGamma[x]` for
+`Gamma`). wolframscript's error comes from its algorithm instead: a few
+percent above `x PolyGamma[x]` for most `x`, exactly 1 at `x = 1` and
+`x = 2`, and 0.5 at `x = 3/2`; for `Erf` well below its precision:
+
+```sh
+wolframscript -code 'Precision[Gamma[3.7`20]]'  # 19.361734738869348 (Woxi 19.364670284573755)
+wolframscript -code 'Precision[Gamma[1.5`20]]'  # 20.30102999566398  (Woxi 21.26173518727999)
+wolframscript -code 'Precision[Erf[0.5`20]]'    # 19.0187…           (Woxi 20.0736…)
+wolframscript -code 'Precision[Erf[2.`50]]'     # 48.61…             (Woxi 51.38…)
+```
+
 An exact term in an arbitrary-precision sum is numericized at the least
 accuracy of the other numbers plus `$MachinePrecision + Log10[2]`, which
 reproduces wolframscript's tag where the exact term is alone in a real part

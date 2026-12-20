@@ -12572,7 +12572,7 @@ mod arbitrary_precision_transcendentals {
     );
     assert_eq!(
       interpret("Coth[N[1/2, 20]]").unwrap(),
-      "2.16395341373865284877000401021802311709`20.070112223892355"
+      "2.16395341373865284877000401021802311709`19.881723602858166"
     );
   }
 
@@ -20643,6 +20643,26 @@ mod n_of_machine_complex_values {
     assert_eq!(
       eval("N[Sqrt[-2], 30]"),
       "1.4142135623730950488016887242096980785696718753769480731767`30.*I"
+    );
+  }
+}
+
+/// Tanh and Coth of an arbitrary-precision real below |x| = 1 lose
+/// Log10[2x/Tanh[2x]] digits, as wolframscript computes them; from |x| = 1
+/// on, the condition number 2x/Sinh[2x] (regression: Tanh[-0.75`50] had
+/// precision 50.15, wolframscript 49.78).
+mod tanh_precision_below_one {
+  use super::*;
+
+  #[test]
+  fn precision() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Round[10^6 Precision /@ {Tanh[-0.75`50], Tanh[0.5`30], Coth[-0.25`30], Tanh[1.`30], Tanh[1.5`30]}]"
+      )
+      .unwrap(),
+      "{49780628, 29881724, 29965782, 30258501, 30523654}"
     );
   }
 }
