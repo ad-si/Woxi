@@ -760,7 +760,10 @@ pub fn wl_fraction_digits(bf: &astro_float::BigFloat, precision: f64) -> i64 {
 
 /// The number of 64-bit limbs below the binary point WL keeps for `bf` at
 /// `precision` (see [`wl_fraction_digits`]).
-fn wl_fraction_limbs(bf: &astro_float::BigFloat, precision: f64) -> i64 {
+pub(crate) fn wl_fraction_limbs(
+  bf: &astro_float::BigFloat,
+  precision: f64,
+) -> i64 {
   // `bf` is `0.1… × 2^e` (leading mantissa bit set), so it has `e` bits
   // above the binary point.
   let int_bits = bf.exponent().map_or(0, |e| e as i64);

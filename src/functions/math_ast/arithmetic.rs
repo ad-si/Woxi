@@ -1839,6 +1839,17 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // Exact numeric terms (`Sqrt[2]`, `Cosh[1]`, `E^I`) beside
+  // arbitrary-precision numbers are numericized and the numbers summed to
+  // one, also next to symbolic terms (`x + 3.`30 + Sqrt[2]` is
+  // `4.414…`30.17 + x`). Beside a complex sum the exact terms are taken
+  // to the accuracy of the other numbers' sum plus $MachinePrecision +
+  // Log10[2], as wolframscript does (`Pi + 1.`30 I` has a real part of
+  // accuracy 46.2556), else with 20 guard digits.
+  if let Some(sum) = sum_numericizing_exact_terms(&flat_args)? {
+    return Ok(sum);
+  }
+
   // If all numeric but has Reals, fold to f64 as the balanced machine
   // tree over the terms in input order (see machine_sum).
   if all_numeric && !has_bigfloat {
@@ -1996,7 +2007,12 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         !is_bigfloat
       });
-      bigfloat_total = Some(bigfloat_plus(&parts));
+      // A lone arbitrary-precision number is already a sum: re-adding it
+      // would round its digits to its precision afresh.
+      bigfloat_total = Some(match parts.as_slice() {
+        [single @ Expr::BigFloat(..)] => single.clone(),
+        _ => bigfloat_plus(&parts),
+      });
     }
 
     // Build final args: numeric sum first (if non-zero), then symbolic terms sorted
@@ -18952,6 +18968,144 @@ pub fn try_around_unary(
 /// Such operands must still numericize in the complex power path of
 /// `power_two` — the zero imaginary part alone is no reason to leave
 /// `E^(0.5 + 0.*I)` symbolic.
+fn sum_numericizing_exact_terms(
+  terms: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  if !terms.iter().any(needs_numericizing) {
+    return Ok(None);
+  }
+  let (numeric, symbolic): (Vec<&Expr>, Vec<&Expr>) = terms
+    .iter()
+    .partition(|t| crate::functions::predicate_ast::is_numeric_q(t));
+  let (exact, inexact): (Vec<&Expr>, Vec<&Expr>) =
+    numeric.into_iter().partition(|t| needs_numericizing(t));
+  if inexact.is_empty() || inexact.iter().any(|t| has_machine_real(t)) {
+    return Ok(None);
+  }
+  // All numeric and real: the dedicated path above handles it.
+  let complex = inexact.iter().any(|t| contains_imaginary_unit(t))
+    || exact.iter().any(|t| contains_imaginary_unit(t));
+  if symbolic.is_empty() && !complex {
+    return Ok(None);
+  }
+  let inexact: Vec<Expr> = inexact.into_iter().cloned().collect();
+  let inexact_sum = if inexact.len() == 1 {
+    inexact[0].clone()
+  } else {
+    plus_ast(&inexact)?
+  };
+  let Some(least_accuracy) =
+    least_bigfloat_accuracy(std::slice::from_ref(&inexact_sum))
+  else {
+    return Ok(None);
+  };
+  let least_precision = least_bigfloat_precision(&inexact_sum);
+  let mut numbers = vec![inexact_sum];
+  for term in exact {
+    let precision = if complex {
+      let magnitude =
+        crate::functions::list_helpers_ast::sorting::expr_to_complex_parts(
+          term,
+        )
+        .map_or(1.0, |(re, im)| re.hypot(im));
+      least_accuracy
+        + crate::functions::math_ast::numerical::MACHINE_PRECISION_DIGITS
+        + 2f64.log10()
+        + if magnitude > 0.0 {
+          magnitude.log10()
+        } else {
+          0.0
+        }
+    } else {
+      least_precision.unwrap_or(least_accuracy) + 20.0
+    };
+    let value = crate::functions::math_ast::n_ast(&[
+      term.clone(),
+      Expr::Real(precision),
+    ])?;
+    if needs_numericizing(&value) {
+      return Ok(None);
+    }
+    numbers.push(value);
+  }
+  let numeric_sum = plus_ast(&numbers)?;
+  if symbolic.is_empty() {
+    return Ok(Some(numeric_sum));
+  }
+  let mut all = vec![numeric_sum];
+  all.extend(symbolic.into_iter().cloned());
+  plus_ast(&all).map(Some)
+}
+
+/// The least precision among the arbitrary-precision numbers in `e`.
+fn least_bigfloat_precision(e: &Expr) -> Option<f64> {
+  match e {
+    Expr::BigFloat(_, p) => Some(*p),
+    _ => crate::syntax::expr_children(e)
+      .into_iter()
+      .filter_map(least_bigfloat_precision)
+      .reduce(f64::min),
+  }
+}
+
+/// An exact numeric term that is not a Gaussian rational (`Sqrt[2]`,
+/// `Cosh[1]`, `E^I`): one an arbitrary-precision sum numericizes.
+fn needs_numericizing(e: &Expr) -> bool {
+  fn gaussian_rational(e: &Expr) -> bool {
+    match e {
+      Expr::Integer(_) | Expr::BigInteger(_) => true,
+      Expr::Identifier(n) => n == "I",
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "Rational" => true,
+        "Complex" => args.iter().all(gaussian_rational),
+        "Times" => args.iter().all(gaussian_rational),
+        _ => false,
+      },
+      _ => false,
+    }
+  }
+  fn inexact(e: &Expr) -> bool {
+    matches!(e, Expr::Real(_) | Expr::BigFloat(..))
+      || crate::syntax::expr_children(e).into_iter().any(inexact)
+  }
+  !gaussian_rational(e)
+    && !inexact(e)
+    && crate::functions::predicate_ast::is_numeric_q(e)
+}
+
+/// Whether a machine real occurs anywhere in `e`.
+fn has_machine_real(e: &Expr) -> bool {
+  matches!(e, Expr::Real(_))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(has_machine_real)
+}
+
+/// The least accuracy (-log10 of the absolute error) among the
+/// arbitrary-precision numbers in `terms`.
+fn least_bigfloat_accuracy(terms: &[Expr]) -> Option<f64> {
+  fn walk(e: &Expr, least: &mut Option<f64>) {
+    if let Expr::BigFloat(digits, p) = e {
+      let magnitude = digits.parse::<f64>().map_or(0.0, f64::abs);
+      let accuracy = if magnitude > 0.0 {
+        p - magnitude.log10()
+      } else {
+        *p
+      };
+      *least = Some(least.map_or(accuracy, |l: f64| l.min(accuracy)));
+      return;
+    }
+    for child in crate::syntax::expr_children(e) {
+      walk(child, least);
+    }
+  }
+  let mut least = None;
+  for t in terms {
+    walk(t, &mut least);
+  }
+  least
+}
+
 pub(crate) fn contains_imaginary_unit(e: &Expr) -> bool {
   match e {
     Expr::Identifier(name) => name == "I",
@@ -20225,7 +20379,9 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
     } else {
       max_prec
     };
-    let bits = nominal_bits(max_prec.ceil() as usize);
+    // One more word than the digits need: wolframscript keeps whole words
+    // below the binary point, above the integer bits.
+    let bits = nominal_bits(max_prec.ceil() as usize) + 64;
     if let Ok(mut cc) = crate::functions::math_ast::numerical::astro_consts() {
       let mut sum = BigFloat::from_i32(0, bits);
       let mut ok = true;
@@ -20250,6 +20406,13 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
         }
         let result_prec = precision_of(log_value);
         let digits = wl_fraction_digits(&sum, result_prec);
+        let limbs = crate::functions::math_ast::numerical::wl_fraction_limbs(
+          &sum,
+          result_prec,
+        );
+        if limbs > 0 {
+          sum = sum.round(64 * limbs as usize, rm);
+        }
         if let Ok(s) = bigfloat_to_string(&sum, Some(digits), rm, &mut cc) {
           sum_str = s;
           return Expr::BigFloat(sum_str, result_prec);

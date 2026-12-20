@@ -1570,6 +1570,14 @@ differ by one because wolframscript's arbitrary-precision `Exp` is not
 correctly rounded (`Exp[N[1,20] + N[2,20] I]` shows `…471062` where the
 value is `…4710628868`).
 
+An exact term in an arbitrary-precision sum is numericized at the least
+accuracy of the other numbers plus `$MachinePrecision + Log10[2]`, which
+reproduces wolframscript's tag where the exact term is alone in a real part
+(`Pi + 1.`30 I`: `46.7527…`). For the imaginary part of an exact complex
+term beside a real number the offset differs and is not modeled:
+`3.`30 + Sqrt[2] I` tags it `46.0795…` in WL, `45.9290…` in Woxi, and
+shows more digits.
+
 ### Inverse trigonometric functions of arbitrary-precision reals off their real domain stay unevaluated
 
 ```sh

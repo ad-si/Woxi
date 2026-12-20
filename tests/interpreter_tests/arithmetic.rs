@@ -20236,3 +20236,64 @@ mod arbitrary_precision_complex_arithmetic {
     );
   }
 }
+
+/// Exact numeric terms join an arbitrary-precision sum as numbers, also
+/// beside complex numbers and symbolic terms.
+mod arbitrary_precision_sums_with_exact_terms {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn numericized_beside_symbols() {
+    assert_eq!(
+      eval("x + 3.`30 + Sqrt[2]"),
+      "4.4142135623730950488016887242096980785696718753769480731767`30.167732086049 + x"
+    );
+    assert_eq!(
+      eval("x 2.5 + 3.`30 + Pi"),
+      "6.1415926535897932384626433832795028841971693993751058209749`30.3111597533879 + 2.5*x"
+    );
+  }
+
+  #[test]
+  fn numericized_beside_complex_numbers() {
+    assert_eq!(
+      eval("(3.`30 + 1.`30 I) + Cosh[1]"),
+      "4.5430806348152437784779056207570616826015291123658637047374`30.18022919042526 + 1.`30.*I"
+    );
+    // Alone in its part the exact term shows its numericized accuracy:
+    // the sum's least plus $MachinePrecision + Log10[2].
+    assert_eq!(
+      eval("1.`30 I + Pi"),
+      "3.1415926535897932384626433832795028841971693993751058209749`46.75276963854912 + 1.`30.*I"
+    );
+    assert_eq!(
+      eval("x + 1.`30 I + Pi"),
+      "(3.1415926535897932384626433832795028841971693993751058209749`46.75276963854912 + 1.`30.*I) + x"
+    );
+    assert_eq!(
+      eval("x + y + 3.`30 + Pi + 2.`20 I"),
+      "(6.1415926535897932384626433832795028841971693993751058209749`30.311159592666687 + 2.`20.*I) + x + y"
+    );
+  }
+
+  #[test]
+  fn sums_keep_whole_words_below_the_binary_point() {
+    // One digit was lost to the integer bits.
+    assert_eq!(
+      eval(
+        "3.`30 + 1.5430806348152437784779056207570616826015291123658637047374`46"
+      ),
+      "4.5430806348152437784779056207570616826015291123658637047374`30.18022919042526"
+    );
+    // A lone arbitrary-precision number beside symbols is not re-rounded.
+    assert_eq!(
+      eval("Plus[3.`30, N[Pi, 50]] + x"),
+      "6.1415926535897932384626433832795028841971693993751058209749`30.3111597533879 + x"
+    );
+  }
+}
