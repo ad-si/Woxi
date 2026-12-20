@@ -9551,7 +9551,12 @@ fn row_reduce_impl(matrix: &[Vec<Expr>]) -> Vec<Vec<Expr>> {
     let pivot = m[row][col].clone();
     if !is_one_expr(&pivot) && !is_zero_expr(&pivot) {
       for j in 0..ncols {
-        if !is_zero_expr(&m[row][j]) {
+        if j == col {
+          // The pivot itself becomes an exact 1, as in wolframscript's
+          // `RowReduce[{{0.1`20, 0.2`20}}]` = `{{1, 2.`20.}}` (an inexact
+          // pivot divided by itself is `1.` of some precision).
+          m[row][j] = Expr::Integer(1);
+        } else if !is_zero_expr(&m[row][j]) {
           m[row][j] = simplify_expr(&eval_divide(&m[row][j], &pivot));
         }
       }

@@ -1554,7 +1554,11 @@ arbitrary-precision real has wolframscript's tag (`Log[-2.5`20]`:
 rounding of Pi (`…058151208`, not a correct rounding of `…0582097494`).
 `SetPrecision` of an arbitrary-precision number to a higher precision
 shows Woxi's decimal digits padded, where wolframscript shows its binary
-value's further digits.
+value's further digits. Woxi keeps an arbitrary-precision number as decimal
+digits, so a value rounded on the way can show in the last digit where
+wolframscript's binary value rounds away: `(0.75`10 y)/(0.75`10 y)` is
+`1.00000000000000000000000000000000000001`9.699` (the stored reciprocal
+of `0.75`10 y`), wolframscript `1.`9.699`.
 
 An arbitrary-precision complex argument (`f[N[3,20] + N[4,25] I]`) gets
 wolframscript's per-part tags for `Exp`, `Sin`, `Cos`, `Sinh`, `Cosh`

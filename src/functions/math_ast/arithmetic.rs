@@ -13979,6 +13979,10 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(Expr::Real(0.0));
     }
     symbolic_args = combine_like_bases(symbolic_args)?;
+    // The symbolic factors may cancel (`1.5 y 0.6666666666666666 / y`).
+    if symbolic_args.is_empty() {
+      return Ok(Expr::Real(total));
+    }
     sort_symbolic_factors(&mut symbolic_args);
     let mut final_args: Vec<Expr> = Vec::new();
     // Keep the Real coefficient even when it equals 1.0, so `1. * a` stays
@@ -15671,8 +15675,44 @@ pub fn divide_two(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
 
     // x / x → 1 for identical symbolic expressions (compared structurally:
     // printing both on every division was the cost of dividing big
-    // symbolic matrices).
-    if crate::evaluator::pattern_matching::expr_equal(a, b) {
+    // symbolic matrices). An inexact number, or a product with one, divides
+    // numerically: `0.75`10/0.75`10` is `1.`9.699`, `(1.5 y)/(1.5 y)` is
+    // `1.`.
+    // A quotient of arbitrary-precision numbers divides in one step: the
+    // reciprocal rounded on its own showed in the last digit
+    // (`0.75`10/0.75`10` was `1.000…001`).
+    if matches!(b, Expr::BigFloat(..))
+      && is_bigfloat_evaluable_factor(a)
+      && is_bigfloat_evaluable_factor(b)
+      && !matches!(a, Expr::Real(_))
+      && !is_big_zero(b)
+      && let Ok(quotient) = bigfloat_times(&[
+        a.clone(),
+        Expr::FunctionCall {
+          name: "Power".to_string(),
+          args: vec![b.clone(), Expr::Integer(-1)].into(),
+        },
+      ])
+    {
+      return Ok(quotient);
+    }
+    let inexact_factor = |e: &Expr| match e {
+      Expr::Real(_) | Expr::BigFloat(..) => true,
+      Expr::FunctionCall { name, args } if name == "Times" => args
+        .iter()
+        .any(|f| matches!(f, Expr::Real(_) | Expr::BigFloat(..))),
+      Expr::BinaryOp {
+        op: BinaryOperator::Times,
+        left,
+        right,
+      } => [left, right]
+        .iter()
+        .any(|f| matches!(f.as_ref(), Expr::Real(_) | Expr::BigFloat(..))),
+      _ => false,
+    };
+    if !inexact_factor(a)
+      && crate::evaluator::pattern_matching::expr_equal(a, b)
+    {
       return Ok(Expr::Integer(1));
     }
 
@@ -20898,7 +20938,9 @@ fn bigfloat_times(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .unwrap_or(min_contrib),
   );
 
-  let bits = nominal_bits(min_contrib.max(result_prec).ceil() as usize);
+  // One more word than the digits need, so the product rounded to
+  // wolframscript's limb grid below the binary point is correct there.
+  let bits = nominal_bits(min_contrib.max(result_prec).ceil() as usize) + 64;
   let rm = RoundingMode::ToEven;
   let mut cc = crate::functions::math_ast::numerical::astro_consts()
     .map_err(|e| InterpreterError::EvaluationError(format!("{e}")))?;
@@ -20907,6 +20949,13 @@ fn bigfloat_times(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for arg in args {
     let factor = expr_to_bigfloat(arg, bits, rm, &mut cc)?;
     product = product.mul(&factor, bits, rm);
+  }
+  let limbs = crate::functions::math_ast::numerical::wl_fraction_limbs(
+    &product,
+    result_prec,
+  );
+  if limbs > 0 && !product.is_inf() {
+    product = product.round(64 * limbs as usize, rm);
   }
   // Past the range of the number type itself.
   if product.is_inf() {

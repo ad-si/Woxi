@@ -20525,3 +20525,47 @@ mod inverse_functions_of_arbitrary_precision_reals {
     );
   }
 }
+
+/// A quotient of equal inexact numbers is an inexact 1, not the exact 1 of
+/// `x/x` for symbolic `x`.
+mod quotient_of_equal_inexact_numbers {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    assert_eq!(eval("(-0.75`10)/(-0.75`10)"), "1.`9.698970004336019");
+    assert_eq!(eval("x = 0.75`10; x/x"), "1.`9.698970004336019");
+    assert_eq!(
+      eval("Round[10^6 Precision[Sin[0.75`10]/Sin[0.75`10]]]"),
+      "9793137"
+    );
+    // Symbolic quotients still cancel exactly.
+    assert_eq!(eval("(y + 0.5`10)/(y + 0.5`10)"), "1");
+    assert_eq!(eval("x/x"), "1");
+  }
+
+  #[test]
+  fn machine_coefficients_that_multiply_to_one() {
+    // Regression: the empty product `Times[]` was returned.
+    assert_eq!(eval("(1.5 y)/(1.5 y)"), "1.");
+    assert_eq!(eval("Times[1.5, 0.6666666666666666, y, 1/y]"), "1.");
+    assert_eq!(eval("(2.5 x y)/(2.5 x y)"), "1.");
+  }
+
+  #[test]
+  fn row_reduction_keeps_exact_pivots() {
+    assert_eq!(
+      eval("RowReduce[{{0.1`20, 0.2`20}, {0.2`20, 0.4`20}}]"),
+      "{{1, 2.`20.}, {0, 0}}"
+    );
+    assert_eq!(
+      eval("NullSpace[{{0.1`20, 0.2`20}, {0.2`20, 0.4`20}}]"),
+      "{{-0.89442719099991587856366946749251049418`20., 0.44721359549995793928183473374625524709`20.}}"
+    );
+  }
+}
