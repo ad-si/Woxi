@@ -1359,3 +1359,73 @@ mod one_variable {
     }
   }
 }
+
+/// A product, power, relation or numeric-function call is no variable to
+/// optimize in: `Minimize::ivar` (the numerical optimizers also refuse
+/// `Sin[x]` and other numeric functions), and the call stays unevaluated.
+/// Found by cargo-fuzz: `NMinimize` searched over `x[i, j] q` for minutes.
+mod invalid_optimization_variables {
+  use super::*;
+
+  #[test]
+  fn compound_variables_are_rejected() {
+    for (code, value, message) in [
+      (
+        "NMinimize[{x q, 0 <= x q <= 1}, {x q}]",
+        "NMinimize[{q*x, 0 <= q*x <= 1}, {q*x}]",
+        "NMinimize::ivar: q x is not a valid variable.",
+      ),
+      (
+        "NMinimize[x^2 + 1, {2 y}]",
+        "NMinimize[1 + x^2, {2*y}]",
+        "NMinimize::ivar: 2 y is not a valid variable.",
+      ),
+      (
+        "NMaximize[x^2, {x q}]",
+        "NMaximize[x^2, {q*x}]",
+        "NMaximize::ivar: q x is not a valid variable.",
+      ),
+      (
+        "Minimize[x^2, {x q}]",
+        "Minimize[x^2, {q*x}]",
+        "Minimize::ivar: q x is not a valid variable.",
+      ),
+      (
+        "Minimize[x^2, {Sqrt[x]}]",
+        "Minimize[x^2, {Sqrt[x]}]",
+        "Minimize::ivar: Sqrt[x] is not a valid variable.",
+      ),
+      (
+        "NMinimize[x^2, {Sin[x]}]",
+        "NMinimize[x^2, {Sin[x]}]",
+        "NMinimize::ivar: Sin[x] is not a valid variable.",
+      ),
+      (
+        "NMinValue[x^2, {Gamma[x]}]",
+        "NMinValue[x^2, {Gamma[x]}]",
+        "NMinValue::ivar: Gamma[x] is not a valid variable.",
+      ),
+      (
+        "NMinimize[x^2, {x == 1}]",
+        "NMinimize[x^2, {x == 1}]",
+        "NMinimize::ivar: x == 1 is not a valid variable.",
+      ),
+      (
+        "NMinimize[x^2, {\"s\"}]",
+        "NMinimize[x^2, {s}]",
+        "NMinimize::ivar: s is not a valid variable.",
+      ),
+    ] {
+      assert_message(code, value, message);
+    }
+  }
+
+  #[test]
+  fn indexed_variables_stay_valid() {
+    assert_case("NMinimize[(x[1] - 1)^2, {x[1]}]", "{0., {x[1] -> 1.}}");
+    assert_case(
+      "NMinimize[{(x - 1)^2, x > 1}, {{x, 0, 3}}]",
+      "{0., {x -> 1.}}",
+    );
+  }
+}

@@ -19983,23 +19983,76 @@ fn optimize_parametric_quadratic(
 /// every entry is a valid variable (or the spec is an empty list, which is
 /// handled separately).
 pub(crate) fn minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
-  // A symbol or an indexed variable `x[1]`, but no number: `Infinity`, `I`
-  // and an exact rational or complex number are not variables.
-  fn is_valid_var(item: &Expr) -> bool {
-    match item {
-      Expr::Identifier(s) => !matches!(
-        s.as_str(),
-        "Infinity" | "ComplexInfinity" | "Indeterminate" | "I"
-      ),
-      Expr::FunctionCall { name, .. } => {
-        !matches!(name.as_str(), "Rational" | "Complex" | "DirectedInfinity")
-      }
-      _ => false,
-    }
+  first_invalid_optimization_var(expr, false)
+}
+
+/// Whether `item` can be an optimization variable. A symbol, an indexed
+/// variable `x[1]`, `Subscript[x, 1]` or any other inert call is one; a
+/// number (`Pi`, `I`, `1/2`), a string, an infinity, and an arithmetic,
+/// logical, relational, rule or list form (`q x`, `-x`, `Sqrt[x]`,
+/// `x == 1`, `x -> 1`, `{x}`) is not (`Minimize::ivar`). The numerical
+/// optimizers also refuse a call of a numeric function (`Sin[x]`,
+/// `Gamma[x]`, `Max[x, y]`) and an `Interval`; all wolframscript-verified.
+fn is_valid_optimization_var(item: &Expr, numerical: bool) -> bool {
+  if crate::functions::predicate_ast::is_numeric_q(item) {
+    return false;
   }
+  match item {
+    Expr::Identifier(s) => !matches!(
+      s.as_str(),
+      "Infinity" | "ComplexInfinity" | "Indeterminate" | "I"
+    ),
+    Expr::FunctionCall { name, .. } => {
+      !matches!(
+        name.as_str(),
+        "Rational"
+          | "Complex"
+          | "DirectedInfinity"
+          | "Plus"
+          | "Times"
+          | "Power"
+          | "Not"
+          | "And"
+          | "Or"
+          | "Xor"
+          | "Nand"
+          | "Nor"
+          | "Implies"
+          | "Equivalent"
+          | "Equal"
+          | "Unequal"
+          | "Less"
+          | "LessEqual"
+          | "Greater"
+          | "GreaterEqual"
+          | "Inequality"
+          | "Rule"
+          | "RuleDelayed"
+          | "List"
+      ) && !(numerical
+        && (name == "Interval"
+          || crate::functions::predicate_ast::is_numeric_function(name)))
+    }
+    Expr::BinaryOp { op, .. } => {
+      matches!(
+        op,
+        BinaryOperator::StringJoin | BinaryOperator::Alternatives
+      )
+    }
+    Expr::CurriedCall { .. } => true,
+    _ => false,
+  }
+}
+
+fn first_invalid_optimization_var(
+  expr: &Expr,
+  numerical: bool,
+) -> Option<&Expr> {
   match expr {
-    Expr::List(items) => items.iter().find(|it| !is_valid_var(it)),
-    _ if !is_valid_var(expr) => Some(expr),
+    Expr::List(items) => items
+      .iter()
+      .find(|it| !is_valid_optimization_var(it, numerical)),
+    _ if !is_valid_optimization_var(expr, numerical) => Some(expr),
     _ => None,
   }
 }
@@ -20011,11 +20064,11 @@ pub(crate) fn numeric_minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
     Expr::List(items) if is_single_region_spec(items) => None,
     Expr::List(items) => items.iter().find_map(|it| match it {
       Expr::List(spec) if (2..=4).contains(&spec.len()) => {
-        minimize_first_invalid_var(&spec[0])
+        first_invalid_optimization_var(&spec[0], true)
       }
-      other => minimize_first_invalid_var(other),
+      other => first_invalid_optimization_var(other, true),
     }),
-    _ => minimize_first_invalid_var(expr),
+    _ => first_invalid_optimization_var(expr, true),
   }
 }
 
@@ -27206,7 +27259,7 @@ fn nminimize_ast_checked(
     return nminimize_ast_checked(&reduced, maximize);
   }
   if positional.len() == 2
-    && let Some(bad) = minimize_first_invalid_var(&positional[1])
+    && let Some(bad) = numeric_minimize_first_invalid_var(&positional[1])
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{func_name}::ivar: "),
