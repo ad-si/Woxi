@@ -28771,3 +28771,24 @@ mod list_fuzz_2026_12_20 {
     assert_eq!(eval("Take[Range[6], {7, 6}]"), "{}");
   }
 }
+
+/// `Clip[x, {-1, 1}]` drops the default bounds (regression: they stayed).
+mod clip_default_bounds {
+  use super::*;
+
+  #[test]
+  fn dropped() {
+    clear_state();
+    assert_eq!(interpret("Clip[x, {-1, 1}]").unwrap(), "Clip[x]");
+    assert_eq!(
+      interpret("Clip[{x, 0.}, {-1, 1}]").unwrap(),
+      "Clip[{x, 0.}]"
+    );
+    assert_eq!(interpret("Clip[{0.5, -3}, {-1, 1}]").unwrap(), "{0.5, -1}");
+    assert_eq!(
+      interpret("Clip[x, {-1, 1}, {a, b}]").unwrap(),
+      "Clip[x, {-1, 1}, {a, b}]"
+    );
+    assert_eq!(interpret("Clip[x, {-1., 1}]").unwrap(), "Clip[x, {-1., 1}]");
+  }
+}

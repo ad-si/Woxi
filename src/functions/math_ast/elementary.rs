@@ -3367,6 +3367,17 @@ pub fn clip_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // The default bounds written out are dropped: `Clip[x, {-1, 1}]` is
+  // `Clip[x]`.
+  if args.len() == 2
+    && matches!(&args[1], Expr::List(b)
+      if b.len() == 2
+        && matches!(b[0], Expr::Integer(-1))
+        && matches!(b[1], Expr::Integer(1)))
+  {
+    return clip_ast(&args[..1]);
+  }
+
   // Handle list first argument: thread Clip over each element. An element
   // it cannot clip leaves the whole call unevaluated (`Clip[{x, 2}]`).
   if let Expr::List(items) = &args[0] {
