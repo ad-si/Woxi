@@ -20388,6 +20388,17 @@ fn try_bigfloat_power(
 ) -> Option<Result<Expr, InterpreterError>> {
   use astro_float::RoundingMode;
 
+  // A machine number on either side makes the power a machine number:
+  // `1.5`30^1.3` and `1.3^1.5`30` are both machine reals.
+  if let (Expr::BigFloat(b, _), Expr::Real(_))
+  | (Expr::Real(_), Expr::BigFloat(b, _)) = (base, exp)
+  {
+    let machine = |e: &Expr| match e {
+      Expr::BigFloat(..) => b.parse::<f64>().ok().map(Expr::Real),
+      other => Some(other.clone()),
+    };
+    return Some(power_two(&machine(base)?, &machine(exp)?));
+  }
   let base_prec = match base {
     Expr::BigFloat(_, p) if *p > 0.0 => *p,
     _ => return exact_base_bigfloat_power(base, exp),
@@ -20448,6 +20459,18 @@ fn try_bigfloat_power(
   } else {
     // A negative base under a real non-integer exponent is the principal
     // value |b|^p (Cos[p Pi] + I Sin[p Pi]).
+    if base_bf.is_negative()
+      && let Expr::BigFloat(_, exp_prec) = exp
+    {
+      return Some(negative_base_inexact_power(
+        &base_bf.abs(),
+        base_prec,
+        exp,
+        *exp_prec,
+        bits,
+        &mut cc,
+      ));
+    }
     if base_bf.is_negative() {
       return Some(bigfloat_negative_base_power(
         &base_bf.abs(),
@@ -20542,6 +20565,63 @@ fn exact_base_bigfloat_power(
   Some(
     bigfloat_to_string(&result, Some(digits), rm, &mut cc)
       .map(|s| Expr::BigFloat(s, result_prec)),
+  )
+}
+
+/// `(-a)^y` for arbitrary-precision `a > 0` and `y`: wolframscript's
+/// `Exp[y Log[-a]]`. The exponent `w = y Log[a] + y Pi I` is off by
+/// `|Log[a]| e_y + |y| e_a / a` in its real part and `Pi e_y` in its
+/// imaginary part, and the exponential carries those errors through its
+/// Jacobian (see `bigfloat_complex_function`).
+fn negative_base_inexact_power(
+  magnitude: &astro_float::BigFloat,
+  base_prec: f64,
+  exp: &Expr,
+  exp_prec: f64,
+  bits: usize,
+  cc: &mut astro_float::Consts,
+) -> Result<Expr, InterpreterError> {
+  use astro_float::RoundingMode;
+  let rm = RoundingMode::ToEven;
+  // Guard digits: the parts are rounded to their own precision at the end.
+  let bits = bits + 128;
+  let y = expr_to_bigfloat(exp, bits, rm, cc)?;
+  let modulus = magnitude.pow_fast(&y, bits, rm, cc);
+  let angle = y.mul(&cc.pi(bits, rm), bits, rm);
+  let u = modulus.mul(&angle.cos(bits, rm, cc), bits, rm);
+  let v = modulus.mul(&angle.sin(bits, rm, cc), bits, rm);
+
+  let f64_of = |x: &astro_float::BigFloat| {
+    crate::functions::math_ast::numerical::bigfloat_to_f64_approx(x)
+      .unwrap_or(0.0)
+  };
+  let (a, y_val) = (f64_of(magnitude), f64_of(&y));
+  // Accuracies (-log10 of the absolute errors) of the exponent's parts.
+  let acc_y = exp_prec - y_val.abs().log10();
+  let rel_a = base_prec; // -log10(e_a / a)
+  let acc_wu = crate::combined_error_digits([
+    acc_y - a.ln().abs().log10(),
+    rel_a - y_val.abs().log10(),
+  ])
+  .unwrap_or(f64::INFINITY);
+  let acc_wv = acc_y - std::f64::consts::PI.log10();
+  // e_u = |Re f| e_wu + |Im f| e_wv, e_v = |Im f| e_wu + |Re f| e_wv.
+  let term = |c: f64, acc: f64| {
+    if c == 0.0 {
+      f64::INFINITY
+    } else {
+      acc - c.abs().log10()
+    }
+  };
+  let (re, im) = (f64_of(&u), f64_of(&v));
+  let acc_u =
+    crate::combined_error_digits([term(re, acc_wu), term(im, acc_wv)])
+      .unwrap_or(f64::INFINITY);
+  let acc_v =
+    crate::combined_error_digits([term(im, acc_wu), term(re, acc_wv)])
+      .unwrap_or(f64::INFINITY);
+  crate::functions::math_ast::numerical::complex_bigfloat_with_accuracies(
+    &u, &v, acc_u, acc_v, cc,
   )
 }
 

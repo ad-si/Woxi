@@ -59,9 +59,11 @@ impl FastTranscendental for BigFloat {
     newton_exp(self, p, rm, cc).unwrap_or_else(|| self.exp(p, rm, cc))
   }
 
-  /// self^y for self > 0 and a non-integer y as exp(y·ln self), carrying
-  /// as many extra bits as the magnitude of y·ln self takes from the
-  /// exponential's relative precision.
+  /// self^y: an integer y by repeated squaring, otherwise (self > 0) as
+  /// exp(y·ln self), carrying as many extra bits as the magnitude of
+  /// y·ln self takes from the exponential's relative precision.
+  /// astro-float's own `pow` is never used on finite values: it does not
+  /// terminate when the power is exact (1.5^2., 4^1.5).
   fn pow_fast(
     &self,
     y: &BigFloat,
@@ -69,16 +71,28 @@ impl FastTranscendental for BigFloat {
     rm: RoundingMode,
     cc: &mut Consts,
   ) -> BigFloat {
-    if p < NEWTON_EXP_BITS
-      || self.is_nan()
-      || self.is_inf()
-      || self.is_zero()
-      || self.is_negative()
-      || y.is_nan()
-      || y.is_inf()
-      || y.is_zero()
-      || y.is_int()
+    if self.is_nan() || self.is_inf() || y.is_nan() || y.is_inf() {
+      return self.pow(y, p, rm, cc);
+    }
+    if y.is_zero() {
+      return BigFloat::from_word(1, p);
+    }
+    if y.is_int()
+      && let Some(n) = bigfloat_round_to_i64(y)
+      && n.unsigned_abs() < 1 << 32
     {
+      let w = p + 2 * bit_length(n.unsigned_abs() as usize) + 64;
+      let work = RoundingMode::ToEven;
+      let mut r = self.powi(n.unsigned_abs() as usize, w, work);
+      if n < 0 {
+        r = BigFloat::from_word(1, w).div(&r, w, work);
+      }
+      if r.set_precision(p, rm).is_err() {
+        return self.pow(y, p, rm, cc);
+      }
+      return r;
+    }
+    if self.is_zero() || self.is_negative() {
       return self.pow(y, p, rm, cc);
     }
     let magnitude = |x: &BigFloat| i64::from(x.exponent().unwrap_or(0)).max(0);

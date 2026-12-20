@@ -1546,6 +1546,26 @@ result whose input is tiny next to its output (`N[Log[-10^-17 + I/10^40],
 negative arbitrary-precision real (`Log[-2.5`20]`: WL `36.75…`, Woxi
 `20.497…`, the accuracy of the real part).
 
+An arbitrary-precision complex argument (`f[N[3,20] + N[4,25] I]`) gets
+wolframscript's per-part tags for `Exp`, `Sin`, `Cos`, `Sinh`, `Cosh`
+(first-order error through the Cauchy–Riemann Jacobian: with `f' = a + b I`
+the real part is off by `|a| e_x + |b| e_y`, the imaginary part by
+`|b| e_x + |a| e_y`) and `Log` (`|f'| √(e_x² + e_y²) / √2` on each part),
+and so does `(-a)^y` with an inexact `y` (`Exp[y Log[-a]]`). The other
+analytic functions (`Tan`, `Sec`, the inverse functions, `Gamma`, `Zeta`,
+`Erf`, …) compose their tags from wolframscript's internal steps, which
+neither rule reproduces (the Jacobian is off by up to 1.6 digits for
+them), and Woxi still evaluates them to machine numbers. Neither rule holds where a part of the result
+is zero within its error: `Exp[N[1,20] + N[Pi/2,20] I]` and
+`(-2.`20)^0.5`20` tag the nonzero part `19.5899…` and `19.6166…` in WL
+(the error of the zero part's derivative counted at the full `|f|`), Woxi
+`20.` and `20.0723…`. Real functions behave alike and inconsistently with
+each other there (`Sin[N[Pi/2, 20]]` resets to the input's accuracy,
+`Cos[N[2 Pi, 20]]` gets a second-order `38.70…`). The last digit shown can
+differ by one because wolframscript's arbitrary-precision `Exp` is not
+correctly rounded (`Exp[N[1,20] + N[2,20] I]` shows `…471062` where the
+value is `…4710628868`).
+
 ### Inverse trigonometric functions of arbitrary-precision reals off their real domain stay unevaluated
 
 ```sh

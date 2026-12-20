@@ -5456,6 +5456,11 @@ pub fn precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       Ok(id_expr("Infinity"))
     }
+    // An arbitrary-precision complex number: |z| over the length of its
+    // error vector, `√(e_x² + e_y²)`.
+    arg if let Some(precision) = bigfloat_complex_precision(arg) => {
+      Ok(Expr::Real(precision))
+    }
     Expr::BinaryOp {
       op: BinaryOperator::Divide,
       ..
@@ -12081,4 +12086,219 @@ mod compiled_complex_sum_tests {
 /// The binary exponent of a BigFloat (0 for zero).
 fn bf_exponent(x: &astro_float::BigFloat) -> i64 {
   x.exponent().map_or(0, i64::from)
+}
+
+/// How wolframscript propagates the error of an arbitrary-precision complex
+/// argument through a one-argument analytic function.
+#[derive(Clone, Copy, PartialEq)]
+enum ComplexErrorModel {
+  /// First order through the Cauchy–Riemann Jacobian: with `f' = a + b I`
+  /// and part errors `e_x`, `e_y`, the real part is off by
+  /// `|a| e_x + |b| e_y` and the imaginary part by `|b| e_x + |a| e_y`.
+  Jacobian,
+  /// The error `|f'| √(e_x² + e_y²)` split evenly between the parts:
+  /// `|f'| √(e_x² + e_y²) / √2` each.
+  Isotropic,
+}
+
+/// The functions whose arbitrary-precision complex results match
+/// wolframscript's precision tags, and the model each follows. The others
+/// (Tan, the inverse functions, Zeta, Erf, …) compose their tags from
+/// wolframscript's internal steps, which neither model reproduces.
+fn complex_error_model(name: &str) -> Option<ComplexErrorModel> {
+  match name {
+    "Exp" | "Sin" | "Cos" | "Sinh" | "Cosh" => {
+      Some(ComplexErrorModel::Jacobian)
+    }
+    "Log" => Some(ComplexErrorModel::Isotropic),
+    _ => None,
+  }
+}
+
+/// The parts of an arbitrary-precision complex number `x + y I` with at
+/// least one arbitrary-precision part and none of machine precision (which
+/// would make the whole computation a machine one).
+fn bigfloat_complex_parts(arg: &Expr) -> Option<(Expr, Expr)> {
+  let shape = match arg {
+    Expr::FunctionCall { name, .. } => name == "Plus" || name == "Times",
+    Expr::BinaryOp { .. } => true,
+    _ => false,
+  };
+  if !shape {
+    return None;
+  }
+  let (re, im) =
+    crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(
+      arg,
+    )?;
+  let exact = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  let ok = |e: &Expr| exact(e) || matches!(e, Expr::BigFloat(_, p) if *p > 0.0);
+  let inexact = |e: &Expr| matches!(e, Expr::BigFloat(..));
+  if matches!(im, Expr::Integer(0))
+    || !ok(&re)
+    || !ok(&im)
+    || !(inexact(&re) || inexact(&im))
+  {
+    return None;
+  }
+  Some((re, im))
+}
+
+/// The accuracy (-log10 of the absolute error) of one part of a complex
+/// number: `None` for an exact part. A zero part's tag is its accuracy.
+fn part_accuracy(part: &Expr) -> Option<f64> {
+  let Expr::BigFloat(digits, p) = part else {
+    return None;
+  };
+  let magnitude = digits.parse::<f64>().ok()?.abs();
+  if magnitude == 0.0 {
+    Some(*p)
+  } else {
+    Some(*p - magnitude.log10())
+  }
+}
+
+/// The precision of an arbitrary-precision complex number,
+/// `log10(|z| / √(e_x² + e_y²))` with the absolute errors of its parts.
+fn bigfloat_complex_precision(z: &Expr) -> Option<f64> {
+  let (re, im) = bigfloat_complex_parts(z)?;
+  let value = |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e);
+  let (x, y) = (value(&re)?, value(&im)?);
+  let magnitude = x.hypot(y);
+  if magnitude == 0.0 || !magnitude.is_finite() {
+    return None;
+  }
+  let accuracies: Vec<f64> = [part_accuracy(&re), part_accuracy(&im)]
+    .into_iter()
+    .flatten()
+    .collect();
+  let errors: Vec<f64> = accuracies.iter().map(|a| 10f64.powf(-a)).collect();
+  if errors.iter().all(|e| e.is_normal()) {
+    let error = errors.iter().fold(0.0f64, |acc, e| acc.hypot(*e));
+    return Some((magnitude / error).log10());
+  }
+  // Errors past the machine range: -log10(√(Σ 10^(-2 aᵢ))) is
+  // combined(2 aᵢ) / 2.
+  let error_digits =
+    crate::combined_error_digits(accuracies.iter().map(|a| 2.0 * a))? / 2.0;
+  Some(error_digits + magnitude.log10())
+}
+
+/// `name[x + y I]` for an arbitrary-precision complex argument, with the
+/// precision of each part propagated as wolframscript does (see
+/// [`ComplexErrorModel`]). A part smaller than its error is a zero of that
+/// accuracy (`0``19.6`).
+pub(crate) fn bigfloat_complex_function(
+  name: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  use astro_float::RoundingMode;
+  let model = complex_error_model(name)?;
+  let (re, im) = bigfloat_complex_parts(arg)?;
+  let (acc_x, acc_y) = (part_accuracy(&re), part_accuracy(&im));
+  let input_precision = [&re, &im]
+    .iter()
+    .filter_map(|e| match e {
+      Expr::BigFloat(_, p) => Some(*p),
+      _ => None,
+    })
+    .fold(0.0f64, f64::max);
+
+  let rm = RoundingMode::ToEven;
+  let mut cc = astro_consts().ok()?;
+  // Digits beyond the input's: a result can be more precise than its
+  // argument (Sin near a maximum) and its tags are rounded from these.
+  let bits = nominal_bits((input_precision + 30.0).ceil() as usize) + 64;
+  let call = Expr::FunctionCall {
+    name: name.to_string(),
+    args: vec![arg.clone()].into(),
+  };
+  let (u, v) = expr_to_complex_bigfloat(&call, bits, rm, &mut cc).ok()?;
+  if u.is_nan() || v.is_nan() || u.is_inf() || v.is_inf() {
+    return None;
+  }
+
+  // f' at the argument, to machine accuracy.
+  let var = "System`$WoxiComplexArgument";
+  let derivative = crate::functions::calculus_ast::d_ast(&[
+    Expr::FunctionCall {
+      name: name.to_string(),
+      args: vec![Expr::Identifier(var.into())].into(),
+    },
+    Expr::Identifier(var.into()),
+  ])
+  .ok()?;
+  let derivative = crate::syntax::substitute_variable(&derivative, var, arg);
+  let (a, b) = expr_to_complex_bigfloat(&derivative, 128, rm, &mut cc).ok()?;
+  let (a, b) = (bigfloat_to_f64_approx(&a)?, bigfloat_to_f64_approx(&b)?);
+  if !a.is_finite() || !b.is_finite() {
+    return None;
+  }
+  // -log10(|c| 10^-acc) for each term with an error.
+  let term = |c: f64, acc: Option<f64>| match acc {
+    Some(acc) if c != 0.0 => acc - c.abs().log10(),
+    _ => f64::INFINITY,
+  };
+  let (acc_u, acc_v) = match model {
+    ComplexErrorModel::Jacobian => (
+      crate::combined_error_digits([term(a, acc_x), term(b, acc_y)])?,
+      crate::combined_error_digits([term(b, acc_x), term(a, acc_y)])?,
+    ),
+    ComplexErrorModel::Isotropic => {
+      // -log10(|f'| √(e_x² + e_y²) / √2).
+      let error_vector = crate::combined_error_digits(
+        [acc_x, acc_y].into_iter().flatten().map(|acc| 2.0 * acc),
+      )? / 2.0;
+      let acc = error_vector - a.hypot(b).log10() + 0.5 * 2f64.log10();
+      (acc, acc)
+    }
+  };
+
+  Some(complex_bigfloat_with_accuracies(
+    &u, &v, acc_u, acc_v, &mut cc,
+  ))
+}
+
+/// The complex number `u + v I` whose parts have the given accuracies
+/// (-log10 of their absolute errors). A part smaller than its error is a
+/// zero of that accuracy (`0``19.6`).
+pub(crate) fn complex_bigfloat_with_accuracies(
+  u: &astro_float::BigFloat,
+  v: &astro_float::BigFloat,
+  acc_u: f64,
+  acc_v: f64,
+  cc: &mut astro_float::Consts,
+) -> Result<Expr, InterpreterError> {
+  let rm = astro_float::RoundingMode::ToEven;
+  let part = |value: &astro_float::BigFloat,
+              accuracy: f64,
+              cc: &mut astro_float::Consts| {
+    let magnitude = bigfloat_to_f64_approx(value).map_or(0.0, f64::abs);
+    let precision = if magnitude > 0.0 {
+      accuracy + magnitude.log10()
+    } else {
+      0.0
+    };
+    if precision <= 0.0 {
+      return Ok(Expr::BigFloat("0".into(), accuracy));
+    }
+    let precision = crate::clamp_to_precision_bounds(precision);
+    // The value rounded to wolframscript's limb grid below the binary
+    // point, as `N` rounds it, so the digits shown are the ones it shows.
+    let limbs = wl_fraction_limbs(value, precision);
+    let value = if limbs > 0 {
+      value.round(64 * limbs as usize, rm)
+    } else {
+      value.clone()
+    };
+    let digits = wl_fraction_digits(&value, precision);
+    bigfloat_to_string(&value, Some(digits), rm, cc)
+      .map(|s| Expr::BigFloat(s, precision))
+  };
+  let re_part = part(u, acc_u, cc)?;
+  let im_part = part(v, acc_v, cc)?;
+  Ok(plus(vec![re_part, times(vec![im_part, id_expr("I")])]))
 }
