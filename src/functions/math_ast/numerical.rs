@@ -5266,6 +5266,86 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Normalize[{0, 0, 0}] => {0, 0, 0}
 /// Norm[v] - Euclidean norm (L2) of a vector
 /// Norm[v, p] - Lp norm
+/// The 1-, 2- or Infinity-norm (or Frobenius norm) of a real vector or
+/// matrix with arbitrary-precision entries and no machine number, as
+/// wolframscript gives it: the norm of the entries' exact values at the
+/// precision `Log10[Max[Abs[v]] / Max[e]]`, with `e` the entries' errors
+/// (`Norm[{3.`20, 4.`30}]` is `5.`20.1249`).
+fn arbitrary_precision_norm(
+  arg: &Expr,
+  p_expr: Option<&Expr>,
+  p_val: Option<f64>,
+  is_infinity: bool,
+) -> Option<Result<Expr, InterpreterError>> {
+  let supported = is_infinity
+    || matches!(p_val, Some(p) if p == 1.0 || p == 2.0)
+    || matches!(p_expr, Some(Expr::String(s)) if s == "Frobenius");
+  if !supported {
+    return None;
+  }
+  let Expr::List(items) = arg else {
+    return None;
+  };
+  let mut entries: Vec<&Expr> = Vec::new();
+  for item in items {
+    match item {
+      Expr::List(row) => entries.extend(row.iter()),
+      other => entries.push(other),
+    }
+  }
+  if entries.iter().any(|e| matches!(e, Expr::List(_))) {
+    return None;
+  }
+  let exact_real = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  if !entries.iter().any(|e| matches!(e, Expr::BigFloat(..)))
+    || !entries
+      .iter()
+      .all(|e| exact_real(e) || matches!(e, Expr::BigFloat(..)))
+  {
+    return None;
+  }
+  let mut max_abs = 0.0f64;
+  let mut max_error_log: Option<f64> = None;
+  for e in &entries {
+    let v = try_eval_to_f64(e)?.abs();
+    max_abs = max_abs.max(v);
+    if let Expr::BigFloat(_, p) = e {
+      // log10 of the entry's error: a zero's tag is its accuracy.
+      let log_error = if v > 0.0 { v.log10() - p } else { -p };
+      max_error_log =
+        Some(max_error_log.map_or(log_error, |m| m.max(log_error)));
+    }
+  }
+  if max_abs == 0.0 || !max_abs.is_finite() {
+    return None;
+  }
+  let precision = max_abs.log10() - max_error_log?;
+  if precision <= 0.0 {
+    return None;
+  }
+  let exact = set_precision_exact(arg);
+  let mut norm_args = vec![exact];
+  if let Some(p) = p_expr {
+    norm_args.push(p.clone());
+  }
+  let exact_norm =
+    match crate::evaluator::evaluate_function_call_ast("Norm", &norm_args) {
+      Ok(v) => v,
+      Err(e) => return Some(Err(e)),
+    };
+  // A norm with no closed form here falls back to the numeric path.
+  if !crate::functions::predicate_ast::is_numeric_q(&exact_norm) {
+    return None;
+  }
+  Some(crate::functions::math_ast::n_ast(&[
+    exact_norm,
+    Expr::Real(precision),
+  ]))
+}
+
 pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -5314,6 +5394,12 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => p_val == Some(f64::INFINITY),
   };
+
+  if let Some(result) =
+    arbitrary_precision_norm(&args[0], p_expr.as_ref(), p_val, is_infinity)
+  {
+    return result;
+  }
 
   // Emit Norm::ptype and leave the call unevaluated for an out-of-range norm
   // parameter (a numeric p < 1 for a vector, or a non-{1,2,Infinity,
@@ -5667,6 +5753,21 @@ pub fn normalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "Normalize expects 1 or 2 arguments".into(),
     ));
+  }
+  // A real arbitrary-precision vector: its exact values normalized, each at
+  // the precision of its norm (`Normalize[{3.`20, 4.`30}]` is
+  // `{0.6`20.1249, 0.8`20.1249}`).
+  if let Some(Ok(Expr::BigFloat(_, precision))) =
+    arbitrary_precision_norm(&args[0], None, Some(2.0), false)
+    && matches!(&args[0], Expr::List(items)
+      if !items.iter().any(|e| matches!(e, Expr::List(_))))
+  {
+    let exact = set_precision_exact(&args[0]);
+    let unit = crate::evaluator::evaluate_function_call_ast(
+      "Normalize",
+      std::slice::from_ref(&exact),
+    )?;
+    return crate::functions::math_ast::n_ast(&[unit, Expr::Real(precision)]);
   }
   if let Expr::List(items) = &args[0] {
     if items.is_empty() {

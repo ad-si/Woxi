@@ -5485,6 +5485,30 @@ fn divide_exact_root(root: &Expr, d: i128) -> Option<Expr> {
       let pos = divide_exact_root(&args[1], d)?;
       crate::evaluator::evaluate_expr_to_expr(&neg(pos)).ok()
     }
+    // Root[p, k] / d is Root[p[d #1], k] for d > 0, which `Root`
+    // normalizes to a primitive integer polynomial (wolframscript's form
+    // for the eigenvalues of a rational matrix).
+    Expr::FunctionCall { name, args }
+      if name == "Root"
+        && d > 0
+        && args.len() >= 2
+        && let Expr::Function { body } = &args[0] =>
+    {
+      let scaled = crate::syntax::substitute_slots(
+        body,
+        &[times(vec![Expr::Integer(d), Expr::Slot(1)])],
+      );
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "Root",
+        vec![
+          Expr::Function {
+            body: Box::new(scaled),
+          },
+          args[1].clone(),
+        ],
+      ))
+      .ok()
+    }
     _ => crate::evaluator::evaluate_expr_to_expr(&div2(
       root.clone(),
       Expr::Integer(d),
@@ -5860,11 +5884,6 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(coeffs) = char_poly_coefficients(&int_matrix)
   {
     let mut scaled_roots = find_polynomial_roots(&coeffs);
-    // Root objects cannot be rescaled into wolframscript's form; fall
-    // through to the generic paths instead.
-    if !scaled_roots
-      .iter()
-      .any(|e| expr_to_string(e).contains("Root["))
     {
       // A positive scale preserves the magnitude order, so sorting the
       // scaled roots sorts the eigenvalues.

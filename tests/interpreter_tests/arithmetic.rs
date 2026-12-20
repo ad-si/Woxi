@@ -20569,3 +20569,47 @@ mod quotient_of_equal_inexact_numbers {
     );
   }
 }
+
+/// Norm and Normalize of real arbitrary-precision vectors and matrices:
+/// the exact values' norm at precision Log10[Max[Abs[v]] / Max[error]].
+mod norms_of_arbitrary_precision_arrays {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn vector_and_matrix_norms() {
+    // Regression: these were machine numbers.
+    assert_eq!(
+      eval("Norm[{-2.`20, 1}]"),
+      "2.23606797749978969640917366873127623544`20."
+    );
+    assert_eq!(
+      eval("Round[10^6 Precision[Norm[{3.`20, 4.`30}]]]"),
+      "20124939"
+    );
+    assert_eq!(eval("Norm[{3.`20, 4.`30}, Infinity] == 4"), "True");
+    assert_eq!(
+      eval(
+        "Round[10^6 Precision /@ {Norm[{{1.`20, 2}, {3, 4.`25}}, 1], Norm[{{1.`20, 2}, {3, 4.`25}}, \"Frobenius\"]}]"
+      ),
+      "{20602060, 20602060}"
+    );
+    assert_eq!(eval("Norm[{0``20, 1}]"), "1.`20.");
+  }
+
+  #[test]
+  fn normalize() {
+    assert_eq!(
+      eval("Normalize[{-2.`20, 1}]"),
+      "{-0.89442719099991587856366946749251049418`20., 0.44721359549995793928183473374625524709`20.}"
+    );
+    assert_eq!(
+      eval("Round[10^6 Precision /@ Normalize[{3.`20, 4.`30}]]"),
+      "{20124939, 20124939}"
+    );
+  }
+}
