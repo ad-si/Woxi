@@ -16479,8 +16479,11 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return times_ast(&[real_power, unit_power]);
   }
   // An arbitrary-precision complex base keeps its precision:
-  // `(2.1`30 + 0.3`30 I)^-1`.
-  if super::numeric_utils::contains_inexact_real(base)
+  // `(2.1`30 + 0.3`30 I)^-1`; so does an exact base to an
+  // arbitrary-precision complex exponent (`2^(1.`20 + 1.`20 I)`).
+  if (super::numeric_utils::contains_inexact_real(base)
+    || super::numeric_utils::contains_inexact_real(exp))
+    && crate::functions::predicate_ast::is_numeric_q(base)
     && crate::functions::predicate_ast::is_numeric_q(exp)
     && let Some(value) =
       super::numerical::fold_complex_bigfloat(&Expr::FunctionCall {

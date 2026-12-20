@@ -20117,7 +20117,13 @@ mod arbitrary_precision_complex_arithmetic {
     out
       .trim_matches(|c| c == '{' || c == '}')
       .split(", ")
-      .map(|t| t.parse().unwrap())
+      .map(|t| {
+        if t == "Infinity" {
+          f64::INFINITY
+        } else {
+          t.parse().unwrap()
+        }
+      })
       .collect()
   }
 
@@ -20165,6 +20171,55 @@ mod arbitrary_precision_complex_arithmetic {
       let got = tags(&code);
       for (g, w) in got.iter().zip(want) {
         assert!((g - w).abs() < 1e-12, "{code}: {got:?} vs {want:?}");
+      }
+    }
+  }
+
+  #[test]
+  fn absolute_values_exact_factors_and_complex_exponents() {
+    for (code, want) in [
+      // |z| is off by (|a| e_a + |b| e_b) / |z|.
+      ("Abs[2.`30 - 2.`35 I]", [30.301025652740876, f64::INFINITY]),
+      // An exact factor has no error.
+      (
+        "(3.`30 + 4.`30 I)/(3.`25 - 2.`25 I)/Cosh[3/2]",
+        [23.292428376256197, 24.522877297634473],
+      ),
+      // Complex and inexact exponents are Exp[y Log[z]], with the real
+      // logarithm for a real base.
+      (
+        "0.3`25^(2.`40 + 1.`45 I)",
+        [24.336985359604807, 24.62265489256877],
+      ),
+      (
+        "(-0.3`25)^(2.`40 + 1.`45 I)",
+        [24.336985359604807, 24.62265489256877],
+      ),
+      (
+        "(0.3`40 (3.`40 + 4.`45 I))^I",
+        [39.836373725937676, 39.46908425363374],
+      ),
+      (
+        "2^(1.`20 + 1.`20 I)",
+        [19.896571383107794, 19.815984683096833],
+      ),
+      (
+        "E^(1.`20 + 1.`20 I)",
+        [19.592200027369927, 19.784602351811653],
+      ),
+      // An irrational base is numericized at the exponent's precision.
+      ("Pi^(0.5`30 I)", [30.160562398238913, 29.778752386035368]),
+      (
+        "Sqrt[2]^(1.`20 + 2.`25 I)",
+        [19.813399397774052, 19.728022037947735],
+      ),
+    ] {
+      let got = tags(code);
+      for (g, w) in got.iter().zip(want) {
+        assert!(
+          (g - w).abs() < 1e-12 || (g.is_infinite() && w.is_infinite()),
+          "{code}: {got:?} vs {want:?}"
+        );
       }
     }
   }

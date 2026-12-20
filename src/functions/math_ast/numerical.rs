@@ -2717,6 +2717,17 @@ struct TrackedComplex {
   acc_im: f64,
 }
 
+/// A numeric expression with no inexact number in it.
+fn is_exact_numeric(expr: &Expr) -> bool {
+  fn inexact(e: &Expr) -> bool {
+    match e {
+      Expr::Real(_) | Expr::BigFloat(..) => true,
+      _ => crate::syntax::expr_children(e).into_iter().any(inexact),
+    }
+  }
+  !inexact(expr) && crate::functions::predicate_ast::is_numeric_q(expr)
+}
+
 /// log10 |v|; -∞ for 0, so an error term it scales vanishes.
 fn lg(v: f64) -> f64 {
   if v == 0.0 {
@@ -2783,7 +2794,39 @@ impl TrackedComplex {
       Expr::FunctionCall { name, args }
         if name == "Power" && args.len() == 2 =>
       {
-        Self::of(&args[0])?.power(&args[1])?
+        let mut base = Self::of(&args[0])?;
+        // An exact irrational base (`Pi`, `Sqrt[2]`; `E^y` is `Exp[y]`)
+        // is numericized at the precision of an inexact exponent (that of
+        // the whole complex number).
+        let irrational = !matches!(
+          &args[0],
+          Expr::Integer(_) | Expr::BigInteger(_)
+        ) && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+          && !matches!(&args[0], Expr::Identifier(n) | Expr::Constant(n) if n == "I" || n == "E")
+          && base.im == 0.0
+          && base.acc_re.is_infinite();
+        if irrational
+          && let Ok(Expr::Real(p)) =
+            precision_ast(std::slice::from_ref(&args[1]))
+        {
+          base.acc_re = p - lg(base.re);
+        }
+        base.power(&args[1])?
+      }
+      Expr::FunctionCall { name, args } if name == "Abs" && args.len() == 1 => {
+        Self::of(&args[0])?.abs()
+      }
+      // An exact numeric value (`Cosh[3/2]`, `Sqrt[2]`) has no error.
+      other if is_exact_numeric(other) => {
+        let mut cc = astro_consts().ok()?;
+        let (re, im) = expr_to_complex_bigfloat(
+          other,
+          128,
+          astro_float::RoundingMode::ToEven,
+          &mut cc,
+        )
+        .ok()?;
+        Self::exact(bigfloat_to_f64_approx(&re)?, bigfloat_to_f64_approx(&im)?)
       }
       Expr::UnaryOp {
         op: crate::syntax::UnaryOperator::Minus,
@@ -2815,6 +2858,18 @@ impl TrackedComplex {
       _ => return None,
     };
     (t.re.is_finite() && t.im.is_finite()).then_some(t)
+  }
+
+  /// |z| = √(a² + b²), off by (|a| e_a + |b| e_b) / |z|.
+  fn abs(&self) -> Self {
+    let (n, acc_n) = self.norm();
+    let m = n.sqrt();
+    TrackedComplex {
+      re: m,
+      im: 0.0,
+      acc_re: acc_n + 2f64.log10() + lg(m),
+      acc_im: f64::INFINITY,
+    }
   }
 
   fn add(&self, o: &Self) -> Self {
@@ -2923,8 +2978,21 @@ impl TrackedComplex {
     }
   }
 
-  /// Log z with the error `|dz| / |z| / √2` on each part.
+  /// Log z with the error `|dz| / |z| / √2` on each part; for a real z
+  /// `Log[|z|]`, off by z's relative error, plus an exact `0` or `Pi I`.
   fn log(&self) -> Self {
+    if self.im == 0.0 && self.acc_im.is_infinite() && self.re != 0.0 {
+      return TrackedComplex {
+        re: self.re.abs().ln(),
+        im: if self.re < 0.0 {
+          std::f64::consts::PI
+        } else {
+          0.0
+        },
+        acc_re: self.acc_re + lg(self.re),
+        acc_im: f64::INFINITY,
+      };
+    }
     let modulus = self.re.hypot(self.im);
     let acc =
       crate::combined_error_digits([2.0 * self.acc_re, 2.0 * self.acc_im])
@@ -2973,11 +3041,15 @@ impl TrackedComplex {
           self.powi(((k - 1) / 2) as u64).mul(&root)
         })
       }
-      Expr::BigFloat(..) => {
+      // An inexact or complex exponent: Exp[y Log[z]].
+      _ => {
         let y = Self::of(exponent)?;
+        if y.acc_re.is_infinite() && y.acc_im.is_infinite() && y.im == 0.0 {
+          // An exact real exponent other than k + 1/2: not modeled.
+          return None;
+        }
         Some(y.mul(&self.log()).exp())
       }
-      _ => None,
     }
   }
 }
