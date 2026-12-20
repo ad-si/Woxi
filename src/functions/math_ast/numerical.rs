@@ -238,14 +238,29 @@ fn n_eval_arbitrary_precision_form(
 /// `z^20` term keeps its integer exponent. A non-rational exponent is still
 /// numericized (`N[x^Pi]` → `x^3.14159…`).
 fn keeps_exact_exponent(op: BinaryOperator, exponent: &Expr) -> bool {
-  op == BinaryOperator::Power && is_exact_rational(exponent)
+  op == BinaryOperator::Power && is_exact_exponent(exponent)
+}
+
+/// An exact rational or Gaussian rational exponent, which `N` leaves
+/// alone (`N[x^(1/2 + I)]` is `x^(1/2 + I)`).
+fn is_exact_exponent(exponent: &Expr) -> bool {
+  is_exact_rational(exponent)
+    || matches!(exponent, Expr::Identifier(s) if s == "I")
+    || (crate::functions::list_helpers_ast::sorting::expr_to_complex_parts(
+      exponent,
+    )
+    .is_some()
+      && crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(
+        exponent,
+      )
+      .is_some_and(|(re, im)| is_exact_rational(&re) && is_exact_rational(&im)))
 }
 
 /// Does `N` (and so `SetPrecision` / `SetAccuracy`) leave argument `index`
 /// of `name[…]` exact? True for the exact rational exponent of a `Power`
 /// call, the function-call form of `keeps_exact_exponent`.
 fn keeps_exact_power_arg(name: &str, index: usize, arg: &Expr) -> bool {
-  name == "Power" && index == 1 && is_exact_rational(arg)
+  name == "Power" && index == 1 && is_exact_exponent(arg)
 }
 
 /// Is this an exact rational literal (integer, big integer, `p/q`, or a
@@ -2155,6 +2170,13 @@ fn set_precision_walk(
   rm: astro_float::RoundingMode,
   cc: &mut astro_float::Consts,
 ) -> Result<Expr, InterpreterError> {
+  // A zero has no digits to keep: SetPrecision makes it exact.
+  if is_numeric_zero_leaf(expr) {
+    return Ok(Expr::Integer(0));
+  }
+  if let Some((re, im, both_parts)) = complex_number_leaf(expr, bits, rm, cc) {
+    return complex_at_precision_sharing(&re, &im, precision, both_parts, cc);
+  }
   match expr {
     Expr::Integer(_)
     | Expr::BigInteger(_)
@@ -2378,6 +2400,53 @@ pub fn set_accuracy_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   set_accuracy_walk(&args[0], accuracy, RoundingMode::ToEven, &mut cc)
 }
 
+/// A zero numeric leaf: `0`, `0.` or a zero of some accuracy.
+fn is_numeric_zero_leaf(expr: &Expr) -> bool {
+  match expr {
+    Expr::Integer(0) => true,
+    Expr::BigInteger(n) => n.sign() == Sign::NoSign,
+    Expr::Real(f) => *f == 0.0,
+    Expr::BigFloat(digits, _) => {
+      let mantissa =
+        split_compact_digits(digits).map_or(digits.as_str(), |(m, _)| m);
+      !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b))
+    }
+    _ => false,
+  }
+}
+
+/// The parts of a complex number with numeric (rational or inexact)
+/// parts, at `bits`, and whether its zero part, if any, is inexact (any
+/// machine part makes a machine complex number, `Complex[0., 2.5]`).
+fn complex_number_leaf(
+  expr: &Expr,
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Option<(astro_float::BigFloat, astro_float::BigFloat, bool)> {
+  if !matches!(expr, Expr::FunctionCall { .. } | Expr::BinaryOp { .. })
+    || !crate::functions::predicate_ast::is_complex_number(expr)
+  {
+    return None;
+  }
+  let (re, im) =
+    crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(
+      expr,
+    )?;
+  let number = |e: &Expr| {
+    is_exact_rational(e) || matches!(e, Expr::Real(_) | Expr::BigFloat(..))
+  };
+  if !number(&re) || !number(&im) || is_numeric_zero_leaf(&im) {
+    return None;
+  }
+  let both_parts = !is_numeric_zero_leaf(&re)
+    || matches!(re, Expr::Real(_))
+    || matches!(im, Expr::Real(_));
+  let re_bf = expr_to_bigfloat(&re, bits, rm, cc).ok()?;
+  let im_bf = expr_to_bigfloat(&im, bits, rm, cc).ok()?;
+  Some((re_bf, im_bf, both_parts))
+}
+
 /// Walk `expr`, setting every numeric leaf to `accuracy` (see `set_accuracy_ast`).
 fn set_accuracy_walk(
   expr: &Expr,
@@ -2385,6 +2454,21 @@ fn set_accuracy_walk(
   rm: astro_float::RoundingMode,
   cc: &mut astro_float::Consts,
 ) -> Result<Expr, InterpreterError> {
+  // A complex number's error is shared by its parts, each of accuracy
+  // `accuracy + Log10[Sqrt[2]]`, a zero part included
+  // (`SetAccuracy[2 I, 20]` is `0``20.15 + 2.`20.45*I`).
+  if accuracy.is_finite()
+    && accuracy < 1.0e6
+    && let Some((re, im, _)) = complex_number_leaf(
+      expr,
+      nominal_bits(accuracy.max(1.0) as usize + 20) + 64,
+      rm,
+      cc,
+    )
+  {
+    let part = accuracy + 0.5 * std::f64::consts::LOG10_2;
+    return complex_bigfloat_with_accuracies(&re, &im, part, part, cc);
+  }
   match expr {
     Expr::Integer(_)
     | Expr::BigInteger(_)
@@ -3131,46 +3215,8 @@ pub fn n_eval_arbitrary(
     Ok(result)
   } else {
     // Try complex BigFloat evaluation (handles expressions with I)
-    if let Ok((mut re, im)) = expr_to_complex_bigfloat(expr, bits, rm, &mut cc)
-    {
-      // A real part below the working precision of the imaginary one is
-      // rounding noise of an exactly imaginary value (`N[ArcCosh[1/2], 20]`
-      // is ln|1/2 + Sqrt[3]/2 I| = 0 plus Pi/3 I).
-      if let (Some(re_exp), Some(im_exp)) = (re.exponent(), im.exponent())
-        && !re.is_zero()
-        && !im.is_zero()
-        && i64::from(re_exp) + bits as i64 - 16 < i64::from(im_exp)
-      {
-        re = astro_float::BigFloat::from_i32(0, bits);
-      }
-      // For complex function results, compute per-component precision markers
-      if let Expr::FunctionCall { name: _, args } = expr
-        && !im.is_zero()
-        && args.len() == 1
-        && let Ok(input_complex) =
-          expr_to_complex_bigfloat(&args[0], bits, rm, &mut cc)
-        && let Ok((prec_re_str, prec_im_str)) =
-          compute_complex_precision_markers(
-            &input_complex.0,
-            &input_complex.1,
-            &re,
-            &im,
-            precision,
-            rm,
-            &mut cc,
-          )
-      {
-        return build_complex_result_with_string_precision(
-          &re,
-          &im,
-          &prec_re_str,
-          &prec_im_str,
-          precision,
-          rm,
-          &mut cc,
-        );
-      }
-      return build_complex_bigfloat_result(&re, &im, precision, rm, &mut cc);
+    if let Some(result) = n_complex_value(expr, precision, bits, rm, &mut cc) {
+      return result;
     }
     // Fall back to partial evaluation: convert numeric sub-expressions
     // to arbitrary precision while leaving symbolic parts as-is
@@ -3223,6 +3269,12 @@ fn n_eval_arbitrary_partial(
   // If the whole expression can be converted to BigFloat, do it
   if let Ok(result) = wl_bigfloat_expr(expr, precision, bits, rm, cc) {
     return Ok(result);
+  }
+  // A numeric subexpression with a complex value is one unit too.
+  if crate::functions::predicate_ast::is_numeric_q(expr)
+    && let Some(result) = n_complex_value(expr, precision, bits, rm, cc)
+  {
+    return result;
   }
 
   match expr {
@@ -4732,6 +4784,29 @@ fn elliptic_first_kind_bigfloat(
 }
 
 /// Build a properly formatted complex result from BigFloat real and imaginary parts.
+/// `N[expr, precision]` of a numeric expression with a complex value,
+/// computed as one unit (`Sin[1 + I]` is not `Sin` of `N[1 + I]`).
+fn n_complex_value(
+  expr: &Expr,
+  precision: f64,
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Option<Result<Expr, InterpreterError>> {
+  let (mut re, im) = expr_to_complex_bigfloat(expr, bits, rm, cc).ok()?;
+  // A real part below the working precision of the imaginary one is
+  // rounding noise of an exactly imaginary value (`N[ArcCosh[1/2], 20]`
+  // is ln|1/2 + Sqrt[3]/2 I| = 0 plus Pi/3 I).
+  if let (Some(re_exp), Some(im_exp)) = (re.exponent(), im.exponent())
+    && !re.is_zero()
+    && !im.is_zero()
+    && i64::from(re_exp) + bits as i64 - 16 < i64::from(im_exp)
+  {
+    re = astro_float::BigFloat::from_i32(0, bits);
+  }
+  Some(build_complex_bigfloat_result(&re, &im, precision, rm, cc))
+}
+
 fn build_complex_bigfloat_result(
   re: &astro_float::BigFloat,
   im: &astro_float::BigFloat,
@@ -4743,21 +4818,79 @@ fn build_complex_bigfloat_result(
     let re_str = bigfloat_to_string(re, None, rm, cc)?;
     return Ok(Expr::BigFloat(re_str, precision));
   }
-  complex_bigfloat_expr(re, im, precision, precision, rm, cc)
+  complex_at_precision(re, im, precision, cc)
 }
 
-/// Build a complex result with per-component precision markers.
-fn build_complex_result_with_string_precision(
+/// `log10|x|` of a nonzero `x`, also far outside the machine range.
+fn bigfloat_log10_abs(x: &astro_float::BigFloat) -> Option<f64> {
+  if x.is_zero() {
+    return None;
+  }
+  let exponent = x.exponent()?;
+  let mut mantissa = x.abs();
+  mantissa.set_exponent(0);
+  let m = bigfloat_to_f64_approx(&mantissa)?;
+  Some(f64::from(exponent) * std::f64::consts::LOG10_2 + m.log10())
+}
+
+/// The complex number `re + im I` at precision `precision`, as `N` and
+/// `SetPrecision` make it: the error is shared evenly by both parts, each
+/// of accuracy `precision - Log10[Abs[z]] + Log10[Sqrt[2]]`
+/// (`N[1 + 2 I, 20]` is `1.`19.801 + 2.`20.102 I`). A part smaller than
+/// that error is a zero as accurate as the part is small
+/// (`N[I + 10^-30, 20]` has a real part `0``30.`), a zero part is left
+/// out.
+pub(crate) fn complex_at_precision(
   re: &astro_float::BigFloat,
   im: &astro_float::BigFloat,
-  prec_re_str: &str,
-  prec_im_str: &str,
   precision: f64,
-  rm: astro_float::RoundingMode,
   cc: &mut astro_float::Consts,
 ) -> Result<Expr, InterpreterError> {
-  let parse = |s: &str| s.parse::<f64>().unwrap_or(precision);
-  complex_bigfloat_expr(re, im, parse(prec_re_str), parse(prec_im_str), rm, cc)
+  complex_at_precision_sharing(re, im, precision, false, cc)
+}
+
+/// [`complex_at_precision`], with `both_parts` set for a number whose zero
+/// part is inexact (the machine `2.5 I` is `Complex[0., 2.5]`): the error
+/// is then shared with that part, which is left out all the same
+/// (`SetPrecision[2.5 I, 20]` is `2.5`20.1505*I`).
+fn complex_at_precision_sharing(
+  re: &astro_float::BigFloat,
+  im: &astro_float::BigFloat,
+  precision: f64,
+  both_parts: bool,
+  cc: &mut astro_float::Consts,
+) -> Result<Expr, InterpreterError> {
+  let (lx, ly) = (bigfloat_log10_abs(re), bigfloat_log10_abs(im));
+  let log_abs = match (lx, ly) {
+    (Some(a), Some(b)) => {
+      let (hi, lo) = (a.max(b), a.min(b));
+      hi + 0.5 * (10f64.powf(2.0 * (lo - hi))).ln_1p() / std::f64::consts::LN_10
+    }
+    (Some(a), None) | (None, Some(a)) => a,
+    (None, None) => {
+      return Ok(Expr::Integer(0));
+    }
+  };
+  // With one part zero the other carries the whole error
+  // (`N[Sqrt[-2], 20]` is `1.414…`20.*I`).
+  let shared = if both_parts || (lx.is_some() && ly.is_some()) {
+    0.5 * std::f64::consts::LOG10_2
+  } else {
+    0.0
+  };
+  let accuracy = precision - log_abs + shared;
+  let part_accuracy = |log_part: Option<f64>| match log_part {
+    None => f64::INFINITY,
+    Some(l) if accuracy + l <= 0.0 => -l,
+    Some(_) => accuracy,
+  };
+  complex_bigfloat_with_accuracies(
+    re,
+    im,
+    part_accuracy(lx),
+    part_accuracy(ly),
+    cc,
+  )
 }
 
 /// The canonical evaluated form of an arbitrary-precision complex number,
@@ -4781,102 +4914,6 @@ fn complex_bigfloat_expr(
   }
   let re_bf = Expr::BigFloat(bigfloat_to_string(re, None, rm, cc)?, prec_re);
   Ok(plus(vec![re_bf, im_term]))
-}
-
-/// Compute per-component precision markers for a complex function evaluation.
-///
-/// Uses the formula:
-///   accuracy = p + log10(|input|) - log10(|output|)
-///   precision_component = accuracy + log10(|component|)
-///
-/// Computes using BigFloat arithmetic for accuracy, then converts to f64.
-fn compute_complex_precision_markers(
-  in_re: &astro_float::BigFloat,
-  in_im: &astro_float::BigFloat,
-  out_re: &astro_float::BigFloat,
-  out_im: &astro_float::BigFloat,
-  precision: f64,
-  rm: astro_float::RoundingMode,
-  cc: &mut astro_float::Consts,
-) -> Result<(String, String), InterpreterError> {
-  use astro_float::BigFloat;
-  let pbits = 256; // high precision for the log computations
-
-  // |input| = sqrt(in_re^2 + in_im^2)
-  let in_abs_sq =
-    in_re
-      .mul(in_re, pbits, rm)
-      .add(&in_im.mul(in_im, pbits, rm), pbits, rm);
-  let in_abs = in_abs_sq.sqrt(pbits, rm);
-
-  // |output| = sqrt(out_re^2 + out_im^2)
-  let out_abs_sq = out_re.mul(out_re, pbits, rm).add(
-    &out_im.mul(out_im, pbits, rm),
-    pbits,
-    rm,
-  );
-  let out_abs = out_abs_sq.sqrt(pbits, rm);
-
-  // log10(x) = ln(x) / ln(10)
-  let ln10 = BigFloat::from_i32(10, pbits).ln_fast(pbits, rm, cc);
-  let log10_in = in_abs.ln_fast(pbits, rm, cc).div(&ln10, pbits, rm);
-  let log10_out = out_abs.ln_fast(pbits, rm, cc).div(&ln10, pbits, rm);
-  let log10_re = out_re.abs().ln_fast(pbits, rm, cc).div(&ln10, pbits, rm);
-  let log10_im = out_im.abs().ln_fast(pbits, rm, cc).div(&ln10, pbits, rm);
-
-  let p_bf = BigFloat::from_f64(precision, pbits);
-  // accuracy = p + log10(|input|) - log10(|output|)
-  let accuracy = p_bf.add(&log10_in, pbits, rm).sub(&log10_out, pbits, rm);
-
-  // precision_re = accuracy + log10(|re|)
-  let prec_re_bf = accuracy.add(&log10_re, pbits, rm);
-  // precision_im = accuracy + log10(|im|)
-  let prec_im_bf = accuracy.add(&log10_im, pbits, rm);
-
-  // The rule models a function whose output scales like its input (Sin,
-  // Exp near 1 + I). Where it does not (`Log` of a number near 0 has a
-  // large output from a tiny input) it would claim a precision far from the
-  // requested one, even a negative one; the caller then marks both parts
-  // with the requested precision instead.
-  let leading = bigfloat_to_f64_approx(&prec_re_bf)
-    .zip(bigfloat_to_f64_approx(&prec_im_bf))
-    .map(|(a, b)| a.max(b));
-  if !leading.is_some_and(|l| (l - precision).abs() <= 1.0) {
-    return Err(InterpreterError::EvaluationError(
-      "N: precision markers do not apply".into(),
-    ));
-  }
-
-  // Format precision markers directly from BigFloat with f64-like precision
-  // This avoids f64 rounding issues by going from BigFloat → string directly
-  let prec_re_s = format_bigfloat_as_precision_marker(&prec_re_bf, rm, cc)?;
-  let prec_im_s = format_bigfloat_as_precision_marker(&prec_im_bf, rm, cc)?;
-
-  Ok((prec_re_s, prec_im_s))
-}
-
-/// Format a BigFloat as a precision marker string, matching Wolfram's formatting.
-/// Wolfram displays precision markers with ~15-17 significant digits (f64-like precision),
-/// stripping trailing zeros.
-fn format_bigfloat_as_precision_marker(
-  bf: &astro_float::BigFloat,
-  rm: astro_float::RoundingMode,
-  cc: &mut astro_float::Consts,
-) -> Result<String, InterpreterError> {
-  // Format with ~17 significant digits (matching f64 precision)
-  let full_str = bigfloat_to_string(bf, Some(17), rm, cc)?;
-
-  // Parse to f64 and back to get Wolfram-style formatting
-  // Wolfram uses a formatting that shows all distinguishing digits
-  let val: f64 = full_str.trim_end_matches('.').parse().unwrap_or(0.0);
-
-  if val.fract() == 0.0 {
-    Ok(format!("{}.", val as i64))
-  } else {
-    // Use Rust's Debug format which shows the exact f64 representation
-    // with minimum digits to uniquely represent the value
-    Ok(format!("{val:?}"))
-  }
 }
 
 /// Rescale[x, {xmin, xmax}] - rescales x to [0,1]

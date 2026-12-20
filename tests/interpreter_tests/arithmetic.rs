@@ -1848,7 +1848,7 @@ mod arbitrary_precision_complex_powers {
     );
     assert_eq!(
       interpret("{N[(2 + I)^5, 20], N[(1 + I)^(-2), 20]}").unwrap(),
-      "{-38.`20. + 41.`20.*I, -0.5`20.*I}"
+      "{-38.`19.982873583608754 + 41.`20.01587384371168*I, -0.5`20.*I}"
     );
   }
 }
@@ -20328,6 +20328,85 @@ mod log_of_negative_bigfloat {
     assert_eq!(
       interpret("Log[-1.`20]").unwrap(),
       "0``20. + 3.1415926535897932384626433832795028841971693993751058209749`36.75276963854912*I"
+    );
+  }
+}
+
+/// `N`, `SetPrecision` and `SetAccuracy` of a complex value share its
+/// error evenly between the parts, as wolframscript does.
+mod complex_values_at_a_precision {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn n_shares_the_error_between_the_parts() {
+    assert_eq!(
+      eval("N[1 + 2 I, 20]"),
+      "1.`19.80102999566398 + 2.`20.102059991327963*I"
+    );
+    assert_eq!(
+      eval("N[Log[-10^-17 + I/10^40], 10]"),
+      "-39.1439465808987766283`10.149120782419166 + 3.1415926535897932385`9.053606045035563*I"
+    );
+    // A part below the shared error is a zero as accurate as it is small.
+    assert_eq!(eval("N[I + 10^-30, 20]"), "0``30. + 1.`20.15051499783199*I");
+    assert_eq!(
+      eval("N[10^30 + I, 20]"),
+      "1.`20.15051499783199*^30 + 0``0*I"
+    );
+    // An exactly imaginary value keeps the requested precision.
+    assert_eq!(
+      eval("N[Sqrt[-2], 20]"),
+      "1.41421356237309504880168872420969807857`20.*I"
+    );
+  }
+
+  #[test]
+  fn n_takes_a_complex_subexpression_as_one_unit() {
+    // wolframscript: 20.10395574252491 and 19.79327702094135 (Woxi's
+    // last digit of a tag may differ).
+    assert_eq!(
+      eval("Round[10^6 Precision /@ ReIm[N[x + Sin[1 + I], 20] - x]]"),
+      "{20103956, 19793277}"
+    );
+  }
+
+  #[test]
+  fn n_keeps_exact_gaussian_exponents() {
+    assert_eq!(eval("N[x^(1/2 + I), 20]"), "x^(1/2 + I)");
+    assert_eq!(eval("N[x^(2 I)]"), "x^(2*I)");
+    assert_eq!(eval("SetPrecision[x^(1 + I), 20]"), "x^(1 + I)");
+    assert_eq!(eval("N[x^(Sqrt[2] I)]"), "x^(0. + 1.4142135623730951*I)");
+  }
+
+  #[test]
+  fn set_precision_of_complex_numbers_and_zeros() {
+    assert_eq!(
+      eval("SetPrecision[f[1 + 2 I], 20]"),
+      "f[1.`19.80102999566398 + 2.`20.102059991327963*I]"
+    );
+    // The machine 2.5 I has an inexact zero real part sharing the error.
+    assert_eq!(eval("SetPrecision[2.5 I, 20]"), "2.5`20.15051499783199*I");
+    assert_eq!(eval("SetPrecision[2 I, 20]"), "2.`20.*I");
+    assert_eq!(
+      eval("SetPrecision[{0, 0., 0``5, 1/2}, 20]"),
+      "{0, 0, 0, 0.5`20.}"
+    );
+  }
+
+  #[test]
+  fn set_accuracy_of_complex_numbers() {
+    assert_eq!(
+      eval("SetAccuracy[1 + 2 I, 20]"),
+      "1.`20.15051499783199 + 2.`20.451544993495972*I"
+    );
+    assert_eq!(
+      eval("SetAccuracy[2 I, 20]"),
+      "0``20.15051499783199 + 2.`20.451544993495972*I"
     );
   }
 }

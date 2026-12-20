@@ -1535,21 +1535,26 @@ Both leave the call unevaluated.
 
 ### Arbitrary-precision complex numbers print every working digit
 
-`N[(1 + I)/3, 20]` is right but shows 58 digits per part,
-`0.3333…3334`20.`, where wolframscript shows 38, `0.33333333333333333333333333333333333333`20.`.
-Only a complex result of a one-argument function (`N[Sin[1 + I], 20]`)
-gets wolframscript's per-part precision markers; others, including complex
-powers like `N[(1 + 2 I)^(3/2), 20]`, carry a flat `20.` where WL tracks
-`19.10381839395503` and `20.148756595204922`. (Arithmetic on numbers that
-already are arbitrary-precision complex tracks each part's error as WL
-does, except for exact rational exponents other than `k + 1/2`:
-`(N[1,20] + N[2,20] I)^(1/3)` stays flat where WL has `20.5973…`,
-`20.1848…`.) So does a one-argument
-result whose input is tiny next to its output (`N[Log[-10^-17 + I/10^40],
-10]`, WL `10.149…` and `9.0536…`). The imaginary part of `Log` of a
-negative arbitrary-precision real has wolframscript's tag (`Log[-2.5`20]`:
+`N`, `SetPrecision` and `SetAccuracy` of a complex value share the error
+evenly between the parts, as wolframscript does (`N[1 + 2 I, 20]` is
+`1.`19.801 + 2.`20.102 I`), and show its digit count. The last digit of a
+tag can differ by one unit (`N[Sin[1 + 2 I], 20]`: WL `20.080079603948683`,
+Woxi `20.08007960394868`), and so can the last shown digit of a value,
+where wolframscript's working value is not correctly rounded.
+`N` of a sum with a complex value spreads the error unevenly in
+wolframscript (`N[3 + Sin[1 + I], 20]` is `…`20.0289 + …`19.3153 I`),
+by a rule not reproduced: Woxi shares it evenly over the whole sum
+(`…`20.1458 + …`19.3153 I`).
+(Arithmetic on numbers that already are arbitrary-precision complex
+tracks each part's error as WL does, except for exact rational exponents
+other than `k + 1/2`: `(N[1,20] + N[2,20] I)^(1/3)` stays flat where WL
+has `20.5973…`, `20.1848…`.) The imaginary part of `Log` of a negative
+arbitrary-precision real has wolframscript's tag (`Log[-2.5`20]`:
 `36.75…`), but its digits past about the 47th are wolframscript's own
 rounding of Pi (`…058151208`, not a correct rounding of `…0582097494`).
+`SetPrecision` of an arbitrary-precision number to a higher precision
+shows Woxi's decimal digits padded, where wolframscript shows its binary
+value's further digits.
 
 An arbitrary-precision complex argument (`f[N[3,20] + N[4,25] I]`) gets
 wolframscript's per-part tags for `Exp`, `Sin`, `Cos`, `Sinh`, `Cosh`
