@@ -15170,7 +15170,8 @@ mod bigfloat_exp_log {
   #[test]
   fn log_of_bigfloat_one() {
     assert_eq!(interpret("Log[N[1, 20]]").unwrap(), "0``20.");
-    assert_eq!(interpret("Re[Log[N[-1, 20]]]").unwrap(), "0");
+    // A zero known to accuracy 20, as for Log[N[1, 20]].
+    assert_eq!(interpret("Re[Log[N[-1, 20]]]").unwrap(), "0``20.");
     assert_eq!(
       interpret("Round[Log[1.0000000000000000001`30] 10^19, 10^-6]").unwrap(),
       "1"
@@ -20294,6 +20295,39 @@ mod arbitrary_precision_sums_with_exact_terms {
     assert_eq!(
       eval("Plus[3.`30, N[Pi, 50]] + x"),
       "6.1415926535897932384626433832795028841971693993751058209749`30.3111597533879 + x"
+    );
+  }
+}
+
+/// Log of a negative arbitrary-precision real: Pi joins Log[|x|] as an
+/// exact term numericized at its accuracy plus $MachinePrecision +
+/// Log10[2].
+mod log_of_negative_bigfloat {
+  use super::*;
+
+  #[test]
+  fn imaginary_part_precision() {
+    clear_state();
+    assert_eq!(
+      interpret("Precision[Im[Log[-2.5`20]]]").unwrap(),
+      "36.75276963854912"
+    );
+    assert_eq!(
+      interpret("Accuracy[Im[Log[-1000.`30]]]").unwrap(),
+      "46.25561976585499"
+    );
+    assert_eq!(
+      interpret("Precision[Sqrt[Log[-2.`400]] + 3.7`30]").unwrap(),
+      "30.149515964563506"
+    );
+  }
+
+  #[test]
+  fn minus_one_has_a_zero_real_part() {
+    clear_state();
+    assert_eq!(
+      interpret("Log[-1.`20]").unwrap(),
+      "0``20. + 3.1415926535897932384626433832795028841971693993751058209749`36.75276963854912*I"
     );
   }
 }

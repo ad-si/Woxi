@@ -1136,22 +1136,32 @@ pub fn bigfloat_log(
         .map_or(rest.is_empty(), |frac| frac.bytes().all(|b| b == b'0'))
     })
   };
-  // Log[-x] = Log[x] + I Pi, both parts known to the same accuracy.
+  // Log[-x] = Log[x] + I Pi. The real part has accuracy `prec`; Pi joins
+  // it as an exact term numericized at that accuracy plus $MachinePrecision
+  // + Log10[2], as in any arbitrary-precision sum (wolframscript:
+  // `Log[-2.5`20]` has an imaginary part of precision 36.75).
   if let Some(abs_digits) = digits.strip_prefix('-')
     && !is_zero
   {
-    let im_prec = prec + std::f64::consts::PI.log10();
+    let im_prec = prec
+      + MACHINE_PRECISION_DIGITS
+      + 2f64.log10()
+      + std::f64::consts::PI.log10();
     let rm = RoundingMode::ToEven;
-    let bits = nominal_bits(im_prec.ceil() as usize);
+    let bits = nominal_bits(im_prec.ceil() as usize) + 64;
     let mut cc = crate::functions::math_ast::numerical::astro_consts().ok()?;
-    let pi = cc.pi(bits, rm);
+    let limbs = wl_fraction_limbs(&cc.pi(bits, rm), im_prec);
+    let pi = cc.pi(bits, rm).round(64 * limbs.max(0) as usize, rm);
     let pi_digits = wl_fraction_digits(&pi, im_prec);
     let im_term = match bigfloat_to_string(&pi, Some(pi_digits), rm, &mut cc) {
       Ok(s) => times(vec![Expr::BigFloat(s, im_prec), id_expr("I")]),
       Err(e) => return Some(Err(e)),
     };
     if is_unit {
-      return Some(Ok(im_term));
+      return Some(Ok(plus(vec![
+        Expr::BigFloat("0".to_string(), prec),
+        im_term,
+      ])));
     }
     return Some(
       bigfloat_log(abs_digits, prec)?.map(|re| plus(vec![re, im_term])),

@@ -1546,9 +1546,10 @@ does, except for exact rational exponents other than `k + 1/2`:
 `(N[1,20] + N[2,20] I)^(1/3)` stays flat where WL has `20.5973…`,
 `20.1848…`.) So does a one-argument
 result whose input is tiny next to its output (`N[Log[-10^-17 + I/10^40],
-10]`, WL `10.149…` and `9.0536…`), and the imaginary part of `Log` of a
-negative arbitrary-precision real (`Log[-2.5`20]`: WL `36.75…`, Woxi
-`20.497…`, the accuracy of the real part).
+10]`, WL `10.149…` and `9.0536…`). The imaginary part of `Log` of a
+negative arbitrary-precision real has wolframscript's tag (`Log[-2.5`20]`:
+`36.75…`), but its digits past about the 47th are wolframscript's own
+rounding of Pi (`…058151208`, not a correct rounding of `…0582097494`).
 
 An arbitrary-precision complex argument (`f[N[3,20] + N[4,25] I]`) gets
 wolframscript's per-part tags for `Exp`, `Sin`, `Cos`, `Sinh`, `Cosh`
