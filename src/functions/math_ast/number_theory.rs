@@ -1,4 +1,5 @@
 use super::*;
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use num_traits::{Signed, Zero};
 use std::cell::RefCell;
 
@@ -1801,10 +1802,11 @@ fn catalan_number_stirling(m: f64) -> Result<Expr, InterpreterError> {
       let half = big(0.5);
       let mut sum = z
         .sub(&half, BITS, rm)
-        .mul(&z.ln(BITS, rm, cc), BITS, rm)
+        .mul(&z.ln_fast(BITS, rm, cc), BITS, rm)
         .sub(z, BITS, rm);
       let two_pi = cc.pi(BITS, rm).mul(&big(2.0), BITS, rm);
-      sum = sum.add(&two_pi.ln(BITS, rm, cc).mul(&half, BITS, rm), BITS, rm);
+      sum =
+        sum.add(&two_pi.ln_fast(BITS, rm, cc).mul(&half, BITS, rm), BITS, rm);
       // B₂ₖ / (2k (2k − 1)) for k = 1..5 as exact fractions.
       let terms: [(f64, f64); 5] = [
         (1.0, 12.0),
@@ -1832,7 +1834,7 @@ fn catalan_number_stirling(m: f64) -> Result<Expr, InterpreterError> {
     let log10 = ln_c.div(&ln10, BITS, rm);
     let exponent = log10.floor();
     let fraction = log10.sub(&exponent, BITS, rm);
-    let mantissa = fraction.mul(&ln10, BITS, rm).exp(BITS, rm, cc);
+    let mantissa = fraction.mul(&ln10, BITS, rm).exp_fast(BITS, rm, cc);
     let exponent: i64 = exponent
       .format(astro_float::Radix::Dec, rm, cc)
       .ok()

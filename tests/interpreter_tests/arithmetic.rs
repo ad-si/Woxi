@@ -19926,3 +19926,60 @@ mod divide_head_and_nested_constant_products {
     }
   }
 }
+
+/// Arbitrary-precision numbers with more than 308 digits: error estimates
+/// in powers of ten underflowed in machine arithmetic, and the series for
+/// Log and Exp took minutes at hundreds of thousands of digits.
+mod precision_past_machine_range {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn propagated_precision() {
+    assert_eq!(eval("Precision[1.5`400 * 2.5`400]"), "399.69897000433605");
+    assert_eq!(eval("Precision[1.5`400 2.5`400 x]"), "399.69897000433605");
+    assert_eq!(eval("Precision[1.5`400 - 1.4`400]"), "398.53760200210104");
+    assert_eq!(eval("Accuracy[1.5`400 + 2.5`400 I]"), "399.5352905371428");
+    assert_eq!(eval("Precision[1.5`400^1.3`400]"), "399.73823657935355");
+    // Below the machine range the estimates are what they were.
+    assert_eq!(eval("Precision[1.5`30 * 2.5`30]"), "29.69897000433602");
+  }
+
+  #[test]
+  fn power_of_two_high_precision_reals() {
+    // The result's precision read as infinite, and formatting failed.
+    assert_eq!(
+      eval("StringTake[ToString[3.7`2000^2.2`2000], 30]"),
+      "17.784587354193258550134868680"
+    );
+    assert_eq!(eval("Head[1.5`400^1.3`400]"), "Real");
+  }
+
+  #[test]
+  fn fast_log_exp_and_power_agree_with_exact_values() {
+    for code in [
+      "Log[1.5`3000] - N[Log[3/2], 3000]",
+      "Exp[2.25`5000] - N[Exp[9/4], 5000]",
+      "Exp[-1234.5`5000] - N[Exp[-2469/2], 5000]",
+      "Log[1.0000000001`5000] - N[Log[1 + 10^-10], 5000]",
+      "3.7`5000^2.2`5000 - N[(37/10)^(11/5), 5000]",
+      "10^1.25`5000 - N[10^(5/4), 5000]",
+    ] {
+      let r = eval(code);
+      assert!(r.starts_with("0``"), "{code}: {r}");
+    }
+  }
+
+  #[test]
+  fn high_precision_log_and_exp_are_fast() {
+    let start = std::time::Instant::now();
+    assert_eq!(eval("Head[Log[1.5`80000]]"), "Real");
+    assert_eq!(eval("Head[Exp[1.5`80000]]"), "Real");
+    assert_eq!(eval("Head[10^-15.954589770191003298111`80000]"), "Real");
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+  }
+}

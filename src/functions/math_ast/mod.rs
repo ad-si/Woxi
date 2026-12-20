@@ -18,6 +18,7 @@ mod airy;
 mod arithmetic;
 pub(crate) mod bessel;
 pub(crate) mod bessel_bigfloat;
+pub(crate) mod bigfloat_fast;
 pub(crate) mod canonical_polynomial;
 mod carlson;
 pub(crate) mod categorical;

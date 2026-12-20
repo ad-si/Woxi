@@ -1,5 +1,6 @@
 //! Arbitrary-precision evaluation of the Lambert W function (`ProductLog`).
 
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use astro_float::{BigFloat, Consts, RoundingMode};
 
 use crate::functions::math_ast::bigfloat_to_f64_approx;
@@ -67,7 +68,7 @@ fn machine_ln(z: &Complex, cc: &mut Consts) -> Option<(f64, f64)> {
   };
   let re = bigfloat_to_f64_approx(&z.0.div(&larger, bits, rm))?;
   let im = bigfloat_to_f64_approx(&z.1.div(&larger, bits, rm))?;
-  let ln_larger = bigfloat_to_f64_approx(&larger.ln(bits, rm, cc))?;
+  let ln_larger = bigfloat_to_f64_approx(&larger.ln_fast(bits, rm, cc))?;
   let (ln_modulus, argument) = ln_f64((re, im));
   Some((ln_larger + ln_modulus, argument))
 }
@@ -89,7 +90,7 @@ pub(crate) fn lambert_w_bigfloat(
   let one = BigFloat::from_i32(1, bits);
   // Distance from the branch point -1/E, as 1 + E z.
   let wide = bits + 64;
-  let e = BigFloat::from_i32(1, wide).exp(wide, rm, cc);
+  let e = BigFloat::from_i32(1, wide).exp_fast(wide, rm, cc);
   let offset = (
     e.mul(&z.0, wide, rm)
       .add(&BigFloat::from_i32(1, wide), wide, rm),
@@ -151,7 +152,7 @@ pub(crate) fn lambert_w_bigfloat(
   let mut converged = false;
   for _ in 0..MAX_STEPS {
     // w <- w - (w - z E^-w)/(1 + w)
-    let modulus = w.0.neg().exp(w_bits, rm, cc);
+    let modulus = w.0.neg().exp_fast(w_bits, rm, cc);
     let angle = w.1.neg();
     let inverse_exp = (
       modulus.mul(&angle.cos(w_bits, rm, cc), w_bits, rm),

@@ -1,5 +1,6 @@
 use super::*;
 use crate::evaluator::Attributes;
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use crate::syntax::substitute_variable;
 
 pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -185,7 +186,7 @@ fn log10_abs_of_digits(digits: &str) -> Option<f64> {
   let mut cc = astro_consts().ok()?;
   let x = parse_bigfloat_digits(abs_digits, bits, rm, &mut cc);
   let ln_10 = cc.ln_10(bits, rm);
-  let log10 = x.ln(bits, rm, &mut cc).div(&ln_10, bits, rm);
+  let log10 = x.ln_fast(bits, rm, &mut cc).div(&ln_10, bits, rm);
   bigfloat_to_string(&log10, Some(30), rm, &mut cc)
     .ok()?
     .replace("*^", "e")
@@ -985,7 +986,7 @@ pub fn machine_power_out_of_range(
             .map(|(_, v)| v.clone())
         })
         .unwrap_or_else(|| {
-          let log = base.ln(bits, rm, cc);
+          let log = base.ln_fast(bits, rm, cc);
           RECENT_LOGS.with(|c| {
             let mut recent = c.borrow_mut();
             if recent.len() >= 64 {
@@ -995,7 +996,7 @@ pub fn machine_power_out_of_range(
           });
           log
         });
-      log.mul(&exponent, bits, rm).exp(bits, rm, cc)
+      log.mul(&exponent, bits, rm).exp_fast(bits, rm, cc)
     };
     let digits = wl_fraction_digits(&result, result_prec);
     bigfloat_to_string(&result, Some(digits), rm, cc)
@@ -1093,7 +1094,7 @@ pub fn bigfloat_exp(
     }
   };
   let x = parse_bigfloat_digits(digits, bits, rm, &mut cc);
-  let result = x.exp(bits, rm, &mut cc);
+  let result = x.exp_fast(bits, rm, &mut cc);
   let result_prec = if x_val == 0.0 {
     prec
   } else {
@@ -1169,7 +1170,7 @@ pub fn bigfloat_log(
     }
   };
   let x = parse_bigfloat_digits(digits, bits, rm, &mut cc);
-  let result = x.ln(bits, rm, &mut cc);
+  let result = x.ln_fast(bits, rm, &mut cc);
   // ln x itself, not ln of x read as a machine number: x may lie past the
   // machine range (1.*^308 * 10. is 1.*^309), where that reads as Infinity.
   let ln_val: f64 = bigfloat_to_string(&result, Some(17), rm, &mut cc)
@@ -1361,11 +1362,11 @@ pub fn hurwitz_zeta_bigfloat(
     let mut x = a.clone();
     let first = neg_s
       .mul(&ln_above_integer(&x, wp, rm, cc), wp, rm)
-      .exp(wp, rm, cc);
+      .exp_fast(wp, rm, cc);
     for _ in 0..64 {
       let term = neg_s
         .mul(&ln_above_integer(&x, wp, rm, cc), wp, rm)
-        .exp(wp, rm, cc);
+        .exp_fast(wp, rm, cc);
       if term.is_zero()
         || (!first.is_zero()
           && bf_exponent(&first) - bf_exponent(&term) > wp as i64)
@@ -1383,8 +1384,8 @@ pub fn hurwitz_zeta_bigfloat(
     Some(n) => bigfloat_powi(x, -n, wp, rm),
     None if x.is_positive() => neg_s
       .mul(&ln_above_integer(x, wp, rm, cc), wp, rm)
-      .exp(wp, rm, cc),
-    None => x.pow(&neg_s, wp, rm, cc),
+      .exp_fast(wp, rm, cc),
+    None => x.pow_fast(&neg_s, wp, rm, cc),
   };
 
   let target = BigFloat::from_u64(
@@ -1585,7 +1586,7 @@ pub(crate) fn ln_above_integer(
       if bigfloat_to_f64_approx(&scaled)
         .is_none_or(|w| !(16.0..32.0).contains(&w))
       {
-        return x.ln(bits, rm, cc);
+        return x.ln_fast(bits, rm, cc);
       }
       let ln2 = cc.ln_2(bits, rm);
       return ln_above_integer(&scaled, bits, rm, cc).sub(
@@ -1594,14 +1595,14 @@ pub(crate) fn ln_above_integer(
         rm,
       );
     }
-    _ => return x.ln(bits, rm, cc),
+    _ => return x.ln_fast(bits, rm, cc),
   };
   let n_bf = BigFloat::from_u64(n, bits);
   let ln_n = LN_CACHE.with(|cache| {
     cache
       .borrow_mut()
       .entry((bits, n))
-      .or_insert_with(|| n_bf.ln(bits, rm, cc))
+      .or_insert_with(|| n_bf.ln_fast(bits, rm, cc))
       .clone()
   });
   let delta = x.sub(&n_bf, bits, rm);
@@ -1786,8 +1787,8 @@ pub(crate) fn gamma_bigfloat(
       let a_minus_k = BigFloat::from_i64(a_int - k, w);
       let half_offset = BigFloat::from_i64(k - 1, w).add(&half, w, rm);
       let c_k = a_minus_k
-        .pow(&half_offset, w, rm, cc)
-        .mul(&a_minus_k.exp(w, rm, cc), w, rm)
+        .pow_fast(&half_offset, w, rm, cc)
+        .mul(&a_minus_k.exp_fast(w, rm, cc), w, rm)
         .div(&factorial, w, rm);
       c.push(if k % 2 == 0 { c_k.neg() } else { c_k });
     }
@@ -1803,7 +1804,7 @@ pub(crate) fn gamma_bigfloat(
   let outer = ln_above_integer(&z_plus_a, w, rm, cc)
     .mul(&z.add(&half, w, rm), w, rm)
     .sub(&z_plus_a, w, rm)
-    .exp(w, rm, cc);
+    .exp_fast(w, rm, cc);
   // Σ c_k/(z+k) as a single fraction num/den: software division is far
   // slower than multiplication, so divide once at the end.
   let mut num = BigFloat::from_i32(0, w);
@@ -3182,8 +3183,8 @@ pub fn expr_to_bigfloat(
     Expr::Identifier(name) if name == "MachinePrecision" => {
       let two = BigFloat::from_i32(2, bits);
       let ten = BigFloat::from_i32(10, bits);
-      let log2 = two.ln(bits, rm, cc);
-      let log10 = ten.ln(bits, rm, cc);
+      let log2 = two.ln_fast(bits, rm, cc);
+      let log10 = ten.ln_fast(bits, rm, cc);
       let log10_2 = log2.div(&log10, bits, rm);
       let fifty_three = BigFloat::from_i32(53, bits);
       Ok(fifty_three.mul(&log10_2, bits, rm))
@@ -3217,7 +3218,7 @@ pub fn expr_to_bigfloat(
             "N: complex power of a negative base".into(),
           ))
         }
-        BinaryOperator::Power => Ok(l.pow(&r, bits, rm, cc)),
+        BinaryOperator::Power => Ok(l.pow_fast(&r, bits, rm, cc)),
         _ => Err(InterpreterError::EvaluationError(
           "N: unsupported binary operator for arbitrary precision".into(),
         )),
@@ -3258,11 +3259,11 @@ pub fn expr_to_bigfloat(
         }
         "Exp" if args.len() == 1 => {
           let v = expr_to_bigfloat(&args[0], bits, rm, cc)?;
-          Ok(v.exp(bits, rm, cc))
+          Ok(v.exp_fast(bits, rm, cc))
         }
         "Log" if args.len() == 1 => {
           let v = expr_to_bigfloat(&args[0], bits, rm, cc)?;
-          Ok(v.ln(bits, rm, cc))
+          Ok(v.ln_fast(bits, rm, cc))
         }
         "Log" if args.len() == 2 => {
           let base = expr_to_bigfloat(&args[0], bits, rm, cc)?;
@@ -3503,7 +3504,7 @@ pub fn expr_to_bigfloat(
         }
         "LogGamma" if args.len() == 1 => {
           let z = expr_to_bigfloat(&args[0], bits, rm, cc)?;
-          Ok(gamma_bigfloat(&z, bits, rm, cc).ln(bits, rm, cc))
+          Ok(gamma_bigfloat(&z, bits, rm, cc).ln_fast(bits, rm, cc))
         }
         "Plus" => {
           // Evaluated Plus[a, b, c, ...] as a function call
@@ -3534,7 +3535,7 @@ pub fn expr_to_bigfloat(
             ));
           }
           let exp = expr_to_bigfloat(&args[1], bits, rm, cc)?;
-          Ok(base.pow(&exp, bits, rm, cc))
+          Ok(base.pow_fast(&exp, bits, rm, cc))
         }
         "AiryAi" | "AiryBi" | "AiryAiPrime" | "AiryBiPrime"
           if args.len() == 1 =>
@@ -3958,13 +3959,14 @@ fn complex_bigfloat_pow(
     }
   };
   let modulus_sq = zr.mul(zr, bits, rm).add(&zi.mul(zi, bits, rm), bits, rm);
-  let ln_modulus =
-    modulus_sq
-      .ln(bits, rm, cc)
-      .div(&BigFloat::from_i32(2, bits), bits, rm);
+  let ln_modulus = modulus_sq.ln_fast(bits, rm, cc).div(
+    &BigFloat::from_i32(2, bits),
+    bits,
+    rm,
+  );
   // w log z
   let (er, ei) = mul((wr, wi), (&ln_modulus, &arg));
-  let scale = er.exp(bits, rm, cc);
+  let scale = er.exp_fast(bits, rm, cc);
   Ok((
     scale.mul(&ei.cos(bits, rm, cc), bits, rm),
     scale.mul(&ei.sin(bits, rm, cc), bits, rm),
@@ -4123,7 +4125,7 @@ fn expr_to_complex_bigfloat(
       "Exp" if args.len() == 1 => {
         let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
         // exp(a+bi) = exp(a)*(cos(b) + i*sin(b))
-        let exp_a = a.exp(bits, rm, cc);
+        let exp_a = a.exp_fast(bits, rm, cc);
         let cos_b = b.cos(bits, rm, cc);
         let sin_b = b.sin(bits, rm, cc);
         Ok((exp_a.mul(&cos_b, bits, rm), exp_a.mul(&sin_b, bits, rm)))
@@ -4168,7 +4170,7 @@ fn expr_to_complex_bigfloat(
         // |z| = sqrt(a^2 + b^2), arg(z) = atan2(b, a)
         let abs_sq = a.mul(&a, bits, rm).add(&b.mul(&b, bits, rm), bits, rm);
         let abs_val = abs_sq.sqrt(bits, rm);
-        let ln_abs = abs_val.ln(bits, rm, cc);
+        let ln_abs = abs_val.ln_fast(bits, rm, cc);
         // atan2(b, a) implemented using atan
         let arg = if a.is_zero() {
           let half_pi =
@@ -4438,11 +4440,11 @@ fn compute_complex_precision_markers(
   let out_abs = out_abs_sq.sqrt(pbits, rm);
 
   // log10(x) = ln(x) / ln(10)
-  let ln10 = BigFloat::from_i32(10, pbits).ln(pbits, rm, cc);
-  let log10_in = in_abs.ln(pbits, rm, cc).div(&ln10, pbits, rm);
-  let log10_out = out_abs.ln(pbits, rm, cc).div(&ln10, pbits, rm);
-  let log10_re = out_re.abs().ln(pbits, rm, cc).div(&ln10, pbits, rm);
-  let log10_im = out_im.abs().ln(pbits, rm, cc).div(&ln10, pbits, rm);
+  let ln10 = BigFloat::from_i32(10, pbits).ln_fast(pbits, rm, cc);
+  let log10_in = in_abs.ln_fast(pbits, rm, cc).div(&ln10, pbits, rm);
+  let log10_out = out_abs.ln_fast(pbits, rm, cc).div(&ln10, pbits, rm);
+  let log10_re = out_re.abs().ln_fast(pbits, rm, cc).div(&ln10, pbits, rm);
+  let log10_im = out_im.abs().ln_fast(pbits, rm, cc).div(&ln10, pbits, rm);
 
   let p_bf = BigFloat::from_f64(precision, pbits);
   // accuracy = p + log10(|input|) - log10(|output|)
@@ -5757,9 +5759,9 @@ fn try_complex_accuracy(expr: &Expr) -> Option<Expr> {
   let Expr::Real(im_acc) = accuracy_ast(&[im_part]).ok()? else {
     return None;
   };
-  let combined = -((10f64.powf(-2.0 * re_acc) + 10f64.powf(-2.0 * im_acc))
-    .sqrt()
-    .log10());
+  // -log10(Sqrt[10^(-2 a_re) + 10^(-2 a_im)]).
+  let combined =
+    crate::combined_error_digits([2.0 * re_acc, 2.0 * im_acc])? / 2.0;
   Some(Expr::Real(combined))
 }
 
@@ -8220,7 +8222,7 @@ fn bigfloat_erfc_cf(
   // erfc(x) = exp(-x²) / (f * sqrt(π))
   let x2 = x.mul(x, work_bits, rm);
   let neg_x2 = x2.neg();
-  let exp_neg_x2 = neg_x2.exp(work_bits, rm, cc);
+  let exp_neg_x2 = neg_x2.exp_fast(work_bits, rm, cc);
   let pi = cc.pi(work_bits, rm);
   let sqrt_pi = pi.sqrt(work_bits, rm);
   let denom = f.mul(&sqrt_pi, work_bits, rm);
@@ -8380,7 +8382,7 @@ pub(crate) fn owen_t_bigfloat(
   loop {
     let wp = bits + guard;
     let x = h.mul(&h, wp, rm).div(&BigFloat::from_i32(2, wp), wp, rm);
-    let ex = x.neg().exp(wp, rm, cc);
+    let ex = x.neg().exp_fast(wp, rm, cc);
     let a2 = a.mul(a, wp, rm);
     let mut apow = a.clone();
     let mut xterm = ex.clone(); // e^-x x^i / i!
@@ -8620,7 +8622,7 @@ fn exp_integral_family_bigfloat(
         return Err(fail());
       }
       // li(x) = Ei(ln|x| + iπ) for x < 0.
-      let t = x.abs().ln(bits + 128, rm, cc);
+      let t = x.abs().ln_fast(bits + 128, rm, cc);
       let pi = cc.pi(bits + 128, rm);
       Ok(complex_exp_integral_ei(&t, &pi, bits, rm, cc))
     }
@@ -8657,7 +8659,7 @@ pub(crate) fn complex_exp_integral_ei(
     a.mul(a, work_bits, rm)
       .add(&b.mul(b, work_bits, rm), work_bits, rm);
   let abs_z = abs_sq.sqrt(work_bits, rm);
-  let ln_abs_z = abs_z.ln(work_bits, rm, cc);
+  let ln_abs_z = abs_z.ln_fast(work_bits, rm, cc);
   // atan2(b, a) via atan and quadrant adjustment
   let arg_z = {
     let zero = BigFloat::from_i32(0, work_bits);
@@ -8850,7 +8852,8 @@ pub(crate) fn compute_euler_gamma(
   let w = bits + 64;
   let n = (bits as f64 * std::f64::consts::LN_2 / 4.0).ceil() as u64 + 2;
   let n2 = n * n;
-  let mut a = -bigfloat_to_fixed(&BigFloat::from_u64(n, w).ln(w, rm, cc), w);
+  let mut a =
+    -bigfloat_to_fixed(&BigFloat::from_u64(n, w).ln_fast(w, rm, cc), w);
   let mut b = num_bigint::BigInt::from(1) << w;
   let mut u = a.clone();
   let mut v = b.clone();
@@ -8904,7 +8907,7 @@ fn compute_catalan(
   let log_term = three
     .sqrt(w, rm)
     .add(&BigFloat::from_i32(2, w), w, rm)
-    .ln(w, rm, cc);
+    .ln_fast(w, rm, cc);
   cc.pi(w, rm)
     .mul(&log_term, w, rm)
     .add(&three.mul(&sum, w, rm), w, rm)
@@ -8944,13 +8947,13 @@ fn compute_glaisher(
   for k in 2..n {
     let k_bf = BigFloat::from_u64(k, w);
     sum = sum.add(
-      &k_bf.ln(w, rm, cc).div(&k_bf.mul(&k_bf, w, rm), w, rm),
+      &k_bf.ln_fast(w, rm, cc).div(&k_bf.mul(&k_bf, w, rm), w, rm),
       w,
       rm,
     );
   }
   let n_bf = BigFloat::from_u64(n, w);
-  let ln_n = n_bf.ln(w, rm, cc);
+  let ln_n = n_bf.ln_fast(w, rm, cc);
   let n2 = n_bf.mul(&n_bf, w, rm);
   // ∫_N^∞ f = (ln N + 1)/N, plus f(N)/2.
   sum = sum
@@ -8985,10 +8988,10 @@ fn compute_glaisher(
   let two_pi = pi.add(&pi, w, rm);
   let gamma = compute_euler_gamma(w, rm, cc);
   let ln_a = gamma
-    .add(&two_pi.ln(w, rm, cc), w, rm)
+    .add(&two_pi.ln_fast(w, rm, cc), w, rm)
     .div(&BigFloat::from_i32(12, w), w, rm)
     .sub(&zeta_prime_2.div(&two_pi.mul(&pi, w, rm), w, rm), w, rm);
-  ln_a.exp(bits, rm, cc)
+  ln_a.exp_fast(bits, rm, cc)
 }
 
 /// Khinchin's constant K₀ to `bits` bits: a 102-digit literal up to 330 bits,
@@ -9031,7 +9034,7 @@ fn compute_khinchin(
     let factor = (2..=k).take_while(|p| p * p <= k).find(|p| k % p == 0);
     let ln_k = match factor {
       Some(p) => ln_table[p as usize].add(&ln_table[(k / p) as usize], w, rm),
-      None => BigFloat::from_u64(k, w).ln(w, rm, cc),
+      None => BigFloat::from_u64(k, w).ln_fast(w, rm, cc),
     };
     ln_table.push(ln_k);
   }
@@ -9074,7 +9077,7 @@ fn compute_khinchin(
       break;
     }
   }
-  sum.div(&cc.ln_2(w, rm), w, rm).exp(bits, rm, cc)
+  sum.div(&cc.ln_2(w, rm), w, rm).exp_fast(bits, rm, cc)
 }
 
 /// The decimal expansion of the base-b Champernowne constant — the digits

@@ -2294,6 +2294,22 @@ pub(crate) fn clamp_to_precision_bounds(prec: f64) -> f64 {
   }
 }
 
+/// `-log10(Σ 10^-dᵢ)`: the digits left when errors of 10^-dᵢ add up, for
+/// any magnitude of the dᵢ (10^-d underflows past 308 digits, and a sum of
+/// zeros read as infinite precision). Infinite dᵢ contribute nothing;
+/// `None` when every one is infinite or there are none.
+pub(crate) fn combined_error_digits(
+  digits: impl IntoIterator<Item = f64>,
+) -> Option<f64> {
+  let digits: Vec<f64> = digits.into_iter().filter(|d| d.is_finite()).collect();
+  let least = digits.iter().copied().fold(f64::INFINITY, f64::min);
+  if !least.is_finite() {
+    return None;
+  }
+  let scaled: f64 = digits.iter().map(|d| 10f64.powf(least - d)).sum();
+  Some(least - scaled.log10())
+}
+
 /// Report a `$RecursionLimit` overrun the way wolframscript does and raise
 /// the signal that unwinds the evaluation.
 ///

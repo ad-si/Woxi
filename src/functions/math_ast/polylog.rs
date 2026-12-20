@@ -1,5 +1,6 @@
-#[allow(unused_imports)]
 use super::*;
+#[allow(unused_imports)]
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 
 /// PolyLog[s, z] - Polylogarithm function Li_s(z)
 pub fn polylog_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -793,7 +794,7 @@ fn polylog_log_series(
   if x.cmp(&one) == Some(0) {
     return zeta(n as i64, cc);
   }
-  let mu = x.ln(w, rm, cc);
+  let mu = x.ln_fast(w, rm, cc);
   // μ^(n-1)/(n-1)! (H_(n-1) - Log[-μ])
   let mut harmonic = BigFloat::from_i32(0, w);
   let mut factorial = BigFloat::from_i32(1, w);
@@ -802,7 +803,7 @@ fn polylog_log_series(
       harmonic.add(&one.div(&BigFloat::from_u64(k as u64, w), w, rm), w, rm);
     factorial = factorial.mul(&BigFloat::from_u64(k as u64, w), w, rm);
   }
-  let log_term = harmonic.sub(&mu.neg().ln(w, rm, cc), w, rm);
+  let log_term = harmonic.sub(&mu.neg().ln_fast(w, rm, cc), w, rm);
   let mut sum = mu
     .powi(n - 1, w, rm)
     .div(&factorial, w, rm)
@@ -854,7 +855,7 @@ fn polylog_inversion_bigfloat(
   let two_pi = cc.pi(w, rm).mul(&BigFloat::from_i32(2, w), w, rm);
   // t = 1/2 + Log[-x]/(2 Pi I): 1 - I Log[x]/(2 Pi) for x > 1 (where
   // Log[-x] = Log[x] + I Pi), 1/2 - I Log[-x]/(2 Pi) for x < -1.
-  let log_abs = x.abs().ln(w, rm, cc);
+  let log_abs = x.abs().ln_fast(w, rm, cc);
   let t: C = (
     if x.is_positive() {
       one.clone()

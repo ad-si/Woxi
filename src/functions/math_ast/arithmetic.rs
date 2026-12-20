@@ -1,4 +1,5 @@
 use super::*;
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use contains_inexact_real as contains_real;
 use std::borrow::Cow;
 
@@ -13510,17 +13511,14 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       })
       .collect::<Result<_, _>>()?;
     if numericized.iter().all(is_bigfloat_evaluable_factor) {
-      let total_rel_err: f64 = args
-        .iter()
-        .filter_map(factor_precision_contribution)
-        .map(|p| 10f64.powf(-p))
-        .sum();
+      let combined = crate::combined_error_digits(
+        args.iter().filter_map(factor_precision_contribution),
+      );
       let product = bigfloat_times(&numericized)?;
-      return Ok(match &product {
-        Expr::BigFloat(digits, _) if total_rel_err > 0.0 => Expr::BigFloat(
-          digits.clone(),
-          crate::clamp_to_precision_bounds(-total_rel_err.log10()),
-        ),
+      return Ok(match (&product, combined) {
+        (Expr::BigFloat(digits, _), Some(prec)) => {
+          Expr::BigFloat(digits.clone(), crate::clamp_to_precision_bounds(prec))
+        }
         _ => product,
       });
     }
@@ -20422,8 +20420,14 @@ fn try_bigfloat_power(
         _ => 0.0,
       };
       let y = exp_val.abs();
-      -(y * 10f64.powf(-base_prec) + log_base * y * 10f64.powf(-exp_prec))
-        .log10()
+      // -log10(y·10^-p_base + |Log[x]|·y·10^-p_exp).
+      let from_exp = if log_base > 0.0 {
+        *exp_prec - (log_base * y).log10()
+      } else {
+        f64::INFINITY
+      };
+      crate::combined_error_digits([base_prec - y.log10(), from_exp])
+        .unwrap_or(f64::INFINITY)
     }
     _ => base_prec - exp_val.abs().log10(),
   });
@@ -20464,7 +20468,7 @@ fn try_bigfloat_power(
         Ok(e) => e,
         Err(e) => return Some(Err(e)),
       };
-      base_bf.pow(&exp_bf, bits, rm, &mut cc)
+      base_bf.pow_fast(&exp_bf, bits, rm, &mut cc)
     }
   };
 
@@ -20533,7 +20537,7 @@ fn exact_base_bigfloat_power(
     Ok(e) => e,
     Err(e) => return Some(Err(e)),
   };
-  let result = base_bf.pow(&exp_bf, bits, rm, &mut cc);
+  let result = base_bf.pow_fast(&exp_bf, bits, rm, &mut cc);
   let digits = wl_fraction_digits(&result, result_prec);
   Some(
     bigfloat_to_string(&result, Some(digits), rm, &mut cc)
@@ -20562,7 +20566,7 @@ fn bigfloat_negative_base_power(
       root
     }
   } else {
-    magnitude.pow(&expr_to_bigfloat(exp, bits, rm, cc)?, bits, rm, cc)
+    magnitude.pow_fast(&expr_to_bigfloat(exp, bits, rm, cc)?, bits, rm, cc)
   };
   let to_expr = |v: &BigFloat, cc: &mut astro_float::Consts| {
     let digits = wl_fraction_digits(v, precision);
@@ -20639,12 +20643,10 @@ fn bigfloat_times(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   let min_contrib = contribs.iter().copied().fold(f64::INFINITY, f64::min);
-  let total_rel_err: f64 = contribs.iter().map(|p| 10f64.powf(-p)).sum();
-  let result_prec = crate::clamp_to_precision_bounds(if total_rel_err > 0.0 {
-    -total_rel_err.log10()
-  } else {
-    min_contrib
-  });
+  let result_prec = crate::clamp_to_precision_bounds(
+    crate::combined_error_digits(contribs.iter().copied())
+      .unwrap_or(min_contrib),
+  );
 
   let bits = nominal_bits(min_contrib.max(result_prec).ceil() as usize);
   let rm = RoundingMode::ToEven;

@@ -9,6 +9,7 @@
 //! two such series and Gamma factors at the same precision, and uses its
 //! asymptotic expansion for large arguments.
 
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use astro_float::{BigFloat, RoundingMode};
 
 use crate::functions::math_ast::{
@@ -318,7 +319,7 @@ pub(crate) fn hypergeometric_u_f64(a: f64, b: f64, z: f64) -> Option<f64> {
           w,
           RM,
         )
-        .exp(w, RM, cc);
+        .exp_fast(w, RM, cc);
       let t1 = g1.mul(&m1, w, RM);
       let t2 = g2.mul(&zpow, w, RM).mul(&m2, w, RM);
       let s = t1.add(&t2, w, RM);
@@ -376,7 +377,7 @@ fn airy_constants(
   let third = one.div(&three, w, RM);
   let two_thirds = third.add(&third, w, RM);
   let ln3 = crate::functions::math_ast::ln_above_integer(&three, w, RM, cc);
-  let cbrt3 = ln3.mul(&third, w, RM).exp(w, RM, cc);
+  let cbrt3 = ln3.mul(&third, w, RM).exp_fast(w, RM, cc);
   let gamma = |v: &BigFloat, cc: &mut astro_float::Consts| {
     crate::functions::math_ast::gamma_bigfloat(v, w, RM, cc)
   };

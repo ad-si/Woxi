@@ -5,6 +5,7 @@
 //! [`Cbf::is_finite`]) at a pole or a singular point instead of panicking,
 //! so callers decide what an undefined value means.
 
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use astro_float::{BigFloat, Consts, RoundingMode};
 
 use crate::functions::math_ast::numerical::bigfloat_from_f64;
@@ -136,7 +137,7 @@ impl Cbf {
   }
   /// `e^z`.
   pub(crate) fn exp(&self, w: usize, cc: &mut Consts) -> Cbf {
-    let r = self.re.exp(w, RM, cc);
+    let r = self.re.exp_fast(w, RM, cc);
     Cbf {
       re: r.mul(&self.im.cos(w, RM, cc), w, RM),
       im: r.mul(&self.im.sin(w, RM, cc), w, RM),
@@ -154,7 +155,7 @@ impl Cbf {
         .add(&self.im.mul(&self.im, w, RM), w, RM);
     let half = BigFloat::from_f64(0.5, w);
     Cbf {
-      re: n2.ln(w, RM, cc).mul(&half, w, RM),
+      re: n2.ln_fast(w, RM, cc).mul(&half, w, RM),
       im: atan2(&self.im, &self.re, w, cc),
     }
   }
@@ -203,11 +204,11 @@ impl Cbf {
       Some(q) => {
         let root =
           modulus
-            .ln(w, RM, cc)
+            .ln_fast(w, RM, cc)
             .mul(&BigFloat::from_f64(0.5, w), w, RM);
-        Cbf::real(root.exp(w, RM, cc), w).powi(q, w).re
+        Cbf::real(root.exp_fast(w, RM, cc), w).powi(q, w).re
       }
-      None => modulus.ln(w, RM, cc).mul(s, w, RM).exp(w, RM, cc),
+      None => modulus.ln_fast(w, RM, cc).mul(s, w, RM).exp_fast(w, RM, cc),
     };
     if self.re.is_positive() {
       return Cbf::real(r, w);

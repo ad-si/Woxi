@@ -2,6 +2,7 @@
 //! with conditions into parts over regions, Monte Carlo sampling, and
 //! quadrature with a `WorkingPrecision` beyond the machine's.
 
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -251,7 +252,7 @@ impl Precise {
   }
 
   fn exp(&self, x: &BigFloat) -> Option<BigFloat> {
-    with_astro_consts(|cc| x.exp(self.bits, RM, cc)).ok()
+    with_astro_consts(|cc| x.exp_fast(self.bits, RM, cc)).ok()
   }
 
   fn expr(&self, x: &BigFloat) -> Option<Expr> {

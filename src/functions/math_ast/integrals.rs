@@ -1,5 +1,6 @@
-#[allow(unused_imports)]
 use super::*;
+#[allow(unused_imports)]
+use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 
 /// ExpIntegralEi[x] - Exponential integral Ei(x)
 pub fn exp_integral_ei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -1098,7 +1099,7 @@ pub(crate) fn exp_integral_e_bigfloat(
         fact = fact.mul(&BigFloat::from_u64(k as u64, w), w, rm);
       }
       let value = fact
-        .mul(&z.neg().exp(w, rm, cc), w, rm)
+        .mul(&z.neg().exp_fast(w, rm, cc), w, rm)
         .mul(&sum, w, rm)
         .div(&bigfloat_powi(z, m as i128 + 1, w, rm), w, rm);
       (value, lost)
@@ -1154,7 +1155,7 @@ fn exp_integral_e_cf(
     let del = c.mul(&d, w, rm);
     h = h.mul(&del, w, rm);
     if bf_exp(&del.sub(&one, w, rm)) < -(w as i32) + 2 {
-      return Some(h.mul(&z.neg().exp(w, rm, cc), w, rm));
+      return Some(h.mul(&z.neg().exp_fast(w, rm, cc), w, rm));
     }
   }
   None
@@ -1202,7 +1203,8 @@ fn exp_integral_e_series(
     // Γ(1 − ν) z^{ν−1}, with z^{ν−1} = |z|^{ν−1} e^{iπ(ν−1)} on the cut.
     let a = one.sub(nu, w, rm);
     let gamma_a = crate::functions::math_ast::gamma_bigfloat(&a, w, rm, cc);
-    let lead = gamma_a.mul(&ln_x.mul(&a, w, rm).neg().exp(w, rm, cc), w, rm);
+    let lead =
+      gamma_a.mul(&ln_x.mul(&a, w, rm).neg().exp_fast(w, rm, cc), w, rm);
     if negative {
       let phase = pi.mul(&a, w, rm).neg();
       (
@@ -1278,7 +1280,7 @@ pub(crate) fn exp_integral_ei_bigfloat(
       sum = sum.add(&term, w, rm);
       k += 1;
     }
-    x.exp(w, rm, cc).div(x, w, rm).mul(&sum, w, rm)
+    x.exp_fast(w, rm, cc).div(x, w, rm).mul(&sum, w, rm)
   } else {
     with_cancellation_guard(bits, |w| {
       let gamma = crate::functions::math_ast::compute_euler_gamma(w, rm, cc);
@@ -1315,7 +1317,7 @@ pub(crate) fn log_integral_bigfloat(
   if !x.is_positive() {
     return None;
   }
-  let t = x.ln(bits + 128, rm, cc);
+  let t = x.ln_fast(bits + 128, rm, cc);
   exp_integral_ei_bigfloat(&t, bits, rm, cc)
 }
 
@@ -1336,7 +1338,7 @@ pub(crate) fn upper_incomplete_gamma_bigfloat(
   let modulus =
     crate::functions::math_ast::ln_above_integer(&z.abs(), w, rm, cc)
       .mul(a, w, rm)
-      .exp(w, rm, cc);
+      .exp_fast(w, rm, cc);
   let (p_re, p_im) = if z.is_negative() {
     let phase = cc.pi(w, rm).mul(a, w, rm);
     (
@@ -1408,7 +1410,7 @@ pub fn log_integral_f64(x: f64) -> Option<(f64, f64)> {
       let v = log_integral_bigfloat(&xb, 64, rm, cc)?;
       return Some((v, BigFloat::from_i32(0, 64)));
     }
-    let t = xb.abs().ln(64 + 128, rm, cc);
+    let t = xb.abs().ln_fast(64 + 128, rm, cc);
     let pi = cc.pi(64 + 128, rm);
     Some(crate::functions::math_ast::complex_exp_integral_ei(
       &t, &pi, 64, rm, cc,
