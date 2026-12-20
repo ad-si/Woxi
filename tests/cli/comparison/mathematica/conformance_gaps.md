@@ -1471,6 +1471,16 @@ OS. glibc rounds `Cos[2.0943951023931953]` (`N[2 Pi/3]`) correctly to
 (`CompleteGraph[3]`, …) show it on Linux. Matching Wolfram everywhere would
 need its own trigonometric kernel.
 
+`Sin[4.]` is another case: glibc gives the correctly rounded
+`-0.7568024953079282`, wolframscript `-0.7568024953079283`. It carries into
+`N[Integrate[t Sin[t] E^(-I t), {t, 0, 2}]]`, which is
+`0.23222149851831492 - 1.5851067002619157*I` in wolframscript and
+`0.23222149851831494 - …` in Woxi on Linux. That last digit is not
+`N`'s rounding: evaluating exact expressions with guard digits and rounding
+once breaks many other matches (`N[1/Sqrt[2]]` is `0.7071067811865475`
+in wolframscript, not the correctly rounded `…476`), so wolframscript's `N`
+uses machine arithmetic too.
+
 ### Machine `Binomial` of a real with an integer k
 
 Woxi computes `Binomial[x, k]` for a machine real `x` and an integer

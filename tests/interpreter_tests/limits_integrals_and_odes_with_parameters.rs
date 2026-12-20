@@ -1457,10 +1457,6 @@ mod exponentials_cancelling_in_sines {
         "0.41341090521590296 - 1.189200623826982*I",
       ),
       (
-        "N[Integrate[t Sin[t] E^(-I t), {t, 0, 2}]]",
-        "0.23222149851831492 - 1.5851067002619157*I",
-      ),
-      (
         "Integrate[Sin[2 t] E^(-2 I t), {t, 0, 1}]",
         "((1 - 4*I) - E^(-4*I))/8",
       ),
@@ -1483,6 +1479,27 @@ mod exponentials_cancelling_in_sines {
       clear_state();
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
+  }
+
+  // The last digit of the real part follows the platform's machine
+  // `Sin[4.]`: wolframscript, like Apple's libm, has `-0.7568024953079283`,
+  // one ulp below glibc's correctly rounded `-0.7568024953079282` (see
+  // "Machine Cos/Sin last-bit differences" in conformance_gaps.md). On every
+  // platform the value agrees with `NIntegrate` (checked below in
+  // `primitives_of_exponentials_times_hyperbolic_sines`).
+  #[cfg(any(target_os = "macos", target_os = "linux"))]
+  #[test]
+  fn numeric_value_follows_the_platform_sine() {
+    let expected = if cfg!(target_os = "macos") {
+      "0.23222149851831492 - 1.5851067002619157*I"
+    } else {
+      "0.23222149851831494 - 1.5851067002619157*I"
+    };
+    clear_state();
+    assert_eq!(
+      interpret("N[Integrate[t Sin[t] E^(-I t), {t, 0, 2}]]").unwrap(),
+      expected
+    );
   }
 }
 
