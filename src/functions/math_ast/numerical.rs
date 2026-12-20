@@ -12726,3 +12726,147 @@ pub(crate) fn complex_bigfloat_with_accuracies(
   }
   Ok(plus(vec![part(u, acc_u, cc)?, im_term]))
 }
+
+/// An inverse trigonometric or hyperbolic function of an arbitrary-precision
+/// real `x` off its real domain (`ArcSin[3`20]`, `ArcCosh[0.5`20]`), whose
+/// value is complex: one part is computed and carries its first order error
+/// `|f'(x)| e_x`, the other, if any, is an exact multiple of `Pi/2`
+/// numericized the way an arbitrary-precision sum numericizes an exact
+/// term: at that accuracy plus `$MachinePrecision + Log10[2]`.
+pub(crate) fn bigfloat_inverse_off_domain(
+  name: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  use astro_float::{BigFloat, RoundingMode};
+  let Expr::BigFloat(digits, prec) = arg else {
+    return None;
+  };
+  if !matches!(
+    name,
+    "ArcSin"
+      | "ArcCos"
+      | "ArcCosh"
+      | "ArcTanh"
+      | "ArcSec"
+      | "ArcCsc"
+      | "ArcCoth"
+      | "ArcSech"
+  ) || *prec <= 0.0
+  {
+    return None;
+  }
+  let x: f64 = digits.parse().ok()?;
+  if !x.is_finite() {
+    return None;
+  }
+  let rm = RoundingMode::ToEven;
+  let mut cc = astro_consts().ok()?;
+  let bits = nominal_bits((*prec).ceil() as usize + 30) + 128;
+  let xb = parse_bigfloat_digits(digits, bits, rm, &mut cc);
+  if xb.is_zero() {
+    return None;
+  }
+  let negative = xb.is_negative();
+  let ab = xb.abs();
+  let one = BigFloat::from_i32(1, bits);
+  // |x| against 1; at ±1 itself the functions have their own rules.
+  let big = match ab.cmp(&one)? {
+    0 => return None,
+    c => c > 0,
+  };
+  // Off the real domain: |x| > 1 for ArcSin, ArcCos, ArcTanh; |x| < 1 for
+  // ArcSec, ArcCsc, ArcCoth; x < 1 for ArcCosh; outside (0, 1] for ArcSech.
+  let off = match name {
+    "ArcSin" | "ArcCos" | "ArcTanh" => big,
+    "ArcSec" | "ArcCsc" | "ArcCoth" => !big,
+    "ArcCosh" => negative || !big,
+    _ => negative || big,
+  };
+  if !off {
+    return None;
+  }
+  let a = x.abs();
+  let s = if negative { -1.0 } else { 1.0 };
+  let acosh = |v: &BigFloat, cc: &mut astro_float::Consts| {
+    // ln(v + sqrt(v^2 - 1)) for v > 1
+    let r = v.mul(v, bits, rm).sub(&one, bits, rm).sqrt(bits, rm);
+    v.add(&r, bits, rm).ln_fast(bits, rm, cc)
+  };
+  let atanh = |v: &BigFloat, cc: &mut astro_float::Consts| {
+    // ln((1 + v)/(1 - v))/2 for |v| < 1
+    let q = one
+      .add(v, bits, rm)
+      .div(&one.sub(v, bits, rm), bits, rm)
+      .ln_fast(bits, rm, cc);
+    q.div(&BigFloat::from_i32(2, bits), bits, rm)
+  };
+  let pi = cc.pi(bits, rm);
+  let half_pi = pi.div(&BigFloat::from_i32(2, bits), bits, rm);
+  // ArcCos[t] for |t| < 1, as Pi/2 - ArcTan[t/Sqrt[1 - t^2]].
+  let acos = |t: &BigFloat, cc: &mut astro_float::Consts| {
+    let r = one.sub(&t.mul(t, bits, rm), bits, rm).sqrt(bits, rm);
+    half_pi.sub(&t.div(&r, bits, rm).atan(bits, rm, cc), bits, rm)
+  };
+  let recip = one.div(&ab, bits, rm);
+  let signed = |v: BigFloat, sign: f64| if sign < 0.0 { v.neg() } else { v };
+  // (real part, imaginary part), each with whether it is the exact
+  // constant; `None` for an exact zero part.
+  type Part = Option<(BigFloat, bool)>;
+  let (re, im): (Part, Part) = match name {
+    "ArcSin" => (
+      Some((signed(half_pi.clone(), s), true)),
+      Some((signed(acosh(&ab, &mut cc), -s), false)),
+    ),
+    "ArcCsc" => (
+      Some((signed(half_pi.clone(), s), true)),
+      Some((signed(acosh(&recip, &mut cc), -s), false)),
+    ),
+    "ArcCos" if !negative => (None, Some((acosh(&ab, &mut cc), false))),
+    "ArcCos" => (Some((pi, true)), Some((acosh(&ab, &mut cc).neg(), false))),
+    "ArcSec" if !negative => (None, Some((acosh(&recip, &mut cc), false))),
+    "ArcSec" => (
+      Some((pi, true)),
+      Some((acosh(&recip, &mut cc).neg(), false)),
+    ),
+    // i ArcCos[x] inside (-1, 1).
+    "ArcCosh" if !big => (None, Some((acos(&xb, &mut cc), false))),
+    "ArcCosh" => (Some((acosh(&ab, &mut cc), false)), Some((pi, true))),
+    // ArcSech[x] = ArcCosh[1/x].
+    "ArcSech" if big => {
+      (None, Some((acos(&one.div(&xb, bits, rm), &mut cc), false)))
+    }
+    "ArcSech" => (Some((acosh(&recip, &mut cc), false)), Some((pi, true))),
+    "ArcTanh" => (
+      Some((signed(atanh(&recip, &mut cc), s), false)),
+      Some((signed(half_pi.clone(), -s), true)),
+    ),
+    _ => (
+      // ArcCoth
+      Some((signed(atanh(&ab, &mut cc), s), false)),
+      Some((signed(half_pi.clone(), -s), true)),
+    ),
+  };
+  // Accuracy of the computed part: that of x less log10 |f'(x)|.
+  let acc_x = prec - a.log10();
+  // log10 |1 - x^2|, which cancels near |x| = 1.
+  let gap = bigfloat_log10_abs(&one.sub(&xb.mul(&xb, bits, rm), bits, rm))?;
+  let acc_computed = acc_x
+    + match name {
+      "ArcTanh" | "ArcCoth" => gap,
+      "ArcSec" | "ArcCsc" | "ArcSech" => a.log10() + 0.5 * gap,
+      _ => 0.5 * gap,
+    };
+  let acc_constant =
+    acc_computed + MACHINE_PRECISION_DIGITS + std::f64::consts::LOG10_2;
+  let zero = BigFloat::from_i32(0, bits);
+  let unpack = |p: Part| match p {
+    None => (zero.clone(), f64::INFINITY),
+    Some((v, true)) => (v, acc_constant),
+    Some((v, false)) => (v, acc_computed),
+  };
+  let (u, acc_u) = unpack(re);
+  let (v, acc_v) = unpack(im);
+  Some(complex_bigfloat_with_accuracies(
+    &u, &v, acc_u, acc_v, &mut cc,
+  ))
+}

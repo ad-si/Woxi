@@ -1584,18 +1584,6 @@ term beside a real number the offset differs and is not modeled:
 `3.`30 + Sqrt[2] I` tags it `46.0795…` in WL, `45.9290…` in Woxi, and
 shows more digits.
 
-### Inverse trigonometric functions of arbitrary-precision reals off their real domain stay unevaluated
-
-```sh
-wolframscript -code 'ArcSin[3`20]'  # 1.5707963267948966192313216916397514421`36.42616338166145 - 1.76274717403908605046521864995958461806`20.220613765883606*I
-woxi eval 'ArcSin[3`20]'            # ArcSin[3.`20.]
-```
-
-`N[ArcSin[3], 20]` of an exact argument is complex as in Wolfram, but an
-already arbitrary-precision argument (`ArcCos[-2.`30]`, `ArcCosh[0.5`20]`
-except at 0) stays unevaluated: the functions' own arbitrary-precision
-paths are real-only.
-
 ### Inexact `Solve` of `b^x == v` with negative `v` is 1 ULP off
 
 ```sh

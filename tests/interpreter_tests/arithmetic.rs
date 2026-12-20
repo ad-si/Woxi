@@ -20465,3 +20465,63 @@ mod exact_imaginary_beside_arbitrary_precision {
     );
   }
 }
+
+/// Inverse trigonometric and hyperbolic functions of arbitrary-precision
+/// reals: inside the real domain, at its ends, and off it.
+mod inverse_functions_of_arbitrary_precision_reals {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn inside_the_domain() {
+    // Regression: ArcSin[0.5`20] was the exact Pi/6 and ArcSin[0.25`20]
+    // stayed unevaluated.
+    assert_eq!(
+      eval("ArcSin[0.5`20]"),
+      "0.52359877559829887307710723054658381403`19.95755924967032"
+    );
+    assert_eq!(eval("Round[10^6 Precision[ArcSin[0.25`20]]]"), "19990617");
+    assert_eq!(eval("Round[10^6 Precision[ArcCos[0.25`20]]]"), "20707999");
+    // A negative argument loses Log10[1 + 2 Abs[x]] more digits.
+    assert_eq!(eval("Round[10^6 Precision[ArcTanh[-0.5`20]]]"), "19614876");
+    assert_eq!(eval("Round[10^6 Precision[ArcCoth[-3`20]]]"), "19743915");
+  }
+
+  #[test]
+  fn at_the_ends_of_the_domain() {
+    assert_eq!(eval("ArcCos[1.`20]"), "0``9.84948500216801");
+    assert_eq!(eval("Round[10^6 Precision[ArcCos[-1.`20]]]"), "10346635");
+    assert_eq!(eval("Round[10^6 Precision[ArcSin[1.`20]]]"), "20196120");
+    assert_eq!(eval("Head[ArcCosh[-1.`20] / I]"), "Real");
+    assert_eq!(eval("ArcTanh[1.`20]"), "Indeterminate");
+  }
+
+  #[test]
+  fn off_the_domain() {
+    assert_eq!(
+      eval("ArcSin[-2.`30]"),
+      "-1.5707963267948966192313216916397514420985846996875529104875`46.38927027458099 + 1.3169578969248167086250463473079684440269819714675164797685`30.057102522507666*I"
+    );
+    assert_eq!(
+      eval("ArcCos[3`20]"),
+      "1.76274717403908605046521864995958461806`20.2206137658836*I"
+    );
+    assert_eq!(
+      eval("Round[10^6 Precision /@ ReIm[ArcTanh[3`20]]]"),
+      "{19965764, 36877708}"
+    );
+    assert_eq!(
+      eval("Round[10^6 Precision /@ ReIm[ArcSech[-0.7`30]]]"),
+      "{29805893, 46606555}"
+    );
+    // Next to 1 the cancellation in 1 - x^2 is resolved.
+    assert_eq!(
+      eval("Round[10^6 Precision[ArcCosh[0.99999999999999999999`30] / I]]"),
+      "10301030"
+    );
+  }
+}

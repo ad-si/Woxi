@@ -3235,6 +3235,14 @@ fn evaluate_function_call_ast_inner(
   {
     return result;
   }
+  if let [arg] = args
+    && let Some(result) =
+      crate::functions::math_ast::numerical::bigfloat_inverse_off_domain(
+        name, arg,
+      )
+  {
+    return result;
+  }
   if let Some(result) = math_functions::dispatch_math_functions(name, args) {
     return result;
   }
