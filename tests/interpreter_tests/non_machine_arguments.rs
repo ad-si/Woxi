@@ -1197,7 +1197,10 @@ mod past_i128_intermediates {
 // GammaRegularized for large a, by quadrature of the Gamma density. The
 // series and continued fraction lost every digit there (0.59 for
 // GammaRegularized[10.^14, 10.^14], 0.5227 at 10^6, which also made the
-// Poisson median one too small). The references are 50-digit values.
+// Poisson median one too small). The references are 50-digit values of
+// the function at the machine inputs as given: `5190.89` is the double
+// 5190.89000000000032741…, and this deep in the tail that shift alone
+// moves the value by 1.4e-13 from the one at the decimal 5190.89.
 mod large_a_incomplete_gamma {
   use super::*;
 
@@ -1223,9 +1226,9 @@ mod large_a_incomplete_gamma {
     );
     assert_close("GammaRegularized[1000000., 998000.]", 0.9773038859932632);
     assert_close("GammaRegularized[100000., 102846.]", 2.397496873588651e-19);
-    assert_close("GammaRegularized[3000., 5190.89]", 7.390016245252701e-240);
+    assert_close("GammaRegularized[3000., 5190.89]", 7.390016245251679e-240);
     assert_close("GammaRegularized[500., 500.]", 0.49405285382923964);
-    assert_close("GammaRegularized[150., 156.124]", 0.3013558624474836);
+    assert_close("GammaRegularized[150., 156.124]", 0.30135586244748375);
   }
 
   #[test]
