@@ -1444,6 +1444,12 @@ pub fn map_indexed_ast(
   }
 }
 
+/// A Rational or Complex number, or another atomic object stored as a call.
+fn is_atom_for_mapping(expr: &Expr) -> bool {
+  crate::functions::predicate_ast::is_atomic_number(expr)
+    || crate::functions::predicate_ast::is_fully_atomic_object(expr)
+}
+
 /// `DirectedInfinity[children…]`, the call an infinity stands for.
 fn directed_infinity(children: Vec<Expr>) -> Expr {
   Expr::FunctionCall {
@@ -1718,6 +1724,8 @@ fn map_indexed_at_depth(
   }
   let children = match expr {
     Expr::List(items) => Some((items.as_slice(), true)),
+    // A Rational or Complex number and the other atomic objects are atoms.
+    _ if is_atom_for_mapping(expr) => None,
     Expr::FunctionCall { name: _, args } => Some((args.as_slice(), false)),
     _ => None,
   };
@@ -1796,7 +1804,9 @@ fn map_indexed_at_depth_heads(
   // compound for curried calls like `p[x][a, b]`) and its arguments.
   let (head, items): (Expr, &[Expr]) = match expr {
     Expr::List(items) => (Expr::Identifier("List".to_string()), items),
-    Expr::FunctionCall { name, args } => (Expr::Identifier(name.clone()), args),
+    Expr::FunctionCall { name, args } if !is_atom_for_mapping(expr) => {
+      (Expr::Identifier(name.clone()), args)
+    }
     Expr::CurriedCall { func: h, args } => ((**h).clone(), args),
     _ => {
       // Atom: apply f if the current level is in range.

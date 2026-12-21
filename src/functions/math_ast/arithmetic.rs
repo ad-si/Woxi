@@ -16537,6 +16537,30 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     let unit_power = power_two(&Expr::Identifier("I".to_string()), exp)?;
     return times_ast(&[real_power, unit_power]);
   }
+  // A negative real base to an arbitrary-precision real power that is no
+  // integer is `(-b)^w (Cos[Pi w] + I Sin[Pi w])`, the phase in real
+  // arithmetic, as the kernel takes it: `(-2)^0.5`20` is
+  // `0``19.65 + 1.414…`19.72 I`.
+  if super::numeric_utils::contains_inexact_real(exp)
+    && !crate::functions::math_ast::jacobi::contains_machine_real(base)
+    && !crate::functions::math_ast::jacobi::contains_machine_real(exp)
+    && try_eval_to_f64(base).is_some_and(|b| b < 0.0)
+    && try_eval_to_f64(exp).is_some_and(|w| w.fract() != 0.0)
+  {
+    let negated = crate::evaluator::evaluate_expr_to_expr(&times(vec![
+      Expr::Integer(-1),
+      base.clone(),
+    ]))?;
+    let magnitude = power_two(&negated, exp)?;
+    let angle = times(vec![const_expr("Pi"), exp.clone()]);
+    let phase = plus(vec![
+      call1("Cos", angle.clone()),
+      times(vec![id_expr("I"), call1("Sin", angle)]),
+    ]);
+    return crate::evaluator::evaluate_expr_to_expr(&times(vec![
+      magnitude, phase,
+    ]));
+  }
   // An arbitrary-precision complex base keeps its precision:
   // `(2.1`30 + 0.3`30 I)^-1`; so does an exact base to an
   // arbitrary-precision complex exponent (`2^(1.`20 + 1.`20 I)`).
@@ -19934,12 +19958,55 @@ pub(crate) fn unorderable_display(
   None
 }
 
+/// Whether `item` replaces `best`, an explicit number of equal value: Max
+/// and Min are Orderless, and of equal numbers Max gives the last in
+/// canonical order and Min the first (`Max[0, 0.]` is `0.`, `Min[0., 0]`
+/// is `0`, `Max[1/2, 0.5]` is `1/2`).
+fn breaks_tie(item: &Expr, best: &Expr, is_max: bool) -> bool {
+  let explicit = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    ) || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  if !explicit(item) || !explicit(best) {
+    return false;
+  }
+  // Machine values that agree are not enough for an arbitrary-precision
+  // number: `0.99999999999999999999`37` is below 1.
+  if (matches!(item, Expr::BigFloat(..)) || matches!(best, Expr::BigFloat(..)))
+    && !crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+      item.clone(),
+      times(vec![Expr::Integer(-1), best.clone()]),
+    ]))
+    .is_ok_and(|d| match &d {
+      Expr::Integer(0) => true,
+      Expr::Real(f) => *f == 0.0,
+      Expr::BigFloat(digits, _) => digits.trim_start_matches('-') == "0",
+      _ => false,
+    })
+  {
+    return false;
+  }
+  let order =
+    crate::functions::list_helpers_ast::sorting::canonical_cmp(item, best);
+  if is_max {
+    order == std::cmp::Ordering::Greater
+  } else {
+    order == std::cmp::Ordering::Less
+  }
+}
+
 /// Shared implementation of Max (`is_max`) and Min.
 /// The first largest (`is_max`) or smallest item when every item is an
 /// `Integer` or a finite `Real`, or `None` when any item is anything else.
 fn plain_number_extremum<'a>(
   items: &[&'a Expr],
   is_max: bool,
+  orderless_ties: bool,
 ) -> Option<&'a Expr> {
   let value = |e: &Expr| match e {
     // Integers that convert to f64 exactly, so ties stay ties.
@@ -19952,8 +20019,10 @@ fn plain_number_extremum<'a>(
     let v = value(item)?;
     let better = match best {
       None => true,
-      Some((_, b)) if is_max => v > b,
-      Some((_, b)) => v < b,
+      Some((e, b)) => {
+        (if is_max { v > b } else { v < b })
+          || (orderless_ties && v == b && breaks_tie(item, e, is_max))
+      }
     };
     if better {
       best = Some((item, v));
@@ -20004,7 +20073,10 @@ fn extremum_ast(args: &[Expr], is_max: bool) -> Result<Expr, InterpreterError> {
   // Only machine integers and reals (an image's pixel data, a list of
   // samples): one linear pass picks the first extreme item, as the general
   // path below does, without its canonical sorting of every item.
-  if let Some(best) = plain_number_extremum(&items, is_max) {
+  // (Ties among list elements are not settled by the canonical order:
+  // `Max[{0}, {0.}]` is `0`; see conformance_gaps.md.)
+  let orderless_ties = !args.iter().any(|a| matches!(a, Expr::List(_)));
+  if let Some(best) = plain_number_extremum(&items, is_max, orderless_ties) {
     return Ok(best.clone());
   }
 
@@ -20051,27 +20123,35 @@ fn extremum_ast(args: &[Expr], is_max: bool) -> Result<Expr, InterpreterError> {
       sorted.reverse();
     }
     let is_complex = crate::functions::predicate_ast::is_complex_number;
-    // Min over plain arguments that mix a real number with an explicit
-    // complex number reports the explicit numbers as one comparison naming
-    // the whole sorted call (`Min[2, 1 + I]` names `Min[1 + I, 2]`), after
-    // the other non-real items; Max always names each item.
-    let whole_call = !is_max
-      && !args.iter().any(|a| matches!(a, Expr::List(_)))
-      && items.iter().any(|e| {
-        matches!(
-          e,
-          Expr::Integer(_)
-            | Expr::BigInteger(_)
-            | Expr::Real(_)
-            | Expr::BigFloat(..)
-        ) || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
-      })
-      && items.iter().any(|e| is_complex(e));
-    let unorderable: Vec<crate::syntax::MessagePiece> = sorted
-      .iter()
-      .filter(|e| !(whole_call && is_complex(e)))
-      .filter_map(|e| unorderable_display(e))
-      .collect();
+    let is_explicit_real = |e: &Expr| {
+      matches!(
+        e,
+        Expr::Integer(_)
+          | Expr::BigInteger(_)
+          | Expr::Real(_)
+          | Expr::BigFloat(..)
+      ) || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+    };
+    // The items are compared in that order: a non-real item met before any
+    // real number is reported by itself, while an explicit complex number
+    // met after one fails the comparison of the whole call, which is named
+    // and stays as written (`Max[1, 2 + I]` names `Max[1, 2 + I]`,
+    // `Max[2 + I, 3]` names `2 + I`; Min reads the order backwards).
+    let plain_args = !args.iter().any(|a| matches!(a, Expr::List(_)));
+    let mut seen_real = false;
+    let mut whole_call = false;
+    let mut unorderable: Vec<crate::syntax::MessagePiece> = Vec::new();
+    for e in &sorted {
+      if plain_args && seen_real && is_complex(e) {
+        whole_call = true;
+        break;
+      }
+      if is_explicit_real(e) {
+        seen_real = true;
+      } else if let Some(display) = unorderable_display(e) {
+        unorderable.push(display);
+      }
+    }
     let has_non_real = whole_call
       || unorderable.iter().any(|d| {
         !matches!(d, crate::syntax::MessagePiece::Text(t) if t == "ComplexInfinity")
@@ -20081,17 +20161,43 @@ fn extremum_ast(args: &[Expr], is_max: bool) -> Result<Expr, InterpreterError> {
       // non-real number among other elements fails there and is reported
       // whole, and the call stays as written (sorted); otherwise the lists
       // dissolve into their elements: `Max[{f[x]}, I]` is `Max[I, f[x]]`.
-      let failing: Vec<&Expr> = args
-        .iter()
-        .filter(|a| {
-          matches!(a, Expr::List(_)) && {
-            let inner = flatten_lists(std::slice::from_ref(*a));
-            inner.len() >= 2
-              && inner.iter().any(|e| unorderable_display(e).is_some())
+      // Nested lists are compared first, innermost out, and the first
+      // that fails is named: one holding a non-real number fails if it has
+      // other elements to compare it with, or took it from a nested list
+      // (`Max[{{1, I}, {2}}]` names `{1, I}`, `Max[{{I}}, 1]` names
+      // `{{I}}`, while `Max[{I}, 1]` dissolves).
+      fn failing_list(list: &Expr) -> Result<bool, &Expr> {
+        let Expr::List(items) = list else {
+          return Ok(false);
+        };
+        let (mut non_real, mut nested) = (false, false);
+        for item in items {
+          if matches!(item, Expr::List(_)) {
+            if failing_list(item)? {
+              non_real = true;
+              nested = true;
+            }
+          } else if unorderable_display(item).is_some() {
+            non_real = true;
           }
-        })
-        .collect();
+        }
+        if non_real && (items.len() >= 2 || nested) {
+          Err(list)
+        } else {
+          Ok(non_real)
+        }
+      }
+      let failing: Vec<&Expr> =
+        args.iter().filter_map(|a| failing_list(a).err()).collect();
       if failing.is_empty() {
+        // The given call reports its non-real items, and the flattened one
+        // reports them again: `Max[{I}, 1/2]` warns twice.
+        for display in unorderable {
+          if !matches!(&display, crate::syntax::MessagePiece::Text(t) if t == "ComplexInfinity")
+          {
+            emit_nord(display);
+          }
+        }
         let flat: Vec<Expr> = items.iter().map(|e| (*e).clone()).collect();
         return extremum_ast(&flat, is_max);
       }
@@ -20160,15 +20266,12 @@ fn extremum_ast(args: &[Expr], is_max: bool) -> Result<Expr, InterpreterError> {
   let mut symbolic: Vec<Expr> = Vec::new();
   for item in &items {
     if let Some(n) = try_eval_to_f64_with_infinity(item) {
-      let better = match best_val {
-        Some(m) => {
-          if is_max {
-            n > m
-          } else {
-            n < m
-          }
+      let better = match (best_val, best_expr) {
+        (Some(m), Some(e)) => {
+          (if is_max { n > m } else { n < m })
+            || (orderless_ties && n == m && breaks_tie(item, e, is_max))
         }
-        None => true,
+        _ => true,
       };
       if better {
         best_val = Some(n);

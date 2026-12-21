@@ -17549,3 +17549,24 @@ mod string_fuzz_2026_12_20 {
     );
   }
 }
+
+mod string_split_empty_delimiter {
+  use super::*;
+
+  // The empty delimiter matches at every position, the two ends included,
+  // and an empty string splits into no pieces.
+  #[test]
+  fn matches_at_both_ends() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "InputForm[{StringSplit[\"ab\", \"\", All], StringSplit[\"abc\", \"\", 2], \
+          StringSplit[\"\", \"\", All], StringSplit[\"\", \"\", 1], \
+          StringSplit[\"\", \"a\", 2], StringSplit[\"ab\", {\"\", \"b\"}, All], \
+          StringSplit[\"abc\", \"\"]}]"
+      )
+      .unwrap(),
+      "InputForm[{{, a, b, }, {, abc}, {, }, {}, {}, {, a, b, }, {a, b, c}}]"
+    );
+  }
+}

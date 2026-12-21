@@ -766,6 +766,28 @@ pub fn sign_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
   }
+  // An arbitrary-precision complex number is z / Abs[z] at its precision,
+  // and an imaginary one exactly `I` or `-I` (`Sign[3.`20 I]` is `I`).
+  if !crate::functions::math_ast::jacobi::contains_machine_real(&args[0])
+    && contains_inexact_real(&args[0])
+    && crate::functions::predicate_ast::is_complex_number(&args[0])
+    && let Some((re, im)) =
+      crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(
+        &args[0],
+      )
+    && !matches!(im, Expr::Integer(0))
+  {
+    if matches!(re, Expr::Integer(0)) {
+      return crate::evaluator::evaluate_expr_to_expr(&times(vec![
+        sign_ast(std::slice::from_ref(&im))?,
+        id_expr("I"),
+      ]));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      args[0].clone(),
+      call1("Abs", args[0].clone()),
+    ));
+  }
   // Inexact complex (e.g. 1. + I, 2. + 3 I): produce a numerical Sign.
   // We trigger this only when the expression actually contains a Real or
   // BigFloat literal — otherwise leave symbolic forms like Sign[Pi + I]

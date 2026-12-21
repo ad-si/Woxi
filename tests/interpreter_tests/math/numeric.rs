@@ -2740,3 +2740,27 @@ mod n_precision_zero {
     );
   }
 }
+
+mod sin_cos_arbitrary_precision_error {
+  use super::*;
+
+  // The error through the derivative is taken at full precision, with the
+  // second-order term where the derivative vanishes, and a value below the
+  // error is a zero of that accuracy.
+  #[test]
+  fn zeros_and_extrema() {
+    clear_state();
+    assert_eq!(
+      interpret("{Cos[0.5`20 Pi], Sin[N[Pi, 20]]}").unwrap(),
+      "{0``19.803880122969847, 0``19.502850127305866}"
+    );
+    assert_eq!(
+      interpret(
+        "Round[10^6 {Precision[Cos[N[Pi, 20]]], Precision[Sin[N[Pi/2, 20]]], \
+          Precision[Sin[1.5`20]], Precision[Cos[0``19.8]]}]"
+      )
+      .unwrap(),
+      "{39306730, 19803880, 20973172, 39901030}"
+    );
+  }
+}

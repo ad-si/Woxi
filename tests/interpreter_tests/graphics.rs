@@ -44260,12 +44260,13 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         )),
         "{{0, 0}, {0, 2}, {2, 0}, {2, 2}, {1, 1}}"
       );
-      // A Bézier curve only passes through its end points.
+      // A Bézier curve only passes through its end points. At the start
+      // the parameter is `Max[0., 0]`, which is `0.`.
       assert_eq!(
         run(&format!(
           "g = SplineFit[{pts}, Bezier]; {{g[0], g[3/2], g[3]}}"
         )),
-        "{{0, 0}, {1, 1}, {2, 2}}"
+        "{{0., 0.}, {1, 1}, {2, 2}}"
       );
       // Composite Bézier pieces join at every other point; an odd count
       // of points repeats the last one.

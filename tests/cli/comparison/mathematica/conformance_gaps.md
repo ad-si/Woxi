@@ -1478,6 +1478,51 @@ steps are known Woxi follows them: `Tan[x + y I]` is
 `Tanh[z]` is none of `-I Tan[I z]`, `Sinh[z]/Cosh[z]`,
 `(Exp[2z] - 1)/(Exp[2z] + 1)` or the `Tanh[x]`/`Tan[y]` addition formula.
 
+### Precision of `Cos` near `π`
+
+```sh
+wolframscript -code 'Precision[Cos[SetPrecision[N[Pi, 60] + 3*^-20, 20]]]'  # 39.30673025027573
+woxi eval 'Precision[Cos[SetPrecision[N[Pi, 60] + 3*^-20, 20]]]'            # 39.02572887258621
+```
+
+Woxi takes the error of an arbitrary-precision `Sin[x]`/`Cos[x]` as the
+larger of the first-order `|f'(x)| δ` and the second-order `δ²/2`
+(`δ = |x| 10^-p`), and, as wolframscript does, a `Sin` whose derivative is
+below `δ` keeps the argument's accuracy (`Sin[N[Pi/2, 20]]` has precision
+19.8). That matches wolframscript at the exact points and away from them,
+but its `Cos` near `π` keeps `δ²/2` where the first-order term is larger.
+
+### Ties of equal numbers in `Max`/`Min` over lists
+
+```sh
+wolframscript -code 'Max[{0}, {0.}]'    # 0
+woxi eval 'Max[{0}, {0.}]'              # 0
+wolframscript -code 'Max[{{0}, {0.}}, a]'   # Max[0., a]
+woxi eval 'Max[{{0}, {0.}}, a]'             # Max[0, a]
+```
+
+Among plain arguments `Max` gives the last of equal numbers in canonical
+order and `Min` the first (`Max[0, 0.]` is `0.`, `Max[1/2, 0.5]` is `1/2`),
+as for an Orderless head. Elements of list arguments follow no rule Woxi
+reproduces: `Max[{1, 1.}]` is `1.` and `Max[{0}, {0.}]` is `0`, so Woxi
+keeps the first of the tied elements there.
+
+### Exact non-real factors next to an arbitrary-precision number
+
+```sh
+wolframscript -code '(-8)^(1/3) 1.`20'   # 1.`20. + 1.73205080756887729352744634150587236694`20.*I
+woxi eval '(-8)^(1/3) 1.`20'             # 2.`20.*(-1)^(1/3)
+wolframscript -code 'ArcSin[2] 1.`20'    # 1.5707963267948966192`20. - 1.3169578969248167086`20.*I
+woxi eval 'ArcSin[2] 1.`20'              # 1.`20.*ArcSin[2]
+wolframscript -code 'Precision /@ ReIm[(-2.`20)^(1/3)]'   # {20.3266, 20.5652}
+woxi eval 'Precision /@ ReIm[(-2.`20)^(1/3)]'             # {20.4771, 20.4771}
+```
+
+Woxi numericizes a product with an arbitrary-precision factor only when
+its other factors show the imaginary unit; an exact factor that is complex
+without it (`(-1)^(1/3)`, `ArcSin[2]`) stays. A negative arbitrary-precision
+base to an exact power gets the precision of the real power in both parts.
+
 ### Precision of a huge exact plus an arbitrary-precision number
 
 ```sh

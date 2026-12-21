@@ -2565,3 +2565,43 @@ mod imaginary_coefficient_plus_order_tests {
     );
   }
 }
+
+mod sign_arbitrary_precision_complex {
+  use super::*;
+
+  // Sign of an arbitrary-precision complex number keeps its precision; an
+  // imaginary one is exactly I or -I.
+  #[test]
+  fn keeps_precision() {
+    clear_state();
+    assert_eq!(
+      interpret("Sign[3.`20 + 1.`20 I]").unwrap(),
+      "0.94868329805051379959966806332981556011`19.69897000433602 + \
+       0.31622776601683793319988935444327185337`19.69897000433602*I"
+    );
+    assert_eq!(
+      interpret("{Sign[3.`20 I], Sign[-2.`30 I]}").unwrap(),
+      "{I, -I}"
+    );
+  }
+}
+
+mod trig_of_exact_imaginary_numbers {
+  use super::*;
+
+  #[test]
+  fn reduce_to_the_counterpart() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{Tanh[2 I], Tanh[-2 I], Coth[2 I], Sech[2 I], Csch[2 I], Sinh[2 I], \
+          Cosh[2 I], Tan[2 I], Cot[2 I], Sec[2 I], Csc[2 I], Sin[2 I], \
+          Cos[-I/2], Tanh[I/2], Tan[1 + I]}"
+      )
+      .unwrap(),
+      "{I*Tan[2], -I*Tan[2], -I*Cot[2], Sec[2], -I*Csc[2], I*Sin[2], Cos[2], \
+       I*Tanh[2], -I*Coth[2], Sech[2], -I*Csch[2], I*Sinh[2], Cosh[1/2], \
+       I*Tan[1/2], Tan[1 + I]}"
+    );
+  }
+}

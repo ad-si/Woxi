@@ -28957,3 +28957,120 @@ mod part_spans_like_take {
     );
   }
 }
+
+mod max_min_ties_and_nord {
+  use super::*;
+
+  // Max and Min are Orderless: of equal explicit numbers Max gives the last
+  // in canonical order, Min the first.
+  #[test]
+  fn ties_follow_the_canonical_order() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{Max[0, 0.], Min[0., 0], Max[1/2, 0.5], Min[1/2, 0.5], \
+          Max[1.`20, 1], Min[1.`20, 1], Max[2, 2., x], Min[2., 2, x], \
+          Max[N[1 - 10^-20, 37], 1]}"
+      )
+      .unwrap(),
+      "{0., 0, 1/2, 0.5, 1.`20., 1, Max[2., x], Min[2, x], 1}"
+    );
+  }
+
+  fn messages(code: &str) -> (String, Vec<String>) {
+    clear_state();
+    let r = interpret_with_stdout(code).unwrap();
+    (r.result, r.warnings)
+  }
+
+  // A complex number met after a real one (in canonical order for Max, in
+  // reverse for Min) fails the comparison of the whole call.
+  #[test]
+  fn complex_after_a_real_names_the_whole_call() {
+    assert_eq!(
+      messages("Max[1, 2 + I, x]"),
+      (
+        "Max[1, 2 + I, x]".to_string(),
+        vec![
+          "Max::nord: Invalid comparison with Max[1, 2 + I, x] attempted."
+            .to_string()
+        ]
+      )
+    );
+    assert_eq!(
+      messages("Max[3, 2 + I]"),
+      (
+        "Max[2 + I, 3]".to_string(),
+        vec!["Max::nord: Invalid comparison with 2 + I attempted.".to_string()]
+      )
+    );
+    assert_eq!(
+      messages("Min[1, 2, 3 + I]"),
+      (
+        "Min[1, 3 + I]".to_string(),
+        vec![
+          "Min::nord: Invalid comparison with 3 + I attempted.".to_string(),
+          "Min::nord: Invalid comparison with 3 + I attempted.".to_string()
+        ]
+      )
+    );
+  }
+
+  // Lists are compared within themselves first, innermost out.
+  #[test]
+  fn the_innermost_failing_list_is_named() {
+    assert_eq!(
+      messages("Max[{{1, I}, {2, 2 I}}, 1/2]").1,
+      vec!["Max::nord: Invalid comparison with {1, I} attempted.".to_string()]
+    );
+    assert_eq!(
+      messages("Max[{{I}}, 1/2]"),
+      (
+        "Max[1/2, {{I}}]".to_string(),
+        vec!["Max::nord: Invalid comparison with {{I}} attempted.".to_string()]
+      )
+    );
+    assert_eq!(
+      messages("Max[{I}, 1/2]"),
+      (
+        "Max[I, 1/2]".to_string(),
+        vec![
+          "Max::nord: Invalid comparison with I attempted.".to_string(),
+          "Max::nord: Invalid comparison with I attempted.".to_string()
+        ]
+      )
+    );
+  }
+}
+
+mod map_indexed_level_atoms {
+  use super::*;
+
+  // Rational and Complex numbers are atoms to a level specification.
+  #[test]
+  fn does_not_descend_into_numbers() {
+    clear_state();
+    assert_eq!(
+      interpret("MapIndexed[f, {-3/4, 1 + I}, 2]").unwrap(),
+      "{f[-3/4, {1}], f[1 + I, {2}]}"
+    );
+  }
+}
+
+mod join_level_messages {
+  use super::*;
+
+  // The expression is quoted in 2D OutputForm.
+  #[test]
+  fn normal1_lays_out_fractions() {
+    clear_state();
+    let r = interpret_with_stdout("Join[{x, -3/4}, {Pi}, 2]").unwrap();
+    assert_eq!(
+      r.warnings,
+      vec![
+        "                                3\nJoin::normal1: Expression {x, -(-)} at position 1 is expected to have nonatomic subexpression at level 2.\n                                4"
+          .to_string()
+      ]
+    );
+  }
+}

@@ -1286,6 +1286,8 @@ pub fn string_split_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some((p, c)) => (Some(p), c),
       None => (None, Vec::new()),
     }
+  } else if let Some(alternation) = literal_alternation_with_empty(&args[1]) {
+    (Some(alternation), Vec::new())
   } else {
     (None, Vec::new())
   };
@@ -1329,7 +1331,7 @@ pub fn string_split_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       parts
     };
-    return Ok(Expr::List(parts.into()));
+    return Ok(Expr::List(no_lone_empty_piece(parts).into()));
   }
 
   // Collect delimiters: either a single string or a list of strings
@@ -1344,9 +1346,7 @@ pub fn string_split_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => vec![expr_to_str(&args[1])],
   };
 
-  let parts: Vec<Expr> = if delims.len() == 1 && delims[0].is_empty() {
-    s.chars().map(|c| Expr::String(c.to_string())).collect()
-  } else if delims.len() == 1 {
+  let parts: Vec<Expr> = if delims.len() == 1 {
     if ignore_case {
       let re = regex::RegexBuilder::new(&regex::escape(&delims[0]))
         .case_insensitive(true)
@@ -1404,7 +1404,38 @@ pub fn string_split_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     parts
   };
-  Ok(Expr::List(parts.into()))
+  Ok(Expr::List(no_lone_empty_piece(parts).into()))
+}
+
+/// An empty string splits into no pieces at all: `StringSplit["", "a", 2]`
+/// is `{}`.
+fn no_lone_empty_piece(parts: Vec<Expr>) -> Vec<Expr> {
+  if matches!(parts.as_slice(), [Expr::String(p)] if p.is_empty()) {
+    Vec::new()
+  } else {
+    parts
+  }
+}
+
+/// Literal delimiters among which is the empty string, as a regular
+/// expression alternating them in the order given. The empty delimiter
+/// matches at every position, the two ends included, like an empty regular
+/// expression: `StringSplit["ab", "", All]` is `{"", "a", "b", ""}`.
+fn literal_alternation_with_empty(delims: &Expr) -> Option<String> {
+  let delims: Vec<String> = match delims {
+    Expr::List(items) => items.iter().map(expr_to_str).collect(),
+    other => vec![expr_to_str(other)],
+  };
+  if !delims.iter().any(String::is_empty) {
+    return None;
+  }
+  Some(
+    delims
+      .iter()
+      .map(|d| regex::escape(d))
+      .collect::<Vec<_>>()
+      .join("|"),
+  )
 }
 
 /// StringStartsQ[s, prefix] - checks if string starts with prefix

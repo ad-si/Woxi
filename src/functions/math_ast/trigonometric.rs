@@ -1570,6 +1570,12 @@ fn extract_imaginary_factor(arg: &Expr) -> Option<Expr> {
   if matches!(arg, Expr::Identifier(s) if s == "I") {
     return Some(Expr::Integer(1));
   }
+  // An exact imaginary number: `2 I`, `-I/2`.
+  if let Some(((0, _), (im_num, im_den))) = try_extract_complex_exact(arg)
+    && im_num != 0
+  {
+    return Some(make_rational(im_num, im_den));
+  }
   if let Expr::FunctionCall { name, args } = arg
     && name == "Times"
   {
@@ -1812,6 +1818,75 @@ fn hyperbolic_of_inverse(outer: &str, inner: &Expr) -> Option<Expr> {
 }
 
 /// try exact Pi-fraction lookup, otherwise return unevaluated.
+/// Sin or Cos of a nonzero arbitrary-precision number, evaluated at its
+/// precision. The error is that of the argument, `δ = |x| 10^-p`, through
+/// the derivative, or the second-order `δ²/2` where that is larger (the
+/// derivative vanishes: `Cos[N[Pi, 20]]` has precision 39.3); a value
+/// below the error is a zero of that accuracy (`Cos[0.5`20 Pi]` is
+/// `0``19.8`). Derivative and value are taken at full precision, as a
+/// machine `Tan[x]` near a pole is all rounding error.
+fn sin_cos_bigfloat(
+  name: &str,
+  x: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::BigFloat(digits, prec) = x else {
+    return None;
+  };
+  let x_f64 = digits.parse::<f64>().ok()?;
+  if !x_f64.is_finite() {
+    return None;
+  }
+  // A zero of accuracy `a` (`0``a`, whose tag is that accuracy): Sin keeps
+  // it, Cos is 1 to the second-order error `δ²/2`, `δ = 10^-a`.
+  if x_f64 == 0.0 {
+    if name == "Sin" {
+      return Some(Ok(x.clone()));
+    }
+    let precision = 2.0 * prec + 2f64.log10();
+    return Some(crate::evaluator::evaluate_function_call_ast(
+      "SetPrecision",
+      &[Expr::Integer(1), Expr::Real(precision)],
+    ));
+  }
+  let p_in = prec.max(1.0);
+  let derivative = if name == "Sin" { "Cos" } else { "Sin" };
+  let value =
+    match n_eval_arbitrary(&unevaluated(name, std::slice::from_ref(x)), p_in) {
+      Ok(v) => v,
+      Err(e) => return Some(Err(e)),
+    };
+  let slope = match n_eval_arbitrary(
+    &unevaluated(derivative, std::slice::from_ref(x)),
+    p_in,
+  ) {
+    Ok(v) => v,
+    Err(e) => return Some(Err(e)),
+  };
+  let (Expr::BigFloat(out_digits, _), Expr::BigFloat(slope_digits, _)) =
+    (&value, &slope)
+  else {
+    return Some(Ok(value));
+  };
+  let v = out_digits.parse::<f64>().unwrap_or(0.0).abs();
+  let d = slope_digits.parse::<f64>().unwrap_or(0.0).abs();
+  let delta = x_f64.abs() * 10f64.powf(-prec);
+  // The kernel's Sin at a maximum the argument cannot tell from the exact
+  // point keeps the argument's accuracy (`Sin[N[Pi/2, 20]]` has precision
+  // 19.8, not 39.9; its Cos at a minimum does not, see conformance_gaps.md).
+  let err = if name == "Sin" && d < delta {
+    delta
+  } else {
+    (d * delta).max(delta * delta / 2.0)
+  };
+  if err.is_nan() || err <= 0.0 {
+    return Some(Ok(Expr::BigFloat(out_digits.clone(), *prec)));
+  }
+  if v <= err {
+    return Some(Ok(Expr::BigFloat("0".to_string(), -err.log10())));
+  }
+  Some(Ok(Expr::BigFloat(out_digits.clone(), (v / err).log10())))
+}
+
 pub fn sin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -1866,47 +1941,14 @@ pub fn sin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // (num_to_expr would collapse a whole-number value to an exact Integer).
     return Ok(Expr::Real(f.sin()));
   }
-  // Sin of a BigFloat: evaluate at the input's working precision and
-  // propagate the precision tag using the relative condition number.
-  // For Sin[x], `d log(sin x) / d log x = x*cos(x)/sin(x) = x/tan(x)`,
-  // so output precision = `prec_in - log10(|x/tan(x)|)`.
-  if let Expr::BigFloat(digits, prec) = &args[0] {
-    let p_in = (*prec).max(1.0);
-    let result = n_eval_arbitrary(&unevaluated("Sin", args), p_in)?;
-    if let Expr::BigFloat(ref out_digits, _) = result {
-      let x_f64 = digits.parse::<f64>().unwrap_or(0.0);
-      let t = x_f64.tan();
-      let cond = if t.abs() > 0.0 {
-        (x_f64 / t).abs()
-      } else {
-        0.0
-      };
-      let prec_out = if cond > 0.0 && cond.is_finite() {
-        prec - cond.log10()
-      } else {
-        *prec
-      };
-      return Ok(Expr::BigFloat(out_digits.clone(), prec_out));
-    }
-    return Ok(result);
+  if let Some(result) = sin_cos_bigfloat("Sin", &args[0]) {
+    return result;
   }
   // Exact complex: sin(a+bi) = sin(a)*cosh(b) + i*cos(a)*sinh(b)
-  // For purely imaginary (a=0): sin(bi) = i*sinh(b)
   if let Some(((re_num, re_den), (im_num, im_den))) =
     try_extract_complex_exact(&args[0])
     && im_num != 0
   {
-    if re_num == 0 {
-      // Pure imaginary: Sin[b*I] → I*Sinh[b]
-      let im_expr = make_rational(im_num, im_den);
-      let sinh_val =
-        crate::evaluator::evaluate_function_call_ast("Sinh", &[im_expr])?;
-      // I * sinh_val
-      return crate::evaluator::evaluate_function_call_ast(
-        "Times",
-        &[id_expr("I"), sinh_val],
-      );
-    }
     // General complex with exact Pi-fraction real part:
     // sin(a+bi) = sin(a)*cosh(b) + i*cos(a)*sinh(b)
     let re_expr = make_rational(re_num, re_den);
@@ -2066,36 +2108,14 @@ pub fn cos_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // An inexact argument gives an inexact result: Cos[0.] is 1., not 1.
     return Ok(Expr::Real(f.cos()));
   }
-  // Cos of a BigFloat: evaluate at the input's working precision and
-  // propagate the precision tag using the relative condition number.
-  // For Cos[x], `d log(cos x) / d log x = -x*tan(x)`, so the output
-  // relative precision is `prec_in - log10(|x*tan(x)|)`.
-  if let Expr::BigFloat(digits, prec) = &args[0] {
-    let p_in = (*prec).max(1.0);
-    let result = n_eval_arbitrary(&unevaluated("Cos", args), p_in)?;
-    if let Expr::BigFloat(ref out_digits, _) = result {
-      let x_f64 = digits.parse::<f64>().unwrap_or(0.0);
-      let cond = (x_f64 * x_f64.tan()).abs();
-      let prec_out = if cond > 0.0 && cond.is_finite() {
-        prec - cond.log10()
-      } else {
-        *prec
-      };
-      return Ok(Expr::BigFloat(out_digits.clone(), prec_out));
-    }
-    return Ok(result);
+  if let Some(result) = sin_cos_bigfloat("Cos", &args[0]) {
+    return result;
   }
   // Exact complex: cos(a+bi) = cos(a)*cosh(b) - i*sin(a)*sinh(b)
-  // For purely imaginary (a=0): cos(bi) = cosh(b)
   if let Some(((re_num, re_den), (im_num, im_den))) =
     try_extract_complex_exact(&args[0])
     && im_num != 0
   {
-    if re_num == 0 {
-      // Pure imaginary: Cos[b*I] → Cosh[b]
-      let im_expr = make_rational(im_num, im_den);
-      return crate::evaluator::evaluate_function_call_ast("Cosh", &[im_expr]);
-    }
     // General complex with exact Pi-fraction real part:
     // cos(a+bi) = cos(a)*cosh(b) - i*sin(a)*sinh(b)
     let re_expr = make_rational(re_num, re_den);
@@ -2472,22 +2492,11 @@ pub fn tan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(r) = complex_float_trig("Tan", &args[0]) {
     return r;
   }
-  // Exact complex: for purely imaginary: tan(bi) = i*tanh(b)
-  if let Some(((re_num, _re_den), (im_num, im_den))) =
-    try_extract_complex_exact(&args[0])
+  // An exact complex number with a non-zero real part stays unevaluated
+  // (an imaginary one was reduced to Tanh above).
+  if let Some((_, (im_num, _))) = try_extract_complex_exact(&args[0])
     && im_num != 0
   {
-    if re_num == 0 {
-      // Pure imaginary: Tan[b*I] → I*Tanh[b]
-      let im_expr = make_rational(im_num, im_den);
-      let tanh_val =
-        crate::evaluator::evaluate_function_call_ast("Tanh", &[im_expr])?;
-      return crate::evaluator::evaluate_function_call_ast(
-        "Times",
-        &[id_expr("I"), tanh_val],
-      );
-    }
-    // Non-zero real part: leave unevaluated (matches Wolfram)
     return Ok(unevaluated("Tan", args));
   }
   // Complex float: tan(z) = sin(z)/cos(z)

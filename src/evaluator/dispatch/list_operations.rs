@@ -5445,20 +5445,25 @@ pub fn dispatch_list_operations(
           }
           for (i, a) in lists.iter().enumerate() {
             if !has_join_depth(a, level) {
+              // The expression is quoted in 2D OutputForm.
               let tag = if i == 0 {
-                format!(
-                  "Join::normal1: Expression {} at position 1 is expected to \
-                   have nonatomic subexpression at level {}.",
-                  expr_to_string(a),
-                  level
+                crate::syntax::format_message_with_expr(
+                  "Join::normal1: Expression ",
+                  a,
+                  &format!(
+                    " at position 1 is expected to have nonatomic \
+                     subexpression at level {level}."
+                  ),
                 )
               } else {
-                format!(
-                  "Join::headsd: Expression {} at position {} is expected to \
-                   have head List for all expressions at level {}.",
-                  expr_to_string(a),
-                  i + 1,
-                  level
+                crate::syntax::format_message_with_expr(
+                  "Join::headsd: Expression ",
+                  a,
+                  &format!(
+                    " at position {} is expected to have head List for all \
+                     expressions at level {level}.",
+                    i + 1
+                  ),
                 )
               };
               crate::emit_message(&tag);
