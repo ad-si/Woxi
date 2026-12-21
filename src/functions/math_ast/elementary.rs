@@ -339,28 +339,7 @@ fn exact_algebraic_complex_abs(
   sqrt_ast(&[sum]).map(Some)
 }
 
-/// True iff `expr` mentions the imaginary unit `I` (either as the symbol
-/// `I` or the literal `Complex[0, 1]`). Used to recognize expressions that
-/// are syntactically real (no I anywhere) so unit-magnitude shortcuts in
-/// `Sign` can fire safely.
-fn mentions_imaginary_unit(expr: &Expr) -> bool {
-  match expr {
-    Expr::Identifier(s) | Expr::Constant(s) => s == "I",
-    Expr::FunctionCall { name, args } => {
-      (name == "Complex"
-        && args.len() == 2
-        && matches!(&args[0], Expr::Integer(0))
-        && matches!(&args[1], Expr::Integer(1)))
-        || args.iter().any(mentions_imaginary_unit)
-    }
-    Expr::List(items) => items.iter().any(mentions_imaginary_unit),
-    Expr::BinaryOp { left, right, .. } => {
-      mentions_imaginary_unit(left) || mentions_imaginary_unit(right)
-    }
-    Expr::UnaryOp { operand, .. } => mentions_imaginary_unit(operand),
-    _ => false,
-  }
-}
+use crate::functions::list_helpers_ast::sorting::mentions_imaginary_unit;
 
 /// If `f` is a negative numeric literal (Integer, Real, or Rational), return
 /// its absolute value as an exact Expr; otherwise None. Used by `Abs` to pull

@@ -1507,21 +1507,16 @@ as for an Orderless head. Elements of list arguments follow no rule Woxi
 reproduces: `Max[{1, 1.}]` is `1.` and `Max[{0}, {0.}]` is `0`, so Woxi
 keeps the first of the tied elements there.
 
-### Exact non-real factors next to an arbitrary-precision number
+### A negative arbitrary-precision base to an exact power
 
 ```sh
-wolframscript -code '(-8)^(1/3) 1.`20'   # 1.`20. + 1.73205080756887729352744634150587236694`20.*I
-woxi eval '(-8)^(1/3) 1.`20'             # 2.`20.*(-1)^(1/3)
-wolframscript -code 'ArcSin[2] 1.`20'    # 1.5707963267948966192`20. - 1.3169578969248167086`20.*I
-woxi eval 'ArcSin[2] 1.`20'              # 1.`20.*ArcSin[2]
 wolframscript -code 'Precision /@ ReIm[(-2.`20)^(1/3)]'   # {20.3266, 20.5652}
 woxi eval 'Precision /@ ReIm[(-2.`20)^(1/3)]'             # {20.4771, 20.4771}
 ```
 
-Woxi numericizes a product with an arbitrary-precision factor only when
-its other factors show the imaginary unit; an exact factor that is complex
-without it (`(-1)^(1/3)`, `ArcSin[2]`) stays. A negative arbitrary-precision
-base to an exact power gets the precision of the real power in both parts.
+Woxi gives both parts the precision of the real power `2.`20^(1/3)`;
+wolframscript's split is not that of `2.`20^(1/3) (-1)^(1/3)`, nor of
+`Exp[Log[-2.`20]/3]` under either complex error model.
 
 ### Precision of a huge exact plus an arbitrary-precision number
 
@@ -1563,6 +1558,19 @@ need its own trigonometric kernel.
 once breaks many other matches (`N[1/Sqrt[2]]` is `0.7071067811865475`
 in wolframscript, not the correctly rounded `…476`), so wolframscript's `N`
 uses machine arithmetic too.
+
+### Machine `InverseErf` last-bit differences
+
+```sh
+wolframscript -code 'InverseErf[-0.7]'   # -0.732869077959217
+woxi eval 'InverseErf[-0.7]'             # -0.7328690779592167
+```
+
+Woxi's machine `InverseErf` polishes its root with a residual taken at
+extended precision, so it is correctly rounded (the exact value is
+`-0.73286907795921678487…`). wolframscript's is often one ulp away:
+`InverseErf[0.3]` is `0.27246271472675443` there and `0.2724627147267543`
+(correct) here, likewise at `0.9`, `0.99` and `-0.5`.
 
 ### Machine `Binomial` of a real with an integer k
 

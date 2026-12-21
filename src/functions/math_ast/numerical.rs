@@ -6192,13 +6192,6 @@ pub fn precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     arg if let Some(precision) = bigfloat_complex_precision(arg) => {
       Ok(Expr::Real(precision))
     }
-    Expr::BinaryOp {
-      op: BinaryOperator::Divide,
-      ..
-    } => {
-      // Exact rationals like 1/2 have infinite precision
-      Ok(id_expr("Infinity"))
-    }
     Expr::List(items) => {
       // Precision of a list is the minimum precision of its elements,
       // with one Wolfram-specific quirk: when both MachinePrecision and
@@ -6255,8 +6248,15 @@ pub fn precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     // For symbolic expressions, check if any subexpression has finite precision.
     // If the minimum comes from a machine-real element, return the symbol
-    // MachinePrecision (matches wolframscript).
-    Expr::FunctionCall { args: fargs, .. } => {
+    // MachinePrecision (matches wolframscript). An operator node is taken
+    // apart like a call: `(1.7 + 4. I)/2` is a machine complex number.
+    compound @ (Expr::FunctionCall { .. }
+    | Expr::BinaryOp { .. }
+    | Expr::UnaryOp { .. }) => {
+      let fargs: Vec<&Expr> = match compound {
+        Expr::FunctionCall { args, .. } => args.iter().collect(),
+        other => crate::syntax::expr_children(other),
+      };
       let mp: f64 = 15.954589770191003;
       let mut min_prec: Option<f64> = None;
       let mut min_is_machine = false;

@@ -9241,6 +9241,16 @@ fn format_real_scientific(f: f64) -> String {
 /// Format a precision value for backtick notation.
 /// Integer precisions display as "2.", non-integer as full float "2.041392685158225".
 fn format_precision(prec: f64) -> String {
+  // A precision within a relative 2^-37 of a whole number shows as that
+  // number, as the kernel writes it: the `1.`10 * 1.`20` product has
+  // precision 9.999999999956572, written `10.`.
+  let whole = prec.round();
+  let prec = if whole != 0.0 && ((prec - whole) / whole).abs() < 2f64.powi(-37)
+  {
+    whole
+  } else {
+    prec
+  };
   // Past 10^15 the precision is shown like any machine real (`1.*^21`)
   // rather than cast to an integer, which saturated at 2^63 - 1.
   if prec.abs() >= 1e15 {

@@ -20775,3 +20775,54 @@ mod imaginary_unit_and_exact_complex_exponents {
     assert_eq!(eval("(2.`10 I)/x"), "(2.`10.*I)/x");
   }
 }
+
+mod arbitrary_precision_numeric_factors {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  // The numeric factors of a product with symbolic ones are multiplied on
+  // their own, and an exact factor that is complex without showing I is
+  // numericized beside arbitrary-precision numbers.
+  #[test]
+  fn combine_beside_symbols() {
+    assert_eq!(
+      eval("InputForm[{Pi 1.`20 x, Sqrt[2] 1.`20 x, (1 + I) 1.`20 x}]"),
+      "InputForm[{3.1415926535897932384626433832795028842`20.*x, \
+       1.41421356237309504880168872420969807857`20.*x, \
+       (1.`20. + 1.`20.*I)*x}]"
+    );
+    assert_eq!(
+      eval("InputForm[{ArcSin[2] 1.`20, (-8)^(1/3) 1.`20}]"),
+      "InputForm[{1.5707963267948966192313216916397514421`20. - \
+       1.31695789692481670862504634730796844403`20.*I, \
+       1.`20. + 1.73205080756887729352744634150587236694`20.*I}]"
+    );
+  }
+
+  // A precision within a relative 2^-37 of a whole number is written as
+  // that number.
+  #[test]
+  fn near_whole_precision_tags() {
+    assert_eq!(
+      eval(
+        "InputForm[{1.5`10/1.0000001`20, SetPrecision[1.5, 9.999999999928], \
+            SetPrecision[1.5, 9.999999999927], 0``19.99999999986971}]"
+      ),
+      "InputForm[{1.499999850000014999998500000149999985`10., 1.5`10., \
+       1.5`9.999999999927, 0``20.}]"
+    );
+  }
+
+  // A machine complex number built of operator nodes has machine precision.
+  #[test]
+  fn precision_of_machine_complex() {
+    assert_eq!(
+      eval("{Precision[(1.7 + 4. I)/2], Precision[1.*^-20/(2.`20 + 4.`25 I)]}"),
+      "{MachinePrecision, MachinePrecision}"
+    );
+  }
+}

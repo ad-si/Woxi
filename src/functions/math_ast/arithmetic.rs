@@ -13164,6 +13164,52 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let args = &flat_args;
 
+  // An exact numeric factor that is not real though it shows no imaginary
+  // unit (`(-1)^(1/3)`, `ArcSin[2]`) beside arbitrary-precision numbers is
+  // taken to well beyond their precision, which makes the product one
+  // complex number: `ArcSin[2] 1.`20` is `1.5707…`20 - 1.3169…`20 I`.
+  if args.len() >= 2
+    && !args
+      .iter()
+      .any(crate::functions::math_ast::jacobi::contains_machine_real)
+    && let Some(precision) = args
+      .iter()
+      .filter_map(|a| match a {
+        Expr::BigFloat(_, p) => Some(*p),
+        _ => None,
+      })
+      .reduce(f64::min)
+  {
+    let hidden_complex = |a: &Expr| {
+      !super::numeric_utils::contains_inexact_real(a)
+        && !matches!(a, Expr::Integer(_) | Expr::BigInteger(_))
+        && !crate::functions::list_helpers_ast::sorting::mentions_imaginary_unit(
+          a,
+        )
+        && crate::functions::predicate_ast::is_numeric_q(a)
+        && !try_eval_to_f64(a).is_some_and(f64::is_finite)
+    };
+    if args.iter().any(hidden_complex) {
+      let mut numeric = Vec::with_capacity(args.len());
+      for a in args {
+        numeric.push(if hidden_complex(a) {
+          crate::evaluator::evaluate_function_call_ast(
+            "N",
+            &[a.clone(), Expr::Real(2.0 * precision + 10.0)],
+          )?
+        } else {
+          a.clone()
+        });
+      }
+      if numeric.iter().all(|a| !hidden_complex(a)) {
+        return crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+          name: "Times".to_string(),
+          args: numeric.into(),
+        });
+      }
+    }
+  }
+
   // A product of arbitrary-precision complex numbers (and other numeric
   // factors) is one such number: `(1.`30 + 2.`30 I) (2.1`30 + 0.3`30 I)`.
   // The canonical `im*I` monomial itself is left alone.
@@ -13540,18 +13586,26 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // Numbers alongside symbolic factors: the arbitrary-precision number
-  // absorbs the exact ones, `3 (2.`30 I)` → `6.`30 I`. Regression: the
-  // product was left as `3*2.`30*I`.
+  // Numbers alongside symbolic factors: the numeric factors are multiplied
+  // on their own, so the arbitrary-precision number absorbs the exact ones,
+  // `3 (2.`30 I)` → `6.`30 I`, `Pi 1.`20 x` → `3.1415…`20 x`. (Only when
+  // that takes factors together, so the product is not taken apart again.)
   if has_bigfloat {
-    let (numeric, rest): (Vec<Expr>, Vec<Expr>) =
-      args.iter().cloned().partition(|a| {
-        matches!(a, Expr::BigFloat(..)) || expr_to_coeff(a).is_some()
-      });
+    let (numeric, rest): (Vec<Expr>, Vec<Expr>) = args
+      .iter()
+      .cloned()
+      .partition(crate::functions::predicate_ast::is_numeric_q);
     if numeric.len() >= 2 && !rest.is_empty() {
-      let mut factors = vec![bigfloat_times(&numeric)?];
-      factors.extend(rest);
-      return times_ast(&factors);
+      let product = times_ast(&numeric)?;
+      let product_factors = match &product {
+        Expr::FunctionCall { name, args } if name == "Times" => args.len(),
+        _ => 1,
+      };
+      if product_factors < numeric.len() {
+        let mut factors = vec![product];
+        factors.extend(rest);
+        return times_ast(&factors);
+      }
     }
   }
 
