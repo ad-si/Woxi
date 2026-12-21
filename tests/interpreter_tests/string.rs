@@ -17574,6 +17574,31 @@ mod string_split_empty_delimiter {
 mod multi_line_strings_in_messages {
   use super::*;
 
+  // Literal text with line breaks is a block too, in a message template
+  // and in a `StringForm`: its later lines start where it starts.
+  #[test]
+  fn multi_line_text_runs() {
+    clear_state();
+    interpret(r#"f::y = "x `1` y\nz"; Message[f::y, w]"#).unwrap();
+    let msgs = woxi::get_captured_messages_raw();
+    assert!(
+      msgs.iter().any(|m| m == "f::y: x w y\n         z"),
+      "got {msgs:?}"
+    );
+    assert_eq!(
+      interpret(r#"ToString[StringForm["a`1`b\nc", 1/2]]"#).unwrap(),
+      " 1\na-b\n 2c"
+    );
+    assert_eq!(
+      interpret(r#"ToString[StringForm["ab\ncd`1`e", xyz]]"#).unwrap(),
+      "abxyze\ncd"
+    );
+    assert_eq!(
+      interpret(r#"ToString[StringForm["a`1`b", x^2]]"#).unwrap(),
+      "  2\nax b"
+    );
+  }
+
   // A quoted multi-line string is laid out as a block: the closing quote
   // stays on the first line, the other lines are indented to its column.
   #[test]

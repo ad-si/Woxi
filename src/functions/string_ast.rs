@@ -6440,7 +6440,7 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Err(_) => expr_to_output(e),
       }
     };
-    return Ok(Expr::String(format_string_form_with(
+    return Ok(Expr::String(format_string_form_laid_out(
       template,
       &sf_args[1..],
       render,
@@ -6706,7 +6706,7 @@ fn resolve_nested_string_forms(expr: &Expr) -> Expr {
           Err(_) => expr_to_output(e),
         }
       };
-      Expr::Raw(format_string_form_with(template, &args[1..], render))
+      Expr::Raw(format_string_form_laid_out(template, &args[1..], render))
     }
     Expr::FunctionCall { name, args } => Expr::FunctionCall {
       name: name.clone(),
@@ -10889,6 +10889,47 @@ pub(crate) fn format_string_form_with(
   fmt: impl Fn(&Expr) -> String,
 ) -> String {
   format_slots(template, values, fmt, true)
+}
+
+/// `ToString` of a `StringForm`: the template's literal runs and the values
+/// its slots pick (each rendered with `render`) side by side. When one of
+/// them spans several lines they are laid out as blocks on a common
+/// baseline, as OutputForm does: `StringForm["a`1`b\nc", 1/2]` sets the
+/// fraction around the line and indents `c` to the column `b` starts in.
+fn format_string_form_laid_out(
+  template: &str,
+  values: &[Expr],
+  render: impl Fn(&Expr) -> String,
+) -> String {
+  let pieces: Vec<MessagePiece> = slot_pieces(template, values, true)
+    .into_iter()
+    .map(|piece| match piece {
+      MessagePiece::Expr(e) => {
+        let text = render(e);
+        if text.contains('\n') {
+          MessagePiece::Expr(e)
+        } else {
+          MessagePiece::Text(text)
+        }
+      }
+      text => text,
+    })
+    .collect();
+  let multi_line = pieces.iter().any(|p| match p {
+    MessagePiece::Text(t) => t.contains('\n'),
+    MessagePiece::Expr(_) => true,
+  });
+  if multi_line {
+    crate::syntax::lay_out_pieces(&pieces)
+  } else {
+    pieces
+      .into_iter()
+      .map(|p| match p {
+        MessagePiece::Text(t) => t,
+        MessagePiece::Expr(_) => unreachable!(),
+      })
+      .collect()
+  }
 }
 
 /// The parts a `StringForm` typesets: its template's literal runs as strings

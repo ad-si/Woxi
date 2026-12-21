@@ -20801,12 +20801,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     Expr::Integer(n) => TextBox::atom(&n.to_string()),
     Expr::BigInteger(n) => TextBox::atom(&n.to_string()),
     Expr::Real(f) => scientific_textbox(&format_real(*f)),
-    // A string with line breaks is a block of lines on its first.
-    Expr::String(s) if s.contains('\n') => TextBox {
-      lines: s.split('\n').map(str::to_string).collect(),
-      baseline: 0,
-    },
-    Expr::String(s) => TextBox::atom(s),
+    Expr::String(s) => text_block(s),
     Expr::Identifier(s) | Expr::Constant(s) => TextBox::atom(s),
     Expr::Raw(s) => scientific_textbox(s),
     _ if let Some(symbolic) = symbolic_infinity(expr) => {
@@ -22437,8 +22432,8 @@ pub enum MessagePiece<'a> {
 
 /// Lay out a message from text runs and expressions, each expression in 2D
 /// OutputForm and everything aligned on the text's baseline — the general
-/// form of [`format_message_with_expr`]. Text spanning several lines has no
-/// baseline to align on, so such a message keeps its expressions flat.
+/// form of [`format_message_with_expr`]. Text spanning several lines is a
+/// block on its first line.
 pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
   // A message that will be suppressed is only counted, by its name: laying
   // out the expressions it quotes cost a loop that trips it on a large
@@ -22480,23 +22475,33 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
   format_message_pieces_plain(pieces)
 }
 
-fn format_message_pieces_plain(pieces: &[MessagePiece]) -> String {
-  let multiline_text = pieces
-    .iter()
-    .any(|p| matches!(p, MessagePiece::Text(t) if t.contains('\n')));
-  if multiline_text {
-    return pieces
-      .iter()
-      .map(|p| match p {
-        MessagePiece::Text(t) => t.clone(),
-        MessagePiece::Expr(e) => expr_to_output(e),
-      })
-      .collect();
+/// Text laid out as a box: a string with line breaks is a block of lines
+/// on its first.
+fn text_block(s: &str) -> TextBox {
+  if s.contains('\n') {
+    TextBox {
+      lines: s.split('\n').map(str::to_string).collect(),
+      baseline: 0,
+    }
+  } else {
+    TextBox::atom(s)
   }
+}
+
+/// Text runs and expressions laid out side by side in 2D OutputForm, each
+/// on the first line's baseline.
+pub(crate) fn lay_out_pieces(pieces: &[MessagePiece]) -> String {
+  format_message_pieces_plain(pieces)
+}
+
+fn format_message_pieces_plain(pieces: &[MessagePiece]) -> String {
+  // A text run with line breaks is a block on its first line, like a
+  // multi-line string: `f::x = "x `1` y\nz"` indents the `z` to the
+  // column where ` y` starts.
   let boxes: Vec<TextBox> = pieces
     .iter()
     .map(|p| match p {
-      MessagePiece::Text(t) => TextBox::atom(t),
+      MessagePiece::Text(t) => text_block(t),
       MessagePiece::Expr(e) => {
         // An arbitrary-precision number shows its digits, as in OutputForm
         // (`5.000000000000000`, not `` 5.`16. ``), and a machine real its
