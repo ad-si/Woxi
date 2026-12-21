@@ -1727,7 +1727,7 @@ fn mask_guard_digits(s: &str) -> String {
     std::sync::LazyLock::new(|| {
       regex::Regex::new(r"([0-9]*\.[0-9]*)`([0-9]+(?:\.[0-9]*)?)").unwrap()
     });
-  BIGFLOAT
+  let masked = BIGFLOAT
     .replace_all(s, |caps: &regex::Captures| {
       let mantissa = &caps[1];
       let precision = &caps[2];
@@ -1743,6 +1743,16 @@ fn mask_guard_digits(s: &str) -> String {
         // reproduces (`10.056115947243109` there, `…107` here).
         round_significant(precision, 12)
       )
+    })
+    .into_owned();
+  // An accuracy tag (`0``19.602059991327963`) is derived the same way.
+  static ACCURACY: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| {
+      regex::Regex::new(r"``([0-9]+\.[0-9]*)").unwrap()
+    });
+  ACCURACY
+    .replace_all(&masked, |caps: &regex::Captures| {
+      format!("``{}", round_significant(&caps[1], 12))
     })
     .into_owned()
 }
@@ -2398,6 +2408,10 @@ mod tests {
     assert_eq!(round_significant("123456.7", 3), "123000.");
     assert_eq!(round_significant("10.056115947243109", 12), "10.0561159472");
     assert_eq!(mask_guard_digits("x`2 + 3.``30"), "x`2 + 3.``30");
+    assert_eq!(
+      mask_guard_digits("0``19.602059991327963"),
+      mask_guard_digits("0``19.602059991327966")
+    );
     assert_eq!(
       mask_guard_digits("8.25`10.056115947243109"),
       mask_guard_digits("8.25`10.056115947243107")
