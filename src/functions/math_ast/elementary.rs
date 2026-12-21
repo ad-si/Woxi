@@ -3799,6 +3799,31 @@ pub fn fractional_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // FractionalPart[b] I with Real components. Forming a complex from a Real
   // promotes both parts to Real (Complex[2., 2.5]), so even an integer-valued
   // component yields `0.` here — matching wolframscript.
+  // An arbitrary-precision complex number takes the fractional part of
+  // each part at its own precision (`FractionalPart[2.`50 I]` is
+  // `0``49.7*I`).
+  if !crate::functions::math_ast::jacobi::contains_machine_real(&args[0])
+    && contains_inexact_real(&args[0])
+    && crate::functions::predicate_ast::is_complex_number(&args[0])
+    && let Some((re, im)) =
+      crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(
+        &args[0],
+      )
+    && !matches!(im, Expr::Integer(0))
+  {
+    let re = fractional_part_ast(std::slice::from_ref(&re))?;
+    let im = fractional_part_ast(std::slice::from_ref(&im))?;
+    return crate::evaluator::evaluate_function_call_ast(
+      "Plus",
+      &[
+        re,
+        crate::evaluator::evaluate_function_call_ast(
+          "Times",
+          &[im, Expr::Identifier("I".to_string())],
+        )?,
+      ],
+    );
+  }
   if contains_inexact_real(&args[0])
     && let Some((re, im)) = try_extract_complex_float(&args[0])
     && im != 0.0

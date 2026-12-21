@@ -2397,7 +2397,14 @@ pub fn set_accuracy_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::functions::math_ast::numerical::astro_consts().map_err(|e| {
       InterpreterError::EvaluationError(format!("BigFloat init error: {e}"))
     })?;
-  set_accuracy_walk(&args[0], accuracy, RoundingMode::ToEven, &mut cc)
+  let rewritten =
+    set_accuracy_walk(&args[0], accuracy, RoundingMode::ToEven, &mut cc)?;
+  // As in `set_precision_ast`: the numericized expression evaluates
+  // (`SetAccuracy[Sin[2], 20]` is a number), unless nothing changed.
+  if crate::evaluator::pattern_matching::expr_equal(&rewritten, &args[0]) {
+    return Ok(rewritten);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&rewritten)
 }
 
 /// A zero numeric leaf: `0`, `0.` or a zero of some accuracy.
@@ -3195,6 +3202,17 @@ pub fn n_eval_arbitrary(
     if precision > prec_floor {
       return Ok(Expr::BigFloat(digits.clone(), prec_floor));
     }
+  }
+
+  // The same for an arbitrary-precision complex number: N lowers its
+  // precision but never raises it (`N[2.`30 - 2.`30 I, 60]` stays as it is).
+  if !matches!(expr, Expr::BigFloat(..))
+    && crate::functions::predicate_ast::is_complex_number(expr)
+    && !crate::functions::math_ast::jacobi::contains_machine_real(expr)
+    && let Ok(Expr::Real(current)) = precision_ast(std::slice::from_ref(expr))
+    && current < precision
+  {
+    return Ok(expr.clone());
   }
 
   use astro_float::RoundingMode;

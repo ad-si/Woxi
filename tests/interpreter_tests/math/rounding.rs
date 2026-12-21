@@ -48,6 +48,23 @@ mod integer_part {
 mod fractional_part {
   use super::*;
 
+  // An arbitrary-precision complex number keeps its precision part by part;
+  // it used to fall to machine numbers.
+  #[test]
+  fn arbitrary_precision_complex() {
+    assert_eq!(
+      interpret("FractionalPart[2 I 1.`50]").unwrap(),
+      "0``49.69897000433602*I"
+    );
+    assert_eq!(
+      interpret(
+        "Round[10^9 Precision /@ ReIm[FractionalPart[7/3 (2.`25 - 2.`25 I)]]]"
+      )
+      .unwrap(),
+      "{24154901960, 24154901960}"
+    );
+  }
+
   #[test]
   fn integer() {
     assert_eq!(interpret("FractionalPart[5]").unwrap(), "0");

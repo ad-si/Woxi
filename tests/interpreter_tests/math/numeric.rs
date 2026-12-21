@@ -43,6 +43,21 @@ fn assert_numeric_notation(
 mod n_arbitrary_precision {
   use super::*;
 
+  // N lowers the precision of an arbitrary-precision complex number but
+  // never raises it.
+  #[test]
+  fn n_does_not_raise_complex_precision() {
+    assert_eq!(interpret("N[2.`10 I, 30]").unwrap(), "2.`10.*I");
+    assert_eq!(
+      interpret("N[2.`30 - 2.`30 I, 60]").unwrap(),
+      "2.`30. - 2.`30.*I"
+    );
+    assert_eq!(
+      interpret("N[(3/2 + 2) + (2.`25 - 2.`30 I), 60] // Im").unwrap(),
+      "-2.`30."
+    );
+  }
+
   #[test]
   fn n_default_precision_unchanged() {
     // N[expr] with 1 arg should still return f64 precision

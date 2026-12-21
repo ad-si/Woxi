@@ -12658,6 +12658,24 @@ mod arbitrary_precision_transcendentals {
 mod set_accuracy {
   use woxi::interpret;
 
+  // The numericized expression evaluates, as with SetPrecision: it used to
+  // stay `Sin[2.`20.30…]`.
+  #[test]
+  fn evaluates_the_numericized_expression() {
+    assert_eq!(
+      interpret(
+        "{Head[SetAccuracy[Sin[2], 20]], Round[10^9 Accuracy[SetAccuracy[Tanh[7/3], 40]]], \
+          Head[SetAccuracy[Log10[Log[2]], 20]]}"
+      )
+      .unwrap(),
+      "{Real, 41432777257, Real}"
+    );
+    assert_eq!(
+      interpret("SetAccuracy[x + Sin[2], 20] - x // Head").unwrap(),
+      "Real"
+    );
+  }
+
   // Like N, SetAccuracy leaves an exact rational exponent of a symbolic power
   // exact, so the result is still a polynomial in its variables; only a
   // non-rational exponent is numericized.
