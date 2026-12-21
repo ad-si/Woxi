@@ -1715,11 +1715,13 @@ fn mask_module_numbers(s: &str) -> String {
   LOCAL.replace_all(s, "${1}$$N").into_owned()
 }
 
-/// Cuts an arbitrary-precision number's mantissa to the digits its
+/// Rounds an arbitrary-precision number's mantissa to the digits its
 /// precision vouches for, less one (`2.718281828459045235360287471`21.` →
-/// `2.7182818284590452353`21.`). The guard digits past them are noise
+/// `2.7182818284590452354`21.`). The guard digits past them are noise
 /// that depends on Wolfram's internal working precision, and even on the
-/// route a number took (see conformance_gaps.md).
+/// route a number took (see conformance_gaps.md); Wolfram's binary value
+/// of `1.0000001`30` shows as `1.00000009999…`, Woxi's as `1.0000001`, so
+/// they are rounded, not cut, and trailing zeros dropped.
 fn mask_guard_digits(s: &str) -> String {
   static BIGFLOAT: std::sync::LazyLock<regex::Regex> =
     std::sync::LazyLock::new(|| {
@@ -1733,43 +1735,63 @@ fn mask_guard_digits(s: &str) -> String {
         return caps[0].to_string();
       };
       let keep = (p.floor() as usize).saturating_sub(1).max(1);
-      let mut out = String::new();
-      let mut significant = 0;
-      for c in mantissa.chars() {
-        if c.is_ascii_digit() {
-          if significant >= keep {
-            continue;
-          }
-          if c != '0' || significant > 0 {
-            significant += 1;
-          }
-        }
-        out.push(c);
-      }
-      format!("{out}`{}", round_precision_tag(precision))
+      format!(
+        "{}`{}",
+        round_significant(mantissa, keep),
+        // The last digits of a precision depend on how Wolfram rounds the
+        // logarithms of its bit-based precision, which no f64 formula
+        // reproduces (`10.056115947243109` there, `…107` here).
+        round_significant(precision, 12)
+      )
     })
     .into_owned()
 }
 
-/// A precision tag cut to 12 significant digits: its last digits depend
-/// on how Wolfram rounds the logarithms of its bit-based precision, which
-/// no f64 formula reproduces (`10.056115947243109` there,
-/// `10.056115947243107` here).
-fn round_precision_tag(tag: &str) -> String {
-  let mut out = String::new();
-  let mut significant = 0;
-  for c in tag.chars() {
-    if c.is_ascii_digit() {
-      if significant >= 12 {
-        continue;
+/// The unsigned decimal `number` (digits and one `.`) rounded half up to
+/// `keep` significant digits, without trailing zeros after the point.
+fn round_significant(number: &str, keep: usize) -> String {
+  let (int, frac) = number.split_once('.').unwrap_or((number, ""));
+  let mut digits: Vec<u8> =
+    int.bytes().chain(frac.bytes()).map(|b| b - b'0').collect();
+  let mut point = int.len();
+  if let Some(first) = digits.iter().position(|&d| d != 0) {
+    let cut = first + keep;
+    if cut < digits.len() {
+      let round_up = digits[cut] >= 5;
+      digits.truncate(cut);
+      if round_up {
+        let mut i = cut;
+        loop {
+          if i == 0 {
+            digits.insert(0, 1);
+            point += 1;
+            break;
+          }
+          i -= 1;
+          if digits[i] == 9 {
+            digits[i] = 0;
+          } else {
+            digits[i] += 1;
+            break;
+          }
+        }
       }
-      if c != '0' || significant > 0 {
-        significant += 1;
+      // Rounded-away integer digits become zeros.
+      while digits.len() < point {
+        digits.push(0);
       }
     }
-    out.push(c);
   }
-  out
+  let text: String = digits.iter().map(|d| char::from(b'0' + d)).collect();
+  let (int, frac) = text.split_at(point.min(text.len()));
+  let frac = frac.trim_end_matches('0');
+  if number.contains('.') {
+    format!("{int}.{frac}")
+  } else if frac.is_empty() {
+    int.to_string()
+  } else {
+    format!("{int}.{frac}")
+  }
 }
 
 fn canonicalize(out: &RunOutput, mode: CompareMode) -> String {
@@ -2362,8 +2384,19 @@ mod tests {
   fn guard_digits_are_masked() {
     assert_eq!(
       mask_guard_digits("{2.71828182845904523536028747135`21., 0.0012345`5.5}"),
-      "{2.7182818284590452353`21., 0.001234`5.5}"
+      "{2.7182818284590452354`21., 0.001235`5.5}"
     );
+    assert_eq!(
+      mask_guard_digits("1.0000000999999999999999999999999999999999`30."),
+      mask_guard_digits("1.0000001`30.")
+    );
+    assert_eq!(
+      mask_guard_digits("2.50100000000000000002081668171172168513`10."),
+      mask_guard_digits("2.501`10.")
+    );
+    assert_eq!(round_significant("9.99", 2), "10.");
+    assert_eq!(round_significant("123456.7", 3), "123000.");
+    assert_eq!(round_significant("10.056115947243109", 12), "10.0561159472");
     assert_eq!(mask_guard_digits("x`2 + 3.``30"), "x`2 + 3.``30");
     assert_eq!(
       mask_guard_digits("8.25`10.056115947243109"),
