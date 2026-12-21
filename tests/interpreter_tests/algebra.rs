@@ -29057,18 +29057,32 @@ fn simplify_canonicalizes_negative_reciprocal_powers() {
 
 #[test]
 fn simplification_rationalizes_quadratic_radical_quotients_when_cheaper() {
-  for function in ["Simplify", "FullSimplify"] {
-    for (body, expected) in [
-      ("Sqrt[15]/(Sqrt[9]+Sqrt[8])", "Sqrt[15]*(3 - 2*Sqrt[2])"),
-      ("Sqrt[3]/(1+Sqrt[2])", "Sqrt[3]*(-1 + Sqrt[2])"),
-      ("Sqrt[5]/(2+Sqrt[3])", "Sqrt[5]/(2 + Sqrt[3])"),
-      ("1/(2+Sqrt[8])", "-1/2 + 1/Sqrt[2]"),
-      ("2/(2+Sqrt[8])", "-1 + Sqrt[2]"),
-    ] {
+  for (body, simplified, full) in [
+    (
+      "Sqrt[15]/(Sqrt[9]+Sqrt[8])",
+      "Sqrt[15]*(3 - 2*Sqrt[2])",
+      "Sqrt[15]*(3 - 2*Sqrt[2])",
+    ),
+    // FullSimplify takes the squared form (17 against 16).
+    (
+      "Sqrt[5]/(2+Sqrt[3])",
+      "Sqrt[5]/(2 + Sqrt[3])",
+      "Sqrt[5*(7 - 4*Sqrt[3])]",
+    ),
+    ("1/(2+Sqrt[8])", "-1/2 + 1/Sqrt[2]", "-1/2 + 1/Sqrt[2]"),
+    ("2/(2+Sqrt[8])", "-1 + Sqrt[2]", "-1 + Sqrt[2]"),
+  ] {
+    for (function, expected) in
+      [("Simplify", simplified), ("FullSimplify", full)]
+    {
       let code = format!("{function}[{body}]");
       assert_eq!(interpret(&code).unwrap(), expected, "{code}");
     }
   }
+  assert_eq!(
+    interpret("Simplify[Sqrt[3]/(1+Sqrt[2])]").unwrap(),
+    "Sqrt[3]*(-1 + Sqrt[2])"
+  );
 }
 
 #[test]
@@ -32931,5 +32945,144 @@ mod cancel_monomial_factors_of_a_product {
     ] {
       assert_eq!(interpret(input).unwrap(), expected, "{input}");
     }
+  }
+}
+
+mod simplify_count {
+  use super::*;
+
+  #[test]
+  fn numbers_and_calls() {
+    for (input, expected) in [
+      ("Simplify`SimplifyCount[1/2 + I/3]", "7"),
+      ("Simplify`SimplifyCount[-2 - 3 I]", "5"),
+      ("Simplify`SimplifyCount[I]", "3"),
+      ("Simplify`SimplifyCount[-I]", "4"),
+      ("Simplify`SimplifyCount[2.5 + I]", "5"),
+      ("Simplify`SimplifyCount[f[x, y][z]]", "4"),
+      ("Simplify`SimplifyCount[1.5`30]", "2"),
+      ("Simplify`SimplifyCount[x -> y]", "3"),
+      ("Simplify`SimplifyCount[# &]", "3"),
+      ("Simplify`SimplifyCount[-x]", "4"),
+      ("Simplify`SimplifyCount[2^(1/3)]", "5"),
+      ("Simplify`SimplifyCount[I Sqrt[2]]", "9"),
+      ("Simplify`SimplifyCount[-1/(Sqrt[5] - Sqrt[2])]", "20"),
+      ("Simplify`SimplifyCount[32 Sqrt[13 (9 + Sqrt[77])]]", "18"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}
+
+mod root_reduce_quadratic_forms {
+  use super::*;
+
+  #[test]
+  fn expanded_numerator_over_positive_denominator() {
+    for (input, expected) in [
+      ("RootReduce[1/(2 + Sqrt[6])]", "(-2 + Sqrt[6])/2"),
+      ("RootReduce[5/(2 + Sqrt[3])]", "10 - 5*Sqrt[3]"),
+      ("RootReduce[3/(2 + Sqrt[6])]", "(-6 + 3*Sqrt[6])/2"),
+      ("RootReduce[3/(1 + Sqrt[5])]", "(-3 + 3*Sqrt[5])/4"),
+      ("RootReduce[1/(Sqrt[3] - Sqrt[2])^2]", "5 + 2*Sqrt[6]"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}
+
+mod full_simplify_radical_forms {
+  use super::*;
+
+  // Each was checked against wolframscript; the cost ties are broken the
+  // way WL breaks them.
+  #[test]
+  fn quotients_of_radicals() {
+    for (input, expected) in [
+      (
+        "FullSimplify[(-2 (-1 - Sqrt[5]))/(1 + Sqrt[5])^2]",
+        "(-1 + Sqrt[5])/2",
+      ),
+      (
+        "FullSimplify[1/(Sqrt[5] - Sqrt[2])]",
+        "1/Sqrt[7 - 2*Sqrt[10]]",
+      ),
+      (
+        "FullSimplify[(-4 Sqrt[7] Sqrt[19])/(-Sqrt[10] - Sqrt[2])]",
+        "Sqrt[133*(3 - Sqrt[5])]",
+      ),
+      ("FullSimplify[1/(Sqrt[3] - Sqrt[2])]", "Sqrt[2] + Sqrt[3]"),
+      ("FullSimplify[1/(Sqrt[3] + Sqrt[2])]", "-Sqrt[2] + Sqrt[3]"),
+      ("FullSimplify[Sqrt[6]/(Sqrt[3] + 1)]", "Sqrt[6 - 3*Sqrt[3]]"),
+      ("FullSimplify[(Sqrt[5] - 1)/Sqrt[2]]", "Sqrt[3 - Sqrt[5]]"),
+      (
+        "FullSimplify[-1/(Sqrt[5] - Sqrt[2])]",
+        "(Sqrt[2] - Sqrt[5])^(-1)",
+      ),
+      (
+        "FullSimplify[Sqrt[2]/(Sqrt[5] - Sqrt[2])]",
+        "(2 + Sqrt[10])/3",
+      ),
+      ("FullSimplify[-2/(1 + Sqrt[5])]", "-2/(1 + Sqrt[5])"),
+      ("FullSimplify[-1/(1 + Sqrt[2])]", "1 - Sqrt[2]"),
+      (
+        "FullSimplify[-3/(Sqrt[7] - Sqrt[2])]",
+        "3/(Sqrt[2] - Sqrt[7])",
+      ),
+      ("FullSimplify[-1/(2 + Sqrt[7])]", "-(2 + Sqrt[7])^(-1)"),
+      (
+        "FullSimplify[3/(Sqrt[7] - Sqrt[2])]",
+        "(3*(Sqrt[2] + Sqrt[7]))/5",
+      ),
+      ("FullSimplify[5/(Sqrt[7] - Sqrt[2])]", "Sqrt[2] + Sqrt[7]"),
+      ("FullSimplify[(Sqrt[6] + Sqrt[2])/4]", "Sqrt[2 + Sqrt[3]]/2"),
+      ("FullSimplify[(Sqrt[6] - Sqrt[2])/4]", "Sqrt[2 - Sqrt[3]]/2"),
+      (
+        "FullSimplify[6/(Sqrt[5] + Sqrt[3])]",
+        "6/(Sqrt[3] + Sqrt[5])",
+      ),
+      ("FullSimplify[1/(2 + Sqrt[6])]", "-1 + Sqrt[3/2]"),
+      ("FullSimplify[5/(2 + Sqrt[3])]", "-5*(-2 + Sqrt[3])"),
+      ("FullSimplify[3/(1 + Sqrt[5])]", "(3*(-1 + Sqrt[5]))/4"),
+      ("FullSimplify[2/(3 + Sqrt[5])]", "2/(3 + Sqrt[5])"),
+      (
+        "FullSimplify[3 Sqrt[2]/(Sqrt[3] - 1)]",
+        "3*Sqrt[2 + Sqrt[3]]",
+      ),
+      (
+        "FullSimplify[(Sqrt[14] + Sqrt[22])*2*Sqrt[8]*2*Sqrt[26]]",
+        "32*Sqrt[13*(9 + Sqrt[77])]",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}
+
+mod sqrt_of_negative_products {
+  use super::*;
+
+  #[test]
+  fn minus_moves_into_a_sum_or_under_the_root() {
+    for (input, expected) in [
+      ("Sqrt[-2 (-1 + x)]", "Sqrt[2]*Sqrt[1 - x]"),
+      ("Sqrt[-133 (-3 + Sqrt[5])]", "Sqrt[133*(3 - Sqrt[5])]"),
+      ("Sqrt[-4 x y]", "2*Sqrt[-(x*y)]"),
+      ("Sqrt[-x/2]", "Sqrt[-x]/Sqrt[2]"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}
+
+mod trig_expand_negated_terms {
+  use super::*;
+
+  #[test]
+  fn negated_power_expands() {
+    assert_eq!(
+      interpret("TrigExpand[Cos[x] - Cos[x]^3]").unwrap(),
+      "Cos[x]/4 - Cos[x]^3/4 + (3*Cos[x]*Sin[x]^2)/4"
+    );
   }
 }

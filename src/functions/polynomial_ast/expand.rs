@@ -1594,6 +1594,16 @@ pub fn collect_multiplicative_factors(expr: &Expr) -> Vec<Expr> {
       }
       factors
     }
+    // A negation is the product with -1: `-Cos[x]^3` has the factor
+    // `Cos[x]^3`.
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      operand,
+    } => {
+      let mut factors = vec![Expr::Integer(-1)];
+      factors.extend(collect_multiplicative_factors(operand));
+      factors
+    }
     _ => vec![expr.clone()],
   }
 }

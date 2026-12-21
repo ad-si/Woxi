@@ -229,6 +229,36 @@ pub fn root_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if degree == 2 {
     let (c0, c1, c2) = (coeffs[0], coeffs[1], coeffs[2]);
     let disc = c1 * c1 - 4 * c0 * c2;
+    // The root (p + q Sqrt[d])/r in lowest terms, its numerator expanded:
+    // `RootReduce[6 + 2 Sqrt[5]]` is `6 + 2*Sqrt[5]`,
+    // `RootReduce[3/(1 + Sqrt[5])]` is `(-3 + 3*Sqrt[5])/4`.
+    if let Some((k, d)) = square_part(disc.unsigned_abs()) {
+      for sign in [1i128, -1] {
+        let (mut p, mut q, mut r) = (-c1, sign * k as i128, 2 * c2);
+        if r < 0 {
+          (p, q, r) = (-p, -q, -r);
+        }
+        let g = gcd_i128(gcd_i128(p.abs(), q.abs()), r);
+        if g > 1 {
+          (p, q, r) = (p / g, q / g, r / g);
+        }
+        let radicand = if disc < 0 { -(d as i128) } else { d as i128 };
+        let numerator = plus2(
+          Expr::Integer(p),
+          times2(Expr::Integer(q), call1("Sqrt", Expr::Integer(radicand))),
+        );
+        let candidate = crate::evaluator::evaluate_expr_to_expr(&times2(
+          call("Rational", vec![Expr::Integer(1), Expr::Integer(r)]),
+          numerator,
+        ))?;
+        match (target, root_reduce_numeric(&candidate)) {
+          (Some(t), Some(v)) if complex_close(t, v) => return Ok(candidate),
+          (None, _) if sign == 1 => return Ok(candidate),
+          _ => {}
+        }
+      }
+      return Ok(alpha.clone());
+    }
     for sign in [1i128, -1] {
       let sqrt_disc = call1("Sqrt", Expr::Integer(disc));
       let signed = if sign == 1 {
@@ -3464,4 +3494,26 @@ mod eval_poly_rational_tests {
       num_bigint::BigInt::from(0)
     );
   }
+}
+
+/// `n` as `k^2 d` with `d` square-free, by trial division (`None` past
+/// 10^14, where that is too slow).
+fn square_part(n: u128) -> Option<(u128, u128)> {
+  if n == 0 || n > 100_000_000_000_000 {
+    return None;
+  }
+  let (mut k, mut d, mut rest, mut f) = (1u128, 1u128, n, 2u128);
+  while f * f <= rest {
+    let mut e = 0;
+    while rest % f == 0 {
+      rest /= f;
+      e += 1;
+    }
+    k *= f.pow(e / 2);
+    if e % 2 == 1 {
+      d *= f;
+    }
+    f += 1;
+  }
+  Some((k, d * rest))
 }

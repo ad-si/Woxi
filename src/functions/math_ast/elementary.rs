@@ -927,6 +927,29 @@ pub fn sqrt_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Sqrt expects exactly 1 argument".into(),
     ));
   }
+  if let Some(flipped) =
+    crate::functions::math_ast::negative_content_into_sum(&args[0])?
+  {
+    return sqrt_ast(&[flipped]);
+  }
+  // A symbolic product with a negative number is Power's: the negated rest
+  // stays whole under the root (`Sqrt[-4 x y]` is `2 Sqrt[-(x y)]`).
+  if let Expr::FunctionCall {
+    name,
+    args: factors,
+  } = &args[0]
+    && name == "Times"
+    && factors.iter().any(|f| match f {
+      Expr::Integer(n) => *n < -1,
+      Expr::FunctionCall { name, args } if name == "Rational" => {
+        matches!(args.first(), Some(Expr::Integer(p)) if *p < 0)
+      }
+      _ => false,
+    })
+    && !crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    return power_two(&args[0], &make_rational(1, 2));
+  }
   // An infinity raises its direction: `Sqrt[-Infinity]` is
   // `DirectedInfinity[I]`, as Power gives it.
   if crate::functions::math_ast::infinity_direction(&args[0]).is_some() {

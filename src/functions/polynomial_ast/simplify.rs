@@ -8084,6 +8084,23 @@ fn wl_quotient_simplify_count(num: &Expr, den: &Expr) -> i64 {
 }
 
 pub(crate) fn wl_simplify_count(e: &Expr) -> i64 {
+  // A complex number is the atom Complex[re, im], both parts machine
+  // reals when either is: `2 + 3 I` counts 3, `2.5 + I` counts 5.
+  if !matches!(e, Expr::Identifier(_) | Expr::Constant(_))
+    && crate::functions::predicate_ast::is_complex_number(e)
+    && let Some((re, im)) =
+      crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(
+        e,
+      )
+    && !matches!(im, Expr::Integer(0))
+  {
+    let inexact = |x: &Expr| matches!(x, Expr::Real(_));
+    return if inexact(&re) || inexact(&im) {
+      5
+    } else {
+      1 + wl_simplify_count(&re) + wl_simplify_count(&im)
+    };
+  }
   match e {
     Expr::BinaryOp {
       op: BinaryOperator::Divide,
@@ -8106,6 +8123,8 @@ pub(crate) fn wl_simplify_count(e: &Expr) -> i64 {
       4 + wl_simplify_count(&args[0])
     }
     Expr::Real(_) | Expr::BigFloat(_, _) => 2,
+    // I is Complex[0, 1].
+    Expr::Identifier(name) | Expr::Constant(name) if name == "I" => 3,
     Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_) => 1,
     Expr::UnaryOp {
       op: UnaryOperator::Minus,
@@ -8137,7 +8156,19 @@ pub(crate) fn wl_simplify_count(e: &Expr) -> i64 {
     Expr::FunctionCall { args, .. } | Expr::List(args) => {
       1 + args.iter().map(wl_simplify_count).sum::<i64>()
     }
-    _ => 1,
+    Expr::CurriedCall { func, args } => {
+      wl_simplify_count(func) + args.iter().map(wl_simplify_count).sum::<i64>()
+    }
+    _ => {
+      // Any other compound form (a rule, a pure function) by its FullForm.
+      use crate::functions::expr_form::{ExprForm, decompose_expr};
+      match decompose_expr(e) {
+        ExprForm::Composite { children, .. } => {
+          1 + children.iter().map(wl_simplify_count).sum::<i64>()
+        }
+        ExprForm::Atom(_) => 1,
+      }
+    }
   }
 }
 
@@ -8293,17 +8324,33 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let results: Vec<Expr> = items
       .iter()
       .map(|e| {
-        finishing_passes(apply_active_assumptions(
+        with_square_radical(finishing_passes(apply_active_assumptions(
           &full_simplify_expr_with_together(e),
-        ))
+        )))
       })
       .collect();
     return Ok(Expr::List(results.into()));
   }
   let simplified = full_simplify_expr_with_together(&args[0]);
-  Ok(finishing_passes(flatten_nested_sum(
+  Ok(with_square_radical(finishing_passes(flatten_nested_sum(
     apply_active_assumptions(&simplified),
-  )))
+  ))))
+}
+
+/// The final result, or the radical of its square when that is cheaper.
+fn with_square_radical(result: Expr) -> Expr {
+  // The result is measured as it evaluates.
+  let evaluated = crate::evaluator::evaluate_expr_to_expr(&result)
+    .unwrap_or_else(|_| result.clone());
+  let cost = wl_simplify_count(&evaluated);
+  square_radical_candidates(&evaluated)
+    .into_iter()
+    .filter(|(alt, wins_tie)| {
+      let c = wl_simplify_count(alt);
+      c < cost || *wins_tie && c == cost
+    })
+    .min_by_key(|(alt, _)| wl_simplify_count(alt))
+    .map_or(result, |(alt, _)| alt)
 }
 
 /// A result assembled as `Plus[Plus[…], …]` (a polynomial part plus a
@@ -8378,6 +8425,157 @@ fn full_simplify_expr_with_together(expr: &Expr) -> Expr {
     Some(alt) if wl_simplify_count(&alt) < wl_simplify_count(&best) => alt,
     _ => best,
   }
+}
+
+/// A real algebraic number x written as the radical of its square,
+/// `±Sqrt[x^2]` or `±1/Sqrt[x^-2]`, each power reduced to a quadratic
+/// radical, with or without its content pulled out: `1/(Sqrt[5] - Sqrt[2])`
+/// is `1/Sqrt[7 - 2 Sqrt[10]]`, `4 Sqrt[133]/(Sqrt[2] + Sqrt[10])` is
+/// `Sqrt[133 (3 - Sqrt[5])]`, `Sqrt[6]/(1 + Sqrt[3])` is `Sqrt[6 - 3
+/// Sqrt[3]]`. A bare root of an integral radicand is denested
+/// (`1/(Sqrt[3] - Sqrt[2])` is `Sqrt[5 + 2 Sqrt[6]]`, so `Sqrt[2] +
+/// Sqrt[3]`), and x itself may reduce to a quadratic radical
+/// (`Sqrt[2]/(Sqrt[5] - Sqrt[2])` is `(2 + Sqrt[10])/3`). The candidates
+/// with their costs.
+fn square_radical_candidates(x: &Expr) -> Vec<(Expr, bool)> {
+  let mut variables = std::collections::HashSet::new();
+  collect_variables(x, &mut variables);
+  if !variables.is_empty() || !contains_sqrt_call(x) {
+    return Vec::new();
+  }
+  let Some(value) = crate::functions::math_ast::try_eval_to_f64(x) else {
+    return Vec::new();
+  };
+  if !value.is_finite() || value == 0.0 {
+    return Vec::new();
+  }
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let quadratic = |reduced: &Expr| {
+    crate::functions::math_ast::expr_to_rational(reduced).is_none()
+      && contains_sqrt_call(reduced)
+      && !matches!(reduced, Expr::FunctionCall { name, .. } if name == "Root")
+  };
+  // The reduced power and its content-factored form.
+  let reduced_powers = |n: i128| -> Vec<Expr> {
+    let Some(power) = eval(pow2(x.clone(), Expr::Integer(n))) else {
+      return Vec::new();
+    };
+    let Ok(reduced) = super::root_reduce_ast(&[power]) else {
+      return Vec::new();
+    };
+    if !quadratic(&reduced) {
+      return Vec::new();
+    }
+    // The factored form first: it wins a tie (`Sqrt[133 (3 - Sqrt[5])]`).
+    let mut forms = Vec::new();
+    if let Ok(factored) = crate::functions::polynomial_ast::factor_terms_ast(
+      std::slice::from_ref(&reduced),
+    ) {
+      forms.push(factored);
+    }
+    forms.push(reduced);
+    forms
+  };
+  let sign = |e: Expr| {
+    if value < 0.0 { eval(neg1(e)) } else { Some(e) }
+  };
+  let mut candidates = Vec::new();
+  // (First, so that it wins a tie: `-3/(Sqrt[7] - Sqrt[2])` is
+  // `3/(Sqrt[2] - Sqrt[7])`.)
+  // A quotient may move its sign into the denominator's sum:
+  // `-1/(-Sqrt[2] + Sqrt[5])` is `1/(Sqrt[2] - Sqrt[5])`.
+  let (numerator, denominator) = super::together::extract_num_den(x);
+  if collect_additive_terms(&denominator).len() > 1
+    && let Some(numerator) = eval(neg1(numerator))
+    && let Some(denominator) = eval(neg1(denominator))
+    && let Some(flipped) =
+      eval(times2(numerator, pow2(denominator, Expr::Integer(-1))))
+  {
+    candidates.push((flipped, false));
+  }
+  let cost = wl_simplify_count(x);
+  for radicand in reduced_powers(2) {
+    let primitive = crate::functions::polynomial_ast::factor_terms_ast(
+      std::slice::from_ref(&radicand),
+    )
+    .is_ok_and(|f| expr_to_string(&f) == expr_to_string(&radicand));
+    let Some(root) = eval(call1("Sqrt", radicand)) else {
+      continue;
+    };
+    // A bare root of a sum denests: Sqrt[5 + 2 Sqrt[6]] is Sqrt[2] +
+    // Sqrt[3]. One with a coefficient does when it is itself no dearer
+    // than x: `3/(Sqrt[7] - Sqrt[2])` is `3 Sqrt[9 + 2 Sqrt[14]]/5`, so
+    // `3 (Sqrt[2] + Sqrt[7])/5`, but `1/(Sqrt[5] - Sqrt[2])` does not
+    // become `(Sqrt[2] + Sqrt[5])/3`, nor a negative x
+    // (`-3/(Sqrt[7] - Sqrt[2])`).
+    let bare = as_sqrt(&root).is_some();
+    if bare || value > 0.0 && wl_simplify_count(&root) <= cost {
+      let denested = denest_nested_radicals(&root);
+      // A denested bare root of a primitive radicand wins a tie:
+      // `1/(Sqrt[2] + Sqrt[3])` is `-Sqrt[2] + Sqrt[3]`, while
+      // `6/(Sqrt[3] + Sqrt[5])` (`Sqrt[72 - 18 Sqrt[15]]`) stays.
+      if expr_to_string(&denested) != expr_to_string(&root)
+        && let Some(denested) = eval(denested).and_then(sign)
+      {
+        candidates.push((denested, bare && primitive));
+      }
+    }
+    // The root of a positive x and a primitive radicand wins a tie:
+    // `(Sqrt[2] + Sqrt[6])/4` is `Sqrt[2 + Sqrt[3]]/2`, while
+    // `5 Sqrt[2] - Sqrt[10]` does not become `Sqrt[60 - 20 Sqrt[5]]`.
+    candidates.extend(sign(root).map(|e| (e, value > 0.0 && primitive)));
+  }
+  // The reciprocal form only for a reciprocal: `(Sqrt[6] - Sqrt[2])/4` does
+  // not become `1/Sqrt[8 + 4 Sqrt[3]]`.
+  let reciprocal =
+    matches!(super::together::extract_num_den(x).0, Expr::Integer(1));
+  for radicand in if reciprocal {
+    reduced_powers(-2)
+  } else {
+    Vec::new()
+  } {
+    candidates.extend(
+      eval(pow2(call1("Sqrt", radicand), Expr::Integer(-1)))
+        .and_then(sign)
+        .map(|e| (e, false)),
+    );
+  }
+  if let Ok(reduced) = super::root_reduce_ast(std::slice::from_ref(x))
+    && quadratic(&reduced)
+  {
+    let mut primitive = true;
+    if let Ok(factored) = crate::functions::polynomial_ast::factor_terms_ast(
+      std::slice::from_ref(&reduced),
+    ) {
+      primitive = eval(reduced.clone()).is_some_and(|r| {
+        crate::syntax::expr_to_input_form(&factored)
+          == crate::syntax::expr_to_input_form(&r)
+      });
+      candidates.push((factored, false));
+    }
+    // Expanded with an integer constant term and no content it wins a tie:
+    // `1/(2 + Sqrt[6])` is `-1 + Sqrt[3/2]`, but `-2/(1 + Sqrt[5])` does
+    // not become `1/2 - Sqrt[5]/2`, nor `5/(2 + Sqrt[3])` `10 - 5 Sqrt[3]`
+    // (its content gives `-5 (-2 + Sqrt[3])`).
+    if let Some(expanded) = eval(expand_and_combine(&reduced))
+      && let Expr::FunctionCall { name, args } = &expanded
+      && name == "Plus"
+    {
+      let integral = args
+        .iter()
+        .any(|t| matches!(t, Expr::Integer(_) | Expr::BigInteger(_)));
+      candidates.push((expanded.clone(), integral && primitive));
+    }
+    candidates.push((reduced, false));
+  }
+  candidates
+}
+
+fn contains_sqrt_call(e: &Expr) -> bool {
+  as_sqrt(e).is_some()
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(contains_sqrt_call)
 }
 
 /// Simplify and FullSimplify reach inside function calls: every compound
@@ -9597,7 +9795,10 @@ fn full_simplify_expr(expr: &Expr) -> Expr {
         .filter(|t| term_sqrt_radicand(t).is_some())
         .count()
         == 1
-      && let Ok(candidate) = super::root_reduce_ast(std::slice::from_ref(&best))
+      && let Ok(reduced) = super::root_reduce_ast(std::slice::from_ref(&best))
+      && let Ok(candidate) = crate::functions::polynomial_ast::factor_terms_ast(
+        std::slice::from_ref(&reduced),
+      )
       && wl_simplify_count(&candidate) <= wl_simplify_count(&best)
     {
       best = candidate;

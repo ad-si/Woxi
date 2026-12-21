@@ -3537,18 +3537,24 @@ woxi eval 'g[t_] := Min[2.25, Max[1.25, t^3]]; Derivative[2][g][0.5]'
 # 0.
 ```
 
-### `FullSimplify` nests a sum of radicals under one root
+### `FullSimplify` of algebraic numbers: unexplained ties and non-denesting
 
 ```sh
-wolframscript -code 'FullSimplify[(Sqrt[14] + Sqrt[22])*2*Sqrt[8]*2*Sqrt[26]]'
-# 32*Sqrt[13*(9 + Sqrt[77])]
-woxi eval 'FullSimplify[(Sqrt[14] + Sqrt[22])*2*Sqrt[8]*2*Sqrt[26]]'
-# 16*(Sqrt[182] + Sqrt[286])
+wolframscript -code '{FullSimplify[2/(1 + Sqrt[5])], FullSimplify[Sqrt[12 + 2 Sqrt[35]]]}'
+# {2/(1 + Sqrt[5]), Sqrt[2*(6 + Sqrt[35])]}
+woxi eval '{FullSimplify[2/(1 + Sqrt[5])], FullSimplify[Sqrt[12 + 2 Sqrt[35]]]}'
+# {(-1 + Sqrt[5])/2, Sqrt[5] + Sqrt[7]}
 ```
 
-WL rewrites `√7 + √11` as `√(2(9 + √77))` (squaring the sum) and merges it
-with the other radicals. Woxi has no such denesting-in-reverse transformation;
-part of the open radical-canonicalization class.
+`FullSimplify[Sqrt[3]/(1 + Sqrt[2])]` is likewise a tie (14):
+WL gives `Sqrt[9 - 6*Sqrt[2]]`, Woxi keeps `Sqrt[3]*(-1 + Sqrt[2])`.
+Both forms of `2/(1 + Sqrt[5])` count 12; WL keeps the input although it
+switches `3/(1 + Sqrt[5])` (also a tie) to `(3*(-1 + Sqrt[5]))/4`. WL
+does not denest `Sqrt[12 + 2 Sqrt[35]]` or `Sqrt[8 + 2 Sqrt[15]]`
+(14 against 11 for the sum of roots), yet denests `Sqrt[5 + 2 Sqrt[6]]` and
+`Sqrt[8 - 2 Sqrt[15]]`. Woxi's tie rules (factored radicand, bare denested
+roots, the expanded RootReduce form with an integer term) are in
+`square_radical_candidates`.
 
 ### `FullSimplify` of a polynomial: WL's search is not cost-minimal
 

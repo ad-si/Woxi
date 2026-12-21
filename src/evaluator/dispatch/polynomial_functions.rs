@@ -1384,6 +1384,12 @@ pub fn dispatch_polynomial_functions(
       kept[0] = replaced;
       return Some(crate::evaluator::evaluate_function_call_ast(name, &kept));
     }
+    // The complexity Simplify and FullSimplify minimize.
+    "Simplify`SimplifyCount" if args.len() == 1 => {
+      return Some(Ok(Expr::Integer(i128::from(
+        crate::functions::polynomial_ast::wl_simplify_count(&args[0]),
+      ))));
+    }
     "Simplify" if !args.is_empty() => {
       return Some(reevaluate_simplified(
         args,

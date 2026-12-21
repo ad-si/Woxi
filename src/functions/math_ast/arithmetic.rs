@@ -16462,6 +16462,61 @@ fn machine_imaginary_coefficient(e: &Expr) -> Option<f64> {
   }
 }
 
+/// A product with a negative numeric factor and a sum, its sign moved into
+/// the rest of the product (which distributes it over a sum) so that a root
+/// of it takes no imaginary unit: `-2 (-1 + x)` is `2 (1 - x)` under
+/// `Sqrt`, and `Sqrt[-133 (-3 + Sqrt[5])]` is `Sqrt[133 (3 - Sqrt[5])]`.
+/// `None` for any other base.
+pub(crate) fn negative_content_into_sum(
+  base: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::FunctionCall {
+    name,
+    args: factors,
+  } = base
+  else {
+    return Ok(None);
+  };
+  if name != "Times" || factors.len() < 2 {
+    return Ok(None);
+  }
+  let Some(idx) = factors.iter().position(|f| match f {
+    Expr::Integer(n) => *n <= -2,
+    Expr::FunctionCall { name, args } if name == "Rational" => {
+      args.len() == 2 && matches!(&args[0], Expr::Integer(p) if *p < 0)
+    }
+    _ => false,
+  }) else {
+    return Ok(None);
+  };
+  if !factors
+    .iter()
+    .any(|f| matches!(f, Expr::FunctionCall { name, .. } if name == "Plus"))
+  {
+    return Ok(None);
+  }
+  let magnitude = times_ast(&[Expr::Integer(-1), factors[idx].clone()])?;
+  let mut rest = vec![Expr::Integer(-1)];
+  rest.extend(
+    factors
+      .iter()
+      .enumerate()
+      .filter(|(i, _)| *i != idx)
+      .map(|(_, f)| f.clone()),
+  );
+  let negated = times_ast(&rest)?;
+  let flipped = times_ast(&[magnitude, negated])?;
+  // The flip must settle: a product that still carries a negative number
+  // stays as it is.
+  let still_negative = matches!(&flipped, Expr::FunctionCall { name, args }
+    if name == "Times"
+      && args.iter().any(|a| matches!(a, Expr::Integer(n) if *n < 0)
+        || matches!(a, Expr::FunctionCall { name, args }
+          if name == "Rational"
+            && matches!(args.first(), Some(Expr::Integer(p)) if *p < 0))));
+  Ok((!still_negative).then_some(flipped))
+}
+
 pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
   // An inexact real base makes an exact numeric exponent inexact at its
@@ -17504,6 +17559,9 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
       } => Some(vec![left.as_ref(), right.as_ref()]),
       _ => None,
     };
+    if let Some(flipped) = negative_content_into_sum(base)? {
+      return power_two(&flipped, exp);
+    }
     if let Some(factors) = factors {
       // Find a positive numeric factor (Integer ≥ 2 or positive Rational).
       let is_positive_numeric = |e: &Expr| -> bool {
