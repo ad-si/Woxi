@@ -1440,6 +1440,24 @@ Found by the differential fuzzer (2026-11-12). The exact quotient
 `(11/2 + Pi)/Pi` is numericized at machine precision as part of the
 division, and the two engines round the intermediate steps differently.
 
+### Precisions are kept in bits
+
+```sh
+wolframscript -code 'Precision[1.2`31]'                # 30.999999999999996
+woxi eval 'Precision[1.2`31]'                          # 31.
+wolframscript -code 'Precision[1.0000001`50 + 7.25`10]' # 10.056115947243109
+woxi eval 'Precision[1.0000001`50 + 7.25`10]'          # 10.056115947243107
+```
+
+Wolfram stores a number's precision as a machine number of bits and divides
+by `Log2[10]` to report it, so even a literal's precision can be one ulp
+off the integer written. The precision of a derived value (sum, function
+value, `SetAccuracy`) is then a last-digit or two away from what Woxi's
+decimal bookkeeping gives; no ordering of the f64 operations reproduces
+all of them (tried on 42 random sums, 24 match). The digits agree. The
+differential fuzzer compares precision tags to 12 significant digits for
+this reason.
+
 ### Precision of a huge exact plus an arbitrary-precision number
 
 ```sh
