@@ -33,6 +33,11 @@ fn flatten_assoc_one(op: BinaryOperator, expr: &Expr) -> Vec<Expr> {
 }
 
 pub fn expr_to_head_args(expr: &Expr) -> Option<(String, Vec<Expr>)> {
+  // The infinities are `DirectedInfinity` calls: `-Infinity` is
+  // `DirectedInfinity[-1]`, not `Times[-1, Infinity]`.
+  if let Some(children) = crate::functions::expr_form::infinity_children(expr) {
+    return Some(("DirectedInfinity".to_string(), children));
+  }
   match expr {
     Expr::BinaryOp { op, left, right } => {
       let (head, args) = match op {
@@ -608,7 +613,12 @@ pub(crate) fn step_range_positions(
   let empty_in_range = if step > 0 {
     real_start >= 1 && real_start <= len + 1 && real_end >= 0 && real_end <= len
   } else {
-    real_start >= 1 && real_start <= len && real_end <= len + 1
+    // … and one before the start for a negative one, where only a negative
+    // start can point: `Take[{a}, {-2, 1, -1}]` is `{}`, `{0, 1, -1}` is no
+    // span.
+    (real_start >= 1 || (start < 0 && real_start == 0))
+      && real_start <= len
+      && real_end <= len + 1
   };
   let proper = (step > 0 && real_end >= real_start)
     || (step < 0 && real_end <= real_start);

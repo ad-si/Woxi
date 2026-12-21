@@ -28852,3 +28852,108 @@ mod clip_default_bounds {
     assert_eq!(interpret("Clip[x, {-1., 1}]").unwrap(), "Clip[x, {-1., 1}]");
   }
 }
+
+mod infinity_parts {
+  use super::*;
+
+  // `Infinity` is `DirectedInfinity[1]`, `-Infinity` `DirectedInfinity[-1]`
+  // and `ComplexInfinity` `DirectedInfinity[]` to everything that takes an
+  // expression apart.
+  #[test]
+  fn part_and_list_functions_see_directed_infinity() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{Infinity[[1]], {Infinity}[[1, 1]], {Infinity, -Infinity}[[All, 1]], \
+          Last[-Infinity], First[Infinity], Rest[Infinity], Take[Infinity, 1], \
+          Drop[Infinity, 1], Sort[Infinity], Reverse[Infinity]}"
+      )
+      .unwrap(),
+      "{1, 1, {1, -1}, -1, 1, ComplexInfinity, Infinity, ComplexInfinity, \
+       Infinity, Infinity}"
+    );
+  }
+
+  #[test]
+  fn nest_list_of_reverse_keeps_infinity() {
+    clear_state();
+    let result =
+      interpret_with_stdout("NestList[Reverse, Infinity, 3]").unwrap();
+    assert_eq!(result.result, "{Infinity, Infinity, Infinity, Infinity}");
+    assert!(result.warnings.is_empty());
+  }
+
+  #[test]
+  fn map_indexed_descends_into_infinity() {
+    clear_state();
+    assert_eq!(
+      interpret("{MapIndexed[f, Infinity], MapIndexed[f, {Infinity}, All]}")
+        .unwrap(),
+      "{DirectedInfinity[f[1, {1}]], \
+       f[{f[DirectedInfinity[f[1, {1, 1}]], {1}]}, {}]}"
+    );
+  }
+
+  // A missing part of an infinity is a missing part, not a too-deep spec.
+  #[test]
+  fn missing_part_of_complex_infinity() {
+    clear_state();
+    let result = interpret_with_stdout("ComplexInfinity[[1]]").unwrap();
+    assert_eq!(result.result, "ComplexInfinity[[1]]");
+    assert_eq!(
+      result.warnings,
+      vec![
+        "Part::partw: Part 1 of ComplexInfinity does not exist.".to_string()
+      ]
+    );
+  }
+}
+
+mod part_spans_like_take {
+  use super::*;
+
+  // Part reads a span exactly as Take reads {m, n, s}: a start of 0 is one
+  // past the end for a positive step, one before the start (reachable only
+  // from a negative start) for a negative one.
+  #[test]
+  fn empty_spans() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{{1, 2, 3}[[0 ;; -1]], {1, 2, 3}[[-4 ;; 1 ;; -1]], \
+          {1, 2, 3}[[-4 ;; -3 ;; -1]], f[a, b][[0 ;; -1]], \
+          Take[{a}, {-2, 1, -1}]}"
+      )
+      .unwrap(),
+      "{{}, {}, {}, f[], {}}"
+    );
+  }
+
+  #[test]
+  fn zero_start_with_negative_step_is_no_span() {
+    clear_state();
+    let result = interpret_with_stdout("{1, 2, 3}[[0 ;; 1 ;; -1]]").unwrap();
+    assert_eq!(result.result, "{1, 2, 3}[[Span[0, 1, -1]]]");
+    assert_eq!(
+      result.warnings,
+      vec![
+        "Part::take: Cannot take positions 0 through 1 in {1, 2, 3}."
+          .to_string()
+      ]
+    );
+  }
+
+  // The message quotes the object in 2D OutputForm.
+  #[test]
+  fn partd_message_lays_out_in_2d() {
+    clear_state();
+    let result = interpret_with_stdout("{1/2}[[1, 1]]").unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "                                 1\nPart::partd: Part specification {-}[[1,1]] is longer than depth of object.\n                                 2"
+          .to_string()
+      ]
+    );
+  }
+}

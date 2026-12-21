@@ -3460,6 +3460,11 @@ pub fn check_atomic_subject(
     _ => return None,
   };
   let subject = &args[pos - 1];
+  // The infinities are `DirectedInfinity` calls (see
+  // `dispatch_list_operations`).
+  if crate::functions::expr_form::infinity_children(subject).is_some() {
+    return None;
+  }
   // An image is an atom too (Partition reports it as unpartitionable).
   let image = matches!(subject, Expr::Image { .. }) && name != "Partition";
   if !image

@@ -21116,6 +21116,41 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       TextBox::hconcat(&parts)
     }
 
+    // `x[[i, j]]`, with the object and indices laid out in 2D: the kernel
+    // quotes `{1/2}[[1, 1]]` in Part::partd with the fraction stacked.
+    Expr::Part { .. } => {
+      let mut indices = Vec::new();
+      let mut base = expr;
+      while let Expr::Part { expr, index } = base {
+        indices.push(index.as_ref());
+        base = expr;
+      }
+      indices.reverse();
+      let flat = expr_to_output(expr);
+      let default_flat = format!(
+        "{}[[{}]]",
+        expr_to_output(base),
+        indices
+          .iter()
+          .map(|i| expr_to_output(i))
+          .collect::<Vec<_>>()
+          .join(",")
+      );
+      // A chain the 1D form writes another way (a span) keeps that form.
+      if flat != default_flat {
+        return TextBox::atom(&flat);
+      }
+      let mut parts = vec![expr_to_textbox(base), TextBox::atom("[[")];
+      for (i, index) in indices.iter().enumerate() {
+        if i > 0 {
+          parts.push(TextBox::atom(","));
+        }
+        parts.push(expr_to_textbox(index));
+      }
+      parts.push(TextBox::atom("]]"));
+      TextBox::hconcat(&parts)
+    }
+
     // Generic FunctionCall: recurse into the arguments so fractions render
     // 2D (wolframscript: f[{-(5/3), Pi}] spans three lines). Restricted to
     // heads with the default bracket rendering — a head with a special 1D

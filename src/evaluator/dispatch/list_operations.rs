@@ -1968,6 +1968,56 @@ pub fn dispatch_list_operations(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  // The infinities are `DirectedInfinity` calls to the functions that take
+  // their first argument apart: `Last[-Infinity]` is `-1`,
+  // `Take[Infinity, 1]` is `Infinity`.
+  if matches!(
+    name,
+    "First"
+      | "Last"
+      | "Rest"
+      | "Most"
+      | "Take"
+      | "Drop"
+      | "Sort"
+      | "SortBy"
+      | "RotateLeft"
+      | "RotateRight"
+      | "Append"
+      | "Prepend"
+      | "Insert"
+      | "Delete"
+      | "ReplacePart"
+      | "Extract"
+      | "Select"
+      | "MapIndexed"
+      | "MapAt"
+      | "Reverse"
+      | "Riffle"
+      | "Partition"
+      | "Flatten"
+      | "Cases"
+      | "DeleteCases"
+      | "Position"
+      | "Count"
+      | "Level"
+      | "Depth"
+      | "Length"
+      | "Scan"
+  ) && let Some(first) = args.first()
+    && let Some(children) =
+      crate::functions::expr_form::infinity_children(first)
+  {
+    let mut directed = args.to_vec();
+    directed[0] = Expr::FunctionCall {
+      name: "DirectedInfinity".to_string(),
+      args: children.into(),
+    };
+    return Some(
+      crate::evaluator::evaluate_function_call_ast(name, &directed)
+        .and_then(|r| crate::evaluator::evaluate_expr_to_expr(&r)),
+    );
+  }
   // The parallel functions' options (Method, DistributedContexts,
   // ProgressReporting) only steer how the work is spread over parallel
   // kernels, which never changes the result; Woxi evaluates sequentially.

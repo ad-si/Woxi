@@ -5471,16 +5471,8 @@ fn evaluate_expr_to_expr_uncached(
             }
             // An atom has no parts — except part 0, its head:
             // `{k}[[1, 0]]` is `Symbol`.
-            if (matches!(
-              &result,
-              Expr::Identifier(_)
-                | Expr::Integer(_)
-                | Expr::BigInteger(_)
-                | Expr::Real(_)
-                | Expr::String(_)
-            ) || crate::evaluator::part_extraction::is_atomic_number_expr(
-              &result,
-            )) && !matches!(idx, Expr::Integer(0))
+            if part_extraction::is_part_atom(&result)
+              && !matches!(idx, Expr::Integer(0))
             {
               part_too_deep = true;
               hit_atom_mid = true;
@@ -5580,21 +5572,10 @@ fn evaluate_expr_to_expr_uncached(
         if failure_reported || (span_of_atom && !hit_atom_mid) {
           return Ok(result);
         }
-        if hit_atom_mid
-          || matches!(
-            base,
-            Expr::Identifier(_)
-              | Expr::Integer(_)
-              | Expr::BigInteger(_)
-              | Expr::Real(_)
-              | Expr::String(_)
-          )
-          // A tree is an atom, so a part specification is always too deep.
-          || crate::functions::predicate_ast::is_fully_atomic_object(base)
-          // So are a rational and a complex number, whatever they are
-          // stored as.
-          || crate::evaluator::part_extraction::is_atomic_number_expr(base)
-        {
+        // An atom has no parts at all. (The infinities are
+        // `DirectedInfinity` calls, and the extraction reports their missing
+        // parts.)
+        if hit_atom_mid || part_extraction::is_part_atom(base) {
           // Lazily: the message quotes the whole object, so rendering it is
           // as expensive as printing the list that was indexed.
           crate::emit_message_with("Part::partd", || {
@@ -5615,12 +5596,10 @@ fn evaluate_expr_to_expr_uncached(
                 other => other.clone(),
               }
             }
-            let part_str = crate::syntax::format_expr(
+            crate::syntax::format_message_with_expr(
+              "Part::partd: Part specification ",
               &spans_as_text(&result),
-              crate::syntax::ExprForm::Output,
-            );
-            format!(
-              "Part::partd: Part specification {part_str} is longer than depth of object."
+              " is longer than depth of object.",
             )
           });
         }

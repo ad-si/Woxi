@@ -12,18 +12,6 @@ fn expr_to_i64(expr: &Expr) -> Option<i64> {
   }
 }
 
-fn normalize_span_pos(pos: i64, len: i64) -> Option<i64> {
-  if pos == 0 {
-    return None;
-  }
-  let normalized = if pos < 0 { len + pos + 1 } else { pos };
-  if (1..=len).contains(&normalized) {
-    Some(normalized)
-  } else {
-    None
-  }
-}
-
 fn part_take_unevaluated(expr: &Expr, index: &Expr) -> Expr {
   Expr::Part {
     expr: Box::new(expr.clone()),
@@ -150,58 +138,28 @@ fn extract_span_from_items(
     end_raw
   };
 
-  let start = if let Some(v) = normalize_span_pos(start_raw, len) {
-    v
-  } else if start_raw == len + 1 {
-    // A start one past the end is a valid empty span: `{a}[[2;;]]` → `{}`,
-    // `{a,b,c}[[4;;]]` → `{}` (matching wolfram). The empty-result branch
-    // below (end == start - 1) then yields the empty list.
-    len + 1
-  } else {
+  // The positions Take would pick: Part reads a span exactly as Take reads
+  // `{m, n, s}`.
+  let Some(positions) =
+    crate::functions::list_helpers_ast::step_range_positions(
+      i128::from(len),
+      i128::from(start_raw),
+      i128::from(end_raw),
+      i128::from(step),
+    )
+  else {
     part_take_warn(expr, start_raw, end_shown);
     return Ok(part_take_unevaluated(expr, index));
   };
-  let end = if let Some(v) = normalize_span_pos(end_raw, len) {
-    v
-  } else {
-    // An end one before the start is a valid empty span: `{x}[[;; -2]]` →
-    // `{}` (end normalizes to 0). The empty-result branch below handles it.
-    let e = if end_raw < 0 {
-      len + end_raw + 1
-    } else {
-      end_raw
-    };
-    if e == start - 1 {
-      e
-    } else {
-      part_take_warn(expr, start_raw, end_shown);
-      return Ok(part_take_unevaluated(expr, index));
-    }
-  };
-
-  if (step > 0 && start > end) || (step < 0 && start < end) {
-    // Reverse-direction span. wolframscript treats the adjacent case
-    // (`end == start - step`) as an empty result — so `{a,b,c}[[-1;;-2]]`
-    // and `{…}[[3;;2]]` produce `{}`, and `Plus[a,b,c,d][[-1;;-2]]`
-    // folds to `0`. Any wider inversion (e.g. `5;;2`) is an error.
-    if (step > 0 && end == start - 1) || (step < 0 && end == start + 1) {
-      let empty = rebuild(Vec::new());
-      return crate::evaluator::evaluate_expr_to_expr(&empty);
-    }
-    part_take_warn(expr, start_raw, end_shown);
-    return Ok(part_take_unevaluated(expr, index));
+  if positions.is_empty() {
+    // An empty span of a call evaluates: `Plus[a, b, c, d][[-1 ;; -2]]` is
+    // `0`.
+    let empty = rebuild(Vec::new());
+    return crate::evaluator::evaluate_expr_to_expr(&empty);
   }
-
-  let mut out = Vec::new();
-  let mut i = start;
-  loop {
-    if (step > 0 && i > end) || (step < 0 && i < end) {
-      break;
-    }
-    out.push(items[(i - 1) as usize].clone());
-    i += step;
-  }
-  Ok(rebuild(out))
+  Ok(rebuild(
+    positions.into_iter().map(|i| items[i].clone()).collect(),
+  ))
 }
 
 /// Whether `taken` is the unevaluated `obj[[index]]` that a failed extraction
@@ -260,7 +218,11 @@ pub fn apply_part_indices(
 }
 
 /// Whether Part treats `expr` as an atom: it has no parts but its head.
-fn is_part_atom(expr: &Expr) -> bool {
+pub(crate) fn is_part_atom(expr: &Expr) -> bool {
+  // The infinities are `DirectedInfinity` calls.
+  if crate::functions::expr_form::infinity_children(expr).is_some() {
+    return false;
+  }
   matches!(
     expr,
     Expr::Identifier(_)
@@ -716,6 +678,19 @@ pub fn extract_part_ast(
     crate::functions::list_helpers_ast::sorting::slot_as_call(expr)
   {
     return extract_part_ast(&call, index);
+  }
+  // The infinities are DirectedInfinity calls: `Infinity[[1]]` is `1`.
+  if let Some(children) = crate::functions::expr_form::infinity_children(expr) {
+    let directed = Expr::FunctionCall {
+      name: "DirectedInfinity".to_string(),
+      args: children.into(),
+    };
+    let taken = extract_part_ast(&directed, index)?;
+    return Ok(if part_failed(&directed, &taken, index) {
+      part_take_unevaluated(expr, index)
+    } else {
+      taken
+    });
   }
   // An unevaluated part (`Hold[{a}[[1]]][[1]]`) is the call `Part[{a}, 1]`.
   if matches!(expr, Expr::Part { .. })

@@ -1366,6 +1366,10 @@ pub fn map_indexed_ast(
   func: &Expr,
   list: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // The infinities are DirectedInfinity calls.
+  if let Some(children) = crate::functions::expr_form::infinity_children(list) {
+    return map_indexed_ast(func, &directed_infinity(children));
+  }
   // A Rational, Complex or other atomic object has no parts to thread over.
   if crate::functions::predicate_ast::is_atomic_number(list)
     || crate::functions::predicate_ast::is_fully_atomic_object(list)
@@ -1437,6 +1441,14 @@ pub fn map_indexed_ast(
       name: h.clone(),
       args: results?.into(),
     }),
+  }
+}
+
+/// `DirectedInfinity[children…]`, the call an infinity stands for.
+fn directed_infinity(children: Vec<Expr>) -> Expr {
+  Expr::FunctionCall {
+    name: "DirectedInfinity".to_string(),
+    args: children.into(),
   }
 }
 
@@ -1693,6 +1705,17 @@ fn map_indexed_at_depth(
   max_level: i64,
   position: &[i128],
 ) -> Result<Expr, InterpreterError> {
+  // The infinities are DirectedInfinity calls.
+  if let Some(children) = crate::functions::expr_form::infinity_children(expr) {
+    return map_indexed_at_depth(
+      func,
+      &directed_infinity(children),
+      current_depth,
+      min_level,
+      max_level,
+      position,
+    );
+  }
   let children = match expr {
     Expr::List(items) => Some((items.as_slice(), true)),
     Expr::FunctionCall { name: _, args } => Some((args.as_slice(), false)),
