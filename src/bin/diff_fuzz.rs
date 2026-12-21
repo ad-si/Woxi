@@ -1746,9 +1746,30 @@ fn mask_guard_digits(s: &str) -> String {
         }
         out.push(c);
       }
-      format!("{out}`{precision}")
+      format!("{out}`{}", round_precision_tag(precision))
     })
     .into_owned()
+}
+
+/// A precision tag cut to 12 significant digits: its last digits depend
+/// on how Wolfram rounds the logarithms of its bit-based precision, which
+/// no f64 formula reproduces (`10.056115947243109` there,
+/// `10.056115947243107` here).
+fn round_precision_tag(tag: &str) -> String {
+  let mut out = String::new();
+  let mut significant = 0;
+  for c in tag.chars() {
+    if c.is_ascii_digit() {
+      if significant >= 12 {
+        continue;
+      }
+      if c != '0' || significant > 0 {
+        significant += 1;
+      }
+    }
+    out.push(c);
+  }
+  out
 }
 
 fn canonicalize(out: &RunOutput, mode: CompareMode) -> String {
@@ -2344,6 +2365,10 @@ mod tests {
       "{2.7182818284590452353`21., 0.001234`5.5}"
     );
     assert_eq!(mask_guard_digits("x`2 + 3.``30"), "x`2 + 3.``30");
+    assert_eq!(
+      mask_guard_digits("8.25`10.056115947243109"),
+      mask_guard_digits("8.25`10.056115947243107")
+    );
   }
 
   /// Every curated function must be marked implemented in functions.csv —

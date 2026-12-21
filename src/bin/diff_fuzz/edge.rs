@@ -140,7 +140,19 @@ pub(super) fn gen_precision(rng: &mut Rng) -> Expr {
       let b = precision_arith(rng, 1);
       Expr::Call(*rng.pick(&["Max", "Min"]), vec![a, b])
     }
-    9 | 10 => Expr::Call(*rng.pick(&["Precision", "Accuracy"]), vec![a]),
+    // Wolfram keeps a precision in bits and rounds its logarithms in ways
+    // no f64 formula reproduces (conformance_gaps.md), so the reported
+    // precision is compared to nine decimals.
+    9 | 10 => call(
+      "Round",
+      vec![Expr::Infix(
+        " ",
+        vec![
+          lit("10^9"),
+          Expr::Call(*rng.pick(&["Precision", "Accuracy"]), vec![a]),
+        ],
+      )],
+    ),
     11 | 12 => Expr::Call(
       *rng.pick(&["Mod", "Quotient"]),
       vec![a, lit(*rng.pick(&["2", "0.5`20", "3/2"]))],
