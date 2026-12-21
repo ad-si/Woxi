@@ -2799,6 +2799,10 @@ pub fn exp_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// continued fraction for Erfc (Lentz's method) converges quickly, and odd
 /// symmetry covers Re z < 0.
 pub fn erf_complex(z: (f64, f64)) -> (f64, f64) {
+  // On the imaginary axis Erf[I y] is I Erfi[y].
+  if z.0 == 0.0 {
+    return (0.0, super::numeric_utils::erfi_f64(z.1));
+  }
   if z.0 >= 2.0 {
     let c = erfc_complex_cf(z);
     return (1.0 - c.0, -c.1);
@@ -2893,6 +2897,50 @@ fn inexact_complex_argument(arg: &Expr) -> Option<(f64, f64)> {
   machine_complex_parts(arg)
 }
 
+/// `c` for an argument `I c` whose leading term has a purely imaginary
+/// coefficient (`I`, `2 I`, `I x`, `I Sqrt[2]`, `I + x`, but not `x + I y`
+/// or the complex number `1 + 2 I`), the way `Erf` and `Erfi` trade places:
+/// the argument over `I`, distributed over a sum (`1 - I x` for `I + x`).
+/// Inexact arguments are left to the numeric paths.
+fn imaginary_cofactor(arg: &Expr) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::list_helpers_ast::sorting::mentions_imaginary_unit;
+  if !mentions_imaginary_unit(arg) || contains_inexact_real(arg) {
+    return Ok(None);
+  }
+  let over_i = |e: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&times(vec![
+      neg1(Expr::Identifier("I".to_string())),
+      e.clone(),
+    ]))
+  };
+  let terms: Vec<Expr> = match arg {
+    Expr::FunctionCall { name, args } if name == "Plus" => args.to_vec(),
+    _ => vec![arg.clone()],
+  };
+  let Some(leading) = terms.first() else {
+    return Ok(None);
+  };
+  // A complex number is no multiple of `I` unless it is purely imaginary.
+  if terms.len() > 1
+    && terms
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_expr)
+  {
+    return Ok(None);
+  }
+  if !mentions_imaginary_unit(leading)
+    || mentions_imaginary_unit(&over_i(leading)?)
+  {
+    return Ok(None);
+  }
+  let parts = terms.iter().map(over_i).collect::<Result<Vec<_>, _>>()?;
+  Ok(Some(if parts.len() == 1 {
+    parts.into_iter().next().unwrap()
+  } else {
+    crate::evaluator::evaluate_function_call_ast("Plus", &parts)?
+  }))
+}
+
 pub fn erf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -2955,6 +3003,13 @@ pub fn erf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Times",
       &[Expr::Integer(-1), inner],
     );
+  }
+  // Erf[I c] = I Erfi[c].
+  if let Some(c) = imaginary_cofactor(&args[0])? {
+    return crate::evaluator::evaluate_expr_to_expr(&times(vec![
+      Expr::Identifier("I".to_string()),
+      call1("Erfi", c),
+    ]));
   }
   // Helper: negate the Erf of the positive part
   let negate_erf = |inner: Expr| -> Expr { neg1(call1("Erf", inner)) };
@@ -3096,6 +3151,13 @@ pub fn erfi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Times",
       &[Expr::Integer(-1), inner],
     );
+  }
+  // Erfi[I c] = I Erf[c].
+  if let Some(c) = imaginary_cofactor(&args[0])? {
+    return crate::evaluator::evaluate_expr_to_expr(&times(vec![
+      Expr::Identifier("I".to_string()),
+      call1("Erf", c),
+    ]));
   }
   // Helper: compute -Erfi[inner] by evaluating Erfi[inner] first, then negating
   let negate_erfi = |inner: Expr| -> Result<Expr, InterpreterError> {

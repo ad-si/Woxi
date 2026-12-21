@@ -765,7 +765,8 @@ fn has_nonzero_imag_part(expr: &Expr) -> bool {
   {
     return true;
   }
-  false
+  // A value that shows no `I`: `ArcSin[2]`, `(-1)^(1/3)`.
+  !expr_has_real_or_i(expr) && super::math_ast::has_nonreal_numeric_value(expr)
 }
 
 /// True if `expr` contains a Real/BigFloat or the literal symbol `I` (so

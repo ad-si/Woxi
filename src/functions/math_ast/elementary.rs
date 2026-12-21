@@ -2232,7 +2232,7 @@ pub fn floor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("Floor", args));
     }
     Ok(Expr::Integer(n.floor() as i128))
-  } else if let Some((re, im)) = try_extract_complex_float(&args[0]) {
+  } else if let Some((re, im)) = numeric_complex_value(&args[0]) {
     if im == 0.0 {
       Ok(Expr::Integer(re.floor() as i128))
     } else {
@@ -2315,7 +2315,7 @@ pub fn ceiling_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("Ceiling", args));
     }
     Ok(Expr::Integer(n.ceil() as i128))
-  } else if let Some((re, im)) = try_extract_complex_float(&args[0]) {
+  } else if let Some((re, im)) = numeric_complex_value(&args[0]) {
     if im == 0.0 {
       Ok(Expr::Integer(re.ceil() as i128))
     } else {
@@ -2774,17 +2774,7 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(r);
     }
     Ok(f64_to_int_expr(bankers_round(n)))
-  } else if let Some((re, im)) =
-    try_extract_complex_float(&args[0]).or_else(|| {
-      // Algebraic numbers such as complex `Root` objects only reveal their
-      // complex value through `N`.
-      // (A probe: what it says about the argument is no message of Round.)
-      let n = crate::quietly(|| {
-        crate::evaluator::evaluate_function_call_ast("N", &args[..1])
-      })
-      .ok()?;
-      try_extract_complex_float(&n)
-    })
+  } else if let Some((re, im)) = numeric_complex_value(&args[0])
     && re.is_finite()
     && im.is_finite()
   {
@@ -2917,6 +2907,31 @@ fn mod_indet_message(args: &[Expr]) {
     MessagePiece::Expr(&call),
     MessagePiece::Text(" encountered.".to_string()),
   ]));
+}
+
+/// The value of a numeric expression as a machine complex number, through
+/// `N` for one that shows no `I` or is no explicit number: `ArcSin[2]`, a
+/// complex `Root` object. (A probe: what `N` says about the argument is no
+/// message of the caller.)
+pub(crate) fn numeric_complex_value(e: &Expr) -> Option<(f64, f64)> {
+  try_extract_complex_float(e).or_else(|| {
+    if !crate::functions::predicate_ast::is_numeric_q(e) {
+      return None;
+    }
+    let n = crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast("N", std::slice::from_ref(e))
+    })
+    .ok()?;
+    try_extract_complex_float(&n)
+  })
+}
+
+/// Whether a numeric expression's value is not real (`ArcSin[2]`,
+/// `(-1)^(1/3)`), beyond the rounding noise of evaluating a real one.
+pub(crate) fn has_nonreal_numeric_value(e: &Expr) -> bool {
+  numeric_complex_value(e).is_some_and(|(re, im)| {
+    re.is_finite() && im.is_finite() && im.abs() > 1e-10 * re.hypot(im)
+  })
 }
 
 pub fn mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -3077,7 +3092,14 @@ fn mod2_ast(m: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
     (try_extract_complex_f64(m), try_extract_complex_f64(n)),
     (Some((_, m_im)), Some((_, n_im))) if m_im != 0.0 || n_im != 0.0
   );
-  if complex_exact || complex_machine {
+  // (A complex value need not show `I`: `Mod[ArcSin[2], 1/2]`.)
+  let complex_hidden = || {
+    matches!(
+      (numeric_complex_value(m), numeric_complex_value(n)),
+      (Some((_, m_im)), Some((_, n_im))) if m_im != 0.0 || n_im != 0.0
+    )
+  };
+  if complex_exact || complex_machine || complex_hidden() {
     let quotient = crate::evaluator::evaluate_function_call_ast(
       "Quotient",
       &[m.clone(), n.clone()],
@@ -3331,8 +3353,8 @@ pub fn quotient_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Ok(Expr::Integer((a / b).floor() as i128))
       }
     } else if let (Some((_, a_im)), Some((c_re, c_im))) = (
-      try_extract_complex_float(&args[0]),
-      try_extract_complex_float(&args[1]),
+      numeric_complex_value(&args[0]),
+      numeric_complex_value(&args[1]),
     ) && (a_im != 0.0 || c_im != 0.0)
     {
       if c_re == 0.0 && c_im == 0.0 {
@@ -3412,8 +3434,11 @@ pub fn clip_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => {}
   }
-  // A genuine complex number can't be clipped: emit ncompl, stay unevaluated.
-  if crate::functions::predicate_ast::is_complex_number(&args[0]) {
+  // A genuine complex number can't be clipped: emit ncompl, stay unevaluated
+  // (also one that shows no `I`, like `ArcSin[2]`).
+  if crate::functions::predicate_ast::is_complex_number(&args[0])
+    || has_nonreal_numeric_value(&args[0])
+  {
     crate::emit_message(
       "Clip::ncompl: Symbolic or noncomplex numerical arguments are expected.",
     );
@@ -3614,7 +3639,7 @@ pub fn integer_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Complex number: IntegerPart[a + b I] = IntegerPart[a] + IntegerPart[b] I,
   // truncating each component toward zero. Covers numeric/Real components;
   // symbolic-constant components (Pi + E I) extract no float and fall through.
-  if let Some((re, im)) = try_extract_complex_float(&args[0])
+  if let Some((re, im)) = numeric_complex_value(&args[0])
     && im != 0.0
   {
     return build_complex_result(

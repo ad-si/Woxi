@@ -352,10 +352,11 @@ pub fn inverse_erfc_f64(x: f64) -> f64 {
 /// Compute the imaginary error function erfi(x) using the Taylor series.
 /// erfi(x) = (2/sqrt(pi)) * sum_{n=0}^{inf} x^(2n+1) / (n! * (2n+1))
 pub fn erfi_f64(x: f64) -> f64 {
-  // Past |x| = 4 the machine series needs hundreds of terms (they grow
-  // until n ≈ x²) and accumulates rounding; use the arbitrary-precision
-  // core. Beyond |x| ≈ 26.6 the value overflows a machine number anyway.
-  if x.abs() > 4.0
+  // The machine series accumulates rounding (a few ulps already at
+  // x = 1, and hundreds of terms past |x| = 4, where they grow until
+  // n ≈ x²); the value is rounded from the arbitrary-precision core.
+  // Beyond |x| ≈ 26.6 it overflows a machine number anyway.
+  if x != 0.0
     && x.abs() < 27.0
     && let Some(v) = super::numerical::erfi_f64_accurate(x)
   {
@@ -520,7 +521,9 @@ fn is_e_constant(e: &Expr) -> bool {
 }
 
 pub fn try_eval_to_f64(expr: &Expr) -> Option<f64> {
-  let machine = try_eval_to_f64_machine(expr);
+  // A NaN is no real value: the real formula met a value that is complex
+  // (`ArcSin[2]`, `Sqrt[-2]` inside a call) or undefined.
+  let machine = try_eval_to_f64_machine(expr).filter(|v| !v.is_nan());
   if machine.is_some_and(|v| v.is_finite() && v != 0.0)
     || !contains_huge_integer(expr)
   {

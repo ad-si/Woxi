@@ -1572,6 +1572,20 @@ extended precision, so it is correctly rounded (the exact value is
 `InverseErf[0.3]` is `0.27246271472675443` there and `0.2724627147267543`
 (correct) here, likewise at `0.9`, `0.99` and `-0.5`.
 
+### Machine `Erfi` last-bit differences
+
+```sh
+wolframscript -code 'InputForm[Erfi[3.]]'   # 1629.994622601567
+woxi eval 'InputForm[Erfi[3.]]'             # 1629.9946226015657
+```
+
+Woxi rounds machine `Erfi` (and `Erf` on the imaginary axis) from a
+128-bit evaluation, so it is correctly rounded. wolframscript's is not:
+across `Range[0.05, 4., 0.05]` it differs from the correctly rounded value
+in about nine cases of ten, by an ulp or two (`Erfi[0.1]` is
+`0.11321517416959982` there, `0.1132151741695998` here), and no plain
+series or Kummer-function summation in double precision reproduces it.
+
 ### Machine `Binomial` of a real with an integer k
 
 Woxi computes `Binomial[x, k]` for a machine real `x` and an integer
@@ -1697,10 +1711,18 @@ wolframscript -code 'Precision[Erf[2.`50]]'     # 48.61…             (Woxi 51.
 An exact term in an arbitrary-precision sum is numericized at the least
 accuracy of the other numbers plus `$MachinePrecision + Log10[2]`, which
 reproduces wolframscript's tag where the exact term is alone in a real part
-(`Pi + 1.`30 I`: `46.7527…`). For the imaginary part of an exact complex
-term beside a real number the offset differs and is not modeled:
-`3.`30 + Sqrt[2] I` tags it `46.0795…` in WL, `45.9290…` in Woxi, and
-shows more digits.
+(`Pi + 1.`30 I`: `46.7527…`), plus `Log10[Abs[z]]` for an exact complex
+term `z` (also one that shows no `I`, like `ArcSin[2]`), plus `Log10[2]/2`
+more when `z` is purely imaginary, whose zero real part then gets that
+accuracy (`Sqrt[2] I + 1.`20 I` is `0``36.406… + 2.414…`20.38 I`). That
+matches wolframscript where the other numbers have precision 20, but from
+precision 21 on it tags a purely imaginary term `Log10[8/5]/2` lower for
+some values and not others:
+
+```sh
+wolframscript -code 'Precision[Im[Sqrt[2] I + 2.`30]]'  # 46.1535597745… (Woxi 46.2556197658…)
+wolframscript -code 'Precision[Im[Sqrt[2] I + 3.`25]]'  # 41.0795285067… (same in Woxi)
+```
 
 ### Inexact `Solve` of `b^x == v` with negative `v` is 1 ULP off
 

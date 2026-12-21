@@ -9244,12 +9244,12 @@ pub(crate) fn erf_residual_f64(
 }
 
 /// Machine `Erfi[x]`, rounded from the arbitrary-precision series (whose
-/// terms all have one sign, so 64 guard bits suffice).
+/// terms all have one sign), with 75 guard bits.
 pub(crate) fn erfi_f64_accurate(x: f64) -> Option<f64> {
   use astro_float::RoundingMode;
   with_thread_consts(|cc| {
-    let z = bigfloat_from_f64(x, 64);
-    let r = bigfloat_erfi(&z, 64, RoundingMode::ToEven, cc);
+    let z = bigfloat_from_f64(x, 128);
+    let r = bigfloat_erfi(&z, 128, RoundingMode::ToEven, cc);
     bigfloat_to_f64_approx(&r)
   })
 }

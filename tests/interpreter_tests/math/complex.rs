@@ -2605,3 +2605,79 @@ mod trig_of_exact_imaginary_numbers {
     );
   }
 }
+
+mod erf_erfi_of_imaginary_arguments {
+  use super::*;
+
+  // Erf[I c] is I Erfi[c] (and Erfi[I c] is I Erf[c]) when the argument's
+  // leading term has a purely imaginary coefficient.
+  #[test]
+  fn trade_places() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "InputForm[{Erf[I], Erf[-I], Erf[I x], Erf[I + x], Erf[x + I y], \
+          Erf[1 + 2 I], Erf[I x + 1], Erf[-x - I], Erfi[-2 I], Erfi[I/3], \
+          Erf[0, I], Erf[(1 + I) x]}]"
+      )
+      .unwrap(),
+      "InputForm[{I*Erfi[1], -I*Erfi[1], I*Erfi[x], I*Erfi[1 - I*x], \
+       Erf[x + I*y], Erf[1 + 2*I], Erf[1 + I*x], -I*Erfi[1 - I*x], \
+       -I*Erf[2], I*Erf[1/3], I*Erfi[1], Erf[(1 + I)*x]}]"
+    );
+  }
+
+  // Machine Erfi (and Erf on the imaginary axis) is correctly rounded.
+  #[test]
+  fn machine_erfi() {
+    clear_state();
+    assert_eq!(
+      interpret("InputForm[{Erfi[1.], Erf[0.5 I], Erfi[3.], N[Erf[I]]}]")
+        .unwrap(),
+      "InputForm[{1.6504257587975428, 0. + 0.614952094696511*I, \
+       1629.9946226015657, 0. + 1.6504257587975428*I}]"
+    );
+  }
+}
+
+mod complex_values_without_i {
+  use super::*;
+
+  // ArcSin[2], (-1)^(1/3): numeric, not real, though they show no I.
+  #[test]
+  fn rounding_and_predicates() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{Floor[ArcSin[2]], Round[ArcSin[2]], Ceiling[2 ArcSin[2]], \
+          IntegerPart[ArcSin[2]], Quotient[ArcSin[2], 1/2], \
+          Mod[(-1)^(1/3), 1/3], Positive[ArcSin[2]], \
+          Element[(-1)^(1/3), Reals], Element[ArcSin[2], Complexes]}"
+      )
+      .unwrap(),
+      "{1 - 2*I, 2 - I, 4 - 2*I, 1 - I, 3 - 3*I, \
+       (-1/3 - (2*I)/3) + (-1)^(1/3), False, False, True}"
+    );
+  }
+
+  // Beside inexact numbers they are numericized like any exact complex
+  // number, a purely imaginary one with a zero real part of its accuracy.
+  #[test]
+  fn numericized_beside_inexact_numbers() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "InputForm[{2. Erf[I], ArcSin[2] + 1.`20, Sqrt[2] I + 1.`20 I, \
+          Mod[Erf[I], 0.5`20]}]"
+      )
+      .unwrap(),
+      "InputForm[{0. + 3.3008515175950857*I, \
+       2.5707963267948966192313216916397514421`20.41006767071018 - \
+       1.3169578969248167086250463473079684440269819714675164797685`36.5257066544988*I, \
+       0``36.40613476368698 + \
+       2.41421356237309504880168872420969807857`20.38277568533786*I, \
+       0``36.2300435046313 + \
+       0.15042575879754287602533772956136244389`19.001230951839304*I}]"
+    );
+  }
+}

@@ -646,6 +646,10 @@ fn is_member_of_domain(expr: &Expr, domain: &str) -> Option<bool> {
         {
           return Some(false);
         }
+        // Not real though it shows no `I`: `ArcSin[2]`, `(-1)^(1/3)`.
+        if crate::functions::math_ast::has_nonreal_numeric_value(expr) {
+          return Some(false);
+        }
         None
       }
     },
@@ -672,6 +676,7 @@ fn is_member_of_domain(expr: &Expr, domain: &str) -> Option<bool> {
           || crate::functions::math_ast::is_real_valued(expr)
           || crate::functions::math_ast::try_extract_complex_f64(expr)
             .is_some_and(|(re, im)| re.is_finite() && im.is_finite())
+          || crate::functions::math_ast::has_nonreal_numeric_value(expr)
         {
           Some(true)
         } else {

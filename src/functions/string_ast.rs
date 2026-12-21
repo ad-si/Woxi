@@ -10912,7 +10912,7 @@ fn format_string_form_laid_out(
           MessagePiece::Text(text)
         }
       }
-      text => text,
+      text @ MessagePiece::Text(_) => text,
     })
     .collect();
   let multi_line = pieces.iter().any(|p| match p {

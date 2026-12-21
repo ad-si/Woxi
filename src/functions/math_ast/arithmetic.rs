@@ -13165,20 +13165,25 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let args = &flat_args;
 
   // An exact numeric factor that is not real though it shows no imaginary
-  // unit (`(-1)^(1/3)`, `ArcSin[2]`) beside arbitrary-precision numbers is
-  // taken to well beyond their precision, which makes the product one
-  // complex number: `ArcSin[2] 1.`20` is `1.5707…`20 - 1.3169…`20 I`.
+  // unit (`(-1)^(1/3)`, `Erf[I]`) is numericized beside inexact numbers:
+  // beside a machine real to a machine number (`2. Erf[I]` is
+  // `0. + 3.3008…*I`), beside arbitrary-precision numbers to well beyond
+  // their precision, which makes the product one complex number:
+  // `ArcSin[2] 1.`20` is `1.5707…`20 - 1.3169…`20 I`.
+  let machine = args.iter().any(|a| matches!(a, Expr::Real(_)));
+  let least_precision = args
+    .iter()
+    .filter_map(|a| match a {
+      Expr::BigFloat(_, p) => Some(*p),
+      _ => None,
+    })
+    .reduce(f64::min);
   if args.len() >= 2
-    && !args
-      .iter()
-      .any(crate::functions::math_ast::jacobi::contains_machine_real)
-    && let Some(precision) = args
-      .iter()
-      .filter_map(|a| match a {
-        Expr::BigFloat(_, p) => Some(*p),
-        _ => None,
-      })
-      .reduce(f64::min)
+    && (machine
+      || (least_precision.is_some()
+        && !args
+          .iter()
+          .any(crate::functions::math_ast::jacobi::contains_machine_real)))
   {
     let hidden_complex = |a: &Expr| {
       !super::numeric_utils::contains_inexact_real(a)
@@ -13193,10 +13198,11 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let mut numeric = Vec::with_capacity(args.len());
       for a in args {
         numeric.push(if hidden_complex(a) {
-          crate::evaluator::evaluate_function_call_ast(
-            "N",
-            &[a.clone(), Expr::Real(2.0 * precision + 10.0)],
-          )?
+          let mut n_args = vec![a.clone()];
+          if let (false, Some(precision)) = (machine, least_precision) {
+            n_args.push(Expr::Real(2.0 * precision + 10.0));
+          }
+          crate::evaluator::evaluate_function_call_ast("N", &n_args)?
         } else {
           a.clone()
         });
@@ -19103,8 +19109,13 @@ fn sum_numericizing_exact_terms(
     return Ok(None);
   }
   // All numeric and real: the dedicated path above handles it.
+  // (An exact term can be complex without showing `I`: `ArcSin[2]`.)
   let complex = inexact.iter().any(|t| contains_imaginary_unit(t))
-    || exact.iter().any(|t| contains_imaginary_unit(t));
+    || exact.iter().any(|t| {
+      contains_imaginary_unit(t)
+        || !crate::functions::math_ast::try_eval_to_f64(t)
+          .is_some_and(f64::is_finite)
+    });
   if symbolic.is_empty() && !complex {
     return Ok(None);
   }
@@ -19122,27 +19133,58 @@ fn sum_numericizing_exact_terms(
   let least_precision = least_bigfloat_precision(&inexact_sum);
   let mut numbers = vec![inexact_sum];
   for term in exact {
+    // The accuracy of the zero real part a purely imaginary term is given.
+    let mut zero_real_accuracy = None;
     let precision = if complex {
-      let magnitude =
+      // The value, through `N` for a term that shows no `I` (`ArcSin[2]`,
+      // `Erf[I]`, `(-8)^(1/3)`).
+      let (re, im) =
         crate::functions::list_helpers_ast::sorting::expr_to_complex_parts(
           term,
         )
-        .map_or(1.0, |(re, im)| re.hypot(im));
-      least_accuracy
+        .filter(|(re, im)| re.is_finite() && im.is_finite())
+        .or_else(|| {
+          let value = crate::quietly(|| {
+            crate::functions::math_ast::n_ast(std::slice::from_ref(term))
+          })
+          .ok()?;
+          crate::functions::math_ast::try_extract_complex_float(&value)
+        })
+        .unwrap_or((1.0, 0.0));
+      let magnitude = re.hypot(im);
+      // A purely imaginary term is still tagged as a complex number, its
+      // error shared by two parts: √2 more digits than `N` gives it.
+      let pure_imaginary = re == 0.0 && im != 0.0;
+      let magnitude_digits = if magnitude > 0.0 && magnitude.is_finite() {
+        magnitude.log10()
+      } else {
+        0.0
+      };
+      let precision = least_accuracy
         + crate::functions::math_ast::numerical::MACHINE_PRECISION_DIGITS
         + 2f64.log10()
-        + if magnitude > 0.0 {
-          magnitude.log10()
+        + magnitude_digits
+        + if pure_imaginary {
+          0.5 * 2f64.log10()
         } else {
           0.0
-        }
+        };
+      if pure_imaginary {
+        zero_real_accuracy = Some(precision - magnitude_digits);
+      }
+      precision
     } else {
       least_precision.unwrap_or(least_accuracy) + 20.0
     };
-    let value = crate::functions::math_ast::n_ast(&[
+    let mut value = crate::functions::math_ast::n_ast(&[
       term.clone(),
       Expr::Real(precision),
     ])?;
+    // Its real part is a zero known to the term's accuracy:
+    // `Sqrt[2] I + 1.`20 I` is `0``36.4061… + 2.4142…`20.38*I`.
+    if let Some(accuracy) = zero_real_accuracy {
+      value = plus_ast(&[Expr::BigFloat("0".to_string(), accuracy), value])?;
+    }
     if needs_numericizing(&value) {
       return Ok(None);
     }
