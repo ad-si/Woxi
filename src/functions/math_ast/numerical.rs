@@ -2300,11 +2300,43 @@ fn wl_bigfloat_expr(
     if needed > bits {
       bf = expr_to_bigfloat(expr, (needed + 63) & !63, rm, cc)?;
     }
+    bf = wl_own_grid_value(expr, bf, precision, rm);
     bf = bf.round(fraction_bits, rm);
+  } else {
+    bf = wl_own_grid_value(expr, bf, precision, rm);
   }
   let digits = wl_fraction_digits(&bf, precision);
   let decimal = bigfloat_to_string(&bf, Some(digits), rm, cc)?;
   Ok(Expr::BigFloat(decimal, precision))
+}
+
+/// An arbitrary-precision number raised to a higher `precision` is the
+/// binary value on its own limb grid, which the higher precision shows past
+/// the decimal digits it was written with (`SetPrecision[3.7`20, 40]` is
+/// `3.6999…99941225…`). Only a number written with fewer digits than it
+/// shows is recovered that way: a full-length digit string (a computed
+/// value) need not round back to its own grid point.
+fn wl_own_grid_value(
+  expr: &Expr,
+  bf: astro_float::BigFloat,
+  precision: f64,
+  rm: astro_float::RoundingMode,
+) -> astro_float::BigFloat {
+  let Expr::BigFloat(digits, own_precision) = expr else {
+    return bf;
+  };
+  if *own_precision >= precision {
+    return bf;
+  }
+  let limbs = wl_fraction_limbs(&bf, *own_precision);
+  let (mantissa, exponent) =
+    split_compact_digits(digits).unwrap_or((digits.as_str(), 0));
+  let fraction_digits =
+    mantissa.split_once('.').map_or(0, |(_, f)| f.len() as i64) - exponent;
+  if limbs <= 0 || fraction_digits >= wl_fraction_digits(&bf, *own_precision) {
+    return bf;
+  }
+  bf.round(64 * limbs as usize, rm)
 }
 
 /// `Some(m)` when `x` is the integer `m` (and fits an `i64`).

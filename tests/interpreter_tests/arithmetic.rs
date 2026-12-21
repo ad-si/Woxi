@@ -12343,6 +12343,26 @@ mod power_overflow {
 mod set_precision {
   use woxi::interpret;
 
+  // A number written with fewer digits than it holds is the binary value on
+  // its limb grid; a higher precision shows the binary digits past the
+  // decimal ones it was written with.
+  #[test]
+  fn raising_a_literal_shows_its_binary_value() {
+    assert_eq!(
+      interpret("SetPrecision[3.7`20, 40]").unwrap(),
+      "3.699999999999999999999999999999999999999412252824588856246`40."
+    );
+    assert_eq!(
+      interpret("SetAccuracy[3.7`20, 40]").unwrap(),
+      "3.699999999999999999999999999999999999999412252824588856246`40.568201724066995"
+    );
+    assert_eq!(
+      interpret("SetPrecision[0.001`10, 40]").unwrap(),
+      "0.0009999999999999999999999999999999999986599364400625922409`40."
+    );
+    assert_eq!(interpret("SetPrecision[1.5`20, 40]").unwrap(), "1.5`40.");
+  }
+
   // Like N, SetPrecision leaves an exact rational exponent of a symbolic
   // power exact, at any precision.
   #[test]
