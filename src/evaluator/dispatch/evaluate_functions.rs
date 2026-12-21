@@ -12344,8 +12344,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     if let Some(paths) = paths {
       for path in &paths {
         if std::fs::remove_file(crate::vfs::resolve(path)).is_err() {
-          crate::emit_message(&format!(
-            "DeleteFile::fdnfnd: Directory or file \"{path}\" not found."
+          crate::emit_message(&crate::syntax::lay_out_quoted(
+            format!(
+              "DeleteFile::fdnfnd: Directory or file \"{path}\" not found."
+            ),
+            path,
           ));
           return Ok(fail_expr());
         }
@@ -12388,8 +12391,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         // paths against the current working directory so the message
         // matches exactly.
         let abs = crate::vfs::resolve(source).to_string_lossy().into_owned();
-        crate::emit_message(&format!(
-          "RenameFile::fdnfnd: Directory or file \"{abs}\" not found."
+        crate::emit_message(&crate::syntax::lay_out_quoted(
+          format!("RenameFile::fdnfnd: Directory or file \"{abs}\" not found."),
+          &abs,
         ));
         return Ok(fail_expr());
       }
@@ -12406,9 +12410,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       let to_abs =
         |p: &str| crate::vfs::resolve(p).to_string_lossy().into_owned();
       if !crate::vfs::exists(source) {
-        crate::emit_message(&format!(
-          "RenameDirectory::fdnfnd: Directory or file \"{}\" not found.",
-          to_abs(source)
+        let abs = to_abs(source);
+        crate::emit_message(&crate::syntax::lay_out_quoted(
+          format!(
+            "RenameDirectory::fdnfnd: Directory or file \"{abs}\" not found."
+          ),
+          &abs,
         ));
         return Ok(fail_expr());
       }
@@ -12468,8 +12475,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     if !crate::vfs::exists(source) {
       // Match wolframscript's message, which reports the absolute path.
       let abs = crate::vfs::resolve(source).to_string_lossy().into_owned();
-      crate::emit_message(&format!(
-        "CopyFile::fdnfnd: Directory or file \"{abs}\" not found."
+      crate::emit_message(&crate::syntax::lay_out_quoted(
+        format!("CopyFile::fdnfnd: Directory or file \"{abs}\" not found."),
+        &abs,
       ));
       return Ok(fail_expr());
     }

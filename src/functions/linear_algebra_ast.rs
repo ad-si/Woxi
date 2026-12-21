@@ -15512,8 +15512,11 @@ pub fn evaluate_fitted_model(
       Err(InterpreterError::EvaluationError(msg))
         if msg.starts_with("FittedModel: unknown property") =>
       {
-        crate::emit_message(&format!(
-          "FittedModel::elmntav: \"{prop}\" is not an available property."
+        crate::emit_message(&crate::syntax::lay_out_quoted(
+          format!(
+            "FittedModel::elmntav: \"{prop}\" is not an available property."
+          ),
+          prop,
         ));
         Ok(Expr::CurriedCall {
           func: Box::new(call("FittedModel", model_args.to_vec())),
@@ -15539,8 +15542,11 @@ pub fn evaluate_fitted_model(
         Err(InterpreterError::EvaluationError(msg))
           if msg.starts_with("FittedModel: unknown property") =>
         {
-          crate::emit_message(&format!(
-            "FittedModel::elmntav: \"{prop}\" is not an available property."
+          crate::emit_message(&crate::syntax::lay_out_quoted(
+            format!(
+              "FittedModel::elmntav: \"{prop}\" is not an available property."
+            ),
+            prop,
           ));
           return stay_unevaluated();
         }

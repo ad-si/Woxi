@@ -513,8 +513,11 @@ fn import_pdf_element(
           .collect(),
       )),
       _ => {
-        crate::emit_message(&format!(
-          "Import::noelem: The Import element \"{e}\" is not present when importing as PDF."
+        crate::emit_message(&crate::syntax::lay_out_quoted(
+          format!(
+            "Import::noelem: The Import element \"{e}\" is not present when importing as PDF."
+          ),
+          e,
         ));
         Ok(fail_expr())
       }
@@ -2654,9 +2657,12 @@ pub fn dispatch_image_functions(
       };
       // An element the format does not offer is reported and fails the import.
       let unknown_element = |element: &str, format: &str| {
-        crate::emit_message(&format!(
-          "Import::noelem: The Import element \"{element}\" is not present \
+        crate::emit_message(&crate::syntax::lay_out_quoted(
+          format!(
+            "Import::noelem: The Import element \"{element}\" is not present \
            when importing as {format}."
+          ),
+          element,
         ));
         Some(Ok(fail_expr()))
       };

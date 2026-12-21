@@ -2023,8 +2023,9 @@ pub fn dispatch_io_functions(
       // Resolve relative paths against the virtual working directory.
       let resolved = crate::vfs::resolve(&filename);
       let Ok(content) = std::fs::read_to_string(&resolved) else {
-        crate::emit_message_to_stdout(&format!(
-          "StringTemplate::fnfnd: File \"{filename}\" not found."
+        crate::emit_message_to_stdout(&crate::syntax::lay_out_quoted(
+          format!("StringTemplate::fnfnd: File \"{filename}\" not found."),
+          &filename,
         ));
         return Some(Ok(fail_expr()));
       };
@@ -2060,8 +2061,9 @@ pub fn dispatch_io_functions(
           if let Ok(c) = std::fs::read_to_string(&resolved) {
             c
           } else {
-            crate::emit_message_to_stdout(&format!(
-              "XMLTemplate::fnfnd: File \"{filename}\" not found."
+            crate::emit_message_to_stdout(&crate::syntax::lay_out_quoted(
+              format!("XMLTemplate::fnfnd: File \"{filename}\" not found."),
+              &filename,
             ));
             return Some(Ok(fail_expr()));
           }
@@ -4602,8 +4604,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         return Some(Ok(unevaluated("FileDate", args)));
       };
       if !crate::vfs::exists(name) {
-        crate::emit_message(&format!(
-          "FileDate::fdnfnd: Directory or file \"{name}\" not found."
+        crate::emit_message(&crate::syntax::lay_out_quoted(
+          format!("FileDate::fdnfnd: Directory or file \"{name}\" not found."),
+          name,
         ));
       }
       return Some(Ok(unevaluated("FileDate", args)));
@@ -4728,8 +4731,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           return unevaluated();
         }
         _ => {
-          crate::emit_message(&format!(
-            "FileSize::fdnfnd: Directory or file \"{name}\" not found."
+          crate::emit_message(&crate::syntax::lay_out_quoted(
+            format!(
+              "FileSize::fdnfnd: Directory or file \"{name}\" not found."
+            ),
+            &name,
           ));
           return unevaluated();
         }
@@ -4747,8 +4753,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           return Some(Ok(Expr::Integer(meta.len() as i128)));
         }
         _ => {
-          crate::emit_message(&format!(
-            "FileByteCount::fdnfnd: Directory or file \"{name}\" not found."
+          crate::emit_message(&crate::syntax::lay_out_quoted(
+            format!(
+              "FileByteCount::fdnfnd: Directory or file \"{name}\" not found."
+            ),
+            name,
           ));
           return Some(Ok(fail_expr()));
         }
@@ -4765,8 +4774,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       if let Ok(p) = crate::utils::canonicalize(name) {
         return Some(Ok(Expr::String(p.to_string_lossy().into_owned())));
       }
-      crate::emit_message(&format!(
-        "AbsoluteFileName::fdnfnd: Directory or file \"{name}\" not found."
+      crate::emit_message(&crate::syntax::lay_out_quoted(
+        format!(
+          "AbsoluteFileName::fdnfnd: Directory or file \"{name}\" not found."
+        ),
+        name,
       ));
       return Some(Ok(fail_expr()));
     }

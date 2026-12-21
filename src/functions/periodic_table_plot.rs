@@ -278,9 +278,12 @@ fn parse_highlights(first: Option<&Expr>) -> HighlightSpec {
             return HighlightSpec::Phase;
           }
           if resolve_atomic_number(other).is_some() {
-            crate::emit_message_to_stdout(&format!(
-              "PeriodicTablePlot::elmntav: \"{s}\" is not an available \
+            crate::emit_message_to_stdout(&crate::syntax::lay_out_quoted(
+              format!(
+                "PeriodicTablePlot::elmntav: \"{s}\" is not an available \
                \"Element\" property."
+              ),
+              s,
             ));
           }
           HighlightSpec::Unevaluated

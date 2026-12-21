@@ -808,9 +808,12 @@ const WL_PROPERTIES: &[&str] = &[
 /// The `head::notprop` message of a curated-data function asked for a
 /// property it does not have.
 pub(crate) fn emit_notprop(head: &str, prop: &str) {
-  crate::emit_message(&format!(
-    "{head}::notprop: \"{prop}\" is not a known property for {head}. Use \
+  crate::emit_message(&crate::syntax::lay_out_quoted(
+    format!(
+      "{head}::notprop: \"{prop}\" is not a known property for {head}. Use \
      {head}[\"Properties\"] for a list of properties."
+    ),
+    prop,
   ));
 }
 

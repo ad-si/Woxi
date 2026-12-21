@@ -3239,6 +3239,28 @@ pub fn interpret(input: &str) -> Result<String, InterpreterError> {
   with_entry_stack(|| interpret_on_stack(input))
 }
 
+thread_local! {
+  /// Set while a script runs whose final value is discarded: that value is
+  /// then not formatted either, so formatting-time messages
+  /// (`StringForm::sfr`) are not emitted for it, as with `wolframscript -file`.
+  static DISCARD_FINAL_VALUE: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// [`interpret`] for a script whose final value is not shown.
+pub fn interpret_discarding_result(
+  input: &str,
+) -> Result<(), InterpreterError> {
+  struct Reset(bool);
+  impl Drop for Reset {
+    fn drop(&mut self) {
+      DISCARD_FINAL_VALUE.set(self.0);
+    }
+  }
+  let _reset = Reset(DISCARD_FINAL_VALUE.replace(true));
+  interpret(input).map(|_| ())
+}
+
 /// Line numbers of ascending positions in a source text. Each is counted on
 /// from the one before; pest's `line_col` starts over at the beginning of the
 /// text, which adds up over the statements of a long file.
@@ -3941,7 +3963,9 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
   let last_result: Option<String> = match last_result {
     None => None,
     Some(StmtOutcome::Text(s)) => Some(s),
-    Some(StmtOutcome::Display(_)) if trailing_semicolon => {
+    Some(StmtOutcome::Display(_))
+      if trailing_semicolon || (depth == 0 && DISCARD_FINAL_VALUE.get()) =>
+    {
       Some("\0".to_string())
     }
     Some(StmtOutcome::Display(result_expr)) => {

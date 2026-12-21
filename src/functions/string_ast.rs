@@ -154,8 +154,11 @@ fn string_take_drop_message(fname: &str, from: i128, to: i128, s: &str) {
   } else {
     ("drop", "drop")
   };
-  crate::emit_message(&format!(
-    "{fname}::{tag}: Cannot {verb} positions {from} through {to} in \"{s}\"."
+  crate::emit_message(&crate::syntax::lay_out_quoted(
+    format!(
+      "{fname}::{tag}: Cannot {verb} positions {from} through {to} in \"{s}\"."
+    ),
+    s,
   ));
 }
 
@@ -10950,12 +10953,15 @@ fn slot_pieces<'a>(
           result.push('`');
           result.push('`');
           if warn {
-            crate::emit_message(&format!(
-              "StringForm::sfr: Item {} requested in \"{}\" out of \
-               range; {} items available.",
-              idx,
+            crate::emit_message(&crate::syntax::lay_out_quoted(
+              format!(
+                "StringForm::sfr: Item {} requested in \"{}\" out of \
+                 range; {} items available.",
+                idx,
+                template,
+                values.len()
+              ),
               template,
-              values.len()
             ));
           }
         }
@@ -10989,12 +10995,15 @@ fn slot_pieces<'a>(
           result.extend(chars[num_start..end].iter());
           result.push('`');
           if warn {
-            crate::emit_message(&format!(
-              "StringForm::sfr: Item {} requested in \"{}\" out of \
-               range; {} items available.",
-              signed,
+            crate::emit_message(&crate::syntax::lay_out_quoted(
+              format!(
+                "StringForm::sfr: Item {} requested in \"{}\" out of \
+                 range; {} items available.",
+                signed,
+                template,
+                values.len()
+              ),
               template,
-              values.len()
             ));
           }
         }
@@ -11646,8 +11655,9 @@ fn to_expression_syntax_error(
   // source the reader rejects is a syntax error even though the grammar
   // happily takes the escape as a token.
   if let Some(escape) = crate::syntax::double_escaped_box_escape(&normalized) {
-    return Some(format!(
-      "{symbol}::sntx: Invalid syntax in or before \"{escape}\"."
+    return Some(crate::syntax::lay_out_quoted(
+      format!("{symbol}::sntx: Invalid syntax in or before \"{escape}\"."),
+      &escape,
     ));
   }
   // The program grammar accepts it -> syntactically valid.
@@ -11680,8 +11690,9 @@ fn to_expression_syntax_error(
     ))
   } else {
     let snippet = preprocessed[offset..].trim();
-    Some(format!(
-      "{symbol}::sntx: Invalid syntax in or before \"{snippet}\"."
+    Some(crate::syntax::lay_out_quoted(
+      format!("{symbol}::sntx: Invalid syntax in or before \"{snippet}\"."),
+      snippet,
     ))
   }
 }
@@ -13339,9 +13350,12 @@ pub fn string_replace_part_ast(
   // A span the string does not have is reported and the call left alone; it
   // used to raise a hard error, which took the whole evaluation down.
   let repart = |m: i128, n: i128| {
-    crate::emit_message(&format!(
-      "StringReplacePart::repart: Cannot replace positions {m} through {n} in \
+    crate::emit_message(&crate::syntax::lay_out_quoted(
+      format!(
+        "StringReplacePart::repart: Cannot replace positions {m} through {n} in \
        \"{s}\"."
+      ),
+      &s,
     ));
   };
 
@@ -16007,9 +16021,12 @@ fn is_corrupt_compressed(e: &InterpreterError) -> bool {
 /// `Uncompress::corrupt` for a string that holds no compressed expression;
 /// the call stays unevaluated.
 fn uncompress_corrupt(s: &str, args: &[Expr]) -> Expr {
-  crate::emit_message(&format!(
-    "Uncompress::corrupt: Compressed data \"{s}\" is corrupt and does not \
+  crate::emit_message(&crate::syntax::lay_out_quoted(
+    format!(
+      "Uncompress::corrupt: Compressed data \"{s}\" is corrupt and does not \
      represent an expression."
+    ),
+    s,
   ));
   unevaluated("Uncompress", args)
 }
@@ -16024,9 +16041,12 @@ pub fn compressed_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match &evaluated {
     Expr::String(s) => match decompress_to_expr(s) {
       Err(e) if is_corrupt_compressed(&e) => {
-        crate::emit_message(&format!(
-          "CompressedData::corrupt: Compressed data \"{s}\" is corrupt and \
+        crate::emit_message(&crate::syntax::lay_out_quoted(
+          format!(
+            "CompressedData::corrupt: Compressed data \"{s}\" is corrupt and \
            does not represent an expression."
+          ),
+          s,
         ));
         Ok(unevaluated("CompressedData", args))
       }

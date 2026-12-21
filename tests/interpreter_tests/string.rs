@@ -17570,3 +17570,30 @@ mod string_split_empty_delimiter {
     );
   }
 }
+
+mod multi_line_strings_in_messages {
+  use super::*;
+
+  // A quoted multi-line string is laid out as a block: the closing quote
+  // stays on the first line, the other lines are indented to its column.
+  #[test]
+  fn quoted_string_block() {
+    clear_state();
+    interpret(r#"StringTake["ab\nc", {9}]"#).unwrap();
+    let msgs = woxi::get_captured_messages_raw();
+    assert!(
+      msgs.iter().any(|m| m
+        == "StringTake::take: Cannot take positions 9 through 9 in \"ab\".\n\
+            \x20                                                       c"),
+      "got {msgs:?}"
+    );
+    interpret(r#"Symbol["a\nb"]"#).unwrap();
+    let msgs = woxi::get_captured_messages_raw();
+    assert!(
+      msgs.iter().any(|m| m.starts_with(
+        "Symbol::symname: The string \"a\" cannot be used for a symbol name."
+      ) && m.ends_with("\n                             b")),
+      "got {msgs:?}"
+    );
+  }
+}

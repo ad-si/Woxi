@@ -1465,8 +1465,11 @@ fn writable_symbols(head: &str, args: &[Expr]) -> Vec<String> {
     Expr::String(pattern) => {
       let names = crate::evaluator::contexts::names_matching(pattern);
       if names.is_empty() && head == "Remove" {
-        crate::emit_message(&format!(
-          "Remove::rmnsm: There are no symbols matching \"{pattern}\"."
+        crate::emit_message(&crate::syntax::lay_out_quoted(
+          format!(
+            "Remove::rmnsm: There are no symbols matching \"{pattern}\"."
+          ),
+          pattern,
         ));
       }
       symbols.extend(

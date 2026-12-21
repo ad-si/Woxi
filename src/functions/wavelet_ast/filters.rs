@@ -861,8 +861,11 @@ fn single_filter_result(
       filters.primal_lo_exact.as_ref().map(highpass_from_exact),
     ),
     _ => {
-      crate::emit_message(&format!(
-        "WaveletFilterCoefficients::invspec: \"{kind}\" is not a valid filter specification."
+      crate::emit_message(&crate::syntax::lay_out_quoted(
+        format!(
+          "WaveletFilterCoefficients::invspec: \"{kind}\" is not a valid filter specification."
+        ),
+        kind,
       ));
       return unevaluated("WaveletFilterCoefficients", orig_args);
     }

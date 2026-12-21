@@ -22408,6 +22408,26 @@ pub fn format_message_with_expr(
   ])
 }
 
+/// A message quoting the string `s` as `"s"`, with a multi-line `s` laid
+/// out as a block the way the kernel lays out every message argument: the
+/// closing quote stays on the first line and the other lines are indented
+/// to the string's column (`Symbol["a\nb"]`).
+pub fn lay_out_quoted(message: String, s: &str) -> String {
+  let quoted = format!("\"{s}\"");
+  if !s.contains('\n') {
+    return message;
+  }
+  let Some(at) = message.find(&quoted) else {
+    return message;
+  };
+  let string = Expr::String(s.to_string());
+  format_message_pieces(&[
+    MessagePiece::Text(format!("{}\"", &message[..at])),
+    MessagePiece::Expr(&string),
+    MessagePiece::Text(format!("\"{}", &message[at + quoted.len()..])),
+  ])
+}
+
 /// A run of message text or an expression embedded in it.
 #[derive(Clone)]
 pub enum MessagePiece<'a> {

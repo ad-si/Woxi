@@ -16004,10 +16004,13 @@ pub fn rasterize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ))
       }
       _ => {
-        crate::emit_message(&format!(
-          "Rasterize::elmntavl: \"{elem}\" is not an available element. \
+        crate::emit_message(&crate::syntax::lay_out_quoted(
+          format!(
+            "Rasterize::elmntavl: \"{elem}\" is not an available element. \
            Possible elements include \"BoundingBox\", \"Data\", \
            \"Graphics\", \"RasterSize\", \"Regions\", and \"Image\"."
+          ),
+          elem,
         ));
         Ok(Expr::Identifier("$Failed".into()))
       }

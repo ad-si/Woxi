@@ -917,14 +917,17 @@ pub fn classify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     method = "LogisticRegression".to_string();
   }
   if !METHODS.contains(&method.as_str()) {
-    crate::emit_message(&format!(
-      "Classify::bdmtd: Value of option Method -> \"{method}\" is not \
+    crate::emit_message(&crate::syntax::lay_out_quoted(
+      format!(
+        "Classify::bdmtd: Value of option Method -> \"{method}\" is not \
        Automatic or one of {}.",
-      METHODS
-        .iter()
-        .map(|m| format!("\"{m}\""))
-        .collect::<Vec<_>>()
-        .join(", ")
+        METHODS
+          .iter()
+          .map(|m| format!("\"{m}\""))
+          .collect::<Vec<_>>()
+          .join(", ")
+      ),
+      &method,
     ));
     return Ok(unevaluated("Classify", args));
   }

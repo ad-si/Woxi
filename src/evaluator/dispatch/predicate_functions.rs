@@ -815,10 +815,13 @@ pub fn dispatch_predicate_functions(
         };
         let body = name.strip_prefix('`').unwrap_or(name);
         if !body.split('`').all(valid_segment) {
-          crate::emit_message(&format!(
-            "Symbol::symname: The string \"{name}\" cannot be used for a \
+          crate::emit_message(&crate::syntax::lay_out_quoted(
+            format!(
+              "Symbol::symname: The string \"{name}\" cannot be used for a \
              symbol name. A symbol name must start with a letter followed by \
              letters and numbers."
+            ),
+            name,
           ));
           return Some(Ok(unevaluated("Symbol", args)));
         }

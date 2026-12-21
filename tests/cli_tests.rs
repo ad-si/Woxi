@@ -1358,3 +1358,17 @@ fn eval_output_into_closed_pipe_with_sigpipe_blocked() {
   let stderr = String::from_utf8_lossy(&output.stderr);
   assert!(!stderr.contains("panicked"), "stderr={stderr}");
 }
+
+#[test]
+fn run_does_not_format_the_final_value() {
+  // The final value of a script is discarded unformatted, so a message
+  // that only formatting emits (`StringForm::sfr`) does not appear, as with
+  // `wolframscript -file`.
+  let script = "Print[7]\nStringForm[\"c`3`\", 1]\n";
+  let path = std::env::temp_dir().join("woxi_cli_run_final_value.wls");
+  std::fs::write(&path, script).expect("write temp script");
+  let (stdout, stderr, ok) = run_file(&path);
+  let _ = std::fs::remove_file(&path);
+  assert!(ok, "woxi run failed: stderr={stderr}");
+  assert_eq!(stdout, "7\n");
+}

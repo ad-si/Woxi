@@ -59,12 +59,10 @@ fn run_script_file(absolute_path: &std::path::Path) {
     run_notebook(&content);
   } else {
     let code = without_shebang(&content);
-    match interpret(&code) {
-      Ok(_result) => {
-        // Suppress automatic output of the final expression value when
-        // running a script file.  Side-effects (Print[…]) have already
-        // been written by the interpreter itself.
-      }
+    // The final value of a script file is neither shown nor formatted.
+    // Side-effects (Print[…]) have already been written by the interpreter.
+    match woxi::interpret_discarding_result(&code) {
+      Ok(()) => {}
       Err(e) => {
         eprintln!("Error interpreting file: {e}");
         if let Some(trace) = woxi::take_error_trace() {
