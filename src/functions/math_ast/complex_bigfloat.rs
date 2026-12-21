@@ -356,3 +356,59 @@ fn atan2(y: &BigFloat, x: &BigFloat, w: usize, cc: &mut Consts) -> BigFloat {
     base.add(&pi, w, RM)
   }
 }
+
+impl Cbf {
+  /// `Gamma[z]` to about `w` bits, by Spouge's approximation
+  /// `Gamma[z + 1] = (z + a)^(z + 1/2) e^-(z + a)
+  ///   (c0 + Sum[c_k / (z + k), {k, a - 1}])`
+  /// with `a ≈ 0.4 w` (relative error below `(2 Pi)^-a`), and the
+  /// reflection `Gamma[z] Gamma[1 - z] = Pi / Sin[Pi z]` left of `1/2`.
+  /// NaN at a pole.
+  pub(crate) fn gamma(&self, w: usize, cc: &mut Consts) -> Cbf {
+    let half = BigFloat::from_f64(0.5, w);
+    if self.re < half {
+      // Gamma[z] = Pi / (Sin[Pi z] Gamma[1 - z]).
+      let pi = cc.pi(w + 64, RM);
+      let one = Cbf::from_f64((1.0, 0.0), w);
+      let s = Cbf::real(pi.clone(), w).mul(self, w + 64).sin(w + 64, cc);
+      if s.is_zero() {
+        return Cbf::nan();
+      }
+      let g = one.sub(self, w + 64).gamma(w, cc);
+      return Cbf::real(pi, w).div(&s.mul(&g, w + 64), w);
+    }
+    // The coefficients alternate and grow to about e^a: work with that
+    // many extra bits.
+    let a = (w as f64 * 0.42).ceil() as i64 + 4;
+    let wp = w + (a as f64 * std::f64::consts::LOG2_E * 1.5) as usize + 64;
+    let z = self.sub(&Cbf::from_f64((1.0, 0.0), wp), wp);
+    let af = BigFloat::from_i64(a, wp);
+    let two_pi = cc.pi(wp, RM).mul(&BigFloat::from_i32(2, wp), wp, RM);
+    // c0 = Sqrt[2 Pi]
+    let mut sum = Cbf::real(two_pi.sqrt(wp, RM), wp);
+    // c_k = (-1)^(k-1) / (k-1)! (a - k)^(k - 1/2) e^(a - k)
+    let mut factorial = BigFloat::from_i32(1, wp);
+    for k in 1..a {
+      if k > 1 {
+        factorial = factorial.mul(&BigFloat::from_i64(k - 1, wp), wp, RM);
+      }
+      let base = af.sub(&BigFloat::from_i64(k, wp), wp, RM);
+      let power = base
+        .ln_fast(wp, RM, cc)
+        .mul(&BigFloat::from_f64(k as f64 - 0.5, wp), wp, RM)
+        .add(&base, wp, RM)
+        .exp_fast(wp, RM, cc);
+      let mut c = power.div(&factorial, wp, RM);
+      if k % 2 == 0 {
+        c = c.neg();
+      }
+      let denominator = z.add(&Cbf::from_f64((k as f64, 0.0), wp), wp);
+      sum = sum.add(&Cbf::real(c, wp).div(&denominator, wp), wp);
+    }
+    let za = z.add(&Cbf::real(af, wp), wp);
+    let exponent = z.add(&Cbf::from_f64((0.5, 0.0), wp), wp);
+    // (z + a)^(z + 1/2) e^-(z + a)
+    let prefactor = exponent.mul(&za.ln(wp, cc), wp).sub(&za, wp).exp(wp, cc);
+    prefactor.mul(&sum, w)
+  }
+}

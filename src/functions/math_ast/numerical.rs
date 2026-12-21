@@ -4762,6 +4762,83 @@ fn expr_to_complex_bigfloat(
         };
         expr_to_complex_bigfloat(&rewritten, bits, rm, cc)
       }
+      // The reciprocal functions and the remaining inverse functions by
+      // their principal-value formulas.
+      "Sec" | "Csc" | "Cot" | "Sech" | "Csch" | "Coth" if args.len() == 1 => {
+        let base = match name.as_str() {
+          "Sec" => "Cos",
+          "Csc" => "Sin",
+          "Cot" => "Tan",
+          "Sech" => "Cosh",
+          "Csch" => "Sinh",
+          _ => "Tanh",
+        };
+        let rewritten = crate::helpers::pow(
+          Expr::FunctionCall {
+            name: base.to_string(),
+            args: vec![args[0].clone()].into(),
+          },
+          Expr::Integer(-1),
+        );
+        expr_to_complex_bigfloat(&rewritten, bits, rm, cc)
+      }
+      "ArcTan" | "ArcTanh" | "ArcSinh" if args.len() == 1 => {
+        let z = args[0].clone();
+        let i = || Expr::Identifier("I".to_string());
+        let log = |e: Expr| Expr::FunctionCall {
+          name: "Log".to_string(),
+          args: vec![e].into(),
+        };
+        let half = || Expr::FunctionCall {
+          name: "Rational".to_string(),
+          args: vec![Expr::Integer(1), Expr::Integer(2)].into(),
+        };
+        // (Log[1 + w] - Log[1 - w]) / 2: ArcTanh[w].
+        let arctanh = |w: Expr| {
+          times(vec![
+            half(),
+            plus(vec![
+              log(plus(vec![Expr::Integer(1), w.clone()])),
+              times(vec![
+                Expr::Integer(-1),
+                log(plus(vec![
+                  Expr::Integer(1),
+                  times(vec![Expr::Integer(-1), w]),
+                ])),
+              ]),
+            ]),
+          ])
+        };
+        let rewritten = match name.as_str() {
+          // ArcTan[z] = -I ArcTanh[I z].
+          "ArcTan" => {
+            times(vec![Expr::Integer(-1), i(), arctanh(times(vec![i(), z]))])
+          }
+          "ArcTanh" => arctanh(z),
+          _ => log(plus(vec![
+            z.clone(),
+            Expr::FunctionCall {
+              name: "Sqrt".to_string(),
+              args: vec![plus(vec![
+                Expr::Integer(1),
+                crate::helpers::pow(z, Expr::Integer(2)),
+              ])]
+              .into(),
+            },
+          ])),
+        };
+        expr_to_complex_bigfloat(&rewritten, bits, rm, cc)
+      }
+      "Erf" | "Erfc" if args.len() == 1 => {
+        let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
+        let (re, im) = complex_erf_bigfloat(&a, &b, bits, rm, cc)?;
+        if name == "Erfc" {
+          let one = astro_float::BigFloat::from_i32(1, bits);
+          Ok((one.sub(&re, bits, rm), im.neg()))
+        } else {
+          Ok((re, im))
+        }
+      }
       "InverseJacobiDN" | "InverseJacobiND" => {
         elliptic_first_kind_bigfloat(name, args, bits, rm, cc)
       }
@@ -4771,6 +4848,17 @@ fn expr_to_complex_bigfloat(
       "ExpIntegralEi" if args.len() == 1 => {
         let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
         Ok(complex_exp_integral_ei(&a, &b, bits, rm, cc))
+      }
+      "Gamma" if args.len() == 1 => {
+        let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
+        let g = super::complex_bigfloat::Cbf::new(a, b).gamma(bits, cc);
+        if g.is_finite() {
+          Ok((g.re, g.im))
+        } else {
+          Err(InterpreterError::EvaluationError(
+            "N: Gamma has a pole here".into(),
+          ))
+        }
       }
       "ExpIntegralE" | "LogIntegral" | "Gamma" | "PolyLog" => {
         exp_integral_family_bigfloat(name, args, bits, rm, cc)
@@ -4789,6 +4877,74 @@ fn expr_to_complex_bigfloat(
       expr_to_string(expr)
     ))),
   }
+}
+
+/// `Erf[a + b I]` by its Maclaurin series
+/// `2/Sqrt[Pi] Sum[(-1)^n z^(2n+1) / (n! (2n+1))]`, which converges
+/// everywhere; its terms grow to about `e^|z|^2` before they shrink, so the
+/// sum is formed with that many extra bits. Arguments too large for the
+/// series are refused.
+fn complex_erf_bigfloat(
+  a: &astro_float::BigFloat,
+  b: &astro_float::BigFloat,
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Result<(astro_float::BigFloat, astro_float::BigFloat), InterpreterError> {
+  use astro_float::BigFloat;
+  let refuse = || {
+    InterpreterError::EvaluationError(
+      "Erf: argument too large for the series".into(),
+    )
+  };
+  let x = bigfloat_to_f64_approx(a).ok_or_else(refuse)?;
+  let y = bigfloat_to_f64_approx(b).ok_or_else(refuse)?;
+  let r2 = x * x + y * y;
+  if !r2.is_finite() || r2 > 1.0e4 {
+    return Err(refuse());
+  }
+  let work = bits + (r2 * std::f64::consts::LOG2_E).ceil() as usize + 64;
+  let (a, b) = (a.clone(), b.clone());
+  // z^2
+  let z2r = a.mul(&a, work, rm).sub(&b.mul(&b, work, rm), work, rm);
+  let z2i = a
+    .mul(&b, work, rm)
+    .mul(&BigFloat::from_i32(2, work), work, rm);
+  // term_n = (-1)^n z^(2n+1) / n!, summed as term_n / (2n + 1).
+  let (mut tr, mut ti) = (a.clone(), b.clone());
+  let (mut sr, mut si) = (a, b);
+  let threshold = -(work as i64) - 8;
+  for n in 1..=1_000_000_i64 {
+    // term *= -z^2 / n
+    let nr = tr
+      .mul(&z2r, work, rm)
+      .sub(&ti.mul(&z2i, work, rm), work, rm);
+    let ni = tr
+      .mul(&z2i, work, rm)
+      .add(&ti.mul(&z2r, work, rm), work, rm);
+    let neg_n = BigFloat::from_i64(-n, work);
+    tr = nr.div(&neg_n, work, rm);
+    ti = ni.div(&neg_n, work, rm);
+    let odd = BigFloat::from_i64(2 * n + 1, work);
+    sr = sr.add(&tr.div(&odd, work, rm), work, rm);
+    si = si.add(&ti.div(&odd, work, rm), work, rm);
+    // A zero part has no size (bf_exponent would call it 2^0).
+    let exponent = |x: &BigFloat| {
+      if x.is_zero() {
+        i64::MIN / 4
+      } else {
+        bf_exponent(x)
+      }
+    };
+    let size = exponent(&tr).max(exponent(&ti));
+    let sum_size = exponent(&sr).max(exponent(&si));
+    if (tr.is_zero() && ti.is_zero()) || size - sum_size < threshold {
+      break;
+    }
+  }
+  let pi = cc.pi(work, rm);
+  let scale = BigFloat::from_i32(2, work).div(&pi.sqrt(work, rm), work, rm);
+  Ok((sr.mul(&scale, bits, rm), si.mul(&scale, bits, rm)))
 }
 
 /// `EllipticK[m]`, `EllipticF[phi, m]` or `InverseJacobi<pq>[x, m]` with real
@@ -12686,6 +12842,9 @@ fn complex_error_model(name: &str) -> Option<ComplexErrorModel> {
       Some(ComplexErrorModel::Jacobian)
     }
     "Log" => Some(ComplexErrorModel::Isotropic),
+    "Tan" | "Cot" | "Sec" | "Csc" | "Tanh" | "Coth" | "Sech" | "Csch"
+    | "ArcSin" | "ArcCos" | "ArcTan" | "ArcSinh" | "ArcCosh" | "ArcTanh"
+    | "Gamma" | "Erf" | "Erfc" => Some(ComplexErrorModel::Jacobian),
     _ => None,
   }
 }
@@ -12771,6 +12930,9 @@ pub(crate) fn bigfloat_complex_function(
   arg: &Expr,
 ) -> Option<Result<Expr, InterpreterError>> {
   use astro_float::RoundingMode;
+  if let Some(result) = bigfloat_complex_by_parts(name, arg) {
+    return Some(result);
+  }
   let model = complex_error_model(name)?;
   let (re, im) = bigfloat_complex_parts(arg)?;
   let (acc_x, acc_y) = (part_accuracy(&re), part_accuracy(&im));
@@ -12796,19 +12958,28 @@ pub(crate) fn bigfloat_complex_function(
     return None;
   }
 
-  // f' at the argument, to machine accuracy.
-  let var = "System`$WoxiComplexArgument";
-  let derivative = crate::functions::calculus_ast::d_ast(&[
-    Expr::FunctionCall {
-      name: name.to_string(),
-      args: vec![Expr::Identifier(var.into())].into(),
-    },
-    Expr::Identifier(var.into()),
-  ])
-  .ok()?;
-  let derivative = crate::syntax::substitute_variable(&derivative, var, arg);
-  let (a, b) = expr_to_complex_bigfloat(&derivative, 128, rm, &mut cc).ok()?;
-  let (a, b) = (bigfloat_to_f64_approx(&a)?, bigfloat_to_f64_approx(&b)?);
+  // f' at the argument, to machine accuracy: the central difference
+  // (f(z + h) - f(z - h)) / 2h with h = 10^-25, computed at 256 bits, is off
+  // by about h^2.
+  let shifted = |sign: i128| Expr::FunctionCall {
+    name: name.to_string(),
+    args: vec![plus(vec![
+      arg.clone(),
+      times(vec![
+        Expr::Integer(sign),
+        crate::helpers::pow(Expr::Integer(10), Expr::Integer(-25)),
+      ]),
+    ])]
+    .into(),
+  };
+  let (ur, ui) =
+    expr_to_complex_bigfloat(&shifted(1), 256, rm, &mut cc).ok()?;
+  let (lr, li) =
+    expr_to_complex_bigfloat(&shifted(-1), 256, rm, &mut cc).ok()?;
+  let difference = |hi: &astro_float::BigFloat, lo: &astro_float::BigFloat| {
+    bigfloat_to_f64_approx(&hi.sub(lo, 256, rm)).map(|d| d * 0.5e25)
+  };
+  let (a, b) = (difference(&ur, &lr)?, difference(&ui, &li)?);
   if !a.is_finite() || !b.is_finite() {
     return None;
   }
@@ -12818,9 +12989,13 @@ pub(crate) fn bigfloat_complex_function(
     _ => f64::INFINITY,
   };
   let (acc_u, acc_v) = match model {
+    // A part no error reaches (the real part of an odd function at a
+    // purely imaginary argument) is exact.
     ComplexErrorModel::Jacobian => (
-      crate::combined_error_digits([term(a, acc_x), term(b, acc_y)])?,
-      crate::combined_error_digits([term(b, acc_x), term(a, acc_y)])?,
+      crate::combined_error_digits([term(a, acc_x), term(b, acc_y)])
+        .unwrap_or(f64::INFINITY),
+      crate::combined_error_digits([term(b, acc_x), term(a, acc_y)])
+        .unwrap_or(f64::INFINITY),
     ),
     ComplexErrorModel::Isotropic => {
       // -log10(|f'| √(e_x² + e_y²) / √2).
@@ -12835,6 +13010,56 @@ pub(crate) fn bigfloat_complex_function(
   Some(complex_bigfloat_with_accuracies(
     &u, &v, acc_u, acc_v, &mut cc,
   ))
+}
+
+/// The functions wolframscript evaluates at an arbitrary-precision complex
+/// argument from simpler ones, so their precision tags are those of the
+/// steps: the reciprocal functions are `1/Cos[z]`, `1/Tan[z]`, …, and
+/// `Tan[x + y I]` is `(Sin[2x] + I Sinh[2y]) / (Cos[2x] + Cosh[2y])` in
+/// real arithmetic.
+fn bigfloat_complex_by_parts(
+  name: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let call1 = |head: &str, e: Expr| Expr::FunctionCall {
+    name: head.to_string(),
+    args: vec![e].into(),
+  };
+  let reciprocal_of = match name {
+    "Sec" => Some("Cos"),
+    "Csc" => Some("Sin"),
+    "Cot" => Some("Tan"),
+    "Sech" => Some("Cosh"),
+    "Csch" => Some("Sinh"),
+    "Coth" => Some("Tanh"),
+    _ => None,
+  };
+  if reciprocal_of.is_none() && name != "Tan" {
+    return None;
+  }
+  let (x, y) = bigfloat_complex_parts(arg)?;
+  let rewritten = if let Some(base) = reciprocal_of {
+    crate::helpers::pow(call1(base, arg.clone()), Expr::Integer(-1))
+  } else if is_numeric_zero_leaf(&x) && !matches!(x, Expr::BigFloat(..)) {
+    // Tan[y I] = I Tanh[y].
+    times(vec![Expr::Identifier("I".to_string()), call1("Tanh", y)])
+  } else {
+    let twice = |e: &Expr| times(vec![Expr::Integer(2), e.clone()]);
+    times(vec![
+      plus(vec![
+        call1("Sin", twice(&x)),
+        times(vec![
+          Expr::Identifier("I".to_string()),
+          call1("Sinh", twice(&y)),
+        ]),
+      ]),
+      crate::helpers::pow(
+        plus(vec![call1("Cos", twice(&x)), call1("Cosh", twice(&y))]),
+        Expr::Integer(-1),
+      ),
+    ])
+  };
+  Some(crate::evaluator::evaluate_expr_to_expr(&rewritten))
 }
 
 /// The complex number `u + v I` whose parts have the given accuracies

@@ -2291,6 +2291,10 @@ fn unary_condition_number(name: &str, x: f64) -> Option<f64> {
     "LogGamma" => x * digamma(x) / ln_gamma(x),
     "Erf" => x * TWO_OVER_SQRT_PI * (-x * x).exp() / erf_f64(x),
     "Erfc" => x * TWO_OVER_SQRT_PI * (-x * x).exp() / (1.0 - erf_f64(x)),
+    "Erfi" => {
+      x * TWO_OVER_SQRT_PI * (x * x).exp()
+        / crate::functions::math_ast::numeric_utils::erfi_f64(x)
+    }
     // W'(x) = W/(x (1 + W)).
     "ProductLog" => 1.0 / (1.0 + lambert_w0(x)),
     _ => return None,

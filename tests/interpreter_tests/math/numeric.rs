@@ -43,6 +43,56 @@ fn assert_numeric_notation(
 mod n_arbitrary_precision {
   use super::*;
 
+  // Functions of an arbitrary-precision complex argument stay arbitrary
+  // precision; they used to fall to machine numbers.
+  #[test]
+  fn complex_arbitrary_precision_arguments() {
+    // Tan[x + y I] = (Sin[2x] + I Sinh[2y]) / (Cos[2x] + Cosh[2y]), the
+    // reciprocal functions 1/Cos[z], …: wolframscript's precision tags.
+    assert_eq!(
+      interpret(
+        "z = 2.`30 - 0.25`25 I; Round[10^9 Flatten[Map[Precision, ReIm[{Tan[z], Cot[z], Sec[z]}], {2}]]]"
+      )
+      .unwrap(),
+      "{25259797253, 24787349135, 24629794180, 24465050133, 25213927194, 24803954515}"
+    );
+    assert_eq!(
+      interpret("Tan[0.5`20 I]").unwrap(),
+      "0.46211715726000975850231848364367254873`19.881723602858166*I"
+    );
+    assert_eq!(
+      interpret(
+        "MachineNumberQ /@ {Erf[0.5`20 I], Erf[0.5`20 + 0.5`20 I], \
+          Gamma[0.5`20 I], ArcTan[0.5`20 + 0.5`20 I], Tanh[0.5`20 + 0.5`20 I], \
+          Erfi[0.5`20]}"
+      )
+      .unwrap(),
+      "{False, False, False, False, False, False}"
+    );
+  }
+
+  // N of Erf, Gamma, ArcTan, … at a complex argument.
+  #[test]
+  fn complex_special_functions_to_arbitrary_precision() {
+    assert_eq!(
+      interpret(
+        "N[Erf[1/2 + I/2], 25] // InputForm // ToString // StringTake[#, 22] &"
+      )
+      .unwrap(),
+      "0.64261291485482052831"
+    );
+    assert_eq!(
+      interpret("N[Gamma[3 + 4 I], 30] // Im // InputForm // ToString // StringTake[#, 25] &")
+        .unwrap(),
+      "-0.1725470792943001877191"
+    );
+    assert_eq!(
+      interpret("N[ArcTan[1/2 + I/2], 25] // Re // InputForm // ToString // StringTake[#, 22] &")
+        .unwrap(),
+      "0.55357435889704525150"
+    );
+  }
+
   // N lowers the precision of an arbitrary-precision complex number but
   // never raises it.
   #[test]

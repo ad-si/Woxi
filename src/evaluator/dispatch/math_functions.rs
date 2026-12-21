@@ -226,6 +226,16 @@ pub fn dispatch_math_functions(
   {
     return Some(result);
   }
+  // The same for an arbitrary-precision complex argument, which those
+  // functions' own paths would evaluate at machine precision.
+  if let [arg] = args
+    && let Some(result) =
+      crate::functions::math_ast::numerical::bigfloat_complex_function(
+        name, arg,
+      )
+  {
+    return Some(result);
+  }
   if let Some(value) =
     crate::functions::math_ast::infinite_argument_value(name, args)
   {
