@@ -20826,3 +20826,50 @@ mod arbitrary_precision_numeric_factors {
     );
   }
 }
+
+mod from_digits_symbolic_bases {
+  use super::*;
+
+  // Least significant digits first, split at the largest power of two
+  // below the count: F(low) + b^h F(high).
+  #[test]
+  fn symbol_base_splits() {
+    clear_state();
+    assert_eq!(
+      interpret("{FromDigits[{0, -2, 3, 4, 1}, x], FromDigits[{1, 1, 0, 1}, x], FromDigits[Range[8], x], FromDigits[{a, b, c, d, e}, Pi]}").unwrap(),
+      "{1 + 4*x + (3 - 2*x)*x^2, 1 + x^2*(1 + x), 8 + 7*x + x^2*(6 + 5*x) + x^4*(4 + 3*x + x^2*(2 + x)), e + d*Pi + a*Pi^4 + Pi^2*(c + b*Pi)}"
+    );
+  }
+
+  // A number base b with 1 <= |b| and |b|^n < 2^64 nests by Horner's
+  // scheme; machine integers always do, larger integers split.
+  #[test]
+  fn number_bases() {
+    clear_state();
+    assert_eq!(
+      interpret("{FromDigits[{a, b, c}, 3/2], FromDigits[{a, b, c}, 2 + I], FromDigits[{a, b, c}, I], FromDigits[{a, b, c}, 2.5], FromDigits[{a, b, c}, 1/2], FromDigits[{a, b, c}, 2^63], FromDigits[{a, b, c}, 2^21 + 1/2], FromDigits[{a, b, c}, 3*2^20 + 1/2]}").unwrap(),
+      "{(3*((3*a)/2 + b))/2 + c, (2 + I)*((2 + I)*a + b) + c, I*(I*a + b) + c, 2.5*(2.5*(0. + a) + b) + c, a/4 + b/2 + c, 85070591730234615865843651857942052864*a + 9223372036854775808*b + c, (4194305*((4194305*a)/2 + b))/2 + c, (39582431182849*a)/4 + (6291457*b)/2 + c}"
+    );
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{FromDigits[{a, b, c, d}, 0.5], FromDigits[{1, 2, 3, 4, 5}, 1/2]}"
+      )
+      .unwrap(),
+      "{0. + 0.25*(0. + 0.5*(0. + a) + b) + 0.5*(0. + c) + d, 129/16}"
+    );
+  }
+}
+
+mod named_constants_order_like_symbols {
+  use super::*;
+
+  #[test]
+  fn sum_against_power_of_constant() {
+    clear_state();
+    assert_eq!(
+      interpret("{Sort[{Pi^4, c + b Pi}], Sort[{a E^4, c + b E}], a Pi^4 + Pi^2 (c + b Pi)}").unwrap(),
+      "{{Pi^4, c + b*Pi}, {a*E^4, c + b*E}, a*Pi^4 + Pi^2*(c + b*Pi)}"
+    );
+  }
+}

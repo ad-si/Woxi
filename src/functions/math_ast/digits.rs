@@ -2547,7 +2547,9 @@ pub fn from_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // through the symbolic path, where `FromDigits[{1,2,3}, x]` is
   // `3 + 2*x + x^2`. There is nothing to reject.
   let numeric_base: Option<i128> = if args.len() == 2 {
+    // Only a machine-sized integer: a larger one is summed like a symbol.
     expr_to_i128(&args[1])
+      .filter(|b| i64::try_from(*b).is_ok_and(|b| b != i64::MIN))
   } else {
     Some(10)
   };
@@ -2614,9 +2616,12 @@ pub fn from_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&sum);
   }
 
-  // Symbolic base path: build an expanded polynomial sum in the base.
-  // For `FromDigits[{d0, d1, ..., d_{n-1}}, b]` we produce
-  //   d0*b^(n-1) + d1*b^(n-2) + ... + d_{n-2}*b + d_{n-1}.
+  // Any other base: a number b with 1 <= |b| and |b|^n < 2^64 (n digits)
+  // nests the digits by Horner's scheme from `0 b`,
+  // `FromDigits[{a, b, c}, 3/2]` being `(3*((3*a)/2 + b))/2 + c`. Otherwise
+  // the digits, least significant first, split at the largest power of two
+  // h below their count into F(low) + b^h F(high), each digit d entering as
+  // `0 b + d`: `FromDigits[{1, 1, 0, 1}, x]` is `1 + x^2*(1 + x)`.
   if numeric_base.is_none() {
     let items = match &args[0] {
       Expr::List(items) => items.clone(),
@@ -2627,25 +2632,57 @@ pub fn from_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if items.is_empty() {
       return Ok(Expr::Integer(0));
     }
-    let base_expr = args[1].clone();
-    let n = items.len();
-    let mut terms: Vec<Expr> = Vec::with_capacity(n);
-    for (i, item) in items.iter().enumerate() {
-      let power = (n - 1 - i) as i128;
-      let term = if power == 0 {
-        item.clone()
-      } else {
-        let base_pow = if power == 1 {
-          base_expr.clone()
-        } else {
-          pow(base_expr.clone(), Expr::Integer(power))
-        };
-        times(vec![item.clone(), base_pow])
-      };
-      terms.push(term);
+    let b = &args[1];
+    let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+    let zero = eval(times(vec![Expr::Integer(0), b.clone()]))?;
+    let is_number = matches!(
+      b,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    ) || crate::functions::predicate_ast::is_atomic_number(b);
+    let magnitude = is_number
+      .then(|| crate::functions::math_ast::elementary::numeric_complex_value(b))
+      .flatten()
+      .map(|(re, im)| re.hypot(im));
+    let horner = magnitude
+      // (|3/5 + 4 I/5| is 1 only up to rounding.)
+      .is_some_and(|m| m > 1.0 - 1e-12 && items.len() as f64 * m.log2() < 64.0);
+    if horner {
+      let mut acc = zero;
+      for d in &items {
+        acc = eval(plus(vec![times(vec![b.clone(), acc]), d.clone()]))?;
+      }
+      return Ok(acc);
     }
-    let sum = plus(terms);
-    return crate::evaluator::evaluate_expr_to_expr(&sum);
+    fn split(
+      low_first: &[Expr],
+      b: &Expr,
+      zero: &Expr,
+    ) -> Result<Expr, InterpreterError> {
+      let n = low_first.len();
+      if n == 1 {
+        return crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+          zero.clone(),
+          low_first[0].clone(),
+        ]));
+      }
+      let h = 1usize << (usize::BITS - 1 - (n - 1).leading_zeros());
+      let low = split(&low_first[..h], b, zero)?;
+      let high = split(&low_first[h..], b, zero)?;
+      let scale = if h == 1 {
+        b.clone()
+      } else {
+        pow(b.clone(), Expr::Integer(h as i128))
+      };
+      crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+        low,
+        times(vec![scale, high]),
+      ]))
+    }
+    let low_first: Vec<Expr> = items.iter().rev().cloned().collect();
+    return split(&low_first, b, &zero);
   }
 
   let base: i128 = numeric_base.unwrap();

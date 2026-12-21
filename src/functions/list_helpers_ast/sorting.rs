@@ -2999,6 +2999,12 @@ fn sum_terms_list(e: &Expr) -> Option<Vec<Expr>> {
   if out.len() >= 2 { Some(out) } else { None }
 }
 
+/// A symbol or a named constant (`Pi`, `E`; not `I`), which order alike
+/// in a term's degree.
+fn is_order_symbol(e: &Expr) -> bool {
+  matches!(e, Expr::Identifier(_)) || matches!(e, Expr::Constant(c) if c != "I")
+}
+
 /// The numeric exponent of a term with its literal coefficient stripped:
 /// `x` -> 1, `Sqrt[x]` -> 0.5, `x^n` -> n, `93/x` -> -1. None when the
 /// exponent is not numeric (e.g. `2^x`).
@@ -3008,13 +3014,15 @@ fn term_exponent(t: &Expr) -> Option<f64> {
   if let Some(factors) = times_factors_for_order(rest) {
     // A product of variables is not linear merely because its outer head
     // is Times. Use its total degree for the early/late sum class.
+    // A named constant counts as a symbol: `Sort[{Pi^4, c + b Pi}]` puts
+    // the power first, as with `y`.
     let degrees: Option<Vec<f64>> = factors
       .iter()
       .map(|factor| {
-        if matches!(factor, Expr::Identifier(_)) {
+        if is_order_symbol(factor) {
           Some(1.0)
         } else if let Some((base, exponent)) = power_parts(factor)
-          && matches!(base, Expr::Identifier(_))
+          && is_order_symbol(&base)
         {
           crate::functions::math_ast::try_eval_to_f64(&exponent)
         } else {
@@ -3143,12 +3151,14 @@ fn sum_lead_term_order(
   let applies = if term_exponent(lead).is_none() {
     true
   } else if let Some(factors) = times_factors_for_order(core)
-    && let Expr::Identifier(sym) =
-      &power_parts(other).map_or_else(|| other.clone(), |(base, _)| base)
+    && let sym =
+      power_parts(other).map_or_else(|| other.clone(), |(base, _)| base)
+    && is_order_symbol(&sym)
   {
     !factors.iter().any(|f| {
       let base = power_parts(f).map_or_else(|| (*f).clone(), |(b, _)| b);
-      matches!(&base, Expr::Identifier(n) if n == sym)
+      crate::syntax::expr_to_string(&base)
+        == crate::syntax::expr_to_string(&sym)
     })
   } else {
     false
