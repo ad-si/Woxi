@@ -1458,6 +1458,26 @@ all of them (tried on 42 random sums, 24 match). The digits agree. The
 differential fuzzer compares precision tags to 12 significant digits for
 this reason.
 
+### Precision tags of special functions at arbitrary-precision arguments
+
+```sh
+wolframscript -code 'Precision[Erf[0.5`20]]'                 # 19.018659808503536
+woxi eval 'Precision[Erf[0.5`20]]'                           # 20.073569188719144
+wolframscript -code 'Precision /@ ReIm[Tanh[0.5`20 + 0.5`20 I]]'  # {19.6419, 19.7932}
+woxi eval 'Precision /@ ReIm[Tanh[0.5`20 + 0.5`20 I]]'            # {19.9382, 19.7932}
+```
+
+Woxi propagates an argument's error through the first derivative (the
+condition number for a real argument, the Cauchy–Riemann Jacobian for a
+complex one). wolframscript composes the tag from the steps of its own
+algorithm, which loses about a digit for `Erf` and `Gamma` and differs for
+`Tanh`, `ArcTan`, `ArcSin` and `Gamma` at complex arguments. Where the
+steps are known Woxi follows them: `Tan[x + y I]` is
+`(Sin[2x] + I Sinh[2y]) / (Cos[2x] + Cosh[2y])` and `Sec[z]` is
+`1/Cos[z]` (likewise the other reciprocal functions), with matching tags.
+`Tanh[z]` is none of `-I Tan[I z]`, `Sinh[z]/Cosh[z]`,
+`(Exp[2z] - 1)/(Exp[2z] + 1)` or the `Tanh[x]`/`Tan[y]` addition formula.
+
 ### Precision of a huge exact plus an arbitrary-precision number
 
 ```sh
