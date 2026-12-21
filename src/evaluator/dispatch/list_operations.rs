@@ -1853,9 +1853,18 @@ fn evaluate_rebuilt_head(
   source: &Expr,
   result: Expr,
 ) -> Result<Expr, InterpreterError> {
+  // A result with the function's own head is the call returned unevaluated,
+  // unless it was rebuilt from a source with that head:
+  // `Take[Take[1, 1], 1]` is `Take[1]`, evaluated to 1.
+  let unevaluated = matches!(&result, Expr::FunctionCall { name: n, args }
+  if n == name
+    && (!matches!(source, Expr::FunctionCall { name: s, .. } if s == name)
+      || args.first().is_some_and(|first| {
+        crate::evaluator::pattern_matching::expr_equal(first, source)
+      })));
   let rebuilt = !matches!(source, Expr::List(_) | Expr::Association(_))
     && !crate::functions::predicate_ast::is_atomic_number(source)
-    && !matches!(&result, Expr::FunctionCall { name: n, .. } if n == name);
+    && !unevaluated;
   if !rebuilt || crate::evaluator::core_eval::head_holds_arguments(source) {
     return Ok(result);
   }

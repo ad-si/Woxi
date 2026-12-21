@@ -11417,7 +11417,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       .iter()
       .map(|a| {
         let s = fmt(a);
-        if matches!(a, Expr::FunctionCall { name: n, .. } if n == "Span") {
+        if span_operand_bracketed(a) {
           format!("({s})")
         } else {
           s
@@ -15998,6 +15998,14 @@ fn prefix_sign_operand(operand: &Expr, text: String) -> String {
   } else {
     text
   }
+}
+
+/// Whether an operand of `;;` (precedence 305) is bracketed in OutputForm:
+/// a nested span or any looser operator — `(a -> b) ;; 3`, `(1 ;; 2) ;; 3`,
+/// but `a + b ;; c`.
+fn span_operand_bracketed(operand: &Expr) -> bool {
+  matches!(operand, Expr::FunctionCall { name, .. } if name == "Span")
+    || bracketed_display_operand(operand, 305)
 }
 
 /// Whether an operand of a display wrapper is bracketed in its text: when it
@@ -21334,6 +21342,18 @@ fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
     return Some(TextBox::hconcat(&parts));
   }
   match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Span" && (args.len() == 2 || args.len() == 3) =>
+    {
+      let mut parts = Vec::with_capacity(2 * args.len());
+      for (i, a) in args.iter().enumerate() {
+        if i > 0 {
+          parts.push(TextBox::atom(" ;; "));
+        }
+        parts.push(paren_if(a, span_operand_bracketed(a)));
+      }
+      Some(TextBox::hconcat(&parts))
+    }
     Expr::Comparison {
       operands,
       operators,
@@ -22401,6 +22421,22 @@ pub fn format_message_with_expr(
     MessagePiece::Expr(expr),
     MessagePiece::Text(suffix.to_string()),
   ])
+}
+
+/// A message whose `{}` slots are filled, in order, with expressions laid
+/// out in 2D OutputForm: `format_message_slots("f::x: {} in {}.", &[&a, &b])`.
+pub fn format_message_slots(template: &str, exprs: &[&Expr]) -> String {
+  let mut pieces = Vec::new();
+  let mut rest = template;
+  let mut values = exprs.iter();
+  while let Some(at) = rest.find("{}") {
+    let Some(expr) = values.next() else { break };
+    pieces.push(MessagePiece::Text(rest[..at].to_string()));
+    pieces.push(MessagePiece::Expr(expr));
+    rest = &rest[at + 2..];
+  }
+  pieces.push(MessagePiece::Text(rest.to_string()));
+  format_message_pieces(&pieces)
 }
 
 /// A message quoting the string `s` as `"s"`, with a multi-line `s` laid

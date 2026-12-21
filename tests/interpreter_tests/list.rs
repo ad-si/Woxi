@@ -29074,3 +29074,157 @@ mod join_level_messages {
     );
   }
 }
+
+mod structural_ops_on_own_head {
+  use super::*;
+
+  // A call rebuilt from a subject with the function's own head is evaluated
+  // again: `Reverse[Reverse[1]]` reverses the atom `Reverse[1]` holds.
+  #[test]
+  fn rebuilt_call_is_reevaluated() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Quiet[{Reverse[Reverse[1]], Take[Take[1, 1], 1], Drop[Drop[1, 1], 1]}]"
+      )
+      .unwrap(),
+      "{Reverse[1], 1, 1}"
+    );
+    assert_eq!(
+      interpret("Quiet[NestList[Reverse, 1, 3]]").unwrap(),
+      "{1, Reverse[1], Reverse[1], Reverse[1]}"
+    );
+    assert_eq!(
+      interpret("Quiet[Take[Take[1, 1], 5]]").unwrap(),
+      "Take[Take[1, 1], 5]"
+    );
+  }
+}
+
+mod extremum_of_empty_lists {
+  use super::*;
+
+  // An empty list contributes the identity, which a number absorbs.
+  #[test]
+  fn identity_joins_the_arguments() {
+    clear_state();
+    assert_eq!(
+      interpret("{Min[{}, x], Max[{}, x, y], Min[{{}}, x], Min[{}, x, 1], Min[{}, 3], Min[{{}, {}}]}").unwrap(),
+      "{Min[x, Infinity], Max[x, y, -Infinity], Min[x, Infinity], Min[1, x], 3, Infinity}"
+    );
+  }
+
+  #[test]
+  fn with_a_complex_argument() {
+    clear_state();
+    let r = interpret_with_stdout("Max[{}, I]").unwrap();
+    assert_eq!(r.result, "Max[I, -Infinity]");
+    assert_eq!(r.warnings.len(), 2);
+  }
+}
+
+mod extremum_lists_beside_complex_numbers {
+  use super::*;
+
+  // The real numbers of a list reduce to their extreme one before the
+  // flattened call is evaluated again.
+  #[test]
+  fn list_reals_reduce_first() {
+    clear_state();
+    let r = interpret_with_stdout("Max[{1/2, 2.5}, I]").unwrap();
+    assert_eq!(r.result, "Max[I, 2.5]");
+    assert_eq!(
+      r.warnings,
+      vec!["Max::nord: Invalid comparison with I attempted."; 2]
+    );
+  }
+
+  // Min reads the canonical order backwards and meets the complex number
+  // after the list's real numbers: the whole call fails and stays.
+  #[test]
+  fn min_names_the_whole_call() {
+    clear_state();
+    let r = interpret_with_stdout("Min[{3}, I]").unwrap();
+    assert_eq!(r.result, "Min[I, {3}]");
+    assert_eq!(
+      r.warnings,
+      vec!["Min::nord: Invalid comparison with Min[I, {3}] attempted."]
+    );
+    clear_state();
+    assert_eq!(
+      interpret("Quiet[{Min[{1, 2}, x, I], Max[{-1, 2}, I]}]").unwrap(),
+      "{Min[I, x, {1, 2}], Max[I, 2]}"
+    );
+  }
+}
+
+mod pad_level_count {
+  use super::*;
+
+  // An empty list is one level deep.
+  #[test]
+  fn empty_list_is_one_level() {
+    clear_state();
+    let r = interpret_with_stdout("PadRight[{}, {2, 3}, x]").unwrap();
+    assert_eq!(r.result, "PadRight[{}, {2, 3}, x]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "PadRight::level: The padding specification {2, 3} involves 2 levels; the list {} has only 1 level."
+      ]
+    );
+    clear_state();
+    assert_eq!(
+      interpret("Quiet[{PadRight[{{}}, {2, 3}], PadRight[{{{1}}, {}}, {2, 2, 2}], PadLeft[{{1, 2}, {}}, {2, 3}]}]").unwrap(),
+      "{{{0, 0, 0}, {0, 0, 0}}, PadRight[{{{1}}, {}}, {2, 2, 2}], {{0, 1, 2}, {0, 0, 0}}}"
+    );
+  }
+
+  // Message arguments are laid out in 2D OutputForm: a BigFloat shows its
+  // digits, a fraction spans three lines; a Rational is an atom.
+  #[test]
+  fn messages_lay_out_arguments() {
+    clear_state();
+    let r = interpret_with_stdout("PadRight[{1.`20, 2}, {2, 3}]").unwrap();
+    assert_eq!(
+      r.warnings,
+      vec![
+        "PadRight::level: The padding specification {2, 3} involves 2 levels; the list {1.0000000000000000000, 2} has only 1 level."
+      ]
+    );
+    clear_state();
+    let r = interpret_with_stdout("PadLeft[1/2, 3]").unwrap();
+    assert_eq!(r.result, "PadLeft[1/2, 3]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "                                                                        1\nPadLeft::normal: Nonatomic expression expected at position 1 in PadLeft[-, 3].\n                                                                        2"
+      ]
+    );
+    clear_state();
+    let r = interpret_with_stdout("Riffle[{1, 2}, x, (a -> b) ;; 3]").unwrap();
+    assert_eq!(
+      r.warnings,
+      vec![
+        "Riffle::rspec: The third argument (a -> b) ;; 3 should be a positive integer or a list with three integers."
+      ]
+    );
+  }
+}
+
+mod span_output_form {
+  use super::*;
+
+  #[test]
+  fn operands_bracket_by_precedence() {
+    clear_state();
+    assert_eq!(
+      interpret("{ToString[(a -> b) ;; 3], ToString[(a + b) ;; c], ToString[Span[Span[1, 2], 3]], ToString[(1 == b) ;; 2], ToString[(1 && b) ;; 2]}").unwrap(),
+      "{(a -> b) ;; 3, a + b ;; c, (1 ;; 2) ;; 3, (1 == b) ;; 2, (1 && b) ;; 2}"
+    );
+    assert_eq!(
+      interpret("ToString[{1/2 ;; 3}]").unwrap(),
+      " 1\n{- ;; 3}\n 2"
+    );
+  }
+}

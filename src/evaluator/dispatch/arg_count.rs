@@ -3591,8 +3591,20 @@ pub fn list_function_on_call_form(
   let result = crate::evaluator::evaluate_function_call_ast(name, &call_args);
   IN_CALL_FORM_SUBJECT.with(|c| c.set(false));
   // Ordering gives positions; the others rebuild the subject's head.
+  // A result with the function's own head is the call returned
+  // unevaluated — unless the subject has that head too
+  // (`Reverse[Reverse[1]]` is `Reverse[1]`).
+  let subject_has_own_head =
+    matches!(&call_args[0], Expr::FunctionCall { name: n, .. } if n == name);
   Some(match result {
-    Ok(r) if matches!(&r, Expr::FunctionCall { name: n, .. } if n == name) => {
+    Ok(r)
+      if matches!(&r, Expr::FunctionCall { name: n, .. } if n == name)
+        && (!subject_has_own_head
+          || crate::evaluator::pattern_matching::expr_equal(
+            &r,
+            &unevaluated(name, &call_args),
+          )) =>
+    {
       Ok(unevaluated(name, args))
     }
     // A subject that came back as it was is evaluated already (evaluating

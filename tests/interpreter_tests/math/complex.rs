@@ -2681,3 +2681,32 @@ mod complex_values_without_i {
     );
   }
 }
+
+mod exact_zero_beside_arbitrary_precision {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    clear_state();
+    interpret(code).unwrap()
+  }
+
+  // Only a machine number makes an exact zero inexact.
+  #[test]
+  fn zero_stays_exact() {
+    assert_eq!(
+      eval("{0/2.`20, 0 (2.`20 + 4.`25 I), 0/2., 0 2.}"),
+      "{0, 0, 0., 0.}"
+    );
+  }
+
+  // A value whose non-real part shows no I still compares as complex.
+  #[test]
+  fn equal_with_hidden_complex_values() {
+    assert_eq!(
+      eval(
+        "{ArcSin[2] == 1, ArcCos[GoldenRatio] == 1.5`30 - 2.`30 I, ArcSin[2] == ArcSin[2]}"
+      ),
+      "{False, False, True}"
+    );
+  }
+}

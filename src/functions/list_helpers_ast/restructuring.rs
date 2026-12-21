@@ -706,8 +706,6 @@ pub fn flatten_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return flatten_unified_ast(&canonical);
   }
   let original = || unevaluated("Flatten", args);
-  let show =
-    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
 
   let subject = &args[0];
   // Rational/Complex are atoms — their internal args must not flatten.
@@ -756,7 +754,7 @@ pub fn flatten_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   enum LevelSpec {
     Depth(i128),
-    Groups(Vec<Vec<usize>>, String),
+    Groups(Vec<Vec<usize>>, Expr),
   }
   let level = match args.get(1) {
     None => LevelSpec::Depth(i128::MAX),
@@ -771,9 +769,9 @@ pub fn flatten_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         !items.is_empty() && items.iter().all(|e| strict_int(e).is_some());
       let spec_display = || {
         if wrapped {
-          show(&Expr::List(vec![args[1].clone()].into()))
+          Expr::List(vec![args[1].clone()].into())
         } else {
-          show(&args[1])
+          args[1].clone()
         }
       };
       let groups: Option<Vec<Vec<i128>>> = if items.is_empty() {
@@ -795,9 +793,9 @@ pub fn flatten_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       let valid = groups.filter(|gs| gs.iter().flatten().all(|l| *l >= 1));
       let Some(groups) = valid else {
-        crate::emit_message(&format!(
+        crate::emit_message(&crate::syntax::format_message_slots(
           "Flatten::flpi: Levels to be flattened together in {} should be lists of positive integers.",
-          spec_display()
+          &[&spec_display()],
         ));
         return Ok(original());
       };
@@ -809,10 +807,11 @@ pub fn flatten_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let mut seen = std::collections::HashSet::new();
       for level in groups.iter().flatten() {
         if !seen.insert(*level) {
-          crate::emit_message(&format!(
-            "Flatten::flrep: Level {} specified in {} should not be repeated.",
-            level,
-            spec_display()
+          crate::emit_message(&crate::syntax::format_message_slots(
+            &format!(
+              "Flatten::flrep: Level {level} specified in {{}} should not be repeated."
+            ),
+            &[&spec_display()],
           ));
           return Ok(original());
         }
@@ -820,10 +819,9 @@ pub fn flatten_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       LevelSpec::Groups(groups, spec_display())
     }
     Some(other) => {
-      crate::emit_message(&format!(
+      crate::emit_message(&crate::syntax::format_message_slots(
         "Flatten::flev: The level argument {} in position 2 of {} should be a non-negative integer or Infinity giving the levels to flatten through or a list of lists of levels to flatten together.",
-        show(other),
-        show(&original())
+        &[other, &original()],
       ));
       return Ok(original());
     }
@@ -848,12 +846,11 @@ pub fn flatten_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let spec_max = *groups.iter().flatten().max().unwrap();
       if spec_max > depth {
         let shown_depth = if depth == usize::MAX { spec_max } else { depth };
-        crate::emit_message(&format!(
-          "Flatten::fldep: Level {} specified in {} exceeds the levels, {}, which can be flattened together in {}.",
-          spec_max,
-          spec_display,
-          shown_depth,
-          show(subject)
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "Flatten::fldep: Level {spec_max} specified in {{}} exceeds the levels, {shown_depth}, which can be flattened together in {{}}."
+          ),
+          &[&spec_display, subject],
         ));
         return Ok(original());
       }
@@ -910,10 +907,17 @@ pub fn reverse_ast(list: &Expr) -> Result<Expr, InterpreterError> {
     _ => {
       if let Some((head, mut args)) = reverse_head_args(list) {
         args.reverse();
-        // The caller (`list_function_on_call_form`) evaluates the result,
-        // which canonicalizes the reversed arguments again
-        // (Reverse[a + b + c] is a + b + c, Reverse[x :> y] is y :> x).
-        Ok(rebuild_head_args(head, args))
+        // The caller evaluates the result, which canonicalizes the
+        // reversed arguments again (Reverse[a + b + c] is a + b + c,
+        // Reverse[x :> y] is y :> x) — except one with Reverse's own head,
+        // which it takes to be the call returned unevaluated:
+        // `Reverse[Reverse[1]]` is `Reverse[1]` evaluated again.
+        let rebuilt = rebuild_head_args(head, args);
+        if matches!(&rebuilt, Expr::FunctionCall { name, .. } if name == "Reverse")
+        {
+          return crate::evaluator::evaluate_expr_to_expr(&rebuilt);
+        }
+        Ok(rebuilt)
       } else {
         emit_nonatomic_normal_message("Reverse", std::slice::from_ref(list));
         Ok(call1("Reverse", list.clone()))
@@ -1403,15 +1407,13 @@ fn riffle_build(items: &[Expr], sep: &Expr, positions: &[i128]) -> Expr {
 /// like wolframscript and returns the call unevaluated.
 pub fn riffle_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let original = || unevaluated("Riffle", args);
-  let show =
-    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
 
   let items: &[Expr] = if let Expr::List(items) = &args[0] {
     items.as_slice()
   } else {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_slots(
       "Riffle::listrp: List, SparseArray object or structured array expected at position 1 in {}.",
-      show(&original())
+      &[&original()],
     ));
     return Ok(original());
   };
@@ -1430,18 +1432,18 @@ pub fn riffle_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let inclen = || {
-    crate::emit_message(&format!(
-      "Riffle::inclen: The start and end positions and the spacing between riffled elements given in {} cannot be satisfied for the input list of length {}.",
-      show(&args[2]),
-      len
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "Riffle::inclen: The start and end positions and the spacing between riffled elements given in {{}} cannot be satisfied for the input list of length {len}."
+      ),
+      &[&args[2]],
     ));
     Ok(original())
   };
   let rspec = || {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_slots(
       "Riffle::rspec: The third argument {} should be a positive integer or a list with three integers.",
-      // The message quotes the argument as text (`5 ;; 3`).
-      crate::syntax::rendering_to_string_output(|| show(&args[2]))
+      &[&args[2]],
     ));
     Ok(original())
   };
@@ -1480,16 +1482,16 @@ pub fn riffle_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       let (imin, imax, di) = (ints[0], ints[1], ints[2]);
       if imin == 0 || imax == 0 {
-        crate::emit_message(&format!(
+        crate::emit_message(&crate::syntax::format_message_slots(
           "Riffle::sepos: The start and end positions in {} should be nonzero machine-sized integers.",
-          show(&args[2])
+          &[&args[2]],
         ));
         return Ok(original());
       }
       if di == 0 {
-        crate::emit_message(&format!(
+        crate::emit_message(&crate::syntax::format_message_slots(
           "Riffle::npos: The spacing between riffled elements given in {} should be a positive machine-sized integer.",
-          show(&args[2])
+          &[&args[2]],
         ));
         return Ok(original());
       }
@@ -1633,8 +1635,6 @@ pub fn rotate_unified_ast(
 ) -> Result<Expr, InterpreterError> {
   let is_left = fname == "RotateLeft";
   let original = || unevaluated(fname, args);
-  let show =
-    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
 
   let subject = &args[0];
   // `Rational` and `Complex` numbers are atoms, whatever holds them.
@@ -1646,10 +1646,11 @@ pub fn rotate_unified_ast(
       | Expr::Association(_)
   ) || crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject)
   {
-    crate::emit_message(&format!(
-      "{}::normal: Nonatomic expression expected at position 1 in {}.",
-      fname,
-      show(&original())
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{fname}::normal: Nonatomic expression expected at position 1 in {{}}."
+      ),
+      &[&original()],
     ));
     return Ok(original());
   }
@@ -1667,11 +1668,14 @@ pub fn rotate_unified_ast(
   // The rspec message always displays the specification as a list.
   let rspec = |spec: &Expr| {
     let display = match spec {
-      Expr::List(_) => show(spec),
-      other => show(&Expr::List(vec![other.clone()].into())),
+      Expr::List(_) => spec.clone(),
+      other => Expr::List(vec![other.clone()].into()),
     };
-    crate::emit_message(&format!(
-      "{fname}::rspec: Rotation specification {display} should be a machine-sized integer or list of machine-sized integers."
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{fname}::rspec: Rotation specification {{}} should be a machine-sized integer or list of machine-sized integers."
+      ),
+      &[&display],
     ));
   };
   let shifts: Vec<i128> = match args.get(1) {
@@ -1705,21 +1709,12 @@ pub fn rotate_unified_ast(
 }
 
 /// Number of levels at which *every* node of `expr` is a list (the depth a
-/// list padding-specification may address). An empty list places no bound
-/// on the depth below it.
+/// list padding-specification may address). An empty list is one level
+/// (`{}` has 1, `{{1}, {}}` and `{{}}` have 2).
 fn pad_container_depth(expr: &Expr) -> usize {
   fn list_depth(e: &Expr) -> usize {
     match e {
-      Expr::List(items) => {
-        if items.is_empty() {
-          usize::MAX
-        } else {
-          match items.iter().map(list_depth).min().unwrap_or(0) {
-            usize::MAX => usize::MAX,
-            d => d + 1,
-          }
-        }
-      }
+      Expr::List(items) => items.iter().map(list_depth).min().unwrap_or(0) + 1,
       _ => 0,
     }
   }
@@ -1728,14 +1723,7 @@ fn pad_container_depth(expr: &Expr) -> usize {
     // A general head only counts for the top level; below it the spec
     // must address lists.
     Expr::FunctionCall { args, .. } => {
-      if args.is_empty() {
-        usize::MAX
-      } else {
-        match args.iter().map(list_depth).min().unwrap_or(0) {
-          usize::MAX => usize::MAX,
-          d => d + 1,
-        }
-      }
+      args.iter().map(list_depth).min().unwrap_or(0) + 1
     }
     _ => 0,
   }
@@ -1913,14 +1901,13 @@ fn pad_level(
 pub fn pad_ast(fname: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
   let is_left = fname == "PadLeft";
   let original = || unevaluated(fname, args);
-  let show =
-    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
   let ilsm = |pos: usize| {
-    crate::emit_message(&format!(
-      "{}::ilsm: List of machine-sized integers expected at position {} in {}.",
-      fname,
-      pos,
-      show(&original())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "{fname}::ilsm: List of machine-sized integers expected at position {pos} in "
+      ),
+      &original(),
+      ".",
     ));
   };
   // Lengths and margins are machine-sized integers.
@@ -1932,11 +1919,16 @@ pub fn pad_ast(fname: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   let subject = &args[0];
-  if !matches!(subject, Expr::List(_) | Expr::FunctionCall { .. }) {
-    crate::emit_message(&format!(
-      "{}::normal: Nonatomic expression expected at position 1 in {}.",
-      fname,
-      show(&original())
+  // Rational and Complex are atoms, not heads with arguments.
+  if !matches!(subject, Expr::List(_) | Expr::FunctionCall { .. })
+    || crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject)
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "{fname}::normal: Nonatomic expression expected at position 1 in "
+      ),
+      &original(),
+      ".",
     ));
     return Ok(original());
   }
@@ -2075,14 +2067,19 @@ pub fn pad_ast(fname: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
     let depth = pad_container_depth(subject);
     if spec.len() > depth {
       // wolframscript never pluralizes the subject's level count.
-      crate::emit_message(&format!(
-        "{}::level: The padding specification {} involves {} levels; the list {} has only {} level.",
-        fname,
-        show(&args[1]),
-        spec.len(),
-        show(subject),
-        depth
-      ));
+      use crate::syntax::MessagePiece;
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text(format!(
+          "{fname}::level: The padding specification "
+        )),
+        MessagePiece::Expr(&args[1]),
+        MessagePiece::Text(format!(
+          " involves {} levels; the list ",
+          spec.len()
+        )),
+        MessagePiece::Expr(subject),
+        MessagePiece::Text(format!(" has only {depth} level.")),
+      ]));
       return Ok(original());
     }
   }

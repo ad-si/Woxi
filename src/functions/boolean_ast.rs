@@ -1055,9 +1055,13 @@ fn exact_numbers_coincide(
 /// for the symbolic machinery rather than guessed).
 pub fn complex_constants_equal(args: &[Expr]) -> Option<bool> {
   use crate::functions::math_ast::numeric_utils::try_extract_complex_f64;
+  // (Through `N` for a value that shows no `I`: `ArcSin[2]`.)
   let parts: Vec<(f64, f64)> = args
     .iter()
-    .map(try_extract_complex_f64)
+    .map(|a| {
+      try_extract_complex_f64(a)
+        .or_else(|| crate::functions::math_ast::numeric_complex_value(a))
+    })
     .collect::<Option<_>>()?;
   if parts.iter().any(|(r, i)| !r.is_finite() || !i.is_finite()) {
     return None;
