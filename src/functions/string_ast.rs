@@ -640,20 +640,8 @@ fn string_take_drop(
     }
     // `{}` is an empty sequence specification: take nothing / drop nothing.
     Expr::List(elems) if elems.is_empty() => Ok(empty_or_all(true)),
-    Expr::List(elems) if elems.len() == 1 => {
-      let Some(i) = crate::functions::list_helpers_ast::expr_to_i128(&elems[0])
-      else {
-        return Ok(unevaluated());
-      };
-      let real = if i > 0 { i } else { len + i + 1 };
-      if real >= 1 && real <= len {
-        Ok(take(real as usize, real as usize, 1))
-      } else {
-        string_take_drop_message(fname, i, i, s);
-        Ok(unevaluated())
-      }
-    }
-    Expr::List(elems) if elems.len() == 2 || elems.len() == 3 => {
+    // `{k}` is the one-position span `{k, k}`.
+    Expr::List(elems) if (1..=3).contains(&elems.len()) => {
       let nums: Option<Vec<i128>> = elems
         .iter()
         .map(crate::functions::list_helpers_ast::expr_to_i128)
@@ -661,7 +649,7 @@ fn string_take_drop(
       let Some(nums) = nums else {
         return Ok(unevaluated());
       };
-      let (m, n) = (nums[0], nums[1]);
+      let (m, n) = (nums[0], *nums.get(1).unwrap_or(&nums[0]));
       let step = if nums.len() == 3 { nums[2] } else { 1 };
       // A zero step is not a usable span. `StringTake` then re-reads the list
       // as a list of separate specifications; `StringDrop` refuses.

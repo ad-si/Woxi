@@ -7743,7 +7743,7 @@ pub fn dispatch_list_operations(
     }
     // ListConvolve[kernel, list] — discrete convolution
     "ListConvolve" if args.len() == 2 => {
-      return Some(list_convolve_ast(&args[0], &args[1]));
+      return Some(list_conv_corr_ast(name, &args[0], &args[1], true));
     }
     // ListConvolve[ker, list, k] / [ker, list, {kL, kR}] — cyclic convolution
     // with an alignment (overhang) spec; an optional 4th argument supplies a
@@ -7761,7 +7761,7 @@ pub fn dispatch_list_operations(
     }
     // ListCorrelate[kernel, list] — discrete cross-correlation
     "ListCorrelate" if args.len() == 2 => {
-      return Some(list_correlate_ast(&args[0], &args[1]));
+      return Some(list_conv_corr_ast(name, &args[0], &args[1], false));
     }
     // ListCorrelate[ker, list, k] / [ker, list, {kL, kR}] — cyclic
     // cross-correlation with an alignment (overhang) spec; an optional 4th
@@ -11628,6 +11628,7 @@ fn machine_dot<'a>(
 }
 
 fn try_2d_conv_corr(
+  name: &str,
   ker: &[Expr],
   data: &[Expr],
   flip: bool,
@@ -11654,10 +11655,20 @@ fn try_2d_conv_corr(
   let dm = as_matrix(data)?;
   let (kr, kc) = (km.len(), km[0].len());
   let (dr, dc) = (dm.len(), dm[0].len());
-  if kc == 0 || kr > dr || kc > dc {
+  if kr > dr {
+    conv_corr_nlen(name);
     return Some(Ok(Expr::List(vec![].into())));
   }
+  if kc > dc {
+    conv_corr_nlen(name);
+    let empty = Expr::List(vec![].into());
+    return Some(Ok(Expr::List(vec![empty; dr - kr + 1].into())));
+  }
   let (out_r, out_c) = (dr - kr + 1, dc - kc + 1);
+  if kc == 0 {
+    let zeros = Expr::List(vec![Expr::Integer(0); out_c].into());
+    return Some(Ok(Expr::List(vec![zeros; out_r].into())));
+  }
   let mut rows = Vec::with_capacity(out_r);
   for i in 0..out_r {
     let mut row = Vec::with_capacity(out_c);
@@ -11732,50 +11743,63 @@ fn numeric_array_kind(e: &Expr) -> Option<(bool, bool)> {
   Some(acc)
 }
 
-fn list_convolve_ast(
+/// `ListConvolve[ker, list]` (`flip`, the kernel reversed) and
+/// `ListCorrelate[ker, list]`: the kernel slid across the list without
+/// overhang. A kernel longer than the list leaves no position for it —
+/// `ListConvolve::nlen` and an empty result — while an empty kernel fits
+/// `n + 1` times, each a sum of nothing.
+fn list_conv_corr_ast(
+  name: &str,
   kernel: &Expr,
   list: &Expr,
+  flip: bool,
 ) -> Result<Expr, InterpreterError> {
-  let Expr::List(ker) = kernel else {
-    return Ok(call("ListConvolve", vec![kernel.clone(), list.clone()]));
-  };
-  let Expr::List(data) = list else {
-    return Ok(call("ListConvolve", vec![kernel.clone(), list.clone()]));
+  let (Expr::List(ker), Expr::List(data)) = (kernel, list) else {
+    return Ok(call(name, vec![kernel.clone(), list.clone()]));
   };
 
-  // Matrix arguments: 2-D convolution (kernel reversed in both dimensions).
-  if let Some(r) = try_2d_conv_corr(ker, data, true) {
+  // Matrix arguments: 2-D convolution / correlation.
+  if let Some(r) = try_2d_conv_corr(name, ker, data, flip) {
     return r;
   }
 
   let k = ker.len();
   let n = data.len();
-  if k == 0 || n == 0 || k > n {
+  if k > n {
+    conv_corr_nlen(name);
     return Ok(Expr::List(vec![].into()));
   }
 
   let out_len = n - k + 1;
   let mut result = Vec::with_capacity(out_len);
+  let kernel_at = |j: usize| if flip { &ker[k - 1 - j] } else { &ker[j] };
 
   for i in 0..out_len {
-    // Sum kernel[k-1-j] * data[i+j] for j in 0..k (kernel is reversed for convolution)
-    if let Some(v) =
-      machine_dot((0..k).map(|j| (&ker[k - 1 - j], &data[i + j])))
-    {
+    if k == 0 {
+      result.push(Expr::Integer(0));
+      continue;
+    }
+    if let Some(v) = machine_dot((0..k).map(|j| (kernel_at(j), &data[i + j]))) {
       result.push(v);
       continue;
     }
-    let mut terms = Vec::with_capacity(k);
-    for j in 0..k {
-      let product = times(vec![ker[k - 1 - j].clone(), data[i + j].clone()]);
-      terms.push(product);
-    }
+    let terms = (0..k)
+      .map(|j| times(vec![kernel_at(j).clone(), data[i + j].clone()]))
+      .collect();
     let sum = plus(terms);
     let evaluated = evaluate_expr_to_expr(&sum).unwrap_or(sum);
     result.push(evaluated);
   }
 
   Ok(Expr::List(result.into()))
+}
+
+/// `ListConvolve::nlen` / `ListCorrelate::nlen`: the kernel does not fit.
+fn conv_corr_nlen(name: &str) {
+  crate::emit_message(&format!(
+    "{name}::nlen: The end conditions cannot be satisfied. A zero-length \
+     list will be returned."
+  ));
 }
 
 /// `ListConvolve[ker, list, {kL, kR}]` (and the `k` shorthand and optional
@@ -12321,50 +12345,6 @@ fn list_correlate_overhang(
     let sum = correlate_combine(terms, g, h);
     result.push(evaluate_expr_to_expr(&sum).unwrap_or(sum));
   }
-  Ok(Expr::List(result.into()))
-}
-
-fn list_correlate_ast(
-  kernel: &Expr,
-  list: &Expr,
-) -> Result<Expr, InterpreterError> {
-  let Expr::List(ker) = kernel else {
-    return Ok(call("ListCorrelate", vec![kernel.clone(), list.clone()]));
-  };
-  let Expr::List(data) = list else {
-    return Ok(call("ListCorrelate", vec![kernel.clone(), list.clone()]));
-  };
-
-  // Matrix arguments: 2-D cross-correlation.
-  if let Some(r) = try_2d_conv_corr(ker, data, false) {
-    return r;
-  }
-
-  let k = ker.len();
-  let n = data.len();
-  if k == 0 || n == 0 || k > n {
-    return Ok(Expr::List(vec![].into()));
-  }
-
-  let out_len = n - k + 1;
-  let mut result = Vec::with_capacity(out_len);
-
-  for i in 0..out_len {
-    // Sum kernel[j] * data[i+j] for j in 0..k (no reversal)
-    if let Some(v) = machine_dot((0..k).map(|j| (&ker[j], &data[i + j]))) {
-      result.push(v);
-      continue;
-    }
-    let mut terms = Vec::with_capacity(k);
-    for j in 0..k {
-      let product = times(vec![ker[j].clone(), data[i + j].clone()]);
-      terms.push(product);
-    }
-    let sum = plus(terms);
-    let evaluated = evaluate_expr_to_expr(&sum).unwrap_or(sum);
-    result.push(evaluated);
-  }
-
   Ok(Expr::List(result.into()))
 }
 

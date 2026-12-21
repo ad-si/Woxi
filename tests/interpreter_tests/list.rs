@@ -16362,6 +16362,39 @@ mod list_deconvolve {
 mod list_convolve {
   use super::*;
 
+  // A kernel longer than the list does not fit anywhere: nlen and an empty
+  // result. An empty kernel fits n + 1 times, each time summing nothing.
+  #[test]
+  fn kernel_longer_than_list_or_empty() {
+    clear_state();
+    let r = interpret_with_stdout(
+      "ListConvolve[{2, 5, 3, 0, 4, 5}, {0, 1, 3, -2, -1}]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "{}");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "ListConvolve::nlen: The end conditions cannot be satisfied. \
+         A zero-length list will be returned."
+          .to_string()
+      ]
+    );
+    let r =
+      interpret_with_stdout("ListCorrelate[{{1, 2, 3}}, {{1, 2}}]").unwrap();
+    assert_eq!(r.result, "{{}}");
+    assert_eq!(r.warnings.len(), 1);
+    assert_eq!(
+      interpret(
+        "{ListConvolve[{}, {5, 7, 10}], ListConvolve[{}, {}], \
+          ListCorrelate[{}, {1., 2}], ListCorrelate[{{}}, {{1, 2}}], \
+          ListConvolve[{{}}, {{}}]}"
+      )
+      .unwrap(),
+      "{{0, 0, 0, 0}, {0}, {0, 0, 0}, {{0, 0, 0}}, {{0}}}"
+    );
+  }
+
   // A normalized SparseArray kernel (MotionBlur) stayed unevaluated.
   #[test]
   fn sparse_array_kernel() {
@@ -27454,6 +27487,33 @@ mod drop_step_ranges {
       .unwrap(),
       "{Drop[{a, b, c}, {5, 2, 1}], {a, b, c}, Drop[{a, b, c}, {2, 0, -1}], \
        Drop[{a, b, c}, {0, 2, 1}], {b, d}, {a, c}}"
+    );
+  }
+
+  // A start of 0 sits one past the last element for a positive step, where
+  // only an empty span may begin; `{k}` is the span `{k, k}`. `{5, 4}` on
+  // three elements is out of range, not empty.
+  #[test]
+  fn zero_start_and_single_position_specs() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Quiet[{Drop[{}, {0}], Drop[{}, {0, 0, 10}], Take[{}, {0}], \
+          Drop[{a}, {0}], Take[{a}, {0, -1}], Take[{a}, {0, 1}], \
+          Drop[{a, b, c}, {0, -1}], Drop[{a, b, c}, {5, 4}], \
+          Take[{a, b}, {0, 1, -1}]}]"
+      )
+      .unwrap(),
+      "{{}, {}, {}, Drop[{a}, {0}], {}, {}, {a, b, c}, \
+       Drop[{a, b, c}, {5, 4}], Take[{a, b}, {0, 1, -1}]}"
+    );
+    assert_eq!(
+      interpret(
+        "Quiet[{StringTake[\"\", {0}], StringDrop[\"\", {0}], \
+          StringTake[\"ab\", {0}]}]"
+      )
+      .unwrap(),
+      "{, , StringTake[ab, {0}]}"
     );
   }
 }

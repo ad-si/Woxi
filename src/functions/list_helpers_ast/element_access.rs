@@ -586,7 +586,15 @@ pub(crate) fn step_range_positions(
   if step == 0 {
     return None;
   }
-  let real_start = if start < 0 { len + start + 1 } else { start };
+  // A start of 0 counts from the end, as `-0`, for a positive step: it is
+  // one past the last element, where only the empty span can begin
+  // (`Take[{a}, {0, -1}]`, `Take[{a}, {0, 1}]` and `Drop[{}, {0}]` are fine,
+  // `Take[{a}, {0}]` is not).
+  let real_start = if start < 0 || (start == 0 && step > 0) {
+    len + start + 1
+  } else {
+    start
+  };
   let real_end = if end < 0 { len + end + 1 } else { end };
   // Empty when the end sits right before the start in the step's
   // direction, whatever the step's size: {4, 3, 2} and {5, 6, -2} take
@@ -877,17 +885,12 @@ fn take_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
 
   // Handle Take[list, {start, end}] and Take[list, {start, end, step}]
   if let Expr::List(spec) = n {
-    if spec.len() == 1 {
-      if let Some(idx) = expr_to_i128(&spec[0]) {
-        let len = items.len() as i128;
-        let real_idx = if idx < 0 { len + idx + 1 } else { idx };
-        if real_idx >= 1 && real_idx <= len {
-          return Ok(wrap(vec![items[(real_idx - 1) as usize].clone()]));
-        }
-        take_drop_message("Take", idx, idx, list);
-        return Ok(call("Take", vec![list.clone(), n.clone()]));
-      }
-    } else if spec.len() >= 2 {
+    // `{k}` is the one-position range `{k, k}`.
+    let spec: &[Expr] = match spec.as_slice() {
+      [k] => &[k.clone(), k.clone()],
+      _ => spec,
+    };
+    if spec.len() >= 2 {
       let len = items.len() as i128;
       // UpTo[k] endpoints clamp to the list length.
       let endpoint = |e: &Expr| -> Option<i128> {
@@ -1045,59 +1048,20 @@ pub fn drop_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
       .or_else(|| expr_to_i128(e))
   };
 
-  // Drop[list, {m, n}] - drop elements m through n
+  // Drop[list, {k}], Drop[list, {m, n}] and Drop[list, {m, n, s}]: the
+  // positions Take would pick, validated the same way (a zero step was
+  // already reported as ::seqs).
   if let Expr::List(spec) = n {
-    if spec.len() == 2
-      && let (Some(m), Some(n_end)) = (endpoint(&spec[0]), endpoint(&spec[1]))
-    {
-      // Only a *negative* endpoint counts from the end; `0` stays `0`, so
-      // `Drop[list, {1, 0}]` is the empty range that drops nothing.
-      let real_start = if m < 0 { len + m + 1 } else { m };
-      let real_end = if n_end < 0 { len + n_end + 1 } else { n_end };
-      // The adjacent reversed range drops nothing; anything further
-      // reversed or out of range is an error
-      if real_end == real_start - 1 {
-        return Ok(list.clone());
-      }
-      if real_start < 1
-        || real_end < 1
-        || real_start > len
-        || real_end > len
-        || real_end < real_start
-      {
-        take_drop_message("Drop", m, n_end, list);
-        return Ok(call("Drop", vec![list.clone(), n.clone()]));
-      }
-      let start = (real_start - 1) as usize;
-      let end = real_end as usize;
-      let mut result = items[..start].to_vec();
-      result.extend_from_slice(&items[end..]);
-      return Ok(wrap_drop(result));
-    }
-    // Drop[list, {n}] - drop the nth element
-    if spec.len() == 1
-      && let Some(n_val) = expr_to_i128(&spec[0])
-    {
-      let idx = if n_val > 0 { n_val - 1 } else { len + n_val };
-      if idx < 0 || idx >= len {
-        take_drop_message("Drop", n_val, n_val, list);
-        return Ok(call("Drop", vec![list.clone(), n.clone()]));
-      }
-      let idx = idx as usize;
-      let mut result = items[..idx].to_vec();
-      result.extend_from_slice(&items[idx + 1..]);
-      return Ok(wrap_drop(result));
-    }
-    // Drop[list, {m, n, s}] - drop elements m, m+s, m+2s, ..., up to n.
-    if spec.len() == 3
-      && let (Some(m), Some(n_end), Some(step)) = (
-        endpoint(&spec[0]),
-        endpoint(&spec[1]),
-        expr_to_i128(&spec[2]),
-      )
-    {
-      // The same positions Take would pick, validated the same way (a zero
-      // step was already reported as ::seqs).
+    let bounds = match spec.as_slice() {
+      [k] => expr_to_i128(k).map(|k| (k, k, 1)),
+      [m, n_end] => endpoint(m).zip(endpoint(n_end)).map(|(m, e)| (m, e, 1)),
+      [m, n_end, step] => endpoint(m)
+        .zip(endpoint(n_end))
+        .zip(expr_to_i128(step))
+        .map(|((m, e), s)| (m, e, s)),
+      _ => None,
+    };
+    if let Some((m, n_end, step)) = bounds {
       let Some(positions) = step_range_positions(len, m, n_end, step) else {
         take_drop_message("Drop", m, n_end, list);
         return Ok(call("Drop", vec![list.clone(), n.clone()]));
@@ -1107,13 +1071,8 @@ pub fn drop_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
       let result: Vec<Expr> = items
         .iter()
         .enumerate()
-        .filter_map(|(idx, item)| {
-          if to_drop.contains(&idx) {
-            None
-          } else {
-            Some(item.clone())
-          }
-        })
+        .filter(|(idx, _)| !to_drop.contains(idx))
+        .map(|(_, item)| item.clone())
         .collect();
       return Ok(wrap_drop(result));
     }
