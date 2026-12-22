@@ -3058,11 +3058,6 @@ pub fn construct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  if args.len() == 1 {
-    // Construct[f] returns f
-    return Ok(args[0].clone());
-  }
-
   // Get the head (function name)
   let head = &args[0];
   let func_args = &args[1..];
@@ -3409,13 +3404,23 @@ fn intersecting_or_disjoint(
 /// element is the first argument). Works on any non-atomic expression, not only
 /// Lists; atoms leave the call unevaluated after emitting the `normal` message.
 pub fn duplicate_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.is_empty() || args.len() > 2 {
+  // A third argument is accepted and ignored.
+  if args.len() == 3 {
+    return duplicate_free_q_ast(&args[..2]);
+  }
+  if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated("DuplicateFreeQ", args));
   }
   // The subject must be a non-atomic expression (List or any head[...]).
+  let values: Vec<Expr>;
   let elements: &[Expr] = match &args[0] {
     Expr::List(items) => items,
     Expr::FunctionCall { args: inner, .. } => inner,
+    // An association stands for its values.
+    Expr::Association(pairs) => {
+      values = pairs.iter().map(|(_, v)| v.clone()).collect();
+      &values
+    }
     _ => {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "DuplicateFreeQ::normal: Nonatomic expression expected at position 1 in ",

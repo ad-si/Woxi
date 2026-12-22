@@ -1192,6 +1192,40 @@ fn coulomb_hplus_expr(l: i128, eta: &Expr, rho: &Expr) -> Expr {
   times(vec![neg_i_pow, exp_norm, exp_phase, whittaker])
 }
 
+/// A spherical Bessel function of complex machine arguments through the
+/// cylindrical one: `Sqrt[Pi/(2 z)] BesselJ[n + 1/2, z]`. `None` unless that
+/// comes out as a number.
+fn spherical_from_cylindrical(
+  bessel: &str,
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let [n, z] = args else {
+    return Ok(None);
+  };
+  if !args.iter().any(contains_inexact_real)
+    || !args
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+  {
+    return Ok(None);
+  }
+  let value = crate::evaluator::evaluate_expr_to_expr(&times2(
+    call1(
+      "Sqrt",
+      div2(const_expr("Pi"), times2(Expr::Integer(2), z.clone())),
+    ),
+    call(
+      bessel,
+      vec![plus2(n.clone(), make_rational(1, 2)), z.clone()],
+    ),
+  ))?;
+  Ok(
+    try_extract_complex_float(&value)
+      .filter(|(re, im)| re.is_finite() && im.is_finite())
+      .map(|_| value),
+  )
+}
+
 pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Ok(unevaluated("SphericalBesselJ", args));
@@ -1308,6 +1342,10 @@ pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let Some(value) = spherical_from_cylindrical("BesselJ", args)? {
+    return Ok(value);
+  }
+
   // Return unevaluated for symbolic case
   Ok(unevaluated("SphericalBesselJ", args))
 }
@@ -1333,8 +1371,10 @@ fn build_hankel(
     return Ok(Expr::Identifier("ComplexInfinity".to_string()));
   }
   // A negative integer order reflects: H[-n, z] = (-1)^n H[n, z].
+  // (The spherical ones have the half-integer orders and do not.)
   if let Expr::Integer(n) = &args[0]
     && *n < 0
+    && !name.starts_with("Spherical")
   {
     let reflected = call(name, vec![Expr::Integer(-n), args[1].clone()]);
     let value = if n % 2 == 0 {
@@ -1447,6 +1487,10 @@ pub fn spherical_bessel_y_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let result = (std::f64::consts::PI / (2.0 * z_val)).sqrt() * by;
       return Ok(Expr::Real(result));
     }
+  }
+
+  if let Some(value) = spherical_from_cylindrical("BesselY", args)? {
+    return Ok(value);
   }
 
   // Return unevaluated for symbolic case

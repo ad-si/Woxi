@@ -329,6 +329,15 @@ pub fn dispatch_math_functions(
       }
       return Some(Ok(unevaluated("RankedMin", args)));
     }
+    "Quantile" | "Quartiles" | "InterquartileRange" | "QuartileDeviation"
+    | "QuartileSkewness" | "MedianDeviation"
+      if super::arg_count::get_arg_count_range(name)
+        .is_some_and(|(min, max)| (min..=max).contains(&args.len()))
+        && let Some(call) =
+          crate::functions::math_ast::quantile_data_refusal(name, args) =>
+    {
+      return Some(Ok(call));
+    }
     "Quantile" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::math_ast::quantile_ast(args));
     }
@@ -1638,6 +1647,9 @@ pub fn dispatch_math_functions(
     }
     "CarlsonRE" if args.len() == 2 => {
       return Some(crate::functions::math_ast::carlson_re_ast(args));
+    }
+    "CarlsonRK" if args.len() == 2 => {
+      return Some(crate::functions::math_ast::carlson_rk_ast(args));
     }
     "DedekindEta" if args.len() == 1 => {
       return Some(crate::functions::math_ast::dedekind_eta_ast(args));
@@ -9677,6 +9689,7 @@ fn parity_reflection(
     ) => (0, true),
     ("CosDegrees" | "SecDegrees" | "KelvinBer" | "KelvinBei", 1) => (0, false),
     ("NevilleThetaS" | "EllipticF" | "EllipticE", 2) => (0, true),
+    ("EllipticPi", 3) => (1, true),
     ("NevilleThetaC" | "NevilleThetaD" | "NevilleThetaN", 2) => (0, false),
     // Heads whose own code takes the sign out of `-x`: only a sum with a
     // leading negative term is reflected here.
@@ -9725,12 +9738,21 @@ fn parity_reflection(
     _ => return None,
   };
   let arg = &args[idx];
-  if crate::syntax::contains_inexact(arg) {
+  // An inexact argument evaluates, unless another one is symbolic
+  // (`JacobiSN[-0.1, m]` is `-JacobiSN[0.1, m]`).
+  if crate::syntax::contains_inexact(arg)
+    && args
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+  {
     return None;
   }
-  let pos = crate::functions::math_ast::strip_negation(arg).or_else(|| {
-    crate::functions::math_ast::negated_leading_negative_sum(arg)
-  })?;
+  let pos = match arg {
+    Expr::Real(v) if *v < 0.0 => Expr::Real(-v),
+    _ => crate::functions::math_ast::strip_negation(arg).or_else(|| {
+      crate::functions::math_ast::negated_leading_negative_sum(arg)
+    })?,
+  };
   let mut new_args = args.to_vec();
   new_args[idx] = pos;
   let inner =

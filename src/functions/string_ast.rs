@@ -21049,7 +21049,9 @@ enum Pos {
 pub fn string_extract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("StringExtract", args);
   // A list of strings maps the extraction over its elements
-  if let Expr::List(items) = &args[0] {
+  if let Expr::List(items) = &args[0]
+    && items.iter().all(|item| matches!(item, Expr::String(_)))
+  {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
       let mut sub_args = args.to_vec();

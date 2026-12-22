@@ -1244,7 +1244,7 @@ pub fn dispatch_predicate_functions(
     "SubsetQ" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::predicate_ast::subset_q_ast(args));
     }
-    "DuplicateFreeQ" if args.len() == 1 || args.len() == 2 => {
+    "DuplicateFreeQ" if (1..=3).contains(&args.len()) => {
       return Some(crate::functions::predicate_ast::duplicate_free_q_ast(args));
     }
     // PossibleZeroQ[expr, Method -> m, Assumptions -> a]: the method only

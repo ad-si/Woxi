@@ -476,6 +476,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "CarlsonRJ" => Some((4, 4)),
     "CarlsonRG" => Some((3, 3)),
     "CarlsonRE" => Some((2, 2)),
+    "CarlsonRK" => Some((2, 2)),
     "EllipticPi" => Some((2, 3)),
     "EllipticTheta" => Some((2, 3)),
     "EllipticThetaPrime" => Some((2, 3)),
@@ -2919,6 +2920,7 @@ pub fn check_arg_count(
     && let Some(Expr::List(items)) = args.first()
     && let Some((min, max)) = get_arg_count_range(name)
     && (args.len() < min || args.len() > max)
+    && (args.len() > 1 || name == "FourierTransform")
   {
     if name == "FourierTransform" {
       check_arg_count_with_message(name, args);

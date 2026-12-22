@@ -2880,7 +2880,11 @@ mod differential_sweep_8 {
     check(
       "{Kurtosis[x], Skewness[-3/2], Kurtosis[-2.5], Kurtosis[1 + 2 I]}",
       "{Kurtosis[x], Skewness[-3/2], Kurtosis[-2.5], Kurtosis[1 + 2*I]}",
-      &[],
+      &[
+        "                                                                        3\nSkewness::rectt: Rectangular array expected at position 1 in Skewness[-(-)].\n                                                                        2",
+        "Kurtosis::rectt: Rectangular array expected at position 1 in Kurtosis[-2.5].",
+        "Kurtosis::rectt: Rectangular array expected at position 1 in Kurtosis[1 + 2 I].",
+      ],
     );
   }
 

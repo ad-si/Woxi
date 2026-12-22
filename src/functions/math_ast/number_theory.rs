@@ -3174,7 +3174,14 @@ pub fn factor_integer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // FactorInteger[n, k]: partial factorization, pulling out at most k distinct
   // factors.
+  // 0 and 1 have nothing to pull out, and Automatic is the full
+  // factorization.
   if args.len() == 2 {
+    if matches!(&args[0], Expr::Integer(0 | 1))
+      || matches!(&args[1], Expr::Identifier(s) if s == "Automatic")
+    {
+      return factor_integer_ast(&args[..1]);
+    }
     return factor_integer_partial(&args[0], &args[1]);
   }
 
@@ -5277,6 +5284,18 @@ pub fn binomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(1.0));
   }
   match (expr_to_i128(&args[0]), expr_to_i128(&args[1])) {
+    // One factor per step again: a value that takes more steps than a
+    // machine integer counts, or a negative argument past those, stays.
+    (Some(n), Some(k))
+      if if n < 0 {
+        i64::try_from(n).is_err() && (k >= 0 || k <= n)
+          || i64::try_from(k).is_err()
+      } else {
+        k >= 0 && k <= n && i64::try_from(k.min(n - k)).is_err()
+      } =>
+    {
+      Ok(unevaluated("Binomial", args))
+    }
     (Some(n), Some(k)) => Ok(bigint_to_expr(binomial_coeff_big(n, k))),
     // One factor per step: past the machine integers it stays unevaluated.
     (None, Some(k)) if i64::try_from(k).is_err() => Ok(Expr::FunctionCall {

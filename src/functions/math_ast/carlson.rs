@@ -1,4 +1,4 @@
-//! Carlson symmetric elliptic integrals R_C, R_F, R_D, R_J, R_G.
+//! Carlson symmetric elliptic integrals R_C, R_F, R_D, R_J, R_G, R_E, R_K.
 //!
 //! The numeric kernels use Carlson's duplication algorithm (as given in
 //! Numerical Recipes). Each public AST function stays symbolic for exact
@@ -409,11 +409,28 @@ fn rc_exact(x: &Expr, y: &Expr) -> Option<Result<Expr, InterpreterError>> {
     return Some(pi_over_2sqrt(y));
   }
   if !(is_exact_num(x) && is_exact_num(y)) {
+    if expr_equal(x, y) && !crate::functions::predicate_ast::is_numeric_q(x) {
+      // The cut is not decided for a symbol.
+      let on_cut = call(
+        "And",
+        vec![
+          call("LessEqual", vec![call1("Re", x.clone()), Expr::Integer(0)]),
+          call("Equal", vec![call1("Im", x.clone()), Expr::Integer(0)]),
+        ],
+      );
+      let case = Expr::List(vec![cinf(), on_cut].into());
+      return Some(recip_sqrt(x).and_then(|value| {
+        eval_expr(&call(
+          "Piecewise",
+          vec![Expr::List(vec![case].into()), value],
+        ))
+      }));
+    }
     return None;
   }
   if expr_equal(x, y) {
-    // R_C(x, x) = 1/Sqrt[x]; the degenerate x = 0 diverges.
-    return Some(if is_zero(x) {
+    // R_C(x, x) = 1/Sqrt[x]; on the cut x <= 0 it diverges.
+    return Some(if expr_to_f64(x).is_some_and(|v| v <= 0.0) {
       Ok(cinf())
     } else {
       recip_sqrt(x)
@@ -545,7 +562,21 @@ fn carlson_ast(
   arity: usize,
   f: impl Fn(&[f64]) -> Option<f64>,
 ) -> Result<Expr, InterpreterError> {
-  let symbolic = || Ok(unevaluated(name, args));
+  // R_F and R_G are symmetric in all arguments, R_J in the first three and
+  // R_D in the first two: those come in canonical order.
+  let symbolic = || {
+    let symmetric = match name {
+      "CarlsonRF" | "CarlsonRG" | "CarlsonRJ" => 3,
+      "CarlsonRD" => 2,
+      _ => 0,
+    };
+    if args.len() != arity {
+      return Ok(unevaluated(name, args));
+    }
+    let mut ordered = sorted_arguments(&args[..symmetric])?;
+    ordered.extend_from_slice(&args[symmetric..]);
+    Ok(unevaluated(name, &ordered))
+  };
   if args.len() != arity {
     return symbolic();
   }
@@ -571,6 +602,10 @@ fn all_exact(args: &[Expr]) -> bool {
 }
 
 pub fn carlson_rc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // R_C vanishes at infinity in either argument.
+  if args.len() == 2 && args.iter().any(contains_infinity) {
+    return Ok(Expr::Integer(0));
+  }
   if args.len() == 2
     && all_exact(args)
     && let Some(r) = rc_exact(&args[0], &args[1])
@@ -642,9 +677,101 @@ pub fn carlson_rg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   carlson_ast("CarlsonRG", args, 3, |v| Some(carlson_rg(v[0], v[1], v[2])))
 }
 
-pub fn carlson_re_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  // CarlsonRE[x, y] is the complete integral (4/Pi) R_G(0, x, y).
-  carlson_ast("CarlsonRE", args, 2, |v| {
-    Some(4.0 / std::f64::consts::PI * carlson_rg(0.0, v[0], v[1]))
+/// The complete integrals `R_E(x, y) = 4/Pi R_G(0, x, y)` and
+/// `R_K(x, y) = 2/Pi R_F(0, x, y)` of complex arguments by the
+/// arithmetic-geometric mean: with `a` and `g` starting at `Sqrt[x]` and
+/// `Sqrt[y]` and converging to `M`, `R_K = 1/M` and
+/// `R_E = (x - Σ 2^(n-1) (a_n^2 - g_n^2))/M`.
+fn carlson_complete((xr, xi): (f64, f64), (yr, yi): (f64, f64)) -> [Cx; 2] {
+  let half = Cx(0.5, 0.0);
+  let x = Cx(xr, xi);
+  let (mut a, mut g) = (x.sqrt(), Cx(yr, yi).sqrt());
+  let mut weight = half;
+  let mut sum = Cx(0.0, 0.0);
+  for _ in 0..60 {
+    let gap = a.mul(a).sub(g.mul(g));
+    sum = sum.add(weight.mul(gap));
+    let mean = a.add(g).mul(half);
+    let mut root = a.mul(g).sqrt();
+    // The root on the side of the mean, for the principal value.
+    if root.0 * mean.0 + root.1 * mean.1 < 0.0 {
+      root = Cx(-root.0, -root.1);
+    }
+    let converged = a.sub(g).0.hypot(a.sub(g).1) <= 1e-9 * a.0.hypot(a.1);
+    (a, g) = (mean, root);
+    weight = weight.add(weight);
+    if converged {
+      break;
+    }
+  }
+  [x.sub(sum).div(a), a.recip()]
+}
+
+/// `name[x, y]` for the two complete integrals: symmetric, so exact
+/// arguments come in canonical order.
+fn carlson_complete_ast(
+  name: &str,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let is_e = name == "CarlsonRE";
+  let [x, y] = args else {
+    return Ok(unevaluated(name, args));
+  };
+  let infinite = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "Infinity" || s == "ComplexInfinity");
+  let zero = |e: &Expr| is_zero(e) || matches!(e, Expr::Real(v) if *v == 0.0);
+  if infinite(x) || infinite(y) {
+    return Ok(if is_e {
+      id_expr("Infinity")
+    } else {
+      Expr::Integer(0)
+    });
+  }
+  if zero(x) || zero(y) {
+    if !is_e {
+      return Ok(cinf());
+    }
+    // R_E(0, y) = 2 Sqrt[y]/Pi.
+    let other = if zero(x) { y } else { x };
+    return eval_expr(&div2(times2(Expr::Integer(2), sqrt_of(other)), pi()));
+  }
+  if all_exact(args) {
+    if expr_equal(x, y) {
+      return if is_e {
+        eval_expr(&sqrt_of(x))
+      } else {
+        recip_sqrt(x)
+      };
+    }
+  } else if let (Some(x), Some(y)) =
+    (try_extract_complex_f64(x), try_extract_complex_f64(y))
+  {
+    let [e, k] = carlson_complete(x, y);
+    let value = if is_e { e } else { k };
+    return Ok(if value.1 == 0.0 {
+      Expr::Real(value.0)
+    } else {
+      build_complex_float_expr(value.0, value.1)
+    });
+  }
+  Ok(unevaluated(name, &sorted_arguments(args)?))
+}
+
+/// The arguments of a symmetric integral in canonical order.
+fn sorted_arguments(args: &[Expr]) -> Result<Vec<Expr>, InterpreterError> {
+  let sorted = crate::evaluator::evaluate_function_call_ast(
+    "Sort",
+    &[Expr::List(args.to_vec().into())],
+  )?;
+  Ok(match &sorted {
+    Expr::List(items) => items.to_vec(),
+    _ => args.to_vec(),
   })
+}
+
+pub fn carlson_re_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  carlson_complete_ast("CarlsonRE", args)
+}
+
+pub fn carlson_rk_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  carlson_complete_ast("CarlsonRK", args)
 }

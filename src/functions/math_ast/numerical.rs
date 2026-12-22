@@ -5753,6 +5753,30 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     None
   };
+  // An exponent is a symbol, a real number, Infinity or "Frobenius".
+  if let Some(p) = &p_expr {
+    let positive_infinity =
+      crate::functions::math_ast::try_eval_to_f64_with_infinity(p)
+        == Some(f64::INFINITY);
+    let real = try_eval_to_f64(p).is_some_and(f64::is_finite);
+    let refused = match p {
+      Expr::List(_) | Expr::Association(_) => true,
+      _ => {
+        (contains_infinity(p) && !positive_infinity)
+          || (crate::functions::predicate_ast::is_numeric_q(p)
+            && !real
+            && !positive_infinity)
+      }
+    };
+    if refused {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Norm::ptype: The second argument of Norm, ",
+        p,
+        ", should be a symbol, Infinity or an integer or real number not less than 1 for vector p-norms; or 1, 2, Infinity or \"Frobenius\" for matrix norms.",
+      ));
+      return Ok(unevaluated("Norm", args));
+    }
+  }
   let p_val = match &p_expr {
     Some(e) => try_eval_to_f64(e),
     None => Some(2.0),
@@ -5941,7 +5965,9 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // collapse to a number and takes the symbolic path below, keeping its
     // inexact entries inexact.
     let inexact = items.iter().any(contains_inexact_real)
-      && items.iter().all(|item| try_eval_to_f64(item).is_some());
+      && items.iter().all(|item| try_eval_to_f64(item).is_some())
+      // (A symbolic exponent stays in the general form.)
+      && (is_infinity || p_expr.is_none() || p_val.is_some());
 
     if inexact {
       let mut vals = Vec::with_capacity(items.len());
@@ -6065,6 +6091,18 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // (Sum Abs[item]^p)^(1/p). Abs of a known real evaluates away, so
     // numeric inputs collapse (Norm[{3, 4}, 4] -> 337^(1/4)).
     let p_term = p_expr.clone().unwrap_or(Expr::Integer(2));
+    // (A numeric vector with one inexact entry is inexact throughout.)
+    let numeric: Option<Vec<Expr>> = items
+      .iter()
+      .any(contains_inexact_real)
+      .then(|| {
+        items
+          .iter()
+          .map(|item| try_eval_to_f64(item).map(Expr::Real))
+          .collect()
+      })
+      .flatten();
+    let items = numeric.as_deref().unwrap_or(items.as_slice());
     let power = |base: Expr, exp: Expr| pow(base, exp);
     let terms: Vec<Expr> = items
       .iter()
@@ -6235,6 +6273,10 @@ pub fn normalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     // Scalar: Normalize[x] = x / Norm[x]
     let norm_val = norm_ast(args)?;
+    // Without a norm (`x`, `a -> 1`) there is nothing to divide by.
+    if matches!(&norm_val, Expr::FunctionCall { name, .. } if name == "Norm") {
+      return Ok(unevaluated("Normalize", args));
+    }
     // If norm is 0, return the original
     let is_zero = match &norm_val {
       Expr::Integer(0) => true,

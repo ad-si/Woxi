@@ -1197,18 +1197,37 @@ pub fn cauchy_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unchanged();
   };
 
+  let cmvecs = || {
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(
+        "CauchyMatrix::cmvecs: A Cauchy matrix could not be constructed from the vectors ".to_string(),
+      ),
+      MessagePiece::Expr(&Expr::List(x.clone().into())),
+      MessagePiece::Text(" and ".to_string()),
+      MessagePiece::Expr(&Expr::List(y.clone().into())),
+      MessagePiece::Text(".".to_string()),
+    ]));
+  };
+  // A repeated entry gives two equal rows or columns: nothing to invert.
+  for entries in [&x, &y] {
+    for (i, a) in entries.iter().enumerate() {
+      if entries[..i]
+        .iter()
+        .any(|b| crate::evaluator::pattern_matching::expr_equal(a, b))
+      {
+        cmvecs();
+        return unchanged();
+      }
+    }
+  }
+
   // No entry may have a vanishing denominator.
   for xi in &x {
     for yj in &y {
       let sum = evaluate_expr_to_expr(&plus(vec![xi.clone(), yj.clone()]))?;
       if is_zero_expr(&sum) {
-        crate::emit_message(&crate::syntax::format_message_pieces(&[
-crate::syntax::MessagePiece::Text("CauchyMatrix::cmvecs: A Cauchy matrix could not be constructed from the vectors ".to_string()),
-crate::syntax::MessagePiece::Expr(&Expr::List(x.clone().into())),
-crate::syntax::MessagePiece::Text(" and ".to_string()),
-crate::syntax::MessagePiece::Expr(&Expr::List(y.clone().into())),
-crate::syntax::MessagePiece::Text(".".to_string()),
-]));
+        cmvecs();
         return unchanged();
       }
     }
@@ -3199,14 +3218,8 @@ pub fn tr_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The combining function f (default: Plus) is applied to the whole
   // sequence of diagonal elements at once as f[d1, d2, ..., dn], not
   // pairwise — so Tr[m, List] returns a list of the diagonal.
-  let combine_name: String = if args.len() >= 2 {
-    match &args[1] {
-      Expr::Identifier(name) => name.clone(),
-      _ => return Ok(unevaluated()),
-    }
-  } else {
-    "Plus".to_string()
-  };
+  // Any expression serves as a head (`Tr[{a, b}, x + y]` is `(x + y)[a, b]`).
+  let combine_head = args.get(1).cloned().unwrap_or_else(|| id_expr("Plus"));
 
   // Optional level n: the generalized trace runs over the first n indices,
   // combining the resulting slices. n is clamped to the tensor rank; a zero
@@ -3256,12 +3269,14 @@ pub fn tr_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated());
   };
 
-  if diag.is_empty() {
-    // Plus[] → 0, Times[] → 1, List[] → {} — let the evaluator decide.
-    return crate::evaluator::evaluate_function_call_ast(&combine_name, &[]);
+  // (Without entries: Plus[] → 0, Times[] → 1, List[] → {}.)
+  if let Expr::Identifier(name) = &combine_head {
+    return crate::evaluator::evaluate_function_call_ast(name, &diag);
   }
-
-  crate::evaluator::evaluate_function_call_ast(&combine_name, &diag)
+  crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+    func: Box::new(combine_head),
+    args: diag,
+  })
 }
 
 /// IdentityMatrix[n] - n×n identity matrix.

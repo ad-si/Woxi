@@ -3429,10 +3429,35 @@ pub fn boolean_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let form = if args.len() == 2 {
     match &args[1] {
-      Expr::String(s) => s.as_str().to_string(),
-      _ => {
-        return Ok(unevaluated("BooleanConvert", args));
+      // The names of the forms are case-insensitive.
+      Expr::String(s) => {
+        let form = s.to_uppercase();
+        if !matches!(
+          form.as_str(),
+          "DNF"
+            | "SOP"
+            | "CNF"
+            | "POS"
+            | "NAND"
+            | "NOR"
+            | "ANF"
+            | "IF"
+            | "BDT"
+            | "AND"
+            | "OR"
+            | "BFF"
+            | "ESOP"
+            | "IMPLIES"
+        ) {
+          crate::emit_message(&format!(
+            "BooleanConvert::bform: {s} is not a valid Boolean expression form specification."
+          ));
+          return Ok(unevaluated("BooleanConvert", args));
+        }
+        form
       }
+      // Anything else asks for the default.
+      _ => "DNF".to_string(),
     }
   } else {
     "DNF".to_string()

@@ -62,15 +62,39 @@ pub fn polynomial_extended_gcd_ast(
     Err(unevaluated) => return Ok(unevaluated),
   };
 
+  let refuse = |tag: &str, e: &Expr, what: &str| {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("PolynomialExtendedGCD::{tag}: "),
+      e,
+      what,
+    ));
+    Ok(unevaluated("PolynomialExtendedGCD", args))
+  };
   let var = match &pos[2] {
     Expr::Identifier(name) => name.clone(),
-    _ => {
-      return Ok(unevaluated("PolynomialExtendedGCD", args));
+    v if super::polynomial_division::is_polynomial_variable(v) => {
+      // A variable that is no symbol (`f[y]`) becomes one for the division.
+      let symbol = id_expr("variable$0");
+      let mut plain: Vec<Expr> = args
+        .iter()
+        .map(|a| super::solve::substitute_expr(a, v, &symbol))
+        .collect();
+      plain[2] = symbol.clone();
+      let result = polynomial_extended_gcd_ast(&plain)?;
+      return crate::evaluator::evaluate_expr_to_expr(
+        &super::solve::substitute_expr(&result, &symbol, v),
+      );
     }
+    v => return refuse("ivar", v, " is not a valid variable."),
   };
 
   let p = crate::evaluator::evaluate_expr_to_expr(&pos[0])?;
   let q = crate::evaluator::evaluate_expr_to_expr(&pos[1])?;
+  for e in [&p, &q] {
+    if !super::polynomial_division::is_polynomial_in(e, &var)? {
+      return refuse("poly", e, " is not a polynomial.");
+    }
+  }
 
   // Modular extended GCD over GF(m).
   if let Some(m) = modulus {

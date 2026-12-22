@@ -431,30 +431,30 @@ fn inverse_jacobi_elementary(kind: &str, v: &Expr, m: &Expr) -> Option<Expr> {
 
 /// Machine complex arithmetic for the complex inverse Jacobi path.
 #[derive(Clone, Copy)]
-struct Cx(f64, f64);
+pub(super) struct Cx(pub(super) f64, pub(super) f64);
 
 impl Cx {
-  fn add(self, o: Cx) -> Cx {
+  pub(super) fn add(self, o: Cx) -> Cx {
     Cx(self.0 + o.0, self.1 + o.1)
   }
-  fn sub(self, o: Cx) -> Cx {
+  pub(super) fn sub(self, o: Cx) -> Cx {
     Cx(self.0 - o.0, self.1 - o.1)
   }
-  fn mul(self, o: Cx) -> Cx {
+  pub(super) fn mul(self, o: Cx) -> Cx {
     Cx(self.0 * o.0 - self.1 * o.1, self.0 * o.1 + self.1 * o.0)
   }
-  fn div(self, o: Cx) -> Cx {
+  pub(super) fn div(self, o: Cx) -> Cx {
     let d = o.0 * o.0 + o.1 * o.1;
     Cx(
       (self.0 * o.0 + self.1 * o.1) / d,
       (self.1 * o.0 - self.0 * o.1) / d,
     )
   }
-  fn recip(self) -> Cx {
+  pub(super) fn recip(self) -> Cx {
     Cx(1.0, 0.0).div(self)
   }
   /// Principal square root; the negative real axis maps to +i.
-  fn sqrt(self) -> Cx {
+  pub(super) fn sqrt(self) -> Cx {
     if self.1 == 0.0 {
       return if self.0 >= 0.0 {
         Cx(self.0.sqrt(), 0.0)
@@ -467,20 +467,20 @@ impl Cx {
     let im = ((r - self.0) / 2.0).sqrt();
     Cx(re, if self.1 < 0.0 { -im } else { im })
   }
-  fn ln(self) -> Cx {
+  pub(super) fn ln(self) -> Cx {
     Cx(self.0.hypot(self.1).ln(), self.1.atan2(self.0))
   }
   /// ArcSin[z] = -i Log[i z + Sqrt[1 - z^2]] (WL's branch cuts).
-  fn asin(self) -> Cx {
+  pub(super) fn asin(self) -> Cx {
     let iz = Cx(-self.1, self.0);
     let w = iz.add(Cx(1.0, 0.0).sub(self.mul(self)).sqrt()).ln();
     Cx(w.1, -w.0)
   }
-  fn acos(self) -> Cx {
+  pub(super) fn acos(self) -> Cx {
     Cx(std::f64::consts::FRAC_PI_2, 0.0).sub(self.asin())
   }
   /// ArcTan[z] = i/2 (Log[1 - i z] - Log[1 + i z]).
-  fn atan(self) -> Cx {
+  pub(super) fn atan(self) -> Cx {
     let iz = Cx(-self.1, self.0);
     let d = Cx(1.0, 0.0).sub(iz).ln().sub(Cx(1.0, 0.0).add(iz).ln());
     Cx(-d.1 / 2.0, d.0 / 2.0)

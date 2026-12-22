@@ -130,74 +130,357 @@ fn poly_remainder_mod_expr(
   Ok(coeffs_to_poly(&remainder, var, m))
 }
 
+/// Whether `v` can be a polynomial variable: a symbol, or a call that is no
+/// number and no arithmetic (`f[y]`, `x[1]`).
+pub(super) fn is_polynomial_variable(v: &Expr) -> bool {
+  match v {
+    Expr::Identifier(_) => !crate::functions::predicate_ast::is_numeric_q(v),
+    Expr::FunctionCall { name, .. } => {
+      !matches!(
+        name.as_str(),
+        "Plus" | "Times" | "Power" | "Rational" | "Complex"
+      ) && !crate::functions::predicate_ast::is_numeric_q(v)
+    }
+    Expr::CurriedCall { .. } => true,
+    _ => false,
+  }
+}
+
+/// `e` with every subexpression that depends on `var` without being
+/// arithmetic in it (`Sin[x]`) replaced by a symbol of its own, which
+/// `kernels` collects. `None` when `e` is no rational function of `var` and
+/// those kernels: a list, or a power like `Sqrt[x]`, `x^a` or `2^x`.
+fn abstract_kernels(
+  e: &Expr,
+  var: &str,
+  kernels: &mut Vec<(Expr, Expr)>,
+) -> Option<Expr> {
+  if matches!(e, Expr::List(_)) {
+    return None;
+  }
+  if matches!(e, Expr::Identifier(n) if n == var) || !contains_var(e, var) {
+    return Some(e.clone());
+  }
+  let power = match e {
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => Some((left.as_ref(), right.as_ref())),
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      Some((&args[0], &args[1]))
+    }
+    _ => None,
+  };
+  if let Some((base, exponent)) = power {
+    let base = abstract_kernels(base, var, kernels)?;
+    if !matches!(exponent, Expr::Integer(_)) {
+      // `Sin[x]^a` is a function like `Sin[x]`, `x^a` is not.
+      let of_kernel = !contains_var(exponent, var)
+        && !contains_var(&base, var)
+        && kernels.iter().any(|(_, symbol)| expr_equal(symbol, &base));
+      if !of_kernel {
+        return None;
+      }
+      let symbol = id_expr(&format!("kernel${}", kernels.len()));
+      kernels.push((e.clone(), symbol.clone()));
+      return Some(symbol);
+    }
+    return Some(pow2(base, exponent.clone()));
+  }
+  match e {
+    Expr::BinaryOp {
+      op:
+        op @ (BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide),
+      left,
+      right,
+    } => Some(Expr::BinaryOp {
+      op: *op,
+      left: Box::new(abstract_kernels(left, var, kernels)?),
+      right: Box::new(abstract_kernels(right, var, kernels)?),
+    }),
+    Expr::UnaryOp {
+      op: op @ UnaryOperator::Minus,
+      operand,
+    } => Some(Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(abstract_kernels(operand, var, kernels)?),
+    }),
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Plus" | "Times") =>
+    {
+      let args: Option<Vec<Expr>> = args
+        .iter()
+        .map(|a| abstract_kernels(a, var, kernels))
+        .collect();
+      Some(call(name, args?))
+    }
+    Expr::FunctionCall { name, .. } if name == "Sqrt" => None,
+    _ => {
+      if let Some((_, symbol)) = kernels.iter().find(|(k, _)| expr_equal(k, e))
+      {
+        return Some(symbol.clone());
+      }
+      let symbol = id_expr(&format!("kernel${}", kernels.len()));
+      kernels.push((e.clone(), symbol.clone()));
+      Some(symbol)
+    }
+  }
+}
+
+/// Whether `e` is a polynomial in `var`, with other functions of `var`
+/// standing for coefficients.
+pub(super) fn is_polynomial_in(
+  e: &Expr,
+  var: &str,
+) -> Result<bool, InterpreterError> {
+  let Some(plain) = abstract_kernels(e, var, &mut Vec::new()) else {
+    return Ok(false);
+  };
+  Ok(!has_denominator_in(&plain, var)?)
+}
+
+/// Whether the rational function `e` keeps a denominator in `var`. Only one
+/// written with a reciprocal is put over a common denominator to see.
+fn has_denominator_in(e: &Expr, var: &str) -> Result<bool, InterpreterError> {
+  fn has_reciprocal(e: &Expr, var: &str) -> bool {
+    let reciprocal = match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        right,
+        ..
+      } => contains_var(right, var),
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => {
+        matches!(right.as_ref(), Expr::Integer(n) if *n < 0)
+          && contains_var(left, var)
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        matches!(&args[1], Expr::Integer(n) if *n < 0)
+          && contains_var(&args[0], var)
+      }
+      _ => false,
+    };
+    reciprocal
+      || crate::syntax::expr_children(e)
+        .into_iter()
+        .any(|child| has_reciprocal(child, var))
+  }
+  if !has_reciprocal(e, var) {
+    return Ok(false);
+  }
+  let joint = crate::evaluator::evaluate_function_call_ast(
+    "Together",
+    std::slice::from_ref(e),
+  )?;
+  let denominator =
+    crate::evaluator::evaluate_function_call_ast("Denominator", &[joint])?;
+  Ok(contains_var(&denominator, var))
+}
+
+/// The inverse `s` with `s a ≡ 1 (mod b)` in `var`, if there is one.
+fn inverse_modulo(
+  a: &Expr,
+  b: &Expr,
+  var: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let bezout = crate::evaluator::evaluate_function_call_ast(
+    "PolynomialExtendedGCD",
+    &[a.clone(), b.clone(), var.clone()],
+  )?;
+  Ok(match &bezout {
+    Expr::List(parts) => match parts.as_slice() {
+      [Expr::Integer(1), Expr::List(st)] if st.len() == 2 => {
+        Some(st[0].clone())
+      }
+      _ => None,
+    },
+    _ => None,
+  })
+}
+
+/// Quotient and remainder of `p` by `q` when one of them has a denominator
+/// in `var`. The remainder is what `p` is modulo the numerator of `q`: with
+/// `g` the common divisor of `p`'s denominator `d` and that numerator `n`,
+/// it is `(p g mod n/g)/g`, and the quotient makes up the difference.
+fn rational_division(
+  p: &Expr,
+  q: &Expr,
+  var: &str,
+) -> Result<(Expr, Expr), InterpreterError> {
+  let eval = |name: &str, args: &[&Expr]| {
+    let args: Vec<Expr> = args.iter().map(|a| (*a).clone()).collect();
+    crate::evaluator::evaluate_function_call_ast(name, &args)
+  };
+  let x = id_expr(var);
+  let p_joint = eval("Together", &[p])?;
+  let (num, den) = (
+    eval("Numerator", &[&p_joint])?,
+    eval("Denominator", &[&p_joint])?,
+  );
+  let modulus = eval("Numerator", &[&eval("Together", &[q])?])?;
+  let free = |e: &Expr| !contains_var(e, var);
+  let remainder = if free(&modulus) {
+    Expr::Integer(0)
+  } else {
+    let common = eval("PolynomialGCD", &[&den, &modulus])?;
+    let quotient =
+      |a: &Expr| eval("Cancel", &[&eval("Divide", &[a, &common])?]);
+    let (den, modulus) = (quotient(&den)?, quotient(&modulus)?);
+    if free(&modulus) {
+      Expr::Integer(0)
+    } else {
+      let numerator = if free(&den) {
+        eval("Divide", &[&num, &den])?
+      } else {
+        match inverse_modulo(&den, &modulus, &x)? {
+          Some(inverse) => times2(num, inverse),
+          None => return Ok((Expr::Integer(0), p.clone())),
+        }
+      };
+      let (_, r) = poly_divide_symbolic(
+        &crate::evaluator::evaluate_expr_to_expr(&numerator)?,
+        &modulus,
+        var,
+      )?;
+      let r = eval("Collect", &[&r, &x, &id_expr("Together")])?;
+      eval("Divide", &[&r, &common])?
+    }
+  };
+  let difference = eval("Subtract", &[p, &remainder])?;
+  let mut quotient = eval("Together", &[&eval("Divide", &[&difference, q])?])?;
+  if free(&eval("Denominator", &[&quotient])?) {
+    quotient = eval("Expand", &[&quotient])?;
+  }
+  Ok((quotient, remainder))
+}
+
+/// Quotient and remainder of the division `head[p, q, x]` (with an optional
+/// `Modulus`), the canonical implementation behind `PolynomialQuotient`,
+/// `PolynomialRemainder` and `PolynomialQuotientRemainder`. `Err` holds the
+/// call that stays unevaluated.
+fn divide_polynomials(
+  head: &str,
+  args: &[Expr],
+) -> Result<Result<(Expr, Expr), Expr>, InterpreterError> {
+  let (pos, modulus) = match split_modulus(head, args) {
+    Ok(split) => split,
+    Err(unevaluated) => return Ok(Err(unevaluated)),
+  };
+  let refuse = |tag: &str, e: &Expr, what: &str| {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::{tag}: "),
+      e,
+      what,
+    ));
+    Ok(Err(unevaluated(head, args)))
+  };
+  if !is_polynomial_variable(&pos[2]) {
+    return refuse("ivar", &pos[2], " is not a valid variable.");
+  }
+  // A variable that is no symbol (`f[y]`) becomes one for the division.
+  let var = match &pos[2] {
+    Expr::Identifier(name) => name.clone(),
+    _ => "variable$0".to_string(),
+  };
+  let symbol = id_expr(&var);
+  let mut kernels: Vec<(Expr, Expr)> = vec![(pos[2].clone(), symbol)];
+  let mut operands = Vec::with_capacity(2);
+  let mut rational = false;
+  for e in &pos[..2] {
+    let written = super::solve::substitute_expr(e, &pos[2], &kernels[0].1);
+    let Some(plain) = abstract_kernels(&written, &var, &mut kernels) else {
+      return refuse("poly", e, " is not a polynomial.");
+    };
+    let plain = crate::evaluator::evaluate_expr_to_expr(&plain)?;
+    if has_denominator_in(&plain, &var)? {
+      if contains_inexact_real(e) {
+        return refuse("poly", e, " is not a polynomial.");
+      }
+      rational = true;
+    }
+    operands.push(plain);
+  }
+  let (p, q) = (&operands[0], &operands[1]);
+  let zero = match modulus {
+    Some(m) if m != 0 && !rational => {
+      poly_to_coeffs_mod(q, &var, m)?.iter().all(|&c| c == 0)
+    }
+    _ => {
+      let value = crate::evaluator::evaluate_function_call_ast(
+        "Together",
+        std::slice::from_ref(q),
+      )?;
+      matches!(&value, Expr::Integer(0))
+        || matches!(&value, Expr::Real(v) if *v == 0.0)
+        || super::helpers::is_exact_numeric_zero(&value)
+    }
+  };
+  if zero {
+    if rational {
+      return refuse("poly", &pos[0], " is not a polynomial.");
+    }
+    return Ok(Err(unevaluated(head, args)));
+  }
+  let (quotient, remainder) = match modulus {
+    // No residue classes of rational functions: nothing is divided.
+    Some(_) if rational => (Expr::Integer(0), p.clone()),
+    Some(m) if head == "PolynomialRemainder" => {
+      (Expr::Integer(0), poly_remainder_mod_expr(p, q, &var, m)?)
+    }
+    Some(m) => poly_divmod_mod_exprs(p, q, &var, m)?,
+    None if rational => rational_division(p, q, &var)?,
+    None => poly_divide_symbolic(p, q, &var)?,
+  };
+  // (The kernels are written in terms of the variable: they go back first.)
+  let restore = |e: &Expr| {
+    let back = kernels.iter().rev().fold(e.clone(), |e, (kernel, symbol)| {
+      super::solve::substitute_expr(&e, symbol, kernel)
+    });
+    crate::evaluator::evaluate_expr_to_expr(&back)
+  };
+  Ok(Ok((restore(&quotient)?, restore(&remainder)?)))
+}
+
 /// PolynomialRemainder[p, q, x] - remainder of polynomial division
 pub fn polynomial_remainder_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let (pos, modulus) = match split_modulus("PolynomialRemainder", args) {
-    Ok(split) => split,
-    Err(unevaluated) => return Ok(unevaluated),
-  };
-  let var = match &pos[2] {
-    Expr::Identifier(name) => name.as_str(),
-    _ => {
-      return Ok(unevaluated("PolynomialRemainder", args));
-    }
-  };
-  if let Some(m) = modulus {
-    return poly_remainder_mod_expr(&pos[0], &pos[1], var, m);
-  }
-
-  let (_, remainder) = poly_divide_symbolic(&pos[0], &pos[1], var)?;
-  crate::evaluator::evaluate_expr_to_expr(&remainder)
+  Ok(match divide_polynomials("PolynomialRemainder", args)? {
+    Ok((_, remainder)) => remainder,
+    Err(call) => call,
+  })
 }
 
 /// PolynomialQuotient[p, q, x] - quotient of polynomial division
 pub fn polynomial_quotient_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let (pos, modulus) = match split_modulus("PolynomialQuotient", args) {
-    Ok(split) => split,
-    Err(unevaluated) => return Ok(unevaluated),
-  };
-  let var = match &pos[2] {
-    Expr::Identifier(name) => name.as_str(),
-    _ => {
-      return Ok(unevaluated("PolynomialQuotient", args));
-    }
-  };
-  if let Some(m) = modulus {
-    return Ok(poly_divmod_mod_exprs(&pos[0], &pos[1], var, m)?.0);
-  }
-
-  let (quotient, _) = poly_divide_symbolic(&pos[0], &pos[1], var)?;
-  crate::evaluator::evaluate_expr_to_expr(&quotient)
+  Ok(match divide_polynomials("PolynomialQuotient", args)? {
+    Ok((quotient, _)) => quotient,
+    Err(call) => call,
+  })
 }
 
-/// PolynomialQuotientRemainder[p, q, x] - {quotient, remainder} of polynomial division
+/// PolynomialQuotientRemainder[p, q, x] - {quotient, remainder} of polynomial
+/// division
 pub fn polynomial_quotient_remainder_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let (pos, modulus) = match split_modulus("PolynomialQuotientRemainder", args)
-  {
-    Ok(split) => split,
-    Err(unevaluated) => return Ok(unevaluated),
-  };
-  let var = match &pos[2] {
-    Expr::Identifier(name) => name.as_str(),
-    _ => {
-      return Ok(unevaluated("PolynomialQuotientRemainder", args));
-    }
-  };
-  if let Some(m) = modulus {
-    let (q, r) = poly_divmod_mod_exprs(&pos[0], &pos[1], var, m)?;
-    return Ok(Expr::List(vec![q, r].into()));
-  }
-
-  let (quotient, remainder) = poly_divide_symbolic(&pos[0], &pos[1], var)?;
-  let q = crate::evaluator::evaluate_expr_to_expr(&quotient)?;
-  let r = crate::evaluator::evaluate_expr_to_expr(&remainder)?;
-  Ok(Expr::List(vec![q, r].into()))
+  Ok(
+    match divide_polynomials("PolynomialQuotientRemainder", args)? {
+      Ok((quotient, remainder)) => Expr::List(vec![quotient, remainder].into()),
+      Err(call) => call,
+    },
+  )
 }
 
 /// PolynomialReduce[poly, {p1, p2, ...}, x] — reduce `poly` modulo the

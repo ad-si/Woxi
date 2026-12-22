@@ -70,7 +70,13 @@ fn rectt_if_ragged(name: &str, args: &[Expr]) -> Option<Expr> {
 /// Median, which requires a rectangular array of real numbers (symbols and
 /// complex values are rejected, but Pi, Sin[1], 1/2, 1.5 are accepted).
 fn all_leaves_real_numeric(e: &Expr) -> bool {
+  // A list of dates is ordered by time.
+  let is_date = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "DateObject" | "TimeObject"))
+  };
   match e {
+    Expr::List(items) if !items.is_empty() && items.iter().all(is_date) => true,
     Expr::List(items) => items.iter().all(all_leaves_real_numeric),
     // A Quantity with a real magnitude is acceptable: Median sorts a list of
     // compatible quantities by magnitude.
@@ -109,6 +115,73 @@ pub fn rectn_if_not_real_rectangular(
   } else {
     None
   }
+}
+
+/// The refusal of the quantile family (`Quantile`, `Quartiles`, …,
+/// `MedianDeviation`) for data that is no rectangular array of real numbers,
+/// an association standing for its values.
+pub fn quantile_data_refusal(name: &str, args: &[Expr]) -> Option<Expr> {
+  let data = args.first()?;
+  let values = match data {
+    Expr::List(items) if !items.is_empty() => data.clone(),
+    Expr::Association(pairs) if !pairs.is_empty() => {
+      Expr::List(pairs.iter().map(|(_, v)| v.clone()).collect())
+    }
+    Expr::List(_) | Expr::Association(_) => return None,
+    _ => {
+      if !crate::functions::predicate_ast::is_numeric_q(data) {
+        return None;
+      }
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::rectt: Rectangular array expected at position 1 in "),
+        &unevaluated(name, args),
+        ".",
+      ));
+      return Some(unevaluated(name, args));
+    }
+  };
+  if is_rectangular_array(&values) && all_leaves_real_numeric(&values) {
+    return None;
+  }
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!(
+      "{name}::rectn: A rectangular array of real numbers is expected at position 1 in "
+    ),
+    &unevaluated(name, args),
+    ".",
+  ));
+  Some(unevaluated(name, args))
+}
+
+/// The refusal of `CentralMoment`, `Moment`, `Kurtosis` and `Skewness` for
+/// data that is empty or not rectangular.
+fn moment_data_refusal(name: &str, args: &[Expr]) -> Option<Expr> {
+  let data = args.first()?;
+  let standardized = matches!(name, "Kurtosis" | "Skewness");
+  let refused = match data {
+    Expr::List(items) => {
+      (items.is_empty() && !standardized) || !is_rectangular_array(data)
+    }
+    _ => standardized && crate::functions::predicate_ast::is_numeric_q(data),
+  };
+  if !refused {
+    return None;
+  }
+  let call = unevaluated(name, args);
+  crate::emit_message(&if standardized {
+    crate::syntax::format_message_with_expr(
+      &format!("{name}::rectt: Rectangular array expected at position 1 in "),
+      &call,
+      ".",
+    )
+  } else {
+    crate::syntax::format_message_with_expr(
+      &format!("{name}::arg1: The first argument "),
+      data,
+      " is expected to be a vector, a matrix or a distribution.",
+    )
+  });
+  Some(call)
 }
 
 /// Total[list] - Sum of all elements in a list
@@ -3901,6 +3974,9 @@ pub fn central_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ))?;
     return eval(div2(sum, total));
   }
+  if let Some(call) = moment_data_refusal("CentralMoment", args) {
+    return Ok(call);
+  }
   // A matrix reduces column-wise: the r-th central moment of each column.
   // (This also fixes Kurtosis/Skewness of a matrix, which build on it.)
   if let Expr::List(rows) = &args[0]
@@ -3936,12 +4012,17 @@ pub fn central_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   let r_expr = &args[1];
-  let r = match expr_to_num(r_expr) {
-    Some(r) => r as i32,
-    None => {
-      return Ok(unevaluated("CentralMoment", args));
+  if matches!(r_expr, Expr::List(_)) {
+    return Ok(unevaluated("CentralMoment", args));
+  }
+  // The moments of order 0 and 1 are 1 and 0 for any data.
+  match r_expr {
+    Expr::Integer(0) => return Ok(Expr::Integer(1)),
+    Expr::Integer(1) if !items.iter().any(contains_inexact_real) => {
+      return Ok(Expr::Integer(0));
     }
-  };
+    _ => {}
+  }
 
   // Machine-real data with a positive integer order: fold directly in f64.
   if let Expr::Integer(order) = r_expr
@@ -3959,22 +4040,21 @@ pub fn central_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // Check if all items are numeric (integer or rational or real)
-  let all_numeric = items.iter().all(|item| expr_to_num(item).is_some());
-  if !all_numeric {
-    return Ok(unevaluated("CentralMoment", args));
-  }
-
-  // Compute mean symbolically to preserve exact arithmetic
-  let mean_expr = mean_ast(&[args[0].clone()])?;
+  // The mean is taken off by adding the mean of the negated data, which
+  // stays apart from a symbolic entry: `a + (-a - b)/2`.
+  let negated: Result<Vec<Expr>, InterpreterError> = items
+    .iter()
+    .map(|item| crate::evaluator::evaluate_expr_to_expr(&neg(item.clone())))
+    .collect();
+  let negated_mean = mean_ast(&[Expr::List(negated?.into())])?;
 
   // Compute sum of (x_i - mean)^r symbolically
   let n = items.len();
   let mut terms = Vec::with_capacity(n);
   for item in items {
     // (item - mean)^r
-    let diff = minus2(item.clone(), mean_expr.clone());
-    let powered = pow2(diff, Expr::Integer(r as i128));
+    let diff = plus2(item.clone(), negated_mean.clone());
+    let powered = pow2(diff, r_expr.clone());
     let val = crate::evaluator::evaluate_expr_to_expr(&powered)?;
     terms.push(val);
   }
@@ -4083,6 +4163,22 @@ pub fn cumulant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::evaluator::evaluate_expr_to_expr(&div)
   };
 
+  // From the second one on the cumulants do not depend on the mean:
+  // symbolic data is centered, with a vanishing first moment.
+  if r >= 2
+    && reals.is_none()
+    && !items.iter().all(|i| expr_to_num(i).is_some())
+  {
+    let mut mu = vec![Expr::Integer(0), Expr::Integer(0)];
+    for j in 2..=r {
+      mu.push(central_moment_ast(&[
+        args[0].clone(),
+        Expr::Integer(j as i128),
+      ])?);
+    }
+    return cumulant_from_raw_moments(&mu, r);
+  }
+
   // Precompute raw moments mu'_1 .. mu'_r.
   let mut mu = Vec::with_capacity(r + 1);
   mu.push(Expr::Integer(0)); // index 0 unused
@@ -4184,6 +4280,9 @@ pub fn kurtosis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("Kurtosis", args));
   }
+  if let Some(call) = moment_data_refusal("Kurtosis", args) {
+    return Ok(call);
+  }
   if let Some(result) = standardized_moment_data("Kurtosis", &args[0]) {
     return result;
   }
@@ -4283,6 +4382,9 @@ fn maybe_expand_for_distribution(arg: &Expr, result: Expr) -> Expr {
 pub fn skewness_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("Skewness", args));
+  }
+  if let Some(call) = moment_data_refusal("Skewness", args) {
+    return Ok(call);
   }
   if let Some(result) = standardized_moment_data("Skewness", &args[0]) {
     return result;
@@ -4874,6 +4976,9 @@ pub fn moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
+  if let Some(call) = moment_data_refusal("Moment", args) {
+    return Ok(call);
+  }
   let items = match &args[0] {
     Expr::List(items) if !items.is_empty() => items,
     _ => {
@@ -5133,6 +5238,16 @@ pub fn factorial_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// MeanDeviation[list] - mean absolute deviation from the mean
 pub fn mean_deviation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let ragged = matches!(&args[0], Expr::List(items) if !items.is_empty())
+    && !is_rectangular_array(&args[0]);
+  if ragged || crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MeanDeviation::rectt: Rectangular array expected at position 1 in ",
+      &unevaluated("MeanDeviation", args),
+      ".",
+    ));
+    return Ok(unevaluated("MeanDeviation", args));
+  }
   if let Expr::List(items) = &args[0] {
     if items.is_empty() {
       crate::emit_message(

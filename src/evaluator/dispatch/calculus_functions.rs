@@ -327,10 +327,52 @@ fn curried_derivative(args: &[Expr]) -> Expr {
   }
 }
 
+/// Whether the call of `name` with `count` arguments is the list of its
+/// calls on the entries of a list as first argument.
+fn maps_over_first_list(name: &str, count: usize) -> bool {
+  match name {
+    "SumConvergence" | "SeriesCoefficient" => count == 2,
+    "LaplaceTransform"
+    | "InverseLaplaceTransform"
+    | "MellinTransform"
+    | "InverseMellinTransform"
+    | "FourierTransform"
+    | "InverseFourierTransform"
+    | "FourierSinTransform"
+    | "FourierCosTransform"
+    | "InverseFourierSinTransform"
+    | "InverseFourierCosTransform"
+    | "FourierSequenceTransform"
+    | "FourierCoefficient"
+    | "FourierSinCoefficient"
+    | "FourierCosCoefficient"
+    | "ZTransform"
+    | "InverseZTransform"
+    | "GeneratingFunction"
+    | "ExponentialGeneratingFunction" => count == 3,
+    "Convolve" => count == 4,
+    _ => false,
+  }
+}
+
 pub fn dispatch_calculus_functions(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  // These map over a list of expressions in the first argument.
+  if let Some(Expr::List(items)) = args.first()
+    && maps_over_first_list(name, args.len())
+  {
+    let mapped: Result<Vec<Expr>, InterpreterError> = items
+      .iter()
+      .map(|item| {
+        let mut call_args = args.to_vec();
+        call_args[0] = item.clone();
+        crate::evaluator::evaluate_function_call_ast(name, &call_args)
+      })
+      .collect();
+    return Some(mapped.map(|items| Expr::List(items.into())));
+  }
   match name {
     "Derivative" if args.len() == 3 => {
       // `Derivative[n][f][x]` reaches us flattened to `Derivative[n, f, x]`.

@@ -742,6 +742,18 @@ pub fn median_ast(list: &Expr) -> Result<Expr, InterpreterError> {
   if items.is_empty() {
     return Ok(call1("Median", Expr::List(vec![].into())));
   }
+  // The middle one of an odd number of dates.
+  if items.len() % 2 == 1
+    && items.iter().all(
+      |e| matches!(e, Expr::FunctionCall { name, .. } if name == "DateObject"),
+    )
+    && let Expr::List(sorted) = &crate::evaluator::evaluate_function_call_ast(
+      "Sort",
+      std::slice::from_ref(list),
+    )?
+  {
+    return Ok(sorted[items.len() / 2].clone());
+  }
 
   // Check for list-of-lists (matrix) input → columnwise median
   if items.iter().all(|item| matches!(item, Expr::List(_))) {

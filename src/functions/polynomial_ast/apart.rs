@@ -97,6 +97,76 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(results?.into()));
   }
 
+  // The variable is a symbol, or a call standing for one (`f[y]`); a power
+  // names its base, and what is no variable at all changes nothing.
+  if let Some(var) = args.get(1)
+    && !matches!(var, Expr::Identifier(_))
+  {
+    let arithmetic = |e: &Expr, heads: &[&str]| match e {
+      Expr::FunctionCall { name, .. } => heads.contains(&name.as_str()),
+      Expr::BinaryOp { op, .. } => match op {
+        BinaryOperator::Plus | BinaryOperator::Minus => heads.contains(&"Plus"),
+        BinaryOperator::Times | BinaryOperator::Divide => {
+          heads.contains(&"Times")
+        }
+        BinaryOperator::Power => heads.contains(&"Power"),
+        _ => false,
+      },
+      Expr::UnaryOp { .. } => heads.contains(&"Times"),
+      _ => false,
+    };
+    let base = match var {
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        ..
+      } => Some(left.as_ref()),
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        left,
+        right,
+      } if matches!(left.as_ref(), Expr::Integer(1)) => Some(right.as_ref()),
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        Some(&args[0])
+      }
+      _ => None,
+    };
+    if let Some(base) = base {
+      return apart_ast(&[args[0].clone(), base.clone()]);
+    }
+    let number = matches!(
+      var,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    ) || arithmetic(var, &["Rational", "Complex"]);
+    if number || arithmetic(var, &["Plus", "Times"]) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "General::ivar: ",
+        var,
+        " is not a valid variable.",
+      ));
+      return Ok(crate::helpers::unevaluated("Apart", args));
+    }
+    if matches!(var, Expr::Constant(_) | Expr::String(_)) {
+      return Ok(args[0].clone());
+    }
+    if matches!(var, Expr::FunctionCall { .. } | Expr::CurriedCall { .. }) {
+      let symbol = crate::helpers::id_expr("variable$0");
+      let written = super::solve::substitute_expr(&args[0], var, &symbol);
+      if crate::evaluator::expr_equal(&written, &args[0]) {
+        return Ok(args[0].clone());
+      }
+      let apart = apart_ast(&[written, symbol.clone()])?;
+      return crate::evaluator::evaluate_expr_to_expr(
+        &super::solve::substitute_expr(&apart, &symbol, var),
+      );
+    }
+  }
+
   // A fraction nested inside a product, such as `y (x/(x^2 - 1) + c)`, is
   // brought over a common denominator first, as `Together` would.
   let mut expr = args[0].clone();

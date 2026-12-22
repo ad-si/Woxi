@@ -6648,6 +6648,9 @@ fn trig_degrees_ast(
       &[build_complex_float_expr(re * k, im * k)],
     );
   }
+  if let Expr::List(items) = &args[0] {
+    return map_over_items(degrees_name, items);
+  }
   // Convert degrees to radians: x * Degree
   let radians = crate::evaluator::evaluate_function_call_ast(
     "Times",
@@ -6663,6 +6666,24 @@ fn trig_degrees_ast(
     return Ok(unevaluated(degrees_name, args));
   }
   Ok(to_degree_form(&result))
+}
+
+/// `{name[e1], name[e2], …}`: the degree functions have no `Listable`
+/// attribute and map over a list all the same.
+fn map_over_items(
+  name: &str,
+  items: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let values: Result<Vec<Expr>, InterpreterError> = items
+    .iter()
+    .map(|item| {
+      crate::evaluator::evaluate_function_call_ast(
+        name,
+        std::slice::from_ref(item),
+      )
+    })
+    .collect();
+  Ok(Expr::List(values?.into()))
 }
 
 /// `u` for a product `u Degree` (`Times[Degree, u…]`).
@@ -6763,6 +6784,9 @@ fn arc_trig_degrees_ast(
     return Err(InterpreterError::EvaluationError(format!(
       "{degrees_name} expects 1 argument"
     )));
+  }
+  if let Expr::List(items) = &args[0] {
+    return map_over_items(degrees_name, items);
   }
   let radians = crate::evaluator::evaluate_function_call_ast(
     func_name,

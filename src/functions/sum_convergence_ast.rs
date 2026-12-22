@@ -244,10 +244,12 @@ fn poly_degree(expr: &Expr, var: &str) -> Option<i128> {
   if crate::functions::calculus_ast::is_constant_wrt(expr, var) {
     return None; // constants handled by the caller
   }
-  let coeff_list = crate::evaluator::evaluate_expr_to_expr(&call(
-    "CoefficientList",
-    vec![expr.clone(), id_expr(var)],
-  ))
+  let coeff_list = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "CoefficientList",
+      vec![expr.clone(), id_expr(var)],
+    ))
+  })
   .ok()?;
   match &coeff_list {
     Expr::List(items) if items.len() >= 2 => {

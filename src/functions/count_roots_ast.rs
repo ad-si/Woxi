@@ -423,6 +423,21 @@ pub fn count_roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return unevaluated();
   }
+  // The bounds are Gaussian rationals or infinite.
+  if let Expr::List(items) = &args[1]
+    && items.len() == 3
+    && items[1..].iter().any(|bound| {
+      parse_bound(bound).is_none()
+        && !crate::functions::predicate_ast::is_numeric_q(bound)
+    })
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CountRoots::vbds: The second argument ",
+      &args[1],
+      " is expected to be a list of a variable, a Gaussian rational lower bound and a Gaussian rational upper bound.",
+    ));
+    return unevaluated();
+  }
   // A numeric constant (0 included) has no roots, whatever the variable.
   if matches!(
     crate::evaluator::evaluate_function_call_ast("NumericQ", &args[..1]),

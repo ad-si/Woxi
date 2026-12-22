@@ -1149,6 +1149,35 @@ pub fn dispatch_polynomial_functions(
     "PolynomialGCD" if args.len() >= 2 => {
       return Some(crate::functions::polynomial_ast::polynomial_gcd_ast(args));
     }
+    // Several polynomials are reduced one by one.
+    "PolynomialReduce"
+      if (2..=3).contains(&args.len())
+        && matches!(&args[0], Expr::List(_)) =>
+    {
+      let Expr::List(items) = &args[0] else {
+        return None;
+      };
+      let mut rest = args[1..].to_vec();
+      // Without variables they are those of all the polynomials.
+      if rest.len() == 1 {
+        rest.push(
+          crate::evaluator::evaluate_function_call_ast(
+            "Variables",
+            &[Expr::List(args.to_vec().into())],
+          )
+          .ok()?,
+        );
+      }
+      let reduced: Result<Vec<Expr>, InterpreterError> = items
+        .iter()
+        .map(|item| {
+          let mut call_args = vec![item.clone()];
+          call_args.extend(rest.iter().cloned());
+          crate::evaluator::evaluate_function_call_ast(name, &call_args)
+        })
+        .collect();
+      return Some(reduced.map(|items| Expr::List(items.into())));
+    }
     // A lone divisor is a list of one, in the variables of the two.
     "PolynomialReduce" if args.len() == 2 => {
       let divisors = match &args[1] {
