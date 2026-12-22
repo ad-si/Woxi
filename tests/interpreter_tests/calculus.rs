@@ -36776,3 +36776,97 @@ mod nintegrate_singular_points {
     }
   }
 }
+
+mod nsum_oscillating {
+  use super::*;
+
+  #[test]
+  fn converges_to_the_closed_form() {
+    for (code, exact) in [
+      ("NSum[Sin[0.3 n]/n, {n, 1, Infinity}]", "(Pi - 0.3)/2"),
+      ("NSum[Sin[n]/n, {n, 1, Infinity}]", "(Pi - 1)/2"),
+      ("NSum[Sin[2 n]/n, {n, 1, Infinity}]", "(Pi - 2)/2"),
+      ("NSum[Sin[n/20]/n, {n, 1, Infinity}]", "(Pi - 1/20)/2"),
+      ("NSum[Cos[n]/n, {n, 1, Infinity}]", "-Log[2 Sin[1/2]]"),
+      (
+        "NSum[Sin[0.3 n]/n^2, {n, 1, Infinity}]",
+        "0.661567010220201",
+      ),
+      ("NSum[Sin[n]^2/n^2, {n, 1, Infinity}]", "(Pi - 1)/2"),
+      ("NSum[Exp[I n]/n, {n, 1, Infinity}]", "-Log[1 - Exp[I]]"),
+      // Abel sums, as wolframscript gives them for alternating terms.
+      ("NSum[(-1)^n, {n, 1, Infinity}]", "-1/2"),
+      (
+        "NSum[(-1)^n Sqrt[n], {n, 1, Infinity}]",
+        "-0.380104812609684",
+      ),
+      // A peak beyond the first terms.
+      (
+        "NSum[1/((k - 1000)^2 + 1), {k, 1, Infinity}]",
+        "Pi Coth[Pi] - 0.001000500",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("Abs[{code} - ({exact})] < 10^-6")).unwrap(),
+        "True",
+        "{code}"
+      );
+    }
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Abs[NSum[Sin[0.3 n]/n, {n, 1, Infinity}] - (Pi - 0.3)/2] < 10^-12"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn terms_that_do_not_decrease() {
+    for code in ["1", "n", "-n", "2^n"] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("NSum[{code}, {{n, 1, Infinity}}]")).unwrap(),
+        "ComplexInfinity",
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn method_option() {
+    clear_state();
+    // The last digits are wolframscript's too.
+    for (method, expected) in [
+      ("AlternatingSigns", "-0.693147253598843"),
+      ("WynnEpsilon", "-0.6931471805599455"),
+      ("EulerMaclaurin", "-0.6931471805599"),
+    ] {
+      let tolerance = if method == "EulerMaclaurin" { 12 } else { 14 };
+      assert_eq!(
+        interpret(&format!(
+          "Abs[NSum[(-1)^n/n, {{n, 1, Infinity}}, Method -> \"{method}\"] - ({expected})] < 10^-{tolerance}"
+        ))
+        .unwrap(),
+        "True",
+        "{method}"
+      );
+    }
+    for upper in ["Infinity", "10"] {
+      clear_state();
+      let result = interpret_with_stdout(&format!(
+        "NSum[1/n^2, {{n, 1, {upper}}}, Method -> \"Foo\"]"
+      ))
+      .unwrap();
+      assert_eq!(
+        result.result,
+        format!("NSum[1/n^2, {{n, 1, {upper}}}, Method -> Foo]")
+      );
+      assert!(result.warnings.iter().any(|w| w.contains(
+        "NSum::bdmtd: Foo is not a valid specification of a numerical summation approximation algorithm."
+      )));
+    }
+  }
+}

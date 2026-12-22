@@ -28140,7 +28140,7 @@ fn oscillatory_half_line(
 /// Wynn's epsilon algorithm: the last entry of the highest even column of
 /// the epsilon table built from the partial sums `sums` (at most their last
 /// 60, beyond which the table only amplifies roundoff).
-fn wynn_epsilon(sums: &[f64]) -> Option<f64> {
+pub(crate) fn wynn_epsilon(sums: &[f64]) -> Option<f64> {
   let s = &sums[sums.len().saturating_sub(60)..];
   let mut best = *s.last()?;
   let mut previous = vec![0.0; s.len() + 1];

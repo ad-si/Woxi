@@ -2903,6 +2903,17 @@ against the exact value with a tolerance, not against WL. Specific gaps:
   ~3e-11 (`NProduct[1 + 1/n^2, {n, 1, Infinity}]` → 3.676076175562187 against
   3.6760779100585657). Finite products are exact. `NSum` is *more* accurate
   than WL.
+- `NSum` with a named method follows WL only roughly on terms the method is
+  not made for: `NSum[1/n^2, {n, 1, Infinity}, Method -> "WynnEpsilon"]` is
+  `1.6383` for WL's `1.64292` (`Pi^2/6` is `1.64493`), and
+  `NSum[Sin[n]/n, …]` differs under both `"WynnEpsilon"` and
+  `"AlternatingSigns"`. `Method -> "Levin"` stays unevaluated.
+- Divergent sums with decreasing terms, such as `NSum[1/n, {n, 1, Infinity}]`
+  and `NSum[1/Sqrt[n], {n, 1, Infinity}]`, give a meaningless number without
+  a message (`8.49`, `89.4`). WL's number is meaningless too, but it reports
+  messages.
+- `NSum` ignores an unknown option (`Foo -> 3`); WL reports `NSum::optx` and
+  leaves the call unevaluated.
 
 ### Numeric optimization lands on different points
 
@@ -11624,7 +11635,7 @@ Outputs confirmed from the reference pages, not yet matched:
   `BesselJ[3, y]/(x + 1)`, which Woxi does compute. Likewise its
   `{2., -1., -5.}` is for `Log[y]/x^(4/5)`.
 - Nested `NSum[(-1)^n (2/n)^k/k^2, {n, 2, Infinity}, {k, 1, Infinity}]` is
-  right (1.14434) but takes ~45 s.
+  right (1.14434) but takes ~5 s.
 - `Integrate[Sinh[x] Cosh[x], x]` gives `Cosh[x]^2/2`; WL's form is
   unverified.
 

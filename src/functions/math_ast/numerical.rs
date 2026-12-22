@@ -8467,6 +8467,194 @@ fn unit_step_iteration(args: &[Expr]) -> Option<Vec<Expr>> {
   Some(out)
 }
 
+/// How `NSum` gets an infinite sum from its terms.
+#[derive(Clone, Copy, PartialEq)]
+enum NSumMethod {
+  /// `Automatic`, `"EulerMaclaurin"` and `"Integrate"`: the most accurate
+  /// rule for the kind of terms.
+  Automatic,
+  WynnEpsilon,
+  AlternatingSigns,
+}
+
+/// Terms the methods given by name add directly before they extrapolate
+/// (the default of `NSumTerms`), and the further ones Wynn's algorithm uses.
+const NSUM_TERMS: i64 = 15;
+const NSUM_WYNN_TERMS: i64 = 12;
+
+/// The `Method` among the options of an `NSum`; `None`, with a message for a
+/// name `NSum` does not know, when there is no such method.
+fn nsum_method(options: &[Expr]) -> Option<NSumMethod> {
+  let value = options.iter().find_map(|option| {
+    let (name, value) = match option {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } => (pattern.as_ref(), replacement.as_ref()),
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Rule" | "RuleDelayed")
+          && args.len() == 2 =>
+      {
+        (&args[0], &args[1])
+      }
+      _ => return None,
+    };
+    matches!(name, Expr::Identifier(s) | Expr::String(s) if s == "Method").then(
+      || match value {
+        // `{"WynnEpsilon", "ExtraTerms" -> 20}`
+        Expr::List(items) if !items.is_empty() => &items[0],
+        _ => value,
+      },
+    )
+  });
+  let Some(value) = value else {
+    return Some(NSumMethod::Automatic);
+  };
+  let name = match value {
+    Expr::String(s) | Expr::Identifier(s) => s.as_str(),
+    _ => "",
+  };
+  match name {
+    "Automatic" | "EulerMaclaurin" | "Integrate" => Some(NSumMethod::Automatic),
+    "WynnEpsilon" => Some(NSumMethod::WynnEpsilon),
+    "AlternatingSigns" => Some(NSumMethod::AlternatingSigns),
+    // Known, but not to `NSum`: wolframscript is silent about it.
+    "Levin" => None,
+    _ => {
+      let message = crate::syntax::format_message_with_expr(
+        "NSum::bdmtd: ",
+        value,
+        " is not a valid specification of a numerical summation \
+         approximation algorithm.",
+      );
+      // Reported by every stage of the summation.
+      for _ in 0..4 {
+        crate::emit_message(&message);
+      }
+      None
+    }
+  }
+}
+
+/// `Σ_{k≥0} term(k)` by the method asked for by name.
+fn nsum_by_method(
+  method: NSumMethod,
+  term: &dyn Fn(i64) -> Option<f64>,
+) -> Option<f64> {
+  let mut sum = 0.0;
+  for k in 0..NSUM_TERMS {
+    sum += term(k)?;
+  }
+  if method == NSumMethod::WynnEpsilon {
+    let mut sums = vec![sum];
+    for k in NSUM_TERMS..NSUM_TERMS + NSUM_WYNN_TERMS {
+      sum += term(k)?;
+      sums.push(sum);
+    }
+    return crate::functions::calculus_ast::wynn_epsilon(&sums);
+  }
+  // Cohen, Rodriguez Villegas and Zagier, "Convergence acceleration of
+  // alternating series", algorithm 1.
+  const N: i64 = 7;
+  let power = (3.0 + 8f64.sqrt()).powi(N as i32);
+  let d = f64::midpoint(power, 1.0 / power);
+  let (mut b, mut c, mut tail) = (-1.0, -d, 0.0);
+  for k in 0..N {
+    c = b - c;
+    let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
+    tail += c * sign * term(NSUM_TERMS + k)?;
+    let (k, n) = (k as f64, N as f64);
+    b *= (k + n) * (k - n) / ((k + 0.5) * (k + 1.0));
+  }
+  Some(sum + tail / d)
+}
+
+/// `Σ_{k≥0} term(k)` for terms that oscillate, as the limit for growing `N`
+/// of `Σ φ(k/N) term(k)` with a smooth cutoff `φ` that falls from 1 to 0.
+/// An oscillation `E^(I θ k)` is averaged out of it as soon as `θ N` is
+/// large, and a part of one sign leaves a power series in `1/N`, which is
+/// extrapolated to 0. For bounded terms this is the Abel sum. `None` when
+/// `max_terms` do not bring it to rest.
+fn nsum_oscillating(
+  term: &dyn Fn(i64) -> Option<f64>,
+  max_terms: usize,
+) -> Option<f64> {
+  let mut terms: Vec<f64> = Vec::new();
+  let mut sums: Vec<f64> = Vec::new();
+  let mut sizes: Vec<f64> = Vec::new();
+  let mut extrapolated: Option<f64> = None;
+  let mut size = 500;
+  while size <= max_terms {
+    while terms.len() < size {
+      terms.push(term(terms.len() as i64).filter(|t| t.is_finite())?);
+    }
+    let mut sum = 0.0;
+    let mut largest = 0.0f64;
+    for (k, t) in terms.iter().enumerate() {
+      let at = 12.0 * (k as f64 / size as f64 - 0.5);
+      sum += 0.5 * libm::erfc(at) * t;
+      largest = largest.max(t.abs());
+    }
+    let goal = 1e-10 * sum.abs().max(1e-2 * largest);
+    if sums.last().is_some_and(|last| (sum - last).abs() <= goal) {
+      return Some(sum);
+    }
+    sums.push(sum);
+    sizes.push(1.0 / size as f64);
+    let from = sums.len().saturating_sub(4);
+    let limit = neville_extrapolation(&sizes[from..], &sums[from..]);
+    if sums.len() > 3
+      && extrapolated.is_some_and(|last| (limit - last).abs() <= goal)
+    {
+      return Some(limit);
+    }
+    // Out of terms, fewer digits have to do.
+    if 2 * size > max_terms
+      && sums.len() > 3
+      && let Some(last) = extrapolated
+      && (limit - last).abs() <= 1e5 * goal
+    {
+      return Some(limit);
+    }
+    extrapolated = Some(limit);
+    size *= 2;
+  }
+  None
+}
+
+/// The real summand `f` at integers, compiled where it is plain arithmetic
+/// that gives the evaluator's values at the first few of them.
+fn compiled_summand(
+  f: &Expr,
+  var: &str,
+  min: i64,
+  term_at: &dyn Fn(i64) -> Option<f64>,
+) -> Option<crate::functions::ode_ast::CompiledReal> {
+  if !is_arithmetic_summand(f, var) {
+    return None;
+  }
+  let compiled =
+    crate::functions::ode_ast::CompiledReal::new(f, &[var.to_string()])?;
+  [0, 1, 2, 17, 499]
+    .iter()
+    .all(|k| {
+      term_at(min + k).is_some_and(|t| {
+        (compiled.eval(&[(min + k) as f64]) - t).abs()
+          <= 1e-12 * t.abs().max(1e-3)
+      })
+    })
+    .then_some(compiled)
+}
+
+/// Terms an oscillating sum may take, and those of a multiple sum, where
+/// each is a sum itself.
+const NSUM_MAX_TERMS: usize = 64_000;
+const NSUM_MAX_OUTER_TERMS: usize = 1_000;
+
 pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Machine underflow in the evaluated function is silent here.
   let _silent_underflow = crate::SilentMachineUnderflow::new();
@@ -8534,6 +8722,9 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       inner_options.push(a.clone());
     }
   }
+  let Some(method) = nsum_method(&inner_options) else {
+    return Ok(unevaluated("NSum", args));
+  };
   // A complex summand (`Log[x]/x^(2 + 2 I)`) is summed as its real and
   // imaginary parts; the summation below works with real terms.
   let first_complex_term = || {
@@ -8562,7 +8753,16 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(probe) = first_complex_term()
   {
     let sum = if is_infinite_upper(&items[2]) {
-      nsum_euler_maclaurin(body, &var_name, min_val)
+      nsum_euler_maclaurin(body, &var_name, min_val).or_else(|| {
+        let at = |k: i64| {
+          let index = Expr::Integer((min_val + k) as i128);
+          complex_value_at(body, &var_name, &index)
+        };
+        Some((
+          nsum_oscillating(&|k| Some(at(k)?.0), NSUM_MAX_TERMS)?,
+          nsum_oscillating(&|k| Some(at(k)?.1), NSUM_MAX_TERMS)?,
+        ))
+      })
     } else {
       let max_val = try_eval_to_f64(&items[2]).map(|v| v as i64);
       max_val.and_then(|max_val| {
@@ -8621,6 +8821,12 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     try_eval_to_f64(&val)
   };
 
+  if is_infinite && method != NSumMethod::Automatic {
+    return Ok(match nsum_by_method(method, &|k| term_at(min_val + k)) {
+      Some(sum) => Expr::Real(sum),
+      None => unevaluated("NSum", args),
+    });
+  }
   if is_infinite
     && inner_ranges.is_empty()
     && let Some(sum) = nsum_slowly_decaying(body, &var_name, min_val)
@@ -8636,6 +8842,10 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut checkpoint_idx = 0;
     let mut xs: Vec<f64> = Vec::new();
     let mut ys: Vec<f64> = Vec::new();
+    // The partial sums one term earlier: where the terms oscillate, their
+    // extrapolation gives another value.
+    let mut earlier: Vec<(f64, f64)> = Vec::new();
+    let mut terms: Vec<f64> = Vec::new();
 
     let max_n = *checkpoints.last().unwrap();
     for i in min_val..(min_val + max_n) {
@@ -8646,12 +8856,15 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if !term.is_finite() {
         break;
       }
+      let before = running_sum;
       running_sum += term;
+      terms.push(term);
 
       let current_n = i - min_val + 1;
       if checkpoint_idx < checkpoints.len()
         && current_n == checkpoints[checkpoint_idx]
       {
+        earlier.push((1.0 / (current_n - 1) as f64, before));
         xs.push(1.0 / current_n as f64);
         ys.push(running_sum);
         checkpoint_idx += 1;
@@ -8662,7 +8875,42 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(Expr::Real(running_sum));
     }
 
+    // Terms of one sign that do not decrease have no sum. They may still
+    // rise to a peak first, so one far out is asked too.
+    if let (Some(&first), Some(&last)) =
+      (terms.get(terms.len() / 2), terms.last())
+      && last != 0.0
+      && last.abs() >= first.abs()
+      && terms[terms.len() / 2..].iter().all(|t| t * last > 0.0)
+      && term_at(min_val + 100 * max_n)
+        .is_none_or(|far| far.abs() >= last.abs())
+    {
+      return Ok(Expr::Identifier("ComplexInfinity".to_string()));
+    }
+
     let result = neville_extrapolation(&xs, &ys);
+    let (xs, ys): (Vec<f64>, Vec<f64>) = earlier.into_iter().unzip();
+    let shifted = neville_extrapolation(&xs, &ys);
+    let size = ys.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+    if (result - shifted).abs() > 1e-9 * size {
+      let max_terms = if inner_ranges.is_empty() {
+        NSUM_MAX_TERMS
+      } else {
+        NSUM_MAX_OUTER_TERMS
+      };
+      let compiled = if inner_ranges.is_empty() {
+        compiled_summand(body, &var_name, min_val, &term_at)
+      } else {
+        None
+      };
+      let term = |k: i64| match &compiled {
+        Some(f) => Some(f.eval(&[(min_val + k) as f64])),
+        None => term_at(min_val + k),
+      };
+      if let Some(sum) = nsum_oscillating(&term, max_terms) {
+        return Ok(Expr::Real(sum));
+      }
+    }
     return Ok(Expr::Real(result));
   }
 
