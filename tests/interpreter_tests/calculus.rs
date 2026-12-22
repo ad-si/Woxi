@@ -36630,6 +36630,52 @@ mod reciprocal_trig_powers {
   }
 }
 
+mod nintegrate_heaviside_region {
+  use super::*;
+
+  // The reference values are areas and moments in closed form.
+  #[test]
+  fn integrates_over_the_region() {
+    for (code, exact) in [
+      (
+        "NIntegrate[HeavisideTheta[0.25 - x^2 - y^2], {x, -1, 1}, {y, -1, 1}]",
+        "Pi/4",
+      ),
+      (
+        "NIntegrate[HeavisideTheta[0.5 - Sqrt[x^2 + y^2]], {x, -1, 1}, {y, -1, 1}]",
+        "Pi/4",
+      ),
+      (
+        "NIntegrate[x^2 HeavisideTheta[0.25 - x^2 - y^2], {x, -1, 1}, {y, -1, 1}]",
+        "Pi/64",
+      ),
+      (
+        "NIntegrate[HeavisideTheta[1 - x^2 - y^2 - z^2], {x, -1, 1}, {y, -1, 1}, {z, -1, 1}]",
+        "4 Pi/3",
+      ),
+      (
+        "NIntegrate[HeavisideTheta[0.5 - x - y], {x, 0, 1}, {y, 0, 1}]",
+        "1/8",
+      ),
+      (
+        "NIntegrate[HeavisideTheta[x - y, 0.25 - x^2 - y^2], {x, -1, 1}, {y, -1, 1}]",
+        "Pi/8",
+      ),
+      (
+        "NIntegrate[UnitStep[x - y, 0.25 - x^2 - y^2], {x, -1, 1}, {y, -1, 1}]",
+        "Pi/8",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("Abs[{code} - {exact}] < 10^-8")).unwrap(),
+        "True",
+        "{code}"
+      );
+    }
+  }
+}
+
 mod nintegrate_peak_in_two_dimensions {
   use super::*;
 

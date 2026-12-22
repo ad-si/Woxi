@@ -88,12 +88,17 @@ fn conditional_values(e: &Expr) -> Option<Vec<(Expr, Expr)>> {
     ("If", [c, a, b]) => {
       Some(vec![(a.clone(), c.clone()), (b.clone(), not(c))])
     }
-    ("UnitStep", [x]) => {
-      let inside = Expr::Comparison {
-        operands: vec![x.clone(), Expr::Integer(0)],
-        operators: vec![ComparisonOp::GreaterEqual],
-      };
-      Some(vec![(Expr::Integer(1), evaluate(&inside))])
+    // A step is 1 where all its arguments are positive. The two differ only
+    // at 0, on the boundary of the region.
+    ("UnitStep" | "HeavisideTheta", [_, ..]) => {
+      let inside = args
+        .iter()
+        .map(|x| Expr::Comparison {
+          operands: vec![x.clone(), Expr::Integer(0)],
+          operators: vec![ComparisonOp::GreaterEqual],
+        })
+        .collect();
+      Some(vec![(Expr::Integer(1), evaluate(&call("And", inside)))])
     }
     ("Piecewise", [Expr::List(cases), rest @ ..]) if rest.len() < 2 => {
       let default = rest.first().cloned().unwrap_or(Expr::Integer(0));
