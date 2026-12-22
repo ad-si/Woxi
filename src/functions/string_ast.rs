@@ -11393,20 +11393,6 @@ fn slot_pieces<'a>(
   pieces
 }
 
-/// Apply a `StringTemplate[template]` to arguments, filling its slots:
-///   `` `` ``        sequential positional argument
-///   `` `n` ``       the n-th positional argument
-///   `` `name` ``    the value for key `name` (from a single association arg)
-/// Positional arguments come from the call args; named slots are filled from a
-/// single association argument. An unfilled slot renders as the empty string,
-/// matching wolframscript.
-pub fn apply_string_template(
-  template: &Expr,
-  args: &[Expr],
-) -> Result<Expr, InterpreterError> {
-  apply_string_template_with(template, &[], args)
-}
-
 /// The value of option `name` among a template's trailing option rules.
 fn template_option<'a>(opts: &'a [Expr], name: &str) -> Option<&'a Expr> {
   opts.iter().rev().find_map(|o| match o {
@@ -11426,105 +11412,12 @@ fn template_option<'a>(opts: &'a [Expr], name: &str) -> Option<&'a Expr> {
 
 /// Apply `f` to `x` and evaluate.
 fn apply_and_evaluate(f: &Expr, x: Expr) -> Result<Expr, InterpreterError> {
-  crate::evaluator::evaluate_expr_to_expr(&call(
-    "Apply",
-    vec![f.clone(), Expr::List(vec![x].into())],
-  ))
-}
-
-/// StringTemplate[template, opts][args…]: `InsertionFunction -> f` maps
-/// each inserted value through f, and `CombinerFunction -> c` is applied to
-/// the list of literal fragments and inserted values (default: StringJoin).
-pub fn apply_string_template_with(
-  template: &Expr,
-  opts: &[Expr],
-  args: &[Expr],
-) -> Result<Expr, InterpreterError> {
-  let insertion = template_option(opts, "InsertionFunction");
-  let combiner = template_option(opts, "CombinerFunction");
-  let tmpl = if let Expr::String(s) = template {
-    s.clone()
-  } else {
-    let mut head = vec![template.clone()];
-    head.extend(opts.iter().cloned());
-    return Ok(Expr::CurriedCall {
-      func: Box::new(call("StringTemplate", head)),
-      args: args.to_vec(),
-    });
-  };
-
-  // Named bindings from a single association argument.
-  let mut named: std::collections::HashMap<String, Expr> =
-    std::collections::HashMap::new();
-  if args.len() == 1
-    && let Expr::Association(pairs) = &args[0]
-  {
-    for (k, v) in pairs {
-      let key = match k {
-        Expr::String(s) => s.clone(),
-        other => expr_to_string(other),
-      };
-      named.insert(key, v.clone());
-    }
-  }
-
-  let tmpl = expand_expression_slots(&tmpl, args)?;
-  let chars: Vec<char> = tmpl.chars().collect();
-  let mut result = String::new();
-  // Fragments, once an InsertionFunction makes the pieces non-strings.
-  let mut pieces: Vec<Expr> = Vec::new();
-  let mut i = 0;
-  let mut seq: usize = 0;
-  while i < chars.len() {
-    if chars[i] == '`'
-      && let Some(rel) = chars[i + 1..].iter().position(|&c| c == '`')
-    {
-      let close = i + 1 + rel;
-      let content: String = chars[i + 1..close].iter().collect();
-      let value: Option<&Expr> = if content.is_empty() {
-        seq += 1;
-        args.get(seq - 1)
-      } else if content.chars().all(|c| c.is_ascii_digit()) {
-        let n: usize = content.parse().unwrap_or(0);
-        seq = n;
-        n.checked_sub(1).and_then(|j| args.get(j))
-      } else {
-        named.get(&content)
-      };
-      if let Some(v) = value {
-        match insertion {
-          Some(f) => {
-            if !result.is_empty() {
-              pieces.push(Expr::String(std::mem::take(&mut result)));
-            }
-            pieces.push(apply_and_evaluate(f, v.clone())?);
-          }
-          None => result.push_str(&match v {
-            Expr::Real(_) => template_insertion_text(v),
-            other => expr_to_output(other),
-          }),
-        }
-      }
-      // Unfilled slots contribute nothing.
-      i = close + 1;
-      continue;
-    }
-    result.push(chars[i]);
-    i += 1;
-  }
-  if insertion.is_none() && combiner.is_none() {
-    return Ok(Expr::String(result));
-  }
-  if !result.is_empty() {
-    pieces.push(Expr::String(result));
-  }
-  match combiner {
-    Some(c) => apply_and_evaluate(c, Expr::List(pieces.into())),
-    // The default combiner is StringJoin itself: inserted values an
-    // InsertionFunction left as non-strings make it fail (and stay
-    // unevaluated), as in WL.
-    None => crate::evaluator::evaluate_function_call_ast("StringJoin", &pieces),
-  }
+  crate::evaluator::evaluate_expr_to_expr(
+    &crate::evaluator::pattern_matching::rebuild_call_with_head(
+      f.clone(),
+      vec![x],
+    ),
+  )
 }
 
 /// ToExpression[s] / ToExpression[s, form] / ToExpression[s, form, h]
@@ -17830,6 +17723,8 @@ pub(crate) fn map_expr_tree(
 /// `#key` (parsed as `Slot["key"]`) → `TemplateSlot[key]`.
 fn slots_to_template_slots(expr: &Expr) -> Expr {
   map_expr_tree(expr, &|e| match e {
+    // The slots of a pure function are its own.
+    Expr::Function { .. } => Some(e.clone()),
     Expr::Slot(n) => {
       Some(call("TemplateSlot", vec![Expr::Integer(*n as i128)]))
     }
@@ -17854,235 +17749,286 @@ fn parse_template_expression(body: &str) -> Option<Expr> {
   if body.is_empty() {
     return None;
   }
-  let pairs = crate::parse(body).ok()?;
-  for program in pairs {
-    for node in program.into_inner() {
-      if matches!(node.as_rule(), crate::Rule::Expression) {
-        return Some(slots_to_template_slots(&crate::syntax::pair_to_expr(
-          node,
-        )));
-      }
-    }
-  }
-  None
+  crate::syntax::string_to_expr(body)
+    .ok()
+    .map(|parsed| slots_to_template_slots(&parsed))
+}
+
+/// What the slots of a template are filled from.
+#[derive(Clone, Copy)]
+struct TemplateArguments<'a> {
+  /// The arguments a numbered slot counts.
+  positional: &'a [Expr],
+  /// Further arguments whose associations fill named slots.
+  more: &'a [Expr],
+  /// The function inserted values go through.
+  insertion: Option<&'a Expr>,
 }
 
 /// Parse a template string into the `TemplateObject` parts list: a list of
 /// literal `String` segments, `TemplateSlot[key]` markers, and
 /// `TemplateExpression[expr]` nodes. A `` `name` `` slot becomes
-/// `TemplateSlot[name]` (a symbol), a `` `1` `` slot becomes `TemplateSlot[1]`
-/// (an integer), and an empty `` `` `` slot becomes the next positional
-/// `TemplateSlot[n]`. A `<* expr *>` section becomes `TemplateExpression[expr]`
-/// with `#`/`#key` slot references rewritten to `TemplateSlot`. An unterminated
-/// backtick is kept as a literal character, matching wolframscript.
-fn parse_template_parts(template: &str) -> Vec<Expr> {
-  let chars: Vec<char> = template.chars().collect();
+/// `TemplateSlot["name"]`, a `` `1` `` slot becomes `TemplateSlot[1]`, and a
+/// blank slot is numbered by its place among all slots. A `<* expr *>` section
+/// becomes `TemplateExpression[expr]` with `#`/`#key` slot references
+/// rewritten to `TemplateSlot`. An unterminated backtick or `<*` is literal
+/// text, and adjacent markers have an empty string between them. The error is
+/// the offset of a `<* … *>` section that is no expression.
+fn parse_template_parts(template: &str) -> Result<Vec<Expr>, usize> {
   let mut parts: Vec<Expr> = Vec::new();
-  let mut literal = String::new();
-  let mut positional: i128 = 1;
-  let mut i = 0;
-  while i < chars.len() {
-    // Embedded expression: <* … *>
-    if chars[i] == '<' && chars.get(i + 1) == Some(&'*') {
-      let mut end = None;
-      let mut j = i + 2;
-      while j + 1 < chars.len() {
-        if chars[j] == '*' && chars[j + 1] == '>' {
-          end = Some(j);
-          break;
-        }
-        j += 1;
-      }
-      if let Some(end) = end {
-        let body: String = chars[i + 2..end].iter().collect();
-        if let Some(expr) = parse_template_expression(&body) {
-          if !literal.is_empty() {
-            parts.push(Expr::String(std::mem::take(&mut literal)));
-          }
-          parts.push(call1("TemplateExpression", expr));
-        }
-        i = end + 2;
-        continue;
-      }
-      // No closing `*>`: fall through and treat `<` as a literal character.
+  let mut slots: i128 = 0;
+  let mut literal_from = 0;
+  let mut push = |literal: &str, marker: Option<Expr>| {
+    if !literal.is_empty() || (marker.is_some() && !parts.is_empty()) {
+      parts.push(str_expr(literal));
     }
-    if chars[i] == '`' {
-      // Read the slot key up to the next backtick.
-      let mut key = String::new();
-      let mut j = i + 1;
-      let mut closed = false;
-      while j < chars.len() {
-        if chars[j] == '`' {
-          closed = true;
-          break;
-        }
-        key.push(chars[j]);
-        j += 1;
-      }
-      if !closed {
-        // Unterminated slot: keep the backtick and key as literal text.
-        literal.push('`');
-        literal.push_str(&key);
-        break;
-      }
-      if !literal.is_empty() {
-        parts.push(Expr::String(std::mem::take(&mut literal)));
-      }
-      let key_expr = if key.is_empty() {
-        let k = positional;
-        positional += 1;
-        Expr::Integer(k)
-      } else if let Ok(n) = key.parse::<i128>() {
+    parts.extend(marker);
+  };
+  let mut i = 0;
+  while let Some(found) = template[i..].find(['`', '<']) {
+    let at = i + found;
+    let rest = &template[at..];
+    if let Some(section) = rest.strip_prefix("<*") {
+      let Some(len) = section.find("*>") else {
+        i = at + 1;
+        continue;
+      };
+      let expr = parse_template_expression(&section[..len]).ok_or(at)?;
+      push(
+        &template[literal_from..at],
+        Some(call1("TemplateExpression", expr)),
+      );
+      i = at + 2 + len + 2;
+      literal_from = i;
+    } else if let Some(section) = rest.strip_prefix('`')
+      && let Some(len) = section.find('`')
+    {
+      let key = &section[..len];
+      slots += 1;
+      let key = if key.trim().is_empty() {
+        Expr::Integer(slots)
+      } else if key.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(n) = key.parse::<i128>()
+      {
         Expr::Integer(n)
       } else {
-        // Named slots use a string key (matches wolframscript's
-        // `TemplateSlot["name"]`).
-        Expr::String(key)
+        str_expr(key)
       };
-      parts.push(call1("TemplateSlot", key_expr));
-      i = j + 1;
-      continue;
+      push(
+        &template[literal_from..at],
+        Some(call1("TemplateSlot", key)),
+      );
+      i = at + 1 + len + 1;
+      literal_from = i;
+    } else {
+      i = at + 1;
     }
-    literal.push(chars[i]);
-    i += 1;
   }
-  if !literal.is_empty() {
-    parts.push(Expr::String(literal));
-  }
-  parts
+  push(&template[literal_from..], None);
+  Ok(parts)
 }
 
-/// Build a `TemplateObject` expression from a template string. The optional
-/// `bound_args` association is inserted as the second element (used by the
-/// two-argument `FileTemplate[src, args]` / `XMLTemplate[src, args]` forms).
-/// `insertion_function` selects the slot renderer (`TextString` for plain
-/// string templates, `HTMLFragment` for XML templates). The result renders
-/// identically to wolframscript, e.g.
+/// Build the `TemplateObject` of a template string: `rest` are the arguments
+/// after the string (bound arguments and options), which come before the
+/// default options that `head` (`StringTemplate` or `XMLTemplate`) adds. The
+/// result renders identically to wolframscript, e.g.
 /// `TemplateObject[{Hello , TemplateSlot[name]}, CombinerFunction -> StringJoin,
 /// InsertionFunction -> TextString, MetaInformation -> <||>]`.
 pub fn build_template_object(
+  head: &str,
   template: &str,
-  bound_args: Option<Expr>,
-  insertion_function: &str,
+  rest: &[Expr],
 ) -> Expr {
-  let parts = Expr::List(parse_template_parts(template).into());
-  let mut object_args: Vec<Expr> = vec![parts];
-  if let Some(assoc) = bound_args {
-    object_args.push(assoc);
-  }
-  let option = |name: &str, value: Expr| rule_expr(id_expr(name), value);
-  object_args.push(option("CombinerFunction", id_expr("StringJoin")));
-  // XMLTemplate reports its insertion function as the string "HTMLFragment";
-  // plain string templates use the TextString symbol.
-  let insertion_value = if insertion_function == "HTMLFragment" {
-    str_expr(insertion_function)
-  } else {
-    id_expr(insertion_function)
+  let parts = match parse_template_parts(template) {
+    Ok(parts) => parts,
+    Err(offset) => {
+      let before = &template[..offset];
+      let line = before.matches('\n').count() + 1;
+      let column = before
+        .rsplit('\n')
+        .next()
+        .map_or(0, |l| l.chars().count())
+        .max(1);
+      crate::emit_message(&format!(
+        "{head}::badexpr: Syntax error on TemplateExpression at line {line} \
+         column {column}."
+      ));
+      return fail_expr();
+    }
   };
-  object_args.push(option("InsertionFunction", insertion_value));
-  object_args.push(option("MetaInformation", Expr::Association(Vec::new())));
+  let defaults = [
+    ("CombinerFunction", id_expr("StringJoin")),
+    (
+      "InsertionFunction",
+      if head == "XMLTemplate" {
+        str_expr("HTMLFragment")
+      } else {
+        id_expr("TextString")
+      },
+    ),
+    ("MetaInformation", Expr::Association(Vec::new())),
+  ];
+  let mut object_args: Vec<Expr> = vec![Expr::List(parts.into())];
+  object_args.extend(rest.iter().cloned());
+  let given = template_options(rest);
+  report_unknown_template_options(head, given);
+  for (name, value) in defaults {
+    if template_option(given, name).is_none() {
+      object_args.push(rule_expr(id_expr(name), value));
+    }
+  }
   call("TemplateObject", object_args)
 }
 
-/// Look up the bound value for a `TemplateSlot[key]`: an integer key indexes a
-/// positional list (1-based); a symbol/string key selects an association entry.
-/// Returns the raw value `Expr` (used directly inside `TemplateExpression`).
-fn template_slot_value(key: &Expr, args: &Expr) -> Option<Expr> {
-  // A non-list argument is treated as a one-element list, so
-  // `TemplateSlot[1]` applied to an association yields the association.
-  let items: &[Expr] = match args {
-    Expr::List(items) => items,
-    other => std::slice::from_ref(other),
-  };
-  if let Expr::Integer(n) = key {
-    return (*n >= 1 && (*n as usize) <= items.len())
-      .then(|| items[(*n as usize) - 1].clone());
-  }
-  // A named slot takes the first matching key of any association argument.
-  let name_of = |e: &Expr| match e {
-    Expr::String(s) | Expr::Identifier(s) => s.clone(),
-    other => expr_to_string(other),
-  };
-  let key_str = name_of(key);
-  items.iter().find_map(|item| match item {
-    Expr::Association(pairs) => pairs
-      .iter()
-      .find_map(|(k, v)| (name_of(k) == key_str).then(|| v.clone())),
-    Expr::FunctionCall { name, args: pairs } if name == "Association" => {
-      pairs.iter().find_map(|rule| match rule {
-        Expr::Rule {
-          pattern,
-          replacement,
-        }
-        | Expr::RuleDelayed {
-          pattern,
-          replacement,
-        } => (name_of(pattern) == key_str).then(|| (**replacement).clone()),
+/// Whether templates take an option of this name.
+fn is_template_option(name: &str) -> bool {
+  matches!(
+    name,
+    "CombinerFunction" | "InsertionFunction" | "MetaInformation"
+  )
+}
+
+/// Report the options `head` was given that templates do not take.
+fn report_unknown_template_options(head: &str, options: &[Expr]) {
+  let named: Vec<(String, Expr)> = options
+    .iter()
+    .filter_map(template_option_name)
+    .map(|name| (name, Expr::Integer(0)))
+    .collect();
+  report_unknown_options(head, &named, is_template_option);
+}
+
+/// The trailing options of a template's arguments.
+fn template_options(args: &[Expr]) -> &[Expr] {
+  let n = args
+    .iter()
+    .rev()
+    .take_while(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .count();
+  &args[args.len() - n..]
+}
+
+/// The name an option rule sets.
+fn template_option_name(option: &Expr) -> Option<String> {
+  match option {
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      match pattern.as_ref() {
+        Expr::Identifier(n) | Expr::String(n) => Some(n.clone()),
         _ => None,
-      })
+      }
     }
     _ => None,
-  })
-}
-
-/// Apply a `TemplateObject[{parts...}, ...]` to arguments. Each
-/// `TemplateSlot[key]` is filled from a list (by 1-indexed position) or an
-/// association (by key name); each `TemplateExpression[expr]` has its slots
-/// substituted, is evaluated, and the result rendered. Returns the combined
-/// string.
-fn template_object_apply(
-  parts: &[Expr],
-  args: &Expr,
-) -> Result<Expr, InterpreterError> {
-  let render = |e: &Expr| -> String {
-    match e {
-      Expr::String(s) => s.clone(),
-      other => expr_to_string(other),
-    }
-  };
-
-  let mut result = String::new();
-  for part in parts {
-    match part {
-      Expr::String(s) => result.push_str(s),
-      Expr::FunctionCall {
-        name,
-        args: slot_args,
-      } if name == "TemplateSlot" && slot_args.len() == 1 => {
-        if let Some(value) = template_slot_value(&slot_args[0], args) {
-          result.push_str(&render(&value));
-        }
-      }
-      Expr::FunctionCall {
-        name,
-        args: expr_args,
-      } if name == "TemplateExpression" && expr_args.len() == 1 => {
-        // Substitute TemplateSlot markers with their bound values, then
-        // evaluate the resulting expression and render it.
-        let substituted = map_expr_tree(&expr_args[0], &|e| match e {
-          Expr::FunctionCall { name, args: a }
-            if name == "TemplateSlot" && a.len() == 1 =>
-          {
-            template_slot_value(&a[0], args)
-          }
-          _ => None,
-        });
-        let evaluated = crate::evaluator::evaluate_expr_to_expr(&substituted)?;
-        result.push_str(&render(&evaluated));
-      }
-      other => result.push_str(&expr_to_string(other)),
-    }
   }
-  Ok(Expr::String(result))
 }
 
-/// The text a string template inserts for a slot value. A machine real shows
-/// its six-digit text form (`0.123457`), as `TextString`/`ToString` give it;
-/// other values keep their `InputForm`-like spelling.
-fn template_insertion_text(v: &Expr) -> String {
-  match v {
-    Expr::Real(f) => text_string_real(*f),
-    other => expr_to_string(other),
+/// `StringTemplate[text, args, opts]` and `XMLTemplate[…]`: the template
+/// object of a string or of the text in a file, one per element of a list.
+/// Anything else stays.
+pub fn string_template_ast(
+  head: &str,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let Some(source) = args.first() else {
+    return Ok(unevaluated(head, args));
+  };
+  let positional = args.len() - template_options(args).len();
+  if positional > 2 {
+    return Ok(unevaluated(head, args));
+  }
+  match source {
+    Expr::String(text) => Ok(build_template_object(head, text, &args[1..])),
+    Expr::List(items) => Ok(Expr::List(
+      items
+        .iter()
+        .map(|item| {
+          let mut each = args.to_vec();
+          each[0] = item.clone();
+          string_template_ast(head, &each)
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    )),
+    #[cfg(not(target_arch = "wasm32"))]
+    Expr::FunctionCall { name, args: file } if name == "File" => {
+      let [Expr::String(path)] = &file[..] else {
+        return Ok(unevaluated(head, args));
+      };
+      Ok(file_template(head, path, &args[1..]))
+    }
+    _ => Ok(unevaluated(head, args)),
+  }
+}
+
+/// The template object of the text in the file `path`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn file_template(head: &str, path: &str, rest: &[Expr]) -> Expr {
+  // Relative paths resolve against the virtual working directory.
+  if let Ok(text) = std::fs::read_to_string(crate::vfs::resolve(path)) {
+    return build_template_object(head, &text, rest);
+  }
+  crate::emit_message_to_stdout(&crate::syntax::lay_out_quoted(
+    format!("{head}::fnfnd: File \"{path}\" not found."),
+    path,
+  ));
+  fail_expr()
+}
+
+/// The bound value for a `TemplateSlot[key]`: an integer key counts the
+/// positional arguments (0 is their head `List`); any other key is looked up
+/// in the associations among the arguments.
+fn template_slot_value(
+  key: &Expr,
+  args: &TemplateArguments,
+) -> Result<Option<Expr>, InterpreterError> {
+  if let Expr::Integer(n) = key {
+    return Ok(match usize::try_from(*n) {
+      Ok(0) => Some(id_expr("List")),
+      Ok(n) => args.positional.get(n - 1).cloned(),
+      Err(_) => None,
+    });
+  }
+  let found = args.positional.iter().chain(args.more).find_map(|item| {
+    let Expr::Association(pairs) = item else {
+      return None;
+    };
+    pairs
+      .iter()
+      .find(|(k, _)| crate::evaluator::pattern_matching::expr_equal(k, key))
+      .map(|(_, value)| value)
+  });
+  match found {
+    // A delayed value is evaluated afresh on every use.
+    Some(Expr::RuleDelayed { replacement, .. }) => {
+      crate::evaluator::evaluate_expr_to_expr(replacement).map(Some)
+    }
+    other => Ok(other.cloned()),
+  }
+}
+
+/// Insert a value into a template: through the insertion function in force.
+fn template_insert(
+  value: Expr,
+  insertion: Option<&Expr>,
+) -> Result<Expr, InterpreterError> {
+  match insertion {
+    // HTML text: markup characters of anything but a string are escaped.
+    Some(Expr::String(f)) if f == "HTMLFragment" => Ok(match value {
+      Expr::String(_) => value,
+      ref ratio if crate::functions::polynomial_ast::is_rational(ratio) => {
+        Expr::String(expr_to_string(ratio))
+      }
+      other => match text_string_ast(&[other])? {
+        Expr::String(ref text) => Expr::String(
+          text
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;"),
+        ),
+        text => text,
+      },
+    }),
+    Some(f) => apply_and_evaluate(f, value),
+    None => Ok(value),
   }
 }
 
@@ -18116,216 +18062,133 @@ fn contains_template_part(e: &Expr) -> bool {
   }
 }
 
-/// TemplateApply[template, args] - Apply arguments to a string template.
-/// Replaces `n` with the nth argument (1-indexed) from a list,
-/// or `key` with the value from an association.
+/// TemplateApply[template, args, opts]: fill the slots of a template string,
+/// a `TemplateObject` or any expression with template parts in it. The
+/// arguments are the elements of a list or one single argument.
 pub fn template_apply_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.is_empty() || args.len() > 2 {
+  let Some(template) = args.first() else {
+    return Ok(unevaluated("TemplateApply", args));
+  };
+  // A rule for a string key is an argument, not an option.
+  let options = template_options(&args[1..]);
+  let options = &options[options
+    .iter()
+    .take_while(|o| {
+      matches!(o, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::String(_)))
+    })
+    .count()..];
+  let positional = &args[..args.len() - options.len()];
+  if let Expr::String(text) = template {
+    // The template string's own defaults give way to the options here.
+    let known: Vec<Expr> = options
+      .iter()
+      .filter(|o| {
+        template_option_name(o).is_some_and(|n| is_template_option(&n))
+      })
+      .cloned()
+      .collect();
+    let mut with_object = args.to_vec();
+    with_object[0] = build_template_object("StringTemplate", text, &known);
+    return template_apply_ast(&with_object);
+  }
+  if positional.len() > 2 {
     return Ok(unevaluated("TemplateApply", args));
   }
-  // `StringTemplate[s]` is just a wrapper around the template text.
-  if let Expr::FunctionCall { name, args: inner } = &args[0]
-    && name == "StringTemplate"
-    && inner.len() == 1
-  {
-    let mut unwrapped = vec![inner[0].clone()];
-    unwrapped.extend(args[1..].iter().cloned());
-    return template_apply_ast(&unwrapped);
-  }
-  // `StringTemplate[s, <|bound|>]`: the bound values win over the applied
-  // association, which only fills the slots they leave out (wolframscript:
-  // a template bound to `"a" -> 5` applied to `<|"a" -> 1, "b" -> 2|>` says
-  // "a is 5, b is 2"). Delayed values (`"a" :> RandomReal[]`) are evaluated
-  // afresh on every application.
-  if let Expr::FunctionCall { name, args: inner } = &args[0]
-    && name == "StringTemplate"
-    && inner.len() == 2
-    && let Expr::Association(defaults) = &inner[1]
-    && matches!(args.get(1), None | Some(Expr::Association(_)))
-  {
-    let mut merged: Vec<(Expr, Expr)> = Vec::new();
-    for (k, v) in defaults {
-      let value = match v {
-        Expr::RuleDelayed { replacement, .. } => {
-          crate::evaluator::evaluate_expr_to_expr(replacement)?
-        }
-        other => other.clone(),
-      };
-      merged.push((k.clone(), value));
-    }
-    if let Some(Expr::Association(given)) = args.get(1) {
-      for (k, v) in given {
-        let v = match v {
-          Expr::RuleDelayed { replacement, .. } => {
-            crate::evaluator::evaluate_expr_to_expr(replacement)?
-          }
-          other => other.clone(),
-        };
-        let key = expr_to_string(k);
-        if !merged.iter().any(|(mk, _)| expr_to_string(mk) == key) {
-          merged.push((k.clone(), v));
-        }
-      }
-    }
-    return template_apply_ast(&[inner[0].clone(), Expr::Association(merged)]);
-  }
-  // TemplateApply[template] evaluates the template's expression slots with no
-  // parameters to fill.
-  if args.len() == 1 {
-    return template_apply_ast(&[
-      args[0].clone(),
-      Expr::List(Vec::new().into()),
-    ]);
-  }
+  let given: Vec<Expr> = match positional.get(1) {
+    None => Vec::new(),
+    Some(Expr::List(items)) => items.to_vec(),
+    Some(single) => vec![single.clone()],
+  };
+  template_apply(template, &given, options)
+}
 
-  let template = match &args[0] {
-    Expr::String(s) => s.clone(),
-    // TemplateObject[{parts...}, ...] — produced by StringTemplate/FileTemplate.
-    // Fill each TemplateSlot directly from the parts list.
-    Expr::FunctionCall {
-      name,
-      args: object_args,
-    } if name == "TemplateObject" && !object_args.is_empty() => {
-      if let Expr::List(parts) = &object_args[0] {
-        return template_object_apply(parts, &args[1]);
+/// Fill `template` with `given`; `options` are what `TemplateApply` was
+/// called with, which the template's own options override.
+pub fn template_apply(
+  template: &Expr,
+  given: &[Expr],
+  options: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let failed = |bad: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TemplateApply::malformed: Invalid template argument ",
+      bad,
+      "",
+    ));
+    Ok(fail_expr())
+  };
+  if matches!(template, Expr::Identifier(f) if f == "$Failed") {
+    return Ok(template.clone());
+  }
+  let is_object = matches!(template, Expr::FunctionCall { name, .. }
+    if name == "TemplateObject");
+  let (body, bound, own): (&Expr, Option<&Expr>, &[Expr]) = match template {
+    Expr::FunctionCall { name, args } if name == "TemplateObject" => {
+      let own = template_options(args);
+      match &args[..args.len() - own.len()] {
+        [body] => (body, None, own),
+        [body, bound] => (body, Some(bound), own),
+        _ => return failed(template),
       }
-      return Ok(args[0].clone());
     }
-    // An expression template: walk it, filling TemplateSlot / TemplateExpression
-    // and expanding TemplateIf / TemplateSequence.
-    // The filled-in template is then evaluated, so
-    // `Mean[{TemplateSlot[1], 50, 30}]` applied to 100 gives 60.
     // Without template parts there is nothing to fill: the expression,
     // already evaluated, comes back as it is.
     other if !contains_template_part(other) => return Ok(other.clone()),
-    other => {
-      let parts = expand_template_parts(other, &args[1])?
-        .iter()
-        .map(crate::evaluator::evaluate_expr_to_expr)
-        .collect::<Result<Vec<_>, _>>()?;
-      return Ok(match parts.len() {
-        1 => parts.into_iter().next().unwrap(),
-        // Nothing left, or several spliced pieces, is a Sequence.
-        _ => call("Sequence", parts),
-      });
-    }
+    other => (other, None, &[]),
   };
-
-  // Expression slots evaluate before the parameter slots are filled.
-  let slot_args: Vec<Expr> = match &args[1] {
-    Expr::List(items) => items.iter().cloned().collect(),
-    other => vec![other.clone()],
+  // A list of rules in the place of the bound arguments holds options.
+  let listed: &[Expr] = match bound {
+    Some(Expr::List(items))
+      if !items.is_empty() && template_options(items).len() == items.len() =>
+    {
+      items
+    }
+    _ => &[],
   };
-  let template = expand_expression_slots(&template, &slot_args)?;
-
-  // Build replacement map
-  let replacements: std::collections::HashMap<String, String> = match &args[1] {
-    Expr::List(items) => {
-      let mut map = std::collections::HashMap::new();
-      for (i, item) in items.iter().enumerate() {
-        let value_str = match item {
-          Expr::String(s) => s.clone(),
-          other => template_insertion_text(other),
-        };
-        map.insert((i + 1).to_string(), value_str);
-      }
-      map
-    }
-    Expr::Association(pairs) => {
-      let mut map = std::collections::HashMap::new();
-      for (k, v) in pairs {
-        let key = match k {
-          Expr::String(s) => s.clone(),
-          other => expr_to_string(other),
-        };
-        let value = match v {
-          Expr::String(s) => s.clone(),
-          other => template_insertion_text(other),
-        };
-        map.insert(key, value);
-      }
-      map
-    }
-    Expr::FunctionCall {
-      name,
-      args: assoc_args,
-    } if name == "Association" => {
-      let mut map = std::collections::HashMap::new();
-      for arg in assoc_args {
-        let (key_expr, val_expr): (&Expr, &Expr) = match arg {
-          Expr::Rule {
-            pattern,
-            replacement,
-          } => (pattern.as_ref(), replacement.as_ref()),
-          Expr::RuleDelayed {
-            pattern,
-            replacement,
-          } => (pattern.as_ref(), replacement.as_ref()),
-          Expr::FunctionCall {
-            name: rule_name,
-            args: rule_args,
-          } if (rule_name == "Rule" || rule_name == "RuleDelayed")
-            && rule_args.len() == 2 =>
-          {
-            (&rule_args[0], &rule_args[1])
-          }
-          _ => continue,
-        };
-        let key = match key_expr {
-          Expr::String(s) => s.clone(),
-          other => expr_to_string(other),
-        };
-        let value = match val_expr {
-          Expr::String(s) => s.clone(),
-          other => template_insertion_text(other),
-        };
-        map.insert(key, value);
-      }
-      map
-    }
-    _ => {
-      return Ok(unevaluated("TemplateApply", args));
-    }
-  };
-
-  // Replace `key` or `` (positional) patterns in the template
-  let mut result = String::new();
-  let mut chars = template.chars().peekable();
-  let mut positional_index: usize = 1; // counter for `` positional slots
-  while let Some(ch) = chars.next() {
-    if ch == '`' {
-      // Read until closing backtick
-      let mut key = String::new();
-      loop {
-        match chars.next() {
-          Some('`') => break,
-          Some(c) => key.push(c),
-          None => {
-            // No closing backtick - include literally
-            result.push('`');
-            result.push_str(&key);
-            return Ok(Expr::String(result));
-          }
-        }
-      }
-      // Empty key `` means positional slot (1st, 2nd, etc.)
-      let lookup_key = if key.is_empty() {
-        let k = positional_index.to_string();
-        positional_index += 1;
-        k
-      } else {
-        key.clone()
-      };
-      // An unfilled slot contributes nothing ("a is 1, b is ").
-      if let Some(replacement) = replacements.get(&lookup_key) {
-        result.push_str(replacement);
-      }
-    } else {
-      result.push(ch);
-    }
+  // Unknown options are reported by each of the two option lookups.
+  for _ in 0..if is_object { 2 } else { 0 } {
+    report_unknown_template_options("TemplateObject", listed);
+    report_unknown_template_options("TemplateApply", options);
   }
-
-  Ok(Expr::String(result))
+  let option = |name: &str| {
+    template_option(listed, name)
+      .or_else(|| template_option(own, name))
+      .or_else(|| template_option(options, name))
+  };
+  let bound: Option<Vec<Expr>> = match bound {
+    None => None,
+    Some(Expr::List(items)) => Some(items.to_vec()),
+    Some(single) => Some(vec![single.clone()]),
+  };
+  // Bound arguments take the numbered slots; named ones they leave out are
+  // still looked up in the arguments given.
+  let arguments = match &bound {
+    Some(bound) => TemplateArguments {
+      positional: bound,
+      more: given,
+      insertion: option("InsertionFunction"),
+    },
+    None => TemplateArguments {
+      positional: given,
+      more: &[],
+      insertion: option("InsertionFunction"),
+    },
+  };
+  let mut parts = match expand_template_parts(body, &arguments)? {
+    Ok(parts) => parts,
+    Err(bad) => return failed(&bad),
+  };
+  let filled = if parts.len() == 1 {
+    parts.remove(0)
+  } else {
+    // Nothing left, or several spliced pieces, is a Sequence.
+    call("Sequence", parts)
+  };
+  match option("CombinerFunction").filter(|_| is_object) {
+    Some(combiner) => apply_and_evaluate(combiner, filled),
+    None => crate::evaluator::evaluate_expr_to_expr(&filled),
+  }
 }
 
 /// StringPartition[string, n] partitions string into non-overlapping substrings of length n.
@@ -19575,8 +19438,11 @@ pub(crate) fn quantity_to_text(
 /// not a bare symbol is numericized to six significant digits (`1/3` is
 /// "0.333333", `Sqrt[2]` is "1.41421", while `Pi` stays "Pi").
 pub fn text_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let (positional, opts) =
-    crate::evaluator::dispatch::split_trailing_options(args);
+  // The first argument is the subject, even if it is a rule.
+  let (_, opts) = crate::evaluator::dispatch::split_trailing_options(
+    args.get(1..).unwrap_or(&[]),
+  );
+  let positional = &args[..args.len() - opts.len()];
   // An option TextString does not take is reported and ignored.
   let known = |name: &str| {
     matches!(
@@ -19716,7 +19582,16 @@ impl TextStringOptions {
   fn elides(&self, head: &str) -> bool {
     match &self.elided {
       ElidedForms::Automatic => {
-        matches!(head, "Graphics" | "Graphics3D" | "Image" | "Image3D")
+        matches!(
+          head,
+          "Graphics"
+            | "Graphics3D"
+            | "Image"
+            | "Image3D"
+            | "Dataset"
+            | "Failure"
+            | "Sound"
+        )
       }
       ElidedForms::All => true,
       ElidedForms::Heads(heads) => heads.iter().any(|h| h == head),
@@ -19846,8 +19721,13 @@ fn text_string_render(expr: &Expr) -> Option<String> {
     _ => {}
   }
 
-  // Infinities print as the symbol.
-  if crate::functions::predicate_ast::is_directed_infinity(expr) {
+  // Real and undirected infinities print as the symbol.
+  let direction = crate::functions::expr_form::infinity_children(expr);
+  if !TEXT_STRING_HELD.get()
+    && direction
+      .as_deref()
+      .is_some_and(|d| matches!(d, [] | [Expr::Integer(1 | -1)]))
+  {
     let negative = matches!(
       crate::evaluator::evaluate_function_call_ast(
         "Sign",
@@ -19889,8 +19769,159 @@ fn text_string_render(expr: &Expr) -> Option<String> {
     }
   }
 
-  // Any other exact numeric expression is numericized.
-  text_string_numeric_value(expr).map(text_string_real)
+  // Any other exact numeric expression is numericized, unless it is held.
+  if !TEXT_STRING_HELD.get()
+    && crate::functions::predicate_ast::is_numeric_q(expr)
+    && let Some(value) = text_string_numeric_value(expr)
+  {
+    return Some(text_string_real(value));
+  }
+  text_string_compound(expr)
+}
+
+thread_local! {
+  /// Whether the rendered expression sits inside a held head, where
+  /// `TextString` shows `Hold[1/3]` as it is written instead of numericized.
+  static TEXT_STRING_HELD: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// `TextString` of a compound expression: the call form of its head and
+/// parts (`a + b` is "Plus[a, b]"), each part again in its text form. `None`
+/// for the heads that have a layout of their own.
+fn text_string_compound(expr: &Expr) -> Option<String> {
+  let held_part = |held: bool, part: &Expr| {
+    let previous = TEXT_STRING_HELD.replace(held || TEXT_STRING_HELD.get());
+    let text = text_string_part(part);
+    TEXT_STRING_HELD.set(previous);
+    text
+  };
+  let joined = |held: bool, parts: &[Expr]| {
+    parts
+      .iter()
+      .map(|part| held_part(held, part))
+      .collect::<Vec<_>>()
+      .join(", ")
+  };
+  match expr {
+    Expr::Identifier(symbol) => {
+      return symbol.rsplit_once('`').map(|(_, name)| name.to_string());
+    }
+    Expr::Constant(_) | Expr::Raw(_) => return None,
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => {
+      return Some(format!(
+        "{} -> {}",
+        text_string_part(pattern),
+        text_string_part(replacement)
+      ));
+    }
+    Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => {
+      return Some(format!(
+        "{} :> {}",
+        text_string_part(pattern),
+        held_part(true, replacement)
+      ));
+    }
+    Expr::CurriedCall { func, args } => {
+      return Some(format!(
+        "{}[{}]",
+        text_string_part(func),
+        joined(false, args)
+      ));
+    }
+    Expr::FunctionCall { name, args } => match (name.as_str(), &args[..]) {
+      ("HoldForm", [held]) => return Some(held_part(true, held)),
+      ("Row", [Expr::List(items)]) => {
+        return Some(items.iter().map(text_string_part).collect());
+      }
+      ("Row", [Expr::List(items), separator]) => {
+        let parts: Vec<String> = items.iter().map(text_string_part).collect();
+        return Some(parts.join(&text_string_part(separator)));
+      }
+      ("Column", [Expr::List(items)]) => {
+        let parts: Vec<String> = items.iter().map(text_string_part).collect();
+        return Some(parts.join("\n"));
+      }
+      (
+        "NumberForm" | "PaddedForm" | "ScientificForm" | "EngineeringForm"
+        | "AccountingForm" | "DecimalForm" | "PercentForm" | "BaseForm",
+        [value, ..],
+      ) => {
+        // `ScientificForm` writes its power of ten in line.
+        if name == "ScientificForm"
+          && let Some((mantissa, exponent)) = text_string_to_string_form(expr)
+            .split_once('\n')
+            .and_then(|(power, line)| {
+              let mantissa = line.split_whitespace().next()?;
+              Some((mantissa.to_string(), power.trim().to_string()))
+            })
+        {
+          return Some(format!("{mantissa}*10^{exponent}"));
+        }
+        // The base of `BaseForm` is a subscript, on the line below.
+        if name == "BaseForm" && !matches!(value, Expr::List(_)) {
+          return text_string_to_string_form(expr)
+            .lines()
+            .next()
+            .map(str::to_string);
+        }
+        return (!crate::functions::predicate_ast::is_numeric_q(value)
+          && !matches!(value, Expr::List(_)))
+        .then(|| text_string_part(value));
+      }
+      ("DateObject" | "TimeObject", [_, ..]) => {
+        // A date shows its time of day whatever its granularity.
+        let date = if name == "DateObject" {
+          call1("DateList", expr.clone())
+        } else {
+          expr.clone()
+        };
+        return match crate::evaluator::evaluate_expr_to_expr(&call1(
+          "DateString",
+          date,
+        )) {
+          Ok(Expr::String(ref text)) => Some(text.clone()),
+          _ => None,
+        };
+      }
+      ("URL", [Expr::String(address)]) => return Some(address.clone()),
+      ("Entity", _) => return None,
+      ("SparseArray" | "ByteArray" | "NumericArray" | "Graph", _) => {
+        return Some("\u{2026}".to_string());
+      }
+      _ => {}
+    },
+    _ => {}
+  }
+  let (head, parts) = match expr {
+    Expr::FunctionCall { name, args } => (name.clone(), args.to_vec()),
+    // Held, `-Infinity` is still the product it was typed as.
+    _ if crate::functions::calculus_ast::is_negative_infinity(expr) => (
+      "Times".to_string(),
+      vec![Expr::Integer(-1), id_expr("Infinity")],
+    ),
+    _ => match crate::functions::list_helpers_ast::expr_to_head_args(expr) {
+      Some(call) => call,
+      None => match crate::functions::expr_form::decompose_expr(expr) {
+        crate::functions::expr_form::ExprForm::Composite { head, children } => {
+          (head, children)
+        }
+        crate::functions::expr_form::ExprForm::Atom(_) => return None,
+      },
+    },
+  };
+  let held = matches!(
+    head.as_str(),
+    "Hold" | "HoldComplete" | "HoldPattern" | "Defer" | "Function"
+  );
+  let head = head.rsplit('`').next().unwrap_or(&head).to_string();
+  Some(format!("{head}[{}]", joined(held, &parts)))
 }
 
 /// The options shared by the `NumberForm` display family (`NumberForm`,
@@ -21268,94 +21299,80 @@ pub fn string_extract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(apply_steps(&Expr::String(s), &steps, &split, &pick))
 }
 
-/// Replace every `<* expr *>` expression slot in a template with the rendered
-/// value of `expr`. The template's arguments are available as `#1`, `#2`, …
-/// inside the slot, so `<*#1 + 1*>` sees the first argument. An expression
-/// that fails to parse is left in place.
-fn expand_expression_slots(
-  template: &str,
-  args: &[Expr],
-) -> Result<String, InterpreterError> {
-  let mut out = String::with_capacity(template.len());
-  let mut rest = template;
-  while let Some(start) = rest.find("<*") {
-    let Some(rel_end) = rest[start + 2..].find("*>") else {
-      break;
-    };
-    let end = start + 2 + rel_end;
-    out.push_str(&rest[..start]);
-    let body = rest[start + 2..end].trim();
-    match crate::syntax::string_to_expr(body) {
-      Ok(parsed) => {
-        let substituted = crate::syntax::substitute_slots(&parsed, args);
-        let value = crate::evaluator::evaluate_expr_to_expr(&substituted)?;
-        out.push_str(&match &value {
-          Expr::String(text) => text.clone(),
-          other => expr_to_string(other),
-        });
-      }
-      Err(_) => out.push_str(&rest[start..end + 2]),
-    }
-    rest = &rest[end + 2..];
-  }
-  out.push_str(rest);
-  Ok(out)
-}
-
 /// Expand one node of an expression template into the pieces it contributes.
 /// Most nodes give exactly one piece; `TemplateIf` with a false condition
 /// gives none and `TemplateSequence` gives one per element, which is what lets
-/// them splice into the surrounding list.
+/// them splice into the surrounding list. The inner error is a malformed
+/// template part.
+type TemplateParts = Result<Vec<Expr>, Expr>;
+
+/// Unwrap the pieces of a nested expansion or hand its malformed part on.
+macro_rules! template_pieces {
+  ($expansion:expr) => {
+    match $expansion? {
+      Ok(parts) => parts,
+      Err(bad) => return Ok(Err(bad)),
+    }
+  };
+}
+
 fn expand_template_parts(
   expr: &Expr,
-  args: &Expr,
-) -> Result<Vec<Expr>, InterpreterError> {
-  let one = |e: Expr| Ok(vec![e]);
+  args: &TemplateArguments,
+) -> Result<TemplateParts, InterpreterError> {
+  let raw = TemplateArguments {
+    insertion: None,
+    ..*args
+  };
+  let one = |e: Expr| Ok(Ok(vec![e]));
+  let all = |items: &[Expr]| -> Result<TemplateParts, InterpreterError> {
+    let mut expanded = Vec::with_capacity(items.len());
+    for item in items {
+      expanded.extend(template_pieces!(expand_template_parts(item, args)));
+    }
+    Ok(Ok(expanded))
+  };
   match expr {
     Expr::FunctionCall { name, args: parts } => match name.as_str() {
-      "TemplateSlot" if parts.len() == 1 => {
-        match template_slot_value(&parts[0], args) {
-          Some(value) => one(value),
-          None => one(expr.clone()),
-        }
-      }
-      // TemplateSlot[key, InsertionFunction -> f]: the value goes through f.
-      "TemplateSlot"
-        if parts.len() > 1
-          && let Some(f) =
-            template_option(&parts[1..], "InsertionFunction") =>
-      {
-        match template_slot_value(&parts[0], args) {
-          Some(value) => one(apply_and_evaluate(f, value)?),
-          None => one(expr.clone()),
-        }
-      }
-      // The body is filled in first, then evaluated.
-      "TemplateExpression" if parts.len() == 1 => {
-        let filled = expand_template_parts(&parts[0], args)?;
-        let Some(body) = filled.into_iter().next() else {
-          return Ok(Vec::new());
+      // TemplateSlot[key, InsertionFunction -> f, DefaultValue -> d]
+      "TemplateSlot" => {
+        let (positional, opts) = split_template_options(parts);
+        let [key] = positional else {
+          return Ok(Err(expr.clone()));
         };
-        one(crate::evaluator::evaluate_expr_to_expr(&body)?)
+        let value = match template_slot_value(key, args)? {
+          Some(value) => value,
+          None => match template_option(opts, "DefaultValue") {
+            Some(default) => default.clone(),
+            None => call("Missing", vec![str_expr("SlotAbsent"), key.clone()]),
+          },
+        };
+        one(template_insert(
+          value,
+          template_option(opts, "InsertionFunction").or(args.insertion),
+        )?)
       }
-      // TemplateIf[cond, t, f, InsertionFunction -> g]: the slots of the
-      // chosen clause that have no InsertionFunction of their own are
-      // formatted with g (the condition sees the raw values).
+      // The body is filled in with the plain values, then evaluated.
+      "TemplateExpression" if parts.len() == 1 => {
+        let filled = template_pieces!(expand_template_parts(&parts[0], &raw));
+        let Some(body) = filled.into_iter().next() else {
+          return Ok(Ok(Vec::new()));
+        };
+        one(template_insert(
+          crate::evaluator::evaluate_expr_to_expr(&body)?,
+          args.insertion,
+        )?)
+      }
+      // TemplateIf[cond, t, f, InsertionFunction -> g]: the condition sees
+      // the plain values.
       "TemplateIf"
-        if {
-          let (positional, opts) = split_template_options(parts);
-          (positional.len() == 2 || positional.len() == 3)
-            && opts.iter().all(|o| {
-              template_option(std::slice::from_ref(o), "InsertionFunction")
-                .is_some()
-            })
-        } =>
+        if matches!(split_template_options(parts).0.len(), 2 | 3) =>
       {
         let (positional, opts) = split_template_options(parts);
-        let insertion = template_option(opts, "InsertionFunction");
-        let condition = expand_template_parts(&positional[0], args)?;
+        let condition =
+          template_pieces!(expand_template_parts(&positional[0], &raw));
         let Some(condition) = condition.into_iter().next() else {
-          return Ok(Vec::new());
+          return Ok(Ok(Vec::new()));
         };
         let holds = matches!(
           crate::evaluator::evaluate_expr_to_expr(&condition)?,
@@ -21364,128 +21381,85 @@ fn expand_template_parts(
         let clause = match (holds, positional.get(2)) {
           (true, _) => &positional[1],
           (false, Some(otherwise)) => otherwise,
-          (false, None) => return Ok(Vec::new()),
+          (false, None) => return Ok(Ok(Vec::new())),
         };
-        match insertion {
-          Some(f) => {
-            expand_template_parts(&inherit_insertion_function(clause, f), args)
-          }
-          None => expand_template_parts(clause, args),
-        }
+        expand_template_parts(
+          clause,
+          &TemplateArguments {
+            insertion: template_option(opts, "InsertionFunction")
+              .or(args.insertion),
+            ..*args
+          },
+        )
       }
       // Each element of the list becomes the slot-1 argument for one copy of
       // the body.
       "TemplateSequence" if parts.len() == 2 => {
-        let Expr::List(items) = &parts[1] else {
+        let items = template_pieces!(expand_template_parts(&parts[1], &raw));
+        let items = match items.first() {
+          Some(items) => crate::evaluator::evaluate_expr_to_expr(items)?,
+          None => return Ok(Ok(Vec::new())),
+        };
+        let Expr::List(items) = &items else {
           return one(expr.clone());
         };
         let mut out = Vec::new();
         for item in items {
-          let element = Expr::List(vec![item.clone()].into());
-          out.extend(expand_template_parts(&parts[0], &element)?);
+          out.extend(template_pieces!(expand_template_parts(
+            &parts[0],
+            &TemplateArguments {
+              positional: std::slice::from_ref(item),
+              more: &[],
+              insertion: args.insertion,
+            },
+          )));
         }
-        Ok(out)
+        Ok(Ok(out))
       }
-      _ => {
-        let mut expanded = Vec::new();
-        for part in parts {
-          expanded.extend(expand_template_parts(part, args)?);
-        }
-        one(Expr::FunctionCall {
-          name: name.clone(),
-          args: expanded.into(),
-        })
-      }
+      _ => one(Expr::FunctionCall {
+        name: name.clone(),
+        args: template_pieces!(all(parts)).into(),
+      }),
     },
-    Expr::List(items) => {
-      let mut expanded = Vec::new();
-      for item in items {
-        expanded.extend(expand_template_parts(item, args)?);
-      }
-      one(Expr::List(expanded.into()))
-    }
+    Expr::List(items) => one(Expr::List(template_pieces!(all(items)).into())),
     // Operator forms carry slots too, so a condition like
-    // `TemplateSlot[1] > 3` is filled before it is tested.
-    Expr::Comparison {
-      operands,
-      operators,
-    } => {
-      let mut filled = Vec::with_capacity(operands.len());
-      for operand in operands {
-        filled.extend(expand_template_parts(operand, args)?);
+    // `TemplateSlot[1] > 3` is filled before it is tested. An operand is
+    // exactly one expression: a vanishing part leaves the original there.
+    other => {
+      let malformed = std::cell::RefCell::new(None);
+      let error = std::cell::RefCell::new(None);
+      let mapped =
+        crate::syntax::map_children(
+          other,
+          &|child| match expand_template_parts(child, args) {
+            Ok(Ok(parts)) => {
+              parts.into_iter().next().unwrap_or_else(|| child.clone())
+            }
+            Ok(Err(bad)) => {
+              malformed.replace(Some(bad));
+              child.clone()
+            }
+            Err(e) => {
+              error.replace(Some(e));
+              child.clone()
+            }
+          },
+        );
+      if let Some(e) = error.into_inner() {
+        return Err(e);
       }
-      one(Expr::Comparison {
-        operands: filled,
-        operators: operators.clone(),
-      })
+      if let Some(bad) = malformed.into_inner() {
+        return Ok(Err(bad));
+      }
+      one(mapped)
     }
-    Expr::BinaryOp { op, left, right } => one(binop(
-      *op,
-      expand_template_one(left, args)?,
-      expand_template_one(right, args)?,
-    )),
-    Expr::UnaryOp { op, operand } => one(Expr::UnaryOp {
-      op: *op,
-      operand: Box::new(expand_template_one(operand, args)?),
-    }),
-    other => one(other.clone()),
   }
 }
 
 /// Split trailing `Rule` options off a template element's arguments.
 fn split_template_options(parts: &[Expr]) -> (&[Expr], &[Expr]) {
-  let n_opts = parts
-    .iter()
-    .rev()
-    .take_while(|p| matches!(p, Expr::Rule { .. }))
-    .count();
-  parts.split_at(parts.len() - n_opts)
-}
-
-/// Give every `TemplateSlot` in `expr` that has no InsertionFunction of its
-/// own the inherited InsertionFunction `f`.
-fn inherit_insertion_function(expr: &Expr, f: &Expr) -> Expr {
-  map_expr_tree(expr, &|e| match e {
-    // A nested TemplateIf with its own InsertionFunction keeps it.
-    Expr::FunctionCall { name, args }
-      if name == "TemplateIf"
-        && template_option(&args[..], "InsertionFunction").is_some() =>
-    {
-      Some(e.clone())
-    }
-    Expr::FunctionCall { name, args } if name == "TemplateSlot" => {
-      if template_option(&args[..], "InsertionFunction").is_some() {
-        Some(e.clone())
-      } else {
-        let mut with_f: Vec<Expr> = args.iter().cloned().collect();
-        with_f.push(Expr::Rule {
-          pattern: Box::new(Expr::Identifier("InsertionFunction".into())),
-          replacement: Box::new(f.clone()),
-        });
-        Some(Expr::FunctionCall {
-          name: name.clone(),
-          args: with_f.into(),
-        })
-      }
-    }
-    _ => None,
-  })
-}
-
-/// `expand_template_parts` for a position that must hold exactly one
-/// expression (an operand rather than a list element), so a vanishing
-/// `TemplateIf` leaves the original in place instead of collapsing the
-/// surrounding operator.
-fn expand_template_one(
-  expr: &Expr,
-  args: &Expr,
-) -> Result<Expr, InterpreterError> {
-  Ok(
-    expand_template_parts(expr, args)?
-      .into_iter()
-      .next()
-      .unwrap_or_else(|| expr.clone()),
-  )
+  let options = template_options(parts);
+  parts.split_at(parts.len() - options.len())
 }
 
 /// `Snippet[text]` / `Snippet[text, spec]` — the opening lines of a text, each

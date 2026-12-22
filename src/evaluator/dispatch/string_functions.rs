@@ -72,8 +72,13 @@ fn dispatch_resolved(
     "StringJoin" => {
       return Some(crate::functions::string_ast::string_join_ast(args));
     }
-    "TemplateApply" if args.len() == 1 || args.len() == 2 => {
+    "TemplateApply" => {
       return Some(crate::functions::string_ast::template_apply_ast(args));
+    }
+    "StringTemplate" | "XMLTemplate" => {
+      return Some(crate::functions::string_ast::string_template_ast(
+        name, args,
+      ));
     }
     "StringExtract" if args.len() >= 2 => {
       return Some(crate::functions::string_ast::string_extract_ast(args));

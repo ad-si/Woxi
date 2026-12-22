@@ -2020,69 +2020,10 @@ pub fn dispatch_io_functions(
           return Some(Ok(unevaluated("FileTemplate", args)));
         }
       };
-      // Resolve relative paths against the virtual working directory.
-      let resolved = crate::vfs::resolve(&filename);
-      let Ok(content) = std::fs::read_to_string(&resolved) else {
-        crate::emit_message_to_stdout(&crate::syntax::lay_out_quoted(
-          format!("StringTemplate::fnfnd: File \"{filename}\" not found."),
-          &filename,
-        ));
-        return Some(Ok(fail_expr()));
-      };
-      let bound_args = if args.len() == 2 {
-        Some(args[1].clone())
-      } else {
-        None
-      };
-      return Some(Ok(crate::functions::string_ast::build_template_object(
-        &content,
-        bound_args,
-        "TextString",
-      )));
-    }
-    // XMLTemplate[src] / XMLTemplate[src, args] — like StringTemplate but with
-    // InsertionFunction -> HTMLFragment. `src` may be a literal template string
-    // or a File["path"] wrapper that is read from disk. The template string may
-    // embed `<* expr *>` sections in addition to `` `slot` `` markers.
-    "XMLTemplate" if args.len() == 1 || args.len() == 2 => {
-      let content = match &args[0] {
-        Expr::String(s) => s.clone(),
-        #[cfg(not(target_arch = "wasm32"))]
-        Expr::FunctionCall { name, args: inner }
-          if name == "File"
-            && inner.len() == 1
-            && matches!(&inner[0], Expr::String(_)) =>
-        {
-          let filename = match &inner[0] {
-            Expr::String(s) => s.clone(),
-            _ => unreachable!(),
-          };
-          let resolved = crate::vfs::resolve(&filename);
-          if let Ok(c) = std::fs::read_to_string(&resolved) {
-            c
-          } else {
-            crate::emit_message_to_stdout(&crate::syntax::lay_out_quoted(
-              format!("XMLTemplate::fnfnd: File \"{filename}\" not found."),
-              &filename,
-            ));
-            return Some(Ok(fail_expr()));
-          }
-        }
-        // URL[…] / CloudObject[…] and other specifications are left
-        // unevaluated (network access is out of scope).
-        _ => {
-          return Some(Ok(unevaluated("XMLTemplate", args)));
-        }
-      };
-      let bound_args = if args.len() == 2 {
-        Some(args[1].clone())
-      } else {
-        None
-      };
-      return Some(Ok(crate::functions::string_ast::build_template_object(
-        &content,
-        bound_args,
-        "HTMLFragment",
+      return Some(Ok(crate::functions::string_ast::file_template(
+        "StringTemplate",
+        &filename,
+        &args[1..],
       )));
     }
     // `PacletManager`Package`loadWolframLanguageCode[paclet, context, root,

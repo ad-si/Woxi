@@ -18485,9 +18485,10 @@ fn string_to_expr_unresolved(s: &str) -> Result<Expr, crate::InterpreterError> {
   if trimmed == "#" {
     return Ok(Expr::Slot(1));
   }
-  if trimmed.starts_with('#')
-    && trimmed.len() > 1
-    && let Ok(n) = trimmed[1..].parse::<usize>()
+  // Digits only: `parse` alone would read the sum `#+1` as `#1`.
+  if let Some(digits) = trimmed.strip_prefix('#')
+    && digits.bytes().all(|b| b.is_ascii_digit())
+    && let Ok(n) = digits.parse::<usize>()
   {
     return Ok(Expr::Slot(n));
   }

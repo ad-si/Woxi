@@ -2281,34 +2281,12 @@ body,
       let substituted = crate::syntax::substitute_variables(body, &bindings);
       evaluate_expr_to_expr(&substituted)
     }
-    // StringTemplate[template, <|defaults|>][assoc] is TemplateApply.
+    // TemplateObject[…][args…] fills the template's slots with the arguments.
     Expr::FunctionCall {
       name,
       args: func_args,
-    } if name == "StringTemplate"
-      && func_args.len() == 2
-      && matches!(&func_args[1], Expr::Association(_))
-      && args.len() <= 1 =>
-    {
-      let mut apply_args = vec![func.clone()];
-      apply_args.extend(args.iter().cloned());
-      crate::functions::string_ast::template_apply_ast(&apply_args)
-    }
-    Expr::FunctionCall {
-      name,
-      args: func_args,
-    } if name == "StringTemplate"
-      && !func_args.is_empty()
-      && func_args[1..]
-        .iter()
-        .all(|o| matches!(o, Expr::Rule { .. } | Expr::RuleDelayed { .. })) =>
-    {
-      // StringTemplate[template, opts…][args…] — fill the template's slots.
-      crate::functions::string_ast::apply_string_template_with(
-        &func_args[0],
-        &func_args[1..],
-        args,
-      )
+    } if name == "TemplateObject" && !func_args.is_empty() => {
+      crate::functions::string_ast::template_apply(func, args, &[])
     }
     Expr::FunctionCall {
       name,

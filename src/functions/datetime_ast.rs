@@ -3088,41 +3088,39 @@ pub fn date_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return date_string_ast(&new_args);
   }
 
-  // Extract date components — handle DateObject[{y,m,d,...}, ...] by extracting first arg
-  // Also detect granularity from DateObject (e.g. "Day", "Instant", "Hour", etc.)
-  let mut granularity: Option<&str> = None;
-  let date_expr = if let Expr::FunctionCall { name, args: dargs } = &date_arg {
-    if name == "DateObject" && !dargs.is_empty() {
-      // Check for granularity in the second argument
-      if dargs.len() >= 2 {
-        if let Expr::String(g) = &dargs[1] {
-          granularity = Some(match g.as_str() {
-            "Day" => "Day",
-            "Month" => "Month",
-            "Year" => "Year",
-            "Hour" => "Hour",
-            "Minute" => "Minute",
-            "Second" | "Instant" => "Second",
-            _ => "Day",
-          });
-        } else if let Expr::Identifier(g) = &dargs[1] {
-          granularity = Some(match g.as_str() {
-            "Day" => "Day",
-            "Month" => "Month",
-            "Year" => "Year",
-            "Hour" => "Hour",
-            "Minute" => "Minute",
-            "Second" | "Instant" => "Second",
-            _ => "Day",
-          });
-        }
-      }
-      &dargs[0]
-    } else {
-      &date_arg
+  // A DateObject or TimeObject holds its components and their granularity
+  // ("Day", "Instant", "Hour", …). A time of day has no date of its own.
+  let object = match &date_arg {
+    Expr::FunctionCall { name, args: parts }
+      if (name == "DateObject" || name == "TimeObject")
+        && !parts.is_empty() =>
+    {
+      Some((name == "TimeObject", parts))
     }
-  } else {
-    &date_arg
+    _ => None,
+  };
+  let is_time = matches!(object, Some((true, _)));
+  let granularity = object.and_then(|(_, parts)| match parts.get(1) {
+    Some(Expr::String(g) | Expr::Identifier(g)) => Some(g.as_str()),
+    _ => None,
+  });
+  let on_a_day = match object {
+    Some((true, parts)) => {
+      let Expr::List(time) = &parts[0] else {
+        return Ok(unevaluated("DateString", args));
+      };
+      let mut date =
+        vec![Expr::Integer(1900), Expr::Integer(1), Expr::Integer(1)];
+      date.extend(time.iter().cloned());
+      date.resize(6, Expr::Integer(0));
+      Some(Expr::List(date.into()))
+    }
+    _ => None,
+  };
+  let date_expr = match (&on_a_day, object) {
+    (Some(date), _) => date,
+    (None, Some((_, parts))) => &parts[0],
+    (None, None) => &date_arg,
   };
 
   let components = match extract_date_components(date_expr) {
@@ -3141,15 +3139,6 @@ pub fn date_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
-  // Determine whether to include time in default format output.
-  // Only omit time when DateObject has explicit Day/Month/Year granularity.
-  // For plain lists or DateObjects with time granularity, always include time.
-  let has_time = match granularity {
-    Some("Day" | "Month" | "Year") => false,
-    Some(_) => true,
-    None => true, // plain list or no DateObject: always include time (Wolfram behavior)
-  };
-
   let (y, m, d, h, min, sec) = normalize_date(&components);
 
   if args.len() == 1
@@ -3159,28 +3148,38 @@ pub fn date_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if args.len() == 1 {
-    let dow = day_of_week(y, m, d);
-    if has_time {
-      // Format with time: "DayNameShort DD MonthNameShort YYYY HH:MM:SS"
-      return Ok(Expr::String(format!(
-        "{} {} {} {} {:02}:{:02}:{:02}",
-        day_name_short(dow),
-        d,
-        month_name_short(m),
-        display_year(y),
-        h,
-        min,
-        sec as i64
-      )));
-    }
-    // Format without time: "DayNameShort DD MonthNameShort YYYY"
-    return Ok(Expr::String(format!(
+    // The default format shows a date as finely as it is given; a plain
+    // list counts as an instant.
+    let day = format!(
       "{} {} {} {}",
-      day_name_short(dow),
+      day_name_short(day_of_week(y, m, d)),
       d,
       month_name_short(m),
-      display_year(y),
-    )));
+      display_year(y)
+    );
+    let time = match granularity {
+      Some("Year") => return Ok(Expr::String(display_year(y))),
+      Some("Month") => {
+        return Ok(Expr::String(format!(
+          "{} {}",
+          month_name_short(m),
+          display_year(y)
+        )));
+      }
+      Some("Hour") => {
+        format!("{} {}", (h + 11) % 12 + 1, if h < 12 { "am" } else { "pm" })
+      }
+      Some("Minute") => format!("{h:02}:{min:02}"),
+      None | Some("Second" | "Instant") => {
+        format!("{h:02}:{min:02}:{:02}", sec as i64)
+      }
+      Some(_) => return Ok(Expr::String(day)),
+    };
+    return Ok(Expr::String(if is_time {
+      time
+    } else {
+      format!("{day} {time}")
+    }));
   }
 
   let fmt_arg = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
