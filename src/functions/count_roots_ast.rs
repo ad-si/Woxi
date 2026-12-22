@@ -9,8 +9,8 @@
 //!     factor in the requested interval;
 //!   * the total is `Σ k · (distinct real roots of a_k in [a, b])`.
 //!
-//! Non-polynomial input (transcendental functions, complex rectangle bounds,
-//! Real-valued bounds) returns the call unevaluated.
+//! The roots of a polynomial in a rectangle of the complex plane are found
+//! numerically, those of a transcendental function on an interval by `Solve`.
 
 use super::*;
 use crate::functions::math_ast::rat_reduce_bigint;
@@ -413,6 +413,152 @@ fn parse_bound(e: &Expr) -> Option<ParsedBound> {
   }
 }
 
+/// The roots of `poly`, with multiplicity, in the closed rectangle of the
+/// complex plane with the Gaussian rational corners `lo` and `hi`. The roots
+/// are found to 50 digits; one within 10^-30 of an edge is on it.
+fn roots_in_rectangle(
+  poly: &Poly,
+  lo: &Expr,
+  hi: &Expr,
+) -> Result<Option<i128>, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr as eval;
+  if poly.is_zero() {
+    return Ok(None);
+  }
+  let x = id_expr("System`Private`root");
+  let mut total = 0;
+  for (factor, multiplicity) in squarefree_factors(poly) {
+    let terms = factor
+      .0
+      .iter()
+      .enumerate()
+      .map(|(k, c)| {
+        times(vec![
+          Expr::BigInteger(c.n.clone()),
+          pow(Expr::BigInteger(c.d.clone()), Expr::Integer(-1)),
+          pow(x.clone(), Expr::Integer(k as i128)),
+        ])
+      })
+      .collect();
+    let solved = eval(&call(
+      "NSolve",
+      vec![
+        call("Equal", vec![eval(&plus(terms))?, Expr::Integer(0)]),
+        x.clone(),
+        rule_expr(id_expr("WorkingPrecision"), Expr::Integer(50)),
+      ],
+    ))?;
+    let Expr::List(solutions) = &solved else {
+      return Ok(None);
+    };
+    for solution in solutions {
+      let root = match solution {
+        Expr::List(rules) => match rules.first() {
+          Some(Expr::Rule { replacement, .. }) => replacement.as_ref(),
+          _ => return Ok(None),
+        },
+        _ => return Ok(None),
+      };
+      let slack = pow(Expr::Integer(10), Expr::Integer(-30));
+      let within = |part: &str| {
+        let of = |e: &Expr| call1(part, e.clone());
+        call(
+          "LessEqual",
+          vec![
+            minus2(of(lo), slack.clone()),
+            of(root),
+            plus2(of(hi), slack.clone()),
+          ],
+        )
+      };
+      match eval(&call("And", vec![within("Re"), within("Im")]))? {
+        Expr::Identifier(ref t) if t == "True" => {
+          total += multiplicity as i128;
+        }
+        Expr::Identifier(ref t) if t == "False" => {}
+        _ => return Ok(None),
+      }
+    }
+  }
+  Ok(Some(total))
+}
+
+/// What makes `f` a function of more than `var`: the first factor of a
+/// polynomial with another symbol (`a` in `a x`), or all of another `f`.
+fn not_univariate_part(
+  f: &Expr,
+  var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let has_other = |e: &Expr| {
+    let mut symbols = Vec::new();
+    crate::functions::polynomial_ast::constraint_variables(e, &mut symbols);
+    symbols.iter().any(|s| s != var)
+  };
+  if !has_other(f) {
+    return Ok(None);
+  }
+  let mut symbols = Vec::new();
+  crate::functions::polynomial_ast::constraint_variables(f, &mut symbols);
+  let symbols = Expr::List(symbols.iter().map(|s| id_expr(s)).collect());
+  let polynomial = crate::evaluator::evaluate_function_call_ast(
+    "PolynomialQ",
+    &[f.clone(), symbols],
+  )?;
+  if matches!(&polynomial, Expr::Identifier(t) if t == "True")
+    && let Expr::List(factors) = &crate::evaluator::evaluate_function_call_ast(
+      "FactorList",
+      std::slice::from_ref(f),
+    )?
+  {
+    for factor in factors {
+      if let Expr::List(pair) = factor
+        && has_other(&pair[0])
+      {
+        return Ok(Some(pair[0].clone()));
+      }
+    }
+  }
+  Ok(Some(f.clone()))
+}
+
+/// The number of solutions of `f == 0` for a transcendental `f` on a real
+/// interval, when `Solve` lists them all.
+fn solutions_in_interval(
+  f: &Expr,
+  range: &[Expr],
+) -> Result<Option<i128>, InterpreterError> {
+  let [x, lo, hi] = range else {
+    return Ok(None);
+  };
+  crate::push_quiet();
+  let solved = crate::evaluator::evaluate_expr_to_expr(&call(
+    "Solve",
+    vec![
+      call(
+        "And",
+        vec![
+          call("Equal", vec![f.clone(), Expr::Integer(0)]),
+          call("LessEqual", vec![lo.clone(), x.clone(), hi.clone()]),
+        ],
+      ),
+      x.clone(),
+      id_expr("Reals"),
+    ],
+  ));
+  crate::pop_quiet();
+  let numeric = |solution: &Expr| {
+    matches!(solution, Expr::List(rules)
+      if matches!(rules.as_slice(), [Expr::Rule { replacement, .. }]
+        if crate::functions::predicate_ast::is_numeric_q(replacement)))
+  };
+  Ok(match &solved? {
+    Expr::List(solutions) if solutions.iter().all(numeric) => {
+      Some(solutions.len() as i128)
+    }
+    _ => None,
+  })
+}
+
 // ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
@@ -446,6 +592,17 @@ pub fn count_roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(0));
   }
 
+  if let Expr::List(items) = &args[1]
+    && let [Expr::Identifier(var), lo, hi] = items.as_slice()
+    && (parse_bound(lo).is_none() || parse_bound(hi).is_none())
+    && let Some(poly) = poly_from(&args[0], var)
+  {
+    return match roots_in_rectangle(&poly, lo, hi)? {
+      Some(n) => Ok(Expr::Integer(n)),
+      None => unevaluated(),
+    };
+  }
+
   // Determine the variable and the (optional) interval.
   let (var, lo, hi): (String, ParsedBound, ParsedBound) = match &args[1] {
     Expr::Identifier(v) => {
@@ -470,21 +627,17 @@ pub fn count_roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some(poly) = poly_from(&args[0], &var) else {
     // Another variable makes it not univariate (nuniv); a function of the
     // variable that is no polynomial has no method (nmet).
-    let vars =
-      crate::evaluator::evaluate_function_call_ast("Variables", &args[..1])?;
-    let other_variable = matches!(&vars, Expr::List(vs) if vs.iter().any(|v| {
-      matches!(
-        crate::evaluator::evaluate_function_call_ast(
-          "FreeQ",
-          &[v.clone(), Expr::Identifier(var.clone())],
-        ),
-        Ok(Expr::Identifier(ref t)) if t == "True"
-      )
-    }));
-    if other_variable {
+    let other_variable = not_univariate_part(&args[0], &var)?;
+    if other_variable.is_none()
+      && let Expr::List(items) = &args[1]
+      && let Some(n) = solutions_in_interval(&args[0], &items[..])?
+    {
+      return Ok(Expr::Integer(n));
+    }
+    if let Some(other) = &other_variable {
       crate::emit_message(&crate::syntax::format_message_pieces(&[
         crate::syntax::MessagePiece::Text("CountRoots::nuniv: ".to_string()),
-        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Expr(other),
         crate::syntax::MessagePiece::Text(format!(
           " is not a univariate function of {var}."
         )),

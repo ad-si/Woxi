@@ -21762,10 +21762,18 @@ pub fn residue_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (var_name, z0) = match &args[1] {
     Expr::List(items) if items.len() == 2 => match &items[0] {
       Expr::Identifier(n) => (n.clone(), items[1].clone()),
-      _ => return unevaluated(),
+      other => {
+        if is_invalid_calculus_variable(other) {
+          emit_invalid_variable("General", other);
+        }
+        return unevaluated();
+      }
     },
     _ => return unevaluated(),
   };
+  if matches!(expr, Expr::List(_)) {
+    return unevaluated();
+  }
 
   // --- essential singularities -------------------------------------
   // (z-z0)^m * expr has a finite-order pole for NO m at an essential

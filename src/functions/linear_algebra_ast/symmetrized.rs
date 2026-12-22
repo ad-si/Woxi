@@ -896,6 +896,10 @@ pub fn symmetrized_array_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         evaluate_expr_to_expr(&call1("Normal", data.clone()))?
       }
+      // A single rule needs no list around it.
+      rule if rule_parts(rule).is_some() => {
+        Expr::List(vec![rule.clone()].into())
+      }
       _ => data.clone(),
     },
   };
@@ -908,6 +912,12 @@ pub fn symmetrized_array_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map(|r| rule_parts(r).map(|(l, v)| (l.clone(), v.clone(), r.clone())))
       .collect(),
     _ => None,
+  };
+
+  // Without elements the dimensions alone describe the array.
+  let rules = match (&data, dims_spec) {
+    (Expr::List(items), Some(_)) if items.is_empty() => Some(Vec::new()),
+    _ => rules,
   };
 
   // Every rule is for a position, or a pattern of one.
@@ -939,6 +949,17 @@ pub fn symmetrized_array_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   // The dimensions the data itself has or needs.
   let own_dims: Vec<usize> = match &rules {
+    // Any dimensions fit; a single number `d` stands for `d` of them.
+    Some(rules) if rules.is_empty() => {
+      vec![
+        0;
+        match dims_spec {
+          Some(Expr::List(items)) => items.len(),
+          Some(single) => index(single).unwrap_or(0),
+          None => 0,
+        }
+      ]
+    }
     Some(rules) => {
       let Some(Expr::List(first)) = rules.first().map(|(l, _, _)| l) else {
         return unevaluated();
@@ -985,7 +1006,10 @@ pub fn symmetrized_array_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .iter()
           .map(|d| index(d).filter(|&d| d > 0))
           .collect::<Option<Vec<_>>>(),
-        single => index(single).filter(|&d| d > 0).map(|d| vec![d; rank]),
+        // With rules one number `d` stands for `d` dimensions of `d`.
+        single => index(single)
+          .filter(|&d| d > 0)
+          .map(|d| vec![d; if rules.is_some() { d } else { rank }]),
       };
       let Some(given) = given else {
         return refuse(&[
@@ -997,7 +1021,9 @@ pub fn symmetrized_array_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if given.len() != rank {
         return refuse(&[
           text("SymmetrizedArray::drnk: The requested dimensions, "),
-          MessagePiece::Expr(spec),
+          MessagePiece::Expr(&Expr::List(
+            given.iter().map(|&d| Expr::Integer(d as i128)).collect(),
+          )),
           text(&format!(
             ", have length inconsistent with the tensor rank ({rank}) of the \
              input."

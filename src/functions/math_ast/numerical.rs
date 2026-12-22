@@ -5741,6 +5741,12 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
     return Ok(unevaluated("Norm", args));
   }
+  if matches!(&args[0], Expr::List(_)) && !is_vector_or_matrix(&args[0]) {
+    crate::emit_message(
+      "Norm::nvm: The first Norm argument should be a scalar, vector or matrix.",
+    );
+    return Ok(unevaluated("Norm", args));
+  }
   // A matrix of empty rows has no norm either, silently.
   if matches!(&args[0], Expr::List(rows)
     if rows.iter().all(|r| matches!(r, Expr::List(c) if c.is_empty())))
@@ -7478,17 +7484,53 @@ pub(crate) fn distance_bldim(head: &str, args: &[Expr]) -> Expr {
   crate::helpers::unevaluated(head, args)
 }
 
+/// A list of non-lists, or of equally long rows of non-lists.
+fn is_vector_or_matrix(e: &Expr) -> bool {
+  let Expr::List(items) = e else {
+    return false;
+  };
+  let flat = |items: &[Expr]| !items.iter().any(|i| matches!(i, Expr::List(_)));
+  flat(items)
+    || items.iter().all(|row| {
+      matches!((row, &items[0]), (Expr::List(row), Expr::List(first))
+        if row.len() == first.len() && flat(row))
+    })
+}
+
+/// `::nvm` for an argument of a distance that is a list but neither a
+/// vector nor a matrix; the refused call, unevaluated, or `None`.
+pub(crate) fn distance_shape_check(head: &str, args: &[Expr]) -> Option<Expr> {
+  use crate::syntax::MessagePiece;
+  let (i, bad) = args
+    .iter()
+    .enumerate()
+    .find(|(_, a)| matches!(a, Expr::List(_)) && !is_vector_or_matrix(a))?;
+  let refused = crate::helpers::unevaluated(head, args);
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!("{head}::nvm: The argument ")),
+    MessagePiece::Expr(bad),
+    MessagePiece::Text(format!(" at position {} of ", i + 1)),
+    MessagePiece::Expr(&refused),
+    MessagePiece::Text(" should be a number, vector or matrix.".to_string()),
+  ]));
+  Some(refused)
+}
+
 /// The norm distances (Euclidean, squared Euclidean, Manhattan,
 /// Chessboard) between a scalar and a list, two nested lists or two empty
 /// ones are `Norm[u - v, p]` (squared when asked), as in wolframscript; a
 /// norm that stays unevaluated (`Norm::nvm`) leaves the call unevaluated.
-/// `None` for two scalars or two flat vectors of equal length.
+/// `None` for two numbers or two flat vectors of equal length; other scalars
+/// have no distance.
 pub(crate) fn norm_distance_fallback(
   head: &str,
   args: &[Expr],
   p: Option<Expr>,
   squared: bool,
 ) -> Option<Result<Expr, InterpreterError>> {
+  if let Some(refused) = distance_shape_check(head, args) {
+    return Some(Ok(refused));
+  }
   match (&args[0], &args[1]) {
     (Expr::List(u), Expr::List(v)) => {
       if u.len() != v.len() {
@@ -7501,7 +7543,23 @@ pub(crate) fn norm_distance_fallback(
       }
     }
     (Expr::List(_), _) | (_, Expr::List(_)) => {}
-    _ => return None,
+    (a, b) => {
+      let number = crate::functions::predicate_ast::is_numeric_q;
+      let infinite = |e: &Expr| {
+        matches!(
+          crate::syntax::expr_to_string(e).as_str(),
+          "Infinity" | "-Infinity"
+        )
+      };
+      if infinite(a) || infinite(b) {
+        return Some(crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Abs",
+          minus2(a.clone(), b.clone()),
+        )));
+      }
+      return (!number(a) || !number(b))
+        .then(|| Ok(crate::helpers::unevaluated(head, args)));
+    }
   }
   Some(nested_distance(head, args, p, squared))
 }

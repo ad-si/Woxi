@@ -269,17 +269,6 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Reduce", args));
   }
 
-  // A boolean combination of real inequalities in one variable is decided
-  // piece by piece on the real line.
-  if vars.len() == 1
-    && (domain == Some("Reals")
-      || (domain.is_none() && !has_equation_atom(expr)))
-    && is_compound_condition(expr, &vars[0])
-    && let Some(cells) = univariate_real_cells(expr, &vars[0])
-  {
-    return Ok(cells.to_condition(&vars[0]));
-  }
-
   // Reduce[trigEq && bounded_range, x]: delegate to Solve, which specializes
   // the periodic family to the concrete in-range values, then present them as
   // `x == v1 || x == v2 || …`.
@@ -302,7 +291,20 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(out);
   }
 
+  if domain.is_none()
+    && let [var] = vars.as_slice()
+    && let Some(nonzero) = polynomials_nonzero(expr, var)
+  {
+    return Ok(nonzero);
+  }
+
   let result = reduce_expr(expr, &vars, domain)?;
+  if holds_unreduced(&result) {
+    crate::emit_message(
+      "Reduce::nsmet: This system cannot be solved with the methods available to Reduce.",
+    );
+    return Ok(unevaluated("Reduce", args));
+  }
 
   // Over the integers, a bounded two-sided interval is enumerated as the
   // disjunction of the integers it contains: Reduce[2 < x < 5, x, Integers]
@@ -353,20 +355,99 @@ fn is_compound_condition(expr: &Expr, var: &str) -> bool {
   }
 }
 
-/// True when `expr` holds an `==` or `!=` comparison.
-fn has_equation_atom(expr: &Expr) -> bool {
+/// True for the comparison `a != b`.
+fn is_not_equal(expr: &Expr) -> bool {
+  matches!(extract_comparison(expr), Some((_, _, CompOp::NotEqual)))
+}
+
+/// True when `expr` holds a comparison `op`.
+fn has_atom(expr: &Expr, op: CompOp) -> bool {
+  let atom = |o: &ComparisonOp| {
+    matches!(
+      (o, op),
+      (ComparisonOp::Equal, CompOp::Equal)
+        | (ComparisonOp::NotEqual, CompOp::NotEqual)
+    )
+  };
+  match expr {
+    Expr::Comparison { operators, .. } => operators.iter().any(atom),
+    Expr::FunctionCall { name, args } => {
+      name
+        == match op {
+          CompOp::Equal => "Equal",
+          _ => "Unequal",
+        }
+        || args.iter().any(|a| has_atom(a, op))
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      has_atom(left, op) || has_atom(right, op)
+    }
+    Expr::UnaryOp { operand, .. } => has_atom(operand, op),
+    _ => false,
+  }
+}
+
+/// True when `expr` holds an order comparison, which makes its variable
+/// real.
+fn has_order_atom(expr: &Expr) -> bool {
   match expr {
     Expr::Comparison { operators, .. } => operators
       .iter()
-      .any(|op| matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual)),
+      .any(|op| !matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual)),
     Expr::FunctionCall { name, args } => {
-      matches!(name.as_str(), "Equal" | "Unequal")
-        || args.iter().any(has_equation_atom)
+      matches!(
+        name.as_str(),
+        "Less" | "LessEqual" | "Greater" | "GreaterEqual" | "Inequality"
+      ) || args.iter().any(has_order_atom)
     }
     Expr::BinaryOp { left, right, .. } => {
-      has_equation_atom(left) || has_equation_atom(right)
+      has_order_atom(left) || has_order_atom(right)
     }
-    Expr::UnaryOp { operand, .. } => has_equation_atom(operand),
+    Expr::UnaryOp { operand, .. } => has_order_atom(operand),
+    _ => false,
+  }
+}
+
+/// `p != 0 && q != 0 && …` for polynomials in the one variable, which
+/// wolframscript writes as one product: `(-2 + x)*(-1 + x) != 0`.
+fn polynomials_nonzero(expr: &Expr, var: &str) -> Option<Expr> {
+  let mut conjuncts = Vec::new();
+  collect_and_constraints(expr, &mut conjuncts);
+  let mut factors = Vec::new();
+  for c in &conjuncts {
+    let (lhs, rhs, CompOp::NotEqual) = extract_comparison(c)? else {
+      return None;
+    };
+    let difference = expand_and_combine(&minus2(lhs, rhs));
+    let mut symbols = Vec::new();
+    constraint_variables(&difference, &mut symbols);
+    if symbols != [var.to_string()]
+      || !super::polynomial_q::is_polynomial(&difference, var)
+      || crate::functions::math_ast::contains_inexact_real(&difference)
+    {
+      return None;
+    }
+    factors.push(difference);
+  }
+  let product =
+    crate::evaluator::evaluate_expr_to_expr(&times(factors)).ok()?;
+  Some(make_comparison(
+    &product,
+    &Expr::Integer(0),
+    CompOp::NotEqual,
+  ))
+}
+
+/// True when a part of a reduced statement is a `Reduce` that stayed.
+fn holds_unreduced(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } => {
+      name == "Reduce" || args.iter().any(holds_unreduced)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      holds_unreduced(left) || holds_unreduced(right)
+    }
+    Expr::UnaryOp { operand, .. } => holds_unreduced(operand),
     _ => false,
   }
 }
@@ -935,7 +1016,7 @@ fn default_reduce_variables(expr: &Expr) -> Vec<String> {
 /// These are the variables `Reduce` falls back to when the caller's list
 /// names none of them: `Reduce[a^2 < 4, x]` still answers `-2 < a < 2`,
 /// because a statement that does not mention `x` is not thereby unconstrained.
-pub(super) fn constraint_variables(expr: &Expr, out: &mut Vec<String>) {
+pub(crate) fn constraint_variables(expr: &Expr, out: &mut Vec<String>) {
   match expr {
     Expr::Identifier(_) => {
       for name in extract_reduce_vars(expr) {
@@ -1045,6 +1126,89 @@ fn and_chain(constraints: &[Expr]) -> Expr {
     .fold(constraints[0].clone(), |acc, c| and2(acc, c.clone()))
 }
 
+/// A boolean combination of real inequalities in one variable, decided piece
+/// by piece on the real line. `None` when it is another kind of statement.
+fn reduce_on_real_line(
+  expr: &Expr,
+  var: &str,
+  domain: Option<&str>,
+) -> Option<Expr> {
+  let elementary = !super::exact_optimize::is_rational_condition(expr, var);
+  match domain {
+    Some("Reals") => {}
+    None if has_atom(expr, CompOp::Equal) => return None,
+    // Unequal numbers alone may be complex.
+    None if has_atom(expr, CompOp::NotEqual) && !has_order_atom(expr) => {
+      return None;
+    }
+    None => {}
+    Some("Integers") if elementary => {}
+    _ => return None,
+  }
+  if !(is_compound_condition(expr, var)
+    || (domain == Some("Reals") && is_not_equal(expr))
+    || elementary)
+  {
+    return None;
+  }
+  let inexact =
+    elementary && crate::functions::math_ast::contains_inexact_real(expr);
+  let cells = if inexact {
+    let exact = crate::evaluator::evaluate_function_call_ast(
+      "Rationalize",
+      &[expr.clone(), Expr::Integer(0)],
+    )
+    .ok()?;
+    univariate_real_cells(&exact, var)?
+  } else {
+    univariate_real_cells(expr, var)?
+  };
+  // One excluded point of a comparison that is real everywhere; the pieces
+  // of an absolute value stay intervals.
+  if elementary
+    && !crate::syntax::expr_to_string(expr).contains("Abs[")
+    && !inexact
+    && is_not_equal(expr)
+    && let [(_, point)] = cells.points.as_slice()
+    && cells.holds == [true, false, true]
+  {
+    let difference = crate::evaluator::evaluate_expr_to_expr(&minus2(
+      id_expr(var),
+      point.clone(),
+    ))
+    .ok()?;
+    return Some(make_comparison(
+      &difference,
+      &Expr::Integer(0),
+      CompOp::NotEqual,
+    ));
+  }
+  let condition = cells.to_condition(var);
+  if domain == Some("Integers") {
+    return reduce_ast(&[condition, id_expr(var), id_expr("Integers")]).ok();
+  }
+  if inexact {
+    crate::emit_message(RATNZ);
+    return numericized(condition);
+  }
+  Some(condition)
+}
+
+const RATNZ: &str = "Reduce::ratnz: Reduce was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.";
+
+/// The answer to the exact system with machine numbers in it. A root at zero
+/// stays exact (`x < 0 || x > 2.`), as in Wolfram.
+fn numericized(exact: Expr) -> Option<Expr> {
+  let numeric =
+    crate::evaluator::evaluate_function_call_ast("N", &[exact]).ok()?;
+  Some(crate::functions::string_ast::map_expr_tree(
+    &numeric,
+    &|e: &Expr| {
+      matches!(e, Expr::Real(r) if *r == 0.0).then(|| Expr::Integer(0))
+    },
+  ))
+}
+
 /// Core reduction logic.
 fn reduce_expr(
   expr: &Expr,
@@ -1071,6 +1235,12 @@ fn reduce_expr(
       .skip(1)
       .fold(items[0].clone(), |acc, item| and2(acc, item.clone()));
     return reduce_expr(&and_expr, vars, domain);
+  }
+
+  if let [var] = vars
+    && let Some(reduced) = reduce_on_real_line(expr, var, domain)
+  {
+    return Ok(reduced);
   }
 
   // Handle Or (disjunction)
@@ -1722,9 +1892,12 @@ fn reduce_equation(
   }
   // Every factor of a product with a periodic one is reduced on its own.
   if periodic.is_none()
-    && domain.is_none()
-    && let Some(factors) =
-      super::solve_periodic::partly_periodic_factors(&eq_expr, var)
+    && matches!(domain, None | Some("Reals"))
+    && let Some(factors) = super::solve_periodic::partly_periodic_factors(
+      &eq_expr,
+      var,
+      domain.is_some(),
+    )
   {
     let mut cases = Vec::new();
     for factor in factors {
@@ -2303,19 +2476,8 @@ fn reduce_univariate_polynomial_inequality(
     }
     let exact_result =
       reduce_univariate_polynomial_inequality(&exact, var, op, domain)?;
-    crate::emit_message(
-      "Reduce::ratnz: Reduce was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
-    );
-    // A root at zero stays exact (`x < 0 || x > 2.`), as in Wolfram.
-    let numeric =
-      crate::evaluator::evaluate_function_call_ast("N", &[exact_result])
-        .ok()?;
-    return Some(crate::functions::string_ast::map_expr_tree(
-      &numeric,
-      &|e: &Expr| {
-        matches!(e, Expr::Real(r) if *r == 0.0).then(|| Expr::Integer(0))
-      },
-    ));
+    crate::emit_message(RATNZ);
+    return numericized(exact_result);
   }
   let (roots, poles): (Vec<(f64, Expr)>, Vec<bool>) = real_roots_and_poles(
     &numerator,
@@ -2739,6 +2901,11 @@ fn try_factor_and_reduce_inequality(
             })
           {
             roots.push((replacement.as_ref().clone(), val));
+          } else if !matches!(rule, Expr::Rule { replacement, .. }
+            if crate::functions::predicate_ast::is_numeric_q(replacement))
+          {
+            // A family of roots (`2 Pi C[1]`) or a symbolic one.
+            return None;
           }
         }
       }
@@ -2773,7 +2940,7 @@ fn try_factor_and_reduce_inequality(
     // Test point before first root
     if !roots.is_empty() {
       let test_x = roots[0].1 - 1.0;
-      let sign = eval_poly_at(&poly, var, test_x);
+      let sign = eval_poly_at(&poly, var, test_x)?;
       if sign_matches(sign, op) {
         intervals.push(make_comparison(
           &id_expr(var),
@@ -2797,7 +2964,7 @@ fn try_factor_and_reduce_inequality(
     // Test between roots
     for i in 0..roots.len().saturating_sub(1) {
       let test_x = f64::midpoint(roots[i].1, roots[i + 1].1);
-      let sign = eval_poly_at(&poly, var, test_x);
+      let sign = eval_poly_at(&poly, var, test_x)?;
       if sign_matches(sign, op) {
         // A bounded interval (roots[i], roots[i+1]) is always written in
         // ascending order; the comparison op only decides whether the
@@ -2821,7 +2988,7 @@ fn try_factor_and_reduce_inequality(
     // Test point after last root
     if !roots.is_empty() {
       let test_x = roots.last().unwrap().1 + 1.0;
-      let sign = eval_poly_at(&poly, var, test_x);
+      let sign = eval_poly_at(&poly, var, test_x)?;
       if sign_matches(sign, op) {
         intervals.push(make_comparison(
           &id_expr(var),
@@ -2864,15 +3031,15 @@ fn try_factor_and_reduce_inequality(
 }
 
 /// Evaluate a polynomial at a specific point.
-fn eval_poly_at(poly: &Expr, var: &str, x: f64) -> f64 {
+fn eval_poly_at(poly: &Expr, var: &str, x: f64) -> Option<f64> {
   let substituted =
     crate::syntax::substitute_variable(poly, var, &Expr::Real(x));
   // Use the full evaluator: the symbolic `simplify` does not fold
   // Power[Real, Integer] (e.g. (-0.5)^3), which would leave the test value
-  // symbolic and collapse the sign to the 0.0 fallback.
+  // symbolic.
   let evaluated = crate::evaluator::evaluate_expr_to_expr(&substituted)
     .unwrap_or_else(|_| simplify(substituted));
-  expr_to_number(&evaluated).unwrap_or(0.0)
+  try_eval_to_f64(&evaluated)
 }
 
 /// Check if a sign value matches the comparison operator (compared to 0).
@@ -3388,6 +3555,8 @@ fn reduce_combined_inequalities(
   let mut lower_bound: Option<(Expr, bool)> = None; // (value, inclusive)
   let mut upper_bound: Option<(Expr, bool)> = None;
 
+  // What is no bound on the variable (`f[x] > 0`, `x != 1`) stays.
+  let mut others: Vec<Expr> = Vec::new();
   for r in &reduced {
     // Handle Inequality[low, Op1, var, Op2, high] or Expr::Comparison with 2 operators
     if let Expr::FunctionCall { name, args: iargs } = r
@@ -3467,7 +3636,7 @@ fn reduce_combined_inequalities(
           CompOp::GreaterEqual => {
             lower_bound = update_bound(lower_bound, rhs, true, false);
           }
-          _ => {}
+          _ => others.push(r.clone()),
         }
       } else if rhs_str == var_str {
         // value op x
@@ -3484,11 +3653,23 @@ fn reduce_combined_inequalities(
           CompOp::GreaterEqual => {
             upper_bound = update_bound(upper_bound, lhs, true, true);
           }
-          _ => {}
+          _ => others.push(r.clone()),
         }
+      } else {
+        others.push(r.clone());
       }
+    } else {
+      others.push(r.clone());
     }
   }
+  let with_others = |bounds: Expr| {
+    if others.is_empty() {
+      return bounds;
+    }
+    let mut parts = others.clone();
+    parts.push(bounds);
+    and_chain(&parts)
+  };
 
   match (&lower_bound, &upper_bound) {
     (Some((low, low_inc)), Some((high, high_inc))) => {
@@ -3510,7 +3691,9 @@ fn reduce_combined_inequalities(
       } else {
         CompOp::Less
       };
-      return Ok(make_compound_inequality(low, low_op, var, high_op, high));
+      return Ok(with_others(make_compound_inequality(
+        low, low_op, var, high_op, high,
+      )));
     }
     (Some((low, low_inc)), None) => {
       let op = if *low_inc {
@@ -3518,7 +3701,7 @@ fn reduce_combined_inequalities(
       } else {
         CompOp::Greater
       };
-      return Ok(make_comparison(&id_expr(var), low, op));
+      return Ok(with_others(make_comparison(&id_expr(var), low, op)));
     }
     (None, Some((high, high_inc))) => {
       let op = if *high_inc {
@@ -3526,7 +3709,7 @@ fn reduce_combined_inequalities(
       } else {
         CompOp::Less
       };
-      return Ok(make_comparison(&id_expr(var), high, op));
+      return Ok(with_others(make_comparison(&id_expr(var), high, op)));
     }
     (None, None) => {}
   }

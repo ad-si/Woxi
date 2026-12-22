@@ -987,8 +987,17 @@ fn inverse_function_values(
 pub(super) fn partly_periodic_factors(
   equation: &Expr,
   var: &str,
+  over_reals: bool,
 ) -> Option<Vec<Expr>> {
   let factors = factors_of(equation, var)?;
+  if let Some((exponential, rest)) = exponential_factors(equation, var) {
+    let (first, last) = if over_reals {
+      (rest, exponential)
+    } else {
+      (exponential, rest)
+    };
+    return Some(first.into_iter().chain(last).collect());
+  }
   let (mut periodic, rest): (Vec<Expr>, Vec<Expr>) =
     factors.into_iter().partition(|f| {
       let mut calls = Vec::new();
@@ -1297,4 +1306,198 @@ pub(super) fn exponential_is_nonzero(
     operands: vec![primitive, Expr::Integer(0)],
     operators: vec![ComparisonOp::NotEqual],
   })
+}
+
+/// `Solve[f g == 0 && conditions, x]` for a transcendental product: the
+/// solutions of every factor under the conditions, in increasing order. A
+/// value that solves several factors is listed for each, as in
+/// wolframscript.
+pub(super) fn solve_bounded_product(args: &[Expr]) -> Option<Expr> {
+  let var = match args.get(1)? {
+    Expr::Identifier(v) => v,
+    Expr::List(vs) => match vs.as_slice() {
+      [Expr::Identifier(v)] => v,
+      _ => return None,
+    },
+    _ => return None,
+  };
+  let mut conjuncts = Vec::new();
+  super::reduce::collect_and_constraints(&args[0], &mut conjuncts);
+  if conjuncts.len() < 2 {
+    return None;
+  }
+  let position = conjuncts.iter().position(|c| sides(c).is_some())?;
+  if conjuncts.iter().filter(|c| sides(c).is_some()).count() > 1 {
+    return None;
+  }
+  let factors = factors_of(&conjuncts[position], var)?;
+  let vars = [var.clone()];
+  if factors.len() < 2
+    || factors
+      .iter()
+      .all(|f| super::exact_optimize::is_rational_in(f, &vars))
+  {
+    return None;
+  }
+  let mut values: Vec<(f64, Expr)> = Vec::new();
+  for factor in factors {
+    let mut parts = conjuncts.clone();
+    parts[position] = equals(factor, Expr::Integer(0));
+    let mut factor_args = args.to_vec();
+    factor_args[0] = call("And", parts);
+    let solved = super::solve::solve_ast(&factor_args).ok()?;
+    for value in rule_values(&solved)? {
+      let at = crate::functions::math_ast::try_eval_to_f64(&value)?;
+      values.push((at, value));
+    }
+  }
+  values
+    .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+  Some(families_of(
+    var,
+    values.into_iter().map(|(_, value)| value).collect(),
+  ))
+}
+
+/// Whether `var` stands in an exponent somewhere in `e`.
+fn has_exponential(e: &Expr, var: &str) -> bool {
+  match e {
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => contains_var(right, var) || has_exponential(left, var),
+    Expr::FunctionCall { name, args } => {
+      (name == "Power" && args.len() == 2 && contains_var(&args[1], var))
+        || args.iter().any(|a| has_exponential(a, var))
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      has_exponential(left, var) || has_exponential(right, var)
+    }
+    Expr::UnaryOp { operand, .. } => has_exponential(operand, var),
+    _ => false,
+  }
+}
+
+/// The factors of an equation that is a product of algebraic factors and
+/// exponential ones, as `(exponential, algebraic)`. A bare power is never
+/// zero and left out. `None` for any other equation.
+fn exponential_factors(
+  equation: &Expr,
+  var: &str,
+) -> Option<(Vec<Expr>, Vec<Expr>)> {
+  let mut factors = factors_of(equation, var)?;
+  if let [only] = factors.as_slice()
+    && has_exponential(only, var)
+    && let Some(factored) = eval(&call1("Factor", only.clone()))
+  {
+    factors.clear();
+    dependent_factors(&factored, var, &mut factors);
+  }
+  let (exponential, algebraic): (Vec<Expr>, Vec<Expr>) =
+    factors.into_iter().partition(|f| has_exponential(f, var));
+  let sum = |f: &Expr| collect_additive_terms(f).len() > 1;
+  let exponential: Vec<Expr> = exponential.into_iter().filter(sum).collect();
+  (!exponential.is_empty()
+    && !algebraic.is_empty()
+    && algebraic.iter().all(|f| is_algebraic_in(f, var)))
+  .then_some((exponential, algebraic))
+}
+
+/// `Solve[p == 0, x]` for a product of algebraic and transcendental factors,
+/// solved factor by factor. Exponential factors give their principal
+/// solutions (`Solve::ifun`), trigonometric ones, over the reals, all.
+pub(super) fn solve_mixed_product(args: &[Expr]) -> Option<Expr> {
+  let var = match args.get(1)? {
+    Expr::Identifier(v) => v,
+    Expr::List(vs) => match vs.as_slice() {
+      [Expr::Identifier(v)] => v,
+      _ => return None,
+    },
+    _ => return None,
+  };
+  sides(&args[0])?;
+  let zero = |factor: Expr| equals(factor, Expr::Integer(0));
+  let mut values: Vec<Expr> = Vec::new();
+  let mut add = |value: Expr| {
+    if !values.iter().any(|v| same(v, &value)) {
+      values.push(value);
+    }
+  };
+  match args.get(2) {
+    Some(Expr::Identifier(d)) if d == "Reals" => {
+      let mut factors = partly_periodic_factors(&args[0], var, true)?;
+      let transcendental = |f: &Expr| {
+        let mut calls = Vec::new();
+        collect_calls(f, var, &mut calls);
+        !calls.is_empty() || has_exponential(f, var)
+      };
+      if !factors.iter().any(transcendental) {
+        return None;
+      }
+      factors.sort_by_key(transcendental);
+      for factor in factors {
+        let solved =
+          solve_ast(&[zero(factor), args[1].clone(), args[2].clone()]).ok()?;
+        rule_values(&solved)?.into_iter().for_each(&mut add);
+      }
+      Some(Expr::List(
+        values
+          .into_iter()
+          .map(|v| Expr::List(vec![rule_expr(id_expr(var), v)].into()))
+          .collect(),
+      ))
+    }
+    None => {
+      let (exponential, algebraic) = exponential_factors(&args[0], var)?;
+      if contains_inexact_real(&args[0]) {
+        return None;
+      }
+      for factor in algebraic {
+        let solved = solve_ast(&[zero(factor), args[1].clone()]).ok()?;
+        rule_values(&solved)?.into_iter().for_each(&mut add);
+      }
+      for factor in exponential {
+        let solved = solve_ast(&[zero(factor), args[1].clone()]).ok()?;
+        for value in rule_values(&solved)? {
+          principal_values(&value)?.into_iter().for_each(&mut add);
+        }
+      }
+      let solutions = families_of(var, values);
+      crate::emit_message(
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      );
+      Some(solutions)
+    }
+    _ => None,
+  }
+}
+
+/// The members of a family `ConditionalExpression[v, C[1] ∈ Integers]` that
+/// principal logarithms give: one, or `k` of them for `E^(k x)`.
+fn principal_values(family: &Expr) -> Option<Vec<Expr>> {
+  let Expr::FunctionCall { name, args } = family else {
+    return Some(vec![family.clone()]);
+  };
+  if name != "ConditionalExpression" {
+    return Some(vec![family.clone()]);
+  }
+  let member = |k: i128| {
+    eval(&super::solve::substitute_expr(
+      &args[0],
+      &constant(),
+      &Expr::Integer(k),
+    ))
+  };
+  let period = minus2(member(1)?, member(0)?);
+  let period = eval(&call1("Simplify", period))?;
+  let turns = eval(&div2(
+    times(vec![Expr::Integer(2), id_expr("Pi"), id_expr("I")]),
+    period,
+  ))?;
+  let count = match turns {
+    Expr::Integer(k) if (1..=64).contains(&k) => k,
+    _ => 1,
+  };
+  (0..count).map(member).collect()
 }

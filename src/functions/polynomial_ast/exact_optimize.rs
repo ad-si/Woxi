@@ -689,7 +689,19 @@ impl<'a> Problem<'a> {
 }
 
 /// Whether `e` is put together from `vars` and constants by arithmetic alone.
-fn is_rational_in(e: &Expr, vars: &[String]) -> bool {
+/// True when the sides of every comparison in `e` are rational in `var`
+/// (and in `Abs` of such).
+pub(super) fn is_rational_condition(e: &Expr, var: &str) -> bool {
+  let vars = [var.to_string()];
+  match e {
+    Expr::Comparison { operands, .. } => {
+      operands.iter().all(|o| is_rational_in(o, &vars))
+    }
+    _ => true,
+  }
+}
+
+pub(super) fn is_rational_in(e: &Expr, vars: &[String]) -> bool {
   let constant =
     |e: &Expr| !vars.iter().any(|v| expr_contains_identifier(e, v));
   let integer = |e: &Expr| {

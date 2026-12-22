@@ -1324,6 +1324,43 @@ pub fn position_extreme_ast(
     };
     return Ok(keep_extreme_groups(&groups, n, largest));
   }
+  if let Some(n) = args.get(1)
+    && !matches!(n, Expr::Integer(k) if *k >= 0)
+    && !matches!(n, Expr::Identifier(s) if s == "Automatic")
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "{name}::intpma: Positive machine-sized integer or Automatic expected at position 2 in "
+      ),
+      &crate::helpers::unevaluated(name, args),
+      ".",
+    ));
+    return unevaluated();
+  }
+  // A lone element is the extreme one, whatever it is but an array of
+  // machine integers or of reals.
+  fn all_numbers(e: &Expr, number: &dyn Fn(&Expr) -> bool) -> bool {
+    match e {
+      Expr::List(items) => items.iter().all(|i| all_numbers(i, number)),
+      other => number(other),
+    }
+  }
+  let is_array = matches!(&items[0], Expr::List(inner) if !inner.is_empty())
+    && (all_numbers(&items[0], &|e| matches!(e, Expr::Integer(_)))
+      || all_numbers(&items[0], &|e| matches!(e, Expr::Real(_))));
+  if items.len() == 1 && !is_array {
+    let group = vec![Expr::Integer(1)];
+    match args.get(1) {
+      None => return Ok(keep_extreme_groups(&[group], None, largest)),
+      Some(Expr::Identifier(s)) if s == "Automatic" => {
+        return Ok(keep_extreme_groups(&[group], None, largest));
+      }
+      Some(Expr::Integer(n)) if *n >= 0 => {
+        return Ok(keep_extreme_groups(&[group], Some(*n as usize), largest));
+      }
+      _ => {}
+    }
+  }
   let mut vals = Vec::with_capacity(items.len());
   for it in items {
     // Infinite values rank beyond every number.
@@ -3005,6 +3042,16 @@ fn is_order_symbol(e: &Expr) -> bool {
   matches!(e, Expr::Identifier(_)) || matches!(e, Expr::Constant(c) if c != "I")
 }
 
+/// Whether one of a product's factors is a negative power.
+fn has_denominator(factors: &[&Expr]) -> bool {
+  factors.iter().any(|f| {
+    power_parts(f).is_some_and(|(_, exponent)| {
+      crate::functions::math_ast::try_eval_to_f64(&exponent)
+        .is_some_and(|e| e < 0.0)
+    })
+  })
+}
+
 /// The numeric exponent of a term with its literal coefficient stripped:
 /// `x` -> 1, `Sqrt[x]` -> 0.5, `x^n` -> n, `93/x` -> -1. None when the
 /// exponent is not numeric (e.g. `2^x`).
@@ -3032,7 +3079,15 @@ fn term_exponent(t: &Expr) -> Option<f64> {
       .collect();
     // A product with a factor that is no power of a symbol (`x (3 + y)`)
     // has no degree: `Sort[{x, -2 + x (3 + y)}]` puts `x` first.
-    return degrees.map(|degrees| degrees.iter().sum());
+    // With a denominator the last factor decides: `x/a` is `a^(-1) x`,
+    // linear in `x`, while `x/y` ends in `y^(-1)`.
+    return degrees.map(|degrees| {
+      if has_denominator(&factors) {
+        degrees[degrees.len() - 1]
+      } else {
+        degrees.iter().sum()
+      }
+    });
   }
   if let Some((_, exp)) = power_parts(rest) {
     crate::functions::math_ast::try_eval_to_f64(&exp)
@@ -3155,6 +3210,23 @@ fn sum_lead_term_order(
       power_parts(other).map_or_else(|| other.clone(), |(base, _)| base)
     && is_order_symbol(&sym)
   {
+    // A quotient is placed by its last factor: `x/y` ends in `y^(-1)`.
+    if has_denominator(&factors)
+      && let Some(last) = factors.last()
+    {
+      let (base, exponent) = power_parts(last)
+        .unwrap_or_else(|| ((*last).clone(), Expr::Integer(1)));
+      return Some(match canonical_cmp(&base, &sym) {
+        std::cmp::Ordering::Equal
+          if crate::functions::math_ast::try_eval_to_f64(&exponent)
+            .is_some_and(|e| e < 1.0) =>
+        {
+          std::cmp::Ordering::Less
+        }
+        std::cmp::Ordering::Equal => std::cmp::Ordering::Greater,
+        ord => ord,
+      });
+    }
     !factors.iter().any(|f| {
       let base = power_parts(f).map_or_else(|| (*f).clone(), |(b, _)| b);
       crate::syntax::expr_to_string(&base)
@@ -3197,6 +3269,13 @@ fn sum_sorts_early(terms: &[Expr]) -> bool {
   let Some(exp) = term_exponent(lead) else {
     return false;
   };
+  // For a quotient the signs don't matter: `Sort[{x/a, -1 + x/a}]`.
+  let (_, rest) = numeric_coeff_and_rest_expr(lead);
+  if times_factors_for_order(rest.as_deref().unwrap_or(lead))
+    .is_some_and(|factors| has_denominator(&factors))
+  {
+    return exp < 1.0;
+  }
   if exp < 1.0 {
     return true;
   }

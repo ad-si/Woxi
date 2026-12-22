@@ -4033,6 +4033,11 @@ fn contains_inequality_call(e: &Expr) -> bool {
 }
 
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(solutions) = super::solve_periodic::solve_bounded_product(args)
+    .or_else(|| super::solve_periodic::solve_mixed_product(args))
+  {
+    return Ok(with_logarithms_of_primes(solutions));
+  }
   let solved = solve_ast_unchecked(args)?;
   // Squaring the radicals of an inexact system away lets candidates through
   // that solve the squared equations only (the sign of a `Sqrt` flipped, or
@@ -4054,7 +4059,116 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .into(),
     ));
   }
+  if matches!(&solved, Expr::FunctionCall { name, .. } if name == "Solve")
+    && let Some(solutions) = super::solve_logarithmic::solve_logarithmic(args)
+  {
+    return Ok(solutions);
+  }
+  if matches!(args.get(2), Some(Expr::Identifier(d)) if d == "Reals") {
+    return Ok(with_logarithms_of_primes(solved));
+  }
   Ok(solved)
+}
+
+/// Solutions over the reals have their quotients of logarithms of rational
+/// numbers written with the logarithms of primes, so that `Log[8]/Log[2]`
+/// is 3.
+fn with_logarithms_of_primes(solved: Expr) -> Expr {
+  fn in_primes(e: &Expr) -> Option<Expr> {
+    let Expr::FunctionCall { name, args } = e else {
+      return None;
+    };
+    let [argument] = args.as_slice() else {
+      return None;
+    };
+    let (n, d) = match argument {
+      Expr::Integer(n) => (*n, 1),
+      Expr::FunctionCall { name, args } if name == "Rational" => {
+        match args.as_slice() {
+          [Expr::Integer(n), Expr::Integer(d)] => (*n, *d),
+          _ => return None,
+        }
+      }
+      _ => return None,
+    };
+    if name != "Log" || n < 1 || d < 1 || n.max(d) > 1_000_000_000_000 {
+      return None;
+    }
+    let mut terms = Vec::new();
+    for (mut number, sign) in [(n, 1), (d, -1)] {
+      let mut p = 2;
+      while number > 1 {
+        if p * p > number {
+          p = number;
+        }
+        let mut k = 0;
+        while number % p == 0 {
+          number /= p;
+          k += 1;
+        }
+        if k > 0 {
+          terms.push(times2(
+            Expr::Integer(sign * k),
+            call1("Log", Expr::Integer(p)),
+          ));
+        }
+        p += 1;
+      }
+    }
+    (!terms.is_empty()).then(|| plus(terms))
+  }
+  fn holds_logarithm(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args } => {
+        name == "Log" || args.iter().any(holds_logarithm)
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        holds_logarithm(left) || holds_logarithm(right)
+      }
+      Expr::UnaryOp { operand, .. } => holds_logarithm(operand),
+      _ => false,
+    }
+  }
+  fn divides_by_logarithm(e: &Expr) -> bool {
+    match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        left,
+        right,
+      } => holds_logarithm(right) || divides_by_logarithm(left),
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => {
+        matches!(right.as_ref(), Expr::Integer(n) if *n < 0)
+          && holds_logarithm(left)
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        matches!(&args[1], Expr::Integer(n) if *n < 0)
+          && holds_logarithm(&args[0])
+      }
+      Expr::FunctionCall { args, .. } => args.iter().any(divides_by_logarithm),
+      Expr::List(items) => items.iter().any(divides_by_logarithm),
+      Expr::Rule { replacement, .. } => divides_by_logarithm(replacement),
+      Expr::BinaryOp { left, right, .. } => {
+        divides_by_logarithm(left) || divides_by_logarithm(right)
+      }
+      Expr::UnaryOp { operand, .. } => divides_by_logarithm(operand),
+      _ => false,
+    }
+  }
+  let Expr::List(solutions) = &solved else {
+    return solved;
+  };
+  if !solutions.iter().any(divides_by_logarithm) {
+    return solved;
+  }
+  let rewritten =
+    crate::functions::string_ast::map_expr_tree(&solved, &in_primes);
+  crate::evaluator::evaluate_expr_to_expr(&rewritten).unwrap_or(solved)
 }
 
 fn solve_ast_unchecked(args: &[Expr]) -> Result<Expr, InterpreterError> {

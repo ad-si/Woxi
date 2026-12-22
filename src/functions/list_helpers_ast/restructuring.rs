@@ -1089,6 +1089,132 @@ fn tensor_build_recursive(
   Expr::List(items.into())
 }
 
+/// The lengths of the levels of an association whose values are, level by
+/// level, associations with the same keys.
+fn association_dims(e: &Expr) -> Vec<usize> {
+  let Expr::Association(pairs) = e else {
+    return vec![];
+  };
+  let mut dims = vec![pairs.len()];
+  let keys = |e: &Expr| match e {
+    Expr::Association(inner) => {
+      Some(inner.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>())
+    }
+    _ => None,
+  };
+  let Some(first) = pairs.first().and_then(|(_, v)| keys(v)) else {
+    return dims;
+  };
+  let same = |other: &[Expr]| {
+    other.len() == first.len()
+      && other
+        .iter()
+        .zip(&first)
+        .all(|(a, b)| crate::evaluator::expr_equal(a, b))
+  };
+  if !pairs.iter().all(|(_, v)| keys(v).is_some_and(|k| same(&k))) {
+    return dims;
+  }
+  let below: Vec<Vec<usize>> =
+    pairs.iter().map(|(_, v)| association_dims(v)).collect();
+  if below.iter().all(|d| *d == below[0]) {
+    dims.extend(below[0].iter());
+  } else {
+    dims.push(first.len());
+  }
+  dims
+}
+
+/// `Transpose` of an association: `<|a -> <|x -> 1|>, …|>` becomes
+/// `<|x -> <|a -> 1, …|>|>` when every value has the same keys. A second
+/// argument has to leave the levels as they are.
+pub fn transpose_association(args: &[Expr]) -> Expr {
+  let unevaluated = || unevaluated("Transpose", args);
+  let Expr::Association(pairs) = &args[0] else {
+    return unevaluated();
+  };
+  let dims = association_dims(&args[0]);
+  let rank = dims.len();
+  let Some(spec) = args.get(1) else {
+    let Some((_, Expr::Association(first))) = pairs.first() else {
+      emit_untransposable("nmtx: The first two levels", &args[0]);
+      return unevaluated();
+    };
+    if rank < 2 {
+      emit_untransposable("nmtx: The first two levels", &args[0]);
+      return unevaluated();
+    }
+    return Expr::Association(
+      first
+        .iter()
+        .enumerate()
+        .map(|(j, (key, _))| {
+          let row = pairs
+            .iter()
+            .filter_map(|(k, v)| match v {
+              Expr::Association(inner) => Some((k.clone(), inner[j].1.clone())),
+              _ => None,
+            })
+            .collect();
+          (key.clone(), Expr::Association(row))
+        })
+        .collect(),
+    );
+  };
+  match spec {
+    Expr::Integer(k) if k.rem_euclid(rank as i128) == 0 => args[0].clone(),
+    Expr::Integer(_) => {
+      emit_untransposable("nmtx2: The specified levels", &args[0]);
+      unevaluated()
+    }
+    Expr::FunctionCall { name, .. } if name == "TwoWayRule" => {
+      emit_untransposable("nmtx2: The specified levels", &args[0]);
+      unevaluated()
+    }
+    Expr::List(perm)
+      if perm
+        .iter()
+        .enumerate()
+        .all(|(i, p)| matches!(p, Expr::Integer(n) if *n == i as i128 + 1)) =>
+    {
+      args[0].clone()
+    }
+    Expr::List(perm) if perm.len() > rank => {
+      let dims =
+        Expr::List(dims.iter().map(|&d| Expr::Integer(d as i128)).collect());
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Transpose::tperm: Permutation ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(spec),
+        crate::syntax::MessagePiece::Text(
+          " is longer than the dimensions ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&dims),
+        crate::syntax::MessagePiece::Text(" of the expression.".to_string()),
+      ]));
+      unevaluated()
+    }
+    Expr::List(perm)
+      if perm.iter().all(
+        |p| matches!(p, Expr::Integer(n) if (1..=rank as i128).contains(n)),
+      ) =>
+    {
+      emit_untransposable("nmtx2: The specified levels", &args[0]);
+      unevaluated()
+    }
+    _ => unevaluated(),
+  }
+}
+
+fn emit_untransposable(what: &str, e: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("Transpose::{what} of "),
+    e,
+    " cannot be transposed.",
+  ));
+}
+
 /// Transpose[list, {n1, n2, ..., nk}] — permute the levels of a
 /// rank-k tensor so that the k-th level of `list` becomes the n_k-th
 /// level of the result.

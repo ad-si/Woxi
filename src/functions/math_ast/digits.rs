@@ -53,6 +53,36 @@ pub fn digit_count_bad_base(args: &[Expr]) -> bool {
   true
 }
 
+/// The digit asked for is below the base; a list of them may hold 0. Any
+/// other one reports `DigitCount::digp` for the whole call. True when it
+/// did.
+pub fn digit_count_bad_digit(args: &[Expr]) -> bool {
+  let (Some(base), Some(d)) = (args.get(1).and_then(expr_to_i128), args.get(2))
+  else {
+    return false;
+  };
+  if base < 2 || matches!(&args[0], Expr::Identifier(_)) {
+    return false;
+  }
+  let digit =
+    |d: &Expr| matches!(expr_to_i128(d), Some(k) if (0..base).contains(&k));
+  let refused = match d {
+    Expr::List(ds) => !ds.iter().all(digit),
+    d => crate::functions::predicate_ast::is_numeric_q(d) && !digit(d),
+  };
+  if refused {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "DigitCount::digp: Positive integer or list of non-negative \
+         integers less than the base {base} expected at position 3 in "
+      ),
+      &unevaluated("DigitCount", args),
+      ".",
+    ));
+  }
+  refused
+}
+
 /// DigitCount[n] - counts of each digit 1-9,0 in base 10
 /// DigitCount[n, b] - counts of each digit in base b
 /// DigitCount[n, b, d] - count of specific digit d in base b
@@ -65,9 +95,18 @@ pub fn digit_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if digit_count_base_too_large(args) {
     return Ok(unevaluated("DigitCount", args));
   }
+  let real = matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..));
   let n = match expr_to_bigint(&args[0]) {
+    _ if real => BigInt::zero(),
     Some(n) => n.abs(),
     None => {
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "DigitCount::int: Integer expected at position 1 in ",
+          &unevaluated("DigitCount", args),
+          ".",
+        ));
+      }
       return Ok(unevaluated("DigitCount", args));
     }
   };
@@ -82,11 +121,41 @@ pub fn digit_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     10
   };
 
+  if digit_count_bad_digit(args) {
+    return Ok(unevaluated("DigitCount", args));
+  }
+  // The fourth argument, a length, is reported with its slots swapped.
+  if let Some(length) = args.get(3)
+    && crate::functions::predicate_ast::is_numeric_q(length)
+    && !matches!(expr_to_i128(length), Some(n) if n >= 0)
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DigitCount::intnm: Non-negative machine-sized integer expected at \
+       position ",
+      &unevaluated("DigitCount", args),
+      " in 4.",
+    ));
+    return Ok(unevaluated("DigitCount", args));
+  }
+
   // Get digit list in the given base
   let big_base = BigInt::from(base);
   let mut digits = Vec::new();
   let mut val = n;
-  if val.is_zero() {
+  if real {
+    // The digits of a real number are those of `RealDigits`.
+    let listed = real_digits_ast(&[args[0].clone(), Expr::Integer(base)])?;
+    let Expr::List(parts) = &listed else {
+      return Ok(unevaluated("DigitCount", args));
+    };
+    if let Some(Expr::List(ds)) = parts.first() {
+      digits.extend(
+        ds.iter()
+          .filter_map(expr_to_i128)
+          .filter_map(|d| usize::try_from(d).ok()),
+      );
+    }
+  } else if val.is_zero() {
     digits.push(0usize);
   } else {
     while !val.is_zero() {
@@ -101,6 +170,7 @@ pub fn digit_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // with zeros when n has fewer.
   if let Some(len) = args.get(3) {
     match expr_to_i128(len) {
+      Some(_) if real => {}
       Some(len) if len >= 0 => digits.resize(len as usize, 0),
       _ => return Ok(unevaluated("DigitCount", args)),
     }
@@ -2040,6 +2110,57 @@ fn real_digits_irrational_base(
   )))
 }
 
+/// The machine number `x > 0` rounded to the digits it carries in `base`,
+/// as a quotient: `ceil(53 / log2(base))` significant ones.
+fn machine_number_in_base(x: f64, base: i128) -> Option<(BigInt, BigInt)> {
+  // x = numer/denom exactly: the mantissa over or times a power of two.
+  let bits = x.to_bits();
+  let biased = ((bits >> 52) & 0x7ff) as i64;
+  let fraction = bits & ((1u64 << 52) - 1);
+  let (mantissa, shift) = match biased {
+    0x7ff => return None,
+    0 => (fraction, -1074),
+    e => (fraction | (1u64 << 52), e - 1075),
+  };
+  let power = |e: i64| BigInt::from(1) << e.unsigned_abs();
+  let (numer, denom) = if shift < 0 {
+    (BigInt::from(mantissa), power(shift))
+  } else {
+    (BigInt::from(mantissa) * power(shift), BigInt::from(1))
+  };
+  let digits = (53.0 / (base as f64).log2()).ceil() as i64;
+  let big_base = BigInt::from(base);
+  // x / base^e as a quotient.
+  let scaled = |e: i64| {
+    let factor = big_base.pow(e.unsigned_abs() as u32);
+    if e < 0 {
+      (&numer * factor, denom.clone())
+    } else {
+      (numer.clone(), &denom * factor)
+    }
+  };
+  let below = |e: i64| {
+    let (n, d) = scaled(e);
+    n < d
+  };
+  let mut exponent = (x.ln() / (base as f64).ln()).floor() as i64;
+  while below(exponent) {
+    exponent -= 1;
+  }
+  while !below(exponent + 1) {
+    exponent += 1;
+  }
+  let unit = exponent + 1 - digits;
+  let (n, d) = scaled(unit);
+  let rounded: BigInt = (n * 2 + &d) / (d * 2);
+  let factor = big_base.pow(unit.unsigned_abs() as u32);
+  Some(if unit < 0 {
+    (rounded, factor)
+  } else {
+    (rounded * factor, BigInt::from(1))
+  })
+}
+
 pub fn real_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 4 {
     return Err(InterpreterError::EvaluationError(
@@ -2271,7 +2392,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // user typed (e.g. 123.55555 → 1,2,3,5,5,5,5,5,0,…) rather than exposing
   // the f64 rounding tail (…5,4,9,9,9,…) that the astro-float path produces
   // from the raw bit pattern.
-  let rational_from_real = if let Expr::Real(r) = &abs_expr {
+  let rational_from_real = if let Expr::Real(r) = &abs_expr
+    && base != 10
+  {
+    machine_number_in_base(r.abs(), base)
+  } else if let Expr::Real(r) = &abs_expr {
     real_to_rational(r.abs()).map(|(n, d)| (BigInt::from(n), BigInt::from(d)))
   } else {
     None

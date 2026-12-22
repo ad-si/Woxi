@@ -3679,4 +3679,1347 @@ mod fuzz_regressions {
       ("IntersectingQ[SparseArray[{1,2}],{1}]", "True"),
     ]);
   }
+
+  #[test]
+  fn distances_digits_and_transpose() {
+    same(&[
+      ("ArcTanDegrees[{a}]", "{ArcTanDegrees[a]}"),
+      ("ArcTanDegrees[{1,a}]", "{45, ArcTanDegrees[a]}"),
+      ("ArcSinDegrees[{a}]", "{ArcSinDegrees[a]}"),
+      ("SinDegrees[{a,30}]", "{SinDegrees[a], 1/2}"),
+      ("ZTransform[{b,a},n,z]", "{(b*z)/(-1 + z), (a*z)/(-1 + z)}"),
+      ("ZTransform[{b,2^n},n,z]", "{(b*z)/(-1 + z), z/(-2 + z)}"),
+      (
+        "InverseZTransform[{z/(z-1),z},z,n]",
+        "{1, InverseZTransform[z, z, n]}",
+      ),
+      (
+        "FourierTransform[{Exp[-t^2],1},t,w]",
+        "{1/(Sqrt[2]*E^(w^2/4)), Sqrt[2*Pi]*DiracDelta[w]}",
+      ),
+      (
+        "GeneratingFunction[{1,n},n,x]",
+        "{(1 - x)^(-1), x/(-1 + x)^2}",
+      ),
+      ("GeneratingFunction[{1,n}]", "GeneratingFunction[{1, n}]"),
+      (
+        "MellinTransform[{Exp[-t],1},t,s]",
+        "{Gamma[s], 2*Pi*DiracDelta[I*s]}",
+      ),
+      ("SumConvergence[{1/n,1/n^2},n]", "{False, True}"),
+      (
+        "PolynomialReduce[{x^2,x},{x-1},x]",
+        "{{{1 + x}, 1}, {{1}, 1}}",
+      ),
+      ("PolynomialReduce[{x^2},{x-1}]", "{{{1 + x}, 1}}"),
+      (
+        "PolynomialQuotient[{x^2,x^3},x-1,x]",
+        "PolynomialQuotient[{x^2, x^3}, -1 + x, x]",
+      ),
+      ("Apart[x,5]", "Apart[x, 5]"),
+      (
+        "Apart[{1/(x^2-1),a},1]",
+        "{Apart[(-1 + x^2)^(-1), 1], Apart[a, 1]}",
+      ),
+      ("Apart[Length,5]", "Apart[Length, 5]"),
+      (
+        "ListInterpolation[{1,2,3,4},True]",
+        "ListInterpolation[{1, 2, 3, 4}, True]",
+      ),
+      (
+        "ListInterpolation[{1,2,3,4},3]",
+        "ListInterpolation[{1, 2, 3, 4}, 3]",
+      ),
+      ("CauchyMatrix[{a,a}]", "CauchyMatrix[{a, a}]"),
+      ("StringExtract[{b,b,c},2]", "StringExtract[{b, b, c}, 2]"),
+      ("BooleanConvert[6,1]", "6"),
+      (
+        "SquaredEuclideanDistance[1,x]",
+        "SquaredEuclideanDistance[1, x]",
+      ),
+      (
+        "EuclideanDistance[{1,{2}},{3,4}]",
+        "EuclideanDistance[{1, {2}}, {3, 4}]",
+      ),
+      ("StringTemplate[{}]", "{}"),
+      ("PositionLargest[{{-1,1/2,3}}]", "{1}"),
+      ("Transpose[<|b->3,a->2|>,6]", "<|b -> 3, a -> 2|>"),
+      (
+        "Transpose[<|a-><|x->1|>,b-><|x->2|>|>]",
+        "<|x -> <|a -> 1, b -> 2|>|>",
+      ),
+      (r#"SymmetrizedArray[""]"#, r#""""#),
+      ("SymmetrizedArray[5]", "5"),
+      (
+        "SymmetrizedArray[{{1,2},{3,4}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 2, {2, 1} -> 3, {2, 2} -> 4}, {}}]]",
+      ),
+      ("Binomial[-1,10^20]", "Binomial[-1, 100000000000000000000]"),
+      ("Binomial[-2,10^20]", "Binomial[-2, 100000000000000000000]"),
+      ("FactorInteger[0,a]", "{{0, 1}}"),
+      ("Norm[{{1,2},{3}}]", "Norm[{{1, 2}, {3}}]"),
+      ("Kurtosis[{{1},{1,7,6,7}}]", "Kurtosis[{{1}, {1, 7, 6, 7}}]"),
+      ("Skewness[{{1},{1,7}}]", "Skewness[{{1}, {1, 7}}]"),
+      ("Moment[{{1},{1,7}},2]", "Moment[{{1}, {1, 7}}, 2]"),
+      (
+        "Kurtosis[{a,b}]",
+        "(2*((a + (-a - b)/2)^4 + ((-a - b)/2 + b)^4))/((a + (-a - b)/2)^2 + ((-a - b)/2 + b)^2)^2",
+      ),
+      ("CountRoots[x^2+1,{x,-2I,2I}]", "2"),
+      ("CountRoots[5,{x,0,a}]", "CountRoots[5, {x, 0, a}]"),
+      ("CountRoots[Sin[x],{x,0,10}]", "4"),
+      ("DigitCount[-1.5]", "{1, 0, 0, 0, 1, 0, 0, 0, 0, 14}"),
+      ("Residue[{1/x,2/x},{x,0}]", "Residue[{x^(-1), 2/x}, {x, 0}]"),
+      (
+        "Transpose[<|a-><|x->1,y->2|>,b-><|x->3,y->4|>|>]",
+        "<|x -> <|a -> 1, b -> 3|>, y -> <|a -> 2, b -> 4|>|>",
+      ),
+      ("Transpose[<|a->1|>,{1}]", "<|a -> 1|>"),
+      (
+        "SquaredEuclideanDistance[1,a]",
+        "SquaredEuclideanDistance[1, a]",
+      ),
+      (
+        "SquaredEuclideanDistance[a,b]",
+        "SquaredEuclideanDistance[a, b]",
+      ),
+      ("EuclideanDistance[1,a]", "EuclideanDistance[1, a]"),
+      ("EuclideanDistance[a,b]", "EuclideanDistance[a, b]"),
+      ("ManhattanDistance[1,a]", "ManhattanDistance[1, a]"),
+      ("ChessboardDistance[1,a]", "ChessboardDistance[1, a]"),
+      (
+        r#"EuclideanDistance["a","b"]"#,
+        r#"EuclideanDistance["a", "b"]"#,
+      ),
+      (
+        r#"SquaredEuclideanDistance["a","b"]"#,
+        r#"SquaredEuclideanDistance["a", "b"]"#,
+      ),
+      (
+        r#"StringTemplate[{"a",5}]"#,
+        r#"{TemplateObject[{"a"}, CombinerFunction -> StringJoin, InsertionFunction -> TextString, MetaInformation -> <||>], StringTemplate[5]}"#,
+      ),
+      (
+        r#"StringTemplate[{{"a"}}]"#,
+        r#"{{TemplateObject[{"a"}, CombinerFunction -> StringJoin, InsertionFunction -> TextString, MetaInformation -> <||>]}}"#,
+      ),
+      ("PositionLargest[{{a}}]", "{1}"),
+      ("SymmetrizedArray[x]", "x"),
+      (
+        "SymmetrizedArray[{1,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 2}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,0},{0,4}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {2, 2} -> 4}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{0,0},{0,0}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{a,b},{c,d}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {1, 2} -> b, {2, 1} -> c, {2, 2} -> d}, {}}]]",
+      ),
+      ("SymmetrizedArray[<|a->1|>]", "<|a -> 1|>"),
+      ("SymmetrizedArray[f[1]]", "f[1]"),
+      (
+        "Normal[SymmetrizedArray[{{1,0},{0,4}}]]",
+        "{{1, 0}, {0, 4}}",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{2,4}},{2,2},Symmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 2, {2, 2} -> 4}, Symmetric[{1, 2}]}]]",
+      ),
+      ("DigitCount[1.5]", "{1, 0, 0, 0, 1, 0, 0, 0, 0, 14}"),
+      ("DigitCount[1.25]", "{1, 1, 0, 0, 1, 0, 0, 0, 0, 13}"),
+      ("DigitCount[12.5,10]", "{1, 1, 0, 0, 1, 0, 0, 0, 0, 13}"),
+      ("DigitCount[12.5,10,5]", "1"),
+      ("DigitCount[12.5,2]", "{3, 50}"),
+      ("DigitCount[N[Pi,20]]", "{2, 2, 4, 2, 3, 1, 1, 2, 3, 0}"),
+      ("DigitCount[0.]", "{0, 0, 0, 0, 0, 0, 0, 0, 0, 1}"),
+      ("DigitCount[1.*^20]", "{1, 0, 0, 0, 0, 0, 0, 0, 0, 15}"),
+      ("FunctionDomain[{x,1/x},x]", "x < 0 || x > 0"),
+      ("FunctionDomain[{Sqrt[x],1/x},x]", "x > 0"),
+      (
+        "FunctionDomain[{Sqrt[x],Log[1-x]},x]",
+        "Inequality[0, LessEqual, x, Less, 1]",
+      ),
+      ("FunctionDomain[{x,1/y},{x,y}]", "y != 0"),
+      ("ListInterpolation[{1,2,3,4},{0,1}][0.5]", "2.5"),
+      (
+        "ListInterpolation[{1,2,3,4},{0,1},InterpolationOrder->1][0.5]",
+        "2.5",
+      ),
+      (
+        r#"ListInterpolation[{1,2,3,4},{{0,1}}]["Domain"]"#,
+        "{{0, 1}}",
+      ),
+      (
+        r#"ListInterpolation[{1,2,3,4},{0,1}]["Domain"]"#,
+        "{{0, 1}}",
+      ),
+      (
+        "ListInterpolation[{1,2,3,4},{0,1,2}]",
+        "ListInterpolation[{1, 2, 3, 4}, {0, 1, 2}]",
+      ),
+      (
+        "ListInterpolation[{1,2,3,4},x]",
+        "ListInterpolation[{1, 2, 3, 4}, x]",
+      ),
+      (
+        r#"StringTemplate["a `x` b"]"#,
+        r#"TemplateObject[{"a ", TemplateSlot["x"], " b"}, CombinerFunction -> StringJoin, InsertionFunction -> TextString, MetaInformation -> <||>]"#,
+      ),
+      (
+        r#"StringTemplate["a"]"#,
+        r#"TemplateObject[{"a"}, CombinerFunction -> StringJoin, InsertionFunction -> TextString, MetaInformation -> <||>]"#,
+      ),
+      (
+        r#"StringTemplate[{"a `x`"}]"#,
+        r#"{TemplateObject[{"a ", TemplateSlot["x"]}, CombinerFunction -> StringJoin, InsertionFunction -> TextString, MetaInformation -> <||>]}"#,
+      ),
+      ("PositionLargest[{a}]", "{1}"),
+      (r#"PositionLargest[{"b"}]"#, "{1}"),
+      ("PositionLargest[{a},1]", "{{1}}"),
+      ("PositionSmallest[{I}]", "{1}"),
+      ("PositionLargest[f[a]]", "{1}"),
+      ("PositionLargest[{Null}]", "{1}"),
+      (
+        "SymmetrizedArray[{{0,1},{-1,0}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> 1}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{0,I},{-I,0}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> I}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,I},{-I,2}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> I, {2, 2} -> 2}, Hermitian[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{a,b},{b,c}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {1, 2} -> b, {2, 2} -> c}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{a,b},{-b,c}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {1, 2} -> b, {2, 1} -> -b, {2, 2} -> c}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{0,b},{-b,0}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> b}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2,3},{4,5,6}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 3}, {{{1, 1} -> 1, {1, 2} -> 2, {1, 3} -> 3, {2, 1} -> 4, {2, 2} -> 5, {2, 3} -> 6}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[Array[Plus,{2,2,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2, 2}, {{{1, 1, 1} -> 3, {1, 1, 2} -> 4, {1, 2, 2} -> 5, {2, 2, 2} -> 6}, Symmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{0,0}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{5}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{1}, {{{1} -> 5}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{5}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{1, 1}, {{{1, 1} -> 5}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{0}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{1, 1}, {{}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{1,1}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 1}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[LeviCivitaTensor[3,List]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3}, {{{1, 2, 3} -> 1}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{3,4}},{2,2},Symmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 5/2, {2, 2} -> 4}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{3,4}},{2,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 2, {2, 1} -> 3, {2, 2} -> 4}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{3,4}},{3,3}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 1} -> 1, {1, 2} -> 2, {2, 1} -> 3, {2, 2} -> 4}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{3,4}},{2,2},Antisymmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> -1/2}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,1}->a,{1,2}->b}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{1, 2}, {{{1, 1} -> a, {1, 2} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,1}->a,{1,2}->b},{2,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {1, 2} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,1}->a,{1,2}->b},{2,2},Symmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {1, 2} -> b}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b},{3,3},Antisymmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> b}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{2,1}->b},{3,3},Antisymmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> -b}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{2,1}->b},{3,3},Symmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> b}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{2,1}->b},{3,3},Hermitian[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> Conjugate[b]}, Hermitian[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{1,2}->b,{3,3},Symmetric[All]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> b}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b,{2,1}->c},{3,3},Symmetric[All]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> (b + c)/2}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{},{2,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{},{2,2},Symmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "Normal[SymmetrizedArray[{{1,2}->b},{3,3},Antisymmetric[{1,2}]]]",
+        "{{0, b, 0}, {-b, 0, 0}, {0, 0, 0}}",
+      ),
+      (
+        "Normal[SymmetrizedArray[{{1,2,3}->1},{3,3,3},Antisymmetric[{1,2,3}]]]",
+        "{{{0, 0, 0}, {0, 0, 1}, {0, -1, 0}}, {{0, 0, -1}, {0, 0, 0}, {1, 0, 0}}, {{0, 1, 0}, {-1, 0, 0}, {0, 0, 0}}}",
+      ),
+      (
+        "SymmetrizedArray[{{1,2,3}->1},{3,3,3},Antisymmetric[{1,2,3}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3}, {{{1, 2, 3} -> 1}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "Dimensions[SymmetrizedArray[{{1,2}->b},{3,3},Antisymmetric[{1,2}]]]",
+        "{3, 3}",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b},{3,3},Antisymmetric[{1,2}]][[1]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3}, {{{2} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b},{3,3},Antisymmetric[{1,2}]][[2,1]]",
+        "-b",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b},{3,3},Antisymmetric[{1,2}]]+1",
+        "{{1, 1 + b, 1}, {1 - b, 1, 1}, {1, 1, 1}}",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b},{3,3},Antisymmetric[{1,2}]].{1,2,3}",
+        "{2*b, -b, 0}",
+      ),
+      (
+        "SymmetrizedArrayRules[SymmetrizedArray[{{1,2}->b},{3,3},Antisymmetric[{1,2}]]]",
+        "{{1, 2} -> b, {_, _} -> 0}",
+      ),
+      (
+        "ArrayRules[SymmetrizedArray[{{1,2}->b},{3,3},Antisymmetric[{1,2}]]]",
+        "{{1, 2} -> b, {2, 1} -> -b, {_, _} -> 0}",
+      ),
+      (
+        "Transpose[SymmetrizedArray[{{1,2}->b},{3,3},Antisymmetric[{1,2}]]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> -b}, Antisymmetric[{1, 2}]}]]",
+      ),
+      ("DigitCount[1.5,10,{1,5}]", "{1, 1}"),
+      ("DigitCount[0.05]", "{0, 0, 0, 0, 1, 0, 0, 0, 0, 15}"),
+      ("DigitCount[1.1,3]", "{2, 16, 16}"),
+      (
+        "RealDigits[1.1,3]",
+        "{{1, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 1}, 1}",
+      ),
+      ("DigitCount[2.^100]", "{1, 5, 0, 0, 1, 3, 1, 1, 1, 3}"),
+      ("DigitCount[5,10,11]", "DigitCount[5, 10, 11]"),
+      ("DigitCount[1.5,10,5,3]", "1"),
+      ("EuclideanDistance[1.5,x]", "EuclideanDistance[1.5, x]"),
+      (
+        r#"EuclideanDistance[Quantity[1,"Meters"],Quantity[3,"Meters"]]"#,
+        r#"EuclideanDistance[Quantity[1, "Meters"], Quantity[3, "Meters"]]"#,
+      ),
+      (
+        "EuclideanDistance[True,False]",
+        "EuclideanDistance[True, False]",
+      ),
+      (
+        "EuclideanDistance[{{1,2},{3}},{{1,2},{3}}]",
+        "EuclideanDistance[{{1, 2}, {3}}, {{1, 2}, {3}}]",
+      ),
+      (
+        "ManhattanDistance[{1,{2}},{3,4}]",
+        "ManhattanDistance[{1, {2}}, {3, 4}]",
+      ),
+      (
+        "SquaredEuclideanDistance[{1,2},{3,{4}}]",
+        "SquaredEuclideanDistance[{1, 2}, {3, {4}}]",
+      ),
+      (
+        "SquaredEuclideanDistance[Pi,x]",
+        "SquaredEuclideanDistance[Pi, x]",
+      ),
+      (
+        "ChessboardDistance[{1,{2}},{3,4}]",
+        "ChessboardDistance[{1, {2}}, {3, 4}]",
+      ),
+      (
+        "EuclideanDistance[<|a->1|>,2]",
+        "EuclideanDistance[<|a -> 1|>, 2]",
+      ),
+      (
+        "EuclideanDistance[f[1],f[2]]",
+        "EuclideanDistance[f[1], f[2]]",
+      ),
+      (
+        "EuclideanDistance[{1,{2}},{3,{4}}]",
+        "EuclideanDistance[{1, {2}}, {3, {4}}]",
+      ),
+      (
+        "EuclideanDistance[{{1,2},{3}},{4,5}]",
+        "EuclideanDistance[{{1, 2}, {3}}, {4, 5}]",
+      ),
+      (
+        "BrayCurtisDistance[{1,{2}},{3,4}]",
+        "BrayCurtisDistance[{1, {2}}, {3, 4}]",
+      ),
+      (
+        "CanberraDistance[{1,{2}},{3,4}]",
+        "CanberraDistance[{1, {2}}, {3, 4}]",
+      ),
+      (
+        "CanberraDistance[{{1,2}},{{3,4}}]",
+        "CanberraDistance[{{1, 2}}, {{3, 4}}]",
+      ),
+      ("CanberraDistance[{0,1},{0,2}]", "1/3"),
+      (
+        "NormalizedSquaredEuclideanDistance[{1,{2}},{3,4}]",
+        "NormalizedSquaredEuclideanDistance[{1, {2}}, {3, 4}]",
+      ),
+      (
+        "NormalizedSquaredEuclideanDistance[{{1,2}},{{3,4}}]",
+        "NormalizedSquaredEuclideanDistance[{{1, 2}}, {{3, 4}}]",
+      ),
+      (
+        r#"EuclideanDistance["a",1]"#,
+        r#"EuclideanDistance["a", 1]"#,
+      ),
+      ("EuclideanDistance[True,1]", "EuclideanDistance[True, 1]"),
+      (
+        r#"EuclideanDistance[Quantity[1,"Meters"],2]"#,
+        r#"EuclideanDistance[Quantity[1, "Meters"], 2]"#,
+      ),
+      (
+        "EuclideanDistance[<|a->1|>,<|a->2|>]",
+        "EuclideanDistance[<|a -> 1|>, <|a -> 2|>]",
+      ),
+      (
+        "DigitCount[{1.5,2}]",
+        "{{1, 0, 0, 0, 1, 0, 0, 0, 0, 14}, {0, 1, 0, 0, 0, 0, 0, 0, 0, 0}}",
+      ),
+      ("DigitCount[5,10,{1,x}]", "DigitCount[5, 10, {1, x}]"),
+      ("DigitCount[5,10,-1]", "DigitCount[5, 10, -1]"),
+      ("DigitCount[5,10,{1,10}]", "DigitCount[5, 10, {1, 10}]"),
+      ("DigitCount[1.5,10,5,20]", "1"),
+      ("DigitCount[-0.001,10]", "{1, 0, 0, 0, 0, 0, 0, 0, 0, 15}"),
+      ("DigitCount[1.`5,2]", "{1, 16}"),
+      (
+        "RealDigits[0.1,5]",
+        "{{2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3}, -1}",
+      ),
+      ("PositionLargest[<|a->x|>]", "{1}"),
+      ("PositionSmallest[{x},2]", "{{1}}"),
+      ("PositionLargest[{x},0]", "{}"),
+      ("PositionLargest[{Indeterminate}]", "{1}"),
+      ("ListInterpolation[{1,2,3,4},{1,0}][1/2]", "5/2"),
+      (
+        "ListInterpolation[{1,2,3,4},{1,1}]",
+        "ListInterpolation[{1, 2, 3, 4}, {1, 1}]",
+      ),
+      (
+        "ListInterpolation[{1,2,3,4},{x,y}]",
+        "ListInterpolation[{1, 2, 3, 4}, {x, y}]",
+      ),
+      (
+        "ListInterpolation[{1,2,3,4},{{x,y}}]",
+        "ListInterpolation[{1, 2, 3, 4}, {{x, y}}]",
+      ),
+      (
+        "ListInterpolation[{1,2,3,4},{{0,1},{0,1}}]",
+        "ListInterpolation[{1, 2, 3, 4}, {{0, 1}, {0, 1}}]",
+      ),
+      (
+        "ListInterpolation[{1,2,3,4},{{0,1,2}}]",
+        "ListInterpolation[{1, 2, 3, 4}, {{0, 1, 2}}]",
+      ),
+      (
+        r#"ListInterpolation[{1,2,3,4},{0.,1}]["Grid"]"#,
+        "{{0.}, {0.3333333333333333}, {0.6666666666666666}, {1.}}",
+      ),
+      (
+        r#"ListInterpolation[{1.,2,3,4},{0,1}]["Domain"]"#,
+        "{{0., 1.}}",
+      ),
+      ("ListInterpolation[{1,2,5,7,11},{0,2}][1/3]", "35/27"),
+      (
+        "ListInterpolation[{1,2,3,4},{{1}}]",
+        "ListInterpolation[{1, 2, 3, 4}, {{1}}]",
+      ),
+      (
+        "ListInterpolation[{1,2,3,4},{1}]",
+        "ListInterpolation[{1, 2, 3, 4}, {1}]",
+      ),
+      (
+        "ListInterpolation[{1},{0,1}]",
+        "ListInterpolation[{1}, {0, 1}]",
+      ),
+      (
+        "Transpose[<|a->{1,2},b->{3,4}|>,1]",
+        "<|a -> {1, 2}, b -> {3, 4}|>",
+      ),
+      (
+        "Transpose[<|a->{1,2},b->{3,4}|>,{1,2}]",
+        "<|a -> {1, 2}, b -> {3, 4}|>",
+      ),
+      (
+        "Transpose[<|a->{1,2},b->{3,4}|>,{1}]",
+        "<|a -> {1, 2}, b -> {3, 4}|>",
+      ),
+      (
+        "Transpose[<|a-><|x->1|>,b-><|x->2|>|>,{1,2}]",
+        "<|a -> <|x -> 1|>, b -> <|x -> 2|>|>",
+      ),
+      (
+        "Transpose[<|a-><|x->1|>,b-><|x->2|>|>,2]",
+        "<|a -> <|x -> 1|>, b -> <|x -> 2|>|>",
+      ),
+      ("Transpose[<|a-><||>,b-><||>|>]", "<||>"),
+      ("Transpose[<|a-><|x->{1,2}|>|>]", "<|x -> <|a -> {1, 2}|>|>"),
+      (
+        "FunctionDomain[{Sqrt[x],Sqrt[1-y]},{x,y}]",
+        "x >= 0 && y <= 1",
+      ),
+      (
+        "FunctionDomain[{1/x,{Log[x]}},x]",
+        "FunctionDomain[{x^(-1), {Log[x]}}, x]",
+      ),
+      (
+        "FunctionDomain[{1/x,1/(x-1)},x]",
+        "x < 0 || Inequality[0, Less, x, Less, 1] || x > 1",
+      ),
+      (
+        "FunctionDomain[{Tan[x],1/x},x]",
+        "NotElement[1/2 + x/Pi, Integers] && (x < 0 || x > 0)",
+      ),
+      ("FunctionDomain[1/x+Sqrt[x],x]", "x > 0"),
+      ("FunctionDomain[{Sqrt[x],Sqrt[-x-1]},x]", "False"),
+      ("CountRoots[x^3-1,{x,-2-2I,2+2I}]", "3"),
+      ("CountRoots[(x^2+1)^2,{x,-2I,2I}]", "4"),
+      ("CountRoots[x^2-1,{x,-2I,2I}]", "0"),
+      ("CountRoots[x^3-1,{x,-1-I,0}]", "1"),
+      ("CountRoots[Sin[x]-1/2,{x,0,10}]", "4"),
+      ("CountRoots[Exp[x]-2,{x,0,10}]", "1"),
+      ("Norm[{1,{2}}]", "Norm[{1, {2}}]"),
+      ("Norm[{{1,2},3}]", "Norm[{{1, 2}, 3}]"),
+      ("Norm[{{1,2},{3}},1]", "Norm[{{1, 2}, {3}}, 1]"),
+      (
+        "SymmetrizedArray[{1,2}->b,{3,3}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{1,2}->b]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{1, 2}, {{{1, 2} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{},3]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3}, {{}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{},{3}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3}, {{}, {}}]]",
+      ),
+      ("Normal[SymmetrizedArray[{},{2,2}]]", "{{0, 0}, {0, 0}}"),
+      (
+        "Normal[SymmetrizedArray[{1,2}->b,{2,2},Antisymmetric[{1,2}]]]",
+        "{{0, b}, {-b, 0}}",
+      ),
+      (
+        "ListInterpolation[{1,2,3,5},{{0,1}},InterpolationOrder->1][1/2]",
+        "5/2",
+      ),
+      (
+        "ListInterpolation[{1,2},{{0,1}},InterpolationOrder->1][1/2]",
+        "3/2",
+      ),
+      ("PositionLargest[{{1,2.}}]", "{1}"),
+      ("PositionLargest[{{1,x}}]", "{1}"),
+      ("PositionLargest[{{}}]", "{1}"),
+      ("PositionLargest[{{1/2}}]", "{1}"),
+      ("PositionLargest[{I}]", "{1}"),
+      (
+        "DigitCount[{5,6},10,{1,x}]",
+        "DigitCount[{5, 6}, 10, {1, x}]",
+      ),
+      ("DigitCount[x,10,{1,x}]", "DigitCount[x, 10, {1, x}]"),
+      ("DigitCount[5,b,{1,x}]", "DigitCount[5, b, {1, x}]"),
+    ]);
+  }
+
+  #[test]
+  fn function_domains() {
+    same(&[
+      ("FunctionDomain[Log[1-x],x]", "x < 1"),
+      ("FunctionDomain[Log[2-3x],x]", "x < 2/3"),
+      ("FunctionDomain[Sqrt[-x-1],x]", "x <= -1"),
+      (
+        "FunctionDomain[Log[1-x]+Sqrt[x],x]",
+        "Inequality[0, LessEqual, x, Less, 1]",
+      ),
+      (
+        "FunctionDomain[Tan[x],x]",
+        "NotElement[1/2 + x/Pi, Integers]",
+      ),
+      (
+        "FunctionDomain[Sec[x],x]",
+        "NotElement[1/2 + x/Pi, Integers]",
+      ),
+      ("FunctionDomain[Cot[x],x]", "NotElement[x/Pi, Integers]"),
+      (
+        "FunctionDomain[Csc[2x],x]",
+        "NotElement[(2*x)/Pi, Integers]",
+      ),
+      (
+        "FunctionDomain[Tan[x+1],x]",
+        "NotElement[1/2 + (1 + x)/Pi, Integers]",
+      ),
+      (
+        "FunctionDomain[Tan[x]+Cot[x],x]",
+        "NotElement[x/Pi, Integers] && NotElement[1/2 + x/Pi, Integers]",
+      ),
+      (
+        "FunctionDomain[Tan[x]+Sqrt[x],x]",
+        "NotElement[1/2 + x/Pi, Integers] && x >= 0",
+      ),
+      ("FunctionDomain[1/Sin[x],x]", "NotElement[x/Pi, Integers]"),
+      (
+        "FunctionDomain[1/Cos[x],x]",
+        "NotElement[1/2 + x/Pi, Integers]",
+      ),
+      (
+        "FunctionDomain[Tan[x^2],x]",
+        "NotElement[1/2 + x^2/Pi, Integers]",
+      ),
+      ("FunctionDomain[x^(1/3),x]", "x >= 0"),
+      ("FunctionDomain[x^(-1/3),x]", "x > 0"),
+      ("FunctionDomain[x^(3/2),x]", "x >= 0"),
+      ("FunctionDomain[x^(-3/2),x]", "x > 0"),
+      ("FunctionDomain[Surd[x,4],x]", "x >= 0"),
+      (
+        "FunctionDomain[x^x,x]",
+        "(Element[x, Integers] && x <= -1) || x > 0",
+      ),
+      (
+        "FunctionDomain[x^a,x]",
+        "(Element[a, Integers] && x != 0) || (Element[a, Integers] && a >= 1) || (x >= 0 && a > 0) || x > 0",
+      ),
+      ("FunctionDomain[x^Pi,x]", "x >= 0"),
+      ("FunctionDomain[(-2)^x,x]", "Element[x, Integers]"),
+      (
+        "FunctionDomain[a^x,x]",
+        "(Element[x, Integers] && a != 0) || (Element[x, Integers] && x >= 1) || (a >= 0 && x > 0) || a > 0",
+      ),
+      (
+        "FunctionDomain[Log[x,2],x]",
+        "Inequality[0, Less, x, Less, 1] || x > 1",
+      ),
+      (
+        "FunctionDomain[Log[x,x+1],x]",
+        "Inequality[0, Less, x, Less, 1] || x > 1",
+      ),
+      ("FunctionDomain[Log[Log[x]],x]", "x > 1"),
+      (
+        "FunctionDomain[1/Log[x],x]",
+        "Inequality[0, Less, x, Less, 1] || x > 1",
+      ),
+      ("FunctionDomain[Sqrt[Log[x]],x]", "x >= 1"),
+      ("FunctionDomain[Log[x^2],x]", "x < 0 || x > 0"),
+      ("FunctionDomain[Log[x^2-1],x]", "x < -1 || x > 1"),
+      ("FunctionDomain[Sqrt[x^2-1],x]", "x <= -1 || x >= 1"),
+      (
+        "FunctionDomain[Sqrt[1-x^2],x]",
+        "Inequality[-1, LessEqual, x, LessEqual, 1]",
+      ),
+      ("FunctionDomain[Sqrt[x^2+1],x]", "True"),
+      ("FunctionDomain[1/(x^2+1),x]", "True"),
+      ("FunctionDomain[1/Sqrt[x],x]", "x > 0"),
+      ("FunctionDomain[1/Sqrt[1-x],x]", "x < 1"),
+      (
+        "FunctionDomain[x/(x^2-2),x]",
+        "x < -Sqrt[2] || Inequality[-Sqrt[2], Less, x, Less, Sqrt[2]] || x > Sqrt[2]",
+      ),
+      ("FunctionDomain[ArcSec[x],x]", "x <= -1 || x >= 1"),
+      ("FunctionDomain[ArcCsc[x],x]", "x <= -1 || x >= 1"),
+      ("FunctionDomain[ArcCosh[x],x]", "x >= 1"),
+      (
+        "FunctionDomain[ArcTanh[x],x]",
+        "Inequality[-1, Less, x, Less, 1]",
+      ),
+      ("FunctionDomain[ArcCoth[x],x]", "x < -1 || x > 1"),
+      (
+        "FunctionDomain[ArcSech[x],x]",
+        "Inequality[0, Less, x, LessEqual, 1]",
+      ),
+      ("FunctionDomain[ArcCsch[x],x]", "x < 0 || x > 0"),
+      ("FunctionDomain[Coth[x],x]", "x < 0 || x > 0"),
+      ("FunctionDomain[Csch[x],x]", "x < 0 || x > 0"),
+      (
+        "FunctionDomain[Gamma[x],x]",
+        "x > 0 || NotElement[x, Integers]",
+      ),
+      ("FunctionDomain[x!,x]", "x >= 0 || NotElement[x, Integers]"),
+      ("FunctionDomain[LogGamma[x],x]", "x > 0"),
+      (
+        "FunctionDomain[PolyGamma[x],x]",
+        "x >= 1 || NotElement[x, Integers]",
+      ),
+      ("FunctionDomain[Zeta[x],x]", "x < 1 || x > 1"),
+      ("FunctionDomain[BesselJ[1/2,x],x]", "x > 0"),
+      ("FunctionDomain[BesselY[0,x],x]", "x > 0"),
+      ("FunctionDomain[BesselK[0,x],x]", "x > 0"),
+      ("FunctionDomain[ExpIntegralEi[x],x]", "x < 0 || x > 0"),
+      (
+        "FunctionDomain[LogIntegral[x],x]",
+        "Inequality[0, LessEqual, x, Less, 1] || x > 1",
+      ),
+      ("FunctionDomain[CosIntegral[x],x]", "x > 0"),
+      ("FunctionDomain[PolyLog[2,x],x]", "x <= 1"),
+      ("FunctionDomain[EllipticK[x],x]", "x < 1"),
+      ("FunctionDomain[EllipticE[x],x]", "x <= 1"),
+      ("FunctionDomain[ProductLog[x],x]", "x >= -E^(-1)"),
+      (
+        "FunctionDomain[InverseErf[x],x]",
+        "Inequality[-1, Less, x, Less, 1]",
+      ),
+      ("FunctionDomain[f[x],x]", "FunctionDomain[f[x], x]"),
+      ("FunctionDomain[Sqrt[x+a],x]", "a + x >= 0"),
+      ("FunctionDomain[1/(x-a),x]", "a - x != 0"),
+      ("FunctionDomain[I x,x]", "False"),
+      ("FunctionDomain[Sqrt[-1]+x,x]", "False"),
+      ("FunctionDomain[1/x,x,Complexes]", "x != 0"),
+      ("FunctionDomain[Sqrt[x],x,Complexes]", "True"),
+      ("FunctionDomain[Log[x],x,Complexes]", "x != 0"),
+      (
+        "FunctionDomain[Tan[x],x,Complexes]",
+        "NotElement[1/2 + x/Pi, Integers]",
+      ),
+      (
+        "FunctionDomain[Gamma[x],x,Complexes]",
+        "Re[x] > 0 || NotElement[x, Integers]",
+      ),
+      (
+        "FunctionDomain[Sqrt[x]/(x-1),x]",
+        "Inequality[0, LessEqual, x, Less, 1] || x > 1",
+      ),
+      ("FunctionDomain[Sqrt[Exp[x]-1],x]", "x >= 0"),
+      ("FunctionDomain[1/(Exp[x]-1),x]", "x != 0"),
+      ("FunctionDomain[Sqrt[x-Sqrt[x]],x]", "x == 0 || x >= 1"),
+      ("FunctionDomain[Sqrt[(x-1)/(x+2)],x]", "x < -2 || x >= 1"),
+      (
+        "FunctionDomain[Log[(1-x)/(1+x)],x]",
+        "Inequality[-1, Less, x, Less, 1]",
+      ),
+      (
+        "FunctionDomain[Sqrt[x^3-x],x]",
+        "Inequality[-1, LessEqual, x, LessEqual, 0] || x >= 1",
+      ),
+      (
+        "FunctionDomain[Sqrt[x^2-3x+2]/(x^2-5x+6),x]",
+        "x <= 1 || Inequality[2, Less, x, Less, 3] || x > 3",
+      ),
+      ("FunctionDomain[Sqrt[x[1]],x[1]]", "x[1] >= 0"),
+      (
+        "FunctionDomain[Tan[Pi x],x]",
+        "NotElement[1/2 + x, Integers]",
+      ),
+      (
+        "FunctionDomain[Csc[x/2],x]",
+        "NotElement[x/(2*Pi), Integers]",
+      ),
+      (
+        "FunctionDomain[Csc[x/3+1],x]",
+        "NotElement[(1 + x/3)/Pi, Integers]",
+      ),
+      (
+        "FunctionDomain[Gamma[2x],x]",
+        "x > 0 || NotElement[2*x, Integers]",
+      ),
+      (
+        "FunctionDomain[Gamma[x+1/2],x]",
+        "x > -1/2 || NotElement[1/2 + x, Integers]",
+      ),
+      (
+        "FunctionDomain[1/Gamma[x],x]",
+        "x > 0 || NotElement[x, Integers]",
+      ),
+      (
+        "FunctionDomain[HarmonicNumber[x],x]",
+        "x >= 0 || NotElement[x, Integers]",
+      ),
+      ("FunctionDomain[x^0.5,x]", "x >= 0"),
+      (
+        "FunctionDomain[InverseHaversine[x],x]",
+        "Inequality[0, LessEqual, x, LessEqual, 1]",
+      ),
+      (
+        "FunctionDomain[Derivative[1][f][x],x]",
+        "FunctionDomain[Derivative[1][f][x], x]",
+      ),
+      (
+        "FunctionDomain[LegendreQ[1,x],x]",
+        "Inequality[-1, Less, x, Less, 1]",
+      ),
+      (
+        "FunctionDomain[x^y,{x,y}]",
+        "(Element[y, Integers] && x != 0) || (Element[y, Integers] && y >= 1) || (x >= 0 && y > 0) || x > 0",
+      ),
+      (
+        "FunctionDomain[Tan[x y],{x,y}]",
+        "NotElement[1/2 + (x*y)/Pi, Integers]",
+      ),
+      (
+        "FunctionDomain[Tan[x]+Sqrt[y],{x,y}]",
+        "NotElement[1/2 + x/Pi, Integers] && y >= 0",
+      ),
+      (
+        "FunctionDomain[Log[x y],{x,y}]",
+        "x != 0 && y != 0 && x*y > 0",
+      ),
+      ("FunctionDomain[ArcCosh[x+y],{x,y}]", "x + y >= 1"),
+      (
+        "FunctionDomain[Gamma[x+y],{x,y}]",
+        "x + y > 0 || NotElement[x + y, Integers]",
+      ),
+      ("FunctionDomain[x+y,{}]", "True"),
+      ("FunctionDomain[1/x,{x}]", "x < 0 || x > 0"),
+      ("FunctionDomain[a/x+Log[x],x]", "x > 0"),
+      ("FunctionDomain[Log[a x],x]", "a != 0 && x != 0 && a*x > 0"),
+      (
+        "FunctionDomain[Log[x+a]/(x-b),x]",
+        "a + x > 0 && b - x != 0",
+      ),
+      (
+        "FunctionDomain[Csc[x]+Sec[x],x]",
+        "NotElement[x/Pi, Integers] && NotElement[1/2 + x/Pi, Integers]",
+      ),
+      ("FunctionDomain[1/Sin[x]^2,x]", "NotElement[x/Pi, Integers]"),
+      (
+        "FunctionDomain[1/(Sin[x]Cos[x]),x]",
+        "NotElement[x/Pi, Integers] && NotElement[1/2 + x/Pi, Integers]",
+      ),
+      ("FunctionDomain[1/Tan[x],x]", "NotElement[x/Pi, Integers]"),
+      (
+        "FunctionDomain[1/Sin[x]+1/x,x]",
+        "NotElement[x/Pi, Integers] && (x < 0 || x > 0)",
+      ),
+      (
+        "FunctionDomain[Gamma[x]/x,x]",
+        "x > 0 || (NotElement[x, Integers] && (x < 0 || x > 0))",
+      ),
+      (
+        "FunctionDomain[Gamma[x]+Tan[x],x]",
+        "(NotElement[1/2 + x/Pi, Integers] && x > 0) || (NotElement[x, Integers] && NotElement[1/2 + x/Pi, Integers])",
+      ),
+      (
+        "FunctionDomain[Gamma[x]Gamma[1-x],x]",
+        "Inequality[0, Less, x, Less, 1] || NotElement[x, Integers]",
+      ),
+      (
+        "FunctionDomain[PolyGamma[1,x],x]",
+        "x > 0 || NotElement[x, Integers]",
+      ),
+      ("FunctionDomain[Zeta[x-1],x]", "x < 2 || x > 2"),
+      ("FunctionDomain[Sqrt[x]+I,x]", "False"),
+      ("FunctionDomain[E^(I x),x]", "False"),
+      ("FunctionDomain[Sqrt[-2],x]", "False"),
+      ("FunctionDomain[Log[-1]x,x]", "False"),
+      ("FunctionDomain[Infinity,x]", "False"),
+      (
+        "FunctionDomain[ArcTan[x],x,Complexes]",
+        "(-I + x)*(I + x) != 0",
+      ),
+      ("FunctionDomain[ArcSin[x],x,Complexes]", "True"),
+      (
+        "FunctionDomain[ArcTanh[x],x,Complexes]",
+        "(-1 + x)*(1 + x) != 0",
+      ),
+      ("FunctionDomain[ArcSec[x],x,Complexes]", "x != 0"),
+      (
+        "FunctionDomain[Sec[x],x,Complexes]",
+        "NotElement[1/2 + x/Pi, Integers]",
+      ),
+      (
+        "FunctionDomain[Tanh[x],x,Complexes]",
+        "NotElement[1/2 - (I*x)/Pi, Integers]",
+      ),
+      (
+        "FunctionDomain[Coth[x],x,Complexes]",
+        "NotElement[((-I)*x)/Pi, Integers]",
+      ),
+      ("FunctionDomain[x/(x^2-1),x,Complexes]", "-1 + x^2 != 0"),
+      (
+        "FunctionDomain[Sqrt[x]/Log[x],x,Complexes]",
+        "x != 0 && Log[x] != 0",
+      ),
+      ("FunctionDomain[1/Sqrt[x],x,Complexes]", "x != 0"),
+      ("FunctionDomain[Zeta[x],x,Complexes]", "-1 + x != 0"),
+      ("FunctionDomain[1/(x-y),{x,y},Complexes]", "x - y != 0"),
+      (
+        "FunctionDomain[1/Sin[x],x,Complexes]",
+        "NotElement[x/Pi, Integers]",
+      ),
+      (
+        "FunctionDomain[f[x],x,Complexes]",
+        "FunctionDomain[f[x], x, Complexes]",
+      ),
+      (
+        "FunctionDomain[Sqrt[x]==1,x]",
+        "FunctionDomain[Sqrt[x] == 1, x]",
+      ),
+      ("FunctionDomain[Log[x]/x,x]", "x > 0"),
+      (
+        "FunctionDomain[Sqrt[4-x^2]/Log[x],x]",
+        "Inequality[0, Less, x, Less, 1] || Inequality[1, Less, x, LessEqual, 2]",
+      ),
+      ("FunctionDomain[(x^2-4)^(1/4),x]", "x <= -2 || x >= 2"),
+      ("FunctionDomain[Sqrt[x^2-2x],x]", "x <= 0 || x >= 2"),
+      ("FunctionDomain[ArcSin[1/x],x]", "x <= -1 || x >= 1"),
+      ("FunctionDomain[Log[Abs[x]],x]", "x < 0 || x > 0"),
+      (
+        "FunctionDomain[1/(Abs[x]-1),x]",
+        "x < -1 || Inequality[-1, Less, x, Less, 1] || x > 1",
+      ),
+      ("FunctionDomain[Sqrt[Abs[x]-2],x]", "x <= -2 || x >= 2"),
+      ("FunctionDomain[1/(x^2+x+1),x]", "True"),
+      (
+        "FunctionDomain[1/(x^5-x-1),x]",
+        "x < Root[-1 - #1 + #1^5 & , 1, 0] || x > Root[-1 - #1 + #1^5 & , 1, 0]",
+      ),
+      ("FunctionDomain[Sqrt[x^3-2],x]", "x >= 2^(1/3)"),
+      ("FunctionDomain[1/(x^3-2),x]", "x < 2^(1/3) || x > 2^(1/3)"),
+      ("FunctionDomain[ArcCsch[x-2],x]", "x < 2 || x > 2"),
+      (
+        "FunctionDomain[Sqrt[Cosh[x]-2],x]",
+        "x <= -ArcCosh[2] || x >= ArcCosh[2]",
+      ),
+      (
+        "FunctionDomain[ArcSin[2x - y+1], {x, y}]",
+        "Inequality[-2, LessEqual, 2*x - y, LessEqual, 0]",
+      ),
+      (
+        "FunctionDomain[ArcTanh[x + y-1], {x, y}]",
+        "Inequality[0, Less, x + y, Less, 2]",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn reduce_on_the_real_line() {
+    same(&[
+      (
+        "Reduce[Log[x]!=0&&x>0,x,Reals]",
+        "Inequality[0, Less, x, Less, 1] || x > 1",
+      ),
+      (
+        "Reduce[Log[x]!=0,x,Reals]",
+        "Inequality[0, Less, x, Less, 1] || x > 1",
+      ),
+      (
+        "Reduce[Log[x]<2,x,Reals]",
+        "Inequality[0, Less, x, Less, E^2]",
+      ),
+      ("Reduce[Log[x]<2,x]", "Inequality[0, Less, x, Less, E^2]"),
+      (
+        "Reduce[Log[x^2-1]<=0,x,Reals]",
+        "Inequality[-Sqrt[2], LessEqual, x, Less, -1] || Inequality[1, Less, x, LessEqual, Sqrt[2]]",
+      ),
+      (
+        "Reduce[Sqrt[x]<2,x,Reals]",
+        "Inequality[0, LessEqual, x, Less, 4]",
+      ),
+      (
+        "Reduce[Sqrt[x]<2,x]",
+        "Inequality[0, LessEqual, x, Less, 4]",
+      ),
+      ("Reduce[Sqrt[x]>-1,x,Reals]", "x >= 0"),
+      (
+        "Reduce[Sqrt[x]!=2,x,Reals]",
+        "Inequality[0, LessEqual, x, Less, 4] || x > 4",
+      ),
+      ("Reduce[Sqrt[x]<x,x,Reals]", "x > 1"),
+      ("Reduce[Sqrt[x]<=x,x,Reals]", "x == 0 || x >= 1"),
+      ("Reduce[x-Sqrt[x]>=0,x,Reals]", "x == 0 || x >= 1"),
+      ("Reduce[x>=0&&x-Sqrt[x]>=0,x,Reals]", "x == 0 || x >= 1"),
+      (
+        "Reduce[Sqrt[x+1]>x,x,Reals]",
+        "Inequality[-1, LessEqual, x, Less, (1 + Sqrt[5])/2]",
+      ),
+      (
+        "Reduce[Sqrt[1-x^2]>x,x,Reals]",
+        "Inequality[-1, LessEqual, x, Less, 1/Sqrt[2]]",
+      ),
+      ("Reduce[E^x>1,x,Reals]", "x > 0"),
+      ("Reduce[E^x-1>=0,x,Reals]", "x >= 0"),
+      ("Reduce[E^x-1!=0,x,Reals]", "x != 0"),
+      ("Reduce[E^x<3,x,Reals]", "x < Log[3]"),
+      ("Reduce[E^x>-1,x,Reals]", "True"),
+      ("Reduce[E^x<-1,x,Reals]", "False"),
+      ("Reduce[E^(-x)<1/2,x,Reals]", "x > Log[2]"),
+      ("Reduce[E^(2x)-3E^x+2>0,x,Reals]", "x < 0 || x > Log[2]"),
+      ("Reduce[2^x>8,x,Reals]", "x > 3"),
+      ("Reduce[(1/2)^x>8,x,Reals]", "x < -3"),
+      (
+        "Reduce[E^x>2&&x<3,x,Reals]",
+        "Inequality[Log[2], Less, x, Less, 3]",
+      ),
+      (
+        "Reduce[x^2-2!=0,x,Reals]",
+        "x < -Sqrt[2] || Inequality[-Sqrt[2], Less, x, Less, Sqrt[2]] || x > Sqrt[2]",
+      ),
+      ("Reduce[x!=1,x]", "-1 + x != 0"),
+      (
+        "Reduce[x^2!=1,x,Reals]",
+        "x < -1 || Inequality[-1, Less, x, Less, 1] || x > 1",
+      ),
+      ("Reduce[Sin[x]>2,x,Reals]", "False"),
+      (
+        "Reduce[ArcSin[x]>0,x,Reals]",
+        "Inequality[0, Less, x, LessEqual, 1]",
+      ),
+      (
+        "Reduce[x^(1/3)<2,x,Reals]",
+        "Inequality[0, LessEqual, x, Less, 8]",
+      ),
+      (
+        "Reduce[1/Sqrt[x]>2,x,Reals]",
+        "Inequality[0, Less, x, Less, 1/4]",
+      ),
+      (
+        "Reduce[1/Log[x]>1,x,Reals]",
+        "Inequality[1, Less, x, Less, E]",
+      ),
+      ("Reduce[Sinh[x]>1,x,Reals]", "x > ArcSinh[1]"),
+      (
+        "Reduce[Cosh[x]>2,x,Reals]",
+        "x < -ArcCosh[2] || x > ArcCosh[2]",
+      ),
+      ("Reduce[Tanh[x]>1/2,x,Reals]", "x > ArcTanh[1/2]"),
+      ("Reduce[f[x]>0,x,Reals]", "Reduce[f[x] > 0, x, Reals]"),
+      (
+        "Reduce[f[x]>0&&x>0,x,Reals]",
+        "Reduce[f[x] > 0 && x > 0, x, Reals]",
+      ),
+      (
+        "Reduce[Floor[x]>2,x,Reals]",
+        "Reduce[Floor[x] > 2, x, Reals]",
+      ),
+      (
+        "Reduce[Sin[x]>0&&0<x<10,x,Reals]",
+        "Inequality[0, Less, x, Less, Pi] || Inequality[2*Pi, Less, x, Less, 3*Pi]",
+      ),
+      (
+        "Reduce[Sin[x]>0&&0<x<10,x]",
+        "Inequality[0, Less, x, Less, Pi] || Inequality[2*Pi, Less, x, Less, 3*Pi]",
+      ),
+      (
+        "Reduce[Sin[x]!=0&&0<=x<=10,x]",
+        "Inequality[0, Less, x, Less, Pi] || Inequality[Pi, Less, x, Less, 2*Pi] || Inequality[2*Pi, Less, x, Less, 3*Pi] || Inequality[3*Pi, Less, x, LessEqual, 10]",
+      ),
+      (
+        "Reduce[Not[Log[x]>0],x,Reals]",
+        "Inequality[0, Less, x, LessEqual, 1]",
+      ),
+      ("Reduce[1/x>0||x>-1,x,Reals]", "x > -1"),
+      (
+        "Reduce[Not[Sqrt[x]>1]||x<-3,x,Reals]",
+        "x < -3 || Inequality[0, LessEqual, x, LessEqual, 1]",
+      ),
+      ("Reduce[x!=1&&x!=2,x]", "(-2 + x)*(-1 + x) != 0"),
+      (
+        "Reduce[1/x!=1,x,Reals]",
+        "x < 0 || Inequality[0, Less, x, Less, 1] || x > 1",
+      ),
+      (
+        "Reduce[Sqrt[x]!=x,x,Reals]",
+        "Inequality[0, Less, x, Less, 1] || x > 1",
+      ),
+      ("Reduce[x^2!=1,x]", "-1 + x^2 != 0"),
+      ("Reduce[x^3!=1,x,Reals]", "x < 1 || x > 1"),
+      ("Reduce[2^x!=8,x,Reals]", "-3 + x != 0"),
+      ("Reduce[E^x!=-1,x,Reals]", "True"),
+      ("Reduce[Sqrt[x]>=0,x,Reals]", "x >= 0"),
+      (
+        "Reduce[Sqrt[x-1]+Sqrt[3-x]>1,x,Reals]",
+        "Inequality[1, LessEqual, x, LessEqual, 3]",
+      ),
+      ("Reduce[Sqrt[x^2-4]>=x-3,x,Reals]", "x <= -2 || x >= 2"),
+      ("Reduce[Log[x]+Log[x-1]>0,x,Reals]", "x > (1 + Sqrt[5])/2"),
+      (
+        "Reduce[Log[x]^2>1,x,Reals]",
+        "Inequality[0, Less, x, Less, E^(-1)] || x > E",
+      ),
+      (
+        "Reduce[Log[x]^2-3Log[x]+2<0,x,Reals]",
+        "Inequality[E, Less, x, Less, E^2]",
+      ),
+      (
+        "Reduce[Log[x]<Log[3],x,Reals]",
+        "Inequality[0, Less, x, Less, 3]",
+      ),
+      (
+        "Reduce[Log[x+1]>Log[2x-1],x,Reals]",
+        "Inequality[1/2, Less, x, Less, 2]",
+      ),
+      ("Reduce[E^x>x,x,Reals]", "True"),
+      ("Reduce[4^x-2^x>2,x,Reals]", "x > 1"),
+      (
+        "Reduce[E^(1/x)>2,x,Reals]",
+        "Inequality[0, Less, x, Less, Log[2]^(-1)]",
+      ),
+      ("Reduce[(x-1)^(1/2)/(x-3)>0,x,Reals]", "x > 3"),
+      (
+        "Reduce[ArcCos[x]>1,x,Reals]",
+        "Inequality[-1, LessEqual, x, Less, Cos[1]]",
+      ),
+      (
+        "Reduce[ArcTanh[x]>1,x,Reals]",
+        "Inequality[Tanh[1], Less, x, Less, 1]",
+      ),
+      ("Reduce[Tanh[x]<2,x,Reals]", "True"),
+      ("Reduce[Abs[x]+Sqrt[x]>2,x,Reals]", "x > 1"),
+      (
+        "Reduce[Cos[x]>1/2&&0<x<2Pi,x,Reals]",
+        "Inequality[0, Less, x, Less, Pi/3] || Inequality[(5*Pi)/3, Less, x, Less, 2*Pi]",
+      ),
+      (
+        "Reduce[Cos[x]>1/2&&-Pi<=x<=Pi,x]",
+        "Inequality[-1/3*Pi, Less, x, Less, Pi/3]",
+      ),
+      (
+        "Reduce[Tan[x]>1&&0<x<Pi,x,Reals]",
+        "Inequality[Pi/4, Less, x, Less, Pi/2]",
+      ),
+      (
+        "Reduce[Sin[2x]>0&&0<x<Pi,x]",
+        "Inequality[0, Less, x, Less, Pi/2]",
+      ),
+      (
+        "Reduce[Sqrt[x]<1.5,x,Reals]",
+        "Inequality[0, LessEqual, x, Less, 2.25]",
+      ),
+      (
+        "Reduce[Log[x]>=0,x,Integers]",
+        "Element[x, Integers] && x >= 1",
+      ),
+      (
+        "Reduce[Sqrt[x]<3,x,Integers]",
+        "x == 0 || x == 1 || x == 2 || x == 3 || x == 4 || x == 5 || x == 6 || x == 7 || x == 8",
+      ),
+      (
+        "Reduce[Log[10,x]<2,x,Reals]",
+        "Inequality[0, Less, x, Less, 100]",
+      ),
+      (
+        "Reduce[x Sin[x]>0&&0<x<7,x]",
+        "Inequality[0, Less, x, Less, Pi] || Inequality[2*Pi, Less, x, Less, 7]",
+      ),
+      ("Reduce[Sqrt[x]!=0,x,Reals]", "x > 0"),
+      ("Reduce[E^x!=2,x,Reals]", "x - Log[2] != 0"),
+      ("Reduce[2^x!=1,x,Reals]", "x != 0"),
+      ("Reduce[x^3!=8,x,Reals]", "x < 2 || x > 2"),
+      ("Reduce[E^(2x)!=1,x,Reals]", "x != 0"),
+      ("Reduce[Sinh[x]!=0,x,Reals]", "x != 0"),
+      ("Reduce[x E^x!=0,x,Reals]", "x != 0"),
+      ("Reduce[E^x+x!=1,x,Reals]", "x != 0"),
+      ("Reduce[Sinh[x]!=1,x,Reals]", "x - ArcSinh[1] != 0"),
+      ("Reduce[ArcTan[x]!=1,x,Reals]", "x - Tan[1] != 0"),
+      ("Reduce[Abs[x]+x!=3,x,Reals]", "x < 3/2 || x > 3/2"),
+    ]);
+  }
+
+  #[test]
+  fn solve_logarithms_and_products() {
+    same(&[
+      ("Solve[Log[x]^2==1,x]", "{{x -> E^(-1)}, {x -> E}}"),
+      ("Solve[Log[x]^2==1,x,Reals]", "{{x -> E^(-1)}, {x -> E}}"),
+      ("Solve[Log[x]^2-3Log[x]+2==0,x]", "{{x -> E}, {x -> E^2}}"),
+      (
+        "Solve[Log[x]^2==2,x]",
+        "{{x -> E^(-Sqrt[2])}, {x -> E^Sqrt[2]}}",
+      ),
+      ("Solve[Log[x]^2==-1,x]", "{{x -> E^(-I)}, {x -> E^I}}"),
+      ("Solve[Log[x]^2==-1,x,Reals]", "{}"),
+      ("Solve[Log[x]^2==4Log[x]-4,x]", "{{x -> E^2}}"),
+      ("Solve[Log[2,x]^2==9,x]", "{{x -> 1/8}, {x -> 8}}"),
+      (
+        "Solve[Log[x]+1/Log[x]==5/2,x]",
+        "{{x -> Sqrt[E]}, {x -> E^2}}",
+      ),
+      ("Solve[ArcTan[x]^2==1,x]", "{{x -> -Tan[1]}, {x -> Tan[1]}}"),
+      ("Solve[ArcSin[x]^2==1,x]", "{{x -> -Sin[1]}, {x -> Sin[1]}}"),
+      ("Solve[ArcSin[x]^2==9,x]", "{}"),
+      (
+        "Solve[ArcTanh[x]^2==1,x]",
+        "{{x -> -Tanh[1]}, {x -> Tanh[1]}}",
+      ),
+      ("Solve[Log[x]+Log[x-1]==0,x]", "{{x -> (1 + Sqrt[5])/2}}"),
+      (
+        "Solve[Log[x]+Log[x-1]==0,x,Reals]",
+        "{{x -> (1 + Sqrt[5])/2}}",
+      ),
+      ("Solve[Log[x]==Log[2x-1],x]", "{{x -> 1}}"),
+      ("Solve[Log[x+1]-Log[2x-1]==0,x]", "{{x -> 2}}"),
+      ("Solve[Log[x+1]-Log[2x-1]==0,x,Reals]", "{{x -> 2}}"),
+      (
+        "Solve[Log[x]+Log[x+1]==1,x]",
+        "{{x -> (-1 + Sqrt[1 + 4*E])/2}}",
+      ),
+      ("Solve[Log[x]+Log[x+3]==Log[4],x]", "{{x -> 1}}"),
+      ("Solve[2Log[x]==Log[x+2],x]", "{{x -> 2}}"),
+      (
+        "Solve[Log[x]-1/2 Log[x+1]==0,x]",
+        "{{x -> (1 + Sqrt[5])/2}}",
+      ),
+      ("Solve[Log[2,x]+Log[2,x-2]==3,x]", "{{x -> 4}}"),
+      ("Solve[x Log[x]==x,x]", "{{x -> E}}"),
+      ("Solve[Log[x]^2==1&&x>1,x]", "{{x -> E}}"),
+      (
+        "Solve[(x-1)Sin[x]==0&&0<=x<=7,x,Reals]",
+        "{{x -> 0}, {x -> 1}, {x -> Pi}, {x -> 2*Pi}}",
+      ),
+      (
+        "Solve[(x-1)Sin[x]==0&&0<=x<=7,x]",
+        "{{x -> 0}, {x -> 1}, {x -> Pi}, {x -> 2*Pi}}",
+      ),
+      ("Solve[(x-1)(E^x-2)==0,x]", "{{x -> 1}, {x -> Log[2]}}"),
+      ("Solve[x E^x==x,x]", "{{x -> 0}}"),
+      (
+        "Reduce[(x-1)Sin[x]==0,x,Reals]",
+        "(Element[C[1], Integers] && (x == 2*Pi*C[1] || x == Pi + 2*Pi*C[1])) || x == 1",
+      ),
+      ("Solve[2^x==8,x,Reals]", "{{x -> 3}}"),
+      ("Solve[4^x==2,x,Reals]", "{{x -> 1/2}}"),
+      ("Solve[2^(2x-1)==8,x,Reals]", "{{x -> 2}}"),
+      ("Solve[2^x==1/8,x,Reals]", "{{x -> -3}}"),
+      ("Solve[(1/2)^x==8,x,Reals]", "{{x -> -3}}"),
+      ("Solve[4^x==8,x,Reals]", "{{x -> 3/2}}"),
+      ("Solve[2^x==6,x,Reals]", "{{x -> (Log[2] + Log[3])/Log[2]}}"),
+      (
+        "Solve[12^x==6,x,Reals]",
+        "{{x -> (Log[2] + Log[3])/(2*Log[2] + Log[3])}}",
+      ),
+      ("Solve[2^(x^2)==16,x,Reals]", "{{x -> -2}, {x -> 2}}"),
+      ("Solve[2 2^x==8,x,Reals]", "{{x -> 2}}"),
+      ("Solve[Sqrt[2]^x==8,x,Reals]", "{{x -> 6}}"),
+      ("Reduce[2^x==8,x,Reals]", "x == 3"),
+      (
+        "Solve[(x-1)Sin[x]==0,x,Reals]",
+        "{{x -> 1}, {x -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[(x-1)Cos[x]==0,x,Reals]",
+        "{{x -> 1}, {x -> ConditionalExpression[-1/2*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[x Tan[x]==0,x,Reals]",
+        "{{x -> 0}, {x -> ConditionalExpression[Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[(x^2+1)Sin[x]==0,x,Reals]",
+        "{{x -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[(x^2-1)(E^x-2)==0,x]",
+        "{{x -> -1}, {x -> 1}, {x -> Log[2]}}",
+      ),
+      ("Solve[(x-1)(2^x-8)==0,x]", "{{x -> 1}, {x -> 3}}"),
+      ("Solve[x E^x==2x,x]", "{{x -> 0}, {x -> Log[2]}}"),
+      ("Solve[x^2 E^x==3x^2,x]", "{{x -> 0}, {x -> Log[3]}}"),
+      ("Solve[(x-a)(E^x-2)==0,x]", "{{x -> a}, {x -> Log[2]}}"),
+      (
+        "Solve[(x-1)(E^(2x)-2)==0,x]",
+        "{{x -> 1}, {x -> Log[2]/2}, {x -> ((2*I)*Pi + Log[2])/2}}",
+      ),
+      ("Solve[x(x-1)(E^x-1)==0,x]", "{{x -> 0}, {x -> 1}}"),
+      (
+        "Reduce[(x-1)Cos[x]==0,x,Reals]",
+        "(Element[C[1], Integers] && (x == -1/2*Pi + 2*Pi*C[1] || x == Pi/2 + 2*Pi*C[1])) || x == 1",
+      ),
+      (
+        "Reduce[(x^2+1)Sin[x]==0,x,Reals]",
+        "Element[C[1], Integers] && (x == 2*Pi*C[1] || x == Pi + 2*Pi*C[1])",
+      ),
+      (
+        "Reduce[(x-1)(E^x-2)==0,x]",
+        "(Element[C[1], Integers] && x == (2*I)*Pi*C[1] + Log[2]) || x == 1",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn order_of_sums_with_quotients() {
+    same(&[
+      ("Sort[{1/2+x/Pi,x/Pi}]", "{x/Pi, 1/2 + x/Pi}"),
+      ("Sort[{1/2+x/Pi,x}]", "{x, 1/2 + x/Pi}"),
+      ("Sort[{1+x/a,x/a}]", "{x/a, 1 + x/a}"),
+      ("Sort[{1+x/Pi,x/Pi,x/E}]", "{x/E, x/Pi, 1 + x/Pi}"),
+      ("Sort[{f[1+x/Pi],f[x/Pi]}]", "{f[x/Pi], f[1 + x/Pi]}"),
+      ("Sort[{1+x/y,x,y,x/y}]", "{x, 1 + x/y, x/y, y}"),
+      (
+        "Sort[{NotElement[1/2+x/Pi,Integers],NotElement[x/Pi,Integers]}]",
+        "{NotElement[x/Pi, Integers], NotElement[1/2 + x/Pi, Integers]}",
+      ),
+      ("Sort[{-1+x/a,x/a}]", "{x/a, -1 + x/a}"),
+      ("Sort[{-1+x/a,x}]", "{x, -1 + x/a}"),
+      ("Sort[{1+x/a,x,a}]", "{a, x, 1 + x/a}"),
+      ("Sort[{1-x/a,x/a}]", "{x/a, 1 - x/a}"),
+      ("Sort[{1-x/Pi,x/Pi,x}]", "{x, x/Pi, 1 - x/Pi}"),
+      ("Sort[{1+a/x,a/x,x,a}]", "{a, 1 + a/x, a/x, x}"),
+      ("Sort[{b+x/a,x/a,x}]", "{x, x/a, b + x/a}"),
+      ("Sort[{b/a+x/a,x/a,x}]", "{x, x/a, b/a + x/a}"),
+      ("Sort[{1+a^2/b,a^2/b,a,b}]", "{a, 1 + a^2/b, a^2/b, b}"),
+      ("Sort[{1+a/b^2,a/b^2,a,b}]", "{a, 1 + a/b^2, a/b^2, b}"),
+      ("Sort[{1+x/(a b),x/(a b),x}]", "{x, x/(a*b), 1 + x/(a*b)}"),
+      ("Sort[{1+E/Pi,E/Pi,Pi,E}]", "{E, 1 + E/Pi, E/Pi, Pi}"),
+      ("Sort[{1+x/Pi^2,x/Pi^2}]", "{x/Pi^2, 1 + x/Pi^2}"),
+      ("Sort[{x+x/Pi,x/Pi}]", "{x/Pi, x + x/Pi}"),
+      ("Sort[{1+x/Pi,x^2,1/x}]", "{x^(-1), x^2, 1 + x/Pi}"),
+      ("Sort[{2-x^2/a,x^2,x,a}]", "{a, x, x^2, 2 - x^2/a}"),
+      (
+        "Sort[{1+1/(x y),1/(x y),x,y}]",
+        "{x, 1 + 1/(x*y), 1/(x*y), y}",
+      ),
+      ("Sort[{1+z/y,z}]", "{z, 1 + z/y}"),
+    ]);
+  }
 }

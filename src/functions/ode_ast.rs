@@ -16678,6 +16678,125 @@ fn interp_complex_to_parts(expr: &Expr) -> Option<(f64, f64)> {
 
 // ─── Interpolation ─────────────────────────────────────────────────────
 
+/// `ListInterpolation[values, domain]`: the domain of a list of values is
+/// `{xmin, xmax}` or `{{xmin, xmax}}`, which spaces them evenly, or
+/// `{{x1, …, xn}}`, which places them. The function through the points, or
+/// the unevaluated call for any other domain; `None` when there is no such
+/// argument or the values are an array.
+fn list_interpolation_on_domain(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some(Expr::List(spec)) = args.get(1) else {
+    if args.len() > 1
+      && !matches!(&args[1], Expr::Rule { .. } | Expr::RuleDelayed { .. })
+    {
+      return Ok(Some(unevaluated("ListInterpolation", args)));
+    }
+    return Ok(None);
+  };
+  let options = &args[2..];
+  let plain = |options: &[Expr]| {
+    let mut plain = vec![args[0].clone()];
+    plain.extend_from_slice(options);
+    plain
+  };
+  if spec.is_empty()
+    || matches!(spec.as_slice(), [Expr::List(inner)] if inner.is_empty())
+  {
+    return interpolation_ast(&plain(options), "ListInterpolation").map(Some);
+  }
+  let Expr::List(values) = &args[0] else {
+    return Ok(None);
+  };
+  if values.iter().any(|v| matches!(v, Expr::List(_))) {
+    // One pair is the domain of every axis.
+    if let [a, b] = spec.as_slice()
+      && !matches!(a, Expr::List(_))
+      && !matches!(b, Expr::List(_))
+    {
+      let axes = tensor_rank(&args[0]);
+      let mut with_axes = args.to_vec();
+      with_axes[1] = Expr::List(vec![args[1].clone(); axes].into());
+      return interpolation_ast(&with_axes, "ListInterpolation").map(Some);
+    }
+    return Ok(None);
+  }
+  if spec.len() > 1 && spec.iter().all(|s| matches!(s, Expr::List(_))) {
+    crate::emit_message(
+      "ListInterpolation::ingrdm: The dimension of the data to be interpolated \
+       in the first argument is inconsistent with the dimension of the grid in \
+       the second argument.",
+    );
+    return Ok(Some(unevaluated("ListInterpolation", args)));
+  }
+  let xs: &[Expr] = match spec.as_slice() {
+    [Expr::List(xs)] => xs,
+    xs => xs,
+  };
+  let numbers: Option<Vec<f64>> =
+    xs.iter().map(|x| interp_value_to_f64(x).ok()).collect();
+  let distinct = numbers
+    .is_some_and(|ns| ns.iter().enumerate().all(|(i, n)| !ns[..i].contains(n)));
+  let n = values.len();
+  if !distinct || n < 2 || (xs.len() != 2 && xs.len() != n) {
+    return Ok(Some(unevaluated("ListInterpolation", args)));
+  }
+  let coordinates: Vec<Expr> = if xs.len() == n {
+    xs.to_vec()
+  } else {
+    (0..n)
+      .map(|i| {
+        let part = Expr::FunctionCall {
+          name: "Rational".to_string(),
+          args: vec![Expr::Integer(i as i128), Expr::Integer(n as i128 - 1)]
+            .into(),
+        };
+        crate::evaluator::evaluate_expr_to_expr(&plus2(
+          xs[0].clone(),
+          times2(minus2(xs[1].clone(), xs[0].clone()), part),
+        ))
+      })
+      .collect::<Result<_, _>>()?
+  };
+  let points = coordinates
+    .into_iter()
+    .zip(values.iter())
+    .map(|(x, v)| Expr::List(vec![x, v.clone()].into()))
+    .collect();
+  let mut on_points = vec![Expr::List(points)];
+  // The default order may exceed what the values allow; the message names
+  // this function.
+  if options.is_empty() && n <= 3 {
+    crate::emit_message(&format!(
+      "ListInterpolation::inhr: Requested order is too high; order has been \
+       reduced to {{{}}}.",
+      n - 1
+    ));
+    on_points.push(rule_expr(
+      id_expr("InterpolationOrder"),
+      Expr::Integer(n as i128 - 1),
+    ));
+  }
+  on_points.extend_from_slice(options);
+  let built = interpolation_ast(&on_points, "Interpolation")?;
+  Ok(Some(
+    if matches!(&built, Expr::FunctionCall { name, .. } if name == "Interpolation")
+    {
+      unevaluated("ListInterpolation", args)
+    } else {
+      built
+    },
+  ))
+}
+
+/// The depth of a regular array of values.
+fn tensor_rank(e: &Expr) -> usize {
+  match e {
+    Expr::List(items) => 1 + items.first().map_or(0, tensor_rank),
+    _ => 0,
+  }
+}
+
 /// Interpolation[{y1, y2, ...}] or Interpolation[{{x1,y1}, {x2,y2}, ...}]
 /// Returns InterpolatingFunction[domain, data]
 pub fn interpolation_ast(
@@ -16686,6 +16805,11 @@ pub fn interpolation_ast(
 ) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
     return Ok(unevaluated(head, args));
+  }
+  if head == "ListInterpolation"
+    && let Some(result) = list_interpolation_on_domain(args)?
+  {
+    return Ok(result);
   }
   if let Some(function) = symbolic_value_interpolation(args, head)? {
     return Ok(function);
@@ -16748,27 +16872,6 @@ pub fn interpolation_ast(
       }
       _ => {}
     }
-  }
-
-  // ListInterpolation[{f1, …, fn}, {{x1, …, xn}}]: explicit coordinates for
-  // the values, the same as Interpolation of the {xi, fi} pairs.
-  if head == "ListInterpolation"
-    && let Some(Expr::List(spec)) = args.get(1)
-    && let [Expr::List(xs)] = spec.as_slice()
-    && xs.len() > 2
-    && let Expr::List(values) =
-      &crate::evaluator::evaluate_expr_to_expr(data_arg)?
-    && values.len() == xs.len()
-    && values.iter().all(|v| !matches!(v, Expr::List(_)))
-  {
-    let pairs: Vec<Expr> = xs
-      .iter()
-      .zip(values.iter())
-      .map(|(x, v)| Expr::List(vec![x.clone(), v.clone()].into()))
-      .collect();
-    let mut new_args = vec![Expr::List(pairs.into())];
-    new_args.extend(args.iter().skip(2).cloned());
-    return interpolation_ast(&new_args, "Interpolation");
   }
 
   // A positional `{{xmin, xmax}}` argument gives the coordinate domain for the

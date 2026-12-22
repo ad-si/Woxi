@@ -4892,6 +4892,18 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       }
     }
     "BrayCurtisDistance" if args.len() == 2 => {
+      if let Some(refused) =
+        crate::functions::math_ast::numerical::distance_shape_check(name, args)
+      {
+        return Some(Ok(refused));
+      }
+      if let (Expr::List(a), Expr::List(b)) = (&args[0], &args[1])
+        && a.len() != b.len()
+      {
+        return Some(Ok(
+          crate::functions::math_ast::numerical::distance_bldim(name, args),
+        ));
+      }
       // BrayCurtisDistance[u, v] = Total[Abs[u - v]] / Total[Abs[u + v]]
       // Scalar fallback: Abs[a - b] / Abs[a + b]
       if !matches!(&args[0], Expr::List(_))
@@ -4925,6 +4937,9 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       }
     }
     "CanberraDistance" if args.len() == 2 => {
+      if let Some(refused) = vector_distance_shape_check(name, args) {
+        return Some(Ok(refused));
+      }
       // CanberraDistance[u, v] = Sum[Abs[ui - vi] / (Abs[ui] + Abs[vi])]
       // Scalar fallback: Abs[a - b] / (Abs[a] + Abs[b])
       if !matches!(&args[0], Expr::List(_))
@@ -4944,7 +4959,16 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         && !a.is_empty()
       {
         let mut terms = Vec::new();
+        let zero = |e: &Expr| {
+          matches!(e, Expr::Integer(0))
+            || matches!(e, Expr::Real(f) if *f == 0.0)
+        };
         for (ai, bi) in a.iter().zip(b.iter()) {
+          // Two zeros are no distance apart.
+          if zero(ai) && zero(bi) {
+            terms.push(plus2(ai.clone(), bi.clone()));
+            continue;
+          }
           let num = call1(
             "Abs",
             plus2(ai.clone(), times2(Expr::Integer(-1), bi.clone())),
@@ -5175,6 +5199,9 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       };
       if is_number(&args[0]) && is_number(&args[1]) {
         return Some(Ok(Expr::Integer(0)));
+      }
+      if let Some(refused) = vector_distance_shape_check(name, args) {
+        return Some(Ok(refused));
       }
       if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
         if u.len() != v.len() || u.is_empty() {

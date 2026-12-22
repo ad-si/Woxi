@@ -2478,7 +2478,14 @@ fn evaluate_function_call_ast_inner(
     || crate::func_attrs_contains(name, Attributes::Listable);
   if name == "DigitCount"
     && (crate::functions::math_ast::digits::digit_count_base_too_large(args)
-      || crate::functions::math_ast::digits::digit_count_bad_base(args))
+      || crate::functions::math_ast::digits::digit_count_bad_base(args)
+      || crate::functions::math_ast::digits::digit_count_bad_digit(args)
+      // A list of digits is one request, not threaded over.
+      || (matches!(args.get(2), Some(Expr::List(_)))
+        && args[..2].iter().any(|a| {
+          !matches!(a, Expr::List(_))
+            && !crate::functions::predicate_ast::is_numeric_q(a)
+        })))
   {
     return Ok(unevaluated(name, args));
   }

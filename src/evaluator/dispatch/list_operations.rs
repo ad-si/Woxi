@@ -5044,6 +5044,12 @@ pub fn dispatch_list_operations(
         same_test.as_ref(),
       ));
     }
+    "Transpose"
+      if (args.len() == 1 || args.len() == 2)
+        && matches!(&args[0], Expr::Association(_)) =>
+    {
+      return Some(Ok(list_helpers_ast::transpose_association(args)));
+    }
     "Transpose" if args.len() == 1 => {
       return Some(match list_helpers_ast::transpose_ast(&args[0]) {
         // A ragged list, or one whose "rows" are not all lists, cannot be

@@ -15511,3 +15511,34 @@ condition, stays unevaluated too; wolframscript gives `Element[y, Integers]
   historical values.
 - `"HelioCoordinates"` of a planet at a date comes from a two-body orbit and
   is within 0.002 AU of wolframscript's.
+
+## Transcendental conditions over the reals: what still differs
+
+```text
+Reduce[Sin[x] >= 0, x, Reals]        (no bounds on x)
+  Wolfram: Element[C[1], Integers] && Inequality[2*Pi*C[1], LessEqual, x, LessEqual, Pi + 2*Pi*C[1]]
+  Woxi:    Reduce::nsmet, unevaluated
+FunctionDomain[Sqrt[Sin[x]], x]
+  Wolfram: the same periodic intervals
+  Woxi:    Sin[x] >= 0
+Reduce[Log[x] > y, x, Reals]         (a parameter)
+  Wolfram: x > E^y
+  Woxi:    Reduce::nsmet, unevaluated
+Reduce[Floor[x] > 2 && x < 4, x, Reals]   (likewise Sign, UnitStep, x^x)
+  Wolfram: Inequality[3, LessEqual, x, Less, 4]
+  Woxi:    Reduce::nsmet, unevaluated
+Reduce[Log[x] > 0 || x < -1, x, Reals]
+  Wolfram: x > 1 || x < -1            (alternatives in the order written)
+  Woxi:    x < -1 || x > 1
+Solve[Log[x]^2 == a, x]
+  Wolfram: E^(-Sqrt[a]) and E^Sqrt[a] with conditions on Im[Sqrt[a]]
+  Woxi:    unevaluated
+FunctionDomain[LegendreP[1/2, x], x]  (likewise Beta, Hypergeometric2F1, Gamma[a, x])
+  Wolfram: x > -1
+  Woxi:    FunctionDomain::nmet, unevaluated
+```
+
+`RealDigits` of a machine number in a base that is no power of two may differ
+in its last digit: wolframscript's conversion is not correctly rounded.
+`ListInterpolation[matrix, {{0, 1}}]` reads the rows as values with
+derivatives in wolframscript and as a two-dimensional grid in Woxi.
