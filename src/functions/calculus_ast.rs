@@ -1009,6 +1009,14 @@ fn definite_integral(
   {
     return Ok(result);
   }
+  if unresolved
+    && let Some(result) =
+      crate::functions::integrate_switches::integrate_between_switches(
+        &args[0], var, lo, hi,
+      )
+  {
+    return Ok(result);
+  }
   Ok(result)
 }
 
@@ -1626,19 +1634,28 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Integrate the expression; a product of a sum (`Sin[x] (Cos[x] + Sin[x])`)
   // that no rule matches directly is retried with the integrand distributed
   // into a sum of terms.
-  let integral = integrate(&integrand, &var_name).or_else(|| {
-    let expanded = crate::evaluator::evaluate_function_call_ast(
-      "Expand",
-      std::slice::from_ref(&args[0]),
-    )
-    .ok()?;
-    if crate::syntax::expr_to_string(&expanded)
-      == crate::syntax::expr_to_string(&args[0])
-    {
-      return None;
-    }
-    integrate(&expanded, &var_name)
-  });
+  let whole = {
+    use crate::functions::integrate_substitution::{
+      Stage, integrate_by_substitution,
+    };
+    integrate_by_substitution(&integrand, &var_name, Stage::Whole)
+  };
+  let integral =
+    whole
+      .or_else(|| integrate(&integrand, &var_name))
+      .or_else(|| {
+        let expanded = crate::evaluator::evaluate_function_call_ast(
+          "Expand",
+          std::slice::from_ref(&args[0]),
+        )
+        .ok()?;
+        if crate::syntax::expr_to_string(&expanded)
+          == crate::syntax::expr_to_string(&args[0])
+        {
+          return None;
+        }
+        integrate(&expanded, &var_name)
+      });
   // Last resorts that re-enter `Integrate` on a rewritten integrand, so
   // their result is already in its final, evaluated form.
   if integral.is_none()
@@ -2005,7 +2022,19 @@ fn factor_logarithmic_antiderivative(expr: &Expr, var: &str) -> Option<Expr> {
 
   let mut terms = Vec::new();
   flatten_plus(expr, &mut terms);
-  if terms.len() < 2 || !terms.iter().any(contains_log) {
+  // `x Cos[Log[x]]` is no polynomial in the logarithm.
+  fn log_in_function(expr: &Expr) -> bool {
+    matches!(expr, Expr::FunctionCall { name, args }
+      if !matches!(name.as_str(), "Plus" | "Times" | "Power" | "Log")
+        && args.iter().any(contains_log))
+      || crate::syntax::expr_children(expr)
+        .into_iter()
+        .any(log_in_function)
+  }
+  if terms.len() < 2
+    || !terms.iter().any(contains_log)
+    || terms.iter().any(log_in_function)
+  {
     return None;
   }
   // Each term as (numerator, denominator, power of var, remaining factors).
@@ -13427,9 +13456,14 @@ fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
   {
     return Some(primitive);
   }
-  integrate_by_rules(expr, var)
+  use crate::functions::integrate_substitution::{
+    Stage, integrate_by_substitution,
+  };
+  integrate_by_substitution(expr, var, Stage::First)
+    .or_else(|| integrate_by_rules(expr, var))
     .or_else(|| try_integrate_through_sqrt_quadratic(expr, var))
     .or_else(|| try_integrate_exp_quadratic(expr, var))
+    .or_else(|| integrate_by_substitution(expr, var, Stage::Last))
 }
 
 /// ∫ E^(a x^2 + b x + c) dx for coefficients free of `x`, by completing the
@@ -14867,6 +14901,16 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
             // integration by parts they would otherwise recurse into.
             if let Some(result) =
               try_integrate_through_sqrt_quadratic(expr, var)
+            {
+              return Some(result);
+            }
+            // So would the other changes of variable.
+            if let Some(result) =
+              crate::functions::integrate_substitution::integrate_by_substitution(
+                expr,
+                var,
+                crate::functions::integrate_substitution::Stage::BeforeParts,
+              )
             {
               return Some(result);
             }

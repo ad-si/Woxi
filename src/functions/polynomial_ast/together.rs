@@ -70,7 +70,63 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let combined = order_numerator_factors(&canonicalize_together_result(
     &together_expr(&args[0]),
   ));
+  let combined = multiplied_out(&combined).unwrap_or(combined);
   Ok(pull_common_exponential(&combined).unwrap_or(combined))
+}
+
+/// A sum without denominators is multiplied out: `x + 3*(2 - x)` is
+/// `-2*(-3 + x)` and `1 + (1 + x)^2` is `2 + 2*x + x^2`. `None` when there is
+/// nothing to multiply.
+fn multiplied_out(expr: &Expr) -> Option<Expr> {
+  let unfinished = |term: &Expr| {
+    flatten_times_args(std::slice::from_ref(term))
+      .iter()
+      .any(|factor| {
+        let base = match factor {
+          Expr::FunctionCall { name, args }
+            if name == "Power"
+              && args.len() == 2
+              && matches!(args[1], Expr::Integer(n) if n > 1) =>
+          {
+            &args[0]
+          }
+          Expr::BinaryOp {
+            op: BinaryOperator::Power,
+            left,
+            right,
+          } if matches!(**right, Expr::Integer(n) if n > 1) => left,
+          other => other,
+        };
+        is_sum(base)
+      })
+  };
+  if !is_sum(expr) || !collect_additive_terms(expr).iter().any(unfinished) {
+    return None;
+  }
+  let expanded = crate::evaluator::evaluate_function_call_ast(
+    "Expand",
+    std::slice::from_ref(expr),
+  )
+  .ok()?;
+  if !is_sum(&expanded) || contains_inexact_number(&expanded) {
+    return Some(expanded);
+  }
+  // The numeric content stands in front, signed by the highest term.
+  if let Ok(Expr::List(parts)) = crate::evaluator::evaluate_function_call_ast(
+    "FactorTermsList",
+    std::slice::from_ref(&expanded),
+  )
+  .as_ref()
+    && let [content, rest] = parts.as_slice()
+    && !matches!(content, Expr::Integer(1 | -1))
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&times(vec![
+      content.clone(),
+      rest.clone(),
+    ]))
+    .ok();
+  }
+  Some(expanded)
 }
 
 /// A numerator whose terms all carry the same exponential `E^g` has it

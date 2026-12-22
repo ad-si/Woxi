@@ -10177,6 +10177,9 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let b = &coeffs[0]; // constant term
       let a = &coeffs[1]; // coefficient of x
       let neg_b = negate_expr(b);
+      if let Some(value) = single_term_solution(&poly, var) {
+        return Ok(Expr::List(vec![make_rule(value)].into()));
+      }
       let solution = simplify(solve_divide(&neg_b, a));
       // Put the root over one denominator, as wolframscript does: forms
       // like -((1 - z)/2) become (-1 + z)/2 and a + 1/b becomes
@@ -30931,6 +30934,31 @@ fn solution_is_real(sol: &Expr) -> bool {
   }
 }
 
+/// The solution of `var - p == 0` for a single product or power `p`, which
+/// is not multiplied out: `Solve[y - (a + b)^2 == 0, y]` is
+/// `{{y -> (a + b)^2}}`.
+fn single_term_solution(poly: &Expr, var: &str) -> Option<Expr> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let terms = collect_additive_terms(&eval(poly.clone())?);
+  let [first, second] = terms.as_slice() else {
+    return None;
+  };
+  let (own, other) = if super::eliminate::contains_var(first, var) {
+    (first, second)
+  } else {
+    (second, first)
+  };
+  let slope = eval(div2(own.clone(), id_expr(var)))?;
+  if super::eliminate::contains_var(other, var)
+    || crate::functions::math_ast::contains_inexact_real(poly)
+  {
+    return None;
+  }
+  crate::functions::math_ast::expr_to_rational(&slope)?;
+  let value = eval(call1("Cancel", neg(div2(other.clone(), slope))))?;
+  (collect_additive_terms(&value).len() == 1).then_some(value)
+}
+
 /// `Solve[eqns, vars, elims, dom]` by `Eliminate`: what it leaves of the
 /// system is solved for `vars`. For systems in which an eliminated unknown
 /// occurs in no equation linearly (`{x == Cos[t], y == Sin[t]}`).
@@ -30974,7 +31002,12 @@ fn solve_with_eliminated(
   let same = crate::evaluator::pattern_matching::expr_equal;
   let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
   let numerator_of = |e: Expr| {
-    let together = eval(call("Together", vec![e]))?;
+    let together = eval(call("Together", vec![e.clone()]))?;
+    // Without a denominator the products stay as they are.
+    let denominator = eval(call1("Denominator", together.clone()))?;
+    if matches!(denominator, Expr::Integer(1)) && !is_zero_expr(&together) {
+      return eval(e);
+    }
     eval(call("Numerator", vec![together]))
   };
   let eq_list = solve_equalities(eqns);

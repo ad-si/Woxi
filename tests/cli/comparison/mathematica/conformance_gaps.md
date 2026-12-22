@@ -2410,26 +2410,35 @@ integrand by a rule not decoded (`3/(2 x + 2 x^3)` but not
 decoded either: `(2 x - 1)/(x^2 - x - 1)` gives `Log[1 + x - x^2]` but
 `(2 x + 1)/(x^2 + x - 3)` gives `Log[-3 + x + x^2]`.
 
-### `x^n Log[x]^m` with `n < -1`
+### Antiderivatives that differ in form or stay unevaluated
+
+Correct, but written differently:
 
 ```sh
-wolframscript -code 'Integrate[Log[x]^2/x^3, x]'
-# (-1 - 2*Log[x] - 2*Log[x]^2)/(4*x^2)
-wolframscript -code 'Integrate[Log[x]^3/x^3, x]'
-# (-3*(1 + 2*Log[x] + 2*Log[x]^2 + (4*Log[x]^3)/3))/(8*x^2)
-wolframscript -code 'Integrate[Log[x]^2/x^4, x]'
-# (-2*(1 + 3*Log[x] + (9*Log[x]^2)/2))/(27*x^3)
-wolframscript -code 'Integrate[Log[x]^3/x^4, x]'
-# -1/27*(2 + 6*Log[x] + 9*Log[x]^2 + 9*Log[x]^3)/x^3
-woxi eval 'Integrate[Log[x]^2/x^3, x]'
-# Integrate[Log[x]^2/x^3, x]
+wolframscript -code 'Integrate[1/(E^x + 1), x]'
+# -2*ArcTanh[1 + 2*E^x]
+woxi eval 'Integrate[1/(E^x + 1), x]'
+# x - Log[1 + E^x]
+wolframscript -code 'Integrate[1/(1 + Tan[x]), x]'
+# (-1/4 - I/4)*Log[I - Tan[x]] - (1/4 - I/4)*Log[I + Tan[x]] + Log[1 + Tan[x]]/2
+woxi eval 'Integrate[1/(1 + Tan[x]), x]'
+# x/2 + Log[Cos[x]]/2 + Log[1 + Tan[x]]/2
+wolframscript -code 'Integrate[Sqrt[x] E^Sqrt[x], x]'
+# 2*Gamma[3, -Sqrt[x]]
+woxi eval 'Integrate[Sqrt[x] E^Sqrt[x], x]'
+# 2*E^Sqrt[x]*(2 - 2*Sqrt[x] + x)
+wolframscript -code 'Integrate[1/(x^3 - x), x]'
+# -Log[x] + Log[1 - x^2]/2
+woxi eval 'Integrate[1/(x^3 - x), x]'
+# Log[1 - x]/2 - Log[x] + Log[1 + x]/2
 ```
 
-For `n > -1` Woxi gives Wolfram's `x^(n+1)` times a primitive integer
-polynomial in `Log[x]`. Below `-1` Wolfram's polynomial is sometimes primitive
-and sometimes the truncated exponential series `Σ (-(n+1) Log[x])^j/j!`, by a
-rule not decoded, so Woxi leaves those integrals unevaluated (`Log[x]/x^2`
-and `Log[x]/x^3` integrate, but not in Wolfram's collected form).
+Unevaluated in Woxi: `1/Sqrt[x^2 - 1]`, `Sqrt[a^2 - x^2]`,
+`Sqrt[x^2 + 2 x + 2]`, `1/Sqrt[x^2 + x]`, `ArcSec[x]`, `ArcCsc[x]`,
+`x ArcCosh[x]`, `ArcTan[x]/x`, `ArcTan[x]^2`, `Sqrt[Sin[x]]`,
+`1/Sqrt[1 - x^4]`, `Sqrt[1 + x^3]`, `Sqrt[1 + Sin[x]]`, `AiryAi[x]`, and the
+definite `Cos[x]/(1 + x^2)` over the line, `Log[x]/(1 + x^2)` and
+`Log[1 + x^2]/(1 + x^2)` over the half-line.
 
 ### A definite integral up to a symbol carries no condition
 

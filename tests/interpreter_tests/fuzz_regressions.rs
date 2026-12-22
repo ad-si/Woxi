@@ -5022,4 +5022,616 @@ mod fuzz_regressions {
       ("Sort[{1+z/y,z}]", "{z, 1 + z/y}"),
     ]);
   }
+
+  #[test]
+  fn integrals_by_substitution() {
+    same(&[
+      (
+        "Integrate[1/(x^4+1),x]",
+        "(-2*ArcTan[1 - Sqrt[2]*x] + 2*ArcTan[1 + Sqrt[2]*x] - Log[1 - Sqrt[2]*x + x^2] + Log[1 + Sqrt[2]*x + x^2])/(4*Sqrt[2])",
+      ),
+      (
+        "Integrate[Sin[x]^3 Cos[x]^2,x]",
+        "-1/8*Cos[x] - Cos[3*x]/48 + Cos[5*x]/80",
+      ),
+      (
+        "Integrate[1/(1+Sin[x]),x]",
+        "(2*Sin[x/2])/(Cos[x/2] + Sin[x/2])",
+      ),
+      ("Integrate[1/(2+Cos[x]),{x,0,2Pi}]", "(2*Pi)/Sqrt[3]"),
+      (
+        "Integrate[ArcSin[x]^2,x]",
+        "-2*x + 2*Sqrt[1 - x^2]*ArcSin[x] + x*ArcSin[x]^2",
+      ),
+      (
+        "Integrate[x Sin[x]^2,x]",
+        "x^2/4 - Cos[2*x]/8 - (x*Sin[2*x])/4",
+      ),
+      ("Integrate[Cos[x]/(1+Sin[x]^2),x]", "ArcTan[Sin[x]]"),
+      ("Integrate[Log[1+x]/x,x]", "-PolyLog[2, -x]"),
+      ("Integrate[Log[1+x]/x,{x,0,1}]", "Pi^2/12"),
+      ("Integrate[Max[x,x^2],{x,0,2}]", "17/6"),
+      (
+        "Integrate[Sqrt[x]/(1+x),x]",
+        "2*Sqrt[x] - 2*ArcTan[Sqrt[x]]",
+      ),
+      (
+        "Integrate[Sin[Sqrt[x]],x]",
+        "-2*Sqrt[x]*Cos[Sqrt[x]] + 2*Sin[Sqrt[x]]",
+      ),
+      (
+        "Integrate[Cos[Log[x]],x]",
+        "(x*Cos[Log[x]])/2 + (x*Sin[Log[x]])/2",
+      ),
+      (
+        "Integrate[x Sqrt[x+1],x]",
+        "(2*(1 + x)^(3/2)*(-5 + 3*(1 + x)))/15",
+      ),
+      ("Integrate[BesselJ[1,x],x]", "-BesselJ[0, x]"),
+      (
+        "Integrate[1/(1-Sin[x]),x]",
+        "(2*Sin[x/2])/(Cos[x/2] - Sin[x/2])",
+      ),
+      ("Integrate[1/(1+Cos[x]),x]", "Tan[x/2]"),
+      ("Integrate[1/(1-Cos[x]),x]", "-Cot[x/2]"),
+      (
+        "Integrate[1/(2+Cos[x]),x]",
+        "(2*ArcTan[Tan[x/2]/Sqrt[3]])/Sqrt[3]",
+      ),
+      (
+        "Integrate[1/(2+Sin[x]),x]",
+        "(2*ArcTan[(1 + 2*Tan[x/2])/Sqrt[3]])/Sqrt[3]",
+      ),
+      ("Integrate[1/(5+3Cos[x]),{x,0,Pi}]", "Pi/4"),
+      ("Integrate[1/(2+Sin[x]),{x,0,2Pi}]", "(2*Pi)/Sqrt[3]"),
+      ("Integrate[Sin[x]/(1+Cos[x]^2),x]", "-ArcTan[Cos[x]]"),
+      ("Integrate[x^3 E^(x^2),x]", "(E^x^2*(-1 + x^2))/2"),
+      ("Integrate[1/(x (1+Log[x]^2)),x]", "ArcTan[Log[x]]"),
+      (
+        "Integrate[Sin[Log[x]],x]",
+        "-1/2*(x*Cos[Log[x]]) + (x*Sin[Log[x]])/2",
+      ),
+      ("Integrate[E^Sqrt[x],x]", "2*E^Sqrt[x]*(-1 + Sqrt[x])"),
+      (
+        "Integrate[Cos[Sqrt[x]],x]",
+        "2*Cos[Sqrt[x]] + 2*Sqrt[x]*Sin[Sqrt[x]]",
+      ),
+      (
+        "Integrate[1/(1+Sqrt[x]),x]",
+        "2*Sqrt[x] - 2*Log[1 + Sqrt[x]]",
+      ),
+      (
+        "Integrate[Sqrt[x]/(x+4),x]",
+        "2*Sqrt[x] - 4*ArcTan[Sqrt[x]/2]",
+      ),
+      ("Integrate[1/(x+Sqrt[x]),x]", "2*Log[1 + Sqrt[x]]"),
+      (
+        "Integrate[Sqrt[x]/(1-x),x]",
+        "-2*Sqrt[x] + 2*ArcTanh[Sqrt[x]]",
+      ),
+      (
+        "Integrate[ArcTan[Sqrt[x]],x]",
+        "-Sqrt[x] + (1 + x)*ArcTan[Sqrt[x]]",
+      ),
+      (
+        "Integrate[ArcCos[x]^2,x]",
+        "-2*x - 2*Sqrt[1 - x^2]*ArcCos[x] + x*ArcCos[x]^2",
+      ),
+      (
+        "Integrate[x ArcSin[x],x]",
+        "(x*Sqrt[1 - x^2] + (-1 + 2*x^2)*ArcSin[x])/4",
+      ),
+      ("Integrate[x ArcTan[x],x]", "(-x + (1 + x^2)*ArcTan[x])/2"),
+      (
+        "Integrate[x^2 ArcTan[x],x]",
+        "(-x^2 + 2*x^3*ArcTan[x] + Log[1 + x^2])/6",
+      ),
+      ("Integrate[Log[1-x]/x,x]", "-PolyLog[2, x]"),
+      ("Integrate[Log[1+x^2]/x,x]", "-1/2*PolyLog[2, -x^2]"),
+      (
+        "Integrate[Log[x]/(1+x),x]",
+        "Log[x]*Log[1 + x] + PolyLog[2, -x]",
+      ),
+      (
+        "Integrate[Log[x]/(1-x),x]",
+        "-(Log[1 - x]*Log[x]) - PolyLog[2, x]",
+      ),
+      ("Integrate[Log[x]/(1-x),{x,0,1}]", "-1/6*Pi^2"),
+      (
+        "Integrate[Log[1+x^2],x]",
+        "-2*x + 2*ArcTan[x] + x*Log[1 + x^2]",
+      ),
+      ("Integrate[Log[x]/x^2,x]", "(-1 - Log[x])/x"),
+      (
+        "Integrate[x Log[1+x],x]",
+        "(-((-2 + x)*x) + 2*(-1 + x^2)*Log[1 + x])/4",
+      ),
+      ("Integrate[x/Sqrt[1+x],x]", "(2*(-2 + x)*Sqrt[1 + x])/3"),
+      (
+        "Integrate[x^2 Sqrt[1+x],x]",
+        "(2*(1 + x)^(3/2)*(8 - 12*x + 15*x^2))/105",
+      ),
+      (
+        "Integrate[x/(1+x)^(1/3),x]",
+        "(3*(1 + x)^(2/3)*(-5 + 2*(1 + x)))/10",
+      ),
+      (
+        "Integrate[Sin[x]^2 Cos[x]^3,x]",
+        "Sin[x]/8 - Sin[3*x]/48 - Sin[5*x]/80",
+      ),
+      (
+        "Integrate[x Cos[x]^2,x]",
+        "x^2/4 + Cos[2*x]/8 + (x*Sin[2*x])/4",
+      ),
+      (
+        "Integrate[x^2 Sin[x]^2,x]",
+        "(4*x^3 - 6*x*Cos[2*x] + (3 - 6*x^2)*Sin[2*x])/24",
+      ),
+      (
+        "Integrate[E^x Cos[x]^2,x]",
+        "(E^x*(5 + Cos[2*x] + 2*Sin[2*x]))/10",
+      ),
+      ("Integrate[Sinh[x]^3,x]", "(-3*Cosh[x])/4 + Cosh[3*x]/12"),
+      (
+        "Integrate[BesselJ[0,x],x]",
+        "x*HypergeometricPFQ[{1/2}, {1, 3/2}, -1/4*x^2]",
+      ),
+      ("Integrate[BesselI[1,x],x]", "BesselI[0, x]"),
+      ("Integrate[BesselK[1,x],x]", "-BesselK[0, x]"),
+      ("Integrate[PolyGamma[0,x],x]", "LogGamma[x]"),
+      ("Integrate[Sin[x]/x^2,x]", "CosIntegral[x] - Sin[x]/x"),
+      ("Integrate[E^x/x^2,x]", "-(E^x/x) + ExpIntegralEi[x]"),
+      (
+        "Integrate[x^2/(x^4+1),x]",
+        "(-2*ArcTan[1 - Sqrt[2]*x] + 2*ArcTan[1 + Sqrt[2]*x] + Log[1 - Sqrt[2]*x + x^2] - Log[1 + Sqrt[2]*x + x^2])/(4*Sqrt[2])",
+      ),
+      ("Integrate[1/(1+x^4),{x,-Infinity,Infinity}]", "Pi/Sqrt[2]"),
+      ("Integrate[Sqrt[Tan[x]],{x,0,Pi/2}]", "Pi/Sqrt[2]"),
+      ("Integrate[Min[x,1-x],{x,0,1}]", "1/4"),
+      ("Integrate[Floor[x],{x,0,4}]", "6"),
+      ("Integrate[Abs[Sin[x]],{x,0,2Pi}]", "4"),
+      ("Integrate[Boole[x^2<2],{x,-3,3}]", "2*Sqrt[2]"),
+      (
+        "Integrate[Sin[x]^2 Cos[x]^5,x]",
+        "(5*Sin[x])/64 - Sin[3*x]/192 - (3*Sin[5*x])/320 - Sin[7*x]/448",
+      ),
+      (
+        "Integrate[Sin[x]^3 Cos[x]^3,x]",
+        "(-3*Cos[2*x])/64 + Cos[6*x]/192",
+      ),
+      (
+        "Integrate[Sin[x]^3 Cos[x]^4,x]",
+        "(-3*Cos[x])/64 - Cos[3*x]/64 + Cos[5*x]/320 + Cos[7*x]/448",
+      ),
+      (
+        "Integrate[Sin[x]^3 Cos[x]^5,x]",
+        "(-3*Cos[2*x])/128 - Cos[4*x]/256 + Cos[6*x]/384 + Cos[8*x]/1024",
+      ),
+      (
+        "Integrate[Sin[x]^4 Cos[x]^3,x]",
+        "(3*Sin[x])/64 - Sin[3*x]/64 - Sin[5*x]/320 + Sin[7*x]/448",
+      ),
+      (
+        "Integrate[Sin[x]^4 Cos[x]^5,x]",
+        "(3*Sin[x])/128 - Sin[3*x]/192 - Sin[5*x]/320 + Sin[7*x]/1792 + Sin[9*x]/2304",
+      ),
+      (
+        "Integrate[Sin[x]^5 Cos[x]^2,x]",
+        "(-5*Cos[x])/64 - Cos[3*x]/192 + (3*Cos[5*x])/320 - Cos[7*x]/448",
+      ),
+      (
+        "Integrate[Sin[x]^5 Cos[x]^3,x]",
+        "(-3*Cos[2*x])/128 + Cos[4*x]/256 + Cos[6*x]/384 - Cos[8*x]/1024",
+      ),
+      (
+        "Integrate[Sin[x]^5 Cos[x]^4,x]",
+        "(-3*Cos[x])/128 - Cos[3*x]/192 + Cos[5*x]/320 + Cos[7*x]/1792 - Cos[9*x]/2304",
+      ),
+      (
+        "Integrate[Sin[x]^5 Cos[x]^5,x]",
+        "(-5*Cos[2*x])/512 + (5*Cos[6*x])/3072 - Cos[10*x]/5120",
+      ),
+      ("Integrate[Sinh[x]^2 Cosh[x],x]", "Sinh[x]^3/3"),
+      ("Integrate[Sinh[x] Cosh[x]^2,x]", "Cosh[x]^3/3"),
+      ("Integrate[Sinh[x]^2 Cosh[x]^2,x]", "-1/8*x + Sinh[4*x]/32"),
+      (
+        "Integrate[Sinh[x]^3 Cosh[x]^2,x]",
+        "-1/8*Cosh[x] - Cosh[3*x]/48 + Cosh[5*x]/80",
+      ),
+      ("Integrate[Sinh[x]^3 1,x]", "(-3*Cosh[x])/4 + Cosh[3*x]/12"),
+      (
+        "Integrate[Sinh[x]^2 Cosh[x]^3,x]",
+        "-1/8*Sinh[x] + Sinh[3*x]/48 + Sinh[5*x]/80",
+      ),
+      ("Integrate[x/(x^4+1),x]", "ArcTan[x^2]/2"),
+      ("Integrate[x/(x^4+4),x]", "ArcTan[x^2/2]/4"),
+      (
+        "Integrate[1/(x^4+16),x]",
+        "(-2*ArcTan[1 - x/Sqrt[2]] + 2*ArcTan[1 + x/Sqrt[2]] - Log[4 - 2*Sqrt[2]*x + x^2] + Log[4 + 2*Sqrt[2]*x + x^2])/(32*Sqrt[2])",
+      ),
+      ("Integrate[x/(x^4+16),x]", "ArcTan[x^2/4]/8"),
+      (
+        "Integrate[x^2/(x^4+16),x]",
+        "(-2*ArcTan[1 - x/Sqrt[2]] + 2*ArcTan[1 + x/Sqrt[2]] + Log[4 - 2*Sqrt[2]*x + x^2] - Log[4 + 2*Sqrt[2]*x + x^2])/(8*Sqrt[2])",
+      ),
+      (
+        "Integrate[1/(x^4+2),x]",
+        "(-2*ArcTan[1 - 2^(1/4)*x] + 2*ArcTan[1 + 2^(1/4)*x] - Log[2 - 2*2^(1/4)*x + Sqrt[2]*x^2] + Log[2 + 2*2^(1/4)*x + Sqrt[2]*x^2])/(8*2^(1/4))",
+      ),
+      ("Integrate[x/(x^4+2),x]", "ArcTan[x^2/Sqrt[2]]/(2*Sqrt[2])"),
+      (
+        "Integrate[x^2/(x^4+2),x]",
+        "(-2*ArcTan[1 - 2^(1/4)*x] + 2*ArcTan[1 + 2^(1/4)*x] + Log[2 - 2*2^(1/4)*x + Sqrt[2]*x^2] - Log[2 + 2*2^(1/4)*x + Sqrt[2]*x^2])/(4*2^(3/4))",
+      ),
+      ("Integrate[x/(x^4+-1),x]", "Log[1 - x^2]/4 - Log[1 + x^2]/4"),
+      (
+        "Integrate[x/(x^4+-2),x]",
+        "-1/2*ArcTanh[x^2/Sqrt[2]]/Sqrt[2]",
+      ),
+      (
+        "Integrate[x/(x^4+-16),x]",
+        "Log[4 - x^2]/16 - Log[4 + x^2]/16",
+      ),
+      (
+        "Integrate[1/(x^4+1/4),x]",
+        "-ArcTan[1 - 2*x] + ArcTan[1 + 2*x] - Log[1 - 2*x + 2*x^2]/2 + Log[1 + 2*x + 2*x^2]/2",
+      ),
+      ("Integrate[x/(x^4+1/4),x]", "ArcTan[2*x^2]"),
+      (
+        "Integrate[x^2/(x^4+1/4),x]",
+        "-1/2*ArcTan[1 - 2*x] + ArcTan[1 + 2*x]/2 + Log[1 - 2*x + 2*x^2]/4 - Log[1 + 2*x + 2*x^2]/4",
+      ),
+      (
+        "Integrate[1/(x^4+a),x]",
+        "(-2*ArcTan[1 - (Sqrt[2]*x)/a^(1/4)] + 2*ArcTan[1 + (Sqrt[2]*x)/a^(1/4)] - Log[Sqrt[a] - Sqrt[2]*a^(1/4)*x + x^2] + Log[Sqrt[a] + Sqrt[2]*a^(1/4)*x + x^2])/(4*Sqrt[2]*a^(3/4))",
+      ),
+      ("Integrate[x/(x^4+a),x]", "ArcTan[x^2/Sqrt[a]]/(2*Sqrt[a])"),
+      (
+        "Integrate[x^2/(x^4+a),x]",
+        "(-2*ArcTan[1 - (Sqrt[2]*x)/a^(1/4)] + 2*ArcTan[1 + (Sqrt[2]*x)/a^(1/4)] + Log[Sqrt[a] - Sqrt[2]*a^(1/4)*x + x^2] - Log[Sqrt[a] + Sqrt[2]*a^(1/4)*x + x^2])/(4*Sqrt[2]*a^(1/4))",
+      ),
+      (
+        "Integrate[(1+x^2)/(1+x^4),x]",
+        "(-ArcTan[1 - Sqrt[2]*x] + ArcTan[1 + Sqrt[2]*x])/Sqrt[2]",
+      ),
+      (
+        "Integrate[(1-x^2)/(1+x^4),x]",
+        "(-Log[1 - Sqrt[2]*x + x^2] + Log[1 + Sqrt[2]*x + x^2])/(2*Sqrt[2])",
+      ),
+      (
+        "Integrate[x^2 Log[1+x],x]",
+        "(x*(-6 + 3*x - 2*x^2) + 6*(1 + x^3)*Log[1 + x])/18",
+      ),
+      (
+        "Integrate[x^2 Log[1-x],x]",
+        "(-(x*(6 + 3*x + 2*x^2)) + 6*(-1 + x^3)*Log[1 - x])/18",
+      ),
+      (
+        "Integrate[x Log[1-x],x]",
+        "(-(x*(2 + x)) + 2*(-1 + x^2)*Log[1 - x])/4",
+      ),
+      (
+        "Integrate[x Log[2+x],x]",
+        "x - x^2/4 - 2*Log[2 + x] + (x^2*Log[2 + x])/2",
+      ),
+      (
+        "Integrate[x Log[2x+1],x]",
+        "(-2*(-1 + x)*x + (-1 + 4*x^2)*Log[1 + 2*x])/8",
+      ),
+      ("Integrate[Log[2x+1],x]", "-x + (1/2 + x)*Log[1 + 2*x]"),
+      ("Integrate[Log[1-x],x]", "-x + (-1 + x)*Log[1 - x]"),
+      (
+        "Integrate[x^3 Log[1+x],x]",
+        "(x*(12 - 6*x + 4*x^2 - 3*x^3) + 12*(-1 + x^4)*Log[1 + x])/48",
+      ),
+      (
+        "Integrate[x Log[1+x^2],x]",
+        "(-x^2 + (1 + x^2)*Log[1 + x^2])/2",
+      ),
+      (
+        "Integrate[Log[1-x^2],x]",
+        "-2*x + 2*ArcTanh[x] + x*Log[1 - x^2]",
+      ),
+      (
+        "Integrate[Log[x^2-1],x]",
+        "-2*x + 2*ArcTanh[x] + x*Log[-1 + x^2]",
+      ),
+      (
+        "Integrate[Log[x^2+x+1],x]",
+        "-2*x + Sqrt[3]*ArcTan[(1 + 2*x)/Sqrt[3]] + (1/2 + x)*Log[1 + x + x^2]",
+      ),
+      (
+        "Integrate[Log[1+x^3],x]",
+        "-3*x + Sqrt[3]*ArcTan[(-1 + 2*x)/Sqrt[3]] + Log[1 + x] - Log[1 - x + x^2]/2 + x*Log[1 + x^3]",
+      ),
+      (
+        "Integrate[x^3 ArcTan[x],x]",
+        "(-(x*(-3 + x^2)) + 3*(-1 + x^4)*ArcTan[x])/12",
+      ),
+      (
+        "Integrate[ArcTan[2x],x]",
+        "x*ArcTan[2*x] - Log[1 + 4*x^2]/4",
+      ),
+      (
+        "Integrate[x ArcTanh[x],x]",
+        "x/2 + (x^2*ArcTanh[x])/2 + Log[1 - x]/4 - Log[1 + x]/4",
+      ),
+      ("Integrate[ArcCot[x],x]", "x*ArcCot[x] + Log[1 + x^2]/2"),
+      (
+        "Integrate[x ArcCot[x],x]",
+        "(x + x^2*ArcCot[x] - ArcTan[x])/2",
+      ),
+      (
+        "Integrate[x^2 ArcSin[x],x]",
+        "(Sqrt[1 - x^2]*(2 + x^2) + 3*x^3*ArcSin[x])/9",
+      ),
+      (
+        "Integrate[x ArcCos[x],x]",
+        "(-(x*Sqrt[1 - x^2]) + 2*x^2*ArcCos[x] + ArcSin[x])/4",
+      ),
+      (
+        "Integrate[ArcSin[x]^3,x]",
+        "-6*Sqrt[1 - x^2] - 6*x*ArcSin[x] + 3*Sqrt[1 - x^2]*ArcSin[x]^2 + x*ArcSin[x]^3",
+      ),
+      (
+        "Integrate[Log[1+x]^2,x]",
+        "2*x - 2*(1 + x)*Log[1 + x] + (1 + x)*Log[1 + x]^2",
+      ),
+      (
+        "Integrate[Log[x]^2/x^2,x]",
+        "-((2 + 2*Log[x] + Log[x]^2)/x)",
+      ),
+      ("Integrate[Log[x]/x^3,x]", "(-1 - 2*Log[x])/(4*x^2)"),
+      (
+        "Integrate[x Sin[x]^3,x]",
+        "(-3*x*Cos[x])/4 + (x*Cos[3*x])/12 + (3*Sin[x])/4 - Sin[3*x]/36",
+      ),
+      (
+        "Integrate[x Sin[x]Cos[x],x]",
+        "-1/4*(x*Cos[2*x]) + Sin[2*x]/8",
+      ),
+      (
+        "Integrate[x Sin[2x]^2,x]",
+        "x^2/4 - Cos[4*x]/32 - (x*Sin[4*x])/8",
+      ),
+      (
+        "Integrate[x^2 Cos[x]^2,x]",
+        "(4*x^3 + 6*x*Cos[2*x] + (-3 + 6*x^2)*Sin[2*x])/24",
+      ),
+      (
+        "Integrate[x Sinh[x]^2,x]",
+        "-1/4*x^2 - Cosh[2*x]/8 + (x*Sinh[2*x])/4",
+      ),
+      (
+        "Integrate[E^x Sin[x]^2,x]",
+        "-1/10*(E^x*(-5 + Cos[2*x] + 2*Sin[2*x]))",
+      ),
+      (
+        "Integrate[E^(-x) Sin[x]^2,x]",
+        "(-5 + Cos[2*x] - 2*Sin[2*x])/(10*E^x)",
+      ),
+      (
+        "Integrate[E^x x Cos[x],x]",
+        "(E^x*(x*Cos[x] + (-1 + x)*Sin[x]))/2",
+      ),
+      (
+        "Integrate[x E^(-x)Cos[2x],x]",
+        "((3 - 5*x)*Cos[2*x] + 2*(2 + 5*x)*Sin[2*x])/(25*E^x)",
+      ),
+      (
+        "Integrate[Sin[x]Sinh[x],x]",
+        "(Cosh[x]*Sin[x])/2 - (Cos[x]*Sinh[x])/2",
+      ),
+      (
+        "Integrate[Cos[x]Cosh[x],x]",
+        "(Cosh[x]*Sin[x])/2 + (Cos[x]*Sinh[x])/2",
+      ),
+      (
+        "Integrate[Sin[x^(1/3)],x]",
+        "-3*(-2 + x^(2/3))*Cos[x^(1/3)] + 6*x^(1/3)*Sin[x^(1/3)]",
+      ),
+      (
+        "Integrate[x Sin[Sqrt[x]],x]",
+        "-2*(-6 + x)*Sqrt[x]*Cos[Sqrt[x]] + 6*(-2 + x)*Sin[Sqrt[x]]",
+      ),
+      ("Integrate[(x-1)/(Sqrt[x]+1),x]", "-x + (2*x^(3/2))/3"),
+      ("Integrate[1/((1+x)Sqrt[x]),x]", "2*ArcTan[Sqrt[x]]"),
+      ("Integrate[1/(x Sqrt[1+x]),x]", "-2*ArcTanh[Sqrt[1 + x]]"),
+      (
+        "Integrate[Sqrt[1+x]/x,x]",
+        "2*Sqrt[1 + x] - 2*ArcTanh[Sqrt[1 + x]]",
+      ),
+      ("Integrate[1/(x Sqrt[x-1]),x]", "2*ArcTan[Sqrt[-1 + x]]"),
+      (
+        "Integrate[Sqrt[x-1]/x,x]",
+        "2*Sqrt[-1 + x] - 2*ArcTan[Sqrt[-1 + x]]",
+      ),
+      (
+        "Integrate[1/(1+Sqrt[x+1]),x]",
+        "2*Sqrt[1 + x] - 2*Log[1 + Sqrt[1 + x]]",
+      ),
+      (
+        "Integrate[x (1+x)^(3/2),x]",
+        "(2*(1 + x)^(5/2)*(-7 + 5*(1 + x)))/35",
+      ),
+      ("Integrate[x Sqrt[2x+3],x]", "((-1 + x)*(3 + 2*x)^(3/2))/5"),
+      (
+        "Integrate[x^2/Sqrt[1+x],x]",
+        "(2*Sqrt[1 + x]*(8 - 4*x + 3*x^2))/15",
+      ),
+      (
+        "Integrate[x^3/Sqrt[1+x],x]",
+        "(2*Sqrt[1 + x]*(-16 + 8*x - 6*x^2 + 5*x^3))/35",
+      ),
+      (
+        "Integrate[x^3 Sqrt[1+x],x]",
+        "(2*(1 + x)^(3/2)*(-16 + 24*x - 30*x^2 + 35*x^3))/315",
+      ),
+      (
+        "Integrate[(x+2)Sqrt[1+x],x]",
+        "(2*(1 + x)^(3/2)*(5 + 3*(1 + x)))/15",
+      ),
+      ("Integrate[x/Sqrt[2x-1],x]", "((1 + x)*Sqrt[-1 + 2*x])/3"),
+      ("Integrate[x/(1+x)^(3/2),x]", "(2*(2 + x))/Sqrt[1 + x]"),
+      (
+        "Integrate[x (1-x)^(1/3),x]",
+        "(-3*(1 - x)^(4/3)*(3 + 4*x))/28",
+      ),
+      ("Integrate[Sec[x]^2 Tan[x]^3,x]", "Tan[x]^4/4"),
+      ("Integrate[Sec[x]^3 Tan[x],x]", "Sec[x]^3/3"),
+      ("Integrate[1/(1+Sin[x]+Cos[x]),x]", "Log[1 + Tan[x/2]]"),
+      (
+        "Integrate[Sin[x]/(1+Sin[x]),x]",
+        "x - (2*Sin[x/2])/(Cos[x/2] + Sin[x/2])",
+      ),
+      (
+        "Integrate[1/(1+Sin[x]^2),x]",
+        "ArcTan[Sqrt[2]*Tan[x]]/Sqrt[2]",
+      ),
+      (
+        "Integrate[1/(1+Cos[x]^2),x]",
+        "ArcTan[Tan[x]/Sqrt[2]]/Sqrt[2]",
+      ),
+      (
+        "Integrate[1/(a+b Cos[x]),x]",
+        "(-2*ArcTanh[((a - b)*Tan[x/2])/Sqrt[-a^2 + b^2]])/Sqrt[-a^2 + b^2]",
+      ),
+      ("Integrate[1/(4+5Cos[x]),x]", "(2*ArcTanh[Tan[x/2]/3])/3"),
+      ("Integrate[1/(5+4Cos[x]),x]", "(2*ArcTan[Tan[x/2]/3])/3"),
+      ("Integrate[1/(1+Sin[2x]),x]", "Sin[x]/(Cos[x] + Sin[x])"),
+      ("Integrate[Log[Tan[x]]/(Sin[x]Cos[x]),x]", "Log[Tan[x]]^2/2"),
+      ("Integrate[1/(1+Cosh[x]),x]", "Tanh[x/2]"),
+      (
+        "Integrate[1/(2+Cosh[x]),x]",
+        "(2*ArcTanh[Tanh[x/2]/Sqrt[3]])/Sqrt[3]",
+      ),
+      (
+        "Integrate[1/(1+Sinh[x]),x]",
+        "Sqrt[2]*ArcTanh[(-1 + Tanh[x/2])/Sqrt[2]]",
+      ),
+      (
+        "Integrate[3 x ArcTan[x],x]",
+        "(3*(-x + (1 + x^2)*ArcTan[x]))/2",
+      ),
+      (
+        "Integrate[a x ArcTan[x],x]",
+        "(a*(-x + (1 + x^2)*ArcTan[x]))/2",
+      ),
+      (
+        "Integrate[x+x Sin[x]^2,x]",
+        "(3*x^2)/4 - Cos[2*x]/8 - (x*Sin[2*x])/4",
+      ),
+      (
+        "Integrate[1/(2+Sin[x]^2),x]",
+        "ArcTan[Sqrt[3/2]*Tan[x]]/Sqrt[6]",
+      ),
+      (
+        "Integrate[1/(1+2Cos[x]^2),x]",
+        "ArcTan[Tan[x]/Sqrt[3]]/Sqrt[3]",
+      ),
+      (
+        "Integrate[Cos[x]^2/(1+Cos[x]^2),x]",
+        "x - ArcTan[Tan[x]/Sqrt[2]]/Sqrt[2]",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn integrals_between_switches() {
+    same(&[
+      ("Integrate[Abs[x^2-1],{x,-2,2}]", "4"),
+      ("Integrate[Floor[x]^2,{x,0,4}]", "14"),
+      ("Integrate[Floor[2x],{x,0,2}]", "3"),
+      ("Integrate[Ceiling[x],{x,0,3}]", "6"),
+      ("Integrate[Round[x],{x,0,3}]", "9/2"),
+      ("Integrate[FractionalPart[x],{x,0,3}]", "3/2"),
+      ("Integrate[Mod[x,1],{x,0,5/2}]", "9/8"),
+      ("Integrate[x Mod[x,2],{x,0,4}]", "28/3"),
+      ("Integrate[Max[x,1-x],{x,0,1}]", "3/4"),
+      ("Integrate[Max[0,x],{x,-1,2}]", "2"),
+      ("Integrate[Max[Sin[x],Cos[x]],{x,0,Pi}]", "1 + Sqrt[2]"),
+      ("Integrate[Min[1,1/x],{x,0,5}]", "1 + Log[5]"),
+      ("Integrate[Boole[x^2<=1],{x,-2,2}]", "2"),
+      ("Integrate[Boole[Sin[x]>0],{x,0,2Pi}]", "Pi"),
+      ("Integrate[Abs[Cos[x]],{x,0,Pi}]", "2"),
+      ("Integrate[Abs[Log[x]],{x,1/2,2}]", "(-1 + 3*Log[2])/2"),
+      ("Integrate[Floor[x^2],{x,0,2}]", "5 - Sqrt[2] - Sqrt[3]"),
+      ("Integrate[Floor[x],{x,0,5/2}]", "2"),
+      ("Integrate[Max[x,x^2,x^3],{x,0,2}]", "17/4"),
+    ]);
+  }
+
+  #[test]
+  fn together_multiplies_out() {
+    same(&[
+      ("Together[-1 + 3*(2 - Sqrt[3])]", "5 - 3*Sqrt[3]"),
+      (
+        "Together[-1 + Sqrt[2] + 3*(2 - Sqrt[3]) + 2*(-Sqrt[2] + Sqrt[3])]",
+        "5 - Sqrt[2] - Sqrt[3]",
+      ),
+      ("Together[x + 3*(2 - x)]", "-2*(-3 + x)"),
+      ("Together[x + 3*(2 - y)]", "6 + x - 3*y"),
+      ("Together[1 + 3*(2 - Pi)]", "7 - 3*Pi"),
+      ("Together[Pi + 3*(2 - Pi)]", "-2*(-3 + Pi)"),
+      ("Together[1 + (2 - Sqrt[3])^2]", "-4*(-2 + Sqrt[3])"),
+      ("Together[a + 2(1+b)]", "2 + a + 2*b"),
+      ("Together[a + b(1+c)]", "a + b + b*c"),
+      ("Together[2(1+b) + 3(1-c)]", "5 + 2*b - 3*c"),
+      ("Together[1+(1+x)^2]", "2 + 2*x + x^2"),
+      ("Together[x + x(1+y)]", "2*x + x*y"),
+      ("Together[E + 2(1-E)]", "2 - E"),
+      ("Together[(1+x)(2+x)+1]", "3 + 3*x + x^2"),
+      ("Together[(1+x)(2+x)+(1+x)]", "3 + 4*x + x^2"),
+      ("Together[(1+x)^2+2(1+x)]", "3 + 4*x + x^2"),
+      ("Together[a(1+x)+b(1+x)]", "a + b + a*x + b*x"),
+      ("Together[(a+b)^2-(a-b)^2]", "4*a*b"),
+      ("Together[Sin[x]+2(1+Sin[x])]", "2 + 3*Sin[x]"),
+      (
+        "Together[Sin[x]^2+Cos[x](1+Cos[x])]",
+        "Cos[x] + Cos[x]^2 + Sin[x]^2",
+      ),
+      ("Together[Log[2](1+x)+x]", "x + Log[2] + x*Log[2]"),
+      ("Together[Sqrt[x](1+Sqrt[x])+1]", "1 + Sqrt[x] + x"),
+      ("Together[E^x(1+E^x)+1]", "1 + E^x + E^(2*x)"),
+      ("Together[2^x(1+x)+x]", "2^x + x + 2^x*x"),
+      ("Together[I(1+x)+x]", "I + (1 + I)*x"),
+      (
+        "Together[(1+x)^10+1]",
+        "2 + 10*x + 45*x^2 + 120*x^3 + 210*x^4 + 252*x^5 + 210*x^6 + 120*x^7 + 45*x^8 + 10*x^9 + x^10",
+      ),
+      ("Together[a(b+c)+d]", "a*b + a*c + d"),
+      ("Together[-(1+x)^2+y]", "-1 - 2*x - x^2 + y"),
+    ]);
+  }
+
+  #[test]
+  fn solve_keeps_products() {
+    same(&[
+      (
+        "Integrate[Piecewise[{{1, t^2 < 1/4}}, 0.], {t, -1, 1}]",
+        "1.",
+      ),
+      ("Integrate[Piecewise[{{1, t^2 < 1/4}}, 0], {t, -1, 1}]", "1"),
+      ("Integrate[Piecewise[{{1, t^2 < 1/4}}, 2], {t, -1, 1}]", "3"),
+      ("Solve[y - (a+1)^2==0, y]", "{{y -> (1 + a)^2}}"),
+      ("Solve[y - (a+b)^2==0, y]", "{{y -> (a + b)^2}}"),
+      ("Solve[y - (a+1)^3==0, y]", "{{y -> (1 + a)^3}}"),
+      ("Solve[y - (a+1)(a+2)==0, y]", "{{y -> (1 + a)*(2 + a)}}"),
+      ("Solve[y - (a+1)^2 b==0, y]", "{{y -> (1 + a)^2*b}}"),
+      (
+        "Solve[y - (a+1)^2 (a+2)==0, y]",
+        "{{y -> (1 + a)^2*(2 + a)}}",
+      ),
+      ("Solve[y + (a+b)^2==0, y]", "{{y -> -(a + b)^2}}"),
+      ("Solve[y + (a+1)(a+2)==0, y]", "{{y -> -((1 + a)*(2 + a))}}"),
+      ("Solve[y - b(a+1)==0, y]", "{{y -> (1 + a)*b}}"),
+      ("Solve[2y - b(a+1)^2==0, y]", "{{y -> ((1 + a)^2*b)/2}}"),
+      ("Solve[(a+1)^2 - y==0, y]", "{{y -> (1 + a)^2}}"),
+      (
+        "Solve[y - Sin[a](1+Cos[a])==0, y]",
+        "{{y -> (1 + Cos[a])*Sin[a]}}",
+      ),
+      ("Solve[y - (a+a^2)/(1+a)==0, y]", "{{y -> a}}"),
+    ]);
+  }
 }

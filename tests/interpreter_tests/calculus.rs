@@ -41,15 +41,14 @@ mod integrate_piecewise_abs_conditions {
     }
   }
 
-  // A switching condition that is not read off directly (`t^2 < 1/4`)
-  // has a jumping piecewise antiderivative: the integral stays unevaluated
-  // instead of subtracting it at the bounds.
+  // A switching condition that is not read off directly (`t^2 < 1/4`) is
+  // solved for the points where the range splits.
   #[test]
-  fn unsplittable_condition_stays_unevaluated() {
+  fn condition_solved_for_its_switching_points() {
     assert_eq!(
       interpret("Integrate[Piecewise[{{1, t^2 < 1/4}}, 0.], {t, -1, 1}]")
         .unwrap(),
-      "Integrate[Piecewise[{{1, t^2 < 1/4}}, 0.], {t, -1, 1}]"
+      "1."
     );
   }
 }
