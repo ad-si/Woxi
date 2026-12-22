@@ -17,7 +17,7 @@ pub(crate) mod list_operations;
 pub(crate) mod math_functions;
 mod music_functions;
 mod plotting;
-mod polynomial_functions;
+pub(crate) mod polynomial_functions;
 pub(crate) mod precedence_table;
 pub mod predicate_functions;
 mod quantity_functions;

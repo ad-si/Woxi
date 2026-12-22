@@ -2874,10 +2874,9 @@ fn numeric_optimum_part(
   })
 }
 
-/// True iff `expr` contains a machine-precision `Real` leaf.
 /// Whether a machine real appears anywhere in `expr`, constraints (`x + y
 /// == 1.`) included.
-fn contains_machine_real(expr: &Expr) -> bool {
+pub(crate) fn contains_machine_real(expr: &Expr) -> bool {
   match expr {
     Expr::Real(_) => true,
     _ => crate::syntax::expr_children(expr)

@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
+use crate::evaluator::dispatch::polynomial_functions::contains_machine_real;
 use num_traits::{One, Zero};
 
 /// The integer polynomials (coefficients from the constant term up) of a
@@ -2550,6 +2551,11 @@ pub fn laguerre_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  if let Some(value) =
+    inexact_integer_laguerre(n, &Expr::Integer(0), &args[1], args)
+  {
+    return Ok(value);
+  }
   match &args[1] {
     Expr::Integer(x) => {
       let (num, den) =
@@ -2569,7 +2575,6 @@ pub fn laguerre_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Ok(unevaluated("LaguerreL", args))
       }
     }
-    Expr::Real(f) => Ok(Expr::Real(laguerre_eval_f64(n, *f))),
     _ => {
       let expr = laguerre_polynomial_symbolic(n, &args[1]);
       // Evaluate so a monomial argument like `2 x` distributes `(2 x)^k`
@@ -2638,6 +2643,11 @@ fn generalized_laguerre_l_ast(
     }
   };
 
+  let args = [n_expr.clone(), a_expr.clone(), x_expr.clone()];
+  if let Some(value) = inexact_integer_laguerre(n, a_expr, x_expr, &args) {
+    return Ok(value);
+  }
+
   // For integer a, compute exact polynomial via the sum formula
   if let Some(a) = expr_to_i128(a_expr) {
     // L_n^(a)(x) = sum_{k=0}^{n} C(n+a, n-k) * (-1)^k * x^k / k!, each
@@ -2686,22 +2696,7 @@ fn generalized_laguerre_l_ast(
     } else {
       div2(numer, common_denom)
     };
-    return crate::evaluator::evaluate_expr_to_expr(&result);
-  }
-
-  // Numerical fallback only when a or x is an inexact machine number. Exact
-  // rational a with an exact x keeps the exact value via the closed form
-  // below (LaguerreL[3, 1/2, 1/3] = 1189/1296, not the float 0.9174…).
-  let is_inexact = |e: &Expr| {
-    matches!(e, Expr::Real(_) | Expr::BigFloat(_, _))
-      || try_extract_complex_float(e).is_some_and(|(_, im)| im != 0.0)
-  };
-  if (is_inexact(a_expr) || is_inexact(x_expr))
-    && let (Some(af), Some(xf)) =
-      (try_eval_to_f64(a_expr), try_eval_to_f64(x_expr))
-  {
-    let result = generalized_laguerre_f64(n, af, xf);
-    return Ok(Expr::Real(result));
+    return distribute_inexact(&result);
   }
 
   // Symbolic order a: L_n^a(x) = Σ_{k=0}^{n} Binomial[n+a, n-k] (-1)^k x^k / k!.
@@ -2728,26 +2723,87 @@ fn generalized_laguerre_l_ast(
   }
   let scaled = times(vec![n_fact.clone(), plus(sum_terms)]);
   let result = div2(call1("Expand", scaled), n_fact);
-  crate::evaluator::evaluate_expr_to_expr(&result)
+  distribute_inexact(&result)
 }
 
-/// Numerical evaluation of generalized Laguerre polynomial via recurrence
-fn generalized_laguerre_f64(n: usize, a: f64, x: f64) -> f64 {
-  if n == 0 {
-    return 1.0;
+/// The value of `result`, a polynomial over an integer; with inexact
+/// coefficients the denominator goes into them.
+fn distribute_inexact(result: &Expr) -> Result<Expr, InterpreterError> {
+  let value = crate::evaluator::evaluate_expr_to_expr(result)?;
+  if !contains_float(&value) || try_extract_complex_float(&value).is_some() {
+    return Ok(value);
   }
-  if n == 1 {
-    return 1.0 + a - x;
+  let expanded =
+    crate::evaluator::evaluate_function_call_ast("Expand", &[value])?;
+  let Expr::FunctionCall { name, args } = &expanded else {
+    return Ok(expanded);
+  };
+  if name != "Plus" || !contains_machine_real(&expanded) {
+    return Ok(expanded);
   }
-  let mut lm1 = 1.0;
-  let mut l = 1.0 + a - x;
-  for k in 1..n {
-    let kf = k as f64;
-    let next = ((2.0 * kf + 1.0 + a - x) * l - (kf + a) * lm1) / (kf + 1.0);
-    lm1 = l;
-    l = next;
+  let terms = args
+    .iter()
+    .map(|term| match try_eval_to_f64(term) {
+      Some(constant) => Expr::Real(constant),
+      None => term.clone(),
+    })
+    .collect();
+  crate::evaluator::evaluate_expr_to_expr(&plus(terms))
+}
+
+/// `LaguerreL[n, a, x]` (the call `args`) for a nonnegative integer `n` and
+/// numeric `a` and `x`, one of them inexact. The three-term recurrence is
+/// used, as the terms of the explicit polynomial alternate in sign and can
+/// exceed their sum by more than all the digits of the arguments.
+fn inexact_integer_laguerre(
+  n: usize,
+  a: &Expr,
+  x: &Expr,
+  args: &[Expr],
+) -> Option<Expr> {
+  if !contains_float(a) && !contains_float(x) {
+    return None;
   }
-  l
+  let (za, zx) = (try_extract_complex_float(a)?, try_extract_complex_float(x)?);
+  let complex = machine_complex_parts(a).is_some()
+    || machine_complex_parts(x).is_some()
+    || za.1 != 0.0
+    || zx.1 != 0.0;
+  if complex || contains_machine_real(a) || contains_machine_real(x) {
+    let (re, im) = laguerre_recurrence(n, za, zx);
+    if !re.is_finite() || !im.is_finite() {
+      return None;
+    }
+    return Some(if complex {
+      machine_complex_result(re, im)
+    } else {
+      Expr::Real(re)
+    });
+  }
+  let value =
+    crate::functions::math_ast::orthogonal_bigfloat::inexact_orthogonal_value(
+      "LaguerreL",
+      args,
+    )?;
+  // The result loses the digits by which a relative error of `x` grows in
+  // it: Log10[Abs[x L'/L]], with L_n^(a)' = -L_(n-1)^(a+1).
+  let Expr::BigFloat(digits, precision) = &value else {
+    return Some(value);
+  };
+  let slope = if n == 0 {
+    0.0
+  } else {
+    zx.0 * laguerre_recurrence(n - 1, (za.0 + 1.0, 0.0), zx).0
+  };
+  let growth = (slope / laguerre_recurrence(n, za, zx).0).abs().log10();
+  Some(Expr::BigFloat(
+    digits.clone(),
+    if growth.is_finite() {
+      precision - growth.max(0.0)
+    } else {
+      *precision
+    },
+  ))
 }
 
 /// Evaluate L_n(p/q) using recurrence. BigInt throughout: the i128 version
@@ -2773,24 +2829,23 @@ fn laguerre_eval_rational(n: usize, x: (BigInt, BigInt)) -> (BigInt, BigInt) {
   (curr, factorial_big_usize(n) * num_traits::pow::pow(q, n))
 }
 
-/// Evaluate L_n(x) numerically
-fn laguerre_eval_f64(n: usize, x: f64) -> f64 {
-  if n == 0 {
-    return 1.0;
+/// `L_n^(a)(x)` in machine complex numbers by
+/// `(k+1) L_{k+1} = (2k+1+a-x) L_k - (k+a) L_{k-1}`. With real `a` and `x`
+/// the real parts are those of the real recurrence.
+fn laguerre_recurrence(n: usize, a: (f64, f64), x: (f64, f64)) -> (f64, f64) {
+  let mul = |p: (f64, f64), q: (f64, f64)| {
+    (p.0 * q.0 - p.1 * q.1, p.0 * q.1 + p.1 * q.0)
+  };
+  let mut previous = (0.0, 0.0);
+  let mut current = (1.0, 0.0);
+  for k in 0..n {
+    let k = k as f64;
+    let up = mul((2.0 * k + 1.0 + a.0 - x.0, a.1 - x.1), current);
+    let down = mul((k + a.0, a.1), previous);
+    previous = current;
+    current = ((up.0 - down.0) / (k + 1.0), (up.1 - down.1) / (k + 1.0));
   }
-  if n == 1 {
-    return 1.0 - x;
-  }
-
-  let mut lm1 = 1.0;
-  let mut l = 1.0 - x;
-  for k in 1..n {
-    let kf = k as f64;
-    let lnew = ((2.0 * kf + 1.0 - x) * l - kf * lm1) / (kf + 1.0);
-    lm1 = l;
-    l = lnew;
-  }
-  l
+  current
 }
 
 /// Build symbolic Laguerre polynomial L_n(x)

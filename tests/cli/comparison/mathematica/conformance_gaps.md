@@ -5275,6 +5275,14 @@ instead of an exact 0) where wolframscript returns the exact symbolic form.
 Two residual form divergences remain even on the symbolic path:
 `Sqrt[Pi^(-1)]` against `1/Sqrt[Pi]`, and `E^(I k Pi)` against `(-1)^k`.
 
+### `LaguerreL` precision at low degree
+
+`LaguerreL[1, a, x]` with an arbitrary-precision `x` keeps one more digit or
+so than in wolframscript, e.g. `` 1.5`20. `` for `` 1.5`19.477 ``. At higher
+degrees the precisions agree and only hidden guard digits differ. For
+`LaguerreL[30, a, 20.5]` with a symbolic `a`, WL's coefficients are
+cancellation noise.
+
 ### `LaguerreL` with a fractional second argument
 
 Value correct, form divergent: `(105/8 - (105*x)/4 + (21*x^2)/2 - x^3)/6` in

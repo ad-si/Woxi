@@ -166,6 +166,47 @@ pub(crate) fn legendre_p_bigfloat(
   pfq_bigfloat(&[neg_nu, nu1], &[one], &z, bits, rm)
 }
 
+/// `nu` when it is a nonnegative integer small enough for a recurrence over
+/// the degree.
+fn nonnegative_degree(nu: &BigFloat) -> Option<u32> {
+  let v = bigfloat_to_f64_approx(nu)?;
+  (v.fract() == 0.0 && (0.0..=1e5).contains(&v) && nu.int().cmp(nu) == Some(0))
+    .then_some(v as u32)
+}
+
+/// `LaguerreL[n, λ, x]` of integer degree, for every real `λ`, by the
+/// three-term recurrence, with guard bits for what a result smaller than
+/// its predecessors has lost.
+fn laguerre_polynomial_bigfloat(
+  n: u32,
+  lambda: &BigFloat,
+  x: &BigFloat,
+  bits: usize,
+  rm: RoundingMode,
+) -> Option<BigFloat> {
+  with_guard(bits, |wp| {
+    let int = |k: u32| BigFloat::from_u32(k, wp);
+    let (mut previous, mut current) = (int(0), int(1));
+    let mut largest = bf_exp(&current);
+    for k in 0..n {
+      // (k+1) L_{k+1} = (2k+1+λ-x) L_k - (k+λ) L_{k-1}
+      let slope = int(2 * k + 1).add(lambda, wp, rm).sub(x, wp, rm);
+      let next = slope
+        .mul(&current, wp, rm)
+        .sub(&int(k).add(lambda, wp, rm).mul(&previous, wp, rm), wp, rm)
+        .div(&int(k + 1), wp, rm);
+      previous = std::mem::replace(&mut current, next);
+      largest = largest.max(bf_exp(&current));
+    }
+    let lost = if current.is_zero() {
+      0
+    } else {
+      largest - bf_exp(&current)
+    };
+    Some((current, lost))
+  })
+}
+
 /// `LaguerreL[ν, λ, x]` for real arguments (DLMF 18.5.12):
 /// `Γ(ν+λ+1)/(Γ(ν+1) Γ(λ+1)) ₁F₁(−ν; λ+1; x)`.
 pub(crate) fn laguerre_l_bigfloat(
@@ -176,6 +217,9 @@ pub(crate) fn laguerre_l_bigfloat(
   rm: RoundingMode,
   cc: &mut Consts,
 ) -> Option<BigFloat> {
+  if let Some(n) = nonnegative_degree(nu) {
+    return laguerre_polynomial_bigfloat(n, lambda, x, bits, rm);
+  }
   let wp = bits + 64;
   let one = BigFloat::from_i32(1, wp);
   let nu1 = nu.add(&one, wp, rm);

@@ -5969,3 +5969,87 @@ mod erf_between_series_and_tail {
     }
   }
 }
+
+mod laguerre_l_with_inexact_arguments {
+  use super::*;
+
+  #[test]
+  fn integer_order_keeps_its_digits() {
+    for (code, expected) in [
+      ("LaguerreL[60, 3, 65.881]", "-1.3779157943842232*^13"),
+      ("LaguerreL[60, 0, 65.881]", "1.5451894548147031*^13"),
+      ("LaguerreL[40, 3, 20.5]", "-1823.1767368529684"),
+      ("LaguerreL[30, 3, 20.5]", "5862.805805080698"),
+      ("LaguerreL[30, -2, 20.5]", "2318.971763475513"),
+      ("LaguerreL[20, 3, 20.5]", "-2872.2069519320285"),
+      ("LaguerreL[30, -40, 20.5]", "4.5913540397747375*^14"),
+      ("LaguerreL[0, 2, 1.5]", "1."),
+      (
+        "LaguerreL[30, 3, 20.5 + I]",
+        "10718.494872776793 + 556.1186691877384*I",
+      ),
+      (
+        "LaguerreL[30, 20.5 + I]",
+        "-5205.478340433122 + 440.94355993137094*I",
+      ),
+      // Exact arguments stay exact.
+      ("LaguerreL[3, 2, 1/2]", "269/48"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    // The reference has 50 digits; the precision is wolframscript's.
+    for (call, reference, precision) in [
+      (
+        "LaguerreL[60, 3, 65.881`30]",
+        "-13779157943842.22090424628753047725`40",
+        28.7025,
+      ),
+      (
+        "LaguerreL[60, 65.881`30]",
+        "15451894548147.0270383864161865011423`40",
+        28.5723,
+      ),
+      (
+        "LaguerreL[60, 7/2, 65.881`30]",
+        "-13328516365032.6535144216153980976194`40",
+        28.3197,
+      ),
+      (
+        "LaguerreL[10, -3, 2.5`20]",
+        "0.052383967808314732142857`24",
+        19.0866,
+      ),
+      ("LaguerreL[4, 2.5`10, 1.5`20]", "-0.09375`20", 7.96658),
+    ] {
+      clear_state();
+      let code = format!(
+        "With[{{v = {call}}}, {{Abs[v/({reference}) - 1] < 10^-7, \
+         Abs[Precision[v] - {precision}] < 10^-3, \
+         Abs[SetPrecision[v, 40]/({reference}) - 1] < 10^-{precision}}}]"
+      );
+      assert_eq!(interpret(&code).unwrap(), "{True, True, True}", "{call}");
+    }
+  }
+
+  #[test]
+  fn symbolic_argument_has_inexact_coefficients() {
+    for (code, expected) in [
+      (
+        "LaguerreL[3, 2, 1.5 x]",
+        "10. - 15.*x + 5.625*x^2 - 0.5625*x^3",
+      ),
+      (
+        "LaguerreL[3, 2.5, x]",
+        "14.4375 - 12.375*x + 2.75*x^2 - 0.16666666666666666*x^3",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
