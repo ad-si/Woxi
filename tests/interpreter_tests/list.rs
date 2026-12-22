@@ -28880,7 +28880,7 @@ mod infinity_parts {
     let result =
       interpret_with_stdout("NestList[Reverse, Infinity, 3]").unwrap();
     assert_eq!(result.result, "{Infinity, Infinity, Infinity, Infinity}");
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.warnings, Vec::<String>::new());
   }
 
   #[test]

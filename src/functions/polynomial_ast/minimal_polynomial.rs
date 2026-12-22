@@ -3464,6 +3464,28 @@ pub fn expand_algebraic_numbers(e: &Expr) -> Option<Expr> {
   }
 }
 
+/// `n` as `k^2 d` with `d` square-free, by trial division (`None` past
+/// 10^14, where that is too slow).
+fn square_part(n: u128) -> Option<(u128, u128)> {
+  if n == 0 || n > 100_000_000_000_000 {
+    return None;
+  }
+  let (mut k, mut d, mut rest, mut f) = (1u128, 1u128, n, 2u128);
+  while f * f <= rest {
+    let mut e = 0;
+    while rest % f == 0 {
+      rest /= f;
+      e += 1;
+    }
+    k *= f.pow(e / 2);
+    if e % 2 == 1 {
+      d *= f;
+    }
+    f += 1;
+  }
+  Some((k, d * rest))
+}
+
 #[cfg(test)]
 mod eval_poly_rational_tests {
   use super::*;
@@ -3494,26 +3516,4 @@ mod eval_poly_rational_tests {
       num_bigint::BigInt::from(0)
     );
   }
-}
-
-/// `n` as `k^2 d` with `d` square-free, by trial division (`None` past
-/// 10^14, where that is too slow).
-fn square_part(n: u128) -> Option<(u128, u128)> {
-  if n == 0 || n > 100_000_000_000_000 {
-    return None;
-  }
-  let (mut k, mut d, mut rest, mut f) = (1u128, 1u128, n, 2u128);
-  while f * f <= rest {
-    let mut e = 0;
-    while rest % f == 0 {
-      rest /= f;
-      e += 1;
-    }
-    k *= f.pow(e / 2);
-    if e % 2 == 1 {
-      d *= f;
-    }
-    f += 1;
-  }
-  Some((k, d * rest))
 }
