@@ -45,6 +45,27 @@ fn bound_to_count(e: &Expr) -> Option<i128> {
   }
 }
 
+/// The one value an iterator `{i, min, max, 0}` with equal bounds runs
+/// through, with the iterator that visits it, `{i, {min}}`: a zero step
+/// only fails where it would have to get anywhere.
+pub(crate) fn single_value_iterator(items: &[Expr]) -> Option<(Expr, Expr)> {
+  use crate::functions::math_ast::try_eval_to_f64;
+  let [var, min, max, step] = items else {
+    return None;
+  };
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  if try_eval_to_f64(&eval(step)?) != Some(0.0) {
+    return None;
+  }
+  let (min, max) = (eval(min)?, eval(max)?);
+  let gap = eval(&minus2(max, min.clone()))?;
+  if try_eval_to_f64(&gap) != Some(0.0) {
+    return None;
+  }
+  let values = Expr::List(vec![min.clone()].into());
+  Some((Expr::List(vec![var.clone(), values].into()), min))
+}
+
 /// The unevaluated single-iterator `Table[body, iter_spec]`.
 fn table_unevaluated(body: &Expr, iter_spec: &Expr) -> Expr {
   call("Table", vec![body.clone(), iter_spec.clone()])
@@ -104,6 +125,17 @@ pub fn table_evaluate_iterators(iters: &[Expr]) -> Vec<Expr> {
         }
         if let Expr::Identifier(v) = &items[0] {
           bound_vars.push(v.clone());
+        }
+        if !out[1..].iter().any(|b| expr_references_any(b, &earlier))
+          && let Some((single, _)) = single_value_iterator(&out)
+        {
+          return single;
+        }
+        // A range of quantities visits the values Range gives.
+        if out.len() >= 3
+          && let Ok(Some(values)) = quantity_range(&out[1..])
+        {
+          return Expr::List(vec![out[0].clone(), values].into());
         }
         Expr::List(out.into())
       }
@@ -287,6 +319,22 @@ fn table_iterator_failure_message(
             return iterb(iter);
           }
           continue;
+        }
+        // A number or string in the variable's place.
+        if matches!(
+          &items[0],
+          Expr::Integer(_)
+            | Expr::BigInteger(_)
+            | Expr::Real(_)
+            | Expr::BigFloat(..)
+            | Expr::String(_)
+        ) && matches!(name, "Table" | "Do")
+        {
+          return Some(crate::syntax::format_message_with_expr(
+            &format!("{name}::itraw: Raw object "),
+            &items[0],
+            " cannot be used as an iterator.",
+          ));
         }
         // `{i, ...}`: items[0] is the iterator variable (introduced for later
         // iterators). The remaining entries must be a single list, or all
@@ -857,6 +905,44 @@ pub(crate) fn range_step_count(ratio: f64) -> i128 {
   }
 }
 
+/// `Range` over quantities of one dimension, in the unit of the first
+/// (`Range[Quantity[1, "Meters"], Quantity[3, "Meters"]]`), stepping by one
+/// of that unit unless told otherwise. `None` when `args` (`min, max` or
+/// `min, max, step`) are not all quantities or their dimensions differ.
+fn quantity_range(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
+  let unit = |e: &Expr| {
+    crate::functions::quantity_ast::is_quantity(e).map(|(_, u)| u.clone())
+  };
+  let Some(first_unit) = args.first().and_then(unit) else {
+    return Ok(None);
+  };
+  if args.len() < 2 || args.iter().any(|a| unit(a).is_none()) {
+    return Ok(None);
+  }
+  let mut magnitudes = Vec::with_capacity(args.len());
+  for arg in args {
+    let converted = crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast(
+        "UnitConvert",
+        &[arg.clone(), first_unit.clone()],
+      )
+    })?;
+    match crate::functions::quantity_ast::is_quantity(&converted) {
+      Some((magnitude, _)) => magnitudes.push(magnitude.clone()),
+      None => return Ok(None),
+    }
+  }
+  let Expr::List(values) = &range_ast(&magnitudes)? else {
+    return Ok(None);
+  };
+  Ok(Some(Expr::List(
+    values
+      .iter()
+      .map(|v| call("Quantity", vec![v.clone(), first_unit.clone()]))
+      .collect(),
+  )))
+}
+
 /// AST-based Range: generate a range of numbers.
 /// Range[n] -> {1, 2, ..., n}
 /// Range[min, max] -> {min, ..., max}
@@ -880,6 +966,10 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       return Ok(Expr::List(threaded.into()));
     }
+  }
+
+  if let Some(quantities) = quantity_range(args)? {
+    return Ok(quantities);
   }
 
   // A bound past the machine integers, or more elements than a machine
@@ -938,6 +1028,9 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
 
     if step_n == 0 {
+      if crate::evaluator::pattern_matching::expr_equal(&args[0], &args[1]) {
+        return Ok(Expr::List(vec![args[0].clone()].into()));
+      }
       return Ok(range_bounds_failure(args));
     }
 

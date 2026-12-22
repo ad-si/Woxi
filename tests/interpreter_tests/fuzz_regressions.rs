@@ -77,4 +77,69 @@ mod fuzz_regressions {
       ("Sum[i,{i,1,5,0}]", "Sum[i, {i, 1, 5, 0}]"),
     ]);
   }
+
+  #[test]
+  fn iterators_and_products() {
+    same(&[
+      ("Product[i,{i,{1/3,2/3}}]", "2/9"),
+      ("Product[f[i],{i,{a,b}}]", "f[a]*f[b]"),
+      (
+        "Product[i,{i,{10^20,10^30+1}}]",
+        "100000000000000000000000000000100000000000000000000",
+      ),
+      (
+        "Product[2i+1,{i,40}]",
+        "6462013286957625464523030270184970433494674741834234775390625",
+      ),
+      (
+        "Product[2^70+i,{i,3}]",
+        "1645504557321206042163331962006799488660824746493650890437689350",
+      ),
+      ("Product[i,{i,1,2,1/2}]", "3"),
+      ("Product[i,{i,1,5/2}]", "2"),
+      ("Product[i,{i,1/2,5/2}]", "15/8"),
+      ("Product[i+x,{i,1/2,5/2}]", "(1/2 + x)*(3/2 + x)*(5/2 + x)"),
+      ("Product[i,{i,1,5,0}]", "Product[i, {i, 1, 5, 0}]"),
+      ("Product[f[i],{i,1,3,x}]", "Product[f[i], {i, 1, 3, x}]"),
+      ("Product[i,{i,3.5}]", "6"),
+      ("Product[i 1.,{i,10}]", "3.6288*^6"),
+      ("Product[0.1 i,{i,7}]", "0.0005040000000000003"),
+      ("Sum[i,{i,1/2,5/2}]", "9/2"),
+      ("Sum[i,{i,1,5,0}]", "Sum[i, {i, 1, 5, 0}]"),
+      ("Product[i,{i,2,n,2}]", "2^Floor[n/2]*Gamma[1 + Floor[n/2]]"),
+      (
+        "PDF[BinomialDistribution[2000,0.5],1000]",
+        "0.01783901114585432",
+      ),
+      (
+        "PDF[NegativeBinomialDistribution[1000,0.5],1000]",
+        "0.00891950557292716",
+      ),
+      ("Table[i,{i,1,1,0}]", "{1}"),
+      ("Sum[i,{i,1,1,0}]", "1"),
+      ("Sum[i,{i,1,5,0.}]", "Sum[i, {i, 1, 5, 0.}]"),
+      ("Range[1,1,0]", "{1}"),
+      ("Product[i,{i,a,a+3}]", "a*(1 + a)*(2 + a)*(3 + a)"),
+      (
+        r#"Table[i,{i,Quantity[1,"m"],Quantity[3,"m"]}]"#,
+        r#"{Quantity[1, "Meters"], Quantity[2, "Meters"], Quantity[3, "Meters"]}"#,
+      ),
+      (
+        r#"Range[Quantity[1,"m"],Quantity[3,"m"]]"#,
+        r#"{Quantity[1, "Meters"], Quantity[2, "Meters"], Quantity[3, "Meters"]}"#,
+      ),
+    ]);
+  }
+
+  #[test]
+  fn a_zero_step_reports_the_division() {
+    for head in ["Sum", "Product"] {
+      clear_state();
+      let call = format!("{head}[i, {{i, 1, 5, 0}}]");
+      let r = interpret_with_stdout(&call).unwrap();
+      assert_eq!(r.result, call);
+      assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+      assert!(r.warnings[0].contains("Power::infy"), "{:?}", r.warnings);
+    }
+  }
 }

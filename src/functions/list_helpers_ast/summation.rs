@@ -1068,6 +1068,65 @@ fn trivial_iteration(
   Ok(Some(Expr::List(results.into())))
 }
 
+/// What an iterator `{i, min, max, 0}` makes of a `Sum` or `Product`
+/// (`head`): the body at `min` when the bounds agree, else the call as
+/// written, after the division by the step has reported the zero. `None` for
+/// any other iterator.
+fn zero_step_iteration(
+  head: &str,
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let [body, Expr::List(items)] = args else {
+    return Ok(None);
+  };
+  let [Expr::Identifier(var), min, max, step] = items.as_slice() else {
+    return Ok(None);
+  };
+  let step = crate::evaluator::evaluate_expr_to_expr(step)?;
+  let is_zero =
+    matches!(&step, Expr::Integer(0)) || matches!(&step, Expr::Real(0.0));
+  if !is_zero {
+    return Ok(None);
+  }
+  if let Some((_, value)) = single_value_iterator(items) {
+    return crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_index_variable(body, var, &value),
+    )
+    .map(Some);
+  }
+  if crate::functions::math_ast::try_eval_to_f64(min).is_some()
+    && crate::functions::math_ast::try_eval_to_f64(max).is_some()
+  {
+    crate::evaluator::evaluate_expr_to_expr(&pow(step, Expr::Integer(-1)))?;
+  }
+  Ok(Some(unevaluated(head, args)))
+}
+
+/// The body of a `Sum` or `Product` at every value `Table` visits for
+/// `iter_spec`; `None` when Table cannot iterate it.
+fn iteration_terms(
+  body: &Expr,
+  iter_spec: &Expr,
+) -> Result<Option<Vec<Expr>>, InterpreterError> {
+  let terms = crate::quietly(|| {
+    crate::evaluator::evaluate_function_call_ast(
+      "Table",
+      &[Expr::Integer(0), iter_spec.clone()],
+    )
+  })?;
+  if !matches!(terms, Expr::List(_)) {
+    return Ok(None);
+  }
+  let terms = crate::evaluator::evaluate_function_call_ast(
+    "Table",
+    &[body.clone(), iter_spec.clone()],
+  )?;
+  Ok(match &terms {
+    Expr::List(terms) => Some(terms.to_vec()),
+    _ => None,
+  })
+}
+
 /// [`product_ast`] for a call whose factor already had its index-dependent
 /// symbols replaced (see [`sum_ast_expanded`]).
 fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -1081,6 +1140,9 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       return product_ast(&positional);
     }
+  }
+  if let Some(result) = zero_step_iteration("Product", args)? {
+    return Ok(result);
   }
   if args.len() == 1 {
     // Product[{a, b, c}] -> a * b * c
@@ -1194,18 +1256,19 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
             crate::evaluator::evaluate_expr_to_expr(&items[1])?;
           if let Expr::List(list_items) = &evaluated_second {
             // Product[expr, {i, list}] -> iterate over list elements
-            let mut product = 1.0;
-            for item in list_items {
-              let substituted =
-                crate::syntax::substitute_index_variable(body, &var_name, item);
-              let val = crate::evaluator::evaluate_expr_to_expr(&substituted)?;
-              if let Some(n) = expr_to_f64(&val) {
-                product *= n;
-              } else {
-                return Ok(unevaluated("Product", args));
-              }
-            }
-            return Ok(f64_to_expr(product));
+            let values = list_items
+              .iter()
+              .map(|item| {
+                crate::evaluator::evaluate_expr_to_expr(
+                  &crate::syntax::substitute_index_variable(
+                    body, &var_name, item,
+                  ),
+                )
+              })
+              .collect::<Result<Vec<_>, _>>()?;
+            return crate::evaluator::evaluate_function_call_ast(
+              "Times", &values,
+            );
           }
         }
 
@@ -1218,6 +1281,59 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
             _ => None,
           }
         };
+
+        // Bounds a real number of steps apart (`{i, 1/2, 5/2}`, `{i, 3.5}`,
+        // `{i, a, a + 3}`) visit the values Table walks.
+        if bounds.is_none()
+          && let Some(terms) = iteration_terms(body, iter_spec)?
+        {
+          return crate::evaluator::evaluate_function_call_ast("Times", &terms);
+        }
+
+        // A step other than 1 with a symbolic bound: over the index of the
+        // value, `i = min + step (j - 1)`.
+        if bounds.is_none()
+          && let [_, min, max, step] = items.as_slice()
+          && !matches!(step, Expr::Integer(1))
+        {
+          if crate::functions::math_ast::expr_to_rational(step).is_none()
+            || matches!(max, Expr::Identifier(s) if s == "Infinity")
+          {
+            return Ok(unevaluated("Product", args));
+          }
+          let count = crate::evaluator::evaluate_expr_to_expr(&call1(
+            "Floor",
+            call1(
+              "Expand",
+              div2(
+                plus2(minus2(max.clone(), min.clone()), step.clone()),
+                step.clone(),
+              ),
+            ),
+          ))?;
+          let index = crate::evaluator::evaluate_expr_to_expr(&call1(
+            "Expand",
+            plus2(
+              min.clone(),
+              times2(
+                step.clone(),
+                minus2(Expr::Identifier(var_name.clone()), Expr::Integer(1)),
+              ),
+            ),
+          ))?;
+          let factor = crate::evaluator::evaluate_expr_to_expr(
+            &crate::syntax::substitute_index_variable(body, &var_name, &index),
+          )?;
+          let result = product_ast(&[
+            factor,
+            Expr::List(vec![items[0].clone(), count].into()),
+          ])?;
+          if crate::functions::polynomial_ast::contains_var(&result, &var_name)
+          {
+            return Ok(unevaluated("Product", args));
+          }
+          return Ok(result);
+        }
 
         // If bounds are symbolic, try to compute symbolic product
         if bounds.is_none() {
@@ -1560,10 +1676,22 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
         let (min, max) = bounds.unwrap();
 
-        let step = if items.len() >= 4 {
-          expr_to_i128(&items[3]).unwrap_or(1)
-        } else {
-          1
+        let step = match items.get(3) {
+          None => 1,
+          Some(step) => match expr_to_i128(step) {
+            Some(0) => return Ok(unevaluated("Product", args)),
+            Some(step) => step,
+            // A rational step (`{i, 1, 2, 1/2}`) visits the values Table
+            // walks.
+            None => {
+              return match iteration_terms(body, iter_spec)? {
+                Some(terms) => {
+                  crate::evaluator::evaluate_function_call_ast("Times", &terms)
+                }
+                None => Ok(unevaluated("Product", args)),
+              };
+            }
+          },
         };
 
         // Collect evaluated values for each iteration
@@ -1580,35 +1708,7 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
           i += step;
         }
 
-        // Try numeric product first
-        let mut numeric_product = 1.0;
-        let mut all_numeric = true;
-        for val in &values {
-          if let Some(n) = expr_to_f64(val) {
-            numeric_product *= n;
-          } else {
-            all_numeric = false;
-            break;
-          }
-        }
-
-        if all_numeric {
-          return Ok(f64_to_expr(numeric_product));
-        }
-
-        // For symbolic values, build a Times expression
-        if values.is_empty() {
-          return Ok(Expr::Integer(1));
-        }
-        if values.len() == 1 {
-          return Ok(values.into_iter().next().unwrap());
-        }
-        // Fold into nested Times
-        let mut result = values.remove(0);
-        for val in values {
-          result = times2(result, val);
-        }
-        return crate::evaluator::evaluate_expr_to_expr(&result);
+        return crate::evaluator::evaluate_function_call_ast("Times", &values);
       }
       _ => {}
     }
@@ -2499,6 +2599,10 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return sum_ast(&positional);
   }
 
+  if let Some(result) = zero_step_iteration("Sum", args)? {
+    return Ok(result);
+  }
+
   // Indefinite sum: Sum[f[i], i] → ∑_{k=0}^{i-1} f[k] (the antidifference F
   // where F(i+1) - F(i) = f(i), with F(0) = 0).
   // wolframscript: Sum[1, i] = i, Sum[i, i] = ((-1 + i)*i)/2,
@@ -2894,27 +2998,13 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let min_int = expr_to_i128(&items[1]);
         let max_int = expr_to_i128(&items[2]);
         if min_int.is_none() || max_int.is_none() {
-          // Check if bounds are numeric reals
-          let min_f = crate::functions::math_ast::try_eval_to_f64(&items[1]);
-          let max_f = crate::functions::math_ast::try_eval_to_f64(&items[2]);
-          if let (Some(min_val), Some(max_val)) = (min_f, max_f) {
-            // Iterate with step=1, substituting real values
-            let mut terms = Vec::new();
-            let mut i = min_val;
-            while i <= max_val + 1e-10 {
-              let sub_val =
-                if (i - i.round()).abs() < 1e-10 && min_int.is_some() {
-                  Expr::Integer(i.round() as i128)
-                } else {
-                  Expr::Real(i)
-                };
-              let substituted = crate::syntax::substitute_index_variable(
-                body, &var_name, &sub_val,
-              );
-              terms
-                .push(crate::evaluator::evaluate_expr_to_expr(&substituted)?);
-              i += 1.0;
-            }
+          // Numeric bounds: the values Table walks.
+          let numeric =
+            |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e).is_some();
+          if numeric(&items[1])
+            && numeric(&items[2])
+            && let Some(terms) = iteration_terms(body, &args[1])?
+          {
             return plus_all(terms);
           }
         }
