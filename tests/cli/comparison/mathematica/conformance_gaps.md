@@ -15628,3 +15628,20 @@ LinearSolve[{{a, b}, {c, d}}, {a, 1}]
   Wolfram: {(-b + a*d)/(-(b*c) + a*d), (a - a*c)/(-(b*c) + a*d)}
   Woxi:    {(-b + a*d)/(-(b*c) + a*d), (-a + a*c)/(b*c - a*d)}
 ```
+
+## Joint limits: what still differs
+
+```text
+Limit[(Sin[x] - Sin[y])/(x - y), {x, y} -> {0, 0}]
+  Wolfram: 1
+  Woxi:    unevaluated
+Limit[f[x] + y, {x, y} -> {0, 0}]    (an undefined function)
+  Wolfram: f[0]
+  Woxi:    unevaluated
+Limit[x^2, x -> 2, Direction -> "foo"]
+  Wolfram: Limit::ldir, unevaluated
+  Woxi:    4
+Limit[a^n, n -> Infinity]            (a^x gives the other case)
+  Wolfram: ConditionalExpression[0, Log[a] < 0]
+  Woxi:    ConditionalExpression[Infinity, Log[a] > 0]
+```

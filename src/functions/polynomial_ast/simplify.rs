@@ -11652,8 +11652,14 @@ pub fn apply_trig_identities(expr: &Expr) -> Expr {
   }
 
   // Re-combine to simplify (e.g. 1 + 1 → 2)
+  let shorter = result_terms.len() < terms.len();
   let result =
     plus_ast(&result_terms).unwrap_or_else(|_| build_sum(result_terms));
+  // A folded pair may leave one half of the next: `Sin[a]^2 Sin[b]^2 +
+  // Cos[a]^2 Sin[b]^2 + Cos[b]^2`.
+  if shorter && !matches!(&result, Expr::Integer(_)) {
+    return apply_trig_identities(&result);
+  }
   fold_pythagorean_sum(&result).unwrap_or(result)
 }
 
@@ -14975,14 +14981,16 @@ fn try_cos_power_reduction(expr: &Expr) -> Option<Expr> {
 /// `Cos[u]^4 Cos[v]^2 + 2 Cos[u]^2 Cos[v]^2 Sin[u]^2 + Cos[v]^2 Sin[u]^4 +
 /// Sin[v]^2` is `1`.
 fn try_pythagorean_reduction(expr: &Expr) -> Option<Expr> {
-  fn trig_args(e: &Expr, out: &mut Vec<(String, Expr)>) {
+  // The arguments, with whether they are those of hyperbolic functions.
+  fn trig_args(e: &Expr, out: &mut Vec<(String, bool)>) {
     match e {
       Expr::FunctionCall { name, args }
-        if matches!(name.as_str(), "Sin" | "Cos") && args.len() == 1 =>
+        if matches!(name.as_str(), "Sin" | "Cos" | "Sinh" | "Cosh")
+          && args.len() == 1 =>
       {
-        let key = expr_to_string(&args[0]);
-        if !out.iter().any(|(k, _)| *k == key) {
-          out.push((key, args[0].clone()));
+        let entry = (expr_to_string(&args[0]), name.ends_with('h'));
+        if !out.contains(&entry) {
+          out.push(entry);
         }
       }
       Expr::FunctionCall { args, .. } | Expr::List(args) => {
@@ -14996,7 +15004,8 @@ fn try_pythagorean_reduction(expr: &Expr) -> Option<Expr> {
       _ => {}
     }
   }
-  /// Replace `head[arg]^n` (n ≥ 2) by `head[arg]^(n mod 2) (1 - other[arg]^2)^(n/2)`.
+  /// Replace `head[arg]^n` (n ≥ 2) by `head[arg]^(n mod 2) c^(n/2)`, `c`
+  /// being `head[arg]^2` in terms of `other[arg]`.
   fn substitute(e: &Expr, head: &str, other: &str, arg: &str) -> Expr {
     let power = match e {
       Expr::BinaryOp {
@@ -15018,10 +15027,12 @@ fn try_pythagorean_reduction(expr: &Expr) -> Option<Expr> {
       && args.len() == 1
       && expr_to_string(&args[0]) == arg
     {
-      let complement = minus2(
-        Expr::Integer(1),
-        pow2(call1(other, args[0].clone()), Expr::Integer(2)),
-      );
+      let square = pow2(call1(other, args[0].clone()), Expr::Integer(2));
+      let complement = match head {
+        "Cosh" => plus2(Expr::Integer(1), square),
+        "Sinh" => minus2(square, Expr::Integer(1)),
+        _ => minus2(Expr::Integer(1), square),
+      };
       let mut factors = vec![pow2(complement, Expr::Integer(n / 2))];
       if n % 2 == 1 {
         factors.push(base.clone());
@@ -15066,11 +15077,12 @@ fn try_pythagorean_reduction(expr: &Expr) -> Option<Expr> {
   let mut best_c = leaf_count(expr);
   for choice in 0..(1u32 << args.len()) {
     let mut e = expanded.clone();
-    for (i, (key, _)) in args.iter().enumerate() {
-      let (head, other) = if choice & (1 << i) == 0 {
-        ("Sin", "Cos")
-      } else {
-        ("Cos", "Sin")
+    for (i, (key, hyperbolic)) in args.iter().enumerate() {
+      let (head, other) = match (choice & (1 << i) == 0, *hyperbolic) {
+        (true, false) => ("Sin", "Cos"),
+        (false, false) => ("Cos", "Sin"),
+        (true, true) => ("Sinh", "Cosh"),
+        (false, true) => ("Cosh", "Sinh"),
       };
       e = substitute(&e, head, other, key);
     }

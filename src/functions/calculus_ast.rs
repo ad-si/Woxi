@@ -19983,9 +19983,62 @@ thread_local! {
 /// The `Limit` of a user expression: `limit_ast` under its options, with
 /// conditions on the parameters where the limit depends on them.
 pub fn limit_call_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if !valid_limit_specification("Limit", &args[1])
+    || !args[2..].iter().all(|a| {
+      matches!(
+        a,
+        Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
+      )
+    })
+  {
+    return Ok(unevaluated("Limit", args));
+  }
   limit_under_options("Limit", args, |effective, _| {
     conditional_limit_ast(effective)
   })
+}
+
+/// Whether `spec` is `x -> a`, `{x, …} -> {a, …}` or a list of such rules;
+/// `head::lim` or `head::ivar` otherwise.
+fn valid_limit_specification(head: &str, spec: &Expr) -> bool {
+  let malformed = |e: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::lim: Limit specification "),
+      e,
+      " is not of the form x -> x0.",
+    ));
+    false
+  };
+  match spec {
+    Expr::List(specs) if !specs.is_empty() => specs.iter().all(|s| match s {
+      Expr::List(_) => malformed(s),
+      _ => valid_limit_specification(head, s),
+    }),
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => {
+      let vars = match pattern.as_ref() {
+        Expr::List(vars) => {
+          if let Expr::List(points) = replacement.as_ref()
+            && points.len() != vars.len()
+          {
+            return malformed(spec);
+          }
+          vars.to_vec()
+        }
+        var => vec![var.clone()],
+      };
+      match vars.iter().find(|v| is_invalid_variable(v)) {
+        Some(bad) => {
+          emit_invalid_variable(head, bad);
+          false
+        }
+        None => true,
+      }
+    }
+    _ => malformed(spec),
+  }
 }
 
 /// `limit` of `f, x -> a` and maybe a `Direction` under the remaining
@@ -20290,6 +20343,44 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       limits.push(limit_ast(&item_args)?);
     }
     return Ok(Expr::List(limits.into()));
+  }
+  // `{x, y} -> {a, b}`: all variables move at once.
+  if let Some(Expr::Rule {
+    pattern,
+    replacement,
+  }) = args.get(1)
+    && let Expr::List(vars) = pattern.as_ref()
+    && let points = match replacement.as_ref() {
+      Expr::List(points) => points.to_vec(),
+      // One value for all variables.
+      point => vec![point.clone(); vars.len()],
+    }
+    && vars.len() == points.len()
+    && let Some(names) = vars
+      .iter()
+      .map(|v| match v {
+        Expr::Identifier(name) => Some(name.clone()),
+        _ => None,
+      })
+      .collect::<Option<Vec<String>>>()
+  {
+    if let (Some(var), 1) = (vars.first(), vars.len()) {
+      let mut single = args.to_vec();
+      single[1] = rule_expr(var.clone(), points[0].clone());
+      CONDITIONAL_LIMIT.with(|c| c.set(conditional));
+      return limit_ast(&single);
+    }
+    let direction = match args.get(2).and_then(parse_direction) {
+      Some(LimitDirection::FromAbove) => 1,
+      Some(LimitDirection::FromBelow) => -1,
+      _ => 0,
+    };
+    return Ok(
+      crate::functions::limit_multivariate::multivariate_limit(
+        &args[0], &names, &points, direction,
+      )
+      .unwrap_or_else(|| unevaluated("Limit", args)),
+    );
   }
   // `0^t` is a constant on either side of 0, which the strategies, taking
   // values at the point and close to it, would not tell from a singularity.
