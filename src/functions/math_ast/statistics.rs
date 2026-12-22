@@ -737,7 +737,11 @@ pub fn mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               sum += x;
             }
           }
-          return Ok(Expr::Real(sum / items.len() as f64));
+          // A sum past the machine range is taken by `Total` below, which
+          // carries on with arbitrary-precision numbers.
+          if sum.is_finite() {
+            return Ok(Expr::Real(sum / items.len() as f64));
+          }
         }
         // Compute as Total[list] / Length[list]. Total, not Plus[items...]:
         // Plus canonical-sorts its operands, changing the f64 summation
@@ -1260,7 +1264,11 @@ pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             let mean = vals.iter().sum::<f64>() / n;
             let var =
               vals.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
-            return Ok(Expr::Real(var));
+            // Squares past the machine range are left to the general path,
+            // whose arithmetic carries on with arbitrary-precision numbers.
+            if var.is_finite() {
+              return Ok(Expr::Real(var));
+            }
           }
         }
         // Check for list-of-lists → compute column-wise
@@ -1631,6 +1639,7 @@ pub fn standard_deviation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Integer(_)
     | Expr::BigInteger(_)
     | Expr::Real(_)
+    | Expr::BigFloat(..)
     | Expr::Identifier(_)
     | Expr::FunctionCall { .. }
     | Expr::BinaryOp { .. } => {

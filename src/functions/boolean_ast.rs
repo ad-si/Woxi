@@ -1226,9 +1226,21 @@ pub fn equal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut undecided = false;
     for (i, n) in nums.iter().enumerate().skip(1) {
       let v = n.unwrap();
-      if let Some(order) =
-        crate::evaluator::core_eval::precise_ord(&args[0], &args[i])
-      {
+      if let Some(order) = crate::evaluator::core_eval::precise_ord(
+        &args[0], &args[i],
+      )
+      .or_else(|| {
+        // Machine values that overflowed or underflowed cannot tell the
+        // operands apart.
+        (any_real
+          && (!first.is_finite()
+            || !v.is_finite()
+            || (first == 0.0 && v == 0.0)))
+          .then(|| {
+            crate::evaluator::core_eval::big_range_ord(&args[0], &args[i])
+          })
+          .flatten()
+      }) {
         if order.is_ne() {
           return Ok(bool_expr(false));
         }

@@ -613,6 +613,47 @@ fn reliability_distribution_pdf(
 }
 
 pub fn pdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The factors of a density can leave the machine range where the density
+  // itself is an ordinary number (`x^999 E^-x/999!` at 1000), so a machine
+  // value of zero or none is taken again from the exact parameters.
+  if let [Expr::FunctionCall { args: params, .. }, x] = args
+    && params.iter().chain([x]).any(|e| matches!(e, Expr::Real(_)))
+    && params.iter().chain([x]).all(|e| {
+      matches!(e, Expr::Integer(_))
+        || matches!(e, Expr::Real(f) if f.is_finite())
+        || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+    })
+  {
+    match crate::quietly(|| pdf_ast_direct(args)) {
+      Ok(value @ Expr::Real(v)) if v.is_finite() && v != 0.0 => {
+        return Ok(value);
+      }
+      Ok(Expr::Real(_)) => {
+        let exact = crate::quietly(|| {
+          let exact = args
+            .iter()
+            .map(crate::functions::math_ast::numerical::set_precision_exact)
+            .collect::<Vec<_>>();
+          let density = pdf_ast_direct(&exact).ok()?;
+          let value = crate::functions::math_ast::numerical::n_eval_arbitrary(
+            &density, 30.0,
+          )
+          .ok()?;
+          crate::functions::math_ast::try_eval_to_f64(&value)
+        });
+        if let Some(v) = exact
+          && v.is_normal()
+        {
+          return Ok(Expr::Real(v));
+        }
+      }
+      _ => {}
+    }
+  }
+  pdf_ast_direct(args)
+}
+
+fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(dist) = args.first()
     && reject_bad_distribution_params(dist)
   {
@@ -2372,6 +2413,39 @@ fn pdf_binomial(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
         operators: vec![ComparisonOp::Equal],
       };
       return eval(&piecewise(vec![(int(1), cond)], int(0)));
+    }
+  }
+
+  // The powers of a machine probability can underflow where the mass is an
+  // ordinary number (`n = 2000`, `p = 0.5`, `k = 1000`), so they are taken
+  // in arbitrary precision.
+  if let (Expr::Integer(nn), Some(k), Some(pv)) = (
+    &n,
+    crate::functions::math_ast::try_eval_to_f64(&x)
+      .filter(|_| matches!(&x, Expr::Integer(_) | Expr::Real(_))),
+    pv.filter(|_| matches!(&p, Expr::Real(_))),
+  ) && k * pv.ln() + (*nn as f64 - k) * (1.0 - pv).ln()
+    < f64::MIN_POSITIVE.ln()
+  {
+    let k = Expr::Integer(k as i128);
+    let exact_p = call(
+      "SetPrecision",
+      vec![p.clone(), Expr::Identifier("Infinity".into())],
+    );
+    let exact_p = eval(&exact_p)?;
+    let exact_q = eval(&minus2(int(1), exact_p.clone()))?;
+    let mass = times2(
+      call("Binomial", vec![n.clone(), k.clone()]),
+      times2(
+        pow2(exact_p, k.clone()),
+        pow2(exact_q, eval(&minus2(n.clone(), k))?),
+      ),
+    );
+    if let Ok(value) =
+      crate::functions::math_ast::numerical::n_eval_arbitrary(&mass, 30.0)
+      && let Some(v) = crate::functions::math_ast::try_eval_to_f64(&value)
+    {
+      return Ok(Expr::Real(v));
     }
   }
 

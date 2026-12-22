@@ -1862,10 +1862,15 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     let sum = machine_sum(&terms);
-    // Finite machine reals that add up past the machine range promote to an
-    // arbitrary-precision sum rather than overflowing to `Infinity`.
-    if sum.is_infinite() && terms.iter().all(|t| t.to_f64().is_finite()) {
-      return Ok(bigfloat_plus(&flat_args));
+    // Finite numbers that add up past the machine range, or lie past it
+    // themselves (`10^400 + 1.5`), promote to an arbitrary-precision sum
+    // rather than overflowing to `Infinity`.
+    if !sum.is_finite()
+      && flat_args
+        .iter()
+        .all(|a| !matches!(a, Expr::Real(f) if !f.is_finite()))
+    {
+      return Ok(with_machine_overflow_precision(bigfloat_plus(&flat_args)));
     }
     return Ok(Expr::Real(sum));
   }
@@ -1943,6 +1948,8 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // (Plus[0.1, 2 Pi, E] → 9.101467135638632).
     let contagion = has_real_term || has_inexact_zero_imag;
     let mut numerified_tail: Vec<f64> = Vec::new();
+    // The tail's terms whose machine values overflow, as numbers.
+    let mut tail_beyond_range: Vec<Expr> = Vec::new();
     if contagion {
       // Complex numbers keep their places; an insertion sort, as the term
       // order is not strictly transitive on every input, which a library
@@ -1964,6 +1971,13 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       for arg in symbolic_args.drain(..) {
         if let Some(f) = try_eval_to_f64(&arg) {
           // Whole term reduces to a Real (e.g. Pi, E, Sqrt[2]).
+          if f.is_infinite() {
+            tail_beyond_range.push(match &arg {
+              Expr::BigFloat(..) | Expr::Real(_) => arg,
+              _ => super::numerical::n_eval_beyond_machine_range(&arg)
+                .unwrap_or(Expr::Real(f)),
+            });
+          }
           numerified_tail.push(f);
         } else if !is_inexact_imaginary(&arg)
           && crate::functions::predicate_ast::is_numeric_q(&arg)
@@ -2032,7 +2046,35 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // is an imaginary term has no real part to keep.
       let has_real_part =
         has_real_term || has_exact || !numerified_tail.is_empty();
-      if total != 0.0 || has_real_part {
+      let numbers = || {
+        flat_args
+          .iter()
+          .filter(|a| matches!(a, Expr::Real(_)) || expr_to_coeff(a).is_some())
+          .cloned()
+          .chain(
+            numerified_tail
+              .iter()
+              .filter(|f| !f.is_infinite())
+              .map(|f| Expr::Real(*f)),
+          )
+          .chain(tail_beyond_range.iter().cloned())
+          .collect::<Vec<_>>()
+      };
+      if !total.is_finite()
+        && numbers()
+          .iter()
+          .all(|a| !matches!(a, Expr::Real(f) if !f.is_finite()))
+      {
+        // As in the all-numeric fold: finite numbers whose sum lies past
+        // the machine range.
+        let sum = bigfloat_plus(&at_machine_precision(&numbers()));
+        final_args.push(with_machine_overflow_precision(match sum {
+          Expr::BigFloat(..) => sum,
+          // Only exact numbers beside a machine imaginary part.
+          exact => super::numerical::n_eval_beyond_machine_range(&exact)
+            .unwrap_or(exact),
+        }));
+      } else if total != 0.0 || has_real_part {
         final_args.push(Expr::Real(total));
       }
     } else if let Some(total) = bigfloat_total {
@@ -20629,7 +20671,7 @@ fn with_machine_overflow_precision(result: Expr) -> Expr {
     Expr::BigFloat(digits, _) => match digits.parse::<f64>() {
       Ok(f) if f.is_finite() => Expr::Real(f),
       _ => Expr::BigFloat(
-        digits.clone(),
+        super::numerical::round_long_digits(digits),
         super::numerical::MACHINE_OVERFLOW_PRECISION,
       ),
     },

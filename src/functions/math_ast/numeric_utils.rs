@@ -521,6 +521,12 @@ fn is_e_constant(e: &Expr) -> bool {
 }
 
 pub fn try_eval_to_f64(expr: &Expr) -> Option<f64> {
+  // A bare integer rounds directly (to an infinity beyond the machine
+  // range); `N` could not say more about it, only take longer.
+  if let Expr::BigInteger(n) = expr {
+    use num_traits::ToPrimitive;
+    return n.to_f64();
+  }
   // A NaN is no real value: the real formula met a value that is complex
   // (`ArcSin[2]`, `Sqrt[-2]` inside a call) or undefined.
   let machine = try_eval_to_f64_machine(expr).filter(|v| !v.is_nan());

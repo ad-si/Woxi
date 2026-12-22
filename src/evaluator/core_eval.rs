@@ -86,8 +86,8 @@ fn abort_deferred() -> bool {
 /// values both overflow (`1.*^400 > 10^399`) or underflow. Compared in
 /// astro-float; `None` when the machine values decide it or either side is
 /// not a real number.
-fn big_range_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
-  let is_real_number = |e: &Expr| {
+pub(crate) fn big_range_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
+  let is_literal = |e: &Expr| {
     matches!(
       e,
       Expr::Integer(_)
@@ -96,15 +96,57 @@ fn big_range_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
         | Expr::BigFloat(..)
     ) || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
   };
-  if !is_real_number(a)
-    || !is_real_number(b)
-    || !(matches!(a, Expr::BigFloat(..)) || matches!(b, Expr::BigFloat(..)))
-  {
-    return None;
-  }
   let machine = |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e);
   let decided = |v: Option<f64>| v.is_some_and(|x| x.is_finite() && x != 0.0);
-  if decided(machine(a)) && decided(machine(b)) {
+  let (ma, mb) = (machine(a), machine(b));
+  // A finite number whose machine value is not: `10^400`, `Pi*10^400`,
+  // `10^-400`.
+  let out_of_range = |e: &Expr, v: Option<f64>| match v {
+    Some(x) if x.is_infinite() => {
+      is_literal(e) || crate::functions::predicate_ast::is_numeric_q(e)
+    }
+    Some(0.0) => {
+      matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+    }
+    _ => false,
+  };
+  let has_bigfloat =
+    matches!(a, Expr::BigFloat(..)) || matches!(b, Expr::BigFloat(..));
+  let any_out_of_range = out_of_range(a, ma) || out_of_range(b, mb);
+  // Every finite number lies between the infinities (`10^400 < Infinity`),
+  // which its overflowed machine value cannot tell.
+  if any_out_of_range {
+    let infinity = |e: &Expr| {
+      crate::functions::math_ast::try_eval_to_f64_with_infinity(e)
+        .filter(|v| v.is_infinite())
+    };
+    match (out_of_range(a, ma), out_of_range(b, mb)) {
+      (true, false) => {
+        if let Some(v) = infinity(b) {
+          return 0.0.partial_cmp(&v);
+        }
+      }
+      (false, true) => {
+        if let Some(v) = infinity(a) {
+          return v.partial_cmp(&0.0);
+        }
+      }
+      _ => {}
+    }
+  }
+  if !any_out_of_range && !has_bigfloat {
+    return None;
+  }
+  for (e, v) in [(a, ma), (b, mb)] {
+    if !is_literal(e)
+      && !(any_out_of_range
+        && v.is_some()
+        && crate::functions::predicate_ast::is_numeric_q(e))
+    {
+      return None;
+    }
+  }
+  if decided(ma) && decided(mb) {
     return precise_ord(a, b);
   }
   // Numbers of different sign are ordered by it, however far outside
@@ -125,6 +167,32 @@ fn big_range_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
     crate::functions::math_ast::expr_to_bigfloat(a, bits, rm, &mut cc).ok()?;
   let y =
     crate::functions::math_ast::expr_to_bigfloat(b, bits, rm, &mut cc).ok()?;
+  // Inexact numbers that agree up to the last seven bits (or the digits an
+  // arbitrary-precision one commits to) are equal, as in `Equal`.
+  let inexact = |e: &Expr| {
+    crate::functions::math_ast::numeric_utils::contains_inexact_real(e)
+  };
+  if inexact(a) || inexact(b) {
+    let precision = [a, b]
+      .iter()
+      .filter_map(|e| match e {
+        Expr::BigFloat(_, p) => Some(*p),
+        _ => None,
+      })
+      .fold(f64::INFINITY, f64::min);
+    let tolerance = 2f64.powi(-46).max(10f64.powf(-(precision - 1.0).max(0.0)));
+    let larger = if x.abs().cmp(&y.abs()).is_some_and(|c| c < 0) {
+      y.abs()
+    } else {
+      x.abs()
+    };
+    let slack =
+      larger.mul(&astro_float::BigFloat::from_f64(tolerance, bits), bits, rm);
+    let gap = x.sub(&y, bits, rm).abs();
+    if !gap.sub(&slack, bits, rm).is_positive() {
+      return Some(std::cmp::Ordering::Equal);
+    }
+  }
   // By the sign of the difference: astro-float's `cmp` misorders a number
   // this far below 1 against zero.
   let d = x.sub(&y, bits, rm);
@@ -6036,9 +6104,44 @@ fn head_own_value(name: &str) -> Option<String> {
   (new_head != name).then_some(new_head)
 }
 
+/// [`combine_binary_op_pair`], carrying a machine computation that
+/// overflowed on with arbitrary-precision numbers as wolframscript does.
+fn evaluate_binary_op_pair(
+  op: BinaryOperator,
+  left_val: Expr,
+  right_val: Expr,
+) -> Result<Expr, InterpreterError> {
+  let head = match op {
+    BinaryOperator::Plus => "Plus",
+    BinaryOperator::Minus => "Subtract",
+    BinaryOperator::Times => "Times",
+    BinaryOperator::Divide => "Divide",
+    BinaryOperator::Power => "Power",
+    _ => return combine_binary_op_pair(op, left_val, right_val),
+  };
+  // Machine numbers are small, so keeping the operands costs little.
+  let is_machine = |e: &Expr| {
+    matches!(e, Expr::Real(_))
+      || crate::functions::math_ast::numeric_utils::machine_complex_shape(e)
+        .is_some()
+  };
+  let operands = (is_machine(&left_val) || is_machine(&right_val))
+    .then(|| [left_val.clone(), right_val.clone()]);
+  let result = combine_binary_op_pair(op, left_val, right_val)?;
+  Ok(
+    operands
+      .and_then(|operands| {
+        crate::functions::math_ast::numerical::continue_past_machine_range(
+          head, &operands, &result,
+        )
+      })
+      .unwrap_or(result),
+  )
+}
+
 /// Combine two already-evaluated operands of a `BinaryOp` (`Plus`, `Minus`,
 /// `Times`, `Divide`, `Power`, `Alternatives`).
-fn evaluate_binary_op_pair(
+fn combine_binary_op_pair(
   op: BinaryOperator,
   left_val: Expr,
   right_val: Expr,
@@ -6189,7 +6292,12 @@ fn evaluate_binary_op_pair(
         if matches!(&left_val, Expr::Real(_))
           || matches!(&right_val, Expr::Real(_))
         {
-          Ok(Expr::Real(l - r))
+          let difference = l - r;
+          if difference.is_finite() {
+            Ok(Expr::Real(difference))
+          } else {
+            crate::functions::math_ast::subtract_ast(&[left_val, right_val])
+          }
         } else {
           Ok(num_to_expr(l - r))
         }

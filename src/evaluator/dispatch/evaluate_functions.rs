@@ -573,9 +573,15 @@ pub(crate) fn evaluate_function_call_ast(
     }
   }
 
-  stacker::maybe_grow(2 * 1024 * 1024, 4 * 1024 * 1024, || {
+  let result = stacker::maybe_grow(2 * 1024 * 1024, 4 * 1024 * 1024, || {
     evaluate_function_call_ast_inner(name, args)
-  })
+  })?;
+  Ok(
+    crate::functions::math_ast::numerical::continue_past_machine_range(
+      name, args, &result,
+    )
+    .unwrap_or(result),
+  )
 }
 
 /// Switch any large `Expr::List` value in `values` to the shared

@@ -2685,7 +2685,7 @@ fn set_precision_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
 /// (`0.1` → `3602879701896397/36028797018963968`), an arbitrary-precision
 /// one by its digits (`1.5`30` → `3/2`). Complex numbers convert part by
 /// part when the result is evaluated.
-fn set_precision_exact(expr: &Expr) -> Expr {
+pub(crate) fn set_precision_exact(expr: &Expr) -> Expr {
   use num_bigint::BigInt;
   match expr {
     Expr::Real(f) if f.is_finite() => {
@@ -2760,6 +2760,163 @@ pub(crate) fn n_eval_beyond_machine_range(expr: &Expr) -> Option<Expr> {
     Expr::Real(f) if f.is_finite() => Some(value),
     _ => None,
   }
+}
+
+/// A digit string cut to the digits a machine-precision computation past the
+/// machine range carries (128 bits): `10^400 + 1.5` is computed exactly but
+/// has only those.
+pub(crate) fn round_long_digits(digits: &str) -> String {
+  const SIGNIFICANT: usize = 40;
+  let rm = astro_float::RoundingMode::ToEven;
+  let (mantissa, _) = split_compact_digits(digits).unwrap_or((digits, 0));
+  let significant = mantissa
+    .trim_start_matches(['-', '0', '.'])
+    .trim_end_matches(['0', '.']);
+  if significant.len() <= SIGNIFICANT + 1 {
+    return digits.to_string();
+  }
+  with_astro_consts(|cc| {
+    let value = astro_float::BigFloat::parse(
+      digits,
+      astro_float::Radix::Dec,
+      128,
+      rm,
+      cc,
+    );
+    // As many fraction digits as keep `SIGNIFICANT` in total.
+    let leading = bigfloat_log10_abs(&value)?.floor() as i64;
+    bigfloat_to_string(&value, Some(SIGNIFICANT as i64 - 1 - leading), rm, cc)
+      .ok()
+  })
+  .ok()
+  .flatten()
+  .unwrap_or_else(|| digits.to_string())
+}
+
+/// Whether `expr` is a number, real or complex, all of whose parts are
+/// finite.
+fn is_finite_number(expr: &Expr) -> bool {
+  match expr {
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::BigFloat(..) => true,
+    Expr::Real(f) => f.is_finite(),
+    Expr::Identifier(i) => i == "I",
+    Expr::Constant(_) => crate::functions::predicate_ast::is_numeric_q(expr),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Rational" => true,
+      "Plus" | "Times" | "Complex" => args.iter().all(is_finite_number),
+      _ => false,
+    },
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times,
+      left,
+      right,
+    } => is_finite_number(left) && is_finite_number(right),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => is_finite_number(operand),
+    _ => false,
+  }
+}
+
+/// Whether a (real or complex) machine number has a part that left the
+/// machine range.
+fn has_non_finite_part(expr: &Expr) -> bool {
+  match expr {
+    Expr::Real(f) => !f.is_finite(),
+    Expr::FunctionCall { name, args } if name == "Plus" || name == "Times" => {
+      args.iter().any(has_non_finite_part)
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times,
+      left,
+      right,
+    } => has_non_finite_part(left) || has_non_finite_part(right),
+    _ => false,
+  }
+}
+
+/// The value of `head[args]` for a numeric function whose machine
+/// evaluation of finite numbers overflowed on the way. wolframscript
+/// carries such a computation on with arbitrary-precision numbers, so the
+/// call is evaluated again on the exact values of its arguments: a value
+/// inside the machine range comes back as a machine number
+/// (`Abs[1.*^200 + 1.*^200 I]`), one outside of it as a number of machine
+/// precision (`E^(1000. + I)`). `None` when `result` did not overflow or
+/// the arguments are not finite numbers.
+pub(crate) fn continue_past_machine_range(
+  head: &str,
+  args: &[Expr],
+  result: &Expr,
+) -> Option<Expr> {
+  if !has_non_finite_part(result)
+    || !args.iter().all(is_finite_number)
+    || !crate::evaluator::attributes::get_builtin_attributes(head)
+      .contains(crate::evaluator::attributes::Attributes::NumericFunction)
+  {
+    return None;
+  }
+  // The exact call may come back to the machine one: a pole is no overflow.
+  thread_local! {
+    static CONTINUING: std::cell::Cell<bool> =
+      const { std::cell::Cell::new(false) };
+  }
+  if CONTINUING.with(|c| c.replace(true)) {
+    return None;
+  }
+  struct Done;
+  impl Drop for Done {
+    fn drop(&mut self) {
+      CONTINUING.with(|c| c.set(false));
+    }
+  }
+  let _done = Done;
+  let exact = call(head, args.iter().map(set_precision_exact).collect());
+  let machine_part = |part: &Expr| match part {
+    Expr::BigFloat(digits, _) => match digits.parse::<f64>() {
+      Ok(f) if f.is_finite() && (f != 0.0 || part_is_zero(digits)) => {
+        Some(Expr::Real(f))
+      }
+      _ => Some(Expr::BigFloat(digits.clone(), MACHINE_OVERFLOW_PRECISION)),
+    },
+    Expr::Real(f) if f.is_finite() => Some(part.clone()),
+    Expr::Integer(0) => Some(Expr::Real(0.0)),
+    _ => None,
+  };
+  fn part_is_zero(digits: &str) -> bool {
+    crate::functions::math_ast::numeric_utils::bigfloat_digits_are_zero(digits)
+  }
+  let machine_number = |value: &Expr| {
+    if let Some(real) = machine_part(value) {
+      return Some(real);
+    }
+    let (re, im) = bigfloat_complex_parts(value)?;
+    let (re, im) = (machine_part(&re)?, machine_part(&im)?);
+    Some(crate::helpers::plus2(
+      re,
+      crate::helpers::times2(im, crate::helpers::id_expr("I")),
+    ))
+  };
+  crate::push_quiet();
+  let continued = n_eval_arbitrary(&exact, 38.0)
+    .ok()
+    .and_then(|value| machine_number(&value))
+    .or_else(|| {
+      // A function without an arbitrary-precision kernel (`Beta`,
+      // `LucasL`): by its exact value, where that is not itself too large.
+      const LARGEST_EXACT_ARGUMENT: f64 = 1.0e5;
+      let small = |e: &Expr| {
+        crate::functions::math_ast::try_eval_to_f64(e)
+          .is_some_and(|v| v.abs() <= LARGEST_EXACT_ARGUMENT)
+      };
+      if !args.iter().all(small) {
+        return None;
+      }
+      let value = crate::evaluator::evaluate_expr_to_expr(&exact).ok()?;
+      machine_number(&n_eval_arbitrary(&value, 38.0).ok()?)
+    });
+  crate::pop_quiet();
+  continued
 }
 
 thread_local! {
@@ -3587,12 +3744,9 @@ pub fn expr_to_bigfloat(
           value.set_exponent(e + s);
           Ok(value)
         }
-        _ => Ok(BigFloat::parse(
-          &n.to_string(),
-          astro_float::Radix::Dec,
-          bits,
-          rm,
-          cc,
+        // Beyond the exponent range of a BigFloat.
+        _ => Err(InterpreterError::EvaluationError(
+          "integer exceeds the arbitrary-precision range".into(),
         )),
       }
     }
@@ -4189,6 +4343,10 @@ fn complex_bessel_ji_bigfloat(
   ))
   .ok_or_else(fail)?
   .sqrt();
+  // The series needs about |z| terms, each to |z| guard bits.
+  if abs_z > 1e5 {
+    return Err(fail());
+  }
   let wp = bits + 64 + (abs_z * std::f64::consts::LOG2_E).ceil() as usize;
   let (zr, zi) = (zr.add(&BigFloat::from_i32(0, wp), wp, rm), zi);
   let nu_w = nu.add(&BigFloat::from_i32(0, wp), wp, rm);
@@ -13324,12 +13482,10 @@ pub(crate) fn complex_bigfloat_with_accuracies(
   let part = |value: &astro_float::BigFloat,
               accuracy: f64,
               cc: &mut astro_float::Consts| {
-    let magnitude = bigfloat_to_f64_approx(value).map_or(0.0, f64::abs);
-    let precision = if magnitude > 0.0 {
-      accuracy + magnitude.log10()
-    } else {
-      0.0
-    };
+    // From the exponent, as the value may lie outside the machine range
+    // (`N[E^(1000 + I), 20]`).
+    let precision =
+      bigfloat_log10_abs(value).map_or(0.0, |magnitude| accuracy + magnitude);
     if precision <= 0.0 {
       return Ok(Expr::BigFloat("0".into(), accuracy));
     }
