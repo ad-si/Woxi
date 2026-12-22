@@ -10931,6 +10931,9 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
   if let Some(reduced) = try_double_angle_quotient_product(expr) {
     return reduced;
   }
+  if let Some(reduced) = fold_pythagorean_sum(expr) {
+    return simplify_expr(&reduced);
+  }
   match expr {
     Expr::Integer(_)
     | Expr::Real(_)
@@ -11574,6 +11577,27 @@ pub fn apply_trig_identities(expr: &Expr) -> Expr {
         if let Some((coeff_j, arg_j, head_j)) = extract_trig_squared(&terms[j])
           && expr_to_string(&arg_i) == expr_to_string(&arg_j)
         {
+          // `τ G² - σ F² = 1` for the other pairs (`Sec[x]^2 - Tan[x]^2`).
+          let pair = PYTHAGOREAN_RELATIONS.iter().find_map(|r| {
+            let (g, f) = if (r.0, r.2) == (head_i.as_str(), head_j.as_str()) {
+              (&coeff_i, &coeff_j)
+            } else if (r.0, r.2) == (head_j.as_str(), head_i.as_str()) {
+              (&coeff_j, &coeff_i)
+            } else {
+              return None;
+            };
+            Some((r, g, f))
+          });
+          if let Some((&(_, tau, _, sigma), g, f)) = pair
+            && let Ok(value) = times_ast(&[Expr::Integer(tau), g.clone()])
+            && let Ok(other) = times_ast(&[Expr::Integer(-sigma), f.clone()])
+            && expr_to_string(&value) == expr_to_string(&other)
+          {
+            result_terms.push(value);
+            used[i] = true;
+            used[j] = true;
+            break;
+          }
           let is_sincos = matches!(
             (head_i.as_str(), head_j.as_str()),
             ("Sin", "Cos") | ("Cos", "Sin")
@@ -11585,6 +11609,17 @@ pub fn apply_trig_identities(expr: &Expr) -> Expr {
           // Sin[x]^2 + Cos[x]^2 = 1: equal coefficients collapse to the coeff.
           if is_sincos && expr_to_string(&coeff_i) == expr_to_string(&coeff_j) {
             result_terms.push(coeff_i.clone());
+            used[i] = true;
+            used[j] = true;
+            break;
+          }
+          // Cosh[x]^2 + Sinh[x]^2 = Cosh[2 x].
+          if is_coshsinh && expr_to_string(&coeff_i) == expr_to_string(&coeff_j)
+          {
+            result_terms.push(times2(
+              coeff_i.clone(),
+              call1("Cosh", times2(Expr::Integer(2), arg_i.clone())),
+            ));
             used[i] = true;
             used[j] = true;
             break;
@@ -11613,15 +11648,127 @@ pub fn apply_trig_identities(expr: &Expr) -> Expr {
 
   if result_terms.len() == terms.len() && !products_changed {
     // No simplification happened
-    return expr.clone();
+    return fold_pythagorean_sum(expr).unwrap_or_else(|| expr.clone());
   }
 
   // Re-combine to simplify (e.g. 1 + 1 → 2)
-  if let Ok(result) = plus_ast(&result_terms) {
-    result
-  } else {
-    build_sum(result_terms)
+  let result =
+    plus_ast(&result_terms).unwrap_or_else(|_| build_sum(result_terms));
+  fold_pythagorean_sum(&result).unwrap_or(result)
+}
+
+/// The relations `τ G² = 1 + σ F²` between the squares of two functions of
+/// one argument, as `(G, τ, F, σ)`.
+const PYTHAGOREAN_RELATIONS: [(&str, i128, &str, i128); 12] = [
+  ("Cos", 1, "Sin", -1),
+  ("Sin", 1, "Cos", -1),
+  ("Sec", 1, "Tan", 1),
+  ("Tan", -1, "Sec", -1),
+  ("Csc", 1, "Cot", 1),
+  ("Cot", -1, "Csc", -1),
+  ("Cosh", 1, "Sinh", 1),
+  ("Sinh", -1, "Cosh", -1),
+  ("Sech", 1, "Tanh", -1),
+  ("Tanh", 1, "Sech", -1),
+  ("Csch", -1, "Coth", -1),
+  ("Coth", 1, "Csch", 1),
+];
+
+/// A sum of two terms `m + σ m F[x]^2` as the one term `τ m G[x]^2`
+/// (`a - a Sin[x]^2` is `a Cos[x]^2`, `Tan[x] + Tan[x]^3` is
+/// `Sec[x]^2 Tan[x]`), or `±(m - 2 m Sin[x]^2)` and its relatives as the
+/// double angle. A longer sum is left alone, as wolframscript leaves
+/// `1 + x - Sin[x]^2`.
+fn fold_pythagorean_sum(expr: &Expr) -> Option<Expr> {
+  let terms = collect_additive_terms(expr);
+  let [a, b] = terms.as_slice() else {
+    return None;
+  };
+  let evaluated = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  for (rest, squared) in [(a, b), (b, a)] {
+    for (head, arg) in squared_function_factors(squared) {
+      let function = |name: &str| call1(name, arg.clone());
+      let square = |name: &str| pow2(function(name), Expr::Integer(2));
+      // `squared / F²`, the multiplier `m` up to its sign.
+      let Some(multiplier) = evaluated(times2(
+        squared.clone(),
+        pow2(function(&head), Expr::Integer(-2)),
+      )) else {
+        continue;
+      };
+      let is_multiple = |k: i128| {
+        evaluated(plus2(
+          rest.clone(),
+          times2(Expr::Integer(-k), multiplier.clone()),
+        ))
+        .is_some_and(|gap| matches!(gap, Expr::Integer(0)))
+      };
+      if let Some(&(g, tau, _, sigma)) =
+        PYTHAGOREAN_RELATIONS.iter().find(|(_, _, f, _)| *f == head)
+        && is_multiple(sigma)
+      {
+        return evaluated(times(vec![
+          Expr::Integer(sigma * tau),
+          multiplier,
+          square(g),
+        ]));
+      }
+      // `1 - 2 Sin² = Cos[2 x]`, `2 Cos² - 1 = Cos[2 x]` and the hyperbolic
+      // ones: the constant is ∓ half the coefficient of the square.
+      let (double, sign) = match head.as_str() {
+        "Sin" => ("Cos", -1),
+        "Cos" => ("Cos", 1),
+        "Sinh" => ("Cosh", 1),
+        "Cosh" => ("Cosh", 1),
+        _ => continue,
+      };
+      let constant_sign = if head == "Sinh" { 1 } else { -1 };
+      let Some(half) = evaluated(div2(multiplier.clone(), Expr::Integer(2)))
+      else {
+        continue;
+      };
+      let gap = evaluated(plus2(
+        rest.clone(),
+        times2(Expr::Integer(-constant_sign), half.clone()),
+      ));
+      if matches!(gap, Some(Expr::Integer(0))) {
+        return evaluated(times(vec![
+          Expr::Integer(sign),
+          half,
+          call1(double, times2(Expr::Integer(2), arg.clone())),
+        ]));
+      }
+    }
   }
+  None
+}
+
+/// The trigonometric and hyperbolic functions a term holds to an integer
+/// power of at least 2, with their arguments.
+fn squared_function_factors(term: &Expr) -> Vec<(String, Expr)> {
+  let term = match term {
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => operand,
+    other => other,
+  };
+  collect_multiplicative_factors(term)
+    .iter()
+    .filter_map(|factor| {
+      let (base, exponent) = extract_base_exp(factor);
+      match (&base, &exponent) {
+        (Expr::FunctionCall { name, args }, Expr::Integer(n))
+          if *n >= 2
+            && args.len() == 1
+            && PYTHAGOREAN_RELATIONS.iter().any(|r| r.0 == name) =>
+        {
+          Some((name.clone(), args[0].clone()))
+        }
+        _ => None,
+      }
+    })
+    .collect()
 }
 
 /// Try to extract (coefficient, argument, head) from a term like
@@ -11690,7 +11837,7 @@ fn match_trig_squared(expr: &Expr) -> Option<(&str, Expr)> {
     return None;
   }
   if let Expr::FunctionCall { name, args } = base
-    && matches!(name.as_str(), "Sin" | "Cos" | "Cosh" | "Sinh")
+    && PYTHAGOREAN_RELATIONS.iter().any(|r| r.0 == name)
     && args.len() == 1
   {
     return Some((name.as_str(), args[0].clone()));

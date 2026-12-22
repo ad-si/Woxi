@@ -411,10 +411,10 @@ pub fn resolve_character_tests(
     let class = if chars.is_empty() {
       "[^\\s\\S]".to_string()
     } else {
-      let class: String = chars
-        .iter()
-        .map(|c| format!("\\x{{{:X}}}", *c as u32))
-        .collect();
+      let mut class = String::new();
+      for c in chars {
+        class.push_str(&format!("\\x{{{:X}}}", *c as u32));
+      }
       format!("(?-i:[{class}])")
     };
     Expr::PatternTest {

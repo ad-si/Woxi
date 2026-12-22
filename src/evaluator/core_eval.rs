@@ -138,11 +138,11 @@ pub(crate) fn big_range_ord(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
     return None;
   }
   for (e, v) in [(a, ma), (b, mb)] {
-    if !is_literal(e)
-      && !(any_out_of_range
+    let comparable = is_literal(e)
+      || any_out_of_range
         && v.is_some()
-        && crate::functions::predicate_ast::is_numeric_q(e))
-    {
+        && crate::functions::predicate_ast::is_numeric_q(e);
+    if !comparable {
       return None;
     }
   }

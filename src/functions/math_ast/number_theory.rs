@@ -867,7 +867,8 @@ pub fn factorial2_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let numer = BigInt::from(if (-n + 1) % 4 == 0 { -1 } else { 1 });
         return Ok(make_rational_expr(&numer, &denom));
       }
-      return Ok(unevaluated("Factorial2", args));
+      // The poles of Gamma[n/2 + 1].
+      return Ok(id_expr("ComplexInfinity"));
     }
     if n == -1 || n == 0 {
       return Ok(Expr::Integer(1));
@@ -879,7 +880,12 @@ pub fn factorial2_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       i -= 2;
     }
     Ok(bigint_to_expr(result))
+  } else if matches!(&args[0], Expr::Identifier(s) if s == "Infinity") {
+    Ok(args[0].clone())
   } else if let Some((x, bf_prec)) = factorial2_extract_real(&args[0]) {
+    if x < 0.0 && x % 2.0 == 0.0 {
+      return Ok(id_expr("ComplexInfinity"));
+    }
     // Real argument: evaluate via the analytic continuation used by
     // Wolfram. For all real x:
     //   x!! = 2^(x/2 + (1 - Cos[π x])/4) * Gamma[x/2 + 1]
@@ -1764,6 +1770,22 @@ pub fn catalan_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let val = 4.0_f64.powf(z) * gamma_fn(z + 0.5)
       / (std::f64::consts::PI.sqrt() * gamma_fn(z + 2.0));
     return Ok(Expr::Real(val));
+  }
+
+  // A half-integer reaches Gamma values with a closed form
+  // (`CatalanNumber[1/2]` is `8/(3 Pi)`), or the poles of Gamma[n + 1/2].
+  if let Expr::FunctionCall { name, args: parts } = &args[0]
+    && name == "Rational"
+    && let [Expr::Integer(_), Expr::Integer(2)] = parts.as_slice()
+  {
+    let gamma = |shift: Expr| call1("Gamma", plus2(args[0].clone(), shift));
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      times2(
+        pow(Expr::Integer(4), args[0].clone()),
+        gamma(make_rational(1, 2)),
+      ),
+      times2(call1("Sqrt", id_expr("Pi")), gamma(Expr::Integer(2))),
+    ));
   }
 
   let n = match expr_to_i128(&args[0]) {

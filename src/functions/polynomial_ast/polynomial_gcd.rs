@@ -95,6 +95,12 @@ pub fn polynomial_gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // With a modulus, compute the GCD over the field GF(p).
   if let Some(p) = modulus {
+    if var_list.len() > 1 {
+      return Ok(
+        multivariate_gcd_mod(&polys, &var_list, p)
+          .unwrap_or_else(|| unevaluated("PolynomialGCD", args)),
+      );
+    }
     return polynomial_gcd_mod(&polys, var, p);
   }
 
@@ -187,6 +193,281 @@ pub(super) fn extract_modulus_option(opt: &Expr) -> Option<i128> {
       .filter(|&m| m > 1);
   }
   None
+}
+
+/// A polynomial in several variables over GF(p): the nonzero coefficients by
+/// exponent vector.
+type ModPoly = std::collections::BTreeMap<Vec<u32>, i128>;
+
+fn mod_poly_mul(a: &ModPoly, b: &ModPoly, p: i128) -> ModPoly {
+  let mut out = ModPoly::new();
+  for (ea, ca) in a {
+    for (eb, cb) in b {
+      let e: Vec<u32> = ea.iter().zip(eb).map(|(x, y)| x + y).collect();
+      let c = out.entry(e).or_insert(0);
+      *c = (*c + ca * cb) % p;
+    }
+  }
+  out.retain(|_, c| *c != 0);
+  out
+}
+
+/// `a + factor * b`.
+fn mod_poly_add(a: &ModPoly, factor: i128, b: &ModPoly, p: i128) -> ModPoly {
+  let mut out = a.clone();
+  for (e, cb) in b {
+    let c = out.entry(e.clone()).or_insert(0);
+    *c = mod_norm(*c + mod_norm(factor, p) * cb, p);
+  }
+  out.retain(|_, c| *c != 0);
+  out
+}
+
+/// `poly` as a [`ModPoly`] in `vars`; `None` for anything but sums, products
+/// and non-negative integer powers of them and rationals invertible mod `p`.
+fn expr_to_mod_poly(poly: &Expr, vars: &[String], p: i128) -> Option<ModPoly> {
+  if let Some(c) = coeffs_mod_direct(poly, "", p)
+    && c.len() == 1
+  {
+    let mut out = ModPoly::new();
+    if c[0] != 0 {
+      out.insert(vec![0; vars.len()], c[0]);
+    }
+    return Some(out);
+  }
+  let sum = |a: &Expr, sign: i128, b: &Expr| {
+    let (a, b) = (expr_to_mod_poly(a, vars, p)?, expr_to_mod_poly(b, vars, p)?);
+    Some(mod_poly_add(&a, sign, &b, p))
+  };
+  let power = |base: &Expr, exponent: &Expr| {
+    let Expr::Integer(k @ 0..=1000) = exponent else {
+      return None;
+    };
+    let base = expr_to_mod_poly(base, vars, p)?;
+    let mut out = ModPoly::from([(vec![0; vars.len()], 1)]);
+    for _ in 0..*k {
+      out = mod_poly_mul(&out, &base, p);
+    }
+    Some(out)
+  };
+  match poly {
+    Expr::Identifier(name) => {
+      let i = vars.iter().position(|v| v == name)?;
+      let mut e = vec![0; vars.len()];
+      e[i] = 1;
+      Some(ModPoly::from([(e, 1)]))
+    }
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => Some(mod_poly_add(
+      &ModPoly::new(),
+      -1,
+      &expr_to_mod_poly(operand, vars, p)?,
+      p,
+    )),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Plus" => args.iter().try_fold(ModPoly::new(), |acc, a| {
+        Some(mod_poly_add(&acc, 1, &expr_to_mod_poly(a, vars, p)?, p))
+      }),
+      "Times" => args
+        .iter()
+        .try_fold(ModPoly::from([(vec![0; vars.len()], 1)]), |acc, a| {
+          Some(mod_poly_mul(&acc, &expr_to_mod_poly(a, vars, p)?, p))
+        }),
+      "Power" if args.len() == 2 => power(&args[0], &args[1]),
+      _ => None,
+    },
+    Expr::BinaryOp { op, left, right } => match op {
+      BinaryOperator::Plus => sum(left, 1, right),
+      BinaryOperator::Minus => sum(left, -1, right),
+      BinaryOperator::Times => Some(mod_poly_mul(
+        &expr_to_mod_poly(left, vars, p)?,
+        &expr_to_mod_poly(right, vars, p)?,
+        p,
+      )),
+      BinaryOperator::Divide => {
+        let inverse = coeffs_mod_direct(right, "", p)?;
+        let [c] = inverse.as_slice() else {
+          return None;
+        };
+        if *c == 0 {
+          return None;
+        }
+        let numerator = expr_to_mod_poly(left, vars, p)?;
+        Some(mod_poly_add(&ModPoly::new(), mod_inv(*c, p), &numerator, p))
+      }
+      BinaryOperator::Power => power(left, right),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// `a / b` where `b` divides `a`.
+fn mod_poly_div_exact(a: &ModPoly, b: &ModPoly, p: i128) -> Option<ModPoly> {
+  let (lead, lead_coeff) = b.last_key_value()?;
+  let inverse = mod_inv(*lead_coeff, p);
+  let (mut rest, mut quotient) = (a.clone(), ModPoly::new());
+  while let Some((e, c)) = rest.last_key_value() {
+    let shift: Option<Vec<u32>> =
+      e.iter().zip(lead).map(|(x, y)| x.checked_sub(*y)).collect();
+    let term = ModPoly::from([(shift?, c * inverse % p)]);
+    rest = mod_poly_add(&rest, -1, &mod_poly_mul(&term, b, p), p);
+    quotient.extend(term);
+  }
+  Some(quotient)
+}
+
+/// The coefficients of `a` by its power of variable `v`, highest first.
+fn mod_poly_coefficients(a: &ModPoly, v: usize) -> Vec<(u32, ModPoly)> {
+  let mut by_power: std::collections::BTreeMap<u32, ModPoly> =
+    std::collections::BTreeMap::new();
+  for (e, c) in a {
+    let mut rest = e.clone();
+    let k = std::mem::take(&mut rest[v]);
+    by_power.entry(k).or_default().insert(rest, *c);
+  }
+  by_power.into_iter().rev().collect()
+}
+
+/// The gcd of two polynomials in the variables from `v` on, by primitive
+/// remainder sequences: contents by recursion on the later variables.
+fn mod_poly_gcd(
+  a: &ModPoly,
+  b: &ModPoly,
+  v: usize,
+  vars: usize,
+  p: i128,
+) -> Option<ModPoly> {
+  if a.is_empty() || b.is_empty() {
+    return Some(if a.is_empty() { b.clone() } else { a.clone() });
+  }
+  if v == vars {
+    return Some(ModPoly::from([(vec![0; vars], 1)]));
+  }
+  let content = |poly: &ModPoly| {
+    mod_poly_coefficients(poly, v)
+      .iter()
+      .try_fold(ModPoly::new(), |acc, (_, c)| {
+        mod_poly_gcd(&acc, c, v + 1, vars, p)
+      })
+  };
+  let (content_a, content_b) = (content(a)?, content(b)?);
+  let shared = mod_poly_gcd(&content_a, &content_b, v + 1, vars, p)?;
+  let mut a = mod_poly_div_exact(a, &content_a, p)?;
+  let mut b = mod_poly_div_exact(b, &content_b, p)?;
+  while !b.is_empty() {
+    crate::evaluator::check_limits().ok()?;
+    let (degree_b, lead_b) = mod_poly_coefficients(&b, v).swap_remove(0);
+    let mut rest = a;
+    while let Some((degree, lead)) =
+      mod_poly_coefficients(&rest, v).into_iter().next()
+    {
+      if degree < degree_b {
+        break;
+      }
+      let mut shift = vec![0; vars];
+      shift[v] = degree - degree_b;
+      let factor = mod_poly_mul(&lead, &ModPoly::from([(shift, 1)]), p);
+      rest = mod_poly_add(
+        &mod_poly_mul(&rest, &lead_b, p),
+        -1,
+        &mod_poly_mul(&b, &factor, p),
+        p,
+      );
+    }
+    a = b;
+    b = if rest.is_empty() {
+      rest
+    } else {
+      mod_poly_div_exact(&rest, &content(&rest)?, p)?
+    };
+  }
+  Some(mod_poly_mul(&a, &shared, p))
+}
+
+/// PolynomialGCD over GF(p) in several variables. Factors the arguments
+/// visibly share come out as written; the gcd of what is left is monic in
+/// the lexicographic order of the variables.
+fn multivariate_gcd_mod(
+  polys: &[Expr],
+  vars: &[String],
+  p: i128,
+) -> Option<Expr> {
+  if !(2..1 << 62).contains(&p) {
+    return None;
+  }
+  // The arguments as factors with their powers.
+  let mut factored: Vec<Vec<(Expr, i128)>> = polys
+    .iter()
+    .map(|poly| {
+      super::together::flatten_times_args(std::slice::from_ref(poly))
+        .into_iter()
+        .map(|factor| match extract_base_and_exp(&factor) {
+          (base, Expr::Integer(k)) if k > 0 => (base, k),
+          _ => (factor, 1),
+        })
+        .collect()
+    })
+    .collect();
+  let mut result = Vec::new();
+  for (base, power) in factored[0].clone() {
+    let mut names = std::collections::HashSet::new();
+    collect_variables(&base, &mut names);
+    if names.is_empty() {
+      continue;
+    }
+    let key = expr_to_string(&base);
+    let find = |f: &[(Expr, i128)]| {
+      f.iter()
+        .position(|(b, k)| *k > 0 && expr_to_string(b) == key)
+    };
+    let Some(places) =
+      factored.iter().map(|f| find(f)).collect::<Option<Vec<_>>>()
+    else {
+      continue;
+    };
+    let common = factored
+      .iter()
+      .zip(&places)
+      .map(|(f, &i)| f[i].1)
+      .min()?
+      .min(power);
+    for (f, &i) in factored.iter_mut().zip(&places) {
+      f[i].1 -= common;
+    }
+    result.push(pow(base, Expr::Integer(common)));
+  }
+  let mut gcd = ModPoly::new();
+  for factors in &factored {
+    let product = factors.iter().map(|(base, k)| {
+      expr_to_mod_poly(&pow(base.clone(), Expr::Integer(*k)), vars, p)
+    });
+    let mut poly = ModPoly::from([(vec![0; vars.len()], 1)]);
+    for factor in product {
+      poly = mod_poly_mul(&poly, &factor?, p);
+    }
+    gcd = mod_poly_gcd(&gcd, &poly, 0, vars.len(), p)?;
+  }
+  if let Some((_, lead)) = gcd.last_key_value() {
+    gcd = mod_poly_add(&ModPoly::new(), mod_inv(*lead, p), &gcd, p);
+  }
+  let terms = gcd
+    .iter()
+    .map(|(e, c)| {
+      let mut factors = vec![Expr::Integer(*c)];
+      factors.extend(
+        vars
+          .iter()
+          .zip(e)
+          .map(|(v, k)| pow(id_expr(v), Expr::Integer(i128::from(*k)))),
+      );
+      call("Times", factors)
+    })
+    .collect();
+  result.push(call("Plus", terms));
+  crate::evaluator::evaluate_expr_to_expr(&call("Times", result)).ok()
 }
 
 /// PolynomialGCD over GF(p): fold the pairwise modular GCD of the coefficient

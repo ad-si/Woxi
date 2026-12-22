@@ -283,6 +283,38 @@ mod fuzz_regressions {
   }
 
   #[test]
+  fn join_and_clip_report_unusable_arguments() {
+    reports(
+      "Join[{f[a]}, {g[b]}, 2]",
+      "Join[{f[a]}, {g[b]}, 2]",
+      &[
+        "Join::headsd: Expression {g[b]} at position 2 is expected to have head f for all expressions at level 2.",
+      ],
+    );
+    reports(
+      "Join[{}, {{a}}, 2]",
+      "Join[{}, {{a}}, 2]",
+      &[
+        "Join::normal1: Expression {} at position 1 is expected to have nonatomic subexpression at level 2.",
+      ],
+    );
+    reports(
+      "Join[<|a -> 1|>, {b -> 3}]",
+      "Join[<|a -> 1|>, {b -> 3}]",
+      &[
+        "Join::incpt: Incompatible elements in Join[<|a -> 1|>, {b -> 3}] cannot be joined.",
+      ],
+    );
+    reports(
+      "Clip[{a, f[I]}, {0, 1}]",
+      "Clip[{a, f[I]}, {0, 1}]",
+      &[
+        "Clip::ncompl: Symbolic or noncomplex numerical arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
   fn a_zero_step_reports_the_division() {
     for head in ["Sum", "Product"] {
       clear_state();
@@ -292,5 +324,152 @@ mod fuzz_regressions {
       assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
       assert!(r.warnings[0].contains("Power::infy"), "{:?}", r.warnings);
     }
+  }
+
+  #[test]
+  fn simplify_applies_the_pythagorean_relations() {
+    same(&[
+      ("Simplify[1-Sin[x]^2]", "Cos[x]^2"),
+      ("Simplify[1-Cos[x]^2]", "Sin[x]^2"),
+      ("Simplify[Cos[x]^2-1]", "-Sin[x]^2"),
+      ("Simplify[Sin[x]^2-1]", "-Cos[x]^2"),
+      ("Simplify[Sec[x]^2-1]", "Tan[x]^2"),
+      ("Simplify[Csc[x]^2-1]", "Cot[x]^2"),
+      ("Simplify[1-Sec[x]^2]", "-Tan[x]^2"),
+      ("Simplify[1-Csc[x]^2]", "-Cot[x]^2"),
+      ("Simplify[-1-Tan[x]^2]", "-Sec[x]^2"),
+      ("Simplify[2-2Sin[x]^2]", "2*Cos[x]^2"),
+      ("Simplify[a-a Sin[x]^2]", "a*Cos[x]^2"),
+      ("Simplify[1+Sinh[x]^2]", "Cosh[x]^2"),
+      ("Simplify[Cosh[x]^2-1]", "Sinh[x]^2"),
+      ("Simplify[1-Cosh[x]^2]", "-Sinh[x]^2"),
+      ("Simplify[Coth[x]^2-1]", "Csch[x]^2"),
+      ("Simplify[1-Coth[x]^2]", "-Csch[x]^2"),
+      ("Simplify[Tanh[x]^2-1]", "-Sech[x]^2"),
+      ("Simplify[1-Sech[x]^2]", "Tanh[x]^2"),
+      ("Simplify[1+Csch[x]^2]", "Coth[x]^2"),
+      ("Simplify[Csc[x]^2-Cot[x]^2]", "1"),
+      ("Simplify[Tan[x]^2-Sec[x]^2]", "-1"),
+      ("Simplify[Tanh[x]^2+Sech[x]^2]", "1"),
+      ("Simplify[Coth[x]^2-Csch[x]^2]", "1"),
+      ("Simplify[Sin[x]^2/(1-Cos[x]^2)]", "1"),
+      ("Simplify[Sin[x]^2/(1-Sin[x]^2)]", "Tan[x]^2"),
+      ("Simplify[(1-Sin[x]^2)/Cos[x]]", "Cos[x]"),
+      ("Simplify[Sqrt[1-Sin[x]^2]]", "Sqrt[Cos[x]^2]"),
+      ("Simplify[(1-Sin[x]^2)^2]", "Cos[x]^4"),
+      ("Simplify[1/(1+Tan[x]^2)]", "Cos[x]^2"),
+      ("Simplify[(1+Tan[2x+1]^2)y]", "y*Sec[1 + 2*x]^2"),
+      ("Simplify[1-2Sin[x]^2]", "Cos[2*x]"),
+      ("Simplify[2Cos[x]^2-1]", "Cos[2*x]"),
+      ("Simplify[Cosh[x]^2+Sinh[x]^2]", "Cosh[2*x]"),
+      ("Simplify[f[1-Sin[x]^2]]", "f[Cos[x]^2]"),
+      ("Simplify[{1-Sin[x]^2,1+Tan[x]^2}]", "{Cos[x]^2, Sec[x]^2}"),
+      ("FullSimplify[1-Sin[x]^2]", "Cos[x]^2"),
+      ("FullSimplify[1+Tan[x]^2]", "Sec[x]^2"),
+      ("FullSimplify[Sec[x]^2-1]", "Tan[x]^2"),
+      ("FullSimplify[1-Tanh[x]^2]", "Sech[x]^2"),
+      ("FullSimplify[Sec[x]^2-Tan[x]^2]", "1"),
+      ("Simplify[1/Cos[x]^2-1]", "Tan[x]^2"),
+      ("Simplify[1/Cos[x]^2-Tan[x]^2]", "1"),
+      ("Simplify[Sin[x]-Sin[x]^3]", "Cos[x]^2*Sin[x]"),
+      ("Simplify[Cos[x]-Cos[x]^3]", "Cos[x]*Sin[x]^2"),
+      ("Simplify[Tan[x]+Tan[x]^3]", "Sec[x]^2*Tan[x]"),
+      ("Simplify[1+Tan[x]^2]", "Sec[x]^2"),
+      ("Simplify[1+Cot[x]^2]", "Csc[x]^2"),
+      ("Simplify[Sin[x]^2+Cos[x]^2+Cot[x]^2]", "Csc[x]^2"),
+      ("Simplify[Sin[x]^2+Cos[x]^2+Sinh[x]^2]", "Cosh[x]^2"),
+      ("Simplify[Sec[x]^2-Tan[x]^2]", "1"),
+      ("Simplify[a Sin[x]^2+a Cos[x]^2+Tan[x]^2 a]", "a*Sec[x]^2"),
+      ("Simplify[1-Tanh[x]^2]", "Sech[x]^2"),
+      ("Simplify[Sin[x]^2+Cos[x]^2-Sin[y]^2]", "Cos[y]^2"),
+    ]);
+  }
+
+  #[test]
+  fn special_arguments_and_moduli() {
+    same(&[
+      ("CatalanNumber[1/2]", "8/(3*Pi)"),
+      ("CatalanNumber[3/2]", "64/(15*Pi)"),
+      ("CatalanNumber[-1/2]", "ComplexInfinity"),
+      ("CatalanNumber[5/2]", "1024/(105*Pi)"),
+      ("CatalanNumber[-3/2]", "ComplexInfinity"),
+      ("Factorial2[-2]", "ComplexInfinity"),
+      ("Factorial2[-4]", "ComplexInfinity"),
+      ("Factorial2[-2.]", "ComplexInfinity"),
+      ("Factorial2[Infinity]", "Infinity"),
+      ("DiagonalMatrix[{a,b},1,{2,3}]", "{{0, a, 0}, {0, 0, b}}"),
+      (
+        "DiagonalMatrix[{a,b},0,{3,3}]",
+        "{{a, 0, 0}, {0, b, 0}, {0, 0, 0}}",
+      ),
+      ("DiagonalMatrix[{a,b},-1,{3,2}]", "{{0, 0}, {a, 0}, {0, b}}"),
+      ("DiagonalMatrix[{a,b},0,{1,1}]", "{{a}}"),
+      (
+        "DiagonalMatrix[{a,b,c},-1,{2,5}]",
+        "{{0, 0, 0, 0, 0}, {a, 0, 0, 0, 0}}",
+      ),
+      ("PolynomialGCD[x^2-y^2,x-y,Modulus->2]", "x + y"),
+      ("PolynomialGCD[x^2-y^2,x-y,Modulus->3]", "x + 2*y"),
+      ("PolynomialGCD[2x^2-2y^2,4x-4y,Modulus->7]", "x + 6*y"),
+      ("PolynomialGCD[x^2 y-y,x y+y,Modulus->5]", "y + x*y"),
+      ("PolynomialGCD[x+y,x-y,Modulus->2]", "x + y"),
+      (
+        "PolynomialGCD[(x+y z)^2(x-1),(x+y z)(y+2),Modulus->5]",
+        "x + y*z",
+      ),
+      ("PolynomialGCD[x y,y z,x y z,Modulus->3]", "y"),
+      ("PolynomialGCD[x y+1,y z+1,Modulus->3]", "1"),
+      ("PolynomialGCD[3x y+3y,x+1,Modulus->3]", "1 + x"),
+      ("PolynomialGCD[2x+2y,2,Modulus->3]", "1"),
+      ("PolynomialGCD[a x+a,b x+b,Modulus->7]", "1 + x"),
+      ("PolynomialGCD[y^2-x^2,y-x,Modulus->5]", "x + 4*y"),
+      ("PolynomialGCD[2 y+x^2 y,y^2,Modulus->5]", "y"),
+      ("PolynomialGCD[x/2+y/2,x^2-y^2,Modulus->5]", "x + y"),
+      (
+        "PolynomialGCD[(3y+2)(x+1),(3y+2)(x+4),Modulus->7]",
+        "2 + 3*y",
+      ),
+      (
+        "PolynomialGCD[(3y+2x)(x+1),(3y+2x)(x+4),Modulus->7]",
+        "2*x + 3*y",
+      ),
+      (
+        "PolynomialGCD[(y+2x+1)(x+z),(y+2x+1)(x+4),Modulus->7]",
+        "1 + 2*x + y",
+      ),
+      ("PolynomialGCD[(y+2)(x+z),(3y+6)(x+4),Modulus->7]", "2 + y"),
+    ]);
+  }
+
+  #[test]
+  fn join_at_a_level_and_clip() {
+    same(&[
+      (
+        "Join[{{x, -Infinity}}, {{3}, {3}, {y}}, 2]",
+        "{{x, -Infinity, 3}, {3}, {y}}",
+      ),
+      (
+        "Join[{{a}},{{b},{c}},{{d},{e},{g}},2]",
+        "{{a, b, d}, {c, e}, {g}}",
+      ),
+      (
+        "Join[{}, {{x, 2.5, a}, {Pi, True, I}}, 2]",
+        "Join[{}, {{x, 2.5, a}, {Pi, True, I}}, 2]",
+      ),
+      ("Join[{},{},2]", "Join[{}, {}, 2]"),
+      ("Join[{f[a]},{f[b]},2]", "{f[a, b]}"),
+      ("Join[{{{a}}},{{{b}},{{c}}},3]", "{{{a, b}}, {{c}}}"),
+      ("Join[{a},{b},0]", "Join[{a}, {b}, 0]"),
+      ("Join[{a b},{c d},2]", "{a*b*c*d}"),
+      ("Join[{a+b},{c+d},2]", "{a + b + c + d}"),
+      ("Join[f[{a}],f[{b}],2]", "f[{a, b}]"),
+      ("Join[f[{a},{c}],f[{b}],2]", "f[{a, b}, {c}]"),
+      ("Join[{{}},{{b},{c}},2]", "{{b}, {c}}"),
+      ("Join[{a->b},{c->d},2]", "{Rule[a, b, c, d]}"),
+      ("Join[{<|a->1|>},{<|b->2|>},2]", "{<|a -> 1, b -> 2|>}"),
+      ("Join[{a^b},{c^d},2]", "{a^b^c^d}"),
+      ("Join[{f[a],f[b]},{f[c],f[d]},2]", "{f[a, c], f[b, d]}"),
+      ("Clip[5,{0,3},{I,2}]", "Clip[5, {0, 3}, {I, 2}]"),
+    ]);
   }
 }

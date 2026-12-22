@@ -3972,25 +3972,46 @@ pub fn diagonal_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let diag = diag.clone();
   let unevaluated = || Ok(unevaluated("DiagonalMatrix", args));
   let k: i128 = if args.len() >= 2 {
-    match &args[1] {
-      Expr::Integer(v) => *v,
-      _ => return unevaluated(),
+    if let Expr::Integer(v) = &args[1] {
+      *v
+    } else {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DiagonalMatrix::intm: Machine-sized integer expected at position \
+         2 in ",
+        &call("DiagonalMatrix", args.to_vec()),
+        ".",
+      ));
+      return unevaluated();
     }
   } else {
     0
   };
   let n = diag.len();
   let k_abs = k.unsigned_abs() as usize;
-  // DiagonalMatrix[list, k, m] forces an m×m square matrix instead of the
-  // auto-sized (len + |k|); entries that fall outside the m×m grid are
-  // dropped. wolframscript: DiagonalMatrix[{1,2,3}, 0, 4] pads to 4×4.
-  let size = if args.len() == 3 {
-    match &args[2] {
-      Expr::Integer(m) if *m >= 0 => *m as usize,
-      _ => return unevaluated(),
-    }
-  } else {
-    n + k_abs
+  // DiagonalMatrix[list, k, m] forces an m×m square matrix (and {m, c} an
+  // m×c one) instead of the auto-sized (len + |k|); entries that fall
+  // outside the grid are dropped. wolframscript:
+  // DiagonalMatrix[{1,2,3}, 0, 4] pads to 4×4.
+  let positive = |e: &Expr| match e {
+    Expr::Integer(m) => usize::try_from(*m).ok().filter(|m| *m > 0),
+    _ => None,
+  };
+  let size = match args.get(2) {
+    None => Some((n + k_abs, n + k_abs)),
+    Some(Expr::List(pair)) => match pair.as_slice() {
+      [rows, columns] => positive(rows).zip(positive(columns)),
+      _ => None,
+    },
+    Some(m) => positive(m).map(|m| (m, m)),
+  };
+  let Some((size, columns)) = size else {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DiagonalMatrix::dims: Dimension specification ",
+      &args[2],
+      " should be a positive machine integer or a pair of positive machine \
+       integers.",
+    ));
+    return unevaluated();
   };
   // An inexact diagonal makes the whole matrix inexact: the off-diagonal
   // fill is the machine real 0. rather than the exact Integer 0, and any
@@ -4021,16 +4042,16 @@ pub fn diagonal_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let mut matrix = Vec::with_capacity(size);
   for i in 0..size {
-    let mut row = vec![zero.clone(); size];
+    let mut row = vec![zero.clone(); columns];
     if k >= 0 {
       // Super-diagonal: element j goes at row j, column j + k. Bounds-check
       // the column so an explicit size that clips the diagonal is honored.
-      if i < n && i + k_abs < size {
+      if i < n && i + k_abs < columns {
         row[i + k_abs] = promote(&diag[i]);
       }
     } else {
       // Sub-diagonal: element j goes at row j + |k|, column j
-      if i >= k_abs && i - k_abs < n {
+      if i >= k_abs && i - k_abs < n.min(columns) {
         row[i - k_abs] = promote(&diag[i - k_abs]);
       }
     }
