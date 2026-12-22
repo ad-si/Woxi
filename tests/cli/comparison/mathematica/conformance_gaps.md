@@ -4183,20 +4183,36 @@ The `x^2` coefficient is WL-canonical `(6*EulerGamma^2 + Pi^2)/12` when it is
 the last one and re-folds to `(EulerGamma^2 + Pi^2/6)/2` once it becomes
 interior; the `x^3` coefficient diverges similarly. Value correct, form only.
 
-### Symbolic `Sum` is limited to monomials from 1
+### Symbolic `Sum` and `Product`: forms and open cases
 
-Non-unit lower bounds, linearity (`Sum[2k, …]`, `Sum[k^2+k, …]`) and an
-explicit step with a symbolic bound are all unevaluated or refused. A general
-Faulhaber engine is mathematically straightforward and was written, but its
-output form does not match: `Sum[k+1, {k, 1, n}]` is `(3*n + n^2)/2` in WL,
-while Woxi's `Simplify` gives `(n*(3+n))/2`, and factor ordering diverges
-(`(1+Floor[n/2])*Floor[n/2]`).
+`src/functions/symbolic_sums.rs` closes geometric, arithmetic-geometric,
+trigonometric, rational and factorial summands. Equal in value but printed
+differently:
 
-Clean finite-sum targets still unevaluated:
-`Sum[k Binomial[n,k], {k,0,n}]` = `2^(-1+n) n`,
-`Sum[k^2 Binomial[n,k], …]` = `2^(-2+n) n (1+n)`,
-`Sum[k 2^k, {k,1,n}]` = `2(1-2^n+2^n n)`, and `Sum[Cos[k x], {k,1,n}]`.
-`Sum[(-1)^(2n)/n^2]` also fails, because `(-1)^(2n)` is not simplified to 1.
+| Input | wolframscript | Woxi |
+| --- | --- | --- |
+| `Sum[1/(k^2-1), {k,2,n}]` | `(-2 - n + 3*n^2)/(4*n*(1 + n))` | `((-1 + n)*(2 + 3*n))/(4*n*(1 + n))` |
+| `Sum[(2/3)^k, {k,0,n}]` | `(-2 + 3^(1 + n)/2^n)/(3/2)^n` | `-3*(-1 + (2/3)^(1 + n))` |
+| `Sum[k x^k, {k,1,n}]` | `(x + x^(1 + n)*(-1 - n + n*x))/(1 - x)^2` | the form from 0 |
+| `Sum[r^k, {k,2,n}]` | `-((r*(r - r^n))/(-1 + r))` | `(r*(-r + r^n))/(-1 + r)` |
+| `Sum[Cos[(2k+1) x], {k,0,n}]` | `(Csc[x]*Sin[2*(1 + n)*x])/2` | `Cos[x + n*x]*Csc[x]*Sin[x + n*x]` |
+| `Sum[1/((k+1)(k+3)), {k,1,n}]` | `(5 - 6*((2 + n)^(-1) + (3 + n)^(-1)))/12` | one fraction |
+| `Sum[1/((2k+1)(2k+3)), {k,0,n}]` | `1/2 - 1/(2*(3 + 2*n))` | `(1 + n)/(3 + 2*n)` |
+| `Sum[(k+2)/(k(k+1)), {k,1,n}]` | `n/(1 + n) + HarmonicNumber[n]` | `1 - (1 + n)^(-1) + …` |
+| `Sum[1/(2k-1), {k,1,n}]` | `HarmonicNumber[(-1 + 2*n)/2]/2 + Log[2]` | `(EulerGamma + PolyGamma[0, 1/2 + n])/2 + Log[2]` |
+| `Sum[1/(n(2n-1)), {n,1,Infinity}]` | `Log[4]` | `2*Log[2]` |
+| `Product[2k+1, {k,0,n}]` | `(1 + 2*n)!/(2^n*n!)` | `(2^(1 + n)*Gamma[3/2 + n])/Sqrt[Pi]` |
+| `Product[1-x^2/(k^2 Pi^2), {k,1,Infinity}]` | `Sinc[x]` | `Sin[x]/x` |
+
+Still unevaluated in Woxi: `Sum[k^2 2^k, {k,1,n}]` (`HarmonicNumber[n, -2, 2]`),
+`Sum[(-1)^k k^2, {k,0,n}]`, `Sum[k!, {k,1,n}]`, `Sum[1/k!, {k,0,n}]`,
+`Sum[Log[1+1/k], {k,1,n}]`, `Sum[Binomial[n,k]/(k+1), {k,0,n}]`,
+`Sum[Binomial[2k,k]/4^k, {k,0,n}]`, `Sum[k Sin[k x], {k,1,n}]`,
+`Sum[2^k Sin[k x], {k,0,n}]`, `Sum[1/(2k-1)^2, {k,1,n}]`,
+`Sum[1/(k^2+1), {k,1,n}]`, infinite sums over an irreducible denominator other
+than `a k^2 + b` (`1/(k^2+k+1)`, `1/(k^4+1)`, `1/(k^3+k)`),
+`Product[k^2+1, {k,1,n}]`, `Product[Sin[k], {k,1,n}]` and
+`Product[1+x^(2^k), {k,0,Infinity}]`.
 
 ### `Sum` of a reciprocal linear term: numeric shifts and coefficients
 

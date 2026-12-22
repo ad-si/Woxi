@@ -1498,6 +1498,9 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
             } = body
           {
             if matches!(exp.as_ref(), Expr::Identifier(name) if name == &var_name)
+              && !crate::functions::polynomial_ast::contains_var(
+                base, &var_name,
+              )
             {
               // Product[c^i, {i, 1, n}] = c^((n*(1+n))/2)
               let n = max_expr.clone();
@@ -1510,6 +1513,7 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
             // Product[i^k, {i, 1, n}] = n!^k
             if matches!(base.as_ref(), Expr::Identifier(name) if name == &var_name)
+              && !crate::functions::polynomial_ast::contains_var(exp, &var_name)
             {
               return Ok(pow2(
                 call1("Factorial", max_expr.clone()),
@@ -1591,6 +1595,15 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 return crate::evaluator::evaluate_expr_to_expr(&result);
               }
             }
+          }
+
+          if max_concrete.is_none()
+            && let Some(result) =
+              crate::functions::symbolic_sums::symbolic_product(
+                body, &var_name, min_expr, max_expr,
+              )
+          {
+            return Ok(result);
           }
 
           // Closed form for the classical infinite product
@@ -2624,6 +2637,11 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         args[1].clone(),
       ]);
     }
+    if let Some(sum) =
+      crate::functions::symbolic_sums::indefinite_sum(&args[0], var_name)
+    {
+      return Ok(sum);
+    }
     let fresh_name = format!("$sum_indef_{var_name}_$");
     let fresh = Expr::Identifier(fresh_name.clone());
     let body_in_fresh =
@@ -2885,6 +2903,11 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           return Ok(result);
         }
+        if let Some(result) = crate::functions::symbolic_sums::infinite_sum(
+          body, &var_name, &items[1],
+        ) {
+          return Ok(result);
+        }
         // Sum of an exact zero term is 0 (wolframscript agrees).
         if matches!(
           crate::evaluator::evaluate_expr_to_expr(body),
@@ -3060,6 +3083,11 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let min_concrete = expr_to_i128(&items[1]);
         let max_concrete = expr_to_i128(&items[2]);
         if min_concrete.is_none() || max_concrete.is_none() {
+          if let Some(result) = crate::functions::symbolic_sums::finite_sum(
+            body, &var_name, &items[1], &items[2],
+          ) {
+            return Ok(result);
+          }
           if let Some(result) = try_symbolic_sum(
             body,
             &var_name,
@@ -3069,6 +3097,11 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
           )? {
             // Evaluate to simplify the symbolic result
             return crate::evaluator::evaluate_expr_to_expr(&result);
+          }
+          if let Some(result) = crate::functions::symbolic_sums::termwise_sum(
+            body, &var_name, &items[1], &items[2],
+          ) {
+            return Ok(result);
           }
           return Ok(unevaluated("Sum", args));
         }

@@ -378,13 +378,12 @@ mod sum {
   }
 
   // When the residues do NOT cancel within each fractional class the value is
-  // transcendental (Pi / Log), which Woxi does not produce, so it stays
-  // unevaluated rather than returning a wrong rational.
+  // transcendental (Pi / Log), by Gauss' digamma theorem.
   #[test]
-  fn infinite_sum_rational_poles_transcendental_unevaluated() {
+  fn infinite_sum_rational_poles_transcendental() {
     assert_eq!(
       interpret("Sum[1/(9 n^2 - 1), {n, 1, Infinity}]").unwrap(),
-      "Sum[(-1 + 9*n^2)^(-1), {n, 1, Infinity}]"
+      "(9 - Sqrt[3]*Pi)/18"
     );
   }
 

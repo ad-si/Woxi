@@ -6053,11 +6053,11 @@ font-size=\"90%\">i</tspan>"
     );
     // A regular (non-singular) summand is unaffected: the boundary term is
     // still added in as before, and an unresolved antidifference (no Sum
-    // pattern for `Sin`/a bare symbolic function) still must not leak the
+    // pattern for `Tan`/a bare symbolic function) still must not leak the
     // dummy variable either.
     assert_eq!(interpret("Sum[1, i]").unwrap(), "i");
     assert_eq!(interpret("Sum[i, i]").unwrap(), "((-1 + i)*i)/2");
-    for code in ["Sum[Sin[k], k]", "Sum[f[k], k]"] {
+    for code in ["Sum[Tan[k], k]", "Sum[f[k], k]"] {
       assert_eq!(
         interpret(code).unwrap(),
         code,
