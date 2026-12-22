@@ -1447,11 +1447,11 @@ pub fn split_by_ast(
         Expr::FunctionCall { args, .. } => args.first().cloned(),
         _ => None,
       })
-      .map_or_default(|e| {
-        crate::syntax::format_expr(&e, crate::syntax::ExprForm::Output)
-      });
-    crate::emit_message(&format!(
-      "Split::normal: Nonatomic expression expected at position 1 in {shown}."
+      .unwrap_or_else(|| call("SplitBy", vec![list.clone(), func.clone()]));
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Split::normal: Nonatomic expression expected at position 1 in ",
+      &shown,
+      ".",
     ));
     return Ok(call("SplitBy", vec![list.clone(), func.clone()]));
   };

@@ -1620,4 +1620,2063 @@ mod fuzz_regressions {
       (r#"DateString[TimeObject[{12,30}],"Time"]"#, r#""12:30:00""#),
     ]);
   }
+
+  #[test]
+  fn symmetrized_arrays_and_tensor_symmetries() {
+    same(&[
+      (
+        "SymmetrizedArray[{{0,1},{0,0}},{2,2},Symmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> 1/2}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,1}->a,{2,2}->b}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {2, 2} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,1}->a,{2,2}->b},{2,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {2, 2} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b,{2,1}->-b},{2,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> b, {2, 1} -> -b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b,{2,1}->b},{2,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> b, {2, 1} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[Table[If[i==k,1,0],{i,2},{j,2},{k,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2, 2}, {{{1, 1, 1} -> 1, {1, 2, 1} -> 1, {2, 1, 2} -> 1, {2, 2, 2} -> 1}, Symmetric[{1, 3}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{2,1.}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 2, {2, 2} -> 1.}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{2.,1}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 2., {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{0,1},{1,0}},{2,2},ZeroSymmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b,{1,2}->c},{2,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> (b + c)/2}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->0},{2,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,1}->b},{2,2},Antisymmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,1}->b},{2,2},Hermitian[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> b}, Hermitian[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2,1}->b},{2,2,2},Symmetric[{1,2,3}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2, 2}, {{{1, 1, 2} -> b}, Symmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{2,1,3}->b},{3,3,3},Antisymmetric[{1,2,3}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3}, {{{1, 2, 3} -> -b}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{2,1,3}->b},{3,3,3},Symmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3}, {{{1, 2, 3} -> b}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b},{2,2},{}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b},{2,2},{Symmetric[{1,2}]}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> b}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b},2]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->b},Automatic]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{1, 2}, {{{1, 2} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{2,4}},Automatic,Symmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 2, {2, 2} -> 4}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{_,_}->b},{2,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> b, {1, 2} -> b, {2, 1} -> b, {2, 2} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{i_,j_}->i+j},{2,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 2, {1, 2} -> 3, {2, 1} -> 3, {2, 2} -> 4}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{i_,j_}:>i+j},{2,2},Symmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 2, {1, 2} -> 3, {2, 2} -> 4}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1}->a,{3}->b},{4}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{4}, {{{1} -> a, {3} -> b}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[SparseArray[{{1,2}->3},{2,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> 3}, {}}]]",
+      ),
+      ("ArrayQ[SymmetrizedArray[{{1,2},{2,4}}]]", "True"),
+      ("Length[SymmetrizedArray[{{1,2},{2,4}}]]", "2"),
+      ("MatrixQ[SymmetrizedArray[{{1,2},{2,4}}]]", "True"),
+      (
+        "SymmetrizedArray[{{1,2},{2,4}}]*2",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 2, {1, 2} -> 4, {2, 2} -> 8}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{2,4}}]+SymmetrizedArray[{{1,2},{2,4}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 2, {1, 2} -> 4, {2, 2} -> 8}, Symmetric[{1, 2}]}]]",
+      ),
+      ("SymmetrizedArray[{{1,2},{2,4}}].{1,2}", "{5, 10}"),
+      ("Det[SymmetrizedArray[{{1,2},{2,5}}]]", "1"),
+      ("Tr[SymmetrizedArray[{{1,2},{2,5}}]]", "6"),
+      (
+        "Transpose[SymmetrizedArray[{{1,2},{2,5}}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 2, {2, 2} -> 5}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{2,5}}][[1]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 2}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{2,5}}][[All,1]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 2}, {}}]]",
+      ),
+      (r#"SymmetrizedArray[{{1,2},{2,5}}]["Dimensions"]"#, "{2, 2}"),
+      (
+        "SymmetrizedArrayRules[{{1,2},{2,5}}]",
+        "{{1, 1} -> 1, {1, 2} -> 2, {2, 1} -> 2, {2, 2} -> 5, {_, _} -> 0}",
+      ),
+      (
+        "SymmetrizedArrayRules[Symmetrize[{{1,2},{3,5}}]]",
+        "{{1, 1} -> 1, {1, 2} -> 5/2, {2, 2} -> 5, {_, _} -> 0}",
+      ),
+      (
+        r#"StringTemplate["a `x` b",<|"x"->3|>]"#,
+        r#"TemplateObject[{"a ", TemplateSlot["x"], " b"}, <|"x" -> 3|>, CombinerFunction -> StringJoin, InsertionFunction -> TextString, MetaInformation -> <||>]"#,
+      ),
+      (
+        r#"StringTemplate["a `x` b",InsertionFunction->f]"#,
+        r#"TemplateObject[{"a ", TemplateSlot["x"], " b"}, InsertionFunction -> f, CombinerFunction -> StringJoin, MetaInformation -> <||>]"#,
+      ),
+      (
+        r#"StringTemplate["a <* 1+1 *> b"]"#,
+        r#"TemplateObject[{"a ", TemplateExpression[1 + 1], " b"}, CombinerFunction -> StringJoin, InsertionFunction -> TextString, MetaInformation -> <||>]"#,
+      ),
+      (r#"StringTemplate["a <* `x`+1 *> b"]"#, "$Failed"),
+      (
+        r#"StringTemplate["a `x` b",CombinerFunction->g][<|"x"->3|>]"#,
+        r#"g[{"a ", "3", " b"}]"#,
+      ),
+      (
+        r#"StringTemplate[""]"#,
+        "TemplateObject[{}, CombinerFunction -> StringJoin, InsertionFunction -> TextString, MetaInformation -> <||>]",
+      ),
+      (
+        r#"StringTemplate["``"]"#,
+        "TemplateObject[{TemplateSlot[1]}, CombinerFunction -> StringJoin, InsertionFunction -> TextString, MetaInformation -> <||>]",
+      ),
+      (
+        r#"StringTemplate["`a``b`"]"#,
+        r#"TemplateObject[{TemplateSlot["a"], "", TemplateSlot["b"]}, CombinerFunction -> StringJoin, InsertionFunction -> TextString, MetaInformation -> <||>]"#,
+      ),
+      (
+        r#"StringTemplate["a`"]"#,
+        r#"TemplateObject[{"a`"}, CombinerFunction -> StringJoin, InsertionFunction -> TextString, MetaInformation -> <||>]"#,
+      ),
+      (r#"Head[StringTemplate["a"]]"#, "TemplateObject"),
+      (r#"StringTemplate[File["/nonexistent"]]"#, "$Failed"),
+      (
+        "SymmetrizedArray[{{1,2},{2,4}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 2, {2, 2} -> 4}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{0,2},{-2,0}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> 2}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{0,I},{-I,0}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> I}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{0,a},{Conjugate[a],0}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> a, {2, 1} -> Conjugate[a]}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,I},{-I,2}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> I, {2, 2} -> 2}, Hermitian[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{0,0},{0,0}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,0},{0,1}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{3,4}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 2, {2, 1} -> 3, {2, 2} -> 4}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{1,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 2}, {}}]]",
+      ),
+      ("SymmetrizedArray[{{}}]", "{{}}"),
+      ("SymmetrizedArray[5]", "5"),
+      ("SymmetrizedArray[x]", "x"),
+      (r#"SymmetrizedArray["a"]"#, r#""a""#),
+      (
+        "SymmetrizedArray[{{a,b},{b,c}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {1, 2} -> b, {2, 2} -> c}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{a+b,b},{b,c}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a + b, {1, 2} -> b, {2, 2} -> c}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[Table[i+j+k,{i,2},{j,2},{k,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2, 2}, {{{1, 1, 1} -> 3, {1, 1, 2} -> 4, {1, 2, 2} -> 5, {2, 2, 2} -> 6}, Symmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "SymmetrizedArray[Table[Signature[{i,j,k}],{i,3},{j,3},{k,3}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3}, {{{1, 2, 3} -> 1}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "SymmetrizedArray[Table[(i-j)k,{i,2},{j,2},{k,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2, 2}, {{{1, 2, 1} -> -1, {1, 2, 2} -> -2}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[Table[1,{2},{3}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 3}, {{{1, 1} -> 1, {1, 2} -> 1, {1, 3} -> 1, {2, 1} -> 1, {2, 2} -> 1, {2, 3} -> 1}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[Table[1,{2},{2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 1, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{3,4}},{2,2},Symmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 5/2, {2, 2} -> 4}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{3,4}},{2,2},Antisymmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> -1/2}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,I},{3,4}},{2,2},Hermitian[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 3/2 + I/2, {2, 2} -> 4}, Hermitian[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{2,4}},{2,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 2, {2, 2} -> 4}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2},{2,4}},{3,3}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 1} -> 1, {1, 2} -> 2, {2, 2} -> 4}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> a}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->a,{2,1}->b},{2,2},Symmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> (a + b)/2}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->a,{2,1}->b},{2,2},Antisymmetric[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> (a - b)/2}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->a,{2,1}->b},{2,2},Hermitian[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> (a + Conjugate[b])/2}, Hermitian[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{2,1}->a},{2,2},Hermitian[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> Conjugate[a]}, Hermitian[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,1}->I},{2,2},Hermitian[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> I}, Hermitian[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{2,1}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> a}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> a}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[All]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> a}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->a},{2,2},{{Cycles[{{1,2}}],1}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> a}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{1,2}->a},{2,2},{{Cycles[{{1,2}}],-1}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> a}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "Normal[SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]]]",
+        "{{0, a}, {a, 0}}",
+      ),
+      (
+        "Normal[SymmetrizedArray[{{1,2}->a},{2,2},Antisymmetric[{1,2}]]]",
+        "{{0, a}, {-a, 0}}",
+      ),
+      (
+        "Dimensions[SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]]]",
+        "{2, 2}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s+1",
+        "{{1, 1 + a}, {1 + a, 1}}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s+x",
+        "{{x, a + x}, {a + x, x}}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];x s",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> a*x}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s s",
+        "{{0, a^2}, {a^2, 0}}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s^2",
+        "{{0, a^2}, {a^2, 0}}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];-s",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> -a}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s-s",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s+{{1,2},{3,4}}",
+        "{{1, 2 + a}, {3 + a, 4}}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];Sin[s]",
+        "{{0, Sin[a]}, {Sin[a], 0}}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s.s",
+        "{{a^2, 0}, {0, a^2}}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];Map[f,s]",
+        "{f[SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{2} -> a}, {}}]]], f[SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> a}, {}}]]]}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];Inverse[s]",
+        "{{0, a^(-1)}, {a^(-1), 0}}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];Eigenvalues[s]",
+        "{-a, a}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];Total[s]",
+        "{a, a}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];First[s]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{2} -> a}, {}}]]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s[[1,2]]",
+        "a",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s[[2]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> a}, {}}]]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s[[All,2]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> a}, {}}]]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];Flatten[s]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{4}, {{{2} -> a, {3} -> a}, {}}]]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];Transpose[s]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> a}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2}];Transpose[s]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{2, 1} -> a}, {}}]]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];N[s]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> a}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s/.a->3",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> a}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];SymmetricMatrixQ[s]",
+        "True",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];ArrayRules[s]",
+        "{{1, 2} -> a, {2, 1} -> a, {_, _} -> 0}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];SymmetrizedArrayRules[s]",
+        "{{1, 2} -> a, {_, _} -> 0}",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];TensorSymmetry[s]",
+        "Symmetric[{1, 2}]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];SparseArray[s]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 1, 2}, {{2}, {1}}}, {a, a}}]",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];ArrayDepth[s]",
+        "2",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];MatrixQ[s]",
+        "True",
+      ),
+      (
+        "s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];AtomQ[s]",
+        "True",
+      ),
+      (
+        r#"s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s["Properties"]"#,
+        r#"{"ArrayRules", "Symmetry", "Properties", "Structure", "StructuredData", "StructuredAlgorithms", "Summary"}"#,
+      ),
+      (
+        r#"s=SymmetrizedArray[{{1,2}->a},{2,2},Symmetric[{1,2}]];s["Symmetry"]"#,
+        "Symmetric[{1, 2}]",
+      ),
+      (
+        "Symmetrize[{{1,2},{3,4}},Symmetric[{1,2}]][[1]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 5/2}, {}}]]",
+      ),
+      (
+        "TensorSymmetry[Table[i+j+k,{i,2},{j,2},{k,2}]]",
+        "Symmetric[{1, 2, 3}]",
+      ),
+      (
+        "TensorSymmetry[Table[Signature[{i,j,k}],{i,3},{j,3},{k,3}]]",
+        "Antisymmetric[{1, 2, 3}]",
+      ),
+      (
+        "TensorSymmetry[Table[(i-j)k,{i,2},{j,2},{k,2}]]",
+        "Antisymmetric[{1, 2}]",
+      ),
+      (
+        "TensorSymmetry[Table[If[i==k,1,0],{i,2},{j,2},{k,2}]]",
+        "Symmetric[{1, 3}]",
+      ),
+      ("TensorSymmetry[Table[0,{2},{2},{2}]]", "ZeroSymmetric[{}]"),
+      ("TensorSymmetry[Table[0,{2},{3}]]", "ZeroSymmetric[{}]"),
+      ("TensorSymmetry[Table[1,{2},{3},{3}]]", "Symmetric[{2, 3}]"),
+      (
+        "TensorSymmetry[Table[(i+j)(k+l),{i,2},{j,2},{k,2},{l,2}]]",
+        "{{Cycles[{{3, 4}}], 1}, {Cycles[{{1, 2}}], 1}, {Cycles[{{1, 3}, {2, 4}}], 1}}",
+      ),
+      (
+        "TensorSymmetry[Table[(i+j)(k^2+l^2),{i,2},{j,2},{k,2},{l,2}]]",
+        "{{Cycles[{{3, 4}}], 1}, {Cycles[{{1, 2}}], 1}}",
+      ),
+      (
+        "TensorSymmetry[Table[(i+k)(j^2+l^2),{i,2},{j,2},{k,2},{l,2}]]",
+        "{{Cycles[{{2, 4}}], 1}, {Cycles[{{1, 3}}], 1}}",
+      ),
+      (
+        "TensorSymmetry[Table[(i-j)(k-l),{i,2},{j,2},{k,2},{l,2}]]",
+        "{{Cycles[{{3, 4}}], -1}, {Cycles[{{1, 2}}], -1}, {Cycles[{{1, 3}, {2, 4}}], 1}}",
+      ),
+      (
+        "TensorSymmetry[Table[(i-j)(k+l),{i,2},{j,2},{k,2},{l,2}]]",
+        "{{Cycles[{{3, 4}}], 1}, {Cycles[{{1, 2}}], -1}}",
+      ),
+      (
+        "TensorSymmetry[Table[i j^2 k^3+j k^2 i^3+k i^2 j^3,{i,3},{j,3},{k,3}]]",
+        "{{Cycles[{{1, 2, 3}}], 1}}",
+      ),
+      ("TensorSymmetry[{{1,I},{-I,2}}]", "Hermitian[{1, 2}]"),
+      ("TensorSymmetry[{{0,1+I},{1-I,0}}]", "Hermitian[{1, 2}]"),
+      (
+        "TensorSymmetry[Table[i j+k l,{i,2},{j,2},{k,2},{l,2}]]",
+        "{{Cycles[{{3, 4}}], 1}, {Cycles[{{1, 2}}], 1}, {Cycles[{{1, 3}, {2, 4}}], 1}}",
+      ),
+      ("TensorSymmetry[{0,0}]", "ZeroSymmetric[{}]"),
+      ("TensorSymmetry[{{1,2},{3}}]", "{}"),
+      ("TensorSymmetry[{}]", "ZeroSymmetric[{}]"),
+      ("Symmetrize[{{1,2},{3,4}},{}]", "{{1, 2}, {3, 4}}"),
+      (
+        "Symmetrize[{{1,2},{3,4}},{Symmetric[{1,2}]}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 5/2, {2, 2} -> 4}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "Symmetrize[{{1,2},{3,4}},Symmetric[All]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 5/2, {2, 2} -> 4}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "Symmetrize[{{1,2},{3,4}},{{Cycles[{{1,2}}],-1}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> -1/2}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "Symmetrize[{{1,2},{3,4}}]+Symmetrize[{{1,2},{3,4}},Antisymmetric[{1,2}]]",
+        "{{1, 2}, {3, 4}}",
+      ),
+      (
+        "Symmetrize[{{1,2},{3,4}}]*Symmetrize[{{1,2},{3,4}},Antisymmetric[{1,2}]]",
+        "{{0, -5/4}, {5/4, 0}}",
+      ),
+      (
+        "Symmetrize[{{1,2},{3,4}}]/2",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1/2, {1, 2} -> 5/4, {2, 2} -> 2}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "a Symmetrize[{{1,2},{3,4}}]+b Symmetrize[{{1,2},{3,4}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a + b, {1, 2} -> (5*a)/2 + (5*b)/2, {2, 2} -> 4*a + 4*b}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "I Symmetrize[{{1,2},{3,4}},Hermitian[{1,2}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> I, {1, 2} -> (5*I)/2, {2, 2} -> 4*I}, Antihermitian[{1, 2}]}]]",
+      ),
+      (
+        "Symmetrize[{{1,2},{3,4}}].{x,y}",
+        "{x + (5*y)/2, (5*x)/2 + 4*y}",
+      ),
+      (
+        "{x,y}.Symmetrize[{{1,2},{3,4}}]",
+        "{x + (5*y)/2, (5*x)/2 + 4*y}",
+      ),
+      (
+        "MatrixPower[Symmetrize[{{1,2},{3,4}}],2]",
+        "{{29/4, 25/2}, {25/2, 89/4}}",
+      ),
+      ("Tr[Symmetrize[{{1,2},{3,4}}]]", "5"),
+      ("Length[Symmetrize[{{1,2},{3,4}}]]", "2"),
+      ("Total[Symmetrize[{{1,2},{3,4}}],2]", "10"),
+      ("Max[Symmetrize[{{1,2},{3,4}}]]", "4"),
+      (
+        "Take[Symmetrize[{{1,2},{3,4}}],1]",
+        "{SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 5/2}, {}}]]}",
+      ),
+      (
+        "Join[Symmetrize[{{1,2},{3,4}}],{{1,2}}]",
+        "{{1, 5/2}, {5/2, 4}, {1, 2}}",
+      ),
+      ("Reverse[Symmetrize[{{1,2},{3,4}}]]", "{{5/2, 4}, {1, 5/2}}"),
+      (
+        "Apply[List,Symmetrize[{{1,2},{3,4}}]]",
+        "{{1, 5/2}, {5/2, 4}}",
+      ),
+      (
+        "Table[r,{r,Symmetrize[{{1,2},{3,4}}]}]",
+        "{SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 5/2}, {}}]], SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 5/2, {2} -> 4}, {}}]]}",
+      ),
+      ("Diagonal[Symmetrize[{{1,2},{3,4}}]]", "{1, 4}"),
+      (
+        "ArrayFlatten[{{Symmetrize[{{1,2},{3,4}}],0},{0,1}}]",
+        "{{1, 5/2, 0}, {5/2, 4, 0}, {0, 0, 1}}",
+      ),
+      (
+        "KroneckerProduct[Symmetrize[{{1,2},{3,4}}],{1,2}]",
+        "{{1, 2, 5/2, 5}, {5/2, 5, 4, 8}}",
+      ),
+      ("LinearSolve[Symmetrize[{{1,2},{3,4}}],{1,2}]", "{4/9, 2/9}"),
+      ("MatrixRank[Symmetrize[{{1,2},{3,4}}]]", "2"),
+      (
+        "Norm[Symmetrize[{{1,2},{3,4}}]]",
+        "Sqrt[59 + 10*Sqrt[34]]/2",
+      ),
+      (
+        "ConjugateTranspose[Symmetrize[{{1,2},{3,4}}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {1, 2} -> 5/2, {2, 2} -> 4}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "AntisymmetricMatrixQ[Symmetrize[{{1,2},{3,4}},Antisymmetric[{1,2}]]]",
+        "True",
+      ),
+      ("SparseArray[{1,2}]=={1,2}", "True"),
+      ("SparseArray[{1,2}]!={1,2}", "False"),
+      ("SparseArray[{1,2}]!={1,3}", "True"),
+      ("SparseArray[{1,2}]=={1,2,3}", "False"),
+      (
+        "Table[r,{r,SparseArray[{1,2}]}]",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {1, 2}}]",
+      ),
+      (
+        "Table[r,{r,SparseArray[{{1,2},{3,4}}]}]",
+        "{SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {1, 2}}], SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 4}}]}",
+      ),
+      (
+        "Table[r,{r,CauchyMatrix[{1,2}]}]",
+        "{{1/2, 1/3}, {1/3, 1/4}}",
+      ),
+      ("Sum[r,{r,SparseArray[{1,2}]}]", "3"),
+      ("Product[r,{r,SparseArray[{1,2}]}]", "2"),
+      ("CauchyMatrix[{1,2}]^2", "{{1/4, 1/9}, {1/9, 1/16}}"),
+      ("-CauchyMatrix[{1,2}]", "{{-1/2, -1/3}, {-1/3, -1/4}}"),
+      ("CauchyMatrix[{1,2}]==Normal[CauchyMatrix[{1,2}]]", "True"),
+      (
+        "Sin[CauchyMatrix[{1,2}]]",
+        "{{Sin[1/2], Sin[1/3]}, {Sin[1/3], Sin[1/4]}}",
+      ),
+      (
+        "Sqrt[CauchyMatrix[{1,2}]]",
+        "{{1/Sqrt[2], 1/Sqrt[3]}, {1/Sqrt[3], 1/2}}",
+      ),
+      ("AtomQ[CauchyMatrix[{1,2}]]", "True"),
+      ("AtomQ[VandermondeMatrix[{1,2}]]", "True"),
+      ("Depth[CauchyMatrix[{1,2}]]", "3"),
+      ("LeafCount[CauchyMatrix[{1,2}]]", "1"),
+      ("Depth[SymmetrizedArray[{{1,2},{2,1}}]]", "3"),
+      ("LeafCount[SymmetrizedArray[{{1,2},{2,1}}]]", "1"),
+      (
+        "SymmetrizedArray[{{a,2},{2,1}}]/.a->3",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "CauchyMatrix[{a,2}]/.a->3",
+        "CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{a, 2}, {a, 2}}]]",
+      ),
+      (
+        "ArrayFlatten[{{SparseArray[{{1,2},{3,4}}],0},{0,1}}]",
+        "{{1, 2, 0}, {3, 4, 0}, {0, 0, 1}}",
+      ),
+      (
+        "ArrayFlatten[{{CauchyMatrix[{1,2}],0},{0,1}}]",
+        "{{1/2, 1/3, 0}, {1/3, 1/4, 0}, {0, 0, 1}}",
+      ),
+      ("FreeQ[SymmetrizedArray[{{a,2},{2,1}}],a]", "True"),
+      (
+        "LeviCivitaTensor[3,SymmetrizedArray]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3}, {{{1, 2, 3} -> 1}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "LeviCivitaTensor[2,SymmetrizedArray]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> 1}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "TensorWedge[{1,2},{3,4}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> -2}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "TensorWedge[{a,b},{c,d}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> -(b*c) + a*d}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "TensorWedge[{1,2,3},{3,4,5}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> -2, {1, 3} -> -4, {2, 3} -> -2}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "TensorWedge[{{0,1},{-1,0}},{1,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2, 2}, {{}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "TensorWedge[{1,2,3},{3,4,5},{1,0,1}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3}, {{{1, 2, 3} -> -4}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "TensorWedge[{1,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 2}, {}}]]",
+      ),
+      (
+        "TensorWedge[2,{1,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 2, {2} -> 4}, {}}]]",
+      ),
+      (
+        "HodgeDual[{1,2,3}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> 3, {1, 3} -> -2, {2, 3} -> 1}, Antisymmetric[{1, 2}]}]]",
+      ),
+      ("HodgeDual[{{0,1},{-1,0}}]", "1"),
+      (
+        "HodgeDual[{a,b}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> -b, {2} -> a}, {}}]]",
+      ),
+      (
+        "TensorWedge[{{1,2},{3,4}},{1,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2, 2}, {{}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "TensorWedge[{{1,2},{3,4}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> -1/2}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "TensorWedge[Symmetrize[{{1,2},{3,4}},Antisymmetric[{1,2}]]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> -1/2}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "TensorWedge[SymmetrizedArray[{{0,1,2},{-1,0,3},{-2,-3,0}}],{1,2,3}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3}, {{{1, 2, 3} -> 2}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "TensorWedge[{{0,1,2},{-1,0,3},{-2,-3,0}},{x,y,z}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3}, {{{1, 2, 3} -> 3*x - 2*y + z}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "TensorWedge[{x,y,z},{{0,1,2},{-1,0,3},{-2,-3,0}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3}, {{{1, 2, 3} -> 3*x - 2*y + z}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "TensorWedge[{1,2},{1,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "TensorWedge[{1,2},{3,4},{5,6}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2, 2}, {{}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "TensorWedge[{1},{2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{1, 1}, {{}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "TensorWedge[2,{1,2},{3,4}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> -4}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "TensorWedge[{{1,2,3},{4,5,6}}]",
+        "TensorWedge[{{1, 2, 3}, {4, 5, 6}}]",
+      ),
+      (
+        "TensorWedge[{{1,2,3},{4,5,6}},{1,2}]",
+        "{{1, 2, 3}, {4, 5, 6}}  {1, 2}",
+      ),
+      (
+        "TensorWedge[SparseArray[{1,2}],{3,4}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> -2}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "TensorWedge[{1.,2},{3,4}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> -2.}, Antisymmetric[{1, 2}]}]]",
+      ),
+      ("TensorWedge[0,{1,2}]", "0"),
+      (
+        "HodgeDual[5,2]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> 5}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "HodgeDual[5,3]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3}, {{{1, 2, 3} -> 5}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "HodgeDual[{1,2,3},3]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> 3, {1, 3} -> -2, {2, 3} -> 1}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "HodgeDual[{1,2,3},2]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2, 3}, {{{1, 2, 1} -> 1, {1, 2, 2} -> 2, {1, 2, 3} -> 3}, Antisymmetric[{1, 2}]}]]",
+      ),
+      ("HodgeDual[{{1,2},{3,4}}]", "-1/2"),
+      (
+        "HodgeDual[{{0,a,b},{-a,0,c},{-b,-c,0}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3}, {{{1} -> c, {2} -> -b, {3} -> a}, {}}]]",
+      ),
+      (
+        "HodgeDual[HodgeDual[{1,2,3}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3}, {{{1} -> 1, {2} -> 2, {3} -> 3}, {}}]]",
+      ),
+      (
+        "HodgeDual[HodgeDual[{a,b}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> -a, {2} -> -b}, {}}]]",
+      ),
+      ("HodgeDual[LeviCivitaTensor[3]]", "1"),
+      (
+        "HodgeDual[TensorWedge[{1,2,3},{4,5,6}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3}, {{{1} -> -3, {2} -> 6, {3} -> -3}, {}}]]",
+      ),
+      ("HodgeDual[{1}]", "1"),
+      (
+        "HodgeDual[{1,2,3},3,{1}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> 3, {1, 3} -> -2, {2, 3} -> 1}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "HodgeDual[{{1,2,3},{4,5,6},{7,8,9}},3,{1,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3}, {{{1} -> -1, {2} -> 2, {3} -> -1}, {}}]]",
+      ),
+      (
+        "HodgeDual[{{1,2,3},{4,5,6},{7,8,9}},3,{2,1}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3}, {{{1} -> -1, {2} -> 2, {3} -> -1}, {}}]]",
+      ),
+      (
+        "HodgeDual[1.5,2]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> 1.5}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "HodgeDual[Table[Signature[{i,j,k}],{i,3},{j,3},{k,3}]]",
+        "1",
+      ),
+      (
+        "HodgeDual[IdentityMatrix[4]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{4, 4}, {{}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "HodgeDual[SparseArray[{1,2,3}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> 3, {1, 3} -> -2, {2, 3} -> 1}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "Table[r^2,{r,SparseArray[{1,2}]}]",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {1, 4}}]",
+      ),
+      (
+        "Table[r+1,{r,SparseArray[{1,2}]}]",
+        "SparseArray[Automatic, {2}, 1, {1, {{0, 2}, {{1}, {2}}}, {2, 3}}]",
+      ),
+      (
+        "Table[f[r],{r,SparseArray[{0,2}]}]",
+        "SparseArray[Automatic, {2}, f[0], {1, {{0, 1}, {{2}}}, {f[2]}}]",
+      ),
+      ("Table[{r},{r,SparseArray[{0,2}]}]", "{{0}, {2}}"),
+      (
+        "Table[r s,{r,SparseArray[{0,2}]},{s,2}]",
+        "{{0, 0}, {2, 4}}",
+      ),
+      (
+        "Table[r s,{s,2},{r,SparseArray[{0,2}]}]",
+        "{SparseArray[Automatic, {2}, 0, {1, {{0, 1}, {{2}}}, {2}}], SparseArray[Automatic, {2}, 0, {1, {{0, 1}, {{2}}}, {4}}]}",
+      ),
+      (
+        "Table[3,{r,SparseArray[{0,2}]}]",
+        "SparseArray[Automatic, {2}, 3, {1, {{0, 1}, {{2}}}, {3}}]",
+      ),
+      ("Sum[r^2,{r,CauchyMatrix[{1,2}]}]", "{13/36, 25/144}"),
+      (
+        "Table[r,{r,SymmetrizedArray[{{1,2},{3,4}}]}]",
+        "{SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 2}, {}}]], SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 3, {2} -> 4}, {}}]]}",
+      ),
+      (r#"NumericArray[{1,2},"Integer8"]=={1,2}"#, "True"),
+      ("ByteArray[{1,2}]=={1,2}", "True"),
+      ("SparseArray[{{1,2},{3,4}}]==CauchyMatrix[{1,2}]", "False"),
+      (
+        "Replace[SymmetrizedArray[{{a,2},{2,1}}],a->3,Infinity]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      ("Cases[SymmetrizedArray[{{a,2},{2,1}}],a,Infinity]", "{}"),
+      (
+        "Level[SymmetrizedArray[{{a,2},{2,1}}],{-1}]",
+        "{SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]}",
+      ),
+      ("Count[CauchyMatrix[{1,2}],_Integer,Infinity]", "0"),
+      ("Position[CauchyMatrix[{1,2}],1]", "{}"),
+      (
+        "ArrayFlatten[{{SparseArray[{{1,2},{3,4}}],{{5},{6}}}}]",
+        "{{1, 2, 5}, {3, 4, 6}}",
+      ),
+      (
+        "ArrayFlatten[{{SymmetrizedArray[{{1,2},{3,4}}],SymmetrizedArray[{{1,2},{3,4}}]}}]",
+        "{{1, 2, 1, 2}, {3, 4, 3, 4}}",
+      ),
+      ("SparseArray[{a,2}]=={a,2}", "True"),
+      ("SparseArray[{1,2}]=={1,2}=={1,2}", "True"),
+      ("SparseArray[{1,2}]!={1,2}!={1,3}", "False"),
+      ("CauchyMatrix[{1,2}]!={{1,2},{3,4}}", "True"),
+      ("SparseArray[{1,2}]=={1.,2.}", "True"),
+      (
+        "SparseArray[{a,2}]/.a->3",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {a, 2}}]",
+      ),
+      (
+        "SparseArray[{a,2}]/.SparseArray->f",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {a, 2}}]",
+      ),
+      (
+        "SparseArray[{a,2}]//.a->3",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {a, 2}}]",
+      ),
+      (
+        r#"NumericArray[{1,2},"Integer8"]==NumericArray[{1,2},"Integer16"]"#,
+        "True",
+      ),
+      (r#"NumericArray[{1,2},"Integer8"]!={1,3}"#, "True"),
+      ("SparseArray[{{1,2},{3,4}}]=={{1,2},{3,4}}", "True"),
+      ("SparseArray[{{1,2},{3,4}}]=={{1,2},{3,5}}", "False"),
+      (
+        "LeviCivitaTensor[1,SymmetrizedArray]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{1}, {{{1} -> 1}, {}}]]",
+      ),
+      ("Sum[1,{r,SparseArray[{1,2}]}]", "2"),
+      ("Sum[r+s,{r,SparseArray[{1,2}]},{s,2}]", "12"),
+      ("Sum[s,{r,SparseArray[{1,2}]},{s,r}]", "4"),
+      ("Table[s,{r,SparseArray[{1,2}]},{s,r}]", "{{1}, {1, 2}}"),
+      (
+        "Table[1,{SparseArray[{1,2}]}]",
+        "SparseArray[Automatic, {2}, 1, {1, {{0, 2}, {{1}, {2}}}, {1, 1}}]",
+      ),
+      (
+        "D[SymmetrizedArray[{{a,2},{2,1}}],a]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "D[SparseArray[{a,2}],a]",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {1, 0}}]",
+      ),
+      (
+        "D[CauchyMatrix[{a,2}],a]",
+        "{{-1/2*1/a^2, -(2 + a)^(-2)}, {-(2 + a)^(-2), 0}}",
+      ),
+      (
+        "TensorProduct[SymmetrizedArray[{{1,2},{2,1}}],3]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 6, {2, 2} -> 3}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "TensorContract[SymmetrizedArray[{{1,2},{2,1}}],{{1,2}}]",
+        "2",
+      ),
+      (
+        "Curl[{x y,y z,z x,t},{x,y,z,t}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{4, 4}, {{{1, 4} -> -y, {2, 4} -> -z, {3, 4} -> -x}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "Curl[x y z,{x,y,z}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> x*y, {1, 3} -> -(x*z), {2, 3} -> y*z}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "HodgeDual[{1,2,3},3,{}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 3, 3}, {{{1, 2, 3, 1} -> 1, {1, 2, 3, 2} -> 2, {1, 2, 3, 3} -> 3}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "HodgeDual[{{1,2,3},{4,5,6}},3]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3, 2}, {{{1, 2, 1} -> 3, {1, 2, 2} -> 6, {1, 3, 1} -> -2, {1, 3, 2} -> -5, {2, 3, 1} -> 1, {2, 3, 2} -> 4}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "HodgeDual[{{1,2,3},{4,5,6}},2]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 3}, {{{1, 1} -> -4, {1, 2} -> -5, {1, 3} -> -6, {2, 1} -> 1, {2, 2} -> 2, {2, 3} -> 3}, {}}]]",
+      ),
+      (
+        "HodgeDual[{1.,2,3}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{{1, 2} -> 3, {1, 3} -> -2, {2, 3} -> 1.}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "HodgeDual[{1,2,3,4}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{4, 4, 4}, {{{1, 2, 3} -> -4, {1, 2, 4} -> 3, {1, 3, 4} -> -2, {2, 3, 4} -> 1}, Antisymmetric[{1, 2, 3}]}]]",
+      ),
+      (
+        "HodgeDual[I,2]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> I}, Antisymmetric[{1, 2}]}]]",
+      ),
+      (
+        "HodgeDual[Pi,2]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 2} -> Pi}, Antisymmetric[{1, 2}]}]]",
+      ),
+      ("HodgeDual[0,2]", "0"),
+      (
+        "HodgeDual[{0,0,0}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{3, 3}, {{}, Antisymmetric[{1, 2}]}]]",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn list_functions_of_sparse_and_structured_arrays() {
+    same(&[
+      ("Cases[CauchyMatrix[{1,2}],_]", "{}"),
+      ("Cases[SymmetrizedArray[{{a,2},{2,1}}],_]", "{}"),
+      ("Position[SymmetrizedArray[{{a,2},{2,1}}],2]", "{}"),
+      (
+        "DeleteCases[SymmetrizedArray[{{a,2},{2,1}}],2]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "Select[SymmetrizedArray[{{a,2},{2,1}}],True&]",
+        "Select[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], True & ]",
+      ),
+      (
+        "Replace[SymmetrizedArray[{{a,2},{2,1}}],2->3,{2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> a, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      ("f@@SymmetrizedArray[{{a,2},{2,1}}]", "f[{a, 2}, {2, 1}]"),
+      ("f@@CauchyMatrix[{1,2}]", "f[{1/2, 1/3}, {1/3, 1/4}]"),
+      (
+        "MapThread[f,{SparseArray[{1,2}],{3,4}}]",
+        "{f[1, 3], f[2, 4]}",
+      ),
+      (
+        "Fold[f,x,SparseArray[{1,2}]]",
+        "Fold[f, x, SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {1, 2}}]]",
+      ),
+      (
+        "FoldList[f,x,CauchyMatrix[{1,2}]]",
+        "FoldList[f, x, CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]]",
+      ),
+      ("Total[SymmetrizedArray[{{a,2},{2,1}}]]", "{2 + a, 3}"),
+      ("Total[SymmetrizedArray[{{a,2},{2,1}}],2]", "5 + a"),
+      ("Sort[SymmetrizedArray[{{3,2},{2,1}}]]", "{{2, 1}, {3, 2}}"),
+      (
+        "Sort[SparseArray[{3,2}]]",
+        "Sort[SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 2}}]]",
+      ),
+      (
+        "Partition[SymmetrizedArray[{{3,2},{2,1}}],1]",
+        "{{{3, 2}}, {{2, 1}}}",
+      ),
+      (
+        "Append[SymmetrizedArray[{{3,2},{2,1}}],{1,1}]",
+        "{{3, 2}, {2, 1}, {1, 1}}",
+      ),
+      (
+        "Append[CauchyMatrix[{1,2}],{1,1}]",
+        "{{1/2, 1/3}, {1/3, 1/4}, {1, 1}}",
+      ),
+      (
+        "Insert[CauchyMatrix[{1,2}],x,1]",
+        "{x, {1/2, 1/3}, {1/3, 1/4}}",
+      ),
+      ("Delete[CauchyMatrix[{1,2}],1]", "{{1/3, 1/4}}"),
+      (
+        "ReplacePart[CauchyMatrix[{1,2}],{1,1}->x]",
+        "{{x, 1/3}, {1/3, 1/4}}",
+      ),
+      (
+        "ReplacePart[SymmetrizedArray[{{3,2},{2,1}}],{1,1}->x]",
+        "{{x, 2}, {2, 1}}",
+      ),
+      (
+        "MapAt[f,SymmetrizedArray[{{3,2},{2,1}}],1]",
+        "{f[{3, 2}], {2, 1}}",
+      ),
+      ("MapAt[f,SparseArray[{1,2}],1]", "{f[1], 2}"),
+      (
+        "Union[CauchyMatrix[{1,2}]]",
+        "Union[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]]",
+      ),
+      (
+        "Tally[CauchyMatrix[{1,2}]]",
+        "{{{1/2, 1/3}, 1}, {{1/3, 1/4}, 1}}",
+      ),
+      (
+        "Riffle[CauchyMatrix[{1,2}],x]",
+        "{{1/2, 1/3}, x, {1/3, 1/4}}",
+      ),
+      ("Differences[CauchyMatrix[{1,2}]]", "{{-1/6, -1/12}}"),
+      ("Differences[SymmetrizedArray[{{3,2},{2,1}}]]", "{{-1, -1}}"),
+      (
+        "PadRight[CauchyMatrix[{1,2}],{3,3}]",
+        "{{1/2, 1/3, 0}, {1/3, 1/4, 0}, {0, 0, 0}}",
+      ),
+      (
+        "ArrayPad[CauchyMatrix[{1,2}],1]",
+        "{{0, 0, 0, 0}, {0, 1/2, 1/3, 0}, {0, 1/3, 1/4, 0}, {0, 0, 0, 0}}",
+      ),
+      (
+        "RotateLeft[CauchyMatrix[{1,2}]]",
+        "RotateLeft[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]]",
+      ),
+      (
+        "RotateLeft[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "RotateLeft[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      (
+        "Thread[f[CauchyMatrix[{1,2}]]]",
+        "{f[{1/2, 1/3}], f[{1/3, 1/4}]}",
+      ),
+      ("Extract[CauchyMatrix[{1,2}],{1,1}]", "1/2"),
+      ("Extract[SymmetrizedArray[{{3,2},{2,1}}],{1,1}]", "3"),
+      ("Table[1,{CauchyMatrix[{1,2}]}]", "{1, 1}"),
+      (
+        "D[SparseArray[{x,x^2}],x]",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {1, 2*x}}]",
+      ),
+      (
+        "D[SparseArray[{x,x^2}],{x,2}]",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {0, 2}}]",
+      ),
+      (
+        "D[SymmetrizedArray[{{x,x^2},{x^2,3}}],{{x,y}}]",
+        "{{{1, 0}, {2*x, 0}}, {{2*x, 0}, {0, 0}}}",
+      ),
+      (
+        "D[SparseArray[{x,x y}],x,y]",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {0, 1}}]",
+      ),
+      (
+        "Integrate[SparseArray[{x,x^2}],x]",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {x^2/2, x^3/3}}]",
+      ),
+      (
+        "Together[SymmetrizedArray[{{1/x+1,2},{2,1}}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> (1 + x)/x, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "ToString[CauchyMatrix[{1,2}]]",
+        r#""CauchyMatrix[{2, 2}, -Structured Data-]""#,
+      ),
+      (
+        "Fold[f,x,SparseArray[{{3,2},{2,1}}]]",
+        "Fold[f, x, SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]]",
+      ),
+      (
+        "FoldList[f,x,SparseArray[{{3,2},{2,1}}]]",
+        "FoldList[f, x, SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]]",
+      ),
+      (
+        "Fold[f,SparseArray[{{3,2},{2,1}}]]",
+        "Fold[f, SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]]",
+      ),
+      (
+        "Union[SparseArray[{{3,2},{2,1}}]]",
+        "Union[SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]]",
+      ),
+      (
+        "Sort[SparseArray[{{3,2},{2,1}}]]",
+        "Sort[SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]]",
+      ),
+      (
+        "SortBy[SparseArray[{{3,2},{2,1}}],First]",
+        "SortBy[SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}], First]",
+      ),
+      (
+        "Ordering[SparseArray[{{3,2},{2,1}}]]",
+        "Ordering[SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]]",
+      ),
+      (
+        "SelectFirst[SparseArray[{{3,2},{2,1}}],True&]",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 2}}]",
+      ),
+      (
+        "DeleteDuplicates[SparseArray[{{3,2},{2,1}}]]",
+        "{{3, 2}, {2, 1}}",
+      ),
+      (
+        "DeleteDuplicatesBy[SparseArray[{{3,2},{2,1}}],First]",
+        "{{3, 2}, {2, 1}}",
+      ),
+      (
+        "Tally[SparseArray[{{3,2},{2,1}}]]",
+        "{{{3, 2}, 1}, {{2, 1}, 1}}",
+      ),
+      (
+        "Split[SparseArray[{{3,2},{2,1}}]]",
+        "Split[SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]]",
+      ),
+      (
+        "MapAt[f,SparseArray[{{3,2},{2,1}}],1]",
+        "{f[SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 2}}]], SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {2, 1}}]}",
+      ),
+      ("Differences[SparseArray[{{3,2},{2,1}}]]", "{{-1, -1}}"),
+      ("Accumulate[SparseArray[{{3,2},{2,1}}]]", "{{3, 2}, {5, 3}}"),
+      (
+        "Extract[SparseArray[{{3,2},{2,1}}],1]",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 2}}]",
+      ),
+      (
+        "Extract[SparseArray[{{3,2},{2,1}}],{{1},{2}}]",
+        "{SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 2}}], SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {2, 1}}]}",
+      ),
+      (
+        "Pick[SparseArray[{{3,2},{2,1}}],{True,False}]",
+        "{SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 2}}]}",
+      ),
+      (
+        "TakeWhile[SparseArray[{{3,2},{2,1}}],True&]",
+        "{SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 2}}], SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {2, 1}}]}",
+      ),
+      ("LengthWhile[SparseArray[{{3,2},{2,1}}],True&]", "2"),
+      ("AnyTrue[SparseArray[{{3,2},{2,1}}],ListQ]", "False"),
+      ("NoneTrue[SparseArray[{{3,2},{2,1}}],ListQ]", "True"),
+      (
+        "AssociationThread[{a,b},SparseArray[{{3,2},{2,1}}]]",
+        "<|a -> SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 2}}], b -> SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {2, 1}}]|>",
+      ),
+      (
+        "Permutations[SparseArray[{{3,2},{2,1}}]]",
+        "Permutations[SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]]",
+      ),
+      (
+        "Tuples[SparseArray[{{3,2},{2,1}}],1]",
+        "{{SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 2}}]}, {SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {2, 1}}]}}",
+      ),
+      (
+        "Tuples[{SparseArray[{{3,2},{2,1}}],{x}}]",
+        "{{SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 2}}], x}, {SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {2, 1}}], x}}",
+      ),
+      (
+        "Signature[SparseArray[{{3,2},{2,1}}]]",
+        "Signature[SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]]",
+      ),
+      ("Nearest[SparseArray[{{3,2},{2,1}}],{1,1}]", "{{2, 1}}"),
+      (
+        "Inner[f,SparseArray[{{3,2},{2,1}}],{1,2},g]",
+        "{g[f[3, 1], f[2, 2]], g[f[2, 1], f[1, 2]]}",
+      ),
+      (
+        "Rescale[SparseArray[{{3,2},{2,1}}]]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {1, 1/2, 1/2, 0}}]",
+      ),
+      (
+        "ToString[SparseArray[{{3,2},{2,1}}]]",
+        r#""SparseArray[<4>, {2, 2}]""#,
+      ),
+      (
+        "Replace[SparseArray[{{3,2},{2,1}}],{x_,y_}:>x,{1}]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]",
+      ),
+      (
+        "Map[f,SparseArray[{{3,2},{2,1}}],{2}]",
+        "SparseArray[Automatic, {2, 2}, f[0], {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {f[3], f[2], f[2], f[1]}}]",
+      ),
+      (
+        "Clip[SparseArray[{{3,2},{2,1}}]]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {1, 1, 1, 1}}]",
+      ),
+      (
+        "D[SparseArray[{{3,2},{2,1}}],x]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 0, 0}, {}}, {}}]",
+      ),
+      (
+        "ConjugateTranspose[SparseArray[{{3,2},{2,1}}]]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]",
+      ),
+      (
+        "SparseArray[SparseArray[{{3,2},{2,1}}]]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]",
+      ),
+      (
+        "Covariance[SparseArray[{{3,2},{2,1}}]]",
+        "{{1/2, 1/2}, {1/2, 1/2}}",
+      ),
+      (
+        "Fold[f,x,CauchyMatrix[{1,2}]]",
+        "Fold[f, x, CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]]",
+      ),
+      (
+        "Fold[f,CauchyMatrix[{1,2}]]",
+        "Fold[f, CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]]",
+      ),
+      ("Sort[CauchyMatrix[{1,2}]]", "{{1/3, 1/4}, {1/2, 1/3}}"),
+      (
+        "SortBy[CauchyMatrix[{1,2}],First]",
+        "SortBy[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]], First]",
+      ),
+      (
+        "ReverseSort[CauchyMatrix[{1,2}]]",
+        "{{1/2, 1/3}, {1/3, 1/4}}",
+      ),
+      (
+        "Ordering[CauchyMatrix[{1,2}]]",
+        "Ordering[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]]",
+      ),
+      (
+        "RotateRight[CauchyMatrix[{1,2}],1]",
+        "RotateRight[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]], 1]",
+      ),
+      (
+        "Select[CauchyMatrix[{1,2}],True&]",
+        "Select[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]], True & ]",
+      ),
+      (
+        "SelectFirst[CauchyMatrix[{1,2}],True&]",
+        "SelectFirst[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]], True & ]",
+      ),
+      (
+        "DeleteDuplicates[CauchyMatrix[{1,2}]]",
+        "{{1/2, 1/3}, {1/3, 1/4}}",
+      ),
+      (
+        "DeleteDuplicatesBy[CauchyMatrix[{1,2}],First]",
+        "DeleteDuplicatesBy[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]], First]",
+      ),
+      (
+        "Split[CauchyMatrix[{1,2}]]",
+        "Split[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]]",
+      ),
+      (
+        "Partition[CauchyMatrix[{1,2}],1]",
+        "{{{1/2, 1/3}}, {{1/3, 1/4}}}",
+      ),
+      (
+        "Prepend[CauchyMatrix[{1,2}],{1,1}]",
+        "{{1, 1}, {1/2, 1/3}, {1/3, 1/4}}",
+      ),
+      (
+        "Insert[CauchyMatrix[{1,2}],{1,1},2]",
+        "{{1/2, 1/3}, {1, 1}, {1/3, 1/4}}",
+      ),
+      ("ReplacePart[CauchyMatrix[{1,2}],1->x]", "{x, {1/3, 1/4}}"),
+      (
+        "MapAt[f,CauchyMatrix[{1,2}],1]",
+        "{f[{1/2, 1/3}], {1/3, 1/4}}",
+      ),
+      (
+        "PadRight[CauchyMatrix[{1,2}],3]",
+        "{{1/2, 1/3}, {1/3, 1/4}, 0}",
+      ),
+      (
+        "PadLeft[CauchyMatrix[{1,2}],3]",
+        "{0, {1/2, 1/3}, {1/3, 1/4}}",
+      ),
+      ("Extract[CauchyMatrix[{1,2}],1]", "{1/2, 1/3}"),
+      (
+        "Extract[CauchyMatrix[{1,2}],{{1},{2}}]",
+        "{{1/2, 1/3}, {1/3, 1/4}}",
+      ),
+      (
+        "MapIndexed[f,CauchyMatrix[{1,2}]]",
+        "{f[{1/2, 1/3}, {1}], f[{1/3, 1/4}, {2}]}",
+      ),
+      (
+        "MapThread[f,{CauchyMatrix[{1,2}],CauchyMatrix[{1,2}]}]",
+        "{f[{1/2, 1/3}, {1/2, 1/3}], f[{1/3, 1/4}, {1/3, 1/4}]}",
+      ),
+      ("Position[CauchyMatrix[{1,2}],2]", "{}"),
+      (
+        "FirstPosition[CauchyMatrix[{1,2}],2]",
+        r#"Missing["NotFound"]"#,
+      ),
+      ("FirstCase[CauchyMatrix[{1,2}],_]", r#"Missing["NotFound"]"#),
+      ("Pick[CauchyMatrix[{1,2}],{True,False}]", "{{1/2, 1/3}}"),
+      (
+        "Intersection[CauchyMatrix[{1,2}],CauchyMatrix[{1,2}]]",
+        "Intersection[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]], CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]]",
+      ),
+      ("Variance[CauchyMatrix[{1,2}]]", "{1/72, 1/288}"),
+      ("Median[CauchyMatrix[{1,2}]]", "{5/12, 7/24}"),
+      ("Commonest[CauchyMatrix[{1,2}]]", "{{1/2, 1/3}, {1/3, 1/4}}"),
+      (
+        "TakeWhile[CauchyMatrix[{1,2}],True&]",
+        "TakeWhile[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]], True & ]",
+      ),
+      (
+        "LengthWhile[CauchyMatrix[{1,2}],True&]",
+        "LengthWhile[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]], True & ]",
+      ),
+      ("AllTrue[CauchyMatrix[{1,2}],ListQ]", "True"),
+      ("AnyTrue[CauchyMatrix[{1,2}],ListQ]", "True"),
+      ("NoneTrue[CauchyMatrix[{1,2}],ListQ]", "False"),
+      (
+        "AssociationThread[{a,b},CauchyMatrix[{1,2}]]",
+        "<|a -> {1/2, 1/3}, b -> {1/3, 1/4}|>",
+      ),
+      (
+        "Subsets[CauchyMatrix[{1,2}]]",
+        "Subsets[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]]",
+      ),
+      (
+        "Permutations[CauchyMatrix[{1,2}]]",
+        "Permutations[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]]",
+      ),
+      (
+        "Tuples[CauchyMatrix[{1,2}],1]",
+        "{{{1/2, 1/3}}, {{1/3, 1/4}}}",
+      ),
+      (
+        "Tuples[{CauchyMatrix[{1,2}],{x}}]",
+        "{{{1/2, 1/3}, x}, {{1/3, 1/4}, x}}",
+      ),
+      (
+        "ArrayReshape[CauchyMatrix[{1,2}],4]",
+        "{1/2, 1/3, 1/3, 1/4}",
+      ),
+      (
+        "Signature[CauchyMatrix[{1,2}]]",
+        "Signature[CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]]",
+      ),
+      ("Nearest[CauchyMatrix[{1,2}],{1,1}]", "{{1/2, 1/3}}"),
+      (
+        "Inner[f,CauchyMatrix[{1,2}],{1,2},g]",
+        "{g[f[1/2, 1], f[1/3, 2]], g[f[1/3, 1], f[1/4, 2]]}",
+      ),
+      ("Rescale[CauchyMatrix[{1,2}]]", "{{1, 1/3}, {1/3, 0}}"),
+      ("CauchyMatrix[{1,2}][[All,1]]", "{1/2, 1/3}"),
+      ("CauchyMatrix[{1,2}]^2", "{{1/4, 1/9}, {1/9, 1/16}}"),
+      ("-CauchyMatrix[{1,2}]", "{{-1/2, -1/3}, {-1/3, -1/4}}"),
+      (
+        "Boole[CauchyMatrix[{1,2}]]",
+        "{{Boole[1/2], Boole[1/3]}, {Boole[1/3], Boole[1/4]}}",
+      ),
+      ("Level[CauchyMatrix[{1,2}],1]", "{}"),
+      ("Depth[CauchyMatrix[{1,2}]]", "3"),
+      ("LeafCount[CauchyMatrix[{1,2}]]", "1"),
+      (
+        "N[CauchyMatrix[{1,2}]]",
+        "CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1., 2.}, {1., 2.}}]]",
+      ),
+      ("Re[CauchyMatrix[{1,2}]]", "{{1/2, 1/3}, {1/3, 1/4}}"),
+      ("Factor[CauchyMatrix[{1,2}]]", "{{1/2, 1/3}, {1/3, 1/4}}"),
+      ("Together[CauchyMatrix[{1,2}]]", "{{1/2, 1/3}, {1/3, 1/4}}"),
+      ("Apart[CauchyMatrix[{1,2}]]", "{{1/2, 1/3}, {1/3, 1/4}}"),
+      ("Round[CauchyMatrix[{1,2}]]", "{{0, 0}, {0, 0}}"),
+      ("Clip[CauchyMatrix[{1,2}]]", "{{1/2, 1/3}, {1/3, 1/4}}"),
+      ("UnitStep[CauchyMatrix[{1,2}]]", "{{1, 1}, {1, 1}}"),
+      ("Mod[CauchyMatrix[{1,2}],2]", "{{1/2, 1/3}, {1/3, 1/4}}"),
+      (
+        "BitAnd[CauchyMatrix[{1,2}],1]",
+        "{{BitAnd[1/2, 1], BitAnd[1/3, 1]}, {BitAnd[1/3, 1], BitAnd[1/4, 1]}}",
+      ),
+      ("GCD[CauchyMatrix[{1,2}],2]", "{{1/2, 1/3}, {1/3, 1/4}}"),
+      ("Quotient[CauchyMatrix[{1,2}],2]", "{{0, 0}, {0, 0}}"),
+      ("Sign[CauchyMatrix[{1,2}]]", "{{1, 1}, {1, 1}}"),
+      (
+        "Exp[CauchyMatrix[{1,2}]]",
+        "{{Sqrt[E], E^(1/3)}, {E^(1/3), E^(1/4)}}",
+      ),
+      (
+        "D[CauchyMatrix[{1,2}],x]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 0, 0}, {}}, {}}]",
+      ),
+      ("Coefficient[CauchyMatrix[{1,2}],x]", "{{0, 0}, {0, 0}}"),
+      ("Exponent[CauchyMatrix[{1,2}],x]", "{{0, 0}, {0, 0}}"),
+      (
+        "ConjugateTranspose[CauchyMatrix[{1,2}]]",
+        "CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {1, 2}}]]",
+      ),
+      (
+        "ListConvolve[CauchyMatrix[{1,2}],CauchyMatrix[{1,2}]]",
+        "{{17/36}}",
+      ),
+      ("Correlation[CauchyMatrix[{1,2}]]", "{{1, 1}, {1, 1}}"),
+      (
+        "Covariance[CauchyMatrix[{1,2}]]",
+        "{{1/72, 1/144}, {1/144, 1/288}}",
+      ),
+      (
+        "Fold[f,x,SymmetrizedArray[{{3,2},{2,1}}]]",
+        "Fold[f, x, SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      (
+        "FoldList[f,x,SymmetrizedArray[{{3,2},{2,1}}]]",
+        "FoldList[f, x, SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      (
+        "Fold[f,SymmetrizedArray[{{3,2},{2,1}}]]",
+        "Fold[f, SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      (
+        "Union[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "Union[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      (
+        "Union[SymmetrizedArray[{{3,2},{2,1}}],{x}]",
+        "Union[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], {x}]",
+      ),
+      (
+        "SortBy[SymmetrizedArray[{{3,2},{2,1}}],First]",
+        "SortBy[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], First]",
+      ),
+      (
+        "ReverseSort[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{3, 2}, {2, 1}}",
+      ),
+      (
+        "Ordering[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "Ordering[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      (
+        "RotateRight[SymmetrizedArray[{{3,2},{2,1}}],1]",
+        "RotateRight[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], 1]",
+      ),
+      (
+        "Select[SymmetrizedArray[{{3,2},{2,1}}],True&]",
+        "Select[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], True & ]",
+      ),
+      (
+        "SelectFirst[SymmetrizedArray[{{3,2},{2,1}}],True&]",
+        "SelectFirst[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], True & ]",
+      ),
+      (
+        "DeleteDuplicates[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{3, 2}, {2, 1}}",
+      ),
+      (
+        "DeleteDuplicatesBy[SymmetrizedArray[{{3,2},{2,1}}],First]",
+        "DeleteDuplicatesBy[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], First]",
+      ),
+      (
+        "Tally[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{{3, 2}, 1}, {{2, 1}, 1}}",
+      ),
+      (
+        "Counts[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "Counts[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      (
+        "Gather[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "Gather[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      (
+        "GatherBy[SymmetrizedArray[{{3,2},{2,1}}],First]",
+        "GatherBy[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], First]",
+      ),
+      (
+        "GroupBy[SymmetrizedArray[{{3,2},{2,1}}],First]",
+        "GroupBy[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], First]",
+      ),
+      (
+        "Split[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "Split[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      (
+        "SplitBy[SymmetrizedArray[{{3,2},{2,1}}],First]",
+        "SplitBy[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], First]",
+      ),
+      (
+        "Prepend[SymmetrizedArray[{{3,2},{2,1}}],{1,1}]",
+        "{{1, 1}, {3, 2}, {2, 1}}",
+      ),
+      (
+        "Insert[SymmetrizedArray[{{3,2},{2,1}}],{1,1},2]",
+        "{{3, 2}, {1, 1}, {2, 1}}",
+      ),
+      (
+        "Delete[SymmetrizedArray[{{3,2},{2,1}}],1]",
+        "{SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 2, {2} -> 1}, {}}]]}",
+      ),
+      (
+        "ReplacePart[SymmetrizedArray[{{3,2},{2,1}}],1->x]",
+        "{x, {2, 1}}",
+      ),
+      (
+        "Riffle[SymmetrizedArray[{{3,2},{2,1}}],x]",
+        "{{3, 2}, x, {2, 1}}",
+      ),
+      (
+        "Accumulate[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{3, 2}, {5, 3}}",
+      ),
+      (
+        "PadRight[SymmetrizedArray[{{3,2},{2,1}}],3]",
+        "{{3, 2}, {2, 1}, 0}",
+      ),
+      (
+        "PadLeft[SymmetrizedArray[{{3,2},{2,1}}],3]",
+        "{0, {3, 2}, {2, 1}}",
+      ),
+      (
+        "ArrayPad[SymmetrizedArray[{{3,2},{2,1}}],1]",
+        "{{0, 0, 0, 0}, {0, 3, 2, 0}, {0, 2, 1, 0}, {0, 0, 0, 0}}",
+      ),
+      (
+        "Thread[f[SymmetrizedArray[{{3,2},{2,1}}]]]",
+        "{f[{3, 2}], f[{2, 1}]}",
+      ),
+      (
+        "Extract[SymmetrizedArray[{{3,2},{2,1}}],1]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 3, {2} -> 2}, {}}]]",
+      ),
+      ("Position[SymmetrizedArray[{{3,2},{2,1}}],2]", "{}"),
+      (
+        "FirstPosition[SymmetrizedArray[{{3,2},{2,1}}],2]",
+        r#"Missing["NotFound"]"#,
+      ),
+      (
+        "FirstCase[SymmetrizedArray[{{3,2},{2,1}}],_]",
+        r#"Missing["NotFound"]"#,
+      ),
+      (
+        "Pick[SymmetrizedArray[{{3,2},{2,1}}],{True,False}]",
+        "{SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 3, {2} -> 2}, {}}]]}",
+      ),
+      (
+        "Complement[SymmetrizedArray[{{3,2},{2,1}}],{{3,2}}]",
+        "Complement[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], {{3, 2}}]",
+      ),
+      (
+        "Join[SymmetrizedArray[{{3,2},{2,1}}],{{1,1}}]",
+        "{{3, 2}, {2, 1}, {1, 1}}",
+      ),
+      (
+        "Reverse[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{2, 1}, {3, 2}}",
+      ),
+      (
+        "Reverse[SymmetrizedArray[{{3,2},{2,1}}],2]",
+        "{{2, 3}, {1, 2}}",
+      ),
+      ("Total[SymmetrizedArray[{{3,2},{2,1}}]]", "{5, 3}"),
+      ("Total[SymmetrizedArray[{{3,2},{2,1}}],2]", "8"),
+      ("Mean[SymmetrizedArray[{{3,2},{2,1}}]]", "{5/2, 3/2}"),
+      ("Variance[SymmetrizedArray[{{3,2},{2,1}}]]", "{1/2, 1/2}"),
+      ("Median[SymmetrizedArray[{{3,2},{2,1}}]]", "{5/2, 3/2}"),
+      (
+        "Commonest[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{3, 2}, {2, 1}}",
+      ),
+      ("Max[SymmetrizedArray[{{3,2},{2,1}}]]", "3"),
+      ("MinMax[SymmetrizedArray[{{3,2},{2,1}}]]", "{1, 3}"),
+      (
+        "TakeWhile[SymmetrizedArray[{{3,2},{2,1}}],True&]",
+        "TakeWhile[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], True & ]",
+      ),
+      (
+        "LengthWhile[SymmetrizedArray[{{3,2},{2,1}}],True&]",
+        "LengthWhile[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], True & ]",
+      ),
+      (
+        "Take[SymmetrizedArray[{{3,2},{2,1}}],1]",
+        "{SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 3, {2} -> 2}, {}}]]}",
+      ),
+      (
+        "TakeLast[{SymmetrizedArray[{{3,2},{2,1}}]},1]",
+        "TakeLast[{SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]}, 1]",
+      ),
+      ("AllTrue[SymmetrizedArray[{{3,2},{2,1}}],ListQ]", "False"),
+      ("AnyTrue[SymmetrizedArray[{{3,2},{2,1}}],ListQ]", "False"),
+      ("NoneTrue[SymmetrizedArray[{{3,2},{2,1}}],ListQ]", "True"),
+      (
+        "Subsets[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "Subsets[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      (
+        "Permutations[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "Permutations[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      (
+        "Tuples[SymmetrizedArray[{{3,2},{2,1}}],1]",
+        "{{{3, 2}}, {{2, 1}}}",
+      ),
+      (
+        "Tuples[{SymmetrizedArray[{{3,2},{2,1}}],{x}}]",
+        "{{{3, 2}, x}, {{2, 1}, x}}",
+      ),
+      (
+        "ArrayReshape[SymmetrizedArray[{{3,2},{2,1}}],4]",
+        "{3, 2, 2, 1}",
+      ),
+      ("Dimensions[SymmetrizedArray[{{3,2},{2,1}}]]", "{2, 2}"),
+      ("ArrayDepth[SymmetrizedArray[{{3,2},{2,1}}]]", "2"),
+      (
+        "Signature[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "Signature[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      ("MatrixQ[SymmetrizedArray[{{3,2},{2,1}}]]", "True"),
+      ("Nearest[SymmetrizedArray[{{3,2},{2,1}}],{1,1}]", "{{2, 1}}"),
+      (
+        "Inner[f,SymmetrizedArray[{{3,2},{2,1}}],{1,2},g]",
+        "{g[f[3, 1], f[2, 2]], g[f[2, 1], f[1, 2]]}",
+      ),
+      (
+        "Outer[f,SymmetrizedArray[{{3,2},{2,1}}],{1,2}]",
+        "{{{f[3, 1], f[3, 2]}, {f[2, 1], f[2, 2]}}, {{f[2, 1], f[2, 2]}, {f[1, 1], f[1, 2]}}}",
+      ),
+      (
+        "Rescale[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{1, 1/2}, {1/2, 0}}",
+      ),
+      (
+        "Normalize[{1,2}.SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{7/Sqrt[65], 4/Sqrt[65]}",
+      ),
+      (
+        "ToString[SymmetrizedArray[{{3,2},{2,1}}]]",
+        r#""SymmetrizedArray[{2, 2}, <3,Symmetric[{1, 2}]>]""#,
+      ),
+      (
+        "ToString[SymmetrizedArray[{{3,2},{2,1}}],InputForm]",
+        r#""SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]""#,
+      ),
+      (
+        r#"StringForm["``",SymmetrizedArray[{{3,2},{2,1}}]]"#,
+        r#"StringForm["``", SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]"#,
+      ),
+      (
+        "SymmetrizedArray[{{3,2},{2,1}}][[1]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 3, {2} -> 2}, {}}]]",
+      ),
+      ("SymmetrizedArray[{{3,2},{2,1}}][[1,1]]", "3"),
+      (
+        "SymmetrizedArray[{{3,2},{2,1}}][[All,1]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 3, {2} -> 2}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{3,2},{2,1}}][[-1]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 2, {2} -> 1}, {}}]]",
+      ),
+      (
+        "SymmetrizedArray[{{3,2},{2,1}}][[1;;1]]",
+        "{SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 3, {2} -> 2}, {}}]]}",
+      ),
+      (
+        "SymmetrizedArray[{{3,2},{2,1}}][[{1}]]",
+        "{SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 3, {2} -> 2}, {}}]]}",
+      ),
+      ("SymmetrizedArray[{{3,2},{2,1}}]+1", "{{4, 3}, {3, 2}}"),
+      (
+        "2SymmetrizedArray[{{3,2},{2,1}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 6, {1, 2} -> 4, {2, 2} -> 2}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{3,2},{2,1}}].SymmetrizedArray[{{3,2},{2,1}}]",
+        "{{13, 8}, {8, 5}}",
+      ),
+      (
+        "SymmetrizedArray[{{3,2},{2,1}}]/2",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3/2, {1, 2} -> 1, {2, 2} -> 1/2}, Symmetric[{1, 2}]}]]",
+      ),
+      ("SymmetrizedArray[{{3,2},{2,1}}]^2", "{{9, 4}, {4, 1}}"),
+      (
+        "-SymmetrizedArray[{{3,2},{2,1}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> -3, {1, 2} -> -2, {2, 2} -> -1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{3,2},{2,1}}]-SymmetrizedArray[{{3,2},{2,1}}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SymmetrizedArray[{{3,2},{2,1}}]+{{1,1},{1,1}}",
+        "{{4, 3}, {3, 2}}",
+      ),
+      ("SymmetrizedArray[{{3,2},{2,1}}]*{1,2}", "{{3, 2}, {4, 2}}"),
+      ("{1,2}.SymmetrizedArray[{{3,2},{2,1}}]", "{7, 4}"),
+      ("SymmetrizedArray[{{3,2},{2,1}}].{1,2}", "{7, 4}"),
+      (
+        "MatrixPower[SymmetrizedArray[{{3,2},{2,1}}],2]",
+        "{{13, 8}, {8, 5}}",
+      ),
+      ("Tr[SymmetrizedArray[{{3,2},{2,1}}]]", "4"),
+      ("Det[SymmetrizedArray[{{3,2},{2,1}}]]", "-1"),
+      ("Diagonal[SymmetrizedArray[{{3,2},{2,1}}]]", "{3, 1}"),
+      (
+        "Boole[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{Boole[3], Boole[2]}, {Boole[2], Boole[1]}}",
+      ),
+      (
+        "Replace[SymmetrizedArray[{{3,2},{2,1}}],{x_,y_}:>x,{1}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "Rest[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 2, {2} -> 1}, {}}]]}",
+      ),
+      (
+        "Flatten[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{4}, {{{1} -> 3, {2} -> 2, {3} -> 2, {4} -> 1}, {}}]]",
+      ),
+      ("Level[SymmetrizedArray[{{3,2},{2,1}}],1]", "{}"),
+      ("Depth[SymmetrizedArray[{{3,2},{2,1}}]]", "3"),
+      ("Length[SymmetrizedArray[{{3,2},{2,1}}]]", "2"),
+      ("LeafCount[SymmetrizedArray[{{3,2},{2,1}}]]", "1"),
+      (
+        "Apply[f,SymmetrizedArray[{{3,2},{2,1}}]]",
+        "f[{3, 2}, {2, 1}]",
+      ),
+      (
+        "Apply[f,SymmetrizedArray[{{3,2},{2,1}}],{1}]",
+        "{f[3, 2], f[2, 1]}",
+      ),
+      (
+        "Map[f,SymmetrizedArray[{{3,2},{2,1}}],{2}]",
+        "{{f[3], f[2]}, {f[2], f[1]}}",
+      ),
+      (
+        "Nest[f,SymmetrizedArray[{{3,2},{2,1}}],1]",
+        "f[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]]",
+      ),
+      (
+        "If[True,SymmetrizedArray[{{3,2},{2,1}}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "N[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3., {1, 2} -> 2., {2, 2} -> 1.}, Symmetric[{1, 2}]}]]",
+      ),
+      ("Re[SymmetrizedArray[{{3,2},{2,1}}]]", "{{3, 2}, {2, 1}}"),
+      (
+        "Expand[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "Factor[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{3, 2}, {2, 1}}",
+      ),
+      (
+        "Simplify[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "Together[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      ("Apart[SymmetrizedArray[{{3,2},{2,1}}]]", "{{3, 2}, {2, 1}}"),
+      (
+        "Normal[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{3, 2}, {2, 1}}",
+      ),
+      (
+        "Rationalize[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      ("Round[SymmetrizedArray[{{3,2},{2,1}}]]", "{{3, 2}, {2, 1}}"),
+      ("Clip[SymmetrizedArray[{{3,2},{2,1}}]]", "{{1, 1}, {1, 1}}"),
+      (
+        "UnitStep[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{1, 1}, {1, 1}}",
+      ),
+      ("Mod[SymmetrizedArray[{{3,2},{2,1}}],2]", "{{1, 0}, {0, 1}}"),
+      (
+        "BitAnd[SymmetrizedArray[{{3,2},{2,1}}],1]",
+        "{{1, 0}, {0, 1}}",
+      ),
+      ("GCD[SymmetrizedArray[{{3,2},{2,1}}],2]", "{{1, 2}, {2, 1}}"),
+      (
+        "Quotient[SymmetrizedArray[{{3,2},{2,1}}],2]",
+        "{{1, 1}, {1, 0}}",
+      ),
+      ("Sign[SymmetrizedArray[{{3,2},{2,1}}]]", "{{1, 1}, {1, 1}}"),
+      (
+        "Exp[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{E^3, E^2}, {E^2, E}}",
+      ),
+      (
+        "Integrate[SymmetrizedArray[{{3,2},{2,1}}],x]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3*x, {1, 2} -> 2*x, {2, 2} -> x}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "Limit[SymmetrizedArray[{{3,2},{2,1}}],x->1]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "Series[SymmetrizedArray[{{3,2},{2,1}}],{x,0,1}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "D[SymmetrizedArray[{{3,2},{2,1}}],x]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 0, 0}, {}}, {}}]",
+      ),
+      (
+        "Variables[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]}",
+      ),
+      (
+        "Coefficient[SymmetrizedArray[{{3,2},{2,1}}],x]",
+        "{{0, 0}, {0, 0}}",
+      ),
+      (
+        "Exponent[SymmetrizedArray[{{3,2},{2,1}}],x]",
+        "{{0, 0}, {0, 0}}",
+      ),
+      (
+        "Solve[SymmetrizedArray[{{3,2},{2,1}}].{x,y}=={1,2},{x,y}]",
+        "{{x -> 3, y -> -4}}",
+      ),
+      (
+        "LinearSolve[SymmetrizedArray[{{3,2},{2,1}}],{1,2}]",
+        "{3, -4}",
+      ),
+      (
+        "Eigenvalues[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{2 + Sqrt[5], 2 - Sqrt[5]}",
+      ),
+      (
+        "Transpose[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "ConjugateTranspose[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "SparseArray[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {3, 2, 2, 1}}]",
+      ),
+      (
+        "ArrayRules[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{1, 1} -> 3, {1, 2} -> 2, {2, 1} -> 2, {2, 2} -> 1, {_, _} -> 0}",
+      ),
+      (
+        "ListConvolve[SymmetrizedArray[{{3,2},{2,1}}],SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{14}}",
+      ),
+      (
+        "Correlation[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{1, 1}, {1, 1}}",
+      ),
+      (
+        "Covariance[SymmetrizedArray[{{3,2},{2,1}}]]",
+        "{{1/2, 1/2}, {1/2, 1/2}}",
+      ),
+      (
+        "ToString[VandermondeMatrix[{1,2}]]",
+        r#""VandermondeMatrix[{2, 2}, -Structured Data-]""#,
+      ),
+      (
+        "ToString[PermutationMatrix[{2,1}]]",
+        r#""PermutationMatrix[{2, 2}, -Structured Data-]""#,
+      ),
+      (
+        "ToString[BlockDiagonalMatrix[{{{1}},{{2}}}]]",
+        r#""BlockDiagonalMatrix[{2, 2}, -Structured Data-]""#,
+      ),
+      (
+        "ToString[SymmetrizedArray[{{0,2},{-2,0}}]]",
+        r#""SymmetrizedArray[{2, 2}, <1,Antisymmetric[{1, 2}]>]""#,
+      ),
+      (
+        "ToString[SymmetrizedArray[{{0,2},{5,1}}]]",
+        r#""SymmetrizedArray[{2, 2}, <3,1>]""#,
+      ),
+      (
+        "ToString[Symmetrize[Array[a,{2,2,2}],Symmetric[{1,2}]]]",
+        r#""SymmetrizedArray[{2, 2, 2}, <6,Symmetric[{1, 2}]>]""#,
+      ),
+      (
+        "ToString[{SparseArray[{1,2}],1}]",
+        r#""{SparseArray[<2>, {2}], 1}""#,
+      ),
+      (
+        r#""a"<>ToString[SparseArray[{1,2}]]"#,
+        r#""aSparseArray[<2>, {2}]""#,
+      ),
+      (
+        "N[VandermondeMatrix[{1,2}]]",
+        "VandermondeMatrix[StructuredArray`StructuredData[{2, 2}, {{2., 1.}, {2, 1}, {1, 1}, False}]]",
+      ),
+      (
+        "N[PermutationMatrix[{2,1}]]",
+        "PermutationMatrix[StructuredArray`StructuredData[{2, 2}, {Cycles[{{1, 2}}], MachinePrecision}]]",
+      ),
+      (
+        "N[BlockDiagonalMatrix[{{{1}},{{2}}}]]",
+        "BlockDiagonalMatrix[StructuredArray`StructuredData[{2, 2}, {{{{1.}}, {{2.}}}, {1, 2}, {1, 2}}]]",
+      ),
+      (
+        "N[CauchyMatrix[{1,2}],20]",
+        "CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1.`20., 2.`20.}, {1.`20., 2.`20.}}]]",
+      ),
+      (
+        "ConjugateTranspose[CauchyMatrix[{I,2},{1,3}]]",
+        "CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 3}, {-I, 2}}]]",
+      ),
+      (
+        "Conjugate[CauchyMatrix[{I,2}]]",
+        "CauchyMatrix[StructuredArray`StructuredData[{2, 2}, {{-I, 2}, {-I, 2}}]]",
+      ),
+      (
+        "ConjugateTranspose[SparseArray[{{1,I},{2,3}}]]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 2, 4}, {{1}, {2}, {1}, {2}}}, {1, 2, -I, 3}}]",
+      ),
+      (
+        "MapAt[f,SparseArray[{{3,2},{2,1}}],{1,1}]",
+        "{{f[3], 2}, {2, 1}}",
+      ),
+      (
+        "MapAt[f,SparseArray[{{3,2},{2,1}}],{{1},{2}}]",
+        "{f[SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 2}}]], f[SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {2, 1}}]]}",
+      ),
+      ("MapAt[f,SparseArray[{3,2}],-1]", "{3, f[2]}"),
+      (
+        "MapAt[f,SymmetrizedArray[{{3,2},{2,1}}],{1,1}]",
+        "{{f[3], 2}, {2, 1}}",
+      ),
+      ("Extract[SparseArray[{{3,2},{2,1}}],{1,2}]", "2"),
+      (
+        "Extract[SparseArray[{{3,2},{2,1}}],{{1,2},{2,1}}]",
+        "{2, 2}",
+      ),
+      ("Extract[SparseArray[{{3,2},{2,1}}],{1,2},f]", "f[2]"),
+      (
+        "Sort[SparseArray[{3,2}],Greater]",
+        "Sort[SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {3, 2}}], Greater]",
+      ),
+      ("Pick[{a,b},SparseArray[{1,0}],1]", "{a}"),
+      ("Pick[SparseArray[{1,2,0}],{True,False,True}]", "{1, 0}"),
+      (
+        "AssociationThread[SparseArray[{1,2}],{a,b}]",
+        "<|1 -> a, 2 -> b|>",
+      ),
+      (
+        "AssociationThread[SparseArray[{1,2}]->{a,b}]",
+        "<|1 -> a, 2 -> b|>",
+      ),
+      (
+        "Rescale[SparseArray[{0,2,4}]]",
+        "SparseArray[Automatic, {3}, 0, {1, {{0, 2}, {{2}, {3}}}, {1/2, 1}}]",
+      ),
+      (
+        "Clip[SparseArray[{0,2,4}],{1,3}]",
+        "SparseArray[Automatic, {3}, 1, {1, {{0, 2}, {{2}, {3}}}, {2, 3}}]",
+      ),
+      (
+        "Map[f,SparseArray[{{3,0},{2,1}}],{2}]",
+        "SparseArray[Automatic, {2, 2}, f[0], {1, {{0, 1, 3}, {{1}, {1}, {2}}}, {f[3], f[2], f[1]}}]",
+      ),
+      (
+        "Map[f,SparseArray[{{3,0},{2,1}}],{1}]",
+        "{f[SparseArray[Automatic, {2}, 0, {1, {{0, 1}, {{1}}}, {3}}]], f[SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {2, 1}}]]}",
+      ),
+      ("Differences[SparseArray[{0,2,4}]]", "{2, 2}"),
+      ("Differences[SparseArray[{0,2,4}],2]", "{0}"),
+      ("DeleteDuplicates[SparseArray[{0,2,2}]]", "{0, 2}"),
+      ("Tally[SparseArray[{0,2,2}]]", "{{0, 1}, {2, 2}}"),
+      (
+        "D[SparseArray[{0,x,2}],x]",
+        "SparseArray[Automatic, {3}, 0, {1, {{0, 2}, {{2}, {3}}}, {1, 0}}]",
+      ),
+      (
+        "D[SparseArray[{0,x,2}],y]",
+        "SparseArray[Automatic, {3}, 0, {1, {{0, 2}, {{2}, {3}}}, {0, 0}}]",
+      ),
+      (
+        "D[CauchyMatrix[{x,2}],y]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 0, 0}, {}}, {}}]",
+      ),
+      (
+        "D[SymmetrizedArray[{{x,2},{2,x}}],x]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 1, {2, 2} -> 1}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "D[SymmetrizedArray[{{x,2},{2,x}}],{x,2}]",
+        "SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{}, Symmetric[{1, 2}]}]]",
+      ),
+      (
+        "Integrate[SparseArray[{0,x,2}],{x,0,1}]",
+        "SparseArray[Automatic, {3}, 0, {1, {{0, 2}, {{2}, {3}}}, {1/2, 2}}]",
+      ),
+      (
+        "MapThread[f,{SparseArray[{1,2}],SparseArray[{0,1}]}]",
+        "{f[1, 0], f[2, 1]}",
+      ),
+      (
+        "MapThread[f,{SparseArray[{{1,2},{3,4}}],{{a,b},{c,d}}},2]",
+        "{{f[1, a], f[2, b]}, {f[3, c], f[4, d]}}",
+      ),
+      (
+        "StandardDeviation[CauchyMatrix[{1,2}]]",
+        "{1/(6*Sqrt[2]), 1/(12*Sqrt[2])}",
+      ),
+      (
+        "Standardize[SparseArray[{1,2,3}]]",
+        "SparseArray[Automatic, {3}, -2, {1, {{0, 3}, {{1}, {2}, {3}}}, {-1, 0, 1}}]",
+      ),
+      (
+        "Standardize[CauchyMatrix[{1,2}]]",
+        "{{1/Sqrt[2], 1/Sqrt[2]}, {-(1/Sqrt[2]), -(1/Sqrt[2])}}",
+      ),
+      ("Cross[SparseArray[{1,2,3}],{0,1,0}]", "{-3, 0, 1}"),
+      ("BinCounts[SparseArray[{3,4}]]", "{0, 1, 1}"),
+      (
+        "MovingAverage[SparseArray[{3,4,5}],2]",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {7/2, 9/2}}]",
+      ),
+      (
+        "FoldPairList[{#1,#2}&,0,SparseArray[{1,2}]]",
+        "FoldPairList[{#1, #2} & , 0, SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {1, 2}}]]",
+      ),
+      ("FromDigits[SparseArray[{1,2}]]", "12"),
+      (r#"StringJoin[SparseArray[{"a","b"}]]"#, r#""ab""#),
+      ("ContainsAll[SparseArray[{1,2}],{1}]", "True"),
+      ("SubsetQ[SparseArray[{1,2}],{1}]", "True"),
+      ("IntersectingQ[SparseArray[{1,2}],{1}]", "True"),
+    ]);
+  }
 }

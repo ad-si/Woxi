@@ -7155,7 +7155,7 @@ mod tensor_wedge {
   fn two_vectors_2d() {
     // TensorWedge[{a, b}, {c, d}] = {{0, a*d - b*c}, {-(a*d - b*c), 0}}
     assert_eq!(
-      interpret("TensorWedge[{1, 0}, {0, 1}]").unwrap(),
+      interpret("Normal[TensorWedge[{1, 0}, {0, 1}]]").unwrap(),
       "{{0, 1}, {-1, 0}}"
     );
   }
@@ -7165,7 +7165,7 @@ mod tensor_wedge {
     // TensorWedge[{1, 0, 0}, {0, 1, 0}]
     // = {{0, 1, 0}, {-1, 0, 0}, {0, 0, 0}}
     assert_eq!(
-      interpret("TensorWedge[{1, 0, 0}, {0, 1, 0}]").unwrap(),
+      interpret("Normal[TensorWedge[{1, 0, 0}, {0, 1, 0}]]").unwrap(),
       "{{0, 1, 0}, {-1, 0, 0}, {0, 0, 0}}"
     );
   }
@@ -7173,8 +7173,8 @@ mod tensor_wedge {
   #[test]
   fn antisymmetry() {
     // TensorWedge[u, v] = -TensorWedge[v, u]
-    let uv = interpret("TensorWedge[{1, 2, 3}, {4, 5, 6}]").unwrap();
-    let vu = interpret("TensorWedge[{4, 5, 6}, {1, 2, 3}]").unwrap();
+    let uv = interpret("Normal[TensorWedge[{1, 2, 3}, {4, 5, 6}]]").unwrap();
+    let vu = interpret("Normal[TensorWedge[{4, 5, 6}, {1, 2, 3}]]").unwrap();
     // Parse and check negation
     let uv_neg =
       interpret(&format!("Map[Function[x, -x], {uv}, {{2}}]")).unwrap();
@@ -7184,14 +7184,17 @@ mod tensor_wedge {
   #[test]
   fn single_vector() {
     // TensorWedge[v] = v
-    assert_eq!(interpret("TensorWedge[{1, 2, 3}]").unwrap(), "{1, 2, 3}");
+    assert_eq!(
+      interpret("Normal[TensorWedge[{1, 2, 3}]]").unwrap(),
+      "{1, 2, 3}"
+    );
   }
 
   #[test]
   fn parallel_vectors_zero() {
     // Wedge of parallel vectors is zero
     assert_eq!(
-      interpret("TensorWedge[{1, 2}, {2, 4}]").unwrap(),
+      interpret("Normal[TensorWedge[{1, 2}, {2, 4}]]").unwrap(),
       "{{0, 0}, {0, 0}}"
     );
   }

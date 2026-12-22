@@ -1799,6 +1799,11 @@ fn evaluate_function_call_ast_inner(
 
   // Matrix and list functions see the matrix a structured array stands for.
   if let Some(result) =
+    crate::functions::list_helpers_ast::array_object_call(name, args)
+  {
+    return result;
+  }
+  if let Some(result) =
     crate::functions::linear_algebra_ast::structured_matrix_call(name, args)
   {
     return result;

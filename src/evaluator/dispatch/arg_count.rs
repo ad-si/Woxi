@@ -871,6 +871,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "LetterQ" => Some((1, 1)),
     "Level" => Some((2, 3)),
     "LeviCivitaTensor" => Some((1, 2)),
+    "HodgeDual" => Some((1, 3)),
+    "SymmetrizedArrayRules" => Some((1, 1)),
     "Likelihood" => Some((2, 2)),
     "LinearModelFit" => Some((1, 3)),
     "LinearProgramming" => Some((3, 5)),

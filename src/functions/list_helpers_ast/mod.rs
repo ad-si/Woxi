@@ -7,6 +7,7 @@ use super::*;
 use num_bigint::Sign;
 
 mod aggregation;
+mod array_objects;
 mod collation;
 mod combinatorics;
 mod construction;
@@ -22,6 +23,7 @@ mod summation;
 mod utilities;
 
 pub use aggregation::*;
+pub use array_objects::*;
 pub use combinatorics::*;
 pub use construction::*;
 pub use element_access::*;

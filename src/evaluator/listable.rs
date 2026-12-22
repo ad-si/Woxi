@@ -657,10 +657,30 @@ fn map_over_lone_sparse_array(
 ) -> Result<Option<Expr>, InterpreterError> {
   let is_sparse = |a: &Expr| matches!(a, Expr::FunctionCall { name, .. } if name == "SparseArray");
   let mut sparse = args.iter().enumerate().filter(|(_, a)| is_sparse(a));
-  let Some((index, Expr::FunctionCall { args: sa, .. })) = sparse.next() else {
+  let Some((index, _)) = sparse.next() else {
     return Ok(None);
   };
   if sparse.next().is_some() {
+    return Ok(None);
+  }
+  map_sparse_array(&args[index], |v| {
+    let mut call_args = args.to_vec();
+    call_args[index] = v.clone();
+    evaluate_function_call_ast(name, &call_args)
+  })
+}
+
+/// The canonical `SparseArray` with `f` applied to its stored values and its
+/// background; `None` for anything else, and when `f` gives lists or arrays,
+/// which would change the shape.
+pub fn map_sparse_array(
+  array: &Expr,
+  f: impl Fn(&Expr) -> Result<Expr, InterpreterError>,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::FunctionCall { name, args: sa } = array else {
+    return Ok(None);
+  };
+  if name != "SparseArray" {
     return Ok(None);
   }
   let [auto, dims, background, Expr::List(data)] = sa.as_slice() else {
@@ -669,19 +689,21 @@ fn map_over_lone_sparse_array(
   let [version, pattern, Expr::List(values)] = data.as_slice() else {
     return Ok(None);
   };
-  let apply = |v: &Expr| -> Result<Expr, InterpreterError> {
-    let mut call_args = args.to_vec();
-    call_args[index] = v.clone();
-    evaluate_function_call_ast(name, &call_args)
-  };
   let new_values: Vec<Expr> =
-    values.iter().map(apply).collect::<Result<_, _>>()?;
+    values.iter().map(&f).collect::<Result<_, _>>()?;
   // Only a scalar result keeps the shape; anything else is no elementwise
   // map.
-  if new_values.iter().any(|v| matches!(v, Expr::List(_))) {
+  let is_array = |v: &Expr| {
+    matches!(v, Expr::List(_))
+      || crate::functions::list_helpers_ast::is_sparse_array_object(v)
+  };
+  if new_values.iter().any(is_array) {
     return Ok(None);
   }
-  let new_background = apply(background)?;
+  let new_background = f(background)?;
+  if is_array(&new_background) {
+    return Ok(None);
+  }
   Ok(Some(Expr::FunctionCall {
     name: "SparseArray".to_string(),
     args: vec![

@@ -387,6 +387,16 @@ pub fn try_apply_part_indices(
       return Ok(Ok(part));
     }
   }
+  if let Some(part) =
+    crate::functions::linear_algebra_ast::symmetrized_array_part(expr, indices)
+  {
+    return part.map(Ok);
+  }
+  if let Some(dense) =
+    crate::functions::linear_algebra_ast::structured_matrix_to_dense(expr)
+  {
+    return try_apply_part_indices(&dense, indices);
+  }
   let idx = &indices[0];
   let rest = &indices[1..];
   if matches!(idx, Expr::Identifier(s) if s == "All") {
@@ -1523,6 +1533,14 @@ fn extract_part_ast_rest(
     return Ok(part);
   }
 
+  if let Some(part) =
+    crate::functions::linear_algebra_ast::symmetrized_array_part(
+      expr,
+      std::slice::from_ref(index),
+    )
+  {
+    return part;
+  }
   // A structured matrix (CauchyMatrix[…], BlockDiagonalMatrix[…], the
   // LUDecomposition wrappers, …) is likewise densified first, so Part indexes
   // the matrix it represents rather than its stored StructuredData payload.

@@ -1173,6 +1173,11 @@ pub(crate) fn expr_children(expr: &Expr) -> Option<Vec<Expr>> {
   if super::sparse_array_background(expr).is_some() {
     return sparse_array_parts(expr);
   }
+  if let Some(dense) =
+    crate::functions::linear_algebra_ast::structured_matrix_to_dense(expr)
+  {
+    return expr_children(&dense);
+  }
   // A rendered graphic's parts are those of its symbolic form
   // (`Graphics3D[prims, opts…]`, as Part reads it): `List @@ g` lists them.
   if matches!(expr, Expr::Graphics { .. })

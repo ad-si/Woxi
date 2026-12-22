@@ -612,7 +612,11 @@ fn cases_visit(
   // need the full walk.
   let too_deep = max >= 0 && level as i64 >= max;
   let (head, kids): (Option<Expr>, Cow<[Expr]>) = match expr {
-    _ if too_deep => (None, Cow::Borrowed(&[])),
+    _ if too_deep
+      || crate::functions::linear_algebra_ast::is_structured_matrix(expr) =>
+    {
+      (None, Cow::Borrowed(&[]))
+    }
     Expr::Association(pairs) => (
       Some(id_expr("Association")),
       pairs.iter().map(|(_, v)| v.clone()).collect(),

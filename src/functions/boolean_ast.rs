@@ -1093,10 +1093,63 @@ pub fn complex_constants_equal(args: &[Expr]) -> Option<bool> {
 /// Equal[a, b] or a == b - Tests for equality
 /// Returns True if all args are identical, False if all are numeric and differ,
 /// or stays symbolic (unevaluated) if args contain symbols and aren't identical.
+/// [`array_object_verdict`] for the operands of a chain of one operator.
+pub fn array_comparison(
+  values: &[Expr],
+  operators: &[ComparisonOp],
+) -> Result<Option<Expr>, InterpreterError> {
+  let all = |op: ComparisonOp| operators.iter().all(|o| *o == op);
+  if all(ComparisonOp::Equal) {
+    array_object_verdict(values, equal_ast)
+  } else if all(ComparisonOp::NotEqual) {
+    array_object_verdict(values, unequal_ast)
+  } else {
+    Ok(None)
+  }
+}
+
+/// A comparison with packed, sparse or structured arrays decides on the lists
+/// they stand for; `None` when there is no such operand or no decision.
+fn array_object_verdict(
+  args: &[Expr],
+  compare: fn(&[Expr]) -> Result<Expr, InterpreterError>,
+) -> Result<Option<Expr>, InterpreterError> {
+  let is_array_object = |e: &Expr| {
+    crate::functions::list_helpers_ast::is_sparse_array_object(e)
+      || crate::functions::linear_algebra_ast::is_structured_matrix(e)
+      || matches!(e, Expr::FunctionCall { name, .. }
+        if name == "NumericArray" || name == "ByteArray")
+  };
+  if !args.iter().any(is_array_object) {
+    return Ok(None);
+  }
+  let dense: Vec<Expr> = args
+    .iter()
+    .map(|a| {
+      if is_array_object(a) {
+        evaluate_expr_to_expr(&call1("Normal", a.clone()))
+      } else {
+        Ok(a.clone())
+      }
+    })
+    .collect::<Result<_, _>>()?;
+  if dense.iter().any(is_array_object) {
+    return Ok(None);
+  }
+  let verdict = compare(&dense)?;
+  Ok(
+    matches!(&verdict, Expr::Identifier(b) if b == "True" || b == "False")
+      .then_some(verdict),
+  )
+}
+
 pub fn equal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Equal[] and Equal[x] return True (like wolframscript)
   if args.len() < 2 {
     return Ok(bool_expr(true));
+  }
+  if let Some(verdict) = array_object_verdict(args, equal_ast)? {
+    return Ok(verdict);
   }
 
   // Nothing is known to equal (or differ from) Indeterminate, not even itself:
@@ -1358,6 +1411,9 @@ pub fn unequal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "Unequal expects at least 2 arguments".into(),
     ));
+  }
+  if let Some(verdict) = array_object_verdict(args, unequal_ast)? {
+    return Ok(verdict);
   }
 
   if args.iter().any(is_indeterminate) {

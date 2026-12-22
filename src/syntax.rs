@@ -22545,29 +22545,14 @@ fn format_message_pieces_plain(pieces: &[MessagePiece]) -> String {
         // six significant ones (`1.23457`).
         let rounded =
           crate::functions::string_ast::round_machine_reals_for_display(e);
+        // A sparse array shows its count of explicit entries and its
+        // dimensions (`SparseArray[<1>, {1}]`).
+        let rounded =
+          crate::functions::list_helpers_ast::summarize_array_objects(&rounded);
         let shown =
           crate::functions::string_ast::map_expr_tree(&rounded, &|e| match e {
             Expr::BigFloat(digits, prec) => {
               Some(Expr::Raw(crate::bigfloat_display(digits, *prec)))
-            }
-            // A sparse array shows its count of explicit entries and its
-            // dimensions (`SparseArray[<1>, {1}]`).
-            Expr::FunctionCall { name, args }
-              if name == "SparseArray"
-                && args.len() == 4
-                && matches!(&args[0], Expr::Identifier(a) if a == "Automatic") =>
-            {
-              let entries = match &args[3] {
-                Expr::List(parts) => match parts.get(2) {
-                  Some(Expr::List(values)) => values.len(),
-                  _ => return None,
-                },
-                _ => return None,
-              };
-              Some(Expr::Raw(format!(
-                "SparseArray[<{entries}>, {}]",
-                expr_to_string(&args[1])
-              )))
             }
             // A quantity spells its unit out, as in OutputForm (`1 meter`).
             Expr::FunctionCall { name, args } if name == "Quantity" => {

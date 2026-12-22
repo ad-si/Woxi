@@ -30090,37 +30090,6 @@ fn tensor_shape(expr: &Expr) -> (usize, Vec<usize>) {
   }
 }
 
-/// All permutations of `0..n`, in lexicographic order.
-fn permutations_of(n: usize) -> Vec<Vec<usize>> {
-  fn go(prefix: &mut Vec<usize>, used: &mut [bool], out: &mut Vec<Vec<usize>>) {
-    if prefix.len() == used.len() {
-      out.push(prefix.clone());
-      return;
-    }
-    for i in 0..used.len() {
-      if !used[i] {
-        used[i] = true;
-        prefix.push(i);
-        go(prefix, used, out);
-        prefix.pop();
-        used[i] = false;
-      }
-    }
-  }
-  let mut out = Vec::new();
-  go(&mut Vec::new(), &mut vec![false; n], &mut out);
-  out
-}
-
-/// The sign (±1) of a permutation of `0..n`.
-fn permutation_sign(perm: &[usize]) -> i128 {
-  let inversions = (0..perm.len())
-    .flat_map(|i| (i + 1..perm.len()).map(move |j| (i, j)))
-    .filter(|&(i, j)| perm[i] > perm[j])
-    .count();
-  if inversions % 2 == 0 { 1 } else { -1 }
-}
-
 pub fn curl_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 && args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
@@ -30178,6 +30147,10 @@ pub fn curl_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ))?;
     return Ok(Expr::List(vec![neg_dsdy, dsdx].into()));
   }
+  if vars.len() > 2 && !matches!(&args[0], Expr::List(_)) {
+    return antisymmetric_curl(&args[0], 0, vars)
+      .map(|curl| curl.unwrap_or_else(|| unevaluated("Curl", args)));
+  }
   let Expr::List(field) = &args[0] else {
     return Ok(unevaluated("Curl", args));
   };
@@ -30199,8 +30172,6 @@ pub fn curl_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
       return Ok(unevaluated());
     }
-    // dims[0] == n: a 2- or 3-vector is computed below; higher-dimensional
-    // vectors give an antisymmetric tensor that is left unevaluated.
   } else {
     // rank >= 2
     if dims.iter().any(|&d| d != n) {
@@ -30219,41 +30190,8 @@ pub fn curl_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
       return Ok(unevaluated());
     }
-    // rank = n - 1: the curl is the scalar
-    // (1/rank!) Σ ε[j, i1, …, ik] D[f[[i1, …, ik]], x_j] over all
-    // permutations (j, i1, …, ik) of 1..n.
-    if rank + 1 == n {
-      let mut var_names = Vec::with_capacity(n);
-      for v in vars {
-        match v {
-          Expr::Identifier(s) => var_names.push(s.clone()),
-          _ => return Ok(unevaluated()),
-        }
-      }
-      let mut terms = Vec::new();
-      for perm in permutations_of(n) {
-        let sign = permutation_sign(&perm);
-        let mut component = &args[0];
-        for &i in &perm[1..] {
-          let Expr::List(items) = component else {
-            return Ok(unevaluated());
-          };
-          component = &items[i];
-        }
-        let d = differentiate_expr(component, &var_names[perm[0]])?;
-        terms.push(times2(Expr::Integer(sign), d));
-      }
-      let factorial: i128 = (1..=rank as i128).product();
-      let sum = crate::evaluator::evaluate_expr_to_expr(&call("Plus", terms))?;
-      return crate::evaluator::evaluate_expr_to_expr(&times2(
-        call("Rational", vec![Expr::Integer(1), Expr::Integer(factorial)]),
-        sum,
-      ));
-    }
-    // rank < n - 1 with matching dimensions: an antisymmetric tensor result
-    // (a SymmetrizedArray in wolframscript) that Woxi does not yet compute;
-    // leave unevaluated rather than return a wrong value.
-    return Ok(unevaluated());
+    return antisymmetric_curl(&args[0], rank, vars)
+      .map(|curl| curl.unwrap_or_else(unevaluated));
   }
 
   if field.len() == 2 && vars.len() == 2 {
@@ -30294,8 +30232,44 @@ pub fn curl_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Ok(Expr::List(components.into()))
   } else {
-    Ok(unevaluated())
+    antisymmetric_curl(&args[0], 1, vars)
+      .map(|curl| curl.unwrap_or_else(unevaluated))
   }
+}
+
+/// The curl of a tensor of any rank below the dimension: its gradient
+/// contracted with the Levi-Civita tensor, an antisymmetric array. `None`
+/// when a variable is no symbol.
+fn antisymmetric_curl(
+  tensor: &Expr,
+  rank: usize,
+  vars: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  fn elements<'a>(e: &'a Expr, rank: usize, out: &mut Vec<&'a Expr>) {
+    match e {
+      Expr::List(items) if rank > 0 => {
+        items.iter().for_each(|i| elements(i, rank - 1, out));
+      }
+      _ => out.push(e),
+    }
+  }
+  let mut components = Vec::new();
+  elements(tensor, rank, &mut components);
+  let mut gradient = Vec::with_capacity(components.len() * vars.len());
+  for var in vars {
+    let Expr::Identifier(var) = var else {
+      return Ok(None);
+    };
+    for component in &components {
+      gradient.push(differentiate_expr(component, var)?);
+    }
+  }
+  crate::functions::linear_algebra_ast::curl_of_gradient(
+    &gradient,
+    rank + 1,
+    vars.len(),
+  )
+  .map(Some)
 }
 
 /// `Dt[expr, x]` — total derivative, plus the higher-order and

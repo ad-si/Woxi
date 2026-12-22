@@ -2876,6 +2876,17 @@ body,
         func_args, args,
       )
     }
+    // SymmetrizedArray[…]["property"]
+    Expr::FunctionCall { name, .. }
+      if name == "SymmetrizedArray"
+        && let [Expr::String(property)] = args
+        && let Some(value) =
+          crate::functions::linear_algebra_ast::symmetrized_array_property(
+            func, property,
+          ) =>
+    {
+      Ok(value)
+    }
     // SparseArray[…]["property"] — grid metadata queries.
     Expr::FunctionCall {
       name,

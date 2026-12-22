@@ -6699,6 +6699,10 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
             "OutputForm",
           ),
         );
+        let formatted =
+          crate::functions::list_helpers_ast::summarize_array_objects(
+            &formatted,
+          );
         let s = crate::syntax::expr_to_output_form_2d(&formatted);
         return Ok(Expr::String(s));
       }
@@ -6804,6 +6808,8 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // 1783530056735545937).
   let resolved = strip_hold_form(&resolve_form_wrappers(&args[0]));
   let truncated = truncate_machine_reals_for_to_string(&resolved);
+  let truncated =
+    crate::functions::list_helpers_ast::summarize_array_objects(&truncated);
   let s = crate::syntax::expr_to_output_form_2d(&truncated);
   Ok(Expr::String(s))
 }

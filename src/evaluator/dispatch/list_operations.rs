@@ -1898,27 +1898,31 @@ pub(crate) fn numeric_array_payload(expr: &Expr) -> Option<&Expr> {
   }
 }
 
-fn contains_sparse_array(e: &Expr) -> bool {
+/// A `SparseArray` or a structured matrix.
+fn is_array_object(e: &Expr) -> bool {
+  list_helpers_ast::is_sparse_array_object(e)
+    || crate::functions::linear_algebra_ast::is_structured_matrix(e)
+}
+
+fn contains_array_object(e: &Expr) -> bool {
   match e {
-    e if list_helpers_ast::is_sparse_array_object(e) => true,
-    Expr::List(items) => items.iter().any(contains_sparse_array),
+    e if is_array_object(e) => true,
+    Expr::List(items) => items.iter().any(contains_array_object),
     _ => false,
   }
 }
 
-/// `e` with every SparseArray inside its lists replaced by its dense form.
-fn densify_nested_sparse_arrays(e: &Expr) -> Result<Expr, InterpreterError> {
+/// `e` with every array object inside its lists replaced by its dense form.
+fn densify_nested_arrays(e: &Expr) -> Result<Expr, InterpreterError> {
   match e {
-    e if list_helpers_ast::is_sparse_array_object(e) => {
-      crate::evaluator::evaluate_function_call_ast(
-        "Normal",
-        std::slice::from_ref(e),
-      )
-    }
+    e if is_array_object(e) => crate::evaluator::evaluate_function_call_ast(
+      "Normal",
+      std::slice::from_ref(e),
+    ),
     Expr::List(items) => Ok(Expr::List(
       items
         .iter()
-        .map(densify_nested_sparse_arrays)
+        .map(densify_nested_arrays)
         .collect::<Result<Vec<_>, _>>()?
         .into(),
     )),
@@ -2171,16 +2175,32 @@ pub fn dispatch_list_operations(
       .first()
       .is_some_and(list_helpers_ast::is_sparse_array_object))
     || matches!(name, "Flatten" | "ArrayFlatten")
-      && matches!(args.first(), Some(Expr::List(items)) if items.iter().any(contains_sparse_array))
+      && matches!(args.first(), Some(Expr::List(items)) if items.iter().any(contains_array_object))
   {
-    let dense = match densify_nested_sparse_arrays(&args[0]) {
+    let dense = match densify_nested_arrays(&args[0]) {
       Ok(d) => d,
       Err(e) => return Some(Err(e)),
     };
     let mut new_args = args.to_vec();
     new_args[0] = dense;
     let result = dispatch_list_operations(name, &new_args)?;
-    if name == "ArrayFlatten" {
+    // One dense block makes the whole array dense.
+    let sparse = match &args[0] {
+      Expr::List(rows) => !rows
+        .iter()
+        .filter_map(|row| match row {
+          Expr::List(blocks) => Some(blocks),
+          _ => None,
+        })
+        .flatten()
+        .any(|block| {
+          !matches!(block, Expr::Integer(0))
+            && !list_helpers_ast::is_sparse_array_object(block)
+            || crate::functions::linear_algebra_ast::is_structured_matrix(block)
+        }),
+      _ => true,
+    };
+    if name == "ArrayFlatten" && sparse {
       return Some(result.and_then(|r| {
         if matches!(&r, Expr::List(_)) {
           crate::evaluator::evaluate_function_call_ast("SparseArray", &[r])
@@ -3143,20 +3163,6 @@ pub fn dispatch_list_operations(
         let mut unwrapped = args.to_vec();
         unwrapped[0] = payload.clone();
         return Some(list_helpers_ast::dimensions_ast(&unwrapped));
-      }
-      // A SymmetrizedArray reports on the dense array it stands for, whose
-      // positions the symmetry only stores one representative of.
-      if let Some(dense) =
-        crate::functions::linear_algebra_ast::symmetrized_array_to_dense(
-          &args[0],
-        )
-      {
-        let mut densified = args.to_vec();
-        densified[0] = match dense {
-          Ok(d) => d,
-          Err(err) => return Some(Err(err)),
-        };
-        return Some(list_helpers_ast::dimensions_ast(&densified));
       }
       // A structured-matrix wrapper (CauchyMatrix[…], BlockDiagonalMatrix[…],
       // …) reports the dimensions of the matrix it represents, not of the
@@ -4243,15 +4249,6 @@ pub fn dispatch_list_operations(
           crate::functions::linear_algebra_ast::fitted_model_normal(fm_args),
         );
       }
-      // A SymmetrizedArray reports on the dense array it stands for, whose
-      // positions the symmetry only stores one representative of.
-      if let Some(dense) =
-        crate::functions::linear_algebra_ast::symmetrized_array_to_dense(
-          &args[0],
-        )
-      {
-        return Some(dense);
-      }
       // Normal[LowerTriangularMatrix[…]] (and the other structured-matrix
       // wrappers produced by LUDecomposition) expands to the dense list.
       if let Some(dense) =
@@ -4655,20 +4652,6 @@ pub fn dispatch_list_operations(
       ));
     }
     "ArrayRules" if args.len() == 1 || args.len() == 2 => {
-      // A SymmetrizedArray reports on the dense array it stands for, whose
-      // positions the symmetry only stores one representative of.
-      if let Some(dense) =
-        crate::functions::linear_algebra_ast::symmetrized_array_to_dense(
-          &args[0],
-        )
-      {
-        let mut densified = args.to_vec();
-        densified[0] = match dense {
-          Ok(d) => d,
-          Err(err) => return Some(Err(err)),
-        };
-        return Some(array_rules_ast(&densified));
-      }
       // Structured matrices report the rules of the matrix they represent.
       if let Some(dense) =
         crate::functions::linear_algebra_ast::structured_matrix_to_dense(
@@ -6564,7 +6547,9 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::tensor_rank_ast(&args[0]));
     }
     "TensorSymmetry" if args.len() == 1 => {
-      return Some(list_helpers_ast::tensor_symmetry_ast(&args[0]));
+      return Some(crate::functions::linear_algebra_ast::tensor_symmetry_ast(
+        &args[0],
+      ));
     }
     "TensorContract" if args.len() == 2 => {
       return Some(list_helpers_ast::tensor_contract_ast(args));

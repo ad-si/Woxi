@@ -2538,7 +2538,7 @@ DEigensystem,"",🚫,,10.3,2533
 DiscreteWaveletPacketTransform,"Full-tree discrete wavelet packet transform",✅,pure,8.0,2533
 MengerMesh,"",🚫,,11.1,2533
 PolynomialLCM,"Least common multiple of polynomials",✅,pure,2.0,2533
-TensorWedge,"Exterior (wedge) product of vectors/tensors",✅,pure,9.0,2533
+TensorWedge,"Antisymmetrized product of tensors as a SymmetrizedArray",✅,pure,9.0,2533
 SmithDecomposition,"gives the Smith normal form decomposition of an integer matrix",✅,none,10.2,2535
 SpheroidalPS,"",🚫,,6.0,2535
 AsymptoticSolve,"Find asymptotic solutions to equations near a point",✅,pure,12.0,2541
@@ -2904,7 +2904,7 @@ DifferenceQuotient,"Compute the forward difference quotient of an expression",�
 EntityFunction,"",🚫,,12.0,2911
 FaceGridsStyle,"Option for Graphics3D specifying the style of face grids",✅,pure,6.0,2911
 FindMaximumFlow,"Find the maximum flow between two vertices in a graph",✅,pure,9.0,2911
-HodgeDual,"",🚫,,9.0,2911
+HodgeDual,"Dual of an antisymmetric tensor with respect to the Levi-Civita tensor",✅,pure,9.0,2911
 JohnsonDistribution,"Johnson system of distributions with four families (SB/SL/SN/SU)",✅,pure,8.0,2911
 LeaderSize,"",🚫,,11.0,2911
 ListDensityPlot3D,"Volumetric density plot of a 3D array of samples as a Raster3D",✅,pure,10.2,2911
@@ -2985,7 +2985,7 @@ Midpoint,"Compute the midpoint of two points or a line segment",✅,pure,12.0,29
 ParagraphSpacing,"",,,3.0,2993
 PatternFilling,"",,,12.1,2993
 RightTee,"Right tee operator displayed with ⊢ symbol",✅,pure,3.0,2993
-TensorSymmetry,"Symmetry classification of a rank-2 tensor",✅,pure,9.0,2993
+TensorSymmetry,"Symmetry of an array under permutations of its slots",✅,pure,9.0,2993
 URLDownload,"",🚫,,11.0,2993
 OpacityFunction,"",🚫,,10.2,2999
 Radon,"",,,8.0,2999
@@ -3863,7 +3863,7 @@ SearchQueryString,"",🚫,,11.0,3916
 ShannonWavelet,"Shannon (sinc) wavelet family",✅,pure,8.0,3916
 SpellingCorrection,"",🚫,,2.0,3916
 SubsetEqual,"Operator without built-in meaning displayed infix",✅,pure,3.0,3916
-SymmetrizedArrayRules,"",,,9.0,3916
+SymmetrizedArrayRules,"Rules for the canonical entries of a SymmetrizedArray or for all entries of another array",✅,pure,9.0,3916
 VerifyTestAssumptions,"",,,8.0,3916
 WeightedGraphQ,"Tests whether a graph has explicit edge or vertex weights",✅,pure,8.0,3916
 AcceptanceThreshold,"",🚫,,12.0,3947

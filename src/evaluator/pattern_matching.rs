@@ -639,7 +639,7 @@ fn try_ast_pattern_replace_impl(
   // real/imaginary parts are not subexpressions, so once the whole atom fails
   // to match we must not recurse into them (e.g. `1/2 /. x_Integer -> z`
   // stays `1/2`, not `z/z`).
-  if crate::functions::predicate_ast::is_atomic_number(expr) {
+  if is_replacement_atom(expr) {
     return Ok(None);
   }
 
@@ -1501,9 +1501,7 @@ fn replace_at_depth(
   let (recursed, max_child_depth) = match expr {
     // Rational / Complex are atoms (Depth 1): do not recurse into their
     // parts. The rule can still match the whole atom at this node's level.
-    _ if crate::functions::predicate_ast::is_atomic_number(expr) => {
-      (expr.clone(), 0)
-    }
+    _ if is_replacement_atom(expr) => (expr.clone(), 0),
     Expr::List(items) => {
       let mut mapped = Vec::with_capacity(items.len());
       let mut max_depth: i64 = 0;
@@ -2375,6 +2373,9 @@ fn constrained_first_order(pat_args: &[Expr]) -> Vec<usize> {
 /// only looked into, so for a built-in operator's name the answer means
 /// nothing.
 fn may_mention_symbol(expr: &Expr, sym: &str) -> bool {
+  if is_array_atom(expr) {
+    return false;
+  }
   match expr {
     Expr::Identifier(name) => name == sym,
     Expr::Integer(_)
@@ -2417,6 +2418,9 @@ fn try_symbol_replace_all(
   pattern_sym: &str,
   replacement: &Expr,
 ) -> Option<Expr> {
+  if is_array_atom(expr) {
+    return None;
+  }
   match expr {
     // Direct symbol match: replace identifiers that match the pattern
     Expr::Identifier(name) if name == pattern_sym => Some(replacement.clone()),
@@ -3628,7 +3632,8 @@ fn apply_replace_all_ast_impl(
       // here spares the textual fallback below, which prints and reparses
       // the whole expression (half a second for `r /. q -> 1` on a
       // 455-term sum) only to rebuild it unchanged.
-      if !crate::evaluator::functions::is_builtin_symbol(pat_sym)
+      if (!crate::evaluator::functions::is_builtin_symbol(pat_sym)
+        || pat_sym == "SparseArray")
         && !may_mention_symbol(expr, pat_sym)
       {
         return Ok(expr.clone());
@@ -3813,6 +3818,9 @@ fn replace_literal_subexpr(
   target: &Expr,
   replacement: &Expr,
 ) -> Option<Expr> {
+  if is_array_atom(expr) && !expr_equal(expr, target) {
+    return None;
+  }
   let hit = std::cell::Cell::new(false);
   // `Derivative[1][y]` is stored flat as `Derivative[1, y]` (or curried, as
   // NDSolve builds it), and its application `y'[t]` as
@@ -7202,6 +7210,19 @@ pub fn resolve_identifier_to_func_name(name: &str) -> Option<String> {
   })
 }
 
+/// Whether a rule that does not match `expr` as a whole finds nothing inside:
+/// a rational or complex number, a sparse or a structured array.
+fn is_replacement_atom(expr: &Expr) -> bool {
+  crate::functions::predicate_ast::is_atomic_number(expr) || is_array_atom(expr)
+}
+
+/// A sparse or structured array, an atom for every rule.
+fn is_array_atom(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { .. })
+    && (crate::functions::list_helpers_ast::is_sparse_array_object(expr)
+      || crate::functions::linear_algebra_ast::is_structured_matrix(expr))
+}
+
 /// Apply ReplaceAll with multiple rules at the AST level.
 /// For each sub-expression, try each rule; the first matching rule wins.
 /// If no rule matches the whole node, recurse into children.
@@ -7474,7 +7495,7 @@ fn apply_replace_all_multi_ast_impl(
 
   // Rational and Complex are atoms: their internal parts are not
   // subexpressions, so once no rule matched the whole atom, leave it as is.
-  if crate::functions::predicate_ast::is_atomic_number(expr) {
+  if is_replacement_atom(expr) {
     return Ok(expr.clone());
   }
 

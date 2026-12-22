@@ -95,6 +95,9 @@ pub fn table_counted_iterators(iters: Vec<Expr>) -> Vec<Expr> {
         Expr::List(values) => {
           Expr::List(vec![Expr::Integer(values.len() as i128)].into())
         }
+        array if iterable_array_parts(array).is_some() => {
+          Expr::List(vec![id_expr("System`Private`row"), array.clone()].into())
+        }
         _ => iter,
       },
       _ => iter,
@@ -363,7 +366,9 @@ fn table_iterator_failure_message(
           }
         }
         let second = eval_bound(&items[1]);
-        if matches!(second, Expr::List(_)) {
+        if matches!(second, Expr::List(_))
+          || iterable_array_parts(&second).is_some()
+        {
           continue;
         }
         // `Do` may run towards an infinite bound, but never from or towards
@@ -658,6 +663,21 @@ fn table_over_iterator(
       let mut results = Vec::new();
       for item in list_items.iter() {
         let val = eval_at(item)?;
+        crate::evaluator::listable::push_list_element(&mut results, val);
+      }
+      return Ok(Expr::List(results.into()));
+    }
+    if let Some(parts) = iterable_array_parts(&second) {
+      // The values over a sparse vector are a sparse vector again.
+      if parts.iter().all(|p| !is_sparse_array_object(p))
+        && let Some(sparse) =
+          crate::evaluator::listable::map_sparse_array(&second, eval_at)?
+      {
+        return Ok(sparse);
+      }
+      let mut results = Vec::with_capacity(parts.len());
+      for part in &parts {
+        let val = eval_at(part)?;
         crate::evaluator::listable::push_list_element(&mut results, val);
       }
       return Ok(Expr::List(results.into()));
@@ -1738,7 +1758,9 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
           // produce a String (e.g. threaded over a list).
         }
 
-        let val_expr = crate::evaluator::evaluate_expr_to_expr(&items[1])?;
+        let val_expr = do_iterator_values(
+          crate::evaluator::evaluate_expr_to_expr(&items[1])?,
+        );
         if let Expr::List(list_items) = &val_expr {
           // Bind the iterator in ENV instead of cloning + substituting
           // the body on every iteration. The substitute path used to
@@ -1993,7 +2015,9 @@ where
 
       // Iterator over an explicit list: Do[..., {v, {a, b, c}}]
       if items.len() == 2 {
-        let val_expr = crate::evaluator::evaluate_expr_to_expr(&items[1])?;
+        let val_expr = do_iterator_values(
+          crate::evaluator::evaluate_expr_to_expr(&items[1])?,
+        );
         if let Expr::List(list_items) = &val_expr {
           let prev = crate::ENV
             .with(|e| e.borrow_mut_own_value(&var_name).remove(&var_name));
@@ -4107,6 +4131,35 @@ pub fn densify_sparse_array(expr: &Expr) -> Option<Expr> {
 /// stays an inert expression with head SparseArray — densifying it returns
 /// it unchanged, so callers that densify and retry must not treat it as an
 /// array (they would recurse forever).
+/// The parts an iterator `{i, array}` runs through when `array` is a
+/// `SparseArray` or a structured matrix instead of a list.
+pub(crate) fn iterable_array_parts(expr: &Expr) -> Option<Vec<Expr>> {
+  if is_sparse_array_object(expr) {
+    return super::sparse_array_parts(expr);
+  }
+  crate::functions::linear_algebra_ast::structured_matrix_parts(expr)
+}
+
+/// The values `Do` runs an iterator over an array object through: the
+/// background of a sparse vector once, then its stored values.
+fn do_iterator_values(evaluated: Expr) -> Expr {
+  match super::sparse_vector_visits(&evaluated) {
+    Some((background, values)) => {
+      Expr::List(std::iter::once(background).chain(values).collect())
+    }
+    None => iterator_values(evaluated),
+  }
+}
+
+/// The evaluated second item of an iterator `{i, values}`, an array object
+/// replaced by the list of its parts.
+pub(crate) fn iterator_values(evaluated: Expr) -> Expr {
+  match iterable_array_parts(&evaluated) {
+    Some(parts) => Expr::List(parts.into()),
+    None => evaluated,
+  }
+}
+
 pub(crate) fn is_sparse_array_object(expr: &Expr) -> bool {
   sparse_array_background(expr).is_some()
 }

@@ -6799,6 +6799,12 @@ pub fn compare_values(
   values: Vec<Expr>,
   operators: &Vec<ComparisonOp>,
 ) -> Result<Expr, InterpreterError> {
+  // Sparse, packed and structured arrays compare as the lists they stand for.
+  if let Some(verdict) =
+    crate::functions::boolean_ast::array_comparison(&values, operators)?
+  {
+    return Ok(verdict);
+  }
   // Mixed-operator chains (e.g. `a == b != c`, `a < b > c`) split into
   // pairwise `a op1 b && b op2 c && …` per wolframscript. Homogeneous
   // chains stay intact so downstream code can keep the `Comparison`

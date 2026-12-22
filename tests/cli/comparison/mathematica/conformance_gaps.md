@@ -4316,14 +4316,6 @@ WL reduces multiple zeta values through at least weight 8 using
 argument are easy; matching the reduction extent needs full MZV datamine
 tables.
 
-### Higher-rank `Curl`
-
-A rank-`n - 1` field in `n` dimensions has a scalar curl, which is computed
-(`(1/(n-1)!) Σ ε[j, i1, …] D[f[[i1, …]], x_j]`). The forms whose curl has
-rank 2 or more — a scalar in 3D or 5D, a vector in 4D — stay unevaluated: WL
-returns them as `SymmetrizedArray[StructuredArray`StructuredData[…,
-Antisymmetric[…]]]` (or a collapsed 0), and Woxi has no `SymmetrizedArray`.
-
 ### A coupled ODE system is solved numerically, so its constants are inexact
 
 `DSolve[{eq1, …}, {y1[t], …}, t]` eliminates the system with an operator
@@ -5582,13 +5574,26 @@ a `UniformDistribution[{0, 2}]` component gives the PDF piece
 
 ## Linear algebra
 
-### `TensorWedge` of vectors is a `SymmetrizedArray` in wolframscript
+### Sparse and structured arrays: what still differs
 
-`TensorWedge[{1, 2}, {3, 4}]` is a `SymmetrizedArray` in wolframscript (its
-structured data: dimensions `{2, 2}`, the single entry `{1, 2} -> -2` and
-`Antisymmetric[{1, 2}]`), shown as such. Woxi returns the
-dense antisymmetric matrix `{{0, -2}, {2, 0}}`, which is what `Normal` of the
-wolframscript result gives.
+```text
+SparseArray[{}]
+  Wolfram: SparseArray::exdims, unevaluated (and `SparseArray[{{}}]`: ::rect)
+  Woxi:    an empty array of dimensions {0}
+TensorProduct[SymmetrizedArray[{{1,2},{2,1}}], SymmetrizedArray[{{0,2},{-2,0}}]]
+  Wolfram: symmetry {{Cycles[{{1, 2}}], 1}, {Cycles[{{3, 4}}], -1}}
+  Woxi:    the same generators in the opposite order
+Limit[SparseArray[{x, x^2}], x -> 2]
+  Wolfram: unchanged (likewise Series)
+  Woxi:    the limits of the elements
+SparseArray[{{3, 2}, {2, 1}}] - SparseArray[{{3, 2}, {2, 1}}]
+  Wolfram: stores four zeros
+  Woxi:    stores nothing
+```
+
+`Integrate[CauchyMatrix[{x, 2}], x]` integrates the reciprocals in
+wolframscript (`{{1/2, x/(2 + x)}, …}`), which is wrong; Woxi integrates the
+elements.
 
 ### `FindIntegerNullVector` and `RootApproximant` of large machine numbers
 
@@ -11628,8 +11633,6 @@ Outputs confirmed from the reference pages, not yet matched:
   `FunctionDomain[Beta[a, Sqrt[x]], {a, x}]` and the `Complexes` form
   `FunctionDomain[BesselJ[x, 1 + Gamma[y]], {x, y}, Complexes]` stay
   unevaluated.
-- `Curl[u^2 v^2 x^2 y^2 z^2, {u, v, x, y, z}]` needs `SymmetrizedArray`
-  (see "Higher-rank `Curl`").
 - The divergent `NIntegrate[BesselJ[3, y]/x + 1, {x, 0, 5}, {y, 0, 5}]`
   does not return; the reference page's 1.9431 is the integral of
   `BesselJ[3, y]/(x + 1)`, which Woxi does compute. Likewise its
@@ -12165,8 +12168,7 @@ from a stated rule or needs missing machinery:
   consistent with one precision cut-off.
 - `CoprimeQ[5, 7, GaussianIntegers -> True]` is `False` on the reference page
   although 5 and 7 have no common Gaussian prime factor.
-- `LeviCivitaTensor[d, SymmetrizedArray]` (`SymmetrizedArray` is not
-  implemented), `Circumsphere[Octahedron[]]` (`PolyhedronCoordinates` is not
+- `Circumsphere[Octahedron[]]` (`PolyhedronCoordinates` is not
   implemented), `MultiplicativeOrder[a]` (finite fields),
   `EffectiveInterest[{p1 -> r1, …}]` (term-structure interpolation),
   `FunctionRange[…, Complexes]`, the coordinate-chart forms of
@@ -15196,16 +15198,12 @@ Apply[List, x (-Infinity)]
   Woxi:    {-1, x, Infinity}
 ```
 
-## `TensorWedge` of one vector and `PolarCurve` with a symbolic variable
+## `PolarCurve` with a symbolic variable
 
-Found by fuzzing (2026-12-13). Both evaluate to objects Woxi does not model.
-`TensorWedge[v]` is a `SymmetrizedArray` (Woxi gives the vector itself), and
-`PolarCurve[r, x]` becomes a parametric `Region` (Woxi leaves it unevaluated).
+Found by fuzzing (2026-12-13). `PolarCurve[r, x]` becomes a parametric
+`Region`, which Woxi leaves unevaluated.
 
 ```text
-TensorWedge[{1, 2}]
-  Wolfram: SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 2}, {}}]]
-  Woxi:    {1, 2}
 PolarCurve[r, x]
   Wolfram: Region[ParametricRegion[{{r*Cos[x], r*Sin[x]}, 0 <= x <= 2*Pi}, {x}]]
   Woxi:    PolarCurve[r, x]

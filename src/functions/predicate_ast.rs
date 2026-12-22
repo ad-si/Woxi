@@ -500,6 +500,7 @@ pub fn is_atomic_object(expr: &Expr) -> bool {
     if name == "ByteArray"
       || name == "NumericArray"
       || name == "SparseArray")
+    || crate::functions::linear_algebra_ast::is_structured_matrix(expr)
     || is_fully_atomic_object(expr)
     || crate::functions::boolean_ast::bdd_from_object(expr).is_some()
 }
@@ -2782,6 +2783,12 @@ pub fn depth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && let Expr::List(dims) = &sa[1]
     {
       return 1 + dims.len() as i128;
+    }
+    // The structured matrices likewise.
+    if let Some(dense) =
+      crate::functions::linear_algebra_ast::structured_matrix_to_dense(expr)
+    {
+      return calc_depth(&dense);
     }
     // An expression with no parts is still one level deeper than an atom:
     // Depth[f[]] is 2, not 1, so the empty maximum is the depth of an atom.

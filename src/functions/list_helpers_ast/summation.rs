@@ -918,7 +918,8 @@ fn concrete_iterator_values(spec: &Expr) -> Option<(String, Vec<Expr>)> {
 
   // `{i, {v1, v2, …}}` iterates the list elements verbatim.
   if items.len() == 2 {
-    let evaluated = crate::evaluator::evaluate_expr_to_expr(&items[1]).ok()?;
+    let evaluated =
+      iterator_values(crate::evaluator::evaluate_expr_to_expr(&items[1]).ok()?);
     if let Expr::List(values) = &evaluated {
       return Some((var, values.to_vec()));
     }
@@ -1252,8 +1253,9 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
         // Check for list iteration form: {i, list}
         if items.len() == 2 {
-          let evaluated_second =
-            crate::evaluator::evaluate_expr_to_expr(&items[1])?;
+          let evaluated_second = iterator_values(
+            crate::evaluator::evaluate_expr_to_expr(&items[1])?,
+          );
           if let Expr::List(list_items) = &evaluated_second {
             // Product[expr, {i, list}] -> iterate over list elements
             let values = list_items
@@ -2751,7 +2753,7 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Check for list iteration form: {i, list}
       if items.len() == 2 {
         let evaluated_second =
-          crate::evaluator::evaluate_expr_to_expr(&items[1])?;
+          iterator_values(crate::evaluator::evaluate_expr_to_expr(&items[1])?);
         if let Expr::List(list_items) = &evaluated_second {
           // Sum[expr, {i, {v1, v2, ...}}] -> iterate over list elements
           let mut terms = Vec::with_capacity(list_items.len());

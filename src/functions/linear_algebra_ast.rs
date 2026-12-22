@@ -9,8 +9,19 @@ use crate::functions::math_ast::{
 };
 
 mod machine_rank;
+mod symmetrized;
 
 use machine_rank::MachineMatrix;
+pub use symmetrized::{
+  curl_of_gradient, hodge_dual_ast, levi_civita_tensor_symmetrized_ast,
+  map_symmetrized_array, symmetrize_ast, symmetrized_array_ast,
+  symmetrized_array_part, symmetrized_array_property,
+  symmetrized_array_rules_ast, tensor_symmetry_ast, tensor_wedge_ast,
+};
+use symmetrized::{
+  is_symmetrized_array, symmetrized_array_call, symmetrized_array_parts,
+  symmetrized_array_to_dense,
+};
 
 /// Transpose a matrix (Vec<Vec<Expr>>)
 fn transpose_matrix(m: &[Vec<Expr>]) -> Vec<Vec<Expr>> {
@@ -753,6 +764,9 @@ fn fallback_sub(a: &Expr, b: &Expr) -> Expr {
 ///                                                    {Cycles[…], _}]]
 /// Returns None for anything else.
 pub fn structured_matrix_to_dense(e: &Expr) -> Option<Expr> {
+  if is_symmetrized_array(e) {
+    return symmetrized_array_to_dense(e);
+  }
   let Expr::FunctionCall { name, args } = e else {
     return None;
   };
@@ -3441,7 +3455,10 @@ fn dense_to_permutation_matrix(m: &Expr) -> Option<Expr> {
 }
 
 /// Whether `e` is a structured-matrix wrapper `head[StructuredData[…]]`.
-fn is_structured_matrix(e: &Expr) -> bool {
+pub fn is_structured_matrix(e: &Expr) -> bool {
+  if is_symmetrized_array(e) {
+    return true;
+  }
   matches!(e, Expr::FunctionCall { name, args }
   if args.len() == 1
     && matches!(&args[0], Expr::FunctionCall { name: sd, .. }
@@ -3457,6 +3474,84 @@ fn is_structured_matrix(e: &Expr) -> bool {
     ))
 }
 
+/// The rows of a structured matrix, themselves symmetrized arrays for a
+/// `SymmetrizedArray`; `None` for anything else.
+pub fn structured_matrix_parts(e: &Expr) -> Option<Vec<Expr>> {
+  if !is_structured_matrix(e) {
+    return None;
+  }
+  if is_symmetrized_array(e) {
+    return symmetrized_array_parts(e);
+  }
+  match &structured_matrix_to_dense(e)? {
+    Expr::List(rows) => Some(rows.to_vec()),
+    _ => None,
+  }
+}
+
+/// `N`, `Conjugate` and `ConjugateTranspose` of a structured matrix work on
+/// the data that makes it up and keep its structure.
+fn map_structured_data(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::FunctionCall {
+    name: head,
+    args: stored,
+  } = &args[0]
+  else {
+    return None;
+  };
+  let [
+    Expr::FunctionCall {
+      name: tag,
+      args: sd,
+    },
+  ] = &stored[..]
+  else {
+    return None;
+  };
+  let [dims, Expr::List(data)] = &sd[..] else {
+    return None;
+  };
+  let rest = &args[1..];
+  let apply = |e: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(
+      name,
+      &[std::slice::from_ref(e), rest].concat(),
+    )
+  };
+  let data: Result<Vec<Expr>, InterpreterError> =
+    match (name, head.as_str(), data.as_slice()) {
+      ("N" | "Conjugate", "CauchyMatrix", [x, y]) => {
+        apply(x).and_then(|x| Ok(vec![x, apply(y)?]))
+      }
+      ("N", "VandermondeMatrix" | "BlockDiagonalMatrix", [x, others @ ..]) => {
+        apply(x).map(|x| [&[x], others].concat())
+      }
+      // The precision of the entries is stored beside the permutation.
+      ("N", "PermutationMatrix", [cycles, _]) => Ok(vec![
+        cycles.clone(),
+        rest
+          .first()
+          .cloned()
+          .unwrap_or_else(|| id_expr("MachinePrecision")),
+      ]),
+      ("ConjugateTranspose", "CauchyMatrix", _) => {
+        return Some(
+          crate::evaluator::evaluate_function_call_ast("Transpose", args)
+            .and_then(|t| {
+              crate::evaluator::evaluate_function_call_ast("Conjugate", &[t])
+            }),
+        );
+      }
+      _ => return None,
+    };
+  Some(data.map(|data| {
+    call1(head, call(tag, vec![dims.clone(), Expr::List(data.into())]))
+  }))
+}
+
 /// A call of a matrix or list function on a structured matrix
 /// (`Det[VandermondeMatrix[…]]`, `PermutationMatrix[…] + 1`, …) works on the
 /// matrix it represents. The operations that map permutation matrices to
@@ -3469,6 +3564,14 @@ pub fn structured_matrix_call(
 ) -> Option<Result<Expr, InterpreterError>> {
   if !args.iter().any(is_structured_matrix) {
     return None;
+  }
+  if args.iter().any(is_symmetrized_array)
+    && let Some(result) = symmetrized_array_call(name, args)
+  {
+    return Some(result);
+  }
+  if let Some(result) = map_structured_data(name, args) {
+    return Some(result);
   }
   let densifies = matches!(
     name,
@@ -3530,7 +3633,19 @@ pub fn structured_matrix_call(
       | "Outer"
       | "KroneckerProduct"
       | "Accumulate"
-  );
+      | "Equal"
+      | "SymmetricMatrixQ"
+      | "AntisymmetricMatrixQ"
+      | "HermitianMatrixQ"
+      | "AntihermitianMatrixQ"
+      | "PositiveDefiniteMatrixQ"
+      | "DiagonalMatrixQ"
+      | "TensorProduct"
+      | "TensorContract"
+      | "TensorTranspose"
+      | "TensorRank"
+  ) || (name != "Expand"
+    && crate::evaluator::listable::is_builtin_listable(name));
   if !densifies {
     return None;
   }
@@ -17083,157 +17198,6 @@ fn identity_bigint(n: usize) -> Vec<Vec<BigInt>> {
     .collect()
 }
 
-/// TensorWedge[v1, v2, ...] — exterior (wedge) product of vectors/tensors.
-///
-/// For k vectors of dimension n, produces a rank-k antisymmetric tensor.
-/// TensorWedge[u, v]_{i,j} = u_i * v_j - u_j * v_i
-pub fn tensor_wedge_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  // The empty product is 1.
-  if args.is_empty() {
-    return Ok(Expr::Integer(1));
-  }
-
-  // Single argument: TensorWedge[v] = v for an array; a symbol may stand
-  // for any tensor.
-  if args.len() == 1 {
-    return Ok(match &args[0] {
-      Expr::List(_) => args[0].clone(),
-      _ => unevaluated("TensorWedge", args),
-    });
-  }
-
-  // Extract vectors (each arg must be a List)
-  let mut vectors: Vec<&[Expr]> = Vec::new();
-  for arg in args {
-    match arg {
-      Expr::List(items) => vectors.push(items),
-      _ => {
-        return Ok(unevaluated("TensorWedge", args));
-      }
-    }
-  }
-
-  // All arrays must have the same dimensions (`wedgea`): listed one after
-  // the other, each in a list of its own when one of the arrays is empty.
-  let n = vectors[0].len();
-  if vectors.iter().any(|v| v.len() != n) {
-    let each: Vec<Expr> = args
-      .iter()
-      .map(|a| {
-        crate::evaluator::evaluate_expr_to_expr(&call1("Dimensions", a.clone()))
-      })
-      .collect::<Result<_, _>>()?;
-    let dims: Vec<Expr> = if vectors.iter().any(|v| v.is_empty()) {
-      each
-    } else {
-      each
-        .iter()
-        .flat_map(|d| match d {
-          Expr::List(d) => d.iter().cloned().collect::<Vec<_>>(),
-          other => vec![other.clone()],
-        })
-        .collect()
-    };
-    crate::emit_message(&crate::syntax::format_message_pieces(&[
-crate::syntax::MessagePiece::Text("TensorWedge::wedgea: Cannot take wedge product of arrays with different dimensions ".to_string()),
-crate::syntax::MessagePiece::Expr(&Expr::List(dims.into())),
-crate::syntax::MessagePiece::Text(", respectively.".to_string()),
-]));
-    return Ok(unevaluated("TensorWedge", args));
-  }
-
-  let k = vectors.len();
-  if k > n {
-    // Wedge product of more vectors than the dimension is zero
-    return Ok(build_zero_tensor(n, k));
-  }
-
-  // Build the k-dimensional antisymmetric tensor
-  // For indices (i1, i2, ..., ik), the value is:
-  //   Sum over permutations σ of {0,...,k-1}: sign(σ) * v_{σ(0)}[i0] * v_{σ(1)}[i1] * ... * v_{σ(k-1)}[ik-1]
-  let perms = permutations(k);
-  build_wedge_tensor(&vectors, n, k, &perms, &[])
-}
-
-/// Recursively build the wedge product tensor.
-fn build_wedge_tensor(
-  vectors: &[&[Expr]],
-  n: usize,
-  k: usize,
-  perms: &[(Vec<usize>, i32)],
-  indices: &[usize],
-) -> Result<Expr, InterpreterError> {
-  if indices.len() == k {
-    // Compute the element at this multi-index
-    // Build Times[sign, v_{σ(0)}[i0], ..., v_{σ(k-1)}[ik-1]] for each perm
-    // and sum them all using Plus[...]
-    let mut terms = Vec::new();
-    for (perm, sign) in perms {
-      let mut factors: Vec<Expr> = vec![Expr::Integer(*sign as i128)];
-      for (slot, &p_idx) in perm.iter().enumerate() {
-        factors.push(vectors[p_idx][indices[slot]].clone());
-      }
-      let term = times(factors);
-      terms.push(term);
-    }
-    let sum_expr = plus(terms);
-    return evaluate_expr_to_expr(&sum_expr);
-  }
-
-  // Build the next level of the tensor
-  let mut elements = Vec::with_capacity(n);
-  for i in 0..n {
-    let mut new_indices = indices.to_vec();
-    new_indices.push(i);
-    elements.push(build_wedge_tensor(vectors, n, k, perms, &new_indices)?);
-  }
-  Ok(Expr::List(elements.into()))
-}
-
-/// Build a zero tensor of shape n × n × ... × n (k times).
-fn build_zero_tensor(n: usize, k: usize) -> Expr {
-  if k == 0 {
-    return Expr::Integer(0);
-  }
-  let inner = build_zero_tensor(n, k - 1);
-  Expr::List(vec![inner; n].into())
-}
-
-/// Generate all permutations of {0, 1, ..., n-1} with their signs.
-fn permutations(n: usize) -> Vec<(Vec<usize>, i32)> {
-  let mut result = Vec::new();
-  let mut perm: Vec<usize> = (0..n).collect();
-  permutations_helper(&mut perm, 0, &mut result);
-  result
-}
-
-fn permutations_helper(
-  perm: &mut Vec<usize>,
-  start: usize,
-  result: &mut Vec<(Vec<usize>, i32)>,
-) {
-  let n = perm.len();
-  if start == n {
-    // Count inversions to determine sign
-    let mut inversions = 0;
-    for i in 0..n {
-      for j in (i + 1)..n {
-        if perm[i] > perm[j] {
-          inversions += 1;
-        }
-      }
-    }
-    let sign = if inversions % 2 == 0 { 1 } else { -1 };
-    result.push((perm.clone(), sign));
-    return;
-  }
-  for i in start..n {
-    perm.swap(start, i);
-    permutations_helper(perm, start + 1, result);
-    perm.swap(start, i);
-  }
-}
-
 // ─── DesignMatrix ───────────────────────────────────────────────────
 
 /// DesignMatrix[data, fns, vars] - constructs a design matrix
@@ -20758,415 +20722,6 @@ pub fn hessenberg_decomposition_ast(
   Ok(Expr::List(
     vec![real_matrix_expr(p), real_matrix_expr(h)].into(),
   ))
-}
-
-/// How the entries of a `SymmetrizedArray` transform under the permutations of
-/// the tensor slots the symmetry names.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SymmetryKind {
-  /// Every permutation of the slots leaves the entry unchanged.
-  Symmetric,
-  /// An odd permutation of the slots negates the entry.
-  Antisymmetric,
-  /// An odd permutation of the slots conjugates the entry.
-  Hermitian,
-  /// Every entry is zero.
-  ZeroSymmetric,
-}
-
-impl SymmetryKind {
-  fn head(self) -> &'static str {
-    match self {
-      Self::Symmetric => "Symmetric",
-      Self::Antisymmetric => "Antisymmetric",
-      Self::Hermitian => "Hermitian",
-      Self::ZeroSymmetric => "ZeroSymmetric",
-    }
-  }
-
-  fn from_head(head: &str) -> Option<Self> {
-    match head {
-      "Symmetric" => Some(Self::Symmetric),
-      "Antisymmetric" => Some(Self::Antisymmetric),
-      "Hermitian" => Some(Self::Hermitian),
-      "ZeroSymmetric" => Some(Self::ZeroSymmetric),
-      _ => None,
-    }
-  }
-}
-
-/// Why a symmetry specification was refused, and which message wolframscript
-/// emits for it.
-enum SymmetryError {
-  /// `Symmetrize::symm` — not a symmetry at all, or a repeated slot.
-  Invalid,
-  /// `Symmetrize::symmrank` — the slot lies beyond the tensor's rank.
-  BeyondRank(usize),
-}
-
-/// Parse a symmetry specification for a rank-`rank` tensor into its kind and
-/// its 1-based slots. `None` is the `Symmetrize` default: full `Symmetric`
-/// symmetry over every slot. The slots come back sorted, matching
-/// wolframscript's canonicalization of `Symmetric[{2, 1}]` to
-/// `Symmetric[{1, 2}]`.
-fn parse_symmetry(
-  spec: Option<&Expr>,
-  rank: usize,
-) -> Result<(SymmetryKind, Vec<usize>), SymmetryError> {
-  let Some(spec) = spec else {
-    return Ok((SymmetryKind::Symmetric, (1..=rank).collect()));
-  };
-  let Expr::FunctionCall { name, args } = spec else {
-    return Err(SymmetryError::Invalid);
-  };
-  let Some(kind) = SymmetryKind::from_head(name) else {
-    return Err(SymmetryError::Invalid);
-  };
-  let [Expr::List(items)] = &args[..] else {
-    return Err(SymmetryError::Invalid);
-  };
-  let mut slots = Vec::with_capacity(items.len());
-  for item in items {
-    let Expr::Integer(i) = item else {
-      return Err(SymmetryError::Invalid);
-    };
-    // A slot past the machine integers is no slot (wolframscript: symm).
-    let Some(slot) = i64::try_from(*i)
-      .ok()
-      .filter(|&i| i >= 1)
-      .map(|i| i as usize)
-    else {
-      return Err(SymmetryError::Invalid);
-    };
-    if slot > rank {
-      return Err(SymmetryError::BeyondRank(slot));
-    }
-    if slots.contains(&slot) {
-      return Err(SymmetryError::Invalid);
-    }
-    slots.push(slot);
-  }
-  if slots.is_empty() {
-    return Err(SymmetryError::Invalid);
-  }
-  slots.sort_unstable();
-  Ok((kind, slots))
-}
-
-/// The symmetry tag a `SymmetrizedArray` stores. A group over fewer than two
-/// slots is trivial and `ZeroSymmetric` has no entries left to relate, so both
-/// print as an empty list rather than as a symmetry head.
-fn symmetry_tag(kind: SymmetryKind, slots: &[usize]) -> Expr {
-  if slots.len() < 2 || kind == SymmetryKind::ZeroSymmetric {
-    return Expr::List(vec![].into());
-  }
-  call1(
-    kind.head(),
-    Expr::List(slots.iter().map(|&s| Expr::Integer(s as i128)).collect()),
-  )
-}
-
-/// Every permutation of `0..n` in lexicographic order, paired with whether it
-/// is odd.
-fn permutations_with_parity(n: usize) -> Vec<(Vec<usize>, bool)> {
-  let mut out = Vec::new();
-  let mut perm: Vec<usize> = (0..n).collect();
-  loop {
-    // The parity of a permutation is the parity of its number of inversions.
-    let inversions = (0..n)
-      .flat_map(|i| ((i + 1)..n).map(move |j| (i, j)))
-      .filter(|&(i, j)| perm[i] > perm[j])
-      .count();
-    out.push((perm.clone(), inversions % 2 == 1));
-    // Next permutation in lexicographic order.
-    let Some(i) = (0..n.saturating_sub(1))
-      .rev()
-      .find(|&i| perm[i] < perm[i + 1])
-    else {
-      return out;
-    };
-    let j = ((i + 1)..n).rev().find(|&j| perm[j] > perm[i]).unwrap();
-    perm.swap(i, j);
-    perm[i + 1..].reverse();
-  }
-}
-
-/// The row-major linear index of `pos` (0-based components) in `dims`.
-fn pos_to_linear(pos: &[usize], dims: &[usize]) -> usize {
-  pos.iter().zip(dims).fold(0, |acc, (&p, &d)| acc * d + p)
-}
-
-/// The 0-based position `dims` assigns to row-major linear index `lin`.
-fn linear_to_pos(mut lin: usize, dims: &[usize]) -> Vec<usize> {
-  let mut pos = vec![0; dims.len()];
-  for k in (0..dims.len()).rev() {
-    pos[k] = lin % dims[k];
-    lin /= dims[k];
-  }
-  pos
-}
-
-/// Wrap `dims`, the canonical `rules` and the symmetry `tag` in the
-/// `SymmetrizedArray[StructuredArray`StructuredData[…]]` form wolframscript
-/// prints.
-fn symmetrized_array(dims: &[usize], rules: Vec<Expr>, tag: Expr) -> Expr {
-  let data = vec![
-    Expr::List(dims.iter().map(|&d| Expr::Integer(d as i128)).collect()),
-    Expr::List(vec![Expr::List(rules.into()), tag].into()),
-  ];
-  let structured_data = call("StructuredArray`StructuredData", data);
-  call1("SymmetrizedArray", structured_data)
-}
-
-/// Symmetrize[t] / Symmetrize[t, sym] — project the array `t` onto a symmetry,
-/// as a `SymmetrizedArray`. Without `sym` the whole tensor is symmetrized.
-///
-/// Only the canonical positions are stored: those whose components at the
-/// symmetry slots are non-decreasing, or *strictly* increasing under
-/// `Antisymmetric`, where a repeated index forces the entry to zero. Each one
-/// holds the group average `(1/|G|) Σ_σ ε(σ) t[σ·p]`, where an odd `σ` negates
-/// the term under `Antisymmetric` and conjugates it under `Hermitian`. Entries
-/// that come out zero are dropped, and `ZeroSymmetric` stores nothing at all.
-pub fn symmetrize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let unevaluated = || unevaluated("Symmetrize", args);
-  let render =
-    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
-  let Some(dims) = tensor_dims(&args[0]) else {
-    return Ok(unevaluated());
-  };
-  // A scalar has no slots to permute.
-  if dims.is_empty() {
-    return Ok(args[0].clone());
-  }
-  let rank = dims.len();
-  let (kind, slots) = match parse_symmetry(args.get(1), rank) {
-    Ok(parsed) => parsed,
-    Err(SymmetryError::Invalid) => {
-      crate::emit_message(&format!(
-        "Symmetrize::symm: Invalid symmetry specification {}.",
-        render(args.get(1).unwrap_or(&args[0]))
-      ));
-      return Ok(unevaluated());
-    }
-    Err(SymmetryError::BeyondRank(slot)) => {
-      crate::emit_message(&format!(
-        "Symmetrize::symmrank: Symmetry specification moves index {slot} beyond \
-         tensor rank {rank}."
-      ));
-      return Ok(unevaluated());
-    }
-  };
-  // Permuting two slots only makes sense when they are the same length.
-  if slots.iter().any(|&s| dims[s - 1] != dims[slots[0] - 1]) {
-    crate::emit_message(&format!(
-      "Symmetrize::symmcomp: Symmetry specification {} is incompatible with \
-       expression {}.",
-      render(&call1(
-        kind.head(),
-        Expr::List(slots.iter().map(|&s| Expr::Integer(s as i128)).collect()),
-      )),
-      render(&Expr::List(
-        dims.iter().map(|&d| Expr::Integer(d as i128)).collect()
-      ))
-    ));
-    return Ok(unevaluated());
-  }
-
-  let tag = symmetry_tag(kind, &slots);
-  if kind == SymmetryKind::ZeroSymmetric {
-    return Ok(symmetrized_array(&dims, Vec::new(), tag));
-  }
-  let flat = flatten_tensor(&args[0]);
-  let perms = permutations_with_parity(slots.len());
-  let mut rules: Vec<Expr> = Vec::new();
-  for lin in 0..flat.len() {
-    let pos = linear_to_pos(lin, &dims);
-    let at_slots: Vec<usize> = slots.iter().map(|&s| pos[s - 1]).collect();
-    let canonical = at_slots.windows(2).all(|w| match kind {
-      SymmetryKind::Antisymmetric => w[0] < w[1],
-      _ => w[0] <= w[1],
-    });
-    if !canonical {
-      continue;
-    }
-    // The average runs over the *distinct* terms the group produces, not over
-    // the group itself: a position whose orbit is smaller than the group (a
-    // repeated index) contributes each orbit element once, which is why
-    // wolframscript reports (a[1,1,2] + a[1,2,1] + a[2,1,1])/3 rather than the
-    // same sum doubled over 6. Under `Hermitian` a term is only a duplicate of
-    // another when its conjugation matches too.
-    let mut seen: Vec<(Vec<usize>, bool)> = Vec::with_capacity(perms.len());
-    let mut terms: Vec<Expr> = Vec::with_capacity(perms.len());
-    for (perm, odd) in &perms {
-      let mut permuted = pos.clone();
-      for (k, &from) in perm.iter().enumerate() {
-        permuted[slots[k] - 1] = at_slots[from];
-      }
-      let flips = *odd && kind != SymmetryKind::Symmetric;
-      if seen.contains(&(permuted.clone(), flips)) {
-        continue;
-      }
-      seen.push((permuted.clone(), flips));
-      let mut term = flat[pos_to_linear(&permuted, &dims)].clone();
-      if flips {
-        term = match kind {
-          SymmetryKind::Antisymmetric => neg(term),
-          SymmetryKind::Hermitian => call1("Conjugate", term),
-          _ => term,
-        };
-      }
-      terms.push(term);
-    }
-    let count = terms.len() as i128;
-    let sum = plus(terms);
-    let average = times(vec![
-      call("Rational", vec![Expr::Integer(1), Expr::Integer(count)]),
-      sum,
-    ]);
-    let value = evaluate_expr_to_expr(&average)?;
-    if matches!(&value, Expr::Integer(0)) {
-      continue;
-    }
-    let rule = vec![
-      Expr::List(
-        pos
-          .iter()
-          .map(|&p| Expr::Integer((p + 1) as i128))
-          .collect(),
-      ),
-      value,
-    ];
-    rules.push(call("Rule", rule));
-  }
-  Ok(symmetrized_array(&dims, rules, tag))
-}
-
-/// The dimensions, canonical entries and symmetry of a `SymmetrizedArray`.
-/// The symmetry is `None` when the stored tag is empty — a trivial one-slot
-/// group, or `ZeroSymmetric`. Returns `None` for anything that is not a
-/// `SymmetrizedArray`.
-type SymmetrizedParts = (
-  Vec<usize>,
-  Vec<(Vec<usize>, Expr)>,
-  Option<(SymmetryKind, Vec<usize>)>,
-);
-fn parse_symmetrized_array(e: &Expr) -> Option<SymmetrizedParts> {
-  let Expr::FunctionCall { name, args } = e else {
-    return None;
-  };
-  if name != "SymmetrizedArray" || args.len() != 1 {
-    return None;
-  }
-  let Expr::FunctionCall {
-    name: inner,
-    args: data,
-  } = &args[0]
-  else {
-    return None;
-  };
-  if inner != "StructuredArray`StructuredData" || data.len() != 2 {
-    return None;
-  }
-  let (Expr::List(dim_items), Expr::List(payload)) = (&data[0], &data[1])
-  else {
-    return None;
-  };
-  let mut dims = Vec::with_capacity(dim_items.len());
-  for d in dim_items {
-    let Expr::Integer(d) = d else { return None };
-    dims.push(*d as usize);
-  }
-  let [Expr::List(rule_items), tag] = &payload[..] else {
-    return None;
-  };
-  let mut entries = Vec::with_capacity(rule_items.len());
-  for rule in rule_items {
-    let (pos, value) = match rule {
-      Expr::Rule {
-        pattern,
-        replacement,
-      } => (pattern.as_ref(), replacement.as_ref()),
-      Expr::FunctionCall { name, args }
-        if name == "Rule" && args.len() == 2 =>
-      {
-        (&args[0], &args[1])
-      }
-      _ => return None,
-    };
-    let Expr::List(components) = pos else {
-      return None;
-    };
-    let mut p = Vec::with_capacity(components.len());
-    for c in components {
-      let Expr::Integer(c) = c else { return None };
-      p.push(*c as usize - 1);
-    }
-    entries.push((p, value.clone()));
-  }
-  let symmetry = parse_symmetry(Some(tag), dims.len()).ok();
-  Some((dims, entries, symmetry))
-}
-
-/// Every non-zero position of a `SymmetrizedArray` and its value, in
-/// lexicographic position order: each stored canonical entry spread over the
-/// orbit of its position, negated or conjugated wherever the permutation that
-/// reaches the position is odd.
-fn symmetrized_array_entries(
-  parts: &SymmetrizedParts,
-) -> Result<Vec<(Vec<usize>, Expr)>, InterpreterError> {
-  let (_, entries, symmetry) = parts;
-  let mut dense: std::collections::BTreeMap<Vec<usize>, Expr> =
-    std::collections::BTreeMap::new();
-  let Some((kind, slots)) = symmetry else {
-    // A trivial symmetry relates nothing: the stored entries are the whole
-    // array.
-    for (pos, value) in entries {
-      dense.insert(pos.clone(), value.clone());
-    }
-    return Ok(dense.into_iter().collect());
-  };
-  for (pos, value) in entries {
-    let at_slots: Vec<usize> = slots.iter().map(|&s| pos[s - 1]).collect();
-    for (perm, odd) in permutations_with_parity(slots.len()) {
-      let mut permuted = pos.clone();
-      for (k, &from) in perm.iter().enumerate() {
-        permuted[slots[k] - 1] = at_slots[from];
-      }
-      let mut entry = value.clone();
-      if odd {
-        entry = match kind {
-          SymmetryKind::Antisymmetric => evaluate_expr_to_expr(&neg(entry))?,
-          SymmetryKind::Hermitian => {
-            evaluate_expr_to_expr(&call1("Conjugate", entry))?
-          }
-          _ => entry,
-        };
-      }
-      dense.insert(permuted, entry);
-    }
-  }
-  Ok(dense.into_iter().collect())
-}
-
-/// The dense array a `SymmetrizedArray` stands for, with every position its
-/// symmetry leaves unconstrained filled in with 0. `Normal`, `Dimensions` and
-/// `ArrayRules` all go through this so they share the generic list
-/// implementations instead of each re-deriving the symmetry.
-pub fn symmetrized_array_to_dense(
-  e: &Expr,
-) -> Option<Result<Expr, InterpreterError>> {
-  let parts = parse_symmetrized_array(e)?;
-  let entries = match symmetrized_array_entries(&parts) {
-    Ok(entries) => entries,
-    Err(err) => return Some(Err(err)),
-  };
-  let (dims, _, _) = &parts;
-  let total: usize = dims.iter().product();
-  let mut flat = vec![Expr::Integer(0); total];
-  for (pos, value) in entries {
-    flat[pos_to_linear(&pos, dims)] = value;
-  }
-  Some(Ok(build_from_flat(&flat, dims)))
 }
 
 /// `DiscreteIndicator[x, x1, {u1, u2, …}]`: 1 when `x` is `x1` and 0 when it

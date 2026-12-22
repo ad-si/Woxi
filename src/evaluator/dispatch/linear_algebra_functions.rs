@@ -1743,6 +1743,14 @@ pub fn dispatch_linear_algebra_functions(
           ),
         );
       }
+      if let Expr::Integer(n) = &args[0]
+        && let Ok(n) = usize::try_from(*n)
+        && matches!(&args[1], Expr::Identifier(h) if h == "SymmetrizedArray")
+      {
+        return Some(
+          crate::functions::linear_algebra_ast::levi_civita_tensor_symmetrized_ast(n),
+        );
+      }
       if matches!(&args[1], Expr::Identifier(h) if h == "SparseArray") {
         return Some(
           crate::functions::linear_algebra_ast::levi_civita_tensor_sparse_ast(
@@ -2141,6 +2149,9 @@ pub fn dispatch_linear_algebra_functions(
     // CoordinatesToCartesian, CoordinatesFromCartesian — are deliberately
     // left unevaluated to match wolframscript's `-code` behavior, which
     // does not load that legacy package.
+    "HodgeDual" if (1..=3).contains(&args.len()) => {
+      return Some(crate::functions::linear_algebra_ast::hodge_dual_ast(args));
+    }
     "TensorWedge" => {
       return Some(crate::functions::linear_algebra_ast::tensor_wedge_ast(
         args,
@@ -4793,6 +4804,16 @@ pub fn dispatch_linear_algebra_functions(
     // symmetry, as a SymmetrizedArray.
     "Symmetrize" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::linear_algebra_ast::symmetrize_ast(args));
+    }
+    "SymmetrizedArray" if (1..=3).contains(&args.len()) => {
+      return Some(
+        crate::functions::linear_algebra_ast::symmetrized_array_ast(args),
+      );
+    }
+    "SymmetrizedArrayRules" if args.len() == 1 => {
+      return Some(
+        crate::functions::linear_algebra_ast::symmetrized_array_rules_ast(args),
+      );
     }
     _ => {}
   }

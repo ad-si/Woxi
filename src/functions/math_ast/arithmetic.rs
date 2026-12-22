@@ -1448,6 +1448,12 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(result);
     }
 
+    if let Some(result) =
+      crate::functions::linear_algebra_ast::structured_matrix_call("Plus", args)
+    {
+      return result;
+    }
+
     // A SparseArray summand keeps the sum sparse (the background shifts).
     if let Some(result) =
       crate::functions::list_helpers_ast::try_sparse_array_arithmetic(
@@ -12776,6 +12782,12 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
+  if let Some(result) =
+    crate::functions::linear_algebra_ast::structured_matrix_call("Times", args)
+  {
+    return result;
+  }
+
   // A SparseArray factor keeps the product sparse.
   if let Some(result) =
     crate::functions::list_helpers_ast::try_sparse_array_arithmetic(
@@ -15371,6 +15383,15 @@ pub fn divide_two(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
+  if let Some(result) =
+    crate::functions::linear_algebra_ast::structured_matrix_call(
+      "Divide",
+      &[a.clone(), b.clone()],
+    )
+  {
+    return result;
+  }
+
   // A SparseArray dividend/divisor divides elementwise and stays sparse.
   if let Some(result) =
     crate::functions::list_helpers_ast::try_sparse_array_divide(a, b)
@@ -16880,6 +16901,15 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     &[base.clone(), exp.clone()],
   ) {
     return Ok(result);
+  }
+
+  if let Some(result) =
+    crate::functions::linear_algebra_ast::structured_matrix_call(
+      "Power",
+      &[base.clone(), exp.clone()],
+    )
+  {
+    return result;
   }
 
   // A SparseArray base (or exponent) raises elementwise and stays sparse.
