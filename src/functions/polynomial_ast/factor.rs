@@ -2790,7 +2790,7 @@ pub(super) fn rational_content(
   rational_content_with_priority(terms, &[])
 }
 
-fn rational_content_with_priority(
+pub(super) fn rational_content_with_priority(
   terms: &[Expr],
   priority: &[String],
 ) -> Option<(i128, i128, Vec<(i128, i128)>)> {

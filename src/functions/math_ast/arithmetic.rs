@@ -9135,9 +9135,9 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       return if reverse { order.reverse() } else { order };
     }
   }
-  // Two reciprocal powers, one of a sum and one of a symbol, compare as
-  // Sort compares them, by their bases: the sum's greatest term `y^-1`
-  // puts `(1 + y^-1)^-1` before `y^-1`.
+  // A reciprocal power of a sum and (a power of) a symbol compare as Sort
+  // compares them, by their bases: the sum's greatest term `y^-1` puts
+  // `(1 + y^-1)^-1` before `y^-1`, and `z` stands before `(a - b*z)^-1`.
   {
     let negative_power = |e: &Expr| {
       (matches!(e, Expr::FunctionCall { name, .. } if name == "Power")
@@ -9156,9 +9156,8 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     let symbol_base = |e: &Expr| {
       matches!(extract_base_exponent_ref(e).0.as_ref(), Expr::Identifier(_))
     };
-    if negative_power(a)
-      && negative_power(b)
-      && ((sum_base(a) && symbol_base(b)) || (sum_base(b) && symbol_base(a)))
+    if (negative_power(a) && sum_base(a) && symbol_base(b))
+      || (negative_power(b) && sum_base(b) && symbol_base(a))
     {
       let ord =
         crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);

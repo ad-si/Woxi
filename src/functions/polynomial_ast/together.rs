@@ -35,9 +35,11 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let results: Vec<Expr> = items
       .iter()
       .map(|e| {
-        order_numerator_factors(&canonicalize_together_result(&together_expr(
-          e,
-        )))
+        order_numerator_factors(&canonicalize_together_result(
+          &together_expr(e),
+          &appearance_order(e),
+          collect_additive_terms(e).len() > 1,
+        ))
       })
       .collect();
     return Ok(Expr::List(results.into()));
@@ -69,6 +71,8 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let combined = order_numerator_factors(&canonicalize_together_result(
     &together_expr(&args[0]),
+    &appearance_order(&args[0]),
+    collect_additive_terms(&args[0]).len() > 1,
   ));
   let combined = multiplied_out(&combined).unwrap_or(combined);
   Ok(pull_common_exponential(&combined).unwrap_or(combined))
@@ -243,7 +247,11 @@ fn order_numerator_factors(expr: &Expr) -> Expr {
 /// result. Only the user-facing `together_ast` does this — internal callers
 /// (e.g. the Simplify pipeline, whose flip rule is weaker) keep the raw
 /// quotient sign from `together_expr`.
-fn canonicalize_together_result(expr: &Expr) -> Expr {
+fn canonicalize_together_result(
+  expr: &Expr,
+  order: &[String],
+  combined_terms: bool,
+) -> Expr {
   // A complex-rational scalar is an atom: wolframscript's Together leaves
   // 1/3 + I/3 as-is rather than rebuilding it as the quotient (1 + I)/3
   // (extract_num_den would read the rational parts as a denominator).
@@ -293,8 +301,12 @@ fn canonicalize_together_result(expr: &Expr) -> Expr {
   let unchanged =
     expr_to_string(&normalized_num) == expr_to_string(&original_num);
   let num = normalized_num;
-  let result =
-    canonicalize_quotient_sign(&num, &den, false).unwrap_or_else(|| {
+  if combined_terms && let Some(result) = minus_left_outside(&num, &den, order)
+  {
+    return finish(result);
+  }
+  let result = canonicalize_quotient_sign(&num, &den, order, false)
+    .unwrap_or_else(|| {
       if unchanged {
         expr.clone()
       } else {
@@ -331,6 +343,37 @@ fn canonicalize_together_result(expr: &Expr) -> Expr {
   finish(hoist_numerator_content(
     &distribute_unit_negative_numerator(&result),
   ))
+}
+
+/// The terms of a sum are oriented before they are combined, and the combined
+/// denominator is oriented once more. A minus sign the second pass takes back
+/// from a denominator stays in front of the quotient:
+/// `Together[1/b + d/(c - a*d)]` is `-((-c + a*d - b*d)/(b*(c - a*d)))`.
+fn minus_left_outside(
+  num: &Expr,
+  den: &Expr,
+  order: &[String],
+) -> Option<Expr> {
+  let factors = flatten_times_args(std::slice::from_ref(den));
+  if factors.len() < 2 || !is_sum(num) {
+    return None;
+  }
+  let own_order = appearance_order(&div2(Expr::Integer(1), den.clone()));
+  let mut opposite = false;
+  for factor in &factors {
+    if is_sum(factor)
+      && !super::reduce::contains_imaginary(factor)
+      && !contains_inexact_number(factor)
+    {
+      let sign = additive_content_sign(factor, &own_order)?;
+      if sign < 0 {
+        return None;
+      }
+      opposite ^= additive_content_sign(factor, order)? < 0;
+    }
+  }
+  opposite
+    .then(|| neg1(div2(expand_and_combine(&neg1(num.clone())), den.clone())))
 }
 
 /// In a product, every bare sum factor is expanded and split into its
@@ -422,7 +465,7 @@ pub(super) fn normalize_numerator_power_signs(num: &Expr) -> Expr {
     .into_iter()
     .map(|factor| {
       if let Some((base, exponent)) = super::expand::sum_power_exponent(&factor)
-        && additive_content_sign(&base) == Some(-1)
+        && additive_content_sign(&base, &appearance_order(&base)) == Some(-1)
       {
         changed = true;
         let power =
@@ -1235,30 +1278,101 @@ pub(super) fn negate_expr(expr: &Expr) -> Expr {
   }
 }
 
-/// Sign a quotient canonicalization treats an additive expression as
-/// carrying. Univariate sums use the highest-degree term's coefficient
-/// (Cancel[(2+x)/(4+x-4x^2)] → (-2-x)/(-4-x+4x^2)); multivariate sums use
-/// the first non-numeric term in canonical order (Together[x/(b - a*c)]
-/// and x/(a*c - d) keep their denominators, x/(d - a*c) flips to a*c - d,
-/// (1+a)/(y-x) flips to x-y). None when a coefficient is non-rational.
-fn additive_content_sign(expr: &Expr) -> Option<i128> {
-  let terms = collect_additive_terms(expr);
-  let mut vars = std::collections::HashSet::new();
-  super::simplify::collect_variables(expr, &mut vars);
-  if vars.len() <= 1 {
-    return super::factor::rational_content(&terms)
-      .map(|(n, _, _)| if n < 0 { -1 } else { 1 });
-  }
-  for t in &terms {
-    let mut tv = std::collections::HashSet::new();
-    super::simplify::collect_variables(t, &mut tv);
-    if tv.is_empty() {
-      continue;
+/// The sign a quotient canonicalization reads off an additive expression:
+/// that of its lexicographically leading term, the variables ranked by
+/// `order` (see `appearance_order`). So
+/// `Together[x/(b - a*c)]` keeps its denominator, while `a/(b - a*c)` is
+/// `-(a/(-b + a*c))`. None when a coefficient is non-rational.
+fn additive_content_sign(expr: &Expr, order: &[String]) -> Option<i128> {
+  super::factor::rational_content_with_priority(
+    &collect_additive_terms(expr),
+    order,
+  )
+  .map(|(n, _, _)| if n < 0 { -1 } else { 1 })
+}
+
+/// The variables (and other nonnumeric factors) of `expr` in the order they
+/// first appear, as `Variables` lists them. The factors of a product stand in
+/// canonical order, those of its denominator as reciprocals: the denominator
+/// of `y/(x - y)` comes before the numerator, that of `x/(a - x*y)` after it.
+pub(super) fn appearance_order(expr: &Expr) -> Vec<String> {
+  use crate::functions::list_helpers_ast::{canonical_cmp, stable_sort_by};
+  fn factors_of(e: &Expr, inverted: bool, out: &mut Vec<Expr>) {
+    match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        left,
+        right,
+      } => {
+        factors_of(left, inverted, out);
+        factors_of(right, !inverted, out);
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Times,
+        left,
+        right,
+      } => {
+        factors_of(left, inverted, out);
+        factors_of(right, inverted, out);
+      }
+      Expr::FunctionCall { name, args } if name == "Times" => {
+        for arg in args {
+          factors_of(arg, inverted, out);
+        }
+      }
+      Expr::UnaryOp {
+        op: UnaryOperator::Minus,
+        operand,
+      } => factors_of(operand, inverted, out),
+      _ if inverted => {
+        out.push(match super::expand::sum_power_exponent(e) {
+          Some((base, exponent)) => pow2(base, Expr::Integer(-exponent)),
+          None => pow2(e.clone(), Expr::Integer(-1)),
+        });
+      }
+      _ => out.push(e.clone()),
     }
-    return super::factor::rational_content(std::slice::from_ref(t))
-      .map(|(n, _, _)| if n < 0 { -1 } else { 1 });
   }
-  None
+  fn visit(e: &Expr, out: &mut Vec<String>) {
+    let terms = collect_additive_terms(e);
+    if terms.len() > 1 {
+      for term in &terms {
+        visit(term, out);
+      }
+      return;
+    }
+    let mut factors = Vec::new();
+    factors_of(e, false, &mut factors);
+    stable_sort_by(&mut factors, canonical_cmp);
+    for factor in &factors {
+      let base = match factor {
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          ..
+        } => left.as_ref(),
+        Expr::FunctionCall { name, args }
+          if name == "Power" && args.len() == 2 =>
+        {
+          &args[0]
+        }
+        other => other,
+      };
+      if collect_additive_terms(base).len() > 1
+        || flatten_times_args(std::slice::from_ref(base)).len() > 1
+      {
+        visit(base, out);
+      } else if !crate::functions::predicate_ast::is_numeric_q(base) {
+        let key = expr_to_string(base);
+        if !out.contains(&key) {
+          out.push(key);
+        }
+      }
+    }
+  }
+  let mut out = Vec::new();
+  visit(expr, &mut out);
+  out
 }
 
 /// wolframscript canonicalizes the sign of evaluated quotients: every
@@ -1273,10 +1387,14 @@ fn additive_content_sign(expr: &Expr) -> Option<i128> {
 /// negative: Simplify[(-1-5x)/(3-x)] → (1+5x)/(-3+x) and Simplify[3/(1-x)]
 /// → -3/(-1+x), but Simplify[(1+x)/(1-x)] keeps its form.
 ///
+/// `order` ranks the variables: those of the expression that was combined
+/// (see `appearance_order`).
+///
 /// Returns None when nothing changes.
 pub(super) fn canonicalize_quotient_sign(
   num: &Expr,
   den: &Expr,
+  order: &[String],
   require_negative_numerator: bool,
 ) -> Option<Expr> {
   // Slot-bearing quotients (e.g. the Möbius inverse (-b + #1*d)/(a - #1*c)
@@ -1362,6 +1480,21 @@ pub(super) fn canonicalize_quotient_sign(
     }
     split
   };
+  // Several symbolic factors rank the variables by themselves:
+  // `a/(b - a*c)` flips its denominator, `a/((b - a*c)*x)` does not, and
+  // `z/(c*(b - a*c))` does.
+  let several_factors = factors
+    .iter()
+    .filter(|f| !crate::functions::predicate_ast::is_numeric_q(f))
+    .count()
+    > 1;
+  let own_order;
+  let order = if several_factors && !require_negative_numerator {
+    own_order = appearance_order(&div2(Expr::Integer(1), den.clone()));
+    &own_order
+  } else {
+    order
+  };
   let mut sign: i128 = 1;
   let mut flipped_any = false;
   // Structural denominator change without a sign flip (Together/Cancel
@@ -1425,7 +1558,7 @@ pub(super) fn canonicalize_quotient_sign(
         super::simplify::collect_variables(&base, &mut vars);
         !vars.is_empty()
       };
-    if flippable_sum && additive_content_sign(&base) == Some(-1) {
+    if flippable_sum && additive_content_sign(&base, order) == Some(-1) {
       flipped_any = true;
       if exp % 2 != 0 {
         sign = -sign;
@@ -1563,7 +1696,12 @@ pub(super) fn canonicalize_quotient_sign(
       parts.push(pow2(rest_den, Expr::Integer(-1)));
       times(parts)
     };
-  if sign < 0 && matches!(num, Expr::Integer(1)) {
+  if sign < 0
+    && matches!(num, Expr::Integer(1))
+    && !(several_factors
+      && !require_negative_numerator
+      && numeric_flip_content == 1)
+  {
     if numeric_flip_content > 1 {
       return Some(prefactor_form(None, &new_factors, numeric_flip_content));
     }
@@ -1590,7 +1728,7 @@ pub(super) fn canonicalize_quotient_sign(
       super::factor::rational_content(std::slice::from_ref(t))
         .is_some_and(|(n, _, _)| n <= 0)
     });
-    let mixed_leading_neg = additive_content_sign(num) == Some(-1);
+    let mixed_leading_neg = additive_content_sign(num, order) == Some(-1);
     let has_unit_neg_term = num_terms.iter().any(|t| {
       let mut vars = std::collections::HashSet::new();
       super::simplify::collect_variables(t, &mut vars);
@@ -1619,7 +1757,7 @@ pub(super) fn canonicalize_quotient_sign(
     num.clone()
   } else if !require_negative_numerator
     && factored_with_sum
-    && additive_content_sign(num) == Some(-1)
+    && additive_content_sign(num, order) == Some(-1)
   {
     // A product numerator with a sum factor absorbs the flip in its
     // coefficient instead of being expanded:
@@ -1630,7 +1768,7 @@ pub(super) fn canonicalize_quotient_sign(
   } else if collect_additive_terms(num).len() >= 2
     || matches!(num, Expr::Integer(_) | Expr::Real(_) | Expr::UnaryOp { .. })
     || matches!(num, Expr::FunctionCall { name, args } if name == "Rational" && args.len() == 2)
-    || additive_content_sign(num) == Some(-1)
+    || additive_content_sign(num, order) == Some(-1)
   {
     negate(num)
   } else {
@@ -1748,8 +1886,8 @@ pub(super) fn extract_quotient_minus(num: &Expr, den: &Expr) -> Option<Expr> {
   // (positive-leading) form: Simplify[(1-5x-3x²-x³)/(-1-2x+4x²)] pulls
   // the minus out, but Simplify[(5-4x-3x²)/(5-5x)] keeps its form.
   let num_flip = is_variable_sum(num)
-    && additive_content_sign(num) == Some(-1)
-    && additive_content_sign(den) == Some(1);
+    && additive_content_sign(num, &[]) == Some(-1)
+    && additive_content_sign(den, &[]) == Some(1);
   let den_flip = is_variable_sum(den) && all_terms_nonpositive(den);
   if !num_flip && !den_flip {
     return None;
@@ -3311,7 +3449,17 @@ fn compute_missing_factor(
 /// E.g. (a^2*x + a*x^2) / a^2 → (a*x + x^2) / a
 /// Does not expand the denominator, preserving its factored form.
 fn cancel_common_monomial_factors(num: &Expr, den: &Expr) -> (Expr, Expr) {
-  let terms = collect_additive_terms(num);
+  // `-(a*c)` has the factors of `a*c`.
+  let terms: Vec<Expr> = collect_additive_terms(num)
+    .into_iter()
+    .map(|term| match term {
+      Expr::UnaryOp {
+        op: UnaryOperator::Minus,
+        ref operand,
+      } => times2(Expr::Integer(-1), (**operand).clone()),
+      other => other,
+    })
+    .collect();
   if terms.len() < 2 {
     return (num.clone(), den.clone());
   }

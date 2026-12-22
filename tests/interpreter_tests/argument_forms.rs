@@ -178,8 +178,9 @@ mod matrix_power_vector {
       "{5, 3}"
     );
     assert_eq!(
-      interpret("MatrixPower[{{a, b}, {c, d}}, n, {1, 0}]").unwrap(),
-      "MatrixPower[{{a, b}, {c, d}}, n, {1, 0}]"
+      interpret("Simplify[MatrixPower[{{a, b}, {c, d}}, n, {1, 0}] /. n -> 2]")
+        .unwrap(),
+      "{a^2 + b*c, c*(a + d)}"
     );
     assert_eq!(
       interpret("MatrixPower[{{1, 1}, {0, 1}}, n, {1, 2}]").unwrap(),

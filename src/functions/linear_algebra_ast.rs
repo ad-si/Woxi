@@ -8,6 +8,7 @@ use crate::functions::math_ast::{
   expr_to_rational, gcd_i128, make_sqrt, rat_reduce, try_eval_to_f64,
 };
 
+mod jordan;
 mod machine_rank;
 mod symmetrized;
 
@@ -3552,6 +3553,79 @@ fn map_structured_data(
   }))
 }
 
+/// The determinant of a square `VandermondeMatrix` with symbolic nodes: the
+/// product of the differences of its nodes, to the product of their
+/// multiplicities, with the sign of the permutation that groups them.
+fn vandermonde_determinant(m: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = m else {
+    return None;
+  };
+  let [
+    Expr::FunctionCall {
+      name: data,
+      args: parts,
+    },
+  ] = args.as_slice()
+  else {
+    return None;
+  };
+  if name != "VandermondeMatrix"
+    || data != "StructuredArray`StructuredData"
+    || parts.len() != 2
+  {
+    return None;
+  }
+  let Expr::List(payload) = &parts[1] else {
+    return None;
+  };
+  let [
+    Expr::List(nodes),
+    Expr::List(positions),
+    Expr::List(sizes),
+    Expr::Identifier(transposed),
+  ] = payload.as_slice()
+  else {
+    return None;
+  };
+  let n = nodes.len();
+  if !matches!(&parts[0], Expr::List(d)
+      if d.iter().all(|k| matches!(k, Expr::Integer(k) if *k == n as i128)))
+    || nodes
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+    || !matches!(transposed.as_str(), "True" | "False")
+  {
+    return None;
+  }
+  let mut groups: Vec<(Expr, i128)> = Vec::new();
+  let mut at = 0;
+  for size in sizes {
+    let size = expr_to_i128(size)?;
+    groups.push((nodes.get(at)?.clone(), size));
+    at += size as usize;
+  }
+  let order: Vec<i128> =
+    positions.iter().map(expr_to_i128).collect::<Option<_>>()?;
+  let inversions = (0..order.len())
+    .flat_map(|i| (0..i).map(move |j| (j, i)))
+    .filter(|&(j, i)| order[j] > order[i])
+    .count();
+  let mut factors = Vec::new();
+  if inversions % 2 == 1 {
+    factors.push(Expr::Integer(-1));
+  }
+  for (i, (x, m)) in groups.iter().enumerate() {
+    // The derivative rows of a repeated node are not divided by k!.
+    for k in 2..*m {
+      factors.push(call1("Factorial", Expr::Integer(k)));
+    }
+    for (y, k) in &groups[..i] {
+      factors.push(pow(minus2(x.clone(), y.clone()), Expr::Integer(m * k)));
+    }
+  }
+  Some(times(factors))
+}
+
 /// A call of a matrix or list function on a structured matrix
 /// (`Det[VandermondeMatrix[…]]`, `PermutationMatrix[…] + 1`, …) works on the
 /// matrix it represents. The operations that map permutation matrices to
@@ -3572,6 +3646,12 @@ pub fn structured_matrix_call(
   }
   if let Some(result) = map_structured_data(name, args) {
     return Some(result);
+  }
+  if name == "Det"
+    && args.len() == 1
+    && let Some(det) = vandermonde_determinant(&args[0])
+  {
+    return Some(evaluate_expr_to_expr(&det));
   }
   let densifies = matches!(
     name,
@@ -6140,7 +6220,7 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .iter()
       .flatten()
       .all(crate::functions::predicate_ast::is_numeric_q)
-    && let Some(roots) = split_symbolic_eigenvalues(&matrix)?
+    && let Some(roots) = split_symbolic_eigenvalues(&matrix, false)?
   {
     return Ok(Expr::List(sort_with_canonical(roots).into()));
   }
@@ -6160,59 +6240,7 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       times(vec![Expr::Integer(-2), a.clone(), d.clone()]),
       pow(d.clone(), Expr::Integer(2)),
     ]);
-    // A square integer content of the discriminant comes out of the root,
-    // and the root of a monomial splits: `{a - Sqrt[b]*Sqrt[c], …}` for
-    // `{{a, b c}, {1, a}}`, `{-Sqrt[a^2 + b*c], …}` for `{{a, b}, {c, -a}}`.
-    let disc = crate::evaluator::evaluate_expr_to_expr(&call1("Expand", disc))?;
-    let (content, rest) = match crate::evaluator::evaluate_expr_to_expr(
-      &call1("FactorTermsList", disc.clone()),
-    )? {
-      Expr::List(ref parts) if parts.len() == 2 => {
-        (parts[0].clone(), parts[1].clone())
-      }
-      _ => (Expr::Integer(1), disc.clone()),
-    };
-    let root_content = match &content {
-      Expr::Integer(c) if *c > 1 => {
-        let r = (*c as f64).sqrt().round() as i128;
-        (r * r == *c).then_some(r)
-      }
-      _ => None,
-    };
-    let monomial = |e: &Expr| {
-      crate::functions::polynomial_ast::collect_multiplicative_factors(e)
-        .iter()
-        .all(|f| match f {
-          Expr::Identifier(_) => true,
-          Expr::FunctionCall { name, args } if name == "Power" => {
-            matches!(&args[0], Expr::Identifier(_))
-              && matches!(&args[1], Expr::Integer(k) if *k > 0)
-          }
-          Expr::BinaryOp {
-            op: BinaryOperator::Power,
-            left,
-            right,
-          } => {
-            matches!(left.as_ref(), Expr::Identifier(_))
-              && matches!(right.as_ref(), Expr::Integer(k) if *k > 0)
-          }
-          _ => false,
-        })
-    };
-    let (sqrt_disc, halve) = match root_content {
-      Some(r) => {
-        let root = if monomial(&rest) {
-          crate::evaluator::evaluate_expr_to_expr(&call1(
-            "PowerExpand",
-            call1("Sqrt", rest.clone()),
-          ))?
-        } else {
-          call1("Sqrt", rest.clone())
-        };
-        (times(vec![Expr::Integer(r), root]), true)
-      }
-      None => (call1("Sqrt", disc), false),
-    };
+    let (sqrt_disc, halve) = discriminant_root(&disc)?;
     let trace = plus(vec![a, d]);
     let lambda_minus = div2(
       plus(vec![trace.clone(), neg(sqrt_disc.clone())]),
@@ -6444,7 +6472,7 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .iter()
       .flatten()
       .all(crate::functions::predicate_ast::is_numeric_q)
-    && let Some(roots) = split_symbolic_eigenvalues(&matrix)?
+    && let Some(roots) = split_symbolic_eigenvalues(&matrix, false)?
   {
     return Ok(Expr::List(sort_with_canonical(roots).into()));
   }
@@ -6452,16 +6480,82 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(values) = symbolic_3x3_eigenvalues(&matrix)? {
     return Ok(Expr::List(values.into()));
   }
+  if !matrix
+    .iter()
+    .flatten()
+    .all(crate::functions::predicate_ast::is_numeric_q)
+    && let Some(roots) = split_symbolic_eigenvalues(&matrix, true)?
+  {
+    return Ok(Expr::List(roots.into()));
+  }
 
   // Return unevaluated for matrices we can't yet handle (defective, complex
   // eigenvalues for floats, larger non-integer matrices, etc.).
   Ok(unevaluated("Eigenvalues", args))
 }
 
+/// The square root of a discriminant, and whether it is known to be even. A
+/// square integer content comes out of the root, and the root of a monomial
+/// splits: `{a - Sqrt[b]*Sqrt[c], …}` are the eigenvalues of
+/// `{{a, b c}, {1, a}}`, `{(-I)*w, I*w}` those of `{{0, 1}, {-w^2, 0}}` and
+/// `{-Sqrt[a^2 + b*c], …}` those of `{{a, b}, {c, -a}}`.
+fn discriminant_root(disc: &Expr) -> Result<(Expr, bool), InterpreterError> {
+  use crate::functions::polynomial_ast::collect_multiplicative_factors;
+  let disc = evaluate_expr_to_expr(&call1("Expand", disc.clone()))?;
+  let (content, rest) =
+    match &evaluate_expr_to_expr(&call1("FactorTermsList", disc.clone()))? {
+      Expr::List(parts) if parts.len() == 2 => {
+        (parts[0].clone(), parts[1].clone())
+      }
+      _ => (Expr::Integer(1), disc.clone()),
+    };
+  let Expr::Integer(content) = content else {
+    return Ok((call1("Sqrt", disc), false));
+  };
+  let monomial = collect_multiplicative_factors(&rest).iter().all(|f| {
+    let (base, exponent) = match f {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        (&args[0], Some(&args[1]))
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => (left.as_ref(), Some(right.as_ref())),
+      other => (other, None),
+    };
+    matches!(base, Expr::Identifier(_))
+      && exponent.is_none_or(|e| matches!(e, Expr::Integer(_)))
+  });
+  if content % 4 == 0 && monomial {
+    let quarter = evaluate_expr_to_expr(&div2(disc.clone(), Expr::Integer(4)))?;
+    let root =
+      evaluate_expr_to_expr(&call1("PowerExpand", call1("Sqrt", quarter)))?;
+    return Ok((times(vec![Expr::Integer(2), root]), true));
+  }
+  let r = (content.unsigned_abs() as f64).sqrt().round() as i128;
+  if content != 0 && content != 1 && r * r == content.abs() {
+    let rest = if content < 0 {
+      evaluate_expr_to_expr(&call1("Expand", neg(rest)))?
+    } else {
+      rest
+    };
+    return Ok((
+      times(vec![Expr::Integer(r), call1("Sqrt", rest)]),
+      r % 2 == 0,
+    ));
+  }
+  Ok((call1("Sqrt", disc), false))
+}
+
 /// The eigenvalues of a symbolic square matrix when its characteristic
-/// polynomial factors into linear pieces; `None` otherwise.
+/// polynomial factors into linear pieces, or, with `quadratic`, into linear
+/// and quadratic ones; `None` otherwise.
 fn split_symbolic_eigenvalues(
   matrix: &[Vec<Expr>],
+  quadratic: bool,
 ) -> Result<Option<Vec<Expr>>, InterpreterError> {
   let var = "\u{2620}eig\u{2620}";
   let x = Expr::Identifier(var.into());
@@ -6492,20 +6586,45 @@ fn split_symbolic_eigenvalues(
     if !crate::functions::polynomial_ast::contains_var(&base, var) {
       continue;
     }
-    if !matches!(
-      evaluate_expr_to_expr(&call("Exponent", vec![base.clone(), x.clone()]))?,
-      Expr::Integer(1)
-    ) {
+    let degree = match evaluate_expr_to_expr(&call(
+      "Exponent",
+      vec![base.clone(), x.clone()],
+    ))? {
+      Expr::Integer(k) => k,
+      _ => return Ok(None),
+    };
+    let coefficient = |k: i128| {
+      evaluate_expr_to_expr(&call(
+        "Coefficient",
+        vec![base.clone(), x.clone(), Expr::Integer(k)],
+      ))
+    };
+    if degree == 2 && quadratic && m == 1 {
+      let (c2, c1, c0) = (coefficient(2)?, coefficient(1)?, coefficient(0)?);
+      let (root, _) = discriminant_root(&plus(vec![
+        pow(c1.clone(), Expr::Integer(2)),
+        times(vec![Expr::Integer(-4), c2.clone(), c0]),
+      ]))?;
+      let denominator = times(vec![Expr::Integer(2), c2.clone()]);
+      let leading_negative =
+        crate::functions::math_ast::strip_negation(&c2).is_some();
+      let pair = if leading_negative {
+        [root.clone(), neg(root)]
+      } else {
+        [neg(root.clone()), root]
+      };
+      for root in pair {
+        roots.push(evaluate_expr_to_expr(&call1(
+          "Together",
+          div2(plus(vec![neg(c1.clone()), root]), denominator.clone()),
+        ))?);
+      }
+      continue;
+    }
+    if degree != 1 {
       return Ok(None);
     }
-    let c1 = evaluate_expr_to_expr(&call(
-      "Coefficient",
-      vec![base.clone(), x.clone(), Expr::Integer(1)],
-    ))?;
-    let c0 = evaluate_expr_to_expr(&call(
-      "Coefficient",
-      vec![base.clone(), x.clone(), Expr::Integer(0)],
-    ))?;
+    let (c1, c0) = (coefficient(1)?, coefficient(0)?);
     let root = evaluate_expr_to_expr(&times(vec![
       Expr::Integer(-1),
       c0,
@@ -6661,6 +6780,11 @@ fn symbolic_2x2_eigenvectors(
   }
   let mut vectors = Vec::with_capacity(2);
   for l in values {
+    // A defective matrix has one eigenvector.
+    if vectors.len() == 1 && crate::evaluator::expr_equal(l, &values[0]) {
+      vectors.push(Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()));
+      break;
+    }
     let shifted = evaluate_expr_to_expr(&call1(
       "Together",
       plus(vec![
@@ -7480,7 +7604,7 @@ fn eigenvectors_direct(
     return Ok(result);
   }
 
-  if n >= 3
+  if (n >= 3 || !matrix.iter().flatten().all(|e| expr_to_gq(e).is_some()))
     && let Some(result) = exact_nullspace_eigenvectors(args, &matrix)?
   {
     return Ok(result);
@@ -7498,16 +7622,27 @@ fn exact_nullspace_eigenvectors(
   matrix: &[Vec<Expr>],
 ) -> Result<Option<Expr>, InterpreterError> {
   let n = matrix.len();
-  if matrix.iter().flatten().any(|e| {
-    crate::functions::math_ast::contains_inexact_real(e)
-      || expr_to_gq(e).is_none()
-  }) {
+  if matrix
+    .iter()
+    .flatten()
+    .any(crate::functions::math_ast::contains_inexact_real)
+  {
     return Ok(None);
   }
+  let symbolic = matrix.iter().flatten().any(|e| expr_to_gq(e).is_none());
   let values = match &eigenvalues_ast(args)? {
     Expr::List(vs) if vs.len() == n => vs.clone(),
     _ => return Ok(None),
   };
+  // Whether an entry in radicals of symbols vanishes is not decided
+  // reliably.
+  if symbolic
+    && values
+      .iter()
+      .any(|v| expr_contains_head(v, "Sqrt") || expr_contains_head(v, "Root"))
+  {
+    return Ok(None);
+  }
   let mat_expr = matrix_to_expr(matrix.to_vec());
   let identity =
     evaluate_expr_to_expr(&call1("IdentityMatrix", Expr::Integer(n as i128)))?;
@@ -9304,6 +9439,12 @@ pub fn row_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut reduced = row_reduce_impl(&matrix);
   if matrix.iter().flatten().any(is_inexact_entry) {
     exact_pivot_columns(&mut reduced);
+  } else {
+    for x in reduced.iter_mut().flatten() {
+      if !crate::functions::predicate_ast::is_numeric_q(x) {
+        *x = solution_fraction(x);
+      }
+    }
   }
   // Wolfram gives every number the precision of the matrix.
   if let Some(precision) = lowest_precision(&matrix) {
@@ -10952,8 +11093,77 @@ pub fn linear_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     x[pivot_col] = eval_divide(&sum, &aug[i][pivot_col]);
     x[pivot_col] = simplify_expr(&x[pivot_col]);
   }
+  if !matrix
+    .iter()
+    .flatten()
+    .all(crate::functions::predicate_ast::is_numeric_q)
+  {
+    x = x.iter().map(solution_fraction).collect();
+  }
 
   Ok(Expr::List(x.into()))
+}
+
+/// A component of a symbolic solution as one fraction, whose sign the
+/// denominator takes when the numerator's leading term, in degree-reverse
+/// lexicographic order, is a negative product: `(c*x - a*y)/(b*c - a*d)`,
+/// but `(-b + d)/(-(b*c) + a*d)`.
+fn solution_fraction(e: &Expr) -> Expr {
+  use crate::functions::dsolve_tools::ev;
+  use crate::functions::math_ast::strip_negation;
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors, extract_num_den,
+  };
+  if let Expr::List(items) = e {
+    return Expr::List(items.iter().map(solution_fraction).collect());
+  }
+  let fraction = ev("Together", vec![e.clone()]);
+  let (num, den) = extract_num_den(&fraction);
+  let is_sum = |e: &Expr| collect_additive_terms(e).len() > 1;
+  if !is_sum(&den) {
+    return fraction;
+  }
+  // The leading monomial in the given order, the sign of its coefficient.
+  let leading = |e: &Expr, order: &str| -> Option<Expr> {
+    let variables = ev("Variables", vec![e.clone()]);
+    let variables = ev("Sort", vec![variables]);
+    match &ev(
+      "MonomialList",
+      vec![e.clone(), variables, Expr::String(order.to_string())],
+    ) {
+      Expr::List(terms) => terms.first().cloned(),
+      _ => None,
+    }
+  };
+  let flip = leading(&den, "Lexicographic")
+    .is_some_and(|t| strip_negation(&t).is_some());
+  let minus = |e: &Expr| ev("Expand", vec![neg(e.clone())]);
+  let (num, den) = if flip {
+    (minus(&num), minus(&den))
+  } else {
+    (num, den)
+  };
+  // A monomial gives its sign to a difference: `b/(b*c - a*d)`, but
+  // `-(b/(1 + a*b*c))` and `-(-1 + a^2)^(-1)`.
+  let negative_monomial = strip_negation(&num).is_some_and(|m| {
+    !is_sum(&num) && !crate::functions::predicate_ast::is_numeric_q(&m)
+  }) && collect_additive_terms(&den)
+    .iter()
+    .any(|t| strip_negation(t).is_some());
+  let negative_product = is_sum(&num)
+    && leading(&num, "DegreeReverseLexicographic")
+      .and_then(|t| strip_negation(&t))
+      .is_some_and(|t| {
+        collect_multiplicative_factors(&t)
+          .iter()
+          .filter(|f| !crate::functions::predicate_ast::is_numeric_q(f))
+          .count()
+          > 1
+      });
+  if negative_monomial || negative_product {
+    return ev("Divide", vec![minus(&num), minus(&den)]);
+  }
+  ev("Divide", vec![num, den])
 }
 
 /// Eigensystem[matrix] - returns {eigenvalues, eigenvectors}
@@ -17553,51 +17763,19 @@ pub fn singular_value_list_with_tolerance(
 /// function name (for unevaluated returns); `func` the scalar head
 /// ("Exp" / "Log").
 ///
-/// Diagonal matrices apply `func` entrywise to the diagonal. 2×2 matrices
-/// with distinct eigenvalues use Sylvester's formula `f(M) = α·M + β·I`
-/// (α = (f(λ₁) − f(λ₂))/(λ₁ − λ₂), β = (λ₁·f(λ₂) − λ₂·f(λ₁))/(λ₁ − λ₂)),
-/// which keeps Wolfram-canonical factorings like `2*(-1 + E)` intact.
-/// A repeated eigenvalue uses the Jordan form `f(M) = f'(λ)·M +
-/// (f(λ) − λ·f'(λ))·I` — the same α·M + β·I assembly with α = f'(λ).
-/// `f(A) = V.f(D).V^-1` for an exact n x n matrix with n independent
-/// eigenvectors; `None` when the matrix is defective, an eigenvalue is
-/// outside `f`'s domain (`Log` at 0), or the eigen-decomposition is not exact.
-fn diagonalizable_matrix_function(
-  mat: &Expr,
-  n: usize,
-  func: &str,
-  make: &dyn Fn(&str, Vec<Expr>) -> Result<Expr, InterpreterError>,
-) -> Result<Option<Expr>, InterpreterError> {
-  let evals = match &make("Eigenvalues", vec![mat.clone()])? {
-    Expr::List(xs) if xs.len() == n => xs.clone(),
-    _ => return Ok(None),
-  };
-  let vecs = match &make("Eigenvectors", vec![mat.clone()])? {
-    Expr::List(xs) if xs.len() == n => xs.clone(),
-    _ => return Ok(None),
-  };
-  let is_zero = |e: &Expr| {
-    matches!(e, Expr::Integer(0)) || matches!(e, Expr::Real(z) if *z == 0.0)
-  };
-  if func == "Log" && evals.iter().any(is_zero) {
-    return Ok(None);
+/// Diagonal matrices apply `func` entrywise to the diagonal, other exact
+/// ones go through their Jordan form (see [`jordan`]); an inexact 2×2 matrix
+/// uses Sylvester's formula `f(M) = α·M + β·I`.
+/// `f` of an exact square matrix through its Jordan form.
+pub fn exact_matrix_function(f: &Expr, mat: &Expr) -> Option<Expr> {
+  if crate::functions::math_ast::contains_inexact_real(mat) {
+    return None;
   }
-  // Defective matrices get zero-padded eigenvectors; the determinant of the
-  // eigenvector matrix (vectors as columns) is nonzero exactly when they are
-  // independent.
-  let v = make("Transpose", vec![Expr::List(vecs)])?;
-  let det = make("Simplify", vec![make("Det", vec![v.clone()])?])?;
-  if is_zero(&det) {
-    return Ok(None);
-  }
-  let mut f_evals = Vec::with_capacity(n);
-  for l in &evals {
-    f_evals.push(make(func, vec![l.clone()])?);
-  }
-  let d = make("DiagonalMatrix", vec![Expr::List(f_evals.into())])?;
-  let vinv = make("Inverse", vec![v.clone()])?;
-  let prod = make("Dot", vec![v, d, vinv])?;
-  Ok(Some(make("Simplify", vec![prod])?))
+  let matrix = expr_to_matrix(mat).filter(|m| is_nonempty_square(m))?;
+  let exponential = matches!(f, Expr::Identifier(name) if name == "Exp");
+  jordan::jordan_matrix_function(&matrix, exponential, &|l, k| {
+    jordan::taylor_term(f, l, k)
+  })
 }
 
 pub fn matrix_function_ast(
@@ -17678,13 +17856,20 @@ pub fn matrix_function_ast(
   let make = |head: &str, args: Vec<Expr>| -> Result<Expr, InterpreterError> {
     evaluate_expr_to_expr(&call(head, args))
   };
-  if n != 2 {
-    // Larger exact matrices: f(A) = V.f(D).V^-1 whenever A has a full set of
-    // independent eigenvectors. Defective matrices stay unevaluated.
+  if !crate::functions::math_ast::contains_inexact_real(&mat) {
+    if func == "Log"
+      && matches!(make("Eigenvalues", vec![mat.clone()])?,
+        Expr::List(ref values) if values.iter().any(is_zero))
+    {
+      return log_zero_bail(args);
+    }
     return Ok(
-      diagonalizable_matrix_function(&mat, n, func, &make)?
+      exact_matrix_function(&id_expr(func), &mat)
         .unwrap_or_else(|| unevaluated(args)),
     );
+  }
+  if n != 2 {
+    return Ok(unevaluated(args));
   }
 
   let evals = make("Eigenvalues", vec![mat.clone()])?;
@@ -17871,8 +18056,9 @@ fn mentions_imaginary_unit(e: &Expr) -> bool {
   }
 }
 
-/// JordanDecomposition[m] for exact 2×2 matrices: returns {s, j} with
-/// m == s.j.Inverse[s], following wolframscript's conventions:
+/// JordanDecomposition[m] for exact matrices: returns {s, j} with
+/// m == s.j.Inverse[s]. Rational 2×2 matrices are written out here, the
+/// others by [`jordan::jordan_form`]. The conventions of wolframscript:
 /// - j is Diagonal/Jordan with the eigenvalues in Eigenvalues[m] order
 /// - eigenvectors normalize to ((λ - d)/c, 1) when c ≠ 0; triangular
 ///   matrices use (1, 0) for λ = a and (b/(d - a), 1) for λ = d;
@@ -17887,6 +18073,14 @@ pub fn jordan_decomposition_ast(
     return Ok(unevaluated(args));
   }
 
+  let Some(matrix) = expr_to_matrix(&args[0]).filter(|m| is_nonempty_square(m))
+  else {
+    return Ok(matsq_unevaluated("JordanDecomposition", args));
+  };
+  let general = || {
+    jordan::jordan_form(&matrix)
+      .map_or_else(|| unevaluated(args), jordan::JordanForm::into_expr)
+  };
   // 2×2 matrix with exact (Integer/Rational) entries
   let is_exact = |e: &Expr| {
     matches!(e, Expr::Integer(_))
@@ -17894,16 +18088,16 @@ pub fn jordan_decomposition_ast(
   };
   let rows = match &args[0] {
     Expr::List(rows) if rows.len() == 2 => rows,
-    _ => return Ok(unevaluated(args)),
+    _ => return Ok(general()),
   };
   let (a, b, c, d) = match (&rows[0], &rows[1]) {
     (Expr::List(r0), Expr::List(r1)) if r0.len() == 2 && r1.len() == 2 => {
       (r0[0].clone(), r0[1].clone(), r1[0].clone(), r1[1].clone())
     }
-    _ => return Ok(unevaluated(args)),
+    _ => return Ok(general()),
   };
   if ![&a, &b, &c, &d].into_iter().all(is_exact) {
-    return Ok(unevaluated(args));
+    return Ok(general());
   }
 
   let eigen = evaluate_expr_to_expr(&call1("Eigenvalues", args[0].clone()))?;
@@ -18091,6 +18285,13 @@ pub fn jordan_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let blocks: Vec<(Expr, usize)> =
       eigs.iter().map(|e| (e.clone(), 1)).collect();
     return Ok(build_jordan_matrix(&blocks, n));
+  }
+
+  // The blocks of a defective matrix come in `JordanDecomposition`'s order.
+  if let Some(form) = jordan::jordan_form(&matrix)
+    && form.blocks.iter().any(|(_, size)| *size > 1)
+  {
+    return Ok(build_jordan_matrix(&form.blocks, n));
   }
 
   // Sort distinct eigenvalues ascending by (Re, Im); with a single

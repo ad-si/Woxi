@@ -491,7 +491,18 @@ fn solve_symbolic_const_coeff_linear(
     return Some(combined);
   }
   let factored = evaluate_function_call_ast("Factor", &[denominator]).ok()?;
-  evaluate_expr_to_expr(&div2(numerator, factored)).ok()
+  // The numerator's leading term is positive, its sign in front.
+  let parts =
+    evaluate_function_call_ast("FactorTermsList", &[numerator]).ok()?;
+  let (content, primitive) = match &parts {
+    Expr::List(parts) if parts.len() == 2 => (&parts[0], &parts[1]),
+    _ => return None,
+  };
+  evaluate_expr_to_expr(&times2(
+    content.clone(),
+    div2(primitive.clone(), factored),
+  ))
+  .ok()
 }
 
 /// Collect every offset `k` at which `func[var + k]` occurs in `expr`,

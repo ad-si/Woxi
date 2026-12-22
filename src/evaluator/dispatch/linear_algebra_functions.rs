@@ -1438,11 +1438,12 @@ pub fn dispatch_linear_algebra_functions(
       rest.extend_from_slice(&args[1..args.len() - 1]);
       return Some(crate::evaluator::evaluate_function_call_ast(name, &rest));
     }
-    // UnitaryMatrixQ / OrthogonalMatrixQ / NormalMatrixQ with
+    // UnitaryMatrixQ / OrthogonalMatrixQ / NormalMatrixQ, also with
     // `Tolerance -> t` and/or `SameTest -> f`: the defining products are
-    // compared entry by entry, within t or by f.
+    // compared entry by entry, within t or by f. A wide matrix has
+    // orthonormal rows instead of columns.
     "UnitaryMatrixQ" | "OrthogonalMatrixQ" | "NormalMatrixQ"
-      if args.len() >= 2 =>
+      if !args.is_empty() =>
     {
       let (pos, opts) = super::split_trailing_options(args);
       if pos.len() != 1 || opts.len() != args.len() - 1 {
@@ -1475,17 +1476,29 @@ pub fn dispatch_linear_algebra_functions(
         }
       }
       let m = &pos[0];
-      let n = match m {
-        Expr::List(rows)
-          if !rows.is_empty()
-            && rows
-              .iter()
-              .all(|r| matches!(r, Expr::List(c) if c.len() == rows.len())) =>
-        {
-          rows.len()
+      let (n, wide) = match m {
+        Expr::List(rows) if !rows.is_empty() => {
+          let width = match &rows[0] {
+            Expr::List(c) if !c.is_empty() => c.len(),
+            _ => return Some(Ok(bool_expr(false))),
+          };
+          if (name == "NormalMatrixQ" && width != rows.len())
+            || !rows.iter().all(|r| {
+              matches!(r, Expr::List(c) if c.len() == width
+                && !c.iter().any(|e| matches!(e, Expr::List(_))))
+            })
+          {
+            return Some(Ok(bool_expr(false)));
+          }
+          (width.min(rows.len()), width > rows.len())
         }
         _ => return Some(Ok(bool_expr(false))),
       };
+      if tolerance.is_none()
+        && crate::functions::math_ast::contains_inexact_real(m)
+      {
+        tolerance = Some(1e-12);
+      }
       let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
       let transposed = if name == "OrthogonalMatrixQ" {
         call1("Transpose", m.clone())
@@ -1498,8 +1511,13 @@ pub fn dispatch_linear_algebra_functions(
           eval(call("Dot", vec![transposed, m.clone()])),
         )
       } else if normalized {
+        let gram = if wide {
+          vec![m.clone(), transposed]
+        } else {
+          vec![transposed, m.clone()]
+        };
         (
-          eval(call("Dot", vec![transposed, m.clone()])),
+          eval(call("Dot", gram)),
           eval(call1("IdentityMatrix", Expr::Integer(n as i128))),
         )
       } else {
@@ -1518,54 +1536,6 @@ pub fn dispatch_linear_algebra_functions(
       return Some(
         matrices_agree(&a, &b, tolerance, same_test.as_ref()).map(bool_expr),
       );
-    }
-    "UnitaryMatrixQ" | "OrthogonalMatrixQ" if args.len() == 1 => {
-      if let Expr::List(rows) = &args[0] {
-        let n = rows.len();
-        if n == 0 {
-          return Some(Ok(bool_expr(false)));
-        }
-        let is_square = rows.iter().all(|r| {
-          if let Expr::List(cols) = r {
-            cols.len() == n
-          } else {
-            false
-          }
-        });
-        if !is_square {
-          return Some(Ok(bool_expr(false)));
-        }
-        // Unitary tests ConjugateTranspose[m].m == Id; orthogonal tests
-        // the plain Transpose[m].m == Id (so {{0, I}, {I, 0}} is unitary
-        // but not orthogonal, matching wolframscript).
-        let transpose = if name == "UnitaryMatrixQ" {
-          crate::functions::linear_algebra_ast::conjugate_transpose_ast(
-            std::slice::from_ref(&args[0]),
-          )
-        } else {
-          crate::functions::list_helpers_ast::transpose_ast(&args[0])
-        };
-        if let Ok(t) = transpose {
-          let dot = crate::functions::linear_algebra_ast::dot_ast(&[
-            t,
-            args[0].clone(),
-          ]);
-          if let Ok(product) = dot
-            && let Ok(evaluated) =
-              crate::evaluator::evaluate_expr_to_expr(&product)
-          {
-            let identity =
-              crate::functions::linear_algebra_ast::identity_matrix_ast(&[
-                Expr::Integer(n as i128),
-              ]);
-            if let Ok(id) = identity {
-              let result = expr_to_string(&evaluated) == expr_to_string(&id);
-              return Some(Ok(bool_expr(result)));
-            }
-          }
-        }
-      }
-      return Some(Ok(bool_expr(false)));
     }
     // ReflectionMatrix[v] = I - 2 v Conjugate[v] / Norm[v]^2.
     "ReflectionMatrix" if args.len() == 1 => {
@@ -2428,7 +2398,13 @@ pub fn dispatch_linear_algebra_functions(
           return Some(Ok(Expr::List(new_rows.into())));
         }
       }
-      if let Some(result) = matrix_function_by_eigensystem(&args[0], &args[1]) {
+      if let Some(result) = matrix_function_by_eigensystem(&args[0], &args[1])
+        .or_else(|| {
+          crate::functions::linear_algebra_ast::exact_matrix_function(
+            &args[0], &args[1],
+          )
+        })
+      {
         return Some(Ok(result));
       }
       return uneval();
@@ -2662,7 +2638,9 @@ pub fn dispatch_linear_algebra_functions(
       // A symbolic power of a matrix whose Jordan form Woxi computes the way
       // wolframscript does (rational matrices with rational eigenvalues,
       // and upper-triangular matrices): s . J^n . s^-1.
-      if let Some(result) = symbolic_matrix_power(&args[0], &args[1]) {
+      if let Some(result) =
+        crate::quietly(|| symbolic_matrix_power(&args[0], &args[1]))
+      {
         return Some(result);
       }
       // Symbolic n with a matrix that splits (after a row/column
@@ -2676,7 +2654,16 @@ pub fn dispatch_linear_algebra_functions(
       {
         return Some(Ok(result));
       }
-      // Symbolic: return unevaluated
+      if let Some(result) =
+        crate::functions::linear_algebra_ast::exact_matrix_function(
+          &Expr::Function {
+            body: Box::new(call("Power", vec![Expr::Slot(1), args[1].clone()])),
+          },
+          &args[0],
+        )
+      {
+        return Some(Ok(result));
+      }
       return Some(Ok(unevaluated("MatrixPower", args)));
     }
     "CellularAutomaton" if (2..=4).contains(&args.len()) => {
@@ -4245,50 +4232,6 @@ pub fn dispatch_linear_algebra_functions(
             }
           }
           return Some(Ok(bool_expr(true)));
-        }
-      }
-      // Not a square matrix → False (a predicate, like SymmetricMatrixQ).
-      return Some(Ok(bool_expr(false)));
-    }
-    "NormalMatrixQ" if args.len() == 1 => {
-      // Normal: M.M^H == M^H.M where M^H is conjugate transpose
-      if let Expr::List(rows) = &args[0] {
-        let n = rows.len();
-        let matrix: Vec<Vec<Expr>> = rows
-          .iter()
-          .filter_map(|r| match r {
-            Expr::List(cols) if cols.len() == n => Some(cols.to_vec()),
-            _ => None,
-          })
-          .collect();
-        if matrix.len() == n {
-          // Build conjugate transpose
-          let mut ct = vec![vec![Expr::Integer(0); n]; n];
-          for i in 0..n {
-            for j in 0..n {
-              ct[i][j] = evaluate_expr_to_expr(&call1(
-                "Conjugate",
-                matrix[j][i].clone(),
-              ))
-              .unwrap_or(matrix[j][i].clone());
-            }
-          }
-          // Compute M.M^H and M^H.M
-          let ct_list = Expr::List(
-            ct.iter().map(|r| Expr::List(r.clone().into())).collect(),
-          );
-          let m_list = args[0].clone();
-          let mmh = crate::functions::linear_algebra_ast::dot_ast(&[
-            m_list.clone(),
-            ct_list.clone(),
-          ]);
-          let mhm =
-            crate::functions::linear_algebra_ast::dot_ast(&[ct_list, m_list]);
-          if let (Ok(a), Ok(b)) = (mmh, mhm) {
-            let a_str = expr_to_string(&a);
-            let b_str = expr_to_string(&b);
-            return Some(Ok(bool_expr(a_str == b_str)));
-          }
         }
       }
       // Not a square matrix → False (a predicate, like SymmetricMatrixQ).

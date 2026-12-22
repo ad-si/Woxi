@@ -1031,8 +1031,12 @@ fn cancel_expr_impl(expr: &Expr, canonicalize_sign: bool) -> Expr {
       if canonicalize_sign {
         let (fnum, fden) = super::together::extract_num_den(&fallback);
         if !matches!(&fden, Expr::Integer(1))
-          && let Some(canon) =
-            super::together::canonicalize_quotient_sign(&fnum, &fden, false)
+          && let Some(canon) = super::together::canonicalize_quotient_sign(
+            &fnum,
+            &fden,
+            &super::together::appearance_order(expr),
+            false,
+          )
         {
           return canon;
         }

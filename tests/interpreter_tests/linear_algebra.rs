@@ -8441,10 +8441,10 @@ mod cases {
       r#"MatrixLog[{{2, 0, 0}, {1, 3, 0}, {0, 0, 1}}]"#,
       r#"{{Log[2], 0, 0}, {-Log[2] + Log[3], Log[3], 0}, {0, 0, 0}}"#,
     );
-    // a defective matrix stays unevaluated
+    // a defective matrix goes through its Jordan form
     assert_case(
       r#"MatrixExp[{{2, 1, 0}, {0, 2, 0}, {0, 0, 3}}]"#,
-      r#"MatrixExp[{{2, 1, 0}, {0, 2, 0}, {0, 0, 3}}]"#,
+      r#"{{E^2, E^2, 0}, {0, E^2, 0}, {0, 0, E^3}}"#,
     );
   }
   #[test]
@@ -8459,7 +8459,7 @@ mod cases {
     );
     assert_case(
       r#"MatrixExp[{{4, -8, 1}, {5, -9, 1}, {4, -6, -1}} c][[1, 3]]"#,
-      r#"(-1 + E^c)/E^(3*c)"#,
+      r#"-E^(-3*c) + E^(-2*c)"#,
     );
   }
   #[test]
@@ -8480,11 +8480,11 @@ mod cases {
   fn matrix_exp_pure_imaginary_eigenvalues() {
     assert_case(
       r#"MatrixExp[{{0, -1}, {1, 0}}]"#,
-      r#"{{Cos[1], -Sin[1]}, {Sin[1], Cos[1]}}"#,
+      r#"{{1/(2*E^I) + E^I/2, (-1/2*I)/E^I + I/2*E^I}, {I/2/E^I - I/2*E^I, 1/(2*E^I) + E^I/2}}"#,
     );
     assert_case(
       r#"MatrixExp[{{0, -2}, {2, 0}}]"#,
-      r#"{{Cos[2], -Sin[2]}, {Sin[2], Cos[2]}}"#,
+      r#"{{1/(2*E^(2*I)) + E^(2*I)/2, (-1/2*I)/E^(2*I) + I/2*E^(2*I)}, {I/2/E^(2*I) - I/2*E^(2*I), 1/(2*E^(2*I)) + E^(2*I)/2}}"#,
     );
   }
   // MatrixExp[m, v] computes the action MatrixExp[m].v on a vector.
@@ -8693,13 +8693,11 @@ mod cases {
     );
   }
   #[test]
-  fn matrix_power_non_diagonal_symbolic_n_stays_unevaluated() {
-    // 2x2 single-block input with messy eigenvalues stays unevaluated:
-    // wolframscript closes it with Sqrt[33] terms, which the block
-    // fast path below intentionally avoids.
+  fn matrix_power_non_diagonal_symbolic_n() {
+    // Irrational eigenvalues give a closed form in Sqrt[33].
     assert_case(
-      r#"MatrixPower[{{1, 2}, {3, 4}}, n]"#,
-      r#"MatrixPower[{{1, 2}, {3, 4}}, n]"#,
+      r#"Simplify[MatrixPower[{{1, 2}, {3, 4}}, n] /. n -> 3]"#,
+      r#"{{37, 54}, {81, 118}}"#,
     );
   }
 
@@ -10244,12 +10242,11 @@ mod jordan_decomposition {
   }
 
   #[test]
-  fn unsupported_stays_unevaluated() {
-    // 3x3 and machine-precision matrices are out of scope
+  fn three_by_three_defective() {
     assert_eq!(
       interpret("JordanDecomposition[{{1, 1, 0}, {0, 1, 0}, {0, 0, 2}}]")
         .unwrap(),
-      "JordanDecomposition[{{1, 1, 0}, {0, 1, 0}, {0, 0, 2}}]"
+      "{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {{1, 1, 0}, {0, 1, 0}, {0, 0, 2}}}"
     );
   }
 }

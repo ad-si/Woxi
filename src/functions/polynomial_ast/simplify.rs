@@ -12106,8 +12106,13 @@ fn simplify_division_expanded(
       sign_settled = true;
       chosen
     } else {
-      super::together::canonicalize_quotient_sign(&bn, &bd, true)
-        .unwrap_or(basic)
+      super::together::canonicalize_quotient_sign(
+        &bn,
+        &bd,
+        &super::together::appearance_order(&div2(bn.clone(), bd.clone())),
+        true,
+      )
+      .unwrap_or(basic)
     }
   } else {
     basic

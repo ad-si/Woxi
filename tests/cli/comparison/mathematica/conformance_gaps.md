@@ -15597,3 +15597,34 @@ FunctionDomain[LegendreP[1/2, x], x]  (likewise Beta, Hypergeometric2F1, Gamma[a
 in its last digit: wolframscript's conversion is not correctly rounded.
 `ListInterpolation[matrix, {{0, 1}}]` reads the rows as values with
 derivatives in wolframscript and as a two-dimensional grid in Woxi.
+
+## Exact matrix functions and denominator signs: what still differs
+
+The values agree; the forms do not.
+
+```text
+MatrixPower[{{1, 2}, {3, 4}}, n]     (irrational eigenvalues; MatrixExp, MatrixLog likewise)
+  Wolfram: products of unreduced radicals, (2^(-1 - n)*(5 - Sqrt[33])^n*(3 + Sqrt[33]))/Sqrt[33]
+  Woxi:    reduced coefficients, (2^(-1 - n)*(5 - Sqrt[33])^n*(11 + Sqrt[33]))/11
+MatrixExp[{{0, 1, 0}, {0, 0, 1}, {1, 0, 0}}]
+  Wolfram: eigenvalues -(-1)^(1/3) and (-1)^(2/3)
+  Woxi:    eigenvalues (-1 - I*Sqrt[3])/2 and (-1 + I*Sqrt[3])/2
+MatrixExp[{{0, -3, 2}, {3, 0, -1}, {-2, 1, 0}} t]
+  Wolfram: rational coefficients of Cos[Sqrt[14]*t] and Sin[Sqrt[14]*t]
+  Woxi:    coefficients with 3 - (2*I)*Sqrt[14] in denominators
+JordanDecomposition[{{a, b}, {0, a}}]
+  Wolfram: {{{-1, 0}, {0, -b^(-1)}}, {{a, 1}, {0, a}}}
+  Woxi:    {{{1, 0}, {0, b^(-1)}}, {{a, 1}, {0, a}}}
+JordanDecomposition[{{1., 1.}, {0., 1.}}]
+  Wolfram: {{{-1., 0.}, {0., -1.}}, {{1., 1}, {0, 1.}}}
+  Woxi:    unevaluated
+Together[c/((c - a) (c - b))]        (a numerator shared by several factors)
+  Wolfram: c/((-a + c)*(-b + c))
+  Woxi:    -(c/((a - c)*(-b + c)))
+Together[k/(1 - 2 p) + n/((2 p - 1) (1 - q^n))]     (symbolic powers)
+  Wolfram: -((-k + n + k*q^n)/((-1 + 2*p)*(-1 + q^n)))
+  Woxi:    (k - n - k*q^n)/((-1 + 2*p)*(-1 + q^n))
+LinearSolve[{{a, b}, {c, d}}, {a, 1}]
+  Wolfram: {(-b + a*d)/(-(b*c) + a*d), (a - a*c)/(-(b*c) + a*d)}
+  Woxi:    {(-b + a*d)/(-(b*c) + a*d), (-a + a*c)/(b*c - a*d)}
+```
