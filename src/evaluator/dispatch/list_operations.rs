@@ -1791,17 +1791,6 @@ fn weighted_data_stat(
   }
 }
 
-/// Can `e` be joined at `level`? It must be a List nested deeply enough that
-/// its parts down to level `level - 1` are themselves Lists (so the level-`level`
-/// parts exist and are joinable).
-fn has_join_depth(e: &Expr, level: usize) -> bool {
-  match e {
-    Expr::List(_) if level <= 1 => true,
-    Expr::List(items) => items.iter().all(|it| has_join_depth(it, level - 1)),
-    _ => false,
-  }
-}
-
 /// Evaluate `result` when it was pulled out of a held expression.
 ///
 /// Extracting a part of `Hold[1 + 1]` lifts the subexpression out of the
@@ -5438,48 +5427,10 @@ pub fn dispatch_list_operations(
       if args.len() >= 3
         && let Expr::Integer(n) = &args[args.len() - 1]
       {
-        let level = *n as usize;
+        let Some(level) = usize::try_from(*n).ok().filter(|n| *n > 0) else {
+          return Some(Ok(unevaluated("Join", args)));
+        };
         let lists = &args[..args.len() - 1];
-        // For a level >= 2 join every argument must be nested Lists down to
-        // the join level. The first argument that is too shallow triggers
-        // Join::normal1; a later argument whose parts are not Lists triggers
-        // Join::headsd. Both leave the call unevaluated, matching
-        // wolframscript.
-        if level >= 2 {
-          let unevaluated = || unevaluated("Join", args);
-          // An atomic first argument (`Join[3, 6, 7]`) is no join at all:
-          // the call stays unevaluated without a message.
-          if !matches!(&lists[0], Expr::List(_) | Expr::FunctionCall { .. }) {
-            return Some(Ok(unevaluated()));
-          }
-          for (i, a) in lists.iter().enumerate() {
-            if !has_join_depth(a, level) {
-              // The expression is quoted in 2D OutputForm.
-              let tag = if i == 0 {
-                crate::syntax::format_message_with_expr(
-                  "Join::normal1: Expression ",
-                  a,
-                  &format!(
-                    " at position 1 is expected to have nonatomic \
-                     subexpression at level {level}."
-                  ),
-                )
-              } else {
-                crate::syntax::format_message_with_expr(
-                  "Join::headsd: Expression ",
-                  a,
-                  &format!(
-                    " at position {} is expected to have head List for all \
-                     expressions at level {level}.",
-                    i + 1
-                  ),
-                )
-              };
-              crate::emit_message(&tag);
-              return Some(Ok(unevaluated()));
-            }
-          }
-        }
         return Some(list_helpers_ast::join_at_level_ast(lists, level));
       }
       return Some(list_helpers_ast::join_ast(args));

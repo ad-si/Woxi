@@ -2159,6 +2159,22 @@ pub fn join_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Association(result));
   }
 
+  // An association joins associations only.
+  if lists.len() > 1
+    && lists.iter().any(|l| matches!(l, Expr::Association(_)))
+    && lists
+      .iter()
+      .all(|l| matches!(l, Expr::Association(_) | Expr::List(_)))
+  {
+    let call = unevaluated("Join", lists);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Join::incpt: Incompatible elements in ",
+      &call,
+      " cannot be joined.",
+    ));
+    return Ok(call);
+  }
+
   // One expression joins to itself, evaluated already.
   if let [only @ (Expr::List(_) | Expr::FunctionCall { .. })] = lists {
     return Ok(only.clone());
@@ -2230,46 +2246,136 @@ pub fn join_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// Join at a specified level.
-/// Join[list1, list2, ..., n] joins the lists at level n.
-/// Level 1 is the default (top-level join).
-/// Level 2 means descend one level and join corresponding sublists.
+/// The head and the parts `Join` at a level sees: an infinity is
+/// `DirectedInfinity[…]` there, an atom has none.
+fn join_parts(e: &Expr) -> Option<(String, Vec<Expr>)> {
+  match e {
+    Expr::List(items) => Some(("List".to_string(), items.to_vec())),
+    Expr::Association(pairs) => Some((
+      "Association".to_string(),
+      pairs
+        .iter()
+        .map(|(k, v)| Expr::Rule {
+          pattern: Box::new(k.clone()),
+          replacement: Box::new(v.clone()),
+        })
+        .collect(),
+    )),
+    Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => {
+      Some(("DirectedInfinity".to_string(), vec![Expr::Integer(1)]))
+    }
+    _ if matches!(crate::functions::math_ast::try_eval_to_f64_with_infinity(e), Some(v) if v == f64::NEG_INFINITY) => {
+      Some(("DirectedInfinity".to_string(), vec![Expr::Integer(-1)]))
+    }
+    _ => super::element_access::parts_and_head(e)
+      .map(|(parts, head)| (head.unwrap_or_else(|| "List".into()), parts)),
+  }
+}
+
+/// Collects into `heads` the head each of the levels `0..levels` of `e`
+/// shares, starting from the ones already there. `Err` with the level whose
+/// expressions are atomic or differ.
+fn collect_level_heads(
+  e: &Expr,
+  levels: usize,
+  heads: &mut Vec<String>,
+) -> Result<(), usize> {
+  let mut nodes = vec![e.clone()];
+  for level in 0..levels {
+    let mut next = Vec::new();
+    for node in &nodes {
+      let (head, parts) = join_parts(node).ok_or(level)?;
+      match heads.get(level) {
+        Some(expected) if *expected != head => return Err(level),
+        Some(_) => {}
+        None => heads.push(head),
+      }
+      next.extend(parts);
+    }
+    nodes = next;
+  }
+  Ok(())
+}
+
+/// `Join[e1, e2, …, n]` joins the expressions at level `n`: the parts at the
+/// same position are joined at level `n - 1`, and a part only some of the
+/// expressions have is kept. Every level down to `n` must share one head;
+/// otherwise the offending argument is reported and the call stays.
 pub fn join_at_level_ast(
   lists: &[Expr],
   level: usize,
 ) -> Result<Expr, InterpreterError> {
+  fn merge(lists: &[Expr], level: usize) -> Option<Expr> {
+    if let [only] = lists {
+      return Some(only.clone());
+    }
+    let (heads, parts): (Vec<String>, Vec<Vec<Expr>>) = lists
+      .iter()
+      .map(join_parts)
+      .collect::<Option<Vec<_>>>()?
+      .into_iter()
+      .unzip();
+    let merged = if level <= 1 {
+      parts.into_iter().flatten().collect()
+    } else {
+      let len = parts.iter().map(Vec::len).max()?;
+      (0..len)
+        .map(|i| {
+          let at: Vec<Expr> =
+            parts.iter().filter_map(|p| p.get(i)).cloned().collect();
+          merge(&at, level - 1)
+        })
+        .collect::<Option<Vec<Expr>>>()?
+    };
+    Some(if heads[0] == "List" {
+      Expr::List(merged.into())
+    } else {
+      call(&heads[0], merged)
+    })
+  }
   if level <= 1 {
     return join_ast(lists);
   }
-
-  // For level > 1, all lists must have the same outer structure.
-  // Get the items from the first list to determine the outer length.
-  let Expr::List(first_items) = &lists[0] else {
-    return join_ast(lists);
+  let unevaluated = || {
+    let mut args = lists.to_vec();
+    args.push(Expr::Integer(level as i128));
+    Ok(unevaluated("Join", &args))
   };
-  let outer_len = first_items.len();
-
-  // Verify all lists are Lists and collect their items
-  let mut all_items: Vec<&crate::ExprList> = Vec::new();
-  for list in lists {
-    match list {
-      Expr::List(items) => all_items.push(items),
-      _ => return join_ast(lists),
-    }
+  // An atomic first argument (`Join[3, 6, 7]`) is no join at all: the call
+  // stays unevaluated without a message.
+  if join_parts(&lists[0]).is_none() {
+    return unevaluated();
   }
-
-  // For each position in the outer structure, recursively join at level-1
-  let mut result = Vec::with_capacity(outer_len);
-  for i in 0..outer_len {
-    let mut sublists = Vec::new();
-    for items in &all_items {
-      if i < items.len() {
-        sublists.push(items[i].clone());
-      }
-    }
-    result.push(join_at_level_ast(&sublists, level - 1)?);
+  let mut heads = Vec::new();
+  for (i, list) in lists.iter().enumerate() {
+    let checked = collect_level_heads(list, level, &mut heads);
+    let message = match checked {
+      Err(failed) if i > 0 => format!(
+        " at position {} is expected to have head {} for all expressions at \
+         level {level}.",
+        i + 1,
+        heads.get(failed).map_or("List", String::as_str)
+      ),
+      Ok(()) if heads.len() == level => continue,
+      _ => format!(
+        " at position 1 is expected to have nonatomic subexpression at level \
+         {level}."
+      ),
+    };
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "Join::{}: Expression ",
+        if i == 0 { "normal1" } else { "headsd" }
+      ),
+      list,
+      &message,
+    ));
+    return unevaluated();
   }
-
-  Ok(Expr::List(result.into()))
+  match merge(lists, level) {
+    Some(joined) => crate::evaluator::evaluate_expr_to_expr(&joined),
+    None => unevaluated(),
+  }
 }
 
 /// AST-based Append: append element to list.

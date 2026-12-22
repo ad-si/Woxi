@@ -3413,6 +3413,14 @@ pub fn clip_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A complex number anywhere, even inside a symbolic call, is refused.
+  if args.iter().any(crate::evaluator::contains_i) {
+    crate::emit_message(
+      "Clip::ncompl: Symbolic or noncomplex numerical arguments are expected.",
+    );
+    return Ok(unevaluated("Clip", args));
+  }
+
   // The default bounds written out are dropped: `Clip[x, {-1, 1}]` is
   // `Clip[x]`.
   if args.len() == 2
