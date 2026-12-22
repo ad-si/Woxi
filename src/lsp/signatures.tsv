@@ -1,0 +1,678 @@
+Abs[z]	absolute value of a real or complex number
+Accumulate[list]	running totals of the elements
+AllTrue[expr, test]	whether every element passes the test
+AllTrue[expr, test, level]	whether every part at the given level passes
+AllTrue[test][expr]	operator form
+And[p, q, …]	logical conjunction, evaluated from left to right
+AnyTrue[expr, test]	whether some element passes the test
+AnyTrue[expr, test, level]	whether some part at the given level passes
+AnyTrue[test][expr]	operator form
+Apart[expr]	partial fraction decomposition
+Apart[expr, var]	partial fractions with respect to one variable
+Append[expr, elem]	expression with an element added at the end
+Append[elem][expr]	operator form
+AppendTo[var, elem]	append an element to the value of a variable
+Apply[f, expr]	replace the head of an expression by f
+Apply[f, expr, levelspec]	replace the heads at the given levels
+Apply[f][expr]	operator form
+ArcCos[z]	inverse cosine in radians
+ArcSin[z]	inverse sine in radians
+ArcTan[z]	inverse tangent in radians
+ArcTan[x, y]	angle of the point {x, y}, between -Pi and Pi
+Arg[z]	argument (phase angle) of a complex number
+Array[f, n]	list of f[1] to f[n]
+Array[f, {n1, n2, …}]	nested array of f[i1, i2, …]
+Array[f, dims, origin]	array whose indices start at origin
+Array[f, dims, origin, head]	array built with another head than List
+ArrayFlatten[blocks]	one matrix from a matrix of matrices
+ArrayFlatten[array, rank]	flatten rank pairs of levels of an array
+ArrayPad[array, m]	array with m zeros added on every side
+ArrayPad[array, m, padding]	array padded with the given value or method
+ArrayPlot[array]	grid of cells colored by the values of an array
+ArrayReshape[list, dims]	elements rearranged into the given dimensions
+ArrayReshape[list, dims, padding]	missing elements filled with padding
+AssociateTo[assoc, key -> value]	add an entry to an association in place
+Association[key -> value, …]	association with the given entries
+AssociationMap[f, keys]	association from each key to f[key]
+AssociationThread[keys, values]	association pairing keys with values
+Assuming[assum, expr]	evaluate expr with extra default assumptions
+BarChart[data]	bar chart of a list of values
+BaseForm[expr, base]	numbers displayed in another base
+BesselI[n, z]	modified Bessel function of the first kind
+BesselJ[n, z]	Bessel function of the first kind
+BesselK[n, z]	modified Bessel function of the second kind
+BesselY[n, z]	Bessel function of the second kind
+Beta[a, b]	Euler beta function
+Beta[z, a, b]	incomplete beta function
+BinCounts[data]	numbers of data points in automatic bins
+BinCounts[data, dx]	bins of width dx
+BinCounts[data, {xmin, xmax, dx}]	bins of width dx over a range
+Binomial[n, k]	binomial coefficient
+Block[{x, y, …}, expr]	evaluate expr with local values for symbols
+Boole[expr]	1 for True and 0 for False
+Cases[expr, pattern]	elements that match a pattern
+Cases[expr, pattern -> rhs]	matching elements, rewritten by the rule
+Cases[expr, pattern, levelspec]	matches at the given levels
+Cases[expr, pattern, levelspec, n]	at most n matches
+Cases[pattern][expr]	operator form
+Catch[expr]	value of the first Throw in expr, or its result
+Catch[expr, form]	catch only throws whose tag matches form
+Catch[expr, form, f]	apply f to the thrown value and its tag
+CDF[dist, x]	cumulative distribution function at x
+CDF[dist]	cumulative distribution as a pure function
+Ceiling[x]	smallest integer not below x
+Ceiling[x, a]	smallest multiple of a not below x
+CharacterRange[c1, c2]	characters from c1 to c2
+Characters[string]	list of the characters of a string
+Check[expr, failexpr]	failexpr if evaluating expr gives a message
+Check[expr, failexpr, messages]	look for particular messages only
+ChineseRemainder[residues, moduli]	smallest integer with the given residues
+Chop[expr]	replace tiny inexact numbers by 0
+Chop[expr, delta]	replace numbers smaller than delta by 0
+Circle[center, r]	circle of radius r
+Circle[center, {rx, ry}]	axis-aligned ellipse
+Circle[center, r, {t1, t2}]	arc between two angles
+Clear[symbol, …]	remove the values of symbols
+ClearAll[symbol, …]	remove values, attributes, options and messages
+Clip[x]	x limited to the range from -1 to 1
+Clip[x, {min, max}]	x limited to a range
+Clip[x, {min, max}, {vmin, vmax}]	other values outside the range
+Coefficient[expr, form]	coefficient of a form in a polynomial
+Coefficient[expr, form, n]	coefficient of the n-th power of a form
+CoefficientList[poly, var]	coefficients from the constant term up
+CoefficientList[poly, {x, y, …}]	array of coefficients in several variables
+Collect[expr, x]	group the terms with equal powers of x
+Collect[expr, x, h]	apply h to each collected coefficient
+Column[{expr1, expr2, …}]	expressions arranged in a column
+Column[list, alignment]	aligned column
+Column[list, alignment, spacing]	aligned column with vertical spacing
+Complement[all, e1, …]	elements of all in none of the other lists
+Complex[re, im]	complex number from its two parts
+ComplexExpand[expr]	expand, taking all variables as real
+ComplexExpand[expr, vars]	expand, taking vars as complex
+Composition[f, g, …]	composition of functions, the last applied first
+ConditionalExpression[expr, cond]	expr where the condition holds
+Conjugate[z]	complex conjugate
+ConstantArray[c, n]	list of n copies of c
+ConstantArray[c, {n1, n2, …}]	nested array of copies of c
+ContainsAll[e1, e2]	whether e1 contains every element of e2
+ContourPlot[f, {x, xmin, xmax}, {y, ymin, ymax}]	contours of a function of two variables
+ContourPlot[f == g, {x, xmin, xmax}, {y, ymin, ymax}]	curve where an equation holds
+ContourPlot3D[f, {x, xmin, xmax}, {y, ymin, ymax}, {z, zmin, zmax}]	level surfaces of a function of three variables
+Correlation[v1, v2]	correlation of two lists
+Cos[z]	cosine of an angle in radians
+Cosh[z]	hyperbolic cosine
+Count[expr, pattern]	number of elements that match
+Count[expr, pattern, levelspec]	number of matches at the given levels
+Count[pattern][expr]	operator form
+Counts[list]	association from distinct elements to their counts
+CountsBy[list, f]	counts of elements by the value of f
+Cross[a, b]	vector cross product
+Cuboid[{xmin, ymin, zmin}, {xmax, ymax, zmax}]	axis-aligned box between two corners
+Cylinder[{p1, p2}, r]	cylinder of radius r around the axis from p1 to p2
+D[f, x]	partial derivative with respect to x
+D[f, {x, n}]	n-th derivative
+D[f, x, y, …]	successive derivatives
+D[f, {{x, y, …}}]	gradient with respect to a list of variables
+DateObject[]	the current date and time
+DateObject[{y, m, d}]	calendar day
+DateObject[{y, m, d, h, min, s}]	instant of time
+DateString[]	current date and time as a string
+DateString[date]	a date as a string
+DateString[date, elements]	a date formatted from the given elements
+Decrement[x]	subtract 1 from x and give the old value
+Delete[expr, n]	remove the element at position n
+Delete[expr, {i, j, …}]	remove the part at a nested position
+DeleteCases[expr, pattern]	remove the elements that match
+DeleteCases[expr, pattern, levelspec]	remove matches at the given levels
+DeleteCases[expr, pattern, levelspec, n]	remove at most n matches
+DeleteCases[pattern][expr]	operator form
+DeleteDuplicates[list]	first occurrence of every distinct element
+DeleteDuplicates[list, test]	use test to tell whether two elements are equal
+Denominator[expr]	denominator of a fraction
+DensityPlot[f, {x, xmin, xmax}, {y, ymin, ymax}]	values of a function of two variables as colors
+Det[m]	determinant of a square matrix
+DiagonalMatrix[list]	matrix with a list on its diagonal
+DiagonalMatrix[list, k]	list on the k-th diagonal
+Differences[list]	differences of neighboring elements
+Differences[list, n]	n-th iterated differences
+Dimensions[expr]	lengths at each level of a regular array
+Dimensions[expr, n]	dimensions down to level n
+DiscretePlot[f, {n, nmin, nmax}]	values of f at integers
+DiscretePlot[f, {n, nmin, nmax, dn}]	values of f in steps of dn
+Disk[center, r]	filled disk of radius r
+Disk[center, {rx, ry}]	filled ellipse
+Disk[center, r, {t1, t2}]	sector between two angles
+Divide[x, y]	quotient x/y
+Divisible[n, m]	whether n is divisible by m
+Divisors[n]	list of the divisors of an integer
+DivisorSigma[k, n]	sum of the k-th powers of the divisors of n
+Do[expr, n]	evaluate expr n times
+Do[expr, {i, imax}]	evaluate expr for i from 1 to imax
+Do[expr, {i, imin, imax}]	evaluate expr for i from imin to imax
+Do[expr, {i, imin, imax, di}]	use steps of di
+Do[expr, {i, list}]	evaluate expr for each i in a list
+Dot[a, b, …]	product of vectors, matrices and tensors
+Drop[list, n]	list without its first n elements
+Drop[list, -n]	list without its last n elements
+Drop[list, {m, n}]	list without elements m to n
+Drop[list, seq1, seq2, …]	drop at successive levels
+DSolve[eqn, u, x]	solve a differential equation for the function u of x
+DSolve[eqn, u, {x, xmin, xmax}]	solution over an interval
+DSolve[{eqn1, eqn2, …}, {u1, u2, …}, x]	solve a system of equations
+DSolve[eqn, u, {x, y, …}]	solve a partial differential equation
+DSolveValue[eqn, expr, x]	value of expr from a solution of the equation
+Dynamic[expr]	displayed value that updates with its variables
+Eigensystem[m]	eigenvalues together with eigenvectors
+Eigensystem[m, k]	the k eigenvalues largest in size, with vectors
+Eigenvalues[m]	eigenvalues of a square matrix
+Eigenvalues[m, k]	the k eigenvalues largest in size
+Eigenvectors[m]	eigenvectors of a square matrix
+Eigenvectors[m, k]	the first k eigenvectors
+Element[x, dom]	assertion that x belongs to a domain or region
+Eliminate[eqns, vars]	remove variables from a system of equations
+Entity[type, name]	entity of the knowledge base
+EntityValue[entity, property]	value of a property of an entity
+Equal[lhs, rhs]	whether, or the equation that, two sides are equal
+Erf[z]	error function
+Erf[z0, z1]	Erf[z1] - Erf[z0]
+Erfc[z]	complementary error function
+EuclideanDistance[u, v]	distance of two points
+EulerPhi[n]	number of integers up to n coprime to n
+Evaluate[expr]	evaluate an argument that would be held
+EvenQ[expr]	whether expr is an even integer
+Exp[z]	exponential function
+Expand[expr]	multiply out products and powers of sums
+Expand[expr, patt]	leave parts free of the pattern unexpanded
+ExpandAll[expr]	expand in all parts of an expression
+Expectation[expr, Distributed[x, dist]]	expected value for a random variable
+Exponent[expr, form]	highest power of a form in a polynomial
+Exponent[expr, form, h]	apply h to all the powers that occur
+Export[file, expr]	write an expression to a file
+Export[file, expr, format]	write in the given format
+ExportString[expr, format]	an expression written out as a string
+Extract[expr, pos]	part at a position given as a list
+Extract[expr, pos, h]	apply h to the extracted part before evaluation
+Factor[poly]	factor a polynomial over the integers
+Factorial[n]	product of the integers from 1 to n
+FactorInteger[n]	prime factors with their exponents
+FactorInteger[n, k]	partial factorization with at most k factors
+Fibonacci[n]	n-th Fibonacci number
+Fibonacci[n, x]	n-th Fibonacci polynomial
+FindFit[data, expr, pars, vars]	parameters that fit expr to data
+FindMaximum[f, {x, x0}]	local maximum, searched from x0
+FindMaximum[{f, cons}, {{x, x0}, {y, y0}, …}]	constrained local maximum
+FindMinimum[f, {x, x0}]	local minimum, searched from x0
+FindMinimum[{f, cons}, {{x, x0}, {y, y0}, …}]	constrained local minimum
+FindRoot[f, {x, x0}]	numerical root of f, searched from x0
+FindRoot[lhs == rhs, {x, x0}]	numerical solution of an equation
+FindRoot[f, {x, x0, xmin, xmax}]	search within bounds
+FindRoot[{eqn1, eqn2, …}, {{x, x0}, {y, y0}, …}]	numerical solution of a system
+FindShortestPath[g, s, t]	shortest path between two vertices of a graph
+First[expr]	first element
+First[expr, default]	default when there is no element
+FirstCase[expr, pattern]	first element that matches
+FirstCase[expr, pattern, default]	default when nothing matches
+FirstPosition[expr, pattern]	position of the first match
+Fit[data, funs, vars]	least-squares fit by a sum of functions
+FixedPoint[f, expr]	apply f until the result no longer changes
+FixedPoint[f, expr, n]	apply f at most n times
+FixedPointList[f, expr]	all steps on the way to a fixed point
+Flatten[list]	remove all inner lists
+Flatten[list, n]	flatten the first n levels
+Flatten[list, n, h]	flatten subexpressions with head h
+Floor[x]	largest integer not above x
+Floor[x, a]	largest multiple of a not above x
+Fold[f, x, list]	combine the elements of a list from the left, starting with x
+Fold[f, list]	start with the first element
+FoldList[f, x, list]	all intermediate results of Fold
+FoldList[f, list]	start with the first element
+For[start, test, incr, body]	loop while test holds, with a step after each round
+Fourier[list]	discrete Fourier transform
+FourierTransform[expr, t, w]	symbolic Fourier transform
+FreeQ[expr, form]	whether no part of expr matches a form
+FreeQ[expr, form, levelspec]	look only at the given levels
+FreeQ[form][expr]	operator form
+FromDigits[list]	integer from its decimal digits
+FromDigits[list, b]	integer from its digits in base b
+FullForm[expr]	display with explicit heads and brackets
+FullSimplify[expr]	simplify, trying many transformations
+FullSimplify[expr, assum]	simplify under assumptions
+Function[body]	pure function with the parameters #1, #2, …
+Function[x, body]	pure function of one named parameter
+Function[{x, y, …}, body]	pure function of several named parameters
+Function[params, body, attrs]	pure function with attributes
+Gamma[z]	Euler gamma function
+Gamma[a, z]	upper incomplete gamma function
+Gamma[a, z0, z1]	generalized incomplete gamma function
+Gather[list]	sublists of identical elements
+GatherBy[list, f]	sublists of elements with equal values of f
+GCD[n1, n2, …]	greatest common divisor
+Get[name]	read and evaluate a file
+Grad[f, {x, y, …}]	gradient in Cartesian coordinates
+Graph[edges]	graph with the given edges
+Graph[vertices, edges]	graph with the given vertices and edges
+Graphics[primitives]	two-dimensional graphic
+Graphics3D[primitives]	three-dimensional graphic
+GraphicsGrid[{{g11, g12, …}, …}]	graphics arranged in a grid
+GraphicsRow[{g1, g2, …}]	graphics arranged in a row
+Greater[x, y, …]	whether the arguments strictly decrease
+GreaterEqual[x, y, …]	whether the arguments never increase
+Grid[{{e11, e12, …}, …}]	expressions arranged in a table
+GroupBy[list, f]	association from values of f to the elements that give them
+GroupBy[list, f -> g]	collect g of the elements
+GroupBy[list, f, red]	apply red to every group
+HarmonicNumber[n]	n-th harmonic number
+HarmonicNumber[n, r]	harmonic number of order r
+Head[expr]	head of an expression
+Head[expr, h]	head wrapped in h
+HermiteH[n, x]	Hermite polynomial
+Histogram[data]	histogram of a list of values
+Histogram[data, bins]	histogram with given bins
+Histogram[data, bins, height]	histogram with another bin height function
+Hold[expr, …]	keep expressions unevaluated
+HoldForm[expr]	display an expression unevaluated
+Hue[h]	color of the given hue
+Hue[h, s, b]	color from hue, saturation and brightness
+Hue[h, s, b, a]	color with opacity a
+Hypergeometric2F1[a, b, c, z]	Gauss hypergeometric function
+IdentityMatrix[n]	n by n identity matrix
+If[condition, t, f]	t when the condition is True and f when it is False
+If[condition, t, f, u]	u when the condition is neither
+Im[z]	imaginary part
+Import[file]	read a file in the format its name suggests
+Import[file, format]	read a file in the given format
+ImportString[data, format]	read data from a string
+Increment[x]	add 1 to x and give the old value
+Inner[f, list1, list2, g]	generalized dot product: f for Times, g for Plus
+Insert[list, elem, n]	insert an element at position n
+IntegerDigits[n]	decimal digits of an integer
+IntegerDigits[n, b]	digits in base b
+IntegerDigits[n, b, len]	digits padded with zeros to a length
+IntegerPart[x]	integer part of a number
+IntegerPartitions[n]	partitions of an integer
+IntegerPartitions[n, k]	partitions into at most k parts
+IntegerQ[expr]	whether expr is an integer
+Integrate[f, x]	indefinite integral
+Integrate[f, {x, xmin, xmax}]	definite integral
+Integrate[f, {x, xmin, xmax}, {y, ymin, ymax}, …]	multiple integral, the last variable innermost
+Interpolation[data]	interpolating function through data points
+Interpolation[data, x]	interpolated value at x
+Intersection[list1, list2, …]	sorted elements common to all lists
+Interval[{min, max}, …]	range of real numbers
+Inverse[m]	inverse of a square matrix
+InverseFourierTransform[expr, w, t]	symbolic inverse Fourier transform
+InverseLaplaceTransform[expr, s, t]	symbolic inverse Laplace transform
+Join[list1, list2, …]	one list from several
+KeyDrop[assoc, keys]	association without some keys
+KeyExistsQ[assoc, key]	whether a key is present
+KeyMap[f, assoc]	apply f to the keys
+Keys[assoc]	keys of an association
+KeySelect[assoc, test]	entries whose keys pass the test
+KeyTake[assoc, keys]	association with only some keys
+KroneckerDelta[n1, n2, …]	1 if all arguments are equal, else 0
+LaguerreL[n, x]	Laguerre polynomial
+LaguerreL[n, a, x]	generalized Laguerre polynomial
+LaplaceTransform[f, t, s]	symbolic Laplace transform
+Last[expr]	last element
+Last[expr, default]	default when there is no element
+LCM[n1, n2, …]	least common multiple
+LegendreP[n, x]	Legendre polynomial
+LegendreP[n, m, x]	associated Legendre function
+Length[expr]	number of elements
+Less[x, y, …]	whether the arguments strictly increase
+LessEqual[x, y, …]	whether the arguments never decrease
+Level[expr, levelspec]	subexpressions at the given levels
+Level[expr, levelspec, f]	apply f to the sequence of them
+Limit[f, x -> a]	limit of f as x approaches a
+Line[{p1, p2, …}]	line through points
+LinearModelFit[data, funs, vars]	linear model fitted to data
+LinearSolve[m, b]	solution x of m . x == b
+ListContourPlot[data]	contours of an array of heights
+ListDensityPlot[data]	array of heights shown as colors
+ListLinePlot[data]	points joined by a line
+ListLogPlot[data]	points with a logarithmic vertical axis
+ListPlot[data]	points of a list of values or pairs
+ListPlot3D[data]	surface through an array of heights
+Log[z]	natural logarithm
+Log[b, z]	logarithm to base b
+Log10[x]	logarithm to base 10
+Log2[x]	logarithm to base 2
+LogLogPlot[f, {x, xmin, xmax}]	plot with both axes logarithmic
+LogPlot[f, {x, xmin, xmax}]	plot with a logarithmic vertical axis
+Lookup[assoc, key]	value stored for a key
+Lookup[assoc, key, default]	default when the key is absent
+Manipulate[expr, {u, umin, umax}]	expr with an interactive control for u
+Manipulate[expr, {u, umin, umax, du}]	control moving in steps of du
+Manipulate[expr, {{u, uinit}, umin, umax}]	control with an initial value
+Manipulate[expr, {u, {u1, u2, …}}]	control choosing from a list of values
+Map[f, expr]	apply f to every element
+Map[f, expr, levelspec]	apply f to the parts at the given levels
+Map[f][expr]	operator form
+MapAt[f, expr, pos]	apply f to the part at a position
+MapIndexed[f, expr]	apply f to every element and its position
+MapIndexed[f, expr, levelspec]	do so at the given levels
+MapThread[f, {{a1, a2, …}, {b1, b2, …}, …}]	apply f to corresponding elements
+MapThread[f, lists, n]	do so at level n
+MatchQ[expr, form]	whether expr matches a pattern
+MatchQ[form][expr]	operator form
+MatrixExp[m]	matrix exponential
+MatrixExp[m, v]	matrix exponential applied to a vector
+MatrixForm[list]	display as a matrix
+MatrixPlot[m]	entries of a matrix shown as colors
+MatrixPower[m, n]	n-th power of a matrix
+MatrixPower[m, n, v]	power applied to a vector
+MatrixRank[m]	rank of a matrix
+Max[x1, x2, …]	largest of the arguments
+MaximalBy[list, f]	elements for which f is largest
+Maximize[f, x]	exact global maximum and its place
+Maximize[{f, cons}, {x, y, …}]	maximum under constraints
+Mean[data]	arithmetic mean
+Median[data]	middle value
+MemberQ[list, form]	whether an element matches a pattern
+MemberQ[list, form, levelspec]	look at the given levels
+MemberQ[form][list]	operator form
+Merge[assocs, f]	one association, equal keys combined by f
+Min[x1, x2, …]	smallest of the arguments
+MinimalBy[list, f]	elements for which f is smallest
+Minimize[f, x]	exact global minimum and its place
+Minimize[{f, cons}, {x, y, …}]	minimum under constraints
+Mod[m, n]	remainder of m divided by n
+Mod[m, n, d]	remainder starting at offset d
+Module[{x, y = y0, …}, expr]	evaluate expr with local variables
+Most[expr]	all elements but the last
+N[expr]	machine-precision numerical value
+N[expr, n]	numerical value with n digits
+NDSolve[eqns, u, {x, xmin, xmax}]	numerical solution of differential equations
+NDSolve[eqns, {u1, u2, …}, {x, xmin, xmax}]	numerical solution of a system
+NDSolve[eqns, u, {x, xmin, xmax}, {y, ymin, ymax}]	numerical solution of a partial differential equation
+NDSolveValue[eqns, expr, {x, xmin, xmax}]	value of expr from a numerical solution
+Nearest[list, x]	elements closest to x
+Nearest[list, x, n]	the n closest elements
+Nest[f, expr, n]	apply f to expr n times
+NestList[f, expr, n]	results of applying f 0 to n times
+NestWhile[f, expr, test]	apply f as long as the test holds
+NestWhile[f, expr, test, m]	test the last m results together
+NestWhile[f, expr, test, m, max]	apply f at most max times
+NestWhileList[f, expr, test]	all steps of NestWhile
+NextPrime[n]	next prime after n
+NextPrime[n, k]	k-th next prime
+NIntegrate[f, {x, xmin, xmax}]	numerical integral
+NIntegrate[f, {x, xmin, x1, …, xmax}]	split the range at special points
+NIntegrate[f, {x, xmin, xmax}, {y, ymin, ymax}, …]	numerical multiple integral
+NMaximize[f, vars]	numerical global maximum
+NMaximize[{f, cons}, vars]	numerical maximum under constraints
+NMinimize[f, vars]	numerical global minimum
+NMinimize[{f, cons}, vars]	numerical minimum under constraints
+NonlinearModelFit[data, form, pars, vars]	nonlinear model fitted to data
+Norm[v]	Euclidean length of a vector, or norm of a matrix
+Norm[v, p]	p-norm
+Normal[expr]	ordinary expression from a special form
+Normalize[v]	vector scaled to unit length
+Normalize[v, f]	vector divided by f[v]
+Not[expr]	logical negation
+NProduct[f, {i, imin, imax}]	numerical product
+NSolve[eqns, vars]	numerical solutions of polynomial equations
+NSolve[eqns, vars, Reals]	real solutions only
+NSum[f, {i, imin, imax}]	numerical sum
+NSum[f, {i, imin, imax, di}]	numerical sum in steps of di
+NullSpace[m]	basis of the vectors a matrix sends to 0
+NumberForm[expr, n]	numbers displayed with n digits
+NumberForm[expr, {n, f}]	n digits, f of them after the decimal point
+NumberQ[expr]	whether expr is a number
+Numerator[expr]	numerator of a fraction
+NumericQ[expr]	whether expr stands for a number
+OddQ[expr]	whether expr is an odd integer
+Off[symbol::tag, …]	switch messages off
+On[symbol::tag, …]	switch messages on
+Opacity[a]	opacity between 0 and 1
+Opacity[a, color]	a color with opacity a
+Options[symbol]	default options of a symbol
+Options[symbol, name]	default setting of one option
+OptionValue[name]	value of an option in a function definition
+Or[p, q, …]	logical disjunction, evaluated from left to right
+Ordering[list]	positions that would sort a list
+Ordering[list, n]	first n of these positions
+Outer[f, list1, list2, …]	f applied to all combinations of elements
+PadLeft[list, n]	list of length n, filled with zeros on the left
+PadLeft[list, n, x]	filled with x
+PadRight[list, n]	list of length n, filled with zeros on the right
+PadRight[list, n, x]	filled with x
+ParametricPlot[{fx, fy}, {u, umin, umax}]	plane curve
+ParametricPlot[{fx, fy}, {u, umin, umax}, {v, vmin, vmax}]	plane region
+ParametricPlot3D[{fx, fy, fz}, {u, umin, umax}]	space curve
+ParametricPlot3D[{fx, fy, fz}, {u, umin, umax}, {v, vmin, vmax}]	surface in space
+Part[expr, i]	i-th element
+Part[expr, i, j, …]	nested element
+Partition[list, n]	sublists of length n
+Partition[list, n, d]	sublists starting every d elements
+PDF[dist, x]	probability density at x
+PDF[dist]	probability density as a pure function
+Permutations[list]	all orderings of the elements
+Permutations[list, n]	orderings of at most n elements
+Pick[list, sel]	elements whose selector is True
+Pick[list, sel, patt]	elements whose selector matches a pattern
+Piecewise[{{val1, cond1}, {val2, cond2}, …}]	value of the first condition that holds, else 0
+Piecewise[{{val1, cond1}, …}, default]	default when no condition holds
+PieChart[data]	pie chart of a list of values
+Plot[f, {x, xmin, xmax}]	graph of a function of x
+Plot[{f1, f2, …}, {x, xmin, xmax}]	graphs of several functions
+Plot3D[f, {x, xmin, xmax}, {y, ymin, ymax}]	surface of a function of x and y
+Plot3D[{f1, f2, …}, {x, xmin, xmax}, {y, ymin, ymax}]	surfaces of several functions
+Plus[x, y, …]	sum
+Pochhammer[a, n]	rising factorial
+Point[p]	point, or points for a list
+PolarPlot[r, {t, tmin, tmax}]	curve given by its radius at each angle
+PolyGamma[z]	digamma function
+PolyGamma[n, z]	n-th derivative of the digamma function
+Polygon[{p1, p2, …}]	filled polygon
+PolyLog[n, z]	polylogarithm
+PolynomialGCD[poly1, poly2, …]	greatest common divisor of polynomials
+PolynomialMod[poly, m]	polynomial reduced modulo m
+PolynomialQ[expr, var]	whether expr is a polynomial in var
+PolynomialQuotient[p, q, x]	quotient of polynomials in x
+PolynomialRemainder[p, q, x]	remainder of polynomials in x
+Position[expr, pattern]	positions of the parts that match
+Position[expr, pattern, levelspec]	positions at the given levels
+Position[expr, pattern, levelspec, n]	first n positions
+Power[x, y]	x to the power y
+PowerExpand[expr]	expand powers of products as if bases were positive
+PowerMod[a, b, m]	a^b modulo m
+Prepend[expr, elem]	expression with an element added at the front
+PrependTo[var, elem]	add an element to the front of a variable's value
+Prime[n]	n-th prime number
+PrimePi[x]	number of primes up to x
+PrimeQ[n]	whether n is prime
+Print[expr, …]	print expressions on one line
+Probability[pred, Distributed[x, dist]]	probability that a predicate holds
+Product[f, {i, imax}]	product for i from 1 to imax
+Product[f, {i, imin, imax}]	product for i from imin to imax
+Product[f, {i, imin, imax}, {j, jmin, jmax}, …]	multiple product
+Quantile[data, q]	q-th quantile
+Quantity[magnitude, unit]	amount with a unit
+QuantityMagnitude[quantity]	number without its unit
+QuantityMagnitude[quantity, unit]	number after converting to a unit
+Quiet[expr]	evaluate without showing messages
+Quiet[expr, messages]	hide only the given messages
+Quotient[m, n]	integer quotient of m and n
+Quotient[m, n, d]	quotient with offset d
+RandomChoice[list]	random element
+RandomChoice[list, n]	n random elements
+RandomChoice[weights -> list, n]	weighted choices
+RandomInteger[]	0 or 1
+RandomInteger[{min, max}]	random integer in a range
+RandomInteger[range, n]	list of n random integers
+RandomReal[]	random number between 0 and 1
+RandomReal[{min, max}]	random number in a range
+RandomReal[range, n]	list of n random numbers
+RandomSample[list]	random permutation
+RandomSample[list, n]	n elements without repetition
+RandomVariate[dist]	random number from a distribution
+RandomVariate[dist, n]	list of n of them
+Range[n]	integers from 1 to n
+Range[min, max]	numbers from min to max in steps of 1
+Range[min, max, step]	numbers in the given steps
+Rational[p, q]	fraction in lowest terms
+Rationalize[x]	nearby rational number, if there is an obvious one
+Rationalize[x, dx]	simplest rational number within dx
+Re[z]	real part
+Reap[expr]	value of expr and the expressions sown in it
+Reap[expr, patt]	only those sown with a matching tag
+Reap[expr, patt, f]	apply f to every tag and its list
+Rectangle[{xmin, ymin}, {xmax, ymax}]	filled rectangle between two corners
+RecurrenceTable[eqns, expr, {n, nmin, nmax}]	values from a recurrence
+Reduce[expr, vars]	equivalent form of equations and inequalities
+Reduce[expr, vars, dom]	reduce over a domain such as Reals or Integers
+RegionPlot[pred, {x, xmin, xmax}, {y, ymin, ymax}]	region where a condition holds
+ReleaseHold[expr]	remove Hold and its relatives
+ReplaceAll[expr, rules]	replace every part a rule matches
+ReplaceAll[rules][expr]	operator form
+ReplacePart[expr, i -> new]	replace the element at a position
+ReplaceRepeated[expr, rules]	replace until nothing changes
+Rescale[x, {min, max}]	x scaled so that the range becomes 0 to 1
+Rescale[x, {min, max}, {ymin, ymax}]	scaled to another range
+Residue[expr, {z, z0}]	residue at z0
+Rest[expr]	all elements but the first
+Return[expr]	leave the enclosing function or loop with a value
+Reverse[expr]	elements in the opposite order
+Reverse[expr, level]	reverse at a level
+RGBColor[r, g, b]	color from red, green and blue
+RGBColor[r, g, b, a]	color with opacity a
+Riffle[list, x]	x put between the elements
+Riffle[list1, list2]	two lists interleaved
+Riffle[list, x, n]	x at every n-th place
+RotateLeft[list]	elements moved one place to the left
+RotateLeft[list, n]	moved n places
+RotateRight[list]	elements moved one place to the right
+RotateRight[list, n]	moved n places
+Round[x]	nearest integer
+Round[x, a]	nearest multiple of a
+Row[{expr1, expr2, …}]	expressions side by side
+Row[list, sep]	separator between the expressions
+RowReduce[m]	reduced row echelon form
+RSolve[eqn, a, n]	solve a recurrence equation for a[n]
+SameQ[lhs, rhs, …]	whether expressions are identical
+Scan[f, expr]	apply f to every element, for its effects
+Scan[f, expr, levelspec]	do so at the given levels
+SeedRandom[n]	start the random generator from a seed
+Select[list, crit]	elements for which crit is True
+Select[list, crit, n]	at most n of them
+Select[crit][list]	operator form
+Series[f, {x, x0, n}]	power series around x0 up to order n
+SeriesCoefficient[f, {x, x0, n}]	coefficient of the n-th power in a series
+Set[lhs, rhs]	assign the value of rhs now
+SetAttributes[symbol, attr]	add attributes to a symbol
+SetDelayed[lhs, rhs]	assign rhs, evaluated at each use
+SetPrecision[expr, p]	numbers given p digits of precision
+Show[graphics, …]	combine or redisplay graphics
+Sign[x]	-1, 0 or 1
+Simplify[expr]	simplest form found by algebraic transformations
+Simplify[expr, assum]	simplify under assumptions
+Sin[z]	sine of an angle in radians
+Sinc[z]	Sin[z]/z, and 1 at 0
+SingularValueDecomposition[m]	matrices u, s, v with m == u . s . v^*
+Sinh[z]	hyperbolic sine
+Solve[expr, vars]	exact solutions of equations as rules
+Solve[expr, vars, dom]	solutions in a domain such as Reals or Integers
+Sort[list]	elements in canonical order
+Sort[list, p]	sort by an ordering function
+SortBy[list, f]	sort by the values of f
+SortBy[f][list]	operator form
+Sow[e]	collect e for the enclosing Reap
+Sow[e, tag]	collect e under a tag
+SparseArray[{pos1 -> v1, pos2 -> v2, …}]	array given by its nonzero elements
+SparseArray[rules, dims]	array of the given dimensions
+SparseArray[rules, dims, val]	other elements equal to val
+Sphere[center, r]	sphere of radius r
+Split[list]	runs of identical neighbors
+Split[list, test]	runs of neighbors that pass a test
+SplitBy[list, f]	runs with equal values of f
+Sqrt[z]	square root
+StandardDeviation[data]	sample standard deviation
+StringCases[string, patt]	substrings that match
+StringCases[string, patt -> rhs]	matches rewritten by a rule
+StringContainsQ[string, patt]	whether some substring matches
+StringDrop[string, n]	string without its first n characters
+StringJoin[s1, s2, …]	one string from several
+StringLength[string]	number of characters
+StringMatchQ[string, patt]	whether the whole string matches
+StringPosition[string, patt]	start and end of every match
+StringReplace[string, s -> sp]	string with matches replaced
+StringReplace[string, rules, n]	replace at most n matches
+StringReverse[string]	characters in the opposite order
+StringRiffle[list]	elements joined with spaces
+StringRiffle[list, sep]	elements joined with a separator
+StringSplit[string]	pieces between whitespace
+StringSplit[string, patt]	pieces between matches
+StringTake[string, n]	first n characters
+StringTake[string, {m, n}]	characters m to n
+StringTrim[string]	string without surrounding whitespace
+StringTrim[string, patt]	string without matches at its ends
+Style[expr, directives, …]	displayed with styles such as colors and font sizes
+Subsets[list]	all subsets
+Subsets[list, n]	subsets of at most n elements
+Subsets[list, {n}]	subsets of exactly n elements
+Subtract[x, y]	difference x - y
+Sum[f, {i, imax}]	sum for i from 1 to imax
+Sum[f, {i, imin, imax}]	sum for i from imin to imax
+Sum[f, {i, imin, imax, di}]	sum in steps of di
+Sum[f, {i, imin, imax}, {j, jmin, jmax}, …]	multiple sum
+Switch[expr, form1, value1, form2, value2, …]	value of the first pattern that matches
+Table[expr, n]	list of n copies of expr, each evaluated
+Table[expr, {i, imax}]	values for i from 1 to imax
+Table[expr, {i, imin, imax}]	values for i from imin to imax
+Table[expr, {i, imin, imax, di}]	values in steps of di
+Table[expr, {i, {i1, i2, …}}]	values for each i in a list
+Table[expr, {i, imin, imax}, {j, jmin, jmax}, …]	nested list
+TableForm[list]	display as a table
+Take[list, n]	first n elements
+Take[list, -n]	last n elements
+Take[list, {m, n}]	elements m to n
+Take[list, seq1, seq2, …]	take at successive levels
+Tally[list]	distinct elements with their counts
+Tally[list, test]	use test to tell whether two elements are equal
+Tan[z]	tangent of an angle in radians
+Tanh[z]	hyperbolic tangent
+Text[expr]	expression displayed as text
+Text[expr, coords]	text placed in a graphic
+Text[expr, coords, offset]	text aligned relative to its place
+Thread[f[args]]	apply f to corresponding elements of its list arguments
+Thread[f[args], h]	thread over the head h
+Throw[value]	leave the enclosing Catch with a value
+Throw[value, tag]	throw to a Catch that matches the tag
+Times[x, y, …]	product
+Timing[expr]	processor time used and the result
+AbsoluteTiming[expr]	elapsed time and the result
+Together[expr]	sum over a common denominator
+ToExpression[input]	evaluate a string as input
+ToExpression[input, form]	read it in the given form
+ToString[expr]	expression as a string
+ToString[expr, form]	string in the given form
+Total[list]	sum of the elements
+Total[list, n]	sum of the elements down to level n
+Tr[list]	trace of a matrix
+Transpose[list]	rows and columns exchanged
+Transpose[list, perm]	levels permuted
+TrigExpand[expr]	expand trigonometric functions of sums and multiples
+TrigReduce[expr]	products of trigonometric functions as sums
+TrigToExp[expr]	trigonometric functions as exponentials
+Tuples[list, n]	all n-tuples of elements
+Tuples[{list1, list2, …}]	all choices of one element from each list
+Union[list1, list2, …]	sorted distinct elements
+UnitConvert[quantity]	quantity in SI base units
+UnitConvert[quantity, unit]	quantity in another unit
+UnitStep[x, …]	1 where no argument is negative, else 0
+UnitVector[k]	k-th unit vector of the plane
+UnitVector[n, k]	k-th unit vector in n dimensions
+Unset[lhs]	remove a definition
+Values[assoc]	values of an association
+Variance[data]	sample variance
+VectorPlot[{vx, vy}, {x, xmin, xmax}, {y, ymin, ymax}]	arrows of a vector field
+VertexList[g]	vertices of a graph
+EdgeList[g]	edges of a graph
+Which[test1, value1, test2, value2, …]	value of the first test that is True
+While[test]	evaluate the test until it fails
+While[test, body]	repeat body while the test holds
+With[{x = x0, y = y0, …}, expr]	expr with constants put in for symbols
+Zeta[s]	Riemann zeta function
+Zeta[s, a]	Hurwitz zeta function

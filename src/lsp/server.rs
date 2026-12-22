@@ -11,8 +11,9 @@ use std::collections::HashMap;
 
 use super::analysis::{
   Definition, DefinitionKind, LineIndex, SEMANTIC_TOKEN_MODIFIERS,
-  SEMANTIC_TOKEN_TYPES, Severity, Token, call_arguments, enclosing_call,
-  find_definitions, occurrences, spelling_suggestion, symbol_at, tokenize,
+  SEMANTIC_TOKEN_TYPES, Severity, Token, TokenKind, call_arguments,
+  enclosing_call, find_definitions, occurrences, spelling_suggestion,
+  symbol_at, tokenize,
 };
 use super::protocol::{
   INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_NOT_INITIALIZED,
@@ -908,11 +909,23 @@ fn completion_detail(name: &str) -> String {
 
 /// Documentation for a built-in symbol, as Markdown.
 fn builtin_markdown(name: &str) -> String {
+  let mut forms = String::new();
+  for (form, description) in call_forms(name) {
+    forms.push_str(&format!("- `{form}` — {description}\n"));
+  }
+  builtin_markdown_with(name, &forms)
+}
+
+/// The registry's entry for a built-in, with `forms` below its description.
+fn builtin_markdown_with(name: &str, forms: &str) -> String {
   let mut markdown = format!("### {name}\n");
   if let Some(info) = get_builtin_function_info(name)
     && !info.description.is_empty()
   {
     markdown.push_str(&format!("\n{}\n", info.description));
+  }
+  if !forms.is_empty() {
+    markdown.push_str(&format!("\n{forms}"));
   }
   let status = match implementation_status(name) {
     Some(ImplementationStatus::Implemented) => Some("Implemented in Woxi."),
@@ -937,7 +950,13 @@ fn builtin_markdown(name: &str) -> String {
 /// Documentation for a symbol defined in `document`, as Markdown: its
 /// definitions, quoted from the source.
 fn definition_markdown(document: &Document, name: &str) -> String {
-  let mut markdown = format!("### {name}\n\nDefined in this file:\n");
+  let mut markdown = format!("### {name}\n");
+  if let Some(usage) = usage_message(document, name) {
+    markdown.push_str(&format!("\n{usage}\n"));
+  }
+  if document.definitions.iter().any(|d| d.name == name) {
+    markdown.push_str("\nDefined in this file:\n");
+  }
   for definition in document
     .definitions
     .iter()
@@ -950,13 +969,33 @@ fn definition_markdown(document: &Document, name: &str) -> String {
   markdown
 }
 
-/// Hover documentation for `name`: its definitions in the file if it has
-/// any, otherwise the built-in registry's entry.
+/// The text the file assigns to `name::usage`, if it is a plain string.
+fn usage_message(document: &Document, name: &str) -> Option<String> {
+  let text = |token: &Token| token.text(&document.text);
+  document.tokens.windows(5).rev().find_map(|w| {
+    let assigns = text(&w[0]) == name
+      && text(&w[1]) == "::"
+      && text(&w[2]) == "usage"
+      && matches!(text(&w[3]), "=" | ":=")
+      && w[4].kind == TokenKind::Str;
+    if !assigns {
+      return None;
+    }
+    match &crate::syntax::string_to_expr(text(&w[4])) {
+      Ok(crate::syntax::Expr::String(usage)) => Some(usage.clone()),
+      _ => None,
+    }
+  })
+}
+
+/// Hover documentation for `name`: its definitions and usage message in the
+/// file if it has any, otherwise the built-in registry's entry.
 fn symbol_documentation(document: &Document, name: &str) -> Option<String> {
   if document
     .definitions
     .iter()
     .any(|definition| definition.name == name)
+    || usage_message(document, name).is_some()
   {
     return Some(definition_markdown(document, name));
   }
@@ -1060,7 +1099,9 @@ fn defined_signatures(document: &Document, name: &str) -> Vec<Signature> {
       label,
       variadic,
       documentation: format!(
-        "Defined in this file:\n\n```wolfram\n{}\n```\n",
+        "{}Defined in this file:\n\n```wolfram\n{}\n```\n",
+        usage_message(document, name)
+          .map_or_default(|usage| format!("{usage}\n\n")),
         source[definition_start..definition_end].trim_end()
       ),
     });
@@ -1068,34 +1109,98 @@ fn defined_signatures(document: &Document, name: &str) -> Vec<Signature> {
   signatures
 }
 
+/// The call forms of common built-ins, one per line as `Form[arg, …]`, a
+/// tab, and what the form does. A trailing `…` takes any number of further
+/// arguments; `Map[f][expr]` is an operator form. Options are not listed:
+/// they come from the defaults of the built-in.
+static CALL_FORMS: &str = include_str!("signatures.tsv");
+
+/// The `(form, description)` pairs [`CALL_FORMS`] has for `name`.
+fn call_forms(name: &str) -> &'static [(&'static str, &'static str)] {
+  type Forms = HashMap<&'static str, Vec<(&'static str, &'static str)>>;
+  static FORMS: std::sync::LazyLock<Forms> = std::sync::LazyLock::new(|| {
+    let mut forms = Forms::new();
+    for (form, description) in all_call_forms() {
+      let head = form.split('[').next().unwrap_or(form);
+      forms.entry(head).or_default().push((form, description));
+    }
+    forms
+  });
+  FORMS.get(name).map_or(&[], Vec::as_slice)
+}
+
+/// Every `(form, description)` of the table of call forms.
+pub fn all_call_forms() -> impl Iterator<Item = (&'static str, &'static str)> {
+  CALL_FORMS.lines().filter_map(|line| line.split_once('\t'))
+}
+
+/// The signature for a call form of a built-in that takes options if
+/// `options` is set; an operator form takes none.
+fn call_form_signature(
+  form: &str,
+  options: bool,
+  documentation: String,
+) -> Option<Signature> {
+  let tokens = tokenize(form);
+  let open = tokens.iter().position(|token| token.text(form) == "[")?;
+  let (mut parameters, close) = call_arguments(form, &tokens, open);
+  let close = tokens[close?];
+  let mut variadic = parameters
+    .last()
+    .is_some_and(|&(start, end)| &form[start..end] == "…");
+  let mut label = form.to_string();
+  if options && close.end == form.len() {
+    let separator = if parameters.is_empty() { "" } else { ", " };
+    label.insert_str(close.start, &format!("{separator}{OPTIONS_PARAMETER}"));
+    let start = close.start + separator.len();
+    parameters.push((start, start + OPTIONS_PARAMETER.len()));
+    variadic = true;
+  }
+  Some(Signature {
+    label,
+    parameters,
+    variadic,
+    documentation,
+  })
+}
+
+/// What stands for the options of a built-in in its signatures.
+const OPTIONS_PARAMETER: &str = "options…";
+
 /// Largest number of optional arguments spelled out as forms of their own;
 /// a built-in taking more is shown with a trailing `…` instead.
 const MAX_OPTIONAL_FORMS: usize = 4;
 
-/// The forms of a built-in, derived from the number of arguments it takes
-/// (`FactorInteger[arg1]`, `FactorInteger[arg1, arg2]`) and whether it
-/// takes options.
+/// The forms of a built-in: those of [`CALL_FORMS`], or else derived from the
+/// number of arguments it takes (`Foo[arg1]`, `Foo[arg1, arg2]`) and whether
+/// it takes options.
 fn builtin_signatures(name: &str) -> Vec<Signature> {
   if implementation_status(name).is_none() {
     return Vec::new();
   }
   let options: Vec<String> = builtin_default_options(name)
     .iter()
-    .filter_map(|option| match option {
-      crate::syntax::Expr::Rule { pattern, .. }
-      | crate::syntax::Expr::RuleDelayed { pattern, .. } => {
-        match pattern.as_ref() {
-          crate::syntax::Expr::Identifier(option) => Some(option.clone()),
-          crate::syntax::Expr::String(option) => Some(option.clone()),
-          _ => None,
-        }
-      }
-      _ => None,
-    })
+    .map(crate::syntax::expr_to_string)
     .collect();
-  let mut documentation = builtin_markdown(name);
+  let mut documentation = builtin_markdown_with(name, "");
   if !options.is_empty() {
-    documentation.push_str(&format!("\n**Options:** {}\n", options.join(", ")));
+    documentation.push_str(&format!(
+      "\n**Options** and their defaults:\n\n```wolfram\n{}\n```\n",
+      options.join("\n")
+    ));
+  }
+  let forms = call_forms(name);
+  if !forms.is_empty() {
+    return forms
+      .iter()
+      .filter_map(|(form, description)| {
+        call_form_signature(
+          form,
+          !options.is_empty(),
+          format!("{description}\n\n{documentation}"),
+        )
+      })
+      .collect();
   }
 
   // Each form as its argument count and whether it repeats its last one.
@@ -1106,9 +1211,13 @@ fn builtin_signatures(name: &str) -> Vec<Signature> {
     Some((min, _)) => vec![(min, true)],
     None => vec![(0, true)],
   };
+  // The shorter forms of a function with options are mostly operator forms,
+  // which take none.
+  let longest = forms.last().map_or(0, |form| form.0);
   forms
     .into_iter()
     .map(|(count, repeats)| {
+      let takes_options = !options.is_empty() && count == longest;
       let mut label = format!("{name}[");
       let mut parameters = Vec::new();
       let mut names: Vec<String> =
@@ -1116,8 +1225,8 @@ fn builtin_signatures(name: &str) -> Vec<Signature> {
       if repeats {
         names.push("…".to_string());
       }
-      if !options.is_empty() {
-        names.push("options…".to_string());
+      if takes_options {
+        names.push(OPTIONS_PARAMETER.to_string());
       }
       for (i, parameter) in names.iter().enumerate() {
         if i > 0 {
@@ -1130,7 +1239,7 @@ fn builtin_signatures(name: &str) -> Vec<Signature> {
       Signature {
         label,
         parameters,
-        variadic: repeats || !options.is_empty(),
+        variadic: repeats || takes_options,
         documentation: documentation.clone(),
       }
     })

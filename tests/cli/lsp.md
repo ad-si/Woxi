@@ -30,8 +30,9 @@ Diagnostics
 
 Hover
 : The description of the symbol under the cursor, its implementation
-  status and a link to its documentation. For a symbol defined in the
-  file, its definitions are shown instead.
+  status and a link to its documentation, and for common built-ins their
+  call forms (`Nest[f, expr, n]`). For a symbol defined in the file, its
+  `::usage` message and its definitions are shown instead.
 
 Completion
 : Every built-in symbol, with the ones Woxi implements ranked first, plus
@@ -41,7 +42,9 @@ Signature help
 : Inside the brackets of a call, the forms of the function with the
   argument being typed marked: the left-hand sides of its definitions for
   a function the file defines (`f[x_, y_Integer]`), and for a built-in its
-  forms by argument count plus the options it takes.
+  call forms (`Plot[f, {x, xmin, xmax}, options…]`) with the options it
+  takes and their defaults. Less common built-ins are listed by argument
+  count only.
 
 Go to definition, find references, document highlight
 : Resolved from the assignments in the file.

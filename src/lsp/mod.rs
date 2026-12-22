@@ -31,7 +31,7 @@ pub mod format;
 pub mod protocol;
 mod server;
 
-pub use server::{Document, Server};
+pub use server::{Document, Server, all_call_forms};
 
 /// Run the language server on stdin/stdout until the client disconnects.
 ///

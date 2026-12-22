@@ -911,10 +911,7 @@ fn signature_help_shows_the_forms_of_a_builtin() {
     .iter()
     .map(|signature| signature["label"].as_str().unwrap())
     .collect();
-  assert_eq!(
-    labels,
-    vec!["FactorInteger[arg1]", "FactorInteger[arg1, arg2]"]
-  );
+  assert_eq!(labels, vec!["FactorInteger[n]", "FactorInteger[n, k]"]);
   assert_eq!(result["activeSignature"], json!(1));
   assert_eq!(result["activeParameter"], json!(1));
   assert!(
@@ -930,13 +927,20 @@ fn signature_help_lists_the_options_of_a_builtin() {
   let source = "Plot[Sin[x], {x, 0, 1}, ";
   let result = signature_help(source, source.len() as u64);
   let signature = &result["signatures"][0];
-  assert_eq!(signature["label"], json!("Plot[arg1, arg2, options…]"));
+  assert_eq!(
+    signature["label"],
+    json!("Plot[f, {x, xmin, xmax}, options…]")
+  );
+  assert_eq!(
+    parameter_texts(signature),
+    vec!["f", "{x, xmin, xmax}", "options…"]
+  );
   assert_eq!(result["activeParameter"], json!(2));
   assert!(
     signature["documentation"]["value"]
       .as_str()
       .unwrap()
-      .contains("AspectRatio")
+      .contains("\nAspectRatio -> ")
   );
 }
 
@@ -944,12 +948,12 @@ fn signature_help_lists_the_options_of_a_builtin() {
 fn signature_help_looks_through_lists_and_inner_calls() {
   // Inside `Sin[` the inner call is the one shown …
   let result = signature_help("Plot[{Sin[x", 11);
-  assert_eq!(result["signatures"][0]["label"], json!("Sin[arg1]"));
+  assert_eq!(result["signatures"][0]["label"], json!("Sin[z]"));
   // … and once it is closed, the list's comma does not count for `Plot`.
   let result = signature_help("Plot[{Sin[x], Cos[x]}", 21);
   assert_eq!(
     result["signatures"][0]["label"],
-    json!("Plot[arg1, arg2, options…]")
+    json!("Plot[f, {x, xmin, xmax}, options…]")
   );
   assert_eq!(result["activeParameter"], json!(0));
 }
@@ -966,6 +970,99 @@ fn signature_help_skips_part() {
     Some("Take")
   );
   assert_eq!(result["activeParameter"], json!(0));
+}
+
+/// The labels of all the signatures shown inside `head[`.
+fn signature_labels(head: &str) -> Vec<String> {
+  let source = format!("{head}[");
+  signature_help(&source, source.len() as u64)["signatures"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|signature| signature["label"].as_str().unwrap().to_string())
+    .collect()
+}
+
+#[test]
+fn signature_help_names_the_arguments_of_a_builtin() {
+  assert_eq!(signature_labels("Nest"), vec!["Nest[f, expr, n]"]);
+  assert_eq!(signature_labels("DSolve")[0], "DSolve[eqn, u, x, options…]");
+  // The operator form takes no options.
+  let map = signature_labels("Map");
+  assert!(map[0].starts_with("Map[f, expr"));
+  assert!(map.contains(&"Map[f][expr]".to_string()));
+  // A repeated argument stays the active one.
+  let result = signature_help("Plus[1, 2, 3, 4, ", 17);
+  assert_eq!(result["activeParameter"], json!(2));
+}
+
+#[test]
+fn signature_help_falls_back_to_the_number_of_arguments() {
+  assert_eq!(signature_labels("AiryAi"), vec!["AiryAi[arg1]"]);
+}
+
+/// Every form of the table must be a call Woxi knows: an implemented
+/// built-in, valid syntax, and a number of arguments it accepts.
+#[test]
+fn call_forms_agree_with_the_builtins() {
+  use woxi::evaluator::dispatch::arg_count::get_arg_count_range;
+  let mut seen = std::collections::HashSet::new();
+  let mut wrong = Vec::new();
+  for (form, description) in woxi::lsp::all_call_forms() {
+    if !seen.insert(form) || description.trim().is_empty() {
+      wrong.push(format!("{form}: repeated or not described"));
+    }
+    let head = form.split('[').next().unwrap();
+    let signatures = signature_help(&format!("{head}["), head.len() as u64 + 1);
+    let Some(signature) = signatures["signatures"].as_array().and_then(|all| {
+      all.iter().find(|signature| {
+        let label = signature["label"].as_str().unwrap();
+        label.replace(", options…", "") == form
+      })
+    }) else {
+      wrong.push(format!("{form}: no such signature"));
+      continue;
+    };
+    if woxi::syntax::string_to_expr(&form.replace('…', "etc")).is_err() {
+      wrong.push(format!("{form}: does not parse"));
+    }
+    let parameters = parameter_texts(signature);
+    let repeats = parameters.iter().any(|p| p == "…");
+    let count = parameters
+      .iter()
+      .filter(|p| *p != "…" && *p != "options…")
+      .count();
+    if let Some((min, max)) = get_arg_count_range(head)
+      && (count > max || count < min && !repeats)
+      && !form.contains("][")
+    {
+      wrong.push(format!("{form}: takes {min} to {max} arguments"));
+    }
+  }
+  assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn hover_shows_the_call_forms_of_a_builtin() {
+  let mut server = initialized_server();
+  open(&mut server, "Nest[f, x, 3]");
+  let result =
+    request(&mut server, "textDocument/hover", &position_params(0, 1));
+  let text = result["contents"]["value"].as_str().unwrap();
+  assert!(text.contains("`Nest[f, expr, n]`"), "{text}");
+}
+
+#[test]
+fn hover_shows_the_usage_message_of_the_file() {
+  let mut server = initialized_server();
+  let usage = "f::usage = \"f[x] is \\\"twice\\\" x.\"; f[x_] := 2 x; f[3]";
+  open(&mut server, usage);
+  let at = usage.len() as u64 - 4;
+  let result =
+    request(&mut server, "textDocument/hover", &position_params(0, at));
+  let text = result["contents"]["value"].as_str().unwrap();
+  assert!(text.contains("f[x] is \"twice\" x."), "{text}");
+  assert!(text.contains("f[x_] := 2 x"), "{text}");
 }
 
 #[test]
