@@ -13422,7 +13422,7 @@ fn compile_numeric_real(expr: &Expr, var_names: &[String]) -> Option<NExpr> {
         },
         // Wolfram's `ArcTan[x, y]` is the angle of the point (x, y).
         "ArcTan" if args.len() == 2 => Some(NExpr::Fn2(
-          |x, y| y.atan2(x),
+          crate::functions::math_ast::arctan2_f64,
           Box::new(comp(&args[0])?),
           Box::new(comp(&args[1])?),
         )),

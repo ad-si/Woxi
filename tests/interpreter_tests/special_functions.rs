@@ -5970,6 +5970,38 @@ mod erf_between_series_and_tail {
   }
 }
 
+mod arctan_of_a_negative_zero {
+  use super::*;
+
+  // Wolfram has no negative zero, so `-0.` lies on the upper side of the
+  // branch cut like `0.`.
+  #[test]
+  fn is_that_of_zero() {
+    for (code, expected) in [
+      ("ArcTan[-1., -0.]", "3.141592653589793"),
+      ("ArcTan[-1., (-1.) 0.]", "3.141592653589793"),
+      ("ArcTan[-1, (-1.) 0.]", "3.141592653589793"),
+      ("ArcTan[-1., Max[-0., -0.]]", "3.141592653589793"),
+      ("ArcTan[-1., Total[{-0., -0.}]]", "3.141592653589793"),
+      ("ArcTan[-0., -0.]", "0."),
+      ("ArcTan[-0., -1.]", "-1.5707963267948966"),
+      ("ArcTan[1., -0.]", "0."),
+      (
+        "ArcTan[{-1., -2.}, {-0., 0.}]",
+        "{3.141592653589793, 3.141592653589793}",
+      ),
+      (
+        "f = Compile[{x, y}, ArcTan[x, y]]; f[-1., -0.]",
+        "3.141592653589793",
+      ),
+      ("ToPolarCoordinates[{-1., -0.}]", "{1., 3.141592653589793}"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 mod laguerre_l_with_inexact_arguments {
   use super::*;
 

@@ -12815,9 +12815,10 @@ fn try_solve_inexact_trig(eq: &Expr, var: &str) -> Option<Expr> {
           }
           _ => other(),
         };
-        candidates
-          .push(call("ArcTan", vec![value.clone(), neg1(sine.clone())]));
-        candidates.push(call("ArcTan", vec![value.clone(), sine]));
+        // Negating the angle, not the sine, keeps both `-Pi` and `Pi`.
+        let angle = call("ArcTan", vec![value.clone(), sine]);
+        candidates.push(neg1(angle.clone()));
+        candidates.push(angle);
       }
     }
   }

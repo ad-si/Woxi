@@ -4685,6 +4685,13 @@ pub fn arctan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(unevaluated("ArcTan", args))
 }
 
+/// Machine `ArcTan[x, y]`. Wolfram has no negative zero, so `-0.` is `0.`
+/// here: IEEE `atan2` would put `ArcTan[-1., -0.]` at `-Pi`, across the
+/// branch cut.
+pub(crate) fn arctan2_f64(x: f64, y: f64) -> f64 {
+  (y + 0.0).atan2(x + 0.0)
+}
+
 /// ArcTan[x, y] - Two-argument arctangent (atan2)
 /// Returns the angle in radians of the point (x, y).
 /// ArcTan[x, y] = ArcTan[y/x] with quadrant adjustment.
@@ -4712,7 +4719,7 @@ pub fn arctan2_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if (has_real(x) || has_real(y))
     && let (Some(fx), Some(fy)) = (try_eval_to_f64(x), try_eval_to_f64(y))
   {
-    return Ok(Expr::Real(fy.atan2(fx)));
+    return Ok(Expr::Real(arctan2_f64(fx, fy)));
   }
   // A machine complex argument: ArcTan[x, y] = -I Log[(x + I y)/Sqrt[x^2 + y^2]].
   if (machine_complex_parts(x).is_some() || machine_complex_parts(y).is_some())

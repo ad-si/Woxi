@@ -1728,7 +1728,7 @@ fn f2(f: F2, a: &V, b: &V) -> R {
       }
       ArcTan2 => {
         let (x, y) = (real(a).ok_or(Flow::Fail)?, real(b).ok_or(Flow::Fail)?);
-        Ok(V::R(y.atan2(x)))
+        Ok(V::R(crate::functions::math_ast::arctan2_f64(x, y)))
       }
       Log2 => {
         let (base, x) =
