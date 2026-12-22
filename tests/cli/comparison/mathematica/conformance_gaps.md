@@ -1272,6 +1272,28 @@ Expansions at a branch point or an essential singularity that still differ:
 - `Series[Gamma[2 x], {x, 0, 1}]`: `(6*EulerGamma^2 + Pi^2)/6` for WL's
   `EulerGamma^2 + Pi^2/6`.
 
+### `DSolve`: forms and open cases
+
+Every solution below satisfies its equation; the form differs:
+
+- Forced oscillators print the simplified particular solution (`y'' + k^2 y ==
+  Sin[k x]` has `-1/2*(x*Cos[k*x])/k`), not WL's unreduced products of sines
+  and cosines; `y''' + y == E^x` has `E^x/2`.
+- `y'''' + 4 y == 0` and `y'''' == a^4 y` number the constants differently;
+  `y''' + a^3 y == 0` has `Sqrt[-a^2]` for WL's `(-1)^(1/3)*a`.
+- Integrated double roots and damped pairs (`y'''' - 2 y''' + y'' == 0`,
+  `y''' + 2 y'' + 2 y' == 0`) keep each constant's function apart.
+- `y' == (x - y)^2` and `(2 x + y)^2` are in `E^(2 x + 2 C[1])` and `Tan`
+  rather than WL's `(1/2 + E^(2 x) C[1])^(-1)`.
+- `y' == (x^2 + y^2)/(x y)`: `Sqrt[2]*x*Sqrt[C[1] + Log[x]]` for
+  `x*Sqrt[C[1] + 2*Log[x]]`.
+- `y'' + 3 y' + 2 y == x`: `-3/4 + x/2` for `(-3 + 2*x)/4`.
+
+Unevaluated in Woxi: `y' == Sqrt[x + y]`, `y' == 1/(x + y)`,
+`y' == Sin[x + y]`, `y' == E^(x + y)`, `y' == y/(x + y)` (all need
+`ProductLog` or an `ifun` inverse), `y' == (x + y)/(x - y)` (WL returns an
+implicit `Solve[…]`) and `y'' == x y'^2`.
+
 ### `Solve` with a symbolic coefficient: radical form of the roots
 
 ```sh

@@ -439,7 +439,9 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         return Ok(wrap_pde_solution(body, &fname, xn, yn, return_call_form));
       }
-      if let Some(body) = try_direct_linear_pde_body(eqns_arg, &fname, xn, yn) {
+      if let Some(body) = try_direct_linear_pde_body(eqns_arg, &fname, xn, yn)
+        .or_else(|| try_symbolic_transport_body(eqns_arg, &fname, xn, yn))
+      {
         return Ok(wrap_pde_solution(body, &fname, xn, yn, return_call_form));
       }
       if let Some(body) = try_euler_pde_body(eqns_arg, &fname, xn, yn) {
@@ -673,7 +675,15 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
           &initial_conditions,
           &y_name,
           &x_name,
-        ) {
+        )
+        .or_else(|| {
+          solve_reducible(
+            &ode_normalized,
+            &initial_conditions,
+            &y_name,
+            &x_name,
+          )
+        }) {
           Some(solutions) => Ok(build_dsolve_results(
             solutions,
             &y_name,
@@ -711,7 +721,19 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let no_unknown_term =
     !terms.iter().any(|t| t.order == 0) && terms.iter().any(|t| t.order == 1);
   let mut special = None;
-  let general_solution = if max_order == 1 {
+  let exact = if all_constant_coeffs && !(max_order == 2 && no_unknown_term) {
+    exact_constant_coefficient_solution(
+      &terms,
+      max_order as usize,
+      forcing_is_constant,
+      &x_name,
+    )
+  } else {
+    None
+  };
+  let general_solution = if let Some(solution) = exact {
+    solution
+  } else if max_order == 1 {
     // Primitives without a closed form start at the initial point.
     let start = match &initial_conditions[..] {
       [condition] => condition_parts(condition, &y_name)
@@ -757,11 +779,11 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       None => return Ok(unevaluated("DSolve", args)),
     }
   } else if max_order == 2
-    && let Some(solution) = solve_exact_second_order(&terms, &x_name)?
+    && let Some(solution) = solve_cauchy_euler(&terms, &x_name)?
   {
     solution
   } else if max_order == 2
-    && let Some(solution) = solve_cauchy_euler(&terms, &x_name)?
+    && let Some(solution) = solve_exact_second_order(&terms, &x_name)?
   {
     solution
   } else if max_order == 2
@@ -1568,6 +1590,292 @@ fn solve_nonlinear(
     );
   }
   Some(solved.solutions)
+}
+
+/// The solutions of `y' == rhs`, `y` being the symbol `u` in `rhs`, by the
+/// whole of `DSolve`.
+fn solve_explicit_first_order(
+  rhs: &Expr,
+  u: &str,
+  y_name: &str,
+  x_name: &str,
+  condition: Option<&(Expr, Expr)>,
+) -> Option<Vec<Expr>> {
+  let y = |at: Expr| call1(y_name, at);
+  let x = id_expr(x_name);
+  let slope = Expr::CurriedCall {
+    func: Box::new(Expr::CurriedCall {
+      func: Box::new(call1("Derivative", Expr::Integer(1))),
+      args: vec![id_expr(y_name)],
+    }),
+    args: vec![x.clone()],
+  };
+  let rhs = crate::syntax::substitute_variable(rhs, u, &y(x.clone()));
+  let mut equations = vec![call("Equal", vec![slope, rhs])];
+  if let Some((x0, y0)) = condition {
+    equations.push(call("Equal", vec![y(x0.clone()), y0.clone()]));
+  }
+  let equations =
+    crate::evaluator::evaluate_expr_to_expr(&Expr::List(equations.into()))
+      .ok()?;
+  let solved = dsolve_ast_inner(&[equations, y(x.clone()), x]).ok()?;
+  let Expr::List(solutions) = &solved else {
+    return None;
+  };
+  solutions
+    .iter()
+    .map(|solution| match solution {
+      Expr::List(rules) => match rules.as_slice() {
+        [Expr::Rule { replacement, .. }] => Some((**replacement).clone()),
+        _ => None,
+      },
+      _ => None,
+    })
+    .collect()
+}
+
+/// Equations that a substitution or a first integral turns into explicit
+/// first-order ones: polynomials in `y'`, Clairaut's equation, right-hand
+/// sides in `a x + b y + c` or in `y/x`, and second-order equations without
+/// `y`, or with `y'' == h(y) y'` or `h(y) y'^2`.
+fn solve_reducible(
+  ode_normalized: &Expr,
+  conditions: &[Expr],
+  y_name: &str,
+  x_name: &str,
+) -> Option<Vec<Expr>> {
+  use crate::functions::calculus_ast::is_constant_wrt;
+  use crate::functions::dsolve_tools::{closed_primitive, coefficients};
+  let order = max_derivative_order(ode_normalized, y_name);
+  let u = fresh_symbol_name(ode_normalized, "u")?;
+  let p = fresh_symbol_name(ode_normalized, "dy")?;
+  let a = fresh_symbol_name(ode_normalized, "ddy")?;
+  let mut algebraic = ode_normalized.clone();
+  if order == 2 {
+    algebraic = replace_derivative(&algebraic, 2, y_name, x_name, &id_expr(&a));
+  }
+  algebraic = replace_derivative(&algebraic, 1, y_name, x_name, &id_expr(&p));
+  algebraic = replace_y_call(&algebraic, y_name, x_name, &id_expr(&u));
+  if !(1..=2).contains(&order)
+    || contains_derivative(&algebraic)
+    || replaced_has_call(&algebraic, y_name)
+  {
+    return None;
+  }
+  let ev = |head: &str, e: Expr| {
+    crate::evaluator::evaluate_function_call_ast(head, &[e]).ok()
+  };
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let at = |e: &Expr, name: &str, value: &Expr| {
+    crate::syntax::substitute_variable(e, name, value)
+  };
+  let x = id_expr(x_name);
+  let expanded = ev("Expand", algebraic)?;
+  let highest = if order == 2 { &a } else { &p };
+  let condition = match conditions {
+    [] => None,
+    [one] if order == 1 => match condition_parts(one, y_name)? {
+      (0, x0, y0) => Some((x0, y0)),
+      _ => return None,
+    },
+    _ => return None,
+  };
+
+  // Clairaut: y == x y' + f(y').
+  if order == 1
+    && condition.is_none()
+    && let Some(c) = coefficients(&expanded, &u)
+    && let [rest, lead] = c.as_slice()
+    && is_constant_wrt(lead, x_name)
+    && is_constant_wrt(lead, &p)
+  {
+    let rhs = ev("Expand", neg(div2(rest.clone(), lead.clone())))?;
+    let slope = eval(&differentiate_expr(&rhs, x_name).ok()?)?;
+    if matches!(&slope, Expr::Identifier(name) if *name == p)
+      && !crate::functions::polynomial_ast::coefficient_list_quiet(&[
+        rhs.clone(),
+        id_expr(&p),
+      ])
+      .is_ok_and(|c| matches!(&c, Expr::List(items) if items.len() < 3))
+    {
+      return Some(vec![eval(&at(&rhs, &p, &make_c(1)))?]);
+    }
+  }
+
+  let slope = differentiate_expr(&expanded, highest).ok()?;
+  let explicit = is_constant_wrt(&slope, highest);
+  if order == 1 && !explicit {
+    // Each root for y' is an equation of its own.
+    let c = coefficients(&expanded, &p)?;
+    if c.len() > 4 {
+      return None;
+    }
+    let roots = crate::functions::solve_ast(&[
+      call("Equal", vec![expanded.clone(), Expr::Integer(0)]),
+      id_expr(&p),
+    ])
+    .ok()?;
+    let Expr::List(roots) = &roots else {
+      return None;
+    };
+    let mut solutions = Vec::new();
+    for root in roots {
+      let Expr::List(rules) = root else {
+        return None;
+      };
+      let [Expr::Rule { replacement, .. }] = rules.as_slice() else {
+        return None;
+      };
+      let rhs = ev("PowerExpand", (**replacement).clone())?;
+      solutions.extend(solve_explicit_first_order(
+        &rhs,
+        &u,
+        y_name,
+        x_name,
+        condition.as_ref(),
+      )?);
+    }
+    return (!solutions.is_empty()).then_some(solutions);
+  }
+  if !explicit || matches!(slope, Expr::Integer(0)) {
+    return None;
+  }
+  let rhs = ev(
+    "Together",
+    neg(div2(at(&expanded, highest, &Expr::Integer(0)), slope)),
+  )?;
+
+  if order == 2 {
+    let constant = "System`Private`c";
+    let renumbered = |e: &Expr| {
+      let moved = eval(&call(
+        "ReplaceAll",
+        vec![e.clone(), rule_expr(make_c(1), make_c(2))],
+      ))?;
+      eval(&at(&moved, constant, &make_c(1)))
+    };
+    if is_constant_wrt(&rhs, &u) {
+      // An equation in y' alone.
+      let slopes = solve_explicit_first_order(&rhs, &p, y_name, x_name, None)?;
+      return slopes
+        .iter()
+        .map(|v| {
+          let v = ev("Factor", v.clone())?;
+          let integral = ev_integral(&v, x_name)?;
+          let integral = positive_logarithm(&integral).unwrap_or(integral);
+          eval(&plus2(integral, make_c(2)))
+        })
+        .collect();
+    }
+    if !is_constant_wrt(&rhs, x_name) {
+      return None;
+    }
+    let first = match coefficients(&rhs, &p)?.as_slice() {
+      // y'' == h(y) y'
+      [zero, h] if crate::functions::dsolve_tools::is_zero(zero) => {
+        plus2(closed_primitive(h, &u)?, id_expr(constant))
+      }
+      // y'' == h(y) y'^2
+      [zero, one, h]
+        if crate::functions::dsolve_tools::is_zero(zero)
+          && crate::functions::dsolve_tools::is_zero(one) =>
+      {
+        times2(
+          id_expr(constant),
+          call("Exp", vec![closed_primitive(h, &u)?]),
+        )
+      }
+      _ => return None,
+    };
+    let first = eval(&first)?;
+    return solve_explicit_first_order(&first, &u, y_name, x_name, None)?
+      .iter()
+      .map(renumbered)
+      .collect();
+  }
+
+  // y' == F(k x + y): w = k x + y has w' == F(w) + k.
+  let by_x = differentiate_expr(&rhs, x_name).ok()?;
+  let by_u = differentiate_expr(&rhs, &u).ok()?;
+  let k = ev("Simplify", div2(by_x, by_u))?;
+  if is_constant_wrt(&k, x_name)
+    && is_constant_wrt(&k, &u)
+    && !matches!(k, Expr::Integer(0))
+  {
+    let shift = times2(k.clone(), x.clone());
+    let f = ev("Expand", at(&rhs, &u, &minus2(id_expr(&u), shift.clone())))?;
+    let f = ev("Factor", plus2(f, k.clone()))?;
+    if is_constant_wrt(&f, x_name) {
+      let start = condition.as_ref().map(|(x0, y0)| {
+        (x0.clone(), plus2(y0.clone(), times2(k.clone(), x0.clone())))
+      });
+      return solve_explicit_first_order(
+        &f,
+        &u,
+        y_name,
+        x_name,
+        start.as_ref(),
+      )?
+      .into_iter()
+      .map(|w| eval(&minus2(w, shift.clone())))
+      .collect();
+    }
+  }
+
+  // y' == F(y/x): v = y/x has v' == (F(v) - v)/x.
+  let f = ev("Simplify", at(&rhs, &u, &times2(id_expr(&u), x.clone())))?;
+  if is_constant_wrt(&f, x_name) && !is_constant_wrt(&rhs, x_name) {
+    let slope = ev(
+      "Factor",
+      ev("Together", div2(minus2(f, id_expr(&u)), x.clone()))?,
+    )?;
+    let start = condition
+      .as_ref()
+      .map(|(x0, y0)| (x0.clone(), div2(y0.clone(), x0.clone())));
+    return solve_explicit_first_order(
+      &slope,
+      &u,
+      y_name,
+      x_name,
+      start.as_ref(),
+    )?
+    .into_iter()
+    .map(|v| eval(&times2(x.clone(), v)))
+    .collect();
+  }
+  None
+}
+
+/// `c Log[-x - C[1]]` with its argument negated: `c Log[x + C[1]]`.
+fn positive_logarithm(e: &Expr) -> Option<Expr> {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(e);
+  let rewritten = factors.iter().map(|factor| match factor {
+    Expr::FunctionCall { name, args } if name == "Log" && args.len() == 1 => {
+      let terms =
+        crate::functions::polynomial_ast::collect_additive_terms(&args[0]);
+      let opposite = terms
+        .iter()
+        .map(crate::functions::math_ast::strip_negation)
+        .collect::<Option<Vec<Expr>>>()?;
+      Some(call1("Log", plus(opposite)))
+    }
+    other => Some(other.clone()),
+  });
+  crate::evaluator::evaluate_expr_to_expr(&times(
+    rewritten.collect::<Option<Vec<Expr>>>()?,
+  ))
+  .ok()
+}
+
+/// A closed antiderivative.
+fn ev_integral(e: &Expr, x_name: &str) -> Option<Expr> {
+  let integral = crate::functions::calculus_ast::integrate_ast(&[
+    e.clone(),
+    id_expr(x_name),
+  ])
+  .ok()?;
+  (!mentions_head(&integral, "Integrate")).then_some(integral)
 }
 
 /// The order, point and value of the condition `y'[0] == 1`.
@@ -14094,6 +14402,8 @@ fn collect_ode_terms(
 ) -> Result<Vec<OdeTerm>, InterpreterError> {
   let mut terms = Vec::new();
   collect_additive_terms(expr, y_name, x_name, false, &mut terms)?;
+  // `… == 0` is no forcing.
+  terms.retain(|t| t.order >= 0 || !matches!(t.coefficient, Expr::Integer(0)));
   // `y[x] (1 - y[x])` has a coefficient that holds the unknown.
   if terms.iter().any(|t| !is_free_of_y(&t.coefficient, y_name)) {
     return Err(InterpreterError::EvaluationError(format!(
@@ -14949,6 +15259,50 @@ fn solve_quartic_characteristic(
   roots
 }
 
+/// The exact solution of an equation of order three or more, or of a
+/// second-order one with symbolic coefficients and a forcing that varies.
+fn exact_constant_coefficient_solution(
+  terms: &[OdeTerm],
+  order: usize,
+  forcing_is_constant: bool,
+  x_name: &str,
+) -> Option<Expr> {
+  use crate::functions::dsolve_constant as constant;
+  let coefficient = |k: i32| {
+    plus(
+      terms
+        .iter()
+        .filter(|t| t.order == k)
+        .map(|t| t.coefficient.clone())
+        .chain(std::iter::once(Expr::Integer(0)))
+        .collect(),
+    )
+  };
+  let coefficients: Vec<Expr> = (0..=order as i32).map(coefficient).collect();
+  let forcing =
+    crate::evaluator::evaluate_expr_to_expr(&neg(coefficient(-1))).ok()?;
+  if order >= 3 {
+    return constant::general_solution(&coefficients, &forcing, x_name);
+  }
+  let symbolic = coefficients
+    .iter()
+    .any(|c| crate::functions::math_ast::try_eval_to_f64(c).is_none());
+  if order != 2 || forcing_is_constant || !symbolic {
+    return None;
+  }
+  let homogeneous: Vec<OdeTerm> = terms
+    .iter()
+    .filter(|t| t.order >= 0)
+    .map(|t| OdeTerm {
+      order: t.order,
+      coefficient: t.coefficient.clone(),
+    })
+    .collect();
+  let general = solve_symbolic_second_order(&homogeneous, x_name).ok()??;
+  let part = constant::particular_solution(&coefficients, &forcing, x_name)?;
+  Some(plus2(general, part))
+}
+
 /// Build homogeneous solution from characteristic roots
 /// `a2 y'' + a1 y' + a0 y + f == 0` with symbolic constant coefficients
 /// (and a constant forcing `f`), in wolframscript's forms. The roots come
@@ -15036,6 +15390,10 @@ fn solve_symbolic_second_order(
     homogeneous
   } else if matches!(a0, Expr::Integer(0)) {
     return Ok(None);
+  } else if !crate::functions::calculus_ast::is_constant_wrt(&f, x_name) {
+    return Err(InterpreterError::EvaluationError(
+      "DSolve: cannot find a particular solution for the forcing term".into(),
+    ));
   } else {
     plus2(times2(Expr::Integer(-1), div2(f, a0)), homogeneous)
   };
@@ -15269,7 +15627,7 @@ fn solve_cauchy_euler(
 /// constants after the first root of `Solve`, which has the negative
 /// imaginary part, except for `r^2 - r + 1` whose roots `(-1)^(1/3)` and
 /// `-(-1)^(2/3)` come the other way round.
-fn damped_pair_swaps_constants(p: f64, q: f64) -> bool {
+pub(crate) fn damped_pair_swaps_constants(p: f64, q: f64) -> bool {
   !((p + 1.0).abs() < 1e-12 && (q - 1.0).abs() < 1e-12)
 }
 
@@ -19954,6 +20312,69 @@ fn try_direct_linear_pde_body(
     other => times2(other.clone(), n_var(xn)),
   };
   Some(plus2(head_term, c1_applied))
+}
+
+/// `a D[f, x] + b D[f, y] == c` with constant symbolic coefficients:
+/// `(c/a) x + C[1][y - (b/a) x]`.
+fn try_symbolic_transport_body(
+  eqn: &Expr,
+  fname: &str,
+  xn: &str,
+  yn: &str,
+) -> Option<Expr> {
+  use crate::functions::calculus_ast::is_constant_wrt;
+  let equation = normalize_equation(eqn).ok()?;
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let derivative = |orders: [i128; 2]| {
+    eval(&Expr::CurriedCall {
+      func: Box::new(Expr::CurriedCall {
+        func: Box::new(call(
+          "Derivative",
+          orders.into_iter().map(Expr::Integer).collect(),
+        )),
+        args: vec![id_expr(fname)],
+      }),
+      args: vec![id_expr(xn), id_expr(yn)],
+    })
+    .ok()
+  };
+  let (p, q) = ("System`Private`p", "System`Private`q");
+  let replaced = eval(&call(
+    "ReplaceAll",
+    vec![
+      equation,
+      Expr::List(
+        vec![
+          rule_expr(derivative([1, 0])?, id_expr(p)),
+          rule_expr(derivative([0, 1])?, id_expr(q)),
+        ]
+        .into(),
+      ),
+    ],
+  ))
+  .ok()?;
+  if replaced_has_call(&replaced, fname) {
+    return None;
+  }
+  let zero = Expr::Integer(0);
+  let a = eval(&differentiate_expr(&replaced, p).ok()?).ok()?;
+  let b = eval(&differentiate_expr(&replaced, q).ok()?).ok()?;
+  let rest = crate::syntax::substitute_variable(&replaced, p, &zero);
+  let rest = eval(&crate::syntax::substitute_variable(&rest, q, &zero)).ok()?;
+  for e in [&a, &b, &rest] {
+    if [xn, yn, p, q].iter().any(|v| !is_constant_wrt(e, v)) {
+      return None;
+    }
+  }
+  if matches!(a, Expr::Integer(0)) {
+    return None;
+  }
+  let along = |e: &Expr| div2(times2(e.clone(), id_expr(xn)), a.clone());
+  let free = Expr::CurriedCall {
+    func: Box::new(make_c(1)),
+    args: vec![minus2(id_expr(yn), along(&b))],
+  };
+  eval(&minus2(free, along(&rest))).ok()
 }
 
 /// `-b/a` reduced to either an `Integer` (if `a` divides `b`) or a

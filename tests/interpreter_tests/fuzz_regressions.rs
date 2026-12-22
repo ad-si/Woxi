@@ -6704,4 +6704,254 @@ mod fuzz_regressions {
       ),
     ]);
   }
+
+  #[test]
+  fn dsolve_higher_order_and_reducible() {
+    same(&[
+      (
+        "DSolve[y'''[x]-y[x]==0,y[x],x]",
+        "{{y[x] -> E^x*C[1] + (C[2]*Cos[(Sqrt[3]*x)/2])/E^(x/2) + (C[3]*Sin[(Sqrt[3]*x)/2])/E^(x/2)}}",
+      ),
+      (
+        "DSolve[y'''[x]-6y''[x]+11y'[x]-6y[x]==0,y[x],x]",
+        "{{y[x] -> E^x*C[1] + E^(2*x)*C[2] + E^(3*x)*C[3]}}",
+      ),
+      (
+        "DSolve[y''''[x]==y[x],y[x],x]",
+        "{{y[x] -> E^x*C[1] + C[3]/E^x + C[2]*Cos[x] + C[4]*Sin[x]}}",
+      ),
+      (
+        "DSolve[y'[x]^2==y[x],y[x],x]",
+        "{{y[x] -> (x^2 - 2*x*C[1] + C[1]^2)/4}, {y[x] -> (x^2 + 2*x*C[1] + C[1]^2)/4}}",
+      ),
+      (
+        "DSolve[y'[x]==(x+y[x])^2,y[x],x]",
+        "{{y[x] -> -x + Tan[x + C[1]]}}",
+      ),
+      (
+        "DSolve[y'''[x]+6y''[x]+11y'[x]+6y[x]==0,y[x],x]",
+        "{{y[x] -> C[1]/E^(3*x) + C[2]/E^(2*x) + C[3]/E^x}}",
+      ),
+      (
+        "DSolve[y'''[x]-2y''[x]-y'[x]+2y[x]==0,y[x],x]",
+        "{{y[x] -> C[1]/E^x + E^x*C[2] + E^(2*x)*C[3]}}",
+      ),
+      (
+        "DSolve[y'''[x]-y'[x]==0,y[x],x]",
+        "{{y[x] -> E^x*C[1] - C[2]/E^x + C[3]}}",
+      ),
+      (
+        "DSolve[y'''[x]+y'[x]==0,y[x],x]",
+        "{{y[x] -> C[3] - C[2]*Cos[x] + C[1]*Sin[x]}}",
+      ),
+      (
+        "DSolve[y'''[x]+y[x]==0,y[x],x]",
+        "{{y[x] -> C[1]/E^x + E^(x/2)*C[3]*Cos[(Sqrt[3]*x)/2] + E^(x/2)*C[2]*Sin[(Sqrt[3]*x)/2]}}",
+      ),
+      (
+        "DSolve[y'''[x]-8y[x]==0,y[x],x]",
+        "{{y[x] -> E^(2*x)*C[1] + (C[2]*Cos[Sqrt[3]*x])/E^x + (C[3]*Sin[Sqrt[3]*x])/E^x}}",
+      ),
+      (
+        "DSolve[y'''[x]-y''[x]+y'[x]-y[x]==0,y[x],x]",
+        "{{y[x] -> E^x*C[3] + C[1]*Cos[x] + C[2]*Sin[x]}}",
+      ),
+      (
+        "DSolve[y'''[x]+y''[x]+y'[x]+y[x]==0,y[x],x]",
+        "{{y[x] -> C[3]/E^x + C[1]*Cos[x] + C[2]*Sin[x]}}",
+      ),
+      (
+        "DSolve[y'''[x]-4y''[x]+5y'[x]-2y[x]==0,y[x],x]",
+        "{{y[x] -> E^x*C[1] + E^x*x*C[2] + E^(2*x)*C[3]}}",
+      ),
+      (
+        "DSolve[y''''[x]==0,y[x],x]",
+        "{{y[x] -> C[1] + x*C[2] + x^2*C[3] + x^3*C[4]}}",
+      ),
+      (
+        "DSolve[y''''[x]+y[x]==0,y[x],x]",
+        "{{y[x] -> E^(x/Sqrt[2])*C[1]*Cos[x/Sqrt[2]] + (C[2]*Cos[x/Sqrt[2]])/E^(x/Sqrt[2]) + (C[3]*Sin[x/Sqrt[2]])/E^(x/Sqrt[2]) + E^(x/Sqrt[2])*C[4]*Sin[x/Sqrt[2]]}}",
+      ),
+      (
+        "DSolve[y''''[x]-16y[x]==0,y[x],x]",
+        "{{y[x] -> E^(2*x)*C[1] + C[3]/E^(2*x) + C[2]*Cos[2*x] + C[4]*Sin[2*x]}}",
+      ),
+      (
+        "DSolve[y''''[x]-y''[x]==0,y[x],x]",
+        "{{y[x] -> E^x*C[1] + C[2]/E^x + C[3] + x*C[4]}}",
+      ),
+      (
+        "DSolve[y''''[x]+y''[x]==0,y[x],x]",
+        "{{y[x] -> C[3] + x*C[4] - C[1]*Cos[x] - C[2]*Sin[x]}}",
+      ),
+      (
+        "DSolve[y''''[x]+2y''[x]+y[x]==0,y[x],x]",
+        "{{y[x] -> C[1]*Cos[x] + x*C[2]*Cos[x] + C[3]*Sin[x] + x*C[4]*Sin[x]}}",
+      ),
+      (
+        "DSolve[y''''[x]-5y''[x]+4y[x]==0,y[x],x]",
+        "{{y[x] -> C[1]/E^(2*x) + C[2]/E^x + E^x*C[3] + E^(2*x)*C[4]}}",
+      ),
+      (
+        "DSolve[y''''[x]+5y''[x]+4y[x]==0,y[x],x]",
+        "{{y[x] -> C[3]*Cos[x] + C[1]*Cos[2*x] + C[4]*Sin[x] + C[2]*Sin[2*x]}}",
+      ),
+      (
+        "DSolve[y''''[x]-10y'''[x]+35y''[x]-50y'[x]+24y[x]==0,y[x],x]",
+        "{{y[x] -> E^x*C[1] + E^(2*x)*C[2] + E^(3*x)*C[3] + E^(4*x)*C[4]}}",
+      ),
+      (
+        "DSolve[y'''[x]-7y'[x]+6y[x]==0,y[x],x]",
+        "{{y[x] -> C[1]/E^(3*x) + E^x*C[2] + E^(2*x)*C[3]}}",
+      ),
+      (
+        "DSolve[y'''[x]-2y[x]==0,y[x],x]",
+        "{{y[x] -> E^(2^(1/3)*x)*C[3] + (C[1]*Cos[(Sqrt[3]*x)/2^(2/3)])/E^(x/2^(2/3)) + (C[2]*Sin[(Sqrt[3]*x)/2^(2/3)])/E^(x/2^(2/3))}}",
+      ),
+      (
+        "DSolve[y'''[x]-y[x]==x,y[x],x]",
+        "{{y[x] -> -x + E^x*C[1] + (C[2]*Cos[(Sqrt[3]*x)/2])/E^(x/2) + (C[3]*Sin[(Sqrt[3]*x)/2])/E^(x/2)}}",
+      ),
+      (
+        "DSolve[y'''[x]==y'[x]+1,y[x],x]",
+        "{{y[x] -> -x + E^x*C[1] - C[2]/E^x + C[3]}}",
+      ),
+      (
+        "DSolve[y''''[x]==x,y[x],x]",
+        "{{y[x] -> x^5/120 + C[1] + x*C[2] + x^2*C[3] + x^3*C[4]}}",
+      ),
+      (
+        "DSolve[y'[x]^2==4y[x],y[x],x]",
+        "{{y[x] -> (4*x^2 - 4*x*C[1] + C[1]^2)/4}, {y[x] -> (4*x^2 + 4*x*C[1] + C[1]^2)/4}}",
+      ),
+      (
+        "DSolve[y'[x]^2==1,y[x],x]",
+        "{{y[x] -> -x + C[1]}, {y[x] -> x + C[1]}}",
+      ),
+      (
+        "DSolve[y'[x]^2==x,y[x],x]",
+        "{{y[x] -> (-2*x^(3/2))/3 + C[1]}, {y[x] -> (2*x^(3/2))/3 + C[1]}}",
+      ),
+      (
+        "DSolve[y'[x]^2==y[x]^2,y[x],x]",
+        "{{y[x] -> C[1]/E^x}, {y[x] -> E^x*C[1]}}",
+      ),
+      (
+        "DSolve[y'[x]^2==1-y[x]^2,y[x],x]",
+        "{{y[x] -> -Sin[x - C[1]]}, {y[x] -> Sin[x + C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x]^2+y[x]^2==1,y[x],x]",
+        "{{y[x] -> -Sin[x - C[1]]}, {y[x] -> Sin[x + C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x]^2-3y'[x]+2==0,y[x],x]",
+        "{{y[x] -> x + C[1]}, {y[x] -> 2*x + C[1]}}",
+      ),
+      (
+        "DSolve[y'[x]==(x+y[x]+1)^2,y[x],x]",
+        "{{y[x] -> -1 - x + Tan[x + C[1]]}}",
+      ),
+      (
+        "DSolve[y''[x]==y'[x]^2,y[x],x]",
+        "{{y[x] -> C[2] - Log[x + C[1]]}}",
+      ),
+      (
+        "DSolve[y''[x]==2y[x]y'[x],y[x],x]",
+        "{{y[x] -> Sqrt[C[1]]*Tan[x*Sqrt[C[1]] + Sqrt[C[1]]*C[2]]}}",
+      ),
+      (
+        "DSolve[y[x]y''[x]==y'[x]^2,y[x],x]",
+        "{{y[x] -> E^(x*C[1])*C[2]}}",
+      ),
+      (
+        "DSolve[y''[x]+y[x]==x Sin[x],y[x],x]",
+        "{{y[x] -> C[1]*Cos[x] + C[2]*Sin[x] + (-2*x^2*Cos[x] + Cos[x]*Cos[2*x] - 2*x*Cos[2*x]*Sin[x] + 2*x*Cos[x]*Sin[2*x] + Sin[x]*Sin[2*x])/8}}",
+      ),
+      (
+        "DSolve[y''[x]-x y'[x]-y[x]==0,y[x],x]",
+        "{{y[x] -> E^(x^2/2)*C[2] + E^(x^2/2)*Sqrt[Pi/2]*C[1]*Erf[x/Sqrt[2]]}}",
+      ),
+      (
+        "DSolve[y[x]==x y'[x]+y'[x]^2,y[x],x]",
+        "{{y[x] -> x*C[1] + C[1]^2}}",
+      ),
+      (
+        "DSolve[D[u[x,t],t]+c D[u[x,t],x]==0,u[x,t],{x,t}]",
+        "{{u[x, t] -> C[1][t - x/c]}}",
+      ),
+      (
+        "DSolve[D[u[x,t],{t,2}]==c^2 D[u[x,t],{x,2}],u[x,t],{x,t}]",
+        "{{u[x, t] -> C[1][t - x/Sqrt[c^2]] + C[2][t + x/Sqrt[c^2]]}}",
+      ),
+      (
+        "DSolve[y'''[x]+y'[x]+y[x]==0,y[x],x]",
+        "{{y[x] -> E^(x*Root[1 + #1 + #1^3 & , 1, 0])*C[1] + E^(x*Root[1 + #1 + #1^3 & , 2, 0])*C[2] + E^(x*Root[1 + #1 + #1^3 & , 3, 0])*C[3]}}",
+      ),
+      (
+        "DSolve[y'''''[x]==0,y[x],x]",
+        "{{y[x] -> C[1] + x*C[2] + x^2*C[3] + x^3*C[4] + x^4*C[5]}}",
+      ),
+      (
+        "DSolve[y''''''[x]==y[x],y[x],x]",
+        "{{y[x] -> E^x*C[1] + C[4]/E^x + E^(x/2)*C[2]*Cos[(Sqrt[3]*x)/2] + (C[3]*Cos[(Sqrt[3]*x)/2])/E^(x/2) + (C[5]*Sin[(Sqrt[3]*x)/2])/E^(x/2) + E^(x/2)*C[6]*Sin[(Sqrt[3]*x)/2]}}",
+      ),
+      (
+        "DSolve[y''''[x]+y'''[x]==0,y[x],x]",
+        "{{y[x] -> -(C[1]/E^x) + C[2] + x*C[3] + x^2*C[4]}}",
+      ),
+      (
+        "DSolve[y''''[x]-y'''[x]-y'[x]+y[x]==0,y[x],x]",
+        "{{y[x] -> E^x*C[3] + E^x*x*C[4] + (C[2]*Cos[(Sqrt[3]*x)/2])/E^(x/2) + (C[1]*Sin[(Sqrt[3]*x)/2])/E^(x/2)}}",
+      ),
+      (
+        "DSolve[y''''[x]-y[x]==1,y[x],x]",
+        "{{y[x] -> -1 + E^x*C[1] + C[3]/E^x + C[2]*Cos[x] + C[4]*Sin[x]}}",
+      ),
+      (
+        "DSolve[y''''[x]==Sin[x],y[x],x]",
+        "{{y[x] -> C[1] + x*C[2] + x^2*C[3] + x^3*C[4] + Sin[x]}}",
+      ),
+      (
+        "DSolve[y'''[x]==E^x,y[x],x]",
+        "{{y[x] -> E^x + C[1] + x*C[2] + x^2*C[3]}}",
+      ),
+      (
+        "DSolve[y''''[x]==q/k,y[x],x]",
+        "{{y[x] -> (q*x^4)/(24*k) + C[1] + x*C[2] + x^2*C[3] + x^3*C[4]}}",
+      ),
+      (
+        "DSolve[{y''''[x]==1,y[0]==0,y'[0]==0,y[1]==0,y'[1]==0},y[x],x]",
+        "{{y[x] -> (x^2 - 2*x^3 + x^4)/24}}",
+      ),
+      (
+        "DSolve[y''[x]-k^2 y[x]==Sin[x],y[x],x]",
+        "{{y[x] -> E^(k*x)*C[1] + C[2]/E^(k*x) - Sin[x]/(1 + k^2)}}",
+      ),
+      (
+        "DSolve[D[u[x,t],t]==k D[u[x,t],x],u[x,t],{x,t}]",
+        "{{u[x, t] -> C[1][t + x/k]}}",
+      ),
+      (
+        "DSolve[a D[u[x,y],x]+b D[u[x,y],y]==c,u[x,y],{x,y}]",
+        "{{u[x, y] -> (c*x)/a + C[1][-((b*x)/a) + y]}}",
+      ),
+      (
+        "DSolve[y''[x]+x y'[x]+y[x]==0,y[x],x]",
+        "{{y[x] -> C[2]/E^(x^2/2) + (Sqrt[Pi/2]*C[1]*Erfi[x/Sqrt[2]])/E^(x^2/2)}}",
+      ),
+      (
+        "DSolve[{y'[x]==(x+y[x])^2,y[0]==0},y[x],x]",
+        "{{y[x] -> -x + Tan[x]}}",
+      ),
+      (
+        "DSolve[y''[x]==y'[x]^2+1,y[x],x]",
+        "{{y[x] -> C[2] - Log[Cos[x + C[1]]]}}",
+      ),
+      (
+        "DSolve[y''[x]==-y'[x]^2,y[x],x]",
+        "{{y[x] -> C[2] + Log[x - C[1]]}}",
+      ),
+    ]);
+  }
 }
