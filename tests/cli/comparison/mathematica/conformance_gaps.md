@@ -2433,8 +2433,10 @@ woxi eval 'Integrate[1/(x^3 - x), x]'
 # Log[1 - x]/2 - Log[x] + Log[1 + x]/2
 ```
 
-Unevaluated in Woxi: `1/Sqrt[x^2 - 1]`, `Sqrt[a^2 - x^2]`,
-`Sqrt[x^2 + 2 x + 2]`, `1/Sqrt[x^2 + x]`, `ArcSec[x]`, `ArcCsc[x]`,
+`1/Sqrt[x^2 + x]`, `1/Sqrt[x - x^2]` and their roots come out as one
+`ArcTanh` or `ArcTan` of `Sqrt[x + x^2]/x` instead of split roots.
+
+Unevaluated in Woxi: `ArcSec[x]`, `ArcCsc[x]`,
 `x ArcCosh[x]`, `ArcTan[x]/x`, `ArcTan[x]^2`, `Sqrt[Sin[x]]`,
 `1/Sqrt[1 - x^4]`, `Sqrt[1 + x^3]`, `Sqrt[1 + Sin[x]]`, `AiryAi[x]`, and the
 definite `Cos[x]/(1 + x^2)` over the line, `Log[x]/(1 + x^2)` and
@@ -12715,15 +12717,7 @@ v -> 3*b}}`).
   in Woxi; `Integrate[(1 + x)/((1 - x)^2*Sqrt[1 + x^2]), x]` is
   `Sqrt[1 + x^2]/(1 - x)` there, `-(Sqrt[1 + x^2]/(-1 + x))` in Woxi; and
   `Integrate[(1 + x)^2/(x^3*Sqrt[1 - x^2]), x]` writes its `ArcTanh` as
-  `-3/2 Log[x] + 3/2 Log[-1 + Sqrt[1 - x^2]]` there. A radicand with a
-  linear term (`Integrate[Sqrt[2 + 2*x + x^2], x]`, wolframscript
-  `((1 + x)*Sqrt[2 + 2*x + x^2])/2 - Log[-1 - x + Sqrt[2 + 2*x + x^2]]/2`)
-  stays unevaluated. A definite integral whose interval contains a zero
-  of the radicand is split there (the substituted primitives jump at it)
-  and comes out with wolframscript's value, but not always its form:
-  `Integrate[Sqrt[1 - x^2], {x, 0, 2}]` is
-  `((2*I)*Sqrt[3] + ArcSin[2])/2` there and
-  `I*Sqrt[3] + (Pi - I*ArcTanh[2/Sqrt[3]])/2` in Woxi. `Integrate[Sqrt[1 + x^2], {x, 0, 1}]` is
+  `-3/2 Log[x] + 3/2 Log[-1 + Sqrt[1 - x^2]]` there. `Integrate[Sqrt[1 + x^2], {x, 0, 1}]` is
   `(Sqrt[2] + ArcSinh[1])/2` there (Woxi `1/Sqrt[2] + ArcSinh[1]/2`).
   Still unevaluated from the Rubi test suite of #3395:
   `x^3*ArcSin[x]/Sqrt[1 - x^4]` (needs `Sqrt[1 - x^4]/Sqrt[1 - x^2]`

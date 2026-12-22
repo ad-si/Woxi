@@ -2026,14 +2026,12 @@ mod definite_integrals {
   }
 
   #[test]
-  fn definite_sqrt_out_of_domain_splits_at_the_branch_point() {
+  fn definite_sqrt_out_of_domain_is_complex() {
     // The radicand 1 - x^2 is negative for |x| > 1, so over [0, 2] the
-    // integrand turns imaginary past 1. The range is split there and each
-    // side uses its own one-sided limit. The value is wolframscript's
-    // ((2*I)*Sqrt[3] + ArcSin[2])/2, in another form (conformance_gaps.md).
+    // integrand turns imaginary past 1, and so does the arcsine.
     assert_eq!(
       interpret("Integrate[Sqrt[1 - x^2], {x, 0, 2}]").unwrap(),
-      "I*Sqrt[3] + (Pi - I*ArcTanh[2/Sqrt[3]])/2"
+      "((2*I)*Sqrt[3] + ArcSin[2])/2"
     );
     assert_eq!(
       interpret(

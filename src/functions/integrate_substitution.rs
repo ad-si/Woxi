@@ -323,6 +323,7 @@ pub fn integrate_by_substitution(
       .or_else(|| logarithm_powers(f, var))
       .or_else(|| wave_and_hyperbolic(f, var))
       .or_else(|| by_parts(f, var, Form::Expanded))
+      .or_else(|| quadratic_radical(f, var))
       .or_else(|| quartic_binomial(f, var))
       .or_else(|| by_multiple_angles(f, var)),
     Stage::BeforeParts => known_primitive(f, var)
@@ -861,7 +862,7 @@ fn by_parts(f: &Expr, var: &str, form: Form) -> Option<Expr> {
   {
     return None;
   }
-  let raised = div2(pow(x, Expr::Integer(n + 1)), Expr::Integer(n + 1));
+  let raised = div2(pow(x.clone(), Expr::Integer(n + 1)), Expr::Integer(n + 1));
   let slope = eval(&call("D", vec![function.clone(), id_expr(var)]))?;
   let rest = eval(&times2(raised.clone(), slope))?;
   let rest = if n >= 0 {
@@ -882,6 +883,19 @@ fn by_parts(f: &Expr, var: &str, form: Form) -> Option<Expr> {
         Some(function.clone())
       }
       _ => None,
+    })
+  } else if inverse_sine {
+    // The arcsine is `ArcTan[x/Sqrt[1 - x^2]]`.
+    let square = pow(x.clone(), Expr::Integer(2));
+    let tangent = eval(&call1(
+      "ArcTan",
+      div2(
+        x.clone(),
+        pow(minus2(Expr::Integer(1), square), make_half()),
+      ),
+    ))?;
+    rewrite(&remaining, &|e| {
+      same(e, &tangent).then(|| call1("ArcSin", x.clone()))
     })
   } else {
     remaining
@@ -1140,6 +1154,269 @@ fn over_one_denominator(e: &Expr, var: &str, factor: bool) -> Option<Expr> {
     })
     .collect::<Option<Vec<_>>>()?;
   Some(div2(plus(terms), Expr::Integer(denominator)))
+}
+
+/// `P(x) R^(k/2)` for a quadratic `R` and odd `k >= -1`:
+/// `Q(x) Sqrt[R]` and a multiple of the integral of `1/Sqrt[R]`.
+fn quadratic_radical(f: &Expr, var: &str) -> Option<Expr> {
+  let x = id_expr(var);
+  let zero = |e: &Expr| matches!(e, Expr::Integer(0));
+  let coefficients = |p: &Expr| -> Option<Vec<Expr>> {
+    match eval(&call("CoefficientList", vec![p.clone(), x.clone()]))? {
+      Expr::List(ref cs) => Some(cs.to_vec()),
+      _ => None,
+    }
+  };
+  let mut radical = None;
+  let mut constant = Vec::new();
+  let mut rest = Vec::new();
+  for factor in collect_multiplicative_factors(&eval(f)?) {
+    if is_constant_wrt(&factor, var) {
+      constant.push(factor);
+      continue;
+    }
+    if let Some((base, exponent)) = power(&factor)
+      && let Some((k, 2)) = expr_to_rational(&exponent)
+    {
+      if radical.is_some() || k < -1 || !is_polynomial(&base, var) {
+        return None;
+      }
+      radical = Some((base, k));
+      continue;
+    }
+    // A parameter in the polynomial is integrated term by term.
+    let number = |c: &Expr| expr_to_rational(c).is_some();
+    if !is_polynomial(&factor, var)
+      || !coefficients(&factor)?.iter().all(number)
+    {
+      return None;
+    }
+    rest.push(factor);
+  }
+  let (base, k) = radical?;
+  let quadratic = coefficients(&base)?;
+  let [c, b, a] = quadratic.as_slice() else {
+    return None;
+  };
+  if quadratic
+    .iter()
+    .any(crate::functions::math_ast::contains_inexact_real)
+  {
+    return None;
+  }
+  let plain = rest.is_empty();
+  let mut numerator = rest;
+  numerator.push(pow(base.clone(), Expr::Integer((k + 1) / 2)));
+  let mut n = coefficients(&apply("Expand", times(numerator))?)?;
+  if n.len() as i128 > MAX_DEGREE {
+    return None;
+  }
+  // `x/Sqrt[1 + x^2]` is better off with `u = x^2`.
+  if zero(b) && n.iter().step_by(2).all(zero) {
+    return None;
+  }
+  // `(Q Sqrt[R])' = (Q' R + Q R'/2)/Sqrt[R]`, from the highest power down.
+  let mut q = vec![Expr::Integer(0); n.len().saturating_sub(1).max(1)];
+  for j in (0..n.len() - 1).rev() {
+    let i = j as i128;
+    let value = apply(
+      "Together",
+      div2(n[j + 1].clone(), times2(Expr::Integer(i + 1), a.clone())),
+    )?;
+    let less = |n: &Expr, factor: Expr| {
+      apply("Together", minus2(n.clone(), times2(value.clone(), factor)))
+    };
+    n[j] = less(&n[j], times2(rational_expr(2 * i + 1, 2), b.clone()))?;
+    if j > 0 {
+      n[j - 1] = less(&n[j - 1], times2(Expr::Integer(i), c.clone()))?;
+    }
+    q[j] = value;
+  }
+  let remaining = n[0].clone();
+  let root = pow(base.clone(), make_half());
+  // Odd polynomials show their factor `x`, but for `x^2 Sqrt[1 + x^2]`.
+  let odd = zero(b) && q.iter().step_by(2).all(zero);
+  let kept = !plain
+    && k == 1
+    && matches!((a, c), (Expr::Integer(1), Expr::Integer(1)))
+    && q.len() == 4;
+  let algebraic = if q.iter().all(zero) {
+    Expr::Integer(0)
+  } else {
+    let polynomial = plus(
+      q.iter()
+        .enumerate()
+        .map(|(j, c)| {
+          times2(c.clone(), pow(x.clone(), Expr::Integer(j as i128)))
+        })
+        .collect(),
+    );
+    let polynomial = apply("Together", polynomial)?;
+    if odd && !kept {
+      let inner = apply("Together", div2(polynomial, x.clone()))?;
+      let (content, rest) = content_and_rest(&inner)?;
+      times(vec![content, x.clone(), root.clone(), rest])
+    } else {
+      times2(polynomial, root.clone())
+    }
+  };
+  let kernel = if zero(&remaining) {
+    Expr::Integer(0)
+  } else {
+    inverse_radical([a, b, c], &root, var, plain && k == 1, plain && k == -1)?
+  };
+  let same_coefficient = |e: &Expr| {
+    expr_to_rational(&eval(&call1("Numerator", e.clone()))?)?;
+    expr_to_rational(e)
+  };
+  // Both parts over one denominator when they carry the same number.
+  let kernel_part = eval(&times2(remaining.clone(), kernel))?;
+  let algebraic = eval(&algebraic)?;
+  let number_of = |e: &Expr| {
+    collect_multiplicative_factors(e)
+      .iter()
+      .filter_map(expr_to_rational)
+      .fold((1, 1), |(n, d), (p, q)| (n * p, d * q))
+  };
+  let shared = number_of(&algebraic);
+  let whole = if zero(b)
+    && shared.1 > 1
+    && shared == number_of(&kernel_part)
+    && same_coefficient(&remaining).is_some()
+  {
+    let number = rational_expr(shared.0, shared.1);
+    times2(
+      number.clone(),
+      eval(&plus2(
+        eval(&div2(algebraic, number.clone()))?,
+        eval(&div2(kernel_part, number))?,
+      ))?,
+    )
+  } else {
+    plus2(algebraic, kernel_part)
+  };
+  constant.push(whole);
+  Some(if constant.len() == 1 {
+    constant.pop()?
+  } else {
+    distributed(times(constant))
+  })
+}
+
+/// The integral of `1/root` for `root = Sqrt[a x^2 + b x + c]`, in the form
+/// that goes with it alone, or with `Sqrt[R]` or a polynomial in front.
+fn inverse_radical(
+  [a, b, c]: [&Expr; 3],
+  root: &Expr,
+  var: &str,
+  is_root: bool,
+  alone: bool,
+) -> Option<Expr> {
+  let x = id_expr(var);
+  let one = |e: &Expr| matches!(e, Expr::Integer(1));
+  let zero = matches!(b, Expr::Integer(0));
+  let value = crate::functions::math_ast::try_eval_to_f64;
+  let sqrt = |e: Expr| eval(&pow(e, make_half()));
+  let negative = value(a).is_some_and(|v| v < 0.0);
+  let size = if negative {
+    eval(&neg(a.clone()))?
+  } else {
+    a.clone()
+  };
+  let scale = sqrt(size.clone())?;
+  let scaled_x = eval(&times2(scale.clone(), x.clone()))?;
+  let over_scale = |e: Expr| div2(e, scale.clone());
+  if zero {
+    if one(c) && (is_root || alone) && (negative || one(a) || alone) {
+      let head = if negative { "ArcSin" } else { "ArcSinh" };
+      return Some(over_scale(call1(head, scaled_x)));
+    }
+    if alone && one(&size) {
+      return Some(if negative {
+        neg(call1(
+          "ArcTan",
+          div2(
+            times2(x.clone(), root.clone()),
+            minus2(pow(x, Expr::Integer(2)), c.clone()),
+          ),
+        ))
+      } else {
+        call1("Log", plus2(x, root.clone()))
+      });
+    }
+    if alone
+      && expr_to_rational(c).is_some_and(|(n, d)| (n > 0) == (d > 0))
+      && expr_to_rational(&size).is_some()
+    {
+      let head = if negative { "ArcSin" } else { "ArcSinh" };
+      let ratio = sqrt(eval(&div2(size.clone(), c.clone()))?)?;
+      return Some(over_scale(call1(head, times2(ratio, x))));
+    }
+    let head = if negative { "ArcTan" } else { "ArcTanh" };
+    return Some(over_scale(call1(head, div2(scaled_x, root.clone()))));
+  }
+  let numeric = [a, b, c].iter().all(|e| expr_to_rational(e).is_some());
+  if !numeric {
+    if negative {
+      return None;
+    }
+    let argument = plus(vec![
+      b.clone(),
+      times(vec![Expr::Integer(2), a.clone(), x]),
+      times(vec![Expr::Integer(-2), scale.clone(), root.clone()]),
+    ]);
+    return Some(neg(over_scale(call1("Log", argument))));
+  }
+  let discriminant = eval(&minus2(
+    pow(b.clone(), Expr::Integer(2)),
+    times(vec![Expr::Integer(4), a.clone(), c.clone()]),
+  ))?;
+  let spread = sqrt(discriminant)?;
+  if expr_to_rational(&spread).is_some() && !matches!(spread, Expr::Integer(0))
+  {
+    // Rational roots: `x + 3` for `3 - 2 x - x^2`, `1 + 2 x` for
+    // `1 + 3 x + 2 x^2`.
+    let start = eval(&div2(
+      minus2(spread, b.clone()),
+      times2(Expr::Integer(2), a.clone()),
+    ))?;
+    let factor = apply("Together", minus2(x.clone(), start))?;
+    let head = if negative { "ArcTan" } else { "ArcTanh" };
+    let sign = Expr::Integer(if negative { -2 } else { 2 });
+    // `Sqrt[2] Sqrt[R]` is one root.
+    let inside = plus(vec![
+      c.clone(),
+      times2(b.clone(), x.clone()),
+      times2(a.clone(), pow(x, Expr::Integer(2))),
+    ]);
+    let inside = apply("Expand", times2(size.clone(), inside))?;
+    let argument = div2(pow(inside, make_half()), times2(size.clone(), factor));
+    return Some(times2(sign, over_scale(call1(head, eval(&argument)?))));
+  }
+  if negative {
+    let start = sqrt(c.clone())?;
+    if value(c)? <= 0.0 {
+      return None;
+    }
+    return Some(times2(
+      Expr::Integer(2),
+      over_scale(call1("ArcTan", div2(scaled_x, minus2(root.clone(), start)))),
+    ));
+  }
+  let even =
+    matches!(eval(&div2(b.clone(), Expr::Integer(2)))?, Expr::Integer(_))
+      && one(a);
+  let (constant, slope, factor) = if even {
+    (eval(&div2(b.clone(), Expr::Integer(-2)))?, -1, 1)
+  } else {
+    (eval(&neg(b.clone()))?, -2, 2)
+  };
+  let argument = plus(vec![
+    constant,
+    times(vec![Expr::Integer(slope), a.clone(), x]),
+    times(vec![Expr::Integer(factor), scale.clone(), root.clone()]),
+  ]);
+  Some(neg(over_scale(call1("Log", argument))))
 }
 
 /// `(c0 + c2 x^2)/(k (x^4 + a))` for a positive number or a symbol `a`, in

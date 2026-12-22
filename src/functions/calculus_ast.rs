@@ -876,8 +876,61 @@ fn finite_bound_value(
     {
       return Ok(limit);
     }
+    if let Some(value) = arctangent_at_vanishing_root(f, var, bound) {
+      return Ok(value);
+    }
   }
   crate::evaluator::evaluate_expr_to_expr(&sub)
+}
+
+/// The value of `f` at a bound where the root in `ArcTan[p/Sqrt[q]]`
+/// vanishes: the arctangent is `Pi/2` with the sign of `p`, written
+/// `p/Sqrt[p^2]` for a symbolic one.
+fn arctangent_at_vanishing_root(
+  f: &Expr,
+  var: &str,
+  bound: &Expr,
+) -> Option<Expr> {
+  use crate::evaluator::evaluate_expr_to_expr as eval;
+  let at =
+    |e: &Expr| eval(&crate::syntax::substitute_variable(e, var, bound)).ok();
+  let part = |head: &str, e: &Expr| at(&eval(&call1(head, e.clone())).ok()?);
+  let mut changed = false;
+  let replaced = rewrite_subexprs(f, &mut |sub| {
+    if let Expr::FunctionCall { name, args } = sub
+      && matches!(name.as_str(), "ArcTan" | "ArcTanh")
+      && args.len() == 1
+      && let Some(numerator) = part("Numerator", &args[0])
+      && let Some(denominator) = part("Denominator", &args[0])
+      && matches!(denominator, Expr::Integer(0))
+      && !matches!(numerator, Expr::Integer(0))
+    {
+      if name == "ArcTanh" {
+        let sign = crate::functions::math_ast::try_eval_to_f64(&numerator)?;
+        changed = true;
+        let end = times2(
+          Expr::Integer(if sign < 0.0 { -1 } else { 1 }),
+          id_expr("Infinity"),
+        );
+        return Some(Some(call1("ArcTanh", end)));
+      }
+      changed = true;
+      let sign = div2(
+        numerator.clone(),
+        make_sqrt(pow(numerator, Expr::Integer(2))),
+      );
+      return Some(Some(times(vec![
+        sign,
+        const_expr("Pi"),
+        call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]),
+      ])));
+    }
+    Some(None)
+  })?;
+  if !changed {
+    return None;
+  }
+  at(&replaced).filter(|value| !is_nonfinite_result(value))
 }
 
 /// An integration spec no variable can be read from: a number, string or
@@ -1139,8 +1192,26 @@ fn definite_by_antiderivative(
           None => finite_bound_value(&antideriv, var, end, other),
         }
       };
-    let at_hi = at_end(hi, lo)?;
-    let at_lo = at_end(lo, hi)?;
+    let has_value = |bound: &Expr, value: &Expr| {
+      is_infinity(bound)
+        || is_negative_infinity(bound)
+        || bound_to_f64(bound).is_some()
+        || !is_nonfinite_result(value)
+    };
+    let symbolic = bound_to_f64(lo).is_none() || bound_to_f64(hi).is_none();
+    let (at_hi, at_lo) = if symbolic {
+      // (Messages of a probe that is not used are dropped.)
+      crate::quietly(|| -> Result<_, InterpreterError> {
+        Ok((at_end(hi, lo)?, at_end(lo, hi)?))
+      })?
+    } else {
+      (at_end(hi, lo)?, at_end(lo, hi)?)
+    };
+    // An antiderivative without a value at a symbolic bound does not settle
+    // the integral.
+    if !has_value(lo, &at_lo) || !has_value(hi, &at_hi) {
+      return Ok(unevaluated("Integrate", args));
+    }
     // Apply Horner form to polynomial factors in products,
     // matching Wolfram's canonical output for definite integrals.
     let at_hi = hornerize_product_polys(at_hi);

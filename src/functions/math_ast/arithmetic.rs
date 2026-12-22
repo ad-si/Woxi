@@ -9227,6 +9227,28 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       return std::cmp::Ordering::Greater;
     }
   }
+  // A power of a power against (a power of) a symbol orders by the bases, as
+  // in Sort: `x*Sqrt[x^2]`, `Sqrt[x^2]*x^3`.
+  {
+    let nested = |e: &Expr| {
+      let (base, _) = extract_base_exponent_ref(e);
+      is_power_call(base.as_ref())
+        && matches!(
+          extract_base_exponent_ref(base.as_ref()).0.as_ref(),
+          Expr::Identifier(_)
+        )
+    };
+    let symbolic = |e: &Expr| {
+      matches!(extract_base_exponent_ref(e).0.as_ref(), Expr::Identifier(_))
+    };
+    if (nested(a) && symbolic(b)) || (nested(b) && symbolic(a)) {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+  }
   // Sums that differ only in their numeric constant (a complex number is a
   // single number to wolframscript, though Woxi spreads `1 - I` over the
   // sum): by that number, real part first — `((1 - I) + s)*((1 + I) + s)*
@@ -11186,6 +11208,71 @@ fn combine_like_bases(args: Vec<Expr>) -> Result<Vec<Expr>, InterpreterError> {
   combine_like_bases_depth(args, 0)
 }
 
+/// `x^2 Sqrt[x^2]` is `(x^2)^(3/2)` and `Sqrt[x^2]/x^2` is `1/Sqrt[x^2]`:
+/// a factor that is the base of another one's power, or its reciprocal,
+/// joins that power.
+fn absorb_powers_into_their_radicals(
+  mut args: Vec<Expr>,
+) -> Result<Vec<Expr>, InterpreterError> {
+  let mut i = 0;
+  while i < args.len() {
+    let (base, exponent) = {
+      let (base, exponent) = extract_base_exponent_ref(&args[i]);
+      if matches!(exponent.as_ref(), Expr::Integer(_)) || !is_power_call(&base)
+      {
+        i += 1;
+        continue;
+      }
+      (base.into_owned(), exponent.into_owned())
+    };
+    let (inner, n) = {
+      let (inner, n) = extract_base_exponent_ref(&base);
+      (inner.into_owned(), n.into_owned())
+    };
+    let Expr::Integer(n) = n else {
+      i += 1;
+      continue;
+    };
+    let same = crate::evaluator::pattern_matching::expr_equal;
+    let partner = args.iter().enumerate().find_map(|(j, other)| {
+      let (b, e) = extract_base_exponent_ref(other);
+      match e.as_ref() {
+        Expr::Integer(k)
+          if j != i
+            && n
+              .checked_abs()
+              .is_some_and(|size| k.checked_abs() == Some(size))
+            && same(b.as_ref(), &inner) =>
+        {
+          Some((j, if *k == n { 1 } else { -1 }))
+        }
+        _ => None,
+      }
+    });
+    let Some((j, step)) = partner else {
+      i += 1;
+      continue;
+    };
+    args[i] = power_two(&base, &plus_ast(&[exponent, Expr::Integer(step)])?)?;
+    args.remove(j);
+    i = 0;
+  }
+  Ok(args)
+}
+
+/// Whether `e` is a power, however it is written.
+fn is_power_call(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+    if name == "Power" && args.len() == 2)
+    || matches!(
+      e,
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        ..
+      }
+    )
+}
+
 /// How often the grouping may re-run after a merged power splits back into
 /// factors. Each round strictly simplifies a product base into its parts, so
 /// a handful of rounds is plenty; the cap only guards against a `power_two`
@@ -11204,6 +11291,7 @@ fn combine_like_bases_depth(
   } else {
     args
   };
+  let args = absorb_powers_into_their_radicals(args)?;
   let args = combine_reciprocal_trig(args)?;
   let args = combine_trig_pairs(args);
   if args.len() <= 1 {

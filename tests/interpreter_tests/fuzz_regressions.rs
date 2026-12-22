@@ -5634,4 +5634,244 @@ mod fuzz_regressions {
       ("Solve[y - (a+a^2)/(1+a)==0, y]", "{{y -> a}}"),
     ]);
   }
+
+  #[test]
+  fn quadratic_radicals() {
+    same(&[
+      ("Integrate[1/Sqrt[x^2-1],x]", "Log[x + Sqrt[-1 + x^2]]"),
+      ("Integrate[1/Sqrt[x^2-4],x]", "Log[x + Sqrt[-4 + x^2]]"),
+      ("Integrate[1/Sqrt[x^2+4],x]", "Log[x + Sqrt[4 + x^2]]"),
+      (
+        "Integrate[1/Sqrt[4-x^2],x]",
+        "-ArcTan[(x*Sqrt[4 - x^2])/(-4 + x^2)]",
+      ),
+      ("Integrate[1/Sqrt[x^2+a],x]", "Log[x + Sqrt[a + x^2]]"),
+      ("Integrate[1/Sqrt[x^2+a^2],x]", "Log[x + Sqrt[a^2 + x^2]]"),
+      (
+        "Integrate[1/Sqrt[a^2-x^2],x]",
+        "-ArcTan[(x*Sqrt[a^2 - x^2])/(-a^2 + x^2)]",
+      ),
+      ("Integrate[1/Sqrt[x^2-a^2],x]", "Log[x + Sqrt[-a^2 + x^2]]"),
+      (
+        "Integrate[1/Sqrt[x^2+x+1],x]",
+        "-Log[-1 - 2*x + 2*Sqrt[1 + x + x^2]]",
+      ),
+      (
+        "Integrate[1/Sqrt[x^2+2x+2],x]",
+        "-Log[-1 - x + Sqrt[2 + 2*x + x^2]]",
+      ),
+      (
+        "Integrate[1/Sqrt[x^2+2x+5],x]",
+        "-Log[-1 - x + Sqrt[5 + 2*x + x^2]]",
+      ),
+      (
+        "Integrate[1/Sqrt[2x^2+3x+1],x]",
+        "Sqrt[2]*ArcTanh[Sqrt[2 + 6*x + 4*x^2]/(1 + 2*x)]",
+      ),
+      (
+        "Integrate[1/Sqrt[3-2x-x^2],x]",
+        "-2*ArcTan[Sqrt[3 - 2*x - x^2]/(3 + x)]",
+      ),
+      (
+        "Integrate[1/Sqrt[1+x-x^2],x]",
+        "2*ArcTan[x/(-1 + Sqrt[1 + x - x^2])]",
+      ),
+      (
+        "Integrate[1/Sqrt[a x^2+b x+c],x]",
+        "-(Log[b + 2*a*x - 2*Sqrt[a]*Sqrt[c + b*x + a*x^2]]/Sqrt[a])",
+      ),
+      (
+        "Integrate[Sqrt[x^2+1],x]",
+        "(x*Sqrt[1 + x^2] + ArcSinh[x])/2",
+      ),
+      (
+        "Integrate[Sqrt[x^2+4],x]",
+        "(x*Sqrt[4 + x^2])/2 + 2*ArcTanh[x/Sqrt[4 + x^2]]",
+      ),
+      (
+        "Integrate[Sqrt[x^2-1],x]",
+        "(x*Sqrt[-1 + x^2])/2 - ArcTanh[x/Sqrt[-1 + x^2]]/2",
+      ),
+      (
+        "Integrate[Sqrt[x^2-4],x]",
+        "(x*Sqrt[-4 + x^2])/2 - 2*ArcTanh[x/Sqrt[-4 + x^2]]",
+      ),
+      (
+        "Integrate[Sqrt[1-x^2],x]",
+        "(x*Sqrt[1 - x^2] + ArcSin[x])/2",
+      ),
+      (
+        "Integrate[Sqrt[1-4x^2],x]",
+        "(x*Sqrt[1 - 4*x^2])/2 + ArcSin[2*x]/4",
+      ),
+      (
+        "Integrate[Sqrt[9+4x^2],x]",
+        "(x*Sqrt[9 + 4*x^2])/2 + (9*ArcTanh[(2*x)/Sqrt[9 + 4*x^2]])/4",
+      ),
+      (
+        "Integrate[Sqrt[x^2+a],x]",
+        "(x*Sqrt[a + x^2])/2 + (a*ArcTanh[x/Sqrt[a + x^2]])/2",
+      ),
+      (
+        "Integrate[Sqrt[x^2+a^2],x]",
+        "(x*Sqrt[a^2 + x^2])/2 + (a^2*ArcTanh[x/Sqrt[a^2 + x^2]])/2",
+      ),
+      (
+        "Integrate[Sqrt[a^2-x^2],x]",
+        "(x*Sqrt[a^2 - x^2])/2 + (a^2*ArcTan[x/Sqrt[a^2 - x^2]])/2",
+      ),
+      (
+        "Integrate[Sqrt[x^2-a^2],x]",
+        "(x*Sqrt[-a^2 + x^2])/2 - (a^2*ArcTanh[x/Sqrt[-a^2 + x^2]])/2",
+      ),
+      (
+        "Integrate[Sqrt[x^2+x+1],x]",
+        "((1 + 2*x)*Sqrt[1 + x + x^2])/4 - (3*Log[-1 - 2*x + 2*Sqrt[1 + x + x^2]])/8",
+      ),
+      (
+        "Integrate[Sqrt[x^2+2x+2],x]",
+        "((1 + x)*Sqrt[2 + 2*x + x^2])/2 - Log[-1 - x + Sqrt[2 + 2*x + x^2]]/2",
+      ),
+      (
+        "Integrate[Sqrt[x^2+2x+5],x]",
+        "((1 + x)*Sqrt[5 + 2*x + x^2])/2 - 2*Log[-1 - x + Sqrt[5 + 2*x + x^2]]",
+      ),
+      (
+        "Integrate[Sqrt[2x^2+3x+1],x]",
+        "((3 + 4*x)*Sqrt[1 + 3*x + 2*x^2])/8 - ArcTanh[Sqrt[2 + 6*x + 4*x^2]/(1 + 2*x)]/(8*Sqrt[2])",
+      ),
+      (
+        "Integrate[Sqrt[3-2x-x^2],x]",
+        "((1 + x)*Sqrt[3 - 2*x - x^2])/2 - 4*ArcTan[Sqrt[3 - 2*x - x^2]/(3 + x)]",
+      ),
+      (
+        "Integrate[Sqrt[1+x-x^2],x]",
+        "((-1 + 2*x)*Sqrt[1 + x - x^2])/4 + (5*ArcTan[x/(-1 + Sqrt[1 + x - x^2])])/4",
+      ),
+      (
+        "Integrate[x/Sqrt[x^2+x+1],x]",
+        "Sqrt[1 + x + x^2] + Log[-1 - 2*x + 2*Sqrt[1 + x + x^2]]/2",
+      ),
+      (
+        "Integrate[x/Sqrt[1-x-x^2],x]",
+        "-Sqrt[1 - x - x^2] - ArcTan[x/(-1 + Sqrt[1 - x - x^2])]",
+      ),
+      (
+        "Integrate[x^2/Sqrt[x^2+1],x]",
+        "(x*Sqrt[1 + x^2])/2 - ArcTanh[x/Sqrt[1 + x^2]]/2",
+      ),
+      (
+        "Integrate[x^2/Sqrt[x^2-1],x]",
+        "(x*Sqrt[-1 + x^2] + ArcTanh[x/Sqrt[-1 + x^2]])/2",
+      ),
+      (
+        "Integrate[x^2/Sqrt[4-x^2],x]",
+        "-1/2*(x*Sqrt[4 - x^2]) + 2*ArcTan[x/Sqrt[4 - x^2]]",
+      ),
+      (
+        "Integrate[x^2 Sqrt[1-x^2],x]",
+        "(x*Sqrt[1 - x^2]*(-1 + 2*x^2) + ArcTan[x/Sqrt[1 - x^2]])/8",
+      ),
+      (
+        "Integrate[x^2 Sqrt[1+x^2],x]",
+        "(Sqrt[1 + x^2]*(x + 2*x^3))/8 - ArcTanh[x/Sqrt[1 + x^2]]/8",
+      ),
+      (
+        "Integrate[x Sqrt[1+x+x^2],x]",
+        "(Sqrt[1 + x + x^2]*(5 + 2*x + 8*x^2))/24 + (3*Log[-1 - 2*x + 2*Sqrt[1 + x + x^2]])/16",
+      ),
+      (
+        "Integrate[(1+x^2)^(3/2),x]",
+        "(x*Sqrt[1 + x^2]*(5 + 2*x^2))/8 + (3*ArcTanh[x/Sqrt[1 + x^2]])/8",
+      ),
+      (
+        "Integrate[Sqrt[x^2-1],{x,1,2}]",
+        "Sqrt[3] - (I/4)*Pi - ArcTanh[2/Sqrt[3]]/2",
+      ),
+      ("Integrate[1/Sqrt[x^2-1],{x,1,2}]", "Log[2 + Sqrt[3]]"),
+      ("Integrate[1/Sqrt[x-x^2],{x,0,1}]", "Pi"),
+      (
+        "Integrate[(2x+3)/Sqrt[x^2+x+1],x]",
+        "2*Sqrt[1 + x + x^2] - 2*Log[-1 - 2*x + 2*Sqrt[1 + x + x^2]]",
+      ),
+      (
+        "Integrate[3 Sqrt[x^2+1],x]",
+        "(3*(x*Sqrt[1 + x^2] + ArcSinh[x]))/2",
+      ),
+      (
+        "Integrate[a Sqrt[x^2+1],x]",
+        "(a*(x*Sqrt[1 + x^2] + ArcSinh[x]))/2",
+      ),
+      (
+        "Integrate[x^4/Sqrt[1-x^2],x]",
+        "-1/8*(x*Sqrt[1 - x^2]*(3 + 2*x^2)) + (3*ArcTan[x/Sqrt[1 - x^2]])/8",
+      ),
+      (
+        "Integrate[x^2 Sqrt[x^2+x+1],x]",
+        "(Sqrt[1 + x + x^2]*(-37 + 14*x + 8*x^2 + 48*x^3))/192 - (3*Log[-1 - 2*x + 2*Sqrt[1 + x + x^2]])/128",
+      ),
+      (
+        "Integrate[x^4/Sqrt[1+x^2],x]",
+        "(x*Sqrt[1 + x^2]*(-3 + 2*x^2))/8 + (3*ArcTanh[x/Sqrt[1 + x^2]])/8",
+      ),
+      (
+        "Integrate[x^2 Sqrt[x^2-1],x]",
+        "(x*Sqrt[-1 + x^2]*(-1 + 2*x^2))/8 - ArcTanh[x/Sqrt[-1 + x^2]]/8",
+      ),
+      (
+        "Integrate[x^2 Sqrt[x^2+4],x]",
+        "(x*(2 + x^2)*Sqrt[4 + x^2])/4 - 2*ArcTanh[x/Sqrt[4 + x^2]]",
+      ),
+      (
+        "Integrate[x^4 Sqrt[1+x^2],x]",
+        "(x*Sqrt[1 + x^2]*(-3 + 2*x^2 + 8*x^4))/48 + ArcTanh[x/Sqrt[1 + x^2]]/16",
+      ),
+      (
+        "Integrate[(x^2-1)^(3/2),x]",
+        "(x*Sqrt[-1 + x^2]*(-5 + 2*x^2))/8 + (3*ArcTanh[x/Sqrt[-1 + x^2]])/8",
+      ),
+      (
+        "Integrate[(x^2+4)^(3/2),x]",
+        "(x*Sqrt[4 + x^2]*(10 + x^2))/4 + 6*ArcTanh[x/Sqrt[4 + x^2]]",
+      ),
+      (
+        "Integrate[(1+x^2)^(5/2),x]",
+        "(x*Sqrt[1 + x^2]*(33 + 26*x^2 + 8*x^4))/48 + (5*ArcTanh[x/Sqrt[1 + x^2]])/16",
+      ),
+      (
+        "Integrate[Sqrt[x^2-4],{x,2,3}]",
+        "(3*Sqrt[5])/2 - I*Pi - 2*ArcTanh[3/Sqrt[5]]",
+      ),
+      ("Integrate[1/Sqrt[3-2x-x^2],{x,-3,1}]", "Pi"),
+      (
+        "Integrate[Sqrt[r^2-x^2],{x,-r,r},Assumptions->r>0]",
+        "(Pi*r^2)/2",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn powers_of_powers_in_products() {
+    same(&[
+      ("a*Sqrt[a^2]", "a*Sqrt[a^2]"),
+      ("a (a^2)^(1/3)", "a*(a^2)^(1/3)"),
+      ("x^2 Sqrt[x^2]", "(x^2)^(3/2)"),
+      ("x Sqrt[x^4]", "x*Sqrt[x^4]"),
+      ("x Sqrt[2 x^2]", "Sqrt[2]*x*Sqrt[x^2]"),
+      ("a Sqrt[a^2] Pi", "a*Sqrt[a^2]*Pi"),
+      ("Sqrt[a^2] a b", "a*Sqrt[a^2]*b"),
+      ("x (x^y)^z", "x*(x^y)^z"),
+      ("x^2 (x^2)^(1/3)", "(x^2)^(4/3)"),
+      ("x^2 (x^2)^a", "(x^2)^(1 + a)"),
+      ("x^2/Sqrt[x^2]", "Sqrt[x^2]"),
+      ("x^-2 Sqrt[x^2]", "1/Sqrt[x^2]"),
+      ("x^3 (x^3)^(1/2) y", "(x^3)^(3/2)*y"),
+      ("x^2 y^2 Sqrt[x^2]", "(x^2)^(3/2)*y^2"),
+      ("x^4 Sqrt[x^4]", "(x^4)^(3/2)"),
+      ("(2x^2)^a x", "2^a*x*(x^2)^a"),
+      ("(x^2)^a 2 x", "2*x*(x^2)^a"),
+      ("Sin[x]^2 Sqrt[Sin[x]^2]", "(Sin[x]^2)^(3/2)"),
+      ("x^2 (x^2)^(-1/2) y", "Sqrt[x^2]*y"),
+    ]);
+  }
 }
