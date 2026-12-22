@@ -25805,13 +25805,15 @@ const NINTEGRATE_KINK_HEADS: &[&str] = &[
 /// Math. 6 (1980)) of `f` over the box `[lo, hi]` in 2 ≤ n ≤ 15 dimensions:
 /// the region with the largest error estimate is halved along the axis of
 /// largest fourth difference until the total error meets
-/// `max(abs_tol, rel_tol |I|)`. Returns the integral, its error estimate
-/// and whether the goal was met before the evaluation budget ran out;
-/// `None` when an integrand value is not a finite number.
-fn genz_malik_cubature(
+/// `max(abs_tol, rel_tol |I|)`. It starts from `cells` parts along each
+/// axis: more of them find a narrow peak. Returns the integral, its error
+/// estimate and whether the goal was met before the evaluation budget ran
+/// out; `None` when an integrand value is not a finite number.
+pub(crate) fn genz_malik_cubature(
   f: &dyn Fn(&[f64]) -> f64,
   lo: &[f64],
   hi: &[f64],
+  cells: usize,
   rel_tol: f64,
   abs_tol: f64,
   max_evals: usize,
@@ -25910,18 +25912,33 @@ fn genz_malik_cubature(
       self.err.total_cmp(&other.err)
     }
   }
-  let c0: Vec<f64> = lo.iter().zip(hi).map(|(a, b)| 0.5 * (a + b)).collect();
-  let h0: Vec<f64> = lo.iter().zip(hi).map(|(a, b)| 0.5 * (b - a)).collect();
-  let (value, err, axis) = rule(&c0, &h0)?;
-  let (mut total, mut total_err) = (value, err);
+  let h0: Vec<f64> = lo
+    .iter()
+    .zip(hi)
+    .map(|(a, b)| 0.5 * (b - a) / cells as f64)
+    .collect();
+  let (mut total, mut total_err) = (0.0, 0.0);
   let mut regions = std::collections::BinaryHeap::new();
-  regions.push(Region {
-    c: c0,
-    h: h0,
-    value,
-    err,
-    axis,
-  });
+  for index in 0..cells.pow(n as u32) {
+    let mut rest = index;
+    let c: Vec<f64> = (0..n)
+      .map(|k| {
+        let i = rest % cells;
+        rest /= cells;
+        lo[k] + h0[k] * (2 * i + 1) as f64
+      })
+      .collect();
+    let (value, err, axis) = rule(&c, &h0)?;
+    total += value;
+    total_err += err;
+    regions.push(Region {
+      c,
+      h: h0.clone(),
+      value,
+      err,
+      axis,
+    });
+  }
   let mut splits = 0usize;
   loop {
     if total_err <= abs_tol.max(rel_tol * total.abs()) {
@@ -25965,27 +25982,10 @@ fn genz_malik_cubature(
   }
 }
 
-/// Fast path for a smooth integrand over a box in three or more dimensions:
-/// the integrand compiled once and integrated by [`genz_malik_cubature`],
-/// instead of nesting a whole one-dimensional `NIntegrate` per sample of
-/// every outer variable (whose cost grows like the per-dimension sample
-/// count to the power of the dimension). `None` when the call does not
-/// qualify (options, moving bounds, kinks, non-numeric samples) or the
-/// cubature does not converge.
-fn nintegrate_box_cubature(
-  integrand: &Expr,
-  ranges: &[&Expr],
-  tolerance: f64,
-) -> Option<f64> {
-  if ranges.len() < 3 || matches!(integrand, Expr::List(_)) {
-    return None;
-  }
-  if NINTEGRATE_KINK_HEADS.iter().any(|h| {
-    crate::functions::math_ast::numeric_utils::expr_contains_head(integrand, h)
-  }) || matches!(integrand, Expr::Comparison { .. })
-  {
-    return None;
-  }
+/// The variables and the lower and upper corner of the finite box that
+/// `ranges` (`{v, a, b}` each) describe; `None` for anything else, such as
+/// bounds that move with another variable.
+fn constant_box(ranges: &[&Expr]) -> Option<(Vec<String>, Vec<f64>, Vec<f64>)> {
   let mut vars = Vec::with_capacity(ranges.len());
   let mut lo = Vec::with_capacity(ranges.len());
   let mut hi = Vec::with_capacity(ranges.len());
@@ -26016,13 +26016,50 @@ fn nintegrate_box_cubature(
   if lo.iter().zip(&hi).any(|(a, b)| a >= b) {
     return None;
   }
+  Some((vars, lo, hi))
+}
+
+/// Whether `integrand` has a part that may switch or bend inside a region.
+fn may_have_kinks(integrand: &Expr) -> bool {
+  matches!(integrand, Expr::Comparison { .. })
+    || NINTEGRATE_KINK_HEADS.iter().any(|h| {
+      crate::functions::math_ast::numeric_utils::expr_contains_head(
+        integrand, h,
+      )
+    })
+}
+
+/// Parts per axis and evaluations of the cubature that looks for a peak an
+/// iterated integral has missed.
+const PEAK_SEARCH_CELLS: usize = 8;
+const PEAK_SEARCH_EVALUATIONS: usize = 200_000;
+
+/// Fast path for a smooth integrand over a box in three or more dimensions:
+/// the integrand compiled once and integrated by [`genz_malik_cubature`],
+/// instead of nesting a whole one-dimensional `NIntegrate` per sample of
+/// every outer variable (whose cost grows like the per-dimension sample
+/// count to the power of the dimension). `None` when the call does not
+/// qualify (options, moving bounds, kinks, non-numeric samples) or the
+/// cubature does not converge.
+fn nintegrate_box_cubature(
+  integrand: &Expr,
+  ranges: &[&Expr],
+  tolerance: f64,
+) -> Option<f64> {
+  if ranges.len() < 3 || matches!(integrand, Expr::List(_)) {
+    return None;
+  }
+  if may_have_kinks(integrand) {
+    return None;
+  }
+  let (vars, lo, hi) = constant_box(ranges)?;
   let compiled =
     crate::functions::ode_ast::CompiledReal::new(integrand, &vars)?;
   let f = |x: &[f64]| compiled.eval(x);
   // The goal applies to the embedded degree-5 rule's error, which
   // overstates the degree-7 value's error by orders of magnitude.
   let (value, error, converged) =
-    genz_malik_cubature(&f, &lo, &hi, 100.0 * tolerance, 1e-300, 5_000_000)?;
+    genz_malik_cubature(&f, &lo, &hi, 1, 100.0 * tolerance, 1e-300, 5_000_000)?;
   if !converged {
     crate::emit_message(
       &crate::functions::string_ast::format_message_template(
@@ -26371,6 +26408,17 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("NIntegrate", args));
     }
     let integrand0 = args[0].clone();
+    let fixed_box = constant_box(
+      &std::iter::once(&args[1])
+        .chain(inner_ranges.iter())
+        .collect::<Vec<_>>(),
+    )
+    .filter(|_| {
+      monitor.is_none()
+        && max_points.is_none()
+        && !matches!(&integrand0, Expr::List(_))
+        && !may_have_kinks(&integrand0)
+    });
     if options.is_empty()
       && max_points.is_none()
       && let Some(v) = nintegrate_box_cubature(
@@ -26608,13 +26656,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || inner_ranges.iter().any(|r| {
         crate::functions::polynomial_ast::expr_mentions_symbol(r, &ovar)
       })
-      || NINTEGRATE_KINK_HEADS.iter().any(|h| {
-        crate::functions::math_ast::numeric_utils::expr_contains_head(
-          &integrand0,
-          h,
-        )
-      })
-      || matches!(&integrand0, Expr::Comparison { .. });
+      || may_have_kinks(&integrand0);
     const KINK_SCAN_POINTS: u32 = 200;
     let ospan = ohi - olo;
     let signature = |v: f64, count: usize| (count, v == 0.0);
@@ -26681,6 +26723,16 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
+    // Points between the limits, `{x, 0, 0.437, 1.2}`, split the range.
+    for point in &outer[2..outer.len() - 1] {
+      let value = crate::evaluator::evaluate_expr_to_expr(point)?;
+      if let Some(p) = expr_to_bound(&value)
+        && p > olo
+        && p < ohi
+      {
+        breakpoints.push(p);
+      }
+    }
     breakpoints.sort_by(f64::total_cmp);
     breakpoints.dedup_by(|a, b| (*a - *b).abs() <= (ohi - olo) * 1e-13);
 
@@ -26695,17 +26747,22 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if b <= a {
         continue;
       }
-      let piece =
-        tanh_sinh(&eval_for_quadrature, a, b, outer_tolerance, max_points)
-          .or_else(|| {
-            adaptive_simpson(
-              &eval_for_quadrature,
-              a,
-              b,
-              outer_tolerance,
-              max_recursion,
-            )
-          });
+      let piece = tanh_sinh_thorough(
+        &eval_for_quadrature,
+        a,
+        b,
+        outer_tolerance,
+        max_points,
+      )
+      .or_else(|| {
+        adaptive_simpson(
+          &eval_for_quadrature,
+          a,
+          b,
+          outer_tolerance,
+          max_recursion,
+        )
+      });
       match piece {
         Some(v) => total += v,
         None => {
@@ -26713,6 +26770,33 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
             "NIntegrate: failed to converge or integrand is not numeric".into(),
           ));
         }
+      }
+    }
+    // A peak between all the outer samples leaves no trace in them. The
+    // adaptive cubature samples the whole box, and a converged value that
+    // differs shows that the iterated one has missed something.
+    if let Some((vars, lo, hi)) = &fixed_box
+      && vars.len() == 2
+      && let Some(compiled) =
+        crate::functions::ode_ast::CompiledReal::new(&integrand0, vars)
+    {
+      let search = |goal: f64, evaluations: usize| {
+        genz_malik_cubature(
+          &|x: &[f64]| compiled.eval(x),
+          lo,
+          hi,
+          PEAK_SEARCH_CELLS,
+          goal,
+          1e-300,
+          evaluations,
+        )
+        .and_then(|(value, _, converged)| converged.then_some(value))
+      };
+      if let Some(value) = search(1e-6, PEAK_SEARCH_EVALUATIONS)
+        && (value - total).abs() > 1e-6 * value.abs()
+      {
+        let better = search(1e-9, 25 * PEAK_SEARCH_EVALUATIONS);
+        return Ok(Expr::Real(better.unwrap_or(value)));
       }
     }
     return Ok(Expr::Real(total));
@@ -28965,6 +29049,35 @@ pub(crate) fn tanh_sinh(
   tol: f64,
   max_points: Option<u32>,
 ) -> Option<f64> {
+  tanh_sinh_rule(f, a, b, tol, max_points, false)
+}
+
+/// [`tanh_sinh`] that does not take the agreement of its first few samples,
+/// or of values that are only small next to 1, for convergence: `f` may have
+/// a narrow peak that they have not reached yet.
+pub(crate) fn tanh_sinh_thorough(
+  f: &dyn Fn(f64) -> Option<f64>,
+  a: f64,
+  b: f64,
+  tol: f64,
+  max_points: Option<u32>,
+) -> Option<f64> {
+  tanh_sinh_rule(f, a, b, tol, max_points, true)
+}
+
+/// The first level whose agreement with the one before [`tanh_sinh_thorough`]
+/// accepts, and the samples after which it settles for an absolute error.
+const THOROUGH_LEVEL: u32 = 3;
+const THOROUGH_SAMPLES: u32 = 400;
+
+fn tanh_sinh_rule(
+  f: &dyn Fn(f64) -> Option<f64>,
+  a: f64,
+  b: f64,
+  tol: f64,
+  max_points: Option<u32>,
+  thorough: bool,
+) -> Option<f64> {
   if !a.is_finite() || !b.is_finite() || a == b {
     return None;
   }
@@ -29049,11 +29162,14 @@ pub(crate) fn tanh_sinh(
     *sum = t;
   };
   let mut previous: Option<f64> = None;
+  let mut size = sum.abs();
   for level in 0..=MAX_LEVELS {
     let step = if level == 0 { 1.0 } else { 2.0 };
     let mut k = 1.0;
     while k * h <= T_MAX {
-      let added = term(k * h, true) + term(k * h, false);
+      let (right, left) = (term(k * h, true), term(k * h, false));
+      let added = right + left;
+      size += right.abs() + left.abs();
       add(&mut sum, &mut compensation, added);
       k += step;
       // Once the outermost nodes stop moving the sum there is no tail left.
@@ -29065,8 +29181,14 @@ pub(crate) fn tanh_sinh(
     if !estimate.is_finite() {
       return None;
     }
+    let goal = if thorough && evaluations.get() < THOROUGH_SAMPLES {
+      tol * (radius * h * size).abs()
+    } else {
+      tol * estimate.abs().max(1.0)
+    };
     if let Some(prev) = previous
-      && (estimate - prev).abs() <= tol * estimate.abs().max(1.0)
+      && (!thorough || level >= THOROUGH_LEVEL)
+      && (estimate - prev).abs() <= goal
     {
       return Some(estimate);
     }

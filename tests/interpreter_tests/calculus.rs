@@ -36629,3 +36629,43 @@ mod reciprocal_trig_powers {
     );
   }
 }
+
+mod nintegrate_peak_in_two_dimensions {
+  use super::*;
+
+  #[test]
+  fn is_not_missed() {
+    let gauss = |variance: &str, ranges: &str| {
+      format!(
+        "NIntegrate[Exp[-((x - 0.437)^2 + (y - 0.512)^2)/{variance}]/(Pi {variance}), {ranges}]"
+      )
+    };
+    let layer = |ranges: &str| {
+      format!(
+        "NIntegrate[0.001/(4 Pi ((x - 0.437)^2 + (y - 0.512)^2 + 1*^-06)^(3/2)), {ranges}]"
+      )
+    };
+    for (code, exact) in [
+      (gauss("0.0009", "{x, 0, 1.2}, {y, 0, 0.9}"), "1"),
+      (gauss("0.0009", "{y, 0, 0.9}, {x, 0, 1.2}"), "1"),
+      (
+        gauss("0.0009", "{x, 0, 0.437, 1.2}, {y, 0, 0.512, 0.9}"),
+        "1",
+      ),
+      (
+        gauss("0.0009", "{x, 0, 1.2}, {y, 0, 0.9}, MinRecursion -> 3"),
+        "1",
+      ),
+      (gauss("0.0009", "{x, 0, 1.2}, {y, 0, 0.9 + 0.1 x}"), "1"),
+      (gauss("0.000009", "{x, 0, 1.2}, {y, 0, 0.9}"), "1"),
+      (layer("{x, 0, 1.2}, {y, 0, 0.9}"), "0.4990690541462672"),
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("Abs[{code} - {exact}] < 10^-7")).unwrap(),
+        "True",
+        "{code}"
+      );
+    }
+  }
+}
