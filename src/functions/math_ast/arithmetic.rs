@@ -562,7 +562,12 @@ fn try_series_data_times(
           && crate::functions::polynomial_ast::contains_var(&args[i], var_name)
       })
       .collect();
-    if dependent.is_empty() {
+    // `E^SeriesData[…]` has no expansion to join.
+    if dependent.is_empty()
+      || dependent
+        .iter()
+        .any(|&i| expr_contains_head(&args[i], "SeriesData"))
+    {
       return Ok(None);
     }
     let mut lifted: Vec<Expr> = args.to_vec();

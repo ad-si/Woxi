@@ -1258,6 +1258,20 @@ one. The coefficient values agree. A `SeriesData` times an unevaluated
 `f` in wolframscript; Woxi expands the unevaluated `Series[…]` as an unknown
 function.
 
+Expansions at a branch point or an essential singularity that still differ:
+
+- `Series[ArcTanh[x], {x, Infinity, n}]` and `Series[ArcSinh[x], …]` stay
+  unevaluated; WL has `-1/2*(Pi*Sqrt[-x^2])/x` and `Log[4*x^2]/2` as the
+  constant term.
+- `Series[ArcTanh[x], {x, 1, 1}]` has infinite coefficients instead of WL's
+  logarithm with a `Floor[-1/2*Arg[-1 + x]/Pi]` branch correction.
+- `Series[1/(1 + E^x), {x, Infinity, n}]` and `Series[Erf[x], …]` stay
+  unevaluated (WL: `(1 + E^SeriesData[…])^(-1)`, `1 + SeriesData[…]/E^x^2`).
+- `Series[Abs[x], {x, 0, n}]` has `Derivative[1][Abs][0]`; WL gives `Abs[x]`.
+- `Series[x Cos[Sqrt[x]], {x, 0, 2}]` ends one half power earlier.
+- `Series[Gamma[2 x], {x, 0, 1}]`: `(6*EulerGamma^2 + Pi^2)/6` for WL's
+  `EulerGamma^2 + Pi^2/6`.
+
 ### `Solve` with a symbolic coefficient: radical form of the roots
 
 ```sh

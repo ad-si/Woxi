@@ -159,6 +159,7 @@ pub mod root_ast;
 pub mod rsolve_ast;
 pub mod rule_plot;
 pub mod scoping;
+pub mod series_structural;
 pub mod shift_register;
 pub mod shortest_tour;
 pub mod smooth_shading;

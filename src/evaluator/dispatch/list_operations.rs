@@ -4477,8 +4477,12 @@ pub fn dispatch_list_operations(
         // negative reals the evaluated sum folds and signs (`2. - 3.*x^2`).
         // A Laurent series is not: the constant leads the negative powers
         // (`1 + x^(-1) + x`).
+        // Nor is one with logarithms of the variable among its coefficients.
         if is_infinity
           || (nmin < 0 && is_zero_center)
+          || matches!(var, Expr::Identifier(v) if coeffs
+            .iter()
+            .any(|c| crate::functions::polynomial_ast::contains_var(c, v)))
           || coeffs.iter().any(|c| matches!(c, Expr::Real(_)))
         {
           let plus = plus(terms);

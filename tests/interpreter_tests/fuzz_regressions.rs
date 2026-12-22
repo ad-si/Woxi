@@ -5874,4 +5874,459 @@ mod fuzz_regressions {
       ("x^2 (x^2)^(-1/2) y", "Sqrt[x^2]*y"),
     ]);
   }
+
+  #[test]
+  fn series_at_singular_points() {
+    same(&[
+      (
+        "Series[Log[x],{x,0,2}]",
+        "SeriesData[x, 0, {Log[x]}, 0, 3, 1]",
+      ),
+      (
+        "Series[Log[2x],{x,0,2}]",
+        "SeriesData[x, 0, {Log[2] + Log[x]}, 0, 3, 1]",
+      ),
+      (
+        "Series[Log[x^2],{x,0,2}]",
+        "SeriesData[x, 0, {Log[x^2]}, 0, 3, 1]",
+      ),
+      (
+        "Series[Log[x+x^2],{x,0,3}]",
+        "SeriesData[x, 0, {Log[x], 1, -1/2, 1/3}, 0, 4, 1]",
+      ),
+      (
+        "Series[Log[Sin[x]],{x,0,4}]",
+        "SeriesData[x, 0, {Log[x], 0, -1/6, 0, -1/180}, 0, 5, 1]",
+      ),
+      (
+        "Series[Log[Tan[x]],{x,0,3}]",
+        "SeriesData[x, 0, {Log[x], 0, 1/3}, 0, 4, 1]",
+      ),
+      (
+        "Series[x Log[x],{x,0,3}]",
+        "SeriesData[x, 0, {Log[x]}, 1, 4, 1]",
+      ),
+      (
+        "Series[Log[x]^2,{x,0,2}]",
+        "SeriesData[x, 0, {Log[x]^2}, 0, 3, 1]",
+      ),
+      (
+        "Series[Log[x]/(1-x),{x,0,2}]",
+        "SeriesData[x, 0, {Log[x], Log[x], Log[x]}, 0, 3, 1]",
+      ),
+      (
+        "Series[Log[x] Sin[x],{x,0,4}]",
+        "SeriesData[x, 0, {Log[x], 0, -1/6*Log[x]}, 1, 5, 1]",
+      ),
+      (
+        "Series[Log[1-Cos[x]],{x,0,3}]",
+        "SeriesData[x, 0, {Log[x^2/2], 0, -1/12}, 0, 4, 1]",
+      ),
+      (
+        "Series[Log[E^x-1],{x,0,3}]",
+        "SeriesData[x, 0, {Log[x], 1/2, 1/24}, 0, 4, 1]",
+      ),
+      (
+        "Series[Log[(1+x)/x],{x,0,2}]",
+        "SeriesData[x, 0, {Log[x^(-1)], 1, -1/2}, 0, 3, 1]",
+      ),
+      (
+        "Series[Log[x-1],{x,1,2}]",
+        "SeriesData[x, 1, {Log[-1 + x]}, 0, 3, 1]",
+      ),
+      (
+        "Series[Log[1+x],{x,Infinity,3}]",
+        "SeriesData[x, Infinity, {Log[x], 1, -1/2, 1/3}, 0, 4, 1]",
+      ),
+      (
+        "Series[Log[x^2+1],{x,Infinity,3}]",
+        "SeriesData[x, Infinity, {2*Log[x], 0, 1}, 0, 4, 1]",
+      ),
+      (
+        "Series[Log[Log[x]],{x,0,2}]",
+        "SeriesData[x, 0, {Log[Log[x]]}, 0, 3, 1]",
+      ),
+      (
+        "Series[x^x,{x,0,3}]",
+        "SeriesData[x, 0, {1, Log[x], Log[x]^2/2, Log[x]^3/6}, 0, 4, 1]",
+      ),
+      (
+        "Series[x^(2x),{x,0,2}]",
+        "SeriesData[x, 0, {1, 2*Log[x], 2*Log[x]^2}, 0, 3, 1]",
+      ),
+      (
+        "Series[(1+x)^(1/x),{x,0,3}]",
+        "SeriesData[x, 0, {E, -1/2*E, (11*E)/24, (-7*E)/16}, 0, 4, 1]",
+      ),
+      (
+        "Series[Cos[x]^(1/x^2),{x,0,2}]",
+        "SeriesData[x, 0, {1/Sqrt[E], 0, -1/12*1/Sqrt[E]}, 0, 3, 1]",
+      ),
+      (
+        "Series[(Sin[x]/x)^(1/x^2),{x,0,2}]",
+        "SeriesData[x, 0, {E^(-1/6), 0, -1/180*1/E^(1/6)}, 0, 3, 1]",
+      ),
+      (
+        "Series[Sqrt[Sin[x]],{x,0,3}]",
+        "SeriesData[x, 0, {1, 0, 0, 0, -1/12}, 1, 7, 2]",
+      ),
+      (
+        "Series[Sqrt[x+x^2],{x,0,3}]",
+        "SeriesData[x, 0, {1, 0, 1/2, 0, -1/8}, 1, 7, 2]",
+      ),
+      (
+        "Series[Sqrt[x^2+x^3],{x,0,3}]",
+        "SeriesData[x, 0, {Sqrt[x^2]/x, Sqrt[x^2]/(2*x), -1/8*Sqrt[x^2]/x}, 1, 4, 1]",
+      ),
+      (
+        "Series[Sqrt[1-Cos[x]],{x,0,3}]",
+        "SeriesData[x, 0, {Sqrt[x^2]/(Sqrt[2]*x), 0, -1/24*Sqrt[x^2]/(Sqrt[2]*x)}, 1, 4, 1]",
+      ),
+      (
+        "Series[Sqrt[Tan[x]],{x,0,3}]",
+        "SeriesData[x, 0, {1, 0, 0, 0, 1/6}, 1, 7, 2]",
+      ),
+      (
+        "Series[1/Sqrt[Sin[x]],{x,0,2}]",
+        "SeriesData[x, 0, {1, 0, 0, 0, 1/12}, -1, 5, 2]",
+      ),
+      (
+        "Series[(x-x^2)^(1/3),{x,0,2}]",
+        "SeriesData[x, 0, {1, 0, 0, -1/3}, 1, 7, 3]",
+      ),
+      (
+        "Series[Sin[x]^(1/3),{x,0,2}]",
+        "SeriesData[x, 0, {1}, 1, 7, 3]",
+      ),
+      (
+        "Series[Sin[Sqrt[x]],{x,0,2}]",
+        "SeriesData[x, 0, {1, 0, -1/6}, 1, 5, 2]",
+      ),
+      (
+        "Series[E^Sqrt[x],{x,0,2}]",
+        "SeriesData[x, 0, {1, 1, 1/2, 1/6, 1/24}, 0, 5, 2]",
+      ),
+      (
+        "Series[1/(1+Sqrt[x]),{x,0,2}]",
+        "SeriesData[x, 0, {1, -1, 1, -1, 1}, 0, 5, 2]",
+      ),
+      (
+        "Series[Log[1+Sqrt[x]],{x,0,2}]",
+        "SeriesData[x, 0, {1, -1/2, 1/3, -1/4}, 1, 5, 2]",
+      ),
+      (
+        "Series[Sqrt[x] Sin[x],{x,0,2}]",
+        "SeriesData[x, 0, {1}, 3, 5, 2]",
+      ),
+      (
+        "Series[Cos[Sqrt[x]],{x,0,2}]",
+        "SeriesData[x, 0, {1, 0, -1/2, 0, 1/24}, 0, 6, 2]",
+      ),
+      (
+        "Series[Sin[Sqrt[x]]/Sqrt[x],{x,0,2}]",
+        "SeriesData[x, 0, {1, 0, -1/6, 0, 1/120}, 0, 5, 2]",
+      ),
+      (
+        "Series[Tan[x],{x,Pi/2,3}]",
+        "SeriesData[x, Pi/2, {-1, 0, 1/3, 0, 1/45}, -1, 4, 1]",
+      ),
+      (
+        "Series[Cot[x],{x,Pi,3}]",
+        "SeriesData[x, Pi, {1, 0, -1/3, 0, -1/45}, -1, 4, 1]",
+      ),
+      (
+        "Series[Sec[x],{x,Pi/2,3}]",
+        "SeriesData[x, Pi/2, {-1, 0, -1/6, 0, -7/360}, -1, 4, 1]",
+      ),
+      (
+        "Series[Csc[x],{x,Pi,2}]",
+        "SeriesData[x, Pi, {-1, 0, -1/6}, -1, 3, 1]",
+      ),
+      (
+        "Series[1/Sin[x]^2,{x,Pi,2}]",
+        "SeriesData[x, Pi, {1, 0, 1/3, 0, 1/15}, -2, 3, 1]",
+      ),
+      (
+        "Series[Coth[x],{x,0,3}]",
+        "SeriesData[x, 0, {1, 0, 1/3, 0, -1/45}, -1, 4, 1]",
+      ),
+      (
+        "Series[ArcTan[x],{x,Infinity,3}]",
+        "SeriesData[x, Infinity, {Pi/2, -1, 0, 1/3}, 0, 4, 1]",
+      ),
+      (
+        "Series[ArcCot[x],{x,Infinity,3}]",
+        "SeriesData[x, Infinity, {1, 0, -1/3}, 1, 4, 1]",
+      ),
+      (
+        "Series[(1+1/x)^x,{x,Infinity,3}]",
+        "SeriesData[x, Infinity, {E, -1/2*E, (11*E)/24, (-7*E)/16}, 0, 4, 1]",
+      ),
+      (
+        "Series[x^(1/x),{x,Infinity,2}]",
+        "SeriesData[x, Infinity, {1, Log[x], Log[x]^2/2}, 0, 3, 1]",
+      ),
+      (
+        "Series[Tanh[x],{x,Infinity,2}]",
+        "Tanh[SeriesData[x, Infinity, {1}, -1, 3, 1]]",
+      ),
+      (
+        "Series[E^-x,{x,Infinity,2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]",
+      ),
+      (
+        "Series[ArcSin[x],{x,1,2}]",
+        "SeriesData[x, 1, {Pi/2, -((Sqrt[2]*Sqrt[1 - x])/Sqrt[-1 + x]), 0, Sqrt[1 - x]/(6*Sqrt[2]*Sqrt[-1 + x])}, 0, 5, 2]",
+      ),
+      (
+        "Series[ArcCos[x],{x,1,1}]",
+        "SeriesData[x, 1, {(Sqrt[2]*Sqrt[1 - x])/Sqrt[-1 + x]}, 1, 3, 2]",
+      ),
+      (
+        "Series[ArcSin[Sqrt[x]],{x,0,2}]",
+        "SeriesData[x, 0, {1, 0, 1/6}, 1, 5, 2]",
+      ),
+      (
+        "Series[ArcCosh[x],{x,1,1}]",
+        "SeriesData[x, 1, {Sqrt[2]}, 1, 3, 2]",
+      ),
+      ("Series[x^a,{x,0,2}]", "x^a"),
+      (
+        "Series[x^a (1+x),{x,0,2}]",
+        "x^a*SeriesData[x, 0, {1, 1}, 0, 3, 1]",
+      ),
+      (
+        "Series[x^a Sin[x],{x,0,3}]",
+        "x^a*SeriesData[x, 0, {1, 0, -1/6}, 1, 4, 1]",
+      ),
+      (
+        "Series[Sin[x]^a,{x,0,3}]",
+        "x^a*SeriesData[x, 0, {1, 0, -1/6*a}, 0, 4, 1]",
+      ),
+      (
+        "Series[(1+x)^a/x,{x,0,2}]",
+        "SeriesData[x, 0, {1, a, ((-1 + a)*a)/2, (a*(2 - 3*a + a^2))/6}, -1, 3, 1]",
+      ),
+      (
+        "Series[Gamma[x],{x,0,2}]",
+        "SeriesData[x, 0, {1, -EulerGamma, (6*EulerGamma^2 + Pi^2)/12, (-2*EulerGamma^3 - EulerGamma*Pi^2 + 2*PolyGamma[2, 1])/12}, -1, 3, 1]",
+      ),
+      (
+        "Series[Gamma[x],{x,-1,1}]",
+        "SeriesData[x, -1, {-1, -1 + EulerGamma, (-12 + 12*EulerGamma - 6*EulerGamma^2 - Pi^2)/12}, -1, 2, 1]",
+      ),
+      (
+        "Series[PolyGamma[0,x],{x,0,1}]",
+        "SeriesData[x, 0, {-1, -EulerGamma, Pi^2/6}, -1, 2, 1]",
+      ),
+      (
+        "Series[x^2 Sin[1/x],{x,0,3}]",
+        "SeriesData[x, 0, {1}, 2, 4, 1]*Sin[SeriesData[x, 0, {1}, -1, 4, 1]]",
+      ),
+      (
+        "Series[E^(1/x),{x,0,2}]",
+        "E^SeriesData[x, 0, {1}, -1, 3, 1]",
+      ),
+      (
+        "Series[(1+x)^n,{x,0,4}]",
+        "SeriesData[x, 0, {1, n, ((-1 + n)*n)/2, (n*(2 - 3*n + n^2))/6, (n*(-6 + 11*n - 6*n^2 + n^3))/24}, 0, 5, 1]",
+      ),
+      (
+        "Series[(1+a x)^n,{x,0,3}]",
+        "SeriesData[x, 0, {1, a*n, (a^2*(-1 + n)*n)/2, (a^3*n*(2 - 3*n + n^2))/6}, 0, 4, 1]",
+      ),
+      (
+        "Series[(1+x)^(n+1),{x,0,3}]",
+        "SeriesData[x, 0, {1, 1 + n, (n*(1 + n))/2, (n*(-1 + n^2))/6}, 0, 4, 1]",
+      ),
+      (
+        "Series[(a+x)^n,{x,0,3}]",
+        "SeriesData[x, 0, {a^n, a^(-1 + n)*n, (a^(-2 + n)*(-1 + n)*n)/2, (a^(-3 + n)*n*(2 - 3*n + n^2))/6}, 0, 4, 1]",
+      ),
+      (
+        "Series[1/(a+x)^n,{x,0,3}]",
+        "SeriesData[x, 0, {a^(-n), -(a^(-1 - n)*n), (a^(-2 - n)*n*(1 + n))/2, -1/6*(a^(-3 - n)*n*(2 + 3*n + n^2))}, 0, 4, 1]",
+      ),
+      (
+        "Series[(1-x)^(-n),{x,0,3}]",
+        "SeriesData[x, 0, {1, n, (n*(1 + n))/2, (n*(2 + 3*n + n^2))/6}, 0, 4, 1]",
+      ),
+      (
+        "Series[Gamma[1+x],{x,0,3}]",
+        "SeriesData[x, 0, {1, -EulerGamma, (6*EulerGamma^2 + Pi^2)/12, (-2*EulerGamma^3 - EulerGamma*Pi^2 + 2*PolyGamma[2, 1])/12}, 0, 4, 1]",
+      ),
+      (
+        "Series[Gamma[x],{x,1,3}]",
+        "SeriesData[x, 1, {1, -EulerGamma, (6*EulerGamma^2 + Pi^2)/12, (-2*EulerGamma^3 - EulerGamma*Pi^2 + 2*PolyGamma[2, 1])/12}, 0, 4, 1]",
+      ),
+      (
+        "Series[Cosh[Sqrt[x]],{x,0,2}]",
+        "SeriesData[x, 0, {1, 0, 1/2, 0, 1/24}, 0, 6, 2]",
+      ),
+      (
+        "Series[Cos[x^(1/3)],{x,0,2}]",
+        "SeriesData[x, 0, {1, 0, -1/2, 0, 1/24, 0, -1/720}, 0, 8, 3]",
+      ),
+      (
+        "Series[1+Cos[Sqrt[x]],{x,0,2}]",
+        "SeriesData[x, 0, {2, 0, -1/2, 0, 1/24}, 0, 6, 2]",
+      ),
+      (
+        "Series[Sqrt[a x+x^2],{x,0,2}]",
+        "SeriesData[x, 0, {Sqrt[a*x]/Sqrt[x], 0, Sqrt[a*x]/(2*a*Sqrt[x])}, 1, 5, 2]",
+      ),
+      (
+        "Series[Sqrt[-x],{x,0,2}]",
+        "SeriesData[x, 0, {Sqrt[-x]/Sqrt[x]}, 1, 5, 2]",
+      ),
+      (
+        "Series[Sqrt[x^3+x^4],{x,0,4}]",
+        "SeriesData[x, 0, {Sqrt[x^3]/x^(3/2), 0, Sqrt[x^3]/(2*x^(3/2)), 0, -1/8*Sqrt[x^3]/x^(3/2)}, 3, 9, 2]",
+      ),
+      (
+        "Series[(x^3+x^4)^(1/3),{x,0,4}]",
+        "SeriesData[x, 0, {(x^3)^(1/3)/x, (x^3)^(1/3)/(3*x), -1/9*(x^3)^(1/3)/x, (5*(x^3)^(1/3))/(81*x)}, 1, 5, 1]",
+      ),
+      (
+        "Series[Sqrt[1/x+1],{x,0,2}]",
+        "SeriesData[x, 0, {Sqrt[x^(-1)]*Sqrt[x], 0, (Sqrt[x^(-1)]*Sqrt[x])/2, 0, -1/8*(Sqrt[x^(-1)]*Sqrt[x])}, -1, 5, 2]",
+      ),
+      (
+        "Series[Log[a x],{x,0,2}]",
+        "SeriesData[x, 0, {Log[a*x]}, 0, 3, 1]",
+      ),
+      (
+        "Series[Log[-x],{x,0,2}]",
+        "SeriesData[x, 0, {Log[-x]}, 0, 3, 1]",
+      ),
+      (
+        "Series[Log[2 x+1],{x,Infinity,2}]",
+        "SeriesData[x, Infinity, {Log[2] + Log[x], 1/2, -1/8}, 0, 3, 1]",
+      ),
+      (
+        "Series[E^(2x),{x,Infinity,2}]",
+        "E^SeriesData[x, Infinity, {2}, -1, 3, 1]",
+      ),
+      (
+        "Series[E^(x) x^2,{x,Infinity,2}]",
+        "E^SeriesData[x, Infinity, {1}, -1, 3, 1]*SeriesData[x, Infinity, {1}, -2, 3, 1]",
+      ),
+      (
+        "Series[Sin[x],{x,Infinity,2}]",
+        "Sin[SeriesData[x, Infinity, {1}, -1, 3, 1]]",
+      ),
+      (
+        "Series[Sin[x]/x,{x,Infinity,2}]",
+        "SeriesData[x, Infinity, {1}, 1, 3, 1]*Sin[SeriesData[x, Infinity, {1}, -1, 3, 1]]",
+      ),
+      (
+        "Series[ArcTan[x^2],{x,Infinity,5}]",
+        "SeriesData[x, Infinity, {Pi/2, 0, -1}, 0, 6, 1]",
+      ),
+      (
+        "Series[ArcTan[-x],{x,Infinity,3}]",
+        "SeriesData[x, Infinity, {-1/2*Pi, 1, 0, -1/3}, 0, 4, 1]",
+      ),
+      (
+        "Series[x ArcTan[x],{x,Infinity,3}]",
+        "SeriesData[x, Infinity, {Pi/2, -1, 0, 1/3}, -1, 4, 1]",
+      ),
+      (
+        "Series[ArcTan[x],{x,-Infinity,3}]",
+        "SeriesData[x, -Infinity, {-1/2*Pi, -1, 0, 1/3}, 0, 4, 1]",
+      ),
+      (
+        "Series[1/x,{x,-Infinity,3}]",
+        "SeriesData[x, -Infinity, {1}, 1, 4, 1]",
+      ),
+      (
+        "Series[Tan[x]^2,{x,Pi/2,2}]",
+        "SeriesData[x, Pi/2, {1, 0, -2/3, 0, 1/15}, -2, 3, 1]",
+      ),
+      (
+        "Series[Gamma[x]^2,{x,0,1}]",
+        "SeriesData[x, 0, {1, -2*EulerGamma, (12*EulerGamma^2 + Pi^2)/6, (-4*EulerGamma^3 - EulerGamma*Pi^2 + PolyGamma[2, 1])/3}, -2, 2, 1]",
+      ),
+      (
+        "Series[PolyGamma[1,x],{x,0,1}]",
+        "SeriesData[x, 0, {1, 0, Pi^2/6, PolyGamma[2, 1]}, -2, 2, 1]",
+      ),
+      (
+        "Series[Zeta[1+x],{x,0,2}]",
+        "SeriesData[x, 0, {1, EulerGamma, -StieltjesGamma[1], StieltjesGamma[2]/2}, -1, 3, 1]",
+      ),
+      (
+        "Series[E^(x Log[x]),{x,0,2}]",
+        "SeriesData[x, 0, {1, Log[x], Log[x]^2/2}, 0, 3, 1]",
+      ),
+      (
+        "Series[x^(x^2),{x,0,4}]",
+        "SeriesData[x, 0, {1, 0, Log[x], 0, Log[x]^2/2}, 0, 5, 1]",
+      ),
+      (
+        "Series[x^(1/(x-1)),{x,1,2}]",
+        "SeriesData[x, 1, {E, -1/2*E, (11*E)/24}, 0, 3, 1]",
+      ),
+      (
+        "Series[Sqrt[x] Log[x],{x,0,2}]",
+        "SeriesData[x, 0, {Log[x]}, 1, 5, 2]",
+      ),
+      (
+        "Series[Sqrt[x+y^2],{x,0,2},{y,0,2}]",
+        "SeriesData[x, 0, {SeriesData[y, 0, {Sqrt[y^2]/y}, 1, 3, 1], SeriesData[y, 0, {y/(2*Sqrt[y^2])}, -1, 3, 1], SeriesData[y, 0, {-1/8*Sqrt[y^2]/y}, -3, 3, 1]}, 0, 3, 1]",
+      ),
+      (
+        "Normal[Series[Sqrt[Sin[x]],{x,0,3}]]",
+        "Sqrt[x] - x^(5/2)/12",
+      ),
+      (
+        "Series[Log[x+x^2],x->0]",
+        "SeriesData[x, 0, {Log[x]}, 0, 1, 1]",
+      ),
+      (
+        "Series[Sqrt[Sin[x]],x->0]",
+        "SeriesData[x, 0, {1}, 1, 3, 2]",
+      ),
+      (
+        "D[Series[Sqrt[Sin[x]],{x,0,3}],x]",
+        "SeriesData[x, 0, {1/2, 0, 0, 0, -5/24}, -1, 5, 2]",
+      ),
+      (
+        "Series[Sqrt[Sin[x]],{x,0,3}]^2",
+        "SeriesData[x, 0, {1, 0, 0, 0, -1/6}, 2, 8, 2]",
+      ),
+      (
+        "Series[x^x,{x,0,2}]",
+        "SeriesData[x, 0, {1, Log[x], Log[x]^2/2}, 0, 3, 1]",
+      ),
+      (
+        "Series[Cos[Sqrt[x]],{x,0,3}]",
+        "SeriesData[x, 0, {1, 0, -1/2, 0, 1/24, 0, -1/720}, 0, 8, 2]",
+      ),
+      (
+        "Series[Log[Sin[x]/x],{x,0,4}]",
+        "SeriesData[x, 0, {-1/6, 0, -1/180}, 2, 5, 1]",
+      ),
+      (
+        "Series[Tan[x],{x,Pi/2,2}]",
+        "SeriesData[x, Pi/2, {-1, 0, 1/3}, -1, 3, 1]",
+      ),
+      (
+        "Series[ArcSin[x],{x,1,1}]",
+        "SeriesData[x, 1, {Pi/2, -((Sqrt[2]*Sqrt[1 - x])/Sqrt[-1 + x])}, 0, 3, 2]",
+      ),
+      (
+        "Series[(1+1/x)^x,{x,Infinity,2}]",
+        "SeriesData[x, Infinity, {E, -1/2*E, (11*E)/24}, 0, 3, 1]",
+      ),
+      (
+        "Series[Sin[x]^x,{x,0,2}]",
+        "SeriesData[x, 0, {1, Log[x], Log[x]^2/2}, 0, 3, 1]",
+      ),
+      (
+        "Series[(1+x)^n,{x,0,3}]",
+        "SeriesData[x, 0, {1, n, ((-1 + n)*n)/2, (n*(2 - 3*n + n^2))/6}, 0, 4, 1]",
+      ),
+    ]);
+  }
 }

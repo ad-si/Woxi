@@ -23901,7 +23901,46 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(unevaluated("Series", args));
   }
-  let result = series_ast_impl(args)?;
+  // Fractional powers, poles and logarithms have no Taylor coefficients.
+  use crate::functions::series_structural::{
+    has_fractional_power, is_no_expansion, structural_series,
+  };
+  // (The expansion at infinity in terms of `1/x` runs through here too.)
+  let inner = matches!(args.get(1), Some(Expr::List(spec))
+    if matches!(spec.first(), Some(Expr::Identifier(var))
+      if var.ends_with("$inf")));
+  let structural = || match args.get(1) {
+    _ if inner => None,
+    Some(Expr::List(spec)) if args.len() == 2 => match spec.as_slice() {
+      [Expr::Identifier(var), center, Expr::Integer(order)] => {
+        structural_series(&args[0], var, center, *order)
+      }
+      _ => None,
+    },
+    _ => None,
+  };
+  let first = matches!(args.get(1), Some(Expr::List(spec))
+  if matches!(spec.as_slice(), [Expr::Identifier(var), center, _]
+    if is_infinity(center)
+      || is_negative_infinity(center)
+      || (has_fractional_power(&args[0], var)
+        && !crate::functions::math_ast::expr_contains_head(
+          &args[0], "BesselJ",
+        ))));
+  if first && let Some(result) = structural() {
+    return Ok(result);
+  }
+  let probed = crate::quietly(|| series_ast_impl(args));
+  if probed.as_ref().is_ok_and(is_no_expansion)
+    && let Some(result) = structural()
+  {
+    return Ok(result);
+  }
+  let result = if probed.as_ref().is_ok_and(|r| !is_no_expansion(r)) {
+    probed?
+  } else {
+    series_ast_impl(args)?
+  };
   // An expansion about Infinity whose coefficients still mention an infinite
   // quantity (`BesselJ[0, Infinity]`, `Derivative[0, 1][LegendreP][1/2,
   // Infinity]`) is a Taylor series taken at a point where the function has
@@ -23917,7 +23956,12 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(unevaluated("Series", args));
   }
-  Ok(result)
+  Ok(crate::functions::series_structural::with_presentable_coefficients(result))
+}
+
+/// [`series_ast`] by the Taylor formula and the special cases alone.
+pub fn taylor_series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  series_ast_impl(args)
 }
 
 /// True when `e` contains `Infinity`, `ComplexInfinity`, `Indeterminate` or a
