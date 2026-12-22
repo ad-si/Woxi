@@ -36715,3 +36715,64 @@ mod nintegrate_peak_in_two_dimensions {
     }
   }
 }
+
+mod nintegrate_singular_points {
+  use super::*;
+
+  #[test]
+  fn integrable_singularities() {
+    for (code, exact) in [
+      (
+        "NIntegrate[(x^2 + y^2)^(-7/8), {x, 0, 1}, {y, 0, 1}]",
+        "6.46050087063384",
+      ),
+      (
+        "NIntegrate[(x^2 + y^2)^(-7/8), {y, 0, 1}, {x, 0, 1}]",
+        "6.46050087063384",
+      ),
+      (
+        "NIntegrate[(x^2 + y^2)^(-19/20), {x, 0, 1}, {y, 0, 1}]",
+        "15.8825639434633",
+      ),
+      (
+        "NIntegrate[(x^2 + y^2)^(-3/4), {x, 0, 1}, {y, 0, 1}]",
+        "3.32358486472375",
+      ),
+      // Inside the region, and away from the origin.
+      (
+        "NIntegrate[(x^2 + y^2)^(-7/8), {x, -1, 1}, {y, -1, 1}]",
+        "25.8420034825354",
+      ),
+      (
+        "NIntegrate[((x - 0.3)^2 + (y - 1/3)^2)^(-7/8), {x, -0.7, 1.3}, {y, -2/3, 4/3}]",
+        "25.8420034825354",
+      ),
+      (
+        "NIntegrate[1/Sqrt[x^2 + y^2] + 1/Sqrt[(x - 1)^2 + y^2], {x, 0, 1}, {y, 0, 1}]",
+        "4 ArcSinh[1.]",
+      ),
+      (
+        "NIntegrate[Log[x^2 + y^2], {x, 0, 1}, {y, 0, 1}]",
+        "Log[2.] - 3 + Pi/2",
+      ),
+      // The integral over the ball inside plus the rest is not needed: the
+      // cube is six pyramids, 6 Integrate[1/(1 + s^2 + t^2)] over (0, 1)^2/2.
+      (
+        "NIntegrate[1/(x^2 + y^2 + z^2), {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+        "3 NIntegrate[1/(1 + s^2 + t^2), {s, 0, 1}, {t, 0, 1}]",
+      ),
+      // A range that is not a box.
+      (
+        "Quiet[NIntegrate[(x^2 + y^2)^(-7/8), {x, 0, 1}, {y, 0, x}]]",
+        "6.46050087063384/2",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("Abs[{code} - ({exact})] < 10^-7")).unwrap(),
+        "True",
+        "{code}"
+      );
+    }
+  }
+}

@@ -26419,6 +26419,13 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && !matches!(&integrand0, Expr::List(_))
         && !may_have_kinks(&integrand0)
     });
+    if let Some((vars, lo, hi)) = &fixed_box
+      && let Some(v) = crate::functions::nintegrate_singular_point::integral_with_singular_points(
+        &integrand0, vars, lo, hi,
+      )
+    {
+      return Ok(Expr::Real(v));
+    }
     if options.is_empty()
       && max_points.is_none()
       && let Some(v) = nintegrate_box_cubature(
@@ -26515,6 +26522,12 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       });
     }
     let inner_eval = |x: f64| -> Option<f64> {
+      // The square of such an `x` underflows to 0 and moves a singularity of
+      // `(x^2 + y^2)^p` into the inner range, which then diverges. So little
+      // of the outer range cannot hold a part of the integral.
+      if x != 0.0 && x.abs() < 1e-150 {
+        return Some(0.0);
+      }
       let x_expr = Expr::Real(x);
       let mut inner_args: Vec<Expr> =
         Vec::with_capacity(1 + inner_ranges.len() + options.len());
