@@ -1980,42 +1980,136 @@ fn au_quantity(v: f64) -> Expr {
 // Knowledgebase measurements are separate from the secular J2000 orbital
 // elements used by the two-body ephemeris above. Preserve their precision
 // instead of replacing them with the ephemeris's machine approximations.
-const ORBITAL_ENTITY_PROPERTIES: &[(&str, &str, &str, &str, f64)] = &[
-  ("Planet", "Mars", "Eccentricity", "0.09341233", 8.0),
-  (
-    "Planet",
-    "Mars",
+///
+/// The periods are the sidereal ones; Kepler's third law with the mean
+/// semi-major axis of the elements above is 0.3% off for the outer planets.
+struct OrbitalProperty {
+  body: (&'static str, &'static str),
+  property: &'static str,
+  digits: &'static str,
+  precision: f64,
+  /// Empty for a plain number.
+  unit: &'static str,
+}
+
+const fn orbital_property(
+  body: (&'static str, &'static str),
+  property: &'static str,
+  digits: &'static str,
+  precision: f64,
+  unit: &'static str,
+) -> OrbitalProperty {
+  OrbitalProperty {
+    body,
+    property,
+    digits,
+    precision,
+    unit,
+  }
+}
+
+const ORBITAL_ENTITY_PROPERTIES: &[OrbitalProperty] = &[
+  orbital_property(("Planet", "Mars"), "Eccentricity", "0.09341233", 8.0, ""),
+  orbital_property(
+    ("Planet", "Mars"),
     "SemimajorAxis",
     "1.5236623099083345189",
     8.99956592252068,
+    "AstronomicalUnit",
   ),
-  (
-    "MinorPlanet",
-    "Ceres",
+  orbital_property(
+    ("MinorPlanet", "Ceres"),
     "SemimajorAxis",
     "2.7666197369118376039998152928255223797",
     11.523565137563514,
+    "AstronomicalUnit",
+  ),
+  orbital_property(
+    ("Planet", "Mercury"),
+    "OrbitPeriod",
+    "87.9692571749999999962",
+    7.0,
+    "Days",
+  ),
+  orbital_property(
+    ("Planet", "Venus"),
+    "OrbitPeriod",
+    "224.7007992150000000002",
+    8.0,
+    "Days",
+  ),
+  orbital_property(
+    ("Planet", "Earth"),
+    "OrbitPeriod",
+    "365.2563553499999999961",
+    8.0,
+    "Days",
+  ),
+  orbital_property(
+    ("Planet", "Mars"),
+    "OrbitPeriod",
+    "1.8808476",
+    8.0,
+    "JulianYears",
+  ),
+  orbital_property(
+    ("Planet", "Jupiter"),
+    "OrbitPeriod",
+    "11.862615",
+    8.0,
+    "JulianYears",
+  ),
+  orbital_property(
+    ("Planet", "Saturn"),
+    "OrbitPeriod",
+    "29.447498",
+    8.0,
+    "JulianYears",
+  ),
+  orbital_property(
+    ("Planet", "Uranus"),
+    "OrbitPeriod",
+    "84.016846",
+    8.0,
+    "JulianYears",
+  ),
+  orbital_property(
+    ("Planet", "Neptune"),
+    "OrbitPeriod",
+    "164.79132",
+    8.0,
+    "JulianYears",
+  ),
+  orbital_property(
+    ("MinorPlanet", "Ceres"),
+    "OrbitPeriod",
+    "4.6018494711903597422",
+    4.9999998626640485,
+    "JulianYears",
   ),
 ];
 
+/// Period of a massless body at 1 AU from the Sun, in days.
+const GAUSSIAN_YEAR_DAYS: f64 = 365.256_898_3;
+
 /// Orbital properties of `Entity["Planet", name]` and
 /// `Entity["MinorPlanet", name]`: `"SemimajorAxis"`, `"Eccentricity"`,
-/// `"OrbitPeriod"` (Kepler's third law) and, for the major planets,
+/// `"OrbitPeriod"` and, for the major planets,
 /// `"HelioCoordinates"` (the two-body position now, in AU).
 pub fn solar_system_body_property(
   type_name: &str,
   name: &str,
   property: &str,
 ) -> Option<Expr> {
-  if let Some((_, _, _, digits, precision)) = ORBITAL_ENTITY_PROPERTIES
+  if let Some(known) = ORBITAL_ENTITY_PROPERTIES
     .iter()
-    .find(|(t, n, p, _, _)| *t == type_name && *n == name && *p == property)
+    .find(|p| p.body == (type_name, name) && p.property == property)
   {
-    let value = Expr::BigFloat((*digits).to_string(), *precision);
-    return Some(if property == "SemimajorAxis" {
-      call("Quantity", vec![value, str_expr("AstronomicalUnit")])
-    } else {
+    let value = Expr::BigFloat(known.digits.to_string(), known.precision);
+    return Some(if known.unit.is_empty() {
       value
+    } else {
+      call("Quantity", vec![value, str_expr(known.unit)])
     });
   }
   let (a, e) = match type_name {
@@ -2032,9 +2126,13 @@ pub fn solar_system_body_property(
   match property {
     "SemimajorAxis" => Some(au_quantity(a)),
     "Eccentricity" => Some(Expr::Real(e)),
+    // For a body of negligible mass, by Kepler's third law.
     "OrbitPeriod" => Some(call(
       "Quantity",
-      vec![Expr::Real(a.powf(1.5)), str_expr("Years")],
+      vec![
+        Expr::Real(a.powf(1.5) * GAUSSIAN_YEAR_DAYS / 365.25),
+        str_expr("JulianYears"),
+      ],
     )),
     "HelioCoordinates" => {
       let planet = planet_by_name(name)?;

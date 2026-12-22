@@ -404,13 +404,24 @@ mod geo_location {
       .unwrap(),
       "Quantity[2.7666197369118376039998152928255223797`11.523565137563514, AstronomicalUnit]"
     );
-    // Kepler's third law gives the period in years.
+    for (planet, period) in [
+      ("Mercury", "87.9692571749999999962`7., Days"),
+      ("Earth", "365.2563553499999999961`8., Days"),
+      ("Mars", "1.8808476`8., JulianYears"),
+      ("Jupiter", "11.862615`8., JulianYears"),
+      ("Saturn", "29.447498`8., JulianYears"),
+      ("Uranus", "84.016846`8., JulianYears"),
+      ("Neptune", "164.79132`8., JulianYears"),
+    ] {
+      assert_eq!(
+        interpret(&format!(r#"Entity["Planet", "{planet}"]["OrbitPeriod"]"#))
+          .unwrap(),
+        format!("Quantity[{period}]")
+      );
+    }
     assert_eq!(
-      interpret(
-        r#"Round[QuantityMagnitude[Entity["Planet", "Jupiter"]["OrbitPeriod"], "Years"], 0.1]"#
-      )
-      .unwrap(),
-      "11.9"
+      interpret(r#"UnitConvert[Quantity[1, "JulianYears"], "Days"]"#).unwrap(),
+      "Quantity[1461/4, Days]"
     );
     assert_eq!(
       interpret(r#"Length[Entity["Planet", "Earth"]["HelioCoordinates"]]"#)

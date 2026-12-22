@@ -523,6 +523,11 @@ fn get_unit_info(name: &str) -> Option<UnitInfo> {
       dimensions: dims(&[(Time, 1)]),
       to_si: (31_536_000, 1),
     },
+    // 1 Julian year = 365.25 days.
+    "JulianYears" | "JulianYear" => UnitInfo {
+      dimensions: dims(&[(Time, 1)]),
+      to_si: (31_557_600, 1),
+    },
     // 1 fortnight = 14 days = 1209600 s.
     "Fortnights" | "Fortnight" => UnitInfo {
       dimensions: dims(&[(Time, 1)]),
