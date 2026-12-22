@@ -327,14 +327,10 @@ pub fn guard_string_subject(
   Some(Ok(unevaluated(name, args)))
 }
 
-/// A string function given a pattern that is no string pattern (`f[x]`,
-/// `5 | "a"`, `_String`, a bare symbol) reports `StringExpression::invld`
-/// and stays unevaluated, rather than matching nothing.
-pub fn guard_string_pattern(
-  name: &str,
-  args: &[Expr],
-) -> Option<Result<Expr, InterpreterError>> {
-  if !matches!(
+/// Whether `name` takes a string pattern (or rules of them) as its second
+/// argument.
+fn takes_string_pattern(name: &str) -> bool {
+  matches!(
     name,
     "StringMatchQ"
       | "StringCases"
@@ -349,7 +345,210 @@ pub fn guard_string_pattern(
       | "StringReplace"
       | "StringReplaceList"
       | "StringTrim"
-  ) {
+  )
+}
+
+/// Whether a `PatternTest` test is one the regular expressions know as a
+/// character class.
+fn is_character_class_test(test: &Expr) -> bool {
+  match test {
+    Expr::Identifier(t) => matches!(
+      t.as_str(),
+      "LetterQ" | "DigitQ" | "UpperCaseQ" | "LowerCaseQ"
+    ),
+    // What `resolve_character_tests` makes of any other test.
+    Expr::FunctionCall { name, args } if name == "StringMatchQ" => {
+      matches!(args.as_slice(), [Expr::FunctionCall { name, args }]
+        if name == "RegularExpression"
+          && matches!(args.as_slice(), [Expr::String(class)]
+            if class.starts_with("(?-i:[") || class == "[^\\s\\S]"))
+    }
+    _ => false,
+  }
+}
+
+/// A string-pattern call with every test that is no known character class
+/// (`_?(# == "a" &)`) decided. A test applies to one character at a time,
+/// so it stands for the class of the subject's characters that pass it.
+/// `None` when the pattern holds no such test.
+pub fn resolve_character_tests(
+  name: &str,
+  args: &[Expr],
+) -> Result<Option<Vec<Expr>>, InterpreterError> {
+  fn has_test(e: &Expr) -> bool {
+    match e {
+      Expr::PatternTest {
+        head: None, test, ..
+      } => !is_character_class_test(test),
+      Expr::FunctionCall { name, .. } if name == "PatternTest" => true,
+      Expr::FunctionCall { args, .. } => args.iter().any(has_test),
+      Expr::List(items) => items.iter().any(has_test),
+      Expr::BinaryOp { left, right, .. } => has_test(left) || has_test(right),
+      Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+        has_test(pattern)
+      }
+      _ => false,
+    }
+  }
+  fn characters(e: &Expr, out: &mut Vec<char>) {
+    match e {
+      Expr::String(s) => out.extend(s.chars()),
+      Expr::List(items) => items.iter().for_each(|i| characters(i, out)),
+      _ => {}
+    }
+  }
+  fn passes(test: &Expr, c: char) -> Result<bool, InterpreterError> {
+    let test = crate::evaluator::evaluate_expr_to_expr(test)?;
+    let passed = crate::functions::list_helpers_ast::apply_func_ast(
+      &test,
+      &Expr::String(c.to_string()),
+    )?;
+    Ok(matches!(&passed, Expr::Identifier(t) if t == "True"))
+  }
+  /// The blank `name_` (`name__`, …) over the given characters.
+  fn blank_over(name: &str, blank_type: u8, chars: &[char]) -> Expr {
+    // Letter case is the test's business, not that of IgnoreCase.
+    let class = if chars.is_empty() {
+      "[^\\s\\S]".to_string()
+    } else {
+      let class: String = chars
+        .iter()
+        .map(|c| format!("\\x{{{:X}}}", *c as u32))
+        .collect();
+      format!("(?-i:[{class}])")
+    };
+    Expr::PatternTest {
+      name: name.to_string(),
+      head: None,
+      blank_type,
+      test: Box::new(call1(
+        "StringMatchQ",
+        call1("RegularExpression", Expr::String(class)),
+      )),
+    }
+  }
+  /// `inner ? test` for a pattern other than a blank: alternatives are
+  /// tested one by one, a literal character by character.
+  fn resolve_tested(
+    inner: &Expr,
+    test: &Expr,
+    chars: &[char],
+  ) -> Result<Expr, InterpreterError> {
+    let each = |items: &[Expr]| {
+      items
+        .iter()
+        .map(|i| resolve_tested(i, test, chars))
+        .collect::<Result<Vec<_>, _>>()
+    };
+    Ok(match inner {
+      Expr::String(s) => {
+        for c in s.chars() {
+          if !passes(test, c)? {
+            return Ok(blank_over("", 1, &[]));
+          }
+        }
+        inner.clone()
+      }
+      Expr::List(items) => Expr::List(each(items)?.into()),
+      Expr::FunctionCall { name, args } if name == "Alternatives" => {
+        call(name, each(args)?)
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Alternatives,
+        left,
+        right,
+      } => Expr::BinaryOp {
+        op: BinaryOperator::Alternatives,
+        left: Box::new(resolve_tested(left, test, chars)?),
+        right: Box::new(resolve_tested(right, test, chars)?),
+      },
+      Expr::Identifier(_) => {
+        let mut kept = Vec::new();
+        for &c in chars {
+          let matched =
+            string_match_q_ast(&[Expr::String(c.to_string()), inner.clone()])?;
+          if matches!(&matched, Expr::Identifier(t) if t == "True")
+            && passes(test, c)?
+          {
+            kept.push(c);
+          }
+        }
+        blank_over("", 1, &kept)
+      }
+      other => call("PatternTest", vec![other.clone(), test.clone()]),
+    })
+  }
+  fn resolve(e: &Expr, chars: &[char]) -> Result<Expr, InterpreterError> {
+    let all = |items: &[Expr]| {
+      items
+        .iter()
+        .map(|i| resolve(i, chars))
+        .collect::<Result<Vec<_>, _>>()
+    };
+    Ok(match e {
+      Expr::PatternTest {
+        name,
+        head: None,
+        blank_type,
+        test,
+      } if !is_character_class_test(test) => {
+        let mut kept = Vec::new();
+        for &c in chars {
+          if passes(test, c)? {
+            kept.push(c);
+          }
+        }
+        blank_over(name, *blank_type, &kept)
+      }
+      Expr::FunctionCall { name, args }
+        if name == "PatternTest" && args.len() == 2 =>
+      {
+        resolve_tested(&args[0], &args[1], chars)?
+      }
+      Expr::FunctionCall { name, args } => call(name, all(args)?),
+      Expr::List(items) => Expr::List(all(items)?.into()),
+      Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+        op: *op,
+        left: Box::new(resolve(left, chars)?),
+        right: Box::new(resolve(right, chars)?),
+      },
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => Expr::Rule {
+        pattern: Box::new(resolve(pattern, chars)?),
+        replacement: replacement.clone(),
+      },
+      Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } => Expr::RuleDelayed {
+        pattern: Box::new(resolve(pattern, chars)?),
+        replacement: replacement.clone(),
+      },
+      other => other.clone(),
+    })
+  }
+  if !takes_string_pattern(name) || args.len() < 2 || !has_test(&args[1]) {
+    return Ok(None);
+  }
+  let mut chars = Vec::new();
+  characters(&args[0], &mut chars);
+  let mut seen = std::collections::HashSet::new();
+  chars.retain(|c| seen.insert(*c));
+  let mut resolved = args.to_vec();
+  resolved[1] = resolve(&args[1], &chars)?;
+  Ok(Some(resolved))
+}
+
+/// A string function given a pattern that is no string pattern (`f[x]`,
+/// `5 | "a"`, `_String`, a bare symbol) reports `StringExpression::invld`
+/// and stays unevaluated, rather than matching nothing.
+pub fn guard_string_pattern(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  if !takes_string_pattern(name) {
     return None;
   }
   let pattern = args.get(1)?;
@@ -2830,6 +3029,69 @@ pub fn string_repeat_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// StringTrim[s] or StringTrim[s, patt] - trim whitespace or pattern
+/// Whether a string pattern holds a `Condition`.
+fn pattern_has_condition(pattern: &Expr) -> bool {
+  match pattern {
+    Expr::FunctionCall { name, args } => {
+      name == "Condition" || args.iter().any(pattern_has_condition)
+    }
+    Expr::List(items) => items.iter().any(pattern_has_condition),
+    Expr::BinaryOp { left, right, .. } => {
+      pattern_has_condition(left) || pattern_has_condition(right)
+    }
+    _ => false,
+  }
+}
+
+/// A `StringTrim` pattern with every condition decided on its own: the
+/// pattern it guards where the test is True, `None` where nothing matches.
+fn resolve_trim_conditions(
+  pattern: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let alternatives = |items: &[Expr]| -> Result<Vec<Expr>, InterpreterError> {
+    let mut kept = Vec::with_capacity(items.len());
+    for item in items {
+      kept.extend(resolve_trim_conditions(item)?);
+    }
+    Ok(kept)
+  };
+  match pattern {
+    Expr::FunctionCall { name, args }
+      if name == "Condition" && args.len() == 2 =>
+    {
+      let test = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
+      if matches!(&test, Expr::Identifier(s) if s == "True") {
+        resolve_trim_conditions(&args[0])
+      } else {
+        Ok(None)
+      }
+    }
+    Expr::List(items) => Ok(Some(Expr::List(alternatives(items)?.into()))),
+    Expr::FunctionCall { name, args } if name == "Alternatives" => {
+      Ok(Some(Expr::List(alternatives(args)?.into())))
+    }
+    Expr::FunctionCall { name, args } => {
+      let kept = alternatives(args)?;
+      Ok((kept.len() == args.len()).then(|| call(name, kept)))
+    }
+    Expr::BinaryOp { op, left, right } => {
+      let (l, r) = (
+        resolve_trim_conditions(left)?,
+        resolve_trim_conditions(right)?,
+      );
+      if matches!(op, BinaryOperator::Alternatives) {
+        return Ok(Some(Expr::List(l.into_iter().chain(r).collect())));
+      }
+      Ok(l.zip(r).map(|(l, r)| Expr::BinaryOp {
+        op: *op,
+        left: Box::new(l),
+        right: Box::new(r),
+      }))
+    }
+    other => Ok(Some(other.clone())),
+  }
+}
+
 pub fn string_trim_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -2849,6 +3111,17 @@ pub fn string_trim_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(results?.into()));
   }
   let s = expr_to_str(&args[0]);
+
+  // A condition is tested without the pattern's variables, as wolframscript
+  // does: `x_ /; True` is `x_`, `x_ /; x == "a"` matches nothing.
+  if let Some(pattern) = args.get(1)
+    && pattern_has_condition(pattern)
+  {
+    return match resolve_trim_conditions(pattern)? {
+      Some(pattern) => string_trim_ast(&[args[0].clone(), pattern]),
+      None => Ok(str_expr(&s)),
+    };
+  }
 
   if args.len() == 1 {
     Ok(str_expr(s.trim()))
@@ -2893,8 +3166,52 @@ pub fn string_trim_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     Ok(Expr::String(trimmed))
   } else {
-    // Unrecognized pattern: return unevaluated
-    Ok(unevaluated("StringTrim", args))
+    // A pattern no regular expression expresses (`x_?test`): the longest
+    // match at the start, then the longest one that ends the rest.
+    let matches = |text: &str| -> Result<Option<Vec<(i128, i128)>>, _> {
+      let positions = string_position_ast(&[
+        str_expr(text),
+        args[1].clone(),
+        Expr::Rule {
+          pattern: Box::new(id_expr("Overlaps")),
+          replacement: Box::new(id_expr("All")),
+        },
+      ])?;
+      let Expr::List(positions) = &positions else {
+        return Ok::<Option<Vec<(i128, i128)>>, InterpreterError>(None);
+      };
+      Ok(
+        positions
+          .iter()
+          .map(|p| match p {
+            Expr::List(ends) => match ends.as_slice() {
+              [Expr::Integer(a), Expr::Integer(b)] => Some((*a, *b)),
+              _ => None,
+            },
+            _ => None,
+          })
+          .collect(),
+      )
+    };
+    let Some(found) = matches(&s)? else {
+      return Ok(unevaluated("StringTrim", args));
+    };
+    let head = found
+      .iter()
+      .filter(|(from, _)| *from == 1)
+      .map(|(_, to)| *to)
+      .max()
+      .unwrap_or(0);
+    let rest: String = s.chars().skip(head.max(0) as usize).collect();
+    let len = rest.chars().count() as i128;
+    let tail = matches(&rest)?
+      .unwrap_or_default()
+      .iter()
+      .filter(|(from, to)| *to == len && from <= to)
+      .map(|(from, _)| *from)
+      .min()
+      .unwrap_or(len + 1);
+    Ok(Expr::String(rest.chars().take(tail as usize - 1).collect()))
   }
 }
 
@@ -3783,6 +4100,20 @@ fn string_pattern_to_regex_inner(
           "LowerCaseQ" => "[a-z\\p{Ll}]",
           _ => return None,
         },
+        // The characters `resolve_character_tests` found to pass.
+        Expr::FunctionCall { name, args } if name == "StringMatchQ" => {
+          match args.as_slice() {
+            [Expr::FunctionCall { name, args }]
+              if name == "RegularExpression" =>
+            {
+              match args.as_slice() {
+                [Expr::String(class)] => class.as_str(),
+                _ => return None,
+              }
+            }
+            _ => return None,
+          }
+        }
         _ => return None,
       };
       let inner = match blank_type {

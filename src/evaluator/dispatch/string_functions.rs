@@ -5,6 +5,25 @@ pub fn dispatch_string_functions(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  match crate::functions::string_ast::resolve_character_tests(name, args) {
+    Ok(None) => dispatch_resolved(name, args),
+    // A call left as it is shows the pattern as written.
+    Ok(Some(resolved)) => Some(dispatch_resolved(name, &resolved)?.map(
+      |value| match &value {
+        Expr::FunctionCall { name: head, .. } if head == name => {
+          unevaluated(name, args)
+        }
+        _ => value,
+      },
+    )),
+    Err(e) => Some(Err(e)),
+  }
+}
+
+fn dispatch_resolved(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
   // String functions accept BioSequence objects in place of strings.
   if let Some(result) =
     crate::functions::biosequence::dispatch_biosequence_string(name, args)

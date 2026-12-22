@@ -132,6 +132,157 @@ mod fuzz_regressions {
   }
 
   #[test]
+  fn map_at_the_head_and_string_trim_conditions() {
+    same(&[
+      (
+        r#"StringTrim["Hello World", x_ /; x == "a"]"#,
+        r#""Hello World""#,
+      ),
+      (
+        r#"StringTrim["aaHello Worlda", x_ /; x == "a"]"#,
+        r#""aaHello Worlda""#,
+      ),
+      ("MapAt[f, {}, -1]", "f[List][]"),
+      ("MapAt[f, {a}, -2]", "f[List][a]"),
+      ("MapAt[f, {a,b}, -3]", "f[List][a, b]"),
+      (r#"StringTrim["aab", x_ /; True]"#, r#""a""#),
+      (r#"StringTrim["aab", (x_ /; x == "a")..]"#, r#""aab""#),
+      (r#"StringTrim["aab", x:"a" /; True]"#, r#""ab""#),
+      (r#"StringTrim["aab", x_?(#=="a"&)]"#, r#""ab""#),
+      (r#"StringTrim["aab", "a"~~(x_ /; x=="a")]"#, r#""aab""#),
+      (r#"StringTrim["aab", {x_ /; x == "a","b"}]"#, r#""aa""#),
+      (r#"MapAt[f, <|"a"->1,"b"->2|>, -3]"#, "f[Association][1, 2]"),
+      (r#"MapAt[f, <|"a"->1,"b"->2|>, 0]"#, "f[Association][1, 2]"),
+    ]);
+  }
+
+  #[test]
+  fn string_pattern_tests_apply_to_each_character() {
+    same(&[
+      (r#"StringCases["aab", x_?(#=="a"&)]"#, r#"{"a", "a"}"#),
+      (r#"StringCases["aab", _?(#=="a"&)]"#, r#"{"a", "a"}"#),
+      (r#"StringCases["aab", x__?(#=="a"&)]"#, r#"{"aa"}"#),
+      (r#"StringMatchQ["aab", __?(MemberQ[{"a","b"},#]&)]"#, "True"),
+      (r#"StringSplit["a1b2c",_?(#=="1"&)]"#, r#"{"a", "b2c"}"#),
+      (r#"StringCases["a1b2c",_?(#=="1"&)~~_]"#, r#"{"1b"}"#),
+      (r#"StringReplace["aab", _?(#=="a"&)->"z"]"#, r#""zzb""#),
+      (
+        r#"StringReplace["aab", x_?(#=="a"&):>x<>"z"]"#,
+        r#""azazb""#,
+      ),
+      (r#"StringPosition["aab", _?(#=="a"&)]"#, "{{1, 1}, {2, 2}}"),
+      (
+        r#"StringPosition["aab", x_?(#=="a"&), Overlaps->All]"#,
+        "{{1, 1}, {2, 2}}",
+      ),
+      (r#"StringCount["aab", _?(#=="a"&)]"#, "2"),
+      (r#"StringContainsQ["aab", _?(#=="b"&)]"#, "True"),
+      (r#"StringEndsQ["aab", _?(#=="b"&)]"#, "True"),
+      (r#"StringDelete["aab", _?(#=="a"&)]"#, r#""b""#),
+      (
+        r#"StringCases["a1b22", _?(ToCharacterCode[#][[1]]>97&)..]"#,
+        r#"{"b"}"#,
+      ),
+      (r#"StringCases["abc", _?(True&)]"#, r#"{"a", "b", "c"}"#),
+      (r#"StringTrim["aab", __?(#=="a"&)]"#, r#""b""#),
+      (r#"StringCases["aab", x:(_?(#=="a"&))]"#, r#"{"a", "a"}"#),
+      (r#"StringCases["aab", x:_?(#=="a"&)]"#, r#"{"a", "a"}"#),
+      (
+        r#"StringCases["aab", x:_?(#=="a"&):>f[x]]"#,
+        r#"{f["a"], f["a"]}"#,
+      ),
+      (r#"StringCases["aab", ("a"|"b")?(#=="b"&)]"#, r#"{"b"}"#),
+      (
+        r#"StringCases["abcab", {_?(#=="a"&),"c"}]"#,
+        r#"{"a", "c", "a"}"#,
+      ),
+      (
+        r#"StringCases["a1", _?(NumberQ[ToExpression[#]]&)]"#,
+        r#"{"1"}"#,
+      ),
+      (
+        r#"StringCases[{"aab","b"}, _?(#=="b"&)]"#,
+        r#"{{"b"}, {"b"}}"#,
+      ),
+      (
+        r#"StringCases["aab", _?(MemberQ[{"a","b"},#]&)]"#,
+        r#"{"a", "a", "b"}"#,
+      ),
+      (
+        r#"StringCases["aab", _?(MemberQ[{"a","c"},#]&)]"#,
+        r#"{"a", "a"}"#,
+      ),
+      (
+        r#"f1[c_]:=MemberQ[{"a"},c];StringCases["aab", _?f1]"#,
+        r#"{"a", "a"}"#,
+      ),
+      (r#"StringCases["aab", _?(#==="a"&)]"#, r#"{"a", "a"}"#),
+      (
+        r#"StringCases["aab", _?(Function[c,c==="a"])]"#,
+        r#"{"a", "a"}"#,
+      ),
+      (
+        r#"StringCases["aab", _?(StringMatchQ[#,"a"]&)]"#,
+        r#"{"a", "a"}"#,
+      ),
+      (
+        r#"StringCases["aab", _?(StringMatchQ["a"])]"#,
+        r#"{"a", "a"}"#,
+      ),
+      (r#"StringCases["aab", _?(MatchQ["a"])]"#, r#"{"a", "a"}"#),
+      (r#"StringCases["aab", _?(MatchQ[#,"a"]&)]"#, r#"{"a", "a"}"#),
+      (r#"StringMatchQ["aab", __?(#==="a"||#==="b"&)]"#, "True"),
+      (
+        r#"StringReplace["a1 b", _?(!LetterQ[#]&)->"-"]"#,
+        r#""a--b""#,
+      ),
+      (
+        r#"StringCases["aab", _?(If[#=="a",True,False]&)]"#,
+        r#"{"a", "a"}"#,
+      ),
+      (
+        r#"StringCases["a1b", _?(StringMatchQ[#,DigitCharacter]&)]"#,
+        r#"{"1"}"#,
+      ),
+      (r#"StringCases["aab", _?(FreeQ[#,"a"]&)]"#, r#"{"b"}"#),
+      (r#"StringCases["aab", _?(StringQ)]"#, r#"{"a", "a", "b"}"#),
+      (
+        r#"StringCases["aab", _?(StringQ[#]&)]"#,
+        r#"{"a", "a", "b"}"#,
+      ),
+      (
+        r#"StringCases["aab", _?(StringLength[#]==1&)]"#,
+        r#"{"a", "a", "b"}"#,
+      ),
+      (r#"StringCases["abc", "ab"?(True&)]"#, r#"{"ab"}"#),
+      (
+        r#"StringCases["a1b22", (DigitCharacter)?(#=="2"&)]"#,
+        r#"{"2", "2"}"#,
+      ),
+      (r#"StringCases["a1b22", ({"a","b"})?(#=="a"&)]"#, r#"{"a"}"#),
+    ]);
+  }
+
+  #[test]
+  fn invalid_iterators_and_positions_report() {
+    reports(
+      "Table[i, {3, i}]",
+      "Table[i, {3, i}]",
+      &["Table::itraw: Raw object 3 cannot be used as an iterator."],
+    );
+    reports(
+      "MapAt[f, <|\"a\" -> 1|>, 5]",
+      "MapAt[f, <|a -> 1|>, 5]",
+      &["MapAt::partw: Part {5} of <|a -> 1|> does not exist."],
+    );
+    reports(
+      "MapAt[f, <|\"a\" -> 1|>, \"z\"]",
+      "MapAt[f, <|a -> 1|>, z]",
+      &["MapAt::partw: Part {z} of <|a -> 1|> does not exist."],
+    );
+  }
+
+  #[test]
   fn a_zero_step_reports_the_division() {
     for head in ["Sum", "Product"] {
       clear_state();

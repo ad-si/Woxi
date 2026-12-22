@@ -811,14 +811,18 @@ fn map_at_rebuilt(
     && let Some(n) = expr_to_i128(pos_spec)
   {
     let len = pairs.len() as i128;
-    let idx = if n < 0 {
-      (len + n) as usize
-    } else {
-      (n - 1) as usize
-    };
-    if idx >= pairs.len() {
+    if n == 0 || n == -len - 1 {
+      return Ok(Expr::CurriedCall {
+        func: Box::new(apply_func_ast(func, &id_expr("Association"))?),
+        args: pairs.iter().map(|(_, v)| v.clone()).collect(),
+      });
+    }
+    let idx = if n < 0 { len + n } else { n - 1 };
+    if !(0..len).contains(&idx) {
+      partw(&[n]);
       return Ok(unevaluated());
     }
+    let idx = idx as usize;
     let mut new_pairs = pairs.clone();
     let new_value = apply_func_ast(func, &new_pairs[idx].1)?;
     new_pairs[idx].1 = new_value;
@@ -846,10 +850,19 @@ fn map_at_rebuilt(
       new_pairs[idx].1 = apply_func_ast(func, &new_pairs[idx].1)?;
       return Ok(Expr::Association(new_pairs));
     }
-    // Key not present: emit partw and leave unevaluated.
+    // Key not present: emit partw and leave unevaluated. A symbol is no
+    // key specification to begin with.
+    if matches!(pos_spec, Expr::Identifier(_)) {
+      psl();
+      return Ok(unevaluated());
+    }
+    let shown = match pos_spec {
+      Expr::List(_) => pos_spec.clone(),
+      other => Expr::List(vec![other.clone()].into()),
+    };
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(format!("{caller}::partw: Part ")),
-      crate::syntax::MessagePiece::Expr(pos_spec),
+      crate::syntax::MessagePiece::Expr(&shown),
       crate::syntax::MessagePiece::Text(" of ".to_string()),
       crate::syntax::MessagePiece::Expr(list),
       crate::syntax::MessagePiece::Text(" does not exist.".to_string()),
@@ -1053,7 +1066,9 @@ fn map_at_rebuilt(
       return Ok(Err(()));
     };
     let len = items.len() as i128;
-    let n = path[0];
+    // One before the first part from the end is the head too
+    // (`MapAt[f, {a}, -2]` is `f[List][a]`).
+    let n = if path[0] == -len - 1 { 0 } else { path[0] };
     if n == 0 {
       // Position 0 is the head: transform it (or descend into it) and put
       // the arguments back, so {0} wraps the head and {0, 1} reaches inside
