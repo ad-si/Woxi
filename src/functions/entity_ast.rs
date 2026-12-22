@@ -538,6 +538,101 @@ fn entity_property_name(property: &Expr) -> Option<String> {
   }
 }
 
+/// The qualifiers of an `EntityProperty[type, name, qualifiers]`, a rule or a
+/// list of rules (`{"Date" -> date}`), as `(name, value)` pairs.
+fn entity_property_qualifiers(property: &Expr) -> Option<Vec<(String, Expr)>> {
+  let Expr::FunctionCall { name, args } = property else {
+    return Some(Vec::new());
+  };
+  if name != "EntityProperty" {
+    return Some(Vec::new());
+  }
+  let rules: Vec<&Expr> = args[2..]
+    .iter()
+    .flat_map(|a| match a {
+      Expr::List(items) => items.iter().collect::<Vec<_>>(),
+      other => vec![other],
+    })
+    .collect();
+  rules
+    .into_iter()
+    .map(|rule| {
+      let (name, value) = match rule {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } => (pattern.as_ref(), replacement.as_ref()),
+        Expr::FunctionCall { name, args }
+          if name == "Rule" && args.len() == 2 =>
+        {
+          (&args[0], &args[1])
+        }
+        _ => return None,
+      };
+      let Expr::String(name) = name else {
+        return None;
+      };
+      Some((name.clone(), value.clone()))
+    })
+    .collect()
+}
+
+/// The value of a property of a built-in entity under `qualifiers`: a
+/// qualifier must never be dropped, as the value without it answers another
+/// question. `None` for a qualifier value that cannot be read.
+fn qualified_property_value(
+  type_name: &str,
+  entity_name: &str,
+  property: &str,
+  qualifiers: &[(String, Expr)],
+) -> Result<Option<Expr>, InterpreterError> {
+  let dated = matches!(qualifiers, [(name, _)] if name == "Date");
+  if dated && type_name == "Planet" && property == "HelioCoordinates" {
+    return Ok(
+      crate::functions::astronomy_ast::planet_helio_coordinates_at(
+        entity_name,
+        &qualifiers[0].1,
+      ),
+    );
+  }
+  let value = resolve_entity_lookup(type_name, entity_name, property)?;
+  if matches!(&value, Expr::FunctionCall { name, args }
+    if name == "Missing"
+      && matches!(args.first(), Some(Expr::String(s)) if s == "UnknownType"))
+  {
+    return Ok(Some(value));
+  }
+  // The local country data are the current figures only.
+  if dated
+    && type_name == "Country"
+    && (crate::functions::math_ast::try_eval_to_f64(&value).is_some()
+      || matches!(&value, Expr::FunctionCall { name, .. } if name == "Quantity"))
+  {
+    return Ok(Some(call("Missing", vec![str_expr("NotAvailable")])));
+  }
+  let rules: Vec<Expr> = qualifiers
+    .iter()
+    .map(|(name, value)| Expr::Rule {
+      pattern: Box::new(Expr::String(name.clone())),
+      replacement: Box::new(value.clone()),
+    })
+    .collect();
+  Ok(Some(call(
+    "Missing",
+    vec![
+      str_expr("UnknownProperty"),
+      Expr::List(
+        vec![
+          str_expr(type_name),
+          str_expr(property),
+          Expr::List(rules.into()),
+        ]
+        .into(),
+      ),
+    ],
+  )))
+}
+
 /// The value of one property of one entity, or `None` when either is not
 /// in a form EntityValue reads.
 fn entity_property_value(
@@ -550,8 +645,23 @@ fn entity_property_value(
   let Some(prop_name) = entity_property_name(property) else {
     return Ok(None);
   };
+  let Some(qualifiers) = entity_property_qualifiers(property) else {
+    return Ok(None);
+  };
   let is_instance = matches!(entity, Expr::FunctionCall { name, .. } if name == "EntityInstance");
-  let value = resolve_entity_lookup(&type_name, &entity_name, &prop_name)?;
+  let value = if qualifiers.is_empty() || is_type_registered(&type_name) {
+    resolve_entity_lookup(&type_name, &entity_name, &prop_name)?
+  } else {
+    match qualified_property_value(
+      &type_name,
+      &entity_name,
+      &prop_name,
+      &qualifiers,
+    )? {
+      Some(value) => value,
+      None => return Ok(None),
+    }
+  };
   // Only a missing type answers the same for an instance (an amount of the
   // entity) as for the entity itself; a known value would have to be
   // scaled to the amount, which the local data cannot do.
@@ -1076,26 +1186,14 @@ pub fn entity_property_access(
     });
   }
 
-  let type_name = match &entity_args[0] {
-    Expr::String(s) => s.clone(),
-    _ => expr_to_string(&entity_args[0]),
-  };
-  let entity_name = match &entity_args[1] {
-    Expr::String(s) => s.clone(),
-    _ => expr_to_string(&entity_args[1]),
-  };
-
-  let property = match &access_args[0] {
-    Expr::String(s) => s.clone(),
-    _ => {
-      return Ok(Expr::CurriedCall {
-        func: Box::new(unevaluated("Entity", entity_args)),
-        args: access_args.to_vec(),
-      });
-    }
-  };
-
-  resolve_entity_lookup(&type_name, &entity_name, &property)
+  let entity = unevaluated("Entity", entity_args);
+  Ok(match entity_property_value(&entity, &access_args[0])? {
+    Some(value) => value,
+    None => Expr::CurriedCall {
+      func: Box::new(entity),
+      args: access_args.to_vec(),
+    },
+  })
 }
 
 /// Handle EntityStore[...][Entity["type", "name"], "property"] — callable store form.

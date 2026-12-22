@@ -1070,7 +1070,33 @@ fn parse_date_arg(expr: &Expr) -> Option<f64> {
     c[4] as i64,
     c[5],
   );
-  Some(abs_seconds_to_jd(abs))
+  Some(abs_seconds_to_jd(abs - 3600.0 * time_zone_hours(expr)))
+}
+
+/// The time zone a `DateObject` carries, in hours from UTC; dates without a
+/// numeric one are UTC.
+fn time_zone_hours(date: &Expr) -> f64 {
+  let Ok(Expr::FunctionCall { name, args }) =
+    &crate::evaluator::evaluate_expr_to_expr(date)
+  else {
+    return 0.0;
+  };
+  if name != "DateObject" {
+    return 0.0;
+  }
+  let option = args.iter().find_map(|arg| match arg {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "TimeZone") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  });
+  option
+    .or(args.get(3))
+    .and_then(crate::functions::math_ast::try_eval_to_f64)
+    .unwrap_or(0.0)
 }
 
 /// Split leading positional args into (location, date): [loc] → date
@@ -2134,22 +2160,29 @@ pub fn solar_system_body_property(
         str_expr("JulianYears"),
       ],
     )),
-    "HelioCoordinates" => {
-      let planet = planet_by_name(name)?;
-      let (x, y, z) =
-        planet_heliocentric_position_m(planet, jd_utc_to_jde(now_jd()));
-      let au_m = AU_KM * 1000.0;
-      Some(Expr::List(
-        vec![
-          au_quantity(x / au_m),
-          au_quantity(y / au_m),
-          au_quantity(z / au_m),
-        ]
-        .into(),
-      ))
-    }
+    "HelioCoordinates" => helio_coordinates(name, now_jd()),
     _ => None,
   }
+}
+
+/// `"HelioCoordinates"` of a planet, qualified by `"Date" -> date`.
+pub fn planet_helio_coordinates_at(name: &str, date: &Expr) -> Option<Expr> {
+  helio_coordinates(name, parse_date_arg(date)?)
+}
+
+/// The two-body position of a planet at the Julian date `jd` (UTC), in AU.
+fn helio_coordinates(name: &str, jd: f64) -> Option<Expr> {
+  let planet = planet_by_name(name).filter(|p| p.name != "Pluto")?;
+  let (x, y, z) = planet_heliocentric_position_m(planet, jd_utc_to_jde(jd));
+  let au_m = AU_KM * 1000.0;
+  Some(Expr::List(
+    vec![
+      au_quantity(x / au_m),
+      au_quantity(y / au_m),
+      au_quantity(z / au_m),
+    ]
+    .into(),
+  ))
 }
 
 // ─── Reference tests against Meeus's worked examples ────────────────

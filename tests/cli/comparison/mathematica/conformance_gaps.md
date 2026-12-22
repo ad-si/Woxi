@@ -15493,3 +15493,12 @@ Inequalities such as `x^2 + y^2 < 1` or `x^2 + y^2 <= -1` stay unevaluated.
 `Reduce[1 <= x^2 <= 5, {x, y}, Integers]`, where `y` does not occur in the
 condition, stays unevaluated too; wolframscript gives `Element[y, Integers]
 && (x == -2 || x == -1 || x == 1 || x == 2)`.
+
+## Entity properties at a date
+
+- Country data hold only the current figures. A numeric property at any
+  `"Date"`, e.g. `EntityProperty["Country", "Population", {"Date" ->
+  DateObject[{2000}]}]`, is `Missing["NotAvailable"]`; wolframscript has
+  historical values.
+- `"HelioCoordinates"` of a planet at a date comes from a two-body orbit and
+  is within 0.002 AU of wolframscript's.

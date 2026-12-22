@@ -560,3 +560,97 @@ mod star_data {
     );
   }
 }
+
+mod entity_property_qualifiers {
+  use super::*;
+
+  /// The coordinates of a planet at `date` are within 0.003 AU of
+  /// wolframscript's, which is what the two-body model reaches.
+  fn assert_position(code: &str, reference: &str) {
+    clear_state();
+    assert_eq!(
+      interpret(&format!(
+        r#"Max[Abs[QuantityMagnitude[{code}, "AstronomicalUnit"] - {reference}]] < 0.003"#
+      ))
+      .unwrap(),
+      "True",
+      "{code}"
+    );
+  }
+
+  #[test]
+  fn date_of_helio_coordinates() {
+    let property = |date: &str| {
+      format!(
+        r#"EntityProperty["Planet", "HelioCoordinates", {{"Date" -> DateObject[{date}]}}]"#
+      )
+    };
+    let jupiter = r#"Entity["Planet", "Jupiter"]"#;
+    let mars = r#"Entity["Planet", "Mars"]"#;
+    let mars_reference = "{1.104241910706717, -0.8344819613359566, -0.0446297}";
+    assert_position(
+      &format!("EntityValue[{jupiter}, {}]", property("{2024, 4, 17}")),
+      "{2.838121806698639, 4.125350737694586, -0.08086764579685322}",
+    );
+    assert_position(
+      &format!("EntityValue[{jupiter}, {}]", property("{2020, 1, 1}")),
+      "{0.5515135698271783, -5.198395303037579, 0.009596212539045641}",
+    );
+    assert_position(
+      &format!("{mars}[{}]", property("{2024, 4, 17}")),
+      mars_reference,
+    );
+    assert_position(
+      &format!(
+        "EntityValue[{mars}, {}]",
+        property("{2024, 4, 17, 6, 0, 0}, TimeZone -> 6")
+      ),
+      mars_reference,
+    );
+  }
+
+  #[test]
+  fn time_zone_of_a_date() {
+    clear_state();
+    let at = |date: &str| {
+      interpret(&format!(
+        r#"EntityValue[Entity["Planet", "Mars"], EntityProperty["Planet", "HelioCoordinates", {{"Date" -> DateObject[{date}]}}]]"#
+      ))
+      .unwrap()
+    };
+    assert_eq!(
+      at("{2024, 4, 17, 6, 0, 0}, TimeZone -> 6"),
+      at("{2024, 4, 17, 0, 0, 0}, TimeZone -> 0")
+    );
+    assert_ne!(
+      at("{2024, 4, 17, 6, 0, 0}, TimeZone -> 6"),
+      at("{2024, 4, 17, 6, 0, 0}, TimeZone -> 0")
+    );
+  }
+
+  #[test]
+  fn qualifiers_are_never_dropped() {
+    for (code, expected) in [
+      // Only the current figure is known here.
+      (
+        r#"EntityValue[Entity["Country", "Japan"], EntityProperty["Country", "Population", {"Date" -> DateObject[{1500}]}]]"#,
+        "Missing[NotAvailable]",
+      ),
+      (
+        r#"EntityValue[Entity["Country", "Japan"], EntityProperty["Country", "Population", {"Foo" -> 3}]]"#,
+        "Missing[UnknownProperty, {Country, Population, {Foo -> 3}}]",
+      ),
+      (
+        r#"EntityValue[Entity["Planet", "Mars"], EntityProperty["Planet", "OrbitPeriod", {"Date" -> DateObject[{2024, 4, 17}]}]]"#,
+        "Missing[UnknownProperty, {Planet, OrbitPeriod, {Date -> DateObject[{2024, 4, 17}, Day]}}]",
+      ),
+      (
+        r#"EntityValue[Entity["Planet", "Mars"], EntityProperty["Planet", "OrbitPeriod", {}]]"#,
+        "Quantity[1.8808476`8., JulianYears]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
