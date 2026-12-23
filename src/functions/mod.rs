@@ -86,6 +86,7 @@ pub mod hierarchical_clustering;
 pub mod http_ast;
 pub mod image_ast;
 pub mod information_render;
+pub mod integrate_bessel;
 pub mod integrate_kernels;
 pub mod integrate_singular;
 pub mod integrate_substitution;

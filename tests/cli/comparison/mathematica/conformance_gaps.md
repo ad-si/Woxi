@@ -15646,3 +15646,26 @@ Limit[a^n, n -> Infinity]            (a^x gives the other case)
   Wolfram: ConditionalExpression[0, Log[a] < 0]
   Woxi:    ConditionalExpression[Infinity, Log[a] > 0]
 ```
+
+## Bessel integrals over a half line: forms and Laplace transforms
+
+Verified 2026-12-23. The values agree, the forms do not; the transform is
+not implemented for a power times a Bessel function.
+
+```text
+Integrate[Exp[-s t] BesselJ[0, t], {t, 0, Infinity}]
+  Wolfram: ConditionalExpression[1/(Sqrt[1 + s^(-2)]*s), Re[s] > 0]
+  Woxi:    ConditionalExpression[1/Sqrt[1 + s^2], Re[s] > 0]
+Integrate[BesselJ[1/3, k] Exp[-2 k], {k, 0, Infinity}]
+  Wolfram: (5 - Sqrt[5])/10
+  Woxi:    1/(Sqrt[5]*(2 + Sqrt[5])^(1/3))
+LaplaceTransform[t BesselJ[0, t], t, s]
+  Wolfram: s/(1 + s^2)^(3/2)
+  Woxi:    unevaluated
+```
+
+## NIntegrate with PrincipalValue across a double pole
+
+The principal value does not exist. Both report `NIntegrate::ncvb`, but the
+meaningless estimate returned with it differs (Wolfram about `2.29*^158`,
+Woxi about `2490`).

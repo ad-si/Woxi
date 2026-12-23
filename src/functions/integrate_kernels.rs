@@ -4,9 +4,12 @@
 //! powers, exponentials, sines and hyperbolic sines are — integrates over a
 //! half line or the whole line to gamma functions, factorials for integer
 //! `p`. `x^p (A + B x^k)^q` between zeros of its factors is a beta function.
+//! A Bessel function as a further factor is for [`integrate_bessel`].
 //! The exponents and rates may be symbolic; the integral then converges under
 //! conditions on their real parts, which the assumptions settle or the result
 //! states, as in `ConditionalExpression[1/s, Re[s] > 0]`.
+//!
+//! [`integrate_bessel`]: crate::functions::integrate_bessel
 
 use std::collections::BTreeSet;
 
@@ -27,7 +30,7 @@ use crate::syntax::{
   BinaryOperator, ComparisonOp, Expr, UnaryOperator, expr_to_string,
 };
 
-type Rat = (i128, i128);
+pub(crate) type Rat = (i128, i128);
 
 /// Terms an integrand may expand into.
 const MAX_TERMS: usize = 120;
@@ -36,10 +39,10 @@ const MAX_POWER: i128 = 40;
 
 /// `coefficient x^power E^(sum of c x^q)`.
 #[derive(Clone, Debug)]
-struct Term {
-  coefficient: Expr,
-  power: Expr,
-  rates: Vec<(Rat, Expr)>,
+pub(crate) struct Term {
+  pub(crate) coefficient: Expr,
+  pub(crate) power: Expr,
+  pub(crate) rates: Vec<(Rat, Expr)>,
 }
 
 /// What a kernel formula gives for an integral.
@@ -49,29 +52,29 @@ pub enum KernelIntegral {
   Divergent,
 }
 
-fn evaluate(e: &Expr) -> Expr {
+pub(crate) fn evaluate(e: &Expr) -> Expr {
   crate::evaluator::evaluate_expr_to_expr(e).unwrap_or_else(|_| e.clone())
 }
 
-fn add(a: &Expr, b: &Expr) -> Expr {
+pub(crate) fn add(a: &Expr, b: &Expr) -> Expr {
   match (a, b) {
     (Expr::Integer(0), x) | (x, Expr::Integer(0)) => x.clone(),
     _ => evaluate(&plus2(a.clone(), b.clone())),
   }
 }
 
-fn multiply(a: &Expr, b: &Expr) -> Expr {
+pub(crate) fn multiply(a: &Expr, b: &Expr) -> Expr {
   match (a, b) {
     (Expr::Integer(1), x) | (x, Expr::Integer(1)) => x.clone(),
     _ => evaluate(&times2(a.clone(), b.clone())),
   }
 }
 
-fn negated(e: &Expr) -> Expr {
+pub(crate) fn negated(e: &Expr) -> Expr {
   evaluate(&call1("Expand", neg(e.clone())))
 }
 
-fn is_zero(e: &Expr) -> bool {
+pub(crate) fn is_zero(e: &Expr) -> bool {
   matches!(e, Expr::Integer(0))
 }
 
@@ -205,7 +208,7 @@ fn exponential(exponent: &Expr, factor: &Expr, var: &str) -> Option<Term> {
 }
 
 /// `a x + b` as `(a, b)`.
-fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
+pub(crate) fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
   let (mut slope, mut offset) = (Expr::Integer(0), Expr::Integer(0));
   for t in terms_of(e, var)? {
     if !t.rates.is_empty() {
@@ -221,7 +224,7 @@ fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
 }
 
 /// `e` as a sum of [`Term`]s, for a positive `var`.
-fn terms_of(e: &Expr, var: &str) -> Option<Vec<Term>> {
+pub(crate) fn terms_of(e: &Expr, var: &str) -> Option<Vec<Term>> {
   if is_constant_wrt(e, var) {
     return Some(vec![Term::constant(evaluate(e))]);
   }
@@ -395,13 +398,13 @@ struct Positive {
   imaginary: Expr,
 }
 
-struct Conditions {
+pub(crate) struct Conditions {
   facts: AssumedSigns,
   open: Vec<Positive>,
 }
 
 impl Conditions {
-  fn new() -> Conditions {
+  pub(crate) fn new() -> Conditions {
     Conditions {
       facts: AssumedSigns::active(),
       open: Vec::new(),
@@ -414,8 +417,13 @@ impl Conditions {
     names.iter().all(|n| self.facts.is_real_symbol(n))
   }
 
+  /// The sign of `e` as far as the assumptions tell.
+  pub(crate) fn known_sign(&self, e: &Expr) -> Option<i8> {
+    self.facts.sign(e)
+  }
+
   /// Requires `Re[form] > 0`. `None` when that is known to be false.
-  fn require(&mut self, form: &Expr) -> Option<()> {
+  pub(crate) fn require(&mut self, form: &Expr) -> Option<()> {
     let expanded = evaluate(&call1("Expand", form.clone()));
     let (real, imaginary) = if mentions_imaginary_unit(&expanded) {
       let part = |head: &str| {
@@ -878,6 +886,29 @@ fn improper(
   let mut values: Vec<Expr> = Vec::new();
   let whole = is_negative_infinity(lo);
   for part in collect_additive_terms(f) {
+    use crate::functions::integrate_bessel::{
+      BesselIntegral, bessel_over_half_line,
+    };
+    if !whole
+      && let Some(result) = bessel_over_half_line(&part, var, &mut conditions)
+    {
+      let BesselIntegral::Value(mut value) = result else {
+        return Some(KernelIntegral::Divergent);
+      };
+      if !is_zero(lo) {
+        // What a finite start leaves out.
+        conditions.require(lo)?;
+        let range =
+          Expr::List(vec![x.clone(), Expr::Integer(0), lo.clone()].into());
+        let before = evaluate(&call("Integrate", vec![part, range]));
+        if crate::functions::calculus_ast::contains_call(&before, "Integrate") {
+          return None;
+        }
+        value = evaluate(&minus2(value, before));
+      }
+      values.push(value);
+      continue;
+    }
     let terms = terms_of(&part, var)?;
     // A term without a decaying factor is for the general method.
     if terms.iter().any(|t| t.rates.is_empty()) {

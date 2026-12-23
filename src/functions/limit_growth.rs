@@ -994,6 +994,19 @@ impl Analysis {
         out.error = self.larger(out.error.clone(), Some(lead))?;
         self.collect(out.terms, out.error)
       }
+      ("HypergeometricPFQ", [Expr::List(a), Expr::List(b), x])
+        if b.len() == a.len() + 1 =>
+      {
+        let rational = |list: &[Expr]| {
+          list
+            .iter()
+            .map(expr_to_rational)
+            .collect::<Option<Vec<_>>>()
+        };
+        let (a, b) = (rational(a)?, rational(b)?);
+        let g = self.germ(x)?;
+        self.hypergeometric_wave(&a, &b, &g)
+      }
       ("PolyGamma", [Expr::Integer(0), x]) => {
         let g = self.germ(x)?;
         self.digamma(&g)
@@ -1018,6 +1031,68 @@ impl Analysis {
       }
       _ => None,
     }
+  }
+
+  /// `HypergeometricPFQ[a, b, g]` with one more parameter in `b` than in
+  /// `a`, for `g -> -Infinity`: a term
+  /// `z^-a_j Product[Gamma[b_k]/Gamma[b_k - a_j]] *
+  /// Product[Gamma[a_i - a_j]/Gamma[a_i], i != j]` in `z = -g` for each
+  /// `a_j`, and a wave of the amplitude `z^((Total[a] - Total[b] + 1/2)/2)`.
+  fn hypergeometric_wave(
+    &mut self,
+    a: &[Rat],
+    b: &[Rat],
+    g: &Germ,
+  ) -> Option<Germ> {
+    let ratio = |r: &Rat| make_rational(r.0, r.1);
+    let is_pole = |r: &Rat| r.1 == 1 && r.0 <= 0;
+    let minus = |x: &Rat, y: &Rat| {
+      expr_to_rational(&evaluate(&minus2(ratio(x), ratio(y))))
+    };
+    if self.direction(g)? != -1 || a.iter().chain(b).any(is_pole) {
+      return None;
+    }
+    let z = g.scaled(&Expr::Integer(-1));
+    let amplitude = evaluate(&times2(
+      make_rational(1, 2),
+      plus(
+        a.iter()
+          .map(ratio)
+          .chain(b.iter().map(|r| neg(ratio(r))))
+          .chain([make_rational(1, 2)])
+          .collect(),
+      ),
+    ));
+    let mut error = Some(self.power(&z, &amplitude)?.lead()?.growth.clone());
+    let mut parts = Vec::with_capacity(a.len());
+    for (j, aj) in a.iter().enumerate() {
+      let gamma = |r: &Rat| call1("Gamma", ratio(r));
+      let mut factors = Vec::new();
+      for bk in b {
+        let rest = minus(bk, aj)?;
+        factors.push(if is_pole(&rest) {
+          Expr::Integer(0)
+        } else {
+          div2(gamma(bk), gamma(&rest))
+        });
+      }
+      for (_, ai) in a.iter().enumerate().filter(|(i, _)| *i != j) {
+        let rest = minus(ai, aj)?;
+        // Parameters an integer apart give logarithms.
+        if rest.1 == 1 {
+          return None;
+        }
+        factors.push(div2(gamma(&rest), gamma(ai)));
+      }
+      let next = evaluate(&minus2(Expr::Integer(-1), ratio(aj)));
+      let next = self.power(&z, &next)?.lead()?.growth.clone();
+      error = self.larger(error, Some(next))?;
+      let power = self.power(&z, &evaluate(&neg(ratio(aj))))?;
+      parts.push(power.scaled(&evaluate(&times(factors))));
+    }
+    let mut out = self.sum(parts)?;
+    error = self.larger(out.error.take(), error)?;
+    self.collect(out.terms, error)
   }
 
   fn univariate(&mut self, name: &str, g: &Germ) -> Option<Germ> {

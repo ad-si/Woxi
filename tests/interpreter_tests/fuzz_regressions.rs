@@ -8807,3 +8807,215 @@ mod issue_4217_tick_functions {
     }
   }
 }
+
+mod issue_4211_bessel_over_a_half_line {
+  use super::*;
+
+  // Weber and Lipschitz integrals.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Integrate[BesselJ[0, k], {k, 0, Infinity}]", "1"),
+      (
+        "Integrate[BesselJ[0, k] Exp[-k], {k, 0, Infinity}]",
+        "1/Sqrt[2]",
+      ),
+      (
+        "Integrate[BesselJ[0, k r] Exp[-k z], {k, 0, Infinity}, Assumptions -> r > 0 && z > 0]",
+        "1/Sqrt[r^2 + z^2]",
+      ),
+      ("Integrate[BesselJ[1, k], {k, 0, Infinity}]", "1"),
+      ("Integrate[BesselJ[2, 3 k], {k, 0, Infinity}]", "1/3"),
+      ("Integrate[BesselJ[1/2, k], {k, 0, Infinity}]", "1"),
+      (
+        "Integrate[BesselJ[n, k], {k, 0, Infinity}, Assumptions -> n > 0]",
+        "1",
+      ),
+      (
+        "Integrate[BesselJ[0, a k], {k, 0, Infinity}, Assumptions -> a > 0]",
+        "a^(-1)",
+      ),
+      (
+        "Integrate[BesselJ[1, k] Exp[-k], {k, 0, Infinity}]",
+        "1 - 1/Sqrt[2]",
+      ),
+      (
+        "Integrate[BesselJ[2, k] Exp[-k], {k, 0, Infinity}]",
+        "-2 + 3/Sqrt[2]",
+      ),
+      (
+        "Integrate[BesselJ[1, 2 k] Exp[-3 k], {k, 0, Infinity}]",
+        "1/2 - 3/(2*Sqrt[13])",
+      ),
+      (
+        "Integrate[k BesselJ[0, k] Exp[-k], {k, 0, Infinity}]",
+        "1/(2*Sqrt[2])",
+      ),
+      (
+        "Integrate[k^2 BesselJ[0, k] Exp[-k], {k, 0, Infinity}]",
+        "1/(4*Sqrt[2])",
+      ),
+      (
+        "Integrate[k BesselJ[1, k] Exp[-2 k], {k, 0, Infinity}]",
+        "1/(5*Sqrt[5])",
+      ),
+      (
+        "Integrate[BesselJ[0, k]/Exp[2 k], {k, 0, Infinity}]",
+        "1/Sqrt[5]",
+      ),
+      ("Integrate[3 BesselJ[0, k], {k, 0, Infinity}]", "3"),
+      ("Integrate[BesselJ[1, k]/k, {k, 0, Infinity}]", "1"),
+      ("Integrate[BesselJ[2, k]/k, {k, 0, Infinity}]", "1/2"),
+      (
+        "Integrate[BesselJ[1, k r] Exp[-k z], {k, 0, Infinity}, Assumptions -> r > 0 && z > 0]",
+        "(1 - z/Sqrt[r^2 + z^2])/r",
+      ),
+      (
+        "Integrate[BesselJ[n, k] Exp[-k], {k, 0, Infinity}, Assumptions -> n > 0]",
+        "1/(Sqrt[2]*(1 + Sqrt[2])^n)",
+      ),
+      (
+        "Integrate[k BesselJ[0, k r] Exp[-k z], {k, 0, Infinity}, Assumptions -> r > 0 && z > 0]",
+        "z/(r^2 + z^2)^(3/2)",
+      ),
+      (
+        "Integrate[BesselJ[0, k] Exp[-k^2], {k, 0, Infinity}]",
+        "(Sqrt[Pi]*BesselI[0, 1/8])/(2*E^(1/8))",
+      ),
+      (
+        "Integrate[k BesselJ[0, k] Exp[-k^2], {k, 0, Infinity}]",
+        "1/(2*E^(1/4))",
+      ),
+      (
+        "Integrate[Exp[-s t] BesselJ[0, t], {t, 0, Infinity}, Assumptions -> s > 0]",
+        "1/Sqrt[1 + s^2]",
+      ),
+      (
+        "Integrate[BesselJ[0, k], {k, 0, 1}]",
+        "HypergeometricPFQ[{1/2}, {1, 3/2}, -1/4]",
+      ),
+      ("Integrate[BesselY[0, k], {k, 0, Infinity}]", "0"),
+      ("Integrate[BesselK[0, k], {k, 0, Infinity}]", "Pi/2"),
+      (
+        "Integrate[BesselJ[0, k]/Sqrt[k], {k, 0, Infinity}]",
+        "Gamma[1/4]/(Sqrt[2]*Gamma[3/4])",
+      ),
+      (
+        "Limit[k*HypergeometricPFQ[{1/2}, {1, 3/2}, -k^2/4], k -> Infinity]",
+        "1",
+      ),
+      (
+        "Integrate[BesselJ[0, k r], {k, 0, Infinity}, Assumptions -> r > 0]",
+        "r^(-1)",
+      ),
+      (
+        "Integrate[k BesselJ[2, k] Exp[-k], {k, 0, Infinity}]",
+        "2 - 5/(2*Sqrt[2])",
+      ),
+      (
+        "Integrate[BesselJ[3, k] Exp[-k], {k, 0, Infinity}]",
+        "5 - 7/Sqrt[2]",
+      ),
+      (
+        "Integrate[k^2 BesselJ[1, k] Exp[-k], {k, 0, Infinity}]",
+        "3/(4*Sqrt[2])",
+      ),
+      (
+        "Integrate[k^3 BesselJ[0, k] Exp[-2 k], {k, 0, Infinity}]",
+        "6/(25*Sqrt[5])",
+      ),
+      (
+        "Integrate[BesselJ[1, k] Exp[-k]/k, {k, 0, Infinity}]",
+        "-1 + Sqrt[2]",
+      ),
+      (
+        "Integrate[BesselJ[2, k r] Exp[-k z], {k, 0, Infinity}, Assumptions -> r > 0 && z > 0]",
+        "(r^2 + 2*z*(z - Sqrt[r^2 + z^2]))/(r^2*Sqrt[r^2 + z^2])",
+      ),
+      (
+        "Integrate[k BesselJ[1, k r] Exp[-k z], {k, 0, Infinity}, Assumptions -> r > 0 && z > 0]",
+        "r/(r^2 + z^2)^(3/2)",
+      ),
+      (
+        "Integrate[k^2 BesselJ[0, k r] Exp[-k z], {k, 0, Infinity}, Assumptions -> r > 0 && z > 0]",
+        "(-r^2 + 2*z^2)/(r^2 + z^2)^(5/2)",
+      ),
+      (
+        "Integrate[Exp[-s t] BesselJ[1, t], {t, 0, Infinity}, Assumptions -> s > 0]",
+        "1 - s/Sqrt[1 + s^2]",
+      ),
+      (
+        "Integrate[BesselJ[1, k] Exp[-k^2], {k, 0, Infinity}]",
+        "1 - E^(-1/4)",
+      ),
+      (
+        "Integrate[k^2 BesselJ[1, k] Exp[-k^2], {k, 0, Infinity}]",
+        "1/(4*E^(1/4))",
+      ),
+      (
+        "Integrate[k BesselJ[0, a k] Exp[-p k^2], {k, 0, Infinity}, Assumptions -> a > 0 && p > 0]",
+        "1/(2*E^(a^2/(4*p))*p)",
+      ),
+      (
+        "Integrate[BesselJ[0, k] (Exp[-k] + Exp[-2 k]), {k, 0, Infinity}]",
+        "1/Sqrt[2] + 1/Sqrt[5]",
+      ),
+      (
+        "Integrate[BesselJ[0, k] k^(-1/4), {k, 0, Infinity}]",
+        "Gamma[3/8]/(2^(1/4)*Gamma[5/8])",
+      ),
+      ("Integrate[BesselJ[3, k]/k, {k, 0, Infinity}]", "1/3"),
+      (
+        "Integrate[BesselJ[n, k]/k, {k, 0, Infinity}, Assumptions -> n > 0]",
+        "n^(-1)",
+      ),
+      ("Integrate[BesselJ[1, 2 k]/k, {k, 0, Infinity}]", "1"),
+      ("Integrate[BesselJ[0, 2 k], {k, 0, Infinity}]", "1/2"),
+      ("Integrate[BesselJ[-1, k], {k, 0, Infinity}]", "-1"),
+      ("LaplaceTransform[BesselJ[0, t], t, s]", "1/Sqrt[1 + s^2]"),
+      (
+        "LaplaceTransform[BesselJ[1, t], t, s]",
+        "1/(Sqrt[1 + s^2]*(s + Sqrt[1 + s^2]))",
+      ),
+      (
+        "Integrate[BesselJ[n, k r] Exp[-k z], {k, 0, Infinity}, Assumptions -> r > 0 && z > 0 && n > 0]",
+        "(r/(z + Sqrt[r^2 + z^2]))^n/Sqrt[r^2 + z^2]",
+      ),
+      (
+        "Integrate[BesselJ[n, 2 k] Exp[-k]/k, {k, 0, Infinity}, Assumptions -> n > 0]",
+        "(2/(1 + Sqrt[5]))^n/n",
+      ),
+      (
+        "Limit[HypergeometricPFQ[{1/2}, {1, 3/2}, -x], x -> Infinity]",
+        "0",
+      ),
+      (
+        "Limit[Sqrt[x] HypergeometricPFQ[{1/2}, {1, 3/2}, -x], x -> Infinity]",
+        "1/2",
+      ),
+      (
+        "Limit[k^2 HypergeometricPFQ[{1}, {3/2, 5/2}, -k^2/4], k -> Infinity]",
+        "3",
+      ),
+      ("Limit[BesselJ[0, x], x -> Infinity]", "0"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn reports_divergence() {
+    clear_state();
+    let input = "Integrate[k BesselJ[0, k], {k, 0, Infinity}]";
+    let r = interpret_with_stdout(input).unwrap();
+    assert_eq!(r.result, "Integrate[k*BesselJ[0, k], {k, 0, Infinity}]");
+    assert_eq!(
+      r.warnings,
+      [
+        "Integrate::idiv: Integral of k BesselJ[0, k] does not converge on \
+        {0, Infinity}."
+      ]
+    );
+  }
+}
