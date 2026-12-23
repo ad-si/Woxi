@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
 - A `Manipulate` control without a caption shows a one-letter Latin variable
     name (`k`) upright, as the front end does. Only lone lowercase Greek
     letters (`θ`) are slanted.
