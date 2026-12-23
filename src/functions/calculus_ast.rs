@@ -29443,7 +29443,7 @@ fn boole_exact_measure_with_crossings(
   // integral, made a 3D ball's volume take seconds.
   let algebraic = compiled
     .as_ref()
-    .and_then(|_| quadratic_comparison_roots(cond, var_name, lo, hi));
+    .and_then(|c| quadratic_comparison_roots(cond, c, var_name, lo, hi));
   let pred = |v: f64| -> Option<bool> {
     if let Some(c) = &compiled
       && let Some(b) = c.eval(v)
@@ -29600,9 +29600,11 @@ fn scan_crossings(
 /// polynomial of degree at most 2 in `var` with machine coefficients; the
 /// condition can only change truth value at those points. `None` for any
 /// other condition (a higher degree, a transcendental function, a
-/// symbolic parameter), which is left to the scan.
+/// symbolic parameter), which is left to the scan. `compiled` is `cond`
+/// compiled by `compile_condition`, whose sides are reused.
 fn quadratic_comparison_roots(
   cond: &Expr,
+  compiled: &CompiledCondition,
   var: &str,
   lo: f64,
   hi: f64,
@@ -29641,30 +29643,25 @@ fn quadratic_comparison_roots(
   if !links(cond, &mut pairs) {
     return None;
   }
-  let vars = [var.to_string()];
+  let mut sides = Vec::new();
+  compiled.collect_side_pairs(&mut sides);
+  if sides.len() != pairs.len() {
+    return None;
+  }
   let mut roots = Vec::new();
-  for (lhs, rhs) in pairs {
-    let g = call(
-      "Plus",
-      vec![
-        lhs.clone(),
-        call("Times", vec![Expr::Integer(-1), rhs.clone()]),
-      ],
-    );
-    if !crate::functions::polynomial_ast::expr_contains_identifier(&g, var) {
-      continue;
+  for ((lhs, rhs), (left, right)) in pairs.into_iter().zip(sides) {
+    // This runs once per outer sample of an iterated integral, so the
+    // degree is read off the expression's structure and each side is
+    // compiled as it stands, without building their difference.
+    match (
+      polynomial_degree_bound(lhs, var)?,
+      polynomial_degree_bound(rhs, var)?,
+    ) {
+      (0, 0) => continue,
+      (l, r) if l.max(r) > 2 => return None,
+      _ => {}
     }
-    if !crate::functions::polynomial_ast::is_polynomial(&g, var)
-      || !matches!(
-        crate::functions::polynomial_ast::max_power_int(&g, var),
-        Some(1 | 2)
-      )
-    {
-      return None;
-    }
-    let node =
-      crate::functions::polynomial_ast::solve::compile_numeric(&g, &vars)?;
-    let f = |v: f64| node.eval(&[v]);
+    let f = |v: f64| left.eval(&[v]) - right.eval(&[v]);
     // Coefficients of c0 + c1 v + c2 v^2 from three samples.
     let (fm, f0, fp) = (f(-1.0), f(0.0), f(1.0));
     if !(fm.is_finite() && f0.is_finite() && fp.is_finite()) {
@@ -29706,6 +29703,60 @@ fn quadratic_comparison_roots(
   roots.sort_by(f64::total_cmp);
   roots.dedup_by(|a, b| (*a - *b).abs() <= (hi - lo) * 1e-14);
   Some(roots)
+}
+
+/// An upper bound on the degree of `e` as a polynomial in `var`, read off
+/// its structure: sums, products, quotients by expressions free of `var`
+/// and powers with a non-negative integer exponent. `None` when `e` is not
+/// visibly a polynomial in `var` (a function of it, a negative or symbolic
+/// power of it).
+fn polynomial_degree_bound(e: &Expr, var: &str) -> Option<u32> {
+  let free = |e: &Expr| {
+    !crate::functions::polynomial_ast::expr_contains_identifier(e, var)
+  };
+  let power = |base: &Expr, exp: &Expr| -> Option<u32> {
+    if free(base) && free(exp) {
+      return Some(0);
+    }
+    match exp {
+      Expr::Integer(n) if (0..=64).contains(n) => {
+        polynomial_degree_bound(base, var)?.checked_mul(*n as u32)
+      }
+      _ => None,
+    }
+  };
+  match e {
+    Expr::Identifier(name) if name == var => Some(1),
+    _ if free(e) => Some(0),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => polynomial_degree_bound(operand, var),
+    Expr::BinaryOp { op, left, right } => match op {
+      BinaryOperator::Plus | BinaryOperator::Minus => Some(
+        polynomial_degree_bound(left, var)?
+          .max(polynomial_degree_bound(right, var)?),
+      ),
+      BinaryOperator::Times => polynomial_degree_bound(left, var)?
+        .checked_add(polynomial_degree_bound(right, var)?),
+      BinaryOperator::Divide if free(right) => {
+        polynomial_degree_bound(left, var)
+      }
+      BinaryOperator::Power => power(left, right),
+      _ => None,
+    },
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Plus" => args
+        .iter()
+        .try_fold(0u32, |d, a| Some(d.max(polynomial_degree_bound(a, var)?))),
+      "Times" => args
+        .iter()
+        .try_fold(0u32, |d, a| d.checked_add(polynomial_degree_bound(a, var)?)),
+      "Power" if args.len() == 2 => power(&args[0], &args[1]),
+      _ => None,
+    },
+    _ => None,
+  }
 }
 
 /// The points of `(lo, hi)` where the equation `eq` (`Cos[x] == 0`) holds:
@@ -29865,6 +29916,29 @@ impl CompiledCondition {
         for (k, op) in ops.iter().enumerate() {
           out.push(compare_f64(*op, values[k], values[k + 1]).unwrap_or(false));
         }
+      }
+    }
+  }
+
+  /// The compiled sides of every elementary comparison (each link of a
+  /// chained one), in the order of `atoms`.
+  fn collect_side_pairs<'a>(
+    &'a self,
+    out: &mut Vec<(
+      &'a crate::functions::polynomial_ast::solve::NumNode,
+      &'a crate::functions::polynomial_ast::solve::NumNode,
+    )>,
+  ) {
+    match self {
+      CompiledCondition::Const(_) => {}
+      CompiledCondition::Not(c) => c.collect_side_pairs(out),
+      CompiledCondition::And(cs) | CompiledCondition::Or(cs) => {
+        for c in cs {
+          c.collect_side_pairs(out);
+        }
+      }
+      CompiledCondition::Compare(sides, _) => {
+        out.extend(sides.windows(2).map(|w| (&w[0], &w[1])));
       }
     }
   }
