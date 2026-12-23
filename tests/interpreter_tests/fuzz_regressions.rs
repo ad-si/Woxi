@@ -9046,3 +9046,48 @@ mod issue_4210_print_display_wrappers {
     }
   }
 }
+
+mod issue_4222_ndsolve_option_sequences {
+  use super::*;
+
+  #[test]
+  fn a_sequence_of_options_is_spliced() {
+    for (code, expected) in [
+      (
+        "o = {MaxStepSize -> 0.01}; Head[y /. First[NDSolve[{y'[t] == -y[t], \
+         y[0] == 1}, y, {t, 0, 1}, Sequence @@ o]]]",
+        "InterpolatingFunction",
+      ),
+      (
+        "opts = Sequence[MaxStepSize -> 0.01]; Head[y /. First[NDSolve[{y'[t] \
+         == -y[t], y[0] == 1}, y, {t, 0, 1}, opts]]]",
+        "InterpolatingFunction",
+      ),
+      (
+        "Head[y /. First[NDSolve[{y'[t] == -y[t], y[0] == 1}, y, {t, 0, 1}, \
+         Sequence @@ {}]]]",
+        "InterpolatingFunction",
+      ),
+      (
+        "Round[NDSolveValue[{y'[t] == -y[t], y[0] == 1}, y, {t, 0, 1}, \
+         Sequence @@ {MaxStepSize -> 0.01}][1], 0.00001]",
+        "0.36788000000000004",
+      ),
+      // The unknown and its range can come out of one as well, and the
+      // independent variable stays free of a value it has outside.
+      (
+        "t = 5; s = Sequence[y, {t, 0, 1}]; Head[NDSolveValue[{y'[t] == \
+         -y[t], y[0] == 1}, y, {t, 0, 1}, Sequence @@ {}]]",
+        "InterpolatingFunction",
+      ),
+      (
+        "s = Sequence[y, {t, 0, 1}]; Round[NDSolveValue[{y'[t] == -y[t], y[0] \
+         == 1}, s][1], 0.00001]",
+        "0.36788000000000004",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

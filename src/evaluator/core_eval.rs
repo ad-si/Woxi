@@ -4619,6 +4619,10 @@ fn evaluate_expr_to_expr_uncached(
               | "BooleanTable"
           ) {
             crate::evaluator::listable::resolve_sequence_apply_args(args)?
+          } else if matches!(name.as_str(), "NDSolve" | "NDSolveValue") {
+            std::borrow::Cow::Owned(
+              crate::evaluator::listable::resolve_solver_sequence_args(args)?,
+            )
           } else {
             std::borrow::Cow::Borrowed(args)
           };

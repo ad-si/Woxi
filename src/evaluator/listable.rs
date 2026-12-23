@@ -2027,6 +2027,36 @@ pub fn resolve_sequence_apply_args(
   Ok(std::borrow::Cow::Owned(result))
 }
 
+/// The arguments of `NDSolve` and `NDSolveValue`, which Woxi holds although
+/// they carry no such attribute, with every argument that stands for a
+/// `Sequence` replaced by it: `Sequence @@ opts`, or a variable holding one.
+/// The other arguments stay as written. Anything but a rule in the place of
+/// the options is evaluated.
+pub fn resolve_solver_sequence_args(
+  args: &[Expr],
+) -> Result<Vec<Expr>, crate::InterpreterError> {
+  let may_be_sequence = |i: usize, e: &Expr| match e {
+    Expr::Identifier(_) | Expr::Apply { .. } => true,
+    Expr::FunctionCall { name, .. } if name == "Apply" => true,
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_) => false,
+    _ => i >= 3,
+  };
+  let mut result = Vec::with_capacity(args.len());
+  for (i, arg) in args.iter().enumerate() {
+    if may_be_sequence(i, arg) {
+      let value = crate::evaluator::evaluate_expr_to_expr(arg)?;
+      let is_sequence =
+        matches!(&value, Expr::FunctionCall { name, .. } if name == "Sequence");
+      if i >= 3 || is_sequence {
+        result.push(value);
+        continue;
+      }
+    }
+    result.push(arg.clone());
+  }
+  Ok(result)
+}
+
 /// `name` applied to every element of a (nested) list of machine reals, for
 /// the functions whose machine result is exact: Sign, Abs, Floor, Ceiling,
 /// Round. `None` for anything else, or a non-real element, so the caller
