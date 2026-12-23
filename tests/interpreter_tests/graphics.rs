@@ -12451,7 +12451,7 @@ mod plot3d {
       ))
     };
     // The outline along the two sides of the jump.
-    assert!(polygons("y + Abs[x]/x") != polygons("y + Sign[x]"));
+    assert_ne!(polygons("y + Abs[x]/x"), polygons("y + Sign[x]"));
     // Undefined for x <= 0, so half the surface is missing.
     let half = polygons("If[x > 0, y, Indeterminate]");
     assert!(half.len() < polygons("y").len());
