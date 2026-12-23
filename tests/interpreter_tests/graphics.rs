@@ -103247,6 +103247,43 @@ mod column_aligned_on_a_character {
     );
     assert!(part_xs(&svg, "end").is_empty(), "{svg}");
   }
+
+  /// The root `<svg>`'s width and the `x` of every nested `<svg>`.
+  fn layout(svg: &str) -> (f64, Vec<f64>) {
+    let attr = |tag: &str, key: &str| -> f64 {
+      let rest =
+        &tag[tag.find(&format!(" {key}=\"")).unwrap() + key.len() + 3..];
+      rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    let mut tags = svg.split("<svg").skip(1);
+    let root = attr(tags.next().unwrap(), "width");
+    let xs = tags.map(|t| attr(t, "x")).collect();
+    (root, xs)
+  }
+
+  /// Pictures, spacers and nested grids have no characters to line up:
+  /// they keep their own width, so the column is as wide as the widest of
+  /// them and none of them hangs out over its left edge. Regression: they
+  /// were measured as plain text, which collapsed the column to a few
+  /// characters' width.
+  #[test]
+  fn items_without_text_keep_their_width() {
+    let svg = export_svg(
+      "Column[{Graphics[Disk[], ImageSize -> 200], Spacer[300],        \"a b\"}, \" \"]",
+    );
+    let (width, xs) = layout(&svg);
+    assert!(width >= 300.0, "{svg}");
+    assert!(xs.iter().all(|x| *x >= 0.0), "{svg}");
+
+    let svg = export_svg(
+      "Column[{Graphics3D[Cuboid[], ImageSize -> 100], \
+       Text[Grid[{{\"a long first column entry\", 1}}, Frame -> All]]}, \" \"]",
+    );
+    let (width, xs) = layout(&svg);
+    assert_eq!(xs.len(), 2, "{svg}");
+    assert!(width >= 150.0, "{svg}");
+    assert!(xs.iter().all(|x| *x >= 0.0), "{svg}");
+  }
 }
 
 /// Regression: an unboxed `Graphics3D` pinned to a cube-shaped `PlotRange`
