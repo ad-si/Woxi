@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `ExpIntegralE`, the incomplete `Gamma[a, z]` and `GammaRegularized`
+    evaluate at complex arguments and orders, at machine and at arbitrary
+    precision (`ExpIntegralE[1, 0.5 + 0.2 I]`, `N[Gamma[1/3, 2 + I], 25]`),
+    where they used to stay unevaluated. `ExpIntegralE[1, -1000.]` is a big
+    number, not `-Infinity`. (#4233)
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

@@ -10890,3 +10890,237 @@ mod issue_4231_principal_values {
     }
   }
 }
+
+/// `ExpIntegralE` and the incomplete `Gamma` stayed unevaluated at complex
+/// arguments. <https://github.com/ad-si/Woxi/issues/4233>
+mod issue_4233_complex_incomplete_gamma {
+  use super::*;
+
+  /// Checks that each input is within a relative `10^-12` of
+  /// wolframscript's value.
+  fn close(cases: &[(&str, &str)]) {
+    for (input, value) in cases {
+      clear_state();
+      assert_eq!(
+        interpret(&format!(
+          "With[{{v = {input}}}, NumericQ[v] && \
+           Abs[v - ({value})] <= 10^-12 Abs[{value}]]"
+        ))
+        .unwrap(),
+        "True",
+        "{input}"
+      );
+    }
+  }
+
+  #[test]
+  fn machine_values() {
+    close(&[
+      (
+        "ExpIntegralE[1, 0.5 + 0.2 I]",
+        "0.4927687123319852 - 0.22342522586908423 I",
+      ),
+      (
+        "ExpIntegralE[2, 0.5 I]",
+        "0.33873810751445765 - 0.5683175780075093 I",
+      ),
+      (
+        "N[ExpIntegralE[1, I]]",
+        "-0.33740392290096816 - 0.6247132564277136 I",
+      ),
+      (
+        "Gamma[0, 0.5 I]",
+        "0.1777840788066129 - 1.0776889087518298 I",
+      ),
+      (
+        "Gamma[0.5, 0.5 I]",
+        "0.633452115329471 - 0.811573640824644 I",
+      ),
+      (
+        "Gamma[3, 1. + I]",
+        "2.0333039439981007 - 0.4431750612267971 I",
+      ),
+      (
+        "Gamma[-2, 1. + I]",
+        "-0.04955071536061256 - 0.012272298606401413 I",
+      ),
+      (
+        "Gamma[-1.5, -3. + I]",
+        "1.1370349782071376 - 1.353840252967868 I",
+      ),
+      (
+        "ExpIntegralE[0, 1. + I]",
+        "-0.055396882653349626 - 0.2541629929997626 I",
+      ),
+      (
+        "ExpIntegralE[-2, 1. + I]",
+        "-0.6191197513062243 - 0.3975322206928259 I",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn complex_orders() {
+    close(&[
+      (
+        "ExpIntegralE[2 + I, 1.5]",
+        "0.06827084723146398 - 0.019407012101288576 I",
+      ),
+      (
+        "ExpIntegralE[1/2 + I, 2. + I]",
+        "-0.004816375564064935 - 0.04575530719477437 I",
+      ),
+      (
+        "Gamma[1. + I, 2.]",
+        "0.06463204417295854 + 0.1128402940494263 I",
+      ),
+      (
+        "Gamma[-1 + 0.5 I, -2.]",
+        "0.03817902203592666 + 0.9753559217166174 I",
+      ),
+    ]);
+  }
+
+  // The continued fraction, the asymptotic series near the negative axis,
+  // and the power series each cover their part of the plane.
+  #[test]
+  fn large_arguments() {
+    close(&[
+      (
+        "ExpIntegralE[1, 30. + 40. I]",
+        "-1.844267087203956*^-15 + 1.3144752332293905*^-16 I",
+      ),
+      (
+        "ExpIntegralE[1, 100. I]",
+        "0.005148825142610494 - 0.00857085990584033 I",
+      ),
+      (
+        "Gamma[0, -20. + I]",
+        "-1.4940241028177598*^7 + 2.0762891660880797*^7 I",
+      ),
+      (
+        "ExpIntegralE[1, -50. + 0.1 I]",
+        "-1.0534867485030333*^20 + 1.0352814161501688*^19 I",
+      ),
+      (
+        "Gamma[20.5, 3. + 4. I]",
+        "5.406248188696081*^17 - 2.762817133638087*^11 I",
+      ),
+      (
+        "ExpIntegralE[1, 1.*^-10 I]",
+        "22.448635265038924 - 1.5707963266948965 I",
+      ),
+    ]);
+  }
+
+  // The algorithms agree where one takes over from another.
+  #[test]
+  fn recurrence_across_the_plane() {
+    // n E_{n+1}(z) = E^-z - z E_n(z)
+    assert_eq!(
+      interpret(
+        "And @@ Flatten[Table[With[{z = r Exp[I t]}, \
+         Abs[n ExpIntegralE[n + 1, z] - Exp[-z] + z ExpIntegralE[n, z]] <= \
+         10^-12 (Abs[Exp[-z]] + Abs[z ExpIntegralE[n, z]])], \
+         {n, {1, 2, 1/2, 3 + I}}, {r, {0.1, 1., 3.9, 4.1, 30., 131., 200.}}, \
+         {t, {-3.1, -2., -0.7, 0.4, 1.6, 2.4, 3.14}}]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // The branch cut takes its value from above.
+  #[test]
+  fn negative_axis_and_zero() {
+    same(&[
+      (
+        "ExpIntegralE[1, -1. + 0. I]",
+        "-1.8951178163559368 - 3.141592653589793*I",
+      ),
+      (
+        "Gamma[0, -1. - 0. I]",
+        "-1.8951178163559368 - 3.141592653589793*I",
+      ),
+      ("ExpIntegralE[1, 0. + 0. I]", "ComplexInfinity"),
+      ("Gamma[0, 0. + 0. I]", "Infinity"),
+      ("Gamma[1/2, 0. + 0. I]", "1.772453850905516"),
+    ]);
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    for (input, value) in [
+      (
+        "N[ExpIntegralE[1, I], 20]",
+        "-0.33740392290096813466264620 - 0.62471325642771360428996838 I",
+      ),
+      (
+        "N[Gamma[1/3, 2 + I], 25]",
+        "0.021232682546110320137169096 - 0.061441448924396899178627291 I",
+      ),
+      (
+        "ExpIntegralE[1, 1.`20 + I]",
+        "0.000281624451981418325509928 - 0.179324535039358940145284149 I",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!(
+          "With[{{v = {input}}}, {{Precision[v] > 17, \
+           Abs[v - ({value})] < 10^-19}}]"
+        ))
+        .unwrap(),
+        "{True, True}",
+        "{input}"
+      );
+    }
+  }
+
+  #[test]
+  fn exact_arguments() {
+    same(&[
+      ("Gamma[2, I]", "(1 + I)/E^I"),
+      ("ExpIntegralE[1, I]", "ExpIntegralE[1, I]"),
+      ("Gamma[1/2, I]", "Gamma[1/2, I]"),
+    ]);
+  }
+
+  #[test]
+  fn generalized_and_regularized() {
+    close(&[
+      (
+        "Gamma[3, 0.5 I, 1.]",
+        "0.17579781605514364 + 0.03858786933301748 I",
+      ),
+      (
+        "Gamma[0.5, 0, 0.5 I]",
+        "1.1390017355760451 + 0.811573640824644 I",
+      ),
+      (
+        "GammaRegularized[0.5, 0.5 I]",
+        "0.3573870851451795 - 0.45788139443519216 I",
+      ),
+      (
+        "GammaRegularized[2, 0.5 I]",
+        "1.1172953311924743 - 0.040634257659016654 I",
+      ),
+    ]);
+    same(&[("Gamma[0, 0, 0.5 I]", "Infinity")]);
+  }
+
+  // Past the machine range the value is a big number, not `-Infinity`.
+  #[test]
+  fn beyond_the_machine_range() {
+    assert_eq!(
+      interpret(
+        "{Abs[ExpIntegralE[1, -1000.]/(-1.97204513714123830280*^431) - 1] < \
+         10^-12, Head[ExpIntegralE[1, -1000.]], \
+         Abs[ExpIntegralE[1, -1000. + I]/(-1.06716054875235409923*^431 + \
+         1.65835053270945501487*^431 I) - 1] < 10^-12}"
+      )
+      .unwrap(),
+      "{True, Real, True}"
+    );
+  }
+}
