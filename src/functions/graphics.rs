@@ -10960,8 +10960,15 @@ fn text_row_layout_inset(
 /// expression is embedded as a picture the way `Inset` embeds one, that
 /// offset becomes the matching `Scaled` point of the object, since an
 /// `Inset` reads a bare `{0, 0}` as the object's lower left corner.
+///
+/// `Text[expr]` without a position stands at `{0, 0}`, whereas a bare
+/// `Inset[obj]` sits at the center of the plot range, so the default
+/// position is written out.
 fn text_offset_as_inset_args(args: &[Expr]) -> Vec<Expr> {
   let mut out = args.to_vec();
+  if out.len() == 1 {
+    out.push(Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()));
+  }
   if let Some(offset) = out.get_mut(2)
     && let Some((ox, oy)) = expr_to_point(offset)
   {

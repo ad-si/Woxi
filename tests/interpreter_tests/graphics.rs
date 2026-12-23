@@ -2774,6 +2774,46 @@ mod graphics {
       }
     }
 
+    /// Regression: a framed `Text[Grid[…]]` without a position stands at
+    /// `{0, 0}` like any `Text`, so `Translate` moves its center to the
+    /// offset (not to the plot-range center plus the offset).
+    #[test]
+    fn a_positionless_text_grid_is_centered_at_the_origin() {
+      // The center of the first embedded picture.
+      let center = |code: &str| -> (f64, f64) {
+        let svg = export_svg(code);
+        let start = svg[1..].find("<svg ").expect("embedded table") + 1;
+        let tag = &svg[start..start + svg[start..].find('>').unwrap()];
+        let attr = |name: &str| -> f64 {
+          let from = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+          tag[from..from + tag[from..].find('"').unwrap()]
+            .parse()
+            .unwrap()
+        };
+        (
+          attr("x") + attr("width") / 2.0,
+          attr("y") + attr("height") / 2.0,
+        )
+      };
+      let grid = "Grid[{{\"ab\", \"cd\"}, {\"e\", \"f\"}}, Frame -> All]";
+      for (dx, dy) in [(0.0, 0.0), (2.5, 1.5), (-1.0, 3.0)] {
+        let opts = "PlotRange -> {{-2, 4}, {-1, 4}}, ImageSize -> 300";
+        let moved = center(&format!(
+          "Graphics[{{Translate[Text[{grid}], {{{dx}, {dy}}}]}}, {opts}]"
+        ));
+        let placed = center(&format!(
+          "Graphics[{{Text[{grid}, {{{dx}, {dy}}}]}}, {opts}]"
+        ));
+        assert!(
+          (moved.0 - placed.0).abs() < 0.5 && (moved.1 - placed.1).abs() < 0.5,
+          "offset {dx}, {dy}: translated {moved:?} vs placed {placed:?}"
+        );
+        // The point `{dx, dy}` in the 300-point-wide picture.
+        let want_x = (dx + 2.0) * 50.0;
+        assert!((placed.0 - want_x).abs() < 1.0, "{placed:?} vs x {want_x}");
+      }
+    }
+
     /// A fraction in a graphics `Inset` is typeset compactly around a bar
     /// line, not as three full-height lines of text.
     #[test]
