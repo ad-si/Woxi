@@ -20137,7 +20137,7 @@ fn limit_under_options(
       if !conditional {
         inner.push(rule_expr(id_expr("GenerateConditions"), bool_expr(false)));
       }
-      crate::evaluator::assuming_ast(&[assumptions, call(head, inner)])?
+      crate::evaluator::assuming_only(&assumptions, &call(head, inner))?
     }
     _ => {
       let result = limit(&effective, conditional)?;

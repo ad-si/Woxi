@@ -10216,3 +10216,286 @@ mod issue_4235_bessel_antiderivatives {
     }
   }
 }
+
+mod issue_4226_bessel_k_integrals {
+  use super::*;
+
+  // Integral representations of BesselK, the transforms of steps and square
+  // roots, nested assumptions, and half-integer Bessel functions at numbers.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "LaplaceTransform[HeavisideTheta[t - 1]/Sqrt[t^2 - 1], t, s]",
+        "BesselK[0, s]",
+      ),
+      (
+        "LaplaceTransform[UnitStep[t - 1]/Sqrt[t^2 - 1], t, s]",
+        "BesselK[0, s]",
+      ),
+      (
+        "LaplaceTransform[HeavisideTheta[t - 2]/Sqrt[t^2 - 4], t, s]",
+        "BesselK[0, 2*s]",
+      ),
+      (
+        "LaplaceTransform[HeavisideTheta[t - a]/Sqrt[t^2 - a^2], t, s, Assumptions -> a > 0]",
+        "BesselK[0, a*s]",
+      ),
+      (
+        "LaplaceTransform[HeavisideTheta[t - 1]/Sqrt[t - 1], t, s]",
+        "Sqrt[Pi]/(E^s*Sqrt[s])",
+      ),
+      (
+        "LaplaceTransform[HeavisideTheta[t - 1] t, t, s]",
+        "(1 + s)/(E^s*s^2)",
+      ),
+      (
+        "LaplaceTransform[HeavisideTheta[t - 1] Sqrt[t^2 - 1], t, s]",
+        "BesselK[1, s]/s",
+      ),
+      (
+        "LaplaceTransform[HeavisideTheta[t - 3]/Sqrt[(t - 2)^2 - 1], t, s]",
+        "LaplaceTransform[HeavisideTheta[-3 + t]/Sqrt[-1 + (-2 + t)^2], t, s]",
+      ),
+      (
+        "LaplaceTransform[1/Sqrt[t^2 + 1], t, s]",
+        "(Pi*(-BesselY[0, s] + StruveH[0, s]))/2",
+      ),
+      (
+        "Integrate[Exp[-s t]/Sqrt[t^2 - 1], {t, 1, Infinity}, Assumptions -> s > 0]",
+        "BesselK[0, s]",
+      ),
+      (
+        "Integrate[Exp[-2 t]/Sqrt[t^2 - 1], {t, 1, Infinity}]",
+        "BesselK[0, 2]",
+      ),
+      (
+        "Integrate[Exp[-s t]/Sqrt[t^2 - a^2], {t, a, Infinity}, Assumptions -> s > 0 && a > 0]",
+        "BesselK[0, a*s]",
+      ),
+      (
+        "Integrate[Exp[-s t] Sqrt[t^2 - 1], {t, 1, Infinity}, Assumptions -> s > 0]",
+        "BesselK[1, s]/s",
+      ),
+      (
+        "Integrate[t Exp[-s t]/Sqrt[t^2 - 1], {t, 1, Infinity}, Assumptions -> s > 0]",
+        "BesselK[1, s]",
+      ),
+      (
+        "Integrate[Exp[-s t] (t^2 - 1)^(3/2), {t, 1, Infinity}, Assumptions -> s > 0]",
+        "(3*BesselK[2, s])/s^2",
+      ),
+      (
+        "Integrate[Exp[-s Cosh[u]], {u, 0, Infinity}, Assumptions -> s > 0]",
+        "Integrate[E^(-(s*Cosh[u])), {u, 0, Infinity}, Assumptions -> s > 0]",
+      ),
+      (
+        "Integrate[Exp[-2 Cosh[u]], {u, 0, Infinity}]",
+        "Integrate[E^(-2*Cosh[u]), {u, 0, Infinity}]",
+      ),
+      (
+        "Integrate[Exp[-s Cosh[u]] Cosh[u], {u, 0, Infinity}, Assumptions -> s > 0]",
+        "Integrate[Cosh[u]/E^(s*Cosh[u]), {u, 0, Infinity}, Assumptions -> s > 0]",
+      ),
+      (
+        "Integrate[Exp[-s Cosh[u]] Cosh[2 u], {u, 0, Infinity}, Assumptions -> s > 0]",
+        "Integrate[Cosh[2*u]/E^(s*Cosh[u]), {u, 0, Infinity}, Assumptions -> s > 0]",
+      ),
+      (
+        "Integrate[Exp[-s Cosh[u]], {u, -Infinity, Infinity}, Assumptions -> s > 0]",
+        "Integrate[E^(-(s*Cosh[u])), {u, -Infinity, Infinity}, Assumptions -> s > 0]",
+      ),
+      (
+        "Integrate[Exp[-s Cosh[u]], {u, 0, Infinity}]",
+        "Integrate[E^(-(s*Cosh[u])), {u, 0, Infinity}]",
+      ),
+      (
+        "Integrate[Exp[-s t]/Sqrt[t^2 - 1], {t, 1, Infinity}]",
+        "ConditionalExpression[BesselK[0, s], Re[s] > 0]",
+      ),
+      (
+        "Integrate[Cos[s t]/Sqrt[t^2 + 1], {t, 0, Infinity}, Assumptions -> s > 0]",
+        "BesselK[0, s]",
+      ),
+      (
+        "Integrate[Exp[-t - s/t]/t, {t, 0, Infinity}, Assumptions -> s > 0]",
+        "2*BesselK[0, 2*Sqrt[s]]",
+      ),
+      (
+        "Integrate[Exp[-a t - b/t], {t, 0, Infinity}, Assumptions -> a > 0 && b > 0]",
+        "2*Sqrt[b/a]*BesselK[1, 2*Sqrt[a*b]]",
+      ),
+      (
+        "Integrate[Exp[-s Cosh[u]] Sinh[u]^2, {u, 0, Infinity}, Assumptions -> s > 0]",
+        "Integrate[Sinh[u]^2/E^(s*Cosh[u]), {u, 0, Infinity}, Assumptions -> s > 0]",
+      ),
+      (
+        "Integrate[Exp[-s t]/(t^2 - 1)^(3/4), {t, 1, Infinity}, Assumptions -> s > 0]",
+        "(s^(1/4)*BesselK[-1/4, s]*Gamma[1/4])/(2^(1/4)*Sqrt[Pi])",
+      ),
+      (
+        "Integrate[Exp[-3 t]/Sqrt[t^2 - 4], {t, 2, Infinity}]",
+        "BesselK[0, 6]",
+      ),
+      (
+        "Integrate[t Exp[-s t] Sqrt[t^2 - 1], {t, 1, Infinity}, Assumptions -> s > 0]",
+        "BesselK[2, s]/s",
+      ),
+      (
+        "Integrate[Exp[-s t] Sqrt[t^2 - a^2], {t, a, Infinity}, Assumptions -> s > 0 && a > 0]",
+        "(a*BesselK[1, a*s])/s",
+      ),
+      (
+        "Integrate[Cos[s t]/(t^2 + 1)^(3/2), {t, 0, Infinity}, Assumptions -> s > 0]",
+        "s*BesselK[1, s]",
+      ),
+      (
+        "Integrate[Cos[s t]/Sqrt[t^2 + a^2], {t, 0, Infinity}, Assumptions -> s > 0 && a > 0]",
+        "BesselK[0, a*s]",
+      ),
+      (
+        "Integrate[Cos[2 t]/Sqrt[t^2 + 9], {t, 0, Infinity}]",
+        "BesselK[0, 6]",
+      ),
+      (
+        "Integrate[Cos[s t]/Sqrt[t^2 + 1], {t, -Infinity, Infinity}, Assumptions -> s > 0]",
+        "2*BesselK[0, s]",
+      ),
+      (
+        "Integrate[Cos[s t]/Sqrt[t^2 + 1], {t, 0, Infinity}]",
+        "ConditionalExpression[BesselK[0, Abs[s]], Element[s, Reals]]",
+      ),
+      (
+        "Integrate[Exp[-t - 1/t]/t, {t, 0, Infinity}]",
+        "2*BesselK[0, 2]",
+      ),
+      (
+        "Integrate[Exp[-t - 1/t], {t, 0, Infinity}]",
+        "2*BesselK[1, 2]",
+      ),
+      (
+        "Integrate[t Exp[-t - 1/t], {t, 0, Infinity}]",
+        "2*BesselK[2, 2]",
+      ),
+      (
+        "Integrate[Exp[-t - 1/t]/t^2, {t, 0, Infinity}]",
+        "2*BesselK[1, 2]",
+      ),
+      (
+        "Integrate[Exp[-t - 1/t]/Sqrt[t], {t, 0, Infinity}]",
+        "Sqrt[Pi]/E^2",
+      ),
+      (
+        "Integrate[Exp[-a t - b/t]/t, {t, 0, Infinity}, Assumptions -> a > 0 && b > 0]",
+        "2*BesselK[0, 2*Sqrt[a*b]]",
+      ),
+      (
+        "Integrate[t^2 Exp[-a t - b/t], {t, 0, Infinity}, Assumptions -> a > 0 && b > 0]",
+        "2*(b/a)^(3/2)*BesselK[3, 2*Sqrt[a*b]]",
+      ),
+      (
+        "Integrate[Exp[-t - s/t]/t, {t, 0, Infinity}]",
+        "ConditionalExpression[2*BesselK[0, 2*Sqrt[s]], Re[s] > 0]",
+      ),
+      (
+        "Integrate[Exp[-t^2 - 1/t^2], {t, 0, Infinity}]",
+        "Sqrt[Pi]/(2*E^2)",
+      ),
+      (
+        "LaplaceTransform[1/Sqrt[t^2 + 4], t, s]",
+        "(Pi*(-BesselY[0, 2*s] + StruveH[0, 2*s]))/2",
+      ),
+      (
+        "LaplaceTransform[HeavisideTheta[t - 1] t^2, t, s]",
+        "(2 + 2*s + s^2)/(E^s*s^3)",
+      ),
+      (
+        "LaplaceTransform[HeavisideTheta[t - 2] Exp[-t], t, s]",
+        "1/(E^(2*(1 + s))*(1 + s))",
+      ),
+      (
+        "LaplaceTransform[HeavisideTheta[t - 2] Sin[t], t, s]",
+        "(Cos[2] + s*Sin[2])/(E^(2*s)*(1 + s^2))",
+      ),
+      (
+        "LaplaceTransform[HeavisideTheta[t - a] t, t, s, Assumptions -> a > 0]",
+        "(1 + a*s)/(E^(a*s)*s^2)",
+      ),
+      (
+        "LaplaceTransform[HeavisideTheta[t - 1] f[t], t, s]",
+        "LaplaceTransform[f[t]*HeavisideTheta[-1 + t], t, s]",
+      ),
+      (
+        "LaplaceTransform[HeavisideTheta[t - 1] t/Sqrt[t^2 - 1], t, s]",
+        "BesselK[1, s]",
+      ),
+      ("LaplaceTransform[HeavisideTheta[t + 1] t, t, s]", "s^(-2)"),
+      (
+        "Options[LaplaceTransform]",
+        "{AccuracyGoal -> Infinity, Analytic -> True, Assumptions :> $Assumptions, GenerateConditions -> False, Method -> Automatic, PerformanceGoal :> $PerformanceGoal, PrecisionGoal -> Automatic, PrincipalValue -> False, WorkingPrecision -> Automatic}",
+      ),
+      ("FunctionExpand[BesselK[1/2, 2]]", "Sqrt[Pi]/(2*E^2)"),
+      ("FunctionExpand[BesselK[3/2, 2]]", "(3*Sqrt[Pi])/(4*E^2)"),
+      ("FunctionExpand[BesselJ[1/2, 2]]", "Sin[2]/Sqrt[Pi]"),
+      ("FunctionExpand[BesselI[1/2, 2]]", "Sinh[2]/Sqrt[Pi]"),
+      ("FunctionExpand[BesselY[1/2, 2]]", "-(Cos[2]/Sqrt[Pi])"),
+      (
+        "FunctionExpand[BesselK[1/2, 2 Sqrt[a]]]",
+        "Sqrt[Pi]/(2*a^(1/4)*E^(2*Sqrt[a]))",
+      ),
+      ("FunctionExpand[1 + BesselK[-1/2, 3]]", "1 + Sqrt[Pi/6]/E^3"),
+      ("BesselK[1/2, 2]", "BesselK[1/2, 2]"),
+      ("Assuming[{a > 0, b > 0}, $Assumptions]", "a > 0 && b > 0"),
+      (
+        "Assuming[a > 0, Assuming[{b > 0, c > 0}, $Assumptions]]",
+        "b > 0 && c > 0 && a > 0",
+      ),
+      (
+        "Assuming[a > 0, Assuming[b > 0, $Assumptions]]",
+        "b > 0 && a > 0",
+      ),
+      (
+        "Assuming[a > 0, Assuming[a > 0 && b > 0, $Assumptions]]",
+        "a > 0 && b > 0 && a > 0",
+      ),
+      (
+        "D[Hypergeometric0F1Regularized[2, x^2], x]",
+        "2*x*Hypergeometric0F1Regularized[3, x^2]",
+      ),
+      (
+        "D[Hypergeometric0F1Regularized[b, a x], x]",
+        "a*Hypergeometric0F1Regularized[1 + b, a*x]",
+      ),
+      (
+        "Assuming[a > 0, Assuming[b > 0, $Assumptions]]",
+        "b > 0 && a > 0",
+      ),
+      ("Assuming[a > 0, Assuming[a > 0, $Assumptions]]", "a > 0"),
+      (
+        "Assuming[a > 0, Assuming[b > 0, Simplify[Sqrt[a^2 b^2]]]]",
+        "a*b",
+      ),
+      ("Assuming[a > 0, Simplify[Sqrt[a^2 b^2], b > 0]]", "a*b"),
+      (
+        "Assuming[a > 0, Integrate[x^(a b - 1), {x, 0, 1}, Assumptions -> b > 0]]",
+        "1/(a*b)",
+      ),
+      (
+        "Assuming[a > 0, Limit[a x, x -> Infinity, Assumptions -> b > 0]]",
+        "a*Infinity",
+      ),
+      ("Assuming[a > 0, Limit[a x, x -> Infinity]]", "Infinity"),
+      (
+        "Assuming[a > 0, Integrate[Exp[-a x], {x, 0, Infinity}, Assumptions -> b > 0]]",
+        "a^(-1)",
+      ),
+      (
+        "Assuming[a > 0, Assuming[b > 0, Integrate[Exp[-a b x], {x, 0, Infinity}]]]",
+        "1/(a*b)",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

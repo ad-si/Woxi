@@ -542,6 +542,29 @@ fn as_sqrt_radicand(e: &Expr) -> Option<&Expr> {
 
 /// Try to expand a specific function call. Returns None if no expansion applies.
 fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
+  // A Bessel function of half-integer order is elementary. It evaluates to
+  // that form by itself unless its argument is a number.
+  if matches!(name, "BesselJ" | "BesselY" | "BesselI" | "BesselK")
+    && let [order, z] = args
+    && matches!(
+      crate::functions::math_ast::expr_to_rational(order),
+      Some((_, 2))
+    )
+  {
+    let symbol = "$__BesselArgument__";
+    let form = crate::evaluator::evaluate_expr_to_expr(&call(
+      name,
+      vec![order.clone(), Expr::Identifier(symbol.to_string())],
+    ))
+    .ok()?;
+    if !matches!(&form, Expr::FunctionCall { name: head, .. } if head == name) {
+      return crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(&form, symbol, z),
+      )
+      .ok();
+    }
+  }
+
   // Trig of an integer multiple of an inverse trig function (e.g.
   // Cos[2 ArcSin[x]] = 1 - 2 x^2) expands via multiple-angle identities.
   // Route through TrigExpand + Expand; a clean polynomial is the answer, and

@@ -1024,13 +1024,44 @@ pub fn assuming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return result;
   }
 
+  // The assumption holds together with those of an enclosing Assuming.
   let assumption = evaluate_expr_to_expr(&args[0])?;
+  let outer = if ENV.with(|e| e.borrow().contains_key("$Assumptions")) {
+    evaluate_expr_to_expr(&Expr::Identifier("$Assumptions".to_string()))?
+  } else {
+    Expr::Identifier("True".to_string())
+  };
+  if expr_to_string(&outer) == expr_to_string(&assumption) {
+    return evaluate_expr_to_expr(&args[1]);
+  }
+  let mut parts = match &assumption {
+    Expr::List(items) => items.to_vec(),
+    single => vec![single.clone()],
+  };
+  parts.push(outer);
+  let joined = evaluate_expr_to_expr(&call("And", parts))?;
+  with_assumptions(&assumption, &joined, &args[1])
+}
 
-  // Save current $Assumptions
+/// Evaluates `body` with `assumption` in place of any other: what the
+/// `Assumptions` option of a function does.
+pub fn assuming_only(
+  assumption: &Expr,
+  body: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let assumption = evaluate_expr_to_expr(assumption)?;
+  with_assumptions(&assumption, &assumption, body)
+}
+
+/// Evaluates `body` with `$Assumptions` set to `all`, of which `assumption`
+/// is the new part.
+fn with_assumptions(
+  assumption: &Expr,
+  all: &Expr,
+  body: &Expr,
+) -> Result<Expr, InterpreterError> {
   let prev = ENV.with(|e| e.borrow().get("$Assumptions").cloned());
-
-  // Set $Assumptions to the assumption
-  let val = expr_to_string(&assumption);
+  let val = expr_to_string(all);
   ENV.with(|e| {
     e.borrow_mut()
       .insert("$Assumptions".to_string(), StoredValue::Raw(val))
@@ -1043,10 +1074,10 @@ pub fn assuming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Matches wolframscript: `Assuming[n == 1, Integrate[x^n, {x, 0, 1}]]`
   // returns `1/2`. Cases like `Assuming[n == 1, x^n]` keep `x^n`
   // because wolframscript also doesn't substitute there.
-  let body = if contains_assumption_consumer(&args[1]) {
-    apply_assumption_substitutions(&args[1], &assumption)
+  let body = if contains_assumption_consumer(body) {
+    apply_assumption_substitutions(body, assumption)
   } else {
-    args[1].clone()
+    body.clone()
   };
 
   // Evaluate the body expression

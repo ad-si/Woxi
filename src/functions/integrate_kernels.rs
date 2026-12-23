@@ -883,6 +883,19 @@ fn improper(
     return None;
   }
   let mut conditions = Conditions::new();
+  let mut more = Vec::new();
+  if let Some(value) = crate::functions::bessel_k_kernels::bessel_k_integral(
+    f,
+    var,
+    lo,
+    hi,
+    &mut conditions,
+    &mut more,
+  ) {
+    more.extend(conditions.written());
+    return Some(KernelIntegral::Value(value, more));
+  }
+  let mut conditions = Conditions::new();
   let mut values: Vec<Expr> = Vec::new();
   let whole = is_negative_infinity(lo);
   for part in collect_additive_terms(f) {

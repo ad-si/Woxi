@@ -1072,6 +1072,27 @@ pub fn dispatch_calculus_functions(
         err => err,
       });
     }
+    "LaplaceTransform" | "InverseLaplaceTransform"
+      if args.len() > 3
+        && let Some(assumptions) =
+          laplace_transform_assumptions(name, &args[3..]) =>
+    {
+      let plain = call(name, args[..3].to_vec());
+      let result = match assumptions {
+        Some(condition) => {
+          crate::evaluator::assuming_only(&condition, &plain)
+        }
+        None => crate::evaluator::evaluate_expr_to_expr(&plain),
+      };
+      return Some(result.map(|value| {
+        if matches!(&value, Expr::FunctionCall { name: head, .. } if head == name)
+        {
+          call(name, args.to_vec())
+        } else {
+          value
+        }
+      }));
+    }
     "LaplaceTransform" if args.len() == 3 => {
       return Some(laplace_transform(&args[0], &args[1], &args[2]));
     }
@@ -1291,6 +1312,44 @@ pub fn dispatch_calculus_functions(
   None
 }
 
+/// The `Assumptions` among the options of a Laplace transform; `None` when
+/// one of them is not an option of `head`.
+fn laplace_transform_assumptions(
+  head: &str,
+  options: &[Expr],
+) -> Option<Option<Expr>> {
+  let mut assumptions = None;
+  for option in options {
+    let (Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = option
+    else {
+      return None;
+    };
+    let Expr::Identifier(name) = pattern.as_ref() else {
+      return None;
+    };
+    let known = match name.as_str() {
+      "Analytic" | "PrincipalValue" => head == "LaplaceTransform",
+      "AccuracyGoal" | "Assumptions" | "GenerateConditions" | "Method"
+      | "PerformanceGoal" | "PrecisionGoal" | "WorkingPrecision" => true,
+      _ => false,
+    };
+    if !known {
+      return None;
+    }
+    if name == "Assumptions" {
+      assumptions = Some(replacement.as_ref().clone());
+    }
+  }
+  Some(assumptions)
+}
+
 /// Compute the Laplace transform of expr with respect to variable t, yielding a function of s.
 fn laplace_transform(
   expr: &Expr,
@@ -1343,6 +1402,8 @@ fn laplace_transform(
 
   if let Some(result) = laplace_transform_inner(expr, t, s_expr) {
     crate::evaluator::evaluate_expr_to_expr(&result)
+  } else if let Some(result) = laplace_from_start(expr, t, s_expr) {
+    Ok(result)
   } else {
     // Return unevaluated
     Ok(call(
@@ -1350,6 +1411,100 @@ fn laplace_transform(
       vec![expr.clone(), t_expr.clone(), s_expr.clone()],
     ))
   }
+}
+
+/// The transform of `g[t]` from where a step switches it on, `t0 >= 0`:
+/// `E^(-s t0)` times the transform of `g[t + t0]`, or the integral of
+/// `g[t] E^(-s t)` from `t0` when `g` has the square root of a quadratic.
+fn laplace_from_start(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
+  use crate::functions::dsolve_tools::{ev, eval, mentions_head, together};
+  let mut start = None;
+  let mut rest = Vec::new();
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+  {
+    match &factor {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "HeavisideTheta" | "UnitStep")
+          && args.len() == 1
+          && start.is_none()
+          && depends_on(&args[0], t) =>
+      {
+        let (slope, offset) = laplace_affine(&args[0], t)?;
+        if crate::functions::math_ast::try_eval_to_f64(&slope)? <= 0.0 {
+          return None;
+        }
+        start = Some(eval(&div2(neg(offset), slope)));
+      }
+      _ => rest.push(factor),
+    }
+  }
+  let rest = eval(&times(rest));
+  let t0 = match start {
+    Some(t0) => {
+      match crate::functions::assumed_sign::AssumedSigns::active().sign(&t0)? {
+        1 => t0,
+        // The step is on from the beginning.
+        _ => {
+          let whole = laplace_transform(&rest, &id_expr(t), s).ok()?;
+          return (!mentions_head(&whole, "LaplaceTransform")).then_some(whole);
+        }
+      }
+    }
+    None => Expr::Integer(0),
+  };
+  if !matches!(t0, Expr::Integer(0)) {
+    let moved = ev(
+      "Expand",
+      vec![ev(
+        "TrigExpand",
+        vec![crate::syntax::substitute_variable(
+          &rest,
+          t,
+          &plus2(id_expr(t), t0.clone()),
+        )],
+      )],
+    );
+    if let Some(shifted) = laplace_transform_inner(&moved, t, s) {
+      return Some(eval(&times2(
+        pow(const_expr("E"), neg(times2(s.clone(), t0))),
+        together(shifted),
+      )));
+    }
+  }
+  if !has_quadratic_root(&rest, t) {
+    return None;
+  }
+  let integral = call(
+    "Integrate",
+    vec![
+      eval(&times2(
+        rest,
+        pow(const_expr("E"), neg(times2(s.clone(), id_expr(t)))),
+      )),
+      Expr::List(vec![id_expr(t), t0, id_expr("Infinity")].into()),
+    ],
+  );
+  let decays = call("Greater", vec![s.clone(), Expr::Integer(0)]);
+  let value = crate::evaluator::assuming_ast(&[decays, integral]).ok()?;
+  (!mentions_head(&value, "Integrate")).then_some(value)
+}
+
+/// Whether `e` has a half-integer power of a quadratic in `t`.
+fn has_quadratic_root(e: &Expr, t: &str) -> bool {
+  let (base, exponent) = crate::functions::math_ast::extract_base_exponent(e);
+  let half = matches!(
+    crate::functions::math_ast::expr_to_rational(&exponent),
+    Some((_, 2))
+  );
+  (half
+    && matches!(
+      crate::functions::dsolve_tools::ev("Exponent", vec![base, id_expr(t)]),
+      Expr::Integer(2)
+    ))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(|c| has_quadratic_root(c, t))
 }
 
 /// Check if an expression depends on variable t
