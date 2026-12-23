@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- Plots draw a function whose values are real only up to rounding: outside
+    the real domain of `Log`, `Plot[Exp[Log[x]], {x, -2, 2}]` samples
+    `-1.5 + 1.8*^-16 I`, which used to be left out, so half of the line was
+    missing.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
