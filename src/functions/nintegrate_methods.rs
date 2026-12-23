@@ -214,6 +214,9 @@ struct Precise {
   bits: usize,
   points: Cell<u32>,
   rules: RefCell<HashMap<usize, Rc<Vec<(BigFloat, BigFloat)>>>>,
+  /// Set when a node of the double-exponential rule rounds to a singular
+  /// end before the terms have become negligible.
+  cut_off: Cell<bool>,
 }
 
 /// Whether `x` is less than `10^-digits` of `next_to`.
@@ -575,9 +578,10 @@ impl Precise {
     const FAR: f64 = 7.0;
     let term = |t: f64| -> Option<BigFloat> {
       let (x, slope) = self.substitution(a, b, t)?;
-      if let (End::Finite(a), _) | (_, End::Finite(a)) = (a, b)
-        && x.cmp(a) == Some(0)
-      {
+      // A node that rounds to an end, where the integrand may be singular.
+      let is_at =
+        |end: &End| matches!(end, End::Finite(v) if x.cmp(v) == Some(0));
+      if is_at(a) || is_at(b) {
         return Some(self.real(0.0));
       }
       Some(self.mul(&f(&x)?, &slope))
@@ -588,12 +592,20 @@ impl Precise {
     for level in 0..PRECISE_LEVELS {
       for side in [1.0, -1.0] {
         let (mut k, mut negligible) = (1u32, 0);
+        let mut last = self.real(0.0);
         loop {
           let t = f64::from(k) * h;
           if t > FAR || negligible >= 3 {
             break;
           }
           let v = term(side * t)?;
+          if v.is_zero()
+            && !last.is_zero()
+            && !small(&last, &sum, (self.digits - GUARD) as f64 + 3.0)
+          {
+            self.cut_off.set(true);
+          }
+          last = v.clone();
           negligible = if small(&v, &sum, self.digits as f64 + 3.0) {
             negligible + 1
           } else {
@@ -1112,12 +1124,8 @@ pub fn precise_integral(
   precision: i128,
 ) -> Option<Expr> {
   let digits = usize::try_from(precision).ok().filter(|p| *p <= 200)? + GUARD;
-  let precise = Precise {
-    digits,
-    bits: ((digits as f64 * std::f64::consts::LOG2_10) as usize / 64 + 2) * 64,
-    points: Cell::new(0),
-    rules: RefCell::default(),
-  };
+  let bits =
+    ((digits as f64 * std::f64::consts::LOG2_10) as usize / 64 + 2) * 64;
   let exact = |e: &Expr| match e {
     // A machine real stands for its shortest decimal form here.
     Expr::Real(x) if x.fract() == 0.0 && x.abs() < 1e15 => {
@@ -1129,7 +1137,26 @@ pub fn precise_integral(
     .iter()
     .map(|(v, lo, hi)| (v.clone(), exact(lo), exact(hi)))
     .collect();
-  let value = precise.iterated(&evaluate(integrand), &ranges)?;
+  let integrand = evaluate(integrand);
+  // Next to a strong singularity at an end like `1/3`, the nodes need more
+  // digits than the result to stay apart from it.
+  let (mut value, mut precise) = (None, None);
+  for factor in [1, 2, 4, 8] {
+    let attempt = Precise {
+      digits,
+      bits: factor * bits,
+      points: Cell::new(0),
+      rules: RefCell::default(),
+      cut_off: Cell::new(false),
+    };
+    value = attempt.iterated(&integrand, &ranges).or(value);
+    let settled = value.is_none() || !attempt.cut_off.get();
+    precise = Some(attempt);
+    if settled {
+      break;
+    }
+  }
+  let (value, precise) = (value?, precise?);
   let value = precise.expr(&value)?;
   Some(evaluate(&call("N", vec![value, Expr::Integer(precision)])))
 }

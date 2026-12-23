@@ -8443,3 +8443,49 @@ mod issue_4209_parts_with_complex_values {
     ]);
   }
 }
+
+mod issue_4221_precision_with_a_singular_upper_end {
+  use super::*;
+
+  // `WorkingPrecision` was given up when a node rounded to a singular upper end.
+  #[test]
+  fn agrees_with_reference_values() {
+    numerically(&[
+      (
+        r#"NIntegrate[1/Sqrt[1/6 - x], {x, 1/9, 1/6}, WorkingPrecision -> 30]"#,
+        "Sqrt[2]/3",
+        -28,
+      ),
+      (
+        r#"NIntegrate[x/Sqrt[1 - 36 x^2], {x, 1/9, 1/6}, WorkingPrecision -> 30]"#,
+        "Sqrt[5]/108",
+        -28,
+      ),
+      (
+        r#"NIntegrate[1/Sqrt[1/6 - x], {x, 1/6, 1/9}, WorkingPrecision -> 30]"#,
+        "-Sqrt[2]/3",
+        -28,
+      ),
+      (
+        r#"NIntegrate[1/Sqrt[1/6 - x], {x, 1/9, 1/6}, WorkingPrecision -> 50]"#,
+        "Sqrt[2]/3",
+        -48,
+      ),
+      (
+        r#"NIntegrate[1/Sqrt[1 - x^2], {x, -1, 1}, WorkingPrecision -> 30]"#,
+        "Pi",
+        -28,
+      ),
+      (
+        r#"NIntegrate[Log[1/3 - x], {x, 0, 1/3}, WorkingPrecision -> 25]"#,
+        "-(1 + Log[3])/3",
+        -23,
+      ),
+      (
+        r#"NIntegrate[1/(1/3 - x)^(3/4), {x, 0, 1/3}, WorkingPrecision -> 20]"#,
+        "4/3^(1/4)",
+        -18,
+      ),
+    ]);
+  }
+}
