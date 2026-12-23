@@ -11,6 +11,7 @@ use super::*;
 use crate::functions::calculus_ast::{
   differentiate_expr, is_constant_wrt, simplify,
 };
+use crate::functions::complex64::Complex64;
 use crate::functions::math_ast::{
   make_rational, n_ast, try_eval_to_f64, try_extract_complex_float,
 };
@@ -17634,10 +17635,29 @@ pub fn find_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Try to detect a complex start (e.g. -I, 1 + 2 I). If the start
   // evaluates to a non-real numeric value, fall through to a complex
   // Newton iteration.
-  if let Some((re0, im0)) = try_extract_complex_f64(&x_start_expr)
-    && im0 != 0.0
+  let second_start = match arg1 {
+    Expr::List(items) if items.len() == 3 => Some(&items[2]),
+    _ => None,
+  };
+  if find_root_start_is_complex(&x_start_expr)
+    || second_start.is_some_and(find_root_start_is_complex)
   {
+    let (re0, im0) = find_root_eval_complex_number(&x_start_expr)?;
     let func = build_find_root_func(&args[0], &[&var_name]);
+    let second = match second_start {
+      Some(e) => Some(find_root_eval_complex_number(e)?),
+      None if use_secant => Some((re0 + 0.1, im0)),
+      None => None,
+    };
+    if let Some(second) = second {
+      return complex_secant(
+        &func,
+        &var_name,
+        (re0, im0),
+        second,
+        step_monitor,
+      );
+    }
     let deriv =
       crate::functions::calculus_ast::differentiate_expr(&func, &var_name)
         .ok()
@@ -17752,7 +17772,13 @@ pub fn find_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       find_root_eval_at(&func, &var, x_prev),
       find_root_eval_at(&func, &var, x_curr),
     ) else {
-      return complex_secant(&func, &var, x_prev, x_curr, step_monitor);
+      return complex_secant(
+        &func,
+        &var,
+        (x_prev, 0.0),
+        (x_curr, 0.0),
+        step_monitor,
+      );
     };
     // Two starting values that bracket the root are refined the way
     // wolframscript does it, by Brent's method: the iterates never leave
@@ -18311,9 +18337,6 @@ fn find_root_goal_tolerances(opts: &[Expr]) -> (f64, f64) {
   (goal("AccuracyGoal"), goal("PrecisionGoal"))
 }
 
-/// Newton's method on the complex plane. Mirrors the real-only path
-/// but works in (re, im) pairs throughout. Uses a numerical derivative
-/// when the symbolic derivative isn't available.
 /// The real-valued search failed because an iterate left the function's real
 /// domain (`x Hypergeometric2F1[1/2, 1/2, 2, x]` past x = 1): Wolfram's
 /// Newton iteration simply continues in the complex plane. Retries a
@@ -18346,6 +18369,166 @@ pub fn find_root_complex_retry(
   ))
 }
 
+/// Whether a starting value is a complex number, also one with a vanishing
+/// imaginary part (`0. + 0. I`).
+fn find_root_start_is_complex(start: &Expr) -> bool {
+  !matches!(start, Expr::Integer(_) | Expr::Real(_))
+    && crate::evaluator::evaluate_expr_to_expr(&call1("N", start.clone()))
+      .is_ok_and(|v| {
+        !matches!(v, Expr::Integer(_) | Expr::Real(_))
+          && expr_to_complex_f64(&v).is_some()
+      })
+}
+
+/// A starting value as a complex number.
+fn find_root_eval_complex_number(
+  start: &Expr,
+) -> Result<(f64, f64), InterpreterError> {
+  crate::evaluator::evaluate_expr_to_expr(&call1("N", start.clone()))
+    .ok()
+    .and_then(|v| expr_to_complex_f64(&v))
+    .ok_or_else(|| {
+      InterpreterError::EvaluationError(
+        "FindRoot: starting point must be numeric".into(),
+      )
+    })
+}
+
+/// The failure of a residual that is not a number: the caller reports it as
+/// FindRoot::nlnum and leaves the call unevaluated.
+fn find_root_not_numeric() -> InterpreterError {
+  InterpreterError::EvaluationError(
+    "FindRoot: cannot evaluate expression numerically".into(),
+  )
+}
+
+/// `re + im I` as an expression, a real when the imaginary part vanishes
+/// within `tolerance`.
+fn find_root_complex_value(re: f64, im: f64, tolerance: f64) -> Expr {
+  if im.abs() < tolerance {
+    return Expr::Real(re);
+  }
+  let im_term = times2(Expr::Real(im.abs()), id_expr("I"));
+  let combined = if im >= 0.0 {
+    plus2(Expr::Real(re), im_term)
+  } else {
+    minus2(Expr::Real(re), im_term)
+  };
+  crate::evaluator::evaluate_expr_to_expr(&combined).unwrap_or(combined)
+}
+
+/// Newton's method for a system in complex arithmetic: `funcs` in `vars`
+/// from the point `z`. The Jacobian comes from central differences.
+fn find_root_complex_system(
+  funcs: &[Expr],
+  vars: &[String],
+  mut z: Vec<Complex64>,
+  max_iter: usize,
+) -> Result<Vec<Complex64>, InterpreterError> {
+  type C = Complex64;
+  let n = vars.len();
+  let eval = |z: &[C]| -> Option<Vec<C>> {
+    let bindings: Vec<(String, Expr)> = vars
+      .iter()
+      .zip(z)
+      .map(|(v, z)| {
+        (
+          v.clone(),
+          call("Complex", vec![Expr::Real(z.re), Expr::Real(z.im)]),
+        )
+      })
+      .collect();
+    funcs
+      .iter()
+      .map(|f| {
+        let at = bindings.iter().fold(f.clone(), |e, (v, value)| {
+          crate::syntax::substitute_variable(&e, v, value)
+        });
+        let value =
+          crate::evaluator::evaluate_expr_to_expr(&call1("N", at)).ok()?;
+        expr_to_complex_f64(&unwrap_singleton_list(value))
+          .map(|(re, im)| C::new(re, im))
+          .filter(|c| c.is_finite())
+      })
+      .collect()
+  };
+  let norm = |v: &[C]| v.iter().fold(0.0, |s: f64, c| s.hypot(c.abs()));
+  let mut f = eval(&z).ok_or_else(find_root_not_numeric)?;
+  for _ in 0..max_iter {
+    let current = norm(&f);
+    if current < 1e-15 {
+      break;
+    }
+    // The augmented matrix [J | f].
+    let mut m = vec![vec![C::ZERO; n + 1]; n];
+    for j in 0..n {
+      let h = z[j].abs().max(1.0) * 6e-6;
+      let shifted = |by: f64| {
+        let mut p = z.clone();
+        p[j].re += by;
+        eval(&p)
+      };
+      let (Some(up), Some(down)) = (shifted(h), shifted(-h)) else {
+        return Err(find_root_not_numeric());
+      };
+      for i in 0..n {
+        m[i][j] = (up[i] - down[i]).scale(0.5 / h);
+      }
+    }
+    for i in 0..n {
+      m[i][n] = f[i];
+    }
+    for k in 0..n {
+      let pivot = (k..n)
+        .max_by(|&a, &b| m[a][k].abs().total_cmp(&m[b][k].abs()))
+        .unwrap_or(k);
+      m.swap(k, pivot);
+      if m[k][k].abs() < 1e-300 {
+        return Ok(z);
+      }
+      for i in k + 1..n {
+        let factor = m[i][k] / m[k][k];
+        for j in k..=n {
+          let subtrahend = factor * m[k][j];
+          m[i][j] -= subtrahend;
+        }
+      }
+    }
+    let mut step = vec![C::ZERO; n];
+    for k in (0..n).rev() {
+      let known = (k + 1..n).fold(C::ZERO, |s, j| s + m[k][j] * step[j]);
+      step[k] = (m[k][n] - known) / m[k][k];
+    }
+    // Damped: a step that makes the residual worse is halved.
+    let mut scale = 1.0;
+    let mut next = None;
+    for _ in 0..FIND_ROOT_MAX_BACKTRACKS {
+      let p: Vec<C> = z
+        .iter()
+        .zip(&step)
+        .map(|(z, s)| *z - s.scale(scale))
+        .collect();
+      if let Some(value) = eval(&p)
+        && norm(&value) < current
+      {
+        next = Some((p, value));
+        break;
+      }
+      scale *= 0.5;
+    }
+    let Some((p, value)) = next else { break };
+    let settled = norm(&step) * scale <= f64::EPSILON * norm(&p).max(1.0);
+    (z, f) = (p, value);
+    if settled {
+      break;
+    }
+  }
+  Ok(z)
+}
+
+/// Newton's method on the complex plane. Mirrors the real-only path
+/// but works in (re, im) pairs throughout. Uses a numerical derivative
+/// when the symbolic derivative isn't available.
 fn find_root_complex_newton(
   func: &Expr,
   deriv: Option<&Expr>,
@@ -18368,38 +18551,38 @@ fn find_root_complex_newton(
   };
   for _ in 0..max_iter {
     let Some((fr, fi)) = find_root_eval_complex_at(func, var, re, im) else {
-      return Err(InterpreterError::EvaluationError(
-        "FindRoot: cannot evaluate expression at complex point".into(),
-      ));
+      return Err(find_root_not_numeric());
     };
     if cabs(fr, fi) < tol {
       break;
     }
     let (dr, di) = if let Some(d) = deriv {
-      match find_root_eval_complex_at(d, var, re, im) {
-        Some(v) => v,
-        None => {
-          return Err(InterpreterError::EvaluationError(
-            "FindRoot: cannot evaluate derivative at complex point".into(),
-          ));
-        }
-      }
+      find_root_eval_complex_at(d, var, re, im)
+        .ok_or_else(find_root_not_numeric)?
     } else {
-      // Numerical derivative via complex finite difference along the
-      // real axis. f(z+h) − f(z) over h, with small real h.
-      let h = re.abs().max(1.0) * 1e-6;
-      let Some((fr_p, fi_p)) = find_root_eval_complex_at(func, var, re + h, im)
-      else {
-        return Err(InterpreterError::EvaluationError(
-          "FindRoot: cannot evaluate expression for derivative".into(),
-        ));
+      // Central difference along the real axis.
+      let h = cabs(re, im).max(1.0) * 6e-6;
+      let (Some((ar, ai)), Some((br, bi))) = (
+        find_root_eval_complex_at(func, var, re + h, im),
+        find_root_eval_complex_at(func, var, re - h, im),
+      ) else {
+        return Err(find_root_not_numeric());
       };
-      ((fr_p - fr) / h, (fi_p - fi) / h)
+      ((ar - br) / (2.0 * h), (ai - bi) / (2.0 * h))
     };
     let Some((sr, si)) = cdiv(fr, fi, dr, di) else {
-      return Err(InterpreterError::EvaluationError(
-        "FindRoot: derivative is zero, cannot converge".into(),
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "FindRoot::jsing: Encountered a singular Jacobian at the point {{{var}}} = {{"
+        )),
+        crate::syntax::MessagePiece::Expr(&find_root_complex_value(
+          re, im, 0.0,
+        )),
+        crate::syntax::MessagePiece::Text(
+          "}. Try perturbing the initial point(s).".to_string(),
+        ),
+      ]));
+      break;
     };
     // A step below the last bit of the iterate means it has settled even
     // though the residual's rounding noise stays above `tol`.
@@ -18426,8 +18609,13 @@ fn find_root_complex_newton(
       lambda *= 0.5;
     }
     if !accepted {
-      re -= sr;
-      im -= si;
+      // Rounding noise at a root, or a point no step improves on.
+      if current > 1e-8 {
+        crate::emit_message(
+          "FindRoot::lstol: The line search decreased the step size to within tolerance specified by AccuracyGoal and PrecisionGoal, but was unable to find a sufficient decrease in the merit function. You may need more than MachinePrecision digits of working precision to meet these tolerances.",
+        );
+      }
+      break;
     }
     iterations += 1;
   }
@@ -18439,20 +18627,9 @@ fn find_root_complex_newton(
       "FindRoot::cvmit: Failed to converge to the requested accuracy or precision within {max_iter} iterations."
     ));
   }
-  // Build the complex result. Drop the imaginary part if it collapsed
-  // to zero so the rule reads like a real solution. Otherwise build
-  // `re + im*I` (or `re - |im|*I`) so it formats like wolframscript.
-  let value = if im.abs() < 1e-14 {
-    Expr::Real(re)
-  } else {
-    let im_term = times2(Expr::Real(im.abs()), id_expr("I"));
-    let combined = if im >= 0.0 {
-      plus2(Expr::Real(re), im_term)
-    } else {
-      minus2(Expr::Real(re), im_term)
-    };
-    crate::evaluator::evaluate_expr_to_expr(&combined).unwrap_or(combined)
-  };
+  // An imaginary part that collapsed to zero is dropped, so the rule reads
+  // like a real solution.
+  let value = find_root_complex_value(re, im, 1e-14);
   let lhs_ident = id_expr(var);
   let lhs =
     crate::evaluator::evaluate_expr_to_expr(&lhs_ident).unwrap_or(lhs_ident);
@@ -18472,15 +18649,14 @@ fn unwrap_singleton_list(e: Expr) -> Expr {
   }
 }
 
-/// Evaluate an expression numerically at a specific value of var.
 /// The secant iteration for `func` in `var` in complex arithmetic, from the
-/// real starting points `a` and `b`. The root keeps its imaginary part
+/// starting points `a` and `b`. The root keeps its imaginary part
 /// unless that is exactly zero.
 fn complex_secant(
   func: &Expr,
   var: &str,
-  a: f64,
-  b: f64,
+  a: (f64, f64),
+  b: (f64, f64),
   step_monitor: Option<&Expr>,
 ) -> Result<Expr, InterpreterError> {
   type C = (f64, f64);
@@ -18511,7 +18687,7 @@ fn complex_secant(
     ((p.0 * q.0 + p.1 * q.1) / d, (p.1 * q.0 - p.0 * q.1) / d)
   };
   let abs = |p: C| p.0.hypot(p.1);
-  let (mut x_prev, mut x_curr) = ((a, 0.0), (b, 0.0));
+  let (mut x_prev, mut x_curr) = (a, b);
   let (Some(mut f_prev), Some(mut f_curr)) = (eval(x_prev), eval(x_curr))
   else {
     // Reported (FindRoot::nlnum) by the caller, which has the call.
@@ -18560,6 +18736,7 @@ fn complex_secant(
   ))
 }
 
+/// Evaluate an expression numerically at a specific value of var.
 fn find_root_eval_at(
   expr: &Expr,
   var: &str,
@@ -18967,6 +19144,29 @@ fn find_root_multivariate(
   // mirroring the secant hint the single-variable form uses.
   let mut raw_vars: Vec<Expr> = Vec::new();
   let mut x: Vec<f64> = Vec::new();
+  // A complex starting value moves the whole search to complex arithmetic.
+  let complex_start: Option<Vec<Complex64>> = {
+    let starts: Vec<&Expr> = specs
+      .iter()
+      .filter_map(|s| match s {
+        Expr::List(p) => p.get(1),
+        _ => None,
+      })
+      .collect();
+    if starts.iter().any(|s| find_root_start_is_complex(s)) {
+      Some(
+        starts
+          .iter()
+          .map(|s| {
+            find_root_eval_complex_number(s)
+              .map(|(re, im)| Complex64::new(re, im))
+          })
+          .collect::<Result<_, _>>()?,
+      )
+    } else {
+      None
+    }
+  };
   let mut step_hint: Vec<Option<f64>> = Vec::new();
   let mut bounds: Vec<Option<(f64, f64)>> = Vec::new();
   for spec in specs {
@@ -18977,6 +19177,12 @@ fn find_root_multivariate(
         ));
       }
       raw_vars.push(p[0].clone());
+      if let Some(start) = &complex_start {
+        x.push(start[x.len()].re);
+        step_hint.push(None);
+        bounds.push(None);
+        continue;
+      }
       let x0 = find_root_eval_number(&p[1])?;
       x.push(x0);
       step_hint.push(if p.len() == 3 {
@@ -19152,6 +19358,16 @@ fn find_root_multivariate(
       ".",
     ));
     return Ok(unevaluated("FindRoot", call_args));
+  }
+  if let Some(start) = complex_start {
+    let root = find_root_complex_system(&eqns, &vars, start, max_iter)?;
+    return Ok(Expr::List(
+      raw_vars
+        .into_iter()
+        .zip(root)
+        .map(|(v, z)| rule_expr(v, find_root_complex_value(z.re, z.im, 1e-14)))
+        .collect(),
+    ));
   }
 
   // Jacobian J[i][j] = d f_i / d x_j (symbolic where possible — every

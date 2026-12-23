@@ -9233,3 +9233,59 @@ mod issue_4225_module_locals_in_numeric_functions {
     }
   }
 }
+
+mod issue_4227_find_root_complex_start_not_numeric {
+  use super::*;
+
+  #[test]
+  fn reports_nlnum_and_stays_unevaluated() {
+    clear_state();
+    let r = interpret_with_stdout(
+      "r = FindRoot[f[x] - 0.1 I, {x, 2. + 0.1 I}]; Print[\"after\"]; r",
+    )
+    .unwrap();
+    assert_eq!(r.stdout, "after\n");
+    assert_eq!(r.result, "FindRoot[f[x] - 0.1*I, {x, 2. + 0.1*I}]");
+    assert_eq!(
+      r.warnings[0],
+      "FindRoot::nlnum: The function value {(0. - 0.1 I) + f[2. + 0.1 I]} is \
+       not a list of numbers with dimensions {1} at {x} = {2. + 0.1 I}."
+    );
+  }
+
+  #[test]
+  fn every_form_goes_on() {
+    for (code, expected) in [
+      (
+        "Quiet[FindRoot[f[x] - 0.1 I, {x, 2. + 0.1 I, 2.1 + 0.1 I}]]",
+        "FindRoot[f[x] - 0.1*I, {x, 2. + 0.1*I, 2.1 + 0.1*I}]",
+      ),
+      (
+        "Check[FindRoot[f[x] - 0.1 I, {x, 2. + 0.1 I}], \"caught\"]",
+        "caught",
+      ),
+      (
+        "Quiet[FindRoot[x^2 + a, {x, I}]]",
+        "FindRoot[x^2 + a, {x, I}]",
+      ),
+      (
+        "Quiet[FindRoot[f[x] == 2, {x, I}]]",
+        "FindRoot[f[x] == 2, {x, I}]",
+      ),
+      (
+        "Quiet[FindRoot[{f[x] - y, y - 1}, {{x, I}, {y, 1}}]]",
+        "FindRoot[{f[x] - y, y - 1}, {{x, I}, {y, 1}}]",
+      ),
+      // A system from a complex start is solved in the complex plane.
+      (
+        "Round[{x, y} /. FindRoot[{x^2 + 1, y - x}, {{x, I + 0.1}, {y, 1}}], \
+         0.0001]",
+        "{0. + 1.*I, 0. + 1.*I}",
+      ),
+    ] {
+      clear_state();
+      let value = interpret(code).unwrap();
+      assert_eq!(value.lines().last().unwrap_or_default(), expected, "{code}");
+    }
+  }
+}
