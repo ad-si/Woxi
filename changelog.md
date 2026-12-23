@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- The Jacobi elliptic functions (`JacobiSN`, `JacobiCN`, `JacobiDN` and their
+    quotients) evaluate at complex machine arguments and parameters, where
+    they used to stay unevaluated and could stall plots of their real part.
+    Their circular and hyperbolic limits are evaluated too:
+    `JacobiSN[Pi/6, 0]` is `1/2`, not `Sin[Pi/6]`.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
