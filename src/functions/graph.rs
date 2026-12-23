@@ -3082,11 +3082,27 @@ fn tree_children(
   root: usize,
 ) -> Option<Vec<Vec<usize>>> {
   let n = graph.node_count();
-  let adj = edge_order_adjacency(graph);
-  let edges = adj.iter().map(Vec::len).sum::<usize>() / 2;
+  let edges = edge_order_adjacency(graph)
+    .iter()
+    .map(Vec::len)
+    .sum::<usize>()
+    / 2;
   if edges + 1 != n {
     return None;
   }
+  spanning_tree_children(graph, root)
+}
+
+/// The children of every vertex in the breadth-first spanning tree of the
+/// graph, read without edge directions, from `root`: each vertex hangs
+/// from the first neighbor (in edge order) of the layer above that reaches
+/// it. `None` when some vertex cannot be reached from `root`.
+fn spanning_tree_children(
+  graph: &DiGraph<usize, RenderEdgeData>,
+  root: usize,
+) -> Option<Vec<Vec<usize>>> {
+  let n = graph.node_count();
+  let adj = edge_order_adjacency(graph);
   let mut children = vec![Vec::new(); n];
   let mut seen = vec![false; n];
   seen[root] = true;
@@ -3207,7 +3223,9 @@ fn spread_in_order(wanted: &[f64]) -> Vec<f64> {
 ///
 /// A tree (edge directions aside) is drawn tidily from its root — the
 /// given one, else the one vertex nothing points at, else the center —
-/// see [`tidy_tree`]. Any other graph gets a layered-digraph drawing:
+/// see [`tidy_tree`]; so is the breadth-first spanning tree of any graph
+/// whose plain-line drawing names its root (a `TreePlot`). Any other graph
+/// gets a layered-digraph drawing:
 /// every vertex one layer below the longest chain of edges leading to it
 /// (breadth-first from `root` when one is given), vertices ordered within
 /// a layer by the mean position of their neighbors to keep crossings
@@ -3284,9 +3302,17 @@ fn layered_layout(
     && !plain_lines
     && sources.len() > 1
     && graph.edge_references().all(|e| e.weight().directed);
-  if !several_directed_sources
-    && let Some(children) = tree_children(graph, tree_root)
-  {
+  // `TreePlot` from a root draws a graph that is not a tree by the
+  // breadth-first spanning tree from that root: the tree edges hang
+  // tidily, the others are drawn across between the vertices they join.
+  let children = if several_directed_sources {
+    None
+  } else if root.is_some() && plain_lines {
+    spanning_tree_children(graph, tree_root)
+  } else {
+    tree_children(graph, tree_root)
+  };
+  if let Some(children) = children {
     let tidy = tidy_tree(&children, tree_root);
     let deepest = tidy.iter().map(|p| p.1 as usize).max().unwrap_or(0);
     let offsets = layer_offsets(layer_size, deepest);
