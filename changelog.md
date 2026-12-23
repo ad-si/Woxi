@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `Manipulate` choice labeled with arithmetic around a `TraditionalForm`
+    formula (`TraditionalForm[Log[x]]^2`) is typeset with italic letters like
+    a bare `TraditionalForm` choice, instead of as upright text.
+- `Integrate` gives up on integrals without a closed form about twice as
+    fast: an integrand reached along several paths is searched only once.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
