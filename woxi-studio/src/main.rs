@@ -2757,6 +2757,12 @@ impl WoxiStudio {
           ThemeChoice::Light => Theme::Light,
           ThemeChoice::Dark => Theme::Dark,
         };
+        redraw_for_theme(
+          &mut self.cell_editors,
+          !matches!(self.theme, Theme::Light),
+          self.scale_factor,
+          &self.fontdb,
+        );
         Task::none()
       }
 
@@ -8127,6 +8133,36 @@ fn instantiate_manipulate_from_box_dump(
   instantiate_stored_manipulate(&code, stored_output)
 }
 
+/// Redraw the pictures on screen after a theme change. Widgets re-run their
+/// body, which draws them in the new theme's colors. The picture of an
+/// evaluated cell is kept until the cell runs again, so on a switch to the
+/// light theme only its default ink is turned dark enough to read.
+fn redraw_for_theme(
+  editors: &mut [CellEditor],
+  is_dark: bool,
+  scale_factor: f32,
+  fontdb: &Arc<resvg::usvg::fontdb::Database>,
+) {
+  if woxi::is_dark_mode() == is_dark {
+    return;
+  }
+  woxi::set_dark_mode(is_dark);
+  for editor in editors {
+    if let Some(state) = editor.manipulate_state.as_mut() {
+      state.reevaluate();
+    }
+    if !is_dark
+      && editor.output_dark
+      && let Some(svg) = editor.graphics_svg.take()
+    {
+      let svg = woxi::functions::graphics::dark_ink_to_light(&svg);
+      editor.graphics_handle = Some(manipulate::text_svg_handle(&svg));
+      editor.graphics_image = rasterize_svg(&svg, scale_factor, fontdb);
+      editor.graphics_svg = Some(svg);
+    }
+  }
+}
+
 fn evaluate_cell_statements(
   editor: &mut CellEditor,
   code: &str,
@@ -9676,13 +9712,27 @@ fn pdf_cell(editor: &CellEditor) -> PdfCell {
     text: editor.content.text(),
     output: editor.output.clone(),
     stdout: editor.stdout.clone(),
-    graphics_svg: editor.graphics_svg.clone().or_else(|| {
+    // The page is white, so a picture drawn for the dark theme needs its
+    // default ink turned dark.
+    graphics_svg: if let Some(svg) = &editor.graphics_svg {
+      Some(if editor.output_dark {
+        woxi::functions::graphics::dark_ink_to_light(svg)
+      } else {
+        svg.clone()
+      })
+    } else {
       editor
         .manipulate_state
         .as_ref()
         .and_then(|state| state.current_svg())
-        .map(str::to_string)
-    }),
+        .map(|svg| {
+          if woxi::is_dark_mode() {
+            woxi::functions::graphics::dark_ink_to_light(svg)
+          } else {
+            svg.to_string()
+          }
+        })
+    },
     // Studio shows the typeset results only when every result has one.
     output_svgs: if editor.output_all_svg {
       editor
@@ -22821,6 +22871,45 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     let mut editor = blank_editor();
     evaluate_cell_statements(&mut editor, "10.^10", true, 1.0, &fontdb);
     assert!(editor.output_dark);
+  }
+
+  #[test]
+  fn theme_change_redraws_widgets_and_pictures() {
+    // Undirected lines and labels are drawn in the theme's foreground, so a
+    // widget must be redrawn, and an evaluated picture's ink adapted, when
+    // the theme changes.
+    const LIGHT_INK: &str = "rgb(224,224,224)";
+    let fontdb = Arc::new(resvg::usvg::fontdb::Database::new());
+    let mut editors = vec![blank_editor(), blank_editor()];
+    let picture = "Graphics[{Circle[], Text[\"q\", {0, 0}]}]";
+    let widget = "Manipulate[Graphics[Circle[{0, 0}, r]], {{r, 1}, 1, 2}]";
+    evaluate_cell_statements(&mut editors[0], picture, true, 1.0, &fontdb);
+    evaluate_cell_statements(&mut editors[1], widget, true, 1.0, &fontdb);
+    let svgs = |editors: &[CellEditor]| {
+      let widget = editors[1].manipulate_state.as_ref().unwrap();
+      [
+        editors[0].graphics_svg.clone().unwrap(),
+        widget.current_svg().unwrap().to_string(),
+      ]
+    };
+    for svg in svgs(&editors) {
+      assert!(svg.contains(LIGHT_INK), "{svg}");
+      assert!(!svg.contains("rgb(0,0,0)"), "{svg}");
+    }
+    // A PDF page is white whatever the theme.
+    for editor in &editors {
+      let svg = pdf_cell(editor).graphics_svg.unwrap();
+      assert!(!svg.contains(LIGHT_INK), "{svg}");
+    }
+
+    redraw_for_theme(&mut editors, false, 1.0, &fontdb);
+    for svg in svgs(&editors) {
+      assert!(svg.contains("rgb(0,0,0)"), "{svg}");
+      assert!(!svg.contains(LIGHT_INK), "{svg}");
+    }
+
+    redraw_for_theme(&mut editors, true, 1.0, &fontdb);
+    assert!(svgs(&editors)[1].contains(LIGHT_INK));
   }
 
   /// The full widget of the "Trigonometric Sums as Parametric Curves"

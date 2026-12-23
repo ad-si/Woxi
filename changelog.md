@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- In dark mode, `Graphics` primitives and labels without a color directive
+    are drawn in the theme's light foreground instead of black, which was
+    almost unreadable on a dark page. A picture with its own `Background`
+    gets the ink that contrasts with it. Woxi Studio redraws `Manipulate`
+    widgets when the theme changes, and keeps PDF exports dark on white.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
