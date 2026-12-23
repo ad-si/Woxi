@@ -32,8 +32,9 @@ fn product(factors: Vec<Expr>) -> Expr {
 
 /// `BesselK[order, z]`, elementary for a half-integer order.
 fn bessel_k(order: Expr, z: Expr) -> Expr {
-  let value = eval(&call("BesselK", vec![order.clone(), z]));
-  if matches!(expr_to_rational(&order), Some((_, 2))) {
+  let half_integer = matches!(expr_to_rational(&order), Some((_, 2)));
+  let value = eval(&call("BesselK", vec![order, z]));
+  if half_integer {
     ev("FunctionExpand", vec![value])
   } else {
     value
