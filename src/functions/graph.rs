@@ -1912,10 +1912,13 @@ fn graph_render(
     let i = node_idx.index();
     let (x, y) = positions[i];
 
-    // `VertexRenderingFunction` replaces the shape, the fill color and
-    // the label alike: whatever it returns is the whole vertex.
+    // `VertexRenderingFunction` replaces the shape and the fill color:
+    // whatever it returns is the whole marker. A label asked for with
+    // `VertexLabeling -> True` (or `VertexLabels`) is still set beside it,
+    // also when `VertexRenderingFunction -> None` leaves the marker out.
+    let mut rendered_marker = false;
     match &vertex_render {
-      Some(VertexRender::Hidden) => continue,
+      Some(VertexRender::Hidden) => {}
       Some(VertexRender::Func(f)) => {
         let point = Expr::List(
           vec![
@@ -1939,102 +1942,109 @@ fn graph_render(
             render_scale,
             render_center,
           ));
-          continue;
+          rendered_marker = true;
         }
       }
       None => {}
     }
-
-    // `VertexShapeFunction -> f` hands the drawing of the vertex to `f`.
-    if let Some(f) = &vertex_shape_func {
-      let (cx, cy) = to_caller((x, y));
-      let point = pair(cx, cy);
-      let name = unwrap_vertex_style(&vertices[i]).0.clone();
-      let diameter = vertex_radius * 2.0 / coord_scale;
-      let size = pair(diameter, diameter);
-      if let Ok(drawn) =
-        crate::functions::list_helpers_ast::apply_func_to_n_args(
-          f,
-          &[point, name, size],
-        )
-      {
-        primitives.push(Expr::List(vec![to_internal(drawn)].into()));
-        if vertex_labels {
-          push_vertex_label(
-            &mut primitives,
-            &vertices[i],
-            x,
-            y,
-            vertex_radius,
-            base_style.is_some(),
-            vertex_label_style.as_deref().unwrap_or_default(),
-          );
-        }
-        continue;
-      }
-    }
-
-    // `VertexShape` replaces the default disk with a rendered picture
-    // (typically a nested `Graph[…]`) inset at the vertex's position.
-    let shape = vertex_shape_rules
-      .iter()
-      .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
-      .map(|(_, s)| s.clone())
-      .or_else(|| vertex_shape_default.clone());
     // How far from its center the vertex's drawing reaches, which is where
     // its label goes.
     let mut radius = vertex_radii[i];
-    if let Some(shape) = shape
-      && let Some((inset, half_size)) =
-        vertex_shape_inset(&shape, x, y, vertex_radii[i], explicit_vertex_size)
-    {
-      radius = half_size;
-      // A sized picture takes up its vertex's whole square in the drawing,
-      // however much of that square the picture itself leaves blank.
-      if explicit_vertex_size {
-        let r = vertex_radii[i];
-        primitives.push(Expr::List(
-          vec![
-            call1("Opacity", Expr::Integer(0)),
-            call1("EdgeForm", id_expr("None")),
-            call(
-              "Rectangle",
-              vec![
-                Expr::List(vec![Expr::Real(x - r), Expr::Real(y - r)].into()),
-                Expr::List(vec![Expr::Real(x + r), Expr::Real(y + r)].into()),
-              ],
-            ),
-          ]
-          .into(),
-        ));
-      }
-      // The picture stands in for the marker only: the vertex keeps its
-      // label.
-      primitives.push(inset);
-    } else {
-      // Emit this vertex's fill color: per-vertex Style[] override wins over
-      // the VertexStyle option, which itself wins over the Wolfram default.
-      let fill_for_v: &Color = v_fill.as_ref().unwrap_or(&default_fill);
-      let vertex_start = primitives.len();
-      primitives.push(fill_for_v.to_expr());
-      // The vertex's own `Style[…]` directives apply to its marker only.
-      let own_style = style_directives(&vertices[i]);
-      if !own_style.is_empty() {
-        primitives.extend(own_style.iter().cloned());
+    let marker_hidden = matches!(vertex_render, Some(VertexRender::Hidden));
+    if !rendered_marker && !marker_hidden {
+      // `VertexShapeFunction -> f` hands the drawing of the vertex to `f`.
+      if let Some(f) = &vertex_shape_func {
+        let (cx, cy) = to_caller((x, y));
+        let point = pair(cx, cy);
+        let name = unwrap_vertex_style(&vertices[i]).0.clone();
+        let diameter = vertex_radius * 2.0 / coord_scale;
+        let size = pair(diameter, diameter);
+        if let Ok(drawn) =
+          crate::functions::list_helpers_ast::apply_func_to_n_args(
+            f,
+            &[point, name, size],
+          )
+        {
+          primitives.push(Expr::List(vec![to_internal(drawn)].into()));
+          if vertex_labels {
+            push_vertex_label(
+              &mut primitives,
+              &vertices[i],
+              x,
+              y,
+              vertex_radius,
+              base_style.is_some(),
+              vertex_label_style.as_deref().unwrap_or_default(),
+            );
+          }
+          continue;
+        }
       }
 
-      let shape_name = vertex_shape_name_rules
+      // `VertexShape` replaces the default disk with a rendered picture
+      // (typically a nested `Graph[…]`) inset at the vertex's position.
+      let shape = vertex_shape_rules
         .iter()
         .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
-        .map(|(_, s)| s.as_str())
-        .or(vertex_shape.as_deref());
-      primitives.push(match vertex_points {
-        Some(half) => fixed_vertex_primitive(shape_name, x, y, half),
-        None => vertex_shape_primitive(shape_name, x, y, vertex_radii[i]),
-      });
-      if !own_style.is_empty() {
-        let scoped: Vec<Expr> = primitives.drain(vertex_start..).collect();
-        primitives.push(Expr::List(scoped.into()));
+        .map(|(_, s)| s.clone())
+        .or_else(|| vertex_shape_default.clone());
+      if let Some(shape) = shape
+        && let Some((inset, half_size)) = vertex_shape_inset(
+          &shape,
+          x,
+          y,
+          vertex_radii[i],
+          explicit_vertex_size,
+        )
+      {
+        radius = half_size;
+        // A sized picture takes up its vertex's whole square in the drawing,
+        // however much of that square the picture itself leaves blank.
+        if explicit_vertex_size {
+          let r = vertex_radii[i];
+          primitives.push(Expr::List(
+            vec![
+              call1("Opacity", Expr::Integer(0)),
+              call1("EdgeForm", id_expr("None")),
+              call(
+                "Rectangle",
+                vec![
+                  Expr::List(vec![Expr::Real(x - r), Expr::Real(y - r)].into()),
+                  Expr::List(vec![Expr::Real(x + r), Expr::Real(y + r)].into()),
+                ],
+              ),
+            ]
+            .into(),
+          ));
+        }
+        // The picture stands in for the marker only: the vertex keeps its
+        // label.
+        primitives.push(inset);
+      } else {
+        // Emit this vertex's fill color: per-vertex Style[] override wins over
+        // the VertexStyle option, which itself wins over the Wolfram default.
+        let fill_for_v: &Color = v_fill.as_ref().unwrap_or(&default_fill);
+        let vertex_start = primitives.len();
+        primitives.push(fill_for_v.to_expr());
+        // The vertex's own `Style[…]` directives apply to its marker only.
+        let own_style = style_directives(&vertices[i]);
+        if !own_style.is_empty() {
+          primitives.extend(own_style.iter().cloned());
+        }
+
+        let shape_name = vertex_shape_name_rules
+          .iter()
+          .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
+          .map(|(_, s)| s.as_str())
+          .or(vertex_shape.as_deref());
+        primitives.push(match vertex_points {
+          Some(half) => fixed_vertex_primitive(shape_name, x, y, half),
+          None => vertex_shape_primitive(shape_name, x, y, vertex_radii[i]),
+        });
+        if !own_style.is_empty() {
+          let scoped: Vec<Expr> = primitives.drain(vertex_start..).collect();
+          primitives.push(Expr::List(scoped.into()));
+        }
       }
     }
 
@@ -2054,7 +2064,7 @@ fn graph_render(
       // `Placed[label, Tooltip]` draws no label: hovering the vertex's
       // marker (the primitive just drawn) shows it instead.
       if placement == "Tooltip" {
-        if let Some(marker) = primitives.pop() {
+        if !marker_hidden && let Some(marker) = primitives.pop() {
           primitives.push(call("Tooltip", vec![marker, label]));
         }
         continue;

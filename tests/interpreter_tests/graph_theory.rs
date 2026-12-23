@@ -10640,6 +10640,29 @@ mod graph_coordinates_3d {
     );
   }
 
+  // `VertexLabeling -> True` still labels every vertex when a
+  // `VertexRenderingFunction` draws (or `None` leaves out) the markers:
+  // the function replaces the marker, not the name label beside it.
+  #[test]
+  fn graph_plot_vertex_rendering_function_keeps_vertex_labeling() {
+    assert_eq!(
+      interpret(
+        "f[opts___] := With[{g = GraphPlot[{1 -> 2, 2 -> 3}, opts]}, \
+           {Length[Cases[g, _Text, Infinity]], \
+            Length[Cases[g, _Disk, Infinity]], \
+            Length[Cases[g, _vr, Infinity]]}]; \
+         {f[VertexRenderingFunction -> (vr[#2] &)], \
+          f[VertexLabeling -> True, VertexRenderingFunction -> (vr[#2] &)], \
+          f[VertexLabeling -> True, \
+            VertexRenderingFunction -> ({vr[#2], Text[#2, #1]} &)], \
+          f[VertexLabeling -> True, VertexRenderingFunction -> None], \
+          f[VertexRenderingFunction -> None]}"
+      )
+      .unwrap(),
+      "{{0, 0, 3}, {3, 0, 3}, {6, 0, 3}, {3, 0, 0}, {0, 0, 0}}"
+    );
+  }
+
   // `VertexLabeling -> True` labels every vertex, `VertexRenderingFunction`
   // replaces (`None` drops) the spheres, and neither ends up as a
   // `Graphics3D` option.
