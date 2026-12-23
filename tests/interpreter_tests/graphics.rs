@@ -104564,3 +104564,33 @@ mod tables_inside_brackets_and_stirling_numbers {
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
   }
 }
+
+/// `GridLinesStyle -> {xstyle, ystyle}` styles the vertical and horizontal
+/// grid lines apart also when both are bare directives. Regression: such a
+/// pair was read as one style for all the lines.
+#[test]
+fn grid_lines_style_pair_of_bare_directives_styles_each_axis() {
+  // `Graphics`: the first style is the vertical line's.
+  let svg = export_svg(
+    "Graphics[Disk[], GridLines -> {{0}, {0}}, \
+     GridLinesStyle -> {Green, Red}]",
+  );
+  let line = |color: &str| -> &str {
+    let end = svg.find(&format!("stroke=\"rgb({color})\"")).expect(color);
+    &svg[svg[..end].rfind("<line").unwrap()..end]
+  };
+  assert!(line("0,255,0").contains("y1=\"0\""), "{svg}");
+  assert!(line("255,0,0").contains("x1=\"0\""), "{svg}");
+  // `Plot`: `{Thin, Red}` colors the horizontal lines only.
+  let strokes = |style: &str| {
+    let svg = export_svg(&format!(
+      "Plot[Sin[x], {{x, 0, 6}}, GridLines -> Automatic, \
+       GridLinesStyle -> {style}]"
+    ));
+    svg.matches("stroke=\"#FF0000\"").count()
+  };
+  let horizontal = strokes("{Thin, Red}");
+  let vertical = strokes("{Red, Thin}");
+  assert!(horizontal > 0 && vertical > 0);
+  assert_eq!(horizontal + vertical, strokes("Red"));
+}

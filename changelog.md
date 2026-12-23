@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `"Directional"` light placed at a scene point shines toward the middle of
+    the `Graphics3D` box, a surface extracted from a 3D plot keeps its
+    `MeshStyle` lists and the default lights of its `PlotStyle` color, and
+    `GridLinesStyle -> {xstyle, ystyle}` also splits bare directives
+    (`{Thin, LightGray}`).
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
