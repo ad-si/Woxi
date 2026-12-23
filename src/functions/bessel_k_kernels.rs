@@ -31,9 +31,9 @@ fn product(factors: Vec<Expr>) -> Expr {
 }
 
 /// `BesselK[order, z]`, elementary for a half-integer order.
-fn bessel_k(order: Expr, z: Expr) -> Expr {
+fn bessel_k(order: &Expr, z: Expr) -> Expr {
   let value = eval(&call("BesselK", vec![order.clone(), z]));
-  if matches!(expr_to_rational(&order), Some((_, 2))) {
+  if matches!(expr_to_rational(order), Some((_, 2))) {
     ev("FunctionExpand", vec![value])
   } else {
     value
@@ -109,7 +109,7 @@ fn beyond_branch_point(n: i128, p: &Expr, a: &Expr, s: &Expr) -> Expr {
     pow2(times2(int(2), a.clone()), order.clone()),
     pow2(s.clone(), eval(&neg(order.clone()))),
     bessel_k(
-      ev("Plus", vec![order, int(n)]),
+      &ev("Plus", vec![order, int(n)]),
       times2(a.clone(), s.clone()),
     ),
   ];
@@ -186,7 +186,7 @@ pub(crate) fn bessel_k_integral(
         call1("Sqrt", const_expr("Pi")),
         pow2(div2(s.clone(), times2(int(2), a.clone())), order.clone()),
         pow2(call1("Gamma", eval(&neg(root.p.clone()))), int(-1)),
-        bessel_k(order, times2(a, s)),
+        bessel_k(&order, times2(a, s)),
       ]);
       return Some(product(constant));
     }
@@ -295,7 +295,7 @@ fn two_exponentials(
   constant.extend([
     make_rational(2 * d, *q),
     pow2(div2(b.clone(), a.clone()), div2(order.clone(), int(2))),
-    bessel_k(order, times2(int(2), call1("Sqrt", eval(&times2(a, b))))),
+    bessel_k(&order, times2(int(2), call1("Sqrt", eval(&times2(a, b))))),
   ]);
   Some(product(constant))
 }
