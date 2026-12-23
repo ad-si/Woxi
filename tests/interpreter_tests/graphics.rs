@@ -58013,6 +58013,50 @@ mod grid_frame_and_background {
     );
   }
 
+  fn text_ys(svg: &str) -> Vec<f64> {
+    svg
+      .lines()
+      .filter(|l| l.starts_with("<text "))
+      .filter_map(|l| {
+        l.split(" y=\"")
+          .nth(1)
+          .and_then(|t| t.split('"').next())
+          .and_then(|v| v.parse().ok())
+      })
+      .collect()
+  }
+
+  /// A lone `Spacings -> h` is the horizontal spec only, `{h, Automatic}`
+  /// (like `ItemSize -> w`): it widens the column gaps but leaves the rows
+  /// at their default spacing, whatever `h` is. `{h, v}` still spaces the
+  /// rows.
+  #[test]
+  fn scalar_spacings_leaves_row_spacing_alone() {
+    let rows = r#"{{"ab", 1}, {"cd", 2}, {"ef", 3}}"#;
+    let default_ys =
+      text_ys(&export_svg(&format!("Grid[{rows}, Alignment -> Left]")));
+    for s in ["1", "2.5", "0"] {
+      let svg = export_svg(&format!(
+        "Grid[{rows}, Alignment -> Left, Spacings -> {s}]"
+      ));
+      assert_eq!(text_ys(&svg), default_ys, "Spacings -> {s}: {svg}");
+    }
+    // The horizontal gap still follows the lone value.
+    let narrow = text_xs(&export_svg(&format!("Grid[{rows}, Spacings -> 0]")));
+    let wide = text_xs(&export_svg(&format!("Grid[{rows}, Spacings -> 3]")));
+    assert!(
+      wide[1] - wide[0] > narrow[1] - narrow[0] + 20.0,
+      "{narrow:?} vs {wide:?}"
+    );
+    // An explicit vertical spacing moves the rows apart.
+    let spaced =
+      text_ys(&export_svg(&format!("Grid[{rows}, Spacings -> {{1, 2}}]")));
+    assert!(
+      spaced[2] - spaced[0] > default_ys[2] - default_ys[0] + 20.0,
+      "{default_ys:?} vs {spaced:?}"
+    );
+  }
+
   /// `StyleForm` is the older spelling of `Style`; the front end renders
   /// them identically, so a cell written with the long option names shows
   /// its content styled rather than its own source text.

@@ -46655,7 +46655,10 @@ fn grid_svg_styled_internal_reporting(
             }
             _ => None,
           };
-          // Spacings -> {h, v} or Spacings -> n
+          // Spacings -> {h, v}, or a lone `Spacings -> h`. A lone number
+          // (like `ItemSize -> w` and `Alignment -> a`) is the horizontal
+          // spec only, `{h, Automatic}`: the rows keep their default
+          // spacing. A lone `Offset`/`Scaled` gap applies to both axes.
           match replacement.as_ref() {
             offset if offset_points(offset).is_some() => {
               spacing_points_h = offset_points(offset);
@@ -46667,11 +46670,9 @@ fn grid_svg_styled_internal_reporting(
             }
             Expr::Integer(n) => {
               spacings_h = Some(*n as f64);
-              spacings_v = Some(*n as f64);
             }
             Expr::Real(f) => {
               spacings_h = Some(*f);
-              spacings_v = Some(*f);
             }
             Expr::List(items) => {
               if !items.is_empty() {
