@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `NDSolve` honors `PrecisionGoal` and `AccuracyGoal` below its default
+    error, and `WorkingPrecision`: initial value problems with elementary
+    right-hand sides are solved in arbitrary precision. Unusable values of
+    these options are reported. (#4223)
 - `Series` expands `BesselJ`, `BesselY`, `BesselI` and `BesselK` at
     `Infinity`, also in sums and in products with powers and exponentials.
     Sums of oscillating or exponential terms (`Sin[x] + Cos[x]`,

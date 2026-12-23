@@ -7038,9 +7038,12 @@ answer. These do not:
 - `NIntegrate`'s `MaxRecursion`, `MinRecursion`, `WorkingPrecision`,
   `MaxPoints`, `PrecisionGoal`, `AccuracyGoal`.
 - `NSum` and `NProduct` accept `WorkingPrecision` and ignore it.
-- `NDSolve`'s `WorkingPrecision` and `PrecisionGoal`: the solution is always
-  machine precision. The Lorenz system with `WorkingPrecision -> 20` gives
-  `x[1] = -12.49383128851448835…` in WL and `-12.493889543181242` here.
+- `NDSolve`'s `WorkingPrecision`: initial value problems with elementary
+  right-hand sides are solved to that many digits, and values carry that
+  precision; WL solves them to about half as many and tracks a slightly
+  lower precision (``27.7`` for `WorkingPrecision -> 30`). Everything else
+  (boundary values, events, delays, DAEs, PDEs, `Piecewise`, `Abs`) is
+  solved in machine arithmetic with tight goals.
 - `Root[…, ExactRootIsolation -> True]` stays unevaluated.
 - `D[f[x] g[x], x, NonConstants -> {f}]` differentiates `f` anyway; WL holds it
   as `D[f[x], x, NonConstants -> {f}]`. (The plain

@@ -11256,3 +11256,167 @@ mod issue_4234_bessel_series_at_infinity {
     ]);
   }
 }
+
+/// `NDSolve` ignored `PrecisionGoal`, `AccuracyGoal` and `WorkingPrecision`.
+/// <https://github.com/ad-si/Woxi/issues/4223>
+mod issue_4223_ndsolve_accuracy_options {
+  use super::*;
+
+  fn is_true(code: &str) {
+    clear_state();
+    assert_eq!(interpret(code).unwrap(), "True", "{code}");
+  }
+
+  #[test]
+  fn tighter_goals_reduce_the_error() {
+    // The decimal logarithm of the largest error.
+    let error = |options: &str| {
+      clear_state();
+      interpret(&format!(
+        "s = NDSolveValue[{{x''[t] + 438.6490844928604 x[t] == 0, x[0] == 0, \
+         x'[0] == 1}}, x, {{t, 0, 10}}{options}]; w = Sqrt[438.6490844928604]; \
+         Log10[Max[Table[Abs[s[t] - Sin[w t]/w], {{t, 0.05, 10, 0.37}}]]]"
+      ))
+      .unwrap()
+      .parse::<f64>()
+      .unwrap()
+    };
+    let default = error("");
+    let tight = error(", PrecisionGoal -> 12, AccuracyGoal -> 14");
+    assert!(tight < -9.0, "{tight}");
+    assert!(tight < default - 2.0, "{tight} {default}");
+    assert!(error(", WorkingPrecision -> 30") < -12.0);
+  }
+
+  #[test]
+  fn working_precision_gives_that_many_digits() {
+    is_true(
+      "s = NDSolveValue[{y'[t] == -y[t], y[0] == 1}, y, {t, 0, 10}, \
+       WorkingPrecision -> 30]; \
+       And @@ Table[Abs[s[t] Exp[t] - 1] < 10^-28, {t, 0, 10, 1/3}]",
+    );
+    is_true(
+      "s = NDSolveValue[{y'[t] == -y[t], y[0] == 1}, y, {t, 0, 10}, \
+       WorkingPrecision -> 30]; \
+       {Precision[s[2]] > 25, MachineNumberQ[s[2.]], \
+       Abs[s'[2] + Exp[-2]] < 10^-27} == {True, True, True}",
+    );
+    same(&[(
+      "NDSolveValue[{y'[t] == -y[t], y[0] == 1}, y, {t, 0, 10}, \
+       WorkingPrecision -> 30][\"Domain\"]",
+      "{{0, 10.`30.}}",
+    )]);
+  }
+
+  // Every elementary function of the right-hand side, against a solution
+  // known in closed form.
+  #[test]
+  fn right_hand_sides() {
+    for (rhs, exact) in [
+      ("Exp[t] - y[t] + E^-t", "Sinh[t] + t E^-t"),
+      ("Cos[t] + y[t] - Sin[t]", "Sin[t]"),
+      ("y[t] Cos[t]", "Exp[Sin[t]] - 1"),
+      ("2 t/(1 + t^2) + Log[1 + t^2] - y[t]", "Log[1 + t^2]"),
+      ("ArcTan[t] - y[t] + 1/(1 + t^2)", "ArcTan[t]"),
+      ("ArcSinh[t] - y[t] + 1/Sqrt[1 + t^2]", "ArcSinh[t]"),
+      ("Tan[t/3] - y[t] + Sec[t/3]^2/3", "Tan[t/3]"),
+      ("Tanh[t] - y[t] + Sech[t]^2", "Tanh[t]"),
+      (
+        "(1 + t)^(1/3) - y[t] + (1 + t)^(-2/3)/3",
+        "(1 + t)^(1/3) - 1",
+      ),
+    ] {
+      // The initial value makes up for the constant each one leaves out.
+      let shift = match rhs {
+        "y[t] Cos[t]" => "1",
+        r if r.starts_with("(1 + t)") => "1",
+        _ => "0",
+      };
+      is_true(&format!(
+        "s = NDSolveValue[{{y'[t] == {rhs}, y[0] == {shift}}}, y, {{t, 0, 2}}, \
+         WorkingPrecision -> 24]; \
+         Abs[s[7/5] - {shift} - ({exact} /. t -> 7/5)] < 10^-21"
+      ));
+    }
+  }
+
+  // Integration in both directions, a second-order equation, and a coupled
+  // nonlinear system (wolframscript: -9.378570009514…).
+  #[test]
+  fn systems() {
+    is_true(
+      "s = NDSolveValue[{y''[t] == -y[t], y[1] == 0, y'[1] == 1}, y, \
+       {t, -1, 3}, WorkingPrecision -> 25]; \
+       And @@ Table[Abs[s[t] - Sin[t - 1]] < 10^-23, {t, -1, 3, 1/2}]",
+    );
+    is_true(
+      "f[p_] := (x /. First[NDSolve[{x'[t] == 10 (y[t] - x[t]), \
+       y'[t] == x[t] (28 - z[t]) - y[t], z'[t] == x[t] y[t] - 8/3 z[t], \
+       x[0] == 1, y[0] == 1, z[0] == 1}, {x, y, z}, {t, 0, 1}, \
+       WorkingPrecision -> p]])[1]; \
+       Abs[f[20] - f[40]] < 10^-16 && Abs[f[20] + 9.3785700095] < 10^-8",
+    );
+  }
+
+  // A right-hand side that is not analytic still gets the tight goals.
+  #[test]
+  fn other_right_hand_sides_use_tight_machine_steps() {
+    is_true(
+      "s = NDSolveValue[{y'[t] == Abs[y[t] - 1/2], y[0] == 0}, y, {t, 0, 1}, \
+       WorkingPrecision -> 20]; Abs[s[1] - (1 - Exp[-1])/2] < 10^-9",
+    );
+  }
+
+  #[test]
+  fn imprecise_equations_are_reported() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "NDSolve[{y'[t] == -1.5 y[t], y[0] == 1}, y, {t, 0, 1}, \
+       WorkingPrecision -> 30];",
+    )
+    .unwrap();
+    assert!(
+      result.warnings.iter().any(|w| w.contains(
+        "NDSolve::precw: The precision of the differential equation \
+         ({{Derivative[1][y][t] == -1.5*y[t], y[0] == 1}, {}, {}, {}, {}}) \
+         is less than WorkingPrecision (30.)."
+      )),
+      "{:?}",
+      result.warnings
+    );
+  }
+
+  #[test]
+  fn invalid_options_leave_the_call() {
+    for (option, message) in [
+      (
+        "WorkingPrecision -> foo",
+        "NDSolve::wprec: The value of the option WorkingPrecision -> foo is not a positive machine-sized real or integer.",
+      ),
+      (
+        "PrecisionGoal -> foo",
+        "NDSolve::precg: The value of the option PrecisionGoal -> foo is not Automatic, Infinity or a positive machine-sized integer or real.",
+      ),
+      (
+        "AccuracyGoal -> foo",
+        "NDSolve::accg: The value of the option AccuracyGoal -> foo is not Automatic, Infinity or a machine-sized real or integer.",
+      ),
+      (
+        "AccuracyGoal -> Infinity, PrecisionGoal -> Infinity",
+        "NDSolve::agpginf: Both Accuracy and Precision goals are sufficiently large to allow effectively zero tolerance. The numerical algorithm cannot solve the problem exactly.",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(&format!(
+        "NDSolve[{{y'[t] == -y[t], y[0] == 1}}, y, {{t, 0, 1}}, {option}]"
+      ))
+      .unwrap();
+      assert!(result.result.starts_with("NDSolve["), "{}", result.result);
+      assert!(
+        result.warnings.iter().any(|w| w.contains(message)),
+        "{option}: {:?}",
+        result.warnings
+      );
+    }
+  }
+}
