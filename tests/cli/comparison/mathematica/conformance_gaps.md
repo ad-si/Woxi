@@ -12646,7 +12646,9 @@ Linear formulas are decomposed exactly, but where two bounds of a variable
 tie (`y > x && y > -x` at `x == 0`) the tie goes to the cell of the bound
 listed later (`(x < 0 && y > -x) || (x >= 0 && y > x)`), and cells from
 different disjuncts are merged only when they are adjacent pieces of the
-same cell. Wolfram may attach the boundary to the other side, split it
+same cell. A closed interval whose ends meet somewhere stays one closed
+cell (`x >= 0 && 0 <= y <= x`, as `Reduce` writes it), and is a point only
+where its ends meet everywhere. Wolfram may attach the boundary to the other side, split it
 into a cell of its own, or merge cells differently. Nonlinear formulas go
 through `Reduce` over the reals and stay unevaluated where it does.
 

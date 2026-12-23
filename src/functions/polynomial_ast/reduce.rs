@@ -101,6 +101,16 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return result;
   }
+  // A list holding one condition is that condition: `Reduce[{p && q}, …]`
+  // is `Reduce[p && q, …]`.
+  if let Some(Expr::List(items)) = args.first()
+    && let [only] = items.as_slice()
+    && !matches!(only, Expr::List(_))
+  {
+    let mut rewritten = args.to_vec();
+    rewritten[0] = only.clone();
+    return reduce_ast(&rewritten);
+  }
   // A list of inequalities is their conjunction: `Reduce[{p, q}, x]` is
   // `Reduce[p && q, x]`. Lists holding equations keep their dedicated
   // elimination path.
@@ -216,7 +226,103 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = try_linear_rational_reduce(args) {
     return Ok(result);
   }
+  if let Some(result) = try_linear_real_reduce(args) {
+    return Ok(result);
+  }
   reduce_internal_ast(args)
+}
+
+/// The linear system of `args` decomposed over the reals, when it is one:
+/// either `Reals` is named or, without a domain, every variable occurs in an
+/// inequality, which makes it real (`Reduce[x >= 0 && y >= 0 && x + y <= 1,
+/// {x, y}]` is decomposed as it is with `Reals`). Machine coefficients are
+/// rationalized, solved exactly and numericized, with `Reduce::ratnz`, as
+/// Wolfram does.
+fn try_linear_real_reduce(args: &[Expr]) -> Option<Expr> {
+  let reals = Expr::Identifier("Reals".into());
+  let (system, spec) = match args {
+    [system, spec] if implicitly_real_system(system, spec) => (system, spec),
+    [system, spec, Expr::Identifier(d)] if d == "Reals" => (system, spec),
+    _ => return None,
+  };
+  if !crate::functions::math_ast::contains_inexact_real(system) {
+    // An explicit `Reals` request has already been tried as it is.
+    return (args.len() == 2)
+      .then(|| {
+        try_linear_rational_reduce(&[system.clone(), spec.clone(), reals])
+      })
+      .flatten();
+  }
+  let exact = crate::evaluator::evaluate_function_call_ast(
+    "Rationalize",
+    &[system.clone(), Expr::Integer(0)],
+  )
+  .ok()?;
+  if crate::functions::math_ast::contains_inexact_real(&exact) {
+    return None;
+  }
+  let result = try_linear_rational_reduce(&[exact, spec.clone(), reals])?;
+  crate::emit_message(RATNZ);
+  numericized(result)
+}
+
+/// Whether `system` is a combination of comparisons in which no `!=`
+/// appears and every one of at least two variables of `spec` occurs in an
+/// order relation (`<`, `<=`, `>`, `>=`), which makes all of them real.
+fn implicitly_real_system(system: &Expr, spec: &Expr) -> bool {
+  fn walk(expr: &Expr, ordered: &mut Vec<String>) -> bool {
+    match expr {
+      Expr::Identifier(b) if b == "True" || b == "False" => true,
+      Expr::BinaryOp {
+        op: BinaryOperator::And | BinaryOperator::Or,
+        left,
+        right,
+      } => walk(left, ordered) && walk(right, ordered),
+      Expr::FunctionCall { name, args } if name == "And" || name == "Or" => {
+        args.iter().all(|a| walk(a, ordered))
+      }
+      Expr::List(items) => items.iter().all(|a| walk(a, ordered)),
+      Expr::Comparison {
+        operands,
+        operators,
+      } => {
+        if operators.iter().any(|op| {
+          !matches!(
+            op,
+            ComparisonOp::Equal
+              | ComparisonOp::Less
+              | ComparisonOp::LessEqual
+              | ComparisonOp::Greater
+              | ComparisonOp::GreaterEqual
+          )
+        }) {
+          return false;
+        }
+        if operators.iter().any(|op| *op != ComparisonOp::Equal) {
+          for operand in operands {
+            constraint_variables(operand, ordered);
+          }
+        }
+        true
+      }
+      Expr::FunctionCall { name, args } if name == "Inequality" => {
+        let ops_ok = args.iter().skip(1).step_by(2).all(|op| {
+          matches!(op, Expr::Identifier(o)
+            if matches!(o.as_str(), "Less" | "LessEqual" | "Greater" | "GreaterEqual" | "Equal"))
+        });
+        if ops_ok {
+          constraint_variables(expr, ordered);
+        }
+        ops_ok
+      }
+      _ => false,
+    }
+  }
+  let vars = extract_reduce_vars(spec);
+  let mut ordered = Vec::new();
+  vars.len() >= 2
+    && walk(system, &mut ordered)
+    && vars.iter().all(|v| ordered.contains(v))
 }
 
 fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
