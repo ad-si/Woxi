@@ -27053,10 +27053,14 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // from a generic reduction that only ever returns a single number —
     // which the kink-scan below compensates for by also treating a
     // transition through exactly 0 as a signal on its own.
+    let boole_slices = boole_shape
+      .as_ref()
+      .map(|(cond, ivar, _, _)| BooleSlices::new(cond, ivar, &ovar));
     let measure_and_crossings = |x: f64| -> Option<(f64, usize)> {
-      if let Some((cond, ivar, ilo_e, ihi_e)) = &boole_shape {
+      if let (Some((_, _, ilo_e, ihi_e)), Some(slices)) =
+        (&boole_shape, &boole_slices)
+      {
         let x_expr = Expr::Real(x);
-        let cond_x = crate::syntax::substitute_variable(cond, &ovar, &x_expr);
         let eval_bound = |e: &Expr| {
           crate::functions::math_ast::try_eval_to_f64(
             &crate::evaluator::evaluate_expr_to_expr(
@@ -27067,8 +27071,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         let ilo = eval_bound(ilo_e)?;
         let ihi = eval_bound(ihi_e)?;
-        let (intervals, _, signature) =
-          boole_exact_measure_with_crossings(&cond_x, ivar, ilo, ihi)?;
+        let (intervals, _, signature) = slices.at(x, ilo, ihi)?;
         Some((interval_total(&intervals), signature))
       } else {
         Some((inner_eval(x)?, 0))
@@ -29429,8 +29432,7 @@ fn boole_exact_measure_with_crossings(
   lo: f64,
   hi: f64,
 ) -> Option<(Vec<(f64, f64)>, Vec<f64>, usize)> {
-  let span = hi - lo;
-  if !span.is_finite() || span <= 0.0 {
+  if !(hi - lo).is_finite() || hi <= lo {
     return None;
   }
   // The condition compiled to float comparisons; the evaluator handles
@@ -29444,19 +29446,121 @@ fn boole_exact_measure_with_crossings(
   let algebraic = compiled
     .as_ref()
     .and_then(|_| quadratic_comparison_roots(cond, var_name, lo, hi));
+  slice_measure_with_crossings(
+    &|v| evaluated_condition(cond, &[(var_name, v)]),
+    compiled.as_ref().map(|c| (c, &[][..])),
+    algebraic,
+    lo,
+    hi,
+  )
+}
+
+/// The truth value of `cond` with the variables `at` set to their values,
+/// by the evaluator; `None` when it is not `True` or `False`.
+fn evaluated_condition(cond: &Expr, at: &[(&str, f64)]) -> Option<bool> {
+  let mut substituted = cond.clone();
+  for &(var, v) in at {
+    substituted =
+      crate::syntax::substitute_variable(&substituted, var, &Expr::Real(v));
+  }
+  match &crate::evaluator::evaluate_expr_to_expr(&substituted).ok()? {
+    Expr::Identifier(s) if s == "True" => Some(true),
+    Expr::Identifier(s) if s == "False" => Some(false),
+    _ => None,
+  }
+}
+
+/// The slices of a region condition in its inner variable at successive
+/// values of an outer one (the inner dimension of an iterated area or volume
+/// integral), with the condition compiled and its quadratic comparisons
+/// prepared once in both variables instead of again at every outer sample.
+struct BooleSlices<'a> {
+  cond: &'a Expr,
+  inner: &'a str,
+  outer: &'a str,
+  compiled: Option<CompiledCondition>,
+  differences: Option<Vec<crate::functions::polynomial_ast::solve::NumNode>>,
+}
+
+impl<'a> BooleSlices<'a> {
+  fn new(cond: &'a Expr, inner: &'a str, outer: &'a str) -> Self {
+    let vars = [inner.to_string(), outer.to_string()];
+    let compiled = compile_condition_in(cond, &vars);
+    let differences = compiled
+      .as_ref()
+      .and_then(|_| quadratic_differences(cond, &vars));
+    BooleSlices {
+      cond,
+      inner,
+      outer,
+      compiled,
+      differences,
+    }
+  }
+
+  /// [`boole_exact_measure_with_crossings`] of the slice at `outer = x`.
+  fn at(
+    &self,
+    x: f64,
+    lo: f64,
+    hi: f64,
+  ) -> Option<(Vec<(f64, f64)>, Vec<f64>, usize)> {
+    let Some(compiled) = &self.compiled else {
+      let cond_x = crate::syntax::substitute_variable(
+        self.cond,
+        self.outer,
+        &Expr::Real(x),
+      );
+      return boole_exact_measure_with_crossings(&cond_x, self.inner, lo, hi);
+    };
+    if !(hi - lo).is_finite() || hi <= lo {
+      return None;
+    }
+    let params = [x];
+    let algebraic = match &self.differences {
+      Some(d) => quadratic_roots_at(d, &params, lo, hi),
+      None => None,
+    };
+    slice_measure_with_crossings(
+      &|v| evaluated_condition(self.cond, &[(self.outer, x), (self.inner, v)]),
+      Some((compiled, &params[..])),
+      algebraic,
+      lo,
+      hi,
+    )
+  }
+}
+
+/// The intervals of `[lo, hi]` where a condition holds, its crossings and
+/// their signature (see [`boole_exact_measure_with_crossings`]). `compiled`
+/// is the condition compiled in its variable and then the parameters that
+/// come with it; `evaluated` decides a point it cannot; `algebraic` are the
+/// solved candidate crossings, if any.
+fn slice_measure_with_crossings(
+  evaluated: &dyn Fn(f64) -> Option<bool>,
+  compiled: Option<(&CompiledCondition, &[f64])>,
+  algebraic: Option<Vec<f64>>,
+  lo: f64,
+  hi: f64,
+) -> Option<(Vec<(f64, f64)>, Vec<f64>, usize)> {
+  let span = hi - lo;
+  let point = |v: f64| -> Vec<f64> {
+    let params = compiled.map_or(&[][..], |(_, p)| p);
+    let mut p = Vec::with_capacity(params.len() + 1);
+    p.push(v);
+    p.extend_from_slice(params);
+    p
+  };
   let pred = |v: f64| -> Option<bool> {
-    if let Some(c) = &compiled
-      && let Some(b) = c.eval(v)
+    if let Some((c, _)) = compiled
+      && let Some(b) = c.eval(&point(v))
     {
       return Some(b);
     }
-    let substituted =
-      crate::syntax::substitute_variable(cond, var_name, &Expr::Real(v));
-    match &crate::evaluator::evaluate_expr_to_expr(&substituted).ok()? {
-      Expr::Identifier(s) if s == "True" => Some(true),
-      Expr::Identifier(s) if s == "False" => Some(false),
-      _ => None,
-    }
+    evaluated(v)
+  };
+  let atoms = |v: f64| -> Vec<bool> {
+    compiled.map_or_else(Vec::new, |(c, _)| c.atoms(&point(v)))
   };
 
   // Only needs to bracket each crossing, not locate it — bisection below
@@ -29465,7 +29569,9 @@ fn boole_exact_measure_with_crossings(
   // an area/volume double integral) calls this once per outer sample.
   let mut crossings = match algebraic {
     Some(roots) => roots,
-    None => scan_crossings(&pred, compiled.as_ref(), lo, hi)?,
+    None => {
+      scan_crossings(&pred, compiled.is_some().then_some(&atoms), lo, hi)?
+    }
   };
   if compiled.is_some() {
     crossings.sort_by(f64::total_cmp);
@@ -29496,10 +29602,10 @@ fn boole_exact_measure_with_crossings(
     }
   }
   let mut signature = crossings.len();
-  if let Some(c) = &compiled {
+  if compiled.is_some() {
     let eps = span * 1e-9;
     for &x in &crossings {
-      let (before, after) = (c.atoms(x - eps), c.atoms(x + eps));
+      let (before, after) = (atoms(x - eps), atoms(x + eps));
       let flipped = before
         .iter()
         .zip(&after)
@@ -29517,7 +29623,7 @@ fn boole_exact_measure_with_crossings(
 /// precision. `None` when `pred` is indeterminate at a sample.
 fn scan_crossings(
   pred: &dyn Fn(f64) -> Option<bool>,
-  compiled: Option<&CompiledCondition>,
+  atoms: Option<&dyn Fn(f64) -> Vec<bool>>,
   lo: f64,
   hi: f64,
 ) -> Option<Vec<f64>> {
@@ -29564,9 +29670,9 @@ fn scan_crossings(
   // step, but each comparison on its own flips over a wide range: locate
   // the flips of every elementary comparison and keep those where the
   // whole condition changes.
-  if let Some(c) = compiled {
+  if let Some(atoms) = atoms {
     let atom_samples: Vec<(f64, Vec<bool>)> =
-      samples.iter().map(|&(v, _)| (v, c.atoms(v))).collect();
+      samples.iter().map(|&(v, _)| (v, atoms(v))).collect();
     for w in atom_samples.windows(2) {
       let ((a, aa), (b, ab)) = (&w[0], &w[1]);
       for k in 0..aa.len().min(ab.len()) {
@@ -29576,7 +29682,7 @@ fn scan_crossings(
         let (mut lo_b, mut hi_b) = (*a, *b);
         for _ in 0..60 {
           let mid = f64::midpoint(lo_b, hi_b);
-          match c.atoms(mid).get(k) {
+          match atoms(mid).get(k) {
             Some(&p) if p == aa[k] => lo_b = mid,
             Some(_) => hi_b = mid,
             None => break,
@@ -29607,6 +29713,18 @@ fn quadratic_comparison_roots(
   lo: f64,
   hi: f64,
 ) -> Option<Vec<f64>> {
+  let differences = quadratic_differences(cond, &[var.to_string()])?;
+  quadratic_roots_at(&differences, &[], lo, hi)
+}
+
+/// The differences `lhs - rhs` of every elementary comparison of `cond`
+/// that mentions the variable `vars[0]`, compiled in `vars` (the variable,
+/// then parameters), when each is a polynomial of degree 1 or 2 in it.
+fn quadratic_differences(
+  cond: &Expr,
+  vars: &[String],
+) -> Option<Vec<crate::functions::polynomial_ast::solve::NumNode>> {
+  let var = vars[0].as_str();
   fn links<'a>(cond: &'a Expr, out: &mut Vec<(&'a Expr, &'a Expr)>) -> bool {
     match cond {
       Expr::Identifier(s) if s == "True" || s == "False" => true,
@@ -29641,8 +29759,7 @@ fn quadratic_comparison_roots(
   if !links(cond, &mut pairs) {
     return None;
   }
-  let vars = [var.to_string()];
-  let mut roots = Vec::new();
+  let mut differences = Vec::new();
   for (lhs, rhs) in pairs {
     let g = call(
       "Plus",
@@ -29662,9 +29779,30 @@ fn quadratic_comparison_roots(
     {
       return None;
     }
-    let node =
-      crate::functions::polynomial_ast::solve::compile_numeric(&g, &vars)?;
-    let f = |v: f64| node.eval(&[v]);
+    differences.push(crate::functions::polynomial_ast::solve::compile_numeric(
+      &g, vars,
+    )?);
+  }
+  Some(differences)
+}
+
+/// The real roots in `(lo, hi)` of the [`quadratic_differences`] at the
+/// parameters `params`.
+fn quadratic_roots_at(
+  differences: &[crate::functions::polynomial_ast::solve::NumNode],
+  params: &[f64],
+  lo: f64,
+  hi: f64,
+) -> Option<Vec<f64>> {
+  let mut point = Vec::with_capacity(params.len() + 1);
+  point.push(0.0);
+  point.extend_from_slice(params);
+  let mut roots = Vec::new();
+  for node in differences {
+    let mut f = |v: f64| {
+      point[0] = v;
+      node.eval(&point)
+    };
     // Coefficients of c0 + c1 v + c2 v^2 from three samples.
     let (fm, f0, fp) = (f(-1.0), f(0.0), f(1.0));
     if !(fm.is_finite() && f0.is_finite() && fp.is_finite()) {
@@ -29844,24 +29982,25 @@ enum CompiledCondition {
 
 impl CompiledCondition {
   /// The truth value of every elementary comparison (each link of a
-  /// chained one) at `v`, in a fixed order; `false` where not a real.
-  fn atoms(&self, v: f64) -> Vec<bool> {
+  /// chained one) at the point `p` (the variable, then any parameters it
+  /// was compiled with), in a fixed order; `false` where not a real.
+  fn atoms(&self, p: &[f64]) -> Vec<bool> {
     let mut out = Vec::new();
-    self.collect_atoms(v, &mut out);
+    self.collect_atoms(p, &mut out);
     out
   }
 
-  fn collect_atoms(&self, v: f64, out: &mut Vec<bool>) {
+  fn collect_atoms(&self, p: &[f64], out: &mut Vec<bool>) {
     match self {
       CompiledCondition::Const(_) => {}
-      CompiledCondition::Not(c) => c.collect_atoms(v, out),
+      CompiledCondition::Not(c) => c.collect_atoms(p, out),
       CompiledCondition::And(cs) | CompiledCondition::Or(cs) => {
         for c in cs {
-          c.collect_atoms(v, out);
+          c.collect_atoms(p, out);
         }
       }
       CompiledCondition::Compare(sides, ops) => {
-        let values: Vec<f64> = sides.iter().map(|s| s.eval(&[v])).collect();
+        let values: Vec<f64> = sides.iter().map(|s| s.eval(p)).collect();
         for (k, op) in ops.iter().enumerate() {
           out.push(compare_f64(*op, values[k], values[k + 1]).unwrap_or(false));
         }
@@ -29869,27 +30008,28 @@ impl CompiledCondition {
     }
   }
 
-  /// The condition at `v`; `None` when a side is not a finite real.
-  fn eval(&self, v: f64) -> Option<bool> {
+  /// The condition at the point `p`; `None` when a side is not a finite
+  /// real.
+  fn eval(&self, p: &[f64]) -> Option<bool> {
     match self {
       CompiledCondition::Const(b) => Some(*b),
-      CompiledCondition::Not(c) => c.eval(v).map(|b| !b),
+      CompiledCondition::Not(c) => c.eval(p).map(|b| !b),
       CompiledCondition::And(cs) => {
         let mut all = true;
         for c in cs {
-          all &= c.eval(v)?;
+          all &= c.eval(p)?;
         }
         Some(all)
       }
       CompiledCondition::Or(cs) => {
         let mut any = false;
         for c in cs {
-          any |= c.eval(v)?;
+          any |= c.eval(p)?;
         }
         Some(any)
       }
       CompiledCondition::Compare(sides, ops) => {
-        let values: Vec<f64> = sides.iter().map(|s| s.eval(&[v])).collect();
+        let values: Vec<f64> = sides.iter().map(|s| s.eval(p)).collect();
         if values.iter().any(|x| !x.is_finite()) {
           return None;
         }
@@ -29917,9 +30057,18 @@ fn compare_f64(op: ComparisonOp, a: f64, b: f64) -> Option<bool> {
 }
 
 fn compile_condition(cond: &Expr, var: &str) -> Option<CompiledCondition> {
-  let vars = [var.to_string()];
+  compile_condition_in(cond, &[var.to_string()])
+}
+
+/// [`compile_condition`] in the variables `vars`: the condition's variable
+/// first, then the parameters it is evaluated at.
+fn compile_condition_in(
+  cond: &Expr,
+  vars: &[String],
+) -> Option<CompiledCondition> {
+  let var = vars;
   let all = |items: &[Expr]| -> Option<Vec<CompiledCondition>> {
-    items.iter().map(|c| compile_condition(c, var)).collect()
+    items.iter().map(|c| compile_condition_in(c, var)).collect()
   };
   match cond {
     Expr::Identifier(s) if s == "True" => Some(CompiledCondition::Const(true)),
@@ -29933,7 +30082,7 @@ fn compile_condition(cond: &Expr, var: &str) -> Option<CompiledCondition> {
       let sides = operands
         .iter()
         .map(|o| {
-          crate::functions::polynomial_ast::solve::compile_numeric(o, &vars)
+          crate::functions::polynomial_ast::solve::compile_numeric(o, vars)
         })
         .collect::<Option<Vec<_>>>()?;
       Some(CompiledCondition::Compare(sides, operators.clone()))
@@ -29943,28 +30092,28 @@ fn compile_condition(cond: &Expr, var: &str) -> Option<CompiledCondition> {
       left,
       right,
     } => Some(CompiledCondition::And(vec![
-      compile_condition(left, var)?,
-      compile_condition(right, var)?,
+      compile_condition_in(left, var)?,
+      compile_condition_in(right, var)?,
     ])),
     Expr::BinaryOp {
       op: BinaryOperator::Or,
       left,
       right,
     } => Some(CompiledCondition::Or(vec![
-      compile_condition(left, var)?,
-      compile_condition(right, var)?,
+      compile_condition_in(left, var)?,
+      compile_condition_in(right, var)?,
     ])),
     Expr::UnaryOp {
       op: UnaryOperator::Not,
       operand,
-    } => Some(CompiledCondition::Not(Box::new(compile_condition(
+    } => Some(CompiledCondition::Not(Box::new(compile_condition_in(
       operand, var,
     )?))),
     Expr::FunctionCall { name, args } => match name.as_str() {
       "And" => Some(CompiledCondition::And(all(args)?)),
       "Or" => Some(CompiledCondition::Or(all(args)?)),
       "Not" if args.len() == 1 => Some(CompiledCondition::Not(Box::new(
-        compile_condition(&args[0], var)?,
+        compile_condition_in(&args[0], var)?,
       ))),
       "Less" | "LessEqual" | "Greater" | "GreaterEqual" | "Equal"
       | "Unequal"
@@ -29981,7 +30130,7 @@ fn compile_condition(cond: &Expr, var: &str) -> Option<CompiledCondition> {
         let sides = args
           .iter()
           .map(|o| {
-            crate::functions::polynomial_ast::solve::compile_numeric(o, &vars)
+            crate::functions::polynomial_ast::solve::compile_numeric(o, vars)
           })
           .collect::<Option<Vec<_>>>()?;
         Some(CompiledCondition::Compare(sides, vec![op; args.len() - 1]))

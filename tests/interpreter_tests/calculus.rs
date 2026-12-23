@@ -33404,6 +33404,23 @@ mod nintegrate_box_cubature {
     );
   }
 
+  // The inner slices of an area are cut by a condition that is compiled
+  // once in both variables; the outer one may enter it through any
+  // function, next to a quadratic comparison and to one that is not.
+  #[test]
+  fn region_slices_follow_the_outer_variable() {
+    assert_rel(
+      "NIntegrate[Boole[y < Sin[x]], {x, 0, Pi}, {y, 0, 1}]",
+      2.0,
+      1e-9,
+    );
+    assert_rel(
+      "NIntegrate[Boole[x y^2 < 1/2 && y > Cos[x]/2], {x, 0, 2}, {y, -1, 1}]",
+      1.045_351_286_587_1,
+      1e-9,
+    );
+  }
+
   // A region bounded by quadratic comparisons has its crossings solved
   // for, not scanned: the ball's volume took 7 s of 400-point scans.
   #[test]
