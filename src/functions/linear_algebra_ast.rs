@@ -6306,6 +6306,18 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(result.into()));
   }
 
+  // An exact matrix with complex entries (n ≥ 3) whose characteristic
+  // polynomial has integer coefficients all the same.
+  if n >= 3
+    && let Some(coefficients) = integer_characteristic_polynomial(&matrix)
+  {
+    let mut values = find_polynomial_roots(&coefficients);
+    if values.len() == n {
+      sort_eigenvalues(&mut values);
+      return Ok(Expr::List(values.into()));
+    }
+  }
+
   // A machine matrix with complex entries (n ≥ 3): Hessenberg reduction and
   // shifted complex QR, the eigenvalues by decreasing absolute value.
   if n >= 3
@@ -6986,6 +6998,51 @@ fn sort_with_canonical(items: Vec<Expr>) -> Vec<Expr> {
     .into_iter()
     .map(|(_, e)| e)
     .chain(symbolic)
+    .collect()
+}
+
+/// The monic characteristic polynomial, constant term first, of an exact
+/// matrix of numbers when its coefficients are integers.
+fn integer_characteristic_polynomial(
+  matrix: &[Vec<Expr>],
+) -> Option<Vec<i128>> {
+  let exact_number = |e: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(e)
+      && !crate::functions::math_ast::contains_inexact_real(e)
+  };
+  let is_complex = |e: &Expr| {
+    crate::functions::math_ast::try_extract_complex_exact(e)
+      .is_some_and(|(_, im)| im.0 != 0)
+      || crate::functions::math_ast::try_extract_complex_f64(e)
+        .is_some_and(|(_, im)| im != 0.0)
+  };
+  if !matrix.iter().flatten().all(exact_number)
+    || !matrix.iter().flatten().any(is_complex)
+  {
+    return None;
+  }
+  let x = id_expr("System`Private`x");
+  let polynomial = call(
+    "CharacteristicPolynomial",
+    vec![matrix_to_expr(matrix.to_vec()), x.clone()],
+  );
+  let coefficients =
+    evaluate_expr_to_expr(&call("CoefficientList", vec![polynomial, x]))
+      .ok()?;
+  let Expr::List(items) = &coefficients else {
+    return None;
+  };
+  let sign = if matrix.len().is_multiple_of(2) {
+    1
+  } else {
+    -1
+  };
+  items
+    .iter()
+    .map(|c| match c {
+      Expr::Integer(k) => Some(sign * k),
+      _ => None,
+    })
     .collect()
 }
 
@@ -17757,13 +17814,6 @@ pub fn singular_value_list_with_tolerance(
   Ok(take_values(values).unwrap_or_else(|| unevaluated(args)))
 }
 
-/// Shared MatrixExp / MatrixLog implementation. `head` is the matrix
-/// function name (for unevaluated returns); `func` the scalar head
-/// ("Exp" / "Log").
-///
-/// Diagonal matrices apply `func` entrywise to the diagonal, other exact
-/// ones go through their Jordan form (see [`jordan`]); an inexact 2×2 matrix
-/// uses Sylvester's formula `f(M) = α·M + β·I`.
 /// `f` of an exact square matrix through its Jordan form.
 pub fn exact_matrix_function(f: &Expr, mat: &Expr) -> Option<Expr> {
   if crate::functions::math_ast::contains_inexact_real(mat) {
@@ -17776,7 +17826,66 @@ pub fn exact_matrix_function(f: &Expr, mat: &Expr) -> Option<Expr> {
   })
 }
 
+/// Shared MatrixExp / MatrixLog implementation. `head` is the matrix
+/// function name (for unevaluated returns); `func` the scalar head
+/// ("Exp" / "Log").
+///
+/// Diagonal matrices apply `func` entrywise to the diagonal, other exact
+/// ones go through their Jordan form (see [`jordan`]); an inexact 2×2 matrix
+/// uses Sylvester's formula `f(M) = α·M + β·I`. A machine matrix with a
+/// complex entry gives complex entries throughout.
 pub fn matrix_function_ast(
+  args: &[Expr],
+  head: &str,
+  func: &str,
+) -> Result<Expr, InterpreterError> {
+  let result = matrix_function_entries(args, head, func)?;
+  complexified_like(&args[0], result)
+}
+
+/// `result` with every entry a complex number when the machine matrix
+/// `source` it is a function of has complex entries.
+fn complexified_like(
+  source: &Expr,
+  result: Expr,
+) -> Result<Expr, InterpreterError> {
+  let Expr::List(rows) = &result else {
+    return Ok(result);
+  };
+  let has_complex_entry = matches!(source, Expr::List(rows)
+    if rows.iter().any(|row| matches!(row, Expr::List(cells)
+      if cells.iter().any(mentions_imaginary_unit))));
+  if !has_complex_entry
+    || !matches!(
+      evaluate_expr_to_expr(&call1("Precision", source.clone()))?,
+      Expr::Identifier(ref p) if p == "MachinePrecision"
+    )
+  {
+    return Ok(result);
+  }
+  let complex = |entry: &Expr| match entry {
+    Expr::Real(x) => {
+      crate::functions::math_ast::build_complex_float_expr_keep_real(*x, 0.0)
+    }
+    Expr::Integer(k) => {
+      crate::functions::math_ast::build_complex_float_expr_keep_real(
+        *k as f64, 0.0,
+      )
+    }
+    other => other.clone(),
+  };
+  Ok(Expr::List(
+    rows
+      .iter()
+      .map(|row| match row {
+        Expr::List(cells) => Expr::List(cells.iter().map(complex).collect()),
+        other => other.clone(),
+      })
+      .collect(),
+  ))
+}
+
+fn matrix_function_entries(
   args: &[Expr],
   head: &str,
   func: &str,
@@ -17844,16 +17953,17 @@ pub fn matrix_function_ast(
       return Ok(Expr::List(new_rows.into()));
     }
   }
-  // Machine-precision real matrix larger than 2x2: numeric exponential.
+  let make = |head: &str, args: Vec<Expr>| -> Result<Expr, InterpreterError> {
+    evaluate_expr_to_expr(&call(head, args))
+  };
+  // Machine numbers: numeric exponential.
   if func == "Exp"
-    && n > 2
+    && matches!(make("Precision", vec![mat.clone()])?,
+      Expr::Identifier(ref p) if p == "MachinePrecision")
     && let Some(result) = numeric_matrix_exp(&mat)
   {
     return Ok(result);
   }
-  let make = |head: &str, args: Vec<Expr>| -> Result<Expr, InterpreterError> {
-    evaluate_expr_to_expr(&call(head, args))
-  };
   if !crate::functions::math_ast::contains_inexact_real(&mat) {
     if func == "Log"
       && matches!(make("Eigenvalues", vec![mat.clone()])?,
@@ -17867,7 +17977,10 @@ pub fn matrix_function_ast(
     );
   }
   if n != 2 {
-    return Ok(unevaluated(args));
+    return Ok(
+      inexact_matrix_function(&id_expr(func), &mat)
+        .unwrap_or_else(|| unevaluated(args)),
+    );
   }
 
   let evals = make("Eigenvalues", vec![mat.clone()])?;
@@ -17954,42 +18067,63 @@ pub fn matrix_function_ast(
   Ok(result)
 }
 
-/// Matrix exponential of a square matrix whose entries are real numbers (at
-/// least one of them inexact), via scaling and squaring of a Taylor series.
-/// Returns None for any other kind of entry so exact input stays symbolic.
+/// Matrix exponential of a square matrix of numbers, at least one of them a
+/// machine number: scaling and squaring of a Taylor series, after a shift by
+/// the mean eigenvalue. A matrix with a complex entry gives complex entries
+/// throughout. None for any other kind of entry, so exact input stays exact.
 fn numeric_matrix_exp(mat: &Expr) -> Option<Expr> {
-  let Expr::List(rows) = mat else { return None };
-  let n = rows.len();
-  let mut a = vec![vec![0.0f64; n]; n];
-  let mut inexact = false;
-  for (i, r) in rows.iter().enumerate() {
-    let Expr::List(cs) = r else { return None };
-    for (j, c) in cs.iter().enumerate() {
-      a[i][j] = match c {
-        Expr::Real(x) => {
-          inexact = true;
-          *x
-        }
-        Expr::Integer(k) => *k as f64,
-        _ => return None,
-      };
-    }
-  }
-  if !inexact || a.iter().flatten().any(|x| !x.is_finite()) {
+  use crate::functions::complex64::Complex64 as C;
+  if !crate::functions::math_ast::contains_inexact_real(mat) {
     return None;
   }
-  let mul = |x: &Vec<Vec<f64>>, y: &Vec<Vec<f64>>| {
-    let mut z = vec![vec![0.0f64; n]; n];
+  let numeric = evaluate_expr_to_expr(&call1("N", mat.clone())).ok()?;
+  let Expr::List(rows) = &numeric else {
+    return None;
+  };
+  let n = rows.len();
+  let mut complex = false;
+  let mut a = Vec::with_capacity(n);
+  for row in rows {
+    let Expr::List(cells) = row else { return None };
+    let mut out = Vec::with_capacity(n);
+    for cell in cells {
+      out.push(match cell {
+        Expr::Real(x) => C::new(*x, 0.0),
+        Expr::Integer(k) => C::new(*k as f64, 0.0),
+        _ => {
+          complex = true;
+          let (re, im) =
+            crate::functions::math_ast::try_extract_complex_float(cell)?;
+          C::new(re, im)
+        }
+      });
+    }
+    a.push(out);
+  }
+  if a.iter().flatten().any(|x| !x.is_finite()) {
+    return None;
+  }
+  let mul = |x: &[Vec<C>], y: &[Vec<C>]| {
+    let mut z = vec![vec![C::ZERO; n]; n];
     for i in 0..n {
       for k in 0..n {
-        let xik = x[i][k];
+        let factor = x[i][k];
+        if factor == C::ZERO {
+          continue;
+        }
         for j in 0..n {
-          z[i][j] += xik * y[k][j];
+          z[i][j] += factor * y[k][j];
         }
       }
     }
     z
   };
+  let mean = (0..n)
+    .fold(C::ZERO, |sum, i| sum + a[i][i])
+    .scale(1.0 / n as f64);
+  for (i, row) in a.iter_mut().enumerate() {
+    row[i] -= mean;
+  }
   let norm = a
     .iter()
     .map(|r| r.iter().map(|x| x.abs()).sum::<f64>())
@@ -18001,34 +18135,64 @@ fn numeric_matrix_exp(mat: &Expr) -> Option<Expr> {
   };
   let scale = 2f64.powi(-squarings);
   for x in a.iter_mut().flatten() {
-    *x *= scale;
+    *x = x.scale(scale);
   }
-  let mut result = vec![vec![0.0f64; n]; n];
-  let mut term = vec![vec![0.0f64; n]; n];
-  for i in 0..n {
-    result[i][i] = 1.0;
-    term[i][i] = 1.0;
+  let mut result = vec![vec![C::ZERO; n]; n];
+  for (i, row) in result.iter_mut().enumerate() {
+    row[i] = C::ONE;
   }
+  let mut term = result.clone();
   for k in 1..=24 {
     term = mul(&term, &a);
     for x in term.iter_mut().flatten() {
-      *x /= k as f64;
+      *x = x.scale(1.0 / f64::from(k));
     }
-    for i in 0..n {
-      for j in 0..n {
-        result[i][j] += term[i][j];
+    for (row, terms) in result.iter_mut().zip(&term) {
+      for (x, t) in row.iter_mut().zip(terms) {
+        *x += *t;
       }
     }
   }
   for _ in 0..squarings {
     result = mul(&result, &result);
   }
+  let modulus = mean.re.exp();
+  let factor = C::new(modulus * mean.im.cos(), modulus * mean.im.sin());
+  let entry = |x: C| {
+    let x = x * factor;
+    if complex {
+      crate::functions::math_ast::build_complex_float_expr_keep_real(x.re, x.im)
+    } else {
+      Expr::Real(x.re)
+    }
+  };
   Some(Expr::List(
     result
       .into_iter()
-      .map(|r| Expr::List(r.into_iter().map(Expr::Real).collect()))
+      .map(|r| Expr::List(r.into_iter().map(entry).collect()))
       .collect(),
   ))
+}
+
+/// `f` of an inexact matrix larger than 2×2: from its eigensystem when the
+/// eigenvalues are distinct, otherwise from the exact Jordan form of the
+/// numbers it holds.
+pub(crate) fn inexact_matrix_function(f: &Expr, mat: &Expr) -> Option<Expr> {
+  if let Some(result) =
+    crate::evaluator::dispatch::linear_algebra_functions::matrix_function_by_eigensystem(f, mat)
+  {
+    return complexified_like(mat, result).ok();
+  }
+  let exact = evaluate_expr_to_expr(&call(
+    "SetPrecision",
+    vec![mat.clone(), id_expr("Infinity")],
+  ))
+  .ok()?;
+  let value = exact_matrix_function(f, &exact)?;
+  let precision =
+    evaluate_expr_to_expr(&call1("Precision", mat.clone())).ok()?;
+  let value = evaluate_expr_to_expr(&call("N", vec![value, precision])).ok()?;
+  complexified_like(mat, value).ok()
 }
 
 /// True if the expression structurally contains the imaginary unit — the bare

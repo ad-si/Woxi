@@ -2626,14 +2626,21 @@ pub fn dispatch_linear_algebra_functions(
         &args[1],
       ))
       .is_ok_and(|q| matches!(q, Expr::Identifier(ref t) if t == "True"))
-        && let Some(result) = matrix_function_by_eigensystem(
-          &Expr::Function {
-            body: Box::new(call("Power", vec![Expr::Slot(1), args[1].clone()])),
-          },
-          &args[0],
-        )
       {
-        return Some(Ok(result));
+        let power = Expr::Function {
+          body: Box::new(call("Power", vec![Expr::Slot(1), args[1].clone()])),
+        };
+        let result =
+          if crate::functions::math_ast::contains_inexact_real(&args[0]) {
+            crate::functions::linear_algebra_ast::inexact_matrix_function(
+              &power, &args[0],
+            )
+          } else {
+            matrix_function_by_eigensystem(&power, &args[0])
+          };
+        if let Some(result) = result {
+          return Some(Ok(result));
+        }
       }
       // A symbolic power of a matrix whose Jordan form Woxi computes the way
       // wolframscript does (rational matrices with rational eigenvalues,
@@ -6981,7 +6988,10 @@ fn matrix_pencil(e: &Expr) -> Option<(Expr, Expr)> {
 /// `V f(D) V^-1`. Exact entries come back expanded (`1/2 + Sqrt[3]/2`), as
 /// Wolfram writes them. `None` when an eigenvalue repeats or the
 /// eigensystem does not evaluate.
-fn matrix_function_by_eigensystem(f: &Expr, m: &Expr) -> Option<Expr> {
+pub(crate) fn matrix_function_by_eigensystem(
+  f: &Expr,
+  m: &Expr,
+) -> Option<Expr> {
   let Expr::List(rows) = m else { return None };
   let n = rows.len();
   if n == 0 {

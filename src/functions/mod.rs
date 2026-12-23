@@ -35,6 +35,7 @@ pub mod color_blend;
 pub mod combinatorica_graph;
 pub mod community_graph;
 pub mod compile_vm;
+pub(crate) mod complex64;
 pub mod computational_geometry;
 pub mod confirm_ast;
 pub mod container_layout;

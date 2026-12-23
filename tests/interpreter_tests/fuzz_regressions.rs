@@ -9091,3 +9091,92 @@ mod issue_4222_ndsolve_option_sequences {
     }
   }
 }
+
+mod issue_4224_matrix_exp_of_complex_machine_matrices {
+  use super::*;
+
+  #[test]
+  fn defective_and_diagonalizable() {
+    for (code, expected) in [
+      (
+        "MatrixExp[{{0., 1. I, 0.}, {0., 0., 1.}, {0., 0., 0.}}]",
+        "{{1. + 0.*I, 0. + 1.*I, 0. + 0.5*I}, {0. + 0.*I, 1. + 0.*I, 1. + \
+         0.*I}, {0. + 0.*I, 0. + 0.*I, 1. + 0.*I}}",
+      ),
+      (
+        "Max[Abs[MatrixExp[{{1., 2. I, 0.}, {0., 1., 0.}, {0., 0., 2.}}] - \
+         {{E, 2 E I, 0}, {0, E, 0}, {0, 0, E^2}}]] < 10^-13",
+        "True",
+      ),
+      (
+        "Max[Abs[MatrixExp[{{0., -0.26 I, 0.0379, 0.}, {-0.083 I, 0., 0., \
+         0.0129}, {-9.85, 0., 0., -0.083 I}, {0., -14.56, -0.26 I, 0.}}][[1]] \
+         - {0.8099524336711089, -0.2279726700720331 I, 0.03518868108523991, \
+         -0.003088940401438903 I}]] < 10^-13",
+        "True",
+      ),
+      (
+        "Max[Abs[MatrixExp[N[{{0, -I, 1}, {-I, 0, 0}, {-9, 0, 0}}]] - \
+         N[MatrixExp[{{0, -I, 1}, {-I, 0, 0}, {-9, 0, 0}}]]]] < 10^-13",
+        "True",
+      ),
+      (
+        "Max[Abs[MatrixPower[{{1., 2. I, 0.}, {0., 1., 0.}, {0., 0., 2.}}, 0.5] \
+         - {{1, I, 0}, {0, 1, 0}, {0, 0, Sqrt[2]}}]] < 10^-13",
+        "True",
+      ),
+      // Exact entries among the machine numbers, and the action on a vector.
+      (
+        "Max[Abs[MatrixExp[{{1, 2 I, 0}, {0, 1, 0}, {0, 0, 2.}}, {1, I, 3}] - \
+         {-E, I E, 3 E^2}]] < 10^-13",
+        "True",
+      ),
+      (
+        "Max[Abs[MatrixExp[{{1., Pi, 0}, {0, E, 1}, {0, 0, 1/2}}] - \
+         {{2.718281828459045, 22.73712266442797, 7.22039701055688}, {0., \
+         15.154262241479268, 6.088289052144883}, {0., 0., \
+         1.648721270700128}}]] < 10^-12",
+        "True",
+      ),
+      // A real matrix gives real entries, a complex one complex entries.
+      (
+        "Head /@ Flatten[MatrixExp[{{0., 1.}, {-1., 0.}}]]",
+        "{Real, Real, Real, Real}",
+      ),
+      (
+        "Head /@ Flatten[MatrixExp[{{1. + 0. I, 0.}, {0., 2.}}]]",
+        "{Complex, Complex, Complex, Complex}",
+      ),
+      (
+        "MatrixExp[N[{{0, I, 0}, {0, 0, 1}, {0, 0, 0}}, 20]]",
+        "{{1.`20., 1.`20.*I, 0.5`20.*I}, {0, 1.`20., 1.`20.}, {0, 0, 1.`20.}}",
+      ),
+      (
+        "MatrixLog[{{1., 2. I, 0.}, {0., 1., 0.}, {0., 0., 2.}}]",
+        "{{0. + 0.*I, 0. + 2.*I, 0. + 0.*I}, {0. + 0.*I, 0. + 0.*I, 0. + \
+         0.*I}, {0. + 0.*I, 0. + 0.*I, 0.6931471805599453 + 0.*I}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  /// Complex entries with a characteristic polynomial over the integers.
+  #[test]
+  fn exact_eigenvalues() {
+    for (code, expected) in [
+      (
+        "Eigenvalues[{{0, I, 0}, {-I, 0, 1}, {0, 1, 0}}]",
+        "{-Sqrt[2], Sqrt[2], 0}",
+      ),
+      (
+        "MatrixExp[{{0, -I, 1}, {-I, 0, 0}, {-9, 0, 0}}][[1, 1]]",
+        "1/(2*E^(I*Sqrt[10])) + E^(I*Sqrt[10])/2",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
