@@ -34055,7 +34055,9 @@ fn collapse_box_group_spaces(cs: &[char]) -> Vec<char> {
 fn is_infix_operator_at(cs: &[char], i: usize) -> bool {
   let is_operator = |c: char| {
     let token = c.to_string();
-    c != '|' && is_spaced_infix_box_token(&token) && operator_space(&token) > 0.0
+    c != '|'
+      && is_spaced_infix_box_token(&token)
+      && operator_space(&token) > 0.0
   };
   let part_of_longer = |c: Option<&char>| {
     c.is_some_and(|c| {
@@ -34064,7 +34066,9 @@ fn is_infix_operator_at(cs: &[char], i: usize) -> bool {
   };
   cs.get(i).is_some_and(|c| is_operator(*c))
     && !part_of_longer(i.checked_sub(1).and_then(|k| cs.get(k)))
-    && !cs.get(i + 1).is_some_and(|c| *c != '\\' && part_of_longer(Some(c)))
+    && !cs
+      .get(i + 1)
+      .is_some_and(|c| *c != '\\' && part_of_longer(Some(c)))
     && cs[..i].iter().any(|c| *c != ' ')
     && cs[i + 1..].iter().any(|c| *c != ' ')
 }
@@ -87662,12 +87666,10 @@ baseline-shift=\"sub\" font-size=\"90%\">m</tspan>)"
     ] {
       assert_ne!(svg(spaced), svg(tight), "{spaced}");
     }
-    assert!(
-      svg(r#""\!\(u + v\)""#).contains(
-        "<tspan font-style=\"italic\">u</tspan> + \
+    assert!(svg(r#""\!\(u + v\)""#).contains(
+      "<tspan font-style=\"italic\">u</tspan> + \
 <tspan font-style=\"italic\">v</tspan>"
-      )
-    );
+    ));
   }
 
   /// A script written as a group (`z\^\(j + 3\)`) is read as input like any
