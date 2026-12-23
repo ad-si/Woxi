@@ -6558,12 +6558,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
   // `PlotLegends` sets a swatch per surface beside the picture.
-  let svg = match plot3d_legend(&args[3..], &bodies) {
-    Some((labels, colors, position)) => {
-      with_plot3d_legend(svg, &labels, &colors, position)
-    }
-    None => svg,
-  };
+  let svg = with_surface_plot_legend(svg, &args[3..], &bodies);
 
   Ok(crate::plot3d_result_with_structure(svg, structure))
 }
@@ -6712,11 +6707,53 @@ pub(crate) fn plot3d_legend_entries(
 
 /// Set a surface plot's swatch legend (see [`plot3d_legend`]) beside the
 /// picture, or in a row below or above it when it is `Placed` there.
+/// A surface plot's `svg` with the swatch legend its `PlotLegends` option
+/// (among `options`) asks for beside it, one entry per surface of
+/// `bodies` (see [`plot3d_legend`]); unchanged without that option.
+pub(crate) fn with_surface_plot_legend(
+  svg: String,
+  options: &[Expr],
+  bodies: &[&Expr],
+) -> String {
+  match plot3d_legend(options, bodies) {
+    Some((labels, colors, position)) => with_plot3d_legend(
+      svg,
+      &labels,
+      &colors,
+      position,
+      &plot3d_legend_decor(options),
+    ),
+    None => svg,
+  }
+}
+
+/// The title and frame the `PlotLegends` option among a surface plot's
+/// `options` asks for: `LegendLabel` and `LegendFunction -> Frame` of a
+/// `SwatchLegend[…]` (or another `XLegend[…]`).
+pub(crate) fn plot3d_legend_decor(
+  options: &[Expr],
+) -> crate::functions::chart::LegendDecor {
+  let spec = options.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotLegends") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  });
+  spec.map_or_default(|spec| crate::functions::chart::LegendDecor {
+    title: crate::functions::plot::legend_label(spec),
+    framed: crate::functions::plot::legend_flags(spec).2,
+  })
+}
+
 pub(crate) fn with_plot3d_legend(
   svg: String,
   labels: &[String],
   colors: &[(u8, u8, u8)],
   position: crate::functions::plot::LegendPosition,
+  decor: &crate::functions::chart::LegendDecor,
 ) -> String {
   use crate::functions::plot::LegendPosition;
   let color = |i: usize| colors.get(i).copied().unwrap_or((0, 0, 0));
@@ -6729,7 +6766,9 @@ pub(crate) fn with_plot3d_legend(
         position == LegendPosition::Top,
       )
     }
-    _ => crate::functions::chart::with_chart_legend(svg, labels, color),
+    _ => crate::functions::chart::with_chart_legend_decorated(
+      svg, labels, color, false, false, decor,
+    ),
   }
 }
 
@@ -21641,7 +21680,13 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Expr::Graphics { svg, .. } = &mut result
   {
     crate::remove_captured_graphics(svg);
-    *svg = with_plot3d_legend(std::mem::take(svg), &labels, &colors, position);
+    *svg = with_plot3d_legend(
+      std::mem::take(svg),
+      &labels,
+      &colors,
+      position,
+      &plot3d_legend_decor(options.get(1..).unwrap_or_default()),
+    );
     crate::capture_graphics(svg);
   }
   Ok(result)
@@ -28920,6 +28965,8 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
+  // `PlotLegends` sets a swatch per surface beside the picture.
+  let svg = with_surface_plot_legend(svg, &args[opt_start..], &bodies);
 
   Ok(crate::plot3d_result_with_structure(svg, structure))
 }
@@ -34067,6 +34114,8 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     0.0,
   )?;
   let svg = with_plot_label(svg, args, svg_width, svg_height);
+  // `PlotLegends` sets a swatch per surface beside the picture.
+  let svg = with_surface_plot_legend(svg, &args[3..], &bodies);
 
   let content = if complexes.len() == 1 {
     complexes.into_iter().next().expect("one complex")
@@ -37214,6 +37263,12 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .into_iter()
       .map(|(fx, fy, fz)| ParametricSurface { fx, fy, fz })
       .collect();
+  // Each surface as `{fx, fy, fz}`, naming it in an `Automatic` legend.
+  let surface_body_exprs: Vec<Expr> = surfaces
+    .iter()
+    .map(|s| Expr::List(vec![s.fx.clone(), s.fy.clone(), s.fz.clone()].into()))
+    .collect();
+  let surface_bodies: Vec<&Expr> = surface_body_exprs.iter().collect();
 
   // `PlotStyle`, one style per surface (cycling); empty means it was not
   // given, so the default theme material is used.
@@ -38207,6 +38262,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       PARAMETRIC_RANGE_PADDING,
     )?;
     let svg = with_plot_label(svg, args, svg_width, svg_height);
+    let svg = with_surface_plot_legend(svg, &args[3..], &surface_bodies);
     return Ok(crate::plot3d_result_with_structure(svg, structure));
   }
 
@@ -38540,6 +38596,8 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
+  // `PlotLegends` sets a swatch per surface beside the picture.
+  let svg = with_surface_plot_legend(svg, &args[3..], &surface_bodies);
 
   Ok(crate::plot3d_result_with_structure(svg, structure))
 }

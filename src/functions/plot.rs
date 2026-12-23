@@ -13752,6 +13752,97 @@ pub(crate) fn chart_legend_column_svg(
     .collect()
 }
 
+/// The space between a framed legend's border and its contents, in points.
+const CHART_LEGEND_FRAME_PAD: f64 = 4.0;
+
+/// The width a [`chart_legend_column_decorated_svg`] column takes beside a
+/// chart, in points times `sf`: the plain column's, widened to fit its
+/// `title` and the padding of its frame.
+pub(crate) fn chart_legend_decorated_column_width(
+  labels: &[String],
+  title: Option<&str>,
+  framed: bool,
+  sf: f64,
+) -> f64 {
+  let widest = labels
+    .iter()
+    .map(|l| chart_legend_entry_width(l))
+    .chain(title.map(|t| plot_padding::text_width(t, CHART_LEGEND_FONT)))
+    .fold(0.0, f64::max);
+  let pad = if framed {
+    2.0 * CHART_LEGEND_FRAME_PAD
+  } else {
+    0.0
+  };
+  (CHART_LEGEND_LEFT + widest + pad + CHART_LEGEND_RIGHT) * sf
+}
+
+/// [`chart_legend_column_svg`] with the `LegendLabel` `title` of its
+/// `XLegend[…]` on a row of its own above the entries, and, for
+/// `LegendFunction -> Frame`, a border around title and entries.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn chart_legend_column_decorated_svg(
+  labels: &[String],
+  color: impl Fn(usize) -> (u8, u8, u8),
+  x: f64,
+  center_y: f64,
+  sf: f64,
+  bold: bool,
+  title: Option<&str>,
+  framed: bool,
+) -> String {
+  if title.is_none() && !framed {
+    return chart_legend_column_svg(labels, color, x, center_y, sf, bold);
+  }
+  let pad = if framed { CHART_LEGEND_FRAME_PAD } else { 0.0 };
+  let title_rows = if title.is_some() {
+    CHART_LEGEND_ROW
+  } else {
+    0.0
+  };
+  let block = title_rows
+    + (labels.len().saturating_sub(1) as f64 * CHART_LEGEND_ROW)
+    + CHART_LEGEND_SWATCH;
+  let top = center_y - 1.25 * sf - block * sf / 2.0;
+  let left = x + (CHART_LEGEND_LEFT + pad) * sf;
+  let (_, _, _, _, text_fill) = plot_theme();
+  let mut out = String::new();
+  if framed {
+    let inner = chart_legend_decorated_column_width(labels, title, false, 1.0)
+      - CHART_LEGEND_LEFT
+      - CHART_LEGEND_RIGHT;
+    out.push_str(&format!(
+      "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" \
+       fill=\"none\" stroke=\"rgb(153,153,153)\" stroke-width=\"{:.2}\"/>\n",
+      x + CHART_LEGEND_LEFT * sf,
+      top - pad * sf,
+      (inner + 2.0 * pad) * sf,
+      (block + 2.0 * pad) * sf,
+      0.5 * sf,
+    ));
+  }
+  if let Some(title) = title {
+    out.push_str(&format!(
+      "<text x=\"{left:.1}\" y=\"{:.1}\" font-family=\"sans-serif\" \
+       font-size=\"{:.0}\" fill=\"{text_fill}\">{}</text>\n",
+      top + (CHART_LEGEND_SWATCH + 0.25) * sf,
+      sf * CHART_LEGEND_FONT,
+      crate::functions::graphics::box_string_to_svg(title)
+    ));
+  }
+  for (i, label) in labels.iter().enumerate() {
+    out.push_str(&chart_legend_entry_svg(
+      label,
+      color(i),
+      (left, top + (title_rows + i as f64 * CHART_LEGEND_ROW) * sf),
+      sf,
+      text_fill,
+      bold,
+    ));
+  }
+  out
+}
+
 /// The space between two entries of a legend laid out as a row, in points.
 pub(crate) const CHART_LEGEND_ROW_GAP: f64 = 14.0;
 
@@ -20530,7 +20621,7 @@ fn multiline_label_as_column(label: &Expr) -> Option<Expr> {
 /// What a `PlotLegends` value asks of the plot beyond its labels:
 /// `"Placeholder"` entries, `Automatic` ones, and `LegendFunction -> Frame`
 /// around an `XLegend[…]`.
-fn legend_flags(value: &Expr) -> (bool, bool, bool) {
+pub(crate) fn legend_flags(value: &Expr) -> (bool, bool, bool) {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   match &val {
     Expr::FunctionCall { name, args }
@@ -20547,7 +20638,8 @@ fn legend_flags(value: &Expr) -> (bool, bool, bool) {
       let framed = args.iter().any(|a| {
         matches!(a, Expr::Rule { pattern, replacement }
           if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "LegendFunction")
-            && matches!(replacement.as_ref(), Expr::Identifier(f) if f == "Frame" || f == "Framed"))
+            && matches!(replacement.as_ref(),
+              Expr::Identifier(f) | Expr::String(f) if f == "Frame" || f == "Framed"))
       });
       let (placeholders, automatic, _) =
         args.first().map_or((false, false, false), legend_flags);
@@ -20579,7 +20671,7 @@ fn legend_is_all_expressions(value: &Expr) -> bool {
 
 /// The `LegendLabel -> title` of a `LineLegend` / `SwatchLegend` /
 /// `PointLegend` (possibly `Placed`), as box text.
-fn legend_label(value: &Expr) -> Option<String> {
+pub(crate) fn legend_label(value: &Expr) -> Option<String> {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   match &val {
     Expr::FunctionCall { name, args }
