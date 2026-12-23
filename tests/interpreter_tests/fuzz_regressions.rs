@@ -8148,3 +8148,87 @@ mod issue_4212_derivatives_of_spherical_bessel_functions {
     }
   }
 }
+
+mod issue_4213_the_machine_complex_zero {
+  use super::*;
+
+  #[test]
+  fn has_no_reciprocal() {
+    let infy = "Power::infy: Infinite expression --------- encountered.";
+    for (code, expected, message) in [
+      ("1/(0. + 0. I)", "ComplexInfinity", infy),
+      ("(1. + 2. I)/(0. + 0. I)", "ComplexInfinity", infy),
+      ("x/(0. + 0. I)", "ComplexInfinity", infy),
+      (
+        "{1. + 0. I, 1.}/(0. + 0. I)",
+        "{ComplexInfinity, ComplexInfinity}",
+        infy,
+      ),
+      ("0/(0. + 0. I)", "Indeterminate", infy),
+      ("Sinh[0. + 0. I]/(0. + 0. I)", "Indeterminate", infy),
+      (
+        "(0. + 0. I)^-2",
+        "ComplexInfinity",
+        "Power::infy: Infinite expression (0. + 0. I)   encountered.",
+      ),
+      (
+        "(0. + 0. I)^(-1/2)",
+        "ComplexInfinity",
+        "Power::infy: Infinite expression --------------- encountered.",
+      ),
+      (
+        "(0. + 0. I)^0",
+        "Indeterminate",
+        "Power::indet: Indeterminate expression (0. + 0. I)  encountered.",
+      ),
+      (
+        "Divide[1. + I, 0. + 0. I]",
+        "ComplexInfinity",
+        "Divide::infy: Infinite expression --------- encountered.",
+      ),
+      (
+        "Divide[0, 0. + 0. I]",
+        "Indeterminate",
+        "Divide::indet: Indeterminate expression --------- encountered.",
+      ),
+      (
+        "(0. + 0. I) ComplexInfinity",
+        "Indeterminate",
+        "Infinity::indet: Indeterminate expression (0. + 0. I) ComplexInfinity \
+         encountered.",
+      ),
+    ] {
+      clear_state();
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, expected, "{code}");
+      assert!(r.warnings[0].contains(message), "{code}: {:?}", r.warnings);
+    }
+  }
+
+  #[test]
+  fn keeps_its_other_values() {
+    for (code, expected) in [
+      ("Arg[0. + 0. I]", "0."),
+      ("(0. + 0. I)^(1. + I)", "0. + 0.*I"),
+      ("(0. + 0. I)^2", "0. + 0.*I"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // An Indeterminate component used to survive as a complex number whose
+  // powers grew with every step.
+  #[test]
+  fn does_not_grow_under_iteration() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "z = Sinh[0. + 0. I]/(0. + 0. I); v = {z, 1.}; \
+         Do[v = v/Total[Abs[v]], {12}]; v"
+      )
+      .unwrap(),
+      "{Indeterminate, Indeterminate}"
+    );
+  }
+}

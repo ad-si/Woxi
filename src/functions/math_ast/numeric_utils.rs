@@ -1952,6 +1952,9 @@ pub fn machine_complex_parts(expr: &Expr) -> Option<(f64, f64)> {
 
 /// A machine complex result: a zero imaginary part stays as `re + 0.*I`.
 pub fn machine_complex_result(re: f64, im: f64) -> Expr {
+  if re.is_nan() || im.is_nan() {
+    return id_expr("Indeterminate");
+  }
   if im == 0.0 {
     // What `Complex[re, 0.]` evaluates to, built directly: a product of
     // complex matrices makes one per element.
@@ -2110,6 +2113,9 @@ pub fn try_extract_complex_float(expr: &Expr) -> Option<(f64, f64)> {
 
 /// Build a complex number expression from float parts.
 pub fn build_complex_float_expr(re: f64, im: f64) -> Expr {
+  if re.is_nan() || im.is_nan() {
+    return id_expr("Indeterminate");
+  }
   let i_expr = id_expr("I");
   let im_abs = im.abs();
 
@@ -2142,6 +2148,9 @@ pub fn build_complex_float_expr(re: f64, im: f64) -> Expr {
 /// when it's zero. Matches wolframscript's NRoots/N output that prints e.g.
 /// `0. + 1.*I` rather than just `I` for pure imaginary numerics.
 pub fn build_complex_float_expr_keep_real(re: f64, im: f64) -> Expr {
+  if re.is_nan() || im.is_nan() {
+    return id_expr("Indeterminate");
+  }
   let i_expr = id_expr("I");
   let im_abs = im.abs();
   // Always materialize the coefficient as `Real * I` so the |coeff|==1 case

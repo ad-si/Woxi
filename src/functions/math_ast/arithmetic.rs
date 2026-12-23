@@ -12698,7 +12698,9 @@ fn zero_times_infinity(args: &[Expr]) -> Option<Expr> {
     }
   }
   let is_zero = |e: &Expr| {
-    matches!(e, Expr::Integer(0)) || matches!(e, Expr::Real(r) if *r == 0.0)
+    matches!(e, Expr::Integer(0))
+      || matches!(e, Expr::Real(r) if *r == 0.0)
+      || is_machine_complex_zero(e)
   };
   let zero = factors.iter().position(|e| is_zero(e))?;
   let infinity = factors.iter().position(|e| is_infinity_like(e))?;
@@ -12724,7 +12726,11 @@ fn zero_times_infinity(args: &[Expr]) -> Option<Expr> {
     Expr::UnaryOp { .. } => "(-Infinity)".to_string(),
     other => crate::syntax::expr_to_output(other),
   };
-  let mut words = vec![crate::syntax::expr_to_output(factors[zero])];
+  let mut words = vec![if is_machine_complex_zero(factors[zero]) {
+    format!("({MACHINE_COMPLEX_ZERO})")
+  } else {
+    crate::syntax::expr_to_output(factors[zero])
+  }];
   words.extend(others.iter().map(|e| crate::syntax::expr_to_output(e)));
   words.push(infinity_text);
   crate::emit_message(&format!(
@@ -15069,6 +15075,35 @@ pub fn divide_head_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || matches!(&args[0], Expr::FunctionCall { name, args }
         if name == "Rational" && args.len() == 2
           && matches!((&args[0], &args[1]), (Expr::Integer(_), Expr::Integer(_))));
+    let complex = |e: &Expr| {
+      super::numeric_utils::machine_complex_parts(e).is_some()
+        || try_extract_complex_exact(e).is_some()
+    };
+    if (is_machine_complex_zero(&args[1])
+      && (num_is_number || complex(&args[0])))
+      || (denom_is_zero && is_machine_complex_zero(&args[0]))
+    {
+      let zero = |e: &Expr| {
+        matches!(e, Expr::Integer(0) | Expr::Real(0.0))
+          || is_machine_complex_zero(e)
+      };
+      let (tag, value) = if zero(&args[0]) {
+        ("indet: Indeterminate", "Indeterminate")
+      } else {
+        ("infy: Infinite", "ComplexInfinity")
+      };
+      let numerator = if num_is_number {
+        numerator_box_lines(&args[0])
+      } else {
+        vec![output_number_text(&args[0])]
+      };
+      crate::emit_message(&format_infy_fraction_2d_block(
+        &format!("Divide::{tag} expression "),
+        &numerator,
+        &output_number_text(&args[1]),
+      ));
+      return Ok(id_expr(value));
+    }
     if denom_is_zero && num_is_number {
       let num_lines = numerator_box_lines(&args[0]);
       let denom = expr_to_string(&args[1]);
@@ -15339,6 +15374,29 @@ fn format_infy_fraction_2d(prefix: &str, num: &str, denom: &str) -> String {
   )
 }
 
+/// How messages show the machine complex zero.
+const MACHINE_COMPLEX_ZERO: &str = "0. + 0. I";
+
+/// A number as a message shows it: `-1. + 1. I`, `-(3/2)`.
+fn output_number_text(e: &Expr) -> String {
+  let text =
+    expr_to_string(&crate::to_display_precision(e)).replace("*I", " I");
+  match (e, text.strip_prefix('-')) {
+    (Expr::FunctionCall { name, .. }, Some(magnitude))
+      if name == "Rational" =>
+    {
+      format!("-({magnitude})")
+    }
+    _ => text,
+  }
+}
+
+/// Whether `e` is the machine complex number `0. + 0.*I`.
+fn is_machine_complex_zero(e: &Expr) -> bool {
+  !matches!(e, Expr::Real(_) | Expr::Integer(_))
+    && super::numeric_utils::machine_complex_parts(e) == Some((0.0, 0.0))
+}
+
 /// Result of dividing a value by zero in the shared `/`-operator / Divide path.
 /// wolframscript treats `x/0` as `x*(1/0)`, so it emits the Power::infy message
 /// for the reciprocal `1/0` sub-expression (rendered as a 2D fraction) and
@@ -15346,20 +15404,27 @@ fn format_infy_fraction_2d(prefix: &str, num: &str, denom: &str) -> String {
 /// Infinity::indet message naming the dividend (`0` or `0.`).
 fn divide_by_zero_result(a: &Expr, divisor: &Expr) -> Expr {
   // A machine zero divisor shows as `0.` under the fraction bar.
-  let zero = if contains_real(divisor) { "0." } else { "0" };
+  let zero = if is_machine_complex_zero(divisor) {
+    MACHINE_COMPLEX_ZERO
+  } else if contains_real(divisor) {
+    "0."
+  } else {
+    "0"
+  };
   crate::emit_message(&format_infy_fraction_2d(
     "Power::infy: Infinite expression ",
     "1",
     zero,
   ));
-  let a_is_zero =
-    matches!(a, Expr::Integer(0)) || matches!(a, Expr::Real(z) if *z == 0.0);
-  if a_is_zero {
-    let zero = if matches!(a, Expr::Real(_)) {
-      "0."
-    } else {
-      "0"
-    };
+  let zero_dividend = match a {
+    Expr::Integer(0) => Some("0".to_string()),
+    Expr::Real(z) if *z == 0.0 => Some("0.".to_string()),
+    _ if is_machine_complex_zero(a) => {
+      Some(format!("({MACHINE_COMPLEX_ZERO})"))
+    }
+    _ => None,
+  };
+  if let Some(zero) = zero_dividend {
     crate::emit_message(&format!(
       "Infinity::indet: Indeterminate expression {zero} ComplexInfinity \
        encountered."
@@ -15472,6 +15537,10 @@ pub fn divide_two(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
         Expr::Integer(0)
       });
     }
+  }
+
+  if is_machine_complex_zero(b) {
+    return Ok(divide_by_zero_result(a, b));
   }
 
   // Infinity / Infinity → Indeterminate (the indeterminate 0 Infinity form)
@@ -16777,6 +16846,36 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
       return power_two(base, &numeric);
     }
   }
+  // The machine complex zero, like any inexact zero, has no reciprocal and
+  // no zeroth power.
+  if is_machine_complex_zero(base)
+    && let Some((c, _)) = try_extract_complex_float(exp)
+  {
+    if c > 0.0 {
+      return Ok(super::numeric_utils::machine_complex_result(0.0, 0.0));
+    }
+    if matches!(exp, Expr::Integer(-1)) {
+      return Ok(divide_by_zero_result(&Expr::Integer(1), base));
+    }
+    let shown = output_number_text(exp);
+    if shown == "-(1/2)" {
+      crate::emit_message(&format_infy_fraction_2d(
+        "Power::infy: Infinite expression ",
+        "1",
+        &format!("Sqrt[{MACHINE_COMPLEX_ZERO}]"),
+      ));
+      return Ok(id_expr("ComplexInfinity"));
+    }
+    if c < 0.0 {
+      crate::emit_message(&format_power_infy_2d(
+        &format!("({MACHINE_COMPLEX_ZERO})"),
+        &shown,
+      ));
+      return Ok(id_expr("ComplexInfinity"));
+    }
+    emit_power_indet("Power", MACHINE_COMPLEX_ZERO, &shown);
+    return Ok(id_expr("Indeterminate"));
+  }
   // A machine-complex power (`2^m` or `m^2` over a complex matrix) is taken
   // directly.
   if let Some(power) =
@@ -17168,27 +17267,9 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     && let Some((c, d)) = try_extract_complex_float(exp)
   {
     // z^w = exp(w * log z), with log z = ln|z| + i*arg(z).
-    let abs_z = a.hypot(b);
-    // The machine complex zero: `0. + 0.*I` for a positive real part of
-    // the exponent, ComplexInfinity (with Power::infy) for a negative one.
-    if abs_z == 0.0 {
-      if c > 0.0 {
-        return Ok(build_complex_float_expr_keep_real(0.0, 0.0));
-      }
-      if c < 0.0 {
-        crate::emit_message(&format_power_infy_2d(
-          &expr_to_string(base),
-          &expr_to_string(exp),
-        ));
-        return Ok(id_expr("ComplexInfinity"));
-      }
-      return Ok(id_expr("Indeterminate"));
-    }
-    if abs_z != 0.0 {
-      let (re, im) = machine_complex_powf(a, b, c, d);
-      // A machine complex result keeps both parts (`0. + 2.*I`).
-      return Ok(build_complex_float_expr_keep_real(re, im));
-    }
+    let (re, im) = machine_complex_powf(a, b, c, d);
+    // A machine complex result keeps both parts (`0. + 2.*I`).
+    return Ok(build_complex_float_expr_keep_real(re, im));
   }
 
   // SeriesData ^ n (positive integer n): repeated Cauchy product, so e.g.

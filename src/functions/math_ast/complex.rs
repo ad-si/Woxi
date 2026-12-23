@@ -1537,8 +1537,11 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Try float extraction
   if let Some((re, im)) = try_extract_complex_float(&args[0])
-    && (im != 0.0 || re != 0.0)
+    && (im != 0.0
+      || re != 0.0
+      || super::numeric_utils::machine_complex_parts(&args[0]).is_some())
   {
+    // The machine complex zero has the argument `0.`.
     return Ok(Expr::Real(im.atan2(re)));
   }
 
