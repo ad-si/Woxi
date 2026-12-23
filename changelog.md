@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- A `Manipulate` control without a caption shows a one-letter Latin variable
+    name (`k`) upright, as the front end does. Only lone lowercase Greek
+    letters (`θ`) are slanted.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
