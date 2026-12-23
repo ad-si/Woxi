@@ -2051,6 +2051,15 @@ pub struct ManipulateState {
   pub appearance_none: bool,
   /// Locals hoisted out of a `DynamicModule` around the body.
   module_locals: Vec<String>,
+  /// `(local, initializer code, controls it reads)` for each hoisted
+  /// `DynamicModule` local whose initializer reads a visible control
+  /// (`DynamicModule[{x = p[[1]]}, Dynamic[…]]`). A change to one of those
+  /// controls re-runs the Manipulate body, which in Wolfram creates the
+  /// module afresh, so the local starts again from its initializer.
+  module_local_inits: Vec<(String, String, Vec<String>)>,
+  /// Parallel to `module_local_inits`: the values of the controls the
+  /// initializer read when the local was last (re)initialized.
+  module_local_seen: Vec<Option<Vec<String>>>,
   /// Whether the last evaluation changed one of `module_locals` (the body's
   /// own `Dynamic` rewrote it, so Wolfram would refresh it again right
   /// away) or ran a `Refresh[…, UpdateInterval -> t]` that asks for a
@@ -2900,6 +2909,8 @@ impl ManipulateState {
       animation_backward: spec.animation_direction.starts_backward(),
       animation_position: None,
       module_locals: spec.module_locals,
+      module_local_inits: Vec::new(),
+      module_local_seen: Vec::new(),
       self_refreshing: false,
       dynamic_feedback_vars,
       dynamic_feedback_writes,
@@ -2942,6 +2953,7 @@ impl ManipulateState {
       ),
       body_value: None,
     };
+    state.collect_module_local_inits();
     // `AnimationDirection -> Backward`/`BackwardForward` sets the animated
     // Trigger row off against its sweep, as its direction button would.
     if state.animation_direction.starts_backward()
@@ -4692,6 +4704,79 @@ impl ManipulateState {
     }
   }
 
+  /// Record which hoisted `DynamicModule` locals are initialized from a
+  /// visible control (see [`Self::module_local_inits`]). Their state still
+  /// holds the initializer code at this point.
+  fn collect_module_local_inits(&mut self) {
+    let control_names: Vec<String> = self
+      .controls
+      .iter()
+      .filter(|c| c.binds_variable())
+      .map(|c| c.name().to_string())
+      .collect();
+    for (name, code) in &self.state {
+      if !self.module_locals.contains(name) {
+        continue;
+      }
+      let reads: Vec<String> = control_names
+        .iter()
+        .filter(|c| {
+          *c != name
+            && woxi::functions::graphics::code_mentions_any_symbol(
+              code,
+              std::slice::from_ref(*c),
+              &[],
+            )
+        })
+        .cloned()
+        .collect();
+      if !reads.is_empty()
+        && !self.module_local_inits.iter().any(|(n, ..)| n == name)
+      {
+        self
+          .module_local_inits
+          .push((name.clone(), code.clone(), reads));
+        self.module_local_seen.push(None);
+      }
+    }
+  }
+
+  /// The current values of `controls`, in order.
+  fn control_values(&self, controls: &[String]) -> Vec<String> {
+    controls
+      .iter()
+      .map(|name| {
+        self
+          .controls
+          .iter()
+          .find(|c| c.name() == name)
+          .map(ControlState::current_code)
+          .unwrap_or_default()
+      })
+      .collect()
+  }
+
+  /// Start each control-initialized `DynamicModule` local again from its
+  /// initializer when a control it reads moved since it was last
+  /// initialized (a drag, a saved value applied, a preset): Wolfram re-runs
+  /// the body for that change and so re-creates the module. The local's
+  /// own writes (the body's `Dynamic` stepping it) leave it alone.
+  fn reset_control_initialized_locals(&mut self) {
+    for j in 0..self.module_local_inits.len() {
+      let (name, code, reads) = self.module_local_inits[j].clone();
+      let now = self.control_values(&reads);
+      let changed = self.module_local_seen[j]
+        .as_ref()
+        .is_some_and(|seen| *seen != now);
+      if changed
+        && let Some(slot) = self.state.iter_mut().find(|(n, _)| *n == name)
+      {
+        slot.1 = code;
+      }
+      self.module_local_seen[j] = Some(now);
+    }
+  }
+
   /// How many more times a body that keeps moving its own tracked controls
   /// is run after the first pass, before the frame is drawn as is.
   const MAX_SETTLE_PASSES: u8 = 3;
@@ -4709,6 +4794,7 @@ impl ManipulateState {
   fn reevaluate_inner(&mut self, retries_left: u8) {
     let allow_retry = retries_left > 0;
     self.apply_pending_locator_resets();
+    self.reset_control_initialized_locals();
     let bindings = self.bindings();
     let code = self.body.clone();
 
@@ -17254,6 +17340,44 @@ mod repeated_option_tests {
       "the local kept counting: {count} -> {later}"
     );
     assert_eq!(later_total - 100, later);
+  }
+
+  /// A `DynamicModule` local initialized from a control
+  /// (`DynamicModule[{u = 2 p}, Dynamic[u = step[u]; …]]`) starts again from
+  /// its initializer whenever that control moves or a saved value is
+  /// applied, as Wolfram re-creates the module when the body re-runs, while
+  /// the body's own steps keep refreshing it on the timer. Regression: the
+  /// local kept the value computed from the source default, so moving the
+  /// control (or opening a notebook saved at another position) changed
+  /// nothing.
+  #[test]
+  fn control_initialized_module_locals_follow_the_control() {
+    let code = r#"Manipulate[
+      DynamicModule[{u = 2 p, w = p + 1/2},
+        Dynamic[u = (u + 1)/2; {u, w}]],
+      {{p, 3}, 0, 10}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    assert_eq!(state.text_output.as_deref(), Some("{7/2, 7/2}"));
+    assert!(state.wants_tick(), "the body keeps stepping its local");
+    state.tick();
+    assert_eq!(state.text_output.as_deref(), Some("{9/4, 7/2}"));
+
+    // Moving the control re-creates the module from the new value.
+    assert!(state.slide_continuous(0, 5.0));
+    if state.request_reeval(0) {
+      state.run_scheduled_reeval();
+    }
+    assert_eq!(state.error, None);
+    assert_eq!(state.text_output.as_deref(), Some("{5.5, 5.5}"));
+    state.tick();
+    assert_eq!(state.text_output.as_deref(), Some("{3.25, 5.5}"));
+
+    // So does a saved value applied to the control.
+    state.apply_saved_variables(&[("p".to_string(), "1".to_string())]);
+    assert_eq!(state.text_output.as_deref(), Some("{3/2, 3/2}"));
   }
 
   /// A body that calls a helper defined as `f[x_, …] := DynamicModule[…]`
