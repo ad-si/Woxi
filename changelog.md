@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A graphics `Text` offset is measured by the sizes nested `Style`s give the
+    label's parts, and a label with a subscript by the height of its glyphs.
+    A digit script beside a base with its own size
+    (`Subscript[Style["w", 20], 1]`) is drawn at the script size of the text
+    around it instead of as a much smaller Unicode glyph.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

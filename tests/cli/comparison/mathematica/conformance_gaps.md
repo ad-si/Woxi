@@ -90,7 +90,8 @@ holds the scripts of a graphics `Text` primitive to that minimum
 (`Graphics[Text[Subscript["F", "net"], {0, 0}]]` sets `net` at 90 % of
 `F`), but tick labels (`10^5`), plot and axes labels, legends and control
 labels still set every script at 70 % of its base, and a digit script
-folded into a Unicode glyph (`x₂`) keeps that glyph's own size. The widths
+folded into a Unicode glyph (`x₂`) keeps that glyph's own size, unless the
+base or the script has a size of its own. The widths
 used to place an offset `Text` also still count a script at 70 %.
 
 ### Inline box code in a graphics `Text` is never italic

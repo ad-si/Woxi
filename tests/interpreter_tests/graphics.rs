@@ -101754,6 +101754,87 @@ fn text_scripts_are_held_at_the_minimum_script_size() {
   );
 }
 
+/// A digit script beside a base given its own size is a real script of the
+/// surrounding text. It used to be folded into a Unicode script glyph, which
+/// a renderer draws at about 60 % of that small size: a speck beside the
+/// large base.
+#[test]
+fn text_script_beside_a_sized_base_keeps_the_script_size() {
+  let svg = export_svg(
+    "Graphics[{Text[Subscript[Style[\"q\", 24], 3], {0, 0}], \
+     Text[Superscript[Style[\"r\", 18], 2], {1, 0}]}]",
+  );
+  assert!(
+    svg.contains(
+      "<tspan font-size=\"24\">q</tspan>\
+       <tspan baseline-shift=\"sub\" font-size=\"90%\">3</tspan><"
+    ),
+    "the subscript: {svg}"
+  );
+  assert!(
+    svg.contains(
+      "<tspan font-size=\"18\">r</tspan>\
+       <tspan baseline-shift=\"super\" font-size=\"90%\">2</tspan><"
+    ),
+    "the superscript: {svg}"
+  );
+}
+
+/// The position of the first `<text>` of a picture.
+fn first_text_position(svg: &str) -> (f64, f64) {
+  let tag = &svg[svg.find("<text ").expect("a label")..];
+  let attr = |name: &str| -> f64 {
+    let start = tag.find(name).expect("attribute") + name.len();
+    let end = start + tag[start..].find('"').expect("closing quote");
+    tag[start..end].parse().expect("a number")
+  };
+  (attr(" x=\""), attr(" y=\""))
+}
+
+/// How far the offset `{dx, dy}` moves `label` from where it is centered.
+fn text_offset_shift(label: &str, offset: &str) -> (f64, f64) {
+  let at = |offset: &str| {
+    first_text_position(&export_svg(&format!(
+      "Graphics[{{Text[{label}, {{0, 0}}, {offset}]}}, \
+       PlotRange -> 2, ImageSize -> {{300, 300}}]"
+    )))
+  };
+  let ((x0, y0), (x1, y1)) = (at("{0, 0}"), at(offset));
+  (x1 - x0, y1 - y0)
+}
+
+/// The offset of a `Text` counts in halves of the label's box, whose width
+/// follows the sizes nested `Style`s give its parts. A part set larger than
+/// the label used to be measured at the label's own size, which left the
+/// label on top of its point.
+#[test]
+fn text_offset_measures_nested_sizes() {
+  let (whole, _) = text_offset_shift("Style[\"mn\", 30]", "{2, 0}");
+  let (nested, _) =
+    text_offset_shift("Row[{Style[\"m\", 30], Style[\"n\", 30]}]", "{2, 0}");
+  assert!((whole - nested).abs() < 0.02, "{whole} vs {nested}");
+  let (small, _) = text_offset_shift("Row[{\"m\", \"n\"}]", "{2, 0}");
+  let (mixed, _) =
+    text_offset_shift("Row[{Style[\"m\", 30], \"n\"}]", "{2, 0}");
+  assert!(whole < mixed && mixed < small, "{whole} {mixed} {small}");
+}
+
+/// The box of a label with a subscript is as tall as the glyphs in it, so
+/// the vertical offset moves a lowercase letter with an index by less than
+/// the height of its font, and a capital by more than the lowercase letter.
+#[test]
+fn text_offset_of_a_subscripted_label_follows_its_glyphs() {
+  let (_, lower) =
+    text_offset_shift("Subscript[Style[\"u\", 20], 1]", "{0, 1}");
+  let (_, upper) =
+    text_offset_shift("Subscript[Style[\"U\", 20], 1]", "{0, 1}");
+  assert!((6.0..7.5).contains(&lower), "lowercase: {lower}");
+  assert!((8.0..9.5).contains(&upper), "capital: {upper}");
+  // Without a subscript the box stays one em tall.
+  let (_, plain) = text_offset_shift("Style[\"u\", 20]", "{0, 1}");
+  assert!((plain - 10.0).abs() < 0.02, "plain: {plain}");
+}
+
 mod numeric_array_plot_data {
   use woxi::interpret_with_stdout;
 

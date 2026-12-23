@@ -21876,7 +21876,13 @@ fn render_primitive_smoothing_as_given(
         .split('\n')
         .map(label_line_width_units)
         .fold(0.0, f64::max);
-      let text_w = longest * fs * 0.6;
+      let text_w = styled_text_width(
+        text,
+        styled_ranges,
+        fs,
+        label_line_width_units,
+        |_| 1.0,
+      ) * 0.6;
       // A stacked fraction is set compactly (see
       // `label_stacked_fraction_svg`), so its box is that of the stacked
       // fraction rather than of the three text lines it is written as.
@@ -21927,11 +21933,7 @@ fn render_primitive_smoothing_as_given(
       } else if let Some((w, _)) = fraction_size {
         w
       } else {
-        text
-          .split('\n')
-          .map(label_line_width_em)
-          .fold(0.0, f64::max)
-          * fs
+        styled_text_width(text, styled_ranges, fs, label_line_width_em, |_| 1.0)
       };
       // A single line flush with one edge of its box hangs from that edge,
       // just as the lines of a multi-line label do.
@@ -22023,15 +22025,17 @@ fn render_primitive_smoothing_as_given(
         // It is measured like the box the offset positions, with scripts
         // at their reduced size and their markers drawing nothing, so a
         // panel never reaches past that box over what the label points at.
-        let glyphs_w = text
-          .split('\n')
-          .map(|line| label_line_width_em(line) * fs)
-          .fold(0.0, f64::max)
-          * if style.font_weight == "bold" {
-            crate::functions::plot_padding::BOLD_WIDTH_SCALE
-          } else {
-            1.0
-          };
+        let glyphs_w = styled_text_width(
+          text,
+          styled_ranges,
+          fs,
+          label_line_width_em,
+          |_| 1.0,
+        ) * if style.font_weight == "bold" {
+          crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        } else {
+          1.0
+        };
         let (m_left, m_right, m_bottom, m_top) =
           frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.margins);
         let panel_w = glyphs_w + m_left + m_right;
@@ -22262,8 +22266,15 @@ fn render_primitive_smoothing_as_given(
         } else {
           ""
         };
+        // The glyphs of a label with a subscript are centered on the box
+        // they span, rather than the em box of the label's font.
+        let text_y = sy
+          + subscripted_label_extent(text, styled_ranges, fs)
+            .map_or(0.0, |(above, below)| {
+              (above - below) / 2.0 - NESTED_CENTRAL_LIFT * fs
+            });
         out.push_str(&format!(
-          "<text x=\"{sx:.2}\" y=\"{sy:.2}\" fill=\"{}\" font-size=\"{fs}\" font-weight=\"{}\" font-style=\"{}\"{ff_attr}{deco_attr} text-anchor=\"{anchor_attr}\" dominant-baseline=\"central\"{}{rotate_attr}{preserve_attr}{cut_attr}>{}</text>\n",
+          "<text x=\"{sx:.2}\" y=\"{text_y:.2}\" fill=\"{}\" font-size=\"{fs}\" font-weight=\"{}\" font-style=\"{}\"{ff_attr}{deco_attr} text-anchor=\"{anchor_attr}\" dominant-baseline=\"central\"{}{rotate_attr}{preserve_attr}{cut_attr}>{}</text>\n",
           color.to_svg_rgb(),
           style.font_weight,
           style.font_style,
@@ -36987,39 +36998,131 @@ fn text_label_range_width(
       * fs
       * bold_scale(base_bold);
   }
-  // A run styled in its own size or weight (`Row[{Style[a, 24, Bold], b}]`)
-  // is as wide as that face draws it, so a line is measured run by run.
+  styled_text_width(text, styled_ranges, fs, line_width, |i| {
+    bold_scale(
+      base_bold
+        || styled_ranges
+          .iter()
+          .any(|r| r.bold && r.start <= i && i < r.end),
+    )
+  })
+}
+
+/// The width of the longest line of a label, in points. A run styled in its
+/// own size or weight (`Row[{Style[a, 24, Bold], b}]`) is as wide as that
+/// face draws it, so a line is measured run by run: `line_width` gives the
+/// width of a run in ems and `face_scale` how much wider than the regular
+/// face the character at an index of `text` is set.
+fn styled_text_width(
+  text: &str,
+  styled_ranges: &[StyledRange],
+  fs: f64,
+  line_width: impl Fn(&str) -> f64,
+  face_scale: impl Fn(usize) -> f64,
+) -> f64 {
   let mut offset = 0;
   text
     .split('\n')
     .map(|line| {
       let chars: Vec<char> = line.chars().collect();
-      let ranges =
-        line_styled_ranges(styled_ranges, offset, offset + chars.len());
+      let line_start = offset;
       offset += chars.len() + 1;
       let face = |i: usize| {
-        ranges
-          .iter()
-          .filter(|r| r.start <= i && i < r.end)
-          .fold((fs, base_bold), |(size, bold), r| {
-            (r.size.unwrap_or(size), bold || r.bold)
-          })
+        let i = line_start + i;
+        (styled_size_at(styled_ranges, i, fs), face_scale(i))
       };
       let mut width = 0.0;
       let mut start = 0;
       while start < chars.len() {
-        let (size, bold) = face(start);
+        let (size, scale) = face(start);
         let mut end = start + 1;
-        while end < chars.len() && face(end) == (size, bold) {
+        while end < chars.len() && face(end) == (size, scale) {
           end += 1;
         }
         let run: String = chars[start..end].iter().collect();
-        width += line_width(&run) * size * bold_scale(bold);
+        width += line_width(&run) * size * scale;
         start = end;
       }
       width
     })
     .fold(0.0, f64::max)
+}
+
+/// The font size of the character at index `i` of a label's text: the
+/// `Style[…, n]` it falls in, else the label's own size `fs`.
+fn styled_size_at(styled_ranges: &[StyledRange], i: usize, fs: f64) -> f64 {
+  styled_ranges
+    .iter()
+    .filter(|r| r.start <= i && i < r.end)
+    .fold(fs, |size, r| r.size.unwrap_or(size))
+}
+
+/// How far the glyphs of a one-line label with a subscript reach above and
+/// below its baseline, in points. `None` for any other label.
+///
+/// The front end sizes the box of a `SubscriptBox` by the glyphs in it, not
+/// by the line height of its font: the box of a 20-point `w` with a `1`
+/// below it is about 13 points tall, so an offset of `{1.5, 1.5}` moves the
+/// label only 10 points down (measured from the stored snapshots of a
+/// diagram with such labels).
+fn subscripted_label_extent(
+  text: &str,
+  styled_ranges: &[StyledRange],
+  fs: f64,
+) -> Option<(f64, f64)> {
+  if !text.contains(SUBSCRIPT_START)
+    || text.contains([
+      '\n',
+      SUPERSCRIPT_START,
+      crate::functions::string_ast::BOX_START,
+    ])
+  {
+    return None;
+  }
+  let (mut above, mut below) = (0.0f64, 0.0f64);
+  let mut depth = 0i32;
+  for (i, c) in text.chars().enumerate() {
+    match c {
+      SUBSCRIPT_START => depth += 1,
+      SUBSCRIPT_END => depth -= 1,
+      c if c.is_whitespace() => {}
+      _ => {
+        // Scripts are lowered and scaled by the label's own size, unless a
+        // `Style` inside the script gives them another one.
+        let (size, drop) = if depth > 0 {
+          let script_size = floored_script_size(fs);
+          let size = styled_size_at(styled_ranges, i, script_size);
+          (size, SCRIPT_SHIFT_EM * fs)
+        } else {
+          (styled_size_at(styled_ranges, i, fs), 0.0)
+        };
+        let (up, down) = glyph_reach_em(c);
+        above = above.max(up * size - drop);
+        below = below.max(down * size + drop);
+      }
+    }
+  }
+  Some((above, below))
+}
+
+/// How far a glyph of the label face reaches above and below the baseline,
+/// in ems: x-height or cap height, and a descender where it has one.
+fn glyph_reach_em(c: char) -> (f64, f64) {
+  const X_HEIGHT: f64 = 0.52;
+  const CAP_HEIGHT: f64 = 0.72;
+  const DESCENDER: f64 = 0.21;
+  let up = if "acegmnopqrsuvwxyzαγεηικμνοπρςστυχωϵ".contains(c)
+  {
+    X_HEIGHT
+  } else {
+    CAP_HEIGHT
+  };
+  let down = if "gjpqyβγζημξρςφχψϕ()[]{}|,;Q".contains(c) {
+    DESCENDER
+  } else {
+    0.0
+  };
+  (up, down)
 }
 
 /// The size each line of a label is set in: the largest `Style[…, n]`
@@ -37048,12 +37151,19 @@ fn text_line_sizes(
 
 /// The height of a label's block of lines, from the first line's top to the
 /// last line's bottom: neighboring lines sit a line pitch of their mean size
-/// apart (see [`text_line_sizes`]), so a single line is one em tall.
+/// apart (see [`text_line_sizes`]), so a single line is one em tall. A label
+/// with a subscript is as tall as its glyphs (see
+/// [`subscripted_label_extent`]).
 fn text_block_height(
   text: &str,
   styled_ranges: &[StyledRange],
   fs: f64,
 ) -> f64 {
+  if let Some((above, below)) =
+    subscripted_label_extent(text, styled_ranges, fs)
+  {
+    return above + below;
+  }
   let sizes = text_line_sizes(text, styled_ranges, fs);
   let first = sizes.first().copied().unwrap_or(fs);
   let last = sizes.last().copied().unwrap_or(fs);
@@ -79036,6 +79146,7 @@ fn script_runs(
       manipulate_label_runs(a, italic)
     }
   });
+  let base_sized = runs.iter().any(|r| r.size.is_some());
   // Each script keeps its own styled runs, so a `Style["B", Italic]`
   // subscript stays slanted; how the script is set (Unicode script glyphs,
   // a lowered marker, or a caret) is decided from its whole text.
@@ -79071,7 +79182,9 @@ fn script_runs(
     };
     // A script given its own size is drawn at that size as a real script:
     // the already shrunken Unicode script glyphs would undercut it.
-    let sized = script_runs.iter().any(|r| r.size.is_some());
+    // So would they beside a base given its own size (`Subscript[Style[
+    // "w", 20], 1]`): the script is set in the size around the base.
+    let sized = base_sized || script_runs.iter().any(|r| r.size.is_some());
     if mark && (sized || picture_subscript_needs_lowering(&text)) {
       restyle(&mut runs, &|t| {
         format!("{SUBSCRIPT_START}{t}{SUBSCRIPT_END}")
