@@ -29246,18 +29246,42 @@ fn nintegrate_complex_path(
       let (fr, fi) = eval_at(a_re + t * d_re, a_im + t * d_im)?;
       Some(fr * d_im + fi * d_re)
     };
-    total_re +=
-      adaptive_simpson(&real_part, 0.0, 1.0, tolerance, max_recursion)
-        .ok_or_else(converge_err)?;
-    total_im +=
-      adaptive_simpson(&imag_part, 0.0, 1.0, tolerance, max_recursion)
-        .ok_or_else(converge_err)?;
+    total_re += path_part_integral(&real_part, tolerance, max_recursion)
+      .ok_or_else(converge_err)?;
+    total_im += path_part_integral(&imag_part, tolerance, max_recursion)
+      .ok_or_else(converge_err)?;
   }
 
   crate::evaluator::evaluate_function_call_ast(
     "Complex",
     &[Expr::Real(total_re), Expr::Real(total_im)],
   )
+}
+
+/// `∫₀¹ part(t) dt` for one real or imaginary part of a path segment.
+/// The Gauss-Kronrod rule samples only interior points, so an integrand
+/// with a removable singularity at a waypoint (e.g. `(1/w - w)/(w (…))` from
+/// `w = 0`) still integrates, as in Wolfram; adaptive Simpson, which needs
+/// the end values, is the fallback.
+fn path_part_integral(
+  part: &dyn Fn(f64) -> Option<f64>,
+  tolerance: f64,
+  max_recursion: u32,
+) -> Option<f64> {
+  gk11_panel(&part, 0.0, 1.0, 0)
+    .and_then(|root| {
+      adaptive_gk11(
+        &part,
+        &|endpoint: f64, offset: f64| part(endpoint + offset),
+        vec![root],
+        &|_| false,
+        tolerance,
+        max_recursion,
+        None,
+      )
+    })
+    .map(|outcome| outcome.value)
+    .or_else(|| adaptive_simpson(part, 0.0, 1.0, tolerance, max_recursion))
 }
 
 /// Convert an expression to an f64 bound, supporting Infinity/-Infinity
