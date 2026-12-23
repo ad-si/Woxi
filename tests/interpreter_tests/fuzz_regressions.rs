@@ -9289,3 +9289,59 @@ mod issue_4227_find_root_complex_start_not_numeric {
     }
   }
 }
+
+mod issue_4228_find_root_complex_numerical_derivative {
+  use super::*;
+
+  #[test]
+  fn a_function_of_numbers_only() {
+    for (code, expected) in [
+      (
+        "g[x_?NumericQ] := Exp[x] - (1 + I); \
+         Round[x /. FindRoot[g[x], {x, 1. + 1. I}], 0.0000001]",
+        "0.3465736 + 0.7853981999999999*I",
+      ),
+      (
+        "g[x_?NumericQ] := Exp[x] - (1 + I); \
+         Round[x /. FindRoot[g[x], {x, 1. + 1. I, 1.1 + 1. I}], 0.0000001]",
+        "0.3465736 + 0.7853981999999999*I",
+      ),
+      (
+        "g[x_?NumericQ] := Exp[x] - (1 + I); Round[x /. FindRoot[g[x], \
+         {x, 1. + 1. I}, Method -> \"Secant\"], 0.0000001]",
+        "0.3465736 + 0.7853981999999999*I",
+      ),
+      (
+        "g[x_?NumericQ] := x^2 - 2; \
+         Round[x /. FindRoot[g[x], {x, 1 + I/2}], 0.0000001]",
+        "1.4142135999999998",
+      ),
+      (
+        "g[x_?NumericQ] := x^3 - I; \
+         Round[x /. FindRoot[g[x] == 0, {x, 1. + 0.4 I}], 0.0000001]",
+        "0.8660254 + 0.5*I",
+      ),
+      (
+        "Round[x /. FindRoot[SphericalBesselJ[2, x] - 0.1 I, \
+         {x, 2. + 0.1 I}], 0.0000001]",
+        "0.8143824 + 0.9046835999999999*I",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  /// No step improves on the smallest modulus of a function without a root.
+  #[test]
+  fn reports_a_failed_line_search() {
+    clear_state();
+    let r = interpret_with_stdout(
+      "g[x_?NumericQ] := Abs[x] + 1; \
+       Round[x /. FindRoot[g[x], {x, 1. + 1. I}], 0.001]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "0. + 1.*I");
+    assert!(r.warnings[0].starts_with("FindRoot::lstol: "));
+  }
+}

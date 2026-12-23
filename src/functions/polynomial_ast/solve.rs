@@ -18528,7 +18528,8 @@ fn find_root_complex_system(
 
 /// Newton's method on the complex plane. Mirrors the real-only path
 /// but works in (re, im) pairs throughout. Uses a numerical derivative
-/// when the symbolic derivative isn't available.
+/// when the symbolic derivative isn't available or is not a number (the
+/// `g'[x]` of a function defined for numbers only).
 fn find_root_complex_newton(
   func: &Expr,
   deriv: Option<&Expr>,
@@ -18556,9 +18557,10 @@ fn find_root_complex_newton(
     if cabs(fr, fi) < tol {
       break;
     }
-    let (dr, di) = if let Some(d) = deriv {
-      find_root_eval_complex_at(d, var, re, im)
-        .ok_or_else(find_root_not_numeric)?
+    let symbolic =
+      deriv.and_then(|d| find_root_eval_complex_at(d, var, re, im));
+    let (dr, di) = if let Some(d) = symbolic {
+      d
     } else {
       // Central difference along the real axis.
       let h = cabs(re, im).max(1.0) * 6e-6;
