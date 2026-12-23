@@ -8791,6 +8791,13 @@ point positions, counts, colors and radii, except for:
   plots full size, so the mesh points look much smaller when the picture is
   scaled down.
 
+### Mesh points of a `ParametricPlot3D` curve lie over the line
+
+A Demonstration's snapshots of a `ParametricPlot3D` curve with
+`PlotStyle -> Thick, Mesh -> 20` and `MeshShading` show the black mesh points
+mostly hidden by the line, only their edges sticking out beside it. Woxi draws
+the points over the line, so they stand out more.
+
 ### Side-by-side comparison with wolframscript: remaining differences
 
 Found comparing the pictures of the Wolfram-Language-Graphics-Tests suite

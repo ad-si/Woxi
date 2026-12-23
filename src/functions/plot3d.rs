@@ -35094,9 +35094,8 @@ fn parametric_plot3d_curve_ast(
       // collect_3d_primitives picks up nested colors/Thickness/etc.
       curve_items.push(call1("Directive", style.clone()));
     }
-    // `Mesh` points go under the curve: black, 3 pt across, so that they
-    // just show past its edges, unless `MeshStyle` or the mesh value's own
-    // style says otherwise. Measured on a FrontEnd-saved raster.
+    // `Mesh` points are black and 3 pt across, measured on a FrontEnd-saved
+    // raster, unless `MeshStyle` or the mesh value's own style says otherwise.
     let segments = &curve_segments[curve_idx];
     let mesh = meshes.as_ref().map(|m| &m[curve_idx]);
     let mesh_dot = |p: SpacePoint| MeshDot {
