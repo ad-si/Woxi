@@ -1391,7 +1391,7 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let mut assumption: Option<Expr> = None;
     let mut had_option = false;
-    let mut states_conditions = true;
+    let mut poles = crate::functions::integrate_poles::PoleOptions::default();
     let mut effective: Vec<Expr> = vec![args[0].clone()];
     for arg in &args[1..] {
       if let Expr::Rule {
@@ -1407,7 +1407,7 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "GenerateConditions")
           && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "False")
         {
-          states_conditions = false;
+          poles.unconditional = true;
         }
         continue;
       }
@@ -1415,10 +1415,13 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     if had_option {
       let inner = call("Integrate", effective.clone());
-      let result = match assumption {
-        Some(cond) => crate::evaluator::assuming_ast(&[cond, inner])?,
-        None => crate::evaluator::evaluate_expr_to_expr(&inner)?,
-      };
+      let result =
+        crate::functions::integrate_poles::with_options(poles, || {
+          match assumption {
+            Some(cond) => crate::evaluator::assuming_ast(&[cond, inner]),
+            None => crate::evaluator::evaluate_expr_to_expr(&inner),
+          }
+        })?;
       return Ok(match &result {
         // An integral that stays keeps its options.
         Expr::FunctionCall { name, args: left }
@@ -1429,7 +1432,7 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::FunctionCall { name, args: parts }
           if name == "ConditionalExpression"
             && parts.len() == 2
-            && !states_conditions =>
+            && poles.unconditional =>
         {
           parts[0].clone()
         }
@@ -1605,7 +1608,16 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
 
-    return definite_integral(args, &var_name, lo, hi);
+    return Ok(
+      crate::functions::integrate_poles::integral_past_poles(
+        &args[0],
+        &var_name,
+        lo,
+        hi,
+        || definite_integral(args, &var_name, lo, hi),
+      )?
+      .unwrap_or_else(|| unevaluated("Integrate", args)),
+    );
   }
 
   // Indefinite integral: Integrate[expr, var]

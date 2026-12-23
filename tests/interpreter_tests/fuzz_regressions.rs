@@ -10499,3 +10499,205 @@ mod issue_4226_bessel_k_integrals {
     }
   }
 }
+
+mod issue_4232_symbolic_poles {
+  use super::*;
+
+  // The place of a pole that depends on a symbol is a condition of the
+  // integral, unless the assumptions decide it.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Integrate[1/(x - s)^2, {x, 0, 1}]",
+        "ConditionalExpression[1/((-1 + s)*s), Re[s] > 1 || Re[s] < 0 || NotElement[s, Reals]]",
+      ),
+      (
+        "Integrate[1/(x - s), {x, 0, 1}]",
+        "ConditionalExpression[Log[1 - s] - Log[-s], Re[s] > 1 || Re[s] < 0 || NotElement[s, Reals]]",
+      ),
+      (
+        "Integrate[1/(x - s)^2, {x, 0, 1}, Assumptions -> s > 1]",
+        "1/((-1 + s)*s)",
+      ),
+      (
+        "Integrate[1/(x - s), {x, 0, 1}, Assumptions -> s > 1]",
+        "Log[(-1 + s)/s]",
+      ),
+      (
+        "Integrate[1/(x - s)^2, {x, 0, 1}, Assumptions -> s < 0]",
+        "1/((-1 + s)*s)",
+      ),
+      (
+        "Integrate[1/(x - s), {x, 0, 1}, Assumptions -> s < 0]",
+        "Log[(-1 + s)/s]",
+      ),
+      (
+        "Integrate[1/(x + s), {x, 0, 1}, Assumptions -> s > 0]",
+        "Log[1 + s^(-1)]",
+      ),
+      (
+        "Integrate[1/(x + s)^2, {x, 0, 1}]",
+        "ConditionalExpression[(s + s^2)^(-1), Re[s] > 0 || Re[s] < -1 || NotElement[s, Reals]]",
+      ),
+      (
+        "Integrate[1/(x + s)^2, {x, 0, Infinity}, Assumptions -> s > 0]",
+        "s^(-1)",
+      ),
+      (
+        "Integrate[1/(x^2 + s^2), {x, 0, 1}, Assumptions -> s > 0]",
+        "ArcTan[s^(-1)]/s",
+      ),
+      (
+        "Integrate[1/(x - s)^2, {x, 0, 1}, GenerateConditions -> False]",
+        "1/((-1 + s)*s)",
+      ),
+      (
+        "Integrate[1/x, {x, a, b}, Assumptions -> 0 < a < b]",
+        "Log[b/a]",
+      ),
+      (
+        "Integrate[1/(1 - s x)^2, {x, 0, 1}, Assumptions -> 0 < s < 1]",
+        "(1 - s)^(-1)",
+      ),
+      (
+        "Integrate[1/(x - s), {x, 0, 1}, GenerateConditions -> False, Assumptions -> 0 < s < 1]",
+        "-I*Pi + Log[-1 + s^(-1)]",
+      ),
+      (
+        "Integrate[1/(x - s), {x, 0, 1}, GenerateConditions -> False]",
+        "Log[1 - s] - Log[-s]",
+      ),
+      (
+        "Integrate[1/(x - s), {x, 0, 1}, Assumptions -> s > 0]",
+        "ConditionalExpression[Log[(-1 + s)/s], s > 1]",
+      ),
+      (
+        "Integrate[1/(x - s), {x, 0, 1}, Assumptions -> Element[s, Reals]]",
+        "ConditionalExpression[Log[(-1 + s)/s], s >= 1 || s <= 0]",
+      ),
+      (
+        "Integrate[1/(x - s)^2, {x, -s, s}, Assumptions -> s > 0]",
+        "Integrate[(-s + x)^(-2), {x, -s, s}, Assumptions -> s > 0]",
+      ),
+      (
+        "Integrate[1/(x - s)^2, {x, 2 s, 3 s}, Assumptions -> s > 0]",
+        "1/(2*s)",
+      ),
+      (
+        "Integrate[1/(x - s), {x, 2 s, 3 s}, Assumptions -> s > 0]",
+        "Log[2]",
+      ),
+      (
+        "Integrate[1/(x^2 - s^2), {x, 0, 1}]",
+        "ConditionalExpression[-(ArcTanh[s^(-1)]/s), Re[s] > 1 || Re[s] < -1 || NotElement[s, Reals]]",
+      ),
+      (
+        "Integrate[1/(x - s)^2, {x, 1, Infinity}]",
+        "ConditionalExpression[(1 - s)^(-1), Im[s] != 0 || Re[s] <= 1]",
+      ),
+      (
+        "Integrate[1/(x - s)^3, {x, 1, Infinity}, Assumptions -> s < 0]",
+        "1/(2*(-1 + s)^2)",
+      ),
+      (
+        "Integrate[1/(x - s)^2, {x, 0, 1}, Assumptions -> s > 0]",
+        "ConditionalExpression[1/((-1 + s)*s), s > 1]",
+      ),
+      (
+        "Integrate[1/(2 x - s)^2, {x, 0, 1}]",
+        "ConditionalExpression[1/((-2 + s)*s), Re[s] > 2 || Re[s] < 0 || NotElement[s, Reals]]",
+      ),
+      (
+        "Integrate[1/(a x + 1)^2, {x, 0, 1}]",
+        "ConditionalExpression[(1 + a)^(-1), Re[a] > 0 || Inequality[-1, Less, Re[a], Less, 0] || NotElement[a, Reals]]",
+      ),
+      (
+        "Integrate[1/(a x + 1)^2, {x, 0, 1}, Assumptions -> a > 0]",
+        "(1 + a)^(-1)",
+      ),
+      (
+        "Integrate[x/(x + s), {x, 0, 1}, Assumptions -> s > 0]",
+        "1 + s*Log[s] - s*Log[1 + s]",
+      ),
+      (
+        "Integrate[1/(x - s - 1)^2, {x, 0, 1}]",
+        "ConditionalExpression[(s + s^2)^(-1), Re[s] > 0 || Re[s] < -1 || NotElement[s, Reals]]",
+      ),
+      (
+        "Integrate[1/(x - s t)^2, {x, 0, 1}]",
+        "ConditionalExpression[1/(s*t*(-1 + s*t)), Re[s*t] > 1 || Re[s*t] < 0 || NotElement[s*t, Reals]]",
+      ),
+      (
+        "Integrate[1/(x - s - t)^2, {x, 0, 1}]",
+        "ConditionalExpression[1/((-1 + s + t)*(s + t)), Re[s + t] > 1 || Re[s + t] < 0 || NotElement[s + t, Reals]]",
+      ),
+      (
+        "Integrate[1/(1 - s x)^2, {x, 0, 1}]",
+        "ConditionalExpression[(1 - s)^(-1), Inequality[0, Less, Re[s], Less, 1] || Re[s] < 0 || NotElement[s, Reals]]",
+      ),
+      (
+        "Integrate[1/(1 - s x), {x, 0, 1}]",
+        "ConditionalExpression[-(Log[1 - s]/s), Inequality[0, Less, Re[s], Less, 1] || Re[s] < 0 || NotElement[s, Reals]]",
+      ),
+      (
+        "Integrate[1/(a x + 1)^2, {x, 0, 3}]",
+        "ConditionalExpression[3/(1 + 3*a), Re[a] > 0 || Inequality[-1/3, Less, Re[a], Less, 0] || NotElement[a, Reals]]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // The assumptions put the pole inside: the integral diverges.
+  #[test]
+  fn poles_inside_the_range() {
+    for (code, expected) in [
+      (
+        "Integrate[(-s + x)^(-2), {x, 0, 1}, Assumptions -> 0 < s < 1]",
+        "Integrate[(-s + x)^(-2), {x, 0, 1}, Assumptions -> 0 < s < 1]",
+      ),
+      (
+        "Integrate[(-s + x)^(-1), {x, 0, 1}, Assumptions -> 0 < s < 1]",
+        "Integrate[(-s + x)^(-1), {x, 0, 1}, Assumptions -> 0 < s < 1]",
+      ),
+      (
+        "Integrate[Sqrt[x]/(-s + x), {x, 0, 1}, Assumptions -> 0 < s < 1]",
+        "Integrate[Sqrt[x]/(-s + x), {x, 0, 1}, Assumptions -> 0 < s < 1]",
+      ),
+      (
+        "Integrate[(-s^2 + x^2)^(-1), {x, 0, 1}, Assumptions -> 0 < s < 1]",
+        "Integrate[(-s^2 + x^2)^(-1), {x, 0, 1}, Assumptions -> 0 < s < 1]",
+      ),
+      (
+        "Integrate[(-s + x)^(-2), {x, 0, Infinity}, Assumptions -> s > 0]",
+        "Integrate[(-s + x)^(-2), {x, 0, Infinity}, Assumptions -> s > 0]",
+      ),
+      (
+        "Integrate[(-s + x)^(-2), {x, a, b}, Assumptions -> a < s < b]",
+        "Integrate[(-s + x)^(-2), {x, a, b}, Assumptions -> a < s < b]",
+      ),
+      (
+        "Integrate[(1 - s*x)^(-1), {x, 0, 1}, Assumptions -> s > 2]",
+        "Integrate[(1 - s*x)^(-1), {x, 0, 1}, Assumptions -> s > 2]",
+      ),
+      (
+        "Integrate[Cos[x]/(-s + x), {x, 0, 1}, Assumptions -> 0 < s < 1]",
+        "Integrate[Cos[x]/(-s + x), {x, 0, 1}, Assumptions -> 0 < s < 1]",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, expected, "{code}");
+      assert!(
+        result
+          .warnings
+          .iter()
+          .any(|w| w.contains("Integrate::idiv")),
+        "{code}: {:?}",
+        result.warnings
+      );
+    }
+  }
+}

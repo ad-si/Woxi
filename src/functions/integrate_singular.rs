@@ -648,6 +648,39 @@ pub fn check_singular_points(
   }
 }
 
+/// `f` as the message shows it: `(s - x)^(-2)` and `Abs[s - x]` for the
+/// opposite differences.
+fn even_powers_turned(f: &Expr) -> Expr {
+  let turned = |base: &Expr| {
+    let terms = crate::functions::polynomial_ast::collect_additive_terms(base);
+    let first = terms.first().filter(|_| terms.len() == 2)?;
+    (crate::functions::math_ast::try_eval_to_f64(first).is_none()
+      && crate::syntax::expr_to_string(first).starts_with('-'))
+    .then(|| {
+      eval(&call(
+        "Expand",
+        vec![call("Times", vec![Expr::Integer(-1), base.clone()])],
+      ))
+    })
+    .flatten()
+  };
+  let (base, exponent) = crate::functions::math_ast::extract_base_exponent(f);
+  if let Expr::Integer(n) = exponent
+    && n % 2 == 0
+    && let Some(base) = turned(&base)
+  {
+    return crate::helpers::pow2(base, exponent);
+  }
+  if let Expr::FunctionCall { name, args } = f
+    && name == "Abs"
+    && args.len() == 1
+    && let Some(argument) = turned(&args[0])
+  {
+    return call("Abs", vec![argument]);
+  }
+  crate::syntax::map_children(f, &even_powers_turned)
+}
+
 /// Emit `Integrate::idiv` for the integral of `f` over `{var, lo, hi}`.
 pub fn emit_idiv(f: &Expr, lo: &Expr, hi: &Expr) {
   let range = Expr::List(vec![lo.clone(), hi.clone()].into());
@@ -656,7 +689,7 @@ pub fn emit_idiv(f: &Expr, lo: &Expr, hi: &Expr) {
     crate::functions::string_ast::format_message_template(
       "Integrate::idiv: ",
       "Integral of `1` does not converge on `2`.",
-      &[f.clone(), range],
+      &[even_powers_turned(f), range],
     )
   });
 }
