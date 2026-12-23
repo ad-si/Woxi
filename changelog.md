@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- `Plot3D`, `ListPlot3D` and `RevolutionPlot3D` honor a height range with
+    one end left open (`PlotRange -> {0, Automatic}`), `Contours -> n`
+    spaces its levels over the outlier-clipped automatic range, contour lines
+    under `ContourShading -> False` are translucent, `GraphicsGrid` sizes a
+    `Tooltip[picture, tip]` cell like its picture, and a 3D cell of a
+    graphics layout inside a `Manipulate` is fitted to its box.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

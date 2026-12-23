@@ -41978,7 +41978,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     /// Without a `ContourStyle`, WL 15 draws an equation's curve like a
     /// `Plot` curve (the first palette color, `AbsoluteThickness[2]`) and
     /// the level curves of a function as 1 point black lines, translucent
-    /// (`Opacity[0.5]`) over the shading and solid without it.
+    /// (`Opacity[0.5]`) over the shading and under `ContourShading -> False`,
+    /// solid under `ContourShading -> None`.
     #[test]
     fn contour_plot_default_line_style_unchanged() {
       let svg = export_svg("ContourPlot[y == x, {x, 0, 4}, {y, 0, 4}]");
@@ -42001,6 +42002,14 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           "stroke=\"#000000\" stroke-width=\"10.0\" stroke-opacity=\"0.5\""
         ),
         "unshaded contour stroke changed"
+      );
+      let none = export_svg(
+        "ContourPlot[x y, {x, 0, 4}, {y, 0, 4}, ContourShading -> None]",
+      );
+      assert!(
+        none
+          .contains("stroke=\"#000000\" stroke-width=\"10.0\" stroke-linecap"),
+        "contour stroke under ContourShading -> None changed"
       );
     }
 
@@ -42040,7 +42049,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           let svg = export_svg(&format!(
             "{plot}[{args}, PlotRange -> {range}, Ticks -> {{None, None, Automatic}}]"
           ));
-          (svg.contains(">-5<"), svg.contains(">5<"))
+          (svg.contains(">-"), svg.contains(">5<"))
         };
         assert_eq!(labels("Automatic"), (true, true), "{plot}");
         assert_eq!(labels("{0, Automatic}"), (false, true), "{plot}");
@@ -94610,6 +94619,10 @@ mod plot_option_lists_and_merged_contour_styles {
     );
     assert_eq!(heads(", ContourStyle -> Red"), "{{RGBColor[1, 0, 0]}}");
     assert_eq!(heads(", ContourShading -> None"), "{{GrayLevel[0]}}");
+    assert_eq!(
+      heads(", ContourShading -> False"),
+      "{{GrayLevel[0], Opacity[0.5]}}"
+    );
   }
 
   /// An equation curve whose `ContourStyle` gives only a color keeps the

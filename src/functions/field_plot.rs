@@ -477,6 +477,9 @@ struct DensityContourOptions {
   color_function_scaling: bool,
   contours: ContourSpec,
   contour_shading: bool,
+  /// The opacity of contour lines whose style names neither a color nor an
+  /// opacity: translucent, but solid under `ContourShading -> None`.
+  contour_line_opacity: f64,
   /// `ContourShading -> {c1, c2, …}`: the colors of the bands from the
   /// bottom up (cycled); empty for the color function's.
   contour_shading_colors: Vec<(u8, u8, u8)>,
@@ -714,7 +717,7 @@ impl DensityContourOptions {
   /// The parts of the default contour line look that a contour `style`
   /// leaves unset, spelled out ahead of it in the plot's primitives so the
   /// lines keep that look once `plot[[1]]` is drawn in another `Graphics`:
-  /// translucent black, unless the style gives a color.
+  /// black at `contour_line_opacity`, unless the style gives a color.
   fn contour_default_directives(
     &self,
     style: Option<&crate::functions::plot::SeriesStyle>,
@@ -723,8 +726,10 @@ impl DensityContourOptions {
       return Vec::new();
     }
     let mut defaults = vec![call1("GrayLevel", Expr::Integer(0))];
-    if style.is_none_or(|s| s.opacity.is_none()) {
-      defaults.push(call1("Opacity", Expr::Real(CONTOUR_LINE_OPACITY)));
+    if self.contour_line_opacity < 1.0
+      && style.is_none_or(|s| s.opacity.is_none())
+    {
+      defaults.push(call1("Opacity", Expr::Real(self.contour_line_opacity)));
     }
     defaults
   }
@@ -824,6 +829,7 @@ fn parse_density_contour_options(
   let mut color_function = None;
   let mut contours = ContourSpec::Automatic;
   let mut contour_shading = true;
+  let mut contour_line_opacity = CONTOUR_LINE_OPACITY;
   let mut contour_shading_colors = Vec::new();
   let mut mesh: Option<usize> = None;
   let mut mesh_per_function: Vec<MeshLines> = Vec::new();
@@ -937,11 +943,18 @@ fn parse_density_contour_options(
         },
         // `ContourShading -> None` is the documented way to ask for
         // contour lines with nothing filled in between; `False` is the
-        // older spelling.
+        // older spelling, whose lines stay translucent as over shading
+        // (Wolfram's snapshots of a Demonstration's isoquants).
         "ContourShading" => {
           if matches!(replacement, Expr::Identifier(v) if v == "False" || v == "None")
           {
             contour_shading = false;
+            contour_line_opacity = if matches!(replacement, Expr::Identifier(v) if v == "None")
+            {
+              1.0
+            } else {
+              CONTOUR_LINE_OPACITY
+            };
           } else if let Expr::List(items) = replacement {
             contour_shading_colors = items
               .iter()
@@ -1139,6 +1152,7 @@ fn parse_density_contour_options(
     color_function_scaling,
     contours,
     contour_shading,
+    contour_line_opacity,
     contour_shading_colors,
     mesh,
     mesh_per_function,
@@ -1352,7 +1366,8 @@ impl DensityContourOptions {
 
   /// The stroke color, weight and extra SVG attributes (its opacity) of
   /// the contour lines: whatever `ContourStyle` asked for, otherwise WL's
-  /// default `Directive[GrayLevel[0], Opacity[0.5]]` at 1 point.
+  /// default `Directive[GrayLevel[0], Opacity[0.5]]` at 1 point (opaque
+  /// under `ContourShading -> None`).
   ///
   /// `render_contour_lines_styled` scales its weight by
   /// `render_width / 1000`, so a thickness given in display pixels
@@ -1451,7 +1466,7 @@ impl DensityContourOptions {
       return (
         CONTOUR_LINE_COLOR.to_string(),
         points(CONTOUR_LINE_WEIGHT),
-        opacity_attr(CONTOUR_LINE_OPACITY),
+        opacity_attr(self.contour_line_opacity),
       );
     };
     let color = style.color.map_or_else(
@@ -1463,7 +1478,7 @@ impl DensityContourOptions {
     let opacity = style.opacity.unwrap_or(if style.color.is_some() {
       1.0
     } else {
-      CONTOUR_LINE_OPACITY
+      self.contour_line_opacity
     });
     // `Dashed`/`Dashing[…]` in the style dashes the lines.
     let dashes = contour_dash_attr(
