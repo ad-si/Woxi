@@ -352,6 +352,11 @@ pub fn integrate_by_substitution(
 /// Primitives of special functions of a linear argument, and those that are
 /// dilogarithms.
 fn known_primitive(f: &Expr, var: &str) -> Option<Expr> {
+  if let Some(primitive) =
+    crate::functions::bessel_primitives::bessel_primitive(f, var)
+  {
+    return Some(primitive);
+  }
   let (constant, dependent): (Vec<Expr>, Vec<Expr>) =
     collect_multiplicative_factors(f)
       .into_iter()

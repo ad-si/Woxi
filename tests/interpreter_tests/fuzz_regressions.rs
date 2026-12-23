@@ -10004,3 +10004,215 @@ mod issue_4236_substitution_state {
     }
   }
 }
+
+mod issue_4235_bessel_antiderivatives {
+  use super::*;
+
+  // Powers times Bessel functions integrate by the recurrences or to a
+  // hypergeometric function, with and without bounds.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Integrate[BesselJ[1, r], r]", "-BesselJ[0, r]"),
+      (
+        "Integrate[r BesselJ[0, r], r]",
+        "(r^2*Hypergeometric0F1Regularized[2, -1/4*r^2])/2",
+      ),
+      (
+        "Integrate[r^2 BesselJ[1, r], r]",
+        "(r^4*Hypergeometric0F1Regularized[3, -1/4*r^2])/4",
+      ),
+      (
+        "Integrate[r^3 BesselJ[2, r], r]",
+        "(r^6*Hypergeometric0F1Regularized[4, -1/4*r^2])/8",
+      ),
+      (
+        "Integrate[r BesselJ[0, k r], {r, 0, 1}, Assumptions -> k > 0]",
+        "BesselJ[1, k]/k",
+      ),
+      (
+        "Integrate[r BesselJ[0, k r], r]",
+        "(r^2*Hypergeometric0F1Regularized[2, -1/4*(k^2*r^2)])/2",
+      ),
+      (
+        "Integrate[r^2 BesselJ[1, k r], r]",
+        "(k*r^4*Hypergeometric0F1Regularized[3, -1/4*(k^2*r^2)])/4",
+      ),
+      (
+        "Integrate[r^n BesselJ[n - 1, r], r]",
+        "(r^(2*n)*Hypergeometric0F1Regularized[1 + n, -1/4*r^2])/2^n",
+      ),
+      (
+        "Integrate[r^(n + 1) BesselJ[n, r], r]",
+        "2^(-1 - n)*r^(2 + 2*n)*Hypergeometric0F1Regularized[2 + n, -1/4*r^2]",
+      ),
+      (
+        "Integrate[r^(1 - n) BesselJ[n, r], r]",
+        "(n*(2^(1 - n) - r^(1 - n)*BesselJ[-1 + n, r]*Gamma[n]))/Gamma[1 + n]",
+      ),
+      (
+        "Integrate[BesselJ[2, r]/r, r]",
+        "(r - 2*BesselJ[1, r])/(2*r)",
+      ),
+      (
+        "Integrate[BesselJ[1, r]/r^0, {r, 0, 2}]",
+        "1 - BesselJ[0, 2]",
+      ),
+      ("Integrate[r BesselY[0, r], r]", "r*BesselY[1, r]"),
+      (
+        "Integrate[r BesselI[0, r], r]",
+        "(r^2*Hypergeometric0F1Regularized[2, r^2/4])/2",
+      ),
+      ("Integrate[r BesselK[0, r], r]", "-(r*BesselK[1, r])"),
+      (
+        "Integrate[r^2 BesselI[1, r], r]",
+        "(r^4*Hypergeometric0F1Regularized[3, r^2/4])/4",
+      ),
+      ("Integrate[BesselY[1, r], r]", "-BesselY[0, r]"),
+      ("Integrate[BesselI[1, r], r]", "BesselI[0, r]"),
+      ("Integrate[BesselK[1, r], r]", "-BesselK[0, r]"),
+      ("Integrate[r BesselJ[0, r], {r, 0, 1}]", "BesselJ[1, 1]"),
+      ("Integrate[r BesselJ[0, 2 r], {r, 0, 1}]", "BesselJ[1, 2]/2"),
+      (
+        "Integrate[r^2 BesselJ[1, r], {r, 0, 3/2}]",
+        "(9*BesselJ[2, 3/2])/4",
+      ),
+      ("Integrate[r^3 BesselJ[2, r], {r, 0, 2}]", "8*BesselJ[3, 2]"),
+      (
+        "Integrate[r BesselJ[0, k r], {r, 0, a}]",
+        "(a*BesselJ[1, a*k])/k",
+      ),
+      (
+        "Integrate[BesselJ[0, r], r]",
+        "r*HypergeometricPFQ[{1/2}, {1, 3/2}, -1/4*r^2]",
+      ),
+      (
+        "Integrate[r BesselJ[1, r], r]",
+        "(r^3*HypergeometricPFQ[{3/2}, {2, 5/2}, -1/4*r^2])/6",
+      ),
+      (
+        "Integrate[r^3 BesselJ[0, r], r]",
+        "-(r^2*(-2*BesselJ[2, r] + r*BesselJ[3, r]))",
+      ),
+      (
+        "Integrate[r BesselJ[0, r]^2, r]",
+        "(r^2*(BesselJ[0, r]^2 + BesselJ[1, r]^2))/2",
+      ),
+      (
+        "Integrate[BesselJ[0, r] BesselJ[1, r], r]",
+        "-1/2*BesselJ[0, r]^2",
+      ),
+      ("Integrate[BesselJ[1, 2 r], r]", "(1 - BesselJ[0, 2*r])/2"),
+      (
+        "Integrate[3 r BesselJ[0, r] + r, r]",
+        "r^2/2 + (3*r^2*Hypergeometric0F1Regularized[2, -1/4*r^2])/2",
+      ),
+      (
+        "Integrate[BesselJ[2, r], r]",
+        "(r^3*HypergeometricPFQ[{3/2}, {5/2, 3}, -1/4*r^2])/24",
+      ),
+      (
+        "Integrate[BesselJ[3, r], r]",
+        "1 - (2*BesselJ[1, r])/r - BesselJ[2, r]",
+      ),
+      (
+        "Integrate[BesselJ[1, r]^2/r, r]",
+        "(1 - HypergeometricPFQ[{1/2}, {1, 2}, -r^2])/2",
+      ),
+      (
+        "Integrate[r^2 BesselJ[0, r], r]",
+        "(r^3*HypergeometricPFQ[{3/2}, {1, 5/2}, -1/4*r^2])/3",
+      ),
+      (
+        "Integrate[BesselJ[2, r]/r^2, r]",
+        "(r*HypergeometricPFQ[{1/2}, {3/2, 3}, -1/4*r^2])/8",
+      ),
+      ("Integrate[BesselJ[1, k r], r]", "(1 - BesselJ[0, k*r])/k"),
+      ("Integrate[BesselJ[1, r/2], r]", "2*(1 - BesselJ[0, r/2])"),
+      ("Integrate[BesselY[1, 2 r], r]", "-1/2*BesselY[0, 2*r]"),
+      ("Integrate[BesselI[1, 2 r], r]", "(-1 + BesselI[0, 2*r])/2"),
+      ("Integrate[BesselK[1, 2 r], r]", "-1/2*BesselK[0, 2*r]"),
+      (
+        "Integrate[BesselJ[5, r], r]",
+        "1 - (8*BesselJ[2, r])/r^2 - (4*BesselJ[3, r])/r - BesselJ[4, r]",
+      ),
+      (
+        "Integrate[BesselJ[4, r], r]",
+        "(r^5*HypergeometricPFQ[{5/2}, {7/2, 5}, -1/4*r^2])/1920",
+      ),
+      (
+        "Integrate[r^4 BesselJ[1, r], r]",
+        "-(r^3*(-4*BesselJ[3, r] + r*BesselJ[4, r]))",
+      ),
+      (
+        "Integrate[r^3 BesselJ[0, k r], r]",
+        "-((r^2*(-2*BesselJ[2, k*r] + k*r*BesselJ[3, k*r]))/k^2)",
+      ),
+      ("Integrate[BesselJ[3, r]/r^2, r]", "1/8 - BesselJ[2, r]/r^2"),
+      (
+        "Integrate[BesselJ[1, r]/r, r]",
+        "(r*HypergeometricPFQ[{1/2}, {3/2, 2}, -1/4*r^2])/2",
+      ),
+      (
+        "Integrate[BesselJ[3, r]/r, r]",
+        "(r^3*HypergeometricPFQ[{3/2}, {5/2, 4}, -1/4*r^2])/144",
+      ),
+      (
+        "Integrate[BesselI[0, r], r]",
+        "r*HypergeometricPFQ[{1/2}, {1, 3/2}, r^2/4]",
+      ),
+      (
+        "Integrate[BesselI[2, r], r]",
+        "(r^3*HypergeometricPFQ[{3/2}, {5/2, 3}, r^2/4])/24",
+      ),
+      ("Integrate[BesselI[2, r]/r, r]", "-1/2 + BesselI[1, r]/r"),
+      ("Integrate[BesselK[2, r]/r, r]", "-(BesselK[1, r]/r)"),
+      ("Integrate[BesselY[2, r]/r, r]", "-(BesselY[1, r]/r)"),
+      (
+        "Integrate[r BesselK[0, k r], r]",
+        "-((r*BesselK[1, k*r])/k)",
+      ),
+      ("Integrate[r BesselY[0, k r], r]", "(r*BesselY[1, k*r])/k"),
+      (
+        "Integrate[r BesselI[0, k r], {r, 0, a}]",
+        "(a*BesselI[1, a*k])/k",
+      ),
+      ("Integrate[r BesselK[0, r], {r, 0, 1}]", "1 - BesselK[1, 1]"),
+      (
+        "Integrate[r BesselY[0, r], {r, 0, 1}]",
+        "2/Pi + BesselY[1, 1]",
+      ),
+      (
+        "Integrate[r BesselJ[0, r], {r, 1, 2}]",
+        "-BesselJ[1, 1] + 2*BesselJ[1, 2]",
+      ),
+      (
+        "Integrate[r BesselJ[1, r]^2, r]",
+        "(r^2*(BesselJ[1, r]^2 - BesselJ[0, r]*BesselJ[2, r]))/2",
+      ),
+      (
+        "Integrate[r BesselJ[0, k r]^2, r]",
+        "(r^2*(BesselJ[0, k*r]^2 + BesselJ[1, k*r]^2))/2",
+      ),
+      (
+        "Integrate[r BesselJ[0, r]^2, {r, 0, 1}]",
+        "(BesselJ[0, 1]^2 + BesselJ[1, 1]^2)/2",
+      ),
+      (
+        "Integrate[r^3 BesselJ[0, r], {r, 0, 1}]",
+        "2*BesselJ[2, 1] - BesselJ[3, 1]",
+      ),
+      (
+        "Integrate[BesselJ[0, r], {r, 0, 1}]",
+        "HypergeometricPFQ[{1/2}, {1, 3/2}, -1/4]",
+      ),
+      (
+        "Integrate[r^2 BesselK[1, r], {r, 0, 1}]",
+        "2 - BesselK[2, 1]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

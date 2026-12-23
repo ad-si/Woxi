@@ -1086,6 +1086,13 @@ fn definite_by_antiderivative(
     return Ok(result);
   }
 
+  // A power times a Bessel function, from the recurrences.
+  if let Some(result) =
+    crate::functions::bessel_primitives::bessel_between(&args[0], var, lo, hi)
+  {
+    return Ok(result);
+  }
+
   // ∫_lo^hi Sqrt[a + b*x^2] dx for a monic quadratic radicand (b = ±1,
   // positive constant a): use the continuous ArcSin/ArcSinh antiderivative
   // so the closed form is exact (e.g. the semicircle area Pi/2).
@@ -5836,6 +5843,18 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
           } else {
             simplify(times2(dz, g))
           })
+        }
+        // Hypergeometric0F1Regularized[b, z], b free of var:
+        //   D = Hypergeometric0F1Regularized[b+1, z] z'
+        "Hypergeometric0F1Regularized"
+          if args.len() == 2 && is_constant_wrt(&args[0], var) =>
+        {
+          let dz = differentiate(&args[1], var)?;
+          let raised = call(
+            "Hypergeometric0F1Regularized",
+            vec![plus2(Expr::Integer(1), args[0].clone()), args[1].clone()],
+          );
+          crate::evaluator::evaluate_expr_to_expr(&times2(dz, raised))
         }
         // Hypergeometric1F1[a, b, z], a and b free of var:
         //   D = (a/b) Hypergeometric1F1[a+1, b+1, z] z'

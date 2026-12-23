@@ -17,6 +17,7 @@ pub mod association_ast;
 pub mod assumed_sign;
 pub mod astronomy_ast;
 pub mod audio_ast;
+pub(crate) mod bessel_primitives;
 pub mod biosequence;
 pub mod boolean_ast;
 pub mod box_whisker_chart;
