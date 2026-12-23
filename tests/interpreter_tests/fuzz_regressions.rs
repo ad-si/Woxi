@@ -9019,3 +9019,30 @@ mod issue_4211_bessel_over_a_half_line {
     );
   }
 }
+
+mod issue_4210_print_display_wrappers {
+  use super::*;
+
+  /// A notebook shows the form a wrapper asks for. (On the command line the
+  /// wrapper is printed, as wolframscript does; see `tests/cli/basics.md`.)
+  #[test]
+  fn a_notebook_prints_the_form() {
+    for (code, printed) in [
+      ("Print[InputForm[1/2]]", "1/2\n"),
+      ("Print[\"a\", InputForm[1/2]]", "a1/2\n"),
+      ("Print[FullForm[1/2]]", "Rational[1, 2]\n"),
+      ("Print[InputForm[x^2]]", "x^2\n"),
+      ("Print[FullForm[x^2]]", "Power[x, 2]\n"),
+      ("Print[InputForm[\"s\"]]", "\"s\"\n"),
+      ("Print[StandardForm[\"s\"]]", "s\n"),
+      ("PrintTemporary[OutputForm[{1, x}]]", "{1, x}\n"),
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret_with_stdout(code).unwrap().stdout,
+        printed,
+        "{code}"
+      );
+    }
+  }
+}

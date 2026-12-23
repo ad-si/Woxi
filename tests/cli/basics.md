@@ -55,6 +55,19 @@ Null
 ```
 
 
+
+## `Print`
+
+On the command line a display wrapper is printed with its content.
+A notebook shows the form it asks for (`1/2` here) instead.
+
+```scrut
+$ wo 'Print["a: ", InputForm[1/2]]'
+a: InputForm[1/2]
+Null
+```
+
+
 ## `Set`
 
 Assign a value to a variable.

@@ -2677,7 +2677,7 @@ pub fn dispatch_plotting(
       // comes off first: `Print[Unevaluated[Symbol]]` writes `Symbol`.
       let display_str: String = args
         .iter()
-        .map(|arg| expr_to_output(&crate::evaluator::strip_unevaluated(arg)))
+        .map(|arg| printed(&crate::evaluator::strip_unevaluated(arg)))
         .collect::<String>();
       if !crate::is_quiet_print() {
         println!("{display_str}");
@@ -2687,4 +2687,31 @@ pub fn dispatch_plotting(
     }
     _ => None,
   }
+}
+
+/// The text `Print` writes for one argument. A notebook shows a display
+/// wrapper as the form it asks for (`Print[FullForm[1/2]]` writes
+/// `Rational[1, 2]`), while `wolframscript`, and so the command line and a
+/// script, writes the wrapper itself.
+fn printed(arg: &Expr) -> String {
+  if crate::is_visual_mode()
+    && !crate::is_script()
+    && let Expr::FunctionCall { name, args } = arg
+    && args.len() == 1
+  {
+    match name.as_str() {
+      "StandardForm" | "OutputForm" => return printed(&args[0]),
+      "InputForm" | "FullForm" => {
+        let text = crate::evaluator::evaluate_function_call_ast(
+          "ToString",
+          std::slice::from_ref(arg),
+        );
+        if let Ok(Expr::String(text)) = &text {
+          return text.clone();
+        }
+      }
+      _ => {}
+    }
+  }
+  expr_to_output(arg)
 }

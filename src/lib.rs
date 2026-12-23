@@ -3110,6 +3110,11 @@ pub fn clear_state() {
   clear_captured_graphicsbox();
 }
 
+/// Whether a script runs, that is, whether `$ScriptCommandLine` was set.
+pub(crate) fn is_script() -> bool {
+  ENV.with(|e| e.borrow().contains_key("$ScriptCommandLine"))
+}
+
 /// Set the $ScriptCommandLine variable from command-line arguments
 pub fn set_script_command_line(args: &[String]) {
   // Format as a Wolfram list: {"script.wls", "arg1", "arg2", ...}
