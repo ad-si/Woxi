@@ -12446,6 +12446,9 @@ The linear gauges' `GaugeMarkers -> "BarMarker"` (parallel bars from the
 start of the scale, one strip per value) and `GaugeLabels` placement (a
 text beside the scale, `Placed[label, side]` picking the side) approximate
 WL's look rather than reproduce its geometry.
+`AngularGauge` takes only one marker other than its needle, `GaugeMarkers ->
+Placed[ChartElementData["Sector"], "DivisionInterval"]`, always as a ring of
+20 sectors.
 `AngularGauge` draws its `GaugeLabels` across the dial below the hub, but
 ignores `ScaleOrigin`: WL turns the scale for it (`ScaleOrigin -> Left`
 starts the scale at the right and runs it clockwise around the whole

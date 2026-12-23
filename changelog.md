@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `Clock[…]` runs in the widgets of Woxi Studio, redrawing the picture as
+    it goes, where it used to stand at its starting value.
+- `AngularGauge` takes `GaugeFaceStyle`, `GaugeFrameStyle` and a ring of
+    sectors (`GaugeMarkers -> Placed[ChartElementData["Sector"],
+    "DivisionInterval"]`), and `ThermometerGauge` takes `GaugeLabels`.
+- `StandardForm[a/b]` stacks its fraction in a `Row` or `Column`, and a
+    `Text[…]` in a fraction shows its words.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

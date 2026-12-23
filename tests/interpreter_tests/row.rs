@@ -2201,4 +2201,33 @@ mod proportional_row_separator {
       "{joined} {sans} {mono}"
     );
   }
+
+  /// A `StandardForm[…]` quotient, styled or not, stacks in a `Row` or a
+  /// `Column` as the bare quotient does, and a `Text[…]` operand shows its
+  /// words, not `Text[words]`.
+  #[test]
+  fn standard_form_quotient_stacks() {
+    let svg = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    assert_eq!(
+      svg("Row[{Style[StandardForm[a/b], 18], \"x\"}]"),
+      svg("Row[{Style[a/b, 18], \"x\"}]")
+    );
+    assert_eq!(
+      svg("Row[{StandardForm[Style[a/b, 18]], \"x\"}]"),
+      svg("Row[{Style[a/b, 18], \"x\"}]")
+    );
+    assert_eq!(
+      svg("Column[{StandardForm[a/b], \"x\"}]"),
+      svg("Column[{a/b, \"x\"}]")
+    );
+    let words = svg(
+      "Row[{Style[StandardForm[Text[\"upper\"]/Text[\"lower\"]], 18], \"x\"}]",
+    );
+    assert!(words.contains(">upper</text>"), "{words}");
+    assert!(words.contains(">lower</text>"), "{words}");
+    assert!(words.contains("<line "), "{words}");
+    assert!(!words.contains(">Text</text>"), "{words}");
+  }
 }

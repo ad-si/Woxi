@@ -34614,20 +34614,33 @@ fn inline_frame_layout(expr: &Expr) -> Option<(String, f64, f64)> {
 /// down, with fractions tight around their rule, the same as for a label
 /// that is a `Text[…]` as a whole.
 fn nested_text_as_style(expr: &Expr) -> Expr {
+  nested_text_with_directives(expr, &[Expr::String("Text".into())])
+}
+
+/// Every one-argument `Text[x]` inside `expr` rewritten as `Style[x,
+/// directives…]`.
+fn nested_text_with_directives(expr: &Expr, directives: &[Expr]) -> Expr {
+  let rewrite = |e: &Expr| nested_text_with_directives(e, directives);
   match expr {
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
-      call(
-        "Style",
-        vec![nested_text_as_style(&args[0]), Expr::String("Text".into())],
-      )
+      let mut styled = vec![rewrite(&args[0])];
+      styled.extend_from_slice(directives);
+      call("Style", styled)
     }
     Expr::FunctionCall { name, args } => Expr::FunctionCall {
       name: name.clone(),
-      args: args.iter().map(nested_text_as_style).collect(),
+      args: args.iter().map(rewrite).collect(),
     },
-    Expr::List(items) => {
-      Expr::List(items.iter().map(nested_text_as_style).collect())
-    }
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(rewrite(left)),
+      right: Box::new(rewrite(right)),
+    },
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(rewrite(operand)),
+    },
+    Expr::List(items) => Expr::List(items.iter().map(rewrite).collect()),
     other => other.clone(),
   }
 }
@@ -43178,24 +43191,19 @@ fn style_directive_opacity_color(directive: &Expr) -> Option<Color> {
 /// it, rather than drawn as the one-line `1/2` text. `None` for a cell
 /// without one.
 fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
+  // `StandardForm[a/b]`, bare or under a style, is typeset as `a/b` is.
+  let unwrapped = without_standard_form(cell);
+  let cell = unwrapped.as_ref().unwrap_or(cell);
   // Only an arithmetic value is typeset here; a wrapper (`Panel[…]`,
   // `Framed[…]`, `Row[…]`) has a drawing of its own.
   // A held value (`HoldForm[1/(a + 1/(b + …))]`, a continued fraction a
   // `Fold` builds unevaluated) is typeset as the arithmetic it holds.
-  let held = match cell {
-    Expr::FunctionCall { name, args }
-      if name == "HoldForm" && args.len() == 1 =>
-    {
-      &args[0]
-    }
-    _ => cell,
-  };
   // `Style[31/10, Bold, 20]` is still a stacked fraction, set in the
   // styled font: typeset the whole `StyleBox` so its size, weight, slant
   // and color reach the numerator and denominator.
   // An `Invisible` among the wrappers (`Style[Invisible[a/b], 20]`) is
   // typeset with them: its `ShowContents -> False` keeps the room.
-  let mut held = held;
+  let mut held = cell;
   loop {
     match held {
       Expr::FunctionCall { name, args }
@@ -43204,7 +43212,8 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
         held = &args[0];
       }
       Expr::FunctionCall { name, args }
-        if name == "Invisible" && args.len() == 1 =>
+        if matches!(name.as_str(), "Invisible" | "HoldForm")
+          && args.len() == 1 =>
       {
         held = &args[0];
       }
@@ -43214,8 +43223,13 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
   if !typesets_as_standard_formula(held) {
     return None;
   }
-  let boxes =
-    crate::evaluator::dispatch::complex_and_special::expr_to_box_form(cell);
+  // `Text["pressure"]/Text["volume"]` sets its operands as running text.
+  let boxes = crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
+    &nested_text_with_directives(
+      cell,
+      &[Expr::String("Text".into()), text_face_family()],
+    ),
+  );
   // A list of `TraditionalForm` formulas is typeset even without anything
   // stacked in it: as one line of plain text it would lose the spaced
   // operators and italic letters of its items (`{-1 - ⅈ, -1 + ⅈ}`).
@@ -43236,6 +43250,27 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
     return None;
   }
   Some(layout_to_svg(&layout, theme().text_primary))
+}
+
+/// `cell` without the `StandardForm[…]` wrappers around its content, inside
+/// or outside any style wrappers (`Style[StandardForm[a/b], 18]` is
+/// `Style[a/b, 18]`). `None` when there are none to take off.
+fn without_standard_form(cell: &Expr) -> Option<Expr> {
+  match cell {
+    Expr::FunctionCall { name, args }
+      if name == "StandardForm" && args.len() == 1 =>
+    {
+      Some(without_standard_form(&args[0]).unwrap_or_else(|| args[0].clone()))
+    }
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name) && !args.is_empty() =>
+    {
+      let mut styled = args.to_vec();
+      styled[0] = without_standard_form(&args[0])?;
+      Some(call(name, styled))
+    }
+    _ => None,
+  }
 }
 
 /// Whether a `Row[items, …]` (possibly styled) holds an item it typesets
@@ -56328,18 +56363,10 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
         // `Style[Row[{…}], 20]` is pushed inwards), is typeset with its
         // fraction stacked, at the style's size and color, rather than
         // written as the one-line `a/b` text.
-        if name == "Style"
-          && standard_fraction_cell_svg(&args[0], 14.0).is_some()
-        {
-          let boxes =
-            crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
-              expr,
-            );
-          let boxes = crate::strip_number_precision_markers(&boxes);
-          let boxes = typeset_constant_box_tokens(&boxes);
-          let layout = layout_box(&boxes, 14.0);
-          if layout.width > 0.0 && layout.height > 0.0 {
-            return Some(layout_to_svg(&layout, theme().text_primary));
+        if name == "Style" {
+          let quotient = if args.len() == 1 { &args[0] } else { expr };
+          if let Some(svg) = standard_fraction_cell_svg(quotient, 14.0) {
+            return Some(svg);
           }
         }
         // Not a Row/Column/Grid/TextGrid to push the style into — a

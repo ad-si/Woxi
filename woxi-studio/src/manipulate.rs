@@ -2089,6 +2089,8 @@ pub struct ManipulateState {
   timed_refresh: Option<f64>,
   /// When the body last re-ran, so a timed refresh honors its interval.
   last_refresh: Option<std::time::Instant>,
+  /// When the widget was first shown, which its `Clock[…]`s run from.
+  clock_start: std::time::Instant,
   /// `ControlPlacement -> …`: which side of the output the control panel
   /// sits on. `Top` (Wolfram's default) stacks the controls above it.
   pub control_placement: ControlPlacement,
@@ -2909,6 +2911,7 @@ impl ManipulateState {
       refresh_interval: spec.refresh_interval,
       timed_refresh: None,
       last_refresh: None,
+      clock_start: std::time::Instant::now(),
       tracking: spec.tracking,
       dynamic_bounds: spec.dynamic_bounds,
       default_step_controls,
@@ -4741,6 +4744,7 @@ impl ManipulateState {
     let binding_names: Vec<String> =
       bindings.iter().map(|(n, _)| n.clone()).collect();
     woxi::take_timed_refresh();
+    woxi::set_clock_time(Some(self.clock_start.elapsed().as_secs_f64()));
     let (
       (render, raw_render),
       updated_bindings,
@@ -4980,6 +4984,7 @@ impl ManipulateState {
     // untaken `If` branch, e.g. a recorder that is switched off, does not
     // make the body re-run on its own).
     let ran_interval = woxi::take_timed_refresh();
+    woxi::set_clock_time(None);
     let refresh_ran = ran_interval.is_some();
     // The body's own `Refresh` interval is resolved against the values it
     // left behind; a `Refresh` reached only through a helper definition
@@ -13682,6 +13687,35 @@ mod tests {
       svg.contains("stroke=\"#666666\""),
       "the static plot lost its frame: {svg}"
     );
+  }
+
+  /// A `Clock[…]` in the body runs from when the widget is shown: the timer
+  /// keeps redrawing the picture, which moves on. One standing in a branch
+  /// that is not taken needs no timer.
+  #[test]
+  fn clock_in_the_body_moves_the_picture() {
+    let code = r#"Manipulate[
+      If[run, Graphics[Disk[{Dynamic[Clock[{0, 5}, 2]], 0}, 1],
+        PlotRange -> {{-1, 6}, {-1, 1}}], Graphics[Disk[]]],
+      {run, {True, False}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.wants_tick(), "the clock is running");
+    let before = state.current_svg().expect("a picture").to_string();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    state.tick();
+    let after = state.current_svg().expect("a picture").to_string();
+    assert_ne!(before, after, "the disk should have moved");
+    assert!(state.wants_tick(), "the clock keeps running");
+
+    let stopped = code.replace("{run, {True, False}}", "{run, {False, True}}");
+    let expr = woxi::interpret_to_expr(&stopped).expect("should parse");
+    let state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(!state.wants_tick(), "no clock was drawn");
+    // Outside a widget a clock stands at its start.
+    assert_eq!(woxi::interpret("Clock[{2, 5}, 3]").unwrap(), "2");
   }
 
   /// A timed `Refresh` reached only through a helper definition (a clock
