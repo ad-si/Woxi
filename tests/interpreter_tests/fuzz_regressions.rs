@@ -8600,3 +8600,34 @@ mod issue_4218_near_singular_kernels {
     ]);
   }
 }
+
+mod issue_4219_near_singular_oscillating_kernels {
+  use super::*;
+
+  // The real and imaginary part of a Helmholtz kernel take the same way.
+  #[test]
+  fn agrees_with_reference_values() {
+    numerically(&[
+      (
+        r#"NIntegrate[1.36 Exp[I 20 Sqrt[((2.0 u + 0.71 v) - 1.173)^2 + ((0.68 v) - 0.237)^2 + 1*^-06]]/(4 Pi Sqrt[((2.0 u + 0.71 v) - 1.173)^2 + ((0.68 v) - 0.237)^2 + 1*^-06]), {u, 0, 1}, {v, 0, 1 - u}]"#,
+        "-0.00722752237242823 + 0.024469303803569 I",
+        -10,
+      ),
+      (
+        r#"NIntegrate[0.001 Exp[I 20 Sqrt[(x - 0.751)^2 + (y - 0.201)^2 + 1*^-06]] (1 - I 20 Sqrt[(x - 0.751)^2 + (y - 0.201)^2 + 1*^-06])/(4 Pi Sqrt[(x - 0.751)^2 + (y - 0.201)^2 + 1*^-06]^3), {y, 0, 0.56}, {x, 2.0 y, 1.94 - 1.464285714285714 y}]"#,
+        "0.500522358039634 + 0.0107896108265751 I",
+        -10,
+      ),
+      (
+        r#"NIntegrate[0.001 (Cos[20 r] + 20 r Sin[20 r])/(4 Pi r^3) /. r -> Sqrt[(x - 0.751)^2 + (y - 0.201)^2 + 1*^-06], {y, 0, 0.56}, {x, 2.0 y, 1.94 - 1.464285714285714 y}]"#,
+        "0.500522358039634",
+        -10,
+      ),
+      (
+        r#"NIntegrate[Exp[I (x + y)], {x, 0, 1}, {y, 0, 1}]"#,
+        "((Exp[I] - 1)/I)^2 + 0.",
+        -10,
+      ),
+    ]);
+  }
+}
