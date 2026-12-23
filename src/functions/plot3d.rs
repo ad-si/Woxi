@@ -6866,6 +6866,15 @@ fn generate_svg(
 ) -> Result<String, InterpreterError> {
   let mut svg_width = svg_width;
   let mut svg_height = svg_height;
+  // `AspectRatio -> r`: the picture is `r` times as tall as it is wide,
+  // unless `ImageSize -> {w, h}` gives its height.
+  let aspect_ratio = numeric_aspect_ratio(options);
+  if let Some(r) = aspect_ratio
+    && !full_width
+    && !image_size_is_width_height(options)
+  {
+    svg_height = ((svg_width as f64 * r).round() as u32).max(1);
+  }
   // `Boxed -> False` hides only the box's edges; the axes go with
   // `Axes -> False`.
   let show_axes = !axes_hidden(options);
@@ -7082,21 +7091,11 @@ fn generate_svg(
     svg_width -= pad_w;
     svg_height = svg_height.saturating_sub(pad_h).max(1);
   }
-  // An explicit `AspectRatio -> r` stretches the projected box to the
-  // picture's shape, as in `Graphics3D` (unless a `ViewAngle` fixes the
-  // scale instead).
-  let stretch = view_angle_option(options).is_none()
-    && options.iter().rev().find_map(|option| match option {
-      Expr::Rule {
-        pattern,
-        replacement,
-      } if matches!(&**pattern, Expr::Identifier(n) if n == "AspectRatio") => {
-        let value = evaluate_expr_to_expr(replacement)
-          .unwrap_or_else(|_| (**replacement).clone());
-        Some(try_eval_to_f64(&value).is_some_and(|r| r > 0.0 && r.is_finite()))
-      }
-      _ => None,
-    }) == Some(true);
+  // An explicit `AspectRatio -> r` stretches the projected box of an unboxed
+  // plot to the picture's shape, as in `Graphics3D` (unless a `ViewAngle`
+  // fixes the scale instead).
+  let stretch =
+    !show_box && aspect_ratio.is_some() && view_angle_option(options).is_none();
   let ((scale, scale_y), mut cx, mut cy, w, h) = fit_3d_frame(
     svg_width,
     (!auto_height || full_width).then_some(svg_height),
@@ -7598,9 +7597,6 @@ fn fitted_image_size(
   }
 }
 
-/// Whether a plot's options pin the picture's height: `ImageSize -> {w,
-/// h}`, `ImageSize -> Full` or an `AspectRatio`. Otherwise the height
-/// follows the projected box.
 /// Whether the options carry `ImageSize -> {w, h}` with both dimensions
 /// numeric, which pins the whole image (labels included) to that size.
 fn image_size_is_width_height(opts: &[Expr]) -> bool {
@@ -7618,28 +7614,49 @@ fn image_size_is_width_height(opts: &[Expr]) -> bool {
   })
 }
 
-fn image_height_is_explicit(opts: &[Expr]) -> bool {
-  opts.iter().any(|o| match o {
+/// The positive number an explicit `AspectRatio -> r` gives; `None` for
+/// `Automatic`, `Full` and when the option is missing.
+fn numeric_aspect_ratio(opts: &[Expr]) -> Option<f64> {
+  let value = opts.iter().rev().find_map(|o| match o {
     Expr::Rule {
       pattern,
       replacement,
-    } => match pattern.as_ref() {
-      Expr::Identifier(n) if n == "ImageSize" => {
-        // The plot holds its options: `ImageSize -> size` or `0.5 size`
-        // still has to be evaluated to its `{w, h}`.
-        let value = match replacement.as_ref() {
-          Expr::List(_) => replacement.as_ref().clone(),
-          other => crate::evaluator::evaluate_expr_to_expr(other)
-            .unwrap_or_else(|_| other.clone()),
-        };
-        matches!(&value, Expr::List(items) if items.len() == 2)
-          || matches!(&value, Expr::Identifier(f) if f == "Full")
-      }
-      Expr::Identifier(n) if n == "AspectRatio" => true,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "AspectRatio") => {
+      Some(
+        evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| replacement.as_ref().clone()),
+      )
+    }
+    _ => None,
+  })?;
+  try_eval_to_f64(&value).filter(|r| *r > 0.0 && r.is_finite())
+}
+
+/// Whether a plot's options pin the picture's height: `ImageSize -> {w,
+/// h}`, `ImageSize -> Full` or a numeric `AspectRatio`. Otherwise the height
+/// follows the projected box.
+fn image_height_is_explicit(opts: &[Expr]) -> bool {
+  numeric_aspect_ratio(opts).is_some()
+    || opts.iter().any(|o| match o {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => match pattern.as_ref() {
+        Expr::Identifier(n) if n == "ImageSize" => {
+          // The plot holds its options: `ImageSize -> size` or `0.5 size`
+          // still has to be evaluated to its `{w, h}`.
+          let value = match replacement.as_ref() {
+            Expr::List(_) => replacement.as_ref().clone(),
+            other => crate::evaluator::evaluate_expr_to_expr(other)
+              .unwrap_or_else(|_| other.clone()),
+          };
+          matches!(&value, Expr::List(items) if items.len() == 2)
+            || matches!(&value, Expr::Identifier(f) if f == "Full")
+        }
+        _ => false,
+      },
       _ => false,
-    },
-    _ => false,
-  })
+    })
 }
 
 /// The 8 corners of the normalized [-1,1]x[-1,1]x[-Z_SCALE,Z_SCALE] bounding
@@ -9097,9 +9114,9 @@ impl AxesExtent {
 /// pixel position of the box's projected center, and the final size.
 /// `extent_at` reports where the axes land for a trial framing.
 ///
-/// With `stretch` (an explicit `AspectRatio`), the projected box is scaled
-/// separately along each direction to fill the whole room, as Wolfram
-/// stretches a 3-D picture to the requested shape; the returned scales are
+/// With `stretch` (an unboxed scene's explicit `AspectRatio`), the projected
+/// box is scaled separately along each direction to fill the whole room, as
+/// Wolfram stretches a 3-D picture to the requested shape; the returned scales are
 /// then the horizontal and vertical ones. Otherwise both are the same
 /// uniform scale.
 fn fit_3d_frame(
@@ -24030,9 +24047,14 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg_width = (i64::from(svg_width) - pad_w) as u32;
     svg_height = (i64::from(svg_height) - pad_h).max(1) as u32;
   }
-  // An explicit `AspectRatio` stretches the projected box to the picture's
-  // shape (unless the view volume fixes the scale instead).
+  // An explicit `AspectRatio` stretches the projected box of an unboxed
+  // scene to the picture's shape (unless the view volume fixes the scale
+  // instead). A scene with its box drawn keeps its proportions in the middle
+  // of a picture of that shape: Wolfram's snapshots of a Demonstration's
+  // boxed `SphericalPlot3D` at `AspectRatio -> 1` show a tall, narrow body in
+  // a tall, narrow box and a flat one in a flat box.
   let stretch = aspect_ratio.is_some()
+    && (aspect_full || !show_box)
     && view_angle.is_none()
     && !spherical_region
     && !perspective;

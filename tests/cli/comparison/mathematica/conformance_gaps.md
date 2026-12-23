@@ -13874,6 +13874,18 @@ picture's top and bottom edges. With an explicit `ViewAngle` the scale comes
 from the view volume alone (calibrated without `SphericalRegion`); how
 wolframscript combines the two has not been measured.
 
+### Which 3D scenes an explicit `AspectRatio` stretches
+
+Woxi stretches a scene to an explicit `AspectRatio -> r` only when its box is
+not drawn (`Boxed -> False`). The rule is inferred from snapshots: every
+stretched one is unboxed, while four of a boxed `SphericalPlot3D` at
+`AspectRatio -> 1`, `ImageSize -> {325, 325}` (bodies from flat to three times
+as tall as wide) keep the data's proportions. The web page of the same
+Demonstration, drawn by the Wolfram Cloud's own renderer, does stretch the
+boxed scene to a square. None of this has been checked with `wolframscript`,
+nor has a boxed scene with `AspectRatio -> Full` or an explicit `ViewAngle`,
+which Woxi still stretches.
+
 ### `ViewAngle` with an explicit `AspectRatio`
 
 With an explicit `ViewAngle`, Woxi stretches the square view volume to the
