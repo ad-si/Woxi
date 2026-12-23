@@ -213,8 +213,15 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = try_linear_integer_reduce(args) {
     return Ok(result);
   }
-  if let Some(result) = try_linear_rational_reduce(args) {
+  if let Some(result) = try_linear_rational_reduce(&over_reals_if_ordered(args))
+  {
     return Ok(result);
+  }
+  // Machine numbers keep a linear system (`!(0.5 > x > 0) && x >= 0`) from
+  // the exact linear engine: it is solved exactly instead and numericized,
+  // with `Reduce::ratnz`, as Wolfram does.
+  if let Some(numeric) = reduce_rationalized_linear(args) {
+    return Ok(numeric);
   }
   reduce_internal_ast(args)
 }
@@ -1207,6 +1214,45 @@ fn numericized(exact: Expr) -> Option<Expr> {
       matches!(e, Expr::Real(r) if *r == 0.0).then(|| Expr::Integer(0))
     },
   ))
+}
+
+/// The arguments of `Reduce` with the domain `Reals` made explicit when none
+/// is given and the system holds order comparisons alone: every variable is
+/// ordered somewhere, so real.
+fn over_reals_if_ordered(args: &[Expr]) -> Vec<Expr> {
+  let mut args = args.to_vec();
+  if args.len() == 2
+    && has_order_atom(&args[0])
+    && !has_atom(&args[0], CompOp::Equal)
+    && !has_atom(&args[0], CompOp::NotEqual)
+  {
+    args.push(id_expr("Reals"));
+  }
+  args
+}
+
+/// `Reduce` of a linear system with machine numbers, by the exact linear
+/// engine on its rationalization; the answer numericized after a
+/// `Reduce::ratnz`. `None` when the system has no machine numbers, or is
+/// still out of the engine's reach once exact.
+fn reduce_rationalized_linear(args: &[Expr]) -> Option<Expr> {
+  let system = args.first()?;
+  if !crate::functions::math_ast::contains_inexact_real(system) {
+    return None;
+  }
+  let exact = crate::evaluator::evaluate_function_call_ast(
+    "Rationalize",
+    &[system.clone(), Expr::Integer(0)],
+  )
+  .ok()?;
+  if crate::functions::math_ast::contains_inexact_real(&exact) {
+    return None;
+  }
+  let mut rewritten = args.to_vec();
+  rewritten[0] = exact;
+  let result = try_linear_rational_reduce(&over_reals_if_ordered(&rewritten))?;
+  crate::emit_message(RATNZ);
+  numericized(result)
 }
 
 /// Core reduction logic.

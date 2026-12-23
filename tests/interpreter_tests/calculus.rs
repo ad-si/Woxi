@@ -2789,6 +2789,22 @@ mod differentiate_piecewise {
     assert!(result.warnings.is_empty(), "{:?}", result.warnings);
   }
 
+  /// Pieces between machine bounds written as reversed chains split the
+  /// line without messages, as their exact counterparts do.
+  #[test]
+  fn reversed_chain_with_machine_bounds() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "D[Piecewise[{{q, x < 0}, {0, 0.5 > x > 0}, {2 q, x > 0.5}}], q]",
+    )
+    .unwrap();
+    assert_eq!(
+      result.result,
+      "Piecewise[{{1, x < 0}, {0, 0.5 > x > 0}, {2, x > 0.5}}, 0]"
+    );
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
   #[test]
   fn explicit_default_ignored() {
     assert_eq!(
@@ -29556,6 +29572,27 @@ mod nd_eigensystem {
       .unwrap(),
       "{0.812, 2.632, 4.777}"
     );
+  }
+
+  // A step potential whose steps sit at machine numbers, between pieces
+  // written as reversed chains (`0.5 > x > 0`), is solved as its exact
+  // counterpart is, with no messages. It used to report Reduce::nsmet while
+  // splitting the coefficients of the operator.
+  #[test]
+  fn step_potential_with_machine_bounds() {
+    let eigenvalues = |half: &str| {
+      clear_state();
+      let result = interpret_with_stdout(&format!(
+        "pot[x_] := Piecewise[{{{{1, x < 0}}, {{0, {half} > x > 0}}, \
+         {{2, x > {half}}}}}]; \
+         Round[NDEigenvalues[-Laplacian[u[x], {{x}}] + pot[x] u[x], u[x], \
+         {{x, -3, 5}}, 2], 10.^-4]"
+      ))
+      .unwrap();
+      assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+      result.result
+    };
+    assert_eq!(eigenvalues("0.5"), eigenvalues("1/2"));
   }
 }
 
