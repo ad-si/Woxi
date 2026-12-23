@@ -26467,6 +26467,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "LocalAdaptive",
     "MonteCarlo",
     "MultidimensionalRule",
+    "PrincipalValue",
     "QuasiMonteCarlo",
     "Romberg",
     "Simpson",
@@ -26474,6 +26475,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   ];
   let mut bad_method_call = false;
   let mut sampled = false;
+  let mut principal: Option<PrincipalValue> = None;
   for opt in &args[2..] {
     let (opt_name, opt_value) = match opt {
       Expr::FunctionCall { name, args: rargs }
@@ -26555,6 +26557,8 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         sampled = method_name
           .as_deref()
           .is_some_and(|m| matches!(m, "MonteCarlo" | "AdaptiveMonteCarlo"));
+        principal = (method_name.as_deref() == Some("PrincipalValue"))
+          .then(|| PrincipalValue::from_method(opt_value));
         if let Some(name) = method_name
           && !KNOWN_METHODS.contains(&name.as_str())
         {
@@ -26590,6 +26594,14 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     matches!(e, Expr::List(items)
       if items.len() >= 3 && matches!(&items[0], Expr::Identifier(_)))
   };
+  if principal.is_some() && args[2..].iter().any(is_range) {
+    for _ in 0..3 {
+      crate::emit_message(
+        "NIntegrate::pvdim: PrincipalValue can be used for one-dimensional integrals only.",
+      );
+    }
+    return Ok(unevaluated_as_written(args));
+  }
   let ranges: Option<Vec<(String, Expr, Expr)>> = args[1..]
     .iter()
     .filter(|a| is_range(a))
@@ -27225,6 +27237,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `NIntegrate::oidiv`, so a divergent `1/x` on `{x, -1, 1}` or `x` on
   // `{x, -Infinity, Infinity}` is reported, not silently cancelled.
   if bounds.len() == 2
+    && principal.is_none()
     && lo != 0.0
     && lo == -hi
     && monitor.is_none()
@@ -27261,6 +27274,16 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
     }
     return Ok(Expr::Real(0.0));
+  }
+
+  if let Some(principal) = principal {
+    return principal.integrate(
+      args,
+      &var_name,
+      &evaluated_bounds,
+      &bounds,
+      (gk_tolerance, max_recursion, max_points),
+    );
   }
 
   // `Exclusions -> lhs == rhs` breaks the interval wherever the equation
@@ -27584,26 +27607,8 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
   });
   let precise_bases: Vec<Expr> =
     endpoint_bases.iter().map(lift_machine_reals).collect();
-  let precise_number = |e: &Expr, x: &astro_float::BigFloat| {
-    let point = precise_point(x)?;
-    let value =
-      crate::with_messages_dropped(&["Power::infy", "Infinity::indet"], || {
-        crate::evaluator::evaluate_expr_to_expr(
-          &crate::syntax::substitute_variable(e, &var_name, &point),
-        )
-      })
-      .ok()?;
-    crate::functions::math_ast::numerical::with_astro_consts(|cc| {
-      crate::functions::math_ast::numerical::expr_to_bigfloat(
-        &value,
-        PRECISE_BITS,
-        astro_float::RoundingMode::ToEven,
-        cc,
-      )
-      .ok()
-    })
-    .ok()?
-  };
+  let precise_number =
+    |e: &Expr, x: &astro_float::BigFloat| precise_value(e, &var_name, x);
   // The zero of a root's base that the finite end `x != 0` stands for:
   // `1/8.3` is a rounding error away from the zero of `p^2 - 1/68.89`,
   // which the integrand feels as a whole different singularity.
@@ -27619,7 +27624,7 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
     }
     let found = precise_bases
       .iter()
-      .find_map(|base| zero_next_to(&|t| precise_number(base, t), x));
+      .find_map(|base| zero_next_to(&|t| precise_number(base, t), x, x.abs()));
     anchors.borrow_mut().insert(x.to_bits(), found.clone());
     found
   };
@@ -27736,23 +27741,7 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
     {
       let error: f64 = shortfalls.iter().map(|o| o.error).sum();
       let depth = shortfalls.iter().map(|o| o.depth).max().unwrap_or(0);
-      let var = Expr::Identifier(var_name.clone());
-      crate::emit_message(
-        &crate::functions::string_ast::format_message_template(
-          "NIntegrate::ncvb: ",
-          "NIntegrate failed to converge to prescribed accuracy after `1` \
-         recursive bisections in `2` near `3` = `4`. NIntegrate obtained `5` \
-         and `6` for the integral and error estimates.",
-          &[
-            Expr::Integer(i128::from(depth)),
-            var.clone(),
-            Expr::List(vec![var].into()),
-            Expr::List(vec![message_real(worst.worst)].into()),
-            message_real(total),
-            message_real(error),
-          ],
-        ),
-      );
+      report_not_converged(&var_name, depth, worst.worst, total, error);
     }
     Ok(Expr::Real(total))
   };
@@ -28030,6 +28019,355 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
   finish(total)
 }
 
+/// The `NIntegrate` call `args` with its integrand as written.
+fn unevaluated_as_written(args: &[Expr]) -> Expr {
+  let mut args = args.to_vec();
+  args[0] = integrand_as_written(&args[0]);
+  unevaluated("NIntegrate", &args)
+}
+
+/// `NIntegrate::ncvb` for an integral over `var` that fell short of its
+/// goal, with the worst part around `var = worst`.
+fn report_not_converged(
+  var: &str,
+  depth: u32,
+  worst: f64,
+  value: f64,
+  error: f64,
+) {
+  let var = id_expr(var);
+  crate::emit_message(&crate::functions::string_ast::format_message_template(
+    "NIntegrate::ncvb: ",
+    "NIntegrate failed to converge to prescribed accuracy after `1` \
+     recursive bisections in `2` near `3` = `4`. NIntegrate obtained `5` \
+     and `6` for the integral and error estimates.",
+    &[
+      Expr::Integer(i128::from(depth)),
+      var.clone(),
+      Expr::List(vec![var].into()),
+      Expr::List(vec![message_real(worst)].into()),
+      message_real(value),
+      message_real(error),
+    ],
+  ));
+}
+
+/// `Method -> "PrincipalValue"`: the Cauchy principal value of an integral
+/// that is singular at the points given inside its range.
+struct PrincipalValue {
+  /// The `"SingularPointIntegrationRadius"`.
+  radius: Option<f64>,
+}
+
+impl PrincipalValue {
+  fn from_method(method: &Expr) -> Self {
+    let options = match method {
+      Expr::List(items) => &items[1..],
+      _ => &[],
+    };
+    let radius = options.iter().find_map(|o| {
+      let Expr::Rule {
+        pattern,
+        replacement,
+      } = o
+      else {
+        return None;
+      };
+      let named = |n: &str| n == "SingularPointIntegrationRadius";
+      if !matches!(pattern.as_ref(),
+        Expr::String(n) | Expr::Identifier(n) if named(n))
+      {
+        return None;
+      }
+      crate::functions::math_ast::try_eval_to_f64(replacement)
+        .filter(|r| *r > 0.0 && r.is_finite())
+    });
+    Self { radius }
+  }
+
+  /// The integral of `args[0]` between the limits `bounds` (`exact` before
+  /// rounding). Around a singular point `c` it is that of
+  /// `f(c + u) + f(c - u)` over `0 < u < r`, where the singular parts
+  /// cancel.
+  fn integrate(
+    &self,
+    args: &[Expr],
+    var: &str,
+    exact: &[Expr],
+    bounds: &[f64],
+    (tolerance, max_recursion, max_points): (f64, u32, Option<u32>),
+  ) -> Result<Expr, InterpreterError> {
+    let (first, last) = (bounds[0], bounds[bounds.len() - 1]);
+    let (low, high) = (first.min(last), first.max(last));
+    let mut singular: Vec<(f64, Expr)> = bounds
+      .iter()
+      .copied()
+      .zip(exact.iter().cloned())
+      .take(bounds.len() - 1)
+      .skip(1)
+      .collect();
+    let option_name = |o: &Expr| match o {
+      Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+        match pattern.as_ref() {
+          Expr::Identifier(s) => Some(s.clone()),
+          _ => None,
+        }
+      }
+      _ => None,
+    };
+    for o in &args[2..] {
+      if let Expr::Rule { replacement, .. } = o
+        && option_name(o).as_deref() == Some("Exclusions")
+      {
+        let points: &[Expr] = match replacement.as_ref() {
+          Expr::List(items) => items,
+          other => std::slice::from_ref(other),
+        };
+        for p in points {
+          match crate::functions::math_ast::try_eval_to_f64(p) {
+            Some(x) => singular.push((x, p.clone())),
+            None => singular.extend(
+              exclusion_points(p, var, low, high)
+                .into_iter()
+                .map(|x| (x, Expr::Real(x))),
+            ),
+          }
+        }
+      }
+    }
+    singular.retain(|(x, _)| low < *x && *x < high);
+    singular.sort_by(|a, b| a.0.total_cmp(&b.0));
+    singular.dedup_by(|a, b| a.0 == b.0);
+    if singular.is_empty() {
+      for _ in 0..3 {
+        crate::emit_message(
+          "NIntegrate::pvrng: Singular points must be specified in the integration range in order to use PrincipalValue.",
+        );
+      }
+      return Ok(unevaluated_as_written(args));
+    }
+
+    let (mut re, mut im) = (0.0, 0.0);
+    let mut start = low;
+    for (i, (c, c_exact)) in singular.iter().enumerate() {
+      // Neighboring singular points share the distance between them.
+      let left = match i {
+        0 => c - low,
+        _ => (c - singular[i - 1].0) / 2.0,
+      };
+      let right = match singular.get(i + 1) {
+        Some((next, _)) => (next - c) / 2.0,
+        None => high - c,
+      };
+      let mut r = left.min(right);
+      if r.is_infinite() {
+        r = 1.0;
+      }
+      r = self.radius.map_or(r, |given| given.min(r));
+      let (a, b) = self.around(
+        &args[0],
+        var,
+        c_exact,
+        r,
+        (tolerance, max_recursion, max_points),
+      )?;
+      re += a;
+      im += b;
+      let Some((a, b)) = rest_of_range(args, var, start, c - r, option_name)?
+      else {
+        return Ok(unevaluated_as_written(args));
+      };
+      re += a;
+      im += b;
+      start = c + r;
+    }
+    let Some((a, b)) = rest_of_range(args, var, start, high, option_name)?
+    else {
+      return Ok(unevaluated_as_written(args));
+    };
+    let sign = if first > last { -1.0 } else { 1.0 };
+    let (re, im) = (sign * (re + a), sign * (im + b));
+    Ok(if im == 0.0 {
+      Expr::Real(re)
+    } else {
+      build_complex_float_expr(re, im)
+    })
+  }
+
+  /// The real and imaginary part of `∫_0^r (f(c + u) + f(c - u)) du`.
+  fn around(
+    &self,
+    f: &Expr,
+    var: &str,
+    c: &Expr,
+    r: f64,
+    (tolerance, max_recursion, max_points): (f64, u32, Option<u32>),
+  ) -> Result<(f64, f64), InterpreterError> {
+    let u = "$NIntegratePrincipalValue`u";
+    let f = crate::with_messages_dropped(
+      &["Power::infy", "Infinity::indet"],
+      || crate::evaluator::evaluate_expr_to_expr(f),
+    )?;
+    // A machine number next to a pole stands for it: the parts on its two
+    // sides would not cancel otherwise.
+    let pole = crate::functions::math_ast::try_eval_to_f64(c).and_then(|x| {
+      let reciprocal = lift_machine_reals(&pow2(f.clone(), Expr::Integer(-1)));
+      zero_next_to(&|t| precise_value(&reciprocal, var, t), x, x.abs().max(r))
+    });
+    let c = pole
+      .as_ref()
+      .and_then(precise_point)
+      .unwrap_or_else(|| c.clone());
+    let shifted = |sign: i128| {
+      let x = plus2(c.clone(), times2(Expr::Integer(sign), id_expr(u)));
+      crate::syntax::substitute_variable(&f, var, &x)
+    };
+    let sum = lift_machine_reals(&plus2(shifted(1), shifted(-1)));
+    // The two parts are far larger than their sum next to the singular
+    // point, so they are added with many digits.
+    let known: std::cell::RefCell<
+      std::collections::HashMap<u64, Option<(f64, f64)>>,
+    > = std::cell::RefCell::default();
+    let sample = |x: f64| -> Option<(f64, f64)> {
+      if let Some(value) = known.borrow().get(&x.to_bits()) {
+        return *value;
+      }
+      let value = (|| {
+        let point = precise_point(
+          &crate::functions::math_ast::numerical::bigfloat_from_f64(
+            x,
+            PRECISE_BITS,
+          ),
+        )?;
+        let value = crate::quietly(|| {
+          crate::evaluator::evaluate_expr_to_expr(&call(
+            "N",
+            vec![
+              crate::syntax::substitute_variable(&sum, u, &point),
+              Expr::Integer(PRECISE_DIGITS as i128),
+            ],
+          ))
+        })
+        .ok()?;
+        crate::functions::math_ast::try_eval_to_f64(&value)
+          .map(|re| (re, 0.0))
+          .or_else(|| {
+            crate::functions::math_ast::try_extract_complex_float(&value)
+          })
+          .filter(|(re, im)| re.is_finite() && im.is_finite())
+      })();
+      known.borrow_mut().insert(x.to_bits(), value);
+      value
+    };
+    let quadrature = |part: &dyn Fn((f64, f64)) -> f64| -> Option<GkOutcome> {
+      let g = |x: f64| sample(x).map(part);
+      let whole = gk11_panel(&g, 0.0, r, 0)?;
+      adaptive_gk11(
+        &g,
+        &|end, step| g(end + step),
+        vec![whole],
+        &|x| x == 0.0,
+        tolerance,
+        max_recursion,
+        max_points,
+      )
+      // The parts do not cancel, as next to a double pole.
+      .or(Some(GkOutcome {
+        value: whole.value,
+        error: whole.value.abs(),
+        converged: false,
+        worst: 0.0,
+        depth: max_recursion,
+      }))
+    };
+    let not_numeric = || {
+      InterpreterError::EvaluationError(
+        "NIntegrate: failed to converge or integrand is not numeric".into(),
+      )
+    };
+    let real = quadrature(&|v| v.0).ok_or_else(not_numeric)?;
+    let complex = known.borrow().values().flatten().any(|(_, im)| *im != 0.0);
+    let imaginary = if complex {
+      Some(quadrature(&|v| v.1).ok_or_else(not_numeric)?)
+    } else {
+      None
+    };
+    if known
+      .borrow()
+      .values()
+      .flatten()
+      .all(|(re, im)| re.abs().max(im.abs()) < 1e-100)
+    {
+      crate::emit_message(
+        "NIntegrate::izero: Integral and error estimates are 0 on all \
+         integration subregions. Try increasing the value of the \
+         MinRecursion option. If value of integral may be 0, specify a \
+         finite value for the AccuracyGoal option.",
+      );
+    }
+    for outcome in std::iter::once(&real).chain(&imaginary) {
+      if !outcome.converged {
+        report_not_converged(
+          var,
+          outcome.depth,
+          outcome.worst,
+          outcome.value,
+          outcome.error,
+        );
+        break;
+      }
+    }
+    Ok((real.value, imaginary.map_or(0.0, |o| o.value)))
+  }
+}
+
+/// The part of a principal value between singular points, an ordinary
+/// integral from `low` to `high`; `None` when it is not a number.
+fn rest_of_range(
+  args: &[Expr],
+  var: &str,
+  low: f64,
+  high: f64,
+  option_name: impl Fn(&Expr) -> Option<String>,
+) -> Result<Option<(f64, f64)>, InterpreterError> {
+  let size = [low, high]
+    .into_iter()
+    .filter(|x| x.is_finite())
+    .fold(0.0, |a: f64, x| a.max(x.abs()));
+  if high - low <= 4.0 * f64::EPSILON * size {
+    return Ok(Some((0.0, 0.0)));
+  }
+  let limit = |x: f64| {
+    if x == f64::INFINITY {
+      id_expr("Infinity")
+    } else if x == f64::NEG_INFINITY {
+      neg(id_expr("Infinity"))
+    } else {
+      Expr::Real(x)
+    }
+  };
+  let mut rest = vec![
+    args[0].clone(),
+    Expr::List(vec![id_expr(var), limit(low), limit(high)].into()),
+  ];
+  rest.extend(
+    args[2..]
+      .iter()
+      .filter(|o| {
+        !matches!(option_name(o).as_deref(), Some("Method" | "Exclusions"))
+      })
+      .cloned(),
+  );
+  let value = nintegrate_ast_impl(&rest)?;
+  Ok(
+    crate::functions::math_ast::try_eval_to_f64(&value)
+      .map(|re| (re, 0.0))
+      .or_else(|| {
+        crate::functions::math_ast::try_extract_complex_float(&value)
+      }),
+  )
+}
+
 /// Bits and decimal digits of the samples next to a singular end.
 const PRECISE_BITS: usize = 512;
 const PRECISE_DIGITS: f64 = 150.0;
@@ -28049,6 +28387,31 @@ fn precise_point(x: &astro_float::BigFloat) -> Option<Expr> {
   Some(Expr::BigFloat(digits, PRECISE_DIGITS))
 }
 
+/// The real value of `e` at `var = x` with many digits.
+fn precise_value(
+  e: &Expr,
+  var: &str,
+  x: &astro_float::BigFloat,
+) -> Option<astro_float::BigFloat> {
+  let point = precise_point(x)?;
+  let value = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(e, var, &point),
+    )
+  })
+  .ok()?;
+  crate::functions::math_ast::numerical::with_astro_consts(|cc| {
+    crate::functions::math_ast::numerical::expr_to_bigfloat(
+      &value,
+      PRECISE_BITS,
+      astro_float::RoundingMode::ToEven,
+      cc,
+    )
+    .ok()
+  })
+  .ok()?
+}
+
 /// `e` with its machine reals as numbers of [`PRECISE_DIGITS`] digits of the
 /// same value.
 fn lift_machine_reals(e: &Expr) -> Expr {
@@ -28064,15 +28427,17 @@ fn lift_machine_reals(e: &Expr) -> Expr {
   }
 }
 
-/// The zero of `f` within rounding error of `x`, by the secant method.
+/// The zero of `f` within rounding error of `x`, a number of the size
+/// `scale`, by the secant method.
 fn zero_next_to(
   f: &dyn Fn(&astro_float::BigFloat) -> Option<astro_float::BigFloat>,
   x: f64,
+  scale: f64,
 ) -> Option<astro_float::BigFloat> {
   use crate::functions::math_ast::numerical::bigfloat_from_f64;
   let rm = astro_float::RoundingMode::ToEven;
   let start = bigfloat_from_f64(x, PRECISE_BITS);
-  let near = bigfloat_from_f64(4.0 * f64::EPSILON * x.abs(), PRECISE_BITS);
+  let near = bigfloat_from_f64(4.0 * f64::EPSILON * scale, PRECISE_BITS);
   let mut p = start.clone();
   let mut fp = f(&p)?;
   let mut q = start.add(&near, PRECISE_BITS, rm);
@@ -28096,7 +28461,7 @@ fn zero_next_to(
     }
     let settled = step
       .abs()
-      .cmp(&bigfloat_from_f64(1e-140 * x.abs(), PRECISE_BITS))?
+      .cmp(&bigfloat_from_f64(1e-140 * scale, PRECISE_BITS))?
       <= 0;
     (q, fq) = (p, fp);
     p = next;

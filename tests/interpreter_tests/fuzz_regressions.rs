@@ -8631,3 +8631,99 @@ mod issue_4219_near_singular_oscillating_kernels {
     ]);
   }
 }
+
+mod issue_4215_principal_values {
+  use super::*;
+
+  // The Cauchy principal value around the singular points of the range.
+  #[test]
+  fn agrees_with_reference_values() {
+    numerically(&[
+      (
+        r#"NIntegrate[Exp[x]/x, {x, -1, 0, 1}, Method -> "PrincipalValue"]"#,
+        "ExpIntegralEi[1.] - ExpIntegralEi[-1.]",
+        -10,
+      ),
+      (
+        r#"NIntegrate[Cos[x]/(x - 1), {x, 0, 1, 5}, Method -> "PrincipalValue"]"#,
+        "-2.53405123376",
+        -8,
+      ),
+      (
+        r#"NIntegrate[1/((x - 1) (x - 2)), {x, 0, 1, 2, 4}, Method -> "PrincipalValue"]"#,
+        "-Log[3.]",
+        -8,
+      ),
+      (
+        r#"NIntegrate[Exp[-x^2]/(x - 1), {x, -Infinity, 1, Infinity}, Method -> "PrincipalValue"]"#,
+        "-Pi Erfi[1.]/E",
+        -7,
+      ),
+      (
+        r#"NIntegrate[Exp[-x]/(x - 1), {x, 0, 1, Infinity}, Method -> "PrincipalValue"]"#,
+        "-ExpIntegralEi[1.]/E",
+        -7,
+      ),
+      (
+        r#"NIntegrate[Exp[I x]/x, {x, -1, 0, 2}, Method -> "PrincipalValue"]"#,
+        "0.08557690587389685 + 2.551496047169878 I",
+        -9,
+      ),
+    ]);
+  }
+
+  // Where the two sides cancel altogether, that is reported.
+  #[test]
+  fn reports_that_the_sides_cancel() {
+    for (input, value) in [
+      (
+        r#"NIntegrate[1/(x - 0.3), {x, 0, 0.3, 1}, Method -> "PrincipalValue"]"#,
+        (7.0f64 / 3.0).ln(),
+      ),
+      (
+        r#"NIntegrate[1/(x - 0.3), {x, 0, 0.3, 1}, Method -> {"PrincipalValue", "SingularPointIntegrationRadius" -> 0.1}]"#,
+        (7.0f64 / 3.0).ln(),
+      ),
+      (
+        r#"NIntegrate[1/x, {x, 2, 0, -1}, Method -> "PrincipalValue"]"#,
+        -(2f64.ln()),
+      ),
+      (
+        r#"NIntegrate[1/x, {x, -1, 2}, Method -> "PrincipalValue", Exclusions -> x == 0]"#,
+        2f64.ln(),
+      ),
+      (
+        r#"NIntegrate[Tan[x], {x, 0, Pi/2, 2}, Method -> "PrincipalValue"]"#,
+        -(2f64.cos().abs().ln()),
+      ),
+    ] {
+      clear_state();
+      let r = interpret_with_stdout(input).unwrap();
+      let got: f64 = r.result.parse().unwrap();
+      assert!((got - value).abs() < 1e-9, "{input}: {got}");
+      assert_eq!(r.warnings.len(), 1, "{input}");
+      assert!(r.warnings[0].starts_with("NIntegrate::izero"), "{input}");
+    }
+  }
+
+  #[test]
+  fn asks_for_singular_points_and_one_dimension() {
+    for (input, message) in [
+      (
+        r#"NIntegrate[x^2, {x, 0, 1}, Method -> "PrincipalValue"]"#,
+        "NIntegrate::pvrng: Singular points must be specified in the \
+         integration range in order to use PrincipalValue.",
+      ),
+      (
+        r#"NIntegrate[x y, {x, 0, 1}, {y, 0, 1}, Method -> "PrincipalValue"]"#,
+        "NIntegrate::pvdim: PrincipalValue can be used for one-dimensional \
+         integrals only.",
+      ),
+    ] {
+      clear_state();
+      let r = interpret_with_stdout(input).unwrap();
+      assert!(r.result.starts_with("NIntegrate["), "{}", r.result);
+      assert_eq!(r.warnings[0], message);
+    }
+  }
+}
