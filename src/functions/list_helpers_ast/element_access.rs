@@ -2253,42 +2253,19 @@ pub fn replace_part_heads_ast(
       other => matchers.push((vec![to_comp(other)], ri)),
     }
   }
-  let max_depth = if whole.is_empty() {
-    matchers.iter().map(|(m, _)| m.len()).max().unwrap_or(0)
-  } else {
-    usize::MAX
-  };
-
-  // Whether a matcher's leading components agree with the path so far, so
-  // that one of its positions can lie below it.
-  fn prefix_matches(comps: &[Comp], path: &[(i128, i128)]) -> bool {
-    comps
-      .iter()
-      .zip(path)
-      .all(|(comp, &(p_idx, p_len))| match comp {
-        Comp::Index(n) => {
-          let norm = if *n >= 0 { *n } else { p_len + *n + 1 };
-          norm == p_idx
-        }
-        Comp::Pattern(pat) => {
-          crate::evaluator::pattern_matching::match_pattern(
-            &Expr::Integer(p_idx),
-            pat,
-          )
-          .is_some()
-        }
-      })
-  }
-
   // Walk the expression; at each child position try the matchers in rule
-  // order against the full path so far
+  // order against the full path so far. `active` holds, in rule order, the
+  // indices of the matchers whose leading components agree with the path so
+  // far: each level hands its children only the matchers that can still
+  // reach them, so thousands of literal positions cost one lookup per
+  // element instead of one comparison per position.
   fn walk(
     expr: &Expr,
     path: &mut Vec<(i128, i128)>, // (1-based index, level length)
     matchers: &[(Vec<Comp>, usize)],
+    active: &[usize],
     whole: &[(Expr, usize)],
     rules: &[(Expr, Expr, bool)],
-    max_depth: usize,
     heads: bool,
   ) -> Result<Expr, InterpreterError> {
     let (items, head): (Vec<Expr>, Option<String>) = match parts_and_head(expr)
@@ -2300,7 +2277,8 @@ pub fn replace_part_heads_ast(
     let len = items.len() as i128;
     // Position 0 at this level replaces the head
     let mut new_head: Option<Expr> = None;
-    for (comps, ri) in matchers {
+    for &mi in active {
+      let (comps, ri) = &matchers[mi];
       if comps.len() != path.len() + 1 {
         continue;
       }
@@ -2346,9 +2324,44 @@ pub fn replace_part_heads_ast(
         break;
       }
     }
+    // Sort the matchers that continue below this level by their component
+    // here: an index names exactly one child, a pattern is tried on each.
+    let depth = path.len();
+    let mut by_index: std::collections::HashMap<i128, Vec<usize>> =
+      std::collections::HashMap::new();
+    let mut by_pattern: Vec<usize> = Vec::new();
+    for &mi in active {
+      let comps = &matchers[mi].0;
+      if comps.len() <= depth {
+        continue;
+      }
+      match &comps[depth] {
+        Comp::Index(n) => {
+          let norm = if *n >= 0 { *n } else { len + *n + 1 };
+          if (1..=len).contains(&norm) {
+            by_index.entry(norm).or_default().push(mi);
+          }
+        }
+        Comp::Pattern(_) => by_pattern.push(mi),
+      }
+    }
     let mut out: Vec<Expr> = Vec::with_capacity(items.len());
     'next_item: for (i0, item) in items.iter().enumerate() {
       let idx = (i0 + 1) as i128;
+      // The matchers that reach this child, in rule order
+      let mut candidates: Vec<usize> =
+        by_index.get(&idx).cloned().unwrap_or_default();
+      if !by_pattern.is_empty() {
+        candidates.extend(by_pattern.iter().copied().filter(|&mi| {
+          matches!(&matchers[mi].0[depth], Comp::Pattern(pat)
+            if crate::evaluator::pattern_matching::match_pattern(
+              &Expr::Integer(idx),
+              pat,
+            )
+            .is_some())
+        }));
+        candidates.sort_unstable();
+      }
       path.push((idx, len));
       // The first rule (in rule order) whose position pattern matches
       let whole_match = if whole.is_empty() {
@@ -2367,7 +2380,8 @@ pub fn replace_part_heads_ast(
         })
       };
       // Try each matcher whose depth equals the current path length
-      for (comps, ri) in matchers {
+      for &mi in &candidates {
+        let (comps, ri) = &matchers[mi];
         if comps.len() != path.len() {
           continue;
         }
@@ -2442,14 +2456,10 @@ pub fn replace_part_heads_ast(
       }
       // No rule applies here: recurse only where a deeper path could still
       // match, so replacing one entry of a matrix leaves the other rows be.
-      if path.len() < max_depth
-        && (!whole.is_empty()
-          || matchers.iter().any(|(comps, _)| {
-            comps.len() > path.len() && prefix_matches(comps, path)
-          }))
-      {
+      candidates.retain(|&mi| matchers[mi].0.len() > path.len());
+      if !whole.is_empty() || !candidates.is_empty() {
         let replaced =
-          walk(item, path, matchers, whole, rules, max_depth, heads)?;
+          walk(item, path, matchers, &candidates, whole, rules, heads)?;
         out.push(replaced);
       } else {
         out.push(item.clone());
@@ -2480,13 +2490,14 @@ pub fn replace_part_heads_ast(
     // Atomic subjects come back unchanged
     return Ok(expr.clone());
   }
+  let all: Vec<usize> = (0..matchers.len()).collect();
   walk(
     expr,
     &mut Vec::new(),
     &matchers,
+    &all,
     &whole,
     &rules,
-    max_depth,
     heads,
   )
 }
