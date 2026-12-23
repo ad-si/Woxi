@@ -237,7 +237,11 @@ fn field_plot_label_is_blank(lines: &[String]) -> bool {
 }
 
 /// Split `Style[expr, …, n, …]` into its content and the font size `n`.
-/// The other directives (a color, `Bold`, …) stay on the content.
+/// The size may be a number, `FontSize -> n`, a named size (`Small`,
+/// `Large`, …) or come from a named style (`"Label"`, `"Section"`, …),
+/// whose size yields to an explicit one wherever that is written. The
+/// other directives (a color, `Bold`, …) stay on the content, and a named
+/// style's color stays as an explicit color unless one is given.
 fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
   let Expr::FunctionCall { name, args } = value else {
     return (value.clone(), None);
@@ -245,19 +249,61 @@ fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
   if !crate::functions::graphics::is_style_wrapper(name) || args.is_empty() {
     return (value.clone(), None);
   }
-  let is_size = |d: &Expr| matches!(d, Expr::Integer(_) | Expr::Real(_));
-  let size = args[1..].iter().find_map(|d| match d {
+  let explicit_size = |d: &Expr| match d {
     Expr::Integer(n) => Some(*n as f64),
     Expr::Real(f) => Some(*f),
+    Expr::Identifier(n) => crate::functions::graphics::named_font_size(n, 12.0),
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "FontSize") => {
+      match replacement.as_ref() {
+        Expr::Integer(n) => Some(*n as f64),
+        Expr::Real(f) => Some(*f),
+        Expr::Identifier(n) => {
+          crate::functions::graphics::named_font_size(n, 12.0)
+        }
+        _ => None,
+      }
+    }
     _ => None,
-  });
-  if size.is_none() {
+  };
+  let named = |d: &Expr| match d {
+    Expr::String(s) => crate::functions::graphics::named_style_appearance(s),
+    _ => None,
+  };
+  let directives = &args[1..];
+  let size = directives.iter().find_map(explicit_size);
+  let style = directives.iter().find_map(named);
+  let Some(size) = size.or(style.map(|(size, _)| size)) else {
     return (value.clone(), None);
+  };
+  let has_color = directives
+    .iter()
+    .any(|d| crate::functions::graphics::parse_color(d).is_some());
+  let mut rest: Vec<Expr> = Vec::new();
+  for d in directives {
+    if explicit_size(d).is_some() {
+      continue;
+    }
+    if let Some((_, rgb)) = named(d) {
+      if let (Some((r, g, b)), false) = (rgb, has_color) {
+        rest.push(Expr::FunctionCall {
+          name: "RGBColor".to_string(),
+          args: vec![
+            Expr::Real(f64::from(r) / 255.0),
+            Expr::Real(f64::from(g) / 255.0),
+            Expr::Real(f64::from(b) / 255.0),
+          ]
+          .into(),
+        });
+      }
+      continue;
+    }
+    rest.push(d.clone());
   }
-  let rest: Vec<Expr> =
-    args[1..].iter().filter(|d| !is_size(d)).cloned().collect();
   if rest.is_empty() {
-    return (args[0].clone(), size);
+    return (args[0].clone(), Some(size));
   }
   let mut restyled = vec![args[0].clone()];
   restyled.extend(rest);
@@ -266,7 +312,7 @@ fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
       name: name.clone(),
       args: restyled.into(),
     },
-    size,
+    Some(size),
   )
 }
 
