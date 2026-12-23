@@ -10,7 +10,7 @@ use std::rc::Rc;
 use astro_float::{BigFloat, RoundingMode};
 
 use crate::functions::calculus_ast::{
-  is_constant_wrt, is_infinity, is_negative_infinity,
+  gk11_panel, is_constant_wrt, is_infinity, is_negative_infinity,
 };
 use crate::functions::math_ast::numerical::{
   bigfloat_from_f64, bigfloat_to_string, expr_to_bigfloat, with_astro_consts,
@@ -1082,6 +1082,126 @@ fn zeros(s: &Expr, var: &str, low: f64, high: f64) -> Option<Vec<f64>> {
   }
   out.retain(inside);
   Some(out)
+}
+
+/// An iterated integral with its integrand and inner limits compiled, taken
+/// by nested globally adaptive Gauss–Kronrod rules.
+pub(crate) struct NestedQuadrature {
+  integrand: CompiledReal,
+  /// The limits and waypoints of each inner range, functions of the
+  /// variables before it.
+  limits: Vec<Vec<CompiledReal>>,
+  evaluations: Cell<u64>,
+}
+
+impl NestedQuadrature {
+  /// Evaluations after which another method is to be tried.
+  const BUDGET: u64 = 4_000_000;
+  const START_PANELS: usize = 4;
+
+  /// `None` when a part does not compile.
+  pub(crate) fn new(
+    integrand: &Expr,
+    outer: &str,
+    inner: &[Expr],
+  ) -> Option<Self> {
+    let mut vars = vec![outer.to_string()];
+    for range in inner {
+      let Expr::List(items) = range else {
+        return None;
+      };
+      let Expr::Identifier(v) = &items[0] else {
+        return None;
+      };
+      vars.push(v.clone());
+    }
+    let limits = inner
+      .iter()
+      .map(|range| {
+        let Expr::List(items) = range else {
+          return None;
+        };
+        items[1..]
+          .iter()
+          .map(|e| CompiledReal::new(e, &vars))
+          .collect()
+      })
+      .collect::<Option<_>>()?;
+    Some(Self {
+      integrand: CompiledReal::new(integrand, &vars)?,
+      limits,
+      evaluations: Cell::new(0),
+    })
+  }
+
+  /// The integral with the outer variable between successive `points`, to
+  /// the relative tolerance `goal`; `None` when it is not reached.
+  pub(crate) fn integrate(&self, points: &[f64], goal: f64) -> Option<f64> {
+    let position = vec![0.0; self.limits.len() + 1];
+    self.level(0, &RefCell::new(position), points, goal.max(1e-12))
+  }
+
+  /// The integral over the variable `depth` and those after it.
+  fn level(
+    &self,
+    depth: usize,
+    position: &RefCell<Vec<f64>>,
+    points: &[f64],
+    goal: f64,
+  ) -> Option<f64> {
+    let f = |x: f64| -> Option<f64> {
+      position.borrow_mut()[depth] = x;
+      let Some(limits) = self.limits.get(depth) else {
+        self.evaluations.set(self.evaluations.get() + 1);
+        let v = self.integrand.eval(&position.borrow());
+        return v.is_finite().then_some(v);
+      };
+      let points = {
+        // The later variables do not occur in the limits.
+        let at = position.borrow();
+        limits
+          .iter()
+          .map(|l| Some(l.eval(&at)).filter(|v| v.is_finite()))
+          .collect::<Option<Vec<f64>>>()?
+      };
+      // Tighter than the level around it, which would see the error of its
+      // samples as roughness.
+      self.level(depth + 1, position, &points, (goal * 1e-2).max(1e-13))
+    };
+    let mut panels = Vec::new();
+    for ends in points.windows(2).filter(|w| w[0] != w[1]) {
+      let width = (ends[1] - ends[0]) / Self::START_PANELS as f64;
+      for k in 0..Self::START_PANELS {
+        let a = ends[0] + width * k as f64;
+        let b = if k + 1 == Self::START_PANELS {
+          ends[1]
+        } else {
+          a + width
+        };
+        panels.push(gk11_panel(&f, a, b, 0)?);
+      }
+    }
+    loop {
+      let size: f64 = panels.iter().map(|p| p.value.abs()).sum();
+      let error: f64 = panels.iter().map(|p| p.error).sum();
+      if error <= goal * size {
+        return Some(panels.iter().map(|p| p.value).sum());
+      }
+      let (worst, _) = panels
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| a.error.total_cmp(&b.error))?;
+      let p = panels.swap_remove(worst);
+      let middle = f64::midpoint(p.a, p.b);
+      if self.evaluations.get() > Self::BUDGET
+        || (p.b - p.a).abs() <= 1e-14 * middle.abs().max(f64::MIN_POSITIVE)
+      {
+        return None;
+      }
+      panels.push(gk11_panel(&f, p.a, middle, 0)?);
+      panels.push(gk11_panel(&f, middle, p.b, 0)?);
+    }
+  }
 }
 
 /// The zeros of `s` in a range that may be infinite. Towards an infinite end

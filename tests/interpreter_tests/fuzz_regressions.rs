@@ -8547,3 +8547,56 @@ mod issue_4220_machine_constants_next_to_a_singular_end {
     ]);
   }
 }
+
+mod issue_4218_near_singular_kernels {
+  use super::*;
+
+  // A smooth integrand over an iterated range is compiled as a whole and
+  // integrated by nested adaptive rules, which follow a narrow peak.
+  #[test]
+  fn agrees_with_reference_values() {
+    numerically(&[
+      (
+        r#"NIntegrate[0.0001/(4 Pi Sqrt[(x - 0.575)^2 + (y - 0.33)^2 + 1*^-08]^3), {y, 0, 1.1}, {x, 0.36363636363636365 y, 1.3 - 0.8181818181818181 y}]"#,
+        "0.499886775361974",
+        -10,
+      ),
+      (
+        r#"NIntegrate[0.001/(4 Pi ((x - 0.543)^2 + (y - 1.008)^2 + 1*^-06)^(3/2)), {x, 0, 0.98}, {y, 0, 1.4}]"#,
+        "0.499111977775",
+        -10,
+      ),
+      (
+        r#"NIntegrate[0.001/(4 Pi ((x - 0.3)^2 + (y - 0.45)^2 + 1*^-06)^(3/2)), {y, 0, 0.9}, {x, 0, 1.2}]"#,
+        "0.498966977851",
+        -10,
+      ),
+      (
+        r#"NIntegrate[0.001/(4 Pi Sqrt[(x - 0.751)^2 + (y - 0.201)^2 + 1*^-06]^3), {y, 0, 0.56}, {x, 2.0 y, 1.94 - 1.464285714285714 y}]"#,
+        "0.4981299449401398",
+        -10,
+      ),
+      (
+        r#"NIntegrate[0.001/(4 Pi Sqrt[(x - 0.751)^2 + (y - 0.201)^2 + 1*^-06]^3), {y, 0, 0.201, 0.56}, {x, 2.0 y, 0.751, 1.94 - 1.464285714285714 y}]"#,
+        "0.4981299449401398",
+        -10,
+      ),
+      (
+        r#"NIntegrate[Exp[-10000 ((x - 1/3)^2 + (y - 1/5)^2)], {x, 0, 1}, {y, 0, 1 - x}]"#,
+        "Pi/10000 + 0.",
+        -10,
+      ),
+      (r#"NIntegrate[x y, {x, 0, 1}, {y, 0, x}]"#, "0.125", -10),
+      (
+        r#"NIntegrate[1/Sqrt[x^2 + y^2], {x, 0, 1}, {y, 0, x}]"#,
+        "ArcSinh[1.]",
+        -10,
+      ),
+      (
+        r#"NIntegrate[1/((x - y)^2 + 1/10000), {x, 0, 1}, {y, 0, 1 - x}]"#,
+        "151.474445827",
+        -7,
+      ),
+    ]);
+  }
+}

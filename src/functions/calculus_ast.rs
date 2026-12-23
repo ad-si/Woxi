@@ -26870,6 +26870,45 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .filter(|v| v.is_finite())
     };
 
+    // The points where the outer range is split: its waypoints.
+    let mut waypoints = vec![olo];
+    for point in &outer[2..outer.len() - 1] {
+      let value = crate::evaluator::evaluate_expr_to_expr(point)?;
+      if let Some(p) = expr_to_bound(&value)
+        && p > olo
+        && p < ohi
+      {
+        waypoints.push(p);
+      }
+    }
+    waypoints.push(ohi);
+    waypoints.sort_by(f64::total_cmp);
+
+    // Without a kink, the integrand compiled as a whole is integrated by
+    // nested adaptive rules. That is much faster than an evaluated
+    // `NIntegrate` per outer sample, so it can follow a near-singular
+    // integrand down to its peak.
+    let only_goals = options.iter().all(|o| {
+      matches!(o, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(s)
+          if matches!(s.as_str(), "Tolerance" | "AccuracyGoal" | "PrecisionGoal" | "MaxRecursion")))
+    });
+    let smooth_total = if only_goals
+      && olo < ohi
+      && max_points.is_none()
+      && monitor.is_none()
+      && !may_have_kinks(&integrand0)
+      && let Some(nested) =
+        crate::functions::nintegrate_methods::NestedQuadrature::new(
+          &integrand0,
+          &ovar,
+          &inner_ranges,
+        ) {
+      nested.integrate(&waypoints, goal_tolerance.unwrap_or(1e-9))
+    } else {
+      None
+    };
+
     // Recognize the common area/volume shape — the inner dimension is
     // itself exactly `Boole[cond]` over a simple `{var, lo, hi}` range —
     // once, up front. When it matches, both the actual outer quadrature
@@ -26970,11 +27009,12 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // `∫∫ Sin[t]^2 ds dt` came back 2% low), so the scan is reserved for
     // integrands that can change shape: a condition, a step or kink
     // function, or inner bounds that move with the outer variable.
-    let may_kink = boole_shape.is_some()
-      || inner_ranges.iter().any(|r| {
-        crate::functions::polynomial_ast::expr_mentions_symbol(r, &ovar)
-      })
-      || may_have_kinks(&integrand0);
+    let may_kink = smooth_total.is_none()
+      && (boole_shape.is_some()
+        || inner_ranges.iter().any(|r| {
+          crate::functions::polynomial_ast::expr_mentions_symbol(r, &ovar)
+        })
+        || may_have_kinks(&integrand0));
     const KINK_SCAN_POINTS: u32 = 200;
     let ospan = ohi - olo;
     let signature = |v: f64, count: usize| (count, v == 0.0);
@@ -27042,15 +27082,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     // Points between the limits, `{x, 0, 0.437, 1.2}`, split the range.
-    for point in &outer[2..outer.len() - 1] {
-      let value = crate::evaluator::evaluate_expr_to_expr(point)?;
-      if let Some(p) = expr_to_bound(&value)
-        && p > olo
-        && p < ohi
-      {
-        breakpoints.push(p);
-      }
-    }
+    breakpoints.extend(&waypoints[1..waypoints.len() - 1]);
     breakpoints.sort_by(f64::total_cmp);
     breakpoints.dedup_by(|a, b| (*a - *b).abs() <= (ohi - olo) * 1e-13);
 
@@ -27059,8 +27091,8 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     segment_bounds.extend(breakpoints);
     segment_bounds.push(ohi);
 
-    let mut total = 0.0;
-    for seg in segment_bounds.windows(2) {
+    let mut total = smooth_total.unwrap_or(0.0);
+    for seg in segment_bounds.windows(2).filter(|_| smooth_total.is_none()) {
       let (a, b) = (seg[0], seg[1]);
       if b <= a {
         continue;
@@ -29721,14 +29753,14 @@ const GK11_ERROR: [f64; 11] = [
 ];
 
 #[derive(Clone, Copy)]
-struct QuadraturePanel {
-  a: f64,
-  b: f64,
-  value: f64,
-  error: f64,
+pub(crate) struct QuadraturePanel {
+  pub(crate) a: f64,
+  pub(crate) b: f64,
+  pub(crate) value: f64,
+  pub(crate) error: f64,
   depth: u32,
 }
-fn gk11_panel(
+pub(crate) fn gk11_panel(
   f: &impl Fn(f64) -> Option<f64>,
   a: f64,
   b: f64,
