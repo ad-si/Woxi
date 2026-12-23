@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- The outline of a `Polygon` in `Graphics3D` stops where a solid in front
+    starts to hide it. The far edge of a floor passing behind a cylinder
+    used to be drawn up to 23 pixels across it.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

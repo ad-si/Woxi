@@ -3108,6 +3108,76 @@ mod ticks {
     assert!(edge_lines > 4, "{s}");
   }
 
+  // The far edge of a floor passes behind a roller lying on it and comes
+  // out beyond the roller's end. Regression: the piece of the edge that is
+  // only partly hidden was drawn whole, up to 23 pixels across the roller.
+  #[test]
+  fn outline_edge_stops_where_a_roller_starts_to_hide_it() {
+    let attr = |line: &str, name: &str| {
+      let rest = line.split(&format!(" {name}=\"")).nth(1);
+      let value = rest.expect("attribute").split('"').next();
+      value.expect("value").to_string()
+    };
+    // Even-odd test of a point against a polygon.
+    let inside = |poly: &[(f64, f64)], (x, y): (f64, f64)| {
+      let mut odd = false;
+      for (i, &(x1, y1)) in poly.iter().enumerate() {
+        let (x2, y2) = poly[(i + 1) % poly.len()];
+        if (y1 > y) != (y2 > y) && x < x1 + (y - y1) * (x2 - x1) / (y2 - y1) {
+          odd = !odd;
+        }
+      }
+      odd
+    };
+    for x in ["1.2", "1.6", "2.1", "2.5", "2.9", "3.4"] {
+      let s = svg(&format!(
+        "Graphics3D[{{{{Blue, EdgeForm[Red], \
+         Polygon[{{{{0, 0, 0}}, {{4, 0, 0}}, {{4, 2, 0}}, {{0, 2, 0}}}}]}}, \
+         {{Yellow, EdgeForm[None], \
+         Cylinder[{{{{{x}, 0, 1/6}}, {{{x}, 2, 1/6}}}}, 1/6]}}}}, \
+         ViewPoint -> {{3, -4, 1}}, Boxed -> False, ImageSize -> 400]"
+      ));
+      // The roller's facets painted so far (the only smoothly shaded ones),
+      // and the length of the floor's edges drawn over them.
+      let mut facets: Vec<Vec<(f64, f64)>> = Vec::new();
+      let (mut across, mut visible) = (0.0_f64, 0.0);
+      for line in s.lines() {
+        if line.starts_with("<polygon") && attr(line, "fill").contains("url(") {
+          let points = attr(line, "points");
+          let points = points.split(' ').map(|p| {
+            let (x, y) = p.split_once(',').expect("point");
+            (x.parse().expect("number"), y.parse().expect("number"))
+          });
+          facets.push(points.collect());
+        } else if line.starts_with("<line ")
+          && attr(line, "stroke") == "rgb(255,0,0)"
+        {
+          let [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"]
+            .map(|name| attr(line, name).parse::<f64>().expect("number"));
+          let length = (x2 - x1).hypot(y2 - y1);
+          // Sampled every quarter of a pixel.
+          let samples = (length * 4.0).ceil().max(1.0);
+          let step = length / samples;
+          for i in 0..samples as usize {
+            let t = (i as f64 + 0.5) / samples;
+            let at = (x1 + t * (x2 - x1), y1 + t * (y2 - y1));
+            if facets.iter().any(|f| inside(f, at)) {
+              across += step;
+            } else {
+              visible += step;
+            }
+          }
+        }
+      }
+      assert!(!facets.is_empty(), "{s}");
+      assert!(visible > 200.0, "edges missing at x = {x}: {visible}");
+      assert!(
+        across < 10.0,
+        "edge drawn {across} across the roller at x = {x}"
+      );
+    }
+  }
+
   // The fan triangles of a translucent cap touch the outline on one side
   // only. Stroking them in their own color overlapped the neighbors along
   // the internal cuts and drew dark spokes across the cap; the outline is
