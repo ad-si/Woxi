@@ -11124,3 +11124,135 @@ mod issue_4233_complex_incomplete_gamma {
     );
   }
 }
+
+/// `Series` left the Bessel functions unevaluated at `Infinity`.
+/// <https://github.com/ad-si/Woxi/issues/4234>
+mod issue_4234_bessel_series_at_infinity {
+  use super::*;
+
+  #[test]
+  fn first_kind() {
+    same(&[
+      (
+        "Series[BesselJ[0, x], {x, Infinity, 2}]",
+        "Cos[SeriesData[x, Infinity, {-1, Pi/4}, -1, 3, 1]]*SeriesData[x, Infinity, {Sqrt[2/Pi]}, 1, 5, 2] + SeriesData[x, Infinity, {-1/4*1/Sqrt[2*Pi]}, 3, 5, 2]*Sin[SeriesData[x, Infinity, {-1, Pi/4}, -1, 3, 1]]",
+      ),
+      (
+        "Series[BesselJ[1, Pi x], {x, Infinity, 2}]",
+        "Cos[SeriesData[x, Infinity, {Pi, Pi/4}, -1, 3, 1]]*SeriesData[x, Infinity, {-(Sqrt[2]/Pi)}, 1, 5, 2] + SeriesData[x, Infinity, {3/(4*Sqrt[2]*Pi^2)}, 3, 5, 2]*Sin[SeriesData[x, Infinity, {Pi, Pi/4}, -1, 3, 1]]",
+      ),
+      (
+        "Series[BesselJ[a, x], {x, Infinity, 3}]",
+        "Cos[SeriesData[x, Infinity, {-1, ((1 + 2*a)*Pi)/4}, -1, 4, 1]]*SeriesData[x, Infinity, {Sqrt[2/Pi], 0, 0, 0, -1/64*(9 - 40*a^2 + 16*a^4)/Sqrt[2*Pi]}, 1, 7, 2] + SeriesData[x, Infinity, {(-1 + 4*a^2)/(4*Sqrt[2*Pi])}, 3, 7, 2]*Sin[SeriesData[x, Infinity, {-1, ((1 + 2*a)*Pi)/4}, -1, 4, 1]]",
+      ),
+      (
+        "Normal[Series[BesselJ[0, x], {x, Infinity, 2}]]",
+        "(Sqrt[2/Pi]*Cos[Pi/4 - x])/Sqrt[x] - Sin[Pi/4 - x]/(4*Sqrt[2*Pi]*x^(3/2))",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn modified() {
+    same(&[
+      (
+        "Series[BesselK[0, x], {x, Infinity, 2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]*SeriesData[x, Infinity, {Sqrt[Pi/2], 0, -1/8*Sqrt[Pi/2]}, 1, 5, 2]",
+      ),
+      (
+        "Series[BesselI[0, x], {x, Infinity, 2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]*SeriesData[x, Infinity, {I/Sqrt[2*Pi], 0, (-1/8*I)/Sqrt[2*Pi]}, 1, 5, 2] + E^SeriesData[x, Infinity, {1}, -1, 3, 1]*SeriesData[x, Infinity, {1/Sqrt[2*Pi], 0, 1/(8*Sqrt[2*Pi])}, 1, 5, 2]",
+      ),
+    ]);
+  }
+
+  // Products with powers and exponentials, and sums.
+  #[test]
+  fn combinations() {
+    same(&[
+      (
+        "Series[E^x BesselK[0, x], {x, Infinity, 0}]",
+        "SeriesData[x, Infinity, {Sqrt[Pi/2]}, 1, 2, 2]",
+      ),
+      (
+        "Series[BesselK[0, x]/x, {x, Infinity, 2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]*SeriesData[x, Infinity, {Sqrt[Pi/2], 0, -1/8*Sqrt[Pi/2]}, 3, 6, 2]",
+      ),
+      (
+        "Series[BesselK[0, x]/x^(3/2), {x, Infinity, 3}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 4, 1]*SeriesData[x, Infinity, {Sqrt[Pi/2], 0, -1/8*Sqrt[Pi/2]}, 4, 8, 2]",
+      ),
+      (
+        "Series[BesselI[1, x]/x, {x, Infinity, 2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]*SeriesData[x, Infinity, {(-I)/Sqrt[2*Pi]}, 3, 5, 2] + E^SeriesData[x, Infinity, {1}, -1, 3, 1]*SeriesData[x, Infinity, {1/Sqrt[2*Pi]}, 3, 5, 2]",
+      ),
+      (
+        "Series[3 BesselK[1, x], {x, Infinity, 0}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 2, 1]*SeriesData[x, Infinity, {3*Sqrt[Pi/2]}, 1, 2, 2]",
+      ),
+    ]);
+  }
+
+  // Each expansion is close to its function, for every kind of phase.
+  #[test]
+  fn values() {
+    assert_eq!(
+      interpret(
+        "And @@ Flatten[Table[With[{s = Normal[Series[f[n, c x], \
+         {x, Infinity, 8}]]}, Abs[N[(s - f[n, c x]) /. x -> 30]] < \
+         10^-7 Abs[N[BesselI[0, If[f === BesselI, 30 c, 0]]]]], \
+         {f, {BesselJ, BesselY, BesselI, BesselK}}, \
+         {n, {0, 1, 2, 3, -1/3, 1/4, 1/3, 2/3, 3/4, 7/5}}, {c, {1, 2}}]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // Half-integer orders are elementary; their sums of oscillations gave
+  // `Interval[{0, 0}]` coefficients.
+  #[test]
+  fn elementary_oscillations() {
+    same(&[
+      (
+        "Series[BesselJ[3/2, x], {x, Infinity, 3}]",
+        "Cos[SeriesData[x, Infinity, {1}, -1, 4, 1]]*SeriesData[x, Infinity, {-Sqrt[2/Pi]}, 1, 7, 2] + SeriesData[x, Infinity, {Sqrt[2/Pi]}, 3, 7, 2]*Sin[SeriesData[x, Infinity, {1}, -1, 4, 1]]",
+      ),
+      (
+        "Series[Sin[x] + Cos[x], {x, Infinity, 2}]",
+        "Cos[SeriesData[x, Infinity, {1}, -1, 3, 1]] + Sin[SeriesData[x, Infinity, {1}, -1, 3, 1]]",
+      ),
+      (
+        "Series[Sin[x]/x - Cos[x], {x, Infinity, 1}]",
+        "-Cos[SeriesData[x, Infinity, {1}, -1, 2, 1]] + SeriesData[x, Infinity, {1}, 1, 2, 1]*Sin[SeriesData[x, Infinity, {1}, -1, 2, 1]]",
+      ),
+      (
+        "Series[Sin[x] + 1/x + 1/x^2, {x, Infinity, 2}]",
+        "SeriesData[x, Infinity, {1, 1}, 1, 3, 1] + Sin[SeriesData[x, Infinity, {1}, -1, 3, 1]]",
+      ),
+      (
+        "Series[2 Cos[x], {x, Infinity, 2}]",
+        "2*Cos[SeriesData[x, Infinity, {1}, -1, 3, 1]]",
+      ),
+    ]);
+  }
+
+  // The leading term next to an essential factor is always given.
+  #[test]
+  fn leading_term_past_the_order() {
+    same(&[
+      (
+        "Series[Cos[x]/x^2, {x, Infinity, 0}]",
+        "Cos[SeriesData[x, Infinity, {1}, -1, 2, 1]]*SeriesData[x, Infinity, {1}, 2, 3, 1]",
+      ),
+      (
+        "Series[E^x/x^3, {x, Infinity, 1}]",
+        "E^SeriesData[x, Infinity, {1}, -1, 2, 1]*SeriesData[x, Infinity, {1}, 3, 4, 1]",
+      ),
+      (
+        "Series[x^2 E^(1/x), {x, 0, 0}]",
+        "E^SeriesData[x, 0, {1}, -1, 2, 1]*SeriesData[x, 0, {1}, 2, 3, 1]",
+      ),
+    ]);
+  }
+}

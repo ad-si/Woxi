@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Series` expands `BesselJ`, `BesselY`, `BesselI` and `BesselK` at
+    `Infinity`, also in sums and in products with powers and exponentials.
+    Sums of oscillating or exponential terms (`Sin[x] + Cos[x]`,
+    `BesselJ[3/2, x]`) are expanded term by term there, where they used to
+    have wrong `Interval[…]` coefficients. (#4234)
 - `ExpIntegralE`, the incomplete `Gamma[a, z]` and `GammaRegularized`
     evaluate at complex arguments and orders, at machine and at arbitrary
     precision (`ExpIntegralE[1, 0.5 + 0.2 I]`, `N[Gamma[1/3, 2 + I], 25]`),

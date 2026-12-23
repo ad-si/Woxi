@@ -11780,13 +11780,25 @@ reference pages only plot them):
 
 Confirmed against the Wolfram reference pages, not fixed:
 
-- `Series[f, {x, Infinity, n}]` for `BesselJ`/`BesselY`/`BesselI`/`BesselK`,
-  `LegendreP[1/2, x]`, `ChebyshevT[1/3, x]` and `LaguerreL[1/2, x]` returns
-  wolframscript's asymptotic expansion (e.g. `Series[BesselJ[0, x],
-  {x, Infinity, 3}] // Normal` is a `Cos[Pi/4 - x]`/`Sin[Pi/4 - x]` form
-  with powers of `1/Sqrt[x]`). Woxi leaves these calls unevaluated, since
-  it no longer returns a Taylor series with `BesselJ[0, Infinity]`
-  coefficients.
+- `Series[f, {x, Infinity, n}]` for `LegendreP[1/2, x]`,
+  `ChebyshevT[1/3, x]` and `LaguerreL[1/2, x]` returns wolframscript's
+  asymptotic expansion. Woxi leaves these calls unevaluated, since it no
+  longer returns a Taylor series with coefficients at `Infinity`.
+- The expansions of the Bessel functions at `Infinity` differ in form:
+    - `BesselY` of an integer order has coefficients such as
+      `(9*(-1)^(1/4))/(128*Sqrt[2*Pi])` from the third term on, or with a
+      scaled argument, where Woxi keeps the form of the first two,
+      `(9/256 + (9*I)/256)/Sqrt[Pi]`.
+    - `BesselK[a, x]` has `((-1 + 4*a^2)*Sqrt[Pi/2])/8`, which Woxi orders
+      `(Sqrt[Pi/2]*(-1 + 4*a^2))/8`: `Sqrt[Pi/2]*(1 + a)` is
+      `(1 + a)*Sqrt[Pi/2]` in wolframscript.
+    - A symbolic, negative or shifted argument (`BesselJ[0, a x]`,
+      `BesselY[0, -x]`, `BesselJ[0, 1 + x]`), powers and quotients
+      (`BesselK[0, x]^2`, `BesselK[0, x]/BesselI[0, x]`), the order `-1`,
+      and `x -> Infinity` stay unevaluated.
+- `Series[(x + Sin[x])/x, {x, Infinity, n}]` and
+  `Series[(1 + x) Sin[x]/x^2, {x, Infinity, n}]` give the argument of `Sin`
+  to one order more in wolframscript.
 - `ZetaZero[k, t]` (the `k`th zero above height `t`, or below it for a
   negative `k`) is not implemented: `ZetaZero[-1, 5.6]` and
   `ZetaZero[-2, 15.]` are `0.5 - 14.1347 I` in wolframscript.
