@@ -2145,6 +2145,41 @@ mod graph_rendering {
   }
 
   #[test]
+  fn graph_default_style_nested_directive_lists() {
+    // A list of directives nested in the list a style option takes applies
+    // its members to every edge (or vertex), like a flat list or a
+    // `Directive` does.
+    for style in [
+      "{{Red, Thickness[0.01]}}",
+      "{{Red}, {Thickness[0.01]}}",
+      "{Directive[{Red, Thickness[0.01]}]}",
+    ] {
+      let result = interpret(&format!(
+        "ExportString[Graph[{{1, 2, 3}}, {{1 <-> 2, 2 <-> 3}}, \
+         EdgeStyle -> {style}], \"SVG\"]"
+      ))
+      .unwrap();
+      assert_eq!(
+        result
+          .matches("stroke=\"rgb(255,0,0)\" stroke-width=\"3.59\"")
+          .count(),
+        2,
+        "{style}: {result}"
+      );
+    }
+    let result = interpret(
+      "ExportString[Graph[{1, 2, 3}, {1 <-> 2, 2 <-> 3}, \
+       VertexStyle -> {{Green}}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(
+      result.matches("fill=\"rgb(0,255,0)\"").count(),
+      3,
+      "{result}"
+    );
+  }
+
+  #[test]
   fn graph_directed_tree_with_two_branches_puts_root_on_top() {
     // Two edges leading away from one vertex make a tree with that vertex
     // as its root, drawn above its two children — not a horizontal path.

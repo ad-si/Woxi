@@ -8313,13 +8313,6 @@ pub fn mean_neighbor_degree_ast(
   Ok(Expr::List(out.into()))
 }
 
-fn collect_directives(expr: &Expr) -> Vec<Expr> {
-  match expr {
-    Expr::FunctionCall { name, args } if name == "Directive" => args.to_vec(),
-    _ => vec![expr.clone()],
-  }
-}
-
 /// The directives one part's style rule (`edge -> style`) gives it:
 /// `Directive[d1, d2]` and a list `{d1, d2}` both stand for their
 /// members, however deeply they nest.
@@ -8374,7 +8367,7 @@ fn split_style_rules(expr: &Expr) -> (Vec<(Expr, Expr)>, Vec<Expr>) {
       Some((pattern, replacement)) => {
         rules.push((pattern.clone(), replacement.clone()));
       }
-      None => directives.extend(collect_directives(&item)),
+      None => directives.extend(rule_directives(&item)),
     }
   }
   (rules, directives)
@@ -13716,7 +13709,7 @@ pub(crate) fn graph3d_to_graphics3d(expr: &Expr) -> Option<Expr> {
         .find(|(target, _)| vertex_matches_rule(v, target))
         .map_or_else(
           || default_vertex_style.clone(),
-          |(_, s)| collect_directives(s),
+          |(_, s)| rule_directives(s),
         );
       group.push(call("Sphere", vec![point(p), Expr::Real(radius)]));
       Expr::List(group.into())
