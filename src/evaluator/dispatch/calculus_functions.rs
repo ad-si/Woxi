@@ -354,7 +354,7 @@ fn maps_over_first_list(name: &str, count: usize) -> bool {
     | "FourierSinTransform"
     | "FourierCosTransform"
     | "InverseFourierSinTransform"
-    | "InverseFourierCosTransform" => count == 3,
+    | "InverseFourierCosTransform" => count >= 3,
     "Convolve" => count == 4,
     _ => false,
   }
@@ -1090,7 +1090,7 @@ pub fn dispatch_calculus_functions(
     | "FourierCosTransform"
     | "InverseFourierSinTransform"
     | "InverseFourierCosTransform"
-      if args.len() == 3 =>
+      if args.len() >= 3 =>
     {
       return Some(fourier_family(name, args));
     }
@@ -4724,12 +4724,64 @@ fn has_dirac_delta(e: &Expr) -> bool {
   crate::functions::dsolve_tools::mentions_head(e, "DiracDelta")
 }
 
+/// The options of the Fourier transforms.
+const FOURIER_OPTIONS: [&str; 8] = [
+  "AccuracyGoal",
+  "Assumptions",
+  "FourierParameters",
+  "GenerateConditions",
+  "Method",
+  "PerformanceGoal",
+  "PrecisionGoal",
+  "WorkingPrecision",
+];
+
 /// `FourierTransform` and its inverse, and the sine and cosine transforms
 /// and theirs: `head[f, t, w, options]`.
 fn fourier_family(head: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
   use crate::functions::fourier_pairs::Convention;
   let unevaluated = || Ok(call(head, args.to_vec()));
-  let (a, b) = (Expr::Integer(0), Expr::Integer(1));
+  let (mut a, mut b) = (Expr::Integer(0), Expr::Integer(1));
+  for option in &args[3..] {
+    let (Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = option
+    else {
+      return unevaluated();
+    };
+    let name = match pattern.as_ref() {
+      Expr::Identifier(name) | Expr::String(name) => name.as_str(),
+      _ => return unevaluated(),
+    };
+    if !FOURIER_OPTIONS.contains(&name) {
+      return unevaluated();
+    }
+    if name == "FourierParameters" {
+      let value = crate::evaluator::evaluate_expr_to_expr(replacement)?;
+      match &value {
+        Expr::List(pair) if pair.len() == 2 => {
+          a = pair[0].clone();
+          b = pair[1].clone();
+        }
+        _ => {
+          crate::emit_message(&format!(
+            "Fourier::fpopt: The value of the option FourierParameters -> {} \
+             should be a length-2 list.",
+            crate::syntax::expr_to_string(&value)
+          ));
+          return unevaluated();
+        }
+      }
+    }
+  }
+  if crate::functions::math_ast::try_eval_to_f64(&b) == Some(0.0) {
+    return unevaluated();
+  }
   let normalize = |e: &Expr| {
     let flat = normalize_to_func_calls(e);
     crate::evaluator::evaluate_expr_to_expr(&flat).unwrap_or(flat)

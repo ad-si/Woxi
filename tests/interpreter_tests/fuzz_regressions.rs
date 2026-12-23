@@ -9696,3 +9696,284 @@ mod issue_4230_fourier_pairs {
     }
   }
 }
+
+mod issue_4229_fourier_options {
+  use super::*;
+
+  // #4229: the Fourier transforms take their options, first of all
+  // `FourierParameters`, and several variables.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("FourierTransform[Exp[-t^2], t, w]", "1/(Sqrt[2]*E^(w^2/4))"),
+      (
+        "FourierTransform[Exp[-t^2], t, w, FourierParameters -> {0, 1}]",
+        "1/(Sqrt[2]*E^(w^2/4))",
+      ),
+      (
+        "FourierTransform[Exp[-t^2], t, w, FourierParameters -> {1, 1}]",
+        "Sqrt[Pi]/E^(w^2/4)",
+      ),
+      (
+        "FourierTransform[Exp[-t^2], t, w, GenerateConditions -> False]",
+        "1/(Sqrt[2]*E^(w^2/4))",
+      ),
+      (
+        "FourierTransform[Exp[-Abs[t]], t, w, FourierParameters -> {1, -1}]",
+        "2/(1 + w^2)",
+      ),
+      (
+        "InverseFourierTransform[Sqrt[Pi] E^(-w^2/4), w, t, FourierParameters -> {1, 1}]",
+        "E^(-t^2)",
+      ),
+      (
+        "Options[FourierTransform]",
+        "{AccuracyGoal -> Infinity, Assumptions :> $Assumptions, FourierParameters -> {0, 1}, GenerateConditions -> False, Method -> Automatic, PerformanceGoal :> $PerformanceGoal, PrecisionGoal -> Automatic, WorkingPrecision -> Automatic}",
+      ),
+      (
+        "Options[InverseFourierTransform]",
+        "{AccuracyGoal -> Infinity, Assumptions :> $Assumptions, FourierParameters -> {0, 1}, GenerateConditions -> False, Method -> Automatic, PerformanceGoal :> $PerformanceGoal, PrecisionGoal -> Automatic, WorkingPrecision -> Automatic}",
+      ),
+      (
+        "FourierTransform[Exp[-t^2], t, w, FourierParameters -> {0, -2 Pi}]",
+        "Sqrt[Pi]/E^(Pi^2*w^2)",
+      ),
+      (
+        "FourierTransform[Exp[-t^2], t, w, FourierParameters -> {-1, 1}]",
+        "1/(2*E^(w^2/4)*Sqrt[Pi])",
+      ),
+      (
+        "FourierTransform[Exp[-t^2], t, w, FourierParameters -> {a, b}]",
+        "(Sqrt[2^(-1 + a)*Pi^a]*Sqrt[Abs[b]])/E^((b^2*w^2)/4)",
+      ),
+      (
+        "FourierTransform[1, t, w, FourierParameters -> {1, 1}]",
+        "2*Pi*DiracDelta[w]",
+      ),
+      (
+        "FourierTransform[1, t, w, FourierParameters -> {0, -2 Pi}]",
+        "DiracDelta[w]",
+      ),
+      (
+        "FourierTransform[Cos[3 t], t, w, FourierParameters -> {1, -1}]",
+        "Pi*DiracDelta[-3 + w] + Pi*DiracDelta[3 + w]",
+      ),
+      (
+        "FourierTransform[Sin[t], t, w, FourierParameters -> {1, -1}]",
+        "-I*Pi*DiracDelta[-1 + w] + I*Pi*DiracDelta[1 + w]",
+      ),
+      (
+        "FourierTransform[DiracDelta[t - 2], t, w, FourierParameters -> {1, -1}]",
+        "E^((-2*I)*w)",
+      ),
+      (
+        "FourierTransform[UnitBox[t], t, w, FourierParameters -> {0, -2 Pi}]",
+        "Sinc[Pi*w]",
+      ),
+      (
+        "FourierTransform[f[t], t, w, FourierParameters -> {1, -1}]",
+        "FourierTransform[f[t], t, w, FourierParameters -> {1, -1}]",
+      ),
+      (
+        "FourierTransform[f'[t], t, w, FourierParameters -> {1, -1}]",
+        "I*w*FourierTransform[f[t], t, w]",
+      ),
+      (
+        "FourierTransform[Exp[-a t^2], t, w, Assumptions -> a > 0]",
+        "1/(Sqrt[2]*Sqrt[a]*E^(w^2/(4*a)))",
+      ),
+      (
+        "FourierTransform[Exp[-a t^2], t, w, Assumptions -> a > 0, FourierParameters -> {1, -1}]",
+        "Sqrt[Pi]/(Sqrt[a]*E^(w^2/(4*a)))",
+      ),
+      (
+        "FourierTransform[Exp[-t^2], t, w, Foo -> 3]",
+        "FourierTransform[E^(-t^2), t, w, Foo -> 3]",
+      ),
+      (
+        "InverseFourierTransform[1/(1 + w^2), w, t, FourierParameters -> {1, -1}]",
+        "1/(2*E^Abs[t])",
+      ),
+      (
+        "InverseFourierTransform[DiracDelta[w - 2], w, t, FourierParameters -> {1, -1}]",
+        "E^((2*I)*t)/(2*Pi)",
+      ),
+      (
+        "InverseFourierTransform[1, w, t, FourierParameters -> {1, -1}]",
+        "DiracDelta[t]",
+      ),
+      (
+        "InverseFourierTransform[Exp[-w^2], w, t, FourierParameters -> {0, -2 Pi}]",
+        "Sqrt[Pi]/E^(Pi^2*t^2)",
+      ),
+      (
+        "FourierTransform[Exp[-x^2 - y^2], {x, y}, {u, v}]",
+        "E^((-u^2 - v^2)/4)/2",
+      ),
+      (
+        "FourierTransform[Exp[-x^2 - y^2], {x, y}, {u, v}, FourierParameters -> {1, -1}]",
+        "E^((-u^2 - v^2)/4)*Pi",
+      ),
+      (
+        "FourierSinTransform[Exp[-t], t, w, FourierParameters -> {1, 1}]",
+        "(2*w)/(1 + w^2)",
+      ),
+      (
+        "FourierCosTransform[Exp[-t], t, w, FourierParameters -> {1, 1}]",
+        "2/(1 + w^2)",
+      ),
+      (
+        "FourierTransform[f'[t], t, w]",
+        "-I*w*FourierTransform[f[t], t, w]",
+      ),
+      (
+        "FourierTransform[f''[t], t, w]",
+        "-(w^2*FourierTransform[f[t], t, w])",
+      ),
+      (
+        "FourierTransform[f''[t], t, w, FourierParameters -> {1, -1}]",
+        "-(w^2*FourierTransform[f[t], t, w])",
+      ),
+      (
+        "InverseFourierTransform[f'[w], w, t]",
+        "I*t*InverseFourierTransform[f[w], w, t]",
+      ),
+      (
+        "FourierTransform[f[t], t, w, FourierParameters -> {1, -1}]",
+        "FourierTransform[f[t], t, w, FourierParameters -> {1, -1}]",
+      ),
+      (
+        "FourierTransform[Exp[-a t^2], t, w]",
+        "1/(Sqrt[2]*Sqrt[a]*E^(w^2/(4*a)))",
+      ),
+      (
+        "FourierTransform[Exp[-Abs[t]], t, w, FourierParameters -> {0, -2 Pi}]",
+        "2/(1 + 4*Pi^2*w^2)",
+      ),
+      (
+        "FourierTransform[1/(1 + t^2), t, w, FourierParameters -> {1, -1}]",
+        "Pi/E^Abs[w]",
+      ),
+      (
+        "FourierTransform[Exp[-t] HeavisideTheta[t], t, w, FourierParameters -> {1, -1}]",
+        "-I/(-I + w)",
+      ),
+      (
+        "FourierTransform[Exp[-t] HeavisideTheta[t], t, w, FourierParameters -> {1, 1}]",
+        "I/(I + w)",
+      ),
+      (
+        "FourierTransform[Exp[-2 t] HeavisideTheta[t], t, w, FourierParameters -> {0, -2 Pi}]",
+        "I/(2*I - 2*Pi*w)",
+      ),
+      (
+        "FourierTransform[Exp[-a t] HeavisideTheta[t], t, w, FourierParameters -> {1, -1}]",
+        "(a + I*w)^(-1)",
+      ),
+      (
+        "FourierTransform[t Exp[-t^2], t, w, FourierParameters -> {1, -1}]",
+        "((-1/2*I)*Sqrt[Pi]*w)/E^(w^2/4)",
+      ),
+      (
+        "FourierTransform[Sign[t], t, w, FourierParameters -> {1, -1}]",
+        "(-2*I)/w",
+      ),
+      (
+        "FourierTransform[HeavisideTheta[t], t, w, FourierParameters -> {1, -1}]",
+        "-I/w + Pi*DiracDelta[w]",
+      ),
+      (
+        "FourierTransform[Sin[t], t, w, FourierParameters -> {0, -2 Pi}]",
+        "-I*Pi*DiracDelta[1 - 2*Pi*w] + I*Pi*DiracDelta[1 + 2*Pi*w]",
+      ),
+      (
+        "FourierTransform[UnitBox[t], t, w, FourierParameters -> {1, -1}]",
+        "Sinc[w/2]",
+      ),
+      (
+        "FourierTransform[1/t, t, w, FourierParameters -> {1, -1}]",
+        "-I*Pi*Sign[w]",
+      ),
+      (
+        "InverseFourierTransform[1/(1 + I w), w, t, FourierParameters -> {1, -1}]",
+        "HeavisideTheta[t]/E^t",
+      ),
+      (
+        "InverseFourierTransform[Exp[-Abs[w]], w, t, FourierParameters -> {1, -1}]",
+        "1/(Pi*(1 + t^2))",
+      ),
+      (
+        "InverseFourierTransform[Sinc[w], w, t, FourierParameters -> {1, -1}]",
+        "Sign[1 - t]/4 + Sign[1 + t]/4",
+      ),
+      (
+        "InverseFourierSinTransform[Exp[-w], w, t, FourierParameters -> {1, 1}]",
+        "t/(Pi*(1 + t^2))",
+      ),
+      (
+        "InverseFourierCosTransform[Exp[-w], w, t, FourierParameters -> {1, 1}]",
+        "1/(Pi*(1 + t^2))",
+      ),
+      (
+        "FourierSinTransform[Exp[-t], t, w, FourierParameters -> {0, 2 Pi}]",
+        "(4*Pi*w)/(1 + 4*Pi^2*w^2)",
+      ),
+      (
+        "FourierTransform[Exp[-x^2 - 2 y^2], {x, y}, {u, v}]",
+        "E^(-1/4*u^2 - v^2/8)/(2*Sqrt[2])",
+      ),
+      (
+        "InverseFourierTransform[Exp[-u^2 - v^2], {u, v}, {x, y}]",
+        "E^((-x^2 - y^2)/4)/2",
+      ),
+      (
+        "FourierTransform[Exp[-Abs[x] - Abs[y]], {x, y}, {u, v}]",
+        "2/(Pi*(1 + u^2)*(1 + v^2))",
+      ),
+      (
+        "FourierTransform[Exp[-x^2 - y^2 - z^2], {x, y, z}, {u, v, r}, FourierParameters -> {1, 1}]",
+        "E^(-1/4*r^2 - u^2/4 - v^2/4)*Pi^(3/2)",
+      ),
+      (
+        "FourierTransform[{Exp[-t^2], 1}, t, w, FourierParameters -> {1, 1}]",
+        "{Sqrt[Pi]/E^(w^2/4), 2*Pi*DiracDelta[w]}",
+      ),
+      (
+        "FourierTransform[Exp[-t^2], t, w, FourierParameters -> {1, 0}]",
+        "FourierTransform[E^(-t^2), t, w, FourierParameters -> {1, 0}]",
+      ),
+      (
+        "Options[FourierSinTransform]",
+        "{AccuracyGoal -> Infinity, Assumptions :> $Assumptions, FourierParameters -> {0, 1}, GenerateConditions -> False, Method -> Automatic, PerformanceGoal :> $PerformanceGoal, PrecisionGoal -> Automatic, WorkingPrecision -> Automatic}",
+      ),
+      (
+        "Options[FourierCosTransform]",
+        "{AccuracyGoal -> Infinity, Assumptions :> $Assumptions, FourierParameters -> {0, 1}, GenerateConditions -> False, Method -> Automatic, PerformanceGoal :> $PerformanceGoal, PrecisionGoal -> Automatic, WorkingPrecision -> Automatic}",
+      ),
+      (
+        "Options[InverseFourierSinTransform]",
+        "{AccuracyGoal -> Infinity, Assumptions :> $Assumptions, FourierParameters -> {0, 1}, GenerateConditions -> False, Method -> Automatic, PerformanceGoal :> $PerformanceGoal, PrecisionGoal -> Automatic, WorkingPrecision -> Automatic}",
+      ),
+      (
+        "Options[InverseFourierCosTransform]",
+        "{AccuracyGoal -> Infinity, Assumptions :> $Assumptions, FourierParameters -> {0, 1}, GenerateConditions -> False, Method -> Automatic, PerformanceGoal :> $PerformanceGoal, PrecisionGoal -> Automatic, WorkingPrecision -> Automatic}",
+      ),
+      (
+        "FourierTransform[Exp[-2 x^2 - 2 y^2], {x, y}, {u, v}]",
+        "E^((-u^2 - v^2)/8)/4",
+      ),
+      (
+        "FourierTransform[f'[t], t, w, FourierParameters -> {0, -2 Pi}]",
+        "(2*I)*Pi*w*FourierTransform[f[t], t, w]",
+      ),
+      (
+        "FourierTransform[f'[t], t, w, FourierParameters -> {1, 1}]",
+        "-I*w*FourierTransform[f[t], t, w]",
+      ),
+      ("Attributes[FourierTransform]", "{Protected, ReadProtected}"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
