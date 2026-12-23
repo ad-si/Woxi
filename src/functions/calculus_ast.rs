@@ -26639,18 +26639,46 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if ranges.len() > 1
       && let Some(parts) = methods::region_parts(&args[0], &vars)
     {
-      let mut total = 0.0;
+      let number = |e: &Expr| -> Option<(f64, f64)> {
+        crate::functions::math_ast::try_eval_to_f64(e)
+          .map(|re| (re, 0.0))
+          .or_else(|| crate::functions::math_ast::try_extract_complex_float(e))
+      };
+      let (mut re, mut im, mut complex) = (0.0, 0.0, false);
       for part in parts {
+        // A constant factor stays outside: a complex one on a small region
+        // would be taken for a real integrand.
+        let (constants, rest): (Vec<Expr>, Vec<Expr>) =
+          crate::functions::polynomial_ast::collect_multiplicative_factors(
+            &part,
+          )
+          .into_iter()
+          .partition(|f| vars.iter().all(|v| is_constant_wrt(f, v)));
+        let factor = crate::evaluator::evaluate_expr_to_expr(&call1(
+          "N",
+          times(constants),
+        ))?;
+        let nonreal = number(&factor).filter(|(_, im)| *im != 0.0);
         let mut part_args = args.to_vec();
-        part_args[0] = part;
+        part_args[0] = match nonreal {
+          Some(_) => crate::evaluator::evaluate_expr_to_expr(&times(rest))?,
+          None => part,
+        };
         let value = nintegrate_ast_impl(&part_args)?;
-        let Some(v) = crate::functions::math_ast::try_eval_to_f64(&value)
-        else {
+        let Some((a, b)) = number(&value) else {
           return Ok(unevaluated("NIntegrate", args));
         };
-        total += v;
+        let (c, d) = nonreal.unwrap_or((1.0, 0.0));
+        complex |= nonreal.is_some()
+          || crate::functions::math_ast::try_eval_to_f64(&value).is_none();
+        re += a * c - b * d;
+        im += a * d + b * c;
       }
-      return Ok(Expr::Real(total));
+      return Ok(if complex {
+        build_complex_float_expr(re, im)
+      } else {
+        Expr::Real(re)
+      });
     }
   }
   if args[2..].iter().any(is_range) {
@@ -27296,7 +27324,7 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
   // parts are integrated separately (the real-valued quadrature below would
   // read every complex sample as missing). Detected by probing a few
   // interior points.
-  if integrand_is_complex_on(integrand, &var_name, lo, hi) {
+  let by_parts = || -> Result<Expr, InterpreterError> {
     let part = |head: &str| -> Result<Expr, InterpreterError> {
       let mut part_args = args.to_vec();
       part_args[0] = call1(head, integrand.clone());
@@ -27310,8 +27338,28 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
     ) {
       return Ok(build_complex_float_expr(re, im));
     }
-    return Ok(unevaluated("NIntegrate", args));
+    Ok(unevaluated("NIntegrate", args))
+  };
+  // Each piece is probed: only one of them may be complex.
+  if bounds.windows(2).any(|w| {
+    integrand_is_complex_on(
+      integrand,
+      &var_name,
+      w[0].min(w[1]),
+      w[0].max(w[1]),
+    )
+  }) {
+    return by_parts();
   }
+  // Set when a quadrature sample away from the ends of its piece is complex
+  // after all: the integral is then taken by parts instead of dropping it.
+  let met_complex = std::cell::Cell::new(false);
+  let inside_a_piece = |x: f64| {
+    bounds.windows(2).any(|w| {
+      let margin = 1e-6 * (w[1] - w[0]).abs().min(1.0);
+      w[0].min(w[1]) + margin < x && x < w[0].max(w[1]) - margin
+    })
+  };
 
   // Gaussian fast path: detect `Exp[α x²]` (or `E^(α x²)`) where α is a
   // numeric constant w.r.t. the integration variable. Use the closed
@@ -27432,7 +27480,18 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
         let numeric =
           crate::evaluator::evaluate_expr_to_expr(&call1("N", evaluated))
             .ok()?;
-        crate::functions::math_ast::try_eval_to_f64(&numeric)
+        let value = crate::functions::math_ast::try_eval_to_f64(&numeric);
+        if value.is_none()
+          && let Expr::Real(x) = point
+          && crate::functions::math_ast::try_extract_complex_float(&numeric)
+            .is_some_and(|(re, im)| {
+              re.is_finite() && im.is_finite() && im != 0.0
+            })
+          && inside_a_piece(*x)
+        {
+          met_complex.set(true);
+        }
+        value
       })
       .filter(|v| v.is_finite())
   };
@@ -27645,7 +27704,13 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
         max_points,
       )
     }) {
+      if met_complex.get() {
+        return by_parts();
+      }
       return finish(accept(outcome, &|x| x));
+    }
+    if met_complex.get() {
+      return by_parts();
     }
   }
 
@@ -27870,12 +27935,25 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
   for pair in bounds.windows(2) {
     match integrate_segment(pair[0], pair[1]) {
       Some(v) => total += v,
+      None
+        if met_complex.get()
+          && !expr_contains_head(integrand, "Re")
+          && !expr_contains_head(integrand, "Im") =>
+      {
+        return by_parts();
+      }
       None => {
         return Err(InterpreterError::EvaluationError(
           "NIntegrate: failed to converge or integrand is not numeric".into(),
         ));
       }
     }
+  }
+  if met_complex.get()
+    && !expr_contains_head(integrand, "Re")
+    && !expr_contains_head(integrand, "Im")
+  {
+    return by_parts();
   }
   finish(total)
 }

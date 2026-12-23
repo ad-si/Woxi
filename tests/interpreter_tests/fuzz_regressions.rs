@@ -8381,3 +8381,65 @@ mod issue_4216_jumps_of_conditions {
     ]);
   }
 }
+
+mod issue_4209_parts_with_complex_values {
+  use super::*;
+
+  // Each piece of the range is probed for complex values, and a complex sample is
+  // never dropped.
+  #[test]
+  fn agrees_with_reference_values() {
+    numerically(&[
+      (
+        r#"NIntegrate[If[k < 1, I, Exp[-k]], {k, 0, 1, 5}]"#,
+        "Exp[-1] - Exp[-5] + I",
+        -9,
+      ),
+      (
+        r#"NIntegrate[If[k < 1, I, Exp[-k]], {k, 0, 5}]"#,
+        "Exp[-1] - Exp[-5] + I",
+        -9,
+      ),
+      (
+        r#"NIntegrate[If[k < 1, I, Exp[-k]], {k, 0, 4}]"#,
+        "Exp[-1] - Exp[-4] + I",
+        -9,
+      ),
+      (
+        r#"NIntegrate[If[k < 1, I, Exp[-k]], {k, 5, 0}]"#,
+        "Exp[-5] - Exp[-1] - I",
+        -9,
+      ),
+      (
+        r#"NIntegrate[Piecewise[{{I, k < 1/10}}, Exp[-k]], {k, 0, 5}]"#,
+        "Exp[-1/10] - Exp[-5] + I/10",
+        -9,
+      ),
+      (
+        r#"NIntegrate[If[k > 49/10, 2 + I k, 1], {k, 0, 5}]"#,
+        "5.1 + 0.495 I",
+        -9,
+      ),
+      (
+        r#"NIntegrate[If[k < 1/10, I, Exp[-k]], {k, 0, Infinity}]"#,
+        "Exp[-1/10] + I/10",
+        -8,
+      ),
+      (
+        r#"NIntegrate[If[k < 1, I k, 2], {k, 0, 1, 2, 7}]"#,
+        "12 + I/2",
+        -9,
+      ),
+      (
+        r#"NIntegrate[Sqrt[x - 1/10], {x, 0, 5}]"#,
+        "(2/3) (4.9^(3/2) + I 0.1^(3/2))",
+        -6,
+      ),
+      (
+        r#"NIntegrate[If[x + y < 1/5, I, 1], {x, 0, 1}, {y, 0, 1}]"#,
+        "0.98 + 0.02 I",
+        -9,
+      ),
+    ]);
+  }
+}
