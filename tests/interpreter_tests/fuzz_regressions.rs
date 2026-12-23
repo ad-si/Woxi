@@ -9977,3 +9977,30 @@ mod issue_4229_fourier_options {
     }
   }
 }
+
+mod issue_4236_substitution_state {
+  use super::*;
+
+  // An integrand the substitution search refuses leaves its depth and the
+  // silenced messages as they were: later integrals and messages still work.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "x = Integrate[r BesselJ[0, r], r]; Integrate[BesselJ[1, r], r]",
+        "-BesselJ[0, r]",
+      ),
+      (
+        "Integrate[r BesselJ[1, r]^3, r]; {Integrate[BesselJ[1, r], r], Integrate[BesselJ[1, q], q], Integrate[BesselJ[1, r], {r, 0, 2}], Integrate[Sin[r], r]}",
+        "{-BesselJ[0, r], -BesselJ[0, q], 1 - BesselJ[0, 2], -Cos[r]}",
+      ),
+      (
+        "Integrate[r^2 BesselY[0, r]^3, r]; Integrate[BesselY[1, r], r]",
+        "-BesselY[0, r]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

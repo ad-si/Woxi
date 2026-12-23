@@ -314,10 +314,9 @@ pub fn integrate_by_substitution(
   DEPTH.with(|d| d.set(depth + 1));
   let snapshot = crate::snapshot_warnings();
   crate::push_quiet();
-  if !suits(f, var) {
-    return None;
-  }
   let result = match stage {
+    // (Leaving early would keep the depth and the silence.)
+    _ if !suits(f, var) => None,
     Stage::Whole => by_parts(f, var, Form::Collected),
     Stage::First => by_distribution(f, var)
       .or_else(|| logarithm_powers(f, var))
