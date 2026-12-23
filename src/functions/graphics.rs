@@ -81643,6 +81643,52 @@ fn is_styled_arithmetic_label(label: &Expr) -> bool {
   arithmetic && styled(label)
 }
 
+/// Whether a choice label is a sum, product, quotient or power with a
+/// `TraditionalForm[…]` operand, possibly styled (`TraditionalForm[Sin[x]]^2`,
+/// `2 TraditionalForm[f[x]]`). The FrontEnd typesets the formula within the
+/// arithmetic, italic letters included, which text would set upright.
+fn is_traditional_form_arithmetic_label(label: &Expr) -> bool {
+  use crate::syntax::{BinaryOperator, UnaryOperator};
+  fn operand(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "TraditionalForm" && args.len() == 1 =>
+      {
+        true
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Style" && !args.is_empty() =>
+      {
+        operand(&args[0])
+      }
+      _ => is_traditional_form_arithmetic_label(e),
+    }
+  }
+  match label {
+    Expr::BinaryOp {
+      op:
+        BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide
+        | BinaryOperator::Power,
+      left,
+      right,
+    } => operand(left) || operand(right),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand: e,
+    } => operand(e),
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Times" | "Plus" | "Power" | "Sqrt" | "Divide" | "Subtract" | "Minus"
+      ) && args.iter().any(operand)
+    }
+    _ => false,
+  }
+}
+
 /// Whether a choice label is written as arithmetic (`-Pi/4`, `x + 1`,
 /// `Sqrt[2]`), the only labels worth evaluating just to typeset the result.
 fn is_arithmetic_label(label: &Expr) -> bool {
@@ -81913,6 +81959,13 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
       if name == "HoldForm" && args.len() == 1 =>
     {
       stacked_standard_form_svg(label)
+    }
+    // Arithmetic around a formula in `TraditionalForm`
+    // (`TraditionalForm[Log[x]]^2`) is typeset like the bare formula, so
+    // its letters stay italic next to `TraditionalForm[…]` choices.
+    _ if is_traditional_form_arithmetic_label(label) => {
+      let evaluated = crate::evaluator::evaluate_expr_to_expr(label).ok()?;
+      standard_form_box_svg(&evaluated)
     }
     // A product, quotient or power of styled text (`Style["k", Italic]^-1`,
     // `1/Row[{Style["k", Italic], "!"}]`) is typeset in StandardForm as
