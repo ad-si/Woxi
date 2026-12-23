@@ -911,7 +911,7 @@ fn to_f64(x: &BigFloat) -> Option<f64> {
 
 /// The functions at whose zeros a part of `e` switches: the differences of
 /// compared sides and the arguments of `Abs`, `Sign` and steps.
-fn switching_functions(e: &Expr, out: &mut Vec<Expr>) {
+pub(crate) fn switching_functions(e: &Expr, out: &mut Vec<Expr>) {
   let mut difference = |a: &Expr, b: &Expr| {
     let d = evaluate(&minus2(a.clone(), b.clone()));
     if !matches!(d, Expr::Integer(_))
@@ -921,6 +921,8 @@ fn switching_functions(e: &Expr, out: &mut Vec<Expr>) {
     }
   };
   let zero = Expr::Integer(0);
+  let half = make_rational(1, 2);
+  let one = Expr::Integer(1);
   match e {
     Expr::Comparison { operands, .. } => {
       for pair in operands.windows(2) {
@@ -930,13 +932,50 @@ fn switching_functions(e: &Expr, out: &mut Vec<Expr>) {
     Expr::FunctionCall { name, args } => match (name.as_str(), &args[..]) {
       (
         "Abs" | "RealAbs" | "Sign" | "UnitStep" | "HeavisideTheta" | "Ramp",
-        [x],
-      ) => difference(x, &zero),
-      (
-        "Min" | "Max" | "Less" | "LessEqual" | "Greater" | "GreaterEqual",
-        [a, b],
+        xs,
       ) => {
-        difference(a, b);
+        for x in xs {
+          difference(x, &zero);
+        }
+      }
+      ("UnitBox", xs) => {
+        for x in xs {
+          difference(x, &half);
+          difference(x, &evaluate(&neg(half.clone())));
+        }
+      }
+      ("UnitTriangle", xs) => {
+        for x in xs {
+          for bend in [&zero, &one, &Expr::Integer(-1)] {
+            difference(x, bend);
+          }
+        }
+      }
+      ("Clip", [x]) => {
+        difference(x, &one);
+        difference(x, &Expr::Integer(-1));
+      }
+      ("Clip", [x, Expr::List(ends), ..]) => {
+        for end in ends {
+          difference(x, end);
+        }
+      }
+      ("Min" | "Max", xs) => {
+        for (i, a) in xs.iter().enumerate() {
+          for b in &xs[i + 1..] {
+            difference(a, b);
+          }
+        }
+      }
+      ("Less" | "LessEqual" | "Greater" | "GreaterEqual", xs) => {
+        for pair in xs.windows(2) {
+          difference(&pair[0], &pair[1]);
+        }
+      }
+      ("Inequality", xs) => {
+        for (a, b) in xs.iter().step_by(2).zip(xs.iter().skip(2).step_by(2)) {
+          difference(a, b);
+        }
       }
       _ => {}
     },
@@ -1031,6 +1070,38 @@ fn zeros(s: &Expr, var: &str, low: f64, high: f64) -> Option<Vec<f64>> {
   }
   out.retain(inside);
   Some(out)
+}
+
+/// The zeros of `s` in a range that may be infinite. Towards an infinite end
+/// they are looked for on stretches of growing length.
+pub(crate) fn zeros_on_range(
+  s: &Expr,
+  var: &str,
+  low: f64,
+  high: f64,
+) -> Vec<f64> {
+  // Not round, so that a zero at a round number is inside a stretch.
+  const STRETCHES: [f64; 3] = [10.37, 1003.1, 100_003.7];
+  let ranges: Vec<(f64, f64)> = match (low.is_finite(), high.is_finite()) {
+    (true, true) => vec![(low, high)],
+    (true, false) => {
+      let ends = STRETCHES.map(|d| low + d);
+      vec![(low, ends[0]), (ends[0], ends[1]), (ends[1], ends[2])]
+    }
+    (false, true) => {
+      let ends = STRETCHES.map(|d| high - d);
+      vec![(ends[0], high), (ends[1], ends[0]), (ends[2], ends[1])]
+    }
+    (false, false) => {
+      let [a, b, c] = STRETCHES;
+      vec![(-a, a), (a, b), (-b, -a), (b, c), (-c, -b)]
+    }
+  };
+  ranges
+    .into_iter()
+    .filter_map(|(a, b)| zeros(s, var, a, b))
+    .flatten()
+    .collect()
 }
 
 /// The integral over the iterated `ranges` to `precision` digits; `None` when

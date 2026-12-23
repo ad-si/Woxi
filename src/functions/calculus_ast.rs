@@ -25782,54 +25782,19 @@ fn fractional_power_base(expr: &Expr) -> Option<&Expr> {
   }
 }
 
-/// The points where a `Piecewise` in `integrand` switches pieces: the
-/// numeric sides of the comparisons with `var` in its conditions. The
-/// integrand is evaluated with `var` symbolic first, so a piecewise
-/// function defined elsewhere (`f[x_] := Piecewise[…]`) is seen too.
-fn piecewise_breakpoints(integrand: &Expr, var: &str) -> Vec<f64> {
-  fn comparison_points(cond: &Expr, var: &str, out: &mut Vec<f64>) {
-    let is_var = |e: &Expr| matches!(e, Expr::Identifier(n) if n == var);
-    let mut chain = |operands: &[Expr]| {
-      for pair in operands.windows(2) {
-        let other = if is_var(&pair[0]) {
-          &pair[1]
-        } else if is_var(&pair[1]) {
-          &pair[0]
-        } else {
-          continue;
-        };
-        if let Some(v) = crate::functions::math_ast::try_eval_to_f64(other) {
-          out.push(v);
-        }
-      }
-    };
-    match cond {
-      Expr::Comparison { operands, .. } => chain(operands),
-      Expr::FunctionCall { name, args } => match name.as_str() {
-        "Inequality" => {
-          let operands: Vec<Expr> = args.iter().step_by(2).cloned().collect();
-          chain(&operands);
-        }
-        "Less" | "LessEqual" | "Greater" | "GreaterEqual" | "Equal"
-        | "Unequal" => chain(args),
-        "And" | "Or" | "Not" => {
-          for a in args {
-            comparison_points(a, var, out);
-          }
-        }
-        _ => {}
-      },
-      Expr::BinaryOp { left, right, .. } => {
-        comparison_points(left, var, out);
-        comparison_points(right, var, out);
-      }
-      Expr::UnaryOp { operand, .. } => comparison_points(operand, var, out),
-      _ => {}
-    }
-  }
-  // The zero of an argument linear in `var` (`Abs[0.3 - y]`): where `Abs`,
-  // `Sign` or a step switches, and where an integrand like
-  // `1/Sqrt[Abs[0.3 - y]]` is singular.
+/// The points between `lo` and `hi` where a part of `integrand` switches: a
+/// condition of an `If`, `Which` or `Piecewise` changes its value, an
+/// `Abs`, `Min` or step bends or jumps. The integrand is evaluated with
+/// `var` symbolic first, so a piecewise function defined elsewhere
+/// (`f[x_] := If[…]`) is seen too.
+fn piecewise_breakpoints(
+  integrand: &Expr,
+  var: &str,
+  lo: f64,
+  hi: f64,
+) -> Vec<f64> {
+  // The zero of a root's base linear in `var`, where the integrand is
+  // singular or has an unbounded derivative.
   fn linear_root(arg: &Expr, var: &str) -> Option<f64> {
     let at = |x: f64| {
       crate::functions::math_ast::try_eval_to_f64(
@@ -25855,28 +25820,6 @@ fn piecewise_breakpoints(integrand: &Expr, var: &str) -> Vec<f64> {
     {
       out.push(root);
     }
-    if let Expr::FunctionCall { name, args } = e
-      && matches!(
-        name.as_str(),
-        "Abs" | "RealAbs" | "Sign" | "UnitStep" | "HeavisideTheta" | "Ramp"
-      )
-      && args.len() == 1
-      && let Some(root) = linear_root(&args[0], var)
-    {
-      out.push(root);
-    }
-    if let Expr::FunctionCall { name, args } = e
-      && name == "Piecewise"
-      && let Some(Expr::List(cases)) = args.first()
-    {
-      for case in cases {
-        if let Expr::List(pair) = case
-          && pair.len() == 2
-        {
-          comparison_points(&pair[1], var, out);
-        }
-      }
-    }
     for child in crate::syntax::expr_children(e) {
       walk(child, var, out);
     }
@@ -25888,9 +25831,20 @@ fn piecewise_breakpoints(integrand: &Expr, var: &str) -> Vec<f64> {
   crate::push_quiet();
   let symbolic = crate::evaluator::evaluate_expr_to_expr(integrand);
   let mut out = Vec::new();
-  walk(integrand, var, &mut out);
-  if let Ok(symbolic) = symbolic {
-    walk(&symbolic, var, &mut out);
+  let mut switches = Vec::new();
+  for form in std::iter::once(integrand).chain(symbolic.as_ref().ok()) {
+    walk(form, var, &mut out);
+    crate::functions::nintegrate_methods::switching_functions(
+      form,
+      &mut switches,
+    );
+  }
+  for switch in switches {
+    if !is_constant_wrt(&switch, var) {
+      out.extend(crate::functions::nintegrate_methods::zeros_on_range(
+        &switch, var, lo, hi,
+      ));
+    }
   }
   crate::pop_quiet();
   crate::restore_warnings(snapshot);
@@ -27319,35 +27273,23 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
     return Ok(unevaluated_nintegrate(args));
   }
 
-  // The integral is split where a Piecewise in the integrand switches
-  // pieces, so the quadrature never straddles a kink or jump (which made
-  // it refine to its point limit on every such call).
-  if bounds.iter().all(|b| b.is_finite()) {
-    let breaks = piecewise_breakpoints(integrand, &var_name);
-    if !breaks.is_empty() {
-      let ascending = bounds[0] <= *bounds.last().unwrap();
-      let mut refined = bounds.clone();
-      for b in breaks {
-        let inside = refined.windows(2).any(|w| {
-          let (lo, hi) = (w[0].min(w[1]), w[0].max(w[1]));
-          lo < b && b < hi
-        });
-        if inside {
-          refined.push(b);
-        }
+  // The integral is split where the integrand switches pieces, so the
+  // quadrature never straddles a kink or jump (which made it refine to its
+  // point limit, or miss a jump near an end altogether).
+  let unsplit = bounds.len() == 2;
+  let ascending = bounds.windows(2).all(|w| w[0] <= w[1]);
+  if ascending || bounds.windows(2).all(|w| w[0] >= w[1]) {
+    let (low, high) = (lo.min(hi), lo.max(hi));
+    let breaks = piecewise_breakpoints(integrand, &var_name, low, high);
+    bounds.extend(breaks.into_iter().filter(|b| low < *b && *b < high));
+    bounds.sort_by(|a, b| {
+      if ascending {
+        a.total_cmp(b)
+      } else {
+        b.total_cmp(a)
       }
-      refined.sort_by(|a, b| {
-        if ascending {
-          a.total_cmp(b)
-        } else {
-          b.total_cmp(a)
-        }
-      });
-      refined.dedup();
-      if bounds.len() == 2 {
-        bounds = refined;
-      }
-    }
+    });
+    bounds.dedup();
   }
 
   // A complex-valued integrand over a real range: its real and imaginary
@@ -27396,7 +27338,7 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
   // shared budget (`NINTEGRATE_BUDGET`) — returns a badly biased
   // estimate instead. Locating the crossing(s) directly and integrating
   // the resulting piecewise-constant function exactly sidesteps both.
-  if bounds.len() == 2
+  if unsplit
     && lo.is_finite()
     && hi.is_finite()
     && let Expr::FunctionCall { name, args: bargs } = integrand
@@ -27410,7 +27352,7 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
   // holds. Quadrature across the jumps converged slowly and to the wrong
   // value (`x^2 Boole[x^2 + y^2 < 1]` over the square came out 1.4% low
   // after a minute).
-  if bounds.len() == 2
+  if unsplit
     && lo.is_finite()
     && hi.is_finite()
     && let Some(value) =

@@ -14,6 +14,20 @@ fn same(cases: &[(&str, &str)]) {
   }
 }
 
+/// Checks that each input is within `10^tolerance` of a value and that it reports
+/// nothing.
+fn numerically(cases: &[(&str, &str, i32)]) {
+  for (input, value, tolerance) in cases {
+    clear_state();
+    let r = interpret_with_stdout(&format!(
+      "Max[Abs[({input}) - ({value})]] < 10^{tolerance}"
+    ))
+    .unwrap();
+    assert_eq!(r.result, "True", "{input}");
+    assert!(r.warnings.is_empty(), "{input}: {:?}", r.warnings);
+  }
+}
+
 /// Checks the result and the messages of `input` in a fresh session.
 fn reports(input: &str, result: &str, messages: &[&str]) {
   clear_state();
@@ -8273,5 +8287,97 @@ mod issue_4214_limits_with_inexact_complex_coefficients {
       clear_state();
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
+  }
+}
+
+mod issue_4216_jumps_of_conditions {
+  use super::*;
+
+  // The range is split wherever a condition switches, also near its ends, where
+  // the samples of the quadrature rule miss the jump.
+  #[test]
+  fn agrees_with_reference_values() {
+    numerically(&[
+      (
+        r#"NIntegrate[If[x < 0.999, 1, 0], {x, 0, 1}]"#,
+        "0.999",
+        -12,
+      ),
+      (
+        r#"NIntegrate[If[u < 0.999, 1/u, 0], {u, 0.002, 1}]"#,
+        "Log[0.999/0.002]",
+        -11,
+      ),
+      (
+        r#"NIntegrate[If[x > 0.001, 1, 0], {x, 0, 1}]"#,
+        "0.999",
+        -12,
+      ),
+      (
+        r#"NIntegrate[If[x < 0.999, 1, 0], {x, 0, 1}, Method -> "GlobalAdaptive"]"#,
+        "0.999",
+        -12,
+      ),
+      (
+        r#"NIntegrate[If[x^2 < 0.999, 1, 0], {x, 0, 1}]"#,
+        "Sqrt[0.999]",
+        -12,
+      ),
+      (
+        r#"NIntegrate[If[0.001 < x < 0.999, 1, 0], {x, 0, 1}]"#,
+        "0.998",
+        -12,
+      ),
+      (
+        r#"NIntegrate[If[x > 0.001 && x < 0.998, x, 0], {x, 0, 1}]"#,
+        "0.4980015",
+        -12,
+      ),
+      (
+        r#"NIntegrate[Which[x < 0.001, 5, x < 0.999, 1, True, 0], {x, 0, 1}]"#,
+        "1.003",
+        -12,
+      ),
+      (
+        r#"NIntegrate[If[Exp[x] < 2.71, 1, 0], {x, 0, 1}]"#,
+        "Log[2.71]",
+        -12,
+      ),
+      (
+        r#"NIntegrate[If[Sin[x] > 0.999, 1, 0], {x, 0, 3}]"#,
+        "Pi - 2 ArcSin[0.999]",
+        -12,
+      ),
+      (
+        r#"NIntegrate[If[x < 0.999, If[x < 0.001, 7, 1], 0], {x, 0, 1}]"#,
+        "1.005",
+        -12,
+      ),
+      (
+        r#"f[x_] := If[x < 0.999, 1, 0]; NIntegrate[f[x], {x, 0, 1}]"#,
+        "0.999",
+        -12,
+      ),
+      (
+        r#"NIntegrate[If[x < 0.999, 1, 0], {x, 0, Infinity}]"#,
+        "0.999",
+        -12,
+      ),
+      (
+        r#"NIntegrate[If[x < 0.999, 1, 0], {x, 1, 0}]"#,
+        "-0.999",
+        -12,
+      ),
+      (
+        r#"NIntegrate[Clip[1000 x, {0, 1}], {x, 0, 1}]"#,
+        "0.9995",
+        -12,
+      ),
+      (
+        r#"NIntegrate[Exp[-If[x < 0.999, 0, 3]], {x, 0, 1}]"#,
+        "0.999 + 0.001 Exp[-3]",
+        -12,
+      ),
+    ]);
   }
 }
