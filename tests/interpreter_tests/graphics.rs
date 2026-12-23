@@ -36522,8 +36522,13 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       let svg = export_svg(
         r#"BarChart[{3, 5}, ChartElementFunction -> "FadingRectangle", ChartStyle -> Blue]"#,
       );
-      assert_eq!(svg.matches("<linearGradient").count(), 2, "{svg}");
-      assert!(svg.contains("fill=\"url(#wxbar1)\""), "{svg}");
+      // Both bars share the color, so they share one gradient.
+      assert_eq!(svg.matches("<linearGradient").count(), 1, "{svg}");
+      assert_eq!(
+        svg.matches("fill=\"url(#wxbarfv0000FF)\"").count(),
+        2,
+        "{svg}"
+      );
       assert!(svg.contains("stop-color=\"#0000FF\""), "{svg}");
     }
 
@@ -36537,8 +36542,12 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           "BarChart[{{3, 5}}, BarOrigin -> Left, \
            ChartElementFunction -> \"{name}\", ChartStyle -> Blue]"
         ));
-        assert_eq!(svg.matches("<linearGradient").count(), 2, "{name}: {svg}");
-        assert!(svg.contains("fill=\"url(#wxhbar1)\""), "{name}: {svg}");
+        assert_eq!(svg.matches("<linearGradient").count(), 1, "{name}: {svg}");
+        assert_eq!(
+          svg.matches("fill=\"url(#wxbar").count(),
+          2,
+          "{name}: {svg}"
+        );
         assert!(
           svg.contains("x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\""),
           "{name}: {svg}"
@@ -36564,8 +36573,12 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           "Histogram[{{1, 2, 2, 3, 3, 3}}, ChartElementFunction -> \"{name}\", \
            ChartStyle -> Blue]"
         ));
-        assert_eq!(svg.matches("<linearGradient").count(), 3, "{name}: {svg}");
-        assert!(svg.contains("fill=\"url(#wxbar2)\""), "{name}: {svg}");
+        assert_eq!(svg.matches("<linearGradient").count(), 1, "{name}: {svg}");
+        assert_eq!(
+          svg.matches("fill=\"url(#wxbar").count(),
+          3,
+          "{name}: {svg}"
+        );
         assert!(!svg.contains("fill=\"#0000FF\""), "{name}: {svg}");
       }
       // The default element keeps the flat fill.
@@ -36573,6 +36586,38 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "Histogram[{1, 2, 2, 3, 3, 3}, ChartElementFunction -> \"Rectangle\"]",
       );
       assert!(!svg.contains("<linearGradient"), "{svg}");
+    }
+
+    /// Charts combined into one picture keep their own bar gradients: the
+    /// gradient ids depend on the color, so the second histogram of a `Grid`
+    /// does not repaint the first one's bars in its color.
+    #[test]
+    fn grid_of_fading_histograms_keeps_each_color() {
+      let svg = export_svg(
+        r#"h[c_] := Histogram[{1, 2, 2, 3}, ChartElementFunction -> "FadingRectangle", ChartStyle -> c]; Grid[{{h[Green], h[Red]}}]"#,
+      );
+      for (hex, color) in [("00FF00", "green"), ("FF0000", "red")] {
+        let id = format!("wxbarfv{hex}");
+        assert!(
+          svg.contains(&format!("id=\"{id}\"")),
+          "missing {color} gradient: {svg}"
+        );
+        assert!(
+          svg.contains(&format!("fill=\"url(#{id})\"")),
+          "no {color} bar: {svg}"
+        );
+      }
+      let mut ids: Vec<&str> = svg
+        .match_indices("<linearGradient id=\"")
+        .map(|(i, m)| {
+          let rest = &svg[i + m.len()..];
+          &rest[..rest.find('"').unwrap()]
+        })
+        .collect();
+      let n = ids.len();
+      ids.sort_unstable();
+      ids.dedup();
+      assert_eq!(ids.len(), n, "a gradient id is defined twice: {svg}");
     }
 
     /// `ChartElements -> {g1, g2, …}` draws each bar as copies of its
@@ -84110,6 +84155,57 @@ mod static_dynamic_controls {
       assert!(
         box_y + box_h <= plot_top,
         "{label}: box ends at {} below plot top {plot_top}",
+        box_y + box_h
+      );
+    }
+  }
+
+  /// Charts box a `Framed` title too, inside the image and above their
+  /// bars, with or without an explicit `ImagePadding`.
+  #[test]
+  fn framed_chart_title_is_boxed_above_the_bars() {
+    for chart in [
+      "Histogram[{1, 2, 2, 3, 3, 3}",
+      "BarChart[{1, 2, 3}",
+      "BarChart[{1, 2, 3}, BarOrigin -> Left",
+      "Histogram[{1, 2, 2, 3, 3, 3}, ImagePadding -> 20",
+      "BarChart[{1, 2, 3}, ImagePadding -> 20",
+    ] {
+      let plain = export_svg(&format!("{chart}, PlotLabel -> \"abc\"]"));
+      let svg = export_svg(&format!(
+        "{chart}, PlotLabel -> Framed[Style[\"abc\", Italic]]]"
+      ));
+      assert_eq!(
+        svg.matches("<rect").count(),
+        plain.matches("<rect").count() + 1,
+        "{chart}: {svg}"
+      );
+      let rects: Vec<(f64, f64, bool)> = svg
+        .split("<rect")
+        .skip(1)
+        .filter_map(|r| {
+          let tag = &r[..r.find('>')?];
+          let attr = |name: &str| -> Option<f64> {
+            let i = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+            tag[i..].split('"').next()?.parse().ok()
+          };
+          Some((attr("y")?, attr("height")?, tag.contains("fill=\"none\"")))
+        })
+        .collect();
+      let (box_y, box_h, _) = rects
+        .iter()
+        .copied()
+        .find(|r| r.2)
+        .unwrap_or_else(|| panic!("{chart}: no title box: {svg}"));
+      assert!(box_y > 0.0, "{chart}: box starts above the image: {svg}");
+      let bars_top = rects
+        .iter()
+        .filter(|r| !r.2 && r.0 > 0.0)
+        .map(|r| r.0)
+        .fold(f64::INFINITY, f64::min);
+      assert!(
+        box_y + box_h <= bars_top,
+        "{chart}: box ends at {} below the bars' top {bars_top}: {svg}",
         box_y + box_h
       );
     }

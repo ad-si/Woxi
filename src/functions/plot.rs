@@ -6149,9 +6149,7 @@ pub(crate) fn plot_labels_svg(
   label_fill: &str,
   canvas_width: f64,
 ) -> String {
-  use plot_padding::{
-    FRAME_LABEL_GAP, ascent, block_height, line_height, line_pitch,
-  };
+  use plot_padding::{FRAME_LABEL_GAP, ascent, block_height, line_pitch};
   let axis_y = margin_top + plot_h;
   // `LabelStyle` overrides the frame/axes/title text's default size and
   // color; either half may be absent, in which case that property keeps
@@ -6524,58 +6522,7 @@ pub(crate) fn plot_labels_svg(
       style_attrs.push_str(" font-style=\"italic\"");
     }
     let title_pitch = line_pitch(fs / sf) * sf;
-    if let Some(frame) = &sl.frame {
-      // Box the title: the widest line plus Framed's 6pt margin per side,
-      // square-cornered like `Framed`'s default `RoundingRadius -> 0`.
-      let margin = 6.0 * sf;
-      let w = sl.max_line_chars() as f64 * fs * 0.47 + 2.0 * margin;
-      let lines = 1.0 + sl.extra_line_count() as f64;
-      let h =
-        line_height(fs / sf) * sf + (lines - 1.0) * title_pitch + 2.0 * margin;
-      let top = ty - ascent(fs / sf) * sf - margin;
-      // A title with inline pictures (a typeset integral, a fraction) is
-      // boxed around the pictures and text it lays out, centered on the
-      // line those segments are centered on.
-      let (w, h, top) = if sl.segments.is_empty() {
-        (w, h, top)
-      } else {
-        let widths = inline_segment_widths(&sl.segments, fs, sf);
-        let content_h = sl
-          .segments
-          .iter()
-          .filter_map(|seg| match seg {
-            crate::functions::chart::LabelSegment::Graphic { h, .. } => {
-              Some(h * sf)
-            }
-            crate::functions::chart::LabelSegment::Text(_) => None,
-          })
-          .fold(line_height(fs / sf) * sf, f64::max);
-        let mid =
-          ty + sl.extra_line_count() as f64 * title_pitch / 2.0 - fs * 0.3;
-        (
-          widths.iter().sum::<f64>() + 2.0 * margin,
-          content_h + 2.0 * margin,
-          mid - content_h / 2.0 - margin,
-        )
-      };
-      labels_svg.push_str(&format!(
-        "<rect x=\"{:.1}\" y=\"{top:.1}\" width=\"{w:.1}\" \
-           height=\"{h:.1}\" fill=\"{}\" \
-           stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
-        cx - w / 2.0,
-        frame
-          .background
-          .as_ref()
-          .map_or_else(|| "none".to_string(), |c| c.to_svg_rgb()),
-        frame.stroke.as_ref().map_or_else(
-          || crate::functions::graphics::theme()
-            .framed_border
-            .to_string(),
-          |c| c.to_svg_rgb()
-        ),
-        sf,
-      ));
-    }
+    labels_svg.push_str(&title_frame_svg(sl, cx, ty, fs, sf, title_pitch));
     // A `Column` title lines its rows up at one edge (the left one unless
     // it asks otherwise), the block as a whole centered over the plot;
     // every other title centers each line on its own.
@@ -6670,6 +6617,74 @@ fn inline_segment_widths(
     .collect()
 }
 
+/// The box a `Framed` `PlotLabel` draws around its text, empty for an
+/// unframed one: the widest line plus `Framed`'s 6pt margin per side,
+/// square-cornered like its default `RoundingRadius -> 0`. `cx` centers it,
+/// `ty` is the baseline of the first line, `fs` the font size and
+/// `title_pitch` the distance between lines, all in render units.
+fn title_frame_svg(
+  sl: &StyledLabel,
+  cx: f64,
+  ty: f64,
+  fs: f64,
+  sf: f64,
+  title_pitch: f64,
+) -> String {
+  let Some(frame) = &sl.frame else {
+    return String::new();
+  };
+  // Box the title: the widest line plus Framed's 6pt margin per side,
+  // square-cornered like `Framed`'s default `RoundingRadius -> 0`.
+  let margin = 6.0 * sf;
+  let w = sl.max_line_chars() as f64 * fs * 0.47 + 2.0 * margin;
+  let lines = 1.0 + sl.extra_line_count() as f64;
+  let h = plot_padding::line_height(fs / sf) * sf
+    + (lines - 1.0) * title_pitch
+    + 2.0 * margin;
+  let top = ty - plot_padding::ascent(fs / sf) * sf - margin;
+  // A title with inline pictures (a typeset integral, a fraction) is
+  // boxed around the pictures and text it lays out, centered on the
+  // line those segments are centered on.
+  let (w, h, top) = if sl.segments.is_empty() {
+    (w, h, top)
+  } else {
+    let widths = inline_segment_widths(&sl.segments, fs, sf);
+    let content_h = sl
+      .segments
+      .iter()
+      .filter_map(|seg| match seg {
+        crate::functions::chart::LabelSegment::Graphic { h, .. } => {
+          Some(h * sf)
+        }
+        crate::functions::chart::LabelSegment::Text(_) => None,
+      })
+      .fold(plot_padding::line_height(fs / sf) * sf, f64::max);
+    let mid = ty + sl.extra_line_count() as f64 * title_pitch / 2.0 - fs * 0.3;
+    (
+      widths.iter().sum::<f64>() + 2.0 * margin,
+      content_h + 2.0 * margin,
+      mid - content_h / 2.0 - margin,
+    )
+  };
+  format!(
+    "<rect x=\"{:.1}\" y=\"{top:.1}\" width=\"{w:.1}\" \
+         height=\"{h:.1}\" fill=\"{}\" \
+         stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
+    cx - w / 2.0,
+    frame
+      .background
+      .as_ref()
+      .map_or_else(|| "none".to_string(), |c| c.to_svg_rgb()),
+    frame.stroke.as_ref().map_or_else(
+      || crate::functions::graphics::theme()
+        .framed_border
+        .to_string(),
+      |c| c.to_svg_rgb()
+    ),
+    sf,
+  )
+}
+
 /// A chart's `PlotLabel` with its first line's baseline at `ty`, set at
 /// font size `fs` (render units) with `decimals` digits in its position: a
 /// title mixing text with typeset pictures (a stacked fraction) is laid
@@ -6686,25 +6701,28 @@ fn chart_title_svg(
   decimals: usize,
 ) -> String {
   let pitch = fs * 1.2;
+  // A `Framed` title is boxed the way a `Plot` boxes it, and like there
+  // the box stays inside the image when the room above the chart is tight.
+  let ty = if sl.frame.is_some() {
+    let top = ty - plot_padding::ascent(fs / sf) * sf - 6.0 * sf;
+    ty + (sf - top).max(0.0)
+  } else {
+    ty
+  };
+  let frame = title_frame_svg(sl, cx, ty, fs, sf, pitch);
   if !sl.segments.is_empty() {
     // Center the line on the band the tallest picture claims.
     let ty = ty + sl.extra_line_count() as f64 * pitch / 2.0;
-    return inline_segments_svg(
-      &sl.segments,
-      cx,
-      ty,
-      fs,
-      fill,
-      style_attrs,
-      sf,
-    );
+    return frame
+      + &inline_segments_svg(&sl.segments, cx, ty, fs, fill, style_attrs, sf);
   }
-  format!(
-    "<text x=\"{cx:.decimals$}\" y=\"{ty:.decimals$}\" text-anchor=\"middle\" \
+  frame
+    + &format!(
+      "<text x=\"{cx:.decimals$}\" y=\"{ty:.decimals$}\" text-anchor=\"middle\" \
        font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
        fill=\"{fill}\"{style_attrs}>{}</text>\n",
-    sl.svg_scaled_stacked(sf, cx, pitch)
-  )
+      sl.svg_scaled_stacked(sf, cx, pitch)
+    )
 }
 
 /// A title made of text runs and small inline pictures, laid out left to
@@ -12482,6 +12500,10 @@ pub(crate) fn generate_bar_svg(
   // plotting area, a strip for a `PlotLabel`.
   // Half a point above the plotting area (whose own `Scaled[0.05]`
   // headroom tops the tallest bar), more for value labels above the bars.
+  // A `Framed` title's box claims its margins on top of the title.
+  let title_frame_room = plot_label
+    .filter(|_| has_plot_label)
+    .map_or(0.0, plot_padding::title_frame_room);
   let top_margin = if let Some(t) = explicit_pad(3) {
     // A `PlotLabel` sits above an explicit padding (taking its room from
     // the plotting area) rather than being drawn off the top of the image.
@@ -12491,13 +12513,14 @@ pub(crate) fn generate_bar_svg(
         * title_font_pt
         * sf
         + axes_label_y.map_or(0.0, |_| 1.2 * axes_font_pt[1] * sf)
+        + title_frame_room * sf
     } else {
       0.0
     };
     (t + title_room).round() as i32
   } else {
     (if has_plot_label {
-      14.0 * title_k * sf
+      (14.0 * title_k + title_frame_room) * sf
     } else if has_value_labels {
       // A tilted label over the tallest bar rises by its vertical extent.
       let tilted_rise = if bar_label_placement == BarLabelPlacement::Above {
@@ -13620,7 +13643,8 @@ pub(crate) fn generate_bar_svg(
           y_axes_font * 1.2
         } else {
           0.0
-        };
+        }
+        - plot_padding::title_frame_room(sl) / 2.0 * sf;
       let fs = title_font_size;
       // A stacked title grows upwards: its last line stays where a one-line
       // title would sit, so whatever shares the top margin below it (the y
@@ -14174,13 +14198,17 @@ pub(crate) fn generate_horizontal_bar_svg(
     let fill = if bar_layout.element == BarElement::Rectangle {
       format!("rgb({r},{g},{b})")
     } else {
-      let id = format!("wxhbar{}", gradients.len());
-      gradients.push(bar_element_gradient(
-        &id,
-        bar_layout.element,
-        (r, g, b),
-        true,
-      ));
+      let id = bar_element_gradient_id(bar_layout.element, (r, g, b), true);
+      if !gradients
+        .iter()
+        .any(|d| d.contains(&format!("id=\"{id}\"")))
+      {
+        gradients.push(bar_element_gradient(
+          bar_layout.element,
+          (r, g, b),
+          true,
+        ));
+      }
       format!("url(#{id})")
     };
     svg.push_str(&format!(
@@ -14622,8 +14650,13 @@ pub(crate) fn generate_bubble_chart_svg(
     axes_label.as_ref().is_some_and(|(x, _)| !x.is_empty());
   let has_plot_label = plot_label.is_some_and(|sl| !sl.text.is_empty());
 
+  // A `Framed` title's box claims its margins on top of the title.
+  let title_frame_room = plot_label
+    .filter(|_| has_plot_label)
+    .map_or(0.0, plot_padding::title_frame_room);
   let top_margin = if has_plot_label { 35 * s } else { 10 * s }
-    + plot_label_extra_lines(plot_label) as i32 * 20 * s;
+    + plot_label_extra_lines(plot_label) as i32 * 20 * s
+    + (title_frame_room * sf).round() as i32;
   let bottom_extra = if has_x_axis_label { 24.0 * sf } else { 0.0 };
   let x_label_area = 40 * RESOLUTION_SCALE + bottom_extra as u32;
   let y_label_area = 65 * RESOLUTION_SCALE;
@@ -15004,7 +15037,9 @@ pub(crate) fn generate_bubble_chart_svg(
       && !sl.text.is_empty()
     {
       let cx = plot_x0 + plot_w / 2.0;
-      let ty = margin_top - title_font_size * 0.5;
+      let ty = margin_top
+        - title_font_size * 0.5
+        - plot_padding::title_frame_room(sl) / 2.0 * sf;
       let fs = sl.font_size.map_or(title_font_size, |f| f * sf);
       // A stacked title grows upwards: its last line stays where a one-line
       // title would sit, so whatever shares the top margin below it (the y
@@ -16293,7 +16328,10 @@ pub(crate) fn generate_histogram_svg(
     plot_padding::block_height(
       1 + plot_label_extra_lines(opts.plot_label.as_ref()),
       title_font,
-    )
+    ) + opts
+      .plot_label
+      .as_ref()
+      .map_or(0.0, plot_padding::title_frame_room)
   } else {
     0.0
   };
@@ -16780,10 +16818,12 @@ pub(crate) fn generate_histogram_svg(
     {
       let cx = plot_x0 + plot_w / 2.0;
       let fs = sl.font_size.map_or(title_font_size, |f| f * sf);
-      // The title's (last) line sits at the bottom of its band.
+      // The title's (last) line sits at the bottom of its band, above the
+      // bottom margin and stroke of a `Framed` title's box.
       let ty = top_margin as f64
         - below_title * sf
-        - plot_padding::descent(fs / sf) * sf;
+        - plot_padding::descent(fs / sf) * sf
+        - plot_padding::title_frame_room(sl) / 2.0 * sf;
       // A stacked title grows upwards: its last line stays where a one-line
       // title would sit, so whatever shares the top margin below it (the y
       // `AxesLabel`) is not written over.
@@ -17035,7 +17075,6 @@ pub(crate) fn restyle_bar_rects(
   let mut out = String::with_capacity(buf.len());
   let mut defs = String::new();
   let mut rest = buf.as_str();
-  let mut idx = 0usize;
   while let Some(start) = rest.find("<rect ") {
     let Some(len) = rest[start..].find("/>") else {
       break;
@@ -17065,14 +17104,12 @@ pub(crate) fn restyle_bar_rects(
         ((rgb >> 8) & 0xFF) as f64,
         (rgb & 0xFF) as f64,
       );
-      defs.push_str(&bar_element_gradient(
-        &format!("wxbar{idx}"),
-        element,
-        (c.0 as u8, c.1 as u8, c.2 as u8),
-        false,
-      ));
-      tag.replace_range(fs..fs + 14, &format!("fill=\"url(#wxbar{idx})\""));
-      idx += 1;
+      let rgb = (c.0 as u8, c.1 as u8, c.2 as u8);
+      let id = bar_element_gradient_id(element, rgb, false);
+      if !defs.contains(&format!("id=\"{id}\"")) {
+        defs.push_str(&bar_element_gradient(element, rgb, false));
+      }
+      tag.replace_range(fs..fs + 14, &format!("fill=\"url(#{id})\""));
     }
     out.push_str(&tag);
   }
@@ -17086,16 +17123,35 @@ pub(crate) fn restyle_bar_rects(
   *buf = out;
 }
 
-/// The `<linearGradient>` that shades a bar drawn by a named
-/// `ChartElementFunction` (`element`) in the bar's color `rgb`, with the id
-/// `id`. The shading runs across the bar's thickness: left to right on a
-/// vertical bar, top to bottom on a horizontal (`across_height`) one.
-pub(crate) fn bar_element_gradient(
-  id: &str,
+/// The id of the `<linearGradient>` [`bar_element_gradient`] defines. It is
+/// derived from everything the gradient depends on, so charts combined into
+/// one picture (a `Grid` of histograms) never resolve a bar to another
+/// chart's gradient of the same position but a different color.
+pub(crate) fn bar_element_gradient_id(
   element: BarElement,
   (r, g, b): (u8, u8, u8),
   across_height: bool,
 ) -> String {
+  let kind = match element {
+    BarElement::Rectangle => "r",
+    BarElement::FadingRectangle => "f",
+    BarElement::GlassRectangle => "g",
+  };
+  let dir = if across_height { "h" } else { "v" };
+  format!("wxbar{kind}{dir}{r:02X}{g:02X}{b:02X}")
+}
+
+/// The `<linearGradient>` that shades a bar drawn by a named
+/// `ChartElementFunction` (`element`) in the bar's color `rgb`, with the id
+/// [`bar_element_gradient_id`] gives. The shading runs across the bar's
+/// thickness: left to right on a vertical bar, top to bottom on a horizontal
+/// (`across_height`) one.
+pub(crate) fn bar_element_gradient(
+  element: BarElement,
+  (r, g, b): (u8, u8, u8),
+  across_height: bool,
+) -> String {
+  let id = bar_element_gradient_id(element, (r, g, b), across_height);
   // Blend the color toward white (t > 0) or black (t < 0).
   let tint = |t: f64| {
     let ch = |v: u8| {
