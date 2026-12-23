@@ -15669,3 +15669,10 @@ LaplaceTransform[t BesselJ[0, t], t, s]
 The principal value does not exist. Both report `NIntegrate::ncvb`, but the
 meaningless estimate returned with it differs (Wolfram about `2.29*^158`,
 Woxi about `2490`).
+
+## Escaped spaces beside operators in inline box notation
+
+Not verified against `wolframscript`. In a string, Woxi reads the escaped
+space of `"\!\(a\ +\ b\)"` as a plain space, so the box renderer cannot tell
+it from the insignificant space of `"\!\(a + b\)"` and drops both. The front
+end is expected to keep the escaped one as extra room.

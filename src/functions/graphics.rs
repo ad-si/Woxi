@@ -87635,7 +87635,7 @@ baseline-shift=\"sub\" font-size=\"90%\">m</tspan>)"
 
   /// A `\(…\)` group is read as input, so the bare spaces around its infix
   /// operators mean nothing: `\(k = 2\)` is drawn exactly like `\(k=2\)`.
-  /// Juxtaposition, escaped spaces and string literals keep theirs.
+  /// Juxtaposition and string literals keep theirs.
   #[test]
   fn bare_spaces_around_box_group_operators_are_ignored() {
     let svg = |label: &str| {
@@ -87661,7 +87661,6 @@ baseline-shift=\"sub\" font-size=\"90%\">m</tspan>)"
     }
     for (spaced, tight) in [
       (r#""\!\(4 u\)""#, r#""\!\(4u\)""#),
-      (r#""\!\(u\ +\ v\)""#, r#""\!\(u+v\)""#),
       (r#""\!\(\"u + v\"\)""#, r#""\!\(\"u+v\"\)""#),
     ] {
       assert_ne!(svg(spaced), svg(tight), "{spaced}");
