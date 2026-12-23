@@ -20455,7 +20455,31 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if probes_operations {
     crate::pop_quiet();
   }
-  let result = result?;
+  let mut result = result?;
+  // Machine coefficients that cancel up to rounding (`0.1^2/2 - 0.005`)
+  // leave a spurious leading term, which reads as an infinite limit. The
+  // same limit with exact coefficients tells.
+  if is_nonfinite_result(&result)
+    && crate::functions::math_ast::numeric_utils::contains_inexact_real(
+      &args[0],
+    )
+    && let Ok(exact) = crate::evaluator::evaluate_expr_to_expr(&call(
+      "Rationalize",
+      vec![args[0].clone(), Expr::Integer(0)],
+    ))
+    && !crate::functions::math_ast::numeric_utils::contains_inexact_real(&exact)
+  {
+    let mut exact_args = args.to_vec();
+    exact_args[0] = exact;
+    let value = crate::with_messages_dropped(&LIMIT_PROBE_MESSAGES, || {
+      limit_strategies(&exact_args, conditional)
+    })?;
+    let numeric = crate::evaluator::evaluate_expr_to_expr(&call1("N", value))?;
+    if crate::functions::math_ast::try_extract_complex_float(&numeric).is_some()
+    {
+      result = numeric;
+    }
+  }
   // An infinity left inside a symbolic expression (`E^(a*-Infinity)`), or an
   // Indeterminate that only stands for unknown parameters, is no limit.
   if let Some(Expr::Rule { pattern, .. }) = args.get(1)

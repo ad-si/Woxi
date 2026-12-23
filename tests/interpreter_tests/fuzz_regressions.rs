@@ -8232,3 +8232,46 @@ mod issue_4213_the_machine_complex_zero {
     );
   }
 }
+
+mod issue_4214_limits_with_inexact_complex_coefficients {
+  use super::*;
+
+  // Inexact complex coefficients that cancel to `0. + 0.*I` are no leading term.
+  // The values that differ in the last digit from Wolfram are left out.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Limit[(Exp[0.3 I w] (1 - 0.3 I w) - 1)/w^2, w -> 0]",
+        "0.045",
+      ),
+      (
+        "Limit[(Exp[3/10 I w] (1 - 3/10 I w) - 1)/w^2, w -> 0]",
+        "9/200",
+      ),
+      ("Limit[(Exp[0.3 I w] - 1)/w, w -> 0]", "0. + 0.3*I"),
+      ("Limit[(Exp[0.3 w] (1 - 0.3 w) - 1)/w^2, w -> 0]", "-0.045"),
+      ("Limit[(1 - Cos[0.3 w])/w^2, w -> 0]", "0.045"),
+      ("Limit[(Sin[0.3 w] - 0.3 w)/w^3, w -> 0]", "-0.0045"),
+      ("Limit[(Exp[0.3 I w] - 1)/w^2, w -> 0]", "Indeterminate"),
+      (
+        "Limit[(Exp[(0.3 + 0.2 I) w] (1 - (0.3 + 0.2 I) w) - 1)/w^2, w -> 0]",
+        "-0.024999999999999994 - 0.06*I",
+      ),
+      (
+        "Limit[(Exp[0.3 I w] (1 - 0.3 I w) - 1)/(2. I w^2), w -> 0]",
+        "0. - 0.0225*I",
+      ),
+      ("Limit[(Exp[0.3 I w] (1 - 0.3 I w) - 1)/w, w -> 0]", "0."),
+      (
+        "Limit[(Sinh[1.7 I w] - 1.7 I w)/w^3, w -> 0]",
+        "0. - 0.8188333333333333*I",
+      ),
+      ("Limit[1.5/w, w -> 0]", "Indeterminate"),
+      ("Limit[(1.5 I)/w^2, w -> 0]", "DirectedInfinity[I]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

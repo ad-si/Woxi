@@ -190,6 +190,12 @@ fn is_zero(e: &Expr) -> bool {
   if collect_additive_terms(e).len() < 2 {
     return false;
   }
+  // `0. + 0.*I`, what a cancelled inexact complex coefficient leaves.
+  if let Some((re, im)) =
+    crate::functions::math_ast::numeric_utils::machine_complex_parts(e)
+  {
+    return re == 0.0 && im == 0.0;
+  }
   if let Some(v) = try_eval_to_f64(e) {
     // `2 Log[2] - Log[4]` has no algebraic cancellation.
     return v.abs() <= 1e-9
