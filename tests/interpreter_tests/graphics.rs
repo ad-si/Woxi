@@ -15376,6 +15376,48 @@ mod plot3d {
       assert!(wide.contains("charge (C per mol)"), "{wide}");
     }
 
+    /// A table cell holding a `Row` with a separator, whose items are
+    /// tooltips around styled entities, also wraps to the width of its
+    /// pane: the row breaks into several lines instead of running past
+    /// the pane's right edge.
+    #[test]
+    fn pane_wraps_separated_row_of_tooltips_in_a_table() {
+      clear_state();
+      for (items, options) in [
+        (
+          "Table[Tooltip[Style[\"Item\" <> ToString[i], Magenta], i], {i, 20}]",
+          "",
+        ),
+        (
+          "Tooltip[Style[#, Magenta], #] & /@ Take[CountryData[], 20]",
+          "",
+        ),
+        // Smaller text takes less room, so its lines hold more items.
+        (
+          "Tooltip[Style[#, Magenta], #] & /@ Take[CountryData[], 40]",
+          ", BaseStyle -> {\"Small\"}",
+        ),
+      ] {
+        let code = format!(
+          "Pane[Grid[{{{{Row[{items}, \" | \"]}}}}{options}], {{300, 200}}]"
+        );
+        let svg = export_svg(&code);
+        // One nested picture per line of the wrapped row.
+        let lines = svg.matches("<svg x=\"6.0\" y=\"").count();
+        assert!(lines >= 3, "{code}: {lines} lines: {svg}");
+        for line in svg.split("<svg x=\"6.0\" y=\"").skip(1) {
+          let w: f64 = line
+            .split(" width=\"")
+            .nth(1)
+            .and_then(|t| t.split('"').next())
+            .and_then(|t| t.parse().ok())
+            .unwrap();
+          assert!(w <= 300.0, "{code}: a line {w} wide: {svg}");
+        }
+        assert!(!svg.contains("Entity"), "{code}: {svg}");
+      }
+    }
+
     /// A width alone (`Pane[table, w]`) also wraps the text of a table
     /// wider than the pane, both in an export and in the picture a
     /// notebook shows. The wrapped lines are flush left inside their cell

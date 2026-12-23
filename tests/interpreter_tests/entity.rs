@@ -1319,6 +1319,61 @@ mod country_data_tests {
   }
 
   #[test]
+  fn country_data_international_organizations() {
+    clear_state();
+    // The organizations a country is a member of, as strings.
+    assert_eq!(
+      interpret(
+        "SubsetQ[CountryData[\"France\", \"InternationalOrganizations\"], \
+         {\"EU\", \"NATO\", \"UN\", \"GroupOf7\"}]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "Union[StringQ /@ \
+         Entity[\"Country\", \"Japan\"][\"InternationalOrganizations\"]]"
+      )
+      .unwrap(),
+      "{True}"
+    );
+    // Observers and partners are no members: France only observes the OAS.
+    assert_eq!(
+      interpret(
+        "MemberQ[CountryData[\"France\", \"InternationalOrganizations\"], \
+         \"OAS\"]"
+      )
+      .unwrap(),
+      "False"
+    );
+    // Each organization appears once.
+    assert_eq!(
+      interpret(
+        "DuplicateFreeQ /@ \
+         {CountryData[\"Afghanistan\", \"InternationalOrganizations\"], \
+          CountryData[\"Germany\", \"InternationalOrganizations\"]}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+    // Membership tests across all countries, as in a Venn-style comparison.
+    assert_eq!(
+      interpret(
+        "Length[Select[CountryData[], \
+         MemberQ[CountryData[#, \"InternationalOrganizations\"], \"EU\"] &]]"
+      )
+      .unwrap(),
+      "27"
+    );
+    assert_eq!(
+      interpret("CountryData[\"Reunion\", \"InternationalOrganizations\"]")
+        .unwrap(),
+      "Missing[NotAvailable, InternationalOrganizations]"
+    );
+  }
+
+  #[test]
   fn country_data_flags_have_their_own_shape_and_colors() {
     clear_state();
     // Flags keep their proportions: the US flag is wider than tall,
@@ -1439,6 +1494,52 @@ mod entity_display_name_tests {
       )
       .unwrap(),
       r#"TemplateBox[{"\"smoky breakfast\"", RowBox[{"Entity", "[", RowBox[{"\"TeaBlend\"", ",", "\"SmokyBreakfast\""}], "]"}], "\"Entity[\\\"TeaBlend\\\", \\\"SmokyBreakfast\\\"]\"", "\"tea blend\""}, "Entity"]"#
+    );
+  }
+
+  #[test]
+  fn country_entity_typesets_as_its_common_name() {
+    clear_state();
+    // A country is labeled with its common name without any notebook
+    // having shown it before.
+    assert_eq!(
+      interpret(
+        r#"ToString[ToBoxes[Entity["Country", "UnitedStates"]], InputForm]"#
+      )
+      .unwrap(),
+      r#"TemplateBox[{"\"United States\"", RowBox[{"Entity", "[", RowBox[{"\"Country\"", ",", "\"UnitedStates\""}], "]"}], "\"Entity[\\\"Country\\\", \\\"UnitedStates\\\"]\"", "\"country\""}, "Entity"]"#
+    );
+    // As do the entities CountryData lists.
+    assert_eq!(
+      interpret(r#"ToBoxes[Style[First[CountryData[]], Red]][[1, 2]]"#)
+        .unwrap(),
+      "Entity"
+    );
+    // An unknown country keeps its source boxes.
+    assert_eq!(
+      interpret(r#"Head[ToBoxes[Entity["Country", "NoSuchLand"]]]"#).unwrap(),
+      "RowBox"
+    );
+  }
+
+  #[test]
+  fn country_entity_draws_as_its_name_inside_styles_and_rows() {
+    clear_state();
+    // A styled country in a row of a grid shows its name, not its
+    // `Entity[…]` source, and is measured by that name.
+    assert_eq!(
+      interpret(
+        r#"svg = ExportString[Grid[{{Row[{Style[Entity["Country", "Peru"], Red], Entity["Country", "Chile"]}, " | "]}}], "SVG"]; {StringContainsQ[svg, ">Peru<"], StringContainsQ[svg, " | Chile<"], StringContainsQ[svg, "Entity"]}"#
+      )
+      .unwrap(),
+      "{True, True, False}"
+    );
+    assert_eq!(
+      interpret(
+        r#"ToExpression[First[StringCases[ExportString[Style[Entity["Country", "Peru"], Red], "SVG"], "<svg width=\"" ~~ w : DigitCharacter .. ~~ "\"" :> w]]] < 60"#
+      )
+      .unwrap(),
+      "True"
     );
   }
 
