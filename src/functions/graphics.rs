@@ -14832,9 +14832,12 @@ pub(crate) fn locator_markers(args: &[Expr]) -> Vec<LocatorMark> {
   // The appearance graphic, pre-rendered at its own ImageSize. `Automatic`
   // (or no appearance) uses the default crosshair marker; `None` hides the
   // marker entirely.
-  let appearance = args
-    .get(1)
-    .filter(|a| !matches!(a, Expr::Identifier(s) if s == "Automatic"));
+  // Options (`Background -> Yellow`, `LocatorRegion -> …`) follow the
+  // position directly when no appearance is given; they are not one.
+  let appearance = args.get(1).filter(|a| {
+    !matches!(a, Expr::Identifier(s) if s == "Automatic")
+      && !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+  });
   if appearance.is_some_and(|a| matches!(a, Expr::Identifier(s) if s == "None"))
   {
     crate::truncate_captured_graphics(captured);

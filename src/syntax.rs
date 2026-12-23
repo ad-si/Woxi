@@ -16206,6 +16206,31 @@ fn flatten_times_recursive(expr: &Expr, out: &mut Vec<Expr>) {
 }
 
 /// Check if an expression tree contains any Expr::String nodes.
+/// Whether `expr` has a part that OutputForm displays differently from
+/// InputForm by dropping or replacing its head (`Style[x, …]` shows as `x`,
+/// `BaseForm[n, b]` as the digits in base `b`).
+fn contains_output_unwrapped_head(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && matches!(
+          name.as_str(),
+          "Style"
+            | "BaseForm"
+            | "FullForm"
+            | "CForm"
+            | "TeXForm"
+            | "FortranForm"
+        ) =>
+    {
+      true
+    }
+    _ => expr_children(expr)
+      .into_iter()
+      .any(contains_output_unwrapped_head),
+  }
+}
+
 fn contains_string(expr: &Expr) -> bool {
   match expr {
     Expr::String(_) => true,
@@ -17984,7 +18009,11 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
       // When the product contains a string literal, render factor-by-factor
       // with input_form so the string is quoted (expr_to_output / format_expr
       // would mis-quote embedded strings).
-      let needs_input_form = args.iter().any(contains_string);
+      // So does a factor that OutputForm displays as something else
+      // (`Style[a, Red]` shows as `a`): InputForm keeps it as written.
+      let needs_input_form = args
+        .iter()
+        .any(|a| contains_string(a) || contains_output_unwrapped_head(a));
       if needs_input_form {
         // A negative-exponent factor still moves to a denominator — a string
         // among the factors only changes how each factor is written, not the
@@ -18022,7 +18051,12 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
               }
             })
             .collect();
-          format!("-{}", rest.join("*"))
+          // `-(a*b)`, as for a product without strings.
+          if rest.len() > 1 {
+            format!("-({})", rest.join("*"))
+          } else {
+            format!("-{}", rest.join("*"))
+          }
         } else {
           let parts: Vec<String> = args.iter().map(|a| {
             let s = expr_to_input_form(a);
