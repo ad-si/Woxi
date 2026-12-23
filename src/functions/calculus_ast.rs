@@ -29443,7 +29443,7 @@ fn boole_exact_measure_with_crossings(
   // integral, made a 3D ball's volume take seconds.
   let algebraic = compiled
     .as_ref()
-    .and_then(|_| quadratic_comparison_roots(cond, var_name, lo, hi));
+    .and_then(|c| quadratic_comparison_roots(c, lo, hi));
   let pred = |v: f64| -> Option<bool> {
     if let Some(c) = &compiled
       && let Some(b) = c.eval(v)
@@ -29595,86 +29595,87 @@ fn scan_crossings(
   Some(crossings)
 }
 
+/// The coefficients `[c0, c1, c2]` of a compiled expression in one variable
+/// that is a polynomial of degree at most 2 as written; `None` for any
+/// other expression.
+fn quadratic_coefficients(
+  node: &crate::functions::polynomial_ast::solve::NumNode,
+) -> Option<[f64; 3]> {
+  use crate::functions::polynomial_ast::solve::NumNode;
+  let product = |a: [f64; 3], b: [f64; 3]| -> Option<[f64; 3]> {
+    let cubic = a[1] * b[2] + a[2] * b[1];
+    let quartic = a[2] * b[2];
+    (cubic == 0.0 && quartic == 0.0).then(|| {
+      [
+        a[0] * b[0],
+        a[0] * b[1] + a[1] * b[0],
+        a[0] * b[2] + a[1] * b[1] + a[2] * b[0],
+      ]
+    })
+  };
+  let constant = |c: [f64; 3]| (c[1] == 0.0 && c[2] == 0.0).then_some(c[0]);
+  match node {
+    NumNode::Const(c) => Some([*c, 0.0, 0.0]),
+    NumNode::Var(_) => Some([0.0, 1.0, 0.0]),
+    NumNode::Neg(a) => Some(quadratic_coefficients(a)?.map(|c| -c)),
+    NumNode::Add(terms) => terms.iter().try_fold([0.0; 3], |acc, t| {
+      let c = quadratic_coefficients(t)?;
+      Some(std::array::from_fn(|k| acc[k] + c[k]))
+    }),
+    NumNode::Sub(a, b) => {
+      let (a, b) = (quadratic_coefficients(a)?, quadratic_coefficients(b)?);
+      Some(std::array::from_fn(|k| a[k] - b[k]))
+    }
+    NumNode::Mul(factors) => {
+      factors.iter().try_fold([1.0, 0.0, 0.0], |acc, f| {
+        product(acc, quadratic_coefficients(f)?)
+      })
+    }
+    NumNode::Div(a, b) => {
+      let divisor = constant(quadratic_coefficients(b)?)?;
+      Some(quadratic_coefficients(a)?.map(|c| c / divisor))
+    }
+    NumNode::Pow(base, exponent) => {
+      let exponent = constant(quadratic_coefficients(exponent)?)?;
+      let base = quadratic_coefficients(base)?;
+      if let Some(b) = constant(base) {
+        Some([b.powf(exponent), 0.0, 0.0])
+      } else if exponent == 1.0 {
+        Some(base)
+      } else if exponent == 2.0 {
+        product(base, base)
+      } else {
+        None
+      }
+    }
+    _ => None,
+  }
+}
+
 /// The real roots in `(lo, hi)` of `lhs - rhs` for every elementary
-/// comparison of the region condition `cond`, when each difference is a
-/// polynomial of degree at most 2 in `var` with machine coefficients; the
-/// condition can only change truth value at those points. `None` for any
-/// other condition (a higher degree, a transcendental function, a
-/// symbolic parameter), which is left to the scan.
+/// comparison of a compiled region condition, when each difference is a
+/// polynomial of degree at most 2 with machine coefficients; the condition
+/// can only change truth value at those points. `None` for any other
+/// condition (a higher degree, a transcendental function), which is left to
+/// the scan.
 fn quadratic_comparison_roots(
-  cond: &Expr,
-  var: &str,
+  cond: &CompiledCondition,
   lo: f64,
   hi: f64,
 ) -> Option<Vec<f64>> {
-  fn links<'a>(cond: &'a Expr, out: &mut Vec<(&'a Expr, &'a Expr)>) -> bool {
-    match cond {
-      Expr::Identifier(s) if s == "True" || s == "False" => true,
-      Expr::Comparison { operands, .. } => {
-        out.extend(operands.windows(2).map(|w| (&w[0], &w[1])));
-        true
-      }
-      Expr::BinaryOp {
-        op: BinaryOperator::And | BinaryOperator::Or,
-        left,
-        right,
-      } => links(left, out) && links(right, out),
-      Expr::UnaryOp {
-        op: UnaryOperator::Not,
-        operand,
-      } => links(operand, out),
-      Expr::FunctionCall { name, args } => match name.as_str() {
-        "And" | "Or" | "Not" => args.iter().all(|a| links(a, out)),
-        "Less" | "LessEqual" | "Greater" | "GreaterEqual" | "Equal"
-        | "Unequal"
-          if args.len() >= 2 =>
-        {
-          out.extend(args.windows(2).map(|w| (&w[0], &w[1])));
-          true
-        }
-        _ => false,
-      },
-      _ => false,
-    }
-  }
   let mut pairs = Vec::new();
-  if !links(cond, &mut pairs) {
-    return None;
-  }
-  let vars = [var.to_string()];
+  cond.collect_links(&mut pairs);
   let mut roots = Vec::new();
   for (lhs, rhs) in pairs {
-    let g = call(
-      "Plus",
-      vec![
-        lhs.clone(),
-        call("Times", vec![Expr::Integer(-1), rhs.clone()]),
-      ],
-    );
-    if !crate::functions::polynomial_ast::expr_contains_identifier(&g, var) {
-      continue;
-    }
-    if !crate::functions::polynomial_ast::is_polynomial(&g, var)
-      || !matches!(
-        crate::functions::polynomial_ast::max_power_int(&g, var),
-        Some(1 | 2)
-      )
-    {
+    let (l, r) = (quadratic_coefficients(lhs)?, quadratic_coefficients(rhs)?);
+    let [c0, c1, c2]: [f64; 3] = std::array::from_fn(|k| l[k] - r[k]);
+    if !(c0.is_finite() && c1.is_finite() && c2.is_finite()) {
       return None;
     }
-    let node =
-      crate::functions::polynomial_ast::solve::compile_numeric(&g, &vars)?;
-    let f = |v: f64| node.eval(&[v]);
-    // Coefficients of c0 + c1 v + c2 v^2 from three samples.
-    let (fm, f0, fp) = (f(-1.0), f(0.0), f(1.0));
-    if !(fm.is_finite() && f0.is_finite() && fp.is_finite()) {
-      return None;
-    }
-    let (c0, c1, c2) = (f0, (fp - fm) / 2.0, f64::midpoint(fp, fm) - f0);
-    let mut candidates = Vec::with_capacity(2);
+    let mut candidates = [None; 2];
     if c2 == 0.0 {
       if c1 != 0.0 {
-        candidates.push(-c0 / c1);
+        candidates[0] = Some(-c0 / c1);
       }
     } else {
       let disc = c1 * c1 - 4.0 * c2 * c0;
@@ -29682,21 +29683,24 @@ fn quadratic_comparison_roots(
         // The cancellation-free pair of quadratic roots.
         let sign = if c1 < 0.0 { -1.0 } else { 1.0 };
         let q = -0.5 * (c1 + sign * disc.sqrt());
-        candidates.push(q / c2);
+        candidates[0] = Some(q / c2);
         if q != 0.0 {
-          candidates.push(c0 / q);
+          candidates[1] = Some(c0 / q);
         }
       }
     }
-    for mut r in candidates {
+    for mut r in candidates.into_iter().flatten() {
       // Polish against the compiled difference itself.
       for _ in 0..3 {
         let d = c1 + 2.0 * c2 * r;
-        let step = f(r) / d;
+        let step = (lhs.eval(&[r]) - rhs.eval(&[r])) / d;
         if d == 0.0 || !step.is_finite() {
           break;
         }
         r -= step;
+        if step.abs() <= f64::EPSILON * r.abs() {
+          break;
+        }
       }
       if r.is_finite() && r > lo && r < hi {
         roots.push(r);
@@ -29865,6 +29869,29 @@ impl CompiledCondition {
         for (k, op) in ops.iter().enumerate() {
           out.push(compare_f64(*op, values[k], values[k + 1]).unwrap_or(false));
         }
+      }
+    }
+  }
+
+  /// The two sides of every elementary comparison, in the order of
+  /// [`Self::atoms`].
+  fn collect_links<'a>(
+    &'a self,
+    out: &mut Vec<(
+      &'a crate::functions::polynomial_ast::solve::NumNode,
+      &'a crate::functions::polynomial_ast::solve::NumNode,
+    )>,
+  ) {
+    match self {
+      CompiledCondition::Const(_) => {}
+      CompiledCondition::Not(c) => c.collect_links(out),
+      CompiledCondition::And(cs) | CompiledCondition::Or(cs) => {
+        for c in cs {
+          c.collect_links(out);
+        }
+      }
+      CompiledCondition::Compare(sides, _) => {
+        out.extend(sides.windows(2).map(|w| (&w[0], &w[1])));
       }
     }
   }
