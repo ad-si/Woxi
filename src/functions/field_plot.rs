@@ -714,7 +714,7 @@ impl DensityContourOptions {
   /// The parts of the default contour line look that a contour `style`
   /// leaves unset, spelled out ahead of it in the plot's primitives so the
   /// lines keep that look once `plot[[1]]` is drawn in another `Graphics`:
-  /// black, translucent over shading, unless the style gives a color.
+  /// translucent black, unless the style gives a color.
   fn contour_default_directives(
     &self,
     style: Option<&crate::functions::plot::SeriesStyle>,
@@ -723,7 +723,7 @@ impl DensityContourOptions {
       return Vec::new();
     }
     let mut defaults = vec![call1("GrayLevel", Expr::Integer(0))];
-    if self.contour_shading && style.is_none_or(|s| s.opacity.is_none()) {
+    if style.is_none_or(|s| s.opacity.is_none()) {
       defaults.push(call1("Opacity", Expr::Real(CONTOUR_LINE_OPACITY)));
     }
     defaults
@@ -1352,8 +1352,7 @@ impl DensityContourOptions {
 
   /// The stroke color, weight and extra SVG attributes (its opacity) of
   /// the contour lines: whatever `ContourStyle` asked for, otherwise WL's
-  /// default `Directive[GrayLevel[0], Opacity[0.5]]` at 1 point (opaque
-  /// without shading).
+  /// default `Directive[GrayLevel[0], Opacity[0.5]]` at 1 point.
   ///
   /// `render_contour_lines_styled` scales its weight by
   /// `render_width / 1000`, so a thickness given in display pixels
@@ -1448,18 +1447,11 @@ impl DensityContourOptions {
         String::new()
       }
     };
-    // Over shading the default line is translucent; on a blank plot
-    // (`ContourShading -> False`) it is solid black.
-    let default_opacity = if self.contour_shading {
-      CONTOUR_LINE_OPACITY
-    } else {
-      1.0
-    };
     let Some(style) = style else {
       return (
         CONTOUR_LINE_COLOR.to_string(),
         points(CONTOUR_LINE_WEIGHT),
-        opacity_attr(default_opacity),
+        opacity_attr(CONTOUR_LINE_OPACITY),
       );
     };
     let color = style.color.map_or_else(
@@ -1471,7 +1463,7 @@ impl DensityContourOptions {
     let opacity = style.opacity.unwrap_or(if style.color.is_some() {
       1.0
     } else {
-      default_opacity
+      CONTOUR_LINE_OPACITY
     });
     // `Dashed`/`Dashing[…]` in the style dashes the lines.
     let dashes = contour_dash_attr(
@@ -5723,16 +5715,20 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   // `Contours -> n` spaces its levels, and the band colors between them,
-  // over every sampled value: the outlier fence of the automatic range
-  // would drop a genuine minority of values (the inlet ramp of a field
-  // saturated over most of the domain), leaving it without levels or
-  // shading.
+  // over the automatic range Wolfram gives the sampled values (see
+  // `outlier_clipped_extent`): a far outlying tail is cut off, while the
+  // values of a field saturated over most of the domain (whose quantiles
+  // coincide) all count.
   // An explicit `PlotRange -> {zmin, zmax}` fixes the range instead: the
   // levels and band colors span it, and the values beyond it are left
   // blank (the default `ClippingStyle -> None`).
   let range_of = |values: &[f64]| match (opts.value_range, &opts.contours) {
     (Some(range), _) => range,
-    (None, ContourSpec::Count(_)) => full_value_range(values),
+    (None, ContourSpec::Count(_)) => crate::functions::plot::list_value_extent(
+      values.iter().copied(),
+      opts.full_value_range,
+    )
+    .unwrap_or((f64::INFINITY, f64::NEG_INFINITY)),
     (None, _) => opts.sampled_range(values),
   };
   let (v_min, v_max) = range_of(&samples);

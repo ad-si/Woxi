@@ -41997,10 +41997,93 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "ContourPlot[x y, {x, 0, 4}, {y, 0, 4}, ContourShading -> False]",
       );
       assert!(
-        bare
-          .contains("stroke=\"#000000\" stroke-width=\"10.0\" stroke-linecap"),
+        bare.contains(
+          "stroke=\"#000000\" stroke-width=\"10.0\" stroke-opacity=\"0.5\""
+        ),
         "unshaded contour stroke changed"
       );
+    }
+
+    /// Regression: `Contours -> n` spread its levels over every sampled
+    /// value, so a long outlying tail took nearly all of them. Wolfram
+    /// spaces them over the automatic range, which cuts the tail off:
+    /// `-Exp[x]` over 0..10 gets levels down to about -9500, not -22000.
+    #[test]
+    fn contour_count_levels_span_the_outlier_clipped_range() {
+      clear_state();
+      let positions = |range: &str| {
+        interpret(&format!(
+          "xs = Flatten[Cases[Normal[ContourPlot[-Exp[x], {{x, 0, 10}}, \
+           {{y, 0, 1}}, Contours -> 20{range}]], Line[p_] :> p[[1, 1]], \
+           Infinity]]; {{Length[xs], Max[xs] < 9.2}}"
+        ))
+        .unwrap()
+      };
+      assert_eq!(positions(""), "{20, True}");
+      assert_eq!(positions(", PlotRange -> All"), "{20, False}");
+    }
+
+    /// Regression: `PlotRange -> {0, Automatic}` was ignored by the
+    /// height-field plots, whose box still reached down to the lowest value.
+    #[test]
+    fn height_plots_take_a_half_open_plot_range() {
+      for (plot, args) in [
+        ("Plot3D", "10 x y, {x, -1, 1}, {y, -1, 1}"),
+        (
+          "ListPlot3D",
+          "Table[10 x y, {x, -1, 1, 1/4}, {y, -1, 1, 1/4}]",
+        ),
+        ("RevolutionPlot3D", "10 Cos[t], {t, 0, 3}"),
+      ] {
+        // A minus sign only ever comes from the vertical axis' labels here.
+        let labels = |range: &str| {
+          let svg = export_svg(&format!(
+            "{plot}[{args}, PlotRange -> {range}, Ticks -> {{None, None, Automatic}}]"
+          ));
+          (svg.contains(">-5<"), svg.contains(">5<"))
+        };
+        assert_eq!(labels("Automatic"), (true, true), "{plot}");
+        assert_eq!(labels("{0, Automatic}"), (false, true), "{plot}");
+        assert_eq!(labels("{Automatic, 0}"), (true, false), "{plot}");
+        assert_eq!(
+          labels("{Automatic, Automatic, {0, Automatic}}"),
+          (false, true),
+          "{plot}"
+        );
+      }
+    }
+
+    /// Regression: a `Tooltip[plot, tip]` cell kept the plot's natural size
+    /// and squeezed the other cells of its grid.
+    #[test]
+    fn graphics_grid_sizes_a_tooltip_cell_like_its_picture() {
+      let grid = |cell: &str, opts: &str| {
+        export_svg(&format!(
+          "GraphicsGrid[{{{{{cell}, Graphics[Disk[]]}}, \
+           {{Plot[x, {{x, 0, 1}}], Plot[1 - x, {{x, 0, 1}}]}}}}{opts}]"
+        ))
+      };
+      let plot = "Plot[x^2, {x, 0, 1}]";
+      for opts in ["", ", ImageSize -> {400, 350}"] {
+        assert_eq!(
+          grid(&format!("Tooltip[{plot}, \"square\"]"), opts),
+          grid(plot, opts)
+        );
+      }
+    }
+
+    /// Regression: in a `Manipulate` frame the 3-D cell of a `GraphicsGrid`
+    /// was framed by its sphere, like a scene the frame shows by itself. It
+    /// is an inset fitted to its box, as outside a `Manipulate`.
+    #[test]
+    fn manipulate_frame_fits_a_3d_grid_cell_to_its_box() {
+      let code = "GraphicsGrid[{{Show[Plot3D[x y, {x, 0, 2}, {y, 0, 2}, \
+                  PlotRange -> {0, Automatic}], \
+                  Graphics3D[Line[{{0, 1, 0}, {2, 1, 3}}]]], \
+                  Graphics[Disk[]]}}, ImageSize -> {400, 200}]";
+      let alone = export_svg(code);
+      let framed = woxi::with_manipulate_frame(|| export_svg(code));
+      assert_eq!(alone, framed);
     }
 
     /// WL 15's frame of a density plot: `PlotRangePadding -> Scaled[0.02]`

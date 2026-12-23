@@ -4753,6 +4753,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut mesh_mode = MeshMode::Default;
   let mut show_box = true;
   let mut z_clip: Option<(f64, f64)> = None;
+  let mut open_z_range: Option<OpenZRange> = None;
   // `ClippingStyle`: how the parts cut off by the vertical range are drawn.
   let mut clipping_cap = ClippingCap::Gray;
   // The `ClippingStyle` value itself, which the symbolic form styles the
@@ -4944,6 +4945,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             xy_range_explicit = true;
           } else {
             z_clip = parse_z_only_range(replacement);
+            open_z_range = parse_open_z_range(replacement);
           }
         }
         Expr::Identifier(name) if name == "ClippingStyle" => {
@@ -5156,6 +5158,12 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(level) = filling_level.filter(|l| l.is_finite()) {
     global_z_min = global_z_min.min(level);
     global_z_max = global_z_max.max(level);
+  }
+
+  // `PlotRange -> {0, Automatic}` pins one end and leaves the other to the
+  // automatic range just found.
+  if let Some(open) = open_z_range {
+    z_clip = close_z_range(open, (global_z_min, global_z_max));
   }
 
   // Use PlotRange if specified, otherwise the global data range
@@ -5581,8 +5589,17 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } = opt
         && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotRange")
         && parse_axis_ranges(replacement).is_none()
-        && parse_z_only_range(replacement).is_some()
+        && (parse_z_only_range(replacement).is_some()
+          || (open_z_range.is_some() && z_clip.is_some()))
       {
+        // The heights as written, or the interval an open-ended range
+        // (`{0, Automatic}`) came to.
+        let heights = match (open_z_range, z_clip) {
+          (Some(_), Some((lo, hi))) => {
+            Expr::List(vec![Expr::Real(lo), Expr::Real(hi)].into())
+          }
+          _ => (**replacement).clone(),
+        };
         // The iterator's own (possibly exact) ends, lower end first; the
         // sampled interval when they are not plain numbers.
         let pair = |iter: &Expr, lo: f64, hi: f64| {
@@ -5607,7 +5624,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           vec![
             pair(&args[1], x_min, x_max),
             pair(&args[2], y_min, y_max),
-            (**replacement).clone(),
+            heights,
           ]
           .into(),
         );
@@ -14308,7 +14325,7 @@ fn plot_spherical_region(options: &[Expr]) -> bool {
     Some(Expr::Identifier(v)) if v == "True" => true,
     Some(Expr::Identifier(v)) if v == "False" => false,
     _ => {
-      crate::in_manipulate_frame()
+      in_standalone_manipulate_frame()
         && matches!(
           plot_option_value(options, "ImageSize").as_ref(),
           Some(Expr::List(items)) if items.len() == 2
@@ -21697,7 +21714,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `Manipulate` frame defaults to it when the scene is aimed or pinned
   // explicitly (see `manipulate_frame` below).
   let mut spherical_region = false;
-  let manipulate_frame = crate::in_manipulate_frame();
+  let manipulate_frame = in_standalone_manipulate_frame();
   // `SphericalRegion -> False` given outright (rather than the default
   // `Automatic`), which rules out the automatic sphere framing below.
   let mut spherical_region_off = false;
@@ -25480,6 +25497,36 @@ thread_local! {
     const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
 }
 
+thread_local! {
+  /// Set while a `GraphicsGrid`, `GraphicsRow` or `GraphicsColumn` draws its
+  /// cells (see [`with_graphics_inset_cells`]).
+  static GRAPHICS_INSET_CELL: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Run `f`, which draws the cells of a `GraphicsGrid`, `GraphicsRow` or
+/// `GraphicsColumn`. Those are insets of one 2-D picture, so a 3-D cell is
+/// not framed by its sphere as a scene the `Manipulate` frame shows itself
+/// is: Wolfram's four snapshots of a Demonstration's `GraphicsGrid` with a
+/// boxed `Show` of a `Plot3D` and a `Polygon` fit the outline of the box
+/// into the cell, with the axes on the edges of a picture on its own.
+pub(crate) fn with_graphics_inset_cells<R>(f: impl FnOnce() -> R) -> R {
+  struct Restore(bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      GRAPHICS_INSET_CELL.set(self.0);
+    }
+  }
+  let _restore = Restore(GRAPHICS_INSET_CELL.replace(true));
+  f()
+}
+
+/// Whether the picture being drawn belongs to a `Manipulate` frame without
+/// being an inset cell of a 2-D graphics layout there.
+fn in_standalone_manipulate_frame() -> bool {
+  crate::in_manipulate_frame() && !GRAPHICS_INSET_CELL.get()
+}
+
 fn svg_hash(svg: &str) -> u64 {
   use std::hash::{Hash, Hasher};
   let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -25646,6 +25693,49 @@ fn parse_z_only_range(expr: &Expr) -> Option<(f64, f64)> {
   let lo = try_eval_to_f64(&evaluate_expr_to_expr(&items[0]).ok()?)?;
   let hi = try_eval_to_f64(&evaluate_expr_to_expr(&items[1]).ok()?)?;
   Some((lo, hi))
+}
+
+/// The ends of a height range pinned at one end only: `None` for the end
+/// left to the automatic range.
+type OpenZRange = (Option<f64>, Option<f64>);
+
+/// `PlotRange -> {0, Automatic}`: the vertical range of a height-field plot
+/// with one end pinned and the other left `Automatic` (or `All`, `Full`),
+/// on its own or in the vertical slot of a three-axis spec. `None` for any
+/// other form, a fully pinned or fully automatic range included.
+fn parse_open_z_range(expr: &Expr) -> Option<OpenZRange> {
+  let value = evaluate_expr_to_expr(expr).unwrap_or_else(|_| expr.clone());
+  let Expr::List(items) = &value else {
+    return None;
+  };
+  let ends = match items.len() {
+    2 => items,
+    3 => match &items[2] {
+      Expr::List(ends) if ends.len() == 2 => ends,
+      _ => return None,
+    },
+    _ => return None,
+  };
+  let automatic = |e: &Expr| {
+    matches!(e, Expr::Identifier(s)
+      if matches!(s.as_str(), "Automatic" | "All" | "Full"))
+  };
+  let number = |e: &Expr| try_eval_to_f64(e).filter(|v| v.is_finite());
+  match (number(&ends[0]), number(&ends[1])) {
+    (Some(lo), None) if automatic(&ends[1]) => Some((Some(lo), None)),
+    (None, Some(hi)) if automatic(&ends[0]) => Some((None, Some(hi))),
+    _ => None,
+  }
+}
+
+/// The interval an [`OpenZRange`] comes to once the automatic range of the
+/// heights is known; `None` when the pinned end leaves nothing of it.
+fn close_z_range(
+  (lo, hi): OpenZRange,
+  (auto_lo, auto_hi): (f64, f64),
+) -> Option<(f64, f64)> {
+  let (lo, hi) = (lo.unwrap_or(auto_lo), hi.unwrap_or(auto_hi));
+  (lo < hi).then_some((lo, hi))
 }
 
 /// The interval a `PlotRange` pair `{a, b}` spans, lower end first. A pair
@@ -26722,6 +26812,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // of) the surface to that vertical range instead of the raw data extent,
   // same as `Plot3D`.
   let mut z_clip: Option<(f64, f64)> = None;
+  let mut open_z_range: Option<OpenZRange> = None;
   let mut axes_labels: [Option<String>; 3] = [None, None, None];
   // `PlotStyle`: the surface's color (and opacity, specularity, …); empty
   // keeps the height gradient.
@@ -26789,6 +26880,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           z_clip = parse_z_only_range(replacement).or_else(|| {
             parse_partial_axis_ranges(replacement).and_then(|r| r[2])
           });
+          open_z_range = parse_open_z_range(replacement);
         }
         Expr::Identifier(name) if name == "AxesLabel" => {
           axes_labels = parse_axes_labels(replacement, None);
@@ -27111,6 +27203,9 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // An explicit `PlotRange` overrides the data extent; values outside it
   // are clamped (matching `Plot3D`) rather than stretching the axis.
+  if let Some(open) = open_z_range {
+    z_clip = close_z_range(open, (z_min, z_max));
+  }
   let (z_lo, z_hi) = z_clip.unwrap_or((z_min, z_max));
   let z_range = if (z_hi - z_lo).abs() < 1e-15 {
     1.0
@@ -28064,6 +28159,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut mesh_style_none = false;
   let mut show_axes = true;
   let mut z_clip: Option<(f64, f64)> = None;
+  let mut open_z_range: Option<OpenZRange> = None;
   // The horizontal extents a full `PlotRange -> {{x…}, {y…}, {z…}}` pins.
   let mut x_clip: Option<(f64, f64)> = None;
   let mut y_clip: Option<(f64, f64)> = None;
@@ -28152,6 +28248,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if let Some(items) = z_items {
             z_clip = pair(&items);
           }
+          open_z_range = parse_open_z_range(replacement);
           if let Expr::List(items) = replacement.as_ref()
             && items.len() == 3
           {
@@ -28340,6 +28437,9 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       (global_z_min, global_z_max) = range;
     }
+  }
+  if let Some(open) = open_z_range {
+    z_clip = close_z_range(open, (global_z_min, global_z_max));
   }
 
   let (z_lo, z_hi) = z_clip.unwrap_or((global_z_min, global_z_max));
