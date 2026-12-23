@@ -8949,7 +8949,10 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let saved = crate::evaluator::symbol_values::take_symbol_values(&var_name);
   let symbolic_body = crate::evaluator::evaluate_expr_to_expr(&args[0]);
   crate::evaluator::symbol_values::restore_symbol_values(saved);
-  let symbolic_body = symbolic_body?;
+  let symbolic_body = crate::evaluator::symbol_values::with_dependent_values(
+    &symbolic_body?,
+    &crate::evaluator::symbol_values::specified_variables(&args[1..]),
+  );
   let body = &symbolic_body;
 
   let min_val = match try_eval_to_f64(&items[1]) {
@@ -9087,7 +9090,9 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if is_infinite
     && inner_ranges.is_empty()
-    && let Some(sum) = nsum_slowly_decaying(body, &var_name, min_val)
+    // (Terms far out may overflow, which is no message of the sum's.)
+    && let Some(sum) =
+      crate::quietly(|| nsum_slowly_decaying(body, &var_name, min_val))
   {
     return Ok(Expr::Real(sum));
   }

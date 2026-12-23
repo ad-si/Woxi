@@ -406,6 +406,104 @@ pub(crate) fn clear_default_values(sym: &str) {
   take_options(sym);
 }
 
+/// `expr` with every symbol whose value depends on one of `vars` replaced by
+/// that value.
+///
+/// The numeric functions evaluate their argument once with the variables
+/// symbolic and then put numbers in for them. A held part of the result can
+/// hide a dependence: `If[t > 0, g$1, -g$1]`, where the Module variable
+/// `g$1` has the value `t^2`. Wolfram binds `t` as Block does, which the
+/// value of `g$1` sees; a substitution has to see it written out.
+pub(crate) fn with_dependent_values(
+  expr: &crate::syntax::Expr,
+  vars: &[String],
+) -> crate::syntax::Expr {
+  use crate::syntax::{Expr, expr_children, substitute_variable};
+  fn symbols(e: &Expr, out: &mut Vec<String>) {
+    if let Expr::Identifier(name) = e {
+      if !out.contains(name) {
+        out.push(name.clone());
+      }
+      return;
+    }
+    for child in expr_children(e) {
+      symbols(child, out);
+    }
+  }
+  /// The value of `name` with its own dependences written out, when it
+  /// leads to one of `vars`.
+  fn dependent_value(
+    name: &str,
+    vars: &[String],
+    active: &mut Vec<String>,
+  ) -> Option<Expr> {
+    if active.iter().any(|a| a == name) {
+      return None;
+    }
+    let value = ENV.with(|e| match e.borrow().get(name) {
+      Some(crate::StoredValue::ExprVal(value)) => Some(value.clone()),
+      Some(crate::StoredValue::Raw(text)) => {
+        crate::syntax::string_to_expr(text).ok()
+      }
+      _ => None,
+    })?;
+    active.push(name.to_string());
+    let (expanded, depends) = expand(&value, vars, active);
+    active.pop();
+    depends.then_some(expanded)
+  }
+  fn expand(
+    e: &Expr,
+    vars: &[String],
+    active: &mut Vec<String>,
+  ) -> (Expr, bool) {
+    let mut names = Vec::new();
+    symbols(e, &mut names);
+    let mut depends = false;
+    let mut result = e.clone();
+    for name in names {
+      if vars.contains(&name) {
+        depends = true;
+      } else if let Some(value) = dependent_value(&name, vars, active) {
+        depends = true;
+        result = substitute_variable(&result, &name, &value);
+      }
+    }
+    (result, depends)
+  }
+  if vars.is_empty() {
+    return expr.clone();
+  }
+  expand(expr, vars, &mut Vec::new()).0
+}
+
+/// The variables of iterators or search specifications (`{x, 0, 1}`, `x`,
+/// `{{x, 1}, {y, 2}}`, `{x, y}`).
+pub(crate) fn specified_variables(
+  specs: &[crate::syntax::Expr],
+) -> Vec<String> {
+  use crate::syntax::Expr;
+  fn collect(e: &Expr, out: &mut Vec<String>) {
+    match e {
+      Expr::Identifier(name) => out.push(name.clone()),
+      Expr::List(items) => match items.as_slice() {
+        [Expr::Identifier(name), rest @ ..]
+          if !rest.iter().all(|r| matches!(r, Expr::Identifier(_))) =>
+        {
+          out.push(name.clone());
+        }
+        all => all.iter().for_each(|i| collect(i, out)),
+      },
+      _ => {}
+    }
+  }
+  let mut out = Vec::new();
+  for spec in specs {
+    collect(spec, &mut out);
+  }
+  out
+}
+
 /// Remove only `sym`'s own value (`sym = …`) and hand it back, leaving its
 /// down-, sub- and other values in place.
 ///

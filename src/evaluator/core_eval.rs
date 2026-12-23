@@ -4516,6 +4516,15 @@ fn evaluate_expr_to_expr_uncached(
               return Ok(rejected);
             }
             evaluated[0] = evaluate_expr_to_expr(&args[0])?;
+            let variables =
+              crate::evaluator::symbol_values::specified_variables(
+                &evaluated[1..],
+              );
+            evaluated[0] =
+              crate::evaluator::symbol_values::with_dependent_values(
+                &evaluated[0],
+                &variables,
+              );
             if name == "NIntegrate" {
               return crate::functions::calculus_ast::with_held_integrand(
                 &args[0],

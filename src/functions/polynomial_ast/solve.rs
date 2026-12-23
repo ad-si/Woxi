@@ -27198,6 +27198,19 @@ pub fn nminimize_ast(
   // Machine underflow in the evaluated function is silent here.
   let _silent_underflow = crate::SilentMachineUnderflow::new();
   let func_name = if maximize { "NMaximize" } else { "NMinimize" };
+  let with_values;
+  let args: &[Expr] = match args {
+    [problem, rest @ ..] if !rest.is_empty() => {
+      let mut resolved = args.to_vec();
+      resolved[0] = crate::evaluator::symbol_values::with_dependent_values(
+        problem,
+        &crate::evaluator::symbol_values::specified_variables(&rest[..1]),
+      );
+      with_values = resolved;
+      &with_values
+    }
+    _ => args,
+  };
   // A vector equality constraint `{a1, a2} == {b1, b2}` stands for the
   // element-wise equations, the way Solve threads it.
   if let Some(Expr::List(items)) = args.first()

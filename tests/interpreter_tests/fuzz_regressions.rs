@@ -9180,3 +9180,56 @@ mod issue_4224_matrix_exp_of_complex_machine_matrices {
     }
   }
 }
+
+mod issue_4225_module_locals_in_numeric_functions {
+  use super::*;
+
+  #[test]
+  fn a_held_branch_sees_the_variable() {
+    let f = "f[x_] := Module[{g = x^2}, If[x > 0, g, -g]]; ";
+    for (code, expected) in [
+      ("Round[NIntegrate[f[t], {t, 1, 2}], 0.000001]", "2.333333"),
+      (
+        "Round[NMinimize[{f[t] - t, 0 < t < 3}, t][[1]], 0.000001]",
+        "-0.25",
+      ),
+      (
+        "Round[NMaximize[{t - f[t], 0 < t < 3}, t][[1]], 0.000001]",
+        "0.25",
+      ),
+      (
+        "Round[NMinimize[{f[t] - t + u^2, 0 < t < 3}, {t, u}][[1]], 0.000001]",
+        "-0.25",
+      ),
+      ("Round[NArgMin[{f[t] - t, 0 < t < 3}, t], 0.0001]", "0.5"),
+      ("Round[NSum[f[n]/n^4, {n, 1, 20}], 0.000001]", "1.596163"),
+      ("Round[NSum[f[n]/n^4, {n, 1, Infinity}], 0.0001]", "1.6449"),
+      (
+        "Round[FindMinimum[f[t] - t, {t, 1}][[1]], 0.000001]",
+        "-0.25",
+      ),
+      (
+        "Round[FindMaximum[t - f[t], {t, 1}][[1]], 0.000001]",
+        "0.25",
+      ),
+      // A local computed from another local.
+      (
+        "h[x_] := Module[{a = x^2, b}, b = a + 1; Which[x > 1, b, True, -b]]; \
+         Round[NIntegrate[h[t], {t, 0, 2}], 0.000001]",
+        "2.",
+      ),
+      // Wolfram evaluates the integrand with the variable symbolic, too:
+      // the local of a Block is gone by then.
+      (
+        "b[x_] := Block[{g = x^2}, If[x > 0, g, -g]]; \
+         Head[Quiet[NIntegrate[b[t], {t, 1, 2}]]]",
+        "NIntegrate",
+      ),
+    ] {
+      clear_state();
+      let r = interpret_with_stdout(&format!("{f}{code}")).unwrap();
+      assert_eq!(r.result, expected, "{code}");
+      assert_eq!(r.warnings, Vec::<String>::new(), "{code}");
+    }
+  }
+}
