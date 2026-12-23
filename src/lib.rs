@@ -1168,12 +1168,15 @@ pub(crate) fn machine_underflow_is_silent() -> bool {
 /// `Quiet[…]`. For internal, speculative evaluations whose complaints are
 /// bookkeeping no front end should show (a solver probing a candidate, a
 /// held graphic drawn as an inline preview).
+///
+/// `push_quiet` marks the message buffers and `pop_quiet` truncates them back
+/// to that mark: a copy of the buffers saved and restored around the probe
+/// would make every probe cost as much as all the messages raised so far,
+/// which turns a probe per element of a large array quadratic.
 pub(crate) fn quietly<T>(probe: impl FnOnce() -> T) -> T {
-  let snapshot = snapshot_warnings();
   push_quiet();
   let result = probe();
   pop_quiet();
-  restore_warnings(snapshot);
   result
 }
 

@@ -11387,6 +11387,47 @@ mod gaussian_matrix_derivatives {
     );
   }
 
+  // Past a standard deviation of about 26, e^-t and I_k(t) (t = sigma^2)
+  // underflow and overflow separately; the kernel must stay finite, sum to
+  // one and peak at the continuous Gaussian's height 1/(2 Pi sigma^2).
+  #[test]
+  fn large_standard_deviation_stays_finite() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = GaussianMatrix[{255, 32}]; \
+         {Dimensions[g], Abs[Total[g, 2] - 1] < 10^-12, \
+          Abs[g[[256, 256]] (2 Pi 32^2) - 1] < 10^-3, \
+          g == Reverse[g] == Transpose[g], Max[g] == g[[256, 256]], \
+          0 < Min[g] < 10^-30}"
+      )
+      .unwrap(),
+      "{{511, 511}, True, True, True, True, True}"
+    );
+  }
+
+  // Either side of the switch to the backward recurrence the values agree.
+  #[test]
+  fn large_standard_deviation_is_continuous() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "a = GaussianMatrix[{3, Sqrt[700.]}]; \
+         b = GaussianMatrix[{3, Sqrt[700.0001]}]; Max[Abs[a - b]] < 10^-9"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "d = GaussianMatrix[{2, 40}, {1, 2}]; \
+         {FreeQ[d, Indeterminate | DirectedInfinity], Abs[d[[1, 1]]] > 0}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
   // Odd orders are exactly antisymmetric.
   #[test]
   fn odd_orders_are_exactly_antisymmetric() {
