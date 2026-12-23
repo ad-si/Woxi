@@ -9345,3 +9345,354 @@ mod issue_4228_find_root_complex_numerical_derivative {
     assert!(r.warnings[0].starts_with("FindRoot::lstol: "));
   }
 }
+
+mod issue_4230_fourier_pairs {
+  use super::*;
+
+  // #4230: one-sided exponentials, powers times exponentials and Gaussians,
+  // rational functions and steps have transforms.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "FourierTransform[Exp[-t] HeavisideTheta[t], t, w]",
+        "I/(Sqrt[2*Pi]*(I + w))",
+      ),
+      (
+        "FourierTransform[Exp[-2 t] HeavisideTheta[t], t, w]",
+        "I/(Sqrt[2*Pi]*(2*I + w))",
+      ),
+      (
+        "FourierTransform[UnitStep[t] Exp[-t], t, w]",
+        "I/(Sqrt[2*Pi]*(I + w))",
+      ),
+      (
+        "InverseFourierTransform[1/(Sqrt[2 Pi] (1 - I w)), w, t]",
+        "HeavisideTheta[t]/E^t",
+      ),
+      (
+        "FourierTransform[t/(1 + t^2), t, w]",
+        "(-I*Sqrt[Pi/2]*(E^(2*w)*HeavisideTheta[-w] - HeavisideTheta[w]))/E^w",
+      ),
+      (
+        "FourierTransform[t Exp[-t^2], t, w]",
+        "(I/2*w)/(Sqrt[2]*E^(w^2/4))",
+      ),
+      (
+        "FourierTransform[Sign[t] Exp[-Abs[t]], t, w]",
+        "(I*Sqrt[2/Pi]*w)/(1 + w^2)",
+      ),
+      (
+        "InverseFourierTransform[Sqrt[Pi/2] Exp[-Abs[w]], w, t]",
+        "(1 + t^2)^(-1)",
+      ),
+      (
+        "InverseFourierTransform[Exp[-Abs[w]], w, t]",
+        "Sqrt[2/Pi]/(1 + t^2)",
+      ),
+      (
+        "InverseFourierTransform[Exp[-2 Abs[w]], w, t]",
+        "(2*Sqrt[2/Pi])/(4 + t^2)",
+      ),
+      (
+        "FourierTransform[t Exp[-t] HeavisideTheta[t], t, w]",
+        "-(1/(Sqrt[2*Pi]*(I + w)^2))",
+      ),
+      (
+        "FourierTransform[t^2 Exp[-t] HeavisideTheta[t], t, w]",
+        "(-I*Sqrt[2/Pi])/(I + w)^3",
+      ),
+      (
+        "FourierTransform[t^2 Exp[-t^2], t, w]",
+        "-1/4*(-2 + w^2)/(Sqrt[2]*E^(w^2/4))",
+      ),
+      (
+        "FourierTransform[Exp[t] HeavisideTheta[-t], t, w]",
+        "-I/(Sqrt[2*Pi]*(-I + w))",
+      ),
+      (
+        "FourierTransform[Exp[-a t] HeavisideTheta[t], t, w]",
+        "1/(Sqrt[2*Pi]*(a - I*w))",
+      ),
+      (
+        "FourierTransform[Exp[-a t] HeavisideTheta[t], t, w, Assumptions -> a > 0]",
+        "1/(Sqrt[2*Pi]*(a - I*w))",
+      ),
+      (
+        "FourierTransform[Exp[-t] Sin[t] HeavisideTheta[t], t, w]",
+        "-(1/(Sqrt[2*Pi]*(-2 + (2*I)*w + w^2)))",
+      ),
+      (
+        "FourierTransform[Exp[-t] Cos[2 t] HeavisideTheta[t], t, w]",
+        "(I*(I + w))/(Sqrt[2*Pi]*(-5 + (2*I)*w + w^2))",
+      ),
+      (
+        "FourierTransform[HeavisideTheta[t], t, w]",
+        "I/(Sqrt[2*Pi]*w) + Sqrt[Pi/2]*DiracDelta[w]",
+      ),
+      (
+        "FourierTransform[UnitStep[t], t, w]",
+        "I/(Sqrt[2*Pi]*w) + Sqrt[Pi/2]*DiracDelta[w]",
+      ),
+      ("FourierTransform[Sign[t], t, w]", "(I*Sqrt[2/Pi])/w"),
+      (
+        "FourierTransform[Exp[-t] HeavisideTheta[t - 1], t, w]",
+        "(I*E^(-1 + I*w))/(Sqrt[2*Pi]*(I + w))",
+      ),
+      (
+        "FourierTransform[t, t, w]",
+        "-I*Sqrt[2*Pi]*Derivative[1][DiracDelta][w]",
+      ),
+      (
+        "FourierTransform[t^2, t, w]",
+        "-(Sqrt[2*Pi]*Derivative[2][DiracDelta][w])",
+      ),
+      (
+        "FourierTransform[1/(1 + I t), t, w]",
+        "(Sqrt[2*Pi]*HeavisideTheta[w])/E^w",
+      ),
+      (
+        "FourierTransform[1/(1 - I t), t, w]",
+        "E^w*Sqrt[2*Pi]*HeavisideTheta[-w]",
+      ),
+      (
+        "FourierTransform[1/(1 + t^2)^2, t, w]",
+        "(Sqrt[Pi/2]*(-(E^(2*w)*(-1 + w)*HeavisideTheta[-w]) + (1 + w)*HeavisideTheta[w]))/(2*E^w)",
+      ),
+      (
+        "FourierTransform[t/(4 + t^2), t, w]",
+        "(-I*Sqrt[Pi/2]*(E^(4*w)*HeavisideTheta[-w] - HeavisideTheta[w]))/E^(2*w)",
+      ),
+      (
+        "FourierTransform[t/(1 + t^2)^2, t, w]",
+        "(I/2*Sqrt[Pi/2]*w*(E^(2*w)*HeavisideTheta[-w] + HeavisideTheta[w]))/E^w",
+      ),
+      (
+        "FourierTransform[t Exp[-Abs[t]], t, w]",
+        "((2*I)*Sqrt[2/Pi]*w)/(1 + w^2)^2",
+      ),
+      (
+        "FourierTransform[Abs[t] Exp[-Abs[t]], t, w]",
+        "-((Sqrt[2/Pi]*(-1 + w^2))/(1 + w^2)^2)",
+      ),
+      (
+        "FourierTransform[Exp[-3 Abs[t]] Sign[t], t, w]",
+        "(I*Sqrt[2/Pi]*w)/(9 + w^2)",
+      ),
+      ("FourierTransform[t Exp[-2 t^2], t, w]", "(I/8*w)/E^(w^2/8)"),
+      (
+        "InverseFourierTransform[1/(1 + I w), w, t]",
+        "E^t*Sqrt[2*Pi]*HeavisideTheta[-t]",
+      ),
+      (
+        "InverseFourierTransform[1/(2 - I w), w, t]",
+        "(Sqrt[2*Pi]*HeavisideTheta[t])/E^(2*t)",
+      ),
+      (
+        "InverseFourierTransform[w/(1 + w^2), w, t]",
+        "(I*Sqrt[Pi/2]*(E^(2*t)*HeavisideTheta[-t] - HeavisideTheta[t]))/E^t",
+      ),
+      (
+        "InverseFourierTransform[w Exp[-w^2], w, t]",
+        "((-1/2*I)*t)/(Sqrt[2]*E^(t^2/4))",
+      ),
+      (
+        "InverseFourierTransform[1/(1 - I w)^2, w, t]",
+        "(Sqrt[2*Pi]*t*HeavisideTheta[t])/E^t",
+      ),
+      (
+        "FourierTransform[Exp[-t/2] HeavisideTheta[t], t, w]",
+        "(I*Sqrt[2/Pi])/(I + 2*w)",
+      ),
+      (
+        "FourierTransform[3 Exp[-2 t] HeavisideTheta[t], t, w]",
+        "(3*I)/(Sqrt[2*Pi]*(2*I + w))",
+      ),
+      (
+        "FourierTransform[(1 + t) Exp[-t] HeavisideTheta[t], t, w]",
+        "(I*(2*I + w))/(Sqrt[2*Pi]*(I + w)^2)",
+      ),
+      (
+        "FourierTransform[(Exp[-t] - Exp[-2 t]) HeavisideTheta[t], t, w]",
+        "-(1/(Sqrt[2*Pi]*(-2 + (3*I)*w + w^2)))",
+      ),
+      (
+        "FourierTransform[t^3 Exp[-2 t] HeavisideTheta[t], t, w]",
+        "(3*Sqrt[2/Pi])/(2*I + w)^4",
+      ),
+      (
+        "FourierTransform[t^2 Exp[-Abs[t]], t, w]",
+        "(-2*Sqrt[2/Pi]*(-1 + 3*w^2))/(1 + w^2)^3",
+      ),
+      (
+        "FourierTransform[t^3 Exp[-t^2], t, w]",
+        "((-1/8*I)*w*(-6 + w^2))/(Sqrt[2]*E^(w^2/4))",
+      ),
+      (
+        "FourierTransform[t^2 Exp[-3 t^2], t, w]",
+        "-1/36*(-6 + w^2)/(Sqrt[6]*E^(w^2/12))",
+      ),
+      (
+        "FourierTransform[(1 + t) Exp[-t^2], t, w]",
+        "(2 + I*w)/(2*Sqrt[2]*E^(w^2/4))",
+      ),
+      (
+        "FourierTransform[t Exp[-a t^2], t, w]",
+        "(I/2*w)/(Sqrt[2]*a^(3/2)*E^(w^2/(4*a)))",
+      ),
+      (
+        "FourierTransform[t Exp[-a t] HeavisideTheta[t], t, w]",
+        "1/(Sqrt[2*Pi]*(a - I*w)^2)",
+      ),
+      (
+        "FourierTransform[Exp[a t] HeavisideTheta[-t], t, w]",
+        "1/(Sqrt[2*Pi]*(a + I*w))",
+      ),
+      (
+        "FourierTransform[Exp[-t] Sin[3 t] UnitStep[t], t, w]",
+        "-3/(Sqrt[2*Pi]*(-10 + (2*I)*w + w^2))",
+      ),
+      (
+        "FourierTransform[t^3, t, w]",
+        "I*Sqrt[2*Pi]*Derivative[3][DiracDelta][w]",
+      ),
+      (
+        "FourierTransform[1 + t, t, w]",
+        "Sqrt[2*Pi]*DiracDelta[w] - I*Sqrt[2*Pi]*Derivative[1][DiracDelta][w]",
+      ),
+      (
+        "FourierTransform[t HeavisideTheta[t], t, w]",
+        "-(1/(Sqrt[2*Pi]*w^2)) - I*Sqrt[Pi/2]*Derivative[1][DiracDelta][w]",
+      ),
+      ("FourierTransform[Abs[t], t, w]", "-(Sqrt[2/Pi]/w^2)"),
+      (
+        "FourierTransform[1/(2 + I t), t, w]",
+        "(Sqrt[2*Pi]*HeavisideTheta[w])/E^(2*w)",
+      ),
+      (
+        "FourierTransform[1/(3 + 2 I t), t, w]",
+        "(Sqrt[Pi/2]*HeavisideTheta[w])/E^((3*w)/2)",
+      ),
+      (
+        "FourierTransform[1/(1 + I t)^2, t, w]",
+        "(Sqrt[2*Pi]*w*HeavisideTheta[w])/E^w",
+      ),
+      (
+        "FourierTransform[1/(1 + I t)^3, t, w]",
+        "(Sqrt[Pi/2]*w^2*HeavisideTheta[w])/E^w",
+      ),
+      (
+        "FourierTransform[t/(2 + t^2), t, w]",
+        "(-I*Sqrt[Pi/2]*(E^(2*Sqrt[2]*w)*HeavisideTheta[-w] - HeavisideTheta[w]))/E^(Sqrt[2]*w)",
+      ),
+      (
+        "FourierTransform[t/(1 + 4 t^2), t, w]",
+        "((-1/4*I)*Sqrt[Pi/2]*(E^w*HeavisideTheta[-w] - HeavisideTheta[w]))/E^(w/2)",
+      ),
+      (
+        "FourierTransform[1/(4 + t^2)^2, t, w]",
+        "(Sqrt[Pi/2]*(-(E^(4*w)*(-1 + 2*w)*HeavisideTheta[-w]) + (1 + 2*w)*HeavisideTheta[w]))/(16*E^(2*w))",
+      ),
+      (
+        "FourierTransform[1/(2 + 2 t + t^2), t, w]",
+        "(Sqrt[Pi/2]*(E^(2*w)*HeavisideTheta[-w] + HeavisideTheta[w]))/E^((1 + I)*w)",
+      ),
+      (
+        "FourierTransform[t^2/(1 + t^2), t, w]",
+        "-(Sqrt[Pi/2]/E^Abs[w]) + Sqrt[2*Pi]*DiracDelta[w]",
+      ),
+      ("FourierTransform[1/t^2, t, w]", "-(Sqrt[Pi/2]*w*Sign[w])"),
+      (
+        "FourierTransform[1/(t - 1), t, w]",
+        "I*E^(I*w)*Sqrt[Pi/2]*Sign[w]",
+      ),
+      (
+        "FourierTransform[Exp[-2 t] HeavisideTheta[t - 3], t, w]",
+        "(I*E^(-6 + (3*I)*w))/(Sqrt[2*Pi]*(2*I + w))",
+      ),
+      (
+        "FourierTransform[Exp[-t] HeavisideTheta[t] + DiracDelta[t], t, w]",
+        "(2*I + w)/(Sqrt[2*Pi]*(I + w))",
+      ),
+      (
+        "FourierTransform[Exp[-Abs[t]] HeavisideTheta[t], t, w]",
+        "I/(Sqrt[2*Pi]*(I + w))",
+      ),
+      (
+        "FourierTransform[Exp[-Abs[t]] Cos[t], t, w]",
+        "(Sqrt[2/Pi]*(2 + w^2))/(4 + w^4)",
+      ),
+      (
+        "FourierTransform[Exp[-t] HeavisideTheta[t] a, t, w]",
+        "(I*a)/(Sqrt[2*Pi]*(I + w))",
+      ),
+      (
+        "FourierTransform[Exp[t] HeavisideTheta[t], t, w]",
+        "FourierTransform[E^t*HeavisideTheta[t], t, w]",
+      ),
+      (
+        "FourierTransform[Exp[-t], t, w]",
+        "FourierTransform[E^(-t), t, w]",
+      ),
+      (
+        "FourierTransform[Exp[I t], t, w]",
+        "Sqrt[2*Pi]*DiracDelta[1 + w]",
+      ),
+      (
+        "FourierTransform[Exp[-t] HeavisideTheta[t], t, 3]",
+        "(1/10 + (3*I)/10)/Sqrt[2*Pi]",
+      ),
+      (
+        "InverseFourierTransform[1/(2 + I w)^2, w, t]",
+        "-(E^(2*t)*Sqrt[2*Pi]*t*HeavisideTheta[-t])",
+      ),
+      (
+        "InverseFourierTransform[1/(1 + w^2)^2, w, t]",
+        "(Sqrt[Pi/2]*(-(E^(2*t)*(-1 + t)*HeavisideTheta[-t]) + (1 + t)*HeavisideTheta[t]))/(2*E^t)",
+      ),
+      (
+        "InverseFourierTransform[HeavisideTheta[w] Exp[-w], w, t]",
+        "-I/(Sqrt[2*Pi]*(-I + t))",
+      ),
+      (
+        "InverseFourierTransform[Sign[w], w, t]",
+        "(-I*Sqrt[2/Pi])/t",
+      ),
+      (
+        "InverseFourierTransform[1/w, w, t]",
+        "-I*Sqrt[Pi/2]*Sign[t]",
+      ),
+      (
+        "InverseFourierTransform[w, w, t]",
+        "I*Sqrt[2*Pi]*Derivative[1][DiracDelta][t]",
+      ),
+      (
+        "InverseFourierTransform[Cos[w], w, t]",
+        "Sqrt[Pi/2]*DiracDelta[-1 + t] + Sqrt[Pi/2]*DiracDelta[1 + t]",
+      ),
+      (
+        "InverseFourierTransform[Sin[w], w, t]",
+        "-I*Sqrt[Pi/2]*DiracDelta[-1 + t] + I*Sqrt[Pi/2]*DiracDelta[1 + t]",
+      ),
+      (
+        "InverseFourierTransform[DiracDelta[w - 2], w, t]",
+        "1/(E^((2*I)*t)*Sqrt[2*Pi])",
+      ),
+      (
+        "InverseFourierTransform[UnitBox[w], w, t]",
+        "Sinc[t/2]/Sqrt[2*Pi]",
+      ),
+      (
+        "InverseFourierTransform[I/(Sqrt[2 Pi] (I + w)), w, t]",
+        "HeavisideTheta[t]/E^t",
+      ),
+      (
+        "InverseFourierTransform[w Exp[-Abs[w]], w, t]",
+        "((-2*I)*Sqrt[2/Pi]*t)/(1 + t^2)^2",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

@@ -341,12 +341,6 @@ fn maps_over_first_list(name: &str, count: usize) -> bool {
     | "InverseLaplaceTransform"
     | "MellinTransform"
     | "InverseMellinTransform"
-    | "FourierTransform"
-    | "InverseFourierTransform"
-    | "FourierSinTransform"
-    | "FourierCosTransform"
-    | "InverseFourierSinTransform"
-    | "InverseFourierCosTransform"
     | "FourierSequenceTransform"
     | "FourierCoefficient"
     | "FourierSinCoefficient"
@@ -355,6 +349,12 @@ fn maps_over_first_list(name: &str, count: usize) -> bool {
     | "InverseZTransform"
     | "GeneratingFunction"
     | "ExponentialGeneratingFunction" => count == 3,
+    "FourierTransform"
+    | "InverseFourierTransform"
+    | "FourierSinTransform"
+    | "FourierCosTransform"
+    | "InverseFourierSinTransform"
+    | "InverseFourierCosTransform" => count == 3,
     "Convolve" => count == 4,
     _ => false,
   }
@@ -1084,27 +1084,15 @@ pub fn dispatch_calculus_functions(
     "InverseLaplaceTransform" if args.len() == 3 => {
       return Some(inverse_laplace_transform(&args[0], &args[1], &args[2]));
     }
-    "FourierTransform" if args.len() == 3 => {
-      return Some(fourier_transform(&args[0], &args[1], &args[2]));
-    }
-    "InverseFourierSinTransform" if args.len() == 3 => {
-      return Some(inverse_fourier_sin_cos_transform(
-        &args[0], &args[1], &args[2], true,
-      ));
-    }
-    "InverseFourierCosTransform" if args.len() == 3 => {
-      return Some(inverse_fourier_sin_cos_transform(
-        &args[0], &args[1], &args[2], false,
-      ));
-    }
-    "FourierSinTransform" if args.len() == 3 => {
-      return Some(fourier_sin_transform(&args[0], &args[1], &args[2]));
-    }
-    "FourierCosTransform" if args.len() == 3 => {
-      return Some(fourier_cos_transform(&args[0], &args[1], &args[2]));
-    }
-    "InverseFourierTransform" if args.len() == 3 => {
-      return Some(inverse_fourier_transform(&args[0], &args[1], &args[2]));
+    "FourierTransform"
+    | "InverseFourierTransform"
+    | "FourierSinTransform"
+    | "FourierCosTransform"
+    | "InverseFourierSinTransform"
+    | "InverseFourierCosTransform"
+      if args.len() == 3 =>
+    {
+      return Some(fourier_family(name, args));
     }
     "FunctionDomain" if args.len() >= 2 && args.len() <= 3 => {
       return Some(crate::functions::function_domain_ast::function_domain_ast(
@@ -4732,43 +4720,184 @@ fn decompose_coeff_power(u: &Expr, x: &str) -> Option<(Expr, Expr)> {
   }
 }
 
-fn fourier_transform(
-  expr: &Expr,
-  t_expr: &Expr,
-  w_expr: &Expr,
-) -> Result<Expr, InterpreterError> {
-  // Multidimensional case: FourierTransform[f, {t1, ...}, {w1, ...}]
-  if let (Expr::List(ts), Expr::List(ws)) = (t_expr, w_expr)
-    && ts.len() == ws.len()
-    && !ts.is_empty()
-    && let Some(result) =
-      fourier_transform_multi(expr, ts.as_ref(), ws.as_ref())
-  {
-    return crate::evaluator::evaluate_expr_to_expr(&result);
-  }
-  let t = match t_expr {
-    Expr::Identifier(name) => name.as_str(),
-    _ => {
-      return Ok(call(
-        "FourierTransform",
-        vec![expr.clone(), t_expr.clone(), w_expr.clone()],
-      ));
-    }
+fn has_dirac_delta(e: &Expr) -> bool {
+  crate::functions::dsolve_tools::mentions_head(e, "DiracDelta")
+}
+
+/// `FourierTransform` and its inverse, and the sine and cosine transforms
+/// and theirs: `head[f, t, w, options]`.
+fn fourier_family(head: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
+  use crate::functions::fourier_pairs::Convention;
+  let unevaluated = || Ok(call(head, args.to_vec()));
+  let (a, b) = (Expr::Integer(0), Expr::Integer(1));
+  let normalize = |e: &Expr| {
+    let flat = normalize_to_func_calls(e);
+    crate::evaluator::evaluate_expr_to_expr(&flat).unwrap_or(flat)
   };
-
-  // Normalize expression
-  let normalized = normalize_to_func_calls(expr);
-  let normalized =
-    crate::evaluator::evaluate_expr_to_expr(&normalized).unwrap_or(normalized);
-
-  if let Some(result) = fourier_transform_inner(&normalized, t, w_expr) {
-    crate::evaluator::evaluate_expr_to_expr(&result)
-  } else {
-    Ok(call(
-      "FourierTransform",
-      vec![expr.clone(), t_expr.clone(), w_expr.clone()],
-    ))
+  let f = normalize(&args[0]);
+  let inverse = head.starts_with("Inverse");
+  if head.ends_with("SinTransform") || head.ends_with("CosTransform") {
+    // The sine and cosine transforms are involutions: the inverse is the
+    // same operator but for the scale, and its point keeps its sign.
+    let is_sin = head.ends_with("SinTransform");
+    let scale = Convention::new(&a, &b, inverse);
+    let point = Convention::new(&a, &b, false).point(&args[2]);
+    if !is_sin
+      && let (Expr::List(ts), Expr::List(ws)) = (&args[1], &args[2])
+      && ts.len() == 2
+      && ws.len() == 2
+      && args.len() == 3
+      && let Some(result) = fourier_cos_transform_2d_radial(&args[0], ts, ws)
+    {
+      return crate::evaluator::evaluate_expr_to_expr(&result);
+    }
+    let Expr::Identifier(t) = &args[1] else {
+      return unevaluated();
+    };
+    // Evaluation can re-introduce BinaryOp/Divide shapes; flatten again so
+    // the table matchers see one representation.
+    let f = normalize_to_func_calls(&f);
+    return match fourier_sin_cos_transform_inner(&f, t, &point, is_sin) {
+      Some(result) => {
+        Ok(scale.scaled(crate::evaluator::evaluate_expr_to_expr(&result)?))
+      }
+      None => unevaluated(),
+    };
   }
+  let convention = Convention::new(&a, &b, inverse);
+  let one = |f: &Expr, t: &Expr, w: &Expr| -> Option<Expr> {
+    let Expr::Identifier(t) = t else {
+      return None;
+    };
+    let point = convention.point(w);
+    if let Some(moved) = fourier_of_derivative(head, f, t, w, &point) {
+      return Some(moved);
+    }
+    let value = if inverse {
+      inverse_fourier_inner(f, t, &point)
+    } else {
+      fourier_transform_inner(f, t, &point)
+    }?;
+    Some(
+      convention.scaled(crate::evaluator::evaluate_expr_to_expr(&value).ok()?),
+    )
+  };
+  // Multidimensional case: head[f, {t1, ...}, {w1, ...}].
+  let result = if let (Expr::List(ts), Expr::List(ws)) = (&args[1], &args[2]) {
+    if ts.len() != ws.len() || ts.is_empty() {
+      return unevaluated();
+    }
+    if args.len() == 3
+      && !inverse
+      && let Some(result) = fourier_transform_multi(&args[0], ts, ws)
+    {
+      return crate::evaluator::evaluate_expr_to_expr(&result);
+    }
+    ts.iter()
+      .zip(ws.iter())
+      .try_fold(f.clone(), |value, (t, w)| one(&normalize(&value), t, w))
+      .filter(|value| {
+        !crate::functions::dsolve_tools::mentions_head(value, head)
+      })
+      .map(|value| {
+        if is_isotropic_gaussian(&f, ts) {
+          together_exponent(&value)
+        } else {
+          value
+        }
+      })
+  } else {
+    one(&f, &args[1], &args[2])
+  };
+  match result {
+    Some(result) => crate::evaluator::evaluate_expr_to_expr(&result),
+    None => unevaluated(),
+  }
+}
+
+/// The transform of `Derivative[n][g][t]`: `(-I point)^n` times that of
+/// `g[t]`, which stays without options, as in wolframscript.
+fn fourier_of_derivative(
+  head: &str,
+  f: &Expr,
+  t: &str,
+  w: &Expr,
+  point: &Expr,
+) -> Option<Expr> {
+  let Expr::CurriedCall { func, args } = f else {
+    return None;
+  };
+  let Expr::CurriedCall {
+    func: derivative,
+    args: function,
+  } = func.as_ref()
+  else {
+    return None;
+  };
+  let Expr::FunctionCall { name, args: order } = derivative.as_ref() else {
+    return None;
+  };
+  if name != "Derivative" {
+    return None;
+  }
+  let ([Expr::Identifier(g)], [Expr::Integer(n)], [Expr::Identifier(v)]) =
+    (&function[..], order.as_slice(), &args[..])
+  else {
+    return None;
+  };
+  if v != t || g == "DiracDelta" {
+    return None;
+  }
+  Some(make_times(vec![
+    make_power(
+      make_times(vec![Expr::Integer(-1), const_expr("I"), point.clone()]),
+      Expr::Integer(*n),
+    ),
+    call(head, vec![call1(g, id_expr(t)), id_expr(t), w.clone()]),
+  ]))
+}
+
+/// Whether `f` is `E^(-a (x^2 + y^2))` in the two variables `ts`.
+fn is_isotropic_gaussian(f: &Expr, ts: &[Expr]) -> bool {
+  let (base, exponent) = crate::functions::math_ast::extract_base_exponent(f);
+  let [x, y] = ts else {
+    return false;
+  };
+  let radius = make_plus(vec![
+    make_power(x.clone(), Expr::Integer(2)),
+    make_power(y.clone(), Expr::Integer(2)),
+  ]);
+  let quotient =
+    crate::functions::dsolve_tools::ev("Cancel", vec![div2(exponent, radius)]);
+  matches!(&base, Expr::Constant(e) | Expr::Identifier(e) if e == "E")
+    && [x, y].iter().all(|v| match v {
+      Expr::Identifier(v) => !depends_on(&quotient, v),
+      _ => false,
+    })
+}
+
+/// `e` with the exponents of its powers of `E` over one denominator.
+fn together_exponent(e: &Expr) -> Expr {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(e);
+  make_times(
+    factors
+      .into_iter()
+      .map(|factor| {
+        let (base, exponent) =
+          crate::functions::math_ast::extract_base_exponent(&factor);
+        if matches!(&base, Expr::Constant(e) | Expr::Identifier(e) if e == "E")
+        {
+          make_power(
+            base,
+            crate::functions::dsolve_tools::ev("Together", vec![exponent]),
+          )
+        } else {
+          factor
+        }
+      })
+      .collect(),
+  )
 }
 
 /// Multidimensional Fourier transform — currently only recognizes the
@@ -4966,7 +5095,9 @@ fn fourier_lorentzian(expr: &Expr, var: &str, out: &Expr) -> Option<Expr> {
   Some(make_times(vec![sqrt_pi_2, inv_sqrt_pq, exp_part]))
 }
 
+/// The transform of `expr` in `t` at `w`, for the default parameters.
 fn fourier_transform_inner(expr: &Expr, t: &str, w: &Expr) -> Option<Expr> {
+  use crate::functions::fourier_pairs::{delta_at, fourier_pair};
   // F[1/(p + q*t^2)] = Sqrt[Pi/2]/Sqrt[p*q] * Exp[-Sqrt[p/q]*Abs[w]].
   if let Some(res) = fourier_lorentzian(expr, t, w) {
     return Some(res);
@@ -5180,16 +5311,9 @@ fn fourier_transform_inner(expr: &Expr, t: &str, w: &Expr) -> Option<Expr> {
       return Some(make_plus(vec![
         make_times(vec![
           coeff.clone(),
-          make_dirac_delta(make_plus(vec![
-            make_times(vec![Expr::Integer(-1), a.clone()]),
-            w.clone(),
-          ])),
+          delta_at(make_times(vec![Expr::Integer(-1), a.clone()]), w),
         ]),
-        make_times(vec![
-          Expr::Integer(-1),
-          coeff,
-          make_dirac_delta(make_plus(vec![a, w.clone()])),
-        ]),
+        make_times(vec![Expr::Integer(-1), coeff, delta_at(a, w)]),
       ]));
     }
 
@@ -5205,19 +5329,12 @@ fn fourier_transform_inner(expr: &Expr, t: &str, w: &Expr) -> Option<Expr> {
       return Some(make_plus(vec![
         make_times(vec![
           coeff.clone(),
-          make_dirac_delta(make_plus(vec![
-            make_times(vec![Expr::Integer(-1), a.clone()]),
-            w.clone(),
-          ])),
+          delta_at(make_times(vec![Expr::Integer(-1), a.clone()]), w),
         ]),
-        make_times(vec![
-          coeff,
-          make_dirac_delta(make_plus(vec![a, w.clone()])),
-        ]),
+        make_times(vec![coeff, delta_at(a, w)]),
       ]));
     }
 
-    // F[t] => special: derivative of delta => not commonly useful, skip
     // F[1/t] = (I*Pi*Sign[w])/Sqrt[2*Pi]
     if fname == "Power"
       && fargs.len() == 2
@@ -5227,17 +5344,19 @@ fn fourier_transform_inner(expr: &Expr, t: &str, w: &Expr) -> Option<Expr> {
     {
       return Some(make_times(vec![
         const_expr("I"),
-        const_expr("Pi"),
+        make_sqrt(div2(const_expr("Pi"), Expr::Integer(2))),
         call1("Sign", w.clone()),
-        make_power(
-          make_times(vec![Expr::Integer(2), const_expr("Pi")]),
-          call("Rational", vec![Expr::Integer(-1), Expr::Integer(2)]),
-        ),
       ]));
     }
 
     // Linearity: F[a + b] = F[a] + F[b]
     if fname == "Plus" {
+      // Decaying parts share one fraction.
+      if let Some(whole) = fourier_pair(expr, t, w)
+        && !has_dirac_delta(&whole)
+      {
+        return Some(whole);
+      }
       let mut terms = Vec::new();
       for arg in &fargs {
         // Flatten nested Plus results
@@ -5250,7 +5369,22 @@ fn fourier_transform_inner(expr: &Expr, t: &str, w: &Expr) -> Option<Expr> {
       }
       // Collect like terms that share the same DiracDelta factor
       let terms = collect_dirac_like_terms(terms);
-      return Some(make_plus(terms));
+      let sum = make_plus(terms);
+      // The constant of a DiracDelta[t] joins the fraction of the rest.
+      if has_dirac_delta(expr) && !has_dirac_delta(&sum) {
+        let scale =
+          make_sqrt(make_times(vec![Expr::Integer(2), const_expr("Pi")]));
+        let whole = crate::functions::dsolve_tools::together(make_times(vec![
+          make_plus(
+            crate::functions::polynomial_ast::collect_additive_terms(&sum)
+              .into_iter()
+              .map(|term| make_times(vec![term, scale.clone()]))
+              .collect(),
+          ),
+        ]));
+        return Some(div2(whole, scale));
+      }
+      return Some(sum);
     }
 
     // Linearity: F[c * f(t)] = c * F[f(t)] where c doesn't depend on t
@@ -5278,16 +5412,7 @@ fn fourier_transform_inner(expr: &Expr, t: &str, w: &Expr) -> Option<Expr> {
     }
   }
 
-  // F[t] (just the variable itself)
-  if let Expr::Identifier(name) = expr
-    && name == t
-  {
-    // F[t] = -I * Sqrt[2*Pi] * DiracDelta'[w]
-    // This involves derivative of DiracDelta, return unevaluated
-    return None;
-  }
-
-  None
+  fourier_pair(expr, t, w)
 }
 
 /// Match exponent of form -a*t^2 where a > 0 and return a.
@@ -5374,154 +5499,30 @@ fn match_neg_a_abs_t(exp: &Expr, t: &str) -> Option<Expr> {
 // ── InverseFourierTransform implementation ───────────────────────────
 // Convention: F^-1[g(w), w, t] = (1/√(2π)) ∫_{-∞}^{∞} g(w) e^{-iwt} dw
 
-fn inverse_fourier_transform(
-  expr: &Expr,
-  w_expr: &Expr,
-  t_expr: &Expr,
-) -> Result<Expr, InterpreterError> {
-  let w = match w_expr {
-    Expr::Identifier(name) => name.as_str(),
-    _ => {
-      return Ok(call(
-        "InverseFourierTransform",
-        vec![expr.clone(), w_expr.clone(), t_expr.clone()],
-      ));
-    }
-  };
-
-  let normalized = normalize_to_func_calls(expr);
-  let normalized =
-    crate::evaluator::evaluate_expr_to_expr(&normalized).unwrap_or(normalized);
-
-  if let Some(result) = inverse_fourier_inner(&normalized, w, t_expr) {
-    crate::evaluator::evaluate_expr_to_expr(&result)
-  } else {
-    Ok(call(
-      "InverseFourierTransform",
-      vec![expr.clone(), w_expr.clone(), t_expr.clone()],
-    ))
-  }
-}
-
-fn inverse_fourier_inner(expr: &Expr, w: &str, t: &Expr) -> Option<Expr> {
-  // F^-1[1/(p + q*w^2)] = Sqrt[Pi/2]/Sqrt[p*q] * Exp[-Sqrt[p/q]*Abs[t]]
-  // (the transform pair is symmetric under the default FourierParameters).
-  if let Some(res) = fourier_lorentzian(expr, w, t) {
-    return Some(res);
-  }
-
-  // F^-1[constant] = constant * Sqrt[2*Pi] * DiracDelta[t]
-  if !depends_on(expr, w) {
-    return Some(make_times(vec![
-      expr.clone(),
-      make_sqrt(make_times(vec![Expr::Integer(2), const_expr("Pi")])),
-      make_dirac_delta(t.clone()),
-    ]));
-  }
-
-  // F^-1[DiracDelta[w]] = 1/Sqrt[2*Pi]
+/// The inverse transform at `-minus_t`: the forward one at `minus_t`, but for
+/// the form of the transform of `Sinc`.
+fn inverse_fourier_inner(expr: &Expr, w: &str, minus_t: &Expr) -> Option<Expr> {
   if let Some((fname, fargs)) = as_func_args(expr)
-    && fname == "DiracDelta"
+    && fname == "Sinc"
     && fargs.len() == 1
     && let Expr::Identifier(v) = fargs[0]
     && v == w
   {
-    return Some(make_power(
-      make_times(vec![Expr::Integer(2), const_expr("Pi")]),
-      call("Rational", vec![Expr::Integer(-1), Expr::Integer(2)]),
-    ));
-  }
-
-  if let Some((fname, fargs)) = as_func_args(expr) {
     // F^-1[Sinc[w]] = (Sqrt[Pi/2] * (Sign[1 - t] + Sign[1 + t])) / 2.
     // Recovers the indicator of (-1, 1) (mod the Sqrt[2π] normalization)
     // since Sinc is the forward transform of UnitBox[t/2].
-    if fname == "Sinc"
-      && fargs.len() == 1
-      && let Expr::Identifier(v) = fargs[0]
-      && v == w
-    {
-      let sqrt_pi_half = make_sqrt(make_times(vec![
-        const_expr("Pi"),
-        make_power(Expr::Integer(2), Expr::Integer(-1)),
-      ]));
-      let sign_1_minus_t = call1(
-        "Sign",
-        make_plus(vec![
-          Expr::Integer(1),
-          make_times(vec![Expr::Integer(-1), t.clone()]),
-        ]),
-      );
-      let sign_1_plus_t =
-        call("Sign", vec![make_plus(vec![Expr::Integer(1), t.clone()])]);
-      let sum = make_plus(vec![sign_1_minus_t, sign_1_plus_t]);
-      let numer = make_times(vec![sqrt_pi_half, sum]);
-      return Some(make_times(vec![
-        numer,
-        make_power(Expr::Integer(2), Expr::Integer(-1)),
-      ]));
-    }
-
-    // F^-1[E^(-a*w^2)] = E^(-t^2/(4a)) / Sqrt[2a]
-    if fname == "Power" && fargs.len() == 2 {
-      let is_e = matches!(fargs[0], Expr::Identifier(b) if b == "E")
-        || matches!(fargs[0], Expr::Constant(b) if b == "E");
-      if is_e && let Some(a) = match_neg_a_t_squared(fargs[1], w) {
-        // F^-1[E^(-a*w^2)] = E^(-t^2/(4a)) / Sqrt[2a]
-        return Some(make_times(vec![
-          make_power(
-            const_expr("E"),
-            make_times(vec![
-              Expr::Integer(-1),
-              make_power(t.clone(), Expr::Integer(2)),
-              make_power(
-                make_times(vec![Expr::Integer(4), a.clone()]),
-                Expr::Integer(-1),
-              ),
-            ]),
-          ),
-          make_power(
-            make_times(vec![Expr::Integer(2), a]),
-            call("Rational", vec![Expr::Integer(-1), Expr::Integer(2)]),
-          ),
-        ]));
-      }
-    }
-
-    // Linearity
-    if fname == "Plus" {
-      let mut terms = Vec::new();
-      for arg in &fargs {
-        terms.push(inverse_fourier_inner(arg, w, t)?);
-      }
-      return Some(make_plus(terms));
-    }
-
-    if fname == "Times" && fargs.len() >= 2 {
-      let mut constants = Vec::new();
-      let mut w_dependent = Vec::new();
-      for arg in &fargs {
-        if depends_on(arg, w) {
-          w_dependent.push((*arg).clone());
-        } else {
-          constants.push((*arg).clone());
-        }
-      }
-      if !constants.is_empty() && !w_dependent.is_empty() {
-        let w_part = if w_dependent.len() == 1 {
-          w_dependent[0].clone()
-        } else {
-          times(w_dependent)
-        };
-        if let Some(inv) = inverse_fourier_inner(&w_part, w, t) {
-          constants.push(inv);
-          return Some(make_times(constants));
-        }
-      }
-    }
+    let sign =
+      |point: Expr| call1("Sign", make_plus(vec![Expr::Integer(1), point]));
+    return Some(make_times(vec![
+      make_sqrt(div2(const_expr("Pi"), Expr::Integer(2))),
+      make_plus(vec![
+        sign(minus_t.clone()),
+        sign(make_times(vec![Expr::Integer(-1), minus_t.clone()])),
+      ]),
+      make_power(Expr::Integer(2), Expr::Integer(-1)),
+    ]));
   }
-
-  None
+  fourier_transform_inner(expr, w, minus_t)
 }
 
 /// Extract the value from a DSolve-like result: {{y[x] -> value}} -> value
@@ -6864,111 +6865,6 @@ fn egf_stirling_numbers(k: usize) -> Vec<u64> {
 // ── FourierSinTransform / FourierCosTransform ───────────────────────
 // FourierSinTransform[f, t, w] = sqrt(2/pi) * Integrate[f * Sin[w*t], {t, 0, Infinity}]
 // FourierCosTransform[f, t, w] = sqrt(2/pi) * Integrate[f * Cos[w*t], {t, 0, Infinity}]
-
-fn fourier_sin_transform(
-  expr: &Expr,
-  t_expr: &Expr,
-  w_expr: &Expr,
-) -> Result<Expr, InterpreterError> {
-  let t = match t_expr {
-    Expr::Identifier(name) => name.as_str(),
-    _ => {
-      return Ok(call(
-        "FourierSinTransform",
-        vec![expr.clone(), t_expr.clone(), w_expr.clone()],
-      ));
-    }
-  };
-
-  let normalized = normalize_to_func_calls(expr);
-  let normalized =
-    crate::evaluator::evaluate_expr_to_expr(&normalized).unwrap_or(normalized);
-  // Evaluation can re-introduce BinaryOp/Divide shapes; flatten again so
-  // the table matchers see one representation.
-  let normalized = normalize_to_func_calls(&normalized);
-
-  if let Some(result) =
-    fourier_sin_cos_transform_inner(&normalized, t, w_expr, true)
-  {
-    crate::evaluator::evaluate_expr_to_expr(&result)
-  } else {
-    Ok(call(
-      "FourierSinTransform",
-      vec![expr.clone(), t_expr.clone(), w_expr.clone()],
-    ))
-  }
-}
-
-/// InverseFourierSinTransform / InverseFourierCosTransform — with the
-/// default parameters the sine and cosine transforms are involutions, so
-/// the inverse is the same operator (only the unevaluated echo keeps the
-/// Inverse head).
-fn inverse_fourier_sin_cos_transform(
-  expr: &Expr,
-  w_expr: &Expr,
-  t_expr: &Expr,
-  is_sin: bool,
-) -> Result<Expr, InterpreterError> {
-  let (fwd_name, inv_name) = if is_sin {
-    ("FourierSinTransform", "InverseFourierSinTransform")
-  } else {
-    ("FourierCosTransform", "InverseFourierCosTransform")
-  };
-  let result = if is_sin {
-    fourier_sin_transform(expr, w_expr, t_expr)?
-  } else {
-    fourier_cos_transform(expr, w_expr, t_expr)?
-  };
-  if matches!(&result, Expr::FunctionCall { name, .. } if name == fwd_name) {
-    return Ok(call(
-      inv_name,
-      vec![expr.clone(), w_expr.clone(), t_expr.clone()],
-    ));
-  }
-  Ok(result)
-}
-
-fn fourier_cos_transform(
-  expr: &Expr,
-  t_expr: &Expr,
-  w_expr: &Expr,
-) -> Result<Expr, InterpreterError> {
-  // Multidimensional form: FCT[f, {t1,..,tn}, {w1,..,wn}].
-  // Only the 2-D radial identity is implemented: 1/Sqrt[x^2+y^2] → 1/Sqrt[u^2+v^2].
-  if let (Expr::List(ts), Expr::List(ws)) = (t_expr, w_expr)
-    && ts.len() == 2
-    && ws.len() == 2
-    && let Some(result) = fourier_cos_transform_2d_radial(expr, ts, ws)
-  {
-    return crate::evaluator::evaluate_expr_to_expr(&result);
-  }
-
-  let t = match t_expr {
-    Expr::Identifier(name) => name.as_str(),
-    _ => {
-      return Ok(call(
-        "FourierCosTransform",
-        vec![expr.clone(), t_expr.clone(), w_expr.clone()],
-      ));
-    }
-  };
-
-  let normalized = normalize_to_func_calls(expr);
-  let normalized =
-    crate::evaluator::evaluate_expr_to_expr(&normalized).unwrap_or(normalized);
-  let normalized = normalize_to_func_calls(&normalized);
-
-  if let Some(result) =
-    fourier_sin_cos_transform_inner(&normalized, t, w_expr, false)
-  {
-    crate::evaluator::evaluate_expr_to_expr(&result)
-  } else {
-    Ok(call(
-      "FourierCosTransform",
-      vec![expr.clone(), t_expr.clone(), w_expr.clone()],
-    ))
-  }
-}
 
 /// Try to compute Fourier sine or cosine transform symbolically.
 /// is_sin: true for sine transform, false for cosine transform.

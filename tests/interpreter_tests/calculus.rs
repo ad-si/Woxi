@@ -19838,7 +19838,7 @@ mod fourier_transform {
   fn reciprocal_t() {
     assert_eq!(
       interpret("FourierTransform[1/t, t, w]").unwrap(),
-      "(I*Pi*Sign[w])/Sqrt[2*Pi]"
+      "I*Sqrt[Pi/2]*Sign[w]"
     );
   }
 

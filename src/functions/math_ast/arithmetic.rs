@@ -10149,7 +10149,7 @@ thread_local! {
 
 /// x → (x, 1), x^n → (x, n), Sqrt[x] → (x, 1/2)
 /// Power[Sqrt[x], n] → (x, n/2), Power[x^a, b] → (x, a*b)
-fn extract_base_exponent(expr: &Expr) -> (Expr, Expr) {
+pub(crate) fn extract_base_exponent(expr: &Expr) -> (Expr, Expr) {
   let (base, exp) = extract_base_exponent_ref(expr);
   (base.into_owned(), exp.into_owned())
 }
