@@ -67094,6 +67094,9 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       Expr::FunctionCall { name, args }
         if name == "ButtonBar" && !args.is_empty() =>
       {
+        // `ButtonBar[…, Enabled -> cond]` gates every button of the bar.
+        let enabled = extract_enabled_condition(&args[1..])
+          .map(crate::syntax::expr_to_source_form);
         // `Dynamic[ButtonBar[Which[n == 2, {…}, n == 3, {…}]]]`: the set of
         // buttons follows another control. Every branch's buttons join the
         // panel, each shown only while a branch that offers it is selected.
@@ -67135,7 +67138,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
                     label,
                     label_runs,
                     action,
-                    enabled: None,
+                    enabled: enabled.clone(),
                     label_code: dynamic_button_label_code(pattern),
                     joins_previous,
                     background: None,
@@ -67185,7 +67188,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
               label: flatten_label_runs(&label_runs),
               label_runs,
               action: crate::syntax::expr_to_source_form(replacement),
-              enabled: None,
+              enabled: enabled.clone(),
               label_code: dynamic_button_label_code(pattern),
               // A `ButtonBar` is one line of buttons.
               joins_previous: any,
