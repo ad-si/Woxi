@@ -6586,12 +6586,10 @@ fn split_symbolic_eigenvalues(
     if !crate::functions::polynomial_ast::contains_var(&base, var) {
       continue;
     }
-    let degree = match evaluate_expr_to_expr(&call(
-      "Exponent",
-      vec![base.clone(), x.clone()],
-    ))? {
-      Expr::Integer(k) => k,
-      _ => return Ok(None),
+    let Expr::Integer(degree) =
+      evaluate_expr_to_expr(&call("Exponent", vec![base.clone(), x.clone()]))?
+    else {
+      return Ok(None);
     };
     let coefficient = |k: i128| {
       evaluate_expr_to_expr(&call(

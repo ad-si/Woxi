@@ -28164,7 +28164,7 @@ impl PrincipalValue {
         r = 1.0;
       }
       r = self.radius.map_or(r, |given| given.min(r));
-      let (a, b) = self.around(
+      let (a, b) = Self::around(
         &args[0],
         var,
         c_exact,
@@ -28196,7 +28196,6 @@ impl PrincipalValue {
 
   /// The real and imaginary part of `∫_0^r (f(c + u) + f(c - u)) du`.
   fn around(
-    &self,
     f: &Expr,
     var: &str,
     c: &Expr,

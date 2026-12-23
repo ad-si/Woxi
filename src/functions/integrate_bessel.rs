@@ -126,7 +126,7 @@ pub(crate) fn bessel_over_half_line(
   let alone = product.terms.len() == 1;
   for t in &product.terms {
     let value = match &t.rates[..] {
-      [] => power_kernel(&product, &t.power, conditions)?,
+      [] => power_kernel(&product, &t.power, conditions),
       [((1, 1), rate)] if product.head == "BesselJ" => {
         lipschitz(&product, &t.power, &negated(rate), conditions)?
       }
@@ -165,7 +165,7 @@ fn power_kernel(
   b: &BesselProduct,
   m: &Expr,
   conditions: &mut Conditions,
-) -> Option<BesselIntegral> {
+) -> BesselIntegral {
   let n = &b.order;
   let up = add(&add(m, n), &one());
   let down = add(&add(m, &negated(n)), &one());
@@ -178,7 +178,7 @@ fn power_kernel(
     needed.push(add(&make_rational(1, 2), &negated(m)));
   }
   if !converges(&needed, conditions) {
-    return Some(Divergent);
+    return Divergent;
   }
   let scale = evaluate(&times2(
     pow2(Expr::Integer(2), m.clone()),
@@ -222,7 +222,7 @@ fn power_kernel(
       const_expr("Pi"),
     ),
   };
-  Some(Value(evaluate(&value)))
+  Value(evaluate(&value))
 }
 
 /// `x^m E^(-p x) BesselJ[n, a x]` for an integer `m >= -1`.

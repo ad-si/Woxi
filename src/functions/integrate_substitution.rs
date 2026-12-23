@@ -556,9 +556,10 @@ fn radical_times_polynomial(
   let expanded = apply("Expand", integrand.clone())?;
   let mut terms: Vec<(i128, Expr)> = Vec::new();
   for term in collect_additive_terms(&expanded) {
-    let n = match eval(&call("Exponent", vec![term.clone(), id_expr(u)]))? {
-      Expr::Integer(n) => n,
-      _ => return None,
+    let Expr::Integer(n) =
+      eval(&call("Exponent", vec![term.clone(), id_expr(u)]))?
+    else {
+      return None;
     };
     let c = eval(&div2(term, pow(id_expr(u), Expr::Integer(n))))?;
     if !is_constant_wrt(&c, u) || n == -1 {

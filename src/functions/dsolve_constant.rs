@@ -115,10 +115,10 @@ fn modes(coefficients: &[Expr]) -> Option<Vec<Mode>> {
     && degree >= 3
     && coefficients[1..degree].iter().all(is_zero)
   {
-    return binomial_modes(
+    return Some(binomial_modes(
       &eval(&neg(div2(coefficients[0].clone(), lead.clone()))),
       degree as i128,
-    );
+    ));
   }
   let r = "System`Private`r";
   let polynomial = eval(&plus(
@@ -257,7 +257,7 @@ fn modes(coefficients: &[Expr]) -> Option<Vec<Mode>> {
 }
 
 /// The modes of `r^n == c`: the roots are gone through clockwise.
-fn binomial_modes(c: &Expr, n: i128) -> Option<Vec<Mode>> {
+fn binomial_modes(c: &Expr, n: i128) -> Vec<Mode> {
   let positive = match try_eval_to_f64(c) {
     Some(value) => value > 0.0,
     None => crate::functions::math_ast::strip_negation(c).is_none(),
@@ -300,7 +300,7 @@ fn binomial_modes(c: &Expr, n: i128) -> Option<Vec<Mode>> {
       }
     });
   }
-  Some(modes)
+  modes
 }
 
 // ---- the particular solution ---------------------------------------------

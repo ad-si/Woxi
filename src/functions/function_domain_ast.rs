@@ -135,7 +135,8 @@ impl Collector {
         return Ok(());
       }
       if value < 0.0 && (whole || self.complex) {
-        return self.nonzero(base);
+        self.nonzero(base);
+        return Ok(());
       }
       if !self.complex {
         self.require(
@@ -234,7 +235,7 @@ impl Collector {
   }
 
   /// `e` is a denominator.
-  fn nonzero(&mut self, e: &Expr) -> Result<(), NoConditions> {
+  fn nonzero(&mut self, e: &Expr) {
     let factors: Vec<Expr> =
       crate::functions::polynomial_ast::collect_multiplicative_factors(e)
         .into_iter()
@@ -258,7 +259,6 @@ impl Collector {
         _ => self.require(&factor, ComparisonOp::NotEqual, 0),
       }
     }
-    Ok(())
   }
 
   fn visit(&mut self, e: &Expr) -> Result<(), NoConditions> {
@@ -295,7 +295,8 @@ impl Collector {
         BinaryOperator::Divide => {
           self.visit(left)?;
           self.visit(right)?;
-          return self.nonzero(right);
+          self.nonzero(right);
+          return Ok(());
         }
         BinaryOperator::Power => return self.power(left, right),
         _ => return Err(NoConditions::Unknown),

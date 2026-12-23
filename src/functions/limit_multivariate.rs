@@ -599,7 +599,7 @@ impl Origin {
           unbounded |= is_infinite(&l);
           limits.push(l);
         }
-        _ if self.is_bounded(&factor) => unknown = true,
+        _ if Self::is_bounded(&factor) => unknown = true,
         _ => return None,
       }
     }
@@ -611,7 +611,7 @@ impl Origin {
   }
 
   /// `Sin[…]`, `ArcTan[…]` and the like of real arguments.
-  fn is_bounded(&self, e: &Expr) -> bool {
+  fn is_bounded(e: &Expr) -> bool {
     let (base, exponent) = power_parts(e);
     let real = !crate::functions::polynomial_ast::contains_var(e, "I")
       && !crate::functions::math_ast::expr_contains_head(e, "Complex");
@@ -894,7 +894,7 @@ impl Origin {
       let Some(k) = rational_value(&exponent) else {
         return false;
       };
-      if k > 0.0 && self.is_bounded(&factor) {
+      if k > 0.0 && Self::is_bounded(&factor) {
         continue;
       }
       if self.monomials(&base).is_some() {

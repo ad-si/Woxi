@@ -20,9 +20,8 @@ pub fn discrete_limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let iterated = rules.len() > 1;
   let mut current = args[0].clone();
   for rule in rules.iter().rev() {
-    let found = match one_discrete_limit(&current, rule, !iterated)? {
-      Some(value) => value,
-      None => return Ok(unevaluated("DiscreteLimit", args)),
+    let Some(found) = one_discrete_limit(&current, rule, !iterated)? else {
+      return Ok(unevaluated("DiscreteLimit", args));
     };
     current = found;
   }

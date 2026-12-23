@@ -618,9 +618,11 @@ impl Point<'_> {
       coefficients: unit,
       end,
     };
-    let coefficient = if d == 1 || m == 0 || self.at_infinity() {
-      pow(lead, exponent.clone())
-    } else if m == s.den && try_eval_to_f64(&lead).is_some_and(|c| c > 0.0) {
+    let coefficient = if d == 1
+      || m == 0
+      || self.at_infinity()
+      || m == s.den && try_eval_to_f64(&lead).is_some_and(|c| c > 0.0)
+    {
       pow(lead, exponent.clone())
     } else {
       // `Sqrt[x^2]` is no multiple of `x`: the quotient of the two stays.
