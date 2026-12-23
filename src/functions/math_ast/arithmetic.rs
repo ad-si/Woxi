@@ -4664,6 +4664,62 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       .count()
       > 1
   }
+  // A numeric multiple of a sum of calls stands where the sum's last call
+  // does: `-Sin[y]/(2*y) + (Cos[y] - Sin[3*y])/2`.
+  let last_call_of_sum = |e: &Expr| -> Option<Expr> {
+    let factors = plus_term_factors(std::slice::from_ref(e));
+    let mut symbolic = factors
+      .iter()
+      .filter(|f| !crate::functions::predicate_ast::is_numeric_q(f));
+    match (symbolic.next()?.as_ref(), symbolic.next()) {
+      (Expr::FunctionCall { name, args }, None)
+        if name == "Plus"
+          && args.iter().all(|t| plus_term_call_head(t).is_some()) =>
+      {
+        args.last().cloned()
+      }
+      _ => None,
+    }
+  };
+  // A term led by that same call comes first, whatever else it holds:
+  // `x*g[y] + (f[y] + g[y])/2`, `g[y]^2 + (f[y] + g[y])/2`.
+  let term_before_sum = |term: &Expr, last: &Expr| -> Option<bool> {
+    let term_factors = plus_term_factors(std::slice::from_ref(term));
+    let last_factors = plus_term_factors(std::slice::from_ref(last));
+    let (ct, _) =
+      call_factor_parts(&term_factors[last_call_factor(&term_factors)?])?;
+    let (cl, _) =
+      call_factor_parts(&last_factors[last_call_factor(&last_factors)?])?;
+    let one = || Cow::Owned(Expr::Integer(1));
+    let order = compare_call_factors(&(ct, one()), &(cl, one()));
+    // A negated last call falls behind the term: `(a - f[y])/2 + f[y]/y`.
+    Some(if negative_numeric_coefficient(last) {
+      order.is_lt()
+    } else {
+      order.is_le()
+    })
+  };
+  match (last_call_of_sum(a), last_call_of_sum(b)) {
+    (Some(last), None) if plus_term_call_head(b).is_some() => {
+      if let Some(term_first) = term_before_sum(b, &last) {
+        return if term_first {
+          std::cmp::Ordering::Greater
+        } else {
+          std::cmp::Ordering::Less
+        };
+      }
+    }
+    (None, Some(last)) if plus_term_call_head(a).is_some() => {
+      if let Some(term_first) = term_before_sum(a, &last) {
+        return if term_first {
+          std::cmp::Ordering::Less
+        } else {
+          std::cmp::Ordering::Greater
+        };
+      }
+    }
+    _ => {}
+  }
   if has_call_sum_factor(a) || has_call_sum_factor(b) {
     match (is_purely_algebraic(a), is_purely_algebraic(b)) {
       (true, false) => return std::cmp::Ordering::Less,
@@ -8739,6 +8795,14 @@ fn order_factor_vs_additive(
     }
   }
   let (hb, he) = times_term_base_exp(top);
+  // A multiple of a sum of calls on top stands for that sum's own top term:
+  // `y*(f[y]/y + (f[1] - g[2])/2)`.
+  if he == Some(1.0)
+    && let Some(inner) = plus_call_args(&hb)
+    && inner.iter().all(|t| plus_term_call_head(t).is_some())
+  {
+    return order_factor_vs_additive(factor, inner);
+  }
   // Atom bases compare by name only — compare_exprs would evaluate
   // constants numerically and order Pi (numeric) before I (non-numeric),
   // but Wolfram writes `(2 + I)*Pi`.

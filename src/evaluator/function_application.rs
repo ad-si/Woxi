@@ -2088,8 +2088,11 @@ fn multi_derivative_of_definition(
   if orders.len() < 2 {
     return None;
   }
-  let overloads =
-    crate::FUNC_DEFS.with(|m| m.borrow().get(func_name).cloned())?;
+  let Some(overloads) =
+    crate::FUNC_DEFS.with(|m| m.borrow().get(func_name).cloned())
+  else {
+    return multi_derivative_of_builtin(func_name, orders);
+  };
   overloads
     .iter()
     .map(crate::evaluator::stored_rule::StoredRule::parts)
@@ -2097,16 +2100,7 @@ fn multi_derivative_of_definition(
       params.len() == orders.len()
         && conditions.iter().all(std::option::Option::is_none)
     })?;
-  let dummies: Vec<String> = (0..orders.len())
-    .map(|i| format!("__derivative_var_{i}__"))
-    .collect();
-  let at_dummies = Expr::FunctionCall {
-    name: func_name.to_string(),
-    args: dummies
-      .iter()
-      .map(|d| Expr::Identifier(d.clone()))
-      .collect(),
-  };
+  let (dummies, at_dummies) = call_at_dummies(func_name, orders.len());
   let mut current = match evaluate_expr_to_expr(&at_dummies) {
     Ok(value) => value,
     Err(e) => return Some(Err(e)),
@@ -2122,6 +2116,69 @@ fn multi_derivative_of_definition(
     }
   }
   Some(Ok((dummies, current)))
+}
+
+/// `count` dummy variables and the call of `func_name` on them.
+fn call_at_dummies(func_name: &str, count: usize) -> (Vec<String>, Expr) {
+  let dummies: Vec<String> = (0..count)
+    .map(|i| format!("__derivative_var_{i}__"))
+    .collect();
+  let at_dummies = call(
+    func_name,
+    dummies
+      .iter()
+      .map(|d| Expr::Identifier(d.clone()))
+      .collect(),
+  );
+  (dummies, at_dummies)
+}
+
+thread_local! {
+  /// The built-in functions whose partial derivatives are being taken. `D`
+  /// writes a derivative it does not know as `Derivative[1, 0][f][…]`,
+  /// which must not be looked up in turn.
+  static BUILTIN_DERIVATIVES: std::cell::RefCell<Vec<String>> =
+    const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// [`multi_derivative_of_definition`] for a built-in function: its partial
+/// derivative as `D` knows it. `None` when `D` has no rule for it.
+fn multi_derivative_of_builtin(
+  func_name: &str,
+  orders: &[i128],
+) -> Option<Result<(Vec<String>, Expr), InterpreterError>> {
+  if !crate::evaluator::functions::is_builtin_symbol(func_name)
+    || orders.iter().all(|&n| n == 0)
+    || BUILTIN_DERIVATIVES.with(|b| b.borrow().iter().any(|f| f == func_name))
+  {
+    return None;
+  }
+  let (dummies, mut current) = call_at_dummies(func_name, orders.len());
+  if matches!(func_name, "Max" | "Min") {
+    let arguments: Vec<Expr> = dummies.iter().map(|d| id_expr(d)).collect();
+    let partial =
+      apply_extremum_partial_derivative(func_name, orders, &arguments)?;
+    return Some(partial.map(|body| (dummies, body)));
+  }
+  BUILTIN_DERIVATIVES.with(|b| b.borrow_mut().push(func_name.to_string()));
+  let derived = crate::quietly(|| {
+    for (dummy, &n) in dummies.iter().zip(orders) {
+      for _ in 0..n {
+        current =
+          crate::functions::calculus_ast::differentiate_expr(&current, dummy)
+            .ok()?;
+        if ["Derivative", "D"]
+          .iter()
+          .any(|h| crate::functions::calculus_ast::contains_call(&current, h))
+        {
+          return None;
+        }
+      }
+    }
+    evaluate_expr_to_expr(&current).ok()
+  });
+  BUILTIN_DERIVATIVES.with(|b| b.borrow_mut().pop());
+  Some(Ok((dummies, derived?)))
 }
 
 pub fn apply_curried_call(

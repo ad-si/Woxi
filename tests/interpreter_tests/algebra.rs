@@ -19649,11 +19649,11 @@ mod function_expand {
   fn incomplete_gamma_of_order_zero() {
     assert_eq!(
       interpret("FunctionExpand[Gamma[0, z]]").unwrap(),
-      "(-Log[-z^(-1)] + Log[-z])/2 - ExpIntegralEi[-z] - Log[z]"
+      "-ExpIntegralEi[-z] + (-Log[-z^(-1)] + Log[-z])/2 - Log[z]"
     );
     assert_eq!(
       interpret("FunctionExpand[Gamma[0, -z]]").unwrap(),
-      "(-Log[z^(-1)] + Log[z])/2 - ExpIntegralEi[z] - Log[-z]"
+      "-ExpIntegralEi[z] - Log[-z] + (-Log[z^(-1)] + Log[z])/2"
     );
     assert_eq!(
       interpret("FunctionExpand[Gamma[0, 2]]").unwrap(),
@@ -19668,12 +19668,12 @@ mod function_expand {
   fn incomplete_gamma_of_negative_order() {
     assert_eq!(
       interpret("FunctionExpand[Gamma[-1, z]]").unwrap(),
-      "1/(E^z*z) + (Log[-z^(-1)] - Log[-z])/2 + ExpIntegralEi[-z] + Log[z]"
+      "1/(E^z*z) + ExpIntegralEi[-z] + (Log[-z^(-1)] - Log[-z])/2 + Log[z]"
     );
     assert_eq!(
       interpret("FunctionExpand[Gamma[-2, z]]").unwrap(),
-      "(1/(E^z*z^2) - 1/(E^z*z) + (-Log[-z^(-1)] + Log[-z])/2 \
-       - ExpIntegralEi[-z] - Log[z])/2"
+      "(1/(E^z*z^2) - 1/(E^z*z) - ExpIntegralEi[-z] \
+       + (-Log[-z^(-1)] + Log[-z])/2 - Log[z])/2"
     );
     // Each step is the recurrence applied to the one above it.
     for order in 1..=4 {
@@ -19746,7 +19746,7 @@ mod function_expand {
     );
     assert_eq!(
       interpret("FunctionExpand[ExpIntegralE[2, z]]").unwrap(),
-      "z*(1/(E^z*z) + (Log[-z^(-1)] - Log[-z])/2 + ExpIntegralEi[-z] + Log[z])"
+      "z*(1/(E^z*z) + ExpIntegralEi[-z] + (Log[-z^(-1)] - Log[-z])/2 + Log[z])"
     );
     assert_eq!(
       interpret("FunctionExpand[ExpIntegralE[1/2, z]]").unwrap(),

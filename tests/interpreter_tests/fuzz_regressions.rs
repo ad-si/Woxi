@@ -7963,3 +7963,188 @@ mod fuzz_regressions {
     ]);
   }
 }
+
+mod issue_4212_derivatives_of_spherical_bessel_functions {
+  use super::*;
+
+  // The spherical Bessel functions have their derivative in the argument, and
+  // `Derivative[0, 1][f]` of a built-in function is a pure function. A multiple
+  // of a sum of calls takes its place in a sum by its last call.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "D[SphericalBesselJ[2, y], y]",
+        "-1/2*SphericalBesselJ[2, y]/y + (SphericalBesselJ[1, y] - SphericalBesselJ[3, y])/2",
+      ),
+      (
+        "D[SphericalBesselY[2, y], y]",
+        "-1/2*SphericalBesselY[2, y]/y + (SphericalBesselY[1, y] - SphericalBesselY[3, y])/2",
+      ),
+      (
+        "D[SphericalHankelH1[2, y], y]",
+        "-1/2*SphericalHankelH1[2, y]/y + (SphericalHankelH1[1, y] - SphericalHankelH1[3, y])/2",
+      ),
+      (
+        "D[SphericalHankelH2[2, y], y]",
+        "-1/2*SphericalHankelH2[2, y]/y + (SphericalHankelH2[1, y] - SphericalHankelH2[3, y])/2",
+      ),
+      (
+        "D[SphericalBesselJ[n, y], y]",
+        "-1/2*SphericalBesselJ[n, y]/y + (SphericalBesselJ[-1 + n, y] - SphericalBesselJ[1 + n, y])/2",
+      ),
+      (
+        "D[SphericalBesselY[n, y], y]",
+        "-1/2*SphericalBesselY[n, y]/y + (SphericalBesselY[-1 + n, y] - SphericalBesselY[1 + n, y])/2",
+      ),
+      (
+        "D[SphericalHankelH1[n, y], y]",
+        "-1/2*SphericalHankelH1[n, y]/y + (SphericalHankelH1[-1 + n, y] - SphericalHankelH1[1 + n, y])/2",
+      ),
+      (
+        "D[SphericalHankelH2[n, y], y]",
+        "-1/2*SphericalHankelH2[n, y]/y + (SphericalHankelH2[-1 + n, y] - SphericalHankelH2[1 + n, y])/2",
+      ),
+      (
+        "D[SphericalBesselJ[0, y], y]",
+        "-1/2*SphericalBesselJ[0, y]/y + (SphericalBesselJ[-1, y] - SphericalBesselJ[1, y])/2",
+      ),
+      (
+        "D[SphericalBesselJ[n, 3 y^2], y]",
+        "6*y*(-1/6*SphericalBesselJ[n, 3*y^2]/y^2 + (SphericalBesselJ[-1 + n, 3*y^2] - SphericalBesselJ[1 + n, 3*y^2])/2)",
+      ),
+      (
+        "D[SphericalBesselJ[2, y], {y, 2}]",
+        "SphericalBesselJ[2, y]/(2*y^2) - (-1/2*SphericalBesselJ[2, y]/y + (SphericalBesselJ[1, y] - SphericalBesselJ[3, y])/2)/(2*y) + (-1/2*SphericalBesselJ[1, y]/y + (SphericalBesselJ[0, y] - SphericalBesselJ[2, y])/2 + SphericalBesselJ[3, y]/(2*y) + (-SphericalBesselJ[2, y] + SphericalBesselJ[4, y])/2)/2",
+      ),
+      (
+        "D[SphericalBesselJ[y, y], y]",
+        "-1/2*SphericalBesselJ[y, y]/y + (SphericalBesselJ[-1 + y, y] - SphericalBesselJ[1 + y, y])/2 + Derivative[1, 0][SphericalBesselJ][y, y]",
+      ),
+      (
+        "D[SphericalBesselJ[y, x], y]",
+        "Derivative[1, 0][SphericalBesselJ][y, x]",
+      ),
+      ("SphericalBesselJ'[x]", "Derivative[1][SphericalBesselJ][x]"),
+      (
+        "Derivative[0, 1][SphericalBesselJ]",
+        "-1/2*SphericalBesselJ[#1, #2]/#2 + (SphericalBesselJ[-1 + #1, #2] - SphericalBesselJ[1 + #1, #2])/2 & ",
+      ),
+      (
+        "Derivative[0, 1][SphericalBesselJ][2, y]",
+        "-1/2*SphericalBesselJ[2, y]/y + (SphericalBesselJ[1, y] - SphericalBesselJ[3, y])/2",
+      ),
+      (
+        "Derivative[0, 1][SphericalBesselY][n, z]",
+        "-1/2*SphericalBesselY[n, z]/z + (SphericalBesselY[-1 + n, z] - SphericalBesselY[1 + n, z])/2",
+      ),
+      (
+        "D[y SphericalBesselJ[1, y], y]",
+        "SphericalBesselJ[1, y] + y*(-1/2*SphericalBesselJ[1, y]/y + (SphericalBesselJ[0, y] - SphericalBesselJ[2, y])/2)",
+      ),
+      (
+        "D[SphericalBesselJ[1/2, y], y]",
+        "-1/2*SphericalBesselJ[1/2, y]/y + (SphericalBesselJ[-1/2, y] - SphericalBesselJ[3/2, y])/2",
+      ),
+      (
+        "D[SphericalBesselJ[a, b x], x]",
+        "b*(-1/2*SphericalBesselJ[a, b*x]/(b*x) + (SphericalBesselJ[-1 + a, b*x] - SphericalBesselJ[1 + a, b*x])/2)",
+      ),
+      (
+        "Dt[SphericalBesselJ[2, y], y]",
+        "-1/2*SphericalBesselJ[2, y]/y + (SphericalBesselJ[1, y] - SphericalBesselJ[3, y])/2",
+      ),
+      (
+        "-f[y]/(2 y) + (f[1] - f[3])/2",
+        "(f[1] - f[3])/2 - f[y]/(2*y)",
+      ),
+      (
+        "-f[2, y]/(2 y) + (f[1, y] - f[3, y])/2",
+        "-1/2*f[2, y]/y + (f[1, y] - f[3, y])/2",
+      ),
+      (
+        "-SphericalBesselJ[2, y]/(2 y) + (SphericalBesselJ[1, y] - SphericalBesselJ[3, y])/2",
+        "-1/2*SphericalBesselJ[2, y]/y + (SphericalBesselJ[1, y] - SphericalBesselJ[3, y])/2",
+      ),
+      (
+        "-BesselJ[2, y]/(2 y) + (BesselJ[1, y] - BesselJ[3, y])/2",
+        "-1/2*BesselJ[2, y]/y + (BesselJ[1, y] - BesselJ[3, y])/2",
+      ),
+      (
+        "-Sin[y]/(2 y) + (Cos[y] - Sin[3 y])/2",
+        "-1/2*Sin[y]/y + (Cos[y] - Sin[3*y])/2",
+      ),
+      (
+        "Sin[y]/(2 y) + (Cos[y] - Sin[3 y])/2",
+        "Sin[y]/(2*y) + (Cos[y] - Sin[3*y])/2",
+      ),
+      (
+        "g[y]/y + (f[1, y] - f[3, y])/2",
+        "(f[1, y] - f[3, y])/2 + g[y]/y",
+      ),
+      ("g[y]/y + (f[1, y] - f[3, y])", "f[1, y] - f[3, y] + g[y]/y"),
+      (
+        "a[y]/y + (f[1, y] - f[3, y])/2",
+        "a[y]/y + (f[1, y] - f[3, y])/2",
+      ),
+      (
+        "Derivative[0, 1][BesselJ]",
+        "(BesselJ[-1 + #1, #2] - BesselJ[1 + #1, #2])/2 & ",
+      ),
+      (
+        "Derivative[0, 1][BesselJ][2, y]",
+        "(BesselJ[1, y] - BesselJ[3, y])/2",
+      ),
+      ("BesselJ'[x]", "Derivative[1][BesselJ][x]"),
+      (
+        "Derivative[0, 1][BesselI]",
+        "(BesselI[-1 + #1, #2] + BesselI[1 + #1, #2])/2 & ",
+      ),
+      (
+        "Derivative[0, 1][HankelH1]",
+        "(HankelH1[-1 + #1, #2] - HankelH1[1 + #1, #2])/2 & ",
+      ),
+      ("Derivative[0, 1][PolyLog]", "PolyLog[-1 + #1, #2]/#2 & "),
+      (
+        "Derivative[0, 1][ExpIntegralE]",
+        "-ExpIntegralE[-1 + #1, #2] & ",
+      ),
+      (
+        "Sin[y]/y + (Cos[y] + Log[y])/2",
+        "(Cos[y] + Log[y])/2 + Sin[y]/y",
+      ),
+      (
+        "Tan[y]/y + (Cos[y] + Log[y])/2",
+        "(Cos[y] + Log[y])/2 + Tan[y]/y",
+      ),
+      (
+        "Sin[4 y]/y + (Cos[y] - Sin[3 y])/2",
+        "(Cos[y] - Sin[3*y])/2 + Sin[4*y]/y",
+      ),
+      (
+        "Sin[3 y]/y + (Cos[y] - Sin[3 y])/2",
+        "(Cos[y] - Sin[3*y])/2 + Sin[3*y]/y",
+      ),
+      (
+        "2 Sin[y] + 3 (Cos[y] - Sin[3 y])",
+        "2*Sin[y] + 3*(Cos[y] - Sin[3*y])",
+      ),
+      ("f[y]^2 + (f[y] + g[y])/2", "f[y]^2 + (f[y] + g[y])/2"),
+      ("g[y]^2 + (f[y] + g[y])/2", "g[y]^2 + (f[y] + g[y])/2"),
+      ("g[y] + (f[y] + g[y])/2", "g[y] + (f[y] + g[y])/2"),
+      ("x g[y] + (f[y] + g[y])/2", "x*g[y] + (f[y] + g[y])/2"),
+      ("z h[y] + (f[y] + g[y])/2", "(f[y] + g[y])/2 + z*h[y]"),
+      (
+        "Log[x] + (Sin[x] + x Cos[x])/3",
+        "Log[x] + (x*Cos[x] + Sin[x])/3",
+      ),
+      (
+        "Sin[x]/x + (Sin[x] + x Cos[x])/3",
+        "Sin[x]/x + (x*Cos[x] + Sin[x])/3",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

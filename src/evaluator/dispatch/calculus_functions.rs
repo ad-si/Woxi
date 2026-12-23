@@ -227,7 +227,13 @@ fn derivative_in_dummy(
     name: func_name.to_string(),
     args: vec![id_expr(dummy)].into(),
   };
-  let mut deriv = evaluate_expr_to_expr(&call).unwrap_or(call);
+  // A built-in that takes more arguments (`BesselJ'[x]`) is only probed.
+  let evaluated = if crate::evaluator::functions::is_builtin_symbol(func_name) {
+    crate::quietly(|| evaluate_expr_to_expr(&call))
+  } else {
+    evaluate_expr_to_expr(&call)
+  };
+  let mut deriv = evaluated.unwrap_or(call);
   for _ in 0..n {
     deriv =
       crate::functions::calculus_ast::differentiate_expr(&deriv, dummy).ok()?;

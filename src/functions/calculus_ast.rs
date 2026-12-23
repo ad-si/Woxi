@@ -5337,6 +5337,34 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
             Ok(simplify(times2(dz, half_diff)))
           }
         }
+        // Spherical cylinder functions w.r.t. the argument z:
+        //   D[f[n, z], z] = (f[n-1, z] - f[n+1, z])/2 - f[n, z]/(2 z)
+        "SphericalBesselJ" | "SphericalBesselY" | "SphericalHankelH1"
+        | "SphericalHankelH2"
+          if args.len() == 2 =>
+        {
+          let dn = differentiate(&args[0], var)?;
+          let dz = differentiate(&args[1], var)?;
+          if matches!(dn, Expr::Integer(0)) && matches!(dz, Expr::Integer(0)) {
+            return Ok(Expr::Integer(0));
+          }
+          if !matches!(dn, Expr::Integer(0)) {
+            return with_unknown_slot_derivatives(name, args, var, &[0]);
+          }
+          let (n, z) = (&args[0], &args[1]);
+          let shifted = |by: i128| {
+            call(name, vec![plus2(Expr::Integer(by), n.clone()), z.clone()])
+          };
+          let derivative = plus2(
+            times(vec![
+              make_rational(-1, 2),
+              pow2(z.clone(), Expr::Integer(-1)),
+              expr.clone(),
+            ]),
+            times2(make_rational(1, 2), minus2(shifted(-1), shifted(1))),
+          );
+          crate::evaluator::evaluate_expr_to_expr(&times2(dz, derivative))
+        }
         // ExpIntegralEi[z]: D[ExpIntegralEi[z], z] = E^z / z
         "ExpIntegralEi" if args.len() == 1 => {
           let dz = differentiate(&args[0], var)?;
@@ -25931,6 +25959,19 @@ fn nintegrate_bad_limit(args: &[Expr], var: &str, bounds: &[Expr]) -> Expr {
     " is not a valid limit of integration.",
   ));
   unevaluated_nintegrate(args)
+}
+
+/// Whether `expr` holds a call of `head`, applied to further arguments or not.
+pub(crate) fn contains_call(expr: &Expr, head: &str) -> bool {
+  let applied = match expr {
+    Expr::FunctionCall { name, .. } => name == head,
+    Expr::CurriedCall { func, .. } => contains_call(func, head),
+    _ => false,
+  };
+  applied
+    || crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(|c| contains_call(c, head))
 }
 
 fn mentions_identifier(expr: &Expr, name: &str) -> bool {

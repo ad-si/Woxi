@@ -839,23 +839,24 @@ WL puts the `ExpIntegralEi` one first (`E` < `H`), Woxi the other. Value
 identical, display only — the unit test pins the value by substituting
 parameters and rounding.
 
+### Second derivatives of Bessel functions
+
+`D[BesselJ[n, z], {z, 2}]` and `Derivative[0, 2][BesselJ][n, z]` use Bessel's
+equation in WL (`-(BesselJ[-1 + n, z]/z) + ((n + n^2 - z^2)*BesselJ[n, z])/z^2`)
+and differentiate the recurrence twice in Woxi; likewise for
+`SphericalBesselJ`. `Derivative[0, 1][LegendreP]` has no closed form in Woxi.
+Values identical.
+
 ### A scaled sum is ordered by its last term, not its first
 
-`FunctionExpand[Gamma[0, z]]` is `-ExpIntegralEi[-z] + (-Log[-z^(-1)] +
-Log[-z])/2 - Log[z]` in WL and `(-Log[-z^(-1)] + Log[-z])/2 -
-ExpIntegralEi[-z] - Log[z]` in Woxi — same three terms, different order. WL
-compares a `c (p + q)` term against its neighbors using the sum's **last**
+WL compares a `c (p + q)` term against its neighbors using the sum's **last**
 (greatest) element: `Aa[z] + (Log[w] + Log[y])/2` keeps `Aa[z]` first because
-`Log[y] > Aa[z]`, while `ExpIntegralEi[-z] + (b + c)/2` puts the sum first
-because `c < ExpIntegralEi[-z]`. Woxi's `Plus` comparator always puts the
-scaled sum first, so it happens to agree with WL on the second shape and not
-the first. Adopting the last-element key means reworking
-`compare_plus_terms`'s hybrid `has_transcendental_subexpr` branch, which
-currently keys on the *earliest* variable — the same delicate comparator the
-`x^2 + (a + b) x` entry above describes. Value identical, display only.
+`Log[y] > Aa[z]`. Woxi does so where every element of the sum is led by a
+call. A sum that mixes in symbols (`Log[y] + (b + Aa[z])/2`) still always goes
+first in Woxi. Value identical, display only.
 
-The negative-order incomplete gammas carry that same group, and WL regroups
-around it as well: `FunctionExpand[Gamma[-2, z]]` collects the elementary part
+The negative-order incomplete gammas (`FunctionExpand[Gamma[0, z]]` holds such
+a sum of logarithms) are regrouped around it in WL: `FunctionExpand[Gamma[-2, z]]` collects the elementary part
 over the single denominator `E^z z^3` (`-((-z/2 + z^2/2)/(E^z z^3)) + …`) where
 Woxi leaves the two reciprocal powers apart, and
 `FunctionExpand[ExpIntegralE[2, z]]` distributes the leading `z^(n-1)` inward
