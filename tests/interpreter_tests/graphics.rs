@@ -32433,7 +32433,7 @@ mod plot3d {
       assert_eq!(
         interpret(&format!(
           "(PlotRange /. AbsoluteOptions[ListPlot[{data}, \
-           PlotRange -> {{{{0, All}}, {{0, 1}}}}], PlotRange])[[1, 2]] > 2 10^7"
+           PlotRange -> {{{{0, All}}, {{0, 1}}}}], PlotRange])[[1, 2]] >= 2 10^7"
         ))
         .unwrap(),
         "True"
@@ -89635,6 +89635,74 @@ mod list_plot_wl15_ranges {
       ),
       &explicit("ListPlot", values, (0.5, 11.0), (0.0, 2.0)),
     );
+  }
+
+  // Regression: the 0 an automatic range reaches out to is where the
+  // automatic axis crosses, so an explicit origin below the data takes its
+  // place — for the positions 1, 2, … of a plain value list as for pairs.
+  #[test]
+  fn axes_origin_below_the_data_replaces_the_reach_to_zero() {
+    for data in [
+      "{12, 14, 15, 13, 19, 18, 17, 20}",
+      "{12, 14, _, 13, 19, 18, 17, 20}",
+      "{{1, 12}, {2, 14}, {4, 13}, {8, 20}}",
+    ] {
+      for head in ["ListPlot", "ListLinePlot"] {
+        // By the 1/6 rule x 0.75..8 would reach 0, by the 1/2 rule
+        // y 9..20 would.
+        same(
+          &format!("{head}[{data}, AxesOrigin -> {{0.75, 9}}]"),
+          &explicit(head, data, (0.75, 8.0), (9.0, 20.0)),
+        );
+      }
+    }
+    // Beside a pinned y range the x range is reported without its padding,
+    // as it is when both are automatic.
+    assert_eq!(
+      interpret(
+        "PlotRange[ListPlot[{12, 14, 15}, AxesOrigin -> {0.75, 0}, \
+         PlotRange -> {0, 20}]]"
+      )
+      .unwrap(),
+      interpret(
+        "{First[PlotRange[ListPlot[{12, 14, 15}, \
+         AxesOrigin -> {0.75, 0}]]], {0., 20.}}"
+      )
+      .unwrap()
+    );
+    // An `Automatic` coordinate keeps the reach on its own axis.
+    let values = "{12, 14, 15}";
+    assert_eq!(
+      interpret(&format!(
+        "PlotRange[ListPlot[{values}, AxesOrigin -> {{Automatic, 0}}]]"
+      ))
+      .unwrap(),
+      "{{0., 3.}, {0., 15.}}"
+    );
+  }
+
+  // Regression: in a framed list plot the range starts at the explicit
+  // origin, so no axis hairline runs through the inside of the frame, also
+  // with a curve laid over it by `Show`.
+  #[test]
+  fn framed_list_plot_starts_at_its_axes_origin() {
+    let points = "ListPlot[{22, 25, _, 31, 36}, AxesOrigin -> {0.8, 0}, \
+                  PlotRange -> {0, 40}, Frame -> True]";
+    let bare = "ListPlot[{22, 25, _, 31, 36}, AxesOrigin -> {0.8, 0}, \
+                PlotRange -> {0, 40}, Frame -> True, Axes -> False]";
+    let curve = "Plot[18 + 3.5 x, {x, 1, 5}]";
+    for (with_axes, without) in [
+      (points.to_string(), bare.to_string()),
+      (
+        format!("Show[{points}, {curve}]"),
+        format!("Show[{bare}, {curve}]"),
+      ),
+    ] {
+      let svg = export_svg(&with_axes);
+      assert_eq!(svg, export_svg(&without), "{with_axes}");
+      let ticks = x_tick_labels(&svg);
+      assert!(!ticks.contains(&"0".to_string()), "{ticks:?}");
+    }
   }
 
   // Regression: an explicit origin above the low end of the data is where

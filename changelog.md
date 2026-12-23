@@ -25,6 +25,10 @@
     form integral (e.g. `1/12 + y^2` for `x^2`), and `Convolve` accepts
     options such as `Assumptions -> t > 0`, which used to leave it
     unevaluated.
+- The range of a `ListPlot` or `ListLinePlot` starts at an explicit
+    `AxesOrigin` below the data instead of reaching out to 0
+    (`ListPlot[{5, 6, 7}, AxesOrigin -> {0.9, 0}]`), so a framed plot has no
+    stray axis line inside its frame.
 - A `ContourPlot` with a list of `ContourStyle`s keeps each contour's own
     style when merged by `Show`; every contour used to take the last style.
 - `ContourLabels -> f` labels each contour with the primitive
