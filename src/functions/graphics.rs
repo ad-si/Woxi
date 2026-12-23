@@ -33834,7 +33834,7 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
               && cs.get(i + 3) == Some(&'(')
               && let Some(close) = find_box_group_close(cs, i + 4)
             {
-              (parse_box_to_expr(&cs[i + 4..close]), close + 2)
+              (parse_box_group(&cs[i + 4..close]), close + 2)
             } else {
               let mut j = i + 2;
               while j < cs.len() && (cs[j].is_alphanumeric() || cs[j] == '.') {
@@ -34008,14 +34008,20 @@ fn linear_text_tokens(s: &str) -> Vec<String> {
 /// A `\(…\)` group's code with each run of bare spaces outside string
 /// literals cut to one: the front end reads the group as input, where the
 /// gap between two tokens (`\(4  R\)`) is a single space however many
-/// were typed. An escape (`\ `, `\(`) passes through untouched.
+/// were typed. Beside an infix operator (`\(n = 1\)`) the bare spaces mean
+/// nothing and go entirely: the renderers set the operator's own spacing.
+/// An escape (`\ `, `\(`) passes through untouched.
 fn collapse_box_group_spaces(cs: &[char]) -> Vec<char> {
   let mut out: Vec<char> = Vec::with_capacity(cs.len());
   let mut in_string = false;
+  let mut in_escaped_string = false;
   let mut i = 0;
   while i < cs.len() {
     let c = cs[i];
     if c == '\\' && i + 1 < cs.len() {
+      if cs[i + 1] == '"' {
+        in_escaped_string = !in_escaped_string;
+      }
       out.push(c);
       out.push(cs[i + 1]);
       i += 2;
@@ -34023,18 +34029,44 @@ fn collapse_box_group_spaces(cs: &[char]) -> Vec<char> {
     }
     if c == '"' {
       in_string = !in_string;
-    } else if c == ' '
-      && !in_string
-      && out.last() == Some(&' ')
-      && !(out.len() >= 2 && out[out.len() - 2] == '\\')
-    {
-      i += 1;
+    } else if c == ' ' && !in_string && !in_escaped_string {
+      let start = i;
+      while i < cs.len() && cs[i] == ' ' {
+        i += 1;
+      }
+      // An escaped space already emitted (`\ `) stays apart from the run.
+      if !(start > 0 && is_infix_operator_at(cs, start - 1)
+        || is_infix_operator_at(cs, i))
+      {
+        out.push(' ');
+      }
       continue;
     }
     out.push(c);
     i += 1;
   }
   out
+}
+
+/// Whether the character at `i` of a linear-syntax group is an infix
+/// operator that every box renderer sets its own space around: it has
+/// something on both sides and is not part of a longer operator (`==`,
+/// `->`) or an escape (`\+`). A bar is left out, as it may be a delimiter.
+fn is_infix_operator_at(cs: &[char], i: usize) -> bool {
+  let is_operator = |c: char| {
+    let token = c.to_string();
+    c != '|' && is_spaced_infix_box_token(&token) && operator_space(&token) > 0.0
+  };
+  let part_of_longer = |c: Option<&char>| {
+    c.is_some_and(|c| {
+      is_operator(*c) || matches!(c, '\\' | ':' | '*' | '/' | '^' | '|' | '!')
+    })
+  };
+  cs.get(i).is_some_and(|c| is_operator(*c))
+    && !part_of_longer(i.checked_sub(1).and_then(|k| cs.get(k)))
+    && !cs.get(i + 1).is_some_and(|c| *c != '\\' && part_of_longer(Some(c)))
+    && cs[..i].iter().any(|c| *c != ' ')
+    && cs[i + 1..].iter().any(|c| *c != ' ')
 }
 
 /// Parse box-notation content into a single box Expr (wrapping multiple units
@@ -36764,6 +36796,16 @@ fn box_expr_to_plain_in(e: &Expr, spaced: bool) -> String {
                 | "\u{2264}"
                 | "\u{2265}"
             ) =>
+        {
+          format!(" {op} ")
+        }
+        // A binary sign or an arrow between two operands, as `boxes_to_svg`
+        // draws it.
+        Expr::String(op)
+          if spaced
+            && i > 0
+            && i + 1 < items.len()
+            && is_spaced_infix_box_token(op) =>
         {
           format!(" {op} ")
         }
@@ -87584,6 +87626,61 @@ baseline-shift=\"sub\" font-size=\"90%\">m</tspan>)"
       text_markup(r#""\!\(\*SuperscriptBox[\(x\), \(*\)]\)""#),
       "<tspan font-style=\"italic\">x</tspan>\
 <tspan baseline-shift=\"super\" font-size=\"90%\">*</tspan>"
+    );
+  }
+
+  /// A `\(…\)` group is read as input, so the bare spaces around its infix
+  /// operators mean nothing: `\(k = 2\)` is drawn exactly like `\(k=2\)`.
+  /// Juxtaposition, escaped spaces and string literals keep theirs.
+  #[test]
+  fn bare_spaces_around_box_group_operators_are_ignored() {
+    let svg = |label: &str| {
+      crate::interpret(&format!(
+        "ExportString[Graphics[{{}}, PlotLabel -> {label}], \"SVG\"]"
+      ))
+      .unwrap()
+    };
+    for (typed, tight) in [
+      // The limits of a typeset sum.
+      (
+        r#""\!\(\*UnderoverscriptBox[\(\[Sum]\), \(k = 2\), \(m\)]\)""#,
+        r#""\!\(\*UnderoverscriptBox[\(\[Sum]\), \(k=2\), \(m\)]\)""#,
+      ),
+      (
+        r#""\!\(\*FractionBox[\(u  -  v\), \(w\)]\)""#,
+        r#""\!\(\*FractionBox[\(u-v\), \(w\)]\)""#,
+      ),
+      (r#""\!\(u + v\)""#, r#""\!\(u+v\)""#),
+      (r#""\!\(z\^\(j + 3\)\)""#, r#""\!\(z\^\(j+3\)\)""#),
+    ] {
+      assert_eq!(svg(typed), svg(tight), "{typed}");
+    }
+    for (spaced, tight) in [
+      (r#""\!\(4 u\)""#, r#""\!\(4u\)""#),
+      (r#""\!\(u\ +\ v\)""#, r#""\!\(u+v\)""#),
+      (r#""\!\(\"u + v\"\)""#, r#""\!\(\"u+v\"\)""#),
+    ] {
+      assert_ne!(svg(spaced), svg(tight), "{spaced}");
+    }
+    assert!(
+      svg(r#""\!\(u + v\)""#).contains(
+        "<tspan font-style=\"italic\">u</tspan> + \
+<tspan font-style=\"italic\">v</tspan>"
+      )
+    );
+  }
+
+  /// A script written as a group (`z\^\(j + 3\)`) is read as input like any
+  /// other group: its one-letter symbols are italic.
+  #[test]
+  fn linear_script_group_is_split_into_tokens() {
+    let svg = crate::interpret(
+      r#"ExportString[Graphics[{}, PlotLabel -> "\!\(z\^\(j + 3\)\)"], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(
+      svg.contains("<tspan font-style=\"italic\">j</tspan> + 3"),
+      "{svg}"
     );
   }
 

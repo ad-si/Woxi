@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- Inline box notation ignores the bare spaces typed around an infix operator
+    (`"\!\(a + b\)"`, the `\(n = 1\)` limit of a typeset sum), which used to
+    be drawn on top of the operator's own spacing. A script written as a
+    group (`x\^\(k + 1\)`) sets its one-letter symbols in italics.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
