@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `Plot3D` continues a surface over points where the function has no value
+    but a finite limit (`Plot3D[x + y^2 + 0./x, …]` along `x == 0`) instead
+    of slitting it open there, and always cuts a pole off at the automatic
+    vertical range, also when the plot is combined with others by `Show`.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
