@@ -7971,7 +7971,9 @@ mod extracted_plot_styles {
                    MeshStyle -> {{RGBColor[0.6, 0, 0], Thin}, \
                    {RGBColor[0, 0.2, 0.8], Thin}}";
     for plot in [
-      format!("ParametricPlot3D[{{u, v, u v}}, {{u, 0, 1}}, {{v, 0, 1}}, {options}]"),
+      format!(
+        "ParametricPlot3D[{{u, v, u v}}, {{u, 0, 1}}, {{v, 0, 1}}, {options}]"
+      ),
       format!("Plot3D[x y, {{x, 0, 1}}, {{y, 0, 1}}, {options}]"),
       format!(
         "ContourPlot3D[x + y + z, {{x, 0, 1}}, {{y, 0, 1}}, {{z, 0, 1}}, \
@@ -7980,7 +7982,10 @@ mod extracted_plot_styles {
     ] {
       let s = svg(&format!("Graphics3D[{plot}[[1]]]"));
       for color in ["153,0,0", "0,51,204"] {
-        assert!(s.contains(&format!("stroke=\"rgb({color})\"")), "{color}: {plot}");
+        assert!(
+          s.contains(&format!("stroke=\"rgb({color})\"")),
+          "{color}: {plot}"
+        );
       }
     }
   }
