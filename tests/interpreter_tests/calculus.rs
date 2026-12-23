@@ -33404,6 +33404,27 @@ mod nintegrate_box_cubature {
     );
   }
 
+  // The condition is compiled once for all slices of a region, whose
+  // crossings then depend on where the slice is taken: in a coefficient, a
+  // negation, a sliding limit, or a comparison that has to be scanned.
+  #[test]
+  fn region_slices_follow_the_outer_variable() {
+    for (integral, value) in [
+      (
+        "Boole[u v < 1/3], {u, 0, 1}, {v, 0, 1}",
+        (1.0 + 3f64.ln()) / 3.0,
+      ),
+      (
+        "Boole[!(u^2 + v^2 > 1)], {u, -1, 1}, {v, -2, u}",
+        std::f64::consts::FRAC_PI_2,
+      ),
+      ("Boole[v^3 + u < 1], {u, 0, 1}, {v, 0, 1}", 0.75),
+      ("Boole[1/u > v], {u, 0, 2}, {v, 0, 2}", 1.0 + 4f64.ln()),
+    ] {
+      assert_rel(&format!("NIntegrate[{integral}]"), value, 1e-7);
+    }
+  }
+
   // A region bounded by quadratic comparisons has its crossings solved
   // for, not scanned: the ball's volume took 7 s of 400-point scans.
   #[test]
