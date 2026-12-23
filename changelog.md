@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- The curves of `ParametricPlot3D` honor `Mesh`, `MeshFunctions`,
+    `MeshStyle` and `MeshShading`: mesh points mark the curve at values of
+    its parameter (or of the given `f[x, y, z, t]`), and the stretches
+    between them cycle through the shading styles. All four were ignored.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

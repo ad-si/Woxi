@@ -4,6 +4,9 @@ use crate::functions::math_ast::{try_eval_to_f64, try_eval_to_f64_lenient};
 use crate::functions::plot::{
   PLOT_COLORS, format_tick, parse_image_size, substitute_var,
 };
+use crate::functions::plot_mesh::{
+  Mesh, MeshDot, MeshPoint, MeshShade, SpaceMesh, SpacePoint,
+};
 
 const DEFAULT_SIZE: u32 = 360;
 const GRID_N: usize = 50;
@@ -34735,11 +34738,17 @@ fn contains_tube(expr: &Expr) -> bool {
     .any(|i| matches!(i, Expr::FunctionCall { name, .. } if name == "Tube"))
 }
 
+/// The `{x, y, z}` of a sampled curve point.
+fn space_point_expr(p: &SpacePoint) -> Expr {
+  Expr::List(p[..3].iter().map(|&v| Expr::Real(v)).collect())
+}
+
 /// 1-iterator (curve) form of ParametricPlot3D.
 /// Returns an unevaluated `Graphics3D[{<directives>, Line[points]}, opts]`
 /// so that downstream consumers like `Show[]` can merge it with other
-/// 3D primitives. Only `PlotStyle` is interpreted from `opts`; remaining
-/// options are forwarded to `Graphics3D` verbatim.
+/// 3D primitives. The plot's own options (`PlotStyle`, `ColorFunction`,
+/// `Mesh`, …) are interpreted here; the remaining options are forwarded to
+/// `Graphics3D` verbatim.
 fn parametric_plot3d_curve_ast(
   body: &Expr,
   tvar: &str,
@@ -34777,8 +34786,24 @@ fn parametric_plot3d_curve_ast(
   // `Exclusions -> Automatic` (the default) breaks the curve where it
   // jumps at a condition of an `If`, `Which`, `Piecewise`, … in its body.
   let mut exclusions_automatic = true;
+  // `Mesh`, `MeshFunctions`, `MeshStyle` and `MeshShading`: drawn below
+  // along the sampled curves, not forwarded.
+  let mut space_mesh = SpaceMesh::default();
   let mut forwarded_opts: Vec<Expr> = Vec::new();
   for opt in opts {
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } = opt
+      && let Expr::Identifier(name) = pattern.as_ref()
+      && space_mesh.read_option(name, replacement)
+    {
+      continue;
+    }
     if let Expr::Rule {
       pattern,
       replacement,
@@ -34975,9 +35000,57 @@ fn parametric_plot3d_curve_ast(
   // drawn after it.
   let mut prim_items: Vec<Expr> = Vec::new();
 
-  let mut produced_any = false;
-  let mut produced_line = false;
-  for curve in &curves {
+  // The sampled points `{x, y, z, t}` of every curve, in unbroken runs. They
+  // are all needed before the first curve is drawn: `Mesh -> n` spaces its
+  // values over the range the mesh function takes on all of them.
+  let curve_segments: Vec<Vec<Vec<SpacePoint>>> = curves
+    .iter()
+    .map(|curve| {
+      let samples = sample_parametric_curve_adaptive(
+        &curve.fx, &curve.fy, &curve.fz, tvar, t_min, t_max, sample_n,
+      );
+      let samples = match &region_fn {
+        Some(region) => clip_curve_samples_to_region(
+          samples,
+          &|t, p| {
+            crate::functions::field_plot::region_function_accepts(
+              region,
+              &[p.0, p.1, p.2, t],
+            )
+          },
+          &|t| {
+            evaluate_parametric_at_t(&curve.fx, &curve.fy, &curve.fz, tvar, t)
+          },
+        ),
+        None => samples,
+      };
+      let samples = if exclusions_automatic {
+        break_curve_at_jumps(
+          samples,
+          &[&curve.fx, &curve.fy, &curve.fz],
+          tvar,
+          &|t| {
+            evaluate_parametric_at_t(&curve.fx, &curve.fy, &curve.fz, tvar, t)
+          },
+        )
+      } else {
+        samples
+      };
+      samples
+        .split(|(_, point)| point.is_none())
+        .map(|run| {
+          run
+            .iter()
+            .filter_map(|&(t, point)| point.map(|(x, y, z)| [x, y, z, t]))
+            .collect::<Vec<_>>()
+        })
+        .filter(|run| !run.is_empty())
+        .collect()
+    })
+    .collect();
+  let meshes = space_mesh.curve_meshes(&curve_segments);
+
+  for (curve_idx, curve) in curves.iter().enumerate() {
     let mut curve_items: Vec<Expr> = Vec::new();
     let group_idx = curve.group;
     let (tube_args, group_style) = match per_group_styles.len() {
@@ -35021,103 +35094,107 @@ fn parametric_plot3d_curve_ast(
       // collect_3d_primitives picks up nested colors/Thickness/etc.
       curve_items.push(call1("Directive", style.clone()));
     }
-    let mut current_segment: Vec<Expr> = Vec::new();
-    let flush = |seg: &mut Vec<Expr>, sink: &mut Vec<Expr>| {
-      if seg.len() >= 2 {
-        let points = Expr::List(std::mem::take(seg).into());
-        sink.push(match &tube_args {
-          Some(extra) => call(
-            "Tube",
-            std::iter::once(points)
-              .chain(extra.iter().cloned())
-              .collect::<Vec<_>>(),
-          ),
-          None => call1("Line", points),
-        });
-      } else {
-        seg.clear();
+    // `Mesh` points go under the curve: black, 3 pt across, so that they
+    // just show past its edges, unless `MeshStyle` or the mesh value's own
+    // style says otherwise. Measured on a FrontEnd-saved raster.
+    let segments = &curve_segments[curve_idx];
+    let mesh = meshes.as_ref().map(|m| &m[curve_idx]);
+    let mesh_dot = |p: SpacePoint| MeshDot {
+      pos: p,
+      func: 0,
+      style: None,
+    };
+    let dots: Vec<MeshDot<SpacePoint, Expr>> = match &space_mesh.mesh {
+      Mesh::None => Vec::new(),
+      Mesh::All => segments.iter().flatten().copied().map(mesh_dot).collect(),
+      Mesh::Full => {
+        let dt = dt_for(sample_n);
+        segments
+          .iter()
+          .flatten()
+          .copied()
+          .filter(|p| {
+            let step = (p[3] - t_min) / dt;
+            (step - step.round()).abs() < 1e-6
+          })
+          .map(mesh_dot)
+          .collect()
       }
+      Mesh::Levels(_) => mesh.map_or_default(|m| m.dots.clone()),
     };
-    let mut prev: Option<(f64, f64, f64, f64)> = None;
-    let samples = sample_parametric_curve_adaptive(
-      &curve.fx, &curve.fy, &curve.fz, tvar, t_min, t_max, sample_n,
-    );
-    let samples = match &region_fn {
-      Some(region) => clip_curve_samples_to_region(
-        samples,
-        &|t, p| {
-          crate::functions::field_plot::region_function_accepts(
-            region,
-            &[p.0, p.1, p.2, t],
-          )
-        },
-        &|t| evaluate_parametric_at_t(&curve.fx, &curve.fy, &curve.fz, tvar, t),
-      ),
-      None => samples,
+    for dot in dots {
+      let mut dot_items = vec![
+        call1("GrayLevel", Expr::Integer(0)),
+        call1("AbsolutePointSize", Expr::Integer(3)),
+      ];
+      dot_items.extend(
+        [space_mesh.style(dot.func), dot.style.as_ref()]
+          .into_iter()
+          .flatten()
+          .map(|style| call1("Directive", style.clone())),
+      );
+      dot_items.push(call1("Point", space_point_expr(&dot.pos)));
+      curve_items.push(Expr::List(dot_items.into()));
+    }
+
+    let draw = |points: &[SpacePoint], sink: &mut Vec<Expr>| {
+      if points.len() < 2 {
+        return;
+      }
+      let line = Expr::List(points.iter().map(space_point_expr).collect());
+      sink.push(match &tube_args {
+        Some(extra) => call(
+          "Tube",
+          std::iter::once(line)
+            .chain(extra.iter().cloned())
+            .collect::<Vec<_>>(),
+        ),
+        None => call1("Line", line),
+      });
     };
-    let samples = if exclusions_automatic {
-      break_curve_at_jumps(
-        samples,
-        &[&curve.fx, &curve.fy, &curve.fz],
-        tvar,
-        &|t| evaluate_parametric_at_t(&curve.fx, &curve.fy, &curve.fz, tvar, t),
-      )
-    } else {
-      samples
-    };
-    for (t, point) in samples {
-      if let Some((x, y, z)) = point {
-        if color_function.is_some() {
-          // One colored segment per step, joined to the previous vertex.
-          if let Some((px, py, pz, pt)) = prev {
-            let col = segment_color(
-              [
-                f64::midpoint(px, x),
-                f64::midpoint(py, y),
-                f64::midpoint(pz, z),
-              ],
-              f64::midpoint(pt, t),
-            )
-            .unwrap_or_else(|| palette_color.clone());
-            curve_items.push(call1("Directive", col));
-            curve_items.push(call1(
-              "Line",
-              Expr::List(
-                vec![
-                  Expr::List(
-                    vec![Expr::Real(px), Expr::Real(py), Expr::Real(pz)].into(),
-                  ),
-                  Expr::List(
-                    vec![Expr::Real(x), Expr::Real(y), Expr::Real(z)].into(),
-                  ),
-                ]
-                .into(),
-              ),
-            ));
-            produced_any = true;
-          }
-          prev = Some((x, y, z, t));
-          continue;
-        }
-        current_segment.push(Expr::List(
-          vec![Expr::Real(x), Expr::Real(y), Expr::Real(z)].into(),
+    // A stretch in the curve's own style: under a `ColorFunction`, one
+    // colored line per step.
+    let draw_plain = |points: &[SpacePoint], sink: &mut Vec<Expr>| {
+      if color_function.is_none() {
+        draw(points, sink);
+        return;
+      }
+      for step in points.windows(2) {
+        let mid = step[0].lerp(step[1], 0.5);
+        let col = segment_color([mid[0], mid[1], mid[2]], mid[3])
+          .unwrap_or_else(|| palette_color.clone());
+        sink.push(call1("Directive", col));
+        sink.push(call1(
+          "Line",
+          Expr::List(step.iter().map(space_point_expr).collect()),
         ));
-      } else {
-        prev = None;
-        flush(&mut current_segment, &mut curve_items);
+      }
+    };
+    match mesh.and_then(|m| m.pieces.as_ref()) {
+      // `MeshShading` styles the stretches between the mesh values in turn,
+      // each in a group of its own.
+      Some(pieces) => {
+        for (shade, points) in pieces {
+          let mut piece_items: Vec<Expr> = Vec::new();
+          if let MeshShade::Style(style) = shade {
+            piece_items.push(call1("Directive", style.as_ref().clone()));
+            draw(points, &mut piece_items);
+          } else {
+            draw_plain(points, &mut piece_items);
+          }
+          curve_items.push(Expr::List(piece_items.into()));
+        }
+      }
+      None => {
+        for points in segments {
+          draw_plain(points, &mut curve_items);
+        }
       }
     }
-    if current_segment.len() >= 2 {
-      produced_any = true;
-    }
-    flush(&mut current_segment, &mut curve_items);
-    produced_line |= curve_items.iter().any(
-      |e| matches!(e, Expr::FunctionCall { name, .. } if name == "Line" || name == "Tube"),
-    );
     prim_items.push(Expr::List(curve_items.into()));
   }
 
-  if !produced_any && !produced_line {
+  if !curve_segments.iter().flatten().any(|seg| seg.len() >= 2) {
     return Err(InterpreterError::EvaluationError(
       "ParametricPlot3D: parametric function produced no finite values".into(),
     ));

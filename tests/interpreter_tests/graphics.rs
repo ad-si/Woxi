@@ -63860,6 +63860,94 @@ mod parametric_plot3d {
     );
   }
 
+  /// Regression: `Mesh` and `MeshShading` on a space curve were ignored, so
+  /// the whole curve was drawn in the plot color. The stretches between the
+  /// mesh values of the curve parameter cycle through the shading colors.
+  #[test]
+  fn parametric_plot3d_curve_mesh_shading_cycles_along_parameter() {
+    assert_eq!(
+      interpret(
+        "p = ParametricPlot3D[{t^2, t, 1 - t}, {t, 0, 4}, Mesh -> 3, \
+         MeshShading -> {Red, Blue, Green}]; \
+         Cases[p, {Directive[c_], Line[l_]} :> \
+         {c, Round[{l[[1, 2]], l[[-1, 2]]}, 0.001]}, Infinity]"
+      )
+      .unwrap(),
+      "{{RGBColor[1, 0, 0], {0., 1.}}, {RGBColor[0, 0, 1], {1., 2.}}, \
+       {RGBColor[0, 1, 0], {2., 3.}}, {RGBColor[1, 0, 0], {3., 4.}}}"
+    );
+    let svg = export_svg(
+      "ParametricPlot3D[{t^2, t, 1 - t}, {t, 0, 4}, Mesh -> 3, \
+       MeshShading -> {Red, Blue}, PlotStyle -> Thick]",
+    );
+    for color in ["255,0,0", "0,0,255"] {
+      assert!(svg.contains(color), "expected a {color} stretch: {svg}");
+    }
+  }
+
+  /// `Mesh -> n` marks a space curve at `n` values of the mesh function
+  /// `f[x, y, z, t]`; `Mesh -> {{v, …}}` gives the values. Several curves
+  /// share the values, and `Mesh -> None` marks nothing.
+  #[test]
+  fn parametric_plot3d_curve_mesh_points() {
+    let points = |code: &str| {
+      interpret(&format!(
+        "Cases[ParametricPlot3D[{code}], Point[q_] :> Round[q, 0.01], Infinity]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(
+      points("{t, 2 t, 0}, {t, 0, 3}, Mesh -> 2"),
+      "{{1., 2., 0.}, {2., 4., 0.}}"
+    );
+    assert_eq!(
+      points(
+        "{t, 2 t, 0}, {t, 0, 3}, Mesh -> {{1, 5}}, MeshFunctions -> {#2 &}"
+      ),
+      "{{0.5, 1., 0.}, {2.5, 5., 0.}}"
+    );
+    assert_eq!(
+      points(
+        "{t, 2 t, 1}, {t, 0, 3}, Mesh -> {{4}}, \
+         MeshFunctions -> {Function[{x, y, z, u}, x + z + u]}"
+      ),
+      "{{1.5, 3., 1.}}"
+    );
+    assert_eq!(
+      points("{{t, 0, 0}, {0, t, 0}}, {t, 0, 2}, Mesh -> 1"),
+      "{{1., 0., 0.}, {0., 1., 0.}}"
+    );
+    assert_eq!(points("{t, 2 t, 0}, {t, 0, 3}, Mesh -> None"), "{}");
+    assert_eq!(points("{t, 2 t, 0}, {t, 0, 3}"), "{}");
+    // Every regular sample of the curve.
+    assert_eq!(
+      interpret(
+        "Count[ParametricPlot3D[{t, t, t}, {t, 0, 1}, PlotPoints -> 11, \
+         Mesh -> Full], _Point, Infinity]"
+      )
+      .unwrap(),
+      "11"
+    );
+  }
+
+  /// `MeshStyle` styles the mesh points only. An `Automatic` stretch keeps
+  /// the curve's own style and a `None` stretch is left out.
+  #[test]
+  fn parametric_plot3d_curve_mesh_style_and_special_shades() {
+    assert_eq!(
+      interpret(
+        "p = ParametricPlot3D[{t, t, t}, {t, 0, 3}, Mesh -> 2, \
+         MeshStyle -> Orange, MeshShading -> {Automatic, None, Red}]; \
+         {Cases[p, {___, Directive[c_], Point[_]} :> c, Infinity], \
+          Cases[p, {d___, Line[l_]} :> \
+          {{d}, Round[{l[[1, 1]], l[[-1, 1]]}, 0.001]}, Infinity]}"
+      )
+      .unwrap(),
+      "{{RGBColor[1, 0.5, 0], RGBColor[1, 0.5, 0]}, \
+       {{{}, {0., 1.}}, {{Directive[RGBColor[1, 0, 0]]}, {2., 3.}}}}"
+    );
+  }
+
   /// Regression (Wolfram Demonstration on cumulative sums and change
   /// detection): `ListLinePlot` with `MeshFunctions`, `Mesh` and
   /// `MeshShading` colors the stretches of the curve between mesh values
