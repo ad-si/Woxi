@@ -8727,3 +8727,83 @@ mod issue_4215_principal_values {
     }
   }
 }
+
+mod issue_4217_tick_functions {
+  use super::*;
+
+  fn drawn_alike(a: &str, b: &str) {
+    let svg = |code: &str| {
+      clear_state();
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    let drawn = svg(a);
+    assert!(drawn.contains("<svg"), "{a}");
+    assert_eq!(drawn, svg(b), "{a}");
+  }
+
+  #[test]
+  fn give_the_ticks_of_an_axis() {
+    drawn_alike(
+      "Plot[x, {x, -1, 1}, Ticks -> {{Round[#1], 0, Round[#2]} &, Automatic}]",
+      "Plot[x, {x, -1, 1}, Ticks -> {{-1, 0, 1}, Automatic}]",
+    );
+    drawn_alike(
+      "f[a_, b_] := Range[Ceiling[a], Floor[b]]; \
+       Plot[2 x, {x, -1, 1}, Ticks -> f]",
+      "Plot[2 x, {x, -1, 1}, Ticks -> {{-1, 0, 1}, {-2, -1, 0, 1, 2}}]",
+    );
+    drawn_alike(
+      "ListPlot[{1, 4, 9}, Ticks -> {Automatic, {{Floor[#2], \"top\"}} &}]",
+      "ListPlot[{1, 4, 9}, Ticks -> {Automatic, {{9, \"top\"}}}]",
+    );
+    drawn_alike(
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 2}, Ticks -> ({#1, #2} &)]",
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 2}, \
+       Ticks -> {{0., 1.}, {0., 2.}, {0., 2.}}]",
+    );
+  }
+
+  #[test]
+  fn keep_automatic_ticks_without_a_list() {
+    drawn_alike(
+      "Plot[x, {x, -1, 1}, Ticks -> {undefined, Automatic}]",
+      "Plot[x, {x, -1, 1}]",
+    );
+  }
+
+  #[test]
+  fn are_not_drawn_on_a_frame() {
+    drawn_alike(
+      "Plot[x, {x, -1, 1}, Frame -> True, Ticks -> ({#1, #2} &)]",
+      "Plot[x, {x, -1, 1}, Frame -> True]",
+    );
+  }
+
+  /// The ends come in original coordinates, in the order displayed.
+  #[test]
+  fn get_the_displayed_range() {
+    for (plot, value) in [
+      (
+        "Plot[x, {x, -1, 1}, Ticks -> {f, Automatic}]",
+        "{-25/24, 25/24}",
+      ),
+      (
+        "LogPlot[Exp[x], {x, 0, 5}, Ticks -> {Automatic, f}]",
+        "{1, 195.93396}",
+      ),
+      (
+        "Plot[x, {x, 1, 2}, ScalingFunctions -> {None, \"Reverse\"}, \
+         Ticks -> {Automatic, f}]",
+        "{2, 0.94444446}",
+      ),
+    ] {
+      clear_state();
+      let code = format!(
+        "f[a_, b_] := (Sow[{{a, b}}]; {{a, b}}); \
+         Max[Abs[Reap[ExportString[{plot}, \"SVG\"]][[2, 1, 1]] - {value}]] \
+         < 10^-4"
+      );
+      assert_eq!(interpret(&code).unwrap(), "True", "{plot}");
+    }
+  }
+}

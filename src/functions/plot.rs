@@ -4753,6 +4753,9 @@ pub(crate) struct PlotOptions {
   /// `ticks_y`.
   pub frame_tick_edges: [FrameEdgeTicks; 4],
   pub frame_tick_spec: Option<Expr>,
+  /// The sides of `Ticks` given as functions, applied to the displayed
+  /// range of their axis when the plot is drawn.
+  pub axis_tick_functions: [Option<Expr>; 2],
   pub invalid_frame_ticks: bool,
   /// The plot theme labels the axes without explicit ticks with
   /// `Charting`SimpleTicks` (majors only, about six) over the displayed
@@ -5310,6 +5313,7 @@ impl Default for PlotOptions {
       ticks_from_axes_option: (false, false),
       frame_tick_edges: FrameEdgeTicks::defaults(),
       frame_tick_spec: None,
+      axis_tick_functions: [None, None],
       invalid_frame_ticks: false,
       simple_ticks: false,
       frame_label_bottom: None,
@@ -7273,6 +7277,50 @@ fn with_frame_tick_functions(
   std::borrow::Cow::Owned(out)
 }
 
+/// Sets the ticks of one axis from a side of `Ticks -> {xspec, yspec}`.
+fn set_axis_ticks(opts: &mut PlotOptions, axis: usize, side: &Expr) {
+  let (ticks, lens) = parse_axis_tick_side_with_lens(side);
+  opts.tick_mark_lens[axis] = lens;
+  let explicit = ticks.is_some();
+  if axis == 0 {
+    opts.ticks_x = ticks;
+    opts.ticks_from_axes_option.0 = explicit;
+  } else {
+    opts.ticks_y = ticks;
+    opts.ticks_from_axes_option.1 = explicit;
+  }
+  opts.axis_tick_functions[axis] =
+    crate::functions::graphics::is_range_function(side).then(|| side.clone());
+}
+
+/// `Ticks -> {f, g}`: the ticks `f[xmin, xmax]` and `g[ymin, ymax]` give
+/// for the displayed range. A framed plot does not draw `Ticks`.
+fn with_axis_tick_functions(
+  opts: &PlotOptions,
+  x: (f64, f64),
+  y: (f64, f64),
+) -> std::borrow::Cow<'_, PlotOptions> {
+  if opts.frame || opts.axis_tick_functions.iter().all(Option::is_none) {
+    return std::borrow::Cow::Borrowed(opts);
+  }
+  let mut out = opts.clone();
+  // A log axis starts where its data does, without the padding.
+  let start = |log: bool, low: Option<f64>, (lo, hi): (f64, f64)| {
+    (low.filter(|_| log).unwrap_or(lo), hi)
+  };
+  let ranges = [
+    start(opts.log_x, opts.axes_origin_low.0, x),
+    start(opts.log_y, opts.axes_origin_low.1, y),
+  ];
+  for (axis, range) in ranges.into_iter().enumerate() {
+    if let Some(f) = out.axis_tick_functions[axis].take() {
+      let ticks = crate::functions::graphics::apply_range_function(&f, range);
+      set_axis_ticks(&mut out, axis, &ticks);
+    }
+  }
+  std::borrow::Cow::Owned(out)
+}
+
 /// `Ticks` sets the ticks of the axes, not of the frame: a framed plot
 /// (`Frame -> True, Ticks -> {Range[0, 2, 0.2]}`) keeps its automatic frame
 /// ticks, so drop the explicit lists that came from `Ticks`.
@@ -7341,6 +7389,7 @@ fn generate_svg_with_options(
     return generate_svg_up_to(all_points, x_range, y_range, opts, caps);
   }
   let opts = &*with_labeling_size(opts);
+  let opts = &*with_axis_tick_functions(opts, x_range, y_range);
   let opts = &*without_axis_only_ticks(opts);
   let opts = &*with_frame_tick_functions(opts, x_range, y_range);
   let opts = &*with_automatic_aspect(opts, x_range, y_range);
@@ -21264,14 +21313,13 @@ pub(crate) fn apply_common_plot_option(
       // carries no ticks, the same as an empty explicit list.
       Expr::List(items) if ticks_list_sides(items).is_some() => {
         let (x, y) = ticks_list_sides(items).unwrap();
-        let (ticks, lens) = parse_axis_tick_side_with_lens(x);
-        plot_opts.ticks_x = ticks;
-        plot_opts.tick_mark_lens[0] = lens;
-        plot_opts.ticks_from_axes_option.0 = plot_opts.ticks_x.is_some();
-        let (ticks, lens) = parse_axis_tick_side_with_lens(y);
-        plot_opts.ticks_y = ticks;
-        plot_opts.tick_mark_lens[1] = lens;
-        plot_opts.ticks_from_axes_option.1 = plot_opts.ticks_y.is_some();
+        set_axis_ticks(plot_opts, 0, x);
+        set_axis_ticks(plot_opts, 1, y);
+      }
+      // A lone function gives each axis its ticks.
+      f if crate::functions::graphics::is_range_function(f) => {
+        set_axis_ticks(plot_opts, 0, f);
+        set_axis_ticks(plot_opts, 1, f);
       }
       _ => {}
     },
@@ -21726,6 +21774,29 @@ pub(crate) fn fill_range(
   })
 }
 
+/// Map the explicit ticks of an axis and their mark lengths through `f`.
+fn map_axis_ticks(
+  opts: &mut PlotOptions,
+  axis: usize,
+  f: &dyn Fn(f64) -> Option<f64>,
+) {
+  let ticks = if axis == 0 {
+    &mut opts.ticks_x
+  } else {
+    &mut opts.ticks_y
+  };
+  if let Some(ticks) = ticks {
+    *ticks = ticks
+      .drain(..)
+      .filter_map(|(p, l)| Some((f(p)?, l)))
+      .collect();
+  }
+  opts.tick_mark_lens[axis] = opts.tick_mark_lens[axis]
+    .drain(..)
+    .filter_map(|(p, l)| Some((f(p)?, l)))
+    .collect();
+}
+
 /// Map the positions an axis' options name — its `AxesOrigin` coordinate,
 /// explicit `GridLines` and `Ticks` — through `f` (axis 0 is x, 1 is y),
 /// dropping those `f` cannot map.
@@ -21734,14 +21805,7 @@ fn map_axis_options(
   axis: usize,
   f: &dyn Fn(f64) -> Option<f64>,
 ) {
-  let map_ticks = |t: &mut Option<Vec<(f64, String)>>| {
-    if let Some(ticks) = t {
-      *ticks = ticks
-        .drain(..)
-        .filter_map(|(p, l)| Some((f(p)?, l)))
-        .collect();
-    }
-  };
+  map_axis_ticks(opts, axis, f);
   let map_grid = |g: &mut Vec<GridLine>| {
     g.retain_mut(|line| match f(line.pos) {
       Some(p) => {
@@ -21764,19 +21828,13 @@ fn map_axis_options(
       });
     }
   };
-  opts.tick_mark_lens[axis] = opts.tick_mark_lens[axis]
-    .drain(..)
-    .filter_map(|(p, l)| Some((f(p)?, l)))
-    .collect();
   if axis == 0 {
     opts.axes_origin.0 = opts.axes_origin.0.and_then(f);
-    map_ticks(&mut opts.ticks_x);
     map_edge(&mut opts.frame_tick_edges[0]);
     map_edge(&mut opts.frame_tick_edges[2]);
     map_grid(&mut opts.grid_x_lines);
   } else {
     opts.axes_origin.1 = opts.axes_origin.1.and_then(f);
-    map_ticks(&mut opts.ticks_y);
     map_edge(&mut opts.frame_tick_edges[1]);
     map_edge(&mut opts.frame_tick_edges[3]);
     map_grid(&mut opts.grid_y_lines);
@@ -21883,6 +21941,18 @@ pub(crate) fn finish_scaled_axis(
       opts.axes_origin_low.1 = crossing;
     }
     return (range.0.exp(), range.1.exp());
+  }
+  // A tick function works in original coordinates, on the two ends in the
+  // order they are displayed.
+  if !opts.frame
+    && let Some(f) = opts.axis_tick_functions[axis].take()
+    && let (Some(lo), Some(hi)) =
+      (s.inverse(low.unwrap_or(range.0)), s.inverse(range.1))
+  {
+    let ticks = crate::functions::graphics::apply_range_function(&f, (lo, hi));
+    set_axis_ticks(opts, axis, &ticks);
+    opts.axis_tick_functions[axis] = None;
+    map_axis_ticks(opts, axis, &|v| s.forward(v));
   }
   let (origin, explicit) = if axis == 0 {
     (&mut opts.axes_origin.0, opts.ticks_x.is_some())

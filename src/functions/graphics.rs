@@ -18450,7 +18450,7 @@ fn is_edge_pair(e: &Expr) -> bool {
 /// Whether a tick or grid-line spec is a function to be applied to the plot
 /// range (`f`, `Function[…]`, `(…)&`) rather than a setting such as
 /// `Automatic` or an explicit list of positions.
-fn is_range_function(e: &Expr) -> bool {
+pub(crate) fn is_range_function(e: &Expr) -> bool {
   match e {
     Expr::Identifier(s) => !matches!(
       s.as_str(),
@@ -18464,7 +18464,10 @@ fn is_range_function(e: &Expr) -> bool {
 
 /// `spec[min, max]` for a tick or grid-line function, when it gives a list
 /// of positions; any other spec (or a function that gives no list) is kept.
-fn apply_range_function(spec: &Expr, (min, max): (f64, f64)) -> Expr {
+pub(crate) fn apply_range_function(
+  spec: &Expr,
+  (min, max): (f64, f64),
+) -> Expr {
   if !is_range_function(spec) {
     return spec.clone();
   }

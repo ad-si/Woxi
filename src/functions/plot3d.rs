@@ -5181,6 +5181,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // none (Wolfram returns `{Scaled[0.02], Scaled[0.02], Automatic}` under
   // `PlotRange -> {z0, z1}`). The surface sits inside the box, so the
   // ticks at its extremes fall on the box instead of past its edge.
+  let ticked;
   let box_range: [(f64, f64); 3] = {
     let pads =
       range_padding.unwrap_or([(RangePad::Automatic, RangePad::Automatic); 3]);
@@ -5194,6 +5195,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (z_lo, z_hi)
     };
     let base = [(x_min, x_max), (y_min, y_max), z_base];
+    ticked = with_tick_functions(args, base);
     std::array::from_fn(|d| {
       let (lo, hi) = padded_axis_range(
         base[d],
@@ -5203,6 +5205,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if hi > lo { (lo, hi) } else { base[d] }
     })
   };
+  let args = &ticked[..];
   // A data coordinate along axis `d`, in the normalized box.
   let box_coord = |d: usize, v: f64| -> f64 {
     let (lo, hi) = box_range[d];
@@ -6801,6 +6804,44 @@ pub(crate) fn triangle_paint(
       let (r, g, b) = tri.color;
       format!("rgb({r},{g},{b})")
     })
+}
+
+/// The arguments of a surface plot with the functions its `Ticks` name
+/// replaced by the ticks they give for the unpadded `ranges` of the axes;
+/// a lone function gives each axis its own.
+fn with_tick_functions(args: &[Expr], ranges: [(f64, f64); 3]) -> Vec<Expr> {
+  use crate::functions::graphics::{apply_range_function, is_range_function};
+  let resolved = |value: &Expr| -> Option<Expr> {
+    let axes = match value {
+      Expr::List(axes)
+        if axes.len() == 3 && axes.iter().any(is_range_function) =>
+      {
+        axes.to_vec()
+      }
+      f if is_range_function(f) => vec![f.clone(); 3],
+      _ => return None,
+    };
+    Some(Expr::List(
+      axes
+        .iter()
+        .zip(ranges)
+        .map(|(axis, range)| apply_range_function(axis, range))
+        .collect(),
+    ))
+  };
+  let mut out = args.to_vec();
+  for option in &mut out {
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    } = option
+      && matches!(&**pattern, Expr::Identifier(name) if name == "Ticks")
+      && let Some(ticks) = resolved(replacement)
+    {
+      **replacement = ticks;
+    }
+  }
+  out
 }
 
 #[allow(clippy::fn_params_excessive_bools)]
@@ -27593,7 +27634,10 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     [1.0, 1.0, Z_SCALE],
     &axes_labels,
     !image_height_is_explicit(args),
-    args,
+    &with_tick_functions(
+      args,
+      [(x_min, x_max), (y_min, y_max), (z_axis_min, z_axis_max)],
+    ),
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
@@ -28872,7 +28916,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     box_ratios,
     &axes_labels,
     !image_height_is_explicit(args),
-    args,
+    &with_tick_functions(args, [x_range, y_range, (z_lo, z_hi)]),
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
@@ -29472,7 +29516,10 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     [1.0, 1.0, Z_SCALE],
     &axes_labels,
     !image_height_is_explicit(args),
-    args,
+    &with_tick_functions(
+      args,
+      [(x_min, x_max), (y_min, y_max), (z_min, z_max)],
+    ),
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
@@ -31862,7 +31909,10 @@ fn contour3d_render(
     [1.0, 1.0, CONTOUR3D_Z_SCALE],
     &axes_labels,
     !image_height_is_explicit(opts),
-    opts,
+    &with_tick_functions(
+      opts,
+      [(x_min_p, x_max_p), (y_min_p, y_max_p), (z_min_p, z_max_p)],
+    ),
   )?;
   // `Background -> color` repaints the canvas rectangle drawn first.
   let svg = match background {
@@ -38483,7 +38533,10 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     box_ratios,
     &axes_labels,
     !image_height_is_explicit(args),
-    args,
+    &with_tick_functions(
+      args,
+      [(gx_min, gx_max), (gy_min, gy_max), (z_axis_min, z_axis_max)],
+    ),
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
