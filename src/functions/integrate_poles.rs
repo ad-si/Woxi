@@ -1,9 +1,11 @@
-//! Poles of an integrand whose place depends on a symbol.
+//! Poles of an integrand whose place depends on a symbol, and principal
+//! values.
 //!
 //! `Integrate[1/(x - s)^2, {x, 0, 1}]` is `F(1) - F(0)` only while `s` is
 //! outside the range. Where the assumptions put a pole inside, the integral
 //! diverges; where they leave it open, its place becomes a condition of the
-//! result.
+//! result. With `PrincipalValue -> True` the two sides of a pole are
+//! approached symmetrically instead, which cancels a pole of odd order.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -13,28 +15,32 @@ use crate::functions::calculus_ast::{
   is_constant_wrt, is_infinity, is_negative_infinity, is_nonfinite_result,
 };
 use crate::functions::dsolve_tools::{
-  ev, eval, is_zero, mentions_head, simplify,
+  closed_primitive, ev, eval, is_zero, mentions_head, simplify,
 };
 use crate::functions::integrate_kernels::{conditional, linear, tidy};
 use crate::functions::math_ast::{
   expr_to_rational, extract_base_exponent, make_rational, try_eval_to_f64,
 };
 use crate::functions::polynomial_ast::{
-  collect_additive_terms, collect_multiplicative_factors,
+  collect_additive_terms, collect_multiplicative_factors, contains_var,
 };
 use crate::helpers::*;
-use crate::syntax::{ComparisonOp, Expr, expr_to_string, substitute_variable};
+use crate::syntax::{
+  ComparisonOp, Expr, expr_to_string, map_children, substitute_variable,
+};
 
 /// The options of `Integrate` that decide what a pole means.
 #[derive(Clone, Copy, Default)]
 pub struct PoleOptions {
+  /// `PrincipalValue -> True`.
+  pub principal_value: bool,
   /// `GenerateConditions -> False`.
   pub unconditional: bool,
 }
 
 thread_local! {
   static OPTIONS: Cell<PoleOptions> = const {
-    Cell::new(PoleOptions { unconditional: false })
+    Cell::new(PoleOptions { principal_value: false, unconditional: false })
   };
 }
 
@@ -52,6 +58,7 @@ pub fn options() -> PoleOptions {
 
 struct Pole {
   at: Expr,
+  order: i128,
 }
 
 /// Where a pole lies, by the assumptions.
@@ -105,7 +112,7 @@ fn poles_of(f: &Expr, var: &str) -> Vec<Pole> {
     if is_zero(&numerator) || is_nonfinite_result(&numerator) {
       continue;
     }
-    poles.push(Pole { at });
+    poles.push(Pole { at, order });
   }
   poles
 }
@@ -326,6 +333,12 @@ pub fn integral_past_poles(
   plain: impl FnOnce() -> Result<Expr, crate::InterpreterError>,
 ) -> Result<Option<Expr>, crate::InterpreterError> {
   let options = options();
+  if options.principal_value
+    && let Some(value) =
+      crate::quietly(|| principal_value_of_waves(f, var, lo, hi))
+  {
+    return Ok(Some(value));
+  }
   if ![f, lo, hi].into_iter().any(|e| {
     let mut names = BTreeSet::new();
     parameters(e, &mut names);
@@ -352,6 +365,11 @@ pub fn integral_past_poles(
     return plain().map(Some);
   }
   if !inside.is_empty() && !options.unconditional {
+    if options.principal_value && inside.iter().all(|p| p.order % 2 == 1) {
+      return Ok(crate::quietly(|| {
+        principal_value_by_logarithms(f, var, lo, hi, &facts)
+      }));
+    }
     crate::functions::integrate_singular::emit_idiv(f, lo, hi);
     return Ok(None);
   }
@@ -363,7 +381,7 @@ pub fn integral_past_poles(
   }
   let value =
     crate::quietly(|| in_short_form(&value, &facts, !inside.is_empty(), false));
-  if options.unconditional {
+  if options.unconditional || options.principal_value {
     return Ok(Some(value));
   }
   // Poles at `s` and `-s` leave one condition on `s`.
@@ -460,6 +478,38 @@ fn short_under(
   }
 }
 
+/// A principal value between numbers: a `CosIntegral` left of 0 has the
+/// imaginary part that the jump there takes back, and logarithms combine.
+pub fn real_principal_value(value: &Expr) -> Expr {
+  fn turned(e: &Expr) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "CosIntegral"
+      && args.len() == 1
+      && try_eval_to_f64(&args[0]).is_some_and(|v| v < 0.0)
+    {
+      return plus2(
+        call1("CosIntegral", eval(&neg(args[0].clone()))),
+        times2(id_expr("I"), const_expr("Pi")),
+      );
+    }
+    map_children(e, &turned)
+  }
+  let value = eval(&turned(value));
+  if !mentions_head(&value, "Log") {
+    return value;
+  }
+  let facts = AssumedSigns::default();
+  let short = in_short_form(&value, &facts, false, false);
+  // `-Log[-Cos[2]]` is `Log[-Sec[2]]`.
+  if let Some((Expr::Integer(-1), u)) = as_logarithm(&short) {
+    let inverse = eval(&pow2(u.clone(), Expr::Integer(-1)));
+    if leaf_count(&inverse) <= leaf_count(&u) {
+      return eval(&call1("Log", inverse));
+    }
+  }
+  short
+}
+
 /// `coefficient Log[argument]`, or a term without a single logarithm.
 fn as_logarithm(term: &Expr) -> Option<(Expr, Expr)> {
   let mut argument = None;
@@ -549,4 +599,268 @@ fn in_short_form(
   }
   rest.extend(combined);
   eval(&plus(rest))
+}
+
+/// The logarithms of `e` with the arguments that are negative at `var -> end`
+/// turned positive: the real antiderivative beyond a pole.
+fn with_real_logarithms(
+  e: &Expr,
+  var: &str,
+  end: &Expr,
+  facts: &AssumedSigns,
+) -> Option<Expr> {
+  if let Expr::FunctionCall { name, args } = e
+    && name == "Log"
+    && args.len() == 1
+    && contains_var(&args[0], var)
+  {
+    let u = &args[0];
+    let sign = if is_infinity(end) || is_negative_infinity(end) {
+      let degree = match ev("Exponent", vec![u.clone(), id_expr(var)]) {
+        Expr::Integer(n) if n > 0 => n,
+        _ => return None,
+      };
+      let lead = ev(
+        "Coefficient",
+        vec![u.clone(), id_expr(var), Expr::Integer(degree)],
+      );
+      let odd = is_negative_infinity(end) && degree % 2 == 1;
+      facts.sign(&lead)? * if odd { -1 } else { 1 }
+    } else {
+      facts.sign(&eval(&substitute_variable(u, var, end)))?
+    };
+    return match sign {
+      1 => Some(e.clone()),
+      -1 => Some(call1("Log", ev("Expand", vec![neg(u.clone())]))),
+      _ => None,
+    };
+  }
+  let undecided = Cell::new(false);
+  let out = map_children(e, &|c| {
+    with_real_logarithms(c, var, end, facts).unwrap_or_else(|| {
+      undecided.set(true);
+      c.clone()
+    })
+  });
+  (!undecided.get()).then_some(out)
+}
+
+/// The principal value past poles of odd order at symbolic places, from an
+/// antiderivative that is real on both sides of each.
+fn principal_value_by_logarithms(
+  f: &Expr,
+  var: &str,
+  lo: &Expr,
+  hi: &Expr,
+  facts: &AssumedSigns,
+) -> Option<Expr> {
+  let apart = ev("Apart", vec![f.clone(), id_expr(var)]);
+  let mut primitive = Vec::new();
+  for term in collect_additive_terms(&apart) {
+    let part = closed_primitive(&term, var)?;
+    primitive.push(if mentions_head(&part, "ArcTanh") {
+      ev("TrigToExp", vec![part])
+    } else {
+      part
+    });
+  }
+  let primitive = eval(&plus(primitive));
+  let at = |end: &Expr| -> Option<Expr> {
+    let real = with_real_logarithms(&primitive, var, end, facts)?;
+    let value = if is_infinity(end) || is_negative_infinity(end) {
+      ev("Limit", vec![real, rule_expr(id_expr(var), end.clone())])
+    } else {
+      eval(&substitute_variable(&real, var, end))
+    };
+    (!is_nonfinite_result(&value)
+      && !mentions_head(&value, "Limit")
+      && !mentions_head(&value, "DirectedInfinity"))
+    .then_some(value)
+  };
+  let value = eval(&minus2(at(hi)?, at(lo)?));
+  let short = in_short_form(&value, facts, false, true);
+  Some(if mentions_head(&short, "Log") {
+    short
+  } else {
+    simplify(short)
+  })
+}
+
+/// `∫_{-∞}^{∞} R(x) E^(I k x) dx` for rational `R` that vanishes at infinity,
+/// by residues: those above the axis in full, those on it by half.
+fn principal_value_of_waves(
+  f: &Expr,
+  var: &str,
+  lo: &Expr,
+  hi: &Expr,
+) -> Option<Expr> {
+  if !is_negative_infinity(lo) || !is_infinity(hi) {
+    return None;
+  }
+  let facts = AssumedSigns::active();
+  let waves = ev("Expand", vec![ev("TrigToExp", vec![f.clone()])]);
+  let mut total = Vec::new();
+  let mut on_axis = false;
+  for term in collect_additive_terms(&waves) {
+    let mut rate = Vec::new();
+    let mut rational = Vec::new();
+    for factor in collect_multiplicative_factors(&term) {
+      let (base, exponent) = extract_base_exponent(&factor);
+      match &base {
+        Expr::Constant(e) | Expr::Identifier(e)
+          if e == "E" && contains_var(&exponent, var) =>
+        {
+          let (slope, offset) = linear(&exponent, var)?;
+          rate.push(slope);
+          rational.push(pow2(base.clone(), offset));
+        }
+        _ => rational.push(factor),
+      }
+    }
+    // E^(I k x)
+    let k = eval(&times2(neg(id_expr("I")), plus(rate)));
+    let sign = facts.sign(&k)?;
+    if sign == 0 {
+      return None;
+    }
+    let rational = ev("Together", vec![times(rational)]);
+    let degree = |head: &str| {
+      let part = ev(head, vec![rational.clone()]);
+      if !crate::functions::polynomial_ast::is_polynomial(&part, var) {
+        return None;
+      }
+      match ev("Exponent", vec![part, id_expr(var)]) {
+        Expr::Integer(n) => Some(n),
+        _ => None,
+      }
+    };
+    if degree("Denominator")? <= degree("Numerator")? {
+      return None;
+    }
+    let equation = Expr::Comparison {
+      operands: vec![
+        ev("Denominator", vec![rational.clone()]),
+        Expr::Integer(0),
+      ],
+      operators: vec![ComparisonOp::Equal],
+    };
+    let solved = ev("Solve", vec![equation, id_expr(var)]);
+    let Expr::List(roots) = &solved else {
+      return None;
+    };
+    let mut seen: Vec<String> = Vec::new();
+    for root in roots {
+      let Expr::List(rules) = root else {
+        return None;
+      };
+      let Some(Expr::Rule { replacement, .. }) = rules.first() else {
+        return None;
+      };
+      let p = replacement.as_ref();
+      let text = expr_to_string(p);
+      if seen.contains(&text) {
+        continue;
+      }
+      seen.push(text);
+      let height =
+        facts.sign(&ev("ComplexExpand", vec![call1("Im", p.clone())]))?;
+      if height * sign < 0 {
+        continue;
+      }
+      let residue = ev(
+        "Residue",
+        vec![
+          times2(
+            rational.clone(),
+            pow2(
+              const_expr("E"),
+              times(vec![id_expr("I"), k.clone(), id_expr(var)]),
+            ),
+          ),
+          Expr::List(vec![id_expr(var), p.clone()].into()),
+        ],
+      );
+      if mentions_head(&residue, "Residue") {
+        return None;
+      }
+      if height == 0 {
+        // Only a simple pole has a principal value.
+        let double = eval(&substitute_variable(
+          &ev(
+            "D",
+            vec![ev("Denominator", vec![rational.clone()]), id_expr(var)],
+          ),
+          var,
+          p,
+        ));
+        if is_zero(&double) {
+          return None;
+        }
+        on_axis = true;
+      }
+      let weight = if height == 0 { 1 } else { 2 };
+      total.push(times(vec![
+        Expr::Integer(weight * i128::from(sign)),
+        const_expr("Pi"),
+        id_expr("I"),
+        residue,
+      ]));
+    }
+  }
+  if !on_axis {
+    return None;
+  }
+  let value = ev("ExpToTrig", vec![ev("Expand", vec![plus(total)])]);
+  let value = simplify(ev("Expand", vec![value]));
+  Some(
+    if crate::functions::assumed_sign::mentions_imaginary_unit(&value) {
+      simplify(ev("TrigToExp", vec![value]))
+    } else {
+      value
+    },
+  )
+}
+
+/// What the antiderivative misses across a pole at `p` of odd order when both
+/// sides are approached symmetrically: `F(p-) - F(p+)`, a rational multiple
+/// of `I Pi` times the residue of `f`. `None` where that grows without bound.
+pub fn symmetric_jump(
+  f: &Expr,
+  var: &str,
+  p: &Expr,
+  jump_at: impl Fn(f64) -> Option<(f64, f64)>,
+) -> Option<Expr> {
+  let samples = [1e-3, 1e-4, 1e-5]
+    .into_iter()
+    .map(jump_at)
+    .collect::<Option<Vec<_>>>()?;
+  let gap = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+  let (d1, d2) = (gap(samples[0], samples[1]), gap(samples[1], samples[2]));
+  let size = 1.0 + samples[2].0.hypot(samples[2].1);
+  if d2 > 1e-3 * size || (d2 > 0.5 * d1 && d2 > 1e-7 * size) {
+    return None;
+  }
+  let near = |v: (f64, f64)| gap(v, samples[2]) < 1e-3 * size;
+  if near((0.0, 0.0)) {
+    return Some(Expr::Integer(0));
+  }
+  let residue = ev(
+    "Residue",
+    vec![f.clone(), Expr::List(vec![id_expr(var), p.clone()].into())],
+  );
+  [(1, 1), (-1, 1), (1, 2), (-1, 2), (2, 1), (-2, 1)]
+    .into_iter()
+    .map(|(n, d)| {
+      eval(&times(vec![
+        make_rational(n, d),
+        id_expr("I"),
+        const_expr("Pi"),
+        residue.clone(),
+      ]))
+    })
+    .find(|candidate| {
+      let value = ev("N", vec![candidate.clone()]);
+      crate::functions::math_ast::try_extract_complex_float(&value)
+        .is_some_and(near)
+    })
 }

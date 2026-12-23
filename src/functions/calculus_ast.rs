@@ -825,6 +825,44 @@ fn exact_interpolation_integral(
   Ok(exact(&total).then_some(total))
 }
 
+/// The limit of `F(R) - F(-R)` as `R` grows, where `F` itself has no finite
+/// limit there.
+fn symmetric_limit(antideriv: &Expr, var: &str) -> Option<Expr> {
+  let at = |end: Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "Limit",
+      vec![
+        antideriv.clone(),
+        call("Rule", vec![Expr::Identifier(var.to_string()), end]),
+      ],
+    ))
+    .ok()
+  };
+  if !is_nonfinite_result(&at(id_expr("Infinity"))?)
+    && !is_nonfinite_result(&at(neg(id_expr("Infinity")))?)
+  {
+    return None;
+  }
+  let below = crate::syntax::substitute_variable(
+    antideriv,
+    var,
+    &neg(Expr::Identifier(var.to_string())),
+  );
+  let across = call1("Simplify", minus2(antideriv.clone(), below));
+  let value = crate::evaluator::evaluate_expr_to_expr(&call(
+    "Limit",
+    vec![
+      across,
+      call(
+        "Rule",
+        vec![Expr::Identifier(var.to_string()), id_expr("Infinity")],
+      ),
+    ],
+  ))
+  .ok()?;
+  (!expr_contains_head(&value, "Limit")).then_some(value)
+}
+
 /// The antiderivative `f` at the finite bound `bound` of a definite
 /// integral whose other bound is `other`. Where substitution gives no finite
 /// value (`x Log[x]` at 0 is `0 (-Infinity)`), the one-sided limit from
@@ -981,8 +1019,12 @@ fn definite_integral(
     KernelIntegral, conditional, exponential_primitive,
     is_exponential_times_wave, kernel_integral, shortest,
   };
+  let principal_value =
+    crate::functions::integrate_poles::options().principal_value;
   let by_kernel = || match kernel_integral(&args[0], var, lo, hi)? {
     KernelIntegral::Value(v, conditions) => Some(conditional(v, conditions)),
+    // (Which may still have a principal value.)
+    KernelIntegral::Divergent if principal_value => None,
     KernelIntegral::Divergent => {
       crate::functions::integrate_singular::emit_idiv(&args[0], lo, hi);
       Some(unevaluated("Integrate", args))
@@ -1206,6 +1248,19 @@ fn definite_by_antiderivative(
         || !is_nonfinite_result(value)
     };
     let symbolic = bound_to_f64(lo).is_none() || bound_to_f64(hi).is_none();
+    // The ends of the line are approached symmetrically by a principal value.
+    if crate::functions::integrate_poles::options().principal_value
+      && is_negative_infinity(lo)
+      && is_infinity(hi)
+      && let Some(value) = crate::quietly(|| symmetric_limit(&antideriv, var))
+    {
+      // (With a pole in between as well Wolfram gives none.)
+      if jumps.is_none() && !is_nonfinite_result(&value) {
+        return Ok(value);
+      }
+      emit_idiv(&args[0], lo, hi);
+      return Ok(unevaluated("Integrate", args));
+    }
     let (at_hi, at_lo) = if symbolic {
       // (Messages of a probe that is not used are dropped.)
       crate::quietly(|| -> Result<_, InterpreterError> {
@@ -1229,6 +1284,13 @@ fn definite_by_antiderivative(
         "Simplify",
         &[call("Plus", vec![result, jumps])],
       )?;
+    }
+    if crate::functions::integrate_poles::options().principal_value
+      && symbols.is_empty()
+    {
+      result = crate::quietly(|| {
+        crate::functions::integrate_poles::real_principal_value(&result)
+      });
     }
     // Resolve boundary terms like `0^(1 + n)` using any active assumptions
     // (e.g. from an enclosing `Assuming[n > 0, …]` / the `Assumptions` option):
@@ -1408,6 +1470,11 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "False")
         {
           poles.unconditional = true;
+        }
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PrincipalValue")
+          && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "True")
+        {
+          poles.principal_value = true;
         }
         continue;
       }

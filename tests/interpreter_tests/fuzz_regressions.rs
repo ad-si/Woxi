@@ -10701,3 +10701,192 @@ mod issue_4232_symbolic_poles {
     }
   }
 }
+
+mod issue_4231_principal_values {
+  use super::*;
+
+  // PrincipalValue -> True approaches a pole, and the ends of the line,
+  // symmetrically.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Integrate[1/x, {x, -1, 2}, PrincipalValue -> True]",
+        "Log[2]",
+      ),
+      (
+        "Integrate[1/(x - 1/3), {x, 0, 1}, PrincipalValue -> True]",
+        "Log[2]",
+      ),
+      (
+        "Integrate[Cos[x]/x, {x, -1, 2}, PrincipalValue -> True]",
+        "-CosIntegral[1] + CosIntegral[2]",
+      ),
+      (
+        "Integrate[1/((1 + t^2) (t - 2)), {t, -Infinity, Infinity}, PrincipalValue -> True]",
+        "(-2*Pi)/5",
+      ),
+      (
+        "Integrate[1/x^3, {x, -1, 2}, PrincipalValue -> True]",
+        "3/8",
+      ),
+      ("Integrate[1/x^3, {x, -1, 1}, PrincipalValue -> True]", "0"),
+      (
+        "Integrate[1/(x^2 - 1), {x, 0, 2}, PrincipalValue -> True]",
+        "-1/2*Log[3]",
+      ),
+      (
+        "Integrate[1/(x^2 - 1), {x, 0, Infinity}, PrincipalValue -> True]",
+        "0",
+      ),
+      (
+        "Integrate[1/(x^2 - 1), {x, -Infinity, Infinity}, PrincipalValue -> True]",
+        "0",
+      ),
+      (
+        "Integrate[Tan[x], {x, 0, 2}, PrincipalValue -> True]",
+        "Log[-Sec[2]]",
+      ),
+      (
+        "Integrate[Exp[x]/x, {x, -1, 2}, PrincipalValue -> True]",
+        "-ExpIntegralEi[-1] + ExpIntegralEi[2]",
+      ),
+      (
+        "Integrate[1/Log[x], {x, 0, 2}, PrincipalValue -> True]",
+        "LogIntegral[2]",
+      ),
+      (
+        "Integrate[x, {x, -Infinity, Infinity}, PrincipalValue -> True]",
+        "0",
+      ),
+      (
+        "Integrate[x/(1 + x^2), {x, -Infinity, Infinity}, PrincipalValue -> True]",
+        "0",
+      ),
+      ("Integrate[x^2, {x, 0, 1}, PrincipalValue -> True]", "1/3"),
+      (
+        "Integrate[Sin[x]/x, {x, -Infinity, Infinity}, PrincipalValue -> True]",
+        "Pi",
+      ),
+      (
+        "Integrate[1/x, {x, -a, b}, PrincipalValue -> True, Assumptions -> a > 0 && b > 0]",
+        "Log[b/a]",
+      ),
+      (
+        "Integrate[1/(x - s), {x, 0, 1}, PrincipalValue -> True, Assumptions -> 0 < s < 1]",
+        "Log[-1 + s^(-1)]",
+      ),
+      (
+        "Integrate[x^2/(x - s), {x, 0, 1}, PrincipalValue -> True, Assumptions -> 0 < s < 1]",
+        "1/2 + s + s^2*Log[-1 + s^(-1)]",
+      ),
+      (
+        "Integrate[Cos[x]/(x - 1), {x, -Infinity, Infinity}, PrincipalValue -> True]",
+        "-(Pi*Sin[1])",
+      ),
+      ("Integrate[1/x, x, PrincipalValue -> True]", "Log[x]"),
+      (
+        "Integrate[x^3, {x, -Infinity, Infinity}, PrincipalValue -> True]",
+        "0",
+      ),
+      (
+        "Integrate[(1 + x)/(1 + x^2), {x, -Infinity, Infinity}, PrincipalValue -> True]",
+        "Pi",
+      ),
+      (
+        "Integrate[Sin[x]/(x - 1), {x, -Infinity, Infinity}, PrincipalValue -> True]",
+        "Pi*Cos[1]",
+      ),
+      (
+        "Integrate[Exp[I x]/x, {x, -Infinity, Infinity}, PrincipalValue -> True]",
+        "I*Pi",
+      ),
+      (
+        "Integrate[Exp[I x]/(x - 2), {x, -Infinity, Infinity}, PrincipalValue -> True]",
+        "I*E^(2*I)*Pi",
+      ),
+      (
+        "Integrate[Cos[k x]/(x - 1), {x, -Infinity, Infinity}, PrincipalValue -> True, Assumptions -> k > 0]",
+        "-(Pi*Sin[k])",
+      ),
+      (
+        "Integrate[Cos[x]/(x^2 - 1), {x, -Infinity, Infinity}, PrincipalValue -> True]",
+        "-(Pi*Sin[1])",
+      ),
+      (
+        "Integrate[x/(x - 1), {x, 0, 2}, PrincipalValue -> True]",
+        "2",
+      ),
+      (
+        "Integrate[1/(x - s), {x, 0, 1}, PrincipalValue -> True]",
+        "Log[1 - s] - Log[-s]",
+      ),
+      (
+        "Integrate[1/(x - s), {x, -Infinity, Infinity}, PrincipalValue -> True, Assumptions -> Element[s, Reals]]",
+        "Integrate[(-s + x)^(-1), {x, -Infinity, Infinity}, PrincipalValue -> True, Assumptions -> Element[s, Reals]]",
+      ),
+      (
+        "Integrate[1/(x - s), {x, 0, 1}, PrincipalValue -> True, Assumptions -> s > 1]",
+        "Log[(-1 + s)/s]",
+      ),
+      (
+        "Integrate[1/(x^2 - a^2), {x, 0, Infinity}, PrincipalValue -> True, Assumptions -> a > 0]",
+        "0",
+      ),
+      (
+        "Integrate[Cot[x], {x, 1, 4}, PrincipalValue -> True]",
+        "Log[-(Csc[1]*Sin[4])]",
+      ),
+      (
+        "Integrate[1/x + 1/(x - 1), {x, -1, 2}, PrincipalValue -> True]",
+        "0",
+      ),
+      (
+        "Integrate[1/Sqrt[Abs[x]], {x, -1, 1}, PrincipalValue -> True]",
+        "4",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A pole of even order, one at an end, and a one-sided growth stay.
+  #[test]
+  fn values_that_do_not_exist() {
+    for (code, expected) in [
+      (
+        "Integrate[x^(-2), {x, -1, 2}, PrincipalValue -> True]",
+        "Integrate[x^(-2), {x, -1, 2}, PrincipalValue -> True]",
+      ),
+      (
+        "Integrate[x^(-1), {x, 0, 1}, PrincipalValue -> True]",
+        "Integrate[x^(-1), {x, 0, 1}, PrincipalValue -> True]",
+      ),
+      (
+        "Integrate[x^2, {x, -Infinity, Infinity}, PrincipalValue -> True]",
+        "Integrate[x^2, {x, -Infinity, Infinity}, PrincipalValue -> True]",
+      ),
+      (
+        "Integrate[x^(-1), {x, 1, Infinity}, PrincipalValue -> True]",
+        "Integrate[x^(-1), {x, 1, Infinity}, PrincipalValue -> True]",
+      ),
+      (
+        "Integrate[(-s + x)^(-2), {x, 0, 1}, PrincipalValue -> True, Assumptions -> 0 < s < 1]",
+        "Integrate[(-s + x)^(-2), {x, 0, 1}, PrincipalValue -> True, Assumptions -> 0 < s < 1]",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, expected, "{code}");
+      assert!(
+        result
+          .warnings
+          .iter()
+          .any(|w| w.contains("Integrate::idiv")),
+        "{code}: {:?}",
+        result.warnings
+      );
+    }
+  }
+}

@@ -403,6 +403,7 @@ enum PointKind {
 /// below to above: `F(p-) - F(p+)` for an interior point, `F(b-) - F(b)` at
 /// the upper end `b` and `F(a) - F(a+)` at the lower end `a`.
 fn examine_point(
+  f: &Expr,
   antideriv: &Expr,
   var: &str,
   p: &Expr,
@@ -494,6 +495,23 @@ fn examine_point(
     && bounded(if below { &lower } else { &upper })
   {
     return PointKind::Continuous;
+  }
+  // A principal value approaches both sides at the same distance.
+  if below
+    && above
+    && numeric_jump.is_none()
+    && crate::functions::integrate_poles::options().principal_value
+  {
+    return match crate::functions::integrate_poles::symmetric_jump(
+      f,
+      var,
+      p,
+      |dx| at(-dx).zip(at(dx)).map(|(l, u)| diff(l, u)),
+    ) {
+      Some(Expr::Integer(0)) => PointKind::Continuous,
+      Some(jump) => PointKind::Jump(jump),
+      None => PointKind::Divergent,
+    };
   }
   let limit_below = if below { limit(true).clone() } else { None };
   let limit_above = if above { limit(false).clone() } else { None };
@@ -627,7 +645,7 @@ pub fn check_singular_points(
   for (x, p) in &zeros {
     let at_a = a.is_finite() && (x - a).abs() <= 1e-9 * (1.0 + a.abs());
     let at_b = b.is_finite() && (x - b).abs() <= 1e-9 * (1.0 + b.abs());
-    match examine_point(antideriv, var, p, *x, !at_a, !at_b) {
+    match examine_point(f, antideriv, var, p, *x, !at_a, !at_b) {
       PointKind::Continuous => {}
       PointKind::Jump(j) => jumps.push(j),
       PointKind::Divergent => return SingularCheck::Divergent,
