@@ -27470,9 +27470,8 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
   } else {
     None
   };
-  let raw = |point: &Expr| -> Option<f64> {
-    let substituted =
-      crate::syntax::substitute_variable(integrand, &var_name, point);
+  let raw = |f: &Expr, point: &Expr| -> Option<f64> {
+    let substituted = crate::syntax::substitute_variable(f, &var_name, point);
     let evaluated =
       crate::evaluator::evaluate_expr_to_expr(&substituted).ok()?;
     crate::functions::math_ast::try_eval_to_f64(&evaluated)
@@ -27498,20 +27497,20 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
   // The integrand at a point with its messages silenced: a sample is only
   // a number to the quadrature, so `1/0.` there must not report
   // `Power::infy` (the kernel never samples such a point at all).
-  let quiet_raw = |point: &Expr| -> Option<f64> {
+  let quiet_raw = |f: &Expr, point: &Expr| -> Option<f64> {
     let snapshot = crate::snapshot_warnings();
     crate::push_quiet();
-    let value = raw(point);
+    let value = raw(f, point);
     crate::pop_quiet();
     crate::restore_warnings(snapshot);
     value
   };
-  let sample = |point: &Expr| -> Option<f64> {
+  let sample_of = |f: &Expr, point: &Expr| -> Option<f64> {
     if let Some(m) = &monitor {
       let substituted = crate::syntax::substitute_variable(m, &var_name, point);
       let _ = crate::evaluator::evaluate_expr_to_expr(&substituted);
     }
-    quiet_raw(point)
+    quiet_raw(f, point)
   };
   let eval_at = |x: f64| -> Option<f64> {
     if let Some(node) = &compiled {
@@ -27520,37 +27519,12 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
         return Some(v);
       }
     }
-    sample(&Expr::Real(x)).or_else(|| {
+    sample_of(integrand, &Expr::Real(x)).or_else(|| {
       let d = x.abs().max(1.0) * 1e-10;
-      quiet_raw(&Expr::Real(x + d)).or_else(|| quiet_raw(&Expr::Real(x - d)))
+      quiet_raw(integrand, &Expr::Real(x + d))
+        .or_else(|| quiet_raw(integrand, &Expr::Real(x - d)))
     })
   };
-  // Keep a DE node's distance from a nonzero endpoint when adding it in
-  // machine precision would lose the digits needed by a singular integrand.
-  let eval_offset = |endpoint: f64, offset: f64| -> Option<f64> {
-    if endpoint == 0.0 || offset.abs() > endpoint.abs() * 1e-8 {
-      return eval_at(endpoint + offset);
-    }
-    use astro_float::RoundingMode;
-    let rm = RoundingMode::ToEven;
-    let point =
-      crate::functions::math_ast::numerical::bigfloat_from_f64(endpoint, 512)
-        .add(
-          &crate::functions::math_ast::numerical::bigfloat_from_f64(
-            offset, 512,
-          ),
-          512,
-          rm,
-        );
-    let digits =
-      crate::functions::math_ast::numerical::with_astro_consts(|cc| {
-        crate::functions::math_ast::bigfloat_to_string(&point, None, rm, cc)
-          .ok()
-      })
-      .ok()??;
-    sample(&Expr::BigFloat(digits, 150.0))
-  };
-
   fn collect_fractional_bases(expr: &Expr, bases: &mut Vec<Expr>) {
     if let Some(base) = fractional_power_base(expr) {
       bases.push(base.clone());
@@ -27569,6 +27543,71 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
     symbolic.as_ref().unwrap_or(integrand),
     &mut endpoint_bases,
   );
+  // Closer to an end than machine numbers resolve, machine constants
+  // (`1/Sqrt[x^2 - 1.]`) stand for their exact values: they would round the
+  // distance away.
+  let precise_integrand = lift_machine_reals(match &symbolic {
+    Some(e) => e,
+    None => integrand,
+  });
+  let precise_bases: Vec<Expr> =
+    endpoint_bases.iter().map(lift_machine_reals).collect();
+  let precise_number = |e: &Expr, x: &astro_float::BigFloat| {
+    let point = precise_point(x)?;
+    let value =
+      crate::with_messages_dropped(&["Power::infy", "Infinity::indet"], || {
+        crate::evaluator::evaluate_expr_to_expr(
+          &crate::syntax::substitute_variable(e, &var_name, &point),
+        )
+      })
+      .ok()?;
+    crate::functions::math_ast::numerical::with_astro_consts(|cc| {
+      crate::functions::math_ast::numerical::expr_to_bigfloat(
+        &value,
+        PRECISE_BITS,
+        astro_float::RoundingMode::ToEven,
+        cc,
+      )
+      .ok()
+    })
+    .ok()?
+  };
+  // The zero of a root's base that the finite end `x != 0` stands for:
+  // `1/8.3` is a rounding error away from the zero of `p^2 - 1/68.89`,
+  // which the integrand feels as a whole different singularity.
+  let anchors: std::cell::RefCell<
+    std::collections::HashMap<u64, Option<astro_float::BigFloat>>,
+  > = std::cell::RefCell::default();
+  let anchor = |x: f64| -> Option<astro_float::BigFloat> {
+    if x == 0.0 || !x.is_finite() {
+      return None;
+    }
+    if let Some(known) = anchors.borrow().get(&x.to_bits()) {
+      return known.clone();
+    }
+    let found = precise_bases
+      .iter()
+      .find_map(|base| zero_next_to(&|t| precise_number(base, t), x));
+    anchors.borrow_mut().insert(x.to_bits(), found.clone());
+    found
+  };
+  // Keep a DE node's distance from a nonzero endpoint when adding it in
+  // machine precision would lose the digits needed by a singular integrand.
+  let eval_offset = |endpoint: f64, offset: f64| -> Option<f64> {
+    if endpoint == 0.0 || offset.abs() > endpoint.abs() * 1e-8 {
+      return eval_at(endpoint + offset);
+    }
+    let from_f64 = |x: f64| {
+      crate::functions::math_ast::numerical::bigfloat_from_f64(x, PRECISE_BITS)
+    };
+    let point = anchor(endpoint).unwrap_or_else(|| from_f64(endpoint)).add(
+      &from_f64(offset),
+      PRECISE_BITS,
+      astro_float::RoundingMode::ToEven,
+    );
+    sample_of(&precise_integrand, &precise_point(&point)?)
+  };
+
   // Endpoint classification does not itself sample the quadrature or fire its
   // monitor. All finite waypoints share one adaptive error queue.
   // A sample for the divergence checks below. Like the endpoint
@@ -27609,6 +27648,7 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
         .and_then(|e| crate::functions::math_ast::try_eval_to_f64(&e))
           == Some(0.0)
       })
+      || anchor(x).is_some()
   };
   // Every piece that ended without meeting its tolerance, its worst point
   // already mapped back to the integration variable. They are reported
@@ -27956,6 +27996,84 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
     return by_parts();
   }
   finish(total)
+}
+
+/// Bits and decimal digits of the samples next to a singular end.
+const PRECISE_BITS: usize = 512;
+const PRECISE_DIGITS: f64 = 150.0;
+
+/// `x` as an expression of [`PRECISE_DIGITS`] digits.
+fn precise_point(x: &astro_float::BigFloat) -> Option<Expr> {
+  let digits = crate::functions::math_ast::numerical::with_astro_consts(|cc| {
+    crate::functions::math_ast::bigfloat_to_string(
+      x,
+      None,
+      astro_float::RoundingMode::ToEven,
+      cc,
+    )
+    .ok()
+  })
+  .ok()??;
+  Some(Expr::BigFloat(digits, PRECISE_DIGITS))
+}
+
+/// `e` with its machine reals as numbers of [`PRECISE_DIGITS`] digits of the
+/// same value.
+fn lift_machine_reals(e: &Expr) -> Expr {
+  match e {
+    Expr::Real(x) if x.is_finite() => {
+      precise_point(&crate::functions::math_ast::numerical::bigfloat_from_f64(
+        *x,
+        PRECISE_BITS,
+      ))
+      .unwrap_or_else(|| e.clone())
+    }
+    _ => crate::syntax::map_children(e, &lift_machine_reals),
+  }
+}
+
+/// The zero of `f` within rounding error of `x`, by the secant method.
+fn zero_next_to(
+  f: &dyn Fn(&astro_float::BigFloat) -> Option<astro_float::BigFloat>,
+  x: f64,
+) -> Option<astro_float::BigFloat> {
+  use crate::functions::math_ast::numerical::bigfloat_from_f64;
+  let rm = astro_float::RoundingMode::ToEven;
+  let start = bigfloat_from_f64(x, PRECISE_BITS);
+  let near = bigfloat_from_f64(4.0 * f64::EPSILON * x.abs(), PRECISE_BITS);
+  let mut p = start.clone();
+  let mut fp = f(&p)?;
+  let mut q = start.add(&near, PRECISE_BITS, rm);
+  let mut fq = f(&q)?;
+  for _ in 0..12 {
+    if fp.is_zero() {
+      break;
+    }
+    let rise = fp.sub(&fq, PRECISE_BITS, rm);
+    if rise.is_zero() {
+      return None;
+    }
+    let step = fp.mul(&p.sub(&q, PRECISE_BITS, rm), PRECISE_BITS, rm).div(
+      &rise,
+      PRECISE_BITS,
+      rm,
+    );
+    let next = p.sub(&step, PRECISE_BITS, rm);
+    if next.sub(&start, PRECISE_BITS, rm).abs().cmp(&near)? > 0 {
+      return None;
+    }
+    let settled = step
+      .abs()
+      .cmp(&bigfloat_from_f64(1e-140 * x.abs(), PRECISE_BITS))?
+      <= 0;
+    (q, fq) = (p, fp);
+    p = next;
+    if settled {
+      break;
+    }
+    fp = f(&p)?;
+  }
+  Some(p)
 }
 
 /// Whether the integrand grows at least like `1/|x - point|` when `x`
@@ -29831,11 +29949,16 @@ fn singularity_de(
         if used >= cap {
           return Some((radius * h * (sum + correction), used));
         }
-        let value = if toward_b {
-          offset(b, -radius * distance)
-        } else {
-          offset(a, radius * distance)
-        }?;
+        let (end, step) = if toward_b { (b, -radius) } else { (a, radius) };
+        let step = step * distance;
+        let Some(value) = offset(end, step) else {
+          // Next to the end the integrand may no longer be computable;
+          // nothing of the integral is left there.
+          if step.abs() <= 1e-8 * end.abs() {
+            break;
+          }
+          return None;
+        };
         let term = weight * value;
         if !term.is_finite() {
           return None;

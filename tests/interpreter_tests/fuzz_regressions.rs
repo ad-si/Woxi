@@ -8489,3 +8489,61 @@ mod issue_4221_precision_with_a_singular_upper_end {
     ]);
   }
 }
+
+mod issue_4220_machine_constants_next_to_a_singular_end {
+  use super::*;
+
+  // Next to a singular end the integrand is taken at its distance from the zero
+  // the end stands for, with machine constants as exact values.
+  #[test]
+  fn agrees_with_reference_values() {
+    numerically(&[
+      (
+        r#"NIntegrate[1/Sqrt[x^2 - 1.], {x, 1., 2.}]"#,
+        "ArcCosh[2.]",
+        -11,
+      ),
+      (
+        r#"NIntegrate[1/Sqrt[x^2 - 1.], {x, 1., 2.01}]"#,
+        "ArcCosh[2.01]",
+        -11,
+      ),
+      (
+        r#"NIntegrate[p/(Sqrt[1/36. - p^2] Sqrt[p^2 - 1/64.]), {p, 1/8., 1/6.}]"#,
+        "Pi/2",
+        -10,
+      ),
+      (
+        r#"NIntegrate[p/(Sqrt[1/36. - p^2] Sqrt[p^2 - 1/68.89]), {p, 1/8.3, 1/6.}]"#,
+        "Pi/2",
+        -10,
+      ),
+      (
+        r#"NIntegrate[p/(Sqrt[1/36 - p^2] Sqrt[p^2 - 1/64]), {p, 1/8, 1/6}]"#,
+        "Pi/2",
+        -10,
+      ),
+      (
+        r#"Table[NIntegrate[(2 Sqrt[1 - 36. p^2]/(0.03 p))/Sqrt[p^2 - c^-2], {p, 1/c, 1/6.}]/Pi, {c, {7., 8., 9.}}]"#,
+        "{100/3, 200/3, 100}",
+        -8,
+      ),
+      (r#"NIntegrate[1/Sqrt[4. - x^2], {x, 0, 2.}]"#, "Pi/2", -10),
+      (
+        r#"NIntegrate[1/(x - 1.)^(2/3), {x, 1., 3.}]"#,
+        "3 2^(1/3)",
+        -9,
+      ),
+      (
+        r#"NIntegrate[1/Sqrt[x^2 - 0.49], {x, 0.7, 1.9}]"#,
+        "ArcCosh[1.9/0.7]",
+        -10,
+      ),
+      (
+        r#"NIntegrate[1/Sqrt[x^2 - 1.], {x, 2., 1.}]"#,
+        "-ArcCosh[2.]",
+        -11,
+      ),
+    ]);
+  }
+}
