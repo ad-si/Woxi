@@ -33424,6 +33424,23 @@ mod nintegrate_box_cubature {
     }
   }
 
+  // The inner slices of an iterated integral depend on the outer variable
+  // through the coefficients, a divisor or a transcendental function.
+  #[test]
+  fn region_slices_follow_the_outer_variable() {
+    for (condition, expected) in [
+      ("x y < 1/2", f64::midpoint(1.0, std::f64::consts::LN_2)),
+      ("y/(1 + x) < 1/2 && y^2 > x^2", 0.25),
+      ("y < Sin[Pi x]", std::f64::consts::FRAC_2_PI),
+    ] {
+      assert_rel(
+        &format!("NIntegrate[Boole[{condition}], {{x, 0, 1}}, {{y, 0, 1}}]"),
+        expected,
+        1e-6,
+      );
+    }
+  }
+
   // A region bounded by quadratic comparisons has its crossings solved
   // for, not scanned: the ball's volume took 7 s of 400-point scans.
   #[test]
