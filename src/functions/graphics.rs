@@ -33088,6 +33088,11 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
         }
       }
 
+      // A derivative's primes stay inline (see `is_prime_mark_box`).
+      "SuperscriptBox" if args.len() == 2 && is_prime_mark_box(&args[1]) => {
+        format!("{}{}", boxes_to_svg(&args[0]), boxes_to_svg(&args[1]))
+      }
+
       // SuperscriptBox[base, exp]
       "SuperscriptBox" if args.len() == 2 => {
         let base_svg = boxes_to_svg(&args[0]);
@@ -79193,6 +79198,16 @@ fn is_italic_directive(dir: &Expr) -> bool {
 /// plain string is needed (JSON export, Unicode-script folding).
 fn flatten_label_runs(runs: &[LabelRun]) -> String {
   runs.iter().map(|r| r.text.as_str()).collect()
+}
+
+/// Whether a superscript box holds only prime marks (`′`, `″`, `‴`), the
+/// script `Derivative[n][f]` typesets as. In the text of a label those marks
+/// follow the base inline at full size, the way [`derivative_prime_marks`]
+/// spells them: the prime glyph already sits at the top of the line, so a
+/// raised, shrunken prime would float above the letter.
+pub(crate) fn is_prime_mark_box(script: &Expr) -> bool {
+  matches!(script, Expr::String(s) if !s.is_empty()
+    && s.chars().all(|c| matches!(c, '\u{2032}' | '\u{2033}' | '\u{2034}')))
 }
 
 /// The mark the Wolfram Language typesets `Derivative[n][f]` with: a prime
