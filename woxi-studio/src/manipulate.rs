@@ -3519,8 +3519,20 @@ impl ManipulateState {
     let sound = woxi::get_captured_sound();
     if run.frames.is_empty() {
       self.emitted_sound = sound;
+      let before = self.bindings();
+      let changed: Vec<String> = run
+        .updated
+        .iter()
+        .filter(|(name, value)| {
+          before.iter().any(|(n, v)| n == name && v != value)
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
       self.apply_variable_updates(run.updated);
-      self.reevaluate();
+      if !(self.change_is_inner_only(&changed) && self.refresh_inner_dynamics())
+      {
+        self.reevaluate();
+      }
       return;
     }
     self.pause_steps = run.frames.into();
@@ -3532,6 +3544,28 @@ impl ManipulateState {
       duration: 0.0,
     });
     self.show_next_pause_step();
+  }
+
+  /// Whether a button action that changed exactly the widget variables
+  /// `changed` leaves the body itself alone. The body's own `Dynamic`
+  /// tracks only what it reads outside its inner `Dynamic[…]`s (or, with
+  /// `TrackedSymbols :> {…}`, the listed variables), so a click that only
+  /// rewrites state shown inside an inner `Dynamic` — selecting a peg on a
+  /// board drawn as `Dynamic[Graphics[… Button[…, sel = #] …]]` whose body
+  /// resets `sel` for a fresh puzzle — refreshes that `Dynamic` and nothing
+  /// else. An action that changed none of the widget variables may still
+  /// have changed a global the body reads, so it re-runs the body.
+  fn change_is_inner_only(&self, changed: &[String]) -> bool {
+    if changed.is_empty() || self.refresh_interval.is_some() {
+      return false;
+    }
+    changed.iter().all(|name| {
+      !self.module_locals.contains(name)
+        && match &self.tracked_symbols {
+          Some(tracked) => !tracked.contains(name),
+          None => !self.dynamic_outer_reads.contains(name),
+        }
+    })
   }
 
   /// Show the next pending step of a paused button action and schedule the
@@ -7096,6 +7130,53 @@ mod tests {
     .expect("valid base64");
     // 3 notes × 0.25s at 8000 Hz, 16-bit mono.
     assert_eq!(bytes.len(), 44 + 3 * 2000 * 2);
+  }
+
+  /// A button drawn in an inner `Dynamic[Graphics[…]]` that only rewrites
+  /// state the body never reads outside that `Dynamic` refreshes the
+  /// `Dynamic` alone. Regression: the whole body re-ran, and its own
+  /// `sel = If[auto, …, {}]` reset undid the selection the click made, so
+  /// a board game's pieces could never be picked up.
+  #[test]
+  fn picture_button_changing_inner_state_keeps_body() {
+    woxi::interpret("innerOnlyRuns = 0").unwrap();
+    let code = r#"Manipulate[
+      innerOnlyRuns++;
+      sel = If[auto, n, {}];
+      Dynamic[Graphics[{
+        Table[With[{i = i}, Button[Disk[{i, 0}, 0.3], sel = i]], {i, n}],
+        If[sel === {}, {}, {Red, Circle[{sel, 0}, 0.4]}]},
+        PlotRange -> {{0, n + 1}, {-1, 1}}]],
+      {{n, 3}, 1, 5, 1}, {{sel, {}}, ControlType -> None},
+      {{auto, False}, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let runs = || woxi::interpret("innerOnlyRuns").unwrap();
+    let sel = |s: &ManipulateState| {
+      s.state.iter().find(|(n, _)| n == "sel").unwrap().1.clone()
+    };
+    let runs_before = runs();
+    assert_eq!(state.button_regions.len(), 3);
+    for (k, expected) in [(1, "2"), (2, "3")] {
+      let action = state.button_regions[k].action.clone();
+      state.apply_button_action(&action);
+      assert_eq!(sel(&state), expected, "selection after button {k}");
+      assert!(
+        state
+          .current_svg()
+          .unwrap()
+          .contains("stroke=\"rgb(255,0,0)\""),
+        "the selection ring is drawn"
+      );
+    }
+    assert_eq!(runs(), runs_before, "the body itself must not re-run");
+    // Moving the slider re-runs the body, which resets the selection.
+    let idx = state.controls.iter().position(|c| c.name() == "n").unwrap();
+    state.apply_button_action("auto = False; n = 4");
+    assert_eq!(sel(&state), "{}");
+    assert_ne!(runs(), runs_before);
+    assert_eq!(state.controls[idx].current_code(), "4");
   }
 
   /// A "play" button inside a `DynamicModule` body that emits
