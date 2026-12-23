@@ -3828,6 +3828,10 @@ fn splice_directives(directives: &[Expr]) -> Vec<&Expr> {
   }
   let mut flat = Vec::new();
   flatten(directives, &mut flat);
+  // A named style ("Label", "Title", …) is only the base that the other
+  // directives override, wherever it is written: `Directive[24, "Label"]`
+  // is set at 24 points, not at the style's size.
+  flat.sort_by_key(|d| !matches!(d, Expr::String(_)));
   flat
 }
 
@@ -27141,6 +27145,43 @@ fn template_box_items(e: &Expr) -> Option<&[Expr]> {
   }
 }
 
+/// The value a grid box option repeats for every column or row,
+/// `v` in `option -> {…, key -> {{v}}, …}`.
+fn grid_box_cyclic_spec(
+  options: &[Expr],
+  option: &str,
+  key: &str,
+) -> Option<Expr> {
+  options.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == option) => {
+      let Expr::List(specs) = replacement.as_ref() else {
+        return None;
+      };
+      specs.iter().find_map(|spec| match spec {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::String(k) if k == key) => {
+          match replacement.as_ref() {
+            Expr::List(outer) => match outer.first() {
+              Some(Expr::List(inner)) if inner.len() == 1 => {
+                Some(inner[0].clone())
+              }
+              _ => None,
+            },
+            _ => None,
+          }
+        }
+        _ => None,
+      })
+    }
+    _ => None,
+  })
+}
+
 /// The interior dividers a `GridBoxDividers` option rules, as 1-based
 /// divider positions (divider `k` runs before column/row `k`): the
 /// `"ColumnsIndexed"`/`"RowsIndexed"` rules `{k -> True, …}` (a negative
@@ -28709,8 +28750,29 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
                   })
             })
           };
-          let left_aligned = aligned("Left");
-          let right_aligned = aligned("Right");
+          // `GridBoxAlignment -> {"Columns" -> {{Left}}}` (a `Column`'s
+          // box) does the same.
+          let column_alignment =
+            grid_box_cyclic_spec(&args[1..], "GridBoxAlignment", "Columns");
+          let aligned_by_spec = |side: &str| matches!(&column_alignment, Some(Expr::Identifier(l)) if l == side);
+          let left_aligned = aligned("Left") || aligned_by_spec("Left");
+          let right_aligned = aligned("Right") || aligned_by_spec("Right");
+          // `GridBoxSpacings -> {"Rows" -> {{s}}}` scales the row gap.
+          let gap_y =
+            grid_box_cyclic_spec(&args[1..], "GridBoxSpacings", "Rows")
+              .and_then(|s| expr_to_f64(&s))
+              .map_or(gap_y, |s| gap_y * s.max(0.0));
+          // `GridBoxItemStyle -> {"Columns" -> {{style}}, …}` styles every
+          // item.
+          let item_style =
+            grid_box_cyclic_spec(&args[1..], "GridBoxItemStyle", "Columns");
+          let styled_cell = |c: &Expr| match &item_style {
+            Some(style) => Expr::FunctionCall {
+              name: "StyleBox".into(),
+              args: vec![c.clone(), style.clone()].into(),
+            },
+            None => c.clone(),
+          };
           let n_cols = rows
             .iter()
             .map(|r| match r {
@@ -28723,11 +28785,15 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           // wrapping to it.
           let fixed_widths =
             legacy_grid_box_column_widths(&args[1..], n_cols, font_size);
-          let lay_cell = |ci: usize, c: &Expr| match fixed_widths[ci] {
-            Some(w) => {
-              layout_box_nested(&wrap_grid_box_cell(c, w, font_size), font_size)
+          let lay_cell = |ci: usize, c: &Expr| {
+            let c = &styled_cell(c);
+            match fixed_widths[ci] {
+              Some(w) => layout_box_nested(
+                &wrap_grid_box_cell(c, w, font_size),
+                font_size,
+              ),
+              None => layout_box_nested(c, font_size),
             }
-            None => layout_box_nested(c, font_size),
           };
           let laid_out: Vec<Vec<BoxLayout>> = rows
             .iter()
@@ -42542,6 +42608,9 @@ fn formula_has_graphics_operand(expr: &Expr) -> bool {
 }
 
 pub(crate) fn label_typesets_fraction(expr: &Expr) -> bool {
+  if user_format_lays_out(expr) {
+    return true;
+  }
   match expr {
     // A string whose inline box notation stacks material (a fraction, a
     // root) is typeset as those boxes wherever it sits in the label.
@@ -42707,6 +42776,20 @@ fn is_relation_head(name: &str) -> bool {
       | "Rule"
       | "RuleDelayed"
   )
+}
+
+/// Whether a user's `Format[…]` rule turns `expr`, or a part of it, into
+/// a layout a line of text cannot show — a framed card, a column — so the
+/// label is typeset from its boxes rather than spelled as its source.
+fn user_format_lays_out(expr: &Expr) -> bool {
+  use crate::evaluator::dispatch::complex_and_special as forms;
+  if !forms::has_format_rules()
+    || !matches!(expr, Expr::FunctionCall { .. } | Expr::BinaryOp { .. })
+  {
+    return false;
+  }
+  let boxes = forms::expr_to_box_form(expr);
+  box_is_two_dimensional(&boxes) || box_has_frame(&boxes)
 }
 
 /// Whether an arithmetic expression (`Times`, `Power` or `Plus`, strings
@@ -43211,7 +43294,10 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
       _ => break,
     }
   }
-  if !typesets_as_standard_formula(held) {
+  // A value a user's `Format` draws as a layout (a framed card) is typeset
+  // from its boxes too.
+  let user_formatted = user_format_lays_out(held);
+  if !typesets_as_standard_formula(held) && !user_formatted {
     return None;
   }
   let boxes =
@@ -43223,6 +43309,7 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
     if items.iter().any(|i| matches!(i, Expr::FunctionCall { name, .. }
       if name == "TraditionalForm")));
   if !holds_traditional_form
+    && !user_formatted
     && !box_needs_typesetting(&boxes)
     && !crate::syntax::expr_to_string(&boxes).contains("SqrtBox[")
     && !crate::syntax::expr_to_string(&boxes).contains("RadicalBox[")
