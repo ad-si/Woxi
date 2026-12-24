@@ -9697,12 +9697,12 @@ mod rsolve {
     );
   }
 
-  // An index-dependent forcing term (a[n-1] + n) is not yet closed-formed
+  // A forcing term that depends on the index is summed
   #[test]
-  fn index_dependent_forcing_stays_unevaluated() {
+  fn index_dependent_forcing() {
     assert_eq!(
-      interpret("RSolve[a[n] == a[n-1] + n, a[n], n]").unwrap(),
-      "RSolve[a[n] == n + a[-1 + n], a[n], n]"
+      interpret("RSolve[{a[n] == a[n-1] + n, a[0] == 1}, a[n], n]").unwrap(),
+      "{{a[n] -> (2 + n + n^2)/2}}"
     );
   }
 

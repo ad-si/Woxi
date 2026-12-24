@@ -5610,6 +5610,9 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   crate::evaluator::check_limits()?;
   let assumed = finishing_passes(assumed);
+  let assumed = current_assumptions()
+    .and_then(|a| merge_positive_logs(&assumed, &extract_assumption_info(&a)))
+    .unwrap_or(assumed);
   // If simplification exposed a singularity like `0^(-1)` (e.g. after
   // canceling `Sin[x]^2 + Cos[x]^2 − 1`), re-evaluate so it collapses to
   // `ComplexInfinity`. Limited to this pattern to avoid re-canonicalizing
@@ -5629,8 +5632,10 @@ fn finishing_passes(expr: Expr) -> Expr {
   // `2 Log[2]` -> `Log[4]` or summed like `Log[2]+Log[3]` -> `Log[6]`) into
   // a single Log when that reduces its digit-aware complexity measure.
   let expr = try_merge_logs(&expr).unwrap_or(expr);
+  let expr = merge_logs_in_factors(&expr);
   let expr = try_double_angles(&expr).unwrap_or(expr);
   let expr = try_radical_square_content(&expr).unwrap_or(expr);
+  let expr = minus_before_quotient(&expr).unwrap_or(expr);
   // Idempotence for And/Or of repeated predicates that BooleanMinimize leaves
   // opaque: Simplify[a > 2 && a > 2] -> a > 2, Simplify[a == 1 || a == 1] ->
   // a == 1. Only collapses when every operand of a connective is identical,
@@ -5641,6 +5646,169 @@ fn finishing_passes(expr: Expr) -> Expr {
   // Simplify[(a || b) && (a || !b)] -> a, but Xor/Implies stay because their
   // minimized (DNF) form is larger.
   try_boolean_minimize(&expr).unwrap_or(expr)
+}
+
+/// The logarithms of integers in `expr` merged as `Simplify` does.
+pub(crate) fn merge_integer_logarithms(expr: &Expr) -> Expr {
+  let expr = merge_logs_in_factors(expr);
+  try_merge_logs(&expr).unwrap_or(expr)
+}
+
+/// [`try_merge_logs`] in the factors and terms of `expr`, and an integer
+/// factor of a product with a single `Log[n]` as its power
+/// (`2 a Log[2]` is `a Log[4]`).
+fn merge_logs_in_factors(expr: &Expr) -> Expr {
+  let has_log =
+    |e: &Expr| crate::functions::math_ast::expr_contains_head(e, "Log");
+  let is_arithmetic = match expr {
+    Expr::FunctionCall { name, .. } => {
+      matches!(name.as_str(), "Plus" | "Times")
+    }
+    Expr::BinaryOp { op, .. } => matches!(
+      op,
+      BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide
+    ),
+    Expr::UnaryOp { op, .. } => matches!(op, UnaryOperator::Minus),
+    _ => false,
+  };
+  if !is_arithmetic || !has_log(expr) {
+    return expr.clone();
+  }
+  let mut inner = crate::syntax::map_children(expr, &|c| {
+    let c = merge_logs_in_factors(c);
+    if collect_additive_terms(&c).len() > 1 {
+      try_merge_logs(&c).unwrap_or(c)
+    } else {
+      c
+    }
+  });
+  let factors = collect_multiplicative_factors(&inner);
+  let number = factors.iter().position(|f| matches!(f, Expr::Integer(_)));
+  let logs: Vec<usize> = (0..factors.len())
+    .filter(|&i| {
+      matches!(&factors[i], Expr::FunctionCall { name, args }
+        if name == "Log" && matches!(args[..], [Expr::Integer(n)] if n > 1))
+    })
+    .collect();
+  if let (Some(i), [j]) = (number, &logs[..])
+    && factors.len() > 2
+    && let Expr::Integer(c) = factors[i]
+    && c.abs() > 1
+    && let Some(merged) =
+      parse_log_term(&times(vec![Expr::Integer(c.abs()), factors[*j].clone()]))
+        .filter(|(c, _)| *c < 10_000)
+  {
+    let mut rest: Vec<Expr> = (0..factors.len())
+      .filter(|k| *k != i && k != j)
+      .map(|k| factors[k].clone())
+      .collect();
+    rest.insert(0, Expr::Integer(c.signum()));
+    rest.push(call1("Log", bigint_to_expr(merged.1.pow(merged.0 as u32))));
+    if let Ok(candidate) = crate::evaluator::evaluate_expr_to_expr(&times(rest))
+      && complexity_digits(&candidate) <= complexity_digits(&inner)
+    {
+      inner = candidate;
+    }
+  }
+  if complexity_digits(&inner) <= complexity_digits(expr) {
+    crate::evaluator::evaluate_expr_to_expr(&inner).unwrap_or(inner)
+  } else {
+    expr.clone()
+  }
+}
+
+/// A sum of `Log[p]` and `-Log[q]` with positive arguments, some of them with
+/// parameters, as the logarithm of a quotient.
+fn merge_positive_logs(expr: &Expr, info: &AssumptionInfo) -> Option<Expr> {
+  let terms = collect_additive_terms(expr);
+  if terms.len() < 2 {
+    return None;
+  }
+  let mut symbolic = false;
+  let mut factors = Vec::new();
+  for term in &terms {
+    let (term, exponent) = match collect_multiplicative_factors(term).as_slice()
+    {
+      [log] => (log.clone(), 1),
+      [Expr::Integer(-1), log] => (log.clone(), -1),
+      _ => return None,
+    };
+    let Expr::FunctionCall { name, args } = &term else {
+      return None;
+    };
+    let [argument] = &args[..] else {
+      return None;
+    };
+    let number = is_positive_constant(argument);
+    if name != "Log" || !(number || is_known_positive(argument, info)) {
+      return None;
+    }
+    symbolic |= !number;
+    factors.push(pow2(argument.clone(), Expr::Integer(exponent)));
+  }
+  if !symbolic {
+    return None;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&call1("Log", times(factors))).ok()
+}
+
+/// `(-a - b)/c` as `-((a + b)/c)`, where the numerator saves more by that
+/// than the minus sign costs (`(1 - a)/c` stays). A quotient in a single
+/// variable has its sign settled by [`finish_quotient_sign`].
+fn minus_before_quotient(expr: &Expr) -> Option<Expr> {
+  let (num, den) = super::together::extract_num_den(expr);
+  if matches!(&den, Expr::Integer(_)) || collect_additive_terms(&num).len() < 2
+  {
+    return None;
+  }
+  // (A radical in the denominator keeps the sign where it is.)
+  if collect_multiplicative_factors(&den)
+    .iter()
+    .any(|f| crate::functions::math_ast::is_sqrt(f).is_some())
+  {
+    return None;
+  }
+  let variables = |e: &Expr| {
+    let mut vars = std::collections::HashSet::new();
+    collect_variables(e, &mut vars);
+    vars
+  };
+  let of_num = variables(&num);
+  if of_num.len() == 1
+    && of_num == variables(&den)
+    && ((polynomial_like(&num) && polynomial_like(&den))
+      || shares_exponential(&num, &den))
+  {
+    return None;
+  }
+  Some(neg1(div2(cheaper_negated(&num)?, den)))
+}
+
+/// Whether powers of `E` are in both parts of a quotient, with a positive one
+/// in the numerator: its sign stays.
+fn shares_exponential(num: &Expr, den: &Expr) -> bool {
+  let exponential = |f: &Expr| {
+    crate::functions::symbolic_sums::as_power(f)
+      .is_some_and(|(base, _)| matches!(&base, Expr::Constant(c) if c == "E"))
+  };
+  collect_multiplicative_factors(den).iter().any(exponential)
+    && collect_additive_terms(num).iter().any(|t| {
+      crate::functions::math_ast::strip_negation(t).is_none()
+        && collect_multiplicative_factors(t).iter().any(exponential)
+    })
+}
+
+/// `-sum` where that saves more than a minus sign in front costs.
+pub(crate) fn cheaper_negated(sum: &Expr) -> Option<Expr> {
+  let negated = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Expand",
+    neg1(sum.clone()),
+  ))
+  .ok()?;
+  (wl_simplify_count(sum) - wl_simplify_count(&negated) > 2).then_some(negated)
 }
 
 thread_local! {
@@ -9082,7 +9250,8 @@ fn simplify_with_assumptions(expr: &Expr, opts: &Expr, full: bool) -> Expr {
     }
   });
 
-  finishing_passes(evaluate_refined(result))
+  let result = finishing_passes(evaluate_refined(result));
+  merge_positive_logs(&result, &info).unwrap_or(result)
 }
 
 /// FullSimplify: more aggressive than Simplify.

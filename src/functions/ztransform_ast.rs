@@ -19,11 +19,26 @@ use crate::functions::math_ast::{gcd_i128, rat_reduce};
 pub fn z_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let known = known_z_transform(args)?;
   if !is_z_transform(&known) {
-    return Ok(known);
+    // (`Sin[Pi/2]` in it has a value.)
+    return if ["Sin", "Cos"]
+      .iter()
+      .any(|h| crate::functions::dsolve_tools::mentions_head(&known, h))
+    {
+      crate::evaluator::evaluate_expr_to_expr(&known)
+    } else {
+      Ok(known)
+    };
   }
   if let [f, Expr::Identifier(n), Expr::Identifier(z)] = args
     && n != z
     && let Some(result) = general_z_transform(f, n, z)
+  {
+    return Ok(result);
+  }
+  if let [f, Expr::Identifier(n), Expr::Identifier(z)] = args
+    && n != z
+    && !crate::syntax::contains_inexact(f)
+    && let Some(result) = crate::functions::ztransform_rules::transform(f, n, z)
   {
     return Ok(result);
   }
@@ -781,6 +796,14 @@ pub fn inverse_z_transform_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let result = inverse_z_transform_closed_form(args)?;
+  if let [f, Expr::Identifier(z), Expr::Identifier(n)] = args
+    && matches!(&result, Expr::FunctionCall { name, .. }
+      if name == "InverseZTransform")
+    && !crate::syntax::contains_inexact(f)
+    && let Some(sequence) = crate::functions::ztransform_rules::inverse(f, z, n)
+  {
+    return Ok(sequence);
+  }
   // The closed forms cover exact inputs only; a rational function with
   // machine-number coefficients is inverted through its numeric poles.
   if let Expr::FunctionCall { name, .. } = &result

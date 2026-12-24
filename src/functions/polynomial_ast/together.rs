@@ -1885,7 +1885,13 @@ pub(super) fn extract_quotient_minus(num: &Expr, den: &Expr) -> Option<Expr> {
   // A numerator flip needs the denominator already in canonical
   // (positive-leading) form: Simplify[(1-5x-3x²-x³)/(-1-2x+4x²)] pulls
   // the minus out, but Simplify[(5-4x-3x²)/(5-5x)] keeps its form.
+  let variables = |e: &Expr| {
+    let mut vars = std::collections::HashSet::new();
+    super::simplify::collect_variables(e, &mut vars);
+    vars
+  };
   let num_flip = is_variable_sum(num)
+    && variables(num) == variables(den)
     && additive_content_sign(num, &[]) == Some(-1)
     && additive_content_sign(den, &[]) == Some(1);
   let den_flip = is_variable_sum(den) && all_terms_nonpositive(den);
@@ -1900,6 +1906,47 @@ pub(super) fn extract_quotient_minus(num: &Expr, den: &Expr) -> Option<Expr> {
   } else {
     Some(neg1(quotient))
   }
+}
+
+/// A factored quotient with the signs of its sums in front: every sum of the
+/// numerator and denominator gets a positive leading coefficient
+/// (`Factor[(1 - a)/c]` is `-((-1 + a)/c)`).
+pub(super) fn signs_before_quotient(expr: &Expr) -> Option<Expr> {
+  let (num, den) = extract_num_den(expr);
+  if matches!(&den, Expr::Integer(_)) || super::reduce::contains_imaginary(expr)
+  {
+    return None;
+  }
+  let order = appearance_order(expr);
+  let mut negative = false;
+  let mut changed = false;
+  let mut turned = |e: &Expr| -> Vec<Expr> {
+    flatten_times_args(std::slice::from_ref(e))
+      .into_iter()
+      .map(|f| {
+        if collect_additive_terms(&f).len() < 2
+          || additive_content_sign(&f, &order) != Some(-1)
+        {
+          return f;
+        }
+        changed = true;
+        negative = !negative;
+        expand_and_combine(&times2(Expr::Integer(-1), f))
+      })
+      .collect()
+  };
+  let (num, den) = (turned(&num), turned(&den));
+  if !changed {
+    return None;
+  }
+  // (A number of the denominator joins the sign: `-1/2*(a + b)/c`.)
+  let numeric = den.iter().any(|f| matches!(f, Expr::Integer(_)));
+  let quotient = div2(build_product(num), build_product(den));
+  let signed = if negative { neg1(quotient) } else { quotient };
+  if numeric {
+    return crate::evaluator::evaluate_expr_to_expr(&signed).ok();
+  }
+  Some(signed)
 }
 
 /// Recursively run `together_expr` on sub-expressions so that nested fractions
