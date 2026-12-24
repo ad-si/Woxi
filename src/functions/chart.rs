@@ -6849,6 +6849,10 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     new_args[0] = inner[0].clone();
     return pie_chart_ast(&new_args);
   }
+  // `Labeled[dataset, label, position]` names a whole ring: chart the bare
+  // datasets and put the labels on their rings afterwards.
+  let (stripped_args, ring_labels) = split_pie_ring_labels(args);
+  let args: &[Expr] = stripped_args.as_deref().unwrap_or(args);
   let Ok(rows) = extract_pie_rows(&args[0]) else {
     return Ok(invalid_dataset("PieChart", args));
   };
@@ -7047,7 +7051,8 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       match &*value {
         Expr::List(items) if items.len() == 2 => try_eval_to_f64(&items[1]),
-        _ => None,
+        // A single number is the space between the rings.
+        other => try_eval_to_f64(other),
       }
     })
     .filter(|g| g.is_finite() && *g >= 0.0)
@@ -7287,6 +7292,20 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // The labels of `Labeled` datasets, each on its own ring.
+  for (ring_idx, ring_label) in ring_labels.iter().enumerate() {
+    if let Some(ring_label) = ring_label
+      && ring_idx < n_rings
+    {
+      let r_in = hole_radius + ring_idx as f64 * (ring_width + ring_gap);
+      labels_svg.push_str(&pie_ring_label_svg(
+        ring_label,
+        (cx, cy),
+        r_in + ring_label.radius * ring_width,
+      ));
+    }
+  }
+
   // PlotLabel: centered above the pie, in the headroom reserved above.
   labels_svg.push_str(&pie_plot_label_svg(&opts, cx, top_margin));
 
@@ -7297,6 +7316,144 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let structure = call1("Graphics", Expr::List(slice_prims.into()));
   Ok(crate::plot_result_with_structure(svg, structure))
+}
+
+/// The label of a whole `PieChart` dataset, `Labeled[{v1, v2, …}, label,
+/// position]`.
+#[derive(Clone)]
+struct PieRingLabel {
+  label: ChartLabel,
+  /// The polar angle (counterclockwise from the positive x axis) of the
+  /// point the label is attached to.
+  angle: f64,
+  /// How far across its ring the point lies: 0 at the inner edge, 1 at
+  /// the outer one.
+  radius: f64,
+  /// Which point of the label sits on that point, in the label's scaled
+  /// coordinates as for `Text` (`{0, 0}` its center, `{0, -1}` the middle
+  /// of its bottom edge).
+  offset: (f64, f64),
+}
+
+/// The position spec of a ring label, `{θ, r}` or `{{θ, r}, {ox, oy}}`:
+/// angle, scaled radius within the ring and the label's offset. Without
+/// one the label is centered in its ring at the top.
+fn pie_ring_label_position(pos: Option<&Expr>) -> (f64, f64, (f64, f64)) {
+  let pair = |e: &Expr| match e {
+    Expr::List(items) if items.len() == 2 => {
+      Some((try_eval_to_f64(&items[0])?, try_eval_to_f64(&items[1])?))
+    }
+    _ => None,
+  };
+  let default = (std::f64::consts::FRAC_PI_2, 0.5, (0.0, 0.0));
+  match pos {
+    Some(Expr::List(items)) if items.len() == 2 => {
+      if let (Some(point), Some(offset)) = (pair(&items[0]), pair(&items[1])) {
+        (point.0, point.1, offset)
+      } else if let Some(point) = pair(&Expr::List(items.clone())) {
+        (point.0, point.1, (0.0, 0.0))
+      } else {
+        default
+      }
+    }
+    _ => default,
+  }
+}
+
+/// Splits the `Labeled` wrappers off the datasets of a several-ring
+/// `PieChart`: the arguments with bare datasets (`None` when no dataset is
+/// labeled) and one label (or `None`) per ring.
+fn split_pie_ring_labels(
+  args: &[Expr],
+) -> (Option<Vec<Expr>>, Vec<Option<PieRingLabel>>) {
+  let Some(data) = args
+    .first()
+    .and_then(|a| crate::quietly(|| evaluate_expr_to_expr(a).ok()))
+  else {
+    return (None, Vec::new());
+  };
+  let Expr::List(items) = &data else {
+    return (None, Vec::new());
+  };
+  let labeled_dataset = |e: &Expr| match e {
+    Expr::FunctionCall { name, args: largs }
+      if name == "Labeled"
+        && (2..=3).contains(&largs.len())
+        && matches!(&largs[0], Expr::List(_)) =>
+    {
+      Some(largs.clone())
+    }
+    _ => None,
+  };
+  let rings_only = items
+    .iter()
+    .all(|e| matches!(e, Expr::List(_)) || labeled_dataset(e).is_some());
+  if !rings_only || !items.iter().any(|e| labeled_dataset(e).is_some()) {
+    return (None, Vec::new());
+  }
+  let mut datasets = Vec::with_capacity(items.len());
+  let mut labels = Vec::with_capacity(items.len());
+  for item in items {
+    if let Some(largs) = labeled_dataset(item) {
+      let label = expr_to_chart_label(&largs[1]).unwrap_or_else(|| {
+        ChartLabel::plain(expr_to_label(&largs[1]).unwrap_or_default())
+      });
+      let (angle, radius, offset) = pie_ring_label_position(largs.get(2));
+      datasets.push(largs[0].clone());
+      labels.push(Some(PieRingLabel {
+        label,
+        angle,
+        radius,
+        offset,
+      }));
+    } else {
+      datasets.push(item.clone());
+      labels.push(None);
+    }
+  }
+  let mut new_args = args.to_vec();
+  new_args[0] = Expr::List(datasets.into());
+  (Some(new_args), labels)
+}
+
+/// SVG for the label of a pie ring, placed with its offset point at
+/// `radius` from the center on the label's angle.
+fn pie_ring_label_svg(
+  ring_label: &PieRingLabel,
+  (cx, cy): (f64, f64),
+  radius: f64,
+) -> String {
+  let label = &ring_label.label;
+  let font_size = label.font_size.unwrap_or(12.0);
+  let text = crate::functions::graphics::box_string_to_svg(&label.text);
+  let width = crate::functions::plot_padding::text_width(&text, font_size);
+  let height = 1.2 * font_size;
+  let (ox, oy) = ring_label.offset;
+  // Screen y grows downward, the label's own y upward.
+  let lx = cx + radius * ring_label.angle.cos() - ox * width / 2.0;
+  let ly = cy - radius * ring_label.angle.sin() + oy * height / 2.0;
+  let weight = if label.bold {
+    " font-weight=\"bold\""
+  } else {
+    ""
+  };
+  let style = if label.italic {
+    " font-style=\"italic\""
+  } else {
+    ""
+  };
+  let fill = label.color.as_ref().map_or_else(
+    || "black".to_string(),
+    |c| {
+      let ch = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+      format!("rgb({},{},{})", ch(c.r), ch(c.g), ch(c.b))
+    },
+  );
+  format!(
+    "<text x=\"{lx:.2}\" y=\"{ly:.2}\" text-anchor=\"middle\" \
+     dominant-baseline=\"central\" font-family=\"sans-serif\" \
+     font-size=\"{font_size}\"{weight}{style} fill=\"{fill}\">{text}</text>\n"
+  )
 }
 
 /// SVG for a `"RadialOutside"` pie-slice label: just past the slice's outer

@@ -498,3 +498,69 @@ mod point_legend {
     assert!(s.contains("<circle"));
   }
 }
+
+mod pie_chart_rings {
+  use super::*;
+
+  /// The `(x, y)` of the `<text>` element showing `label`.
+  fn text_position(svg: &str, label: &str) -> (f64, f64) {
+    let tag = svg
+      .split("<text")
+      .skip(1)
+      .find(|t| t.contains(&format!(">{label}</text>")))
+      .unwrap_or_else(|| panic!("no {label}: {:?}", texts(svg)));
+    let attr = |name: &str| -> f64 {
+      let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      let rest = &tag[start..];
+      rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    (attr("x"), attr("y"))
+  }
+
+  #[test]
+  fn labeled_datasets_draw_their_rings_and_labels() {
+    let s = svg(
+      "PieChart[{Labeled[{1, 2, 3}, \"inner\"], {4, 5, 6}, \
+       Labeled[{7, 8, 9}, \"outer\"]}]",
+    );
+    assert_eq!(s.matches("stroke-opacity=\"0.5\"").count(), 9);
+    assert_texts(&s, &["inner", "outer"]);
+    // The same wedges as the unlabeled datasets.
+    let plain = svg("PieChart[{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}]");
+    assert_eq!(s.matches("<path").count(), plain.matches("<path").count());
+  }
+
+  #[test]
+  fn ring_labels_sit_where_their_position_puts_them() {
+    // Each label hangs above the inner edge of its ring at the top.
+    let s = svg(
+      "PieChart[{Labeled[{1, 1}, \"ra\", {{Pi/2, 0}, {0, -1}}], \
+       Labeled[{1, 1}, \"rb\", {{Pi/2, 0}, {0, -1}}]}, \
+       SectorOrigin -> {Automatic, 1}]",
+    );
+    let (xa, ya) = text_position(&s, "ra");
+    let (xb, yb) = text_position(&s, "rb");
+    assert!((xa - 180.0).abs() < 0.01 && (xb - 180.0).abs() < 0.01);
+    assert!(yb < ya && ya < 180.0, "{ya} {yb}");
+    // `{θ, r}` alone centers the label on that point: the right end of the
+    // outer ring's middle.
+    let s = svg("PieChart[{{1, 1}, Labeled[{1, 1}, \"rc\", {0, 0.5}]}]");
+    let (xc, yc) = text_position(&s, "rc");
+    assert!(xc > 280.0 && (yc - 180.0).abs() < 0.01, "{xc} {yc}");
+  }
+
+  #[test]
+  fn a_single_sector_spacing_is_the_gap_between_rings() {
+    let data = "{{1, 2}, {3, 4}}";
+    assert_eq!(
+      svg(&format!("PieChart[{data}, SectorSpacing -> 0.1]")),
+      svg(&format!(
+        "PieChart[{data}, SectorSpacing -> {{Automatic, 0.1}}]"
+      ))
+    );
+    assert_ne!(
+      svg(&format!("PieChart[{data}, SectorSpacing -> 0.1]")),
+      svg(&format!("PieChart[{data}]"))
+    );
+  }
+}
