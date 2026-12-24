@@ -32119,6 +32119,30 @@ mod plot3d {
       assert!(xonly.contains(">50</text>") && xonly.contains(">1000</text>"));
     }
 
+    // Regression: a log axis over several dozen decades was labeled only at
+    // every 10th decade; WL labels every 6th one over 47 decades.
+    #[test]
+    fn log_axis_over_many_decades_labels_every_sixth() {
+      for options in ["", ", Frame -> True, ImageSize -> {295, 200}"] {
+        let svg = export_svg(&format!(
+          "LogLogPlot[x^4, {{x, 1/1000, 1/10}}, \
+           PlotRange -> {{{{0.001, 0.1}}, {{10^-45, 100}}}}{options}]"
+        ));
+        for exponent in [-42, -36, -30, -24, -18, -12, -6] {
+          assert!(
+            svg.contains(&format!(">{exponent}</tspan>")),
+            "10^{exponent} must be labeled with options {options:?}"
+          );
+        }
+        for exponent in [-40, -20, -10] {
+          assert!(
+            !svg.contains(&format!(">{exponent}</tspan>")),
+            "10^{exponent} must not be labeled with options {options:?}"
+          );
+        }
+      }
+    }
+
     #[test]
     fn list_log_log_plot() {
       insta::assert_snapshot!(export_svg(

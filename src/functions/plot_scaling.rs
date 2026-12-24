@@ -395,8 +395,9 @@ fn ceil_to(x: f64, d: f64) -> f64 {
   d * (x / d).ceil()
 }
 
+/// `Round[x, d]`, which rounds ties to the even multiple: `Round[5, 10]` is 0.
 fn round_to(x: f64, d: f64) -> f64 {
-  d * (x / d).round()
+  d * (x / d).round_ties_even()
 }
 
 /// `Range[a, b, step]`.
@@ -1528,6 +1529,20 @@ mod tests {
     let t = log_axis_ticks(1e-15, 3e-15);
     assert_eq!(t.majors.len(), 5);
     assert!(t.minors.len() > 10);
+  }
+
+  #[test]
+  fn log_ticks_round_steps_to_even() {
+    // A division step of 5 rounded to tens is a tie, which goes to 0 and
+    // leaves every decade a candidate; rounding it up to 10 labeled only
+    // every 10th decade.
+    assert_eq!(round_to(5.0, 10.0), 0.0);
+    assert_eq!(round_to(15.0, 10.0), 20.0);
+    assert_eq!(round_to(-5.0, 10.0), 0.0);
+    assert_eq!(
+      log_decades(1e-45, 100.0),
+      [-42, -36, -30, -24, -18, -12, -6, 0]
+    );
   }
 
   #[test]
