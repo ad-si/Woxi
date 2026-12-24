@@ -5852,6 +5852,30 @@ mod graphics {
       }
     }
 
+    /// Regression: the horizontal ellipses (`…`, `⋯`) are an em wide in the
+    /// faces that draw them, but a plot label row measured them like a
+    /// letter, so the item after ` + ⋯ + ` was set over the last `+`.
+    #[test]
+    fn plot_label_row_measures_ellipses_an_em_wide() {
+      fn fraction_offset(text: &str) -> f64 {
+        let svg = export_svg(&format!(
+          "Graphics[{{}}, PlotLabel -> Row[{{\"{text}\", 1/n}}]]"
+        ));
+        let marker = ",0.0)\"><g transform=\"translate(";
+        let end = svg.find(marker).expect(&svg);
+        let start =
+          svg[..end].rfind("translate(").unwrap() + "translate(".len();
+        svg[start..end].parse().unwrap()
+      }
+      let letters = fraction_offset("xx");
+      for ellipsis in ["\\[CenterEllipsis]", "\\[Ellipsis]"] {
+        let offset = fraction_offset(&format!("x{ellipsis}"));
+        // At the 12-point label size the dots take a whole em, about twice
+        // the advance of an `x`.
+        assert!(offset - letters >= 5.0, "{ellipsis}: {offset} vs {letters}");
+      }
+    }
+
     /// A `Tooltip[content, tip]` item of a plot label row shows its
     /// content — the tip only appears on hover — whether the content is a
     /// string, a styled item or a row of its own.
