@@ -302,6 +302,11 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- `ContourPlot3D` draws a surface up to the edge of the region where its
+    equation has a real value (`z == Sqrt[1 - y^2]`), and `Show` keeps the
+    black outline of its surfaces. 3D axes follow the `FontFamily` of
+    `TicksStyle`, `AxesStyle` and `LabelStyle`, and a `Grid` cell the
+    `ItemSize` of its own `Item`.
 
 # 2026-12-07 - 0.5.0
 
