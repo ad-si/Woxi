@@ -4376,7 +4376,17 @@ fn parse_dependent_iterator(
 /// Automatic` cuts the surface open if its values jump there. The body
 /// is worked out with the plot variables symbolic first, so a function
 /// named through a variable (`f[x + I y]` with `f = Log`) is found too.
-fn surface_branch_cut_fields(body: &Expr, xvar: &str, yvar: &str) -> Vec<Expr> {
+///
+/// Each field comes with whether it is the field of a condition (of an
+/// `If`, `Which`, `Piecewise`, … in the body, see
+/// `exclusion_condition_fields`) rather than of a branch cut: where the
+/// surface jumps at a condition's boundary, the points on the boundary
+/// itself are left out, and each side runs on to it.
+fn surface_jump_fields(
+  body: &Expr,
+  xvar: &str,
+  yvar: &str,
+) -> Vec<(Expr, bool)> {
   use crate::functions::plot::{eval_body_vars_symbolic, expr_mentions_var};
   let varies =
     |e: &Expr| expr_mentions_var(e, xvar) || expr_mentions_var(e, yvar);
@@ -4436,7 +4446,18 @@ fn surface_branch_cut_fields(body: &Expr, xvar: &str, yvar: &str) -> Vec<Expr> {
   let evaluated = eval_body_vars_symbolic(body, &[xvar, yvar]);
   let mut out = Vec::new();
   walk(&evaluated, &varies, &mut out);
-  out.into_iter().map(|(_, field)| field).collect()
+  let branch_count = out.len();
+  for field in exclusion_condition_fields(&evaluated) {
+    let key = crate::syntax::expr_to_string(&field);
+    if varies(&field) && !out.iter().any(|(k, _)| *k == key) {
+      out.push((key, field));
+    }
+  }
+  out
+    .into_iter()
+    .enumerate()
+    .map(|(k, (_, field))| (field, k >= branch_count))
+    .collect()
 }
 
 /// Where the surface of a `Plot3D` jumps across a branch cut (`Exclusions
@@ -4447,6 +4468,8 @@ fn surface_branch_cut_fields(body: &Expr, xvar: &str, yvar: &str) -> Vec<Expr> {
 /// order) leaves the surface whole.
 struct SurfaceJumps<'a> {
   fields: Vec<crate::functions::plot::PlotBody2<'a>>,
+  /// Whether each field is that of a condition (see `surface_jump_fields`).
+  conditions: Vec<bool>,
   body: crate::functions::plot::PlotBody2<'a>,
   /// The smallest difference between the values on the two sides of a
   /// flip that counts as a jump.
@@ -4455,7 +4478,7 @@ struct SurfaceJumps<'a> {
 
 impl<'a> SurfaceJumps<'a> {
   fn new(
-    fields: &'a [Expr],
+    fields: &'a [(Expr, bool)],
     body: &'a Expr,
     xvar: &'a str,
     yvar: &'a str,
@@ -4466,8 +4489,9 @@ impl<'a> SurfaceJumps<'a> {
       fields: fields
         .iter()
         .take(64)
-        .map(|f| PlotBody2::new(f, xvar, yvar))
+        .map(|(f, _)| PlotBody2::new(f, xvar, yvar))
         .collect(),
+      conditions: fields.iter().take(64).map(|(_, c)| *c).collect(),
       body: PlotBody2::new(body, xvar, yvar),
       tolerance,
     }
@@ -4483,6 +4507,80 @@ impl<'a> SurfaceJumps<'a> {
       .enumerate()
       .filter(|(_, f)| f.at(x, y).is_some_and(|v| v >= 0.0))
       .fold(0, |code, (k, _)| code | (1 << k))
+  }
+
+  /// The condition fields among `fields` (`None` without any), for
+  /// telling the points `excluded_at` a conditional jump.
+  fn of_conditions(
+    fields: Option<&'a [(Expr, bool)]>,
+    body: &'a Expr,
+    xvar: &'a str,
+    yvar: &'a str,
+  ) -> Option<Self> {
+    fields
+      .filter(|fields| fields.iter().any(|(_, condition)| *condition))
+      .map(|fields| SurfaceJumps::new(fields, body, xvar, yvar, 0.0))
+  }
+
+  /// Whether `(x, y)` lies on the boundary of a condition the surface
+  /// jumps at (`Exclusions -> Automatic` leaves such a point out, as the
+  /// value there belongs to only one of the sides meeting at it). The
+  /// surface counts as jumping when its values at points a distance `h`
+  /// around the point `within` the plot domain (and at the point itself)
+  /// stay apart. Gives the lowest and highest of the values around the
+  /// point: the heights the sides meeting there run on to.
+  fn excluded_at(
+    &self,
+    x: f64,
+    y: f64,
+    h: f64,
+    within: &dyn Fn(f64, f64) -> bool,
+  ) -> Option<(f64, f64)> {
+    let on_boundary = |x: f64, y: f64| {
+      let scale = 1.0 + x.abs() + y.abs();
+      self
+        .fields
+        .iter()
+        .zip(&self.conditions)
+        .any(|(field, &condition)| {
+          condition && field.at(x, y).is_some_and(|v| v.abs() <= 1e-12 * scale)
+        })
+    };
+    if !on_boundary(x, y) {
+      return None;
+    }
+    let value =
+      |px: f64, py: f64| self.body.at(px, py).filter(|v| v.is_finite());
+    let (mut lo, mut hi) =
+      value(x, y).map_or((f64::INFINITY, f64::NEG_INFINITY), |v| (v, v));
+    let (mut side_lo, mut side_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (dx, dy) in [
+      (1.0, 0.0),
+      (-1.0, 0.0),
+      (0.0, 1.0),
+      (0.0, -1.0),
+      (1.0, 1.0),
+      (-1.0, -1.0),
+      (1.0, -1.0),
+      (-1.0, 1.0),
+    ] {
+      // Beyond the domain's edge the surface is not drawn, so a jump
+      // there leaves the point in place.
+      let (px, py) = (x + dx * h, y + dy * h);
+      if within(px, py)
+        && let Some(v) = value(px, py)
+      {
+        lo = lo.min(v);
+        hi = hi.max(v);
+        // A point along the boundary itself is left out as well.
+        if !on_boundary(px, py) {
+          side_lo = side_lo.min(v);
+          side_hi = side_hi.max(v);
+        }
+      }
+    }
+    let size = lo.abs().max(hi.abs());
+    (hi - lo > 1e-6 * (1.0 + size)).then_some((side_lo, side_hi))
   }
 
   /// Whether the surface jumps between the domain points `p` and `q`: some
@@ -5051,19 +5149,65 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let x_step = (x_max - x_min) / grid_n as f64;
   let y_step = (y_max - y_min) / grid_n as f64;
 
+  // The branch-cut and condition fields of each surface that `Exclusions
+  // -> Automatic` cuts it open along (`None` without any).
+  let all_jump_fields: Vec<Option<Vec<(Expr, bool)>>> =
+    if crate::functions::plot::automatic_exclusions_enabled(&args[3..]) {
+      bodies
+        .iter()
+        .map(|body| {
+          Some(surface_jump_fields(body, &xvar, &yvar))
+            .filter(|fields| !fields.is_empty())
+        })
+        .collect()
+    } else {
+      vec![None; bodies.len()]
+    };
+
+  // How far around a sample on a condition's boundary the surface is
+  // probed for a jump, and whether a point lies in the plot domain.
+  let probe = 1e-6 * x_step.abs().min(y_step.abs());
+  let within = |x: f64, y: f64| {
+    (x_min.min(x_max)..=x_min.max(x_max)).contains(&x)
+      && (y_min.min(y_max)..=y_min.max(y_max)).contains(&y)
+  };
+
   // Phase 1: Sample all grids and compute global z range
   let mut grids: Vec<Vec<Vec<f64>>> = Vec::with_capacity(bodies.len());
   let mut global_z_min = f64::INFINITY;
   let mut global_z_max = f64::NEG_INFINITY;
+  // The heights the sides of a conditional jump run on to at the samples
+  // left out on its boundary: they belong to the vertical range too.
+  let mut limit_heights: Vec<f64> = Vec::new();
 
-  for func_body in &bodies {
+  for (surface_idx, func_body) in bodies.iter().enumerate() {
     let mut grid = vec![vec![f64::NAN; grid_n + 1]; grid_n + 1];
     let compiled =
       crate::functions::plot::PlotBody2::new(func_body, &xvar, &yvar);
+    // A sample on the boundary of a condition the surface jumps at is
+    // left out: each side is drawn on up to the boundary instead.
+    let excluded = SurfaceJumps::of_conditions(
+      all_jump_fields[surface_idx].as_deref(),
+      func_body,
+      &xvar,
+      &yvar,
+    );
     for i in 0..=grid_n {
       let xval = x_min + i as f64 * x_step;
       for j in 0..=grid_n {
         let yval = y_min + j as f64 * y_step;
+        if let Some((lo, hi)) = excluded
+          .as_ref()
+          .and_then(|jumps| jumps.excluded_at(xval, yval, probe, &within))
+        {
+          // The sides meeting there reach the vertical range.
+          if lo.is_finite() && hi.is_finite() {
+            global_z_min = global_z_min.min(lo);
+            global_z_max = global_z_max.max(hi);
+            limit_heights.extend([lo, hi]);
+          }
+          continue;
+        }
         if let Some(z) = compiled.at(xval, yval)
           && z.is_finite()
         {
@@ -5139,6 +5283,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         })
       })
     });
+    let kept = kept.chain(limit_heights.iter().copied());
     if let Some((lo, hi)) =
       crate::functions::plot::list_value_extent(kept, false)
     {
@@ -5407,7 +5552,19 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             &xvar,
             &yvar,
           );
+          // The points on a conditional jump are left out here too.
+          let excluded = SurfaceJumps::of_conditions(
+            all_jump_fields[surface_idx].as_deref(),
+            bodies[surface_idx],
+            &xvar,
+            &yvar,
+          );
           let surface_at = |x: f64, y: f64| -> Option<[f64; 3]> {
+            if excluded.as_ref().is_some_and(|jumps| {
+              jumps.excluded_at(x, y, probe, &within).is_some()
+            }) {
+              return None;
+            }
             compiled
               .at(x, y)
               .filter(|z| z.is_finite())
@@ -5692,21 +5849,8 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     call("Graphics3D", structure_args)
   };
 
-  // The branch-cut fields of each surface that `Exclusions -> Automatic`
-  // cuts it open along (`None` without any), and how far apart the values
-  // on the two sides of a cut have to be to count as a jump.
-  let all_jump_fields: Vec<Option<Vec<Expr>>> =
-    if crate::functions::plot::automatic_exclusions_enabled(&args[3..]) {
-      bodies
-        .iter()
-        .map(|body| {
-          Some(surface_branch_cut_fields(body, &xvar, &yvar))
-            .filter(|fields| !fields.is_empty())
-        })
-        .collect()
-    } else {
-      vec![None; bodies.len()]
-    };
+  // How far apart the values on the two sides of a cut have to be to
+  // count as a jump.
   let jump_tolerance = 1e-4 * (sampled_z_max - sampled_z_min).max(1e-8);
 
   let nx = |x: f64| -> f64 { box_coord(0, x) };
@@ -5737,8 +5881,22 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for (surface_idx, grid) in grids.iter().enumerate() {
     let compiled =
       crate::functions::plot::PlotBody2::new(bodies[surface_idx], &xvar, &yvar);
+    // The points on the boundary of a condition the surface jumps at are
+    // left out, as in the sampling grid.
+    let excluded = SurfaceJumps::of_conditions(
+      all_jump_fields[surface_idx].as_deref(),
+      bodies[surface_idx],
+      &xvar,
+      &yvar,
+    );
     // The surface point over (x, y), or `None` where it is undefined.
     let surface_at = |x: f64, y: f64| -> Option<[f64; 3]> {
+      if excluded
+        .as_ref()
+        .is_some_and(|jumps| jumps.excluded_at(x, y, probe, &within).is_some())
+      {
+        return None;
+      }
       compiled
         .at(x, y)
         .filter(|z| z.is_finite())
@@ -36264,6 +36422,22 @@ fn exclusion_condition_fields(body: &Expr) -> Vec<Expr> {
       {
         for pair in args.windows(2) {
           out.push(difference(&pair[0], &pair[1]));
+        }
+      }
+      // `Inequality[a, Less, b, LessEqual, c, …]`: the operands alternate
+      // with the names of the comparisons between them.
+      Expr::FunctionCall { name, args } if name == "Inequality" => {
+        for k in (1..args.len().saturating_sub(1)).step_by(2) {
+          if matches!(
+            &args[k],
+            Expr::Identifier(op)
+              if matches!(
+                op.as_str(),
+                "Less" | "LessEqual" | "Greater" | "GreaterEqual"
+              )
+          ) {
+            out.push(difference(&args[k - 1], &args[k + 1]));
+          }
         }
       }
       Expr::FunctionCall { name, args }
