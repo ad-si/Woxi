@@ -5136,7 +5136,9 @@ mod graphics {
 
     /// `Scale` magnifies a relative `Thickness` along with the shape (a
     /// Demonstration's thick chromosome strokes grow with the scaled cell
-    /// that holds them), but leaves an absolute width as it is.
+    /// that holds them), but leaves an absolute width as it is. The
+    /// thickness is a fraction of the picture's width, so the horizontal
+    /// factor alone counts.
     #[test]
     fn scale_widens_relative_thickness_only() {
       let width = |code: &str| {
@@ -5172,7 +5174,7 @@ mod graphics {
       ));
       assert!((scaled - 3.0 * plain).abs() < 0.05, "{plain} {scaled}");
       assert!(
-        (stretched - 2.0 * plain).abs() < 0.05,
+        (stretched - 4.0 * plain).abs() < 0.05,
         "{plain} {stretched}"
       );
       assert!(
@@ -5180,6 +5182,113 @@ mod graphics {
         "{plain} {transformed}"
       );
       assert!((absolute - 2.0).abs() < 0.05, "{absolute}");
+    }
+
+    /// The stroke widths (in display pixels) and point lists of the red
+    /// lines a plot's `Epilog` draws.
+    fn epilog_lines(epilog: &str) -> Vec<(f64, Vec<(f64, f64)>)> {
+      let svg = export_svg(&format!(
+        "Plot[0, {{x, 0, 10}}, PlotRange -> {{{{0, 10}}, {{0, 10}}}}, \
+         PlotRangePadding -> None, Axes -> False, ImageSize -> 200, \
+         Epilog -> {{Red, {epilog}}}]"
+      ));
+      let attr = |line: &str, name: &str| {
+        let rest = line.split(&format!("{name}=\"")).nth(1).expect(name);
+        rest[..rest.find('"').unwrap()].to_string()
+      };
+      svg
+        .lines()
+        .filter(|l| {
+          l.starts_with("<polyline") && l.contains("stroke=\"rgb(255,0,0)\"")
+        })
+        .map(|l| {
+          let points = attr(l, "points")
+            .split_whitespace()
+            .map(|p| {
+              let (x, y) = p.split_once(',').unwrap();
+              (x.parse().unwrap(), y.parse().unwrap())
+            })
+            .collect();
+          (attr(l, "stroke-width").parse().unwrap(), points)
+        })
+        .collect()
+    }
+
+    /// A plot's `Epilog` widens a relative `Thickness` with the horizontal
+    /// factor of the transforms around it, as `Graphics` does, also when
+    /// they are nested.
+    #[test]
+    fn epilog_transforms_widen_relative_thickness() {
+      let width = |epilog: &str| epilog_lines(epilog)[0].0;
+      let line = "Line[{{1, 1}, {2, 2}}]";
+      let plain = width(&format!("{{Thickness[0.02], {line}}}"));
+      for (code, factor) in [
+        (
+          format!("Scale[{{Thickness[0.02], {line}}}, {{0.5, 1}}]"),
+          0.5,
+        ),
+        (format!("{{Thickness[0.02], Scale[{line}, {{1, 3}}]}}"), 1.0),
+        (
+          format!(
+            "Translate[Scale[{{Thickness[0.02], {line}}}, {{0.5, 1}}, \
+             {{0, 0}}], {{3, 0}}]"
+          ),
+          0.5,
+        ),
+        (
+          format!("Scale[Scale[{{Thickness[0.02], {line}}}, 2], {{1.5, 1}}]"),
+          3.0,
+        ),
+        (
+          format!(
+            "GeometricTransformation[{{Thickness[0.02], {line}}}, \
+             {{{{0, -2}}, {{2, 0}}}}]"
+          ),
+          2.0,
+        ),
+      ] {
+        let w = width(&code);
+        assert!((w - factor * plain).abs() < 0.2, "{code}: {plain} {w}");
+      }
+      let absolute = width(&format!("{{AbsoluteThickness[2], {line}}}"));
+      let scaled =
+        width(&format!("Scale[{{AbsoluteThickness[2], {line}}}, 3]"));
+      assert_eq!(absolute, scaled);
+    }
+
+    /// Transforms in a plot's `Epilog` put their content where the same
+    /// points written out would be: `Scale` keeps the center of the content
+    /// fixed, and nested lists of offsets and matrices are composed.
+    #[test]
+    fn epilog_transforms_place_their_content() {
+      for (transformed, written_out) in [
+        (
+          "Scale[Line[{{2, 2}, {4, 6}}], {2, 0.5}]",
+          "Line[{{1, 3}, {5, 5}}]",
+        ),
+        (
+          "Scale[{Dashing[{0.05, 0.01}], Line[{{2, 2}, {4, 6}}]}, {2, 0.5}]",
+          "Line[{{1, 3}, {5, 5}}]",
+        ),
+        (
+          "Scale[Translate[Line[{{0, 0}, {1, 1}}], {{1, 1}, {4, 4}}], 2, \
+           {0, 0}]",
+          "{Line[{{2, 2}, {4, 4}}], Line[{{8, 8}, {10, 10}}]}",
+        ),
+        (
+          "Translate[GeometricTransformation[Line[{{1, 0}, {3, 1}}], \
+           {{0, 1}, {1, 0}}], {2, 1}]",
+          "Line[{{2, 2}, {3, 4}}]",
+        ),
+      ] {
+        let points = |code| {
+          epilog_lines(code)
+            .into_iter()
+            .map(|(_, points)| points)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(points(transformed), points(written_out), "{transformed}");
+      }
     }
 
     /// A `Thickness` inside an inset picture is a fraction of that

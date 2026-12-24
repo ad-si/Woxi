@@ -8,7 +8,9 @@
 //! before `</svg>`.
 
 use super::*;
-use crate::functions::graphics::{Color, parse_color};
+use crate::functions::graphics::{
+  Color, parse_affine_transforms, parse_color, relative_width_factor,
+};
 use crate::functions::math_ast::try_eval_to_f64;
 
 /// The data→pixel mapping for the plotting area of a rendered plot.
@@ -70,6 +72,9 @@ struct EpilogStyle {
   /// A relative `Thickness[t]`: the fraction of the image width the
   /// stroke spans, which overrides `thickness` so it follows the drawn size.
   thickness_fraction: Option<f64>,
+  /// How much the enclosing `Scale`/`GeometricTransformation`s widen a
+  /// relative `Thickness` (see [`relative_width_factor`]).
+  width_factor: f64,
   /// Dash pattern as fractions of the plot width; `None` = solid.
   dashing: Option<Vec<f64>>,
   /// Point diameter as a fraction of the plot width, or — stored
@@ -107,6 +112,7 @@ impl EpilogStyle {
       color: default_color,
       thickness: 1.0,
       thickness_fraction: None,
+      width_factor: 1.0,
       dashing: None,
       point_size: 0.012,
       opacity: 1.0,
@@ -127,7 +133,7 @@ impl EpilogStyle {
       let mut stroke = format!(
         " stroke=\"{}\" stroke-width=\"{:.1}\"",
         edge.color.to_svg_rgb(),
-        edge.stroke_width(area),
+        edge.stroke_width_by(self.width_factor, area),
       );
       if let Some(dashes) = &edge.dashing {
         let parts: Vec<String> = dashes
@@ -161,8 +167,13 @@ impl EpilogStyle {
   /// Like Wolfram's renderer, a stroke never vanishes: `Thickness[0]`
   /// still draws the thinnest visible line, half a display pixel wide.
   fn stroke_width(&self, area: &PlotArea) -> f64 {
+    self.stroke_width_by(self.width_factor, area)
+  }
+
+  /// [`Self::stroke_width`] with a relative thickness widened by `factor`.
+  fn stroke_width_by(&self, factor: f64, area: &PlotArea) -> f64 {
     let w = match self.thickness_fraction {
-      Some(f) => f * area.image_w,
+      Some(f) => f * factor * area.image_w,
       None => self.thickness * area.scale,
     };
     w.max(MIN_STROKE_PX * area.scale)
@@ -788,25 +799,26 @@ fn apply_directive(expr: &Expr, style: &mut EpilogStyle) -> bool {
   true
 }
 
-/// Map every data-space point in a primitive expression through an affine
-/// transform `p -> m.p + v`, leaving everything else (heads, strings,
-/// directives, non-point numeric args) untouched. A "point" is any 2-element
-/// list of two numbers, which is how a point shows up wherever a primitive
-/// takes one — `Line[{pt, pt, …}]`, `Polygon[{pt, …}]`, `Point[pt]`,
-/// `Text[label, pt]`, `Rectangle[pt, pt]` — so this single recursive walk
-/// covers every primitive `render_item` knows about without special-casing
-/// each one's argument shape.
-/// The 2×2 matrix and translation a single `Translate[content, offset]` or
-/// `Scale[content, factors, center?]` node applies to its own content —
-/// *not* recursed into, just this one node's own parameters.
-fn local_transform(
-  name: &str,
-  args: &[Expr],
-) -> Option<([[f64; 2]; 2], (f64, f64))> {
-  match name {
+/// An affine map `p -> m.p + v`: the matrix and the translation.
+type Affine = ([[f64; 2]; 2], (f64, f64));
+
+/// The affine maps a single `Translate[content, offsets]`,
+/// `Scale[content, factors, center]` or `GeometricTransformation[content,
+/// transforms]` node applies to its own content, one per drawn copy — *not*
+/// recursed into, just this one node's own parameters. `None` for any other
+/// node, and for one whose parameters are not numeric.
+fn local_transforms(name: &str, args: &[Expr]) -> Option<Vec<Affine>> {
+  let maps: Vec<Affine> = match name {
     "Translate" if args.len() == 2 => {
-      let (dx, dy) = point2(&args[1])?;
-      Some(([[1.0, 0.0], [0.0, 1.0]], (dx, dy)))
+      let offsets = match (point2(&args[1]), &args[1]) {
+        (Some(p), _) => vec![p],
+        (None, Expr::List(items)) => items.iter().filter_map(point2).collect(),
+        _ => Vec::new(),
+      };
+      offsets
+        .into_iter()
+        .map(|offset| ([[1.0, 0.0], [0.0, 1.0]], offset))
+        .collect()
     }
     "Scale" if args.len() >= 2 => {
       let (sx, sy) = match &args[1] {
@@ -816,19 +828,25 @@ fn local_transform(
           (s, s)
         }
       };
-      let (cx, cy) = args.get(2).and_then(point2).unwrap_or((0.0, 0.0));
-      Some(([[sx, 0.0], [0.0, sy]], (cx * (1.0 - sx), cy * (1.0 - sy))))
+      // About the given center, or that of the content's bounding box.
+      let (cx, cy) = args
+        .get(2)
+        .and_then(point2)
+        .or_else(|| content_center(&args[0]))
+        .unwrap_or((0.0, 0.0));
+      vec![([[sx, 0.0], [0.0, sy]], (cx * (1.0 - sx), cy * (1.0 - sy)))]
     }
-    _ => None,
-  }
+    "GeometricTransformation" if args.len() == 2 => {
+      parse_affine_transforms(&args[1])
+    }
+    _ => return None,
+  };
+  (!maps.is_empty()).then_some(maps)
 }
 
 /// Compose two affine maps so the combined map sends `p` to
 /// `m1 * (m2 * p + v2) + v1` — `(m2, v2)` applied first, `(m1, v1)` after.
-fn compose_affine(
-  (m1, v1): ([[f64; 2]; 2], (f64, f64)),
-  (m2, v2): ([[f64; 2]; 2], (f64, f64)),
-) -> ([[f64; 2]; 2], (f64, f64)) {
+fn compose_affine((m1, v1): Affine, (m2, v2): Affine) -> Affine {
   let m = [
     [
       m1[0][0] * m2[0][0] + m1[0][1] * m2[1][0],
@@ -846,6 +864,14 @@ fn compose_affine(
   (m, v)
 }
 
+/// Map every data-space point in a primitive expression through an affine
+/// transform `p -> m.p + v`, leaving everything else (heads, strings,
+/// directives, non-point numeric args) untouched. A "point" is any 2-element
+/// list of two numbers, which is how a point shows up wherever a primitive
+/// takes one — `Line[{pt, pt, …}]`, `Polygon[{pt, …}]`, `Point[pt]`,
+/// `Text[label, pt]`, `Rectangle[pt, pt]` — so this single recursive walk
+/// covers every primitive `render_item` knows about without special-casing
+/// each one's argument shape.
 fn affine_map_points(expr: &Expr, m: [[f64; 2]; 2], v: (f64, f64)) -> Expr {
   if let Expr::List(items) = expr
     && items.len() == 2
@@ -864,20 +890,32 @@ fn affine_map_points(expr: &Expr, m: [[f64; 2]; 2], v: (f64, f64)) -> Expr {
     Expr::List(items) => {
       Expr::List(items.iter().map(|it| affine_map_points(it, m, v)).collect())
     }
-    // A nested `Translate`/`Scale` wraps its *own* content in its own
-    // transform. Composing algebraically and recursing straight into that
-    // content — once, with the combined transform — is the only way to
-    // tell its own parameter list (an offset, a pair of scale factors, a
-    // center) apart from actual geometric point data: walking every
-    // argument uniformly, as the fallback arm below does for an ordinary
-    // primitive, would wrongly translate/scale those parameters too (and
-    // then scale/translate the *already*-transformed point data again).
+    // A nested `Translate`/`Scale`/`GeometricTransformation` wraps its *own*
+    // content in its own transform. Walking every argument uniformly, as
+    // the fallback arm below does for an ordinary primitive, would wrongly
+    // map its parameters (an offset, a pair of scale factors, a center, a
+    // matrix) as if they were points. The two transforms are composed into
+    // one that is left to be applied when the content is drawn, so that the
+    // stroke widths follow the composed transform too.
     Expr::FunctionCall { name, args } => {
-      if !args.is_empty()
-        && let Some(local) = local_transform(name, args)
-      {
-        let composed = compose_affine((m, v), local);
-        return affine_map_points(&args[0], composed.0, composed.1);
+      if let Some(locals) = local_transforms(name, args) {
+        let pair = |a: f64, b: f64| {
+          Expr::List(vec![Expr::Real(a), Expr::Real(b)].into())
+        };
+        let composed: Vec<Expr> = locals
+          .into_iter()
+          .map(|local| {
+            let (m, v) = compose_affine((m, v), local);
+            let matrix = Expr::List(
+              vec![pair(m[0][0], m[0][1]), pair(m[1][0], m[1][1])].into(),
+            );
+            Expr::List(vec![matrix, pair(v.0, v.1)].into())
+          })
+          .collect();
+        return call(
+          "GeometricTransformation",
+          vec![args[0].clone(), Expr::List(composed.into())],
+        );
       }
       // `Circle`/`Disk[center, r, …]`: only the center is a point. The
       // radius — a number or an `{rx, ry}` pair, which would otherwise pass
@@ -934,6 +972,8 @@ fn affine_map_points(expr: &Expr, m: [[f64; 2]; 2], v: (f64, f64)) -> Expr {
 
 /// Every 2-element numeric list in `expr`, in order — the points of any
 /// primitive, however its arguments are shaped.
+/// A transformed node counts with its content's mapped points, a circle
+/// with the corners of its bounding box, and a dash pattern not at all.
 fn collect_numeric_points(expr: &Expr, out: &mut Vec<(f64, f64)>) {
   if let Some(p) = point2(expr) {
     out.push(p);
@@ -945,13 +985,53 @@ fn collect_numeric_points(expr: &Expr, out: &mut Vec<(f64, f64)>) {
         collect_numeric_points(it, out);
       }
     }
-    Expr::FunctionCall { args, .. } => {
+    Expr::FunctionCall { name, args } => {
+      if let Some(maps) = local_transforms(name, args) {
+        let mut inner = Vec::new();
+        collect_numeric_points(&args[0], &mut inner);
+        for (m, v) in maps {
+          out.extend(inner.iter().map(|&(x, y)| {
+            (
+              m[0][0] * x + m[0][1] * y + v.0,
+              m[1][0] * x + m[1][1] * y + v.1,
+            )
+          }));
+        }
+        return;
+      }
+      match name.as_str() {
+        "Dashing" | "AbsoluteDashing" => return,
+        "Circle" | "Disk" => {
+          let center = args.first().map_or(Some((0.0, 0.0)), point2);
+          let radii = args.get(1).map_or(Some((1.0, 1.0)), |r| {
+            point2(r).or_else(|| try_eval_to_f64(r).map(|r| (r, r)))
+          });
+          if let (Some((x, y)), Some((rx, ry))) = (center, radii) {
+            out.extend([(x - rx, y - ry), (x + rx, y + ry)]);
+          }
+          return;
+        }
+        _ => {}
+      }
       for a in args {
         collect_numeric_points(a, out);
       }
     }
     _ => {}
   }
+}
+
+/// The center of the bounding box of `content`'s points, about which
+/// `Rotate` and `Scale` act when no center is given.
+fn content_center(content: &Expr) -> Option<(f64, f64)> {
+  let mut pts = Vec::new();
+  collect_numeric_points(content, &mut pts);
+  let (mut lo, mut hi) = (*pts.first()?, *pts.first()?);
+  for &(x, y) in &pts {
+    lo = (lo.0.min(x), lo.1.min(y));
+    hi = (hi.0.max(x), hi.1.max(y));
+  }
+  Some((f64::midpoint(lo.0, hi.0), f64::midpoint(lo.1, hi.1)))
 }
 
 /// Render one Epilog item (directive, primitive, or nested scoped list).
@@ -1180,62 +1260,29 @@ fn render_item(
         });
         render_item(&call("Polygon", vec![corners]), style, area, out);
       }
-      // `Translate[content, {dx, dy}]` shifts `content`; a list of offsets
-      // draws one shifted copy per entry (matches `Graphics[Translate[…]]`).
-      // A Demonstration's own custom-shape helper (e.g. a spring coil built
-      // from `Line`/`Scale`/`Translate` and returned by a user function
-      // used in `Epilog`) relies on this the same way `GeometricTransformation`
-      // below does.
-      "Translate" if args.len() == 2 => {
-        let offsets: Vec<(f64, f64)> = match point2(&args[1]) {
-          Some(p) => vec![p],
-          None => match &args[1] {
-            Expr::List(items) => items.iter().filter_map(point2).collect(),
-            _ => Vec::new(),
-          },
-        };
-        for (dx, dy) in offsets {
-          render_item(
-            &affine_map_points(&args[0], [[1.0, 0.0], [0.0, 1.0]], (dx, dy)),
-            style,
-            area,
-            out,
-          );
-        }
-      }
-      // `Scale[content, s]` / `Scale[content, {sx, sy}]` scales about the
-      // origin (Wolfram scales about the content's bounding-box center
-      // instead, which isn't cheaply computable from the raw expression
-      // here — a Demonstration's own shape helper always gives an explicit
-      // center, the form below, so this fallback is rarely exercised).
-      // `Scale[content, s, {cx, cy}]` scales about the given center.
-      "Scale" if args.len() >= 2 => {
-        let factors = match &args[1] {
-          Expr::List(_) => point2(&args[1]),
-          other => try_eval_to_f64(other).map(|s| (s, s)),
-        };
-        if let Some((sx, sy)) = factors {
-          let (cx, cy) = args.get(2).and_then(point2).unwrap_or((0.0, 0.0));
-          let m = [[sx, 0.0], [0.0, sy]];
-          let v = (cx * (1.0 - sx), cy * (1.0 - sy));
-          render_item(&affine_map_points(&args[0], m, v), style, area, out);
-        }
-      }
-      // `GeometricTransformation[content, transform]` maps `content`
-      // through an affine transform before drawing it — a Demonstration
-      // reuses a plot's own curve or filled region this way (extracted via
-      // `First[Plot[…]]`) as a shape to shift, scale or reflect inside its
-      // own Prolog/Epilog. A list of transforms draws one mapped copy per
-      // entry, matching `Graphics[GeometricTransformation[…]]`.
-      "GeometricTransformation" if args.len() == 2 => {
-        let transforms =
-          crate::functions::graphics::parse_affine_transforms(&args[1]);
-        if transforms.is_empty() {
-          render_item(&args[0], style, area, out);
-        } else {
-          for (m, v) in transforms {
-            render_item(&affine_map_points(&args[0], m, v), style, area, out);
+      // `Translate[content, {dx, dy}]` shifts `content`,
+      // `Scale[content, s]` / `Scale[content, {sx, sy}]` scales it about the
+      // center of its bounding box (or a given center), and
+      // `GeometricTransformation[content, transform]` maps it through an
+      // affine transform; a list of offsets or transforms draws one mapped
+      // copy per entry. A Demonstration reuses a plot's own curve or filled
+      // region this way (extracted via `First[Plot[…]]`), or builds a custom
+      // shape such as a spring coil, inside its own Prolog/Epilog.
+      // Non-numeric parameters draw the content as it is.
+      "Translate" | "Scale" | "GeometricTransformation" if args.len() >= 2 => {
+        let mut scoped = style.clone();
+        match local_transforms(name, args) {
+          Some(maps) => {
+            for (m, v) in maps {
+              scoped.clone_from(style);
+              // Set rather than multiplied: a transform nested in another
+              // was already composed with it by `affine_map_points`.
+              scoped.width_factor = relative_width_factor(m);
+              let mapped = affine_map_points(&args[0], m, v);
+              render_item(&mapped, &mut scoped, area, out);
+            }
           }
+          None => render_item(&args[0], &mut scoped, area, out),
         }
       }
       // `Rotate[content, θ]` turns `content` counter-clockwise by `θ`
@@ -1247,21 +1294,9 @@ fn render_item(
         let Some(theta) = try_eval_to_f64(&args[1]) else {
           return;
         };
-        let center = if let Some(c) = args.get(2) {
-          point2(c)
-        } else {
-          let mut pts = Vec::new();
-          collect_numeric_points(&args[0], &mut pts);
-          if pts.is_empty() {
-            None
-          } else {
-            let (mut lo, mut hi) = (pts[0], pts[0]);
-            for &(x, y) in &pts {
-              lo = (lo.0.min(x), lo.1.min(y));
-              hi = (hi.0.max(x), hi.1.max(y));
-            }
-            Some((f64::midpoint(lo.0, hi.0), f64::midpoint(lo.1, hi.1)))
-          }
+        let center = match args.get(2) {
+          Some(c) => point2(c),
+          None => content_center(&args[0]),
         };
         let (cx, cy) = center.unwrap_or((0.0, 0.0));
         let mut inner = String::new();

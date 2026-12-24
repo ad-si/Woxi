@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Scale` and `GeometricTransformation` widen a relative `Thickness` with
+    their horizontal factor alone, also in the `Epilog` and `Prolog` of a
+    plot, where it used to stay as it was. There, `Scale` without a center
+    keeps the center of its content fixed, and nested lists of offsets and
+    transformation matrices are composed.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
