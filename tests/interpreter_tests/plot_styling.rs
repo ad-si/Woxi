@@ -93,6 +93,20 @@ mod legends {
     );
   }
 
+  /// Labels beyond the number of plotted curves are dropped, so the legend
+  /// has one entry per curve (also when the curves come from an evaluated
+  /// list whose length depends on other values).
+  #[test]
+  fn surplus_legend_labels_are_dropped() {
+    assert_eq!(
+      interpret(
+        r#"Table[StringCount[ExportString[p[Evaluate[Flatten[{x^2, {}, x Log[x]}]], {x, 1, 10}, PlotLegends -> Placed[{"a", "b", "c", "d"}, Below]], "SVG"], RegularExpression[">[abcd]<"]], {p, {Plot, LogPlot}}]"#
+      )
+      .unwrap(),
+      "{2, 2}"
+    );
+  }
+
   /// A legend swatch carries its curve's `Opacity`: a curve hidden with
   /// `Opacity[0]` leaves only its label in the legend, a translucent one a
   /// translucent swatch, and an opaque one no opacity attribute at all.
