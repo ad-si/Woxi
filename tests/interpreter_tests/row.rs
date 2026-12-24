@@ -2202,3 +2202,111 @@ mod proportional_row_separator {
     );
   }
 }
+
+/// `ToString[MatrixForm[m], TraditionalForm]` is a string whose inline box
+/// notation spells the matrix. Wherever such a string is shown it is typeset:
+/// aligned columns between stretched parentheses, not lines of running text
+/// between a `(` and a `)` of one line's height.
+mod matrix_strings {
+  use super::*;
+
+  const MATRIX: &str =
+    "ToString[MatrixForm[{{1.23456789, 2}, {0, 45}}], TraditionalForm]";
+
+  fn svg(code: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  /// The drawn text runs, without the zero-width joiners around a matrix.
+  fn texts(svg: &str) -> Vec<String> {
+    svg
+      .split("</text>")
+      .filter_map(|t| t.rsplit_once('>').map(|(_, x)| x))
+      .map(|t| t.replace('\u{2060}', "").trim().to_string())
+      .filter(|t| !t.is_empty())
+      .collect()
+  }
+
+  fn assert_typeset(code: &str) {
+    let svg = svg(code);
+    let texts = texts(&svg);
+    for entry in ["1.23457", "2", "0", "45"] {
+      assert!(
+        texts.iter().any(|t| t == entry),
+        "{code}: entry {entry} must be a run of its own: {texts:?}"
+      );
+    }
+    assert!(
+      !texts.iter().any(|t| t.contains('(') || t.contains(')')),
+      "{code}: parentheses must be drawn, not typed: {texts:?}"
+    );
+  }
+
+  #[test]
+  fn typeset_as_a_row_item() {
+    assert_typeset(&format!("Row[{{\"m = \", {MATRIX}}}]"));
+    assert_typeset(&format!("Text[Style[Row[{{\"m = \", {MATRIX}}}], 14]]"));
+  }
+
+  #[test]
+  fn typeset_as_a_column_item() {
+    assert_typeset(&format!(
+      "Column[{{\"m\", {MATRIX}, Row[{{\"m = \", {MATRIX}}}]}}]"
+    ));
+  }
+
+  #[test]
+  fn typeset_as_a_grid_cell() {
+    assert_typeset(&format!("Grid[{{{{\"m\", {MATRIX}}}}}]"));
+    assert_typeset(&format!(
+      "Grid[{{{{Row[{{Style[\"m\", Italic], \" = \", {MATRIX}}}], \"b\"}}}}]"
+    ));
+  }
+
+  /// A cell of typeset text is not clipped to its measured width, which
+  /// the glyphs of a wider fallback face can exceed; a picture still is.
+  #[test]
+  fn grid_cell_text_is_not_clipped() {
+    let cell = |item: &str| {
+      let svg = svg(&format!("Grid[{{{{Row[{{\"m = \", {item}}}]}}}}]"));
+      let start = svg.find("<svg x=").expect("a nested cell");
+      let end = start + svg[start..].find('>').unwrap();
+      svg[start..end].to_string()
+    };
+    let text = cell(MATRIX);
+    assert!(text.contains("overflow=\"visible\""), "{text}");
+    let picture = cell("Graphics[Disk[], ImageSize -> 30]");
+    assert!(!picture.contains("overflow=\"visible\""), "{picture}");
+  }
+
+  /// The entries of `N[m, 2]` show two digits, without the precision marks
+  /// their boxes carry.
+  #[test]
+  fn arbitrary_precision_entries_show_their_digits() {
+    let svg = svg(
+      "Grid[{{Row[{\"m = \", \
+       ToString[N[MatrixForm[{{3, 1/2}, {18, 0}}], 2], TraditionalForm]}]}}]",
+    );
+    let texts = texts(&svg);
+    for entry in ["3.0", "0.50", "18.", "0"] {
+      assert!(texts.iter().any(|t| t == entry), "{entry}: {texts:?}");
+    }
+    assert!(!svg.contains('`'), "{texts:?}");
+  }
+
+  /// A machine real in the box code of a one-line string is shown to six
+  /// digits, while the string's own text keeps the digits written in it.
+  #[test]
+  fn one_line_box_strings_show_six_digits() {
+    let svg = svg(
+      "Row[{\"1.23456789 = \", ToString[1.23456789, TraditionalForm]}]",
+    );
+    let texts = texts(&svg);
+    assert!(texts.iter().any(|t| t == "1.23457"), "{texts:?}");
+    assert!(
+      texts.iter().any(|t| t.starts_with("1.23456789 =")),
+      "{texts:?}"
+    );
+  }
+}
