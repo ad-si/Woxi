@@ -8618,8 +8618,9 @@ fn draw_axes_on_box_with_ticks(
             out
           };
           svg.push_str(&format!(
-          "<text x=\"{lx:.1}\" y=\"{ly:.1}\" font-size=\"{font_size}\" fill=\"{axis_color}\" text-anchor=\"middle\" dominant-baseline=\"middle\"{}>{content}</text>\n",
+          "<text x=\"{lx:.1}\" y=\"{ly:.1}\" font-size=\"{font_size}\" fill=\"{axis_color}\" text-anchor=\"middle\" dominant-baseline=\"middle\"{}{}>{content}</text>\n",
           font_face_attrs(look.label_faces[ai]),
+          font_family_attr(look.label_families[ai].as_deref()),
         ));
           for (i, line) in lines.iter().enumerate() {
             let line_y = ly - block_shift + i as f64 * pitch;
@@ -8768,9 +8769,10 @@ fn draw_axes_on_box_with_ticks(
           continue;
         }
         svg.push_str(&format!(
-                    "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{}\" dominant-baseline=\"middle\"{}>{}</text>\n",
+                    "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{}\" dominant-baseline=\"middle\"{}{}>{}</text>\n",
                     lx, ly, tick_font_size, tick_color, anchor,
-                    font_face_attrs(look.tick_faces[ai]), label
+                    font_face_attrs(look.tick_faces[ai]),
+                    font_family_attr(look.tick_families[ai].as_deref()), label
                 ));
         extent.add_text(
           tx + ux * reach,
@@ -8812,6 +8814,12 @@ pub(crate) struct AxesLook {
   /// overridden by `TicksStyle` (`TicksStyle -> Plain` keeps them upright
   /// under `BaseStyle -> Italic`).
   pub tick_faces: [(bool, bool); 3],
+  /// The `FontFamily` of each axis's label (`BaseStyle`, `LabelStyle`,
+  /// then `AxesStyle`), `None` for the default face.
+  pub label_families: [Option<String>; 3],
+  /// The `FontFamily` of each axis's tick labels: the label's, overridden
+  /// by `TicksStyle`.
+  pub tick_families: [Option<String>; 3],
   /// The axis lines are drawn among the scene's other lines (depth-sorted
   /// against its surfaces), so only their ticks and labels are drawn here.
   pub lines_in_scene: bool,
@@ -8829,6 +8837,8 @@ impl Default for AxesLook {
       axis_sizes: [None, None, None],
       label_faces: [(false, false); 3],
       tick_faces: [(false, false); 3],
+      label_families: [None, None, None],
+      tick_families: [None, None, None],
       lines_in_scene: false,
     }
   }
@@ -8839,7 +8849,15 @@ impl AxesLook {
   /// (`BaseStyle`, `LabelStyle`, `AxesStyle`, `TicksStyle`), with every
   /// axis shown.
   fn from_options(opts: &[Expr]) -> Self {
-    let (label_faces, tick_faces) = axes_text_faces(opts);
+    let (label_faces, tick_faces) =
+      axes_text_styles(opts, (false, false), |face, spec| {
+        let (bold, italic) = font_face_overrides(spec);
+        (bold.unwrap_or(face.0), italic.unwrap_or(face.1))
+      });
+    let (label_families, tick_families) =
+      axes_text_styles(opts, None, |family: Option<String>, spec| {
+        font_family_override(spec).or(family)
+      });
     let (tick_colors, tick_sizes) = ticks_style_option_3d(opts);
     let axes = axis_style_specs_3d(opts, "AxesStyle");
     let color = |e: &Expr| {
@@ -8869,6 +8887,8 @@ impl AxesLook {
       axis_sizes: axes.each_ref().map(|s| s.as_ref().and_then(size)),
       label_faces,
       tick_faces,
+      label_families,
+      tick_families,
       ..AxesLook::default()
     }
   }
@@ -8938,15 +8958,29 @@ fn font_face_overrides(spec: &Expr) -> (Option<bool>, Option<bool>) {
   face
 }
 
-/// The `(bold, italic)` faces of each axis label of a 3D box and of each
-/// axis's tick labels: `BaseStyle` and then `LabelStyle` style all of that
-/// text, `AxesStyle -> s` (or `{sx, sy, sz}`, one per axis) restyles an
-/// axis's label and tick labels, and `TicksStyle` just the tick labels.
-fn axes_text_faces(opts: &[Expr]) -> ([(bool, bool); 3], [(bool, bool); 3]) {
-  let apply = |face: (bool, bool), spec: &Expr| {
-    let (bold, italic) = font_face_overrides(spec);
-    (bold.unwrap_or(face.0), italic.unwrap_or(face.1))
-  };
+/// The `FontFamily` a text style spec sets: `FontFamily -> "name"`, alone
+/// or in (nested) lists or `Directive[…]`s, the last entry winning.
+fn font_family_override(spec: &Expr) -> Option<String> {
+  match spec {
+    Expr::List(items) => items.iter().rev().find_map(font_family_override),
+    Expr::FunctionCall { name, args } if name == "Directive" => {
+      args.iter().rev().find_map(font_family_override)
+    }
+    other => font_family_rule(other),
+  }
+}
+
+/// A property of the text of each axis label of a 3D box and of each axis's
+/// tick labels, `apply` laying what a style spec sets over the property so
+/// far: `BaseStyle` and then `LabelStyle` style all of that text (starting
+/// from `initial`), `AxesStyle -> s` (or `{sx, sy, sz}`, one per axis)
+/// restyles an axis's label and tick labels, and `TicksStyle` just the tick
+/// labels.
+fn axes_text_styles<T: Clone>(
+  opts: &[Expr],
+  initial: T,
+  apply: impl Fn(T, &Expr) -> T,
+) -> ([T; 3], [T; 3]) {
   let option = |key: &str| {
     opts.iter().rev().find_map(|opt| match opt {
       Expr::Rule {
@@ -8963,19 +8997,25 @@ fn axes_text_faces(opts: &[Expr]) -> ([(bool, bool); 3], [(bool, bool); 3]) {
       _ => None,
     })
   };
-  let mut label = (false, false);
+  let mut label = initial;
   for key in ["BaseStyle", "LabelStyle"] {
     if let Some(spec) = option(key) {
       label = apply(label, &spec);
     }
   }
-  let restyle = |faces: [(bool, bool); 3], key: &str| {
+  let restyle = |styles: &[T; 3], key: &str| {
     let specs = axis_style_specs_3d(opts, key);
-    [0, 1, 2]
-      .map(|i| specs[i].as_ref().map_or(faces[i], |s| apply(faces[i], s)))
+    [0, 1, 2].map(|i| {
+      let style = styles[i].clone();
+      match &specs[i] {
+        Some(spec) => apply(style, spec),
+        None => style,
+      }
+    })
   };
-  let labels = restyle([label; 3], "AxesStyle");
-  (labels, restyle(labels, "TicksStyle"))
+  let labels = restyle(&[label.clone(), label.clone(), label], "AxesStyle");
+  let ticks = restyle(&labels, "TicksStyle");
+  (labels, ticks)
 }
 
 /// The SVG attributes for a `(bold, italic)` text face (empty for plain).
@@ -8988,6 +9028,17 @@ fn font_face_attrs((bold, italic): (bool, bool)) -> String {
     attrs.push_str(" font-style=\"italic\"");
   }
   attrs
+}
+
+/// The SVG attribute setting text in the font `family`, with a leading
+/// space (empty for the default face).
+fn font_family_attr(family: Option<&str>) -> String {
+  family.map_or_else(String::new, |f| {
+    format!(
+      " font-family=\"{}\"",
+      crate::functions::graphics::svg_escape(f)
+    )
+  })
 }
 
 /// The colors and label font sizes `TicksStyle -> {sx, sy, sz}` (or one
@@ -20680,24 +20731,29 @@ fn perspective_axes(
       .or(look.axis_sizes[k])
       .or(look.label_size)
       .unwrap_or(f64::from(TICK_FONT_SIZE));
-    let text =
-      |label: String, pos: Point3D, size: f64, rgb, face: (bool, bool)| {
-        Primitive3D::Text3D {
-          width_chars: label.chars().count(),
-          label: crate::functions::graphics::svg_escape(&label),
-          pos,
-          offset: (0.0, 0.0),
-          font_size: size,
-          picture: None,
-          bold: face.0,
-          italic: face.1,
-          panel: TextPanel3D::default(),
-          style: StyleState3D {
-            color: Some(rgb),
-            ..StyleState3D::default()
-          },
-        }
-      };
+    let text = |label: String,
+                pos: Point3D,
+                size: f64,
+                rgb,
+                face: (bool, bool),
+                family: &Option<String>| {
+      Primitive3D::Text3D {
+        width_chars: label.chars().count(),
+        label: crate::functions::graphics::svg_escape(&label),
+        pos,
+        offset: (0.0, 0.0),
+        font_size: size,
+        picture: None,
+        bold: face.0,
+        italic: face.1,
+        panel: TextPanel3D::default(),
+        style: StyleState3D {
+          color: Some(rgb),
+          font_family: family.clone(),
+          ..StyleState3D::default()
+        },
+      }
+    };
     let (min, max) = (lo[k].min(hi[k]), lo[k].max(hi[k]));
     let tick_labels = axis_tick_labels(ticks[k].as_ref(), min, max);
     for (v, label) in tick_labels {
@@ -20708,6 +20764,7 @@ fn perspective_axes(
           tick_size,
           tick_color,
           look.tick_faces[k],
+          &look.tick_families[k],
         ));
       }
     }
@@ -20719,6 +20776,7 @@ fn perspective_axes(
         size,
         color,
         look.label_faces[k],
+        &look.label_families[k],
       ));
     }
   }
@@ -29989,6 +30047,11 @@ pub(crate) struct EdgeCrossings<'a> {
   /// The crossing found on each edge, keyed by its end points (the end at
   /// or above the level first): an edge is shared by up to six tetrahedra.
   found: std::cell::RefCell<std::collections::HashMap<[u64; 6], Point3D>>,
+  /// Where each edge with an undefined end leaves the field's domain, and
+  /// the field's value there, keyed by its end points (the defined end
+  /// first).
+  domain_edges:
+    std::cell::RefCell<std::collections::HashMap<[u64; 6], (Point3D, f64)>>,
 }
 
 impl<'a> EdgeCrossings<'a> {
@@ -29999,7 +30062,49 @@ impl<'a> EdgeCrossings<'a> {
     EdgeCrossings {
       field,
       found: std::cell::RefCell::new(std::collections::HashMap::new()),
+      domain_edges: std::cell::RefCell::new(std::collections::HashMap::new()),
     }
+  }
+
+  /// The last point, going from `defined` (where the field is `value`) to
+  /// `undefined` (where it has no value), at which the field still has a
+  /// value, with that value.
+  fn domain_edge(
+    &self,
+    defined: Point3D,
+    value: f64,
+    undefined: Point3D,
+  ) -> (Point3D, f64) {
+    let key = [
+      defined.x.to_bits(),
+      defined.y.to_bits(),
+      defined.z.to_bits(),
+      undefined.x.to_bits(),
+      undefined.y.to_bits(),
+      undefined.z.to_bits(),
+    ];
+    if let Some(&found) = self.domain_edges.borrow().get(&key) {
+      return found;
+    }
+    let (mut lo, mut hi) = (0.0, 1.0);
+    let mut last = (defined, value);
+    for _ in 0..24 {
+      let t = f64::midpoint(lo, hi);
+      let p = Point3D {
+        x: defined.x + t * (undefined.x - defined.x),
+        y: defined.y + t * (undefined.y - defined.y),
+        z: defined.z + t * (undefined.z - defined.z),
+      };
+      match (self.field)(p).filter(|v| v.is_finite()) {
+        Some(v) => {
+          lo = t;
+          last = (p, v);
+        }
+        None => hi = t,
+      }
+    }
+    self.domain_edges.borrow_mut().insert(key, last);
+    last
   }
 
   /// Where the field crosses `level` between `high` (value `v_high`, at or
@@ -30199,6 +30304,80 @@ fn march_tetra(
   }
 }
 
+/// The part of a tetrahedron on which the field has a value, as smaller
+/// tetrahedra with values at all their corners. A corner without a value
+/// is cut off where the edges leading to it leave the field's domain.
+///
+/// The faces of the pieces are split along the diagonal from their least
+/// corner, so that two neighboring tetrahedra split the face they share
+/// alike and the surface has no cracks.
+fn clip_tetra_to_domain(
+  verts: [Point3D; 4],
+  vals: [f64; 4],
+  crossings: &EdgeCrossings,
+) -> Vec<([Point3D; 4], [f64; 4])> {
+  type Corner = (Point3D, f64);
+  let (defined, undefined): (Vec<Corner>, Vec<Corner>) = verts
+    .into_iter()
+    .zip(vals)
+    .partition(|(_, v)| v.is_finite());
+  let edge = |a: Corner, b: Corner| crossings.domain_edge(a.0, a.1, b.0);
+  // The prism between the triangles `a` and `b`, `a[i]` facing `b[i]`.
+  let (mut a, mut b): ([Corner; 3], [Corner; 3]) =
+    match (defined.as_slice(), undefined.as_slice()) {
+      (&[p, q, r, s], []) => {
+        return vec![([p.0, q.0, r.0, s.0], [p.1, q.1, r.1, s.1])];
+      }
+      (&[p], &[q, r, s]) => {
+        let (q, r, s) = (edge(p, q), edge(p, r), edge(p, s));
+        return vec![([p.0, q.0, r.0, s.0], [p.1, q.1, r.1, s.1])];
+      }
+      (&[p, q], &[r, s]) => {
+        ([p, edge(p, r), edge(p, s)], [q, edge(q, r), edge(q, s)])
+      }
+      (&[p, q, r], &[s]) => ([p, q, r], [edge(p, s), edge(q, s), edge(r, s)]),
+      _ => return Vec::new(),
+    };
+  let before = |p: &Corner, q: &Corner| {
+    p.0
+      .x
+      .total_cmp(&q.0.x)
+      .then(p.0.y.total_cmp(&q.0.y))
+      .then(p.0.z.total_cmp(&q.0.z))
+      .is_lt()
+  };
+  // Turn the prism so that its least corner is `a[0]`.
+  let mut least = 0;
+  for i in 1..6 {
+    let at = |i: usize| if i < 3 { a[i] } else { b[i - 3] };
+    if before(&at(i), &at(least)) {
+      least = i;
+    }
+  }
+  if least >= 3 {
+    std::mem::swap(&mut a, &mut b);
+  }
+  a.rotate_left(least % 3);
+  b.rotate_left(least % 3);
+  // Of the face away from it, the least corner of all four decides.
+  let first = if before(&a[1], &a[2]) { a[1] } else { a[2] };
+  let second = if before(&b[1], &b[2]) { b[1] } else { b[2] };
+  let from_a1 = if before(&first, &second) {
+    before(&a[1], &a[2])
+  } else {
+    before(&b[2], &b[1])
+  };
+  let rest = if from_a1 {
+    [[a[0], a[1], a[2], b[2]], [a[0], a[1], b[2], b[1]]]
+  } else {
+    [[a[0], a[1], a[2], b[1]], [a[0], a[2], b[2], b[1]]]
+  };
+  std::iter::once([a[0], b[0], b[1], b[2]])
+    .chain(rest)
+    .map(|t| (t.map(|c| c.0), t.map(|c| c.1)))
+    .collect()
+}
+
 /// Triangulate the part of the level surface that cuts through one grid
 /// cube, via its 6-tetrahedra decomposition. `corners` and `vals` follow
 /// the standard cube corner order: `{x,y,z}` in `{0,1}` with `x` varying
@@ -30206,6 +30385,9 @@ fn march_tetra(
 /// `crossings` places the vertices on the field's own crossings of the
 /// tetrahedra's edges (see [`EdgeCrossings`]); without it they are
 /// interpolated linearly, as a field known only at the corners must be.
+/// With `crossings`, a cube only part of whose corners have a value (the
+/// others are not finite) is traced up to the edge of the field's domain;
+/// without it, a tetrahedron with such a corner is left out.
 pub(crate) fn march_cube(
   corners: &[Point3D; 8],
   vals: &[f64; 8],
@@ -30216,13 +30398,15 @@ pub(crate) fn march_cube(
   for w in 0..6 {
     let c = TETRA_RING[w];
     let d = TETRA_RING[(w + 1) % 6];
-    march_tetra(
-      [corners[0], corners[6], corners[c], corners[d]],
-      [vals[0], vals[6], vals[c], vals[d]],
-      level,
-      crossings,
-      emit,
-    );
+    let verts = [corners[0], corners[6], corners[c], corners[d]];
+    let vals = [vals[0], vals[6], vals[c], vals[d]];
+    if vals.iter().all(|v| v.is_finite()) {
+      march_tetra(verts, vals, level, crossings, emit);
+    } else if let Some(field) = crossings {
+      for (verts, vals) in clip_tetra_to_domain(verts, vals, field) {
+        march_tetra(verts, vals, level, crossings, emit);
+      }
+    }
   }
 }
 
@@ -31202,7 +31386,7 @@ fn contour3d_render(
                   }
                   continue;
                 }
-                if cvals.iter().any(|v| !v.is_finite()) {
+                if cvals.iter().all(|v| !v.is_finite()) {
                   continue;
                 }
                 let corners_world: [Point3D; 8] = [
