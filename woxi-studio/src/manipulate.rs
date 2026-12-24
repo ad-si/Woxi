@@ -730,9 +730,6 @@ impl ControlState {
         is_real,
         exact_value,
         exact_code,
-        step,
-        min,
-        max,
         unit,
         ..
       } => {
