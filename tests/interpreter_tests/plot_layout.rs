@@ -654,6 +654,41 @@ mod framed_axes {
       0
     );
   }
+
+  /// Positions of the axis hairlines and of the first curve-colored
+  /// element (the filling or the curve) in the SVG.
+  fn axis_and_curve_positions(expr: &str, curve: &str) -> (Vec<usize>, usize) {
+    let svg = svg_of(expr);
+    let axes = svg
+      .match_indices("stroke=\"#666666\" stroke-width=\"2\" points=")
+      .map(|(i, _)| i)
+      .collect();
+    (axes, svg.find(curve).expect("curve drawn"))
+  }
+
+  // WL draws the axes in front of the plot ("AxesInFront" -> True): a
+  // white filling hides the grid lines beneath it but not the axes.
+  #[test]
+  fn axes_lie_over_the_filling_and_the_curves() {
+    let (axes, fill) = axis_and_curve_positions(
+      "Plot[x^2 - 1, {x, -2, 2}, Frame -> True, Filling -> Bottom, \
+       FillingStyle -> Red]",
+      "fill=\"#FF0000\"",
+    );
+    assert_eq!(axes.len(), 2);
+    assert!(axes.iter().all(|&a| a > fill), "{axes:?} vs fill at {fill}");
+
+    let (axes, curve) = axis_and_curve_positions(
+      "Show[Plot[x^2 - 1, {x, -2, 2}, Frame -> True], \
+       Plot[1 - x^2, {x, -2, 2}, PlotStyle -> Red, Filling -> Bottom]]",
+      "stroke=\"#FF0000\"",
+    );
+    assert_eq!(axes.len(), 2);
+    assert!(
+      axes.iter().all(|&a| a > curve),
+      "{axes:?} vs curve at {curve}"
+    );
+  }
 }
 
 // ListPolarPlot draws its points at ListPlot's automatic size (WL 15:
