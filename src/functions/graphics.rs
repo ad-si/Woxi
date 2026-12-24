@@ -38522,6 +38522,7 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
     fill_layer.extend(crate::functions::plot::scatter_stem_primitives(
       &ps.series, si, ps.y_range, 0.3,
     ));
+    let series_start = series_prims.len();
     // Color directive
     series_prims.push(crate::functions::plot::series_color_expr(sd));
     // `Opacity[a]` from `PlotStyle`; once any series is faded, the rest
@@ -38616,6 +38617,7 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
         skip_until = chain_end;
         series_prims
           .extend(continued_run_lines(&ps.series[si..chain_end], clip_y));
+        wrap_series_tooltip(&mut series_prims, series_start, sd);
         continue;
       }
       let segments = crate::functions::plot::split_into_segments(&sd.points);
@@ -38689,10 +38691,29 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
         push_marker_primitives(&mut series_prims, marker, &in_range);
       }
     }
+    wrap_series_tooltip(&mut series_prims, series_start, sd);
   }
   fill_layer.extend(series_prims);
   fill_layer.extend(mesh_mark_primitives(&mesh_marks));
   fill_layer
+}
+
+/// Put the primitives a series added from index `start` on inside
+/// `Tooltip[{…}, label]` when its curve was given a `Tooltip` label. Every
+/// series states its own style, so scoping the directives changes nothing
+/// for the ones after it.
+fn wrap_series_tooltip(
+  prims: &mut Vec<Expr>,
+  start: usize,
+  series: &crate::syntax::PlotSeriesData,
+) {
+  if let Some(label) = &series.tooltip {
+    let own = prims.split_off(start);
+    prims.push(call(
+      "Tooltip",
+      vec![Expr::List(own.into()), Expr::String(label.clone())],
+    ));
+  }
 }
 
 /// A plot's mesh points as the `Point` primitives Wolfram's plot output
