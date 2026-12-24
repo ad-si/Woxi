@@ -14732,10 +14732,18 @@ fn parse_locator(
   prims: &mut Vec<Primitive>,
   errors: &mut Vec<String>,
 ) {
-  let markers = locator_markers(args);
-  // A setter function makes the marker a handle a live widget drags.
-  let handle = locator_setter(args).filter(|_| !markers.is_empty());
-  if let Some((setter, target)) = &handle {
+  let mut markers = locator_markers(args);
+  // A position that can be written back makes the marker a handle a live
+  // widget drags.
+  let mut handle = locator_setter(args);
+  if handle.is_some() && markers.is_empty() {
+    markers = locator_grab_areas(args);
+  }
+  // The point itself follows the drag only where the marker shows one
+  // point: a list of points is not replaced by the dragged one.
+  handle = handle
+    .filter(|h| !markers.is_empty() && (h.explicit || markers.len() == 1));
+  if let Some(LocatorSetter { setter, target, .. }) = &handle {
     prims.push(Primitive::LocatorHandleStart {
       setter: setter.clone(),
       target: target.clone(),
@@ -14756,30 +14764,138 @@ fn parse_locator(
   }
 }
 
+/// What dragging a `Locator` runs (see [`locator_setter`]).
+struct LocatorSetter {
+  /// InputForm of the setter function.
+  setter: String,
+  /// InputForm of the position expression the `Dynamic` holds.
+  target: String,
+  /// Whether the `Dynamic` names the setter itself.
+  explicit: bool,
+}
+
 /// The setter function `f` of `Locator[Dynamic[pos, f], …]` (the one run
 /// while dragging, of `{start, f, end}` or `{f, end}`) and the `pos`
-/// expression, as InputForm. `None` when the `Dynamic` names no setter or
-/// `None`/`Automatic` for it: the point then simply follows the drag.
-fn locator_setter(args: &[Expr]) -> Option<(String, String)> {
+/// expression, as InputForm. Without a setter (or with `Automatic`) a
+/// variable or a part of one (`Dynamic[pts[[k]]]`) follows the drag itself.
+/// `None` when the position cannot be written: it is no `Dynamic`, its
+/// setter is `None`, or the locator is `Enabled -> False`.
+fn locator_setter(args: &[Expr]) -> Option<LocatorSetter> {
   let Some(Expr::FunctionCall { name, args: dargs }) = args.first() else {
     return None;
   };
-  if name != "Dynamic" || dargs.len() < 2 {
+  if name != "Dynamic"
+    || dargs.is_empty()
+    || matches!(option_value(&args[1..], "Enabled"),
+         Some(Expr::Identifier(s)) if s == "False")
+  {
     return None;
   }
-  let setter = match &dargs[1] {
-    Expr::List(items) if items.len() == 2 => &items[0],
-    Expr::List(items) if items.len() == 3 => &items[1],
-    Expr::List(_) => return None,
+  let setter = match dargs.get(1) {
+    Some(Expr::List(items)) if items.len() == 2 => Some(&items[0]),
+    Some(Expr::List(items)) if items.len() == 3 => Some(&items[1]),
+    Some(Expr::List(_)) => return None,
+    // An option of the `Dynamic` (`TrackedSymbols :> …`) is no setter.
+    Some(Expr::Rule { .. } | Expr::RuleDelayed { .. }) => None,
     other => other,
   };
-  if matches!(setter, Expr::Identifier(s) if s == "None" || s == "Automatic") {
-    return None;
+  let target = crate::syntax::expr_to_source_form(&dargs[0]);
+  match setter {
+    Some(Expr::Identifier(s)) if s == "None" => None,
+    Some(f) if !matches!(f, Expr::Identifier(s) if s == "Automatic") => {
+      Some(LocatorSetter {
+        setter: crate::syntax::expr_to_source_form(f),
+        target,
+        explicit: true,
+      })
+    }
+    _ => {
+      let mut base = &dargs[0];
+      while let Expr::Part { expr, .. } = base {
+        base = expr;
+      }
+      matches!(base, Expr::Identifier(_)).then(|| LocatorSetter {
+        setter: format!("({target} = #1) & "),
+        target,
+        explicit: false,
+      })
+    }
   }
-  Some((
-    crate::syntax::expr_to_source_form(setter),
-    crate::syntax::expr_to_source_form(&dargs[0]),
-  ))
+}
+
+/// The appearance a `Locator` asks for, as its second argument
+/// (`Locator[pos, g]`) or as an `Appearance -> g` option; `None` for the
+/// default marker.
+fn locator_appearance(args: &[Expr]) -> Option<&Expr> {
+  args
+    .get(1)
+    .filter(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .or_else(|| option_value(&args[1..], "Appearance"))
+    .filter(|a| !matches!(a, Expr::Identifier(s) if s == "Automatic"))
+}
+
+/// Marks the rectangle standing in for an invisible locator's marker.
+const LOCATOR_GRAB_AREA: &str = "class=\"woxi-locator-grab\"";
+
+/// The transparent rectangles, one per point, by which the invisible
+/// `Locator[pos, None]` can still be dragged: as large as its `ImageSize`,
+/// or as the default marker without one.
+fn locator_grab_areas(args: &[Expr]) -> Vec<LocatorMark> {
+  if !matches!(locator_appearance(args),
+    Some(Expr::Identifier(s)) if s == "None")
+  {
+    return Vec::new();
+  }
+  let default = DEFAULT_LOCATOR_MARKER_SIZE;
+  let (w, h) = match option_value(&args[1..], "ImageSize") {
+    Some(Expr::List(wh)) if wh.len() == 2 => (
+      expr_to_f64(&wh[0]).unwrap_or(default),
+      expr_to_f64(&wh[1]).unwrap_or(default),
+    ),
+    Some(size) => {
+      let size = expr_to_f64(size).unwrap_or(default);
+      (size, size)
+    }
+    None => (default, default),
+  };
+  if w <= 0.0 || h <= 0.0 {
+    return Vec::new();
+  }
+  locator_points(&args[0])
+    .into_iter()
+    .map(|(x, y)| LocatorMark::Picture {
+      x,
+      y,
+      svg: format!(
+        "<svg width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\">\
+         <rect {LOCATOR_GRAB_AREA} width=\"{w}\" height=\"{h}\" fill=\"#000\" fill-opacity=\"0\"/></svg>"
+      ),
+      w,
+      h,
+    })
+    .collect()
+}
+
+/// The current points of a `Locator`'s position (a point or a list of
+/// points, possibly held in a `Dynamic`).
+fn locator_points(pos: &Expr) -> Vec<(f64, f64)> {
+  let pos_expr = match pos {
+    Expr::FunctionCall { name, args: dargs }
+      if name == "Dynamic" && !dargs.is_empty() =>
+    {
+      &dargs[0]
+    }
+    other => other,
+  };
+  // Anything a computed position rendered is no output of its own.
+  let captured = crate::captured_graphics_count();
+  let evaluated = crate::evaluator::evaluate_expr_to_expr(pos_expr)
+    .unwrap_or_else(|_| pos_expr.clone());
+  crate::truncate_captured_graphics(captured);
+  match expr_to_point(&evaluated) {
+    Some(p) => vec![p],
+    None => expr_to_point_list(&evaluated).unwrap_or_default(),
+  }
 }
 
 /// One marker a `Locator` draws (see [`locator_markers`]).
@@ -14801,43 +14917,25 @@ pub(crate) enum LocatorMark {
 /// The markers `Locator[pos, appearance]` draws: one per point at `pos` (a
 /// point or a list of points), each the appearance graphic at its own size,
 /// the appearance expression inset at the point, or Wolfram's default
-/// crosshair, and none for `Appearance -> None`. Shared by `Graphics` and
+/// crosshair, and none for `Appearance -> None` (given as an option or as
+/// the second argument). Shared by `Graphics` and
 /// plot overlays (`Epilog`).
 pub(crate) fn locator_markers(args: &[Expr]) -> Vec<LocatorMark> {
   let mut markers = Vec::new();
   if args.is_empty() {
     return markers;
   }
-  let pos_expr = match &args[0] {
-    Expr::FunctionCall { name, args: dargs }
-      if name == "Dynamic" && !dargs.is_empty() =>
-    {
-      &dargs[0]
-    }
-    other => other,
-  };
-  let captured = crate::captured_graphics_count();
-  let evaluated = crate::evaluator::evaluate_expr_to_expr(pos_expr)
-    .unwrap_or_else(|_| pos_expr.clone());
-  let points: Vec<(f64, f64)> = if let Some(p) = expr_to_point(&evaluated) {
-    vec![p]
-  } else {
-    expr_to_point_list(&evaluated).unwrap_or_default()
-  };
+  let points = locator_points(&args[0]);
   if points.is_empty() {
-    crate::truncate_captured_graphics(captured);
     return markers;
   }
 
   // The appearance graphic, pre-rendered at its own ImageSize. `Automatic`
   // (or no appearance) uses the default crosshair marker; `None` hides the
   // marker entirely.
-  let appearance = args
-    .get(1)
-    .filter(|a| !matches!(a, Expr::Identifier(s) if s == "Automatic"));
+  let appearance = locator_appearance(args);
   if appearance.is_some_and(|a| matches!(a, Expr::Identifier(s) if s == "None"))
   {
-    crate::truncate_captured_graphics(captured);
     return markers;
   }
   // An appearance graphic of zero width has no extent, so it marks
@@ -14846,9 +14944,9 @@ pub(crate) fn locator_markers(args: &[Expr]) -> Vec<LocatorMark> {
     && name == "Graphics"
     && crate::functions::field_plot::image_size_is_zero_width(gargs, 1)
   {
-    crate::truncate_captured_graphics(captured);
     return markers;
   }
+  let captured = crate::captured_graphics_count();
   // The appearance as a picture pre-rendered at its own ImageSize, or (for
   // a string, a styled glyph, …) as the expression to inset at each point.
   enum Appearance {
@@ -14883,9 +14981,8 @@ pub(crate) fn locator_markers(args: &[Expr]) -> Vec<LocatorMark> {
     }
     None
   });
-  // Sub-evaluations may have rendered graphics (the appearance itself, or
-  // anything a Dynamic position computed); those are embedded here, not
-  // standalone outputs.
+  // Rendering the appearance may have captured graphics; those are embedded
+  // here, not standalone outputs.
   crate::truncate_captured_graphics(captured);
 
   for (x, y) in points {
@@ -14919,12 +15016,15 @@ pub(crate) fn locator_markers(args: &[Expr]) -> Vec<LocatorMark> {
   markers
 }
 
+/// The width and height of the default Locator marker, in pixels.
+const DEFAULT_LOCATOR_MARKER_SIZE: f64 = 16.0;
+
 /// Wolfram's default Locator appearance: a dark ring with a translucent
 /// gray face, crossed by hairline ticks that reach past the ring on all
 /// four sides and stop short of the center, leaving the point itself
 /// visible. The glyph is symmetric about its center, which marks the point.
 fn default_locator_marker_svg() -> (String, f64) {
-  let size = 16.0;
+  let size = DEFAULT_LOCATOR_MARKER_SIZE;
   let c = size / 2.0;
   let gap = 1.5;
   let ticks = format!(
@@ -15029,9 +15129,11 @@ fn primitive_bbox(prim: &Primitive) -> BBox {
       bb.include_point(*cx, *cy);
     }
     // A marker is a screen-space icon: only its anchor point occupies data
-    // space.
-    Primitive::MarkerPrim { x, y, .. } => {
-      bb.include_point(*x, *y);
+    // space. The grab area of an invisible locator draws nothing.
+    Primitive::MarkerPrim { x, y, svg, .. } => {
+      if !svg.contains(LOCATOR_GRAB_AREA) {
+        bb.include_point(*x, *y);
+      }
     }
     Primitive::DiskSector {
       cx,
@@ -52224,8 +52326,10 @@ pub fn with_mouse_events_marker(
   out
 }
 
-/// Prefix of the `id` on the group around the marker of a
-/// `Locator[Dynamic[pos, setter], …]` drawn in a `Graphics`. The rest of the
+/// Prefix of the `id` on the group around the marker (or the transparent
+/// grab area, when it is invisible) of a `Locator[Dynamic[pos, setter], …]`
+/// drawn in a `Graphics`; a plain `Dynamic[pos]` gets a setter that assigns
+/// `pos`. The rest of the
 /// id is the hex-encoded text `setter`, `pos` and `a b c d` on three lines:
 /// the InputForm of the setter function and of the `Dynamic`'s first
 /// argument, and the map `x = a + b gx`, `y = c + d gy` from graphics to the

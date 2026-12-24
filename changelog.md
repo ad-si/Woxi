@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `Locator[Dynamic[pos], …]` drawn in a picture can be dragged on the
+    picture in Woxi Studio without a setter function, and also when it is
+    invisible (`None` or `Appearance -> None`), by an area of its
+    `ImageSize`. Its options are no longer drawn as text when they directly
+    follow the position.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
