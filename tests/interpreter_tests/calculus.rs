@@ -33423,6 +33423,28 @@ mod nintegrate_box_cubature {
     );
   }
 
+  // A constant coefficient that is no number (`Sqrt[2]`) keeps the
+  // boundary a quadric: the ellipsoid's volume is 4 Pi/(3 Sqrt[3 Sqrt[2]]).
+  #[test]
+  fn quadric_region_with_irrational_coefficient() {
+    assert_rel(
+      "NIntegrate[Boole[x^2 + Sqrt[2] y^2 + 3 z^2 < 1], \
+       {x, -1, 1}, {y, -1, 1}, {z, -1, 1}]",
+      2.033_623_177_832_027,
+      1e-8,
+    );
+  }
+
+  // A cubic boundary is no quadric; its crossings are still found.
+  #[test]
+  fn cubic_region_boundary() {
+    assert_rel(
+      "NIntegrate[Boole[x^3 < y], {x, -1, 1}, {y, -1, 1}]",
+      2.0,
+      1e-8,
+    );
+  }
+
   // A factor times `Boole[cond]` is integrated over the pieces where the
   // condition holds; quadrature across the jumps took up to a minute and
   // came out wrong (`x^2 Boole[x^2 + y^2 < 1]` was 0.7742, not Pi/4). The
