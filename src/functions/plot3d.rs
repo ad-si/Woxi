@@ -206,6 +206,22 @@ impl Default for Camera {
   }
 }
 
+/// Whether a projected triangle covers no area: a face seen exactly
+/// edge-on (the line of sight lies in its plane) collapses onto a line.
+/// Its fill paints nothing, and the seam hairline it would get otherwise
+/// draws that line across whatever lies behind it, so it is left out;
+/// only its outline edges, if any, are drawn.
+pub(crate) fn is_edge_on(corners: [(f64, f64); 3]) -> bool {
+  let [(ax, ay), (bx, by), (cx, cy)] = corners;
+  let twice_area = ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)).abs();
+  let longest = [(ax - bx, ay - by), (bx - cx, by - cy), (cx - ax, cy - ay)]
+    .iter()
+    .map(|(dx, dy)| dx.hypot(*dy))
+    .fold(0.0_f64, f64::max);
+  // The triangle's least height, in pixels.
+  longest == 0.0 || twice_area / longest < 1e-6
+}
+
 /// The outline of a projected triangle's fill, widened by a band of
 /// `overlap` pixels across internal cuts (`boundary[i] == false`), so
 /// neighboring pieces of one surface overlap and no anti-aliasing seam
@@ -25133,7 +25149,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             "<path d=\"{}\" fill=\"{paint}\" stroke=\"{seam_stroke}\" stroke-width=\"0.5\"{opacity_attr}/>\n",
             d.join(" ")
           ));
-        } else if tri.opacity > 0.0 {
+        } else if tri.opacity > 0.0
+          && !is_edge_on([(x0, y0), (x1, y1), (x2, y2)])
+        {
           let corners = [(x0, y0), (x1, y1), (x2, y2)];
           // An opaque triangle reaches a little across the internal cuts
           // it shares with its neighbors (the diagonal of a quad face, the
