@@ -8013,6 +8013,33 @@ pub fn find_postman_tour_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     rank.entry(expr_to_string(v)).or_insert(i);
   }
 
+  // No tour takes every arc of a digraph that is not strongly connected;
+  // one with as many arcs in as out everywhere has an Eulerian cycle.
+  if let Some((n, arcs)) = directed_arcs(&args[0]) {
+    let reaches_all = |forward: bool| {
+      let mut seen = vec![false; n];
+      seen[0] = true;
+      let mut stack = vec![0];
+      while let Some(v) = stack.pop() {
+        for &(a, b) in &arcs {
+          let (from, to) = if forward { (a, b) } else { (b, a) };
+          if from == v && !std::mem::replace(&mut seen[to], true) {
+            stack.push(to);
+          }
+        }
+      }
+      seen.into_iter().all(|s| s)
+    };
+    if !reaches_all(true) || !reaches_all(false) {
+      return Ok(empty);
+    }
+    let cycle = find_eulerian_cycle_ast(args)?;
+    return match &cycle {
+      Expr::List(tours) if !tours.is_empty() => Ok(cycle),
+      _ => unevaluated(),
+    };
+  }
+
   // Undirected edges only; a directed edge defers to the symbolic form.
   let mut edges: Vec<(usize, usize)> = Vec::new();
   for e in &raw_edges {
@@ -10097,6 +10124,14 @@ fn weighted_adjacency_graph_core(
     unevaluated(args)
   };
   let (vertices, matrix) = match args {
+    [Expr::List(m)]
+      if m.is_empty()
+        || !m.iter().all(
+          |r| matches!(r, Expr::List(cells) if cells.len() == m.len()),
+        ) =>
+    {
+      return matsq(1);
+    }
     [Expr::List(m)] => (None, m),
     [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m),
     // A matrix followed by anything else is not this function's form.
@@ -10923,12 +10958,12 @@ pub fn k_core_components_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let call_str = || {
     crate::syntax::format_expr(&unevaluated(), crate::syntax::ExprForm::Output)
   };
-  let (vertices, edge_exprs) = match &args[0] {
+  let vertices = match &args[0] {
     Expr::FunctionCall {
       name: gname,
       args: gargs,
     } if gname == "Graph" && gargs.len() >= 2 => match (&gargs[0], &gargs[1]) {
-      (Expr::List(v), Expr::List(e)) => (v, e),
+      (Expr::List(v), Expr::List(_)) => v,
       _ => return Ok(unevaluated()),
     },
     _ => return Ok(unevaluated()),
@@ -10956,29 +10991,26 @@ pub fn k_core_components_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let vkeys: Vec<String> = vertices.iter().map(expr_to_string).collect();
   let n = vkeys.len();
-  // Underlying simple graph: dedup edges, drop self-loops
+  let Some((_, pairs)) = parse_graph_pairs(&args[0]) else {
+    return Ok(unevaluated());
+  };
+  // Underlying simple graph: dedup edges, drop self-loops. The degree that
+  // counts is the one in it, or the number of arcs in or out.
   let mut adj: Vec<std::collections::BTreeSet<usize>> =
     vec![std::collections::BTreeSet::default(); n];
-  for e in edge_exprs {
-    if let Expr::FunctionCall {
-      name: ename,
-      args: eargs,
-    } = e
-      && ename == "UndirectedEdge"
-      && eargs.len() == 2
-    {
-      let a = vkeys.iter().position(|v| *v == expr_to_string(&eargs[0]));
-      let b = vkeys.iter().position(|v| *v == expr_to_string(&eargs[1]));
-      if let (Some(a), Some(b)) = (a, b) {
-        if a != b {
-          adj[a].insert(b);
-          adj[b].insert(a);
-        }
-      } else {
-        return Ok(unevaluated());
-      }
-    } else {
-      return Ok(unevaluated());
+  let mut counted = adj.clone();
+  let direction = args.get(2).map(expr_to_string);
+  for (a, b, directed) in pairs {
+    if a == b {
+      continue;
+    }
+    adj[a].insert(b);
+    adj[b].insert(a);
+    if !directed || direction.as_deref() != Some("\"In\"") {
+      counted[a].insert(b);
+    }
+    if !directed || direction.as_deref() != Some("\"Out\"") {
+      counted[b].insert(a);
     }
   }
 
@@ -10989,7 +11021,7 @@ pub fn k_core_components_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let mut changed = false;
       for v in 0..n {
         if alive[v]
-          && (adj[v].iter().filter(|&&u| alive[u]).count() as i128) < k
+          && (counted[v].iter().filter(|&&u| alive[u]).count() as i128) < k
         {
           alive[v] = false;
           changed = true;
@@ -11087,6 +11119,31 @@ fn bron_kerbosch(
 
 pub fn find_clique_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("FindClique", args);
+  // In a digraph, arcs both ways make two vertices adjacent.
+  if let Some((_, arcs)) = args.first().and_then(directed_arcs)
+    && let Some((vertices, _, _)) = graph_parts(&args[0])
+  {
+    let mutual: Vec<Expr> = arcs
+      .iter()
+      .filter(|&&(a, b)| a < b && arcs.contains(&(b, a)))
+      .map(|&(a, b)| {
+        call(
+          "UndirectedEdge",
+          vec![vertices[a].clone(), vertices[b].clone()],
+        )
+      })
+      .collect();
+    let mut undirected = args.to_vec();
+    undirected[0] = call(
+      "Graph",
+      vec![Expr::List(vertices.into()), Expr::List(mutual.into())],
+    );
+    let result = find_clique_ast(&undirected)?;
+    return Ok(match result {
+      Expr::List(_) => result,
+      _ => unevaluated(),
+    });
+  }
   let call_str = || {
     crate::syntax::format_expr(&unevaluated(), crate::syntax::ExprForm::Output)
   };
@@ -11842,6 +11899,27 @@ pub fn line_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     },
     _ => return Ok(unevaluated()),
   };
+  // The arcs of a digraph follow one another where one ends in the start of
+  // the next.
+  if let Some((_, pairs)) = parse_graph_pairs(&args[0])
+    && !pairs.is_empty()
+    && pairs.iter().all(|&(_, _, directed)| directed)
+  {
+    let number = |i: usize| Expr::Integer(i as i128 + 1);
+    let mut edges = Vec::new();
+    for (i, first) in pairs.iter().enumerate() {
+      for (j, second) in pairs.iter().enumerate() {
+        if i != j && first.1 == second.0 {
+          edges.push(call("DirectedEdge", vec![number(i), number(j)]));
+        }
+      }
+    }
+    let vertices: Vec<Expr> = (0..pairs.len()).map(number).collect();
+    return Ok(call(
+      "Graph",
+      vec![Expr::List(vertices.into()), Expr::List(edges.into())],
+    ));
+  }
   let mut endpoints: Vec<(String, String)> = Vec::new();
   for e in edge_exprs {
     if let Expr::FunctionCall {
@@ -12103,7 +12181,7 @@ pub(crate) fn parse_graph_pairs(
     if let Expr::FunctionCall {
       name: ename,
       args: eargs,
-    } = e
+    } = fc_unwrap_edge(e)
       && (ename == "UndirectedEdge" || ename == "DirectedEdge")
       && eargs.len() == 2
     {
@@ -12811,51 +12889,124 @@ fn make_rational(num: i128, den: i128) -> Expr {
 /// self-loops). Returns `None` unless every edge is directed and the graph has
 /// at least two vertices.
 fn directed_graph_density(expr: &Expr) -> Option<Expr> {
-  let (vertices, edge_exprs) = match expr {
-    Expr::FunctionCall { name, args } if name == "Graph" && args.len() >= 2 => {
-      match (&args[0], &args[1]) {
-        (Expr::List(v), Expr::List(e)) => (v, e),
-        _ => return None,
-      }
-    }
-    _ => return None,
-  };
-  let n = vertices.len();
+  let (n, arcs) = directed_arcs(expr)?;
   if n <= 1 {
     return None;
   }
-  let index: std::collections::HashMap<String, usize> = vertices
-    .iter()
-    .enumerate()
-    .map(|(i, v)| (expr_to_string(v), i))
+  let possible = (n as i128) * (n as i128 - 1);
+  crate::evaluator::evaluate_expr_to_expr(&make_rational(
+    arcs.len() as i128,
+    possible,
+  ))
+  .ok()
+}
+
+/// The vertex count of a graph whose every edge is directed and its arcs as
+/// sorted, distinct index pairs without self-loops. `None` for other graphs
+/// and for one without edges.
+fn directed_arcs(
+  expr: &Expr,
+) -> Option<(usize, std::collections::BTreeSet<(usize, usize)>)> {
+  let (n, pairs) = parse_graph_pairs(expr)?;
+  if pairs.is_empty() || !pairs.iter().all(|&(_, _, directed)| directed) {
+    return None;
+  }
+  let arcs = pairs.iter().filter(|p| p.0 != p.1).map(|p| (p.0, p.1));
+  Some((n, arcs.collect()))
+}
+
+/// The digraph on the vertices of `graph` with the given arcs.
+fn digraph_on(
+  graph: &Expr,
+  arcs: impl IntoIterator<Item = (usize, usize)>,
+) -> Option<Expr> {
+  let (vertices, _, _) = graph_parts(graph)?;
+  let edges: Vec<Expr> = arcs
+    .into_iter()
+    .map(|(a, b)| {
+      call(
+        "DirectedEdge",
+        vec![vertices[a].clone(), vertices[b].clone()],
+      )
+    })
     .collect();
-  let mut edges: std::collections::HashSet<(usize, usize)> =
-    std::collections::HashSet::new();
-  for e in edge_exprs {
-    let Expr::FunctionCall { name, args } = e else {
-      return None;
-    };
-    if name != "DirectedEdge" || args.len() != 2 {
-      return None; // undirected/mixed handled by the caller
-    }
-    let (Some(&a), Some(&b)) = (
-      index.get(&expr_to_string(&args[0])),
-      index.get(&expr_to_string(&args[1])),
-    ) else {
-      return None;
-    };
-    if a != b {
-      edges.insert((a, b));
+  Some(call(
+    "Graph",
+    vec![Expr::List(vertices.into()), Expr::List(edges.into())],
+  ))
+}
+
+/// GraphComplement of a digraph: the arcs it lacks, each direction on its
+/// own.
+pub fn directed_graph_complement(graph: &Expr) -> Option<Expr> {
+  let (n, arcs) = directed_arcs(graph)?;
+  let missing = (0..n)
+    .flat_map(|a| (0..n).map(move |b| (a, b)))
+    .filter(|arc| arc.0 != arc.1 && !arcs.contains(arc));
+  digraph_on(graph, missing)
+}
+
+/// GraphPower of a digraph: an arc to every other vertex that at most `k`
+/// arcs lead to.
+pub fn directed_graph_power(graph: &Expr, k: i128) -> Option<Expr> {
+  let (n, arcs) = directed_arcs(graph)?;
+  let mut successors = vec![Vec::new(); n];
+  for &(a, b) in &arcs {
+    successors[a].push(b);
+  }
+  let mut power = std::collections::BTreeSet::new();
+  for start in 0..n {
+    let mut seen = vec![false; n];
+    seen[start] = true;
+    let mut layer = vec![start];
+    let mut steps = 0;
+    while !layer.is_empty() && steps < k {
+      steps += 1;
+      let mut next = Vec::new();
+      for &v in &layer {
+        for &w in &successors[v] {
+          if !std::mem::replace(&mut seen[w], true) {
+            power.insert((start, w));
+            next.push(w);
+          }
+        }
+      }
+      layer = next;
     }
   }
-  let m = edges.len() as i128;
-  Some(
-    crate::evaluator::evaluate_expr_to_expr(&make_rational(
-      m,
-      (n as i128) * (n as i128 - 1),
-    ))
-    .unwrap_or_else(|_| Expr::Integer(0)),
-  )
+  digraph_on(graph, power)
+}
+
+/// An edge as the graph set operations compare it: its two directions
+/// differ, and so do a directed and an undirected edge, while the ends of an
+/// undirected one have no order.
+pub fn edge_identity(edge: &Expr) -> Option<(bool, String, String)> {
+  let Expr::FunctionCall { name, args } = edge else {
+    return None;
+  };
+  let [a, b] = &args[..] else {
+    return None;
+  };
+  let (a, b) = (expr_to_string(a), expr_to_string(b));
+  Some(if name == "DirectedEdge" {
+    (true, a, b)
+  } else if a <= b {
+    (false, a, b)
+  } else {
+    (false, b, a)
+  })
+}
+
+/// The graph set operations list the edges in canonical order as soon as
+/// one of them is directed.
+pub fn order_mixed_edges(edges: &mut [Expr]) {
+  let directed = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "DirectedEdge");
+  if edges.iter().any(directed) {
+    crate::functions::list_helpers_ast::stable_sort_by(
+      edges,
+      crate::functions::list_helpers_ast::canonical_cmp,
+    );
+  }
 }
 
 /// GlobalClusteringCoefficient for a graph containing directed edges: the
@@ -13415,6 +13566,33 @@ pub fn graph_accessor_ast(
   }
 }
 
+/// GraphAssortativity of a digraph: the correlation between the out-degrees
+/// of the tail and the head over all arcs.
+fn directed_assortativity(
+  graph: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let (n, arcs) = directed_arcs(graph)?;
+  let mut degree = vec![0i128; n];
+  for &(a, _) in &arcs {
+    degree[a] += 1;
+  }
+  let m = arcs.len() as i128;
+  let sum = |f: &dyn Fn(i128, i128) -> i128| -> i128 {
+    arcs.iter().map(|&(a, b)| f(degree[a], degree[b])).sum()
+  };
+  let (sx, sy) = (sum(&|x, _| x), sum(&|_, y| y));
+  let covariance = m * sum(&|x, y| x * y) - sx * sy;
+  let variances =
+    (m * sum(&|x, _| x * x) - sx * sx) * (m * sum(&|_, y| y * y) - sy * sy);
+  if variances == 0 {
+    return Some(Ok(Expr::Integer(0)));
+  }
+  Some(crate::evaluator::evaluate_expr_to_expr(&div(
+    Expr::Integer(covariance),
+    call("Sqrt", vec![Expr::Integer(variances)]),
+  )))
+}
+
 /// GraphAssortativity[g] — Newman's degree assortativity coefficient as an
 /// exact rational: the Pearson correlation of the endpoint degrees over
 /// all edges (both orientations). Regular and edgeless graphs give 0;
@@ -13424,7 +13602,8 @@ pub fn graph_assortativity_ast(
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("GraphAssortativity", args);
   let Some((n, pairs)) = parse_undirected_graph_pairs(&args[0]) else {
-    return Ok(unevaluated());
+    return directed_assortativity(&args[0])
+      .unwrap_or_else(|| Ok(unevaluated()));
   };
   let mut simple: Vec<(usize, usize)> = pairs
     .iter()

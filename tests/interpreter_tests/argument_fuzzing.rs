@@ -1,0 +1,9839 @@
+use super::*;
+
+// Expectations are the InputForm of wolframscript.
+fn check(cases: &[(&str, &str)]) {
+  for (code, expected) in cases {
+    let input_form = format!("ToString[{code}, InputForm]");
+    assert_eq!(interpret(&input_form).unwrap(), *expected, "{code}");
+  }
+}
+
+fn check_messages(cases: &[(&str, &str)]) {
+  for (code, message) in cases {
+    clear_state();
+    interpret(code).unwrap();
+    let messages = woxi::get_captured_messages_raw();
+    assert!(
+      messages.iter().any(|m| m.contains(message)),
+      "{code}: {messages:?}"
+    );
+  }
+}
+
+#[test]
+fn sequence_functions() {
+  check(&[
+    ("SequenceCases[{1,2,3},_List]", "{{1, 2, 3}}"),
+    ("SequenceCases[{1,2,a,3,4},{__Integer}]", "{{1, 2}, {3, 4}}"),
+    (
+      "SequenceCases[{1,2,a,3,4},x:{__Integer}:>Total[x]]",
+      "{3, 7}",
+    ),
+    ("SequenceCases[{1,2,3},x_->f[x]]", "{f[{1, 2, 3}]}"),
+    ("SequenceCases[{1,2,3},x_?(Length[#]==2&)]", "{{1, 2}}"),
+    ("SequenceCases[{1,2,3,4},{_}|{_,_}]", "{{1, 2}, {3, 4}}"),
+    ("SequenceCases[{1,2,3,4},{1,2}|{3}]", "{{1, 2}, {3}}"),
+    ("SequenceCases[{1,2,3,4},x:{_,_}/;Total[x]>3]", "{{2, 3}}"),
+    ("SequenceCases[{1,2,3},Except[{_,_,_}]]", "{{1, 2}, {3}}"),
+    (
+      "SequenceCases[{1,2,3},_List,Overlaps->True]",
+      "{{1, 2, 3}, {2, 3}, {3}, {}}",
+    ),
+    (
+      "SequenceCases[{1,2,3},_List,Overlaps->All]",
+      "{{1, 2, 3}, {1, 2}, {1}, {}, {2, 3}, {2}, {}, {3}, {}, {}}",
+    ),
+    ("SequenceCases[{},_List]", "{{}}"),
+    ("SequenceCases[{1,2},_Integer]", "{}"),
+    ("SequenceCases[{1,2},f[x_]]", "{}"),
+    ("SequenceCases[{1,2},{x_,y_}->x+y]", "{3}"),
+    ("SequenceCount[{1,2,3},_List]", "1"),
+    ("SequenceCount[{1,2,a,3},{__Integer}]", "2"),
+    (
+      "SequencePosition[{1,2,3},_List]",
+      "{{1, 3}, {2, 3}, {3, 3}, {4, 3}}",
+    ),
+    (
+      "SequencePosition[{1,2,a,3},{__Integer}]",
+      "{{1, 2}, {2, 2}, {4, 4}}",
+    ),
+    ("SequenceSplit[{1,2,a,3},{_Symbol}]", "{{1, 2}, {3}}"),
+    ("SequenceSplit[{1,2,a,3},x_]", "{}"),
+    (
+      "SequenceReplace[{1,2,a,3},x:{__Integer}:>Total[x]]",
+      "{3, a, 3}",
+    ),
+    ("SequenceReplace[{1,2,3},x_->1]", "{1}"),
+    ("SequenceReplace[{1,2,3},_Integer->1]", "{1, 2, 3}"),
+    ("SequenceCases[{1,2},{1}|{2}]", "{{1}, {2}}"),
+    (
+      "SequenceCases[{1,2},{___},Overlaps->True]",
+      "{{1, 2}, {2}, {}}",
+    ),
+    (
+      "SequenceCases[{1,2},{___},Overlaps->All]",
+      "{{1, 2}, {1}, {}, {2}, {}, {}}",
+    ),
+    ("SequenceCases[{1,2},{___}]", "{{1, 2}}"),
+    ("SequenceCases[{1,2,a,3},{___Integer}]", "{{1, 2}, {3}}"),
+    (
+      "SequenceCases[{1,2,a,3},{___Integer},Overlaps->True]",
+      "{{1, 2}, {2}, {}, {3}, {}}",
+    ),
+    ("SequenceCases[{a,b},{___Integer}]", "{{}, {}, {}}"),
+    ("SequenceCases[{a,b},{}]", "{}"),
+    ("SequenceCases[{a,b},{}|{b}]", "{{}, {b}}"),
+    ("SequenceCases[{},{___}]", "{{}}"),
+    ("SequenceCases[{},{}]", "{}"),
+    ("SequenceCount[{a,b},{___Integer}]", "3"),
+    ("SequenceCount[{a,b},{}]", "0"),
+    (
+      "SequencePosition[{a,b},{___Integer}]",
+      "{{1, 0}, {2, 1}, {3, 2}}",
+    ),
+    ("SequencePosition[{a,b},{}]", "{}"),
+    ("SequencePosition[{a,b},{___}]", "{{1, 2}, {2, 2}, {3, 2}}"),
+    ("SequencePosition[{a,b},{___},Overlaps->False]", "{{1, 2}}"),
+    ("SequencePosition[{a,b,c},{_,_}]", "{{1, 2}, {2, 3}}"),
+    ("SequencePosition[{a,b,c},{_,_},1]", "{{1, 2}}"),
+    (
+      "SequencePosition[{a,b,c},{__},Overlaps->All]",
+      "{{1, 3}, {1, 2}, {1, 1}, {2, 3}, {2, 2}, {3, 3}}",
+    ),
+    ("SequenceSplit[{a,b},{___Integer}]", "{{a}, {b}}"),
+    ("SequenceSplit[{a,1,b},{___Integer}]", "{{a}, {b}}"),
+    ("SequenceSplit[{a,1,b},{}]", "{{a, 1, b}}"),
+    ("SequenceSplit[{a,1,b},{_Integer}]", "{{a}, {b}}"),
+    ("SequenceSplit[{1,a,1},{_Integer}]", "{{a}}"),
+    (
+      "SequenceSplit[{1,a,1,1,b},{_Integer}->x]",
+      "{x, {a}, x, x, {b}}",
+    ),
+    (
+      "SequenceSplit[{1,a,1,b,1,c},{_Integer},2]",
+      "{{a}, {b, 1, c}}",
+    ),
+    (
+      "SequenceSplit[{1,a,2,b},{{1}->x,{2}->y}]",
+      "{x, {a}, y, {b}}",
+    ),
+    ("SequenceReplace[{a,1,b},{___Integer}->x]", "{a, x, b}"),
+    ("SequenceReplace[{a,1,b},{}->x]", "{a, 1, b}"),
+    ("SequenceReplace[{a,1,b,1},{1}->x,1]", "{a, x, b, 1}"),
+    ("SequenceReplace[{a,1,b,1},{{1}->x,{a}->y}]", "{y, x, b, x}"),
+    (
+      "SequenceReplace[{a,1,b},{1}->Sequence[p,q]]",
+      "{a, p, q, b}",
+    ),
+    ("SequenceReplace[{1,2,3,4},{x_,y_}/;x<y:>x+y]", "{3, 7}"),
+    ("SequenceCases[{1,2,3,4},{x_,y_}/;x>1:>x+y]", "{5}"),
+    ("SequenceCases[{1,2,3,4},{x_,y_}:>x+y/;x>1]", "{5}"),
+    (
+      "SequenceCases[{1,2,3,4,5},{x__}/;Length[{x}]==2,Overlaps->True]",
+      "{{1, 2}, {2, 3}, {3, 4}, {4, 5}}",
+    ),
+    (
+      "SequenceCases[{1,2,3,4,5},{x_,y_},2,Overlaps->True]",
+      "{{1, 2}, {2, 3}}",
+    ),
+    ("SequenceCases[{1,2,1,2},{1,x_}]", "{{1, 2}, {1, 2}}"),
+    ("SequenceCount[{1,2,1,2,1},{1,_,1}]", "1"),
+    ("SequenceCount[{1,2,1,2,1},{1,_,1},Overlaps->True]", "2"),
+    ("SequenceCases[{1,1.,1},{1}]", "{{1}, {1}}"),
+    ("SequenceCases[{1,2,3},Shortest[{__}]]", "{{1, 2, 3}}"),
+    ("SequenceCases[{1,2,3},{Shortest[x__]}]", "{{1}, {2}, {3}}"),
+    ("SequenceCases[{1,2,3},{{1}->a,{2,3}->b}]", "{}"),
+    ("SequenceCases[{1,2,3},{{1}->a,{x_}:>x^2}]", "{}"),
+    ("SequenceCases[{1,2,3},{x_}->Nothing]", "{}"),
+    (
+      "SequenceCases[{1,2,3},{x_}:>Sequence[x,x]]",
+      "{1, 1, 2, 2, 3, 3}",
+    ),
+    ("SequenceCases[{1,2,3},{_},0]", "{}"),
+    ("SequenceCount[{1,2},{1}|{2}]", "2"),
+    ("SequenceSplit[{1,2,3},{1}|{3}]", "{{2}}"),
+    ("SequenceSplit[{},{_}]", "{{}}"),
+    (
+      "SequenceSplit[{1,2,3},{x_}->Sequence[p,q]]",
+      "{p, q, p, q, p, q}",
+    ),
+    ("SequenceReplace[{1,2,3},{x_}->Nothing]", "{}"),
+    ("SequenceReplace[{1,2,3},{2}->Nothing]", "{1, 3}"),
+    ("SequenceReplace[{1,2,3},{1}|{3}->z]", "{z, 2, z}"),
+    ("SequenceCases[{{1,2},{3}},{{_,_}}]", "{{{1, 2}}}"),
+    ("SequenceCases[{1,2,3,4},{x_,y_?EvenQ}]", "{{1, 2}, {3, 4}}"),
+    ("SequenceCases[{1,1,2,2,2},{x_,x_}]", "{{1, 1}, {2, 2}}"),
+    (
+      "SequenceCases[{1,1,2,2,2},{Repeated[x_]}]",
+      "{{1, 1}, {2, 2, 2}}",
+    ),
+    (
+      "SequenceCases[{1,2,3,4,5,6},{a__,b_}/;b==a+1]",
+      "{{1, 2}, {3, 4}, {5, 6}}",
+    ),
+    ("SequenceCases[{1,2,3},{__}?(Total[#]<4&)]", "{{1, 2}, {3}}"),
+    (
+      "SequenceCases[{1,2,3,4},{x_,y_:0}:>{x,y}]",
+      "{{1, 2}, {3, 4}}",
+    ),
+    ("SequenceCases[{1,2},x_]", "{{1, 2}}"),
+    ("SequenceCases[{1,2},_List]", "{{1, 2}}"),
+    ("SequenceCases[{1,2},{x_}->x]", "{1, 2}"),
+  ]);
+}
+
+#[test]
+fn horner_form() {
+  check(&[
+    (
+      "HornerForm[0.5x^2+x/3+1/7,x]",
+      "0.14285714285714285 + (0.3333333333333333 + 0.5*x)*x",
+    ),
+    ("HornerForm[0.5x^2+Pi x,x]", "(Pi + 0.5*x)*x"),
+    ("HornerForm[0.5x^2+x+2,x]", "2 + (1 + 0.5*x)*x"),
+    ("HornerForm[0.5x^2+Sqrt[2] x,x]", "(Sqrt[2] + 0.5*x)*x"),
+    ("HornerForm[a x^2+b x+c]", "c + b*x + a*x^2"),
+    ("HornerForm[x y+x^2 y^2+x+y^2]", "y^2 + x*(1 + y + x*y^2)"),
+    ("HornerForm[x^2/2+x/3]", "(1/3 + x/2)*x"),
+    ("HornerForm[x^2/a+x/b,x]", "(x*(a + b*x))/(a*b)"),
+    ("HornerForm[x^2/a+x/b]", "(a*x + b*x^2)/(a*b)"),
+    ("HornerForm[(x^2+x)/a,x]", "(x*(1 + x))/a"),
+    ("HornerForm[(x+1)^3]", "1 + x*(3 + x*(3 + x))"),
+    ("HornerForm[1/(x^2+x+1)]", "(1 + x*(1 + x))^(-1)"),
+    ("HornerForm[1/(x+1)^2]", "(1 + x*(2 + x))^(-1)"),
+    ("HornerForm[Sin[x] x^2+x Cos[x],x]", "x*(Cos[x] + x*Sin[x])"),
+    ("HornerForm[E^x+E^(2x)]", "E^x + E^(2*x)"),
+    ("HornerForm[Sqrt[x]+x+x^2]", "Sqrt[x]*(1 + Sqrt[x]*(1 + x))"),
+    ("HornerForm[x^(1/3)+x]", "(1 + x^(2/3))*x^(1/3)"),
+    ("HornerForm[Sqrt[2] x^2+x]", "x*(1 + Sqrt[2]*x)"),
+    ("HornerForm[Pi x^2+E x]", "x*(E + Pi*x)"),
+    ("HornerForm[x^2+2x+1,{y,x}]", "1 + x*(2 + x)"),
+    ("HornerForm[z^2+z+y^2+y]", "y*(1 + y) + z*(1 + z)"),
+    ("HornerForm[1.5x^2+x/2]", "x*(0.5 + 1.5*x)"),
+    ("HornerForm[x^2+I x]", "x*(I + x)"),
+    ("HornerForm[a==b,x]", "a == b"),
+    ("HornerForm[x^n+1]", "1 + x^n"),
+    ("HornerForm[\"abc\",x]", "\"abc\""),
+    ("HornerForm[x^2+x,x,x]", "x*(1 + x)"),
+    ("HornerForm[(1+x+x^2)/x^2,x]", "(1 + x*(1 + x))/x^2"),
+    ("HornerForm[1/x+x^2]", "(1 + x^3)/x"),
+    ("HornerForm[1/x+1/y,x]", "(x + y)/(x*y)"),
+    ("HornerForm[y/x+x^2 y^2+y,{x,y}]", "(y + x*(y + x^2*y^2))/x"),
+    ("HornerForm[Log[x]^2+Log[x],Log[x]]", "Log[x]*(1 + Log[x])"),
+    ("HornerForm[(x+y)^2]", "y^2 + x*(x + 2*y)"),
+    ("HornerForm[(x+y)^2,x+y]", "x^2 + 2*x*y + y^2"),
+    ("HornerForm[1/(x+1)+x,x]", "(1 + x*(1 + x))/(1 + x)"),
+    (
+      "HornerForm[x/(x^2+x+1)+1/y,x]",
+      "(1 + x*(1 + x + y))/(y + x*(y + x*y))",
+    ),
+    (
+      "HornerForm[(x^2+x)/(x^3+x^2+1)]",
+      "(x*(1 + x))/(1 + x^2*(1 + x))",
+    ),
+    ("HornerForm[Sin[x]+x^2+x,x]", "x*(1 + x) + Sin[x]"),
+    ("HornerForm[Sin[x]^2+Sin[x]+1]", "1 + Sin[x]*(1 + Sin[x])"),
+    ("HornerForm[Sqrt[x]+x]", "(1 + Sqrt[x])*Sqrt[x]"),
+    ("HornerForm[x^2+x,Sin[x]]", "x + x^2"),
+    ("HornerForm[x^2+x,\"a\"]", "x + x^2"),
+    ("HornerForm[x^2+x,{x,2}]", "x*(1 + x)"),
+    ("HornerForm[x y+x^2 y^2+1,{x,y}]", "1 + x*(y + x*y^2)"),
+    ("HornerForm[1/x,x]", "x^(-1)"),
+    ("HornerForm[x^(-2)+x^(-1)+3,x]", "(1 + x*(1 + 3*x))/x^2"),
+    ("HornerForm[5]", "5"),
+    ("HornerForm[True]", "True"),
+    ("HornerForm[a==b]", "a == b"),
+    ("HornerForm[x^2+x+1/2,x]", "1/2 + x*(1 + x)"),
+    ("HornerForm[1.5x^2+x,x]", "x*(1 + 1.5*x)"),
+    ("HornerForm[f[x]+x^3,x]", "x^3 + f[x]"),
+    ("HornerForm[f[x]^2+f[x],f[x]]", "f[x]*(1 + f[x])"),
+    ("HornerForm[\"abc\"]", "\"abc\""),
+    ("HornerForm[Sin[x]]", "Sin[x]"),
+    ("HornerForm[Sin[x],x]", "Sin[x]"),
+    ("HornerForm[1/x+x^2,x]", "(1 + x^3)/x"),
+  ]);
+}
+
+#[test]
+fn syntax_length() {
+  check(&[
+    ("SyntaxLength[\"1+\"]", "4"),
+    ("SyntaxLength[\"f[1,\"]", "6"),
+    ("SyntaxLength[\"a :\"]", "5"),
+    ("SyntaxLength[\"\\\"abc\"]", "4"),
+    ("SyntaxLength[\"(* a\"]", "4"),
+    ("SyntaxLength[\"a,b\"]", "1"),
+    ("SyntaxLength[\"f[x]]\"]", "4"),
+    ("SyntaxLength[\"x+*y\"]", "2"),
+    ("SyntaxLength[\"a;\"]", "2"),
+    ("SyntaxLength[\"\"]", "0"),
+    ("SyntaxLength[\"1 2 ]\"]", "4"),
+    ("SyntaxLength[\"{1,2,3}\"]", "7"),
+    ("SyntaxLength[\"a->\"]", "5"),
+    ("SyntaxLength[\"x=\"]", "4"),
+    ("SyntaxLength[\"@\"]", "0"),
+    ("SyntaxLength[\"f[x}\"]", "3"),
+    ("SyntaxLength[\"a//\"]", "5"),
+    ("SyntaxLength[\"{1,(2\"]", "7"),
+    ("SyntaxLength[\"a[[1\"]", "6"),
+    ("SyntaxLength[\"-\"]", "3"),
+    ("SyntaxLength[\"!\"]", "3"),
+    ("SyntaxLength[\"#&\"]", "2"),
+    ("SyntaxLength[\"x /.\"]", "6"),
+    ("SyntaxLength[\"1.5.2\"]", "5"),
+    ("SyntaxLength[\"x\"]", "1"),
+    ("SyntaxLength[\"a) b\"]", "1"),
+    ("SyntaxLength[\"a b)\"]", "3"),
+    ("SyntaxLength[\"a \\n b\"]", "5"),
+    ("SyntaxLength[\"a\\nb+\"]", "6"),
+  ]);
+}
+
+#[test]
+fn base_encodings() {
+  check(&[
+    (
+      "BaseEncode[StringToByteArray[\"hello\"],\"Base16\"]",
+      "\"68656C6C6F\"",
+    ),
+    (
+      "BaseEncode[StringToByteArray[\"hello\"],\"Base85ASCII\"]",
+      "\"BOu!rDZ\"",
+    ),
+    ("BaseEncode[ByteArray[{0,0,0,0}],\"Base85ASCII\"]", "\"z\""),
+    ("BaseEncode[ByteArray[{0,0}],\"Base85ASCII\"]", "\"!!!\""),
+    (
+      "Normal[BaseDecode[\"BOu!rDZ\",\"Base85ASCII\"]]",
+      "{104, 101, 108, 108, 111}",
+    ),
+    (
+      "Normal[BaseDecode[\"68656c\",\"Base16\"]]",
+      "{104, 101, 108}",
+    ),
+    (
+      "BaseEncode[ByteArray[\"aGVsbG8=\"],\"Base64\"]",
+      "\"aGVsbG8=\"",
+    ),
+    (
+      "BaseEncode[ByteArray[\"aGVsbG8=\"],\"Base16\"]",
+      "\"68656C6C6F\"",
+    ),
+    (
+      "BaseEncode[ByteArray[\"aGVsbG8=\"],\"Base85ASCII\"]",
+      "\"BOu!rDZ\"",
+    ),
+    (
+      "BaseDecode[\"68656C6C6F\",\"Base16\"]",
+      "ByteArray[\"aGVsbG8=\"]",
+    ),
+    (
+      "BaseDecode[\"BOu!rDZ\",\"Base85ASCII\"]",
+      "ByteArray[\"aGVsbG8=\"]",
+    ),
+    (
+      "BaseDecode[\"aGVsbG8=\",\"Base64\"]",
+      "ByteArray[\"aGVsbG8=\"]",
+    ),
+    ("BaseEncode[ByteArray[{}],\"Base16\"]", "\"\""),
+    (
+      "BaseEncode[ByteArray[{1,2,3,4,5,6}],\"Base85ASCII\"]",
+      "\"!<N?+\\\"U4\"",
+    ),
+  ]);
+}
+
+#[test]
+fn gaussian_prime_factors() {
+  check(&[
+    ("PrimeOmega[I]", "0"),
+    ("PrimeOmega[2+2I]", "3"),
+    ("PrimeOmega[3+I]", "2"),
+    ("PrimeNu[2+2I]", "1"),
+    ("PrimeNu[5+5I]", "3"),
+    ("PrimeOmega[6I]", "3"),
+    ("PrimeOmega[1/2]", "PrimeOmega[1/2]"),
+    ("PrimeOmega[12/5]", "PrimeOmega[12/5]"),
+    ("PrimeOmega[-12]", "3"),
+    ("PrimeOmega[0]", "PrimeOmega[0]"),
+    ("PrimeOmega[x]", "PrimeOmega[x]"),
+    ("PrimeNu[I]", "0"),
+    ("PrimeNu[5]", "1"),
+    ("PrimeNu[5,GaussianIntegers->True]", "2"),
+    ("PrimeOmega[5,GaussianIntegers->True]", "2"),
+  ]);
+}
+
+#[test]
+fn infinite_quantities() {
+  check(&[
+    ("QuantityMagnitude[-Infinity]", "-Infinity"),
+    ("QuantityUnit[Infinity]", "\"DimensionlessUnit\""),
+    ("QuantityMagnitude[ComplexInfinity]", "ComplexInfinity"),
+    (
+      "QuantityMagnitude[Indeterminate]",
+      "QuantityMagnitude[Indeterminate]",
+    ),
+    ("QuantityMagnitude[Infinity]", "Infinity"),
+    ("QuantityMagnitude[x]", "QuantityMagnitude[x]"),
+    ("QuantityMagnitude[\"abc\"]", "QuantityMagnitude[\"abc\"]"),
+    ("QuantityMagnitude[I]", "I"),
+    ("QuantityMagnitude[Pi]", "Pi"),
+    ("QuantityMagnitude[{1,x}]", "{1, QuantityMagnitude[x]}"),
+    ("QuantityMagnitude[2x]", "QuantityMagnitude[2*x]"),
+    ("QuantityMagnitude[Sqrt[2]]", "Sqrt[2]"),
+  ]);
+}
+
+#[test]
+fn sums_and_powers_in_a_product() {
+  check(&[
+    ("x^(1/3)*(1+x^(2/3))", "(1 + x^(2/3))*x^(1/3)"),
+    ("Sqrt[x]*(1+Sqrt[x])", "(1 + Sqrt[x])*Sqrt[x]"),
+    ("Sqrt[x]*(1+x)", "Sqrt[x]*(1 + x)"),
+    ("x^(1/3)*(1+x^(1/3))", "(1 + x^(1/3))*x^(1/3)"),
+    ("x^(1/3)*(1+x)", "x^(1/3)*(1 + x)"),
+    ("x^(2/3)*(1+x^(1/3))", "(1 + x^(1/3))*x^(2/3)"),
+    ("x*(1+x^2)", "x*(1 + x^2)"),
+    ("x^3*(1+x^2)", "x^3*(1 + x^2)"),
+    ("Sqrt[x]*(1+Sqrt[x]*(1+x))", "Sqrt[x]*(1 + Sqrt[x]*(1 + x))"),
+    ("x^(1/3)*(2+x^(5/3))", "x^(1/3)*(2 + x^(5/3))"),
+    ("x^a*(1+x^b)", "x^a*(1 + x^b)"),
+    ("x^(1/4)*(1+Sqrt[x])", "(1 + Sqrt[x])*x^(1/4)"),
+    ("x*(1+(2+I)*x)", "x*(1 + (2 + I)*x)"),
+    ("x*(1+2I*x)", "(1 + (2*I)*x)*x"),
+    ("x*(a+x/2)", "(a + x/2)*x"),
+    ("x^2*(a+x/2)", "(a + x/2)*x^2"),
+    ("x^2*(a+0.5*x)", "(a + 0.5*x)*x^2"),
+    ("Sqrt[x]*(a+0.5*x)", "(a + 0.5*x)*Sqrt[x]"),
+    ("Sqrt[x]*(a+x/2)", "(a + x/2)*Sqrt[x]"),
+    ("x*(a+x*y/2)", "x*(a + (x*y)/2)"),
+    ("y*(a+x*y/2)", "y*(a + (x*y)/2)"),
+    ("y*(a+0.5*x*y)", "y*(a + 0.5*x*y)"),
+    ("x^(1/3)*(a+b*Sqrt[x])", "(a + b*Sqrt[x])*x^(1/3)"),
+    ("x^(1/3)*(a+b*x^(3/2))", "x^(1/3)*(a + b*x^(3/2))"),
+    ("x^(1/3)*(a+Sqrt[x]/2)", "(a + Sqrt[x]/2)*x^(1/3)"),
+    ("x^(1/3)*(a+x^(3/2)/2)", "x^(1/3)*(a + x^(3/2)/2)"),
+    ("E^x*(1+0.5*E^x)", "E^x*(1 + 0.5*E^x)"),
+    ("E^x*(1+E^x/2)", "E^x*(1 + E^x/2)"),
+    ("Pi*(1+0.5*x)", "Pi*(1 + 0.5*x)"),
+    ("a*(b+0.5*(c+a))", "a*(b + 0.5*(a + c))"),
+    ("x^(1/4)*(1+x^(1/4))", "(1 + x^(1/4))*x^(1/4)"),
+    ("x^(1/4)*(1+x^(1/3))", "(1 + x^(1/3))*x^(1/4)"),
+    ("x^(1/4)*(1+x^(1/2))", "(1 + Sqrt[x])*x^(1/4)"),
+    ("x^(1/4)*(1+x^(2/3))", "(1 + x^(2/3))*x^(1/4)"),
+    ("x^(1/4)*(1+x^(1))", "x^(1/4)*(1 + x)"),
+    ("x^(1/4)*(1+x^(3/2))", "x^(1/4)*(1 + x^(3/2))"),
+    ("x^(1/4)*(1+x^(2))", "x^(1/4)*(1 + x^2)"),
+    ("x^(1/4)*(1+x^(5/2))", "x^(1/4)*(1 + x^(5/2))"),
+    ("x^(1/4)*(1+x^(-1))", "(1 + x^(-1))*x^(1/4)"),
+    ("x^(1/4)*(1+x^(-1/2))", "(1 + 1/Sqrt[x])*x^(1/4)"),
+    ("x^(1/4)*(1+x^(-2))", "(1 + x^(-2))*x^(1/4)"),
+    ("x^(1/3)*(1+x^(1/4))", "(1 + x^(1/4))*x^(1/3)"),
+    ("x^(1/3)*(1+x^(1/2))", "(1 + Sqrt[x])*x^(1/3)"),
+    ("x^(1/3)*(1+x^(1))", "x^(1/3)*(1 + x)"),
+    ("x^(1/3)*(1+x^(3/2))", "x^(1/3)*(1 + x^(3/2))"),
+    ("x^(1/3)*(1+x^(2))", "x^(1/3)*(1 + x^2)"),
+    ("x^(1/3)*(1+x^(5/2))", "x^(1/3)*(1 + x^(5/2))"),
+    ("x^(1/3)*(1+x^(-1))", "(1 + x^(-1))*x^(1/3)"),
+    ("x^(1/3)*(1+x^(-1/2))", "(1 + 1/Sqrt[x])*x^(1/3)"),
+    ("x^(1/3)*(1+x^(-2))", "(1 + x^(-2))*x^(1/3)"),
+    ("x^(1/2)*(1+x^(1/4))", "(1 + x^(1/4))*Sqrt[x]"),
+    ("x^(1/2)*(1+x^(1/3))", "(1 + x^(1/3))*Sqrt[x]"),
+    ("x^(1/2)*(1+x^(1/2))", "(1 + Sqrt[x])*Sqrt[x]"),
+    ("x^(1/2)*(1+x^(2/3))", "(1 + x^(2/3))*Sqrt[x]"),
+    ("x^(1/2)*(1+x^(1))", "Sqrt[x]*(1 + x)"),
+    ("x^(1/2)*(1+x^(3/2))", "Sqrt[x]*(1 + x^(3/2))"),
+    ("x^(1/2)*(1+x^(2))", "Sqrt[x]*(1 + x^2)"),
+    ("x^(1/2)*(1+x^(5/2))", "Sqrt[x]*(1 + x^(5/2))"),
+    ("x^(1/2)*(1+x^(-1))", "(1 + x^(-1))*Sqrt[x]"),
+    ("x^(1/2)*(1+x^(-1/2))", "(1 + 1/Sqrt[x])*Sqrt[x]"),
+    ("x^(1/2)*(1+x^(-2))", "(1 + x^(-2))*Sqrt[x]"),
+    ("x^(2/3)*(1+x^(1/4))", "(1 + x^(1/4))*x^(2/3)"),
+    ("x^(2/3)*(1+x^(1/2))", "(1 + Sqrt[x])*x^(2/3)"),
+    ("x^(2/3)*(1+x^(2/3))", "(1 + x^(2/3))*x^(2/3)"),
+    ("x^(2/3)*(1+x^(1))", "x^(2/3)*(1 + x)"),
+    ("x^(2/3)*(1+x^(3/2))", "x^(2/3)*(1 + x^(3/2))"),
+    ("x^(2/3)*(1+x^(2))", "x^(2/3)*(1 + x^2)"),
+    ("x^(2/3)*(1+x^(5/2))", "x^(2/3)*(1 + x^(5/2))"),
+    ("x^(2/3)*(1+x^(-1))", "(1 + x^(-1))*x^(2/3)"),
+    ("x^(2/3)*(1+x^(-1/2))", "(1 + 1/Sqrt[x])*x^(2/3)"),
+    ("x^(2/3)*(1+x^(-2))", "(1 + x^(-2))*x^(2/3)"),
+    ("x^(1)*(1+x^(1/4))", "(1 + x^(1/4))*x"),
+    ("x^(1)*(1+x^(1/3))", "(1 + x^(1/3))*x"),
+    ("x^(1)*(1+x^(1/2))", "(1 + Sqrt[x])*x"),
+    ("x^(1)*(1+x^(2/3))", "(1 + x^(2/3))*x"),
+    ("x^(1)*(1+x^(1))", "x*(1 + x)"),
+    ("x^(1)*(1+x^(3/2))", "x*(1 + x^(3/2))"),
+    ("x^(1)*(1+x^(2))", "x*(1 + x^2)"),
+    ("x^(1)*(1+x^(5/2))", "x*(1 + x^(5/2))"),
+    ("x^(1)*(1+x^(-1))", "(1 + x^(-1))*x"),
+    ("x^(1)*(1+x^(-1/2))", "(1 + 1/Sqrt[x])*x"),
+    ("x^(1)*(1+x^(-2))", "(1 + x^(-2))*x"),
+    ("x^(3/2)*(1+x^(1/4))", "(1 + x^(1/4))*x^(3/2)"),
+    ("x^(3/2)*(1+x^(1/3))", "(1 + x^(1/3))*x^(3/2)"),
+    ("x^(3/2)*(1+x^(1/2))", "(1 + Sqrt[x])*x^(3/2)"),
+    ("x^(3/2)*(1+x^(2/3))", "(1 + x^(2/3))*x^(3/2)"),
+    ("x^(3/2)*(1+x^(1))", "x^(3/2)*(1 + x)"),
+    ("x^(3/2)*(1+x^(3/2))", "x^(3/2)*(1 + x^(3/2))"),
+    ("x^(3/2)*(1+x^(2))", "x^(3/2)*(1 + x^2)"),
+    ("x^(3/2)*(1+x^(5/2))", "x^(3/2)*(1 + x^(5/2))"),
+    ("x^(3/2)*(1+x^(-1))", "(1 + x^(-1))*x^(3/2)"),
+    ("x^(3/2)*(1+x^(-1/2))", "(1 + 1/Sqrt[x])*x^(3/2)"),
+    ("x^(3/2)*(1+x^(-2))", "(1 + x^(-2))*x^(3/2)"),
+    ("x^(2)*(1+x^(1/4))", "(1 + x^(1/4))*x^2"),
+    ("x^(2)*(1+x^(1/3))", "(1 + x^(1/3))*x^2"),
+    ("x^(2)*(1+x^(1/2))", "(1 + Sqrt[x])*x^2"),
+    ("x^(2)*(1+x^(2/3))", "(1 + x^(2/3))*x^2"),
+    ("x^(2)*(1+x^(1))", "x^2*(1 + x)"),
+    ("x^(2)*(1+x^(3/2))", "x^2*(1 + x^(3/2))"),
+    ("x^(2)*(1+x^(2))", "x^2*(1 + x^2)"),
+    ("x^(2)*(1+x^(5/2))", "x^2*(1 + x^(5/2))"),
+    ("x^(2)*(1+x^(-1))", "(1 + x^(-1))*x^2"),
+    ("x^(2)*(1+x^(-1/2))", "(1 + 1/Sqrt[x])*x^2"),
+    ("x^(2)*(1+x^(-2))", "(1 + x^(-2))*x^2"),
+    ("x^(5/2)*(1+x^(1/4))", "(1 + x^(1/4))*x^(5/2)"),
+    ("x^(5/2)*(1+x^(1/3))", "(1 + x^(1/3))*x^(5/2)"),
+    ("x^(5/2)*(1+x^(1/2))", "(1 + Sqrt[x])*x^(5/2)"),
+    ("x^(5/2)*(1+x^(2/3))", "(1 + x^(2/3))*x^(5/2)"),
+    ("x^(5/2)*(1+x^(1))", "x^(5/2)*(1 + x)"),
+    ("x^(5/2)*(1+x^(3/2))", "x^(5/2)*(1 + x^(3/2))"),
+    ("x^(5/2)*(1+x^(2))", "x^(5/2)*(1 + x^2)"),
+    ("x^(5/2)*(1+x^(5/2))", "x^(5/2)*(1 + x^(5/2))"),
+    ("x^(5/2)*(1+x^(-1))", "(1 + x^(-1))*x^(5/2)"),
+    ("x^(5/2)*(1+x^(-1/2))", "(1 + 1/Sqrt[x])*x^(5/2)"),
+    ("x^(5/2)*(1+x^(-2))", "(1 + x^(-2))*x^(5/2)"),
+    ("x^(-1)*(1+x^(1/4))", "(1 + x^(1/4))/x"),
+    ("x^(-1)*(1+x^(1/3))", "(1 + x^(1/3))/x"),
+    ("x^(-1)*(1+x^(1/2))", "(1 + Sqrt[x])/x"),
+    ("x^(-1)*(1+x^(2/3))", "(1 + x^(2/3))/x"),
+    ("x^(-1)*(1+x^(1))", "(1 + x)/x"),
+    ("x^(-1)*(1+x^(3/2))", "(1 + x^(3/2))/x"),
+    ("x^(-1)*(1+x^(2))", "(1 + x^2)/x"),
+    ("x^(-1)*(1+x^(5/2))", "(1 + x^(5/2))/x"),
+    ("x^(-1)*(1+x^(-1))", "(1 + x^(-1))/x"),
+    ("x^(-1)*(1+x^(-1/2))", "(1 + 1/Sqrt[x])/x"),
+    ("x^(-1)*(1+x^(-2))", "(1 + x^(-2))/x"),
+    ("x^(-1/2)*(1+x^(1/4))", "(1 + x^(1/4))/Sqrt[x]"),
+    ("x^(-1/2)*(1+x^(1/3))", "(1 + x^(1/3))/Sqrt[x]"),
+    ("x^(-1/2)*(1+x^(1/2))", "(1 + Sqrt[x])/Sqrt[x]"),
+    ("x^(-1/2)*(1+x^(2/3))", "(1 + x^(2/3))/Sqrt[x]"),
+    ("x^(-1/2)*(1+x^(1))", "(1 + x)/Sqrt[x]"),
+    ("x^(-1/2)*(1+x^(3/2))", "(1 + x^(3/2))/Sqrt[x]"),
+    ("x^(-1/2)*(1+x^(2))", "(1 + x^2)/Sqrt[x]"),
+    ("x^(-1/2)*(1+x^(5/2))", "(1 + x^(5/2))/Sqrt[x]"),
+    ("x^(-1/2)*(1+x^(-1))", "(1 + x^(-1))/Sqrt[x]"),
+    ("x^(-1/2)*(1+x^(-1/2))", "(1 + 1/Sqrt[x])/Sqrt[x]"),
+    ("x^(-1/2)*(1+x^(-2))", "(1 + x^(-2))/Sqrt[x]"),
+    ("x^(-2)*(1+x^(1/4))", "(1 + x^(1/4))/x^2"),
+    ("x^(-2)*(1+x^(1/3))", "(1 + x^(1/3))/x^2"),
+    ("x^(-2)*(1+x^(1/2))", "(1 + Sqrt[x])/x^2"),
+    ("x^(-2)*(1+x^(2/3))", "(1 + x^(2/3))/x^2"),
+    ("x^(-2)*(1+x^(1))", "(1 + x)/x^2"),
+    ("x^(-2)*(1+x^(3/2))", "(1 + x^(3/2))/x^2"),
+    ("x^(-2)*(1+x^(2))", "(1 + x^2)/x^2"),
+    ("x^(-2)*(1+x^(5/2))", "(1 + x^(5/2))/x^2"),
+    ("x^(-2)*(1+x^(-1))", "(1 + x^(-1))/x^2"),
+    ("x^(-2)*(1+x^(-1/2))", "(1 + 1/Sqrt[x])/x^2"),
+    ("x^(-2)*(1+x^(-2))", "(1 + x^(-2))/x^2"),
+    ("x*(1+0.5*x)", "(1 + 0.5*x)*x"),
+    ("x^2*(1+0.5*x^2)", "x^2*(1 + 0.5*x^2)"),
+    ("Sin[x]*(1+0.5*Sin[x])", "(1 + 0.5*Sin[x])*Sin[x]"),
+    ("x*(1+1.5*x)", "x*(1 + 1.5*x)"),
+    ("x^2*(1+1.5*x^2)", "x^2*(1 + 1.5*x^2)"),
+    ("Sin[x]*(1+1.5*Sin[x])", "Sin[x]*(1 + 1.5*Sin[x])"),
+    ("x*(1+1/2*x)", "(1 + x/2)*x"),
+    ("x^2*(1+1/2*x^2)", "x^2*(1 + x^2/2)"),
+    ("Sin[x]*(1+1/2*Sin[x])", "(1 + Sin[x]/2)*Sin[x]"),
+    ("x*(1+3/2*x)", "x*(1 + (3*x)/2)"),
+    ("x^2*(1+3/2*x^2)", "x^2*(1 + (3*x^2)/2)"),
+    ("Sin[x]*(1+3/2*Sin[x])", "Sin[x]*(1 + (3*Sin[x])/2)"),
+    ("x*(1+-1*x)", "(1 - x)*x"),
+    ("x^2*(1+-1*x^2)", "x^2*(1 - x^2)"),
+    ("Sin[x]*(1+-1*Sin[x])", "(1 - Sin[x])*Sin[x]"),
+    ("x*(1+-0.5*x)", "(1 - 0.5*x)*x"),
+    ("x^2*(1+-0.5*x^2)", "x^2*(1 - 0.5*x^2)"),
+    ("Sin[x]*(1+-0.5*Sin[x])", "(1 - 0.5*Sin[x])*Sin[x]"),
+    ("x*(1+-1/2*x)", "(1 - x/2)*x"),
+    ("x^2*(1+-1/2*x^2)", "x^2*(1 - x^2/2)"),
+    ("Sin[x]*(1+-1/2*Sin[x])", "(1 - Sin[x]/2)*Sin[x]"),
+    ("x*(1+-2*x)", "(1 - 2*x)*x"),
+    ("x^2*(1+-2*x^2)", "x^2*(1 - 2*x^2)"),
+    ("Sin[x]*(1+-2*Sin[x])", "(1 - 2*Sin[x])*Sin[x]"),
+    ("x*(1+2*x)", "x*(1 + 2*x)"),
+    ("x^2*(1+2*x^2)", "x^2*(1 + 2*x^2)"),
+    ("Sin[x]*(1+2*Sin[x])", "Sin[x]*(1 + 2*Sin[x])"),
+    ("x*(1+1.*x)", "x*(1 + 1.*x)"),
+    ("x^2*(1+1.*x^2)", "x^2*(1 + 1.*x^2)"),
+    ("Sin[x]*(1+1.*Sin[x])", "Sin[x]*(1 + 1.*Sin[x])"),
+    ("x*(1+I*x)", "(1 + I*x)*x"),
+    ("x^2*(1+I*x^2)", "x^2*(1 + I*x^2)"),
+    ("Sin[x]*(1+I*Sin[x])", "(1 + I*Sin[x])*Sin[x]"),
+    ("x*(1+Sqrt[2]*x)", "x*(1 + Sqrt[2]*x)"),
+    ("x^2*(1+Sqrt[2]*x^2)", "x^2*(1 + Sqrt[2]*x^2)"),
+    ("Sin[x]*(1+Sqrt[2]*Sin[x])", "Sin[x]*(1 + Sqrt[2]*Sin[x])"),
+    ("x*(1+0.5*y)", "x*(1 + 0.5*y)"),
+    ("y*(1+0.5*x)", "(1 + 0.5*x)*y"),
+    ("a[x]*(b+0.5*a[x])", "(b + 0.5*a[x])*a[x]"),
+    ("x*y*(1+0.5*x)", "(1 + 0.5*x)*x*y"),
+    ("x*(1+1/2*y)", "x*(1 + y/2)"),
+    ("y*(1+1/2*x)", "(1 + x/2)*y"),
+    ("a[x]*(b+1/2*a[x])", "(b + a[x]/2)*a[x]"),
+    ("x*y*(1+1/2*x)", "(1 + x/2)*x*y"),
+    ("x*(1+2*y)", "x*(1 + 2*y)"),
+    ("y*(1+2*x)", "(1 + 2*x)*y"),
+    ("a[x]*(b+2*a[x])", "a[x]*(b + 2*a[x])"),
+    ("x*y*(1+2*x)", "x*(1 + 2*x)*y"),
+  ]);
+}
+
+#[test]
+fn argument_edge_cases() {
+  check(&[
+    ("CoefficientRules[{}]", "{}"),
+    ("CoefficientRules[{},x]", "{}"),
+    ("CoefficientRules[{x,x^2},x]", "{{{1} -> 1}, {{2} -> 1}}"),
+    ("MovingMedian[{{1,2},{3,4},{5,0}},2]", "{{2, 3}, {4, 2}}"),
+    ("TautologyQ[a||b||!a,{a}]", "True"),
+    (
+      "EuclideanDistance[{1,2},<|\"a\"->1|>]",
+      "EuclideanDistance[{1, 2}, <|\"a\" -> 1|>]",
+    ),
+    (
+      "EuclideanDistance[<|\"a\"->1|>,<|\"a\"->3|>]",
+      "EuclideanDistance[<|\"a\" -> 1|>, <|\"a\" -> 3|>]",
+    ),
+    ("URLQueryDecode[None]", "{}"),
+    ("URLQueryDecode[x]", "URLQueryDecode[x]"),
+    ("URLQueryDecode[5]", "URLQueryDecode[5]"),
+    (
+      "URLQueryDecode[\"a=1&b=2\"]",
+      "{\"a\" -> \"1\", \"b\" -> \"2\"}",
+    ),
+    ("URLQueryDecode[\"\"]", "{}"),
+    ("TautologyQ[3]", "False"),
+    ("CoefficientRules[{},-1]", "{}"),
+    ("CoefficientRules[0,x]", "{}"),
+    ("CoefficientRules[{x,1},x]", "{{{1} -> 1}, {{0} -> 1}}"),
+    (
+      "EuclideanDistance[{1,\"b\"},<|\"a\"->1|>]",
+      "EuclideanDistance[{1, \"b\"}, <|\"a\" -> 1|>]",
+    ),
+    (
+      "EuclideanDistance[{1,2},<|\"a\"->1,\"b\"->2|>]",
+      "EuclideanDistance[{1, 2}, <|\"a\" -> 1, \"b\" -> 2|>]",
+    ),
+    ("PolyLog[0.,1]", "ComplexInfinity"),
+    ("PolyLog[-1.,1]", "ComplexInfinity"),
+    ("PolyLog[-1,1]", "ComplexInfinity"),
+    ("PolyLog[1.5,1]", "2.612375348685488"),
+    ("PolyLog[0.5,1]", "ComplexInfinity"),
+    ("PolyLog[1.,1]", "Indeterminate"),
+    ("LerchPhi[0,2.5,0]", "0."),
+    ("LerchPhi[0,2,0]", "0"),
+    ("LerchPhi[1,1.01,0.5]", "101.97709317748227"),
+  ]);
+}
+
+#[test]
+fn messages_for_bad_arguments() {
+  check_messages(&[
+    (
+      "SequenceCases[{1,2},\"a\"]",
+      "SequenceCases::lstpat: List or pattern matching a list expected at position 2 in SequenceCases[{1, 2}, a].",
+    ),
+    (
+      "SequenceCases[{1,2},x]",
+      "SequenceCases::lstpat: List or pattern matching a list expected at position 2 in SequenceCases[{1, 2}, x].",
+    ),
+    (
+      "SequenceCases[{1,2,3},10->a]",
+      "SequenceCases::lstpat: List or pattern matching a list expected at position 2 in SequenceCases[{1, 2, 3}, 10 -> a].",
+    ),
+    (
+      "SequenceCases[{1,2,3},{1},-1]",
+      "SequenceCases::innf: Non-negative integer or Infinity expected at position 3 in SequenceCases[{1, 2, 3}, {1}, -1].",
+    ),
+    (
+      "SequenceCases[{1,2,3},{1},x]",
+      "SequenceCases::innf: Non-negative integer or Infinity expected at position 3 in SequenceCases[{1, 2, 3}, {1}, x].",
+    ),
+    (
+      "SequencePosition[{1,2,3},{1}->a]",
+      "SequencePosition::lstpat: List or pattern matching a list expected at position 2 in SequencePosition[{1, 2, 3}, {1} -> a].",
+    ),
+    (
+      "SequencePosition[{1,2,3},x]",
+      "SequencePosition::lstpat: List or pattern matching a list expected at position 2 in SequencePosition[{1, 2, 3}, x].",
+    ),
+    (
+      "SequenceCount[x,{1}]",
+      "SequenceCount::list: List expected at position 1 in SequenceCount[x, {1}].",
+    ),
+    (
+      "SequenceCount[{1,2},{1}->a]",
+      "SequenceCount::lstpat: List or pattern matching a list expected at position 2 in SequenceCount[{1, 2}, {1} -> a].",
+    ),
+    (
+      "SequenceSplit[{1,2,3},x]",
+      "SequenceSplit::lstpat: List or pattern matching a list expected at position 2 in SequenceSplit[{1, 2, 3}, x].",
+    ),
+    (
+      "SequenceReplace[{1,2,3},x->1]",
+      "SequenceReplace::lstpat: List or pattern matching a list expected for the left-hand side of the rules.",
+    ),
+    (
+      "SequenceReplace[{1,2,3},{1}]",
+      "SequenceReplace::reps: {1} is neither a rule nor a list of replacement rules, and so cannot be used for replacing.",
+    ),
+    (
+      "SequenceReplace[{1,2,3},{1}->z,-1]",
+      "SequenceReplace::innf: Non-negative integer or Infinity expected at position 3 in SequenceReplace[{1, 2, 3}, {1} -> z, -1].",
+    ),
+    (
+      "Circumsphere[{}]",
+      "Circumsphere::spec: {} is not a valid Circumsphere specification.",
+    ),
+    (
+      "Circumsphere[{a,b}]",
+      "Circumsphere::spec: {a, b} is not a valid Circumsphere specification.",
+    ),
+    (
+      "Circumsphere[{{1,2},{3,4}}]",
+      "Circumsphere::indep: Circumsphere does not exist for {{1, 2}, {3, 4}}.",
+    ),
+    (
+      "SyntaxLength[x]",
+      "SyntaxLength::string: String expected at position 1 in SyntaxLength[x].",
+    ),
+    (
+      "BaseDecode[\"zz\",\"Base16\"]",
+      "BaseDecode::decfail: Failed to decode zz as Base16.",
+    ),
+    (
+      "BaseDecode[\"686\",\"Base16\"]",
+      "BaseDecode::decfail: Failed to decode 686 as Base16.",
+    ),
+    (
+      "BaseEncode[ByteArray[{1}],\"foo\"]",
+      "BaseEncode::invbase: Expecting \"Base16\", \"Base64\" or \"Base85ASCII\" instead of foo.",
+    ),
+    (
+      "BaseEncode[ByteArray[{1}],x]",
+      "BaseEncode::strx: String expected instead of x.",
+    ),
+    (
+      "BaseDecode[\"AQ==\",\"foo\"]",
+      "BaseDecode::invbase: Expecting \"Base16\", \"Base64\" or \"Base85ASCII\" instead of foo.",
+    ),
+    (
+      "MovingMedian[{1,2,x},2]",
+      "MovingMedian::arg1: The first argument {1, 2, x} must be a vector or matrix of real values.",
+    ),
+    (
+      "MovingMedian[{1,2,3},x]",
+      "MovingMedian::arg2: The second argument x must be a positive integer less than or equal to the length 3 of the first argument.",
+    ),
+    (
+      "MovingMedian[{1,2,3},4]",
+      "MovingMedian::arg2: The second argument 4 must be a positive integer less than or equal to the length 3 of the first argument.",
+    ),
+    (
+      "Covariance[a,b]",
+      "Covariance::vctmat: The arguments to Covariance are not a pair of vectors or a pair of matrices of equal length.",
+    ),
+    (
+      "Correlation[{1,2},x]",
+      "Correlation::vctmat: The arguments to Correlation are not a pair of vectors or a pair of matrices of equal length.",
+    ),
+    (
+      "Correlation[{1,2},{1,2,3}]",
+      "Correlation::vctmat: The arguments to Correlation are not a pair of vectors or a pair of matrices of equal length.",
+    ),
+    (
+      "TautologyQ[a||b,{a}]",
+      "TautologyQ::boolv: !(a || b) is not Boolean valued at {False}.",
+    ),
+    (
+      "TautologyQ[a&&b,{a}]",
+      "TautologyQ::boolv: !(a && b) is not Boolean valued at {True}.",
+    ),
+    (
+      "DayPlus[{2020,1,1},2.5]",
+      "DayPlus::nint: Invalid day increment specification 2.5; value must be an integer.",
+    ),
+    (
+      "DayPlus[{2020,1,1},x]",
+      "DayPlus::nint: Invalid day increment specification x; value must be an integer.",
+    ),
+    (
+      "DatePlus[<|\"a\"->1|>,2]",
+      "DatePlus::date: Expression <|a -> 1|> cannot be interpreted as a date specification.",
+    ),
+    (
+      "DatePlus[f[x],2]",
+      "DatePlus::date: Expression f[x] cannot be interpreted as a date specification.",
+    ),
+    (
+      "PermutationCycles[1]",
+      "PermutationCycles::perm: 1 is not a valid permutation.",
+    ),
+    (
+      "PermutationCycles[f[x]]",
+      "PermutationCycles::perm: f[x] is not a valid permutation.",
+    ),
+    (
+      "SymmetrizedArrayRules[]",
+      "SymmetrizedArrayRules::argt: SymmetrizedArrayRules called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "InterpolatingPolynomial[x,x]",
+      "InterpolatingPolynomial::list: List expected at position 1 in InterpolatingPolynomial[x, x].",
+    ),
+    (
+      "InterpolatingPolynomial[\"a\",x]",
+      "InterpolatingPolynomial::list: List expected at position 1 in InterpolatingPolynomial[a, x].",
+    ),
+    (
+      "RotationMatrix[{1,\"b\"}]",
+      "RotationMatrix::inpf: {1, b} is not a scalar or a list of two vectors.",
+    ),
+    (
+      "RotationMatrix[{1,2}]",
+      "RotationMatrix::inpf: {1, 2} is not a scalar or a list of two vectors.",
+    ),
+    (
+      "RotationMatrix[{{1,2},{3}}]",
+      "RotationMatrix::idim: {1, 2} and {3} must have the same length.",
+    ),
+    (
+      "RotationMatrix[a,{1,2}]",
+      "RotationMatrix::v3d: {1, 2} is not a vector of length 3.",
+    ),
+    (
+      "SequenceCases[{1,2},10]",
+      "SequenceCases::lstpat: List or pattern matching a list expected at position 2 in SequenceCases[{1, 2}, 10].",
+    ),
+    (
+      "SequenceCases[x,{1}]",
+      "SequenceCases::list: List expected at position 1 in SequenceCases[x, {1}].",
+    ),
+    (
+      "SequenceCount[{1,2},10]",
+      "SequenceCount::lstpat: List or pattern matching a list expected at position 2 in SequenceCount[{1, 2}, 10].",
+    ),
+    (
+      "SequencePosition[{1,2},10]",
+      "SequencePosition::lstpat: List or pattern matching a list expected at position 2 in SequencePosition[{1, 2}, 10].",
+    ),
+    (
+      "SequencePosition[x,{1}]",
+      "SequencePosition::list: List expected at position 1 in SequencePosition[x, {1}].",
+    ),
+    (
+      "SequenceReplace[{1,2},1->2]",
+      "SequenceReplace::lstpat: List or pattern matching a list expected for the left-hand side of the rules.",
+    ),
+    (
+      "SequenceSplit[{1,2},1]",
+      "SequenceSplit::lstpat: List or pattern matching a list expected at position 2 in SequenceSplit[{1, 2}, 1].",
+    ),
+    (
+      "SubsetCount[{1,2},{1},10]",
+      "SubsetCount::nonopt: Options expected (instead of 10) beyond position 2 in SubsetCount[{1, 2}, {1}, 10]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "RegionMember[1,2]",
+      "RegionMember::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionDimension[x,2]",
+      "RegionDimension::argx: RegionDimension called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "RegionDimension[Disk[],2]",
+      "RegionDimension::argx: RegionDimension called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "IsomorphicGraphQ[2.5]",
+      "IsomorphicGraphQ::graph: A graph object is expected at position 1 in IsomorphicGraphQ[2.5].",
+    ),
+    (
+      "LogicalExpand[{a},b]",
+      "LogicalExpand::nonopt: Options expected (instead of b) beyond position 1 in LogicalExpand[{a}, b]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "LogicalExpand[a,b]",
+      "LogicalExpand::nonopt: Options expected (instead of b) beyond position 1 in LogicalExpand[a, b]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "TautologyQ[3,x]",
+      "TautologyQ::boolv: !3 is not Boolean valued at {True}.",
+    ),
+    (
+      "TautologyQ[a||!a,b]",
+      "TautologyQ::boolv: !(a || !a) is not Boolean valued at {True}.",
+    ),
+    (
+      "VectorLess[I]",
+      "VectorLess::list: List expected at position 1 in VectorLess[I].",
+    ),
+    (
+      "VectorGreaterEqual[3]",
+      "VectorGreaterEqual::list: List expected at position 1 in VectorGreaterEqual[3].",
+    ),
+    (
+      "VectorLessEqual[\"a\"]",
+      "VectorLessEqual::list: List expected at position 1 in VectorLessEqual[a].",
+    ),
+    (
+      "ContinuedFractionK[1,x,k]",
+      "ContinuedFractionK::itform: Argument k at position 3 does not have the correct form for an iterator.",
+    ),
+    (
+      "EuclideanDistance[{1,2},{3,4,5}]",
+      "EuclideanDistance::bldim: The arguments {1, 2} and {3, 4, 5} do not have compatible dimensions.",
+    ),
+    (
+      "RelationGraph[]",
+      "RelationGraph::argt: RelationGraph called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "RelationGraph[f]",
+      "RelationGraph::argtu: RelationGraph called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "BoxMatrix[Infinity]",
+      "BoxMatrix::notre: The first argument Infinity must be a non-complex number or a list of non-complex numbers.",
+    ),
+    (
+      "BoxMatrix[2,x]",
+      "BoxMatrix::ilsmp: Single or list of positive machine-sized integers expected at position 2 of x.",
+    ),
+    (
+      "BoxMatrix[x]",
+      "BoxMatrix::notre: The first argument x must be a non-complex number or a list of non-complex numbers.",
+    ),
+    (
+      "SyntaxLength[{\"a\",\"b+\"}]",
+      "SyntaxLength::string: String expected at position 1 in SyntaxLength[{a, b+}].",
+    ),
+    (
+      "BaseEncode[ByteArray[\"aGVsbG8=\"],\"foo\"]",
+      "BaseEncode::invbase: Expecting \"Base16\", \"Base64\" or \"Base85ASCII\" instead of foo.",
+    ),
+    (
+      "BaseEncode[ByteArray[\"aGVsbG8=\"],x]",
+      "BaseEncode::strx: String expected instead of x.",
+    ),
+    (
+      "BaseEncode[x,\"Base64\"]",
+      "BaseEncode::barray: x is not a ByteArray object.",
+    ),
+    (
+      "BaseEncode[\"abc\"]",
+      "BaseEncode::barray: abc is not a ByteArray object.",
+    ),
+    (
+      "BaseDecode[\"aGVsbG8=\",\"foo\"]",
+      "BaseDecode::invbase: Expecting \"Base16\", \"Base64\" or \"Base85ASCII\" instead of foo.",
+    ),
+    (
+      "BaseDecode[\"!!\",\"Base64\"]",
+      "BaseDecode::decfail: Failed to decode !! as Base64.",
+    ),
+    (
+      "CharacteristicPolynomial[{1,2},x]",
+      "CharacteristicPolynomial::matsq: Argument 1 at position 1 is not a nonempty square matrix.",
+    ),
+    (
+      "CharacteristicPolynomial[{{1,2}},x]",
+      "CharacteristicPolynomial::matsq: Argument {{1, 2}} at position 1 is not a nonempty square matrix.",
+    ),
+    (
+      "Circumsphere[x]",
+      "Circumsphere::spec: x is not a valid Circumsphere specification.",
+    ),
+    (
+      "Circumsphere[{1,2}]",
+      "Circumsphere::spec: {1, 2} is not a valid Circumsphere specification.",
+    ),
+    (
+      "Circumsphere[{{1,2}}]",
+      "Circumsphere::indep: Circumsphere does not exist for {{1, 2}}.",
+    ),
+    (
+      "ConvexHullMesh[x]",
+      "ConvexHullMesh::pts: x should be a nonempty list of points.",
+    ),
+    (
+      "ConvexHullMesh[{}]",
+      "ConvexHullMesh::pts: {} should be a nonempty list of points.",
+    ),
+    (
+      "ConvexHullMesh[{{1,2}}]",
+      "ConvexHullMesh::affind: {{1, 2}} should be a list of 3 or more affinely independent points.",
+    ),
+    (
+      "Covariance[x,3]",
+      "Covariance::vctmat: The arguments to Covariance are not a pair of vectors or a pair of matrices of equal length.",
+    ),
+    (
+      "Covariance[{1,2},{1,2,3}]",
+      "Covariance::vctmat: The arguments to Covariance are not a pair of vectors or a pair of matrices of equal length.",
+    ),
+    (
+      "Covariance[3]",
+      "Covariance::shlen: The argument 3 should have at least two elements.",
+    ),
+    (
+      "Covariance[\"abc\"]",
+      "Covariance::shlen: The argument abc should have at least two elements.",
+    ),
+    (
+      "Correlation[\"abc\",3]",
+      "Correlation::vctmat: The arguments to Correlation are not a pair of vectors or a pair of matrices of equal length.",
+    ),
+    (
+      "DatePlus[x,1]",
+      "DatePlus::date: Expression x cannot be interpreted as a date specification.",
+    ),
+    (
+      "DatePlus[{2020,1,1},x]",
+      "DatePlus::inc: x is not a recognized calendar increment specification for DatePlus.",
+    ),
+    (
+      "DSolve[x,y]",
+      "DSolve::argm: DSolve called with 2 arguments; 3 or more arguments are expected.",
+    ),
+    (
+      "DSolve[]",
+      "DSolve::argm: DSolve called with 0 arguments; 3 or more arguments are expected.",
+    ),
+    (
+      "InterpolatingPolynomial[x,y]",
+      "InterpolatingPolynomial::list: List expected at position 1 in InterpolatingPolynomial[x, y].",
+    ),
+    (
+      "IsomorphicGraphQ[]",
+      "IsomorphicGraphQ::argm: IsomorphicGraphQ called with 0 arguments; 2 or more arguments are expected.",
+    ),
+    (
+      "LogicalExpand[{a,b}]",
+      "LogicalExpand::elist: List encountered during logical expansion of {a, b}.",
+    ),
+    (
+      "LogicalExpand[{a&&(b||c)}]",
+      "LogicalExpand::elist: List encountered during logical expansion of {a && (b || c)}.",
+    ),
+    (
+      "LogicalExpand[{a,b},x]",
+      "LogicalExpand::nonopt: Options expected (instead of x) beyond position 1 in LogicalExpand[{a, b}, x]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "MovingMedian[x,2]",
+      "MovingMedian::arg1: The first argument x must be a vector or matrix of real values.",
+    ),
+    (
+      "MovingMedian[{1,2,3},7]",
+      "MovingMedian::arg2: The second argument 7 must be a positive integer less than or equal to the length 3 of the first argument.",
+    ),
+    (
+      "MovingAverage[x,2]",
+      "MovingAverage::vecmat: Argument x at position 1 is neither a nonempty vector nor a nonempty matrix.",
+    ),
+    (
+      "MovingAverage[3,2]",
+      "MovingAverage::vecmat: Argument 3 at position 1 is neither a nonempty vector nor a nonempty matrix.",
+    ),
+    (
+      "PermutationCycles[x]",
+      "PermutationCycles::perm: x is not a valid permutation.",
+    ),
+    (
+      "PermutationCycles[{1,1}]",
+      "PermutationCycles::permlist: Invalid permutation list {1, 1}.",
+    ),
+    (
+      "PermutationCycles[{1,3}]",
+      "PermutationCycles::permlist: Invalid permutation list {1, 3}.",
+    ),
+    (
+      "PermutationCycles[\"a\"]",
+      "PermutationCycles::perm: a is not a valid permutation.",
+    ),
+    (
+      "PrimeOmega[2.5]",
+      "PrimeOmega::exact: Argument 2.5 in PrimeOmega[2.5] is not an exact number.",
+    ),
+  ]);
+}
+
+// Each step used to copy the whole nested expression.
+#[test]
+fn nest_with_a_symbol_is_linear() {
+  assert_eq!(interpret("Depth[Nest[g, x, 5000]]").unwrap(), "5001");
+}
+
+#[test]
+fn time_constraint_stops_a_loop_of_function_applications() {
+  assert_eq!(
+    interpret("TimeConstrained[FixedPointList[-3, -3], 0.5, late]").unwrap(),
+    "late"
+  );
+}
+
+#[test]
+fn transformed_fields_and_charts() {
+  check(&[
+    (
+      "TransformedField[\"Polar\"->\"Cartesian\",r^2,{r,t}->{x,y}]",
+      "x^2 + y^2",
+    ),
+    (
+      "TransformedField[\"Polar\"->\"Cartesian\",r Cos[t],{r,t}->{x,y}]",
+      "x",
+    ),
+    (
+      "TransformedField[\"Polar\"->\"Cartesian\",t,{r,t}->{x,y}]",
+      "ArcTan[x, y]",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x^2+y^2,{x,y}->{r,t}]",
+      "r^2*Cos[t]^2 + r^2*Sin[t]^2",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x y,{x,y}->{r,t}]",
+      "r^2*Cos[t]*Sin[t]",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{x,y},{x,y}->{r,t}]",
+      "{r*Cos[t]^2 + r*Sin[t]^2, 0}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{-y,x},{x,y}->{r,t}]",
+      "{0, r*Cos[t]^2 + r*Sin[t]^2}",
+    ),
+    (
+      "TransformedField[\"Polar\"->\"Cartesian\",{r,0},{r,t}->{x,y}]",
+      "{x, y}",
+    ),
+    (
+      "TransformedField[\"Polar\"->\"Cartesian\",{0,r},{r,t}->{x,y}]",
+      "{-y, x}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Spherical\",x^2+y^2+z^2,{x,y,z}->{r,t,p}]",
+      "r^2*Cos[t]^2 + r^2*Cos[p]^2*Sin[t]^2 + r^2*Sin[p]^2*Sin[t]^2",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Spherical\",{x,y,z},{x,y,z}->{r,t,p}]",
+      "{r*Cos[t]^2 + r*Cos[p]^2*Sin[t]^2 + r*Sin[p]^2*Sin[t]^2, -(r*Cos[t]*Sin[t]) + r*Cos[p]^2*Cos[t]*Sin[t] + r*Cos[t]*Sin[p]^2*Sin[t], 0}",
+    ),
+    (
+      "TransformedField[\"Spherical\"->\"Cartesian\",r,{r,t,p}->{x,y,z}]",
+      "Sqrt[x^2 + y^2 + z^2]",
+    ),
+    (
+      "TransformedField[\"Spherical\"->\"Cartesian\",{1/r^2,0,0},{r,t,p}->{x,y,z}]",
+      "{x/(x^2 + y^2 + z^2)^(3/2), y/(x^2 + y^2 + z^2)^(3/2), z/(x^2 + y^2 + z^2)^(3/2)}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Cylindrical\",{-y,x,z},{x,y,z}->{r,t,h}]",
+      "{0, r*Cos[t]^2 + r*Sin[t]^2, h}",
+    ),
+    (
+      "TransformedField[\"Cylindrical\"->\"Cartesian\",r^2 z,{r,t,z}->{x,y,w}]",
+      "w*(x^2 + y^2)",
+    ),
+    (
+      "TransformedField[\"Cylindrical\"->\"Spherical\",r z,{r,t,z}->{a,b,c}]",
+      "a^2*Cos[b]*Sin[b]",
+    ),
+    (
+      "TransformedField[\"Spherical\"->\"Cylindrical\",{r,0,0},{r,t,p}->{a,b,c}]",
+      "{a, 0, c}",
+    ),
+    (
+      "TransformedField[\"Polar\"->\"Cartesian\",{{r,0},{0,1}},{r,t}->{x,y}]",
+      "{{y^2/(x^2 + y^2) + x^2/Sqrt[x^2 + y^2], -((x*y)/(x^2 + y^2)) + (x*y)/Sqrt[x^2 + y^2]}, {-((x*y)/(x^2 + y^2)) + (x*y)/Sqrt[x^2 + y^2], x^2/(x^2 + y^2) + y^2/Sqrt[x^2 + y^2]}}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",f[x,y],{x,y}->{r,t}]",
+      "f[r*Cos[t], r*Sin[t]]",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",5,{x,y}->{r,t}]",
+      "5",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Cartesian\",{x,y},{x,y}->{r,t}]",
+      "{r, t}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Elliptic\",x,{x,y}->{u,v}]",
+      "*Cos[v]*Cosh[u]",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"PlanarParabolic\",{x,y},{x,y}->{u,v}]",
+      "{(u*v^2)/Sqrt[u^2 + v^2] + (u*(u^2 - v^2))/(2*Sqrt[u^2 + v^2]), (u^2*v)/Sqrt[u^2 + v^2] - (v*(u^2 - v^2))/(2*Sqrt[u^2 + v^2])}",
+    ),
+    ("TransformedField[\"Polar\"->\"Polar\",r,{r,t}->{a,b}]", "a"),
+    (
+      "TransformedField[a,r,{r,t}->{x,y}]",
+      "TransformedField[a, r, {r, t} -> {x, y}]",
+    ),
+    (
+      "TransformedField[{\"Cartesian\",2}->\"Polar\",x,{x,y}->{r,t}]",
+      "r*Cos[t]",
+    ),
+    (
+      "TransformedField[\"Polar\"->\"Cartesian\",Sin[2t],{r,t}->{x,y}]",
+      "Sin[2*ArcTan[x, y]]",
+    ),
+    (
+      "TransformedField[\"Polar\"->\"Cartesian\",r^n Cos[n t],{r,t}->{x,y}]",
+      "(x^2 + y^2)^(n/2)*Cos[n*ArcTan[x, y]]",
+    ),
+    (
+      "TransformedField[\"Polar\"->\"Cartesian\",{Cos[t],Sin[t]},{r,t}->{x,y}]",
+      "{x^2/(x^2 + y^2) - y^2/(x^2 + y^2), (2*x*y)/(x^2 + y^2)}",
+    ),
+    (
+      "CoordinateTransformData[\"Cartesian\"->\"Polar\",\"OrthonormalBasisRotation\",{x,y}]",
+      "{{x/Sqrt[x^2 + y^2], -(y/Sqrt[x^2 + y^2])}, {y/Sqrt[x^2 + y^2], x/Sqrt[x^2 + y^2]}}",
+    ),
+    (
+      "CoordinateTransformData[\"Polar\"->\"Cartesian\",\"OrthonormalBasisRotation\",{r,t}]",
+      "{{Cos[t], Sin[t]}, {-Sin[t], Cos[t]}}",
+    ),
+    (
+      "CoordinateTransformData[\"Spherical\"->\"Cartesian\",\"OrthonormalBasisRotation\",{r,t,p}]",
+      "{{Cos[p]*Sin[t], Sin[p]*Sin[t], Cos[t]}, {Cos[p]*Cos[t], Cos[t]*Sin[p], -Sin[t]}, {-Sin[p], Cos[p], 0}}",
+    ),
+    (
+      "CoordinateTransformData[\"Cartesian\"->\"Spherical\",\"OrthonormalBasisRotation\",{x,y,z}]",
+      "{{x/Sqrt[x^2 + y^2 + z^2], (x*z)/(Sqrt[x^2 + y^2]*Sqrt[x^2 + y^2 + z^2]), -(y/Sqrt[x^2 + y^2])}, {y/Sqrt[x^2 + y^2 + z^2], (y*z)/(Sqrt[x^2 + y^2]*Sqrt[x^2 + y^2 + z^2]), x/Sqrt[x^2 + y^2]}, {z/Sqrt[x^2 + y^2 + z^2], -(Sqrt[x^2 + y^2]/Sqrt[x^2 + y^2 + z^2]), 0}}",
+    ),
+    (
+      "CoordinateTransformData[\"Cylindrical\"->\"Cartesian\",\"OrthonormalBasisRotation\",{r,t,z}]",
+      "{{Cos[t], Sin[t], 0}, {-Sin[t], Cos[t], 0}, {0, 0, 1}}",
+    ),
+    (
+      "CoordinateTransformData[\"Cartesian\"->\"Cylindrical\",\"OrthonormalBasisRotation\",{x,y,z}]",
+      "{{x/Sqrt[x^2 + y^2], -(y/Sqrt[x^2 + y^2]), 0}, {y/Sqrt[x^2 + y^2], x/Sqrt[x^2 + y^2], 0}, {0, 0, 1}}",
+    ),
+    (
+      "CoordinateTransformData[\"Cylindrical\"->\"Spherical\",\"OrthonormalBasisRotation\",{r,t,z}]",
+      "{{r/Sqrt[r^2 + z^2], z/Sqrt[r^2 + z^2], 0}, {0, 0, 1}, {z/Sqrt[r^2 + z^2], -(r/Sqrt[r^2 + z^2]), 0}}",
+    ),
+    (
+      "CoordinateTransformData[\"Spherical\"->\"Cylindrical\",\"OrthonormalBasisRotation\",{r,t,p}]",
+      "{{Sin[t], 0, Cos[t]}, {Cos[t], 0, -Sin[t]}, {0, 1, 0}}",
+    ),
+    (
+      "CoordinateTransformData[\"Polar\"->\"Cartesian\",\"Properties\"]",
+      "{\"InverseMappingJacobian\", \"Mapping\", \"MappingJacobian\", \"MappingJacobianDeterminant\", \"OrthonormalBasisRotation\", \"StandardName\"}",
+    ),
+    (
+      "CoordinateTransform[\"Cylindrical\"->\"Spherical\",{r,t,z}]",
+      "{Sqrt[r^2 + z^2], ArcTan[z, r], t}",
+    ),
+    (
+      "CoordinateTransform[\"Spherical\"->\"Cylindrical\",{r,t,p}]",
+      "{r*Sin[t], p, r*Cos[t]}",
+    ),
+    (
+      "CoordinateTransform[\"Cartesian\"->\"Spherical\",{x,y,z}]",
+      "{Sqrt[x^2 + y^2 + z^2], ArcTan[z, Sqrt[x^2 + y^2]], ArcTan[x, y]}",
+    ),
+    (
+      "CoordinateTransform[\"Cartesian\"->\"Cylindrical\",{x,y,z}]",
+      "{Sqrt[x^2 + y^2], ArcTan[x, y], z}",
+    ),
+    (
+      "CoordinateTransform[\"Cartesian\"->\"Cartesian\",{x,y,z}]",
+      "{x, y, z}",
+    ),
+    ("CoordinateTransform[\"Polar\"->\"Polar\",{r,t}]", "{r, t}"),
+    (
+      "CoordinateTransform[\"Elliptic\"->\"Cartesian\",{u,v}]",
+      "{*Cos[v]*Cosh[u], *Sin[v]*Sinh[u]}",
+    ),
+    (
+      "CoordinateTransform[{\"Cartesian\",2}->\"Polar\",{x,y}]",
+      "{Sqrt[x^2 + y^2], ArcTan[x, y]}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{x^2,y^2},{x,y}->{r,t}]",
+      "{r^2*Cos[t]^3 + r^2*Sin[t]^3, -(r^2*Cos[t]^2*Sin[t]) + r^2*Cos[t]*Sin[t]^2}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{1,0},{x,y}->{r,t}]",
+      "{Cos[t], -Sin[t]}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{{1,0},{0,1}},{x,y}->{r,t}]",
+      "{{Cos[t]^2 + Sin[t]^2, 0}, {0, Cos[t]^2 + Sin[t]^2}}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{{a,b},{c,d}},{x,y}->{r,t}]",
+      "{{a*Cos[t]^2 + b*Cos[t]*Sin[t] + c*Cos[t]*Sin[t] + d*Sin[t]^2, b*Cos[t]^2 - a*Cos[t]*Sin[t] + d*Cos[t]*Sin[t] - c*Sin[t]^2}, {c*Cos[t]^2 - a*Cos[t]*Sin[t] + d*Cos[t]*Sin[t] - b*Sin[t]^2, d*Cos[t]^2 - b*Cos[t]*Sin[t] - c*Cos[t]*Sin[t] + a*Sin[t]^2}}",
+    ),
+    (
+      "TransformedField[\"Cylindrical\"->\"Cartesian\",{0,1/r,0},{r,t,z}->{x,y,w}]",
+      "{-(y/(x^2 + y^2)), x/(x^2 + y^2), 0}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Spherical\",{0,0,1},{x,y,z}->{r,t,p}]",
+      "{Cos[t], -Sin[t], 0}",
+    ),
+    (
+      "TransformedField[\"Cylindrical\"->\"Spherical\",{r,0,z},{r,t,z}->{a,b,c}]",
+      "{a*Cos[b]^2 + a*Sin[b]^2, 0, 0}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x+y==1,{x,y}->{r,t}]",
+      "r*Cos[t] + r*Sin[t] == 1",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x,{x,y}:>{r,t}]",
+      "r*Cos[t]",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x,{x[1],x[2]}->{r,t}]",
+      "x",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x[1],{x[1],x[2]}->{r,t}]",
+      "r*Cos[t]",
+    ),
+    (
+      "TransformedField[\"Polar\"->\"Cartesian\",{1/r^2,0},{r,t}->{x,y}]",
+      "{x/(x^2 + y^2)^(3/2), y/(x^2 + y^2)^(3/2)}",
+    ),
+    (
+      "TransformedField[\"Polar\"->\"Cartesian\",{r Cos[t],r Sin[t]},{r,t}->{x,y}]",
+      "{x^2/Sqrt[x^2 + y^2] - y^2/Sqrt[x^2 + y^2], (2*x*y)/Sqrt[x^2 + y^2]}",
+    ),
+    (
+      "CoordinateTransformData[\"Cartesian\"->\"Polar\",\"InverseMappingJacobian\",{x,y}]",
+      "{{x/Sqrt[x^2 + y^2], -y}, {y/Sqrt[x^2 + y^2], x}}",
+    ),
+    (
+      "CoordinateTransformData[\"Polar\"->\"Cartesian\",\"InverseMappingJacobian\",{r,t}]",
+      "{{Cos[t], Sin[t]}, {-(Sin[t]/r), Cos[t]/r}}",
+    ),
+    (
+      "CoordinateTransformData[\"Spherical\"->\"Cartesian\",\"InverseMappingJacobian\",{r,t,p}]",
+      "{{Cos[p]*Sin[t], Sin[p]*Sin[t], Cos[t]}, {(Cos[p]*Cos[t])/r, (Cos[t]*Sin[p])/r, -(Sin[t]/r)}, {-((Csc[t]*Sin[p])/r), (Cos[p]*Csc[t])/r, 0}}",
+    ),
+    (
+      "CoordinateTransformData[\"Polar\"->\"Cartesian\",\"StandardName\"]",
+      "{\"Polar\" -> \"Cartesian\", \"Euclidean\", 2}",
+    ),
+    (
+      "CoordinateTransformData[\"Spherical\"->\"Cartesian\",\"StandardName\"]",
+      "{\"Spherical\" -> \"Cartesian\", \"Euclidean\", 3}",
+    ),
+    (
+      "CoordinateTransformData[\"Properties\"]",
+      "{\"InverseMappingJacobian\", \"Mapping\", \"MappingJacobian\", \"MappingJacobianDeterminant\", \"OrthonormalBasisRotation\", \"StandardName\"}",
+    ),
+    (
+      "CoordinateTransformData[\"PlanarParabolic\"->\"Cartesian\",\"OrthonormalBasisRotation\",{u,v}]",
+      "{{u/Sqrt[u^2 + v^2], v/Sqrt[u^2 + v^2]}, {-(v/Sqrt[u^2 + v^2]), u/Sqrt[u^2 + v^2]}}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{{{1,0},{0,0}},{{0,0},{0,0}}},{x,y}->{r,t}]",
+      "{{{Cos[t]^3, -(Cos[t]^2*Sin[t])}, {-(Cos[t]^2*Sin[t]), Cos[t]*Sin[t]^2}}, {{-(Cos[t]^2*Sin[t]), Cos[t]*Sin[t]^2}, {Cos[t]*Sin[t]^2, -Sin[t]^3}}}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"PlanarParabolic\",x^2,{x,y}->{u,v}]",
+      "(u^2 - v^2)^2/4",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",D[f[x,y],{{x,y}}],{x,y}->{r,t}]",
+      "{Sin[t]*Derivative[0, 1][f][r*Cos[t], r*Sin[t]] + Cos[t]*Derivative[1, 0][f][r*Cos[t], r*Sin[t]], Cos[t]*Derivative[0, 1][f][r*Cos[t], r*Sin[t]] - Sin[t]*Derivative[1, 0][f][r*Cos[t], r*Sin[t]]}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{x/Sqrt[x^2+y^2],y/Sqrt[x^2+y^2]},{x,y}->{r,t}]",
+      "{(r*Cos[t]^2)/Sqrt[r^2*Cos[t]^2 + r^2*Sin[t]^2] + (r*Sin[t]^2)/Sqrt[r^2*Cos[t]^2 + r^2*Sin[t]^2], 0}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",(x+y)^2,{x,y}->{r,t}]",
+      "(r*Cos[t] + r*Sin[t])^2",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{(x+y)^2,0},{x,y}->{r,t}]",
+      "{Cos[t]*(r*Cos[t] + r*Sin[t])^2, -(Sin[t]*(r*Cos[t] + r*Sin[t])^2)}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{x+y,x-y},{x,y}->{r,t}]",
+      "{Sin[t]*(r*Cos[t] - r*Sin[t]) + Cos[t]*(r*Cos[t] + r*Sin[t]), Cos[t]*(r*Cos[t] - r*Sin[t]) - Sin[t]*(r*Cos[t] + r*Sin[t])}",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x,{x,y}->{Subscript[r,1],t}]",
+      "Cos[t]*Subscript[r, 1]",
+    ),
+  ]);
+}
+
+#[test]
+fn trigonometry_of_a_point_angle() {
+  check(&[
+    ("Cos[ArcTan[x,y]]", "x/Sqrt[x^2 + y^2]"),
+    ("Sin[ArcTan[x,y]]", "y/Sqrt[x^2 + y^2]"),
+    ("Tan[ArcTan[x,y]]", "y/x"),
+    ("Cot[ArcTan[x,y]]", "x/y"),
+    ("Sec[ArcTan[x,y]]", "Sqrt[x^2 + y^2]/x"),
+    ("Csc[ArcTan[x,y]]", "Sqrt[x^2 + y^2]/y"),
+    ("Cos[2ArcTan[x,y]]", "Cos[2*ArcTan[x, y]]"),
+    ("Cos[-ArcTan[x,y]]", "x/Sqrt[x^2 + y^2]"),
+    ("Sin[-ArcTan[x,y]]", "-(y/Sqrt[x^2 + y^2])"),
+    ("Sin[ArcTan[x,y]/2]", "Sin[ArcTan[x, y]/2]"),
+    (
+      "Sin[ArcTan[z,Sqrt[x^2+y^2]]]",
+      "Sqrt[x^2 + y^2]/Sqrt[x^2 + y^2 + z^2]",
+    ),
+    ("Cos[ArcTan[z,Sqrt[x^2+y^2]]]", "z/Sqrt[x^2 + y^2 + z^2]"),
+    ("Tan[ArcTan[z,Sqrt[x^2+y^2]]]", "Sqrt[x^2 + y^2]/z"),
+    (
+      "Sin[ArcTan[r Cos[t],r Sin[t]]]",
+      "(r*Sin[t])/Sqrt[r^2*Cos[t]^2 + r^2*Sin[t]^2]",
+    ),
+    ("Sin[ArcTan[1,x]]", "x/Sqrt[1 + x^2]"),
+    ("Cos[ArcTan[1,x]]", "1/Sqrt[1 + x^2]"),
+    ("Sin[ArcTan[x,1]]", "1/Sqrt[1 + x^2]"),
+    ("Sin[ArcTan[x,0]]", "0"),
+    ("Cos[ArcTan[0,y]]", "0"),
+    ("Sin[ArcTan[2x,2y]]", "(2*y)/Sqrt[4*x^2 + 4*y^2]"),
+    ("Cos[ArcTan[-x,y]]", "-(x/Sqrt[x^2 + y^2])"),
+    ("Cos[ArcTan[x,-y]]", "x/Sqrt[x^2 + y^2]"),
+    ("Cos[Pi/2-ArcTan[x,y]]", "y/Sqrt[x^2 + y^2]"),
+    ("Cos[a+ArcTan[x,y]]", "Cos[a + ArcTan[x, y]]"),
+    ("Sin[ArcTan[a+b,c]]", "c/Sqrt[(a + b)^2 + c^2]"),
+    ("Sinh[ArcTan[x,y]]", "Sinh[ArcTan[x, y]]"),
+    ("E^(I ArcTan[x,y])", "E^(I*ArcTan[x, y])"),
+    ("Cos[ArcTan[f[x],g[x]]]", "f[x]/Sqrt[f[x]^2 + g[x]^2]"),
+    ("Cos[ArcTan[x,x]]", "x/(Sqrt[2]*Sqrt[x^2])"),
+    ("Cos[ArcTan[x,I]]", "x/Sqrt[-1 + x^2]"),
+    ("Cos[ArcTan[x,2.5]]", "x/Sqrt[6.25 + x^2]"),
+    ("Sin[ArcTan[Sqrt[a],Sqrt[b]]]", "Sqrt[b]/Sqrt[a + b]"),
+    ("Cos[ArcTan[r,Sqrt[a-r^2]]]", "r/Sqrt[a]"),
+    ("Sin[ArcTan[x^2,y^2]]", "y^2/Sqrt[x^4 + y^4]"),
+    ("Sin[ArcTan[x/z,y/z]]", "y/(Sqrt[x^2/z^2 + y^2/z^2]*z)"),
+    ("Cos[Pi+ArcTan[x,y]]", "-(x/Sqrt[x^2 + y^2])"),
+    ("Sinh[ArcTanh[x]]", "x/Sqrt[1 - x^2]"),
+  ]);
+}
+
+#[test]
+fn next_and_previous_dates() {
+  check(&[
+    (
+      "NextDate[{2024,5,15},\"Quarter\"]",
+      "DateObject[{2024, 7}, \"Quarter\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"Hour\"]",
+      "DateObject[{2024, 5, 16, 0}, \"Hour\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"Minute\"]",
+      "DateObject[{2024, 5, 16, 0, 0}, \"Minute\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"Second\"]",
+      "DateObject[{2024, 5, 16, 0, 0, 0}, \"Second\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"Weekend\"]",
+      "DateObject[{2024, 5, 18}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"Weekday\"]",
+      "DateObject[{2024, 5, 16}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"Decade\"]",
+      "DateObject[{2030}, \"Decade\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"Century\"]",
+      "DateObject[{2100}, \"Century\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"Month\"]",
+      "DateObject[{2024, 6}, \"Month\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"Year\"]",
+      "DateObject[{2025}, \"Year\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"Day\"]",
+      "DateObject[{2024, 5, 16}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},Monday]",
+      "DateObject[{2024, 5, 20}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"Monday\"]",
+      "DateObject[{2024, 5, 20}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"Millennium\"]",
+      "DateObject[{3000}, \"Millennium\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"month\"]",
+      "NextDate[{2024, 5, 15}, \"month\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"EndOfMonth\"]",
+      "DateObject[{2024, 5, 31}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"BeginningOfMonth\"]",
+      "DateObject[{2024, 6, 1}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},{2,\"Day\"}]",
+      "NextDate[{2024, 5, 15}, {2, \"Day\"}]",
+    ),
+    (
+      "NextDate[{2024,5,15},{1,\"Month\"}]",
+      "NextDate[{2024, 5, 15}, {1, \"Month\"}]",
+    ),
+    (
+      "NextDate[{2024,5,15},Quantity[1,\"Months\"]]",
+      "NextDate[{2024, 5, 15}, Quantity[1, \"Months\"]]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"LeapYear\"]",
+      "NextDate[{2024, 5, 15}, \"LeapYear\"]",
+    ),
+    (
+      "NextDate[{2024,5,15},\"January\"]",
+      "NextDate[{2024, 5, 15}, \"January\"]",
+    ),
+    (
+      "NextDate[{2024,5,15,10,30,20},\"Hour\"]",
+      "DateObject[{2024, 5, 15, 11}, \"Hour\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024,5,15,10,30,20},\"Day\"]",
+      "DateObject[{2024, 5, 16}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,5,15,10,30,20},\"Month\"]",
+      "DateObject[{2024, 6}, \"Month\"]",
+    ),
+    (
+      "NextDate[{2024,5,15,10,30,20},\"Week\"]",
+      "DateObject[{2024, 5, 20}, \"Week\"]",
+    ),
+    (
+      "NextDate[{2024,5,15,10,30,20},\"Quarter\"]",
+      "DateObject[{2024, 7}, \"Quarter\"]",
+    ),
+    (
+      "NextDate[{2024,5,15,10,30,20},\"Year\"]",
+      "DateObject[{2025}, \"Year\"]",
+    ),
+    (
+      "NextDate[{2024,5,15,10,30,20},\"Weekday\"]",
+      "DateObject[{2024, 5, 16}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,5,15,10,30,20},\"Minute\"]",
+      "DateObject[{2024, 5, 15, 10, 31}, \"Minute\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024,5,15,10,30,20},\"Second\"]",
+      "DateObject[{2024, 5, 15, 10, 30, 21}, \"Second\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024,5,15,10,30,20},Friday]",
+      "DateObject[{2024, 5, 17}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024},\"Hour\"]",
+      "DateObject[{2025, 1, 1, 0}, \"Hour\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024},\"Day\"]",
+      "DateObject[{2025, 1, 1}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024},\"Month\"]",
+      "DateObject[{2025, 1}, \"Month\"]",
+    ),
+    (
+      "NextDate[{2024},\"Quarter\"]",
+      "DateObject[{2025, 1}, \"Quarter\"]",
+    ),
+    ("NextDate[{2024},\"Year\"]", "DateObject[{2025}, \"Year\"]"),
+    (
+      "NextDate[{2024},\"Weekday\"]",
+      "DateObject[{2024, 1, 2}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024},\"Minute\"]",
+      "DateObject[{2025, 1, 1, 0, 0}, \"Minute\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024},\"Second\"]",
+      "DateObject[{2025, 1, 1, 0, 0, 0}, \"Second\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024},Friday]",
+      "DateObject[{2024, 1, 5}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,12},\"Hour\"]",
+      "DateObject[{2025, 1, 1, 0}, \"Hour\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024,12},\"Day\"]",
+      "DateObject[{2025, 1, 1}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,12},\"Month\"]",
+      "DateObject[{2025, 1}, \"Month\"]",
+    ),
+    (
+      "NextDate[{2024,12},\"Week\"]",
+      "DateObject[{2025, 1, 6}, \"Week\"]",
+    ),
+    (
+      "NextDate[{2024,12},\"Quarter\"]",
+      "DateObject[{2025, 1}, \"Quarter\"]",
+    ),
+    (
+      "NextDate[{2024,12},\"Year\"]",
+      "DateObject[{2025}, \"Year\"]",
+    ),
+    (
+      "NextDate[{2024,12},\"Weekday\"]",
+      "DateObject[{2024, 12, 2}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,12},\"Minute\"]",
+      "DateObject[{2025, 1, 1, 0, 0}, \"Minute\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024,12},\"Second\"]",
+      "DateObject[{2025, 1, 1, 0, 0, 0}, \"Second\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024,12},Friday]",
+      "DateObject[{2024, 12, 6}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,12,31},\"Hour\"]",
+      "DateObject[{2025, 1, 1, 0}, \"Hour\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024,12,31},\"Day\"]",
+      "DateObject[{2025, 1, 1}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,12,31},\"Month\"]",
+      "DateObject[{2025, 1}, \"Month\"]",
+    ),
+    (
+      "NextDate[{2024,12,31},\"Week\"]",
+      "DateObject[{2025, 1, 6}, \"Week\"]",
+    ),
+    (
+      "NextDate[{2024,12,31},\"Quarter\"]",
+      "DateObject[{2025, 1}, \"Quarter\"]",
+    ),
+    (
+      "NextDate[{2024,12,31},\"Year\"]",
+      "DateObject[{2025}, \"Year\"]",
+    ),
+    (
+      "NextDate[{2024,12,31},\"Weekday\"]",
+      "DateObject[{2025, 1, 1}, \"Day\"]",
+    ),
+    (
+      "NextDate[{2024,12,31},\"Minute\"]",
+      "DateObject[{2025, 1, 1, 0, 0}, \"Minute\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024,12,31},\"Second\"]",
+      "DateObject[{2025, 1, 1, 0, 0, 0}, \"Second\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[{2024,12,31},Friday]",
+      "DateObject[{2025, 1, 3}, \"Day\"]",
+    ),
+    (
+      "NextDate[\"2024-05-15\",\"Hour\"]",
+      "DateObject[{2024, 5, 16, 0}, \"Hour\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[\"2024-05-15\",\"Day\"]",
+      "DateObject[{2024, 5, 16}, \"Day\"]",
+    ),
+    (
+      "NextDate[\"2024-05-15\",\"Month\"]",
+      "DateObject[{2024, 6}, \"Month\"]",
+    ),
+    (
+      "NextDate[\"2024-05-15\",\"Week\"]",
+      "DateObject[{2024, 5, 20}, \"Week\"]",
+    ),
+    (
+      "NextDate[\"2024-05-15\",\"Quarter\"]",
+      "DateObject[{2024, 7}, \"Quarter\"]",
+    ),
+    (
+      "NextDate[\"2024-05-15\",\"Year\"]",
+      "DateObject[{2025}, \"Year\"]",
+    ),
+    (
+      "NextDate[\"2024-05-15\",\"Weekday\"]",
+      "DateObject[{2024, 5, 16}, \"Day\"]",
+    ),
+    (
+      "NextDate[\"2024-05-15\",\"Minute\"]",
+      "DateObject[{2024, 5, 16, 0, 0}, \"Minute\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[\"2024-05-15\",\"Second\"]",
+      "DateObject[{2024, 5, 16, 0, 0, 0}, \"Second\", \"Gregorian\", 0.]",
+    ),
+    (
+      "NextDate[\"2024-05-15\",Friday]",
+      "DateObject[{2024, 5, 17}, \"Day\"]",
+    ),
+    (
+      "NextDate[DateObject[{2024,5}],\"Hour\"]",
+      "DateObject[{2024, 6, 1, 0}, \"Hour\", \"Gregorian\", None]",
+    ),
+    (
+      "NextDate[DateObject[{2024,5}],\"Day\"]",
+      "DateObject[{2024, 6, 1}, \"Day\"]",
+    ),
+    (
+      "NextDate[DateObject[{2024,5}],\"Month\"]",
+      "DateObject[{2024, 6}, \"Month\"]",
+    ),
+    (
+      "NextDate[DateObject[{2024,5}],\"Quarter\"]",
+      "DateObject[{2024, 7}, \"Quarter\"]",
+    ),
+    (
+      "NextDate[DateObject[{2024,5}],\"Year\"]",
+      "DateObject[{2025}, \"Year\"]",
+    ),
+    (
+      "NextDate[DateObject[{2024,5}],\"Weekday\"]",
+      "DateObject[{2024, 5, 2}, \"Day\"]",
+    ),
+    (
+      "NextDate[DateObject[{2024,5}],\"Minute\"]",
+      "DateObject[{2024, 6, 1, 0, 0}, \"Minute\", \"Gregorian\", None]",
+    ),
+    (
+      "NextDate[DateObject[{2024,5}],\"Second\"]",
+      "DateObject[{2024, 6, 1, 0, 0, 0}, \"Second\", \"Gregorian\", None]",
+    ),
+    (
+      "NextDate[DateObject[{2024,5}],Friday]",
+      "DateObject[{2024, 5, 3}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Week\"]",
+      "DateObject[{2024, 5, 6}, \"Week\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Quarter\"]",
+      "DateObject[{2024, 1}, \"Quarter\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Hour\"]",
+      "DateObject[{2024, 5, 14, 23}, \"Hour\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Minute\"]",
+      "DateObject[{2024, 5, 14, 23, 59}, \"Minute\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Second\"]",
+      "DateObject[{2024, 5, 14, 23, 59, 59}, \"Second\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Weekend\"]",
+      "DateObject[{2024, 5, 12}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Weekday\"]",
+      "DateObject[{2024, 5, 14}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Decade\"]",
+      "DateObject[{2010}, \"Decade\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Century\"]",
+      "DateObject[{1900}, \"Century\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Month\"]",
+      "DateObject[{2024, 4}, \"Month\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Year\"]",
+      "DateObject[{2023}, \"Year\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Day\"]",
+      "DateObject[{2024, 5, 14}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},Monday]",
+      "DateObject[{2024, 5, 13}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Monday\"]",
+      "DateObject[{2024, 5, 13}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"Millennium\"]",
+      "DateObject[{1000}, \"Millennium\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"month\"]",
+      "PreviousDate[{2024, 5, 15}, \"month\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"EndOfMonth\"]",
+      "DateObject[{2024, 4, 30}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"BeginningOfMonth\"]",
+      "DateObject[{2024, 5, 1}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},{2,\"Day\"}]",
+      "PreviousDate[{2024, 5, 15}, {2, \"Day\"}]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},{1,\"Month\"}]",
+      "PreviousDate[{2024, 5, 15}, {1, \"Month\"}]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},Quantity[1,\"Months\"]]",
+      "PreviousDate[{2024, 5, 15}, Quantity[1, \"Months\"]]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"LeapYear\"]",
+      "PreviousDate[{2024, 5, 15}, \"LeapYear\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15},\"January\"]",
+      "PreviousDate[{2024, 5, 15}, \"January\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15,10,30,20},\"Hour\"]",
+      "DateObject[{2024, 5, 15, 9}, \"Hour\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024,5,15,10,30,20},\"Day\"]",
+      "DateObject[{2024, 5, 14}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15,10,30,20},\"Month\"]",
+      "DateObject[{2024, 4}, \"Month\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15,10,30,20},\"Quarter\"]",
+      "DateObject[{2024, 1}, \"Quarter\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15,10,30,20},\"Year\"]",
+      "DateObject[{2023}, \"Year\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15,10,30,20},\"Weekday\"]",
+      "DateObject[{2024, 5, 14}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,5,15,10,30,20},\"Minute\"]",
+      "DateObject[{2024, 5, 15, 10, 29}, \"Minute\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024,5,15,10,30,20},\"Second\"]",
+      "DateObject[{2024, 5, 15, 10, 30, 19}, \"Second\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024,5,15,10,30,20},Friday]",
+      "DateObject[{2024, 5, 10}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024},\"Hour\"]",
+      "DateObject[{2023, 12, 31, 23}, \"Hour\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024},\"Day\"]",
+      "DateObject[{2023, 12, 31}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024},\"Month\"]",
+      "DateObject[{2023, 12}, \"Month\"]",
+    ),
+    (
+      "PreviousDate[{2024},\"Week\"]",
+      "DateObject[{2023, 12, 25}, \"Week\"]",
+    ),
+    (
+      "PreviousDate[{2024},\"Quarter\"]",
+      "DateObject[{2023, 10}, \"Quarter\"]",
+    ),
+    (
+      "PreviousDate[{2024},\"Year\"]",
+      "DateObject[{2023}, \"Year\"]",
+    ),
+    (
+      "PreviousDate[{2024},\"Weekday\"]",
+      "DateObject[{2023, 12, 29}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024},\"Minute\"]",
+      "DateObject[{2023, 12, 31, 23, 59}, \"Minute\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024},\"Second\"]",
+      "DateObject[{2023, 12, 31, 23, 59, 59}, \"Second\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024},Friday]",
+      "DateObject[{2023, 12, 29}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,12},\"Hour\"]",
+      "DateObject[{2024, 11, 30, 23}, \"Hour\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024,12},\"Day\"]",
+      "DateObject[{2024, 11, 30}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,12},\"Month\"]",
+      "DateObject[{2024, 11}, \"Month\"]",
+    ),
+    (
+      "PreviousDate[{2024,12},\"Week\"]",
+      "DateObject[{2024, 11, 18}, \"Week\"]",
+    ),
+    (
+      "PreviousDate[{2024,12},\"Quarter\"]",
+      "DateObject[{2024, 7}, \"Quarter\"]",
+    ),
+    (
+      "PreviousDate[{2024,12},\"Year\"]",
+      "DateObject[{2023}, \"Year\"]",
+    ),
+    (
+      "PreviousDate[{2024,12},\"Weekday\"]",
+      "DateObject[{2024, 11, 29}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,12},\"Minute\"]",
+      "DateObject[{2024, 11, 30, 23, 59}, \"Minute\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024,12},\"Second\"]",
+      "DateObject[{2024, 11, 30, 23, 59, 59}, \"Second\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024,12},Friday]",
+      "DateObject[{2024, 11, 29}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,12,31},\"Hour\"]",
+      "DateObject[{2024, 12, 30, 23}, \"Hour\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024,12,31},\"Day\"]",
+      "DateObject[{2024, 12, 30}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,12,31},\"Month\"]",
+      "DateObject[{2024, 11}, \"Month\"]",
+    ),
+    (
+      "PreviousDate[{2024,12,31},\"Week\"]",
+      "DateObject[{2024, 12, 23}, \"Week\"]",
+    ),
+    (
+      "PreviousDate[{2024,12,31},\"Quarter\"]",
+      "DateObject[{2024, 7}, \"Quarter\"]",
+    ),
+    (
+      "PreviousDate[{2024,12,31},\"Year\"]",
+      "DateObject[{2023}, \"Year\"]",
+    ),
+    (
+      "PreviousDate[{2024,12,31},\"Weekday\"]",
+      "DateObject[{2024, 12, 30}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[{2024,12,31},\"Minute\"]",
+      "DateObject[{2024, 12, 30, 23, 59}, \"Minute\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024,12,31},\"Second\"]",
+      "DateObject[{2024, 12, 30, 23, 59, 59}, \"Second\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[{2024,12,31},Friday]",
+      "DateObject[{2024, 12, 27}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[\"2024-05-15\",\"Hour\"]",
+      "DateObject[{2024, 5, 14, 23}, \"Hour\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[\"2024-05-15\",\"Day\"]",
+      "DateObject[{2024, 5, 14}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[\"2024-05-15\",\"Month\"]",
+      "DateObject[{2024, 4}, \"Month\"]",
+    ),
+    (
+      "PreviousDate[\"2024-05-15\",\"Quarter\"]",
+      "DateObject[{2024, 1}, \"Quarter\"]",
+    ),
+    (
+      "PreviousDate[\"2024-05-15\",\"Year\"]",
+      "DateObject[{2023}, \"Year\"]",
+    ),
+    (
+      "PreviousDate[\"2024-05-15\",\"Weekday\"]",
+      "DateObject[{2024, 5, 14}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[\"2024-05-15\",\"Minute\"]",
+      "DateObject[{2024, 5, 14, 23, 59}, \"Minute\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[\"2024-05-15\",\"Second\"]",
+      "DateObject[{2024, 5, 14, 23, 59, 59}, \"Second\", \"Gregorian\", 0.]",
+    ),
+    (
+      "PreviousDate[\"2024-05-15\",Friday]",
+      "DateObject[{2024, 5, 10}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[DateObject[{2024,5}],\"Hour\"]",
+      "DateObject[{2024, 4, 30, 23}, \"Hour\", \"Gregorian\", None]",
+    ),
+    (
+      "PreviousDate[DateObject[{2024,5}],\"Day\"]",
+      "DateObject[{2024, 4, 30}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[DateObject[{2024,5}],\"Month\"]",
+      "DateObject[{2024, 4}, \"Month\"]",
+    ),
+    (
+      "PreviousDate[DateObject[{2024,5}],\"Week\"]",
+      "DateObject[{2024, 4, 22}, \"Week\"]",
+    ),
+    (
+      "PreviousDate[DateObject[{2024,5}],\"Quarter\"]",
+      "DateObject[{2024, 1}, \"Quarter\"]",
+    ),
+    (
+      "PreviousDate[DateObject[{2024,5}],\"Year\"]",
+      "DateObject[{2023}, \"Year\"]",
+    ),
+    (
+      "PreviousDate[DateObject[{2024,5}],\"Weekday\"]",
+      "DateObject[{2024, 4, 30}, \"Day\"]",
+    ),
+    (
+      "PreviousDate[DateObject[{2024,5}],\"Minute\"]",
+      "DateObject[{2024, 4, 30, 23, 59}, \"Minute\", \"Gregorian\", None]",
+    ),
+    (
+      "PreviousDate[DateObject[{2024,5}],\"Second\"]",
+      "DateObject[{2024, 4, 30, 23, 59, 59}, \"Second\", \"Gregorian\", None]",
+    ),
+    (
+      "PreviousDate[DateObject[{2024,5}],Friday]",
+      "DateObject[{2024, 4, 26}, \"Day\"]",
+    ),
+  ]);
+}
+
+#[test]
+fn estimated_distributions() {
+  check(&[
+    (
+      "EstimatedDistribution[{-1,1,2},NormalDistribution[a,b]]",
+      "NormalDistribution[0.6666666666666666, 1.247219128924647]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},NormalDistribution[a,b]]",
+      "NormalDistribution[1., 0.816496580927726]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},NormalDistribution[a,b]]",
+      "NormalDistribution[0.8333333333333334, 0.23570226039551584]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},NormalDistribution[a,b]]",
+      "NormalDistribution[1.3333333333333333, 0.4714045207910317]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},NormalDistribution[a,b]]",
+      "NormalDistribution[0.6666666666666666, 0.4714045207910317]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},NormalDistribution[a,b]]",
+      "NormalDistribution[0.35, 0.15]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},LaplaceDistribution[a,b]]",
+      "LaplaceDistribution[1., 1.]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},LaplaceDistribution[a,b]]",
+      "LaplaceDistribution[1., 0.6666666666666666]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},LaplaceDistribution[a,b]]",
+      "LaplaceDistribution[1., 0.16666666666666666]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},LaplaceDistribution[a,b]]",
+      "LaplaceDistribution[1., 0.3333333333333333]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},LaplaceDistribution[a,b]]",
+      "LaplaceDistribution[1., 0.3333333333333333]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},LaplaceDistribution[a,b]]",
+      "LaplaceDistribution[0.35, 0.15]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},GumbelDistribution[a,b]]",
+      "GumbelDistribution[1.4056144337504104, 0.7168677978281395]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},GumbelDistribution[a,b]]",
+      "GumbelDistribution[1.5828953848091774, 0.4725087296133735]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},ExtremeValueDistribution[a,b]]",
+      "ExtremeValueDistribution[0.5943855662495896, 0.7168677978281395]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},ExtremeValueDistribution[a,b]]",
+      "ExtremeValueDistribution[0.4171046151908227, 0.4725087296133734]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},PoissonDistribution[a]]",
+      "PoissonDistribution[1.]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},PoissonDistribution[a]]",
+      "PoissonDistribution[1.3333333333333333]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},PoissonDistribution[a]]",
+      "PoissonDistribution[0.6666666666666666]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},GeometricDistribution[a]]",
+      "EstimatedDistribution[{-1, 1, 2}, GeometricDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},GeometricDistribution[a]]",
+      "GeometricDistribution[0.5]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},GeometricDistribution[a]]",
+      "EstimatedDistribution[{0.5, 1, 1}, GeometricDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},GeometricDistribution[a]]",
+      "GeometricDistribution[0.42857142857142855]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},GeometricDistribution[a]]",
+      "GeometricDistribution[0.6]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},GeometricDistribution[a]]",
+      "EstimatedDistribution[{0.2, 0.5}, GeometricDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},NegativeBinomialDistribution[a,b]]",
+      "EstimatedDistribution[{-1, 1, 2}, NegativeBinomialDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},NegativeBinomialDistribution[a,b]]",
+      "EstimatedDistribution[{0.5, 1, 1}, NegativeBinomialDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},NegativeBinomialDistribution[a,b]]",
+      "EstimatedDistribution[{0.2, 0.5}, NegativeBinomialDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},BinomialDistribution[3,a]]",
+      "EstimatedDistribution[{-1, 1, 2}, BinomialDistribution[3, a]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},BinomialDistribution[3,a]]",
+      "BinomialDistribution[3, 0.3333333333333333]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},BinomialDistribution[3,a]]",
+      "EstimatedDistribution[{0.5, 1, 1}, BinomialDistribution[3, a]]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},BinomialDistribution[3,a]]",
+      "BinomialDistribution[3, 0.4444444444444444]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},BinomialDistribution[3,a]]",
+      "BinomialDistribution[3, 0.2222222222222222]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},BernoulliDistribution[a]]",
+      "EstimatedDistribution[{0.5, 1, 1}, BernoulliDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},BernoulliDistribution[a]]",
+      "EstimatedDistribution[{1, 1, 2}, BernoulliDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},BernoulliDistribution[a]]",
+      "BernoulliDistribution[0.6666666666666666]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},BernoulliDistribution[a]]",
+      "EstimatedDistribution[{0.2, 0.5}, BernoulliDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},ExponentialDistribution[a]]",
+      "EstimatedDistribution[{-1, 1, 2}, ExponentialDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},ExponentialDistribution[a]]",
+      "ExponentialDistribution[1.]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},ExponentialDistribution[a]]",
+      "ExponentialDistribution[1.2]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},ExponentialDistribution[a]]",
+      "ExponentialDistribution[0.75]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},ExponentialDistribution[a]]",
+      "ExponentialDistribution[1.5]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},ExponentialDistribution[a]]",
+      "ExponentialDistribution[2.857142857142857]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},HalfNormalDistribution[a]]",
+      "EstimatedDistribution[{-1, 1, 2}, HalfNormalDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},HalfNormalDistribution[a]]",
+      "EstimatedDistribution[{0, 1, 2}, HalfNormalDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},HalfNormalDistribution[a]]",
+      "HalfNormalDistribution[1.4472025091165353]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},RayleighDistribution[a]]",
+      "RayleighDistribution[1.]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},RayleighDistribution[a]]",
+      "EstimatedDistribution[{0, 1, 1}, RayleighDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},RayleighDistribution[a]]",
+      "RayleighDistribution[0.2692582403567252]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},WeibullDistribution[a,b]]",
+      "EstimatedDistribution[{-1, 1, 2}, WeibullDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},WeibullDistribution[a,b]]",
+      "EstimatedDistribution[{0, 1, 2}, WeibullDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},WeibullDistribution[a,b]]",
+      "EstimatedDistribution[{0, 1, 1}, WeibullDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},GammaDistribution[a,b]]",
+      "EstimatedDistribution[{-1, 1, 2}, GammaDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},GammaDistribution[a,b]]",
+      "EstimatedDistribution[{0, 1, 2}, GammaDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},GammaDistribution[a,b]]",
+      "EstimatedDistribution[{0, 1, 1}, GammaDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},LogNormalDistribution[a,b]]",
+      "EstimatedDistribution[{-1, 1, 2}, LogNormalDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},LogNormalDistribution[a,b]]",
+      "EstimatedDistribution[{0, 1, 2}, LogNormalDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},LogNormalDistribution[a,b]]",
+      "LogNormalDistribution[-0.23104906018664842, 0.32675271448951576]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},LogNormalDistribution[a,b]]",
+      "LogNormalDistribution[-1.1512925464970227, 0.4581453659370775]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},ChiSquareDistribution[a]]",
+      "ChiSquareDistribution[1.6361123739042993]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},ChiSquareDistribution[a]]",
+      "ChiSquareDistribution[2.147413969836174]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},ChiSquareDistribution[a]]",
+      "EstimatedDistribution[{0, 1, 1}, ChiSquareDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},ChiSquareDistribution[a]]",
+      "ChiSquareDistribution[1.0503159913636313]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},InverseGammaDistribution[a,b]]",
+      "EstimatedDistribution[{-1, 1, 2}, InverseGammaDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},InverseGammaDistribution[a,b]]",
+      "EstimatedDistribution[{0, 1, 2}, InverseGammaDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},InverseGammaDistribution[a,b]]",
+      "EstimatedDistribution[{0, 1, 1}, InverseGammaDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},BetaDistribution[a,b]]",
+      "EstimatedDistribution[{1, 1, 2}, BetaDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},BetaDistribution[a,b]]",
+      "EstimatedDistribution[{0, 1, 1}, BetaDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},LogSeriesDistribution[a]]",
+      "EstimatedDistribution[{-1, 1, 2}, LogSeriesDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},LogSeriesDistribution[a]]",
+      "EstimatedDistribution[{0, 1, 2}, LogSeriesDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},LogSeriesDistribution[a]]",
+      "EstimatedDistribution[{0.5, 1, 1}, LogSeriesDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},LogSeriesDistribution[a]]",
+      "EstimatedDistribution[{0, 1, 1}, LogSeriesDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},LogSeriesDistribution[a]]",
+      "EstimatedDistribution[{0.2, 0.5}, LogSeriesDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},MaxwellDistribution[a]]",
+      "EstimatedDistribution[{-1, 1, 2}, MaxwellDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},MaxwellDistribution[a]]",
+      "EstimatedDistribution[{0, 1, 2}, MaxwellDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},MaxwellDistribution[a]]",
+      "MaxwellDistribution[0.5]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},MaxwellDistribution[a]]",
+      "MaxwellDistribution[0.816496580927726]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},MaxwellDistribution[a]]",
+      "EstimatedDistribution[{0, 1, 1}, MaxwellDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},ChiDistribution[a]]",
+      "EstimatedDistribution[{-1, 1, 2}, ChiDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},ChiDistribution[a]]",
+      "EstimatedDistribution[{0, 1, 2}, ChiDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},ChiDistribution[a]]",
+      "ChiDistribution[2.494004075556159]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},ChiDistribution[a]]",
+      "EstimatedDistribution[{0, 1, 1}, ChiDistribution[a]]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},ChiDistribution[a]]",
+      "ChiDistribution[0.6946988629997856]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},ParetoDistribution[1,a]]",
+      "EstimatedDistribution[{-1, 1, 2}, ParetoDistribution[1, a]]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},ParetoDistribution[1,a]]",
+      "EstimatedDistribution[{0.2, 0.5}, ParetoDistribution[1, a]]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},UniformDistribution[{a,b}]]",
+      "UniformDistribution[{-1., 2.}]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},UniformDistribution[{a,b}]]",
+      "UniformDistribution[{0., 2.}]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},UniformDistribution[{a,b}]]",
+      "UniformDistribution[{0.5, 1.}]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},UniformDistribution[{a,b}]]",
+      "UniformDistribution[{1., 2.}]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},UniformDistribution[{a,b}]]",
+      "UniformDistribution[{0., 1.}]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},UniformDistribution[{a,b}]]",
+      "UniformDistribution[{0.2, 0.5}]",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},DiscreteUniformDistribution[{a,b}]]",
+      "DiscreteUniformDistribution[{-1, 2}]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,2},DiscreteUniformDistribution[{a,b}]]",
+      "DiscreteUniformDistribution[{0, 2}]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},DiscreteUniformDistribution[{a,b}]]",
+      "EstimatedDistribution[{0.5, 1, 1}, DiscreteUniformDistribution[{a, b}]]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},DiscreteUniformDistribution[{a,b}]]",
+      "DiscreteUniformDistribution[{1, 2}]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},DiscreteUniformDistribution[{a,b}]]",
+      "DiscreteUniformDistribution[{0, 1}]",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},InverseGaussianDistribution[a,b]]",
+      "InverseGaussianDistribution[0.8333333333333334, 7.499999999999997]",
+    ),
+    (
+      "EstimatedDistribution[{1,1,2},InverseGaussianDistribution[a,b]]",
+      "InverseGaussianDistribution[1.3333333333333333, 12.]",
+    ),
+    (
+      "EstimatedDistribution[{0,1,1},InverseGaussianDistribution[a,b]]",
+      "EstimatedDistribution[{0, 1, 1}, InverseGaussianDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{0.2,0.5},InverseGaussianDistribution[a,b]]",
+      "InverseGaussianDistribution[0.35, 1.5555555555555558]",
+    ),
+    (
+      "EstimatedDistribution[{1,2,4},NormalDistribution[1,1]]",
+      "NormalDistribution[1, 1]",
+    ),
+    (
+      "FindDistributionParameters[{1,2,4},NormalDistribution[1,1]]",
+      "{}",
+    ),
+    (
+      "FindDistributionParameters[{1,2,4},DiscreteUniformDistribution[{a,b}]]",
+      "{a -> 1, b -> 4}",
+    ),
+    (
+      "EstimatedDistribution[{1,2,4},DiscreteUniformDistribution[{1,b}]]",
+      "DiscreteUniformDistribution[{1, 4}]",
+    ),
+    (
+      "EstimatedDistribution[{1,2,4},DiscreteUniformDistribution[{3,b}]]",
+      "EstimatedDistribution[{1, 2, 4}, DiscreteUniformDistribution[{3, b}]]",
+    ),
+    (
+      "EstimatedDistribution[{1,2,4},UniformDistribution[{0,b}]]",
+      "UniformDistribution[{0, 4.}]",
+    ),
+    (
+      "EstimatedDistribution[{1,2,4},UniformDistribution[{a,5}]]",
+      "UniformDistribution[{1., 5}]",
+    ),
+    (
+      "EstimatedDistribution[{1,2,4},UniformDistribution[{a,2}]]",
+      "EstimatedDistribution[{1, 2, 4}, UniformDistribution[{a, 2}]]",
+    ),
+    (
+      "EstimatedDistribution[{0,0,0},GeometricDistribution[a]]",
+      "GeometricDistribution[1.]",
+    ),
+    (
+      "EstimatedDistribution[{1,2,3},NormalDistribution[a,1]]",
+      "NormalDistribution[2., 1]",
+    ),
+    (
+      "EstimatedDistribution[{{1,2},{2,3}},NormalDistribution[a,b]]",
+      "EstimatedDistribution[{{1, 2}, {2, 3}}, NormalDistribution[a, b]]",
+    ),
+  ]);
+}
+
+#[test]
+fn non_symbol_variables() {
+  check(&[
+    ("CoefficientList[x^4+x^2+1,x^2]", "{1, 1, 1}"),
+    (
+      "CoefficientList[f[x]^2+f[x] y+2,{f[x],y}]",
+      "{{2, 0}, {0, 1}, {1, 0}}",
+    ),
+    ("CoefficientList[f[x]+f[y],f[x]]", "{f[y], 1}"),
+    ("CoefficientList[(1+f[x])^2,f[x]]", "{1, 2, 1}"),
+    ("CoefficientList[Exp[x]^2+Exp[x],Exp[x]]", "{0, 1, 1}"),
+    ("CoefficientList[1+a[1]+a[1]^3,a[1],2]", "{1, 1}"),
+    ("CoefficientList[1+Sin[x]+x,x]", "{1 + Sin[x], 1}"),
+    ("CoefficientList[x+Sqrt[x],Sqrt[x]]", "{0, 1, 1}"),
+    ("Exponent[f[x]^2+f[x]+2,f[x]]", "2"),
+    ("Coefficient[f[x]^2+3f[x]+2,f[x]]", "3"),
+    ("Coefficient[f[x]^2+3f[x]+2,f[x],2]", "1"),
+    ("PolynomialQuotient[f[x]^2-1,f[x]-1,f[x]]", "1 + f[x]"),
+    ("PolynomialRemainder[f[x]^2+1,f[x]-1,f[x]]", "2"),
+    (
+      "PolynomialQuotientRemainder[f[x]^2+1,f[x]-1,f[x]]",
+      "{1 + f[x], 2}",
+    ),
+    ("PolynomialGCD[f[x]^2-1,f[x]-1]", "-1 + f[x]"),
+    ("PolynomialLCM[f[x]^2-1,f[x]-1]", "(-1 + f[x])*(1 + f[x])"),
+    ("Resultant[f[x]^2-1,f[x]-2,f[x]]", "3"),
+    ("Discriminant[f[x]^2-1,f[x]]", "4"),
+    ("Collect[a f[x]+b f[x]+c,f[x]]", "c + (a + b)*f[x]"),
+    ("Factor[f[x]^2-1]", "(-1 + f[x])*(1 + f[x])"),
+    (
+      "Together[1/f[x]+1/(f[x]+1)]",
+      "(1 + 2*f[x])/(f[x]*(1 + f[x]))",
+    ),
+    (
+      "Apart[1/(f[x]^2-1)]",
+      "1/(2*(-1 + f[x])) - 1/(2*(1 + f[x]))",
+    ),
+    (
+      "Apart[1/(f[x]^2-1),f[x]]",
+      "1/(2*(-1 + f[x])) - 1/(2*(1 + f[x]))",
+    ),
+    ("Cancel[(f[x]^2-1)/(f[x]-1)]", "1 + f[x]"),
+    ("FactorTermsList[2f[x]^2-2]", "{2, -1 + f[x]^2}"),
+    (
+      "FactorList[f[x]^2-1]",
+      "{{1, 1}, {-1 + f[x], 1}, {1 + f[x], 1}}",
+    ),
+    (
+      "FactorSquareFree[(f[x]-1)^2 (f[x]+2)]",
+      "(-1 + f[x])^2*(2 + f[x])",
+    ),
+    (
+      "Decompose[f[x]^4+f[x]^2+1,f[x]]",
+      "{1 + f[x] + f[x]^2, f[x]^2}",
+    ),
+    ("Subresultants[f[x]^2-1,f[x]-2,f[x]]", "{3, 1}"),
+    (
+      "SubresultantPolynomials[f[x]^2-1,f[x]-2,f[x]]",
+      "{3, -2 + f[x]}",
+    ),
+    ("MonomialList[f[x]^2+f[x] y+1]", "{y*f[x], f[x]^2, 1}"),
+    (
+      "MonomialList[f[x]^2+f[x] y+1,{f[x],y}]",
+      "{f[x]^2, y*f[x], 1}",
+    ),
+    (
+      "CoefficientRules[f[x]^2+f[x] y+1,{f[x],y}]",
+      "{{2, 0} -> 1, {1, 1} -> 1, {0, 0} -> 1}",
+    ),
+    (
+      "CoefficientRules[f[x]^2+f[x] y+1]",
+      "{{1, 1} -> 1, {0, 2} -> 1, {0, 0} -> 1}",
+    ),
+    ("HornerForm[f[x]^2+3f[x]+1]", "1 + f[x]*(3 + f[x])"),
+    ("HornerForm[f[x]^2+3f[x]+1,f[x]]", "1 + f[x]*(3 + f[x])"),
+    (
+      "PolynomialReduce[f[x]^2-1,{f[x]-1},{f[x]}]",
+      "{{1 + f[x]}, 0}",
+    ),
+    (
+      "PolynomialReduce[f[x]^2+g[x],{f[x]-1},{f[x],g[x]}]",
+      "{{1 + f[x]}, 1 + g[x]}",
+    ),
+    (
+      "GroebnerBasis[{f[x]^2-g[x],f[x]-1},{f[x],g[x]}]",
+      "{-1 + g[x], -1 + f[x]}",
+    ),
+    ("PolynomialMod[5 f[x]^2+3,3]", "2*f[x]^2"),
+    ("Solve[f[x]^2==4,f[x]]", "{{f[x] -> -2}, {f[x] -> 2}}"),
+    (
+      "Solve[{f[x]+g[x]==3,f[x]-g[x]==1},{f[x],g[x]}]",
+      "{{f[x] -> 2, g[x] -> 1}}",
+    ),
+    ("Reduce[f[x]^2==4,f[x]]", "f[x] == -2 || f[x] == 2"),
+    ("Eliminate[{f[x]+g[x]==3,f[x]-g[x]==1},g[x]]", "f[x] == 2"),
+    (
+      "NSolve[f[x]^2==2,f[x]]",
+      "{{f[x] -> -1.4142135623730951}, {f[x] -> 1.414213562373095}}",
+    ),
+    ("Roots[f[x]^2==4,f[x]]", "f[x] == 2 || f[x] == -2"),
+    (
+      "SymmetricReduction[f[1]^2+f[2]^2,{f[1],f[2]}]",
+      "{-2*f[1]*f[2] + (f[1] + f[2])^2, 0}",
+    ),
+    (
+      "SymmetricReduction[a[1] a[2],{a[1],a[2]}]",
+      "{a[1]*a[2], 0}",
+    ),
+    ("PolynomialQ[f[x]^2+1/f[x],f[x]]", "False"),
+    ("IrreduciblePolynomialQ[f[x]^2+1]", "True"),
+    ("SquareFreeQ[f[x]^2-1]", "True"),
+    ("SquareFreeQ[(f[x]-1)^2,f[x]]", "False"),
+    ("Variables[f[x]^2+Sin[y]+a[1]]", "{a[1], f[x], Sin[y]}"),
+    ("D[f[x]^2+f[x],f[x]]", "1 + 2*f[x]"),
+    ("Integrate[f[1]^2,f[1]]", "f[1]^3/3"),
+    ("Integrate[f[x]^2,f[x]]", "f[x]^3/3"),
+    ("Limit[f[1]^2,f[1]->2]", "4"),
+    (
+      "Series[Exp[a[1]],{a[1],0,2}]",
+      "SeriesData[a[1], 0, {1, 1, 1/2}, 0, 3, 1]",
+    ),
+    ("Sum[a[1],{a[1],1,3}]", "6"),
+    ("Minimize[a[1]^2-a[1],a[1]]", "{-1/4, {a[1] -> 1/2}}"),
+    ("Maximize[-a[1]^2,a[1]]", "{0, {a[1] -> 0}}"),
+    (
+      "FindRoot[a[1]^2==2,{a[1],1}]",
+      "{a[1] -> 1.4142135623730951}",
+    ),
+    ("LinearSolve[{{a[1]}},{2}]", "{2/a[1]}"),
+    (
+      "CoefficientArrays[{f[1]+2f[2]==3},{f[1],f[2]}]",
+      "{SparseArray[Automatic, {1}, 0, {1, {{0, 1}, {{1}}}, {-3}}], SparseArray[Automatic, {1, 2}, 0, {1, {{0, 2}, {{1}, {2}}}, {1, 2}}]}",
+    ),
+    (
+      "CoefficientArrays[f[1]^2+2f[2],{f[1],f[2]}]//Normal",
+      "{0, {0, 2}, {{1, 0}, {0, 0}}}",
+    ),
+    (
+      "InterpolatingPolynomial[{1,4,9},f[x]]",
+      "1 + (-1 + f[x])*(1 + f[x])",
+    ),
+    (
+      "CharacteristicPolynomial[{{1,2},{3,4}},f[x]]",
+      "-2 - 5*f[x] + f[x]^2",
+    ),
+    ("MinimalPolynomial[Sqrt[2],f[x]]", "-2 + f[x]^2"),
+    ("Cyclotomic[3,f[x]]", "1 + f[x] + f[x]^2"),
+    ("LegendreP[2,f[x]]", "(-1 + 3*f[x]^2)/2"),
+    ("CountRoots[f[x]^2-2,f[x]]", "2"),
+    (
+      "PolynomialExtendedGCD[f[1]^2-1,f[1]-1,f[1]]",
+      "{-1 + f[1], {0, 1}}",
+    ),
+    ("TrigExpand[Sin[2a[1]]]", "2*Cos[a[1]]*Sin[a[1]]"),
+    ("Eliminate[{x+y==3,x-y==1},y]", "x == 2"),
+    ("Eliminate[{x+y==3,x-2y==1},y]", "3*x == 7"),
+    ("Eliminate[{x+y==3,x==y},y]", "2*x == 3"),
+    ("Eliminate[{x+y+z==3,x-y==1},y]", "4 - z == 2*x"),
+  ]);
+}
+
+#[test]
+fn order_of_calls_and_sums() {
+  check(&[
+    (
+      "-2 f[1] f[2]+(f[1]+f[2])^2",
+      "-2*f[1]*f[2] + (f[1] + f[2])^2",
+    ),
+    ("-2 x y+(x+y)^2", "-2*x*y + (x + y)^2"),
+    ("f[x] (1+f[x])", "f[x]*(1 + f[x])"),
+    (
+      "(1+2f[x])/(f[x] (1+f[x]))",
+      "(1 + 2*f[x])/(f[x]*(1 + f[x]))",
+    ),
+    ("f[x] (1+f[x])^2", "f[x]*(1 + f[x])^2"),
+    ("f[x] (2+g[x])", "f[x]*(2 + g[x])"),
+    ("g[x] (2+f[x])", "(2 + f[x])*g[x]"),
+    ("x (1+f[x])", "x*(1 + f[x])"),
+    ("f[x] (1+x)", "(1 + x)*f[x]"),
+    ("f[x] (1+2f[x])", "f[x]*(1 + 2*f[x])"),
+    ("f[x] (f[x]+y)", "f[x]*(y + f[x])"),
+    ("f[x]^2 (1+f[x])", "f[x]^2*(1 + f[x])"),
+    ("Sin[x] (1+Sin[x])", "Sin[x]*(1 + Sin[x])"),
+    ("Sin[x] (1+Cos[x])", "(1 + Cos[x])*Sin[x]"),
+    ("Cos[x] (1+Sin[x])", "Cos[x]*(1 + Sin[x])"),
+    ("f[x] (1-f[x])", "(1 - f[x])*f[x]"),
+    ("f[x]/(1+f[x])", "f[x]/(1 + f[x])"),
+    ("f[a] (1+f[b])", "f[a]*(1 + f[b])"),
+    ("f[b] (1+f[a])", "(1 + f[a])*f[b]"),
+    ("f[x] (1+f[x]) (2+f[x])", "f[x]*(1 + f[x])*(2 + f[x])"),
+    ("f[x] (f[x]+f[y])", "f[x]*(f[x] + f[y])"),
+    ("f[y] (f[x]+f[y])", "f[y]*(f[x] + f[y])"),
+    ("f[x] g[x]+(f[x]+g[x])^2", "f[x]*g[x] + (f[x] + g[x])^2"),
+    ("f[1]+(f[1]+f[2])^2", "f[1] + (f[1] + f[2])^2"),
+    ("f[2]+(f[1]+f[2])^2", "f[2] + (f[1] + f[2])^2"),
+    ("f[3]+(f[1]+f[2])^2", "(f[1] + f[2])^2 + f[3]"),
+    ("f[1]^2+(f[1]+f[2])", "f[1] + f[1]^2 + f[2]"),
+    ("f[1]f[2]+(1+f[1])^2", "(1 + f[1])^2 + f[1]*f[2]"),
+    ("f[1]f[2]+(1+f[2])^2", "f[1]*f[2] + (1 + f[2])^2"),
+    ("f[1]f[2]+(1+f[3])^2", "f[1]*f[2] + (1 + f[3])^2"),
+    ("f[2]f[3]+(1+f[1])^2", "(1 + f[1])^2 + f[2]*f[3]"),
+    ("a f[1]+(1+f[1])^2", "a*f[1] + (1 + f[1])^2"),
+    (
+      "Sin[x]Cos[x]+(Sin[x]+Cos[x])^2",
+      "Cos[x]*Sin[x] + (Cos[x] + Sin[x])^2",
+    ),
+    ("Sin[x]+(1+Sin[x])^2", "Sin[x] + (1 + Sin[x])^2"),
+    ("Cos[x]+(1+Sin[x])^2", "Cos[x] + (1 + Sin[x])^2"),
+    ("Sin[x]+(1+Cos[x])^2", "(1 + Cos[x])^2 + Sin[x]"),
+    ("f[1]f[2]+(f[1]+f[2])^3", "f[1]*f[2] + (f[1] + f[2])^3"),
+    ("f[1]f[2]+1/(f[1]+f[2])", "f[1]*f[2] + (f[1] + f[2])^(-1)"),
+    ("f[1]^2 f[2]+(f[1]+f[2])^2", "f[1]^2*f[2] + (f[1] + f[2])^2"),
+    ("Sin[x]-1/(1+Cos[x])", "-(1 + Cos[x])^(-1) + Sin[x]"),
+    ("Tan[x]+1/(1+Sin[x])", "(1 + Sin[x])^(-1) + Tan[x]"),
+    ("Sin[x]^2+(1+Cos[x])^2", "(1 + Cos[x])^2 + Sin[x]^2"),
+    ("Sin[x]^2+(1+Sin[x])^2", "Sin[x]^2 + (1 + Sin[x])^2"),
+    ("-3 Sin[x]+(1+Cos[x])^2", "(1 + Cos[x])^2 - 3*Sin[x]"),
+    ("x Sin[x]+(1+Cos[x])^2", "(1 + Cos[x])^2 + x*Sin[x]"),
+    ("y Cos[x]+(1+Sin[x])^2", "y*Cos[x] + (1 + Sin[x])^2"),
+    ("Sec[x]^2+1/(1+Tan[x])^2", "Sec[x]^2 + (1 + Tan[x])^(-2)"),
+    ("Log[x]+(1+Log[x])^2", "Log[x] + (1 + Log[x])^2"),
+    ("Log[x]^3+(1+Log[x])^2", "Log[x]^3 + (1 + Log[x])^2"),
+    ("Log[1+x]+(1+Log[x])^2", "(1 + Log[x])^2 + Log[1 + x]"),
+    ("f[x]+(x+f[x])^2", "f[x] + (x + f[x])^2"),
+    ("f[x]+(x+y)^2", "(x + y)^2 + f[x]"),
+    ("f[x]+(1+x)^2", "(1 + x)^2 + f[x]"),
+    ("f[x]+1/(1+x)", "(1 + x)^(-1) + f[x]"),
+    ("Sin[x]+1/(1+x)", "(1 + x)^(-1) + Sin[x]"),
+    ("x Sin[x]+1/(1+x)", "(1 + x)^(-1) + x*Sin[x]"),
+    ("Sin[1+x]+(1+x)^2", "(1 + x)^2 + Sin[1 + x]"),
+    ("x^2 Sin[x]+(x+Sin[x])^2", "x^2*Sin[x] + (x + Sin[x])^2"),
+    ("1/(f[x] (1+f[x]))", "1/(f[x]*(1 + f[x]))"),
+    ("1/(f[x]^2 (1+f[x]))", "1/(f[x]^2*(1 + f[x]))"),
+    ("1/(f[x] (1+f[x])^2)", "1/(f[x]*(1 + f[x])^2)"),
+    ("1/(g[x] (1+f[x]))", "1/((1 + f[x])*g[x])"),
+    ("1/(f[x] (1+g[x]))", "1/(f[x]*(1 + g[x]))"),
+    ("1/(Sin[x] (1+Sin[x]))", "Csc[x]/(1 + Sin[x])"),
+    ("1/(Sin[x] (1+Cos[x]))", "Csc[x]/(1 + Cos[x])"),
+    ("1/(Cos[x] (1+Sin[x]))", "Sec[x]/(1 + Sin[x])"),
+    ("1/(Log[x] (1+Log[x]))", "1/(Log[x]*(1 + Log[x]))"),
+    ("1/(f[x] (1+x))", "1/((1 + x)*f[x])"),
+    ("1/(x (1+f[x]))", "1/(x*(1 + f[x]))"),
+    ("(1+f[x])/f[x]", "(1 + f[x])/f[x]"),
+    ("(1+f[x])^2/f[x]", "(1 + f[x])^2/f[x]"),
+    ("x/(f[x] (1+f[x]))", "x/(f[x]*(1 + f[x]))"),
+    ("1/(f[x] (1-f[x]))", "1/((1 - f[x])*f[x])"),
+    ("1/(f[x] (a+f[x]))", "1/(f[x]*(a + f[x]))"),
+    ("1/(f[x] (a+b))", "1/((a + b)*f[x])"),
+    ("1/(f[x] (y+z))", "1/((y + z)*f[x])"),
+    ("1/(Sqrt[1+f[x]] f[x])", "1/(f[x]*Sqrt[1 + f[x]])"),
+    ("1/(f[x] (f[x]+f[y]))", "1/(f[x]*(f[x] + f[y]))"),
+    ("1/(f[y] (f[x]+f[y]))", "1/(f[y]*(f[x] + f[y]))"),
+    ("g[x]/(f[x] (1+f[x]))", "g[x]/(f[x]*(1 + f[x]))"),
+    ("2/(f[x] (1+f[x]))", "2/(f[x]*(1 + f[x]))"),
+    ("(1+x)/(f[x] (1+f[x]))", "(1 + x)/(f[x]*(1 + f[x]))"),
+    ("1/(Log[x] (1+x))", "1/((1 + x)*Log[x])"),
+    ("1/(Log[x] (1+x)^2)", "1/((1 + x)^2*Log[x])"),
+    ("1/(Log[1+x] (1+x))", "1/((1 + x)*Log[1 + x])"),
+    ("1/((1+x) Sin[x])", "Csc[x]/(1 + x)"),
+    ("1/(Sin[x]^2 (1+Sin[x]))", "Csc[x]^2/(1 + Sin[x])"),
+    ("1/(Sin[x] (1+Sin[x])^2)", "Csc[x]/(1 + Sin[x])^2"),
+    ("1/(Sin[x] (1-Sin[x]))", "Csc[x]/(1 - Sin[x])"),
+    ("1/(Sin[x] Sqrt[1+Sin[x]])", "Csc[x]/Sqrt[1 + Sin[x]]"),
+    ("1/(f[x] Sqrt[1-f[x]])", "1/(Sqrt[1 - f[x]]*f[x])"),
+    ("Cos[x]/(Sin[x] (1+Cos[x]))", "Cot[x]/(1 + Cos[x])"),
+    ("Sin[x]/(1+Cos[x])", "Sin[x]/(1 + Cos[x])"),
+    ("f[x]/(1+f[x])^2", "f[x]/(1 + f[x])^2"),
+    ("f[x]/(1+g[x])^2", "f[x]/(1 + g[x])^2"),
+    ("g[x]/(1+f[x])^2", "g[x]/(1 + f[x])^2"),
+    ("g[x]/(1-f[x])", "g[x]/(1 - f[x])"),
+    ("g[x]^2/(1-g[x])", "g[x]^2/(1 - g[x])"),
+    ("f[x] g[x]/(1-f[x])", "(f[x]*g[x])/(1 - f[x])"),
+    ("f[x]/Sqrt[1+f[x]]", "f[x]/Sqrt[1 + f[x]]"),
+    ("g[x]/Sqrt[1+f[x]]", "g[x]/Sqrt[1 + f[x]]"),
+    ("f[x]/Sqrt[1-g[x]]", "f[x]/Sqrt[1 - g[x]]"),
+    ("Log[x]/(1+x)", "Log[x]/(1 + x)"),
+    ("ArcTan[x]/(1+x^2)", "ArcTan[x]/(1 + x^2)"),
+    ("(1+g[x])/f[x]", "(1 + g[x])/f[x]"),
+    ("(1+g[x])^2/f[x]", "(1 + g[x])^2/f[x]"),
+    ("(1+f[x])^2/g[x]", "(1 + f[x])^2/g[x]"),
+    ("(1-f[x])/f[x]", "(1 - f[x])/f[x]"),
+    ("(1-f[x])^2/f[x]", "(1 - f[x])^2/f[x]"),
+  ]);
+}
+
+#[test]
+fn algebraic_numbers() {
+  check(&[
+    (
+      "AlgebraicNumber[2^(1/3),{1,2}]",
+      "AlgebraicNumber[Root[-2 + #1^3 & , 1, 0], {1, 2, 0}]",
+    ),
+    (
+      "AlgebraicNumber[2^(1/3),{0,0,1}]",
+      "AlgebraicNumber[Root[-2 + #1^3 & , 1, 0], {0, 0, 1}]",
+    ),
+    ("AlgebraicNumber[Sqrt[2],{5,0}]", "5"),
+    (
+      "AlgebraicNumber[Sqrt[2]/3,{1,2}]",
+      "AlgebraicNumber[Sqrt[2], {1, 2/3}]",
+    ),
+    (
+      "AlgebraicNumber[1+Sqrt[2],{1,2}]",
+      "AlgebraicNumber[1 + Sqrt[2], {1, 2}]",
+    ),
+    (
+      "AlgebraicNumber[Sqrt[8],{1,2}]",
+      "AlgebraicNumber[2*Sqrt[2], {1, 2}]",
+    ),
+    (
+      "AlgebraicNumber[Sqrt[2]+Sqrt[3],{1,2}]",
+      "AlgebraicNumber[Root[1 - 10*#1^2 + #1^4 & , 4, 0], {1, 2, 0, 0}]",
+    ),
+    ("AlgebraicNumber[I,{1,2}]", "AlgebraicNumber[I, {1, 2}]"),
+    (
+      "AlgebraicNumber[GoldenRatio,{1,2}]",
+      "AlgebraicNumber[(1 + Sqrt[5])/2, {1, 2}]",
+    ),
+    (
+      "AlgebraicNumber[Root[#^3-#-1&,1],{1,2}]",
+      "AlgebraicNumber[Root[-1 - #1 + #1^3 & , 1, 0], {1, 2, 0}]",
+    ),
+    ("AlgebraicNumber[Sqrt[2],{x}]", "x"),
+    ("AlgebraicNumber[1/2,{1,1}]", "3/2"),
+    ("AlgebraicNumber[Sqrt[2],{Sqrt[2],1}]", "2*Sqrt[2]"),
+    (
+      "AlgebraicNumber[Sqrt[2],{1/2,1}]",
+      "AlgebraicNumber[Sqrt[2], {1/2, 1}]",
+    ),
+    ("AlgebraicNumber[Pi,{1,1}]", "1 + Pi"),
+    ("AlgebraicNumber[Sqrt[2],{I,1}]", "I + Sqrt[2]"),
+    ("AlgebraicNumber[2,{1,1}]", "3"),
+    ("AlgebraicNumber[Sqrt[2],{}]", "0"),
+    ("AlgebraicNumber[Sqrt[2],{3}]", "3"),
+    (
+      "AlgebraicNumber[Sqrt[2],{1,2,3}]",
+      "AlgebraicNumber[Sqrt[2], {7, 2}]",
+    ),
+    ("AlgebraicNumber[f[2],{1,2,3}]", "1 + 2*f[2] + 3*f[2]^2"),
+    ("AlgebraicNumber[Sin[1],{1,2}]", "1 + 2*Sin[1]"),
+    (
+      "AlgebraicNumber[1/Sqrt[2],{1,2}]",
+      "AlgebraicNumber[Sqrt[2], {1, 1}]",
+    ),
+    ("AlgebraicNumber[Sqrt[x],{1,2}]", "1 + 2*Sqrt[x]"),
+    ("AlgebraicNumber[Sqrt[2],{x,1}]", "Sqrt[2] + x"),
+    ("AlgebraicNumber[Sqrt[2],{1.5,2}]", "4.32842712474619"),
+    ("AlgebraicNumber[2.5,{1,2}]", "6."),
+    ("AlgebraicNumber[x,{1,2}]", "1 + 2*x"),
+  ]);
+}
+
+#[test]
+fn more_argument_edge_cases() {
+  check(&[
+    (
+      "Cos[t]*(r*Cos[t]+r*Sin[t])^2",
+      "Cos[t]*(r*Cos[t] + r*Sin[t])^2",
+    ),
+    (
+      "Sin[t]*(r*Cos[t]+r*Sin[t])^2",
+      "Sin[t]*(r*Cos[t] + r*Sin[t])^2",
+    ),
+    ("Cos[t]*(r*Cos[t]+r*Sin[t])", "Cos[t]*(r*Cos[t] + r*Sin[t])"),
+    ("Sin[t]*(r*Cos[t]+r*Sin[t])", "Sin[t]*(r*Cos[t] + r*Sin[t])"),
+    ("Cos[t]*(Cos[t]+Sin[t])^2", "Cos[t]*(Cos[t] + Sin[t])^2"),
+    ("Cos[t]*(a+r*Sin[t])^2", "Cos[t]*(a + r*Sin[t])^2"),
+    ("Cos[t]*(a+r*Sin[t])^3", "Cos[t]*(a + r*Sin[t])^3"),
+    ("Cos[t]*Sqrt[a+r*Sin[t]]", "Cos[t]*Sqrt[a + r*Sin[t]]"),
+    ("Cos[t]*(a+r*Cos[t])^2", "Cos[t]*(a + r*Cos[t])^2"),
+    ("Sin[t]*(a+r*Cos[t])^2", "(a + r*Cos[t])^2*Sin[t]"),
+    ("Sin[t]*(a+Cos[t])^2", "(a + Cos[t])^2*Sin[t]"),
+    ("Sin[t]*(a+r)^2", "(a + r)^2*Sin[t]"),
+    ("f[x]*(a+r*g[x])^2", "f[x]*(a + r*g[x])^2"),
+    ("g[x]*(a+r*f[x])^2", "(a + r*f[x])^2*g[x]"),
+    ("f[x]*(a+g[x])^2", "f[x]*(a + g[x])^2"),
+    ("x*(a+r*y)^2", "x*(a + r*y)^2"),
+    ("y*(a+r*x)^2", "(a + r*x)^2*y"),
+    (
+      "Cos[t]^2*(r*Cos[t]+r*Sin[t])^2",
+      "Cos[t]^2*(r*Cos[t] + r*Sin[t])^2",
+    ),
+    (
+      "Cos[t]*(r*Cos[t]+r*Sin[t])^(-1)",
+      "Cos[t]/(r*Cos[t] + r*Sin[t])",
+    ),
+    ("r*(r*Cos[t]+r*Sin[t])^2", "r*(r*Cos[t] + r*Sin[t])^2"),
+    (
+      "Cos[t]*(z*Cos[t]+z*Sin[t])^2",
+      "Cos[t]*(z*Cos[t] + z*Sin[t])^2",
+    ),
+    (
+      "Cos[t]*(2*Cos[t]+2*Sin[t])^2",
+      "Cos[t]*(2*Cos[t] + 2*Sin[t])^2",
+    ),
+    (
+      "Cos[t]*(r*Cos[t]-r*Sin[t])^2",
+      "Cos[t]*(r*Cos[t] - r*Sin[t])^2",
+    ),
+    (
+      "Log[t]*(r*Cos[t]+r*Sin[t])^2",
+      "Log[t]*(r*Cos[t] + r*Sin[t])^2",
+    ),
+    (
+      "Tan[t]*(r*Cos[t]+r*Sin[t])^2",
+      "(r*Cos[t] + r*Sin[t])^2*Tan[t]",
+    ),
+    ("Cos[t]*(r*f[t]+r*Sin[t])^2", "Cos[t]*(r*f[t] + r*Sin[t])^2"),
+    ("SortBy[Infinity]", "SortBy[Infinity]"),
+    ("SortBy[2.5]", "SortBy[2.5]"),
+    ("SortBy[{1,2}]", "SortBy[{1, 2}]"),
+    ("SortBy[\"a\"]", "SortBy[\"a\"]"),
+    ("SortBy[Infinity,x]", "Infinity"),
+    ("MaximalBy[Infinity]", "MaximalBy[Infinity]"),
+    ("SelectFirst[Infinity]", "SelectFirst[Infinity]"),
+    ("Map[Infinity]", "Map[Infinity]"),
+    ("GroupBy[Infinity]", "GroupBy[Infinity]"),
+    (
+      "DeleteDuplicatesBy[Infinity]",
+      "DeleteDuplicatesBy[Infinity]",
+    ),
+    ("JacobiND[Infinity,1]", "Infinity"),
+    ("JacobiCN[Infinity,1]", "0"),
+    ("JacobiDN[x,1]", "Sech[x]"),
+    ("JacobiND[x,1]", "Cosh[x]"),
+    ("JacobiSC[Infinity,1]", "Infinity"),
+    ("JacobiNC[Infinity,1]", "Infinity"),
+    ("JacobiDC[Infinity,1]", "1"),
+    ("JacobiNS[Infinity,1]", "1"),
+    ("JacobiCS[Infinity,1]", "0"),
+    ("JacobiSD[Infinity,1]", "Infinity"),
+    ("JacobiSN[Infinity,1]", "1"),
+    ("JacobiSN[Infinity,0]", "Interval[{-1, 1}]"),
+    ("JacobiSN[Infinity,1/2]", "JacobiSN[Infinity, 1/2]"),
+    ("JacobiND[-Infinity,1]", "Infinity"),
+    ("TrigReduce[{},{}]", "{}"),
+    ("TrigExpand[Infinity,{}]", "Infinity"),
+    ("TrigExpand[Sin[2x],{}]", "2*Cos[x]*Sin[x]"),
+    ("Expand[(a+b)^2,{}]", "a^2 + 2*a*b + b^2"),
+    ("Factor[x^2-1,{}]", "{}"),
+    ("Simplify[Sin[x]^2+Cos[x]^2,{}]", "1"),
+    ("TrigFactor[Sin[x]+Cos[x],{}]", "{}"),
+    ("TrigToExp[Sin[x],{}]", "{}"),
+    ("InterquartileRange[{{}}]", "InterquartileRange[{{}}]"),
+    ("Quartiles[{{}}]", "Quartiles[{{}}]"),
+    ("Median[{{}}]", "Median[{{}}]"),
+    ("Mean[{{}}]", "{}"),
+    ("MusicObjectQ[1,2]", "False"),
+    ("MusicObjectQ[1]", "False"),
+    ("Quantile[{{}},1/2]", "Quantile[{{}}, 1/2]"),
+    ("Quartiles[{{},{}}]", "Quartiles[{{}, {}}]"),
+    ("Median[{{},{}}]", "Median[{{}, {}}]"),
+    ("MedianDeviation[{{}}]", "MedianDeviation[{{}}]"),
+    ("QuartileDeviation[{{}}]", "QuartileDeviation[{{}}]"),
+    ("TrimmedMean[{{}}]", "{}"),
+    ("Total[{{}}]", "{}"),
+    ("Cases[Infinity]", "Cases[Infinity]"),
+    ("Cases[Infinity,1]", "{1}"),
+    ("Cases[-Infinity,_Integer]", "{-1}"),
+    ("Position[Infinity,1]", "{{1}}"),
+    ("SortBy[Infinity][{2,1}]", "{1, 2}"),
+    ("JacobiSN[Pi,0]", "0"),
+    ("JacobiCN[Pi,0]", "-1"),
+    ("JacobiSD[Pi/2,0]", "1"),
+    ("JacobiSN[Log[2],1]", "3/5"),
+    ("JacobiDN[I Pi/3,1]", "2"),
+    ("JacobiCS[Pi/4,0]", "1"),
+    (
+      "AlgebraicNumber[Sqrt[2],None]",
+      "AlgebraicNumber[Sqrt[2], None]",
+    ),
+    ("BoundaryMeshRegion[x]", "BoundaryMeshRegion[x]"),
+    (
+      "BoundaryMeshRegion[{{0,0}}]",
+      "BoundaryMeshRegion[{{0, 0}}]",
+    ),
+    ("MeshRegion[x]", "MeshRegion[x]"),
+    ("BubbleHistogram[\"abc\"]", "BubbleHistogram[\"abc\"]"),
+    (
+      "ListFourierSequenceTransform[None,w]",
+      "ListFourierSequenceTransform[None, w]",
+    ),
+    (
+      "ListFourierSequenceTransform[f[x],w]",
+      "ListFourierSequenceTransform[f[x], w]",
+    ),
+    (
+      "ButterworthFilterModel[2.5,s]",
+      "TransferFunctionModel[{{{1.}}, {{((0.5 - 0.8660254037844386*I) + s)*((0.5 + 0.8660254037844386*I) + s)*(1. + s)}}}, s]",
+    ),
+    (
+      "FindInstance[x>1,x,{1,2}]",
+      "FindInstance[x > 1, x, {1, 2}]",
+    ),
+    ("FindRepeat[{1,1},None]", "FindRepeat[{1, 1}, None]"),
+    ("FindRepeat[{1,1},f[x]]", "FindRepeat[{1, 1}, f[x]]"),
+    (
+      "FindRepeat[{1,1},<|\"a\"->1|>]",
+      "FindRepeat[{1, 1}, <|\"a\" -> 1|>]",
+    ),
+    ("FindRepeat[{1,1},2]", "{1}"),
+    ("FindRepeat[{1,1},All]", "FindRepeat[{1, 1}, All]"),
+    ("FindRepeat[{1,1},Infinity]", "FindRepeat[{1, 1}, Infinity]"),
+    (
+      "LinearRecurrence[2.5,{1,1},3]",
+      "LinearRecurrence[2.5, {1, 1}, 3]",
+    ),
+    ("MeshCells[x,1]", "MeshCells[x, 1]"),
+    ("MeshCells[{1,2},1]", "MeshCells[{1, 2}, 1]"),
+    ("MeshCoordinates[x]", "MeshCoordinates[x]"),
+    ("RemoveAlphaChannel[None]", "RemoveAlphaChannel[None]"),
+    ("RemoveAlphaChannel[f[x]]", "RemoveAlphaChannel[f[x]]"),
+    (
+      "RemoveAlphaChannel[<|\"a\"->1|>]",
+      "RemoveAlphaChannel[<|\"a\" -> 1|>]",
+    ),
+    ("RemoveAlphaChannel[x->1]", "RemoveAlphaChannel[x -> 1]"),
+    (
+      "PreviousDate[{2020,1,1},\"Month\"]",
+      "DateObject[{2019, 12}, \"Month\"]",
+    ),
+    ("TukeyLambdaDistribution[1]", "TukeyLambdaDistribution[1]"),
+    (
+      "TukeyLambdaDistribution[1,2,3]",
+      "TukeyLambdaDistribution[1, 2, 3]",
+    ),
+    (
+      "EstimatedDistribution[None,NormalDistribution[a,b]]",
+      "EstimatedDistribution[None, NormalDistribution[a, b]]",
+    ),
+    (
+      "EstimatedDistribution[{},NormalDistribution[a,b]]",
+      "EstimatedDistribution[{}, NormalDistribution[a, b]]",
+    ),
+    (
+      "NearestNeighborGraph[{1,2,3},None]",
+      "NearestNeighborGraph[{1, 2, 3}, None]",
+    ),
+    (
+      "NearestNeighborGraph[{1,2,3},-1]",
+      "NearestNeighborGraph[{1, 2, 3}, -1]",
+    ),
+    (
+      "NearestNeighborGraph[{1,2,3},0]",
+      "NearestNeighborGraph[{1, 2, 3}, 0]",
+    ),
+    ("PolynomialExtendedGCD[2.5,x]", "{1, {0.4, 0}}"),
+    ("CapsuleShape[]", "CapsuleShape[{{-1, 0, 0}, {1, 0, 0}}, 1]"),
+    (
+      "CapsuleShape[x]",
+      "CapsuleShape[{{-1, 0, 0}, {1, 0, 0}}, x]",
+    ),
+    (
+      "CapsuleShape[{{0,0,0},{0,0,1}},2]",
+      "CapsuleShape[{{0, 0, 0}, {0, 0, 1}}, 2]",
+    ),
+    ("MusicObjectQ[1,2,3]", "False"),
+    ("MusicObjectQ[]", "False"),
+    ("SatisfiableQ[a&&b,{}]", "True"),
+    ("SatisfiableQ[a||b,{a}]", "True"),
+    ("SatisfiableQ[{a},{a}]", "SatisfiableQ[{a}, {a}]"),
+    ("PrimitivePolynomialQ[x,2]", "False"),
+    ("PrimitivePolynomialQ[x^2+x+1,2]", "True"),
+    ("RadialityCentrality[x]", "RadialityCentrality[x]"),
+    ("RadialityCentrality[{1->2,2->3}]", "{0.75, 0.5, 0.}"),
+    ("PrimitivePolynomialQ[\"abc\",3]", "False"),
+    ("PrimitivePolynomialQ[x^2+x+2,3]", "True"),
+    ("PrimitivePolynomialQ[x/2,3]", "False"),
+    ("PolynomialExtendedGCD[4,x]", "{1, {1/4, 0}}"),
+    ("PolynomialExtendedGCD[x^2,2.5]", "{1, {0, 0.4}}"),
+    ("PolynomialExtendedGCD[4,6]", "{1, {1/4, 0}}"),
+    ("PolynomialExtendedGCD[2.5,1.5]", "{1, {0.4, 0}}"),
+    ("PolynomialExtendedGCD[x^2,1,x]", "{1, {0, 1}}"),
+    ("PolynomialExtendedGCD[\"a\",x,x]", "{1, {\"a\"^(-1), 0}}"),
+    ("PolynomialExtendedGCD[0,0]", "{0, {0, 0}}"),
+    ("PolynomialExtendedGCD[3,x,Modulus->7]", "{1, {5, 0}}"),
+    ("SatisfiableQ[True,{}]", "True"),
+    ("SatisfiableQ[a&&!a,{}]", "False"),
+    ("SatisfiableQ[x,{}]", "True"),
+    ("SatisfiableQ[3]", "True"),
+    ("SatisfiableQ[a>2,{a}]", "SatisfiableQ[a > 2, {a}]"),
+    ("SatisfiableQ[a,{1}]", "SatisfiableQ[a, {1}]"),
+    ("SatisfiableQ[a&&3,{a}]", "SatisfiableQ[a && 3, {a}]"),
+    ("TautologyQ[a||!a,{}]", "True"),
+    ("TautologyQ[a&&b,{}]", "False"),
+    ("TautologyQ[3]", "False"),
+    ("NSolve[x==1,2.5]", "{{x -> 1.`2.5}}"),
+    ("NSolve[x==1,1]", "{{x -> 1.`1.}}"),
+    (
+      "NSolve[x^2==2,2.5]",
+      "{{x -> -1.4142135623730950488`2.5}, {x -> 1.4142135623730950488`2.5}}",
+    ),
+    (
+      "NSolve[x^2==2]",
+      "{{x -> -1.4142135623730951}, {x -> 1.414213562373095}}",
+    ),
+    (
+      "LinearRecurrence[{1,1},x,3]",
+      "LinearRecurrence[{1, 1}, x, 3]",
+    ),
+    (
+      "LinearRecurrence[{1,1},2.5,3]",
+      "LinearRecurrence[{1, 1}, 2.5, 3]",
+    ),
+    ("Expand[(a+b)^2,{x}]", "(a + b)^2"),
+    ("Expand[(a+b)^2,{a}]", "(a + b)^2"),
+    ("Expand[(a+b)^2 (1+x)^2,{x}]", "(a + b)^2*(1 + x)^2"),
+    (
+      "Expand[(a+b)^2 (1+x)^2,{}]",
+      "a^2 + 2*a*b + b^2 + 2*a^2*x + 4*a*b*x + 2*b^2*x + a^2*x^2 + 2*a*b*x^2 + b^2*x^2",
+    ),
+    ("Expand[(a+b)^2 (1+x)^2,3]", "(a + b)^2*(1 + x)^2"),
+    ("Expand[(a+b)^2 (1+x)^2,\"x\"]", "(a + b)^2*(1 + x)^2"),
+    ("Expand[(a+b)^2,_]", "a^2 + 2*a*b + b^2"),
+    ("ExpandAll[Sin[(a+b)^2],{}]", "Sin[a^2 + 2*a*b + b^2]"),
+    ("ExpandAll[(a+b)^2,{}]", "a^2 + 2*a*b + b^2"),
+    (
+      "ButterworthFilterModel[{2,x},s]",
+      "TransferFunctionModel[{{{x^2}}, {{(s + ((1 - I)*x)/Sqrt[2])*(s + ((1 + I)*x)/Sqrt[2])}}}, s]",
+    ),
+    (
+      "ButterworthFilterModel[{2,2.5},s]",
+      "TransferFunctionModel[{{{6.25}}, {{((1.7677669529663687 - 1.7677669529663687*I) + s)*((1.7677669529663687 + 1.7677669529663687*I) + s)}}}, s]",
+    ),
+    (
+      "ButterworthFilterModel[1.2,s]",
+      "TransferFunctionModel[{{{1.}}, {{((0.7071067811865475 - 0.7071067811865475*I) + s)*((0.7071067811865475 + 0.7071067811865475*I) + s)}}}, s]",
+    ),
+    (
+      "ButterworthFilterModel[3/2,s]",
+      "TransferFunctionModel[{{{1.}}, {{((0.7071067811865475 - 0.7071067811865475*I) + s)*((0.7071067811865475 + 0.7071067811865475*I) + s)}}}, s]",
+    ),
+    (
+      "ButterworthFilterModel[3,s]",
+      "TransferFunctionModel[{{{1.}}, {{((0.5 - 0.8660254037844386*I) + s)*((0.5 + 0.8660254037844386*I) + s)*(1. + s)}}}, s]",
+    ),
+    (
+      "ButterworthFilterModel[I,s]",
+      "ButterworthFilterModel[I, s]",
+    ),
+    ("FindRepeat[{1,1},{1}]", "{1}"),
+    ("FindRepeat[{{1,1},{1,1}},{1,1}]", "{{1}}"),
+    ("FindRepeat[{{1,2},{1,2}},{1,2}]", "{}"),
+    ("FindRepeat[{1,1},{}]", "{1}"),
+    ("FindRepeat[{1,2,1,2},3]", "{}"),
+    (
+      "EstimatedDistribution[{1,2,3},NormalDistribution[a,b]]",
+      "NormalDistribution[2., 0.816496580927726]",
+    ),
+    ("BoundaryMeshRegion[1]", "BoundaryMeshRegion[1]"),
+    ("InputForm[]", "InputForm[]"),
+    ("FullForm[]", "FullForm[]"),
+    ("FullForm[1,2]", "FullForm[1, 2]"),
+    ("InputForm[1,2]", "InputForm[1, 2]"),
+    ("Median[{{{}}}]", "Median[{{{}}}]"),
+    (
+      "CapsuleShape[x->1]",
+      "CapsuleShape[{{-1, 0, 0}, {1, 0, 0}}, 1, x -> 1]",
+    ),
+    (
+      "CapsuleShape[{{0,0,0},{1,1,1}}]",
+      "CapsuleShape[{{0, 0, 0}, {1, 1, 1}}]",
+    ),
+    ("Sphere[x->1]", "Sphere[{0, 0, 0}, x -> 1]"),
+    ("Disk[x->1]", "Disk[{0, 0}, x -> 1]"),
+    ("Circle[x->1]", "Circle[x -> 1]"),
+    ("Torus[x->1]", "Torus[{0, 0, 0}, {1/2, 1}, x -> 1]"),
+    ("Cuboid[x->1]", "Cuboid[{0, 0, 0}, x -> 1]"),
+    ("Rectangle[x->1]", "Rectangle[{0, 0}, x -> 1]"),
+    ("Tetrahedron[x->1]", "Tetrahedron[x -> 1]"),
+    ("Cone[x->1]", "Cone[{{0, 0, -1}, {0, 0, 1}}, x -> 1]"),
+    (
+      "StadiumShape[x->1]",
+      "StadiumShape[{{-1, 0}, {1, 0}}, 1, x -> 1]",
+    ),
+    (
+      "Prism[x->1]",
+      "Prism[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {0, 1, 1}}, x -> 1]",
+    ),
+    (
+      "Pyramid[x->1]",
+      "Pyramid[{{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}, {0, 0, 1}}, x -> 1]",
+    ),
+    (
+      "Hexahedron[x->1]",
+      "Hexahedron[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}, x -> 1]",
+    ),
+    ("Parallelepiped[x->1]", "Parallelepiped[x -> 1]"),
+    (
+      "FilledTorus[x->1]",
+      "FilledTorus[{0, 0, 0}, {1/2, 1}, x -> 1]",
+    ),
+    ("Tube[x->1]", "Tube[{{0, 0, -1}, {0, 0, 1}}, x -> 1]"),
+    ("FindRepeat[{{1,2,1,2},{1,2,1,2}},{2,2}]", "{{1, 2}}"),
+    (
+      "FindRepeat[{{1,2,1,2},{1,3,1,3}},{1,2}]",
+      "{{1, 2}, {1, 3}}",
+    ),
+    (
+      "FindRepeat[{{{1,1},{1,1}},{{1,1},{1,1}}},{2,2,2}]",
+      "{{{1}}}",
+    ),
+    ("FindRepeat[\"aa\",{}]", "\"a\""),
+    ("PrimitivePolynomialQ[f[x]^2+f[x]+2,3]", "True"),
+    ("PrimitivePolynomialQ[x+1/2,3]", "False"),
+    ("PolynomialExtendedGCD[f[x],f[x]^2]", "{f[x], {1, 0}}"),
+    ("PolynomialExtendedGCD[2.5,x,x]", "{1, {0.4, 0}}"),
+    ("Quantile[{{{}}},1/2]", "Quantile[{{{}}}, 1/2]"),
+    (
+      "ButterworthFilterModel[Pi,s]",
+      "TransferFunctionModel[{{{1.}}, {{((0.3826834323650898 - 0.9238795325112867*I) + s)*((0.3826834323650898 + 0.9238795325112867*I) + s)*((0.9238795325112867 - 0.3826834323650898*I) + s)*((0.9238795325112867 + 0.3826834323650898*I) + s)}}}, s]",
+    ),
+  ]);
+}
+
+#[test]
+fn more_messages_for_bad_arguments() {
+  check_messages(&[
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x,{x,y,z}->{r,t,p}]",
+      "TransformedField::bdmap: Cartesian -> Polar does not define a coordinate mapping in 3 dimensions.",
+    ),
+    (
+      "TransformedField[\"Foo\"->\"Polar\",x,{x,y}->{r,t}]",
+      "TransformedField::bdmap: Foo -> Polar does not define a coordinate mapping in 2 dimensions.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{1,2,3},{x,y}->{r,t}]",
+      "TransformedField::ndimv: {1, 2, 3} has length 3 and is therefore not a vector in 2-dimensional space.",
+    ),
+    (
+      "CoordinateTransformData[\"Polar\"->\"Cartesian\",\"InverseMapping\",{r,t}]",
+      "CoordinateTransformData::notprop: InverseMapping is not a known property for CoordinateTransformData. Use CoordinateTransformData[\"Properties\"] for a list of properties.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x,{x,y}->{x,y}]",
+      "TransformedField::repvars: Domain variables {x, y} and target variables {x, y} cannot have common names.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x,{x,x}->{r,t}]",
+      "TransformedField::nocoord: {x, x} is not a nonempty list of valid variables.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x,{x,2}->{r,t}]",
+      "TransformedField::nocoord: {x, 2} is not a nonempty list of valid variables.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x,{x,y}->{r}]",
+      "TransformedField::idim: {x, y} and {r} must have the same length.",
+    ),
+    (
+      "TransformedField[\"a\",r,{r,t}->{x,y}]",
+      "TransformedField::bdmap: a does not define a coordinate mapping in 2 dimensions.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{{1,2,3},{4,5,6}},{x,y}->{r,t}]",
+      "TransformedField::ndimt: {{1, 2, 3}, {4, 5, 6}} has dimensions {2, 3} and is therefore not a tensor in 2-dimensional space.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{{1,2},{4}},{x,y}->{r,t}]",
+      "TensorRank::rect: Nonrectangular array encountered.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{{1,2},{3,4},{5,6}},{x,y}->{r,t}]",
+      "TransformedField::ndimt: {{1, 2}, {3, 4}, {5, 6}} has dimensions {3, 2} and is therefore not a tensor in 2-dimensional space.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",{},{x,y}->{r,t}]",
+      "TransformedField::ndimv: {} has length 0 and is therefore not a vector in 2-dimensional space.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x,{}->{}]",
+      "TransformedField::nocoord: {} is not a nonempty list of valid variables.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x,x->r]",
+      "TransformedField::nocoord: x is not a nonempty list of valid variables.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x]",
+      "TransformedField::argrx: TransformedField called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\"]",
+      "TransformedField::argr: TransformedField called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "KeySort[Infinity]",
+      "KeySort::invrl: The argument Infinity is not a valid Association or a list of rules.",
+    ),
+    (
+      "Variance[{{}}]",
+      "Variance::shlen: The argument {{}} should have at least two elements.",
+    ),
+    (
+      "StandardDeviation[{{}}]",
+      "StandardDeviation::shlen: The argument {{}} should have at least two elements.",
+    ),
+    (
+      "Skewness[{{}}]",
+      "Skewness::shlen: The argument {{}} should have at least two elements.",
+    ),
+    (
+      "Count[Infinity,x,y,z]",
+      "Count::nonopt: Options expected (instead of z) beyond position 3 in Count[Infinity, x, y, z]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "SortBy[Infinity,f,g,h]",
+      "SortBy::argb: SortBy called with 4 arguments; between 1 and 3 arguments are expected.",
+    ),
+    (
+      "AlgebraicNumber[Sqrt[2],x]",
+      "AlgebraicNumber::cfls: x is not a list of rational numbers.",
+    ),
+    (
+      "AlgebraicNumber[Sqrt[2],2.5]",
+      "AlgebraicNumber::cfls: 2.5 is not a list of rational numbers.",
+    ),
+    (
+      "MeshRegion[]",
+      "MeshRegion::argrx: MeshRegion called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BubbleHistogram[x]",
+      "BubbleHistogram::ldata: x is not a valid dataset or list of datasets.",
+    ),
+    (
+      "BubbleHistogram[2.5]",
+      "BubbleHistogram::ldata: 2.5 is not a valid dataset or list of datasets.",
+    ),
+    (
+      "ListFourierSequenceTransform[x,w]",
+      "ListFourierSequenceTransform::arg1: Expected a numeric array instead of x.",
+    ),
+    (
+      "ListFourierSequenceTransform[2.5,w]",
+      "ListFourierSequenceTransform::arg1: Expected a numeric array instead of 2.5.",
+    ),
+    (
+      "ButterworthFilterModel[x,s]",
+      "ButterworthFilterModel::spec: x is not a valid filter specification.",
+    ),
+    (
+      "ButterworthFilterModel[\"abc\",s]",
+      "ButterworthFilterModel::spec: abc is not a valid filter specification.",
+    ),
+    (
+      "DSolveValue[y'[x]==1,y[x],2.5]",
+      "DSolveValue::dsvar: The variable specification is not valid.",
+    ),
+    (
+      "DSolveValue[y'[x]==1,y[x],\"abc\"]",
+      "DSolveValue::dsvar: The variable specification is not valid.",
+    ),
+    (
+      "FindInstance[x>1,x,z]",
+      "FindInstance::bddom: Value z of the domain argument should be Complexes, Reals, Algebraics, Rationals, Integers, Primes, Booleans or Automatic.",
+    ),
+    (
+      "FindInstance[x>1,x,2.5]",
+      "FindInstance::bddom: Value 2.5 of the domain argument should be Complexes, Reals, Algebraics, Rationals, Integers, Primes, Booleans or Automatic.",
+    ),
+    (
+      "FindRepeat[{1,1},x]",
+      "FindRepeat::arg2: The second argument x to FindRepeat is expected to be a positive integer or a list of positive integers.",
+    ),
+    (
+      "FindRepeat[{1,1},2.5]",
+      "FindRepeat::arg2: The second argument 2.5 to FindRepeat is expected to be a positive integer or a list of positive integers.",
+    ),
+    (
+      "FindRepeat[{1,1},{1,2}]",
+      "FindRepeat::incl: The length of the repetition specification {1, 2} should be less than or equal to the array depth of {1, 1}.",
+    ),
+    (
+      "FindRepeat[{1,1},x->1]",
+      "FindRepeat::optx: Unknown option x in FindRepeat[{1, 1}, x -> 1].",
+    ),
+    (
+      "LinearRecurrence[x]",
+      "LinearRecurrence::rectt: Rectangular array expected at position 1 in LinearRecurrence[x].",
+    ),
+    (
+      "LinearRecurrence[{1,2}]",
+      "LinearRecurrence::argr: LinearRecurrence called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "LinearRecurrence[2.5]",
+      "LinearRecurrence::rectt: Rectangular array expected at position 1 in LinearRecurrence[2.5].",
+    ),
+    (
+      "MeshCells[2.5,1]",
+      "MeshCells::meshreg: Valid MeshRegion or BoundaryMeshRegion object expected at position 1 of MeshCells[2.5, 1].",
+    ),
+    (
+      "MeshCells[\"abc\",1]",
+      "MeshCells::meshreg: Valid MeshRegion or BoundaryMeshRegion object expected at position 1 of MeshCells[abc, 1].",
+    ),
+    (
+      "MeshCoordinates[2.5]",
+      "MeshCoordinates::meshreg: Valid MeshRegion or BoundaryMeshRegion object expected at position 1 of MeshCoordinates[2.5].",
+    ),
+    (
+      "MeshCoordinates[\"abc\"]",
+      "MeshCoordinates::meshreg: Valid MeshRegion or BoundaryMeshRegion object expected at position 1 of MeshCoordinates[abc].",
+    ),
+    (
+      "RemoveAlphaChannel[x]",
+      "RemoveAlphaChannel::imginv: Expecting an image, a video, graphics or a color directive instead of x.",
+    ),
+    (
+      "RemoveAlphaChannel[2.5]",
+      "RemoveAlphaChannel::imginv: Expecting an image, a video, graphics or a color directive instead of 2.5.",
+    ),
+    (
+      "PreviousDate[{2020,1,1},x]",
+      "PreviousDate::ngran: x is not a recognized date granularity specification.",
+    ),
+    (
+      "PreviousDate[{2020,1,1},2.5]",
+      "PreviousDate::ngran: 2.5 is not a recognized date granularity specification.",
+    ),
+    (
+      "NextDate[{2020,1,1},x]",
+      "NextDate::ngran: x is not a recognized date granularity specification.",
+    ),
+    (
+      "NextDate[{2020,1,1},2.5]",
+      "NextDate::ngran: 2.5 is not a recognized date granularity specification.",
+    ),
+    (
+      "TukeyLambdaDistribution[]",
+      "TukeyLambdaDistribution::argt: TukeyLambdaDistribution called with 0 arguments; 1 or 3 arguments are expected.",
+    ),
+    (
+      "TukeyLambdaDistribution[1,2]",
+      "TukeyLambdaDistribution::argt: TukeyLambdaDistribution called with 2 arguments; 1 or 3 arguments are expected.",
+    ),
+    (
+      "HorizontalGauge[3,{0,10},5]",
+      "HorizontalGauge::nonopt: Options expected (instead of 5) beyond position 2 in HorizontalGauge[3, {0, 10}, 5]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "HorizontalGauge[3,{0,10},x]",
+      "HorizontalGauge::nonopt: Options expected (instead of x) beyond position 2 in HorizontalGauge[3, {0, 10}, x]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "AngularGauge[3,{0,10},5]",
+      "AngularGauge::nonopt: Options expected (instead of 5) beyond position 2 in AngularGauge[3, {0, 10}, 5]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "ThermometerGauge[3,{0,10},5]",
+      "ThermometerGauge::nonopt: Options expected (instead of 5) beyond position 2 in ThermometerGauge[3, {0, 10}, 5]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "VerticalGauge[3,5]",
+      "VerticalGauge::nonopt: Options expected (instead of 5) beyond position 2 in VerticalGauge[3, 5]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "VerticalGauge[3,x]",
+      "VerticalGauge::nonopt: Options expected (instead of x) beyond position 2 in VerticalGauge[3, x]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "EstimatedDistribution[x,NormalDistribution[a,b]]",
+      "EstimatedDistribution::insffdt: There is insufficient data to proceed with the computation. The data must contain at least 1 elements.",
+    ),
+    (
+      "EstimatedDistribution[2.5,NormalDistribution[a,b]]",
+      "EstimatedDistribution::insffdt: There is insufficient data to proceed with the computation. The data must contain at least 1 elements.",
+    ),
+    (
+      "EstimatedDistribution[{1,\"b\"},NormalDistribution[a,b]]",
+      "EstimatedDistribution::ntsprt: One or more data points are not in support of the process or distribution NormalDistribution[a, b].",
+    ),
+    (
+      "NearestNeighborGraph[{1,2,3},x]",
+      "NearestNeighborGraph::inv: The argument x in NearestNeighborGraph[{1, 2, 3}, x] is not a valid specification.",
+    ),
+    (
+      "NearestNeighborGraph[{1,2,3},2.5]",
+      "NearestNeighborGraph::inv: The argument 2.5 in NearestNeighborGraph[{1, 2, 3}, 2.5] is not a valid specification.",
+    ),
+    (
+      "SolveValues[x==1,2.5]",
+      "SolveValues::ivar: 2.5 is not a valid variable.",
+    ),
+    (
+      "SolveValues[x==1,\"abc\"]",
+      "SolveValues::ivar: abc is not a valid variable.",
+    ),
+    (
+      "NSolveValues[x==1,2.5]",
+      "NSolveValues::novars: No variables specified in NSolveValues.",
+    ),
+    (
+      "NSolveValues[x==1,\"abc\"]",
+      "NSolveValues::ivar: abc is not a valid variable.",
+    ),
+    (
+      "NSolveValues[x==1,{1,2}]",
+      "NSolveValues::ivar: 1 is not a valid variable.",
+    ),
+    (
+      "Solve[x==1,2.5]",
+      "Solve::ivar: 2.5 is not a valid variable.",
+    ),
+    (
+      "PolynomialExtendedGCD[{1},x]",
+      "PolynomialExtendedGCD::poly: {1} is not a polynomial.",
+    ),
+    (
+      "PolynomialExtendedGCD[\"abc\",x]",
+      "PolynomialExtendedGCD::nuniv: abc and x are not univariate polynomials in the same variable.",
+    ),
+    (
+      "PolynomialExtendedGCD[y,x]",
+      "PolynomialExtendedGCD::nuniv: y and x are not univariate polynomials in the same variable.",
+    ),
+    (
+      "SatisfiableQ[a&&b,{a}]",
+      "SatisfiableQ::boolv: a && b is not Boolean valued at {True}.",
+    ),
+    (
+      "SatisfiableQ[a&&b,c]",
+      "SatisfiableQ::boolv: a && b is not Boolean valued at {True}.",
+    ),
+    (
+      "PrimitivePolynomialQ[x]",
+      "PrimitivePolynomialQ::argrx: PrimitivePolynomialQ called with 1 arguments; 2 arguments are expected.",
+    ),
+    (
+      "PrimitivePolynomialQ[2.5,3]",
+      "PrimitivePolynomialQ::nup: 2.5 is not a univariate polynomial.",
+    ),
+    (
+      "PrimitivePolynomialQ[x,y]",
+      "PrimitivePolynomialQ::nprimemod: Modulus y is not prime.",
+    ),
+    (
+      "RadialityCentrality[{{0,1},{1,0}}]",
+      "RadialityCentrality::graph: A graph object is expected at position 1 in RadialityCentrality[{{0, 1}, {1, 0}}].",
+    ),
+    (
+      "PrimitivePolynomialQ[x^2+x+2,4]",
+      "PrimitivePolynomialQ::nprimemod: Modulus 4 is not prime.",
+    ),
+    (
+      "PrimitivePolynomialQ[Sin[x],3]",
+      "PrimitivePolynomialQ::var: Sin[x] is not a valid variable.",
+    ),
+    (
+      "PrimitivePolynomialQ[1,2,3]",
+      "PrimitivePolynomialQ::argrx: PrimitivePolynomialQ called with 3 arguments; 2 arguments are expected.",
+    ),
+    (
+      "PolynomialExtendedGCD[x,{1}]",
+      "PolynomialExtendedGCD::poly: {1} is not a polynomial.",
+    ),
+    (
+      "PolynomialExtendedGCD[x]",
+      "PolynomialExtendedGCD::argtu: PolynomialExtendedGCD called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "PolynomialExtendedGCD[x,y]",
+      "PolynomialExtendedGCD::nuniv: x and y are not univariate polynomials in the same variable.",
+    ),
+    (
+      "PolynomialExtendedGCD[Sin[x],x]",
+      "PolynomialExtendedGCD::nuniv: Sin[x] and x are not univariate polynomials in the same variable.",
+    ),
+    (
+      "PolynomialExtendedGCD[{1},x,x]",
+      "PolynomialExtendedGCD::poly: {1} is not a polynomial.",
+    ),
+    (
+      "SatisfiableQ[2.5,{a,b}]",
+      "SatisfiableQ::boolv: 2.5 is not Boolean valued at {True, True}.",
+    ),
+    (
+      "SatisfiableQ[3,x]",
+      "SatisfiableQ::boolv: 3 is not Boolean valued at {True}.",
+    ),
+    (
+      "TautologyQ[3,{a}]",
+      "TautologyQ::boolv: !3 is not Boolean valued at {True}.",
+    ),
+    (
+      "TautologyQ[a&&3,{a}]",
+      "TautologyQ::boolv: !(a && 3) is not Boolean valued at {True}.",
+    ),
+    (
+      "NSolveValues[x==1,1]",
+      "NSolveValues::novars: No variables specified in NSolveValues.",
+    ),
+    (
+      "NSolveValues[x==1,1/2]",
+      "NSolveValues::novars: No variables specified in NSolveValues.",
+    ),
+    (
+      "NSolveValues[x==1,\"a\"]",
+      "NSolveValues::ivar: a is not a valid variable.",
+    ),
+    (
+      "NSolveValues[x==1,{1}]",
+      "NSolveValues::ivar: 1 is not a valid variable.",
+    ),
+    (
+      "NSolve[x==1,\"a\"]",
+      "NSolve::ivar: a is not a valid variable.",
+    ),
+    (
+      "NSolve[x==1,{1}]",
+      "NSolve::ivar: 1 is not a valid variable.",
+    ),
+    (
+      "Solve[x==1,\"a\"]",
+      "Solve::ivar: a is not a valid variable.",
+    ),
+    ("Solve[x==1,Pi]", "Solve::ivar: Pi is not a valid variable."),
+    (
+      "SolveValues[x==1,Pi]",
+      "SolveValues::ivar: Pi is not a valid variable.",
+    ),
+    (
+      "Reduce[x==1,2.5]",
+      "Reduce::ivar: 2.5 is not a valid variable.",
+    ),
+    (
+      "Reduce[x==1,\"a\"]",
+      "Reduce::ivar: a is not a valid variable.",
+    ),
+    (
+      "LinearRecurrence[{1,1},{1,1}]",
+      "LinearRecurrence::argrx: LinearRecurrence called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "LinearRecurrence[{1,1}]",
+      "LinearRecurrence::argr: LinearRecurrence called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "LinearRecurrence[]",
+      "LinearRecurrence::argrx: LinearRecurrence called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "LinearRecurrence[x,y]",
+      "LinearRecurrence::rectt: Rectangular array expected at position 1 in LinearRecurrence[x, y].",
+    ),
+    (
+      "LinearRecurrence[1,2,3]",
+      "LinearRecurrence::rectt: Rectangular array expected at position 1 in LinearRecurrence[1, 2, 3].",
+    ),
+    (
+      "ButterworthFilterModel[x]",
+      "ButterworthFilterModel::spec: x is not a valid filter specification.",
+    ),
+    (
+      "ButterworthFilterModel[0,s]",
+      "ButterworthFilterModel::spec: 0 is not a valid filter specification.",
+    ),
+    (
+      "FindRepeat[\"abab\",{1,2}]",
+      "FindRepeat::inclstr: The repetition specification {1, 2} should be a positive integer or a list of one positive integer for the string abab.",
+    ),
+    (
+      "FindInstance[x>1,x,{2}]",
+      "FindInstance::bddom: Value {2} of the domain argument should be Complexes, Reals, Algebraics, Rationals, Integers, Primes, Booleans or Automatic.",
+    ),
+    (
+      "FindInstance[x>1,x,-1]",
+      "FindInstance::bddom: Value -1 of the domain argument should be Complexes, Reals, Algebraics, Rationals, Integers, Primes, Booleans or Automatic.",
+    ),
+    (
+      "FindInstance[x>1,x,Reals,{2}]",
+      "FindInstance::intpm: Positive machine-sized integer expected at position 4 in FindInstance.",
+    ),
+    (
+      "FindInstance[x>1,x,Integers,2.5]",
+      "FindInstance::intpm: Positive machine-sized integer expected at position 4 in FindInstance.",
+    ),
+    (
+      "EstimatedDistribution[{1,x},NormalDistribution[a,b]]",
+      "EstimatedDistribution::ntsprt: One or more data points are not in support of the process or distribution NormalDistribution[a, b].",
+    ),
+    (
+      "EstimatedDistribution[{-1,2},ExponentialDistribution[a]]",
+      "EstimatedDistribution::ntsprt: One or more data points are not in support of the process or distribution ExponentialDistribution[a].",
+    ),
+    (
+      "EstimatedDistribution[{1,2},x]",
+      "EstimatedDistribution::ntdist: The value x is not a recognized distribution.",
+    ),
+    (
+      "BubbleHistogram[{1,2,3}]",
+      "BubbleHistogram::ldata: {1, 2, 3} is not a valid dataset or list of datasets.",
+    ),
+    (
+      "Median[{{},{}},1]",
+      "Median::argx: Median called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "Variance[{{},{}}]",
+      "Variance::shlen: The argument {{}, {}} should have at least two elements.",
+    ),
+    (
+      "NextDate[{2024,5,15},Weekday]",
+      "NextDate::ngran: Weekday is not a recognized date granularity specification.",
+    ),
+    (
+      "NextDate[{2024,5,15},Day]",
+      "NextDate::ngran: Day is not a recognized date granularity specification.",
+    ),
+    (
+      "PreviousDate[{2024,5,15},Weekday]",
+      "PreviousDate::ngran: Weekday is not a recognized date granularity specification.",
+    ),
+    (
+      "PreviousDate[{2024,5,15},Day]",
+      "PreviousDate::ngran: Day is not a recognized date granularity specification.",
+    ),
+    (
+      "EstimatedDistribution[{-1,1,2},PoissonDistribution[a]]",
+      "EstimatedDistribution::ntsprt: One or more data points are not in support of the process or distribution PoissonDistribution[a].",
+    ),
+    (
+      "EstimatedDistribution[{0.5,1,1},PoissonDistribution[a]]",
+      "EstimatedDistribution::ntsprt: One or more data points are not in support of the process or distribution PoissonDistribution[a].",
+    ),
+    (
+      "FindDistributionParameters[x,NormalDistribution[a,b]]",
+      "FindDistributionParameters::insffdt: There is insufficient data to proceed with the computation. The data must contain at least 1 elements.",
+    ),
+    (
+      "FindDistributionParameters[{},NormalDistribution[a,b]]",
+      "FindDistributionParameters::insffdt: There is insufficient data to proceed with the computation. The data must contain at least 1 elements.",
+    ),
+    (
+      "FindDistributionParameters[{1,x},NormalDistribution[a,b]]",
+      "FindDistributionParameters::ntsprt: One or more data points are not in support of the process or distribution NormalDistribution[a, b].",
+    ),
+    (
+      "FindDistributionParameters[{1.5},PoissonDistribution[a]]",
+      "FindDistributionParameters::ntsprt: One or more data points are not in support of the process or distribution PoissonDistribution[a].",
+    ),
+    (
+      "FindDistributionParameters[{1,2},f[x]]",
+      "FindDistributionParameters::ntdist: The value f[x] is not a recognized distribution.",
+    ),
+    (
+      "FindRepeat[{{1,2},{3}},{1,1}]",
+      "FindRepeat::incl: The length of the repetition specification {1, 1} should be less than or equal to the array depth of {{1, 2}, {3}}.",
+    ),
+    (
+      "FindRepeat[{},{1,1}]",
+      "FindRepeat::incl: The length of the repetition specification {1, 1} should be less than or equal to the array depth of {}.",
+    ),
+    (
+      "PrimitivePolynomialQ[x+0.5,3]",
+      "PrimitivePolynomialQ::polyx: 0.5 + x is not a polynomial with exact coefficients.",
+    ),
+    (
+      "PrimitivePolynomialQ[Sqrt[x],3]",
+      "PrimitivePolynomialQ::nup: Sqrt[x] is not a univariate polynomial.",
+    ),
+    (
+      "PolynomialExtendedGCD[x+y,x]",
+      "PolynomialExtendedGCD::nuniv: x + y and x are not univariate polynomials in the same variable.",
+    ),
+    (
+      "PolynomialExtendedGCD[Sqrt[x],x]",
+      "PolynomialExtendedGCD::poly: Sqrt[x] is not a polynomial.",
+    ),
+    (
+      "StandardDeviation[{{},{}}]",
+      "StandardDeviation::shlen: The argument {{}, {}} should have at least two elements.",
+    ),
+    (
+      "ButterworthFilterModel[{2,-1},s]",
+      "ButterworthFilterModel::spec: {2, -1} is not a valid filter specification.",
+    ),
+    (
+      "NextDate[\"Foo\"]",
+      "NextDate::ngran: Foo is not a recognized date granularity specification.",
+    ),
+  ]);
+}
+
+#[test]
+fn edge_lists_as_graphs() {
+  check(&[
+    ("AdjacencyList[{1<->2,2<->3,3<->1},1]", "{2, 3}"),
+    ("AdjacencyList[{1->2,2->3},1]", "{2}"),
+    ("AdjacencyList[{{1,2},{3,4}},1]", "{2}"),
+    ("BetweennessCentrality[{1<->2,2<->3,3<->1}]", "{0., 0., 0.}"),
+    ("BetweennessCentrality[{1->2,2->3}]", "{0., 1., 0.}"),
+    ("BetweennessCentrality[{{1,2},{3,4}}]", "{0., 0., 0., 0.}"),
+    (
+      "ChromaticPolynomial[{1<->2,2<->3,3<->1},k]",
+      "2*k - 3*k^2 + k^3",
+    ),
+    ("ChromaticPolynomial[{1->2,2->3},k]", "k - 2*k^2 + k^3"),
+    ("ChromaticPolynomial[{{1,2},{3,4}},k]", "k^2 - 2*k^3 + k^4"),
+    ("ClosenessCentrality[{1<->2,2<->3,3<->1}]", "{1., 1., 1.}"),
+    (
+      "ClosenessCentrality[{1->2,2->3}]",
+      "{0.6666666666666666, 1., 0.}",
+    ),
+    ("ClosenessCentrality[{{1,2},{3,4}}]", "{1., 1., 1., 1.}"),
+    ("ConnectedComponents[{1<->2,2<->3,3<->1}]", "{{1, 2, 3}}"),
+    ("ConnectedComponents[{1->2,2->3}]", "{{3}, {2}, {1}}"),
+    (
+      "ConnectedGraphComponents[{1<->2,2<->3,3<->1}]",
+      "{Graph[{1, 2, 3}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]}",
+    ),
+    (
+      "ConnectedGraphComponents[{1->2,2->3}]",
+      "{Graph[{3}, {}], Graph[{2}, {}], Graph[{1}, {}]}",
+    ),
+    ("DegreeCentrality[{1<->2,2<->3,3<->1}]", "{2, 2, 2}"),
+    ("DegreeCentrality[{1->2,2->3}]", "{1, 2, 1}"),
+    ("DegreeCentrality[{{1,2},{3,4}}]", "{1, 1, 1, 1}"),
+    (
+      "DirectedGraph[{1->2,2->3}]",
+      "Graph[{1, 2, 3}, {DirectedEdge[1, 2], DirectedEdge[2, 3]}]",
+    ),
+    (
+      "EccentricityCentrality[{1<->2,2<->3,3<->1}]",
+      "{1., 1., 1.}",
+    ),
+    ("EccentricityCentrality[{1->2,2->3}]", "{0.5, 1., 0.}"),
+    ("EccentricityCentrality[{{1,2},{3,4}}]", "{1., 1., 1., 1.}"),
+    (
+      "EdgeAdd[{1<->2,2<->3,3<->1},3<->4]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1], UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "EdgeAdd[{1->2,2->3},3<->4]",
+      "Graph[{1, 2, 3, 4}, {DirectedEdge[1, 2], DirectedEdge[2, 3], UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "EdgeAdd[{{1,2},{3,4}},3<->4]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4], UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "EdgeBetweennessCentrality[{1<->2,2<->3,3<->1}]",
+      "{2., 2., 2.}",
+    ),
+    ("EdgeBetweennessCentrality[{1->2,2->3}]", "{2., 2.}"),
+    ("EdgeBetweennessCentrality[{{1,2},{3,4}}]", "{2., 2.}"),
+    ("EdgeConnectivity[{1<->2,2<->3,3<->1}]", "2"),
+    ("EdgeConnectivity[{1->2,2->3}]", "0"),
+    ("EdgeConnectivity[{{1,2},{3,4}}]", "0"),
+    ("EdgeCount[{1<->2,2<->3,3<->1}]", "3"),
+    ("EdgeCount[{1->2,2->3}]", "2"),
+    ("EdgeCount[{{1,2},{3,4}}]", "2"),
+    (
+      "EdgeDelete[{1<->2,2<->3,3<->1},1<->2]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "EdgeDelete[{{1,2},{3,4}},1<->2]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[3, 4]}]",
+    ),
+    ("EdgeIndex[{1<->2,2<->3,3<->1},1<->2]", "1"),
+    ("EdgeIndex[{{1,2},{3,4}},1<->2]", "1"),
+    (
+      "EdgeList[{1<->2,2<->3,3<->1}]",
+      "{UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}",
+    ),
+    (
+      "EdgeList[{1->2,2->3}]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[{{1,2},{3,4}}]",
+      "{UndirectedEdge[1, 2], UndirectedEdge[3, 4]}",
+    ),
+    ("EdgeRules[{1<->2,2<->3,3<->1}]", "{1 -> 2, 2 -> 3, 3 -> 1}"),
+    ("EdgeRules[{1->2,2->3}]", "{1 -> 2, 2 -> 3}"),
+    ("EdgeRules[{{1,2},{3,4}}]", "{1 -> 2, 3 -> 4}"),
+    ("EdgeTags[{1<->2,2<->3,3<->1}]", "{}"),
+    ("EdgeTags[{1->2,2->3}]", "{}"),
+    ("EdgeTags[{{1,2},{3,4}}]", "{}"),
+    ("EigenvectorCentrality[{1->2,2->3}]", "{0., 0., 0.}"),
+    (
+      "EigenvectorCentrality[{{1,2},{3,4}}]",
+      "{0.25, 0.25, 0.25, 0.25}",
+    ),
+    ("FindClique[{1<->2,2<->3,3<->1}]", "{{1, 2, 3}}"),
+    ("FindClique[{1->2,2->3}]", "{{1}}"),
+    ("FindClique[{{1,2},{3,4}}]", "{{1, 2}}"),
+    (
+      "FindCycle[{1<->2,2<->3,3<->1}]",
+      "{{UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}}",
+    ),
+    ("FindCycle[{1->2,2->3}]", "{}"),
+    ("FindCycle[{{1,2},{3,4}}]", "{}"),
+    (
+      "FindEulerianCycle[{1<->2,2<->3,3<->1}]",
+      "{{UndirectedEdge[1, 3], UndirectedEdge[3, 2], UndirectedEdge[2, 1]}}",
+    ),
+    ("FindEulerianCycle[{1->2,2->3}]", "{}"),
+    ("FindEulerianCycle[{{1,2},{3,4}}]", "{}"),
+    (
+      "FindGraphIsomorphism[{1<->2,2<->3,3<->1},{4<->5,5<->6,6<->4}]",
+      "{<|1 -> 4, 2 -> 5, 3 -> 6|>}",
+    ),
+    (
+      "FindGraphIsomorphism[{1->2,2->3},{4<->5,5<->6,6<->4}]",
+      "{}",
+    ),
+    (
+      "FindGraphIsomorphism[{{1,2},{3,4}},{4<->5,5<->6,6<->4}]",
+      "{}",
+    ),
+    (
+      "FindHamiltonianCycle[{1<->2,2<->3,3<->1}]",
+      "{{UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}}",
+    ),
+    ("FindHamiltonianCycle[{1->2,2->3}]", "{}"),
+    ("FindHamiltonianCycle[{{1,2},{3,4}}]", "{}"),
+    ("FindHamiltonianPath[{1<->2,2<->3,3<->1}]", "{1, 2, 3}"),
+    ("FindHamiltonianPath[{1->2,2->3}]", "{1, 2, 3}"),
+    ("FindHamiltonianPath[{{1,2},{3,4}}]", "{}"),
+    (
+      "FindIndependentEdgeSet[{1<->2,2<->3,3<->1}]",
+      "{UndirectedEdge[1, 2]}",
+    ),
+    (
+      "FindIndependentEdgeSet[{{1,2},{3,4}}]",
+      "{UndirectedEdge[1, 2], UndirectedEdge[3, 4]}",
+    ),
+    ("FindIndependentVertexSet[{1<->2,2<->3,3<->1}]", "{{1}}"),
+    ("FindIndependentVertexSet[{1->2,2->3}]", "{{1, 3}}"),
+    ("FindIndependentVertexSet[{{1,2},{3,4}}]", "{{1, 3}}"),
+    ("FindMinimumCostFlow[{1->2,2->3},1,3]", "2"),
+    (
+      "FindPostmanTour[{1<->2,2<->3,3<->1}]",
+      "{{UndirectedEdge[1, 3], UndirectedEdge[3, 2], UndirectedEdge[2, 1]}}",
+    ),
+    ("FindPostmanTour[{1->2,2->3}]", "{}"),
+    ("FindPostmanTour[{{1,2},{3,4}}]", "{}"),
+    ("FindShortestPath[{1<->2,2<->3,3<->1},1,3]", "{1, 3}"),
+    ("FindShortestPath[{1->2,2->3},1,3]", "{1, 2, 3}"),
+    ("FindShortestPath[{{1,2},{3,4}},1,3]", "{}"),
+    (
+      "FindShortestTour[{1<->2,2<->3,3<->1}]",
+      "FindShortestTour[{1 <-> 2, 2 <-> 3, 3 <-> 1}]",
+    ),
+    ("FindShortestTour[{{1,2},{3,4}}]", "{4*Sqrt[2], {1, 2, 1}}"),
+    ("GlobalClusteringCoefficient[{1<->2,2<->3,3<->1}]", "1"),
+    ("GlobalClusteringCoefficient[{1->2,2->3}]", "0"),
+    ("GlobalClusteringCoefficient[{{1,2},{3,4}}]", "0"),
+    ("GraphAssortativity[{1<->2,2<->3,3<->1}]", "0"),
+    ("GraphAssortativity[{1->2,2->3}]", "0"),
+    ("GraphAssortativity[{{1,2},{3,4}}]", "0"),
+    ("GraphCenter[{1<->2,2<->3,3<->1}]", "{1, 2, 3}"),
+    ("GraphCenter[{1->2,2->3}]", "{}"),
+    ("GraphCenter[{{1,2},{3,4}}]", "{}"),
+    ("GraphDensity[{1<->2,2<->3,3<->1}]", "1"),
+    ("GraphDensity[{1->2,2->3}]", "1/3"),
+    ("GraphDensity[{{1,2},{3,4}}]", "1/3"),
+    ("GraphDiameter[{1<->2,2<->3,3<->1}]", "1"),
+    ("GraphDiameter[{1->2,2->3}]", "Infinity"),
+    ("GraphDiameter[{{1,2},{3,4}}]", "Infinity"),
+    (
+      "GraphDifference[{1<->2,2<->3,3<->1},{1<->2}]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "GraphDifference[{1->2,2->3},{1<->2}]",
+      "Graph[{1, 2, 3}, {DirectedEdge[1, 2], DirectedEdge[2, 3]}]",
+    ),
+    (
+      "GraphDifference[{{1,2},{3,4}},{1<->2}]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "GraphDisjointUnion[{1->2,2->3},{4<->5}]",
+      "Graph[{1, 2, 3, 4, 5}, {DirectedEdge[1, 2], DirectedEdge[2, 3], UndirectedEdge[4, 5]}]",
+    ),
+    (
+      "GraphDisjointUnion[{{1,2},{3,4}},{4<->5}]",
+      "Graph[{1, 2, 3, 4, 5, 6}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4], UndirectedEdge[5, 6]}]",
+    ),
+    ("GraphDistance[{1<->2,2<->3,3<->1},1,3]", "1"),
+    ("GraphDistance[{1->2,2->3},1,3]", "2"),
+    ("GraphDistance[{{1,2},{3,4}},1,3]", "Infinity"),
+    (
+      "GraphDistanceMatrix[{1<->2,2<->3,3<->1}]",
+      "{{0, 1, 1}, {1, 0, 1}, {1, 1, 0}}",
+    ),
+    (
+      "GraphDistanceMatrix[{1->2,2->3}]",
+      "{{0, 1, 2}, {Infinity, 0, 1}, {Infinity, Infinity, 0}}",
+    ),
+    (
+      "GraphDistanceMatrix[{{1,2},{3,4}}]",
+      "{{0, 1, Infinity, Infinity}, {1, 0, Infinity, Infinity}, {Infinity, Infinity, 0, 1}, {Infinity, Infinity, 1, 0}}",
+    ),
+    ("GraphHub[{1<->2,2<->3,3<->1}]", "{1, 2, 3}"),
+    ("GraphHub[{1->2,2->3}]", "{2}"),
+    ("GraphHub[{{1,2},{3,4}}]", "{1, 2, 3, 4}"),
+    (
+      "GraphIntersection[{1<->2,2<->3,3<->1},{1<->2}]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[1, 2]}]",
+    ),
+    (
+      "GraphIntersection[{1->2,2->3},{1<->2}]",
+      "Graph[{1, 2, 3}, {}]",
+    ),
+    (
+      "GraphIntersection[{{1,2},{3,4}},{1<->2}]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2]}]",
+    ),
+    ("GraphLinkEfficiency[{1<->2,2<->3,3<->1}]", "2/3"),
+    ("GraphLinkEfficiency[{1->2,2->3}]", "-Infinity"),
+    ("GraphLinkEfficiency[{{1,2},{3,4}}]", "-Infinity"),
+    ("GraphPeriphery[{1<->2,2<->3,3<->1}]", "{1, 2, 3}"),
+    ("GraphPeriphery[{1->2,2->3}]", "{}"),
+    ("GraphPeriphery[{{1,2},{3,4}}]", "{}"),
+    ("GraphRadius[{1<->2,2<->3,3<->1}]", "1"),
+    ("GraphRadius[{1->2,2->3}]", "Infinity"),
+    ("GraphRadius[{{1,2},{3,4}}]", "Infinity"),
+    ("GraphReciprocity[{1<->2,2<->3,3<->1}]", "1"),
+    ("GraphReciprocity[{1->2,2->3}]", "0"),
+    ("GraphReciprocity[{{1,2},{3,4}}]", "1"),
+    (
+      "GraphUnion[{1->2,2->3},{4<->5}]",
+      "Graph[{1, 2, 3, 4, 5}, {DirectedEdge[1, 2], DirectedEdge[2, 3], UndirectedEdge[4, 5]}]",
+    ),
+    (
+      "GraphUnion[{{1,2},{3,4}},{4<->5}]",
+      "Graph[{1, 2, 3, 4, 5}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4], UndirectedEdge[4, 5]}]",
+    ),
+    (
+      "IncidenceList[{1<->2,2<->3,3<->1},1]",
+      "{UndirectedEdge[1, 2], UndirectedEdge[3, 1]}",
+    ),
+    ("IncidenceList[{1->2,2->3},1]", "{DirectedEdge[1, 2]}"),
+    ("IncidenceList[{{1,2},{3,4}},1]", "{UndirectedEdge[1, 2]}"),
+    (
+      "IndexGraph[{1<->2,2<->3,3<->1}]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "IndexGraph[{1->2,2->3}]",
+      "Graph[{1, 2, 3}, {DirectedEdge[1, 2], DirectedEdge[2, 3]}]",
+    ),
+    (
+      "IndexGraph[{{1,2},{3,4}}]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4]}]",
+    ),
+    ("KCoreComponents[{1<->2,2<->3,3<->1},1]", "{{1, 2, 3}}"),
+    ("KCoreComponents[{1->2,2->3},1]", "{{1, 2, 3}}"),
+    ("KCoreComponents[{{1,2},{3,4}},1]", "{{3, 4}, {1, 2}}"),
+    (
+      "KatzCentrality[{{1,2},{3,4}},0.1]",
+      "{1.1111111111111112, 1.1111111111111112, 1.1111111111111112, 1.1111111111111112}",
+    ),
+    (
+      "LineGraph[{1->2,2->3}]",
+      "Graph[{1, 2}, {DirectedEdge[1, 2]}]",
+    ),
+    ("LineGraph[{{1,2},{3,4}}]", "Graph[{1, 2}, {}]"),
+    (
+      "LocalClusteringCoefficient[{1<->2,2<->3,3<->1}]",
+      "{1, 1, 1}",
+    ),
+    ("LocalClusteringCoefficient[{1->2,2->3}]", "{0, 0, 0}"),
+    ("LocalClusteringCoefficient[{{1,2},{3,4}}]", "{0, 0, 0, 0}"),
+    ("MeanClusteringCoefficient[{1<->2,2<->3,3<->1}]", "1"),
+    ("MeanClusteringCoefficient[{1->2,2->3}]", "0"),
+    ("MeanClusteringCoefficient[{{1,2},{3,4}}]", "0"),
+    ("MeanDegreeConnectivity[{1<->2,2<->3,3<->1}]", "{0, 0, 2}"),
+    ("MeanDegreeConnectivity[{1->2,2->3}]", "{0, 2, 1}"),
+    ("MeanDegreeConnectivity[{{1,2},{3,4}}]", "{0, 1}"),
+    ("MeanGraphDistance[{1<->2,2<->3,3<->1}]", "1"),
+    ("MeanGraphDistance[{1->2,2->3}]", "Infinity"),
+    ("MeanGraphDistance[{{1,2},{3,4}}]", "Infinity"),
+    ("MeanNeighborDegree[{1<->2,2<->3,3<->1}]", "{2, 2, 2}"),
+    ("MeanNeighborDegree[{1->2,2->3}]", "{2, 1, 2}"),
+    ("MeanNeighborDegree[{{1,2},{3,4}}]", "{1, 1, 1, 1}"),
+    (
+      "PageRankCentrality[{1<->2,2<->3,3<->1},0.1]",
+      "{0.3333333333333333, 0.3333333333333333, 0.3333333333333333}",
+    ),
+    (
+      "PageRankCentrality[{{1,2},{3,4}},0.1]",
+      "{0.25, 0.25, 0.25, 0.25}",
+    ),
+    ("RadialityCentrality[{1<->2,2<->3,3<->1}]", "{1., 1., 1.}"),
+    ("RadialityCentrality[{1->2,2->3}]", "{0.75, 0.5, 0.}"),
+    (
+      "RadialityCentrality[{{1,2},{3,4}}]",
+      "{0.3333333333333333, 0.3333333333333333, 0.3333333333333333, 0.3333333333333333}",
+    ),
+    (
+      "ReverseGraph[{1<->2,2<->3,3<->1}]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "ReverseGraph[{{1,2},{3,4}}]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "SimpleGraph[{1<->2,2<->3,3<->1}]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "SimpleGraph[{1->2,2->3}]",
+      "Graph[{1, 2, 3}, {DirectedEdge[1, 2], DirectedEdge[2, 3]}]",
+    ),
+    (
+      "SimpleGraph[{{1,2},{3,4}}]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "Subgraph[{1<->2,2<->3,3<->1},{1,2}]",
+      "Graph[{1, 2}, {UndirectedEdge[1, 2]}]",
+    ),
+    (
+      "Subgraph[{1->2,2->3},{1,2}]",
+      "Graph[{1, 2}, {DirectedEdge[1, 2]}]",
+    ),
+    (
+      "Subgraph[{{1,2},{3,4}},{1,2}]",
+      "Graph[{1, 2}, {UndirectedEdge[1, 2]}]",
+    ),
+    (
+      "TopologicalSort[{1<->2,2<->3,3<->1}]",
+      "TopologicalSort[{1 <-> 2, 2 <-> 3, 3 <-> 1}]",
+    ),
+    ("TopologicalSort[{1->2,2->3}]", "{1, 2, 3}"),
+    (
+      "TopologicalSort[{{1,2},{3,4}}]",
+      "TopologicalSort[{{1, 2}, {3, 4}}]",
+    ),
+    ("TuttePolynomial[{1<->2,2<->3,3<->1},{x,y}]", "x + x^2 + y"),
+    ("TuttePolynomial[{1->2,2->3},{x,y}]", "x^2"),
+    ("TuttePolynomial[{{1,2},{3,4}},{x,y}]", "x^2"),
+    (
+      "UndirectedGraph[{1<->2,2<->3,3<->1}]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "UndirectedGraph[{{1,2},{3,4}}]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "VertexAdd[{1<->2,2<->3,3<->1},9]",
+      "Graph[{1, 2, 3, 9}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "VertexAdd[{1->2,2->3},9]",
+      "Graph[{1, 2, 3, 9}, {DirectedEdge[1, 2], DirectedEdge[2, 3]}]",
+    ),
+    (
+      "VertexAdd[{{1,2},{3,4}},9]",
+      "Graph[{1, 2, 3, 4, 9}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4]}]",
+    ),
+    ("VertexConnectivity[{1<->2,2<->3,3<->1}]", "2"),
+    ("VertexConnectivity[{1->2,2->3}]", "0"),
+    ("VertexConnectivity[{{1,2},{3,4}}]", "0"),
+    ("VertexCount[{1<->2,2<->3,3<->1}]", "3"),
+    ("VertexCount[{1->2,2->3}]", "3"),
+    ("VertexCount[{{1,2},{3,4}}]", "4"),
+    ("VertexDegree[{1<->2,2<->3,3<->1}]", "{2, 2, 2}"),
+    ("VertexDegree[{1->2,2->3}]", "{1, 2, 1}"),
+    ("VertexDegree[{{1,2},{3,4}}]", "{1, 1, 1, 1}"),
+    (
+      "VertexDelete[{1<->2,2<->3,3<->1},1]",
+      "Graph[{2, 3}, {UndirectedEdge[2, 3]}]",
+    ),
+    (
+      "VertexDelete[{1->2,2->3},1]",
+      "Graph[{2, 3}, {DirectedEdge[2, 3]}]",
+    ),
+    (
+      "VertexDelete[{{1,2},{3,4}},1]",
+      "Graph[{2, 3, 4}, {UndirectedEdge[3, 4]}]",
+    ),
+    ("VertexInDegree[{1<->2,2<->3,3<->1}]", "{2, 2, 2}"),
+    ("VertexInDegree[{1->2,2->3}]", "{0, 1, 1}"),
+    ("VertexInDegree[{{1,2},{3,4}}]", "{1, 1, 1, 1}"),
+    ("VertexList[{1<->2,2<->3,3<->1}]", "{1, 2, 3}"),
+    ("VertexList[{1->2,2->3}]", "{1, 2, 3}"),
+    ("VertexList[{{1,2},{3,4}}]", "{1, 2, 3, 4}"),
+    ("VertexOutDegree[{1<->2,2<->3,3<->1}]", "{2, 2, 2}"),
+    ("VertexOutDegree[{1->2,2->3}]", "{1, 1, 0}"),
+    ("VertexOutDegree[{{1,2},{3,4}}]", "{1, 1, 1, 1}"),
+    (
+      "WeaklyConnectedComponents[{1<->2,2<->3,3<->1}]",
+      "{{1, 2, 3}}",
+    ),
+    ("EdgeIndex[{1->2,2->3},1->2]", "1"),
+    ("VertexIndex[{a->b,b->c},c]", "3"),
+    (
+      "FindShortestTour[{{1,2},{3,4},{5,1}}]",
+      "{2*Sqrt[2] + Sqrt[13] + Sqrt[17], {1, 3, 2, 1}}",
+    ),
+    (
+      "GraphUnion[{1->2},{2->3},{3->4}]",
+      "Graph[{1, 2, 3, 4}, {DirectedEdge[1, 2], DirectedEdge[2, 3], DirectedEdge[3, 4]}]",
+    ),
+    ("GraphAssortativity[{1<->2,2<->3,3<->4}]", "-1/2"),
+    ("FindClique[{1<->2,2<->3,3<->1,3<->4},2]", "{{3, 4}}"),
+    ("GraphLinkEfficiency[{1<->2,2<->3,3<->4}]", "4/9"),
+    ("VertexList[Graph[{{1,2},{3,4}}]]", "{1, 2, 3, 4}"),
+    (
+      "EdgeList[Graph[{{1,2},{3,4}}]]",
+      "{UndirectedEdge[1, 2], UndirectedEdge[3, 4]}",
+    ),
+    ("EdgeList[{{1,2}}]", "{UndirectedEdge[1, 2]}"),
+    ("VertexCount[{1->2,3<->4}]", "4"),
+    (
+      "VertexCount[{{1->2},{3,4}}]",
+      "VertexCount[{{1 -> 2}, {3, 4}}]",
+    ),
+    (
+      "VertexCount[{{1->2,\"a\"}}]",
+      "VertexCount[{{1 -> 2, \"a\"}}]",
+    ),
+    (
+      "VertexCount[{{1->2,\"a\"},{2->3,\"b\"}}]",
+      "VertexCount[{{1 -> 2, \"a\"}, {2 -> 3, \"b\"}}]",
+    ),
+    ("VertexCount[{}]", "0"),
+    ("GraphDensity[{Labeled[1->2,\"a\"]}]", "1/2"),
+    ("VertexCount[{Labeled[1->2,\"a\"]}]", "2"),
+    ("VertexCount[{DirectedEdge[1,2]}]", "2"),
+    ("VertexCount[{1->2,1->2}]", "2"),
+    ("EdgeCount[{1->2,1->2}]", "2"),
+    ("EdgeCount[{{1,2},{1,2}}]", "2"),
+  ]);
+}
+
+#[test]
+fn directed_graphs() {
+  check(&[
+    (
+      "EdgeList[GraphComplement[Graph[{1->2,2->3}]]]",
+      "{DirectedEdge[1, 3], DirectedEdge[2, 1], DirectedEdge[3, 1], DirectedEdge[3, 2]}",
+    ),
+    (
+      "VertexList[GraphComplement[Graph[{1->2,2->3}]]]",
+      "{1, 2, 3}",
+    ),
+    (
+      "EdgeList[GraphPower[Graph[{1->2,2->3}],2]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[LineGraph[Graph[{1->2,2->3}]]]",
+      "{DirectedEdge[1, 2]}",
+    ),
+    ("VertexList[LineGraph[Graph[{1->2,2->3}]]]", "{1, 2}"),
+    ("FindClique[Graph[{1->2,2->3}]]", "{{1}}"),
+    ("KCoreComponents[Graph[{1->2,2->3}],1]", "{{1, 2, 3}}"),
+    ("KCoreComponents[Graph[{1->2,2->3}],2]", "{}"),
+    ("KCoreComponents[Graph[{1->2,2->3}],1,\"In\"]", "{}"),
+    ("KCoreComponents[Graph[{1->2,2->3}],1,\"Out\"]", "{}"),
+    ("GraphAssortativity[Graph[{1->2,2->3}]]", "0"),
+    ("GraphDensity[Graph[{1->2,2->3}]]", "1/3"),
+    ("FindPostmanTour[Graph[{1->2,2->3}]]", "{}"),
+    ("GraphLinkEfficiency[Graph[{1->2,2->3}]]", "-Infinity"),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->3}],Graph[{1<->2}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->3}],Graph[{1->2}]]]",
+      "{DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{1->2,2->3}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{1->2,2->3}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 1], DirectedEdge[2, 3], UndirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphComplement[Graph[{1->2,2->3,3->1}]]]",
+      "{DirectedEdge[1, 3], DirectedEdge[2, 1], DirectedEdge[3, 2]}",
+    ),
+    (
+      "VertexList[GraphComplement[Graph[{1->2,2->3,3->1}]]]",
+      "{1, 2, 3}",
+    ),
+    (
+      "EdgeList[GraphPower[Graph[{1->2,2->3,3->1}],2]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 1], DirectedEdge[2, 3], DirectedEdge[3, 1], DirectedEdge[3, 2]}",
+    ),
+    (
+      "EdgeList[LineGraph[Graph[{1->2,2->3,3->1}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 3], DirectedEdge[3, 1]}",
+    ),
+    (
+      "VertexList[LineGraph[Graph[{1->2,2->3,3->1}]]]",
+      "{1, 2, 3}",
+    ),
+    ("FindClique[Graph[{1->2,2->3,3->1}]]", "{{1}}"),
+    ("KCoreComponents[Graph[{1->2,2->3,3->1}],1]", "{{1, 2, 3}}"),
+    ("KCoreComponents[Graph[{1->2,2->3,3->1}],2]", "{{1, 2, 3}}"),
+    (
+      "KCoreComponents[Graph[{1->2,2->3,3->1}],1,\"In\"]",
+      "{{1, 2, 3}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,2->3,3->1}],1,\"Out\"]",
+      "{{1, 2, 3}}",
+    ),
+    ("GraphAssortativity[Graph[{1->2,2->3,3->1}]]", "0"),
+    ("GraphDensity[Graph[{1->2,2->3,3->1}]]", "1/2"),
+    (
+      "FindPostmanTour[Graph[{1->2,2->3,3->1}]]",
+      "{{DirectedEdge[1, 2], DirectedEdge[2, 3], DirectedEdge[3, 1]}}",
+    ),
+    ("GraphLinkEfficiency[Graph[{1->2,2->3,3->1}]]", "1/2"),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->3,3->1}],Graph[{1<->2}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 3], DirectedEdge[3, 1]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->3,3->1}],Graph[{1->2}]]]",
+      "{DirectedEdge[2, 3], DirectedEdge[3, 1]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{1->2,2->3,3->1}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{1->2,2->3,3->1}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 1], DirectedEdge[2, 3], DirectedEdge[3, 1], UndirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphComplement[Graph[{1->2,2->1,2->3}]]]",
+      "{DirectedEdge[1, 3], DirectedEdge[3, 1], DirectedEdge[3, 2]}",
+    ),
+    (
+      "VertexList[GraphComplement[Graph[{1->2,2->1,2->3}]]]",
+      "{1, 2, 3}",
+    ),
+    (
+      "EdgeList[GraphPower[Graph[{1->2,2->1,2->3}],2]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 1], DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[LineGraph[Graph[{1->2,2->1,2->3}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 1]}",
+    ),
+    (
+      "VertexList[LineGraph[Graph[{1->2,2->1,2->3}]]]",
+      "{1, 2, 3}",
+    ),
+    ("FindClique[Graph[{1->2,2->1,2->3}]]", "{{1, 2}}"),
+    ("KCoreComponents[Graph[{1->2,2->1,2->3}],1]", "{{1, 2, 3}}"),
+    ("KCoreComponents[Graph[{1->2,2->1,2->3}],2]", "{}"),
+    (
+      "KCoreComponents[Graph[{1->2,2->1,2->3}],1,\"In\"]",
+      "{{1, 2, 3}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,2->1,2->3}],1,\"Out\"]",
+      "{{1, 2}}",
+    ),
+    (
+      "GraphAssortativity[Graph[{1->2,2->1,2->3}]]",
+      "-1/2*Sqrt[3]",
+    ),
+    ("GraphDensity[Graph[{1->2,2->1,2->3}]]", "1/2"),
+    ("FindPostmanTour[Graph[{1->2,2->1,2->3}]]", "{}"),
+    ("GraphLinkEfficiency[Graph[{1->2,2->1,2->3}]]", "-Infinity"),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->1,2->3}],Graph[{1<->2}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 1], DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->1,2->3}],Graph[{1->2}]]]",
+      "{DirectedEdge[2, 1], DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{1->2,2->1,2->3}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{1->2,2->1,2->3}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 1], DirectedEdge[2, 3], UndirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphComplement[Graph[{1->2,1->3,1->4,2->3,3->4}]]]",
+      "{DirectedEdge[2, 1], DirectedEdge[2, 4], DirectedEdge[3, 1], DirectedEdge[3, 2], DirectedEdge[4, 1], DirectedEdge[4, 2], DirectedEdge[4, 3]}",
+    ),
+    (
+      "VertexList[GraphComplement[Graph[{1->2,1->3,1->4,2->3,3->4}]]]",
+      "{1, 2, 3, 4}",
+    ),
+    (
+      "EdgeList[GraphPower[Graph[{1->2,1->3,1->4,2->3,3->4}],2]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[1, 4], DirectedEdge[2, 3], DirectedEdge[2, 4], DirectedEdge[3, 4]}",
+    ),
+    (
+      "VertexList[LineGraph[Graph[{1->2,1->3,1->4,2->3,3->4}]]]",
+      "{1, 2, 3, 4, 5}",
+    ),
+    ("FindClique[Graph[{1->2,1->3,1->4,2->3,3->4}]]", "{{1}}"),
+    (
+      "KCoreComponents[Graph[{1->2,1->3,1->4,2->3,3->4}],1]",
+      "{{1, 2, 3, 4}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,1->3,1->4,2->3,3->4}],2]",
+      "{{1, 2, 3, 4}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,1->3,1->4,2->3,3->4}],1,\"In\"]",
+      "{}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,1->3,1->4,2->3,3->4}],1,\"Out\"]",
+      "{}",
+    ),
+    (
+      "GraphAssortativity[Graph[{1->2,1->3,1->4,2->3,3->4}]]",
+      "1/6",
+    ),
+    ("GraphDensity[Graph[{1->2,1->3,1->4,2->3,3->4}]]", "5/12"),
+    ("FindPostmanTour[Graph[{1->2,1->3,1->4,2->3,3->4}]]", "{}"),
+    (
+      "GraphLinkEfficiency[Graph[{1->2,1->3,1->4,2->3,3->4}]]",
+      "-Infinity",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,1->3,1->4,2->3,3->4}],Graph[{1<->2}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[1, 4], DirectedEdge[2, 3], DirectedEdge[3, 4]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,1->3,1->4,2->3,3->4}],Graph[{1->2}]]]",
+      "{DirectedEdge[1, 3], DirectedEdge[1, 4], DirectedEdge[2, 3], DirectedEdge[3, 4]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{1->2,1->3,1->4,2->3,3->4}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{1->2,1->3,1->4,2->3,3->4}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[1, 4], DirectedEdge[2, 1], DirectedEdge[2, 3], DirectedEdge[3, 4], UndirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphComplement[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]]",
+      "{DirectedEdge[a, d], DirectedEdge[b, d], DirectedEdge[d, a], DirectedEdge[d, b], DirectedEdge[d, c]}",
+    ),
+    (
+      "VertexList[GraphComplement[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]]",
+      "{a, b, c, d}",
+    ),
+    (
+      "EdgeList[GraphPower[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],2]]",
+      "{DirectedEdge[a, b], DirectedEdge[a, c], DirectedEdge[a, d], DirectedEdge[b, a], DirectedEdge[b, c], DirectedEdge[b, d], DirectedEdge[c, a], DirectedEdge[c, b], DirectedEdge[c, d]}",
+    ),
+    (
+      "VertexList[LineGraph[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]]",
+      "{1, 2, 3, 4, 5, 6, 7}",
+    ),
+    (
+      "FindClique[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]",
+      "{{a, b, c}}",
+    ),
+    (
+      "KCoreComponents[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],1]",
+      "{{a, b, c, d}}",
+    ),
+    (
+      "KCoreComponents[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],2]",
+      "{{a, b, c}}",
+    ),
+    (
+      "KCoreComponents[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],1,\"In\"]",
+      "{{a, b, c, d}}",
+    ),
+    (
+      "KCoreComponents[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],1,\"Out\"]",
+      "{{a, b, c}}",
+    ),
+    (
+      "GraphAssortativity[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]",
+      "-1/3*Sqrt[7/2]",
+    ),
+    (
+      "GraphDensity[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]",
+      "7/12",
+    ),
+    (
+      "FindPostmanTour[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]",
+      "{}",
+    ),
+    (
+      "GraphLinkEfficiency[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]",
+      "-Infinity",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],Graph[{1<->2}]]]",
+      "{DirectedEdge[a, b], DirectedEdge[a, c], DirectedEdge[b, a], DirectedEdge[b, c], DirectedEdge[c, a], DirectedEdge[c, b], DirectedEdge[c, d]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],Graph[{1->2}]]]",
+      "{DirectedEdge[a, b], DirectedEdge[a, c], DirectedEdge[b, a], DirectedEdge[b, c], DirectedEdge[c, a], DirectedEdge[c, b], DirectedEdge[c, d]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[2, 1], DirectedEdge[a, b], DirectedEdge[a, c], DirectedEdge[b, a], DirectedEdge[b, c], DirectedEdge[c, a], DirectedEdge[c, b], DirectedEdge[c, d], UndirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphComplement[Graph[{1->1,1->2}]]]",
+      "{DirectedEdge[2, 1]}",
+    ),
+    ("VertexList[GraphComplement[Graph[{1->1,1->2}]]]", "{1, 2}"),
+    (
+      "EdgeList[GraphPower[Graph[{1->1,1->2}],2]]",
+      "{DirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[LineGraph[Graph[{1->1,1->2}]]]",
+      "{DirectedEdge[1, 2]}",
+    ),
+    ("VertexList[LineGraph[Graph[{1->1,1->2}]]]", "{1, 2}"),
+    ("FindClique[Graph[{1->1,1->2}]]", "{{1}}"),
+    ("KCoreComponents[Graph[{1->1,1->2}],1]", "{{1, 2}}"),
+    ("KCoreComponents[Graph[{1->1,1->2}],2]", "{}"),
+    ("KCoreComponents[Graph[{1->1,1->2}],1,\"In\"]", "{}"),
+    ("KCoreComponents[Graph[{1->1,1->2}],1,\"Out\"]", "{}"),
+    ("GraphAssortativity[Graph[{1->1,1->2}]]", "0"),
+    ("GraphDensity[Graph[{1->1,1->2}]]", "1/2"),
+    ("FindPostmanTour[Graph[{1->1,1->2}]]", "{}"),
+    ("GraphLinkEfficiency[Graph[{1->1,1->2}]]", "-Infinity"),
+    (
+      "EdgeList[GraphDifference[Graph[{1->1,1->2}],Graph[{1<->2}]]]",
+      "{DirectedEdge[1, 1], DirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->1,1->2}],Graph[{1->2}]]]",
+      "{DirectedEdge[1, 1]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{1->1,1->2}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{1->1,1->2}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[1, 1], DirectedEdge[1, 2], DirectedEdge[2, 1], UndirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphComplement[Graph[{1->2,2->3,3->4,4->1,1->3}]]]",
+      "{DirectedEdge[1, 4], DirectedEdge[2, 1], DirectedEdge[2, 4], DirectedEdge[3, 1], DirectedEdge[3, 2], DirectedEdge[4, 2], DirectedEdge[4, 3]}",
+    ),
+    (
+      "VertexList[GraphComplement[Graph[{1->2,2->3,3->4,4->1,1->3}]]]",
+      "{1, 2, 3, 4}",
+    ),
+    (
+      "EdgeList[GraphPower[Graph[{1->2,2->3,3->4,4->1,1->3}],2]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[1, 4], DirectedEdge[2, 3], DirectedEdge[2, 4], DirectedEdge[3, 1], DirectedEdge[3, 4], DirectedEdge[4, 1], DirectedEdge[4, 2], DirectedEdge[4, 3]}",
+    ),
+    (
+      "EdgeList[LineGraph[Graph[{1->2,2->3,3->4,4->1,1->3}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 3], DirectedEdge[3, 4], DirectedEdge[4, 1], DirectedEdge[4, 5], DirectedEdge[5, 3]}",
+    ),
+    (
+      "VertexList[LineGraph[Graph[{1->2,2->3,3->4,4->1,1->3}]]]",
+      "{1, 2, 3, 4, 5}",
+    ),
+    ("FindClique[Graph[{1->2,2->3,3->4,4->1,1->3}]]", "{{1}}"),
+    (
+      "KCoreComponents[Graph[{1->2,2->3,3->4,4->1,1->3}],1]",
+      "{{1, 2, 3, 4}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,2->3,3->4,4->1,1->3}],2]",
+      "{{1, 2, 3, 4}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,2->3,3->4,4->1,1->3}],1,\"In\"]",
+      "{{1, 2, 3, 4}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,2->3,3->4,4->1,1->3}],1,\"Out\"]",
+      "{{1, 2, 3, 4}}",
+    ),
+    (
+      "GraphAssortativity[Graph[{1->2,2->3,3->4,4->1,1->3}]]",
+      "-(1/Sqrt[6])",
+    ),
+    ("GraphDensity[Graph[{1->2,2->3,3->4,4->1,1->3}]]", "5/12"),
+    (
+      "GraphLinkEfficiency[Graph[{1->2,2->3,3->4,4->1,1->3}]]",
+      "13/20",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->3,3->4,4->1,1->3}],Graph[{1<->2}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 3], DirectedEdge[3, 4], DirectedEdge[4, 1]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->3,3->4,4->1,1->3}],Graph[{1->2}]]]",
+      "{DirectedEdge[1, 3], DirectedEdge[2, 3], DirectedEdge[3, 4], DirectedEdge[4, 1]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{1->2,2->3,3->4,4->1,1->3}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{1->2,2->3,3->4,4->1,1->3}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 1], DirectedEdge[2, 3], DirectedEdge[3, 4], DirectedEdge[4, 1], UndirectedEdge[1, 2]}",
+    ),
+    ("GraphDensity[Graph[{Labeled[1->2,\"a\"]}]]", "1/2"),
+    ("GraphDensity[Graph[{Labeled[1<->2,\"a\"],2<->3}]]", "2/3"),
+    (
+      "EdgeList[GraphDifference[Graph[{1<->2,2<->3}],Graph[{1->2}]]]",
+      "{UndirectedEdge[1, 2], UndirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1<->2,2<->3}],Graph[{2<->1}]]]",
+      "{UndirectedEdge[2, 3]}",
+    ),
+  ]);
+}
+
+#[test]
+fn small_argument_edge_cases() {
+  check(&[
+    ("CountDistinctBy[<|\"a\"->1|>,0]", "1"),
+    ("CountDistinctBy[<|\"a\"->1,\"b\"->-1,\"c\"->2|>,Abs]", "2"),
+    ("CountDistinctBy[{1,-1,2},Abs]", "2"),
+    ("CountDistinctBy[{},f]", "0"),
+    ("CountDistinctBy[<||>,f]", "0"),
+    ("CountDistinctBy[g[1,2,1],f]", "2"),
+    ("CountDistinct[<|\"a\"->1,\"b\"->1|>]", "1"),
+    ("Total[-3,{{}}]", "-3"),
+    ("Total[x,{5}]", "Total[x, {5}]"),
+    ("Total[{1,2},{{}}]", "3"),
+    ("StringExtract[{},1]", "{}"),
+    ("RegionIntersection[x,x]", "RegionIntersection[x, x]"),
+    (
+      "MusicTimeSignature[3,3]",
+      "MusicTimeSignature[<|\"Numerator\" -> 3, \"Denominator\" -> 3|>]",
+    ),
+    ("MusicScale[]", "MusicScale[<||>]"),
+    ("NSolve[{a,b}]", "{{a -> 0., b -> 0.}}"),
+    ("Precedence[Plus]", "310."),
+    ("Precedence[f]", "670."),
+    ("Precedence[1]", "1000."),
+    ("Precedence[\"Plus\"]", "1000."),
+    ("BitGet[x,1,2]", "BitGet[x, 1, 2]"),
+    ("BitSet[x,1,2]", "BitSet[x, 1, 2]"),
+    ("BitGet[x]", "BitGet[x]"),
+    ("AbelianGroup[{1}]", "CyclicGroup[1]"),
+    ("AbelianGroup[{2,3}]", "AbelianGroup[{2, 3}]"),
+    ("AbelianGroup[{x}]", "AbelianGroup[{x}]"),
+    ("GroupOrder[AbelianGroup[{}]]", "1"),
+    ("CompatibleUnitQ[x->1,{}]", "False"),
+    ("CompatibleUnitQ[\"Meters\",{}]", "True"),
+    ("CompatibleUnitQ[1,2]", "True"),
+    ("CompatibleUnitQ[x,y]", "False"),
+    ("CompatibleUnitQ[\"Meters\"]", "True"),
+    ("CompatibleUnitQ[x->1,x->1]", "False"),
+    ("CompatibleUnitQ[Quantity[1,\"Meters\"],\"Feet\"]", "True"),
+    ("CompatibleUnitQ[Quantity[1,\"Meters\"],1]", "False"),
+    ("CompatibleUnitQ[1,1]", "True"),
+    ("GraphDensity[{1<->2,2<->3}]", "2/3"),
+    ("Hyperplane[{1,\"b\"}]", "Hyperplane[{1, \"b\"}, 0]"),
+    ("Hyperplane[{1,2}]", "Hyperplane[{1, 2}, 0]"),
+    ("Hyperplane[{1,2},3]", "Hyperplane[{1, 2}, 3]"),
+    ("Hyperplane[{1,2},{3,4}]", "Hyperplane[{1, 2}, {3, 4}]"),
+    ("Hyperplane[x]", "Hyperplane[x]"),
+    ("Hyperplane[{}]", "Hyperplane[{}]"),
+    ("SymmetricDifference[]", "{}"),
+    ("SymmetricDifference[{1,2}]", "{1, 2}"),
+    ("SymmetricDifference[{2,1,1}]", "{1, 2}"),
+    ("SymmetricDifference[f[1],f[2]]", "f[1, 2]"),
+    ("UniqueElements[1/2]", "UniqueElements[1/2]"),
+    ("UniqueElements[x]", "UniqueElements[x]"),
+    ("UniqueElements[{{1,2},{2,3}}]", "{{1}, {3}}"),
+    ("UniqueElements[f[1,2]]", "UniqueElements[f[1, 2]]"),
+    ("UniqueElements[3]", "UniqueElements[3]"),
+    ("UniqueElements[\"a\"]", "UniqueElements[\"a\"]"),
+    ("UniqueElements[2.5]", "UniqueElements[2.5]"),
+    ("UniqueElements[I]", "UniqueElements[I]"),
+    (
+      "NextPrime[<|\"a\"->1|>,-1]",
+      "NextPrime[<|\"a\" -> 1|>, -1]",
+    ),
+    ("NextPrime[<|\"a\"->1|>]", "NextPrime[<|\"a\" -> 1|>]"),
+    ("NextPrime[{1,2},-1]", "{-2, -2}"),
+    ("NextPrime[10,{1,-1}]", "{11, 7}"),
+    ("(x->1);;2", "(x -> 1) ;; 2"),
+    ("2;;(x->1)", "2 ;; (x -> 1)"),
+    ("Span[a&&b,c||d]", "(a && b) ;; (c || d)"),
+    ("Span[f&,1]", "(f & ) ;; 1"),
+    ("Lookup[{{a->1},{a->2}},a]", "{1, 2}"),
+    ("Lookup[{x,y},a]", "Lookup[{x, y}, a]"),
+    ("Lookup[5,a]", "Lookup[5, a]"),
+    (
+      "ToeplitzMatrix[x->1,{1,2,3}]",
+      "ToeplitzMatrix[x -> 1, {1, 2, 3}]",
+    ),
+    ("ToeplitzMatrix[x->1]", "ToeplitzMatrix[x -> 1]"),
+    ("ToeplitzMatrix[x,{1,2}]", "ToeplitzMatrix[x, {1, 2}]"),
+    ("ToeplitzMatrix[{1,2},x]", "ToeplitzMatrix[{1, 2}, x]"),
+    (
+      "HankelMatrix[x->1,{1,2,3}]",
+      "HankelMatrix[x -> 1, {1, 2, 3}]",
+    ),
+    ("MusicScale[<||>]", "MusicScale[<||>]"),
+    ("MusicTimeSignature[]", "MusicTimeSignature[<||>]"),
+    (
+      "MusicTimeSignature[\"4/4\"]",
+      "MusicTimeSignature[<|\"Numerator\" -> 4, \"Denominator\" -> 4|>]",
+    ),
+    (
+      "MusicTimeSignature[{3,4}]",
+      "MusicTimeSignature[<|\"Numerator\" -> 3, \"Denominator\" -> 4|>]",
+    ),
+    (
+      "MusicTimeSignature[4]",
+      "MusicTimeSignature[<|\"Numerator\" -> 4|>]",
+    ),
+    ("RegionIntersection[x]", "RegionIntersection[x]"),
+    ("RegionUnion[x]", "RegionUnion[x]"),
+    ("Cases[{1,2},_,{{}}]", "{1, 2}"),
+    ("Position[{1,2},_,{{}}]", "{{0}, {1}, {2}, {}}"),
+    ("Map[f,{1,2},{{}}]", "{f[1], f[2]}"),
+    ("Count[{1,2},_,{{}}]", "2"),
+    ("Apply[f,{{1},{2}},{{}}]", "f[{1}, {2}]"),
+    ("Total[{1,2},{{},{}}]", "3"),
+    ("ToeplitzMatrix[x]", "ToeplitzMatrix[x]"),
+    (
+      "ToeplitzMatrix[5]",
+      "{{1, 2, 3, 4, 5}, {2, 1, 2, 3, 4}, {3, 2, 1, 2, 3}, {4, 3, 2, 1, 2}, {5, 4, 3, 2, 1}}",
+    ),
+    (
+      "ToeplitzMatrix[\"a\",{1,2}]",
+      "ToeplitzMatrix[\"a\", {1, 2}]",
+    ),
+    ("ToeplitzMatrix[f[1],{1,2}]", "ToeplitzMatrix[f[1], {1, 2}]"),
+    ("HankelMatrix[x]", "HankelMatrix[x]"),
+    ("HankelMatrix[{1,2},x]", "HankelMatrix[{1, 2}, x]"),
+    ("OwnValues[\"Plus\"]", "{}"),
+    ("Lookup[\"x\",a]", "Lookup[\"x\", a]"),
+    ("Lookup[{\"x\"},a]", "Lookup[{\"x\"}, a]"),
+    ("Lookup[{x,1},a]", "Lookup[{x, 1}, a]"),
+    ("UniqueElements[{{1}}]", "{{1}}"),
+    ("UniqueElements[{}]", "{}"),
+    ("UniqueElements[\"abc\",f]", "UniqueElements[\"abc\", f]"),
+    ("CompatibleUnitQ[1,\"Meters\"]", "False"),
+    ("CompatibleUnitQ[x,x]", "False"),
+    ("CompatibleUnitQ[f[1],f[1]]", "False"),
+    ("CompatibleUnitQ[f[1]]", "False"),
+    ("CompatibleUnitQ[x->1]", "False"),
+    ("CompatibleUnitQ[{}]", "True"),
+    ("CompatibleUnitQ[]", "True"),
+    ("CompatibleUnitQ[{x}]", "False"),
+    ("CompatibleUnitQ[\"Meters\",x]", "False"),
+    ("CompatibleUnitQ[2.5]", "True"),
+    ("CompatibleUnitQ[a+b,a+b]", "False"),
+    ("CompatibleUnitQ[\"Meters\"^2,\"Feet\"^2]", "True"),
+    ("AbelianGroup[{1,1}]", "AbelianGroup[{1, 1}]"),
+    ("AbelianGroup[{2}]", "CyclicGroup[2]"),
+    ("AbelianGroup[{2,1}]", "AbelianGroup[{2, 1}]"),
+    ("AbelianGroup[{0}]", "CyclicGroup[0]"),
+    ("AbelianGroup[2]", "AbelianGroup[2]"),
+    ("AbelianGroup[{1,2,1}]", "AbelianGroup[{1, 2, 1}]"),
+    ("Total[5]", "5"),
+    ("Total[5,1]", "5"),
+    (
+      "MusicTimeSignature[3,8]",
+      "MusicTimeSignature[<|\"Numerator\" -> 3, \"Denominator\" -> 8|>]",
+    ),
+    (
+      "MusicTimeSignature[\"3/8\"]",
+      "MusicTimeSignature[<|\"Numerator\" -> 3, \"Denominator\" -> 8|>]",
+    ),
+    ("MusicTimeSignature[{3}]", "MusicTimeSignature[{3}]"),
+    ("MusicTimeSignature[{}]", "MusicTimeSignature[<||>]"),
+    (
+      "MusicTimeSignature[{1,2,3},4]",
+      "MusicTimeSignature[{1, 2, 3}, 4]",
+    ),
+    ("MusicTimeSignature[1/2,4]", "MusicTimeSignature[1/2, 4]"),
+    ("MusicTimeSignature[3,1/2]", "MusicTimeSignature[3, 1/2]"),
+    ("MusicTimeSignature[3/4]", "MusicTimeSignature[3/4]"),
+    (
+      "MusicTimeSignature[{3,2},4]",
+      "MusicTimeSignature[{3, 2}, 4]",
+    ),
+    (
+      "MusicTimeSignature[<|\"Numerator\"->3|>]",
+      "MusicTimeSignature[<|\"Numerator\" -> 3|>]",
+    ),
+    ("Hyperplane[{1,2}]//RegionQ", "True"),
+    ("Hyperplane[{x,y}]", "Hyperplane[{x, y}, 0]"),
+    ("Hyperplane[{0,0}]", "Hyperplane[{0, 0}]"),
+    ("HalfSpace[{1,2}]", "HalfSpace[{1, 2}, 0]"),
+    ("HalfPlane[{1,2}]", "HalfPlane[{1, 2}]"),
+    ("StringExtract[{},2]", "{}"),
+  ]);
+}
+
+#[test]
+fn messages_for_small_argument_errors() {
+  check_messages(&[
+    (
+      "VertexEccentricity[{1<->2,2<->3,3<->1}]",
+      "VertexEccentricity::argr: VertexEccentricity called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "VertexEccentricity[{1->2,2->3}]",
+      "VertexEccentricity::argr: VertexEccentricity called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "VertexIndex[{1<->2,2<->3,3<->1}]",
+      "VertexIndex::argr: VertexIndex called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "VertexIndex[{1->2,2->3}]",
+      "VertexIndex::argr: VertexIndex called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "VertexReplace[{1<->2,2<->3,3<->1}]",
+      "VertexReplace::argmu: VertexReplace called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "VertexReplace[{1->2,2->3}]",
+      "VertexReplace::argmu: VertexReplace called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "FindClique[{x,y}]",
+      "FindClique::graph: A graph object is expected at position 1 in FindClique[{x, y}].",
+    ),
+    (
+      "DirectedGraph[{{0,1},{1,0}}]",
+      "DirectedGraph::graph: A graph object is expected at position 1 in DirectedGraph[{{0, 1}, {1, 0}}].",
+    ),
+    (
+      "UndirectedGraph[{{0,1},{1,0}}]",
+      "UndirectedGraph::graph: A graph object is expected at position 1 in UndirectedGraph[{{0, 1}, {1, 0}}].",
+    ),
+    (
+      "EdgeList[{{1,2},{3,4},{5,6,7}}]",
+      "EdgeList::graph: A graph object is expected at position 1 in EdgeList[{{1, 2}, {3, 4}, {5, 6, 7}}].",
+    ),
+    (
+      "VertexCount[{{a,b}}]",
+      "VertexCount::graph: A graph object is expected at position 1 in VertexCount[{{a, b}}].",
+    ),
+    (
+      "VertexCount[{1,2}]",
+      "VertexCount::graph: A graph object is expected at position 1 in VertexCount[{1, 2}].",
+    ),
+    (
+      "GraphDensity[{x,y}]",
+      "GraphDensity::graph: A graph object is expected at position 1 in GraphDensity[{x, y}].",
+    ),
+    (
+      "GraphDensity[{1->2,x}]",
+      "GraphDensity::graph: A graph object is expected at position 1 in GraphDensity[{1 -> 2, x}].",
+    ),
+    (
+      "CountDistinctBy[5,f]",
+      "CountDistinctBy::normal: Nonatomic expression expected at position 1 in CountDistinctBy[5, f].",
+    ),
+    (
+      "CountDistinct[5]",
+      "CountDistinct::normal: Nonatomic expression expected at position 1 in CountDistinct[5].",
+    ),
+    (
+      "Total[3,\"a\"]",
+      "Total::level: Level specification a is not of the form n, {n} or {m, n}.",
+    ),
+    (
+      "StringExtract[{},{{1,2},{3,4}}]",
+      "StringExtract::patt: {{1, 2}, {3, 4}} is not a valid extraction specification.",
+    ),
+    (
+      "StringExtract[{},x]",
+      "StringExtract::patt: x is not a valid extraction specification.",
+    ),
+    (
+      "RegionIntersection[x->1,x->1]",
+      "RegionIntersection::reg: x -> 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionIntersection[1,2]",
+      "RegionIntersection::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionUnion[x->1,x->1]",
+      "RegionUnion::reg: x -> 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionUnion[1,2]",
+      "RegionUnion::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "MusicTimeSignature[-3,3]",
+      "MusicTimeSignature::pvinv2: -3 is not a valid value for the \"Numerator\" property.",
+    ),
+    (
+      "MusicTimeSignature[3,-4]",
+      "MusicTimeSignature::pvinv2: -4 is not a valid value for the \"Denominator\" property.",
+    ),
+    (
+      "Solve[{{}},\"abc\"]",
+      "Solve::ivar: abc is not a valid variable.",
+    ),
+    (
+      "OwnValues[\"abc\",Infinity]",
+      "OwnValues::sym: Argument abc at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "OwnValues[\"abc\"]",
+      "OwnValues::sym: Argument abc at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "DownValues[\"abc\",1]",
+      "DownValues::sym: Argument abc at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "OwnValues[x,1]",
+      "OwnValues::nonopt: Options expected (instead of 1) beyond position 1 in OwnValues[x, 1]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "OwnValues[1,2]",
+      "OwnValues::sym: Argument 1 at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "GraphDensity[{1,2}]",
+      "GraphDensity::graph: A graph object is expected at position 1 in GraphDensity[{1, 2}].",
+    ),
+    (
+      "SymmetricDifference[x]",
+      "SymmetricDifference::notnorm: Argument x must be a nonatomic expression.",
+    ),
+    (
+      "UniqueElements[{1,2}]",
+      "UniqueElements::notnorm: Argument 1 must be a nonatomic expression.",
+    ),
+    (
+      "TsallisQGaussianDistribution[]",
+      "TsallisQGaussianDistribution::argrx: TsallisQGaussianDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "TsallisQGaussianDistribution[1,2]",
+      "TsallisQGaussianDistribution::argrx: TsallisQGaussianDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "Lookup[{1,\"b\"},0]",
+      "Lookup::invrl: The argument {1, b} is not a valid Association or a list of rules.",
+    ),
+    (
+      "NumericalSort[\"abc\"]",
+      "NumericalSort::normal: Nonatomic expression expected at position 1 in NumericalSort[abc].",
+    ),
+    (
+      "NumericalSort[5]",
+      "NumericalSort::normal: Nonatomic expression expected at position 1 in NumericalSort[5].",
+    ),
+    (
+      "MusicTimeSignature[\"-4/4\"]",
+      "MusicTimeSignature::args: MusicTimeSignature called with invalid parameters.",
+    ),
+    (
+      "MusicTimeSignature[{-3,4}]",
+      "MusicTimeSignature::pvinv2: {-3, 4} is not a valid value for the \"Numerator\" property.",
+    ),
+    (
+      "MusicTimeSignature[2.5,4]",
+      "MusicTimeSignature::pvinv2: 2.5 is not a valid value for the \"Numerator\" property.",
+    ),
+    (
+      "RegionIntersection[]",
+      "RegionIntersection::argm: RegionIntersection called with 0 arguments; 1 or more arguments are expected.",
+    ),
+    (
+      "RegionUnion[]",
+      "RegionUnion::argm: RegionUnion called with 0 arguments; 1 or more arguments are expected.",
+    ),
+    (
+      "RegionUnion[1]",
+      "RegionUnion::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "Level[{1,2},{{}}]",
+      "Level::level: Level specification {{}} is not of the form n, {n} or {m, n}.",
+    ),
+    (
+      "ToeplitzMatrix[{}]",
+      "ToeplitzMatrix::vector: Argument {} at position 1 is not a nonempty vector.",
+    ),
+    (
+      "ToeplitzMatrix[{},{1}]",
+      "ToeplitzMatrix::vector: Argument {} at position 1 is not a nonempty vector.",
+    ),
+    (
+      "PrimeNu[4,1]",
+      "PrimeNu::nonopt: Options expected (instead of 1) beyond position 2 in PrimeNu[4, 1]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "PrimeOmega[4,1,2]",
+      "PrimeOmega::argt: PrimeOmega called with 3 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "PrimePowerQ[4,1]",
+      "PrimePowerQ::nonopt: Options expected (instead of 1) beyond position 1 in PrimePowerQ. An option must be a rule or a list of rules.",
+    ),
+    (
+      "LiouvilleLambda[4,1]",
+      "LiouvilleLambda::nonopt: Options expected (instead of 1) beyond position 2 in LiouvilleLambda[4, 1]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "MoebiusMu[4,1]",
+      "MoebiusMu::argx: MoebiusMu called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "EulerPhi[4,1]",
+      "EulerPhi::argx: EulerPhi called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "SubValues[\"abc\"]",
+      "SubValues::sym: Argument abc at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "UpValues[\"abc\"]",
+      "UpValues::sym: Argument abc at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "UpValues[1]",
+      "UpValues::sym: Argument 1 at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "OwnValues[1]",
+      "OwnValues::sym: Argument 1 at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "OwnValues[f[x]]",
+      "OwnValues::sym: Argument f[x] at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "DownValues[f[x]]",
+      "DownValues::sym: Argument f[x] at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "Lookup[{1,2},{a,b}]",
+      "Lookup::invrl: The argument {1, 2} is not a valid Association or a list of rules.",
+    ),
+    (
+      "UniqueElements[{{1,2},x}]",
+      "UniqueElements::notnorm: Argument x must be a nonatomic expression.",
+    ),
+    (
+      "UniqueElements[{x}]",
+      "UniqueElements::notnorm: Argument x must be a nonatomic expression.",
+    ),
+    (
+      "TriangularDistribution[1,2,3]",
+      "TriangularDistribution::argt: TriangularDistribution called with 3 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "TriangularDistribution[1,2,3,4]",
+      "TriangularDistribution::argt: TriangularDistribution called with 4 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "BetaDistribution[1]",
+      "BetaDistribution::argr: BetaDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "TsallisQGaussianDistribution[1,2,3,4]",
+      "TsallisQGaussianDistribution::argrx: TsallisQGaussianDistribution called with 4 arguments; 3 arguments are expected.",
+    ),
+    (
+      "JohnsonDistribution[1]",
+      "JohnsonDistribution::argtu: JohnsonDistribution called with 1 argument; 3 or 5 arguments are expected.",
+    ),
+    (
+      "JohnsonDistribution[]",
+      "JohnsonDistribution::argt: JohnsonDistribution called with 0 arguments; 3 or 5 arguments are expected.",
+    ),
+    (
+      "JohnsonDistribution[1,2,3,4]",
+      "JohnsonDistribution::argt: JohnsonDistribution called with 4 arguments; 3 or 5 arguments are expected.",
+    ),
+    (
+      "Total[\"a\",2]",
+      "Total::normal: Nonatomic expression expected at position 1 in Total[a, 2].",
+    ),
+    (
+      "Total[5,2,3]",
+      "Total::nonopt: Options expected (instead of 3) beyond position 2 in Total[5, 2, 3]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "MusicTimeSignature[\"foo\"]",
+      "MusicTimeSignature::args: MusicTimeSignature called with invalid parameters.",
+    ),
+    (
+      "MusicTimeSignature[x]",
+      "MusicTimeSignature::pvinv2: x is not a valid value for the \"Numerator\" property.",
+    ),
+    (
+      "MusicScale[\"Minor\",\"C4\"]",
+      "MusicScale::passc: C4 is not a valid property association.",
+    ),
+    (
+      "StringExtract[\"a\",2.5]",
+      "StringExtract::patt: 2.5 is not a valid extraction specification.",
+    ),
+    (
+      "StringExtract[x,y]",
+      "StringExtract::strse: A string or list of strings is expected at position 1 in StringExtract[x, y].",
+    ),
+    (
+      "StringExtract[{},2->3]",
+      "StringExtract::patt: 2 -> 3 is not a valid extraction specification.",
+    ),
+    (
+      "StringExtract[{1},2]",
+      "StringExtract::strse: A string or list of strings is expected at position 1 in StringExtract[{1}, 2].",
+    ),
+  ]);
+}
+
+#[test]
+fn span_operands_are_bracketed() {
+  check(&[
+    ("Span[a && b, c || d]", "(a && b) ;; (c || d)"),
+    ("Span[x -> 1, 2]", "(x -> 1) ;; 2"),
+    ("Span[a + b, -c, a == b]", "a + b ;; -c ;; (a == b)"),
+    ("Hold[l[[(x -> 1) ;; 2]]]", "Hold[l[[(x -> 1) ;; 2]]]"),
+  ]);
+}
+
+#[test]
+fn lookup_in_a_list_that_is_no_table() {
+  check(&[
+    ("Quiet[Lookup[{<|p -> 1|>, 2}, p] === Hold[1]]", "False"),
+    ("Lookup[{x, y}, p]", "Lookup[{x, y}, p]"),
+    ("Lookup[{<|p -> 1|>, {p -> 2}}, p]", "{1, 2}"),
+  ]);
+  check_messages(&[(
+    "Lookup[{q -> 1, 2}, q]",
+    "Lookup::invrl: The argument {q -> 1, 2} is not a valid Association \
+     or a list of rules.",
+  )]);
+}
+
+#[test]
+fn distribution_defaults_and_boxes() {
+  check(&[
+    (
+      "PDF[UniformSumDistribution[2],x]",
+      "Piecewise[{{0, x < 0}, {x, Inequality[0, LessEqual, x, Less, 1]}, {2 - x, 1 <= x <= 2}}, 0]",
+    ),
+    ("Mean[UniformSumDistribution[3]]", "3/2"),
+    (
+      "UniformSumDistribution[x]",
+      "UniformSumDistribution[x, {0, 1}]",
+    ),
+    (
+      "UniformSumDistribution[\"a\"]",
+      "UniformSumDistribution[\"a\", {0, 1}]",
+    ),
+    (
+      "UniformSumDistribution[2,{1,3}]",
+      "UniformSumDistribution[2, {1, 3}]",
+    ),
+    (
+      "UniformDistribution[3]",
+      "UniformDistribution[{{0, 1}, {0, 1}, {0, 1}}]",
+    ),
+    ("UniformDistribution[0]", "UniformDistribution[0]"),
+    ("UniformDistribution[x]", "UniformDistribution[x]"),
+    ("UniformDistribution[-1]", "UniformDistribution[-1]"),
+    ("UniformDistribution[1]", "UniformDistribution[{{0, 1}}]"),
+    ("Mean[UniformDistribution[2]]", "{1/2, 1/2}"),
+    (
+      "SkewNormalDistribution[1]",
+      "SkewNormalDistribution[0, 1, 1]",
+    ),
+    ("Mean[SkewNormalDistribution[1]]", "1/Sqrt[Pi]"),
+    ("TriangularDistribution[]", "TriangularDistribution[{0, 1}]"),
+    ("Mean[TriangularDistribution[]]", "1/2"),
+    (
+      "PDF[TriangularDistribution[],x]",
+      "Piecewise[{{4*x, 0 <= x <= 1/2}, {4*(1 - x), Inequality[1/2, Less, x, LessEqual, 1]}}, 0]",
+    ),
+    (
+      "TriangularDistribution[{1,2}]",
+      "TriangularDistribution[{1, 2}]",
+    ),
+    ("Mean[TsallisQGaussianDistribution[1/2]]", "0"),
+    ("FindMinimum[x^2,{x,0,1}]", "{0., {x -> 0.}}"),
+    ("FindMinimum[(x-3)^2,{x,0,1}]", "{0., {x -> 3.}}"),
+    ("AllSameBy[5,p]", "AllSameBy[5, p]"),
+    ("AllSameBy[x,p]", "AllSameBy[x, p]"),
+    ("AllSameBy[2.5,p]", "AllSameBy[2.5, p]"),
+    ("AllSameBy[1+I,p]", "True"),
+    ("AllTrue[1+I,p]", "True"),
+    ("AnyTrue[a-b,p]", "p[a] || p[-b]"),
+    ("AnyTrue[Infinity,p]", "p[1]"),
+    ("AllSameBy[1/3,OddQ]", "True"),
+    ("Mean[UniformDistribution[{{0,1},{2,5}}]]", "{1/2, 7/2}"),
+    (
+      "Variance[UniformDistribution[{{0,1},{2,5}}]]",
+      "{1/12, 3/4}",
+    ),
+    (
+      "StandardDeviation[UniformDistribution[{{0,1},{2,5}}]]",
+      "{1/(2*Sqrt[3]), Sqrt[3]/2}",
+    ),
+    (
+      "Covariance[UniformDistribution[{{0,1},{2,5}}]]",
+      "{{1/12, 0}, {0, 3/4}}",
+    ),
+    (
+      "Correlation[UniformDistribution[{{0,1},{2,5}}]]",
+      "{{1, 0}, {0, 1}}",
+    ),
+    (
+      "PDF[UniformDistribution[{{0,1},{2,5}}],{x,y}]",
+      "Piecewise[{{1/3, x >= 0 && -2 + y >= 0 && 1 - x >= 0 && 5 - y >= 0}}, 0]",
+    ),
+    (
+      "CDF[UniformDistribution[{{0,1},{2,5}}],{x,y}]",
+      "Piecewise[{{(Min[1, x]*(-2 + Min[5, y]))/3, x >= 0 && -2 + y >= 0}}, 0]",
+    ),
+    ("PDF[UniformDistribution[{{0,1},{2,5}}],{1/2,3}]", "1/3"),
+    (
+      "PDF[UniformDistribution[2],{x,y}]",
+      "Piecewise[{{1, x >= 0 && y >= 0 && 1 - x >= 0 && 1 - y >= 0}}, 0]",
+    ),
+    (
+      "Median[UniformDistribution[{{0,1},{2,5}}]]",
+      "Median[UniformDistribution[{{0, 1}, {2, 5}}]]",
+    ),
+    ("Skewness[UniformDistribution[{{0,1},{2,5}}]]", "{0, 0}"),
+    ("Kurtosis[UniformDistribution[{{0,1},{2,5}}]]", "{9/5, 9/5}"),
+    ("Moment[UniformDistribution[{{0,1},{2,5}}],{1,1}]", "7/4"),
+    ("Mean[UniformDistribution[1]]", "{1/2}"),
+    ("Variance[UniformSumDistribution[3]]", "1/4"),
+    (
+      "PDF[UniformSumDistribution[3],x]",
+      "Piecewise[{{0, x < 0}, {x^2/2, Inequality[0, LessEqual, x, Less, 1]}, {(-3*(-1 + x)^2 + x^2)/2, Inequality[1, LessEqual, x, Less, 2]}, {(3 - x)^2/2, 2 <= x <= 3}}, 0]",
+    ),
+    (
+      "CDF[UniformSumDistribution[2],x]",
+      "Piecewise[{{0, x < 0}, {x^2/2, Inequality[0, LessEqual, x, Less, 1]}, {1 - (2 - x)^2/2, 1 <= x <= 2}}, 1]",
+    ),
+    ("Mean[UniformSumDistribution[3,{1,3}]]", "6"),
+    ("Variance[UniformSumDistribution[3,{a,b}]]", "(-a + b)^2/4"),
+    ("PDF[UniformSumDistribution[3],1/2]", "1/8"),
+    (
+      "Mean[ProductDistribution[UniformDistribution[{0,1}],UniformDistribution[{2,5}]]]",
+      "{1/2, 7/2}",
+    ),
+    (
+      "Covariance[ProductDistribution[NormalDistribution[0,s],ExponentialDistribution[3]]]",
+      "{{s^2, 0}, {0, 1/9}}",
+    ),
+    (
+      "Correlation[ProductDistribution[NormalDistribution[0,1],ExponentialDistribution[3]]]",
+      "{{1, 0}, {0, 1}}",
+    ),
+    (
+      "Moment[ProductDistribution[NormalDistribution[0,1],ExponentialDistribution[3]],{2,1}]",
+      "1/3",
+    ),
+    (
+      "Median[ProductDistribution[NormalDistribution[0,1],ExponentialDistribution[3]]]",
+      "Median[ProductDistribution[NormalDistribution[0, 1], ExponentialDistribution[3]]]",
+    ),
+    (
+      "PDF[UniformDistribution[{{a,b},{c,d}}],{x,y}]",
+      "Piecewise[{{1/((-a + b)*(-c + d)), -a + x >= 0 && -c + y >= 0 && b - x >= 0 && d - y >= 0}}, 0]",
+    ),
+    (
+      "PDF[UniformDistribution[{{0,1},{2,5}}],x]",
+      "PDF[UniformDistribution[{{0, 1}, {2, 5}}], x]",
+    ),
+    ("PDF[UniformDistribution[{{0,1},{2,5}}],{3,3}]", "0"),
+    ("CDF[UniformDistribution[{{0,1},{2,5}}],{1/2,3}]", "1/6"),
+  ]);
+}
+
+#[test]
+fn quantifiers_and_constant_objectives() {
+  check(&[
+    ("NoneTrue[x->1,p]", "Nor[p[x], p[1]]"),
+    ("NoneTrue[g[1,2],p]", "Nor[p[1], p[2]]"),
+    ("NoneTrue[x+y,p]", "Nor[p[x], p[y]]"),
+    ("NoneTrue[5,p]", "True"),
+    ("NoneTrue[x,p]", "True"),
+    ("NoneTrue[\"a\",p]", "True"),
+    ("NoneTrue[<|1->u,2->v|>,p]", "Nor[p[u], p[v]]"),
+    ("NoneTrue[{},p]", "True"),
+    ("NoneTrue[x->1,EvenQ]", "True"),
+    ("NoneTrue[g[2,4],EvenQ]", "False"),
+    ("NoneTrue[{{2,3},{4}},EvenQ,2]", "False"),
+    ("NoneTrue[g[2,h[4]],EvenQ,2]", "False"),
+    ("NoneTrue[1/2,p]", "True"),
+    ("NoneTrue[2x,p]", "Nor[p[2], p[x]]"),
+    ("NoneTrue[x^2,p]", "Nor[p[x], p[2]]"),
+    ("AnyTrue[x->1,p]", "p[x] || p[1]"),
+    ("AnyTrue[g[1,2],p]", "p[1] || p[2]"),
+    ("AnyTrue[x+y,p]", "p[x] || p[y]"),
+    ("AnyTrue[5,p]", "False"),
+    ("AnyTrue[x,p]", "False"),
+    ("AnyTrue[\"a\",p]", "False"),
+    ("AnyTrue[<|1->u,2->v|>,p]", "p[u] || p[v]"),
+    ("AnyTrue[{},p]", "False"),
+    ("AnyTrue[x->1,EvenQ]", "False"),
+    ("AnyTrue[g[2,4],EvenQ]", "True"),
+    ("AnyTrue[{{2,3},{4}},EvenQ,2]", "True"),
+    ("AnyTrue[g[2,h[4]],EvenQ,2]", "True"),
+    ("AnyTrue[1/2,p]", "False"),
+    ("AnyTrue[2x,p]", "p[2] || p[x]"),
+    ("AnyTrue[x^2,p]", "p[x] || p[2]"),
+    ("AllTrue[x->1,p]", "p[x] && p[1]"),
+    ("AllTrue[g[1,2],p]", "p[1] && p[2]"),
+    ("AllTrue[x+y,p]", "p[x] && p[y]"),
+    ("AllTrue[5,p]", "True"),
+    ("AllTrue[x,p]", "True"),
+    ("AllTrue[\"a\",p]", "True"),
+    ("AllTrue[<|1->u,2->v|>,p]", "p[u] && p[v]"),
+    ("AllTrue[{},p]", "True"),
+    ("AllTrue[x->1,EvenQ]", "False"),
+    ("AllTrue[g[2,4],EvenQ]", "True"),
+    ("AllTrue[{{2,3},{4}},EvenQ,2]", "False"),
+    ("AllTrue[g[2,h[4]],EvenQ,2]", "True"),
+    ("AllTrue[1/2,p]", "True"),
+    ("AllTrue[2x,p]", "p[2] && p[x]"),
+    ("AllTrue[x^2,p]", "p[x] && p[2]"),
+    ("AllSameBy[x->1,p]", "False"),
+    ("AllSameBy[g[1,2],p]", "False"),
+    ("AllSameBy[x+y,p]", "False"),
+    ("AllSameBy[\"a\",p]", "AllSameBy[\"a\", p]"),
+    ("AllSameBy[<|1->u,2->v|>,p]", "False"),
+    ("AllSameBy[{},p]", "True"),
+    ("AllSameBy[x->1,EvenQ]", "True"),
+    ("AllSameBy[g[2,4],EvenQ]", "True"),
+    ("AllSameBy[1/2,p]", "False"),
+    ("AllSameBy[2x,p]", "False"),
+    ("AllSameBy[x^2,p]", "False"),
+    ("FindMaximum[{3,x>0},x]", "{3., {x -> 0.}}"),
+    ("FindMinimum[{3,x>0},x]", "{3., {x -> 0.}}"),
+    ("FindMinValue[{3,x>0},x]", "3."),
+    ("FindMaxValue[{3,x>0},x]", "3."),
+    ("FindArgMin[{3,x>0},x]", "{0.}"),
+    ("FindArgMax[{3,x>0},x]", "{0.}"),
+    ("StirlingS2[-1,a]", "StirlingS2[-1, a]"),
+    ("StirlingS1[-1,a]", "StirlingS1[-1, a]"),
+    ("StirlingS2[a,-1]", "StirlingS2[a, -1]"),
+    ("StirlingS1[a,-1]", "StirlingS1[a, -1]"),
+    ("StirlingS2[a,b]", "StirlingS2[a, b]"),
+    ("StirlingS1[a,b]", "StirlingS1[a, b]"),
+    ("StirlingS2[a,2]", "StirlingS2[a, 2]"),
+    ("StirlingS1[a,2]", "StirlingS1[a, 2]"),
+    ("StirlingS2[x,x]", "StirlingS2[x, x]"),
+    ("StirlingS1[x,x]", "StirlingS1[x, x]"),
+    ("NormalDistribution[]", "NormalDistribution[0, 1]"),
+    ("NormalDistribution[2,3]", "NormalDistribution[2, 3]"),
+    ("BinomialDistribution[2,3]", "BinomialDistribution[2, 3]"),
+    ("UniformDistribution[]", "UniformDistribution[{0, 1}]"),
+    (
+      "UniformDistribution[2]",
+      "UniformDistribution[{{0, 1}, {0, 1}}]",
+    ),
+    ("ExponentialDistribution[2]", "ExponentialDistribution[2]"),
+    (
+      "TransformedDistribution[2,3]",
+      "TransformedDistribution[2, 3]",
+    ),
+    ("PoissonDistribution[2]", "PoissonDistribution[2]"),
+    (
+      "ProbabilityDistribution[2,3]",
+      "ProbabilityDistribution[2, 3]",
+    ),
+    ("GammaDistribution[2,3]", "GammaDistribution[2, 3]"),
+    ("StudentTDistribution[2]", "StudentTDistribution[2]"),
+    ("StudentTDistribution[2,3]", "StudentTDistribution[2, 3]"),
+    (
+      "MultinormalDistribution[2,3]",
+      "MultinormalDistribution[2, 3]",
+    ),
+    ("BinormalDistribution[2]", "BinormalDistribution[2]"),
+    ("BinormalDistribution[2,3]", "BinormalDistribution[2, 3]"),
+    ("BetaDistribution[2,3]", "BetaDistribution[2, 3]"),
+    ("LogNormalDistribution[2,3]", "LogNormalDistribution[2, 3]"),
+    ("ChiSquareDistribution[2]", "ChiSquareDistribution[2]"),
+    ("ParetoDistribution[2,3]", "ParetoDistribution[2, 3]"),
+    ("BernoulliDistribution[2]", "BernoulliDistribution[2]"),
+    ("WeibullDistribution[2,3]", "WeibullDistribution[2, 3]"),
+    ("MixtureDistribution[2,3]", "MixtureDistribution[2, 3]"),
+    (
+      "HypoexponentialDistribution[2]",
+      "HypoexponentialDistribution[2]",
+    ),
+    ("GeometricDistribution[2]", "GeometricDistribution[2]"),
+    (
+      "ParameterMixtureDistribution[2,3]",
+      "ParameterMixtureDistribution[2, 3]",
+    ),
+    ("CauchyDistribution[]", "CauchyDistribution[0, 1]"),
+    ("CauchyDistribution[2,3]", "CauchyDistribution[2, 3]"),
+    ("TruncatedDistribution[2,3]", "TruncatedDistribution[2, 3]"),
+    (
+      "DiscreteUniformDistribution[2]",
+      "DiscreteUniformDistribution[2]",
+    ),
+    ("ProductDistribution[2]", "ProductDistribution[2]"),
+    ("ProductDistribution[2,3]", "ProductDistribution[2, 3]"),
+    ("DirichletDistribution[2]", "DirichletDistribution[2]"),
+    (
+      "BernoulliGraphDistribution[2,3]",
+      "BernoulliGraphDistribution[2, 3]",
+    ),
+    ("FRatioDistribution[2,3]", "FRatioDistribution[2, 3]"),
+    ("LaplaceDistribution[]", "LaplaceDistribution[0, 1]"),
+    ("LaplaceDistribution[2,3]", "LaplaceDistribution[2, 3]"),
+    ("RayleighDistribution[2]", "RayleighDistribution[2]"),
+    (
+      "MultinomialDistribution[2,3]",
+      "MultinomialDistribution[2, 3]",
+    ),
+    (
+      "NegativeBinomialDistribution[2,3]",
+      "NegativeBinomialDistribution[2, 3]",
+    ),
+    ("OrderDistribution[2,3]", "OrderDistribution[2, 3]"),
+    ("DegreeGraphDistribution[2]", "DegreeGraphDistribution[2]"),
+    (
+      "DegreeGraphDistribution[2,3]",
+      "DegreeGraphDistribution[2, 3]",
+    ),
+    (
+      "NoncentralStudentTDistribution[2,3]",
+      "NoncentralStudentTDistribution[2, 3]",
+    ),
+    ("ErlangDistribution[2,3]", "ErlangDistribution[2, 3]"),
+    (
+      "SkewNormalDistribution[2]",
+      "SkewNormalDistribution[0, 1, 2]",
+    ),
+    ("GumbelDistribution[]", "GumbelDistribution[0, 1]"),
+    ("GumbelDistribution[2,3]", "GumbelDistribution[2, 3]"),
+    ("ZipfDistribution[2]", "ZipfDistribution[2]"),
+    ("ZipfDistribution[2,3]", "ZipfDistribution[2, 3]"),
+    (
+      "MultivariateTDistribution[2,3]",
+      "MultivariateTDistribution[2, 3]",
+    ),
+    ("BatesDistribution[2]", "BatesDistribution[2]"),
+    ("BatesDistribution[2,3]", "BatesDistribution[2, 3]"),
+    (
+      "ReliabilityDistribution[2,3]",
+      "ReliabilityDistribution[2, 3]",
+    ),
+    ("HalfNormalDistribution[2]", "HalfNormalDistribution[2]"),
+    (
+      "MatrixPropertyDistribution[]",
+      "MatrixPropertyDistribution[]",
+    ),
+    (
+      "MatrixPropertyDistribution[2]",
+      "MatrixPropertyDistribution[2]",
+    ),
+    (
+      "MatrixPropertyDistribution[2,3]",
+      "MatrixPropertyDistribution[2, 3]",
+    ),
+    ("ChiDistribution[2]", "ChiDistribution[2]"),
+    ("StableDistribution[2]", "StableDistribution[1, 2, 0, 0, 1]"),
+    (
+      "StableDistribution[2,3]",
+      "StableDistribution[1, 2, 3, 0, 1]",
+    ),
+    ("CensoredDistribution[2,3]", "CensoredDistribution[2, 3]"),
+    (
+      "InverseGammaDistribution[2,3]",
+      "InverseGammaDistribution[2, 3]",
+    ),
+    ("LogisticDistribution[]", "LogisticDistribution[0, 1]"),
+    ("LogisticDistribution[2,3]", "LogisticDistribution[2, 3]"),
+    (
+      "GraphPropertyDistribution[2,3]",
+      "GraphPropertyDistribution[2, 3]",
+    ),
+    (
+      "InverseChiSquareDistribution[2]",
+      "InverseChiSquareDistribution[2]",
+    ),
+    (
+      "InverseChiSquareDistribution[2,3]",
+      "InverseChiSquareDistribution[2, 3]",
+    ),
+    (
+      "ExtremeValueDistribution[]",
+      "ExtremeValueDistribution[0, 1]",
+    ),
+    (
+      "ExtremeValueDistribution[2,3]",
+      "ExtremeValueDistribution[2, 3]",
+    ),
+    ("FrechetDistribution[2,3]", "FrechetDistribution[2, 3]"),
+    (
+      "InverseGaussianDistribution[2,3]",
+      "InverseGaussianDistribution[2, 3]",
+    ),
+    (
+      "WattsStrogatzGraphDistribution[2,3]",
+      "WattsStrogatzGraphDistribution[2, 3]",
+    ),
+    (
+      "GompertzMakehamDistribution[2,3]",
+      "GompertzMakehamDistribution[2, 3]",
+    ),
+    (
+      "MultivariatePoissonDistribution[2,3]",
+      "MultivariatePoissonDistribution[2, 3]",
+    ),
+    (
+      "BarabasiAlbertGraphDistribution[2,3]",
+      "BarabasiAlbertGraphDistribution[2, 3]",
+    ),
+    (
+      "MultivariateHypergeometricDistribution[2,3]",
+      "MultivariateHypergeometricDistribution[2, 3]",
+    ),
+    (
+      "SpatialGraphDistribution[2,3]",
+      "SpatialGraphDistribution[2, 3]",
+    ),
+    ("ArcSinDistribution[]", "ArcSinDistribution[{0, 1}]"),
+    ("ArcSinDistribution[2]", "ArcSinDistribution[2]"),
+    (
+      "UniformGraphDistribution[2,3]",
+      "UniformGraphDistribution[2, 3]",
+    ),
+    ("StationaryDistribution[2]", "StationaryDistribution[2]"),
+    (
+      "StationaryDistribution[2,3]",
+      "StationaryDistribution[2, 3]",
+    ),
+    ("SliceDistribution[2,3]", "SliceDistribution[2, 3]"),
+    ("RiceDistribution[2,3]", "RiceDistribution[2, 3]"),
+    ("PascalDistribution[2,3]", "PascalDistribution[2, 3]"),
+    ("FailureDistribution[2,3]", "FailureDistribution[2, 3]"),
+    (
+      "UniformSumDistribution[2]",
+      "UniformSumDistribution[2, {0, 1}]",
+    ),
+    (
+      "UniformSumDistribution[2,3]",
+      "UniformSumDistribution[2, 3]",
+    ),
+    (
+      "ExponentialPowerDistribution[2]",
+      "ExponentialPowerDistribution[2, 0, 1]",
+    ),
+    ("BetaPrimeDistribution[2,3]", "BetaPrimeDistribution[2, 3]"),
+    (
+      "NoncentralChiSquareDistribution[2,3]",
+      "NoncentralChiSquareDistribution[2, 3]",
+    ),
+    ("MinStableDistribution[2,3]", "MinStableDistribution[2, 3]"),
+    ("MaxStableDistribution[2,3]", "MaxStableDistribution[2, 3]"),
+    ("StandbyDistribution[2,3]", "StandbyDistribution[2, 3]"),
+    ("WishartMatrixDistribution[]", "WishartMatrixDistribution[]"),
+    (
+      "WishartMatrixDistribution[2]",
+      "WishartMatrixDistribution[2]",
+    ),
+    (
+      "WishartMatrixDistribution[2,3]",
+      "WishartMatrixDistribution[2, 3]",
+    ),
+    ("MaxwellDistribution[2]", "MaxwellDistribution[2]"),
+    ("PERTDistribution[2,3]", "PERTDistribution[2, 3]"),
+    (
+      "NegativeMultinomialDistribution[2,3]",
+      "NegativeMultinomialDistribution[2, 3]",
+    ),
+    ("PowerDistribution[2,3]", "PowerDistribution[2, 3]"),
+    ("CoxianDistribution[2,3]", "CoxianDistribution[2, 3]"),
+    (
+      "WignerSemicircleDistribution[2]",
+      "WignerSemicircleDistribution[2]",
+    ),
+    (
+      "WignerSemicircleDistribution[2,3]",
+      "WignerSemicircleDistribution[2, 3]",
+    ),
+    (
+      "PolyaAeppliDistribution[2,3]",
+      "PolyaAeppliDistribution[2, 3]",
+    ),
+    ("NakagamiDistribution[2,3]", "NakagamiDistribution[2, 3]"),
+    ("LevyDistribution[2,3]", "LevyDistribution[2, 3]"),
+    ("TukeyLambdaDistribution[2]", "TukeyLambdaDistribution[2]"),
+    (
+      "GaussianUnitaryMatrixDistribution[]",
+      "GaussianUnitaryMatrixDistribution[]",
+    ),
+    (
+      "GaussianUnitaryMatrixDistribution[2]",
+      "GaussianUnitaryMatrixDistribution[1, 2]",
+    ),
+    (
+      "GaussianUnitaryMatrixDistribution[2,3]",
+      "GaussianUnitaryMatrixDistribution[2, 3]",
+    ),
+    (
+      "HotellingTSquareDistribution[2,3]",
+      "HotellingTSquareDistribution[2, 3]",
+    ),
+    ("LogSeriesDistribution[2]", "LogSeriesDistribution[2]"),
+    (
+      "HyperexponentialDistribution[2,3]",
+      "HyperexponentialDistribution[2, 3]",
+    ),
+    (
+      "TsallisQGaussianDistribution[2]",
+      "TsallisQGaussianDistribution[0, 1, 2]",
+    ),
+    ("VonMisesDistribution[2,3]", "VonMisesDistribution[2, 3]"),
+    ("DataDistribution[]", "DataDistribution[]"),
+    ("DataDistribution[2]", "DataDistribution[2]"),
+    ("DataDistribution[2,3]", "DataDistribution[2, 3]"),
+    (
+      "KumaraswamyDistribution[2,3]",
+      "KumaraswamyDistribution[2, 3]",
+    ),
+    (
+      "LogLogisticDistribution[2,3]",
+      "LogLogisticDistribution[2, 3]",
+    ),
+    (
+      "CompoundPoissonDistribution[2,3]",
+      "CompoundPoissonDistribution[2, 3]",
+    ),
+    (
+      "GaussianOrthogonalMatrixDistribution[]",
+      "GaussianOrthogonalMatrixDistribution[]",
+    ),
+    (
+      "GaussianOrthogonalMatrixDistribution[2]",
+      "GaussianOrthogonalMatrixDistribution[1, 2]",
+    ),
+    (
+      "GaussianOrthogonalMatrixDistribution[2,3]",
+      "GaussianOrthogonalMatrixDistribution[2, 3]",
+    ),
+    ("HoytDistribution[2,3]", "HoytDistribution[2, 3]"),
+    (
+      "PoissonConsulDistribution[2,3]",
+      "PoissonConsulDistribution[2, 3]",
+    ),
+    ("SechDistribution[]", "SechDistribution[0, 1]"),
+    ("SechDistribution[2,3]", "SechDistribution[2, 3]"),
+    (
+      "BirnbaumSaundersDistribution[2,3]",
+      "BirnbaumSaundersDistribution[2, 3]",
+    ),
+    (
+      "BorelTannerDistribution[2,3]",
+      "BorelTannerDistribution[2, 3]",
+    ),
+    ("SuzukiDistribution[2,3]", "SuzukiDistribution[2, 3]"),
+    (
+      "BenktanderWeibullDistribution[2,3]",
+      "BenktanderWeibullDistribution[2, 3]",
+    ),
+    ("MoyalDistribution[]", "MoyalDistribution[0, 1]"),
+    ("MoyalDistribution[2,3]", "MoyalDistribution[2, 3]"),
+    (
+      "BenktanderGibratDistribution[2,3]",
+      "BenktanderGibratDistribution[2, 3]",
+    ),
+    ("LandauDistribution[]", "LandauDistribution[0, 1]"),
+    ("LandauDistribution[2,3]", "LandauDistribution[2, 3]"),
+    ("KDistribution[2,3]", "KDistribution[2, 3]"),
+    ("SkellamDistribution[2,3]", "SkellamDistribution[2, 3]"),
+    ("LindleyDistribution[2]", "LindleyDistribution[2]"),
+    ("WaringYuleDistribution[2]", "WaringYuleDistribution[2]"),
+    (
+      "WaringYuleDistribution[2,3]",
+      "WaringYuleDistribution[2, 3]",
+    ),
+    ("BenfordDistribution[2]", "BenfordDistribution[2]"),
+    (
+      "MarchenkoPasturDistribution[2]",
+      "MarchenkoPasturDistribution[2, 1]",
+    ),
+    (
+      "MarchenkoPasturDistribution[2,3]",
+      "MarchenkoPasturDistribution[2, 3]",
+    ),
+    ("FisherZDistribution[2,3]", "FisherZDistribution[2, 3]"),
+    ("AllSameBy[I,p]", "False"),
+    ("AllSameBy[1+I,Sign]", "True"),
+    ("AllSameBy[1+2I,p]", "False"),
+    ("AllSameBy[2/3,p]", "False"),
+    ("AllSameBy[\"abc\",p]", "AllSameBy[\"abc\", p]"),
+    ("AllSameBy[f[],p]", "True"),
+    (
+      "FindMinimum[a,{{x,0,1},{y,2,3}}]",
+      "FindMinimum[a, {{x, 0, 1}, {y, 2, 3}}]",
+    ),
+  ]);
+}
+
+#[test]
+fn messages_for_distributions_and_searches() {
+  check_messages(&[
+    (
+      "FindMaximum[3,{x,1}]",
+      "FindMaximum::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a maximum; it may be a minimum or a saddle point.",
+    ),
+    (
+      "FindMaximum[3,x]",
+      "FindMaximum::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a maximum; it may be a minimum or a saddle point.",
+    ),
+    (
+      "FindMinimum[3,{x,1}]",
+      "FindMinimum::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a minimum; it may be a maximum or a saddle point.",
+    ),
+    (
+      "FindMinimum[3,x]",
+      "FindMinimum::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a minimum; it may be a maximum or a saddle point.",
+    ),
+    (
+      "FindArgMin[3,{x,1}]",
+      "FindArgMin::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a minimum; it may be a maximum or a saddle point.",
+    ),
+    (
+      "FindArgMin[3,x]",
+      "FindArgMin::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a minimum; it may be a maximum or a saddle point.",
+    ),
+    (
+      "FindArgMax[3,{x,1}]",
+      "FindArgMax::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a maximum; it may be a minimum or a saddle point.",
+    ),
+    (
+      "FindArgMax[3,x]",
+      "FindArgMax::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a maximum; it may be a minimum or a saddle point.",
+    ),
+    (
+      "StirlingS2[-1,2]",
+      "StirlingS2::intnm: Non-negative machine-sized integer expected at position 1 in StirlingS2[-1, 2].",
+    ),
+    (
+      "StirlingS1[-1,2]",
+      "StirlingS1::intnm: Non-negative machine-sized integer expected at position 1 in StirlingS1[-1, 2].",
+    ),
+    (
+      "StirlingS2[2,-1]",
+      "StirlingS2::intnm: Non-negative machine-sized integer expected at position 2 in StirlingS2[2, -1].",
+    ),
+    (
+      "StirlingS1[2,-1]",
+      "StirlingS1::intnm: Non-negative machine-sized integer expected at position 2 in StirlingS1[2, -1].",
+    ),
+    (
+      "NormalDistribution[2]",
+      "NormalDistribution::argr: NormalDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BinomialDistribution[]",
+      "BinomialDistribution::argrx: BinomialDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BinomialDistribution[2]",
+      "BinomialDistribution::argr: BinomialDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "UniformDistribution[2,3]",
+      "UniformDistribution::argx: UniformDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ExponentialDistribution[]",
+      "ExponentialDistribution::argx: ExponentialDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "ExponentialDistribution[2,3]",
+      "ExponentialDistribution::argx: ExponentialDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "TransformedDistribution[]",
+      "TransformedDistribution::argrx: TransformedDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "TransformedDistribution[2]",
+      "TransformedDistribution::argr: TransformedDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "PoissonDistribution[]",
+      "PoissonDistribution::argx: PoissonDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "PoissonDistribution[2,3]",
+      "PoissonDistribution::argx: PoissonDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ProbabilityDistribution[]",
+      "ProbabilityDistribution::argm: ProbabilityDistribution called with 0 arguments; 2 or more arguments are expected.",
+    ),
+    (
+      "ProbabilityDistribution[2]",
+      "ProbabilityDistribution::argmu: ProbabilityDistribution called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "GammaDistribution[]",
+      "GammaDistribution::argb: GammaDistribution called with 0 arguments; between 2 and 4 arguments are expected.",
+    ),
+    (
+      "GammaDistribution[2]",
+      "GammaDistribution::argbu: GammaDistribution called with 1 argument; between 2 and 4 arguments are expected.",
+    ),
+    (
+      "StudentTDistribution[]",
+      "StudentTDistribution::argb: StudentTDistribution called with 0 arguments; between 1 and 3 arguments are expected.",
+    ),
+    (
+      "MultinormalDistribution[]",
+      "MultinormalDistribution::argrx: MultinormalDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "MultinormalDistribution[2]",
+      "MultinormalDistribution::argr: MultinormalDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BinormalDistribution[]",
+      "BinormalDistribution::argb: BinormalDistribution called with 0 arguments; between 1 and 3 arguments are expected.",
+    ),
+    (
+      "BetaDistribution[]",
+      "BetaDistribution::argrx: BetaDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BetaDistribution[2]",
+      "BetaDistribution::argr: BetaDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "EstimatedDistribution[]",
+      "EstimatedDistribution::argt: EstimatedDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "EstimatedDistribution[2]",
+      "EstimatedDistribution::argtu: EstimatedDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "LogNormalDistribution[]",
+      "LogNormalDistribution::argrx: LogNormalDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "LogNormalDistribution[2]",
+      "LogNormalDistribution::argr: LogNormalDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "EmpiricalDistribution[]",
+      "EmpiricalDistribution::argx: EmpiricalDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "EmpiricalDistribution[2,3]",
+      "EmpiricalDistribution::argx: EmpiricalDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ChiSquareDistribution[]",
+      "ChiSquareDistribution::argx: ChiSquareDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "ChiSquareDistribution[2,3]",
+      "ChiSquareDistribution::argx: ChiSquareDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "SmoothKernelDistribution[]",
+      "SmoothKernelDistribution::argb: SmoothKernelDistribution called with 0 arguments; between 1 and 3 arguments are expected.",
+    ),
+    (
+      "ParetoDistribution[]",
+      "ParetoDistribution::argb: ParetoDistribution called with 0 arguments; between 2 and 4 arguments are expected.",
+    ),
+    (
+      "ParetoDistribution[2]",
+      "ParetoDistribution::argbu: ParetoDistribution called with 1 argument; between 2 and 4 arguments are expected.",
+    ),
+    (
+      "BernoulliDistribution[]",
+      "BernoulliDistribution::argx: BernoulliDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "BernoulliDistribution[2,3]",
+      "BernoulliDistribution::argx: BernoulliDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "WeibullDistribution[]",
+      "WeibullDistribution::argt: WeibullDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "WeibullDistribution[2]",
+      "WeibullDistribution::argtu: WeibullDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "MixtureDistribution[]",
+      "MixtureDistribution::argm: MixtureDistribution called with 0 arguments; 2 or more arguments are expected.",
+    ),
+    (
+      "MixtureDistribution[2]",
+      "MixtureDistribution::argmu: MixtureDistribution called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "HypoexponentialDistribution[]",
+      "HypoexponentialDistribution::argx: HypoexponentialDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "HypoexponentialDistribution[2,3]",
+      "HypoexponentialDistribution::argx: HypoexponentialDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "GeometricDistribution[]",
+      "GeometricDistribution::argx: GeometricDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "GeometricDistribution[2,3]",
+      "GeometricDistribution::argx: GeometricDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ParameterMixtureDistribution[]",
+      "ParameterMixtureDistribution::argrx: ParameterMixtureDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "ParameterMixtureDistribution[2]",
+      "ParameterMixtureDistribution::argr: ParameterMixtureDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "CauchyDistribution[2]",
+      "CauchyDistribution::argr: CauchyDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "TruncatedDistribution[]",
+      "TruncatedDistribution::argm: TruncatedDistribution called with 0 arguments; 2 or more arguments are expected.",
+    ),
+    (
+      "TruncatedDistribution[2]",
+      "TruncatedDistribution::argmu: TruncatedDistribution called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "DiscreteUniformDistribution[]",
+      "DiscreteUniformDistribution::argx: DiscreteUniformDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "DiscreteUniformDistribution[2,3]",
+      "DiscreteUniformDistribution::argx: DiscreteUniformDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ProductDistribution[]",
+      "ProductDistribution::argm: ProductDistribution called with 0 arguments; 1 or more arguments are expected.",
+    ),
+    (
+      "DirichletDistribution[]",
+      "DirichletDistribution::argx: DirichletDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "DirichletDistribution[2,3]",
+      "DirichletDistribution::argx: DirichletDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "BernoulliGraphDistribution[]",
+      "BernoulliGraphDistribution::argrx: BernoulliGraphDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BernoulliGraphDistribution[2]",
+      "BernoulliGraphDistribution::argr: BernoulliGraphDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "HistogramDistribution[]",
+      "HistogramDistribution::argt: HistogramDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "HistogramDistribution[2]",
+      "HistogramDistribution::invldd: The input data HistogramDistribution[2] should be a vector or a matrix of real numbers or a valid TemporalData object.",
+    ),
+    (
+      "HistogramDistribution[2,3]",
+      "HistogramDistribution::invldd: The input data HistogramDistribution[2] should be a vector or a matrix of real numbers or a valid TemporalData object.",
+    ),
+    (
+      "FRatioDistribution[]",
+      "FRatioDistribution::argrx: FRatioDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "FRatioDistribution[2]",
+      "FRatioDistribution::argr: FRatioDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "LaplaceDistribution[2]",
+      "LaplaceDistribution::argr: LaplaceDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "RayleighDistribution[]",
+      "RayleighDistribution::argx: RayleighDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "RayleighDistribution[2,3]",
+      "RayleighDistribution::argx: RayleighDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "TriangularDistribution[2]",
+      "TriangularDistribution::arg1: The first argument 2 is expected to be a list of length 2.",
+    ),
+    (
+      "TriangularDistribution[2,3]",
+      "TriangularDistribution::arg1: The first argument 2 is expected to be a list of length 2.",
+    ),
+    (
+      "BeckmannDistribution[]",
+      "BeckmannDistribution::argt: BeckmannDistribution called with 0 arguments; 4 or 5 arguments are expected.",
+    ),
+    (
+      "BeckmannDistribution[2]",
+      "BeckmannDistribution::argtu: BeckmannDistribution called with 1 argument; 4 or 5 arguments are expected.",
+    ),
+    (
+      "BeckmannDistribution[2,3]",
+      "BeckmannDistribution::argt: BeckmannDistribution called with 2 arguments; 4 or 5 arguments are expected.",
+    ),
+    (
+      "MultinomialDistribution[]",
+      "MultinomialDistribution::argrx: MultinomialDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "MultinomialDistribution[2]",
+      "MultinomialDistribution::argr: MultinomialDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "NegativeBinomialDistribution[]",
+      "NegativeBinomialDistribution::argrx: NegativeBinomialDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "NegativeBinomialDistribution[2]",
+      "NegativeBinomialDistribution::argr: NegativeBinomialDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "OrderDistribution[]",
+      "OrderDistribution::argrx: OrderDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "OrderDistribution[2]",
+      "OrderDistribution::argr: OrderDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "DegreeGraphDistribution[]",
+      "DegreeGraphDistribution::argt: DegreeGraphDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "NoncentralStudentTDistribution[]",
+      "NoncentralStudentTDistribution::argrx: NoncentralStudentTDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "NoncentralStudentTDistribution[2]",
+      "NoncentralStudentTDistribution::argr: NoncentralStudentTDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "PearsonDistribution[]",
+      "PearsonDistribution::argt: PearsonDistribution called with 0 arguments; 5 or 6 arguments are expected.",
+    ),
+    (
+      "PearsonDistribution[2]",
+      "PearsonDistribution::argtu: PearsonDistribution called with 1 argument; 5 or 6 arguments are expected.",
+    ),
+    (
+      "PearsonDistribution[2,3]",
+      "PearsonDistribution::argt: PearsonDistribution called with 2 arguments; 5 or 6 arguments are expected.",
+    ),
+    (
+      "ErlangDistribution[]",
+      "ErlangDistribution::argrx: ErlangDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "ErlangDistribution[2]",
+      "ErlangDistribution::argr: ErlangDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "SkewNormalDistribution[]",
+      "SkewNormalDistribution::argrx: SkewNormalDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "SkewNormalDistribution[2,3]",
+      "SkewNormalDistribution::argrx: SkewNormalDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "GumbelDistribution[2]",
+      "GumbelDistribution::argr: GumbelDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "HypergeometricDistribution[]",
+      "HypergeometricDistribution::argrx: HypergeometricDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "HypergeometricDistribution[2]",
+      "HypergeometricDistribution::argr: HypergeometricDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "HypergeometricDistribution[2,3]",
+      "HypergeometricDistribution::argrx: HypergeometricDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "ZipfDistribution[]",
+      "ZipfDistribution::argt: ZipfDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "MultivariateTDistribution[]",
+      "MultivariateTDistribution::argt: MultivariateTDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "MultivariateTDistribution[2]",
+      "MultivariateTDistribution::argtu: MultivariateTDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "BatesDistribution[]",
+      "BatesDistribution::argt: BatesDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "ReliabilityDistribution[]",
+      "ReliabilityDistribution::argrx: ReliabilityDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "ReliabilityDistribution[2]",
+      "ReliabilityDistribution::argr: ReliabilityDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "KernelMixtureDistribution[]",
+      "KernelMixtureDistribution::argb: KernelMixtureDistribution called with 0 arguments; between 1 and 3 arguments are expected.",
+    ),
+    (
+      "KernelMixtureDistribution[2]",
+      "KernelMixtureDistribution::invldgd: The input data KernelMixtureDistribution[2] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "KernelMixtureDistribution[2,3]",
+      "KernelMixtureDistribution::invldgd: The input data KernelMixtureDistribution[2] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "HalfNormalDistribution[]",
+      "HalfNormalDistribution::argx: HalfNormalDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "HalfNormalDistribution[2,3]",
+      "HalfNormalDistribution::argx: HalfNormalDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ChiDistribution[]",
+      "ChiDistribution::argx: ChiDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "ChiDistribution[2,3]",
+      "ChiDistribution::argx: ChiDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "StableDistribution[]",
+      "StableDistribution::argrx: StableDistribution called with 0 arguments; 5 arguments are expected.",
+    ),
+    (
+      "CensoredDistribution[]",
+      "CensoredDistribution::argm: CensoredDistribution called with 0 arguments; 2 or more arguments are expected.",
+    ),
+    (
+      "CensoredDistribution[2]",
+      "CensoredDistribution::argmu: CensoredDistribution called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "InverseGammaDistribution[]",
+      "InverseGammaDistribution::argt: InverseGammaDistribution called with 0 arguments; 2 or 4 arguments are expected.",
+    ),
+    (
+      "InverseGammaDistribution[2]",
+      "InverseGammaDistribution::argtu: InverseGammaDistribution called with 1 argument; 2 or 4 arguments are expected.",
+    ),
+    (
+      "LogisticDistribution[2]",
+      "LogisticDistribution::argr: LogisticDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "GraphPropertyDistribution[]",
+      "GraphPropertyDistribution::argrx: GraphPropertyDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "GraphPropertyDistribution[2]",
+      "GraphPropertyDistribution::argr: GraphPropertyDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "InverseChiSquareDistribution[]",
+      "InverseChiSquareDistribution::argt: InverseChiSquareDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "ExtremeValueDistribution[2]",
+      "ExtremeValueDistribution::argr: ExtremeValueDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "FrechetDistribution[]",
+      "FrechetDistribution::argt: FrechetDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "FrechetDistribution[2]",
+      "FrechetDistribution::argtu: FrechetDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "InverseGaussianDistribution[]",
+      "InverseGaussianDistribution::argt: InverseGaussianDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "InverseGaussianDistribution[2]",
+      "InverseGaussianDistribution::argtu: InverseGaussianDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "WattsStrogatzGraphDistribution[]",
+      "WattsStrogatzGraphDistribution::argt: WattsStrogatzGraphDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "WattsStrogatzGraphDistribution[2]",
+      "WattsStrogatzGraphDistribution::argtu: WattsStrogatzGraphDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "GompertzMakehamDistribution[]",
+      "GompertzMakehamDistribution::argt: GompertzMakehamDistribution called with 0 arguments; 2 or 4 arguments are expected.",
+    ),
+    (
+      "GompertzMakehamDistribution[2]",
+      "GompertzMakehamDistribution::argtu: GompertzMakehamDistribution called with 1 argument; 2 or 4 arguments are expected.",
+    ),
+    (
+      "MultivariatePoissonDistribution[]",
+      "MultivariatePoissonDistribution::argrx: MultivariatePoissonDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "MultivariatePoissonDistribution[2]",
+      "MultivariatePoissonDistribution::argr: MultivariatePoissonDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BarabasiAlbertGraphDistribution[]",
+      "BarabasiAlbertGraphDistribution::argrx: BarabasiAlbertGraphDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BarabasiAlbertGraphDistribution[2]",
+      "BarabasiAlbertGraphDistribution::argr: BarabasiAlbertGraphDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "HyperbolicDistribution[]",
+      "HyperbolicDistribution::argt: HyperbolicDistribution called with 0 arguments; 4 or 5 arguments are expected.",
+    ),
+    (
+      "HyperbolicDistribution[2]",
+      "HyperbolicDistribution::argtu: HyperbolicDistribution called with 1 argument; 4 or 5 arguments are expected.",
+    ),
+    (
+      "HyperbolicDistribution[2,3]",
+      "HyperbolicDistribution::argt: HyperbolicDistribution called with 2 arguments; 4 or 5 arguments are expected.",
+    ),
+    (
+      "MultivariateHypergeometricDistribution[]",
+      "MultivariateHypergeometricDistribution::argrx: MultivariateHypergeometricDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "MultivariateHypergeometricDistribution[2]",
+      "MultivariateHypergeometricDistribution::argr: MultivariateHypergeometricDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "SpatialGraphDistribution[]",
+      "SpatialGraphDistribution::argt: SpatialGraphDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "SpatialGraphDistribution[2]",
+      "SpatialGraphDistribution::argtu: SpatialGraphDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "ArcSinDistribution[2,3]",
+      "ArcSinDistribution::argx: ArcSinDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "NoncentralFRatioDistribution[]",
+      "NoncentralFRatioDistribution::argt: NoncentralFRatioDistribution called with 0 arguments; 3 or 4 arguments are expected.",
+    ),
+    (
+      "NoncentralFRatioDistribution[2]",
+      "NoncentralFRatioDistribution::argtu: NoncentralFRatioDistribution called with 1 argument; 3 or 4 arguments are expected.",
+    ),
+    (
+      "NoncentralFRatioDistribution[2,3]",
+      "NoncentralFRatioDistribution::argt: NoncentralFRatioDistribution called with 2 arguments; 3 or 4 arguments are expected.",
+    ),
+    (
+      "JohnsonDistribution[]",
+      "JohnsonDistribution::argt: JohnsonDistribution called with 0 arguments; 3 or 5 arguments are expected.",
+    ),
+    (
+      "JohnsonDistribution[2]",
+      "JohnsonDistribution::argtu: JohnsonDistribution called with 1 argument; 3 or 5 arguments are expected.",
+    ),
+    (
+      "JohnsonDistribution[2,3]",
+      "JohnsonDistribution::argt: JohnsonDistribution called with 2 arguments; 3 or 5 arguments are expected.",
+    ),
+    (
+      "QuantityDistribution[]",
+      "QuantityDistribution::argrx: QuantityDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "QuantityDistribution[2]",
+      "QuantityDistribution::argr: QuantityDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "UniformGraphDistribution[]",
+      "UniformGraphDistribution::argrx: UniformGraphDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "UniformGraphDistribution[2]",
+      "UniformGraphDistribution::argr: UniformGraphDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "StationaryDistribution[]",
+      "StationaryDistribution::argm: StationaryDistribution called with 0 arguments; 1 or more arguments are expected.",
+    ),
+    (
+      "SliceDistribution[]",
+      "SliceDistribution::argm: SliceDistribution called with 0 arguments; 2 or more arguments are expected.",
+    ),
+    (
+      "SliceDistribution[2]",
+      "SliceDistribution::argmu: SliceDistribution called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "RiceDistribution[]",
+      "RiceDistribution::argt: RiceDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "RiceDistribution[2]",
+      "RiceDistribution::argtu: RiceDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "PascalDistribution[]",
+      "PascalDistribution::argrx: PascalDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "PascalDistribution[2]",
+      "PascalDistribution::argr: PascalDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "DagumDistribution[]",
+      "DagumDistribution::argrx: DagumDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "DagumDistribution[2]",
+      "DagumDistribution::argr: DagumDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "DagumDistribution[2,3]",
+      "DagumDistribution::argrx: DagumDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "FailureDistribution[]",
+      "FailureDistribution::argrx: FailureDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "FailureDistribution[2]",
+      "FailureDistribution::argr: FailureDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "FirstPassageTimeDistribution[]",
+      "FirstPassageTimeDistribution::argrx: FirstPassageTimeDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "FirstPassageTimeDistribution[2]",
+      "FirstPassageTimeDistribution::argr: FirstPassageTimeDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "UniformSumDistribution[]",
+      "UniformSumDistribution::argt: UniformSumDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "BetaBinomialDistribution[]",
+      "BetaBinomialDistribution::argrx: BetaBinomialDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "BetaBinomialDistribution[2]",
+      "BetaBinomialDistribution::argr: BetaBinomialDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "BetaBinomialDistribution[2,3]",
+      "BetaBinomialDistribution::argrx: BetaBinomialDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "ExponentialPowerDistribution[]",
+      "ExponentialPowerDistribution::argrx: ExponentialPowerDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "ExponentialPowerDistribution[2,3]",
+      "ExponentialPowerDistribution::argrx: ExponentialPowerDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "BetaPrimeDistribution[]",
+      "BetaPrimeDistribution::argb: BetaPrimeDistribution called with 0 arguments; between 2 and 4 arguments are expected.",
+    ),
+    (
+      "BetaPrimeDistribution[2]",
+      "BetaPrimeDistribution::argbu: BetaPrimeDistribution called with 1 argument; between 2 and 4 arguments are expected.",
+    ),
+    (
+      "NoncentralChiSquareDistribution[]",
+      "NoncentralChiSquareDistribution::argrx: NoncentralChiSquareDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "NoncentralChiSquareDistribution[2]",
+      "NoncentralChiSquareDistribution::argr: NoncentralChiSquareDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "MinStableDistribution[]",
+      "MinStableDistribution::argt: MinStableDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "MinStableDistribution[2]",
+      "MinStableDistribution::argtu: MinStableDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "MaxStableDistribution[]",
+      "MaxStableDistribution::argt: MaxStableDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "MaxStableDistribution[2]",
+      "MaxStableDistribution::argtu: MaxStableDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "StandbyDistribution[]",
+      "StandbyDistribution::argt: StandbyDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "StandbyDistribution[2]",
+      "StandbyDistribution::argtu: StandbyDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "MaxwellDistribution[]",
+      "MaxwellDistribution::argx: MaxwellDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "MaxwellDistribution[2,3]",
+      "MaxwellDistribution::argx: MaxwellDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "PERTDistribution[]",
+      "PERTDistribution::argt: PERTDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "PERTDistribution[2]",
+      "PERTDistribution::argtu: PERTDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "NegativeMultinomialDistribution[]",
+      "NegativeMultinomialDistribution::argrx: NegativeMultinomialDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "NegativeMultinomialDistribution[2]",
+      "NegativeMultinomialDistribution::argr: NegativeMultinomialDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "PowerDistribution[]",
+      "PowerDistribution::argrx: PowerDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "PowerDistribution[2]",
+      "PowerDistribution::argr: PowerDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "CoxianDistribution[]",
+      "CoxianDistribution::argrx: CoxianDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "CoxianDistribution[2]",
+      "CoxianDistribution::argr: CoxianDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "WignerSemicircleDistribution[]",
+      "WignerSemicircleDistribution::argt: WignerSemicircleDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "PolyaAeppliDistribution[]",
+      "PolyaAeppliDistribution::argrx: PolyaAeppliDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "PolyaAeppliDistribution[2]",
+      "PolyaAeppliDistribution::argr: PolyaAeppliDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "SinghMaddalaDistribution[]",
+      "SinghMaddalaDistribution::argrx: SinghMaddalaDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "SinghMaddalaDistribution[2]",
+      "SinghMaddalaDistribution::argr: SinghMaddalaDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "SinghMaddalaDistribution[2,3]",
+      "SinghMaddalaDistribution::argrx: SinghMaddalaDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "PriceGraphDistribution[]",
+      "PriceGraphDistribution::argrx: PriceGraphDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "PriceGraphDistribution[2]",
+      "PriceGraphDistribution::argr: PriceGraphDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "PriceGraphDistribution[2,3]",
+      "PriceGraphDistribution::argrx: PriceGraphDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "NakagamiDistribution[]",
+      "NakagamiDistribution::argrx: NakagamiDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "NakagamiDistribution[2]",
+      "NakagamiDistribution::argr: NakagamiDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "VarianceGammaDistribution[]",
+      "VarianceGammaDistribution::argrx: VarianceGammaDistribution called with 0 arguments; 4 arguments are expected.",
+    ),
+    (
+      "VarianceGammaDistribution[2]",
+      "VarianceGammaDistribution::argr: VarianceGammaDistribution called with 1 argument; 4 arguments are expected.",
+    ),
+    (
+      "VarianceGammaDistribution[2,3]",
+      "VarianceGammaDistribution::argrx: VarianceGammaDistribution called with 2 arguments; 4 arguments are expected.",
+    ),
+    (
+      "LevyDistribution[]",
+      "LevyDistribution::argrx: LevyDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "LevyDistribution[2]",
+      "LevyDistribution::argr: LevyDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "TukeyLambdaDistribution[]",
+      "TukeyLambdaDistribution::argt: TukeyLambdaDistribution called with 0 arguments; 1 or 3 arguments are expected.",
+    ),
+    (
+      "TukeyLambdaDistribution[2,3]",
+      "TukeyLambdaDistribution::argt: TukeyLambdaDistribution called with 2 arguments; 1 or 3 arguments are expected.",
+    ),
+    (
+      "MeixnerDistribution[]",
+      "MeixnerDistribution::argrx: MeixnerDistribution called with 0 arguments; 4 arguments are expected.",
+    ),
+    (
+      "MeixnerDistribution[2]",
+      "MeixnerDistribution::argr: MeixnerDistribution called with 1 argument; 4 arguments are expected.",
+    ),
+    (
+      "MeixnerDistribution[2,3]",
+      "MeixnerDistribution::argrx: MeixnerDistribution called with 2 arguments; 4 arguments are expected.",
+    ),
+    (
+      "HotellingTSquareDistribution[]",
+      "HotellingTSquareDistribution::argrx: HotellingTSquareDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "HotellingTSquareDistribution[2]",
+      "HotellingTSquareDistribution::argr: HotellingTSquareDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "LogSeriesDistribution[]",
+      "LogSeriesDistribution::argx: LogSeriesDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "LogSeriesDistribution[2,3]",
+      "LogSeriesDistribution::argx: LogSeriesDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ExpGammaDistribution[]",
+      "ExpGammaDistribution::argrx: ExpGammaDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "ExpGammaDistribution[2]",
+      "ExpGammaDistribution::argr: ExpGammaDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "ExpGammaDistribution[2,3]",
+      "ExpGammaDistribution::argrx: ExpGammaDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "HyperexponentialDistribution[]",
+      "HyperexponentialDistribution::argrx: HyperexponentialDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "HyperexponentialDistribution[2]",
+      "HyperexponentialDistribution::argr: HyperexponentialDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BeniniDistribution[]",
+      "BeniniDistribution::argrx: BeniniDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "BeniniDistribution[2]",
+      "BeniniDistribution::argr: BeniniDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "BeniniDistribution[2,3]",
+      "BeniniDistribution::argrx: BeniniDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "TsallisQGaussianDistribution[]",
+      "TsallisQGaussianDistribution::argrx: TsallisQGaussianDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "TsallisQGaussianDistribution[2,3]",
+      "TsallisQGaussianDistribution::argrx: TsallisQGaussianDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "VonMisesDistribution[]",
+      "VonMisesDistribution::argrx: VonMisesDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "VonMisesDistribution[2]",
+      "VonMisesDistribution::argr: VonMisesDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "KumaraswamyDistribution[]",
+      "KumaraswamyDistribution::argrx: KumaraswamyDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "KumaraswamyDistribution[2]",
+      "KumaraswamyDistribution::argr: KumaraswamyDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "LogLogisticDistribution[]",
+      "LogLogisticDistribution::argrx: LogLogisticDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "LogLogisticDistribution[2]",
+      "LogLogisticDistribution::argr: LogLogisticDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "CompoundPoissonDistribution[]",
+      "CompoundPoissonDistribution::argrx: CompoundPoissonDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "CompoundPoissonDistribution[2]",
+      "CompoundPoissonDistribution::argr: CompoundPoissonDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "HoytDistribution[]",
+      "HoytDistribution::argrx: HoytDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "HoytDistribution[2]",
+      "HoytDistribution::argr: HoytDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "LogGammaDistribution[]",
+      "LogGammaDistribution::argrx: LogGammaDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "LogGammaDistribution[2]",
+      "LogGammaDistribution::argr: LogGammaDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "LogGammaDistribution[2,3]",
+      "LogGammaDistribution::argrx: LogGammaDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "PoissonConsulDistribution[]",
+      "PoissonConsulDistribution::argrx: PoissonConsulDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "PoissonConsulDistribution[2]",
+      "PoissonConsulDistribution::argr: PoissonConsulDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "SechDistribution[2]",
+      "SechDistribution::argr: SechDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "WakebyDistribution[]",
+      "WakebyDistribution::argrx: WakebyDistribution called with 0 arguments; 5 arguments are expected.",
+    ),
+    (
+      "WakebyDistribution[2]",
+      "WakebyDistribution::argr: WakebyDistribution called with 1 argument; 5 arguments are expected.",
+    ),
+    (
+      "WakebyDistribution[2,3]",
+      "WakebyDistribution::argrx: WakebyDistribution called with 2 arguments; 5 arguments are expected.",
+    ),
+    (
+      "BirnbaumSaundersDistribution[]",
+      "BirnbaumSaundersDistribution::argrx: BirnbaumSaundersDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BirnbaumSaundersDistribution[2]",
+      "BirnbaumSaundersDistribution::argr: BirnbaumSaundersDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BorelTannerDistribution[]",
+      "BorelTannerDistribution::argrx: BorelTannerDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BorelTannerDistribution[2]",
+      "BorelTannerDistribution::argr: BorelTannerDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "NoncentralBetaDistribution[]",
+      "NoncentralBetaDistribution::argrx: NoncentralBetaDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "NoncentralBetaDistribution[2]",
+      "NoncentralBetaDistribution::argr: NoncentralBetaDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "NoncentralBetaDistribution[2,3]",
+      "NoncentralBetaDistribution::argrx: NoncentralBetaDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "SuzukiDistribution[]",
+      "SuzukiDistribution::argrx: SuzukiDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "SuzukiDistribution[2]",
+      "SuzukiDistribution::argr: SuzukiDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BenktanderWeibullDistribution[]",
+      "BenktanderWeibullDistribution::argrx: BenktanderWeibullDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BenktanderWeibullDistribution[2]",
+      "BenktanderWeibullDistribution::argr: BenktanderWeibullDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "MoyalDistribution[2]",
+      "MoyalDistribution::argr: MoyalDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BenktanderGibratDistribution[]",
+      "BenktanderGibratDistribution::argrx: BenktanderGibratDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BenktanderGibratDistribution[2]",
+      "BenktanderGibratDistribution::argr: BenktanderGibratDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "DavisDistribution[]",
+      "DavisDistribution::argrx: DavisDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "DavisDistribution[2]",
+      "DavisDistribution::argr: DavisDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "DavisDistribution[2,3]",
+      "DavisDistribution::argrx: DavisDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "KDistribution[]",
+      "KDistribution::argrx: KDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "KDistribution[2]",
+      "KDistribution::argr: KDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "SkellamDistribution[]",
+      "SkellamDistribution::argrx: SkellamDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "SkellamDistribution[2]",
+      "SkellamDistribution::argr: SkellamDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "LindleyDistribution[]",
+      "LindleyDistribution::argx: LindleyDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "LindleyDistribution[2,3]",
+      "LindleyDistribution::argx: LindleyDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "WaringYuleDistribution[]",
+      "WaringYuleDistribution::argt: WaringYuleDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "BenfordDistribution[]",
+      "BenfordDistribution::argx: BenfordDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "BenfordDistribution[2,3]",
+      "BenfordDistribution::argx: BenfordDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "MarchenkoPasturDistribution[]",
+      "MarchenkoPasturDistribution::argt: MarchenkoPasturDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "BetaNegativeBinomialDistribution[]",
+      "BetaNegativeBinomialDistribution::argrx: BetaNegativeBinomialDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "BetaNegativeBinomialDistribution[2]",
+      "BetaNegativeBinomialDistribution::argr: BetaNegativeBinomialDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "BetaNegativeBinomialDistribution[2,3]",
+      "BetaNegativeBinomialDistribution::argrx: BetaNegativeBinomialDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "FisherZDistribution[]",
+      "FisherZDistribution::argrx: FisherZDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "FisherZDistribution[2]",
+      "FisherZDistribution::argr: FisherZDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "CategoricalDistribution[]",
+      "CategoricalDistribution::argt: CategoricalDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "CategoricalDistribution[2]",
+      "CategoricalDistribution::mlwrgdomain: Invalid domain definition 2. Domain for a categorical variable should be a list of elements. Domain for a categorical  vector should be a list of lists of elements.",
+    ),
+  ]);
+}
+
+#[test]
+fn elliptic_integrals_of_the_third_kind() {
+  check(&[
+    ("EllipticPi[0.5,0.3]", "2.4612553522724223"),
+    ("EllipticPi[-3.,0.9]", "1.0837422223440127"),
+    ("EllipticPi[0.3,1.]", "ComplexInfinity"),
+    ("EllipticPi[2.,1]", "ComplexInfinity"),
+    ("EllipticPi[3.,3.]", "ComplexInfinity"),
+    ("EllipticPi[2.5,-10.]", "0.34734156320233545"),
+    ("EllipticPi[0.99,-10.]", "5.175720107271248"),
+    ("EllipticPi[0.5,1.,0.3]", "1.2391080217058432"),
+    ("EllipticPi[0.5,2.,0.3]", "3.420786285249283"),
+    ("EllipticPi[0.5,-5.,0.3]", "-8.04974270868599"),
+    ("EllipticPi[0.5,10.,0.3]", "15.385697182237994"),
+    ("EllipticPi[2.5,0.5,0.3]", "0.6705932507082722"),
+    ("EllipticPi[2.5,1.,0.3]", "0.4361037802879424"),
+    ("EllipticPi[2.5,2.,0.3]", "-0.4964320660933664"),
+    ("EllipticPi[2.5,-1.,0.3]", "-0.4361037802879424"),
+    ("EllipticPi[2.5,5.,0.3]", "-0.5940217004921169"),
+    ("EllipticPi[0.5,0.5,3.]", "0.6229771051164207"),
+    ("EllipticPi[5.,0.5,3.]", "0.8469758520611422"),
+    ("EllipticPi[1.,1.,0.5]", "1.731991542023527"),
+    ("EllipticPi[1.,2.,0.5]", "ComplexInfinity"),
+    ("EllipticPi[1.,0.5,0.5]", "0.5585511042209251"),
+    ("EllipticPi[0.5,1.,1.]", "1.4830998734200773"),
+    ("EllipticPi[0.5,2.,1.]", "ComplexInfinity"),
+    ("EllipticPi[2.5,1.,1.]", "0.21200660683155165"),
+    ("EllipticPi[1/2,1/3]", "EllipticPi[1/2, 1/3]"),
+    ("N[EllipticPi[1/2,1/3]]", "2.4952460470776345"),
+    ("EllipticPi[n,Pi/2,m]", "EllipticPi[n, m]"),
+    ("EllipticPi[n,-x,m]", "-EllipticPi[n, x, m]"),
+    ("EllipticPi[n,n]", "EllipticPi[n, n]"),
+    (
+      "EllipticPi[n,0]",
+      "Piecewise[{{Pi/(2*Sqrt[1 - n]), -Pi < Arg[1 - n] < Pi && n != 1}, {ComplexInfinity, n == 1}}, 0]",
+    ),
+    ("EllipticPi[n,x,0]", "EllipticPi[n, x, 0]"),
+    (
+      "EllipticPi[n,x,n]",
+      "Piecewise[{{(EllipticE[x, n] - (n*Cos[x]*Sin[x])/Sqrt[1 - n*Sin[x]^2])/(1 - n), -Pi < Arg[1 - n] < Pi && n != 1}, {(Log[Sec[x]*(1 + Sin[x])] + Sec[x]*Tan[x])/2, n == 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0))}, {(EllipticE[x, n] - (n*Cos[x]*Sin[x])/Sqrt[1 - n*Sin[x]^2])/(1 - n), Im[n] == 0 && Re[n] > 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0)) && Arg[-1 + n*Sin[x]^2] != 0}}, ComplexInfinity]",
+    ),
+    (
+      "EllipticPi[1,x,m]",
+      "Piecewise[{{EllipticF[x, m] + (-EllipticE[x, m] + Sqrt[1 - m*Sin[x]^2]*Tan[x])/(1 - m), -Pi < Arg[1 - m] < Pi && m != 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0))}, {(Log[Sec[x]*(1 + Sin[x])] + Sec[x]*Tan[x])/2, m == 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0))}, {EllipticF[x, m] + (-EllipticE[x, m] + Sqrt[1 - m*Sin[x]^2]*Tan[x])/(1 - m), Im[m] == 0 && Re[m] > 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0)) && Arg[-1 + m*Sin[x]^2] != 0}}, ComplexInfinity]",
+    ),
+    ("EllipticPi[1,m]", "ComplexInfinity"),
+    ("EllipticPi[n,1]", "ComplexInfinity"),
+    ("EllipticPi[2,1]", "ComplexInfinity"),
+    ("EllipticPi[1/2,1]", "ComplexInfinity"),
+    ("EllipticPi[Infinity,m]", "0"),
+    ("EllipticPi[n,Infinity]", "0"),
+    ("EllipticPi[1.,0.5]", "ComplexInfinity"),
+    ("CarlsonRJ[1.,2.,3.,0.]", "Indeterminate"),
+    (
+      "CarlsonRJ[1.,2.,-3.,1.]",
+      "0.2705689979534272 - 0.7260633912373224*I",
+    ),
+    ("CarlsonRJ[1,2,3,-1]", "CarlsonRJ[1, 2, 3, -1]"),
+    ("CarlsonRC[1.,-2.]", "0.38017299815047323"),
+    ("CarlsonRC[0.,-2.]", "0."),
+    ("EllipticPi[1/2,0]", "Pi/Sqrt[2]"),
+    ("EllipticPi[2,0]", "0"),
+    ("EllipticPi[-3,0]", "Pi/4"),
+    (
+      "EllipticPi[a+b,0]",
+      "Piecewise[{{Pi/(2*Sqrt[1 - a - b]), -Pi < Arg[1 - a - b] < Pi && a + b != 1}, {ComplexInfinity, a + b == 1}}, 0]",
+    ),
+    ("EllipticPi[0.5,0]", "2.221441469079183"),
+    ("EllipticPi[2.5,0]", "0."),
+    ("EllipticPi[1/2,1/2]", "EllipticPi[1/2, 1/2]"),
+    ("EllipticPi[2,2]", "EllipticPi[2, 2]"),
+    ("EllipticPi[n,x,1]", "EllipticPi[n, x, 1]"),
+    ("EllipticPi[n,Pi,m]", "2*EllipticPi[n, m]"),
+    ("EllipticPi[n,3 Pi/2,m]", "3*EllipticPi[n, m]"),
+    ("EllipticPi[n,-Pi/2,m]", "-EllipticPi[n, m]"),
+    ("EllipticPi[1/2,Pi/2,1/3]", "EllipticPi[1/2, 1/3]"),
+    ("EllipticPi[Infinity,x,m]", "EllipticPi[Infinity, x, m]"),
+    ("EllipticPi[n,x,Infinity]", "EllipticPi[n, x, Infinity]"),
+    ("EllipticPi[n,Infinity,m]", "EllipticPi[n, Infinity, m]"),
+    ("EllipticPi[-Infinity,m]", "0"),
+    ("EllipticPi[ComplexInfinity,m]", "0"),
+    ("EllipticPi[1,0,m]", "0"),
+    (
+      "EllipticPi[1,1,1/2]",
+      "EllipticF[1, 1/2] + 2*(-EllipticE[1, 1/2] + Sqrt[1 - Sin[1]^2/2]*Tan[1])",
+    ),
+    (
+      "EllipticPi[1,1,1]",
+      "(Log[Sec[1]*(1 + Sin[1])] + Sec[1]*Tan[1])/2",
+    ),
+    (
+      "EllipticPi[1/2,1,1/2]",
+      "2*(EllipticE[1, 1/2] - (Cos[1]*Sin[1])/(2*Sqrt[1 - Sin[1]^2/2]))",
+    ),
+    (
+      "EllipticPi[1.,x,m]",
+      "Piecewise[{{EllipticF[x, m] + (-EllipticE[x, m] + Sqrt[1 - m*Sin[x]^2]*Tan[x])/(1 - m), -Pi < Arg[1 - m] < Pi && m != 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0))}, {(Log[Sec[x]*(1 + Sin[x])] + Sec[x]*Tan[x])/2, m == 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0))}, {EllipticF[x, m] + (-EllipticE[x, m] + Sqrt[1 - m*Sin[x]^2]*Tan[x])/(1 - m), Im[m] == 0 && Re[m] > 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0)) && Arg[-1 + m*Sin[x]^2] != 0}}, ComplexInfinity]",
+    ),
+    ("EllipticPi[n,x,1.]", "EllipticPi[n, x, 1.]"),
+    ("EllipticPi[n,1.]", "ComplexInfinity"),
+    ("EllipticPi[-1,1]", "ComplexInfinity"),
+    ("EllipticPi[1,1]", "ComplexInfinity"),
+    ("EllipticPi[1,0]", "ComplexInfinity"),
+    ("EllipticPi[0,1]", "ComplexInfinity"),
+    ("EllipticPi[x,y,0]", "EllipticPi[x, y, 0]"),
+    ("EllipticPi[0.5,3.1,0.9]", "7.975258589207779"),
+    ("EllipticPi[0.5,1.5,0.99]", "4.847462325774389"),
+    ("EllipticPi[100.,1.5,0.99]", "-0.02035860863727819"),
+    ("EllipticPi[-100.,-20.]", "0.12577872654235275"),
+    (
+      "EllipticPi[0.4,-4.+I]",
+      "1.231078894603778 + 0.07967122403225865*I",
+    ),
+    (
+      "EllipticPi[1/2,2,1/2]",
+      "2*(EllipticE[2, 1/2] - (Cos[2]*Sin[2])/(2*Sqrt[1 - Sin[2]^2/2]))",
+    ),
+    ("EllipticPi[1,2,1/2]", "ComplexInfinity"),
+    (
+      "EllipticPi[2,1/3,2]",
+      "-EllipticE[1/3, 2] + (2*Cos[1/3]*Sin[1/3])/Sqrt[1 - 2*Sin[1/3]^2]",
+    ),
+    ("EllipticPi[2,1,2]", "ComplexInfinity"),
+    (
+      "EllipticPi[1,Pi/4,1/2]",
+      "2*(Sqrt[3]/2 - EllipticE[Pi/4, 1/2]) + EllipticF[Pi/4, 1/2]",
+    ),
+    (
+      "EllipticPi[1,Pi/4,m]",
+      "Piecewise[{{(Sqrt[1 - m/2] - EllipticE[Pi/4, m])/(1 - m) + EllipticF[Pi/4, m], -Pi < Arg[1 - m] < Pi && m != 1}, {(Sqrt[2] + Log[Sqrt[2]*(1 + 1/Sqrt[2])])/2, m == 1}, {(Sqrt[1 - m/2] - EllipticE[Pi/4, m])/(1 - m) + EllipticF[Pi/4, m], Im[m] == 0 && Re[m] > 1 && Arg[-1 + m/2] != 0}}, ComplexInfinity]",
+    ),
+    ("EllipticPi[1/2,Pi/2,0]", "Pi/Sqrt[2]"),
+    ("EllipticPi[1,Pi/2,m]", "ComplexInfinity"),
+    (
+      "EllipticPi[1,x,1]",
+      "Piecewise[{{(Log[Sec[x]*(1 + Sin[x])] + Sec[x]*Tan[x])/2, -1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0)}}, ComplexInfinity]",
+    ),
+    (
+      "EllipticPi[1,x,0]",
+      "Piecewise[{{Tan[x], -1/2*Pi < Re[x] < Pi/2 || (Re[x] == Pi/2 && Im[x] < 0) || (Re[x] == -1/2*Pi && Im[x] > 0)}}, ComplexInfinity]",
+    ),
+    ("EllipticPi[1,1,0]", "Tan[1]"),
+    (
+      "EllipticPi[1,I,m]",
+      "Piecewise[{{EllipticF[I, m] + (-EllipticE[I, m] + I*Sqrt[1 + m*Sinh[1]^2]*Tanh[1])/(1 - m), -Pi < Arg[1 - m] < Pi && m != 1}, {(Log[Sech[1]*(1 + I*Sinh[1])] + I*Sech[1]*Tanh[1])/2, m == 1}, {EllipticF[I, m] + (-EllipticE[I, m] + I*Sqrt[1 + m*Sinh[1]^2]*Tanh[1])/(1 - m), Im[m] == 0 && Re[m] > 1 && Arg[-1 - m*Sinh[1]^2] != 0}}, ComplexInfinity]",
+    ),
+    (
+      "EllipticPi[1,x+y,1/2]",
+      "Piecewise[{{EllipticF[x + y, 1/2] + 2*(-EllipticE[x + y, 1/2] + Sqrt[1 - Sin[x + y]^2/2]*Tan[x + y]), -1/2*Pi < Re[x + y] < Pi/2 || (Re[x + y] == -1/2*Pi && Im[x + y] > 0) || (Re[x + y] == Pi/2 && Im[x + y] < 0)}}, ComplexInfinity]",
+    ),
+  ]);
+}
+
+#[test]
+fn elliptic_integral_values() {
+  // (Last digits differ.)
+  for (code, expected) in [
+    (
+      "EllipticPi[1.5,3.]",
+      "1.440630976974622 - 0.6065674466713321*I",
+    ),
+    (
+      "EllipticPi[4.,3.]",
+      "-0.16330792654836324 + 1.347811768544829*I",
+    ),
+    (
+      "EllipticPi[20.,3.]",
+      "-0.027339773246401734 + 0.12242504467383429*I",
+    ),
+    (
+      "EllipticPi[0.5,1.,3.]",
+      "1.1016952838057328 - 0.9501456447260211*I",
+    ),
+    (
+      "EllipticPi[-1.5,1.2,3.]",
+      "0.8090875345761269 - 0.5143594998777415*I",
+    ),
+    (
+      "EllipticPi[0.5,2.,3.]",
+      "1.1016952838057328 - 2.35618118324565*I",
+    ),
+    (
+      "EllipticPi[1.5,1.,3.]",
+      "1.440630976974622 - 2.3629880060897417*I",
+    ),
+    (
+      "EllipticPi[5.,1.,3.]",
+      "-0.12449696592699327 + 0.6758029513269362*I",
+    ),
+    ("EllipticPi[5.,1.,-3.]", "0.27826682918034906"),
+    (
+      "EllipticPi[0.5,1.+I,0.3]",
+      "0.40703215028590173 + 1.2866196303305748*I",
+    ),
+    (
+      "EllipticPi[0.5+I,0.3]",
+      "1.3530331145295953 + 0.8841558700472353*I",
+    ),
+    (
+      "EllipticPi[0.5+I,1.,0.3]",
+      "1.0198722461713443 + 0.34854861821006816*I",
+    ),
+    (
+      "EllipticPi[0.5,0.3+I]",
+      "2.0359774509247615 + 0.6019864627239386*I",
+    ),
+    (
+      "EllipticPi[2.5,0.3+I]",
+      "0.12173231758234324 - 0.2919592417509508*I",
+    ),
+    (
+      "EllipticPi[2.5,3.-I]",
+      "1.3699498872978229 + 0.41668868993559527*I",
+    ),
+    (
+      "EllipticPi[0.5,1.,0.3+I]",
+      "1.163456706426886 + 0.1864928596037241*I",
+    ),
+    ("CarlsonRJ[1.,2.,3.,-1.]", "-0.09324045243867608"),
+    ("CarlsonRJ[0.,2.,3.,-1.]", "-0.873288980253352"),
+    ("CarlsonRJ[2.,2.,2.,-5.]", "-0.20642907569705468"),
+    (
+      "CarlsonRJ[1.,2.,3.,1.+I]",
+      "0.4278099241235635 - 0.20771995541673519*I",
+    ),
+    (
+      "CarlsonRJ[1.,2.+I,3.,1.]",
+      "0.5358833138451463 - 0.08429865786660361*I",
+    ),
+    (
+      "CarlsonRC[-1.,2.]",
+      "0.9068996821171089 - 0.38017299815047306*I",
+    ),
+    (
+      "CarlsonRC[1.+I,2.]",
+      "0.7519773565861121 - 0.08962496312451734*I",
+    ),
+    ("CarlsonRJ[0.3,0.2,0.1,0.4]", "7.584662876718982"),
+    ("CarlsonRJ[3.,2.,1.,-0.5]", "0.20722001115872152"),
+    ("EllipticPi[0.999,1.5,0.2]", "14.640030304933887"),
+    ("EllipticPi[-100.,1.5,-7.]", "0.13756925024980307"),
+    (
+      "EllipticPi[1.2,1.3,1.1]",
+      "-5.370705020251918 + 4.85616229774084*I",
+    ),
+    (
+      "EllipticPi[1.05,1.3,1.1]",
+      "17.590098005462966 - 12.781054986631355*I",
+    ),
+    (
+      "EllipticPi[1.05,4.,1.1]",
+      "36.63490386668659 - 1.5331576651703507*I",
+    ),
+    (
+      "EllipticPi[1.05,-4.,1.1]",
+      "-36.63490386668659 + 1.5331576651703507*I",
+    ),
+    (
+      "EllipticPi[-0.5,-4.,2.1]",
+      "-3.383876534833861 + 2.2581477098449096*I",
+    ),
+    (
+      "EllipticPi[I,2.]",
+      "1.798761921875125 - 0.5555274441407522*I",
+    ),
+    (
+      "EllipticPi[-2.+I,-3.]",
+      "0.6624239566824547 + 0.08960508343148985*I",
+    ),
+    (
+      "EllipticPi[-2.+I,2.,-3.]",
+      "0.7314805273875405 + 0.11210748940188517*I",
+    ),
+    (
+      "EllipticPi[-2.+I,2.+3I,-3.+I]",
+      "0.5853909449740194 + 0.24583055685558788*I",
+    ),
+    (
+      "EllipticPi[0.2-3I,1.4,4.+I]",
+      "1.0614030385235265 + 0.03303940027320729*I",
+    ),
+    (
+      "EllipticPi[5.-3I,4.+I]",
+      "0.9668505994563188 - 0.8984143532890171*I",
+    ),
+    (
+      "EllipticPi[0.4,4.+I]",
+      "0.9881266201800178 + 1.2608088181721773*I",
+    ),
+    (
+      "EllipticPi[1.4,-4.-I]",
+      "0.42766274712630103 + 0.008611597454206912*I",
+    ),
+    ("EllipticPi[0.3,1.1 I,0.4]", "0. + 0.8990207517479089*I"),
+    ("EllipticPi[0.3,1.1 I,2.4]", "0. + 0.7384713789271282*I"),
+    ("EllipticPi[3.,1.1 I,0.4]", "0. + 0.5716192523537764*I"),
+    (
+      "EllipticPi[3.+I,2.4,0.4]",
+      "-0.4224540348606479 + 1.5176408374092976*I",
+    ),
+    (
+      "CarlsonRF[1.,2.,-3.]",
+      "0.7422062367111933 - 0.5499964467091226*I",
+    ),
+    (
+      "CarlsonRF[1.,2.,3.+I]",
+      "0.7194232678257978 - 0.04685837157471072*I",
+    ),
+    (
+      "CarlsonRD[1.,2.,-3.]",
+      "-0.49943754161740134 - 0.014687402283697661*I",
+    ),
+    (
+      "CarlsonRD[1.,2.+I,3.]",
+      "0.2803811598159146 - 0.03917326231462634*I",
+    ),
+    (
+      "CarlsonRD[1.,-2.,3.]",
+      "0.2536554588670974 - 0.3435168220752829*I",
+    ),
+    (
+      "CarlsonRG[1.,2.,-3.]",
+      "0.5514824503245477 + 0.4657043872121463*I",
+    ),
+    (
+      "CarlsonRG[1.,2.,3.+I]",
+      "1.4080398247172072 + 0.1083261935491263*I",
+    ),
+    ("CarlsonRF[-1.,-2.,-3.]", "0. - 0.7269459354689082*I"),
+    (
+      "CarlsonRJ[-1.,-2.,-3.,1.]",
+      "-0.9619123726213984 - 0.09324045243867647*I",
+    ),
+    (
+      "CarlsonRC[2.,1.+I]",
+      "0.7777859692044738 - 0.19832484993428767*I",
+    ),
+    (
+      "CarlsonRC[0.,1.+I]",
+      "1.2203312255379457 - 0.5054777442051973*I",
+    ),
+  ] {
+    assert_eq!(
+      interpret(&format!("Abs[{code} - ({expected})] < 10^-12")).unwrap(),
+      "True",
+      "{code}"
+    );
+  }
+}
+
+#[test]
+fn partitions_dates_and_subset_positions() {
+  check(&[
+    ("KroneckerDelta[a,b,c]", "KroneckerDelta[a, b, c]"),
+    ("KroneckerDelta[c,a,1]", "KroneckerDelta[1, a, c]"),
+    ("KroneckerDelta[1,2,x]", "0"),
+    ("KroneckerDelta[x,x,y]", "KroneckerDelta[x, x, y]"),
+    ("KroneckerDelta[{1,2},1]", "KroneckerDelta[1, {1, 2}]"),
+    ("KroneckerDelta[{},1]", "KroneckerDelta[1, {}]"),
+    ("KroneckerDelta[\"a\",\"b\"]", "0"),
+    ("KroneckerDelta[None,1]", "KroneckerDelta[1, None]"),
+    ("KroneckerDelta[{1},{1},2]", "KroneckerDelta[2, {1}, {1}]"),
+    ("SubsetPosition[{a,b,c},{b,c},1]", "{{2, 3}}"),
+    ("SubsetPosition[{a,b,a,b},{a,b},2]", "{{1, 2}, {1, 4}}"),
+    ("SubsetPosition[{a,b},{c},1]", "{}"),
+    (
+      "MaxDate[<|\"a\"->DateObject[{2020,1,1}],\"b\"->DateObject[{2021,1,1}]|>]",
+      "DateObject[{2021, 1, 1}, \"Day\"]",
+    ),
+    ("MinDate[{3,1,2}]", "1"),
+    ("MaxDate[{3,1,2}]", "3"),
+    ("MinDate[<|\"a\"->3,\"b\"->1|>]", "1"),
+    ("Derivative[f]", "Derivative[f]"),
+    ("Derivative[1,0]", "Derivative[1, 0]"),
+    ("Enclose[5,f]", "5"),
+    ("Enclose[5,f,g]", "5"),
+    ("Enclose[a,b,c]", "a"),
+    ("RamanujanTauL[2+I]", "RamanujanTauL[2 + I]"),
+    ("ConnesWindow[0,2]", "1"),
+    ("ConnesWindow[1/4,2]", "225/256"),
+    ("ConnesWindow[x,a]", "ConnesWindow[x, a]"),
+    ("ConnesWindow[1/2]", "0"),
+    ("ConnesWindow[1,2]", "0"),
+    ("ConnesWindow[0.3,2]", "0.8281000000000001"),
+    ("DatePlus[{2020,1,1},1]", "{2020, 1, 2}"),
+    ("DatePlus[2.5,1]", "86402.5"),
+    ("IntegerPartitions[1/2]", "{}"),
+    ("LatticeReduce[x]", "LatticeReduce[x]"),
+    ("NorlundB[x,2]", "NorlundB[x, 2]"),
+    ("NorlundB[3,x]", "x^2/8 - x^3/8"),
+    ("NorlundB[2,x,y]", "-1/12*x + x^2/4 - x*y + y^2"),
+    ("DeleteDuplicatesBy[f[1,2,1],EvenQ]", "f[1, 2]"),
+    ("DeleteDuplicatesBy[x^2,f]", "x^2"),
+    ("KroneckerDelta[1,{1,2}]", "KroneckerDelta[1, {1, 2}]"),
+    ("KroneckerDelta[{1,2},{1,2}]", "1"),
+    ("KroneckerDelta[{1,2},{1,3}]", "0"),
+    ("KroneckerDelta[{1,2},{1}]", "0"),
+    ("KroneckerDelta[{1,2},x]", "KroneckerDelta[x, {1, 2}]"),
+    ("KroneckerDelta[2,3,{1}]", "0"),
+    ("KroneckerDelta[{x},{y}]", "KroneckerDelta[{x}, {y}]"),
+    (
+      "KroneckerDelta[{1,{2}},{1,2}]",
+      "KroneckerDelta[{1, 2}, {1, {2}}]",
+    ),
+    ("KroneckerDelta[{},{}]", "1"),
+    ("KroneckerDelta[{}]", "KroneckerDelta[{}]"),
+    (
+      "KroneckerDelta[{1,2},\"a\"]",
+      "KroneckerDelta[\"a\", {1, 2}]",
+    ),
+    (
+      "KroneckerDelta[{1,2},{3,4},5]",
+      "KroneckerDelta[5, {1, 2}, {3, 4}]",
+    ),
+    ("DiscreteDelta[{1,2}]", "DiscreteDelta[{1, 2}]"),
+    ("DiscreteDelta[{0}]", "DiscreteDelta[{0}]"),
+    (
+      "MaxDate[<|\"a\"->\"2020-01-01\",\"b\"->\"2021-01-01\"|>]",
+      "\"2021-01-01\"",
+    ),
+    (
+      "MinDate[<|\"a\"->{2020,1,1},\"b\"->{2021,1,1}|>]",
+      "{2020, 1, 1}",
+    ),
+    ("MaxDate[{{2020,1,1},{2021,1,1}}]", "{2021, 1, 1}"),
+    ("SubsetPosition[{a,b,a,b},{a,b},0]", "{}"),
+    (
+      "SubsetPosition[{a,b,a,b},{a,b},Infinity]",
+      "{{1, 2}, {1, 4}, {3, 2}, {3, 4}}",
+    ),
+    (
+      "SubsetPosition[{a,b,a,b},{a,b},3]",
+      "{{1, 2}, {1, 4}, {3, 2}}",
+    ),
+    (
+      "SubsetPosition[{a,b,a,b},{a,b},1,Overlaps->False]",
+      "{{1, 2}}",
+    ),
+    (
+      "SubsetPosition[{1,2,3,4},{_?EvenQ,_?OddQ},3]",
+      "{{2, 1}, {2, 3}, {4, 1}}",
+    ),
+    (
+      "SubsetPosition[{1,2,3,4},{_,_},4]",
+      "{{1, 2}, {1, 3}, {1, 4}, {2, 3}}",
+    ),
+    ("IntegerPartitions[1/2,2]", "{}"),
+    (
+      "IntegerPartitions[1/2,All,{1/4,1/6}]",
+      "{{1/6, 1/6, 1/6}, {1/4, 1/4}}",
+    ),
+    ("IntegerPartitions[-1/2]", "{}"),
+    ("IntegerPartitions[{3,4}]", "IntegerPartitions[{3, 4}]"),
+    ("IntegerPartitions[3.]", "IntegerPartitions[3.]"),
+    ("IntegerPartitions[Pi,2]", "IntegerPartitions[Pi, 2]"),
+    (
+      "LatticeReduce[{{1/2,1/3},{1,2}}]",
+      "{{1/2, 1/3}, {-1/2, 1}}",
+    ),
+    ("LatticeReduce[{{1,2},{2,4}}]", "{{1, 2}}"),
+    ("LatticeReduce[{{}}]", "LatticeReduce[{{}}]"),
+    ("LatticeReduce[{{0,0},{0,0}}]", "{}"),
+    ("LatticeReduce[\"a\"]", "LatticeReduce[\"a\"]"),
+    ("NorlundB[\"a\",2]", "NorlundB[\"a\", 2]"),
+    ("NorlundB[f[x],2]", "NorlundB[f[x], 2]"),
+    ("NorlundB[Pi,3]", "NorlundB[Pi, 3]"),
+    ("NorlundB[2,2.5]", "1.3541666666666667"),
+    ("NorlundB[2,1/2]", "1/48"),
+    ("Derivative[1,2][f]", "Derivative[1, 2][f]"),
+    ("DeleteDuplicatesBy[a+b,f]", "a + b"),
+    ("DeleteDuplicatesBy[a b c,1&]", "a"),
+    ("DatePlus[0,1]", "86400"),
+    ("DatePlus[100,{2,\"Month\"}]", "5097700"),
+    ("DatePlus[1/2,1]", "172801/2"),
+    ("FrobeniusNumber[{2,x}]", "FrobeniusNumber[{2, x}]"),
+    ("FrobeniusNumber[{2.5}]", "FrobeniusNumber[{2.5}]"),
+    ("TakeDrop[{1,2,3},2.5]", "TakeDrop[{1, 2, 3}, 2.5]"),
+    ("PermutationList[{2,1}]", "{2, 1}"),
+    ("Drop[\"abc\",1]", "Drop[\"abc\", 1]"),
+    ("SurfaceArea[x]", "SurfaceArea[x]"),
+    (
+      "KernelMixtureDistribution[f[x]]",
+      "KernelMixtureDistribution[f[x]]",
+    ),
+    (
+      "SmoothKernelDistribution[{1,\"b\"}]",
+      "SmoothKernelDistribution[{1, \"b\"}]",
+    ),
+    ("CircularArcThrough[f[x]]", "CircularArcThrough[f[x]]"),
+    ("FindThreshold[{x,1}]", "FindThreshold[{x, 1}]"),
+    ("FindThreshold[f[x]]", "FindThreshold[f[x]]"),
+    ("PeakDetect[{}]", "{}"),
+    ("PeakDetect[\"a\"]", "PeakDetect[\"a\"]"),
+    ("PeakDetect[f[x]]", "PeakDetect[f[x]]"),
+    ("PermutationList[{}]", "{}"),
+    ("FrobeniusNumber[2.5]", "FrobeniusNumber[2.5]"),
+    (
+      "SurfaceArea[{{1,2},{3,4}}]",
+      "SurfaceArea[{{1, 2}, {3, 4}}]",
+    ),
+    ("RegionEqual[x,y]", "RegionEqual[x, y]"),
+    ("BoundedRegionQ[1]", "False"),
+    ("BoundedRegionQ[{1,2}]", "False"),
+    ("LyapunovSolve[x,{{1}}]", "LyapunovSolve[x, {{1}}]"),
+    ("Simplify[x,x]", "True"),
+    ("Simplify[{x,y},x]", "{True, y}"),
+    ("Simplify[!x,x]", "False"),
+    ("Simplify[x&&y,x]", "y"),
+    ("Simplify[f[x],x]", "f[True]"),
+    ("Simplify[y,x]", "y"),
+    ("FullSimplify[x||y,x]", "True"),
+    ("Refine[x,x]", "True"),
+    (
+      "SubsetPosition[{1,2,3,4},{_?EvenQ,_?OddQ}]",
+      "{{2, 1}, {2, 3}, {4, 1}, {4, 3}}",
+    ),
+    (
+      "SubsetPosition[{1,2,3,4},{_?OddQ,_?EvenQ}]",
+      "{{1, 2}, {1, 4}, {3, 2}, {3, 4}}",
+    ),
+    ("SubsetPosition[{3,1,2},{2,1}]", "{{3, 2}}"),
+    (
+      "SubsetCases[{1,2,3,4},{_?EvenQ,_?OddQ}]",
+      "{{2, 1}, {4, 3}}",
+    ),
+    ("IntegerPartitions[6,All,{3,2}]", "{{2, 2, 2}, {3, 3}}"),
+    (
+      "IntegerPartitions[1,All,{1/2,1/3}]",
+      "{{1/3, 1/3, 1/3}, {1/2, 1/2}}",
+    ),
+    (
+      "IntegerPartitions[1,All,{1/2,1/3,1/6}]",
+      "{{1/6, 1/6, 1/6, 1/6, 1/6, 1/6}, {1/6, 1/6, 1/6, 1/6, 1/3}, {1/6, 1/6, 1/6, 1/2}, {1/6, 1/6, 1/3, 1/3}, {1/6, 1/3, 1/2}, {1/3, 1/3, 1/3}, {1/2, 1/2}}",
+    ),
+    (
+      "IntegerPartitions[3/2,All,{1/2,1}]",
+      "{{1, 1/2}, {1/2, 1/2, 1/2}}",
+    ),
+    (
+      "IntegerPartitions[5/2,2,{1/2,1,3/2,2}]",
+      "{{2, 1/2}, {3/2, 1}}",
+    ),
+    (
+      "IntegerPartitions[1/2,3,{1/6,1/4}]",
+      "{{1/4, 1/4}, {1/6, 1/6, 1/6}}",
+    ),
+    (
+      "IntegerPartitions[1,All,{1/6,1/4}]",
+      "{{1/4, 1/4, 1/4, 1/4}, {1/4, 1/4, 1/6, 1/6, 1/6}, {1/6, 1/6, 1/6, 1/6, 1/6, 1/6}}",
+    ),
+    ("LatticeReduce[\"b\"]", "LatticeReduce[\"b\"]"),
+    ("LatticeReduce[f[x]]", "LatticeReduce[f[x]]"),
+    ("DatePlus[\"2020-01-01\",2]", "\"Fri 3 Jan 2020 00:00:00\""),
+    ("DatePlus[0,{1,\"Year\"}]", "31536000"),
+    ("DatePlus[2.5,{1,\"Hour\"}]", "3602.5"),
+    ("DatePlus[-5,1]", "86395"),
+    ("DatePlus[f[x],1]", "DatePlus[f[x], 1]"),
+    ("Drop[f[],None]", "f[]"),
+    ("Drop[x,UpTo[2]]", "Drop[x, UpTo[2]]"),
+    ("RamanujanTauL[I]", "RamanujanTauL[I]"),
+    ("RamanujanTauL[1/2]", "RamanujanTauL[1/2]"),
+    ("RamanujanTauL[6]", "RamanujanTauL[6]"),
+    ("BoundedRegionQ[x]", "False"),
+    ("BoundedRegionQ[\"a\"]", "False"),
+    ("BoundedRegionQ[f[x]]", "False"),
+    ("BoundedRegionQ[{{1,2},{3,4}}]", "False"),
+    ("RegionQ[1]", "False"),
+    ("DeleteDuplicatesBy[a+b+c,1&]", "a"),
+    ("DeleteDuplicatesBy[a*b*c,1&]", "a"),
+    ("DeleteDuplicatesBy[Sin[x],f]", "Sin[x]"),
+    ("DeleteDuplicatesBy[a==b,1&]", "True"),
+    ("DeleteDuplicatesBy[{1,2,3},OddQ]", "{1, 2}"),
+    ("TakeDrop[{1,2,3},{}]", "{{}, {1, 2, 3}}"),
+    ("TakeDrop[{1,2,3},1/2]", "TakeDrop[{1, 2, 3}, 1/2]"),
+    (
+      "IntegerPartitions[10,All,{5,2,1}]",
+      "{{1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1, 2}, {1, 1, 1, 1, 1, 1, 2, 2}, {1, 1, 1, 1, 1, 5}, {1, 1, 1, 1, 2, 2, 2}, {1, 1, 1, 2, 5}, {1, 1, 2, 2, 2, 2}, {1, 2, 2, 5}, {2, 2, 2, 2, 2}, {5, 5}}",
+    ),
+    (
+      "IntegerPartitions[10,All,{2,5,1}]",
+      "{{1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1, 2}, {1, 1, 1, 1, 1, 1, 2, 2}, {1, 1, 1, 1, 1, 5}, {1, 1, 1, 1, 2, 2, 2}, {1, 1, 1, 5, 2}, {1, 1, 2, 2, 2, 2}, {1, 5, 2, 2}, {5, 5}, {2, 2, 2, 2, 2}}",
+    ),
+    ("IntegerPartitions[10,3,{2,5,1,3}]", "{{3, 5, 2}, {5, 5}}"),
+    ("IntegerPartitions[10,{3},{2,5,1,3}]", "{{3, 5, 2}}"),
+    (
+      "IntegerPartitions[10,All,{2,5,1},3]",
+      "{{1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1, 2}, {1, 1, 1, 1, 1, 1, 2, 2}}",
+    ),
+    (
+      "IntegerPartitions[10,All,{2,5,2,1}]",
+      "{{1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1, 2}, {1, 1, 1, 1, 1, 1, 1, 1, 2}, {1, 1, 1, 1, 1, 1, 2, 2}, {1, 1, 1, 1, 1, 1, 2, 2}, {1, 1, 1, 1, 1, 1, 2, 2}, {1, 1, 1, 1, 1, 5}, {1, 1, 1, 1, 2, 2, 2}, {1, 1, 1, 1, 2, 2, 2}, {1, 1, 1, 1, 2, 2, 2}, {1, 1, 1, 1, 2, 2, 2}, {1, 1, 1, 2, 5}, {1, 1, 1, 5, 2}, {1, 1, 2, 2, 2, 2}, {1, 1, 2, 2, 2, 2}, {1, 1, 2, 2, 2, 2}, {1, 1, 2, 2, 2, 2}, {1, 1, 2, 2, 2, 2}, {1, 2, 2, 5}, {1, 2, 5, 2}, {1, 5, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {5, 5}, {2, 2, 2, 2, 2}}",
+    ),
+    (
+      "IntegerPartitions[5,4,{3,-1,2}]",
+      "{{2, 2, 2, -1}, {2, 3}, {-1, 3, 3}}",
+    ),
+    (
+      "IntegerPartitions[5,4,{-1,2,3}]",
+      "{{3, 3, -1}, {3, 2}, {2, 2, 2, -1}}",
+    ),
+    (
+      "IntegerPartitions[5,4,{0,5,1}]",
+      "{{5, 0, 0, 0}, {5, 0, 0}, {5, 0}, {5}}",
+    ),
+    (
+      "IntegerPartitions[10,{2,4,2},{2,5,1}]",
+      "{{1, 5, 2, 2}, {5, 5}}",
+    ),
+    (
+      "IntegerPartitions[10,All,{2,5,1},-3]",
+      "{{1, 5, 2, 2}, {5, 5}, {2, 2, 2, 2, 2}}",
+    ),
+  ]);
+}
+
+#[test]
+fn messages_for_regions_and_data() {
+  check_messages(&[
+    (
+      "SubsetPosition[{a,b,a,b},{a,b},{2}]",
+      "SubsetPosition::innf: Non-negative integer or Infinity expected at position 3 in SubsetPosition[{a, b, a, b}, {a, b}, {2}].",
+    ),
+    (
+      "MaxDate[{}]",
+      "MaxDate::arg: Argument {} is not a list of date specifications or a recognized data structure with dates.",
+    ),
+    (
+      "MaxDate[{x,1}]",
+      "MaxDate::arg: Argument {x, 1} is not a list of date specifications or a recognized data structure with dates.",
+    ),
+    (
+      "DatePlus[x,1]",
+      "DatePlus::date: Expression x cannot be interpreted as a date specification.",
+    ),
+    (
+      "IntegerPartitions[x]",
+      "IntegerPartitions::rat: Position 1 of IntegerPartitions[x] must be a rational number.",
+    ),
+    (
+      "IntegerPartitions[2.5]",
+      "IntegerPartitions::rat: Position 1 of IntegerPartitions[2.5] must be a rational number.",
+    ),
+    (
+      "LatticeReduce[{}]",
+      "LatticeReduce::matrix: Argument {} at position 1 is not a nonempty rectangular matrix.",
+    ),
+    (
+      "LatticeReduce[{{1,2},{3}}]",
+      "LatticeReduce::matrix: Argument {{1, 2}, {3}} at position 1 is not a nonempty rectangular matrix.",
+    ),
+    (
+      "LatticeReduce[{{a,b},{c,d}}]",
+      "LatticeReduce::latm: The matrix contains an entry that is not rational.",
+    ),
+    (
+      "NorlundB[-1,2]",
+      "NorlundB::intnm: Non-negative machine-sized integer expected at position 1 in NorlundB[-1, 2].",
+    ),
+    (
+      "DeleteDuplicatesBy[2.5,f]",
+      "DeleteDuplicatesBy::normal: Nonatomic expression expected at position 1 in DeleteDuplicatesBy[2.5, f].",
+    ),
+    (
+      "DeleteDuplicatesBy[x,f]",
+      "DeleteDuplicatesBy::normal: Nonatomic expression expected at position 1 in DeleteDuplicatesBy[x, f].",
+    ),
+    (
+      "DeleteDuplicatesBy[x->1,EvenQ]",
+      "Rule::argr: Rule called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "MinDate[<||>]",
+      "MinDate::arg: Argument {} is not a list of date specifications or a recognized data structure with dates.",
+    ),
+    (
+      "MaxDate[{\"2020-01-01\",\"x\"}]",
+      "MaxDate::arg: Argument {2020-01-01, x} is not a list of date specifications or a recognized data structure with dates.",
+    ),
+    (
+      "MaxDate[{f[x]}]",
+      "MaxDate::arg: Argument {f[x]} is not a list of date specifications or a recognized data structure with dates.",
+    ),
+    (
+      "SubsetPosition[{a,b,a,b},{a,b},-1]",
+      "SubsetPosition::innf: Non-negative integer or Infinity expected at position 3 in SubsetPosition[{a, b, a, b}, {a, b}, -1].",
+    ),
+    (
+      "SubsetPosition[{a,b,a,b},{a,b},x]",
+      "SubsetPosition::innf: Non-negative integer or Infinity expected at position 3 in SubsetPosition[{a, b, a, b}, {a, b}, x].",
+    ),
+    (
+      "SubsetPosition[x,{a,b}]",
+      "SubsetPosition::list: List expected at position 1 in SubsetPosition[x, {a, b}].",
+    ),
+    (
+      "SubsetPosition[f[a,b],{a,b}]",
+      "SubsetPosition::list: List expected at position 1 in SubsetPosition[f[a, b], {a, b}].",
+    ),
+    (
+      "IntegerPartitions[x,2]",
+      "IntegerPartitions::rat: Position 1 of IntegerPartitions[x, 2] must be a rational number.",
+    ),
+    (
+      "IntegerPartitions[I]",
+      "IntegerPartitions::rat: Position 1 of IntegerPartitions[I] must be a rational number.",
+    ),
+    (
+      "LatticeReduce[{{1.5,2},{1,2}}]",
+      "LatticeReduce::latm: The matrix contains an entry that is not rational.",
+    ),
+    (
+      "LatticeReduce[{x,y}]",
+      "LatticeReduce::matrix: Argument {x, y} at position 1 is not a nonempty rectangular matrix.",
+    ),
+    (
+      "NorlundB[I,2]",
+      "NorlundB::intnm: Non-negative machine-sized integer expected at position 1 in NorlundB[I, 2].",
+    ),
+    (
+      "NorlundB[-1,2,x]",
+      "NorlundB::intnm: Non-negative machine-sized integer expected at position 1 in NorlundB[-1, 2, x].",
+    ),
+    (
+      "DeleteDuplicatesBy[1+I,f]",
+      "DeleteDuplicatesBy::normal: Nonatomic expression expected at position 1 in DeleteDuplicatesBy[1 + I, f].",
+    ),
+    (
+      "DatePlus[{},1]",
+      "DatePlus::date: Expression {} cannot be interpreted as a date specification.",
+    ),
+    (
+      "DatePlus[{x},1]",
+      "DatePlus::date: Expression {x} cannot be interpreted as a date specification.",
+    ),
+    (
+      "CompressedData[x]",
+      "CompressedData::string: String expected at position 1 in CompressedData[x].",
+    ),
+    (
+      "CompressedData[\"abc\"]",
+      "CompressedData::corrupt: Compressed data \"abc\" is corrupt and does not represent an expression.",
+    ),
+    (
+      "FrobeniusNumber[x]",
+      "FrobeniusNumber::coef: The first argument x of FrobeniusNumber should be a nonempty list of positive integers.",
+    ),
+    (
+      "FrobeniusNumber[{}]",
+      "FrobeniusNumber::coef: The first argument {} of FrobeniusNumber should be a nonempty list of positive integers.",
+    ),
+    (
+      "TakeDrop[{1,2,3},x]",
+      "TakeDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in TakeDrop[{1, 2, 3}, x].",
+    ),
+    (
+      "TakeDrop[{1,2,3},I]",
+      "TakeDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in TakeDrop[{1, 2, 3}, I].",
+    ),
+    (
+      "TakeDrop[{1,2,3},5]",
+      "TakeDrop::iseq: Invalid sequence specification 5 for an expression of length 3.",
+    ),
+    (
+      "PermutationList[x]",
+      "PermutationList::perm: x is not a valid permutation.",
+    ),
+    (
+      "PermutationList[{1,1}]",
+      "PermutationList::permlist: Invalid permutation list {1, 1}.",
+    ),
+    (
+      "PermutationList[Cycles[{{1,2}}],1]",
+      "PermutationList::lowlen: Required length 1 is smaller than maximum 2 of support of Cycles[{{1, 2}}].",
+    ),
+    (
+      "Drop[5,1]",
+      "Drop::drop: Cannot drop positions 1 through 1 in 5.",
+    ),
+    (
+      "Drop[x,None]",
+      "Drop::drop: Cannot drop positions 1 through 0 in x.",
+    ),
+    (
+      "CircularArcThrough[x]",
+      "CircularArcThrough::spec: x is not a valid CircularArcThrough specification.",
+    ),
+    (
+      "TreeExpression[x]",
+      "TreeExpression::tree: Tree expected at position 1 in TreeExpression[x].",
+    ),
+    (
+      "TreeExpression[{1,2}]",
+      "TreeExpression::tree: Tree expected at position 1 in TreeExpression[{1, 2}].",
+    ),
+    (
+      "SurfaceArea[{1,2}]",
+      "SurfaceArea::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "Volume[10]",
+      "Volume::reg: 10 is not a correctly specified region.",
+    ),
+    (
+      "Area[10]",
+      "Area::reg: 10 is not a correctly specified region.",
+    ),
+    (
+      "ArcLength[10]",
+      "ArcLength::reg: 10 is not a correctly specified region.",
+    ),
+    (
+      "RegionMeasure[10]",
+      "RegionMeasure::reg: 10 is not a correctly specified region.",
+    ),
+    (
+      "EmpiricalDistribution[x]",
+      "EmpiricalDistribution::invldgd: The input data EmpiricalDistribution[x] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "EmpiricalDistribution[f[x]]",
+      "EmpiricalDistribution::invldgd: The input data EmpiricalDistribution[f[x]] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "KernelMixtureDistribution[x]",
+      "KernelMixtureDistribution::invldgd: The input data KernelMixtureDistribution[x] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "KernelMixtureDistribution[3]",
+      "KernelMixtureDistribution::invldgd: The input data KernelMixtureDistribution[3] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "SmoothKernelDistribution[\"a\"]",
+      "SmoothKernelDistribution::invldd: The input data SmoothKernelDistribution[a] should be a vector or a matrix of real numbers or a valid TemporalData object.",
+    ),
+    (
+      "SmoothKernelDistribution[{}]",
+      "SmoothKernelDistribution::invldd: The input data SmoothKernelDistribution[{}] should be a vector or a matrix of real numbers or a valid TemporalData object.",
+    ),
+    (
+      "CircularArcThrough[1]",
+      "CircularArcThrough::spec: 1 is not a valid CircularArcThrough specification.",
+    ),
+    (
+      "CircularArcThrough[{{0,0}}]",
+      "CircularArcThrough::indep: CircularArcThrough does not exist for {{0, 0}}.",
+    ),
+    (
+      "FindThreshold[x]",
+      "FindThreshold::arg1: The specified argument x should be either an image or an array of machine-sized numbers.",
+    ),
+    (
+      "FindThreshold[\"a\"]",
+      "FindThreshold::arg1: The specified argument a should be either an image or an array of machine-sized numbers.",
+    ),
+    (
+      "PeakDetect[x]",
+      "PeakDetect::arg: The argument x at position 1 is not a consistent list of real values.",
+    ),
+    (
+      "PeakDetect[1]",
+      "PeakDetect::arg: The argument 1 at position 1 is not a consistent list of real values.",
+    ),
+    (
+      "KendallTauTest[x]",
+      "KendallTauTest::argtu: KendallTauTest called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "KendallTauTest[1]",
+      "KendallTauTest::argtu: KendallTauTest called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "PermutationList[\"a\"]",
+      "PermutationList::perm: a is not a valid permutation.",
+    ),
+    (
+      "PermutationList[5]",
+      "PermutationList::perm: 5 is not a valid permutation.",
+    ),
+    (
+      "PermutationList[{1,3}]",
+      "PermutationList::permlist: Invalid permutation list {1, 3}.",
+    ),
+    (
+      "FrobeniusNumber[\"a\"]",
+      "FrobeniusNumber::coef: The first argument a of FrobeniusNumber should be a nonempty list of positive integers.",
+    ),
+    (
+      "FrobeniusNumber[-1]",
+      "FrobeniusNumber::coef: The first argument -1 of FrobeniusNumber should be a nonempty list of positive integers.",
+    ),
+    (
+      "SurfaceArea[\"a\"]",
+      "SurfaceArea::reg: a is not a correctly specified region.",
+    ),
+    (
+      "Volume[{1,2}]",
+      "Volume::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "Volume[\"a\"]",
+      "Volume::reg: a is not a correctly specified region.",
+    ),
+    (
+      "Area[{1,2}]",
+      "Area::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "Area[\"a\"]",
+      "Area::reg: a is not a correctly specified region.",
+    ),
+    (
+      "ArcLength[{1,2}]",
+      "ArcLength::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "RegionMeasure[{1,2}]",
+      "RegionMeasure::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "RegionMeasure[\"a\"]",
+      "RegionMeasure::reg: a is not a correctly specified region.",
+    ),
+    (
+      "RegionMember[1,{1,2}]",
+      "RegionMember::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionEqual[1,2]",
+      "RegionEqual::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionEqual[Disk[],2]",
+      "RegionEqual::reg: 2 is not a correctly specified region.",
+    ),
+    (
+      "RegionWithin[1,2]",
+      "RegionWithin::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionDisjoint[1,2]",
+      "RegionDisjoint::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionBoundary[1]",
+      "RegionBoundary::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionBoundary[{1,2}]",
+      "RegionBoundary::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "RegionCentroid[1]",
+      "RegionCentroid::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionCentroid[{1,2}]",
+      "RegionCentroid::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "RegionDimension[1]",
+      "RegionDimension::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionBounds[1]",
+      "RegionBounds::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionBounds[{1,2}]",
+      "RegionBounds::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "RegionSymmetricDifference[1,2]",
+      "RegionSymmetricDifference::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionUnion[1,2]",
+      "RegionUnion::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionIntersection[1,2]",
+      "RegionIntersection::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionDifference[1,2]",
+      "RegionDifference::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "BoundaryDiscretizeRegion[1]",
+      "BoundaryDiscretizeRegion::regp: A correctly specified region expected at position 1 of BoundaryDiscretizeRegion[1].",
+    ),
+    (
+      "BoundaryDiscretizeRegion[{1,2}]",
+      "BoundaryDiscretizeRegion::regp: A correctly specified region expected at position 1 of BoundaryDiscretizeRegion[{1, 2}].",
+    ),
+    (
+      "DiscretizeRegion[1]",
+      "DiscretizeRegion::regp: A correctly specified region expected at position 1 of DiscretizeRegion[1].",
+    ),
+    (
+      "DiscretizeRegion[{1,2}]",
+      "DiscretizeRegion::regp: A correctly specified region expected at position 1 of DiscretizeRegion[{1, 2}].",
+    ),
+    (
+      "RegionNearest[1,{1,2}]",
+      "RegionNearest::regp: A correctly specified region expected at position 1 of RegionNearest[1, {1, 2}].",
+    ),
+    (
+      "RegionConvert[1,\"Implicit\"]",
+      "RegionConvert::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionMoment[1,{1,2}]",
+      "RegionMoment::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "MomentOfInertia[1]",
+      "MomentOfInertia::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "Perimeter[1]",
+      "Perimeter::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "Perimeter[{1,2}]",
+      "Perimeter::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "TriangulateMesh[1]",
+      "TriangulateMesh::reg: TriangulateMesh[1] is not a correctly specified region.",
+    ),
+    (
+      "Drop[5,None]",
+      "Drop::drop: Cannot drop positions 1 through 0 in 5.",
+    ),
+    (
+      "Drop[\"abc\",None]",
+      "Drop::drop: Cannot drop positions 1 through 0 in abc.",
+    ),
+    (
+      "Take[5,None]",
+      "Take::take: Cannot take positions 1 through 0 in 5.",
+    ),
+    (
+      "Take[\"abc\",1]",
+      "Take::take: Cannot take positions 1 through 1 in abc.",
+    ),
+    (
+      "LyapunovSolve[{1,2,3},x]",
+      "LyapunovSolve::matsq: Argument {1, 2, 3} at position 1 is not a nonempty square matrix.",
+    ),
+    (
+      "LyapunovSolve[5,{{1}}]",
+      "LyapunovSolve::matsq: Argument 5 at position 1 is not a nonempty square matrix.",
+    ),
+    (
+      "CompressedData[x,1]",
+      "CompressedData::string: String expected at position 1 in CompressedData[x, 1].",
+    ),
+    (
+      "CompressedData[\"a\",1]",
+      "CompressedData::corrupt: Compressed data \"a\" is corrupt and does not represent an expression.",
+    ),
+    (
+      "Simplify[{x,0,1},0]",
+      "Simplify::bass: 0 is not a well-formed assumption.",
+    ),
+    (
+      "FrobeniusNumber[y]",
+      "FrobeniusNumber::coef: The first argument y of FrobeniusNumber should be a nonempty list of positive integers.",
+    ),
+    (
+      "LatticeReduce[2]",
+      "LatticeReduce::matrix: Argument 2 at position 1 is not a nonempty rectangular matrix.",
+    ),
+    (
+      "SmoothKernelDistribution[g[x]]",
+      "SmoothKernelDistribution::invldd: The input data SmoothKernelDistribution[g[x]] should be a vector or a matrix of real numbers or a valid TemporalData object.",
+    ),
+    (
+      "EmpiricalDistribution[g[x]]",
+      "EmpiricalDistribution::invldgd: The input data EmpiricalDistribution[g[x]] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "DatePlus[I,1]",
+      "DatePlus::date: Expression I cannot be interpreted as a date specification.",
+    ),
+    (
+      "Drop[\"abc\",2]",
+      "Drop::drop: Cannot drop positions 1 through 2 in abc.",
+    ),
+    (
+      "Take[\"abc\",None]",
+      "Take::take: Cannot take positions 1 through 0 in abc.",
+    ),
+    (
+      "Drop[x,{1,2}]",
+      "Drop::drop: Cannot drop positions 1 through 2 in x.",
+    ),
+    (
+      "CompressedData[3,2]",
+      "CompressedData::string: String expected at position 1 in CompressedData[3, 2].",
+    ),
+    (
+      "TakeDrop[{1,2,3},{1,2,3,4}]",
+      "TakeDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in TakeDrop[{1, 2, 3}, {1, 2, 3, 4}].",
+    ),
+    (
+      "TakeDrop[{1,2,3},{x}]",
+      "TakeDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in TakeDrop[{1, 2, 3}, {x}].",
+    ),
+  ]);
+}
+
+#[test]
+fn polynomials_colors_and_permutations() {
+  check(&[
+    ("PolynomialQ[{a,b}]", "False"),
+    ("PolynomialQ[{a,b},a]", "False"),
+    ("PolynomialQ[x]", "True"),
+    ("PolynomialQ[x^2+1]", "True"),
+    ("PolynomialQ[x^2,x]", "True"),
+    ("PolynomialQ[\"a\"]", "True"),
+    ("PolynomialQ[\"a\",x]", "True"),
+    ("PolynomialQ[x->1,x]", "False"),
+    ("PolynomialQ[x->1]", "True"),
+    ("PolynomialQ[x==1,x]", "False"),
+    ("PolynomialQ[True,x]", "True"),
+    ("PolynomialQ[f[x],x]", "False"),
+    ("PolynomialQ[f[x]]", "True"),
+    ("PolynomialQ[Sin[x]]", "True"),
+    ("PolynomialQ[Sqrt[x]]", "True"),
+    ("PolynomialQ[1/x]", "False"),
+    ("PolynomialQ[x^n,x]", "False"),
+    ("PolynomialQ[x^a+y,{x,y}]", "False"),
+    ("PolynomialQ[Infinity,x]", "True"),
+    ("PolynomialQ[2.5]", "True"),
+    ("ExtendedGCD[3]", "{3, {1}}"),
+    ("ExtendedGCD[-3]", "{3, {-1}}"),
+    ("ExtendedGCD[0]", "{0, {0}}"),
+    ("ExtendedGCD[4,6]", "{2, {-1, 1}}"),
+    ("ExtendedGCD[4,6,9]", "{1, {4, -4, 1}}"),
+    ("ExtendedGCD[-4,6]", "{2, {1, 1}}"),
+    ("ExtendedGCD[0,0]", "{0, {0, 0}}"),
+    ("ExtendedGCD[{4,6},9]", "{{1, {-2, 1}}, {3, {-1, 1}}}"),
+    ("ExtendedGCD[]", "{0, {}}"),
+    ("ExtendedGCD[x]", "ExtendedGCD[x]"),
+    ("SurvivalFunction[3,x]", "SurvivalFunction[3, x]"),
+    ("SurvivalFunction[x,2]", "SurvivalFunction[x, 2]"),
+    (
+      "SurvivalFunction[NormalDistribution[],x]",
+      "Erfc[x/Sqrt[2]]/2",
+    ),
+    ("HazardFunction[3,x]", "HazardFunction[3, x]"),
+    (
+      "InverseSurvivalFunction[3,1/2]",
+      "InverseSurvivalFunction[3, 1/2]",
+    ),
+    ("CDF[3,x]", "CDF[3, x]"),
+    ("PDF[3,x]", "PDF[3, x]"),
+    ("SquareFreeQ[12,x]", "True"),
+    ("SquareFreeQ[x^2,{x,1}]", "False"),
+    ("SquareFreeQ[-1]", "True"),
+    ("SquareFreeQ[0]", "False"),
+    ("SquareFreeQ[1]", "True"),
+    ("SquareFreeQ[4,{}]", "SquareFreeQ[4, {}]"),
+    ("SquareFreeQ[1/4]", "False"),
+    ("SquareFreeQ[x^2 y,y]", "True"),
+    ("HornerForm[3]", "3"),
+    ("HornerForm[I]", "I"),
+    ("HornerForm[3,x]", "3"),
+    ("HornerForm[I,x]", "I"),
+    ("HornerForm[a,x,y]", "a"),
+    ("HornerForm[3,2]", "3"),
+    ("HornerForm[1/2,1/2,x]", "1/2"),
+    ("DifferenceDelta[5]", "5"),
+    ("DifferenceDelta[x]", "x"),
+    ("DifferenceDelta[f[x]]", "f[x]"),
+    ("DifferenceDelta[Infinity,x]", "0"),
+    ("DifferenceQuotient[5]", "5"),
+    ("DiscreteShift[5]", "5"),
+    ("DiscreteRatio[5]", "5"),
+    ("BesselK[1/2,x]", "Sqrt[Pi/2]/(E^x*Sqrt[x])"),
+    ("BesselK[2.,x]", "BesselK[2., x]"),
+    ("SphericalBesselJ[2.,x]", "SphericalBesselJ[2., x]"),
+    ("Root[x,1]", "0"),
+    ("Root[x^2-2,1]", "-Sqrt[2]"),
+    ("Root[f,1]", "0"),
+    ("GaussianWindow[3]", "0"),
+    ("GaussianWindow[1/4]", "E^(-25/72)"),
+    ("GaussianWindow[1/4,x]", "GaussianWindow[1/4, x]"),
+    ("GaussianWindow[x,1]", "GaussianWindow[x, 1]"),
+    ("GaussianWindow[\"a\",1]", "GaussianWindow[\"a\", 1]"),
+    ("HannWindow[3]", "0"),
+    ("HannWindow[3,1]", "0"),
+    ("KaiserWindow[-3]", "0"),
+    ("TukeyWindow[2,x]", "TukeyWindow[2, x]"),
+    ("CauchyWindow[2,x]", "0"),
+    ("PoissonWindow[2,x]", "0"),
+    ("DirichletWindow[2]", "0"),
+    ("BartlettWindow[2]", "0"),
+    ("BlackmanWindow[-2]", "0"),
+    ("ToeplitzMatrix[a,b]", "ToeplitzMatrix[a, b]"),
+    ("ToeplitzMatrix[a,2]", "ToeplitzMatrix[a, 2]"),
+    ("ToeplitzMatrix[a,{1,2}]", "ToeplitzMatrix[a, {1, 2}]"),
+    ("ToeplitzMatrix[\"a\",{1}]", "ToeplitzMatrix[\"a\", {1}]"),
+    ("CirclePoints[3,0]", "{}"),
+    ("CirclePoints[Infinity]", "CirclePoints[Infinity]"),
+    ("CirclePoints[x,2]", "{{x, 0}, {-x, 0}}"),
+    ("CirclePoints[0]", "{}"),
+    (
+      "CirclePoints[2.5]",
+      "{{0.9510565162951535, -0.3090169943749474}, {-0.587785252292473, 0.8090169943749475}}",
+    ),
+    ("LinearSolve[x]", "LinearSolve[x]"),
+    ("LinearSolve[\"a\"]", "LinearSolve[\"a\"]"),
+    (
+      "WeightedAdjacencyGraph[{{1,2}}]",
+      "WeightedAdjacencyGraph[{{1, 2}}]",
+    ),
+    ("Interpolation[{1,2,3,4,5}][2.5]", "2.5"),
+    ("PolynomialMod[{}]", "{}"),
+    (
+      "Lighter[{Red,1},Infinity]",
+      "Lighter[{RGBColor[1, 0, 0], 1}, Infinity]",
+    ),
+    ("Lighter[Red,x]", "Lighter[RGBColor[1, 0, 0], x]"),
+    ("Lighter[Red,2]", "RGBColor[1, 1, 1]"),
+    ("Permute[{a,b},{2,1}]", "{b, a}"),
+    ("Permute[{a,b,c},Cycles[{{1,3}}]]", "{c, b, a}"),
+    ("Permute[{},{}]", "{}"),
+    ("Permute[{a,b},3]", "Permute[{a, b}, 3]"),
+    ("CoefficientList[x^2,\"a\"]", "{x^2}"),
+    ("CoefficientList[5,x]", "{5}"),
+    ("CoefficientList[x,x+1]", "{x}"),
+    ("CoefficientList[f[y],f[y]]", "{0, 1}"),
+    ("CoefficientList[x,{}]", "x"),
+    ("Region[f]", "Region[f]"),
+    ("Hyperplane[{{1,2},{3,4}}]", "Hyperplane[{{1, 2}, {3, 4}}]"),
+    ("Hyperplane[{1,2}]", "Hyperplane[{1, 2}, 0]"),
+    ("Hyperplane[3]", "Hyperplane[3]"),
+    ("Lighter[Red,-1]", "RGBColor[1, 0, 0]"),
+    ("Lighter[Blue,3/2]", "RGBColor[1, 1, 1]"),
+    ("Darker[Red,2]", "RGBColor[0, 0, 0]"),
+    ("Darker[Red,-1]", "RGBColor[1, 0, 0]"),
+    ("Darker[Gray,3/2]", "RGBColor[0, 0, 0]"),
+    ("Lighter[GrayLevel[0.5],2]", "RGBColor[1, 1, 1]"),
+    ("ExtendedGCD[\"a\"]", "ExtendedGCD[\"a\"]"),
+    ("ExtendedGCD[\"a\",2]", "ExtendedGCD[\"a\", 2]"),
+    ("ExtendedGCD[{4,6}]", "{{4, {1}}, {6, {1}}}"),
+    ("ExtendedGCD[I]", "{1, {-I}}"),
+    (
+      "ExtendedGCD[10^30]",
+      "{1000000000000000000000000000000, {1}}",
+    ),
+    ("CirclePoints[{1,2},3,0]", "{}"),
+    ("CirclePoints[{1,2},0]", "{}"),
+    ("CirclePoints[x,0]", "{}"),
+    ("DifferenceDelta[{a,b}]", "{a, b}"),
+    ("DifferenceDelta[Infinity,n]", "0"),
+    ("DifferenceDelta[Infinity,{n,2}]", "0"),
+    ("DifferenceDelta[ComplexInfinity,n]", "0"),
+    ("DifferenceDelta[Indeterminate,n]", "0"),
+    ("DiscreteShift[f[x]]", "f[x]"),
+    ("DiscreteRatio[f[x]]", "f[x]"),
+    ("DiscreteRatio[Infinity,n]", "1"),
+    ("DifferenceQuotient[f[x]]", "f[x]"),
+    ("CoefficientList[x^2+1,\"a\"]", "{1 + x^2}"),
+    ("CoefficientList[a+x,2 x]", "{a + x}"),
+    ("CoefficientList[x^2 y,x y]", "{x^2*y}"),
+    ("CoefficientList[(x+1)^2+3,x+1]", "{4 + 2*x + x^2}"),
+    ("CoefficientList[Sin[x]^2+Sin[x],Sin[x]]", "{0, 1, 1}"),
+    ("CoefficientList[Sqrt[x],x]", "{Sqrt[x]}"),
+    ("CoefficientList[x^a,x]", "{x^a}"),
+    ("CoefficientList[{x,x^2},x]", "{{0, 1}, {0, 0, 1}}"),
+    ("CoefficientList[x+y,{x,y+1}]", "{{y}, {1}}"),
+    ("CoefficientList[x^2,x^2]", "{0, 1}"),
+    ("CoefficientList[x^4+x^2,x^2]", "{0, 1, 1}"),
+    ("CoefficientList[0,x]", "{}"),
+    ("CoefficientList[0,{x,y}]", "{}"),
+    ("CoefficientList[0,{}]", "0"),
+    ("CoefficientList[\"a\",x]", "{\"a\"}"),
+    ("PolynomialQ[x^(1/3)]", "True"),
+    ("PolynomialQ[x^a]", "True"),
+    ("PolynomialQ[{1,2}]", "False"),
+    ("PolynomialQ[{x},x]", "False"),
+    ("PolynomialQ[x==1]", "True"),
+    ("PolynomialQ[x+Sin[x]]", "True"),
+    ("PolynomialQ[f[x]+x]", "True"),
+    ("PolynomialQ[1/x+1]", "False"),
+    ("PolynomialQ[1/f[x]]", "False"),
+    ("PolynomialQ[Exp[x]]", "True"),
+    ("PolynomialQ[2^x]", "True"),
+    ("PolynomialQ[x&]", "True"),
+    ("PolynomialQ[!x]", "True"),
+    ("PolynomialQ[Infinity]", "True"),
+    ("PolynomialQ[Indeterminate]", "False"),
+    ("PolynomialQ[x&&y]", "True"),
+    ("PolynomialQ[x+{1,2}]", "False"),
+    ("PolynomialQ[Sqrt[x]+y,{x,y}]", "False"),
+    ("PolynomialQ[Sqrt[x]+y,y]", "True"),
+    ("PolynomialQ[Sqrt[x]/y]", "False"),
+    ("PolynomialQ[f[1/x]]", "True"),
+    ("PolynomialQ[Sin[1/x]]", "True"),
+    ("Permute[{a,b},{1}]", "{a, b}"),
+    ("Permute[{a,b,c},{2,1}]", "{b, a, c}"),
+    ("Permute[{a,b},{1,2,3}]", "{a, b}"),
+    ("Permute[{a,b},x]", "Permute[{a, b}, x]"),
+    ("Permute[{a,b},\"a\"]", "Permute[{a, b}, \"a\"]"),
+    ("Permute[{},{1}]", "{}"),
+    ("HornerForm[1/2,3]", "1/2"),
+    ("HornerForm[2.5,3]", "2.5"),
+    ("HornerForm[\"a\",3]", "\"a\""),
+    ("HornerForm[x,3]", "x"),
+    ("HornerForm[x^2,x,3]", "x^2"),
+    ("HornerForm[Pi,2]", "Pi"),
+    ("Root[x^3-x-1,1]", "Root[-1 - #1 + #1^3 & , 1, 0]"),
+    ("Root[x^3-x-1,x,1]", "Root[-1 - #1 + #1^3 & , 1, 0]"),
+    ("Root[\"a\",1]", "0"),
+    ("Root[Sin[x],1]", "0"),
+    ("Hyperplane[{0,0}]", "Hyperplane[{0, 0}]"),
+    ("Hyperplane[{a,b}]", "Hyperplane[{a, b}, 0]"),
+    ("Hyperplane[{1.5,2}]", "Hyperplane[{1.5, 2}, 0]"),
+    ("Hyperplane[{}]", "Hyperplane[{}]"),
+    ("Hyperplane[x]", "Hyperplane[x]"),
+    ("Hyperplane[{1,2},3]", "Hyperplane[{1, 2}, 3]"),
+    ("Hyperplane[{1,2},{3,4}]", "Hyperplane[{1, 2}, {3, 4}]"),
+    ("Hyperplane[\"a\"]", "Hyperplane[\"a\"]"),
+    ("PolynomialMod[{{}}]", "{{}}"),
+    ("PolynomialMod[{x},3]", "{x}"),
+    ("SurvivalFunction[\"a\",1]", "SurvivalFunction[\"a\", 1]"),
+    ("SurvivalFunction[f[1],x]", "SurvivalFunction[f[1], x]"),
+    ("SurvivalFunction[{1,2},x]", "SurvivalFunction[{1, 2}, x]"),
+    ("HazardFunction[x,2]", "HazardFunction[x, 2]"),
+    ("HazardFunction[f[1],2]", "HazardFunction[f[1], 2]"),
+    ("InverseCDF[3,1/2]", "InverseCDF[3, 1/2]"),
+    (
+      "Interpolation[{1,2,4,8},InterpolationOrder->2][5/2]",
+      "11/4",
+    ),
+    ("Interpolation[{1,4,9,16}][5/2]", "25/4"),
+    (
+      "Interpolation[{a,b,c},InterpolationOrder->1][3/2]",
+      "(a - b)/2 + b",
+    ),
+    ("PolynomialQ[1/Sqrt[x]]", "False"),
+    ("PolynomialQ[2^(-x)]", "False"),
+    ("PolynomialQ[1/Pi]", "False"),
+    ("PolynomialQ[Pi^(-2)]", "False"),
+    ("PolynomialQ[1/(1+Sqrt[2])]", "True"),
+    ("PolynomialQ[x^(-a)]", "False"),
+    ("PolynomialQ[f[{1}]]", "True"),
+    ("PolynomialQ[1/2^x]", "False"),
+    ("PolynomialQ[a/2]", "True"),
+    ("PolynomialQ[x/Pi]", "False"),
+    ("PolynomialQ[ComplexInfinity]", "True"),
+    ("PolynomialQ[1/E]", "False"),
+    ("PolynomialQ[Exp[-x]]", "False"),
+    ("PolynomialQ[(x+1/x)^2]", "False"),
+    ("PolynomialQ[x^(1/y)]", "True"),
+    ("PolynomialQ[x^2.5]", "True"),
+    ("PolynomialQ[x^(-2.5)]", "False"),
+    ("PolynomialQ[{}]", "False"),
+    ("PolynomialQ[{x}^2]", "False"),
+    ("PolynomialQ[Sin[2]^(-1)]", "True"),
+    ("PolynomialQ[x[1]/x[2]]", "False"),
+    ("PolynomialQ[\"a\"/\"b\"]", "False"),
+    ("PolynomialQ[I/x]", "False"),
+    ("PolynomialQ[1/I]", "True"),
+    ("PolynomialQ[1/(2^x+1)]", "False"),
+    ("CoefficientList[0,{x}]", "{}"),
+    ("CoefficientList[1,{x,y}]", "{{1}}"),
+    ("CoefficientList[1,{}]", "1"),
+    ("CoefficientList[a+b,f[x]]", "{a + b}"),
+    ("CoefficientList[a+b x^2+x^4,x^2]", "{a, b, 1}"),
+    ("CoefficientList[2^x+4^x,2^x]", "{0, 1, 1}"),
+    ("CoefficientList[Exp[x]+Exp[2x],Exp[x]]", "{0, 1, 1}"),
+    ("CoefficientList[Sqrt[x]+x,Sqrt[x]]", "{0, 1, 1}"),
+    ("CoefficientList[1/x+1,1/x]", "{1, 1}"),
+    ("CoefficientList[a+b x,\"x\"]", "{a + b*x}"),
+    ("CoefficientList[\"x\"+1,\"x\"]", "{1, 1}"),
+    ("CoefficientList[x,True]", "{x}"),
+    ("CoefficientList[x,Pi]", "{x}"),
+    ("CoefficientList[Pi+Pi^2,Pi]", "{0, 1, 1}"),
+    ("CoefficientList[x,x==1]", "{x}"),
+    ("CoefficientList[x y,{x y,x}]", "{{0, y}}"),
+    ("CoefficientList[x,Infinity]", "{x}"),
+    ("ExtendedGCD[4+2I,6]", "{2, {1 + I, -I}}"),
+    ("ExtendedGCD[4+2I]", "{4 + 2*I, {1}}"),
+    ("ExtendedGCD[-1-I]", "{1 + I, {-1}}"),
+    ("ExtendedGCD[-2I]", "{2, {I}}"),
+    ("ExtendedGCD[Pi]", "ExtendedGCD[Pi]"),
+    ("ExtendedGCD[Pi,2]", "ExtendedGCD[Pi, 2]"),
+    ("ExtendedGCD[True,2]", "ExtendedGCD[True, 2]"),
+    ("Permute[{a,b,c},{1}]", "{a, b, c}"),
+    ("Permute[{a,b,c},{3,1,2}]", "{b, c, a}"),
+    ("Permute[{a,b,c},{}]", "{a, b, c}"),
+    ("Permute[a+b,{2,1}]", "a + b"),
+    ("Permute[{a,b},5]", "Permute[{a, b}, 5]"),
+    (
+      "Permute[{a,b},Cycles[{{1,x}}]]",
+      "Permute[{a, b}, Cycles[{{1, x}}]]",
+    ),
+    ("Permute[{a,b},Cycles[x]]", "Permute[{a, b}, Cycles[x]]"),
+    ("Permute[\"ab\",{2,1}]", "Permute[\"ab\", {2, 1}]"),
+    ("Permute[3,Cycles[{{1,2}}]]", "Permute[3, Cycles[{{1, 2}}]]"),
+    ("DifferenceDelta[f[Infinity],x]", "0"),
+    ("DifferenceDelta[x+Infinity,x]", "0"),
+    ("DifferenceDelta[-Infinity,x]", "0"),
+    ("DifferenceDelta[Infinity a,x]", "0"),
+    ("DifferenceQuotient[Infinity,{x,h}]", "0"),
+    ("DiscreteRatio[0,n]", "1"),
+    ("DiscreteRatio[ComplexInfinity,n]", "1"),
+    ("DiscreteRatio[5,n]", "1"),
+    ("Darker[Red,x]", "Darker[RGBColor[1, 0, 0], x]"),
+    (
+      "Darker[Red,Infinity]",
+      "Darker[RGBColor[1, 0, 0], Infinity]",
+    ),
+    ("Lighter[Red,1/2]", "RGBColor[1, 1/2, 1/2]"),
+    ("Lighter[Red,1]", "RGBColor[1, 1, 1]"),
+    ("Lighter[Red,0]", "RGBColor[1, 0, 0]"),
+    ("Darker[Red,1]", "RGBColor[0, 0, 0]"),
+    ("Darker[Red,0]", "RGBColor[1, 0, 0]"),
+    ("Lighter[Red,Pi]", "RGBColor[1, 1, 1]"),
+    ("Lighter[Red,Pi/4]", "RGBColor[1, Pi/4, Pi/4]"),
+    (
+      "Lighter[Red,-Infinity]",
+      "Lighter[RGBColor[1, 0, 0], -Infinity]",
+    ),
+    ("Darker[RGBColor[1,0,0,1/2],3]", "RGBColor[0, 0, 0, 1/2]"),
+    ("Darker[Hue[0.3],2]", "RGBColor[0, 0, 0]"),
+    ("Darker[CMYKColor[1,0,0,0],2]", "RGBColor[0, 0, 0]"),
+    ("Root[f[x],1]", "0"),
+    ("Root[f[x]^2-2,1]", "-Sqrt[2]"),
+    ("Root[True,1]", "0"),
+    ("Root[Pi,1]", "Root[Pi, 1]"),
+    ("Root[Cos[x],1]", "0"),
+    ("Root[Log[x]-1,1]", "1"),
+    (
+      "Lighter[RGBColor[0.12345,0.2,1/7]]",
+      "RGBColor[0.4156333333333333, 0.4666666666666667, 3/7]",
+    ),
+    (
+      "Lighter[RGBColor[0.12345,0.2,1/7],0.3]",
+      "RGBColor[0.38641499999999995, 0.44, 0.4]",
+    ),
+    (
+      "Darker[RGBColor[0.12345,0.2,1/7]]",
+      "RGBColor[0.08230000000000001, 0.13333333333333336, 2/21]",
+    ),
+    (
+      "Darker[RGBColor[0.12345,0.2,1/7],1/4]",
+      "RGBColor[0.0925875, 0.15000000000000002, 3/28]",
+    ),
+    (
+      "Lighter[Hue[0.3]]",
+      "RGBColor[0.4666666666666668, 1., 0.3333333333333333]",
+    ),
+    (
+      "Darker[Hue[0.3],1/2]",
+      "RGBColor[0.10000000000000009, 0.5, 0.]",
+    ),
+    (
+      "Lighter[CMYKColor[0.1,0.2,0.3,0.4]]",
+      "RGBColor[0.6933333333333334, 0.6533333333333333, 0.6133333333333333]",
+    ),
+    (
+      "Darker[CMYKColor[1,0,0,0]]",
+      "RGBColor[0., 0.6666666666666667, 0.6666666666666667]",
+    ),
+    (
+      "Lighter[GrayLevel[0.3]]",
+      "RGBColor[0.5333333333333333, 0.5333333333333333, 0.5333333333333333]",
+    ),
+    (
+      "Lighter[GrayLevel[1/3]]",
+      "RGBColor[0.5555555555555556, 0.5555555555555556, 0.5555555555555556]",
+    ),
+    ("Darker[GrayLevel[0.3,0.5]]", "RGBColor[0.2, 0.2, 0.2, 0.5]"),
+    (
+      "Lighter[GrayLevel[1/3,1/2],1/2]",
+      "RGBColor[0.6666666666666667, 0.6666666666666667, 0.6666666666666667, 1/2]",
+    ),
+    ("Lighter[RGBColor[1,0,0,1/2]]", "RGBColor[1, 1/3, 1/3, 1/2]"),
+    (
+      "Darker[RGBColor[1,0,0,0.3],0.2]",
+      "RGBColor[0.8, 0., 0., 0.3]",
+    ),
+    ("Lighter[Orange,1/4]", "RGBColor[1, 0.625, 1/4]"),
+    ("Darker[Orange]", "RGBColor[2/3, 0.33333333333333337, 0]"),
+    (
+      "Lighter[Brown]",
+      "RGBColor[0.7333333333333333, 0.6, 0.4666666666666667]",
+    ),
+    ("Darker[Pink,0.4]", "RGBColor[0.6, 0.3, 0.3]"),
+    (
+      "Lighter[{Red,Blue}]",
+      "{RGBColor[1, 1/3, 1/3], RGBColor[1/3, 1/3, 1]}",
+    ),
+    ("Lighter[White]", "RGBColor[1., 1., 1.]"),
+    ("Darker[Black]", "RGBColor[0., 0., 0.]"),
+    (
+      "Darker[Hue[1/3,1/2,1/2]]",
+      "RGBColor[0.16666666666666669, 0.33333333333333337, 0.16666666666666669]",
+    ),
+    (
+      "Lighter[Hue[0.6,0.5,0.7,0.4]]",
+      "RGBColor[0.5666666666666667, 0.66, 0.7999999999999999, 0.4]",
+    ),
+    (
+      "Blend[{RGBColor[0.12345,0.2,1/7],RGBColor[1,1,1]},1/3]",
+      "RGBColor[0.4156333333333333, 0.4666666666666667, 3/7]",
+    ),
+    (
+      "Blend[{Hue[0.3],RGBColor[0,0,0]},1/2]",
+      "RGBColor[0.10000000000000009, 0.5, 0.]",
+    ),
+    ("Darker[Red,Pi/4]", "RGBColor[1 - Pi/4, 0, 0]"),
+    ("Darker[Red,Sqrt[2]/2]", "RGBColor[1 - 1/Sqrt[2], 0, 0]"),
+    ("Lighter[Opacity[0.5,Red]]", "RGBColor[1, 1/3, 1/3, 0.5]"),
+    ("ExtendedGCD[7+3I,5]", "{1, {-1 - I, 1 + 2*I}}"),
+    ("ExtendedGCD[5,7+3I]", "{1, {1 + 2*I, -1 - I}}"),
+    ("ExtendedGCD[11+7I,4-9I]", "{1, {-3 + 5*I, 6 + 5*I}}"),
+    ("ExtendedGCD[4-9I,11+7I]", "{1, {6 + 5*I, -3 + 5*I}}"),
+    ("ExtendedGCD[3+4I,12+5I]", "{1, {-7 - 2*I, 2 + 2*I}}"),
+    ("ExtendedGCD[10+15I,20-5I]", "{5, {-2 - I, 2*I}}"),
+    ("ExtendedGCD[1+I,1-I]", "{1 + I, {0, I}}"),
+    ("ExtendedGCD[2+I,3+I,5I]", "{1, {-1, 1, 0}}"),
+    ("ExtendedGCD[100+37I,45-81I]", "{1, {23 + 22*I, 21 - 30*I}}"),
+    ("ExtendedGCD[45-81I,100+37I]", "{1, {21 - 30*I, 23 + 22*I}}"),
+    ("ExtendedGCD[6I,4]", "{2, {I, 2}}"),
+    ("ExtendedGCD[4,6I]", "{2, {2, I}}"),
+    ("ExtendedGCD[0,I]", "{1, {0, -I}}"),
+    ("ExtendedGCD[I,0]", "{1, {-I, 0}}"),
+    ("ExtendedGCD[0,3+I]", "{3 + I, {0, 1}}"),
+    ("ExtendedGCD[13,2+3I]", "{2 + 3*I, {0, 1}}"),
+    ("ExtendedGCD[-7+2I,9-I]", "{1, {-3 + 2*I, -2 + 2*I}}"),
+    (
+      "Blend[{RGBColor[0.12345,0.2,1/7],RGBColor[0,0,0]},1/3]",
+      "RGBColor[0.08230000000000001, 0.13333333333333336, 2/21]",
+    ),
+    (
+      "Blend[{RGBColor[0.2,0.7,0.9],RGBColor[0.1,0.3,0.4]},1/3]",
+      "RGBColor[0.16666666666666669, 0.5666666666666667, 0.7333333333333334]",
+    ),
+    (
+      "Blend[{RGBColor[0.2,0.7,0.9],RGBColor[0.1,0.3,0.4]},2/7]",
+      "RGBColor[0.17142857142857143, 0.5857142857142856, 0.7571428571428571]",
+    ),
+    (
+      "Darker[RGBColor[0.2,0.7,0.9],1/3]",
+      "RGBColor[0.13333333333333336, 0.4666666666666667, 0.6000000000000001]",
+    ),
+    (
+      "Darker[RGBColor[0.2,0.7,0.9],2/7]",
+      "RGBColor[0.14285714285714288, 0.5, 0.6428571428571429]",
+    ),
+    (
+      "Darker[RGBColor[0.21,0.77,0.93]]",
+      "RGBColor[0.14, 0.5133333333333334, 0.6200000000000001]",
+    ),
+    (
+      "Darker[RGBColor[0.21,0.77,0.93],2/7]",
+      "RGBColor[0.15, 0.55, 0.6642857142857144]",
+    ),
+    (
+      "Lighter[RGBColor[0.21,0.77,0.93]]",
+      "RGBColor[0.4733333333333333, 0.8466666666666667, 0.9533333333333334]",
+    ),
+    (
+      "Lighter[RGBColor[0.21,0.77,0.93],2/7]",
+      "RGBColor[0.4357142857142857, 0.8357142857142857, 0.9500000000000001]",
+    ),
+    (
+      "Lighter[RGBColor[0.21,0.77,0.93],0.35]",
+      "RGBColor[0.4865, 0.8505, 0.9545]",
+    ),
+    (
+      "Darker[RGBColor[0.21,0.77,0.93],0.35]",
+      "RGBColor[0.1365, 0.5005000000000001, 0.6045]",
+    ),
+    (
+      "Blend[{RGBColor[0.21,0.77,0.93],RGBColor[0,0,0]},2/7]",
+      "RGBColor[0.15, 0.55, 0.6642857142857144]",
+    ),
+    (
+      "Blend[{RGBColor[0.21,0.77,0.93],RGBColor[0,0,0]},0.35]",
+      "RGBColor[0.1365, 0.5005000000000001, 0.6045]",
+    ),
+    (
+      "Blend[{RGBColor[0.21,0.77,0.93],RGBColor[0,0,0]}]",
+      "RGBColor[0.105, 0.385, 0.465]",
+    ),
+    ("Blend[{Red,Blue},0.3]", "RGBColor[0.7, 0., 0.3]"),
+    ("Blend[{Red,Green,Blue},1/3]", "RGBColor[1/3, 2/3, 0]"),
+    (
+      "Blend[{RGBColor[0.2,0.7,0.9],RGBColor[0.1,0.3,0.4],RGBColor[0.5,0.6,0.7]},0.3]",
+      "RGBColor[0.14, 0.45999999999999996, 0.6000000000000001]",
+    ),
+    ("Lighter[Red,0.]", "RGBColor[1., 0., 0.]"),
+    ("Lighter[Red,1.]", "RGBColor[1., 1., 1.]"),
+    ("Lighter[Red,1.5]", "RGBColor[1, 1, 1]"),
+    ("Darker[Red,-0.5]", "RGBColor[1, 0, 0]"),
+    ("PolynomialQ[1/(1+Pi)]", "False"),
+    ("PolynomialQ[1/Sqrt[Pi]]", "False"),
+    ("PolynomialQ[1/Log[2]]", "False"),
+    ("PolynomialQ[1/EulerGamma]", "False"),
+    ("PolynomialQ[1/(x+Pi)]", "False"),
+    ("PolynomialQ[1/(2 Pi)]", "False"),
+    ("PolynomialQ[1/Sqrt[2]]", "True"),
+    ("PolynomialQ[Pi^(-1/2)]", "False"),
+    ("PolynomialQ[2^(-1/2)]", "True"),
+    ("PolynomialQ[(1+Sqrt[2])^(-2)]", "True"),
+    ("PolynomialQ[x/Sqrt[2]]", "True"),
+    ("PolynomialQ[1/Pi,x]", "True"),
+    ("DiscreteRatio[a,n]", "1"),
+    ("DiscreteRatio[0,{n,2}]", "1"),
+    ("DiscreteShift[x,3]", "DiscreteShift[x, 3]"),
+    (
+      "DifferenceQuotient[x,{3,h}]",
+      "DifferenceQuotient[x, {3, h}]",
+    ),
+    ("DifferenceQuotient[5,x]", "DifferenceQuotient[5, x]"),
+    ("LinearSolve[f[1]]", "LinearSolve[f[1]]"),
+    ("Mod[{}]", "{}"),
+    ("Cycles[x]", "Cycles[x]"),
+    ("Cycles[{{1,x}}]", "Cycles[{{1, x}}]"),
+    ("Cycles[{{3,1,2},{5,4}}]", "Cycles[{{1, 2, 3}, {4, 5}}]"),
+    ("Cycles[{{1}}]", "Cycles[{}]"),
+    ("Cycles[{{}}]", "Cycles[{}]"),
+    ("Cycles[{}]", "Cycles[{}]"),
+    ("Cycles[5]", "Cycles[5]"),
+    ("Lighter[1,Infinity]", "Lighter[1, Infinity]"),
+    ("Lighter[\"a\",Infinity]", "Lighter[\"a\", Infinity]"),
+    ("Lighter[Red,\"a\"]", "Lighter[RGBColor[1, 0, 0], \"a\"]"),
+    ("Permute[Plus[a,b,c],{2,3,1}]", "a + b + c"),
+    ("Permute[g[a,b,c],{2,3,1}]", "g[c, a, b]"),
+  ]);
+}
+
+#[test]
+fn messages_for_permutations_and_variables() {
+  check_messages(&[
+    (
+      "ExtendedGCD[2.5]",
+      "ExtendedGCD::exact: Argument 2.5 in ExtendedGCD[2.5] is not an exact number.",
+    ),
+    (
+      "SquareFreeQ[5,1]",
+      "SquareFreeQ::nonopt: Options expected (instead of 1) beyond position 1 in SquareFreeQ[5, 1]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "DifferenceDelta[]",
+      "DifferenceDelta::argm: DifferenceDelta called with 0 arguments; 1 or more arguments are expected.",
+    ),
+    (
+      "Root[x,3]",
+      "Root::deg: x has fewer than 3 root(s) as a polynomial in x.",
+    ),
+    (
+      "Root[a x+1,1]",
+      "Root::nup: 1 + a x is not a univariate polynomial.",
+    ),
+    ("Root[5,1]", "Root::nup: 5 is not a univariate polynomial."),
+    (
+      "ToeplitzMatrix[{1,2},2]",
+      "ToeplitzMatrix::vector: Argument 2 at position 2 is not a nonempty vector.",
+    ),
+    (
+      "CirclePoints[-1]",
+      "CirclePoints::noneg: Argument -1 should be a real non-negative number.",
+    ),
+    (
+      "LinearSolve[3]",
+      "LinearSolve::matrix: Argument 3 at position 1 is not a nonempty rectangular matrix.",
+    ),
+    (
+      "LinearSolve[{1,2}]",
+      "LinearSolve::matrix: Argument {1, 2} at position 1 is not a nonempty rectangular matrix.",
+    ),
+    (
+      "WeightedAdjacencyGraph[{}]",
+      "WeightedAdjacencyGraph::matsq: Argument {} at position 1 is not a nonempty square matrix.",
+    ),
+    (
+      "WeightedAdjacencyGraph[{1,2}]",
+      "WeightedAdjacencyGraph::matsq: Argument {1, 2} at position 1 is not a nonempty square matrix.",
+    ),
+    (
+      "PolynomialMod[3]",
+      "PolynomialMod::argr: PolynomialMod called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "PolynomialMod[]",
+      "PolynomialMod::argrx: PolynomialMod called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "Lighter[1]",
+      "Lighter::arg: 1 should be a valid color directive, an image, a video or a list of them.",
+    ),
+    (
+      "Lighter[\"a\",1/2]",
+      "Lighter::arg: a should be a valid color directive, an image, a video or a list of them.",
+    ),
+    (
+      "Permute[{a,b},{{1,2}}]",
+      "Permute::perm: {{1, 2}} is not a valid permutation.",
+    ),
+    (
+      "Permute[{a,b},{1,1}]",
+      "Permute::permlist: Invalid permutation list {1, 1}.",
+    ),
+    (
+      "Permute[x,{1}]",
+      "Permute::normal: Nonatomic expression expected at position 1 in Permute[x, {1}].",
+    ),
+    (
+      "CoefficientList[x,0]",
+      "CoefficientList::ivar: 0 is not a valid variable.",
+    ),
+    (
+      "CoefficientList[x+y,{x,1}]",
+      "CoefficientList::ivar: 1 is not a valid variable.",
+    ),
+    (
+      "RegionUnion[1,Disk[]]",
+      "RegionUnion::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "ExtendedGCD[4,2.5]",
+      "ExtendedGCD::exact: Argument 2.5 in ExtendedGCD[4, 2.5] is not an exact number.",
+    ),
+    (
+      "CirclePoints[-2]",
+      "CirclePoints::noneg: Argument -2 should be a real non-negative number.",
+    ),
+    (
+      "CoefficientList[x,1]",
+      "CoefficientList::ivar: 1 is not a valid variable.",
+    ),
+    (
+      "Permute[{a,b},{1,3}]",
+      "Permute::permlist: Invalid permutation list {1, 3}.",
+    ),
+    (
+      "Permute[{a,b},{0,1}]",
+      "Permute::permlist: Invalid permutation list {0, 1}.",
+    ),
+    (
+      "Permute[{a,b},{x,1}]",
+      "Permute::perm: {x, 1} is not a valid permutation.",
+    ),
+    (
+      "Permute[{a,b},{1.,2}]",
+      "Permute::perm: {1., 2} is not a valid permutation.",
+    ),
+    (
+      "Permute[{a,b},Cycles[{{1,5}}]]",
+      "Permute::lowlen: Required length 2 is smaller than maximum 5 of support of Cycles[{{1, 5}}].",
+    ),
+    (
+      "Permute[{a,b},Cycles[{{1,1}}]]",
+      "Cycles::reppoint: Cycles[{{1, 1}}] contains repeated integers.",
+    ),
+    (
+      "Permute[5,{1}]",
+      "Permute::normal: Nonatomic expression expected at position 1 in Permute[5, {1}].",
+    ),
+    (
+      "HornerForm[{1,2},x]",
+      "HornerForm::poly: {1, 2} is not a polynomial.",
+    ),
+    ("Root[x^2-2,0]", "Root::rnum: 0 is not a valid root number."),
+    (
+      "Root[x^2-2,-1]",
+      "Root::rnum: -1 is not a valid root number.",
+    ),
+    (
+      "Root[a+b,1]",
+      "Root::nup: a + b is not a univariate polynomial.",
+    ),
+    (
+      "Root[{1,2},1]",
+      "Root::plst: {1, 2} is not a pair of nonempty lists of equal length.",
+    ),
+    ("Root[2,2]", "Root::nup: 2 is not a univariate polynomial."),
+    (
+      "PolynomialMod[{3}]",
+      "PolynomialMod::argr: PolynomialMod called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "PolynomialMod[x]",
+      "PolynomialMod::argr: PolynomialMod called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "WeightedAdjacencyGraph[{{}}]",
+      "WeightedAdjacencyGraph::matsq: Argument {{}} at position 1 is not a nonempty square matrix.",
+    ),
+    (
+      "WeightedAdjacencyGraph[{{1,2},{3}}]",
+      "WeightedAdjacencyGraph::matsq: Argument {{1, 2}, {3}} at position 1 is not a nonempty square matrix.",
+    ),
+    (
+      "WeightedAdjacencyGraph[\"a\"]",
+      "WeightedAdjacencyGraph::matsq: Argument a at position 1 is not a nonempty square matrix.",
+    ),
+    (
+      "CoefficientList[x,I]",
+      "CoefficientList::ivar: I is not a valid variable.",
+    ),
+    (
+      "ExtendedGCD[x,2.5]",
+      "ExtendedGCD::exact: Argument 2.5 in ExtendedGCD[x, 2.5] is not an exact number.",
+    ),
+    (
+      "ExtendedGCD[2.5,x]",
+      "ExtendedGCD::exact: Argument 2.5 in ExtendedGCD[2.5, x] is not an exact number.",
+    ),
+    (
+      "Permute[{a,b},{3,2,1}]",
+      "Permute::lowlen: Required length 2 is smaller than maximum 3 of support of {3, 2, 1}.",
+    ),
+    (
+      "Permute[{a,b},{1,3,2}]",
+      "Permute::lowlen: Required length 2 is smaller than maximum 3 of support of {1, 3, 2}.",
+    ),
+    (
+      "Permute[x,{1.}]",
+      "Permute::normal: Nonatomic expression expected at position 1 in Permute[x, {1.}].",
+    ),
+    (
+      "Permute[{a,b},Cycles[{{0,1}}]]",
+      "Cycles::pospoint: Cycles[{{0, 1}}] contains integers that are not positive.",
+    ),
+    (
+      "Permute[{a,b},Cycles[{1,2}]]",
+      "Cycles::intpoint: Cycles[{1, 2}] is expected to contain a list of lists of integers.",
+    ),
+    (
+      "Root[x y,1]",
+      "Root::nup: x y is not a univariate polynomial.",
+    ),
+    (
+      "Root[{1,2},3]",
+      "Root::plst: {1, 2} is not a pair of nonempty lists of equal length.",
+    ),
+    (
+      "Blend[{Red,White},x]",
+      "Blend::argl: x should be a real number or a list of non-negative numbers that has the same length as {RGBColor[1, 0, 0], GrayLevel[1]}.",
+    ),
+    (
+      "Lighter[Directive[Red,Blue]]",
+      "Lighter::arg: Directive[RGBColor[1, 0, 0], RGBColor[0, 0, 1]] should be a valid color directive, an image, a video or a list of them.",
+    ),
+    (
+      "LinearSolve[{}]",
+      "LinearSolve::matrix: Argument {} at position 1 is not a nonempty rectangular matrix.",
+    ),
+    (
+      "LinearSolve[{{1,2},{3}}]",
+      "LinearSolve::matrix: Argument {{1, 2}, {3}} at position 1 is not a nonempty rectangular matrix.",
+    ),
+    (
+      "StringLength[{\"a\"},2]",
+      "StringLength::argx: StringLength called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "Cycles[{{1,1}}]",
+      "Cycles::reppoint: Cycles[{{1, 1}}] contains repeated integers.",
+    ),
+    (
+      "Cycles[{{0,1}}]",
+      "Cycles::pospoint: Cycles[{{0, 1}}] contains integers that are not positive.",
+    ),
+    (
+      "Cycles[{1,2}]",
+      "Cycles::intpoint: Cycles[{1, 2}] is expected to contain a list of lists of integers.",
+    ),
+    (
+      "Cycles[{{1,2},{2,3}}]",
+      "Cycles::reppoint: Cycles[{{1, 2}, {2, 3}}] contains repeated integers.",
+    ),
+    (
+      "Cycles[{{1.,2}}]",
+      "Cycles::intpoint: Cycles[{{1., 2}}] is expected to contain a list of lists of integers.",
+    ),
+    (
+      "Cycles[1,2]",
+      "Cycles::argx: Cycles called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "Cycles[]",
+      "Cycles::argx: Cycles called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "Cycles[{{-1,2}}]",
+      "Cycles::pospoint: Cycles[{{-1, 2}}] contains integers that are not positive.",
+    ),
+    (
+      "Lighter[{1},2]",
+      "Lighter::arg: {1} should be a valid color directive, an image, a video or a list of them.",
+    ),
+    (
+      "Lighter[{1}]",
+      "Lighter::arg: {1} should be a valid color directive, an image, a video or a list of them.",
+    ),
+    (
+      "PermutationOrder[Cycles[{{1,1}}]]",
+      "Cycles::reppoint: Cycles[{{1, 1}}] contains repeated integers.",
+    ),
+  ]);
+}
+
+#[test]
+fn root_sums_and_orders_of_powers() {
+  check(&[
+    ("DuplicateFreeQ[f[1,1]]", "False"),
+    ("DuplicateFreeQ[a+b]", "True"),
+    ("Split[f[1,1,2]]", "f[f[1, 1], f[2]]"),
+    ("Length[Infinity]", "1"),
+    ("Head[Infinity]", "DirectedInfinity"),
+    ("Reverse[Infinity]", "Infinity"),
+    ("First[Infinity]", "1"),
+    ("Rest[Infinity]", "ComplexInfinity"),
+    ("Sort[Infinity]", "Infinity"),
+    ("Union[Infinity]", "Infinity"),
+    ("RotateLeft[Infinity]", "Infinity"),
+    ("Select[Infinity,True&]", "Infinity"),
+    ("Apply[f,Infinity]", "f[1]"),
+    ("Map[f,Infinity]", "DirectedInfinity[f[1]]"),
+    ("Level[Infinity,{1}]", "{1}"),
+    ("Level[Infinity,{0,2}]", "{1, Infinity}"),
+    ("Depth[Infinity]", "2"),
+    ("LeafCount[Infinity]", "2"),
+    ("SphericalBesselJ[1/2,0]", "0"),
+    ("SphericalBesselJ[0,0]", "1"),
+    ("SphericalBesselJ[1,0]", "0"),
+    ("SphericalBesselJ[-1,0]", "SphericalBesselJ[-1, 0]"),
+    ("SphericalBesselY[0,0]", "ComplexInfinity"),
+    ("SphericalBesselY[1/2,0]", "ComplexInfinity"),
+    ("BesselJ[1/2,0]", "0"),
+    ("BesselJ[-1/2,0]", "ComplexInfinity"),
+    ("BesselY[1/2,0]", "ComplexInfinity"),
+    ("BesselI[1/2,0]", "0"),
+    ("BesselK[0,0]", "Infinity"),
+    ("SphericalHankelH1[0,0]", "ComplexInfinity"),
+    ("StruveH[0,0]", "0"),
+    ("StruveH[-1,0]", "StruveH[-1, 0]"),
+    ("StruveL[1/2,0]", "0"),
+    ("AiryAi[0]", "1/(3^(2/3)*Gamma[2/3])"),
+    ("AiryBiPrime[0]", "3^(1/6)/Gamma[1/3]"),
+    ("KelvinBer[0,0]", "1"),
+    ("KelvinKer[0,0]", "Infinity"),
+    (
+      "BooleanTable[{x,y}]",
+      "{{True, True}, {True, False}, {False, True}, {False, False}}",
+    ),
+    ("BooleanTable[x&&y]", "{True, False, False, False}"),
+    (
+      "BooleanTable[{x&&y,x||y},{x,y}]",
+      "{{True, True}, {False, True}, {False, True}, {False, False}}",
+    ),
+    (
+      "BooleanTable[Xor[a,b,c],{a,b,c}]",
+      "{True, False, False, True, False, True, True, False}",
+    ),
+    (
+      "QuantityUnit[{1,Quantity[2,\"Seconds\"]}]",
+      "{\"DimensionlessUnit\", \"Seconds\"}",
+    ),
+    ("QuantityUnit[x]", "QuantityUnit[x]"),
+    (
+      "UnitConvert[Quantity[1,\"Miles\"],\"Kilometers\"]",
+      "Quantity[25146/15625, \"Kilometers\"]",
+    ),
+    (
+      "UnitConvert[Quantity[100,\"DegreesFahrenheit\"],\"DegreesCelsius\"]",
+      "Quantity[340/9, \"DegreesCelsius\"]",
+    ),
+    (
+      "UnitConvert[Quantity[1,\"Hours\"]+Quantity[30,\"Minutes\"],\"Seconds\"]",
+      "Quantity[5400, \"Seconds\"]",
+    ),
+    (
+      "Quantity[5,\"Meters\"]/Quantity[2,\"Seconds\"]",
+      "Quantity[5/2, \"Meters\"/\"Seconds\"]",
+    ),
+    (
+      "Quantity[1,\"Kilograms\"]*Quantity[9.8,\"Meters\"/\"Seconds\"^2]",
+      "Quantity[9.8, (\"Kilograms\"*\"Meters\")/\"Seconds\"^2]",
+    ),
+    ("RootSum[#^2-2&,Log]", "I*Pi + Log[2]"),
+    ("RootSum[#^3-#-1&,#^2&]", "2"),
+    ("RootSum[#^2+1&,1/(x-#)&]", "(-I + x)^(-1) + (I + x)^(-1)"),
+    ("RootSum[#^3+a #+b&,#^2&]", "-2*a"),
+    ("RootSum[#^2-3#+2&,f]", "RootSum[#1^2 - 3*#1 + 2 & , f]"),
+    ("RootSum[#^5-#-1&,1/#&]", "-1"),
+    ("Correlation[{1,2,3},{4,5,7}]", "(3*Sqrt[3/7])/2"),
+    (
+      "Covariance[{{1,2},{3,5},{4,4}}]",
+      "{{7/3, 11/6}, {11/6, 7/3}}",
+    ),
+    (
+      "Correlation[{{1,2},{3,5},{4,4}}]",
+      "{{1, 11/14}, {11/14, 1}}",
+    ),
+    ("Div[{x,y^2,z^3},{x,y,z}]", "1 + 2*y + 3*z^2"),
+    ("Div[{r,0,0},{r,t,p},\"Spherical\"]", "3"),
+    ("Curl[{y,-x,0},{x,y,z}]", "{0, 0, -2}"),
+    ("Curl[{y,-x},{x,y}]", "-2"),
+    ("Laplacian[x^2 y^3,{x,y}]", "6*x^2*y + 2*y^3"),
+    ("Laplacian[r^2,{r,t},\"Polar\"]", "4"),
+    ("Grad[r^2 Sin[t],{r,t},\"Polar\"]", "{2*r*Sin[t], r*Cos[t]}"),
+    ("Grad[x y z,{x,y,z}]", "{y*z, x*z, x*y}"),
+    (
+      "Minors[{{1,2,3},{4,5,6},{7,8,10}}]",
+      "{{-3, -6, -3}, {-6, -11, -4}, {-3, -2, 2}}",
+    ),
+    (
+      "Minors[{{1,2,3},{4,5,6},{7,8,10}},1]",
+      "{{1, 2, 3}, {4, 5, 6}, {7, 8, 10}}",
+    ),
+    ("Minors[{{a,b},{c,d}},2]", "{{-(b*c) + a*d}}"),
+    (
+      "NRoots[x^3-2x+1==0,x]",
+      "x == -1.618033988749895 || x == 0.6180339887498949 || x == 1.",
+    ),
+    ("NRoots[x^2+1==0,x]", "x == 0. - 1.*I || x == 0. + 1.*I"),
+    ("Roots[x^2-3x+2==0,x]", "x == 1 || x == 2"),
+    (
+      "Roots[x^3==1,x]",
+      "x == 1 || x == (-1)^(2/3) || x == -(-1)^(1/3)",
+    ),
+    (
+      "Roots[a x^2+b x+c==0,x]",
+      "x == (-b - Sqrt[b^2 - 4*a*c])/(2*a) || x == (-b + Sqrt[b^2 - 4*a*c])/(2*a)",
+    ),
+    ("OperatorApplied[f][x][y]", "f[y, x]"),
+    ("OperatorApplied[f,3][x][y][z]", "f[x, y, z]"),
+    ("OperatorApplied[f,{2,3,1}][x][y][z]", "f[y, z, x]"),
+    ("CurryApplied[f,3][x][y][z]", "f[x, y, z]"),
+    ("CurryApplied[f,{3,1,2}][x][y][z]", "f[z, x, y]"),
+    (
+      "MidDate[{DateObject[{2020,1,1}],DateObject[{2020,1,3}]}]",
+      "DateObject[{2020, 1, 2, 12, 0, 0}, \"Instant\", \"Gregorian\", 0.]",
+    ),
+    (
+      "IntervalIntersection[Interval[{1,3}],Interval[{2,5}]]",
+      "Interval[{2, 3}]",
+    ),
+    (
+      "IntervalUnion[Interval[{1,3}],Interval[{2,5}],Interval[{7,8}]]",
+      "Interval[{1, 5}, {7, 8}]",
+    ),
+    (
+      "IntervalIntersection[Interval[{1,2}],Interval[{3,4}]]",
+      "Interval[]",
+    ),
+    (
+      "IntervalMemberQ[Interval[{1,3}],{0,2,3}]",
+      "{False, True, True}",
+    ),
+    ("Interval[{1,3}]*Interval[{-2,1}]", "Interval[{-6, 3}]"),
+    ("Interval[{1,3}]^2", "Interval[{1, 9}]"),
+    ("Interval[{-2,3}]^2", "Interval[{0, 9}]"),
+    (
+      "1/Interval[{-1,2}]",
+      "Interval[{-Infinity, -1}, {1/2, Infinity}]",
+    ),
+    ("Sin[Interval[{0,Pi}]]", "Interval[{0, 1}]"),
+    ("Exp[Interval[{0,1}]]", "Interval[{1, E}]"),
+    ("Interval[{1,2}]<Interval[{3,4}]", "True"),
+    ("Max[Interval[{1,2}],3/2]", "2"),
+    ("Abs[Interval[{-3,2}]]", "Interval[{0, 3}]"),
+    ("Log[Interval[{1,E}]]", "Interval[{0, 1}]"),
+    ("Sqrt[Interval[{4,9}]]", "Interval[{2, 3}]"),
+    ("Interval[{3,1}]", "Interval[{1, 3}]"),
+    ("Interval[{1,2},{2,3}]", "Interval[{1, 3}]"),
+    ("Floor[Interval[{1.2,3.7}]]", "Interval[{1, 3}]"),
+    ("BesselJ[3/2,0]", "0"),
+    ("BesselJ[-3/2,0]", "ComplexInfinity"),
+    ("BesselJ[1/3,0]", "0"),
+    ("BesselJ[-1/3,0]", "ComplexInfinity"),
+    ("BesselJ[2,0]", "0"),
+    ("BesselJ[-2,0]", "0"),
+    ("BesselJ[n,0]", "BesselJ[n, 0]"),
+    ("BesselJ[Pi,0]", "BesselJ[Pi, 0]"),
+    ("BesselJ[I,0]", "Indeterminate"),
+    ("BesselJ[1+I,0]", "0"),
+    ("BesselJ[-1+I,0]", "ComplexInfinity"),
+    ("BesselJ[1/2,0.]", "0."),
+    ("BesselJ[0.5,0]", "0."),
+    ("BesselJ[-0.5,0]", "ComplexInfinity"),
+    ("BesselY[1/3,0]", "ComplexInfinity"),
+    ("BesselY[2,0]", "ComplexInfinity"),
+    ("BesselY[-1/2,0]", "ComplexInfinity"),
+    ("BesselY[-1/3,0]", "ComplexInfinity"),
+    ("BesselY[-3/2,0]", "ComplexInfinity"),
+    ("BesselY[n,0]", "BesselY[n, 0]"),
+    ("BesselY[I,0]", "Indeterminate"),
+    ("BesselI[-1/2,0]", "ComplexInfinity"),
+    ("BesselI[1/3,0]", "0"),
+    ("BesselI[-1/3,0]", "ComplexInfinity"),
+    ("BesselI[-2,0]", "0"),
+    ("BesselI[n,0]", "BesselI[n, 0]"),
+    ("BesselK[1/2,0]", "ComplexInfinity"),
+    ("BesselK[-1/2,0]", "ComplexInfinity"),
+    ("BesselK[2,0]", "ComplexInfinity"),
+    ("BesselK[n,0]", "BesselK[n, 0]"),
+    ("BesselK[I,0]", "Indeterminate"),
+    ("SphericalBesselJ[3/2,0]", "0"),
+    ("SphericalBesselJ[-1/2,0]", "SphericalBesselJ[-1/2, 0]"),
+    ("SphericalBesselJ[-3/2,0]", "SphericalBesselJ[-3/2, 0]"),
+    ("SphericalBesselJ[-2,0]", "SphericalBesselJ[-2, 0]"),
+    ("SphericalBesselJ[2,0]", "0"),
+    ("SphericalBesselJ[n,0]", "SphericalBesselJ[n, 0]"),
+    ("SphericalBesselY[2,0]", "ComplexInfinity"),
+    ("SphericalBesselY[-1,0]", "ComplexInfinity"),
+    ("SphericalBesselY[-1/2,0]", "ComplexInfinity"),
+    ("SphericalBesselY[n,0]", "ComplexInfinity"),
+    ("SphericalHankelH1[1,0]", "ComplexInfinity"),
+    ("SphericalHankelH2[1/2,0]", "ComplexInfinity"),
+    ("HankelH1[0,0]", "ComplexInfinity"),
+    ("HankelH1[1/2,0]", "ComplexInfinity"),
+    ("HankelH2[1,0]", "ComplexInfinity"),
+    ("StruveH[1/2,0]", "0"),
+    ("StruveH[-1/2,0]", "0"),
+    ("StruveH[-2,0]", "StruveH[-2, 0]"),
+    ("StruveH[1,0]", "0"),
+    ("StruveH[n,0]", "StruveH[n, 0]"),
+    ("StruveL[-1/2,0]", "0"),
+    ("StruveL[-1,0]", "StruveL[-1, 0]"),
+    ("StruveL[-2,0]", "StruveL[-2, 0]"),
+    ("StruveL[1,0]", "0"),
+    ("StruveL[3/2,0]", "0"),
+    ("WeberE[0,0]", "0"),
+    ("WeberE[1/2,0]", "2/Pi"),
+    ("AngerJ[0,0]", "1"),
+    ("AngerJ[1/2,0]", "2/Pi"),
+    ("KelvinBer[1/2,0]", "0"),
+    ("KelvinBei[1/2,0]", "0"),
+    ("KelvinBer[1,0]", "0"),
+    ("KelvinKer[1,0]", "ComplexInfinity"),
+    ("KelvinKei[0,0]", "-1/4*Pi"),
+    ("BesselJZero[0,0]", "BesselJZero[0, 0]"),
+    ("BesselI[0,Infinity]", "BesselI[0, Infinity]"),
+    ("BesselK[1/2,Infinity]", "0"),
+    ("RootSum[#^2-2&,#&]", "0"),
+    ("RootSum[#^2-2&,Exp]", "E^(-Sqrt[2]) + E^Sqrt[2]"),
+    ("RootSum[#^2-2&,Sin]", "0"),
+    ("RootSum[#^2-2&,#^3&]", "0"),
+    ("RootSum[#^2+#+1&,1/#&]", "-(-1)^(1/3) + (-1)^(2/3)"),
+    (
+      "RootSum[#^3-2&,Log[x-#]&]",
+      "RootSum[-2 + #1^3 & , Log[x - #1] & ]",
+    ),
+    ("RootSum[#^3-2&,Log]", "Log[2]"),
+    (
+      "RootSum[#^3-#-1&,Exp]",
+      "RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    ("RootSum[#^3-#-1&,1/#&]", "-1"),
+    ("RootSum[#^3-#-1&,1/(x-#)&]", "(-1 + 3*x^2)/(-1 - x + x^3)"),
+    ("RootSum[#^3-#-1&,1/(1-#)&]", "-2"),
+    ("RootSum[#^3-#-1&,(#^2+1)/(#+2)&]", "13/7"),
+    (
+      "RootSum[a #^2+b #+c&,#&]",
+      "(-b - Sqrt[b^2 - 4*a*c])/(2*a) + (-b + Sqrt[b^2 - 4*a*c])/(2*a)",
+    ),
+    (
+      "RootSum[a #^2+b #+c&,Log[x-#]/#&]",
+      "(2*a*Log[-1/2*(-b - Sqrt[b^2 - 4*a*c])/a + x])/(-b - Sqrt[b^2 - 4*a*c]) + (2*a*Log[-1/2*(-b + Sqrt[b^2 - 4*a*c])/a + x])/(-b + Sqrt[b^2 - 4*a*c])",
+    ),
+    ("RootSum[#^4+a&,#^4&]", "-4*a"),
+    ("RootSum[#^3-#-1&,f]", "RootSum[#1^3 - #1 - 1 & , f]"),
+    ("RootSum[#^3-#-1&,a #+b&]", "3*b"),
+    ("RootSum[#^3-#-1&,x&]", "3*x"),
+    ("RootSum[#-3&,f]", "RootSum[#1 - 3 & , f]"),
+    (
+      "RootSum[(#-1)(#-2)(#-3)&,f]",
+      "RootSum[(#1 - 1)*(#1 - 2)*(#1 - 3) & , f]",
+    ),
+    ("RootSum[(#-1)^2&,f]", "RootSum[(#1 - 1)^2 & , f]"),
+    (
+      "RootSum[(#^2-2)(#-1)&,f]",
+      "RootSum[(#1^2 - 2)*(#1 - 1) & , f]",
+    ),
+    ("RootSum[5&,f]", "RootSum[5 & , f]"),
+    ("RootSum[#^3-#-1&,#^2+Log[#]&]", "2"),
+    ("RootSum[#^3-#-1&,x #^2&]", "2*x"),
+    (
+      "RootSum[#^3-#-1&,Log[x-#]/(3#^2-1)&]",
+      "RootSum[-1 - #1 + #1^3 & , Log[x - #1]/(-1 + 3*#1^2) & ]",
+    ),
+    (
+      "RootSum[1+#^4&,Log[x-#]/#^3&]",
+      "RootSum[1 + #1^4 & , Log[x - #1]/#1^3 & ]",
+    ),
+    (
+      "D[RootSum[#^3-#-1&,Log[x-#]&],x]",
+      "(-1 + 3*x^2)/(-1 - x + x^3)",
+    ),
+    ("N[RootSum[#^3-#-1&,Exp]]", "4.633619721327364"),
+    ("RootSum[#^2-2&,1/(1+#^2)&]", "2/3"),
+    ("RootSum[#^2+1&,Log]", "0"),
+    ("RootSum[#^2+1&,Log[x-#]&]", "Log[-I + x] + Log[I + x]"),
+    ("RootSum[#^2-2&,x^#&]", "x^(-Sqrt[2]) + x^Sqrt[2]"),
+    ("RootSum[(#-1)(#-2)(#-3)&,Exp]", "E + E^2 + E^3"),
+    ("RootSum[(#^2-2)(#-1)&,Exp]", "E + E^(-Sqrt[2]) + E^Sqrt[2]"),
+    ("RootSum[#^3-1&,Exp]", "RootSum[-1 + #1^3 & , E^#1 & ]"),
+    ("RootSum[#^3-8&,Exp]", "RootSum[-8 + #1^3 & , E^#1 & ]"),
+    ("RootSum[#^4-4&,Exp]", "RootSum[-4 + #1^4 & , E^#1 & ]"),
+    (
+      "RootSum[#^4-5#^2+6&,Exp]",
+      "RootSum[6 - 5*#1^2 + #1^4 & , E^#1 & ]",
+    ),
+    ("RootSum[#^3-#&,Exp]", "1 + E^(-1) + E"),
+    ("RootSum[#^4+1&,Exp]", "RootSum[1 + #1^4 & , E^#1 & ]"),
+    (
+      "RootSum[(#^3-2)(#-1)&,Exp]",
+      "E + RootSum[-2 + #1^3 & , E^#1 & ]",
+    ),
+    ("RootSum[(#-1)^2&,Exp]", "2*E"),
+    (
+      "RootSum[(#^3-2)^2&,Exp]",
+      "2*RootSum[-2 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[2#^3-2#-2&,Exp]",
+      "RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[#^3/2-#-1&,Exp]",
+      "RootSum[-2 - 2*#1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[-#^3+#+1&,Exp]",
+      "RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,2Exp[#]&]",
+      "2*RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,Exp[#]+Sin[#]&]",
+      "RootSum[-1 - #1 + #1^3 & , E^#1 + Sin[#1] & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,Exp[#]+#^2&]",
+      "RootSum[-1 - #1 + #1^3 & , E^#1 + #1^2 & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,x Exp[#]&]",
+      "x*RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,x Exp[#]+1&]",
+      "3 + x*RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,Sin]",
+      "RootSum[-1 - #1 + #1^3 & , Sin[#1] & ]",
+    ),
+    ("RootSum[#^3-#-1&,Log[1+#]&]", "0"),
+    ("RootSum[#^3-#-1&,Log[2#]&]", "Log[8]"),
+    (
+      "RootSum[#^3-#-1&,Log[#^2]&]",
+      "RootSum[-1 - #1 + #1^3 & , Log[#1^2] & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,# Log[#]&]",
+      "RootSum[-1 - #1 + #1^3 & , Log[#1]*#1 & ]",
+    ),
+    ("RootSum[#^3-#-1&,1/(#+a)&]", "(-1 + 3*a^2)/(1 - a + a^3)"),
+    (
+      "RootSum[#^3-#-1&,1/(x-#)^2&]",
+      "(1 + 6*x + 3*x^4)/(-1 - x + x^3)^2",
+    ),
+    (
+      "RootSum[#^3-#-1&,x/(1+x #)&]",
+      "(x*(3 - x^2))/(1 - x^2 + x^3)",
+    ),
+    ("RootSum[#^3-#-1&,1/(3#^2-1)&]", "0"),
+    ("RootSum[#^3-#-1&,#/(3#^2-1)&]", "0"),
+    ("RootSum[#^3-a&,1/#&]", "0"),
+    ("RootSum[#^3-a&,1/(x-#)&]", "(3*x^2)/(-a + x^3)"),
+    ("RootSum[#^3+a #+b&,1/#^2&]", "a^2/b^2"),
+    ("RootSum[#^3+a #+b&,#^3+c #&]", "-3*b"),
+    ("RootSum[a #^3+b #^2+c #+d&,#^2&]", "(b^2 - 2*a*c)/a^2"),
+    ("RootSum[a #^3+b #^2+c #+d&,#&]", "-(b/a)"),
+    ("RootSum[a #^3+b #^2+c #+d&,1/#&]", "-(c/d)"),
+    ("RootSum[#^5-#-1&,#^5&]", "5"),
+    ("RootSum[#^5-#-1&,1/(1+#^2)&]", "0"),
+    ("RootSum[#^2-a&,f]", "RootSum[#1^2 - a & , f]"),
+    ("RootSum[#^2-a&,Exp]", "E^(-Sqrt[a]) + E^Sqrt[a]"),
+    (
+      "RootSum[#^2-a&,1/(x-#)&]",
+      "(-Sqrt[a] + x)^(-1) + (Sqrt[a] + x)^(-1)",
+    ),
+    (
+      "RootSum[#^2-2&,1/(x-#)&]",
+      "(-Sqrt[2] + x)^(-1) + (Sqrt[2] + x)^(-1)",
+    ),
+    ("RootSum[a #-b&,f]", "RootSum[a*#1 - b & , f]"),
+    ("RootSum[a #-b&,Exp]", "E^(b/a)"),
+    (
+      "RootSum[#^3-#-1&,Function[t,Exp[t]]]",
+      "RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    ("RootSum[Function[t,t^3-t-1],Function[t,t^2]]", "2"),
+    (
+      "RootSum[#^3-#-1&,Sqrt]",
+      "RootSum[-1 - #1 + #1^3 & , Sqrt[#1] & ]",
+    ),
+    ("RootSum[#^3-#-1&,3&]", "9"),
+    ("RootSum[#^3-#-1&,3]", "RootSum[#1^3 - #1 - 1 & , 3]"),
+    ("RootSum[#^3-#-1&,x]", "RootSum[#1^3 - #1 - 1 & , x]"),
+    ("RootSum[0&,f]", "RootSum[0 & , f]"),
+    ("RootSum[5&,Exp]", "0"),
+  ]);
+}
+
+#[test]
+fn root_sums_and_orders_of_powers_2() {
+  check(&[
+    ("RootSum[#1+#2&,f]", "RootSum[#1 + #2 & , f]"),
+    ("RootSum[x&,f]", "RootSum[x & , f]"),
+    (
+      "D[RootSum[#^3-#-1&,Exp[x #]&],x]",
+      "RootSum[-1 - #1 + #1^3 & , E^(x*#1)*#1 & ]",
+    ),
+    (
+      "D[RootSum[#^3-x&,Exp[#]&],x]",
+      "RootSum[x - #1^3 & , E^#1/#1^2 & ]/3",
+    ),
+    ("N[RootSum[#^3-#-1&,Sin]]", "-0.4596896983741785"),
+    ("RootSum[#^3-#-1&,Exp]+1.", "5.633619721327364"),
+    (
+      "Normal[RootSum[#^3-#-1&,Exp]]",
+      "E^Root[-1 - #1 + #1^3 & , 1, 0] + E^Root[-1 - #1 + #1^3 & , 2, 0] + E^Root[-1 - #1 + #1^3 & , 3, 0]",
+    ),
+    (
+      "Normal[RootSum[#^3-2&,Log[x-#]&]]",
+      "Log[(-2)^(1/3) + x] + Log[-2^(1/3) + x] + Log[-((-1)^(2/3)*2^(1/3)) + x]",
+    ),
+    ("RootSum[#^3-#-1.&,Exp]", "4.633619721327364"),
+    ("RootSum[#^2-2.&,Exp]", "4.356367113217141"),
+    ("RootSum[#^3-#-I&,#^2&]", "2"),
+    ("RootSum[#^3-Sqrt[2]&,#^3&]", "3*Sqrt[2]"),
+    (
+      "Integrate[1/(x^3-x-1),x]",
+      "RootSum[-1 - #1 + #1^3 & , Log[x - #1]/(-1 + 3*#1^2) & ]",
+    ),
+    (
+      "ToRadicals[RootSum[#^3-2&,Exp]]",
+      "E^(-(-2)^(1/3)) + E^2^(1/3) + E^((-1)^(2/3)*2^(1/3))",
+    ),
+    (
+      "RootSum[#^3-6#^2+11#-6&,Exp]",
+      "RootSum[-6 + 11*#1 - 6*#1^2 + #1^3 & , E^#1 & ]",
+    ),
+    ("RootSum[#^4-#^2&,Exp]", "2 + E^(-1) + E"),
+    (
+      "RootSum[#^5-#^2&,Exp]",
+      "2 + RootSum[-1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[(#^3-1)(#-1)&,Exp]",
+      "2*E + E^(-(-1)^(1/3)) + E^(-1)^(2/3)",
+    ),
+    (
+      "RootSum[(#^3-1)(#^3-2)&,Exp]",
+      "RootSum[-2 + #1^3 & , E^#1 & ] + RootSum[-1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[(#^3-2)(#^2-3)&,Sin]",
+      "RootSum[-2 + #1^3 & , Sin[#1] & ]",
+    ),
+    ("RootSum[a(#^3-2)&,Exp]", "RootSum[-2 + #1^3 & , E^#1 & ]"),
+    ("RootSum[#^3-a&,Exp]", "RootSum[a - #1^3 & , E^#1 & ]"),
+    ("RootSum[a #^3-b&,Exp]", "RootSum[b - a*#1^3 & , E^#1 & ]"),
+    ("RootSum[-#^3+a&,Exp]", "RootSum[a - #1^3 & , E^#1 & ]"),
+    (
+      "RootSum[b #^3+a #+1&,Exp]",
+      "RootSum[1 + a*#1 + b*#1^3 & , E^#1 & ]",
+    ),
+    ("RootSum[#^4+2#^3+#^2&,Exp]", "2 + 2/E"),
+    ("RootSum[#^3-#+1&,Log]", "I*Pi"),
+    ("RootSum[#^3+3#+5&,Log]", "I*Pi + Log[5]"),
+    ("RootSum[#^4+#+7&,Log]", "Log[7]"),
+    ("RootSum[#^3-#-1&,Log[#-5]&]", "I*Pi + Log[119]"),
+    ("RootSum[#^3-#-1&,Log[5-#]&]", "Log[119]"),
+    ("RootSum[#^3-#-1&,Log[2#+3]&]", "Log[23]"),
+    ("RootSum[#^3-#-1&,Log[-#]&]", "I*Pi"),
+    (
+      "RootSum[#^3-#-1&,Log[1+#^2]&]",
+      "RootSum[-1 - #1 + #1^3 & , Log[1 + #1^2] & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,Log[a #]&]",
+      "RootSum[-1 - #1 + #1^3 & , Log[a*#1] & ]",
+    ),
+    ("RootSum[#^3-a&,Log]", "RootSum[a - #1^3 & , Log[#1] & ]"),
+    ("RootSum[#^3-#-1&,3Log[#]&]", "0"),
+    ("RootSum[#^3-#-1&,x Log[#]&]", "0"),
+    (
+      "RootSum[#^3-#-1&,Log[#]+Exp[#]&]",
+      "RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,Exp[#]+x&]",
+      "3*x + RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,Exp[#]+x+#&]",
+      "3*x + RootSum[-1 - #1 + #1^3 & , E^#1 + #1 & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,2Exp[#]+2 #&]",
+      "2*RootSum[-1 - #1 + #1^3 & , E^#1 + #1 & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,x Exp[#]+x Sin[#]&]",
+      "x*RootSum[-1 - #1 + #1^3 & , E^#1 + Sin[#1] & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,Sqrt[2]Exp[#]&]",
+      "Sqrt[2]*RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,Exp[#]/3&]",
+      "RootSum[-1 - #1 + #1^3 & , E^#1 & ]/3",
+    ),
+    (
+      "RootSum[#^3-#-1&,-Exp[#]&]",
+      "-RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,(1+x)Exp[#]&]",
+      "(1 + x)*RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    ("RootSum[#^3-#-1&,(1+x)#^2&]", "2*(1 + x)"),
+    ("RootSum[#^3-#-1&,a #^2+b&]", "2*a + 3*b"),
+    (
+      "RootSum[#^3-#-1&,a/(x-#)&]",
+      "(a*(-1 + 3*x^2))/(-1 - x + x^3)",
+    ),
+    (
+      "RootSum[#^3-#-1&,1/(x^2-#^2)&]",
+      "(1 - 4*x^2 + 3*x^4)/(-1 + x^2 - 2*x^4 + x^6)",
+    ),
+    (
+      "RootSum[#^3-#-1&,(x+#)/(x-#)&]",
+      "(3 + x + 3*x^3)/(-1 - x + x^3)",
+    ),
+    (
+      "RootSum[#^3-#-1&,1/(x-#)+1/#&]",
+      "(x*(1 + 3*x - x^2))/(-1 - x + x^3)",
+    ),
+    ("RootSum[#^3-#-1&,1/(#^3-#-1)&]", "ComplexInfinity"),
+    ("RootSum[#^3-#-1&,Sin[1]#^2&]", "2*Sin[1]"),
+    (
+      "RootSum[#^3-#-1&,#^a&]",
+      "RootSum[-1 - #1 + #1^3 & , #1^a & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,g[#]&]",
+      "RootSum[#1^3 - #1 - 1 & , g[#1] & ]",
+    ),
+    ("RootSum[#^2-2&,g[#]&]", "RootSum[#1^2 - 2 & , g[#1] & ]"),
+    ("RootSum[#^3-#-1&,g[2]&]", "3*g[2]"),
+    (
+      "RootSum[#^3-#-1&,Sin[#]^2+Cos[#]^2&]",
+      "RootSum[-1 - #1 + #1^3 & , Cos[#1]^2 + Sin[#1]^2 & ]",
+    ),
+    (
+      "RootSum[#^3-#-1&,Identity]",
+      "RootSum[#1^3 - #1 - 1 & , Identity]",
+    ),
+    ("RootSum[#^3-#-1&,Minus]", "0"),
+    ("RootSum[#^3-#-1&,Plus]", "0"),
+    (
+      "RootSum[#^3-#-1&,Abs]",
+      "RootSum[-1 - #1 + #1^3 & , Abs[#1] & ]",
+    ),
+    ("RootSum[#^3-#-1&,{#,#^2}&]", "{0, 2}"),
+    (
+      "D[RootSum[#^3-#-1&,Exp[x #]&],{x,2}]",
+      "RootSum[-1 - #1 + #1^3 & , E^(x*#1)*#1^2 & ]",
+    ),
+    (
+      "D[RootSum[#^3-#-1&,Log[x-#]/(3#^2-1)&],x]",
+      "(-1 - x + x^3)^(-1)",
+    ),
+    (
+      "D[RootSum[#^3-#-1&,Log[x-#]/#&],x]",
+      "(1 + 3*x - x^2)/(-1 - x + x^3)",
+    ),
+    (
+      "D[RootSum[#^3-#-1&,Sin[x-#]&],x]",
+      "RootSum[-1 - #1 + #1^3 & , Cos[x - #1] & ]",
+    ),
+    ("D[RootSum[#^3-#-1&,Exp],x]", "0"),
+    (
+      "D[RootSum[#^3-#-x&,Sin],x]",
+      "RootSum[x + #1 - #1^3 & , Cos[#1]/(-1 + 3*#1^2) & ]",
+    ),
+    (
+      "Normal[RootSum[#^3-#-1&,Sin[x #]&]]",
+      "Sin[x*Root[-1 - #1 + #1^3 & , 1, 0]] + Sin[x*Root[-1 - #1 + #1^3 & , 2, 0]] + Sin[x*Root[-1 - #1 + #1^3 & , 3, 0]]",
+    ),
+    (
+      "Normal[RootSum[#^4+1&,Exp]]",
+      "E^(-(-1)^(1/4)) + E^(-1)^(1/4) + E^(-(-1)^(3/4)) + E^(-1)^(3/4)",
+    ),
+    (
+      "Normal[RootSum[#^3-a&,Exp]]",
+      "E^a^(1/3) + E^(-((-1)^(1/3)*a^(1/3))) + E^((-1)^(2/3)*a^(1/3))",
+    ),
+    (
+      "Normal[RootSum[#^5-#-1&,Log[x-#]&]]",
+      "Log[x - Root[-1 - #1 + #1^5 & , 1, 0]] + Log[x - Root[-1 - #1 + #1^5 & , 2, 0]] + Log[x - Root[-1 - #1 + #1^5 & , 3, 0]] + Log[x - Root[-1 - #1 + #1^5 & , 4, 0]] + Log[x - Root[-1 - #1 + #1^5 & , 5, 0]]",
+    ),
+    (
+      "N[RootSum[#^5-#-1&,Sin[#]/#&],25]",
+      "5.03334423163214774877563931901654784498`25.",
+    ),
+    (
+      "ToRadicals[RootSum[#^4+1&,Exp]]",
+      "E^(-(-1)^(1/4)) + E^(-1)^(1/4) + E^(-(-1)^(3/4)) + E^(-1)^(3/4)",
+    ),
+    (
+      "Series[RootSum[#^3-#-1&,Exp[x #]&],{x,0,2}]",
+      "SeriesData[x, 0, {3, 0, 1}, 0, 3, 1]",
+    ),
+    ("RootSum[#^3-#-1&,Exp[x #]&]/.x->0", "3"),
+    ("RootSum[#^3-#-1&,Exp[x #]&]/.x->1.", "4.633619721327364"),
+    (
+      "FullForm[RootSum[#^3-#-1&,Exp]]",
+      "FullForm[RootSum[-1 - #1 + #1^3 & , E^#1 & ]]",
+    ),
+    (
+      "FactorSquareFreeList[x^3-x]",
+      "{{1, 1}, {x, 1}, {-1 + x^2, 1}}",
+    ),
+    (
+      "FactorSquareFreeList[x^5-x^2]",
+      "{{1, 1}, {x, 2}, {-1 + x^3, 1}}",
+    ),
+    (
+      "FactorSquareFreeList[(x^3-1)(x-1)]",
+      "{{1, 1}, {-1 + x, 2}, {1 + x + x^2, 1}}",
+    ),
+    (
+      "FactorSquareFreeList[(x^3-1)(x^3-2)]",
+      "{{1, 1}, {-2 + x^3, 1}, {-1 + x^3, 1}}",
+    ),
+    (
+      "FactorSquareFreeList[(x-1)(x-2)(x-3)]",
+      "{{1, 1}, {-3 + x, 1}, {-2 + x, 1}, {-1 + x, 1}}",
+    ),
+    (
+      "FactorSquareFreeList[x^4+2x^3+x^2]",
+      "{{1, 1}, {x, 2}, {1 + x, 2}}",
+    ),
+    (
+      "FactorSquareFreeList[a(x^3-2)]",
+      "{{1, 1}, {a, 1}, {-2 + x^3, 1}}",
+    ),
+    ("FactorSquareFreeList[x^3-a]", "{{-1, 1}, {a - x^3, 1}}"),
+    ("FactorSquareFreeList[a x^3-b]", "{{-1, 1}, {b - a*x^3, 1}}"),
+    (
+      "FactorSquareFreeList[b x^3+a x+1]",
+      "{{1, 1}, {1 + a*x + b*x^3, 1}}",
+    ),
+    (
+      "FactorSquareFreeList[x^3/2-x-1]",
+      "{{2, -1}, {-2 - 2*x + x^3, 1}}",
+    ),
+    (
+      "FactorSquareFreeList[2x^3-2x-2]",
+      "{{2, 1}, {-1 - x + x^3, 1}}",
+    ),
+    (
+      "FactorSquareFreeList[-x^3+x+1]",
+      "{{-1, 1}, {-1 - x + x^3, 1}}",
+    ),
+    (
+      "FactorSquareFree[(1+6x+3x^4)/Expand[(-1-x+x^3)^2]]",
+      "(1 + 6*x + 3*x^4)/(-1 - x + x^3)^2",
+    ),
+    (
+      "FactorSquareFree[(1-4x^2+3x^4)/(-1+x^2-2x^4+x^6)]",
+      "(1 - 4*x^2 + 3*x^4)/(-1 + x^2 - 2*x^4 + x^6)",
+    ),
+    (
+      "FactorSquareFree[(3x-x^3)/(1-x^2+x^3)]",
+      "-((x*(-3 + x^2))/(1 - x^2 + x^3))",
+    ),
+    ("FactorSquareFree[2+2x]", "2*(1 + x)"),
+    ("FactorSquareFree[x^3-a]", "-a + x^3"),
+    ("FactorSquareFree[a x^3-b]", "-b + a*x^3"),
+    ("FactorSquareFree[x^4-x^2]", "x^2*(-1 + x^2)"),
+    ("FactorSquareFree[(x+y)^2(x-y)]", "(x - y)*(x + y)^2"),
+    ("FactorSquareFree[x^2-1/4]", "(-1 + 4*x^2)/4"),
+    ("FactorSquareFree[6x^2-6]", "6*(-1 + x^2)"),
+    ("FactorSquareFree[1-x^2]", "1 - x^2"),
+    ("FactorList[x^3/2-x-1]", "{{2, -1}, {-2 - 2*x + x^3, 1}}"),
+    ("FactorList[5x/3-5]", "{{3, -1}, {5, 1}, {-3 + x, 1}}"),
+    (
+      "FactorList[(x+1)/(x-2)^2]",
+      "{{1, 1}, {-2 + x, -2}, {1 + x, 1}}",
+    ),
+    (
+      "FactorSquareFreeList[5x/3-5]",
+      "{{3, -1}, {5, 1}, {-3 + x, 1}}",
+    ),
+    (
+      "FactorSquareFreeList[(x+1)/(x-2)^2]",
+      "{{1, 1}, {-2 + x, -2}, {1 + x, 1}}",
+    ),
+    ("FactorSquareFreeList[x/3-y/2]", "{{6, -1}, {2*x - 3*y, 1}}"),
+    (
+      "FactorSquareFreeList[3/(x^2-1)]",
+      "{{3, 1}, {-1 + x^2, -1}}",
+    ),
+    ("FactorSquareFree[(x+1)/(x-2)^2]", "(1 + x)/(-2 + x)^2"),
+    ("FactorSquareFree[x/3-y/2]", "(2*x - 3*y)/6"),
+    ("FactorSquareFree[1/x+1]", "(1 + x)/x"),
+    ("FactorSquareFree[1/x+1/y]", "(x + y)/(x*y)"),
+    ("FactorSquareFree[x/(x^2-2x+1)]", "x/(-1 + x)^2"),
+    ("FactorSquareFree[1/2]", "1/2"),
+    ("FactorSquareFree[a/b]", "a/b"),
+    ("FactorSquareFree[(x/2+1)^2]", "(2 + x)^2/4"),
+    (
+      "FactorList[(x-2)/(x+1)^2]",
+      "{{1, 1}, {-2 + x, 1}, {1 + x, -2}}",
+    ),
+    (
+      "FactorList[(x-2)(x+3)/(x+1)^2/(x-5)]",
+      "{{1, 1}, {-5 + x, -1}, {-2 + x, 1}, {1 + x, -2}, {3 + x, 1}}",
+    ),
+    (
+      "FactorList[(x+3)/(x+1)]",
+      "{{1, 1}, {1 + x, -1}, {3 + x, 1}}",
+    ),
+    (
+      "FactorList[(x+1)/(x+3)]",
+      "{{1, 1}, {1 + x, 1}, {3 + x, -1}}",
+    ),
+    (
+      "FactorList[2/3(x+1)/(x+3)]",
+      "{{2, 1}, {3, -1}, {1 + x, 1}, {3 + x, -1}}",
+    ),
+    (
+      "FactorList[-2/3(x+1)/(x+3)]",
+      "{{-2, 1}, {3, -1}, {1 + x, 1}, {3 + x, -1}}",
+    ),
+    ("FactorList[1/(x+3)]", "{{1, 1}, {3 + x, -1}}"),
+    ("FactorList[y/x]", "{{1, 1}, {x, -1}, {y, 1}}"),
+    ("FactorList[x/y]", "{{1, 1}, {x, 1}, {y, -1}}"),
+    ("FactorList[x/(3y)]", "{{3, -1}, {x, 1}, {y, -1}}"),
+    ("FactorList[1/3]", "{{3, -1}}"),
+    ("FactorList[-2/3]", "{{-2, 1}, {3, -1}}"),
+    (
+      "FactorSquareFreeList[(x-2)/(x+1)^2]",
+      "{{1, 1}, {-2 + x, 1}, {1 + x, -2}}",
+    ),
+    ("FactorSquareFreeList[y/x]", "{{1, 1}, {x, -1}, {y, 1}}"),
+    (
+      "FactorSquareFreeList[2/3(x+1)/(x+3)]",
+      "{{2, 1}, {3, -1}, {1 + x, 1}, {3 + x, -1}}",
+    ),
+    (
+      "FactorSquareFreeList[(x^3-1)/(3x^2-3)]",
+      "{{3, -1}, {1 + x, -1}, {1 + x + x^2, 1}}",
+    ),
+    ("FactorSquareFreeList[1/3]", "{{3, -1}}"),
+    ("FactorSquareFreeList[x^2/4-1]", "{{4, -1}, {-4 + x^2, 1}}"),
+    (
+      "FactorSquareFreeList[x^2/4-y^2]",
+      "{{4, -1}, {x^2 - 4*y^2, 1}}",
+    ),
+    ("E+E^(-Sqrt[2])", "E + E^(-Sqrt[2])"),
+    ("E^2+E^(-Sqrt[2])", "E^2 + E^(-Sqrt[2])"),
+    ("E+E^(-1)", "E^(-1) + E"),
+    ("E+E^(-2)", "E^(-2) + E"),
+    ("E+E^Sqrt[2]", "E + E^Sqrt[2]"),
+    ("E+E^(-x)", "E + E^(-x)"),
+    ("E^2+E^x", "E^2 + E^x"),
+    ("E+E^x", "E + E^x"),
+    ("E^(-2)+E^x", "E^(-2) + E^x"),
+    ("2+2^Sqrt[2]", "2 + 2^Sqrt[2]"),
+    ("Pi+Pi^(-Sqrt[2])", "Pi + Pi^(-Sqrt[2])"),
+    ("Pi+Pi^Sqrt[2]", "Pi + Pi^Sqrt[2]"),
+    ("x+x^(-Sqrt[2])", "x + x^(-Sqrt[2])"),
+    ("x+x^(-1)", "x^(-1) + x"),
+    ("x^2+x^(-Sqrt[2])+x", "x + x^2 + x^(-Sqrt[2])"),
+    ("x+x^a+x^(-a)", "x + x^(-a) + x^a"),
+    ("E+E^(1/2)+E^(-1/2)", "1/Sqrt[E] + Sqrt[E] + E"),
+    ("E+E^Pi+E^(-Pi)", "E + E^(-Pi) + E^Pi"),
+    ("StruveH[1/3,0]", "0"),
+    ("StruveH[-2/3,0]", "0"),
+    ("StruveH[-4/3,0]", "StruveH[-4/3, 0]"),
+    ("SphericalBesselJ[-1/3,0]", "SphericalBesselJ[-1/3, 0]"),
+    ("SphericalBesselJ[1/3,0]", "0"),
+    ("BesselJ[Sqrt[2],0]", "BesselJ[Sqrt[2], 0]"),
+    ("BesselJ[-Sqrt[2],0]", "BesselJ[-Sqrt[2], 0]"),
+    ("BesselK[Pi,0]", "BesselK[Pi, 0]"),
+    ("BesselY[0.5,0]", "ComplexInfinity"),
+    ("BesselK[0.5,0]", "ComplexInfinity"),
+    ("BesselI[-0.5,0]", "ComplexInfinity"),
+    ("BesselY[1/2,0.]", "ComplexInfinity"),
+    (
+      "Normal[RootSum[#^4-#-1&,Exp]]",
+      "E^Root[-1 - #1 + #1^4 & , 1, 0] + E^Root[-1 - #1 + #1^4 & , 2, 0] + E^Root[-1 - #1 + #1^4 & , 3, 0] + E^Root[-1 - #1 + #1^4 & , 4, 0]",
+    ),
+    ("NumericQ[RootSum[#^3-#-1&,Exp]]", "True"),
+    ("NumericQ[RootSum[#^3-#-1&,Exp[x #]&]]", "False"),
+    ("1.+Root[#^3-#-1&,1]", "2.3247179572447463"),
+    ("2. RootSum[#^3-#-1&,Exp]", "9.267239442654729"),
+    ("Sort[{x,x^(-Sqrt[2])}]", "{x, x^(-Sqrt[2])}"),
+    ("Sort[{x^2,x^(-Sqrt[2])}]", "{x^2, x^(-Sqrt[2])}"),
+    ("Sort[{x^2,x^Sqrt[2]}]", "{x^2, x^Sqrt[2]}"),
+    ("Sort[{x^2,x^(Sqrt[2]/2)}]", "{x^2, x^(1/Sqrt[2])}"),
+    ("Sort[{x^2,x^(-Sqrt[2]/2)}]", "{x^2, x^(-(1/Sqrt[2]))}"),
+    ("Sort[{x^2,x^Pi}]", "{x^2, x^Pi}"),
+    ("Sort[{x^2,x^(-Pi)}]", "{x^2, x^(-Pi)}"),
+    ("Sort[{x,x^(1+Sqrt[2])}]", "{x, x^(1 + Sqrt[2])}"),
+    ("Sort[{x,x^(-1-Sqrt[2])}]", "{x, x^(-1 - Sqrt[2])}"),
+    ("Sort[{x,x^(-a)}]", "{x, x^(-a)}"),
+    ("Sort[{x^2,x^(2a)}]", "{x^2, x^(2*a)}"),
+    ("Sort[{x^2,x^(-2a)}]", "{x^2, x^(-2*a)}"),
+    ("Sort[{x^(1/2),x^(-Sqrt[2])}]", "{Sqrt[x], x^(-Sqrt[2])}"),
+    ("x^(-Sqrt[2]) x^y+x", "x + x^(-Sqrt[2] + y)"),
+    (
+      "Sort[{x^Sqrt[3],x^(-Sqrt[2])}]",
+      "{x^(-Sqrt[2]), x^Sqrt[3]}",
+    ),
+    ("Sort[{x^a,x^(-Sqrt[2])}]", "{x^(-Sqrt[2]), x^a}"),
+    ("x^a+x^(-Sqrt[2])", "x^(-Sqrt[2]) + x^a"),
+    ("x^a+x^(-2)", "x^(-2) + x^a"),
+    ("2^(-Sqrt[2])+2^Sqrt[2]", "2^(-Sqrt[2]) + 2^Sqrt[2]"),
+    ("BesselY[Pi,0]", "BesselY[Pi, 0]"),
+    ("BesselI[Pi,0]", "BesselI[Pi, 0]"),
+    ("BesselY[Sqrt[2],0]", "BesselY[Sqrt[2], 0]"),
+    ("SphericalBesselJ[Sqrt[2],0]", "0"),
+    ("RootSum[#^3-#-1&,Exp[2. #]&]", "14.375549006420645"),
+    ("RootSum[#^3-#-1&,x+2. #&]", "(0. + 0.*I) + 3*x"),
+    (
+      "RootSum[#^3-#-1.&,Log[x-#]&]",
+      "Log[-1.324717957244746 + x] + Log[(0.662358978622373 - 0.5622795120623012*I) + x] + Log[(0.662358978622373 + 0.5622795120623012*I) + x]",
+    ),
+    (
+      "Sort[{RootSum[#^3-1&,Exp],RootSum[#^3-2&,Exp]}]",
+      "{RootSum[-2 + #1^3 & , E^#1 & ], RootSum[-1 + #1^3 & , E^#1 & ]}",
+    ),
+    ("Sort[{f[-1+x^3],f[-2+x^3]}]", "{f[-2 + x^3], f[-1 + x^3]}"),
+    (
+      "Sort[{f[-1+x^3&],f[-2+x^3&]}]",
+      "{f[-2 + x^3 & ], f[-1 + x^3 & ]}",
+    ),
+    ("Sort[{-1+#&,-2+#&}]", "{-2 + #1 & , -1 + #1 & }"),
+    ("Sort[{f[2+x],f[1+x]}]", "{f[1 + x], f[2 + x]}"),
+    ("f[-1+x]+f[-2+x]", "f[-2 + x] + f[-1 + x]"),
+    ("f[g[-1+x]]+f[g[-2+x]]", "f[g[-2 + x]] + f[g[-1 + x]]"),
+    (
+      "Root[#^5-#-1&,1]+Root[#^5-#-2&,1]",
+      "Root[-2 - #1 + #1^5 & , 1, 0] + Root[-1 - #1 + #1^5 & , 1, 0]",
+    ),
+    ("f[#^2&]+f[#&]", "f[#1 & ] + f[#1^2 & ]"),
+    ("f[Sin[#]&]+f[Cos[#]&]", "f[Cos[#1] & ] + f[Sin[#1] & ]"),
+    ("f[-1+x,2]+f[-2+x,1]", "f[-2 + x, 1] + f[-1 + x, 2]"),
+    ("x #^3-#", "-#1 + x*#1^3"),
+    ("x #^3-#2+#", "#1 + x*#1^3 - #2"),
+    ("a #+#^2", "a*#1 + #1^2"),
+    ("f[x]^2 y - f[x]", "-f[x] + y*f[x]^2"),
+    (
+      "D[RootSum[#^3-x #-1&,Exp],x]",
+      "RootSum[1 + x*#1 - #1^3 & , (E^#1*#1)/(-x + 3*#1^2) & ]",
+    ),
+    ("D[RootSum[#^3-a&,Log[x-#]&],x]", "(3*x^2)/(-a + x^3)"),
+    (
+      "Integrate[1/(x^3+x+1),x]",
+      "RootSum[1 + #1 + #1^3 & , Log[x - #1]/(1 + 3*#1^2) & ]",
+    ),
+    (
+      "Integrate[1/(x^4+x+1),x]",
+      "RootSum[1 + #1 + #1^4 & , Log[x - #1]/(1 + 4*#1^3) & ]",
+    ),
+    (
+      "Integrate[x^2/(x^4+x+1),x]",
+      "RootSum[1 + #1 + #1^4 & , (Log[x - #1]*#1^2)/(1 + 4*#1^3) & ]",
+    ),
+    ("D[Integrate[1/(x^3+x+1),x],x]", "(1 + x + x^3)^(-1)"),
+    ("D[Integrate[1/(x^5-x+1),x],x]", "(1 - x + x^5)^(-1)"),
+    (
+      "Integrate[1/(x^3+x+1),{x,0,1}]",
+      "RootSum[1 + #1 + #1^3 & , Log[1 - #1]/(1 + 3*#1^2) & ] - RootSum[1 + #1 + #1^3 & , Log[-#1]/(1 + 3*#1^2) & ]",
+    ),
+    (
+      "Simplify[D[Integrate[(x+1)/(x^4+x+1),x],x]]",
+      "(1 + x)/(1 + x + x^4)",
+    ),
+    ("RootSum[#^2+#+1&,#^3&]", "2"),
+    ("RootSum[#^4+a #^2+b&,#^2&]", "-2*a"),
+    ("RootSum[#^3+p #+q&,(#+1)^2&]", "3 - 2*p"),
+    ("RootSum[#^3-2&,1/(#^2+#+1)&]", "-3"),
+    (
+      "RootSum[#^4-10#^2+1&,Sqrt[#]&]",
+      "RootSum[1 - 10*#1^2 + #1^4 & , Sqrt[#1] & ]",
+    ),
+    ("RootSum[#^6-1&,Exp]", "RootSum[-1 + #1^6 & , E^#1 & ]"),
+    ("RootSum[#^3+#+1&,Tan]//N", "-0.5997880977781292"),
+    ("Limit[RootSum[#^3-#-1&,Exp[x #]&],x->0]", "3"),
+    ("RootSum[#^3-#-1&,Function[x,x^4]]", "2"),
+    ("RootSum[#^3-#-1&,Cos[a #]&]/.a->0", "3"),
+    (
+      "Series[RootSum[#^3-#-1&,Sin[x #]&],{x,0,5}]",
+      "SeriesData[x, 0, {-1/2, 0, 1/24}, 3, 6, 1]",
+    ),
+    ("RootSum[#^3-#-1&,Exp]/RootSum[#^3-#-1&,Exp]", "1"),
+    ("RootSum[#^3-#-1&,Exp]>4", "True"),
+    ("Floor[RootSum[#^3-#-1&,Exp]]", "4"),
+    (
+      "Re[RootSum[#^3-#-1&,Exp]]",
+      "RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    (
+      "Conjugate[RootSum[#^3-#-1&,Exp]]",
+      "RootSum[-1 - #1 + #1^3 & , E^#1 & ]",
+    ),
+    ("x #-#", "-#1 + x*#1"),
+    ("x #^3+#", "#1 + x*#1^3"),
+    ("x #-#^2", "x*#1 - #1^2"),
+    ("x #-#^3", "x*#1 - #1^3"),
+    ("x #^2 y-#", "-#1 + x*y*#1^2"),
+    ("x #1+#2", "x*#1 + #2"),
+    ("x #2+#1", "#1 + x*#2"),
+    ("x y #1+a #1", "a*#1 + x*y*#1"),
+    ("b #1+a #1", "a*#1 + b*#1"),
+    ("a[1] #1+#1", "#1 + a[1]*#1"),
+  ]);
+}
+
+#[test]
+fn root_sums_and_orders_of_powers_3() {
+  check(&[
+    ("Sin[x] #1+#1^2", "Sin[x]*#1 + #1^2"),
+    ("x #^3-#1^2", "-#1^2 + x*#1^3"),
+    ("E^# #+#", "#1 + E^#1*#1"),
+    ("a f[1]+f[1]^2", "a*f[1] + f[1]^2"),
+    ("Sin[x] f[1]+f[1]^2", "f[1]^2 + f[1]*Sin[x]"),
+    ("x f[1]^3-f[2]", "x*f[1]^3 - f[2]"),
+    ("x f[1]-f[1]^2", "x*f[1] - f[1]^2"),
+    ("x f[1]-f[1]^3", "x*f[1] - f[1]^3"),
+    ("E^f[1] f[1]+f[1]", "f[1] + E^f[1]*f[1]"),
+    ("E^f[1]+f[1]", "E^f[1] + f[1]"),
+    ("a g[x]+g[x]^2", "a*g[x] + g[x]^2"),
+    ("a y+y^2", "a*y + y^2"),
+    ("a Sin[x]+Sin[x]^2", "a*Sin[x] + Sin[x]^2"),
+    ("z Sin[x]+Sin[x]^2", "z*Sin[x] + Sin[x]^2"),
+    ("z f[1]+f[1]^2", "z*f[1] + f[1]^2"),
+    ("a b f[1]+f[1]^2", "a*b*f[1] + f[1]^2"),
+    ("a b f[1]^2+f[1]^3", "a*b*f[1]^2 + f[1]^3"),
+    ("2 a f[1]+3 f[1]^2", "2*a*f[1] + 3*f[1]^2"),
+    ("a Sin[x]^2+Sin[x]^3", "a*Sin[x]^2 + Sin[x]^3"),
+    (
+      "a Sin[x]^2+Sin[x]^3+Cos[x]",
+      "Cos[x] + a*Sin[x]^2 + Sin[x]^3",
+    ),
+    (
+      "a f[1]+f[1]^2+f[1]^3+b f[1]^3",
+      "a*f[1] + f[1]^2 + f[1]^3 + b*f[1]^3",
+    ),
+    ("a f[1]+1/f[1]", "f[1]^(-1) + a*f[1]"),
+    ("a/f[1]+f[1]", "a/f[1] + f[1]"),
+    ("a/f[1]+f[1]^2", "a/f[1] + f[1]^2"),
+    ("a/f[1]^2+1/f[1]", "a/f[1]^2 + f[1]^(-1)"),
+    ("a Sqrt[f[1]]+f[1]", "a*Sqrt[f[1]] + f[1]"),
+    ("a f[1]+Sqrt[f[1]]", "Sqrt[f[1]] + a*f[1]"),
+    ("a f[1]^n+f[1]^2", "f[1]^2 + a*f[1]^n"),
+    ("a f[1]^n+f[1]", "f[1] + a*f[1]^n"),
+    ("#1 #2+#1+#2", "#1 + #2 + #1*#2"),
+    ("#1^2+#2^2+2#1 #2", "#1^2 + 2*#1*#2 + #2^2"),
+    ("c+(a+b)#1+#1^3", "c + (a + b)*#1 + #1^3"),
+    ("1-#^2+a #", "1 + a*#1 - #1^2"),
+    ("f[#]+#", "f[#1] + #1"),
+    ("x+#", "x + #1"),
+    ("x^2+#", "x^2 + #1"),
+    ("#+y^3+x #", "y^3 + #1 + x*#1"),
+    ("Sin[#]+#", "Sin[#1] + #1"),
+    ("Sin[#]+#^2+1", "1 + Sin[#1] + #1^2"),
+    ("Exp[#]+#^2+1", "1 + E^#1 + #1^2"),
+    ("Sqrt[#]+#+1/#", "#1^(-1) + Sqrt[#1] + #1"),
+    ("#1-#2 #1^2", "#1 - #1^2*#2"),
+    ("(1+#)^2+#", "#1 + (1 + #1)^2"),
+    ("a b #+c d #^2-e", "-e + a*b*#1 + c*d*#1^2"),
+    ("Sqrt[f[1]]+f[1]", "Sqrt[f[1]] + f[1]"),
+    ("f[1]^(1/3)+f[1]", "f[1]^(1/3) + f[1]"),
+    ("f[1]^(1/3)+f[1]^2", "f[1]^(1/3) + f[1]^2"),
+    ("Sqrt[f[1]]+f[1]+1/f[1]", "f[1]^(-1) + Sqrt[f[1]] + f[1]"),
+    ("Sqrt[x[1]]+x[2]", "Sqrt[x[1]] + x[2]"),
+    ("Sqrt[x[2]]+x[1]", "x[1] + Sqrt[x[2]]"),
+    ("Sqrt[f[x]]+f[x]", "Sqrt[f[x]] + f[x]"),
+    ("Sqrt[Sin[x]]+Sin[x]", "Sqrt[Sin[x]] + Sin[x]"),
+    ("f[1]^(3/2)+f[1]", "f[1] + f[1]^(3/2)"),
+    (
+      "f[1]^(3/2)+f[1]^2+f[1]+Sqrt[f[1]]",
+      "Sqrt[f[1]] + f[1] + f[1]^(3/2) + f[1]^2",
+    ),
+    ("f[1]^2.5+f[1]^3+f[1]", "f[1] + f[1]^2.5 + f[1]^3"),
+    ("f[1]^a+f[1]", "f[1] + f[1]^a"),
+    ("2 Sqrt[f[1]]+f[1]", "2*Sqrt[f[1]] + f[1]"),
+    ("x^(1/Sqrt[2])", "x^(1/Sqrt[2])"),
+    ("x^(2^(-1/3))", "x^2^(-1/3)"),
+    ("x^(1/Pi)", "x^Pi^(-1)"),
+    ("x^(1/Sqrt[y])", "x^(1/Sqrt[y])"),
+    ("E^(1/Sqrt[2])", "E^(1/Sqrt[2])"),
+    ("2^(1/Sqrt[2])", "2^(1/Sqrt[2])"),
+    ("(1/Sqrt[2])^x", "2^(-1/2*x)"),
+    ("(1/Sqrt[y])^x", "y^(-1/2*x)"),
+    ("x^Sqrt[2]", "x^Sqrt[2]"),
+    ("x^(1/Sqrt[2])*y", "x^(1/Sqrt[2])*y"),
+    ("1/x^(1/Sqrt[2])", "x^(-(1/Sqrt[2]))"),
+    ("f[x]^(1/Sqrt[y])", "f[x]^(1/Sqrt[y])"),
+    ("x^(1/(2 Sqrt[y]))", "x^(1/(2*Sqrt[y]))"),
+    ("x^y^(-1/2)", "x^(1/Sqrt[y])"),
+    ("{x^(1/Sqrt[2])}", "{x^(1/Sqrt[2])}"),
+    ("Sin[x]^(1/Sqrt[2])", "Sin[x]^(1/Sqrt[2])"),
+  ]);
+}
+
+#[test]
+fn messages_for_root_sums() {
+  check_messages(&[
+    (
+      "Tally[Infinity]",
+      "Tally::listrp: List, SparseArray object or structured array expected at position 1 in Tally[Infinity].",
+    ),
+    (
+      "Gather[Infinity]",
+      "Gather::list: List expected at position 1 in Gather[Infinity].",
+    ),
+    (
+      "RootSum[Sin[#]&,f]",
+      "RootSum::poly: Sin[#1] &  is not a polynomial.",
+    ),
+    (
+      "RootSum[x,f]",
+      "RootSum::upfn: x is not a univariate pure function.",
+    ),
+    (
+      "RootSum[-1,f]",
+      "RootSum::upfn: -1 is not a univariate pure function.",
+    ),
+    (
+      "RootSum[\"a\",f]",
+      "RootSum::upfn: a is not a univariate pure function.",
+    ),
+    (
+      "RootSum[]",
+      "RootSum::argrx: RootSum called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "RootSum[#&]",
+      "RootSum::argrx: RootSum called with 1 arguments; 2 arguments are expected.",
+    ),
+  ]);
+}

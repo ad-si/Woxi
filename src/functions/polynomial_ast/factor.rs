@@ -2112,6 +2112,17 @@ fn factored_expr_to_list(
   // matching wolframscript (e.g. `FactorList[3/4]` → `{{3, 1}, {4, -1}}`).
   let mut result = numeric_content_entries(&numeric_coeff);
 
+  if canonical_order {
+    result.sort_by(|a, b| match (a, b) {
+      (Expr::List(a), Expr::List(b)) => {
+        crate::functions::list_helpers_ast::canonical_cmp(&a[0], &b[0])
+      }
+      _ => std::cmp::Ordering::Equal,
+    });
+    result.extend(pairs);
+    return Ok(Expr::List(result.into()));
+  }
+
   // Then the polynomial factors: numerator factors (positive exponent) first,
   // then denominator factors (negative exponent). `partition` is stable, so
   // the relative order of factors within each group is preserved.
@@ -3606,7 +3617,34 @@ fn product_square_free(expr: &Expr) -> Result<Option<Expr>, InterpreterError> {
   Ok(Some(if negate { neg1(product) } else { product }))
 }
 
+/// The numerator and the denominator of an expression that is no polynomial
+/// with integer coefficients (`x^2/4 - 1`, `(x + 1)/x`).
+fn square_free_fraction(
+  e: &Expr,
+) -> Result<Option<(Expr, Expr)>, InterpreterError> {
+  use crate::evaluator::evaluate_function_call_ast as eval_call;
+  if matches!(e, Expr::List(_))
+    || crate::functions::math_ast::contains_inexact_real(e)
+  {
+    return Ok(None);
+  }
+  let together = eval_call("Together", std::slice::from_ref(e))?;
+  let denominator = eval_call("Denominator", std::slice::from_ref(&together))?;
+  if matches!(denominator, Expr::Integer(1)) {
+    return Ok(None);
+  }
+  Ok(Some((eval_call("Numerator", &[together])?, denominator)))
+}
+
 pub fn factor_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [e] = args
+    && let Some((numerator, denominator)) = square_free_fraction(e)?
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      factor_square_free_ast(&[numerator])?,
+      factor_square_free_ast(&[denominator])?,
+    ));
+  }
   // Monomial factors take their canonical position against sum factors
   // (x*(-5 + 3*x), not (-5 + 3*x)*x), exactly like factor_ast.
   let result = factor_square_free_ast_impl(args)?;
@@ -3923,6 +3961,10 @@ pub fn factor_square_free_list_ast(
     return Err(InterpreterError::EvaluationError(
       "FactorSquareFreeList expects exactly 1 argument".into(),
     ));
+  }
+
+  if square_free_fraction(&args[0])?.is_some() {
+    return factored_expr_to_list(&factor_square_free_ast(args)?, true);
   }
 
   // An explicit product keeps its factors, as FactorSquareFree does:

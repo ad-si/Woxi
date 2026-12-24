@@ -1459,16 +1459,32 @@ pub fn max_min_date_ast(
   if args.is_empty() || args.len() > 2 {
     return unevaluated();
   }
+  let not_dates = |shown: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::arg: Argument "),
+      shown,
+      " is not a list of date specifications or a recognized data \
+       structure with dates.",
+    ));
+    unevaluated()
+  };
   match &args[0] {
+    // An association is searched by its values.
+    Expr::Association(pairs) if args.len() == 1 => {
+      let values: Vec<Expr> = pairs.iter().map(|(_, v)| v.clone()).collect();
+      if values.is_empty()
+        || !values.iter().all(|v| date_order_key(v).is_some())
+      {
+        return not_dates(&Expr::List(values.into()));
+      }
+      max_min_date_ast(&[Expr::List(values.into())], want_max)
+    }
     // The two-argument form is only checked for its data.
     Expr::List(_) if args.len() == 2 => unevaluated(),
     Expr::List(items) => {
-      if items.is_empty() {
-        return unevaluated();
-      }
       let keys: Option<Vec<f64>> = items.iter().map(date_order_key).collect();
-      let Some(keys) = keys else {
-        return unevaluated();
+      let Some(keys) = keys.filter(|k| !k.is_empty()) else {
+        return not_dates(&args[0]);
       };
       let mut best = 0usize;
       for i in 1..keys.len() {
@@ -1495,13 +1511,7 @@ pub fn max_min_date_ast(
         "TimeSeries" | "TemporalData" | "EventSeries" | "DateObject"
       )) =>
     {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        &format!("{head}::arg: Argument "),
-        other,
-        " is not a list of date specifications or a recognized data \
-         structure with dates.",
-      ));
-      unevaluated()
+      not_dates(other)
     }
     _ => unevaluated(),
   }
@@ -2019,6 +2029,57 @@ pub fn date_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .to_string(),
       ),
     ]));
+    return Ok(unevaluated("DatePlus", args));
+  }
+
+  // A number is an absolute time and stays one: `DatePlus[0, 1]` is 86400.
+  let seconds = crate::functions::math_ast::expr_to_rational(&date_arg)
+    .is_some()
+    || matches!(&date_arg, Expr::Real(_));
+  if seconds {
+    let whole = crate::evaluator::evaluate_function_call_ast(
+      "Floor",
+      std::slice::from_ref(&date_arg),
+    )?;
+    let absolute = |e: &Expr| {
+      crate::evaluator::evaluate_function_call_ast(
+        "AbsoluteTime",
+        std::slice::from_ref(e),
+      )
+    };
+    let start = crate::evaluator::evaluate_function_call_ast(
+      "DateList",
+      std::slice::from_ref(&whole),
+    )?;
+    let moved = date_plus_ast(&[start, delta_arg.clone()])?;
+    if !matches!(moved, Expr::List(_)) {
+      return Ok(call("DatePlus", vec![date_arg, delta_arg]));
+    }
+    let shift = crate::evaluator::evaluate_function_call_ast(
+      "Round",
+      &[minus2(absolute(&moved)?, whole)],
+    )?;
+    return crate::evaluator::evaluate_function_call_ast(
+      "Plus",
+      &[date_arg, shift],
+    );
+  }
+
+  let no_date = match &date_arg {
+    Expr::Association(_) => true,
+    Expr::List(items) => items.iter().any(|i| {
+      !matches!(i, Expr::Integer(_) | Expr::Real(_) | Expr::String(_))
+        && crate::functions::math_ast::try_eval_to_f64(i).is_none()
+    }),
+    Expr::Constant(_) => true,
+    other => is_uninterpretable_date_spec(other),
+  };
+  if no_date || matches!(&date_arg, Expr::List(items) if items.is_empty()) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DatePlus::date: Expression ",
+      &date_arg,
+      " cannot be interpreted as a date specification.",
+    ));
     return Ok(unevaluated("DatePlus", args));
   }
 
@@ -3777,170 +3838,186 @@ pub fn day_round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   )
 }
 
-/// The Day/Month/Year unit one step after (`forward`) or before a date given by
-/// its calendar components, as a `DateObject` at that granularity. Other
-/// granularity strings return `None`.
-fn date_granularity_step(
-  comps: &[f64],
-  gran: &str,
-  forward: bool,
-) -> Option<Result<Expr, InterpreterError>> {
-  let sign: i64 = if forward { 1 } else { -1 };
-  let y = *comps.first()? as i64;
-  let make = |v: Vec<i128>| {
-    crate::evaluator::evaluate_expr_to_expr(&call1(
-      "DateObject",
-      Expr::List(v.into_iter().map(Expr::Integer).collect()),
-    ))
+/// The first second of the unit of `granularity` that holds the second `t`
+/// (counted from absolute day 0), and that of the next unit.
+fn unit_around(t: i64, granularity: &str) -> Option<(i64, i64)> {
+  const DAY: i64 = 86400;
+  let fixed = |length: i64| {
+    let start = t.div_euclid(length) * length;
+    (start, start + length)
   };
-  match gran {
-    "Day" => {
-      let m = *comps.get(1).unwrap_or(&1.0) as i64;
-      let d = *comps.get(2).unwrap_or(&1.0) as i64;
-      let (ny, nm, nd) =
-        absolute_days_to_date(date_to_absolute_days(y, m, d) + sign);
-      Some(make(vec![ny as i128, nm as i128, nd as i128]))
+  let day = t.div_euclid(DAY);
+  let (y, m, _) = absolute_days_to_date(day);
+  let years = |count: i64| {
+    let first = y.div_euclid(count) * count;
+    let start = |year: i64| date_to_absolute_days(year, 1, 1) * DAY;
+    (start(first), start(first + count))
+  };
+  let months = |count: i64| {
+    let first = (m - 1) / count * count + 1;
+    let start = |month: i64| {
+      let (year, month) = (y + (month - 1) / 12, (month - 1) % 12 + 1);
+      date_to_absolute_days(year, month, 1) * DAY
+    };
+    (start(first), start(first + count))
+  };
+  Some(match granularity {
+    "Second" => (t, t + 1),
+    "Minute" => fixed(60),
+    "Hour" => fixed(3600),
+    "Day" => fixed(DAY),
+    // Weeks begin on Mondays.
+    "Week" => {
+      let start = (day - weekday_of_day(day)) * DAY;
+      (start, start + 7 * DAY)
     }
-    "Month" => {
-      let m = *comps.get(1).unwrap_or(&1.0) as i64;
-      let (ny, nm) = if forward {
-        if m >= 12 { (y + 1, 1) } else { (y, m + 1) }
-      } else if m <= 1 {
-        (y - 1, 12)
-      } else {
-        (y, m - 1)
-      };
-      Some(make(vec![ny as i128, nm as i128]))
+    "Month" => months(1),
+    "Quarter" => months(3),
+    "Year" => years(1),
+    "Decade" => years(10),
+    "Century" => years(100),
+    "Millennium" => years(1000),
+    _ => return None,
+  })
+}
+
+/// The weekday of an absolute day, Monday being 0.
+fn weekday_of_day(day: i64) -> i64 {
+  let (y, m, d) = absolute_days_to_date(day);
+  day_of_week(y, m, d)
+}
+
+/// Whether a day is of the given type: a weekday's name, or a class of days.
+/// `None` for no such type.
+fn is_day_of_type(day: i64, kind: &str) -> Option<bool> {
+  Some(match kind {
+    "Weekday" => weekday_of_day(day) < 5,
+    "Weekend" => weekday_of_day(day) >= 5,
+    "BeginningOfMonth" => absolute_days_to_date(day).2 == 1,
+    "EndOfMonth" => absolute_days_to_date(day + 1).2 == 1,
+    name => weekday_of_day(day) == weekday_index(name)?,
+  })
+}
+
+/// `NextDate[date, unit]` and `PreviousDate[date, unit]`: the first unit of a
+/// granularity (or day of a type) that begins at the end of the period `date`
+/// names or later, or the last one that ends before the period begins. Without
+/// a date, the present one.
+pub fn neighboring_date_ast(
+  name: &str,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let forward = name == "NextDate";
+  let unevaluated = || Ok(unevaluated(name, args));
+  let (date, unit) = match args {
+    [unit] => (
+      crate::evaluator::evaluate_expr_to_expr(&id_expr("Now"))?,
+      unit,
+    ),
+    [date, unit] => (date.clone(), unit),
+    _ => return unevaluated(),
+  };
+  // Weekdays are symbols, too, granularities only strings.
+  let is_weekday = |s: &str| WEEKDAY_NAMES.contains(&s);
+  let unit_name = match unit {
+    Expr::String(s) => s.as_str(),
+    Expr::Identifier(s) if is_weekday(s) => s.as_str(),
+    _ => "",
+  };
+  let day_type = is_day_of_type(0, unit_name).is_some();
+  if !day_type && unit_around(0, unit_name).is_none() {
+    let known = matches!(unit_name, "Instant" | "BusinessDay" | "Holiday")
+      || matches!(unit, Expr::Identifier(s) if s == "Automatic");
+    if !known && !matches!(unit, Expr::List(_) | Expr::FunctionCall { .. }) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::ngran: "),
+        unit,
+        " is not a recognized date granularity specification.",
+      ));
     }
-    "Year" => Some(make(vec![(y + sign) as i128])),
+    return unevaluated();
+  }
+
+  let Some(components) = extract_date_components(&date) else {
+    return unevaluated();
+  };
+  let at =
+    |i: usize, default: f64| components.get(i).copied().unwrap_or(default);
+  let day = date_to_absolute_days(
+    at(0, 0.0) as i64,
+    at(1, 1.0) as i64,
+    at(2, 1.0) as i64,
+  );
+  let second = at(3, 0.0) * 3600.0 + at(4, 0.0) * 60.0 + at(5, 0.0);
+  let start = day * 86400 + second.floor() as i64;
+  // The period the date stands for: `{2024, 5}` is a month.
+  let stated = match &date {
+    Expr::List(items) => granularity_from_component_count(items.len()),
+    Expr::FunctionCall { name, args } if name == "DateObject" => {
+      match args.get(1) {
+        Some(Expr::String(granularity)) => granularity.as_str(),
+        _ => "Instant",
+      }
+    }
+    _ if components.len() <= 3 => "Day",
+    _ => "Instant",
+  };
+  let (period_start, period_end) =
+    unit_around(start, stated).unwrap_or((start, start + 1));
+
+  let zone = match &date {
+    Expr::FunctionCall { name, args } if name == "DateObject" => {
+      match args.as_slice() {
+        [_, _, _, zone, ..] => Some(zone.clone()),
+        _ => Some(id_expr("None")),
+      }
+    }
     _ => None,
-  }
-}
-
-/// NextDate[date, weekday] — the next occurrence of the given weekday strictly
-/// after `date`, returned as a `DateObject[…, Day]`. Also NextDate[date, gran]
-/// for gran = "Day"/"Month"/"Year" gives the next such calendar unit. Other
-/// forms are left unevaluated.
-pub fn next_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let unevaluated = || Ok(unevaluated("NextDate", args));
-  if args.len() != 2 {
-    return unevaluated();
-  }
-  // Granularity form: NextDate[date, "Day" | "Month" | "Year"].
-  if let Expr::Identifier(s) | Expr::String(s) = &args[1]
-    && matches!(s.as_str(), "Day" | "Month" | "Year")
-  {
-    let Some(date_list) = resolve_date_to_list(&args[0]) else {
-      return unevaluated();
-    };
-    let Some(comps) = extract_date_components(&date_list) else {
-      return unevaluated();
-    };
-    return match date_granularity_step(&comps, s, true) {
-      Some(r) => r,
-      None => unevaluated(),
-    };
-  }
-  let target_dow = match &args[1] {
-    Expr::Identifier(s) | Expr::String(s) => {
-      match WEEKDAY_NAMES.iter().position(|n| n == s) {
-        Some(i) => i as i64,
-        None => return unevaluated(),
-      }
+  };
+  let date_object = |list: Vec<i64>, granularity: &str| {
+    let list = list
+      .into_iter()
+      .map(|n| Expr::Integer(i128::from(n)))
+      .collect();
+    let mut object =
+      vec![Expr::List(list), Expr::String(granularity.to_string())];
+    // Units shorter than a day are in a time zone.
+    if let Some(zone) = &zone
+      && matches!(granularity, "Hour" | "Minute" | "Second")
+    {
+      object.push(Expr::String("Gregorian".to_string()));
+      object.push(zone.clone());
     }
-    _ => return unevaluated(),
+    crate::evaluator::evaluate_expr_to_expr(&call("DateObject", object))
   };
-  let Some(date_list) = resolve_date_to_list(&args[0]) else {
-    return unevaluated();
-  };
-  let Some(comps) = extract_date_components(&date_list) else {
-    return unevaluated();
-  };
-  if comps.len() < 3 {
-    return unevaluated();
-  }
-  let (y, m, d) = (comps[0] as i64, comps[1] as i64, comps[2] as i64);
-  let current_dow = day_of_week(y, m, d);
-  // Strictly after `date`: the offset is in 1..=7 (a same-weekday date jumps a
-  // full week rather than staying put).
-  let days_forward = (target_dow - current_dow + 6).rem_euclid(7) + 1;
-  let (ny, nm, nd) =
-    absolute_days_to_date(date_to_absolute_days(y, m, d) + days_forward);
-
-  crate::evaluator::evaluate_expr_to_expr(&call1(
-    "DateObject",
-    Expr::List(
-      vec![
-        Expr::Integer(ny as i128),
-        Expr::Integer(nm as i128),
-        Expr::Integer(nd as i128),
-      ]
-      .into(),
-    ),
-  ))
-}
-
-/// PreviousDate[date, weekday] — the previous occurrence of the given weekday
-/// strictly before `date`, returned as a `DateObject[…, Day]`. The mirror of
-/// `NextDate`: only the weekday-name form (symbol or string Monday…Sunday) is
-/// supported; other forms are left unevaluated.
-pub fn previous_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let unevaluated = || Ok(unevaluated("PreviousDate", args));
-  if args.len() != 2 {
-    return unevaluated();
-  }
-  // Granularity form: PreviousDate[date, "Day" | "Month" | "Year"].
-  if let Expr::Identifier(s) | Expr::String(s) = &args[1]
-    && matches!(s.as_str(), "Day" | "Month" | "Year")
-  {
-    let Some(date_list) = resolve_date_to_list(&args[0]) else {
-      return unevaluated();
-    };
-    let Some(comps) = extract_date_components(&date_list) else {
-      return unevaluated();
-    };
-    return match date_granularity_step(&comps, s, false) {
-      Some(r) => r,
-      None => unevaluated(),
-    };
-  }
-  let target_dow = match &args[1] {
-    Expr::Identifier(s) | Expr::String(s) => {
-      match WEEKDAY_NAMES.iter().position(|n| n == s) {
-        Some(i) => i as i64,
-        None => return unevaluated(),
-      }
+  if day_type {
+    let step = if forward { 1 } else { -1 };
+    let mut day = period_start.div_euclid(86400) + step;
+    while is_day_of_type(day, unit_name) != Some(true) {
+      day += step;
     }
-    _ => return unevaluated(),
-  };
-  let Some(date_list) = resolve_date_to_list(&args[0]) else {
-    return unevaluated();
-  };
-  let Some(comps) = extract_date_components(&date_list) else {
-    return unevaluated();
-  };
-  if comps.len() < 3 {
-    return unevaluated();
+    let (y, m, d) = absolute_days_to_date(day);
+    return date_object(vec![y, m, d], "Day");
   }
-  let (y, m, d) = (comps[0] as i64, comps[1] as i64, comps[2] as i64);
-  let current_dow = day_of_week(y, m, d);
-  // Strictly before `date`: the offset is in 1..=7 (a same-weekday date jumps a
-  // full week back rather than staying put).
-  let days_back = (current_dow - target_dow + 6).rem_euclid(7) + 1;
-  let (ny, nm, nd) =
-    absolute_days_to_date(date_to_absolute_days(y, m, d) - days_back);
-
-  crate::evaluator::evaluate_expr_to_expr(&call1(
-    "DateObject",
-    Expr::List(
-      vec![
-        Expr::Integer(ny as i128),
-        Expr::Integer(nm as i128),
-        Expr::Integer(nd as i128),
-      ]
-      .into(),
-    ),
-  ))
+  let around = |t: i64| unit_around(t, unit_name).unwrap_or((t, t + 1));
+  let found = if forward {
+    let (begin, end) = around(period_end);
+    if begin == period_end { begin } else { end }
+  } else {
+    around(around(period_start).0 - 1).0
+  };
+  let (y, m, d) = absolute_days_to_date(found.div_euclid(86400));
+  let time = found.rem_euclid(86400);
+  let mut list = vec![y, m, d, time / 3600, time / 60 % 60, time % 60];
+  list.truncate(match unit_name {
+    "Year" | "Decade" | "Century" | "Millennium" => 1,
+    "Month" | "Quarter" => 2,
+    "Hour" => 4,
+    "Minute" => 5,
+    "Second" => 6,
+    _ => 3,
+  });
+  date_object(list, unit_name)
 }
 
 /// Resolve a date expression (date list, date string, DateObject) to a
@@ -4035,6 +4112,18 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let date_arg = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
   let n_arg = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
 
+  let days = match &n_arg {
+    Expr::Integer(n) => Some(*n as i64),
+    _ => None,
+  };
+  let refuse_days = || {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DayPlus::nint: Invalid day increment specification ",
+      &n_arg,
+      "; value must be an integer.",
+    ));
+  };
+
   // A date needs at least a year; an empty specification has none, and
   // indexing it used to abort the whole evaluation. A date object Woxi
   // cannot read is left alone rather than reported.
@@ -4055,6 +4144,9 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         " cannot be interpreted as a date specification.".to_string(),
       ),
     ]));
+    if days.is_none() {
+      refuse_days();
+    }
     return Ok(unevaluated("DayPlus", args));
   }
 
@@ -4070,17 +4162,9 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     1
   };
 
-  let n = match &n_arg {
-    Expr::Integer(n) => *n as i64,
-    Expr::Real(f) => *f as i64,
-    other => {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "DayPlus::nint: Invalid day increment specification ",
-        other,
-        "; value must be an integer.",
-      ));
-      return Ok(unevaluated("DayPlus", args));
-    }
+  let Some(n) = days else {
+    refuse_days();
+    return Ok(unevaluated("DayPlus", args));
   };
 
   // Check for "BusinessDay" mode

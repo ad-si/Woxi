@@ -1228,6 +1228,16 @@ fn is_inexact_number(e: &Expr) -> bool {
   matches!(e, Expr::Real(_) | Expr::BigFloat(..))
 }
 
+/// Whether a matrix has rows, but no columns (or an array of a higher rank
+/// no elements).
+pub(crate) fn holds_only_empty_rows(rows: &[Expr]) -> bool {
+  !rows.is_empty()
+    && rows.iter().all(|row| {
+      matches!(row, Expr::List(items)
+        if items.is_empty() || holds_only_empty_rows(items))
+    })
+}
+
 pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(dist) = args.first()
     && crate::functions::math_ast::distributions::reject_bad_distribution_params(
@@ -1274,10 +1284,10 @@ pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   match &args[0] {
     Expr::List(items) => {
-      if items.len() < 2 {
+      if items.len() < 2 || holds_only_empty_rows(items) {
         // A single-element list triggers the shlen message, but an empty
         // list returns unevaluated silently (matching wolframscript).
-        if items.len() == 1 {
+        if !items.is_empty() {
           crate::emit_message(&crate::syntax::format_message_with_expr(
             "Variance::shlen: The argument ",
             &args[0],
@@ -1665,9 +1675,9 @@ pub fn standard_deviation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // warning. A single-element list triggers the message; an empty list
   // returns unevaluated silently (matching wolframscript).
   if let Expr::List(items) = &args[0]
-    && items.len() < 2
+    && (items.len() < 2 || holds_only_empty_rows(items))
   {
-    if items.len() == 1 {
+    if !items.is_empty() {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "StandardDeviation::shlen: The argument ",
         &args[0],
@@ -2477,8 +2487,40 @@ fn covariance_two(xs: &[Expr], ys: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Covariance[list1, list2] - sample covariance of two equal-length lists.
 /// Covariance[matrix] - covariance matrix of the columns of an n×p matrix.
+/// Report two data sets that are not lists of the same length. (A
+/// distribution or a time series is a call and has rules of its own.)
+fn refuse_unpaired_data(name: &str, args: &[Expr]) -> bool {
+  let unpaired = match args {
+    [Expr::List(a), Expr::List(b)] => a.len() != b.len(),
+    [a, b] => ![a, b]
+      .iter()
+      .any(|e| matches!(e, Expr::FunctionCall { .. })),
+    _ => false,
+  };
+  if unpaired {
+    crate::emit_message(&format!(
+      "{name}::vctmat: The arguments to {name} are not a pair of vectors or a \
+       pair of matrices of equal length."
+    ));
+  }
+  unpaired
+}
+
 pub fn covariance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("Covariance", args));
+  // Independent components do not covary.
+  if let [dist] = args
+    && let Some(components) = independent_components(dist)
+  {
+    let variances = components
+      .iter()
+      .map(|c| variance_ast(std::slice::from_ref(c)))
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_function_call_ast(
+      "DiagonalMatrix",
+      &[Expr::List(variances.into())],
+    );
+  }
 
   // Data needs two elements at least (shlen), and two data sets the same
   // length (vctmat).
@@ -2498,11 +2540,7 @@ pub fn covariance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ]));
       return unevaluated();
     }
-    [Expr::List(a), Expr::List(b)] if a.len() != b.len() => {
-      crate::emit_message(
-        "Covariance::vctmat: The arguments to Covariance are not a pair of \
-         vectors or a pair of matrices of equal length.",
-      );
+    [_, _] if refuse_unpaired_data("Covariance", args) => {
       return unevaluated();
     }
     _ => {}
@@ -3385,7 +3423,18 @@ pub fn correlation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect();
     return correlation_ast(&new_args);
   }
+  if let [dist] = args
+    && let Some(components) = independent_components(dist)
+  {
+    return crate::evaluator::evaluate_function_call_ast(
+      "IdentityMatrix",
+      &[Expr::Integer(components.len() as i128)],
+    );
+  }
   let uneval = || Ok(unevaluated("Correlation", args));
+  if refuse_unpaired_data("Correlation", args) {
+    return uneval();
+  }
   // Single-argument form.
   if args.len() == 1 {
     if let Expr::List(items) = &args[0]
@@ -4969,6 +5018,21 @@ pub fn moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Moment", args));
   }
 
+  // The mixed moment of independent components is the product of theirs.
+  if let Some(components) = independent_components(&args[0]) {
+    let Expr::List(orders) = &args[1] else {
+      return Ok(unevaluated("Moment", args));
+    };
+    if orders.len() != components.len() {
+      return Ok(unevaluated("Moment", args));
+    }
+    let factors = components
+      .into_iter()
+      .zip(orders)
+      .map(|(c, order)| moment_ast(&[c, order.clone()]))
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_function_call_ast("Times", &factors);
+  }
   // Distribution form: Moment[dist, n] = E[x^n].
   if let Some(dist) = as_distribution(&args[0])
     && let Some(result) = distribution_moment(dist, &args[1], false)?

@@ -4784,9 +4784,7 @@ fn kronecker_lists_differ(a: &Expr, b: &Expr) -> bool {
           ),
         })
     }
-    (Expr::List(_), other) | (other, Expr::List(_)) => {
-      try_eval_to_f64(other).is_some()
-    }
+    // (A list and a number are not compared.)
     _ => false,
   }
 }

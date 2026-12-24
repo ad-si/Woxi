@@ -3712,20 +3712,18 @@ pub fn tautology_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let expr = &args[0];
-  let explicit_vars = args.len() == 2;
+  // (An empty list names no variables.)
+  let explicit_vars =
+    args.len() == 2 && !matches!(&args[1], Expr::List(v) if v.is_empty());
 
   // Determine the variables to enumerate over.
   let var_list: Vec<Expr> = if explicit_vars {
     // A single variable may stand alone.
-    let items = match &args[1] {
+
+    match &args[1] {
       Expr::List(items) => items.to_vec(),
-      v @ Expr::Identifier(_) => vec![v.clone()],
-      _ => return unevaluated(),
-    };
-    if !items.iter().all(|item| matches!(item, Expr::Identifier(_))) {
-      return unevaluated();
+      v => vec![v.clone()],
     }
-    items
   } else {
     boolean_variable_list(expr)
   };
@@ -3738,16 +3736,28 @@ pub fn tautology_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let compiled = BoolNode::compile(expr, &var_list);
   let mut has_false = false;
-  for bits in 0..(1u64 << n) {
-    let values = |i: usize| (bits >> i) & 1 == 1;
+  // From all True on, the last variable changing fastest.
+  for bits in (0..(1u64 << n)).rev() {
+    let values = |i: usize| (bits >> (n - 1 - i)) & 1 == 1;
     match boolean_value_under(expr, compiled.as_ref(), &var_list, &values)? {
       Some(true) => {}
       Some(false) => has_false = true,
       None => {
         // A non-Boolean result means a free variable remained. With an explicit
-        // variable list this is the wolframscript `boolv` error → unevaluated;
-        // for the auto-detected form it cannot happen, but treat it as not-True.
+        // variable list this is an error; for the auto-detected form it
+        // cannot happen, but treat it as not-True.
         if explicit_vars {
+          use crate::syntax::MessagePiece;
+          let negated = call1("Not", expr.clone());
+          let assignment =
+            Expr::List((0..n).map(|i| bool_expr(values(i))).collect());
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            MessagePiece::Text("TautologyQ::boolv: ".to_string()),
+            MessagePiece::Expr(&negated),
+            MessagePiece::Text(" is not Boolean valued at ".to_string()),
+            MessagePiece::Expr(&assignment),
+            MessagePiece::Text(".".to_string()),
+          ]));
           return unevaluated();
         }
         has_false = true;
@@ -5200,7 +5210,9 @@ pub fn boolean_variables_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Resolve the variable list for the 1- or 2-argument satisfiability forms.
 fn satisfiability_vars(args: &[Expr]) -> std::vec::Vec<Expr> {
-  if args.len() >= 2 {
+  // (An empty list names none; the formula's own ones count then.)
+  if args.len() >= 2 && !matches!(&args[1], Expr::List(vars) if vars.is_empty())
+  {
     match &args[1] {
       Expr::List(items) => items.iter().cloned().collect(),
       single => vec![single.clone()],

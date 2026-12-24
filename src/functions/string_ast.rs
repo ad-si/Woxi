@@ -16305,7 +16305,7 @@ fn uncompress_corrupt(s: &str, args: &[Expr]) -> Expr {
 /// CompressedData[str] — inert form holding a compressed expression; evaluates
 /// to the original expression (like `Uncompress`).
 pub fn compressed_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 1 {
+  if args.is_empty() || args.len() > 2 {
     return Ok(unevaluated("CompressedData", args));
   }
   let evaluated = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
@@ -16324,12 +16324,15 @@ pub fn compressed_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       other => other,
     },
     other => {
-      crate::emit_message(&crate::syntax::format_message_pieces(&[
-crate::syntax::MessagePiece::Text("CompressedData::string: String expected at position 1 in CompressedData[".to_string()),
-crate::syntax::MessagePiece::Expr(other),
-crate::syntax::MessagePiece::Text("].".to_string()),
-]));
-      Ok(call1("CompressedData", evaluated))
+      let mut held = args.to_vec();
+      held[0] = other.clone();
+      let held = unevaluated("CompressedData", &held);
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CompressedData::string: String expected at position 1 in ",
+        &held,
+        ".",
+      ));
+      Ok(held)
     }
   }
 }
@@ -18726,6 +18729,9 @@ pub fn url_query_decode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("URLQueryDecode", args));
   };
   let evaluated = crate::evaluator::evaluate_expr_to_expr(arg)?;
+  if matches!(&evaluated, Expr::Identifier(s) if s == "None") {
+    return Ok(Expr::List(vec![].into()));
+  }
   let Expr::String(s) = &evaluated else {
     return Ok(unevaluated("URLQueryDecode", args));
   };
@@ -19149,62 +19155,241 @@ pub fn byte_array_bytes(expr: &Expr) -> Option<Vec<u8>> {
   None
 }
 
-/// BaseEncode[bytearray] — Base64-encode a ByteArray to a string.
-pub fn base_encode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let unevaluated = || Ok(unevaluated("BaseEncode", args));
-  if args.len() != 1 {
-    return unevaluated();
+/// The encodings of `BaseEncode` and `BaseDecode`.
+#[derive(Clone, Copy)]
+enum BaseEncoding {
+  Base16,
+  Base64,
+  Base85,
+}
+
+/// The encoding named at position 2 (`"Base64"` by default). `None` when
+/// there is no such encoding, which is reported.
+fn base_encoding(function: &str, args: &[Expr]) -> Option<BaseEncoding> {
+  let name = match args.get(1) {
+    None => return Some(BaseEncoding::Base64),
+    Some(Expr::String(name)) => name,
+    Some(other) => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{function}::strx: String expected instead of "),
+        other,
+        ".",
+      ));
+      return None;
+    }
+  };
+  match name.as_str() {
+    "Base16" => Some(BaseEncoding::Base16),
+    "Base64" => Some(BaseEncoding::Base64),
+    "Base85ASCII" => Some(BaseEncoding::Base85),
+    _ => {
+      crate::emit_message(&format!(
+        "{function}::invbase: Expecting \"Base16\", \"Base64\" or \
+         \"Base85ASCII\" instead of {name}."
+      ));
+      None
+    }
   }
-  if let Some(bytes) = byte_array_bytes(&args[0]) {
-    use base64::Engine;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    Ok(Expr::String(b64))
-  } else {
+}
+
+/// ASCII85: four bytes are five digits in base 85, counted from `!`, and four
+/// zero bytes are `z`. A shorter group at the end drops as many digits as it
+/// lacks bytes.
+fn base85_encode(bytes: &[u8]) -> String {
+  let mut encoded = String::new();
+  for group in bytes.chunks(4) {
+    let mut padded = [0; 4];
+    padded[..group.len()].copy_from_slice(group);
+    let mut value = u32::from_be_bytes(padded);
+    if value == 0 && group.len() == 4 {
+      encoded.push('z');
+      continue;
+    }
+    let mut digits = [0; 5];
+    for digit in digits.iter_mut().rev() {
+      *digit = b'!' + (value % 85) as u8;
+      value /= 85;
+    }
+    encoded.extend(
+      digits[..=group.len()]
+        .iter()
+        .map(|digit| char::from(*digit)),
+    );
+  }
+  encoded
+}
+
+fn base85_decode(text: &str) -> Option<Vec<u8>> {
+  let mut bytes = Vec::new();
+  let mut group = Vec::new();
+  let decode = |group: &[u8], bytes: &mut Vec<u8>| {
+    let digit = |i: usize| u32::from(group.get(i).copied().unwrap_or(84));
+    let value =
+      (0..5).try_fold(0u32, |v, i| v.checked_mul(85)?.checked_add(digit(i)))?;
+    bytes.extend(&value.to_be_bytes()[..group.len() - 1]);
+    Some(())
+  };
+  for c in text.bytes().filter(|c| !c.is_ascii_whitespace()) {
+    match c {
+      b'z' if group.is_empty() => bytes.extend([0; 4]),
+      b'!'..=b'u' => {
+        group.push(c - b'!');
+        if group.len() == 5 {
+          decode(&group, &mut bytes)?;
+          group.clear();
+        }
+      }
+      _ => return None,
+    }
+  }
+  match group.len() {
+    0 => {}
+    // A single digit holds no byte.
+    1 => return None,
+    _ => decode(&group, &mut bytes)?,
+  }
+  Some(bytes)
+}
+
+fn base16_decode(text: &str) -> Option<Vec<u8>> {
+  let digits = text
+    .chars()
+    .map(|c| c.to_digit(16))
+    .collect::<Option<Vec<u32>>>()?;
+  digits
+    .len()
+    .is_multiple_of(2)
+    .then(|| digits.chunks(2).map(|d| (d[0] * 16 + d[1]) as u8).collect())
+}
+
+/// BaseEncode[ByteArray[...], encoding] — a ByteArray as text, in Base64
+/// unless another encoding is named.
+pub fn base_encode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  use base64::Engine;
+  let unevaluated = || Ok(unevaluated("BaseEncode", args));
+  let Some(bytes) = byte_array_bytes(&args[0]) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "BaseEncode::barray: ",
       &args[0],
       " is not a ByteArray object.",
     ));
+    return unevaluated();
+  };
+  let Some(encoding) = base_encoding("BaseEncode", args) else {
+    return unevaluated();
+  };
+  Ok(Expr::String(match encoding {
+    BaseEncoding::Base16 => {
+      const DIGITS: [char; 16] = [
+        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D',
+        'E', 'F',
+      ];
+      let digit = |d: u8| DIGITS[usize::from(d)];
+      bytes
+        .iter()
+        .flat_map(|b| [digit(b >> 4), digit(b & 15)])
+        .collect()
+    }
+    BaseEncoding::Base64 => {
+      base64::engine::general_purpose::STANDARD.encode(&bytes)
+    }
+    BaseEncoding::Base85 => base85_encode(&bytes),
+  }))
+}
+
+/// BaseDecode["string", encoding] — decode a string to a ByteArray.
+pub fn base_decode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  use base64::Engine;
+  let unevaluated = || Ok(unevaluated("BaseDecode", args));
+  let Expr::String(text) = &args[0] else {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BaseDecode::strx: String expected instead of ",
+      &args[0],
+      ".",
+    ));
+    return unevaluated();
+  };
+  let Some(encoding) = base_encoding("BaseDecode", args) else {
+    return unevaluated();
+  };
+  let engine = base64::engine::general_purpose::STANDARD;
+  let (bytes, name) = match encoding {
+    BaseEncoding::Base16 => (base16_decode(text), "Base16"),
+    BaseEncoding::Base64 => (engine.decode(text).ok(), "Base64"),
+    BaseEncoding::Base85 => (base85_decode(text), "Base85ASCII"),
+  };
+  if let Some(bytes) = bytes {
+    // Base64 is Woxi's representation of a ByteArray.
+    Ok(call1("ByteArray", Expr::String(engine.encode(bytes))))
+  } else {
+    crate::emit_message(&format!(
+      "BaseDecode::decfail: Failed to decode {text} as {name}."
+    ));
     unevaluated()
   }
 }
 
-/// BaseDecode["string"] — Base64-decode a string to a ByteArray.
-pub fn base_decode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let unevaluated = || Ok(unevaluated("BaseDecode", args));
-  // The data and the encoding are strings.
-  if let Some(bad) = args.iter().find(|a| !matches!(a, Expr::String(_))) {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "BaseDecode::strx: String expected instead of ",
-      bad,
-      ".",
-    ));
-    return unevaluated();
+/// How much of `source` is correct syntax, in characters: all of it, or two
+/// more than there are when something has to follow (`SyntaxLength["1+"]` is
+/// 4), or the characters before the error.
+pub fn syntax_length(source: &str) -> usize {
+  let length = |s: &str| s.chars().count();
+  if source.trim().is_empty() || crate::parse(source).is_ok() {
+    return length(source);
   }
-  if args.len() != 1 {
-    return unevaluated();
-  }
-  match &args[0] {
-    Expr::String(s) => {
-      use base64::Engine;
-      let engine = base64::engine::general_purpose::STANDARD;
-      match engine.decode(s) {
-        // Store the (canonicalized) base64 — Woxi's ByteArray representation.
-        Ok(bytes) => {
-          Ok(call1("ByteArray", Expr::String(engine.encode(&bytes))))
-        }
-        Err(_) => unevaluated(),
+  // Scan for what is still open at the end.
+  let mut closers = String::new();
+  let mut chars = source.chars().peekable();
+  let mut comments = 0;
+  let mut in_string = false;
+  while let Some(c) = chars.next() {
+    let next = chars.peek().copied();
+    if in_string {
+      if c == '\\' {
+        chars.next();
       }
+      in_string = c != '"';
+      continue;
     }
-    other => {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "BaseDecode::strx: String expected instead of ",
-        other,
-        ".",
-      ));
-      unevaluated()
+    match c {
+      '(' if next == Some('*') => {
+        chars.next();
+        comments += 1;
+      }
+      '*' if comments > 0 && next == Some(')') => {
+        chars.next();
+        comments -= 1;
+      }
+      _ if comments > 0 => {}
+      '"' => in_string = true,
+      '(' => closers.insert(0, ')'),
+      '[' => closers.insert(0, ']'),
+      '{' => closers.insert(0, '}'),
+      ')' | ']' | '}' if closers.starts_with(c) => {
+        closers.remove(0);
+      }
+      _ => {}
     }
   }
+  if in_string || comments > 0 {
+    return length(source);
+  }
+  let continues = ["", " x"].iter().any(|operand| {
+    crate::parse(&format!("{source}{operand}{closers}")).is_ok()
+  });
+  if continues {
+    return length(source) + 2;
+  }
+  // The longest beginning that is correct or can be continued.
+  let mut end = source.len();
+  while let Some((i, _)) = source[..end].char_indices().next_back() {
+    end = i;
+    let beginning = &source[..end];
+    if syntax_length(beginning) >= length(beginning) {
+      return length(beginning);
+    }
+  }
+  0
 }
 
 /// TextSentences["string"] — split a string into sentences.
@@ -21085,10 +21270,18 @@ enum Pos {
 
 pub fn string_extract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("StringExtract", args);
-  // A list of strings maps the extraction over its elements
+  // A list of strings maps the extraction over its elements, once a trial
+  // on the empty string has shown the specification to be valid.
   if let Expr::List(items) = &args[0]
     && items.iter().all(|item| matches!(item, Expr::String(_)))
   {
+    let mut trial = args.to_vec();
+    trial[0] = str_expr("");
+    if matches!(string_extract_ast(&trial)?, Expr::FunctionCall { ref name, .. }
+      if name == "StringExtract")
+    {
+      return Ok(unevaluated());
+    }
     let mut out = Vec::with_capacity(items.len());
     for item in items {
       let mut sub_args = args.to_vec();

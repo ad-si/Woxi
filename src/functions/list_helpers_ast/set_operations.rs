@@ -911,30 +911,56 @@ pub fn delete_duplicates_by_ast(
   list: &Expr,
   func: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  // Any normal expression keeps its head (`f[1, 1]` becomes `f[1]`).
-  let (head, items) = match list {
-    Expr::List(items) => (None, items.as_slice()),
-    Expr::FunctionCall { name, args } => (Some(name), args.as_slice()),
-    _ => {
-      return Ok(call("DeleteDuplicatesBy", vec![list.clone(), func.clone()]));
-    }
-  };
-
   use std::collections::HashSet;
   let mut seen: HashSet<String> = HashSet::new();
+  let mut is_new = |item: &Expr| -> Result<bool, InterpreterError> {
+    Ok(seen.insert(expr_to_string(&apply_func_ast(func, item)?)))
+  };
+  // An association is thinned by its values.
+  if let Expr::Association(pairs) = list {
+    let mut kept = Vec::new();
+    for (key, value) in pairs {
+      if is_new(value)? {
+        kept.push((key.clone(), value.clone()));
+      }
+    }
+    return Ok(Expr::Association(kept));
+  }
+  let Some(items) = expr_children(list) else {
+    let held = call("DeleteDuplicatesBy", vec![list.clone(), func.clone()]);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DeleteDuplicatesBy::normal: Nonatomic expression expected at position \
+       1 in ",
+      &held,
+      ".",
+    ));
+    return Ok(held);
+  };
   let mut result = Vec::new();
-
-  for item in items {
-    let key = apply_func_ast(func, item)?;
-    let key_str = expr_to_string(&key);
-    if seen.insert(key_str) {
+  for item in &items {
+    if is_new(item)? {
       result.push(item.clone());
     }
   }
-
-  match head {
-    None => Ok(Expr::List(result.into())),
-    Some(h) => crate::evaluator::evaluate_function_call_ast(h, &result),
+  if matches!(list, Expr::List(_)) {
+    return Ok(Expr::List(result.into()));
+  }
+  // Any normal expression keeps its head (`f[1, 1]` becomes `f[1]`).
+  if result.len() == items.len() {
+    return Ok(list.clone());
+  }
+  let head = crate::evaluator::evaluate_function_call_ast(
+    "Head",
+    std::slice::from_ref(list),
+  )?;
+  match &head {
+    Expr::Identifier(h) => {
+      crate::evaluator::evaluate_function_call_ast(h, &result)
+    }
+    _ => crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new(head.clone()),
+      args: result,
+    }),
   }
 }
 
@@ -1154,9 +1180,6 @@ pub fn unique_elements_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Ok(unevaluated())
   };
   let Expr::List(lists) = &args[0] else {
-    if crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0]) {
-      return notnorm(&args[0]);
-    }
     return Ok(unevaluated());
   };
   if let Some(atom) = lists

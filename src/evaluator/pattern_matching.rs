@@ -4237,7 +4237,7 @@ fn is_inexact_number(e: &Expr) -> bool {
 }
 
 /// A machine or arbitrary-precision number atom.
-fn is_number(e: &Expr) -> bool {
+pub(crate) fn is_number(e: &Expr) -> bool {
   is_exact_number(e) || is_inexact_number(e)
 }
 

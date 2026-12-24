@@ -5242,10 +5242,27 @@ first root in the domain:
 ### Singular values left unevaluated
 
 Woxi leaves a few values unevaluated that wolframscript reduces:
-`LegendreQ[3/2, 1, -1]` is `0`, `EllipticPi[1, x, m]` is a `Piecewise` in
-`EllipticF`, `EllipticE` and `Tan[x]`, and `InverseJacobiCD[-1, m]` and
+`LegendreQ[3/2, 1, -1]` is `0`, `EllipticPi[n, x, 0]` for numeric `n` and `x`
+is an `ArcTan` or `ArcCoth` form (`Sqrt[2] ArcTan[Tan[1]/Sqrt[2]]` for
+`n = 1/2`, `x = 1`), and `InverseJacobiCD[-1, m]` and
 `InverseJacobiDC[-1, m]` are `Piecewise[{{2 EllipticK[1/m]/Sqrt[m],
 Im[m] == 0 && Re[m] > 1}}, 2 EllipticK[m]]`.
+
+### `EllipticPi` with complex arguments past the pole
+
+`EllipticPi[n, x, m]` for real `n > 1` with a complex `x` or `m`, the path
+running past the pole at `Sin[x]^2 == 1/n`, stays unevaluated: WL passes the
+pole on one side there, not always the same one
+(`EllipticPi[2.5, 1., 0.3 + I]` above, `EllipticPi[2.5, 1. + I, 0.3]` below),
+while real arguments and the complete integral take the principal value. The
+same goes for `CarlsonRJ` and `CarlsonRC` with a negative last argument among
+complex or negative ones.
+
+Where WL differs from a direct quadrature of the integral, Woxi keeps the
+quadrature's value: `EllipticPi[0.2 - I, 2. + 3 I, 4. + I]` is
+`2.42859 + 1.79169 I` (WL: `3.75613 + 2.05228 I`, one residue off), and
+`EllipticPi[2.5 + I, 3. - I]` is `1.99771773603489 + 0.97472868496379 I` (WL
+is off by 4 10^-11).
 
 ### `ContinuousWaveletTransform` coefficient values
 
@@ -5552,6 +5569,10 @@ Left unevaluated because WL's own output is an unreproducible form:
 `0.135915057…`); `NIntegrate` of WL's own defining integral gives
 `0.135915122…`, so WL's density routine is the approximate one. Its CDF and
 quantiles agree to about 1e-10.
+
+`PDF`/`CDF` of `UniformSumDistribution[n, {a, b}]` over a range other than
+`{0, 1}` stay unevaluated (WL shifts and scales the pieces), as does its
+`Kurtosis` (`13/5` for `n = 3`).
 
 Also: `DiscreteUniformDistribution`'s StandardDeviation is `Sqrt[X/12]` against
 WL's `Sqrt[X]/(2 Sqrt[3])`, and `ExpGammaDistribution`'s PDF is unimplemented
@@ -15739,3 +15760,185 @@ Integrate[Cos[k Cos[p]], {p, Pi/4, 5 Pi/4}]
   Wolfram: unevaluated
   Woxi:    ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]
 ```
+
+## Exponential integrals: forms, and cases that stay unevaluated
+
+Verified 2026-12-24. The values agree where both have one. Woxi leaves the
+terms of a definite integral apart where WL factors them, and writes a
+hyperbolic function with a numeric shift through exponentials.
+
+```text
+Integrate[Exp[x]/(x-3), {x, 0, 2}]
+  Wolfram: E^3*(-ExpIntegralEi[-3] + ExpIntegralEi[-1])
+  Woxi:    -(E^3*ExpIntegralEi[-3]) + E^3*ExpIntegralEi[-1]
+Integrate[Sin[x]^2/x, {x, 0, 1}]
+  Wolfram: (EulerGamma - CosIntegral[2] + Log[2])/2
+  Woxi:    EulerGamma/2 - CosIntegral[2]/2 + Log[2]/2
+Integrate[Sin[x]^2/x^2, {x, 0, 1}]
+  Wolfram: -Sin[1]^2 + SinIntegral[2]
+  Woxi:    -1/2 + (Cos[2] + 2*SinIntegral[2])/2
+Integrate[Sin[x]/(x-3), {x, 0, 4}]
+  Wolfram: also reports Integrate::idiv
+```
+
+Unevaluated in Woxi:
+
+- `Integrate[Sin[x]/(x^2+1), x]` and `Integrate[Exp[x]/(x^2+1), x]`
+  (complex poles)
+- `Integrate[(1-Cos[x])/x, {x, 0, 1}]`,
+  `Integrate[(1-Cos[x])/x^2, {x, 0, Infinity}]` (`Pi/2`),
+  `Integrate[(Exp[-x]-Exp[-2x])/x, {x, 0, Infinity}]` (`Log[2]`),
+  `Integrate[Sin[x]^3/x^3, {x, 0, Infinity}]` (`(3*Pi)/8`), and
+  `Integrate[Sin[x]^4/x^4, {x, 0, Infinity}]` (`Pi/3`)
+
+## Series of special functions about a singular point
+
+Verified 2026-12-24. Woxi's coefficients contain `Indeterminate` or
+unevaluated derivatives (`BesselY` and `BesselK` run very long).
+
+- `Series[BesselY[0, x], {x, 0, 4}]`, `Series[BesselK[0, x], {x, 0, 4}]`
+- `Series[Gamma[1/2, x], {x, 0, 4}]`, `Series[LogIntegral[1 + x], {x, 0, 4}]`
+- `Series[ArcSec[1 + x], {x, 0, 4}]`, `Series[Zeta[x], {x, 0, 4}]`,
+  `Series[Binomial[2, x], {x, 0, 4}]`
+- `Series[SinIntegral[x], {x, Infinity, 2}]` stays unevaluated.
+- `Series[SinIntegral[x], {x, 1, 2}]` has `Sinc[1]` for WL's `Sin[1]`.
+- `Series[ExpIntegralEi[x], {x, 0, 4}]` lacks WL's branch term
+  `-I*Pi*Floor[(Pi + Arg[x])/(2*Pi)]`.
+
+`Limit[UnitStep[x] + 1/Log[-x], x -> 0, Direction -> "FromBelow"]` is `1` in
+Woxi, `0` in WL: the slow logarithm hides the jump from the samples.
+
+## ZTransform of sums
+
+Verified 2026-12-24. Equivalent forms.
+
+```text
+ZTransform[n^2 + n + 1, n, z]
+  Wolfram: (z + z^3)/(-1 + z)^3
+  Woxi:    (z*(1 + z^2))/(-1 + z)^3
+ZTransform[a n + b, n, z]
+  Wolfram: ((a + b*(-1 + z))*z)/(-1 + z)^2
+  Woxi:    (z*(a - b + b*z))/(-1 + z)^2
+ZTransform[n 2^n + 3, n, z]
+  Wolfram: (2/(-2 + z)^2 + 3/(-1 + z))*z
+  Woxi:    one fraction
+```
+
+## Fractional order PolyLog, LerchPhi and Zeta at machine precision
+
+Verified 2026-12-24. WL's machine values are off from about the 10th digit;
+Woxi's agree with WL's own 20-digit arithmetic and are kept.
+
+```text
+PolyLog[2.5, 0.999]
+  Wolfram: 1.3389476333463128 (exact: 1.33894763328024948…)
+  Woxi:    1.3389476332802495
+PolyLog[2.5, -3]
+  Wolfram: -2.1627007121473225 - 1.4432899320127035*^-15*I
+  Woxi:    -2.1627007120020587
+```
+
+`LerchPhi[2, 2.5, 0.5]` stays unevaluated in Woxi.
+
+## Calls with unusual arguments
+
+Verified 2026-12-24.
+
+- `ContinuedFractionK[1, 2, {k, 1, n}]` has a closed form in WL.
+- `TensorSymmetry[t, slots]` stays unevaluated in Woxi.
+- `RegionMember[Disk[]]` is a `RegionMemberFunction` in WL.
+- `SubsetPosition[{1, 2}, {1}, 10]` ignores its third argument in WL.
+- `DatePlus["abc", 1]` is `DatePlus::date` in WL.
+- `Covariance[{1, 2}, NormalDistribution[0, 1]]` is `Covariance::vctmat`.
+- `HornerForm[0.5 x^2 + x y/3 + 1, x]` begins with `1.` in WL.
+- `x*(1 + (1/2 + I)*x)` is ordered as `(1 + (1/2 + I)*x)*x` in WL.
+- `NextDate[date, "BusinessDay"]`, `"Instant"` and `Automatic` (and the same
+  for `PreviousDate`) stay unevaluated in Woxi.
+- `CForm[]`, `TeXForm[1, 2]` and the other output forms report `argx` in WL
+  when they are formatted (`ToString[CForm[], InputForm]`), not as a call.
+- `AlgebraicNumber[Sqrt[2], {0, 1}]^2` and other arithmetic with algebraic
+  numbers is carried out in WL and stays a sum, product or power in Woxi.
+- `CoefficientList[x^3 + x^2 + 1, x^2]` is `{1 + (x^2)^(3/2), 1}` in WL,
+  `{1 + x^3, 1}` in Woxi.
+- `PolynomialExtendedGCD[x^2 - 1., x - 1, x]` stays unevaluated in Woxi:
+  the inexact remainder `0.` is not taken for zero.
+- `FindInstance[x > 1, x, Integers]` is some other instance (`28`) in WL.
+- `Eliminate[{f[1] + x == 3, x - y == 1}, x]` is `2 - f[1] == y` in WL,
+  `2 - y == f[1]` in Woxi.
+- `RootIntervals[a^2 - 2]` stays unevaluated in Woxi.
+
+## Transformed fields and coordinate charts
+
+Verified 2026-12-24.
+
+- `CoordinateTransform["Bipolar" -> "Cartesian", {u, v}]` has the sign in the
+  numerator in Woxi, `-((a*Sin[u])/(Cos[u] - Cosh[v]))` in WL.
+- `CoordinateChartData[chart, "ScaleFactors", point]` stays unevaluated.
+- `TransformedField["PlanarParabolic" -> "Cartesian", …]` stays unevaluated:
+  the chart has no inverse mapping in Woxi.
+- `TransformedField["Cartesian" -> "Polar", Sqrt[x^2 + y^2], {x, y} -> {r,
+  t}]` is `Sqrt[r^2*(Cos[t]^2 + Sin[t]^2)]` in WL,
+  `Sqrt[r^2*Cos[t]^2 + r^2*Sin[t]^2]` in Woxi.
+
+## Maximum-likelihood estimates at machine precision
+
+Verified 2026-12-24. WL stops its numeric search early; Woxi's estimates
+satisfy the likelihood equations to more digits and are kept.
+
+```text
+EstimatedDistribution[{1, 1, 2}, LogisticDistribution[a, b]]
+  Wolfram: LogisticDistribution[1.2627407875726508, 0.28620162224680024]
+  Woxi:    LogisticDistribution[1.2627533499973866, 0.2861999390652034]
+```
+
+Where the likelihood has no maximum (`CauchyDistribution` on `{1, 1, 2}`,
+`NegativeBinomialDistribution` on underdispersed counts, `StudentT` on data
+within its unit scale) both return an arbitrary point of the search.
+
+## Graph functions of edge lists and digraphs
+
+- `LineGraph` of a digraph numbers the arcs in `EdgeList` order; wolframscript
+  sometimes in an order of its own:
+
+  ```sh
+  wolframscript -code 'EdgeList[LineGraph[{1->2, 1->3, 1->4, 2->3, 3->4}]]'
+  # {1 -> 2, 3 -> 4, 2 -> 4} (woxi: {1 -> 4, 2 -> 5, 4 -> 5})
+  ```
+
+- `FindPostmanTour` of a strongly connected digraph that is not Eulerian stays
+  unevaluated.
+- `FindSpanningTree` and `FindMinimumCostFlow` of a list of pairs read them as
+  edges, wolframscript as points and as a cost matrix.
+- Of components of the same size, wolframscript lists the last first
+  (`ConnectedComponents[{{1, 2}, {3, 4}}]` is `{{3, 4}, {1, 2}}`).
+- Messages about the second argument (`EdgeDelete::inv`) show the graph an edge
+  list makes, not the list.
+
+## Polynomials, interpolation and windows of symbolic arguments
+
+- A machine half-integer order of a Bessel function with a symbolic argument
+  (`BesselK[2.5, x]`) stays unevaluated; wolframscript writes the elementary
+  form with 38-digit coefficients of machine precision.
+- `CoefficientList[x + x^2, x^2]` is `{x, 1}`; wolframscript writes the other
+  powers of `x` as powers of the variable (`{Sqrt[x^2], 1}`).
+- `Interpolation[{a, b, c}][3/2]` is expanded (`(3*a)/8 + (3*b)/4 - c/8`);
+  wolframscript keeps the nested form of its evaluation.
+- `Root[x^2 + Sqrt[2] x - 1, 1]` is `(-Sqrt[2] - Sqrt[6])/2`, in wolframscript
+  `-Sqrt[3/2] - 1/Sqrt[2]`.
+- `LinearSolve[m]` stays unevaluated instead of making a `LinearSolveFunction`.
+- `GaussianWindow[1, x]` and `KaiserWindow[2, x]` stay unevaluated;
+  wolframscript gives 0 outside the window whatever the parameter is.
+
+## RootSum and square-free factors
+
+- A summand with a logarithm of the root and other terms
+  (`RootSum[#^3 - # - 1 &, Log[#]/2 + 1/# &]`) is summed term by term;
+  wolframscript keeps a `RootSum` of the whole summand.
+- `RootSum[#^3 - 1 &, 1/(# - 1) &]` is `ComplexInfinity`, in wolframscript -1.
+- Derivatives keep powers of the root as they are; wolframscript reduces them
+  by the polynomial (`#^4` becomes `# + #^2` for `#^3 - # - 1`).
+- `ToRadicals` of a `RootSum` over a cubic writes Cardano's formula in another
+  form.
+- `FactorSquareFree[x^2 y - y^3]` is `-(y*(-x^2 + y^2))`, in wolframscript
+  `y*(x^2 - y^2)`; `FactorSquareFreeList[x^3 - Sqrt[2]]` differs in sign too.
+- `FactorSquareFree` of a polynomial with inexact coefficients only expands.

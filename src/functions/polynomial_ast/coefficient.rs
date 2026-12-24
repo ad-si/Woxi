@@ -615,17 +615,17 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A bare number in the variable slot (CoefficientList[x^2, 5]) is not a
   // valid variable: wolframscript emits CoefficientList::ivar and returns the
   // call unevaluated. Symbolic variables and forms stay valid.
-  let is_number_literal = matches!(
-    &args[1],
-    Expr::Integer(_)
-      | Expr::Real(_)
-      | Expr::BigInteger(_)
-      | Expr::BigFloat(_, _)
-  ) || matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Rational");
-  if is_number_literal {
+  let candidates = match &args[1] {
+    Expr::List(vars) => &vars[..],
+    var => std::slice::from_ref(var),
+  };
+  if let Some(bad) = candidates.iter().find(|v| {
+    crate::evaluator::pattern_matching::is_number(v)
+      || crate::functions::predicate_ast::is_complex_number(v)
+  }) {
     crate::emit_message(&format!(
       "CoefficientList::ivar: {} is not a valid variable.",
-      crate::syntax::expr_to_message_form(&args[1])
+      crate::syntax::expr_to_message_form(bad)
     ));
     return Ok(unevaluated("CoefficientList", args));
   }
@@ -681,6 +681,10 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Multivariate form: CoefficientList[poly, {x1, x2, …}]
   if let Expr::List(var_items) = &args[1] {
+    // The zero polynomial has no coefficients.
+    if matches!(normalized, Expr::Integer(0)) && !var_items.is_empty() {
+      return Ok(Expr::List(Vec::new().into()));
+    }
     let mut var_names: Vec<&str> = Vec::with_capacity(var_items.len());
     for item in var_items {
       match item {
@@ -1480,6 +1484,10 @@ pub fn coefficient_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // One-argument form: CoefficientRules[poly] auto-detects the variables via
   // Variables[poly] (whose ordering already matches Wolfram) and delegates to
   // the two-argument form.
+  // Each of a list of polynomials; none has no rules.
+  if matches!(&args[0], Expr::List(items) if items.is_empty()) {
+    return Ok(args[0].clone());
+  }
   // A string second argument names a monomial order, not a variable.
   if args.len() == 2 && matches!(&args[1], Expr::String(_)) {
     let vars = crate::evaluator::evaluate_expr_to_expr(&call1(

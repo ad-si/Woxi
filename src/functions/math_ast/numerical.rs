@@ -3877,6 +3877,24 @@ pub fn expr_to_bigfloat(
             )
           })
         }
+        // Conjugate roots leave no imaginary part but noise.
+        "RootSum" => {
+          let (re, im) = root_sum_bigfloat(args, bits, rm, cc)?;
+          let real = im.is_zero()
+            || match (re.exponent(), im.exponent()) {
+              (Some(r), Some(i)) => {
+                i64::from(i) < i64::from(r) - bits as i64 / 2
+              }
+              _ => false,
+            };
+          if real {
+            Ok(re)
+          } else {
+            Err(InterpreterError::EvaluationError(
+              "N: the RootSum is not real".into(),
+            ))
+          }
+        }
         "Sqrt" if args.len() == 1 => {
           let v = expr_to_bigfloat(&args[0], bits, rm, cc)?;
           Ok(v.sqrt(bits, rm))
@@ -4107,11 +4125,11 @@ pub fn expr_to_bigfloat(
         }
         // Elliptic integrals of the first kind and the inverse Jacobi
         // functions at real arguments (elliptic_bigfloat.rs).
-        "EllipticK" | "EllipticF" | "InverseJacobiSN" | "InverseJacobiCN"
-        | "InverseJacobiDN" | "InverseJacobiCD" | "InverseJacobiSC"
-        | "InverseJacobiCS" | "InverseJacobiSD" | "InverseJacobiDS"
-        | "InverseJacobiNS" | "InverseJacobiNC" | "InverseJacobiND"
-        | "InverseJacobiDC" => {
+        "EllipticK" | "EllipticF" | "EllipticPi" | "InverseJacobiSN"
+        | "InverseJacobiCN" | "InverseJacobiDN" | "InverseJacobiCD"
+        | "InverseJacobiSC" | "InverseJacobiCS" | "InverseJacobiSD"
+        | "InverseJacobiDS" | "InverseJacobiNS" | "InverseJacobiNC"
+        | "InverseJacobiND" | "InverseJacobiDC" => {
           let (re, im) =
             elliptic_first_kind_bigfloat(name, args, bits, rm, cc)?;
           if !im.is_zero() {
@@ -4465,6 +4483,7 @@ fn expr_to_complex_bigfloat(
           },
         )
       }
+      "RootSum" => root_sum_bigfloat(args, bits, rm, cc),
       "Times" => {
         let mut result =
           (BigFloat::from_i32(1, bits), BigFloat::from_i32(0, bits));
@@ -4893,7 +4912,7 @@ fn complex_erf_bigfloat(
   Ok((sr.mul(&scale, bits, rm), si.mul(&scale, bits, rm)))
 }
 
-/// `EllipticK[m]`, `EllipticF[phi, m]` or `InverseJacobi<pq>[x, m]` with real
+/// `EllipticK[m]`, `EllipticF[phi, m]`, `EllipticPi[n, (phi,) m]` or `InverseJacobi<pq>[x, m]` with real
 /// arguments as `(re, im)`, from the arbitrary-precision elliptic core.
 fn elliptic_first_kind_bigfloat(
   name: &str,
@@ -4903,7 +4922,8 @@ fn elliptic_first_kind_bigfloat(
   cc: &mut astro_float::Consts,
 ) -> Result<(astro_float::BigFloat, astro_float::BigFloat), InterpreterError> {
   use crate::functions::math_ast::{
-    elliptic_f_bigfloat, elliptic_k_bigfloat, inverse_jacobi_bigfloat,
+    elliptic_f_bigfloat, elliptic_k_bigfloat, elliptic_pi_bigfloat,
+    inverse_jacobi_bigfloat,
   };
   let fail = || {
     InterpreterError::EvaluationError(format!(
@@ -4922,6 +4942,10 @@ fn elliptic_first_kind_bigfloat(
     }
     ("EllipticF", [phi, m]) => (
       elliptic_f_bigfloat(phi, m, wp, rm, cc).ok_or_else(fail)?,
+      zero,
+    ),
+    ("EllipticPi", [n, rest @ .., m]) if rest.len() < 2 => (
+      elliptic_pi_bigfloat(n, rest.first(), m, wp, rm, cc).ok_or_else(fail)?,
       zero,
     ),
     (_, [x, m]) => {
@@ -7318,6 +7342,11 @@ pub(crate) fn norm_distance_fallback(
 ) -> Option<Result<Expr, InterpreterError>> {
   if let Some(refused) = distance_shape_check(head, args) {
     return Some(Ok(refused));
+  }
+  // An association has a distance to another one only.
+  let association = |e: &Expr| matches!(e, Expr::Association(_));
+  if association(&args[0]) != association(&args[1]) {
+    return Some(Ok(crate::helpers::unevaluated(head, args)));
   }
   match (&args[0], &args[1]) {
     (Expr::List(u), Expr::List(v)) => {
@@ -11396,11 +11425,27 @@ fn bandstop_kernel(n: usize, omega1: f64, omega2: f64) -> Vec<f64> {
 
 // ─── Numeric RootSum ────────────────────────────────────────────────
 
+/// The complex value of `RootSum[f, form]`, from the roots at that precision.
+fn root_sum_bigfloat(
+  args: &[Expr],
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Result<(astro_float::BigFloat, astro_float::BigFloat), InterpreterError> {
+  let terms = crate::functions::polynomial_ast::root_sum_over_roots(args)?
+    .ok_or_else(|| {
+      InterpreterError::EvaluationError(
+        "N: cannot evaluate RootSum[…] to arbitrary precision".into(),
+      )
+    })?;
+  expr_to_complex_bigfloat(&terms, bits, rm, cc)
+}
+
 /// `N[RootSum[poly &, fn &]]`: find every (complex) root of `poly`, apply
 /// `fn` to each, and sum. Returns `Some(Real)` (or a Plus[Real, Times[Real,
 /// I]] for residual imaginary parts) on success and `None` for shapes that
 /// don't fit — letting the caller fall back to the generic recursive `N`.
-fn root_sum_n_eval(poly_arg: &Expr, fn_arg: &Expr) -> Option<Expr> {
+pub(crate) fn root_sum_n_eval(poly_arg: &Expr, fn_arg: &Expr) -> Option<Expr> {
   use crate::functions::polynomial_ast::extract_poly_coeffs_big as extract_poly_coeffs;
   // poly_arg should be a Function whose body is a polynomial in #1.
   let poly_body = match poly_arg {

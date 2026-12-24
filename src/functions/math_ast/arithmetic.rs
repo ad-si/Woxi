@@ -3706,7 +3706,6 @@ fn is_indexed_variable(e: &Expr) -> bool {
         | "Complex"
         | "List"
         | "Sequence"
-        | "Slot"
         | "Cycles"
         | "Missing"
         | "Span"
@@ -4487,7 +4486,67 @@ fn contains_string(e: &Expr) -> bool {
       .any(contains_string)
 }
 
+/// An expression with `#n`, rules and the like as the calls they are
+/// (`Slot[n]`, `Rule[a, b]`), at every level.
+fn as_calls(e: &Expr) -> Expr {
+  use crate::functions::list_helpers_ast::sorting::{
+    rule_as_call, slot_as_call,
+  };
+  if let Some(c) = slot_as_call(e).or_else(|| rule_as_call(e)) {
+    return match &c {
+      Expr::FunctionCall { name, args } => Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(as_calls).collect(),
+      },
+      _ => c,
+    };
+  }
+  match e {
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(as_calls).collect(),
+    },
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(as_calls(left)),
+      right: Box::new(as_calls(right)),
+    },
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(as_calls(operand)),
+    },
+    _ => e.clone(),
+  }
+}
+
+/// Whether a slot, or a power of one, is among the factors of a term.
+fn has_slot_factor(e: &Expr) -> bool {
+  match e {
+    Expr::Slot(_) => true,
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Times" => args.iter().any(has_slot_factor),
+      "Power" => args.first().is_some_and(has_slot_factor),
+      _ => false,
+    },
+    Expr::BinaryOp {
+      op: BinaryOperator::Times | BinaryOperator::Divide,
+      left,
+      right,
+    } => has_slot_factor(left) || has_slot_factor(right),
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      ..
+    } => has_slot_factor(left),
+    _ => false,
+  }
+}
+
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // `#n` orders as the call `Slot[n]` it is: `-#1 + x*#1^3`.
+  if has_slot_factor(a) || has_slot_factor(b) {
+    return compare_plus_terms(&as_calls(a), &as_calls(b));
+  }
   // An infinite factor orders as the `DirectedInfinity[…]` call it is:
   // `y + x*Infinity`, `x*Infinity + f[x]`.
   {
@@ -4791,15 +4850,25 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     if let ([pa], [pb]) = (fa.as_slice(), fb.as_slice()) {
       let ((base_a, exp_a), (base_b, exp_b)) =
         (wl_base_exp(pa), wl_base_exp(pb));
-      let numeric = |e: &Expr| expr_to_f64(e).is_some();
-      if numeric(&exp_a) != numeric(&exp_b)
-        && crate::evaluator::pattern_matching::expr_equal(base_a, base_b)
-      {
-        return if numeric(&exp_a) {
-          std::cmp::Ordering::Less
-        } else {
-          std::cmp::Ordering::Greater
-        };
+      let number = crate::functions::math_ast::is_concrete_number;
+      if crate::evaluator::pattern_matching::expr_equal(base_a, base_b) {
+        match (number(&exp_a), number(&exp_b)) {
+          (true, false) => return std::cmp::Ordering::Less,
+          (false, true) => return std::cmp::Ordering::Greater,
+          // `Sqrt[f[x]] + f[x]`, `Sin[x] + Sin[x]^(3/2)`.
+          (true, true)
+            if matches!(base_a, Expr::FunctionCall { name, .. }
+              if !is_arithmetic_head(name)) =>
+          {
+            if let (Some(ea), Some(eb)) =
+              (expr_to_f64(&exp_a), expr_to_f64(&exp_b))
+              && ea != eb
+            {
+              return ea.total_cmp(&eb);
+            }
+          }
+          _ => {}
+        }
       }
     }
   }
@@ -4894,6 +4963,38 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     let product_led = |f: &[std::borrow::Cow<Expr>]| {
       f.len() >= 2 && f.last().is_some_and(|l| sum_power(l))
     };
+    // And for a power of a sum alone against calls and their products:
+    // `f[1] + (f[1] + f[2])^2`, `(1 + f[1])^2 + f[1]*f[2]`.
+    let call_term = |f: &[std::borrow::Cow<Expr>]| {
+      !f.is_empty()
+        && f.iter().all(|x| {
+          let (base, exp) = wl_base_exp(x);
+          matches!(exp.as_ref(), Expr::Integer(_))
+            && match base {
+              Expr::Identifier(_) => true,
+              Expr::FunctionCall { name, .. } => {
+                !matches!(name.as_str(), "Plus" | "Times" | "Power")
+              }
+              _ => false,
+            }
+        })
+        && f
+          .iter()
+          .any(|x| matches!(wl_base_exp(x).0, Expr::FunctionCall { .. }))
+    };
+    let lone_sum_power = |f: &[std::borrow::Cow<Expr>]| {
+      matches!(f, [x] if sum_power(x)
+        && matches!(wl_base_exp(x).1.as_ref(), Expr::Integer(_)))
+    };
+    if (lone_sum_power(&fa) && call_term(&fb))
+      || (lone_sum_power(&fb) && call_term(&fa))
+    {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
     // Two terms ending in sums, one in a power of a sum, too:
     // `(b + E^y)^2 + a (c + E^(3 y))`.
     let sum_led = |f: &[std::borrow::Cow<Expr>]| {
@@ -5662,7 +5763,6 @@ fn is_arithmetic_head(name: &str) -> bool {
       | "Alternatives"
       | "HoldPattern"
       | "List"
-      | "Slot"
       | "Sequence"
       | "Underflow"
       | "Overflow"
@@ -8404,6 +8504,33 @@ fn negative_numeric_coefficient(e: &Expr) -> bool {
     && expr_to_coeff(coeffs[0]).is_some_and(|c| c.is_negative())
 }
 
+/// A product `c*rest` of a number `c` whose real part is less than 1 and a
+/// single other factor: `-2*x`, `0.5*x`, `x^2/2`, `I*x`, but not `b*x/2`.
+fn numeric_coefficient_below_one(e: &Expr) -> bool {
+  let (product, sign) = match e {
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => (operand.as_ref(), -1.0),
+    other => (other, 1.0),
+  };
+  let factors = crate::functions::collect_multiplicative_factors(product);
+  let is_number = |f: &Expr| {
+    expr_to_coeff(f).is_some()
+      || matches!(f, Expr::Real(_) | Expr::BigFloat(..))
+      || matches!(f, Expr::Constant(s) | Expr::Identifier(s) if s == "I")
+      || matches!(f, Expr::FunctionCall { name, .. } if name == "Complex")
+  };
+  let (numbers, rest): (Vec<Expr>, Vec<Expr>) =
+    factors.into_iter().partition(is_number);
+  let coefficient = match numbers.as_slice() {
+    [] => Some((1.0, 0.0)),
+    [number] => try_extract_complex_f64(number),
+    _ => try_extract_complex_f64(&times(numbers)),
+  };
+  rest.len() == 1 && coefficient.is_some_and(|(re, _)| sign * re < 1.0)
+}
+
 fn collect_multiplicative_factors_count(e: &Expr) -> usize {
   crate::functions::collect_multiplicative_factors(e)
     .iter()
@@ -8822,14 +8949,15 @@ fn order_factor_vs_additive(
   if ord < 0 {
     return Ordering::Greater;
   }
-  // A top term with a negative numeric coefficient decides by its own
+  // A top term with a numeric coefficient below 1 decides by its own
   // exponent, whatever the factor's: the sum leads when that is at most 1,
-  // the factor when it is larger — `(a - x)*Sqrt[x]`, `(a - x^(4/5))*x^3`,
+  // the factor when it is larger — `(a - x)*Sqrt[x]`, `(a + 0.5*x)*x`,
+  // `(a + I*x)*x`, `(a - x^(4/5))*x^3`,
   // `(a - Sqrt[x])*x^(1/3)`, but `x^3*(a - x^2)`, `x^(1/4)*(a - x^(5/4))`
   // (wolframscript-verified). A symbolic coefficient is another factor
   // (`Sqrt[x]*(a - b*x)`), handled below.
   if let (Some(_), Some(h)) = (fe, he)
-    && negative_numeric_coefficient(top)
+    && numeric_coefficient_below_one(top)
   {
     return if h <= 1.0 {
       Ordering::Greater
@@ -8837,20 +8965,20 @@ fn order_factor_vs_additive(
       Ordering::Less
     };
   }
-  if let (Some(f), Some(h)) = (fe, he)
-    && f < h
-  {
-    return Ordering::Less;
-  }
   // A top term under a root (exponent strictly between 0 and 1) puts the
   // sum first, whatever its coefficient: `(a + Sqrt[y])*y`,
-  // `(a + Sqrt[y])*Sqrt[y]`, `(a + b*y^(1/3))*Sqrt[y]` — but
+  // `(a + Sqrt[y])*y^(1/3)`, `(a + b*y^(1/3))*Sqrt[y]` — but
   // `y^2*(a + y)` (wolframscript-verified).
   if let (Some(_), Some(h)) = (fe, he)
     && h > 0.0
     && h < 1.0
   {
     return Ordering::Greater;
+  }
+  if let (Some(f), Some(h)) = (fe, he)
+    && f < h
+  {
+    return Ordering::Less;
   }
   // A sum topped by a reciprocal power of a positive power's base leads
   // it: `(a + b/k)*k`, `(a + (b*c)/Sqrt[k])*Sqrt[k]`, `(a + b/k)*Sqrt[k]`
@@ -9029,36 +9157,6 @@ pub fn sort_symbolic_factors(symbolic_args: &mut [Expr]) {
       }
       Expr::UnaryOp { operand, .. } => has_special(operand),
       _ => false,
-    }
-  }
-  fn as_calls(e: &Expr) -> Expr {
-    use crate::functions::list_helpers_ast::sorting::{
-      rule_as_call, slot_as_call,
-    };
-    if let Some(c) = slot_as_call(e).or_else(|| rule_as_call(e)) {
-      return match &c {
-        Expr::FunctionCall { name, args } => Expr::FunctionCall {
-          name: name.clone(),
-          args: args.iter().map(as_calls).collect(),
-        },
-        _ => c,
-      };
-    }
-    match e {
-      Expr::FunctionCall { name, args } => Expr::FunctionCall {
-        name: name.clone(),
-        args: args.iter().map(as_calls).collect(),
-      },
-      Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
-        op: *op,
-        left: Box::new(as_calls(left)),
-        right: Box::new(as_calls(right)),
-      },
-      Expr::UnaryOp { op, operand } => Expr::UnaryOp {
-        op: *op,
-        operand: Box::new(as_calls(operand)),
-      },
-      _ => e.clone(),
     }
   }
   if !symbolic_args.iter().any(has_special) {
@@ -9484,6 +9582,18 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   }
   if call_head(b).is_some()
     && let Some(pargs) = plus_call_args(a)
+  {
+    return order_factor_vs_additive(b, pargs).reverse();
+  }
+  // The same against a power of the sum: `Cos[t]*(a + Sin[t])^2` but
+  // `(a + Cos[t])^2*Sin[t]`, `1/(f[x]*(1 + f[x]))`.
+  if call_head(a).is_some()
+    && let Some(pargs) = plus_call_args(&base_b)
+  {
+    return order_factor_vs_additive(a, pargs);
+  }
+  if call_head(b).is_some()
+    && let Some(pargs) = plus_call_args(&base_a)
   {
     return order_factor_vs_additive(b, pargs).reverse();
   }

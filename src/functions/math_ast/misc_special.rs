@@ -1558,10 +1558,10 @@ pub fn struve_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n_val = expr_to_f64(n_expr);
   let z_val = expr_to_f64(z_expr);
 
-  // Special case: StruveH[n, 0] for non-negative integer n => 0
+  // At 0 the function vanishes for every order above -1.
   if matches!(z_expr, Expr::Integer(0))
-    && let Expr::Integer(n) = n_expr
-    && *n >= 0
+    && crate::functions::math_ast::expr_to_rational(n_expr)
+      .is_some_and(|(n, d)| n > -d)
   {
     return Ok(Expr::Integer(0));
   }
@@ -1690,10 +1690,10 @@ pub fn struve_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n_val = expr_to_f64(n_expr);
   let z_val = expr_to_f64(z_expr);
 
-  // Special case: StruveL[n, 0] for non-negative integer n => 0
+  // At 0 the function vanishes for every order above -1.
   if matches!(z_expr, Expr::Integer(0))
-    && let Expr::Integer(n) = n_expr
-    && *n >= 0
+    && crate::functions::math_ast::expr_to_rational(n_expr)
+      .is_some_and(|(n, d)| n > -d)
   {
     return Ok(Expr::Integer(0));
   }
@@ -2817,6 +2817,20 @@ fn legendre_p_and_deriv(n: usize, x: f64) -> (f64, f64) {
 /// Computed via power series: (t/(e^t-1))^a = sum h_k t^k, B_n^(a) = n! * h_n.
 /// Each h_k is a polynomial in a with rational coefficients.
 pub fn norlund_b_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The order is a non-negative integer (or a symbol for one).
+  if matches!(args.len(), 2 | 3)
+    && !matches!(&args[0], Expr::Integer(n) if *n >= 0)
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    let held = unevaluated("NorlundB", args);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "NorlundB::intnm: Non-negative machine-sized integer expected at \
+       position 1 in ",
+      &held,
+      ".",
+    ));
+    return Ok(held);
+  }
   if args.len() == 3 {
     return norlund_b_poly_ast(args);
   }

@@ -66,6 +66,27 @@ fn exprs_equal_simple(a: &Expr, b: &Expr) -> bool {
 }
 
 /// BesselJ[n, z] - Bessel function of the first kind
+/// The value of a Bessel function at 0 for a real order that is no integer:
+/// `J` and `I` vanish or have a pole by the sign of the order, `Y` and `K`
+/// always have one.
+fn half_order_at_zero(kind: char, order: &Expr, z: &Expr) -> Option<Expr> {
+  if !matches!(z, Expr::Integer(0)) || matches!(order, Expr::Integer(_)) {
+    return None;
+  }
+  if !crate::functions::math_ast::is_concrete_number(order) {
+    return None;
+  }
+  let order = try_eval_to_f64(order)?;
+  if order.fract() == 0.0 {
+    return None;
+  }
+  Some(if matches!(kind, 'J' | 'I') && order > 0.0 {
+    Expr::Integer(0)
+  } else {
+    id_expr("ComplexInfinity")
+  })
+}
+
 pub fn bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
@@ -74,6 +95,11 @@ pub fn bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let n_expr = &args[0];
   let z_expr = &args[1];
+  if let Some(value) = half_order_at_zero('J', n_expr, z_expr)
+    && !matches!(n_expr, Expr::Real(r) if *r > 0.0)
+  {
+    return Ok(value);
+  }
 
   // BesselJ[n, BesselJZero[n, k, ...]] = 0 by definition of the zeros.
   if is_matching_bessel_zero(n_expr, z_expr, "BesselJZero") {
@@ -681,6 +707,11 @@ pub fn bessel_i_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let n_expr = &args[0];
   let z_expr = &args[1];
+  if let Some(value) = half_order_at_zero('I', n_expr, z_expr)
+    && !matches!(n_expr, Expr::Real(r) if *r > 0.0)
+  {
+    return Ok(value);
+  }
 
   // BesselI[n, 0] for integer n: I_0(0) = 1, I_n(0) = 0 for n != 0
   if matches!(z_expr, Expr::Integer(0))
@@ -764,6 +795,11 @@ pub fn bessel_k_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let n_expr = &args[0];
   let z_expr = &args[1];
+  if let Some(value) = half_order_at_zero('K', n_expr, z_expr)
+    && !matches!(n_expr, Expr::Real(r) if *r > 0.0)
+  {
+    return Ok(value);
+  }
 
   // BesselK[n, 0]: K_0(0) = Infinity, K_n(0) = ComplexInfinity for n > 0
   if matches!(z_expr, Expr::Integer(0))
@@ -914,6 +950,11 @@ pub fn bessel_y_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let n_expr = &args[0];
   let z_expr = &args[1];
+  if let Some(value) = half_order_at_zero('Y', n_expr, z_expr)
+    && !matches!(n_expr, Expr::Real(r) if *r > 0.0)
+  {
+    return Ok(value);
+  }
 
   // BesselY[n, BesselYZero[n, k, ...]] = 0 by definition of the zeros.
   if is_matching_bessel_zero(n_expr, z_expr, "BesselYZero") {
@@ -1234,6 +1275,12 @@ pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let n_expr = &args[0];
   let z_expr = &args[1];
+  if matches!(z_expr, Expr::Integer(0))
+    && !matches!(n_expr, Expr::Real(_))
+    && try_eval_to_f64(n_expr).is_some_and(|n| n > 0.0)
+  {
+    return Ok(Expr::Integer(0));
+  }
 
   // Handle z = 0 case: SphericalBesselJ[0, 0] = 1, SphericalBesselJ[n, 0] = 0 for n > 0
   if matches!(z_expr, Expr::Integer(0))
@@ -1462,6 +1509,9 @@ pub fn spherical_bessel_y_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let n_expr = &args[0];
   let z_expr = &args[1];
+  if matches!(z_expr, Expr::Integer(0)) {
+    return Ok(id_expr("ComplexInfinity"));
+  }
 
   let has_real =
     matches!(n_expr, Expr::Real(_)) || matches!(z_expr, Expr::Real(_));

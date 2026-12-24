@@ -764,7 +764,20 @@ fn dispatch_resolved(
     "BinaryDeserialize" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::wxf_ast::binary_deserialize_ast(args));
     }
-    "BaseEncode" if args.len() == 1 => {
+    "SyntaxLength" if args.len() == 1 => {
+      if let Expr::String(source) = &args[0] {
+        let length = crate::functions::string_ast::syntax_length(source);
+        return Some(Ok(Expr::Integer(length as i128)));
+      }
+      let call = unevaluated("SyntaxLength", args);
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "SyntaxLength::string: String expected at position 1 in ",
+        &call,
+        ".",
+      ));
+      return Some(Ok(call));
+    }
+    "BaseEncode" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::string_ast::base_encode_ast(args));
     }
     "BaseDecode" if args.len() == 1 || args.len() == 2 => {

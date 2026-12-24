@@ -4513,6 +4513,14 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
     Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_) => {
       Ok(Expr::Integer(0))
     }
+    Expr::FunctionCall { name, args }
+      if name == "RootSum"
+        && !is_constant_wrt(expr, var)
+        && let Some(result) =
+          crate::functions::polynomial_ast::root_sum_derivative(args, var)? =>
+    {
+      Ok(result)
+    }
 
     // Slots are independent variables of a pure function. When the
     // differentiation variable is itself one slot (substituted through
@@ -13630,10 +13638,18 @@ fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
   {
     return Some(primitive);
   }
+  use crate::functions::integrate_exponential_integrals::{
+    integrate_kernel_over_pole, integrate_kernel_times_rational,
+    integrate_trig_product_over_pole,
+  };
   use crate::functions::integrate_substitution::{
     Stage, integrate_by_substitution,
   };
-  integrate_by_substitution(expr, var, Stage::First)
+  // (Integration by parts would go around in circles for these.)
+  integrate_kernel_over_pole(expr, var)
+    .or_else(|| integrate_kernel_times_rational(expr, var))
+    .or_else(|| integrate_trig_product_over_pole(expr, var))
+    .or_else(|| integrate_by_substitution(expr, var, Stage::First))
     .or_else(|| integrate_by_rules(expr, var))
     .or_else(|| try_integrate_through_sqrt_quadratic(expr, var))
     .or_else(|| try_integrate_exp_quadratic(expr, var))
@@ -19216,7 +19232,20 @@ fn reconcile_one_sided_direct(
     _ => return direct,
   };
   let tol = 1e-4 * (1.0 + d_f.abs());
-  if (d_f - n_f).abs() <= tol {
+  // At a jump the distance to the direct value settles; a sample that is
+  // merely approaching it slowly (`1 + 1/Log[x]` at 0) keeps getting closer.
+  let sign = if matches!(direction, LimitDirection::FromBelow) {
+    -1.0
+  } else {
+    1.0
+  };
+  let gap = |distance: f64| {
+    eval_near_point(expr, var_name, point, sign * distance)
+      .map(|v| (v - d_f).abs())
+  };
+  let approaching = matches!((gap(1e-4), gap(1e-12)), (Some(far), Some(near))
+    if near < 0.75 * far);
+  if (d_f - n_f).abs() <= tol || approaching {
     direct
   } else {
     num
@@ -20510,6 +20539,33 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(limit) = limit_through_steps(args)? {
     return Ok(limit);
+  }
+  if let Some(Expr::Rule {
+    pattern,
+    replacement: point,
+  }) = args.get(1)
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && !is_infinity(point)
+    && !is_negative_infinity(point)
+    && let direction = args.get(2).and_then(parse_direction)
+    && let side = if matches!(direction, Some(LimitDirection::FromBelow)) {
+      -1
+    } else {
+      1
+    }
+    && let Some(near) = crate::functions::maclaurin::expanded_for_limit(
+      &args[0],
+      var,
+      point,
+      side,
+      direction.is_none(),
+    )
+  {
+    return limit_ast(&[
+      near,
+      rule_expr(id_expr(var), Expr::Integer(0)),
+      rule_expr(id_expr("Direction"), Expr::String("FromAbove".to_string())),
+    ]);
   }
   // The strategies evaluate an integral of the limit variable again and
   // again (at probe points, rewritten): its messages were reported when the
@@ -24118,6 +24174,15 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     return Ok(unevaluated("Series", args));
+  }
+  if let [f, spec @ Expr::List(items)] = args
+    && let [Expr::Identifier(var), center, Expr::Integer(order)] = &items[..]
+    && !is_infinity(center)
+    && !is_negative_infinity(center)
+    && let Some(expanded) =
+      crate::functions::maclaurin::expanded_for_series(f, var, center, *order)
+  {
+    return series_ast(&[expanded, spec.clone()]);
   }
   // Fractional powers, poles and logarithms have no Taylor coefficients.
   use crate::functions::series_structural::{
@@ -33272,6 +33337,11 @@ crate::syntax::MessagePiece::Text(" does not have the form {variable, n} or {var
 
   let mut result = args[0].clone();
   for (var, order, step) in &specs {
+    // A constant has the ratio 1, even 0 or an infinite one.
+    if *order > 0 && is_constant_wrt(&result, var) {
+      result = Expr::Integer(1);
+      continue;
+    }
     for _ in 0..*order {
       // R[g] = DiscreteShift[g, {var, step}] / g.
       let shift_spec =
@@ -33386,16 +33456,20 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Parse second argument: x, {x, n}, or {x, n, h}
   let (var_name, order, step) = if args.len() == 1 {
-    return Ok(unevaluated("DifferenceDelta", args));
+    return Ok(expr.clone());
   } else {
     match &args[1] {
       Expr::Identifier(name) => (name.clone(), 1usize, Expr::Integer(1)),
       Expr::List(items) if !items.is_empty() => {
-        let var = match &items[0] {
-          Expr::Identifier(name) => name.clone(),
-          _ => {
-            return Ok(unevaluated("DifferenceDelta", args));
-          }
+        let var = if let Expr::Identifier(name) = &items[0] {
+          name.clone()
+        } else {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "General::ivar: ",
+            &items[0],
+            " is not a valid variable.",
+          ));
+          return Ok(unevaluated("DifferenceDelta", args));
         };
         let n = if items.len() >= 2 {
           match crate::functions::math_ast::expr_to_i128(&items[1]) {
@@ -33436,6 +33510,11 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         (var, n, h)
       }
       _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "General::ivar: ",
+          &args[1],
+          " is not a valid variable.",
+        ));
         return Ok(unevaluated("DifferenceDelta", args));
       }
     }
@@ -33443,6 +33522,10 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if order == 0 {
     return crate::evaluator::evaluate_expr_to_expr(expr);
+  }
+  // A constant has no difference, not even an infinite one.
+  if is_constant_wrt(expr, &var_name) {
+    return Ok(Expr::Integer(0));
   }
 
   // Apply forward difference operator n times
@@ -33516,8 +33599,11 @@ pub fn difference_quotient_ast(
       }
     }
   } else {
-    return Ok(unevaluated("DifferenceQuotient", args));
+    return Ok(expr.clone());
   };
+  if is_constant_wrt(expr, &var_name) {
+    return Ok(Expr::Integer(0));
+  }
 
   let order = if args.len() == 3 {
     match crate::functions::math_ast::expr_to_i128(&args[2]) {

@@ -10217,7 +10217,7 @@ fn expr_to_part_index_string(expr: &Expr, form: ExprForm) -> String {
       .iter()
       .map(|a| {
         let s = format_expr(a, form);
-        if matches!(a, Expr::FunctionCall { name: n, .. } if n == "Span") {
+        if span_operand_bracketed(a) {
           format!("({s})")
         } else {
           s
@@ -10681,6 +10681,24 @@ fn is_loose_assignment(e: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// A power that prints as the quotient `1/Sqrt[x]`.
+fn is_reciprocal_square_root(e: &Expr) -> bool {
+  let exponent = match e {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      &args[1]
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      right,
+      ..
+    } => right,
+    _ => return false,
+  };
+  matches!(exponent, Expr::FunctionCall { name, args }
+    if name == "Rational"
+      && matches!(&args[..], [Expr::Integer(-1), Expr::Integer(2)]))
 }
 
 /// Whether `e` prints with a leading `-`, in either spelling. A held
@@ -14056,6 +14074,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
             }
           )
           || is_bare_pattern(&args[1])
+          || is_reciprocal_square_root(&args[1])
           // Any exponent printed with an operator looser than `^`:
           // `{}^(a . a)`.
           || (printed_infix_precedence(&args[1]).is_some_and(|p| p < 48)
@@ -14879,6 +14898,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
               ..
             }
           ) || is_right_multiplicative(right)
+            || is_reciprocal_square_root(right)
             || is_negative_expr(right)))
         || (matches!(
           op,
@@ -17108,9 +17128,7 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
         .iter()
         .map(|a| {
           let s = expr_to_input_form(a);
-          if matches!(a, Expr::FunctionCall { name: n, .. } if n == "Span")
-            || prints_as_not(a)
-          {
+          if span_operand_bracketed(a) || prints_as_not(a) {
             format!("({s})")
           } else {
             s
@@ -22532,6 +22550,11 @@ pub(crate) fn lay_out_pieces(pieces: &[MessagePiece]) -> String {
 }
 
 fn format_message_pieces_plain(pieces: &[MessagePiece]) -> String {
+  // (`!x` has no space before it, as in the text ToString makes.)
+  rendering_to_string_output(|| lay_out_message_pieces(pieces))
+}
+
+fn lay_out_message_pieces(pieces: &[MessagePiece]) -> String {
   // A text run with line breaks is a block on its first line, like a
   // multi-line string: `f::x = "x `1` y\nz"` indents the `z` to the
   // column where ` y` starts.

@@ -1424,6 +1424,15 @@ pub fn lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // (a machine number); exact arguments give the exact power
   // (e.g. LerchPhi[0, 2, 3] -> 1/9, LerchPhi[0.0, 2, 3] -> 0.1111...).
   if is_expr_zero(z) {
+    // At a = 0 the only term left is the singular one, which is left out.
+    if is_expr_zero(a) && try_eval_to_f64(s).is_some_and(|s| s > 0.0) {
+      let inexact = contains_float(z) || contains_float(a) || contains_float(s);
+      return Ok(if inexact {
+        Expr::Real(0.0)
+      } else {
+        Expr::Integer(0)
+      });
+    }
     if (contains_float(z) || contains_float(a) || contains_float(s))
       && let (Some(af), Some(sf)) = (try_eval_to_f64(a), try_eval_to_f64(s))
     {
@@ -2186,8 +2195,9 @@ fn lerch_phi_numeric(z: f64, s: f64, a: f64) -> f64 {
   let mut sum = 0.0;
   let mut z_pow = 1.0; // z^k
   for k in 0..n_terms {
-    let denom = (k as f64 + a).powf(s);
-    if denom.abs() > 1e-300 {
+    // The terms are ((k + a)^2)^(-s/2).
+    let denom = (k as f64 + a).abs().powf(s);
+    if denom > 1e-300 {
       let term = z_pow / denom;
       sum += term;
       if term.abs() < 1e-15 * sum.abs() && k > 5 {
@@ -3088,7 +3098,8 @@ pub fn ramanujan_tau_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(v.0));
   }
   // Complex machine argument (re + im I with at least one inexact part).
-  if let Some((re, im)) = try_extract_complex_float(&args[0])
+  if contains_inexact_real(&args[0])
+    && let Some((re, im)) = try_extract_complex_float(&args[0])
     && im != 0.0
   {
     let v = ramanujan_tau_l_numeric((re, im));
