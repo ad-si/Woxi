@@ -23175,6 +23175,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // markup: the captions that sit outside the frame, in the order
   // bottom, left, top, right.
   let mut frame_label: Option<(String, String, String, String)> = None;
+  // The angle a `Rotate[label, θ]` turns each `FrameLabel` by.
+  let mut frame_label_rotations = [0.0; 4];
   // `RotateLabel -> False` keeps the left and right frame labels upright.
   let mut rotate_label = true;
   // `Ticks -> {xspec, yspec}`: which tick marks each axis carries.
@@ -23430,6 +23432,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 .unwrap_or_else(|| traditional_box_string_to_svg(&texts[edge]))
             };
             frame_label = Some((markup(0), markup(1), markup(2), markup(3)));
+            frame_label_rotations = fl.rotations;
           }
         }
         "Frame" => {
@@ -24393,6 +24396,14 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     axes_label_font,
     tick_font,
   );
+  // A `Rotate[label, θ]` caption reaches as far as its turned box.
+  if frame_label.is_some() {
+    crate::functions::plot::turn_frame_label_extents(
+      &mut decorations.frame_labels,
+      &mut decorations.frame_label_lengths,
+      frame_label_rotations,
+    );
+  }
   // A typeset `PlotLabel` picture takes its own height above the drawing,
   // not that height rounded up to whole lines of the default title font.
   if let Some((_, _, h)) = &plot_label_picture {
@@ -25114,6 +25125,48 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // A stacked-fraction caption is a picture, centered on its edge at
     // its own height (padded for by `frame_labels` above).
     let picture_h = |s: &str| axes_label_picture_size(s).map(|(_, h)| h);
+    // How far an upright caption reaches across (its width) and down (its
+    // height).
+    let upright_size = |label: &str| {
+      axes_label_picture_size(label).unwrap_or_else(|| {
+        let lines = text_label_lines(label);
+        (
+          lines
+            .iter()
+            .map(|line| {
+              crate::functions::plot_padding::text_width(line, size_of(label))
+            })
+            .fold(0.0, f64::max),
+          block_height(lines.len(), size_of(label)),
+        )
+      })
+    };
+    // A `Rotate[label, θ]` caption: the edge's markup (appended to `svg`
+    // from `start` on) turned by θ about its center.
+    let turn = |svg: &mut String, start: usize, edge: usize, label: &str| {
+      let angle = frame_label_rotations[edge];
+      if angle == 0.0 || label.is_empty() || svg.len() == start {
+        return;
+      }
+      let (w, h) = upright_size(label);
+      let extent = if edge % 2 == 1 && !rotate_label {
+        (w, h)
+      } else {
+        (h, w)
+      };
+      let across = extent.0;
+      let center = match edge {
+        0 => (svg_w / 2.0, svg_h + room(0) + across / 2.0),
+        1 => (-(room(1) + across / 2.0), svg_h / 2.0),
+        2 => (svg_w / 2.0, -room(2) - across / 2.0),
+        _ => (svg_w + room(3) + across / 2.0, svg_h / 2.0),
+      };
+      let markup = svg.split_off(start);
+      svg.push_str(&crate::functions::plot::turned_frame_label_svg(
+        &markup, edge, angle, extent, center,
+      ));
+    };
+    let start = svg.len();
     if let Some(h) = picture_h(bottom) {
       svg.push_str(&frame_label_picture_svg(
         bottom,
@@ -25131,6 +25184,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::functions::plot::join_label_lines(&text_label_lines(bottom), x, pitch_of(bottom)),
       ));
     }
+    turn(&mut svg, start, 0, bottom);
     // An upright (`RotateLabel -> False`) side caption: its lines centered
     // on `x` and stacked downward, the block centered on the frame's height.
     let upright_width = |label: &str| {
@@ -25159,6 +25213,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         axes_label_picture_size(label).map_or(h, |(w, _)| w)
       }
     };
+    let start = svg.len();
     if let Some(h) = picture_h(left) {
       svg.push_str(&frame_label_picture_svg(
         left,
@@ -25186,6 +25241,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::functions::plot::join_label_lines(&lines, lx, pitch_of(left)),
       ));
     }
+    turn(&mut svg, start, 1, left);
+    let start = svg.len();
     if let Some(h) = picture_h(top) {
       svg.push_str(&frame_label_picture_svg(
         top,
@@ -25206,6 +25263,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::functions::plot::join_label_lines(&lines, x, pitch_of(top)),
       ));
     }
+    turn(&mut svg, start, 2, top);
+    let start = svg.len();
     if let Some(h) = picture_h(right) {
       svg.push_str(&frame_label_picture_svg(
         right,
@@ -25230,6 +25289,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::functions::plot::join_label_lines(&text_label_lines(right), rx, pitch_of(right)),
       ));
     }
+    turn(&mut svg, start, 3, right);
   }
 
   if has_margin {
@@ -55391,6 +55451,49 @@ pub(crate) fn fraction_label_svg(expr: &Expr, size: f64) -> Option<String> {
     return None;
   }
   Some(layout_to_svg(&layout, theme().text_primary))
+}
+
+/// A `Rotate[label, θ]` label (several nested `Rotate`s add up) typeset at
+/// `size` as a picture (see [`axes_label_picture_size`]) of the label
+/// turned by θ counterclockwise, as large as the turned label's bounding
+/// box. `None` for anything but a `Rotate` with a readable angle.
+pub(crate) fn rotated_label_svg(expr: &Expr, size: f64) -> Option<String> {
+  let mut inner = expr;
+  let mut angle = None;
+  while let Expr::FunctionCall { name, args } = inner
+    && name == "Rotate"
+    && args.len() == 2
+    && let Some(a) = rotation_angle(&args[1])
+  {
+    angle = Some(angle.unwrap_or(0.0) + a);
+    inner = &args[0];
+  }
+  let angle = angle?;
+  let picture = with_box_font_family(Some("sans-serif"), || {
+    fraction_label_svg(inner, size).or_else(|| {
+      let boxes =
+        crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
+          inner,
+        );
+      let boxes = crate::strip_number_precision_markers(&boxes);
+      let layout = layout_box(&boxes, size);
+      (layout.width > 0.0 && layout.height > 0.0)
+        .then(|| layout_to_svg(&layout, theme().text_primary))
+    })
+  })?;
+  let (w, h) = axes_label_picture_size(&picture)?;
+  let (sin, cos) = angle.sin_cos();
+  let turned_w = (w * cos).abs() + (h * sin).abs();
+  let turned_h = (w * sin).abs() + (h * cos).abs();
+  // SVG turns clockwise for a positive angle; Wolfram counterclockwise.
+  Some(format!(
+    "<svg width=\"{turned_w:.2}\" height=\"{turned_h:.2}\" viewBox=\"0 0 {turned_w:.2} {turned_h:.2}\" overflow=\"visible\"><g transform=\"translate({:.2},{:.2}) rotate({:.4}) translate({:.2},{:.2})\">{picture}</g></svg>",
+    turned_w / 2.0,
+    turned_h / 2.0,
+    -angle.to_degrees(),
+    -w / 2.0,
+    -h / 2.0,
+  ))
 }
 
 /// A frame caption typeset as a picture (see [`axes_label_picture_size`])

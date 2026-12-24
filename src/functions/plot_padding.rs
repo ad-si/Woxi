@@ -1537,6 +1537,12 @@ pub(crate) fn plot_decorations(
       }
     }
   }
+  // A `Rotate[label, θ]` label reaches as far as its turned box.
+  crate::functions::plot::turn_frame_label_extents(
+    &mut d.frame_labels,
+    &mut d.frame_label_lengths,
+    opts.frame_label_rotations,
+  );
   if d.frame_labels[0].is_none() && bottom_graphic_h > 0.0 {
     d.frame_labels[0] = Some(bottom_graphic_h);
   }

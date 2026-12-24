@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- A `Rotate[label, θ]` frame label or explicit tick label is drawn turned
+    by θ, with room for its turned box, instead of as unrotated text.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
