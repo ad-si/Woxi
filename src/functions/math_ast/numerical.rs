@@ -13416,6 +13416,16 @@ fn bigfloat_complex_precision(z: &Expr) -> Option<f64> {
   if magnitude == 0.0 || !magnitude.is_finite() {
     return None;
   }
+  // Two nonzero parts of one precision `p` have the errors `|x| 10^-p` and
+  // `|y| 10^-p`, so the ratio is exactly `10^p`. Going through the
+  // logarithms would round some values to `19.999999999999996`.
+  if let (Expr::BigFloat(_, p), Expr::BigFloat(_, q)) = (&re, &im)
+    && p == q
+    && x != 0.0
+    && y != 0.0
+  {
+    return Some(*p);
+  }
   let accuracies: Vec<f64> = [part_accuracy(&re), part_accuracy(&im)]
     .into_iter()
     .flatten()
