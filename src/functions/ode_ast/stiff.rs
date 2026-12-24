@@ -43,22 +43,27 @@ pub(super) type Jac<'a> = dyn Fn(f64, &[f64]) -> Option<Vec<Vec<f64>>> + 'a;
 pub(super) fn rosenbrock_leg(
   f: &Rhs,
   jac: Option<&Jac>,
+  autonomous: bool,
   init: &[f64],
   x_from: f64,
   x_to: f64,
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
   let (atol, rtol) = error_goals((ATOL, RTOL));
-  rosenbrock_leg_limited(f, jac, init, x_from, x_to, MAX_STEPS, rtol, atol)
+  rosenbrock_leg_limited(
+    f, jac, autonomous, init, x_from, x_to, MAX_STEPS, rtol, atol,
+  )
 }
 
 /// [`rosenbrock_leg`] with its own tolerances, giving up after `max_steps`
 /// accepted plus rejected steps — for a right-hand side so expensive (a
 /// Newton solve per evaluation) that a leg crawling toward a singular
-/// point must stop early.
+/// point must stop early. `autonomous` says `f` does not depend on `x`, so
+/// its time derivative is zero rather than differenced.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn rosenbrock_leg_limited(
   f: &Rhs,
   jac: Option<&Jac>,
+  autonomous: bool,
   init: &[f64],
   x_from: f64,
   x_to: f64,
@@ -118,15 +123,18 @@ pub(super) fn rosenbrock_leg_limited(
     // right-hand side that solves constraints by Newton iteration is only
     // exact to its convergence tolerance, which a difference over a step of
     // 1e-12 blows up into a derivative of order one.
-    let dt = f64::EPSILON.sqrt() * x.abs().max(span.abs());
-    let Some(ft) = f(x + dt * dir, &y)? else {
-      return Ok(None);
+    let t: Vec<f64> = if autonomous {
+      vec![0.0; n]
+    } else {
+      let dt = f64::EPSILON.sqrt() * x.abs().max(span.abs());
+      let Some(ft) = f(x + dt * dir, &y)? else {
+        return Ok(None);
+      };
+      ft.iter()
+        .zip(&f0)
+        .map(|(a, b)| (a - b) / (dt * dir))
+        .collect()
     };
-    let t: Vec<f64> = ft
-      .iter()
-      .zip(&f0)
-      .map(|(a, b)| (a - b) / (dt * dir))
-      .collect();
 
     // One Rodas4 step (Hairer & Wanner's stiffly accurate order-4
     // Rosenbrock method with an embedded order-3 solution): six linear
@@ -903,7 +911,7 @@ mod tests {
   fn rodas4_is_accurate_and_takes_few_steps() {
     // y' = -y: e^-1 at 1, within the tolerance.
     let decay = |_: f64, y: &[f64]| Ok(Some(vec![-y[0]]));
-    let points = rosenbrock_leg(&decay, None, &[1.0], 0.0, 1.0)
+    let points = rosenbrock_leg(&decay, None, false, &[1.0], 0.0, 1.0)
       .unwrap()
       .expect("integrates");
     let err = (points.last().unwrap().1[0] - (-1.0f64).exp()).abs();
@@ -914,7 +922,7 @@ mod tests {
     let pair = |_: f64, y: &[f64]| {
       Ok(Some(vec![-y[0] + 9999.0 * y[1], -10000.0 * y[1]]))
     };
-    let points = rosenbrock_leg(&pair, None, &[1.0, 1.0], 0.0, 10.0)
+    let points = rosenbrock_leg(&pair, None, false, &[1.0, 1.0], 0.0, 10.0)
       .unwrap()
       .expect("integrates");
     // y1 = (2 e^-x - e^(-10^4 x)), y2 = e^(-10^4 x).
@@ -926,7 +934,7 @@ mod tests {
   #[test]
   fn long_stiff_leg_completes() {
     let stiff = |x: f64, y: &[f64]| Ok(Some(vec![-1e5 * (y[0] - x.cos())]));
-    let points = rosenbrock_leg(&stiff, None, &[0.0], 0.0, 300.0)
+    let points = rosenbrock_leg(&stiff, None, false, &[0.0], 0.0, 300.0)
       .unwrap()
       .expect("integrates");
     let (x, y) = points.last().unwrap();
@@ -934,6 +942,39 @@ mod tests {
     // y = cos x + 10^-5 sin x + O(10^-10).
     let err = (y[0] - (300.0f64.cos() + 1e-5 * 300.0f64.sin())).abs();
     assert!(err < 1e-7, "{err}");
+  }
+
+  // A right-hand side known not to read `x` is not differenced in time: of
+  // one that is exact only to rounding noise (a Newton solve per
+  // evaluation), that difference is the noise blown up, which held the
+  // steps of a slow solution far below what it allows.
+  #[test]
+  fn autonomous_leg_ignores_noise_in_time() {
+    let calls = std::cell::Cell::new(0u64);
+    let noisy = |_: f64, y: &[f64]| {
+      calls.set(calls.get() + 1);
+      let k = calls.get().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11;
+      let noise = 1e-12 * ((k as f64) / ((1u64 << 53) as f64) - 0.5);
+      Ok(Some(vec![-y[0] / 100.0 + noise]))
+    };
+    // The exact Jacobian, so that only the time derivative sees the noise.
+    let jac = |_: f64, _: &[f64]| Some(vec![vec![-0.01]]);
+    let run = |autonomous: bool| {
+      rosenbrock_leg(&noisy, Some(&jac), autonomous, &[1.0], 0.0, 1000.0)
+        .unwrap()
+        .expect("integrates")
+    };
+    let differenced = run(false);
+    let autonomous = run(true);
+    let end = autonomous.last().unwrap();
+    assert_eq!(end.0, 1000.0);
+    assert!((end.1[0] - (-10.0f64).exp()).abs() < 1e-6, "{:?}", end.1);
+    assert!(
+      autonomous.len() * 2 < differenced.len(),
+      "{} vs {} steps",
+      autonomous.len(),
+      differenced.len()
+    );
   }
 
   // A right-hand side with no value past x = 1 makes both legs give up
@@ -954,7 +995,7 @@ mod tests {
     assert!(calls.get() < 5_000, "{} evaluations", calls.get());
     calls.set(0);
     assert!(
-      rosenbrock_leg(&undefined_past_one, None, &[1.0], 0.0, 10.0)
+      rosenbrock_leg(&undefined_past_one, None, false, &[1.0], 0.0, 10.0)
         .unwrap()
         .is_none()
     );
