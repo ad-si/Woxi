@@ -6122,13 +6122,139 @@ mod pade_approximant {
     );
   }
 
+  /// Equal approximants fill blocks of the Padé table, inside of which the
+  /// linear system for the denominator is singular. The approximant used to
+  /// stay unevaluated there.
   #[test]
-  fn degenerate_rational_input_stays_unevaluated() {
-    // The denominator system is singular for an already-rational function;
-    // Woxi leaves it unevaluated rather than guessing the minimal-degree form.
+  fn singular_system_gives_the_approximant_of_its_block() {
+    assert_eq!(
+      interpret("PadeApproximant[Cos[x], {x, 0, {3, 3}}]").unwrap(),
+      interpret("PadeApproximant[Cos[x], {x, 0, {2, 2}}]").unwrap(),
+    );
+    assert_eq!(
+      interpret("PadeApproximant[Sinc[x], {x, 0, {3, 3}}]").unwrap(),
+      "(1 - (7*x^2)/60)/(1 + x^2/20)"
+    );
+    assert_eq!(
+      interpret("PadeApproximant[Exp[-x^2], {x, 0, {3, 5}}]").unwrap(),
+      "(1 - x^2/3)/(1 + (2*x^2)/3 + x^4/6)"
+    );
+  }
+
+  #[test]
+  fn rational_function_is_its_own_approximant() {
     assert_eq!(
       interpret("PadeApproximant[1/(1 - x), {x, 0, {2, 2}}]").unwrap(),
-      "PadeApproximant[(1 - x)^(-1), {x, 0, {2, 2}}]"
+      "(1 - x)^(-1)"
+    );
+    assert_eq!(
+      interpret("PadeApproximant[(1 + x)/(1 + x^2), {x, 0, {4, 4}}]").unwrap(),
+      "(1 + x)/(1 + x^2)"
+    );
+  }
+
+  #[test]
+  fn symbolic_coefficients() {
+    assert_eq!(
+      interpret("PadeApproximant[Exp[a x], {x, 0, {1, 1}}]").unwrap(),
+      "(1 + (a*x)/2)/(1 - (a*x)/2)"
+    );
+  }
+
+  #[test]
+  fn undefined_function_and_pole_stay_unevaluated() {
+    assert_eq!(
+      interpret("PadeApproximant[f[x], {x, 0, {1, 1}}]").unwrap(),
+      "PadeApproximant[f[x], {x, 0, {1, 1}}]"
+    );
+    assert_eq!(
+      interpret("PadeApproximant[1/x + Sin[x], {x, 0, {2, 2}}]").unwrap(),
+      "PadeApproximant[x^(-1) + Sin[x], {x, 0, {2, 2}}]"
+    );
+  }
+
+  /// The series `f0` and `f1` of `f0 + f1 Log[x]` are approximated on their
+  /// own.
+  #[test]
+  fn logarithmic_singularity() {
+    assert_eq!(
+      interpret("PadeApproximant[Exp[x] Log[x], {x, 0, {1, 1}}]").unwrap(),
+      "((1 + x/2)*Log[x])/(1 - x/2)"
+    );
+    // Wolfram's values, also at an order with a singular system.
+    assert_eq!(
+      interpret(
+        "Round[1000 N[Table[PadeApproximant[BesselY[0, x], {x, 0, mn}], \
+         {mn, {{2, 3}, {3, 3}, {4, 4}}}] /. x -> 7]]"
+      )
+      .unwrap(),
+      "{-969, -969, -307}"
+    );
+  }
+}
+
+/// `BesselY` and `BesselK` have a logarithmic singularity at 0; their
+/// expansion used to run (almost) forever in the Taylor formula.
+mod bessel_second_kind_series {
+  use super::*;
+
+  #[test]
+  fn order_zero() {
+    assert_eq!(
+      interpret("Series[BesselY[0, x], {x, 0, 2}]").unwrap(),
+      "SeriesData[x, 0, {(2*EulerGamma - 2*Log[2] + 2*Log[x])/Pi, 0, \
+       (1 - EulerGamma + Log[2] - Log[x])/(2*Pi)}, 0, 3, 1]"
+    );
+    assert_eq!(
+      interpret("Series[BesselK[0, x], {x, 0, 2}]").unwrap(),
+      "SeriesData[x, 0, {-EulerGamma + Log[2] - Log[x], 0, \
+       (1 - EulerGamma + Log[2] - Log[x])/4}, 0, 3, 1]"
+    );
+  }
+
+  #[test]
+  fn higher_order_has_a_pole() {
+    assert_eq!(
+      interpret("Series[BesselY[1, x], {x, 0, 1}]").unwrap(),
+      "SeriesData[x, 0, {-2/Pi, 0, \
+       (-1 + 2*EulerGamma - 2*Log[2] + 2*Log[x])/(2*Pi)}, -1, 2, 1]"
+    );
+    assert_eq!(
+      interpret("Series[BesselK[2, x], {x, 0, 1}]").unwrap(),
+      "SeriesData[x, 0, {2, 0, -1/2}, -2, 2, 1]"
+    );
+  }
+
+  #[test]
+  fn agrees_with_the_function() {
+    assert_eq!(
+      interpret(
+        "Max[Abs[N[Table[(Normal[Series[f[n, x], {x, 0, 12}]] /. x -> 6/5) - \
+         f[n, 6/5], {f, {BesselY, BesselK}}, {n, -3, 4}]]]] < 10^-8"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn inside_of_an_expression() {
+    assert_eq!(
+      interpret("Series[x BesselY[1, x], {x, 0, 1}]").unwrap(),
+      "SeriesData[x, 0, {-2/Pi}, 0, 2, 1]"
+    );
+    assert_eq!(
+      interpret("Series[BesselY[0, x - 1], {x, 1, 0}]").unwrap(),
+      "SeriesData[x, 1, {(2*EulerGamma - 2*Log[2] + 2*Log[-1 + x])/Pi}, \
+       0, 1, 1]"
+    );
+  }
+
+  #[test]
+  fn regular_point_keeps_the_taylor_series() {
+    assert_eq!(
+      interpret("Series[BesselY[0, x], {x, 1, 1}]").unwrap(),
+      "SeriesData[x, 1, {BesselY[0, 1], -BesselY[1, 1]}, 0, 2, 1]"
     );
   }
 }

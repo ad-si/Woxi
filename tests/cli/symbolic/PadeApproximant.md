@@ -30,3 +30,11 @@ With denominator degree `0` the result is just the Taylor polynomial:
 $ wo 'PadeApproximant[Exp[x], {x, 0, {2, 0}}]'
 1 + x + x^2/2
 ```
+
+Several orders can share one approximant, like the odd orders of an even
+function:
+
+```scrut
+$ wo 'PadeApproximant[Cos[x], {x, 0, {3, 3}}]'
+(1 - (5*x^2)/12)/(1 + x^2/12)
+```
