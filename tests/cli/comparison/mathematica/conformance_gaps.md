@@ -12926,11 +12926,13 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   space before each comma, uses non-stretchy braces and tighter boxes.
 - `Inset` of a nested `Graphics` with `Text`: the inner text does not scale
   with the inset.
-- `Inset[Graphics[{PointSize[0.1], Point[{1, 0}]}]]` with no size draws the
-  inset picture at the default 360-point width, so its point is about 1.7×
-  the diameter of the one in a wolframscript snapshot of the same picture
-  inside a 300-point-wide `PolarPlot`. WL's natural size for a sizeless
-  inset `Graphics` is not decoded.
+- `Inset[g]` with no size, where `g` is a `Graphics` of automatic
+  `ImageSize`, is laid out at `ImageSize -> Small` (180 points), decoded
+  from the label spacing of `Inset[Graphics[Text[…, ImageScaled[…]]]]`
+  epilogs in a snapshot of 300-point-wide plots. A snapshot of
+  `Inset[Graphics[{PointSize[0.1], Point[{1, 0}]}]]` inside a
+  300-point-wide `PolarPlot` suggests a slightly larger picture (about
+  210 points), so the size may still depend on the enclosing graphic.
 - `GraphicsGrid[{{g, plot}}]` where `g = Graphics[{Inset[photo, c], …},
   PlotRange -> {{1, 34}, {-32, 1}}, ImageSize -> 250]` and `photo` is a
   250 x 250 `Graphics[Raster[…], ImageSize -> 250]`: the notebook front end
