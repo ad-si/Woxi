@@ -9,6 +9,7 @@ use crate::functions::math_ast::{make_sqrt, rat_reduce};
 use crate::syntax::{expr_children, map_children, mentions_symbol};
 use std::cell::Cell;
 
+mod bignum;
 mod complex_ode;
 mod complex_pde;
 mod cse;
@@ -2065,6 +2066,27 @@ pub fn ndsolve_ast_with_head(
       args: args.to_vec().into(),
     });
   }
+  let options: Vec<Expr> =
+    evaluated.iter().filter(|e| is_rule(e)).cloned().collect();
+  if !accuracy_options_are_valid(head, &options) {
+    return Ok(unevaluated(head, &evaluated));
+  }
+  if let Some(precision) = arbitrary_working_precision(&options)
+    && lowest_precision(&evaluated[0]) < precision
+  {
+    let shown =
+      |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
+    let equations = match &evaluated[0] {
+      list @ Expr::List(_) => list.clone(),
+      single => Expr::List(vec![single.clone()].into()),
+    };
+    crate::emit_message(&format!(
+      "{head}::precw: The precision of the differential equation ({{{}, {{}}, \
+       {{}}, {{}}, {{}}}}) is less than WorkingPrecision ({}).",
+      shown(&equations),
+      shown(&Expr::Real(precision))
+    ));
+  }
   // While a plot samples its function, the same NDSolve call (held in the
   // plotted expression, re-run at every point) is solved once.
   let memo_key = (NDSOLVE_MEMO_DEPTH.with(std::cell::Cell::get) > 0
@@ -2303,6 +2325,165 @@ impl Drop for ErrorGoalsScope {
   fn drop(&mut self) {
     ERROR_GOALS.with(|c| c.set(self.0));
   }
+}
+
+/// The value given for the option `name` among `opts`.
+fn option_value<'a>(opts: &'a [Expr], name: &str) -> Option<&'a Expr> {
+  opts.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == name) => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  })
+}
+
+/// The local-error tolerances `(absolute, relative)` the options ask for.
+///
+/// `AccuracyGoal -> a` and `PrecisionGoal -> p` bound the local error by
+/// `10^-a + 10^-p |y|` (`Infinity` dropping that term). A goal left out is
+/// half the `WorkingPrecision` when that is given and keeps the adaptive
+/// steps' default otherwise. Machine steps cannot do better than about 14
+/// digits.
+fn requested_error_goals(
+  opts: &[Expr],
+  working_precision: Option<f64>,
+) -> Option<(f64, f64)> {
+  let goal = |name: &str| {
+    let value = option_value(opts, name)?;
+    if is_infinity(value) {
+      return Some(0.0);
+    }
+    nval_to_f64(value)
+      .filter(|g| g.is_finite())
+      .map(|g| 10f64.powf(-g))
+      .or_else(|| working_precision.map(|p| 10f64.powf(-p / 2.0)))
+  };
+  let half = working_precision.map(|p| 10f64.powf(-p / 2.0));
+  match (
+    goal("AccuracyGoal").or(half),
+    goal("PrecisionGoal").or(half),
+  ) {
+    (None, None) => None,
+    (a, p) => Some((a.unwrap_or(1e-10), p.unwrap_or(1e-8).max(1e-14))),
+  }
+}
+
+/// The numeric `WorkingPrecision` asked for, unless it is machine precision.
+fn arbitrary_working_precision(opts: &[Expr]) -> Option<f64> {
+  let value = option_value(opts, "WorkingPrecision")?;
+  if matches!(value, Expr::Identifier(n) if n == "MachinePrecision") {
+    return None;
+  }
+  nval_to_f64(value).filter(|p| {
+    p.is_finite() && *p > 0.0 && (p - MACHINE_PRECISION_DIGITS).abs() > 1e-9
+  })
+}
+
+/// `$MachinePrecision`.
+const MACHINE_PRECISION_DIGITS: f64 = 53.0 * std::f64::consts::LOG10_2;
+
+thread_local! {
+  /// The numeric `WorkingPrecision` of the NDSolve call that runs.
+  static WORKING_PRECISION: std::cell::Cell<Option<f64>> =
+    const { std::cell::Cell::new(None) };
+}
+
+struct WorkingPrecisionScope(Option<f64>);
+
+impl WorkingPrecisionScope {
+  fn new(precision: Option<f64>) -> Self {
+    Self(WORKING_PRECISION.with(|c| c.replace(precision)))
+  }
+}
+
+impl Drop for WorkingPrecisionScope {
+  fn drop(&mut self) {
+    WORKING_PRECISION.with(|c| c.set(self.0));
+  }
+}
+
+/// Report an accuracy option whose value is not one NDSolve takes, or goals
+/// that leave no error at all. Such a call stays unevaluated.
+fn accuracy_options_are_valid(head: &str, opts: &[Expr]) -> bool {
+  let number = |v: &Expr| nval_to_f64(v).filter(|x| x.is_finite());
+  let symbol = |v: &Expr, names: &[&str]| matches!(v, Expr::Identifier(n) if names.contains(&n.as_str()));
+  let complain = |tag: &str, name: &str, value: &Expr, wanted: &str| {
+    crate::emit_message(&format!(
+      "{head}::{tag}: The value of the option {name} -> {} is not {wanted}.",
+      crate::syntax::format_expr(value, crate::syntax::ExprForm::Output)
+    ));
+    false
+  };
+  if let Some(value) = option_value(opts, "WorkingPrecision")
+    && !symbol(value, &["MachinePrecision"])
+    && number(value).is_none_or(|p| p <= 0.0)
+  {
+    return complain(
+      "wprec",
+      "WorkingPrecision",
+      value,
+      "a positive machine-sized real or integer",
+    );
+  }
+  for (name, tag, wanted) in [
+    (
+      "PrecisionGoal",
+      "precg",
+      "Automatic, Infinity or a positive machine-sized integer or real",
+    ),
+    (
+      "AccuracyGoal",
+      "accg",
+      "Automatic, Infinity or a machine-sized real or integer",
+    ),
+  ] {
+    if let Some(value) = option_value(opts, name)
+      && !symbol(value, &["Automatic", "MachinePrecision"])
+      && !is_infinity(value)
+      && number(value).is_none()
+    {
+      return complain(tag, name, value, wanted);
+    }
+  }
+  let unlimited =
+    |name: &str| option_value(opts, name).is_some_and(is_infinity);
+  if unlimited("PrecisionGoal") && unlimited("AccuracyGoal") {
+    crate::emit_message(&format!(
+      "{head}::agpginf: Both Accuracy and Precision goals are sufficiently \
+       large to allow effectively zero tolerance. The numerical algorithm \
+       cannot solve the problem exactly."
+    ));
+    return false;
+  }
+  true
+}
+
+/// The lowest precision of the inexact numbers in `e` (infinite when it has
+/// none).
+fn lowest_precision(e: &Expr) -> f64 {
+  match e {
+    Expr::Real(_) => MACHINE_PRECISION_DIGITS,
+    Expr::BigFloat(_, p) => *p,
+    _ => expr_children(e)
+      .into_iter()
+      .map(lowest_precision)
+      .fold(f64::INFINITY, f64::min),
+  }
+}
+
+/// Whether the options ask for a smaller local error than the fixed grid's
+/// step refinement gives.
+fn goals_beat_the_grid() -> bool {
+  ERROR_GOALS
+    .with(std::cell::Cell::get)
+    .is_some_and(|(a, p)| a < STEP_REFINE_ATOL || p < STEP_REFINE_RTOL)
 }
 
 /// The absolute and relative tolerances of an adaptive leg: those
@@ -2706,38 +2887,9 @@ fn ndsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   });
   let _step_hint = StepHintScope::new(step_hint);
-  // `AccuracyGoal -> a` and `PrecisionGoal -> p` bound the local error of
-  // the adaptive steps by `10^-a + 10^-p |y|` (`Infinity` dropping that
-  // term); a goal left out keeps its default of 8 digits.
-  let goal = |name: &str| {
-    opts.iter().find_map(|o| {
-      let (Expr::Rule {
-        pattern,
-        replacement,
-      }
-      | Expr::RuleDelayed {
-        pattern,
-        replacement,
-      }) = o
-      else {
-        return None;
-      };
-      if !matches!(pattern.as_ref(), Expr::Identifier(n) if n == name) {
-        return None;
-      }
-      if matches!(replacement.as_ref(), Expr::Identifier(i) if i == "Infinity")
-      {
-        return Some(0.0);
-      }
-      nval_to_f64(replacement)
-        .filter(|g| g.is_finite())
-        .map(|g| 10f64.powf(-g))
-    })
-  };
-  let goals = match (goal("AccuracyGoal"), goal("PrecisionGoal")) {
-    (None, None) => None,
-    (a, p) => Some((a.unwrap_or(1e-8), p.unwrap_or(1e-8))),
-  };
+  let working_precision = arbitrary_working_precision(opts);
+  let _working_precision = WorkingPrecisionScope::new(working_precision);
+  let goals = requested_error_goals(opts, working_precision);
   let _error_goals = ErrorGoalsScope::new(goals);
   // A system of algebraic equations plus unit-speed conditions on the
   // derivatives is an implicit curve rather than an initial value problem.
@@ -7236,6 +7388,13 @@ fn ndsolve_system(
     }
   }
   let eq_items = eq_items_no_events;
+  // The conditions as written, for the arbitrary-precision integrator.
+  let working_precision = WORKING_PRECISION.with(std::cell::Cell::get);
+  let written_conditions: Vec<Expr> = if working_precision.is_some() {
+    eq_items.clone()
+  } else {
+    Vec::new()
+  };
   if let Some(ev) = event {
     raw_state_events.push(RawStateEvent {
       condition: ev.condition.clone(),
@@ -7759,6 +7918,28 @@ fn ndsolve_system(
       (NumFn::Compiled(e, memo, _), coeffs) => NumFn::Compiled(e, memo, coeffs),
       (symbolic, _) => symbolic,
     });
+  }
+  // A plain initial value problem with a numeric `WorkingPrecision` is
+  // integrated in arbitrary precision.
+  if let Some(precision) = working_precision
+    && matches!(kind, ProblemKind::Initial { .. })
+    && time_events_empty
+    && !is_dae
+    && hidden.is_empty()
+    && deriv_requests.is_empty()
+    && delay_found.borrow().is_empty()
+    && x_max.is_finite()
+    && let Some(rules) = arbitrary_precision_rules(
+      precision,
+      &residual_exprs,
+      &funcs,
+      &var_names,
+      &written_conditions,
+      domain_items,
+      x_name,
+    )
+  {
+    return Ok(Some(rules));
   }
   // A given full-order initial derivative of a DAE that differs from the
   // one the system determines is replaced by it, which Wolfram reports.
@@ -8606,6 +8787,102 @@ fn ndsolve_system(
   }
   ordered.append(&mut rules);
   Ok(Some(Expr::List(vec![Expr::List(ordered.into())].into())))
+}
+
+/// The solution rules of an initial value problem integrated in arbitrary
+/// precision (see [`bignum`]), or `None` when that integrator does not take
+/// the problem.
+fn arbitrary_precision_rules(
+  precision: f64,
+  residuals: &[Expr],
+  funcs: &[SysFunc],
+  var_names: &[String],
+  conditions: &[Expr],
+  domain: &[Expr],
+  x_name: &str,
+) -> Option<Expr> {
+  // The components of a vector unknown are put back together as machine
+  // numbers.
+  if funcs.iter().any(|f| f.name.contains("$vec")) {
+    return None;
+  }
+  let orders: Vec<usize> = funcs.iter().map(|f| f.order).collect();
+  let n_state: usize = orders.iter().sum();
+  // The exact initial point and values, `f^(k)[x0] == value`.
+  let mut initial: Vec<Option<Expr>> = vec![None; n_state];
+  let mut x0: Option<Expr> = None;
+  for condition in conditions {
+    let mut offset = 0;
+    for f in funcs {
+      if is_initial_condition(condition, &f.name, x_name) {
+        let (lhs, value) = as_equal_pair(condition)?;
+        let (k, point) = match lhs {
+          Expr::FunctionCall { name, args } if name == &f.name => {
+            (0, args[0].clone())
+          }
+          _ => extract_derivative_order_and_point(lhs, &f.name)?,
+        };
+        if k >= f.order {
+          return None;
+        }
+        initial[offset + k] = Some(value.clone());
+        x0 = Some(point);
+      }
+      offset += f.order;
+    }
+  }
+  let initial: Vec<Expr> = initial.into_iter().collect::<Option<_>>()?;
+  let x0 = x0?;
+  let (mut lo, mut hi) = match domain {
+    [_, lo, hi] => (lo.clone(), hi.clone()),
+    [_, end] => (x0.clone(), end.clone()),
+    _ => return None,
+  };
+  if nval_to_f64(&lo)? > nval_to_f64(&hi)? {
+    std::mem::swap(&mut lo, &mut hi);
+  }
+  let solution = bignum::solve(
+    &bignum::Problem {
+      residuals,
+      x_name,
+      state: &var_names[1..=n_state],
+      highest: &var_names[1 + n_state..],
+      orders: &orders,
+      initial,
+      x0,
+      lo,
+      hi,
+    },
+    precision,
+  )?;
+  let domain =
+    Expr::List(vec![Expr::List(vec![solution.lo, solution.hi].into())].into());
+  let rules: Vec<Expr> = funcs
+    .iter()
+    .zip(solution.rows)
+    .map(|(f, rows)| {
+      let interp = call(
+        "InterpolatingFunction",
+        vec![
+          domain.clone(),
+          rows,
+          Expr::Integer(NDSOLVE_INTERPOLATION_ORDER),
+        ],
+      );
+      if f.function_form {
+        rule_expr(Expr::Identifier(f.name.clone()), interp)
+      } else {
+        rule_expr(
+          call(&f.name, vec![Expr::Identifier(x_name.to_string())]),
+          Expr::CurriedCall {
+            func: Box::new(interp),
+            args: vec![Expr::Identifier(x_name.to_string())],
+          },
+        )
+      }
+    })
+    .collect();
+  Some(Expr::List(vec![Expr::List(rules.into())].into()))
 }
 
 /// How many times [`integrate_leg_until_event`] doubles its search window
@@ -9994,10 +10271,12 @@ fn integrate_leg(
   // ends at the first step a state event fires in, so that an event that
   // stops the integration (before a singularity, say) is found before the
   // steps run into the trouble beyond it.
+  // So is a leg whose goals ask for more than the grid's refinement gives,
+  // which would need many times the grid's points for them.
   if can_go_adaptive
     && !adaptive_tried
     && !costly
-    && residuals.iter().any(NumFn::is_interpreted)
+    && (residuals.iter().any(NumFn::is_interpreted) || goals_beat_the_grid())
   {
     adaptive_tried = true;
     let crossing = |x0: f64, y0: &[f64], x1: f64, y1: &[f64]| {

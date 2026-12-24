@@ -2423,6 +2423,16 @@ pub fn hypergeometric2f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Identifier("ComplexInfinity".into()));
   }
   if let Some(n) = terminating {
+    // Real arguments are summed exactly and rounded once below.
+    let complex = args
+      .iter()
+      .any(|a| try_extract_complex_float(a).is_some_and(|(_, im)| im != 0.0));
+    if complex
+      && let Some(value) =
+        super::complex_special::inexact_special_value("Hypergeometric2F1", args)
+    {
+      return Ok(value);
+    }
     let other = if a_int == Some(n) { &args[1] } else { &args[0] };
     if let Ok(degree) = usize::try_from(n.unsigned_abs()) {
       return hypergeometric2f1_polynomial(degree, other, &args[2], z);
@@ -2544,45 +2554,10 @@ pub fn hypergeometric2f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(evaluated);
   }
 
-  // Try numeric evaluation when all args are numeric and at least one is Real
-  let vals: Vec<Option<f64>> = args
-    .iter()
-    .map(|a| match a {
-      Expr::Integer(n) => Some(*n as f64),
-      Expr::Real(f) => Some(*f),
-      _ => None,
-    })
-    .collect();
-
-  let has_real = args.iter().any(|a| matches!(a, Expr::Real(_)));
-
-  if vals.iter().all(std::option::Option::is_some) && has_real {
-    let a = vals[0].unwrap();
-    let b = vals[1].unwrap();
-    let c = vals[2].unwrap();
-    let z = vals[3].unwrap();
-    let result = hypergeometric2f1(a, b, c, z);
-    return Ok(Expr::Real(result));
-  }
-
-  // Complex numeric evaluation when all four args reduce to a complex
-  // `(re, im)` pair and at least one is inexact (Real / BigFloat / non-zero
-  // imaginary part). Computes the series in double-precision complex
-  // arithmetic.
-  let any_inexact = args.iter().any(|a| {
-    matches!(a, Expr::Real(_) | Expr::BigFloat(_, _))
-      || try_extract_complex_float(a).is_some_and(|(_, im)| im != 0.0)
-  });
-  if any_inexact
-    && let (Some(av), Some(bv), Some(cv), Some(zv)) = (
-      try_extract_complex_float(&args[0]),
-      try_extract_complex_float(&args[1]),
-      try_extract_complex_float(&args[2]),
-      try_extract_complex_float(&args[3]),
-    )
+  if let Some(value) =
+    super::complex_special::inexact_special_value("Hypergeometric2F1", args)
   {
-    let (re, im) = hypergeometric_2f1_complex(av, bv, cv, zv);
-    return Ok(build_complex_float_expr(re, im));
+    return Ok(value);
   }
 
   // Return unevaluated
@@ -2638,34 +2613,79 @@ fn negate_leading_integer_coefficient(expr: &Expr) -> Expr {
   }
 }
 
-/// Compute 2F1(a, b; c; z) for complex arguments via the same series, in
-/// double-precision complex arithmetic. Inputs are `(re, im)` pairs.
-/// For |z| > 1 (where the direct series diverges) the Pfaff transformation
-///   2F1(a, b; c; z) = (1−z)^(−a) · 2F1(a, c−b; c; z/(z−1))
-/// brings the argument back inside the unit disk.
+/// Compute 2F1(a, b; c; z) for complex arguments, given as `(re, im)`
+/// pairs: by the double-precision series where that is accurate, otherwise
+/// from the arbitrary-precision core.
 pub fn hypergeometric_2f1_complex(
   a: (f64, f64),
   b: (f64, f64),
   c: (f64, f64),
   z: (f64, f64),
 ) -> (f64, f64) {
-  let cmul = |(ar, ai): (f64, f64), (br, bi): (f64, f64)| {
-    (ar * br - ai * bi, ar * bi + ai * br)
-  };
-  let cdiv = |(ar, ai): (f64, f64), (br, bi): (f64, f64)| {
-    let d = br * br + bi * bi;
-    ((ar * br + ai * bi) / d, (ai * br - ar * bi) / d)
-  };
-  let cabs = |(r, i): (f64, f64)| (r * r + i * i).sqrt();
+  super::complex_special::special_function_f64(
+    "Hypergeometric2F1",
+    &[a, b, c, z],
+  )
+  .unwrap_or((f64::NAN, f64::NAN))
+}
 
-  // Outside the disc where the series converges quickly, continue
-  // analytically. (A Pfaff transformation used to be applied here, but for
-  // real z > 2 it maps z to z/(z-1), again outside the disc, and recursed
-  // until the stack overflowed.)
-  if cabs(z) > HYP2F1_SERIES_RADIUS {
-    return hypergeometric_2f1_continued(a, b, c, z);
+/// Compute 2F1(a, b; c; z) for real arguments (the real part of the value
+/// below the branch cut for z > 1).
+pub fn hypergeometric2f1(a: f64, b: f64, c: f64, z: f64) -> f64 {
+  hypergeometric_2f1_complex((a, 0.0), (b, 0.0), (c, 0.0), (z, 0.0)).0
+}
+
+/// 2F1(a, b; c; z) in double precision where that is accurate: by its
+/// series, or by the one in z/(z - 1) that Pfaff's transformation
+/// `(1 - z)^-a 2F1(a, c - b; c; z/(z - 1))` leads to for z left of 1/2.
+pub(crate) fn hypergeometric_2f1_machine(
+  a: (f64, f64),
+  b: (f64, f64),
+  c: (f64, f64),
+  z: (f64, f64),
+) -> Option<(f64, f64)> {
+  let rest = (1.0 - z.0, -z.1);
+  if cabs(z) <= HYP2F1_SERIES_RADIUS
+    && let Some(value) = hypergeometric_2f1_machine_series(a, b, c, z)
+  {
+    return Some(value);
   }
+  let moved = cdiv(z, (-rest.0, -rest.1));
+  if z.0 >= 0.5 || cabs(moved) > HYP2F1_SERIES_RADIUS {
+    return None;
+  }
+  let log = (cabs(rest).ln(), rest.1.atan2(rest.0));
+  let exponent = cmul((-a.0, -a.1), log);
+  // The power's relative error is the absolute one of its exponent.
+  if cabs(exponent) > 16.0 {
+    return None;
+  }
+  let partner = (c.0 - b.0, c.1 - b.1);
+  let value = hypergeometric_2f1_machine_series(a, partner, c, moved)?;
+  let scale = exponent.0.exp();
+  Some(cmul(
+    (scale * exponent.1.cos(), scale * exponent.1.sin()),
+    value,
+  ))
+}
 
+/// The series of 2F1(a, b; c; z) in double precision; `None` when its terms
+/// cancel. `z` is within [`HYP2F1_SERIES_RADIUS`].
+fn hypergeometric_2f1_machine_series(
+  a: (f64, f64),
+  b: (f64, f64),
+  c: (f64, f64),
+  z: (f64, f64),
+) -> Option<(f64, f64)> {
+  if !super::hypergeometric_bigfloat::pfq_cancellation_bits_complex(
+    &[a, b],
+    &[c],
+    z,
+  )
+  .is_some_and(|bits| bits <= 4.0)
+  {
+    return None;
+  }
   let mut sum = (1.0, 0.0);
   let mut term = (1.0, 0.0);
   for n in 0..2000 {
@@ -2678,7 +2698,7 @@ pub fn hypergeometric_2f1_complex(
       break;
     }
   }
-  sum
+  Some(sum)
 }
 
 /// Evaluate 2F1(-n, b, c, z) as a finite polynomial (n terms).
@@ -2999,29 +3019,9 @@ fn hypergeometric2f1_1_b_c(
   factor_terms_at_rational_point(z, result)
 }
 
-/// Where the defining series is summed directly; beyond it 2F1 is continued
-/// along a path (see [`hypergeometric_2f1_continued`]).
-const HYP2F1_SERIES_RADIUS: f64 = 0.75;
-
-/// 2F1(a, b; c; z) and its derivative by the defining series (|z| small).
-fn hypergeometric_2f1_series_with_derivative(
-  a: (f64, f64),
-  b: (f64, f64),
-  c: (f64, f64),
-  z: (f64, f64),
-) -> ((f64, f64), (f64, f64)) {
-  let f = hypergeometric_2f1_complex(a, b, c, z);
-  // d/dz 2F1(a, b; c; z) = (a b / c) 2F1(a+1, b+1; c+1; z)
-  let ab = cmul(a, b);
-  let scale = cdiv(ab, c);
-  let g = hypergeometric_2f1_complex(
-    (a.0 + 1.0, a.1),
-    (b.0 + 1.0, b.1),
-    (c.0 + 1.0, c.1),
-    z,
-  );
-  (f, cmul(scale, g))
-}
+/// Where the double-precision series is summed; beyond it 2F1 comes from
+/// the arbitrary-precision core.
+const HYP2F1_SERIES_RADIUS: f64 = 0.95;
 
 fn cmul((ar, ai): (f64, f64), (br, bi): (f64, f64)) -> (f64, f64) {
   (ar * br - ai * bi, ar * bi + ai * br)
@@ -3032,161 +3032,8 @@ fn cdiv((ar, ai): (f64, f64), (br, bi): (f64, f64)) -> (f64, f64) {
   ((ar * br + ai * bi) / d, (ai * br - ar * bi) / d)
 }
 
-fn cadd((ar, ai): (f64, f64), (br, bi): (f64, f64)) -> (f64, f64) {
-  (ar + br, ai + bi)
-}
-
 fn cabs((r, i): (f64, f64)) -> f64 {
   r.hypot(i)
-}
-
-/// Analytic continuation of 2F1 by integrating the hypergeometric equation
-///   z (1 - z) w'' + (c - (a + b + 1) z) w' - a b w = 0
-/// along a path from a point where the series converges. Each step re-expands
-/// w in a Taylor series about the current point (its coefficients follow a
-/// three-term recurrence) and moves at most half the distance to the nearer
-/// singular point 0 or 1, so every expansion converges geometrically. The
-/// path stays on the real line for real z < 1. Otherwise it detours round
-/// z = 1 below the axis, which puts real z > 1 on the lower side of the branch
-/// cut, as Wolfram does.
-pub fn hypergeometric_2f1_continued(
-  a: (f64, f64),
-  b: (f64, f64),
-  c: (f64, f64),
-  z: (f64, f64),
-) -> (f64, f64) {
-  let r = cabs(z);
-  if !(r.is_finite()) {
-    return (f64::NAN, f64::NAN);
-  }
-  if cabs((z.0 - 1.0, z.1)) == 0.0 {
-    return (f64::NAN, f64::NAN);
-  }
-  // Start on the ray toward z, inside the series disc.
-  let start_r = 0.5;
-  let start = (z.0 / r * start_r, z.1 / r * start_r);
-  let (mut w, mut dw) =
-    hypergeometric_2f1_series_with_derivative(a, b, c, start);
-
-  // Waypoints: detour round z = 1 when the straight path passes near it.
-  let mut targets: Vec<(f64, f64)> = Vec::new();
-  let dist_to_one = |p: (f64, f64), q: (f64, f64)| -> f64 {
-    let (dx, dy) = (q.0 - p.0, q.1 - p.1);
-    let len2 = dx * dx + dy * dy;
-    let t = if len2 == 0.0 {
-      0.0
-    } else {
-      (((1.0 - p.0) * dx + (0.0 - p.1) * dy) / len2).clamp(0.0, 1.0)
-    };
-    (p.0 + t * dx - 1.0).hypot(p.1 + t * dy)
-  };
-  let real_below_one = z.1 == 0.0 && z.0 < 1.0;
-  if !real_below_one && dist_to_one(start, z) < 0.3 {
-    let side = if z.1 > 0.0 { 1.0 } else { -1.0 };
-    targets.push((0.75, 0.5 * side));
-    targets.push((1.25, 0.5 * side));
-  }
-  targets.push(z);
-
-  let ab = cmul(a, b);
-  let r_coef = (-ab.0, -ab.1);
-  let q1 = (-(a.0 + b.0 + 1.0), -(a.1 + b.1));
-  let mut pos = start;
-  for target in targets {
-    loop {
-      let remaining = (target.0 - pos.0, target.1 - pos.1);
-      let rem_len = cabs(remaining);
-      if rem_len == 0.0 {
-        break;
-      }
-      let radius = cabs(pos).min(cabs((pos.0 - 1.0, pos.1)));
-      let max_step = 0.5 * radius;
-      let h = if rem_len <= max_step {
-        remaining
-      } else {
-        (
-          remaining.0 / rem_len * max_step,
-          remaining.1 / rem_len * max_step,
-        )
-      };
-      // Taylor coefficients about `pos` in t = z - pos.
-      let p0 = cmul(pos, (1.0 - pos.0, -pos.1));
-      let p1 = (1.0 - 2.0 * pos.0, -2.0 * pos.1);
-      let q0 = cadd(c, cmul(q1, pos));
-      let mut prev = w; // w_n
-      let mut cur = dw; // w_{n+1}
-      let mut value = cadd(w, cmul(dw, h));
-      let mut deriv = dw;
-      let mut h_pow = h; // h^(n+1)
-      for n in 0..400 {
-        let nf = n as f64;
-        // w_{n+2} = -[(p1 n (n+1) + q0 (n+1)) w_{n+1}
-        //            + (-n (n-1) + q1 n + R) w_n] / (p0 (n+1)(n+2))
-        let k1 = cadd(
-          (p1.0 * nf * (nf + 1.0), p1.1 * nf * (nf + 1.0)),
-          (q0.0 * (nf + 1.0), q0.1 * (nf + 1.0)),
-        );
-        let k0 = cadd((-nf * (nf - 1.0) + q1.0 * nf, q1.1 * nf), r_coef);
-        let numer = cadd(cmul(k1, cur), cmul(k0, prev));
-        let denom = (
-          p0.0 * (nf + 1.0) * (nf + 2.0),
-          p0.1 * (nf + 1.0) * (nf + 2.0),
-        );
-        let next = cdiv((-numer.0, -numer.1), denom);
-        let h_pow_prev = h_pow;
-        h_pow = cmul(h_pow, h);
-        let term = cmul(next, h_pow);
-        let dterm = cmul(next, h_pow_prev);
-        let dterm = (dterm.0 * (nf + 2.0), dterm.1 * (nf + 2.0));
-        value = cadd(value, term);
-        deriv = cadd(deriv, dterm);
-        prev = cur;
-        cur = next;
-        if cabs(term) <= 1e-17 * cabs(value)
-          && cabs(dterm) <= 1e-17 * cabs(deriv)
-        {
-          break;
-        }
-      }
-      w = value;
-      dw = deriv;
-      pos = cadd(pos, h);
-      if rem_len <= max_step {
-        pos = target;
-        break;
-      }
-    }
-  }
-  w
-}
-
-/// Compute 2F1(a, b; c; z) using series expansion
-pub fn hypergeometric2f1(a: f64, b: f64, c: f64, z: f64) -> f64 {
-  if z.abs() > HYP2F1_SERIES_RADIUS {
-    return hypergeometric_2f1_continued(
-      (a, 0.0),
-      (b, 0.0),
-      (c, 0.0),
-      (z, 0.0),
-    )
-    .0;
-  }
-  if let Some(v) = pfq_f64_if_cancelling(&[a, b], &[c], z) {
-    return v;
-  }
-  // Series: sum_{n=0}^{inf} (a)_n (b)_n / (c)_n / n! * z^n
-  let mut sum = 1.0;
-  let mut term = 1.0;
-
-  for n in 0..1000 {
-    let nf = n as f64;
-    term *= (a + nf) * (b + nf) / (c + nf) * z / (nf + 1.0);
-    sum += term;
-    if term.abs() < 1e-16 * sum.abs().max(1e-300) {
-      break;
-    }
-  }
-  sum
 }
 
 /// Hypergeometric1F1Regularized[a, b, z] = Hypergeometric1F1[a, b, z] / Gamma[b]
