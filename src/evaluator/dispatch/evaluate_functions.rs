@@ -1198,15 +1198,18 @@ pub(crate) fn register_standard_context_symbols(ctx: &str) {
     crate::prepend_to_context_path(ctx);
   }
   if ctx == "BarCharts`" {
-    // Its exports that are not System symbols. Its own `BarChart` shadows
-    // the System one while the package is on `$ContextPath`; dispatch
-    // redirects the bare name (see `evaluate_function_call_ast_inner`).
+    // Its exports that are not System symbols, plus its own `BarSpacing`
+    // (a loaded notebook reads it back as `BarCharts`BarSpacing`). Its own
+    // `BarChart` shadows the System one while the package is on
+    // `$ContextPath`; dispatch redirects the bare name (see
+    // `evaluate_function_call_ast_inner`).
     for name in [
       "BarEdgeStyle",
       "BarEdges",
       "BarGroupSpacing",
       "BarLabels",
       "BarOrientation",
+      "BarSpacing",
       "BarStyle",
       "BarValues",
       "GeneralizedBarChart",

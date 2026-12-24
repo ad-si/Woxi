@@ -622,7 +622,8 @@ pub fn rectangle_chart_ast(
 /// `w` centered at `x`, each drawn as `{style, EdgeForm[Opacity[0.5]],
 /// Rectangle[…]}` in the bars' own arithmetic, in a `Graphics` with axes.
 /// `` BarCharts`BarStyle `` gives the style (the package's blue
-/// `Hue[0.67, 0.45, 0.65]` by default); other options pass through to
+/// `Hue[0.67, 0.45, 0.65]` by default), a list of styles being applied to
+/// the bars in turn, cyclically; other options pass through to
 /// `Graphics`. Like every legacy package chart it keeps the old `Graphics`
 /// default `AspectRatio -> 1/GoldenRatio` unless one is given, rather than
 /// following the shape of its plot range.
@@ -663,8 +664,13 @@ pub fn generalized_bar_chart_ast(
       _ => options.push(opt.clone()),
     }
   }
+  // A list of styles is applied to the bars cyclically.
+  let styles: Vec<Expr> = match &style {
+    Expr::List(items) if !items.is_empty() => items.to_vec(),
+    _ => vec![style.clone()],
+  };
   let mut prims = Vec::new();
-  for bar in bars {
+  for (i, bar) in bars.iter().enumerate() {
     let Expr::List(xhw) = bar else {
       return Ok(unevaluated(HEAD, args));
     };
@@ -687,7 +693,7 @@ pub fn generalized_bar_chart_ast(
     let pt = |a: Expr, b: Expr| Expr::List(vec![a, b].into());
     prims.push(Expr::List(
       vec![
-        style.clone(),
+        styles[i % styles.len()].clone(),
         call("EdgeForm", vec![call("Opacity", vec![Expr::Real(0.5)])]),
         call(
           "Rectangle",

@@ -87812,6 +87812,41 @@ mod legacy_bar_chart {
       "Graphics"
     );
   }
+
+  // A list of bar styles is applied to the bars in turn, cyclically.
+  #[test]
+  fn bar_style_list_cycles_over_the_bars() {
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; Cases[BarCharts`BarChart[{1, 2, 3, 4, 5}, BarCharts`BarStyle -> {Red, Green, Blue}], {c_, _EdgeForm, _Rectangle} :> c, Infinity]"
+      )
+      .unwrap(),
+      "{RGBColor[1, 0, 0], RGBColor[0, 1, 0], RGBColor[0, 0, 1], RGBColor[1, 0, 0], RGBColor[0, 1, 0]}"
+    );
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; Cases[BarCharts`GeneralizedBarChart[{{1, 2, 0.5}, {2, 1, 0.5}, {3, 4, 0.5}}, BarCharts`BarStyle -> {Gray, Orange}], {c_, _EdgeForm, _Rectangle} :> c, Infinity]"
+      )
+      .unwrap(),
+      "{GrayLevel[0.5], RGBColor[1, 0.5, 0], GrayLevel[0.5]}"
+    );
+  }
+
+  // The package exports a `BarSpacing` of its own, which the chart reads.
+  #[test]
+  fn package_exports_its_own_bar_spacing() {
+    assert_eq!(
+      interpret("Needs[\"BarCharts`\"];\nContext[BarSpacing]").unwrap(),
+      "BarCharts`"
+    );
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; Cases[BarCharts`BarChart[{1, 2}, BarCharts`BarSpacing -> 0.5], _Rectangle, Infinity]"
+      )
+      .unwrap(),
+      "{Rectangle[{0.75, 0}, {1.25, 1}], Rectangle[{1.75, 0}, {2.25, 2}]}"
+    );
+  }
 }
 
 mod generalized_bar_chart {
