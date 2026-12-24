@@ -13792,3 +13792,66 @@ mod independent_components {
     );
   }
 }
+
+mod repeated_edge_and_layered_layouts {
+  use super::*;
+
+  #[test]
+  fn repeated_edges_along_a_chain_are_laid_out_as_a_path_from_its_source() {
+    // Repeated edges do not change the shape: a chain of edge bundles is a
+    // path along a horizontal line, starting at the vertex its directed
+    // edges leave from.
+    clear_state();
+    assert_eq!(
+      interpret("GraphEmbedding[Graph[{2 -> 1, 3 -> 2, 2 -> 1}]]").unwrap(),
+      "{{1., 0.}, {2., 0.}, {0., 0.}}"
+    );
+    assert_eq!(
+      interpret(
+        "GraphPlot[{2 -> 1, 3 -> 2, 2 -> 1, 3 -> 2}, DirectedEdges -> True][[1, 1]]"
+      )
+      .unwrap(),
+      "{{1., 0.}, {2., 0.}, {0., 0.}}"
+    );
+    // A simple directed path also runs from its source.
+    assert_eq!(
+      interpret("GraphEmbedding[Graph[{2 -> 1, 3 -> 2}]]").unwrap(),
+      "{{1., 0.}, {2., 0.}, {0., 0.}}"
+    );
+  }
+
+  #[test]
+  fn layered_side_chain_hangs_right_above_where_it_joins() {
+    // A chain from a second source is not started on the top layer with a
+    // long edge down: it slides down until its last edge is one layer long.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "p = GraphEmbedding[g = Graph[{a -> b, b -> c, c -> d, d -> e, \
+           e -> f, f -> h, x -> y, y -> f, a -> b}]]; \
+         AssociationThread[VertexList[g], p[[All, 2]]]"
+      )
+      .unwrap(),
+      "<|a -> 6., b -> 5., c -> 4., d -> 3., e -> 2., f -> 1., h -> 0., \
+       x -> 3., y -> 2.|>"
+    );
+  }
+
+  #[test]
+  fn large_directed_acyclic_graph_is_spring_embedded() {
+    // Up to 50 vertices a directed acyclic graph is drawn in layers (one
+    // vertex per layer here, so in a narrow band of two columns); a larger
+    // one gets a spring embedding instead.
+    clear_state();
+    let columns = |n: usize| {
+      interpret(&format!(
+        "Length[Union[Round[GraphEmbedding[Graph[Join[\
+           Table[i -> i + 1, {{i, {n} - 1}}], \
+           Table[i -> i + 2, {{i, {n} - 2}}]]]][[All, 1]], 0.01]]]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(columns(40), "2");
+    assert_eq!(columns(60), "60");
+  }
+}

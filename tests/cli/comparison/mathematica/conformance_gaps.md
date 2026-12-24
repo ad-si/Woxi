@@ -8537,13 +8537,30 @@ woxi eval 'GraphPlot[Table[If[PrimeQ[n/m], 1, 0], {m, 51}, {n, 51}],
   DirectedEdges -> True]'
 ```
 
-Woxi lays out connected directed acyclic graphs in layers whatever their size.
-Wolfram's front end (from a notebook's stored renderings) does so for the
-graph above up to 34 vertices but switches to a spring-electrical embedding
-at 51 vertices; the exact cutoff was not determined. Within a layer Wolfram
+Woxi lays out connected directed acyclic graphs of up to 50 vertices in
+layers and larger ones with a spring-electrical embedding. Wolfram's front end
+(from notebooks' stored renderings) layers such graphs of 34 and 42 vertices
+and spring embeds ones of 51 and 140; the exact cutoff in between was not
+determined. Within a layer Wolfram
 also orders the vertices differently (vertices without successors tend to
 come first), by a crossing-reduction heuristic that is internal. **Not
 reproducible** from the available output.
+
+### Arrowheads of a tall, labeled layered drawing under `ImageSize -> {w, h}`
+
+```sh
+woxi eval 'ExportString[GraphPlot[Flatten[Table[Rule @@@ Partition[
+  NestWhileList[If[EvenQ[#], #/2, 3 # + 1] &, i, # > 1 &], 2, 1], {i, 2, 17}]],
+  DirectedEdges -> True, VertexLabels -> All, ImageSize -> {500, 500}], "SVG"]'
+```
+
+A graph of more than 20 vertices gets arrowheads 2.5 vertex radii long as a
+fraction of the layout's width. Under an explicit `ImageSize` the vertex
+labels widen the automatic plot range those fractions are measured against,
+so in a narrow layered drawing (a few columns, many layers) the heads come out
+about twice as long as in Wolfram's rendering of the same plot, where they
+stay about 2.5 vertex radii long. Not fixed: how Wolfram's front end sizes the
+plot range around such labels was not determined.
 
 ### GraphPlot's legacy `EdgeRenderingFunction` arguments
 
