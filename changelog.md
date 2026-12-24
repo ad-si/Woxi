@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- A `Rotate[label, θ]` frame label or explicit tick label is drawn turned
+    by θ, with room for its turned box, instead of as unrotated text.
 - `NDSolve` honors `PrecisionGoal` and `AccuracyGoal` below its default
     error, and `WorkingPrecision`: initial value problems with elementary
     right-hand sides are solved in arbitrary precision. Unusable values of
