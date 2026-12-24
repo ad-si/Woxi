@@ -15528,6 +15528,46 @@ mod plot3d {
       assert_eq!(result, "True");
     }
 
+    /// Regression: `Mesh -> n` of a `ParametricPlot3D` surface trimmed by
+    /// a `RegionFunction` spaced its lines over the whole parameter range,
+    /// so a surface cut down to a small part of it showed few or none of
+    /// them. Like Wolfram, the lines are spread over the range the region
+    /// keeps (and an edge of the range the region cuts is not drawn).
+    #[test]
+    fn parametric_surface_mesh_spans_region_kept_range() {
+      clear_state();
+      let levels = |region: &str| {
+        interpret(&format!(
+          "g = ParametricPlot3D[{{Cos[u], Sin[u], t}}, {{u, 0, 2 Pi}}, \
+           {{t, -10, 10}}, Mesh -> {{0, 4}}, RegionFunction -> ({region})]; \
+           pts = g[[1, 1]]; Union[Round[Flatten[Cases[g, Line[l_] :> \
+           Map[pts[[#, 3]] &, l, {{2}}], Infinity]], 0.01]]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(levels("Abs[#3] < 1 &"), "{-0.6, -0.2, 0.2, 0.6}");
+      // The region keeps the top edge, which is still drawn.
+      assert_eq!(levels("#3 > 0 &"), "{2., 4., 6., 8., 10.}");
+    }
+
+    /// Regression: the mesh lines of a `ParametricPlot3D` surface stopped
+    /// at the last sampling cell a `RegionFunction` kept whole, short of
+    /// the region's edge; they now run on across the cut cells to it.
+    #[test]
+    fn parametric_surface_mesh_reaches_region_edge() {
+      clear_state();
+      let result = interpret(
+        "g = ParametricPlot3D[{Cos[u], Sin[u], t}, {u, 0, 2 Pi}, \
+         {t, -2, 2}, Mesh -> {0, {0.9}}, \
+         RegionFunction -> (#3 < 1 + #1/2 &)]; pts = g[[1, 1]]; \
+         ring = Select[Flatten[Cases[g, Line[l_] :> Map[pts[[#]] &, l, \
+         {2}], Infinity], 2], Abs[#[[3]] - 0.9] < 10^-6 &]; \
+         {Length[ring] > 10, Abs[Min[ring[[All, 1]]] + 0.2] < 10^-3}",
+      )
+      .unwrap();
+      assert_eq!(result, "{True, True}");
+    }
+
     /// Regression: `ParametricPlot3D` surfaces ignored `PlotPoints` and
     /// always sampled a fixed 51 x 51 grid, so a `Table` of many patches
     /// (`PlotPoints -> 15`) took minutes to draw instead of staying

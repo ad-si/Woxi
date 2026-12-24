@@ -36767,6 +36767,143 @@ fn mesh_levels_without_seams(
   })
 }
 
+/// The position of the parameters `(u, v)` on a parametric surface's
+/// sampling grid, in (fractional) grid rows `(i, j)`. `column(i)` gives
+/// the first parameter, the start of the second one's range and its step
+/// at grid column `i` (the second range may depend on the first).
+fn parameter_grid_position(
+  (u, v): (f64, f64),
+  nu: usize,
+  column: &dyn Fn(usize) -> (f64, f64, f64),
+) -> (f64, f64) {
+  let (u0, _, _) = column(0);
+  let u_step = if nu > 0 { column(1).0 - u0 } else { 0.0 };
+  let gi = if u_step != 0.0 { (u - u0) / u_step } else { 0.0 };
+  let i = (gi.floor().max(0.0) as usize).min(nu.saturating_sub(1));
+  let f = gi - i as f64;
+  let (_, lo0, step0) = column(i);
+  let (_, lo1, step1) = column((i + 1).min(nu));
+  let lo = lo0 + (lo1 - lo0) * f;
+  let step = step0 + (step1 - step0) * f;
+  let gj = if step != 0.0 { (v - lo) / step } else { 0.0 };
+  (gi, gj)
+}
+
+/// `levels` of the directions marked `even` (counts of evenly spaced
+/// lines) spread over the part of each parameter's range that a
+/// `RegionFunction` keeps of the surface (its samples `sg` and the clipped
+/// `pieces` of the cells its edge runs through), as Wolfram spaces `Mesh ->
+/// n` over the range of the mesh function's values on the plotted surface.
+/// The edges of a range the region cuts are left out: the mesh draws the
+/// surface's edges, and the region's edge is the boundary's.
+fn mesh_levels_in_kept_range(
+  levels: &ParameterMeshLevels,
+  even: [bool; 2],
+  sg: &[Vec<Option<(f64, f64, f64)>>],
+  pieces: &[RegionPiece],
+  nu: usize,
+  nv: usize,
+  column: &dyn Fn(usize) -> (f64, f64, f64),
+) -> ParameterMeshLevels {
+  let mut lo = [f64::INFINITY; 2];
+  let mut hi = [f64::NEG_INFINITY; 2];
+  let mut include = |p: [f64; 2]| {
+    for axis in 0..2 {
+      lo[axis] = lo[axis].min(p[axis]);
+      hi[axis] = hi[axis].max(p[axis]);
+    }
+  };
+  for (i, row) in sg.iter().enumerate() {
+    for (j, p) in row.iter().enumerate() {
+      if p.is_some() {
+        include([i as f64, j as f64]);
+      }
+    }
+  }
+  for piece in pieces {
+    for &uv in &piece.params {
+      let (gi, gj) = parameter_grid_position(uv, nu, column);
+      include([gi, gj]);
+    }
+  }
+  let n = [nu as f64, nv as f64];
+  std::array::from_fn(|axis| {
+    let (lo, hi) = (lo[axis].max(0.0), hi[axis].min(n[axis]));
+    let whole = lo <= 1e-9 && hi >= n[axis] - 1e-9;
+    if !even[axis] || whole || !(hi > lo) {
+      return levels[axis].clone();
+    }
+    levels[axis]
+      .iter()
+      .filter(|&&(a, b)| {
+        (a != 0.0 || lo <= 1e-9) && (a != b || hi >= n[axis] - 1e-9)
+      })
+      .map(|&(a, b)| (lo + (hi - lo) * a / b, n[axis]))
+      .collect()
+  })
+}
+
+/// The stretches of the mesh lines at `levels` (see
+/// [`parameter_grid_mesh_polylines_split`]) that cross the parts of cells
+/// a `RegionFunction` keeps (`pieces`), where the grid's lines, which run
+/// only through whole cells, leave off. Each stretch is the piece of the
+/// line of constant first (`0`) or second (`1`) parameter across one
+/// piece, between two points on its outline.
+fn region_piece_mesh_segments(
+  pieces: &[RegionPiece],
+  levels: &ParameterMeshLevels,
+  nu: usize,
+  nv: usize,
+  column: &dyn Fn(usize) -> (f64, f64, f64),
+) -> Vec<(usize, [(f64, f64, f64); 2])> {
+  let n = [nu as f64, nv as f64];
+  let lerp = |a: (f64, f64, f64), b: (f64, f64, f64), f: f64| {
+    (
+      a.0 + (b.0 - a.0) * f,
+      a.1 + (b.1 - a.1) * f,
+      a.2 + (b.2 - a.2) * f,
+    )
+  };
+  let mut segments = Vec::new();
+  for piece in pieces {
+    if piece.points.len() < 3 {
+      continue;
+    }
+    let grid: Vec<[f64; 2]> = piece
+      .params
+      .iter()
+      .map(|&uv| {
+        let (gi, gj) = parameter_grid_position(uv, nu, column);
+        [gi, gj]
+      })
+      .collect();
+    for axis in 0..2 {
+      for &(a, b) in &levels[axis] {
+        let level = n[axis] * a / b;
+        let mut crossings: Vec<(f64, f64, f64)> = Vec::new();
+        for k in 0..grid.len() {
+          let next = (k + 1) % grid.len();
+          let (g0, g1) = (grid[k][axis], grid[next][axis]);
+          if g0 == g1 || (g0 - level) * (g1 - level) > 0.0 {
+            continue;
+          }
+          let f = (level - g0) / (g1 - g0);
+          let p = lerp(piece.points[k], piece.points[next], f);
+          if !crossings.iter().any(|q| {
+            (q.0 - p.0).abs() + (q.1 - p.1).abs() + (q.2 - p.2).abs() < 1e-12
+          }) {
+            crossings.push(p);
+          }
+        }
+        if crossings.len() == 2 {
+          segments.push((axis, [crossings[0], crossings[1]]));
+        }
+      }
+    }
+  }
+  segments
+}
+
 /// The key a sample of a parameter grid is looked up by: its normalized
 /// position, to a billionth.
 fn grid_point_key(p: Point3D) -> (i64, i64, i64) {
@@ -37185,6 +37322,10 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // parameter whose range depends on the other one are not supported, so
   // that direction keeps the default count.
   let mut mesh_levels = even_mesh_levels(mesh_count.unwrap_or([15, 15]));
+  // Which directions' levels are counts of evenly spaced lines (spread
+  // over the range a `RegionFunction` keeps) rather than explicit values
+  // or the lines through the initial grid of `Mesh -> Full`.
+  let mut mesh_even = [!mesh_full; 2];
   if mesh_function.is_none()
     && let Some(specs) = &mesh_direction_specs
   {
@@ -37197,6 +37338,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some((lo, hi)) = ranges[axis]
         && let Some(levels) = mesh_direction_levels(&specs[axis], lo, hi)
       {
+        mesh_even[axis] &= matches!(specs[axis], MeshLevels::Count(_));
         mesh_levels[axis] = levels;
       }
     }
@@ -37355,6 +37497,9 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // region, and the segments along which it cut them, per surface.
   let mut all_region_pieces: Vec<Vec<RegionPiece>> = Vec::new();
   let mut all_region_cuts: Vec<Vec<[(f64, f64, f64); 2]>> = Vec::new();
+  // The levels of the parameter-line mesh of each surface (spread over the
+  // part of the parameters' ranges a `RegionFunction` keeps).
+  let mut all_surface_mesh_levels: Vec<ParameterMeshLevels> = Vec::new();
   // The cells `MeshShading` splits into bands (drawn from their pieces in
   // `all_region_pieces` instead), per surface.
   let mut all_mesh_split_cells: Vec<std::collections::HashSet<(usize, usize)>> =
@@ -37526,6 +37671,19 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       gz_min = gz_min.min(z);
       gz_max = gz_max.max(z);
     }
+    all_surface_mesh_levels.push(if region_fn.is_some() {
+      mesh_levels_in_kept_range(
+        &mesh_levels,
+        mesh_even,
+        &points,
+        &pieces,
+        grid_u,
+        grid_v,
+        &|i| (u_min + i as f64 * u_step, v_ranges[i].0, v_step_at(i)),
+      )
+    } else {
+      mesh_levels.clone()
+    });
     all_surface_points.push(points);
     all_region_pieces.push(pieces);
     all_region_cuts.push(cuts);
@@ -38050,13 +38208,42 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             uv: (lerp(a.uv.0, b.uv.0, f), lerp(a.uv.1, b.uv.1, f)),
           };
           let sides = all_exclusion_sides[surface_idx].as_ref();
-          let polylines = parameter_grid_mesh_polylines_split(
+          let surface_levels = mesh_levels_without_seams(
+            &all_surface_mesh_levels[surface_idx],
+            sg,
             grid_u,
             grid_v,
-            &mesh_levels_without_seams(&mesh_levels, sg, grid_u, grid_v),
+          );
+          let mut polylines = parameter_grid_mesh_polylines_split(
+            grid_u,
+            grid_v,
+            &surface_levels,
             &at,
             &interpolate,
             &|i, j| exclusion_side_or_zero(sides, i, j),
+          );
+          // The lines' stretches across the cells a `RegionFunction` cuts.
+          polylines.extend(
+            region_piece_mesh_segments(
+              &all_region_pieces[surface_idx],
+              &surface_levels,
+              grid_u,
+              grid_v,
+              &|i| (u_min + i as f64 * u_step, v_ranges[i].0, v_step_at(i)),
+            )
+            .into_iter()
+            .map(|(axis, ends)| {
+              (
+                axis,
+                ends
+                  .map(|pos| MeshVertex {
+                    index: None,
+                    pos,
+                    uv: (0.0, 0.0),
+                  })
+                  .to_vec(),
+              )
+            }),
           );
           // Lines of constant first (`[0]`) and of constant second (`[1]`)
           // parameter, as lists of 1-based point indices.
@@ -38456,16 +38643,34 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         z: ((p.2 - gz_min) / rz) * 2.0 * box_ratios[2] - box_ratios[2],
       }
     };
-    for (sg, sides) in all_surface_points.iter().zip(&all_exclusion_sides) {
+    for (surface_idx, (sg, sides)) in
+      all_surface_points.iter().zip(&all_exclusion_sides).enumerate()
+    {
       let sides = sides.as_ref();
+      let surface_levels = mesh_levels_without_seams(
+        &all_surface_mesh_levels[surface_idx],
+        sg,
+        grid_u,
+        grid_v,
+      );
       mesh_lines.extend(parameter_grid_mesh_lines_split(
         grid_u,
         grid_v,
-        &mesh_levels_without_seams(&mesh_levels, sg, grid_u, grid_v),
+        &surface_levels,
         &|i, j| sg[i][j].map(normalize),
         &|i, j| exclusion_side_or_zero(sides, i, j),
         &segment,
       ));
+      // The lines' stretches across the cells a `RegionFunction` cuts.
+      for (axis, [a, b]) in region_piece_mesh_segments(
+        &all_region_pieces[surface_idx],
+        &surface_levels,
+        grid_u,
+        grid_v,
+        &|i| (u_min + i as f64 * u_step, v_ranges[i].0, v_step_at(i)),
+      ) {
+        mesh_lines.push(segment(normalize(a), normalize(b), axis));
+      }
     }
   }
 
