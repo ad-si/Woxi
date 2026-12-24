@@ -2798,6 +2798,56 @@ mod outlines {
     assert_eq!(s.matches("<polyline ").count(), 2, "{s}");
   }
 
+  /// A curve lying on a curved translucent surface, drawn with the given
+  /// style, seen with whatever `extra` primitives the scene has.
+  fn curve_on_a_surface(style: &str, extra: &str) -> String {
+    svg(&format!(
+      "Show[{{Plot3D[1 - x^2/4 + y/5, {{x, -1, 1}}, {{y, -1, 1}}, \
+         PlotStyle -> Opacity[0.7], Mesh -> None], \
+       ParametricPlot3D[{{x, x/2, 1 - x^2/4 + x/10}}, {{x, -1, 1}}, \
+         PlotStyle -> {{{style}}}], Graphics3D[{{{extra}}}]}}, \
+       PlotRange -> {{{{-1, 1}}, {{-1, 1}}, {{0, 2}}}}]"
+    ))
+  }
+
+  // A wide translucent curve lying on a surface is one stroke, not one per
+  // facet it runs across: the cuts show as seams, and the facets drawn
+  // between two pieces bite notches out of the stroke.
+  #[test]
+  fn wide_translucent_curve_on_a_surface_is_not_cut_up() {
+    let s = curve_on_a_surface("Opacity[0.75], Red, Thickness[0.015]", "");
+    assert_eq!(s.matches("stroke=\"rgb(255,0,0)\"").count(), 1, "{s}");
+  }
+
+  // Joining the pieces of such a curve does not lift it over a line that
+  // crosses in front of it.
+  #[test]
+  fn wide_translucent_curve_stays_beneath_a_nearer_line() {
+    let s = curve_on_a_surface(
+      "Opacity[0.75], Red, Thickness[0.015]",
+      "Blue, Thickness[0.01], Line[{{0, -1, 1.6}, {0, 1, 1.6}}]",
+    );
+    let last_red = s.rfind("stroke=\"rgb(255,0,0)\"").expect("curve");
+    let last_blue = s.rfind("stroke=\"rgb(0,0,255)\"").expect("line");
+    assert!(last_red < last_blue, "{s}");
+  }
+
+  // The part of a wide translucent line behind an opaque face stays hidden
+  // when its pieces are joined.
+  #[test]
+  fn wide_translucent_line_through_an_opaque_face_is_partly_hidden() {
+    let s = svg(
+      "Graphics3D[{{Opacity[0.5], Red, Thickness[0.02], \
+       Line[{{0, 0, -1}, {0, 0, 1}}]}, \
+       {Green, Polygon[{{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}]}}, \
+       Boxed -> False, Lighting -> None]",
+    );
+    let face = s.find("<polygon").expect("face");
+    let red = "stroke=\"rgb(255,0,0)\"";
+    assert!(s[..face].contains(red), "{s}");
+    assert!(s[face..].contains(red), "{s}");
+  }
+
   // An opaque line is joined back into one stroke as well: drawn as many
   // pieces, the overlapping round caps of a finely sampled curve pile up
   // their anti-aliased edges until a thin line looks bold.
