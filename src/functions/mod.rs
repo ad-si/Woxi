@@ -75,6 +75,7 @@ pub mod function_domain_ast;
 pub mod function_range_ast;
 pub mod gabor;
 pub mod gauges;
+pub(crate) mod generating_sums;
 pub mod geo_math;
 pub mod geo_time_zones;
 pub mod geographics;

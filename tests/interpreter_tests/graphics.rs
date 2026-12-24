@@ -48767,7 +48767,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     fn traditional_form_typesets_inside_a_picture() {
       let svg = export_svg(
         "Graphics[{Text[Style[Row[{TraditionalForm[LegendreP[n, x]], \
-         \" = \", TraditionalForm[Sum[LegendreP[n, x] t^n, \
+         \" = \", TraditionalForm[Sum[LegendreP[n, x] a[n], \
          {n, 0, Infinity}]]}], 24], {0, 0}]}, \
          PlotRange -> 1, ImageSize -> 300]",
       );
