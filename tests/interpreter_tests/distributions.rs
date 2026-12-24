@@ -9450,7 +9450,7 @@ mod distribution_parameter_assumptions {
       ),
       (
         "HypergeometricDistribution[n, k, t]",
-        "Element[n | k | t, Integers] && 0 < n <= t && 0 <= k <= t",
+        "Element[n | k | t, Integers] && Inequality[0, Less, n, LessEqual, t] && 0 <= k <= t",
       ),
       ("NormalDistribution[]", "True"),
       ("PERTDistribution[{0, 1}, 2]", "False"),

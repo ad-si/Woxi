@@ -96,7 +96,10 @@ impl Domain {
 /// The domains of the parameters of the distributions whose parameters are
 /// scalars restricted independently of each other.
 fn scalar_domains(name: &str, arity: usize) -> Option<&'static [Domain]> {
-  use Domain::*;
+  use Domain::{
+    Correlation, NonNegative, NonNegativeInteger, OpenUnit, Positive,
+    PositiveInteger, PositiveProbability, Probability, Real,
+  };
   Some(match (name, arity) {
     (
       "CauchyDistribution"
@@ -134,10 +137,10 @@ fn scalar_domains(name: &str, arity: usize) -> Option<&'static [Domain]> {
       | "PowerDistribution"
       | "SkellamDistribution"
       | "WaringYuleDistribution"
-      | "WeibullDistribution",
+      | "WeibullDistribution"
+      | "HotellingTSquareDistribution",
       2,
-    )
-    | ("HotellingTSquareDistribution", 2) => &[Positive, Positive],
+    ) => &[Positive, Positive],
     (
       "BetaPrimeDistribution"
       | "DagumDistribution"
