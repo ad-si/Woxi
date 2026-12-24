@@ -8261,6 +8261,15 @@ grid would match it, but it takes about 10× as long to draw (25,000 facets
 cut and depth-ordered). That is too slow for a `Manipulate` frame. Matching
 Wolfram needs adaptive refinement of the surface's cells.
 
+A flat scene fits no rule either. A Demonstration's unboxed shell of polygons
+at `ImageSize -> {500, 400}`, from the default view in a `Manipulate`, is
+sphere-framed in the two snapshots where its box is compact (3.7 × 4.1 × 2.9
+and 14.3 × 14.9 × 9.8; Woxi matches both to within a point). In a third, with
+a 1.27 × 1.30 × 0.34 box (3.9 times as long as thick), Wolfram draws it about
+413 × 321 pt and nearly centered. Woxi, whose limit for a compact box is a
+ratio of 3, fits the contents to the picture (499 × 387 pt). The contents
+sphere would give 392 × 303 pt, and the padded box outline 356 × 276 pt.
+
 ### `PointSize` in `Graphics3D` draws larger than Wolfram
 
 ### Base length of relative `Thickness` / `PointSize` in `Graphics3D`
