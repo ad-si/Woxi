@@ -43253,6 +43253,9 @@ fn row_holds_stacked_formula(row: &Expr) -> bool {
     Expr::FunctionCall { name, args } if name == "Row" => {
       matches!(args.first(), Some(Expr::List(items)) if items.iter().any(|item| {
         standard_fraction_cell_svg(item, 14.0).is_some()
+          // A formula in `TraditionalForm` (`TraditionalForm[Sin[t]/t]`)
+          // laid out in two dimensions stacks the same way.
+          || traditional_form_two_dimensional_boxes(item).is_some()
           || row_holds_stacked_formula(item)
       }))
     }
@@ -60980,7 +60983,24 @@ fn wrap_wide_layout_text(
       let mut changed = false;
       let flowed: Vec<Expr> = items
         .iter()
-        .map(|item| {
+        .map(|cell| {
+          // An `Item[content, opts]` only places its content: the content
+          // breaks into lines, and the options stay on the item around it.
+          let (item, item_opts) = match cell {
+            Expr::FunctionCall { name, args }
+              if name == "Item" && !args.is_empty() =>
+            {
+              (&args[0], Some(&args[1..]))
+            }
+            _ => (cell, None),
+          };
+          let rewrapped = |lines: Expr| match item_opts {
+            Some(opts) => call(
+              "Item",
+              std::iter::once(lines).chain(opts.iter().cloned()).collect(),
+            ),
+            None => lines,
+          };
           let styled = if styles.is_empty() {
             item.clone()
           } else {
@@ -61041,9 +61061,9 @@ fn wrap_wide_layout_text(
                 })
           {
             changed = true;
-            lines
+            rewrapped(lines)
           } else {
-            item.clone()
+            cell.clone()
           }
         })
         .collect();
