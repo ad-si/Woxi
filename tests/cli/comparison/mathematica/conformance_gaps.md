@@ -6432,6 +6432,11 @@ producing a `StudentTDistribution` over a *list* of degrees of freedom.
 Woxi returns its version *string* (`v0.3.0-46-g…`) rather than a number, so
 `ToString[$VersionNumber]` and any `$VersionNumber >= 9` test break.
 
+Likewise `$Version` reads `Woxi <commit>` instead of `14.x.y for Linux …`, so
+code that branches on its first character (`StringTake[$Version, 1] == "1"`
+to tell version 10+ from older releases) takes the pre-10 branch: a notebook
+then keeps `Quantity` values where it meant to call `QuantityMagnitude`.
+
 ### `Animate` with an option it does not know
 
 `Animate[…]` evaluates to wolframscript's `Manipulate` (animator controls,
