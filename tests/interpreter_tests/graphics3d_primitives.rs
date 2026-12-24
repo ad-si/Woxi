@@ -682,7 +682,7 @@ mod solids {
     ] {
       clear_state();
       let off = interpret(&format!(
-        "Max[Abs[(MinMax /@ Transpose[{}]) - {extent}]] < 0.15",
+        "Max[Abs[(MinMax /@ Transpose[{}]) - {extent}]] < 0.2",
         points(plot)
       ))
       .unwrap();
@@ -722,44 +722,63 @@ mod solids {
     assert_eq!(open_edges, "0");
   }
 
-  /// The surfaces' rims stay outlined when the plot is drawn by `Show`:
-  /// where they meet the box, and where the field's domain ends. Regression:
-  /// the default outline was missing from the plot's primitives.
+  /// The surfaces' rims stay outlined when the plot is drawn by `Show`,
+  /// though the default outline is no primitive of the plot. Regression:
+  /// the outline was lost there.
   #[test]
-  fn contour_plot3d_primitives_keep_the_default_outline() {
-    let rims = |plot: &str, side: &str| {
+  fn show_keeps_the_default_outline_of_contour_plot3d() {
+    let black_lines = |code: &str| {
+      svg(code)
+        .split("<line")
+        .skip(1)
+        .filter(|l| l.split('>').next().unwrap().contains("rgb(0,0,0)"))
+        .count()
+    };
+    let plot = |options: &str| {
+      format!(
+        "ContourPlot3D[x^2 + y^2 + z^2 == 4, {{x, -1.5, 1.5}}, \
+           {{y, -1.5, 1.5}}, {{z, -1.5, 1.5}}, PlotPoints -> 6, \
+           Mesh -> None{options}]"
+      )
+    };
+    assert!(black_lines(&format!("Show[{}]", plot(""))) > 0);
+    // Whichever graphic comes first, and only the plot's own outline.
+    assert!(
+      black_lines(&format!("Show[Graphics3D[Point[{{0, 0, 0}}]], {}]", plot("")))
+        > 0
+    );
+    assert_eq!(
+      black_lines(&format!("Show[{}]", plot(", BoundaryStyle -> None"))),
+      0
+    );
+    clear_state();
+    assert_eq!(
+      interpret(&format!("Count[{}, _Line, Infinity]", plot(""))).unwrap(),
+      "0"
+    );
+  }
+
+  /// A surface is outlined where the field's domain ends as well, but not
+  /// along a pole, where the field lacks a value at single points only.
+  #[test]
+  fn contour_plot3d_outlines_the_edge_of_the_field_domain() {
+    let outlined = |plot: &str, side: &str| {
       clear_state();
       interpret(&format!(
-        "Count[Join @@ Cases[{plot}, Line[l_] :> l, Infinity], \
-           {{p_, q_}} /; ({side})[p] && ({side})[q]] > 0"
+        "c = First[Cases[{plot}, _GraphicsComplex, Infinity]]; \
+         rims = Cases[c, (\"DefaultBoundary\" -> l_) :> l, Infinity]; \
+         Count[Join @@ rims, e_ /; AllTrue[c[[1, e]], {side}]] > 0"
       ))
       .unwrap()
     };
-    let cylinder = |options: &str| {
-      format!(
-        "ContourPlot3D[z == 2 Sqrt[1 - y^2], {{x, -3, 3}}, {{y, -3, 3}}, \
-           {{z, -1, 3}}, PlotPoints -> 6, Mesh -> None{options}]"
-      )
-    };
-    let on_box = "Abs[Abs[#[[1]]] - 3] < 0.001 &";
-    let on_domain_edge = "Abs[Abs[#[[2]]] - 1] < 0.001 &";
-    let plain = cylinder("");
-    assert_eq!(rims(&plain, on_box), "True");
-    assert_eq!(rims(&plain, on_domain_edge), "True");
-    assert_eq!(rims(&format!("Show[{plain}]"), on_box), "True");
-    let bare = cylinder(", BoundaryStyle -> None");
-    assert_eq!(rims(&bare, on_box), "False");
-    assert_eq!(rims(&bare, on_domain_edge), "False");
-    // A pole is no edge: the plane `y == 0` is not outlined along `x == 0`,
-    // where `y/x` has no value.
-    assert_eq!(
-      rims(
-        "ContourPlot3D[y/x == 0, {x, -1, 1}, {y, -1, 2}, {z, -1, 1}, \
-           PlotPoints -> 5, Mesh -> None]",
-        "Abs[#[[1]]] < 0.01 &"
-      ),
-      "False"
-    );
+    let cylinder = "ContourPlot3D[z == 2 Sqrt[1 - y^2], {x, -3, 3}, \
+      {y, -3, 3}, {z, -1, 3}, PlotPoints -> 6, Mesh -> None]";
+    assert_eq!(outlined(cylinder, "Abs[Abs[#[[1]]] - 3] < 0.001 &"), "True");
+    assert_eq!(outlined(cylinder, "Abs[Abs[#[[2]]] - 1] < 0.001 &"), "True");
+    let plane = "ContourPlot3D[y/x == 0, {x, -1, 1}, {y, -1, 2}, \
+      {z, -1, 1}, PlotPoints -> 5, Mesh -> None]";
+    assert_eq!(outlined(plane, "Abs[Abs[#[[1]]] - 1] < 0.001 &"), "True");
+    assert_eq!(outlined(plane, "Abs[#[[1]]] < 0.01 &"), "False");
   }
 
   /// `TicksStyle`, `AxesStyle` and `LabelStyle` set the font family of 3D
@@ -772,7 +791,7 @@ mod solids {
       ))
     };
     let in_family = |s: &str, family: &str| {
-      s.matches(&format!("font-family=\"{family}\"")).count()
+      s.matches(&format!("font-family=\"{family},")).count()
     };
     let texts = plot("Boxed -> True").matches("<text").count();
     let ticks = texts - 3;

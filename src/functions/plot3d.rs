@@ -14908,6 +14908,71 @@ fn transformed_surface_normals(
   })
 }
 
+/// The key, in a `GraphicsComplex`'s `Method`, of a plot's default surface
+/// outline.
+const DEFAULT_BOUNDARY: &str = "DefaultBoundary";
+
+/// The `GraphicsComplex` option recording the default outline of a plot's
+/// surfaces, as pairs of 1-based indices into the complex's `points`.
+///
+/// As in Wolfram, that outline is not among the plot's primitives
+/// (`Cases[plot, _Line, Infinity]` finds none), yet `Show` still draws it.
+fn default_boundary_rule(
+  segments: &[[[f64; 3]; 2]],
+  points: &[[f64; 3]],
+) -> Expr {
+  let key = |p: &[f64; 3]| p.map(f64::to_bits);
+  let index: std::collections::HashMap<[u64; 3], usize> = points
+    .iter()
+    .enumerate()
+    .map(|(i, p)| (key(p), i + 1))
+    .collect();
+  // A segment whose ends are no vertices of the surface (its triangle was
+  // cut down by a `RegionFunction`) has no indices to be given by.
+  let pairs: Vec<Expr> = segments
+    .iter()
+    .filter_map(|[a, b]| {
+      let vertex = |p| Some(Expr::Integer(*index.get(&key(p))? as i128));
+      Some(Expr::List(vec![vertex(a)?, vertex(b)?].into()))
+    })
+    .collect();
+  let boundary = rule_expr(
+    Expr::String(DEFAULT_BOUNDARY.to_string()),
+    Expr::List(pairs.into()),
+  );
+  rule_expr(id_expr("Method"), Expr::List(vec![boundary].into()))
+}
+
+/// The primitives drawing the outline a `default_boundary_rule` among a
+/// `GraphicsComplex`'s options records.
+fn default_boundary_primitives(options: &[Expr]) -> Option<Expr> {
+  let value_of = |e: &Expr, key: &str| match e {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(),
+      Expr::Identifier(k) | Expr::String(k) if k == key) =>
+    {
+      Some(replacement.as_ref().clone())
+    }
+    _ => None,
+  };
+  let Expr::List(method) =
+    options.iter().find_map(|o| value_of(o, "Method"))?
+  else {
+    return None;
+  };
+  let pairs = method.iter().find_map(|m| value_of(m, DEFAULT_BOUNDARY))?;
+  Some(Expr::List(
+    vec![
+      boundary_thickness_expr(),
+      call1("GrayLevel", Expr::Integer(0)),
+      call1("Line", pairs),
+    ]
+    .into(),
+  ))
+}
+
 /// Replace the 1-based vertex indices inside a `GraphicsComplex` primitive
 /// (the point argument of `Polygon`, `Line`, `Sphere`, `Cylinder`, … — see
 /// `POINT_TAKING_PRIMITIVES`) with the coordinates they
@@ -16744,8 +16809,11 @@ fn collect_3d_primitives_styled(
             let tex = parse_texture_coords3d(&args[2..]);
             let normals = parse_vertex_normals3d(&args[2..])
               .filter(|n| n.len() == points.len());
+            // The outline is a scope of its own beside the primitives.
+            let outlined = default_boundary_primitives(&args[2..])
+              .map(|rim| Expr::List(vec![args[1].clone(), rim].into()));
             let resolved = resolve_complex_indices(
-              &args[1],
+              outlined.as_ref().unwrap_or(&args[1]),
               points,
               colors.as_deref(),
               tex.as_deref(),
@@ -31030,9 +31098,9 @@ fn contour3d_render(
   };
   let mut boundary_style: Option<StyleState3D> = Some(default_boundary());
   // The original directive, kept for the extracted `Graphics3D` structure.
-  let default_boundary_directive =
-    || Some(call1("GrayLevel", Expr::Integer(0)));
-  let mut boundary_directive = default_boundary_directive();
+  // The default outline is no primitive of its own: it goes along with the
+  // `GraphicsComplex` (see `default_boundary_rule`).
+  let mut boundary_directive: Option<Expr> = None;
   // `ColorFunction -> f`: each facet colored by `f[x, y, z, value]`, the
   // value being the level of the surface it lies on.
   let mut color_fn = FacetColorFunction::default();
@@ -31165,7 +31233,7 @@ fn contour3d_render(
             }
             Expr::Identifier(n) if n == "Automatic" => {
               boundary_style = Some(default_boundary());
-              boundary_directive = default_boundary_directive();
+              boundary_directive = None;
             }
             other => {
               let mut style = default_boundary();
@@ -32219,15 +32287,15 @@ fn contour3d_render(
         .into(),
       ));
     }
-    let complex = call(
-      "GraphicsComplex",
-      vec![
-        Expr::List(point_exprs.into()),
-        Expr::List(content.into()),
-        rule_expr(id_expr("VertexNormals"), Expr::List(normal_exprs.into())),
-      ],
-    );
-    let mut structure_args = vec![complex];
+    let mut complex_args = vec![
+      Expr::List(point_exprs.into()),
+      Expr::List(content.into()),
+      rule_expr(id_expr("VertexNormals"), Expr::List(normal_exprs.into())),
+    ];
+    if boundary_directive.is_none() && !boundary_world.is_empty() {
+      complex_args.push(default_boundary_rule(&boundary_world, &points));
+    }
+    let mut structure_args = vec![call("GraphicsComplex", complex_args)];
     // The `ColorFunction` colors are already in the primitives.
     structure_args.extend(
       opts
