@@ -3596,7 +3596,7 @@ impl WoxiStudio {
           .all(|c| c.is_whitespace())
       })
     };
-    let cell_editor = text_editor(&editor.content)
+    let cell_editor = wrapping_text_editor(&editor.content)
       .id(iced::widget::Id::from(format!("cell-{idx}")))
       .on_action(move |action| Message::CellAction(idx, action))
       .key_binding(move |key_press| {
@@ -3786,7 +3786,7 @@ impl WoxiStudio {
 
       // Stdout (Print output)
       if editor.stdout.is_some() {
-        let stdout_editor = text_editor(&editor.stdout_content)
+        let stdout_editor = wrapping_text_editor(&editor.stdout_content)
           .on_action(move |action| Message::StdoutAction(idx, action))
           .font(Font::MONOSPACE)
           .height(iced::Length::Shrink)
@@ -3842,7 +3842,7 @@ impl WoxiStudio {
       } else if editor.output.is_some()
         && !editor.output_content.text().trim().is_empty()
       {
-        let output_editor = text_editor(&editor.output_content)
+        let output_editor = wrapping_text_editor(&editor.output_content)
           .on_action(move |action| Message::OutputAction(idx, action))
           .font(Font::MONOSPACE)
           .height(iced::Length::Shrink)
@@ -3876,7 +3876,7 @@ impl WoxiStudio {
       }
 
       if editor.stdout.is_some() {
-        let stdout_editor = text_editor(&editor.stdout_content)
+        let stdout_editor = wrapping_text_editor(&editor.stdout_content)
           .on_action(move |action| Message::StdoutAction(idx, action))
           .font(Font::MONOSPACE)
           .height(iced::Length::Shrink)
@@ -3925,7 +3925,7 @@ impl WoxiStudio {
       } else if editor.output.is_some()
         && !editor.output_content.text().trim().is_empty()
       {
-        let output_editor = text_editor(&editor.output_content)
+        let output_editor = wrapping_text_editor(&editor.output_content)
           .on_action(move |action| Message::OutputAction(idx, action))
           .font(Font::MONOSPACE)
           .height(iced::Length::Shrink)
@@ -9258,6 +9258,23 @@ fn cell_font_is_bold(style: CellStyle) -> bool {
 
 /// The size of result and Print text below an input.
 const OUTPUT_FONT_SIZE: f32 = 12.0;
+
+/// How a cell's text breaks when it is wider than the cell: between words
+/// where possible, else inside one. Code without spaces has few word breaks,
+/// and an editor does not scroll sideways, so breaking only between words
+/// would hide the end of a long line.
+const EDITOR_WRAPPING: text::Wrapping = text::Wrapping::WordOrGlyph;
+
+/// A text editor over `content` that keeps all of its text visible.
+fn wrapping_text_editor(
+  content: &text_editor::Content,
+) -> text_editor::TextEditor<
+  '_,
+  iced::advanced::text::highlighter::PlainText,
+  Message,
+> {
+  text_editor(content).wrapping(EDITOR_WRAPPING)
+}
 
 /// How much larger the slideshow draws cell text than the editor.
 const SLIDESHOW_MAGNIFICATION: f32 = 1.6;
@@ -22438,6 +22455,34 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     let (new_line, shift) = toggle_line_comment("   ");
     assert_eq!(new_line, "   (*  *)");
     assert_eq!(shift, 3);
+  }
+
+  // ── Cell text wrapping ──
+
+  /// Regression: code without spaces used to run past the right edge of its
+  /// cell, where it could be neither seen nor scrolled to.
+  #[test]
+  fn long_code_without_spaces_wraps_inside_the_cell() {
+    use iced::advanced::text::{Editor, LineHeight, Renderer, highlighter};
+    let code = format!("Union[{}]", vec!["Range[12]"; 40].join(","));
+    for line in [code, "x".repeat(400)] {
+      let mut editor =
+        <iced::Renderer as Renderer>::Editor::with_text(line.as_str());
+      let width = 300.0;
+      editor.update(
+        iced::Size::new(width, f32::INFINITY),
+        Font::MONOSPACE,
+        iced::Pixels(13.0),
+        LineHeight::default(),
+        EDITOR_WRAPPING,
+        &mut <highlighter::PlainText as iced::advanced::text::Highlighter>::new(
+          &(),
+        ),
+      );
+      let used = editor.min_bounds();
+      assert!(used.width <= width, "{used:?} overflows for {line}");
+      assert!(used.height > 100.0, "{used:?} is not wrapped for {line}");
+    }
   }
 
   // ── Hyperlink extraction ──
