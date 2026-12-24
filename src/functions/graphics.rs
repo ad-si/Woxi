@@ -22500,15 +22500,22 @@ fn render_primitive_smoothing_as_given(
       // pixelated `<image>` of a large raster does.
       out.push_str("<g shape-rendering=\"crispEdges\">\n");
       // Row 0 in Wolfram is at the bottom (y_min), so iterate bottom-to-top
+      //
+      // Each cell spans from its own rounded edge to its neighbor's, so
+      // the rounding of the written coordinates cannot open a gap between
+      // them either: rounding the width on its own (a 0.575-wide cell
+      // written as 0.57) leaves the gaps adding up to visible seams.
+      let round2 = |v: f64| (v * 100.0).round() / 100.0;
       for (ri, row) in data.iter().enumerate() {
         let y = y_min + ri as f64 * cell_h;
+        // The top edge in SVG is the cell's upper data-space edge.
+        let sy = round2(coord_y(y + cell_h, bb, svg_h));
+        let sh = round2(coord_y(y, bb, svg_h)) - sy;
         for (ci, color) in row.iter().enumerate() {
           let x = x_min + ci as f64 * cell_w;
 
-          let sx = coord_x(x, bb, svg_w);
-          let sy = coord_y(y + cell_h, bb, svg_h); // top edge in SVG
-          let sw = cell_w / bb.width() * svg_w;
-          let sh = cell_h / bb.height() * svg_h;
+          let sx = round2(coord_x(x, bb, svg_w));
+          let sw = round2(coord_x(x + cell_w, bb, svg_w)) - sx;
 
           let opacity_attr = if color.a < 1.0 {
             format!(" fill-opacity=\"{}\"", color.a)

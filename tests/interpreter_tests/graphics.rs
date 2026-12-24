@@ -104564,3 +104564,37 @@ mod tables_inside_brackets_and_stirling_numbers {
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
   }
 }
+
+#[test]
+fn raster_cells_share_their_rounded_edges() {
+  // Regression: a long one-row `Raster` of fractional-width cells showed
+  // white seams, since each cell's width was rounded on its own (a
+  // 0.575-wide cell written as 0.57) and the gaps added up.
+  let svg = export_svg(
+    "Graphics[Raster[{Table[i/6., {i, 1., 5.99, 0.01}]}, \
+     {{1, 0}, {6, 0.5}}, ColorFunction -> Hue], ImageSize -> {300, 50}]",
+  );
+  let attr = |tag: &str, name: &str| -> f64 {
+    let tag = format!(" {tag}");
+    let key = format!(" {name}=\"");
+    let start = tag.find(&key).unwrap() + key.len();
+    let end = start + tag[start..].find('"').unwrap();
+    tag[start..end].parse().unwrap()
+  };
+  let group = svg
+    .split("<g shape-rendering=\"crispEdges\">")
+    .nth(1)
+    .and_then(|rest| rest.split("</g>").next())
+    .expect("raster cell group");
+  let cells: Vec<(f64, f64)> = group
+    .split("<rect ")
+    .skip(1)
+    .map(|tag| (attr(tag, "x"), attr(tag, "width")))
+    .collect();
+  assert_eq!(cells.len(), 500, "{svg}");
+  for pair in cells.windows(2) {
+    let (x0, w0) = pair[0];
+    let (x1, _) = pair[1];
+    assert!((x0 + w0 - x1).abs() < 1e-6, "gap at {x0} + {w0} vs {x1}");
+  }
+}
