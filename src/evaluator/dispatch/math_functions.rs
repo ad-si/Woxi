@@ -683,7 +683,7 @@ pub fn dispatch_math_functions(
     "GCD" => {
       return Some(crate::functions::math_ast::gcd_ast(args));
     }
-    "ExtendedGCD" if args.len() >= 2 => {
+    "ExtendedGCD" => {
       return Some(crate::functions::math_ast::extended_gcd_ast(args));
     }
     "LCM" => {

@@ -10124,6 +10124,14 @@ fn weighted_adjacency_graph_core(
     unevaluated(args)
   };
   let (vertices, matrix) = match args {
+    [Expr::List(m)]
+      if m.is_empty()
+        || !m.iter().all(
+          |r| matches!(r, Expr::List(cells) if cells.len() == m.len()),
+        ) =>
+    {
+      return matsq(1);
+    }
     [Expr::List(m)] => (None, m),
     [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m),
     // A matrix followed by anything else is not this function's form.

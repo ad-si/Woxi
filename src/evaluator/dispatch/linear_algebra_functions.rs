@@ -758,6 +758,28 @@ pub fn dispatch_linear_algebra_functions(
       );
       return Some(Ok(crate::helpers::unevaluated("LinearSolve", args)));
     }
+    "LinearSolve"
+      if args.len() == 1
+        && match &args[0] {
+          Expr::List(rows) => {
+            let width = |r: &Expr| match r {
+              Expr::List(cells) => cells.len(),
+              _ => 0,
+            };
+            rows.iter().any(|r| {
+              !matches!(r, Expr::List(_)) || width(r) != width(&rows[0])
+            }) || rows.is_empty()
+          }
+          m => crate::functions::predicate_ast::is_numeric_q(m),
+        } =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "LinearSolve::matrix: Argument ",
+        &args[0],
+        " at position 1 is not a nonempty rectangular matrix.",
+      ));
+      return Some(Ok(crate::helpers::unevaluated("LinearSolve", args)));
+    }
     "LinearSolve" if args.len() == 2 => {
       return Some(crate::functions::linear_algebra_ast::linear_solve_ast(
         args,
@@ -1310,6 +1332,11 @@ pub fn dispatch_linear_algebra_functions(
     // result is len(col) x len(row); the shared corner uses col[0].
     "ToeplitzMatrix" if args.len() == 2 => {
       // Both the column and the row must be nonempty vectors.
+      if !matches!(&args[0], Expr::List(_))
+        && !crate::functions::predicate_ast::is_numeric_q(&args[0])
+      {
+        return Some(Ok(unevaluated(name, args)));
+      }
       if let Some((pos, bad)) = args.iter().enumerate().find(|(_, a)| match a {
         Expr::List(items) => items.is_empty(),
         // These may still become vectors.

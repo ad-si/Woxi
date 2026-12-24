@@ -13,18 +13,7 @@ pub fn polynomial_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if args.len() == 1 {
-    // 1-arg form: check if expr is a polynomial in all its variables
-    // First check for negative powers or non-polynomial structure
-    if has_negative_powers(&args[0]) {
-      return Ok(bool_expr(false));
-    }
-    let mut vars = std::collections::HashSet::new();
-    collect_poly_vars(&args[0], &mut vars);
-    if vars.is_empty() {
-      // A constant is a polynomial
-      return Ok(bool_expr(true));
-    }
-    return Ok(bool_expr(vars.iter().all(|v| is_polynomial(&args[0], v))));
+    return Ok(bool_expr(is_polynomial_in_its_variables(&args[0])));
   }
 
   match &args[1] {
@@ -138,37 +127,89 @@ fn has_negative_powers(expr: &Expr) -> bool {
   }
 }
 
-/// Collect variables that appear in polynomial context only (not inside functions like Sin)
-fn collect_poly_vars(
-  expr: &Expr,
-  vars: &mut std::collections::HashSet<String>,
-) {
-  match expr {
-    Expr::Identifier(name)
-      if name != "True"
-        && name != "False"
-        && name != "Null"
-        && name != "I"
-        && name != "Pi"
-        && name != "E"
-        && name != "Infinity" =>
-    {
-      vars.insert(name.clone());
-    }
+/// Whether `e` is written with numbers, sums, products and rational powers.
+fn is_algebraic(e: &Expr) -> bool {
+  if crate::evaluator::pattern_matching::is_number(e)
+    || crate::functions::predicate_ast::is_complex_number(e)
+  {
+    return true;
+  }
+  if let Some((base, exponent)) =
+    crate::functions::integrate_kernels::as_power(e)
+  {
+    return is_algebraic(base)
+      && crate::functions::math_ast::expr_to_rational(&exponent).is_some();
+  }
+  match e {
     Expr::BinaryOp { left, right, .. } => {
-      collect_poly_vars(left, vars);
-      collect_poly_vars(right, vars);
+      is_algebraic(left) && is_algebraic(right)
     }
-    Expr::UnaryOp { operand, .. } => collect_poly_vars(operand, vars),
-    Expr::FunctionCall { name, args }
-      if (name == "Plus" || name == "Times" || name == "Power") =>
-    {
-      for a in args {
-        collect_poly_vars(a, vars);
-      }
+    Expr::UnaryOp { operand, .. } => is_algebraic(operand),
+    Expr::FunctionCall { name, args } if name == "Plus" || name == "Times" => {
+      args.iter().all(is_algebraic)
     }
-    // For other functions like Sin[x], don't collect x as a polynomial variable
-    _ => {}
+    _ => false,
+  }
+}
+
+/// Whether a product has a negative number among its factors (`-1`, `-2 x`).
+fn has_negative_factor(e: &Expr) -> bool {
+  match e {
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      ..
+    } => true,
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      left,
+      right,
+    } => has_negative_factor(left) || has_negative_factor(right),
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.iter().any(has_negative_factor)
+    }
+    _ => {
+      crate::functions::math_ast::try_eval_to_f64(e).is_some_and(|v| v < 0.0)
+    }
+  }
+}
+
+/// `PolynomialQ[expr]`: anything that is no sum, product or power is a
+/// variable (`Sin[x]`, `Sqrt[x]`, `x^a`), so only a negative power of one
+/// rules a polynomial out, or a list or an indeterminate term.
+fn is_polynomial_in_its_variables(expr: &Expr) -> bool {
+  if matches!(expr, Expr::List(_))
+    || matches!(expr, Expr::Identifier(s) if s == "Indeterminate")
+  {
+    return false;
+  }
+  if is_algebraic(expr) {
+    return true;
+  }
+  if let Some((base, exponent)) =
+    crate::functions::integrate_kernels::as_power(expr)
+  {
+    return !has_negative_factor(&exponent)
+      && is_polynomial_in_its_variables(base);
+  }
+  match expr {
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times,
+      left,
+      right,
+    } => {
+      is_polynomial_in_its_variables(left)
+        && is_polynomial_in_its_variables(right)
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left,
+      right,
+    } => is_polynomial_in_its_variables(left) && is_algebraic(right),
+    Expr::UnaryOp { operand, .. } => is_polynomial_in_its_variables(operand),
+    Expr::FunctionCall { name, args } if name == "Plus" || name == "Times" => {
+      args.iter().all(is_polynomial_in_its_variables)
+    }
+    _ => true,
   }
 }
 

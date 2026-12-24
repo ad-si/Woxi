@@ -2427,7 +2427,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "DrazinInverse" => Some((1, 1)),
     "EffectiveInterest" => Some((1, 2)),
     "ExpandNumerator" => Some((1, 2)),
-    "ExtendedGCD" => Some((2, usize::MAX)),
+    "ExtendedGCD" => Some((1, usize::MAX)),
     "FinancialDerivative" => Some((3, 4)),
     "FortranForm" => Some((1, 1)),
     "FromContinuedFraction" => Some((1, 1)),
@@ -2743,6 +2743,7 @@ const KIND_BEFORE_COUNT: &[&str] = &[
 ];
 
 const MAP_FIRST_LIST_BEFORE_COUNT: &[&str] = &[
+  "PolynomialMod",
   "ExponentialGeneratingFunction",
   "FourierTransform",
   "GeneratingFunction",
@@ -2951,7 +2952,7 @@ pub fn check_arg_count(
     && let Some(Expr::List(items)) = args.first()
     && let Some((min, max)) = get_arg_count_range(name)
     && (args.len() < min || args.len() > max)
-    && (args.len() > 1 || name == "FourierTransform")
+    && (args.len() > 1 || matches!(name, "FourierTransform" | "PolynomialMod"))
   {
     if name == "FourierTransform" {
       check_arg_count_with_message(name, args);

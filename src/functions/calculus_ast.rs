@@ -33329,6 +33329,11 @@ crate::syntax::MessagePiece::Text(" does not have the form {variable, n} or {var
 
   let mut result = args[0].clone();
   for (var, order, step) in &specs {
+    // A constant has the ratio 1, even 0 or an infinite one.
+    if *order > 0 && is_constant_wrt(&result, var) {
+      result = Expr::Integer(1);
+      continue;
+    }
     for _ in 0..*order {
       // R[g] = DiscreteShift[g, {var, step}] / g.
       let shift_spec =
@@ -33443,16 +33448,20 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Parse second argument: x, {x, n}, or {x, n, h}
   let (var_name, order, step) = if args.len() == 1 {
-    return Ok(unevaluated("DifferenceDelta", args));
+    return Ok(expr.clone());
   } else {
     match &args[1] {
       Expr::Identifier(name) => (name.clone(), 1usize, Expr::Integer(1)),
       Expr::List(items) if !items.is_empty() => {
-        let var = match &items[0] {
-          Expr::Identifier(name) => name.clone(),
-          _ => {
-            return Ok(unevaluated("DifferenceDelta", args));
-          }
+        let var = if let Expr::Identifier(name) = &items[0] {
+          name.clone()
+        } else {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "General::ivar: ",
+            &items[0],
+            " is not a valid variable.",
+          ));
+          return Ok(unevaluated("DifferenceDelta", args));
         };
         let n = if items.len() >= 2 {
           match crate::functions::math_ast::expr_to_i128(&items[1]) {
@@ -33493,6 +33502,11 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         (var, n, h)
       }
       _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "General::ivar: ",
+          &args[1],
+          " is not a valid variable.",
+        ));
         return Ok(unevaluated("DifferenceDelta", args));
       }
     }
@@ -33500,6 +33514,10 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if order == 0 {
     return crate::evaluator::evaluate_expr_to_expr(expr);
+  }
+  // A constant has no difference, not even an infinite one.
+  if is_constant_wrt(expr, &var_name) {
+    return Ok(Expr::Integer(0));
   }
 
   // Apply forward difference operator n times
@@ -33573,8 +33591,11 @@ pub fn difference_quotient_ast(
       }
     }
   } else {
-    return Ok(unevaluated("DifferenceQuotient", args));
+    return Ok(expr.clone());
   };
+  if is_constant_wrt(expr, &var_name) {
+    return Ok(Expr::Integer(0));
+  }
 
   let order = if args.len() == 3 {
     match crate::functions::math_ast::expr_to_i128(&args[2]) {

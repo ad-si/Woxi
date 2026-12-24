@@ -982,6 +982,9 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let cdf = cdf_ast(args)?;
+  if matches!(&cdf, Expr::FunctionCall { name, .. } if name == "CDF") {
+    return Ok(unevaluated("SurvivalFunction", args));
+  }
 
   // A Piecewise CDF complements piece by piece (with the pieces folded
   // individually — evaluating the assembled Piecewise would mangle the

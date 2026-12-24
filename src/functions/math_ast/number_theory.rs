@@ -533,62 +533,131 @@ fn extended_gcd_bigint(a: &BigInt, b: &BigInt) -> (BigInt, BigInt, BigInt) {
 
 /// ExtendedGCD[a, b, ...] - Extended greatest common divisor
 pub fn extended_gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() < 2 {
-    return Err(InterpreterError::EvaluationError(
-      "ExtendedGCD expects at least 2 arguments".into(),
+  let held = unevaluated("ExtendedGCD", args);
+  if args.is_empty() {
+    return Ok(held);
+  }
+  if let Some(bad) = args.iter().find(|a| contains_inexact_real(a)) {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("ExtendedGCD::exact: Argument ".into()),
+      crate::syntax::MessagePiece::Expr(bad),
+      crate::syntax::MessagePiece::Text(" in ".into()),
+      crate::syntax::MessagePiece::Expr(&held),
+      crate::syntax::MessagePiece::Text(" is not an exact number.".into()),
+    ]));
+    return Ok(held);
+  }
+  if args
+    .iter()
+    .any(|a| matches!(a, Expr::FunctionCall { name, .. } if name == "Rational"))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ExtendedGCD::egcd: Arguments in ",
+      &held,
+      " should be integers.",
     ));
+    return Ok(held);
   }
 
-  // Convert all args to BigInt
-  let mut vals = Vec::new();
-  for arg in args {
-    let val = match arg {
-      Expr::Integer(n) => BigInt::from(*n),
-      Expr::BigInteger(n) => n.clone(),
-      _ => {
-        return Ok(unevaluated("ExtendedGCD", args));
-      }
+  let integers: Option<Vec<BigInt>> = args
+    .iter()
+    .map(|arg| match arg {
+      Expr::Integer(n) => Some(BigInt::from(*n)),
+      Expr::BigInteger(n) => Some(n.clone()),
+      _ => None,
+    })
+    .collect();
+  let Some(integers) = integers else {
+    let gaussian: Option<Vec<(i128, i128)>> =
+      args.iter().map(expr_to_gaussian_int).collect();
+    let Some((gcd, coefficients)) =
+      gaussian.and_then(|z| gaussian_extended_gcd(&z))
+    else {
+      return Ok(held);
     };
-    vals.push(val);
-  }
-
-  if vals.len() == 2 {
-    let (g, s, t) = extended_gcd_bigint(&vals[0], &vals[1]);
+    let coefficients: Result<Vec<Expr>, InterpreterError> = coefficients
+      .into_iter()
+      .map(|(re, im)| gaussian_to_expr(re, im))
+      .collect();
     return Ok(Expr::List(
       vec![
-        bigint_to_expr(g),
-        Expr::List(vec![bigint_to_expr(s), bigint_to_expr(t)].into()),
+        gaussian_to_expr(gcd.0, gcd.1)?,
+        Expr::List(coefficients?.into()),
       ]
       .into(),
     ));
+  };
+
+  // One argument at a time: with g = sum(a_i c_i), the next gcd is
+  // g s + a t = sum(a_i c_i s) + a t. (A second argument of 0 gives the
+  // absolute value and the sign.)
+  let (mut gcd, sign, _) = extended_gcd_bigint(&integers[0], &BigInt::from(0));
+  let mut coefficients = vec![sign];
+  if let Some(second) = integers.get(1) {
+    let (g, s, t) = extended_gcd_bigint(&integers[0], second);
+    gcd = g;
+    coefficients = vec![s, t];
   }
-
-  // Multi-argument: iteratively compute
-  // ExtendedGCD[a1, a2, ..., an]
-  // gcd = gcd(a1, ..., an), coefficients c_i such that sum(a_i * c_i) = gcd
-  // We compute iteratively: g = gcd(a1, a2), then gcd(g, a3), etc.
-  // At each step, track the Bézout coefficients.
-  let (mut g, s0, t0) = extended_gcd_bigint(&vals[0], &vals[1]);
-  let mut coeffs = vec![s0, t0];
-
-  for val in &vals[2..] {
-    let (new_g, s, t) = extended_gcd_bigint(&g, val);
-    // g_old = sum(a_i * coeffs[i]), so new relationship:
-    // new_g = g_old * s + val * t = sum(a_i * coeffs[i] * s) + val * t
-    for c in &mut coeffs {
+  for value in integers.iter().skip(2) {
+    let (g, s, t) = extended_gcd_bigint(&gcd, value);
+    for c in &mut coefficients {
       *c = &*c * &s;
     }
-    coeffs.push(t);
-    g = new_g;
+    coefficients.push(t);
+    gcd = g;
   }
-
   Ok(Expr::List(
     vec![
-      bigint_to_expr(g),
-      Expr::List(coeffs.into_iter().map(bigint_to_expr).collect()),
+      bigint_to_expr(gcd),
+      Expr::List(coefficients.into_iter().map(bigint_to_expr).collect()),
     ]
     .into(),
   ))
+}
+
+/// The gcd of Gaussian integers, in the first quadrant, and factors that
+/// combine them to it. `None` when a value overflows.
+fn gaussian_extended_gcd(
+  values: &[(i128, i128)],
+) -> Option<((i128, i128), Vec<(i128, i128)>)> {
+  let sub = |x: (i128, i128), y: (i128, i128)| -> Option<(i128, i128)> {
+    Some((x.0.checked_sub(y.0)?, x.1.checked_sub(y.1)?))
+  };
+  let mut gcd = *values.first()?;
+  let mut coefficients = vec![(1i128, 0i128)];
+  for &value in &values[1..] {
+    let norm =
+      |z: (i128, i128)| z.0.checked_pow(2)?.checked_add(z.1.checked_pow(2)?);
+    let (mut r0, mut r1) = (gcd, value);
+    let (mut s0, mut s1) = ((1i128, 0i128), (0i128, 0i128));
+    let (mut t0, mut t1) = ((0i128, 0i128), (1i128, 0i128));
+    // The larger one is divided by the smaller.
+    if r1 != (0, 0) && norm(r0)? < norm(r1)? {
+      std::mem::swap(&mut r0, &mut r1);
+      std::mem::swap(&mut s0, &mut s1);
+      std::mem::swap(&mut t0, &mut t1);
+    }
+    while r1 != (0, 0) {
+      let rem = gaussian_rem(r0, r1);
+      let q = gaussian_exact_div(sub(r0, rem)?, r1);
+      (s0, s1) = (s1, sub(s0, gaussian_mul_checked(q, s1)?)?);
+      (t0, t1) = (t1, sub(t0, gaussian_mul_checked(q, t1)?)?);
+      (r0, r1) = (r1, rem);
+    }
+    for c in &mut coefficients {
+      *c = gaussian_mul_checked(*c, s0)?;
+    }
+    coefficients.push(t0);
+    gcd = r0;
+  }
+  let normal = gaussian_normalize(gcd);
+  if gcd != (0, 0) {
+    let unit = gaussian_exact_div(normal, gcd);
+    for c in &mut coefficients {
+      *c = gaussian_mul_checked(*c, unit)?;
+    }
+  }
+  Some((normal, coefficients))
 }
 
 /// LCM[a, b, ...] - Least common multiple.

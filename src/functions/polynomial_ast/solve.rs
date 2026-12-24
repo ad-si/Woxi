@@ -16673,19 +16673,49 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // (Constants like Pi/E are Expr::Constant, so they are not mistaken for the
   // variable; zero or more than one variable stays unevaluated.)
   if !matches!(&args[0], Expr::Function { .. }) {
-    let mut vars = std::collections::HashSet::new();
-    super::simplify::collect_variables(&args[0], &mut vars);
-    if vars.len() == 1 {
-      let var = vars.into_iter().next().unwrap();
-      let body =
-        crate::syntax::substitute_variable(&args[0], &var, &Expr::Slot(1));
-      let mut new_args = vec![Expr::Function {
-        body: Box::new(body),
-      }];
-      new_args.extend_from_slice(&args[1..]);
-      return root_ast(&new_args);
+    if let Expr::List(parts) = &args[0] {
+      let paired = matches!(&parts[..], [Expr::List(a), Expr::List(b)]
+        if !a.is_empty() && a.len() == b.len());
+      if !paired {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Root::plst: ",
+          &args[0],
+          " is not a pair of nonempty lists of equal length.",
+        ));
+      }
+      return Ok(unevaluated("Root", args));
     }
-    return Ok(unevaluated("Root", args));
+    let variables = crate::functions::math_ast::variables_ast(&args[..1])?;
+    let Expr::List(vars) = &variables else {
+      return Ok(unevaluated("Root", args));
+    };
+    // (An atom that is no variable, a string or `True`, stands for itself.)
+    let var = match &vars[..] {
+      [] => &args[0],
+      [var] => var,
+      _ => {
+        crate::emit_message(&crate::syntax::message_with_expr_2d(
+          "Root::nup: ",
+          &args[0],
+          " is not a univariate polynomial.",
+        ));
+        return Ok(unevaluated("Root", args));
+      }
+    };
+    let slots = substitute_expr(&args[0], var, &Expr::Slot(1));
+    if let Some(degree) = max_power_int(
+      &expand_and_combine(&substitute_expr(&args[0], var, &id_expr("$root"))),
+      "$root",
+    ) && k > degree
+      && degree >= 1
+    {
+      return Ok(root_degree_message(args, var));
+    }
+    let mut new_args = vec![Expr::Function {
+      body: Box::new(slots),
+    }];
+    new_args.extend_from_slice(&args[1..]);
+    return root_ast(&new_args);
   }
 
   // Extract pure function body
@@ -16708,7 +16738,7 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && degree >= 1
     && k > degree
   {
-    return Ok(root_degree_message(args));
+    return Ok(root_degree_message(args, &Expr::Slot(1)));
   }
   // Approximate coefficients: the root is evaluated numerically, e.g.
   // `Root[#^2 - 2. &, 2]` is `1.41421`.
@@ -16926,7 +16956,7 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let idx = (k as usize) - 1;
   if idx >= roots.len() {
-    return Ok(root_degree_message(args));
+    return Ok(root_degree_message(args, &Expr::Slot(1)));
   }
 
   // Simplify the result
@@ -16935,7 +16965,7 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// `Root[f, k]` with `k` beyond the degree of `f`: `Root::deg`, and the call
 /// stays unevaluated.
-fn root_degree_message(args: &[Expr]) -> Expr {
+fn root_degree_message(args: &[Expr], var: &Expr) -> Expr {
   let body = match &args[0] {
     Expr::Function { body } => body.as_ref().clone(),
     other => other.clone(),
@@ -16945,8 +16975,9 @@ fn root_degree_message(args: &[Expr]) -> Expr {
     "Root::deg: ",
     &body,
     &format!(
-      " has fewer than {} root(s) as a polynomial in #1.",
-      expr_to_string(&args[1])
+      " has fewer than {} root(s) as a polynomial in {}.",
+      expr_to_string(&args[1]),
+      crate::syntax::format_expr(var, crate::syntax::ExprForm::Output)
     ),
   ));
   unevaluated("Root", args)

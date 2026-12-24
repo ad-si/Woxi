@@ -15913,3 +15913,18 @@ within its unit scale) both return an arbitrary point of the search.
   (`ConnectedComponents[{{1, 2}, {3, 4}}]` is `{{3, 4}, {1, 2}}`).
 - Messages about the second argument (`EdgeDelete::inv`) show the graph an edge
   list makes, not the list.
+
+## Polynomials, interpolation and windows of symbolic arguments
+
+- A machine half-integer order of a Bessel function with a symbolic argument
+  (`BesselK[2.5, x]`) stays unevaluated; wolframscript writes the elementary
+  form with 38-digit coefficients of machine precision.
+- `CoefficientList[x + x^2, x^2]` is `{x, 1}`; wolframscript writes the other
+  powers of `x` as powers of the variable (`{Sqrt[x^2], 1}`).
+- `Interpolation[{a, b, c}][3/2]` is expanded (`(3*a)/8 + (3*b)/4 - c/8`);
+  wolframscript keeps the nested form of its evaluation.
+- `Root[x^2 + Sqrt[2] x - 1, 1]` is `(-Sqrt[2] - Sqrt[6])/2`, in wolframscript
+  `-Sqrt[3/2] - 1/Sqrt[2]`.
+- `LinearSolve[m]` stays unevaluated instead of making a `LinearSolveFunction`.
+- `GaussianWindow[1, x]` and `KaiserWindow[2, x]` stay unevaluated;
+  wolframscript gives 0 outside the window whatever the parameter is.

@@ -142,14 +142,19 @@ fn alpha_or_one(c: &Color) -> Expr {
   c.alpha.clone().unwrap_or(Expr::Integer(1))
 }
 
-/// `a + u (b - a)`: a fused multiply-add for machine numbers, symbolic
-/// otherwise.
+/// `a + u (b - a)`: for machine numbers a fused multiply-add when `u` is
+/// one too, symbolic otherwise.
 fn lerp(a: &Expr, b: &Expr, u: &Expr) -> Expr {
   let machine = [a, b, u].iter().any(|e| matches!(e, Expr::Real(_)));
   if machine {
+    let exact_offset = !matches!(u, Expr::Real(_));
     let f = |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e);
     if let (Some(a), Some(b), Some(u)) = (f(a), f(b), f(u)) {
-      return Expr::Real(u.mul_add(b - a, a));
+      return Expr::Real(if exact_offset {
+        a + u * (b - a)
+      } else {
+        u.mul_add(b - a, a)
+      });
     }
   }
   eval(call(

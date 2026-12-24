@@ -4654,25 +4654,57 @@ fn evaluate_function_call_ast_inner(
           },
         }
       };
+      // (An orderless head sorts its arguments again.)
+      let rebuild = |v: Vec<Expr>| evaluate_expr_to_expr(&rebuild(v));
       // Permute[expr, {p1, p2, ...}] — permutation list form
       // Element at position i goes to position perm[i]
       if let Expr::List(perm) = &args[1] {
-        if perm.len() != list.len() {
+        let report = |text: String, bad: &Expr| {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!("Permute::{text}"),
+            bad,
+            ".",
+          ));
+        };
+        if !perm.iter().all(|p| matches!(p, Expr::Integer(_))) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Permute::perm: ",
+            &args[1],
+            " is not a valid permutation.",
+          ));
           return Ok(unevaluated(name, args));
         }
-        let mut result = vec![Expr::Integer(0); list.len()];
-        for (i, p) in perm.iter().enumerate() {
-          if let Some(idx) = expr_to_i128(p) {
-            if idx >= 1 && (idx as usize) <= list.len() {
-              result[(idx - 1) as usize] = list[i].clone();
-            } else {
-              return Ok(unevaluated(name, args));
-            }
-          } else {
-            return Ok(unevaluated(name, args));
-          }
+        let Some(images) =
+          crate::evaluator::dispatch::list_operations::permutation_list_indices(
+            name, &args[1], true,
+          )
+        else {
+          return Ok(unevaluated(name, args));
+        };
+        // Points past the end of the permutation list stay in place; those
+        // past the end of the expression must.
+        if let Some(last) = images
+          .iter()
+          .enumerate()
+          .rposition(|(i, &image)| i != image)
+          && last >= list.len()
+        {
+          report(
+            format!(
+              "lowlen: Required length {} is smaller than maximum {} of \
+               support of ",
+              list.len(),
+              last + 1
+            ),
+            &args[1],
+          );
+          return Ok(unevaluated(name, args));
         }
-        return Ok(rebuild(result));
+        let mut result = list.to_vec();
+        for (item, &image) in list.iter().zip(&images) {
+          result[image] = item.clone();
+        }
+        return rebuild(result);
       }
       // Permute[expr, group] — one permuted expression per group element,
       // in GroupElements order, each reading position i from position g(i).
@@ -4699,7 +4731,7 @@ fn evaluate_function_call_ast_inner(
               _ => return Ok(unevaluated(name, args)),
             }
           }
-          out.push(rebuild(permuted));
+          out.push(rebuild(permuted)?);
         }
         return Ok(Expr::List(out.into()));
       }
@@ -4714,6 +4746,16 @@ fn evaluate_function_call_ast_inner(
           .flatten()
           .any(|&p| p as u128 > list.len() as u128)
         {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!(
+              "Permute::lowlen: Required length {} is smaller than maximum {} \
+               of support of ",
+              list.len(),
+              cycle_list.iter().flatten().max().unwrap_or(&0)
+            ),
+            &args[1],
+            ".",
+          ));
           return Ok(unevaluated(name, args));
         }
         let mut result = list.to_vec();
@@ -4728,10 +4770,10 @@ fn evaluate_function_call_ast_inner(
             result[indices[0] - 1] = last_val;
           }
         }
-        return Ok(rebuild(result));
+        return rebuild(result);
       }
     }
-    if is_plain_atom(&args[0]) {
+    if is_plain_atom(&args[0]) || matches!(&args[0], Expr::Association(_)) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "Permute::normal: Nonatomic expression expected at position 1 in ",
         &unevaluated(name, args),
@@ -11590,6 +11632,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   if name == "Hyperplane"
     && let [normal @ Expr::List(items)] = args
     && !items.iter().all(|i| matches!(i, Expr::Integer(0)))
+    && !items.iter().any(|i| matches!(i, Expr::List(_)))
   {
     return Ok(call(name, vec![normal.clone(), Expr::Integer(0)]));
   }
@@ -13854,6 +13897,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     // still spaces the points 2 Pi/n apart, Floor[n] of them; a real n asks
     // for the machine-precision points.
     let (count, n_expr, numeric) = match args.last() {
+      Some(Expr::Integer(0)) => return Ok(Expr::List(Vec::new().into())),
       Some(Expr::Integer(n)) if *n >= 1 => {
         crate::evaluator::reserve_memory(
           n.unsigned_abs() * 2 * std::mem::size_of::<Expr>() as u128,
@@ -14935,50 +14979,6 @@ fn is_well_formed_xml(input: &str) -> bool {
   }
 }
 
-fn extract_rgb_rational(color: &Expr) -> Option<[(i128, i128); 3]> {
-  match color {
-    Expr::FunctionCall { name, args }
-      if name == "RGBColor" && args.len() >= 3 =>
-    {
-      let mut rgb = [(0i128, 1i128); 3];
-      for (i, arg) in args[..3].iter().enumerate() {
-        rgb[i] = expr_to_rational(arg)?;
-      }
-      Some(rgb)
-    }
-    Expr::FunctionCall { name, args }
-      if name == "GrayLevel" && !args.is_empty() =>
-    {
-      let g = expr_to_rational(&args[0])?;
-      Some([g, g, g])
-    }
-    _ => None,
-  }
-}
-
-/// Convert an expression to a rational (numerator, denominator) pair.
-fn expr_to_rational(expr: &Expr) -> Option<(i128, i128)> {
-  if let Some(pair) = crate::functions::math_ast::expr_to_rational(expr) {
-    return Some(pair);
-  }
-  match expr {
-    Expr::Real(f) => {
-      // Try to convert common float values to exact rationals
-      if *f == 0.0 {
-        Some((0, 1))
-      } else if *f == 1.0 {
-        Some((1, 1))
-      } else {
-        // For other floats, use denominator 1000 and simplify
-        let (n, d) = ((*f * 1000.0).round() as i128, 1000i128);
-        let (n, d) = rat_reduce(n, d);
-        Some((n, d))
-      }
-    }
-    _ => None,
-  }
-}
-
 /// Build a petgraph UnGraph from Wolfram Graph vertices and edges.
 /// Delegates to graph module.
 /// The edges as `(i, j, directed)` vertex positions, skipping any whose
@@ -15021,22 +15021,6 @@ fn is_connected_pg(graph: &petgraph::graph::UnGraph<usize, ()>) -> bool {
     return true;
   }
   petgraph::algo::connected_components(graph) == 1
-}
-
-/// Build a rational or integer Expr from (num, den).
-fn rational_to_expr(num: i128, den: i128) -> Expr {
-  if den == 1 {
-    Expr::Integer(num)
-  } else if num == 0 {
-    Expr::Integer(0)
-  } else {
-    let (n, d) = rat_reduce(num, den);
-    if d == 1 {
-      Expr::Integer(n)
-    } else {
-      call("Rational", vec![Expr::Integer(n), Expr::Integer(d)])
-    }
-  }
 }
 
 /// Evaluate Darker[color, amount] or Lighter[color, amount].
@@ -15119,82 +15103,81 @@ fn evaluate_darker_lighter(args: &[Expr], is_darker: bool) -> Option<Expr> {
     });
   }
 
-  let rgb = extract_rgb_rational(&args[0])?;
-
-  // Default amount is 1/3
-  let (amt_num, amt_den) = if args.len() >= 2 {
-    expr_to_rational(&args[1])?
-  } else {
-    (1, 3)
+  // The color blended with white or black, by an amount within 0 and 1.
+  let amount = match args.get(1) {
+    None => crate::functions::math_ast::make_rational(1, 3),
+    Some(t) => {
+      let value = crate::functions::math_ast::try_eval_to_f64(t)?;
+      if value <= 0.0 {
+        Expr::Integer(0)
+      } else if value >= 1.0 {
+        Expr::Integer(1)
+      } else {
+        t.clone()
+      }
+    }
   };
-
-  // Per-component Real contagion (matches wolframscript): a component is
-  // Real iff the corresponding input channel was Real or the amount is
-  // Real. `Lighter[Orange, 1/4]` with `Orange = RGBColor[1, 0.5, 0]`
-  // yields `RGBColor[1, 0.625, 1/4]` — only the middle channel participates
-  // in Real contagion because only `0.5` was Real.
-  let component_is_real: Vec<bool> = if let Expr::FunctionCall {
-    name,
-    args: rgb_args,
-  } = &args[0]
-    && (name == "RGBColor" || name == "GrayLevel")
+  let (color, opacity) = match &args[0] {
+    Expr::FunctionCall { name, args: parts }
+      if name == "Opacity" && parts.len() == 2 =>
+    {
+      (&parts[1], Some(parts[0].clone()))
+    }
+    color => (color, None),
+  };
+  let Expr::FunctionCall { name, args: parts } = color else {
+    return None;
+  };
+  let channels = match name.as_str() {
+    "GrayLevel" | "LABColor" | "LCHColor" | "LUVColor" | "XYZColor"
+    | "RGBColor" | "Hue" => 3,
+    "CMYKColor" => 4,
+    _ => return None,
+  };
+  let (rgb, own_opacity) = match name.as_str() {
+    "GrayLevel" => {
+      let level = crate::functions::math_ast::try_eval_to_f64(parts.first()?)?;
+      (vec![Expr::Real(level); 3], parts.get(1))
+    }
+    "RGBColor" => (parts[..].get(..3)?.to_vec(), parts.get(3)),
+    _ => {
+      let opaque = call(name, parts.iter().take(channels).cloned().collect());
+      let converted = evaluate_function_call_ast(
+        "ColorConvert",
+        &[opaque, Expr::String("RGB".to_string())],
+      )
+      .ok()?;
+      match &converted {
+        Expr::FunctionCall { name, args: rgb } if name == "RGBColor" => {
+          (rgb[..].get(..3)?.to_vec(), parts.get(channels))
+        }
+        _ => return None,
+      }
+    }
+  };
+  let target = call("RGBColor", vec![Expr::Integer(i128::from(!is_darker)); 3]);
+  let blended = if matches!(amount, Expr::Integer(1)) {
+    target
+  } else {
+    let ends = Expr::List(vec![call("RGBColor", rgb), target].into());
+    evaluate_blend(&[ends, amount])?
+  };
+  // A machine-number amount at either end still gives machine numbers.
+  let blended = if matches!(args.get(1), Some(Expr::Real(t)) if *t == 0.0 || *t == 1.0)
   {
-    // GrayLevel broadcasts: its single component controls all three outputs.
-    if name == "GrayLevel" {
-      let real = matches!(rgb_args.first(), Some(Expr::Real(_)));
-      vec![real; 3]
-    } else {
-      rgb_args
-        .iter()
-        .take(3)
-        .map(|a| matches!(a, Expr::Real(_)))
-        .chain(std::iter::repeat(false))
-        .take(3)
-        .collect()
-    }
+    evaluate_function_call_ast("N", &[blended]).ok()?
   } else {
-    vec![false; 3]
+    blended
   };
-  let amount_is_real = args.len() >= 2 && matches!(&args[1], Expr::Real(_));
-
-  let mut result_rgb = [Expr::Integer(0), Expr::Integer(0), Expr::Integer(0)];
-  for (i, (c_num, c_den)) in rgb.iter().enumerate() {
-    let force_real = component_is_real[i] || amount_is_real;
-    if is_darker {
-      // Darker: c * (1 - amount) = c * (den - num) / den
-      let factor_num = amt_den - amt_num;
-      let factor_den = amt_den;
-      let new_num = c_num * factor_num;
-      let new_den = c_den * factor_den;
-      result_rgb[i] = if force_real {
-        Expr::Real((new_num as f64) / (new_den as f64))
-      } else {
-        rational_to_expr(new_num, new_den)
-      };
-    } else {
-      // Lighter: c + amount * (1 - c)
-      // = c + amount - amount*c
-      // = c*(1 - amount) + amount
-      // = c_num/c_den * (amt_den - amt_num)/amt_den + amt_num/amt_den
-      // = (c_num*(amt_den-amt_num) + c_den*amt_num) / (c_den * amt_den)
-      let new_num = c_num * (amt_den - amt_num) + c_den * amt_num;
-      let new_den = c_den * amt_den;
-      result_rgb[i] = if force_real {
-        Expr::Real((new_num as f64) / (new_den as f64))
-      } else {
-        rational_to_expr(new_num, new_den)
-      };
-    }
-  }
-
-  Some(call(
-    "RGBColor",
-    vec![
-      result_rgb[0].clone(),
-      result_rgb[1].clone(),
-      result_rgb[2].clone(),
-    ],
-  ))
+  let Some(opacity) = opacity.or_else(|| own_opacity.cloned()) else {
+    return Some(blended);
+  };
+  let Expr::FunctionCall { args: rgb, .. } = &blended else {
+    return None;
+  };
+  let mut rgb = rgb.to_vec();
+  rgb.push(opacity);
+  Some(call("RGBColor", rgb))
 }
 
 /// Evaluate Blend[{c1, c2, ...}] or Blend[{c1, c2, ...}, t].
@@ -19452,15 +19435,14 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       [color]
       | [
         color,
-        Expr::Integer(_)
-        | Expr::Real(_)
-        | Expr::Identifier(_)
-        | Expr::FunctionCall { .. },
+        Expr::Integer(_) | Expr::Real(_) | Expr::FunctionCall { .. },
       ],
     ) if matches!(color, Expr::Identifier(_) | Expr::Constant(_))
         || is_atomic_arg(color)
         || matches!(color, Expr::FunctionCall { name, .. }
           if name == "DirectedInfinity")
+        || matches!(color, Expr::FunctionCall { name, .. }
+          if name == "Directive")
         // A list of anything but colors and images.
         || matches!(color, Expr::List(items)
           if items.iter().any(|i| !is_color_or_image(i))) =>

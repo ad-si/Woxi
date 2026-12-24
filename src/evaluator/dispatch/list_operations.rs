@@ -8732,7 +8732,44 @@ pub fn dispatch_list_operations(
     // structurally distinct inputs like Cycles[{{4, 10, 2, 5}, {9}}]
     // and Cycles[{{2, 5, 4, 10}}] compare equal.
     "Cycles" if args.len() == 1 => {
-      if let Some(cycles) = cycles_arg(&unevaluated("Cycles", args)) {
+      let held = unevaluated("Cycles", args);
+      let refuse = |tag: &str, text: &str| {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("Cycles::{tag}: "),
+          &held,
+          text,
+        ));
+        Some(Ok(held.clone()))
+      };
+      let cycles = cycles_arg(&held);
+      // (Symbols may still become points.)
+      if cycles.is_none()
+        && let Expr::List(items) = &args[0]
+        && items.iter().all(|item| {
+          use crate::evaluator::pattern_matching::is_number;
+          match item {
+            Expr::List(points) => points.iter().all(is_number),
+            point => is_number(point),
+          }
+        })
+      {
+        return refuse(
+          "intpoint",
+          " is expected to contain a list of lists of integers.",
+        );
+      }
+      if let Some(cycles) = &cycles {
+        if cycles.iter().flatten().any(|&point| point < 1) {
+          return refuse(
+            "pospoint",
+            " contains integers that are not positive.",
+          );
+        }
+        if valid_cycles(&held).is_none() {
+          return refuse("reppoint", " contains repeated integers.");
+        }
+      }
+      if let Some(cycles) = cycles {
         let mut canonical: Vec<Vec<i128>> = Vec::with_capacity(cycles.len());
         for cycle in &cycles {
           if cycle.len() <= 1 {
@@ -8762,7 +8799,7 @@ pub fn dispatch_list_operations(
     // PermutationOrder[perm] — order (smallest n such that perm^n = identity)
     "PermutationOrder" if args.len() == 1 => {
       // Cycles[{cycle1, ...}] form: order is LCM of cycle lengths.
-      if let Some(cycles) = cycles_arg(&args[0]) {
+      if let Some(cycles) = valid_cycles(&args[0]) {
         let mut order: i128 = 1;
         for cycle in cycles {
           let len = cycle.len() as i128;
