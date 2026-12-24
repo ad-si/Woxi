@@ -10217,7 +10217,7 @@ fn expr_to_part_index_string(expr: &Expr, form: ExprForm) -> String {
       .iter()
       .map(|a| {
         let s = format_expr(a, form);
-        if matches!(a, Expr::FunctionCall { name: n, .. } if n == "Span") {
+        if span_operand_bracketed(a) {
           format!("({s})")
         } else {
           s
@@ -17108,9 +17108,7 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
         .iter()
         .map(|a| {
           let s = expr_to_input_form(a);
-          if matches!(a, Expr::FunctionCall { name: n, .. } if n == "Span")
-            || prints_as_not(a)
-          {
+          if span_operand_bracketed(a) || prints_as_not(a) {
             format!("({s})")
           } else {
             s

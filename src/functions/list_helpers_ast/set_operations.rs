@@ -1154,9 +1154,6 @@ pub fn unique_elements_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Ok(unevaluated())
   };
   let Expr::List(lists) = &args[0] else {
-    if crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0]) {
-      return notnorm(&args[0]);
-    }
     return Ok(unevaluated());
   };
   if let Some(atom) = lists

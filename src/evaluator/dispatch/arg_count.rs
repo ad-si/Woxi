@@ -1529,6 +1529,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "RiceDistribution" => Some((2, 3)),
     "FisherRatioTest" => Some((1, 3)),
     "TriangularDistribution" => Some((0, 2)),
+    "JohnsonDistribution" => Some((3, 5)),
     "MaxwellDistribution" => Some((1, 1)),
     "BirnbaumSaundersDistribution" => Some((2, 2)),
     "LevyDistribution" => Some((2, 2)),
@@ -2593,7 +2594,6 @@ const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "KirchhoffGraph",
   "KochCurve",
   "LeapYearQ",
-  "LiouvilleLambda",
   "MomentOfInertia",
   "NDEigensystem",
   "NDEigenvalues",
@@ -2605,7 +2605,6 @@ const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "Perimeter",
   "PrimeNu",
   "PrimeOmega",
-  "PrimePowerQ",
   "ReadLine",
   "RegionCentroid",
   "RegionDifference",
@@ -2686,7 +2685,7 @@ pub fn takes_options(name: &str) -> bool {
 
 /// Whether `e` can be an option argument: a rule, or a list of them (`{}`
 /// among them, as `MatchQ[{}, OptionsPattern[]]` is True).
-fn is_option_arg(e: &Expr) -> bool {
+pub fn is_option_arg(e: &Expr) -> bool {
   match e {
     Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
     Expr::List(items) => items.iter().all(is_option_arg),
@@ -2704,6 +2703,9 @@ fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
     }
     "Volume" => Some(&[1, 4, 5]),
     "BellY" | "TukeyLambdaDistribution" => Some(&[1, 3]),
+    "JohnsonDistribution" => Some(&[3, 5]),
+    // (None is fine too, but the message does not say so.)
+    "TriangularDistribution" => Some(&[1, 2]),
     "InverseGammaDistribution" | "GompertzMakehamDistribution" => Some(&[2, 4]),
     _ => None,
   }
@@ -3463,6 +3465,7 @@ pub fn check_atomic_subject(
     ("Select", 2 | 3) | ("Append" | "Prepend", 2) | ("Split", 1 | 2) => 1,
     ("CountDistinct", 1 | 2) | ("CountDistinctBy", 2) => 1,
     ("SelectFirst", 2 | 3) => 1,
+    ("NumericalSort", 1) => 1,
     ("Fold" | "FoldList", 2) => 2,
     ("Fold" | "FoldList", 3) => 3,
     ("Partition", 2..=6) => 1,
@@ -3755,8 +3758,11 @@ pub fn check_symbol_argument(
     return Some(Ok(Expr::List(vec![].into())));
   }
   // (A string is a symbol's name only when it is spelled like one.)
+  // And only once such a symbol exists.
   let symbol_name = |s: &str| {
-    s.chars().next().is_some_and(|c| !c.is_ascii_digit())
+    (crate::evaluator::functions::is_builtin_symbol(s)
+      || crate::evaluator::contexts::global_symbol_in_use(s))
+      && s.chars().next().is_some_and(|c| !c.is_ascii_digit())
       && s
         .chars()
         .all(|c| c.is_alphanumeric() || c == '$' || c == '`')
@@ -3995,6 +4001,11 @@ pub fn check_argument_kind(
   let call = || unevaluated(name, args);
   // The offending argument, if any.
   let bad: Option<Expr> = match name {
+    "PrimeNu" | "PrimeOmega" | "LiouvilleLambda" | "PrimePowerQ"
+      if args.len() == 2 =>
+    {
+      (!is_option_arg(&args[1]) && !is_list(&args[1])).then(|| args[1].clone())
+    }
     "FindRepeat" | "FindTransientRepeat" if !args.is_empty() => {
       let a = &args[0];
       let ok = is_list(a) || is_string(a) || matches!(a, Expr::Association(_));
@@ -6070,7 +6081,29 @@ pub fn check_argument_kind(
   let bad = bad?;
   let held = call();
   let first_only = unevaluated(name, &args[..args.len().min(1)]);
+  // PrimePowerQ names only itself.
+  let surplus_call = if name == "PrimePowerQ" {
+    Expr::Identifier(name.to_string())
+  } else {
+    unevaluated(name, args)
+  };
   let message: Vec<MessagePiece> = match name {
+    "PrimeNu" | "PrimeOmega" | "LiouvilleLambda" | "PrimePowerQ"
+      if args.len() == 2 =>
+    {
+      let position = if name == "PrimePowerQ" { 1 } else { 2 };
+      vec![
+        MessagePiece::Text(format!(
+          "{name}::nonopt: Options expected (instead of "
+        )),
+        MessagePiece::Expr(&bad),
+        MessagePiece::Text(format!(") beyond position {position} in ")),
+        MessagePiece::Expr(&surplus_call),
+        MessagePiece::Text(
+          ". An option must be a rule or a list of rules.".to_string(),
+        ),
+      ]
+    }
     "FindRepeat"
       if args
         .get(1)

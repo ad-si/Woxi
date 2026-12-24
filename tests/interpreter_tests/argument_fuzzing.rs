@@ -3809,3 +3809,1373 @@ fn more_messages_for_bad_arguments() {
     ),
   ]);
 }
+
+#[test]
+fn edge_lists_as_graphs() {
+  check(&[
+    ("AdjacencyList[{1<->2,2<->3,3<->1},1]", "{2, 3}"),
+    ("AdjacencyList[{1->2,2->3},1]", "{2}"),
+    ("AdjacencyList[{{1,2},{3,4}},1]", "{2}"),
+    ("BetweennessCentrality[{1<->2,2<->3,3<->1}]", "{0., 0., 0.}"),
+    ("BetweennessCentrality[{1->2,2->3}]", "{0., 1., 0.}"),
+    ("BetweennessCentrality[{{1,2},{3,4}}]", "{0., 0., 0., 0.}"),
+    (
+      "ChromaticPolynomial[{1<->2,2<->3,3<->1},k]",
+      "2*k - 3*k^2 + k^3",
+    ),
+    ("ChromaticPolynomial[{1->2,2->3},k]", "k - 2*k^2 + k^3"),
+    ("ChromaticPolynomial[{{1,2},{3,4}},k]", "k^2 - 2*k^3 + k^4"),
+    ("ClosenessCentrality[{1<->2,2<->3,3<->1}]", "{1., 1., 1.}"),
+    (
+      "ClosenessCentrality[{1->2,2->3}]",
+      "{0.6666666666666666, 1., 0.}",
+    ),
+    ("ClosenessCentrality[{{1,2},{3,4}}]", "{1., 1., 1., 1.}"),
+    ("ConnectedComponents[{1<->2,2<->3,3<->1}]", "{{1, 2, 3}}"),
+    ("ConnectedComponents[{1->2,2->3}]", "{{3}, {2}, {1}}"),
+    (
+      "ConnectedGraphComponents[{1<->2,2<->3,3<->1}]",
+      "{Graph[{1, 2, 3}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]}",
+    ),
+    (
+      "ConnectedGraphComponents[{1->2,2->3}]",
+      "{Graph[{3}, {}], Graph[{2}, {}], Graph[{1}, {}]}",
+    ),
+    ("DegreeCentrality[{1<->2,2<->3,3<->1}]", "{2, 2, 2}"),
+    ("DegreeCentrality[{1->2,2->3}]", "{1, 2, 1}"),
+    ("DegreeCentrality[{{1,2},{3,4}}]", "{1, 1, 1, 1}"),
+    (
+      "DirectedGraph[{1->2,2->3}]",
+      "Graph[{1, 2, 3}, {DirectedEdge[1, 2], DirectedEdge[2, 3]}]",
+    ),
+    (
+      "EccentricityCentrality[{1<->2,2<->3,3<->1}]",
+      "{1., 1., 1.}",
+    ),
+    ("EccentricityCentrality[{1->2,2->3}]", "{0.5, 1., 0.}"),
+    ("EccentricityCentrality[{{1,2},{3,4}}]", "{1., 1., 1., 1.}"),
+    (
+      "EdgeAdd[{1<->2,2<->3,3<->1},3<->4]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1], UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "EdgeAdd[{1->2,2->3},3<->4]",
+      "Graph[{1, 2, 3, 4}, {DirectedEdge[1, 2], DirectedEdge[2, 3], UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "EdgeAdd[{{1,2},{3,4}},3<->4]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4], UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "EdgeBetweennessCentrality[{1<->2,2<->3,3<->1}]",
+      "{2., 2., 2.}",
+    ),
+    ("EdgeBetweennessCentrality[{1->2,2->3}]", "{2., 2.}"),
+    ("EdgeBetweennessCentrality[{{1,2},{3,4}}]", "{2., 2.}"),
+    ("EdgeConnectivity[{1<->2,2<->3,3<->1}]", "2"),
+    ("EdgeConnectivity[{1->2,2->3}]", "0"),
+    ("EdgeConnectivity[{{1,2},{3,4}}]", "0"),
+    ("EdgeCount[{1<->2,2<->3,3<->1}]", "3"),
+    ("EdgeCount[{1->2,2->3}]", "2"),
+    ("EdgeCount[{{1,2},{3,4}}]", "2"),
+    (
+      "EdgeDelete[{1<->2,2<->3,3<->1},1<->2]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "EdgeDelete[{{1,2},{3,4}},1<->2]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[3, 4]}]",
+    ),
+    ("EdgeIndex[{1<->2,2<->3,3<->1},1<->2]", "1"),
+    ("EdgeIndex[{{1,2},{3,4}},1<->2]", "1"),
+    (
+      "EdgeList[{1<->2,2<->3,3<->1}]",
+      "{UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}",
+    ),
+    (
+      "EdgeList[{1->2,2->3}]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[{{1,2},{3,4}}]",
+      "{UndirectedEdge[1, 2], UndirectedEdge[3, 4]}",
+    ),
+    ("EdgeRules[{1<->2,2<->3,3<->1}]", "{1 -> 2, 2 -> 3, 3 -> 1}"),
+    ("EdgeRules[{1->2,2->3}]", "{1 -> 2, 2 -> 3}"),
+    ("EdgeRules[{{1,2},{3,4}}]", "{1 -> 2, 3 -> 4}"),
+    ("EdgeTags[{1<->2,2<->3,3<->1}]", "{}"),
+    ("EdgeTags[{1->2,2->3}]", "{}"),
+    ("EdgeTags[{{1,2},{3,4}}]", "{}"),
+    ("EigenvectorCentrality[{1->2,2->3}]", "{0., 0., 0.}"),
+    (
+      "EigenvectorCentrality[{{1,2},{3,4}}]",
+      "{0.25, 0.25, 0.25, 0.25}",
+    ),
+    ("FindClique[{1<->2,2<->3,3<->1}]", "{{1, 2, 3}}"),
+    ("FindClique[{1->2,2->3}]", "{{1}}"),
+    ("FindClique[{{1,2},{3,4}}]", "{{1, 2}}"),
+    (
+      "FindCycle[{1<->2,2<->3,3<->1}]",
+      "{{UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}}",
+    ),
+    ("FindCycle[{1->2,2->3}]", "{}"),
+    ("FindCycle[{{1,2},{3,4}}]", "{}"),
+    (
+      "FindEulerianCycle[{1<->2,2<->3,3<->1}]",
+      "{{UndirectedEdge[1, 3], UndirectedEdge[3, 2], UndirectedEdge[2, 1]}}",
+    ),
+    ("FindEulerianCycle[{1->2,2->3}]", "{}"),
+    ("FindEulerianCycle[{{1,2},{3,4}}]", "{}"),
+    (
+      "FindGraphIsomorphism[{1<->2,2<->3,3<->1},{4<->5,5<->6,6<->4}]",
+      "{<|1 -> 4, 2 -> 5, 3 -> 6|>}",
+    ),
+    (
+      "FindGraphIsomorphism[{1->2,2->3},{4<->5,5<->6,6<->4}]",
+      "{}",
+    ),
+    (
+      "FindGraphIsomorphism[{{1,2},{3,4}},{4<->5,5<->6,6<->4}]",
+      "{}",
+    ),
+    (
+      "FindHamiltonianCycle[{1<->2,2<->3,3<->1}]",
+      "{{UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}}",
+    ),
+    ("FindHamiltonianCycle[{1->2,2->3}]", "{}"),
+    ("FindHamiltonianCycle[{{1,2},{3,4}}]", "{}"),
+    ("FindHamiltonianPath[{1<->2,2<->3,3<->1}]", "{1, 2, 3}"),
+    ("FindHamiltonianPath[{1->2,2->3}]", "{1, 2, 3}"),
+    ("FindHamiltonianPath[{{1,2},{3,4}}]", "{}"),
+    (
+      "FindIndependentEdgeSet[{1<->2,2<->3,3<->1}]",
+      "{UndirectedEdge[1, 2]}",
+    ),
+    (
+      "FindIndependentEdgeSet[{{1,2},{3,4}}]",
+      "{UndirectedEdge[1, 2], UndirectedEdge[3, 4]}",
+    ),
+    ("FindIndependentVertexSet[{1<->2,2<->3,3<->1}]", "{{1}}"),
+    ("FindIndependentVertexSet[{1->2,2->3}]", "{{1, 3}}"),
+    ("FindIndependentVertexSet[{{1,2},{3,4}}]", "{{1, 3}}"),
+    ("FindMinimumCostFlow[{1->2,2->3},1,3]", "2"),
+    (
+      "FindPostmanTour[{1<->2,2<->3,3<->1}]",
+      "{{UndirectedEdge[1, 3], UndirectedEdge[3, 2], UndirectedEdge[2, 1]}}",
+    ),
+    ("FindPostmanTour[{1->2,2->3}]", "{}"),
+    ("FindPostmanTour[{{1,2},{3,4}}]", "{}"),
+    ("FindShortestPath[{1<->2,2<->3,3<->1},1,3]", "{1, 3}"),
+    ("FindShortestPath[{1->2,2->3},1,3]", "{1, 2, 3}"),
+    ("FindShortestPath[{{1,2},{3,4}},1,3]", "{}"),
+    (
+      "FindShortestTour[{1<->2,2<->3,3<->1}]",
+      "FindShortestTour[{1 <-> 2, 2 <-> 3, 3 <-> 1}]",
+    ),
+    ("FindShortestTour[{{1,2},{3,4}}]", "{4*Sqrt[2], {1, 2, 1}}"),
+    ("GlobalClusteringCoefficient[{1<->2,2<->3,3<->1}]", "1"),
+    ("GlobalClusteringCoefficient[{1->2,2->3}]", "0"),
+    ("GlobalClusteringCoefficient[{{1,2},{3,4}}]", "0"),
+    ("GraphAssortativity[{1<->2,2<->3,3<->1}]", "0"),
+    ("GraphAssortativity[{1->2,2->3}]", "0"),
+    ("GraphAssortativity[{{1,2},{3,4}}]", "0"),
+    ("GraphCenter[{1<->2,2<->3,3<->1}]", "{1, 2, 3}"),
+    ("GraphCenter[{1->2,2->3}]", "{}"),
+    ("GraphCenter[{{1,2},{3,4}}]", "{}"),
+    ("GraphDensity[{1<->2,2<->3,3<->1}]", "1"),
+    ("GraphDensity[{1->2,2->3}]", "1/3"),
+    ("GraphDensity[{{1,2},{3,4}}]", "1/3"),
+    ("GraphDiameter[{1<->2,2<->3,3<->1}]", "1"),
+    ("GraphDiameter[{1->2,2->3}]", "Infinity"),
+    ("GraphDiameter[{{1,2},{3,4}}]", "Infinity"),
+    (
+      "GraphDifference[{1<->2,2<->3,3<->1},{1<->2}]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "GraphDifference[{1->2,2->3},{1<->2}]",
+      "Graph[{1, 2, 3}, {DirectedEdge[1, 2], DirectedEdge[2, 3]}]",
+    ),
+    (
+      "GraphDifference[{{1,2},{3,4}},{1<->2}]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "GraphDisjointUnion[{1->2,2->3},{4<->5}]",
+      "Graph[{1, 2, 3, 4, 5}, {DirectedEdge[1, 2], DirectedEdge[2, 3], UndirectedEdge[4, 5]}]",
+    ),
+    (
+      "GraphDisjointUnion[{{1,2},{3,4}},{4<->5}]",
+      "Graph[{1, 2, 3, 4, 5, 6}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4], UndirectedEdge[5, 6]}]",
+    ),
+    ("GraphDistance[{1<->2,2<->3,3<->1},1,3]", "1"),
+    ("GraphDistance[{1->2,2->3},1,3]", "2"),
+    ("GraphDistance[{{1,2},{3,4}},1,3]", "Infinity"),
+    (
+      "GraphDistanceMatrix[{1<->2,2<->3,3<->1}]",
+      "{{0, 1, 1}, {1, 0, 1}, {1, 1, 0}}",
+    ),
+    (
+      "GraphDistanceMatrix[{1->2,2->3}]",
+      "{{0, 1, 2}, {Infinity, 0, 1}, {Infinity, Infinity, 0}}",
+    ),
+    (
+      "GraphDistanceMatrix[{{1,2},{3,4}}]",
+      "{{0, 1, Infinity, Infinity}, {1, 0, Infinity, Infinity}, {Infinity, Infinity, 0, 1}, {Infinity, Infinity, 1, 0}}",
+    ),
+    ("GraphHub[{1<->2,2<->3,3<->1}]", "{1, 2, 3}"),
+    ("GraphHub[{1->2,2->3}]", "{2}"),
+    ("GraphHub[{{1,2},{3,4}}]", "{1, 2, 3, 4}"),
+    (
+      "GraphIntersection[{1<->2,2<->3,3<->1},{1<->2}]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[1, 2]}]",
+    ),
+    (
+      "GraphIntersection[{1->2,2->3},{1<->2}]",
+      "Graph[{1, 2, 3}, {}]",
+    ),
+    (
+      "GraphIntersection[{{1,2},{3,4}},{1<->2}]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2]}]",
+    ),
+    ("GraphLinkEfficiency[{1<->2,2<->3,3<->1}]", "2/3"),
+    ("GraphLinkEfficiency[{1->2,2->3}]", "-Infinity"),
+    ("GraphLinkEfficiency[{{1,2},{3,4}}]", "-Infinity"),
+    ("GraphPeriphery[{1<->2,2<->3,3<->1}]", "{1, 2, 3}"),
+    ("GraphPeriphery[{1->2,2->3}]", "{}"),
+    ("GraphPeriphery[{{1,2},{3,4}}]", "{}"),
+    ("GraphRadius[{1<->2,2<->3,3<->1}]", "1"),
+    ("GraphRadius[{1->2,2->3}]", "Infinity"),
+    ("GraphRadius[{{1,2},{3,4}}]", "Infinity"),
+    ("GraphReciprocity[{1<->2,2<->3,3<->1}]", "1"),
+    ("GraphReciprocity[{1->2,2->3}]", "0"),
+    ("GraphReciprocity[{{1,2},{3,4}}]", "1"),
+    (
+      "GraphUnion[{1->2,2->3},{4<->5}]",
+      "Graph[{1, 2, 3, 4, 5}, {DirectedEdge[1, 2], DirectedEdge[2, 3], UndirectedEdge[4, 5]}]",
+    ),
+    (
+      "GraphUnion[{{1,2},{3,4}},{4<->5}]",
+      "Graph[{1, 2, 3, 4, 5}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4], UndirectedEdge[4, 5]}]",
+    ),
+    (
+      "IncidenceList[{1<->2,2<->3,3<->1},1]",
+      "{UndirectedEdge[1, 2], UndirectedEdge[3, 1]}",
+    ),
+    ("IncidenceList[{1->2,2->3},1]", "{DirectedEdge[1, 2]}"),
+    ("IncidenceList[{{1,2},{3,4}},1]", "{UndirectedEdge[1, 2]}"),
+    (
+      "IndexGraph[{1<->2,2<->3,3<->1}]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "IndexGraph[{1->2,2->3}]",
+      "Graph[{1, 2, 3}, {DirectedEdge[1, 2], DirectedEdge[2, 3]}]",
+    ),
+    (
+      "IndexGraph[{{1,2},{3,4}}]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4]}]",
+    ),
+    ("KCoreComponents[{1<->2,2<->3,3<->1},1]", "{{1, 2, 3}}"),
+    ("KCoreComponents[{1->2,2->3},1]", "{{1, 2, 3}}"),
+    ("KCoreComponents[{{1,2},{3,4}},1]", "{{3, 4}, {1, 2}}"),
+    (
+      "KatzCentrality[{{1,2},{3,4}},0.1]",
+      "{1.1111111111111112, 1.1111111111111112, 1.1111111111111112, 1.1111111111111112}",
+    ),
+    (
+      "LineGraph[{1->2,2->3}]",
+      "Graph[{1, 2}, {DirectedEdge[1, 2]}]",
+    ),
+    ("LineGraph[{{1,2},{3,4}}]", "Graph[{1, 2}, {}]"),
+    (
+      "LocalClusteringCoefficient[{1<->2,2<->3,3<->1}]",
+      "{1, 1, 1}",
+    ),
+    ("LocalClusteringCoefficient[{1->2,2->3}]", "{0, 0, 0}"),
+    ("LocalClusteringCoefficient[{{1,2},{3,4}}]", "{0, 0, 0, 0}"),
+    ("MeanClusteringCoefficient[{1<->2,2<->3,3<->1}]", "1"),
+    ("MeanClusteringCoefficient[{1->2,2->3}]", "0"),
+    ("MeanClusteringCoefficient[{{1,2},{3,4}}]", "0"),
+    ("MeanDegreeConnectivity[{1<->2,2<->3,3<->1}]", "{0, 0, 2}"),
+    ("MeanDegreeConnectivity[{1->2,2->3}]", "{0, 2, 1}"),
+    ("MeanDegreeConnectivity[{{1,2},{3,4}}]", "{0, 1}"),
+    ("MeanGraphDistance[{1<->2,2<->3,3<->1}]", "1"),
+    ("MeanGraphDistance[{1->2,2->3}]", "Infinity"),
+    ("MeanGraphDistance[{{1,2},{3,4}}]", "Infinity"),
+    ("MeanNeighborDegree[{1<->2,2<->3,3<->1}]", "{2, 2, 2}"),
+    ("MeanNeighborDegree[{1->2,2->3}]", "{2, 1, 2}"),
+    ("MeanNeighborDegree[{{1,2},{3,4}}]", "{1, 1, 1, 1}"),
+    (
+      "PageRankCentrality[{1<->2,2<->3,3<->1},0.1]",
+      "{0.3333333333333333, 0.3333333333333333, 0.3333333333333333}",
+    ),
+    (
+      "PageRankCentrality[{{1,2},{3,4}},0.1]",
+      "{0.25, 0.25, 0.25, 0.25}",
+    ),
+    ("RadialityCentrality[{1<->2,2<->3,3<->1}]", "{1., 1., 1.}"),
+    ("RadialityCentrality[{1->2,2->3}]", "{0.75, 0.5, 0.}"),
+    (
+      "RadialityCentrality[{{1,2},{3,4}}]",
+      "{0.3333333333333333, 0.3333333333333333, 0.3333333333333333, 0.3333333333333333}",
+    ),
+    (
+      "ReverseGraph[{1<->2,2<->3,3<->1}]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "ReverseGraph[{{1,2},{3,4}}]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "SimpleGraph[{1<->2,2<->3,3<->1}]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "SimpleGraph[{1->2,2->3}]",
+      "Graph[{1, 2, 3}, {DirectedEdge[1, 2], DirectedEdge[2, 3]}]",
+    ),
+    (
+      "SimpleGraph[{{1,2},{3,4}}]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "Subgraph[{1<->2,2<->3,3<->1},{1,2}]",
+      "Graph[{1, 2}, {UndirectedEdge[1, 2]}]",
+    ),
+    (
+      "Subgraph[{1->2,2->3},{1,2}]",
+      "Graph[{1, 2}, {DirectedEdge[1, 2]}]",
+    ),
+    (
+      "Subgraph[{{1,2},{3,4}},{1,2}]",
+      "Graph[{1, 2}, {UndirectedEdge[1, 2]}]",
+    ),
+    (
+      "TopologicalSort[{1<->2,2<->3,3<->1}]",
+      "TopologicalSort[{1 <-> 2, 2 <-> 3, 3 <-> 1}]",
+    ),
+    ("TopologicalSort[{1->2,2->3}]", "{1, 2, 3}"),
+    (
+      "TopologicalSort[{{1,2},{3,4}}]",
+      "TopologicalSort[{{1, 2}, {3, 4}}]",
+    ),
+    ("TuttePolynomial[{1<->2,2<->3,3<->1},{x,y}]", "x + x^2 + y"),
+    ("TuttePolynomial[{1->2,2->3},{x,y}]", "x^2"),
+    ("TuttePolynomial[{{1,2},{3,4}},{x,y}]", "x^2"),
+    (
+      "UndirectedGraph[{1<->2,2<->3,3<->1}]",
+      "Graph[{1, 2, 3}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "UndirectedGraph[{{1,2},{3,4}}]",
+      "Graph[{1, 2, 3, 4}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4]}]",
+    ),
+    (
+      "VertexAdd[{1<->2,2<->3,3<->1},9]",
+      "Graph[{1, 2, 3, 9}, {UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 1]}]",
+    ),
+    (
+      "VertexAdd[{1->2,2->3},9]",
+      "Graph[{1, 2, 3, 9}, {DirectedEdge[1, 2], DirectedEdge[2, 3]}]",
+    ),
+    (
+      "VertexAdd[{{1,2},{3,4}},9]",
+      "Graph[{1, 2, 3, 4, 9}, {UndirectedEdge[1, 2], UndirectedEdge[3, 4]}]",
+    ),
+    ("VertexConnectivity[{1<->2,2<->3,3<->1}]", "2"),
+    ("VertexConnectivity[{1->2,2->3}]", "0"),
+    ("VertexConnectivity[{{1,2},{3,4}}]", "0"),
+    ("VertexCount[{1<->2,2<->3,3<->1}]", "3"),
+    ("VertexCount[{1->2,2->3}]", "3"),
+    ("VertexCount[{{1,2},{3,4}}]", "4"),
+    ("VertexDegree[{1<->2,2<->3,3<->1}]", "{2, 2, 2}"),
+    ("VertexDegree[{1->2,2->3}]", "{1, 2, 1}"),
+    ("VertexDegree[{{1,2},{3,4}}]", "{1, 1, 1, 1}"),
+    (
+      "VertexDelete[{1<->2,2<->3,3<->1},1]",
+      "Graph[{2, 3}, {UndirectedEdge[2, 3]}]",
+    ),
+    (
+      "VertexDelete[{1->2,2->3},1]",
+      "Graph[{2, 3}, {DirectedEdge[2, 3]}]",
+    ),
+    (
+      "VertexDelete[{{1,2},{3,4}},1]",
+      "Graph[{2, 3, 4}, {UndirectedEdge[3, 4]}]",
+    ),
+    ("VertexInDegree[{1<->2,2<->3,3<->1}]", "{2, 2, 2}"),
+    ("VertexInDegree[{1->2,2->3}]", "{0, 1, 1}"),
+    ("VertexInDegree[{{1,2},{3,4}}]", "{1, 1, 1, 1}"),
+    ("VertexList[{1<->2,2<->3,3<->1}]", "{1, 2, 3}"),
+    ("VertexList[{1->2,2->3}]", "{1, 2, 3}"),
+    ("VertexList[{{1,2},{3,4}}]", "{1, 2, 3, 4}"),
+    ("VertexOutDegree[{1<->2,2<->3,3<->1}]", "{2, 2, 2}"),
+    ("VertexOutDegree[{1->2,2->3}]", "{1, 1, 0}"),
+    ("VertexOutDegree[{{1,2},{3,4}}]", "{1, 1, 1, 1}"),
+    (
+      "WeaklyConnectedComponents[{1<->2,2<->3,3<->1}]",
+      "{{1, 2, 3}}",
+    ),
+    ("EdgeIndex[{1->2,2->3},1->2]", "1"),
+    ("VertexIndex[{a->b,b->c},c]", "3"),
+    (
+      "FindShortestTour[{{1,2},{3,4},{5,1}}]",
+      "{2*Sqrt[2] + Sqrt[13] + Sqrt[17], {1, 3, 2, 1}}",
+    ),
+    (
+      "GraphUnion[{1->2},{2->3},{3->4}]",
+      "Graph[{1, 2, 3, 4}, {DirectedEdge[1, 2], DirectedEdge[2, 3], DirectedEdge[3, 4]}]",
+    ),
+    ("GraphAssortativity[{1<->2,2<->3,3<->4}]", "-1/2"),
+    ("FindClique[{1<->2,2<->3,3<->1,3<->4},2]", "{{3, 4}}"),
+    ("GraphLinkEfficiency[{1<->2,2<->3,3<->4}]", "4/9"),
+    ("VertexList[Graph[{{1,2},{3,4}}]]", "{1, 2, 3, 4}"),
+    (
+      "EdgeList[Graph[{{1,2},{3,4}}]]",
+      "{UndirectedEdge[1, 2], UndirectedEdge[3, 4]}",
+    ),
+    ("EdgeList[{{1,2}}]", "{UndirectedEdge[1, 2]}"),
+    ("VertexCount[{1->2,3<->4}]", "4"),
+    (
+      "VertexCount[{{1->2},{3,4}}]",
+      "VertexCount[{{1 -> 2}, {3, 4}}]",
+    ),
+    (
+      "VertexCount[{{1->2,\"a\"}}]",
+      "VertexCount[{{1 -> 2, \"a\"}}]",
+    ),
+    (
+      "VertexCount[{{1->2,\"a\"},{2->3,\"b\"}}]",
+      "VertexCount[{{1 -> 2, \"a\"}, {2 -> 3, \"b\"}}]",
+    ),
+    ("VertexCount[{}]", "0"),
+    ("GraphDensity[{Labeled[1->2,\"a\"]}]", "1/2"),
+    ("VertexCount[{Labeled[1->2,\"a\"]}]", "2"),
+    ("VertexCount[{DirectedEdge[1,2]}]", "2"),
+    ("VertexCount[{1->2,1->2}]", "2"),
+    ("EdgeCount[{1->2,1->2}]", "2"),
+    ("EdgeCount[{{1,2},{1,2}}]", "2"),
+  ]);
+}
+
+#[test]
+fn directed_graphs() {
+  check(&[
+    (
+      "EdgeList[GraphComplement[Graph[{1->2,2->3}]]]",
+      "{DirectedEdge[1, 3], DirectedEdge[2, 1], DirectedEdge[3, 1], DirectedEdge[3, 2]}",
+    ),
+    (
+      "VertexList[GraphComplement[Graph[{1->2,2->3}]]]",
+      "{1, 2, 3}",
+    ),
+    (
+      "EdgeList[GraphPower[Graph[{1->2,2->3}],2]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[LineGraph[Graph[{1->2,2->3}]]]",
+      "{DirectedEdge[1, 2]}",
+    ),
+    ("VertexList[LineGraph[Graph[{1->2,2->3}]]]", "{1, 2}"),
+    ("FindClique[Graph[{1->2,2->3}]]", "{{1}}"),
+    ("KCoreComponents[Graph[{1->2,2->3}],1]", "{{1, 2, 3}}"),
+    ("KCoreComponents[Graph[{1->2,2->3}],2]", "{}"),
+    ("KCoreComponents[Graph[{1->2,2->3}],1,\"In\"]", "{}"),
+    ("KCoreComponents[Graph[{1->2,2->3}],1,\"Out\"]", "{}"),
+    ("GraphAssortativity[Graph[{1->2,2->3}]]", "0"),
+    ("GraphDensity[Graph[{1->2,2->3}]]", "1/3"),
+    ("FindPostmanTour[Graph[{1->2,2->3}]]", "{}"),
+    ("GraphLinkEfficiency[Graph[{1->2,2->3}]]", "-Infinity"),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->3}],Graph[{1<->2}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->3}],Graph[{1->2}]]]",
+      "{DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{1->2,2->3}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{1->2,2->3}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 1], DirectedEdge[2, 3], UndirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphComplement[Graph[{1->2,2->3,3->1}]]]",
+      "{DirectedEdge[1, 3], DirectedEdge[2, 1], DirectedEdge[3, 2]}",
+    ),
+    (
+      "VertexList[GraphComplement[Graph[{1->2,2->3,3->1}]]]",
+      "{1, 2, 3}",
+    ),
+    (
+      "EdgeList[GraphPower[Graph[{1->2,2->3,3->1}],2]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 1], DirectedEdge[2, 3], DirectedEdge[3, 1], DirectedEdge[3, 2]}",
+    ),
+    (
+      "EdgeList[LineGraph[Graph[{1->2,2->3,3->1}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 3], DirectedEdge[3, 1]}",
+    ),
+    (
+      "VertexList[LineGraph[Graph[{1->2,2->3,3->1}]]]",
+      "{1, 2, 3}",
+    ),
+    ("FindClique[Graph[{1->2,2->3,3->1}]]", "{{1}}"),
+    ("KCoreComponents[Graph[{1->2,2->3,3->1}],1]", "{{1, 2, 3}}"),
+    ("KCoreComponents[Graph[{1->2,2->3,3->1}],2]", "{{1, 2, 3}}"),
+    (
+      "KCoreComponents[Graph[{1->2,2->3,3->1}],1,\"In\"]",
+      "{{1, 2, 3}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,2->3,3->1}],1,\"Out\"]",
+      "{{1, 2, 3}}",
+    ),
+    ("GraphAssortativity[Graph[{1->2,2->3,3->1}]]", "0"),
+    ("GraphDensity[Graph[{1->2,2->3,3->1}]]", "1/2"),
+    (
+      "FindPostmanTour[Graph[{1->2,2->3,3->1}]]",
+      "{{DirectedEdge[1, 2], DirectedEdge[2, 3], DirectedEdge[3, 1]}}",
+    ),
+    ("GraphLinkEfficiency[Graph[{1->2,2->3,3->1}]]", "1/2"),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->3,3->1}],Graph[{1<->2}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 3], DirectedEdge[3, 1]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->3,3->1}],Graph[{1->2}]]]",
+      "{DirectedEdge[2, 3], DirectedEdge[3, 1]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{1->2,2->3,3->1}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{1->2,2->3,3->1}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 1], DirectedEdge[2, 3], DirectedEdge[3, 1], UndirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphComplement[Graph[{1->2,2->1,2->3}]]]",
+      "{DirectedEdge[1, 3], DirectedEdge[3, 1], DirectedEdge[3, 2]}",
+    ),
+    (
+      "VertexList[GraphComplement[Graph[{1->2,2->1,2->3}]]]",
+      "{1, 2, 3}",
+    ),
+    (
+      "EdgeList[GraphPower[Graph[{1->2,2->1,2->3}],2]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 1], DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[LineGraph[Graph[{1->2,2->1,2->3}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 1]}",
+    ),
+    (
+      "VertexList[LineGraph[Graph[{1->2,2->1,2->3}]]]",
+      "{1, 2, 3}",
+    ),
+    ("FindClique[Graph[{1->2,2->1,2->3}]]", "{{1, 2}}"),
+    ("KCoreComponents[Graph[{1->2,2->1,2->3}],1]", "{{1, 2, 3}}"),
+    ("KCoreComponents[Graph[{1->2,2->1,2->3}],2]", "{}"),
+    (
+      "KCoreComponents[Graph[{1->2,2->1,2->3}],1,\"In\"]",
+      "{{1, 2, 3}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,2->1,2->3}],1,\"Out\"]",
+      "{{1, 2}}",
+    ),
+    (
+      "GraphAssortativity[Graph[{1->2,2->1,2->3}]]",
+      "-1/2*Sqrt[3]",
+    ),
+    ("GraphDensity[Graph[{1->2,2->1,2->3}]]", "1/2"),
+    ("FindPostmanTour[Graph[{1->2,2->1,2->3}]]", "{}"),
+    ("GraphLinkEfficiency[Graph[{1->2,2->1,2->3}]]", "-Infinity"),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->1,2->3}],Graph[{1<->2}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 1], DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->1,2->3}],Graph[{1->2}]]]",
+      "{DirectedEdge[2, 1], DirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{1->2,2->1,2->3}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{1->2,2->1,2->3}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 1], DirectedEdge[2, 3], UndirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphComplement[Graph[{1->2,1->3,1->4,2->3,3->4}]]]",
+      "{DirectedEdge[2, 1], DirectedEdge[2, 4], DirectedEdge[3, 1], DirectedEdge[3, 2], DirectedEdge[4, 1], DirectedEdge[4, 2], DirectedEdge[4, 3]}",
+    ),
+    (
+      "VertexList[GraphComplement[Graph[{1->2,1->3,1->4,2->3,3->4}]]]",
+      "{1, 2, 3, 4}",
+    ),
+    (
+      "EdgeList[GraphPower[Graph[{1->2,1->3,1->4,2->3,3->4}],2]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[1, 4], DirectedEdge[2, 3], DirectedEdge[2, 4], DirectedEdge[3, 4]}",
+    ),
+    (
+      "VertexList[LineGraph[Graph[{1->2,1->3,1->4,2->3,3->4}]]]",
+      "{1, 2, 3, 4, 5}",
+    ),
+    ("FindClique[Graph[{1->2,1->3,1->4,2->3,3->4}]]", "{{1}}"),
+    (
+      "KCoreComponents[Graph[{1->2,1->3,1->4,2->3,3->4}],1]",
+      "{{1, 2, 3, 4}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,1->3,1->4,2->3,3->4}],2]",
+      "{{1, 2, 3, 4}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,1->3,1->4,2->3,3->4}],1,\"In\"]",
+      "{}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,1->3,1->4,2->3,3->4}],1,\"Out\"]",
+      "{}",
+    ),
+    (
+      "GraphAssortativity[Graph[{1->2,1->3,1->4,2->3,3->4}]]",
+      "1/6",
+    ),
+    ("GraphDensity[Graph[{1->2,1->3,1->4,2->3,3->4}]]", "5/12"),
+    ("FindPostmanTour[Graph[{1->2,1->3,1->4,2->3,3->4}]]", "{}"),
+    (
+      "GraphLinkEfficiency[Graph[{1->2,1->3,1->4,2->3,3->4}]]",
+      "-Infinity",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,1->3,1->4,2->3,3->4}],Graph[{1<->2}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[1, 4], DirectedEdge[2, 3], DirectedEdge[3, 4]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,1->3,1->4,2->3,3->4}],Graph[{1->2}]]]",
+      "{DirectedEdge[1, 3], DirectedEdge[1, 4], DirectedEdge[2, 3], DirectedEdge[3, 4]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{1->2,1->3,1->4,2->3,3->4}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{1->2,1->3,1->4,2->3,3->4}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[1, 4], DirectedEdge[2, 1], DirectedEdge[2, 3], DirectedEdge[3, 4], UndirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphComplement[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]]",
+      "{DirectedEdge[a, d], DirectedEdge[b, d], DirectedEdge[d, a], DirectedEdge[d, b], DirectedEdge[d, c]}",
+    ),
+    (
+      "VertexList[GraphComplement[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]]",
+      "{a, b, c, d}",
+    ),
+    (
+      "EdgeList[GraphPower[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],2]]",
+      "{DirectedEdge[a, b], DirectedEdge[a, c], DirectedEdge[a, d], DirectedEdge[b, a], DirectedEdge[b, c], DirectedEdge[b, d], DirectedEdge[c, a], DirectedEdge[c, b], DirectedEdge[c, d]}",
+    ),
+    (
+      "VertexList[LineGraph[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]]",
+      "{1, 2, 3, 4, 5, 6, 7}",
+    ),
+    (
+      "FindClique[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]",
+      "{{a, b, c}}",
+    ),
+    (
+      "KCoreComponents[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],1]",
+      "{{a, b, c, d}}",
+    ),
+    (
+      "KCoreComponents[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],2]",
+      "{{a, b, c}}",
+    ),
+    (
+      "KCoreComponents[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],1,\"In\"]",
+      "{{a, b, c, d}}",
+    ),
+    (
+      "KCoreComponents[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],1,\"Out\"]",
+      "{{a, b, c}}",
+    ),
+    (
+      "GraphAssortativity[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]",
+      "-1/3*Sqrt[7/2]",
+    ),
+    (
+      "GraphDensity[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]",
+      "7/12",
+    ),
+    (
+      "FindPostmanTour[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]",
+      "{}",
+    ),
+    (
+      "GraphLinkEfficiency[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}]]",
+      "-Infinity",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],Graph[{1<->2}]]]",
+      "{DirectedEdge[a, b], DirectedEdge[a, c], DirectedEdge[b, a], DirectedEdge[b, c], DirectedEdge[c, a], DirectedEdge[c, b], DirectedEdge[c, d]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],Graph[{1->2}]]]",
+      "{DirectedEdge[a, b], DirectedEdge[a, c], DirectedEdge[b, a], DirectedEdge[b, c], DirectedEdge[c, a], DirectedEdge[c, b], DirectedEdge[c, d]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{a->b,b->a,b->c,c->b,a->c,c->a,c->d}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[2, 1], DirectedEdge[a, b], DirectedEdge[a, c], DirectedEdge[b, a], DirectedEdge[b, c], DirectedEdge[c, a], DirectedEdge[c, b], DirectedEdge[c, d], UndirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphComplement[Graph[{1->1,1->2}]]]",
+      "{DirectedEdge[2, 1]}",
+    ),
+    ("VertexList[GraphComplement[Graph[{1->1,1->2}]]]", "{1, 2}"),
+    (
+      "EdgeList[GraphPower[Graph[{1->1,1->2}],2]]",
+      "{DirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[LineGraph[Graph[{1->1,1->2}]]]",
+      "{DirectedEdge[1, 2]}",
+    ),
+    ("VertexList[LineGraph[Graph[{1->1,1->2}]]]", "{1, 2}"),
+    ("FindClique[Graph[{1->1,1->2}]]", "{{1}}"),
+    ("KCoreComponents[Graph[{1->1,1->2}],1]", "{{1, 2}}"),
+    ("KCoreComponents[Graph[{1->1,1->2}],2]", "{}"),
+    ("KCoreComponents[Graph[{1->1,1->2}],1,\"In\"]", "{}"),
+    ("KCoreComponents[Graph[{1->1,1->2}],1,\"Out\"]", "{}"),
+    ("GraphAssortativity[Graph[{1->1,1->2}]]", "0"),
+    ("GraphDensity[Graph[{1->1,1->2}]]", "1/2"),
+    ("FindPostmanTour[Graph[{1->1,1->2}]]", "{}"),
+    ("GraphLinkEfficiency[Graph[{1->1,1->2}]]", "-Infinity"),
+    (
+      "EdgeList[GraphDifference[Graph[{1->1,1->2}],Graph[{1<->2}]]]",
+      "{DirectedEdge[1, 1], DirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->1,1->2}],Graph[{1->2}]]]",
+      "{DirectedEdge[1, 1]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{1->1,1->2}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{1->1,1->2}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[1, 1], DirectedEdge[1, 2], DirectedEdge[2, 1], UndirectedEdge[1, 2]}",
+    ),
+    (
+      "EdgeList[GraphComplement[Graph[{1->2,2->3,3->4,4->1,1->3}]]]",
+      "{DirectedEdge[1, 4], DirectedEdge[2, 1], DirectedEdge[2, 4], DirectedEdge[3, 1], DirectedEdge[3, 2], DirectedEdge[4, 2], DirectedEdge[4, 3]}",
+    ),
+    (
+      "VertexList[GraphComplement[Graph[{1->2,2->3,3->4,4->1,1->3}]]]",
+      "{1, 2, 3, 4}",
+    ),
+    (
+      "EdgeList[GraphPower[Graph[{1->2,2->3,3->4,4->1,1->3}],2]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[1, 4], DirectedEdge[2, 3], DirectedEdge[2, 4], DirectedEdge[3, 1], DirectedEdge[3, 4], DirectedEdge[4, 1], DirectedEdge[4, 2], DirectedEdge[4, 3]}",
+    ),
+    (
+      "EdgeList[LineGraph[Graph[{1->2,2->3,3->4,4->1,1->3}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[2, 3], DirectedEdge[3, 4], DirectedEdge[4, 1], DirectedEdge[4, 5], DirectedEdge[5, 3]}",
+    ),
+    (
+      "VertexList[LineGraph[Graph[{1->2,2->3,3->4,4->1,1->3}]]]",
+      "{1, 2, 3, 4, 5}",
+    ),
+    ("FindClique[Graph[{1->2,2->3,3->4,4->1,1->3}]]", "{{1}}"),
+    (
+      "KCoreComponents[Graph[{1->2,2->3,3->4,4->1,1->3}],1]",
+      "{{1, 2, 3, 4}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,2->3,3->4,4->1,1->3}],2]",
+      "{{1, 2, 3, 4}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,2->3,3->4,4->1,1->3}],1,\"In\"]",
+      "{{1, 2, 3, 4}}",
+    ),
+    (
+      "KCoreComponents[Graph[{1->2,2->3,3->4,4->1,1->3}],1,\"Out\"]",
+      "{{1, 2, 3, 4}}",
+    ),
+    (
+      "GraphAssortativity[Graph[{1->2,2->3,3->4,4->1,1->3}]]",
+      "-(1/Sqrt[6])",
+    ),
+    ("GraphDensity[Graph[{1->2,2->3,3->4,4->1,1->3}]]", "5/12"),
+    (
+      "GraphLinkEfficiency[Graph[{1->2,2->3,3->4,4->1,1->3}]]",
+      "13/20",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->3,3->4,4->1,1->3}],Graph[{1<->2}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 3], DirectedEdge[3, 4], DirectedEdge[4, 1]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1->2,2->3,3->4,4->1,1->3}],Graph[{1->2}]]]",
+      "{DirectedEdge[1, 3], DirectedEdge[2, 3], DirectedEdge[3, 4], DirectedEdge[4, 1]}",
+    ),
+    (
+      "EdgeList[GraphIntersection[Graph[{1->2,2->3,3->4,4->1,1->3}],Graph[{1<->2}]]]",
+      "{}",
+    ),
+    (
+      "EdgeList[GraphUnion[Graph[{1->2,2->3,3->4,4->1,1->3}],Graph[{1<->2,2->1}]]]",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 1], DirectedEdge[2, 3], DirectedEdge[3, 4], DirectedEdge[4, 1], UndirectedEdge[1, 2]}",
+    ),
+    ("GraphDensity[Graph[{Labeled[1->2,\"a\"]}]]", "1/2"),
+    ("GraphDensity[Graph[{Labeled[1<->2,\"a\"],2<->3}]]", "2/3"),
+    (
+      "EdgeList[GraphDifference[Graph[{1<->2,2<->3}],Graph[{1->2}]]]",
+      "{UndirectedEdge[1, 2], UndirectedEdge[2, 3]}",
+    ),
+    (
+      "EdgeList[GraphDifference[Graph[{1<->2,2<->3}],Graph[{2<->1}]]]",
+      "{UndirectedEdge[2, 3]}",
+    ),
+  ]);
+}
+
+#[test]
+fn small_argument_edge_cases() {
+  check(&[
+    ("CountDistinctBy[<|\"a\"->1|>,0]", "1"),
+    ("CountDistinctBy[<|\"a\"->1,\"b\"->-1,\"c\"->2|>,Abs]", "2"),
+    ("CountDistinctBy[{1,-1,2},Abs]", "2"),
+    ("CountDistinctBy[{},f]", "0"),
+    ("CountDistinctBy[<||>,f]", "0"),
+    ("CountDistinctBy[g[1,2,1],f]", "2"),
+    ("CountDistinct[<|\"a\"->1,\"b\"->1|>]", "1"),
+    ("Total[-3,{{}}]", "-3"),
+    ("Total[x,{5}]", "Total[x, {5}]"),
+    ("Total[{1,2},{{}}]", "3"),
+    ("StringExtract[{},1]", "{}"),
+    ("RegionIntersection[x,x]", "RegionIntersection[x, x]"),
+    (
+      "MusicTimeSignature[3,3]",
+      "MusicTimeSignature[<|\"Numerator\" -> 3, \"Denominator\" -> 3|>]",
+    ),
+    ("MusicScale[]", "MusicScale[<||>]"),
+    ("NSolve[{a,b}]", "{{a -> 0., b -> 0.}}"),
+    ("Precedence[Plus]", "310."),
+    ("Precedence[f]", "670."),
+    ("Precedence[1]", "1000."),
+    ("Precedence[\"Plus\"]", "1000."),
+    ("BitGet[x,1,2]", "BitGet[x, 1, 2]"),
+    ("BitSet[x,1,2]", "BitSet[x, 1, 2]"),
+    ("BitGet[x]", "BitGet[x]"),
+    ("AbelianGroup[{1}]", "CyclicGroup[1]"),
+    ("AbelianGroup[{2,3}]", "AbelianGroup[{2, 3}]"),
+    ("AbelianGroup[{x}]", "AbelianGroup[{x}]"),
+    ("GroupOrder[AbelianGroup[{}]]", "1"),
+    ("CompatibleUnitQ[x->1,{}]", "False"),
+    ("CompatibleUnitQ[\"Meters\",{}]", "True"),
+    ("CompatibleUnitQ[1,2]", "True"),
+    ("CompatibleUnitQ[x,y]", "False"),
+    ("CompatibleUnitQ[\"Meters\"]", "True"),
+    ("CompatibleUnitQ[x->1,x->1]", "False"),
+    ("CompatibleUnitQ[Quantity[1,\"Meters\"],\"Feet\"]", "True"),
+    ("CompatibleUnitQ[Quantity[1,\"Meters\"],1]", "False"),
+    ("CompatibleUnitQ[1,1]", "True"),
+    ("GraphDensity[{1<->2,2<->3}]", "2/3"),
+    ("Hyperplane[{1,\"b\"}]", "Hyperplane[{1, \"b\"}, 0]"),
+    ("Hyperplane[{1,2}]", "Hyperplane[{1, 2}, 0]"),
+    ("Hyperplane[{1,2},3]", "Hyperplane[{1, 2}, 3]"),
+    ("Hyperplane[{1,2},{3,4}]", "Hyperplane[{1, 2}, {3, 4}]"),
+    ("Hyperplane[x]", "Hyperplane[x]"),
+    ("Hyperplane[{}]", "Hyperplane[{}]"),
+    ("SymmetricDifference[]", "{}"),
+    ("SymmetricDifference[{1,2}]", "{1, 2}"),
+    ("SymmetricDifference[{2,1,1}]", "{1, 2}"),
+    ("SymmetricDifference[f[1],f[2]]", "f[1, 2]"),
+    ("UniqueElements[1/2]", "UniqueElements[1/2]"),
+    ("UniqueElements[x]", "UniqueElements[x]"),
+    ("UniqueElements[{{1,2},{2,3}}]", "{{1}, {3}}"),
+    ("UniqueElements[f[1,2]]", "UniqueElements[f[1, 2]]"),
+    ("UniqueElements[3]", "UniqueElements[3]"),
+    ("UniqueElements[\"a\"]", "UniqueElements[\"a\"]"),
+    ("UniqueElements[2.5]", "UniqueElements[2.5]"),
+    ("UniqueElements[I]", "UniqueElements[I]"),
+    (
+      "NextPrime[<|\"a\"->1|>,-1]",
+      "NextPrime[<|\"a\" -> 1|>, -1]",
+    ),
+    ("NextPrime[<|\"a\"->1|>]", "NextPrime[<|\"a\" -> 1|>]"),
+    ("NextPrime[{1,2},-1]", "{-2, -2}"),
+    ("NextPrime[10,{1,-1}]", "{11, 7}"),
+    ("(x->1);;2", "(x -> 1) ;; 2"),
+    ("2;;(x->1)", "2 ;; (x -> 1)"),
+    ("Span[a&&b,c||d]", "(a && b) ;; (c || d)"),
+    ("Span[f&,1]", "(f & ) ;; 1"),
+    ("Lookup[{{a->1},{a->2}},a]", "{1, 2}"),
+    ("Lookup[{x,y},a]", "Lookup[{x, y}, a]"),
+    ("Lookup[5,a]", "Lookup[5, a]"),
+    (
+      "ToeplitzMatrix[x->1,{1,2,3}]",
+      "ToeplitzMatrix[x -> 1, {1, 2, 3}]",
+    ),
+    ("ToeplitzMatrix[x->1]", "ToeplitzMatrix[x -> 1]"),
+    ("ToeplitzMatrix[x,{1,2}]", "ToeplitzMatrix[x, {1, 2}]"),
+    ("ToeplitzMatrix[{1,2},x]", "ToeplitzMatrix[{1, 2}, x]"),
+    (
+      "HankelMatrix[x->1,{1,2,3}]",
+      "HankelMatrix[x -> 1, {1, 2, 3}]",
+    ),
+    ("MusicScale[<||>]", "MusicScale[<||>]"),
+    ("MusicTimeSignature[]", "MusicTimeSignature[<||>]"),
+    (
+      "MusicTimeSignature[\"4/4\"]",
+      "MusicTimeSignature[<|\"Numerator\" -> 4, \"Denominator\" -> 4|>]",
+    ),
+    (
+      "MusicTimeSignature[{3,4}]",
+      "MusicTimeSignature[<|\"Numerator\" -> 3, \"Denominator\" -> 4|>]",
+    ),
+    (
+      "MusicTimeSignature[4]",
+      "MusicTimeSignature[<|\"Numerator\" -> 4|>]",
+    ),
+    ("RegionIntersection[x]", "RegionIntersection[x]"),
+    ("RegionUnion[x]", "RegionUnion[x]"),
+    ("Cases[{1,2},_,{{}}]", "{1, 2}"),
+    ("Position[{1,2},_,{{}}]", "{{0}, {1}, {2}, {}}"),
+    ("Map[f,{1,2},{{}}]", "{f[1], f[2]}"),
+    ("Count[{1,2},_,{{}}]", "2"),
+    ("Apply[f,{{1},{2}},{{}}]", "f[{1}, {2}]"),
+    ("Total[{1,2},{{},{}}]", "3"),
+    ("ToeplitzMatrix[x]", "ToeplitzMatrix[x]"),
+    (
+      "ToeplitzMatrix[5]",
+      "{{1, 2, 3, 4, 5}, {2, 1, 2, 3, 4}, {3, 2, 1, 2, 3}, {4, 3, 2, 1, 2}, {5, 4, 3, 2, 1}}",
+    ),
+    (
+      "ToeplitzMatrix[\"a\",{1,2}]",
+      "ToeplitzMatrix[\"a\", {1, 2}]",
+    ),
+    ("ToeplitzMatrix[f[1],{1,2}]", "ToeplitzMatrix[f[1], {1, 2}]"),
+    ("HankelMatrix[x]", "HankelMatrix[x]"),
+    ("HankelMatrix[{1,2},x]", "HankelMatrix[{1, 2}, x]"),
+    ("OwnValues[\"Plus\"]", "{}"),
+    ("Lookup[\"x\",a]", "Lookup[\"x\", a]"),
+    ("Lookup[{\"x\"},a]", "Lookup[{\"x\"}, a]"),
+    ("Lookup[{x,1},a]", "Lookup[{x, 1}, a]"),
+    ("UniqueElements[{{1}}]", "{{1}}"),
+    ("UniqueElements[{}]", "{}"),
+    ("UniqueElements[\"abc\",f]", "UniqueElements[\"abc\", f]"),
+    ("CompatibleUnitQ[1,\"Meters\"]", "False"),
+    ("CompatibleUnitQ[x,x]", "False"),
+    ("CompatibleUnitQ[f[1],f[1]]", "False"),
+    ("CompatibleUnitQ[f[1]]", "False"),
+    ("CompatibleUnitQ[x->1]", "False"),
+    ("CompatibleUnitQ[{}]", "True"),
+    ("CompatibleUnitQ[]", "True"),
+    ("CompatibleUnitQ[{x}]", "False"),
+    ("CompatibleUnitQ[\"Meters\",x]", "False"),
+    ("CompatibleUnitQ[2.5]", "True"),
+    ("CompatibleUnitQ[a+b,a+b]", "False"),
+    ("CompatibleUnitQ[\"Meters\"^2,\"Feet\"^2]", "True"),
+    ("AbelianGroup[{1,1}]", "AbelianGroup[{1, 1}]"),
+    ("AbelianGroup[{2}]", "CyclicGroup[2]"),
+    ("AbelianGroup[{2,1}]", "AbelianGroup[{2, 1}]"),
+    ("AbelianGroup[{0}]", "CyclicGroup[0]"),
+    ("AbelianGroup[2]", "AbelianGroup[2]"),
+    ("AbelianGroup[{1,2,1}]", "AbelianGroup[{1, 2, 1}]"),
+    ("Total[5]", "5"),
+    ("Total[5,1]", "5"),
+    (
+      "MusicTimeSignature[3,8]",
+      "MusicTimeSignature[<|\"Numerator\" -> 3, \"Denominator\" -> 8|>]",
+    ),
+    (
+      "MusicTimeSignature[\"3/8\"]",
+      "MusicTimeSignature[<|\"Numerator\" -> 3, \"Denominator\" -> 8|>]",
+    ),
+    ("MusicTimeSignature[{3}]", "MusicTimeSignature[{3}]"),
+    ("MusicTimeSignature[{}]", "MusicTimeSignature[<||>]"),
+    (
+      "MusicTimeSignature[{1,2,3},4]",
+      "MusicTimeSignature[{1, 2, 3}, 4]",
+    ),
+    ("MusicTimeSignature[1/2,4]", "MusicTimeSignature[1/2, 4]"),
+    ("MusicTimeSignature[3,1/2]", "MusicTimeSignature[3, 1/2]"),
+    ("MusicTimeSignature[3/4]", "MusicTimeSignature[3/4]"),
+    (
+      "MusicTimeSignature[{3,2},4]",
+      "MusicTimeSignature[{3, 2}, 4]",
+    ),
+    (
+      "MusicTimeSignature[<|\"Numerator\"->3|>]",
+      "MusicTimeSignature[<|\"Numerator\" -> 3|>]",
+    ),
+    ("Hyperplane[{1,2}]//RegionQ", "True"),
+    ("Hyperplane[{x,y}]", "Hyperplane[{x, y}, 0]"),
+    ("Hyperplane[{0,0}]", "Hyperplane[{0, 0}]"),
+    ("HalfSpace[{1,2}]", "HalfSpace[{1, 2}, 0]"),
+    ("HalfPlane[{1,2}]", "HalfPlane[{1, 2}]"),
+    ("StringExtract[{},2]", "{}"),
+  ]);
+}
+
+#[test]
+fn messages_for_small_argument_errors() {
+  check_messages(&[
+    (
+      "VertexEccentricity[{1<->2,2<->3,3<->1}]",
+      "VertexEccentricity::argr: VertexEccentricity called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "VertexEccentricity[{1->2,2->3}]",
+      "VertexEccentricity::argr: VertexEccentricity called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "VertexIndex[{1<->2,2<->3,3<->1}]",
+      "VertexIndex::argr: VertexIndex called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "VertexIndex[{1->2,2->3}]",
+      "VertexIndex::argr: VertexIndex called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "VertexReplace[{1<->2,2<->3,3<->1}]",
+      "VertexReplace::argmu: VertexReplace called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "VertexReplace[{1->2,2->3}]",
+      "VertexReplace::argmu: VertexReplace called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "FindClique[{x,y}]",
+      "FindClique::graph: A graph object is expected at position 1 in FindClique[{x, y}].",
+    ),
+    (
+      "DirectedGraph[{{0,1},{1,0}}]",
+      "DirectedGraph::graph: A graph object is expected at position 1 in DirectedGraph[{{0, 1}, {1, 0}}].",
+    ),
+    (
+      "UndirectedGraph[{{0,1},{1,0}}]",
+      "UndirectedGraph::graph: A graph object is expected at position 1 in UndirectedGraph[{{0, 1}, {1, 0}}].",
+    ),
+    (
+      "EdgeList[{{1,2},{3,4},{5,6,7}}]",
+      "EdgeList::graph: A graph object is expected at position 1 in EdgeList[{{1, 2}, {3, 4}, {5, 6, 7}}].",
+    ),
+    (
+      "VertexCount[{{a,b}}]",
+      "VertexCount::graph: A graph object is expected at position 1 in VertexCount[{{a, b}}].",
+    ),
+    (
+      "VertexCount[{1,2}]",
+      "VertexCount::graph: A graph object is expected at position 1 in VertexCount[{1, 2}].",
+    ),
+    (
+      "GraphDensity[{x,y}]",
+      "GraphDensity::graph: A graph object is expected at position 1 in GraphDensity[{x, y}].",
+    ),
+    (
+      "GraphDensity[{1->2,x}]",
+      "GraphDensity::graph: A graph object is expected at position 1 in GraphDensity[{1 -> 2, x}].",
+    ),
+    (
+      "CountDistinctBy[5,f]",
+      "CountDistinctBy::normal: Nonatomic expression expected at position 1 in CountDistinctBy[5, f].",
+    ),
+    (
+      "CountDistinct[5]",
+      "CountDistinct::normal: Nonatomic expression expected at position 1 in CountDistinct[5].",
+    ),
+    (
+      "Total[3,\"a\"]",
+      "Total::level: Level specification a is not of the form n, {n} or {m, n}.",
+    ),
+    (
+      "StringExtract[{},{{1,2},{3,4}}]",
+      "StringExtract::patt: {{1, 2}, {3, 4}} is not a valid extraction specification.",
+    ),
+    (
+      "StringExtract[{},x]",
+      "StringExtract::patt: x is not a valid extraction specification.",
+    ),
+    (
+      "RegionIntersection[x->1,x->1]",
+      "RegionIntersection::reg: x -> 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionIntersection[1,2]",
+      "RegionIntersection::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionUnion[x->1,x->1]",
+      "RegionUnion::reg: x -> 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionUnion[1,2]",
+      "RegionUnion::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "MusicTimeSignature[-3,3]",
+      "MusicTimeSignature::pvinv2: -3 is not a valid value for the \"Numerator\" property.",
+    ),
+    (
+      "MusicTimeSignature[3,-4]",
+      "MusicTimeSignature::pvinv2: -4 is not a valid value for the \"Denominator\" property.",
+    ),
+    (
+      "Solve[{{}},\"abc\"]",
+      "Solve::ivar: abc is not a valid variable.",
+    ),
+    (
+      "OwnValues[\"abc\",Infinity]",
+      "OwnValues::sym: Argument abc at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "OwnValues[\"abc\"]",
+      "OwnValues::sym: Argument abc at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "DownValues[\"abc\",1]",
+      "DownValues::sym: Argument abc at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "OwnValues[x,1]",
+      "OwnValues::nonopt: Options expected (instead of 1) beyond position 1 in OwnValues[x, 1]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "OwnValues[1,2]",
+      "OwnValues::sym: Argument 1 at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "GraphDensity[{1,2}]",
+      "GraphDensity::graph: A graph object is expected at position 1 in GraphDensity[{1, 2}].",
+    ),
+    (
+      "SymmetricDifference[x]",
+      "SymmetricDifference::notnorm: Argument x must be a nonatomic expression.",
+    ),
+    (
+      "UniqueElements[{1,2}]",
+      "UniqueElements::notnorm: Argument 1 must be a nonatomic expression.",
+    ),
+    (
+      "TsallisQGaussianDistribution[]",
+      "TsallisQGaussianDistribution::argrx: TsallisQGaussianDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "TsallisQGaussianDistribution[1,2]",
+      "TsallisQGaussianDistribution::argrx: TsallisQGaussianDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "Lookup[{1,\"b\"},0]",
+      "Lookup::invrl: The argument {1, b} is not a valid Association or a list of rules.",
+    ),
+    (
+      "NumericalSort[\"abc\"]",
+      "NumericalSort::normal: Nonatomic expression expected at position 1 in NumericalSort[abc].",
+    ),
+    (
+      "NumericalSort[5]",
+      "NumericalSort::normal: Nonatomic expression expected at position 1 in NumericalSort[5].",
+    ),
+    (
+      "MusicTimeSignature[\"-4/4\"]",
+      "MusicTimeSignature::args: MusicTimeSignature called with invalid parameters.",
+    ),
+    (
+      "MusicTimeSignature[{-3,4}]",
+      "MusicTimeSignature::pvinv2: {-3, 4} is not a valid value for the \"Numerator\" property.",
+    ),
+    (
+      "MusicTimeSignature[2.5,4]",
+      "MusicTimeSignature::pvinv2: 2.5 is not a valid value for the \"Numerator\" property.",
+    ),
+    (
+      "RegionIntersection[]",
+      "RegionIntersection::argm: RegionIntersection called with 0 arguments; 1 or more arguments are expected.",
+    ),
+    (
+      "RegionUnion[]",
+      "RegionUnion::argm: RegionUnion called with 0 arguments; 1 or more arguments are expected.",
+    ),
+    (
+      "RegionUnion[1]",
+      "RegionUnion::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "Level[{1,2},{{}}]",
+      "Level::level: Level specification {{}} is not of the form n, {n} or {m, n}.",
+    ),
+    (
+      "ToeplitzMatrix[{}]",
+      "ToeplitzMatrix::vector: Argument {} at position 1 is not a nonempty vector.",
+    ),
+    (
+      "ToeplitzMatrix[{},{1}]",
+      "ToeplitzMatrix::vector: Argument {} at position 1 is not a nonempty vector.",
+    ),
+    (
+      "PrimeNu[4,1]",
+      "PrimeNu::nonopt: Options expected (instead of 1) beyond position 2 in PrimeNu[4, 1]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "PrimeOmega[4,1,2]",
+      "PrimeOmega::argt: PrimeOmega called with 3 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "PrimePowerQ[4,1]",
+      "PrimePowerQ::nonopt: Options expected (instead of 1) beyond position 1 in PrimePowerQ. An option must be a rule or a list of rules.",
+    ),
+    (
+      "LiouvilleLambda[4,1]",
+      "LiouvilleLambda::nonopt: Options expected (instead of 1) beyond position 2 in LiouvilleLambda[4, 1]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "MoebiusMu[4,1]",
+      "MoebiusMu::argx: MoebiusMu called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "EulerPhi[4,1]",
+      "EulerPhi::argx: EulerPhi called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "SubValues[\"abc\"]",
+      "SubValues::sym: Argument abc at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "UpValues[\"abc\"]",
+      "UpValues::sym: Argument abc at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "UpValues[1]",
+      "UpValues::sym: Argument 1 at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "OwnValues[1]",
+      "OwnValues::sym: Argument 1 at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "OwnValues[f[x]]",
+      "OwnValues::sym: Argument f[x] at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "DownValues[f[x]]",
+      "DownValues::sym: Argument f[x] at position 1 is expected to be a symbol or the name of an existing symbol.",
+    ),
+    (
+      "Lookup[{1,2},{a,b}]",
+      "Lookup::invrl: The argument {1, 2} is not a valid Association or a list of rules.",
+    ),
+    (
+      "UniqueElements[{{1,2},x}]",
+      "UniqueElements::notnorm: Argument x must be a nonatomic expression.",
+    ),
+    (
+      "UniqueElements[{x}]",
+      "UniqueElements::notnorm: Argument x must be a nonatomic expression.",
+    ),
+    (
+      "TriangularDistribution[1,2,3]",
+      "TriangularDistribution::argt: TriangularDistribution called with 3 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "TriangularDistribution[1,2,3,4]",
+      "TriangularDistribution::argt: TriangularDistribution called with 4 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "BetaDistribution[1]",
+      "BetaDistribution::argr: BetaDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "TsallisQGaussianDistribution[1,2,3,4]",
+      "TsallisQGaussianDistribution::argrx: TsallisQGaussianDistribution called with 4 arguments; 3 arguments are expected.",
+    ),
+    (
+      "JohnsonDistribution[1]",
+      "JohnsonDistribution::argtu: JohnsonDistribution called with 1 argument; 3 or 5 arguments are expected.",
+    ),
+    (
+      "JohnsonDistribution[]",
+      "JohnsonDistribution::argt: JohnsonDistribution called with 0 arguments; 3 or 5 arguments are expected.",
+    ),
+    (
+      "JohnsonDistribution[1,2,3,4]",
+      "JohnsonDistribution::argt: JohnsonDistribution called with 4 arguments; 3 or 5 arguments are expected.",
+    ),
+    (
+      "Total[\"a\",2]",
+      "Total::normal: Nonatomic expression expected at position 1 in Total[a, 2].",
+    ),
+    (
+      "Total[5,2,3]",
+      "Total::nonopt: Options expected (instead of 3) beyond position 2 in Total[5, 2, 3]. An option must be a rule or a list of rules.",
+    ),
+    (
+      "MusicTimeSignature[\"foo\"]",
+      "MusicTimeSignature::args: MusicTimeSignature called with invalid parameters.",
+    ),
+    (
+      "MusicTimeSignature[x]",
+      "MusicTimeSignature::pvinv2: x is not a valid value for the \"Numerator\" property.",
+    ),
+    (
+      "MusicScale[\"Minor\",\"C4\"]",
+      "MusicScale::passc: C4 is not a valid property association.",
+    ),
+    (
+      "StringExtract[\"a\",2.5]",
+      "StringExtract::patt: 2.5 is not a valid extraction specification.",
+    ),
+    (
+      "StringExtract[x,y]",
+      "StringExtract::strse: A string or list of strings is expected at position 1 in StringExtract[x, y].",
+    ),
+    (
+      "StringExtract[{},2->3]",
+      "StringExtract::patt: 2 -> 3 is not a valid extraction specification.",
+    ),
+    (
+      "StringExtract[{1},2]",
+      "StringExtract::strse: A string or list of strings is expected at position 1 in StringExtract[{1}, 2].",
+    ),
+  ]);
+}
+
+#[test]
+fn span_operands_are_bracketed() {
+  check(&[
+    ("Span[a && b, c || d]", "(a && b) ;; (c || d)"),
+    ("Span[x -> 1, 2]", "(x -> 1) ;; 2"),
+    ("Span[a + b, -c, a == b]", "a + b ;; -c ;; (a == b)"),
+    ("Hold[l[[(x -> 1) ;; 2]]]", "Hold[l[[(x -> 1) ;; 2]]]"),
+  ]);
+}
+
+#[test]
+fn lookup_in_a_list_that_is_no_table() {
+  check(&[
+    ("Quiet[Lookup[{<|p -> 1|>, 2}, p] === Hold[1]]", "False"),
+    ("Lookup[{x, y}, p]", "Lookup[{x, y}, p]"),
+    ("Lookup[{<|p -> 1|>, {p -> 2}}, p]", "{1, 2}"),
+  ]);
+  check_messages(&[(
+    "Lookup[{q -> 1, 2}, q]",
+    "Lookup::invrl: The argument {q -> 1, 2} is not a valid Association \
+     or a list of rules.",
+  )]);
+}

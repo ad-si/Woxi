@@ -15873,3 +15873,22 @@ EstimatedDistribution[{1, 1, 2}, LogisticDistribution[a, b]]
 Where the likelihood has no maximum (`CauchyDistribution` on `{1, 1, 2}`,
 `NegativeBinomialDistribution` on underdispersed counts, `StudentT` on data
 within its unit scale) both return an arbitrary point of the search.
+
+## Graph functions of edge lists and digraphs
+
+- `LineGraph` of a digraph numbers the arcs in `EdgeList` order; wolframscript
+  sometimes in an order of its own:
+
+  ```sh
+  wolframscript -code 'EdgeList[LineGraph[{1->2, 1->3, 1->4, 2->3, 3->4}]]'
+  # {1 -> 2, 3 -> 4, 2 -> 4} (woxi: {1 -> 4, 2 -> 5, 4 -> 5})
+  ```
+
+- `FindPostmanTour` of a strongly connected digraph that is not Eulerian stays
+  unevaluated.
+- `FindSpanningTree` and `FindMinimumCostFlow` of a list of pairs read them as
+  edges, wolframscript as points and as a cost matrix.
+- Of components of the same size, wolframscript lists the last first
+  (`ConnectedComponents[{{1, 2}, {3, 4}}]` is `{{3, 4}, {1, 2}}`).
+- Messages about the second argument (`EdgeDelete::inv`) show the graph an edge
+  list makes, not the list.

@@ -2198,7 +2198,17 @@ pub fn compatible_unit_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for a in args {
     collect(a, &mut units);
   }
+  // A symbol or a call that is no unit is compatible with nothing, not
+  // even itself.
+  let is_unit = |u: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(u)
+      || matches!(u, Expr::String(_))
+      || matches!(u, Expr::FunctionCall { name, .. } if name == "IndependentUnit")
+      || temperature_scale(u).is_some()
+      || decompose_unit_expr(u).is_some()
+  };
   let result = match units.split_first() {
+    _ if !units.iter().all(|u| is_unit(u)) => false,
     Some((first, [])) => {
       // A lone unit string must be a known unit.
       !matches!(first, Expr::String(_)) || units_compatible(first, first)

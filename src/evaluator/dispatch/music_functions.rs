@@ -32,7 +32,7 @@ pub(super) fn dispatch_music_functions(
     "MusicChord" if args.len() == 1 || args.len() == 2 => {
       crate::functions::music_ast::music_chord(args).map(Ok)
     }
-    "MusicTimeSignature" if args.len() == 2 => {
+    "MusicTimeSignature" if args.len() <= 2 => {
       crate::functions::music_ast::music_time_signature(args).map(Ok)
     }
     "MusicRest" if args.len() <= 1 => {
