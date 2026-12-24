@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `Text` in `Graphics3D` whose anchor lies outside the box an explicit
+    `PlotRange` displays is no longer drawn, like a `Point` there. Labels
+    raised past the padded range of a plot shown with `Show` disappear,
+    as in Wolfram.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
