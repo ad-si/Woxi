@@ -36834,7 +36834,10 @@ fn mesh_levels_in_kept_range(
   std::array::from_fn(|axis| {
     let (lo, hi) = (lo[axis].max(0.0), hi[axis].min(n[axis]));
     let whole = lo <= 1e-9 && hi >= n[axis] - 1e-9;
-    if !even[axis] || whole || !(hi > lo) {
+    if !even[axis]
+      || whole
+      || hi.partial_cmp(&lo) != Some(std::cmp::Ordering::Greater)
+    {
       return levels[axis].clone();
     }
     levels[axis]
