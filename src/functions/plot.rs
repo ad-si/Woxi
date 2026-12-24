@@ -4771,6 +4771,9 @@ pub(crate) struct PlotOptions {
   /// The plain text of each series' `Tooltip` label (`None` = no tooltip),
   /// shown by a live widget while the pointer rests on the curve.
   pub curve_tooltips: Vec<Option<String>>,
+  /// Points of a list plot that show a `Tooltip` label of their own: per
+  /// series, each such point's coordinates and the plain text of its label.
+  pub point_tooltips: Vec<Vec<PointTooltip>>,
   /// The series each `plot_legends` entry stands for, when that is not
   /// simply the entry's own index (`ListPlot[{a, Legended[b, "l"], c}]`
   /// has one entry, for the second series).
@@ -5282,6 +5285,7 @@ impl Default for PlotOptions {
       max_recursion: 6,
       plot_legends: Vec::new(),
       curve_tooltips: Vec::new(),
+      point_tooltips: Vec::new(),
       legend_series: Vec::new(),
       legend_position: LegendPosition::default(),
       legend_positions: Vec::new(),
@@ -5624,6 +5628,81 @@ pub(crate) fn dash_len(d: f64, reference: f64, px_per_unit: f64) -> f64 {
   len.max(0.5)
 }
 
+/// A plotted point's coordinates and the text its `Tooltip` shows.
+pub(crate) type PointTooltip = ((f64, f64), String);
+
+/// Where the plotting area (`x`, `y`, `width`, `height` on screen) shows a
+/// data point, given the displayed ranges and which axes are logarithmic:
+/// `None` for a point outside the area, and no mapping at all for a range
+/// that cannot be drawn.
+fn data_to_screen(
+  (plot_x0, plot_y0, plot_w, plot_h): (f64, f64, f64, f64),
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+  (log_x, log_y): (bool, bool),
+) -> Option<impl Fn((f64, f64)) -> Option<(f64, f64)>> {
+  let to_axis = |v: f64, log: bool| if log { v.ln() } else { v };
+  let (x_min, x_max) = (to_axis(x_min, log_x), to_axis(x_max, log_x));
+  let (y_min, y_max) = (to_axis(y_min, log_y), to_axis(y_max, log_y));
+  let (xr, yr) = (x_max - x_min, y_max - y_min);
+  if !crate::functions::plot_epilog::span_is_drawable(x_min, x_max)
+    || !crate::functions::plot_epilog::span_is_drawable(y_min, y_max)
+  {
+    return None;
+  }
+  Some(move |(x, y): (f64, f64)| {
+    let px = plot_x0 + (to_axis(x, log_x) - x_min) / xr * plot_w;
+    let py = plot_y0 + (y_max - to_axis(y, log_y)) / yr * plot_h;
+    (px.is_finite()
+      && py.is_finite()
+      && (plot_x0..=plot_x0 + plot_w).contains(&px)
+      && (plot_y0..=plot_y0 + plot_h).contains(&py))
+    .then_some((px, py))
+  })
+}
+
+/// Invisible hover areas over the points that have a `Tooltip` label of
+/// their own, in the form [`render_curve_tooltip_areas`] gives a curve's. A
+/// point on top of the previous one (less than a pixel away) gets none, so
+/// densely sampled data doesn't pile up areas the pointer can't tell apart.
+fn render_point_tooltip_areas(
+  tooltips: &[Vec<PointTooltip>],
+  to_screen: &impl Fn((f64, f64)) -> Option<(f64, f64)>,
+) -> String {
+  use crate::functions::graphics::{TOOLTIP_HIT_ID_PREFIX, hex_encode};
+  let scale = RESOLUTION_SCALE as f64;
+  // The area reaches this far from the point on every side.
+  let pad = 5.0 * scale;
+  let mut out = String::new();
+  for points in tooltips {
+    let mut last: Option<(f64, f64)> = None;
+    for (point, tip) in points {
+      let Some((px, py)) = to_screen(*point) else {
+        continue;
+      };
+      if tip.is_empty()
+        || last.is_some_and(|(lx, ly)| {
+          (px - lx).abs() < scale && (py - ly).abs() < scale
+        })
+      {
+        continue;
+      }
+      last = Some((px, py));
+      out.push_str(&format!(
+        "<g id=\"{TOOLTIP_HIT_ID_PREFIX}{}\"><rect x=\"{:.1}\" y=\"{:.1}\" \
+         width=\"{:.1}\" height=\"{:.1}\" fill=\"#000\" \
+         fill-opacity=\"0.001\"/></g>\n",
+        hex_encode(tip),
+        px - pad,
+        py - pad,
+        2.0 * pad,
+        2.0 * pad
+      ));
+    }
+  }
+  out
+}
+
 /// Invisible hover areas along each curve that has a `Tooltip` label: the
 /// curve's on-screen line cut into short pieces, each a nearly transparent
 /// rectangle (padded around the line) in a group whose id carries the label
@@ -5634,21 +5713,9 @@ pub(crate) fn dash_len(d: f64, reference: f64, px_per_unit: f64) -> f64 {
 fn render_curve_tooltip_areas(
   all_points: &[Vec<(f64, f64)>],
   tooltips: &[Option<String>],
-  (plot_x0, plot_y0, plot_w, plot_h): (f64, f64, f64, f64),
-  (x_min, x_max): (f64, f64),
-  (y_min, y_max): (f64, f64),
-  (log_x, log_y): (bool, bool),
+  to_screen: &impl Fn((f64, f64)) -> Option<(f64, f64)>,
 ) -> String {
   use crate::functions::graphics::{TOOLTIP_HIT_ID_PREFIX, hex_encode};
-  let to_axis = |v: f64, log: bool| if log { v.ln() } else { v };
-  let (x_min, x_max) = (to_axis(x_min, log_x), to_axis(x_max, log_x));
-  let (y_min, y_max) = (to_axis(y_min, log_y), to_axis(y_max, log_y));
-  let (xr, yr) = (x_max - x_min, y_max - y_min);
-  if !crate::functions::plot_epilog::span_is_drawable(x_min, x_max)
-    || !crate::functions::plot_epilog::span_is_drawable(y_min, y_max)
-  {
-    return String::new();
-  }
   let scale = RESOLUTION_SCALE as f64;
   // A piece spans at most this many pixels either way; the area reaches
   // this far past the line on every side.
@@ -5680,20 +5747,14 @@ fn render_curve_tooltip_areas(
       ));
     };
     let mut piece: Vec<(f64, f64)> = Vec::new();
-    for &(x, y) in points {
-      let px = plot_x0 + (to_axis(x, log_x) - x_min) / xr * plot_w;
-      let py = plot_y0 + (y_max - to_axis(y, log_y)) / yr * plot_h;
-      let inside = px.is_finite()
-        && py.is_finite()
-        && (plot_x0..=plot_x0 + plot_w).contains(&px)
-        && (plot_y0..=plot_y0 + plot_h).contains(&py);
-      if !inside {
+    for &point in points {
+      let Some((px, py)) = to_screen(point) else {
         if !piece.is_empty() {
           emit(&piece);
           piece.clear();
         }
         continue;
-      }
+      };
       // A long segment (a straight stretch sampled sparsely) is walked in
       // steps, so no piece has to span more than one short stretch of it.
       let steps = piece.last().map_or(1, |&(lx, ly)| {
@@ -9042,8 +9103,11 @@ fn generate_svg_with_options(
   }
 
   // A `Tooltip`-wrapped curve gets invisible hover areas along its line,
-  // which a live widget (Woxi Studio) shows the label over.
-  if opts.curve_tooltips.iter().any(Option::is_some) {
+  // which a live widget (Woxi Studio) shows the label over; points with a
+  // label of their own get theirs on top.
+  if opts.curve_tooltips.iter().any(Option::is_some)
+    || opts.point_tooltips.iter().any(|points| !points.is_empty())
+  {
     let plot_x0 = margin_left as f64 + y_label_area as f64;
     let plot_y0 = top_margin as f64;
     let plot_w = render_width as f64
@@ -9054,14 +9118,16 @@ fn generate_svg_with_options(
       - top_margin as f64
       - margin_bottom as f64
       - x_label_area as f64;
-    let areas = render_curve_tooltip_areas(
-      all_points,
-      &opts.curve_tooltips,
+    let areas = data_to_screen(
       (plot_x0, plot_y0, plot_w, plot_h),
       (x_min, x_max),
       (y_min, y_max),
       (opts.log_x, opts.log_y),
-    );
+    )
+    .map_or_default(|to_screen| {
+      render_curve_tooltip_areas(all_points, &opts.curve_tooltips, &to_screen)
+        + &render_point_tooltip_areas(&opts.point_tooltips, &to_screen)
+    });
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &areas);
     }

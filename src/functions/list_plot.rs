@@ -2776,6 +2776,20 @@ fn render_panel_layout(
         Some(bars) => vec![bars.clone()],
         None => Vec::new(),
       };
+      opts.curve_tooltips = parsed
+        .opts
+        .curve_tooltips
+        .get(idx)
+        .cloned()
+        .into_iter()
+        .collect();
+      opts.point_tooltips = parsed
+        .opts
+        .point_tooltips
+        .get(idx)
+        .cloned()
+        .into_iter()
+        .collect();
       opts.data_points = match parsed.opts.data_points.get(idx) {
         Some(data) => vec![data.clone()],
         None => Vec::new(),
@@ -2875,6 +2889,133 @@ fn apply_styled_datasets(data: &Expr, opts: &mut PlotOptions) {
         .collect();
     }
     _ => {}
+  }
+}
+
+/// What a `Tooltip` around list-plot data shows.
+#[derive(Clone)]
+enum DataTooltip {
+  /// `Tooltip[data, label]`: the label's plain text.
+  Label(String),
+  /// `Tooltip[data]`: each point's own value.
+  Values,
+}
+
+/// The outermost `Tooltip` in the chain of display wrappers around `expr`.
+fn data_tooltip(expr: &Expr) -> Option<DataTooltip> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name == "Tooltip" && !args.is_empty() {
+    return Some(match args.get(1) {
+      Some(label) => DataTooltip::Label(
+        crate::functions::graphics::tooltip_label_text(label),
+      ),
+      None => DataTooltip::Values,
+    });
+  }
+  // Stops where the wrappers do: at the data itself.
+  if std::ptr::eq(dataset_wrapper_inner(expr), expr) {
+    return None;
+  }
+  data_tooltip(&args[0])
+}
+
+/// A `{time, y}` point of a plot with a date axis, its time in seconds
+/// written as the date it stands for (`Sat 1 Jan 2000`).
+fn with_date_stamp(point: &Expr) -> Option<Expr> {
+  let Expr::List(pair) = point else {
+    return None;
+  };
+  let [time, y] = &pair[..] else {
+    return None;
+  };
+  let seconds = try_eval_to_f64(time)?;
+  let date = evaluate_expr_to_expr(&call(
+    "DateString",
+    vec![Expr::Real(seconds), Expr::String("DateShort".to_string())],
+  ))
+  .ok()?;
+  matches!(date, Expr::String(_))
+    .then(|| Expr::List(vec![date, y.clone()].into()))
+}
+
+/// Record the `Tooltip` wrappers in the (evaluated) data of a list plot,
+/// around the whole data, a dataset or a single point; the innermost one
+/// wins. A label on a joined dataset belongs to its curve, any other label
+/// to each of the points, and a `Tooltip` without a label shows every
+/// point's value as given in the data (`y` or `{x, y}`). `series` are the
+/// parsed points of each dataset and `joined` tells which are connected.
+fn apply_data_tooltips(
+  data: &Expr,
+  series: &[Vec<(f64, f64)>],
+  joined: impl Fn(usize) -> bool,
+  opts: &mut PlotOptions,
+) {
+  let date_axis = opts.date_axis;
+  let whole_tip = data_tooltip(data);
+  let whole = dataset_wrapper_inner(data);
+  let point_count = |e: &Expr| match dataset_wrapper_inner(e) {
+    Expr::List(points) => Some(points.len()),
+    _ => None,
+  };
+  // Several datasets, or one dataset of points.
+  let datasets: Vec<&Expr> = match whole {
+    Expr::List(items)
+      if items.len() == series.len()
+        && items
+          .iter()
+          .zip(series)
+          .all(|(item, points)| point_count(item) == Some(points.len())) =>
+    {
+      items.iter().collect()
+    }
+    _ => vec![whole; series.len()],
+  };
+  let mut curves = vec![None; series.len()];
+  let mut points = vec![Vec::new(); series.len()];
+  for (i, (dataset, parsed)) in datasets.iter().zip(series).enumerate() {
+    let tip = if std::ptr::eq(*dataset, whole) {
+      whole_tip.clone()
+    } else {
+      data_tooltip(dataset).or_else(|| whole_tip.clone())
+    };
+    let label_points = !joined(i);
+    if let Some(DataTooltip::Label(text)) = &tip
+      && !label_points
+    {
+      curves[i] = Some(text.clone());
+    }
+    let entries: &[Expr] = match dataset_wrapper_inner(dataset) {
+      Expr::List(entries) if entries.len() == parsed.len() => entries,
+      _ => &[],
+    };
+    for (j, &xy) in parsed.iter().enumerate() {
+      let entry = entries.get(j);
+      let text = match (entry.and_then(data_tooltip), &tip) {
+        (Some(DataTooltip::Label(text)), _) => Some(text),
+        (None, Some(DataTooltip::Label(text))) => {
+          label_points.then(|| text.clone())
+        }
+        (Some(DataTooltip::Values), _) | (None, Some(DataTooltip::Values)) => {
+          entry.map(|e| {
+            let value = dataset_wrapper_inner(e);
+            let dated = date_axis.then(|| with_date_stamp(value)).flatten();
+            crate::functions::graphics::tooltip_label_text(
+              dated.as_ref().unwrap_or(value),
+            )
+          })
+        }
+        (None, None) => None,
+      };
+      points[i].extend(text.map(|text| (xy, text)));
+    }
+  }
+  if curves.iter().any(Option::is_some) {
+    opts.curve_tooltips = curves;
+  }
+  if points.iter().any(|p| !p.is_empty()) {
+    opts.point_tooltips = points;
   }
 }
 
@@ -3139,29 +3280,30 @@ fn scale_list_data(
   if scaling.0.is_none() && scaling.1.is_none() {
     return;
   }
+  let map_point = |&(x, y): &(f64, f64)| {
+    let mapped = (|| {
+      let x = match &scaling.0 {
+        Some(sx) => sx.forward(x)?,
+        None => x,
+      };
+      let y = match &scaling.1 {
+        Some(sy) => sy.forward(y)?,
+        None => y,
+      };
+      Some((x, y))
+    })();
+    mapped.unwrap_or((f64::NAN, f64::NAN))
+  };
   let map = |series: &mut [Vec<(f64, f64)>]| {
     for s in series.iter_mut() {
-      *s = s
-        .iter()
-        .map(|&(x, y)| {
-          let mapped = (|| {
-            let x = match &scaling.0 {
-              Some(sx) => sx.forward(x)?,
-              None => x,
-            };
-            let y = match &scaling.1 {
-              Some(sy) => sy.forward(y)?,
-              None => y,
-            };
-            Some((x, y))
-          })();
-          mapped.unwrap_or((f64::NAN, f64::NAN))
-        })
-        .collect();
+      *s = s.iter().map(map_point).collect();
     }
   };
   map(draw_series);
   map(range_series);
+  for (point, _) in parsed.opts.point_tooltips.iter_mut().flatten() {
+    *point = map_point(point);
+  }
   parsed.plot_range_x = crate::functions::plot::scale_range(
     parsed.plot_range_x,
     scaling.0.as_ref(),
@@ -3211,6 +3353,16 @@ fn finish_list_scaling(
   if opts.log_x || opts.log_y {
     opts.grid_interior = None;
   }
+  // A log axis is drawn in original coordinates again.
+  let (log_x, log_y) = (opts.log_x, opts.log_y);
+  for (point, _) in opts.point_tooltips.iter_mut().flatten() {
+    if log_x {
+      point.0 = point.0.exp();
+    }
+    if log_y {
+      point.1 = point.1.exp();
+    }
+  }
   (x, y)
 }
 
@@ -3236,6 +3388,19 @@ pub fn list_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   apply_multiaxis(args, &mut err_series, &mut parsed.opts);
   let source_point_size = list_plot_point_size(&strip_errors(&err_series));
   let mut point_colors = styled_point_colors(&data, &strip_errors(&err_series));
+  let (all_joined, joined_flags) =
+    (parsed.joined, parsed.opts.joined_per_series.clone());
+  apply_data_tooltips(
+    &data,
+    &strip_errors(&err_series),
+    |i| match &joined_flags {
+      Some(flags) => {
+        crate::functions::plot::resolve_series_joined(Some(flags), i)
+      }
+      None => all_joined,
+    },
+    &mut parsed.opts,
+  );
   sample_plot_data(args, &mut err_series, &mut point_labels);
   let all_series = strip_errors(&err_series);
   for (colors, points) in point_colors.iter_mut().zip(&all_series) {
@@ -3603,6 +3768,12 @@ pub fn list_line_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   apply_stacked_layout(args, &mut err_series);
   parsed.opts.mesh_point_size =
     Some(list_line_plot_point_size(&strip_errors(&err_series)));
+  apply_data_tooltips(
+    &data,
+    &strip_errors(&err_series),
+    |_| true,
+    &mut parsed.opts,
+  );
   sample_plot_data(args, &mut err_series, &mut point_labels);
   let all_series = strip_errors(&err_series);
   // `DataRange -> All` puts the values at their positions 1, 2, …, an x
@@ -3736,6 +3907,9 @@ pub fn stacked_list_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     cumulative.push(curve);
   }
 
+  let shown = evaluate_expr_to_expr(&data)?;
+  apply_data_tooltips(&shown, &cumulative, |_| true, &mut parsed.opts);
+
   // The automatic range of a WL 15 list plot, over the stacked curves.
   let (x_range, y_range) = list_plot_ranges(
     &cumulative,
@@ -3757,6 +3931,9 @@ pub fn list_step_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let data = data_arg(args, &parsed);
   let (all_series, labels) = parse_list_data_labeled(&data)?;
   apply_dataset_labels(&mut parsed.opts, &labels, &data);
+
+  let shown = evaluate_expr_to_expr(&data)?;
+  apply_data_tooltips(&shown, &all_series, |_| true, &mut parsed.opts);
 
   // `ListStepPlot[data, Left | Right | Center]` places the steps.
   let position = args

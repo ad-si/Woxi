@@ -39164,19 +39164,45 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     fn date_list_plot_tooltip_wrapped_datasets() {
       let a = "{{{2000, 1, 1}, 1}, {{2010, 1, 1}, 3}}";
       let b = "{{{2000, 1, 1}, 2}, {{2010, 1, 1}, 1}}";
-      let plain = export_svg(&format!("DateListPlot[{{{a}, {b}}}]"));
-      assert_eq!(
-        export_svg(&format!(r#"DateListPlot[{{Tooltip[{a}, "a"], {b}}}]"#)),
-        plain
-      );
-      assert_eq!(
-        export_svg(&format!(r#"DateListPlot[Tooltip[{{{a}, {b}}}, "ab"]]"#)),
-        plain
-      );
-      assert_eq!(
-        export_svg(&format!(r#"DateListPlot[Tooltip[{a}, "a"]]"#)),
-        export_svg(&format!("DateListPlot[{a}]"))
-      );
+      // The drawing without its invisible hover areas, and their labels.
+      let split = |code: &str| -> (String, Vec<String>) {
+        let mut tips = Vec::new();
+        let mut drawing = String::new();
+        for line in export_svg(code).lines() {
+          match line.strip_prefix("<g id=\"") {
+            Some(rest) if rest.starts_with("woxi-tip-") => {
+              let id = rest.split('"').next().unwrap();
+              tips.push(
+                woxi::functions::graphics::tooltip_text_from_hit_id(id)
+                  .unwrap(),
+              );
+            }
+            _ => {
+              drawing.push_str(line);
+              drawing.push('\n');
+            }
+          }
+        }
+        (drawing, tips)
+      };
+      let (plain, none) = split(&format!("DateListPlot[{{{a}, {b}}}]"));
+      assert_eq!(none, Vec::<String>::new());
+      let (drawing, tips) =
+        split(&format!(r#"DateListPlot[{{Tooltip[{a}, "a"], {b}}}]"#));
+      assert_eq!(drawing, plain);
+      assert!(!tips.is_empty() && tips.iter().all(|t| t == "a"));
+      let (drawing, tips) =
+        split(&format!(r#"DateListPlot[Tooltip[{{{a}, {b}}}, "ab"]]"#));
+      assert_eq!(drawing, plain);
+      assert!(!tips.is_empty() && tips.iter().all(|t| t == "ab"));
+      let (single, _) = split(&format!("DateListPlot[{a}]"));
+      let (drawing, _) = split(&format!(r#"DateListPlot[Tooltip[{a}, "a"]]"#));
+      assert_eq!(drawing, single);
+      // Without a label each point shows its date, not the seconds the axis
+      // counts in.
+      let (drawing, tips) = split(&format!("DateListPlot[Tooltip[{a}]]"));
+      assert_eq!(drawing, single);
+      assert_eq!(tips, ["{Sat 1 Jan 2000, 1}", "{Fri 1 Jan 2010, 3}"]);
       assert_eq!(
         interpret(&format!(r#"DateListPlot[{{Tooltip[{a}, "a"], {b}}}]"#))
           .unwrap(),
@@ -49188,6 +49214,81 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         assert!(svg.contains("<ellipse"), "{svg}");
         assert!(!svg.contains(TOOLTIP_HIT_ID_PREFIX), "{svg}");
       }
+    }
+
+    // `Tooltip` around the data of a list plot marks hover areas: without a
+    // label each point shows its own value, a label belongs to the curve of
+    // a joined dataset or to each unjoined point, and the wrapper nearest a
+    // point wins. Regression: list plots dropped every tooltip.
+    #[test]
+    fn list_plot_tooltips_record_point_values_and_labels() {
+      use woxi::functions::graphics::tooltip_text_from_hit_id;
+      let labels = |code: &str| -> Vec<String> {
+        let svg = export_svg(code);
+        assert_eq!(svg.matches("<g").count(), svg.matches("</g>").count());
+        svg
+          .split("id=\"")
+          .skip(1)
+          .filter_map(|rest| {
+            tooltip_text_from_hit_id(rest.split('"').next().unwrap())
+          })
+          .collect()
+      };
+      let pairs = ["{1, 2}", "{2, 5}", "{4, 3}"];
+      for code in [
+        "ListPlot[Tooltip[{{1, 2}, {2, 5}, {4, 3}}]]",
+        "ListPlot[Tooltip[{{1, 2}, {2, 5}, {4, 3}}], Joined -> True]",
+        "ListLinePlot[Tooltip[{{1, 2}, {2, 5}, {4, 3}}]]",
+        // Only the wrapped dataset of several.
+        "ListPlot[{Tooltip[{{1, 2}, {2, 5}, {4, 3}}], {{1, 1}, {4, 4}}}]",
+        "ListPlot[{Style[Tooltip[{{1, 2}, {2, 5}, {4, 3}}], Red]}]",
+        // The axis scaling moves the areas, not the values shown.
+        "ListLogLogPlot[Tooltip[{{1, 2}, {2, 5}, {4, 3}}]]",
+      ] {
+        assert_eq!(labels(code), pairs, "{code}");
+      }
+      // Plain values show themselves, not their position.
+      assert_eq!(labels("ListPlot[Tooltip[{7, 9, 8}]]"), ["7", "9", "8"]);
+      assert_eq!(labels("ListStepPlot[Tooltip[{7, 9, 8}]]"), ["7", "9", "8"]);
+      // A label is repeated for each unjoined point …
+      assert_eq!(labels("ListPlot[Tooltip[{7, 9, 8}, \"t\"]]"), ["t"; 3]);
+      // … and hugs the curve of a joined dataset.
+      let curve = labels("ListLinePlot[{Tooltip[{7, 9, 8}, \"t\"], {1, 2}}]");
+      assert!(curve.len() > 5, "{curve:?}");
+      assert!(curve.iter().all(|l| l == "t"), "{curve:?}");
+      // A point's own tooltip, alone and inside a labeled dataset.
+      assert_eq!(labels("ListPlot[{7, Tooltip[9, \"peak\"], 8}]"), ["peak"]);
+      assert_eq!(
+        labels("ListPlot[Tooltip[{7, Tooltip[9, \"peak\"], 8}, \"t\"]]"),
+        ["t", "peak", "t"]
+      );
+      assert_eq!(labels("ListPlot[{7, 9, 8}]"), Vec::<String>::new());
+    }
+
+    // The hover areas of a list plot lie on the points, on linear and on
+    // logarithmic axes: the values 1, 10, 100 are evenly spaced on the
+    // latter only. A point outside the plot range has none.
+    #[test]
+    fn list_plot_tooltip_areas_follow_the_axis_scaling() {
+      let tops = |code: &str| -> Vec<f64> {
+        export_svg(code)
+          .split("<g id=\"woxi-tip-")
+          .skip(1)
+          .map(|rest| {
+            let y = rest.split(" y=\"").nth(1).unwrap();
+            y.split('"').next().unwrap().parse().unwrap()
+          })
+          .collect()
+      };
+      let log = tops("ListLogPlot[Tooltip[{1, 10, 100}]]");
+      assert_eq!(log.len(), 3, "{log:?}");
+      let (low, high) = (log[0] - log[1], log[1] - log[2]);
+      assert!(low > 100.0 && (low - high).abs() < 1.0, "{log:?}");
+      let linear = tops("ListPlot[Tooltip[{1, 10, 100}], PlotRange -> All]");
+      let (low, high) = (linear[0] - linear[1], linear[1] - linear[2]);
+      assert!((high - 10.0 * low).abs() < 2.0, "{linear:?}");
+      let cut = tops("ListPlot[Tooltip[{1, 10, 100}], PlotRange -> {0, 20}]");
+      assert_eq!(cut.len(), 2, "{cut:?}");
     }
 
     // `Plot[{Tooltip[f, label], g}, …]` marks hover areas along the
