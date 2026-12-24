@@ -25,27 +25,27 @@ struct Range<'a> {
   max: &'a Expr,
 }
 
-fn int(n: i128) -> Expr {
+pub(super) fn int(n: i128) -> Expr {
   Expr::Integer(n)
 }
 
-fn ratio(p: i128, q: i128) -> Expr {
+pub(super) fn ratio(p: i128, q: i128) -> Expr {
   crate::functions::math_ast::make_rational(p, q)
 }
 
-fn eval(e: &Expr) -> Option<Expr> {
+pub(super) fn eval(e: &Expr) -> Option<Expr> {
   crate::evaluator::evaluate_expr_to_expr(e).ok()
 }
 
-fn by(head: &str, e: Expr) -> Option<Expr> {
+pub(super) fn by(head: &str, e: Expr) -> Option<Expr> {
   eval(&call1(head, e))
 }
 
-fn is_int(e: &Expr, n: i128) -> bool {
+pub(super) fn is_int(e: &Expr, n: i128) -> bool {
   matches!(e, Expr::Integer(m) if *m == n)
 }
 
-fn as_int(e: &Expr) -> Option<i128> {
+pub(super) fn as_int(e: &Expr) -> Option<i128> {
   match e {
     Expr::Integer(n) => Some(*n),
     _ => None,
@@ -62,7 +62,7 @@ fn is_infinite(e: &Expr) -> bool {
 }
 
 /// The base and exponent of a power, a quotient `1/b` included.
-fn as_power(e: &Expr) -> Option<(Expr, Expr)> {
+pub(super) fn as_power(e: &Expr) -> Option<(Expr, Expr)> {
   match e {
     Expr::BinaryOp {
       op: BinaryOperator::Power,
@@ -80,7 +80,7 @@ fn as_power(e: &Expr) -> Option<(Expr, Expr)> {
 }
 
 /// `(a, b)` for `e == a var + b`.
-fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
+pub(super) fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
   let coefficients = polynomial(e, var)?;
   match coefficients.as_slice() {
     [b, a] => Some((a.clone(), b.clone())),
@@ -89,7 +89,7 @@ fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
 }
 
 /// The coefficients of a polynomial in `var`, the constant one first.
-fn polynomial(e: &Expr, var: &str) -> Option<Vec<Expr>> {
+pub(super) fn polynomial(e: &Expr, var: &str) -> Option<Vec<Expr>> {
   if !crate::functions::polynomial_ast::is_polynomial(e, var) {
     return None;
   }
@@ -935,20 +935,20 @@ impl Range<'_> {
   }
 }
 
-struct Pole {
+pub(super) struct Pole {
   /// `1/(k + shift)^order`
-  shift: Expr,
-  order: i128,
-  residue: Expr,
+  pub(super) shift: Expr,
+  pub(super) order: i128,
+  pub(super) residue: Expr,
 }
 
-struct PartialFractions {
-  polynomial: Expr,
-  poles: Vec<Pole>,
+pub(super) struct PartialFractions {
+  pub(super) polynomial: Expr,
+  pub(super) poles: Vec<Pole>,
 }
 
 impl PartialFractions {
-  fn of(f: &Expr, var: &str) -> Option<Self> {
+  pub(super) fn of(f: &Expr, var: &str) -> Option<Self> {
     let apart = eval(&call("Apart", vec![f.clone(), id_expr(var)]))?;
     let mut polynomial_terms = Vec::new();
     let mut poles = Vec::new();
@@ -1254,7 +1254,14 @@ pub fn infinite_sum(f: &Expr, var: &str, min: &Expr) -> Option<Expr> {
     return None;
   }
   localized(f, var, |f, var| {
-    square_pole_sum(f, var, min).or_else(|| digamma_sum(f, var, as_int(min)?))
+    square_pole_sum(f, var, min)
+      .or_else(|| {
+        crate::functions::calculus_ast::is_negative_infinity(min)
+          .then(|| super::infinite_sums::bilateral_sum(f, var))
+          .flatten()
+      })
+      .or_else(|| digamma_sum(f, var, as_int(min)?))
+      .or_else(|| super::infinite_sums::infinite_sum(f, var, as_int(min)?))
   })
 }
 
@@ -1374,7 +1381,7 @@ fn digamma_sum(f: &Expr, var: &str, min: i128) -> Option<Expr> {
 
 /// `PolyGamma[0, p/q]` for `p/q > 0`, by Gauss' digamma theorem where the
 /// sines and cosines are square roots.
-fn digamma_at(p: i128, q: i128) -> Option<Expr> {
+pub(super) fn digamma_at(p: i128, q: i128) -> Option<Expr> {
   if p <= 0 {
     return None;
   }

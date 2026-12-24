@@ -15942,3 +15942,30 @@ within its unit scale) both return an arbitrary point of the search.
 - `FactorSquareFree[x^2 y - y^3]` is `-(y*(-x^2 + y^2))`, in wolframscript
   `y*(x^2 - y^2)`; `FactorSquareFreeList[x^3 - Sqrt[2]]` differs in sign too.
 - `FactorSquareFree` of a polynomial with inexact coefficients only expands.
+
+## Infinite sums
+
+The values agree numerically; wolframscript writes them in another form:
+
+- `2*Log[2]` where wolframscript keeps `Log[4]` (`Sum[1/(n (4 n^2 - 1)),
+  {n, 1, Infinity}]`), and fifths as `PolyGamma[0, 1/5]` instead of radicals.
+- `Sum[1/(n^4 - 1), {n, 2, Infinity}]` is `(7 - 2*Pi*Coth[Pi])/8`, in
+  wolframscript `7/8 - (Pi*Coth[Pi])/4`; `Sum[1/(n^2 - 3), {n, 1, Infinity}]`
+  and `Sum[1/((n^2 + 1) (n^2 + 4)), {n, 1, Infinity}]` are simpler in Woxi.
+- `Sum[1/(n^4 + 5 n^2 + 7), {n, 1, Infinity}]` is a `RootSum` of `PolyGamma`,
+  in wolframscript cotangents at the square roots.
+
+These stay unevaluated:
+
+- repeated quadratic poles above the second order or with a linear numerator
+  (`Sum[n/(n^2 + 1)^2, {n, 1, Infinity}]`), and repeated cubic ones;
+- alternating sums with quadratic denominators and a linear numerator, or with
+  poles at fifths and sixths;
+- cosines and sines over a factorial, a geometric term or an odd index
+  (`Sum[Cos[n x]/n!, {n, 0, Infinity}]`);
+- sums of inverse central binomials, of `HarmonicNumber`, `Fibonacci` and
+  `Zeta` terms, and of logarithms and arc tangents that telescope;
+- the finite `Sum[1/(n^2 + 1), {n, 1, m}]`.
+
+`Apart` writes `-((-1 + Sin[x])/(1 + x))` where wolframscript writes
+`(1 - Sin[x])/(1 + x)`.

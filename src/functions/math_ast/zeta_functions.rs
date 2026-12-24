@@ -1446,6 +1446,14 @@ pub fn lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  if matches!(z, Expr::Integer(-1))
+    && let Expr::Integer(order) = s
+    && let Some(value) =
+      crate::functions::infinite_sums::rational_alternating_zeta(*order, a)
+  {
+    return Ok(value);
+  }
+
   // A negative integer s = -k and a non-integer a: the series
   // sum (n + a)^k z^n is rational in z,
   //   a^k + (sum_{j=1}^{k+1} c_j z^j) / (1 - z)^(k+1),
@@ -1811,6 +1819,30 @@ pub fn hurwitz_lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // 2^-s HurwitzZeta[s, a/2] - 2^-s HurwitzZeta[s, (1 + a)/2].
   if matches!(&args[0], Expr::Integer(-1)) {
     let (s, a) = (&args[1], &args[2]);
+    if let Expr::Integer(order) = s
+      && let Some(value) =
+        crate::functions::infinite_sums::rational_alternating_zeta(*order, a)
+    {
+      return Ok(value);
+    }
+    match s {
+      Expr::Integer(0) => return Ok(make_rational(1, 2)),
+      // The two halves have poles that cancel.
+      Expr::Integer(1) if !matches!(a, Expr::Real(_)) => return symbolic(),
+      Expr::Integer(1) => {
+        let half = |e: Expr| {
+          call(
+            "PolyGamma",
+            vec![Expr::Integer(0), times2(make_rational(1, 2), e)],
+          )
+        };
+        return crate::evaluator::evaluate_expr_to_expr(&times2(
+          make_rational(1, 2),
+          minus2(half(plus2(Expr::Integer(1), a.clone())), half(a.clone())),
+        ));
+      }
+      _ => {}
+    }
     let two_s = pow2(Expr::Integer(2), times2(Expr::Integer(-1), s.clone()));
     let half = |e: Expr| times2(make_rational(1, 2), e);
     let result = plus(vec![
@@ -1828,6 +1860,14 @@ pub fn hurwitz_lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ]),
     ]);
     return crate::evaluator::evaluate_expr_to_expr(&result);
+  }
+  if matches!(&args[0], Expr::Integer(1))
+    && matches!(&args[1], Expr::Integer(s) if *s > 1)
+  {
+    return crate::evaluator::evaluate_function_call_ast(
+      "HurwitzZeta",
+      &args[1..],
+    );
   }
   // Otherwise delegate to LerchPhi; keep the HurwitzLerchPhi head when LerchPhi
   // itself stays unevaluated.

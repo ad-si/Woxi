@@ -11762,6 +11762,19 @@ fn integrate_polynomial_residues(
   denominator: &[i128],
   var: &str,
 ) -> Option<Expr> {
+  sum_over_simple_poles(numerator, denominator, var, |root| {
+    call1("Log", minus2(id_expr(var), root))
+  })
+}
+
+/// The sum of `n(r) kernel(r)/p'(r)` over the roots `r` of a square-free
+/// polynomial `p`, as a `RootSum`.
+pub(crate) fn sum_over_simple_poles(
+  numerator: &[i128],
+  denominator: &[i128],
+  var: &str,
+  kernel: impl Fn(Expr) -> Expr,
+) -> Option<Expr> {
   use crate::functions::polynomial_ast::{
     coeffs_to_expr, expand_and_combine, poly_gcd,
   };
@@ -11820,12 +11833,8 @@ fn integrate_polynomial_residues(
     var,
     &Expr::Slot(1),
   );
-  // Inner function body: Log[x - #1] / p'(#1).
-  let var_expr = id_expr(var);
-  let log_arg = minus2(var_expr, Expr::Slot(1));
-  let log_term = call1("Log", log_arg);
   let body = div2(
-    expand_and_combine(&times2(log_term, num_in_slot)),
+    expand_and_combine(&times2(kernel(Expr::Slot(1)), num_in_slot)),
     den_in_slot,
   );
   let body = crate::evaluator::evaluate_expr_to_expr(&body).ok()?;

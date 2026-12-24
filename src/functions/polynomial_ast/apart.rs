@@ -421,9 +421,12 @@ fn apart_in_var(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
   // Other variables that merely mention `var`, such as `y[x]` or `y'[x]`
   // when decomposing in `x`, are constants like any other: they stand in
   // as fresh symbols so that no root of the denominator is substituted
-  // into them.
+  // into them. So do the exponentials (`(-1)^n`, `E^(2 x)`).
   let dependents = eval_template(
-    "Select[Variables[e$Apart], Head[#] =!= Symbol && !FreeQ[#, v$Apart] &]",
+    "Union[Select[Variables[e$Apart], \
+     Head[#] =!= Symbol && !FreeQ[#, v$Apart] &], \
+     Cases[e$Apart, b$Apart_^k$Apart_ /; \
+     FreeQ[b$Apart, v$Apart] && !FreeQ[k$Apart, v$Apart], {0, Infinity}]]",
     &[("e$Apart", expr), ("v$Apart", &var_expr)],
   )?;
   if let Expr::List(ref deps) = dependents
