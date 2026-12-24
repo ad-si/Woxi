@@ -7555,11 +7555,13 @@ fn stored_output_editor(cell: &Cell) -> Option<CellEditor> {
 /// themes.
 fn plain_text_svg(text: &str) -> String {
   let lines: Vec<&str> = text.lines().collect();
-  let char_w = 8.4_f64;
+  let char_w = 14.0 * woxi::functions::graphics::MONO_ADVANCE;
   let line_h = 20.0_f64;
-  let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64
+  let width = (lines.iter().map(|l| l.chars().count()).max().unwrap_or(0)
+    as f64
     * char_w
-    + 16.0;
+    + 16.0)
+    .ceil();
   let height = lines.len() as f64 * line_h + 12.0;
   let mut svg = format!(
     "<svg width=\"{width:.0}\" height=\"{height:.0}\" viewBox=\"0 0 \
@@ -17470,6 +17472,40 @@ Cell[BoxData[TagBox[GridBox[{{TagBox[GridBox[{{TemplateBox[{CheckboxBox[True, {F
       svg.contains("[x]"),
       "the checkbox must show as ticked: {svg}"
     );
+  }
+
+  /// The card of a stored checkbox output is as wide as its longest line set
+  /// in the Studio's monospace face; it assumed a narrower advance, so long
+  /// captions were cut off at the right edge.
+  #[test]
+  fn stored_checkbox_card_fits_its_longest_line() {
+    use resvg::usvg;
+    let mut db = usvg::fontdb::Database::new();
+    woxi::functions::image_ast::load_embedded_fonts(&mut db);
+    let db = Arc::new(db);
+    let opts = woxi::functions::image_ast::svg_render_options(db.clone());
+    for text in [
+      "[ ] a".to_string(),
+      "[x] Rivers, Lakes & Other Waters (All Seasons)\n[ ] Hills".to_string(),
+      format!("[ ] {}", "wide caption ".repeat(12).trim_end()),
+    ] {
+      let svg = plain_text_svg(&text);
+      let svg = woxi::functions::image_ast::prepare_svg_text(&svg, &db);
+      let tree = usvg::Tree::from_str(&svg, &opts).unwrap();
+      let right = tree
+        .root()
+        .children()
+        .iter()
+        .filter(|n| matches!(n, usvg::Node::Text(_)))
+        .map(|n| n.abs_bounding_box().right())
+        .fold(0.0_f32, f32::max);
+      assert!(right > 0.0, "the text must be laid out: {svg}");
+      assert!(
+        right <= tree.size().width(),
+        "text reaches {right} on a card {} wide: {svg}",
+        tree.size().width()
+      );
+    }
   }
 
   /// End-to-end regression for the shape of Demonstration that lays out
