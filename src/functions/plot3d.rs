@@ -22283,10 +22283,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
     prims.extend(cut_rims);
 
-    // Points outside the box are not drawn. Text is not clipped by the
-    // box: a label anchored just past an explicit range (e.g. an axis name
-    // at `{3, 0, 0}` with `PlotRange -> {{0, 2.5}, …}`) is still drawn, as
-    // in Wolfram; one anchored far outside simply lands off the canvas.
+    // Points, and labels whose anchor lies outside the box, are not drawn:
+    // `Show` of a torus `ParametricPlot3D` with `Text` set 0.3 above
+    // points on its surface drops the labels that rise past the plot's
+    // padded height and keeps the ones that stay below it.
     let slack = |(lo, hi): (f64, f64)| 1e-9 * (hi - lo).abs().max(1.0);
     let inside_range = |p: &Point3D| {
       [p.x, p.y, p.z]
@@ -22304,6 +22304,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     prims.retain(|p| match p {
       Primitive3D::Point3DPrim { points, .. } => !points.is_empty(),
+      Primitive3D::Text3D { pos, .. } => inside_range(pos),
       _ => true,
     });
   }

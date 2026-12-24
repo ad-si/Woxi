@@ -12440,6 +12440,33 @@ mod plot3d {
     assert!(rect < square, "{rect} !< {square}");
   }
 
+  /// A 3D label whose anchor lies outside the box an explicit `PlotRange`
+  /// displays is dropped like a point there, while one inside the padded
+  /// box is still drawn. `Show` keeps the torus plot's range (heights
+  /// -1 to 1 padded by 5 %), so a label at height 1.5 vanishes and one at
+  /// 1.05 stays.
+  #[test]
+  fn graphics3d_text_outside_plot_range_is_clipped() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Show[ParametricPlot3D[{(3 + Cos[v]) Cos[u], \
+       (3 + Cos[v]) Sin[u], Sin[v]}, {u, 0, 2 Pi}, {v, 0, 2 Pi}, \
+       Mesh -> None, PlotPoints -> 10], Graphics3D[{Text[\"outside\", \
+       {0, 0, 1.5}], Text[\"inside\", {0, 0, 1.05}]}]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains(">inside</text>"), "{svg}");
+    assert!(!svg.contains(">outside</text>"), "{svg}");
+
+    let svg = interpret(
+      "ExportString[Graphics3D[{Sphere[], Text[\"far\", {0, 0, 3}], \
+       Text[\"near\", {0, 0, 0.5}]}, PlotRange -> 1], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains(">near</text>"), "{svg}");
+    assert!(!svg.contains(">far</text>"), "{svg}");
+  }
+
   /// An explicit `PlotRange` smaller than a parametric surface cuts the
   /// surface, its mesh and its outline at the faces of the box, as
   /// `Graphics3D` clips its polygons: a plane twice the size of the range
@@ -79335,8 +79362,8 @@ mod revolution_plot3d_part_extraction {
   }
 
   /// The plot's range travels with it too: a label anchored far above it
-  /// lands off the canvas when the plot is shown with other graphics,
-  /// rather than the picture growing to take it in.
+  /// is clipped when the plot is shown with other graphics, rather than
+  /// the picture growing to take it in.
   #[test]
   fn show_inherits_the_plot_range() {
     clear_state();
@@ -79351,7 +79378,7 @@ mod revolution_plot3d_part_extraction {
       tag[k..k + tag[k..].find('"').unwrap()].parse().unwrap()
     };
     assert!(y_of("inside") > 0.0, "{svg}");
-    assert!(y_of("outside") < 0.0, "{svg}");
+    assert!(!svg.contains(">outside<"), "{svg}");
   }
 
   /// The surface keeps its mesh and shading when shown with other

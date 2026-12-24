@@ -2215,12 +2215,13 @@ mod plot_range_clipping {
     assert!(!fills(&blue).contains(&gray));
   }
 
-  /// Labels are not cut off by the box the scene displays: `Show`
-  /// inheriting the range of a `ParametricPlot3D` keeps labels set just
-  /// off the surface, with or without the range's padding, as Wolfram
-  /// draws axis names placed past the ends of an explicit range.
+  /// Labels are cut off at the box the scene displays: `Show` inheriting
+  /// the range of a `ParametricPlot3D` keeps labels set just off the
+  /// surface inside the range's padding and drops those beyond it, as in
+  /// Wolfram's snapshot of a torus with labeled points. Without padding
+  /// every label past the bare range is dropped.
   #[test]
-  fn text_is_not_cut_off_by_the_box() {
+  fn text_is_cut_off_by_the_padded_box() {
     let labels = |options: &str| {
       let s = svg(&format!(
         "Show[{{ParametricPlot3D[{{(3 + Cos[v]) Cos[u], (3 + Cos[v]) Sin[u], \
@@ -2230,8 +2231,11 @@ mod plot_range_clipping {
       ));
       ["Qa", "Qb", "Qc", "Qd"].map(|l| s.contains(&format!(">{l}<")))
     };
-    assert_eq!(labels(""), [true; 4]);
-    assert_eq!(labels(", PlotRangePadding -> None"), [true; 4]);
+    assert_eq!(labels(""), [true, true, false, false]);
+    assert_eq!(
+      labels(", PlotRangePadding -> None"),
+      [false, false, false, false]
+    );
   }
 
   /// An axis given an interval of no extent (`{0, 0}`) is framed by the
@@ -2402,16 +2406,16 @@ mod plot_range_clipping {
     (attr("x"), attr("y"))
   }
 
-  // Points anchored outside an explicit range are not drawn. Text is not
-  // clipped by the range: a label far outside it lands off the canvas.
+  // Points and labels anchored outside an explicit range are not drawn;
+  // a wider range brings the label back.
   #[test]
-  fn points_outside_the_range_are_dropped_and_text_is_not_clipped() {
+  fn points_and_text_outside_the_range_are_dropped() {
     let clipped = svg(
       "Graphics3D[{Text[\"far\", {0, 0, 5}], Text[\"near\", {0, 0, 0}], \
        Point[{0, 0, 0}], Point[{3, 3, 3}]}, PlotRange -> 1]",
     );
     assert!(text_xy(&clipped, "near").1 > 0.0, "{clipped}");
-    assert!(text_xy(&clipped, "far").1 < 0.0, "{clipped}");
+    assert!(!clipped.contains(">far<"), "{clipped}");
     let shown = svg(
       "Graphics3D[{Text[\"far\", {0, 0, 5}], Point[{0, 0, 0}]}, \
        PlotRange -> 6]",
@@ -2423,23 +2427,19 @@ mod plot_range_clipping {
     assert_eq!(one, two);
   }
 
-  /// Axis names placed with `Text` just past the ends of an explicit
-  /// `PlotRange` are drawn, in the padding beside the picture, as in
-  /// Wolfram. Regression: text anchored outside the range was dropped.
+  /// Axis names placed with `Text` inside the box an explicit `PlotRange`
+  /// displays are drawn, those past its padded ends are not.
   #[test]
-  fn axis_names_just_past_the_range_are_drawn() {
+  fn axis_names_past_the_range_are_clipped() {
     let out = svg(
-      "Graphics3D[{Cuboid[{0, 0, 0}, {2, 4, 4}], Text[\"xx\", {3, 0, 0}], \
+      "Graphics3D[{Cuboid[{0, 0, 0}, {2, 4, 4}], Text[\"xx\", {2.4, 0, 0}], \
        Text[\"yy\", {0, 4.5, 0}]}, PlotRange -> {{0, 2.5}, {0, 4.2}, {0, 4}}, \
        Boxed -> False, ViewPoint -> {3, 2, 1}, ImagePadding -> 15, \
        ImageSize -> 200]",
     );
     let (xx, _) = text_xy(&out, "xx");
-    let (yy, _) = text_xy(&out, "yy");
-    // The x axis comes toward the viewer on the left, the y axis on the
-    // right; both names stay on the canvas.
     assert!((0.0..100.0).contains(&xx), "{xx}: {out}");
-    assert!((100.0..=200.0).contains(&yy), "{yy}: {out}");
+    assert!(!out.contains(">yy<"), "{out}");
   }
 }
 
