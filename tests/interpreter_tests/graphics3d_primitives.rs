@@ -150,6 +150,36 @@ mod solids {
     );
   }
 
+  /// The end disks two opaque cylinders press against each other are not
+  /// drawn: a rod cut in two touching halves draws as the whole rod.
+  /// Regression: an orbital lobe drawn as a stack of ~80 thin disks kept
+  /// every pair of touching ends, invisible facets that made each picture
+  /// take seconds to sort.
+  #[test]
+  fn touching_cylinder_ends_are_not_drawn() {
+    let scene = |prims: &str| {
+      svg(&format!(
+        "Graphics3D[{{EdgeForm[], {prims}}}, Boxed -> False, \
+         ViewPoint -> {{1.3, -2.4, -2}}]"
+      ))
+    };
+    let whole = polygon_count(&scene("Cylinder[{{0, 0, 0}, {0, 0, 2}}, 0.4]"));
+    assert_eq!(
+      polygon_count(&scene(
+        "Cylinder[{{0, 0, 0}, {0, 0, 1}}, 0.4], \
+         Cylinder[{{0, 0, 1}, {0, 0, 2}}, 0.4]"
+      )),
+      whole
+    );
+    // Apart, the ends facing each other are drawn.
+    assert!(
+      polygon_count(&scene(
+        "Cylinder[{{0, 0, 0}, {0, 0, 1}}, 0.4], \
+         Cylinder[{{0, 0, 1.001}, {0, 0, 2}}, 0.4]"
+      )) > whole
+    );
+  }
+
   /// Lines and dots inside a see-through sphere are painted between its
   /// far and near halves without cutting either half into many separately
   /// composited layers. Regression: every run of line pieces closed the
