@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
+    or `k Sin[x]` over any range of whole quarter periods, and states when
+    they need a real `k`. (#4289)
 - `BesselJ`, `BesselY`, `BesselI`, `BesselK`, `HankelH1`, `HankelH2` and
     their spherical variants evaluate for complex orders. They evaluate at
     arbitrary precision for complex orders and arguments, are accurate for

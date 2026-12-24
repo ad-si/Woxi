@@ -3847,42 +3847,34 @@ Diff-fuzz seed 9303 (2026-11-13) shows it with a monomial denominator:
 `(-2*x - 5*Log[x])/2` here, yet both agree on
 `Integrate[(1 + x^2)/(3 x), x]` = `(x^2/2 + Log[x])/3`.
 
-### `Integrate[f[a*x + b], x]` is not angle-expanded for Sin and Cos
+### `Integrate[Sin[a*x + b], x]`: which shifts are angle-expanded
 
-```sh
-wolframscript -code 'ToString[Integrate[Sin[x + y], x], InputForm]'
-# -(Cos[x]*Cos[y]) + Sin[x]*Sin[y]
-woxi eval 'Integrate[Sin[x + y], x]'
-# -Cos[x + y]
-```
+wolframscript writes the integral of a shifted `Sin`, `Cos`, `Sinh` or `Cosh`
+with the angle-sum identities for some arguments and keeps `-Cos[u]/a` for
+others. Woxi (`src/functions/integrate_angle_sum.rs`) follows it for the
+regular cases, probed on 2026-12-24: every shift of a symbolic slope
+(`a x - b`, `2 Pi k x + p`, `a^2 x + 1`), positive shifts of `x`, positive
+integers minus `n x`, and `n x` plus symbolic terms without a numeric
+coefficient. The remaining cases follow no known rule and keep their
+argument in Woxi:
 
-Woxi integrates a shifted argument by substitution, so the antiderivative
-keeps the argument it was given. That substitution also divides the whole
-antiderivative by the slope where wolframscript divides each term:
-`Integrate[Sec[2 x + 1]^3, x]` is `(ArcTanh[Sin[1 + 2*x]]/2 + …)/2` in
-Woxi, `ArcTanh[Sin[1 + 2*x]]/4 + …/4` in wolframscript. wolframscript applies the angle-sum identity
-to the `Sin`/`Cos` results — but not to `Tan`, `Cot` or `Sec`, which agree,
-and not to `Integrate[Sin[2*x + 1], x]`, which it leaves as
-`-1/2*Cos[1 + 2*x]` while expanding `Integrate[Sin[x + 1], x]`. The same
-applies to `Integrate[Log[2*x + 3], x]` and `Integrate[ArcTan[2*x + 1], x]`,
-where wolframscript expands the product and drops the resulting constant.
+- Expanded by wolframscript only: `x - 2 y`, `2 x + 2 y`, `x - E`,
+  `x - Sqrt[2]`, `x + y - z`, `-1 + x + y`, `b + x/a`.
+- Kept by both: `x - y`, `x - y^2`, `x - Log[2]`, `1/2 - x`, `2 x + 1`,
+  `2 x + 3 y`, `2 x + y/2`, `x/2 + y`, `1 + x/a`, `-b + x/a`,
+  `Sqrt[a] x + b`, `a^b x + c`.
+- A rational multiple of `Pi` in the shift comes back with powers of `-1`
+  (`Sin[x + Pi/7]`), and a machine shift with complex machine coefficients
+  (`Sin[x + 1.5]`).
+- Kept arguments are sometimes factored: `Sin[2 x + 2]` gives
+  `-1/2*Cos[2*(1 + x)]`, `Sin[x/2 + 1]` gives `-2*Cos[(2 + x)/2]`.
 
-A 2026-12-09 probe (diff-fuzz seed 16018398619773977965) did not find a
-rule. Each integrand below is integrated in `x`:
-
-- Expanded: `Sin[x + 1]`, `Sin[x + 1/2]`, `Sin[1 - x]`, `Sin[1 - 2 x]`,
-  `Sin[3 - 2 x]`, `Sin[2 x + y]`, `Sin[3 x + y]`, `Sin[x + y/2]`,
-  `Sin[a x + b]`, `Sin[a x + 2/3]`, `Sin[2 x + Sqrt[3]]`, `Sin[2 x + E]`,
-  `Sin[2 x + Log[2]]`, `Sin[2 x + 1/Pi]`, `Sin[2 x + 1 + y]`.
-- Kept as `-Cos[u]/a`: `Sin[2 x + 1]`, `Sin[2 x + 2/3]`, `Sin[3 x + 1]`,
-  `Sin[2 x - y]`, `Sin[3 x - y]`, `Sin[x/2 + y]`, `Sin[3 x/2 + y]`,
-  `Sin[2 x + y/2]`, `Sin[Sqrt[2] x + 1]`, `Sin[Sqrt[2] x + y]`,
-  `Sin[2 x + 2]` (written `Cos[2*(1 + x)]`).
-
-`Sin[x + Pi/7]` comes back with `(-1)^(1/7)` factors. This suggests that
-WL goes through exponentials and converts back, so the shape depends on
-how the exponent is factored. That would explain why `2 x + y` and
-`2 x - y` differ.
+The substitution also divides the whole antiderivative by the slope where
+wolframscript divides each term: `Integrate[Sec[2 x + 1]^3, x]` is
+`(ArcTanh[Sin[1 + 2*x]]/2 + …)/2` in Woxi, `ArcTanh[Sin[1 + 2*x]]/4 + …/4`
+in wolframscript. In `Integrate[Log[2*x + 3], x]` and
+`Integrate[ArcTan[2*x + 1], x]` wolframscript expands the product and drops
+the resulting constant.
 
 ### The rise of a step primitive is not simplified like WL's
 
@@ -4138,13 +4130,21 @@ inside the `Plus`: `InverseLaplaceTransform[s^2/(s+1), s, t]` is
 `Derivative` term last. Same terms, canonical-order divergence for a
 curried head.
 
-### `Fourier*Series` are unimplemented
+### `Fourier*Series`: forms of the coefficients
 
-`FourierSinSeries`, `FourierCosSeries`, `FourierTrigSeries` and `FourierSeries`
-echo. The coefficients are easy; WL's output form is unpredictably factored —
-`FourierTrigSeries[x, x, 3]` is expanded, `FourierTrigSeries[x^2, x, 2]` is
-factored as `Pi^2/3 + 4*(-Cos[x] + Cos[2*x]/4)`, and the same expression
-factors differently across the Sin/Cos/Trig variants.
+`FourierSeries`, `FourierTrigSeries`, `FourierSinSeries` and
+`FourierCosSeries` agree with wolframscript on 124 of 142 probes
+(2026-12-24). The rest are equal but written differently, since each
+coefficient goes through `Simplify`:
+
+- `FourierSinSeries[x^2, x, 3]` has `(-8/Pi + 2*Pi)*Sin[x]`, Woxi
+  `(2*(-4 + Pi^2)*Sin[x])/Pi`; `FourierTrigSeries[x^3, x, 3]` has
+  `((3 - 2*Pi^2)*Sin[2*x])/2`, Woxi `(3/2 - Pi^2)*Sin[2*x]`.
+- The coefficients of `E^x` are written with `Sinh[Pi]`.
+
+A series in several variables (`FourierSeries[x y, {x, y}, {1, 1}]`) stays
+unevaluated, and so does one of a function with a non-integrable pole:
+`FourierSeries[Tan[x], x, 1]` is `0` in wolframscript.
 
 ### `Simplify` expands a numerator WL keeps factored per coefficient
 
@@ -15722,3 +15722,154 @@ StruveH[1.2 + 0.5 I, 3.]
 KelvinBer[1.2 + 0.5 I, 3.]
   Wolfram: -2.0060845718579965 + 1.5344743139565777*I
 ```
+
+## Bessel's integrals over an angle: conditions and shifted ranges
+
+Verified 2026-12-24. The conditions are equivalent. In the last case Woxi
+uses that the integrand has the period Pi.
+
+```text
+Integrate[Cos[Sqrt[k] Cos[p]], {p, 0, Pi}]
+  Wolfram: ConditionalExpression[Pi*BesselJ[0, Sqrt[k]], Re[k] >= 0 && Im[k] == 0]
+  Woxi:    ConditionalExpression[Pi*BesselJ[0, Sqrt[k]], Element[Sqrt[k], Reals]]
+Integrate[Cos[(a b + c) Cos[p]], {p, 0, Pi}]
+  Wolfram: ... Im[c] + Im[b]*Re[a] + Im[a]*Re[b] == 0]
+  Woxi:    ... Im[a*b] + Im[c] == 0]
+Integrate[Cos[k Cos[p]], {p, Pi/4, 5 Pi/4}]
+  Wolfram: unevaluated
+  Woxi:    ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]
+```
+
+## Exponential integrals: forms, and cases that stay unevaluated
+
+Verified 2026-12-24. The values agree where both have one. Woxi leaves the
+terms of a definite integral apart where WL factors them, and writes a
+hyperbolic function with a numeric shift through exponentials.
+
+```text
+Integrate[Exp[x]/(x-3), {x, 0, 2}]
+  Wolfram: E^3*(-ExpIntegralEi[-3] + ExpIntegralEi[-1])
+  Woxi:    -(E^3*ExpIntegralEi[-3]) + E^3*ExpIntegralEi[-1]
+Integrate[Sin[x]^2/x, {x, 0, 1}]
+  Wolfram: (EulerGamma - CosIntegral[2] + Log[2])/2
+  Woxi:    EulerGamma/2 - CosIntegral[2]/2 + Log[2]/2
+Integrate[Sin[x]^2/x^2, {x, 0, 1}]
+  Wolfram: -Sin[1]^2 + SinIntegral[2]
+  Woxi:    -1/2 + (Cos[2] + 2*SinIntegral[2])/2
+Integrate[Sin[x]/(x-3), {x, 0, 4}]
+  Wolfram: also reports Integrate::idiv
+```
+
+Unevaluated in Woxi:
+
+- `Integrate[Sin[x]/(x^2+1), x]` and `Integrate[Exp[x]/(x^2+1), x]`
+  (complex poles)
+- `Integrate[(1-Cos[x])/x, {x, 0, 1}]`,
+  `Integrate[(1-Cos[x])/x^2, {x, 0, Infinity}]` (`Pi/2`),
+  `Integrate[(Exp[-x]-Exp[-2x])/x, {x, 0, Infinity}]` (`Log[2]`),
+  `Integrate[Sin[x]^3/x^3, {x, 0, Infinity}]` (`(3*Pi)/8`), and
+  `Integrate[Sin[x]^4/x^4, {x, 0, Infinity}]` (`Pi/3`)
+
+## Series of special functions about a singular point
+
+Verified 2026-12-24. Woxi's coefficients contain `Indeterminate` or
+unevaluated derivatives (`BesselY` and `BesselK` run very long).
+
+- `Series[BesselY[0, x], {x, 0, 4}]`, `Series[BesselK[0, x], {x, 0, 4}]`
+- `Series[Gamma[1/2, x], {x, 0, 4}]`, `Series[LogIntegral[1 + x], {x, 0, 4}]`
+- `Series[ArcSec[1 + x], {x, 0, 4}]`, `Series[Zeta[x], {x, 0, 4}]`,
+  `Series[Binomial[2, x], {x, 0, 4}]`
+- `Series[SinIntegral[x], {x, Infinity, 2}]` stays unevaluated.
+- `Series[SinIntegral[x], {x, 1, 2}]` has `Sinc[1]` for WL's `Sin[1]`.
+- `Series[ExpIntegralEi[x], {x, 0, 4}]` lacks WL's branch term
+  `-I*Pi*Floor[(Pi + Arg[x])/(2*Pi)]`.
+
+`Limit[UnitStep[x] + 1/Log[-x], x -> 0, Direction -> "FromBelow"]` is `1` in
+Woxi, `0` in WL: the slow logarithm hides the jump from the samples.
+
+## ZTransform of sums
+
+Verified 2026-12-24. Equivalent forms.
+
+```text
+ZTransform[n^2 + n + 1, n, z]
+  Wolfram: (z + z^3)/(-1 + z)^3
+  Woxi:    (z*(1 + z^2))/(-1 + z)^3
+ZTransform[a n + b, n, z]
+  Wolfram: ((a + b*(-1 + z))*z)/(-1 + z)^2
+  Woxi:    (z*(a - b + b*z))/(-1 + z)^2
+ZTransform[n 2^n + 3, n, z]
+  Wolfram: (2/(-2 + z)^2 + 3/(-1 + z))*z
+  Woxi:    one fraction
+```
+
+## Fractional order PolyLog, LerchPhi and Zeta at machine precision
+
+Verified 2026-12-24. WL's machine values are off from about the 10th digit;
+Woxi's agree with WL's own 20-digit arithmetic and are kept.
+
+```text
+PolyLog[2.5, 0.999]
+  Wolfram: 1.3389476333463128 (exact: 1.33894763328024948…)
+  Woxi:    1.3389476332802495
+PolyLog[2.5, -3]
+  Wolfram: -2.1627007121473225 - 1.4432899320127035*^-15*I
+  Woxi:    -2.1627007120020587
+```
+
+`LerchPhi[2, 2.5, 0.5]` stays unevaluated in Woxi.
+
+## Calls with unusual arguments
+
+Verified 2026-12-24.
+
+- `ContinuedFractionK[1, 2, {k, 1, n}]` has a closed form in WL.
+- `TensorSymmetry[t, slots]` stays unevaluated in Woxi.
+- `RegionMember[Disk[]]` is a `RegionMemberFunction` in WL.
+- `SubsetPosition[{1, 2}, {1}, 10]` ignores its third argument in WL.
+- `DatePlus["abc", 1]` is `DatePlus::date` in WL.
+- `Covariance[{1, 2}, NormalDistribution[0, 1]]` is `Covariance::vctmat`.
+- `HornerForm[0.5 x^2 + x y/3 + 1, x]` begins with `1.` in WL.
+- `x*(1 + (1/2 + I)*x)` is ordered as `(1 + (1/2 + I)*x)*x` in WL.
+- `NextDate[date, "BusinessDay"]`, `"Instant"` and `Automatic` (and the same
+  for `PreviousDate`) stay unevaluated in Woxi.
+- `CForm[]`, `TeXForm[1, 2]` and the other output forms report `argx` in WL
+  when they are formatted (`ToString[CForm[], InputForm]`), not as a call.
+- `AlgebraicNumber[Sqrt[2], {0, 1}]^2` and other arithmetic with algebraic
+  numbers is carried out in WL and stays a sum, product or power in Woxi.
+- `CoefficientList[x^3 + x^2 + 1, x^2]` is `{1 + (x^2)^(3/2), 1}` in WL,
+  `{1 + x^3, 1}` in Woxi.
+- `PolynomialExtendedGCD[x^2 - 1., x - 1, x]` stays unevaluated in Woxi:
+  the inexact remainder `0.` is not taken for zero.
+- `FindInstance[x > 1, x, Integers]` is some other instance (`28`) in WL.
+- `Eliminate[{f[1] + x == 3, x - y == 1}, x]` is `2 - f[1] == y` in WL,
+  `2 - y == f[1]` in Woxi.
+- `RootIntervals[a^2 - 2]` stays unevaluated in Woxi.
+
+## Transformed fields and coordinate charts
+
+Verified 2026-12-24.
+
+- `CoordinateTransform["Bipolar" -> "Cartesian", {u, v}]` has the sign in the
+  numerator in Woxi, `-((a*Sin[u])/(Cos[u] - Cosh[v]))` in WL.
+- `CoordinateChartData[chart, "ScaleFactors", point]` stays unevaluated.
+- `TransformedField["PlanarParabolic" -> "Cartesian", …]` stays unevaluated:
+  the chart has no inverse mapping in Woxi.
+- `TransformedField["Cartesian" -> "Polar", Sqrt[x^2 + y^2], {x, y} -> {r,
+  t}]` is `Sqrt[r^2*(Cos[t]^2 + Sin[t]^2)]` in WL,
+  `Sqrt[r^2*Cos[t]^2 + r^2*Sin[t]^2]` in Woxi.
+
+## Maximum-likelihood estimates at machine precision
+
+Verified 2026-12-24. WL stops its numeric search early; Woxi's estimates
+satisfy the likelihood equations to more digits and are kept.
+
+```text
+EstimatedDistribution[{1, 1, 2}, LogisticDistribution[a, b]]
+  Wolfram: LogisticDistribution[1.2627407875726508, 0.28620162224680024]
+  Woxi:    LogisticDistribution[1.2627533499973866, 0.2861999390652034]
+```
+
+Where the likelihood has no maximum (`CauchyDistribution` on `{1, 1, 2}`,
+`NegativeBinomialDistribution` on underdispersed counts, `StudentT` on data
+within its unit scale) both return an arbitrary point of the search.

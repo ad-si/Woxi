@@ -24568,7 +24568,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !aspect_ratio_full
     && requested_aspect.is_finite()
     && requested_aspect > 0.0)
-    .then(|| svg_h / requested_aspect)
+    .then_some(svg_h / requested_aspect)
     .filter(|&w| w < svg_w);
   // A bare drawing flatter than the box is centered in the room below the
   // `PlotLabel`, which stays right above the drawing instead of at the top
@@ -27260,7 +27260,7 @@ fn legacy_grid_box_lines(
     for gap in 0..count.saturating_sub(1) {
       let on = match replacement.as_ref() {
         Expr::List(items) => {
-          items.get(gap).or_else(|| items.last()).is_some_and(&is_on)
+          items.get(gap).or_else(|| items.last()).is_some_and(is_on)
         }
         other => is_on(other),
       };
@@ -52260,7 +52260,7 @@ impl LocatorHandle {
   /// The graphics point at the SVG coordinates `(x, y)` of the group.
   pub fn graphics_point(&self, x: f64, y: f64) -> Option<(f64, f64)> {
     let (a, b, c, d) = self.map;
-    (b != 0.0 && d != 0.0).then(|| ((x - a) / b, (y - c) / d))
+    (b != 0.0 && d != 0.0).then_some(((x - a) / b, (y - c) / d))
   }
 }
 
@@ -74743,7 +74743,7 @@ pub fn degree_multiple(expr: &Expr) -> Option<f64> {
     }
     _ => return None,
   };
-  (d != 0).then(|| n as f64 / d as f64)
+  (d != 0).then_some(n as f64 / d as f64)
 }
 
 /// [`eval_manipulate_bound`] extended to bounds on the imaginary axis: a

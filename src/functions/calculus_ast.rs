@@ -1146,7 +1146,10 @@ fn definite_by_antiderivative(
   // split has a piecewise antiderivative that may jump where a condition
   // changes (`Piecewise[{{x, x^2 < 1}}, 0]` for `Piecewise[{{1, x^2 < 1}}]`),
   // so F(hi) - F(lo) would be wrong: leave the integral unevaluated.
-  if has_piecewise_switch(&args[0], var) {
+  // (So is one with `Max` or `Floor`, which is split later.)
+  if has_piecewise_switch(&args[0], var)
+    || crate::functions::integrate_switches::needs_pieces(&args[0], var)
+  {
     return Ok(unevaluated("Integrate", args));
   }
   // Nor is an undefined function of `var` known to be continuous on the
@@ -1325,6 +1328,50 @@ fn definite_by_antiderivative(
   }
 
   Ok(unevaluated("Integrate", args))
+}
+
+/// `Integrate[f, spec1, …, specN]` for at least two variables: the last one
+/// is integrated first.
+fn integrate_iterated(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let mut inner_args = vec![args[0].clone()];
+  inner_args.extend_from_slice(&args[2..]);
+  let inner = call("Integrate", inner_args);
+  let mut inner_result = crate::evaluator::evaluate_expr_to_expr(&inner)?;
+  let conditional = |e: &Expr| match e {
+    Expr::FunctionCall { name, args }
+      if name == "ConditionalExpression" && args.len() == 2 =>
+    {
+      Some((args[0].clone(), args[1].clone()))
+    }
+    _ => None,
+  };
+  // The inner integral may need no condition for the outer variable
+  // between its ends.
+  if conditional(&inner_result).is_some()
+    && let Expr::List(range) = &args[1]
+    && let [v, lo, hi] = &range[..]
+  {
+    let inside = Expr::Comparison {
+      operands: vec![lo.clone(), v.clone(), hi.clone()],
+      operators: vec![ComparisonOp::Less, ComparisonOp::Less],
+    };
+    inner_result = crate::evaluator::assuming_ast(&[inside, inner])?;
+    if let Some((value, condition)) = conditional(&inner_result)
+      && let Expr::Identifier(v) = v
+      && is_constant_wrt(&condition, v)
+    {
+      let outer = integrate_ast(&[value, args[1].clone()])?;
+      let (value, condition) = match conditional(&outer) {
+        Some((value, more)) => (value, call("And", vec![more, condition])),
+        None => (outer, condition),
+      };
+      return crate::evaluator::evaluate_expr_to_expr(&call(
+        "ConditionalExpression",
+        vec![value, condition],
+      ));
+    }
+  }
+  integrate_ast(&[inner_result, args[1].clone()])
 }
 
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -1512,45 +1559,9 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // = Integrate[Integrate[f, spec2, ..., specN], spec1]
   // i.e., innermost integration variable is listed last
   if args.len() > 2 {
-    let mut inner_args = vec![args[0].clone()];
-    inner_args.extend_from_slice(&args[2..]);
-    let inner = call("Integrate", inner_args);
-    let mut inner_result = crate::evaluator::evaluate_expr_to_expr(&inner)?;
-    let conditional = |e: &Expr| match e {
-      Expr::FunctionCall { name, args }
-        if name == "ConditionalExpression" && args.len() == 2 =>
-      {
-        Some((args[0].clone(), args[1].clone()))
-      }
-      _ => None,
-    };
-    // The inner integral may need no condition for the outer variable
-    // between its ends.
-    if conditional(&inner_result).is_some()
-      && let Expr::List(range) = &args[1]
-      && let [v, lo, hi] = &range[..]
-    {
-      let inside = Expr::Comparison {
-        operands: vec![lo.clone(), v.clone(), hi.clone()],
-        operators: vec![ComparisonOp::Less, ComparisonOp::Less],
-      };
-      inner_result = crate::evaluator::assuming_ast(&[inside, inner])?;
-      if let Some((value, condition)) = conditional(&inner_result)
-        && let Expr::Identifier(v) = v
-        && is_constant_wrt(&condition, v)
-      {
-        let outer = integrate_ast(&[value, args[1].clone()])?;
-        let (value, condition) = match conditional(&outer) {
-          Some((value, more)) => (value, call("And", vec![more, condition])),
-          None => (outer, condition),
-        };
-        return crate::evaluator::evaluate_expr_to_expr(&call(
-          "ConditionalExpression",
-          vec![value, condition],
-        ));
-      }
-    }
-    return integrate_ast(&[inner_result, args[1].clone()]);
+    return crate::functions::integrate_angle_sum::keeping_arguments(|| {
+      integrate_iterated(args)
+    });
   }
 
   // A path `{x, a, b, c, …}` integrates segment by segment: from a to b,
@@ -1759,6 +1770,14 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let result = call("SeriesData", data);
       return crate::evaluator::evaluate_expr_to_expr(&result);
     }
+  }
+
+  if let Some(result) =
+    crate::functions::integrate_angle_sum::integrate_angle_sums(
+      &args[0], &var_name,
+    )
+  {
+    return Ok(result);
   }
 
   // A constant multiple of a sum is integrated term by term with the
@@ -2809,22 +2828,13 @@ fn try_definite_integral(
     return Some(call1(head, hi.clone()));
   }
 
-  // Bessel integral representation:
-  //   ∫_0^Pi Cos[n · Sin[var]] d var = Pi · BesselJ[0, n]
-  // for any `n` independent of `var`.
-  if matches!(lo, Expr::Integer(0))
-    && is_pi(hi)
-    && let Expr::FunctionCall {
-      name: cos_name,
-      args: cos_args,
-    } = integrand
-    && cos_name == "Cos"
-    && cos_args.len() == 1
-    && let Some(n) = extract_coefficient_of_sin_var(&cos_args[0], var)
-    && !expr_depends_on_var(&n, var)
+  // Bessel's integrals: ∫_0^Pi Cos[k Cos[var]] dvar = Pi BesselJ[0, k]
+  if let Some(result) =
+    crate::functions::integrate_bessel_angle::bessel_angle_integral(
+      integrand, var, lo, hi,
+    )
   {
-    let bessel = call("BesselJ", vec![Expr::Integer(0), n]);
-    return Some(times2(const_expr("Pi"), bessel));
+    return Some(result);
   }
 
   // Euler's log-trig integrals:
@@ -2944,44 +2954,6 @@ fn is_pi_over_two(e: &Expr) -> bool {
 
 fn is_pi(e: &Expr) -> bool {
   matches!(e, Expr::Constant(c) if c == "Pi")
-}
-
-/// Match `Sin[var]` (coefficient 1) or `n * Sin[var]` for some `n`. Returns
-/// the `n` coefficient on success.
-fn extract_coefficient_of_sin_var(expr: &Expr, var: &str) -> Option<Expr> {
-  let is_sin_var = |e: &Expr| match e {
-    Expr::FunctionCall { name, args } => {
-      name == "Sin"
-        && args.len() == 1
-        && matches!(&args[0], Expr::Identifier(n) if n == var)
-    }
-    _ => false,
-  };
-  if is_sin_var(expr) {
-    return Some(Expr::Integer(1));
-  }
-  match expr {
-    Expr::FunctionCall { name, args } if name == "Times" => {
-      let mut found = false;
-      let mut other: Vec<Expr> = Vec::new();
-      for a in args {
-        if is_sin_var(a) {
-          found = true;
-        } else {
-          other.push(a.clone());
-        }
-      }
-      if !found {
-        return None;
-      }
-      match other.len() {
-        0 => Some(Expr::Integer(1)),
-        1 => Some(other.pop().unwrap()),
-        _ => Some(times(other)),
-      }
-    }
-    _ => None,
-  }
 }
 
 fn expr_depends_on_var(expr: &Expr, var: &str) -> bool {
@@ -13644,6 +13616,11 @@ fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
     let step = call1("HeavisideTheta", minus2(id_expr(var), root));
     return crate::evaluator::evaluate_expr_to_expr(&times2(sifted, step)).ok();
   }
+  if crate::functions::integrate_switches::needs_pieces(expr, var) {
+    return crate::functions::integrate_switches::primitive_between_switches(
+      expr, var,
+    );
+  }
   // Integration by parts does not end for an exponential that cancels one
   // in the other factor, nor for a symbolic power.
   if let Some(primitive) = is_exponential_times_wave(expr, var)
@@ -13653,10 +13630,18 @@ fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
   {
     return Some(primitive);
   }
+  use crate::functions::integrate_exponential_integrals::{
+    integrate_kernel_over_pole, integrate_kernel_times_rational,
+    integrate_trig_product_over_pole,
+  };
   use crate::functions::integrate_substitution::{
     Stage, integrate_by_substitution,
   };
-  integrate_by_substitution(expr, var, Stage::First)
+  // (Integration by parts would go around in circles for these.)
+  integrate_kernel_over_pole(expr, var)
+    .or_else(|| integrate_kernel_times_rational(expr, var))
+    .or_else(|| integrate_trig_product_over_pole(expr, var))
+    .or_else(|| integrate_by_substitution(expr, var, Stage::First))
     .or_else(|| integrate_by_rules(expr, var))
     .or_else(|| try_integrate_through_sqrt_quadratic(expr, var))
     .or_else(|| try_integrate_exp_quadratic(expr, var))
@@ -19239,7 +19224,20 @@ fn reconcile_one_sided_direct(
     _ => return direct,
   };
   let tol = 1e-4 * (1.0 + d_f.abs());
-  if (d_f - n_f).abs() <= tol {
+  // At a jump the distance to the direct value settles; a sample that is
+  // merely approaching it slowly (`1 + 1/Log[x]` at 0) keeps getting closer.
+  let sign = if matches!(direction, LimitDirection::FromBelow) {
+    -1.0
+  } else {
+    1.0
+  };
+  let gap = |distance: f64| {
+    eval_near_point(expr, var_name, point, sign * distance)
+      .map(|v| (v - d_f).abs())
+  };
+  let approaching = matches!((gap(1e-4), gap(1e-12)), (Some(far), Some(near))
+    if near < 0.75 * far);
+  if (d_f - n_f).abs() <= tol || approaching {
     direct
   } else {
     num
@@ -20533,6 +20531,33 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(limit) = limit_through_steps(args)? {
     return Ok(limit);
+  }
+  if let Some(Expr::Rule {
+    pattern,
+    replacement: point,
+  }) = args.get(1)
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && !is_infinity(point)
+    && !is_negative_infinity(point)
+    && let direction = args.get(2).and_then(parse_direction)
+    && let side = if matches!(direction, Some(LimitDirection::FromBelow)) {
+      -1
+    } else {
+      1
+    }
+    && let Some(near) = crate::functions::maclaurin::expanded_for_limit(
+      &args[0],
+      var,
+      point,
+      side,
+      direction.is_none(),
+    )
+  {
+    return limit_ast(&[
+      near,
+      rule_expr(id_expr(var), Expr::Integer(0)),
+      rule_expr(id_expr("Direction"), Expr::String("FromAbove".to_string())),
+    ]);
   }
   // The strategies evaluate an integral of the limit variable again and
   // again (at probe points, rewritten): its messages were reported when the
@@ -24141,6 +24166,15 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     return Ok(unevaluated("Series", args));
+  }
+  if let [f, spec @ Expr::List(items)] = args
+    && let [Expr::Identifier(var), center, Expr::Integer(order)] = &items[..]
+    && !is_infinity(center)
+    && !is_negative_infinity(center)
+    && let Some(expanded) =
+      crate::functions::maclaurin::expanded_for_series(f, var, center, *order)
+  {
+    return series_ast(&[expanded, spec.clone()]);
   }
   // Fractional powers, poles and logarithms have no Taylor coefficients.
   use crate::functions::series_structural::{

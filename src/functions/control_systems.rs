@@ -1979,15 +1979,16 @@ pub fn butterworth_filter_model_ast(
   if args.is_empty() || args.len() > 2 {
     return unevaluated_call();
   }
-  let order = |e: &Expr| match e {
-    Expr::Integer(n) if *n >= 1 && *n <= 64 => Some(*n),
-    _ => None,
+  // An order between two integers is the next larger one.
+  let order = |e: &Expr| {
+    crate::functions::math_ast::try_eval_to_f64(e)
+      .filter(|n| *n > 0.0 && *n <= 64.0)
+      .map(|n| n.ceil() as i128)
   };
   let (kind, n, cutoff, numeric) = match &args[0] {
-    spec @ Expr::Integer(_) => match order(spec) {
-      Some(n) => ("Lowpass", n, Expr::Integer(1), true),
-      None => return unevaluated_call(),
-    },
+    spec if order(spec).is_some() => {
+      ("Lowpass", order(spec).unwrap(), Expr::Integer(1), true)
+    }
     Expr::List(items) => match items.as_slice() {
       [n, wc] if order(n).is_some() => {
         ("Lowpass", order(n).unwrap(), wc.clone(), false)

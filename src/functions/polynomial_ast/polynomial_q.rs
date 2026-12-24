@@ -172,6 +172,15 @@ fn collect_poly_vars(
   }
 }
 
+/// Whether `base^exponent` is a polynomial in `var`. Any exponent other than a
+/// non-negative integer (`y^-1`, `x^y`) needs a base without the variable.
+fn is_polynomial_power(base: &Expr, exponent: &Expr, var: &str) -> bool {
+  match exponent {
+    Expr::Integer(n) if *n >= 0 => is_polynomial(base, var),
+    _ => is_constant_wrt(exponent, var) && is_constant_wrt(base, var),
+  }
+}
+
 /// Recursively check whether an expression is a polynomial in `var`.
 pub(crate) fn is_polynomial(expr: &Expr, var: &str) -> bool {
   match expr {
@@ -181,26 +190,7 @@ pub(crate) fn is_polynomial(expr: &Expr, var: &str) -> bool {
       BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times => {
         is_polynomial(left, var) && is_polynomial(right, var)
       }
-      BinaryOperator::Power => {
-        // base must contain the variable and exponent must be a non-negative integer
-        if is_constant_wrt(right, var) {
-          if let Expr::Integer(n) = right.as_ref() {
-            if *n < 0 {
-              // Negative exponent only ok if base is constant w.r.t. var
-              // (e.g. y^-1 is a valid coefficient when checking polynomial in x).
-              is_constant_wrt(left, var)
-            } else {
-              is_polynomial(left, var)
-            }
-          } else {
-            // non-integer exponent like x^y where y is a symbol ≠ var
-            // Only polynomial if base is constant w.r.t. var
-            is_constant_wrt(left, var)
-          }
-        } else {
-          false
-        }
-      }
+      BinaryOperator::Power => is_polynomial_power(left, right, var),
       BinaryOperator::Divide => {
         // polynomial / constant-in-var is still polynomial
         is_polynomial(left, var) && is_constant_wrt(right, var)
@@ -214,19 +204,7 @@ pub(crate) fn is_polynomial(expr: &Expr, var: &str) -> bool {
     Expr::FunctionCall { name, args } => match name.as_str() {
       "Plus" | "Times" => args.iter().all(|a| is_polynomial(a, var)),
       "Power" if args.len() == 2 => {
-        if is_constant_wrt(&args[1], var) {
-          if let Expr::Integer(n) = &args[1] {
-            if *n < 0 {
-              is_constant_wrt(&args[0], var)
-            } else {
-              is_polynomial(&args[0], var)
-            }
-          } else {
-            is_constant_wrt(&args[0], var)
-          }
-        } else {
-          false
-        }
+        is_polynomial_power(&args[0], &args[1], var)
       }
       _ => is_constant_wrt(expr, var),
     },

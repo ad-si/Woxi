@@ -19683,6 +19683,31 @@ pub fn coordinate_transform_ast(
     }
     return Ok(Expr::List(transformed.into()));
   }
+  // A chart with its dimension, `{"Cartesian", 2}`.
+  if let (
+    Expr::Rule {
+      pattern,
+      replacement,
+    },
+    Expr::List(pt),
+  ) = (&args[0], &args[1])
+  {
+    use crate::functions::transformed_field::chart_name;
+    let (from, to) = (
+      chart_name(pattern, pt.len()),
+      chart_name(replacement, pt.len()),
+    );
+    if !std::ptr::eq(from, pattern.as_ref())
+      || !std::ptr::eq(to, replacement.as_ref())
+    {
+      let transform = rule_expr(from.clone(), to.clone());
+      let result = coordinate_transform_ast(&[transform, args[1].clone()])?;
+      return Ok(match &result {
+        Expr::List(_) => result,
+        _ => unevaluated(args),
+      });
+    }
+  }
   // A chart with parameters (`{"Bipolar", {a}}`) or another chart of the
   // table maps to Cartesian coordinates through the chart table.
   if let (
@@ -19728,6 +19753,30 @@ pub fn coordinate_transform_ast(
   };
 
   let components: Vec<Expr> = match (src.as_str(), dst.as_str(), pt.len()) {
+    _ if src == dst
+      && matches!(
+        (src.as_str(), pt.len()),
+        ("Polar", 2) | ("Spherical" | "Cylindrical", 3)
+      ) =>
+    {
+      pt.to_vec()
+    }
+    ("Cylindrical", "Spherical", 3) => {
+      let (r, t, z) = (&pt[0], &pt[1], &pt[2]);
+      vec![
+        norm(&[r, z]),
+        call("ArcTan", vec![z.clone(), r.clone()]),
+        t.clone(),
+      ]
+    }
+    ("Spherical", "Cylindrical", 3) => {
+      let (r, t, p) = (&pt[0], &pt[1], &pt[2]);
+      vec![
+        times(vec![r.clone(), call1("Sin", t.clone())]),
+        p.clone(),
+        times(vec![r.clone(), call1("Cos", t.clone())]),
+      ]
+    }
     ("Polar", "Cartesian", 2) => {
       let (r, t) = (&pt[0], &pt[1]);
       vec![
@@ -19798,8 +19847,27 @@ pub fn coordinate_transform_data_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("CoordinateTransformData", args));
-  if args.len() != 2 && args.len() != 3 {
+  if args.is_empty() || args.len() > 3 {
     return unevaluated();
+  }
+  const PROPERTIES: [&str; 6] = [
+    "InverseMappingJacobian",
+    "Mapping",
+    "MappingJacobian",
+    "MappingJacobianDeterminant",
+    "OrthonormalBasisRotation",
+    "StandardName",
+  ];
+  let properties = || {
+    Expr::List(
+      PROPERTIES
+        .iter()
+        .map(|p| Expr::String((*p).to_string()))
+        .collect(),
+    )
+  };
+  if matches!(args, [Expr::String(p)] if p == "Properties") {
+    return Ok(properties());
   }
   // A transformation is `from -> to` (or an entry list led by one).
   if !matches!(&args[0], Expr::Rule { .. })
@@ -19846,6 +19914,17 @@ pub fn coordinate_transform_data_ast(
       crate::functions::coordinate_charts::chart_dimension(other, dim_hint)
     }
   };
+  if property == "Properties" {
+    return Ok(properties());
+  }
+  if !PROPERTIES.contains(&property.as_str()) {
+    crate::emit_message(&format!(
+      "CoordinateTransformData::notprop: {property} is not a known property \
+       for CoordinateTransformData. Use \
+       CoordinateTransformData[\"Properties\"] for a list of properties."
+    ));
+    return unevaluated();
+  }
   let Some(n) = dimension(pattern).or_else(|| dimension(replacement)) else {
     return unevaluated();
   };
@@ -19868,6 +19947,30 @@ pub fn coordinate_transform_data_ast(
   let value = match property.as_str() {
     "Mapping" => mapping.clone(),
     "MappingJacobian" => jacobian()?,
+    "OrthonormalBasisRotation" => {
+      match crate::functions::transformed_field::orthonormal_basis_rotation(
+        pattern,
+        replacement,
+        &symbols,
+      )? {
+        Some(rows) => Expr::List(
+          rows.into_iter().map(|row| Expr::List(row.into())).collect(),
+        ),
+        None => return unevaluated(),
+      }
+    }
+    // The inverse mapping's Jacobian, at the mapped point.
+    "InverseMappingJacobian" => {
+      evaluate_expr_to_expr(&call1("Simplify", call1("Inverse", jacobian()?)))?
+    }
+    "StandardName" => Expr::List(
+      vec![
+        transform.clone(),
+        Expr::String("Euclidean".to_string()),
+        Expr::Integer(n as i128),
+      ]
+      .into(),
+    ),
     "MappingJacobianDeterminant" => evaluate_expr_to_expr(&call(
       "Simplify",
       vec![call("Det", vec![jacobian()?])],
@@ -19886,6 +19989,7 @@ pub fn coordinate_transform_data_ast(
   match args.get(2) {
     Some(Expr::List(pt)) if pt.len() == n => bind(pt),
     Some(_) => unevaluated(),
+    None if property == "StandardName" => Ok(value),
     None => {
       // Evaluate the mapping on placeholder coordinates and put the
       // `#1[[i]]` parts in afterwards: evaluated, `#1[[1]]` is `1`.
