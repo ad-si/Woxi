@@ -38,3 +38,11 @@ unscaled shortest `2/5 + 4/5 x`:
 $ wo 'Fit[{{2, 1}, {2, 2}, {2, 3}}, {1, x}, x]'
 (1\.(0+\d*)?|0\.9999999999999\d*) \+ (0\.5(0+\d*)?|0\.4999999999999\d*)\*x (regex)
 ```
+
+The fitted combination is an ordinary sum, so it evaluates: the terms come in
+canonical order, whatever the order of the basis functions:
+
+```scrut
+$ wo 'Fit[{{0, 1}, {1, 3}, {2, 5}}, {x, 1}, x]'
+1\.(0+\d*)? \+ 2\.(0+\d*)?\*x (regex)
+```

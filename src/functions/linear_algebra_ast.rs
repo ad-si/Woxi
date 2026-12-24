@@ -4756,12 +4756,15 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // Build Plus expression
-  if terms.len() == 1 {
-    Ok(terms.into_iter().next().unwrap())
+  // The combination is an ordinary sum: like wolframscript, it evaluates,
+  // so a basis function with a numeric factor (`LaguerreL[2, x]` is
+  // `(2 - 4 x + x^2)/2`) absorbs it and the terms come in canonical order.
+  let combination = if terms.len() == 1 {
+    terms.into_iter().next().unwrap()
   } else {
-    Ok(plus(terms))
-  }
+    plus(terms)
+  };
+  evaluate_expr_to_expr(&combination)
 }
 
 thread_local! {
