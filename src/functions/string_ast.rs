@@ -10638,7 +10638,7 @@ fn group_items_as_row(inner: &[char]) -> Vec<char> {
 
 /// Index of the `BOX_CLOSE` that balances the `BOX_OPEN` at `open`, or None
 /// when the segment is unterminated.
-fn matching_box_close(chars: &[char], open: usize) -> Option<usize> {
+pub(crate) fn matching_box_close(chars: &[char], open: usize) -> Option<usize> {
   let mut depth = 0usize;
   for (offset, c) in chars[open..].iter().enumerate() {
     match *c {

@@ -10662,28 +10662,48 @@ pub(crate) fn text_row_inset_object(
 /// the line becomes a line break. A word longer than the line stays whole,
 /// and existing line breaks are kept. Breaks may fall in any run, so a
 /// run's trailing space can end the line before a differently styled run.
+/// An inline box segment (`\!\(\*SubscriptBox[\(V\), \(1\)]\)`) is one
+/// unbreakable piece as wide as the glyphs it typesets to (`V₁`), not as
+/// its markup.
 fn flow_text_runs(runs: &[String], width: f64, size: f64) -> Vec<String> {
+  use crate::functions::string_ast::{BOX_OPEN, BOX_START, matching_box_close};
   let mut chars: Vec<Vec<char>> =
     runs.iter().map(|r| r.chars().collect()).collect();
-  let char_width =
-    |c: char| crate::functions::plot_padding::text_width(&c.to_string(), size);
+  let text_width =
+    |s: &str| crate::functions::plot_padding::text_width(s, size);
   let mut line_width = 0.0;
   // The last space on the current line and the width set after it.
   let mut last_space: Option<(usize, usize)> = None;
   let mut since_space = 0.0;
   for r in 0..chars.len() {
-    for i in 0..chars[r].len() {
+    let mut i = 0;
+    while i < chars[r].len() {
       let c = chars[r][i];
       if c == '\n' {
         line_width = 0.0;
         since_space = 0.0;
         last_space = None;
+        i += 1;
         continue;
       }
-      let w = char_width(c);
+      let w = if let Some(end) = (c == BOX_START
+        && chars[r].get(i + 1) == Some(&BOX_OPEN))
+      .then(|| matching_box_close(&chars[r], i + 1))
+      .flatten()
+      {
+        let segment: String = chars[r][i..=end].iter().collect();
+        let cs: Vec<char> = normalize_box_markers(&segment).chars().collect();
+        let drawn: String =
+          parse_box_units(&cs).iter().map(box_expr_to_plain).collect();
+        i = end + 1;
+        text_width(&drawn)
+      } else {
+        i += 1;
+        text_width(&c.to_string())
+      };
       line_width += w;
       if c == ' ' {
-        last_space = Some((r, i));
+        last_space = Some((r, i - 1));
         since_space = 0.0;
         continue;
       }

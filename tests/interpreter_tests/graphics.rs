@@ -2875,6 +2875,39 @@ mod graphics {
       assert!((ratio - 3.0).abs() < 0.2, "{ratio}");
     }
 
+    /// Regression: a paragraph in an `Inset[Row[…, ImageSize -> w], …]`
+    /// whose text embeds inline box notation (`\!\(\*SubscriptBox[…]\)`)
+    /// was flowed by the width of the box markup, breaking a line after
+    /// every subscript. Each box segment is as wide as the glyphs it draws.
+    #[test]
+    fn an_inset_row_paragraph_flows_inline_subscripts_by_drawn_width() {
+      let svg = export_svg(
+        "Graphics[{Inset[Row[{Style[\"the last words of a caption here, \
+         and then \\!\\(\\*SubscriptBox[\\(V\\), \\(1\\)]\\) and \
+         \\!\\(\\*SubscriptBox[\\(V\\), \\(2\\)]\\), and also \
+         \\!\\(\\*SubscriptBox[\\(F\\), \\(1\\)]\\) and \
+         \\!\\(\\*SubscriptBox[\\(F\\), \\(2\\)]\\).\", \
+         SingleLetterItalics -> False]}, ImageSize -> 300], {0, 0}, \
+         BaseStyle -> 12]}, ImageSize -> 450]",
+      );
+      let lines: Vec<&str> = svg
+        .split("<tspan")
+        .skip(1)
+        .map(|t| {
+          let start = t.find('>').unwrap() + 1;
+          &t[start..start + t[start..].find('<').unwrap()]
+        })
+        .collect();
+      assert_eq!(
+        lines,
+        vec![
+          "the last words of a caption here, and then V₁ and V₂,",
+          "and also F₁ and F₂."
+        ],
+        "{svg}"
+      );
+    }
+
     /// A string or scripted-string `Inset` in a plot's `Epilog` is a text
     /// label like `Text`: no quote marks around the strings.
     #[test]
