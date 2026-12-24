@@ -22419,6 +22419,15 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .push(crate::functions::graphics::traditional_legend_label(b));
     }
   }
+  // Plain labels beyond the plotted curves are dropped: the legend has one
+  // entry per curve. An explicit `LineLegend[…]` (or other legend function)
+  // is drawn as given.
+  if !bodies.is_empty()
+    && plot_opts.legend_marker_kind == LegendMarkerKind::Automatic
+    && plot_opts.plot_legends.len() > bodies.len()
+  {
+    plot_opts.plot_legends.truncate(bodies.len());
+  }
   if labels_expressions && plot_opts.plot_labels.is_empty() {
     plot_opts.plot_labels = bodies
       .iter()
