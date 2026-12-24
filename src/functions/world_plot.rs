@@ -224,7 +224,7 @@ fn clip_ring(
 
 /// Cut a closed ring of `(lon, lat)` points to the box of `range`.
 fn clip_to_range(
-  ring: Vec<(f64, f64)>,
+  ring: &[(f64, f64)],
   ((lat0, lat1), (lon0, lon1)): ((f64, f64), (f64, f64)),
 ) -> Vec<(f64, f64)> {
   let at_lon = |lon: f64| {
@@ -239,7 +239,7 @@ fn clip_to_range(
       (p.0 + t * (q.0 - p.0), lat)
     }
   };
-  let ring = clip_ring(&ring, |p| p.0 >= lon0, at_lon(lon0));
+  let ring = clip_ring(ring, |p| p.0 >= lon0, at_lon(lon0));
   let ring = clip_ring(&ring, |p| p.0 <= lon1, at_lon(lon1));
   let ring = clip_ring(&ring, |p| p.1 >= lat0, at_lat(lat0));
   clip_ring(&ring, |p| p.1 <= lat1, at_lat(lat1))
@@ -273,11 +273,11 @@ fn turned_pieces(ring: &Ring, options: &Options) -> Vec<Vec<(f64, f64)>> {
   (first..=last)
     .filter_map(|k| {
       let shift = 360.0 * k as f64;
-      let shifted = turned
+      let shifted: Vec<(f64, f64)> = turned
         .iter()
         .map(|&(lon, lat)| (lon + shift, lat))
         .collect();
-      let piece = clip_to_range(shifted, options.range);
+      let piece = clip_to_range(&shifted, options.range);
       (piece.len() >= 3).then_some(piece)
     })
     .collect()
