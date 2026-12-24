@@ -24592,7 +24592,7 @@ mod plot3d {
         .unwrap()
       };
       assert_eq!(count("PlotPoints -> 5, PerformanceGoal -> \"Speed\""), "25");
-      assert_eq!(count("PlotPoints -> {7, 3}, MaxRecursion -> 0"), "49");
+      assert_eq!(count("PlotPoints -> {7, 3}, MaxRecursion -> 0"), "21");
       assert_eq!(count("MaxRecursion -> 0"), "225");
       let refined: usize = count("PlotPoints -> 5").parse().unwrap();
       assert!(refined > 25, "{refined}");
