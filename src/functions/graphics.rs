@@ -7513,6 +7513,19 @@ fn row_image_width_points(row_args: &[Expr]) -> Option<f64> {
     .filter(|w| *w > 0.0)
 }
 
+/// How much wider the text of `label` is drawn than it is laid out in the
+/// label font's metrics (1 when no wider): the text of a button, which must
+/// not run past its box, is broken into lines that fit as they are drawn.
+pub(crate) fn drawn_text_spread(label: &Expr) -> f64 {
+  let text = graphics_text_content(label);
+  let laid_out = proportional_text_width(&text, 1.0);
+  if laid_out > 0.0 {
+    drawn_text_width(&text, 1.0) / laid_out
+  } else {
+    1.0
+  }
+}
+
 /// Break `text` into lines no wider than `width` printer's points when set
 /// at `font_size` points, measuring each word with the glyph widths of the
 /// label font (a longer word keeps its own line); existing line breaks stay.
@@ -7562,12 +7575,13 @@ pub(crate) fn grid_wrapped_to_pane_width(
   grid_wrapped_to_pane_width_in(source, width, overflow, false)
 }
 
-/// A `Column` whose `ItemSize -> w` makes it `overflow` points wider than
+/// A `Column` or `Grid` whose `ItemSize -> w` makes it `overflow` points wider than
 /// the `width` of its pane, with `w` narrowed in proportion so the column
 /// fits the pane and its text breaks onto further lines at the pane's edge
 /// (the ems of `w` are those of the column's font, whatever its size).
 /// `None` without a numeric `ItemSize` width.
-fn column_narrowed_to_width(
+fn layout_narrowed_to_width(
+  name: &str,
   args: &[Expr],
   width: f64,
   overflow: f64,
@@ -7594,7 +7608,23 @@ fn column_narrowed_to_width(
       vec![Expr::Real(w * width / drawn), height].into(),
     )),
   };
-  Some(call("Column", new_args))
+  Some(call(name, new_args))
+}
+
+/// Whether the content of a `Grid` runs past `width` even without its
+/// `ItemSize`: only then is a fixed column width narrowed to a pane. A grid
+/// whose text fits keeps its columns, however far they reach.
+fn grid_content_exceeds_width(args: &[Expr], width: f64) -> bool {
+  let unsized_args: Vec<Expr> = args
+    .iter()
+    .enumerate()
+    .filter(|(i, a)| {
+      *i == 0 || option_kv(a).is_none_or(|(k, _)| k != "ItemSize")
+    })
+    .map(|(_, a)| a.clone())
+    .collect();
+  parse_svg_wh(&crate::evaluator::expr_to_svg(&call("Grid", unsized_args))).0
+    > width + 0.5
 }
 
 /// [`grid_wrapped_to_pane_width`], `in_text` once a `Text[…]` wrapper was
@@ -7624,7 +7654,16 @@ fn grid_wrapped_to_pane_width_in(
     return Some(call(name, rebuilt));
   }
   if name == "Column" {
-    return column_narrowed_to_width(args, width, overflow);
+    return layout_narrowed_to_width(name, args, width, overflow);
+  }
+  if name == "Grid"
+    && args[1..]
+      .iter()
+      .filter_map(option_kv)
+      .any(|(k, _)| k == "ItemSize")
+    && grid_content_exceeds_width(args, width)
+  {
+    return layout_narrowed_to_width(name, args, width, overflow);
   }
   let Some(Expr::List(rows)) = args.first() else {
     return None;
@@ -9125,15 +9164,7 @@ fn button_cell_svg(args: &[Expr]) -> String {
   // A `"Frameless"` button shows no plate either until the pointer is over
   // it, so a static rendering draws just its label (an empty label leaves
   // the cell blank).
-  if args.len() >= 2
-    && args[2..].iter().any(|o| {
-      matches!(
-        option_kv(o),
-        Some(("Appearance", Expr::Identifier(v) | Expr::String(v)))
-          if v == "None" || v == "Frameless"
-      )
-    })
-  {
+  if is_plateless_button(args) {
     let label = evaluate_expr_to_expr(&args[0]).unwrap_or(args[0].clone());
     // A button face sets its label in the same proportional text face as
     // the plate's, not the monospace face of a printed string; it is laid
@@ -9146,7 +9177,10 @@ fn button_cell_svg(args: &[Expr]) -> String {
       // plate's, not the monospace face of a printed string.
       let svg =
         svg.replace("font-family=\"monospace\"", "font-family=\"sans-serif\"");
-      return with_button_cell_chrome(svg, args);
+      return with_button_cell_chrome(
+        tight_button_label_svg(svg, &label),
+        args,
+      );
     }
   }
   // A text label (a keyboard of letter keys, a "SPACE"/"BACKSPACE" pair)
@@ -9158,6 +9192,108 @@ fn button_cell_svg(args: &[Expr]) -> String {
   } else {
     plate
   }
+}
+
+/// Whether the arguments of a `Button[label, action, opts…]` drop its plate
+/// (`Appearance -> None` or `"Frameless"`), so it shows only its label.
+pub(crate) fn is_plateless_button(args: &[Expr]) -> bool {
+  args.len() >= 2
+    && args[2..].iter().any(|o| {
+      matches!(
+        option_kv(o),
+        Some(("Appearance", Expr::Identifier(v) | Expr::String(v)))
+          if v == "None" || v == "Frameless"
+      )
+    })
+}
+
+/// Whether a layout item (seen through `Style` and hover wrappers) is a
+/// plate-less `Button` with a text label: a box exactly as tall as its lines
+/// of text (see [`tight_button_label_svg`]), with no blank margin of its own.
+pub(crate) fn is_plateless_text_button(item: &Expr) -> bool {
+  match item {
+    Expr::FunctionCall { name, args }
+      if (is_style_wrapper(name) || is_hover_wrapper(name))
+        && !args.is_empty() =>
+    {
+      is_plateless_text_button(&args[0])
+    }
+    Expr::FunctionCall { name, args } if name == "Button" => {
+      is_plateless_button(args)
+        && (is_plain_text_item(&args[0]) || is_inset_text_column(&args[0]))
+    }
+    _ => false,
+  }
+}
+
+/// Whether `name[content, …]` shows just `content` until the pointer is over
+/// it.
+pub(crate) fn is_hover_wrapper(name: &str) -> bool {
+  matches!(name, "Tooltip" | "Mouseover" | "StatusArea")
+}
+
+/// The picture of a plate-less button's text `label` cut down to its lines
+/// of text, as the front end sizes such a button: the blank margin a line of
+/// text is laid out with above and below, and the one a `Column` (a label
+/// broken into lines) carries on either side, are left out. Any other label
+/// keeps its picture as it is.
+fn tight_button_label_svg(svg: String, label: &Expr) -> String {
+  const TEXT_PAD_X: f64 = 6.0;
+  const TEXT_PAD_Y: f64 = 8.0;
+  let is_column = is_inset_text_column(label);
+  if !is_column && !is_plain_text_item(label) {
+    return svg;
+  }
+  let Some(header) = svg_root_header(&svg) else {
+    return svg;
+  };
+  let Some(dims) = find_svg_attr(header, "viewBox") else {
+    return svg;
+  };
+  let dims: Vec<f64> = dims
+    .split_whitespace()
+    .filter_map(|v| v.parse().ok())
+    .collect();
+  let [x, y, w, h] = dims[..] else {
+    return svg;
+  };
+  let (x, w) = if is_column {
+    // The lines may be drawn in a wider face than the one they are laid
+    // out in: the box holds them as drawn.
+    let size = extract_cell_style(label).size_in(14.0);
+    let drawn = button_label_lines(label)
+      .0
+      .iter()
+      .map(|line| drawn_text_width(&graphics_text_content(line), size))
+      .fold(0.0, f64::max);
+    (x + TEXT_PAD_X, (w - 2.0 * TEXT_PAD_X).max(drawn.ceil()))
+  } else {
+    (x, w)
+  };
+  let line_height = (h - TEXT_PAD_Y) * TEXT_FACE_LINE_PITCH;
+  // A label of several lines (`"a\nb"`) is no padded single line.
+  let one_line = !is_column && svg.matches("<text").count() == 1;
+  let (y, h) = if one_line && line_height > 0.0 && line_height < h {
+    (y + (h - line_height) / 2.0, line_height)
+  } else if is_column {
+    (y, h)
+  } else {
+    return svg;
+  };
+  let start = svg.find("<svg").unwrap_or(0);
+  let body = &svg[start + header.len()..];
+  let body = if is_column {
+    body.replace(
+      "preserveAspectRatio=\"xMidYMid meet\">",
+      "preserveAspectRatio=\"xMidYMid meet\" overflow=\"visible\">",
+    )
+  } else {
+    body.to_string()
+  };
+  format!(
+    "{}<svg width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{x:.2} {y:.2} {w:.2} {h:.2}\" xmlns=\"http://www.w3.org/2000/svg\"{body}",
+    &svg[..start],
+  )
 }
 
 /// A `Button[label, action, opts…]` exported on its own: the plate (or
@@ -56542,6 +56678,7 @@ fn stacked_boxes_svg(items: Vec<Expr>, align: &str) -> Option<String> {
       text: false,
       text_line: None,
       inset_column: false,
+      plateless_button: false,
     };
     items.len()
   ];
@@ -57197,6 +57334,9 @@ pub struct ColumnItemKind {
   /// The item was a nested `Column` of text that insets its own lines
   /// (see [`is_inset_text_column`]).
   pub inset_column: bool,
+  /// The item was a plate-less text button (see
+  /// [`is_plateless_text_button`]).
+  pub plateless_button: bool,
 }
 
 /// Whether `expr` (under any `Style`/`Text` wrappers) is a `Row` of plain text
@@ -57305,7 +57445,9 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
 pub(crate) fn is_inset_text_column(item: &Expr) -> bool {
   let mut core = item;
   while let Expr::FunctionCall { name, args } = core
-    && (is_style_wrapper(name) || (name == "Text" && args.len() == 1))
+    && (is_style_wrapper(name)
+      || is_hover_wrapper(name)
+      || (name == "Text" && args.len() == 1))
     && let Some(first) = args.first()
   {
     core = first;
@@ -57785,7 +57927,11 @@ fn column_layout_svg(
     let text = text_items
       .and_then(|t| t.get(i).map(|k| k.text))
       .unwrap_or(!matches!(cells[i], Cell::Svg { picture: true, .. }));
-    if text { text_margin } else { 0.0 }
+    let plateless = text_items.and_then(|t| t.get(i)).map_or_else(
+      || items.get(i).is_some_and(is_plateless_text_button),
+      |k| k.plateless_button,
+    );
+    if text && !plateless { text_margin } else { 0.0 }
   };
   let n = cells.len();
   // Without a stated spacing, two pictures stacked one on the other are
@@ -60201,6 +60347,25 @@ fn framed_box_to_svg(
     }
     other => (other, inner_w, inner_h),
   };
+  // A layout wider than the fixed-size `Pane` it sits in (`Panel[Pane[
+  // Column[…], {w, h}]]`) is drawn by the pane's own renderer, which breaks
+  // its text at the pane's width as it does without the box around it.
+  let (inner_svg, inner_w, inner_h) =
+    match (inner_svg, pane_content_size(content)) {
+      (Some(svg), Some((pane_w, _)))
+        if inner_w > pane_w + 0.5
+          && !crate::evaluator::lays_out_a_graphic(content) =>
+      {
+        let drawn = crate::evaluator::expr_to_svg(content);
+        if drawn.starts_with("<svg") {
+          let (w, h) = parse_svg_wh(&drawn);
+          (Some(drawn), w, h)
+        } else {
+          (Some(svg), inner_w, inner_h)
+        }
+      }
+      (other, _) => (other, inner_w, inner_h),
+    };
 
   let (child_svg, content_w, content_h) = if let Some(svg) = inner_svg {
     (svg, inner_w, inner_h)
@@ -61438,8 +61603,7 @@ fn wrap_list_text_in(
     // content, so that is what breaks; the tip, never drawn, is left as it
     // is. Breaking the whole call set it as its source text, tip included.
     Expr::FunctionCall { name, args }
-      if matches!(name.as_str(), "Tooltip" | "Mouseover" | "StatusArea")
-        && !args.is_empty() =>
+      if is_hover_wrapper(name) && !args.is_empty() =>
     {
       let content = wrap_list_text_in(
         &args[0],
