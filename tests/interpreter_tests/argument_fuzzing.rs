@@ -9837,3 +9837,758 @@ fn messages_for_root_sums() {
     ),
   ]);
 }
+
+#[test]
+fn infinite_sums_and_associations() {
+  check(&[
+    (
+      "Sum[1/(n^2+n+1),{n,1,Infinity}]",
+      "((-I)*(PolyGamma[0, 1 + (-1)^(1/3)] - PolyGamma[0, 1 - (-1)^(2/3)]))/Sqrt[3]",
+    ),
+    (
+      "Sum[1/(n^2+n+3),{n,0,Infinity}]",
+      "(Pi*Tanh[(Sqrt[11]*Pi)/2])/Sqrt[11]",
+    ),
+    (
+      "Sum[1/(n^2+2),{n,0,Infinity}]",
+      "(1 + Sqrt[2]*Pi*Coth[Sqrt[2]*Pi])/4",
+    ),
+    (
+      "Sum[1/(n^2+2),{n,1,Infinity}]",
+      "(-1 + Sqrt[2]*Pi*Coth[Sqrt[2]*Pi])/4",
+    ),
+    (
+      "Sum[1/(n^2+a^2),{n,1,Infinity}]",
+      "(-1 + a*Pi*Coth[a*Pi])/(2*a^2)",
+    ),
+    (
+      "Sum[1/(n^2+a),{n,1,Infinity}]",
+      "(-1 + Sqrt[a]*Pi*Coth[Sqrt[a]*Pi])/(2*a)",
+    ),
+    (
+      "Sum[1/(n^2-2),{n,0,Infinity}]",
+      "(-1 - Sqrt[2]*Pi*Cot[Sqrt[2]*Pi])/4",
+    ),
+    ("Sum[1/(n^2+2n+2),{n,0,Infinity}]", "(-1 + Pi*Coth[Pi])/2"),
+    (
+      "Sum[1/(n^2+2n+5),{n,0,Infinity}]",
+      "(-1 + 2*Pi*Coth[2*Pi])/8",
+    ),
+    ("Sum[1/(4n^2+1),{n,0,Infinity}]", "(2 + Pi*Coth[Pi/2])/4"),
+    (
+      "Sum[1/(n^2+1)^2,{n,0,Infinity}]",
+      "(2 + Pi*Coth[Pi] + Pi^2*Csch[Pi]^2)/4",
+    ),
+    (
+      "Sum[1/(n^2+1)^2,{n,1,Infinity}]",
+      "(-2 + Pi*Coth[Pi] + Pi^2*Csch[Pi]^2)/4",
+    ),
+    ("Sum[n/(n^4+4),{n,1,Infinity}]", "3/8"),
+    ("Sum[n/(n^4+n^2+1),{n,1,Infinity}]", "1/2"),
+    (
+      "Sum[1/(n^4+1),{n,0,Infinity}]",
+      "(2 + (-1)^(1/4)*Pi*Cot[(-1)^(1/4)*Pi] + (-1)^(3/4)*Pi*Cot[(-1)^(3/4)*Pi])/4",
+    ),
+    (
+      "Sum[1/(n^4+1),{n,1,Infinity}]",
+      "(-2 + (-1)^(1/4)*Pi*Cot[(-1)^(1/4)*Pi] + (-1)^(3/4)*Pi*Cot[(-1)^(3/4)*Pi])/4",
+    ),
+    (
+      "Sum[1/(n^4+n^2+1),{n,1,Infinity}]",
+      "-1/2*RootSum[3 + 6*#1 + 7*#1^2 + 4*#1^3 + #1^4 & , PolyGamma[0, -#1]/(3 + 7*#1 + 6*#1^2 + 2*#1^3) & ]",
+    ),
+    (
+      "Sum[1/(n^3+1),{n,0,Infinity}]",
+      "-1/3*RootSum[1 + #1^3 & , PolyGamma[0, -#1]/#1^2 & ]",
+    ),
+    (
+      "Sum[1/(n^3+1),{n,1,Infinity}]",
+      "-1/3*RootSum[2 + 3*#1 + 3*#1^2 + #1^3 & , PolyGamma[0, -#1]/(1 + 2*#1 + #1^2) & ]",
+    ),
+    (
+      "Sum[1/(n^3-1),{n,2,Infinity}]",
+      "-1/3*RootSum[7 + 12*#1 + 6*#1^2 + #1^3 & , PolyGamma[0, -#1]/(4 + 4*#1 + #1^2) & ]",
+    ),
+    (
+      "Sum[1/(n(n^2+1)),{n,1,Infinity}]",
+      "(2*EulerGamma + PolyGamma[0, 1 - I] + PolyGamma[0, 1 + I])/2",
+    ),
+    ("Sum[1/(n^2(n+1)),{n,1,Infinity}]", "-1 + Pi^2/6"),
+    (
+      "Sum[1/(n^3(n+1)),{n,1,Infinity}]",
+      "(6 - Pi^2 + 6*Zeta[3])/6",
+    ),
+    (
+      "Sum[1/(n^2(n+1)^2(n+2)^2),{n,1,Infinity}]",
+      "-39/16 + Pi^2/4",
+    ),
+    ("Sum[1/((2n+1)(2n+3)),{n,0,Infinity}]", "1/2"),
+    ("Sum[1/((2n+1)^2),{n,0,Infinity}]", "Pi^2/8"),
+    ("Sum[1/((2n+1)^3),{n,0,Infinity}]", "(7*Zeta[3])/8"),
+    ("Sum[1/((3n+1)(3n+2)),{n,0,Infinity}]", "Pi/(3*Sqrt[3])"),
+    ("Sum[1/((4n+1)(4n+3)),{n,0,Infinity}]", "Pi/8"),
+    ("Sum[1/(n(2n+1)),{n,1,Infinity}]", "2 - 2*Log[2]"),
+    (
+      "Sum[1/(n(n+a)),{n,1,Infinity}]",
+      "(EulerGamma + PolyGamma[0, 1 + a])/a",
+    ),
+    (
+      "Sum[1/((n+a)(n+b)),{n,0,Infinity}]",
+      "(PolyGamma[0, a] - PolyGamma[0, b])/(a - b)",
+    ),
+    ("Sum[1/(n+a)^2,{n,0,Infinity}]", "PolyGamma[1, a]"),
+    ("Sum[1/(n+1/3)^2,{n,0,Infinity}]", "PolyGamma[1, 1/3]"),
+    ("Sum[1/(n+1/4)^2,{n,0,Infinity}]", "8*Catalan + Pi^2"),
+    (
+      "Sum[1/(n^3+n+1),{n,1,Infinity}]",
+      "-RootSum[3 + 4*#1 + 3*#1^2 + #1^3 & , PolyGamma[0, -#1]/(4 + 6*#1 + 3*#1^2) & ]",
+    ),
+    (
+      "Sum[n/(n^3+n+1),{n,1,Infinity}]",
+      "-RootSum[3 + 4*#1 + 3*#1^2 + #1^3 & , (PolyGamma[0, -#1] + PolyGamma[0, -#1]*#1)/(4 + 6*#1 + 3*#1^2) & ]",
+    ),
+    (
+      "Sum[1/(n^5+n+1),{n,0,Infinity}]",
+      "-RootSum[1 + #1 + #1^5 & , PolyGamma[0, -#1]/(1 + 5*#1^4) & ]",
+    ),
+    ("Sum[(2n+1)/(n^2(n+1)^2),{n,1,Infinity}]", "1"),
+    ("Sum[1/(n^2+1),{n,2,Infinity}]", "(-2 + Pi*Coth[Pi])/2"),
+    ("Sum[1/(n^2+1),{n,-Infinity,Infinity}]", "Pi*Coth[Pi]"),
+    ("Sum[1/(n^4+4),{n,0,Infinity}]", "(1 + Pi*Coth[Pi])/8"),
+    ("Sum[1/(n^4+4),{n,-Infinity,Infinity}]", "(Pi*Coth[Pi])/4"),
+    (
+      "Sum[1/(n^4+3n^2+2),{n,1,Infinity}]",
+      "(-1 + 2*Pi*Coth[Pi] - Sqrt[2]*Pi*Coth[Sqrt[2]*Pi])/4",
+    ),
+    (
+      "Sum[n^2/(n^4+1),{n,1,Infinity}]",
+      "((-1)^(3/4)*Pi*Cot[(-1)^(1/4)*Pi] + (-1)^(1/4)*Pi*Cot[(-1)^(3/4)*Pi])/4",
+    ),
+    ("Sum[n^2/(n^4+4),{n,1,Infinity}]", "(Pi*Coth[Pi])/4"),
+    (
+      "Sum[(-1)^n/(3n+2),{n,0,Infinity}]",
+      "Pi/(3*Sqrt[3]) - Log[2]/3",
+    ),
+    (
+      "Sum[(-1)^n/(4n+1),{n,0,Infinity}]",
+      "(Pi + 2*Log[1 + Sqrt[2]])/(4*Sqrt[2])",
+    ),
+    ("Sum[(-1)^n/(n+1),{n,0,Infinity}]", "Log[2]"),
+    ("Sum[(-1)^n/(n+2),{n,0,Infinity}]", "1 - Log[2]"),
+    ("Sum[(-1)^n/(n+1/2),{n,0,Infinity}]", "Pi/2"),
+    (
+      "Sum[(-1)^n/(n+a),{n,0,Infinity}]",
+      "HurwitzLerchPhi[-1, 1, a]",
+    ),
+    (
+      "Sum[(-1)^n/(3n+1)^2,{n,0,Infinity}]",
+      "(Zeta[2, 1/6] - Zeta[2, 2/3])/36",
+    ),
+    ("Sum[(-1)^n/(n^2+1),{n,0,Infinity}]", "(1 + Pi*Csch[Pi])/2"),
+    ("Sum[(-1)^n/(n^2+1),{n,1,Infinity}]", "(-1 + Pi*Csch[Pi])/2"),
+    (
+      "Sum[(-1)^n/(n^2+a^2),{n,1,Infinity}]",
+      "(-1 + a*Pi*Csch[a*Pi])/(2*a^2)",
+    ),
+    ("Sum[(-1)^n/(n(n+1)),{n,1,Infinity}]", "1 - 2*Log[2]"),
+    ("Sum[(-1)^n/(n(n+1)(n+2)),{n,1,Infinity}]", "5/4 - 2*Log[2]"),
+    ("Sum[(-1)^n/(4n^2-1),{n,1,Infinity}]", "(2 - Pi)/4"),
+    ("Sum[(-1)^n/(n(2n+1)),{n,1,Infinity}]", "2 - Pi/2 - Log[2]"),
+    (
+      "Sum[(-1)^n/(n^2(n+1)),{n,1,Infinity}]",
+      "-1 - Pi^2/12 + 2*Log[2]",
+    ),
+    ("Sum[(-1)^(n+1)/n,{n,1,Infinity}]", "Log[2]"),
+    (
+      "Sum[(-1)^(n+1)/(3n-2),{n,1,Infinity}]",
+      "(Sqrt[3]*Pi + 3*Log[2])/9",
+    ),
+    (
+      "Sum[(-1)^n/(3n+1),{n,2,Infinity}]",
+      "(-27 + 4*Sqrt[3]*Pi + 12*Log[2])/36",
+    ),
+    (
+      "Sum[Cos[n x]/n,{n,1,Infinity}]",
+      "(-Log[1 - E^(I*x)] - Log[(-1 + E^(I*x))/E^(I*x)])/2",
+    ),
+    (
+      "Sum[Sin[n x]/n,{n,1,Infinity}]",
+      "(I/2)*(Log[1 - E^(I*x)] - Log[(-1 + E^(I*x))/E^(I*x)])",
+    ),
+    (
+      "Sum[Sin[n x]/n^2,{n,1,Infinity}]",
+      "(I/2)*(PolyLog[2, E^((-I)*x)] - PolyLog[2, E^(I*x)])",
+    ),
+    (
+      "Sum[Sin[n x]/n^3,{n,1,Infinity}]",
+      "(I/2)*(PolyLog[3, E^((-I)*x)] - PolyLog[3, E^(I*x)])",
+    ),
+    (
+      "Sum[Cos[n x]/n^3,{n,1,Infinity}]",
+      "(PolyLog[3, E^((-I)*x)] + PolyLog[3, E^(I*x)])/2",
+    ),
+    (
+      "Sum[Cos[n x]/n^4,{n,1,Infinity}]",
+      "(PolyLog[4, E^((-I)*x)] + PolyLog[4, E^(I*x)])/2",
+    ),
+    (
+      "Sum[Cos[n]/n^2,{n,1,Infinity}]",
+      "(PolyLog[2, E^(-I)] + PolyLog[2, E^I])/2",
+    ),
+    ("Sum[Sin[n]/n,{n,1,Infinity}]", "(-1 + Pi)/2"),
+    (
+      "Sum[Sin[2n x]/n,{n,1,Infinity}]",
+      "(I/2)*(Log[1 - E^((2*I)*x)] - Log[(-1 + E^((2*I)*x))/E^((2*I)*x)])",
+    ),
+    (
+      "Sum[(-1)^n Cos[n x]/n^2,{n,1,Infinity}]",
+      "(PolyLog[2, -E^((-I)*x)] + PolyLog[2, -E^(I*x)])/2",
+    ),
+    ("Sum[1/(2n)!,{n,0,Infinity}]", "Cosh[1]"),
+    ("Sum[1/(2n+1)!,{n,0,Infinity}]", "Sinh[1]"),
+    ("Sum[x^n/n!^2,{n,0,Infinity}]", "BesselI[0, 2*Sqrt[x]]"),
+    ("Sum[(-1)^n/(2n)!,{n,0,Infinity}]", "Cos[1]"),
+    ("Sum[(-1)^n x^(2n)/(2n)!,{n,0,Infinity}]", "Cos[x]"),
+    ("Sum[n^3/n!,{n,0,Infinity}]", "5*E"),
+    (
+      "Sum[1/2^(2^n),{n,0,Infinity}]",
+      "Sum[2^(-2^n), {n, 0, Infinity}]",
+    ),
+    ("Sum[1/n^(3/2),{n,1,Infinity}]", "Zeta[3/2]"),
+    (
+      "Sum[1/(n^4+2),{n,1,Infinity}]",
+      "(-2 + (-2)^(1/4)*Pi*Cot[(-2)^(1/4)*Pi] + (-1)^(3/4)*2^(1/4)*Pi*Cot[(-1)^(3/4)*2^(1/4)*Pi])/8",
+    ),
+    (
+      "Sum[1/(2n^2+n+1),{n,0,Infinity}]",
+      "(I*(PolyGamma[0, 1/4 - (I/4)*Sqrt[7]] - PolyGamma[0, 1/4 + (I/4)*Sqrt[7]]))/Sqrt[7]",
+    ),
+    (
+      "Sum[1/(n^2+n/2+1),{n,0,Infinity}]",
+      "((2*I)*(PolyGamma[0, 1/4 - (I/4)*Sqrt[15]] - PolyGamma[0, 1/4 + (I/4)*Sqrt[15]]))/Sqrt[15]",
+    ),
+    (
+      "Sum[1/(n(n^2+2)),{n,1,Infinity}]",
+      "(2*EulerGamma + PolyGamma[0, 1 - I*Sqrt[2]] + PolyGamma[0, 1 + I*Sqrt[2]])/4",
+    ),
+    (
+      "Sum[1/(n^2(n^2+1)),{n,1,Infinity}]",
+      "(3 + Pi^2 - 3*Pi*Coth[Pi])/6",
+    ),
+    (
+      "Sum[1/(n^2+3n+1),{n,0,Infinity}]",
+      "(5 + Sqrt[5]*Pi*Tan[(Sqrt[5]*Pi)/2])/5",
+    ),
+    (
+      "Sum[1/(n^2+n-1),{n,1,Infinity}]",
+      "(5 + Sqrt[5]*Pi*Tan[(Sqrt[5]*Pi)/2])/5",
+    ),
+    (
+      "Sum[1/(n^2+n+2),{n,0,Infinity}]",
+      "(Pi*Tanh[(Sqrt[7]*Pi)/2])/Sqrt[7]",
+    ),
+    (
+      "Sum[1/(n^2+n+2),{n,1,Infinity}]",
+      "(-7 + 2*Sqrt[7]*Pi*Tanh[(Sqrt[7]*Pi)/2])/14",
+    ),
+    (
+      "Sum[1/(n^2+3n+4),{n,0,Infinity}]",
+      "(-7 + 2*Sqrt[7]*Pi*Tanh[(Sqrt[7]*Pi)/2])/14",
+    ),
+    (
+      "Sum[1/(n^2+3n+5),{n,1,Infinity}]",
+      "(-88 + 15*Sqrt[11]*Pi*Tanh[(Sqrt[11]*Pi)/2])/165",
+    ),
+    (
+      "Sum[1/(n^2-n+1),{n,1,Infinity}]",
+      "(I*(PolyGamma[0, 1 - (-1)^(1/3)] - PolyGamma[0, 1 + (-1)^(2/3)]))/Sqrt[3]",
+    ),
+    ("Sum[1/(n^2+n+1/2),{n,0,Infinity}]", "Pi*Tanh[Pi/2]"),
+    ("Sum[1/(2n^2+2n+1),{n,0,Infinity}]", "(Pi*Tanh[Pi/2])/2"),
+    (
+      "Sum[1/(n^2+n+a),{n,0,Infinity}]",
+      "(Pi*Tan[(Sqrt[1 - 4*a]*Pi)/2])/Sqrt[1 - 4*a]",
+    ),
+    (
+      "Sum[1/(n^2+4)^2,{n,1,Infinity}]",
+      "(-1 + Pi*Coth[2*Pi] + 2*Pi^2*Csch[2*Pi]^2)/32",
+    ),
+    (
+      "Sum[1/(n^2+2)^2,{n,0,Infinity}]",
+      "(2 + Sqrt[2]*Pi*Coth[Sqrt[2]*Pi] + 2*Pi^2*Csch[Sqrt[2]*Pi]^2)/16",
+    ),
+    (
+      "Sum[1/(n^2+a^2)^2,{n,1,Infinity}]",
+      "(-2 + a*Pi*Coth[a*Pi] + a^2*Pi^2*Csch[a*Pi]^2)/(4*a^4)",
+    ),
+    (
+      "Sum[1/(n^3+2),{n,1,Infinity}]",
+      "-1/3*RootSum[3 + 3*#1 + 3*#1^2 + #1^3 & , PolyGamma[0, -#1]/(1 + 2*#1 + #1^2) & ]",
+    ),
+    (
+      "Sum[(n+1)/(n^3+2),{n,1,Infinity}]",
+      "-1/3*RootSum[3 + 3*#1 + 3*#1^2 + #1^3 & , (2*PolyGamma[0, -#1] + PolyGamma[0, -#1]*#1)/(1 + 2*#1 + #1^2) & ]",
+    ),
+    (
+      "Sum[n/(n^4+1),{n,1,Infinity}]",
+      "-1/4*RootSum[2 + 4*#1 + 6*#1^2 + 4*#1^3 + #1^4 & , PolyGamma[0, -#1]/(1 + 2*#1 + #1^2) & ]",
+    ),
+    ("Sum[1/(n^2-1/4),{n,1,Infinity}]", "2"),
+    ("Sum[1/(9n^2-1),{n,1,Infinity}]", "(9 - Sqrt[3]*Pi)/18"),
+    ("Sum[1/(16n^2-1),{n,1,Infinity}]", "(4 - Pi)/8"),
+    (
+      "Sum[1/(n^2-1/9)^2,{n,1,Infinity}]",
+      "(3*(-54 + 3*Sqrt[3]*Pi + 4*Pi^2))/4",
+    ),
+    ("Sum[1/(n(n+1)^2),{n,1,Infinity}]", "2 - Pi^2/6"),
+    (
+      "Sum[1/(n(n+1)^3),{n,1,Infinity}]",
+      "(18 - Pi^2 - 6*Zeta[3])/6",
+    ),
+    ("Sum[1/(n^2(n+2)),{n,1,Infinity}]", "(-9 + 2*Pi^2)/24"),
+    ("Sum[1/(n^3(n+1)^3),{n,1,Infinity}]", "10 - Pi^2"),
+    (
+      "Sum[1/(n^4(n+1)),{n,1,Infinity}]",
+      "(-90 + 15*Pi^2 + Pi^4 - 90*Zeta[3])/90",
+    ),
+    (
+      "Sum[1/((n+1)^2(n+3)^2),{n,0,Infinity}]",
+      "(-33 + 4*Pi^2)/48",
+    ),
+    ("Sum[(n^2+1)/(n^4+n^2),{n,1,Infinity}]", "Pi^2/6"),
+    ("Sum[1/(n(9n^2-1)),{n,1,Infinity}]", "(3*(-1 + Log[3]))/2"),
+    ("Sum[1/(n(n+1)(2n+1)),{n,1,Infinity}]", "3 - 4*Log[2]"),
+    (
+      "Sum[1/((n+a)^2(n+b)),{n,0,Infinity}]",
+      "(PolyGamma[0, a] - PolyGamma[0, b] - a*PolyGamma[1, a] + b*PolyGamma[1, a])/(a - b)^2",
+    ),
+    ("Sum[1/((n+a)(n+a+1)),{n,0,Infinity}]", "a^(-1)"),
+    ("Sum[1/(n+a)^3,{n,0,Infinity}]", "-1/2*PolyGamma[2, a]"),
+    ("Sum[1/(n+a)^2,{n,1,Infinity}]", "PolyGamma[1, 1 + a]"),
+    ("Sum[1/(a n+b)^2,{n,0,Infinity}]", "PolyGamma[1, b/a]/a^2"),
+    (
+      "Sum[x/((n+x)n),{n,1,Infinity}]",
+      "EulerGamma + PolyGamma[0, 1 + x]",
+    ),
+    (
+      "Sum[1/n-1/(n+x),{n,1,Infinity}]",
+      "EulerGamma + PolyGamma[0, 1 + x]",
+    ),
+    (
+      "Sum[1/(n^2-a^2),{n,1,Infinity}]",
+      "(1 - a*Pi*Cot[a*Pi])/(2*a^2)",
+    ),
+    (
+      "Sum[(-1)^n/(4n+3),{n,0,Infinity}]",
+      "(Pi + 2*Log[-1 + Sqrt[2]])/(4*Sqrt[2])",
+    ),
+    (
+      "Sum[(-1)^n/((n+a)(n+b)),{n,0,Infinity}]",
+      "(-HurwitzLerchPhi[-1, 1, a] + HurwitzLerchPhi[-1, 1, b])/(a - b)",
+    ),
+    (
+      "Sum[1/(n^2+3n+3),{n,0,Infinity}]",
+      "(-3 + Sqrt[3]*Pi*Tanh[(Sqrt[3]*Pi)/2])/3",
+    ),
+    (
+      "Sum[1/(n^4+1),{n,-Infinity,Infinity}]",
+      "((-1)^(1/4)*Pi*Cot[(-1)^(1/4)*Pi] + (-1)^(3/4)*Pi*Cot[(-1)^(3/4)*Pi])/2",
+    ),
+    (
+      "Sum[1/((n^2+1)(n^2+2)),{n,-Infinity,Infinity}]",
+      "(2*Pi*Coth[Pi] - Sqrt[2]*Pi*Coth[Sqrt[2]*Pi])/2",
+    ),
+    ("Sum[1/(n^2-1/4),{n,-Infinity,Infinity}]", "0"),
+    ("Sum[1/(3n+1)^2,{n,-Infinity,Infinity}]", "(4*Pi^2)/27"),
+    ("Sum[1/(2n+1)^2,{n,-Infinity,Infinity}]", "Pi^2/4"),
+    ("Sum[1/(n+a)^2,{n,-Infinity,Infinity}]", "Pi^2*Csc[a*Pi]^2"),
+    (
+      "Sum[1/(n^2+n+3),{n,-Infinity,Infinity}]",
+      "(2*Pi*Tanh[(Sqrt[11]*Pi)/2])/Sqrt[11]",
+    ),
+    ("Sum[1/(3n+2)^2,{n,0,Infinity}]", "PolyGamma[1, 2/3]/9"),
+    ("Sum[1/(6n+1)^2+1/(6n+5)^2,{n,0,Infinity}]", "Pi^2/9"),
+    (
+      "Sum[1/(n^2-n+2),{n,1,Infinity}]",
+      "(Pi*Tanh[(Sqrt[7]*Pi)/2])/Sqrt[7]",
+    ),
+    (
+      "Sum[1/((n+a)(n+a+1)(n+a+2)),{n,0,Infinity}]",
+      "1/(2*a*(1 + a))",
+    ),
+    (
+      "Sum[1/((n+a)^2(n+a+1)^2),{n,0,Infinity}]",
+      "(-1 - 2*a + 2*a^2*PolyGamma[1, a])/a^2",
+    ),
+    ("Sum[1/(3n+1)^2,{n,1,Infinity}]", "PolyGamma[1, 4/3]/9"),
+    (
+      "Sum[1/(n+a)-1/(n+b),{n,-Infinity,Infinity}]",
+      "Pi*Cot[a*Pi] - Pi*Cot[b*Pi]",
+    ),
+    (
+      "Sum[1/(n^2-a^2),{n,-Infinity,Infinity}]",
+      "-((Pi*Cot[a*Pi])/a)",
+    ),
+    (
+      "Sum[1/((3n+1)(3n+2)),{n,-Infinity,Infinity}]",
+      "(2*Pi)/(3*Sqrt[3])",
+    ),
+    ("PolyGamma[1,1]", "Pi^2/6"),
+    ("PolyGamma[1,3]", "-5/4 + Pi^2/6"),
+    ("PolyGamma[2,2]", "PolyGamma[2, 2]"),
+    ("PolyGamma[1,1/2]", "Pi^2/2"),
+    ("PolyGamma[1,3/2]", "-4 + Pi^2/2"),
+    ("PolyGamma[1,1/4]", "PolyGamma[1, 1/4]"),
+    ("PolyGamma[1,5/4]", "PolyGamma[1, 5/4]"),
+    ("PolyGamma[1,1/3]", "PolyGamma[1, 1/3]"),
+    ("PolyGamma[2,1/2]", "PolyGamma[2, 1/2]"),
+    ("PolyGamma[3,1]", "Pi^4/15"),
+    ("PolyGamma[0,1/3]", "PolyGamma[0, 1/3]"),
+    ("PolyGamma[0,3/2]", "PolyGamma[0, 3/2]"),
+    ("PolyGamma[0,1]", "-EulerGamma"),
+    ("PolyGamma[0,a+1]", "PolyGamma[0, 1 + a]"),
+    ("(-2)^(1/4)", "(-2)^(1/4)"),
+    ("I (-2)^(1/4)", "I*(-2)^(1/4)"),
+    (
+      "Solve[n^2+n+1==0,n]",
+      "{{n -> -(-1)^(1/3)}, {n -> (-1)^(2/3)}}",
+    ),
+    (
+      "Solve[n^2-n+1==0,n]",
+      "{{n -> (-1)^(1/3)}, {n -> -(-1)^(2/3)}}",
+    ),
+    ("Zeta[2,1/6]", "Zeta[2, 1/6]"),
+    ("Sum[1/(2n+1)^2,{n,0,Infinity}]", "Pi^2/8"),
+    ("Sum[1/(2n+1)^4,{n,0,Infinity}]", "Pi^4/96"),
+    ("Sum[1/(3n+1)^2,{n,0,Infinity}]", "PolyGamma[1, 1/3]/9"),
+    ("Sum[1/(4n+1)^2,{n,0,Infinity}]", "(8*Catalan + Pi^2)/16"),
+    ("Sum[1/n^2,{n,3,Infinity}]", "-5/4 + Pi^2/6"),
+    ("Sum[1/n^3,{n,2,Infinity}]", "-1 + Zeta[3]"),
+    ("Sum[1/(n+2)^2,{n,0,Infinity}]", "-1 + Pi^2/6"),
+    ("Sum[1/n^(3/2),{n,2,Infinity}]", "-1 + Zeta[3/2]"),
+    ("Sum[1/(n+1)^(3/2),{n,0,Infinity}]", "Zeta[3/2]"),
+    ("Sum[2/n^(5/2),{n,1,Infinity}]", "2*Zeta[5/2]"),
+    ("Sum[1/n^Pi,{n,1,Infinity}]", "Zeta[Pi]"),
+    ("Sum[1/n^s,{n,1,Infinity}]", "Zeta[s]"),
+    (
+      "Sum[(-1)^n/n^(3/2),{n,1,Infinity}]",
+      "((-2 + Sqrt[2])*Zeta[3/2])/2",
+    ),
+    (
+      "Sum[(-1)^n/Sqrt[n],{n,1,Infinity}]",
+      "(-1 + Sqrt[2])*Zeta[1/2]",
+    ),
+    ("Sum[(-1)^n/n^2,{n,2,Infinity}]", "1 - Pi^2/12"),
+    ("Sum[(-1)^n/n,{n,2,Infinity}]", "1 - Log[2]"),
+    ("Sum[(-1)^n/(n+1)^2,{n,0,Infinity}]", "Pi^2/12"),
+    ("Sum[(-1)^n/(2n+1),{n,1,Infinity}]", "(-4 + Pi)/4"),
+    ("Sum[(-1)^n/(2n+1)^2,{n,0,Infinity}]", "Catalan"),
+    ("Sum[(-1)^n/(2n+3),{n,0,Infinity}]", "1 - Pi/4"),
+    ("Sum[(-1)^n (2n+1)/(n(n+1)),{n,1,Infinity}]", "-1"),
+    (
+      "Sum[(-1)^n/(n+a)^2,{n,0,Infinity}]",
+      "(HurwitzZeta[2, a/2] - HurwitzZeta[2, (1 + a)/2])/4",
+    ),
+    ("CoefficientList[(-1)^n (2n+1),n]", "{(-1)^n, 2*(-1)^n}"),
+    ("CoefficientList[a^n (2n+1),n]", "{a^n, 2*a^n}"),
+    ("CoefficientList[2^n n,n]", "{0, 2^n}"),
+    ("Sum[(-1)^n (2n+1),{n,1,m}]", "-1 + (-1)^m*(1 + m)"),
+    (
+      "Apart[(-1)^n (2n+1)/(n(n+1)),n]",
+      "(-1)^n/n + (-1)^n/(1 + n)",
+    ),
+    ("Apart[2^n/(n(n+1)),n]", "2^n/n - 2^n/(1 + n)"),
+    (
+      "Apart[2^n (n-1)/(n(n+1)),n]",
+      "-(2^n/n) + 2^(1 + n)/(1 + n)",
+    ),
+    ("Apart[x^n/(n(n+1)),n]", "x^n/n - x^n/(1 + n)"),
+    ("Apart[Sin[n]/(n(n+1)),n]", "Sin[n]/n - Sin[n]/(1 + n)"),
+    (
+      "Apart[Sin[n] n/((n+1)(n+2)),n]",
+      "-(Sin[n]/(1 + n)) + (2*Sin[n])/(2 + n)",
+    ),
+    ("Apart[E^n/(n^2-1),n]", "E^n/(2*(-1 + n)) - E^n/(2*(1 + n))"),
+    ("Apart[E^x/(x(x+1)),x]", "E^x/x - E^x/(1 + x)"),
+    ("Apart[Log[x]/(x(x+1)),x]", "Log[x]/x - Log[x]/(1 + x)"),
+    ("Apart[Sqrt[x]/(x(x+1)),x]", "1/Sqrt[x] - Sqrt[x]/(1 + x)"),
+    (
+      "Apart[Sqrt[x]/((x+2)(x+1)),x]",
+      "Sqrt[x]/(1 + x) - Sqrt[x]/(2 + x)",
+    ),
+    ("Apart[f[x]/(x(x+1)),x]", "f[x]/x - f[x]/(1 + x)"),
+    ("Apart[1/(Sin[x](x+1)x),x]", "Csc[x]/x - Csc[x]/(1 + x)"),
+    ("Apart[n!/(n(n+1)),n]", "n!/n - n!/(1 + n)"),
+    ("Apart[(-1)^n/(n^2-1)]", "(-1)^n/((-1 + n)*(1 + n))"),
+    (
+      "Apart[(-1)^n (2n+1)/(n(n+1))]",
+      "((-1)^n*(1 + 2*n))/(n*(1 + n))",
+    ),
+    ("Apart[E^x/(x(x+1))]", "E^x/(x*(1 + x))"),
+    (
+      "Apart[a^2/((a-b)(a+b)) Sin[a],a]",
+      "Sin[a] + (b*Sin[a])/(2*(a - b)) - (b*Sin[a])/(2*(a + b))",
+    ),
+    (
+      "Apart[2^x x^2/(x^2-1),x]",
+      "2^x + 2^(-1 + x)/(-1 + x) - 2^(-1 + x)/(1 + x)",
+    ),
+    ("HurwitzLerchPhi[-1,1,a]", "HurwitzLerchPhi[-1, 1, a]"),
+    (
+      "HurwitzLerchPhi[-1,2,a]",
+      "HurwitzZeta[2, a/2]/4 - HurwitzZeta[2, (1 + a)/2]/4",
+    ),
+    ("HurwitzLerchPhi[1,1,a]", "HurwitzLerchPhi[1, 1, a]"),
+    ("HurwitzLerchPhi[1,2,a]", "HurwitzZeta[2, a]"),
+    ("HurwitzLerchPhi[1,s,a]", "HurwitzLerchPhi[1, s, a]"),
+    (
+      "HurwitzLerchPhi[-1,s,a]",
+      "HurwitzZeta[s, a/2]/2^s - HurwitzZeta[s, (1 + a)/2]/2^s",
+    ),
+    ("HurwitzLerchPhi[-1,1,1]", "Log[2]"),
+    ("HurwitzLerchPhi[-1,1,2]", "1 - Log[2]"),
+    ("HurwitzLerchPhi[-1,2,1]", "Pi^2/12"),
+    ("HurwitzLerchPhi[-1,2,1/2]", "4*Catalan"),
+    ("HurwitzLerchPhi[-1,1,1/2]", "Pi/2"),
+    ("HurwitzLerchPhi[z,1,a]", "HurwitzLerchPhi[z, 1, a]"),
+    ("HurwitzLerchPhi[z,s,1]", "PolyLog[s, z]/z"),
+    ("HurwitzLerchPhi[z,0,a]", "(1 - z)^(-1)"),
+    ("HurwitzLerchPhi[0,s,a]", "a^(-s)"),
+    (
+      "HurwitzLerchPhi[z,-1,a]",
+      "a + ((1 + a)*z - a*z^2)/(1 - z)^2",
+    ),
+    ("HurwitzLerchPhi[1/2,1,1]", "2*Log[2]"),
+    ("HurwitzLerchPhi[-1,1,0.5]", "1.5707963267948966"),
+    ("HurwitzLerchPhi[-1,1,1/3]", "(Sqrt[3]*Pi + 3*Log[2])/3"),
+    ("LerchPhi[-1,1,a]", "LerchPhi[-1, 1, a]"),
+    ("LerchPhi[1,1,a]", "LerchPhi[1, 1, a]"),
+    ("LerchPhi[-1,1,1/2]", "Pi/2"),
+    ("LerchPhi[-1,2,1/2]", "4*Catalan"),
+    ("HurwitzLerchPhi[-1,0,a]", "1/2"),
+    (
+      "HurwitzLerchPhi[-1,-1,a]",
+      "2*HurwitzZeta[-1, a/2] - 2*HurwitzZeta[-1, (1 + a)/2]",
+    ),
+    (
+      "HurwitzLerchPhi[-1,3,a]",
+      "HurwitzZeta[3, a/2]/8 - HurwitzZeta[3, (1 + a)/2]/8",
+    ),
+    ("Sum[1/(n^2+1),{n,0,Infinity}]", "(1 + Pi*Coth[Pi])/2"),
+    (
+      "Sum[1/(n^2+n+1),{n,0,Infinity}]",
+      "((-I)*(PolyGamma[0, (-1)^(1/3)] - PolyGamma[0, -(-1)^(2/3)]))/Sqrt[3]",
+    ),
+    ("Sum[1/(n(n+1)(n+2)),{n,1,Infinity}]", "1/4"),
+    ("Sum[(-1)^n/(2n+1),{n,0,Infinity}]", "Pi/4"),
+    (
+      "Sum[(-1)^n/(3n+1),{n,0,Infinity}]",
+      "Pi/(3*Sqrt[3]) + Log[2]/3",
+    ),
+    ("Sum[x^n/n,{n,1,Infinity}]", "-Log[1 - x]"),
+    ("Sum[n^2 x^n,{n,0,Infinity}]", "-((x*(1 + x))/(-1 + x)^3)"),
+    ("Sum[Binomial[n,k]^2,{k,0,n}]", "Binomial[2*n, n]"),
+    ("Sum[k Binomial[n,k],{k,0,n}]", "2^(-1 + n)*n"),
+    ("Sum[1/n^2,{n,1,m}]", "HarmonicNumber[m, 2]"),
+    ("Sum[1/(4n^2-1),{n,1,Infinity}]", "1/2"),
+    (
+      "Sum[Cos[n x]/n^2,{n,1,Infinity}]",
+      "(PolyLog[2, E^((-I)*x)] + PolyLog[2, E^(I*x)])/2",
+    ),
+    ("Sum[1/(n^4+4),{n,1,Infinity}]", "(-1 + Pi*Coth[Pi])/8"),
+    ("Sum[(-1)^n/n^3,{n,1,Infinity}]", "(-3*Zeta[3])/4"),
+    ("Sum[2^n/n!,{n,0,Infinity}]", "E^2"),
+    ("Sum[n/2^n,{n,1,Infinity}]", "2"),
+    ("Product[1-1/n^2,{n,2,Infinity}]", "1/2"),
+  ]);
+}
+
+#[test]
+fn infinite_sums_and_associations_2() {
+  check(&[
+    ("Product[1+1/n^2,{n,1,Infinity}]", "Sinh[Pi]/Pi"),
+    ("Product[(n^2-1)/(n^2+1),{n,2,Infinity}]", "Pi*Csch[Pi]"),
+    ("Product[k,{k,1,n}]", "n!"),
+    ("Product[2k-1,{k,1,n}]", "(2^n*Gamma[1/2 + n])/Sqrt[Pi]"),
+    ("Product[1-x^k,{k,1,3}]", "(1 - x)*(1 - x^2)*(1 - x^3)"),
+    ("Limit[(1+1/n)^n,n->Infinity]", "E"),
+    ("Limit[(Sin[x]-x)/x^3,x->0]", "-1/6"),
+    ("Limit[x Log[x],x->0]", "0"),
+    ("Limit[x^x,x->0]", "1"),
+    ("Limit[(a^x-1)/x,x->0]", "Log[a]"),
+    ("Limit[Abs[x]/x,x->0]", "Indeterminate"),
+    ("Limit[Abs[x]/x,x->0,Direction->\"FromBelow\"]", "-1"),
+    ("Limit[n!^(1/n)/n,n->Infinity]", "E^(-1)"),
+    ("Limit[Sin[1/x],x->0]", "Indeterminate"),
+    ("Limit[(x^n-1)/(x-1),x->1]", "n"),
+    ("Limit[Gamma[x] x,x->0]", "1"),
+    ("Limit[Sqrt[x^2+x]-x,x->Infinity]", "1/2"),
+    ("Limit[ArcTan[x],x->-Infinity]", "-1/2*Pi"),
+    ("Limit[Tan[x],x->Pi/2]", "Indeterminate"),
+    (
+      "Series[Exp[Sin[x]],{x,0,5}]",
+      "SeriesData[x, 0, {1, 1, 1/2, 0, -1/8, -1/15}, 0, 6, 1]",
+    ),
+    (
+      "Series[Log[Cos[x]],{x,0,6}]",
+      "SeriesData[x, 0, {-1/2, 0, -1/12, 0, -1/45}, 2, 7, 1]",
+    ),
+    (
+      "Series[1/Sin[x],{x,0,4}]",
+      "SeriesData[x, 0, {1, 0, 1/6, 0, 7/360}, -1, 5, 1]",
+    ),
+    (
+      "Series[Sqrt[1+x],{x,0,4}]",
+      "SeriesData[x, 0, {1, 1/2, -1/8, 1/16, -5/128}, 0, 5, 1]",
+    ),
+    (
+      "Series[Gamma[x],{x,0,1}]",
+      "SeriesData[x, 0, {1, -EulerGamma, (6*EulerGamma^2 + Pi^2)/12}, -1, 2, 1]",
+    ),
+    (
+      "Series[x^x,{x,0,2}]",
+      "SeriesData[x, 0, {1, Log[x], Log[x]^2/2}, 0, 3, 1]",
+    ),
+    (
+      "Series[ArcTan[x],{x,Infinity,4}]",
+      "SeriesData[x, Infinity, {Pi/2, -1, 0, 1/3}, 0, 5, 1]",
+    ),
+    (
+      "Series[(1+1/x)^x,{x,Infinity,2}]",
+      "SeriesData[x, Infinity, {E, -1/2*E, (11*E)/24}, 0, 3, 1]",
+    ),
+    (
+      "Series[BesselJ[0,x],{x,0,4}]",
+      "SeriesData[x, 0, {1, 0, -1/4, 0, 1/64}, 0, 5, 1]",
+    ),
+    (
+      "Series[Tan[x],{x,Pi/2,2}]",
+      "SeriesData[x, Pi/2, {-1, 0, 1/3}, -1, 3, 1]",
+    ),
+    ("Mean[NormalDistribution[m,s]]", "m"),
+    ("Variance[GammaDistribution[a,b]]", "a*b^2"),
+    (
+      "CDF[ExponentialDistribution[l],x]",
+      "Piecewise[{{1 - E^(-(l*x)), x >= 0}}, 0]",
+    ),
+    (
+      "Quantile[NormalDistribution[],3/4]",
+      "Sqrt[2]*InverseErfc[1/2]",
+    ),
+    (
+      "PDF[BinomialDistribution[n,p],k]",
+      "Piecewise[{{(1 - p)^(-k + n)*p^k*Binomial[n, k], 0 <= k <= n}}, 0]",
+    ),
+    ("Skewness[PoissonDistribution[l]]", "1/Sqrt[l]"),
+    ("Kurtosis[UniformDistribution[{0,1}]]", "9/5"),
+    ("Moment[NormalDistribution[],4]", "3"),
+    (
+      "CharacteristicFunction[NormalDistribution[m,s],t]",
+      "E^(I*m*t - (s^2*t^2)/2)",
+    ),
+    (
+      "MomentGeneratingFunction[ExponentialDistribution[l],t]",
+      "l/(l - t)",
+    ),
+    (
+      "Expectation[x^2,Distributed[x,PoissonDistribution[l]]]",
+      "l + l^2",
+    ),
+    (
+      "Probability[x>1,Distributed[x,ExponentialDistribution[2]]]",
+      "E^(-2)",
+    ),
+    (
+      "Probability[x^2<1,Distributed[x,NormalDistribution[]]]",
+      "(Erfc[-(1/Sqrt[2])] - Erfc[1/Sqrt[2]])/2",
+    ),
+    ("Median[WeibullDistribution[a,b]]", "b*Log[2]^a^(-1)"),
+    ("Correlation[{1,2,3,4},{2,4,5,9}]", "11/Sqrt[130]"),
+    ("Covariance[{{1,2},{3,4},{5,7}}]", "{{4, 5}, {5, 19/3}}"),
+    ("Quantile[{1,2,3,4,5},{1/4,1/2}]", "{2, 3}"),
+    ("Quartiles[{1,2,3,4,5,6,7}]", "{9/4, 4, 23/4}"),
+    ("InterquartileRange[{1,3,4,8,9}]", "23/4"),
+    ("MeanDeviation[{1,2,3,10}]", "3"),
+    ("MedianDeviation[{1,2,3,10}]", "1"),
+    ("TrimmedMean[{1,2,3,4,100},1/5]", "3"),
+    ("WinsorizedMean[{1,2,3,4,100},1/5]", "3"),
+    ("GeometricMean[{a,b,c}]", "(a*b*c)^(1/3)"),
+    ("HarmonicMean[{1,2,3}]", "18/11"),
+    ("RootMeanSquare[{1,2,3}]", "Sqrt[14/3]"),
+    ("CentralMoment[{1,2,3,4},3]", "0"),
+    (
+      "Standardize[{1,2,3,4}]",
+      "{(-3*Sqrt[3/5])/2, -1/2*Sqrt[3/5], Sqrt[3/5]/2, (3*Sqrt[3/5])/2}",
+    ),
+    ("Commonest[{a,b,b,c,c}]", "{b, c}"),
+    ("Tally[{a,b,a,c,b}]", "{{a, 2}, {b, 2}, {c, 1}}"),
+    ("BinCounts[{1,2,2.5,3,7},{0,8,2}]", "{1, 3, 0, 1}"),
+    ("HistogramList[{1,2,2,3,5,8}]", "{{0, 5, 10}, {4, 2}}"),
+    (
+      "MovingAverage[{a,b,c,d},2]",
+      "{(a + b)/2, (b + c)/2, (c + d)/2}",
+    ),
+    (
+      "ExponentialMovingAverage[{1,2,3,4},1/2]",
+      "{1, 3/2, 9/4, 25/8}",
+    ),
+    ("Accumulate[{a,b,c}]", "{a, a + b, a + b + c}"),
+    ("Differences[{1,4,9,16},2]", "{2, 2}"),
+    ("CDF[BinomialDistribution[5,1/2],2]", "1/2"),
+    (
+      "Mean[ProductDistribution[NormalDistribution[1,1],ExponentialDistribution[2]]]",
+      "{1, 1/2}",
+    ),
+    (
+      "PDF[MixtureDistribution[{1,2},{NormalDistribution[],NormalDistribution[1,2]}],x]",
+      "1/(3*E^((-1 + x)^2/8)*Sqrt[2*Pi]) + 1/(3*E^(x^2/2)*Sqrt[2*Pi])",
+    ),
+    ("Entropy[{a,b,b,c}]", "-1/2*Log[2] + Log[4]"),
+    ("Entropy[2,{1,1,2,3}]", "3/2"),
+    (
+      "SurvivalFunction[WeibullDistribution[a,b],x]",
+      "Piecewise[{{E^(-(x/b)^a), x > 0}}, 1]",
+    ),
+    (
+      "HazardFunction[ExponentialDistribution[l],x]",
+      "Piecewise[{{l, x >= 0}}, 0]",
+    ),
+    ("KeySelect[<|1->a,2->b|>,EvenQ]", "<|2 -> b|>"),
+    (
+      "GroupBy[{1,2,3,4,5},OddQ]",
+      "<|True -> {1, 3, 5}, False -> {2, 4}|>",
+    ),
+    (
+      "GroupBy[{{a,1},{b,2},{a,3}},First->Last,Total]",
+      "<|a -> 4, b -> 2|>",
+    ),
+    (
+      "GroupBy[{{a,x,1},{a,y,2},{b,x,3}},{First,#[[2]]&}]",
+      "<|a -> <|x -> {{a, x, 1}}, y -> {{a, y, 2}}|>, b -> <|x -> {{b, x, 3}}|>|>",
+    ),
+    ("CountsBy[{1,2,3,4},EvenQ]", "<|False -> 2, True -> 2|>"),
+    ("AssociationMap[f,{a,b}]", "<|a -> f[a], b -> f[b]|>"),
+    ("AssociationThread[{a,b},{1,2}]", "<|a -> 1, b -> 2|>"),
+    ("SortBy[<|a->3,b->1|>,Identity]", "<|b -> 1, a -> 3|>"),
+    ("Sort[<|a->3,b->1|>]", "<|b -> 1, a -> 3|>"),
+    ("KeySort[<|c->3,b->1|>]", "<|b -> 1, c -> 3|>"),
+    ("KeySortBy[<|2->a,-3->b|>,Abs]", "<|2 -> a, -3 -> b|>"),
+    (
+      "Transpose[<|a-><|x->1|>,b-><|x->2|>|>]",
+      "<|x -> <|a -> 1, b -> 2|>|>",
+    ),
+    ("PositionIndex[{a,b,a}]", "<|a -> {1, 3}, b -> {2}|>"),
+    ("Query[All,\"a\"][{<|\"a\"->1|>,<|\"a\"->2|>}]", "{1, 2}"),
+    ("Query[Total,\"a\"][{<|\"a\"->1|>,<|\"a\"->2|>}]", "3"),
+    ("MinimalBy[<|a->3,b->1|>,Identity]", "<|b -> 1|>"),
+    ("Normal[<|a-><|b->1|>|>]", "{a -> <|b -> 1|>}"),
+  ]);
+}
+
+#[test]
+fn messages_for_sums_and_associations() {
+  check_messages(&[(
+    "Sum[1/n,{n,1,Infinity}]",
+    "Sum::div: Sum does not converge.",
+  )]);
+}

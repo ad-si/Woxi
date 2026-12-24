@@ -90,6 +90,7 @@ pub mod hermite_interpolation;
 pub mod hierarchical_clustering;
 pub mod http_ast;
 pub mod image_ast;
+pub(crate) mod infinite_sums;
 pub mod information_render;
 pub mod integrate_angle_sum;
 pub mod integrate_bessel;
