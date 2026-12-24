@@ -6305,6 +6305,7 @@ fn contour_plot_equations(
           dashing: style.and_then(|s| s.dashing.clone()),
           opacity: style.and_then(|s| s.opacity).filter(|o| *o < 1.0),
           labels: Vec::new(),
+          tooltip: None,
           mesh_full_points: Vec::new(),
           extra_fills: Vec::new(),
           own_y_range: None,
