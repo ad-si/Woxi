@@ -1913,7 +1913,7 @@ DistributionChart,"Violin chart of the kernel density estimate of each dataset",
 IncidenceMatrix,"Builds the vertex-by-edge incidence matrix of a graph",✅,none,8.0,1880
 InverseZTransform,"Computes the inverse Z transform of rational and exponential forms",✅,pure,4.0,1880
 Notebooks,"List open notebooks",,unevaluated,3.0,1883
-ZTransform,"Computes the Z transform of sequences c*n^k*a^n and a^n/n! plus Sin/Cos[a*n] and UnitStep[n]",✅,pure,4.0,1883
+ZTransform,"Computes the Z transform of sums of sequences c*n^k*a^n, a^n/n!, a^n*Sin/Cos[b*n], UnitStep[n] and DiscreteDelta[n]",✅,pure,4.0,1883
 FeatureTypes,"Feature types option",,unevaluated,10.1,1885
 LeastSquares,"Least squares solution",✅,pure,6.0,1885
 CovarianceFunction,"Sample autocovariance of data at a lag; or the covariance function of ARMA and the common continuous/counting processes",✅,pure,9.0,1887

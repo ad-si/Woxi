@@ -15739,3 +15739,66 @@ Integrate[Cos[k Cos[p]], {p, Pi/4, 5 Pi/4}]
   Wolfram: unevaluated
   Woxi:    ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]
 ```
+
+## Exponential integrals: forms, and cases that stay unevaluated
+
+Verified 2026-12-24. The values agree where both have one. Woxi leaves the
+terms of a definite integral apart where WL factors them, and writes a
+hyperbolic function with a numeric shift through exponentials.
+
+```text
+Integrate[Exp[x]/(x-3), {x, 0, 2}]
+  Wolfram: E^3*(-ExpIntegralEi[-3] + ExpIntegralEi[-1])
+  Woxi:    -(E^3*ExpIntegralEi[-3]) + E^3*ExpIntegralEi[-1]
+Integrate[Sin[x]^2/x, {x, 0, 1}]
+  Wolfram: (EulerGamma - CosIntegral[2] + Log[2])/2
+  Woxi:    EulerGamma/2 - CosIntegral[2]/2 + Log[2]/2
+Integrate[Sin[x]^2/x^2, {x, 0, 1}]
+  Wolfram: -Sin[1]^2 + SinIntegral[2]
+  Woxi:    -1/2 + (Cos[2] + 2*SinIntegral[2])/2
+Integrate[Sin[x]/(x-3), {x, 0, 4}]
+  Wolfram: also reports Integrate::idiv
+```
+
+Unevaluated in Woxi:
+
+- `Integrate[Sin[x]/(x^2+1), x]` and `Integrate[Exp[x]/(x^2+1), x]`
+  (complex poles)
+- `Integrate[(1-Cos[x])/x, {x, 0, 1}]`,
+  `Integrate[(1-Cos[x])/x^2, {x, 0, Infinity}]` (`Pi/2`),
+  `Integrate[(Exp[-x]-Exp[-2x])/x, {x, 0, Infinity}]` (`Log[2]`),
+  `Integrate[Sin[x]^3/x^3, {x, 0, Infinity}]` (`(3*Pi)/8`), and
+  `Integrate[Sin[x]^4/x^4, {x, 0, Infinity}]` (`Pi/3`)
+
+## Series of special functions about a singular point
+
+Verified 2026-12-24. Woxi's coefficients contain `Indeterminate` or
+unevaluated derivatives (`BesselY` and `BesselK` run very long).
+
+- `Series[BesselY[0, x], {x, 0, 4}]`, `Series[BesselK[0, x], {x, 0, 4}]`
+- `Series[Gamma[1/2, x], {x, 0, 4}]`, `Series[LogIntegral[1 + x], {x, 0, 4}]`
+- `Series[ArcSec[1 + x], {x, 0, 4}]`, `Series[Zeta[x], {x, 0, 4}]`,
+  `Series[Binomial[2, x], {x, 0, 4}]`
+- `Series[SinIntegral[x], {x, Infinity, 2}]` stays unevaluated.
+- `Series[SinIntegral[x], {x, 1, 2}]` has `Sinc[1]` for WL's `Sin[1]`.
+- `Series[ExpIntegralEi[x], {x, 0, 4}]` lacks WL's branch term
+  `-I*Pi*Floor[(Pi + Arg[x])/(2*Pi)]`.
+
+`Limit[UnitStep[x] + 1/Log[-x], x -> 0, Direction -> "FromBelow"]` is `1` in
+Woxi, `0` in WL: the slow logarithm hides the jump from the samples.
+
+## ZTransform of sums
+
+Verified 2026-12-24. Equivalent forms.
+
+```text
+ZTransform[n^2 + n + 1, n, z]
+  Wolfram: (z + z^3)/(-1 + z)^3
+  Woxi:    (z*(1 + z^2))/(-1 + z)^3
+ZTransform[a n + b, n, z]
+  Wolfram: ((a + b*(-1 + z))*z)/(-1 + z)^2
+  Woxi:    (z*(a - b + b*z))/(-1 + z)^2
+ZTransform[n 2^n + 3, n, z]
+  Wolfram: (2/(-2 + z)^2 + 3/(-1 + z))*z
+  Woxi:    one fraction
+```
