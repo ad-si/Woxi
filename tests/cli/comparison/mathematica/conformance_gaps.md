@@ -14103,15 +14103,6 @@ Wolfram leaving the bottom open and drawing the far-right column line
 (position 5) instead, over the first three rows only. How Wolfram maps the
 extra entries has not been checked against wolframscript.
 
-### Default 3D edge color of thick outlines
-
-Woxi draws the default `Graphics3D` face outline in a flat dark gray
-(`rgb(64,64,64)`), whatever its width. In a saved snapshot of a white
-`Cuboid` under `EdgeForm[AbsoluteThickness[6]]` (no edge color given), the
-core of Wolfram's outline is pure black, so the dark gray of thin default
-edges may come from anti-aliasing a black hairline rather than from the
-edge color itself. Not yet checked against wolframscript.
-
 ### Filling stems of `ListPlot` points beyond the plot range
 
 A point outside the plot range is not drawn, and Woxi drops its

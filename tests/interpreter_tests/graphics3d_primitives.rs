@@ -2673,7 +2673,7 @@ mod outlines {
     assert!(
       s.lines()
         .filter(|l| l.starts_with("<polygon"))
-        .all(|l| !l.contains("stroke=\"rgb(64,64,64)\"")),
+        .all(|l| !l.contains("stroke=\"rgb(0,0,0)\"")),
       "{s}"
     );
     let x = |l: &str, attr: &str| {
@@ -4813,20 +4813,18 @@ mod smooth_shading {
 mod edge_form_3d {
   use super::*;
 
-  // The default outline darkens the face it is drawn over, so it is never
-  // lighter than an opaque face: a black (or other very dark) face keeps
-  // an outline in its own color (no gray rim around a black part against
-  // a black `Background`), and any lighter face keeps the usual dark
-  // gray.
+  // The default outline is a black hairline on a face of any color, so it
+  // is never lighter than its face (no gray rim around a black part
+  // against a black `Background`).
   #[test]
   fn default_outline_is_never_lighter_than_its_face() {
     let triangle = "Polygon[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}]";
     let ambient = "Lighting -> {{\"Ambient\", White}}";
     for (color, fill, edge) in [
       ("Black", "rgb(0,0,0)", "rgb(0,0,0)"),
-      ("RGBColor[0.1, 0.05, 0.2]", "rgb(26,13,51)", "rgb(26,13,51)"),
-      ("RGBColor[0.1, 0.1, 0.6]", "rgb(26,26,153)", "rgb(64,64,64)"),
-      ("White", "rgb(255,255,255)", "rgb(64,64,64)"),
+      ("RGBColor[0.1, 0.05, 0.2]", "rgb(26,13,51)", "rgb(0,0,0)"),
+      ("RGBColor[0.1, 0.1, 0.6]", "rgb(26,26,153)", "rgb(0,0,0)"),
+      ("White", "rgb(255,255,255)", "rgb(0,0,0)"),
     ] {
       let s = svg(&format!(
         "Graphics3D[{{{color}, {triangle}}}, Boxed -> False, {ambient}]"
@@ -4835,24 +4833,49 @@ mod edge_form_3d {
         s.lines().filter(|l| l.starts_with("<polygon")).collect();
       assert_eq!(face.len(), 1, "{s}");
       assert!(face[0].contains(&format!("fill=\"{fill}\"")), "{s}");
-      assert!(face[0].contains(&format!("stroke=\"{edge}\"")), "{s}");
+      assert!(
+        face[0].contains(&format!("stroke=\"{edge}\" stroke-width=\"0.5\"")),
+        "{s}"
+      );
     }
+  }
+
+  // `EdgeForm[AbsoluteThickness[w]]` widens the outline and keeps it
+  // black; `EdgeForm[color]` recolors it and keeps it a hairline.
+  #[test]
+  fn edge_form_keeps_the_default_it_does_not_name() {
+    let thick =
+      svg("Graphics3D[{EdgeForm[AbsoluteThickness[6]], White, Cuboid[]}]");
+    assert!(
+      thick.contains("stroke=\"rgb(0,0,0)\" stroke-width=\"6\""),
+      "{thick}"
+    );
+    let red = svg("Graphics3D[{EdgeForm[Red], White, Cuboid[]}]");
+    assert!(
+      red.contains("stroke=\"rgb(255,0,0)\" stroke-width=\"0.5\""),
+      "{red}"
+    );
   }
 
   // A black part of a model on a black `Background` stays invisible, as
   // its outline is black too; an explicit `EdgeForm` color still wins,
-  // and a transparent face keeps the default gray wireframe.
+  // and a transparent face keeps the default black wireframe.
   #[test]
   fn black_faces_keep_explicit_and_transparent_outlines() {
     let s =
       svg("Graphics3D[{Black, Cuboid[]}, Boxed -> False, Background -> Black]");
-    assert!(!s.contains("rgb(64,64,64)"), "{s}");
+    assert!(
+      s.lines()
+        .filter(|l| l.starts_with("<line") || l.starts_with("<polygon"))
+        .all(|l| !l.contains("stroke=") || l.contains("stroke=\"rgb(0,0,0)\"")),
+      "{s}"
+    );
     let red =
       svg("Graphics3D[{Black, EdgeForm[Red], Cuboid[]}, Boxed -> False]");
     assert!(red.contains("stroke=\"rgb(255,0,0)\""), "{red}");
     let clear =
       svg("Graphics3D[{Black, Opacity[0], Cuboid[]}, Boxed -> False]");
-    assert!(clear.contains("stroke=\"rgb(64,64,64)\""), "{clear}");
+    assert!(clear.contains("stroke=\"rgb(0,0,0)\""), "{clear}");
   }
 
   // `EdgeForm[Dashed]` adds dashing to the edge style already in force.
@@ -5688,10 +5711,7 @@ mod perforated_faces {
             .all(|l| l.contains("fill-opacity=\"0\"")),
           "face still filled: {s}"
         );
-        assert!(
-          s.contains("stroke=\"rgb(64,64,64)\""),
-          "outline missing: {s}"
-        );
+        assert!(s.contains("stroke=\"rgb(0,0,0)\""), "outline missing: {s}");
       }
     }
   }
@@ -5798,7 +5818,7 @@ mod coincident_lines {
          Boxed -> False]"
       ));
       let last_edge = out
-        .rfind("stroke=\"rgb(64,64,64)\"")
+        .rfind("stroke=\"rgb(0,0,0)\"")
         .expect("no polygon edges");
       let first_line =
         out.find("stroke=\"rgb(0,255,0)\"").expect("no green line");

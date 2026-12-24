@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- Faces in `Graphics3D` are outlined in a black hairline by default, as
+    thin as the lines of the scene, instead of a dark gray line twice as
+    wide.
 - `BesselJ`, `BesselY`, `BesselI`, `BesselK`, `HankelH1`, `HankelH2` and
     their spherical variants evaluate for complex orders. They evaluate at
     arbitrary precision for complex orders and arguments, are accurate for

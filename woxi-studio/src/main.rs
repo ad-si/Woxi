@@ -23434,7 +23434,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       svg
         .lines()
         .filter(|l| l.starts_with("<line"))
-        .filter(|l| l.contains("stroke=\"rgb(64,64,64)\""))
+        .filter(|l| l.contains("stroke=\"rgb(0,0,0)\""))
         .map(|l| {
           let a = (attr(l, "x1"), attr(l, "y1"));
           let b = (attr(l, "x2"), attr(l, "y2"));

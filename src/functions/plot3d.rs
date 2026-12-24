@@ -11370,7 +11370,7 @@ fn clipped_rim_lines(
   // own opacity is.
   let mut line_style = style.clone();
   line_style.color = Some(style.edge_color.unwrap_or(DEFAULT_EDGE_RGB));
-  line_style.thickness = Some(style.edge_width.unwrap_or(1.0));
+  line_style.thickness = Some(style.edge_width.unwrap_or(DEFAULT_EDGE_WIDTH));
   line_style.dashing.clone_from(&style.edge_dashing);
   line_style.opacity = style.edge_opacity;
   Some(Primitive3D::Line3D {
@@ -11994,36 +11994,19 @@ const DEFAULT_LINE_3D_WIDTH: f64 = 0.5;
 /// label, in ems.
 const TEXT3D_LINE_PITCH_EM: f64 = 1.2;
 
-/// The outline color of a face under the default `EdgeForm`.
-const DEFAULT_EDGE_RGB: (u8, u8, u8) = (64, 64, 64);
+/// The outline color of a face under the default `EdgeForm`: solid black.
+/// An anti-aliased hairline only looks gray where it covers a pixel
+/// partly; where it covers one fully, Wolfram's outline is pure black.
+const DEFAULT_EDGE_RGB: (u8, u8, u8) = (0, 0, 0);
 
-/// The color a triangle's outline is stroked in. `EdgeForm[color]` wins;
-/// otherwise the default outline is a dark hairline that darkens the face
-/// it is drawn over, so it is never lighter than an opaque face: on a face
-/// darker than the default gray (a `Black` part of a model) the outline
-/// takes the face's own color and does not trace a light rim around it
-/// against a dark `Background`. A translucent face keeps the default gray,
-/// which is what draws the wireframe of an `Opacity[0]` box.
+/// The stroke width of a face's outline under an `EdgeForm` that sets no
+/// thickness: the same hairline a `Line` in the scene is drawn with.
+const DEFAULT_EDGE_WIDTH: f64 = DEFAULT_LINE_3D_WIDTH;
+
+/// The color a triangle's outline is stroked in: that of `EdgeForm[color]`,
+/// or the default.
 fn outline_rgb(tri: &Triangle) -> (u8, u8, u8) {
-  if let Some(color) = tri.edge_color {
-    return color;
-  }
-  if tri.opacity < 1.0 || tri.texture.is_some() {
-    return DEFAULT_EDGE_RGB;
-  }
-  // The lightest color the face takes anywhere: a smoothly shaded face
-  // only darkens its outline where all of it is dark.
-  let face = tri.vertex_colors.map_or(tri.color, |cs| {
-    cs.iter().fold((0, 0, 0), |(r, g, b), &(cr, cg, cb)| {
-      (r.max(cr), g.max(cg), b.max(cb))
-    })
-  });
-  let (dr, dg, db) = DEFAULT_EDGE_RGB;
-  if face.0 < dr && face.1 < dg && face.2 < db {
-    face
-  } else {
-    DEFAULT_EDGE_RGB
-  }
+  tri.edge_color.unwrap_or(DEFAULT_EDGE_RGB)
 }
 
 /// The absolute width a thickness symbol names in 3D (`Thick`,
@@ -25043,7 +25026,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ) {
           let (er, eg, eb) = outline_rgb(tri);
           let edge_stroke = format!("rgb({er},{eg},{eb})");
-          let edge_width = tri.edge_width.unwrap_or(1.0);
+          let edge_width = tri.edge_width.unwrap_or(DEFAULT_EDGE_WIDTH);
           let edge_alpha = edge_opacity_attr(tri.edge_opacity);
           for (e, on_outline) in tri.boundary.iter().enumerate() {
             if !on_outline {
@@ -25070,14 +25053,14 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         String::new()
       };
-      // The outline color: the default dark gray (never lighter than an
-      // opaque face) unless `EdgeForm[color]` named one. `Opacity` tints the face only — the outline is drawn by
-      // the default `EdgeForm`, which stays opaque — so the outline of a
+      // The outline color: the default black unless `EdgeForm[color]` named
+      // one. `Opacity` tints the face only — the outline is drawn by the
+      // default `EdgeForm`, which stays opaque — so the outline of a
       // transparent face still shows. That is what makes
       // `{Opacity[0], Cuboid[…]}` a wireframe box.
       let (er, eg, eb) = outline_rgb(tri);
       let edge_stroke = format!("rgb({er},{eg},{eb})");
-      let edge_width = tri.edge_width.unwrap_or(1.0);
+      let edge_width = tri.edge_width.unwrap_or(DEFAULT_EDGE_WIDTH);
       let edge_alpha = edge_opacity_attr(tri.edge_opacity);
       let fill_opacity_attr = if tri.opacity < 1.0 {
         format!(" fill-opacity=\"{}\"{edge_alpha}", tri.opacity)
@@ -25140,14 +25123,21 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           // facets of a smooth solid), so the pieces overlap there and no
           // anti-aliasing seam traces the cut.
           // The band may leave the face by up to its own width, which the
-          // solid outline drawn over it covers.
+          // solid outline drawn over it covers. A triangle without any
+          // outline (a facet of a smooth surface) only borders on others of
+          // its surface, so no outline limits its band.
+          let overlap = if tri.boundary.contains(&true) {
+            (edge_width / 2.0).min(0.5)
+          } else {
+            0.5
+          };
           let fill = if tri.opacity >= 1.0 && tri.edge_dashing.is_none() {
             let neighbors = std::array::from_fn(|e| neighbor_corner(tri, e));
             widen_across_internal_cuts(
               corners,
               tri.boundary,
               neighbors,
-              (edge_width / 2.0).min(0.5),
+              overlap,
             )
           } else {
             corners.to_vec()
