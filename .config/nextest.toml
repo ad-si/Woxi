@@ -107,6 +107,14 @@ slow-timeout = { period = "120s", terminate-after = 1 }
 filter = 'test(demonstration_open_band_ring_manipulate_closes_both_ends)'
 slow-timeout = { period = "120s", terminate-after = 1 }
 
+# `bose_population_notebook_opens_with_its_widget` tries an improper integral
+# with a symbolic parameter that has no closed form here, again for every
+# evaluation of the widget: ~39s standalone in debug builds, past the default
+# 20s timeout. Give it a wider window.
+[[profile.default.overrides]]
+filter = 'test(bose_population_notebook_opens_with_its_widget)'
+slow-timeout = { period = "120s", terminate-after = 1 }
+
 # `spiking_model_falls_back_to_adaptive_steps` integrates a stiff spiking
 # model with `NDSolve`, which bisects its way down to the spike: ~10s
 # standalone in debug builds, past the 20s default timeout on a CI runner
