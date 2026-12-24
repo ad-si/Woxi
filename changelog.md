@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- An `Arrow` along a finely sampled curve points its end heads along the
+    chord to where the head's base meets the path, as Wolfram does, so a
+    tiny loop at a cusp no longer turns a head around.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
