@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- In `Graphics3D`, the outline edges of an opaque `Polygon` are drawn over a
+    face in front of them only where it lies within about 1 % of the box
+    diagonal, as in the Wolfram front end. They used to reach as far as a
+    `Line` does (1.5 %), so dashes of the far sheet's edges showed through
+    the near sheet of a thin shell.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)

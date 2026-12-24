@@ -988,9 +988,8 @@ fn line_draw_slots(
 /// lie beside it within that reach.
 ///
 /// `lift` is the depth offset toward the viewer the edges of opaque
-/// polygons (see `Triangle::polygon`) are drawn with, as `line_draw_slots`
-/// lifts a line: the Wolfram front end draws the outline of a `Polygon`
-/// like a `Line`, so an edge lying just behind a thin solid in front of it
+/// polygons (see `Triangle::polygon`) are drawn with (see
+/// `OUTLINE_DEPTH_OFFSET`), as `line_draw_slots` lifts a line: an edge lying just behind a thin solid in front of it
 /// (the rim of a panel sunk a little into the rod laid along it) is still
 /// drawn over it. The outlines of solids (the rim of a roller tucked just
 /// under a table top) and of translucent faces are not lifted.
@@ -1212,6 +1211,17 @@ const OUTLINE_HALO_PX: f64 = 0.75;
 /// Wolfram front end wherever it lies less than about this far inside the
 /// disks, and hidden where it lies deeper.
 const LINE_DEPTH_OFFSET: f64 = 1.5e-2;
+
+/// The depth offset toward the viewer that the outline edges of opaque
+/// polygons are drawn with, as a fraction of the diagonal of the plot box
+/// (see `outline_draw_slots`). Wolfram's snapshots of a thin shell of
+/// polygons, two sheets a small gap apart, bound it: the edges of the far
+/// sheet are hidden where the near one lies 1.3 % of the diagonal or more
+/// in front of them along the line of sight, and drawn over it where it
+/// lies 0.3 % to 0.6 % in front. Among the values between, 1 % reproduces
+/// best where the edges disappear as the gap widens; 1.2 % still leaves
+/// stray dashes of the far sheet's edges.
+const OUTLINE_DEPTH_OFFSET: f64 = 1e-2;
 
 /// The most a line is lifted (see `line_draw_slots`) over a translucent
 /// face, or a translucent line over any face, as a fraction of the face's
@@ -24855,7 +24865,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &outline_owners,
       &camera,
       OUTLINE_HALO_PX / scale.abs().max(1e-300),
-      depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
+      depth_quantum * 1e3 * OUTLINE_DEPTH_OFFSET,
     );
     let outline_slot = |pos: usize, e: usize| {
       outline_index
