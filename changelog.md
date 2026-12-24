@@ -306,7 +306,7 @@
     (`Appearance -> None`) and the content of a `Tooltip` at its width, also
     inside a `Panel` or `Framed` and next to an `ItemSize` wider than the
     pane, instead of cutting them off. Such buttons stack at the pitch of
-    lines of text in a `Column` and a `Grid` alike.
+    lines of text in a `Column` and a `Grid` alike. (#4376)
 
 # 2026-12-07 - 0.5.0
 
