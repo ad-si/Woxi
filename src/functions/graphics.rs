@@ -84216,7 +84216,28 @@ fn display_expr_to_node(
         DisplayNode::Column(list_children(&args[0], bindings, probes, ons))
       }
       "Row" if !args.is_empty() => {
-        DisplayNode::Row(list_children(&args[0], bindings, probes, ons))
+        let children = list_children(&args[0], bindings, probes, ons);
+        // `Row[{a, b, c}, s]` draws the separator `s` between neighbors.
+        match args.get(1) {
+          Some(sep)
+            if children.len() > 1
+              && !matches!(
+                sep,
+                Expr::Rule { .. } | Expr::RuleDelayed { .. }
+              ) =>
+          {
+            let sep = display_expr_to_node(sep, bindings, probes, ons);
+            let mut spaced = Vec::with_capacity(2 * children.len() - 1);
+            for (i, child) in children.into_iter().enumerate() {
+              if i > 0 {
+                spaced.push(sep.clone());
+              }
+              spaced.push(child);
+            }
+            DisplayNode::Row(spaced)
+          }
+          _ => DisplayNode::Row(children),
+        }
       }
       "Checkbox" => checkbox_node(args, probes, ons),
       "RadioButton"
@@ -89136,6 +89157,44 @@ mod manipulate_display_pane_selector_tests {
     let code = r#"Row[{Style["a"], , Style["b"]}]"#;
     let node = build_manipulate_display(code, &[]);
     match node {
+      DisplayNode::Row(children) => assert_eq!(children.len(), 2),
+      other => panic!("expected a row node, got {other:?}"),
+    }
+  }
+
+  /// `Row[list, s]` draws the separator `s` between neighboring items, as
+  /// a display listing a point's coordinates as `Row[coords, ","]` needs.
+  #[test]
+  fn row_separator_goes_between_items() {
+    let code = r#"Dynamic[Row[Take[v, {2, 4}], ","]]"#;
+    let node =
+      build_manipulate_display(code, &[("v".into(), "{1, 2, 3, 4}".into())]);
+    let DisplayNode::Row(children) = node else {
+      panic!("expected a row node, got {node:?}");
+    };
+    let texts: Vec<String> = children
+      .iter()
+      .map(|c| match c {
+        DisplayNode::Text { runs } => flatten_label_runs(runs),
+        DisplayNode::Static { text, .. } => text.clone(),
+        other => panic!("unexpected row item {other:?}"),
+      })
+      .collect();
+    assert_eq!(texts, ["2", ",", "3", ",", "4"]);
+  }
+
+  /// A one-item row has no neighbors, so the separator does not appear,
+  /// and a trailing option is not mistaken for a separator.
+  #[test]
+  fn row_separator_needs_two_items() {
+    let single = build_manipulate_display(r#"Row[{"a"}, ","]"#, &[]);
+    match single {
+      DisplayNode::Row(children) => assert_eq!(children.len(), 1),
+      other => panic!("expected a row node, got {other:?}"),
+    }
+    let opt =
+      build_manipulate_display(r#"Row[{"a", "b"}, ImageSize -> 50]"#, &[]);
+    match opt {
       DisplayNode::Row(children) => assert_eq!(children.len(), 2),
       other => panic!("expected a row node, got {other:?}"),
     }
