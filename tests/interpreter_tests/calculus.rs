@@ -33405,7 +33405,8 @@ mod nintegrate_box_cubature {
   }
 
   // A region bounded by quadratic comparisons has its crossings solved
-  // for, not scanned: the ball's volume took 7 s of 400-point scans.
+  // for, not scanned: the ball's volume took 7 s of 400-point scans. The
+  // solved path takes 3–5 s on a loaded machine, so the bound sits between.
   #[test]
   fn quadric_region_crossings_are_solved() {
     let start = std::time::Instant::now();
@@ -33416,9 +33417,31 @@ mod nintegrate_box_cubature {
       1e-8,
     );
     assert!(
-      start.elapsed() < std::time::Duration::from_secs(4),
+      start.elapsed() < std::time::Duration::from_secs(6),
       "took {:?}",
       start.elapsed()
+    );
+  }
+
+  // A constant coefficient that is no number (`Sqrt[2]`) keeps the
+  // boundary a quadric: the ellipsoid's volume is 4 Pi/(3 Sqrt[3 Sqrt[2]]).
+  #[test]
+  fn quadric_region_with_irrational_coefficient() {
+    assert_rel(
+      "NIntegrate[Boole[x^2 + Sqrt[2] y^2 + 3 z^2 < 1], \
+       {x, -1, 1}, {y, -1, 1}, {z, -1, 1}]",
+      2.033_623_177_832_027,
+      1e-8,
+    );
+  }
+
+  // A cubic boundary is no quadric; its crossings are still found.
+  #[test]
+  fn cubic_region_boundary() {
+    assert_rel(
+      "NIntegrate[Boole[x^3 < y], {x, -1, 1}, {y, -1, 1}]",
+      2.0,
+      1e-8,
     );
   }
 

@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `ImportString` reads a string given with only an element name
+    (`ImportString[str, "Data"]`) in the format the string looks like,
+    tab- or comma-separated, where it used to stay unevaluated. Without a
+    format, a tab-separated string is no longer read as CSV.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

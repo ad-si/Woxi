@@ -29443,7 +29443,7 @@ fn boole_exact_measure_with_crossings(
   // integral, made a 3D ball's volume take seconds.
   let algebraic = compiled
     .as_ref()
-    .and_then(|_| quadratic_comparison_roots(cond, var_name, lo, hi));
+    .and_then(|c| quadratic_comparison_roots(c, lo, hi));
   let pred = |v: f64| -> Option<bool> {
     if let Some(c) = &compiled
       && let Some(b) = c.eval(v)
@@ -29595,76 +29595,94 @@ fn scan_crossings(
   Some(crossings)
 }
 
+/// An upper bound on the degree of the compiled expression as a polynomial
+/// in its single variable, or `None` when it may not be a polynomial in it
+/// (the variable under a function, in a denominator or an exponent, or to a
+/// power that is no nonnegative integer).
+fn polynomial_degree(
+  node: &crate::functions::polynomial_ast::solve::NumNode,
+) -> Option<u32> {
+  use crate::functions::polynomial_ast::solve::NumNode;
+  match node {
+    NumNode::Const(_) => Some(0),
+    NumNode::Var(_) => Some(1),
+    NumNode::Neg(a) => polynomial_degree(a),
+    NumNode::Add(items) => items
+      .iter()
+      .try_fold(0, |d, i| Some(d.max(polynomial_degree(i)?))),
+    NumNode::Sub(a, b) => {
+      Some(polynomial_degree(a)?.max(polynomial_degree(b)?))
+    }
+    NumNode::Mul(items) => items
+      .iter()
+      .try_fold(0u32, |d, i| d.checked_add(polynomial_degree(i)?)),
+    NumNode::Div(a, b) if polynomial_degree(b)? == 0 => polynomial_degree(a),
+    NumNode::Pow(base, exponent) => {
+      let d = polynomial_degree(base)?;
+      if d == 0 {
+        return (polynomial_degree(exponent)? == 0).then_some(0);
+      }
+      match exponent.as_ref() {
+        NumNode::Const(k) if *k >= 0.0 && k.fract() == 0.0 && *k <= 64.0 => {
+          d.checked_mul(*k as u32)
+        }
+        _ => None,
+      }
+    }
+    // A function of constants (`Sqrt[2]`, `Log[3]`) is a constant.
+    NumNode::Unary(_, a)
+    | NumNode::Exp(a)
+    | NumNode::Sqrt(a)
+    | NumNode::Ln(a)
+    | NumNode::RealOr(_, a, _) => (polynomial_degree(a)? == 0).then_some(0),
+    NumNode::Binary(_, a, b) => {
+      (polynomial_degree(a)? == 0 && polynomial_degree(b)? == 0).then_some(0)
+    }
+    _ => None,
+  }
+}
+
 /// The real roots in `(lo, hi)` of `lhs - rhs` for every elementary
-/// comparison of the region condition `cond`, when each difference is a
-/// polynomial of degree at most 2 in `var` with machine coefficients; the
-/// condition can only change truth value at those points. `None` for any
-/// other condition (a higher degree, a transcendental function, a
-/// symbolic parameter), which is left to the scan.
+/// comparison of the compiled region condition, when each difference is a
+/// polynomial of degree at most 2 in the variable; the condition can only
+/// change truth value at those points. `None` for any other condition (a
+/// higher degree, a transcendental function of the variable), which is left
+/// to the scan. The degree is read off the compiled sides, so an iterated
+/// integral, which calls this once per outer sample, does no symbolic work
+/// here.
 fn quadratic_comparison_roots(
-  cond: &Expr,
-  var: &str,
+  compiled: &CompiledCondition,
   lo: f64,
   hi: f64,
 ) -> Option<Vec<f64>> {
-  fn links<'a>(cond: &'a Expr, out: &mut Vec<(&'a Expr, &'a Expr)>) -> bool {
-    match cond {
-      Expr::Identifier(s) if s == "True" || s == "False" => true,
-      Expr::Comparison { operands, .. } => {
-        out.extend(operands.windows(2).map(|w| (&w[0], &w[1])));
-        true
+  use crate::functions::polynomial_ast::solve::NumNode;
+  fn links<'a>(
+    c: &'a CompiledCondition,
+    out: &mut Vec<(&'a NumNode, &'a NumNode)>,
+  ) {
+    match c {
+      CompiledCondition::Compare(sides, _) => {
+        out.extend(sides.windows(2).map(|w| (&w[0], &w[1])));
       }
-      Expr::BinaryOp {
-        op: BinaryOperator::And | BinaryOperator::Or,
-        left,
-        right,
-      } => links(left, out) && links(right, out),
-      Expr::UnaryOp {
-        op: UnaryOperator::Not,
-        operand,
-      } => links(operand, out),
-      Expr::FunctionCall { name, args } => match name.as_str() {
-        "And" | "Or" | "Not" => args.iter().all(|a| links(a, out)),
-        "Less" | "LessEqual" | "Greater" | "GreaterEqual" | "Equal"
-        | "Unequal"
-          if args.len() >= 2 =>
-        {
-          out.extend(args.windows(2).map(|w| (&w[0], &w[1])));
-          true
+      CompiledCondition::And(items) | CompiledCondition::Or(items) => {
+        for i in items {
+          links(i, out);
         }
-        _ => false,
-      },
-      _ => false,
+      }
+      CompiledCondition::Not(inner) => links(inner, out),
+      CompiledCondition::Const(_) => {}
     }
   }
   let mut pairs = Vec::new();
-  if !links(cond, &mut pairs) {
-    return None;
-  }
-  let vars = [var.to_string()];
+  links(compiled, &mut pairs);
   let mut roots = Vec::new();
   for (lhs, rhs) in pairs {
-    let g = call(
-      "Plus",
-      vec![
-        lhs.clone(),
-        call("Times", vec![Expr::Integer(-1), rhs.clone()]),
-      ],
-    );
-    if !crate::functions::polynomial_ast::expr_contains_identifier(&g, var) {
-      continue;
+    match polynomial_degree(lhs)?.max(polynomial_degree(rhs)?) {
+      0 => continue,
+      1 | 2 => {}
+      _ => return None,
     }
-    if !crate::functions::polynomial_ast::is_polynomial(&g, var)
-      || !matches!(
-        crate::functions::polynomial_ast::max_power_int(&g, var),
-        Some(1 | 2)
-      )
-    {
-      return None;
-    }
-    let node =
-      crate::functions::polynomial_ast::solve::compile_numeric(&g, &vars)?;
-    let f = |v: f64| node.eval(&[v]);
+    let f = |v: f64| lhs.eval(&[v]) - rhs.eval(&[v]);
     // Coefficients of c0 + c1 v + c2 v^2 from three samples.
     let (fm, f0, fp) = (f(-1.0), f(0.0), f(1.0));
     if !(fm.is_finite() && f0.is_finite() && fp.is_finite()) {

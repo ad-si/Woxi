@@ -6837,6 +6837,35 @@ mod import_string {
   }
 
   #[test]
+  fn import_string_bare_element_reads_comma_separated_data() {
+    assert_eq!(
+      interpret(r#"ImportString["T,R\n-40,195.6\n25,10.", "Data"]"#).unwrap(),
+      "{{T, R}, {-40, 195.6}, {25, 10.}}"
+    );
+    assert_eq!(
+      interpret(r#"ImportString["x,1\ny,2", "Data"][[All, 2]]"#).unwrap(),
+      "{1, 2}"
+    );
+    assert_eq!(
+      interpret(r#"ToString[ImportString["x,1\ny,2", "RawData"], InputForm]"#)
+        .unwrap(),
+      r#"{{"x", "1"}, {"y", "2"}}"#
+    );
+  }
+
+  #[test]
+  fn import_string_bare_element_reads_tab_separated_data() {
+    assert_eq!(
+      interpret(r#"ImportString["a\tb\n1\t2.5", "Data"]"#).unwrap(),
+      "{{a, b}, {1, 2.5}}"
+    );
+    assert_eq!(
+      interpret(r#"ImportString["a\tb\n1\t2.5"]"#).unwrap(),
+      "{{a, b}, {1, 2.5}}"
+    );
+  }
+
+  #[test]
   fn import_string_quoted_fields_with_commas() {
     let result = interpret(
       r#"ImportString["name,desc\n\"Smith, John\",\"a, b\"", "CSV"]"#,
