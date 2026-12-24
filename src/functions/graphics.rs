@@ -49967,7 +49967,7 @@ impl AxisAlignment {
       Expr::Identifier(_) => alignment_axis_fraction(spec, horizontal),
       _ => {
         let pos = try_eval_to_f64(spec)?.clamp(-1.0, 1.0);
-        Some((1.0 + if horizontal { pos } else { -pos }) / 2.0)
+        Some(f64::midpoint(1.0, if horizontal { pos } else { -pos }))
       }
     }
   }
