@@ -13113,6 +13113,11 @@ rule. Still open:
   sine). With an explicit `GridLinesStyle`, WL draws those outermost lines
   in it but the interior ones in a darker default, so the automatic grid
   lines carry two styles; not decoded.
+- `PlotTheme -> "Classic"` matches a WL rendering in curve color
+  (`Hue[0.67, 0.6, 0.6]`), solid `GrayLevel[0.5]` grid lines, a black frame
+  and serif labels; the hues after the first (stepped by the golden angle),
+  the default curve thickness and the grid line thickness were not checked
+  against `Charting`ResolvePlotTheme["Classic", Plot]`.
 - `Show[Histogram[…, PlotRange -> All], Plot[…]]`: the combined x range is
   the union (0..80); WL ends at the histogram's 75.
 - Label-driven range widening is still missing: `LabelingFunction` /
