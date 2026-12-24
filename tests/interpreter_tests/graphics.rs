@@ -70761,6 +70761,41 @@ mod manipulate {
     );
   }
 
+  /// A Trigger's `DefaultDuration` naming another control's variable, or a
+  /// duration over a range that follows one, gives a rate expression the
+  /// frontend re-evaluates; an own numeric `AnimationRate` drops it.
+  #[test]
+  fn trigger_duration_of_another_control_gives_rate_code() {
+    let rate_code = |spec: &str| {
+      let expr = woxi::interpret_to_expr(&format!(
+        "Manipulate[x, {{{{len, 4}}, 1, 20}}, {{{{x, 0}}, {spec}}}]"
+      ))
+      .unwrap();
+      let spec = extract_manipulate_spec(&expr).expect("well-formed");
+      (spec.animation_rate, spec.animation_rate_code)
+    };
+    let code = |s: &str| Some(s.to_string());
+    assert_eq!(
+      rate_code("0, 16, 0.1, Trigger, DefaultDuration -> len"),
+      (Some(4.0), code("Abs[(16) - (0)]/(len)"))
+    );
+    assert_eq!(
+      rate_code("0, len, 0.1, Trigger, DefaultDuration -> 2"),
+      (Some(2.0), code("Abs[(len) - (0)]/(2)"))
+    );
+    assert_eq!(
+      rate_code("0, 16, 0.1, Trigger, DefaultDuration -> 2"),
+      (Some(8.0), None)
+    );
+    assert_eq!(rate_code("0, len, 0.1, Trigger"), (None, None));
+    assert_eq!(
+      rate_code(
+        "0, 16, 0.1, Trigger, DefaultDuration -> len, AnimationRate -> 3"
+      ),
+      (Some(3.0), None)
+    );
+  }
+
   /// A `PaneSelector[{value -> content, …}, selector]` shows one pane at a
   /// time in Wolfram; its panes hold controls just as a `TabView`'s tabs
   /// do, so they are found the same way. A variable declared in more than

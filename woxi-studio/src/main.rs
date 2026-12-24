@@ -476,6 +476,9 @@ enum Message {
   ManipulateTriggerReset(usize, usize),
   /// A Trigger's direction button was pressed: (cell, control).
   ManipulateTriggerFlip(usize, usize),
+  /// A Trigger's faster (`true`) or slower button was pressed. (cell_idx,
+  /// faster)
+  ManipulateAnimationSpeed(usize, bool),
   /// A `Button[…]` control row was pressed; run its action code.
   /// (cell_idx, ctrl_idx)
   ManipulateButtonPressed(usize, usize),
@@ -2333,6 +2336,15 @@ impl WoxiStudio {
           && let Some(state) = editor.manipulate_state.as_mut()
         {
           state.flip_trigger_direction(ctrl_idx);
+        }
+        Task::none()
+      }
+
+      Message::ManipulateAnimationSpeed(cell_idx, faster) => {
+        if let Some(editor) = self.cell_editors.get_mut(cell_idx)
+          && let Some(state) = editor.manipulate_state.as_mut()
+        {
+          state.change_speed(faster);
         }
         Task::none()
       }
@@ -6123,6 +6135,13 @@ fn render_manipulate_widget<'a>(
         };
         let mut buttons = Row::new().spacing(2).align_y(Center);
         for element in elements {
+          // The faster button of the pair; the slower one follows below.
+          if *element == TriggerElement::FasterSlower {
+            buttons = buttons.push(trigger_button(
+              "▲",
+              Message::ManipulateAnimationSpeed(cell_idx, true),
+            ));
+          }
           buttons = buttons.push(match element {
             TriggerElement::StepLeft => trigger_button(
               "−",
@@ -6149,6 +6168,10 @@ fn render_manipulate_widget<'a>(
             TriggerElement::Reset => trigger_button(
               "⏮",
               Message::ManipulateTriggerReset(cell_idx, ctrl_idx),
+            ),
+            TriggerElement::FasterSlower => trigger_button(
+              "▼",
+              Message::ManipulateAnimationSpeed(cell_idx, false),
             ),
           });
         }
