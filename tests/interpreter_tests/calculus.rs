@@ -33405,20 +33405,14 @@ mod nintegrate_box_cubature {
   }
 
   // A region bounded by quadratic comparisons has its crossings solved
-  // for, not scanned: the ball's volume took 7 s of 400-point scans.
+  // for, not scanned (`region_crossing_tests` checks that no scan runs).
   #[test]
   fn quadric_region_crossings_are_solved() {
-    let start = std::time::Instant::now();
     assert_rel(
       "NIntegrate[Boole[x^2 + 2 y^2 + 3 z^2 < 1 && x > 0.2], \
        {x, -1, 1}, {y, -1, 1}, {z, -1, 1}]",
       0.601_943_386_955_968_2,
       1e-8,
-    );
-    assert!(
-      start.elapsed() < std::time::Duration::from_secs(4),
-      "took {:?}",
-      start.elapsed()
     );
   }
 

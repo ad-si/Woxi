@@ -29511,6 +29511,14 @@ fn boole_exact_measure_with_crossings(
   Some((intervals, crossings, signature))
 }
 
+#[cfg(test)]
+thread_local! {
+  /// How often [`scan_crossings`] ran on this thread, so a test can tell a
+  /// solved region from a scanned one without timing it.
+  static CROSSING_SCANS: std::cell::Cell<usize> =
+    const { std::cell::Cell::new(0) };
+}
+
 /// The candidate True/False crossings of a condition on `[lo, hi]`, found
 /// by scanning: every sign change of `pred` between scan samples, and of
 /// each elementary comparison of `compiled`, bisected to machine
@@ -29521,6 +29529,8 @@ fn scan_crossings(
   lo: f64,
   hi: f64,
 ) -> Option<Vec<f64>> {
+  #[cfg(test)]
+  CROSSING_SCANS.set(CROSSING_SCANS.get() + 1);
   let span = hi - lo;
   // Only needs to bracket each crossing, not locate it — bisection below
   // refines to machine precision regardless of how coarse the bracket is.
@@ -35478,6 +35488,34 @@ fn limit_result_unresolved(result: &Expr, f: &Expr, var: &str) -> bool {
     _ => false,
   };
   !bare && infinite(result)
+}
+
+#[cfg(test)]
+mod region_crossing_tests {
+  use super::CROSSING_SCANS;
+
+  /// The number of crossing scans an `NIntegrate` takes.
+  fn scans(code: &str) -> usize {
+    CROSSING_SCANS.set(0);
+    crate::interpret(code).unwrap();
+    CROSSING_SCANS.get()
+  }
+
+  // A region bounded by quadratic comparisons has its crossings solved for:
+  // 400-point scans at every outer sample made a ball's volume take 7 s.
+  #[test]
+  fn quadric_regions_are_solved_and_others_scanned() {
+    assert_eq!(
+      scans(
+        "NIntegrate[Boole[x^2 + 2 y^2 + 3 z^2 < 1 && x > 0.2], \
+         {x, -1, 1}, {y, -1, 1}, {z, -1, 1}]"
+      ),
+      0
+    );
+    assert!(
+      scans("NIntegrate[Boole[x^3 + y^3 < 1/2], {x, 0, 1}, {y, 0, 1}]") > 0
+    );
+  }
 }
 
 #[cfg(test)]
