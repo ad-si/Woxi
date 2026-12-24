@@ -104,15 +104,17 @@ fn apply_range_padding(
   let Some((x, y)) = unpadded else {
     return drawn;
   };
-  let padding =
-    opts.iter().find_map(
-      |o| match crate::functions::graphics::option_name_value(o) {
-        Some(("PlotRangePadding", v)) => {
-          Some(crate::functions::graphics::parse_plot_range_padding(&v))
-        }
-        _ => None,
-      },
-    );
+  // Only the padding itself is read: reading an option evaluates a delayed
+  // one, which must not fire a held `EvaluationMonitor`.
+  let is_padding = |o: &&Expr| {
+    matches!(o, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotRangePadding"))
+  };
+  let padding = opts
+    .iter()
+    .find(is_padding)
+    .and_then(crate::functions::graphics::option_name_value)
+    .map(|(_, v)| crate::functions::graphics::parse_plot_range_padding(&v));
   let Some(padding) = padding else {
     return drawn;
   };

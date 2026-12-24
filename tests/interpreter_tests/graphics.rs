@@ -1140,7 +1140,7 @@ mod graphics {
         ));
         let points = svg.split(" points=\"").nth(1).unwrap();
         let xs: Vec<f64> = points[..points.find('"').unwrap()]
-          .split(' ')
+          .split_whitespace()
           .map(|p| p.split_once(',').unwrap().0.parse().unwrap())
           .collect();
         let lo = xs.iter().copied().fold(f64::INFINITY, f64::min);
