@@ -4107,11 +4107,11 @@ pub fn expr_to_bigfloat(
         }
         // Elliptic integrals of the first kind and the inverse Jacobi
         // functions at real arguments (elliptic_bigfloat.rs).
-        "EllipticK" | "EllipticF" | "InverseJacobiSN" | "InverseJacobiCN"
-        | "InverseJacobiDN" | "InverseJacobiCD" | "InverseJacobiSC"
-        | "InverseJacobiCS" | "InverseJacobiSD" | "InverseJacobiDS"
-        | "InverseJacobiNS" | "InverseJacobiNC" | "InverseJacobiND"
-        | "InverseJacobiDC" => {
+        "EllipticK" | "EllipticF" | "EllipticPi" | "InverseJacobiSN"
+        | "InverseJacobiCN" | "InverseJacobiDN" | "InverseJacobiCD"
+        | "InverseJacobiSC" | "InverseJacobiCS" | "InverseJacobiSD"
+        | "InverseJacobiDS" | "InverseJacobiNS" | "InverseJacobiNC"
+        | "InverseJacobiND" | "InverseJacobiDC" => {
           let (re, im) =
             elliptic_first_kind_bigfloat(name, args, bits, rm, cc)?;
           if !im.is_zero() {
@@ -4893,7 +4893,7 @@ fn complex_erf_bigfloat(
   Ok((sr.mul(&scale, bits, rm), si.mul(&scale, bits, rm)))
 }
 
-/// `EllipticK[m]`, `EllipticF[phi, m]` or `InverseJacobi<pq>[x, m]` with real
+/// `EllipticK[m]`, `EllipticF[phi, m]`, `EllipticPi[n, (phi,) m]` or `InverseJacobi<pq>[x, m]` with real
 /// arguments as `(re, im)`, from the arbitrary-precision elliptic core.
 fn elliptic_first_kind_bigfloat(
   name: &str,
@@ -4903,7 +4903,8 @@ fn elliptic_first_kind_bigfloat(
   cc: &mut astro_float::Consts,
 ) -> Result<(astro_float::BigFloat, astro_float::BigFloat), InterpreterError> {
   use crate::functions::math_ast::{
-    elliptic_f_bigfloat, elliptic_k_bigfloat, inverse_jacobi_bigfloat,
+    elliptic_f_bigfloat, elliptic_k_bigfloat, elliptic_pi_bigfloat,
+    inverse_jacobi_bigfloat,
   };
   let fail = || {
     InterpreterError::EvaluationError(format!(
@@ -4922,6 +4923,10 @@ fn elliptic_first_kind_bigfloat(
     }
     ("EllipticF", [phi, m]) => (
       elliptic_f_bigfloat(phi, m, wp, rm, cc).ok_or_else(fail)?,
+      zero,
+    ),
+    ("EllipticPi", [n, rest @ .., m]) if rest.len() < 2 => (
+      elliptic_pi_bigfloat(n, rest.first(), m, wp, rm, cc).ok_or_else(fail)?,
       zero,
     ),
     (_, [x, m]) => {

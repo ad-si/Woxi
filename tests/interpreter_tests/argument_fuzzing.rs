@@ -6866,3 +6866,353 @@ fn messages_for_distributions_and_searches() {
     ),
   ]);
 }
+
+#[test]
+fn elliptic_integrals_of_the_third_kind() {
+  check(&[
+    ("EllipticPi[0.5,0.3]", "2.4612553522724223"),
+    ("EllipticPi[-3.,0.9]", "1.0837422223440127"),
+    ("EllipticPi[0.3,1.]", "ComplexInfinity"),
+    ("EllipticPi[2.,1]", "ComplexInfinity"),
+    ("EllipticPi[3.,3.]", "ComplexInfinity"),
+    ("EllipticPi[2.5,-10.]", "0.34734156320233545"),
+    ("EllipticPi[0.99,-10.]", "5.175720107271248"),
+    ("EllipticPi[0.5,1.,0.3]", "1.2391080217058432"),
+    ("EllipticPi[0.5,2.,0.3]", "3.420786285249283"),
+    ("EllipticPi[0.5,-5.,0.3]", "-8.04974270868599"),
+    ("EllipticPi[0.5,10.,0.3]", "15.385697182237994"),
+    ("EllipticPi[2.5,0.5,0.3]", "0.6705932507082722"),
+    ("EllipticPi[2.5,1.,0.3]", "0.4361037802879424"),
+    ("EllipticPi[2.5,2.,0.3]", "-0.4964320660933664"),
+    ("EllipticPi[2.5,-1.,0.3]", "-0.4361037802879424"),
+    ("EllipticPi[2.5,5.,0.3]", "-0.5940217004921169"),
+    ("EllipticPi[0.5,0.5,3.]", "0.6229771051164207"),
+    ("EllipticPi[5.,0.5,3.]", "0.8469758520611422"),
+    ("EllipticPi[1.,1.,0.5]", "1.731991542023527"),
+    ("EllipticPi[1.,2.,0.5]", "ComplexInfinity"),
+    ("EllipticPi[1.,0.5,0.5]", "0.5585511042209251"),
+    ("EllipticPi[0.5,1.,1.]", "1.4830998734200773"),
+    ("EllipticPi[0.5,2.,1.]", "ComplexInfinity"),
+    ("EllipticPi[2.5,1.,1.]", "0.21200660683155165"),
+    ("EllipticPi[1/2,1/3]", "EllipticPi[1/2, 1/3]"),
+    ("N[EllipticPi[1/2,1/3]]", "2.4952460470776345"),
+    ("EllipticPi[n,Pi/2,m]", "EllipticPi[n, m]"),
+    ("EllipticPi[n,-x,m]", "-EllipticPi[n, x, m]"),
+    ("EllipticPi[n,n]", "EllipticPi[n, n]"),
+    (
+      "EllipticPi[n,0]",
+      "Piecewise[{{Pi/(2*Sqrt[1 - n]), -Pi < Arg[1 - n] < Pi && n != 1}, {ComplexInfinity, n == 1}}, 0]",
+    ),
+    ("EllipticPi[n,x,0]", "EllipticPi[n, x, 0]"),
+    (
+      "EllipticPi[n,x,n]",
+      "Piecewise[{{(EllipticE[x, n] - (n*Cos[x]*Sin[x])/Sqrt[1 - n*Sin[x]^2])/(1 - n), -Pi < Arg[1 - n] < Pi && n != 1}, {(Log[Sec[x]*(1 + Sin[x])] + Sec[x]*Tan[x])/2, n == 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0))}, {(EllipticE[x, n] - (n*Cos[x]*Sin[x])/Sqrt[1 - n*Sin[x]^2])/(1 - n), Im[n] == 0 && Re[n] > 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0)) && Arg[-1 + n*Sin[x]^2] != 0}}, ComplexInfinity]",
+    ),
+    (
+      "EllipticPi[1,x,m]",
+      "Piecewise[{{EllipticF[x, m] + (-EllipticE[x, m] + Sqrt[1 - m*Sin[x]^2]*Tan[x])/(1 - m), -Pi < Arg[1 - m] < Pi && m != 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0))}, {(Log[Sec[x]*(1 + Sin[x])] + Sec[x]*Tan[x])/2, m == 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0))}, {EllipticF[x, m] + (-EllipticE[x, m] + Sqrt[1 - m*Sin[x]^2]*Tan[x])/(1 - m), Im[m] == 0 && Re[m] > 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0)) && Arg[-1 + m*Sin[x]^2] != 0}}, ComplexInfinity]",
+    ),
+    ("EllipticPi[1,m]", "ComplexInfinity"),
+    ("EllipticPi[n,1]", "ComplexInfinity"),
+    ("EllipticPi[2,1]", "ComplexInfinity"),
+    ("EllipticPi[1/2,1]", "ComplexInfinity"),
+    ("EllipticPi[Infinity,m]", "0"),
+    ("EllipticPi[n,Infinity]", "0"),
+    ("EllipticPi[1.,0.5]", "ComplexInfinity"),
+    ("CarlsonRJ[1.,2.,3.,0.]", "Indeterminate"),
+    (
+      "CarlsonRJ[1.,2.,-3.,1.]",
+      "0.2705689979534272 - 0.7260633912373224*I",
+    ),
+    ("CarlsonRJ[1,2,3,-1]", "CarlsonRJ[1, 2, 3, -1]"),
+    ("CarlsonRC[1.,-2.]", "0.38017299815047323"),
+    ("CarlsonRC[0.,-2.]", "0."),
+    ("EllipticPi[1/2,0]", "Pi/Sqrt[2]"),
+    ("EllipticPi[2,0]", "0"),
+    ("EllipticPi[-3,0]", "Pi/4"),
+    (
+      "EllipticPi[a+b,0]",
+      "Piecewise[{{Pi/(2*Sqrt[1 - a - b]), -Pi < Arg[1 - a - b] < Pi && a + b != 1}, {ComplexInfinity, a + b == 1}}, 0]",
+    ),
+    ("EllipticPi[0.5,0]", "2.221441469079183"),
+    ("EllipticPi[2.5,0]", "0."),
+    ("EllipticPi[1/2,1/2]", "EllipticPi[1/2, 1/2]"),
+    ("EllipticPi[2,2]", "EllipticPi[2, 2]"),
+    ("EllipticPi[n,x,1]", "EllipticPi[n, x, 1]"),
+    ("EllipticPi[n,Pi,m]", "2*EllipticPi[n, m]"),
+    ("EllipticPi[n,3 Pi/2,m]", "3*EllipticPi[n, m]"),
+    ("EllipticPi[n,-Pi/2,m]", "-EllipticPi[n, m]"),
+    ("EllipticPi[1/2,Pi/2,1/3]", "EllipticPi[1/2, 1/3]"),
+    ("EllipticPi[Infinity,x,m]", "EllipticPi[Infinity, x, m]"),
+    ("EllipticPi[n,x,Infinity]", "EllipticPi[n, x, Infinity]"),
+    ("EllipticPi[n,Infinity,m]", "EllipticPi[n, Infinity, m]"),
+    ("EllipticPi[-Infinity,m]", "0"),
+    ("EllipticPi[ComplexInfinity,m]", "0"),
+    ("EllipticPi[1,0,m]", "0"),
+    (
+      "EllipticPi[1,1,1/2]",
+      "EllipticF[1, 1/2] + 2*(-EllipticE[1, 1/2] + Sqrt[1 - Sin[1]^2/2]*Tan[1])",
+    ),
+    (
+      "EllipticPi[1,1,1]",
+      "(Log[Sec[1]*(1 + Sin[1])] + Sec[1]*Tan[1])/2",
+    ),
+    (
+      "EllipticPi[1/2,1,1/2]",
+      "2*(EllipticE[1, 1/2] - (Cos[1]*Sin[1])/(2*Sqrt[1 - Sin[1]^2/2]))",
+    ),
+    (
+      "EllipticPi[1.,x,m]",
+      "Piecewise[{{EllipticF[x, m] + (-EllipticE[x, m] + Sqrt[1 - m*Sin[x]^2]*Tan[x])/(1 - m), -Pi < Arg[1 - m] < Pi && m != 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0))}, {(Log[Sec[x]*(1 + Sin[x])] + Sec[x]*Tan[x])/2, m == 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0))}, {EllipticF[x, m] + (-EllipticE[x, m] + Sqrt[1 - m*Sin[x]^2]*Tan[x])/(1 - m), Im[m] == 0 && Re[m] > 1 && (-1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0)) && Arg[-1 + m*Sin[x]^2] != 0}}, ComplexInfinity]",
+    ),
+    ("EllipticPi[n,x,1.]", "EllipticPi[n, x, 1.]"),
+    ("EllipticPi[n,1.]", "ComplexInfinity"),
+    ("EllipticPi[-1,1]", "ComplexInfinity"),
+    ("EllipticPi[1,1]", "ComplexInfinity"),
+    ("EllipticPi[1,0]", "ComplexInfinity"),
+    ("EllipticPi[0,1]", "ComplexInfinity"),
+    ("EllipticPi[x,y,0]", "EllipticPi[x, y, 0]"),
+    ("EllipticPi[0.5,3.1,0.9]", "7.975258589207779"),
+    ("EllipticPi[0.5,1.5,0.99]", "4.847462325774389"),
+    ("EllipticPi[100.,1.5,0.99]", "-0.02035860863727819"),
+    ("EllipticPi[-100.,-20.]", "0.12577872654235275"),
+    (
+      "EllipticPi[0.4,-4.+I]",
+      "1.231078894603778 + 0.07967122403225865*I",
+    ),
+    (
+      "EllipticPi[1/2,2,1/2]",
+      "2*(EllipticE[2, 1/2] - (Cos[2]*Sin[2])/(2*Sqrt[1 - Sin[2]^2/2]))",
+    ),
+    ("EllipticPi[1,2,1/2]", "ComplexInfinity"),
+    (
+      "EllipticPi[2,1/3,2]",
+      "-EllipticE[1/3, 2] + (2*Cos[1/3]*Sin[1/3])/Sqrt[1 - 2*Sin[1/3]^2]",
+    ),
+    ("EllipticPi[2,1,2]", "ComplexInfinity"),
+    (
+      "EllipticPi[1,Pi/4,1/2]",
+      "2*(Sqrt[3]/2 - EllipticE[Pi/4, 1/2]) + EllipticF[Pi/4, 1/2]",
+    ),
+    (
+      "EllipticPi[1,Pi/4,m]",
+      "Piecewise[{{(Sqrt[1 - m/2] - EllipticE[Pi/4, m])/(1 - m) + EllipticF[Pi/4, m], -Pi < Arg[1 - m] < Pi && m != 1}, {(Sqrt[2] + Log[Sqrt[2]*(1 + 1/Sqrt[2])])/2, m == 1}, {(Sqrt[1 - m/2] - EllipticE[Pi/4, m])/(1 - m) + EllipticF[Pi/4, m], Im[m] == 0 && Re[m] > 1 && Arg[-1 + m/2] != 0}}, ComplexInfinity]",
+    ),
+    ("EllipticPi[1/2,Pi/2,0]", "Pi/Sqrt[2]"),
+    ("EllipticPi[1,Pi/2,m]", "ComplexInfinity"),
+    (
+      "EllipticPi[1,x,1]",
+      "Piecewise[{{(Log[Sec[x]*(1 + Sin[x])] + Sec[x]*Tan[x])/2, -1/2*Pi < Re[x] < Pi/2 || (Re[x] == -1/2*Pi && Im[x] > 0) || (Re[x] == Pi/2 && Im[x] < 0)}}, ComplexInfinity]",
+    ),
+    (
+      "EllipticPi[1,x,0]",
+      "Piecewise[{{Tan[x], -1/2*Pi < Re[x] < Pi/2 || (Re[x] == Pi/2 && Im[x] < 0) || (Re[x] == -1/2*Pi && Im[x] > 0)}}, ComplexInfinity]",
+    ),
+    ("EllipticPi[1,1,0]", "Tan[1]"),
+    (
+      "EllipticPi[1,I,m]",
+      "Piecewise[{{EllipticF[I, m] + (-EllipticE[I, m] + I*Sqrt[1 + m*Sinh[1]^2]*Tanh[1])/(1 - m), -Pi < Arg[1 - m] < Pi && m != 1}, {(Log[Sech[1]*(1 + I*Sinh[1])] + I*Sech[1]*Tanh[1])/2, m == 1}, {EllipticF[I, m] + (-EllipticE[I, m] + I*Sqrt[1 + m*Sinh[1]^2]*Tanh[1])/(1 - m), Im[m] == 0 && Re[m] > 1 && Arg[-1 - m*Sinh[1]^2] != 0}}, ComplexInfinity]",
+    ),
+    (
+      "EllipticPi[1,x+y,1/2]",
+      "Piecewise[{{EllipticF[x + y, 1/2] + 2*(-EllipticE[x + y, 1/2] + Sqrt[1 - Sin[x + y]^2/2]*Tan[x + y]), -1/2*Pi < Re[x + y] < Pi/2 || (Re[x + y] == -1/2*Pi && Im[x + y] > 0) || (Re[x + y] == Pi/2 && Im[x + y] < 0)}}, ComplexInfinity]",
+    ),
+  ]);
+}
+
+#[test]
+fn elliptic_integral_values() {
+  // (Last digits differ.)
+  for (code, expected) in [
+    (
+      "EllipticPi[1.5,3.]",
+      "1.440630976974622 - 0.6065674466713321*I",
+    ),
+    (
+      "EllipticPi[4.,3.]",
+      "-0.16330792654836324 + 1.347811768544829*I",
+    ),
+    (
+      "EllipticPi[20.,3.]",
+      "-0.027339773246401734 + 0.12242504467383429*I",
+    ),
+    (
+      "EllipticPi[0.5,1.,3.]",
+      "1.1016952838057328 - 0.9501456447260211*I",
+    ),
+    (
+      "EllipticPi[-1.5,1.2,3.]",
+      "0.8090875345761269 - 0.5143594998777415*I",
+    ),
+    (
+      "EllipticPi[0.5,2.,3.]",
+      "1.1016952838057328 - 2.35618118324565*I",
+    ),
+    (
+      "EllipticPi[1.5,1.,3.]",
+      "1.440630976974622 - 2.3629880060897417*I",
+    ),
+    (
+      "EllipticPi[5.,1.,3.]",
+      "-0.12449696592699327 + 0.6758029513269362*I",
+    ),
+    ("EllipticPi[5.,1.,-3.]", "0.27826682918034906"),
+    (
+      "EllipticPi[0.5,1.+I,0.3]",
+      "0.40703215028590173 + 1.2866196303305748*I",
+    ),
+    (
+      "EllipticPi[0.5+I,0.3]",
+      "1.3530331145295953 + 0.8841558700472353*I",
+    ),
+    (
+      "EllipticPi[0.5+I,1.,0.3]",
+      "1.0198722461713443 + 0.34854861821006816*I",
+    ),
+    (
+      "EllipticPi[0.5,0.3+I]",
+      "2.0359774509247615 + 0.6019864627239386*I",
+    ),
+    (
+      "EllipticPi[2.5,0.3+I]",
+      "0.12173231758234324 - 0.2919592417509508*I",
+    ),
+    (
+      "EllipticPi[2.5,3.-I]",
+      "1.3699498872978229 + 0.41668868993559527*I",
+    ),
+    (
+      "EllipticPi[0.5,1.,0.3+I]",
+      "1.163456706426886 + 0.1864928596037241*I",
+    ),
+    ("CarlsonRJ[1.,2.,3.,-1.]", "-0.09324045243867608"),
+    ("CarlsonRJ[0.,2.,3.,-1.]", "-0.873288980253352"),
+    ("CarlsonRJ[2.,2.,2.,-5.]", "-0.20642907569705468"),
+    (
+      "CarlsonRJ[1.,2.,3.,1.+I]",
+      "0.4278099241235635 - 0.20771995541673519*I",
+    ),
+    (
+      "CarlsonRJ[1.,2.+I,3.,1.]",
+      "0.5358833138451463 - 0.08429865786660361*I",
+    ),
+    (
+      "CarlsonRC[-1.,2.]",
+      "0.9068996821171089 - 0.38017299815047306*I",
+    ),
+    (
+      "CarlsonRC[1.+I,2.]",
+      "0.7519773565861121 - 0.08962496312451734*I",
+    ),
+    ("CarlsonRJ[0.3,0.2,0.1,0.4]", "7.584662876718982"),
+    ("CarlsonRJ[3.,2.,1.,-0.5]", "0.20722001115872152"),
+    ("EllipticPi[0.999,1.5,0.2]", "14.640030304933887"),
+    ("EllipticPi[-100.,1.5,-7.]", "0.13756925024980307"),
+    (
+      "EllipticPi[1.2,1.3,1.1]",
+      "-5.370705020251918 + 4.85616229774084*I",
+    ),
+    (
+      "EllipticPi[1.05,1.3,1.1]",
+      "17.590098005462966 - 12.781054986631355*I",
+    ),
+    (
+      "EllipticPi[1.05,4.,1.1]",
+      "36.63490386668659 - 1.5331576651703507*I",
+    ),
+    (
+      "EllipticPi[1.05,-4.,1.1]",
+      "-36.63490386668659 + 1.5331576651703507*I",
+    ),
+    (
+      "EllipticPi[-0.5,-4.,2.1]",
+      "-3.383876534833861 + 2.2581477098449096*I",
+    ),
+    (
+      "EllipticPi[I,2.]",
+      "1.798761921875125 - 0.5555274441407522*I",
+    ),
+    (
+      "EllipticPi[-2.+I,-3.]",
+      "0.6624239566824547 + 0.08960508343148985*I",
+    ),
+    (
+      "EllipticPi[-2.+I,2.,-3.]",
+      "0.7314805273875405 + 0.11210748940188517*I",
+    ),
+    (
+      "EllipticPi[-2.+I,2.+3I,-3.+I]",
+      "0.5853909449740194 + 0.24583055685558788*I",
+    ),
+    (
+      "EllipticPi[0.2-3I,1.4,4.+I]",
+      "1.0614030385235265 + 0.03303940027320729*I",
+    ),
+    (
+      "EllipticPi[5.-3I,4.+I]",
+      "0.9668505994563188 - 0.8984143532890171*I",
+    ),
+    (
+      "EllipticPi[0.4,4.+I]",
+      "0.9881266201800178 + 1.2608088181721773*I",
+    ),
+    (
+      "EllipticPi[1.4,-4.-I]",
+      "0.42766274712630103 + 0.008611597454206912*I",
+    ),
+    ("EllipticPi[0.3,1.1 I,0.4]", "0. + 0.8990207517479089*I"),
+    ("EllipticPi[0.3,1.1 I,2.4]", "0. + 0.7384713789271282*I"),
+    ("EllipticPi[3.,1.1 I,0.4]", "0. + 0.5716192523537764*I"),
+    (
+      "EllipticPi[3.+I,2.4,0.4]",
+      "-0.4224540348606479 + 1.5176408374092976*I",
+    ),
+    (
+      "CarlsonRF[1.,2.,-3.]",
+      "0.7422062367111933 - 0.5499964467091226*I",
+    ),
+    (
+      "CarlsonRF[1.,2.,3.+I]",
+      "0.7194232678257978 - 0.04685837157471072*I",
+    ),
+    (
+      "CarlsonRD[1.,2.,-3.]",
+      "-0.49943754161740134 - 0.014687402283697661*I",
+    ),
+    (
+      "CarlsonRD[1.,2.+I,3.]",
+      "0.2803811598159146 - 0.03917326231462634*I",
+    ),
+    (
+      "CarlsonRD[1.,-2.,3.]",
+      "0.2536554588670974 - 0.3435168220752829*I",
+    ),
+    (
+      "CarlsonRG[1.,2.,-3.]",
+      "0.5514824503245477 + 0.4657043872121463*I",
+    ),
+    (
+      "CarlsonRG[1.,2.,3.+I]",
+      "1.4080398247172072 + 0.1083261935491263*I",
+    ),
+    ("CarlsonRF[-1.,-2.,-3.]", "0. - 0.7269459354689082*I"),
+    (
+      "CarlsonRJ[-1.,-2.,-3.,1.]",
+      "-0.9619123726213984 - 0.09324045243867647*I",
+    ),
+    (
+      "CarlsonRC[2.,1.+I]",
+      "0.7777859692044738 - 0.19832484993428767*I",
+    ),
+    (
+      "CarlsonRC[0.,1.+I]",
+      "1.2203312255379457 - 0.5054777442051973*I",
+    ),
+  ] {
+    assert_eq!(
+      interpret(&format!("Abs[{code} - ({expected})] < 10^-12")).unwrap(),
+      "True",
+      "{code}"
+    );
+  }
+}

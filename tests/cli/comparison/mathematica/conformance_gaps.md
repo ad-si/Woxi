@@ -5242,10 +5242,27 @@ first root in the domain:
 ### Singular values left unevaluated
 
 Woxi leaves a few values unevaluated that wolframscript reduces:
-`LegendreQ[3/2, 1, -1]` is `0`, `EllipticPi[1, x, m]` is a `Piecewise` in
-`EllipticF`, `EllipticE` and `Tan[x]`, and `InverseJacobiCD[-1, m]` and
+`LegendreQ[3/2, 1, -1]` is `0`, `EllipticPi[n, x, 0]` for numeric `n` and `x`
+is an `ArcTan` or `ArcCoth` form (`Sqrt[2] ArcTan[Tan[1]/Sqrt[2]]` for
+`n = 1/2`, `x = 1`), and `InverseJacobiCD[-1, m]` and
 `InverseJacobiDC[-1, m]` are `Piecewise[{{2 EllipticK[1/m]/Sqrt[m],
 Im[m] == 0 && Re[m] > 1}}, 2 EllipticK[m]]`.
+
+### `EllipticPi` with complex arguments past the pole
+
+`EllipticPi[n, x, m]` for real `n > 1` with a complex `x` or `m`, the path
+running past the pole at `Sin[x]^2 == 1/n`, stays unevaluated: WL passes the
+pole on one side there, not always the same one
+(`EllipticPi[2.5, 1., 0.3 + I]` above, `EllipticPi[2.5, 1. + I, 0.3]` below),
+while real arguments and the complete integral take the principal value. The
+same goes for `CarlsonRJ` and `CarlsonRC` with a negative last argument among
+complex or negative ones.
+
+Where WL differs from a direct quadrature of the integral, Woxi keeps the
+quadrature's value: `EllipticPi[0.2 - I, 2. + 3 I, 4. + I]` is
+`2.42859 + 1.79169 I` (WL: `3.75613 + 2.05228 I`, one residue off), and
+`EllipticPi[2.5 + I, 3. - I]` is `1.99771773603489 + 0.97472868496379 I` (WL
+is off by 4 10^-11).
 
 ### `ContinuousWaveletTransform` coefficient values
 
