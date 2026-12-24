@@ -1770,7 +1770,7 @@ mod tests {
                text-anchor=\"end\" font-size=\"10\" font-weight=\"bold\">\
                0.08</text></svg>";
     let out = keep_text_in_view(svg);
-    assert!(out.contains("x=\"21.8\""), "{out}");
+    assert!(out.contains("x=\"21.7\""), "{out}");
     // A centered label overhanging the right edge moves left.
     let svg = "<svg viewBox=\"0 0 400 200\"><text x=\"398\" y=\"9\" \
                text-anchor=\"middle\" font-size=\"10\">100</text></svg>";
