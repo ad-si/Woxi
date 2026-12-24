@@ -10890,3 +10890,533 @@ mod issue_4231_principal_values {
     }
   }
 }
+
+/// `ExpIntegralE` and the incomplete `Gamma` stayed unevaluated at complex
+/// arguments. <https://github.com/ad-si/Woxi/issues/4233>
+mod issue_4233_complex_incomplete_gamma {
+  use super::*;
+
+  /// Checks that each input is within a relative `10^-12` of
+  /// wolframscript's value.
+  fn close(cases: &[(&str, &str)]) {
+    for (input, value) in cases {
+      clear_state();
+      assert_eq!(
+        interpret(&format!(
+          "With[{{v = {input}}}, NumericQ[v] && \
+           Abs[v - ({value})] <= 10^-12 Abs[{value}]]"
+        ))
+        .unwrap(),
+        "True",
+        "{input}"
+      );
+    }
+  }
+
+  #[test]
+  fn machine_values() {
+    close(&[
+      (
+        "ExpIntegralE[1, 0.5 + 0.2 I]",
+        "0.4927687123319852 - 0.22342522586908423 I",
+      ),
+      (
+        "ExpIntegralE[2, 0.5 I]",
+        "0.33873810751445765 - 0.5683175780075093 I",
+      ),
+      (
+        "N[ExpIntegralE[1, I]]",
+        "-0.33740392290096816 - 0.6247132564277136 I",
+      ),
+      (
+        "Gamma[0, 0.5 I]",
+        "0.1777840788066129 - 1.0776889087518298 I",
+      ),
+      (
+        "Gamma[0.5, 0.5 I]",
+        "0.633452115329471 - 0.811573640824644 I",
+      ),
+      (
+        "Gamma[3, 1. + I]",
+        "2.0333039439981007 - 0.4431750612267971 I",
+      ),
+      (
+        "Gamma[-2, 1. + I]",
+        "-0.04955071536061256 - 0.012272298606401413 I",
+      ),
+      (
+        "Gamma[-1.5, -3. + I]",
+        "1.1370349782071376 - 1.353840252967868 I",
+      ),
+      (
+        "ExpIntegralE[0, 1. + I]",
+        "-0.055396882653349626 - 0.2541629929997626 I",
+      ),
+      (
+        "ExpIntegralE[-2, 1. + I]",
+        "-0.6191197513062243 - 0.3975322206928259 I",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn complex_orders() {
+    close(&[
+      (
+        "ExpIntegralE[2 + I, 1.5]",
+        "0.06827084723146398 - 0.019407012101288576 I",
+      ),
+      (
+        "ExpIntegralE[1/2 + I, 2. + I]",
+        "-0.004816375564064935 - 0.04575530719477437 I",
+      ),
+      (
+        "Gamma[1. + I, 2.]",
+        "0.06463204417295854 + 0.1128402940494263 I",
+      ),
+      (
+        "Gamma[-1 + 0.5 I, -2.]",
+        "0.03817902203592666 + 0.9753559217166174 I",
+      ),
+    ]);
+  }
+
+  // The continued fraction, the asymptotic series near the negative axis,
+  // and the power series each cover their part of the plane.
+  #[test]
+  fn large_arguments() {
+    close(&[
+      (
+        "ExpIntegralE[1, 30. + 40. I]",
+        "-1.844267087203956*^-15 + 1.3144752332293905*^-16 I",
+      ),
+      (
+        "ExpIntegralE[1, 100. I]",
+        "0.005148825142610494 - 0.00857085990584033 I",
+      ),
+      (
+        "Gamma[0, -20. + I]",
+        "-1.4940241028177598*^7 + 2.0762891660880797*^7 I",
+      ),
+      (
+        "ExpIntegralE[1, -50. + 0.1 I]",
+        "-1.0534867485030333*^20 + 1.0352814161501688*^19 I",
+      ),
+      (
+        "Gamma[20.5, 3. + 4. I]",
+        "5.406248188696081*^17 - 2.762817133638087*^11 I",
+      ),
+      (
+        "ExpIntegralE[1, 1.*^-10 I]",
+        "22.448635265038924 - 1.5707963266948965 I",
+      ),
+    ]);
+  }
+
+  // The algorithms agree where one takes over from another.
+  #[test]
+  fn recurrence_across_the_plane() {
+    // n E_{n+1}(z) = E^-z - z E_n(z)
+    assert_eq!(
+      interpret(
+        "And @@ Flatten[Table[With[{z = r Exp[I t]}, \
+         Abs[n ExpIntegralE[n + 1, z] - Exp[-z] + z ExpIntegralE[n, z]] <= \
+         10^-12 (Abs[Exp[-z]] + Abs[z ExpIntegralE[n, z]])], \
+         {n, {1, 2, 1/2, 3 + I}}, {r, {0.1, 1., 3.9, 4.1, 30., 131., 200.}}, \
+         {t, {-3.1, -2., -0.7, 0.4, 1.6, 2.4, 3.14}}]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // The branch cut takes its value from above.
+  #[test]
+  fn negative_axis_and_zero() {
+    same(&[
+      (
+        "ExpIntegralE[1, -1. + 0. I]",
+        "-1.8951178163559368 - 3.141592653589793*I",
+      ),
+      (
+        "Gamma[0, -1. - 0. I]",
+        "-1.8951178163559368 - 3.141592653589793*I",
+      ),
+      ("ExpIntegralE[1, 0. + 0. I]", "ComplexInfinity"),
+      ("Gamma[0, 0. + 0. I]", "Infinity"),
+      ("Gamma[1/2, 0. + 0. I]", "1.772453850905516"),
+    ]);
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    for (input, value) in [
+      (
+        "N[ExpIntegralE[1, I], 20]",
+        "-0.33740392290096813466264620 - 0.62471325642771360428996838 I",
+      ),
+      (
+        "N[Gamma[1/3, 2 + I], 25]",
+        "0.021232682546110320137169096 - 0.061441448924396899178627291 I",
+      ),
+      (
+        "ExpIntegralE[1, 1.`20 + I]",
+        "0.000281624451981418325509928 - 0.179324535039358940145284149 I",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!(
+          "With[{{v = {input}}}, {{Precision[v] > 17, \
+           Abs[v - ({value})] < 10^-19}}]"
+        ))
+        .unwrap(),
+        "{True, True}",
+        "{input}"
+      );
+    }
+  }
+
+  #[test]
+  fn exact_arguments() {
+    same(&[
+      ("Gamma[2, I]", "(1 + I)/E^I"),
+      ("ExpIntegralE[1, I]", "ExpIntegralE[1, I]"),
+      ("Gamma[1/2, I]", "Gamma[1/2, I]"),
+    ]);
+  }
+
+  #[test]
+  fn generalized_and_regularized() {
+    close(&[
+      (
+        "Gamma[3, 0.5 I, 1.]",
+        "0.17579781605514364 + 0.03858786933301748 I",
+      ),
+      (
+        "Gamma[0.5, 0, 0.5 I]",
+        "1.1390017355760451 + 0.811573640824644 I",
+      ),
+      (
+        "GammaRegularized[0.5, 0.5 I]",
+        "0.3573870851451795 - 0.45788139443519216 I",
+      ),
+      (
+        "GammaRegularized[2, 0.5 I]",
+        "1.1172953311924743 - 0.040634257659016654 I",
+      ),
+    ]);
+    same(&[("Gamma[0, 0, 0.5 I]", "Infinity")]);
+  }
+
+  // Past the machine range the value is a big number, not `-Infinity`.
+  #[test]
+  fn beyond_the_machine_range() {
+    assert_eq!(
+      interpret(
+        "{Abs[ExpIntegralE[1, -1000.]/(-1.97204513714123830280*^431) - 1] < \
+         10^-12, Head[ExpIntegralE[1, -1000.]], \
+         Abs[ExpIntegralE[1, -1000. + I]/(-1.06716054875235409923*^431 + \
+         1.65835053270945501487*^431 I) - 1] < 10^-12}"
+      )
+      .unwrap(),
+      "{True, Real, True}"
+    );
+  }
+}
+
+/// `Series` left the Bessel functions unevaluated at `Infinity`.
+/// <https://github.com/ad-si/Woxi/issues/4234>
+mod issue_4234_bessel_series_at_infinity {
+  use super::*;
+
+  #[test]
+  fn first_kind() {
+    same(&[
+      (
+        "Series[BesselJ[0, x], {x, Infinity, 2}]",
+        "Cos[SeriesData[x, Infinity, {-1, Pi/4}, -1, 3, 1]]*SeriesData[x, Infinity, {Sqrt[2/Pi]}, 1, 5, 2] + SeriesData[x, Infinity, {-1/4*1/Sqrt[2*Pi]}, 3, 5, 2]*Sin[SeriesData[x, Infinity, {-1, Pi/4}, -1, 3, 1]]",
+      ),
+      (
+        "Series[BesselJ[1, Pi x], {x, Infinity, 2}]",
+        "Cos[SeriesData[x, Infinity, {Pi, Pi/4}, -1, 3, 1]]*SeriesData[x, Infinity, {-(Sqrt[2]/Pi)}, 1, 5, 2] + SeriesData[x, Infinity, {3/(4*Sqrt[2]*Pi^2)}, 3, 5, 2]*Sin[SeriesData[x, Infinity, {Pi, Pi/4}, -1, 3, 1]]",
+      ),
+      (
+        "Series[BesselJ[a, x], {x, Infinity, 3}]",
+        "Cos[SeriesData[x, Infinity, {-1, ((1 + 2*a)*Pi)/4}, -1, 4, 1]]*SeriesData[x, Infinity, {Sqrt[2/Pi], 0, 0, 0, -1/64*(9 - 40*a^2 + 16*a^4)/Sqrt[2*Pi]}, 1, 7, 2] + SeriesData[x, Infinity, {(-1 + 4*a^2)/(4*Sqrt[2*Pi])}, 3, 7, 2]*Sin[SeriesData[x, Infinity, {-1, ((1 + 2*a)*Pi)/4}, -1, 4, 1]]",
+      ),
+      (
+        "Normal[Series[BesselJ[0, x], {x, Infinity, 2}]]",
+        "(Sqrt[2/Pi]*Cos[Pi/4 - x])/Sqrt[x] - Sin[Pi/4 - x]/(4*Sqrt[2*Pi]*x^(3/2))",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn modified() {
+    same(&[
+      (
+        "Series[BesselK[0, x], {x, Infinity, 2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]*SeriesData[x, Infinity, {Sqrt[Pi/2], 0, -1/8*Sqrt[Pi/2]}, 1, 5, 2]",
+      ),
+      (
+        "Series[BesselI[0, x], {x, Infinity, 2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]*SeriesData[x, Infinity, {I/Sqrt[2*Pi], 0, (-1/8*I)/Sqrt[2*Pi]}, 1, 5, 2] + E^SeriesData[x, Infinity, {1}, -1, 3, 1]*SeriesData[x, Infinity, {1/Sqrt[2*Pi], 0, 1/(8*Sqrt[2*Pi])}, 1, 5, 2]",
+      ),
+    ]);
+  }
+
+  // Products with powers and exponentials, and sums.
+  #[test]
+  fn combinations() {
+    same(&[
+      (
+        "Series[E^x BesselK[0, x], {x, Infinity, 0}]",
+        "SeriesData[x, Infinity, {Sqrt[Pi/2]}, 1, 2, 2]",
+      ),
+      (
+        "Series[BesselK[0, x]/x, {x, Infinity, 2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]*SeriesData[x, Infinity, {Sqrt[Pi/2], 0, -1/8*Sqrt[Pi/2]}, 3, 6, 2]",
+      ),
+      (
+        "Series[BesselK[0, x]/x^(3/2), {x, Infinity, 3}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 4, 1]*SeriesData[x, Infinity, {Sqrt[Pi/2], 0, -1/8*Sqrt[Pi/2]}, 4, 8, 2]",
+      ),
+      (
+        "Series[BesselI[1, x]/x, {x, Infinity, 2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]*SeriesData[x, Infinity, {(-I)/Sqrt[2*Pi]}, 3, 5, 2] + E^SeriesData[x, Infinity, {1}, -1, 3, 1]*SeriesData[x, Infinity, {1/Sqrt[2*Pi]}, 3, 5, 2]",
+      ),
+      (
+        "Series[3 BesselK[1, x], {x, Infinity, 0}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 2, 1]*SeriesData[x, Infinity, {3*Sqrt[Pi/2]}, 1, 2, 2]",
+      ),
+    ]);
+  }
+
+  // Each expansion is close to its function, for every kind of phase.
+  #[test]
+  fn values() {
+    assert_eq!(
+      interpret(
+        "And @@ Flatten[Table[With[{s = Normal[Series[f[n, c x], \
+         {x, Infinity, 8}]]}, Abs[N[(s - f[n, c x]) /. x -> 30]] < \
+         10^-7 Abs[N[BesselI[0, If[f === BesselI, 30 c, 0]]]]], \
+         {f, {BesselJ, BesselY, BesselI, BesselK}}, \
+         {n, {0, 1, 2, 3, -1/3, 1/4, 1/3, 2/3, 3/4, 7/5}}, {c, {1, 2}}]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // Half-integer orders are elementary; their sums of oscillations gave
+  // `Interval[{0, 0}]` coefficients.
+  #[test]
+  fn elementary_oscillations() {
+    same(&[
+      (
+        "Series[BesselJ[3/2, x], {x, Infinity, 3}]",
+        "Cos[SeriesData[x, Infinity, {1}, -1, 4, 1]]*SeriesData[x, Infinity, {-Sqrt[2/Pi]}, 1, 7, 2] + SeriesData[x, Infinity, {Sqrt[2/Pi]}, 3, 7, 2]*Sin[SeriesData[x, Infinity, {1}, -1, 4, 1]]",
+      ),
+      (
+        "Series[Sin[x] + Cos[x], {x, Infinity, 2}]",
+        "Cos[SeriesData[x, Infinity, {1}, -1, 3, 1]] + Sin[SeriesData[x, Infinity, {1}, -1, 3, 1]]",
+      ),
+      (
+        "Series[Sin[x]/x - Cos[x], {x, Infinity, 1}]",
+        "-Cos[SeriesData[x, Infinity, {1}, -1, 2, 1]] + SeriesData[x, Infinity, {1}, 1, 2, 1]*Sin[SeriesData[x, Infinity, {1}, -1, 2, 1]]",
+      ),
+      (
+        "Series[Sin[x] + 1/x + 1/x^2, {x, Infinity, 2}]",
+        "SeriesData[x, Infinity, {1, 1}, 1, 3, 1] + Sin[SeriesData[x, Infinity, {1}, -1, 3, 1]]",
+      ),
+      (
+        "Series[2 Cos[x], {x, Infinity, 2}]",
+        "2*Cos[SeriesData[x, Infinity, {1}, -1, 3, 1]]",
+      ),
+    ]);
+  }
+
+  // The leading term next to an essential factor is always given.
+  #[test]
+  fn leading_term_past_the_order() {
+    same(&[
+      (
+        "Series[Cos[x]/x^2, {x, Infinity, 0}]",
+        "Cos[SeriesData[x, Infinity, {1}, -1, 2, 1]]*SeriesData[x, Infinity, {1}, 2, 3, 1]",
+      ),
+      (
+        "Series[E^x/x^3, {x, Infinity, 1}]",
+        "E^SeriesData[x, Infinity, {1}, -1, 2, 1]*SeriesData[x, Infinity, {1}, 3, 4, 1]",
+      ),
+      (
+        "Series[x^2 E^(1/x), {x, 0, 0}]",
+        "E^SeriesData[x, 0, {1}, -1, 2, 1]*SeriesData[x, 0, {1}, 2, 3, 1]",
+      ),
+    ]);
+  }
+}
+
+/// `NDSolve` ignored `PrecisionGoal`, `AccuracyGoal` and `WorkingPrecision`.
+/// <https://github.com/ad-si/Woxi/issues/4223>
+mod issue_4223_ndsolve_accuracy_options {
+  use super::*;
+
+  fn is_true(code: &str) {
+    clear_state();
+    assert_eq!(interpret(code).unwrap(), "True", "{code}");
+  }
+
+  #[test]
+  fn tighter_goals_reduce_the_error() {
+    // The decimal logarithm of the largest error.
+    let error = |options: &str| {
+      clear_state();
+      interpret(&format!(
+        "s = NDSolveValue[{{x''[t] + 438.6490844928604 x[t] == 0, x[0] == 0, \
+         x'[0] == 1}}, x, {{t, 0, 10}}{options}]; w = Sqrt[438.6490844928604]; \
+         Log10[Max[Table[Abs[s[t] - Sin[w t]/w], {{t, 0.05, 10, 0.37}}]]]"
+      ))
+      .unwrap()
+      .parse::<f64>()
+      .unwrap()
+    };
+    let default = error("");
+    let tight = error(", PrecisionGoal -> 12, AccuracyGoal -> 14");
+    assert!(tight < -9.0, "{tight}");
+    assert!(tight < default - 2.0, "{tight} {default}");
+    assert!(error(", WorkingPrecision -> 30") < -12.0);
+  }
+
+  #[test]
+  fn working_precision_gives_that_many_digits() {
+    is_true(
+      "s = NDSolveValue[{y'[t] == -y[t], y[0] == 1}, y, {t, 0, 10}, \
+       WorkingPrecision -> 30]; \
+       And @@ Table[Abs[s[t] Exp[t] - 1] < 10^-28, {t, 0, 10, 1/3}]",
+    );
+    is_true(
+      "s = NDSolveValue[{y'[t] == -y[t], y[0] == 1}, y, {t, 0, 10}, \
+       WorkingPrecision -> 30]; \
+       {Precision[s[2]] > 25, MachineNumberQ[s[2.]], \
+       Abs[s'[2] + Exp[-2]] < 10^-27} == {True, True, True}",
+    );
+    same(&[(
+      "NDSolveValue[{y'[t] == -y[t], y[0] == 1}, y, {t, 0, 10}, \
+       WorkingPrecision -> 30][\"Domain\"]",
+      "{{0, 10.`30.}}",
+    )]);
+  }
+
+  // Every elementary function of the right-hand side, against a solution
+  // known in closed form.
+  #[test]
+  fn right_hand_sides() {
+    for (rhs, exact) in [
+      ("Exp[t] - y[t] + E^-t", "Sinh[t] + t E^-t"),
+      ("Cos[t] + y[t] - Sin[t]", "Sin[t]"),
+      ("y[t] Cos[t]", "Exp[Sin[t]] - 1"),
+      ("2 t/(1 + t^2) + Log[1 + t^2] - y[t]", "Log[1 + t^2]"),
+      ("ArcTan[t] - y[t] + 1/(1 + t^2)", "ArcTan[t]"),
+      ("ArcSinh[t] - y[t] + 1/Sqrt[1 + t^2]", "ArcSinh[t]"),
+      ("Tan[t/3] - y[t] + Sec[t/3]^2/3", "Tan[t/3]"),
+      ("Tanh[t] - y[t] + Sech[t]^2", "Tanh[t]"),
+      (
+        "(1 + t)^(1/3) - y[t] + (1 + t)^(-2/3)/3",
+        "(1 + t)^(1/3) - 1",
+      ),
+    ] {
+      // The initial value makes up for the constant each one leaves out.
+      let shift = match rhs {
+        "y[t] Cos[t]" => "1",
+        r if r.starts_with("(1 + t)") => "1",
+        _ => "0",
+      };
+      is_true(&format!(
+        "s = NDSolveValue[{{y'[t] == {rhs}, y[0] == {shift}}}, y, {{t, 0, 2}}, \
+         WorkingPrecision -> 24]; \
+         Abs[s[7/5] - {shift} - ({exact} /. t -> 7/5)] < 10^-21"
+      ));
+    }
+  }
+
+  // Integration in both directions, a second-order equation, and a coupled
+  // nonlinear system (wolframscript: -9.378570009514…).
+  #[test]
+  fn systems() {
+    is_true(
+      "s = NDSolveValue[{y''[t] == -y[t], y[1] == 0, y'[1] == 1}, y, \
+       {t, -1, 3}, WorkingPrecision -> 25]; \
+       And @@ Table[Abs[s[t] - Sin[t - 1]] < 10^-23, {t, -1, 3, 1/2}]",
+    );
+    is_true(
+      "f[p_] := (x /. First[NDSolve[{x'[t] == 10 (y[t] - x[t]), \
+       y'[t] == x[t] (28 - z[t]) - y[t], z'[t] == x[t] y[t] - 8/3 z[t], \
+       x[0] == 1, y[0] == 1, z[0] == 1}, {x, y, z}, {t, 0, 1}, \
+       WorkingPrecision -> p]])[1]; \
+       Abs[f[20] - f[40]] < 10^-16 && Abs[f[20] + 9.3785700095] < 10^-8",
+    );
+  }
+
+  // A right-hand side that is not analytic still gets the tight goals.
+  #[test]
+  fn other_right_hand_sides_use_tight_machine_steps() {
+    is_true(
+      "s = NDSolveValue[{y'[t] == Abs[y[t] - 1/2], y[0] == 0}, y, {t, 0, 1}, \
+       WorkingPrecision -> 20]; Abs[s[1] - (1 - Exp[-1])/2] < 10^-9",
+    );
+  }
+
+  #[test]
+  fn imprecise_equations_are_reported() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "NDSolve[{y'[t] == -1.5 y[t], y[0] == 1}, y, {t, 0, 1}, \
+       WorkingPrecision -> 30];",
+    )
+    .unwrap();
+    assert!(
+      result.warnings.iter().any(|w| w.contains(
+        "NDSolve::precw: The precision of the differential equation \
+         ({{Derivative[1][y][t] == -1.5*y[t], y[0] == 1}, {}, {}, {}, {}}) \
+         is less than WorkingPrecision (30.)."
+      )),
+      "{:?}",
+      result.warnings
+    );
+  }
+
+  #[test]
+  fn invalid_options_leave_the_call() {
+    for (option, message) in [
+      (
+        "WorkingPrecision -> foo",
+        "NDSolve::wprec: The value of the option WorkingPrecision -> foo is not a positive machine-sized real or integer.",
+      ),
+      (
+        "PrecisionGoal -> foo",
+        "NDSolve::precg: The value of the option PrecisionGoal -> foo is not Automatic, Infinity or a positive machine-sized integer or real.",
+      ),
+      (
+        "AccuracyGoal -> foo",
+        "NDSolve::accg: The value of the option AccuracyGoal -> foo is not Automatic, Infinity or a machine-sized real or integer.",
+      ),
+      (
+        "AccuracyGoal -> Infinity, PrecisionGoal -> Infinity",
+        "NDSolve::agpginf: Both Accuracy and Precision goals are sufficiently large to allow effectively zero tolerance. The numerical algorithm cannot solve the problem exactly.",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(&format!(
+        "NDSolve[{{y'[t] == -y[t], y[0] == 1}}, y, {{t, 0, 1}}, {option}]"
+      ))
+      .unwrap();
+      assert!(result.result.starts_with("NDSolve["), "{}", result.result);
+      assert!(
+        result.warnings.iter().any(|w| w.contains(message)),
+        "{option}: {:?}",
+        result.warnings
+      );
+    }
+  }
+}

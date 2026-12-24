@@ -24185,7 +24185,8 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // An expansion about Infinity whose coefficients still mention an infinite
   // quantity (`BesselJ[0, Infinity]`, `Derivative[0, 1][LegendreP][1/2,
   // Infinity]`) is a Taylor series taken at a point where the function has
-  // none — its true expansion is asymptotic. Leave such a call unevaluated
+  // none — its true expansion is asymptotic. (An oscillating function gives
+  // the interval it oscillates in.) Leave such a call unevaluated
   // rather than return a wrong series.
   if let Some(Expr::List(spec)) = args.get(1)
     && spec.len() == 3
@@ -24193,7 +24194,9 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Expr::FunctionCall { name, args: sd } = &result
     && name == "SeriesData"
     && sd.len() == 6
-    && mentions_non_finite(&sd[2])
+    && (mentions_non_finite(&sd[2])
+      || (expr_contains_head(&sd[2], "Interval")
+        && !expr_contains_head(&args[0], "Interval")))
   {
     return Ok(unevaluated("Series", args));
   }
@@ -34019,6 +34022,411 @@ fn signed_stirling_numbers(n: usize) -> Vec<i128> {
   row
 }
 
+/// One summand of a Bessel function's expansion at Infinity: `factor` of the
+/// exponent (or phase) `slope x + offset`, times
+/// `Σ_k coeffs[k] x^(-(first + 2 k)/2)`.
+struct BesselWave {
+  /// `Cos`, `Sin`, or `Exp`.
+  factor: &'static str,
+  slope: Expr,
+  offset: Expr,
+  coeffs: Vec<Expr>,
+  first: i128,
+}
+
+/// `scale x^shift E^(rate x) Bessel[ν, c x]` at `x -> Infinity`, by Hankel's
+/// expansions (DLMF 10.17.3, 10.17.4, 10.40.1, 10.40.2, 10.40.5) in the form
+/// wolframscript gives them:
+///
+/// - `BesselJ` and `BesselY` of an order that is not an integer as a cosine
+///   and a sine series, their phase reduced to `±x + r Pi` with
+///   `0 <= r <= 1/4`,
+/// - `BesselY` of an integer order as two oscillating exponentials,
+/// - `BesselI` as its growing and its decaying exponential, and `BesselK` as
+///   its decaying one.
+///
+/// `order` counts the powers of `1/x` after the leading `x^(-1/2)`, whose
+/// first term is always given. `None` for any other expression and for a
+/// `c` that is not a positive number (`BesselK` takes any constant). `alone`
+/// tells that the function is not a term of a sum: at order 0 it then
+/// has shorter series than it has in sums and products.
+fn bessel_series_at_infinity(
+  expr: &Expr,
+  var: &str,
+  order: i128,
+  alone: bool,
+) -> Result<Option<Expr>, InterpreterError> {
+  if !(0..=40).contains(&order) {
+    return Ok(None);
+  }
+  let ev = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+  let is_var = |e: &Expr| matches!(e, Expr::Identifier(v) if v == var);
+  let is_bessel = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, args } if args.len() == 2
+      && matches!(name.as_str(), "BesselJ" | "BesselY" | "BesselI" | "BesselK"))
+  };
+
+  // Split off the factors of the Bessel function.
+  let single = std::slice::from_ref(expr);
+  let factors: &[Expr] = match expr {
+    Expr::FunctionCall { name, args } if name == "Times" => args,
+    _ => single,
+  };
+  let mut bessel = None;
+  let mut scale: Vec<Expr> = Vec::new();
+  // Twice the power of x, and the exponential's rate.
+  let mut twice_shift = 0i128;
+  let mut rate = Expr::Integer(0);
+  for f in factors {
+    if is_constant_wrt(f, var) {
+      scale.push(f.clone());
+    } else if is_bessel(f) && bessel.is_none() {
+      bessel = Some(f);
+    } else if is_var(f) {
+      twice_shift += 2;
+    } else if let Some((base, exponent)) = power_parts(f) {
+      if is_var(base) {
+        match exponent {
+          Expr::Integer(k) => twice_shift += 2 * k,
+          Expr::FunctionCall { name, args }
+            if name == "Rational"
+              && matches!(args[1], Expr::Integer(2))
+              && matches!(args[0], Expr::Integer(_)) =>
+          {
+            if let Expr::Integer(k) = args[0] {
+              twice_shift += k;
+            }
+          }
+          _ => return Ok(None),
+        }
+      } else if matches!(base, Expr::Constant(c) | Expr::Identifier(c) if c == "E")
+      {
+        let slope = ev(div2(exponent.clone(), id_expr(var)))?;
+        if !is_constant_wrt(&slope, var) {
+          return Ok(None);
+        }
+        rate = ev(plus2(rate, slope))?;
+      } else {
+        return Ok(None);
+      }
+    } else {
+      return Ok(None);
+    }
+  }
+  let Some(Expr::FunctionCall { name, args }) = bessel else {
+    return Ok(None);
+  };
+  let (name, nu) = (name.as_str(), &args[0]);
+  if !is_constant_wrt(nu, var) {
+    return Ok(None);
+  }
+  let c = ev(div2(args[1].clone(), id_expr(var)))?;
+  if !is_constant_wrt(&c, var) {
+    return Ok(None);
+  }
+  let positive = crate::functions::math_ast::try_eval_to_f64(&c)
+    .is_some_and(|v| v > 0.0 && v.is_finite());
+  if !positive && name != "BesselK" {
+    return Ok(None);
+  }
+  let bare =
+    alone && matches!(expr, Expr::FunctionCall { name, .. } if name != "Times");
+  // A growing factor asks for as many more terms.
+  let terms_order = if twice_shift > 0 {
+    order + (twice_shift + 1) / 2
+  } else if bare {
+    order
+  } else {
+    order.max(1)
+  };
+
+  // a_k(ν) c^(-1/2 - k), with
+  // a_k(ν) = Π_{j=1..k} (4 ν^2 - (2 j - 1)^2) / (k! 8^k). `c^(-1/2)` is
+  // Sqrt[x]/Sqrt[c x] when the sign of c is not known.
+  let coefficient =
+    |unit: &[Expr], k: i128| -> Result<Expr, InterpreterError> {
+      let product = (1..=k)
+        .map(|j| {
+          plus(vec![
+            times(vec![Expr::Integer(4), pow(nu.clone(), Expr::Integer(2))]),
+            Expr::Integer(-(2 * j - 1) * (2 * j - 1)),
+          ])
+        })
+        .collect();
+      let mut parts = scale.clone();
+      parts.extend_from_slice(unit);
+      if k > 0 {
+        parts.push(ev(times(
+          (1..=k).map(|j| make_rational(1, 8 * j)).collect(),
+        ))?);
+        parts.push(call1("Expand", times(product)));
+      }
+      if positive {
+        parts.push(pow(c.clone(), make_rational(-2 * k - 1, 2)));
+      } else {
+        parts.push(make_sqrt(id_expr(var)));
+        parts.push(pow(args[1].clone(), make_rational(-1, 2)));
+        parts.push(pow(c.clone(), Expr::Integer(-k)));
+      }
+      ev(times(parts))
+    };
+  // 2^(two/2) Pi^(pi/2)
+  let root = |two: i128, pi: i128| {
+    vec![
+      pow(Expr::Integer(2), make_rational(two, 2)),
+      pow(const_expr("Pi"), make_rational(pi, 2)),
+    ]
+  };
+  let with = |factors: Vec<Expr>, mut unit: Vec<Expr>| {
+    unit.extend(factors);
+    unit
+  };
+  // The terms x^(-1/2 - k) with k < order, and the first one always.
+  let count = terms_order.max(1);
+  let i = || id_expr("I");
+  let pi = || const_expr("Pi");
+  let waves: Vec<BesselWave> = match name {
+    "BesselK" => {
+      let unit = root(-1, 1);
+      vec![BesselWave {
+        factor: "Exp",
+        slope: neg(c.clone()),
+        offset: Expr::Integer(0),
+        coeffs: (0..count)
+          .map(|k| coefficient(&unit, k))
+          .collect::<Result<_, _>>()?,
+        first: 1,
+      }]
+    }
+    "BesselI" => {
+      let unit = root(-1, -1);
+      // I e^(I Pi ν): a sign for an integer order, else kept as a phase.
+      let (sign, offset) = match nu {
+        Expr::Integer(n) => (if n % 2 == 0 { 1 } else { -1 }, Expr::Integer(0)),
+        _ => (1, times(vec![i(), nu.clone(), pi()])),
+      };
+      let decaying = with(vec![Expr::Integer(sign), i()], unit.clone());
+      vec![
+        BesselWave {
+          factor: "Exp",
+          slope: neg(c.clone()),
+          offset,
+          coeffs: (0..count)
+            .map(|k| coefficient(&decaying, k))
+            .collect::<Result<_, _>>()?,
+          first: 1,
+        },
+        BesselWave {
+          factor: "Exp",
+          slope: c.clone(),
+          offset: Expr::Integer(0),
+          coeffs: (0..count)
+            .map(|k| {
+              let sign = Expr::Integer(if k % 2 == 0 { 1 } else { -1 });
+              coefficient(&with(vec![sign], unit.clone()), k)
+            })
+            .collect::<Result<_, _>>()?,
+          first: 1,
+        },
+      ]
+    }
+    "BesselY" if matches!(nu, Expr::Integer(_)) => {
+      let Expr::Integer(n) = nu else { unreachable!() };
+      // e^(±I χ)/(±I) Σ (±I)^k a_k/x^k / Sqrt[2 Pi x], χ = x - Pi/4 - n Pi/2.
+      // The offset -n Pi I is a sign, taken out of the coefficients:
+      // their phase is (-1)^n e^(∓I Pi/4) (∓I)^n (∓I).
+      let gaussian = |quarter: i128| -> Expr {
+        // e^(I Pi (2 q - 1)/4) Sqrt[2] for q quarter turns.
+        let (re, im) = match quarter.rem_euclid(4) {
+          0 => (1, -1),
+          1 => (1, 1),
+          2 => (-1, 1),
+          _ => (-1, -1),
+        };
+        plus(vec![
+          make_rational(re, 2),
+          times(vec![make_rational(im, 2), i()]),
+        ])
+      };
+      let wave = |up: bool| -> Result<BesselWave, InterpreterError> {
+        let direction = if up { 1 } else { -1 };
+        let coeffs = (0..count)
+          .map(|k| {
+            // Up: e^(-I Pi/4) (-I)^(n + 1) I^k (-1)^n; down: its conjugate.
+            let turns = -(n + 1) + k + 2 * n;
+            let quarter = if up { turns } else { 1 - turns };
+            coefficient(&with(vec![gaussian(quarter)], root(0, -1)), k)
+          })
+          .collect::<Result<_, _>>()?;
+        Ok(BesselWave {
+          factor: "Exp",
+          slope: times(vec![Expr::Integer(direction), i(), c.clone()]),
+          offset: times(vec![Expr::Integer(-n), i(), pi()]),
+          coeffs,
+          first: 1,
+        })
+      };
+      vec![wave(true)?, wave(false)?]
+    }
+    _ => {
+      // With θ = (1 + 2 ν) Pi/4 - x and P, Q the even and odd terms:
+      // J = Cos[θ] P + Sin[θ] Q and Y = Cos[θ] Q - Sin[θ] P.
+      let unit = root(1, -1);
+      let series = |parity: i128, sign: i128| -> Result<_, InterpreterError> {
+        // The leading term of either series is always given (order 0 is
+        // the cosine's alone), so the last one may lie past the order.
+        let last = count.max(if terms_order > 0 { 2 } else { 1 });
+        (parity..last)
+          .step_by(1)
+          .map(|k| {
+            if (k - parity) % 2 != 0 {
+              return Ok(Expr::Integer(0));
+            }
+            let sign = if (k - parity) % 4 == 0 { sign } else { -sign };
+            coefficient(&with(vec![Expr::Integer(sign)], unit.clone()), k)
+          })
+          .collect::<Result<Vec<Expr>, _>>()
+      };
+      let phase = ev(div2(
+        plus(vec![
+          Expr::Integer(1),
+          times(vec![Expr::Integer(2), nu.clone()]),
+        ]),
+        Expr::Integer(4),
+      ))?;
+      // θ = (turns Pi/2) + (direction x + r Pi).
+      let (direction, turns, r) = if let Some((p, q)) =
+        crate::functions::math_ast::expr_to_rational(&phase)
+      {
+        // phase = p/q = half/2 + rest/(2 q), 0 <= rest < q.
+        let (half, rest) = ((2 * p).div_euclid(q), (2 * p).rem_euclid(q));
+        if 2 * rest < q || (2 * rest == q && half % 2 == 0) {
+          (-1, half, make_rational(rest, 2 * q))
+        } else {
+          // θ = (half + 1) Pi/2 - (x + (1/2 - rest/(2 q)) Pi).
+          (1, half + 1, make_rational(q - rest, 2 * q))
+        }
+      } else {
+        (-1, 0, phase)
+      };
+      // Cos[θ] and Sin[θ] in terms of φ = direction x + r Pi: with
+      // s = -direction, θ = turns Pi/2 + s φ.
+      let s = -direction;
+      let (cos, sin) = match turns.rem_euclid(4) {
+        0 => (("Cos", 1), ("Sin", s)),
+        1 => (("Sin", -s), ("Cos", 1)),
+        2 => (("Cos", -1), ("Sin", -s)),
+        _ => (("Sin", s), ("Cos", -1)),
+      };
+      let (even, odd) = if name == "BesselJ" {
+        (cos, sin)
+      } else {
+        ((sin.0, -sin.1), cos)
+      };
+      let offset = ev(times(vec![r, pi()]))?;
+      let slope = times2(Expr::Integer(direction), c.clone());
+      let mut waves = vec![BesselWave {
+        factor: even.0,
+        slope: slope.clone(),
+        offset: offset.clone(),
+        coeffs: series(0, even.1)?,
+        first: 1,
+      }];
+      if terms_order > 0 {
+        waves.push(BesselWave {
+          factor: odd.0,
+          slope,
+          offset,
+          coeffs: series(1, odd.1)?,
+          first: 3,
+        });
+      }
+      waves
+    }
+  };
+
+  let series = |mut coeffs: Vec<Expr>, nmin: i128, nmax: i128, den: i128| {
+    while coeffs.len() > 1 && matches!(coeffs.last(), Some(Expr::Integer(0))) {
+      coeffs.pop();
+    }
+    call(
+      "SeriesData",
+      vec![
+        id_expr(var),
+        id_expr("Infinity"),
+        Expr::List(coeffs.into()),
+        Expr::Integer(nmin),
+        Expr::Integer(nmax),
+        Expr::Integer(den),
+      ],
+    )
+  };
+  let mut summands = Vec::with_capacity(waves.len());
+  for wave in waves {
+    // The coefficients lie at every second power of x^(-1/2), between
+    // wave.first and the first power left out: past x^-order, by half a
+    // power more when the terms are whole powers. A decaying factor moves
+    // terms past the order; those of BesselK reach one further.
+    let whole = twice_shift % 2 != 0;
+    let past = |last: i128| {
+      if twice_shift <= 0 {
+        (2 * order + 1 + i128::from(whole) + twice_shift).max(last + 1)
+      } else {
+        (2 * terms_order + 1).max(last + 1)
+      }
+    };
+    let mut end = past(wave.first);
+    if twice_shift < 0 && !whole && name == "BesselK" {
+      let last = wave.first + 2 * (wave.coeffs.len() as i128 - 1);
+      // The last term at or below the end, if it is one of the series.
+      let kept = last.min(end - (end - wave.first) % 2);
+      end = past(kept);
+    }
+    let mut coeffs = Vec::with_capacity(2 * wave.coeffs.len());
+    for (k, coeff) in wave.coeffs.into_iter().enumerate() {
+      if wave.first + 2 * k as i128 >= end {
+        break;
+      }
+      if k > 0 {
+        coeffs.push(Expr::Integer(0));
+      }
+      coeffs.push(coeff);
+    }
+    // An order whose expansion ends (`BesselY[1/2, x]`) has zero series.
+    if coeffs.iter().all(|c| matches!(c, Expr::Integer(0))) {
+      continue;
+    }
+    let amplitude =
+      series(coeffs, wave.first - twice_shift, end - twice_shift, 2);
+    let slope = if wave.factor == "Exp" {
+      ev(plus2(wave.slope, rate.clone()))?
+    } else {
+      ev(wave.slope)?
+    };
+    let offset = ev(wave.offset)?;
+    let vanishes =
+      matches!(slope, Expr::Integer(0)) && matches!(offset, Expr::Integer(0));
+    let inner_order = if bare { order } else { terms_order };
+    let argument = series(vec![slope, offset], -1, inner_order + 1, 1);
+    summands.push(if wave.factor == "Exp" {
+      if vanishes {
+        amplitude
+      } else {
+        times2(pow(id_expr("E"), argument), amplitude)
+      }
+    } else {
+      let oscillation = times2(call1(wave.factor, argument), amplitude);
+      if matches!(rate, Expr::Integer(0)) {
+        oscillation
+      } else {
+        let growth = series(vec![rate.clone()], -1, inner_order + 1, 1);
+        times2(pow(id_expr("E"), growth), oscillation)
+      }
+    });
+  }
+  Ok(Some(ev(plus(summands))?))
+}
+
 /// The asymptotic expansions at Infinity of the special functions whose
 /// expansion is not a Taylor series in `1/x` (Stirling's series and its
 /// relatives), written the way Wolfram writes them: an essential factor
@@ -34032,6 +34440,9 @@ fn special_asymptotic_series(
   let Expr::FunctionCall { name, args } = expr else {
     return Ok(None);
   };
+  if let Some(series) = bessel_series_at_infinity(expr, var, order, true)? {
+    return Ok(Some(series));
+  }
   let is_var = |e: &Expr| matches!(e, Expr::Identifier(v) if v == var);
   let which = match (name.as_str(), args.as_slice()) {
     ("Gamma", [a]) if is_var(a) => "Gamma",
@@ -34375,6 +34786,10 @@ fn asymptotic_combination_series(
   if name == "Plus" {
     let mut terms = Vec::with_capacity(args.len());
     for term in args {
+      if let Some(s) = bessel_series_at_infinity(term, var, order, false)? {
+        terms.push(s);
+        continue;
+      }
       let Some(s) = series_at_infinity_of(term, var, order)? else {
         return Ok(None);
       };
@@ -34565,6 +34980,10 @@ fn special_asymptotic_head(e: &Expr, var: &str) -> bool {
         | "ExpIntegralEi"
         | "ExpIntegralE"
         | "HypergeometricU"
+        | "BesselJ"
+        | "BesselY"
+        | "BesselI"
+        | "BesselK"
     )
     && args.iter().any(|a| !is_constant_wrt(a, var))
   {
