@@ -213,7 +213,7 @@ impl Color {
   /// text on it. `None` when it is too transparent to hide what is behind.
   fn is_light_panel(self) -> Option<bool> {
     (self.a >= 0.5)
-      .then(|| 0.299 * self.r + 0.587 * self.g + 0.114 * self.b > 0.5)
+      .then_some(0.299 * self.r + 0.587 * self.g + 0.114 * self.b > 0.5)
   }
 
   pub(crate) fn from_hue(h: f64, s: f64, b: f64) -> Self {
