@@ -41590,7 +41590,7 @@ fn grid_ast_internal(
   // text: lay the renderings out side by side at their own sizes, the
   // way `GraphicsGrid` does, instead of printing `-Graphics-` per cell.
   if !parens
-    && !has_item_alignment(args)
+    && !has_item_layout(args)
     && let Some(rows) = grid_of_graphics_svgs(args)
   {
     // `expr_to_svg` gives a `Grid` holding pictures its one layout: it
@@ -41624,10 +41624,11 @@ fn grid_ast_internal(
   Ok(crate::graphics_result(svg))
 }
 
-/// Whether a cell of `Grid`'s matrix is an `Item[…, Alignment -> …]`: the
-/// picture layout centers every cell, so such a grid takes the full grid
-/// layout, which places each cell by its own alignment.
-pub fn has_item_alignment(args: &[Expr]) -> bool {
+/// Whether a cell of `Grid`'s matrix is an `Item[…]` with an `Alignment` or
+/// `ItemSize` of its own: the picture layout fits every cell to its content
+/// and centers it, so such a grid takes the full grid layout, which sizes
+/// and places each cell by those.
+pub fn has_item_layout(args: &[Expr]) -> bool {
   let Some(Expr::List(rows)) = args.first() else {
     return false;
   };
@@ -41644,7 +41645,7 @@ pub fn has_item_alignment(args: &[Expr]) -> bool {
             .iter()
             .skip(1)
             .filter_map(option_kv)
-            .any(|(key, _)| key == "Alignment"))
+            .any(|(key, _)| matches!(key, "Alignment" | "ItemSize")))
     })
 }
 
@@ -45938,6 +45939,10 @@ fn grid_svg_styled_internal_reporting(
   let mut item_v_aligns: Vec<((usize, usize), VAlign)> = Vec::new();
   let mut item_backgrounds: Vec<((usize, usize), Color)> = Vec::new();
   let mut item_frames: Vec<GridCellFrame> = Vec::new();
+  // `ItemSize -> w` or `{w, h}`: the cell's column is at least `w` ems wide
+  // and its row at least `h` lines tall.
+  let mut item_sizes: Vec<((usize, usize), Option<f64>, Option<f64>)> =
+    Vec::new();
   for (i, row) in rows.iter().enumerate() {
     for (j, cell) in row.iter().enumerate() {
       let Expr::FunctionCall { name, args } = cell else {
@@ -45965,6 +45970,14 @@ fn grid_svg_styled_internal_reporting(
             {
               item_v_aligns.push(((i, j), v));
             }
+          }
+          "ItemSize" => {
+            let (w, h) = item_size_dims(value);
+            item_sizes.push((
+              (i, j),
+              item_size_entry_at(Some(w), 0, 1),
+              item_size_entry_at(h, 0, 1),
+            ));
           }
           "Background" => {
             if let Some(c) = parse_bg_color(value) {
@@ -47075,12 +47088,21 @@ fn grid_svg_styled_internal_reporting(
       }
     }
   }
-  if item_size_w.is_some() {
+  // The width, in ems, a cell's own `Item[…, ItemSize -> w]` gives it.
+  let own_item_width = |i: usize, j: usize| {
+    item_sizes
+      .iter()
+      .find(|(pos, ..)| *pos == (i, j))
+      .and_then(|&(_, w, _)| w)
+  };
+  if item_size_w.is_some() || !item_sizes.is_empty() {
     for (i, row) in rows.iter_mut().enumerate() {
       for j in 0..row.len() {
-        let span_w: Option<f64> = (j..j + span_width(row, j))
-          .map(|k| item_size_at(&item_size_w, k, num_cols))
-          .sum();
+        let span_w: Option<f64> = own_item_width(i, j).or_else(|| {
+          (j..j + span_width(row, j))
+            .map(|k| item_size_at(&item_size_w, k, num_cols))
+            .sum()
+        });
         let cell = &mut row[j];
         if let Some(w) = span_w
           && let Expr::String(text) = &*cell
@@ -47266,6 +47288,19 @@ fn grid_svg_styled_internal_reporting(
       *width = base_w[j] + extra_w[j] * share;
     }
   }
+  // A cell's own `ItemSize` widens the columns it covers to its width.
+  for &((i, j), w, _) in &item_sizes {
+    let (Some(w), Some(row)) = (w, rows.get(i)) else {
+      continue;
+    };
+    let end = (j + span_width(row, j)).min(num_cols);
+    if end <= j {
+      continue;
+    }
+    let want = w * item_em * font_size + col_pad(j);
+    let have: f64 = col_widths[j..end].iter().sum();
+    col_widths[end - 1] += (want - have).max(0.0);
+  }
   // A graphic wider than the column its `ItemSize` fixes is shrunk to the
   // column's width, keeping its shape, as the front end resizes graphics to
   // fit their container rather than cropping them. A graphic given its own
@@ -47447,6 +47482,13 @@ fn grid_svg_styled_internal_reporting(
   // `ItemSize` gives a row at least `h` lines of height.
   for (i, height) in row_heights.iter_mut().enumerate() {
     if let Some(h) = item_size_at(&item_size_h, i, num_rows) {
+      *height = height.max(h * font_size + pad_y);
+    }
+  }
+  // So does a cell's own `ItemSize`. One that spans further rows
+  // (`SpanFromAbove`) makes the row it starts in that tall, as in Wolfram.
+  for &((i, _), _, h) in &item_sizes {
+    if let (Some(h), Some(height)) = (h, row_heights.get_mut(i)) {
       *height = height.max(h * font_size + pad_y);
     }
   }

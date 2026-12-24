@@ -30051,7 +30051,20 @@ pub(crate) struct EdgeCrossings<'a> {
   /// the field's value there, keyed by its end points (the defined end
   /// first).
   domain_edges:
-    std::cell::RefCell<std::collections::HashMap<[u64; 6], (Point3D, f64)>>,
+    std::cell::RefCell<std::collections::HashMap<[u64; 6], DomainEdge>>,
+  /// The segments along which the surfaces end at the edge of the field's
+  /// domain.
+  domain_rims: std::cell::RefCell<Vec<[Point3D; 2]>>,
+}
+
+/// Where a grid edge leaves the domain of a sampled field.
+#[derive(Clone, Copy)]
+struct DomainEdge {
+  /// The last point with a value, and that value.
+  at: (Point3D, f64),
+  /// Whether the field goes on having no value past the edge, rather than
+  /// lacking one at a single point (a pole such as that of `1/x`).
+  ends: bool,
 }
 
 impl<'a> EdgeCrossings<'a> {
@@ -30063,18 +30076,18 @@ impl<'a> EdgeCrossings<'a> {
       field,
       found: std::cell::RefCell::new(std::collections::HashMap::new()),
       domain_edges: std::cell::RefCell::new(std::collections::HashMap::new()),
+      domain_rims: std::cell::RefCell::new(Vec::new()),
     }
   }
 
-  /// The last point, going from `defined` (where the field is `value`) to
-  /// `undefined` (where it has no value), at which the field still has a
-  /// value, with that value.
+  /// Where the edge from `defined` (where the field is `value`) to
+  /// `undefined` (where it has no value) leaves the field's domain.
   fn domain_edge(
     &self,
     defined: Point3D,
     value: f64,
     undefined: Point3D,
-  ) -> (Point3D, f64) {
+  ) -> DomainEdge {
     let key = [
       defined.x.to_bits(),
       defined.y.to_bits(),
@@ -30086,25 +30099,44 @@ impl<'a> EdgeCrossings<'a> {
     if let Some(&found) = self.domain_edges.borrow().get(&key) {
       return found;
     }
-    let (mut lo, mut hi) = (0.0, 1.0);
-    let mut last = (defined, value);
-    for _ in 0..24 {
-      let t = f64::midpoint(lo, hi);
+    let sample = |t: f64| {
       let p = Point3D {
         x: defined.x + t * (undefined.x - defined.x),
         y: defined.y + t * (undefined.y - defined.y),
         z: defined.z + t * (undefined.z - defined.z),
       };
-      match (self.field)(p).filter(|v| v.is_finite()) {
-        Some(v) => {
-          lo = t;
-          last = (p, v);
-        }
+      (self.field)(p).filter(|v| v.is_finite()).map(|v| (p, v))
+    };
+    let (mut lo, mut hi) = (0.0, 1.0);
+    let mut at = (defined, value);
+    for _ in 0..24 {
+      let t = f64::midpoint(lo, hi);
+      match sample(t) {
+        Some(found) => (lo, at) = (t, found),
         None => hi = t,
       }
     }
-    self.domain_edges.borrow_mut().insert(key, last);
-    last
+    let ends = sample(hi + Self::RESOLUTION / 16.0).is_none();
+    let edge = DomainEdge { at, ends };
+    self.domain_edges.borrow_mut().insert(key, edge);
+    edge
+  }
+
+  /// Note the side of `triangle` that lies in the plane of `cut`, a face
+  /// along which a tetrahedron was cut off at the edge of the domain.
+  fn note_domain_rim(&self, triangle: &[Point3D; 3], cut: &[Point3D; 3]) {
+    let sub = |a: Point3D, b: Point3D| [a.x - b.x, a.y - b.y, a.z - b.z];
+    let (e1, e2) = (sub(cut[1], cut[0]), sub(cut[2], cut[0]));
+    let normal = v_cross(e1, e2);
+    let tolerance = 1e-9 * v_len(normal) * v_len(e1).max(v_len(e2));
+    let on_cut = triangle
+      .iter()
+      .filter(|&&p| v_dot(normal, sub(p, cut[0])).abs() <= tolerance)
+      .copied()
+      .collect::<Vec<_>>();
+    if let &[a, b] = on_cut.as_slice() {
+      self.domain_rims.borrow_mut().push([a, b]);
+    }
   }
 
   /// Where the field crosses `level` between `high` (value `v_high`, at or
@@ -30305,32 +30337,40 @@ fn march_tetra(
 }
 
 /// The part of a tetrahedron on which the field has a value, as smaller
-/// tetrahedra with values at all their corners. A corner without a value
-/// is cut off where the edges leading to it leave the field's domain.
+/// tetrahedra with values at all their corners, each with the face it has
+/// (if any) where the field's domain ends. A corner without a value is cut
+/// off where the edges leading to it leave the domain.
 ///
 /// The faces of the pieces are split along the diagonal from their least
 /// corner, so that two neighboring tetrahedra split the face they share
 /// alike and the surface has no cracks.
+#[allow(clippy::type_complexity)]
 fn clip_tetra_to_domain(
   verts: [Point3D; 4],
   vals: [f64; 4],
   crossings: &EdgeCrossings,
-) -> Vec<([Point3D; 4], [f64; 4])> {
-  type Corner = (Point3D, f64);
+) -> Vec<([Point3D; 4], [f64; 4], Option<[Point3D; 3]>)> {
+  // A corner of a piece: its place, its value, and whether the domain
+  // ends there.
+  type Corner = (Point3D, f64, bool);
   let (defined, undefined): (Vec<Corner>, Vec<Corner>) = verts
     .into_iter()
     .zip(vals)
-    .partition(|(_, v)| v.is_finite());
-  let edge = |a: Corner, b: Corner| crossings.domain_edge(a.0, a.1, b.0);
+    .map(|(p, v)| (p, v, false))
+    .partition(|(_, v, _)| v.is_finite());
+  let edge = |a: Corner, b: Corner| -> Corner {
+    let DomainEdge { at: (p, v), ends } = crossings.domain_edge(a.0, a.1, b.0);
+    (p, v, ends)
+  };
+  let piece = |t: [Corner; 4]| {
+    let cut: Vec<Point3D> = t.iter().filter(|c| c.2).map(|c| c.0).collect();
+    (t.map(|c| c.0), t.map(|c| c.1), cut.try_into().ok())
+  };
   // The prism between the triangles `a` and `b`, `a[i]` facing `b[i]`.
   let (mut a, mut b): ([Corner; 3], [Corner; 3]) =
     match (defined.as_slice(), undefined.as_slice()) {
-      (&[p, q, r, s], []) => {
-        return vec![([p.0, q.0, r.0, s.0], [p.1, q.1, r.1, s.1])];
-      }
       (&[p], &[q, r, s]) => {
-        let (q, r, s) = (edge(p, q), edge(p, r), edge(p, s));
-        return vec![([p.0, q.0, r.0, s.0], [p.1, q.1, r.1, s.1])];
+        return vec![piece([p, edge(p, q), edge(p, r), edge(p, s)])];
       }
       (&[p, q], &[r, s]) => {
         ([p, edge(p, r), edge(p, s)], [q, edge(q, r), edge(q, s)])
@@ -30339,42 +30379,39 @@ fn clip_tetra_to_domain(
       _ => return Vec::new(),
     };
   let before = |p: &Corner, q: &Corner| {
-    p.0
-      .x
-      .total_cmp(&q.0.x)
-      .then(p.0.y.total_cmp(&q.0.y))
-      .then(p.0.z.total_cmp(&q.0.z))
+    let (p, q) = (p.0, q.0);
+    p.x
+      .total_cmp(&q.x)
+      .then(p.y.total_cmp(&q.y))
+      .then(p.z.total_cmp(&q.z))
       .is_lt()
   };
+  let least = |corners: &[Corner]| {
+    (1..corners.len()).fold(0, |m, i| {
+      if before(&corners[i], &corners[m]) {
+        i
+      } else {
+        m
+      }
+    })
+  };
   // Turn the prism so that its least corner is `a[0]`.
-  let mut least = 0;
-  for i in 1..6 {
-    let at = |i: usize| if i < 3 { a[i] } else { b[i - 3] };
-    if before(&at(i), &at(least)) {
-      least = i;
-    }
-  }
-  if least >= 3 {
+  let turn = least(&[a[0], a[1], a[2], b[0], b[1], b[2]]);
+  if turn >= 3 {
     std::mem::swap(&mut a, &mut b);
   }
-  a.rotate_left(least % 3);
-  b.rotate_left(least % 3);
-  // Of the face away from it, the least corner of all four decides.
-  let first = if before(&a[1], &a[2]) { a[1] } else { a[2] };
-  let second = if before(&b[1], &b[2]) { b[1] } else { b[2] };
-  let from_a1 = if before(&first, &second) {
-    before(&a[1], &a[2])
-  } else {
-    before(&b[2], &b[1])
-  };
-  let rest = if from_a1 {
+  a.rotate_left(turn % 3);
+  b.rotate_left(turn % 3);
+  // The least corner of the side away from it is `a[1]` or `b[2]`, or one
+  // of the other two.
+  let rest = if matches!(least(&[a[1], b[2], a[2], b[1]]), 0 | 1) {
     [[a[0], a[1], a[2], b[2]], [a[0], a[1], b[2], b[1]]]
   } else {
     [[a[0], a[1], a[2], b[1]], [a[0], a[2], b[2], b[1]]]
   };
   std::iter::once([a[0], b[0], b[1], b[2]])
     .chain(rest)
-    .map(|t| (t.map(|c| c.0), t.map(|c| c.1)))
+    .map(piece)
     .collect()
 }
 
@@ -30403,8 +30440,13 @@ pub(crate) fn march_cube(
     if vals.iter().all(|v| v.is_finite()) {
       march_tetra(verts, vals, level, crossings, emit);
     } else if let Some(field) = crossings {
-      for (verts, vals) in clip_tetra_to_domain(verts, vals, field) {
-        march_tetra(verts, vals, level, crossings, emit);
+      for (verts, vals, cut) in clip_tetra_to_domain(verts, vals, field) {
+        march_tetra(verts, vals, level, crossings, &mut |triangle| {
+          if let Some(cut) = &cut {
+            field.note_domain_rim(&triangle, cut);
+          }
+          emit(triangle);
+        });
       }
     }
   }
@@ -30988,7 +31030,9 @@ fn contour3d_render(
   };
   let mut boundary_style: Option<StyleState3D> = Some(default_boundary());
   // The original directive, kept for the extracted `Graphics3D` structure.
-  let mut boundary_directive: Option<Expr> = None;
+  let default_boundary_directive =
+    || Some(call1("GrayLevel", Expr::Integer(0)));
+  let mut boundary_directive = default_boundary_directive();
   // `ColorFunction -> f`: each facet colored by `f[x, y, z, value]`, the
   // value being the level of the surface it lies on.
   let mut color_fn = FacetColorFunction::default();
@@ -31121,7 +31165,7 @@ fn contour3d_render(
             }
             Expr::Identifier(n) if n == "Automatic" => {
               boundary_style = Some(default_boundary());
-              boundary_directive = None;
+              boundary_directive = default_boundary_directive();
             }
             other => {
               let mut style = default_boundary();
@@ -31581,6 +31625,22 @@ fn contour3d_render(
           content.push(Expr::List(item.into()));
         }
       }
+    }
+    // The surface also ends where the field's domain does, within the
+    // region that is drawn.
+    if let Some(crossings) = crossings {
+      region_cuts.extend(crossings.domain_rims.take().into_iter().filter(
+        |[a, b]| {
+          region_function.as_ref().is_none_or(|region| {
+            crate::functions::field_plot::region_allows(
+              region,
+              f64::midpoint(a.x, b.x),
+              f64::midpoint(a.y, b.y),
+              f64::midpoint(a.z, b.z),
+            )
+          })
+        },
+      ));
     }
   }
   let point_exprs: Vec<Expr> = points
