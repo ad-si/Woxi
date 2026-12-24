@@ -7957,3 +7957,46 @@ mod translucent_surface_seams {
     );
   }
 }
+
+mod edge_on_faces {
+  use super::*;
+
+  /// A face seen exactly edge-on (the line of sight lies in its plane)
+  /// collapses onto a line and paints nothing. Regression: without
+  /// `EdgeForm`, its seam hairline still drew that line as a dark streak
+  /// across the faces behind it.
+  #[test]
+  fn edge_on_face_without_edges_paints_nothing() {
+    let s = svg(
+      "Graphics3D[{EdgeForm[None], \
+       Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 0, 1}}], \
+       Polygon[{{1/2, 0, 0}, {1/2, 1, 0}, {1/2, 1, 1}}]}, \
+       ViewPoint -> {0, -10, 0}, Boxed -> False]",
+    );
+    assert_eq!(polygon_count(&s), 1, "{s}");
+  }
+
+  /// The same face turned a little away from edge-on is drawn.
+  #[test]
+  fn nearly_edge_on_face_is_drawn() {
+    let s = svg(
+      "Graphics3D[{EdgeForm[None], \
+       Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 0, 1}}], \
+       Polygon[{{1/2, 0, 0}, {0.6, 1, 0}, {0.6, 1, 1}}]}, \
+       ViewPoint -> {0, -10, 0}, Boxed -> False]",
+    );
+    assert_eq!(polygon_count(&s), 2, "{s}");
+  }
+
+  /// An edge-on face with the default edges keeps its outline, which is
+  /// what Wolfram shows of it.
+  #[test]
+  fn edge_on_face_keeps_its_outline() {
+    let s = svg(
+      "Graphics3D[{Polygon[{{1/2, 0, 0}, {1/2, 1, 0}, {1/2, 1, 1}}], \
+       Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 0, 1}}]}, \
+       ViewPoint -> {0, -10, 0}, Boxed -> False]",
+    );
+    assert!(polygon_count(&s) + s.matches("<line").count() >= 2, "{s}");
+  }
+}

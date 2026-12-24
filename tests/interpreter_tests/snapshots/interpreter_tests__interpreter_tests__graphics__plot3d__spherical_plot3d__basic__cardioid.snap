@@ -239,74 +239,25 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <line x1="252.5" y1="278.8" x2="253.0" y2="270.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="253.0" y1="270.3" x2="253.5" y2="261.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="253.5" y1="261.6" x2="254.0" y2="252.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 199.0,228.3 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 197.7,228.3 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 200.2,228.4 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 196.4,228.4 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 201.5,228.6 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 195.2,228.7 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="193.6" y1="224.9" x2="195.2" y2="228.7" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 202.7,229.0 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="204.8" y1="225.4" x2="202.7" y2="229.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 194.0,229.0 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 203.8,229.4 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 192.8,229.4 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 204.9,229.9 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 191.8,229.9 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <polyline points="188.6,226.8 191.8,229.9 195.0,232.7" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polygon points="198.3,235.5 205.8,230.4 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 190.8,230.5 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 206.6,231.1 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <polyline points="210.7,228.6 206.6,231.1 202.5,233.3" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polygon points="198.3,235.5 190.0,231.1 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 207.4,231.8 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 189.3,231.8 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="184.9" y1="229.7" x2="189.3" y2="231.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 207.9,232.6 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 188.8,232.6 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="189.3" y1="231.8" x2="193.8" y2="233.7" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 208.3,233.4 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="213.3" y1="232.0" x2="208.3" y2="233.4" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 188.3,233.4 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 208.6,234.3 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="208.3" y1="233.4" x2="203.3" y2="234.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 188.1,234.3 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <polyline points="183.0,233.3 188.1,234.3 193.2,234.9" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polygon points="198.3,235.5 208.7,235.1 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 188.0,235.2 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 208.6,236.0 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="213.7" y1="235.9" x2="208.6" y2="236.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 188.1,236.0 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 208.4,236.8 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="208.6" y1="236.0" x2="203.5" y2="235.7" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 188.3,236.9 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="183.3" y1="237.2" x2="188.3" y2="236.9" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 208.0,237.7 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 188.7,237.7 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="188.3" y1="236.9" x2="193.3" y2="236.2" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 207.5,238.5 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <polyline points="212.0,239.6 207.5,238.5 202.9,237.0" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="212.0,239.6 207.5,238.5 202.9,237.0" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polygon points="198.3,235.5 189.2,238.5 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 206.8,239.2 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 189.9,239.2 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <polyline points="185.7,240.7 189.9,239.2 194.1,237.4" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polygon points="198.3,235.5 206.0,239.9 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 190.8,239.9 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 205.0,240.5 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <polyline points="211.7,244.8 205.0,240.5 201.7,238.0" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polygon points="198.3,235.5 191.7,240.5 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 204.0,241.0 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 192.8,241.0 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 202.8,241.4 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 193.9,241.4 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="189.4" y1="246.7" x2="193.9" y2="241.4" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 201.6,241.8 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="204.9" y1="247.3" x2="201.6" y2="241.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 195.1,241.8 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 200.3,242.0 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 196.4,242.0 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,235.5 199.0,242.1 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="199.0" y1="228.3" x2="198.3" y2="235.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="202.7" y1="229.0" x2="198.3" y2="235.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="202.5" y1="233.3" x2="198.3" y2="235.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -316,7 +267,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <line x1="202.9" y1="237.0" x2="198.3" y2="235.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="201.7" y1="238.0" x2="198.3" y2="235.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="201.6" y1="241.8" x2="198.3" y2="235.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<polygon points="198.3,235.5 197.7,242.1 198.3,235.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <line x1="195.2" y1="228.7" x2="198.3" y2="235.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="195.0" y1="232.7" x2="198.3" y2="235.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="193.8" y1="233.7" x2="198.3" y2="235.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -1778,56 +1728,6 @@ expression: "export_svg(\"SphericalPlot3D[1 - Cos[theta], {theta, 0, Pi}, {phi, 
 <polygon points="182.5,68.8 182.3,68.0 179.7,65.8 179.2,66.0 178.7,66.3 180.0,69.3 180.8,69.9 181.2,70.2 182.7,69.3" fill="url(#s77f4ac696d)" stroke="url(#s77f4ac696d)" stroke-width="0.5"/>
 <polygon points="114.2,228.5 113.4,228.2 116.5,232.8 118.1,234.2 119.0,234.8 124.4,235.7 124.0,235.1 123.6,234.2 115.1,228.5" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <polyline points="114.1,230.6 118.1,234.2 122.8,237.3" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.4,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.4,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.4,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.4,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.4,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.4,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.4,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.4,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.4,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
-<polygon points="198.3,94.0 198.3,93.8 198.3,94.0" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <linearGradient id="s2523702817" gradientUnits="userSpaceOnUse" x1="156.9" y1="258.4" x2="161.1" y2="254.0"><stop stop-color="#442303"/><stop offset="1" stop-color="#492604"/></linearGradient>
 <polygon points="153.1,254.8 152.3,254.6 155.1,257.3 156.3,257.8 158.4,258.4 165.9,258.7 165.4,258.1 165.1,257.5 154.8,254.7" fill="url(#s2523702817)" stroke="url(#s2523702817)" stroke-width="0.5"/>
 <line x1="156.3" y1="257.8" x2="159.8" y2="259.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
