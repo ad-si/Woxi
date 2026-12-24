@@ -3245,16 +3245,31 @@ impl ManipulateState {
 
   /// The pointer was pressed at the last pointer position: on the marker
   /// of a `Locator` with a setter (the topmost one under it), start
-  /// dragging that handle. Returns whether one was grabbed.
+  /// dragging that handle. A point whose control is disabled (`Enabled ->
+  /// False`) stays put. Returns whether one was grabbed.
   pub fn handle_press(&mut self) -> bool {
     let (px, py) = self.pointer;
     self.handle_drag = self
       .handle_regions
       .iter()
       .rev()
-      .find(|r| r.contains(px, py))
+      .find(|r| {
+        r.contains(px, py) && self.handle_target_is_enabled(&r.handle.target)
+      })
       .cloned();
     self.handle_drag.is_some()
+  }
+
+  /// Whether the control holding a handle's position (`p`, or `pts` for
+  /// `pts[[k]]`) may be moved. A target no control holds always can.
+  fn handle_target_is_enabled(&self, target: &str) -> bool {
+    let var = target.split("[[").next().unwrap_or(target).trim();
+    self
+      .controls
+      .iter()
+      .position(|c| c.name() == var)
+      .and_then(|i| self.control_is_enabled.get(i).copied())
+      .unwrap_or(true)
   }
 
   /// Whether a press begun over the picture is still held.
@@ -13847,6 +13862,88 @@ mod tests {
       );
       assert!(got.contains(expected.2), "{name} pinned: {got}");
     }
+  }
+
+  /// An `Appearance -> None` Locator control shows no marker, yet the point
+  /// the body draws in its place is dragged on the picture like any other
+  /// Locator: single points and lists of points alike, unless `Enabled`
+  /// currently forbids it.
+  #[test]
+  fn invisible_manipulate_locators_drag_on_the_picture() {
+    let code = r#"Manipulate[
+      p = 2 Normalize[p];
+      Graphics[{Circle[{0, 0}, 2], Point[p], Line[pts]},
+        PlotRange -> {{-5, 5}, {-5, 5}}, ImageSize -> 300],
+      {{p, {2, 0}}, {-4, -4}, {4, 4}, Locator, Appearance -> None},
+      {{pts, {{-3, -3}, {3, -3}}}, {-5, -5}, {5, 5}, Locator,
+        Appearance -> None, Enabled -> !frozen},
+      {{frozen, False}, {True, False}}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert_eq!(state.handle_regions.len(), 3, "one handle per point");
+
+    // Nothing is painted for them: the picture is the body's own.
+    let pixels = |code: &str| {
+      let svg = woxi::interpret_with_stdout(code).unwrap().graphics.unwrap();
+      let tree =
+        resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())
+          .unwrap();
+      let mut map = tiny_skia::Pixmap::new(300, 300).unwrap();
+      resvg::render(&tree, tiny_skia::Transform::identity(), &mut map.as_mut());
+      map.data().to_vec()
+    };
+    let plain = "Graphics[{Point[{2, 0}], Line[{{-3, -3}, {3, -3}}]}, \
+                 PlotRange -> 5, ImageSize -> 300]";
+    let shown = woxi::with_scoped_globals(
+      &[
+        ("p".to_string(), "{2, 0}".to_string()),
+        ("pts".to_string(), "{{-3, -3}, {3, -3}}".to_string()),
+      ],
+      || pixels(&state.display_code(plain)),
+    );
+    assert!(shown == pixels(plain), "the locators must be invisible");
+
+    let drag = |state: &mut ManipulateState, k: usize, to: (f64, f64)| {
+      let handle = state.handle_regions[k].clone();
+      state.mouse_moved(
+        handle.x + handle.width / 2.0,
+        handle.y + handle.height / 2.0,
+      );
+      let grabbed = state.handle_press();
+      let (px, py) = handle.pixel_at(to.0, to.1).unwrap();
+      state.mouse_moved(px, py);
+      state.mouse_up();
+      assert!(state.error.is_none(), "drag failed: {:?}", state.error);
+      grabbed
+    };
+    let coords = |state: &ManipulateState, name: &str| -> Vec<f64> {
+      let control = state.controls.iter().find(|c| c.name() == name).unwrap();
+      control
+        .current_code()
+        .split(['{', '}', ',', ' '])
+        .filter(|v| !v.is_empty())
+        .map(|v| v.parse().unwrap())
+        .collect()
+    };
+    let near = |got: &[f64], want: &[f64]| {
+      assert!(
+        got.len() == want.len()
+          && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-3),
+        "expected {want:?}, got {got:?}"
+      );
+    };
+    // The body pulls the dragged point back onto its circle.
+    assert!(drag(&mut state, 0, (0.0, 3.5)));
+    near(&coords(&state, "p"), &[0.0, 2.0]);
+    assert!(drag(&mut state, 2, (4.0, 1.0)));
+    near(&coords(&state, "pts"), &[-3.0, -3.0, 4.0, 1.0]);
+
+    state.apply_button_action("frozen = True");
+    assert!(!drag(&mut state, 2, (0.0, 0.0)), "a disabled point stays");
+    near(&coords(&state, "pts"), &[-3.0, -3.0, 4.0, 1.0]);
   }
 
   #[test]
