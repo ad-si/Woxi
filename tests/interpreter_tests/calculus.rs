@@ -9179,6 +9179,33 @@ mod find_minimum {
   }
 
   #[test]
+  fn find_minimum_two_starts_steps_back_from_a_plateau() {
+    // The strides from the starting values clear the well at 1 and land on
+    // the plateau at 1/10 beyond it, where the values tie.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f[x_?NumericQ] := If[x > 1.3, 0.1, (x - 1)^2]; \
+         {Abs[(x /. FindMinimum[f[x], {x, 0, 0.5}][[2]]) - 1] < 10^-6, \
+          Abs[(x /. FindMaximum[-f[x], {x, 0, 0.5}][[2]]) - 1] < 10^-6, \
+          Abs[(x /. FindMinimum[f[x], {x, -0.5, 0.4}][[2]]) - 1] < 10^-6}"
+      )
+      .unwrap(),
+      "{True, True, True}"
+    );
+    // A plateau with nothing lower before it is the minimum.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g[x_?NumericQ] := Max[x, 0]; \
+         First[FindMinimum[g[x], {x, 2, 1}]] == 0"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
   fn numeric_only_objective_two_starts_fires_evaluation_monitor() {
     clear_state();
     assert_eq!(

@@ -25203,7 +25203,21 @@ fn two_point_brent_minimum(
         return None;
       }
     }
-    let _ = fp;
+    // An exact tie past a descent is a plateau, which brackets nothing: the
+    // last stride may have cleared a minimum lying on the slope. Halve it
+    // back toward that slope, and keep the first lower point found.
+    if fr == fq && fq < fp {
+      let mut outer = q;
+      for _ in 0..8 {
+        let inner = f64::midpoint(p, outer);
+        let f_inner = f(inner);
+        if f_inner < fq {
+          (q, fq, r) = (inner, f_inner, outer);
+          break;
+        }
+        outer = inner;
+      }
+    }
     (ax, bx, cx) = (p, q, r);
     fbx = fq;
   }
