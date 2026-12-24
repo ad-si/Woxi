@@ -3105,6 +3105,67 @@ fn tree_children(
   (reached == n).then_some(children)
 }
 
+/// Moves vertices of a longest-path layering (`layer`, every edge of
+/// `forward` pointing to a later layer) to shorten the edges, as the
+/// layering of Wolfram's layered drawings does: a vertex with at least as
+/// many edges (counting repeated ones) to its successors as from its
+/// predecessors slides down until it sits right above its nearest
+/// successor, and one with more from its predecessors slides up right
+/// below the lowest of them. A chain from a source thus hangs right above
+/// where it joins the rest, instead of starting on the top layer with a
+/// long edge down. Every move shortens the edges in total or (a tie) goes
+/// down, so the passes end; the layers are then renumbered from 0.
+fn shorten_layered_edges(
+  graph: &DiGraph<usize, RenderEdgeData>,
+  forward: &[Vec<usize>],
+  layer: &mut [usize],
+) {
+  let n = layer.len();
+  let mut out: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+  let mut inc: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+  for e in graph.edge_references() {
+    let (s, d) = (e.source().index(), e.target().index());
+    if s == d || !forward[s].contains(&d) {
+      continue;
+    }
+    match out[s].iter_mut().find(|(w, _)| *w == d) {
+      Some((_, count)) => *count += 1,
+      None => out[s].push((d, 1)),
+    }
+    match inc[d].iter_mut().find(|(u, _)| *u == s) {
+      Some((_, count)) => *count += 1,
+      None => inc[d].push((s, 1)),
+    }
+  }
+  let weight =
+    |edges: &[(usize, usize)]| -> usize { edges.iter().map(|&(_, c)| c).sum() };
+  let mut changed = true;
+  while changed {
+    changed = false;
+    for v in 0..n {
+      let (w_out, w_in) = (weight(&out[v]), weight(&inc[v]));
+      if w_out >= w_in
+        && let Some(nearest) = out[v].iter().map(|&(w, _)| layer[w]).min()
+        && nearest > layer[v] + 1
+      {
+        layer[v] = nearest - 1;
+        changed = true;
+      } else if w_in > w_out
+        && let Some(lowest) = inc[v].iter().map(|&(u, _)| layer[u]).max()
+        && lowest + 1 < layer[v]
+      {
+        layer[v] = lowest + 1;
+        changed = true;
+      }
+    }
+  }
+  if let Some(&top) = layer.iter().min() {
+    for l in layer.iter_mut() {
+      *l -= top;
+    }
+  }
+}
+
 /// A tidy drawing of a rooted tree (in the spirit of Reingold and
 /// Tilford): subtrees are placed side by side as close as their outlines
 /// allow — one unit apart on every level — and a parent sits midway
@@ -3405,6 +3466,7 @@ fn layered_layout(
         }
       }
     }
+    shorten_layered_edges(graph, &forward, &mut layer);
   }
   for l in &mut layer {
     if *l == usize::MAX {
@@ -3797,6 +3859,39 @@ pub(crate) fn computed_graph_embedding(
 /// with springs; the exact cutoff in between is not documented.
 const MAX_TIDY_TREE_VERTICES: usize = 32;
 
+/// The most vertices a directed acyclic graph may have for the automatic
+/// layout to put it in layers; larger ones get a spring-electrical
+/// embedding. Wolfram's front end layers such graphs of 34 and 42 vertices
+/// and spring embeds ones of 51 and 140; the exact cutoff in between is not
+/// documented.
+const MAX_LAYERED_DAG_VERTICES: usize = 50;
+
+/// Whether two edges of `graph` join the same pair of distinct vertices
+/// (in either direction).
+fn has_parallel_edges(graph: &DiGraph<usize, RenderEdgeData>) -> bool {
+  let mut pairs = std::collections::HashSet::new();
+  graph.edge_references().any(|e| {
+    let (s, d) = (e.source().index(), e.target().index());
+    s != d && !pairs.insert((s.min(d), s.max(d)))
+  })
+}
+
+/// A copy of `graph` that keeps only the first edge joining each pair of
+/// vertices (in either direction), the vertices unchanged.
+fn without_parallel_edges(
+  graph: &DiGraph<usize, RenderEdgeData>,
+) -> DiGraph<usize, RenderEdgeData> {
+  let mut pairs = std::collections::HashSet::new();
+  graph.filter_map(
+    |_, &node| Some(node),
+    |idx, edge| {
+      let (s, d) = graph.edge_endpoints(idx)?;
+      let (s, d) = (s.index(), d.index());
+      pairs.insert((s.min(d), s.max(d))).then(|| edge.clone())
+    },
+  )
+}
+
 /// Whether every pair of distinct vertices of `graph` is adjacent and at
 /// least one pair is joined by several edges (antiparallel or repeated).
 fn is_complete_multigraph(graph: &DiGraph<usize, RenderEdgeData>) -> bool {
@@ -3852,6 +3947,18 @@ fn compute_layout(
         _ => (graph_center(graph), false),
       }
     };
+    // Repeated edges (the same step listed once per walk that takes it)
+    // do not change the shape: a chain of such bundles is still laid out
+    // as a path.
+    if tree_children(graph, root).is_none() && has_parallel_edges(graph) {
+      let simple = without_parallel_edges(graph);
+      if let Some(children) = tree_children(&simple, root) {
+        let branching_root = rooted && children[root].len() > 1;
+        if !branching_root && let Some(pts) = path_positions(&simple) {
+          return from_source(pts, rooted.then_some(root));
+        }
+      }
+    }
     if let Some(children) = tree_children(graph, root) {
       // A path lies along a horizontal line, from the end that comes
       // first among the vertices — unless its edges all lead away from a
@@ -3859,7 +3966,7 @@ fn compute_layout(
       // above them like any other tree.
       let branching_root = rooted && children[root].len() > 1;
       if !branching_root && let Some(pts) = path_positions(graph) {
-        return pts;
+        return from_source(pts, rooted.then_some(root));
       }
       // A large tree would crowd its deepest layers into a sliver, so
       // Wolfram spreads it out with a spring-electrical embedding instead
@@ -3891,6 +3998,7 @@ fn compute_layout(
     // circle.
     let small_single_cycle = n <= 8 && graph.edge_count() <= n;
     if !plain_lines
+      && n <= MAX_LAYERED_DAG_VERTICES
       && (rooted || !small_single_cycle)
       && graph.edge_references().all(|e| e.weight().directed)
       && !petgraph::algo::is_cyclic_directed(graph)
@@ -4497,6 +4605,18 @@ fn path_positions(
     }
   }
   Some(pts)
+}
+
+/// A path of [`path_positions`] turned so that it runs from `source`, the
+/// one vertex its directed edges leave from, when that is one of its ends.
+fn from_source(pts: Vec<(f64, f64)>, source: Option<usize>) -> Vec<(f64, f64)> {
+  let last = pts.len() as f64 - 1.0;
+  match source {
+    Some(s) if pts.get(s).is_some_and(|p| p.0 == last) && last > 0.0 => {
+      pts.into_iter().map(|(x, y)| (last - x, y)).collect()
+    }
+    _ => pts,
+  }
 }
 
 /// The vertex of smallest eccentricity (the first such), treating every
