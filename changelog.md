@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A tall picture of automatic size leaves enough room for labels overhanging
+    its sides; their outer letters used to be cut off at the picture's edge.
+- A framed `ListPlot` or `ListLinePlot` with a `PlotRange` for only one axis
+    no longer draws an extra line where the data ends on the other axis.
 - `NDSolve` honors `PrecisionGoal` and `AccuracyGoal` below its default
     error, and `WorkingPrecision`: initial value problems with elementary
     right-hand sides are solved in arbitrary precision. Unusable values of

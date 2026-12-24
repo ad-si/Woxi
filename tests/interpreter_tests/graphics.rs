@@ -84361,6 +84361,73 @@ fn lone_text_label_is_not_clipped_to_its_picture() {
   assert!(ranged.contains("clip-path=\"url(#plotClip_"), "{ranged}");
 }
 
+/// The numeric attribute `name="…"` of an SVG tag.
+fn tag_number(tag: &str, name: &str) -> f64 {
+  let key = format!(" {name}=\"");
+  let rest = &tag[tag.find(&key).expect("attribute") + key.len()..];
+  rest[..rest.find('"').expect("closing quote")]
+    .parse()
+    .expect("number")
+}
+
+#[test]
+fn tall_picture_keeps_overhanging_labels_whole() {
+  // Regression: a tall picture is narrowed to keep under its height limit,
+  // but the room for labels overhanging its sides was measured at the full
+  // width, so their outer letters were cut off at the picture's edge.
+  // "size 12345" at 14 points is drawn 66.3 points wide (the advances of the
+  // embedded face); the blank beside its outer glyphs may round away.
+  let half_width = 14.0 * 4.734 / 2.0 - 0.3;
+  for (height, size) in
+    [(3, ""), (6, ""), (12, ""), (6, ", ImageSize -> Medium")]
+  {
+    let svg = export_svg(&format!(
+      "Graphics[{{Line[{{{{-2, 0}}, {{2, 0}}}}], \
+       Line[{{{{0, -{height}}}, {{0, {height}}}}}], \
+       Text[Style[\"size 12345\", 14], {{-2, 1}}], \
+       Text[Style[\"size 12345\", 14], {{2, 1}}]}}{size}]"
+    ));
+    let picture = &svg[svg.find("<svg").unwrap()..];
+    let width = tag_number(&picture[..picture.find('>').unwrap()], "width");
+    let anchors: Vec<f64> = svg
+      .match_indices("<text")
+      .map(|(i, _)| tag_number(&svg[i..], "x"))
+      .collect();
+    assert_eq!(anchors.len(), 2, "{svg}");
+    assert!(anchors[0] >= half_width, "left label cut off: {svg}");
+    assert!(
+      anchors[1] <= width - half_width,
+      "right label cut off: {svg}"
+    );
+  }
+}
+
+#[test]
+fn framed_list_plot_leaves_out_an_axis_at_the_end_of_its_automatic_range() {
+  // Regression: with a `PlotRange` for one axis only, the other axis' range
+  // was taken with its padding, so an axis lying on the end of the data was
+  // drawn as an extra line inside the frame.
+  let hairlines = |code: &str| {
+    export_svg(code)
+      .matches("stroke=\"#666666\" stroke-width=\"2\"")
+      .count()
+  };
+  let points = "{{0, 1}, {4, 3}, {8, 2}}";
+  for head in ["ListPlot", "ListLinePlot"] {
+    let plot = |range: &str| {
+      format!("{head}[{points}, Frame -> True, PlotRange -> {range}]")
+    };
+    // Only the horizontal axis lies strictly inside the range.
+    for range in ["{-1, 4}", "{Automatic, {-1, 4}}", "{{0, 8}, {-1, 4}}"] {
+      assert_eq!(hairlines(&plot(range)), 1, "{head} {range}");
+    }
+    assert_eq!(hairlines(&plot("{{-1, 9}, {-1, 4}}")), 2, "{head}");
+    // `Show` keeps the range the plot had.
+    let shown = format!("Show[{}, {head}[{points}]]", plot("{-1, 4}"));
+    assert_eq!(hairlines(&shown), 1, "{shown}");
+  }
+}
+
 #[test]
 fn full_aspect_ratio_frame_fills_the_requested_image_size() {
   // Regression: with `ImageSize -> {w, h}` a framed `AspectRatio -> Full`

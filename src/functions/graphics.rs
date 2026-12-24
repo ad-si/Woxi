@@ -23807,6 +23807,12 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let free_x = free_ends(plot_range_x, half_open_range[0]);
   let free_y = free_ends(plot_range_y, half_open_range[1]);
+  // The height an automatically sized picture is kept under.
+  let tall_limit = (!explicit_height
+    && (!explicit_size || named_size_max_height.is_some()))
+  .then(|| {
+    named_size_max_height.unwrap_or_else(|| (1.2 * svg_width as f64).round())
+  });
   for _ in 0..24 {
     let kx = plot_w / bb.width();
     let ky = if explicit_height {
@@ -23819,7 +23825,18 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       Some(kx.min(ky))
     };
-    let (kx, ky) = k.map_or((kx, ky), |k| (k, k));
+    // A tall picture of automatic size is narrowed to keep under its height
+    // limit (see `capped_tall` below), so a label takes a larger share of
+    // the range than it would at the full width. Sizes relative to the
+    // picture's width shrink along with it.
+    let narrowed = match tall_limit {
+      Some(max_h) if !aspect_ratio_full => {
+        (max_h / (svg_width as f64 * bb.height() / bb.width())).min(1.0)
+      }
+      _ => 1.0,
+    };
+    let (kx, ky) = k.map_or((kx, ky), |k| (k * narrowed, k * narrowed));
+    let relative_w = svg_width as f64 * narrowed;
     if !(kx.is_finite() && ky.is_finite() && kx > 0.0 && ky > 0.0) {
       break;
     }
@@ -23885,7 +23902,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .filter(|h| h.graphic.is_none())
             .map(|h| {
               let size = if h.absolute {
-                h.size / svg_width as f64
+                h.size / relative_w
               } else {
                 h.size
               };
@@ -23903,7 +23920,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if norm <= 0.0 || !norm.is_finite() {
             continue;
           }
-          let len = size.abs() * plot_w;
+          let len = size.abs() * plot_w * narrowed;
           let (ux, uy) = (dx / norm * size.signum(), dy / norm * size.signum());
           for (along, across) in [(1.0, 0.28), (1.0, -0.28)] {
             let px = -ux * len * along - uy * len * across;
@@ -23930,7 +23947,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Primitive::PointMulti { points, style } => (points.clone(), style),
           _ => continue,
         };
-        let r = point_radius(style.point_size, svg_width as f64);
+        let r = point_radius(style.point_size, relative_w);
         for (x, y) in pts {
           if !(x.is_finite() && y.is_finite()) {
             continue;
@@ -23961,7 +23978,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       else {
         continue;
       };
-      let r = style.thickness_px(&bb, svg_width as f64) / 2.0;
+      let r = style.thickness_px(&bb, relative_w) / 2.0;
       if !(r.is_finite() && r > 0.0) {
         continue;
       }
@@ -23991,7 +24008,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let Primitive::CircleArc { style, .. } = prim else {
         continue;
       };
-      let r = style.thickness_px(&bb, svg_width as f64) / 2.0;
+      let r = style.thickness_px(&bb, relative_w) / 2.0;
       if !(r.is_finite() && r > 0.0) {
         continue;
       }
@@ -24113,7 +24130,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // grows by half its width and height in data units — plus the default
     // padding (1/50 of the padded width) unless `PlotRangePadding` is set.
     let inset_margin = if plot_range_padding.is_none() {
-      plot_w / 50.0
+      plot_w * narrowed / 50.0
     } else {
       0.0
     };
