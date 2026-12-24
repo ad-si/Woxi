@@ -7545,7 +7545,11 @@ font-size=\"90%\">i</tspan>"
     let count = |code: &str, tip: &str| {
       clear_state();
       let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
-      let hex: String = tip.bytes().map(|b| format!("{b:02x}")).collect();
+      let hex = tip.bytes().fold(String::new(), |mut acc, b| {
+        use std::fmt::Write;
+        let _ = write!(acc, "{b:02x}");
+        acc
+      });
       svg.matches(&format!("woxi-tip-{hex}\"")).count()
     };
     let plot = "Plot[{Tooltip[x, \"line\"], x^2, Tooltip[x^3, \"cubic\"]}, \
