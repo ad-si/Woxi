@@ -7638,14 +7638,16 @@ one-parameter curve plot keeps a small padding around the same explicit
 range, and Wolfram frames both alike, so the region version comes out a
 little tighter than WL.
 
-### 2D field plots ignore `PlotPoints` and `MaxRecursion`
+### 2D field plots mostly ignore `PlotPoints` and `MaxRecursion`
 
-`DensityPlot`, `ContourPlot`, `RegionPlot` and the other field plots sample a
-fixed 100×100 grid, whatever the options say. Wolfram starts from a
+`ContourPlot`, `RegionPlot` and the other field plots sample a fixed 100×100
+grid, whatever the options say (`MaxRecursion -> 0` aside). `DensityPlot`
+does so too unless its `PlotPoints` asks for a finer grid along some axis,
+which it then samples evenly, not adaptively. Wolfram starts from a
 `PlotPoints` grid and refines it adaptively. Counting body evaluations of
 `Sin[u v]` on `{u, 3, 4}, {v, 3, 4}`, wolframscript makes 973 by default, 210
 with `PlotPoints -> 5`, and 27 with `PlotPoints -> 5, MaxRecursion -> 0`.
-Woxi makes 10000 every time. The pictures look alike, but an expensive body
+Woxi makes 10000 for the first two. The pictures look alike, but an expensive body
 (a compiled iteration, say) runs about 10–50 times longer than in Wolfram.
 
 ### `DensityPlot`: automatic exclusions and the edge of clipped peaks

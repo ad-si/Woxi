@@ -24592,7 +24592,7 @@ mod plot3d {
         .unwrap()
       };
       assert_eq!(count("PlotPoints -> 5, PerformanceGoal -> \"Speed\""), "25");
-      assert_eq!(count("PlotPoints -> {7, 3}, MaxRecursion -> 0"), "49");
+      assert_eq!(count("PlotPoints -> {7, 3}, MaxRecursion -> 0"), "21");
       assert_eq!(count("MaxRecursion -> 0"), "225");
       let refined: usize = count("PlotPoints -> 5").parse().unwrap();
       assert!(refined > 25, "{refined}");
@@ -92178,6 +92178,94 @@ mod field_plot_conformance {
         assert!(svg.contains(">p"), "{head} {label}: {svg}");
       }
     }
+  }
+
+  /// The rows and columns of the color cells a `DensityPlot` of `body` over
+  /// the unit square draws.
+  fn density_plot_cells(body: &str, options: &str) -> String {
+    interpret(&format!(
+      "Dimensions[First[Cases[DensityPlot[{body}, {{x, 0, 1}}, {{y, 0, 1}}\
+       {options}], Raster[c_, ___] :> c, Infinity]]][[;; 2]]"
+    ))
+    .unwrap()
+  }
+
+  // `PlotPoints` finer than the default grid is honored along each axis
+  // (it used to be ignored, so narrow stripes showed up as broad aliases),
+  // and refined by `MaxRecursion` while that costs no more samples than the
+  // default grid.
+  #[test]
+  fn density_plot_fine_plot_points_refine_each_axis() {
+    for (options, cells) in [
+      ("", "{100, 100}"),
+      (", PlotPoints -> Automatic", "{100, 100}"),
+      (", PlotPoints -> 5", "{100, 100}"),
+      (", PlotPoints -> 150", "{149, 149}"),
+      (", PlotPoints -> {150, 2}", "{100, 596}"),
+      (", PlotPoints -> {2, 150}", "{596, 100}"),
+      (", PlotPoints -> {150, 2}, MaxRecursion -> 1", "{100, 298}"),
+      (", PlotPoints -> {150, 2}, MaxRecursion -> 0", "{100, 149}"),
+      // Bounded, however many points are asked for.
+      (", PlotPoints -> {10^9, 2}", "{100, 1999}"),
+      (
+        ", PlotPoints -> {150, 2}, RegionFunction -> (#1 > 1/2 &)",
+        "{100, 596}",
+      ),
+    ] {
+      assert_eq!(density_plot_cells("x + y", options), cells, "{options}");
+    }
+  }
+
+  #[test]
+  fn density_plot_fine_plot_points_resolve_narrow_stripes() {
+    // 100 stripes across the plot: one per default color cell, which then
+    // all see the same phase.
+    let crossings = |options: &str| -> usize {
+      interpret(&format!(
+        "Module[{{row = First[Cases[DensityPlot[Sin[200 Pi x], {{x, 0, 1}}, \
+         {{y, 0, 1}}, ColorFunction -> GrayLevel{options}], \
+         Raster[c_, ___] :> c, Infinity]][[50, All, 1]]}}, \
+         Length[Split[UnitStep[row - 1/2]]]]"
+      ))
+      .unwrap()
+      .parse()
+      .unwrap()
+    };
+    let fine = crossings(", PlotPoints -> {300, 2}");
+    assert!((195..=205).contains(&fine), "{fine}");
+  }
+
+  // Each count of `PlotPoints -> {nx, ny}` samples its own axis: two
+  // samples across y miss the bump between them, which nine show.
+  #[test]
+  fn density_plot_unrefined_pair_samples_each_axis() {
+    let varies = |points: &str| {
+      interpret(&format!(
+        "Module[{{c = First[Cases[DensityPlot[x + 4 y (1 - y), {{x, 0, 1}}, \
+         {{y, 0, 1}}, ColorFunction -> GrayLevel, PlotPoints -> {points}, \
+         MaxRecursion -> 0], Raster[c_, ___] :> c, Infinity]]}}, \
+         Max[Abs[c[[50, All, 1]] - c[[1, All, 1]]]] > 0.1]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(varies("{9, 2}"), "False");
+    assert_eq!(varies("{2, 9}"), "True");
+  }
+
+  // The edge of a body's domain stays at the color cell it falls in, not at
+  // the next node of a coarse axis.
+  #[test]
+  fn density_plot_fine_plot_points_keep_the_domain_edge() {
+    assert_eq!(
+      interpret(
+        "Count[First[Cases[DensityPlot[If[y < 7/10, x, Indeterminate], \
+         {x, 0, 1}, {y, 0, 1}, PlotPoints -> {150, 2}, \
+         PlotRange -> All], Raster[c_, ___] :> c, Infinity]][[All, 50, 4]], \
+         1.]"
+      )
+      .unwrap(),
+      "70"
+    );
   }
 
   #[test]
