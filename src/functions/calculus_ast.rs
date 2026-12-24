@@ -1146,7 +1146,10 @@ fn definite_by_antiderivative(
   // split has a piecewise antiderivative that may jump where a condition
   // changes (`Piecewise[{{x, x^2 < 1}}, 0]` for `Piecewise[{{1, x^2 < 1}}]`),
   // so F(hi) - F(lo) would be wrong: leave the integral unevaluated.
-  if has_piecewise_switch(&args[0], var) {
+  // (So is one with `Max` or `Floor`, which is split later.)
+  if has_piecewise_switch(&args[0], var)
+    || crate::functions::integrate_switches::needs_pieces(&args[0], var)
+  {
     return Ok(unevaluated("Integrate", args));
   }
   // Nor is an undefined function of `var` known to be continuous on the
@@ -13612,6 +13615,11 @@ fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
   {
     let step = call1("HeavisideTheta", minus2(id_expr(var), root));
     return crate::evaluator::evaluate_expr_to_expr(&times2(sifted, step)).ok();
+  }
+  if crate::functions::integrate_switches::needs_pieces(expr, var) {
+    return crate::functions::integrate_switches::primitive_between_switches(
+      expr, var,
+    );
   }
   // Integration by parts does not end for an exponential that cancels one
   // in the other factor, nor for a symbolic power.
