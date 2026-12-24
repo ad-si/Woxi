@@ -63668,7 +63668,7 @@ pub fn geometric_scene_points(
 /// UI can render `Style["t", Italic]` as an italic `t` while leaving the
 /// rest upright. Italic, bold, underline and color are tracked — the
 /// styling Wolfram labels and Demonstration captions use in practice.
-// Italic, bold, subscript and underline are independent style flags.
+// Italic, bold, the scripts and underline are independent style flags.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LabelRun {
@@ -63689,6 +63689,10 @@ pub struct LabelRun {
   /// "y"]`): its text stays plain and the UI must set it lowered and
   /// smaller, as Wolfram typesets a script.
   pub subscript: bool,
+  /// The run is a superscript with a letter Unicode has no raised form for
+  /// (`Superscript["y", "q"]`): its text stays plain and the UI must set it
+  /// raised and smaller.
+  pub superscript: bool,
   /// The run is underlined (`Style["t", Underlined]`).
   pub underline: bool,
 }
@@ -77023,7 +77027,7 @@ pub(crate) fn italicize_label_greek(runs: &mut Vec<LabelRun>) {
   }
   let mut out: Vec<LabelRun> = Vec::with_capacity(runs.len());
   for run in runs.drain(..) {
-    if run.italic || run.subscript {
+    if run.italic || run.subscript || run.superscript {
       out.push(run);
       continue;
     }
@@ -79098,6 +79102,20 @@ fn script_runs(
       runs.extend(script_runs.iter().filter(|r| !r.text.is_empty()).map(|r| {
         LabelRun {
           subscript: true,
+          ..r.clone()
+        }
+      }));
+    } else if superscript
+      && text
+        .chars()
+        .any(|c| c.is_alphanumeric() && unicode_script_char(c, true).is_none())
+    {
+      // Likewise for an exponent (`Superscript["y", "q"]`), which would
+      // otherwise read as a factor: `yq`. A mark such as `*` already sits
+      // raised on the line and stays as it is.
+      runs.extend(script_runs.iter().filter(|r| !r.text.is_empty()).map(|r| {
+        LabelRun {
+          superscript: true,
           ..r.clone()
         }
       }));
@@ -87369,6 +87387,26 @@ mod manipulate_label_tests {
     );
     assert_eq!(flatten_label_runs(&runs(&sub_sup)), "X\u{2080}\u{2C7D}");
     assert_eq!(to_unicode_script("ABCS", true), "\u{1D2C}\u{1D2E}CS");
+  }
+
+  /// An exponent letter with no Unicode superscript glyph (`q`, `C`) is
+  /// flagged as a superscript so the UI raises it. Regression:
+  /// `Superscript["y", "q"]` read as the product `yq` in a control heading.
+  #[test]
+  fn unmappable_superscript_is_flagged() {
+    let raised = |t: &str| LabelRun {
+      superscript: true,
+      ..run(t, false)
+    };
+    for script in ["q", "C", "aq"] {
+      let sup = call("Superscript", vec![str_expr("y"), str_expr(script)]);
+      assert_eq!(runs(&sup), vec![run("y", false), raised(script)]);
+    }
+    // A mappable exponent keeps its glyph, and an operator mark its place.
+    let sup = call("Superscript", vec![str_expr("y"), str_expr("n")]);
+    assert_eq!(runs(&sup), vec![run("y", false), run("\u{207F}", false)]);
+    let star = call("Superscript", vec![str_expr("y"), str_expr("*")]);
+    assert_eq!(runs(&star), vec![run("y", false), run("*", false)]);
   }
 
   #[test]

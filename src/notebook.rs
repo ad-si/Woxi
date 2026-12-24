@@ -4740,9 +4740,10 @@ fn reconstruct_manipulate(box_dump: &str, keep_body: bool) -> Option<String> {
   let specs = specs.trim();
   let specs_inner = specs.strip_prefix('{')?.strip_suffix('}')?.trim();
   // The compiled `"Options" :> {…}` clause carries the widget-level caption
-  // (`FrameLabel -> …`) shown with the output and the Manipulate-level
+  // (`FrameLabel -> …`) shown with the output, the Manipulate-level
   // `ControlType -> …` (one type per control, `None` hiding the state
-  // variables buttons drive); those are the options the reconstruction
+  // variables buttons drive) and the side the controls sit on
+  // (`ControlPlacement -> …`); those are the options the reconstruction
   // keeps.
   let kept_options: Vec<String> = extract_arrow_value(box_dump, "Options")
     .map(clean)
@@ -4757,11 +4758,13 @@ fn reconstruct_manipulate(box_dump: &str, keep_body: bool) -> Option<String> {
           .into_iter()
           .map(|part| part.trim().to_string())
           .filter(|part| {
-            ["FrameLabel", "ControlType"].iter().any(|name| {
-              part
-                .strip_prefix(name)
-                .is_some_and(|r| r.trim_start().starts_with("->"))
-            })
+            ["FrameLabel", "ControlType", "ControlPlacement"]
+              .iter()
+              .any(|name| {
+                part
+                  .strip_prefix(name)
+                  .is_some_and(|r| r.trim_start().starts_with("->"))
+              })
           })
           .collect(),
       )
@@ -10568,6 +10571,22 @@ yf4GL4DwC5VA4w
       src,
       "Manipulate[n, Button[\"step\", n++], {n, 0, 0}, {log, Null}, \
        ControlType -> {None, None}]"
+    );
+  }
+
+  #[test]
+  fn test_reconstruct_manipulate_from_box_dump_keeps_control_placement() {
+    // Regression: the widget-level `ControlPlacement` was dropped, so a
+    // widget rebuilt from its dump drew controls meant for the left of the
+    // picture above it.
+    let dump = "DynamicModuleBox[{}, DynamicBox[Manipulate`ManipulateBoxes[\n\
+      1, StandardForm, \n\
+      \"Body\" :> $CellContext`n$$, \n\
+      \"Specifications\" :> {{$CellContext`n$$, 0, 1}}, \n\
+      \"Options\" :> {ControlPlacement -> Left}]]]";
+    assert_eq!(
+      reconstruct_manipulate_from_box_dump(dump).unwrap(),
+      "Manipulate[n, {n, 0, 1}, ControlPlacement -> Left]"
     );
   }
 

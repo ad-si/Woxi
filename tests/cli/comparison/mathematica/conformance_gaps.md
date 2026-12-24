@@ -8584,6 +8584,15 @@ cylinder (`{x, -3, 3}, {y, -2, 2}`) has 17 at its upstream edge. Its seeding
 algorithm is not recoverable from the output, so Woxi's default sits between
 the two, and `StreamPoints` settings keep Wolfram's proportions to it.
 
+### `StreamScale` arrowhead ratio (unverified)
+
+For `StreamScale -> {length, points, Scaled[r]}` Woxi sizes each arrowhead
+`r / 2` of its arrow. That factor is measured on stored Mathematica 14.3
+pictures of plots with `Scaled[0.9]` (heads 0.45 of the arrow), not checked
+against `wolframscript`. Where Wolfram picks shorter automatic segments (about
+half of Woxi's fixed 0.08 of the plot range), its heads keep their size and so
+take up a larger part of the arrow. The `points` element is ignored.
+
 ### `VectorPlot3D` lays its arrows out differently
 
 Woxi centers one arrow in each cell of an `n`×`n`×`n` grid
