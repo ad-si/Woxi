@@ -9689,6 +9689,38 @@ mod tests {
     assert!(exponent.italic, "{:?}", runs[1]);
   }
 
+  /// A popup choice labeled with a power of a subscripted variable whose
+  /// exponent is a spaced row (`\!\(\*SuperscriptBox[SubscriptBox[\(x\),
+  /// \(2\)], \(1 - a\)]\)`) raises the whole exponent like a one-letter one,
+  /// instead of spelling the box out as linear text (`x_2^(1 - a)`).
+  #[test]
+  fn popup_label_raises_spaced_exponent_of_subscripted_base() {
+    let code = r#"Manipulate[t, {{t, 1, "u"}, {
+        1 -> "\!\(\*SuperscriptBox[SubscriptBox[\(x\), \(1\)], \(a\)]\) \!\(\*SuperscriptBox[SubscriptBox[\(x\), \(2\)], \(1 - a\)]\)",
+        2 -> "\!\(\*SuperscriptBox[\(y\), \(n + 1\)]\)"},
+      ControlType -> PopupMenu}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let labels = state
+      .controls
+      .iter()
+      .find_map(|c| match c {
+        ControlState::Discrete { value_labels, .. } => {
+          Some(value_labels.clone())
+        }
+        _ => None,
+      })
+      .expect("popup control");
+    assert_eq!(
+      labels,
+      vec![
+        "x\u{2081}\u{1D43} x\u{2082}\u{00B9} \u{207B} \u{1D43}",
+        "y\u{207F} \u{207A} \u{00B9}"
+      ]
+    );
+  }
+
   /// A slider label typed as a subscripted `π` reads back as the symbol
   /// `Pi`; it must still be drawn as the glyph, not the word "Pi".
   #[test]
