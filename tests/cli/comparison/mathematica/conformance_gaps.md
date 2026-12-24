@@ -8730,6 +8730,12 @@ Still different:
   WL's is scaled (`{0.008, 0}`) and varies with the chart.
 - `PieChart` of several datasets keeps the plain pie's outer radius; WL's
   rings fill a little more of the frame.
+- `PieChart` ring labels (`Labeled[dataset, label, {{θ, r}, {ox, oy}}]`):
+  Woxi applies `{ox, oy}` as a `Text` offset in both directions. A stored
+  Demonstration output (Hill's apportionment) shows WL lifting the labels by
+  `oy` but keeping them centered on `θ` for `ox` from 0.15 to -1.8. Where WL
+  puts a ring label without a position (Woxi: centered in the ring at the
+  top) is unverified.
 - A log x axis (`Histogram[…, {"Log", n}]`) is labeled `0.05, 0.1, 0.5, …`
   where WL writes `0.010, 0.100, 1, 10`.
 - `DiscretePlot`: `ExtentSize`.

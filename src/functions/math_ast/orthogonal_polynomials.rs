@@ -1710,7 +1710,7 @@ fn legendre_q_derivative_terms(n: usize, m: usize, x: &Expr) -> Vec<Expr> {
     t = following;
   }
   let factorial: BigInt = (1..=n).map(BigInt::from).product();
-  let sign = |k: usize| if k % 2 == 0 { 1 } else { -1 };
+  let sign = |k: usize| if k.is_multiple_of(2) { 1 } else { -1 };
   let square = || pow2(x.clone(), Expr::Integer(2));
   let below = || minus2(Expr::Integer(1), square());
   let above = |k: usize| {
