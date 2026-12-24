@@ -18277,7 +18277,8 @@ mod tooltip_region_tests {
     state.reevaluate();
     assert_eq!(state.error, None);
     let regions = &state.tooltip_regions;
-    let circle: Vec<_> = regions.iter().filter(|r| r.text == "circle").collect();
+    let circle: Vec<_> =
+      regions.iter().filter(|r| r.text == "circle").collect();
     assert!(circle.len() > 5, "expected many regions, got {regions:?}");
     // Each stretch of the circle hugs the line.
     assert!(

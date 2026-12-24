@@ -148,7 +148,9 @@ fn strip_hover_wrappers(expr: &Expr) -> Expr {
 /// to curves when the slots line up with them one to one.
 fn curve_tooltip_labels(spec: &Expr, n: usize) -> Vec<Option<String>> {
   let label_of = |expr: &Expr| match expr {
-    Expr::FunctionCall { name, args } if name == "Tooltip" && args.len() >= 2 => {
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && args.len() >= 2 =>
+    {
       let text = crate::functions::graphics::tooltip_label_text(&args[1]);
       (!text.trim().is_empty()).then_some(text)
     }
