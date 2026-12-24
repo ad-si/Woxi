@@ -9576,7 +9576,7 @@ mod graphics {
           .lines()
           .filter(|l| {
             (l.starts_with("<line ") || l.starts_with("<polyline "))
-              && l.contains("stroke=\"rgb(64,64,64)\"")
+              && l.contains("stroke=\"rgb(0,0,0)\"")
           })
           .count()
       };
@@ -15997,15 +15997,12 @@ mod plot3d {
          First[RegionPlot3D[x^2 + y^2 + z^2 < 1, {x, -1, 1}, {y, -1, 1}, \
          {z, -1, 1}, Mesh -> None]]}, Boxed -> False]",
       );
-      assert!(!svg.contains("rgb(64,64,64)"), "voxel outlines drawn");
+      assert!(!svg.contains("rgb(0,0,0)"), "voxel outlines drawn");
       let meshed = export_svg(
         "Graphics3D[First[RegionPlot3D[x^2 + y^2 + z^2 < 1, {x, -1, 1}, \
          {y, -1, 1}, {z, -1, 1}, Mesh -> All]], Boxed -> False]",
       );
-      assert!(
-        meshed.contains("rgb(64,64,64)"),
-        "Mesh -> All lost outlines"
-      );
+      assert!(meshed.contains("rgb(0,0,0)"), "Mesh -> All lost outlines");
     }
 
     /// The extracted surface carries real data-space coordinates, so it can
@@ -16512,7 +16509,14 @@ mod plot3d {
       let svg = export_svg(
         "Graphics3D[{Red, RevolutionPlot3D[{Sin[t], Cos[t]}, {t, 0, Pi}, {z, 0, 1}][[1]]}, Boxed -> False]",
       );
-      assert!(!svg.contains("stroke=\"rgb(64,64,64)\""));
+      // The mesh curves are black too, but translucent.
+      assert!(
+        svg
+          .lines()
+          .filter(|l| l.contains("stroke=\"rgb(0,0,0)\""))
+          .all(|l| l.contains(" opacity=\"")),
+        "{svg}"
+      );
     }
 
     mod options {
@@ -18753,7 +18757,7 @@ mod plot3d {
       let svg = export_svg(
         "Graphics3D[Polygon[{{0,0,0}, {1,0,0}, {0,1,0}}], Boxed -> False]",
       );
-      assert!(svg.contains("stroke=\"rgb(64,64,64)\""), "{svg}");
+      assert!(svg.contains("stroke=\"rgb(0,0,0)\""), "{svg}");
       assert_eq!(svg.lines().filter(|l| l.starts_with("<line ")).count(), 0);
     }
 
@@ -19107,7 +19111,7 @@ mod plot3d {
         "an outline stays opaque around a transparent face: {outlines:?}"
       );
       // Without an edge color a cylinder still has its rims outlined in
-      // the default edge gray (as wolframscript draws them), but none of
+      // the default edge black (as wolframscript draws them), but none of
       // its facet cuts.
       let plain = export_svg(
         "Graphics3D[Cylinder[{{0,0,0},{0,0,0.001}}, 0.5], Boxed -> False]",
@@ -19115,7 +19119,7 @@ mod plot3d {
       let rims: Vec<&str> =
         plain.lines().filter(|l| l.starts_with("<line ")).collect();
       assert!(!rims.is_empty() && rims.len() <= 100, "{rims:?}");
-      assert!(rims.iter().all(|l| l.contains("stroke=\"rgb(64,64,64)\"")));
+      assert!(rims.iter().all(|l| l.contains("stroke=\"rgb(0,0,0)\"")));
       // `EdgeForm[]` turns the rims off.
       let bare = export_svg(
         "Graphics3D[{EdgeForm[], Cylinder[{{0,0,0},{0,0,0.001}}, 0.5]}, \
@@ -19343,10 +19347,10 @@ mod plot3d {
         // transparency has to be a `fill-opacity` rather than a blanket
         // `opacity`.
         let outlined = svg.lines().any(|l| {
-          l.starts_with("<line ") && l.contains("stroke=\"rgb(64,64,64)\"")
+          l.starts_with("<line ") && l.contains("stroke=\"rgb(0,0,0)\"")
         }) || svg.lines().any(|l| {
           l.starts_with("<polygon")
-            && l.contains("stroke=\"rgb(64,64,64)\"")
+            && l.contains("stroke=\"rgb(0,0,0)\"")
             && l.contains("fill-opacity=\"0\"")
         });
         assert!(outlined, "the outline must survive the face: {svg}");
@@ -19643,7 +19647,7 @@ mod plot3d {
       let svg = export_svg(&format!("Graphics3D[{star}, Boxed -> False]"));
       assert_eq!(svg.matches("<polygon").count(), 5, "{svg}");
       // Each tip is outlined all around, by its own stroke.
-      assert_eq!(svg.matches("stroke=\"rgb(64,64,64)\"").count(), 5, "{svg}");
+      assert_eq!(svg.matches("stroke=\"rgb(0,0,0)\"").count(), 5, "{svg}");
       assert_eq!(svg.matches("<line").count(), 0, "{svg}");
       // A bow tie is its two lobes. Its lobes cancel out, so it has no
       // net area (a zero Newell normal), yet it is no convex quad: a fan
@@ -49969,7 +49973,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       ] {
         let svg = export_svg(code);
         assert!(
-          !svg.contains("stroke=\"rgb(64,64,64)\""),
+          !svg.contains("stroke=\"rgb(0,0,0)\""),
           "{code} must not stroke its facet edges"
         );
       }
@@ -49979,7 +49983,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         let svg = export_svg(code);
         assert!(
           !svg.lines().any(|l| l.starts_with("<polygon")
-            && l.contains("stroke=\"rgb(64,64,64)\"")),
+            && l.contains("stroke=\"rgb(0,0,0)\"")),
           "{code} must not stroke its facet edges"
         );
       }
@@ -49997,18 +50001,18 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "Graphics3D[{{EdgeForm[], {square}}}, Boxed -> False]"
       ));
       assert!(
-        outlined.contains("stroke=\"rgb(64,64,64)\""),
+        outlined.contains("stroke=\"rgb(0,0,0)\""),
         "a face is outlined by default: {outlined}"
       );
       assert!(
-        !bare.contains("stroke=\"rgb(64,64,64)\""),
+        !bare.contains("stroke=\"rgb(0,0,0)\""),
         "EdgeForm[] asks for no outline: {bare}"
       );
       // `EdgeForm[None]` says the same thing.
       let none = export_svg(&format!(
         "Graphics3D[{{EdgeForm[None], {square}}}, Boxed -> False]"
       ));
-      assert!(!none.contains("stroke=\"rgb(64,64,64)\""), "{none}");
+      assert!(!none.contains("stroke=\"rgb(0,0,0)\""), "{none}");
     }
 
     // A fan from the first corner only covers a convex polygon. On a
@@ -50090,18 +50094,18 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(fills.len(), 1, "the fan is lit as one face: {svg}");
     }
 
-    // Wolfram outlines a flat face in a solid `GrayLevel[0.25]` one pixel
-    // wide (measured against wolframscript at 2x: a 2-pixel run of
-    // rgb(64, 64, 64)). Woxi drew it at 9% black, which was all but
-    // invisible — the panels of a solar array read as one blob.
+    // Wolfram outlines a flat face in a solid black hairline. Exported at
+    // 2x on white it reads as a 2-pixel run of rgb(64, 64, 64), which is
+    // black covering three quarters of each pixel: the saved snapshots of
+    // front-end output have pure black at the core of the same lines.
     #[test]
-    fn a_face_outline_is_wolframs_gray() {
+    fn a_face_outline_is_a_black_hairline() {
       let svg = export_svg(
         "Graphics3D[Polygon[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}],          Boxed -> False]",
       );
       assert!(
-        svg.contains("stroke=\"rgb(64,64,64)\" stroke-width=\"1\""),
-        "the outline is solid gray, a pixel wide: {svg}"
+        svg.contains("stroke=\"rgb(0,0,0)\" stroke-width=\"0.5\""),
+        "the outline is a solid black hairline: {svg}"
       );
     }
 
@@ -50172,7 +50176,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       ] {
         let svg = export_svg(code);
         assert!(
-          svg.contains("stroke=\"rgb(64,64,64)\""),
+          svg.contains("stroke=\"rgb(0,0,0)\""),
           "{code} must outline its faces"
         );
       }
@@ -50262,7 +50266,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "Graphics3D[{Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}], \
          Red, Arrow[{{0, 0, 0}, {1, 0, 0}}]}]",
       );
-      let outline = on_rim.rfind("rgb(64,64,64)").expect("face outline");
+      let outline = on_rim.rfind("rgb(0,0,0)").expect("face outline");
       let arrow = on_rim.find("rgb(255,0,0)").expect("arrow drawn");
       assert!(outline < arrow, "{on_rim}");
     }
@@ -50422,7 +50426,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         let svg = export_svg(&format!("Graphics3D[{prim}, Boxed -> False]"));
         let edges: Vec<&str> = svg
           .split('<')
-          .filter(|e| e.starts_with("line ") && e.contains("rgb(64,64,64)"))
+          .filter(|e| e.starts_with("line ") && e.contains("rgb(0,0,0)"))
           .collect();
         assert!(!edges.is_empty(), "no rim edges drawn for {prim}");
         for edge in edges {
@@ -50470,7 +50474,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
             })
             .collect();
           faces.push((i, pts));
-        } else if el.starts_with("line ") && el.contains("rgb(64,64,64)") {
+        } else if el.starts_with("line ") && el.contains("rgb(0,0,0)") {
           outlines.push((
             i,
             (attr(el, "x1"), attr(el, "y1")),
@@ -82746,7 +82750,7 @@ fn graphics3d_edge_form_directive_sets_outline_color_and_width() {
     ),
     (
       "EdgeForm[White]",
-      "stroke=\"rgb(255,255,255)\" stroke-width=\"1\"",
+      "stroke=\"rgb(255,255,255)\" stroke-width=\"0.5\"",
     ),
   ] {
     let svg = export_svg(&format!("Graphics3D[{{{edge}, Blue, Cube[]}}]"));
