@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- Woxi Studio shows the choices of a `PopupMenu` over images as thumbnails
+    and selects the one that was picked; every entry used to read `-Image-`
+    and pick the first image.
+- A two-parameter `ParametricPlot` evaluates its `ColorFunction` once per
+    vertex instead of up to four times, which makes slow ones up to about
+    2.5 times faster.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
