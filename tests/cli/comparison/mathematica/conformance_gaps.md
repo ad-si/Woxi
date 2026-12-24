@@ -15965,8 +15965,29 @@ The values agree numerically; wolframscript writes them in another form:
   `Pi/(2*(Sqrt[a] + a))`, and an `ArcTanh` of an imaginary argument is an
   `ArcTan` (`Integrate[1/(a + Cos[x]), {x, 0, 1}, Assumptions -> a > 1]`).
 
+- `Integrate[Log[x]/(1 + x^3), {x, 0, 1}]` and other denominators with complex
+  roots are `PolyLog`s at powers of `-1`, in Woxi `Zeta[2, p/q]`;
+  `Integrate[Log[x]^2/(1 + x^2), {x, 0, 1}]` is
+  `I*(PolyLog[3, -I] - PolyLog[3, I])`, in Woxi `Pi^3/16`.
+- `Integrate[Sqrt[1 - x^4], {x, 0, 1}]` is `(2*EllipticK[-1])/3`, in Woxi a
+  quotient of `Gamma`s, and `Integrate[Cot[x]^(1/4), {x, 0, Pi/2}]` is
+  `Sqrt[1 - 1/Sqrt[2]]*Pi`, in Woxi `(Pi*Sec[Pi/8])/2`.
+- `Integrate[Sqrt[x]/(E^x + 1), {x, 0, Infinity}]` is
+  `-1/4*((-2 + Sqrt[2])*Sqrt[Pi]*Zeta[3/2])`.
+- `Integrate[Log[1 + x]/x^2, {x, 1, Infinity}]` is `Log[4]`, in Woxi
+  `2*Log[2]`; `Integrate[x Log[1 + x], {x, 0, 1}]` is `1/4`, where Woxi leaves
+  the logarithms uncanceled.
+
 Unevaluated in Woxi:
 
+- Logarithms of waves up to `Pi/4` or times powers of `x`
+  (`Integrate[Log[Tan[x]], {x, 0, Pi/4}]`), and powers of `x` over waves
+  (`Integrate[x/Sin[x], {x, 0, Pi/2}]`).
+- `Integrate[ArcSin[x]/x, {x, 0, 1}]`, `Integrate[ArcTan[x]^2, {x, 0, 1}]`,
+  `Integrate[Log[1 + x]/(1 + x^2), {x, 0, 1}]` and
+  `Integrate[Log[1 + x^2]/(1 + x^2), {x, 0, Infinity}]`.
+- `AiryAi`, `Gamma[0, x]`, `Erfc[x]^2` and products of Bessel functions over
+  the half-line.
 - `Integrate[Cos[x]/(1 + x^6), {x, -Infinity, Infinity}]` (the roots are nested
   radicals), `Integrate[1/(1 + Sin[x]^4), {x, 0, 2 Pi}]` and
   `Integrate[Sin[x]/(1 + x^2), {x, 0, Infinity}]` (exponential integrals).

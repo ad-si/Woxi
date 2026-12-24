@@ -38,6 +38,9 @@ pub(super) fn eval(e: &Expr) -> Option<Expr> {
 }
 
 pub(super) fn by(head: &str, e: Expr) -> Option<Expr> {
+  if head == "Factor" {
+    return crate::functions::polynomial_ast::factored(&e).ok();
+  }
   eval(&call1(head, e))
 }
 
@@ -1415,7 +1418,7 @@ fn digamma_sum(f: &Expr, var: &str, min: i128) -> Option<Expr> {
 
 /// `PolyGamma[0, p/q]` for `p/q > 0`, by Gauss' digamma theorem where the
 /// sines and cosines are square roots.
-pub(super) fn digamma_at(p: i128, q: i128) -> Option<Expr> {
+pub(crate) fn digamma_at(p: i128, q: i128) -> Option<Expr> {
   if p <= 0 {
     return None;
   }

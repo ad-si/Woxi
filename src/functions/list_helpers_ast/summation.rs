@@ -3446,7 +3446,7 @@ fn try_binomial_theorem_sum(
   }
   let mut inner = sum_ev(plus(terms));
   if degree > 0 {
-    inner = sum_ev(call1("Factor", inner));
+    inner = sum_factored(inner);
   }
   let power = pow2(total, plus2(n, Expr::Integer(-(degree as i128))));
   let mut result = times(vec![inner, power]);
@@ -4509,6 +4509,10 @@ fn sum_ev(e: Expr) -> Expr {
   crate::evaluator::evaluate_expr_to_expr(&e).unwrap_or(e)
 }
 
+fn sum_factored(e: Expr) -> Expr {
+  crate::functions::polynomial_ast::factored(&e).unwrap_or(e)
+}
+
 fn split_summand(body: &Expr, var_name: &str) -> Option<SummandFactors> {
   use crate::functions::calculus_ast::is_constant_wrt;
   fn collect(e: &Expr, inverted: bool, out: &mut Vec<Expr>) {
@@ -4737,10 +4741,7 @@ fn exponential_series(body: &Expr, var_name: &str, min: i128) -> Option<Expr> {
     return Some(sum_ev(times(vec![constant, power(-j), series])));
   }
   let inner = sum_ev(times(vec![power(-j), plus(vec![series, head])]));
-  Some(sum_ev(times(vec![
-    constant,
-    sum_ev(call1("Factor", inner)),
-  ])))
+  Some(sum_ev(times(vec![constant, sum_factored(inner)])))
 }
 
 /// Sum[c P(k) r^k, {k, min, Infinity}] for a polynomial P of positive
@@ -4787,7 +4788,7 @@ fn polynomial_geometric_series(
         name,
         &pow2(Expr::Identifier(name.into()), Expr::Integer(-1)),
       );
-      let flipped = sum_ev(call1("Factor", sum_ev(flipped)));
+      let flipped = sum_factored(flipped);
       crate::syntax::substitute_variable(&flipped, name, &inverse)
     }
     None => crate::syntax::substitute_variable(&closed, name, &ratio),

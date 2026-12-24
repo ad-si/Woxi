@@ -1076,6 +1076,15 @@ fn definite_integral(
     };
   }
   let kernel_first = infinite || !symbols.is_empty();
+  // (`1/Log[x]` is an exponential integral that hides that the poles of a
+  // sum cancel.)
+  if !infinite
+    && crate::functions::definite_series::divides_by_logarithm(&args[0], var)
+    && let Some(result) =
+      crate::functions::definite_series::series_integral(&args[0], var, lo, hi)
+  {
+    return Ok(result);
+  }
   if is_exponential_times_wave(&args[0], var)
     && !infinite
     && let Some(primitive) = exponential_primitive(&args[0], var)
@@ -1087,8 +1096,14 @@ fn definite_integral(
   if kernel_first && let Some(result) = by_kernel() {
     return Ok(result);
   }
-  let by_waves =
-    || crate::functions::definite_waves::wave_integral(&args[0], var, lo, hi);
+  let by_waves = || {
+    crate::functions::definite_waves::wave_integral(&args[0], var, lo, hi)
+      .or_else(|| {
+        crate::functions::definite_series::series_integral(
+          &args[0], var, lo, hi,
+        )
+      })
+  };
   if kernel_first && let Some(result) = by_waves() {
     return Ok(result);
   }
@@ -1252,7 +1267,8 @@ fn definite_by_antiderivative(
     let has_value = |bound: &Expr, value: &Expr| {
       is_infinity(bound)
         || is_negative_infinity(bound)
-        || bound_to_f64(bound).is_some()
+        || (bound_to_f64(bound).is_some()
+          && !matches!(value, Expr::Identifier(s) if s == "Indeterminate"))
         || !is_nonfinite_result(value)
     };
     let symbolic = bound_to_f64(lo).is_none() || bound_to_f64(hi).is_none();
@@ -1275,6 +1291,12 @@ fn definite_by_antiderivative(
         Ok((at_end(hi, lo)?, at_end(lo, hi)?))
       })?
     } else {
+      let quiet = crate::quietly(|| -> Result<_, InterpreterError> {
+        Ok((at_end(hi, lo)?, at_end(lo, hi)?))
+      })?;
+      if !has_value(lo, &quiet.1) || !has_value(hi, &quiet.0) {
+        return Ok(unevaluated("Integrate", args));
+      }
       (at_end(hi, lo)?, at_end(lo, hi)?)
     };
     // An antiderivative without a value at a symbolic bound does not settle
@@ -1326,6 +1348,13 @@ fn definite_by_antiderivative(
       emit_idiv(&args[0], lo, hi);
       return Ok(unevaluated("Integrate", args));
     }
+    if symbols.is_empty()
+      && ["ArcTan", "ArcSin", "ArcCos"]
+        .iter()
+        .any(|h| expr_contains_head(&antideriv, h))
+    {
+      return Ok(over_one_denominator(result));
+    }
     if !symbols.is_empty() && has_infinite_bound {
       let mut seen = std::collections::BTreeSet::new();
       conditions.retain(|c| seen.insert(expr_to_string(c)));
@@ -1338,6 +1367,34 @@ fn definite_by_antiderivative(
   }
 
   Ok(unevaluated("Integrate", args))
+}
+
+/// An exact number over one denominator, `n Log[m]` as `Log[m^n]`, where that
+/// is no longer than `value` (`-2 + Pi^2/4` is `(-8 + Pi^2)/4`).
+fn over_one_denominator(value: Expr) -> Expr {
+  if crate::syntax::contains_inexact(&value)
+    || crate::functions::assumed_sign::mentions_imaginary_unit(&value)
+    || !crate::functions::predicate_ast::is_numeric_q(&value)
+  {
+    return value;
+  }
+  let by = |head: &str, e: Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(head, e))
+  };
+  let size = |e: &Expr| match by("LeafCount", e.clone()) {
+    Ok(Expr::Integer(n)) => n,
+    _ => i128::MAX,
+  };
+  let candidate = crate::quietly(|| {
+    let together = by("Together", by("Expand", value.clone())?)?;
+    Ok::<_, InterpreterError>(
+      crate::functions::polynomial_ast::merge_integer_logarithms(&together),
+    )
+  });
+  match candidate {
+    Ok(c) if size(&c) <= size(&value) => c,
+    _ => value,
+  }
 }
 
 /// `Integrate[f, spec1, …, specN]` for at least two variables: the last one
@@ -21268,10 +21325,14 @@ fn limit_strategies(
   }
 
   // Numerical approach for one-sided or two-sided limits
+  // (The value of an exact expression is not replaced by a machine number.)
+  let exact = !crate::syntax::contains_inexact(&args[0]);
+  let usable = |value: &Expr| !(exact && matches!(value, Expr::Real(_)));
   match direction {
     LimitDirection::FromAbove | LimitDirection::FromBelow => {
       if let Some(result) =
         numerical_one_sided_limit(&args[0], &var_name, &point, direction)
+          .filter(usable)
       {
         return Ok(result);
       }
@@ -21363,7 +21424,7 @@ fn limit_strategies(
         }
       }
       if let Some(result) =
-        numerical_two_sided_limit(&args[0], &var_name, &point)
+        numerical_two_sided_limit(&args[0], &var_name, &point).filter(usable)
       {
         return Ok(result);
       }
