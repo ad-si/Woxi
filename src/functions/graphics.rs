@@ -90916,7 +90916,7 @@ mod manipulate_traditional_form_choice_svg_tests {
 
   /// A `Row` of words around a `TraditionalForm[…]` formula whose exponent
   /// has no Unicode superscripts is typeset with the exponent raised, not
-  /// written out as `r^(m + n)`; a formula one line of text writes
+  /// written out as `r^(A + B)`; a formula one line of text writes
   /// faithfully stays text.
   #[test]
   fn row_labels_with_a_compound_exponent_render_as_svg_icons() {
@@ -90926,7 +90926,7 @@ mod manipulate_traditional_form_choice_svg_tests {
       ..
     } = discrete_control(
       "Manipulate[g, {{g, 1}, \
-       {1 -> Row[{TraditionalForm[HoldForm[r^(m + n)]], \" (chart)\"}], \
+       {1 -> Row[{TraditionalForm[HoldForm[r^(A + B)]], \" (chart)\"}], \
         2 -> Row[{TraditionalForm[HoldForm[m + n]], \" (chart)\"}]}}]",
     )
     else {
