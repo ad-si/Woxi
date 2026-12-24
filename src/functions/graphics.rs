@@ -51193,7 +51193,17 @@ fn with_cell_image_size_shaped(
     };
     let scaled = args.iter().find_map(|a| match a {
       Expr::Rule { replacement, .. } if is_size_rule(a) => {
-        match replacement.as_ref() {
+        // A plot holds its options, so a size computed in place
+        // (`ImageSize -> 2 {100, 50}`, or a variable holding the size)
+        // arrives unevaluated; evaluate it so it is recognized like the
+        // literal `{200, 100}` it stands for.
+        let evaluated = match replacement.as_ref() {
+          Expr::BinaryOp { .. }
+          | Expr::FunctionCall { .. }
+          | Expr::Identifier(_) => evaluate_expr_to_expr(replacement).ok(),
+          _ => None,
+        };
+        match evaluated.as_ref().unwrap_or(replacement.as_ref()) {
           // A 3D picture with an automatic `AspectRatio` draws its
           // projected content inside the fixed `{w, h}` box; a layout cell
           // takes the shape of that content, not of the box (a tall
@@ -52470,6 +52480,27 @@ fn render_items_at_size(
   render_items_at_widths(items, &widths, per_cell_h, golden_cells)
 }
 
+/// A finished plot's data set to be drawn again at `size`. The plot's own
+/// `ImageSize` option goes with it, since it would otherwise win over the
+/// cell size (`p = Plot[…, ImageSize -> {200, 100}]` in a grid is drawn as
+/// large as its neighbors, not at its standalone 200 points).
+fn plot_source_resized(
+  source: &crate::syntax::PlotSource,
+  size: (u32, u32),
+) -> crate::syntax::PlotSource {
+  let options = source
+    .options
+    .iter()
+    .filter(|o| !matches!(option_name_value(o), Some(("ImageSize", _))))
+    .cloned()
+    .collect();
+  crate::syntax::PlotSource {
+    image_size: size,
+    options,
+    ..source.clone()
+  }
+}
+
 /// Like `render_items_at_size`, with the width each item is drawn at
 /// (`widths[i]` for `items[i]`, a span marker's being the width it
 /// stands for).
@@ -52513,10 +52544,10 @@ fn render_items_at_widths(
         },
       ) = (per_cell_h, &target)
       {
-        let resized = crate::syntax::PlotSource {
-          image_size: (widths[item_idx].max(1) as u32, h.max(1) as u32),
-          ..source.as_ref().clone()
-        };
+        let resized = plot_source_resized(
+          source,
+          (widths[item_idx].max(1) as u32, h.max(1) as u32),
+        );
         return crate::functions::plot::render_merged_plot_source(&resized)
           .ok()
           .map(|svg| transparent_layout_cell(&target, svg));
@@ -52539,10 +52570,7 @@ fn render_items_at_widths(
         let (w0, h0) = source.image_size;
         let w = widths[item_idx].max(1) as u32;
         let h = ((w as f64 * h0 as f64 / w0 as f64).round() as u32).max(1);
-        let resized = crate::syntax::PlotSource {
-          image_size: (w, h),
-          ..source.as_ref().clone()
-        };
+        let resized = plot_source_resized(source, (w, h));
         if let Ok(svg) =
           crate::functions::plot::render_merged_plot_source(&resized)
         {
