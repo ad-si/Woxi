@@ -4084,11 +4084,8 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   // Check for "BusinessDay" mode
-  let is_business = if args.len() == 3 {
-    matches!(&args[2], Expr::String(s) if s == "BusinessDay")
-  } else {
-    false
-  };
+  let is_business = args.len() == 3
+    && matches!(&args[2], Expr::String(s) if s == "BusinessDay");
 
   let (ny, nm, nd) = if is_business {
     // Add business days (skip weekends)

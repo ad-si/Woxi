@@ -12844,7 +12844,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           } else {
             text
           };
-          let op = op.map(&fmt);
+          let op = op.map(fmt);
           return match (prefix, op) {
             (true, Some(op)) => format!("{op}{operand_text}"),
             (true, None) => format!("{head}@ {operand_text}"),

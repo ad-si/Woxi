@@ -1523,23 +1523,16 @@ fn validate_distribution_params(name: &str, args: &[Expr]) -> bool {
       if args.is_empty() {
         return true;
       }
-      if args.len() == 1 {
-        if let Expr::List(bounds) = &args[0]
-          && bounds.len() == 2
-        {
-          // Check a < b
-          match (&bounds[0], &bounds[1]) {
-            (Expr::Integer(a), Expr::Integer(b)) => a < b,
-            (Expr::Real(a), Expr::Real(b)) => a < b,
-            (Expr::Integer(a), Expr::Real(b)) => (*a as f64) < *b,
-            (Expr::Real(a), Expr::Integer(b)) => *a < (*b as f64),
-            _ => false,
-          }
-        } else {
-          false
-        }
-      } else {
-        false
+      let [Expr::List(bounds)] = args else {
+        return false;
+      };
+      // Check a < b
+      match &bounds[..] {
+        [Expr::Integer(a), Expr::Integer(b)] => a < b,
+        [Expr::Real(a), Expr::Real(b)] => a < b,
+        [Expr::Integer(a), Expr::Real(b)] => (*a as f64) < *b,
+        [Expr::Real(a), Expr::Integer(b)] => *a < (*b as f64),
+        _ => false,
       }
     }
     "GeometricDistribution" => {

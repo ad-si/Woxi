@@ -257,25 +257,6 @@ fn reduce_xor_operands(args: &[Expr]) -> (Vec<Expr>, bool) {
   (remaining, true_count % 2 == 1)
 }
 
-#[cfg(test)]
-mod xor_reduction_tests {
-  use super::*;
-
-  #[test]
-  fn duplicate_cancellation_preserves_true_parity() {
-    for true_count in 0..6 {
-      for copies in 0..6 {
-        let mut args = vec![Expr::Identifier("a".into()); copies];
-        args.extend(vec![bool_expr(true); true_count]);
-        args.push(bool_expr(false));
-        let (remaining, odd) = reduce_xor_operands(&args);
-        assert_eq!(remaining.len(), copies % 2);
-        assert_eq!(odd, true_count % 2 == 1);
-      }
-    }
-  }
-}
-
 pub fn xor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Xor[] = False (empty XOR is the identity element)
   if args.is_empty() {
@@ -6058,4 +6039,23 @@ pub fn conjunction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 pub fn disjunction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   boolean_quantifier("Disjunction", args, false)
+}
+
+#[cfg(test)]
+mod xor_reduction_tests {
+  use super::*;
+
+  #[test]
+  fn duplicate_cancellation_preserves_true_parity() {
+    for true_count in 0..6 {
+      for copies in 0..6 {
+        let mut args = vec![Expr::Identifier("a".into()); copies];
+        args.extend(vec![bool_expr(true); true_count]);
+        args.push(bool_expr(false));
+        let (remaining, odd) = reduce_xor_operands(&args);
+        assert_eq!(remaining.len(), copies % 2);
+        assert_eq!(odd, true_count % 2 == 1);
+      }
+    }
+  }
 }
