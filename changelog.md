@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- Graphics stored in a notebook show their text labels (`PlotLabel`,
+    `AxesLabel`, `FrameLabel`, tick labels) without quote marks or the
+    `FormBox` they are saved in.
+- A `FrameLabel` moves closer to the tick labels when `ImagePadding` is
+    slightly too tight for it, instead of being cut off.
+- `Integrate` no longer repeats changes of variable that already failed,
+    which halves the time some integrals without a closed form take.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

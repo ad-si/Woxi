@@ -25109,8 +25109,20 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::functions::plot_padding::markup_font_size(label).unwrap_or(flf)
     };
     let pitch_of = |label: &str| line_pitch(size_of(label));
-    let room =
-      |edge: usize| decorations.frame_tick_room(edge, 0.0) + FRAME_LABEL_GAP;
+    // An `ImagePadding` slightly too tight for that gap closes it as far as
+    // the caption needs to stay whole inside the padding.
+    let room = |edge: usize| {
+      let room = decorations.frame_tick_room(edge, 0.0) + FRAME_LABEL_GAP;
+      let excess = image_padding.map_or(0.0, |[left, right, bottom, top]| {
+        room + decorations.frame_labels[edge].unwrap_or(0.0)
+          - [bottom, left, top, right][edge]
+      });
+      if (0.0..=FRAME_LABEL_GAP).contains(&excess) {
+        room - excess
+      } else {
+        room
+      }
+    };
     // A stacked-fraction caption is a picture, centered on its edge at
     // its own height (padded for by `frame_labels` above).
     let picture_h = |s: &str| axes_label_picture_size(s).map(|(_, h)| h);

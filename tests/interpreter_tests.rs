@@ -8485,6 +8485,39 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn frame_labels_stay_whole_inside_a_tight_image_padding() {
+    // The gap between a frame's tick labels and its `FrameLabel` closes when
+    // `ImagePadding` leaves slightly too little room for it; an ample
+    // padding keeps the gap.
+    // Distance of the left and bottom label's baseline from the frame.
+    let baselines = |left: f64, bottom: f64| {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Graphics[{{Line[{{{{0, 0}}, {{360, 100}}}}]}}, \
+         Frame -> True, FrameLabel -> {{\"bottom\", \"left\"}}, \
+         AspectRatio -> 1/2, ImageSize -> 300, \
+         ImagePadding -> {{{{{left}, 5}}, {{{bottom}, 5}}}}], \"SVG\"]"
+      ))
+      .unwrap();
+      let attr = |label: &str, name: &str| -> f64 {
+        let end = format!(">{label}</text>");
+        let line = svg.lines().find(|l| l.ends_with(&end)).unwrap();
+        let (_, value) = line.split_once(&format!(" {name}=\"")).unwrap();
+        value.split('"').next().unwrap().parse().unwrap()
+      };
+      let frame_height = (300.0 - left - 5.0) / 2.0;
+      (-attr("left", "x"), attr("bottom", "y") - frame_height)
+    };
+    let (ample_left, ample_bottom) = baselines(80.0, 80.0);
+    let (tight_left, tight_bottom) = baselines(34.0, 30.0);
+    // At 10 pt the glyphs rise about 9 pt above the baseline and reach about
+    // 2 pt below it.
+    assert!(ample_left + 9.0 > 34.0 && ample_bottom + 2.0 > 30.0);
+    assert!(tight_left + 9.0 <= 34.0, "{tight_left}");
+    assert!(tight_bottom + 2.0 <= 30.0, "{tight_bottom}");
+  }
+
+  #[test]
   fn test_axes_label_shrinks_to_fit_image_padding() {
     // An x `AxesLabel` sits right of the axis; when `ImagePadding` leaves
     // less room than the label needs it must shrink instead of running
