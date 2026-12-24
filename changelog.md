@@ -5,6 +5,44 @@
 - An `Arrow` along a finely sampled curve points its end heads along the
     chord to where the head's base meets the path, as Wolfram does, so a
     tiny loop at a cusp no longer turns a head around.
+- `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
+    or `k Sin[x]` over any range of whole quarter periods, and states when
+    they need a real `k`. (#4289)
+- `BesselJ`, `BesselY`, `BesselI`, `BesselK`, `HankelH1`, `HankelH2` and
+    their spherical variants evaluate for complex orders. They evaluate at
+    arbitrary precision for complex orders and arguments, are accurate for
+    arguments of any size, and give a big number past the machine range
+    (`BesselY[2, 3000. I]`). (#4295)
+- `LegendreP[ν, x]` and `LegendreQ[ν, x]` evaluate for a complex degree and
+    at arbitrary precision, and `LegendreQ` is accurate for large
+    non-integer degrees. (#4296)
+- `LegendreQ[n, m, x]` evaluates at integer orders, where it used to be
+    `Indeterminate`: with an inexact argument to a number, for integer
+    degrees otherwise to the closed form. The function types 2 and 3
+    (`LegendreQ[n, m, 3, x]`, also of `LegendreP`) evaluate for inexact
+    arguments. (#4286)
+- `LegendreP[ν, m, x]` evaluates at positive integer orders `m` with a
+    non-integer degree, where it used to be `Indeterminate`, at arbitrary
+    precision, and at `x = ±1`. (#4297)
+- `Hypergeometric2F1` is accurate for large parameters and everywhere in
+    the complex plane, evaluates at arbitrary precision
+    (`N[Hypergeometric2F1[1/3, 1/2, 3/2, 5], 20]`), and keeps the imaginary
+    part of its values past `z = 1`. `LegendreP` and the other functions
+    built on it gain the same accuracy. (#4287)
+- `NDSolve` honors `PrecisionGoal` and `AccuracyGoal` below its default
+    error, and `WorkingPrecision`: initial value problems with elementary
+    right-hand sides are solved in arbitrary precision. Unusable values of
+    these options are reported. (#4223)
+- `Series` expands `BesselJ`, `BesselY`, `BesselI` and `BesselK` at
+    `Infinity`, also in sums and in products with powers and exponentials.
+    Sums of oscillating or exponential terms (`Sin[x] + Cos[x]`,
+    `BesselJ[3/2, x]`) are expanded term by term there, where they used to
+    have wrong `Interval[…]` coefficients. (#4234)
+- `ExpIntegralE`, the incomplete `Gamma[a, z]` and `GammaRegularized`
+    evaluate at complex arguments and orders, at machine and at arbitrary
+    precision (`ExpIntegralE[1, 0.5 + 0.2 I]`, `N[Gamma[1/3, 2 + I], 25]`),
+    where they used to stay unevaluated. `ExpIntegralE[1, -1000.]` is a big
+    number, not `-Infinity`. (#4233)
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

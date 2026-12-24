@@ -896,6 +896,14 @@ pub fn dispatch_calculus_functions(
     "Convolve" if args.len() >= 4 => {
       return Some(crate::functions::convolve_ast::convolve_ast(args));
     }
+    "FourierSeries" | "FourierTrigSeries" | "FourierSinSeries"
+    | "FourierCosSeries"
+      if args.len() >= 3 =>
+    {
+      return Some(crate::functions::fourier_series::fourier_series_ast(
+        name, args,
+      ));
+    }
     "FourierCoefficient" if args.len() == 3 => {
       return Some(crate::functions::ztransform_ast::fourier_coefficient_ast(
         args,
@@ -1442,14 +1450,13 @@ fn laplace_from_start(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
   let rest = eval(&times(rest));
   let t0 = match start {
     Some(t0) => {
-      if crate::functions::assumed_sign::AssumedSigns::active().sign(&t0)? == 1
-      {
-        t0
-      } else {
+      let signs = crate::functions::assumed_sign::AssumedSigns::active();
+      if signs.sign(&t0)? != 1 {
         // The step is on from the beginning.
         let whole = laplace_transform(&rest, &id_expr(t), s).ok()?;
         return (!mentions_head(&whole, "LaplaceTransform")).then_some(whole);
       }
+      t0
     }
     None => Expr::Integer(0),
   };

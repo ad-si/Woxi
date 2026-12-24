@@ -4301,237 +4301,6 @@ pub fn expr_to_bigfloat(
 /// `z^w` for complex arbitrary-precision `z` and `w`. An integer exponent
 /// multiplies out exactly (a negative one through the reciprocal); any other
 /// is `exp(w log z)` on the principal branch, `log z = ln|z| + i arg z`.
-/// `BesselJ[ν, z]` (`is_j`) or `BesselI[ν, z]` for a real order and a
-/// complex (or negative real) argument, as `(re, im)`, from the ascending
-/// series `(z/2)^ν Σ (∓z²/4)^m / (m! Γ(m + ν + 1))` on the principal branch
-/// of `(z/2)^ν`. The terms grow to about `e^|z|` before they shrink, so the
-/// sum carries that many guard bits on top of the requested precision.
-fn complex_bessel_ji_bigfloat(
-  is_j: bool,
-  nu: &astro_float::BigFloat,
-  (zr, zi): (astro_float::BigFloat, astro_float::BigFloat),
-  bits: usize,
-  rm: astro_float::RoundingMode,
-  cc: &mut astro_float::Consts,
-) -> Result<(astro_float::BigFloat, astro_float::BigFloat), InterpreterError> {
-  use astro_float::BigFloat;
-  let fail = || {
-    InterpreterError::EvaluationError(
-      "N: cannot evaluate a Bessel function to complex arbitrary precision"
-        .into(),
-    )
-  };
-  let nu_f = bigfloat_to_f64_approx(nu).ok_or_else(fail)?;
-  // Integer orders reduce to non-negative ones: J_{−n} = (−1)^n J_n and
-  // I_{−n} = I_n (Γ(m + ν + 1) has poles there otherwise).
-  // Integrality is read off the BigFloat itself: an order a tiny ε away
-  // from an integer rounds to it as an f64.
-  if nu.is_int() && nu.is_negative() {
-    let (re, im) =
-      complex_bessel_ji_bigfloat(is_j, &nu.neg(), (zr, zi), bits, rm, cc)?;
-    let odd = (nu_f as i64) % 2 != 0;
-    return Ok(if is_j && odd {
-      (re.neg(), im.neg())
-    } else {
-      (re, im)
-    });
-  }
-  let abs_z = bigfloat_to_f64_approx(&zr.mul(&zr, bits, rm).add(
-    &zi.mul(&zi, bits, rm),
-    bits,
-    rm,
-  ))
-  .ok_or_else(fail)?
-  .sqrt();
-  // The series needs about |z| terms, each to |z| guard bits.
-  if abs_z > 1e5 {
-    return Err(fail());
-  }
-  let wp = bits + 64 + (abs_z * std::f64::consts::LOG2_E).ceil() as usize;
-  let (zr, zi) = (zr.add(&BigFloat::from_i32(0, wp), wp, rm), zi);
-  let nu_w = nu.add(&BigFloat::from_i32(0, wp), wp, rm);
-  let one = BigFloat::from_i32(1, wp);
-  let four = BigFloat::from_i32(4, wp);
-  // w = ∓z²/4
-  let mut wr = zr
-    .mul(&zr, wp, rm)
-    .sub(&zi.mul(&zi, wp, rm), wp, rm)
-    .div(&four, wp, rm);
-  let mut wi = zr
-    .mul(&zi, wp, rm)
-    .mul(&BigFloat::from_i32(2, wp), wp, rm)
-    .div(&four, wp, rm);
-  if is_j {
-    wr = wr.neg();
-    wi = wi.neg();
-  }
-  let gamma = gamma_bigfloat(&nu_w.add(&one, wp, rm), wp, rm, cc);
-  let mut tr = one.div(&gamma, wp, rm);
-  let mut ti = BigFloat::from_i32(0, wp);
-  let (mut sr, mut si) = (tr.clone(), ti.clone());
-  // A zero part still reports an exponent, so it is tested for first.
-  let exp_of = |b: &BigFloat| {
-    if b.is_zero() {
-      i64::MIN / 4
-    } else {
-      b.exponent().map_or(i64::MIN / 4, i64::from)
-    }
-  };
-  let mut m: i64 = 0;
-  loop {
-    let k = BigFloat::from_i64(m + 1, wp);
-    let denom = k.mul(&k.add(&nu_w, wp, rm), wp, rm);
-    let nr = tr.mul(&wr, wp, rm).sub(&ti.mul(&wi, wp, rm), wp, rm);
-    let ni = tr.mul(&wi, wp, rm).add(&ti.mul(&wr, wp, rm), wp, rm);
-    tr = nr.div(&denom, wp, rm);
-    ti = ni.div(&denom, wp, rm);
-    sr = sr.add(&tr, wp, rm);
-    si = si.add(&ti, wp, rm);
-    m += 1;
-    let term_exp = exp_of(&tr).max(exp_of(&ti));
-    let sum_exp = exp_of(&sr).max(exp_of(&si));
-    if (m as f64) > abs_z && term_exp < sum_exp - wp as i64 {
-      break;
-    }
-    if m > 100_000 {
-      return Err(fail());
-    }
-  }
-  let two = BigFloat::from_i32(2, wp);
-  let half_z = (zr.div(&two, wp, rm), zi.div(&two, wp, rm));
-  let integer_order = nu.is_int().then_some(nu_f as i128);
-  let (pr, pi) = complex_bigfloat_pow(
-    (&half_z.0, &half_z.1),
-    (&nu_w, &BigFloat::from_i32(0, wp)),
-    integer_order,
-    wp,
-    rm,
-    cc,
-  )?;
-  let mut re = sr.mul(&pr, wp, rm).sub(&si.mul(&pi, wp, rm), wp, rm);
-  let mut im = sr.mul(&pi, wp, rm).add(&si.mul(&pr, wp, rm), wp, rm);
-  let _ = re.set_precision(bits, rm);
-  let _ = im.set_precision(bits, rm);
-  Ok((re, im))
-}
-
-/// Machine `BesselJ` (`'J'`), `BesselI` (`'I'`), `BesselY` (`'Y'`) or
-/// `BesselK` (`'K'`) of a real order `nu` at a complex argument `z`,
-/// rounded from an extended-precision value: J and I from
-/// [`complex_bessel_ji_bigfloat`] (whose series carries its own guard bits),
-/// Y and K from the reflection formulas
-///   Y_ν = (J_ν cos νπ − J_−ν)/sin νπ,  K_ν = π/2 (I_−ν − I_ν)/sin νπ,
-/// with guard bits grown past their cancellation (`K` decays like `e^−z`
-/// while the `I`s grow like `e^z`). At an integer order, where those
-/// formulas are 0/0, Y and K are the mean of the formula at `ν ± ε`, whose
-/// error is `O(ε²)`, with `ε` far below the working precision. `None` when
-/// |z| is too large for the series to be affordable.
-pub(crate) fn bessel_complex_f64(
-  kind: char,
-  nu: f64,
-  z: (f64, f64),
-) -> Option<(f64, f64)> {
-  use astro_float::{BigFloat, RoundingMode};
-  let rm = RoundingMode::ToEven;
-  let abs_z = z.0.hypot(z.1);
-  // A negative real argument stays with the branch-cut handling of the
-  // caller, which keeps the exact zero parts (J_1.5(-3.) is 0. - 0.48 I).
-  if !abs_z.is_finite()
-    || abs_z == 0.0
-    || abs_z > 2000.0
-    || !nu.is_finite()
-    || z.1 == 0.0
-  {
-    return None;
-  }
-  let to_f64 = |(re, im): (BigFloat, BigFloat)| {
-    Some((bigfloat_to_f64_approx(&re)?, bigfloat_to_f64_approx(&im)?))
-  };
-  let zb = |w: usize| (bigfloat_from_f64(z.0, w), bigfloat_from_f64(z.1, w));
-  with_thread_consts(|cc| {
-    if matches!(kind, 'J' | 'I') {
-      let v = complex_bessel_ji_bigfloat(
-        kind == 'J',
-        &bigfloat_from_f64(nu, 64),
-        zb(64),
-        64,
-        rm,
-        cc,
-      )
-      .ok()?;
-      return to_f64(v);
-    }
-    let is_j = kind == 'Y';
-    let exp_of = |b: &BigFloat| {
-      if b.is_zero() {
-        i64::MIN / 4
-      } else {
-        b.exponent().map_or(i64::MIN / 4, i64::from)
-      }
-    };
-    let cexp = |c: &(BigFloat, BigFloat)| exp_of(&c.0).max(exp_of(&c.1));
-    // The reflection formula at order `v`, with the bits it cancels.
-    let reflect = |v: &BigFloat,
-                   w: usize,
-                   cc: &mut astro_float::Consts|
-     -> Option<((BigFloat, BigFloat), i64)> {
-      let plus = complex_bessel_ji_bigfloat(is_j, v, zb(w), w, rm, cc).ok()?;
-      let minus =
-        complex_bessel_ji_bigfloat(is_j, &v.neg(), zb(w), w, rm, cc).ok()?;
-      let pi = cc.pi(w, rm);
-      let angle = v.mul(&pi, w, rm);
-      let s = angle.sin(w, rm, cc);
-      let (num, factor) = if is_j {
-        let c = angle.cos(w, rm, cc);
-        let t = (plus.0.mul(&c, w, rm), plus.1.mul(&c, w, rm));
-        let num = (t.0.sub(&minus.0, w, rm), t.1.sub(&minus.1, w, rm));
-        (num, BigFloat::from_i32(1, w))
-      } else {
-        let num = (minus.0.sub(&plus.0, w, rm), minus.1.sub(&plus.1, w, rm));
-        (num, pi.div(&BigFloat::from_i32(2, w), w, rm))
-      };
-      let lost = (cexp(&plus).max(cexp(&minus)) - cexp(&num)).max(0);
-      let f = factor.div(&s, w, rm);
-      Some(((num.0.mul(&f, w, rm), num.1.mul(&f, w, rm)), lost))
-    };
-    let is_int = nu.fract() == 0.0;
-    let mut guard = 64usize
-      + if is_j {
-        0
-      } else {
-        (2.0 * z.0.abs() * std::f64::consts::LOG2_E) as usize
-      };
-    loop {
-      let w = 64 + guard;
-      let nu_b = bigfloat_from_f64(nu, w);
-      let (value, lost) = if is_int {
-        let eps = BigFloat::from_i32(1, w).div(
-          &BigFloat::from_i32(2, w).powi(w / 2, w, rm),
-          w,
-          rm,
-        );
-        let (a, la) = reflect(&nu_b.add(&eps, w, rm), w, cc)?;
-        let (b, lb) = reflect(&nu_b.sub(&eps, w, rm), w, cc)?;
-        let two = BigFloat::from_i32(2, w);
-        (
-          (
-            a.0.add(&b.0, w, rm).div(&two, w, rm),
-            a.1.add(&b.1, w, rm).div(&two, w, rm),
-          ),
-          la.max(lb),
-        )
-      } else {
-        reflect(&nu_b, w, cc)?
-      };
-      let lost = lost.max(0) as usize;
-      if lost + 16 <= guard || guard > 16_384 {
-        return to_f64(value);
-      }
-      guard = lost + 64;
-    }
-  })
-}
-
 fn complex_bigfloat_pow(
   (zr, zi): (&astro_float::BigFloat, &astro_float::BigFloat),
   (wr, wi): (&astro_float::BigFloat, &astro_float::BigFloat),
@@ -5021,10 +4790,29 @@ fn expr_to_complex_bigfloat(
       "ExpIntegralE" | "LogIntegral" | "Gamma" | "PolyLog" => {
         exp_integral_family_bigfloat(name, args, bits, rm, cc)
       }
-      "BesselJ" | "BesselI" if args.len() == 2 => {
-        let nu = expr_to_bigfloat(&args[0], bits, rm, cc)?;
-        let z = expr_to_complex_bigfloat(&args[1], bits, rm, cc)?;
-        complex_bessel_ji_bigfloat(name == "BesselJ", &nu, z, bits, rm, cc)
+      name
+        if matches!(
+          name,
+          "Hypergeometric2F1"
+            | "Hypergeometric2F1Regularized"
+            | "LegendreP"
+            | "LegendreQ"
+        ) || super::complex_special::is_bessel_name(name) =>
+      {
+        let values = args
+          .iter()
+          .map(|a| {
+            expr_to_complex_bigfloat(a, bits, rm, cc)
+              .map(|(re, im)| super::complex_bigfloat::Cbf::new(re, im))
+          })
+          .collect::<Result<Vec<_>, _>>()?;
+        super::complex_special::special_function_cbf(name, &values, bits, cc)
+          .map(|v| (v.re, v.im))
+          .ok_or_else(|| {
+            InterpreterError::EvaluationError(format!(
+              "N: {name} has no finite value here"
+            ))
+          })
       }
       _ => Err(InterpreterError::EvaluationError(format!(
         "N: cannot evaluate {name}[...] to complex arbitrary precision"
@@ -9826,8 +9614,8 @@ fn bigfloat_erfi(
   if is_negative { result.neg() } else { result }
 }
 
-/// `ExpIntegralE[ν, z]`, `LogIntegral[x]` and `Gamma[a, z]` for real
-/// arguments, as (re, im). Gamma with one argument is the Gamma function,
+/// `ExpIntegralE[ν, z]` and `Gamma[a, z]` for real or complex arguments and
+/// `LogIntegral[x]` for real ones, as (re, im). Gamma with one argument is the Gamma function,
 /// which `expr_to_bigfloat` handles before reaching here.
 fn exp_integral_family_bigfloat(
   name: &str,
@@ -9843,10 +9631,20 @@ fn exp_integral_family_bigfloat(
     ))
   };
   match (name, args) {
-    ("ExpIntegralE", [nu, z]) => {
-      let nu = expr_to_bigfloat(nu, bits, rm, cc)?;
-      let z = expr_to_bigfloat(z, bits, rm, cc)?;
-      m::exp_integral_e_bigfloat(&nu, &z, bits, rm, cc).ok_or_else(fail)
+    ("ExpIntegralE" | "Gamma", [a, z]) => {
+      let (a_re, a_im) = expr_to_complex_bigfloat(a, bits, rm, cc)?;
+      let (z_re, z_im) = expr_to_complex_bigfloat(z, bits, rm, cc)?;
+      let a = super::complex_bigfloat::Cbf::new(a_re, a_im);
+      let z = super::complex_bigfloat::Cbf::new(z_re, z_im);
+      let value = if name == "Gamma" {
+        m::upper_incomplete_gamma_complex(&a, &z, bits, cc)
+      } else {
+        m::exp_integral_e_complex(&a, &z, bits, cc)
+      };
+      value
+        .filter(super::complex_bigfloat::Cbf::is_finite)
+        .map(|v| (v.re, v.im))
+        .ok_or_else(fail)
     }
     ("PolyLog", [Expr::Integer(n), x]) if (2..=200).contains(n) => {
       let x = expr_to_bigfloat(x, bits, rm, cc)?;
@@ -9872,11 +9670,6 @@ fn exp_integral_family_bigfloat(
       let t = x.abs().ln_fast(bits + 128, rm, cc);
       let pi = cc.pi(bits + 128, rm);
       Ok(complex_exp_integral_ei(&t, &pi, bits, rm, cc))
-    }
-    ("Gamma", [a, z]) => {
-      let a = expr_to_bigfloat(a, bits, rm, cc)?;
-      let z = expr_to_bigfloat(z, bits, rm, cc)?;
-      m::upper_incomplete_gamma_bigfloat(&a, &z, bits, rm, cc).ok_or_else(fail)
     }
     _ => Err(fail()),
   }

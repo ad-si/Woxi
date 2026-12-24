@@ -78,12 +78,12 @@ pub(crate) fn is_zero(e: &Expr) -> bool {
   matches!(e, Expr::Integer(0))
 }
 
-fn is_e(e: &Expr) -> bool {
+pub(crate) fn is_e(e: &Expr) -> bool {
   matches!(e, Expr::Constant(c) | Expr::Identifier(c) if c == "E")
 }
 
 /// `(base, exponent)` of a power in any of its spellings.
-fn as_power(e: &Expr) -> Option<(&Expr, Expr)> {
+pub(crate) fn as_power(e: &Expr) -> Option<(&Expr, Expr)> {
   match e {
     Expr::BinaryOp {
       op: BinaryOperator::Power,

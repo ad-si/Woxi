@@ -10890,3 +10890,1570 @@ mod issue_4231_principal_values {
     }
   }
 }
+
+/// `ExpIntegralE` and the incomplete `Gamma` stayed unevaluated at complex
+/// arguments. <https://github.com/ad-si/Woxi/issues/4233>
+mod issue_4233_complex_incomplete_gamma {
+  use super::*;
+
+  /// Checks that each input is within a relative `10^-12` of
+  /// wolframscript's value.
+  fn close(cases: &[(&str, &str)]) {
+    for (input, value) in cases {
+      clear_state();
+      assert_eq!(
+        interpret(&format!(
+          "With[{{v = {input}}}, NumericQ[v] && \
+           Abs[v - ({value})] <= 10^-12 Abs[{value}]]"
+        ))
+        .unwrap(),
+        "True",
+        "{input}"
+      );
+    }
+  }
+
+  #[test]
+  fn machine_values() {
+    close(&[
+      (
+        "ExpIntegralE[1, 0.5 + 0.2 I]",
+        "0.4927687123319852 - 0.22342522586908423 I",
+      ),
+      (
+        "ExpIntegralE[2, 0.5 I]",
+        "0.33873810751445765 - 0.5683175780075093 I",
+      ),
+      (
+        "N[ExpIntegralE[1, I]]",
+        "-0.33740392290096816 - 0.6247132564277136 I",
+      ),
+      (
+        "Gamma[0, 0.5 I]",
+        "0.1777840788066129 - 1.0776889087518298 I",
+      ),
+      (
+        "Gamma[0.5, 0.5 I]",
+        "0.633452115329471 - 0.811573640824644 I",
+      ),
+      (
+        "Gamma[3, 1. + I]",
+        "2.0333039439981007 - 0.4431750612267971 I",
+      ),
+      (
+        "Gamma[-2, 1. + I]",
+        "-0.04955071536061256 - 0.012272298606401413 I",
+      ),
+      (
+        "Gamma[-1.5, -3. + I]",
+        "1.1370349782071376 - 1.353840252967868 I",
+      ),
+      (
+        "ExpIntegralE[0, 1. + I]",
+        "-0.055396882653349626 - 0.2541629929997626 I",
+      ),
+      (
+        "ExpIntegralE[-2, 1. + I]",
+        "-0.6191197513062243 - 0.3975322206928259 I",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn complex_orders() {
+    close(&[
+      (
+        "ExpIntegralE[2 + I, 1.5]",
+        "0.06827084723146398 - 0.019407012101288576 I",
+      ),
+      (
+        "ExpIntegralE[1/2 + I, 2. + I]",
+        "-0.004816375564064935 - 0.04575530719477437 I",
+      ),
+      (
+        "Gamma[1. + I, 2.]",
+        "0.06463204417295854 + 0.1128402940494263 I",
+      ),
+      (
+        "Gamma[-1 + 0.5 I, -2.]",
+        "0.03817902203592666 + 0.9753559217166174 I",
+      ),
+    ]);
+  }
+
+  // The continued fraction, the asymptotic series near the negative axis,
+  // and the power series each cover their part of the plane.
+  #[test]
+  fn large_arguments() {
+    close(&[
+      (
+        "ExpIntegralE[1, 30. + 40. I]",
+        "-1.844267087203956*^-15 + 1.3144752332293905*^-16 I",
+      ),
+      (
+        "ExpIntegralE[1, 100. I]",
+        "0.005148825142610494 - 0.00857085990584033 I",
+      ),
+      (
+        "Gamma[0, -20. + I]",
+        "-1.4940241028177598*^7 + 2.0762891660880797*^7 I",
+      ),
+      (
+        "ExpIntegralE[1, -50. + 0.1 I]",
+        "-1.0534867485030333*^20 + 1.0352814161501688*^19 I",
+      ),
+      (
+        "Gamma[20.5, 3. + 4. I]",
+        "5.406248188696081*^17 - 2.762817133638087*^11 I",
+      ),
+      (
+        "ExpIntegralE[1, 1.*^-10 I]",
+        "22.448635265038924 - 1.5707963266948965 I",
+      ),
+    ]);
+  }
+
+  // The algorithms agree where one takes over from another.
+  #[test]
+  fn recurrence_across_the_plane() {
+    // n E_{n+1}(z) = E^-z - z E_n(z)
+    assert_eq!(
+      interpret(
+        "And @@ Flatten[Table[With[{z = r Exp[I t]}, \
+         Abs[n ExpIntegralE[n + 1, z] - Exp[-z] + z ExpIntegralE[n, z]] <= \
+         10^-12 (Abs[Exp[-z]] + Abs[z ExpIntegralE[n, z]])], \
+         {n, {1, 2, 1/2, 3 + I}}, {r, {0.1, 1., 3.9, 4.1, 30., 131., 200.}}, \
+         {t, {-3.1, -2., -0.7, 0.4, 1.6, 2.4, 3.14}}]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // The branch cut takes its value from above.
+  #[test]
+  fn negative_axis_and_zero() {
+    same(&[
+      (
+        "ExpIntegralE[1, -1. + 0. I]",
+        "-1.8951178163559368 - 3.141592653589793*I",
+      ),
+      (
+        "Gamma[0, -1. - 0. I]",
+        "-1.8951178163559368 - 3.141592653589793*I",
+      ),
+      ("ExpIntegralE[1, 0. + 0. I]", "ComplexInfinity"),
+      ("Gamma[0, 0. + 0. I]", "Infinity"),
+      ("Gamma[1/2, 0. + 0. I]", "1.772453850905516"),
+    ]);
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    for (input, value) in [
+      (
+        "N[ExpIntegralE[1, I], 20]",
+        "-0.33740392290096813466264620 - 0.62471325642771360428996838 I",
+      ),
+      (
+        "N[Gamma[1/3, 2 + I], 25]",
+        "0.021232682546110320137169096 - 0.061441448924396899178627291 I",
+      ),
+      (
+        "ExpIntegralE[1, 1.`20 + I]",
+        "0.000281624451981418325509928 - 0.179324535039358940145284149 I",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!(
+          "With[{{v = {input}}}, {{Precision[v] > 17, \
+           Abs[v - ({value})] < 10^-19}}]"
+        ))
+        .unwrap(),
+        "{True, True}",
+        "{input}"
+      );
+    }
+  }
+
+  #[test]
+  fn exact_arguments() {
+    same(&[
+      ("Gamma[2, I]", "(1 + I)/E^I"),
+      ("ExpIntegralE[1, I]", "ExpIntegralE[1, I]"),
+      ("Gamma[1/2, I]", "Gamma[1/2, I]"),
+    ]);
+  }
+
+  #[test]
+  fn generalized_and_regularized() {
+    close(&[
+      (
+        "Gamma[3, 0.5 I, 1.]",
+        "0.17579781605514364 + 0.03858786933301748 I",
+      ),
+      (
+        "Gamma[0.5, 0, 0.5 I]",
+        "1.1390017355760451 + 0.811573640824644 I",
+      ),
+      (
+        "GammaRegularized[0.5, 0.5 I]",
+        "0.3573870851451795 - 0.45788139443519216 I",
+      ),
+      (
+        "GammaRegularized[2, 0.5 I]",
+        "1.1172953311924743 - 0.040634257659016654 I",
+      ),
+    ]);
+    same(&[("Gamma[0, 0, 0.5 I]", "Infinity")]);
+  }
+
+  // Past the machine range the value is a big number, not `-Infinity`.
+  #[test]
+  fn beyond_the_machine_range() {
+    assert_eq!(
+      interpret(
+        "{Abs[ExpIntegralE[1, -1000.]/(-1.97204513714123830280*^431) - 1] < \
+         10^-12, Head[ExpIntegralE[1, -1000.]], \
+         Abs[ExpIntegralE[1, -1000. + I]/(-1.06716054875235409923*^431 + \
+         1.65835053270945501487*^431 I) - 1] < 10^-12}"
+      )
+      .unwrap(),
+      "{True, Real, True}"
+    );
+  }
+}
+
+/// `Series` left the Bessel functions unevaluated at `Infinity`.
+/// <https://github.com/ad-si/Woxi/issues/4234>
+mod issue_4234_bessel_series_at_infinity {
+  use super::*;
+
+  #[test]
+  fn first_kind() {
+    same(&[
+      (
+        "Series[BesselJ[0, x], {x, Infinity, 2}]",
+        "Cos[SeriesData[x, Infinity, {-1, Pi/4}, -1, 3, 1]]*SeriesData[x, Infinity, {Sqrt[2/Pi]}, 1, 5, 2] + SeriesData[x, Infinity, {-1/4*1/Sqrt[2*Pi]}, 3, 5, 2]*Sin[SeriesData[x, Infinity, {-1, Pi/4}, -1, 3, 1]]",
+      ),
+      (
+        "Series[BesselJ[1, Pi x], {x, Infinity, 2}]",
+        "Cos[SeriesData[x, Infinity, {Pi, Pi/4}, -1, 3, 1]]*SeriesData[x, Infinity, {-(Sqrt[2]/Pi)}, 1, 5, 2] + SeriesData[x, Infinity, {3/(4*Sqrt[2]*Pi^2)}, 3, 5, 2]*Sin[SeriesData[x, Infinity, {Pi, Pi/4}, -1, 3, 1]]",
+      ),
+      (
+        "Series[BesselJ[a, x], {x, Infinity, 3}]",
+        "Cos[SeriesData[x, Infinity, {-1, ((1 + 2*a)*Pi)/4}, -1, 4, 1]]*SeriesData[x, Infinity, {Sqrt[2/Pi], 0, 0, 0, -1/64*(9 - 40*a^2 + 16*a^4)/Sqrt[2*Pi]}, 1, 7, 2] + SeriesData[x, Infinity, {(-1 + 4*a^2)/(4*Sqrt[2*Pi])}, 3, 7, 2]*Sin[SeriesData[x, Infinity, {-1, ((1 + 2*a)*Pi)/4}, -1, 4, 1]]",
+      ),
+      (
+        "Normal[Series[BesselJ[0, x], {x, Infinity, 2}]]",
+        "(Sqrt[2/Pi]*Cos[Pi/4 - x])/Sqrt[x] - Sin[Pi/4 - x]/(4*Sqrt[2*Pi]*x^(3/2))",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn modified() {
+    same(&[
+      (
+        "Series[BesselK[0, x], {x, Infinity, 2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]*SeriesData[x, Infinity, {Sqrt[Pi/2], 0, -1/8*Sqrt[Pi/2]}, 1, 5, 2]",
+      ),
+      (
+        "Series[BesselI[0, x], {x, Infinity, 2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]*SeriesData[x, Infinity, {I/Sqrt[2*Pi], 0, (-1/8*I)/Sqrt[2*Pi]}, 1, 5, 2] + E^SeriesData[x, Infinity, {1}, -1, 3, 1]*SeriesData[x, Infinity, {1/Sqrt[2*Pi], 0, 1/(8*Sqrt[2*Pi])}, 1, 5, 2]",
+      ),
+    ]);
+  }
+
+  // Products with powers and exponentials, and sums.
+  #[test]
+  fn combinations() {
+    same(&[
+      (
+        "Series[E^x BesselK[0, x], {x, Infinity, 0}]",
+        "SeriesData[x, Infinity, {Sqrt[Pi/2]}, 1, 2, 2]",
+      ),
+      (
+        "Series[BesselK[0, x]/x, {x, Infinity, 2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]*SeriesData[x, Infinity, {Sqrt[Pi/2], 0, -1/8*Sqrt[Pi/2]}, 3, 6, 2]",
+      ),
+      (
+        "Series[BesselK[0, x]/x^(3/2), {x, Infinity, 3}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 4, 1]*SeriesData[x, Infinity, {Sqrt[Pi/2], 0, -1/8*Sqrt[Pi/2]}, 4, 8, 2]",
+      ),
+      (
+        "Series[BesselI[1, x]/x, {x, Infinity, 2}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 3, 1]*SeriesData[x, Infinity, {(-I)/Sqrt[2*Pi]}, 3, 5, 2] + E^SeriesData[x, Infinity, {1}, -1, 3, 1]*SeriesData[x, Infinity, {1/Sqrt[2*Pi]}, 3, 5, 2]",
+      ),
+      (
+        "Series[3 BesselK[1, x], {x, Infinity, 0}]",
+        "E^SeriesData[x, Infinity, {-1}, -1, 2, 1]*SeriesData[x, Infinity, {3*Sqrt[Pi/2]}, 1, 2, 2]",
+      ),
+    ]);
+  }
+
+  // Each expansion is close to its function, for every kind of phase.
+  #[test]
+  fn values() {
+    assert_eq!(
+      interpret(
+        "And @@ Flatten[Table[With[{s = Normal[Series[f[n, c x], \
+         {x, Infinity, 8}]]}, Abs[N[(s - f[n, c x]) /. x -> 30]] < \
+         10^-7 Abs[N[BesselI[0, If[f === BesselI, 30 c, 0]]]]], \
+         {f, {BesselJ, BesselY, BesselI, BesselK}}, \
+         {n, {0, 1, 2, 3, -1/3, 1/4, 1/3, 2/3, 3/4, 7/5}}, {c, {1, 2}}]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // Half-integer orders are elementary; their sums of oscillations gave
+  // `Interval[{0, 0}]` coefficients.
+  #[test]
+  fn elementary_oscillations() {
+    same(&[
+      (
+        "Series[BesselJ[3/2, x], {x, Infinity, 3}]",
+        "Cos[SeriesData[x, Infinity, {1}, -1, 4, 1]]*SeriesData[x, Infinity, {-Sqrt[2/Pi]}, 1, 7, 2] + SeriesData[x, Infinity, {Sqrt[2/Pi]}, 3, 7, 2]*Sin[SeriesData[x, Infinity, {1}, -1, 4, 1]]",
+      ),
+      (
+        "Series[Sin[x] + Cos[x], {x, Infinity, 2}]",
+        "Cos[SeriesData[x, Infinity, {1}, -1, 3, 1]] + Sin[SeriesData[x, Infinity, {1}, -1, 3, 1]]",
+      ),
+      (
+        "Series[Sin[x]/x - Cos[x], {x, Infinity, 1}]",
+        "-Cos[SeriesData[x, Infinity, {1}, -1, 2, 1]] + SeriesData[x, Infinity, {1}, 1, 2, 1]*Sin[SeriesData[x, Infinity, {1}, -1, 2, 1]]",
+      ),
+      (
+        "Series[Sin[x] + 1/x + 1/x^2, {x, Infinity, 2}]",
+        "SeriesData[x, Infinity, {1, 1}, 1, 3, 1] + Sin[SeriesData[x, Infinity, {1}, -1, 3, 1]]",
+      ),
+      (
+        "Series[2 Cos[x], {x, Infinity, 2}]",
+        "2*Cos[SeriesData[x, Infinity, {1}, -1, 3, 1]]",
+      ),
+    ]);
+  }
+
+  // The leading term next to an essential factor is always given.
+  #[test]
+  fn leading_term_past_the_order() {
+    same(&[
+      (
+        "Series[Cos[x]/x^2, {x, Infinity, 0}]",
+        "Cos[SeriesData[x, Infinity, {1}, -1, 2, 1]]*SeriesData[x, Infinity, {1}, 2, 3, 1]",
+      ),
+      (
+        "Series[E^x/x^3, {x, Infinity, 1}]",
+        "E^SeriesData[x, Infinity, {1}, -1, 2, 1]*SeriesData[x, Infinity, {1}, 3, 4, 1]",
+      ),
+      (
+        "Series[x^2 E^(1/x), {x, 0, 0}]",
+        "E^SeriesData[x, 0, {1}, -1, 2, 1]*SeriesData[x, 0, {1}, 2, 3, 1]",
+      ),
+    ]);
+  }
+}
+
+/// `NDSolve` ignored `PrecisionGoal`, `AccuracyGoal` and `WorkingPrecision`.
+/// <https://github.com/ad-si/Woxi/issues/4223>
+mod issue_4223_ndsolve_accuracy_options {
+  use super::*;
+
+  fn is_true(code: &str) {
+    clear_state();
+    assert_eq!(interpret(code).unwrap(), "True", "{code}");
+  }
+
+  #[test]
+  fn tighter_goals_reduce_the_error() {
+    // The decimal logarithm of the largest error.
+    let error = |options: &str| {
+      clear_state();
+      interpret(&format!(
+        "s = NDSolveValue[{{x''[t] + 438.6490844928604 x[t] == 0, x[0] == 0, \
+         x'[0] == 1}}, x, {{t, 0, 10}}{options}]; w = Sqrt[438.6490844928604]; \
+         Log10[Max[Table[Abs[s[t] - Sin[w t]/w], {{t, 0.05, 10, 0.37}}]]]"
+      ))
+      .unwrap()
+      .parse::<f64>()
+      .unwrap()
+    };
+    let default = error("");
+    let tight = error(", PrecisionGoal -> 12, AccuracyGoal -> 14");
+    assert!(tight < -9.0, "{tight}");
+    assert!(tight < default - 2.0, "{tight} {default}");
+    assert!(error(", WorkingPrecision -> 30") < -12.0);
+  }
+
+  #[test]
+  fn working_precision_gives_that_many_digits() {
+    is_true(
+      "s = NDSolveValue[{y'[t] == -y[t], y[0] == 1}, y, {t, 0, 10}, \
+       WorkingPrecision -> 30]; \
+       And @@ Table[Abs[s[t] Exp[t] - 1] < 10^-28, {t, 0, 10, 1/3}]",
+    );
+    is_true(
+      "s = NDSolveValue[{y'[t] == -y[t], y[0] == 1}, y, {t, 0, 10}, \
+       WorkingPrecision -> 30]; \
+       {Precision[s[2]] > 25, MachineNumberQ[s[2.]], \
+       Abs[s'[2] + Exp[-2]] < 10^-27} == {True, True, True}",
+    );
+    same(&[(
+      "NDSolveValue[{y'[t] == -y[t], y[0] == 1}, y, {t, 0, 10}, \
+       WorkingPrecision -> 30][\"Domain\"]",
+      "{{0, 10.`30.}}",
+    )]);
+  }
+
+  // Every elementary function of the right-hand side, against a solution
+  // known in closed form.
+  #[test]
+  fn right_hand_sides() {
+    for (rhs, exact) in [
+      ("Exp[t] - y[t] + E^-t", "Sinh[t] + t E^-t"),
+      ("Cos[t] + y[t] - Sin[t]", "Sin[t]"),
+      ("y[t] Cos[t]", "Exp[Sin[t]] - 1"),
+      ("2 t/(1 + t^2) + Log[1 + t^2] - y[t]", "Log[1 + t^2]"),
+      ("ArcTan[t] - y[t] + 1/(1 + t^2)", "ArcTan[t]"),
+      ("ArcSinh[t] - y[t] + 1/Sqrt[1 + t^2]", "ArcSinh[t]"),
+      ("Tan[t/3] - y[t] + Sec[t/3]^2/3", "Tan[t/3]"),
+      ("Tanh[t] - y[t] + Sech[t]^2", "Tanh[t]"),
+      (
+        "(1 + t)^(1/3) - y[t] + (1 + t)^(-2/3)/3",
+        "(1 + t)^(1/3) - 1",
+      ),
+    ] {
+      // The initial value makes up for the constant each one leaves out.
+      let shift = match rhs {
+        "y[t] Cos[t]" => "1",
+        r if r.starts_with("(1 + t)") => "1",
+        _ => "0",
+      };
+      is_true(&format!(
+        "s = NDSolveValue[{{y'[t] == {rhs}, y[0] == {shift}}}, y, {{t, 0, 2}}, \
+         WorkingPrecision -> 24]; \
+         Abs[s[7/5] - {shift} - ({exact} /. t -> 7/5)] < 10^-21"
+      ));
+    }
+  }
+
+  // Integration in both directions, a second-order equation, and a coupled
+  // nonlinear system (wolframscript: -9.378570009514…).
+  #[test]
+  fn systems() {
+    is_true(
+      "s = NDSolveValue[{y''[t] == -y[t], y[1] == 0, y'[1] == 1}, y, \
+       {t, -1, 3}, WorkingPrecision -> 25]; \
+       And @@ Table[Abs[s[t] - Sin[t - 1]] < 10^-23, {t, -1, 3, 1/2}]",
+    );
+    is_true(
+      "f[p_] := (x /. First[NDSolve[{x'[t] == 10 (y[t] - x[t]), \
+       y'[t] == x[t] (28 - z[t]) - y[t], z'[t] == x[t] y[t] - 8/3 z[t], \
+       x[0] == 1, y[0] == 1, z[0] == 1}, {x, y, z}, {t, 0, 1}, \
+       WorkingPrecision -> p]])[1]; \
+       Abs[f[20] - f[40]] < 10^-16 && Abs[f[20] + 9.3785700095] < 10^-8",
+    );
+  }
+
+  // A right-hand side that is not analytic still gets the tight goals.
+  #[test]
+  fn other_right_hand_sides_use_tight_machine_steps() {
+    is_true(
+      "s = NDSolveValue[{y'[t] == Abs[y[t] - 1/2], y[0] == 0}, y, {t, 0, 1}, \
+       WorkingPrecision -> 20]; Abs[s[1] - (1 - Exp[-1])/2] < 10^-9",
+    );
+  }
+
+  #[test]
+  fn imprecise_equations_are_reported() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "NDSolve[{y'[t] == -1.5 y[t], y[0] == 1}, y, {t, 0, 1}, \
+       WorkingPrecision -> 30];",
+    )
+    .unwrap();
+    assert!(
+      result.warnings.iter().any(|w| w.contains(
+        "NDSolve::precw: The precision of the differential equation \
+         ({{Derivative[1][y][t] == -1.5*y[t], y[0] == 1}, {}, {}, {}, {}}) \
+         is less than WorkingPrecision (30.)."
+      )),
+      "{:?}",
+      result.warnings
+    );
+  }
+
+  #[test]
+  fn invalid_options_leave_the_call() {
+    for (option, message) in [
+      (
+        "WorkingPrecision -> foo",
+        "NDSolve::wprec: The value of the option WorkingPrecision -> foo is not a positive machine-sized real or integer.",
+      ),
+      (
+        "PrecisionGoal -> foo",
+        "NDSolve::precg: The value of the option PrecisionGoal -> foo is not Automatic, Infinity or a positive machine-sized integer or real.",
+      ),
+      (
+        "AccuracyGoal -> foo",
+        "NDSolve::accg: The value of the option AccuracyGoal -> foo is not Automatic, Infinity or a machine-sized real or integer.",
+      ),
+      (
+        "AccuracyGoal -> Infinity, PrecisionGoal -> Infinity",
+        "NDSolve::agpginf: Both Accuracy and Precision goals are sufficiently large to allow effectively zero tolerance. The numerical algorithm cannot solve the problem exactly.",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(&format!(
+        "NDSolve[{{y'[t] == -y[t], y[0] == 1}}, y, {{t, 0, 1}}, {option}]"
+      ))
+      .unwrap();
+      assert!(result.result.starts_with("NDSolve["), "{}", result.result);
+      assert!(
+        result.warnings.iter().any(|w| w.contains(message)),
+        "{option}: {:?}",
+        result.warnings
+      );
+    }
+  }
+}
+
+/// Checks that each input is a number within a relative `10^-12` of the
+/// value next to it.
+fn relatively_close(cases: &[(&str, &str)]) {
+  for (input, value) in cases {
+    clear_state();
+    assert_eq!(
+      interpret(&format!(
+        "With[{{v = {input}, w = {value}}}, \
+         NumericQ[v] && Abs[v - w] <= 10^-12 Abs[w]]"
+      ))
+      .unwrap(),
+      "True",
+      "{input}: {:?}",
+      interpret(input)
+    );
+  }
+}
+
+/// `Hypergeometric2F1` summed cancelling terms in double precision, and was
+/// continued past |z| = 0.75 with an error that grew with the parameters.
+/// The values are mpmath's, which agree with wolframscript's to its
+/// precision.
+mod issue_4287_hypergeometric_2f1_large_parameters {
+  use super::*;
+
+  #[test]
+  fn values_past_the_series_radius() {
+    relatively_close(&[
+      (
+        "Hypergeometric2F1[-40.3, 41.3, 1, 0.75]",
+        "-0.132606186723947",
+      ),
+      (
+        "Hypergeometric2F1[-40.3, 41.3, 1, 0.76]",
+        "-0.0947907451021234",
+      ),
+      (
+        "Hypergeometric2F1[-40.3, 41.3, 1, 0.85]",
+        "0.113565575639736",
+      ),
+      (
+        "Hypergeometric2F1[-20.3, 21.3, 1, 0.85]",
+        "-0.129068344624508",
+      ),
+      (
+        "Hypergeometric2F1[-40.5, 20., 3., 0.8]",
+        "-3.91362374485621*^-12",
+      ),
+      (
+        "Hypergeometric2F1[-40.3, 41.3, 1, 0.8 + 0.1 I]",
+        "1137.81597808221 - 831.613653522506 I",
+      ),
+      (
+        "Hypergeometric2F1[50.3, -60.2, 2.1, 0.95]",
+        "1.0575316179035995*^-11",
+      ),
+      (
+        "Hypergeometric2F1[40.3, 41.3, 1, -3.]",
+        "-1.28997969812139*^-26",
+      ),
+      (
+        "Hypergeometric2F1[0.5, 0.5, 1, 1. - 1.*^-10]",
+        "8.21189836325719",
+      ),
+      ("LegendreP[40.3, -0.7]", "0.113565575639736"),
+    ]);
+  }
+
+  #[test]
+  fn terminating_series_that_cancel() {
+    relatively_close(&[(
+      "Hypergeometric2F1[-33., -28.26, -60.26, 0.45 + 0.94 I]",
+      "-0.34753773058582 + 0.32826715644572 I",
+    )]);
+  }
+
+  // Real arguments past 1 lie on the branch cut and count as below it;
+  // the imaginary part used to be dropped.
+  #[test]
+  fn values_on_the_branch_cut() {
+    relatively_close(&[(
+      "Hypergeometric2F1[0.5, 1.5, 2, 1.2]",
+      "1.3774148866928352 - 1.7471100915154607 I",
+    )]);
+    relatively_close(&[(
+      "Hypergeometric2F1[1.3, 2.3, 1.5, 1.0001]",
+      "211589640.77620949 - 68749641.7564766 I",
+    )]);
+    relatively_close(&[(
+      "Hypergeometric2F1[2.5, 1.5, 3, 10.^6]",
+      "-4.000002500002187*^-15 + 1.6976717248827758*^-9 I",
+    )]);
+  }
+
+  // The point where none of the arguments 1 - z, 1/z, … is small.
+  #[test]
+  fn values_near_the_sixth_root_of_unity() {
+    relatively_close(&[(
+      "Hypergeometric2F1[1.5, 2.5, 3.5, 0.5 + 0.8660254 I]",
+      "0.4669511496711571 + 0.9721893439143213 I",
+    )]);
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    same(&[
+      (
+        "N[Hypergeometric2F1[-403/10, 413/10, 1, 17/20], 20] == \
+         0.11356557563973509800626862821736`20",
+        "True",
+      ),
+      (
+        "Hypergeometric2F1[-403/10, 413/10, 1, N[17/20, 30]] == \
+         0.113565575639735098006268628217362367629785`30",
+        "True",
+      ),
+      (
+        "N[Hypergeometric2F1[1/3, 1/2, 3/2, 5], 20] == \
+         0.86471884080892909688331843`20 - 0.49575374277203013535047318`20 I",
+        "True",
+      ),
+      (
+        "Precision[N[Hypergeometric2F1[1/3, 1/2, 3/2, -5], 20]]",
+        "20.",
+      ),
+      (
+        "Precision[Hypergeometric2F1[1/3, 1/3, 1, N[9/10, 25]]]",
+        "25.",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn a_value_past_the_machine_range_is_a_big_number() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Precision[Hypergeometric2F1[-400.3, 401.3, 1, -30.]] < 16 && \
+         Hypergeometric2F1[-400.3, 401.3, 1, -30.] > 10^400"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+}
+
+/// `Gamma[1 - m]` and the hypergeometric function are infinite at positive
+/// integer orders, but their ratio is not.
+mod issue_4297_legendre_p_integer_order {
+  use super::*;
+
+  #[test]
+  fn machine_values() {
+    relatively_close(&[
+      ("LegendreP[1.2, 1, 0.5]", "-1.0356979596109512"),
+      ("LegendreP[1.2, 1., 0.5]", "-1.0356979596109512"),
+      ("LegendreP[1.2, 2, 0.5]", "0.22096417227051496"),
+      ("LegendreP[1.2, 3, 0.5]", "0.15255179678442987"),
+      ("LegendreP[1.2, -2, 0.5]", "0.13077898453510595"),
+      ("LegendreP[0.5, 1, 0.5]", "-0.39003333511016997"),
+      ("LegendreP[1/2, 1, 0.5]", "-0.39003333511016997"),
+      ("LegendreP[2.5, 1, 0.5]", "-0.9873781785317005"),
+      ("LegendreP[3.7, 1, 0.5]", "0.881389512582085"),
+      ("LegendreP[20.3, 3, 0.9]", "927.0090244438511"),
+      ("LegendreP[1.2, 2, -0.99]", "37.72813065691447"),
+      ("LegendreP[1.2, 2, 0]", "0.490060852433172"),
+      ("LegendreP[1.2, 1, 2.]", "-2.57769267885714 I"),
+      (
+        "LegendreP[1.2, 1, -2.]",
+        "1.5151297415745049 - 2.146262558487484 I",
+      ),
+      (
+        "LegendreP[1.2, 1, 0.5 + I]",
+        "-1.8551331499514676 + 0.12863594801316558 I",
+      ),
+      (
+        "LegendreP[1.2 + I, 1, 0.5]",
+        "-1.463193156060998 - 1.0540968196557963 I",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    same(&[
+      (
+        "N[LegendreP[6/5, 1, 1/2], 20] == -1.0356979596109512310538271`20",
+        "True",
+      ),
+      (
+        "N[LegendreP[6/5, -2], 20] == \
+         -1.922988103313586954702741547`20 - \
+         1.416677915328901230249014244`20 I",
+        "True",
+      ),
+      ("LegendreP[6/5, 1, 1/2]", "LegendreP[6/5, 1, 1/2]"),
+    ]);
+  }
+
+  #[test]
+  fn endpoints() {
+    same(&[
+      ("LegendreP[1.2, 1, 1.]", "0."),
+      ("LegendreP[1.2, -1, 1.]", "0."),
+      ("LegendreP[1.2, 0.5, 1.]", "ComplexInfinity"),
+      ("LegendreP[1/2, 1, 1]", "0"),
+      ("LegendreP[1/2, 1]", "1"),
+      ("LegendreP[1/2, 1, -1]", "ComplexInfinity"),
+      ("LegendreP[1.2, 1, -1.]", "ComplexInfinity"),
+      ("LegendreP[1.2, -1.]", "Infinity"),
+      ("LegendreP[1/2, -1]", "-Infinity"),
+      ("LegendreP[2., 3, 0.5]", "0"),
+      ("LegendreP[n, 0, x]", "LegendreP[n, x]"),
+    ]);
+  }
+}
+
+/// The connection formula for `LegendreQ[n, m, x]` divides by
+/// `Sin[m Pi]`: integer orders gave `Indeterminate`, or rounding noise.
+mod issue_4286_legendre_q_integer_order {
+  use super::*;
+
+  #[test]
+  fn machine_values() {
+    relatively_close(&[
+      ("LegendreQ[2, 0, 0.3]", "-0.5629746555341358"),
+      ("LegendreQ[2, 1, 0.3]", "1.5477961718781539"),
+      ("LegendreQ[2., 1., 0.3]", "1.5477961718781539"),
+      ("LegendreQ[2, 1, -0.3]", "1.5477961718781539"),
+      ("LegendreQ[3, 1, 0.3]", "2.0754696315180867"),
+      ("LegendreQ[4, 4, 0.3]", "112.42862700919213"),
+      ("LegendreQ[1, 3, 0.3]", "-2.76470726168418"),
+      ("LegendreQ[2, -1, 0.3]", "-0.257966028646359"),
+      ("LegendreQ[2.1, 1, 0.3]", "1.7361946368078964"),
+      ("LegendreQ[2.1, -1, 0.3]", "-0.26669656479383985"),
+      ("LegendreQ[2.1, 1, 0.]", "2.0131891440035035"),
+      ("LegendreQ[0.5, 1, 0.3]", "-1.136206250601332"),
+      ("LegendreQ[-1, 1, 0.3]", "-0.3144854510165755"),
+      ("LegendreQ[2, 1/2, 0.3]", "0.030366420660595306"),
+      ("LegendreQ[30, 2, 0.3]", "32.50532704764018"),
+      (
+        "LegendreQ[2, 1, 2.]",
+        "-16.32419427810796 + 0.06494578651818138 I",
+      ),
+      (
+        "LegendreQ[2.1, 1, 1.5]",
+        "-9.000843385446563 + 0.18410826339507227 I",
+      ),
+      (
+        "LegendreQ[2, 1, 0.3 + 0.2 I]",
+        "1.7534262232007922 - 0.6027525721452428 I",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn function_types() {
+    relatively_close(&[
+      ("LegendreQ[2, 1, 2, 0.3]", "1.5477961718781534"),
+      ("LegendreQ[2, 1, 3, 2.]", "-0.06494578651818184"),
+      ("LegendreQ[2, 0, 3, 2.]", "0.02118379383730165"),
+      (
+        "LegendreQ[1.2, 0.5, 3, 0.5]",
+        "0.733505521319564 - 1.1294994530445475 I",
+      ),
+      ("LegendreP[1.2, 1, 3, 0.5]", "1.0356979596109512 I"),
+      ("LegendreP[1.2, 1, 3, 2.]", "2.57769267885714"),
+      ("LegendreP[1.2, 1, 2, 0.5]", "-1.0356979596109512"),
+    ]);
+  }
+
+  #[test]
+  fn closed_forms() {
+    same(&[
+      (
+        "LegendreQ[2, 0, x]",
+        "(-3*x)/2 + ((-1 + 3*x^2)*(-1/2*Log[1 - x] + Log[1 + x]/2))/2",
+      ),
+      ("LegendreQ[n, 0, x]", "LegendreQ[n, x]"),
+      (
+        "LegendreQ[2, 1, x]",
+        "(Sqrt[1 - x^2]*(-2 + 3*x^2))/(-1 + x^2) - \
+         3*x*Sqrt[1 - x^2]*(-1/2*Log[1 - x] + Log[1 + x]/2)",
+      ),
+      (
+        "LegendreQ[2, 2, x]",
+        "((1 - x^2)*(5*x - 3*x^3))/(-1 + x^2)^2 + \
+         3*(1 - x^2)*(-1/2*Log[1 - x] + Log[1 + x]/2)",
+      ),
+      (
+        "LegendreQ[5, 3, x]",
+        "((1 - x^2)^(3/2)*(-663*x + 2359*x^3 - 2625*x^5 + 945*x^7))/\
+         (2*(-1 + x^2)^3) - (105*(1 - x^2)^(3/2)*(-1 + 9*x^2)*\
+         (-1/2*Log[1 - x] + Log[1 + x]/2))/2",
+      ),
+      (
+        "LegendreQ[1, 1, x]",
+        "(x*Sqrt[1 - x^2])/(-1 + x^2) + \
+         Sqrt[1 - x^2]*(Log[1 - x]/2 - Log[1 + x]/2)",
+      ),
+      ("LegendreQ[0, 1, x]", "-(1/Sqrt[1 - x^2])"),
+      ("LegendreQ[2, 3, x]", "(-8*Sqrt[1 - x^2])/(-1 + x^2)^2"),
+      ("LegendreQ[1, 4, x]", "(8*(1 + 5*x^2))/(-1 + x^2)^2"),
+      (
+        "LegendreQ[2, 5, x]",
+        "(48*(Sqrt[1 - x^2] + 7*x^2*Sqrt[1 - x^2]))/(-1 + x^2)^3",
+      ),
+      (
+        "LegendreQ[2, -2, x]",
+        "(((1 - x^2)*(5*x - 3*x^3))/(-1 + x^2)^2 + \
+         3*(1 - x^2)*(-1/2*Log[1 - x] + Log[1 + x]/2))/24",
+      ),
+      (
+        "LegendreQ[2, 1, 3/10]",
+        "173/(10*Sqrt[91]) - \
+         (9*Sqrt[91]*(Log[13/10]/2 + Log[10/7]/2))/100",
+      ),
+      ("LegendreQ[2, 1, 0]", "2"),
+      ("LegendreQ[3, 2, 0]", "-8"),
+    ]);
+  }
+
+  #[test]
+  fn poles() {
+    same(&[
+      ("LegendreQ[2, -3, 0.3]", "ComplexInfinity"),
+      ("LegendreQ[2, -3, x]", "ComplexInfinity"),
+      ("LegendreQ[-2, 1, x]", "ComplexInfinity"),
+      ("LegendreQ[2, 1, 1]", "ComplexInfinity"),
+    ]);
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    same(&[
+      (
+        "N[LegendreQ[2, 1, 3/10], 20] == 1.5477961718781537162000530727`20",
+        "True",
+      ),
+      (
+        "N[LegendreQ[21/10, 1, 3/10], 20] == \
+         1.736194636807897551759524075`20",
+        "True",
+      ),
+    ]);
+  }
+}
+
+/// `LegendreP[nu, x]` and `LegendreQ[nu, x]` with a complex degree stayed
+/// unevaluated.
+mod issue_4296_legendre_complex_degree {
+  use super::*;
+
+  #[test]
+  fn machine_values() {
+    relatively_close(&[
+      (
+        "LegendreP[1.2 + 0.5 I, 0.5]",
+        "0.3727220340812694 - 0.340708758576958 I",
+      ),
+      (
+        "LegendreQ[1.2 + 0.5 I, 0.5]",
+        "-0.9646657115353192 - 0.1906404222316309 I",
+      ),
+      (
+        "LegendreP[I, 0.5]",
+        "1.286409441753706 - 0.3289702885474684 I",
+      ),
+      (
+        "LegendreQ[-1.7 + 0.5 I, 0.5]",
+        "0.458285965691098 - 1.6388991107609492 I",
+      ),
+      (
+        "LegendreP[1.2 + 0.5 I, 2.]",
+        "2.072401930509514 + 1.090357854279365 I",
+      ),
+      (
+        "LegendreQ[1.2 + 0.5 I, 2.]",
+        "1.7630270946462914 - 3.3051771836994392 I",
+      ),
+      (
+        "LegendreP[1.2 + 0.5 I, -2.]",
+        "-0.10898660820765947 - 0.42379433553773843 I",
+      ),
+      (
+        "LegendreP[1.2 + 0.5 I, 0.5 + 0.3 I]",
+        "0.23221120446481514 + 0.013657475290170439 I",
+      ),
+      (
+        "LegendreQ[1.2 + 0.5 I, 0.5 + 0.3 I]",
+        "-0.8784544082363451 + 0.06322564514373163 I",
+      ),
+      ("LegendreP[-1/2 + 30. I, -0.9]", "1.2416810520564612*^34"),
+      (
+        "LegendreQ[1.2 + 0.5 I, 1, 0.5]",
+        "-1.0381897804369455 + 0.7258150114165492 I",
+      ),
+      ("LegendreQ[40.3, 0.7]", "-0.05697760710209198"),
+      (
+        "LegendreQ[-1.7, 2.]",
+        "3.6910844892250103 - 2.4298379196405677 I",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn zero_imaginary_parts_stay() {
+    same(&[
+      ("Head[LegendreP[1.2 + 0. I, 0.5]]", "Complex"),
+      ("Head[LegendreP[1.2, 0.5 + 0. I]]", "Complex"),
+      ("Head[LegendreP[1.2, 0.5]]", "Real"),
+    ]);
+  }
+
+  #[test]
+  fn endpoints_and_exact_arguments() {
+    same(&[
+      ("LegendreP[1.2 + 0.5 I, 1]", "1."),
+      ("LegendreQ[1.2 + I, 1.]", "ComplexInfinity"),
+      ("LegendreQ[1.2 + I, -1.]", "ComplexInfinity"),
+      ("LegendreP[I, 1/2]", "LegendreP[I, 1/2]"),
+    ]);
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    same(&[
+      (
+        "N[LegendreP[6/5 + I/2, 1/2], 20] == \
+         0.372722034081269464477137494`20 - \
+         0.340708758576957976360722955`20 I",
+        "True",
+      ),
+      (
+        "N[LegendreQ[6/5 + I/2, 1/2], 20] == \
+         -0.96466571153532292397852551752614`20 - \
+         0.19064042223162072997997846092449`20 I",
+        "True",
+      ),
+      (
+        "N[LegendreQ[6/5, 3/10], 20] == \
+        -0.94073827514964983230458059628`20",
+        "True",
+      ),
+    ]);
+  }
+}
+
+/// The Bessel and Hankel functions stayed unevaluated for a complex order.
+mod issue_4295_bessel_complex_order {
+  use super::*;
+
+  #[test]
+  fn machine_values() {
+    relatively_close(&[
+      (
+        "BesselJ[1.2 + 0.5 I, 3.]",
+        "0.48914859916915493 + 0.15172339461405937 I",
+      ),
+      (
+        "BesselY[1.2 + 0.5 I, 3.]",
+        "0.26447259193429595 - 0.2542840254634473 I",
+      ),
+      (
+        "BesselI[1.2 + 0.5 I, 3.]",
+        "3.6738582203310766 - 0.8871435269645549 I",
+      ),
+      (
+        "BesselK[1.2 + 0.5 I, 3.]",
+        "0.04069812822244023 + 0.007098470457178584 I",
+      ),
+      (
+        "HankelH1[1.2 + 0.5 I, 3.]",
+        "0.7434326246326022 + 0.4161959865483553 I",
+      ),
+      (
+        "HankelH2[1.2 + 0.5 I, 3.]",
+        "0.23486457370570762 - 0.11274919732023658 I",
+      ),
+      (
+        "SphericalBesselJ[1.2 + 0.5 I, 3.]",
+        "0.40010723231267126 + 0.00606931351194685 I",
+      ),
+      (
+        "SphericalBesselY[1.2 + 0.5 I, 3.]",
+        "-0.019863323428833863 - 0.18859621896613646 I",
+      ),
+      (
+        "SphericalHankelH1[1.2 + 0.5 I, 3.]",
+        "0.5887034512788077 - 0.013794009916887014 I",
+      ),
+      (
+        "SphericalHankelH2[1.2 + 0.5 I, 3.]",
+        "0.2115110133465348 + 0.025932636940780712 I",
+      ),
+      (
+        "BesselJ[2 I, 3.]",
+        "0.09214780613890028 + 4.858508321180977 I",
+      ),
+      ("BesselK[2 I, 3.]", "0.019156728326977335"),
+      (
+        "N[BesselJ[I, 2]]",
+        "0.7981730610568447 + 0.9826959887913151 I",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn complex_and_negative_arguments() {
+    relatively_close(&[
+      (
+        "BesselY[1.2 + 0.5 I, 3. + 0.5 I]",
+        "0.22645423131911935 - 0.06299800326728616 I",
+      ),
+      (
+        "BesselK[1.2 + 0.5 I, -3. + 0.5 I]",
+        "-8.101277137637334 - 9.600189144715827 I",
+      ),
+      (
+        "BesselJ[1.2 + 0.5 I, -3.]",
+        "-0.06372522547006199 - 0.08528491144798855 I",
+      ),
+      (
+        "BesselK[1.2 + 0.5 I, -3.]",
+        "-2.9655019727118326 - 11.45431644087252 I",
+      ),
+      (
+        "BesselY[1.2 + 0.5 I, -3.]",
+        "-1.0175937525797432 - 0.6589598237122201 I",
+      ),
+      (
+        "HankelH1[1.2 + 0.5 I, 3. + 0.5 I]",
+        "0.4796596942529301 + 0.22887018089503594 I",
+      ),
+    ]);
+  }
+
+  // Large arguments use Hankel's expansions, and large orders lose most of
+  // the series to cancellation.
+  #[test]
+  fn large_arguments_and_orders() {
+    relatively_close(&[
+      (
+        "BesselK[1.2 + 0.5 I, 100.]",
+        "4.6841964085388476*^-45 + 2.7965941961609687*^-47 I",
+      ),
+      (
+        "BesselI[1.2 + 0.5 I, 100.]",
+        "1.0673303424992118*^42 - 6.436301657591516*^39 I",
+      ),
+      (
+        "BesselJ[1.2 + 0.5 I, 5000.]",
+        "-0.008764214799264888 + 0.007938200042057197 I",
+      ),
+      (
+        "BesselJ[1.2 + 0.5 I, -5000. + 3 I]",
+        "0.049110114180393336 - 0.01600594926162384 I",
+      ),
+      (
+        "BesselJ[1.2, 5000. + 3 I]",
+        "-0.06664721680736291 - 0.091541718829244 I",
+      ),
+      (
+        "BesselY[30. + 20. I, 3.]",
+        "9.66145484540787*^21 + 2.5614463099757083*^22 I",
+      ),
+      ("BesselK[100. I, 3.]", "4.9821125279824415*^-70"),
+      (
+        "BesselI[1.2 + 0.5 I, 1000.]",
+        "2.4842063652981131*^432 - 1.4912697723841316*^429 I",
+      ),
+      ("BesselY[2, 3000. I]", "-5.5657496660267134*^1300 I"),
+      // The two halves cancel completely at the first precision tried.
+      (
+        "HankelH2[3.33 + 0. I, -9.16 - 52.95 I]",
+        "-1.1364324153666456*^-24 - 4.227088182290028*^-25 I",
+      ),
+      (
+        "HankelH2[2.7, -39.16 - 152.95 I]",
+        "1.0605545715334708*^-68 + 2.1936794708721706*^-68 I",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn orders_with_a_zero_imaginary_part() {
+    same(&[
+      ("BesselJ[2. + 0. I, 3.] == BesselJ[2, 3.]", "True"),
+      ("Head[BesselJ[2. + 0. I, 3.]]", "Real"),
+      ("Head[BesselJ[2.5 + 0. I, 3.]]", "Complex"),
+      ("Head[BesselK[2.5 + 0. I, 3.]]", "Real"),
+      ("Head[BesselK[2. I, 3.]]", "Complex"),
+    ]);
+  }
+
+  #[test]
+  fn values_at_the_origin() {
+    same(&[
+      ("BesselJ[1.2 + 0.5 I, 0.]", "0."),
+      ("BesselJ[I, 0]", "Indeterminate"),
+      ("BesselK[I, 0.]", "Indeterminate"),
+      ("BesselI[-1.2 + 0.5 I, 0.]", "ComplexInfinity"),
+      ("BesselK[1.2 + 0.5 I, 0.]", "ComplexInfinity"),
+      ("HankelH1[1.2 + 0.5 I, 0.]", "ComplexInfinity"),
+      ("SphericalBesselJ[1.2 + 0.5 I, 0.]", "0. + 0.*I"),
+      ("SphericalBesselY[1.2 + 0.5 I, 0.]", "ComplexInfinity"),
+    ]);
+  }
+
+  #[test]
+  fn exact_arguments_stay() {
+    same(&[
+      ("BesselJ[I, 2]", "BesselJ[I, 2]"),
+      ("BesselK[2 I, 1]", "BesselK[2*I, 1]"),
+      ("BesselJ[1.2 + 0.5 I, x]", "BesselJ[1.2 + 0.5*I, x]"),
+    ]);
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    same(&[
+      (
+        "N[BesselJ[6/5 + I/2, 3], 20] == \
+         0.489148599169153091192000910`20 + \
+         0.151723394614058809913070297`20 I",
+        "True",
+      ),
+      (
+        "N[BesselY[6/5, 3 + I], 20] == \
+         0.400598529198308111426724338`20 + \
+         0.374907465814578047828478477`20 I",
+        "True",
+      ),
+      (
+        "N[BesselK[2, 3 + I], 20] == \
+         0.015275965061514695559409063`20 - \
+         0.055471749527056494443233131`20 I",
+        "True",
+      ),
+      (
+        "N[HankelH1[6/5 + I/2, 3], 20] == \
+         0.743432624632597313276740423`20 + \
+         0.416195986548354324624881814`20 I",
+        "True",
+      ),
+      (
+        "N[SphericalBesselY[6/5 + I/2, 3], 20] == \
+         -0.019863323428833754434638713`20 - \
+         0.188596218966134737191612642`20 I",
+        "True",
+      ),
+    ]);
+  }
+}
+
+/// Only `Cos[k Sin[x]]` over exactly `{0, Pi}` was recognized, and without
+/// the condition on `k`.
+mod issue_4289_bessel_angle_integrals {
+  use super::*;
+
+  #[test]
+  fn cosine_of_a_wave() {
+    same(&[
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi},Assumptions->k<0]",
+        "Pi*BesselJ[0, k]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi},Assumptions->Element[k,Reals]]",
+        "Pi*BesselJ[0, Abs[k]]",
+      ),
+      (
+        "Integrate[Cos[k Sin[p]],{p,0,Pi},Assumptions->k>0]",
+        "Pi*BesselJ[0, k]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi},GenerateConditions->False]",
+        "Pi*BesselJ[0, k]",
+      ),
+      ("Integrate[Cos[-2 Cos[p]],{p,0,Pi}]", "Pi*BesselJ[0, 2]"),
+      ("Integrate[Cos[Cos[p]],{p,0,Pi}]", "Pi*BesselJ[0, 1]"),
+      ("Integrate[Cos[Sin[p]/3],{p,0,Pi}]", "Pi*BesselJ[0, 1/3]"),
+      (
+        "Integrate[Cos[2 I Cos[p]],{p,0,Pi}]",
+        "Integrate[Cosh[2*Cos[p]], {p, 0, Pi}]",
+      ),
+      (
+        "Integrate[Cos[(1+I) Cos[p]],{p,0,Pi}]",
+        "Pi*BesselJ[0, 1 + I]",
+      ),
+      (
+        "Integrate[Cos[a b Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, a*b], Element[a*b, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k^2 Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, k^2], Element[k^2, Reals]]",
+      ),
+      (
+        "Integrate[Cos[2 k Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, 2*Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[-k Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]/2],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[k]/2], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[(a+b) Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[a + b]], Im[a] + Im[b] == 0]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi/2}]",
+        "ConditionalExpression[(Pi*BesselJ[0, Abs[k]])/2, Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Sin[p]],{p,0,Pi/2}]",
+        "ConditionalExpression[(Pi*BesselJ[0, Abs[k]])/2, Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[2 Cos[p]],{p,0,3Pi/2}]",
+        "(3*Pi*BesselJ[0, 2])/2",
+      ),
+      ("Integrate[Cos[2 Cos[p]],{p,0,4Pi}]", "4*Pi*BesselJ[0, 2]"),
+      ("Integrate[Cos[2 Cos[p]],{p,Pi,0}]", "-(Pi*BesselJ[0, 2])"),
+      (
+        "Integrate[Cos[2 Cos[p]],{p,-Pi/2,Pi/2}]",
+        "Pi*BesselJ[0, 2]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]]/Pi,{p,0,Pi}]",
+        "ConditionalExpression[BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi},Assumptions->k>0]/Pi",
+        "BesselJ[0, k]",
+      ),
+      (
+        "Integrate[Cos[2 a b Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, 2*a*b], Element[a*b, Reals]]",
+      ),
+      (
+        "Integrate[Cos[-a b Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, a*b], Element[a*b, Reals]]",
+      ),
+      (
+        "Integrate[Cos[Pi k Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Pi*Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]/a],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, k/a], Element[k/a, Reals]]",
+      ),
+      (
+        "Integrate[Cos[a b Cos[p]],{p,0,Pi},Assumptions->a>0&&b>0]",
+        "Pi*BesselJ[0, a*b]",
+      ),
+      (
+        "Integrate[Cos[(2 a+1) Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[1 + 2*a]], Element[a, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi},Assumptions->k>2]",
+        "Pi*BesselJ[0, k]",
+      ),
+      ("Integrate[Cos[2 Cos[2 p]],{p,0,Pi}]", "Pi*BesselJ[0, 2]"),
+      (
+        "Integrate[Cos[k Cos[3 p]],{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      ("Integrate[Cos[2 Cos[p/2]],{p,0,Pi}]", "Pi*BesselJ[0, 2]"),
+      ("Integrate[Cos[2 Cos[p+1]],{p,0,2Pi}]", "2*Pi*BesselJ[0, 2]"),
+      (
+        "Integrate[Cos[(a+2b) Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[a + 2*b]], Im[a] == -2*Im[b]]",
+      ),
+      (
+        "Integrate[Cos[(a-b) Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[a - b]], Im[a] == Im[b]]",
+      ),
+      (
+        "Integrate[Cos[k^2 Cos[p]],{p,0,Pi},Assumptions->Element[k,Reals]]",
+        "Pi*BesselJ[0, k^2]",
+      ),
+      (
+        "Integrate[Cos[a b Cos[p]],{p,0,Pi},Assumptions->a>0]",
+        "ConditionalExpression[Pi*BesselJ[0, a*Abs[b]], Element[b, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi},Assumptions->k>0]",
+        "Pi*BesselJ[0, k]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      ("Integrate[Cos[2 Cos[p]],{p,0,Pi}]", "Pi*BesselJ[0, 2]"),
+      ("Integrate[Cos[2 Cos[p]],{p,0,2Pi}]", "2*Pi*BesselJ[0, 2]"),
+      (
+        "Integrate[Cos[2 Cos[p]],{p,0,Pi/2}]",
+        "(Pi*BesselJ[0, 2])/2",
+      ),
+      (
+        "Integrate[Cos[2 Cos[p]],{p,Pi/2,Pi}]",
+        "(Pi*BesselJ[0, 2])/2",
+      ),
+      (
+        "Integrate[Cos[k Sin[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      ("Integrate[Cos[2 Sin[p]],{p,0,2Pi}]", "2*Pi*BesselJ[0, 2]"),
+      (
+        "Integrate[Cos[2 Sin[p]],{p,0,Pi/2}]",
+        "(Pi*BesselJ[0, 2])/2",
+      ),
+      (
+        "Integrate[Cos[k Sin[q]],{q,-Pi/2,Pi/2}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Sin[p]],{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,-Pi,Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn sine_of_a_wave() {
+    same(&[
+      ("Integrate[Sin[2 Sin[p]],{p,0,Pi}]", "Pi*StruveH[0, 2]"),
+      (
+        "Integrate[Sin[k Sin[p]],{p,0,Pi/2}]",
+        "(Pi*StruveH[0, k])/2",
+      ),
+      (
+        "Integrate[Sin[k Cos[p]],{p,0,Pi/2}]",
+        "(Pi*StruveH[0, k])/2",
+      ),
+      ("Integrate[Sin[2 Sin[p]],{p,0,2Pi}]", "0"),
+      ("Integrate[Sin[2 Sin[p]],{p,-Pi,Pi}]", "0"),
+      ("Integrate[Sin[2 Sin[p]],{p,Pi,2Pi}]", "-(Pi*StruveH[0, 2])"),
+      (
+        "Integrate[Sin[2 Cos[p]],{p,-Pi/2,Pi/2}]",
+        "Pi*StruveH[0, 2]",
+      ),
+      (
+        "Integrate[Sin[2 Sin[p]],{p,0,3Pi/2}]",
+        "(Pi*StruveH[0, 2])/2",
+      ),
+      (
+        "Integrate[Sin[(1+I) Sin[p]],{p,0,Pi}]",
+        "Pi*StruveH[0, 1 + I]",
+      ),
+      ("Integrate[Sin[2 k Sin[p]],{p,0,Pi}]", "Pi*StruveH[0, 2*k]"),
+      (
+        "Integrate[Sin[k Sin[p]],{p,0,Pi},Assumptions->k<0]",
+        "Pi*StruveH[0, k]",
+      ),
+      ("Integrate[Sin[k Sin[p]],{p,0,Pi}]", "Pi*StruveH[0, k]"),
+      ("Integrate[Sin[k Cos[p]],{p,0,Pi}]", "0"),
+      ("Integrate[Sin[k Cos[p]],{p,0,2Pi}]", "0"),
+      (
+        "Integrate[Sin[2 Cos[p]],{p,0,Pi/2}]",
+        "(Pi*StruveH[0, 2])/2",
+      ),
+      (
+        "Integrate[Sin[2 Sin[p]],{p,0,Pi/2}]",
+        "(Pi*StruveH[0, 2])/2",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn exponential_of_a_wave() {
+    same(&[
+      ("Integrate[E^(2 Cos[p]),{p,0,Pi}]", "Pi*BesselI[0, 2]"),
+      ("Integrate[E^Cos[p],{p,0,Pi}]", "Pi*BesselI[0, 1]"),
+      ("Integrate[E^Cos[p],{p,0,2Pi}]", "2*Pi*BesselI[0, 1]"),
+      ("Integrate[E^(-k Cos[p]),{p,0,Pi}]", "Pi*BesselI[0, k]"),
+      ("Integrate[E^(-2 Cos[p]),{p,0,2Pi}]", "2*Pi*BesselI[0, 2]"),
+      (
+        "Integrate[E^(k Cos[p]),{p,0,Pi/2}]",
+        "(Pi*(BesselI[0, k] + StruveL[0, k]))/2",
+      ),
+      (
+        "Integrate[E^(2 Cos[p]),{p,0,Pi/2}]",
+        "(Pi*(BesselI[0, 2] + StruveL[0, 2]))/2",
+      ),
+      (
+        "Integrate[E^(k Sin[p]),{p,0,Pi}]",
+        "Pi*(BesselI[0, k] + StruveL[0, k])",
+      ),
+      (
+        "Integrate[E^(2 Sin[p]),{p,0,Pi}]",
+        "Pi*(BesselI[0, 2] + StruveL[0, 2])",
+      ),
+      (
+        "Integrate[E^(I k Sin[p]),{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[E^(-I k Cos[p]),{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      ("Integrate[E^(2 I Cos[p]),{p,0,2Pi}]", "2*Pi*BesselJ[0, 2]"),
+      ("Integrate[E^(I Cos[p]),{p,0,2Pi}]", "2*Pi*BesselJ[0, 1]"),
+      (
+        "Integrate[E^(I k Cos[p]),{p,0,2Pi},Assumptions->k>0]",
+        "2*Pi*BesselJ[0, k]",
+      ),
+      ("Integrate[E^(k Cos[p]),{p,-Pi,Pi}]", "2*Pi*BesselI[0, k]"),
+      (
+        "Integrate[E^(k Sin[p]),{p,0,3Pi/2}]",
+        "(Pi*(3*BesselI[0, k] + StruveL[0, k]))/2",
+      ),
+      (
+        "Integrate[E^(2 Sin[p]),{p,0,3Pi/2}]",
+        "(Pi*(3*BesselI[0, 2] + StruveL[0, 2]))/2",
+      ),
+      (
+        "Integrate[E^(-k Cos[p]),{p,0,Pi/2}]",
+        "(Pi*(BesselI[0, k] - StruveL[0, k]))/2",
+      ),
+      (
+        "Integrate[E^(k Sin[p]),{p,Pi,2Pi}]",
+        "Pi*(BesselI[0, k] - StruveL[0, k])",
+      ),
+      (
+        "Integrate[E^(I k Cos[p]),{p,0,Pi/2}]",
+        "ConditionalExpression[(Pi*(BesselJ[0, k] + I*StruveH[0, k]))/2, Element[k, Reals]]",
+      ),
+      (
+        "Integrate[E^(2 I Cos[p]),{p,0,Pi/2}]",
+        "(Pi*(BesselJ[0, 2] + I*StruveH[0, 2]))/2",
+      ),
+      (
+        "Integrate[E^(I k Sin[p]),{p,0,Pi}]",
+        "ConditionalExpression[Pi*(BesselJ[0, k] + I*StruveH[0, k]), Element[k, Reals]]",
+      ),
+      (
+        "Integrate[E^((a+I b) Cos[p]),{p,0,Pi}]",
+        "Integrate[E^((a + I*b)*Cos[p]), {p, 0, Pi}]",
+      ),
+      (
+        "Integrate[E^(k Cos[p]),{p,0,Pi},GenerateConditions->False]",
+        "Pi*BesselI[0, k]",
+      ),
+      (
+        "Integrate[E^(I a b Cos[p]),{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, a*b], Element[a*b, Reals]]",
+      ),
+      ("Integrate[E^(2 k Cos[p]),{p,0,Pi}]", "Pi*BesselI[0, 2*k]"),
+      ("Integrate[E^(a b Cos[p]),{p,0,Pi}]", "Pi*BesselI[0, a*b]"),
+      (
+        "Integrate[E^((a+b) Cos[p]),{p,0,Pi}]",
+        "Pi*BesselI[0, a + b]",
+      ),
+      (
+        "Integrate[E^(I k Cos[p]),{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[E^(I k Cos[p]),{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      ("Integrate[E^(k Cos[p]),{p,0,Pi}]", "Pi*BesselI[0, k]"),
+      ("Integrate[E^(k Cos[p]),{p,0,2Pi}]", "2*Pi*BesselI[0, k]"),
+      ("Integrate[E^(k Sin[p]),{p,0,2Pi}]", "2*Pi*BesselI[0, k]"),
+    ]);
+  }
+
+  #[test]
+  fn products_and_nested_integrals() {
+    same(&[
+      (
+        "Integrate[a Cos[k Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[a*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cosh[2 Cos[p]],{p,0,Pi}]",
+        "Integrate[Cosh[2*Cos[p]], {p, 0, Pi}]",
+      ),
+      (
+        "Integrate[r Cos[r Cos[p]],{r,0,1},{p,0,2Pi}]",
+        "2*Pi*BesselJ[1, 1]",
+      ),
+      ("Integrate[3 Cos[2 Cos[p]],{p,0,Pi}]", "3*Pi*BesselJ[0, 2]"),
+    ]);
+  }
+
+  // The closed forms agree with numerical integration.
+  #[test]
+  fn numeric_values() {
+    relatively_close(&[
+      (
+        "Integrate[Cos[2. Cos[p]], {p, 0, Pi}]",
+        "0.7033736269566009",
+      ),
+      ("Integrate[Sin[2. Sin[p]], {p, 0, Pi}]", "2.48455635164111"),
+      (
+        "N[Integrate[E^(2 Sin[p]), {p, 0, 3 Pi/2}]]",
+        "NIntegrate[E^(2 Sin[p]), {p, 0, 3 Pi/2}]",
+      ),
+      (
+        "N[Integrate[Cos[2 Cos[p]], {p, Pi/4, 5 Pi/4}]]",
+        "0.7033736269566009",
+      ),
+    ]);
+  }
+
+  // Part of a quarter period has no closed form.
+  #[test]
+  fn other_ranges_stay() {
+    same(&[
+      (
+        "Integrate[Sin[k Cos[p]], {p, Pi/4, 5 Pi/4}]",
+        "Integrate[Sin[k*Cos[p]], {p, Pi/4, (5*Pi)/4}]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]], {p, 0, Pi/4}]",
+        "Integrate[Cos[k*Cos[p]], {p, 0, Pi/4}]",
+      ),
+    ]);
+  }
+}
