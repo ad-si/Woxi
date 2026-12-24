@@ -7555,12 +7555,14 @@ fn stored_output_editor(cell: &Cell) -> Option<CellEditor> {
 /// themes.
 fn plain_text_svg(text: &str) -> String {
   let lines: Vec<&str> = text.lines().collect();
-  let char_w = 8.4_f64;
+  let font_size = 14.0_f64;
+  let char_w = font_size * woxi::functions::graphics::MONO_ADVANCE;
   let line_h = 20.0_f64;
   let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64
     * char_w
     + 16.0;
   let height = lines.len() as f64 * line_h + 12.0;
+  let width = width.ceil();
   let mut svg = format!(
     "<svg width=\"{width:.0}\" height=\"{height:.0}\" viewBox=\"0 0 \
      {width:.0} {height:.0}\" xmlns=\"http://www.w3.org/2000/svg\">\n\
@@ -7574,7 +7576,7 @@ fn plain_text_svg(text: &str) -> String {
     let y = 6.0 + i as f64 * line_h + 14.0;
     svg.push_str(&format!(
       "<text x=\"8\" y=\"{y:.0}\" font-family=\"monospace\" \
-       font-size=\"14\" fill=\"#333\">{escaped}</text>\n"
+       font-size=\"{font_size}\" fill=\"#333\">{escaped}</text>\n"
     ));
   }
   svg.push_str("</svg>");
@@ -22811,6 +22813,40 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
         .iter()
         .any(|(name, _)| name == "Atkinson Hyperlegible Mono")
     );
+  }
+
+  /// Regression: the card behind a stored checkbox output was sized for
+  /// narrower glyphs than the bundled Mono face has, so long labels ran past
+  /// its right edge and were cut off.
+  #[test]
+  fn plain_text_card_is_wide_enough_for_its_text() {
+    let mut db = resvg::usvg::fontdb::Database::new();
+    db.load_font_data(woxi_data::ATKINSON_MONO_REGULAR_TTF.to_vec());
+    db.set_monospace_family("Atkinson Hyperlegible Mono");
+    let options = woxi::functions::image_ast::svg_render_options(Arc::new(db));
+    for len in [1, 20, 45, 120] {
+      let text = format!("[x] short\n[ ] {}", "M".repeat(len));
+      let tree =
+        resvg::usvg::Tree::from_str(&plain_text_svg(&text), &options).unwrap();
+      let right_edges: Vec<f32> = tree
+        .root()
+        .children()
+        .iter()
+        .filter_map(|node| match node {
+          resvg::usvg::Node::Text(t) => Some(t.abs_bounding_box().right()),
+          _ => None,
+        })
+        .collect();
+      assert_eq!(right_edges.len(), 2);
+      // The card keeps its 8px margin on the right as on the left.
+      for right in right_edges {
+        assert!(
+          right <= tree.size().width() - 7.0,
+          "{len}-letter label ends at {right} on a card {} wide",
+          tree.size().width()
+        );
+      }
+    }
   }
 
   #[test]
