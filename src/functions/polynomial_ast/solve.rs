@@ -3644,6 +3644,37 @@ pub(super) fn with_single_ifun<T>(f: impl FnOnce() -> T) -> T {
   result
 }
 
+thread_local! {
+  /// Nesting depth of the solve of a system in several unknowns. There
+  /// wolframscript writes the roots of an irreducible cubic with symbolic
+  /// coefficients as `Root` objects, numbered like the roots of the cubic
+  /// at the parameter values, rather than in Cardano's radicals it gives
+  /// for a single equation.
+  static SYSTEM_DEPTH: std::cell::Cell<usize> = const {
+    std::cell::Cell::new(0)
+  };
+}
+
+/// Marks a solve of a system in several unknowns for as long as it is alive.
+struct InSystem;
+
+impl InSystem {
+  fn new() -> Self {
+    SYSTEM_DEPTH.with(|d| d.set(d.get() + 1));
+    Self
+  }
+}
+
+impl Drop for InSystem {
+  fn drop(&mut self) {
+    SYSTEM_DEPTH.with(|d| d.set(d.get() - 1));
+  }
+}
+
+fn in_system() -> bool {
+  SYSTEM_DEPTH.with(|d| d.get() > 0)
+}
+
 /// Suppresses the `ifun` report for as long as it is alive.
 struct SuppressIfun(bool);
 
@@ -9349,6 +9380,7 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       })
       .collect();
     if var_names.len() == vars_exprs.len() && !var_names.is_empty() {
+      let _system = (eqs.len() > 1 && var_names.len() > 1).then(InSystem::new);
       // An exponential is never zero: `E^(-x^2 - y^2) x == 0` is `x == 0`.
       let without_exponentials: Vec<Expr> = eqs
         .iter()
@@ -10922,6 +10954,35 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
       }
+      // Within a system in several unknowns, the roots of a cubic with
+      // symbolic coefficients are `Root` objects. A shifted pure cube
+      // (`(y + c)^3 == v`, where `b^2 - 3 a c` vanishes) keeps its radicals.
+      if degree == 3
+        && in_system()
+        && !matches!(
+          crate::evaluator::evaluate_function_call_ast(
+            "Expand",
+            &[plus(vec![
+              pow(coeffs[2].clone(), Expr::Integer(2)),
+              times(vec![
+                Expr::Integer(-3),
+                coeffs[3].clone(),
+                coeffs[1].clone(),
+              ]),
+            ])],
+          ),
+          Ok(Expr::Integer(0))
+        )
+        && coeffs
+          .iter()
+          .any(|c| !crate::functions::predicate_ast::is_numeric_q(c))
+        && !coeffs
+          .iter()
+          .any(crate::functions::predicate_ast::contains_real_literal)
+        && let Some(roots) = make_root_objects(&coeffs, var, true)
+      {
+        return Ok(roots);
+      }
       // A cubic with symbolic coefficients has Cardano's radicals, in the
       // order wolframscript lists them.
       if degree == 3
@@ -12137,6 +12198,17 @@ fn numeric_polynomial_solutions(coeffs: &[Expr], var: &str) -> Option<Expr> {
 /// Returns None for non-rational coefficients (so the caller falls back
 /// to leaving the call unevaluated).
 fn make_root_solutions(coeffs: &[Expr], var: &str) -> Option<Expr> {
+  make_root_objects(coeffs, var, false)
+}
+
+/// Like `make_root_solutions`, but with `symbolic` any coefficients free of
+/// `var` are allowed, and the `Root` objects are left to evaluation (a
+/// parametric `Root[f, k]` carries no third argument).
+fn make_root_objects(
+  coeffs: &[Expr],
+  var: &str,
+  symbolic: bool,
+) -> Option<Expr> {
   if coeffs.len() < 4 {
     return None;
   }
@@ -12155,9 +12227,28 @@ fn make_root_solutions(coeffs: &[Expr], var: &str) -> Option<Expr> {
       _ => false,
     }
   };
-  if !coeffs.iter().all(is_rational) {
+  if !symbolic && !coeffs.iter().all(is_rational) {
     return None;
   }
+  if symbolic && coeffs.iter().any(|c| !is_constant_wrt(c, var)) {
+    return None;
+  }
+  // A negative leading number is negated away, as `Root` itself does.
+  let negated: Vec<Expr>;
+  let coeffs = if symbolic
+    && crate::functions::predicate_ast::is_numeric_q(coeffs.last()?)
+    && matches!(
+      crate::functions::math_ast::numeric_real_sign(
+        coeffs.last()?
+      ),
+      Some(crate::functions::math_ast::NumericSign::Known(s))
+        if s < 0
+    ) {
+    negated = coeffs.iter().map(negate_expr).collect();
+    &negated[..]
+  } else {
+    coeffs
+  };
   let degree = coeffs.len() - 1;
   // Build polynomial body in Slot[1], ascending in powers, skipping
   // zero coefficients. The result is what wolframscript prints inside
@@ -12191,10 +12282,18 @@ fn make_root_solutions(coeffs: &[Expr], var: &str) -> Option<Expr> {
   };
   let mut solutions = Vec::with_capacity(degree);
   for k in 1..=degree {
-    let root = call(
-      "Root",
-      vec![func.clone(), Expr::Integer(k as i128), Expr::Integer(0)],
-    );
+    let root = if symbolic {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "Root",
+        vec![func.clone(), Expr::Integer(k as i128)],
+      ))
+      .ok()?
+    } else {
+      call(
+        "Root",
+        vec![func.clone(), Expr::Integer(k as i128), Expr::Integer(0)],
+      )
+    };
     solutions.push(Expr::List(vec![rule_expr(id_expr(var), root)].into()));
   }
   Some(Expr::List(solutions.into()))

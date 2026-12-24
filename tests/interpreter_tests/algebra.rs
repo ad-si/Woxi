@@ -33086,3 +33086,48 @@ mod trig_expand_negated_terms {
     );
   }
 }
+
+mod solve_system_parametric_cubic {
+  use super::*;
+
+  // In a system of several unknowns, wolframscript writes the roots of an
+  // irreducible cubic with symbolic coefficients as `Root` objects, while a
+  // single equation keeps Cardano's radicals.
+  #[test]
+  fn roots_are_root_objects() {
+    assert_eq!(
+      interpret("Solve[{x^3 + a x + 1 == 0, y == x^2}, {x, y}]").unwrap(),
+      "{{x -> Root[1 + a*#1 + #1^3 & , 1], y -> Root[1 + a*#1 + #1^3 & , 1]^2}, \
+       {x -> Root[1 + a*#1 + #1^3 & , 2], y -> Root[1 + a*#1 + #1^3 & , 2]^2}, \
+       {x -> Root[1 + a*#1 + #1^3 & , 3], y -> Root[1 + a*#1 + #1^3 & , 3]^2}}"
+    );
+    assert_eq!(
+      interpret("Head[Solve[x^3 + a x + 1 == 0, x][[1, 1, 2]]]").unwrap(),
+      "Plus"
+    );
+  }
+
+  // The roots are numbered like the roots of the cubic at the parameter
+  // values: real ones first, ascending.
+  #[test]
+  fn roots_are_ordered_by_value_at_the_parameter() {
+    assert_eq!(
+      interpret(
+        "sol = Solve[{k == 2 x^3/(x^2 - 1), r == 2 x^3/(1 + x^2)^2}, {x, r}]; \
+         Round[{x, r} /. sol /. k -> 10., 1/1000]"
+      )
+      .unwrap(),
+      "{{-919/1000, -57/125}, {569/500, 14/25}, {4781/1000, 48/125}}"
+    );
+  }
+
+  // A negative leading coefficient is negated away.
+  #[test]
+  fn negative_leading_coefficient() {
+    assert_eq!(
+      interpret("x /. Solve[{a - x^3 == y, y == 2 x}, {x, y}]").unwrap(),
+      "{Root[-a + 2*#1 + #1^3 & , 1], Root[-a + 2*#1 + #1^3 & , 2], \
+       Root[-a + 2*#1 + #1^3 & , 3]}"
+    );
+  }
+}
