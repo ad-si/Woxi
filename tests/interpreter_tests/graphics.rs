@@ -89132,6 +89132,103 @@ mod wl_table_layout {
   }
 
   #[test]
+  fn graphics_grid_item_aspect_ratio_shapes_the_regions() {
+    // The nested pictures of each region follow the region's own `<svg>`.
+    let disk = "Graphics[Disk[]]";
+    let grid = |opts: &str| {
+      export_svg(&format!(
+        "GraphicsGrid[{{{{{disk}, {disk}}}}}, Spacings -> 0, \
+         ImageSize -> 400{opts}]"
+      ))
+    };
+    // Two square pictures in 200-wide regions, as tall as the ratio asks.
+    for (ratio, height) in [("1/2", 100), ("1", 200), ("2", 400)] {
+      let svg = grid(&format!(", ItemAspectRatio -> {ratio}"));
+      assert!(
+        svg.starts_with(&format!("<svg width=\"400\" height=\"{height}\"")),
+        "{ratio}: {}",
+        &svg[..200]
+      );
+    }
+    // `Automatic` keeps the pictures' own shape.
+    let head = |svg: &str| svg.lines().next().unwrap().to_string();
+    assert_eq!(
+      head(&grid(", ItemAspectRatio -> Automatic")),
+      head(&grid(""))
+    );
+    // In a wide region the picture is 100 across; `Alignment` places it.
+    for (align, x) in [
+      ("Center", 50.0),
+      ("Left", 0.0),
+      ("Right", 100.0),
+      ("{Left, Center}", 0.0),
+      ("1/2", 75.0),
+    ] {
+      let svg =
+        grid(&format!(", ItemAspectRatio -> 1/2, Alignment -> {align}"));
+      assert_eq!(
+        attr_values(&svg, "<svg x=\""),
+        vec![0.0, x, 200.0, x],
+        "{align}"
+      );
+    }
+    // By column.
+    let svg = grid(", ItemAspectRatio -> 1/2, Alignment -> {{Left, Right}}");
+    assert_eq!(attr_values(&svg, "<svg x=\""), vec![0.0, 0.0, 200.0, 100.0]);
+    // In a tall one the spare room is above and below.
+    for (align, y) in [("Top", "0.00"), ("Bottom", "200.00")] {
+      let svg = grid(&format!(
+        ", ItemAspectRatio -> 2, Alignment -> {{Center, {align}}}"
+      ));
+      assert_eq!(
+        svg.matches(&format!("<svg x=\"0.00\" y=\"{y}\"")).count(),
+        2,
+        "{align}: {svg}"
+      );
+    }
+  }
+
+  #[test]
+  fn graphics_grid_item_aspect_ratio_holds_blank_and_spanned_cells() {
+    // A `Null` item keeps its region, and spanning items get the regions
+    // they cover.
+    let d = "Graphics[Disk[]]";
+    for (grid, height) in [
+      (format!("{{{{{d}, Null}}, {{Null, Null}}}}"), 200),
+      (format!("{{{{{d}, SpanFromLeft}}, {{{d}, {d}}}}}"), 200),
+      (format!("{{{{{d}, {d}}}, {{SpanFromAbove, {d}}}}}"), 200),
+    ] {
+      let svg = export_svg(&format!(
+        "GraphicsGrid[{grid}, Spacings -> 0, ImageSize -> 400, \
+         ItemAspectRatio -> 1/2]"
+      ));
+      assert!(
+        svg.starts_with(&format!("<svg width=\"400\" height=\"{height}\"")),
+        "{grid}: {}",
+        &svg[..200]
+      );
+    }
+  }
+
+  #[test]
+  fn graphics_grid_alignment_places_shorter_pictures_in_their_row() {
+    let ys = |align: &str| {
+      let svg = export_svg(&format!(
+        "GraphicsGrid[{{{{Graphics[Disk[]], \
+         Graphics[Rectangle[{{0, 0}}, {{2, 1}}]]}}}}, Spacings -> 0, \
+         ImageSize -> 400, Alignment -> {{Center, {align}}}]"
+      ));
+      // The second cell starts at the middle of the 400-wide grid.
+      let cell = svg.split("<svg x=\"200\"").nth(1).unwrap().to_string();
+      attr_values(&cell, " y=\"")[0]
+    };
+    // The 2:1 picture is 105 tall beside the 200-tall square one.
+    assert_eq!(ys("Top"), 0.0);
+    assert_eq!(ys("Center"), 48.0);
+    assert_eq!(ys("Bottom"), 95.0);
+  }
+
+  #[test]
   fn graphics_grid_row_of_sized_plots_keeps_their_width() {
     // Plots given their own `ImageSize` make a row only as wide as they
     // are on their own (as `Graphics[…]` cells do), not the full 600 a

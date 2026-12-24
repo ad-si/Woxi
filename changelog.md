@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `GraphicsGrid` takes `ItemAspectRatio`, which gives every item a region of
+    that height-to-width ratio with its picture fitted inside. `Alignment`
+    places the pictures of `GraphicsGrid`, `GraphicsRow` and `GraphicsColumn`
+    in their regions. Both options used to be ignored.
 - `BesselJ`, `BesselY`, `BesselI`, `BesselK`, `HankelH1`, `HankelH2` and
     their spherical variants evaluate for complex orders. They evaluate at
     arbitrary precision for complex orders and arguments, are accurate for
