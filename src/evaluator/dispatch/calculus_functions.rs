@@ -1425,6 +1425,11 @@ fn laplace_transform(
     crate::evaluator::evaluate_expr_to_expr(&result)
   } else if let Some(result) = laplace_from_start(expr, t, s_expr) {
     Ok(result)
+  } else if !depends_on(s_expr, t)
+    && let Some(result) =
+      crate::functions::laplace_rules::transform(expr, t, s_expr)
+  {
+    Ok(result)
   } else {
     // Return unevaluated
     Ok(call(
@@ -3283,6 +3288,27 @@ fn inverse_laplace_inner(expr: &Expr, s: &str, t: &str) -> Option<Expr> {
     return Some(result);
   }
 
+  if let Some(result) =
+    crate::functions::laplace_rules::inverse_of_tables(expr, s, t)
+  {
+    return Some(result);
+  }
+  // A power of a quadratic with symbolic coefficients.
+  let quotient =
+    crate::functions::together_ast(std::slice::from_ref(expr)).ok()?;
+  if let (Ok(num), Ok(den)) = (
+    crate::functions::numerator_ast(std::slice::from_ref(&quotient)),
+    crate::functions::denominator_ast(&[quotient]),
+  ) && let Some(("Power", power)) = as_func_args(&den)
+    && let [base, Expr::Integer(k)] = &power[..]
+    && let Some(result) =
+      crate::functions::laplace_rules::inverse_of_repeated_quadratic(
+        &num, base, *k, s, t,
+      )
+  {
+    return Some(result);
+  }
+
   // A rational function with symbolic coefficients (`1/(s (s^2 + a^2))`,
   // `1/(s (s^2 + Pi^2))`): split it with Apart and invert the terms, each
   // of which matches one of the single-pole shapes above.
@@ -3373,10 +3399,19 @@ fn inverse_laplace_exact_rational(
   };
 
   let mut inverted = Vec::with_capacity(terms.len());
+  let mut repeated = false;
   for term in &terms {
-    inverted.push(inverse_laplace_exact_term(term, s, t)?);
+    let inverse = inverse_laplace_exact_term(term, s, t)?;
+    // (`t` next to a wave comes from a repeated quadratic factor.)
+    repeated |= contains_head(&inverse, t, &["Sin", "Cos"])
+      && inverse_laplace_repeats(term, s);
+    inverted.push(inverse);
   }
   let sum = crate::evaluator::evaluate_expr_to_expr(&plus(inverted)).ok()?;
+  if repeated && terms.len() > 1 {
+    use crate::functions::dsolve_tools::{ev, together};
+    return Some(together(ev("Expand", vec![sum])));
+  }
   // wolframscript simplifies the residue sum before returning it, which
   // for distinct poles means collecting the exponentials:
   // `E^(-t)/2 - E^(-2 t) + E^(-3 t)/2` comes back as
@@ -3390,6 +3425,20 @@ fn inverse_laplace_exact_rational(
       })
       .unwrap_or(sum),
   )
+}
+
+/// Whether a term has a power of a quadratic in its denominator.
+fn inverse_laplace_repeats(term: &Expr, s: &str) -> bool {
+  use crate::functions::dsolve_tools::ev;
+  crate::functions::polynomial_ast::collect_multiplicative_factors(&ev(
+    "Denominator",
+    vec![term.clone()],
+  ))
+  .iter()
+  .any(|f| {
+    matches!(as_func_args(f), Some(("Power", p))
+      if p.len() == 2 && depends_on(p[0], s))
+  })
 }
 
 /// Inverse-transform one `Apart` term — see `inverse_laplace_exact_rational`
@@ -3484,7 +3533,15 @@ fn inverse_laplace_exact_term(term: &Expr, s: &str, t: &str) -> Option<Expr> {
     }
     // Irreducible quadratic `c2 s^2 + c1 s + c0`, first power only.
     3 => {
-      if k != 1 || num_coeffs.len() > 2 {
+      if k != 1 {
+        return Some(times(vec![
+          coeff,
+          crate::functions::laplace_rules::inverse_of_repeated_quadratic(
+            &num, &den, k, s, t,
+          )?,
+        ]));
+      }
+      if num_coeffs.len() > 2 {
         return None;
       }
       let c2 = &den_coeffs[2];

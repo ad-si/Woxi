@@ -108,6 +108,7 @@ pub mod interval_ast;
 pub mod isotope_data;
 pub mod julia_set;
 pub mod knot_data;
+pub mod laplace_rules;
 pub mod lattice_data;
 pub mod lic_plot;
 pub mod lighting3d;
@@ -175,6 +176,7 @@ pub mod resolve_ast;
 pub mod resource_function_ast;
 pub mod root_ast;
 pub mod rsolve_ast;
+pub mod rsolve_linear;
 pub mod rule_plot;
 pub mod scoping;
 pub mod sequence_match;
@@ -219,6 +221,7 @@ pub mod xml_ast;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod zmtp;
 pub mod ztransform_ast;
+pub mod ztransform_rules;
 
 // Re-export all function implementations
 pub use association_ast::*;

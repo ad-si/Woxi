@@ -880,7 +880,7 @@ fn finite_bound_value(
   crate::pop_quiet();
   crate::restore_warnings(snapshot);
   if let Ok(value) = &quiet
-    && is_nonfinite_result(value)
+    && (is_nonfinite_result(value) || part_is_infinite(f, var, bound))
   {
     let order = bound_to_f64(bound)
       .zip(bound_to_f64(other))
@@ -919,6 +919,30 @@ fn finite_bound_value(
     }
   }
   crate::evaluator::evaluate_expr_to_expr(&sub)
+}
+
+/// Whether an integral function in `f` is infinite at `bound`: the infinities
+/// of two of them must not cancel.
+fn part_is_infinite(f: &Expr, var: &str, bound: &Expr) -> bool {
+  if let Expr::FunctionCall { name, .. } = f
+    && matches!(
+      name.as_str(),
+      "ExpIntegralEi"
+        | "ExpIntegralE"
+        | "CosIntegral"
+        | "CoshIntegral"
+        | "LogIntegral"
+        | "Gamma"
+    )
+    && !is_constant_wrt(f, var)
+  {
+    let at = crate::syntax::substitute_variable(f, var, bound);
+    return crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&at))
+      .is_ok_and(|v| is_nonfinite_result(&v));
+  }
+  crate::syntax::expr_children(f)
+    .into_iter()
+    .any(|c| part_is_infinite(c, var, bound))
 }
 
 /// The value of `f` at a bound where the root in `ArcTan[p/Sqrt[q]]`
@@ -1395,6 +1419,32 @@ fn over_one_denominator(value: Expr) -> Expr {
     Ok(c) if size(&c) <= size(&value) => c,
     _ => value,
   }
+}
+
+/// The limit of `c Log[x] + …` at 0 from above for a coefficient `c` with
+/// parameters, where the rest is a polynomial: `-c Infinity`.
+fn unbounded_logarithm(e: &Expr, var: &str) -> Option<Expr> {
+  use crate::functions::dsolve_tools::{coefficients, is_zero, simplify};
+  const LOG: &str = "Limit`log";
+  let marked = crate::functions::polynomial_ast::solve::substitute_expr(
+    e,
+    &call1("Log", id_expr(var)),
+    &id_expr(LOG),
+  );
+  let c = coefficients(&marked, LOG)?;
+  let [_, c] = &c[..] else { return None };
+  let c = coefficients(c, var)?;
+  let first = simplify(c.first()?.clone());
+  if is_zero(&first)
+    || crate::functions::math_ast::try_eval_to_f64(&first).is_some()
+  {
+    return None;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times2(
+    neg1(first),
+    id_expr("Infinity"),
+  ))
+  .ok()
 }
 
 /// `Integrate[f, spec1, …, specN]` for at least two variables: the last one
@@ -12091,7 +12141,11 @@ fn integrate_unknown_function(expr: &Expr, var: &str) -> Option<Expr> {
 
 /// The calls of undefined functions (`f[x]`, `g[x, y]`) and the derivative
 /// values (`f'[x]`) in `expr` that depend on `var`, outermost first.
-fn collect_unknown_function_calls(expr: &Expr, var: &str, out: &mut Vec<Expr>) {
+pub(crate) fn collect_unknown_function_calls(
+  expr: &Expr,
+  var: &str,
+  out: &mut Vec<Expr>,
+) {
   let depends = |e: &Expr| !is_constant_wrt(e, var);
   match expr {
     Expr::FunctionCall { name, args }
@@ -20637,6 +20691,9 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       direction.is_none(),
     )
   {
+    if let Some(infinite) = unbounded_logarithm(&near, var) {
+      return Ok(infinite);
+    }
     return limit_ast(&[
       near,
       rule_expr(id_expr(var), Expr::Integer(0)),
