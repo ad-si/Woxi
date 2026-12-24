@@ -7822,3 +7822,67 @@ mod click_pane_markers {
     assert!((hit.y_max - 12.5).abs() < 0.1, "{hit:?}");
   }
 }
+
+mod fourier_arbitrary_precision {
+  use super::*;
+
+  #[test]
+  fn keeps_the_precision_of_the_data() {
+    assert_eq!(
+      interpret("Precision /@ Re[Fourier[N[{1, 2, 3}, 20]]]").unwrap(),
+      "{20., 20., 20.}"
+    );
+    assert_eq!(
+      interpret(
+        "Precision /@ Fourier[{1.`25, 2, 4, 2}, FourierParameters -> {1, -1}]"
+      )
+      .unwrap(),
+      "{25., 25., 25., 25.}"
+    );
+    // A higher precision than the machine one holds every digit.
+    assert_eq!(
+      interpret(
+        "f = Fourier[N[{1, 2, 3}, 40]]; \
+         Abs[f[[2]] - (-Sqrt[3]/2 - I/2)] < 10^-39"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn agrees_with_the_machine_transform() {
+    assert_eq!(
+      interpret(
+        "Max[Abs[Fourier[N[{1, 2 + 3 I, 3, -1}, 20]] - Fourier[N[{1, 2 + 3 I, 3, -1}]]]] < 10^-14"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "Max[Abs[Flatten[Fourier[N[{{1, 2}, {3, 4}}, 20]] - Fourier[{{1., 2.}, {3., 4.}}]]]] < 10^-14"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn parts_below_the_precision_are_zeros() {
+    // The transform of a symmetric list is real, its second element zero.
+    assert_eq!(
+      interpret("f = Fourier[N[{1, 1}, 20]]; {Precision[f[[1]]], f[[2]] == 0, Chop[f[[2]]]}")
+        .unwrap(),
+      "{20., True, 0}"
+    );
+  }
+
+  #[test]
+  fn inverse_restores_the_data() {
+    assert_eq!(
+      interpret("InverseFourier[Fourier[N[{1, 2, 3, 4}, 25]]]").unwrap(),
+      "{1.`25., 2.`25., 3.`25., 4.`25.}"
+    );
+  }
+}

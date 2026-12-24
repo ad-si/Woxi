@@ -46234,6 +46234,39 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn matrix_plot_frame_ticks_automatic_edge_next_to_explicit_ticks() {
+      // `Automatic` in one edge slot gives that edge the cell indices while
+      // the other slots keep their explicit ticks or none.
+      let labels = svg_text_labels(&export_svg(
+        "MatrixPlot[{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, \
+         FrameTicks -> {{Automatic, None}, {{{1, 0}, {2, 1}, {3, 2}}, None}}]",
+      ));
+      let texts: Vec<_> = labels.iter().map(|(_, _, t)| t.as_str()).collect();
+      assert_eq!(texts, ["1", "2", "3", "0", "1", "2"]);
+      // The rows on the left edge, at one x and from the top down.
+      assert!(
+        labels[..3]
+          .windows(2)
+          .all(|w| w[0].0 == w[1].0 && w[0].1 < w[1].1)
+      );
+      // The columns along the bottom, below the rows.
+      assert!(
+        labels[3..]
+          .windows(2)
+          .all(|w| w[0].1 == w[1].1 && w[0].0 < w[1].0)
+      );
+      assert!(labels[3].1 > labels[2].1);
+      // `Automatic` on every edge of the pair form labels the left and
+      // bottom edges only.
+      let labels = svg_text_labels(&export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, \
+         FrameTicks -> {{Automatic, None}, {Automatic, None}}]",
+      ));
+      let texts: Vec<_> = labels.iter().map(|(_, _, t)| t.as_str()).collect();
+      assert_eq!(texts, ["1", "2", "1", "2"]);
+    }
+
+    #[test]
     fn array_plot_frame_style_colors_and_sizes_tick_labels() {
       let svg = export_svg(
         "ArrayPlot[{{1, 0}, {0, 1}}, FrameStyle -> Directive[Red, 15], \

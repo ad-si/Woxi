@@ -6086,6 +6086,13 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(vec![matrix[0][0].clone()].into()));
   }
 
+  // A real symmetric arbitrary-precision matrix keeps its precision.
+  if let Some((values, _)) =
+    crate::functions::eigen_bigfloat::symmetric_bigfloat_eigensystem(&matrix)
+  {
+    return Ok(Expr::List(values.into()));
+  }
+
   if let Some((scale, numeric)) = split_symbolic_scale(&matrix) {
     let Expr::List(ref vals) = eigenvalues_ast(&[matrix_to_expr(numeric)])?
     else {
@@ -7525,14 +7532,24 @@ fn eigenvectors_direct(
   };
   let n = matrix.len();
 
-  // 1x1: the unit vector, a machine number for a machine matrix.
+  // 1x1: the unit vector, a machine number for a machine matrix and one of
+  // the matrix's precision for an arbitrary-precision one.
   if n == 1 {
-    let one = if crate::functions::math_ast::contains_inexact_real(&args[0]) {
+    let one = if let Some(precision) = lowest_precision(&matrix) {
+      Expr::BigFloat("1.".to_string(), precision)
+    } else if crate::functions::math_ast::contains_inexact_real(&args[0]) {
       Expr::Real(1.0)
     } else {
       Expr::Integer(1)
     };
     return Ok(Expr::List(vec![Expr::List(vec![one].into())].into()));
+  }
+
+  // A real symmetric arbitrary-precision matrix keeps its precision.
+  if let Some((_, vectors)) =
+    crate::functions::eigen_bigfloat::symmetric_bigfloat_eigensystem(&matrix)
+  {
+    return Ok(Expr::List(vectors.into()));
   }
 
   // A common symbolic factor doesn't change the eigenvectors.

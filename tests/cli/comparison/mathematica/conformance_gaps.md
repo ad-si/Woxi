@@ -5766,17 +5766,20 @@ Sqrt[b]`. Woxi gives `500000000000000000000000000001 - Sqrt[2499…0002]`, the
 form both use for small entries (`{6 + Sqrt[17], 6 - Sqrt[17]}`). Where
 wolframscript switches forms was not determined.
 
-### Eigenvalues of arbitrary-precision matrices come back at machine precision
+### Eigensystems of asymmetric arbitrary-precision matrices
 
 ```sh
-wolframscript -code 'Eigenvalues[{{2.6`6, -0.7`6, 0.2`6}, {-0.7`6, 0.3`6, -0.1`6}, {0.2`6, -0.1`6, 0.1`6}}]'  # arbitrary-precision reals (not measured)
-woxi eval 'Eigenvalues[{{2.6`6, -0.7`6, 0.2`6}, {-0.7`6, 0.3`6, -0.1`6}, {0.2`6, -0.1`6, 0.1`6}}]'            # {2.8140592879545916, 0.13646374447733417, 0.04947696756807616}
+woxi eval 'Eigenvalues[{{1.`20, 2}, {3, 4}}]'    # {5.372281323269014, -0.3722813232690143}
+woxi eval 'Eigenvectors[{{1.`20, 2}, {3, 4}}]'   # stays unevaluated
 ```
 
-Woxi computes the eigenvalues of a matrix with arbitrary-precision entries
-(and so `Norm` of such a matrix) in machine arithmetic. Wolfram keeps
-arbitrary precision and tags the result with a precision derived from the
-input's, which was not measured.
+A real symmetric matrix with arbitrary-precision entries has an eigensystem
+of arbitrary-precision numbers in Woxi, tagged with the lowest precision of its
+entries (the precision Wolfram derives for them was not measured). Any other
+arbitrary-precision matrix still has its eigenvalues computed in machine
+arithmetic, and its eigenvectors stay unevaluated. `Fourier` of
+arbitrary-precision data likewise tags every element with the lowest input
+precision; Wolfram's per-element precision was not measured.
 
 ### `SchurDecomposition` and `SmithDecomposition` factors are non-unique
 

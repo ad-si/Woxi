@@ -61,6 +61,7 @@ pub mod dsolve_constant;
 pub mod dsolve_nonlinear;
 pub mod dsolve_special_functions;
 pub mod dsolve_tools;
+pub mod eigen_bigfloat;
 pub mod element_data;
 pub mod entity_ast;
 pub mod example_data;

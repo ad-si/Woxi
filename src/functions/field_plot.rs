@@ -12299,16 +12299,37 @@ fn array_plot_ast_inset(
     full_width,
   );
 
-  if auto_frame_ticks && !frame_hidden {
-    if let Some(((x0, x1), (y0, y1))) = data_range {
-      frame_ticks.bottom = automatic_array_ticks(x0, x1, n_cols, false, 0.0);
-      frame_ticks.left =
-        automatic_array_ticks(y0, y1, n_rows, !data_reversed, 0.0);
+  // `FrameTicks -> True`/`Automatic`/`All` asks for automatic ticks on
+  // the bottom and left edges with a `DataRange`, else on all four.
+  if auto_frame_ticks {
+    frame_ticks.automatic = if data_range.is_some() {
+      [Some(ticks_with_ends), None, Some(ticks_with_ends), None]
     } else {
-      // Without a `DataRange` the axes count cells, labeled on all four
-      // edges (rows from the top unless `DataReversed`).
-      let axis = |n: usize, reversed: bool| -> Vec<FrameTickLabel> {
-        array_index_ticks(n, ticks_with_ends)
+      [Some(ticks_with_ends); 4]
+    };
+  }
+  if frame_ticks.automatic.iter().any(Option::is_some) && !frame_hidden {
+    let [left, right, bottom, top] = frame_ticks.automatic;
+    if let Some(((x0, x1), (y0, y1))) = data_range {
+      let columns = || automatic_array_ticks(x0, x1, n_cols, false, 0.0);
+      let rows = || automatic_array_ticks(y0, y1, n_rows, !data_reversed, 0.0);
+      if bottom.is_some() {
+        frame_ticks.bottom = columns();
+      }
+      if top.is_some() {
+        frame_ticks.top = columns();
+      }
+      if left.is_some() {
+        frame_ticks.left = rows();
+      }
+      if right.is_some() {
+        frame_ticks.right = rows();
+      }
+    } else {
+      // Without a `DataRange` the axes count cells (rows from the top
+      // unless `DataReversed`).
+      let axis = |n: usize, reversed: bool, with_ends: bool| {
+        array_index_ticks(n, with_ends)
           .into_iter()
           .map(|i| FrameTickLabel {
             pos: if reversed {
@@ -12321,12 +12342,20 @@ fn array_plot_ast_inset(
             style: TickStyle::default(),
             framed: None,
           })
-          .collect()
+          .collect::<Vec<FrameTickLabel>>()
       };
-      frame_ticks.bottom = axis(n_cols, false);
-      frame_ticks.top = axis(n_cols, false);
-      frame_ticks.left = axis(n_rows, data_reversed);
-      frame_ticks.right = axis(n_rows, data_reversed);
+      if let Some(ends) = bottom {
+        frame_ticks.bottom = axis(n_cols, false, ends);
+      }
+      if let Some(ends) = top {
+        frame_ticks.top = axis(n_cols, false, ends);
+      }
+      if let Some(ends) = left {
+        frame_ticks.left = axis(n_rows, data_reversed, ends);
+      }
+      if let Some(ends) = right {
+        frame_ticks.right = axis(n_rows, data_reversed, ends);
+      }
     }
   }
   let cells_size = (svg_width, svg_height);
@@ -12852,6 +12881,10 @@ struct FrameTickLabels {
   right: Vec<FrameTickLabel>,
   bottom: Vec<FrameTickLabel>,
   top: Vec<FrameTickLabel>,
+  /// Edges whose spec is `Automatic`/`True` (`Some(false)`) or `All`
+  /// (`Some(true)`, marking the first and last cell too), in the order
+  /// left, right, bottom, top: they get the automatic ticks.
+  automatic: [Option<bool>; 4],
 }
 
 /// Fold a number (font size) and color directives into `base`.
@@ -13011,19 +13044,30 @@ fn parse_frame_tick_labels(value: &Expr) -> FrameTickLabels {
     }
     _ => None,
   };
-  match pair(&items[0]) {
-    Some((l, r)) => {
-      out.left = parse_edge_tick_labels(&l);
-      out.right = parse_edge_tick_labels(&r);
+  let automatic = |e: &Expr| match e {
+    Expr::Identifier(name) if name == "Automatic" || name == "True" => {
+      Some(false)
     }
-    None => out.left = parse_edge_tick_labels(&items[0]),
+    Expr::Identifier(name) if name == "All" => Some(true),
+    _ => None,
+  };
+  if let Some((l, r)) = pair(&items[0]) {
+    out.left = parse_edge_tick_labels(&l);
+    out.right = parse_edge_tick_labels(&r);
+    out.automatic[0] = automatic(&l);
+    out.automatic[1] = automatic(&r);
+  } else {
+    out.left = parse_edge_tick_labels(&items[0]);
+    out.automatic[0] = automatic(&items[0]);
   }
-  match pair(&items[1]) {
-    Some((b, t)) => {
-      out.bottom = parse_edge_tick_labels(&b);
-      out.top = parse_edge_tick_labels(&t);
-    }
-    None => out.bottom = parse_edge_tick_labels(&items[1]),
+  if let Some((b, t)) = pair(&items[1]) {
+    out.bottom = parse_edge_tick_labels(&b);
+    out.top = parse_edge_tick_labels(&t);
+    out.automatic[2] = automatic(&b);
+    out.automatic[3] = automatic(&t);
+  } else {
+    out.bottom = parse_edge_tick_labels(&items[1]);
+    out.automatic[2] = automatic(&items[1]);
   }
   out
 }
