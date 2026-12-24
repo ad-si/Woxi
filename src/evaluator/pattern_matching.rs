@@ -642,6 +642,9 @@ fn try_ast_pattern_replace_impl(
   if is_replacement_atom(expr) {
     return Ok(None);
   }
+  if matches!(expr, Expr::Graphics { .. }) {
+    return replace_in_nested_graphic(expr);
+  }
 
   // If top-level didn't match, recurse into sub-expressions. `recurse`
   // descends into one child, setting `matched` when that child changed.
@@ -2425,6 +2428,8 @@ fn try_symbol_replace_all(
     // Direct symbol match: replace identifiers that match the pattern
     Expr::Identifier(name) if name == pattern_sym => Some(replacement.clone()),
 
+    Expr::Graphics { .. } => replace_in_nested_graphic(expr).ok().flatten(),
+
     // List head replacement: List -> X turns {a,b} into X[a,b]
     Expr::List(items) if pattern_sym == "List" => {
       // Recurse into items first
@@ -3390,6 +3395,46 @@ fn apply_replace_all_canonical(
   apply_replace_all_ast_impl(expr, rules)
 }
 
+thread_local! {
+  /// The rules of the `ReplaceAll`s in progress, innermost last.
+  static NESTED_GRAPHIC_RULES: RefCell<Vec<Expr>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Keeps `rules` on `NESTED_GRAPHIC_RULES` while it lives.
+struct NestedGraphicRules;
+
+impl NestedGraphicRules {
+  fn push(rules: &Expr) -> Self {
+    NESTED_GRAPHIC_RULES.with(|s| s.borrow_mut().push(rules.clone()));
+    Self
+  }
+}
+
+impl Drop for NestedGraphicRules {
+  fn drop(&mut self) {
+    NESTED_GRAPHIC_RULES.with(|s| {
+      s.borrow_mut().pop();
+    });
+  }
+}
+
+/// A rendered graphic the replacement walkers met below the top of the
+/// expression (`{plot, …} //. k -> 2`, the layers a Demonstration collects
+/// for `Show`): rewritten the way a graphic at the top is, so the rules reach
+/// the ticks, labels and primitives it remembers. `None` when nothing in it
+/// changed.
+fn replace_in_nested_graphic(
+  graphic: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some(rules) = NESTED_GRAPHIC_RULES.with(|s| s.borrow().last().cloned())
+  else {
+    return Ok(None);
+  };
+  let replaced = apply_replace_all_ast(graphic, &rules)?;
+  // Compared through `Debug`: a rendering prints as `-Graphics-` otherwise.
+  Ok((format!("{replaced:?}") != format!("{graphic:?}")).then_some(replaced))
+}
+
 fn apply_replace_all_ast_impl(
   expr: &Expr,
   rules: &Expr,
@@ -3557,6 +3602,11 @@ fn apply_replace_all_ast_impl(
       structure: new_structure,
     });
   }
+
+  // The walkers below treat a rendered graphic they reach inside `expr` as a
+  // leaf; they hand it back here through `replace_in_nested_graphic`, which
+  // needs the rules that are being applied.
+  let _rules_guard = NestedGraphicRules::push(rules);
 
   // Try AST-based structural pattern matching first for single rules
   match rules {
@@ -3840,6 +3890,11 @@ fn replace_literal_subexpr(
       if expr_equal(node, target) {
         hit.set(true);
         return Some(replacement.clone());
+      }
+      if matches!(node, Expr::Graphics { .. }) {
+        let replaced = replace_in_nested_graphic(node).ok().flatten();
+        hit.set(hit.get() || replaced.is_some());
+        return Some(replaced.unwrap_or_else(|| node.clone()));
       }
       let (Some(k), Some(flat_target)) = (derivative_arity, &flat_target)
       else {
@@ -7493,6 +7548,11 @@ fn apply_replace_all_multi_ast_impl(
     }
   }
 
+  if matches!(expr, Expr::Graphics { .. }) {
+    return Ok(
+      replace_in_nested_graphic(expr)?.unwrap_or_else(|| expr.clone()),
+    );
+  }
   // Rational and Complex are atoms: their internal parts are not
   // subexpressions, so once no rule matched the whole atom, leave it as is.
   if is_replacement_atom(expr) {

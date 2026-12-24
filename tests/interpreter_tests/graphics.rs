@@ -516,6 +516,51 @@ mod graphics {
       );
     }
 
+    /// A rule reaches a rendered graphic nested inside a list or a call,
+    /// not only one at the top: `{plot, …} //. k -> v` is how layers
+    /// collected for `Show` get a symbolic tick position filled in.
+    #[test]
+    fn replace_all_reaches_nested_rendered_graphic() {
+      let setup = "p = Plot[x, {x, 0, 1}, Ticks -> {{{3 k, \"b\"}}, None}]; ";
+      for rule in [
+        "k -> 2",
+        "k :> 2",
+        "{k -> 2, m -> 3}",
+        "HoldPattern[k] -> 2",
+        "3 k -> 6",
+      ] {
+        for wrap in ["{p} /. ", "f[p] /. ", "{{p}, 1} //. "] {
+          let code = format!("{setup}FreeQ[{wrap}{rule}, k]");
+          assert_eq!(interpret(&code).unwrap(), "True", "{code}");
+        }
+      }
+    }
+
+    /// The tick a nested replacement fills in is drawn.
+    #[test]
+    fn nested_replace_all_fills_in_tick_position() {
+      let svg = export_svg(
+        "Show[{Plot[x, {x, 0, 10}, Frame -> True, FrameTicks -> \
+         {{None, None}, {{{2, \"a\"}, {3 k, \"b\"}}, Automatic}}]} /. k -> 2]",
+      );
+      assert!(svg.contains(">a</text>"), "{svg}");
+      assert!(svg.contains(">b</text>"), "{svg}");
+    }
+
+    /// An enclosing match still wins over the graphic inside it, as
+    /// ReplaceAll tries the outermost expression first.
+    #[test]
+    fn replace_all_prefers_enclosing_match_over_nested_graphic() {
+      assert_eq!(
+        interpret(
+          "p = Plot[x, {x, 0, 1}]; \
+           {Head /@ ({p} /. x_ :> f[x]), {p, 1} /. {a_, b_} :> a}"
+        )
+        .unwrap(),
+        "{f[List], -Graphics-}"
+      );
+    }
+
     #[test]
     fn graphics_with_text_primitive_text_output() {
       assert_eq!(
