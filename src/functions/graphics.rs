@@ -81596,8 +81596,8 @@ fn contains_stacked_box(boxes: &Expr) -> bool {
 
 /// Whether `expr` holds a `TraditionalForm[…]` that one line of text cannot
 /// write: its typesetting stacks (a fraction, a radical, an over/under
-/// script), or it raises an exponent Unicode has no superscripts for
-/// (`E^(a + b)`), which the text would spell with a caret.
+/// script), or it raises an exponent inside an operator the text writes as
+/// source (`r^a \[CenterDot] r^b`), which spells the power with a caret.
 fn holds_two_dimensional_traditional_form(expr: &Expr) -> bool {
   match expr {
     Expr::FunctionCall { name, args }
@@ -90914,19 +90914,19 @@ mod manipulate_traditional_form_choice_svg_tests {
     }
   }
 
-  /// A `Row` of words around a `TraditionalForm[…]` formula whose exponent
-  /// has no Unicode superscripts is typeset with the exponent raised, not
-  /// written out as `r^(A + B)`; a formula one line of text writes
-  /// faithfully stays text.
+  /// A `Row` of words around a `TraditionalForm[…]` formula whose powers
+  /// text could only spell with carets (`r^a · r^b = r^(a + b)`) is typeset
+  /// with the exponents raised; a formula one line of text writes faithfully
+  /// stays text.
   #[test]
-  fn row_labels_with_a_compound_exponent_render_as_svg_icons() {
+  fn row_labels_with_caret_powers_render_as_svg_icons() {
     let ManipulateControl::Discrete {
       value_labels,
       value_label_svgs,
       ..
     } = discrete_control(
       "Manipulate[g, {{g, 1}, \
-       {1 -> Row[{TraditionalForm[HoldForm[r^(A + B)]], \" (chart)\"}], \
+       {1 -> Row[{TraditionalForm[HoldForm[CenterDot[r^a, r^b] = r^(a + b)]], \" (chart)\"}], \
         2 -> Row[{TraditionalForm[HoldForm[m + n]], \" (chart)\"}]}}]",
     )
     else {
