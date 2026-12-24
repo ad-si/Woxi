@@ -10657,14 +10657,31 @@ fn matching_box_close(chars: &[char], open: usize) -> Option<usize> {
 
 /// Whether the content of a `\(…\)` group is nothing but words separated by
 /// spaces — no nested box code, brackets, quotes or backslashes — and so
-/// reads as literal text.
+/// reads as literal text. A minus sign set off by plain (unescaped) spaces
+/// (`\(1 - a\)`) is the infix operator of a typeset difference, not a
+/// hyphen joining words, so such a group stays an expression.
 fn is_spaced_plain_text(chars: &[char]) -> bool {
+  if has_spaced_minus_operator(chars) {
+    return false;
+  }
   let text = unescape_box_spaces(chars);
   text.chars().any(char::is_whitespace)
     && text.chars().any(char::is_alphanumeric)
     && text.chars().all(|c| {
       c.is_alphanumeric() || c.is_whitespace() || "'.,:;!?-".contains(c)
     })
+}
+
+/// Whether a `-` in the raw group text stands alone between two spaces
+/// that are token separators rather than linear-syntax escaped spaces
+/// (`\ `), as in `1 - a`.
+fn has_spaced_minus_operator(chars: &[char]) -> bool {
+  (1..chars.len().saturating_sub(1)).any(|i| {
+    chars[i] == '-'
+      && chars[i - 1] == ' '
+      && chars[i + 1] == ' '
+      && (i < 2 || chars[i - 2] != '\\')
+  })
 }
 
 /// Whether a text atom is an infix operator set off by spaces from what

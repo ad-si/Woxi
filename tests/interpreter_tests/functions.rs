@@ -7822,3 +7822,32 @@ mod click_pane_markers {
     assert!((hit.y_max - 12.5).abs() < 0.1, "{hit:?}");
   }
 }
+
+mod inline_box_labels {
+  use woxi::functions::graphics::{
+    manipulate_eval_label_code, manipulate_label_text,
+  };
+
+  fn label(code: &str) -> String {
+    manipulate_label_text(&manipulate_eval_label_code(code).unwrap())
+  }
+
+  /// A typeset difference in an exponent (`\(1 - a\)`) is box source, not
+  /// a run of hyphenated words: it is raised like `\(n + 1\)`, instead of
+  /// the whole box being spelled out as linear text `x_2^(1 - a)`.
+  #[test]
+  fn spaced_minus_exponent_is_raised() {
+    assert_eq!(
+      label(
+        r#""\!\(\*SuperscriptBox[SubscriptBox[\(x\), \(2\)], \(1 - a\)]\)""#
+      ),
+      "x\u{2082}\u{00B9} \u{207B} \u{1D43}"
+    );
+    assert_eq!(
+      label(
+        r#""\!\(\*SuperscriptBox[SubscriptBox[\(x\), \(2\)], \(n + 1\)]\)""#
+      ),
+      "x\u{2082}\u{207F} \u{207A} \u{00B9}"
+    );
+  }
+}
