@@ -184,6 +184,33 @@ mod solids {
     assert!(after_far.contains("<circle"), "{s}");
   }
 
+  /// Points marked on and just above a see-through sphere leave its near
+  /// half in one layer: only the few facets that lie over a dot follow it.
+  /// Regression: a dot crossing the open translucent layers closed them,
+  /// so the near half was split into two layers along a jagged ring whose
+  /// shared cuts showed as seams across the ball.
+  #[test]
+  fn points_on_a_translucent_sphere_keep_its_near_half_whole() {
+    let s = svg(
+      "Graphics3D[{Opacity[0.5], Sphere[], PointSize[Large], Opacity[1], \
+       Red, Point[{0, 0, 1.1}], Yellow, Point[{0, 0, 1}]}, \
+       Boxed -> False, ImageSize -> 300]",
+    );
+    let mut layers: Vec<usize> = s
+      .split("<g opacity=\"0.5\">")
+      .skip(1)
+      .map(|g| g.split("</g>").next().unwrap().matches("<polygon").count())
+      .collect();
+    let total: usize = layers.iter().sum();
+    layers.sort_unstable_by(|a, b| b.cmp(a));
+    let rest = total - layers.iter().take(2).sum::<usize>();
+    assert!(rest <= 12, "layers {layers:?}");
+    assert!(layers[1] > total / 3, "layers {layers:?}");
+    // Both dots are drawn, after the far half.
+    let after_far = s.split_once("</g>").unwrap().1;
+    assert_eq!(after_far.matches("<circle").count(), 2, "{s}");
+  }
+
   /// The far half of a see-through sphere is lit on its inner side right
   /// out to the outline, as its neighboring band is. Regression: under a
   /// perspective view (here a `PlotRange` larger than the sphere moves the
