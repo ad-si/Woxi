@@ -28,8 +28,8 @@ use std::sync::OnceLock;
 static COUNTRIES_BIN: &[u8] = woxi_data::NE_110M_COUNTRIES_BIN;
 
 /// A polygon is a list of rings; each ring is a list of (lon, lat) degrees.
-type Ring = Vec<(f32, f32)>;
-type Polygon = Vec<Ring>;
+pub(crate) type Ring = Vec<(f32, f32)>;
+pub(crate) type Polygon = Vec<Ring>;
 
 fn read_u32(buf: &[u8], i: &mut usize) -> u32 {
   let v = u32::from_le_bytes([buf[*i], buf[*i + 1], buf[*i + 2], buf[*i + 3]]);
@@ -101,6 +101,15 @@ fn world_polygons() -> impl Iterator<Item = &'static Polygon> {
   world_countries().iter().flat_map(|c| c.polygons.iter())
 }
 
+/// Every country on the map with its name (spelled out where Natural Earth
+/// abbreviates it) and its polygons, in the data set's order.
+pub(crate) fn world_country_polygons() -> Vec<(String, &'static [Polygon])> {
+  world_countries()
+    .iter()
+    .map(|c| (fixup_ne_name(&c.name).to_string(), c.polygons.as_slice()))
+    .collect()
+}
+
 /// Natural Earth uses abbreviated names for a few countries; map them to a form
 /// that `country_data`'s resolver recognizes so they can still be looked up.
 fn fixup_ne_name(ne: &str) -> &str {
@@ -122,7 +131,7 @@ fn fixup_ne_name(ne: &str) -> &str {
 /// Find the polygons of the country whose name resolves (via `country_data`) to
 /// the same canonical country as `query`. Returns `None` for unknown names or
 /// non-sovereign territories not in the knowledge base.
-fn country_polygons(query: &str) -> Option<&'static [Polygon]> {
+pub(crate) fn country_polygons(query: &str) -> Option<&'static [Polygon]> {
   // Natural Earth entries outside the sovereign-country list (Antarctica,
   // Greenland, Western Sahara) are matched by their own name, written the
   // Natural Earth way or as the knowledge base displays it.

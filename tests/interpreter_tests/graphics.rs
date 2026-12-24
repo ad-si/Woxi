@@ -104564,3 +104564,132 @@ mod tables_inside_brackets_and_stirling_numbers {
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
   }
 }
+
+mod world_plot_package {
+  use super::*;
+
+  /// Loads the package, then evaluates `code` with the package's names
+  /// spelled bare (they read as its symbols once it is loaded).
+  fn with_package(code: &str) -> String {
+    interpret(&format!("Get[\"WorldPlot`\"];\n{code}")).unwrap()
+  }
+
+  #[test]
+  fn unloaded_package_has_no_definitions() {
+    clear_state();
+    assert_eq!(
+      interpret("x = 1;\nHead[WorldPlot`WorldPlot[WorldPlot`World]]").unwrap(),
+      "WorldPlot`WorldPlot"
+    );
+  }
+
+  #[test]
+  fn loading_puts_the_exports_on_the_context_path() {
+    assert_eq!(
+      with_package("{Context[WorldProjection], Context[World]}"),
+      "{WorldPlot`, WorldPlot`}"
+    );
+  }
+
+  // The default projection draws `{lon, lat}` in minutes of arc.
+  #[test]
+  fn countries_are_drawn_in_minutes_of_arc() {
+    assert_eq!(
+      with_package(
+        "g = WorldPlot[{{\"Iceland\"}, Red &}, WorldGrid -> None, WorldFrame -> None, WorldBorders -> None];\n\
+         {Head[g], g[[1, 1, 1]], Round[MinMax[Cases[g, Polygon[p_] :> p, Infinity][[All, All, 1]]]/60], Round[MinMax[Cases[g, Polygon[p_] :> p, Infinity][[All, All, 2]]]/60], Rest[List @@ g]}"
+      ),
+      "{Graphics, RGBColor[1, 0, 0], {-24, -14}, {64, 67}, {AspectRatio -> Automatic}}"
+    );
+  }
+
+  #[test]
+  fn color_function_is_given_the_country_name() {
+    assert_eq!(
+      with_package(
+        "Reap[WorldPlot[{{\"France\", \"Japan\"}, (Sow[#]; Blue) &}]][[2]]"
+      ),
+      "{{France, Japan}}"
+    );
+  }
+
+  // A projection is a function of the latitude and the longitude in
+  // minutes, and may be any expression (here a curried one).
+  #[test]
+  fn projection_is_applied_to_latitude_and_longitude() {
+    assert_eq!(
+      with_package(
+        "proj[s_][lat_, lon_] := s {lon, lat}/60;\n\
+         g = WorldPlot[{{\"Iceland\"}, Red &}, WorldProjection -> proj[2], WorldGrid -> None, WorldFrame -> None, WorldBorders -> None];\n\
+         Round[MinMax[Cases[g, Polygon[p_] :> p, Infinity][[All, All, 1]]]]"
+      ),
+      "{-49, -27}"
+    );
+  }
+
+  #[test]
+  fn rotation_turns_the_globe_about_its_axis() {
+    assert_eq!(
+      with_package(
+        "g = WorldPlot[{{\"Iceland\"}, Red &}, WorldRotation -> {0, -30, 0}, WorldGrid -> None, WorldFrame -> None, WorldBorders -> None];\n\
+         Round[MinMax[Cases[g, Polygon[p_] :> p, Infinity][[All, All, 1]]]/60]"
+      ),
+      "{6, 16}"
+    );
+  }
+
+  // A country the map's edge runs through is cut there and shows on both
+  // sides; nothing is drawn outside the range.
+  #[test]
+  fn date_line_splits_a_country() {
+    assert_eq!(
+      with_package(
+        "g = WorldPlot[{{\"Russia\"}, Red &}, WorldGrid -> None, WorldFrame -> None, WorldBorders -> None];\n\
+         xs = Flatten[Cases[g, Polygon[p_] :> p[[All, 1]], Infinity]];\n\
+         {Min[xs] >= -180*60, Max[xs] <= 180*60, Min[xs] < -170*60, Max[xs] > 170*60}"
+      ),
+      "{True, True, True, True}"
+    );
+    assert_eq!(
+      with_package(
+        "g = WorldPlot[{{\"Iceland\"}, Red &}, WorldRange -> {{-90, 90}, {-20, 180}}, WorldGrid -> None, WorldFrame -> None, WorldBorders -> None];\n\
+         Round[MinMax[Cases[g, Polygon[p_] :> p, Infinity][[All, All, 1]]]/60]"
+      ),
+      "{-20, -14}"
+    );
+  }
+
+  // A style given as a list of directives styles the part it belongs to.
+  #[test]
+  fn background_and_border_styles() {
+    assert_eq!(
+      with_package(
+        "g = WorldPlot[{{\"Iceland\"}, Red &}, WorldBackground -> Blue, WorldBorders -> {Green, Thickness[0.01]}, WorldGrid -> None, WorldFrame -> None];\n\
+         {g[[1, 1, 1]], Head[g[[1, 1, 2]]], g[[1, -1, 1 ;; 2]], Head[g[[1, -1, 3]]]}"
+      ),
+      "{RGBColor[0, 0, 1], Polygon, {RGBColor[0, 1, 0], Thickness[0.01]}, Line}"
+    );
+  }
+
+  #[test]
+  fn grid_and_frame_are_drawn_by_default() {
+    assert_eq!(
+      with_package(
+        "g = WorldPlot[{{\"Iceland\"}, Red &}];\n\
+         {g[[1, 1, 1]], Length[Cases[g[[1, 1]], _Line]], g[[1, -1, 1]]}"
+      ),
+      "{GrayLevel[0.5], 20, GrayLevel[0]}"
+    );
+  }
+
+  #[test]
+  fn whole_world_database() {
+    assert_eq!(
+      with_package(
+        "g = WorldPlot[World, WorldGrid -> None, WorldFrame -> None];\n\
+         Length[Cases[g, _Polygon, Infinity]] > 150"
+      ),
+      "True"
+    );
+  }
+}

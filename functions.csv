@@ -6440,6 +6440,7 @@ ToColor,"Converts a color directive to RGBColor GrayLevel Hue CMYKColor or anoth
 LinearRegression`Regress,"Legacy least-squares fit with a literal basis returning RegressionCommon` rules for ParameterTable and RSquared",✅,pure,6.0,
 BarCharts`BarChart,"Legacy package bar chart of one list of heights with BarLabels and BarSpacing",✅,pure,6.0,
 BarCharts`GeneralizedBarChart,"Legacy package bar chart from {position height width} triples drawn as rectangles",✅,pure,6.0,
+WorldPlot`WorldPlot,"Legacy package map of the World database or of named countries as Graphics with a color function and the WorldProjection WorldRotation WorldRange WorldBackground WorldBorders WorldGrid and WorldFrame options",✅,pure,6.0,
 HypothesisTesting`MeanDifferenceCI,"Legacy confidence interval for a difference of means (Welch unless EqualVariances -> True; normal under KnownVariance)",✅,pure,1.0,
 HypothesisTesting`StudentTCI,"Legacy Student t confidence interval from a mean and standard error and degrees of freedom",✅,pure,1.0,
 HypothesisTesting`NormalCI,"Legacy normal confidence interval from a mean and standard deviation",✅,pure,1.0,
