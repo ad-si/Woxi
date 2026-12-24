@@ -18708,9 +18708,18 @@ fn complex_secant(
     // Damped: a step is halved until the residual does not grow (an
     // undamped complex secant wanders off from a start like this one).
     let step = div(mul(f_curr, sub(x_curr, x_prev)), denom);
+    // Halving stops while the step still stands out from the rounding of
+    // the iterate: a step taken when no shorter one helped must leave the
+    // next secant slope a difference of distinct values, not of noise
+    // (which flings the iteration off from a start like {0.2, 0.75} on a
+    // residual whose logarithm turns complex past 0.25).
+    let min_step = f64::EPSILON.sqrt() * abs(x_curr).max(1.0);
     let mut scale = 1.0;
     let mut next = None;
     for _ in 0..FIND_ROOT_MAX_BACKTRACKS {
+      if next.is_some() && abs(step) * scale < min_step {
+        break;
+      }
       let x_try = sub(x_curr, (step.0 * scale, step.1 * scale));
       if let Some(f_try) = eval(x_try) {
         next = Some((x_try, f_try));
