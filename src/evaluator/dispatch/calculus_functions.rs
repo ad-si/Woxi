@@ -896,6 +896,14 @@ pub fn dispatch_calculus_functions(
     "Convolve" if args.len() >= 4 => {
       return Some(crate::functions::convolve_ast::convolve_ast(args));
     }
+    "FourierSeries" | "FourierTrigSeries" | "FourierSinSeries"
+    | "FourierCosSeries"
+      if args.len() >= 3 =>
+    {
+      return Some(crate::functions::fourier_series::fourier_series_ast(
+        name, args,
+      ));
+    }
     "FourierCoefficient" if args.len() == 3 => {
       return Some(crate::functions::ztransform_ast::fourier_coefficient_ast(
         args,

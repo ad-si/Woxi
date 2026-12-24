@@ -70,6 +70,7 @@ pub mod field_plot;
 pub mod financial_ast;
 pub mod finite_group_data;
 pub(crate) mod fourier_pairs;
+pub mod fourier_series;
 pub mod function_domain_ast;
 pub mod function_range_ast;
 pub mod gabor;

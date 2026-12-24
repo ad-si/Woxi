@@ -4130,13 +4130,21 @@ inside the `Plus`: `InverseLaplaceTransform[s^2/(s+1), s, t]` is
 `Derivative` term last. Same terms, canonical-order divergence for a
 curried head.
 
-### `Fourier*Series` are unimplemented
+### `Fourier*Series`: forms of the coefficients
 
-`FourierSinSeries`, `FourierCosSeries`, `FourierTrigSeries` and `FourierSeries`
-echo. The coefficients are easy; WL's output form is unpredictably factored —
-`FourierTrigSeries[x, x, 3]` is expanded, `FourierTrigSeries[x^2, x, 2]` is
-factored as `Pi^2/3 + 4*(-Cos[x] + Cos[2*x]/4)`, and the same expression
-factors differently across the Sin/Cos/Trig variants.
+`FourierSeries`, `FourierTrigSeries`, `FourierSinSeries` and
+`FourierCosSeries` agree with wolframscript on 124 of 142 probes
+(2026-12-24). The rest are equal but written differently, since each
+coefficient goes through `Simplify`:
+
+- `FourierSinSeries[x^2, x, 3]` has `(-8/Pi + 2*Pi)*Sin[x]`, Woxi
+  `(2*(-4 + Pi^2)*Sin[x])/Pi`; `FourierTrigSeries[x^3, x, 3]` has
+  `((3 - 2*Pi^2)*Sin[2*x])/2`, Woxi `(3/2 - Pi^2)*Sin[2*x]`.
+- The coefficients of `E^x` are written with `Sinh[Pi]`.
+
+A series in several variables (`FourierSeries[x y, {x, y}, {1, 1}]`) stays
+unevaluated, and so does one of a function with a non-integrable pole:
+`FourierSeries[Tan[x], x, 1]` is `0` in wolframscript.
 
 ### `Simplify` expands a numerator WL keeps factored per coefficient
 

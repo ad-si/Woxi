@@ -33701,6 +33701,219 @@ mod integrate_rational_scaled_denominator {
   }
 }
 
+mod integrate_with_kinks {
+  use super::*;
+
+  fn check(cases: &[(&str, &str)]) {
+    for (code, expected) in cases {
+      let input_form = format!("ToString[{code}, InputForm]");
+      assert_eq!(interpret(&input_form).unwrap(), *expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn antiderivatives_are_continuous() {
+    check(&[
+      ("Integrate[Max[0,x],x]", "Piecewise[{{0, x <= 0}}, x^2/2]"),
+      (
+        "Integrate[Min[1,x],x]",
+        "Piecewise[{{x^2/2, x <= 1}}, -1/2 + x]",
+      ),
+      (
+        "Integrate[Max[x,x^2],x]",
+        "Piecewise[{{x^3/3, x <= 0}, {x^2/2, Inequality[0, Less, x, LessEqual, 1]}}, 1/6 + x^3/3]",
+      ),
+      (
+        "Integrate[Max[0,x] Cos[x],x]",
+        "Piecewise[{{0, x <= 0}}, -1 + Cos[x] + x*Sin[x]]",
+      ),
+      (
+        "Integrate[Max[1,x] Exp[x],x]",
+        "Piecewise[{{E^x, x <= 1}}, E + E^x*(-1 + x)]",
+      ),
+      (
+        "Integrate[Max[0,x,2],x]",
+        "Piecewise[{{2*x, x <= 2}}, 2 + x^2/2]",
+      ),
+      ("Integrate[Ramp[x],x]", "Piecewise[{{0, x <= 0}}, x^2/2]"),
+      (
+        "Integrate[Clip[x],x]",
+        "Piecewise[{{-x, x <= -1}, {1/2 + x^2/2, Inequality[-1, Less, x, LessEqual, 1]}}, x]",
+      ),
+      (
+        "Integrate[UnitTriangle[x],x]",
+        "Piecewise[{{0, x <= -1}, {1/2 + x + x^2/2, Inequality[-1, Less, x, LessEqual, 0]}, {1/2 + x - x^2/2, Inequality[0, Less, x, LessEqual, 1]}}, 1]",
+      ),
+      (
+        "Integrate[UnitBox[x],x]",
+        "Piecewise[{{0, x <= -1/2}, {1/2 + x, Inequality[-1/2, Less, x, LessEqual, 1/2]}}, 1]",
+      ),
+      (
+        "Integrate[Floor[x] Cos[x],x]",
+        "Integrate[Cos[x]*Floor[x], x]",
+      ),
+    ]);
+  }
+
+  // Integration by parts gave these a jump at the kink, and so a wrong value.
+  #[test]
+  fn definite_integrals_are_split() {
+    check(&[
+      ("Integrate[Max[0,x] Cos[x],{x,-Pi,Pi}]", "-2"),
+      ("Integrate[Max[0,x] Cos[2x],{x,-Pi,Pi}]", "0"),
+      ("Integrate[Max[0,x] Exp[x],{x,-1,2}]", "1 + E^2"),
+      ("Integrate[Min[1,x] Cos[x],{x,0,2}]", "-1 + Cos[1] + Sin[2]"),
+      (
+        "Integrate[Max[x,1-x] Sin[x],{x,0,1}]",
+        "1 - Cos[1] - 2*Sin[1/2] + Sin[1]",
+      ),
+      ("Integrate[Ramp[x] Cos[x],{x,-Pi,Pi}]", "-2"),
+      ("Integrate[Clip[x],{x,-2,3}]", "1"),
+      ("Integrate[Clip[x,{0,1}] x,{x,-1,3}]", "13/3"),
+      (
+        "Integrate[UnitTriangle[x] Cos[x],{x,-2,2}]",
+        "-2*(-1 + Cos[1])",
+      ),
+      ("Integrate[UnitBox[x] x^2,{x,-Infinity,Infinity}]", "1/12"),
+    ]);
+  }
+
+  // These came back as machine numbers.
+  #[test]
+  fn steps_give_exact_values() {
+    check(&[
+      (
+        "Integrate[Floor[x] Cos[x],{x,0,3}]",
+        "-Sin[1] - Sin[2] + 2*Sin[3]",
+      ),
+      ("Integrate[Floor[x] Exp[x],{x,0,3}]", "-E - E^2 + 2*E^3"),
+      (
+        "Integrate[Ceiling[x] Log[x],{x,1,3}]",
+        "-5 - 2*Log[2] + 9*Log[3]",
+      ),
+    ]);
+  }
+}
+
+mod fourier_series {
+  use super::*;
+
+  fn check(cases: &[(&str, &str)]) {
+    for (code, expected) in cases {
+      let input_form = format!("ToString[{code}, InputForm]");
+      assert_eq!(interpret(&input_form).unwrap(), *expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn exponential() {
+    check(&[
+      (
+        "FourierSeries[x, x, 2]",
+        "I/E^(I*x) - I*E^(I*x) - (I/2)/E^((2*I)*x) + (I/2)*E^((2*I)*x)",
+      ),
+      (
+        "FourierSeries[x^2, x, 2]",
+        "-2/E^(I*x) - 2*E^(I*x) + 1/(2*E^((2*I)*x)) + E^((2*I)*x)/2 + Pi^2/3",
+      ),
+      (
+        "FourierSeries[Abs[x], x, 2]",
+        "-2/(E^(I*x)*Pi) - (2*E^(I*x))/Pi + Pi/2",
+      ),
+      (
+        "FourierSeries[UnitStep[x], x, 2]",
+        "1/2 + I/(E^(I*x)*Pi) - (I*E^(I*x))/Pi",
+      ),
+      ("FourierSeries[1, x, 2]", "1"),
+      ("FourierSeries[Cos[x], x, 2]", "1/(2*E^(I*x)) + E^(I*x)/2"),
+      (
+        "FourierSeries[a x+b, x, 2]",
+        "b + (I*a)/E^(I*x) - I*a*E^(I*x) - ((I/2)*a)/E^((2*I)*x) + (I/2)*a*E^((2*I)*x)",
+      ),
+      ("FourierSeries[x^2,x,0]", "Pi^2/3"),
+      (
+        "FourierSeries[x,x,1,FourierParameters->{1,Pi}]",
+        "I/(E^(I*Pi*x)*Pi) - (I*E^(I*Pi*x))/Pi",
+      ),
+      (
+        "FourierSeries[Piecewise[{{1,0<x<1}}],x,1]",
+        "1/(2*Pi) + (I - I*Cos[1] + Sin[1])/(2*E^(I*x)*Pi) + (E^(I*x)*(-I + I*Cos[1] + Sin[1]))/(2*Pi)",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn trigonometric() {
+    check(&[
+      (
+        "FourierTrigSeries[x, x, 3]",
+        "2*Sin[x] - Sin[2*x] + (2*Sin[3*x])/3",
+      ),
+      (
+        "FourierTrigSeries[x^2, x, 3]",
+        "Pi^2/3 + 4*(-Cos[x] + Cos[2*x]/4 - Cos[3*x]/9)",
+      ),
+      (
+        "FourierTrigSeries[a x^2+b x+c,x,2]",
+        "c + (a*Pi^2)/3 + 4*a*(-Cos[x] + Cos[2*x]/4) - 2*b*(-Sin[x] + Sin[2*x]/2)",
+      ),
+      (
+        "FourierTrigSeries[Sign[x], x, 3]",
+        "(4*Sin[x])/Pi + (4*Sin[3*x])/(3*Pi)",
+      ),
+      (
+        "FourierTrigSeries[Sin[x]^3,x,3]",
+        "(3*Sin[x])/4 - Sin[3*x]/4",
+      ),
+      (
+        "FourierTrigSeries[x,x,1,FourierParameters->{1,2Pi}]",
+        "Sin[2*Pi*x]/Pi",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn half_range() {
+    check(&[
+      (
+        "FourierSinSeries[1, x, 3]",
+        "(4*Sin[x])/Pi + (4*Sin[3*x])/(3*Pi)",
+      ),
+      (
+        "FourierSinSeries[x, x, 3]",
+        "-2*(-Sin[x] + Sin[2*x]/2 - Sin[3*x]/3)",
+      ),
+      ("FourierSinSeries[a x,x,2]", "-2*a*(-Sin[x] + Sin[2*x]/2)"),
+      ("FourierSinSeries[Cos[x], x, 3]", "(8*Sin[2*x])/(3*Pi)"),
+      (
+        "FourierCosSeries[x, x, 3]",
+        "Pi/2 - (4*Cos[x])/Pi - (4*Cos[3*x])/(9*Pi)",
+      ),
+      (
+        "FourierCosSeries[3x^2,x,2]",
+        "3*(Pi^2/3 + 4*(-Cos[x] + Cos[2*x]/4))",
+      ),
+      (
+        "FourierCosSeries[a x^2+b,x,2]",
+        "(2*b + (2*a*Pi^2)/3)/2 - 4*a*Cos[x] + a*Cos[2*x]",
+      ),
+      (
+        "FourierCosSeries[Sin[x], x, 3]",
+        "2/Pi - (4*Cos[2*x])/(3*Pi)",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn invalid_orders_stay() {
+    check(&[
+      ("FourierSeries[x, x, -1]", "FourierSeries[x, x, -1]"),
+      ("FourierSinSeries[x, x, 0]", "FourierSinSeries[x, x, 0]"),
+      ("FourierSeries[x, x, n]", "FourierSeries[x, x, n]"),
+    ]);
+  }
+}
+
 mod integrate_angle_sum {
   use super::*;
 
