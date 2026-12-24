@@ -427,10 +427,11 @@ pub fn gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Numeric when any argument is an inexact (machine) real. Otherwise
     // Wolfram keeps the symbolic Gamma[a, z0, z1] form (it does NOT expand
     // to the difference of one-argument incomplete gammas).
-    let has_real = matches!(a, Expr::Real(_))
-      || matches!(z0, Expr::Real(_))
-      || matches!(z1, Expr::Real(_));
-    if has_real {
+    if [a, z0, z1].into_iter().any(contains_inexact_real)
+      && [a, z0, z1]
+        .into_iter()
+        .all(|e| try_extract_complex_float(e).is_some())
+    {
       let g0 = gamma_incomplete_upper(a, z0)?;
       let g1 = gamma_incomplete_upper(a, z1)?;
       return crate::evaluator::evaluate_expr_to_expr(&minus2(g0, g1));
@@ -630,6 +631,16 @@ fn gamma_incomplete_upper(
     ));
   }
 
+  // An inexact complex argument. `0. + 0.*I` is a zero.
+  if try_eval_to_f64(a).is_none() || try_eval_to_f64(z).is_none() {
+    if machine_complex_parts(z) == Some((0.0, 0.0)) {
+      return gamma_incomplete_upper(a, &Expr::Real(0.0));
+    }
+    if let Some(value) = complex_exp_integral_family("Gamma", a, z) {
+      return Ok(value);
+    }
+  }
+
   // For positive integer a with numeric z, prefer the exact closed form
   //   Gamma[n, z] = (n-1)! · E^{-z} · Σ_{k=0..n-1} z^k / k!
   // so e.g. `Gamma[3, 8] → 82/E^8` (matching Wolfram), rather than the
@@ -637,7 +648,7 @@ fn gamma_incomplete_upper(
   // args are integers.
   if let Some(n) = expr_to_i128(a)
     && n > 0
-    && try_eval_to_f64(z).is_some()
+    && (try_eval_to_f64(z).is_some() || try_extract_complex_float(z).is_some())
   {
     return gamma_incomplete_upper_int_a(n, z);
   }
@@ -1887,6 +1898,18 @@ pub fn gamma_regularized_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && has_real
   {
     return Ok(Expr::Real(gamma_regularized_numeric(a, z)));
+  }
+
+  // An inexact complex argument: Gamma[a, z]/Gamma[a].
+  if (a_val.is_none() || z_val.is_none())
+    && (machine_complex_parts(a_expr).is_some()
+      || machine_complex_parts(z_expr).is_some())
+    && let Some(upper) = complex_exp_integral_family("Gamma", a_expr, z_expr)
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      upper,
+      call("Gamma", vec![a_expr.clone()]),
+    ));
   }
 
   // GammaRegularized[1, z] = E^(-z) for any z (Wolfram auto-evaluates
