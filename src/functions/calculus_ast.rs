@@ -11717,6 +11717,11 @@ std::thread_local! {
   static IBP_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+/// How many integrations by parts are nested around the current one.
+pub(crate) fn by_parts_depth() -> u32 {
+  IBP_DEPTH.with(std::cell::Cell::get)
+}
+
 /// Check if expr is a polynomial in var (derivatives eventually reach 0).
 fn is_polynomial_in(expr: &Expr, var: &str) -> bool {
   let mut current = expr.clone();
@@ -13632,6 +13637,16 @@ fn try_integrate_rational_times_sqrt_quadratic(
 }
 
 fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
+  crate::functions::integrate_substitution::unless_failed(
+    "integrate",
+    expr,
+    var,
+    by_parts_depth(),
+    || search_primitive(expr, var),
+  )
+}
+
+fn search_primitive(expr: &Expr, var: &str) -> Option<Expr> {
   use crate::functions::integrate_kernels::{
     exponential_primitive, incomplete_gamma_primitive,
     is_exponential_times_wave,

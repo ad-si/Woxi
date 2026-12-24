@@ -6,7 +6,8 @@
 //! sine and cosine, and `u = g[x]` whenever the integrand is `h[g[x]] g'[x]`.
 //! A few special functions have known primitives.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use crate::functions::calculus_ast::is_constant_wrt;
 use crate::functions::math_ast::expr_to_rational;
@@ -28,6 +29,59 @@ const MAX_DEGREE: i128 = 24;
 
 thread_local! {
   static DEPTH: Cell<u32> = const { Cell::new(0) };
+  /// Searches in progress, one inside the other.
+  static SEARCHES: Cell<u32> = const { Cell::new(0) };
+  /// What found no primitive during the outermost search, with the nesting
+  /// depths (of substitutions, of integrations by parts) it was tried at.
+  static FAILED: RefCell<HashMap<String, Vec<(u32, u32)>>> =
+    RefCell::new(HashMap::new());
+}
+
+/// Run the search for a primitive of `f`, unless the same one already failed
+/// within the outermost search with at least as much depth left. The rules
+/// reach one integrand along many paths, and each failure is as expensive as
+/// all searches nested in it.
+pub(crate) fn unless_failed(
+  search: &str,
+  f: &Expr,
+  var: &str,
+  parts_depth: u32,
+  run: impl FnOnce() -> Option<Expr>,
+) -> Option<Expr> {
+  struct Nested;
+  impl Drop for Nested {
+    fn drop(&mut self) {
+      let outer = SEARCHES.with(Cell::get) - 1;
+      SEARCHES.with(|n| n.set(outer));
+      if outer == 0 {
+        FAILED.with(|failed| failed.borrow_mut().clear());
+      }
+    }
+  }
+  SEARCHES.with(|n| n.set(n.get() + 1));
+  let _nested = Nested;
+  let key = format!("{search} {var} {}", expr_to_string(f));
+  let depth = DEPTH.with(Cell::get);
+  let failed_before = FAILED.with(|failed| {
+    failed.borrow().get(&key).is_some_and(|at| {
+      at.iter()
+        .any(|&(d, parts)| d <= depth && parts <= parts_depth)
+    })
+  });
+  if failed_before {
+    return None;
+  }
+  let found = run();
+  if found.is_none() {
+    FAILED.with(|failed| {
+      failed
+        .borrow_mut()
+        .entry(key)
+        .or_default()
+        .push((depth, parts_depth));
+    });
+  }
+  found
 }
 
 fn eval(e: &Expr) -> Option<Expr> {
@@ -89,6 +143,11 @@ fn rewrite(e: &Expr, replace: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
 /// The primitive of `f` in `u`, if `Integrate` finds one, with a numeric
 /// factor multiplied into a sum: `2 (u - ArcTan[u])` is `2 u - 2 ArcTan[u]`.
 fn primitive(f: &Expr, u: &str) -> Option<Expr> {
+  let parts_depth = crate::functions::calculus_ast::by_parts_depth();
+  unless_failed("Integrate", f, u, parts_depth, || full_primitive(f, u))
+}
+
+fn full_primitive(f: &Expr, u: &str) -> Option<Expr> {
   let found = eval(&call("Integrate", vec![f.clone(), id_expr(u)]))?;
   if mentions(&found, "Integrate") || mentions(&found, "RootSum") {
     return None;
@@ -2051,4 +2110,33 @@ fn common_angle(e: &Expr, var: &str) -> Option<Expr> {
   let mut found = None;
   collect(e, var, &mut found)?;
   found.filter(|a| !expr_to_string(a).is_empty())
+}
+
+#[cfg(test)]
+mod failed_search_tests {
+  use super::*;
+
+  /// Search for a primitive of `x` that fails, and report whether it ran.
+  fn runs(parts_depth: u32) -> bool {
+    let mut ran = false;
+    unless_failed("test", &id_expr("x"), "x", parts_depth, || {
+      ran = true;
+      None
+    });
+    ran
+  }
+
+  #[test]
+  fn a_failed_search_is_not_repeated_within_the_outermost_one() {
+    unless_failed("outer", &id_expr("x"), "x", 0, || {
+      assert!(runs(2));
+      assert!(!runs(2));
+      assert!(!runs(3), "less depth left cannot help");
+      assert!(runs(1), "more depth left may help");
+      None
+    });
+    // Another integral starts over: assumptions may have changed.
+    assert!(runs(2));
+    assert!(runs(2));
+  }
 }
