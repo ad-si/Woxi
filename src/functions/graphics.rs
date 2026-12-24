@@ -27912,11 +27912,37 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             (3.0 * em, 3.0 * em)
           };
 
+        // The front end measures a fraction in running text by its ink: the
+        // box ends at the top of the numerator's glyphs and at the baseline
+        // of a denominator without descenders, not at the font's full
+        // ascent and descent. `Pane[Text[Style[Row[{"y = ", 3/2, "x"}],
+        // 20]], {300, 30}, Alignment -> Bottom]` shows the whole fraction;
+        // padded by the font's line box it overflowed the pane and lost
+        // the top of its numerator.
+        let (top_trim, bottom_trim) =
+          if BOX_INLINE_TEXT_MATH.with(std::cell::Cell::get) {
+            let top = match box_plain_text(&args[0]) {
+              Some(t) if !t.is_empty() && t.chars().all(fits_ascender) => {
+                (num.baseline - TEXT_INK_TOP_EM * size).max(0.0)
+              }
+              _ => 0.0,
+            };
+            let bottom = match box_plain_text(&args[1]) {
+              Some(t) if !t.is_empty() && t.chars().all(sits_on_baseline) => {
+                (den.height - den.baseline).max(0.0)
+              }
+              _ => 0.0,
+            };
+            (top, bottom)
+          } else {
+            (0.0, 0.0)
+          };
+
         // Numerator centered above line
         let num_x = (frac_w - num.width) / 2.0;
-        let num_y = 0.0;
+        let num_y = -top_trim;
         // Line below numerator
-        let line_y = num.height + gap_above;
+        let line_y = num.height - top_trim + gap_above;
         // Denominator centered below line
         let den_x = (frac_w - den.width) / 2.0;
         let den_y = line_y + line_thickness + gap_below;
@@ -27924,7 +27950,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         // The fraction line sits on the math axis, 0.26 em above the
         // baseline of the surrounding text (the middle of a `=` or `+`).
         let baseline = line_y + 0.26 * font_size;
-        let total_h = (den_y + den.height).max(baseline);
+        let total_h = (den_y + den.height - bottom_trim).max(baseline);
 
         let elements = format!(
           "{}\
@@ -92464,6 +92490,53 @@ mod animator_display_tests {
 /// followed only by options such as `MultilineFunction -> None`?
 pub(crate) fn is_fraction_box_args(args: &[Expr]) -> bool {
   args.len() >= 2 && args[2..].iter().all(crate::syntax::is_rule_expr)
+}
+
+/// The height, in ems, that no glyph of [`fits_ascender`] text reaches
+/// above its baseline (capitals, digits and ascenders of the text face).
+const TEXT_INK_TOP_EM: f64 = 0.75;
+
+/// Whether `c` stays below [`TEXT_INK_TOP_EM`]: an ASCII letter or digit,
+/// or a sign that is no taller than one.
+fn fits_ascender(c: char) -> bool {
+  c.is_ascii_alphanumeric() || " .,+-=*\u{2212}\u{00D7}".contains(c)
+}
+
+/// Whether `c` has no ink below the baseline: no descender (`g`, `p`, `y`,
+/// …, the tail of a `Q` or `J`), no comma and no bracket.
+fn sits_on_baseline(c: char) -> bool {
+  (c.is_ascii_alphanumeric() && !"gjpqyfQJ".contains(c))
+    || " .+-=*\u{2212}\u{00D7}".contains(c)
+}
+
+/// The text a box spells when it is nothing but text: a string (quoted or
+/// not), a `RowBox` of such strings, or a `StyleBox` of one. `None` for a
+/// box that stacks or draws anything else.
+fn box_plain_text(expr: &Expr) -> Option<String> {
+  match expr {
+    Expr::String(s) => {
+      let s = s
+        .strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .unwrap_or(s);
+      Some(s.to_string())
+    }
+    Expr::Integer(n) => Some(n.to_string()),
+    Expr::FunctionCall { name, args }
+      if name == "RowBox" && args.len() == 1 =>
+    {
+      match &args[0] {
+        Expr::List(items) => items.iter().map(box_plain_text).collect(),
+        _ => None,
+      }
+    }
+    Expr::FunctionCall { name, args }
+      if name == "StyleBox" && !args.is_empty() =>
+    {
+      box_plain_text(&args[0])
+    }
+    _ => None,
+  }
 }
 
 #[cfg(test)]
