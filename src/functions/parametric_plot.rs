@@ -141,6 +141,54 @@ fn strip_hover_wrappers(expr: &Expr) -> Expr {
   }
 }
 
+/// The `Tooltip` label of each of the `n` curves of a held curve
+/// specification: `Tooltip[curves, label]` labels every curve, and a list
+/// of curve slots labels those slots that are `Tooltip`-wrapped (a slot's
+/// own label wins over one around the whole list). Labels are only matched
+/// to curves when the slots line up with them one to one.
+fn curve_tooltip_labels(spec: &Expr, n: usize) -> Vec<Option<String>> {
+  let label_of = |expr: &Expr| match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && args.len() >= 2 =>
+    {
+      let text = crate::functions::graphics::tooltip_label_text(&args[1]);
+      (!text.trim().is_empty()).then_some(text)
+    }
+    _ => None,
+  };
+  let mut whole = None;
+  let mut spec = spec;
+  while let Expr::FunctionCall { name, args } = spec {
+    if args.is_empty() || !is_hover_wrapper(name) {
+      break;
+    }
+    if whole.is_none() {
+      whole = label_of(spec);
+    }
+    spec = &args[0];
+  }
+  let mut labels = vec![whole.clone(); n];
+  if let Expr::List(items) = spec
+    && items.len() == n
+    && items.iter().any(has_hover_wrapper)
+  {
+    for (slot, item) in labels.iter_mut().zip(items) {
+      let mut item = item;
+      while let Expr::FunctionCall { name, args } = item {
+        if args.is_empty() || !is_hover_wrapper(name) {
+          break;
+        }
+        if let Some(text) = label_of(item) {
+          *slot = Some(text);
+          break;
+        }
+        item = &args[0];
+      }
+    }
+  }
+  labels
+}
+
 /// Heads that only add hover or click behavior around what they display.
 fn is_hover_wrapper(head: &str) -> bool {
   matches!(
@@ -1308,6 +1356,10 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A long curve that winds many times (a chaotic orbit over a long time
   // span) needs bends resolved all along it, not just in its first part.
   let max_total = num_samples.saturating_mul(MAX_REFINED_SAMPLES_FACTOR);
+  // The `Tooltip` label of each curve, which a live widget shows while the
+  // pointer is near the drawn line.
+  let curve_labels = curve_tooltip_labels(&args[0], curves.len());
+  let mut tooltips: Vec<Option<String>> = Vec::new();
   let mut all_points: Vec<Vec<(f64, f64)>> = Vec::with_capacity(curves.len());
   let mut all_params: Vec<Vec<f64>> = Vec::with_capacity(curves.len());
   let excluded = exclusion_roots(&args[2..], &var_name, t_min, t_max);
@@ -1317,7 +1369,7 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `f[x, y, t]` is True are drawn. Evaluated once, like `Plot` does.
   let region_function = curve_region_function(&args[2..]);
 
-  for curve in &curves {
+  for (curve_index, curve) in curves.iter().enumerate() {
     // Each sample yields one coordinate pair, or one pair per curve when
     // the whole body is sampled (e.g. `ReIm[{c1, c2, c3}]`).
     let mut fx_storage = None;
@@ -1413,7 +1465,12 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     insert_exclusion_gaps(&mut samples, &excluded, (t_min, t_max), &sample_at);
     let (series, params) = samples_to_series(samples);
     all_params.extend(std::iter::repeat_n(params, series.len()));
+    let label = curve_labels.get(curve_index).cloned().flatten();
+    tooltips.extend(std::iter::repeat_n(label, series.len()));
     all_points.extend(series);
+  }
+  if tooltips.iter().any(Option::is_some) {
+    plot_opts.curve_tooltips = tooltips;
   }
 
   plot_opts.mesh_parameters = all_points

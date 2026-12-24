@@ -18254,6 +18254,50 @@ mod tooltip_region_tests {
     assert_eq!(state.text_output.as_deref(), Some("{1, 0, 1, 0}"));
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (curves of constant
+  /// coordinates through a draggable point). Its `ParametricPlot` labels
+  /// each curve with `Tooltip`, and its `Epilog` puts a `Tooltip` on an
+  /// invisible point under the locator. Regression: both labels were
+  /// dropped, so hovering showed nothing. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn parametric_curve_and_epilog_tooltips_become_hover_regions() {
+    let code = r#"Manipulate[
+      ParametricPlot[{Tooltip[{r Cos[t], r Sin[t]}, "circle"],
+          {t, t/2}},
+        {t, -3, 3}, PlotRange -> {{-4, 4}, {-4, 4}}, ImageSize -> 300,
+        Epilog -> {Transparent, PointSize[0.1],
+          Tooltip[Point[p], Row[{"r = ", r}]]}],
+      {{p, {1, 1}}, {-4, -4}, {4, 4}, Locator},
+      {{r, 2, "radius"}, 1, 3}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let regions = &state.tooltip_regions;
+    let circle: Vec<_> =
+      regions.iter().filter(|r| r.text == "circle").collect();
+    assert!(circle.len() > 5, "expected many regions, got {regions:?}");
+    // Each stretch of the circle hugs the line.
+    assert!(
+      circle.iter().all(|r| r.width < 30.0 && r.height < 30.0),
+      "{circle:?}"
+    );
+    let point: Vec<_> = regions.iter().filter(|r| r.text == "r = 2").collect();
+    assert_eq!(point.len(), 1, "{regions:?}");
+    // The point at (1, 1) lies in the upper right quarter of the picture.
+    let dot = point[0];
+    assert!(dot.x > 150.0 && dot.y + dot.height < 150.0, "{dot:?}");
+    assert!(
+      regions
+        .iter()
+        .all(|r| r.text == "circle" || r.text == "r = 2"),
+      "{regions:?}"
+    );
+  }
+
   /// A picture without any `Tooltip` has no hover regions.
   #[test]
   fn a_picture_without_tooltips_has_no_hover_regions() {

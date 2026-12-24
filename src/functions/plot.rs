@@ -10242,6 +10242,7 @@ pub(crate) fn build_plot_source(
         dashing,
         opacity,
         labels: Vec::new(),
+        tooltip: opts.curve_tooltips.get(i).cloned().flatten(),
         mesh_full_points: Vec::new(),
         extra_fills: Vec::new(),
         own_y_range: None,
@@ -11180,6 +11181,7 @@ pub(crate) fn line_legend_plot_source(
         dashing: parsed.dashing,
         opacity: parsed.opacity,
         labels: Vec::new(),
+        tooltip: None,
         mesh_full_points: Vec::new(),
         extra_fills: Vec::new(),
         own_y_range: None,
@@ -11400,6 +11402,9 @@ pub(crate) fn render_merged_plot_source(
 
   if drawn.iter().any(|s| !s.labels.is_empty()) {
     opts.point_labels = drawn.iter().map(|s| s.labels.clone()).collect();
+  }
+  if drawn.iter().any(|s| s.tooltip.is_some()) {
+    opts.curve_tooltips = drawn.iter().map(|s| s.tooltip.clone()).collect();
   }
   if source.mesh_baked {
     opts.mesh_baked = true;
@@ -16041,6 +16046,7 @@ pub(crate) fn histogram_plot_source(
       dashing: None,
       opacity: Some(0.66),
       labels: Vec::new(),
+      tooltip: None,
       mesh_full_points: Vec::new(),
       extra_fills: Vec::new(),
       own_y_range: None,

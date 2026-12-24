@@ -1834,9 +1834,24 @@ fn render_item(
         }
         render_item(&args[0], &mut scoped, area, out);
       }
-      // `Tooltip[prim, tip]` draws `prim`; the tip only shows on hover.
+      // `Tooltip[prim, tip]` draws `prim`; the tip only shows on hover. As
+      // in `Graphics`, its text is recorded on a group around the drawing,
+      // where a live widget finds it.
       "Tooltip" if !args.is_empty() => {
-        render_item(&args[0], style, area, out);
+        let label = args
+          .get(1)
+          .map_or_default(crate::functions::graphics::tooltip_label_text);
+        if label.trim().is_empty() {
+          render_item(&args[0], style, area, out);
+        } else {
+          out.push_str(&format!(
+            "<g id=\"{}{}\">\n",
+            crate::functions::graphics::TOOLTIP_HIT_ID_PREFIX,
+            crate::functions::graphics::hex_encode(&label)
+          ));
+          render_item(&args[0], style, area, out);
+          out.push_str("</g>\n");
+        }
       }
       // `Button[prim, action, …]` draws `prim` and is pressable: as in
       // `Graphics`, its held action is recorded on a group around the
