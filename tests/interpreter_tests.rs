@@ -8253,6 +8253,59 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_wide_frame_label_grid_fits_inside_the_image() {
+    // A table wider than the frame was drawn at the frame's full width but
+    // the room below the frame was reserved for it at 85% of the image's
+    // width, so its last rows spilled past the bottom of the image.
+    fn attr(tag: &str, name: &str) -> f64 {
+      let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      let len = tag[start..].find('"').unwrap();
+      tag[start..start + len].parse().unwrap()
+    }
+    fn view_box_height(tag: &str) -> f64 {
+      let start = tag.find("viewBox=\"").unwrap() + 9;
+      let len = tag[start..].find('"').unwrap();
+      tag[start..start + len]
+        .split_whitespace()
+        .nth(3)
+        .unwrap()
+        .parse()
+        .unwrap()
+    }
+    let table = "Grid[Table[{n, Sin[n x]/(n Sqrt[x]), \
+       D[Sin[n x]/(n Sqrt[x]), x], \"a rather long column header\", \
+       \"another long column header\"}, {n, 4}], Frame -> All]";
+    for (edge, labels) in [
+      ("bottom", format!("{{{table}}}")),
+      ("top", format!("{{{{None, None}}, {{None, {table}}}}}")),
+    ] {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Plot[x, {{x, 0, 1}}, Frame -> True, \
+           AspectRatio -> 1/Pi, ImageSize -> {{580, Automatic}}, \
+           FrameLabel -> {labels}], \"SVG\"]"
+      ))
+      .unwrap();
+      let tags: Vec<&str> = svg
+        .match_indices("<svg")
+        .map(|(i, _)| &svg[i..i + svg[i..].find('>').unwrap()])
+        .collect();
+      let image_h = view_box_height(tags[0]);
+      let table_tag = tags
+        .iter()
+        .find(|t| t.contains(" x=\"") && attr(t, "width") > 1000.0)
+        .unwrap_or_else(|| panic!("no embedded {edge} table: {svg}"));
+      let (y, h) = (attr(table_tag, "y"), attr(table_tag, "height"));
+      assert!(
+        // One render unit (a tenth of a pixel) of slack for rounding.
+        y >= -1.0 && y + h <= image_h + 1.0,
+        "the {edge} table ({y}..{}) must lie within the image (0..{image_h})",
+        y + h
+      );
+    }
+  }
+
+  #[test]
   fn test_frame_label_graphics_is_drawn_as_a_picture() {
     // A `FrameLabel` entry that is a `Graphics[…]` (arrows pointing along
     // the edge) was dropped; it is drawn as a picture beside its edge. One

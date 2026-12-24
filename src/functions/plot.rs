@@ -5105,6 +5105,14 @@ pub(crate) struct GraphicLabel {
 /// width, which keeps its text and arrowheads at their own size the way
 /// Wolfram's shrunken label does; any other picture is scaled down whole,
 /// preserving its aspect ratio.
+/// The widest a picture `FrameLabel` may be drawn: the frame's width, but
+/// no more than 85% of the image's. The padding reserved below (or above)
+/// the frame is measured at this same cap, so the picture always fits in
+/// the room set aside for it.
+pub(crate) fn graphic_label_max_width(plot_w: f64, canvas_width: f64) -> f64 {
+  plot_w.min(canvas_width * 0.85)
+}
+
 pub(crate) fn fit_graphic_label(
   g: &GraphicLabel,
   max_w: f64,
@@ -6277,9 +6285,13 @@ pub(crate) fn plot_labels_svg(
     ));
   }
   // A `FrameLabel` that is a `Grid[…]`/`TableForm[…]` is embedded as a
-  // picture, scaled to the frame's width, instead of drawn as text.
+  // picture, scaled down to fit the frame's width, instead of drawn as text.
   if let Some(graphic) = &opts.frame_label_bottom_graphic {
-    let (graphic_svg, gw, gh) = fit_graphic_label(graphic, plot_w, sf);
+    let (graphic_svg, gw, gh) = fit_graphic_label(
+      graphic,
+      graphic_label_max_width(plot_w, canvas_width),
+      sf,
+    );
     let cx = plot_x0 + plot_w / 2.0;
     // Stack below the plain-text bottom label when both are present.
     let top_y = bottom_label_top
@@ -6432,7 +6444,11 @@ pub(crate) fn plot_labels_svg(
 
   // A top `FrameLabel` drawn as a picture sits just above the frame.
   if let Some(graphic) = &opts.frame_label_top_graphic {
-    let (graphic_svg, gw, gh) = fit_graphic_label(graphic, plot_w, sf);
+    let (graphic_svg, gw, gh) = fit_graphic_label(
+      graphic,
+      graphic_label_max_width(plot_w, canvas_width),
+      sf,
+    );
     let cx = plot_x0 + plot_w / 2.0;
     let cy = margin_top - room_top - gap - gh / 2.0;
     labels_svg.push_str(&crate::functions::graphics::embed_svg_centered(
@@ -7501,7 +7517,12 @@ fn generate_svg_with_options(
   // them; unframed axes draw their own labels, so it is plain margin.
   let graphic_h = |g: &Option<GraphicLabel>| {
     g.as_ref().map_or(0.0, |g| {
-      fit_graphic_label(g, render_width as f64 * 0.85, sf).2 / sf
+      fit_graphic_label(
+        g,
+        graphic_label_max_width(f64::INFINITY, render_width as f64),
+        sf,
+      )
+      .2 / sf
     })
   };
   let decorations = plot_padding::plot_decorations(
