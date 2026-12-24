@@ -299,6 +299,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a slider with an explicit step (`{w, 0, 180, 1}`) keeps it
+    when the body assigns a value between two steps, instead of switching to
+    a hundredth of its range.
 
 # 2026-12-07 - 0.5.0
 
