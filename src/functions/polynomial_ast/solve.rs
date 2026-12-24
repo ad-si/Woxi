@@ -4180,12 +4180,12 @@ fn solve_ast_unchecked(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::List(items) => items.iter().collect(),
       v => vec![v],
     };
-    if let Some(bad) = candidates
-      .into_iter()
-      .find(|v| crate::functions::predicate_ast::is_numeric_q(v))
-    {
+    if let Some(bad) = candidates.into_iter().find(|v| {
+      matches!(v, Expr::String(_))
+        || crate::functions::predicate_ast::is_numeric_q(v)
+    }) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
-        "Solve::ivar: ",
+        &format!("{}::ivar: ", solver_head()),
         bad,
         " is not a valid variable.",
       ));
@@ -9790,7 +9790,8 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Constants (E, Pi, Degree) are not valid variables
     Expr::Constant(name) => {
       crate::emit_message(&format!(
-        "Solve::ivar: {name} is not a valid variable."
+        "{}::ivar: {name} is not a valid variable.",
+        solver_head()
       ));
       return Ok(unevaluated("Solve", args));
     }
@@ -9842,7 +9843,8 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let is_constant = crate::func_attrs_contains(var, A::Constant);
   if is_constant {
     crate::emit_message(&format!(
-      "Solve::ivar: {var} is not a valid variable."
+      "{}::ivar: {var} is not a valid variable.",
+      solver_head()
     ));
     return Ok(unevaluated("Solve", args));
   }
@@ -25639,6 +25641,25 @@ fn find_minimum_inner(
       (find_root_eval_number(x0), find_root_eval_number(x1))
     && x0v != x1v
   {
+    // A constant never brackets a minimum.
+    if !contains_var(f, var) && find_root_eval_number(f).is_ok() {
+      let head = FIND_HEAD.with(|h| *h.borrow()).unwrap_or(if maximize {
+        "FindMaximum"
+      } else {
+        "FindMinimum"
+      });
+      let iterations = match find_option(&args[2..], "MaxIterations") {
+        Some(Expr::Integer(n)) if *n > 0 => *n,
+        _ => 100,
+      };
+      for _ in 0..2 {
+        crate::emit_message(&format!(
+          "{head}::cvmit: Failed to converge to the requested accuracy or \
+           precision within {iterations} iterations."
+        ));
+      }
+      return Ok(unevaluated(func_name, args));
+    }
     let sign = if maximize { -1.0 } else { 1.0 };
     let objective = |x: f64| {
       crate::quietly(|| find_root_eval_at(f, var, x))
@@ -25980,31 +26001,30 @@ fn find_minimum_inner(
     "FindMinimum"
   });
   let report_nonreal = |point: &[f64]| {
-    let mut e = if maximize { neg1(f.clone()) } else { f.clone() };
+    let mut e = if maximize { neg(f.clone()) } else { f.clone() };
     for (i, var) in vars.iter().enumerate() {
       e = crate::syntax::substitute_variable(&e, var, &Expr::Real(point[i]));
     }
-    let value = crate::evaluator::evaluate_expr_to_expr(&call1("N", e))
+    // The parts without the variables stay exact (`1/2 + Pi y`).
+    let value = crate::evaluator::evaluate_expr_to_expr(&e)
       .unwrap_or(Expr::Identifier("Indeterminate".into()));
-    // Message arguments read as ToString renders them (6 digits).
-    let fmt = |e: &Expr| match crate::evaluator::evaluate_expr_to_expr(&call1(
-      "ToString",
-      e.clone(),
-    )) {
-      Ok(Expr::String(ref text)) => text.clone(),
-      _ => crate::syntax::format_expr(e, crate::syntax::ExprForm::Output),
-    };
-    crate::emit_message(&format!(
-      "{head}::nrnum: The function value {} is not a real number at {} = {}.",
-      fmt(&value),
-      fmt(&Expr::List(
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!("{head}::nrnum: The function value ")),
+      MessagePiece::Expr(&value),
+      MessagePiece::Text(" is not a real number at ".to_string()),
+      MessagePiece::Expr(&Expr::List(
         vars
           .iter()
           .map(|v| find_minimum_variable_shown(v))
-          .collect()
+          .collect(),
       )),
-      fmt(&Expr::List(point.iter().map(|v| Expr::Real(*v)).collect()))
-    ));
+      MessagePiece::Text(" = ".to_string()),
+      MessagePiece::Expr(&Expr::List(
+        point.iter().map(|v| Expr::Real(*v)).collect(),
+      )),
+      MessagePiece::Text(".".to_string()),
+    ]));
   };
 
   // Pre-flight: if f doesn't reduce to a real number at the starting
@@ -26013,12 +26033,16 @@ fn find_minimum_inner(
   // repeatedly before giving up, so the message shows three times and is
   // then suppressed (General::stop).
   if eval_obj(f, &x).is_err() {
-    for _ in 0..4 {
+    // (Twice only for one variable that the objective lacks and that has no
+    // single starting value.)
+    let lone_constant = n == 1
+      && !contains_var(f, &vars[0])
+      && !matches!(&args[1], Expr::List(spec) if spec.len() == 2);
+    for _ in 0..if lone_constant { 2 } else { 4 } {
       report_nonreal(&x);
     }
     return Ok(unevaluated(func_name, args));
   }
-
   let sign = if maximize { -1.0 } else { 1.0 };
   // `MaxIterations -> n` caps the iterations (default 200).
   let max_iter = match find_option(&args[2..], "MaxIterations") {

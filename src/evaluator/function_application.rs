@@ -1045,10 +1045,33 @@ fn splice_sequence_args(args: &[Expr]) -> Vec<Expr> {
   out
 }
 
+/// [`apply_function_to_arg`] for an argument that is not needed anymore: a
+/// symbol without rules wraps it instead of copying it, which made
+/// `Nest[f, x, n]` quadratic in `n`.
+pub(crate) fn apply_function_to_owned_arg(
+  func: &Expr,
+  arg: Expr,
+) -> Result<Expr, InterpreterError> {
+  if let Expr::Identifier(name) = func
+    && ENV.with(|e| !e.borrow().contains_key(name))
+  {
+    let resolved = resolve_identifier_to_func_name(name);
+    let name = resolved.as_deref().unwrap_or(name);
+    return crate::evaluator::dispatch::evaluate_function_call_owned(
+      name,
+      vec![arg],
+    );
+  }
+  apply_function_to_arg(func, &arg)
+}
+
 pub fn apply_function_to_arg(
   func: &Expr,
   arg: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // `FixedPoint[1, x]` builds the curried calls `1[1[x]]` without evaluating
+  // any of them, so an enclosing TimeConstrained limit is checked here.
+  crate::evaluator::resource_limits::check_limits()?;
   // A `Sequence` argument may fill several slots, and an `Unevaluated`
   // one loses its wrapper: both are handled by the general application.
   if matches!(func, Expr::Function { .. } | Expr::NamedFunction { .. })

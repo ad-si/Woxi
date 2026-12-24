@@ -338,6 +338,14 @@ pub fn dispatch_math_functions(
     {
       return Some(Ok(call));
     }
+    // A matrix without columns has none to describe.
+    "Quantile" | "Quartiles" | "InterquartileRange" | "QuartileDeviation"
+    | "MedianDeviation"
+      if matches!(args.first(), Some(Expr::List(rows))
+        if crate::functions::math_ast::holds_only_empty_rows(rows)) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
+    }
     "Quantile" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::math_ast::quantile_ast(args));
     }
@@ -4124,6 +4132,14 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     }
     "TrigToExp" if args.len() == 1 => {
       return Some(trig_to_exp_ast(&args[0]));
+    }
+    // (An empty list is a list of no options.)
+    "TrigExpand" | "TrigReduce" if matches!(args, [_, Expr::List(options)] if options.is_empty()) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &args[..1],
+      ));
     }
     "TrigExpand" if args.len() == 1 => {
       return Some(crate::functions::math_ast::trig_expand_ast(args));

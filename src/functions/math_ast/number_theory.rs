@@ -1907,6 +1907,13 @@ fn catalan_number_stirling(m: f64) -> Result<Expr, InterpreterError> {
 /// non-negative machine integer emits `::intnm` with the offending
 /// position, matching wolframscript (symbolic arguments stay silent).
 fn stirling_intnm_unevaluated(fname: &str, args: &[Expr], pos: usize) -> Expr {
+  // (Waiting for a symbolic second argument.)
+  if !matches!(
+    &args[1],
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_)
+  ) {
+    return unevaluated(fname, args);
+  }
   let call = unevaluated(fname, args);
   if is_concrete_number(&args[pos - 1]) {
     crate::emit_message(&format!(
@@ -7347,6 +7354,13 @@ pub fn prime_omega_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect();
     return Ok(Expr::List(results?.into()));
   }
+  // A complex number counts its prime factors over the Gaussian integers.
+  if let Some((re, im)) = expr_to_gaussian_int(&args[0])
+    && im != 0
+    && let Some((_, factors)) = gaussian_factorization(re, im)
+  {
+    return Ok(Expr::Integer(factors.iter().map(|(_, e)| *e).sum()));
+  }
   // wolframscript leaves PrimeOmega[0] unevaluated (0 has no prime
   // factorization); without this guard FactorInteger[0] = {{0, 1}} would
   // be miscounted as one prime factor.
@@ -7403,6 +7417,13 @@ pub fn prime_nu_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map(|x| prime_nu_ast(std::slice::from_ref(x)))
       .collect();
     return Ok(Expr::List(results?.into()));
+  }
+  // A complex number counts its prime factors over the Gaussian integers.
+  if let Some((re, im)) = expr_to_gaussian_int(&args[0])
+    && im != 0
+    && let Some((_, factors)) = gaussian_factorization(re, im)
+  {
+    return Ok(Expr::Integer(factors.len() as i128));
   }
   // wolframscript leaves PrimeNu[0] unevaluated (0 has no prime
   // factorization); without this guard FactorInteger[0] = {{0, 1}} would

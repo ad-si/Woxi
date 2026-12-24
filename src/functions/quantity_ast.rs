@@ -2029,7 +2029,7 @@ pub fn quantity_magnitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       // A number (a numeric constant or a complex one included) is a
       // dimensionless quantity: its magnitude is itself.
-      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+      if is_dimensionless_number(&args[0]) {
         return Ok(args[0].clone());
       }
       Ok(unevaluated("QuantityMagnitude", args))
@@ -2080,6 +2080,16 @@ fn unit_idents_to_strings(unit: &Expr) -> Expr {
   }
 }
 
+/// A number or an infinity.
+fn is_dimensionless_number(e: &Expr) -> bool {
+  crate::functions::predicate_ast::is_numeric_q(e)
+    || crate::functions::math_ast::contains_infinity(e)
+      && matches!(
+        crate::syntax::expr_to_string(e).as_str(),
+        "Infinity" | "-Infinity" | "ComplexInfinity"
+      )
+}
+
 pub fn quantity_unit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -2096,7 +2106,7 @@ pub fn quantity_unit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((_mag, unit)) = is_quantity(&args[0]) {
     Ok(unit_idents_to_strings(unit))
-  } else if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+  } else if is_dimensionless_number(&args[0]) {
     // A number is a dimensionless quantity.
     Ok(Expr::String("DimensionlessUnit".to_string()))
   } else {
@@ -2188,7 +2198,17 @@ pub fn compatible_unit_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for a in args {
     collect(a, &mut units);
   }
+  // A symbol or a call that is no unit is compatible with nothing, not
+  // even itself.
+  let is_unit = |u: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(u)
+      || matches!(u, Expr::String(_))
+      || matches!(u, Expr::FunctionCall { name, .. } if name == "IndependentUnit")
+      || temperature_scale(u).is_some()
+      || decompose_unit_expr(u).is_some()
+  };
   let result = match units.split_first() {
+    _ if !units.iter().all(|u| is_unit(u)) => false,
     Some((first, [])) => {
       // A lone unit string must be a known unit.
       !matches!(first, Expr::String(_)) || units_compatible(first, first)

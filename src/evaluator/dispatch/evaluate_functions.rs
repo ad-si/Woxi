@@ -2785,6 +2785,11 @@ fn evaluate_function_call_ast_inner(
     return Ok(Expr::Identifier("Indeterminate".to_string()));
   }
 
+  if !args.is_empty()
+    && let Some(result) = call_with_graphs(name, args)
+  {
+    return result;
+  }
   // A few graph functions check their graph before their argument count;
   // a symbol there waits silently.
   if GRAPH_BEFORE_COUNT.contains(&name) {
@@ -2813,6 +2818,9 @@ fn evaluate_function_call_ast_inner(
       "UpValues" => return Ok(Expr::List(vec![].into())),
       _ => {}
     }
+  }
+  if let Some(filled) = arg_count::distribution_defaults(name, args) {
+    return evaluate_function_call_ast(name, &filled);
   }
   // A wavelet given fewer parameters than it has takes the defaults of the
   // rest (`SymletWavelet[]` is `SymletWavelet[4]`); more are a count error.
@@ -2961,21 +2969,9 @@ fn evaluate_function_call_ast_inner(
     ));
     return Ok(unevaluated(name, args));
   }
-  // A list of edges stands for the graph it makes.
-  if EDGE_LIST_AS_GRAPH.contains(&name)
-    && let Some(first @ Expr::List(items)) = args.first()
-    && !items.is_empty()
-    && is_graph_argument(first)
-  {
-    let graph =
-      evaluate_function_call_ast("Graph", std::slice::from_ref(first))?;
-    if matches!(&graph, Expr::FunctionCall { name, .. } if name == "Graph") {
-      let mut with_graph = args.to_vec();
-      with_graph[0] = graph;
-      return evaluate_function_call_ast(name, &with_graph);
-    }
+  if let Some(result) = composite_variables::call_with_symbols(name, args) {
+    return result;
   }
-
   if let Some(result) = arg_count::check_atomic_subject(name, args) {
     return result;
   }
@@ -3015,12 +3011,13 @@ fn evaluate_function_call_ast_inner(
       Expr::List(vec![Expr::Integer(0), id_expr("Infinity")].into());
     return evaluate_function_call_ast(name, &rewritten);
   }
-  // `{}` there is an empty list of options (except in Level): the default
-  // level applies, `Map[f, {1}, {}]` is `Map[f, {1}]`.
+  // `{}` there is an empty list of options (except in Level), and so is a
+  // list of such: the default level applies, `Map[f, {1}, {}]` is
+  // `Map[f, {1}]`.
   let empty_is_level = matches!(name, "Level" | "FirstCase" | "FirstPosition");
   if let Some(position) = level_position
     && !empty_is_level
-    && matches!(args.get(position), Some(Expr::List(items)) if items.is_empty())
+    && args.get(position).is_some_and(is_nested_empty_list)
   {
     let mut rest = args.to_vec();
     rest.remove(position);
@@ -3029,8 +3026,7 @@ fn evaluate_function_call_ast_inner(
   // Any other level specification must be `n`, `{n}` or `{m, n}` (an
   // option such as `Heads -> True`, or a list of options, may stand in its
   // place).
-  let is_option =
-    |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  let is_option = arg_count::is_option_arg;
   // FirstCase and FirstPosition hold their arguments; their level is
   // checked as it evaluates.
   let evaluated_level = match level_position.and_then(|p| args.get(p)) {
@@ -4902,6 +4898,14 @@ fn evaluate_function_call_ast_inner(
       return Ok(unevaluated(name, args));
     }
     let with_singletons = args.len() == 2;
+    if !matches!(&args[0], Expr::List(_)) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "PermutationCycles::perm: ",
+        &args[0],
+        " is not a valid permutation.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
     // A list has to be a genuine permutation of 1..n; a repeat used to be
     // read as the identity.
     if matches!(&args[0], Expr::List(_))
@@ -9319,6 +9323,20 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return Ok(Expr::List(centralities.into()));
   }
 
+  if let ("GraphComplement", [graph]) = (name, args)
+    && let Some(complement) =
+      crate::functions::graph::directed_graph_complement(graph)
+  {
+    return Ok(complement);
+  }
+  if let ("GraphPower", [graph, k]) = (name, args)
+    && let Some(k) = expr_to_i128(k)
+    && k >= 1
+    && let Some(power) = crate::functions::graph::directed_graph_power(graph, k)
+  {
+    return Ok(power);
+  }
+
   // GraphComplement[graph] — complement of a graph
   if name == "GraphComplement"
     && args.len() == 1
@@ -9366,8 +9384,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
   // GraphUnion[g1, g2, ..., opts] — graph whose vertices are the (sorted)
   // union of the inputs' vertices and whose edges are the union of their
-  // edges, kept in first-seen order and deduplicated by undirected endpoint
-  // pair. Trailing options (e.g. `GraphLayout -> "CircularEmbedding"`)
+  // edges, kept in first-seen order without repetitions. Trailing options (e.g. `GraphLayout -> "CircularEmbedding"`)
   // configure the result and are passed through as-is.
   if name == "GraphUnion"
     && let Some((graphs, options)) =
@@ -9390,19 +9407,10 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       }
       if let Expr::List(es) = &ga[1] {
         for edge in es {
-          if let Expr::FunctionCall { args: ea, .. } = edge
-            && ea.len() == 2
+          if let Some(key) = crate::functions::graph::edge_identity(edge)
+            && edge_seen.insert(key)
           {
-            let (sa, sb) = (expr_to_string(&ea[0]), expr_to_string(&ea[1]));
-            // Undirected: normalize the endpoint pair for deduplication.
-            let key = if sa <= sb {
-              (sa.clone(), sb.clone())
-            } else {
-              (sb.clone(), sa.clone())
-            };
-            if edge_seen.insert(key) {
-              edges.push(edge.clone());
-            }
+            edges.push(edge.clone());
           }
         }
       }
@@ -9411,6 +9419,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       &mut vertices,
       crate::functions::list_helpers_ast::canonical_cmp,
     );
+    crate::functions::graph::order_mixed_edges(&mut edges);
     let mut graph_args =
       vec![Expr::List(vertices.into()), Expr::List(edges.into())];
     graph_args.extend(options.iter().cloned());
@@ -9418,7 +9427,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   }
 
   // GraphDifference[g1, g2] — g1 with the edges of g2 removed. Vertices and
-  // surviving edges keep g1's order; edge matching is by undirected pair.
+  // surviving edges keep g1's order.
   if name == "GraphDifference"
     && args.len() == 2
     && let (
@@ -9432,23 +9441,15 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     && let (Expr::List(vertices), Expr::List(edges1)) = (&a1[0], &a1[1])
     && let Expr::List(edges2) = &a2[1]
   {
-    let edge_key = |edge: &Expr| -> Option<(String, String)> {
-      if let Expr::FunctionCall { args: ea, .. } = edge
-        && ea.len() == 2
-      {
-        let (sa, sb) = (expr_to_string(&ea[0]), expr_to_string(&ea[1]));
-        Some(if sa <= sb { (sa, sb) } else { (sb, sa) })
-      } else {
-        None
-      }
-    };
-    let remove: std::collections::HashSet<(String, String)> =
+    let edge_key = crate::functions::graph::edge_identity;
+    let remove: std::collections::HashSet<(bool, String, String)> =
       edges2.iter().filter_map(edge_key).collect();
-    let kept: Vec<Expr> = edges1
+    let mut kept: Vec<Expr> = edges1
       .iter()
       .filter(|e| edge_key(e).is_none_or(|k| !remove.contains(&k)))
       .cloned()
       .collect();
+    crate::functions::graph::order_mixed_edges(&mut kept);
     return Ok(call(
       "Graph",
       vec![Expr::List(vertices.clone()), Expr::List(kept.into())],
@@ -11107,8 +11108,10 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return Ok(unevaluated(name, args));
   }
   if name == "IsomorphicGraphQ"
-    && let [Expr::FunctionCall { name: head, .. }] = args
-    && head != "Graph"
+    && let [only] = args
+    && !matches!(only, Expr::Identifier(_))
+    && !matches!(only, Expr::FunctionCall { name: head, .. }
+      if head == "Graph")
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "IsomorphicGraphQ::graph: A graph object is expected at position 1 in ",
@@ -11579,6 +11582,26 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         | "ImplicitRegion" | "EmptyRegion" | "FullRegion" | "MeshRegion"
         | "BoundaryMeshRegion" | "BooleanRegion" | "Region"));
     return Ok(bool_expr(is_region));
+  }
+
+  // A hyperplane given by its normal alone passes through the origin.
+  if name == "Hyperplane"
+    && let [normal @ Expr::List(items)] = args
+    && !items.iter().all(|i| matches!(i, Expr::Integer(0)))
+  {
+    return Ok(call(name, vec![normal.clone(), Expr::Integer(0)]));
+  }
+  // The abelian group of one cyclic factor is that cyclic group.
+  if name == "AbelianGroup"
+    && let [Expr::List(orders)] = args
+  {
+    match &orders[..] {
+      [] => return Ok(call1("CyclicGroup", Expr::Integer(0))),
+      [order @ Expr::Integer(n)] if *n >= 0 => {
+        return Ok(call1("CyclicGroup", order.clone()));
+      }
+      _ => {}
+    }
   }
 
   // MeshRegionQ[expr] / BoundaryMeshRegionQ[expr]: True only when expr is a
@@ -18873,17 +18896,101 @@ fn graph_utilities_graph(g: &Expr) -> Result<Option<Expr>, InterpreterError> {
   }
 }
 
-/// Graph functions that read a list of edges through the graph it makes.
-const EDGE_LIST_AS_GRAPH: &[&str] = &[
-  "FindShortestPath",
-  "FindSpanningTree",
-  "MeanGraphDistance",
-  "NeighborhoodGraph",
-  "GraphCenter",
-  "GraphDiameter",
-  "GraphPeriphery",
-  "GraphRadius",
-];
+/// `{}`, `{{}}`, `{{}, {}}`, …: an empty list of options.
+fn is_nested_empty_list(e: &Expr) -> bool {
+  matches!(e, Expr::List(items) if items.iter().all(is_nested_empty_list))
+}
+
+/// The graph a list of edges makes, when it makes one. Vertex pairs and
+/// wrapped edges (`Labeled[1 -> 2, "a"]`) count as edges like they do in
+/// `Graph` itself.
+fn graph_of_edge_list(e: &Expr) -> Option<Expr> {
+  let Expr::List(items) = e else {
+    return None;
+  };
+  let is_edge = |i: &Expr| {
+    matches!(i, Expr::List(pair) if pair.len() == 2)
+      || matches!(i, Expr::FunctionCall { name, .. } if matches!(
+        name.as_str(),
+        "Labeled" | "Style" | "Property" | "Tooltip" | "Annotation" | "Button"
+      ))
+      || is_graph_argument(&Expr::List(vec![i.clone()].into()))
+  };
+  if items.is_empty() || !items.iter().all(is_edge) {
+    return None;
+  }
+  let graph = crate::quietly(|| {
+    evaluate_function_call_ast("Graph", std::slice::from_ref(e))
+  })
+  .ok()?;
+  // `Graph[{{1, 2}, …}]` that stays as written made nothing of its list.
+  matches!(&graph, Expr::FunctionCall { name, args }
+    if name == "Graph" && args.len() >= 2)
+  .then_some(graph)
+}
+
+/// A graph function of a list of edges is that of the graph it makes
+/// (`GraphDensity[{1 -> 2, 2 -> 3}]`). `None` when no argument is one or
+/// the call stays unevaluated, which then shows the list as written.
+fn call_with_graphs(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  // FindShortestTour visits the elements of its list.
+  if !GRAPH_MESSAGE_FUNCTIONS.contains(&name) || name == "FindShortestTour" {
+    return None;
+  }
+  // Lists of pairs are points or a matrix to these.
+  let reads_pairs = !matches!(name, "FindSpanningTree" | "FindMinimumCostFlow");
+  let holds_pairs = |e: &Expr| {
+    matches!(e, Expr::List(items)
+      if items.iter().any(|i| matches!(i, Expr::List(_))))
+  };
+  let convert = |e: &Expr| {
+    (reads_pairs || !holds_pairs(e))
+      .then(|| graph_of_edge_list(e))
+      .flatten()
+  };
+  let mut with_graphs = args.to_vec();
+  with_graphs[..1].iter_mut().for_each(|a| {
+    if let Some(graph) = convert(a) {
+      *a = graph;
+    }
+  });
+  // These combine several graphs.
+  if matches!(
+    name,
+    "GraphUnion"
+      | "GraphIntersection"
+      | "GraphDifference"
+      | "GraphDisjointUnion"
+      | "FindGraphIsomorphism"
+  ) {
+    for a in with_graphs.iter_mut().skip(1) {
+      if let Some(graph) = convert(a) {
+        *a = graph;
+      }
+    }
+  }
+  let changed = with_graphs.iter().zip(args).any(|(new, old)| {
+    !matches!(old, Expr::FunctionCall { .. })
+      && matches!(new, Expr::FunctionCall { name, .. } if name == "Graph")
+  });
+  if !changed {
+    return None;
+  }
+  let result = match evaluate_function_call_ast(name, &with_graphs) {
+    Ok(result) => result,
+    Err(error) => return Some(Err(error)),
+  };
+  let stays = matches!(&result, Expr::FunctionCall { name: head, args }
+    if head == name && args.len() == with_graphs.len());
+  Some(Ok(if stays {
+    unevaluated(name, args)
+  } else {
+    result
+  }))
+}
 
 /// Graph functions that check their graph before their argument count.
 const GRAPH_BEFORE_COUNT: &[&str] = &[
@@ -19618,15 +19725,6 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         "BoundingRegion::regl: The argument ",
         region,
         " should be a region or a list of points.",
-      ))
-    }
-    ("FindDistributionParameters", [_, distribution, ..])
-      if !matches!(distribution, Expr::FunctionCall { .. }) =>
-    {
-      Some(crate::syntax::format_message_with_expr(
-        "FindDistributionParameters::ntdist: The value ",
-        distribution,
-        " is not a recognized distribution.",
       ))
     }
     ("ArrayFlatten", [_, rank]) if !matches!(rank, Expr::Integer(r) if *r >= 0) =>

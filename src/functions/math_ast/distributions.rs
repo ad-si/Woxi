@@ -776,6 +776,11 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return pdf_ast(&[gamma, args[1].clone()]);
   }
 
+  if let Some(sides) = uniform_box(dist_name, dargs) {
+    return uniform_box_value(&sides, &args[1], false)
+      .unwrap_or_else(|| Ok(unevaluated("PDF", args)));
+  }
+
   // Thread a univariate PDF over a list of points (discrete PDFs otherwise leak
   // the list into a Piecewise condition). Multivariate distributions take a
   // list as a single point, so they are excluded.
@@ -2766,6 +2771,95 @@ fn cdf_log_logistic(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
 /// CDF[dist, x] - Cumulative distribution function
 /// Distributions whose sample value is itself a list (a single multivariate
 /// point), so a list argument to PDF/CDF must NOT be threaded over.
+/// The sides `(min, max)` of `UniformDistribution[{{a, b}, …}]` over a box.
+fn uniform_box(name: &str, dargs: &[Expr]) -> Option<Vec<(Expr, Expr)>> {
+  let ("UniformDistribution", [Expr::List(sides)]) = (name, dargs) else {
+    return None;
+  };
+  if sides.is_empty() {
+    return None;
+  }
+  sides
+    .iter()
+    .map(|side| match side {
+      Expr::List(ends) if ends.len() == 2 => {
+        Some((ends[0].clone(), ends[1].clone()))
+      }
+      _ => None,
+    })
+    .collect()
+}
+
+/// The independent components of a multivariate distribution made of such: a
+/// uniform one over a box, or a product.
+pub fn independent_components(dist: &Expr) -> Option<Vec<Expr>> {
+  let Expr::FunctionCall { name, args } = dist else {
+    return None;
+  };
+  if let Some(sides) = uniform_box(name, args) {
+    let side =
+      |(a, b)| call1("UniformDistribution", Expr::List(vec![a, b].into()));
+    return Some(sides.into_iter().map(side).collect());
+  }
+  // (A factor `{dist, n}` stands for n of them.)
+  (name == "ProductDistribution"
+    && !args.is_empty()
+    && args.iter().all(|a| {
+      matches!(a, Expr::FunctionCall { name, args }
+        if name.ends_with("Distribution")
+          && uniform_box(name, args).is_none()
+          && !is_multivariate_distribution(name))
+    }))
+  .then(|| args.to_vec())
+}
+
+/// The density (or, if `cumulative`, the distribution function) of the
+/// uniform distribution over a box at a point.
+fn uniform_box_value(
+  sides: &[(Expr, Expr)],
+  point: &Expr,
+  cumulative: bool,
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::List(xs) = point else {
+    return None;
+  };
+  if xs.len() != sides.len() {
+    return None;
+  }
+  let not_negative = |hi: &Expr, lo: &Expr| {
+    comparison(
+      minus2(hi.clone(), lo.clone()),
+      ComparisonOp::GreaterEqual,
+      int(0),
+    )
+  };
+  let mut conditions: Vec<Expr> = xs
+    .iter()
+    .zip(sides)
+    .map(|(x, (a, _))| not_negative(x, a))
+    .collect();
+  let volume = times(
+    sides
+      .iter()
+      .map(|(a, b)| minus2(b.clone(), a.clone()))
+      .collect(),
+  );
+  let value = if cumulative {
+    let covered = xs.iter().zip(sides).map(|(x, (a, b))| {
+      minus2(call("Min", vec![b.clone(), x.clone()]), a.clone())
+    });
+    div2(times(covered.collect()), volume)
+  } else {
+    conditions
+      .extend(xs.iter().zip(sides).map(|(x, (_, b))| not_negative(b, x)));
+    div2(int(1), volume)
+  };
+  Some(eval(&piecewise(
+    vec![(value, call("And", conditions))],
+    int(0),
+  )))
+}
+
 fn is_multivariate_distribution(name: &str) -> bool {
   matches!(
     name,
@@ -2883,6 +2977,11 @@ pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if dist_name == "ErlangDistribution" && dargs.len() == 2 {
     let gamma = call("GammaDistribution", erlang_gamma_dargs(dargs)?);
     return cdf_ast(&[gamma, args[1].clone()]);
+  }
+
+  if let Some(sides) = uniform_box(dist_name, dargs) {
+    return uniform_box_value(&sides, &args[1], true)
+      .unwrap_or_else(|| Ok(unevaluated("CDF", args)));
   }
 
   // For a univariate distribution, a list of values means "evaluate the CDF at
@@ -5548,6 +5647,18 @@ pub fn distribution_mean_variance(
   dist_name: &str,
   dargs: &[Expr],
 ) -> Result<(Expr, Expr), InterpreterError> {
+  // Over a box the components are taken one by one.
+  if let Some(sides) = uniform_box(dist_name, dargs) {
+    let mut means = Vec::with_capacity(sides.len());
+    let mut variances = Vec::with_capacity(sides.len());
+    for (a, b) in sides {
+      let side = [Expr::List(vec![a, b].into())];
+      let (mean, variance) = distribution_mean_variance(dist_name, &side)?;
+      means.push(mean);
+      variances.push(variance);
+    }
+    return Ok((Expr::List(means.into()), Expr::List(variances.into())));
+  }
   match dist_name {
     "SmoothKernelDistribution" => smooth_kernel_mean_variance(dargs)
       .ok_or_else(|| {
@@ -14657,6 +14768,12 @@ fn pdf_product_distribution(dargs: &[Expr], x: &Expr) -> Expr {
 fn uniform_sum_n(dargs: &[Expr]) -> Option<i128> {
   match dargs {
     [Expr::Integer(n)] if *n >= 1 && *n <= 25 => Some(*n),
+    // The default range written out.
+    [n, Expr::List(range)]
+      if matches!(range[..], [Expr::Integer(0), Expr::Integer(1)]) =>
+    {
+      uniform_sum_n(std::slice::from_ref(n))
+    }
     _ => None,
   }
 }
