@@ -59927,6 +59927,16 @@ fn framed_box_to_svg(
   if let Some(styled) = frame_base_styled_args(args) {
     return framed_box_to_svg(&styled, default_background);
   }
+  // `Framed[EventHandler[content, rules…]]` boxes what the handler shows:
+  // its picture, with the mouse events a live widget can deliver recorded
+  // on it. Resolved here, so that the handler's call is not typeset.
+  if matches!(&args[0], Expr::FunctionCall { name, args: handler }
+    if name == "EventHandler" && !handler.is_empty())
+  {
+    let mut shown = args.to_vec();
+    shown[0] = resolve_display_item(&args[0]);
+    return framed_box_to_svg(&shown, default_background);
+  }
 
   let content = &args[0];
 

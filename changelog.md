@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `Framed` and `Panel` around an `EventHandler` box the picture it shows
+    instead of the typeset `EventHandler[…]` call, and in Woxi Studio the
+    boxed picture takes presses and drags. Dragging over a picture no longer
+    also runs its `"MouseClicked"` action.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

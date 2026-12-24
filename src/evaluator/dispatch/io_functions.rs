@@ -9570,8 +9570,11 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     // static export. (Without this arm a
     // Demonstration's `GraphicsGrid` of tooltipped plots, or a column of
     // tooltipped buttons, was set as the source text of each `Tooltip`.)
+    // `EventHandler[content, rules…]` likewise displays its content; the
+    // rules only wait for input.
     Expr::FunctionCall { name, args }
-      if name == "Tooltip" && !args.is_empty() =>
+      if matches!(name.as_str(), "Tooltip" | "EventHandler")
+        && !args.is_empty() =>
     {
       expr_to_svg(&args[0])
     }
