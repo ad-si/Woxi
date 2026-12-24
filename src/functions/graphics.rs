@@ -79086,11 +79086,7 @@ fn script_runs(
       restyle(&mut runs, &|t| {
         format!("{SUPERSCRIPT_START}{t}{SUPERSCRIPT_END}")
       });
-    } else if !superscript
-      && text
-        .chars()
-        .any(|c| unicode_script_char(c, false).is_none())
-    {
+    } else if !superscript && subscript_needs_lowering(&text) {
       // No subscript glyphs for some letter (`Subscript["V", "y"]`): keep
       // the whole script as plain text flagged as a subscript, so the UI
       // sets it lowered and smaller instead of drawing it full size next
@@ -79285,6 +79281,31 @@ pub(crate) fn to_unicode_script_digits(s: &str, superscript: bool) -> String {
       }
     })
     .collect()
+}
+
+/// Whether a subscript's text has to be set as a real lowered script
+/// rather than folded into Unicode subscript glyphs: some character has no
+/// subscript form (`y`, `q`, a capital), or the script spells a word of two
+/// or more letters. Unicode's subscript letters are a sparse phonetic set
+/// of uneven size, so a word like "hot" would come out unlike its sibling
+/// "cold" (which has no glyph for `c` and `d`) in the same set of labels.
+fn subscript_needs_lowering(text: &str) -> bool {
+  let mut prev_letter = false;
+  for c in text.chars() {
+    if c.is_whitespace() {
+      prev_letter = false;
+      continue;
+    }
+    if unicode_script_char(c, false).is_none() {
+      return true;
+    }
+    let letter = c.is_alphabetic();
+    if letter && prev_letter {
+      return true;
+    }
+    prev_letter = letter;
+  }
+  false
 }
 
 /// Unicode sub-/superscript for a single character, if one exists.
@@ -81733,9 +81754,7 @@ fn has_unmapped_subscript(expr: &Expr) -> bool {
     Expr::FunctionCall { name, args } if name == "Subscript" => {
       args.iter().skip(1).any(|script| {
         let runs = manipulate_label_runs(&unquote_box_string(script), false);
-        flatten_label_runs(&runs).chars().any(|c| {
-          !c.is_whitespace() && unicode_script_char(c, false).is_none()
-        })
+        subscript_needs_lowering(&flatten_label_runs(&runs))
       }) || args.first().is_some_and(has_unmapped_subscript)
     }
     // Held code and dynamic content are not typeset text.
@@ -87410,6 +87429,32 @@ mod manipulate_label_tests {
         "{label}"
       );
     }
+  }
+
+  /// A word subscript is set as a lowered script even when every letter
+  /// has a Unicode subscript glyph, so `Subscript["u", "hot"]` matches
+  /// `Subscript["u", "cold"]` next to it; single letters and digits still
+  /// fold into glyphs.
+  #[test]
+  fn word_subscript_is_a_subscript_run() {
+    let sub_run = |t: &str| LabelRun {
+      subscript: true,
+      ..run(t, false)
+    };
+    for word in ["hot", "cold", "max", "in out"] {
+      let label = call("Subscript", vec![str_expr("u"), str_expr(word)]);
+      assert_eq!(runs(&label), vec![run("u", false), sub_run(word)], "{word}");
+    }
+    let label = call("Subscript", vec![str_expr("x"), str_expr("12")]);
+    assert_eq!(
+      runs(&label),
+      vec![run("x", false), run("\u{2081}\u{2082}", false)]
+    );
+    let label = call("Subscript", vec![str_expr("x"), str_expr("i+1")]);
+    assert_eq!(
+      runs(&label),
+      vec![run("x", false), run("\u{1D62}\u{208A}\u{2081}", false)]
+    );
   }
 
   #[test]
