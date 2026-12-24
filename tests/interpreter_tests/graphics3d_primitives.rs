@@ -744,8 +744,10 @@ mod solids {
     assert!(black_lines(&format!("Show[{}]", plot(""))) > 0);
     // Whichever graphic comes first, and only the plot's own outline.
     assert!(
-      black_lines(&format!("Show[Graphics3D[Point[{{0, 0, 0}}]], {}]", plot("")))
-        > 0
+      black_lines(&format!(
+        "Show[Graphics3D[Point[{{0, 0, 0}}]], {}]",
+        plot("")
+      )) > 0
     );
     assert_eq!(
       black_lines(&format!("Show[{}]", plot(", BoundaryStyle -> None"))),
