@@ -29234,6 +29234,61 @@ mod plot3d {
       assert!(thick.contains("stroke-width=\"10\""), "{thick}");
     }
 
+    /// The directives of a single grid line apply on top of
+    /// `GridLinesStyle`, so each keeps what the other does not set.
+    #[test]
+    fn grid_line_directives_layer_over_grid_lines_style() {
+      let dashed = |svg: &str| -> Vec<String> {
+        svg
+          .lines()
+          .filter(|l| l.contains("stroke-dasharray"))
+          .map(str::to_string)
+          .collect()
+      };
+      // The line's dashing joins the style's color, on either axis.
+      for grid in ["{{{2, Dashed}}, None}", "{None, {{2, Dashed}}}"] {
+        for plot in ["Plot[x, {x, 0, 5}", "ListPlot[{1, 2, 3, 4}"] {
+          let svg = export_svg(&format!(
+            "{plot}, GridLines -> {grid}, GridLinesStyle -> Directive[Blue]]"
+          ));
+          let lines = dashed(&svg);
+          assert_eq!(lines.len(), 1, "{plot} {grid}: {svg}");
+          assert!(lines[0].contains("rgb(0,0,255)"), "{}", lines[0]);
+          assert!(lines[0].contains("\"40.0,40.0\""), "{}", lines[0]);
+        }
+      }
+      // A color of the line's own wins, and the style's dashing and
+      // thickness stay.
+      let svg = export_svg(
+        "Plot[x, {x, 0, 5}, GridLines -> {{{2, Red}, 3}, None}, \
+         GridLinesStyle -> Directive[Blue, Dashed, AbsoluteThickness[3]]]",
+      );
+      let lines = dashed(&svg);
+      assert_eq!(lines.len(), 2, "{svg}");
+      assert!(lines[0].contains("rgb(255,0,0)"), "{}", lines[0]);
+      assert!(lines[1].contains("rgb(0,0,255)"), "{}", lines[1]);
+      assert!(
+        lines.iter().all(|l| l.contains("stroke-width=\"30\"")),
+        "{lines:?}"
+      );
+    }
+
+    /// A named dashing is a length in points on a horizontal bar chart's
+    /// grid lines too, not a (negative) fraction of the plot's width.
+    #[test]
+    fn horizontal_bar_chart_dashed_grid_line() {
+      let svg = export_svg(
+        "BarChart[{1, 2, 3}, BarOrigin -> Left, \
+         GridLines -> {{{2, Dashed}}, None}, GridLinesStyle -> Red]",
+      );
+      let line = svg
+        .lines()
+        .find(|l| l.contains("stroke-dasharray"))
+        .unwrap_or_else(|| panic!("no dashed line: {svg}"));
+      assert!(line.contains("rgb(255,0,0)"), "{line}");
+      assert!(line.contains("stroke-dasharray=\"40.00,40.00\""), "{line}");
+    }
+
     /// A y tick label whose Atkinson glyphs are wider than the Arial room
     /// the padding leaves (`0.08`: 0.648 em zeros) is moved in from the
     /// image edge, the whole column together.
