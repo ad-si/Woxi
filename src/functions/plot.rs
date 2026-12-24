@@ -10253,6 +10253,7 @@ pub(crate) fn build_plot_source(
         arrowheads: plot_style
           .get(i % plot_style.len().max(1))
           .and_then(|s| s.arrowheads.clone()),
+        tooltip: opts.curve_tooltips.get(i).cloned().flatten(),
       }
     })
     .collect();
@@ -11050,6 +11051,10 @@ fn merged_plot_source_options(
       ..SeriesStyle::default()
     })
     .collect();
+  // Each curve keeps its own `Tooltip` label.
+  if drawn.iter().any(|s| s.tooltip.is_some()) {
+    opts.curve_tooltips = drawn.iter().map(|s| s.tooltip.clone()).collect();
+  }
   // So does each curve's `ColorFunction`: a curve merged with a colored
   // one keeps its own plain color.
   opts.series_color_functions =
@@ -11187,6 +11192,7 @@ pub(crate) fn line_legend_plot_source(
         continues_previous: false,
         color_function: None,
         arrowheads: None,
+        tooltip: None,
       }
     })
     .collect();
@@ -16048,6 +16054,7 @@ pub(crate) fn histogram_plot_source(
       continues_previous: false,
       color_function: None,
       arrowheads: None,
+      tooltip: None,
     });
   }
 

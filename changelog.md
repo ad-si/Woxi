@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- Curves of a `Plot` keep their `Tooltip` labels when `Show` resizes the plot
+    or combines it with other graphics. In Woxi Studio, the tooltip of a
+    slanted or curved line shows only near the line, not anywhere in its
+    bounding box.
 - `BesselJ`, `BesselY`, `BesselI`, `BesselK`, `HankelH1`, `HankelH2` and
     their spherical variants evaluate for complex orders. They evaluate at
     arbitrary precision for complex orders and arguments, are accurate for

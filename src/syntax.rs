@@ -357,6 +357,10 @@ pub struct PlotSeriesData {
   /// plot on its own). Each plot is a layer of its own: its fills cover the
   /// curves of the plots shown before it, as Wolfram stacks the graphics.
   pub layer: usize,
+  /// The plain text of the curve's `Tooltip` label (`None` = no tooltip).
+  /// Travels with the series so the label still shows over the curve once
+  /// `Show` has merged or resized the plot.
+  pub tooltip: Option<String>,
 }
 
 /// A plot's `ColorFunction` as one of its curves was drawn with it: the

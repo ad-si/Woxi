@@ -7538,6 +7538,39 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_curve_tooltips_survive_show() {
+    // `Show` redraws the plots it is given. Regression: the redrawn curves
+    // lost their `Tooltip` labels, whether merged with another plot or
+    // layered with plain graphics.
+    let count = |code: &str, tip: &str| {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      let hex: String = tip.bytes().map(|b| format!("{b:02x}")).collect();
+      svg.matches(&format!("woxi-tip-{hex}\"")).count()
+    };
+    let plot = "Plot[{Tooltip[x, \"line\"], x^2, Tooltip[x^3, \"cubic\"]}, \
+                {x, 0, 1}]";
+    for code in [
+      format!("Show[{plot}, ImageSize -> 300]"),
+      format!("Show[{plot}, Plot[1 - x, {{x, 0, 1}}]]"),
+      format!("Show[Plot[1 - x, {{x, 0, 1}}], {plot}]"),
+      format!("Show[{plot}, Graphics[Point[{{0, 0}}]]]"),
+      format!("Show[Graphics[Point[{{0, 0}}]], {plot}]"),
+    ] {
+      assert!(count(&code, "line") > 0, "{code}");
+      assert!(count(&code, "cubic") > 0, "{code}");
+    }
+    // Curves without a label get none.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Show[Plot[{x, x^2}, {x, 0, 1}], \
+       Graphics[Point[{0, 0}]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("woxi-tip-"));
+  }
+
+  #[test]
   fn test_tooltip_label_shows_private_use_characters_visibly() {
     // A tooltip label is shown in an ordinary UI font, which has no glyph
     // for Wolfram's private-use characters. Regression: `\[Wolf]` (U+F720)
