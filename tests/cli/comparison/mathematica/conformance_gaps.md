@@ -6400,6 +6400,10 @@ against wolframscript: the drawing follows the package's 14.1 snapshots
 `Get` finds a shipped package named in another letter case
 (`Get["Barcharts`"]`) as on macOS and Windows; on Linux wolframscript reports
 `Get::noopen`.
+Bars are `1 - BarSpacing` wide, so `BarSpacing -> 1` draws zero-width bars
+(only their edges show). A 14.1 snapshot of a chart with `BarSpacing -> 1`
+shows filled bars about `0.2` wide instead; the rule behind that width has
+not been verified against wolframscript.
 
 `PolyhedronOperations`Truncate` of a closed solid appends one cap face per
 cut-off vertex after the corner-cut faces (as `{cutFaces, {caps…}}`); the
