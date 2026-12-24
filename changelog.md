@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A `Column` used as the `PlotLabel` of a 3D picture (`Graphics3D`, `Plot3D`,
+    …) or a chart (`BarChart`, `Histogram`, `PieChart`, …) lines its rows up
+    at the left edge, or as its alignment asks, as it already did for `Plot`
+    and `Graphics`; every row used to be centered on its own.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

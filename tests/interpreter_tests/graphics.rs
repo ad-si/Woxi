@@ -34810,6 +34810,91 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    /// The rows of a `Column` title share the column's edge above 3-D
+    /// pictures and charts too, the block as a whole centered: a wider
+    /// block starts further left, and the right edge mirrors the left one.
+    #[test]
+    fn column_plot_label_alignment_reaches_3d_pictures_and_charts() {
+      // (anchor, x) of the title line, whose rows must all share that x.
+      let title = |picture: &str, label: &str| -> (String, f64) {
+        let svg = export_svg(&format!(
+          "{picture}, ImageSize -> 400, PlotLabel -> {label}]"
+        ));
+        let line = svg
+          .lines()
+          .find(|l| l.contains("bbbbbbbbbbbb</tspan>"))
+          .unwrap_or_else(|| panic!("no stacked title: {svg}"));
+        let text = &line[line.find("<text ").unwrap()..];
+        let attr = |key: &str| {
+          let (_, rest) = text.split_once(&format!(" {key}=\"")).unwrap();
+          rest.split_once('"').unwrap().0.to_string()
+        };
+        let x = attr("x");
+        assert!(text.contains(&format!("<tspan x=\"{x}\"")), "{text}");
+        (attr("text-anchor"), x.parse().unwrap())
+      };
+      for picture in [
+        "Graphics3D[Sphere[]",
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}",
+        "ParametricPlot3D[{Cos[t], Sin[t], t}, {t, 0, 6}",
+        "BarChart[{1, 2}",
+        "BarChart[{1, 2}, BarOrigin -> Left",
+        "Histogram[{1, 2, 2, 3}",
+        "PieChart[{1, 2}",
+      ] {
+        let col = |rest: &str| {
+          title(
+            picture,
+            &format!("Column[{{\"a\", \"bbbbbbbbbbbb\"}}{rest}]"),
+          )
+        };
+        let (left_anchor, left_x) = col("");
+        let (center_anchor, center_x) = col(", Center");
+        let (right_anchor, right_x) = col(", Right");
+        assert_eq!(left_anchor, "start", "{picture}");
+        assert_eq!(center_anchor, "middle", "{picture}");
+        assert_eq!(right_anchor, "end", "{picture}");
+        assert!(left_x < center_x, "{picture}");
+        assert!(
+          ((right_x - center_x) - (center_x - left_x)).abs() < 0.11,
+          "{picture}: {left_x} {center_x} {right_x}"
+        );
+        // A `Style` around the column keeps the alignment; a larger font
+        // widens the block.
+        let (anchor, x) = title(
+          picture,
+          "Style[Column[{\"a\", \"bbbbbbbbbbbb\"}, Left], 24]",
+        );
+        assert_eq!(anchor, "start", "{picture}");
+        assert!(x < left_x, "{picture}: {x} {left_x}");
+      }
+    }
+
+    /// The framed rows of a `Column` title above a 3-D picture line up with
+    /// their boxes at the column's edge.
+    #[test]
+    fn graphics3d_framed_column_plot_label_rows_share_the_edge() {
+      let svg = export_svg(
+        "Graphics3D[Sphere[], PlotLabel -> \
+         Column[{Framed[\"a\"], Framed[\"bbbbbbbbbbbb\"]}]]",
+      );
+      let xs = |tag: &str, anchored: &str| -> Vec<f64> {
+        svg
+          .split(tag)
+          .skip(1)
+          .filter(|t| t.split('>').next().unwrap().contains(anchored))
+          .map(|t| t.split_once("x=\"").unwrap().1)
+          .map(|t| t.split_once('"').unwrap().0.parse().unwrap())
+          .collect()
+      };
+      let boxes = xs("<rect ", "stroke-width=\"1\"");
+      let texts = xs("<text ", "text-anchor=\"start\"");
+      assert_eq!((boxes.len(), texts.len()), (2, 2), "{svg}");
+      assert_eq!(boxes[0], boxes[1], "{svg}");
+      assert_eq!(texts[0], texts[1], "{svg}");
+      assert!((texts[0] - boxes[0] - 3.0).abs() < 0.11, "{svg}");
+    }
+
     /// The lines one item of a `Column` title breaks into (a `Row` holding
     /// a `"\n"`) center on that item, while the items themselves line up
     /// at the column's left edge.
