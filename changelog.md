@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- Woxi Studio: a slider with an explicit step (`{w, 0, 180, 1}`) keeps it
+    when the body assigns a value between two steps, instead of switching to
+    a hundredth of its range.
 - `NDSolve` honors `PrecisionGoal` and `AccuracyGoal` below its default
     error, and `WorkingPrecision`: initial value problems with elementary
     right-hand sides are solved in arbitrary precision. Unusable values of
