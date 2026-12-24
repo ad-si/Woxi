@@ -2148,10 +2148,11 @@ fn known_unit_q_recursive(unit: &Expr) -> bool {
     Expr::FunctionCall { name, args } => {
       if (name == "Times" || name == "Divide") && !args.is_empty() {
         args.iter().all(known_unit_q_recursive)
-      } else if name == "Power" && args.len() == 2 {
-        known_unit_q_recursive(&args[0]) && matches!(&args[1], Expr::Integer(_))
       } else {
-        false
+        name == "Power"
+          && args.len() == 2
+          && known_unit_q_recursive(&args[0])
+          && matches!(&args[1], Expr::Integer(_))
       }
     }
     _ => false,

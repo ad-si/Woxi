@@ -183,8 +183,8 @@ pub(crate) fn is_polynomial(expr: &Expr, var: &str) -> bool {
       }
       BinaryOperator::Power => {
         // base must contain the variable and exponent must be a non-negative integer
-        if is_constant_wrt(right, var) {
-          if let Expr::Integer(n) = right.as_ref() {
+        is_constant_wrt(right, var)
+          && if let Expr::Integer(n) = right.as_ref() {
             if *n < 0 {
               // Negative exponent only ok if base is constant w.r.t. var
               // (e.g. y^-1 is a valid coefficient when checking polynomial in x).
@@ -197,9 +197,6 @@ pub(crate) fn is_polynomial(expr: &Expr, var: &str) -> bool {
             // Only polynomial if base is constant w.r.t. var
             is_constant_wrt(left, var)
           }
-        } else {
-          false
-        }
       }
       BinaryOperator::Divide => {
         // polynomial / constant-in-var is still polynomial
@@ -214,8 +211,8 @@ pub(crate) fn is_polynomial(expr: &Expr, var: &str) -> bool {
     Expr::FunctionCall { name, args } => match name.as_str() {
       "Plus" | "Times" => args.iter().all(|a| is_polynomial(a, var)),
       "Power" if args.len() == 2 => {
-        if is_constant_wrt(&args[1], var) {
-          if let Expr::Integer(n) = &args[1] {
+        is_constant_wrt(&args[1], var)
+          && if let Expr::Integer(n) = &args[1] {
             if *n < 0 {
               is_constant_wrt(&args[0], var)
             } else {
@@ -224,9 +221,6 @@ pub(crate) fn is_polynomial(expr: &Expr, var: &str) -> bool {
           } else {
             is_constant_wrt(&args[0], var)
           }
-        } else {
-          false
-        }
       }
       _ => is_constant_wrt(expr, var),
     },

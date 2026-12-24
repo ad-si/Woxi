@@ -1523,8 +1523,8 @@ fn validate_distribution_params(name: &str, args: &[Expr]) -> bool {
       if args.is_empty() {
         return true;
       }
-      if args.len() == 1 {
-        if let Expr::List(bounds) = &args[0]
+      args.len() == 1
+        && if let Expr::List(bounds) = &args[0]
           && bounds.len() == 2
         {
           // Check a < b
@@ -1538,9 +1538,6 @@ fn validate_distribution_params(name: &str, args: &[Expr]) -> bool {
         } else {
           false
         }
-      } else {
-        false
-      }
     }
     "GeometricDistribution" => {
       // GeometricDistribution[p] — p in (0, 1]
