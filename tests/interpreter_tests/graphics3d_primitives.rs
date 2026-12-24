@@ -3364,7 +3364,9 @@ mod plot3d_options {
     let (lo, hi) =
       z_range("Plot3D[If[y > 0.98, -10, x + y], {x, 0, 1}, {y, 0, 1}]");
     assert!(lo > -2.0 && lo < 0.0, "{lo}");
-    assert!((hi - 1.98).abs() < 1e-9, "{hi}");
+    // The samples on the cliff's edge are left out, so the surface runs
+    // on to it from below (`Exclusions -> Automatic`).
+    assert!((hi - 1.98).abs() < 1e-5, "{hi}");
   }
 
   // `PlotRange -> All`, also in the vertical slot of a three-axis spec,
