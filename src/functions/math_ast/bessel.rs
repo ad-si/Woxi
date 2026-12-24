@@ -1,3 +1,4 @@
+use super::integrals::arbitrary_precision_of;
 use super::*;
 
 /// `J_n(-z) = (-1)^n J_n(z)`, and the same for `I_n` — the parity both have
@@ -1342,12 +1343,30 @@ pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if args.iter().any(is_complex_argument)
+    && let Some(value) =
+      super::complex_special::inexact_special_value("SphericalBesselJ", args)
+  {
+    return Ok(value);
+  }
+  if is_complex_argument(n_expr)
+    && args.iter().any(contains_inexact_real)
+    && try_extract_complex_float(z_expr) == Some((0.0, 0.0))
+    && try_extract_complex_float(n_expr).is_some_and(|(re, _)| re > 0.0)
+  {
+    return Ok(build_complex_float_expr_keep_real(0.0, 0.0));
+  }
   if let Some(value) = spherical_from_cylindrical("BesselJ", args)? {
     return Ok(value);
   }
 
   // Return unevaluated for symbolic case
   Ok(unevaluated("SphericalBesselJ", args))
+}
+
+/// Whether `e` is a number off the real axis.
+fn is_complex_argument(e: &Expr) -> bool {
+  try_extract_complex_float(e).is_some_and(|(_, im)| im != 0.0)
 }
 
 /// Helper to build a Hankel-type function from two Bessel-type results
@@ -1387,6 +1406,13 @@ fn build_hankel(
   // Only an inexact argument evaluates: `HankelH1[1, 2]` stays as it is.
   if !args.iter().any(contains_inexact_real) {
     return Ok(unevaluated(name, args));
+  }
+  if (args.iter().any(is_complex_argument)
+    || arbitrary_precision_of(&[&args[0], &args[1]]).is_some())
+    && let Some(value) =
+      super::complex_special::inexact_special_value(name, args)
+  {
+    return Ok(value);
   }
   // Try numeric evaluation: compute BesselJ + sign*I*BesselY
   let j_result =
@@ -1489,6 +1515,18 @@ pub fn spherical_bessel_y_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if args.iter().any(is_complex_argument)
+    && let Some(value) =
+      super::complex_special::inexact_special_value("SphericalBesselY", args)
+  {
+    return Ok(value);
+  }
+  if is_complex_argument(n_expr)
+    && args.iter().any(contains_inexact_real)
+    && try_extract_complex_float(z_expr) == Some((0.0, 0.0))
+  {
+    return Ok(id_expr("ComplexInfinity"));
+  }
   if let Some(value) = spherical_from_cylindrical("BesselY", args)? {
     return Ok(value);
   }
@@ -2316,25 +2354,10 @@ fn bessel_finite_sum_complex(n: u64, z: Cx, sign: f64) -> (Cx, f64) {
 
 /// The largest ratio between the magnitude of the terms a machine Bessel
 /// series combines and the magnitude of its result that
-/// [`bessel_complex_value`] accepts: the rounding error then stays near
+/// [`bessel_complex_numeric`] accepts: the rounding error then stays near
 /// 1e-14 relative. Past it the cancellation is absorbed at extended
 /// precision, which is about a hundred times slower.
 const MACHINE_SERIES_MAX_LOSS: f64 = 16.0;
-
-/// J (`'J'`), I (`'I'`), Y (`'Y'`) or K (`'K'`) of real order `nu` at a
-/// complex argument: the machine power series where it cancels little,
-/// otherwise the extended-precision evaluation.
-fn bessel_complex_value(kind: char, nu: f64, z: Cx) -> Cx {
-  let (value, magnitude) = bessel_complex_machine(kind, nu, z);
-  let size = value.0.hypot(value.1);
-  if size.is_finite() && magnitude <= MACHINE_SERIES_MAX_LOSS * size {
-    return value;
-  }
-  // The extended-precision evaluation absorbs the series' cancellation
-  // (the J series at |z| = 40 adds terms near e^40) and that of the Y/K
-  // reflection formulas.
-  super::numerical::bessel_complex_f64(kind, nu, z).unwrap_or(value)
-}
 
 /// J, I, Y or K of real order `nu` at a complex argument from the machine
 /// power series, with the magnitude of the terms they combine: its ratio to
@@ -2467,30 +2490,55 @@ fn bessel_negative_real(kind: char, nu: f64, x: f64) -> Option<Cx> {
   })
 }
 
-thread_local! {
-  static IN_ARBITRARY_BESSEL: std::cell::Cell<bool> =
-    const { std::cell::Cell::new(false) };
+/// `BesselJ` for `'J'`, and so on.
+fn bessel_name(kind: char) -> &'static str {
+  match kind {
+    'J' => "BesselJ",
+    'I' => "BesselI",
+    'Y' => "BesselY",
+    _ => "BesselK",
+  }
 }
 
-/// The lowest precision of the arbitrary-precision reals in `exprs`, or
-/// `None` when there are none or a machine real is among them.
-fn arbitrary_precision_of(exprs: &[&Expr]) -> Option<f64> {
-  fn walk(e: &Expr, min: &mut Option<f64>, machine: &mut bool) {
-    match e {
-      Expr::Real(_) => *machine = true,
-      Expr::BigFloat(_, p) => *min = Some(min.map_or(*p, |m: f64| m.min(*p))),
-      _ => {
-        for child in crate::syntax::expr_children(e) {
-          walk(child, min, machine);
-        }
+/// BesselJ/I/Y/K of a complex order: its value for inexact arguments, and
+/// its limit at 0. `None` for any other call.
+fn bessel_complex_order(
+  kind: char,
+  n_expr: &Expr,
+  z_expr: &Expr,
+) -> Option<Expr> {
+  let (order, order_im) = try_extract_complex_float(n_expr)?;
+  if order_im == 0.0 && !has_inexact_imag_term(n_expr) {
+    return None;
+  }
+  let args = [n_expr.clone(), z_expr.clone()];
+  let first_kind = matches!(kind, 'J' | 'I');
+  if order_im == 0.0 {
+    // `2.5 + 0.*I` is the real order, but for the first kind of a
+    // non-integer order wolframscript keeps the zero imaginary part.
+    let call =
+      call(bessel_name(kind), vec![Expr::Real(order), args[1].clone()]);
+    let value = crate::evaluator::evaluate_expr_to_expr(&call).ok()?;
+    return Some(match value {
+      Expr::Real(v) if first_kind && order.fract() != 0.0 => {
+        build_complex_float_expr_keep_real(v, 0.0)
       }
-    }
+      value => value,
+    });
   }
-  let (mut min, mut machine) = (None, false);
-  for e in exprs {
-    walk(e, &mut min, &mut machine);
+  if try_extract_complex_float(z_expr)? == (0.0, 0.0) {
+    // |z^order| neither vanishes nor diverges for an imaginary order.
+    return Some(if order == 0.0 {
+      id_expr("Indeterminate")
+    } else if !first_kind || order < 0.0 {
+      id_expr("ComplexInfinity")
+    } else if args.iter().any(contains_inexact_real) {
+      Expr::Real(0.0)
+    } else {
+      Expr::Integer(0)
+    });
   }
-  if machine { None } else { min }
+  super::complex_special::inexact_special_value(bessel_name(kind), &args)
 }
 
 /// Numeric BesselJ/I/Y/K for an inexact complex argument, or a negative real
@@ -2501,6 +2549,9 @@ fn bessel_complex_numeric(
   n_expr: &Expr,
   z_expr: &Expr,
 ) -> Option<Expr> {
+  if let Some(value) = bessel_complex_order(kind, n_expr, z_expr) {
+    return Some(value);
+  }
   let nu = expr_to_f64(n_expr)?;
   let (re, im) = try_extract_complex_float(z_expr)?;
   if !(contains_inexact_real(z_expr) || contains_inexact_real(n_expr)) {
@@ -2535,29 +2586,14 @@ fn bessel_complex_numeric(
       build_complex_float_expr_keep_real(v, 0.0)
     });
   }
-  // Arbitrary-precision arguments keep their precision: J and I have an
-  // arbitrary-precision complex series, evaluated at the lowest precision
-  // among the arguments (machine reals make the result machine).
-  if matches!(kind, 'J' | 'I')
-    && !IN_ARBITRARY_BESSEL.with(std::cell::Cell::get)
-    && let Some(precision) = arbitrary_precision_of(&[n_expr, z_expr])
+  // Arbitrary-precision arguments keep their precision.
+  if arbitrary_precision_of(&[n_expr, z_expr]).is_some()
+    && let Some(value) = super::complex_special::inexact_special_value(
+      bessel_name(kind),
+      &[n_expr.clone(), z_expr.clone()],
+    )
   {
-    let name = if kind == 'J' { "BesselJ" } else { "BesselI" };
-    let call = Expr::FunctionCall {
-      name: name.to_string(),
-      args: vec![n_expr.clone(), z_expr.clone()].into(),
-    };
-    // `n_eval_arbitrary` can fall back to evaluating the call itself;
-    // the guard keeps that from coming back here.
-    IN_ARBITRARY_BESSEL.with(|flag| flag.set(true));
-    let value =
-      crate::functions::math_ast::numerical::n_eval_arbitrary(&call, precision);
-    IN_ARBITRARY_BESSEL.with(|flag| flag.set(false));
-    if let Ok(value) = value
-      && !matches!(&value, Expr::FunctionCall { name: n, .. } if n == name)
-    {
-      return Some(value);
-    }
+    return Some(value);
   }
   if negative_real && let Some((r, i)) = bessel_negative_real(kind, nu, -re) {
     // An integer-order J or I is real there: `J_2(-3. + 0.*I)` is
@@ -2568,7 +2604,19 @@ fn bessel_complex_numeric(
       build_complex_float_expr(r, i)
     });
   }
-  let (r, i) = bessel_complex_value(kind, nu, (re, im));
+  let ((r, i), magnitude) = bessel_complex_machine(kind, nu, (re, im));
+  let size = r.hypot(i);
+  if !(size.is_finite() && magnitude <= MACHINE_SERIES_MAX_LOSS * size)
+    // The extended-precision evaluation absorbs the series' cancellation
+    // (the J series at |z| = 40 adds terms near e^40) and that of the Y/K
+    // reflection formulas.
+    && let Some(value) = super::complex_special::inexact_special_value(
+      bessel_name(kind),
+      &[n_expr.clone(), z_expr.clone()],
+    )
+  {
+    return Some(value);
+  }
   Some(build_complex_float_expr(r, i))
 }
 

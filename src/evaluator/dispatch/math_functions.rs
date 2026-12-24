@@ -1701,17 +1701,11 @@ pub fn dispatch_math_functions(
     "PolyGamma" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::polygamma_ast(args));
     }
-    // LegendreP[n, m, a, z] — type 1 is the default LegendreP[n, m, z];
-    // other types stay unevaluated.
-    "LegendreP" if args.len() == 4 => {
-      if matches!(&args[2], Expr::Integer(1)) {
-        return Some(crate::functions::math_ast::legendre_p_ast(&[
-          args[0].clone(),
-          args[1].clone(),
-          args[3].clone(),
-        ]));
-      }
-      return Some(Ok(unevaluated("LegendreP", args)));
+    // LegendreP[n, m, a, z] and LegendreQ[n, m, a, z]: type 1 is the
+    // default LegendreP[n, m, z]; the others are evaluated for inexact
+    // arguments.
+    "LegendreP" | "LegendreQ" if args.len() == 4 => {
+      return Some(crate::functions::math_ast::legendre_typed_ast(name, args));
     }
     "LegendreP" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::math_ast::legendre_p_ast(args));
@@ -1721,25 +1715,6 @@ pub fn dispatch_math_functions(
     }
     "SphericalHarmonicY" if args.len() == 4 => {
       return Some(crate::functions::math_ast::spherical_harmonic_y_ast(args));
-    }
-    // LegendreQ[n, m, a, z] — type 1 is the default LegendreQ[n, m, z];
-    // other types (and unevaluated type-1 calls) stay as they are.
-    "LegendreQ" if args.len() == 4 => {
-      if matches!(&args[2], Expr::Integer(1)) {
-        return Some(
-          match crate::functions::math_ast::legendre_q_ast(&[
-            args[0].clone(),
-            args[1].clone(),
-            args[3].clone(),
-          ]) {
-            Ok(Expr::FunctionCall { ref name, .. }) if name == "LegendreQ" => {
-              Ok(unevaluated("LegendreQ", args))
-            }
-            other => other,
-          },
-        );
-      }
-      return Some(Ok(unevaluated("LegendreQ", args)));
     }
     "LegendreQ" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::math_ast::legendre_q_ast(args));
