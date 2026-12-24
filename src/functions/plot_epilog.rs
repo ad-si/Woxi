@@ -1737,8 +1737,20 @@ fn render_item(
           crate::functions::graphics::plot_inset_at_width(&object, w)
         });
         let was_relaid = relaid.is_some();
+        // Without a size, a picture of automatic `ImageSize` is laid out at
+        // the smaller width an inset picture takes.
+        let mut unsized_args = args.to_vec();
+        unsized_args[0] = object.clone();
+        let small = width
+          .is_none()
+          .then(|| {
+            crate::functions::graphics::sizeless_inset_picture(&unsized_args)
+          })
+          .flatten();
         let svg = if let Some((svg, _, _)) = relaid {
           svg
+        } else if let Some(svg) = small {
+          crate::functions::graphics::strip_plot_background_plate(&svg)
         } else {
           let svg = crate::evaluator::expr_to_svg(&shown);
           match &object {

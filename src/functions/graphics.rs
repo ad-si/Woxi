@@ -10145,6 +10145,91 @@ fn parse_inset_layout_size(args: &[Expr]) -> (Option<f64>, Option<f64>) {
   }
 }
 
+/// The width, in points, of a two-dimensional picture inset with no `size`
+/// whose own `ImageSize` is automatic: inside another graphic such a
+/// picture is laid out at `ImageSize -> Small`, not at the 360 points it
+/// spans on its own.
+const SIZELESS_INSET_WIDTH: i128 = 180;
+
+/// Whether a two-dimensional picture states its own `ImageSize`: as an
+/// option of its symbolic `Graphics[…]` form, or of the plot call it came
+/// from. `None` when the picture keeps neither form, so its size can only
+/// be read off the rendering.
+fn picture_states_image_size(object: &Expr) -> Option<bool> {
+  let states = |options: &[Expr]| {
+    options.iter().any(|o| {
+      matches!(option_name_value(o), Some((n, v)) if n == "ImageSize"
+        && !matches!(v.as_ref(), Expr::Identifier(a) if a == "Automatic"))
+    })
+  };
+  let symbolic = match object {
+    call @ Expr::FunctionCall { name, args }
+      if (name == "Graphics" || name == "GraphicsBox") && !args.is_empty() =>
+    {
+      Some(call)
+    }
+    Expr::Graphics {
+      structure: Some(structure),
+      is_3d: false,
+      ..
+    } => Some(structure.as_ref()),
+    Expr::Graphics {
+      source: Some(source),
+      is_3d: false,
+      ..
+    } => return Some(states(&source.options)),
+    _ => None,
+  };
+  match symbolic? {
+    Expr::FunctionCall { name, args }
+      if (name == "Graphics" || name == "GraphicsBox") && !args.is_empty() =>
+    {
+      let args: Vec<Expr> = args.iter().cloned().collect();
+      Some(states(&splice_option_lists(&args)[1..]))
+    }
+    _ => None,
+  }
+}
+
+/// `Inset[g, …]` with no `size`, where `g` is a two-dimensional picture of
+/// automatic `ImageSize`: `g` laid out anew at [`SIZELESS_INSET_WIDTH`]
+/// points wide. Its text keeps its own font size and `ImageScaled`
+/// coordinates inside it measure that smaller picture, so labels a plot's
+/// `Epilog` places with `Inset[Graphics[Text[…, ImageScaled[…]]]]` land
+/// near the middle of the plot rather than beyond its edges.
+pub(crate) fn sizeless_inset_picture(args: &[Expr]) -> Option<String> {
+  if args.len() > 3
+    && !matches!(&args[3], Expr::Identifier(a) if a == "Automatic")
+  {
+    return None;
+  }
+  let object = peel_style_wrapper(&args[0]);
+  if picture_states_image_size(object)? {
+    return None;
+  }
+  let shown = evaluate_expr_to_expr(&call(
+    "Show",
+    vec![
+      object.clone(),
+      Expr::Rule {
+        pattern: Box::new(Expr::Identifier("ImageSize".to_string())),
+        replacement: Box::new(Expr::Integer(SIZELESS_INSET_WIDTH)),
+      },
+    ],
+  ))
+  .ok()?;
+  let svg = match &shown {
+    Expr::Graphics {
+      svg, is_3d: false, ..
+    } => svg.clone(),
+    Expr::FunctionCall { name, .. } if name == "Graphics" => {
+      crate::evaluator::expr_to_svg(&shown)
+    }
+    _ => return None,
+  };
+  svg.starts_with("<svg").then_some(svg)
+}
+
 /// `Inset[obj, pos, opos, Scaled[size]]`: the size is a fraction of the
 /// enclosing plot range, known only at render time.
 fn inset_size_is_scaled(args: &[Expr]) -> bool {
@@ -11280,7 +11365,9 @@ fn inset_primitives(
     }
     _ => None,
   };
+  let small_picture = sizeless_inset_picture(args);
   let embedded = match scene.as_ref().unwrap_or(peel_style_wrapper(&args[0])) {
+    _ if small_picture.is_some() => small_picture.as_ref(),
     Expr::Graphics {
       svg,
       structure: None,

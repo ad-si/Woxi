@@ -3592,7 +3592,7 @@ mod graphics {
         .0
         .to_string();
       let attr = |name: &str| -> f64 {
-        nested
+        format!(" {nested}")
           .split(&format!(" {name}=\""))
           .nth(1)
           .and_then(|s| s.split('"').next())
@@ -4097,8 +4097,9 @@ mod graphics {
       );
     }
 
-    /// A symbolic `Graphics[…]` inset with no `size` keeps the size it would
-    /// have on its own. It used to be folded into the enclosing picture's
+    /// A symbolic `Graphics[…]` inset with no `size` keeps a size of its
+    /// own (`ImageSize -> Small`, 180 points, for a picture of automatic
+    /// size). It used to be folded into the enclosing picture's
     /// coordinates, so a unit-radius scene inset into a picture measured in
     /// hundreds of units collapsed to a sub-pixel dot.
     #[test]
@@ -4115,10 +4116,73 @@ mod graphics {
         .0
         .to_string();
       assert!(
-        nested.contains("width=\"360.00\"")
-          && nested.contains("height=\"360.00\""),
+        nested.contains("width=\"180.00\"")
+          && nested.contains("height=\"180.00\""),
         "the inset keeps its own natural size: {nested}"
       );
+    }
+
+    /// A sizeless inset picture that states its own `ImageSize` keeps it.
+    #[test]
+    fn a_sizeless_graphics_inset_with_an_image_size_keeps_it() {
+      let svg = export_svg(
+        "Graphics[{Rectangle[{0, 0}, {300, 200}]}, \
+         Epilog -> Inset[Graphics[{Disk[{0, 0}, 1]}, ImageSize -> 250], \
+         {150, 100}]]",
+      );
+      let nested = svg
+        .split("<svg ")
+        .nth(2)
+        .and_then(|s| s.split_once('>'))
+        .expect("the inset is embedded as its own picture")
+        .0
+        .to_string();
+      assert!(
+        nested.contains("width=\"250.00\""),
+        "the inset keeps its stated size: {nested}"
+      );
+    }
+
+    /// Labels a plot's `Epilog` places with
+    /// `Inset[Graphics[Text[…, ImageScaled[{x, y}]]]]` sit inside the plot:
+    /// the sizeless inset picture is laid out 180 points wide around the
+    /// plot's center, so `ImageScaled` measures that picture. At 360 points
+    /// it overflowed a short plot and the labels were cut off at its top.
+    #[test]
+    fn image_scaled_labels_in_a_sizeless_plot_epilog_inset_stay_inside() {
+      let svg = export_svg(
+        "Plot[x, {x, 0, 1}, Frame -> True, ImageSize -> 300, \
+         Epilog -> {Inset[Graphics[Text[Style[\"skin\", Red, 11], \
+         ImageScaled[{0.9, 0.8}]]]]}]",
+      );
+      let nested = svg
+        .split("<svg ")
+        .nth(2)
+        .and_then(|s| s.split_once('>'))
+        .expect("the inset is embedded as its own picture")
+        .0
+        .to_string();
+      let attr = |name: &str| -> f64 {
+        format!(" {nested}")
+          .split(&format!(" {name}=\""))
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|v| v.parse().ok())
+          .unwrap_or_else(|| panic!("no {name} in {nested}"))
+      };
+      // Coordinates of the plot are in tenths of a point.
+      assert_eq!((attr("width"), attr("height")), (1800.0, 1800.0));
+      let (outer_w, outer_h) = (3000.0, 1900.0);
+      let (y, h) = (attr("y"), attr("height"));
+      // The label sits 20% below the inset's top edge.
+      let label_y = y + 0.2 * h;
+      assert!(
+        label_y > 0.0
+          && label_y < outer_h
+          && attr("x") + 0.9 * 1800.0 < outer_w,
+        "the label lands inside the plot: {nested}"
+      );
+      assert!(svg.contains(">skin</text>"), "the label is drawn");
     }
 
     /// A three-dimensional inset is transparent: it must not paint the
