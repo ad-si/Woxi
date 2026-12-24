@@ -49212,8 +49212,7 @@ pub(crate) fn embed_svg_centered(
     // A picture that may draw past its own size still may once nested.
     svg_root_header(svg)
       .and_then(|header| find_svg_attr(header, "overflow"))
-      .map(|v| format!(" overflow=\"{v}\""))
-      .unwrap_or_default(),
+      .map_or_default(|v| format!(" overflow=\"{v}\"")),
     root_text_attrs(svg),
     strip_svg_wrapper(svg),
   )
