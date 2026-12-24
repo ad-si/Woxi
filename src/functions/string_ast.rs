@@ -11816,6 +11816,16 @@ pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
     // Styling inside a row (a bold word, a comment set in a plain font)
     // reads as the boxes it styles; the style options are no input.
     "StyleBox" => return boxes_to_input(args.first()?),
+    // `TemplateBox[{}, "Reals"]` is the domain ℝ stands for.
+    "TemplateBox"
+      if let [Expr::List(slots), Expr::String(domain), ..] =
+        args.as_slice()
+        && slots.is_empty()
+        && crate::functions::graphics::number_domain_glyph(domain)
+          .is_some() =>
+    {
+      return Some(domain.clone());
+    }
     _ => args
       .iter()
       .map(boxes_to_input)

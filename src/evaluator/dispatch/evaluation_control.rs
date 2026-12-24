@@ -390,6 +390,9 @@ pub fn dispatch_evaluation_control(
     "HypergeometricDistribution" if args.len() == 3 => {
       return Some(Ok(unevaluated("HypergeometricDistribution", args)));
     }
+    "FisherHypergeometricDistribution" if args.len() == 4 => {
+      return Some(Ok(unevaluated("FisherHypergeometricDistribution", args)));
+    }
     "BinormalDistribution" if (1..=3).contains(&args.len()) => {
       return Some(Ok(unevaluated("BinormalDistribution", args)));
     }
@@ -893,7 +896,9 @@ pub fn dispatch_evaluation_control(
         args: dist_args,
       } = &args[0]
         && let Some(conds) =
-          distribution_parameter_assumptions(dist_name, dist_args)
+          crate::functions::math_ast::distribution_parameter_conditions(
+            dist_name, dist_args,
+          )
       {
         let result = if conds.len() == 1 {
           conds.into_iter().next().unwrap()
@@ -1431,65 +1436,6 @@ fn is_positive_integer(expr: &Expr) -> bool {
 }
 
 /// Validate distribution parameters. Returns true if valid.
-/// Parameter constraints of the common continuous distributions: `true`
-/// means the parameter must be a positive real, `false` any real.
-fn distribution_parameter_kinds(
-  name: &str,
-  n: usize,
-) -> Option<&'static [bool]> {
-  Some(match (name, n) {
-    ("NormalDistribution" | "LogNormalDistribution", 2) => &[false, true],
-    (
-      "CauchyDistribution" | "LaplaceDistribution" | "LogisticDistribution",
-      2,
-    ) => &[false, true],
-    ("GumbelDistribution" | "LevyDistribution", 2) => &[false, true],
-    ("StudentTDistribution", 3) => &[false, true, true],
-    (
-      "GammaDistribution"
-      | "InverseGammaDistribution"
-      | "WeibullDistribution"
-      | "BetaDistribution"
-      | "ParetoDistribution"
-      | "FrechetDistribution"
-      | "NakagamiDistribution",
-      2,
-    ) => &[true, true],
-    (
-      "ExponentialDistribution"
-      | "PoissonDistribution"
-      | "ChiSquareDistribution"
-      | "RayleighDistribution"
-      | "HalfNormalDistribution"
-      | "ChiDistribution"
-      | "StudentTDistribution",
-      1,
-    ) => &[true],
-    _ => return None,
-  })
-}
-
-/// `DistributionParameterAssumptions` conditions, one per parameter.
-fn distribution_parameter_assumptions(
-  name: &str,
-  args: &[Expr],
-) -> Option<Vec<Expr>> {
-  let kinds = distribution_parameter_kinds(name, args.len())?;
-  Some(
-    kinds
-      .iter()
-      .zip(args)
-      .map(|(positive, p)| {
-        if *positive {
-          call("Greater", vec![p.clone(), Expr::Integer(0)])
-        } else {
-          call("Element", vec![p.clone(), id_expr("Reals")])
-        }
-      })
-      .collect(),
-  )
-}
-
 fn validate_distribution_params(name: &str, args: &[Expr]) -> bool {
   match name {
     "NormalDistribution" => {
@@ -1646,7 +1592,20 @@ fn validate_distribution_params(name: &str, args: &[Expr]) -> bool {
         "ParameterMixtureDistribution",
         "TransformedDistribution",
       ];
-      known.contains(&name) || name.ends_with("Distribution")
+      let violates_a_condition = || {
+        crate::functions::math_ast::distribution_parameter_conditions(
+          name, args,
+        )
+        .is_some_and(|conditions| {
+          conditions.iter().any(|c| {
+            crate::evaluator::evaluate_expr_to_expr(c).is_ok_and(
+              |v| matches!(v, Expr::Identifier(ref b) if b == "False"),
+            )
+          })
+        })
+      };
+      (known.contains(&name) || name.ends_with("Distribution"))
+        && !violates_a_condition()
     }
   }
 }

@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `DistributionParameterAssumptions` covers over 90 distributions, including
+    those with list parameters (`DirichletDistribution`), bounds
+    (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
+    and `DistributionParameterQ` rejects values that violate them.
+- `Element` and `NotElement` are typeset infix with double-struck number
+    domains (`x ∈ ℝ`) in StandardForm, and the boxes read back as input.
+- `PDF` evaluates a `FisherHypergeometricDistribution` with explicit counts.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

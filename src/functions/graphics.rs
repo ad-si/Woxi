@@ -3673,8 +3673,14 @@ pub(crate) fn typeset_constant_glyph(name: &str) -> Option<&'static str> {
     "Degree" => "\u{00B0}",      // °
     "EulerGamma" => "\u{03B3}",  // γ
     "GoldenRatio" => "\u{03D5}", // ϕ
-    // The number domains are set in double-struck capitals: `Element[x,
-    // Reals]` reads x ∈ ℝ and `Subscript[Integers, n]` reads ℤₙ.
+    _ => return number_domain_glyph(name),
+  })
+}
+
+/// The double-struck capital a number domain is set in: `Element[x, Reals]`
+/// reads x ∈ ℝ and `Subscript[Integers, n]` reads ℤₙ.
+pub(crate) fn number_domain_glyph(name: &str) -> Option<&'static str> {
+  Some(match name {
     "Integers" => "\u{2124}",    // ℤ
     "Reals" => "\u{211D}",       // ℝ
     "Complexes" => "\u{2102}",   // ℂ
@@ -27060,6 +27066,13 @@ pub(crate) fn script_template_box(e: &Expr) -> Option<Expr> {
   };
   if name != "TemplateBox" || args.len() < 2 {
     return None;
+  }
+  // `TemplateBox[{}, "Reals"]`, a number domain, is its double-struck letter.
+  if let Expr::String(t) = &args[1]
+    && template_box_items(&args[0]).is_some_and(<[Expr]>::is_empty)
+    && let Some(glyph) = number_domain_glyph(t)
+  {
+    return Some(str_expr(glyph));
   }
   // `TemplateBox[{label, source, input, description}, "Entity"]`, the
   // entity icon: the entity's name in a rounded, tinted frame.
