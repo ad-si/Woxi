@@ -142,6 +142,9 @@ fn parse_field_plot_label(
       size,
       framed,
       alignment,
+      color: None,
+      bold: false,
+      italic: false,
     }))
   })?
 }
@@ -155,9 +158,52 @@ struct FieldPlotLabel {
   size: Option<f64>,
   framed: bool,
   alignment: crate::functions::graphics::ColumnAlignment,
+  /// The color, weight and slant the plot's `LabelStyle` gives the label;
+  /// a `Style` of its own inside the markup overrides them.
+  color: Option<crate::functions::graphics::Color>,
+  bold: bool,
+  italic: bool,
 }
 
 impl FieldPlotLabel {
+  /// The label under the plot's `LabelStyle`, which styles the `PlotLabel`
+  /// as it does the frame and tick labels. A size of the label's own wins.
+  fn with_label_style(
+    mut self,
+    style: Option<crate::functions::plot::LabelStyleSpec>,
+  ) -> Self {
+    if let Some(style) = style {
+      self.size = self.size.or(style.font_size);
+      self.color = style.color;
+      self.bold = style.bold;
+      self.italic = style.italic;
+    }
+    self
+  }
+
+  /// The `fill` (and weight and slant) attributes of the label's lines.
+  fn text_attributes(&self) -> String {
+    let fill = self.color.map_or_else(
+      || {
+        crate::functions::graphics::theme()
+          .plot_label_fill
+          .to_string()
+      },
+      crate::functions::graphics::Color::to_svg_rgb,
+    );
+    let weight = if self.bold {
+      " font-weight=\"bold\""
+    } else {
+      ""
+    };
+    let slant = if self.italic {
+      " font-style=\"italic\""
+    } else {
+      ""
+    };
+    format!("fill=\"{fill}\"{weight}{slant}")
+  }
+
   /// The `text-anchor` and `x` each line of the label is drawn at, for a
   /// label centered on `cx` whose lines are set at `font_pt` points, with
   /// `scale` drawing units per point.
@@ -315,12 +361,12 @@ fn inject_field_plot_label(
     ));
   }
   let (anchor, x) = label.line_anchor(cx, pt, sf);
+  let attributes = label.text_attributes();
   for (i, label) in lines.iter().enumerate() {
     let y = y_last - (first - i as f64) * line_h;
     svg.push_str(&format!(
       "<text x=\"{x:.1}\" y=\"{y:.1}\" text-anchor=\"{anchor}\" \
-       font-family=\"sans-serif\" font-size=\"{font:.0}\" fill=\"{fill}\">{label}</text>\n",
-      fill = crate::functions::graphics::theme().plot_label_fill,
+       font-family=\"sans-serif\" font-size=\"{font:.0}\" {attributes}>{label}</text>\n",
     ));
   }
 }
@@ -1126,6 +1172,12 @@ fn parse_density_contour_options(
   if !frame {
     frame_ticks = crate::functions::plot::FrameEdgeTicks::none();
   }
+  let label_style = crate::functions::plot::LabelStyleSpec::layered(
+    label_style_sources[1],
+    label_style_sources[0],
+  );
+  let plot_label = parse_field_plot_label(args, start)
+    .map(|label| label.with_label_style(label_style));
   DensityContourOptions {
     svg_width,
     svg_height,
@@ -1156,10 +1208,7 @@ fn parse_density_contour_options(
       crate::functions::plot::FrameLabels::default()
     },
     rotate_label,
-    label_style: crate::functions::plot::LabelStyleSpec::layered(
-      label_style_sources[1],
-      label_style_sources[0],
-    ),
+    label_style,
     frame_ticks,
     frame_styles,
     frame_ticks_styles,
@@ -1168,7 +1217,7 @@ fn parse_density_contour_options(
     axes,
     epilog,
     prolog: parse_overlay_primitives(args, start, "Prolog"),
-    plot_label: parse_field_plot_label(args, start),
+    plot_label,
     region_function,
     contour_labels,
     contour_label_function,
@@ -7611,6 +7660,32 @@ enum VectorColoring {
   Function(Expr),
 }
 
+/// Whether `d` is a directive on how an arrow's line is stroked: its
+/// thickness, dashing, caps or joins.
+fn is_line_directive(d: &Expr) -> bool {
+  match d {
+    Expr::FunctionCall { name, .. } => matches!(
+      name.as_str(),
+      "Thickness"
+        | "AbsoluteThickness"
+        | "Dashing"
+        | "AbsoluteDashing"
+        | "Dashed"
+        | "Dotted"
+        | "DotDashed"
+        | "Thick"
+        | "Thin"
+        | "CapForm"
+        | "JoinForm"
+    ),
+    Expr::Identifier(name) => matches!(
+      name.as_str(),
+      "Thick" | "Thin" | "Dashed" | "Dotted" | "DotDashed"
+    ),
+    _ => false,
+  }
+}
+
 /// The vector options among `args[start..]`.
 fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
   let mut style = VectorArrowStyle {
@@ -7669,21 +7744,9 @@ fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
           (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
           (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
         ));
-      } else if matches!(
-        d,
-        Expr::FunctionCall { name, .. } if matches!(
-          name.as_str(),
-          "Thickness" | "AbsoluteThickness" | "Dashing" | "AbsoluteDashing"
-            | "Dashed" | "Dotted" | "DotDashed" | "Thick" | "Thin"
-            | "Opacity" | "CapForm" | "JoinForm"
-        )
-      ) || matches!(
-        d,
-        Expr::Identifier(name) if matches!(
-          name.as_str(),
-          "Thick" | "Thin" | "Dashed" | "Dotted" | "DotDashed"
-        )
-      ) {
+      } else if is_line_directive(d)
+        || matches!(d, Expr::FunctionCall { name, .. } if name == "Opacity")
+      {
         style.directives.push(d.clone());
       }
     }
@@ -8638,6 +8701,8 @@ fn render_stream_plot(
 ) -> Result<Expr, InterpreterError> {
   let mut opts = parse_density_contour_options(args, start);
   opts.range_padding = 0.05;
+  opts.unpadded_axes =
+    field_plot_unpadded_axes(args, start, (x_min, x_max), (y_min, y_max));
   let mut area = field_plot_axes((x_min, x_max), (y_min, y_max), &mut opts);
   let mut svg = std::mem::take(&mut area.svg);
   if let Some(pos) = svg.rfind("</svg>") {
@@ -8918,6 +8983,22 @@ fn stream_primitives(
     .and_then(|style| style.opacity)
     .filter(|a| *a < 1.0)
     .map(|a| call1("Opacity", Expr::Real(a.max(0.0))));
+  // Its line directives (`Thick`, `Dashed`, …) and `Arrowheads` apply
+  // whatever colors the streamlines.
+  let stream_directives: Vec<Expr> = option_rule(options, "StreamStyle")
+    .map(|value| evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone()))
+    .map_or_else(Vec::new, |value| style_directive_list(&value));
+  let line_directives: Vec<Expr> = stream_directives
+    .iter()
+    .filter(|d| is_line_directive(d))
+    .cloned()
+    .collect();
+  let arrowheads = stream_directives
+    .iter()
+    .rfind(
+      |d| matches!(d, Expr::FunctionCall { name, .. } if name == "Arrowheads"),
+    )
+    .cloned();
 
   // `RegionFunction -> f` confines the streamlines: `f[x, y]` must hold at
   // every point drawn.
@@ -8994,6 +9075,7 @@ fn stream_primitives(
     (true, false) => 0.02,
     (true, true) => f64::INFINITY,
   };
+  let head_size = StreamHeadSize::parse(scale);
   let normalized_len = |a: (f64, f64), b: (f64, f64)| {
     let du = (b.0 - a.0) / (x_max - x_min);
     let dv = (b.1 - a.1) / (y_max - y_min);
@@ -9081,7 +9163,10 @@ fn stream_primitives(
           .collect(),
       );
       let color = rgb_color(color_of(sample));
-      let style: Vec<Expr> = std::iter::once(color)
+      let style: Vec<Expr> = line_directives
+        .iter()
+        .cloned()
+        .chain(std::iter::once(color))
         .chain(stream_opacity.clone())
         .collect();
       if headless {
@@ -9092,24 +9177,79 @@ fn stream_primitives(
             .collect(),
         );
       }
-      // The head is a quarter of the full arrow length, so it grows and
-      // shrinks with `StreamScale` (0.02 of the plot width by default).
-      let head = 0.25 * length.min(segment);
-      Expr::List(
-        vec![call1(
+      let head = head_size.of(length.min(segment), segment);
+      let arrowheads = arrowheads.clone().unwrap_or_else(|| {
+        call1(
           "Arrowheads",
           Expr::List(
             vec![Expr::List(vec![Expr::Real(head), Expr::Real(1.0)].into())]
               .into(),
           ),
-        )]
-        .into_iter()
-        .chain(style)
-        .chain(std::iter::once(call1("Arrow", coords)))
-        .collect(),
+        )
+      });
+      Expr::List(
+        std::iter::once(arrowheads)
+          .chain(style)
+          .chain(std::iter::once(call1("Arrow", coords)))
+          .collect(),
       )
     })
     .collect()
+}
+
+/// The directives of a style option's value: the elements of a list or a
+/// `Directive`, or the one directive given.
+fn style_directive_list(value: &Expr) -> Vec<Expr> {
+  match value {
+    Expr::List(items) => items.iter().flat_map(style_directive_list).collect(),
+    Expr::FunctionCall { name, args } if name == "Directive" => {
+      args.iter().flat_map(style_directive_list).collect()
+    }
+    other => vec![other.clone()],
+  }
+}
+
+/// How large the head of a streamline arrow is, as the third element of
+/// `StreamScale -> {length, points, ratio}` sets it.
+#[derive(Clone, Copy)]
+enum StreamHeadSize {
+  /// `r`: the head of a full-length arrow is `r` of the plot width.
+  Absolute(f64),
+  /// A fraction of the arrow's own length.
+  OfArrow(f64),
+}
+
+impl StreamHeadSize {
+  /// `Automatic` heads are a quarter of the arrow (0.02 of the plot width
+  /// at the default length); `Scaled[r]` ones are `r / 2` of it, as
+  /// measured on Wolfram's pictures.
+  fn parse(scale: Option<&Expr>) -> Self {
+    let size =
+      |e: &Expr| try_eval_to_f64(e).filter(|v| v.is_finite() && *v >= 0.0);
+    let explicit = match scale {
+      Some(Expr::List(items)) => items.get(2).and_then(|ratio| match ratio {
+        Expr::FunctionCall { name, args }
+          if name == "Scaled" && args.len() == 1 =>
+        {
+          size(&args[0]).map(|r| Self::OfArrow(r / 2.0))
+        }
+        other => size(other).map(Self::Absolute),
+      }),
+      _ => None,
+    };
+    explicit.unwrap_or(Self::OfArrow(0.25))
+  }
+
+  /// The head size of an arrow `length` long where a full one is `full`;
+  /// a shorter arrow at a streamline's end has a proportionally smaller
+  /// head.
+  fn of(self, length: f64, full: f64) -> f64 {
+    match self {
+      Self::Absolute(size) if full.is_finite() => size * length / full,
+      Self::Absolute(size) => size,
+      Self::OfArrow(ratio) => ratio * length,
+    }
+  }
 }
 
 /// The length of each streamline arrow, as a fraction of the plot range,
@@ -9185,6 +9325,8 @@ pub fn stream_density_plot_ast(
   // Framed like StreamPlot, with `Scaled[0.05]` padding on every side.
   let mut density_opts = parse_density_contour_options(args, 3);
   density_opts.range_padding = 0.05;
+  density_opts.unpadded_axes =
+    field_plot_unpadded_axes(args, 3, (x_min, x_max), (y_min, y_max));
   let mut area =
     field_plot_axes((x_min, x_max), (y_min, y_max), &mut density_opts);
   let mut svg = std::mem::take(&mut area.svg);

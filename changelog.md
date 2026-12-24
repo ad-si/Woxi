@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- Stream plots honor the line directives and `Arrowheads` of `StreamStyle`,
+    the arrowhead ratio of `StreamScale -> {length, points, ratio}`, and
+    `PlotRangePadding -> None`. `LabelStyle` styles the `PlotLabel` of
+    field plots, and Woxi Studio raises superscripts in control labels that
+    Unicode has no glyph for (`Superscript["y", "q"]`) and keeps the
+    `ControlPlacement` of a widget stored only in its compiled form.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)

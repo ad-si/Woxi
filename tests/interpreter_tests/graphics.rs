@@ -43468,6 +43468,133 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn stream_scale_ratio_sizes_the_arrowheads() {
+      clear_state();
+      // Regression: the third element of `StreamScale -> {length, points,
+      // ratio}` was ignored. A number is the head of a full-length arrow
+      // as a fraction of the plot width; `Scaled[r]` is relative to each
+      // arrow.
+      let largest = |scale: &str| {
+        interpret(&format!(
+          "Round[Max[Cases[StreamPlot[{{1, 0}}, {{x, 0, 1}}, {{y, 0, 1}}, \
+             StreamScale -> {scale}], Arrowheads[{{{{h_, _}}}}] :> h, \
+             Infinity]], 0.001]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(largest("{Automatic, Automatic, 0.04}"), "0.04");
+      assert_eq!(largest("{Large, Automatic, 0.03}"), "0.03");
+      assert_eq!(largest("{Automatic, Automatic, Scaled[0.75]}"), "0.03");
+      assert_eq!(largest("{0.2, Automatic, Scaled[0.75]}"), "0.075");
+      assert_eq!(largest("{Automatic, Automatic, Automatic}"), "0.02");
+    }
+
+    #[test]
+    fn stream_style_line_directives_and_arrowheads() {
+      clear_state();
+      // Regression: only the color and opacity of `StreamStyle` were read,
+      // so `Thick` streamlines came out as thin as the default ones. The
+      // default coloring by speed still overrides the color.
+      let widths = |style: &str| {
+        let svg = interpret(&format!(
+          "ExportString[StreamPlot[{{1, 0}}, {{x, 0, 1}}, {{y, 0, 1}}, \
+             Frame -> False, StreamStyle -> {style}], \"SVG\"]"
+        ))
+        .unwrap();
+        svg
+          .split("stroke-width=\"")
+          .skip(1)
+          .filter_map(|r| r.split('"').next()?.parse::<f64>().ok())
+          .fold(0.0, f64::max)
+      };
+      let default = widths("Automatic");
+      assert!(default > 0.0);
+      for style in [
+        "Thick",
+        "{Thick, Blue}",
+        "Directive[Blue, Thick]",
+        "AbsoluteThickness[2]",
+      ] {
+        assert!(
+          widths(style) > 1.5 * default,
+          "{style}: {} vs {default}",
+          widths(style)
+        );
+      }
+      assert_eq!(
+        interpret(
+          "Union[Cases[StreamPlot[{1, 0}, {x, 0, 1}, {y, 0, 1}, \
+             StreamStyle -> Arrowheads[0.05]], _Arrowheads, Infinity]]"
+        )
+        .unwrap(),
+        "{Arrowheads[0.05]}"
+      );
+    }
+
+    #[test]
+    fn stream_plots_honor_plot_range_padding_none() {
+      clear_state();
+      // Regression: stream plots kept 5% of padding between the frame and
+      // the field under `PlotRangePadding -> None`. A tick at the end of
+      // the range then sits on the frame's corner.
+      for head in ["StreamPlot", "StreamDensityPlot"] {
+        let leftmost_label = |options: &str| {
+          let svg = interpret(&format!(
+            "ExportString[{head}[{{1, 0}}, {{x, 0, 1}}, {{y, 0, 1}}, \
+               ImagePadding -> 40, ImageSize -> 280, \
+               FrameTicks -> {{{{None, None}}, {{{{{{0, \"L\"}}}}, None}}}}\
+               {options}], \"SVG\"]"
+          ))
+          .unwrap();
+          let end = svg.find(">L</text>").expect("the tick label");
+          let start = svg[..end].rfind("<text x=\"").unwrap() + 9;
+          svg[start..]
+            .split('"')
+            .next()
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+        };
+        let unpadded = leftmost_label(", PlotRangePadding -> None");
+        assert!((unpadded - 400.0).abs() < 1.0, "{head}: {unpadded}");
+        assert!(leftmost_label("") > unpadded + 50.0, "{head}");
+      }
+    }
+
+    #[test]
+    fn field_plot_label_follows_label_style() {
+      clear_state();
+      // Regression: a field plot's `LabelStyle` styled its ticks and frame
+      // labels but left the `PlotLabel` in the default gray at 14 points.
+      for plot in [
+        "StreamPlot[{1, 0}",
+        "VectorPlot[{1, 0}",
+        "DensityPlot[x y",
+        "ContourPlot[x y",
+      ] {
+        let title = |options: &str| {
+          let svg = interpret(&format!(
+            "ExportString[{plot}, {{x, 0, 1}}, {{y, 0, 1}}, {options}], \
+               \"SVG\"]"
+          ))
+          .unwrap();
+          let end = svg.find(">title</text>").expect("the plot label");
+          let start = svg[..end].rfind("<text").unwrap();
+          svg[start..end].to_string()
+        };
+        let styled =
+          title("PlotLabel -> \"title\", LabelStyle -> {17, Bold, Red}");
+        assert!(styled.contains("fill=\"rgb(255,0,0)\""), "{plot}: {styled}");
+        assert!(styled.contains("font-size=\"170\""), "{plot}: {styled}");
+        assert!(styled.contains("font-weight=\"bold\""), "{plot}: {styled}");
+        // The label's own size wins.
+        let own =
+          title("PlotLabel -> Style[\"title\", 20], LabelStyle -> {17, Red}");
+        assert!(own.contains("font-size=\"200\""), "{plot}: {own}");
+      }
+    }
+
+    #[test]
     fn stream_color_function_gets_position_and_velocity() {
       clear_state();
       // Regression: a `StreamColorFunction` function was called with the

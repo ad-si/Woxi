@@ -4389,7 +4389,7 @@ fn label_run_spans<'a, L>(
       let mut span = iced::widget::span(r.text.clone()).font(font);
       // A subscript Unicode has no glyphs for (`Subscript["V", "y"]`) is set
       // smaller than the text around it, as Wolfram typesets a script.
-      if r.subscript {
+      if r.subscript || r.superscript {
         span = span.size(SUBSCRIPT_SPAN_SIZE);
       }
       if r.underline {
@@ -4409,6 +4409,44 @@ fn label_run_spans<'a, L>(
     .collect()
 }
 
+/// How far (px) a superscript run without Unicode glyphs is raised.
+const SUPERSCRIPT_RISE: f32 = 5.0;
+
+/// The runs of a label split where a raised script begins or ends, as
+/// `(raised, runs)` pieces: iced's rich text sets all its spans on one
+/// baseline, so [`label_text`] draws each piece as a text of its own.
+fn split_at_superscripts(
+  runs: &[woxi::functions::graphics::LabelRun],
+) -> Vec<(bool, &[woxi::functions::graphics::LabelRun])> {
+  runs
+    .chunk_by(|a, b| a.superscript == b.superscript)
+    .map(|piece| (piece[0].superscript, piece))
+    .collect()
+}
+
+/// A label's `spans` (one per run of `runs`) as text of the given size,
+/// with the runs flagged as superscripts raised above the line.
+fn label_text<'a, L: Clone + 'static>(
+  runs: &[woxi::functions::graphics::LabelRun],
+  spans: Vec<text::Span<'a, L>>,
+  size: f32,
+) -> Element<'a, Message> {
+  if !runs.iter().any(|r| r.superscript) {
+    return rich_text(spans).size(size).into();
+  }
+  let mut spans = spans.into_iter();
+  let mut line = Row::new().align_y(iced::Alignment::End);
+  for (raised, piece) in split_at_superscripts(runs) {
+    let piece: Vec<text::Span<'a, L>> =
+      spans.by_ref().take(piece.len()).collect();
+    let piece = rich_text(piece).size(size);
+    line = line.push(container(piece).padding(
+      iced::Padding::ZERO.bottom(if raised { SUPERSCRIPT_RISE } else { 0.0 }),
+    ));
+  }
+  line.into()
+}
+
 /// The spans of a Manipulate choice label (a SetterBar button, a radio
 /// choice): [`label_run_spans`], with the size a label's own `Style[…, n]`
 /// gives a run kept over the control's choice size.
@@ -4419,7 +4457,9 @@ fn choice_run_spans<'a, L>(
     .into_iter()
     .zip(runs)
     .map(|(span, run)| match run.size {
-      Some(size) if !run.subscript => span.size(size as f32),
+      Some(size) if !run.subscript && !run.superscript => {
+        span.size(size as f32)
+      }
       _ => span,
     })
     .collect()
@@ -4465,6 +4505,11 @@ fn manipulate_label_widget<'a>(
       s
     })
     .collect();
+  if runs.iter().any(|r| r.superscript) {
+    return container(label_text(runs, spans, SIZE))
+      .width(iced::Length::Fixed(width))
+      .into();
+  }
   rich_text(spans)
     .size(SIZE)
     .width(iced::Length::Fixed(width))
@@ -6247,7 +6292,7 @@ fn render_manipulate_widget<'a>(
           font.weight = iced::font::Weight::Bold;
           text(label.clone()).size(12).font(font).into()
         } else {
-          rich_text(spans).size(12).into()
+          label_text(label_runs, spans, 12.0)
         };
         // Sharing a line with controls, the text takes only the room it
         // needs instead of an equal share of the line.
@@ -7117,7 +7162,7 @@ fn render_display_node<'a>(
       if spans.is_empty() {
         text("").size(12).into()
       } else {
-        rich_text(spans).size(12).into()
+        label_text(runs, spans, 12.0)
       }
     }
     // Clicks on the pane run its handler at the clicked coordinates; the
@@ -10760,6 +10805,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       background: None,
       size: None,
       subscript: false,
+      superscript: false,
       underline: false,
     }];
     let spans: Vec<text::Span<'_, ()>> =
@@ -10917,6 +10963,49 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       w.last().map(|r| (r.text.as_str(), r.subscript)),
       Some(("\u{2093}", false))
     );
+  }
+
+  /// A formula above a group of controls (`u = y^q + xⁿ`) must raise an
+  /// exponent letter Unicode has no superscript for. Regression: the heading
+  /// drew it at full size on the line, reading as the product `yq`.
+  #[test]
+  fn unmappable_superscript_in_heading_is_raised() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[r, Column[{Text@Style[Row[{Style["u", Italic], " = ",
+        Style[Superscript["y", "q"], Italic], " + ", Superscript["x", "n"]}],
+        14], Control[{{r, 1, "r"}, 0, 2}]}]]"#,
+    )
+    .expect("parse Manipulate expr");
+    let widget = manipulate::ManipulateState::from_expr(&expr)
+      .expect("build Manipulate widget");
+    let runs = widget
+      .controls
+      .iter()
+      .find_map(|c| match c {
+        manipulate::ControlState::Heading { label_runs, .. } => {
+          Some(label_runs.clone())
+        }
+        _ => None,
+      })
+      .expect("the formula heads the controls");
+    let pieces: Vec<(bool, String)> = split_at_superscripts(&runs)
+      .into_iter()
+      .map(|(raised, piece)| {
+        (raised, piece.iter().map(|r| r.text.as_str()).collect())
+      })
+      .collect();
+    assert_eq!(
+      pieces,
+      [
+        (false, "u = y".to_string()),
+        (true, "q".to_string()),
+        (false, " + x\u{207F}".to_string()),
+      ]
+    );
+    let spans: Vec<text::Span<'_, ()>> =
+      label_run_spans(&runs, Font::MONOSPACE);
+    let q = runs.iter().position(|r| r.superscript).expect("raised run");
+    assert_eq!(spans[q].size, Some(SUBSCRIPT_SPAN_SIZE.into()));
   }
 
   /// A SetterBar of color swatches — every choice labeled
