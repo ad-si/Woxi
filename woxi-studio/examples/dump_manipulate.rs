@@ -18,7 +18,8 @@
 //! those pane coordinates in turn; the variables (and, with `svg-out-dir`,
 //! the picture as `widget-<n>-click-<k>.svg`) are dumped after each click.
 //! Set `MOUSE="1.5,2.5;9.5,2.5"` to press and release the pointer over the
-//! picture's mouse `EventHandler` at those graphics coordinates in turn; the
+//! picture's mouse `EventHandler` at those graphics coordinates in turn, or
+//! `MOUSE="1.5,2.5>9.5,2.5"` to drag it from the first point to the second; the
 //! variables (and, with `svg-out-dir`, the picture as
 //! `widget-<n>-mouse-<k>.svg`) are dumped after each press.
 //! Set `DRAG="p=1.5,2.5;q=9.5,2.5"` to drag the 2D control (e.g. a
@@ -755,21 +756,28 @@ fn press_mouse(
       println!("!! no mouse EventHandler with a graphic to press");
       return;
     };
-    let Some((gx, gy)) = press.split_once(',').and_then(|(x, y)| {
-      Some((x.trim().parse::<f64>().ok()?, y.trim().parse::<f64>().ok()?))
-    }) else {
+    let to_pixel = |point: &str| {
+      let (x, y) = point.split_once(',')?;
+      let gx = x.trim().parse::<f64>().ok()?;
+      let gy = y.trim().parse::<f64>().ok()?;
+      let fx = ((gx - frame.x_min) / (frame.x_max - frame.x_min)) as f32;
+      let fy = ((frame.y_max - gy) / (frame.y_max - frame.y_min)) as f32;
+      Some((frame.x + fx * frame.width, frame.y + fy * frame.height))
+    };
+    let Some(path) = press
+      .split('>')
+      .map(to_pixel)
+      .collect::<Option<Vec<(f32, f32)>>>()
+    else {
       continue;
     };
-    let fx = ((gx - frame.x_min) / (frame.x_max - frame.x_min)) as f32;
-    let fy = ((frame.y_max - gy) / (frame.y_max - frame.y_min)) as f32;
-    state.mouse_moved(frame.x + fx * frame.width, frame.y + fy * frame.height);
+    state.mouse_moved(path[0].0, path[0].1);
     state.mouse_down();
+    for (px, py) in &path[1..] {
+      state.mouse_moved(*px, *py);
+    }
     state.mouse_up();
-    println!(
-      "after press {} at {{{gx}, {gy}}}: error={:?}",
-      k + 1,
-      state.error
-    );
+    println!("after press {} at {press}: error={:?}", k + 1, state.error);
     for (n, v) in &state.state {
       let snippet: String = v.chars().take(200).collect();
       println!("  {n} = {snippet}");

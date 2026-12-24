@@ -7479,6 +7479,29 @@ mod graphics {
       assert!(!svg.contains("FrameStyle"), "{svg}");
     }
 
+    /// `EventHandler[content, rules…]` displays its content, on its own and
+    /// boxed by `Framed`/`Panel`; the call and its rules are not typeset.
+    #[test]
+    fn event_handler_shows_only_its_content() {
+      let handler = |content: &str| {
+        format!("EventHandler[{content}, {{\"MouseDown\" :> (hit = 1)}}]")
+      };
+      for content in ["Graphics[{Red, Disk[]}, ImageSize -> 100]", "\"label\""]
+      {
+        for wrap in ["", "Framed", "Panel"] {
+          let code = |shown: &str| match wrap {
+            "" => shown.to_string(),
+            _ => format!("{wrap}[{shown}]"),
+          };
+          assert_eq!(
+            export_svg(&code(&handler(content))),
+            export_svg(&code(content)),
+            "{wrap} around {content}"
+          );
+        }
+      }
+    }
+
     /// A `Framed`/`Panel` of `Text[…]` laid out in a grid cell's `Row` or
     /// `Column` (which wraps it in the cell's font `Style`) draws the text,
     /// or the table it holds, instead of printing `Text[…]` as source.
