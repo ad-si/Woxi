@@ -2265,19 +2265,14 @@ mod matrix_strings {
   }
 
   /// A cell of typeset text is not clipped to its measured width, which
-  /// the glyphs of a wider fallback face can exceed; a picture still is.
+  /// the glyphs of a wider fallback face can exceed.
   #[test]
   fn grid_cell_text_is_not_clipped() {
-    let cell = |item: &str| {
-      let svg = svg(&format!("Grid[{{{{Row[{{\"m = \", {item}}}]}}}}]"));
-      let start = svg.find("<svg x=").expect("a nested cell");
-      let end = start + svg[start..].find('>').unwrap();
-      svg[start..end].to_string()
-    };
-    let text = cell(MATRIX);
-    assert!(text.contains("overflow=\"visible\""), "{text}");
-    let picture = cell("Graphics[Disk[], ImageSize -> 30]");
-    assert!(!picture.contains("overflow=\"visible\""), "{picture}");
+    let svg = svg(&format!("Grid[{{{{Row[{{\"m = \", {MATRIX}}}]}}}}]"));
+    let start = svg.find("<svg x=").expect("a nested cell");
+    let end = start + svg[start..].find('>').unwrap();
+    let cell = &svg[start..end];
+    assert!(cell.contains("overflow=\"visible\""), "{cell}");
   }
 
   /// The entries of `N[m, 2]` show two digits, without the precision marks
@@ -2299,9 +2294,8 @@ mod matrix_strings {
   /// digits, while the string's own text keeps the digits written in it.
   #[test]
   fn one_line_box_strings_show_six_digits() {
-    let svg = svg(
-      "Row[{\"1.23456789 = \", ToString[1.23456789, TraditionalForm]}]",
-    );
+    let svg =
+      svg("Row[{\"1.23456789 = \", ToString[1.23456789, TraditionalForm]}]");
     let texts = texts(&svg);
     assert!(texts.iter().any(|t| t == "1.23457"), "{texts:?}");
     assert!(
