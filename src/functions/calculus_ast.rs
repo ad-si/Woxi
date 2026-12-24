@@ -29665,7 +29665,9 @@ fn quadratic_comparison_roots(
         out.extend(sides.windows(2).map(|w| (&w[0], &w[1])));
       }
       CompiledCondition::And(items) | CompiledCondition::Or(items) => {
-        items.iter().for_each(|i| links(i, out));
+        for i in items {
+          links(i, out);
+        }
       }
       CompiledCondition::Not(inner) => links(inner, out),
       CompiledCondition::Const(_) => {}
