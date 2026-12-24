@@ -65,7 +65,7 @@ pub fn rational_expression_q_ast(
   let mut names = Vec::new();
   for (i, v) in vars.iter().enumerate() {
     if let Expr::Identifier(name) = v {
-      names.push(name.clone())
+      names.push(name.clone());
     } else {
       let fresh = format!("$__RationalVar{i}__");
       expr = replace_subexpr(&expr, v, &id_expr(&fresh));
