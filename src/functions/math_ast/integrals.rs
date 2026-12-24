@@ -697,8 +697,11 @@ pub fn exp_integral_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some((re, im)) = exp_integral_e_f64(n_val.unwrap(), z_val.unwrap())
   {
     if !(re.is_finite() && im.is_finite())
-      && let Some(value) =
-        exp_integral_family_beyond_machine("ExpIntegralE", n_expr, z_expr)
+      && let Some(value) = super::complex_special::value_from_exact(
+        "ExpIntegralE",
+        &[n_expr.clone(), z_expr.clone()],
+        crate::functions::math_ast::numerical::MACHINE_OVERFLOW_PRECISION,
+      )
     {
       return Ok(value);
     }
@@ -1602,95 +1605,18 @@ pub(crate) fn complex_exp_integral_family(
   a: &Expr,
   z: &Expr,
 ) -> Option<Expr> {
-  if !contains_inexact_real(a) && !contains_inexact_real(z) {
-    return None;
-  }
-  // Arbitrary-precision arguments without a machine number among them give
-  // an arbitrary-precision value.
-  if let Some(precision) = arbitrary_precision_of(&[a, z]) {
-    let exact = call(
-      head,
-      vec![
-        crate::functions::math_ast::numerical::set_precision_exact(a),
-        crate::functions::math_ast::numerical::set_precision_exact(z),
-      ],
-    );
-    return crate::functions::math_ast::n_eval_arbitrary(&exact, precision)
-      .ok();
-  }
-  let (a_parts, z_parts) =
+  let (order, z_parts) =
     (try_extract_complex_float(a)?, try_extract_complex_float(z)?);
   // Orders beyond this would take the series forever.
-  if a_parts.0.hypot(a_parts.1) > 1.0e7 || z_parts == (0.0, 0.0) {
+  if order.0.hypot(order.1) > 1.0e7 || z_parts == (0.0, 0.0) {
     return None;
   }
-  let evaluate = if head == "Gamma" {
-    upper_incomplete_gamma_complex
-  } else {
-    exp_integral_e_complex
-  };
-  let value = crate::functions::math_ast::with_thread_consts(|cc| {
-    evaluate(
-      &Cbf::from_f64(a_parts, 64),
-      &Cbf::from_f64(z_parts, 64),
-      64,
-      cc,
-    )
-  })?;
-  if !value.is_finite() {
-    return None;
-  }
-  let part = |b: &astro_float::BigFloat| {
-    crate::functions::math_ast::bigfloat_to_f64_approx(b)
-      .filter(|v| v.is_finite())
-  };
-  let (Some(re), Some(im)) = (part(&value.re), part(&value.im)) else {
-    return exp_integral_family_beyond_machine(head, a, z);
-  };
-  Some(
-    if im == 0.0 && z_parts.1 == 0.0 && !has_inexact_imag_term(z) {
-      Expr::Real(re)
-    } else {
-      machine_complex_result(re, im)
-    },
-  )
-}
-
-/// The value of `head[a, z]` as a big number, for one past the machine range.
-/// An imaginary part too small to show at that precision (the `-I Pi` of
-/// `ExpIntegralE[1, -1000.]`) is dropped.
-fn exp_integral_family_beyond_machine(
-  head: &str,
-  a: &Expr,
-  z: &Expr,
-) -> Option<Expr> {
-  use crate::functions::math_ast::numerical::{
-    MACHINE_OVERFLOW_PRECISION, set_precision_exact,
-  };
-  let exact = call(head, vec![set_precision_exact(a), set_precision_exact(z)]);
-  let value = crate::functions::math_ast::n_eval_arbitrary(
-    &exact,
-    MACHINE_OVERFLOW_PRECISION,
-  )
-  .ok()?;
-  if let Expr::FunctionCall { name, args } = &value
-    && name == "Plus"
-    && args.len() == 2
-    && matches!(&args[0], Expr::BigFloat(..))
-    && let Expr::FunctionCall { name, args: im } = &args[1]
-    && name == "Times"
-    && im
-      .iter()
-      .any(|f| matches!(f, Expr::BigFloat(_, precision) if *precision < 1.0))
-  {
-    return Some(args[0].clone());
-  }
-  Some(value)
+  super::complex_special::inexact_special_value(head, &[a.clone(), z.clone()])
 }
 
 /// The lowest precision among the arbitrary-precision numbers in `exprs`;
 /// `None` when there are none, or a machine number is among them.
-fn arbitrary_precision_of(exprs: &[&Expr]) -> Option<f64> {
+pub(crate) fn arbitrary_precision_of(exprs: &[&Expr]) -> Option<f64> {
   fn walk(e: &Expr, lowest: &mut f64) -> bool {
     match e {
       Expr::Real(_) => false,
