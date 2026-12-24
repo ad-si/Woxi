@@ -5651,6 +5651,34 @@ mod graphics {
       assert!(!svg.contains("italic\">value"), "{svg}");
     }
 
+    /// Regression: the parentheses of a string's plain text are characters
+    /// of the string, not formula tokens. The `(` opening the string and the
+    /// `)` closing it were paired across the inline boxes between them and
+    /// stretched around a fraction as one big pair; they stay plain glyphs.
+    #[test]
+    fn plain_text_parentheses_of_inline_box_string_do_not_stretch() {
+      let s = "\"(\\!\\(\\*SubscriptBox[\\(R\\), \\(9\\)]\\)+b\\!\\(\\*\
+               SuperscriptBox[\\()\\), \\(2\\)]\\) (1-\\!\\(\\*FractionBox[\
+               \\(r\\), \\(c\\)]\\))\"";
+      for code in [
+        format!("Grid[{{{{TraditionalForm[{s}]}}}}]"),
+        format!("Text[Grid[{{{{TraditionalForm[{s}], 1}}}}]]"),
+        format!("Grid[{{{{{s}}}}}]"),
+        "Grid[{{\"(\\!\\(\\*FractionBox[\\(r\\), \\(c\\)]\\))\"}}]".to_string(),
+      ] {
+        let svg = export_svg(&code);
+        // The fraction still stacks, but no delimiter is drawn as a path.
+        assert!(svg.contains("<line"), "{code}: {svg}");
+        assert!(!svg.contains("<path"), "{code}: {svg}");
+        assert!(svg.contains(">(<") || svg.contains("(1-"), "{code}: {svg}");
+      }
+      // Parentheses written as box code still stretch around a fraction.
+      let svg = export_svg(
+        "Grid[{{\"\\!\\(\\*RowBox[{\\\"(\\\", FractionBox[\\\"r\\\", \\\"c\\\"], \\\")\\\"}]\\)\"}}]",
+      );
+      assert!(svg.contains("<path"), "{svg}");
+    }
+
     /// Regression: a `TraditionalForm` string of inline fraction box code
     /// flattened to its linear `a/2 s` reading once a `Style` wrapped it
     /// (as `Text` does with its text face), alone, as a `Row` item or as a

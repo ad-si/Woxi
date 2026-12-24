@@ -36317,9 +36317,25 @@ pub fn inline_box_string_to_box_expr(s: &str) -> Option<Expr> {
   let cs: Vec<char> = norm.chars().collect();
   // Its numbers are typeset as a front end shows them (`0.796781` for a
   // machine real's `0.7967806891350713\``).
+  // A plain text run that is a lone bracket or bar (the `(` of
+  // `"(\!\(…\)+b) (1-\!\(\*FractionBox[…]\))"`) is a character of the
+  // string, not a token of a formula: it is set as a literal string box, so
+  // the row never pairs it with another run's delimiter and stretches both
+  // around the boxes between them.
+  let units: Vec<Expr> = parse_box_units_tagged(&cs)
+    .into_iter()
+    .map(|(unit, is_box_code)| match &unit {
+      Expr::String(run)
+        if !is_box_code && stretchy_delim_kind(run).is_some() =>
+      {
+        Expr::String(format!("\"{run}\""))
+      }
+      _ => unit,
+    })
+    .collect();
   Some(crate::strip_number_precision_markers(&call1(
     "RowBox",
-    Expr::List(parse_box_units(&cs).into()),
+    Expr::List(units.into()),
   )))
 }
 
