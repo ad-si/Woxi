@@ -184,6 +184,39 @@ mod solids {
     assert!(after_far.contains("<circle"), "{s}");
   }
 
+  /// A see-through sheet that nowhere passes in front of itself is painted
+  /// as one layer however finely it is sampled. Regression: the open
+  /// translucent layers were closed after every 4096 facets, which cut a
+  /// finely sampled surface along ragged rings of facets whose shared,
+  /// anti-aliased edges showed as dark seams.
+  #[test]
+  fn finely_sampled_translucent_sheet_is_one_layer() {
+    let s = svg(
+      "ContourPlot3D[z == x y/4, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+       ContourStyle -> Directive[Green, Opacity[0.7]], PlotPoints -> 45, \
+       Mesh -> None, BoundaryStyle -> None, Axes -> False, Boxed -> False]",
+    );
+    let polygons = polygon_count(&s);
+    assert!(polygons > 5000, "only {polygons} facets");
+    assert_eq!(s.matches("<g opacity=").count(), 1);
+  }
+
+  /// Facets too wide for the screen index of a translucent layer are still
+  /// kept apart from the ones they overlap: two coarsely sampled see-through
+  /// sheets, one behind the other, take a layer each.
+  #[test]
+  fn overlapping_wide_translucent_facets_take_separate_layers() {
+    let s = svg(
+      "ContourPlot3D[{z == -0.6, z == 0.1 + x/9}, {x, -1, 1}, {y, -1, 1}, \
+       {z, -1, 1}, ContourStyle -> Opacity[0.5], PlotPoints -> 3, \
+       Mesh -> None, BoundaryStyle -> None, Axes -> False, \
+       Boxed -> False, ImageSize -> 800]",
+    );
+    let polygons = polygon_count(&s);
+    assert!(polygons < 100, "{polygons} facets are not wide");
+    assert_eq!(s.matches("<g opacity=").count(), 2, "{s}");
+  }
+
   /// The far half of a see-through sphere is lit on its inner side right
   /// out to the outline, as its neighboring band is. Regression: under a
   /// perspective view (here a `PlotRange` larger than the sphere moves the
