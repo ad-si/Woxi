@@ -7927,6 +7927,53 @@ font-size=\"90%\">i</tspan>"
     }
   }
 
+  #[test]
+  fn test_graphics_grid_finished_plots_ignore_their_own_image_size() {
+    // Regression: a finished plot held in a variable kept the `ImageSize`
+    // it was made with when a `GraphicsGrid` drew it again at the cell
+    // width, so the sized plots stayed small beside a default-sized one.
+    // Every cell is as wide as the others and drawn at the size shown.
+    for size in ["{200, 100}", "2 {100, 50}", "150"] {
+      clear_state();
+      let svg = interpret(&format!(
+        "g1 = Plot[x, {{x, -6, 6}}]; \
+         g2 = Plot[1/x, {{x, 1/5, 5}}, ImageSize -> {size}]; \
+         ExportString[GraphicsGrid[{{{{g1, g2}}, {{g2, g2}}}}], \"SVG\"]"
+      ))
+      .unwrap();
+      let cells = graphics_grid_cells_with_view(&svg);
+      assert_eq!(cells.len(), 4, "{size}: {svg}");
+      for cell in &cells {
+        assert!((cell[2] - cells[0][2]).abs() <= 1.0, "{size}: {svg}");
+        let scale = cell[2] * 10.0 / cell[4];
+        assert!((scale - 1.0).abs() < 0.06, "{size}: {cell:?}\n{svg}");
+      }
+    }
+  }
+
+  #[test]
+  fn test_graphics_grid_inline_plot_computed_image_size() {
+    // A plot holds its options, so `ImageSize -> 2 {100, 50}` reaches the
+    // layout unevaluated; it sizes the cell exactly like `{200, 100}`.
+    let grid = |size: &str| {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[GraphicsGrid[{{{{Plot[x, {{x, 0, 1}}], \
+         Plot[x, {{x, 0, 1}}, ImageSize -> {size}]}}}}], \"SVG\"]"
+      ))
+      .unwrap();
+      graphics_grid_cells_with_view(&svg)
+    };
+    let literal = grid("{200, 100}");
+    let computed = grid("2 {100, 50}");
+    assert_eq!(literal.len(), 2);
+    assert_eq!(literal, computed);
+    assert!(
+      (computed[0][2] - computed[1][2]).abs() <= 1.0,
+      "{computed:?}"
+    );
+  }
+
   /// The black lines of a layout's frame and dividers, as
   /// `(x1, y1, x2, y2)`.
   fn layout_frame_lines(svg: &str) -> Vec<[f64; 4]> {
