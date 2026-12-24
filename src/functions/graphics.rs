@@ -36260,7 +36260,28 @@ pub fn box_string_to_svg(s: &str) -> String {
   }
   let norm = normalize_box_markers(s);
   let cs: Vec<char> = norm.chars().collect();
-  parse_box_units(&cs).iter().map(boxes_to_svg).collect()
+  parse_displayed_box_units(&cs)
+    .iter()
+    .map(|(unit, _)| boxes_to_svg(unit))
+    .collect()
+}
+
+/// The units of a string with inline box notation, as
+/// [`parse_box_units_tagged`] reads them, with the numbers of its box code
+/// spelled the way a front end shows them: a machine real to six digits
+/// (`1.23457` for `` 1.23456789` ``) and an arbitrary-precision one to its
+/// precision. The string's own text runs keep the digits written there.
+fn parse_displayed_box_units(cs: &[char]) -> Vec<(Expr, bool)> {
+  parse_box_units_tagged(cs)
+    .into_iter()
+    .map(|(unit, is_box_code)| {
+      if is_box_code {
+        (crate::strip_number_precision_markers(&unit), true)
+      } else {
+        (unit, false)
+      }
+    })
+    .collect()
 }
 
 /// [`box_string_to_svg`] for a label typeset in `TraditionalForm`, as plot
@@ -36273,7 +36294,7 @@ pub fn traditional_box_string_to_svg(s: &str) -> String {
   }
   let norm = normalize_box_markers(s);
   let cs: Vec<char> = norm.chars().collect();
-  parse_box_units_tagged(&cs)
+  parse_displayed_box_units(&cs)
     .iter()
     .map(|(unit, is_box_code)| {
       if *is_box_code {
@@ -37075,9 +37096,9 @@ pub fn box_string_visible_len(s: &str) -> usize {
   }
   let norm = normalize_box_markers(s);
   let cs: Vec<char> = norm.chars().collect();
-  parse_box_units(&cs)
+  parse_displayed_box_units(&cs)
     .iter()
-    .map(|u| box_expr_to_plain(u).chars().count())
+    .map(|(u, _)| box_expr_to_plain(u).chars().count())
     .sum()
 }
 
@@ -37092,9 +37113,9 @@ pub fn box_string_display_width(s: &str) -> f64 {
   }
   let norm = normalize_box_markers(s);
   let cs: Vec<char> = norm.chars().collect();
-  parse_box_units(&cs)
+  parse_displayed_box_units(&cs)
     .iter()
-    .map(estimate_box_display_width)
+    .map(|(unit, _)| estimate_box_display_width(unit))
     .sum()
 }
 
@@ -42483,8 +42504,8 @@ pub fn parse_grid_style(directives: &[Expr]) -> GridStyle {
 }
 
 /// Whether a string's inline box notation stacks material vertically
-/// (a fraction, root, or over/underscript). Such a string cannot be set as
-/// a line of text with sub/superscript runs, so it goes through the box
+/// (a fraction, root, over/underscript, or the rows of a matrix or grid).
+/// Such a string cannot be set as a line of text with sub/superscript runs, so it goes through the box
 /// layout; scripts and other inline-only boxes keep the text path.
 fn has_stacked_inline_box(s: &str) -> bool {
   inline_box_string_to_box_expr(s).is_some()
@@ -42495,6 +42516,7 @@ fn has_stacked_inline_box(s: &str) -> bool {
       "OverscriptBox",
       "UnderscriptBox",
       "UnderoverscriptBox",
+      "GridBox",
     ]
     .iter()
     .any(|head| s.contains(head))
@@ -43740,13 +43762,19 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
 /// Whether a `Row`'s items include a nested `Grid` or `Column` (possibly
 /// styled), a block the one-line text pass cannot set: `Row[{"(",
 /// Grid[{{n}, {k}}], ")"}]` stacks `n` over `k` between the parentheses.
-/// So is a `Framed`/`Panel` item, whose box the text pass would drop.
+/// So is a `Framed`/`Panel` item, whose box the text pass would drop, and a
+/// string whose inline box notation spells the rows of a matrix
+/// (`ToString[MatrixForm[m], TraditionalForm]`).
 fn row_holds_block_layout(items: &Expr) -> bool {
   let Expr::List(items) = items else {
     return false;
   };
   fn is_block(e: &Expr) -> bool {
     match e {
+      Expr::String(s) => {
+        s.contains("GridBox[")
+          && inline_box_string_to_box_expr(s).is_some_and(|b| box_has_grid(&b))
+      }
       Expr::FunctionCall { name, args }
         if (name == "Grid" || name == "Column")
           && matches!(args.first(), Some(Expr::List(_))) =>
@@ -47875,8 +47903,19 @@ fn grid_svg_styled_internal_reporting(
               a - graphic_content_anchor(cell, nat_h)
             })
         });
+        // As in a `Column`, a line of typeset text whose glyphs run wider
+        // than measured spills into the gap instead of losing its edge.
+        // Pictures stay clipped to their own frame.
+        let overflow = if matches!(strip_style_wrappers(cell),
+          Expr::FunctionCall { name, .. } if name == "Row")
+          && !crate::evaluator::lays_out_a_graphic(cell)
+        {
+          " overflow=\"visible\""
+        } else {
+          ""
+        };
         svg.push_str(&format!(
-          "<svg x=\"{gx:.1}\" y=\"{gy:.1}\" width=\"{nat_w:.1}\" height=\"{nat_h:.1}\" viewBox=\"{}\" preserveAspectRatio=\"xMidYMid meet\">\n{}</svg>\n",
+          "<svg x=\"{gx:.1}\" y=\"{gy:.1}\" width=\"{nat_w:.1}\" height=\"{nat_h:.1}\" viewBox=\"{}\" preserveAspectRatio=\"xMidYMid meet\"{overflow}>\n{}</svg>\n",
           parsed.view_box, parsed.inner_content
         ));
         x_offset += col_widths[j];
@@ -55449,7 +55488,7 @@ fn inline_fraction_string_svg_at(
   expr: &Expr,
   default_size: f64,
 ) -> Option<String> {
-  inline_box_svg_where(expr, default_size, box_has_fraction_or_frame)
+  inline_box_svg_where(expr, default_size, box_has_fraction_frame_or_grid)
 }
 
 /// The string `expr` shows, bare or under a `TraditionalForm`/`StandardForm`
@@ -55547,10 +55586,22 @@ fn box_text_runs_tokenized(boxes: &Expr) -> Expr {
   }
 }
 
-/// Whether a box tree holds a fraction or a frame, either of which needs the
-/// box layout (a framed box to have its frame drawn).
-fn box_has_fraction_or_frame(boxes: &Expr) -> bool {
-  box_needs_typesetting(boxes) || box_has_frame(boxes)
+/// Whether a box tree holds a fraction, a frame or a grid, each of which
+/// needs the box layout (a framed box to have its frame drawn, a grid to have
+/// its columns aligned and its delimiters stretched over all of its rows).
+fn box_has_fraction_frame_or_grid(boxes: &Expr) -> bool {
+  box_needs_typesetting(boxes) || box_has_frame(boxes) || box_has_grid(boxes)
+}
+
+/// Whether a box tree holds a `GridBox` — the rows of a matrix or a table.
+fn box_has_grid(boxes: &Expr) -> bool {
+  match boxes {
+    Expr::FunctionCall { name, args } => {
+      name == "GridBox" || args.iter().any(box_has_grid)
+    }
+    Expr::List(items) => items.iter().any(box_has_grid),
+    _ => false,
+  }
 }
 
 /// Whether a box tree holds an over- or underscript that has to be stacked
@@ -81543,10 +81594,11 @@ fn contains_stacked_box(boxes: &Expr) -> bool {
   }
 }
 
-/// Whether `expr` holds a `TraditionalForm[…]` whose typesetting stacks
-/// (a fraction, a radical, an over/under script), so a text rendering of
-/// the label would flatten it.
-fn holds_stacked_traditional_form(expr: &Expr) -> bool {
+/// Whether `expr` holds a `TraditionalForm[…]` that one line of text cannot
+/// write: its typesetting stacks (a fraction, a radical, an over/under
+/// script), or it raises an exponent inside an operator the text writes as
+/// source (`r^a \[CenterDot] r^b`), which spells the power with a caret.
+fn holds_two_dimensional_traditional_form(expr: &Expr) -> bool {
   match expr {
     Expr::FunctionCall { name, args }
       if name == "TraditionalForm" && args.len() == 1 =>
@@ -81555,7 +81607,8 @@ fn holds_stacked_traditional_form(expr: &Expr) -> bool {
         &crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
           &args[0],
         ),
-      )
+      ) || flatten_label_runs(&manipulate_label_runs(expr, false))
+        .contains('^')
     }
     // Held code and dynamic content are not typeset formulas.
     Expr::FunctionCall { name, .. }
@@ -81564,9 +81617,9 @@ fn holds_stacked_traditional_form(expr: &Expr) -> bool {
       false
     }
     Expr::FunctionCall { args, .. } => {
-      args.iter().any(holds_stacked_traditional_form)
+      args.iter().any(holds_two_dimensional_traditional_form)
     }
-    Expr::List(items) => items.iter().any(holds_stacked_traditional_form),
+    Expr::List(items) => items.iter().any(holds_two_dimensional_traditional_form),
     _ => false,
   }
 }
@@ -81965,12 +82018,13 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     // Nor one setting a `TraditionalForm` formula that stacks (`Row[{
     // TraditionalForm[1/n], "  "}]`): the FrontEnd shows the stacked
     // fraction or radical, as it does for a bare `TraditionalForm` choice,
-    // where text would flatten it to `n⁻¹`.
+    // where text would flatten it to `n⁻¹`. The same goes for one raising an
+    // exponent that text can only spell with a caret (`e^(a + b)`).
     Expr::FunctionCall { name, .. } if is_text_layout_head(name) => {
       if label_typesets_matrix(label) {
         Some(crate::evaluator::expr_to_svg(label))
           .filter(|svg| svg.starts_with("<svg"))
-      } else if holds_stacked_traditional_form(label) {
+      } else if holds_two_dimensional_traditional_form(label) {
         form_box_svg(label)
       } else if flatten_label_runs(&manipulate_label_runs(label, false))
         .trim()
@@ -90858,6 +90912,34 @@ mod manipulate_traditional_form_choice_svg_tests {
       }
       other => panic!("expected a discrete control, got {other:?}"),
     }
+  }
+
+  /// A `Row` of words around a `TraditionalForm[…]` formula whose powers
+  /// text could only spell with carets (`r^a · r^b = r^(a + b)`) is typeset
+  /// with the exponents raised; a formula one line of text writes faithfully
+  /// stays text.
+  #[test]
+  fn row_labels_with_caret_powers_render_as_svg_icons() {
+    let ManipulateControl::Discrete {
+      value_labels,
+      value_label_svgs,
+      ..
+    } = discrete_control(
+      "Manipulate[g, {{g, 1}, \
+       {1 -> Row[{TraditionalForm[HoldForm[CenterDot[r^a, r^b] = r^(a + b)]], \" (chart)\"}], \
+        2 -> Row[{TraditionalForm[HoldForm[m + n]], \" (chart)\"}]}}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    let svg = value_label_svgs[0]
+      .as_deref()
+      .unwrap_or_else(|| panic!("label must typeset: {value_labels:?}"));
+    assert!(svg.starts_with("<svg"), "{svg}");
+    assert!(!svg.contains('^'), "the exponent must be raised: {svg}");
+    assert!(svg.contains("(chart)"), "the words stay beside it: {svg}");
+    assert!(value_label_svgs[1].is_none(), "{value_label_svgs:?}");
+    assert_eq!(value_labels[1], "m + n (chart)");
   }
 
   /// A `TraditionalForm[…]` choice wrapped in `Pane[…, size, …]` (to give
