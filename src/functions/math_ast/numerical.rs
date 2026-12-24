@@ -7715,6 +7715,15 @@ crate::syntax::MessagePiece::Text(" should be a length-2 list.".to_string()),
     return Ok(unevaluated(func_name, args));
   }
 
+  // Arbitrary-precision numbers are transformed at their precision.
+  if let Ok((param_a, param_b)) = parse_fourier_parameters(&args[1..])
+    && let Some(result) = super::fourier_bigfloat::fourier_bigfloat(
+      &args[0], param_a, param_b, inverse,
+    )
+  {
+    return Ok(result);
+  }
+
   // Rectangular arrays of rank >= 2 are transformed along every axis.
   if matches!(items[0], Expr::List(_)) {
     return fourier_array_impl(func_name, args, inverse);

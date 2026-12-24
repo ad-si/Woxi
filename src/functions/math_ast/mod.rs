@@ -35,6 +35,7 @@ mod elliptic;
 mod elliptic_bigfloat;
 pub(crate) mod extended_distributions;
 mod find_distribution_parameters;
+mod fourier_bigfloat;
 pub(crate) mod gamma;
 mod hypergeometric;
 pub(crate) mod hypergeometric_bigfloat;

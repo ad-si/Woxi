@@ -2027,6 +2027,51 @@ mod eigenvalues {
   use super::*;
   use crate::interpreter_tests::case_helpers::assert_case;
 
+  // A real symmetric arbitrary-precision matrix has an eigensystem of its
+  // precision, with the order and signs of the machine eigensystem.
+  #[test]
+  fn arbitrary_precision_symmetric_eigensystem() {
+    assert_eq!(
+      interpret("Eigenvalues[{{-1.`20, -6.`20}, {-6.`20, -1.`20}}]").unwrap(),
+      "{-7.`20., 5.`20.}"
+    );
+    assert_eq!(
+      interpret(
+        "m = N[{{2, 1, 0}, {1, 3, 1}, {0, 1, 4}}, 30]; {vals, vecs} = Eigensystem[m]; \
+         {Union[Precision /@ Flatten[{vals, vecs}]], \
+          Max[Abs[vals - {3 + Sqrt[3], 3, 3 - Sqrt[3]}]] < 10^-29, \
+          Max[Abs[Flatten[m . Transpose[vecs] - Transpose[vecs] . DiagonalMatrix[vals]]]] < 10^-28, \
+          Sign[vecs] == Sign[Chop[Eigenvectors[N[m]]]]}"
+      )
+      .unwrap(),
+      "{{30.}, True, True, True}"
+    );
+  }
+
+  #[test]
+  fn arbitrary_precision_degenerate_eigenspace() {
+    // A repeated eigenvalue keeps the machine basis of its eigenspace, made
+    // orthonormal at the precision of the matrix.
+    assert_eq!(
+      interpret(
+        "m = {{-1.`20, -3, -3}, {-3, -1.`20, -3}, {-3, -3, -1.`20}}; \
+         {vals, vecs} = Eigensystem[m]; \
+         {vals, Max[Abs[Flatten[vecs . Transpose[vecs] - IdentityMatrix[3]]]] < 10^-19, \
+          Max[Abs[Flatten[vecs - Eigenvectors[N[m]]]]] < 10^-15, vecs[[2, 3]] == 0}"
+      )
+      .unwrap(),
+      "{{-7.`20., 2.`20., 2.`20.}, True, True, True}"
+    );
+  }
+
+  #[test]
+  fn arbitrary_precision_1x1_eigenvector() {
+    assert_eq!(
+      interpret("Eigensystem[{{-7.`20}}]").unwrap(),
+      "{{-7.`20.}, {{1.`20.}}}"
+    );
+  }
+
   // A real machine matrix lists a conjugate pair upper half first.
   #[test]
   fn machine_conjugate_pair_order() {
@@ -2648,10 +2693,15 @@ mod eigenvalues {
     )
     .unwrap();
     assert!(!result.contains("Eigenvalues"), "{result}");
+    // A symmetric matrix keeps the precision of its entries.
     let vals: Vec<f64> = result
       .trim_matches(|c| c == '{' || c == '}')
       .split(", ")
-      .map(|s| s.parse::<f64>().unwrap())
+      .map(|s| {
+        let (digits, precision) = s.split_once('`').unwrap();
+        assert_eq!(precision, "6.", "{result}");
+        digits.parse::<f64>().unwrap()
+      })
       .collect();
     let expected =
       [2.8140592879545916, 0.13646374447733417, 0.04947696756807616];
