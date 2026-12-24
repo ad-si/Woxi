@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `ParametricPlot` and `PolarPlot` honor `PlotRangePadding`.
+- `NSolve` lists all solutions of one period for sums of sines and cosines
+    with different phases or frequencies
+    (`NSolve[Cos[t + 0.3] + Sin[2 t] == 0.5, t]`), where it used to list
+    whatever a numeric search found.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)

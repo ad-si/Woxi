@@ -1020,6 +1020,10 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(result) = try_nsolve_bracketed(args) {
       return Ok(result);
     }
+    if let Some(result) = super::nsolve_trig::nsolve_trig_sum(args) {
+      report_inverse_function_use();
+      return Ok(sort_nsolve_solutions(result));
+    }
     if let Some(result) = try_nsolve_numeric_search(args) {
       return Ok(sort_nsolve_solutions(result));
     }
@@ -1262,7 +1266,7 @@ fn numeric_complex_coefficients(
 /// when a term is not a number times a power of `var` or its degree is
 /// beyond [`super::simplify::MAX_DENSE_DEGREE`] (`x^(10^20)` has no dense
 /// coefficient list).
-fn dense_numeric_coefficients(
+pub(super) fn dense_numeric_coefficients(
   expanded: &Expr,
   var: &str,
 ) -> Option<Vec<(f64, f64)>> {
@@ -1297,7 +1301,7 @@ fn dense_real_coefficients(expanded: &Expr, var: &str) -> Option<Vec<f64>> {
     .collect()
 }
 
-fn complex_number_expr(re: f64, im: f64) -> Expr {
+pub(super) fn complex_number_expr(re: f64, im: f64) -> Expr {
   if im == 0.0 {
     Expr::Real(re)
   } else {
@@ -2148,7 +2152,9 @@ fn try_nsolve_complex_coefficients(
 /// All roots of a polynomial with complex coefficients (`coeffs[i]` is the
 /// `(re, im)` coefficient of x^i, degree >= 1), by Durand-Kerner iteration
 /// followed by a few Newton steps.
-fn durand_kerner_complex_roots(coeffs: &[(f64, f64)]) -> Vec<(f64, f64)> {
+pub(super) fn durand_kerner_complex_roots(
+  coeffs: &[(f64, f64)],
+) -> Vec<(f64, f64)> {
   let n = coeffs.len() - 1;
   let mul = |a: (f64, f64), b: (f64, f64)| {
     (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0)
@@ -18031,7 +18037,7 @@ fn evaluate_with_vars_localized(expr: &Expr, vars: &[&str]) -> Expr {
 
 /// Try to evaluate `expr` to a complex `(re, im)` pair using f64
 /// arithmetic. Returns None when the expression isn't fully numeric.
-fn try_extract_complex_f64(expr: &Expr) -> Option<(f64, f64)> {
+pub(super) fn try_extract_complex_f64(expr: &Expr) -> Option<(f64, f64)> {
   let n_result = n_ast(std::slice::from_ref(expr)).ok()?;
   expr_to_complex_f64(&n_result)
 }

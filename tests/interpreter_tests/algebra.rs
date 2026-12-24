@@ -27931,6 +27931,57 @@ mod solve_substitution_of_symbols {
   // (which name the solutions up to the period). The assertions that pin
   // Woxi's own list are skip-listed in the conformance check.
 
+  /// Regression: sums of waves with different phases or frequencies gave
+  /// whatever periods a numeric search happened to land in.
+  #[test]
+  fn nsolve_trig_sum_lists_one_period() {
+    let rounded = |equation: &str| {
+      interpret(&format!("Round[10^4 (t /. Quiet[NSolve[{equation}, t]])]"))
+        .unwrap()
+    };
+    assert_eq!(
+      rounded("2 Cos[2 (t + 0.3)] + Sin[2 (t - 1)] == 0.5"),
+      "{-30660, -11991, 756, 19424}"
+    );
+    assert_eq!(rounded("Cos[t + 0.3] + Sin[t] == 0.5"), "{-5006, 17714}");
+    // Cos[2 t] + Sin[t] == 1/2 is a quadratic in Sin[t].
+    assert_eq!(
+      rounded("Cos[2 t] + Sin[t] == 0.5"),
+      "{-28274, -3142, 9425, 21991}"
+    );
+    // Half angles have a period of 4 Pi.
+    assert_eq!(
+      rounded("Cos[t/2 + 0.1] - Sin[t/2] == 0."),
+      "{-48124, 14708}"
+    );
+  }
+
+  /// Every value listed solves the equation, complex ones included; over the
+  /// reals only the real ones are kept.
+  #[test]
+  fn nsolve_trig_sum_complex_and_real_solutions() {
+    let equation = "3 Cos[t + 0.2] + Sin[2 t - 0.4] == 3.1";
+    assert_eq!(
+      interpret(&format!(
+        "With[{{s = Quiet[NSolve[{equation}, t]]}}, {{Length[s], \
+         Max[Abs[3 Cos[t + 0.2] + Sin[2 t - 0.4] - 3.1 /. s]] < 10^-9, \
+         Count[t /. s, _Real]}}]"
+      ))
+      .unwrap(),
+      "{4, True, 0}"
+    );
+    assert_eq!(
+      interpret(&format!("Quiet[NSolve[{equation}, t, Reals]]")).unwrap(),
+      "{}"
+    );
+    // A double root is real and listed once.
+    assert_eq!(
+      interpret("Quiet[NSolve[Cos[t + 0.3] + Cos[t - 0.3] == 2. Cos[0.3], t]]")
+        .unwrap(),
+      "{{t -> 0.}}"
+    );
+  }
+
   #[test]
   fn nsolve_trig_system_in_two_angles() {
     // Polynomial in the cosines and sines of both unknowns.

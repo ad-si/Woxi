@@ -32,6 +32,7 @@ mod linear_programming;
 mod mfactor;
 mod minimal_polynomial;
 mod nonlinear_program;
+mod nsolve_trig;
 mod optimization_domain;
 mod poly_expand;
 mod polynomial_division;
