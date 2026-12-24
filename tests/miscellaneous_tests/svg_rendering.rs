@@ -2750,6 +2750,104 @@ mod tests {
       assert_eq!(graphics_fill(r#"ThemeColor["NoSuchName"]"#), "rgb(0,0,0)");
     }
 
+    /// The SVG of `code` drawn in dark mode, without its embedded font.
+    fn dark_svg(code: &str) -> String {
+      woxi::set_dark_mode(true);
+      let svg = woxi::interpret(&format!(r#"ExportString[{code}, "SVG"]"#));
+      woxi::set_dark_mode(false);
+      svg.expect("interpret should succeed")
+    }
+
+    const DARK_FOREGROUND: &str = "rgb(224,224,224)";
+
+    #[test]
+    fn undirected_primitives_take_the_theme_foreground() {
+      // Regression: uncolored lines and labels stayed black in dark mode,
+      // which left them invisible on Studio's dark page.
+      let code = r#"Graphics[{Line[{{0, 0}, {2, 1}}], Text["ab", {1, 0}]}]"#;
+      let svg = dark_svg(code);
+      assert!(
+        svg.contains(&format!("stroke=\"{DARK_FOREGROUND}\"")),
+        "{svg}"
+      );
+      assert!(
+        svg.contains(&format!("fill=\"{DARK_FOREGROUND}\"")),
+        "{svg}"
+      );
+      assert!(!svg.contains("rgb(0,0,0)"), "{svg}");
+
+      woxi::set_dark_mode(false);
+      let light =
+        woxi::interpret(&format!(r#"ExportString[{code}, "SVG"]"#)).unwrap();
+      assert!(light.contains("stroke=\"rgb(0,0,0)\""), "{light}");
+      assert!(!light.contains(DARK_FOREGROUND), "{light}");
+    }
+
+    #[test]
+    fn undirected_primitives_in_a_grid_take_the_theme_foreground() {
+      let svg = dark_svg(
+        "Grid[{{Graphics[Line[{{0, 0}, {1, 1}}]], \
+         Graphics[{Red, Line[{{0, 0}, {1, 1}}]}]}}]",
+      );
+      assert!(svg.contains(DARK_FOREGROUND), "{svg}");
+      assert!(svg.contains("rgb(255,0,0)"), "{svg}");
+      assert!(!svg.contains("rgb(0,0,0)"), "{svg}");
+    }
+
+    #[test]
+    fn explicit_black_stays_black_in_dark_mode() {
+      let svg = dark_svg("Graphics[{Black, Line[{{0, 0}, {1, 1}}]}]");
+      assert!(svg.contains("stroke=\"rgb(0,0,0)\""), "{svg}");
+    }
+
+    #[test]
+    fn undirected_primitives_stay_black_on_a_light_background() {
+      let svg = dark_svg(
+        "Graphics[{Line[{{0, 0}, {1, 1}}], \
+         Inset[Graphics[Circle[]], {0, 0}]}, \
+         Epilog -> Line[{{0, 1}, {1, 0}}], Background -> White]",
+      );
+      assert!(svg.contains("stroke=\"rgb(0,0,0)\""), "{svg}");
+      assert!(!svg.contains(DARK_FOREGROUND), "{svg}");
+
+      // The background only holds for the picture that sets it.
+      let next = dark_svg("Graphics[Line[{{0, 0}, {1, 1}}]]");
+      assert!(next.contains(DARK_FOREGROUND), "{next}");
+    }
+
+    #[test]
+    fn rasterized_graphics_are_drawn_for_white_paper_in_dark_mode() {
+      // A bitmap is always white behind the drawing, so an uncolored disk
+      // must stay black on it; the theme is back in force afterwards.
+      let code = "ImageData[Rasterize[Graphics[Disk[]], \
+                  ImageSize -> {20, 20}]][[10, 10]]";
+      woxi::set_dark_mode(false);
+      let light = woxi::interpret(code).unwrap();
+      woxi::set_dark_mode(true);
+      let dark = woxi::interpret(code).unwrap();
+      let still_dark = woxi::is_dark_mode();
+      woxi::set_dark_mode(false);
+      assert_eq!(dark, light);
+      assert_eq!(light, "{0., 0., 0.}");
+      assert!(still_dark);
+    }
+
+    #[test]
+    fn uncolored_label_on_a_light_panel_stays_black_in_dark_mode() {
+      for label in [
+        r#"Text["ab", {0, 0}, Background -> White]"#,
+        r#"Style[Text["ab", {0, 0}], Background -> White]"#,
+        r#"Text[Framed["ab", Background -> White], {0, 0}]"#,
+      ] {
+        let svg = dark_svg(&format!("Graphics[{{{label}}}]"));
+        assert!(!svg.contains(DARK_FOREGROUND), "{label}: {svg}");
+      }
+      let svg = dark_svg(
+        r#"Graphics[Text[Style["ab", Red], {0, 0}, Background -> White]]"#,
+      );
+      assert!(svg.contains("rgb(255,0,0)"), "{svg}");
+    }
+
     #[test]
     fn switched_colors_work_in_edge_form() {
       woxi::set_dark_mode(false);

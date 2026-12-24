@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- Uncolored graphics primitives and labels are drawn in a light color in
+    dark mode, where they used to be black on a dark page. Explicit colors
+    and pictures or labels with a light `Background` are unchanged. Woxi
+    Studio redraws interactive widgets when the theme is switched.
 - `BesselJ`, `BesselY`, `BesselI`, `BesselK`, `HankelH1`, `HankelH2` and
     their spherical variants evaluate for complex orders. They evaluate at
     arbitrary precision for complex orders and arguments, are accurate for

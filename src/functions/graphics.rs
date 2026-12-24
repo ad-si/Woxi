@@ -209,6 +209,13 @@ impl Color {
     }
   }
 
+  /// Whether a panel painted in this color is light enough to want black
+  /// text on it. `None` when it is too transparent to hide what is behind.
+  fn is_light_panel(self) -> Option<bool> {
+    (self.a >= 0.5)
+      .then_some(0.299 * self.r + 0.587 * self.g + 0.114 * self.b > 0.5)
+  }
+
   pub(crate) fn from_hue(h: f64, s: f64, b: f64) -> Self {
     // HSB to RGB conversion. The hue is cyclic, while saturation and
     // brightness outside `0..=1` are clipped to that range (so e.g.
@@ -239,6 +246,45 @@ const BLACK: Color = Color {
   b: 0.0,
   a: 1.0,
 };
+
+thread_local! {
+  /// Whether the picture being drawn paints its own `Background`, and if so
+  /// whether that is a light one. `None` leaves the host's page showing.
+  static CANVAS_IS_LIGHT: std::cell::Cell<Option<bool>> =
+    const { std::cell::Cell::new(None) };
+}
+
+/// Puts a picture's own `Background` in force for as long as it is alive, so
+/// that whatever is drawn on it — insets and labels included — takes a
+/// default color that reads against it.
+struct CanvasGuard(Option<bool>);
+
+impl CanvasGuard {
+  /// A picture without a visible background keeps the enclosing one.
+  fn enter(background: Option<Color>) -> Self {
+    let outer = CANVAS_IS_LIGHT.get();
+    if let Some(light) = background.and_then(Color::is_light_panel) {
+      CANVAS_IS_LIGHT.set(Some(light));
+    }
+    Self(outer)
+  }
+}
+
+impl Drop for CanvasGuard {
+  fn drop(&mut self) {
+    CANVAS_IS_LIGHT.set(self.0);
+  }
+}
+
+/// The color of a primitive no directive has colored: black, except on a
+/// dark page, where it is the theme's foreground — unless the picture paints
+/// a light `Background` of its own.
+fn undirected_color() -> Color {
+  if !crate::is_dark_mode() || CANVAS_IS_LIGHT.get() == Some(true) {
+    return BLACK;
+  }
+  parse_hex_color(theme().stroke_default).unwrap_or(BLACK)
+}
 
 /// The RGB color (each channel `0.0..=1.0`) of `Hue[h]` at full saturation
 /// and brightness — the same HSB→RGB conversion `Hue[…]` itself evaluates
@@ -376,8 +422,9 @@ struct StyleState {
   texture: Option<std::sync::Arc<TextureFill>>,
   color: Color,
   /// Whether a color directive has set `color`, as opposed to it still
-  /// being the default black. Primitives with a default color of their own
-  /// (the `MultivariateStatistics`` ellipsoid) only yield to an explicit one.
+  /// being the default one ([`undirected_color`]). Primitives with a default
+  /// color of their own (the `MultivariateStatistics`` ellipsoid) only yield
+  /// to an explicit one.
   color_set: bool,
   /// `FaceForm[…]` sets only this — the fill color of area primitives
   /// (Disk, Polygon, Rectangle, …) — leaving `color` (which Text, Line,
@@ -810,7 +857,7 @@ impl Default for StyleState {
   fn default() -> Self {
     Self {
       texture: None,
-      color: BLACK,
+      color: undirected_color(),
       color_set: false,
       face_color: None,
       face_opacity: None,
@@ -13266,6 +13313,37 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   // (an italic letter next to an upright bracket) leave the label's own
   // setting alone.
   apply_agreed_row_part_styles(content, &mut local_style);
+  // `Background -> color`, written either as a trailing option of the
+  // `Text` or as a directive of the `Style` it wraps.
+  let background_of = |opts: &[Expr]| {
+    option_value(opts, "Background").and_then(parse_background_color)
+  };
+  // A `Style` the label is written inside — around the `Text` or around its
+  // content — leaves its background in the style state, which is how
+  // `Style[Text[…], Background -> White]` keeps a distance label legible over
+  // the line it sits on.
+  let (frame_opts, frame_default_color) = match &inner_frame {
+    Some((opts, color)) => (&opts[..], *color),
+    None => (frame_opts, frame_default_color),
+  };
+  let background = background_of(frame_opts)
+    .or_else(|| background_of(&args[1..]))
+    .or(local_style.text_background);
+  // An uncolored label on a light panel of its own is black in every theme.
+  let on_light_panel = background.and_then(Color::is_light_panel) == Some(true);
+  let frame_default_color = if on_light_panel {
+    let undirected = undirected_color();
+    if local_style.color == undirected {
+      local_style.color = BLACK;
+    }
+    if frame_default_color == undirected {
+      BLACK
+    } else {
+      frame_default_color
+    }
+  } else {
+    frame_default_color
+  };
   // A string whose inline box notation stacks material (an arrow with its
   // rate above it, a fraction) cannot be set as one line of text: lay the
   // boxes out and embed the result centered on the anchor.
@@ -13417,22 +13495,6 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   let box_offset = explicit_direction.is_none() && rotation.is_some();
   let direction =
     explicit_direction.or_else(|| rotation.map(|a| (a.cos(), a.sin())));
-  // `Background -> color`, written either as a trailing option of the
-  // `Text` or as a directive of the `Style` it wraps.
-  let background_of = |opts: &[Expr]| {
-    option_value(opts, "Background").and_then(parse_background_color)
-  };
-  // A `Style` the label is written inside — around the `Text` or around its
-  // content — leaves its background in the style state, which is how
-  // `Style[Text[…], Background -> White]` keeps a distance label legible over
-  // the line it sits on.
-  let (frame_opts, frame_default_color) = match &inner_frame {
-    Some((opts, color)) => (&opts[..], *color),
-    None => (frame_opts, frame_default_color),
-  };
-  let background = background_of(frame_opts)
-    .or_else(|| background_of(&args[1..]))
-    .or(local_style.text_background);
   // Wolfram draws a `Framed` box with a thin border unless the label asks
   // for none; an explicit `FrameStyle -> color` recolors it.
   let is_framed = inner_frame.is_some()
@@ -23560,6 +23622,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg_width = ((svg_height as f64 / r).round() as u32).max(1);
     auto_width = false;
   }
+
+  let _canvas = CanvasGuard::enter(background);
 
   // Collect primitives. `DefaultBaseStyle` and then `BaseStyle` directives
   // are in force before any of the drawing's own. They act like a `Style`
