@@ -40622,7 +40622,6 @@ mod cylinder_sides_tests {
           }
         }
       }
-      out.sort();
       out
     };
     // A growing stack: each disk's top lies on the next, larger one.
