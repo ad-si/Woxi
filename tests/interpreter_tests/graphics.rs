@@ -29286,10 +29286,7 @@ mod plot3d {
         .find(|l| l.contains("stroke-dasharray"))
         .unwrap_or_else(|| panic!("no dashed line: {svg}"));
       assert!(line.contains("rgb(255,0,0)"), "{line}");
-      assert!(
-        line.contains("stroke-dasharray=\"40.00,40.00\""),
-        "{line}"
-      );
+      assert!(line.contains("stroke-dasharray=\"40.00,40.00\""), "{line}");
     }
 
     /// A y tick label whose Atkinson glyphs are wider than the Arial room
