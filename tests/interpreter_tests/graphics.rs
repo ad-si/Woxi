@@ -6905,17 +6905,24 @@ mod graphics {
     #[test]
     fn single_letter_italics_false_keeps_labels_upright() {
       let unit = "c (\\[Mu]g/\\!\\(\\*SuperscriptBox[\\(m\\), \\(3\\)]\\))";
-      let superscript =
-        "<tspan baseline-shift=\"super\" font-size=\"70%\">3</tspan>";
-      let upright = format!("c (μg/m{superscript})");
-      let italic =
-        format!("c (μg/<tspan font-style=\"italic\">m</tspan>{superscript})");
+      // The script of a 10-point axis label is held at 9 points (90 %), that
+      // of the 12-point title at 75 %.
+      let superscript = |size: &str| {
+        format!(
+          "<tspan baseline-shift=\"super\" font-size=\"{size}\">3</tspan>"
+        )
+      };
+      let upright = |size: &str| format!("c (μg/m{})", superscript(size));
+      let italic = format!(
+        "c (μg/<tspan font-style=\"italic\">m</tspan>{})",
+        superscript("90%")
+      );
 
       let styled = export_svg(&format!(
         "Plot[x, {{x, 0, 1}}, AxesLabel -> {{\"t\", \
          Style[\"{unit}\", SingleLetterItalics -> False]}}]"
       ));
-      assert!(styled.contains(&upright), "{styled}");
+      assert!(styled.contains(&upright("90%")), "{styled}");
 
       // Without the option the box code is set in italics as before.
       let plain = export_svg(&format!(
@@ -6928,7 +6935,10 @@ mod graphics {
          Style[\"{unit}\", Red, SingleLetterItalics -> False]]"
       ));
       assert!(
-        title.contains(&format!("fill=\"rgb(255,0,0)\">{upright}</text>")),
+        title.contains(&format!(
+          "fill=\"rgb(255,0,0)\">{}</text>",
+          upright("75%")
+        )),
         "{title}"
       );
 
@@ -6938,7 +6948,7 @@ mod graphics {
       );
       assert!(
         expr_title.contains(
-          ">x<tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan></text>"
+          ">x<tspan baseline-shift=\"super\" font-size=\"75%\">2</tspan></text>"
         ),
         "{expr_title}"
       );
@@ -8243,7 +8253,7 @@ mod graphics {
       assert!(!svg.contains("NumberForm"), "{svg}");
       assert!(
         svg.contains(
-          "-2.0000 × 10<tspan baseline-shift=\"super\" font-size=\"70%\">0</tspan>"
+          "-2.0000 × 10<tspan baseline-shift=\"super\" font-size=\"75%\">0</tspan>"
         ),
         "{svg}"
       );
@@ -13934,19 +13944,35 @@ mod plot3d {
     // label exactly like the held `n + 1`).
     #[test]
     fn subscript_axes_labels_typeset_their_parts_in_traditional_form() {
-      let expected = "<tspan font-style=\"italic\">x</tspan>\
-        <tspan baseline-shift=\"sub\" font-size=\"70%\">\
-        <tspan font-style=\"italic\">n</tspan> + 1</tspan>";
-      for code in [
-        "Graphics3D[Point[{0, 0, 0}], Axes -> True, \
-         AxesLabel -> {Subscript[x, n + 1], None, None}]",
-        "Plot[t, {t, 0, 1}, AxesLabel -> {Subscript[x, n + 1], None}]",
-        "Plot[t, {t, 0, 1}, Frame -> True, \
-         FrameLabel -> {Subscript[x, n + 1], None}]",
-        "ListPlot[{1, 2, 3}, PlotLabel -> Subscript[x, n + 1]]",
+      // The script is held at 9 points on a 2-D plot: 90 % of a 10-point
+      // axis or frame label, 75 % of the 12-point title.
+      for (code, size) in [
+        (
+          "Graphics3D[Point[{0, 0, 0}], Axes -> True, \
+           AxesLabel -> {Subscript[x, n + 1], None, None}]",
+          "70%",
+        ),
+        (
+          "Plot[t, {t, 0, 1}, AxesLabel -> {Subscript[x, n + 1], None}]",
+          "90%",
+        ),
+        (
+          "Plot[t, {t, 0, 1}, Frame -> True, \
+           FrameLabel -> {Subscript[x, n + 1], None}]",
+          "90%",
+        ),
+        (
+          "ListPlot[{1, 2, 3}, PlotLabel -> Subscript[x, n + 1]]",
+          "75%",
+        ),
       ] {
+        let expected = format!(
+          "<tspan font-style=\"italic\">x</tspan>\
+           <tspan baseline-shift=\"sub\" font-size=\"{size}\">\
+           <tspan font-style=\"italic\">n</tspan> + 1</tspan>"
+        );
         let svg = export_svg(code);
-        assert!(svg.contains(expected), "{code}: {svg}");
+        assert!(svg.contains(&expected), "{code}: {svg}");
         assert!(!svg.contains("1 + n"), "{code}: {svg}");
       }
       // So are an exponent and a bare sum.
@@ -13955,7 +13981,7 @@ mod plot3d {
       );
       assert!(
         svg.contains(
-          "<tspan baseline-shift=\"super\" font-size=\"70%\">\
+          "<tspan baseline-shift=\"super\" font-size=\"90%\">\
            <tspan font-style=\"italic\">n</tspan> + 1</tspan>"
         ),
         "{svg}"
@@ -25062,7 +25088,7 @@ mod plot3d {
         svg.contains(
           "<tspan font-style=\"italic\">α</tspan> = K(<tspan \
            font-style=\"italic\">p</tspan><tspan \
-           baseline-shift=\"sub\" font-size=\"70%\">0</tspan>) = 0.376953"
+           baseline-shift=\"sub\" font-size=\"75%\">0</tspan>) = 0.376953"
         ),
         "PlotLabel not typeset: {svg}"
       );
@@ -25401,7 +25427,7 @@ mod plot3d {
       assert!(
         svg.contains(
           "<tspan font-style=\"italic\">q</tspan><tspan baseline-shift=\"sub\" \
-           font-size=\"70%\"><tspan font-style=\"italic\">i</tspan></tspan>\
+           font-size=\"90%\"><tspan font-style=\"italic\">i</tspan></tspan>\
            (<tspan font-style=\"italic\">t</tspan>)</text>"
         ),
         "{svg}"
@@ -27297,19 +27323,35 @@ mod plot3d {
     fn subscripted_labels_set_single_letters_in_italics() {
       let italic =
         |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
-      let sub = |s: &str| {
-        format!("<tspan baseline-shift=\"sub\" font-size=\"70%\">{s}</tspan>")
+      // The script of a 10-point label is held at 9 points (90 %); one of
+      // a 14-point label keeps the 70 % step.
+      let sub = |s: &str, size: &str| {
+        format!(
+          "<tspan baseline-shift=\"sub\" font-size=\"{size}\">{s}</tspan>"
+        )
       };
-      let r_x = format!("{}{}", italic("R"), sub(&italic("x")));
-      for code in [
-        "Plot[s, {s, 0, 1}, AxesLabel -> {Subscript[R, x], None}]",
-        "Plot[s, {s, 0, 1}, Frame -> True, \
-         FrameLabel -> {Subscript[R, x], None}]",
-        "Plot[s, {s, 0, 1}, AxesLabel -> \
-         {Style[Row[{Subscript[R, x], \" (m)\"}], 14], None}]",
-        "Plot[s, {s, 0, 1}, Frame -> True, \
-         FrameLabel -> {Style[Row[{Subscript[R, x], \" (m)\"}], 14], None}]",
+      for (code, size) in [
+        (
+          "Plot[s, {s, 0, 1}, AxesLabel -> {Subscript[R, x], None}]",
+          "90%",
+        ),
+        (
+          "Plot[s, {s, 0, 1}, Frame -> True, \
+           FrameLabel -> {Subscript[R, x], None}]",
+          "90%",
+        ),
+        (
+          "Plot[s, {s, 0, 1}, AxesLabel -> \
+           {Style[Row[{Subscript[R, x], \" (m)\"}], 14], None}]",
+          "70%",
+        ),
+        (
+          "Plot[s, {s, 0, 1}, Frame -> True, \
+           FrameLabel -> {Style[Row[{Subscript[R, x], \" (m)\"}], 14], None}]",
+          "70%",
+        ),
       ] {
+        let r_x = format!("{}{}", italic("R"), sub(&italic("x"), size));
         let svg = export_svg(code);
         assert!(svg.contains(&r_x), "{code}: {svg}");
       }
@@ -27319,7 +27361,7 @@ mod plot3d {
          FrameLabel -> {Style[Row[{Subscript[R, AB], \" (m)\"}], 14], None}]",
       );
       assert!(
-        svg.contains(&format!("{}{} (m)", italic("R"), sub("AB"))),
+        svg.contains(&format!("{}{} (m)", italic("R"), sub("AB", "70%"))),
         "{svg}"
       );
       // An explicitly styled script base keeps its own styling.
@@ -27383,19 +27425,27 @@ mod plot3d {
     fn subscripted_symbol_labels_set_letters_in_italics() {
       let italic =
         |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
-      let sub = |s: &str| {
-        format!("<tspan baseline-shift=\"sub\" font-size=\"70%\">{s}</tspan>")
+      // Each script is held at 9 points: 90 % of the 10-point axis label,
+      // 75 % of the 12-point title.
+      let sub = |s: &str, size: &str| {
+        format!(
+          "<tspan baseline-shift=\"sub\" font-size=\"{size}\">{s}</tspan>"
+        )
       };
       let svg = export_svg(
         "Plot[s, {s, 0, 1}, AxesLabel -> {Subscript[u, peak], None}, \
          PlotLabel -> Subscript[W, total]]",
       );
       assert!(
-        svg.contains(&format!(">{}{}</text>", italic("u"), sub("peak"))),
+        svg.contains(&format!(">{}{}</text>", italic("u"), sub("peak", "90%"))),
         "{svg}"
       );
       assert!(
-        svg.contains(&format!(">{}{}</text>", italic("W"), sub("total"))),
+        svg.contains(&format!(
+          ">{}{}</text>",
+          italic("W"),
+          sub("total", "75%")
+        )),
         "{svg}"
       );
       // Plain symbols and applications in a plot title follow suit.
@@ -27408,7 +27458,10 @@ mod plot3d {
       // rendering.
       let svg =
         export_svg("Plot[s, {s, 0, 1}, PlotLabel -> Subscript[\"c\", \"A\"]]");
-      assert!(svg.contains(&format!(">c{}</text>", sub("A"))), "{svg}");
+      assert!(
+        svg.contains(&format!(">c{}</text>", sub("A", "75%"))),
+        "{svg}"
+      );
       let svg = export_svg(
         "Plot[s, {s, 0, 1}, PlotLabel -> Subscript[Style[\"c\", Red], A]]",
       );
@@ -28899,7 +28952,7 @@ mod plot3d {
         (
           "Re[ArcCos[x + I y]]",
           format!(
-            "Re(cos<tspan baseline-shift=\"super\" font-size=\"70%\">-1</tspan>({}",
+            "Re(cos<tspan baseline-shift=\"super\" font-size=\"75%\">-1</tspan>({}",
             italic("x")
           ),
         ),
@@ -29110,7 +29163,7 @@ mod plot3d {
         <tspan baseline-shift=\"sub\" font-size=\"70%\">r</tspan>";
       assert!(svg.contains(legend), "legend keeps italic base + subscript");
       let label = "<tspan font-style=\"italic\">Q</tspan>\
-        <tspan baseline-shift=\"sub\" font-size=\"70%\">c</tspan> (kJ/h)";
+        <tspan baseline-shift=\"sub\" font-size=\"90%\">c</tspan> (kJ/h)";
       assert!(
         svg.contains(label),
         "frame label keeps italic base + subscript"
@@ -29486,7 +29539,7 @@ mod plot3d {
       );
       assert!(
         svg.contains(
-          "P<tspan baseline-shift=\"sub\" font-size=\"70%\">inj</tspan>(t)</text>"
+          "P<tspan baseline-shift=\"sub\" font-size=\"90%\">inj</tspan>(t)</text>"
         ),
         "the subscript letters must be lowered: {svg}"
       );
@@ -29506,7 +29559,7 @@ mod plot3d {
       assert!(
         svg.contains(
           "<tspan font-style=\"italic\">P</tspan><tspan baseline-shift=\"sub\" \
-           font-size=\"70%\"><tspan font-style=\"italic\">B</tspan>, \
+           font-size=\"90%\"><tspan font-style=\"italic\">B</tspan>, \
            <tspan font-style=\"italic\">D</tspan></tspan>\
            (<tspan font-style=\"italic\">t</tspan>)</text>"
         ),
@@ -29519,7 +29572,7 @@ mod plot3d {
       assert!(
         svg.contains(
           "<tspan font-style=\"italic\">x</tspan><tspan baseline-shift=\"sub\" \
-           font-size=\"70%\">1, 2</tspan></text>"
+           font-size=\"90%\">1, 2</tspan></text>"
         ),
         "several subscripts read comma-separated: {svg}"
       );
@@ -38466,7 +38519,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
       assert!(
         svg.contains(
-          "<tspan font-style=\"italic\">π</tspan><tspan baseline-shift=\"super\" font-size=\"70%\">-</tspan>"
+          "<tspan font-style=\"italic\">π</tspan><tspan baseline-shift=\"super\" font-size=\"75%\">-</tspan>"
         ),
         "PlotLabel superscript not rendered: {svg}"
       );
@@ -38762,7 +38815,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
       assert!(
         svg.contains(
-          "<tspan font-style=\"italic\">π</tspan><tspan baseline-shift=\"super\" font-size=\"70%\">-</tspan>"
+          "<tspan font-style=\"italic\">π</tspan><tspan baseline-shift=\"super\" font-size=\"75%\">-</tspan>"
         ),
         "PlotLabel superscript not rendered: {svg}"
       );
@@ -48310,7 +48363,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(
         boxed.ends_with(
           "<tspan font-style=\"italic\">q</tspan><tspan \
-           baseline-shift=\"sub\" font-size=\"70%\">1</tspan>"
+           baseline-shift=\"sub\" font-size=\"75%\">1</tspan>"
         ),
         "{boxed}"
       );
@@ -48830,8 +48883,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
       for part in [
         "<tspan font-style=\"italic\">Y</tspan>",
-        "baseline-shift=\"sub\" font-size=\"70%\">3</tspan>",
-        "baseline-shift=\"super\" font-size=\"70%\">-1</tspan>",
+        "baseline-shift=\"sub\" font-size=\"75%\">3</tspan>",
+        "baseline-shift=\"super\" font-size=\"75%\">-1</tspan>",
         "</tspan>(<tspan font-style=\"italic\">θ</tspan>, \
          <tspan font-style=\"italic\">ϕ</tspan>)",
       ] {
@@ -80384,7 +80437,7 @@ mod demonstration_plot_layout {
     );
     assert!(
       svg.contains(&format!(
-        ">{y}<tspan baseline-shift=\"super\" font-size=\"70%\">\u{2032}</tspan>{of_t}"
+        ">{y}<tspan baseline-shift=\"super\" font-size=\"90%\">\u{2032}</tspan>{of_t}"
       )),
       "the left frame label needs its prime: {svg}"
     );
@@ -81740,13 +81793,16 @@ mod grid_text_in_graphics {
   /// arbitrary-precision real, rather than printed as the literal call.
   #[test]
   fn base_form_in_row_plot_label_shows_its_digits() {
-    for (item, digits, base) in [
-      ("BaseForm[255, 16]", "ff", "16"),
-      ("BaseForm[N[Pi, 15], 7]", "3.06636514320361341", "7"),
+    // The base is a script held at 9 points: 75 % of the 12-point title,
+    // and its full size once the long title is shrunk to 9 points to fit.
+    for (item, digits, base, size) in [
+      ("BaseForm[255, 16]", "ff", "16", "75%"),
+      ("BaseForm[N[Pi, 15], 7]", "3.06636514320361341", "7", "75%"),
       (
         "BaseForm[N[E, 20], 2]",
         "10.1011011111100001010100010110001010001010111011010010101001101011",
         "2",
+        "100%",
       ),
     ] {
       let svg = interpret(&format!(
@@ -81757,7 +81813,7 @@ mod grid_text_in_graphics {
       assert!(!svg.contains("BaseForm"), "{svg}");
       assert!(
         svg.contains(&format!(
-          "{digits}<tspan baseline-shift=\"sub\" font-size=\"70%\">{base}</tspan>"
+          "{digits}<tspan baseline-shift=\"sub\" font-size=\"{size}\">{base}</tspan>"
         )),
         "{svg}"
       );
@@ -82690,7 +82746,9 @@ fn string_form_label_with_linear_syntax_template_typesets_its_boxes() {
   // as the typeset formula with the slots filled. Regression: the template
   // was only escaped, so the label showed the raw `\!\(\*SuperscriptBox[`
   // markup.
-  for wrap in ["``", "Style[``, 14]"] {
+  // The script of the 12-point title is held at 9 points (75 %); one of a
+  // 14-point title keeps the 70 % step.
+  for (wrap, size) in [("``", "75%"), ("Style[``, 14]", "70%")] {
     let label = wrap.replace(
       "``",
       r#"StringForm["\!\(\*SuperscriptBox[\(z\), \(``\)]\) + ``", 3, y]"#,
@@ -82699,10 +82757,10 @@ fn string_form_label_with_linear_syntax_template_typesets_its_boxes() {
     assert!(!svg.contains("SuperscriptBox"), "{label}: {svg}");
     assert!(!svg.contains("``"), "{label}: {svg}");
     assert!(
-      svg.contains(
+      svg.contains(&format!(
         "<tspan font-style=\"italic\">z</tspan><tspan \
-         baseline-shift=\"super\" font-size=\"70%\">3</tspan> + y"
-      ),
+         baseline-shift=\"super\" font-size=\"{size}\">3</tspan> + y"
+      )),
       "{label}: {svg}"
     );
   }
@@ -88217,7 +88275,7 @@ mod generalized_bar_chart {
   #[test]
   fn label_draws_transpose_and_conjugate_as_postfix_marks() {
     let mark = |m: &str| {
-      format!("<tspan baseline-shift=\"super\" font-size=\"70%\">{m}</tspan>")
+      format!("<tspan baseline-shift=\"super\" font-size=\"75%\">{m}</tspan>")
     };
     // The title is set in `TraditionalForm`: the function is applied in
     // round brackets and one-letter symbols are italic.
@@ -97967,7 +98025,7 @@ fn frame_label_arithmetic_with_letter_subscripts() {
   );
   let it = |v: &str| format!("<tspan font-style=\"italic\">{v}</tspan>");
   let sub = format!(
-    "<tspan baseline-shift=\"sub\" font-size=\"70%\">{}</tspan>",
+    "<tspan baseline-shift=\"sub\" font-size=\"90%\">{}</tspan>",
     it("σ")
   );
   assert!(
@@ -101059,7 +101117,7 @@ fn plot_label_strings_italicize_single_letter_box_symbols() {
   assert!(
     svg.contains(
       "<tspan font-style=\"italic\">y</tspan>\
-       <tspan baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
+       <tspan baseline-shift=\"sub\" font-size=\"90%\">max</tspan>"
     ),
     "{svg}"
   );
@@ -101086,7 +101144,7 @@ fn plot_label_box_string_literal_stays_upright() {
     assert!(
       svg.contains(&format!(
         "<tspan font-style=\"italic\">T</tspan>\
-         <tspan baseline-shift=\"sub\" font-size=\"70%\">{markup}</tspan>"
+         <tspan baseline-shift=\"sub\" font-size=\"90%\">{markup}</tspan>"
       )),
       "{script}: {svg}"
     );
@@ -101101,7 +101159,7 @@ fn plot_label_box_string_literal_stays_upright() {
 #[test]
 fn graphics_label_box_code_sets_single_letters_italic() {
   let italic = "<tspan font-style=\"italic\">V</tspan>\
-     <tspan baseline-shift=\"sub\" font-size=\"70%\">\
+     <tspan baseline-shift=\"sub\" font-size=\"90%\">\
      <tspan font-style=\"italic\">I</tspan></tspan> /mL";
   let label = r#""\!\(\*SubscriptBox[\(V\), \(I\)]\) /mL""#;
   for code in [
@@ -101591,10 +101649,11 @@ mod traditional_form_plot_labels {
     export_svg(&format!("Plot[x, {{x, 0, 1}}, PlotLabel -> {label}]"))
   }
 
-  fn indexed(letter: &str) -> String {
+  /// `letter` subscripted by an italic n, the script at `size` of its base.
+  fn indexed(letter: &str, size: &str) -> String {
     format!(
       "<tspan font-style=\"italic\">{letter}</tspan><tspan \
-       baseline-shift=\"sub\" font-size=\"70%\">{ITALIC_N}</tspan>"
+       baseline-shift=\"sub\" font-size=\"{size}\">{ITALIC_N}</tspan>"
     )
   }
 
@@ -101617,22 +101676,28 @@ mod traditional_form_plot_labels {
   /// written.
   #[test]
   fn graphics_row_title_typesets_its_items() {
-    for (item, shown) in [
-      ("Log[n]", format!("log({ITALIC_N})")),
-      ("Prime[n]", indexed("p")),
-      ("Fibonacci[n]", indexed("F")),
-      ("n!", format!("{ITALIC_N}!")),
-      (
-        "2^n",
+    // A script of the 12-point title is held at 9 points (75 %); one of a
+    // 16-point title keeps the 70 % step.
+    let items: [(&str, fn(&str) -> String); 5] = [
+      ("Log[n]", |_| format!("log({ITALIC_N})")),
+      ("Prime[n]", |size| indexed("p", size)),
+      ("Fibonacci[n]", |size| indexed("F", size)),
+      ("n!", |_| format!("{ITALIC_N}!")),
+      ("2^n", |size| {
         format!(
-          "2<tspan baseline-shift=\"super\" font-size=\"70%\">{ITALIC_N}</tspan>"
+          "2<tspan baseline-shift=\"super\" font-size=\"{size}\">{ITALIC_N}</tspan>"
+        )
+      }),
+    ];
+    for (item, shown_at) in items {
+      for (label, size) in [
+        (format!("Row[{{{item}, \"  (base \", 13, \")\"}}]"), "75%"),
+        (
+          format!("Style[Row[{{{item}, \"  (base \", 13, \")\"}}], 16]"),
+          "70%",
         ),
-      ),
-    ] {
-      for label in [
-        format!("Row[{{{item}, \"  (base \", 13, \")\"}}]"),
-        format!("Style[Row[{{{item}, \"  (base \", 13, \")\"}}], 16]"),
       ] {
+        let shown = shown_at(size);
         let svg = graphics_label(&label);
         assert!(
           svg.contains(&format!("{shown}  (base 13)")),
@@ -101651,10 +101716,10 @@ mod traditional_form_plot_labels {
   fn lone_title_uses_the_notation_of_its_head() {
     for label_of in [graphics_label as fn(&str) -> String, plot_label] {
       for (label, shown) in [
-        ("Prime[n]", indexed("p")),
-        ("Fibonacci[n]", indexed("F")),
-        ("Style[Prime[n], 16]", indexed("p")),
-        ("Style[Fibonacci[n], 16]", indexed("F")),
+        ("Prime[n]", indexed("p", "75%")),
+        ("Fibonacci[n]", indexed("F", "75%")),
+        ("Style[Prime[n], 16]", indexed("p", "70%")),
+        ("Style[Fibonacci[n], 16]", indexed("F", "70%")),
         (
           "Floor[x]",
           "⌊<tspan font-style=\"italic\">x</tspan>⌋".to_string(),
@@ -101662,7 +101727,7 @@ mod traditional_form_plot_labels {
         (
           "BesselJ[2, x]",
           "<tspan font-style=\"italic\">J</tspan><tspan \
-           baseline-shift=\"sub\" font-size=\"70%\">2</tspan>(<tspan \
+           baseline-shift=\"sub\" font-size=\"75%\">2</tspan>(<tspan \
            font-style=\"italic\">x</tspan>)"
             .to_string(),
         ),
@@ -101687,7 +101752,7 @@ mod traditional_form_plot_labels {
       assert!(
         svg.contains(
           "E = -2.0000 × 10<tspan baseline-shift=\"super\" \
-           font-size=\"70%\">0</tspan>"
+           font-size=\"75%\">0</tspan>"
         ),
         "{svg}"
       );
@@ -101704,8 +101769,8 @@ mod traditional_form_plot_labels {
       "Plot[x, {x, 0, 1}, Frame -> True, \
        FrameLabel -> {Prime[n], Fibonacci[n]}]",
     );
-    assert!(svg.contains(&indexed("p")), "{svg}");
-    assert!(svg.contains(&indexed("F")), "{svg}");
+    assert!(svg.contains(&indexed("p", "90%")), "{svg}");
+    assert!(svg.contains(&indexed("F", "90%")), "{svg}");
     assert!(!svg.contains("Prime("), "{svg}");
   }
 
@@ -103066,7 +103131,7 @@ fn plot_label_negates_a_product_led_by_a_sum_as_a_whole() {
   assert!(svg.contains(&format!("y = -(({x} - 4)")), "{svg}");
   assert!(
     svg.contains(&format!(
-      "{x} - 1)<tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan>)<"
+      "{x} - 1)<tspan baseline-shift=\"super\" font-size=\"75%\">2</tspan>)<"
     )),
     "{svg}"
   );
@@ -104562,5 +104627,81 @@ mod tables_inside_brackets_and_stirling_numbers {
     );
     let texts = drawn_texts(&svg);
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
+  }
+}
+
+mod label_script_min_size {
+  use super::*;
+
+  /// The scripts of a plot's `PlotLabel` and `FrameLabel` stop shrinking at
+  /// the minimum script size of 9 points: a script of the 12-point title is
+  /// set at 75 %, one of the 10-point frame label at 90 %, and a script of
+  /// either script stays at 9 points, instead of each level shrinking to
+  /// 70 % of the one around it.
+  #[test]
+  fn plot_label_scripts_are_held_at_the_minimum() {
+    for plot in [
+      "Plot[x, {x, 0, 1}, Frame -> True",
+      "ListPlot[{{0, 1}, {1, 2}}, Frame -> True",
+    ] {
+      let svg = export_svg(&format!(
+        "{plot}, PlotLabel -> Superscript[\"e\", Superscript[\"t\", \
+         Subscript[\"m\", \"1\"]]], FrameLabel -> {{Subscript[\"x\", \
+         Subscript[\"a\", \"b\"]], \"y\"}}]"
+      ));
+      assert!(
+        svg.contains(
+          "e<tspan baseline-shift=\"super\" font-size=\"75%\">t<tspan \
+           baseline-shift=\"super\" font-size=\"100%\">m<tspan \
+           baseline-shift=\"sub\" font-size=\"100%\">1</tspan>"
+        ),
+        "{plot}: {svg}"
+      );
+      assert!(
+        svg.contains(
+          "x<tspan baseline-shift=\"sub\" font-size=\"90%\">a<tspan \
+           baseline-shift=\"sub\" font-size=\"100%\">b</tspan>"
+        ),
+        "{plot}: {svg}"
+      );
+      assert!(!svg.contains("font-size=\"70%\""), "{plot}: {svg}");
+    }
+  }
+
+  /// The same holds for the labels of a plain `Graphics`.
+  #[test]
+  fn graphics_label_scripts_are_held_at_the_minimum() {
+    let svg = export_svg(
+      "Graphics[Circle[], Frame -> True, PlotLabel -> \
+       Superscript[\"e\", Superscript[\"t\", \"m\"]], \
+       FrameLabel -> {Subscript[\"x\", Subscript[\"a\", \"b\"]]}]",
+    );
+    assert!(
+      svg.contains(
+        "e<tspan baseline-shift=\"super\" font-size=\"75%\">t<tspan \
+         baseline-shift=\"super\" font-size=\"100%\">m</tspan>"
+      ),
+      "{svg}"
+    );
+    assert!(
+      svg.contains(
+        "x<tspan baseline-shift=\"sub\" font-size=\"90%\">a<tspan \
+         baseline-shift=\"sub\" font-size=\"100%\">b</tspan>"
+      ),
+      "{svg}"
+    );
+  }
+
+  /// A label large enough for 70 % to clear the minimum keeps its scripts
+  /// at 70 % of their base.
+  #[test]
+  fn large_label_scripts_keep_seventy_percent() {
+    let svg = export_svg(
+      "Plot[x, {x, 0, 1}, PlotLabel -> Style[Superscript[\"e\", \"t\"], 20]]",
+    );
+    assert!(
+      svg.contains("e<tspan baseline-shift=\"super\" font-size=\"70%\">t"),
+      "{svg}"
+    );
   }
 }

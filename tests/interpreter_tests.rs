@@ -8401,7 +8401,7 @@ font-size=\"90%\">i</tspan>"
     assert!(
       svg.contains(
         "<tspan font-style=\"italic\">x</tspan><tspan baseline-shift=\"sub\" \
-         font-size=\"70%\"><tspan font-style=\"italic\">n</tspan></tspan></text>"
+         font-size=\"90%\"><tspan font-style=\"italic\">n</tspan></tspan></text>"
       ),
       "subscript letter not typeset: {svg}"
     );
@@ -8413,7 +8413,7 @@ font-size=\"90%\">i</tspan>"
     assert!(
       svg.contains(
         "<tspan font-style=\"italic\">y</tspan><tspan baseline-shift=\"super\" \
-         font-size=\"70%\"><tspan font-style=\"italic\">k</tspan></tspan></text>"
+         font-size=\"90%\"><tspan font-style=\"italic\">k</tspan></tspan></text>"
       ),
       "superscript letter not typeset: {svg}"
     );
@@ -8457,7 +8457,7 @@ font-size=\"90%\">i</tspan>"
     assert!(
       svg.contains(
         "<tspan font-style=\"italic\">x</tspan>\
-         <tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan></text>"
+         <tspan baseline-shift=\"super\" font-size=\"90%\">2</tspan></text>"
       ),
       "a bare Power FrameLabel entry must render as a superscript, \
        not vanish: {svg}"
@@ -8476,7 +8476,7 @@ font-size=\"90%\">i</tspan>"
     assert!(
       svg2.contains(
         "H(<tspan font-style=\"italic\">e</tspan><tspan \
-         baseline-shift=\"super\" font-size=\"70%\"><tspan \
+         baseline-shift=\"super\" font-size=\"90%\"><tspan \
          font-style=\"italic\">i</tspan>t</tspan>)"
       ),
       "a Power nested in a Row must render alongside the row's other text, \

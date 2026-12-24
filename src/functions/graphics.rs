@@ -7079,10 +7079,12 @@ const SCRIPT_SCALE: f64 = 0.7;
 /// size.
 const SCRIPT_MIN_SIZE: f64 = 9.0;
 
-/// The size a script of text at `font_size` points is set at:
-/// [`SCRIPT_SCALE`] of it, but not below [`SCRIPT_MIN_SIZE`].
-fn floored_script_size(font_size: f64) -> f64 {
-  (font_size * SCRIPT_SCALE).max(SCRIPT_MIN_SIZE.min(font_size))
+/// The size a script of text at `font_size` is set at: [`SCRIPT_SCALE`] of
+/// it, but not below [`SCRIPT_MIN_SIZE`] points. `unit` is the length of a
+/// point in the units `font_size` is given in (1 for points, the render
+/// scale for a plot drawn at a finer resolution).
+fn floored_script_size(font_size: f64, unit: f64) -> f64 {
+  (font_size * SCRIPT_SCALE).max((SCRIPT_MIN_SIZE * unit).min(font_size))
 }
 
 /// Hold the scripts of `<text>` markup to [`SCRIPT_MIN_SIZE`]: every
@@ -7091,8 +7093,13 @@ fn floored_script_size(font_size: f64) -> f64 {
 /// instead. The size around a script is read from the enclosing `<text>`
 /// and `<tspan>` elements; `font_size` is the size of markup that starts
 /// outside any `<text>`. Markup whose scripts are large enough comes back
-/// unchanged.
-fn floor_script_sizes(markup: &str, font_size: Option<f64>) -> String {
+/// unchanged. `unit` is the length of a point in the markup's font-size
+/// units (see [`floored_script_size`]).
+pub(crate) fn floor_script_sizes(
+  markup: &str,
+  font_size: Option<f64>,
+  unit: f64,
+) -> String {
   const SCRIPT_SIZE_ATTR: &str = "font-size=\"70%\"";
   if !markup.contains(SCRIPT_SIZE_ATTR) {
     return markup.to_string();
@@ -7137,7 +7144,7 @@ fn floor_script_sizes(markup: &str, font_size: Option<f64>) -> String {
           if let Some(size) = around
             && tag.contains(SCRIPT_SIZE_ATTR)
           {
-            let floored = floored_script_size(size);
+            let floored = floored_script_size(size, unit);
             if floored > size * SCRIPT_SCALE + 1e-9 {
               inside = Some(floored);
               let percent = format!("{:.2}", floored / size * 100.0);
@@ -22278,7 +22285,7 @@ fn render_primitive_smoothing_as_given(
       }
       // The front end never sets a script below its minimum script size.
       if out[text_start..].contains("font-size=\"70%\"") {
-        let floored = floor_script_sizes(&out[text_start..], None);
+        let floored = floor_script_sizes(&out[text_start..], None, 1.0);
         out.truncate(text_start);
         out.push_str(&floored);
       }
@@ -24731,6 +24738,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map_or_else(|| theme().tick_label_fill.to_string(), Color::to_svg_rgb)
   });
 
+  // The labels drawn from here on hold their scripts to the minimum
+  // script size, like a graphics `Text`.
+  let labels_start = svg.len();
   // PlotLabel: centered above the drawing area, in the reserved strip. It
   // arrives already typeset as SVG markup (sub/superscript tspans included).
   if let (Some(_), Some((picture, w, h))) = (&plot_label, &plot_label_picture) {
@@ -25230,6 +25240,12 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::functions::plot::join_label_lines(&text_label_lines(right), rx, pitch_of(right)),
       ));
     }
+  }
+
+  if svg[labels_start..].contains("font-size=\"70%\"") {
+    let floored = floor_script_sizes(&svg[labels_start..], None, 1.0);
+    svg.truncate(labels_start);
+    svg.push_str(&floored);
   }
 
   if has_margin {
@@ -92934,7 +92950,7 @@ mod script_min_size_tests {
     for (size, percent) in [(10.0, "90"), (12.0, "75"), (11.0, "81.82")] {
       let markup = format!("F{SCRIPT}g</tspan>");
       assert_eq!(
-        floor_script_sizes(&markup, Some(size)),
+        floor_script_sizes(&markup, Some(size), 1.0),
         format!(
           "F<tspan baseline-shift=\"sub\" font-size=\"{percent}%\">g</tspan>"
         ),
@@ -92943,10 +92959,13 @@ mod script_min_size_tests {
     }
     for size in [13.0, 14.0, 20.0] {
       let markup = format!("F{SCRIPT}g</tspan>");
-      assert_eq!(floor_script_sizes(&markup, Some(size)), markup);
+      assert_eq!(floor_script_sizes(&markup, Some(size), 1.0), markup);
     }
-    assert_eq!(floored_script_size(10.0), 9.0);
-    assert_eq!(floored_script_size(20.0), 14.0);
+    assert_eq!(floored_script_size(10.0, 1.0), 9.0);
+    assert_eq!(floored_script_size(20.0, 1.0), 14.0);
+    // In render units ten times finer than points.
+    assert_eq!(floored_script_size(100.0, 10.0), 90.0);
+    assert_eq!(floored_script_size(200.0, 10.0), 140.0);
   }
 
   /// Text below the minimum keeps its scripts at its own size, and a
@@ -92955,13 +92974,13 @@ mod script_min_size_tests {
   fn nested_and_tiny_scripts_stop_shrinking() {
     let markup = format!("a{SCRIPT}b{SCRIPT}c</tspan></tspan>");
     assert_eq!(
-      floor_script_sizes(&markup, Some(6.0)),
+      floor_script_sizes(&markup, Some(6.0), 1.0),
       markup.replace("70%", "100%")
     );
     // 20 pt → 14 pt → 9.8 pt → held at 9 pt.
     let deep = format!("a{SCRIPT}b{SCRIPT}c{SCRIPT}d</tspan></tspan></tspan>");
     assert_eq!(
-      floor_script_sizes(&deep, Some(20.0)),
+      floor_script_sizes(&deep, Some(20.0), 1.0),
       format!(
         "a{SCRIPT}b{SCRIPT}c<tspan baseline-shift=\"sub\" \
          font-size=\"91.84%\">d</tspan></tspan></tspan>"
@@ -92980,7 +92999,7 @@ mod script_min_size_tests {
        <tspan font-size=\"1%\">e</tspan>\
        <tspan font-size=\"30\">f{SCRIPT}g</tspan></tspan>h{SCRIPT}i</tspan></text>"
     );
-    let floored = floor_script_sizes(&markup, None);
+    let floored = floor_script_sizes(&markup, None, 1.0);
     assert_eq!(floored.matches("font-size=\"70%\"").count(), 2, "{floored}");
     assert_eq!(floored.matches("font-size=\"90%\"").count(), 2, "{floored}");
     assert!(
@@ -92991,7 +93010,7 @@ mod script_min_size_tests {
     );
     assert!(floored.contains("<tspan font-size=\"1%\">e</tspan>"));
     let unknown = format!("x{SCRIPT}y</tspan>");
-    assert_eq!(floor_script_sizes(&unknown, None), unknown);
+    assert_eq!(floor_script_sizes(&unknown, None, 1.0), unknown);
   }
 }
 
