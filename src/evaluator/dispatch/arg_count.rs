@@ -1163,6 +1163,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "PolynomialMod" => Some((2, 2)),
     "PolygonalNumber" => Some((1, 2)),
     "PolynomialQ" => Some((1, 2)),
+    "RationalExpressionQ" => Some((2, 2)),
     "PolynomialQuotient" => Some((3, 3)),
     "PolynomialQuotientRemainder" => Some((3, 3)),
     "PolynomialRemainder" => Some((3, 3)),

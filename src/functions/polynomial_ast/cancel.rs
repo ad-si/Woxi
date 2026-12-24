@@ -36,6 +36,21 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(args[0].clone());
     }
   }
+  // A sum in the numerator that holds fractions of its own is combined
+  // first, so its denominators cancel against the other factors:
+  // Cancel[x (2 + x) (a/x + b/(2 + x))] is 2 a + a x + b x (multiplying a
+  // partial fraction form by its denominator gives back the polynomial).
+  // Such a sum in the denominator stays as it is: Cancel[1/(x + 1/x)].
+  {
+    let (num, _) = super::together::extract_num_den(&args[0]);
+    if has_sum_with_fraction(&num) {
+      let combined = super::together_ast(std::slice::from_ref(&args[0]))?;
+      let (n2, d2) = super::together::extract_num_den(&combined);
+      if !has_sum_with_fraction(&n2) && !has_sum_with_fraction(&d2) {
+        return cancel_ast(std::slice::from_ref(&combined));
+      }
+    }
+  }
   if let Some(result) = cancel_factorwise(&args[0])? {
     return Ok(result);
   }
@@ -305,6 +320,66 @@ fn int_power_base(e: &Expr) -> Option<&Expr> {
   } else {
     None
   }
+}
+
+/// True when a factor of the product `e` (or the base of an integer power
+/// of one) is a sum with a fraction among its terms, looking only through
+/// sums, products and integer powers: `x (a/x + b)` but not `x Sin[1/x]`.
+fn has_sum_with_fraction(e: &Expr) -> bool {
+  fn integer_power(e: &Expr) -> Option<(&Expr, i128)> {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        match &args[1] {
+          Expr::Integer(k) => Some((&args[0], *k)),
+          _ => None,
+        }
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => match right.as_ref() {
+        Expr::Integer(k) => Some((left.as_ref(), *k)),
+        _ => None,
+      },
+      _ => None,
+    }
+  }
+  // A fraction reached through sums, products and integer powers.
+  fn has_fraction(e: &Expr) -> bool {
+    if let Some((base, k)) = integer_power(e) {
+      return k < 0 || has_fraction(base);
+    }
+    match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        ..
+      } => true,
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times,
+        left,
+        right,
+      } => has_fraction(left) || has_fraction(right),
+      Expr::UnaryOp { operand, .. } => has_fraction(operand),
+      Expr::FunctionCall { name, args }
+        if name == "Plus" || name == "Times" =>
+      {
+        args.iter().any(has_fraction)
+      }
+      _ => false,
+    }
+  }
+  super::together::flatten_times_args(std::slice::from_ref(e))
+    .iter()
+    .any(|f| {
+      let base = match integer_power(f) {
+        Some((base, k)) if k > 0 => base,
+        _ => f,
+      };
+      super::expand::is_sum(base) && has_fraction(base)
+    })
 }
 
 /// True when the expression contains a division or negative power anywhere

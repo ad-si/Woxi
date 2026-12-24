@@ -5282,7 +5282,7 @@ PreprocessingRules,"",🚫,,11.2,5486
 Printout3DPreviewer,"",🚫,,11.0,5486
 ProcessObject,"",🚫,,10.0,5486
 ProofObject,"",,,11.3,5486
-RationalExpressionQ,"",,,12.2,5486
+RationalExpressionQ,"Tests whether an expression is a rational function of the given variables",✅,pure,12.2,5486
 ReImStyle,"",,,12.0,5486
 RealBlockDiagonalForm,"",,,7.0,5486
 RectangularRepeatingElement,"",,,11.1,5486

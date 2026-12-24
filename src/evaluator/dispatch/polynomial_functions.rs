@@ -1505,6 +1505,11 @@ pub fn dispatch_polynomial_functions(
     "Exponent" if args.len() >= 2 && args.len() <= 3 => {
       return Some(crate::functions::polynomial_ast::exponent_ast(args));
     }
+    "RationalExpressionQ" if args.len() == 2 => {
+      return Some(crate::functions::polynomial_ast::rational_expression_q_ast(
+        args,
+      ));
+    }
     "PolynomialQ" if !args.is_empty() && args.len() <= 2 => {
       return Some(crate::functions::polynomial_ast::polynomial_q_ast(args));
     }

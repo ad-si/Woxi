@@ -46,6 +46,72 @@ pub fn polynomial_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// RationalExpressionQ[expr, x] - whether expr is built from x and
+/// expressions free of x by sums, products and integer powers, so that it
+/// is a ratio of polynomials in x: `(x^2 + 1)/(x - Sin[y])` and
+/// `1/(1 + 1/x)` are, `Sqrt[x]/(1 + x)` and `Sin[x]` are not. The variable
+/// may be a symbol, an expression such as `f[a]` taken as a variable, or a
+/// list of them.
+pub fn rational_expression_q_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let vars: Vec<Expr> = match &args[1] {
+    Expr::List(items) => items.to_vec(),
+    other => vec![other.clone()],
+  };
+  // Every variable becomes a fresh symbol, so a compound one (`f[a]`) is
+  // recognized wherever it occurs.
+  let mut expr = args[0].clone();
+  let mut names = Vec::new();
+  for (i, v) in vars.iter().enumerate() {
+    if let Expr::Identifier(name) = v {
+      names.push(name.clone())
+    } else {
+      let fresh = format!("$__RationalVar{i}__");
+      expr = replace_subexpr(&expr, v, &id_expr(&fresh));
+      names.push(fresh);
+    }
+  }
+  Ok(bool_expr(is_rational_in(&expr, &names)))
+}
+
+fn is_rational_in(expr: &Expr, vars: &[String]) -> bool {
+  if vars.iter().all(|v| is_constant_wrt(expr, v)) {
+    return true;
+  }
+  let power = |base: &Expr, exponent: &Expr| {
+    matches!(exponent, Expr::Integer(_) | Expr::BigInteger(_))
+      && is_rational_in(base, vars)
+  };
+  match expr {
+    Expr::Identifier(_) => true,
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => power(left, right),
+    Expr::BinaryOp {
+      op:
+        BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide,
+      left,
+      right,
+    } => is_rational_in(left, vars) && is_rational_in(right, vars),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => is_rational_in(operand, vars),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Plus" | "Times" => args.iter().all(|a| is_rational_in(a, vars)),
+      "Power" if args.len() == 2 => power(&args[0], &args[1]),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
 /// Check if `expr` is a polynomial in `var_expr`, which may be a symbol or a
 /// sub-expression (e.g. f[a]) treated as an atomic variable. Implemented by
 /// substituting every occurrence of `var_expr` in `expr` with a fresh

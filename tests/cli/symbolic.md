@@ -167,6 +167,7 @@ x + 2*x^2 + x^3
 - [`PolynomialMod`](symbolic/PolynomialMod.md)
 - [`PolynomialQ`](symbolic/PolynomialQ.md)
 - [`PolynomialQuotientRemainder`](symbolic/PolynomialQuotientRemainder.md)
+- [`RationalExpressionQ`](symbolic/RationalExpressionQ.md)
 - [`Refine`](symbolic/Refine.md)
 - [`Root`](symbolic/Root.md)
 - [`Roots`](symbolic/Roots.md)

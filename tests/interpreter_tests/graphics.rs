@@ -51120,6 +51120,22 @@ mod pane_wrapper_display {
     }
   }
 
+  // A `MatrixForm` item of a `TraditionalForm` layout typesets each of its
+  // entries traditionally: `-2 a = -1`, not the source text `-2 a == -1`.
+  #[test]
+  fn traditionalform_layout_typesets_matrix_entries() {
+    clear_state();
+    let svg = interpret_with_stdout(
+      "ExportString[Text@TraditionalForm@Column[{x/2, \
+         Row[{MatrixForm[{-2 a == -1, 3 a - b == 2}], \" \", a -> 1/2}]}], \"SVG\"]",
+    )
+    .unwrap()
+    .result;
+    assert!(svg.starts_with("<svg"), "{svg}");
+    assert!(!svg.contains("=="), "entries must be typeset: {svg}");
+    assert!(svg.contains(">=<"), "{svg}");
+  }
+
   // A term whose leading number is negative carries its sign on the
   // operator: `a - 130 x^3`, never `a + -130 x^3`.
   #[test]

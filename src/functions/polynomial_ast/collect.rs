@@ -183,7 +183,7 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     for t in &inner_plus_terms {
       let (p, c) = term_var_power_and_coeff(t, var);
       if is_non_power(p) {
-        buckets.push((NON_POWER, vec![c]));
+        buckets.push((NON_POWER, vec![t.clone()]));
         continue;
       }
       if let Some(entry) = buckets.iter_mut().find(|(bp, _)| *bp == p) {
@@ -252,10 +252,12 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for term in &terms {
     let (power, coeff) = term_var_power_and_coeff(term, var);
     if is_non_power(power) {
-      // Expansion leaves it in internal form (`(1 + x)^-1`): evaluated, it
-      // reads as itself (`1/(1 + x)`).
-      let term =
-        crate::evaluator::evaluate_expr_to_expr(&coeff).unwrap_or(coeff);
+      // The whole term is kept: its coefficient alone drops the power of
+      // `var` beside the non-polynomial factor (`x^2/(2 + x)` lost its
+      // `x^2`). Expansion leaves it in internal form (`(1 + x)^-1`):
+      // evaluated, it reads as itself (`1/(1 + x)`).
+      let term = crate::evaluator::evaluate_expr_to_expr(term)
+        .unwrap_or_else(|_| term.clone());
       power_groups.push((NON_POWER, vec![term]));
       continue;
     }
