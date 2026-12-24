@@ -7546,6 +7546,13 @@ fn generate_svg_with_options(
     }
     _ => opts,
   };
+  RESOLVED_IMAGE_PADDING.with(|r| {
+    r.set(
+      opts
+        .image_padding
+        .or(auto_padding.map(|p| [p.left, p.right, p.bottom, p.top])),
+    );
+  });
   let to_render = |v: f64| (v * sf).round().max(0.0) as u32;
   let pad = auto_padding.unwrap_or_default();
   let top_margin = to_render(pad.above()) as i32;
@@ -11257,6 +11264,24 @@ pub(crate) fn plot_source_mesh_marks(
     return Vec::new();
   }
   marks.unwrap_or_default()
+}
+
+thread_local! {
+  /// The `ImagePadding` (left, right, bottom, top, in points) the plot
+  /// rendered last was laid out with, automatic sides resolved.
+  static RESOLVED_IMAGE_PADDING: std::cell::Cell<Option<[f64; 4]>> =
+    const { std::cell::Cell::new(None) };
+}
+
+/// The `ImagePadding` (left, right, bottom, top, in points) the finished
+/// plot `source` is drawn with, its automatic sides resolved to the room
+/// its axes, frame and labels take. `None` when it cannot be drawn.
+pub(crate) fn plot_source_image_padding(
+  source: &crate::syntax::PlotSource,
+) -> Option<[f64; 4]> {
+  RESOLVED_IMAGE_PADDING.with(|r| r.set(None));
+  render_merged_plot_source(source).ok()?;
+  RESOLVED_IMAGE_PADDING.with(std::cell::Cell::take)
 }
 
 /// Render a merged `PlotSource` (from `Show`).

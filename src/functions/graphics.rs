@@ -52973,7 +52973,10 @@ pub fn graphics_column_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           })
           .collect()
       }
-      None => render_items_at_size(items, per_cell_w, per_cell_h, false),
+      None => aligned_column_plots(items, per_cell_w, per_cell_h)
+        .unwrap_or_else(|| {
+          render_items_at_size(items, per_cell_w, per_cell_h, false)
+        }),
     }
   } else {
     let list_expr = evaluate_expr_to_expr(&args[0])?;
@@ -53007,6 +53010,80 @@ pub fn graphics_column_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string(),
     )),
   }
+}
+
+/// The cells of a `GraphicsColumn` of 2D plots drawn with their plotting
+/// areas lined up, the way Wolfram stacks them: every plot gets the widest
+/// left and right `ImagePadding` of the column, so a plot whose `AxesLabel`
+/// or tick labels need less room is not shifted against the others.
+/// `None` when the column holds anything other than plots that pad
+/// themselves automatically, or when their paddings already agree.
+fn aligned_column_plots(
+  items: &[Expr],
+  per_cell_w: i128,
+  per_cell_h: Option<i128>,
+) -> Option<Vec<String>> {
+  if items.len() < 2 {
+    return None;
+  }
+  let mut plots = Vec::with_capacity(items.len());
+  for item in items {
+    let target = resolve_layout_cell(item);
+    let rewritten = match per_cell_h {
+      Some(h) => with_fixed_image_size(&target, per_cell_w, h),
+      None => with_cell_image_size_shaped(&target, per_cell_w, false),
+    };
+    let evaluated = evaluate_expr_to_expr(&rewritten).ok()?;
+    let Expr::Graphics {
+      source: Some(source),
+      ..
+    } = &evaluated
+    else {
+      return None;
+    };
+    let pads_itself = source.options.iter().any(|o| {
+      matches!(option_name_value(o), Some(("ImagePadding", v))
+        if !matches!(v.as_ref(), Expr::Identifier(n) if n == "Automatic"))
+    });
+    if pads_itself {
+      return None;
+    }
+    let padding = crate::functions::plot::plot_source_image_padding(source)?;
+    plots.push((evaluated.clone(), source.as_ref().clone(), padding));
+  }
+  let widest =
+    |side: usize| plots.iter().map(|(_, _, p)| p[side]).fold(0.0, f64::max);
+  let (left, right) = (widest(0), widest(1));
+  if plots
+    .iter()
+    .all(|(_, _, p)| (p[0] - left).abs() < 1e-6 && (p[1] - right).abs() < 1e-6)
+  {
+    return None;
+  }
+  let all = || id_expr("All");
+  let padding = rule_expr(
+    id_expr("ImagePadding"),
+    Expr::List(
+      vec![
+        Expr::List(vec![Expr::Real(left), Expr::Real(right)].into()),
+        Expr::List(vec![all(), all()].into()),
+      ]
+      .into(),
+    ),
+  );
+  plots
+    .into_iter()
+    .map(|(evaluated, mut source, [l, r, _, _])| {
+      // A plot that already takes the widest room is drawn as it is.
+      if (l - left).abs() < 1e-6 && (r - right).abs() < 1e-6 {
+        return Some(layout_cell_svg(&evaluated));
+      }
+      source.options.push(padding.clone());
+      crate::functions::plot::render_merged_plot_source(&source)
+        .ok()
+        .map(|svg| transparent_layout_cell(&evaluated, svg))
+    })
+    .collect()
 }
 
 /// The share of a `GraphicsColumn`'s `ImageSize` width its widest picture
