@@ -104563,4 +104563,37 @@ mod tables_inside_brackets_and_stirling_numbers {
     let texts = drawn_texts(&svg);
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
   }
+
+  // The front end typesets `TraditionalForm[e, extra…]` as
+  // `TraditionalForm[e]`: the arguments after the first are ignored, so a
+  // graphics label shows the formula rather than its source.
+  #[test]
+  fn traditional_form_ignores_extra_arguments() {
+    assert_eq!(
+      interpret("ToBoxes[TraditionalForm[Subscript[e, n][x], 12, Bold]]")
+        .unwrap(),
+      interpret("ToBoxes[TraditionalForm[Subscript[e, n][x]]]").unwrap()
+    );
+    // The expression itself stays as given.
+    assert_eq!(
+      interpret("Length[TraditionalForm[x, 12, Bold]]").unwrap(),
+      "3"
+    );
+    let svg = export_svg(
+      "Graphics[Text[Style[TraditionalForm[Subscript[e, n][x], 12, Bold]], \
+       {0, 0}]]",
+    );
+    let texts = drawn_texts(&svg);
+    assert!(
+      !texts.iter().any(|t| t.contains("TraditionalForm")),
+      "{texts:?}"
+    );
+    assert!(!texts.iter().any(|t| t.contains("Bold")), "{texts:?}");
+    assert!(
+      texts
+        .iter()
+        .any(|t| t.contains('e') && !t.contains("Subscript")),
+      "{texts:?}"
+    );
+  }
 }
