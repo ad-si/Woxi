@@ -36778,14 +36778,18 @@ fn parameter_grid_position(
 ) -> (f64, f64) {
   let (u0, _, _) = column(0);
   let u_step = if nu > 0 { column(1).0 - u0 } else { 0.0 };
-  let gi = if u_step != 0.0 { (u - u0) / u_step } else { 0.0 };
+  let gi = if u_step == 0.0 {
+    0.0
+  } else {
+    (u - u0) / u_step
+  };
   let i = (gi.floor().max(0.0) as usize).min(nu.saturating_sub(1));
   let f = gi - i as f64;
   let (_, lo0, step0) = column(i);
   let (_, lo1, step1) = column((i + 1).min(nu));
   let lo = lo0 + (lo1 - lo0) * f;
   let step = step0 + (step1 - step0) * f;
-  let gj = if step != 0.0 { (v - lo) / step } else { 0.0 };
+  let gj = if step == 0.0 { 0.0 } else { (v - lo) / step };
   (gi, gj)
 }
 
@@ -38643,8 +38647,10 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         z: ((p.2 - gz_min) / rz) * 2.0 * box_ratios[2] - box_ratios[2],
       }
     };
-    for (surface_idx, (sg, sides)) in
-      all_surface_points.iter().zip(&all_exclusion_sides).enumerate()
+    for (surface_idx, (sg, sides)) in all_surface_points
+      .iter()
+      .zip(&all_exclusion_sides)
+      .enumerate()
     {
       let sides = sides.as_ref();
       let surface_levels = mesh_levels_without_seams(
