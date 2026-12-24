@@ -933,6 +933,76 @@ mod column_visual_mode {
     }
   }
 
+  /// An `Item[Text[…], opts]` item of a `Column` is drawn as its `Text`
+  /// content is: in the text face, as wide as the bare `Text` item. The
+  /// `Item` used to be peeled off together with the `Text`, so the item was
+  /// set in the wider monospace face; in a `Pane` of fixed width it then
+  /// counted as too wide and was broken into lines of its box source text
+  /// (`TemplateBox[…]`).
+  #[test]
+  fn item_text_column_item_keeps_text_face() {
+    let width = |svg: &str| -> f64 {
+      svg
+        .split("width=\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap()
+    };
+    let text = "Text[TraditionalForm[Style[Row[{Style[Row[{\"x = \", \
+                Sin[2 t]/(t^2 + 4)}], Red], \" , \", Style[Row[{\"y = \", \
+                Cos[2 t]/(t^2 + 4)}], Blue]}], 20]]]";
+    clear_state();
+    let plain = interpret_with_stdout(&format!("Column[{{{text}, 1}}]"))
+      .unwrap()
+      .graphics
+      .unwrap();
+    for code in [
+      format!("Column[{{Item[{text}], 1}}]"),
+      format!("Column[{{Item[{text}, Alignment -> Center], 1}}]"),
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(&code).unwrap().graphics.unwrap();
+      assert!(
+        (width(&svg) - width(&plain)).abs() < 1.0,
+        "{code}: {} vs {}",
+        width(&svg),
+        width(&plain)
+      );
+    }
+    for width in [550, 200] {
+      let code = format!(
+        "Pane[Column[{{Item[{text}, Alignment -> {{Center, Top}}, \
+         ItemSize -> {{Automatic, 5}}], 1}}], {{{width}, 450}}]"
+      );
+      clear_state();
+      let svg = interpret_with_stdout(&code).unwrap().graphics.unwrap();
+      assert!(!svg.contains("TemplateBox"), "{code}: {svg}");
+      assert!(svg.contains("<line"), "{code}: {svg}");
+    }
+  }
+
+  /// A `Row` item styled on its own inside a styled `Row`
+  /// (`Style[Row[{"a", Style[Row[{"x = ", TraditionalForm[f]}], Red]}], 20]`)
+  /// still stacks the fraction of its `TraditionalForm` formula, as does a
+  /// `Style` directly around a styled `Row`. Both used to be run on as one
+  /// line of text, `x = (sin(t))/t`.
+  #[test]
+  fn nested_styled_row_keeps_traditional_fraction_stacked() {
+    for code in [
+      "Style[Row[{\"a\", Style[Row[{\"x = \", TraditionalForm[Sin[t]/t]}], \
+       Red]}], 20]",
+      "Style[Style[Row[{\"x = \", TraditionalForm[Sin[t]/t]}], Red], 20]",
+      "Text[TraditionalForm[Framed[Style[Row[{Style[Row[{\"x = \", \
+       Sin[t]/t}], Red]}], 20], FrameStyle -> Red]]]",
+    ] {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      assert!(svg.contains("<line"), "{code}: {svg}");
+      assert!(!svg.contains(")/t"), "{code}: {svg}");
+    }
+  }
+
   /// A `Style` wrapping a layout is inherited by everything inside it, so
   /// `Style[Column[{…}], 65, Hue[…]]` — the shape of a Demonstration's
   /// `Manipulate` body — is a large, colored column. It used to fall back

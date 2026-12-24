@@ -9093,6 +9093,42 @@ fn traditional_style_merged(expr: &Expr) -> Option<Expr> {
   Some(call1("TraditionalForm", call("Style", directives)))
 }
 
+/// `Style[Style[layout, inner…], outer…]` around a `Row`, `Column`, `Grid`
+/// or `TextGrid` as the one `Style[layout, outer…, inner…]` it amounts to,
+/// the nearer directives last so they win: the layout then typesets its
+/// items (a stacked fraction in a row) as it does under a single `Style`.
+/// `None` for any other expression, and when the inner `Style` names a
+/// style (`Style[…, "Section"]`), which must stay its first directive.
+fn nested_layout_style_merged(expr: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name != "Style" || args.len() < 2 {
+    return None;
+  }
+  let Expr::FunctionCall {
+    name: style,
+    args: inner,
+  } = &args[0]
+  else {
+    return None;
+  };
+  if style != "Style"
+    || inner.len() < 2
+    || inner[1..].iter().any(|d| matches!(d, Expr::String(_)))
+    || !matches!(&inner[0], Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Grid" | "TextGrid" | "Column" | "Row")
+        && matches!(args.first(), Some(Expr::List(_))))
+  {
+    return None;
+  }
+  let directives = std::iter::once(inner[0].clone())
+    .chain(args[1..].iter().cloned())
+    .chain(inner[1..].iter().cloned())
+    .collect();
+  Some(call("Style", directives))
+}
+
 /// Whether pane content is a `Column` of its own, looking through the
 /// `Style`/`Text`/`TraditionalForm`/`Pane` wrappers `wrap_pane_text`
 /// re-flows through.
@@ -9165,6 +9201,9 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     return svg;
   }
   if let Some(merged) = traditional_style_merged(expr) {
+    return expr_to_svg(&merged);
+  }
+  if let Some(merged) = nested_layout_style_merged(expr) {
     return expr_to_svg(&merged);
   }
   // A text `Row[…, ImageSize -> w]` is a paragraph `w` points wide, its

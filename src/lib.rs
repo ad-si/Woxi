@@ -6139,6 +6139,16 @@ fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
   {
     return graphics_result(hidden);
   }
+  // An `Item[content, opts]` only sizes and places its cell (the layout
+  // reads its options from the item it was given), so it draws as its
+  // content does: `Item[Text[…], Alignment -> …]` keeps the text face of
+  // the `Text` inside rather than being peeled down to bare monospace text.
+  if let syntax::Expr::FunctionCall { name, args } = expr
+    && name == "Item"
+    && !args.is_empty()
+  {
+    return render_inline_display_wrapper(&args[0]);
+  }
   // `Style[TraditionalForm[Text[…]], 16]` is a text display like a bare
   // `Text[…]`: the text face covers the styled content.
   if let Some(hoisted) = functions::graphics::hoist_text_display(expr) {
