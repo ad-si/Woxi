@@ -4974,7 +4974,7 @@ pub(crate) struct PlotOptions {
   pub image_size_value: Option<Expr>,
   /// The plot range before its automatic padding (`Plot`); the axes of a
   /// framed plot are drawn only where the origin lies inside it. List
-  /// plots keep theirs in `grid_interior`.
+  /// plots keep a fully automatic range in `grid_interior` instead.
   pub unpadded_range: Option<((f64, f64), (f64, f64))>,
   /// The y range proper of the plot, inside its padding: a joined curve is
   /// cut off where it leaves it, and `Filling -> Bottom | Top` fills to its

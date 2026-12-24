@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A tall picture of automatic size leaves enough room for labels overhanging
+    its sides; their outer letters used to be cut off at the picture's edge.
+- A framed `ListPlot` or `ListLinePlot` with a `PlotRange` for only one axis
+    no longer draws an extra line where the data ends on the other axis.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

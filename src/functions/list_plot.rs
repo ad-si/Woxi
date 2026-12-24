@@ -1945,8 +1945,8 @@ fn parse_plot_options(args: &[Expr]) -> ParsedOptions {
 /// What `PlotRange` asks of the automatic range of each axis.
 #[derive(Clone, Copy)]
 struct RangeRequest {
-  /// The axis range is given explicitly.
-  explicit: (bool, bool),
+  /// The range given explicitly for the axis.
+  explicit: (Option<(f64, f64)>, Option<(f64, f64)>),
   /// `All`: the whole extent of the points, outliers included.
   keep_outliers: (bool, bool),
   /// An explicit `PlotRangePadding`, in place of the default padding.
@@ -1957,7 +1957,7 @@ impl ParsedOptions {
   /// What `PlotRange` fixes of the x and the y range.
   fn explicit_range(&self) -> RangeRequest {
     RangeRequest {
-      explicit: (self.plot_range_x.is_some(), self.plot_range_y.is_some()),
+      explicit: (self.plot_range_x, self.plot_range_y),
       keep_outliers: self.plot_range_all,
       padding: self.range_padding,
     }
@@ -2382,7 +2382,8 @@ fn list_plot_ranges(
   opts: &mut PlotOptions,
 ) -> ((f64, f64), (f64, f64)) {
   crate::functions::plot::resolve_bare_series_filling(opts, all_series.len());
-  let (explicit_x, explicit_y) = request.explicit;
+  let (explicit_x, explicit_y) =
+    (request.explicit.0.is_some(), request.explicit.1.is_some());
   // The points' extent, outliers clipped off an axis whose range is
   // automatic (WL does not on a logarithmic one).
   // A numeric `AxesOrigin` is part of the range, but not of the
@@ -2443,6 +2444,14 @@ fn list_plot_ranges(
     opts.axes_origin_low.1 = Some(y.0);
   }
   opts.grid_interior = (!explicit_x && !explicit_y).then_some((x, y));
+  // With only one axis given, the other still ends inside its padding: a
+  // framed plot leaves out an axis lying on that end.
+  if explicit_x != explicit_y {
+    opts.unpadded_range = Some((
+      log_safe_range(request.explicit.0, x),
+      log_safe_range(request.explicit.1, y),
+    ));
+  }
   let (x, y_padded) = match &request.padding {
     Some(spec) => (
       spec
@@ -3210,6 +3219,7 @@ fn finish_list_scaling(
   }
   if opts.log_x || opts.log_y {
     opts.grid_interior = None;
+    opts.unpadded_range = None;
   }
   (x, y)
 }
@@ -3375,7 +3385,7 @@ pub fn list_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::functions::plot::explicit_options(args),
   );
   crate::functions::plot::apply_filling_rules_to_source(&mut source, opts);
-  source.plot_range = opts.grid_interior;
+  source.plot_range = opts.grid_interior.or(opts.unpadded_range);
   source.log_x = opts.log_x;
   source.settles_all_range = true;
   source.aspect_ratio = source
@@ -3690,7 +3700,7 @@ pub fn list_line_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     parsed.opts.filling_style,
     crate::functions::plot::explicit_options(args),
   );
-  source.plot_range = parsed.opts.grid_interior;
+  source.plot_range = parsed.opts.grid_interior.or(parsed.opts.unpadded_range);
   source.log_x = parsed.opts.log_x;
   source.settles_all_range = true;
   source.aspect_ratio = source
