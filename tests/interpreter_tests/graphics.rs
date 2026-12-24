@@ -12523,6 +12523,57 @@ mod plot3d {
     .unwrap()
   }
 
+  /// `MeshFunctions` draw each function's contours (given `x, y, z, u, v`)
+  /// at the levels of its own `Mesh` entry, in its own `MeshStyle`, with a
+  /// `{value, style}` level in its own style. The symbolic surface a
+  /// `Show` redraws keeps them, a list style spliced in so its directives
+  /// reach the lines.
+  #[test]
+  fn parametric_plot3d_mesh_functions_draw_contours() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = ParametricPlot3D[{s, t, s t}, {s, 0, 1}, {t, 0, 2}, \
+         MeshFunctions -> {#3 &, Function[{x, y, z, u, v}, v]}, \
+         Mesh -> {{0.5}, {{1.5, Green}}}, MeshStyle -> {Red, {Blue, Thick}}, \
+         PlotPoints -> 5, MaxRecursion -> 0]; \
+         gc = First[g]; pts = First[gc]; \
+         at[style__] := Union[Flatten[\
+           Cases[gc, {___, style, Line[l_]} :> l, Infinity]]]; \
+         red = at[RGBColor[1, 0, 0]]; \
+         green = at[RGBColor[0, 0, 1], Thick, RGBColor[0, 1, 0]]; \
+         {Length[red] > 0, Max[Abs[pts[[red, 3]] - 0.5]] < 10^-9, \
+          Length[green] > 0, Max[Abs[pts[[green, 2]] - 1.5]] < 10^-9}"
+      )
+      .unwrap(),
+      "{True, True, True, True}"
+    );
+  }
+
+  /// With explicit `MeshFunctions` the rendered mesh is their contours
+  /// (plus the edges), not the lines of constant parameter.
+  #[test]
+  fn parametric_plot3d_mesh_functions_replace_parameter_lines() {
+    let red = |opts: &str| count_in_flat_patch("rgb(255,0,0)", opts);
+    let contour = red(
+      "MeshFunctions -> {#3 &}, Mesh -> {{0.5}}, MeshStyle -> Red, \
+       PlotPoints -> 15, MaxRecursion -> 0",
+    );
+    let grid = red(
+      "Mesh -> 3, MeshStyle -> Red, PlotPoints -> 15, \
+                    MaxRecursion -> 0",
+    );
+    assert!(contour > 0);
+    assert!(contour < grid, "{contour} vs {grid}");
+    // `Mesh -> n` spaces `n` levels across the function's range.
+    assert!(
+      red(
+        "MeshFunctions -> {#3 &}, Mesh -> 3, MeshStyle -> Red, \
+           PlotPoints -> 15, MaxRecursion -> 0"
+      ) > contour
+    );
+  }
+
   /// `MaxRecursion -> r` without `PlotPoints` starts from Wolfram's 15
   /// samples per direction and refines at most `r` times, instead of
   /// always using the dense default grid.
