@@ -104564,3 +104564,49 @@ mod tables_inside_brackets_and_stirling_numbers {
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
   }
 }
+
+/// A `Grid` cell's own `Item[…, ItemSize -> {w, h}]` makes its column at
+/// least `w` ems wide and its row at least `h` lines tall; an item spanning
+/// further rows makes the row it starts in that tall. Regression: the size
+/// was ignored, shrinking the cell to its content.
+#[test]
+fn grid_item_takes_its_own_item_size() {
+  let size = |grid: &str| -> (f64, f64) {
+    clear_state();
+    let svg = interpret(&format!("ExportString[{grid}, \"SVG\"]")).unwrap();
+    let attr = |name: &str| -> f64 {
+      let start = svg.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+      let len = svg[start..].find('"').unwrap();
+      svg[start..start + len].parse().unwrap()
+    };
+    (attr("width"), attr("height"))
+  };
+  let close = |a: (f64, f64), b: (f64, f64)| {
+    assert!(
+      (a.0 - b.0).abs() <= 1.0 && (a.1 - b.1).abs() <= 1.0,
+      "{a:?} is not {b:?}"
+    );
+  };
+  let plain = size(r#"Grid[{{"a"}}]"#);
+  let item = size(r#"Grid[{{Item["a", ItemSize -> {20, 10}]}}]"#);
+  assert!(item.0 > plain.0 + 100.0 && item.1 > plain.1 + 100.0);
+  // The same size as the grid's own option gives its only cell.
+  close(item, size(r#"Grid[{{"a"}}, ItemSize -> {20, 10}]"#));
+  // A lone width leaves the height to the content.
+  close(
+    size(r#"Grid[{{Item["a", ItemSize -> 20]}}]"#),
+    (item.0, plain.1),
+  );
+  // Spanning a second row, the item sizes the first one only.
+  let spanning =
+    size(r#"Grid[{{Item["a", ItemSize -> {20, 10}]}, {SpanFromAbove}}]"#);
+  let ordinary = size(r#"Grid[{{Item["a", ItemSize -> {20, 10}]}, {"b"}}]"#);
+  close(spanning, ordinary);
+  // A grid of pictures alone honors it as well.
+  let picture = "Graphics[Disk[], ImageSize -> 40]";
+  let bare = size(&format!("Grid[{{{{{picture}}}}}]"));
+  let sized = size(&format!(
+    "Grid[{{{{Item[{picture}, ItemSize -> {{20, 10}}]}}}}]"
+  ));
+  assert!(sized.0 > bare.0 + 100.0 && sized.1 > bare.1 + 80.0);
+}

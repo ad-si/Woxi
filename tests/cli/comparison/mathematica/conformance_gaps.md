@@ -60,14 +60,16 @@ and the display rebuilds the pattern from the head alone.
 
 ### `Show` of a 3D plot drops the default surface boundary
 
-Plot3D and ContourPlot3D outline where a surface meets the plot box in their
-own picture, but that default outline is not part of the extracted
-`Graphics3D` primitives (wolframscript keeps it implicit too, through
+Plot3D outlines where a surface meets the plot box in its own picture, but
+that default outline is not part of the extracted `Graphics3D` primitives
+(wolframscript keeps it implicit too, through
 `Method -> {"DefaultBoundaryStyle" -> …}`). Woxi's `Graphics3D` renderer
-does not reconstruct it, so `Show[ContourPlot3D[…], …]` draws a clipped
-isosurface without the dark rim wolframscript shows at the box walls. An
+does not reconstruct it for Plot3D, so `Show[Plot3D[…], …]` draws the
+surface without the dark rim wolframscript shows at the box walls. An
 explicit `BoundaryStyle -> style` is kept as `Line` primitives and survives
-`Show`.
+`Show`. ContourPlot3D and RegionPlot3D record their default outline in a
+`Method -> {"DefaultBoundary" -> …}` option of their `GraphicsComplex`
+(wolframscript has no such option), which `Show` draws.
 
 ### `Epilog` placement in an outline-fitted wide 3D picture
 

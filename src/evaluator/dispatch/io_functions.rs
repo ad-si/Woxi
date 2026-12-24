@@ -10142,7 +10142,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             .iter()
             .flatten()
             .all(lays_out_a_graphic))
-          || crate::functions::graphics::has_item_alignment(args))
+          || crate::functions::graphics::has_item_layout(args))
         && let Ok(svg) =
           crate::functions::graphics::grid_svg_with_gaps(args, &[])
       {

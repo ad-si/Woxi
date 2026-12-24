@@ -651,6 +651,170 @@ mod solids {
     }
   }
 
+  /// A surface whose field has a value on part of the box only reaches the
+  /// edge of that part. Regression: every grid cell with a corner outside
+  /// the domain was left out, so most of a coarsely sampled surface was
+  /// missing.
+  #[test]
+  fn contour_plot3d_reaches_the_edge_of_the_field_domain() {
+    let points = |plot: &str| {
+      format!("First[Cases[{plot}, GraphicsComplex[p_, __] :> p, Infinity]]")
+    };
+    for (plot, extent) in [
+      // A half cylinder: defined for -1 <= y <= 1 only.
+      (
+        "ContourPlot3D[z == 2 Sqrt[1 - y^2], {x, -3, 3}, {y, -3, 3}, \
+          {z, -1, 3}, PlotPoints -> 8]",
+        "{{-3, 3}, {-1, 1}, {0, 2}}",
+      ),
+      // A half sphere: defined on a disk that cuts across the cells.
+      (
+        "ContourPlot3D[x == Sqrt[4 - y^2 - z^2], {x, -3, 3}, {y, -3, 3}, \
+          {z, -3, 3}, PlotPoints -> 9]",
+        "{{0, 2}, {-2, 2}, {-2, 2}}",
+      ),
+      // The logarithm has no real value for negative x.
+      (
+        "ContourPlot3D[y == Log[x] + 1, {x, -1, 3}, {y, -1, 3}, \
+          {z, 0, 1}, PlotPoints -> 6]",
+        "{{Exp[-2], 3}, {-1, 1 + Log[3]}, {0, 1}}",
+      ),
+    ] {
+      clear_state();
+      let off = interpret(&format!(
+        "Max[Abs[(MinMax /@ Transpose[{}]) - {extent}]] < 0.2",
+        points(plot)
+      ))
+      .unwrap();
+      assert_eq!(off, "True", "{plot}");
+    }
+    // No vertex strays from the surface either.
+    clear_state();
+    let plot = "ContourPlot3D[z == 2 Sqrt[1 - y^2], {x, -3, 3}, \
+      {y, -3, 3}, {z, -1, 3}, PlotPoints -> 8]";
+    assert_eq!(
+      interpret(&format!(
+        "Max[Abs[#[[3]]^2/4 + #[[2]]^2 - 1] & /@ {}] < 0.05",
+        points(plot)
+      ))
+      .unwrap(),
+      "True"
+    );
+  }
+
+  /// The part of a surface next to the edge of the field's domain has no
+  /// cracks: each edge of its triangles is shared by two of them, but for
+  /// those on the box or on the edge of the domain.
+  #[test]
+  fn contour_plot3d_is_closed_at_the_edge_of_the_field_domain() {
+    clear_state();
+    // `Sqrt[1 - y^2]` vanishes with the domain, at y = ±1.
+    let open_edges = interpret(
+      "c = First[Cases[ContourPlot3D[z == 2 Sqrt[1 - y^2], {x, -3, 3}, \
+         {y, -3, 3}, {z, -1, 3}, PlotPoints -> 6], _GraphicsComplex, Infinity]]; \
+       pts = c[[1]]; \
+       tris = Flatten[Cases[c, Polygon[t_, ___] :> t, Infinity], 1]; \
+       edges = Tally[Sort /@ Flatten[Partition[#, 2, 1, 1] & /@ tris, 1]]; \
+       Count[edges, {e_, 1} /; Abs[Mean[pts[[e, 1]]]] < 2.999 && \
+         Abs[Mean[pts[[e, 2]]]] < 0.999]",
+    )
+    .unwrap();
+    assert_eq!(open_edges, "0");
+  }
+
+  /// The surfaces' rims stay outlined when the plot is drawn by `Show`,
+  /// though the default outline is no primitive of the plot. Regression:
+  /// the outline was lost there.
+  #[test]
+  fn show_keeps_the_default_outline_of_contour_plot3d() {
+    let black_lines = |code: &str| {
+      svg(code)
+        .split("<line")
+        .skip(1)
+        .filter(|l| l.split('>').next().unwrap().contains("rgb(0,0,0)"))
+        .count()
+    };
+    let plot = |options: &str| {
+      format!(
+        "ContourPlot3D[x^2 + y^2 + z^2 == 4, {{x, -1.5, 1.5}}, \
+           {{y, -1.5, 1.5}}, {{z, -1.5, 1.5}}, PlotPoints -> 6, \
+           Mesh -> None{options}]"
+      )
+    };
+    assert!(black_lines(&format!("Show[{}]", plot(""))) > 0);
+    // Whichever graphic comes first, and only the plot's own outline.
+    assert!(
+      black_lines(&format!(
+        "Show[Graphics3D[Point[{{0, 0, 0}}]], {}]",
+        plot("")
+      )) > 0
+    );
+    assert_eq!(
+      black_lines(&format!("Show[{}]", plot(", BoundaryStyle -> None"))),
+      0
+    );
+    clear_state();
+    assert_eq!(
+      interpret(&format!("Count[{}, _Line, Infinity]", plot(""))).unwrap(),
+      "0"
+    );
+  }
+
+  /// A surface is outlined where the field's domain ends as well, but not
+  /// along a pole, where the field lacks a value at single points only.
+  #[test]
+  fn contour_plot3d_outlines_the_edge_of_the_field_domain() {
+    let outlined = |plot: &str, side: &str| {
+      clear_state();
+      interpret(&format!(
+        "c = First[Cases[{plot}, _GraphicsComplex, Infinity]]; \
+         rims = Cases[c, (\"DefaultBoundary\" -> l_) :> l, Infinity]; \
+         Count[Join @@ rims, e_ /; AllTrue[c[[1, e]], {side}]] > 0"
+      ))
+      .unwrap()
+    };
+    let cylinder = "ContourPlot3D[z == 2 Sqrt[1 - y^2], {x, -3, 3}, \
+      {y, -3, 3}, {z, -1, 3}, PlotPoints -> 6, Mesh -> None]";
+    assert_eq!(outlined(cylinder, "Abs[Abs[#[[1]]] - 3] < 0.001 &"), "True");
+    assert_eq!(outlined(cylinder, "Abs[Abs[#[[2]]] - 1] < 0.001 &"), "True");
+    let plane = "ContourPlot3D[y/x == 0, {x, -1, 1}, {y, -1, 2}, \
+      {z, -1, 1}, PlotPoints -> 5, Mesh -> None]";
+    assert_eq!(outlined(plane, "Abs[Abs[#[[1]]] - 1] < 0.001 &"), "True");
+    assert_eq!(outlined(plane, "Abs[#[[1]]] < 0.01 &"), "False");
+  }
+
+  /// `TicksStyle`, `AxesStyle` and `LabelStyle` set the font family of 3D
+  /// tick and axis labels. Regression: `FontFamily` was ignored there.
+  #[test]
+  fn axes_3d_text_takes_the_font_family_of_its_styles() {
+    let plot = |options: &str| {
+      svg(&format!(
+        "Graphics3D[Sphere[], Axes -> True, AxesLabel -> {{u, v, w}}, {options}]"
+      ))
+    };
+    let in_family = |s: &str, family: &str| {
+      s.matches(&format!("font-family=\"{family},")).count()
+    };
+    let texts = plot("Boxed -> True").matches("<text").count();
+    let ticks = texts - 3;
+
+    // Nested in a `Directive`, on every tick label but no axis label.
+    let s = plot("TicksStyle -> Directive[{FontFamily -> \"Arial\", 14}]");
+    assert_eq!(in_family(&s, "Arial"), ticks, "{s}");
+    // `LabelStyle` sets both kinds of label, `TicksStyle` wins on ticks.
+    let s = plot(
+      "LabelStyle -> {FontFamily -> \"Times\"}, \
+       TicksStyle -> {FontFamily -> \"Arial\"}",
+    );
+    assert_eq!(in_family(&s, "Arial"), ticks, "{s}");
+    assert_eq!(in_family(&s, "Times"), 3, "{s}");
+    // One style per axis restyles that axis only: its label and ticks.
+    let s =
+      plot("AxesStyle -> {FontFamily -> \"Courier\", Automatic, Automatic}");
+    let courier = in_family(&s, "Courier");
+    assert!(courier > 1 && courier < ticks, "{courier}: {s}");
+  }
+
   #[test]
   fn scaled_polygon_coordinates_use_the_scene_bounds() {
     assert_eq!(
