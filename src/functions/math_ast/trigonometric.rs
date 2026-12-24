@@ -6865,6 +6865,21 @@ pub fn arccsc_degrees_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// TrigExpand[expr] — expand trig functions of sums and integer multiples.
 pub fn trig_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  trig_expand(args, false)
+}
+
+/// TrigExpand for Simplify, which transforms subexpressions too: also expands
+/// inside the arguments of functions other than trig ones (`Log[Sin[2 x]]`).
+pub fn trig_expand_subexpressions(
+  expr: &Expr,
+) -> Result<Expr, InterpreterError> {
+  trig_expand(std::slice::from_ref(expr), true)
+}
+
+fn trig_expand(
+  args: &[Expr],
+  inside_calls: bool,
+) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("TrigExpand", args));
   }
@@ -6872,7 +6887,7 @@ pub fn trig_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(
       items
         .iter()
-        .map(|item| trig_expand_ast(std::slice::from_ref(item)))
+        .map(|item| trig_expand(std::slice::from_ref(item), inside_calls))
         .collect::<Result<Vec<_>, _>>()?
         .into(),
     ));
@@ -7095,57 +7110,68 @@ pub fn trig_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let mut denominator_powers = Vec::new();
   collect_trig_denominator_powers(&args[0], &mut denominator_powers);
-  let result = trig_expand_recursive(&prepared, &denominator_powers);
+  let result =
+    trig_expand_recursive(&prepared, &denominator_powers, inside_calls);
   // TrigExpand distributes products over sums (and expands powers).
   let expanded = crate::functions::expand_and_combine(&result);
   crate::evaluator::evaluate_expr_to_expr(&expanded)
 }
 
-/// Recursively apply TrigExpand to an expression.
-fn trig_expand_recursive(expr: &Expr, powers: &[(Expr, i128)]) -> Expr {
+/// Apply TrigExpand through the arithmetic, list and logical structure of an
+/// expression, and inside other functions when `inside_calls` is set. The
+/// arguments of trig functions are always opaque, and by default those of
+/// every other function are too: `Sin[Cos[2 x]]`, `Log[Sin[2 x]]` and
+/// `Sqrt[Sin[2 x]]` stay as they are. (Expanding `Cos[8 x]` inside a `Sin`
+/// would also turn its binomial coefficients into multiple angles.)
+fn trig_expand_recursive(
+  expr: &Expr,
+  powers: &[(Expr, i128)],
+  inside_calls: bool,
+) -> Expr {
   if let Some(result) = trig_expand_half_angle_denominator(expr, powers) {
     return result;
   }
+  let expand_all = |items: &[Expr]| {
+    items
+      .iter()
+      .map(|item| trig_expand_recursive(item, powers, inside_calls))
+      .collect()
+  };
   match expr {
-    Expr::FunctionCall { name, args } if args.len() == 1 => {
-      let trig_name = name.as_str();
-      match trig_name {
+    Expr::FunctionCall { name, args } => match (name.as_str(), &args[..]) {
+      (
         "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc" | "Sinh" | "Cosh"
-        | "Tanh" | "Coth" | "Sech" | "Csch" => {
-          // First recursively expand the argument
-          let arg = trig_expand_recursive(&args[0], powers);
-          expand_trig_function(trig_name, &arg)
-        }
-        _ => {
-          // Recurse into other function calls
-          Expr::FunctionCall {
-            name: name.clone(),
-            args: args
-              .iter()
-              .map(|arg| trig_expand_recursive(arg, powers))
-              .collect(),
-          }
+        | "Tanh" | "Coth" | "Sech" | "Csch",
+        [arg],
+      ) => expand_trig_function(name, arg),
+      ("Power", [base, exponent @ Expr::Integer(_)]) => pow(
+        trig_expand_recursive(base, powers, inside_calls),
+        exponent.clone(),
+      ),
+      (head, _)
+        if inside_calls
+          || matches!(head, "Plus" | "Times" | "And" | "Or" | "Not") =>
+      {
+        Expr::FunctionCall {
+          name: name.clone(),
+          args: expand_all(args),
         }
       }
-    }
-    Expr::FunctionCall { name, args } => Expr::FunctionCall {
-      name: name.clone(),
-      args: args
-        .iter()
-        .map(|arg| trig_expand_recursive(arg, powers))
-        .collect(),
+      _ => expr.clone(),
     },
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      right,
+      ..
+    } if !inside_calls && !matches!(right.as_ref(), Expr::Integer(_)) => {
+      expr.clone()
+    }
     Expr::BinaryOp { op, left, right } => binop(
       *op,
-      trig_expand_recursive(left, powers),
-      trig_expand_recursive(right, powers),
+      trig_expand_recursive(left, powers, inside_calls),
+      trig_expand_recursive(right, powers, inside_calls),
     ),
-    Expr::List(items) => Expr::List(
-      items
-        .iter()
-        .map(|arg| trig_expand_recursive(arg, powers))
-        .collect(),
-    ),
+    Expr::List(items) => Expr::List(expand_all(items)),
     _ => expr.clone(),
   }
 }

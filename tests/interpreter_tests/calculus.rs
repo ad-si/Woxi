@@ -31490,6 +31490,78 @@ fn linear_rational_substitution_orients_content_and_logarithms() {
   }
 }
 
+// Checked against Mathematica 15.
+#[test]
+fn trig_expand_leaves_function_arguments_alone() {
+  for (input, expected) in [
+    ("TrigExpand[Sin[Cos[2*x]]]", "Sin[Cos[2*x]]"),
+    // Used to expand Cos[8*x] first, and its coefficients as multiple angles.
+    ("TrigExpand[Sin[Cos[8*x]]]", "Sin[Cos[8*x]]"),
+    ("TrigExpand[Tan[Cos[2*x]]]", "Tan[Cos[2*x]]"),
+    ("TrigExpand[Sinh[Cos[2*x]]]", "Sinh[Cos[2*x]]"),
+    ("TrigExpand[Sin[Sin[x+y]]]", "Sin[Sin[x + y]]"),
+    (
+      "TrigExpand[Sin[2*Cos[2*x]]]",
+      "2*Cos[Cos[2*x]]*Sin[Cos[2*x]]",
+    ),
+    (
+      "TrigExpand[Sin[a+Cos[2*x]]]",
+      "Cos[Cos[2*x]]*Sin[a] + Cos[a]*Sin[Cos[2*x]]",
+    ),
+    ("TrigExpand[Log[Sin[2*x]]]", "Log[Sin[2*x]]"),
+    ("TrigExpand[E^Sin[2*x]]", "E^Sin[2*x]"),
+    ("TrigExpand[Sqrt[Sin[2*x]]]", "Sqrt[Sin[2*x]]"),
+    ("TrigExpand[Sin[2*x]^n]", "Sin[2*x]^n"),
+    ("TrigExpand[f[Sin[2*x]]]", "f[Sin[2*x]]"),
+    ("TrigExpand[Hold[Sin[2*x]]]", "Hold[Sin[2*x]]"),
+    (
+      "TrigExpand[x*Sin[2*x]+f[Cos[2*x]]]",
+      "f[Cos[2*x]] + 2*x*Cos[x]*Sin[x]",
+    ),
+    ("TrigExpand[Sin[2*x] && a]", "2*Cos[x]*Sin[x] && a"),
+    (
+      "TrigExpand[{Sin[2*x],{Cos[2*x]}}]",
+      "{2*Cos[x]*Sin[x], {Cos[x]^2 - Sin[x]^2}}",
+    ),
+  ] {
+    assert_eq!(interpret(input).unwrap(), expected, "{input}");
+  }
+}
+
+#[test]
+fn simplify_expands_trig_inside_functions() {
+  for (input, expected) in [
+    ("Simplify[1+Tan[3-x]^2-Sec[3-x]^2]", "0"),
+    ("Simplify[Sin[x+y]-Sin[x]*Cos[y]-Cos[x]*Sin[y]]", "0"),
+    ("Simplify[Sin[2*x]/Sin[x]]", "2*Cos[x]"),
+    ("FullSimplify[Sin[2*x]-2*Sin[x]*Cos[x]]", "0"),
+    ("Simplify[Log[Sin[2*x]]-Log[2*Sin[x]*Cos[x]]]", "0"),
+    ("Simplify[Sqrt[Sin[2*x]]-Sqrt[2*Sin[x]*Cos[x]]]", "0"),
+    ("Simplify[f[Cos[x+y]]-f[Cos[x]*Cos[y]-Sin[x]*Sin[y]]]", "0"),
+    ("Simplify[E^Sin[x+y]-E^(Sin[x]*Cos[y]+Cos[x]*Sin[y])]", "0"),
+    (
+      "Simplify[Sin[Cos[x+y]]-Sin[Cos[x]*Cos[y]-Sin[x]*Sin[y]]]",
+      "0",
+    ),
+    (
+      "FullSimplify[Sqrt[Sin[x+y]]-Sqrt[Sin[x]*Cos[y]+Cos[x]*Sin[y]]]",
+      "0",
+    ),
+    // Nothing to expand: these used to hang or recurse.
+    (
+      "Simplify[Sin[Cos[8*x]]-Sin[Cos[9*x]]]",
+      "Sin[Cos[8*x]] - Sin[Cos[9*x]]",
+    ),
+    ("FullSimplify[Sin[Cos[8*x]]]", "Sin[Cos[8*x]]"),
+    (
+      "FullSimplify[Sin[2*x]*Sin[Cos[2*x]]]",
+      "Sin[2*x]*Sin[Cos[2*x]]",
+    ),
+  ] {
+    assert_eq!(interpret(input).unwrap(), expected, "{input}");
+  }
+}
+
 #[test]
 fn trig_expand_reduces_powers_with_shared_variable_terms() {
   for (code, expected) in [
