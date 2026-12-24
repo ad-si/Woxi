@@ -7406,6 +7406,58 @@ mod legacy_random {
   fn complex_head() {
     assert_eq!(interpret("Head[Random[Complex]]").unwrap(), "Complex");
   }
+
+  #[test]
+  fn distribution_is_a_variate() {
+    // Random[dist] is the legacy form of RandomVariate[dist].
+    assert_eq!(
+      interpret("Head[Random[NormalDistribution[2, 1/2]]]").unwrap(),
+      "Real"
+    );
+    assert_eq!(
+      interpret("IntegerQ[Random[PoissonDistribution[3]]]").unwrap(),
+      "True"
+    );
+    let s = interpret("Random[UniformDistribution[{5, 6}]]").unwrap();
+    let v: f64 = s.parse().unwrap();
+    assert!((5.0..6.0).contains(&v));
+  }
+
+  #[test]
+  fn distribution_matches_random_variate() {
+    assert_eq!(
+      interpret(
+        "SeedRandom[7]; a = Random[ExponentialDistribution[2]]; \
+         SeedRandom[7]; a == RandomVariate[ExponentialDistribution[2]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn distribution_with_symbolic_parameter_stays() {
+    assert_eq!(
+      interpret("Random[NormalDistribution[a, 1]]").unwrap(),
+      "Random[NormalDistribution[a, 1]]"
+    );
+  }
+
+  #[test]
+  fn distribution_variates_feed_voronoi_diagram() {
+    // Points drawn with Random[dist] are numeric, so the legacy
+    // ComputationalGeometry functions accept them.
+    assert_eq!(
+      interpret(
+        "Get[\"ComputationalGeometry`\"]; SeedRandom[3]; \
+         pts = Table[{Random[NormalDistribution[0, 1]], \
+         Random[NormalDistribution[1, 1/2]]}, {8}]; \
+         Length[Last[ComputationalGeometry`VoronoiDiagram[pts]]]"
+      )
+      .unwrap(),
+      "8"
+    );
+  }
 }
 
 mod random_complex {
