@@ -11717,6 +11717,11 @@ std::thread_local! {
   static IBP_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+/// How many integrations by parts are nested around the current one.
+pub(crate) fn by_parts_depth() -> u32 {
+  IBP_DEPTH.with(std::cell::Cell::get)
+}
+
 /// Check if expr is a polynomial in var (derivatives eventually reach 0).
 fn is_polynomial_in(expr: &Expr, var: &str) -> bool {
   let mut current = expr.clone();
@@ -13632,6 +13637,16 @@ fn try_integrate_rational_times_sqrt_quadratic(
 }
 
 fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
+  crate::functions::integrate_substitution::unless_failed(
+    "integrate",
+    expr,
+    var,
+    by_parts_depth(),
+    || search_primitive(expr, var),
+  )
+}
+
+fn search_primitive(expr: &Expr, var: &str) -> Option<Expr> {
   use crate::functions::integrate_kernels::{
     exponential_primitive, incomplete_gamma_primitive,
     is_exponential_times_wave,
@@ -29443,7 +29458,7 @@ fn boole_exact_measure_with_crossings(
   // integral, made a 3D ball's volume take seconds.
   let algebraic = compiled
     .as_ref()
-    .and_then(|_| quadratic_comparison_roots(cond, var_name, lo, hi));
+    .and_then(|c| quadratic_comparison_roots(cond, c, var_name, lo, hi));
   let pred = |v: f64| -> Option<bool> {
     if let Some(c) = &compiled
       && let Some(b) = c.eval(v)
@@ -29595,6 +29610,52 @@ fn scan_crossings(
   Some(crossings)
 }
 
+/// An upper bound for the degree of `e` in `var`, read off its structure;
+/// `u32::MAX` when it is no sum, product or whole power of polynomials.
+fn degree_bound(e: &Expr, var: &str) -> u32 {
+  let whole_power = |base: &Expr, exponent: &Expr| match exponent {
+    Expr::Integer(n) => u32::try_from(*n)
+      .map_or(u32::MAX, |n| degree_bound(base, var).saturating_mul(n)),
+    _ => u32::MAX,
+  };
+  let degree = match e {
+    Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_) => 0,
+    Expr::Identifier(name) => u32::from(name == var),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => degree_bound(operand, var),
+    Expr::BinaryOp { op, left, right } => match op {
+      BinaryOperator::Plus | BinaryOperator::Minus => {
+        degree_bound(left, var).max(degree_bound(right, var))
+      }
+      BinaryOperator::Times => {
+        degree_bound(left, var).saturating_add(degree_bound(right, var))
+      }
+      BinaryOperator::Power => whole_power(left, right),
+      _ => u32::MAX,
+    },
+    Expr::FunctionCall { name, args } => match (name.as_str(), &args[..]) {
+      ("Plus", terms) => terms
+        .iter()
+        .map(|t| degree_bound(t, var))
+        .max()
+        .unwrap_or(0),
+      ("Times", factors) => factors
+        .iter()
+        .fold(0, |sum: u32, f| sum.saturating_add(degree_bound(f, var))),
+      ("Power", [base, exponent]) => whole_power(base, exponent),
+      _ => u32::MAX,
+    },
+    _ => u32::MAX,
+  };
+  if degree == u32::MAX && is_constant_wrt(e, var) {
+    0
+  } else {
+    degree
+  }
+}
+
 /// The real roots in `(lo, hi)` of `lhs - rhs` for every elementary
 /// comparison of the region condition `cond`, when each difference is a
 /// polynomial of degree at most 2 in `var` with machine coefficients; the
@@ -29603,6 +29664,7 @@ fn scan_crossings(
 /// symbolic parameter), which is left to the scan.
 fn quadratic_comparison_roots(
   cond: &Expr,
+  compiled: &CompiledCondition,
   var: &str,
   lo: f64,
   hi: f64,
@@ -29641,30 +29703,32 @@ fn quadratic_comparison_roots(
   if !links(cond, &mut pairs) {
     return None;
   }
-  let vars = [var.to_string()];
+  // The compiled comparisons stand in the same order.
+  let mut sides = Vec::with_capacity(pairs.len());
+  compiled.collect_links(&mut sides);
+  if sides.len() != pairs.len() {
+    return None;
+  }
   let mut roots = Vec::new();
-  for (lhs, rhs) in pairs {
-    let g = call(
-      "Plus",
-      vec![
-        lhs.clone(),
-        call("Times", vec![Expr::Integer(-1), rhs.clone()]),
-      ],
-    );
-    if !crate::functions::polynomial_ast::expr_contains_identifier(&g, var) {
-      continue;
+  for ((lhs, rhs), (left, right)) in pairs.into_iter().zip(sides) {
+    // Reading the degree off the two sides is much cheaper than the general
+    // polynomial test, and this runs for every slice of a region.
+    match degree_bound(lhs, var).max(degree_bound(rhs, var)) {
+      0 => continue,
+      1 | 2 => {}
+      _ => {
+        let g = minus2(lhs.clone(), rhs.clone());
+        if !crate::functions::polynomial_ast::is_polynomial(&g, var)
+          || !matches!(
+            crate::functions::polynomial_ast::max_power_int(&g, var),
+            Some(1 | 2)
+          )
+        {
+          return None;
+        }
+      }
     }
-    if !crate::functions::polynomial_ast::is_polynomial(&g, var)
-      || !matches!(
-        crate::functions::polynomial_ast::max_power_int(&g, var),
-        Some(1 | 2)
-      )
-    {
-      return None;
-    }
-    let node =
-      crate::functions::polynomial_ast::solve::compile_numeric(&g, &vars)?;
-    let f = |v: f64| node.eval(&[v]);
+    let f = |v: f64| left.eval(&[v]) - right.eval(&[v]);
     // Coefficients of c0 + c1 v + c2 v^2 from three samples.
     let (fm, f0, fp) = (f(-1.0), f(0.0), f(1.0));
     if !(fm.is_finite() && f0.is_finite() && fp.is_finite()) {
@@ -29786,6 +29850,13 @@ fn exclusion_points(eq: &Expr, var: &str, lo: f64, hi: f64) -> Vec<f64> {
 /// the iterated ranges `outer`, `inner…` (inner bounds may depend on the
 /// outer variables, so each is evaluated after the outer ones are fixed).
 fn integrand_samples_complex(f: &Expr, outer: &Expr, inner: &[Expr]) -> bool {
+  // An indicator is 0 or 1. Sampling it would run the evaluator over the
+  // whole grid again for every outer sample of an iterated integral.
+  if matches!(f, Expr::FunctionCall { name, args }
+    if name == "Boole" && args.len() == 1)
+  {
+    return false;
+  }
   const FRACTIONS: [f64; 3] = [0.21, 0.53, 0.87];
   fn go(f: &Expr, ranges: &[Expr]) -> bool {
     let Some((first, rest)) = ranges.split_first() else {
@@ -29849,6 +29920,28 @@ impl CompiledCondition {
     let mut out = Vec::new();
     self.collect_atoms(v, &mut out);
     out
+  }
+
+  /// The two sides of every elementary comparison, in the order of `atoms`.
+  fn collect_links<'a>(
+    &'a self,
+    out: &mut Vec<(
+      &'a crate::functions::polynomial_ast::solve::NumNode,
+      &'a crate::functions::polynomial_ast::solve::NumNode,
+    )>,
+  ) {
+    match self {
+      CompiledCondition::Const(_) => {}
+      CompiledCondition::Not(c) => c.collect_links(out),
+      CompiledCondition::And(cs) | CompiledCondition::Or(cs) => {
+        for c in cs {
+          c.collect_links(out);
+        }
+      }
+      CompiledCondition::Compare(sides, _) => {
+        out.extend(sides.windows(2).map(|w| (&w[0], &w[1])));
+      }
+    }
   }
 
   fn collect_atoms(&self, v: f64, out: &mut Vec<bool>) {

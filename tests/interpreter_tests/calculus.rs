@@ -33422,6 +33422,31 @@ mod nintegrate_box_cubature {
     );
   }
 
+  // The comparisons of a region may have quadratics written as powers of
+  // sums, negated and nested conditions, sides free of a variable, and
+  // cubics, whose crossings are scanned for.
+  #[test]
+  fn regions_of_mixed_comparisons() {
+    for (code, expected) in [
+      (
+        "NIntegrate[Boole[(x + y)^2 < 1], {x, 0, 1}, {y, 0, 1}]",
+        0.5,
+      ),
+      (
+        "NIntegrate[Boole[Not[x^2 + y^2 > 1] && (y < x || y > 2)], \
+         {x, 0, 1}, {y, 0, 1}]",
+        std::f64::consts::FRAC_PI_8,
+      ),
+      (
+        "NIntegrate[Boole[0 < y < x^3 && x < 1/2], {x, 0, 1}, {y, 0, 1}]",
+        1.0 / 64.0,
+      ),
+      ("NIntegrate[Boole[y^3 < x], {x, 0, 1}, {y, 0, 1}]", 0.75),
+    ] {
+      assert_rel(code, expected, 1e-7);
+    }
+  }
+
   // A factor times `Boole[cond]` is integrated over the pieces where the
   // condition holds; quadrature across the jumps took up to a minute and
   // came out wrong (`x^2 Boole[x^2 + y^2 < 1]` was 0.7742, not Pi/4). The

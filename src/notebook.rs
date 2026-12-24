@@ -6349,6 +6349,26 @@ pub fn box_source_to_graphics_expr(s: &str) -> String {
     return box_source_to_graphics_expr(first);
   }
 
+  // `FormBox[content, TraditionalForm]` is how the FrontEnd stores a label
+  // option's value (`PlotLabel`, `AxesLabel`, `FrameLabel`, a tick label).
+  if let Some(args) = box_call("FormBox")
+    && let Some(first) = args.first()
+  {
+    return if first.contains("GraphicsBox[") || first.contains("Graphics3DBox[")
+    {
+      box_source_to_graphics_expr(first)
+    } else if is_text_box(first) {
+      match inset_box_content_to_expr(first) {
+        text if text.is_empty() => "\"\"".to_string(),
+        text => text,
+      }
+    } else {
+      // A formula keeps its boxes: read back as code, the TraditionalForm
+      // layout `f(t)` would be the product of `f` and `t`.
+      format!("DisplayForm[{s}]")
+    };
+  }
+
   // `InsetBox[content, pos, …]` places typeset boxes (e.g. an `Epilog`
   // label `BoxData[FormBox[StyleBox["\"↓\"", 24, Bold], …]]`) in the
   // picture. Its first argument is box content rather than graphics, so
@@ -6448,6 +6468,23 @@ pub fn box_source_to_graphics_expr(s: &str) -> String {
   }
 
   s.to_string()
+}
+
+/// Whether a box is a plain text label or a number, possibly styled or
+/// framed, as opposed to a formula: the displayed string `label` is stored
+/// as `"\"label\""`, while a bare `"x"` is the symbol `x`.
+fn is_text_box(s: &str) -> bool {
+  let s = s.trim();
+  for head in ["BoxData", "FormBox", "TagBox", "StyleBox", "FrameBox"] {
+    if let Some(args) = positional_box_args(head, s) {
+      return args.first().is_some_and(|first| is_text_box(first));
+    }
+  }
+  s.strip_prefix('"')
+    .and_then(|r| r.strip_suffix('"'))
+    .is_some_and(|text| {
+      text.is_empty() || text.starts_with("\\\"") || text.parse::<f64>().is_ok()
+    })
 }
 
 /// The displayed expression an `InsetBox`'s box content typesets:
@@ -8799,6 +8836,63 @@ Cell["Chapter 2", "Chapter"]
       ),
       "Inset[Subscript[\"CO\", 2], {1, 2}]"
     );
+  }
+
+  #[test]
+  fn test_box_source_to_graphics_expr_form_box_labels() {
+    // The FrontEnd stores label options as `FormBox[…, TraditionalForm]`. A
+    // text label is the string it typesets, not a string in quote marks.
+    let label = |boxes: &str| {
+      box_source_to_graphics_expr(&format!(
+        "GraphicsBox[{{}}, PlotLabel->FormBox[{boxes}, TraditionalForm]]"
+      ))
+    };
+    assert_eq!(
+      label(r#""\"height (m)\"""#),
+      r#"Graphics[{}, PlotLabel->"height (m)"]"#
+    );
+    assert_eq!(label(r#""""#), r#"Graphics[{}, PlotLabel->""]"#);
+    assert_eq!(label(r#""2.5""#), "Graphics[{}, PlotLabel->2.5]");
+    assert_eq!(
+      label(r#"StyleBox["\"height\"", Bold, StripOnInput -> False]"#),
+      r#"Graphics[{}, PlotLabel->Style["height", Bold]]"#
+    );
+    // A formula keeps its box layout.
+    assert_eq!(
+      label(r#"RowBox[{"h", "(", "t", ")"}]"#),
+      r#"Graphics[{}, PlotLabel->DisplayForm[FormBox[RowBox[{"h", "(", "t", ")"}], TraditionalForm]]]"#
+    );
+  }
+
+  #[test]
+  fn test_stored_graphics_draws_form_box_labels() {
+    // Every label option of a stored picture shows its text alone, with
+    // neither quote marks nor the `FormBox` wrapper.
+    let form = |boxes: &str| format!("FormBox[{boxes}, TraditionalForm]");
+    let text = form(r#""\"height\"""#);
+    let formula = form(r#"RowBox[{"h", "(", "t", ")"}]"#);
+    for options in [
+      format!(
+        "Frame->True, FrameLabel->{{{{{text}, None}}, {{{formula}, None}}}}"
+      ),
+      format!("Axes->True, AxesLabel->{{{text}, {formula}}}"),
+      format!("PlotLabel->{text}, Axes->True, AxesLabel->{{None, {formula}}}"),
+      format!(
+        "Axes->True, Ticks->{{{{{{0.5, {text}}}, {{1, {formula}}}}}, None}}"
+      ),
+    ] {
+      let svg = stored_output_vector_graphics_svg(&format!(
+        "GraphicsBox[LineBox[{{{{0, 0}}, {{1, 1}}}}], {options}]"
+      ))
+      .unwrap();
+      assert!(svg.contains(">height</text>"), "{options}: {svg}");
+      assert!(!svg.contains("&quot;"), "{options}: {svg}");
+      assert!(!svg.contains("FormBox"), "{options}: {svg}");
+      let plain = svg
+        .replace("<tspan font-style=\"italic\">", "")
+        .replace("</tspan>", "");
+      assert!(plain.contains(">h(t)</text>"), "{options}: {svg}");
+    }
   }
 
   #[test]
