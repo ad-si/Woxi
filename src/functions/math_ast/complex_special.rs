@@ -717,6 +717,7 @@ fn machine_value(
       super::hypergeometric::hypergeometric_2f1_machine(a, b, c, z)
     }
     ("LegendreP", &[nu, z]) => legendre_p_machine(nu, z),
+    ("LegendreQ", &[nu, z]) => legendre_q_machine(nu, z),
     _ => None,
   };
   if let Some(value) = quick {
@@ -738,6 +739,26 @@ fn legendre_p_machine(nu: (f64, f64), z: (f64, f64)) -> Option<(f64, f64)> {
     (1.0, 0.0),
     (0.5 - 0.5 * z.0, -0.5 * z.1),
   )
+}
+
+/// `LegendreQ[nu, x]` in double precision for a real degree well away from
+/// the integers and `-1 < x < 1`, unless the two terms cancel.
+fn legendre_q_machine(nu: (f64, f64), z: (f64, f64)) -> Option<(f64, f64)> {
+  if nu.1 != 0.0 || z.1 != 0.0 || z.0.abs() >= 1.0 {
+    return None;
+  }
+  // The angle modulo a full turn keeps its accuracy at large degrees.
+  let (sin, cos) = (std::f64::consts::PI * (nu.0 % 2.0)).sin_cos();
+  if sin.abs() < 0.1 {
+    return None;
+  }
+  let here = legendre_p_machine(nu, z)?.0 * cos;
+  let there = legendre_p_machine(nu, (-z.0, 0.0))?.0;
+  let difference = here - there;
+  if difference.abs() < 0.125 * here.abs().max(there.abs()) {
+    return None;
+  }
+  Some((std::f64::consts::FRAC_PI_2 * difference / sin, 0.0))
 }
 
 /// `name[args…]` when an argument is inexact and all are numbers: a machine

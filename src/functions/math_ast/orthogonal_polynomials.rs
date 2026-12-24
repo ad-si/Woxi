@@ -1304,6 +1304,12 @@ fn legendre_coefficients(n: usize) -> (Vec<BigInt>, BigInt) {
 /// `-π / (2 Sin[ν π])`.
 fn legendre_q_singular(nu: &Expr, m: Option<&Expr>, x: &Expr) -> Option<Expr> {
   let complex_infinity = || Some(Expr::Identifier("ComplexInfinity".into()));
+  if try_extract_complex_float(nu).is_some_and(|(_, im)| im != 0.0)
+    && matches!(try_eval_to_f64(x), Some(1.0 | -1.0))
+    && m.is_none_or(|m| matches!(m, Expr::Integer(0)))
+  {
+    return complex_infinity();
+  }
   let nu_f = try_eval_to_f64(nu)?;
   let integer_nu = nu_f == nu_f.floor();
   let numeric_m = m.is_none_or(|m| try_eval_to_f64(m).is_some());
@@ -1377,47 +1383,10 @@ pub fn legendre_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   let Some(n) = n else {
-    // Complex/inexact path for non-integer ν, |z| > 1: wolframscript's
-    // type-2 LegendreQ
-    //   Q_ν(z) = Q_real(z) − (i π/2) · P_ν(z)
-    // with
-    //   Q_real(z) = √π/2 · Γ(ν+1) / (2^ν · Γ(ν+3/2) · z^(ν+1))
-    //               · 2F1((ν+1)/2, (ν+2)/2, ν+3/2, 1/z²)
-    // and P_ν via the standard Legendre P. Only fires when at least one
-    // of ν / z is inexact and |z| > 1 (so the 2F1 series converges).
-    let any_inexact = args.iter().any(|a| {
-      matches!(a, Expr::Real(_) | Expr::BigFloat(_, _))
-        || try_extract_complex_float(a).is_some_and(|(_, im)| im != 0.0)
-    });
-    if any_inexact
-      && let (Some(nc), Some(zc)) = (
-        try_extract_complex_float(&args[0]),
-        try_extract_complex_float(&args[1]),
-      )
-      && (zc.0 * zc.0 + zc.1 * zc.1) > 1.0
+    if let Some(v) =
+      super::complex_special::inexact_special_value("LegendreQ", args)
     {
-      let (re, im) = legendre_q_complex(nc, zc);
-      return Ok(build_complex_float_expr(re, im));
-    }
-    // Real z with |z| < 1 and non-integer ν: type-2 LegendreQ on the cut.
-    //   Q_ν(z) = (π / (2 sin(νπ))) · [P_ν(z) cos(νπ) − P_ν(−z)]
-    // with P_ν(z) = 2F1(-ν, ν+1; 1; (1-z)/2). The formula is singular at
-    // integer ν, but the integer-ν path is already handled above.
-    if any_inexact
-      && let (Some(nu), Some(xf)) =
-        (try_eval_to_f64(&args[0]), try_eval_to_f64(&args[1]))
-      && xf.abs() < 1.0
-    {
-      let pi = std::f64::consts::PI;
-      let sin_nu_pi = (nu * pi).sin();
-      if sin_nu_pi.abs() > 1e-12 {
-        let cos_nu_pi = (nu * pi).cos();
-        let p_z = hypergeometric2f1(-nu, nu + 1.0, 1.0, (1.0 - xf) / 2.0);
-        let p_negz =
-          hypergeometric2f1(-nu, nu + 1.0, 1.0, f64::midpoint(1.0, xf));
-        let q = pi / (2.0 * sin_nu_pi) * (p_z * cos_nu_pi - p_negz);
-        return Ok(Expr::Real(q));
-      }
+      return Ok(v);
     }
     return Ok(unevaluated("LegendreQ", args));
   };
@@ -1761,72 +1730,6 @@ fn legendre_q_derivative_terms(n: usize, m: usize, x: &Expr) -> Vec<Expr> {
     rational,
     times(vec![scale, half_power(m), plus(terms), logarithm]),
   ]
-}
-
-/// Type-2 LegendreQ_ν(z) for complex/inexact ν and |z| > 1.
-/// `Q_ν(z) = Q_real(z) − (i π/2) · P_ν(z)` where
-/// `Q_real(z) = √π/2 · Γ(ν+1) / (2^ν · Γ(ν+3/2) · z^(ν+1)) · 2F1(…)`.
-fn legendre_q_complex(n: (f64, f64), z: (f64, f64)) -> (f64, f64) {
-  let cmul = |(ar, ai): (f64, f64), (br, bi): (f64, f64)| {
-    (ar * br - ai * bi, ar * bi + ai * br)
-  };
-  let cdiv = |(ar, ai): (f64, f64), (br, bi): (f64, f64)| {
-    let d = br * br + bi * bi;
-    ((ar * br + ai * bi) / d, (ai * br - ar * bi) / d)
-  };
-  let clog = |(r, i): (f64, f64)| {
-    let im = if i == 0.0 { 0.0 } else { i };
-    ((r * r + im * im).sqrt().ln(), im.atan2(r))
-  };
-  let cexp = |(r, i): (f64, f64)| {
-    let mag = r.exp();
-    (mag * i.cos(), mag * i.sin())
-  };
-  let cpow = |b: (f64, f64), e: (f64, f64)| cexp(cmul(e, clog(b)));
-
-  let n_plus_one = (n.0 + 1.0, n.1);
-  let n_plus_three_half = (n.0 + 1.5, n.1);
-  let two_pow_n = cpow((2.0, 0.0), n);
-  let z_pow_neg = cpow(z, (-n.0 - 1.0, -n.1));
-  let prefactor = cmul(
-    cdiv(
-      gamma_complex(n_plus_one.0, n_plus_one.1),
-      cmul(
-        two_pow_n,
-        gamma_complex(n_plus_three_half.0, n_plus_three_half.1),
-      ),
-    ),
-    z_pow_neg,
-  );
-  let sqrt_pi_half = (std::f64::consts::PI.sqrt() / 2.0, 0.0);
-  let prefactor = cmul(sqrt_pi_half, prefactor);
-
-  let inv_z_sq = cdiv((1.0, 0.0), cmul(z, z));
-  let f = hypergeometric_2f1_complex(
-    (f64::midpoint(n.0, 1.0), n.1 / 2.0),
-    (f64::midpoint(n.0, 2.0), n.1 / 2.0),
-    n_plus_three_half,
-    inv_z_sq,
-  );
-  let q_real = cmul(prefactor, f);
-
-  // Subtract (iπ/2) · P_ν(z). Reuse the existing Legendre P numeric path
-  // by reconstructing the call — works for the non-integer-ν branch we
-  // care about here.
-  let p_val = legendre_p_value_complex(n, z);
-  let i_pi_half = (0.0, std::f64::consts::PI / 2.0);
-  let subtract = cmul(i_pi_half, p_val);
-  (q_real.0 - subtract.0, q_real.1 - subtract.1)
-}
-
-/// Compute LegendreP[ν, z] for complex ν, z via the hypergeometric form
-/// `P_ν(z) = 2F1(−ν, ν+1, 1, (1−z)/2)`. Used by `legendre_q_complex` so
-/// the type-2 Q definition stays self-contained.
-fn legendre_p_value_complex(n: (f64, f64), z: (f64, f64)) -> (f64, f64) {
-  let neg_n = (-n.0, -n.1);
-  let n_plus_one = (n.0 + 1.0, n.1);
-  let half_one_minus_z = (0.5 - 0.5 * z.0, -0.5 * z.1);
-  hypergeometric_2f1_complex(neg_n, n_plus_one, (1.0, 0.0), half_one_minus_z)
 }
 
 /// Evaluate Q_n(x) numerically using recurrence

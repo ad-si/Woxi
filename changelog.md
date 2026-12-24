@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `LegendreP[ν, x]` and `LegendreQ[ν, x]` evaluate for a complex degree and
+    at arbitrary precision, and `LegendreQ` is accurate for large
+    non-integer degrees. (#4296)
 - `LegendreQ[n, m, x]` evaluates at integer orders, where it used to be
     `Indeterminate`: with an inexact argument to a number, for integer
     degrees otherwise to the closed form. The function types 2 and 3
