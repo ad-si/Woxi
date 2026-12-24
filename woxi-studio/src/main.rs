@@ -578,7 +578,36 @@ impl ExportFormat {
 
 // ── Application Logic ───────────────────────────────────────────────
 
+/// Backdrop for a picture whose uncolored parts were drawn for the other
+/// theme: the page color it was made to be read against.
+fn picture_backdrop(drawn_dark: bool) -> container::Style {
+  let page = if drawn_dark {
+    Theme::Dark
+  } else {
+    Theme::Light
+  };
+  container::Style {
+    background: Some(Background::Color(page.palette().background)),
+    ..container::Style::default()
+  }
+}
+
 impl WoxiStudio {
+  /// Interactive widgets bake the theme's colors into their pictures, so
+  /// draw them again when the page changes between light and dark.
+  fn redraw_widgets_for_theme(&mut self) {
+    let is_dark = !matches!(self.theme, Theme::Light);
+    if woxi::is_dark_mode() == is_dark {
+      return;
+    }
+    woxi::set_dark_mode(is_dark);
+    for editor in &mut self.cell_editors {
+      if let Some(state) = editor.manipulate_state.as_mut() {
+        state.reevaluate();
+      }
+    }
+  }
+
   fn new() -> (Self, Task<Message>) {
     let mut notebook = Notebook::new();
     notebook.push_cell(Cell::new(CellStyle::Title, "Untitled Notebook"));
@@ -2757,6 +2786,7 @@ impl WoxiStudio {
           ThemeChoice::Light => Theme::Light,
           ThemeChoice::Dark => Theme::Dark,
         };
+        self.redraw_widgets_for_theme();
         Task::none()
       }
 
@@ -7280,6 +7310,18 @@ fn render_graphics_output<'a>(
     }
     container(svg_widget).padding(PAD).into()
   };
+  let drawn_dark = editor.output_dark;
+  let stored = editor.stored_graphic;
+  let picture: Element<'a, Message> = container(picture)
+    .style(move |theme: &Theme| {
+      let is_dark = !matches!(theme, Theme::Light);
+      if stored || drawn_dark == is_dark {
+        container::Style::default()
+      } else {
+        picture_backdrop(drawn_dark)
+      }
+    })
+    .into();
   let picture = if editor.sound.as_ref().is_some_and(|a| a.embedded) {
     use woxi::functions::music_plot::{
       BUTTON_RADIUS, PLAY_BUTTON, STOP_BUTTON,
@@ -22821,6 +22863,33 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     let mut editor = blank_editor();
     evaluate_cell_statements(&mut editor, "10.^10", true, 1.0, &fontdb);
     assert!(editor.output_dark);
+  }
+
+  /// Regression: uncolored primitives were black whatever the theme, so a
+  /// widget's lines vanished on the dark page. They follow the theme, also
+  /// when it is switched after the widget was built.
+  #[test]
+  fn widget_picture_follows_theme_change() {
+    let (mut app, _) = WoxiStudio::new();
+    let _ = app.update(Message::ThemeChanged(ThemeChoice::Dark));
+    let state = instantiate_stored_manipulate(
+      "Manipulate[Grid[{{Graphics[Line[{{0, 0}, {k, 1}}]]}}], {k, 1, 5}]",
+      "",
+    )
+    .expect("the Manipulate must build a widget");
+    app.cell_editors[1].manipulate_state = Some(state);
+    let picture = |app: &WoxiStudio| {
+      app.cell_editors[1]
+        .manipulate_state
+        .as_ref()
+        .and_then(|s| s.current_svg().map(str::to_string))
+        .expect("the widget must draw a picture")
+    };
+    assert!(picture(&app).contains("stroke=\"rgb(224,224,224)\""));
+    let _ = app.update(Message::ThemeChanged(ThemeChoice::Light));
+    assert!(picture(&app).contains("stroke=\"rgb(0,0,0)\""));
+    let _ = app.update(Message::ThemeChanged(ThemeChoice::Dark));
+    assert!(picture(&app).contains("stroke=\"rgb(224,224,224)\""));
   }
 
   /// The full widget of the "Trigonometric Sums as Parametric Curves"

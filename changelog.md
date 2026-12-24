@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- Uncolored graphics primitives and labels are drawn in a light color in
+    dark mode, where they used to be black on a dark page. Explicit colors
+    and pictures or labels with a light `Background` are unchanged. Woxi
+    Studio redraws interactive widgets when the theme is switched.
 - `NDSolve` honors `PrecisionGoal` and `AccuracyGoal` below its default
     error, and `WorkingPrecision`: initial value problems with elementary
     right-hand sides are solved in arbitrary precision. Unusable values of

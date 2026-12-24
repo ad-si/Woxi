@@ -427,6 +427,20 @@ pub fn set_dark_mode(enabled: bool) {
   DARK_MODE.with(|d| *d.borrow_mut() = enabled);
 }
 
+/// Run `f` in light mode, whatever the current theme. Bitmaps are painted on
+/// white paper, so what goes on them must not take a dark page's colors.
+pub(crate) fn with_light_mode<T>(f: impl FnOnce() -> T) -> T {
+  struct Restore(bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      set_dark_mode(self.0);
+    }
+  }
+  let _restore = Restore(is_dark_mode());
+  set_dark_mode(false);
+  f()
+}
+
 // Captured graphical output (SVG) from Plot and related functions
 thread_local! {
     static CAPTURED_GRAPHICS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };

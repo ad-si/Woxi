@@ -15929,7 +15929,8 @@ pub(crate) fn coerce_graphics_to_image(expr: &Expr) -> Option<Expr> {
   }
   #[cfg(not(target_arch = "wasm32"))]
   {
-    rasterize_svg(&graphics_svg(expr)?, 72.0).ok()
+    let svg = crate::with_light_mode(|| graphics_svg(expr))?;
+    rasterize_svg(&svg, 72.0).ok()
   }
 }
 
@@ -15961,6 +15962,11 @@ fn pixel_size_option(opts: &[Expr]) -> Option<Expr> {
 /// Converts a Graphics, Grid, or other visual expression to a raster image.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn rasterize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  crate::with_light_mode(|| rasterize_on_white(args))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn rasterize_on_white(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Rasterize[expr, elem, opts]: the element of the rasterization to give.
   if let Some(Expr::String(elem)) = args.get(1) {
     let mut rest = vec![args[0].clone()];
