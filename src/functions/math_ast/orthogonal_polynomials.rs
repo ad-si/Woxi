@@ -636,26 +636,11 @@ pub fn legendre_p_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match &args[0] {
     Expr::Integer(n) if *n >= 0 => *n as usize,
     _ => {
-      // Non-integer numeric degree: evaluate via
-      //   P_ν(x) = Hypergeometric2F1[-ν, ν+1, 1, (1-x)/2]
-      // when both ν and x are convertible to f64 and at least one is Real.
-      if let (Some(nu), Some(xf)) =
-        (try_eval_to_f64(&args[0]), try_eval_to_f64(&args[1]))
-      {
-        let any_real = matches!(&args[0], Expr::Real(_))
-          || matches!(&args[1], Expr::Real(_));
-        if any_real {
-          let z = (1.0 - xf) / 2.0;
-          let value = hypergeometric2f1(-nu, nu + 1.0, 1.0, z);
-          return Ok(Expr::Real(value));
-        }
+      if let Some(v) = legendre_p_singular(&args[0], None, &args[1])? {
+        return Ok(v);
       }
-      // Arbitrary-precision arguments.
       if let Some(v) =
-        crate::functions::math_ast::orthogonal_bigfloat::inexact_orthogonal_value(
-          "LegendreP",
-          args,
-        )
+        super::complex_special::inexact_special_value("LegendreP", args)
       {
         return Ok(v);
       }
@@ -698,6 +683,70 @@ pub fn legendre_p_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       collect_or_distribute(reduced, &args[1])
     }
   }
+}
+
+/// `LegendreP[nu, x]` (`m` absent) or `LegendreP[nu, m, x]` at `x = ±1`,
+/// for a degree that is not a nonnegative integer: 1, 0 or a pole at `x = 1`
+/// by the order, and a logarithmic or power singularity at `x = -1`.
+fn legendre_p_singular(
+  nu: &Expr,
+  m: Option<&Expr>,
+  x: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let (Some(degree), Some((at, 0.0))) =
+    (try_extract_complex_float(nu), try_extract_complex_float(x))
+  else {
+    return Ok(None);
+  };
+  let order = match m.map(try_extract_complex_float) {
+    None => (0.0, 0.0),
+    Some(Some(order)) => order,
+    Some(None) => return Ok(None),
+  };
+  let inexact = contains_inexact_real(nu)
+    || contains_inexact_real(x)
+    || m.is_some_and(contains_inexact_real);
+  let exactly = |v: i128| {
+    Ok(Some(if inexact {
+      Expr::Real(v as f64)
+    } else {
+      Expr::Integer(v)
+    }))
+  };
+  let pole = || Ok(Some(Expr::Identifier("ComplexInfinity".into())));
+  if at == 1.0 {
+    let positive_integer =
+      order.1 == 0.0 && order.0 > 0.0 && order.0.fract() == 0.0;
+    return if order == (0.0, 0.0) {
+      exactly(1)
+    } else if positive_integer || order.0 < 0.0 {
+      exactly(0)
+    } else {
+      pole()
+    };
+  }
+  if at != -1.0 || (degree.1 == 0.0 && degree.0.fract() == 0.0) {
+    return Ok(None);
+  }
+  if order != (0.0, 0.0) {
+    return pole();
+  }
+  // P[nu, x] ~ Sin[nu Pi]/Pi Log[(1 + x)/2].
+  let direction = call(
+    "Times",
+    vec![
+      Expr::Integer(-1),
+      call1(
+        "Sin",
+        times(vec![nu.clone(), Expr::Identifier("Pi".into())]),
+      ),
+    ],
+  );
+  crate::evaluator::evaluate_expr_to_expr(&call1(
+    "DirectedInfinity",
+    call1("Sign", direction),
+  ))
+  .map(Some)
 }
 
 /// LegendreP[n, m, x] — associated Legendre polynomial P_n^m(x)
@@ -748,24 +797,27 @@ fn associated_legendre_p_ast(
 
   let m_is_nonneg_int = matches!(m_expr, Expr::Integer(k) if *k >= 0);
   if !n_is_nonneg_int || !m_is_nonneg_int {
-    // Complex/inexact path: compute every factor in C, using principal-branch
-    // logs so the (1+z)/(1-z) raised to a fractional power picks up the
-    // correct branch — this matches wolframscript for `LegendreP[1.6, 3.1, 1.5]`
-    // where the surface formulation `((1+x)/(1-x))^(m/2)` would be NaN under
-    // real arithmetic (negative base, non-integer exponent).
-    let any_inexact = [n_expr, m_expr, x_expr].iter().any(|a| {
-      matches!(a, Expr::Real(_) | Expr::BigFloat(_, _))
-        || try_extract_complex_float(a).is_some_and(|(_, im)| im != 0.0)
-    });
-    if any_inexact
-      && let (Some(nc), Some(mc), Some(zc)) = (
-        try_extract_complex_float(n_expr),
-        try_extract_complex_float(m_expr),
-        try_extract_complex_float(x_expr),
-      )
+    // An integral machine degree below the order gives an exact 0.
+    if let (Expr::Real(n), Expr::Integer(m)) = (n_expr, m_expr)
+      && *n >= 0.0
+      && n.fract() == 0.0
+      && *m as f64 > *n
     {
-      let (re, im) = legendre_p_associated_complex(nc, mc, zc);
-      return Ok(build_complex_float_expr(re, im));
+      return Ok(Expr::Integer(0));
+    }
+    if !n_is_nonneg_int
+      && let Some(v) = legendre_p_singular(n_expr, Some(m_expr), x_expr)?
+    {
+      return Ok(v);
+    }
+    if let Some(v) = super::complex_special::inexact_special_value(
+      "LegendreP",
+      &[n_expr.clone(), m_expr.clone(), x_expr.clone()],
+    ) {
+      return Ok(v);
+    }
+    if matches!(m_expr, Expr::Integer(0)) {
+      return legendre_p_ast(&[n_expr.clone(), x_expr.clone()]);
     }
     return Ok(call(
       "LegendreP",
@@ -2290,61 +2342,6 @@ fn gegenbauer_eval_rational(
     * num_traits::pow::pow(s.clone(), n)
     * num_traits::pow::pow(x.1.clone(), n);
   (value, den)
-}
-
-/// Complex/inexact associated LegendreP via the hypergeometric form:
-///   P_n^m(z) = (1/Γ(1−m)) · ((1+z)/(1−z))^(m/2) · 2F1(−n, n+1, 1−m, (1−z)/2)
-/// Computed entirely in C using principal-branch logs so the prefactor
-/// stays well-defined when (1+z)/(1−z) is negative real (the case for
-/// real z with z > 1 — Wolfram's branch convention).
-fn legendre_p_associated_complex(
-  n: (f64, f64),
-  m: (f64, f64),
-  z: (f64, f64),
-) -> (f64, f64) {
-  let cmul = |(ar, ai): (f64, f64), (br, bi): (f64, f64)| {
-    (ar * br - ai * bi, ar * bi + ai * br)
-  };
-  let cdiv = |(ar, ai): (f64, f64), (br, bi): (f64, f64)| {
-    let d = br * br + bi * bi;
-    ((ar * br + ai * bi) / d, (ai * br - ar * bi) / d)
-  };
-  // Principal-branch complex log. Normalize a strictly-zero imaginary part
-  // to +0 so `Log(-r)` (r > 0) lands on +iπ rather than ±iπ depending on
-  // an upstream `-0.0`. This matters: with a negative-zero imag we'd get
-  // `−iπ` and the entire associated-Legendre prefactor flips sign.
-  let clog = |(r, i): (f64, f64)| {
-    let im = if i == 0.0 { 0.0 } else { i };
-    ((r * r + im * im).sqrt().ln(), im.atan2(r))
-  };
-  let cexp = |(r, i): (f64, f64)| {
-    let mag = r.exp();
-    (mag * i.cos(), mag * i.sin())
-  };
-
-  let one_minus_m = (1.0 - m.0, -m.1);
-  let g_inv = cdiv((1.0, 0.0), gamma_complex(one_minus_m.0, one_minus_m.1));
-
-  // exp((m/2) * (Log(1+z) - Log(1-z))) — principal-branch logs.
-  let log_one_plus_z = clog((1.0 + z.0, z.1));
-  let log_one_minus_z = clog((1.0 - z.0, -z.1));
-  let log_diff = (
-    log_one_plus_z.0 - log_one_minus_z.0,
-    log_one_plus_z.1 - log_one_minus_z.1,
-  );
-  let half_m = (m.0 / 2.0, m.1 / 2.0);
-  let pow_term = cexp(cmul(half_m, log_diff));
-
-  let neg_n = (-n.0, -n.1);
-  let n_plus_one = (n.0 + 1.0, n.1);
-  let half_one_minus_z = (0.5 - 0.5 * z.0, -0.5 * z.1);
-  let f = hypergeometric_2f1_complex(
-    neg_n,
-    n_plus_one,
-    one_minus_m,
-    half_one_minus_z,
-  );
-  cmul(cmul(g_inv, pow_term), f)
 }
 
 /// Complex/inexact JacobiP via the hypergeometric representation:

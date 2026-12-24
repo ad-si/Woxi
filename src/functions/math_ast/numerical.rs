@@ -5021,7 +5021,7 @@ fn expr_to_complex_bigfloat(
       "ExpIntegralE" | "LogIntegral" | "Gamma" | "PolyLog" => {
         exp_integral_family_bigfloat(name, args, bits, rm, cc)
       }
-      "Hypergeometric2F1" | "Hypergeometric2F1Regularized" => {
+      "Hypergeometric2F1" | "Hypergeometric2F1Regularized" | "LegendreP" => {
         let values = args
           .iter()
           .map(|a| {

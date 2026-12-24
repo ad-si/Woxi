@@ -11566,3 +11566,74 @@ mod issue_4287_hypergeometric_2f1_large_parameters {
     );
   }
 }
+
+/// `Gamma[1 - m]` and the hypergeometric function are infinite at positive
+/// integer orders, but their ratio is not.
+mod issue_4297_legendre_p_integer_order {
+  use super::*;
+
+  #[test]
+  fn machine_values() {
+    relatively_close(&[
+      ("LegendreP[1.2, 1, 0.5]", "-1.0356979596109512"),
+      ("LegendreP[1.2, 1., 0.5]", "-1.0356979596109512"),
+      ("LegendreP[1.2, 2, 0.5]", "0.22096417227051496"),
+      ("LegendreP[1.2, 3, 0.5]", "0.15255179678442987"),
+      ("LegendreP[1.2, -2, 0.5]", "0.13077898453510595"),
+      ("LegendreP[0.5, 1, 0.5]", "-0.39003333511016997"),
+      ("LegendreP[1/2, 1, 0.5]", "-0.39003333511016997"),
+      ("LegendreP[2.5, 1, 0.5]", "-0.9873781785317005"),
+      ("LegendreP[3.7, 1, 0.5]", "0.881389512582085"),
+      ("LegendreP[20.3, 3, 0.9]", "927.0090244438511"),
+      ("LegendreP[1.2, 2, -0.99]", "37.72813065691447"),
+      ("LegendreP[1.2, 2, 0]", "0.490060852433172"),
+      ("LegendreP[1.2, 1, 2.]", "-2.57769267885714 I"),
+      (
+        "LegendreP[1.2, 1, -2.]",
+        "1.5151297415745049 - 2.146262558487484 I",
+      ),
+      (
+        "LegendreP[1.2, 1, 0.5 + I]",
+        "-1.8551331499514676 + 0.12863594801316558 I",
+      ),
+      (
+        "LegendreP[1.2 + I, 1, 0.5]",
+        "-1.463193156060998 - 1.0540968196557963 I",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    same(&[
+      (
+        "N[LegendreP[6/5, 1, 1/2], 20] == -1.0356979596109512310538271`20",
+        "True",
+      ),
+      (
+        "N[LegendreP[6/5, -2], 20] == \
+         -1.922988103313586954702741547`20 - \
+         1.416677915328901230249014244`20 I",
+        "True",
+      ),
+      ("LegendreP[6/5, 1, 1/2]", "LegendreP[6/5, 1, 1/2]"),
+    ]);
+  }
+
+  #[test]
+  fn endpoints() {
+    same(&[
+      ("LegendreP[1.2, 1, 1.]", "0."),
+      ("LegendreP[1.2, -1, 1.]", "0."),
+      ("LegendreP[1.2, 0.5, 1.]", "ComplexInfinity"),
+      ("LegendreP[1/2, 1, 1]", "0"),
+      ("LegendreP[1/2, 1]", "1"),
+      ("LegendreP[1/2, 1, -1]", "ComplexInfinity"),
+      ("LegendreP[1.2, 1, -1.]", "ComplexInfinity"),
+      ("LegendreP[1.2, -1.]", "Infinity"),
+      ("LegendreP[1/2, -1]", "-Infinity"),
+      ("LegendreP[2., 3, 0.5]", "0"),
+      ("LegendreP[n, 0, x]", "LegendreP[n, x]"),
+    ]);
+  }
+}

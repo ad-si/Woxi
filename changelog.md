@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `LegendreP[ν, m, x]` evaluates at positive integer orders `m` with a
+    non-integer degree, where it used to be `Indeterminate`, at arbitrary
+    precision, and at `x = ±1`. (#4297)
 - `Hypergeometric2F1` is accurate for large parameters and everywhere in
     the complex plane, evaluates at arbitrary precision
     (`N[Hypergeometric2F1[1/3, 1/2, 3/2, 5], 20]`), and keeps the imaginary

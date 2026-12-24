@@ -1,5 +1,5 @@
 //! Special functions of complex parameters and argument at any precision:
-//! `Hypergeometric2F1`.
+//! `Hypergeometric2F1` and `LegendreP`.
 //!
 //! Every value carries a bound on its absolute error ([`Approx`]), so the
 //! cancellation in a series or a connection formula is measured rather than
@@ -208,14 +208,16 @@ fn converge(
 }
 
 /// The value at 0 of a function regular there whose formula is 0/0 at 0:
-/// the mean of `eval` at `±2^-w`, off by a term of relative order `2^-2w`.
-/// The formula loses `w` bits so close to 0, hence the doubled precision.
+/// the mean of `eval` at `±e` for `e = 2^-(w/2 + 16)`, off by a term of
+/// order `e^2`. The formula loses about `w/2` bits so close to 0, and as many
+/// again where a connection formula inside it is 0/0 at the same point,
+/// hence the doubled precision.
 fn removable(
   w: usize,
   mut eval: impl FnMut(&Cbf, usize) -> Option<Approx>,
 ) -> Option<Approx> {
   let doubled = 2 * w + 64;
-  let shift = power_of_half(w, doubled);
+  let shift = power_of_half(w / 2 + 16, doubled);
   let above = eval(&shift, doubled)?;
   let below = eval(&negated(&shift), doubled)?;
   let sum = above.add(&below, doubled);
@@ -534,6 +536,69 @@ fn hypergeometric_2f1_cbf(
   })
 }
 
+// ─── LegendreP ────────────────────────────────────────────────────────
+
+/// The branch-cut conventions of `LegendreP[nu, mu, a, z]`: the prefactor
+/// is `((1 + z)/(1 - z))^(mu/2)` for the types 1 and 2 and
+/// `((z + 1)/(z - 1))^(mu/2)` for type 3.
+fn legendre_prefactor(
+  mu: &Cbf,
+  kind: i64,
+  z: &Cbf,
+  w: usize,
+  cc: &mut Consts,
+) -> Approx {
+  if mu.is_zero() {
+    return Approx::rounded(one(w), w, 0);
+  }
+  let above = one(w).add(z, w);
+  let below = one(w).sub(z, w);
+  let below = if kind == 3 { negated(&below) } else { below };
+  // The two powers cancel next to z = -1, never in the logarithm's phase.
+  let half = halved(mu, w);
+  power(&above, &half, w, cc).mul(&power(&below, &negated(&half), w, cc), w)
+}
+
+/// `LegendreP[nu, mu, kind, z]` as
+/// `prefactor 2F1[-nu, nu + 1, 1 - mu, (1 - z)/2]/Gamma[1 - mu]`; the
+/// regularized `2F1` is finite at positive integer orders too.
+fn legendre_p(
+  nu: &Cbf,
+  mu: &Cbf,
+  kind: i64,
+  z: &Cbf,
+  w: usize,
+  cc: &mut Consts,
+) -> Option<Approx> {
+  let unit = one(w);
+  let value = regularized_2f1(
+    &negated(nu),
+    &nu.add(&unit, w),
+    &unit.sub(mu, w),
+    &halved(&unit.sub(z, w), w),
+    w,
+    cc,
+  )?;
+  Some(value.mul(&legendre_prefactor(mu, kind, z, w, cc), w))
+}
+
+/// `LegendreP` with the arguments
+/// `[nu, z]`, `[nu, mu, z]` or `[nu, mu, kind, z]`.
+fn legendre_cbf(args: &[Cbf], bits: usize, cc: &mut Consts) -> Option<Cbf> {
+  let zero = Cbf::from_f64((0.0, 0.0), bits);
+  let (nu, mu, kind, z) = match args {
+    [nu, z] => (nu, &zero, 1, z),
+    [nu, mu, z] => (nu, mu, 1, z),
+    [nu, mu, kind, z] => (nu, mu, exact_integer(kind)?, z),
+    _ => return None,
+  };
+  let at = |v: i64| exact_integer(z) == Some(v);
+  if !(1..=3).contains(&kind) || at(1) || at(-1) {
+    return None;
+  }
+  converge(bits, |w| legendre_p(nu, mu, kind, z, w, cc))
+}
+
 // ─── Entry points ─────────────────────────────────────────────────────
 
 /// The value of `name[args…]` to `bits` bits; `None` at a singular point or
@@ -551,6 +616,7 @@ pub(crate) fn special_function_cbf(
     ("Hypergeometric2F1Regularized", [a, b, c, z]) => {
       hypergeometric_2f1_cbf(true, a, b, c, z, bits, cc)
     }
+    ("LegendreP", _) => legendre_cbf(args, bits, cc),
     ("ExpIntegralE", [nu, z]) => {
       super::integrals::exp_integral_e_complex(nu, z, bits, cc)
     }
@@ -579,10 +645,14 @@ fn machine_value(
   name: &str,
   args: &[(f64, f64)],
 ) -> Option<Option<(f64, f64)>> {
-  if let ("Hypergeometric2F1", &[a, b, c, z]) = (name, args)
-    && let Some(value) =
+  let quick = match (name, args) {
+    ("Hypergeometric2F1", &[a, b, c, z]) => {
       super::hypergeometric::hypergeometric_2f1_machine(a, b, c, z)
-  {
+    }
+    ("LegendreP", &[nu, z]) => legendre_p_machine(nu, z),
+    _ => None,
+  };
+  if let Some(value) = quick {
     return Some(Some(value));
   }
   let args: Vec<Cbf> = args.iter().map(|&a| Cbf::from_f64(a, 64)).collect();
@@ -591,6 +661,16 @@ fn machine_value(
   })?;
   let part = |b: &BigFloat| bigfloat_to_f64_approx(b).filter(|v| v.is_finite());
   Some(part(&value.re).zip(part(&value.im)))
+}
+
+/// `LegendreP[nu, z]` in double precision where that is accurate.
+fn legendre_p_machine(nu: (f64, f64), z: (f64, f64)) -> Option<(f64, f64)> {
+  super::hypergeometric::hypergeometric_2f1_machine(
+    (-nu.0, -nu.1),
+    (nu.0 + 1.0, nu.1),
+    (1.0, 0.0),
+    (0.5 - 0.5 * z.0, -0.5 * z.1),
+  )
 }
 
 /// `name[args…]` when an argument is inexact and all are numbers: a machine
