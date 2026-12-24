@@ -104564,3 +104564,49 @@ mod tables_inside_brackets_and_stirling_numbers {
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
   }
 }
+
+mod grid_alignment_named_by_strings {
+  use super::*;
+
+  fn svg(code: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  // `Alignment -> "Left"` places the columns as `Alignment -> Left` does,
+  // not centered: a string naming a position is that position.
+  #[test]
+  fn string_alignment_matches_the_symbol() {
+    for (string, symbol) in [
+      ("\"Left\"", "Left"),
+      ("\"Right\"", "Right"),
+      ("{\"Left\", \"Top\"}", "{Left, Top}"),
+      ("{{\"Right\", \"Left\"}}", "{{Right, Left}}"),
+    ] {
+      let rows = "{{\"down payment\", 1}, {\"months\", 36}}";
+      let with_string = svg(&format!("Grid[{rows}, Alignment -> {string}]"));
+      let with_symbol = svg(&format!("Grid[{rows}, Alignment -> {symbol}]"));
+      assert_eq!(with_string, with_symbol, "Alignment -> {string}");
+    }
+    let left = svg("Grid[{{\"a\"}, {\"bbbb\"}}, Alignment -> \"Left\"]");
+    assert!(left.contains("text-anchor=\"start\""), "{left}");
+    assert!(!left.contains("text-anchor=\"middle\""), "{left}");
+  }
+
+  // An `Item`'s own string alignment works the same way.
+  #[test]
+  fn item_string_alignment_matches_the_symbol() {
+    assert_eq!(
+      svg("Grid[{{Item[\"a\", Alignment -> \"Right\"]}, {\"bbbb\"}}]"),
+      svg("Grid[{{Item[\"a\", Alignment -> Right]}, {\"bbbb\"}}]")
+    );
+  }
+
+  // A one-character string still names the character to align on.
+  #[test]
+  fn one_character_string_still_aligns_on_the_character() {
+    let dot = svg("Grid[{{\"1.5\"}, {\"10.25\"}}, Alignment -> \".\"]");
+    let left = svg("Grid[{{\"1.5\"}, {\"10.25\"}}, Alignment -> Left]");
+    assert_ne!(dot, left);
+  }
+}

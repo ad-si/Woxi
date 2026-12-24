@@ -43969,6 +43969,37 @@ fn alignment_to_anchor(expr: &Expr) -> &'static str {
   }
 }
 
+/// An alignment spec with every string that names a position (`"Left"`,
+/// `"Center"`, `"Top"`, …) turned into that symbol: Wolfram reads
+/// `Alignment -> "Left"` as `Alignment -> Left`. One-character strings
+/// (`"."`) stay, as they name the character to align on.
+fn named_alignment_strings_to_symbols(expr: &Expr) -> Expr {
+  match expr {
+    Expr::String(s)
+      if matches!(
+        s.as_str(),
+        "Left" | "Right" | "Center" | "Top" | "Bottom" | "Baseline" | "Axis"
+      ) =>
+    {
+      Expr::Identifier(s.clone())
+    }
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(named_alignment_strings_to_symbols)
+        .collect(),
+    ),
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => Expr::Rule {
+      pattern: pattern.clone(),
+      replacement: Box::new(named_alignment_strings_to_symbols(replacement)),
+    },
+    other => other.clone(),
+  }
+}
+
 /// The character a one-character string alignment (`"."`, `":"`, …) lines
 /// a column's entries up on; `Decimal` is the decimal point.
 fn alignment_char(expr: &Expr) -> Option<char> {
@@ -45953,6 +45984,7 @@ fn grid_svg_styled_internal_reporting(
       for (key, value) in args[1..].iter().filter_map(option_kv) {
         match key {
           "Alignment" => {
+            let value = &named_alignment_strings_to_symbols(value);
             let h = match value {
               Expr::List(pair) if !pair.is_empty() => &pair[0],
               other => other,
@@ -46201,8 +46233,16 @@ fn grid_svg_styled_internal_reporting(
   let mut col_align_chars_repeating: Vec<char> = Vec::new();
   let char_of = |e: &Expr| alignment_char(e).unwrap_or('.');
   for raw_opt in &args[1..] {
-    let opt =
+    let mut opt =
       evaluate_expr_to_expr(raw_opt).unwrap_or_else(|_| raw_opt.clone());
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    } = &mut opt
+      && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Alignment")
+    {
+      **replacement = named_alignment_strings_to_symbols(replacement);
+    }
     if let Expr::Rule {
       pattern,
       replacement,
