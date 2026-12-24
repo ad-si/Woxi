@@ -9140,6 +9140,59 @@ mod find_minimum {
   }
 
   #[test]
+  fn numeric_only_objective_takes_a_bounded_number_of_evaluations() {
+    // `Derivative[1][f][x]` of a `_?NumericQ` function has a value by finite
+    // differences. A Newton search on it never met its tolerance and spent
+    // thousands of evaluations, each of which may be a whole `NDSolve`.
+    for (spec, limit) in
+      [("{s, 0.1, 0.9}", 60), ("{s, 2, 3}", 60), ("{s, 0.1}", 150)]
+    {
+      for (head, sign) in [("FindMinimum", ""), ("FindMaximum", "-")] {
+        clear_state();
+        assert_eq!(
+          interpret(&format!(
+            "n = 0; f[s_?NumericQ] := (n++; {sign}(1 + (Exp[s] - 2)^2)); \
+             r = {head}[f[s], {spec}]; \
+             {{Abs[r[[1]] - {sign}1] < 10^-12, \
+              Abs[(s /. r[[2]]) - Log[2]] < 10^-6, n < {limit}}}"
+          ))
+          .unwrap(),
+          "{True, True, True}",
+          "{head} {spec}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn numeric_only_objective_is_left_at_the_minimum() {
+    // Whatever the objective assigns belongs to the returned point.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f[s_?NumericQ] := (last = s; (s - 3)^4 + s); \
+         r = FindMinimum[f[s], {s, 1, 2}]; last === (s /. r[[2]])"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn numeric_only_objective_two_starts_fires_evaluation_monitor() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "n = 0; m = 0; f[s_?NumericQ] := (n++; (s - 3)^2); \
+         FindMinimum[f[s], {s, 1, 2}, EvaluationMonitor :> m++]; \
+         {m > 0, m == n}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
+  #[test]
   fn numeric_only_objective_single_variable_falls_back_too() {
     clear_state();
     let result = interpret(

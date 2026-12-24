@@ -41397,3 +41397,59 @@ mod rotated_text_body_tests {
     assert!(svg.contains(">too many</text>"), "got:\n{svg}");
   }
 }
+
+#[cfg(test)]
+mod numeric_objective_tests {
+  use super::*;
+
+  /// Picking a turn count tunes `lift` with `FindRoot` over an `NIntegrate`
+  /// and then `FindMinimum` over an `NDSolve`, both behind `_?NumericQ`.
+  /// The search has to settle in a bounded number of solves (it used to
+  /// take thousands, freezing the widget), move the `lift` slider and
+  /// release the turn count.
+  #[test]
+  fn manipulate_button_tunes_a_slider_by_minimizing_over_ndsolve() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[
+        If[IntegerQ[turns],
+          solves = 0;
+          speed[s_?NumericQ] := NIntegrate[1/(2 + Cos[x] + s), {x, 0, 2 Pi}];
+          lift = s /. FindRoot[speed[s] == turns, {s, 0.2, 0.6}];
+          miss[s_?NumericQ] := (solves++;
+            (First[y[1] /. NDSolve[{y'[x] == s y[x], y[0] == 1}, y, {x, 0, 1}]]
+              - turns)^2);
+          lift = s /. FindMinimum[miss[s], {s, lift - 0.1, lift + 0.1}][[2]];
+          turns = False];
+        Graphics[Disk[{0, lift}], PlotRange -> 3],
+        {{lift, 0.}, -1, 2},
+        {{turns, False}, {2, 3}},
+        {{solves, 0}, ControlType -> None}]"#,
+    )
+    .expect("parse Manipulate expr");
+    let mut state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    state.apply_saved_variables(&[("turns".to_string(), "2".to_string())]);
+    assert_eq!(state.error, None);
+    assert!(state.graphics_handle.is_some());
+
+    let control = |name: &str| {
+      state
+        .controls
+        .iter()
+        .find(|c| c.name() == name)
+        .unwrap_or_else(|| panic!("no control {name}"))
+        .current_code()
+    };
+    let lift: f64 = control("lift").parse().expect("a number");
+    assert!((lift - 2f64.ln()).abs() < 1e-4, "lift = {lift}");
+    assert_eq!(control("turns"), "False");
+    let solves: usize = state
+      .state
+      .iter()
+      .find(|(n, _)| n == "solves")
+      .and_then(|(_, v)| v.parse().ok())
+      .expect("solves is counted");
+    assert!((1..80).contains(&solves), "{solves} solves");
+  }
+}
