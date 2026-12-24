@@ -4,8 +4,65 @@ use super::*;
 fn check(cases: &[(&str, &str)]) {
   for (code, expected) in cases {
     let input_form = format!("ToString[{code}, InputForm]");
-    assert_eq!(interpret(&input_form).unwrap(), *expected, "{code}");
+    let actual = interpret(&input_form).unwrap();
+    if !same_up_to_libm(&actual, expected) {
+      assert_eq!(actual, *expected, "{code}");
+    }
   }
+}
+
+/// Whether two outputs are equal except for the last digits of machine reals,
+/// which depend on the platform's math library. Everything else, including
+/// numbers with fewer than 15 digits, has to match exactly.
+fn same_up_to_libm(actual: &str, expected: &str) -> bool {
+  let split = |text: &str| -> (String, Vec<f64>) {
+    let mut rest = String::new();
+    let mut reals = Vec::new();
+    let mut number = String::new();
+    for c in text.chars().chain(std::iter::once('\n')) {
+      if c.is_ascii_digit() || c == '.' {
+        number.push(c);
+        continue;
+      }
+      let digits = number.trim_start_matches(['0', '.']).len();
+      match number.parse() {
+        // A backquote would mark an arbitrary-precision number.
+        Ok(real) if number.contains('.') && digits >= 15 && c != '`' => {
+          reals.push(real);
+          rest.push('~');
+        }
+        _ => rest.push_str(&number),
+      }
+      number.clear();
+      rest.push(c);
+    }
+    (rest, reals)
+  };
+  if actual == expected {
+    return true;
+  }
+  let (rest, reals) = split(actual);
+  let (expected_rest, expected_reals) = split(expected);
+  rest == expected_rest
+    && reals
+      .iter()
+      .zip(&expected_reals)
+      .all(|(a, b)| (a - b).abs() <= 1e-14 * b.abs())
+}
+
+#[test]
+fn machine_reals_match_up_to_the_last_digits() {
+  let same = same_up_to_libm;
+  assert!(same("-0.5997880977781291", "-0.5997880977781292"));
+  assert!(same("{1, 2.718281828459045*x}", "{1, 2.718281828459046*x}"));
+  // A wrong digit further up, sign, structure, or exact number
+  assert!(!same("-0.5997880977781291", "-0.5997880977791291"));
+  assert!(!same("0.5997880977781291", "-0.5997880977781291"));
+  assert!(!same("f[2.718281828459045]", "g[2.718281828459045]"));
+  assert!(!same("1.5", "1.6"));
+  assert!(!same("1234567890123456", "1234567890123457"));
+  assert!(!same("2.718281828459045`20.", "2.718281828459046`20."));
+  assert!(!same("{2.718281828459045}", "{2.718281828459045, 1}"));
 }
 
 fn check_messages(cases: &[(&str, &str)]) {
