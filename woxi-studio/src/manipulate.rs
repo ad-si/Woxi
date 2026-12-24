@@ -1930,6 +1930,18 @@ fn dynamic_feedback(body: &str, whole_body: bool) -> DynamicFeedback {
 /// (and the Playground's pace).
 pub const ANIM_INTERVAL_MS: u64 = 60;
 
+/// `v` rounded onto the grid of `step`s from `origin`, against the direction
+/// of travel, so that each grid value is held until the next one is reached.
+fn round_to_step(v: f64, origin: f64, step: f64, forward: bool) -> f64 {
+  let k = (v - origin) / step;
+  let k = if forward {
+    (k + 1e-6).floor()
+  } else {
+    (k - 1e-6).ceil()
+  };
+  origin + k * step
+}
+
 /// Full state for a Manipulate cell: the held body plus its rendered
 /// output.
 #[derive(Debug, Clone)]
@@ -2143,13 +2155,16 @@ pub struct ManipulateState {
   /// is currently running from its end back to its start. (A Trigger row
   /// tracks this in its own `backward` flag.)
   animation_backward: bool,
-  /// The unrounded position of an exactly stepped continuous control that
-  /// an `AnimationRate` moves by less than one step a tick (see
+  /// The unrounded position of an exactly stepped animated control that
+  /// a rate or speed moves by a fraction of its step a tick (see
   /// [`ManipulateState::advance_animation`]). The variable itself only ever
   /// takes the step-grid values, as in Wolfram; this keeps the fractional
   /// progress in between. Ignored once it no longer rounds to the control's
   /// value (e.g. after the user dragged the slider).
   animation_position: Option<f64>,
+  /// How many times its regular pace the animation runs at, set by the
+  /// `"FasterSlowerButtons"` (see [`ManipulateState::change_speed`]).
+  animation_speed: f64,
   /// Per-control `TrackingFunction -> f` callback (InputForm code), as
   /// `(control name, function code)`. Run against the control's new value
   /// whenever the user moves it (see [`apply_tracking`]), so a Demonstration
@@ -2899,6 +2914,7 @@ impl ManipulateState {
       animation_direction: spec.animation_direction,
       animation_backward: spec.animation_direction.starts_backward(),
       animation_position: None,
+      animation_speed: 1.0,
       module_locals: spec.module_locals,
       self_refreshing: false,
       dynamic_feedback_vars,
@@ -4320,9 +4336,12 @@ impl ManipulateState {
     let Some(idx) = idx else { return };
     // An `AnimationRate` moves the variable that many units per second, so
     // one tick covers `rate × tick length`; otherwise a tick is one step.
+    // The faster/slower buttons scale either.
+    let speed = self.animation_speed;
     let rate_increment = self
       .current_animation_rate()
-      .map(|rate| rate * ANIM_INTERVAL_MS as f64 / 1000.0);
+      .map(|rate| rate * speed * ANIM_INTERVAL_MS as f64 / 1000.0);
+    let paced = rate_increment.is_some() || speed != 1.0;
     let direction = self.animation_direction;
     // A Trigger's `AnimationRepetitions` may name another control.
     let limit = self.trigger_repetition_limit(idx);
@@ -4336,7 +4355,7 @@ impl ManipulateState {
         is_real,
         ..
       } => {
-        let increment = rate_increment.unwrap_or(*step);
+        let increment = rate_increment.unwrap_or(*step * speed);
         let eps = *step * 1e-6;
         // An exactly stepped range (`{i, 0, 119, 1}`) only ever binds the
         // values on its step grid, also while an `AnimationRate` moves it
@@ -4344,17 +4363,10 @@ impl ManipulateState {
         // grid value is shown. The fractional progress is kept aside and
         // the variable rounded down onto the grid in the direction of
         // travel.
-        let grid = (!*is_real && rate_increment.is_some() && *step > 0.0)
-          .then_some((*min, *step));
+        let grid = (!*is_real && paced && *step > 0.0).then_some((*min, *step));
         let on_grid = |v: f64, forward: bool| match grid {
           Some((origin, dx)) if origin.is_finite() => {
-            let k = (v - origin) / dx;
-            let k = if forward {
-              (k + 1e-6).floor()
-            } else {
-              (k - 1e-6).ceil()
-            };
-            origin + k * dx
+            round_to_step(v, origin, dx, forward)
           }
           _ => v,
         };
@@ -4426,6 +4438,7 @@ impl ManipulateState {
         descending,
         backward,
         exact_value,
+        is_real,
         ..
       } => {
         *exact_value = None;
@@ -4436,7 +4449,26 @@ impl ManipulateState {
         } else {
           (*min, *max, 1.0)
         };
-        let mut v = *current + sign * rate_increment.unwrap_or(*step);
+        // As for a slider above, an exactly stepped sweep only binds the
+        // values on its step grid, whatever its pace; the grid starts where
+        // the sweep does.
+        let origin = if *descending { *max } else { *min };
+        let grid = (!*is_real && paced && *step > 0.0 && origin.is_finite())
+          .then_some((origin, *step));
+        let on_grid = |v: f64| match grid {
+          Some((origin, dx)) => round_to_step(v, origin, dx, sign > 0.0),
+          None => v,
+        };
+        // On the grid the last value is held for a whole step as well.
+        let past_end = |v: f64| match grid {
+          Some((_, dx)) => sign * (v - on_grid(end)) >= dx * (1.0 - 1e-6),
+          None => sign * (v - end) > *step * 1e-6,
+        };
+        let position = self
+          .animation_position
+          .filter(|p| grid.is_some() && on_grid(*p) == *current)
+          .unwrap_or(*current);
+        let mut v = position + sign * rate_increment.unwrap_or(*step * speed);
         if direction.bounces()
           && end.is_finite()
           && sign * (v - end) >= -*step * 1e-6
@@ -4453,7 +4485,7 @@ impl ManipulateState {
               finished = true;
             }
           }
-        } else if end.is_finite() && sign * (v - end) > *step * 1e-6 {
+        } else if end.is_finite() && past_end(v) {
           *completed += 1;
           if limit.is_some_and(|n| *completed >= n) {
             // The last requested sweep is done: rest on the final frame.
@@ -4463,7 +4495,10 @@ impl ManipulateState {
             v = start;
           }
         }
-        *current = v;
+        // An end between two grid values is still shown where the sweep
+        // rests or turns around on it.
+        *current = if v == end { v } else { on_grid(v) };
+        self.animation_position = grid.map(|_| v);
       }
       _ => return,
     }
@@ -4529,9 +4564,19 @@ impl ManipulateState {
     *exact_value = None;
     *current = if *descending { *max } else { *min };
     *completed = 0;
+    self.animation_position = None;
     self.playing = false;
     self.sync_named_siblings(ctrl_idx);
     true
+  }
+
+  /// Speed the animation up (`faster`) or slow it down by a factor of two —
+  /// the `"FasterSlowerButtons"` — within bounds that keep it moving
+  /// visibly.
+  pub fn change_speed(&mut self, faster: bool) {
+    let factor = if faster { 2.0 } else { 0.5 };
+    self.animation_speed =
+      (self.animation_speed * factor).clamp(1.0 / 64.0, 64.0);
   }
 
   /// Turn around the direction the Trigger at `ctrl_idx` animates in — its
@@ -14688,6 +14733,144 @@ mod tests {
     assert!(state.reset_trigger(0));
     assert_eq!(current(&state), 0.0);
     assert!(!state.playing, "reset stops the animation");
+  }
+
+  /// The current value of the Trigger that is the widget's `idx`th control.
+  fn trigger_value(state: &ManipulateState, idx: usize) -> f64 {
+    match &state.controls[idx] {
+      ControlState::Trigger { current, .. } => *current,
+      other => panic!("expected a Trigger row, got {other:?}"),
+    }
+  }
+
+  /// `"FasterSlowerButtons"` among a Trigger's `AppearanceElements` offers
+  /// the pair in the order given, and pressing them changes the pace.
+  /// Regression: the name was dropped, leaving no way to change the speed.
+  #[test]
+  fn trigger_faster_slower_buttons_change_the_pace() {
+    use woxi::functions::graphics::TriggerElement;
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[u, {{u, 0}, 0, 8, 0.5, Trigger, AppearanceElements -> \
+        {\"PlayPauseButton\", \"FasterSlowerButtons\", \"ResetButton\"}}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let Some(ControlState::Trigger { elements, .. }) = state.controls.first()
+    else {
+      panic!("expected a Trigger row, got {:?}", state.controls);
+    };
+    assert_eq!(
+      elements,
+      &[
+        TriggerElement::PlayPause,
+        TriggerElement::FasterSlower,
+        TriggerElement::Reset,
+      ]
+    );
+    state.advance_animation();
+    assert_eq!(trigger_value(&state, 0), 0.5);
+    state.change_speed(true);
+    state.advance_animation();
+    assert_eq!(trigger_value(&state, 0), 1.5);
+    state.change_speed(false);
+    state.change_speed(false);
+    state.advance_animation();
+    assert_eq!(trigger_value(&state, 0), 1.75);
+    // However often it is slowed down, the animation keeps moving.
+    for _ in 0..2000 {
+      state.change_speed(false);
+    }
+    state.advance_animation();
+    assert!(trigger_value(&state, 0) > 1.75);
+  }
+
+  /// The step grid of an exactly stepped Trigger holds at any pace: slowed
+  /// down, or spread over a `DefaultDuration`, it shows each value for
+  /// longer rather than binding fractions of a step.
+  #[test]
+  fn exactly_stepped_trigger_stays_on_its_grid_at_any_pace() {
+    let build = |spec: &str| {
+      let expr = woxi::interpret_to_expr(&format!("Manipulate[n, {spec}]"))
+        .expect("parse Manipulate expr");
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget")
+    };
+    let sweep = |state: &mut ManipulateState, ticks: usize| -> Vec<f64> {
+      (0..ticks)
+        .map(|_| {
+          state.advance_animation();
+          trigger_value(state, 0)
+        })
+        .collect()
+    };
+    let mut slow = build("{{n, 0}, 0, 2, 1, Trigger}");
+    slow.change_speed(false);
+    assert_eq!(sweep(&mut slow, 7), [0.0, 1.0, 1.0, 2.0, 2.0, 0.0, 0.0]);
+
+    let mut down = build("{{n, 2}, 2, 0, -1, Trigger}");
+    down.change_speed(false);
+    assert_eq!(sweep(&mut down, 6), [2.0, 1.0, 1.0, 0.0, 0.0, 2.0]);
+
+    // Ten steps in 1.2 seconds are twenty ticks of 60 ms.
+    let mut timed =
+      build("{{n, 0}, 0, 10, 1, Trigger, DefaultDuration -> 1.2}");
+    let values = sweep(&mut timed, 20);
+    assert!(values.iter().all(|v| v.fract() == 0.0), "{values:?}");
+    assert_eq!(values.last(), Some(&10.0));
+
+    // One press of a counted sweep still ends on the last value.
+    let mut once =
+      build("{{n, 0}, 0, 2, 1, Trigger, AnimationRepetitions -> 1}");
+    once.change_speed(false);
+    once.toggle_play();
+    sweep(&mut once, 6);
+    assert_eq!(trigger_value(&once, 0), 2.0);
+    assert!(!once.playing);
+  }
+
+  /// A Trigger whose `DefaultDuration` or end follows another control runs
+  /// at the pace those give at the moment, while a numeric `AnimationRate`
+  /// still wins. Regression: a duration naming a variable was ignored, so
+  /// the sweep crept along by one tiny step per tick.
+  #[test]
+  fn trigger_duration_follows_other_controls() {
+    let tick = ANIM_INTERVAL_MS as f64 / 1000.0;
+    // The distance covered by one tick, before and after `len` doubles.
+    let advances = |options: &str| {
+      let expr = woxi::interpret_to_expr(&format!(
+        "Manipulate[u, {{{{len, 4}}, 1, 20}}, \
+          {{{{u, 0}}, 0, {options}}}]"
+      ))
+      .expect("parse Manipulate expr");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      state.advance_animation();
+      let first = trigger_value(&state, 1);
+      assert!(state.slide_continuous(0, 8.0));
+      state.reevaluate();
+      state.advance_animation();
+      (first / tick, (trigger_value(&state, 1) - first) / tick)
+    };
+    for (options, before, after) in [
+      ("len, 0.01, Trigger, DefaultDuration -> len", 1.0, 1.0),
+      ("16, 0.01, Trigger, DefaultDuration -> len", 4.0, 2.0),
+      (
+        "16, 0.01, Trigger, DefaultDuration -> Dynamic[len]",
+        4.0,
+        2.0,
+      ),
+      ("len, 0.01, Trigger, DefaultDuration -> 2", 2.0, 4.0),
+      ("len, Trigger", 0.8, 1.6),
+      (
+        "len, 0.01, Trigger, DefaultDuration -> len, AnimationRate -> 3",
+        3.0,
+        3.0,
+      ),
+    ] {
+      let (first, second) = advances(options);
+      assert!((first - before).abs() < 1e-9, "{options}: {first}");
+      assert!((second - after).abs() < 1e-9, "{options}: {second}");
+    }
   }
 
   /// A Trigger without `AppearanceElements` shows Wolfram's default

@@ -63846,6 +63846,9 @@ pub enum TriggerElement {
   Direction,
   /// `"ResetButton"`: back to the start of the sweep.
   Reset,
+  /// `"FasterSlowerButtons"`: a pair of buttons that speed the sweep up and
+  /// slow it down.
+  FasterSlower,
 }
 
 /// The buttons a `Trigger` control shows when its spec sets no
@@ -63870,6 +63873,7 @@ fn trigger_appearance_elements(items: &[Expr]) -> Vec<TriggerElement> {
       "PauseButton" => Some(TriggerElement::Pause),
       "DirectionButton" => Some(TriggerElement::Direction),
       "ResetButton" | "ResetPlayButton" => Some(TriggerElement::Reset),
+      "FasterSlowerButtons" => Some(TriggerElement::FasterSlower),
       _ => None,
     },
     _ => None,
@@ -64386,6 +64390,10 @@ pub enum ManipulateControl {
     /// tick — a sweep with an explicit step and no `DefaultDuration`, or
     /// one with an infinite end.
     default_rate: Option<f64>,
+    /// Source code of `default_rate` when the duration or a bound follows
+    /// another control (`{t, 0, tmax, .01, Trigger, DefaultDuration ->
+    /// tmax}`), re-evaluated against the live bindings while it plays.
+    default_rate_code: Option<String>,
     label: String,
     label_runs: Vec<LabelRun>,
   },
@@ -67319,11 +67327,20 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           animated = true;
           animation_running = running;
           animation_var = Some(c.name().to_string());
-          animation_rate = control_spec_animation_rate(&spec).or(match &c {
-            ManipulateControl::Trigger { default_rate, .. } => *default_rate,
-            _ => None,
-          });
-          animation_rate_code = control_spec_animation_rate_code(&spec);
+          let own_rate = control_spec_animation_rate(&spec);
+          let (default_rate, default_rate_code) = match &c {
+            ManipulateControl::Trigger {
+              default_rate,
+              default_rate_code,
+              ..
+            } => (*default_rate, default_rate_code.clone()),
+            _ => (None, None),
+          };
+          // The code wins over the number, so a default one must not
+          // override a numeric `AnimationRate`.
+          animation_rate_code = control_spec_animation_rate_code(&spec)
+            .or(default_rate_code.filter(|_| own_rate.is_none()));
+          animation_rate = own_rate.or(default_rate);
           animation_direction =
             control_spec_animation_direction(&spec).unwrap_or_default();
         }
@@ -80085,24 +80102,43 @@ fn parse_manipulate_control(
     // `DefaultDuration` (5 seconds by default), so a stepless Trigger
     // moves smoothly rather than a whole unit per tick. An explicit step
     // keeps stepping once per tick unless a duration is given too.
-    let default_duration = items.iter().find_map(|it| match it {
-      Expr::Rule {
-        pattern,
-        replacement,
-      }
-      | Expr::RuleDelayed {
-        pattern,
-        replacement,
-      } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "DefaultDuration") => {
-        crate::functions::math_ast::try_eval_to_f64(replacement)
-          .filter(|d| d.is_finite() && *d > 0.0)
-      }
-      _ => None,
-    });
+    // The duration may name another control's variable, like the bounds.
+    let duration_option = items
+      .iter()
+      .find(|it| rule_option_name(it) == Some("DefaultDuration"))
+      .and_then(|it| match it {
+        Expr::Rule { replacement, .. }
+        | Expr::RuleDelayed { replacement, .. } => Some(replacement.as_ref()),
+        _ => None,
+      })
+      .filter(|d| !matches!(d, Expr::Identifier(s) if s == "Automatic"));
+    let fallback_duration = step.is_none().then_some(5.0);
+    let (default_duration, duration_dynamic) = duration_option
+      .and_then(eval_manipulate_bound)
+      .filter(|(d, _)| d.is_finite() && *d > 0.0)
+      .map_or((fallback_duration, false), |(d, live)| (Some(d), live));
+    let finite_sweep = min.is_finite() && max.is_finite();
     let default_rate = default_duration
-      .or(step.is_none().then_some(5.0))
-      .filter(|_| min.is_finite() && max.is_finite() && min != max)
+      .filter(|_| finite_sweep && min != max)
       .map(|duration| (max - min).abs() / duration);
+    let default_rate_code = default_duration
+      .filter(|_| {
+        finite_sweep && (duration_dynamic || min_dynamic || max_dynamic)
+      })
+      .map(|duration| {
+        let duration =
+          duration_option.filter(|_| duration_dynamic).map_or_else(
+            || duration.to_string(),
+            |d| {
+              crate::syntax::expr_to_source_form(
+                &manipulate_bound_expr_deep(d).0,
+              )
+            },
+          );
+        let start = min_code.clone().unwrap_or_else(|| min.to_string());
+        let end = max_code.clone().unwrap_or_else(|| max.to_string());
+        format!("Abs[({end}) - ({start})]/({duration})")
+      });
     let step = step.unwrap_or(1.0);
     let initial = explicit_initial
       .as_ref()
@@ -80163,6 +80199,7 @@ fn parse_manipulate_control(
         repetitions,
         elements: trigger_appearance_elements(items),
         default_rate,
+        default_rate_code,
         label,
         label_runs,
       },
@@ -83209,6 +83246,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
         repetitions,
         elements: _,
         default_rate: _,
+        default_rate_code: _,
         is_real: _,
         exact_initial: _,
         label,
