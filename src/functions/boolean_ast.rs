@@ -1069,24 +1069,93 @@ pub fn complex_constants_equal(args: &[Expr]) -> Option<bool> {
   let any_inexact = args.iter().any(|a| expr_to_string(a).contains('.'));
   let (r0, i0) = parts[0];
   let mut all_same = true;
-  for &(r, i) in parts.iter().skip(1) {
+  for (k, &(r, i)) in parts.iter().enumerate().skip(1) {
     let scale = r0.abs().max(i0.abs()).max(r.abs()).max(i.abs());
     let diff = (r - r0).abs().max((i - i0).abs());
-    let tol = scale
-      * if any_inexact {
-        2.0_f64.powi(-46)
-      } else {
-        1e-12
-      };
-    if diff > tol {
-      return Some(false);
+    if diff == 0.0 {
+      continue;
     }
-    all_same &= diff == 0.0;
+    if any_inexact {
+      if diff > scale * 2.0_f64.powi(-46) {
+        return Some(false);
+      }
+      continue;
+    }
+    // The machine values of exact operands carry the rounding error of the
+    // terms that canceled in them, which can dwarf the result itself:
+    // `((3*10^8 - I Sqrt[10])/10^9 - 3/10)^2` comes out with an imaginary
+    // part of `-3.5*^-25` against a value of `-1.*^-17`. So the exact
+    // difference decides, and only failing that a clear machine gap.
+    match exact_complex_numbers_coincide(&args[0], &args[k], scale) {
+      Some(true) => {}
+      Some(false) => return Some(false),
+      None if diff > scale * 1e-6 => return Some(false),
+      None => all_same = false,
+    }
   }
   if all_same || any_inexact {
     Some(true)
   } else {
     None
+  }
+}
+
+/// Whether two exact complex numbers are equal, judged from their
+/// difference: `Some(true)` when it expands to zero or vanishes to 70 digits
+/// between elementary numbers, `Some(false)` when its high-precision value
+/// is clearly away from zero relative to `scale`, the size of the operands,
+/// and `None` when neither can be told.
+fn exact_complex_numbers_coincide(
+  a: &Expr,
+  b: &Expr,
+  scale: f64,
+) -> Option<bool> {
+  let difference = crate::helpers::plus2(
+    a.clone(),
+    crate::helpers::times2(Expr::Integer(-1), b.clone()),
+  );
+  let evaluate = |head: &str, args: Vec<Expr>| {
+    crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&crate::helpers::call(head, args))
+    })
+    .ok()
+  };
+  if matches!(
+    evaluate("Expand", vec![difference.clone()]),
+    Some(Expr::Integer(0))
+  ) {
+    return Some(true);
+  }
+  let value = evaluate("N", vec![difference, Expr::Integer(80)])?;
+  // A part's base-10 exponent, `None` for zero or anything not a number.
+  let exponent = |part: Expr| -> Option<Option<f64>> {
+    match &part {
+      Expr::Integer(0) => Some(None),
+      Expr::Integer(n) => Some(Some((*n as f64).abs().log10())),
+      Expr::Real(r) if *r == 0.0 => Some(None),
+      Expr::Real(r) => Some(Some(r.abs().log10())),
+      Expr::BigFloat(digits, _) => {
+        let (mantissa, exp) =
+          crate::functions::math_ast::numerical::split_compact_digits(digits)
+            .unwrap_or((digits.as_str(), 0));
+        let mantissa: f64 = mantissa.parse().ok()?;
+        Some(
+          (mantissa != 0.0)
+            .then(|| mantissa.abs().log10() + f64::from(exp as i32)),
+        )
+      }
+      _ => None,
+    }
+  };
+  let re = exponent(evaluate("Re", vec![value.clone()])?)?;
+  let im = exponent(evaluate("Im", vec![value])?)?;
+  let threshold = scale.max(f64::MIN_POSITIVE).log10() - 70.0;
+  if [re, im].iter().flatten().any(|e| *e >= threshold) {
+    Some(false)
+  } else {
+    // Agreement to 70 digits proves the identity between elementary
+    // numbers, as it does for real ones (see `exact_numbers_coincide`).
+    (is_elementary_number(a) && is_elementary_number(b)).then_some(true)
   }
 }
 
