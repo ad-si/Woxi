@@ -15684,3 +15684,41 @@ LaplaceTransform[t BesselJ[0, t], t, s]
 The principal value does not exist. Both report `NIntegrate::ncvb`, but the
 meaningless estimate returned with it differs (Wolfram about `2.29*^158`,
 Woxi about `2490`).
+
+## Hypergeometric2F1 with large machine parameters
+
+Verified 2026-12-24 against mpmath at 60 digits. Wolfram's machine values
+lose digits when the parameters are large; Woxi's are correct to rounding.
+
+```text
+Hypergeometric2F1[100.5, -90.2, 3.3, 0.9]        (0.016845667052182485…)
+  Wolfram: 0.016845666871342275
+  Woxi:    0.016845667052182486
+Hypergeometric2F1[1000.5, -1000.2, 1.5, 0.9]     (-0.00023186931745133479…)
+  Wolfram: -3.04160865651508964069998268490933967784`15.95*^461
+  Woxi:    -0.0002318693174513348
+```
+
+## Legendre functions: closed forms that Woxi leaves unevaluated
+
+Verified 2026-12-24. Inexact arguments evaluate in all of these cases.
+
+```text
+LegendreQ[-1, 2, x]                    (negative integer degrees)
+  Wolfram: (-1 - x^2)/(-1 + x^2)
+LegendreP[2, 1, 2, x]                  (types 2 and 3 with an order)
+  Wolfram: -3*Sqrt[1 - x]*x*Sqrt[1 + x]
+LegendreQ[2, 0, 3, x]
+  Wolfram: (-3*x)/2 + ((-1 + 3*x^2)*(-1/2*Log[-1 + x] + Log[1 + x]/2))/2
+```
+
+## Struve and Kelvin functions of complex order
+
+Verified 2026-12-24. They stay unevaluated in Woxi.
+
+```text
+StruveH[1.2 + 0.5 I, 3.]
+  Wolfram: 1.0822934631080379 - 0.09408827147326371*I
+KelvinBer[1.2 + 0.5 I, 3.]
+  Wolfram: -2.0060845718579965 + 1.5344743139565777*I
+```

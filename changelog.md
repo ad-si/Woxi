@@ -2,9 +2,27 @@
 
 # Unreleased
 
-- Woxi Studio: a slider with an explicit step (`{w, 0, 180, 1}`) keeps it
-    when the body assigns a value between two steps, instead of switching to
-    a hundredth of its range.
+- `BesselJ`, `BesselY`, `BesselI`, `BesselK`, `HankelH1`, `HankelH2` and
+    their spherical variants evaluate for complex orders. They evaluate at
+    arbitrary precision for complex orders and arguments, are accurate for
+    arguments of any size, and give a big number past the machine range
+    (`BesselY[2, 3000. I]`). (#4295)
+- `LegendreP[ν, x]` and `LegendreQ[ν, x]` evaluate for a complex degree and
+    at arbitrary precision, and `LegendreQ` is accurate for large
+    non-integer degrees. (#4296)
+- `LegendreQ[n, m, x]` evaluates at integer orders, where it used to be
+    `Indeterminate`: with an inexact argument to a number, for integer
+    degrees otherwise to the closed form. The function types 2 and 3
+    (`LegendreQ[n, m, 3, x]`, also of `LegendreP`) evaluate for inexact
+    arguments. (#4286)
+- `LegendreP[ν, m, x]` evaluates at positive integer orders `m` with a
+    non-integer degree, where it used to be `Indeterminate`, at arbitrary
+    precision, and at `x = ±1`. (#4297)
+- `Hypergeometric2F1` is accurate for large parameters and everywhere in
+    the complex plane, evaluates at arbitrary precision
+    (`N[Hypergeometric2F1[1/3, 1/2, 3/2, 5], 20]`), and keeps the imaginary
+    part of its values past `z = 1`. `LegendreP` and the other functions
+    built on it gain the same accuracy. (#4287)
 - `NDSolve` honors `PrecisionGoal` and `AccuracyGoal` below its default
     error, and `WorkingPrecision`: initial value problems with elementary
     right-hand sides are solved in arbitrary precision. Unusable values of
@@ -281,6 +299,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a slider with an explicit step (`{w, 0, 180, 1}`) keeps it
+    when the body assigns a value between two steps, instead of switching to
+    a hundredth of its range.
 
 # 2026-12-07 - 0.5.0
 
