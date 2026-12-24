@@ -1907,6 +1907,13 @@ fn catalan_number_stirling(m: f64) -> Result<Expr, InterpreterError> {
 /// non-negative machine integer emits `::intnm` with the offending
 /// position, matching wolframscript (symbolic arguments stay silent).
 fn stirling_intnm_unevaluated(fname: &str, args: &[Expr], pos: usize) -> Expr {
+  // (Waiting for a symbolic second argument.)
+  if !matches!(
+    &args[1],
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_)
+  ) {
+    return unevaluated(fname, args);
+  }
   let call = unevaluated(fname, args);
   if is_concrete_number(&args[pos - 1]) {
     crate::emit_message(&format!(

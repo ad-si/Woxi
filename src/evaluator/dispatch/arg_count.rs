@@ -31,6 +31,27 @@ pub fn get_arg_count_range(name: &str) -> Option<(usize, usize)> {
   range
 }
 
+/// The parameters of a distribution written with its defaults left out:
+/// location 0 and scale 1 for a lone shape, the unit interval for a range.
+/// (Those with a built-in default of their own fill it in themselves.)
+pub fn distribution_defaults(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
+  let unit = || Expr::List(vec![Expr::Integer(0), Expr::Integer(1)].into());
+  match (name, args) {
+    ("TsallisQGaussianDistribution" | "SkewNormalDistribution", [shape])
+      if !is_option_arg(shape) =>
+    {
+      Some(vec![Expr::Integer(0), Expr::Integer(1), shape.clone()])
+    }
+    ("TriangularDistribution", []) => Some(vec![unit()]),
+    ("UniformSumDistribution", [n]) => Some(vec![n.clone(), unit()]),
+    // A dimension stands for the unit cube.
+    ("UniformDistribution", [Expr::Integer(n)]) if (1..=1000).contains(n) => {
+      Some(vec![Expr::List(vec![unit(); *n as usize].into())])
+    }
+    _ => None,
+  }
+}
+
 /// The default parameters of a wavelet family, as wolframscript fills
 /// them in (`BattleLemarieWavelet[]` is `BattleLemarieWavelet[3, 10]`);
 /// a wavelet takes exactly that many.
@@ -2704,7 +2725,7 @@ fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
     "Volume" => Some(&[1, 4, 5]),
     "BellY" | "TukeyLambdaDistribution" => Some(&[1, 3]),
     "JohnsonDistribution" => Some(&[3, 5]),
-    // (None is fine too, but the message does not say so.)
+    // (Its form without arguments has been filled in by now.)
     "TriangularDistribution" => Some(&[1, 2]),
     "InverseGammaDistribution" | "GompertzMakehamDistribution" => Some(&[2, 4]),
     _ => None,
@@ -3788,6 +3809,14 @@ pub fn check_machine_int_args(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  // A Stirling number waits for its second argument before it judges the
+  // first.
+  if matches!(name, "StirlingS1" | "StirlingS2")
+    && let [_, k] = args
+    && !matches!(k, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
+  {
+    return None;
+  }
   use MachineIntMessage::{
     Arg1, ArrayDimension, Dims, DownsampleFactor, Group, GroupingsSpec, Length,
     Machine, MachineList, NonNegative, PadAmount, Positive, ReshapeDims,

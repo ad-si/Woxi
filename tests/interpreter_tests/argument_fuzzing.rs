@@ -5179,3 +5179,1690 @@ fn lookup_in_a_list_that_is_no_table() {
      or a list of rules.",
   )]);
 }
+
+#[test]
+fn distribution_defaults_and_boxes() {
+  check(&[
+    (
+      "PDF[UniformSumDistribution[2],x]",
+      "Piecewise[{{0, x < 0}, {x, Inequality[0, LessEqual, x, Less, 1]}, {2 - x, 1 <= x <= 2}}, 0]",
+    ),
+    ("Mean[UniformSumDistribution[3]]", "3/2"),
+    (
+      "UniformSumDistribution[x]",
+      "UniformSumDistribution[x, {0, 1}]",
+    ),
+    (
+      "UniformSumDistribution[\"a\"]",
+      "UniformSumDistribution[\"a\", {0, 1}]",
+    ),
+    (
+      "UniformSumDistribution[2,{1,3}]",
+      "UniformSumDistribution[2, {1, 3}]",
+    ),
+    (
+      "UniformDistribution[3]",
+      "UniformDistribution[{{0, 1}, {0, 1}, {0, 1}}]",
+    ),
+    ("UniformDistribution[0]", "UniformDistribution[0]"),
+    ("UniformDistribution[x]", "UniformDistribution[x]"),
+    ("UniformDistribution[-1]", "UniformDistribution[-1]"),
+    ("UniformDistribution[1]", "UniformDistribution[{{0, 1}}]"),
+    ("Mean[UniformDistribution[2]]", "{1/2, 1/2}"),
+    (
+      "SkewNormalDistribution[1]",
+      "SkewNormalDistribution[0, 1, 1]",
+    ),
+    ("Mean[SkewNormalDistribution[1]]", "1/Sqrt[Pi]"),
+    ("TriangularDistribution[]", "TriangularDistribution[{0, 1}]"),
+    ("Mean[TriangularDistribution[]]", "1/2"),
+    (
+      "PDF[TriangularDistribution[],x]",
+      "Piecewise[{{4*x, 0 <= x <= 1/2}, {4*(1 - x), Inequality[1/2, Less, x, LessEqual, 1]}}, 0]",
+    ),
+    (
+      "TriangularDistribution[{1,2}]",
+      "TriangularDistribution[{1, 2}]",
+    ),
+    ("Mean[TsallisQGaussianDistribution[1/2]]", "0"),
+    ("FindMinimum[x^2,{x,0,1}]", "{0., {x -> 0.}}"),
+    ("FindMinimum[(x-3)^2,{x,0,1}]", "{0., {x -> 3.}}"),
+    ("AllSameBy[5,p]", "AllSameBy[5, p]"),
+    ("AllSameBy[x,p]", "AllSameBy[x, p]"),
+    ("AllSameBy[2.5,p]", "AllSameBy[2.5, p]"),
+    ("AllSameBy[1+I,p]", "True"),
+    ("AllTrue[1+I,p]", "True"),
+    ("AnyTrue[a-b,p]", "p[a] || p[-b]"),
+    ("AnyTrue[Infinity,p]", "p[1]"),
+    ("AllSameBy[1/3,OddQ]", "True"),
+    ("Mean[UniformDistribution[{{0,1},{2,5}}]]", "{1/2, 7/2}"),
+    (
+      "Variance[UniformDistribution[{{0,1},{2,5}}]]",
+      "{1/12, 3/4}",
+    ),
+    (
+      "StandardDeviation[UniformDistribution[{{0,1},{2,5}}]]",
+      "{1/(2*Sqrt[3]), Sqrt[3]/2}",
+    ),
+    (
+      "Covariance[UniformDistribution[{{0,1},{2,5}}]]",
+      "{{1/12, 0}, {0, 3/4}}",
+    ),
+    (
+      "Correlation[UniformDistribution[{{0,1},{2,5}}]]",
+      "{{1, 0}, {0, 1}}",
+    ),
+    (
+      "PDF[UniformDistribution[{{0,1},{2,5}}],{x,y}]",
+      "Piecewise[{{1/3, x >= 0 && -2 + y >= 0 && 1 - x >= 0 && 5 - y >= 0}}, 0]",
+    ),
+    (
+      "CDF[UniformDistribution[{{0,1},{2,5}}],{x,y}]",
+      "Piecewise[{{(Min[1, x]*(-2 + Min[5, y]))/3, x >= 0 && -2 + y >= 0}}, 0]",
+    ),
+    ("PDF[UniformDistribution[{{0,1},{2,5}}],{1/2,3}]", "1/3"),
+    (
+      "PDF[UniformDistribution[2],{x,y}]",
+      "Piecewise[{{1, x >= 0 && y >= 0 && 1 - x >= 0 && 1 - y >= 0}}, 0]",
+    ),
+    (
+      "Median[UniformDistribution[{{0,1},{2,5}}]]",
+      "Median[UniformDistribution[{{0, 1}, {2, 5}}]]",
+    ),
+    ("Skewness[UniformDistribution[{{0,1},{2,5}}]]", "{0, 0}"),
+    ("Kurtosis[UniformDistribution[{{0,1},{2,5}}]]", "{9/5, 9/5}"),
+    ("Moment[UniformDistribution[{{0,1},{2,5}}],{1,1}]", "7/4"),
+    ("Mean[UniformDistribution[1]]", "{1/2}"),
+    ("Variance[UniformSumDistribution[3]]", "1/4"),
+    (
+      "PDF[UniformSumDistribution[3],x]",
+      "Piecewise[{{0, x < 0}, {x^2/2, Inequality[0, LessEqual, x, Less, 1]}, {(-3*(-1 + x)^2 + x^2)/2, Inequality[1, LessEqual, x, Less, 2]}, {(3 - x)^2/2, 2 <= x <= 3}}, 0]",
+    ),
+    (
+      "CDF[UniformSumDistribution[2],x]",
+      "Piecewise[{{0, x < 0}, {x^2/2, Inequality[0, LessEqual, x, Less, 1]}, {1 - (2 - x)^2/2, 1 <= x <= 2}}, 1]",
+    ),
+    ("Mean[UniformSumDistribution[3,{1,3}]]", "6"),
+    ("Variance[UniformSumDistribution[3,{a,b}]]", "(-a + b)^2/4"),
+    ("PDF[UniformSumDistribution[3],1/2]", "1/8"),
+    (
+      "Mean[ProductDistribution[UniformDistribution[{0,1}],UniformDistribution[{2,5}]]]",
+      "{1/2, 7/2}",
+    ),
+    (
+      "Covariance[ProductDistribution[NormalDistribution[0,s],ExponentialDistribution[3]]]",
+      "{{s^2, 0}, {0, 1/9}}",
+    ),
+    (
+      "Correlation[ProductDistribution[NormalDistribution[0,1],ExponentialDistribution[3]]]",
+      "{{1, 0}, {0, 1}}",
+    ),
+    (
+      "Moment[ProductDistribution[NormalDistribution[0,1],ExponentialDistribution[3]],{2,1}]",
+      "1/3",
+    ),
+    (
+      "Median[ProductDistribution[NormalDistribution[0,1],ExponentialDistribution[3]]]",
+      "Median[ProductDistribution[NormalDistribution[0, 1], ExponentialDistribution[3]]]",
+    ),
+    (
+      "PDF[UniformDistribution[{{a,b},{c,d}}],{x,y}]",
+      "Piecewise[{{1/((-a + b)*(-c + d)), -a + x >= 0 && -c + y >= 0 && b - x >= 0 && d - y >= 0}}, 0]",
+    ),
+    (
+      "PDF[UniformDistribution[{{0,1},{2,5}}],x]",
+      "PDF[UniformDistribution[{{0, 1}, {2, 5}}], x]",
+    ),
+    ("PDF[UniformDistribution[{{0,1},{2,5}}],{3,3}]", "0"),
+    ("CDF[UniformDistribution[{{0,1},{2,5}}],{1/2,3}]", "1/6"),
+  ]);
+}
+
+#[test]
+fn quantifiers_and_constant_objectives() {
+  check(&[
+    ("NoneTrue[x->1,p]", "Nor[p[x], p[1]]"),
+    ("NoneTrue[g[1,2],p]", "Nor[p[1], p[2]]"),
+    ("NoneTrue[x+y,p]", "Nor[p[x], p[y]]"),
+    ("NoneTrue[5,p]", "True"),
+    ("NoneTrue[x,p]", "True"),
+    ("NoneTrue[\"a\",p]", "True"),
+    ("NoneTrue[<|1->u,2->v|>,p]", "Nor[p[u], p[v]]"),
+    ("NoneTrue[{},p]", "True"),
+    ("NoneTrue[x->1,EvenQ]", "True"),
+    ("NoneTrue[g[2,4],EvenQ]", "False"),
+    ("NoneTrue[{{2,3},{4}},EvenQ,2]", "False"),
+    ("NoneTrue[g[2,h[4]],EvenQ,2]", "False"),
+    ("NoneTrue[1/2,p]", "True"),
+    ("NoneTrue[2x,p]", "Nor[p[2], p[x]]"),
+    ("NoneTrue[x^2,p]", "Nor[p[x], p[2]]"),
+    ("AnyTrue[x->1,p]", "p[x] || p[1]"),
+    ("AnyTrue[g[1,2],p]", "p[1] || p[2]"),
+    ("AnyTrue[x+y,p]", "p[x] || p[y]"),
+    ("AnyTrue[5,p]", "False"),
+    ("AnyTrue[x,p]", "False"),
+    ("AnyTrue[\"a\",p]", "False"),
+    ("AnyTrue[<|1->u,2->v|>,p]", "p[u] || p[v]"),
+    ("AnyTrue[{},p]", "False"),
+    ("AnyTrue[x->1,EvenQ]", "False"),
+    ("AnyTrue[g[2,4],EvenQ]", "True"),
+    ("AnyTrue[{{2,3},{4}},EvenQ,2]", "True"),
+    ("AnyTrue[g[2,h[4]],EvenQ,2]", "True"),
+    ("AnyTrue[1/2,p]", "False"),
+    ("AnyTrue[2x,p]", "p[2] || p[x]"),
+    ("AnyTrue[x^2,p]", "p[x] || p[2]"),
+    ("AllTrue[x->1,p]", "p[x] && p[1]"),
+    ("AllTrue[g[1,2],p]", "p[1] && p[2]"),
+    ("AllTrue[x+y,p]", "p[x] && p[y]"),
+    ("AllTrue[5,p]", "True"),
+    ("AllTrue[x,p]", "True"),
+    ("AllTrue[\"a\",p]", "True"),
+    ("AllTrue[<|1->u,2->v|>,p]", "p[u] && p[v]"),
+    ("AllTrue[{},p]", "True"),
+    ("AllTrue[x->1,EvenQ]", "False"),
+    ("AllTrue[g[2,4],EvenQ]", "True"),
+    ("AllTrue[{{2,3},{4}},EvenQ,2]", "False"),
+    ("AllTrue[g[2,h[4]],EvenQ,2]", "True"),
+    ("AllTrue[1/2,p]", "True"),
+    ("AllTrue[2x,p]", "p[2] && p[x]"),
+    ("AllTrue[x^2,p]", "p[x] && p[2]"),
+    ("AllSameBy[x->1,p]", "False"),
+    ("AllSameBy[g[1,2],p]", "False"),
+    ("AllSameBy[x+y,p]", "False"),
+    ("AllSameBy[\"a\",p]", "AllSameBy[\"a\", p]"),
+    ("AllSameBy[<|1->u,2->v|>,p]", "False"),
+    ("AllSameBy[{},p]", "True"),
+    ("AllSameBy[x->1,EvenQ]", "True"),
+    ("AllSameBy[g[2,4],EvenQ]", "True"),
+    ("AllSameBy[1/2,p]", "False"),
+    ("AllSameBy[2x,p]", "False"),
+    ("AllSameBy[x^2,p]", "False"),
+    ("FindMaximum[{3,x>0},x]", "{3., {x -> 0.}}"),
+    ("FindMinimum[{3,x>0},x]", "{3., {x -> 0.}}"),
+    ("FindMinValue[{3,x>0},x]", "3."),
+    ("FindMaxValue[{3,x>0},x]", "3."),
+    ("FindArgMin[{3,x>0},x]", "{0.}"),
+    ("FindArgMax[{3,x>0},x]", "{0.}"),
+    ("StirlingS2[-1,a]", "StirlingS2[-1, a]"),
+    ("StirlingS1[-1,a]", "StirlingS1[-1, a]"),
+    ("StirlingS2[a,-1]", "StirlingS2[a, -1]"),
+    ("StirlingS1[a,-1]", "StirlingS1[a, -1]"),
+    ("StirlingS2[a,b]", "StirlingS2[a, b]"),
+    ("StirlingS1[a,b]", "StirlingS1[a, b]"),
+    ("StirlingS2[a,2]", "StirlingS2[a, 2]"),
+    ("StirlingS1[a,2]", "StirlingS1[a, 2]"),
+    ("StirlingS2[x,x]", "StirlingS2[x, x]"),
+    ("StirlingS1[x,x]", "StirlingS1[x, x]"),
+    ("NormalDistribution[]", "NormalDistribution[0, 1]"),
+    ("NormalDistribution[2,3]", "NormalDistribution[2, 3]"),
+    ("BinomialDistribution[2,3]", "BinomialDistribution[2, 3]"),
+    ("UniformDistribution[]", "UniformDistribution[{0, 1}]"),
+    (
+      "UniformDistribution[2]",
+      "UniformDistribution[{{0, 1}, {0, 1}}]",
+    ),
+    ("ExponentialDistribution[2]", "ExponentialDistribution[2]"),
+    (
+      "TransformedDistribution[2,3]",
+      "TransformedDistribution[2, 3]",
+    ),
+    ("PoissonDistribution[2]", "PoissonDistribution[2]"),
+    (
+      "ProbabilityDistribution[2,3]",
+      "ProbabilityDistribution[2, 3]",
+    ),
+    ("GammaDistribution[2,3]", "GammaDistribution[2, 3]"),
+    ("StudentTDistribution[2]", "StudentTDistribution[2]"),
+    ("StudentTDistribution[2,3]", "StudentTDistribution[2, 3]"),
+    (
+      "MultinormalDistribution[2,3]",
+      "MultinormalDistribution[2, 3]",
+    ),
+    ("BinormalDistribution[2]", "BinormalDistribution[2]"),
+    ("BinormalDistribution[2,3]", "BinormalDistribution[2, 3]"),
+    ("BetaDistribution[2,3]", "BetaDistribution[2, 3]"),
+    ("LogNormalDistribution[2,3]", "LogNormalDistribution[2, 3]"),
+    ("ChiSquareDistribution[2]", "ChiSquareDistribution[2]"),
+    ("ParetoDistribution[2,3]", "ParetoDistribution[2, 3]"),
+    ("BernoulliDistribution[2]", "BernoulliDistribution[2]"),
+    ("WeibullDistribution[2,3]", "WeibullDistribution[2, 3]"),
+    ("MixtureDistribution[2,3]", "MixtureDistribution[2, 3]"),
+    (
+      "HypoexponentialDistribution[2]",
+      "HypoexponentialDistribution[2]",
+    ),
+    ("GeometricDistribution[2]", "GeometricDistribution[2]"),
+    (
+      "ParameterMixtureDistribution[2,3]",
+      "ParameterMixtureDistribution[2, 3]",
+    ),
+    ("CauchyDistribution[]", "CauchyDistribution[0, 1]"),
+    ("CauchyDistribution[2,3]", "CauchyDistribution[2, 3]"),
+    ("TruncatedDistribution[2,3]", "TruncatedDistribution[2, 3]"),
+    (
+      "DiscreteUniformDistribution[2]",
+      "DiscreteUniformDistribution[2]",
+    ),
+    ("ProductDistribution[2]", "ProductDistribution[2]"),
+    ("ProductDistribution[2,3]", "ProductDistribution[2, 3]"),
+    ("DirichletDistribution[2]", "DirichletDistribution[2]"),
+    (
+      "BernoulliGraphDistribution[2,3]",
+      "BernoulliGraphDistribution[2, 3]",
+    ),
+    ("FRatioDistribution[2,3]", "FRatioDistribution[2, 3]"),
+    ("LaplaceDistribution[]", "LaplaceDistribution[0, 1]"),
+    ("LaplaceDistribution[2,3]", "LaplaceDistribution[2, 3]"),
+    ("RayleighDistribution[2]", "RayleighDistribution[2]"),
+    (
+      "MultinomialDistribution[2,3]",
+      "MultinomialDistribution[2, 3]",
+    ),
+    (
+      "NegativeBinomialDistribution[2,3]",
+      "NegativeBinomialDistribution[2, 3]",
+    ),
+    ("OrderDistribution[2,3]", "OrderDistribution[2, 3]"),
+    ("DegreeGraphDistribution[2]", "DegreeGraphDistribution[2]"),
+    (
+      "DegreeGraphDistribution[2,3]",
+      "DegreeGraphDistribution[2, 3]",
+    ),
+    (
+      "NoncentralStudentTDistribution[2,3]",
+      "NoncentralStudentTDistribution[2, 3]",
+    ),
+    ("ErlangDistribution[2,3]", "ErlangDistribution[2, 3]"),
+    (
+      "SkewNormalDistribution[2]",
+      "SkewNormalDistribution[0, 1, 2]",
+    ),
+    ("GumbelDistribution[]", "GumbelDistribution[0, 1]"),
+    ("GumbelDistribution[2,3]", "GumbelDistribution[2, 3]"),
+    ("ZipfDistribution[2]", "ZipfDistribution[2]"),
+    ("ZipfDistribution[2,3]", "ZipfDistribution[2, 3]"),
+    (
+      "MultivariateTDistribution[2,3]",
+      "MultivariateTDistribution[2, 3]",
+    ),
+    ("BatesDistribution[2]", "BatesDistribution[2]"),
+    ("BatesDistribution[2,3]", "BatesDistribution[2, 3]"),
+    (
+      "ReliabilityDistribution[2,3]",
+      "ReliabilityDistribution[2, 3]",
+    ),
+    ("HalfNormalDistribution[2]", "HalfNormalDistribution[2]"),
+    (
+      "MatrixPropertyDistribution[]",
+      "MatrixPropertyDistribution[]",
+    ),
+    (
+      "MatrixPropertyDistribution[2]",
+      "MatrixPropertyDistribution[2]",
+    ),
+    (
+      "MatrixPropertyDistribution[2,3]",
+      "MatrixPropertyDistribution[2, 3]",
+    ),
+    ("ChiDistribution[2]", "ChiDistribution[2]"),
+    ("StableDistribution[2]", "StableDistribution[1, 2, 0, 0, 1]"),
+    (
+      "StableDistribution[2,3]",
+      "StableDistribution[1, 2, 3, 0, 1]",
+    ),
+    ("CensoredDistribution[2,3]", "CensoredDistribution[2, 3]"),
+    (
+      "InverseGammaDistribution[2,3]",
+      "InverseGammaDistribution[2, 3]",
+    ),
+    ("LogisticDistribution[]", "LogisticDistribution[0, 1]"),
+    ("LogisticDistribution[2,3]", "LogisticDistribution[2, 3]"),
+    (
+      "GraphPropertyDistribution[2,3]",
+      "GraphPropertyDistribution[2, 3]",
+    ),
+    (
+      "InverseChiSquareDistribution[2]",
+      "InverseChiSquareDistribution[2]",
+    ),
+    (
+      "InverseChiSquareDistribution[2,3]",
+      "InverseChiSquareDistribution[2, 3]",
+    ),
+    (
+      "ExtremeValueDistribution[]",
+      "ExtremeValueDistribution[0, 1]",
+    ),
+    (
+      "ExtremeValueDistribution[2,3]",
+      "ExtremeValueDistribution[2, 3]",
+    ),
+    ("FrechetDistribution[2,3]", "FrechetDistribution[2, 3]"),
+    (
+      "InverseGaussianDistribution[2,3]",
+      "InverseGaussianDistribution[2, 3]",
+    ),
+    (
+      "WattsStrogatzGraphDistribution[2,3]",
+      "WattsStrogatzGraphDistribution[2, 3]",
+    ),
+    (
+      "GompertzMakehamDistribution[2,3]",
+      "GompertzMakehamDistribution[2, 3]",
+    ),
+    (
+      "MultivariatePoissonDistribution[2,3]",
+      "MultivariatePoissonDistribution[2, 3]",
+    ),
+    (
+      "BarabasiAlbertGraphDistribution[2,3]",
+      "BarabasiAlbertGraphDistribution[2, 3]",
+    ),
+    (
+      "MultivariateHypergeometricDistribution[2,3]",
+      "MultivariateHypergeometricDistribution[2, 3]",
+    ),
+    (
+      "SpatialGraphDistribution[2,3]",
+      "SpatialGraphDistribution[2, 3]",
+    ),
+    ("ArcSinDistribution[]", "ArcSinDistribution[{0, 1}]"),
+    ("ArcSinDistribution[2]", "ArcSinDistribution[2]"),
+    (
+      "UniformGraphDistribution[2,3]",
+      "UniformGraphDistribution[2, 3]",
+    ),
+    ("StationaryDistribution[2]", "StationaryDistribution[2]"),
+    (
+      "StationaryDistribution[2,3]",
+      "StationaryDistribution[2, 3]",
+    ),
+    ("SliceDistribution[2,3]", "SliceDistribution[2, 3]"),
+    ("RiceDistribution[2,3]", "RiceDistribution[2, 3]"),
+    ("PascalDistribution[2,3]", "PascalDistribution[2, 3]"),
+    ("FailureDistribution[2,3]", "FailureDistribution[2, 3]"),
+    (
+      "UniformSumDistribution[2]",
+      "UniformSumDistribution[2, {0, 1}]",
+    ),
+    (
+      "UniformSumDistribution[2,3]",
+      "UniformSumDistribution[2, 3]",
+    ),
+    (
+      "ExponentialPowerDistribution[2]",
+      "ExponentialPowerDistribution[2, 0, 1]",
+    ),
+    ("BetaPrimeDistribution[2,3]", "BetaPrimeDistribution[2, 3]"),
+    (
+      "NoncentralChiSquareDistribution[2,3]",
+      "NoncentralChiSquareDistribution[2, 3]",
+    ),
+    ("MinStableDistribution[2,3]", "MinStableDistribution[2, 3]"),
+    ("MaxStableDistribution[2,3]", "MaxStableDistribution[2, 3]"),
+    ("StandbyDistribution[2,3]", "StandbyDistribution[2, 3]"),
+    ("WishartMatrixDistribution[]", "WishartMatrixDistribution[]"),
+    (
+      "WishartMatrixDistribution[2]",
+      "WishartMatrixDistribution[2]",
+    ),
+    (
+      "WishartMatrixDistribution[2,3]",
+      "WishartMatrixDistribution[2, 3]",
+    ),
+    ("MaxwellDistribution[2]", "MaxwellDistribution[2]"),
+    ("PERTDistribution[2,3]", "PERTDistribution[2, 3]"),
+    (
+      "NegativeMultinomialDistribution[2,3]",
+      "NegativeMultinomialDistribution[2, 3]",
+    ),
+    ("PowerDistribution[2,3]", "PowerDistribution[2, 3]"),
+    ("CoxianDistribution[2,3]", "CoxianDistribution[2, 3]"),
+    (
+      "WignerSemicircleDistribution[2]",
+      "WignerSemicircleDistribution[2]",
+    ),
+    (
+      "WignerSemicircleDistribution[2,3]",
+      "WignerSemicircleDistribution[2, 3]",
+    ),
+    (
+      "PolyaAeppliDistribution[2,3]",
+      "PolyaAeppliDistribution[2, 3]",
+    ),
+    ("NakagamiDistribution[2,3]", "NakagamiDistribution[2, 3]"),
+    ("LevyDistribution[2,3]", "LevyDistribution[2, 3]"),
+    ("TukeyLambdaDistribution[2]", "TukeyLambdaDistribution[2]"),
+    (
+      "GaussianUnitaryMatrixDistribution[]",
+      "GaussianUnitaryMatrixDistribution[]",
+    ),
+    (
+      "GaussianUnitaryMatrixDistribution[2]",
+      "GaussianUnitaryMatrixDistribution[1, 2]",
+    ),
+    (
+      "GaussianUnitaryMatrixDistribution[2,3]",
+      "GaussianUnitaryMatrixDistribution[2, 3]",
+    ),
+    (
+      "HotellingTSquareDistribution[2,3]",
+      "HotellingTSquareDistribution[2, 3]",
+    ),
+    ("LogSeriesDistribution[2]", "LogSeriesDistribution[2]"),
+    (
+      "HyperexponentialDistribution[2,3]",
+      "HyperexponentialDistribution[2, 3]",
+    ),
+    (
+      "TsallisQGaussianDistribution[2]",
+      "TsallisQGaussianDistribution[0, 1, 2]",
+    ),
+    ("VonMisesDistribution[2,3]", "VonMisesDistribution[2, 3]"),
+    ("DataDistribution[]", "DataDistribution[]"),
+    ("DataDistribution[2]", "DataDistribution[2]"),
+    ("DataDistribution[2,3]", "DataDistribution[2, 3]"),
+    (
+      "KumaraswamyDistribution[2,3]",
+      "KumaraswamyDistribution[2, 3]",
+    ),
+    (
+      "LogLogisticDistribution[2,3]",
+      "LogLogisticDistribution[2, 3]",
+    ),
+    (
+      "CompoundPoissonDistribution[2,3]",
+      "CompoundPoissonDistribution[2, 3]",
+    ),
+    (
+      "GaussianOrthogonalMatrixDistribution[]",
+      "GaussianOrthogonalMatrixDistribution[]",
+    ),
+    (
+      "GaussianOrthogonalMatrixDistribution[2]",
+      "GaussianOrthogonalMatrixDistribution[1, 2]",
+    ),
+    (
+      "GaussianOrthogonalMatrixDistribution[2,3]",
+      "GaussianOrthogonalMatrixDistribution[2, 3]",
+    ),
+    ("HoytDistribution[2,3]", "HoytDistribution[2, 3]"),
+    (
+      "PoissonConsulDistribution[2,3]",
+      "PoissonConsulDistribution[2, 3]",
+    ),
+    ("SechDistribution[]", "SechDistribution[0, 1]"),
+    ("SechDistribution[2,3]", "SechDistribution[2, 3]"),
+    (
+      "BirnbaumSaundersDistribution[2,3]",
+      "BirnbaumSaundersDistribution[2, 3]",
+    ),
+    (
+      "BorelTannerDistribution[2,3]",
+      "BorelTannerDistribution[2, 3]",
+    ),
+    ("SuzukiDistribution[2,3]", "SuzukiDistribution[2, 3]"),
+    (
+      "BenktanderWeibullDistribution[2,3]",
+      "BenktanderWeibullDistribution[2, 3]",
+    ),
+    ("MoyalDistribution[]", "MoyalDistribution[0, 1]"),
+    ("MoyalDistribution[2,3]", "MoyalDistribution[2, 3]"),
+    (
+      "BenktanderGibratDistribution[2,3]",
+      "BenktanderGibratDistribution[2, 3]",
+    ),
+    ("LandauDistribution[]", "LandauDistribution[0, 1]"),
+    ("LandauDistribution[2,3]", "LandauDistribution[2, 3]"),
+    ("KDistribution[2,3]", "KDistribution[2, 3]"),
+    ("SkellamDistribution[2,3]", "SkellamDistribution[2, 3]"),
+    ("LindleyDistribution[2]", "LindleyDistribution[2]"),
+    ("WaringYuleDistribution[2]", "WaringYuleDistribution[2]"),
+    (
+      "WaringYuleDistribution[2,3]",
+      "WaringYuleDistribution[2, 3]",
+    ),
+    ("BenfordDistribution[2]", "BenfordDistribution[2]"),
+    (
+      "MarchenkoPasturDistribution[2]",
+      "MarchenkoPasturDistribution[2, 1]",
+    ),
+    (
+      "MarchenkoPasturDistribution[2,3]",
+      "MarchenkoPasturDistribution[2, 3]",
+    ),
+    ("FisherZDistribution[2,3]", "FisherZDistribution[2, 3]"),
+    ("AllSameBy[I,p]", "False"),
+    ("AllSameBy[1+I,Sign]", "True"),
+    ("AllSameBy[1+2I,p]", "False"),
+    ("AllSameBy[2/3,p]", "False"),
+    ("AllSameBy[\"abc\",p]", "AllSameBy[\"abc\", p]"),
+    ("AllSameBy[f[],p]", "True"),
+    (
+      "FindMinimum[a,{{x,0,1},{y,2,3}}]",
+      "FindMinimum[a, {{x, 0, 1}, {y, 2, 3}}]",
+    ),
+  ]);
+}
+
+#[test]
+fn messages_for_distributions_and_searches() {
+  check_messages(&[
+    (
+      "FindMaximum[3,{x,1}]",
+      "FindMaximum::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a maximum; it may be a minimum or a saddle point.",
+    ),
+    (
+      "FindMaximum[3,x]",
+      "FindMaximum::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a maximum; it may be a minimum or a saddle point.",
+    ),
+    (
+      "FindMinimum[3,{x,1}]",
+      "FindMinimum::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a minimum; it may be a maximum or a saddle point.",
+    ),
+    (
+      "FindMinimum[3,x]",
+      "FindMinimum::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a minimum; it may be a maximum or a saddle point.",
+    ),
+    (
+      "FindArgMin[3,{x,1}]",
+      "FindArgMin::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a minimum; it may be a maximum or a saddle point.",
+    ),
+    (
+      "FindArgMin[3,x]",
+      "FindArgMin::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a minimum; it may be a maximum or a saddle point.",
+    ),
+    (
+      "FindArgMax[3,{x,1}]",
+      "FindArgMax::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a maximum; it may be a minimum or a saddle point.",
+    ),
+    (
+      "FindArgMax[3,x]",
+      "FindArgMax::fmgz: Encountered a gradient that is effectively zero. The result returned may not be a maximum; it may be a minimum or a saddle point.",
+    ),
+    (
+      "StirlingS2[-1,2]",
+      "StirlingS2::intnm: Non-negative machine-sized integer expected at position 1 in StirlingS2[-1, 2].",
+    ),
+    (
+      "StirlingS1[-1,2]",
+      "StirlingS1::intnm: Non-negative machine-sized integer expected at position 1 in StirlingS1[-1, 2].",
+    ),
+    (
+      "StirlingS2[2,-1]",
+      "StirlingS2::intnm: Non-negative machine-sized integer expected at position 2 in StirlingS2[2, -1].",
+    ),
+    (
+      "StirlingS1[2,-1]",
+      "StirlingS1::intnm: Non-negative machine-sized integer expected at position 2 in StirlingS1[2, -1].",
+    ),
+    (
+      "NormalDistribution[2]",
+      "NormalDistribution::argr: NormalDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BinomialDistribution[]",
+      "BinomialDistribution::argrx: BinomialDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BinomialDistribution[2]",
+      "BinomialDistribution::argr: BinomialDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "UniformDistribution[2,3]",
+      "UniformDistribution::argx: UniformDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ExponentialDistribution[]",
+      "ExponentialDistribution::argx: ExponentialDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "ExponentialDistribution[2,3]",
+      "ExponentialDistribution::argx: ExponentialDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "TransformedDistribution[]",
+      "TransformedDistribution::argrx: TransformedDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "TransformedDistribution[2]",
+      "TransformedDistribution::argr: TransformedDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "PoissonDistribution[]",
+      "PoissonDistribution::argx: PoissonDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "PoissonDistribution[2,3]",
+      "PoissonDistribution::argx: PoissonDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ProbabilityDistribution[]",
+      "ProbabilityDistribution::argm: ProbabilityDistribution called with 0 arguments; 2 or more arguments are expected.",
+    ),
+    (
+      "ProbabilityDistribution[2]",
+      "ProbabilityDistribution::argmu: ProbabilityDistribution called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "GammaDistribution[]",
+      "GammaDistribution::argb: GammaDistribution called with 0 arguments; between 2 and 4 arguments are expected.",
+    ),
+    (
+      "GammaDistribution[2]",
+      "GammaDistribution::argbu: GammaDistribution called with 1 argument; between 2 and 4 arguments are expected.",
+    ),
+    (
+      "StudentTDistribution[]",
+      "StudentTDistribution::argb: StudentTDistribution called with 0 arguments; between 1 and 3 arguments are expected.",
+    ),
+    (
+      "MultinormalDistribution[]",
+      "MultinormalDistribution::argrx: MultinormalDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "MultinormalDistribution[2]",
+      "MultinormalDistribution::argr: MultinormalDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BinormalDistribution[]",
+      "BinormalDistribution::argb: BinormalDistribution called with 0 arguments; between 1 and 3 arguments are expected.",
+    ),
+    (
+      "BetaDistribution[]",
+      "BetaDistribution::argrx: BetaDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BetaDistribution[2]",
+      "BetaDistribution::argr: BetaDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "EstimatedDistribution[]",
+      "EstimatedDistribution::argt: EstimatedDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "EstimatedDistribution[2]",
+      "EstimatedDistribution::argtu: EstimatedDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "LogNormalDistribution[]",
+      "LogNormalDistribution::argrx: LogNormalDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "LogNormalDistribution[2]",
+      "LogNormalDistribution::argr: LogNormalDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "EmpiricalDistribution[]",
+      "EmpiricalDistribution::argx: EmpiricalDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "EmpiricalDistribution[2,3]",
+      "EmpiricalDistribution::argx: EmpiricalDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ChiSquareDistribution[]",
+      "ChiSquareDistribution::argx: ChiSquareDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "ChiSquareDistribution[2,3]",
+      "ChiSquareDistribution::argx: ChiSquareDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "SmoothKernelDistribution[]",
+      "SmoothKernelDistribution::argb: SmoothKernelDistribution called with 0 arguments; between 1 and 3 arguments are expected.",
+    ),
+    (
+      "ParetoDistribution[]",
+      "ParetoDistribution::argb: ParetoDistribution called with 0 arguments; between 2 and 4 arguments are expected.",
+    ),
+    (
+      "ParetoDistribution[2]",
+      "ParetoDistribution::argbu: ParetoDistribution called with 1 argument; between 2 and 4 arguments are expected.",
+    ),
+    (
+      "BernoulliDistribution[]",
+      "BernoulliDistribution::argx: BernoulliDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "BernoulliDistribution[2,3]",
+      "BernoulliDistribution::argx: BernoulliDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "WeibullDistribution[]",
+      "WeibullDistribution::argt: WeibullDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "WeibullDistribution[2]",
+      "WeibullDistribution::argtu: WeibullDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "MixtureDistribution[]",
+      "MixtureDistribution::argm: MixtureDistribution called with 0 arguments; 2 or more arguments are expected.",
+    ),
+    (
+      "MixtureDistribution[2]",
+      "MixtureDistribution::argmu: MixtureDistribution called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "HypoexponentialDistribution[]",
+      "HypoexponentialDistribution::argx: HypoexponentialDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "HypoexponentialDistribution[2,3]",
+      "HypoexponentialDistribution::argx: HypoexponentialDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "GeometricDistribution[]",
+      "GeometricDistribution::argx: GeometricDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "GeometricDistribution[2,3]",
+      "GeometricDistribution::argx: GeometricDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ParameterMixtureDistribution[]",
+      "ParameterMixtureDistribution::argrx: ParameterMixtureDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "ParameterMixtureDistribution[2]",
+      "ParameterMixtureDistribution::argr: ParameterMixtureDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "CauchyDistribution[2]",
+      "CauchyDistribution::argr: CauchyDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "TruncatedDistribution[]",
+      "TruncatedDistribution::argm: TruncatedDistribution called with 0 arguments; 2 or more arguments are expected.",
+    ),
+    (
+      "TruncatedDistribution[2]",
+      "TruncatedDistribution::argmu: TruncatedDistribution called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "DiscreteUniformDistribution[]",
+      "DiscreteUniformDistribution::argx: DiscreteUniformDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "DiscreteUniformDistribution[2,3]",
+      "DiscreteUniformDistribution::argx: DiscreteUniformDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ProductDistribution[]",
+      "ProductDistribution::argm: ProductDistribution called with 0 arguments; 1 or more arguments are expected.",
+    ),
+    (
+      "DirichletDistribution[]",
+      "DirichletDistribution::argx: DirichletDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "DirichletDistribution[2,3]",
+      "DirichletDistribution::argx: DirichletDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "BernoulliGraphDistribution[]",
+      "BernoulliGraphDistribution::argrx: BernoulliGraphDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BernoulliGraphDistribution[2]",
+      "BernoulliGraphDistribution::argr: BernoulliGraphDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "HistogramDistribution[]",
+      "HistogramDistribution::argt: HistogramDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "HistogramDistribution[2]",
+      "HistogramDistribution::invldd: The input data HistogramDistribution[2] should be a vector or a matrix of real numbers or a valid TemporalData object.",
+    ),
+    (
+      "HistogramDistribution[2,3]",
+      "HistogramDistribution::invldd: The input data HistogramDistribution[2] should be a vector or a matrix of real numbers or a valid TemporalData object.",
+    ),
+    (
+      "FRatioDistribution[]",
+      "FRatioDistribution::argrx: FRatioDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "FRatioDistribution[2]",
+      "FRatioDistribution::argr: FRatioDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "LaplaceDistribution[2]",
+      "LaplaceDistribution::argr: LaplaceDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "RayleighDistribution[]",
+      "RayleighDistribution::argx: RayleighDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "RayleighDistribution[2,3]",
+      "RayleighDistribution::argx: RayleighDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "TriangularDistribution[2]",
+      "TriangularDistribution::arg1: The first argument 2 is expected to be a list of length 2.",
+    ),
+    (
+      "TriangularDistribution[2,3]",
+      "TriangularDistribution::arg1: The first argument 2 is expected to be a list of length 2.",
+    ),
+    (
+      "BeckmannDistribution[]",
+      "BeckmannDistribution::argt: BeckmannDistribution called with 0 arguments; 4 or 5 arguments are expected.",
+    ),
+    (
+      "BeckmannDistribution[2]",
+      "BeckmannDistribution::argtu: BeckmannDistribution called with 1 argument; 4 or 5 arguments are expected.",
+    ),
+    (
+      "BeckmannDistribution[2,3]",
+      "BeckmannDistribution::argt: BeckmannDistribution called with 2 arguments; 4 or 5 arguments are expected.",
+    ),
+    (
+      "MultinomialDistribution[]",
+      "MultinomialDistribution::argrx: MultinomialDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "MultinomialDistribution[2]",
+      "MultinomialDistribution::argr: MultinomialDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "NegativeBinomialDistribution[]",
+      "NegativeBinomialDistribution::argrx: NegativeBinomialDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "NegativeBinomialDistribution[2]",
+      "NegativeBinomialDistribution::argr: NegativeBinomialDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "OrderDistribution[]",
+      "OrderDistribution::argrx: OrderDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "OrderDistribution[2]",
+      "OrderDistribution::argr: OrderDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "DegreeGraphDistribution[]",
+      "DegreeGraphDistribution::argt: DegreeGraphDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "NoncentralStudentTDistribution[]",
+      "NoncentralStudentTDistribution::argrx: NoncentralStudentTDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "NoncentralStudentTDistribution[2]",
+      "NoncentralStudentTDistribution::argr: NoncentralStudentTDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "PearsonDistribution[]",
+      "PearsonDistribution::argt: PearsonDistribution called with 0 arguments; 5 or 6 arguments are expected.",
+    ),
+    (
+      "PearsonDistribution[2]",
+      "PearsonDistribution::argtu: PearsonDistribution called with 1 argument; 5 or 6 arguments are expected.",
+    ),
+    (
+      "PearsonDistribution[2,3]",
+      "PearsonDistribution::argt: PearsonDistribution called with 2 arguments; 5 or 6 arguments are expected.",
+    ),
+    (
+      "ErlangDistribution[]",
+      "ErlangDistribution::argrx: ErlangDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "ErlangDistribution[2]",
+      "ErlangDistribution::argr: ErlangDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "SkewNormalDistribution[]",
+      "SkewNormalDistribution::argrx: SkewNormalDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "SkewNormalDistribution[2,3]",
+      "SkewNormalDistribution::argrx: SkewNormalDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "GumbelDistribution[2]",
+      "GumbelDistribution::argr: GumbelDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "HypergeometricDistribution[]",
+      "HypergeometricDistribution::argrx: HypergeometricDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "HypergeometricDistribution[2]",
+      "HypergeometricDistribution::argr: HypergeometricDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "HypergeometricDistribution[2,3]",
+      "HypergeometricDistribution::argrx: HypergeometricDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "ZipfDistribution[]",
+      "ZipfDistribution::argt: ZipfDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "MultivariateTDistribution[]",
+      "MultivariateTDistribution::argt: MultivariateTDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "MultivariateTDistribution[2]",
+      "MultivariateTDistribution::argtu: MultivariateTDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "BatesDistribution[]",
+      "BatesDistribution::argt: BatesDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "ReliabilityDistribution[]",
+      "ReliabilityDistribution::argrx: ReliabilityDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "ReliabilityDistribution[2]",
+      "ReliabilityDistribution::argr: ReliabilityDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "KernelMixtureDistribution[]",
+      "KernelMixtureDistribution::argb: KernelMixtureDistribution called with 0 arguments; between 1 and 3 arguments are expected.",
+    ),
+    (
+      "KernelMixtureDistribution[2]",
+      "KernelMixtureDistribution::invldgd: The input data KernelMixtureDistribution[2] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "KernelMixtureDistribution[2,3]",
+      "KernelMixtureDistribution::invldgd: The input data KernelMixtureDistribution[2] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "HalfNormalDistribution[]",
+      "HalfNormalDistribution::argx: HalfNormalDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "HalfNormalDistribution[2,3]",
+      "HalfNormalDistribution::argx: HalfNormalDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ChiDistribution[]",
+      "ChiDistribution::argx: ChiDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "ChiDistribution[2,3]",
+      "ChiDistribution::argx: ChiDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "StableDistribution[]",
+      "StableDistribution::argrx: StableDistribution called with 0 arguments; 5 arguments are expected.",
+    ),
+    (
+      "CensoredDistribution[]",
+      "CensoredDistribution::argm: CensoredDistribution called with 0 arguments; 2 or more arguments are expected.",
+    ),
+    (
+      "CensoredDistribution[2]",
+      "CensoredDistribution::argmu: CensoredDistribution called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "InverseGammaDistribution[]",
+      "InverseGammaDistribution::argt: InverseGammaDistribution called with 0 arguments; 2 or 4 arguments are expected.",
+    ),
+    (
+      "InverseGammaDistribution[2]",
+      "InverseGammaDistribution::argtu: InverseGammaDistribution called with 1 argument; 2 or 4 arguments are expected.",
+    ),
+    (
+      "LogisticDistribution[2]",
+      "LogisticDistribution::argr: LogisticDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "GraphPropertyDistribution[]",
+      "GraphPropertyDistribution::argrx: GraphPropertyDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "GraphPropertyDistribution[2]",
+      "GraphPropertyDistribution::argr: GraphPropertyDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "InverseChiSquareDistribution[]",
+      "InverseChiSquareDistribution::argt: InverseChiSquareDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "ExtremeValueDistribution[2]",
+      "ExtremeValueDistribution::argr: ExtremeValueDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "FrechetDistribution[]",
+      "FrechetDistribution::argt: FrechetDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "FrechetDistribution[2]",
+      "FrechetDistribution::argtu: FrechetDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "InverseGaussianDistribution[]",
+      "InverseGaussianDistribution::argt: InverseGaussianDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "InverseGaussianDistribution[2]",
+      "InverseGaussianDistribution::argtu: InverseGaussianDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "WattsStrogatzGraphDistribution[]",
+      "WattsStrogatzGraphDistribution::argt: WattsStrogatzGraphDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "WattsStrogatzGraphDistribution[2]",
+      "WattsStrogatzGraphDistribution::argtu: WattsStrogatzGraphDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "GompertzMakehamDistribution[]",
+      "GompertzMakehamDistribution::argt: GompertzMakehamDistribution called with 0 arguments; 2 or 4 arguments are expected.",
+    ),
+    (
+      "GompertzMakehamDistribution[2]",
+      "GompertzMakehamDistribution::argtu: GompertzMakehamDistribution called with 1 argument; 2 or 4 arguments are expected.",
+    ),
+    (
+      "MultivariatePoissonDistribution[]",
+      "MultivariatePoissonDistribution::argrx: MultivariatePoissonDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "MultivariatePoissonDistribution[2]",
+      "MultivariatePoissonDistribution::argr: MultivariatePoissonDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BarabasiAlbertGraphDistribution[]",
+      "BarabasiAlbertGraphDistribution::argrx: BarabasiAlbertGraphDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BarabasiAlbertGraphDistribution[2]",
+      "BarabasiAlbertGraphDistribution::argr: BarabasiAlbertGraphDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "HyperbolicDistribution[]",
+      "HyperbolicDistribution::argt: HyperbolicDistribution called with 0 arguments; 4 or 5 arguments are expected.",
+    ),
+    (
+      "HyperbolicDistribution[2]",
+      "HyperbolicDistribution::argtu: HyperbolicDistribution called with 1 argument; 4 or 5 arguments are expected.",
+    ),
+    (
+      "HyperbolicDistribution[2,3]",
+      "HyperbolicDistribution::argt: HyperbolicDistribution called with 2 arguments; 4 or 5 arguments are expected.",
+    ),
+    (
+      "MultivariateHypergeometricDistribution[]",
+      "MultivariateHypergeometricDistribution::argrx: MultivariateHypergeometricDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "MultivariateHypergeometricDistribution[2]",
+      "MultivariateHypergeometricDistribution::argr: MultivariateHypergeometricDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "SpatialGraphDistribution[]",
+      "SpatialGraphDistribution::argt: SpatialGraphDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "SpatialGraphDistribution[2]",
+      "SpatialGraphDistribution::argtu: SpatialGraphDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "ArcSinDistribution[2,3]",
+      "ArcSinDistribution::argx: ArcSinDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "NoncentralFRatioDistribution[]",
+      "NoncentralFRatioDistribution::argt: NoncentralFRatioDistribution called with 0 arguments; 3 or 4 arguments are expected.",
+    ),
+    (
+      "NoncentralFRatioDistribution[2]",
+      "NoncentralFRatioDistribution::argtu: NoncentralFRatioDistribution called with 1 argument; 3 or 4 arguments are expected.",
+    ),
+    (
+      "NoncentralFRatioDistribution[2,3]",
+      "NoncentralFRatioDistribution::argt: NoncentralFRatioDistribution called with 2 arguments; 3 or 4 arguments are expected.",
+    ),
+    (
+      "JohnsonDistribution[]",
+      "JohnsonDistribution::argt: JohnsonDistribution called with 0 arguments; 3 or 5 arguments are expected.",
+    ),
+    (
+      "JohnsonDistribution[2]",
+      "JohnsonDistribution::argtu: JohnsonDistribution called with 1 argument; 3 or 5 arguments are expected.",
+    ),
+    (
+      "JohnsonDistribution[2,3]",
+      "JohnsonDistribution::argt: JohnsonDistribution called with 2 arguments; 3 or 5 arguments are expected.",
+    ),
+    (
+      "QuantityDistribution[]",
+      "QuantityDistribution::argrx: QuantityDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "QuantityDistribution[2]",
+      "QuantityDistribution::argr: QuantityDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "UniformGraphDistribution[]",
+      "UniformGraphDistribution::argrx: UniformGraphDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "UniformGraphDistribution[2]",
+      "UniformGraphDistribution::argr: UniformGraphDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "StationaryDistribution[]",
+      "StationaryDistribution::argm: StationaryDistribution called with 0 arguments; 1 or more arguments are expected.",
+    ),
+    (
+      "SliceDistribution[]",
+      "SliceDistribution::argm: SliceDistribution called with 0 arguments; 2 or more arguments are expected.",
+    ),
+    (
+      "SliceDistribution[2]",
+      "SliceDistribution::argmu: SliceDistribution called with 1 argument; 2 or more arguments are expected.",
+    ),
+    (
+      "RiceDistribution[]",
+      "RiceDistribution::argt: RiceDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "RiceDistribution[2]",
+      "RiceDistribution::argtu: RiceDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "PascalDistribution[]",
+      "PascalDistribution::argrx: PascalDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "PascalDistribution[2]",
+      "PascalDistribution::argr: PascalDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "DagumDistribution[]",
+      "DagumDistribution::argrx: DagumDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "DagumDistribution[2]",
+      "DagumDistribution::argr: DagumDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "DagumDistribution[2,3]",
+      "DagumDistribution::argrx: DagumDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "FailureDistribution[]",
+      "FailureDistribution::argrx: FailureDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "FailureDistribution[2]",
+      "FailureDistribution::argr: FailureDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "FirstPassageTimeDistribution[]",
+      "FirstPassageTimeDistribution::argrx: FirstPassageTimeDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "FirstPassageTimeDistribution[2]",
+      "FirstPassageTimeDistribution::argr: FirstPassageTimeDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "UniformSumDistribution[]",
+      "UniformSumDistribution::argt: UniformSumDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "BetaBinomialDistribution[]",
+      "BetaBinomialDistribution::argrx: BetaBinomialDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "BetaBinomialDistribution[2]",
+      "BetaBinomialDistribution::argr: BetaBinomialDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "BetaBinomialDistribution[2,3]",
+      "BetaBinomialDistribution::argrx: BetaBinomialDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "ExponentialPowerDistribution[]",
+      "ExponentialPowerDistribution::argrx: ExponentialPowerDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "ExponentialPowerDistribution[2,3]",
+      "ExponentialPowerDistribution::argrx: ExponentialPowerDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "BetaPrimeDistribution[]",
+      "BetaPrimeDistribution::argb: BetaPrimeDistribution called with 0 arguments; between 2 and 4 arguments are expected.",
+    ),
+    (
+      "BetaPrimeDistribution[2]",
+      "BetaPrimeDistribution::argbu: BetaPrimeDistribution called with 1 argument; between 2 and 4 arguments are expected.",
+    ),
+    (
+      "NoncentralChiSquareDistribution[]",
+      "NoncentralChiSquareDistribution::argrx: NoncentralChiSquareDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "NoncentralChiSquareDistribution[2]",
+      "NoncentralChiSquareDistribution::argr: NoncentralChiSquareDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "MinStableDistribution[]",
+      "MinStableDistribution::argt: MinStableDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "MinStableDistribution[2]",
+      "MinStableDistribution::argtu: MinStableDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "MaxStableDistribution[]",
+      "MaxStableDistribution::argt: MaxStableDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "MaxStableDistribution[2]",
+      "MaxStableDistribution::argtu: MaxStableDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "StandbyDistribution[]",
+      "StandbyDistribution::argt: StandbyDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "StandbyDistribution[2]",
+      "StandbyDistribution::argtu: StandbyDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "MaxwellDistribution[]",
+      "MaxwellDistribution::argx: MaxwellDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "MaxwellDistribution[2,3]",
+      "MaxwellDistribution::argx: MaxwellDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "PERTDistribution[]",
+      "PERTDistribution::argt: PERTDistribution called with 0 arguments; 2 or 3 arguments are expected.",
+    ),
+    (
+      "PERTDistribution[2]",
+      "PERTDistribution::argtu: PERTDistribution called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "NegativeMultinomialDistribution[]",
+      "NegativeMultinomialDistribution::argrx: NegativeMultinomialDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "NegativeMultinomialDistribution[2]",
+      "NegativeMultinomialDistribution::argr: NegativeMultinomialDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "PowerDistribution[]",
+      "PowerDistribution::argrx: PowerDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "PowerDistribution[2]",
+      "PowerDistribution::argr: PowerDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "CoxianDistribution[]",
+      "CoxianDistribution::argrx: CoxianDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "CoxianDistribution[2]",
+      "CoxianDistribution::argr: CoxianDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "WignerSemicircleDistribution[]",
+      "WignerSemicircleDistribution::argt: WignerSemicircleDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "PolyaAeppliDistribution[]",
+      "PolyaAeppliDistribution::argrx: PolyaAeppliDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "PolyaAeppliDistribution[2]",
+      "PolyaAeppliDistribution::argr: PolyaAeppliDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "SinghMaddalaDistribution[]",
+      "SinghMaddalaDistribution::argrx: SinghMaddalaDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "SinghMaddalaDistribution[2]",
+      "SinghMaddalaDistribution::argr: SinghMaddalaDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "SinghMaddalaDistribution[2,3]",
+      "SinghMaddalaDistribution::argrx: SinghMaddalaDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "PriceGraphDistribution[]",
+      "PriceGraphDistribution::argrx: PriceGraphDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "PriceGraphDistribution[2]",
+      "PriceGraphDistribution::argr: PriceGraphDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "PriceGraphDistribution[2,3]",
+      "PriceGraphDistribution::argrx: PriceGraphDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "NakagamiDistribution[]",
+      "NakagamiDistribution::argrx: NakagamiDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "NakagamiDistribution[2]",
+      "NakagamiDistribution::argr: NakagamiDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "VarianceGammaDistribution[]",
+      "VarianceGammaDistribution::argrx: VarianceGammaDistribution called with 0 arguments; 4 arguments are expected.",
+    ),
+    (
+      "VarianceGammaDistribution[2]",
+      "VarianceGammaDistribution::argr: VarianceGammaDistribution called with 1 argument; 4 arguments are expected.",
+    ),
+    (
+      "VarianceGammaDistribution[2,3]",
+      "VarianceGammaDistribution::argrx: VarianceGammaDistribution called with 2 arguments; 4 arguments are expected.",
+    ),
+    (
+      "LevyDistribution[]",
+      "LevyDistribution::argrx: LevyDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "LevyDistribution[2]",
+      "LevyDistribution::argr: LevyDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "TukeyLambdaDistribution[]",
+      "TukeyLambdaDistribution::argt: TukeyLambdaDistribution called with 0 arguments; 1 or 3 arguments are expected.",
+    ),
+    (
+      "TukeyLambdaDistribution[2,3]",
+      "TukeyLambdaDistribution::argt: TukeyLambdaDistribution called with 2 arguments; 1 or 3 arguments are expected.",
+    ),
+    (
+      "MeixnerDistribution[]",
+      "MeixnerDistribution::argrx: MeixnerDistribution called with 0 arguments; 4 arguments are expected.",
+    ),
+    (
+      "MeixnerDistribution[2]",
+      "MeixnerDistribution::argr: MeixnerDistribution called with 1 argument; 4 arguments are expected.",
+    ),
+    (
+      "MeixnerDistribution[2,3]",
+      "MeixnerDistribution::argrx: MeixnerDistribution called with 2 arguments; 4 arguments are expected.",
+    ),
+    (
+      "HotellingTSquareDistribution[]",
+      "HotellingTSquareDistribution::argrx: HotellingTSquareDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "HotellingTSquareDistribution[2]",
+      "HotellingTSquareDistribution::argr: HotellingTSquareDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "LogSeriesDistribution[]",
+      "LogSeriesDistribution::argx: LogSeriesDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "LogSeriesDistribution[2,3]",
+      "LogSeriesDistribution::argx: LogSeriesDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "ExpGammaDistribution[]",
+      "ExpGammaDistribution::argrx: ExpGammaDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "ExpGammaDistribution[2]",
+      "ExpGammaDistribution::argr: ExpGammaDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "ExpGammaDistribution[2,3]",
+      "ExpGammaDistribution::argrx: ExpGammaDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "HyperexponentialDistribution[]",
+      "HyperexponentialDistribution::argrx: HyperexponentialDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "HyperexponentialDistribution[2]",
+      "HyperexponentialDistribution::argr: HyperexponentialDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BeniniDistribution[]",
+      "BeniniDistribution::argrx: BeniniDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "BeniniDistribution[2]",
+      "BeniniDistribution::argr: BeniniDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "BeniniDistribution[2,3]",
+      "BeniniDistribution::argrx: BeniniDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "TsallisQGaussianDistribution[]",
+      "TsallisQGaussianDistribution::argrx: TsallisQGaussianDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "TsallisQGaussianDistribution[2,3]",
+      "TsallisQGaussianDistribution::argrx: TsallisQGaussianDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "VonMisesDistribution[]",
+      "VonMisesDistribution::argrx: VonMisesDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "VonMisesDistribution[2]",
+      "VonMisesDistribution::argr: VonMisesDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "KumaraswamyDistribution[]",
+      "KumaraswamyDistribution::argrx: KumaraswamyDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "KumaraswamyDistribution[2]",
+      "KumaraswamyDistribution::argr: KumaraswamyDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "LogLogisticDistribution[]",
+      "LogLogisticDistribution::argrx: LogLogisticDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "LogLogisticDistribution[2]",
+      "LogLogisticDistribution::argr: LogLogisticDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "CompoundPoissonDistribution[]",
+      "CompoundPoissonDistribution::argrx: CompoundPoissonDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "CompoundPoissonDistribution[2]",
+      "CompoundPoissonDistribution::argr: CompoundPoissonDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "HoytDistribution[]",
+      "HoytDistribution::argrx: HoytDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "HoytDistribution[2]",
+      "HoytDistribution::argr: HoytDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "LogGammaDistribution[]",
+      "LogGammaDistribution::argrx: LogGammaDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "LogGammaDistribution[2]",
+      "LogGammaDistribution::argr: LogGammaDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "LogGammaDistribution[2,3]",
+      "LogGammaDistribution::argrx: LogGammaDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "PoissonConsulDistribution[]",
+      "PoissonConsulDistribution::argrx: PoissonConsulDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "PoissonConsulDistribution[2]",
+      "PoissonConsulDistribution::argr: PoissonConsulDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "SechDistribution[2]",
+      "SechDistribution::argr: SechDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "WakebyDistribution[]",
+      "WakebyDistribution::argrx: WakebyDistribution called with 0 arguments; 5 arguments are expected.",
+    ),
+    (
+      "WakebyDistribution[2]",
+      "WakebyDistribution::argr: WakebyDistribution called with 1 argument; 5 arguments are expected.",
+    ),
+    (
+      "WakebyDistribution[2,3]",
+      "WakebyDistribution::argrx: WakebyDistribution called with 2 arguments; 5 arguments are expected.",
+    ),
+    (
+      "BirnbaumSaundersDistribution[]",
+      "BirnbaumSaundersDistribution::argrx: BirnbaumSaundersDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BirnbaumSaundersDistribution[2]",
+      "BirnbaumSaundersDistribution::argr: BirnbaumSaundersDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BorelTannerDistribution[]",
+      "BorelTannerDistribution::argrx: BorelTannerDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BorelTannerDistribution[2]",
+      "BorelTannerDistribution::argr: BorelTannerDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "NoncentralBetaDistribution[]",
+      "NoncentralBetaDistribution::argrx: NoncentralBetaDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "NoncentralBetaDistribution[2]",
+      "NoncentralBetaDistribution::argr: NoncentralBetaDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "NoncentralBetaDistribution[2,3]",
+      "NoncentralBetaDistribution::argrx: NoncentralBetaDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "SuzukiDistribution[]",
+      "SuzukiDistribution::argrx: SuzukiDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "SuzukiDistribution[2]",
+      "SuzukiDistribution::argr: SuzukiDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BenktanderWeibullDistribution[]",
+      "BenktanderWeibullDistribution::argrx: BenktanderWeibullDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BenktanderWeibullDistribution[2]",
+      "BenktanderWeibullDistribution::argr: BenktanderWeibullDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "MoyalDistribution[2]",
+      "MoyalDistribution::argr: MoyalDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "BenktanderGibratDistribution[]",
+      "BenktanderGibratDistribution::argrx: BenktanderGibratDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "BenktanderGibratDistribution[2]",
+      "BenktanderGibratDistribution::argr: BenktanderGibratDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "DavisDistribution[]",
+      "DavisDistribution::argrx: DavisDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "DavisDistribution[2]",
+      "DavisDistribution::argr: DavisDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "DavisDistribution[2,3]",
+      "DavisDistribution::argrx: DavisDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "KDistribution[]",
+      "KDistribution::argrx: KDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "KDistribution[2]",
+      "KDistribution::argr: KDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "SkellamDistribution[]",
+      "SkellamDistribution::argrx: SkellamDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "SkellamDistribution[2]",
+      "SkellamDistribution::argr: SkellamDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "LindleyDistribution[]",
+      "LindleyDistribution::argx: LindleyDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "LindleyDistribution[2,3]",
+      "LindleyDistribution::argx: LindleyDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "WaringYuleDistribution[]",
+      "WaringYuleDistribution::argt: WaringYuleDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "BenfordDistribution[]",
+      "BenfordDistribution::argx: BenfordDistribution called with 0 arguments; 1 argument is expected.",
+    ),
+    (
+      "BenfordDistribution[2,3]",
+      "BenfordDistribution::argx: BenfordDistribution called with 2 arguments; 1 argument is expected.",
+    ),
+    (
+      "MarchenkoPasturDistribution[]",
+      "MarchenkoPasturDistribution::argt: MarchenkoPasturDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "BetaNegativeBinomialDistribution[]",
+      "BetaNegativeBinomialDistribution::argrx: BetaNegativeBinomialDistribution called with 0 arguments; 3 arguments are expected.",
+    ),
+    (
+      "BetaNegativeBinomialDistribution[2]",
+      "BetaNegativeBinomialDistribution::argr: BetaNegativeBinomialDistribution called with 1 argument; 3 arguments are expected.",
+    ),
+    (
+      "BetaNegativeBinomialDistribution[2,3]",
+      "BetaNegativeBinomialDistribution::argrx: BetaNegativeBinomialDistribution called with 2 arguments; 3 arguments are expected.",
+    ),
+    (
+      "FisherZDistribution[]",
+      "FisherZDistribution::argrx: FisherZDistribution called with 0 arguments; 2 arguments are expected.",
+    ),
+    (
+      "FisherZDistribution[2]",
+      "FisherZDistribution::argr: FisherZDistribution called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "CategoricalDistribution[]",
+      "CategoricalDistribution::argt: CategoricalDistribution called with 0 arguments; 1 or 2 arguments are expected.",
+    ),
+    (
+      "CategoricalDistribution[2]",
+      "CategoricalDistribution::mlwrgdomain: Invalid domain definition 2. Domain for a categorical variable should be a list of elements. Domain for a categorical  vector should be a list of lists of elements.",
+    ),
+  ]);
+}

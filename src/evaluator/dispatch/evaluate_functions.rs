@@ -2811,6 +2811,9 @@ fn evaluate_function_call_ast_inner(
       _ => {}
     }
   }
+  if let Some(filled) = arg_count::distribution_defaults(name, args) {
+    return evaluate_function_call_ast(name, &filled);
+  }
   // A wavelet given fewer parameters than it has takes the defaults of the
   // rest (`SymletWavelet[]` is `SymletWavelet[4]`); more are a count error.
   if let Some(defaults) = arg_count::wavelet_defaults(name)
@@ -11573,13 +11576,6 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return Ok(bool_expr(is_region));
   }
 
-  // `TsallisQGaussianDistribution[q]` is centered with unit scale.
-  if name == "TsallisQGaussianDistribution"
-    && let [q] = args
-  {
-    let filled = [Expr::Integer(0), Expr::Integer(1), q.clone()];
-    return evaluate_function_call_ast(name, &filled);
-  }
   // A hyperplane given by its normal alone passes through the origin.
   if name == "Hyperplane"
     && let [normal @ Expr::List(items)] = args

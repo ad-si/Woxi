@@ -5553,6 +5553,10 @@ Left unevaluated because WL's own output is an unreproducible form:
 `0.135915122…`, so WL's density routine is the approximate one. Its CDF and
 quantiles agree to about 1e-10.
 
+`PDF`/`CDF` of `UniformSumDistribution[n, {a, b}]` over a range other than
+`{0, 1}` stay unevaluated (WL shifts and scales the pieces), as does its
+`Kurtosis` (`13/5` for `n = 3`).
+
 Also: `DiscreteUniformDistribution`'s StandardDeviation is `Sqrt[X/12]` against
 WL's `Sqrt[X]/(2 Sqrt[3])`, and `ExpGammaDistribution`'s PDF is unimplemented
 (exponent `Plus` order).

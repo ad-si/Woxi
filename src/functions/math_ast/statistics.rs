@@ -2508,6 +2508,19 @@ fn refuse_unpaired_data(name: &str, args: &[Expr]) -> bool {
 
 pub fn covariance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("Covariance", args));
+  // Independent components do not covary.
+  if let [dist] = args
+    && let Some(components) = independent_components(dist)
+  {
+    let variances = components
+      .iter()
+      .map(|c| variance_ast(std::slice::from_ref(c)))
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_function_call_ast(
+      "DiagonalMatrix",
+      &[Expr::List(variances.into())],
+    );
+  }
 
   // Data needs two elements at least (shlen), and two data sets the same
   // length (vctmat).
@@ -3409,6 +3422,14 @@ pub fn correlation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       })
       .collect();
     return correlation_ast(&new_args);
+  }
+  if let [dist] = args
+    && let Some(components) = independent_components(dist)
+  {
+    return crate::evaluator::evaluate_function_call_ast(
+      "IdentityMatrix",
+      &[Expr::Integer(components.len() as i128)],
+    );
   }
   let uneval = || Ok(unevaluated("Correlation", args));
   if refuse_unpaired_data("Correlation", args) {
@@ -4997,6 +5018,21 @@ pub fn moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Moment", args));
   }
 
+  // The mixed moment of independent components is the product of theirs.
+  if let Some(components) = independent_components(&args[0]) {
+    let Expr::List(orders) = &args[1] else {
+      return Ok(unevaluated("Moment", args));
+    };
+    if orders.len() != components.len() {
+      return Ok(unevaluated("Moment", args));
+    }
+    let factors = components
+      .into_iter()
+      .zip(orders)
+      .map(|(c, order)| moment_ast(&[c, order.clone()]))
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_function_call_ast("Times", &factors);
+  }
   // Distribution form: Moment[dist, n] = E[x^n].
   if let Some(dist) = as_distribution(&args[0])
     && let Some(result) = distribution_moment(dist, &args[1], false)?
