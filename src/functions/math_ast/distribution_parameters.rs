@@ -2,6 +2,7 @@
 //! as `DistributionParameterAssumptions` states them.
 
 use super::*;
+use crate::syntax::expr_to_string;
 
 /// What a distribution requires of one of its scalar parameters.
 #[derive(Clone, Copy)]
@@ -286,7 +287,8 @@ fn covariance_conditions(sigma: &Expr) -> Option<Vec<Expr>> {
   let mut out = Vec::new();
   let mut entries: Vec<Expr> = Vec::new();
   for entry in (0..n).flat_map(|i| &rows[i][i..]) {
-    if !entries.contains(entry) {
+    let text = expr_to_string(entry);
+    if !entries.iter().any(|e| expr_to_string(e) == text) {
       entries.push(entry.clone());
     }
   }
