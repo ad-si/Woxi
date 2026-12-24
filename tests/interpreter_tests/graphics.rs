@@ -47177,6 +47177,32 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// A real joined into a `PlotLabel` string through
+    /// `ToString[TraditionalForm[…]]` shows at its display precision, as the
+    /// front end draws it: a machine real at 6 significant digits, an
+    /// arbitrary-precision real with all its digits, never the 17 digits its
+    /// box token spells out.
+    #[test]
+    fn plot_label_traditional_form_reals_show_display_precision() {
+      let svg = export_svg(
+        r#"Graphics[{}, PlotLabel -> "a = " <> ToString[TraditionalForm[198.34112531005047]] <> ", b = " <> ToString[TraditionalForm[-0.123456789]] <> ", c = " <> ToString[TraditionalForm[198.]] <> ", d = " <> ToString[TraditionalForm[N[Pi, 20]]]]"#,
+      );
+      assert!(
+        svg.contains(
+          ">a = 198.341, b = -0.123457, c = 198., d = 3.1415926535897932385<"
+        ),
+        "expected the reals at display precision: {svg}"
+      );
+      let svg = export_svg(
+        r#"Graphics[{}, PlotLabel -> "f = " <> ToString[TraditionalForm[x + 1.23456789]]]"#,
+      );
+      assert!(
+        svg.contains("</tspan> + 1.23457<"),
+        "expected the coefficient at 6 digits: {svg}"
+      );
+      assert!(!svg.contains("1.23456789"), "full digits leaked: {svg}");
+    }
+
     /// A `Subscript` whose base is a styled string carrying inline box
     /// notation (a vector label `Subscript[Style["\!\(\*OverscriptBox[\(r\),
     /// \(\[RightVector]\)]\)", Italic], 1]` inside `Text`) folds into the
