@@ -489,6 +489,49 @@ fn equal_up_to_machine_rounding(
   }
 }
 
+/// `code` with the context of every symbol dropped (`` WorldPlot`Tobler[5.] ``
+/// becomes `Tobler[5.]`), string literals left as they are.
+fn without_symbol_contexts(code: &str) -> String {
+  let is_symbol_char = |c: char| c.is_alphanumeric() || c == '$';
+  let mut out = String::with_capacity(code.len());
+  let mut symbol_start = None;
+  let mut in_string = false;
+  let mut escaped = false;
+  for c in code.chars() {
+    if in_string {
+      out.push(c);
+      match c {
+        _ if escaped => escaped = false,
+        '\\' => escaped = true,
+        '"' => in_string = false,
+        _ => {}
+      }
+      continue;
+    }
+    match c {
+      '"' => {
+        in_string = true;
+        symbol_start = None;
+        out.push(c);
+      }
+      '`' if symbol_start.is_some() => {
+        out.truncate(symbol_start.take().unwrap_or(out.len()));
+      }
+      _ if is_symbol_char(c) => {
+        if symbol_start.is_none() && !c.is_ascii_digit() {
+          symbol_start = Some(out.len());
+        }
+        out.push(c);
+      }
+      _ => {
+        symbol_start = None;
+        out.push(c);
+      }
+    }
+  }
+  out
+}
+
 impl ControlState {
   /// Adds a point to a `LocatorAutoCreate` locator at the center of its
   /// range, ready to drag. Returns whether a point was added: a list
@@ -719,6 +762,28 @@ impl ControlState {
           Some((as_f64(&items[0])?, as_f64(&items[1])?))
         }
         _ => None,
+      }
+    }
+    // A choice saved with its symbols in the context they had in the
+    // author's session (`` WorldPlot`Hammer `` once that package's context
+    // was current) is the live choice spelled bare (`Hammer`). It is matched
+    // before the saved code is read, since reading it would bring that
+    // context's symbol to life here, and the bare choice would then name it
+    // instead of the notebook's own definition.
+    if let ControlState::Discrete {
+      values,
+      current_index,
+      overflow,
+      ..
+    } = self
+    {
+      let bare = without_symbol_contexts(code);
+      if bare != code
+        && let Some(i) = values.iter().position(|v| *v == bare)
+      {
+        *current_index = i;
+        *overflow = None;
+        return;
       }
     }
     let Ok(expr) = woxi::interpret_to_expr(code) else {
@@ -9016,6 +9081,49 @@ mod tests {
     assert_eq!(
       selection("{2, 1/2}"),
       Some((0, Some("{2, 1/2}".to_string())))
+    );
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook whose widget dump saved
+  /// the chosen function with its symbol in another context (the author's
+  /// session had a package's context current), while the live source names
+  /// it bare. Regression check: the saved choice selects the live one and
+  /// the body calls the notebook's own definition, without bringing the
+  /// saved context's symbol to life. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn saved_choice_in_another_context_selects_the_bare_choice() {
+    let code = r#"Manipulate[
+      f[2],
+      {{f, square}, {square -> "square", cube[1] -> "cube"}},
+      Initialization :> (square[x_] := x^2; cube[k_][x_] := k x^3)
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    state.apply_saved_variables(&[(
+      "f".to_string(),
+      "SavedContext`cube[1]".to_string(),
+    )]);
+    let ControlState::Discrete {
+      current_index,
+      overflow,
+      ..
+    } = &state.controls[0]
+    else {
+      panic!("a popup control");
+    };
+    assert_eq!((*current_index, overflow.as_deref()), (1, None));
+    assert_eq!(state.text_output.as_deref(), Some("8"));
+    assert_eq!(woxi::interpret("Names[\"SavedContext`*\"]").unwrap(), "{}");
+  }
+
+  #[test]
+  fn symbol_contexts_are_dropped_outside_strings() {
+    assert_eq!(
+      without_symbol_contexts(r#"A`B`f[x, "a`b", 2.5`10, C`g]"#),
+      r#"f[x, "a`b", 2.5`10, g]"#
     );
   }
 

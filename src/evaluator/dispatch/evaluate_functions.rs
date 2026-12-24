@@ -1197,6 +1197,14 @@ pub(crate) fn register_standard_context_symbols(ctx: &str) {
     }
     crate::prepend_to_context_path(ctx);
   }
+  if ctx == "WorldPlot`" {
+    // Its exports, so `World` or `WorldProjection` read after loading are
+    // the package's symbols.
+    for name in crate::functions::world_plot::EXPORTS {
+      crate::evaluator::contexts::create_symbol(&format!("{ctx}{name}"));
+    }
+    crate::prepend_to_context_path(ctx);
+  }
   if ctx == "BarCharts`" {
     // Its exports that are not System symbols. Its own `BarChart` shadows
     // the System one while the package is on `$ContextPath`; dispatch

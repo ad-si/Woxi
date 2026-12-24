@@ -15802,3 +15802,18 @@ ZTransform[n 2^n + 3, n, z]
   Wolfram: (2/(-2 + z)^2 + 3/(-1 + z))*z
   Woxi:    one fraction
 ```
+
+## `WorldPlot`WorldPlot` (unverified against wolframscript)
+
+`WorldPlot`WorldPlot` was written from the legacy package's documented
+behavior and could not be checked against a real kernel. Its country
+outlines come from the embedded Natural Earth 1:110m data set (see
+`GeoGraphics`), not from the package's own database, so the polygon
+coordinates, the country names given to the color function and the order of
+the countries all differ. The defaults are guesses: countries without a
+color function are filled white, borders and the frame are `GrayLevel[0]`,
+and the 30° grid is `GrayLevel[0.5]`. `WorldRotation -> {lat, lon, twist}`
+moves `{lat, lon}` to the center of the map and turns it by `twist`; the
+direction of each turn may be the opposite of the package's. Only the default
+`Equirectangular` projection is built in; `WorldProjection` otherwise has to
+be a function of the latitude and longitude in minutes.
