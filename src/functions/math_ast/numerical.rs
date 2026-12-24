@@ -5044,6 +5044,25 @@ fn expr_to_complex_bigfloat(
       "ExpIntegralE" | "LogIntegral" | "Gamma" | "PolyLog" => {
         exp_integral_family_bigfloat(name, args, bits, rm, cc)
       }
+      "Hypergeometric2F1"
+      | "Hypergeometric2F1Regularized"
+      | "LegendreP"
+      | "LegendreQ" => {
+        let values = args
+          .iter()
+          .map(|a| {
+            expr_to_complex_bigfloat(a, bits, rm, cc)
+              .map(|(re, im)| super::complex_bigfloat::Cbf::new(re, im))
+          })
+          .collect::<Result<Vec<_>, _>>()?;
+        super::complex_special::special_function_cbf(name, &values, bits, cc)
+          .map(|v| (v.re, v.im))
+          .ok_or_else(|| {
+            InterpreterError::EvaluationError(format!(
+              "N: {name} has no finite value here"
+            ))
+          })
+      }
       "BesselJ" | "BesselI" if args.len() == 2 => {
         let nu = expr_to_bigfloat(&args[0], bits, rm, cc)?;
         let z = expr_to_complex_bigfloat(&args[1], bits, rm, cc)?;
@@ -9849,8 +9868,8 @@ fn bigfloat_erfi(
   if is_negative { result.neg() } else { result }
 }
 
-/// `ExpIntegralE[ν, z]`, `LogIntegral[x]` and `Gamma[a, z]` for real
-/// arguments, as (re, im). Gamma with one argument is the Gamma function,
+/// `ExpIntegralE[ν, z]` and `Gamma[a, z]` for real or complex arguments and
+/// `LogIntegral[x]` for real ones, as (re, im). Gamma with one argument is the Gamma function,
 /// which `expr_to_bigfloat` handles before reaching here.
 fn exp_integral_family_bigfloat(
   name: &str,
@@ -9866,10 +9885,20 @@ fn exp_integral_family_bigfloat(
     ))
   };
   match (name, args) {
-    ("ExpIntegralE", [nu, z]) => {
-      let nu = expr_to_bigfloat(nu, bits, rm, cc)?;
-      let z = expr_to_bigfloat(z, bits, rm, cc)?;
-      m::exp_integral_e_bigfloat(&nu, &z, bits, rm, cc).ok_or_else(fail)
+    ("ExpIntegralE" | "Gamma", [a, z]) => {
+      let (a_re, a_im) = expr_to_complex_bigfloat(a, bits, rm, cc)?;
+      let (z_re, z_im) = expr_to_complex_bigfloat(z, bits, rm, cc)?;
+      let a = super::complex_bigfloat::Cbf::new(a_re, a_im);
+      let z = super::complex_bigfloat::Cbf::new(z_re, z_im);
+      let value = if name == "Gamma" {
+        m::upper_incomplete_gamma_complex(&a, &z, bits, cc)
+      } else {
+        m::exp_integral_e_complex(&a, &z, bits, cc)
+      };
+      value
+        .filter(super::complex_bigfloat::Cbf::is_finite)
+        .map(|v| (v.re, v.im))
+        .ok_or_else(fail)
     }
     ("PolyLog", [Expr::Integer(n), x]) if (2..=200).contains(n) => {
       let x = expr_to_bigfloat(x, bits, rm, cc)?;
@@ -9895,11 +9924,6 @@ fn exp_integral_family_bigfloat(
       let t = x.abs().ln_fast(bits + 128, rm, cc);
       let pi = cc.pi(bits + 128, rm);
       Ok(complex_exp_integral_ei(&t, &pi, bits, rm, cc))
-    }
-    ("Gamma", [a, z]) => {
-      let a = expr_to_bigfloat(a, bits, rm, cc)?;
-      let z = expr_to_bigfloat(z, bits, rm, cc)?;
-      m::upper_incomplete_gamma_bigfloat(&a, &z, bits, rm, cc).ok_or_else(fail)
     }
     _ => Err(fail()),
   }
