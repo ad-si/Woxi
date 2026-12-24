@@ -89218,14 +89218,14 @@ mod wl_table_layout {
          Graphics[Rectangle[{{0, 0}}, {{2, 1}}]]}}}}, Spacings -> 0, \
          ImageSize -> 400, Alignment -> {{Center, {align}}}]"
       ));
-      attr_values(&svg, "\" y=\"")
+      // The second cell starts at the middle of the 400-wide grid.
+      let cell = svg.split("<svg x=\"200\"").nth(1).unwrap().to_string();
+      attr_values(&cell, " y=\"")[0]
     };
-    let (top, center, bottom) = (ys("Top"), ys("Center"), ys("Bottom"));
-    assert_eq!(top[..2], [0.0, 0.0]);
-    assert!(
-      0.0 < center[1] && center[1] < bottom[1],
-      "{center:?} {bottom:?}"
-    );
+    // The 2:1 picture is 105 tall beside the 200-tall square one.
+    assert_eq!(ys("Top"), 0.0);
+    assert_eq!(ys("Center"), 48.0);
+    assert_eq!(ys("Bottom"), 95.0);
   }
 
   #[test]
