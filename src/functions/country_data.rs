@@ -262,6 +262,12 @@ pub fn record_display_name(name: &str) -> Option<&'static str> {
   record(name).map(|r| r.name)
 }
 
+/// The display name (`"United Kingdom"`) of the country whose entity name
+/// is exactly `entity` (`"UnitedKingdom"`), the name its entity icon shows.
+pub fn entity_display_name(entity: &str) -> Option<&'static str> {
+  RECORDS.iter().find(|r| r.entity == entity).map(|r| r.name)
+}
+
 /// All countries as `Entity["Country", canonical]` — the built-in "Country"
 /// `EntityList`/`EntityValue["Entities"]` knowledge base.
 pub fn country_entities() -> Vec<Expr> {
@@ -288,6 +294,10 @@ static LANGUAGE_COUNTRIES: &[(&str, &[&str])] = &[
 #[rustfmt::skip]
 static COUNTRY_CLASSES: &[(&str, &[&str])] = &[
   ("EU", &["Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Czech Republic", "Denmark", "Estonia", "Finland", "France", "Germany", "Greece", "Hungary", "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg", "Malta", "Netherlands", "Poland", "Portugal", "Romania", "Slovakia", "Slovenia", "Spain", "Sweden"]),
+  ("EconomicAndMonetaryUnion", &["Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Estonia", "Finland", "France", "Germany", "Greece", "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg", "Malta", "Netherlands", "Portugal", "Slovakia", "Slovenia", "Spain"]),
+  ("G7", &["Canada", "France", "Germany", "Italy", "Japan", "United Kingdom", "United States"]),
+  ("G8", &["Canada", "France", "Germany", "Italy", "Japan", "Russia", "United Kingdom", "United States"]),
+  ("OrganizationOfPetroleumExportingCountries", &["Algeria", "Congo", "Equatorial Guinea", "Gabon", "Iran", "Iraq", "Kuwait", "Libya", "Nigeria", "Saudi Arabia", "United Arab Emirates", "Venezuela"]),
   ("Europe", &["Albania", "Andorra", "Austria", "Belarus", "Belgium", "Bosnia and Herzegovina", "Bulgaria", "Croatia", "Cyprus", "Czech Republic", "Denmark", "Estonia", "Finland", "France", "Germany", "Greece", "Hungary", "Iceland", "Ireland", "Italy", "Kosovo", "Latvia", "Liechtenstein", "Lithuania", "Luxembourg", "Malta", "Moldova", "Monaco", "Montenegro", "Netherlands", "North Macedonia", "Norway", "Poland", "Portugal", "Romania", "Russia", "San Marino", "Serbia", "Slovakia", "Slovenia", "Spain", "Sweden", "Switzerland", "Ukraine", "United Kingdom", "Vatican City"]),
 ];
 
@@ -786,7 +796,8 @@ fn continents() -> Vec<&'static str> {
 }
 
 /// Members of a class name: a continent, `"Countries"`, or one of the
-/// static classes (`"EU"`, `"Europe"`).
+/// static classes (`"EU"`, `"Europe"`, `"EconomicAndMonetaryUnion"`, `"G7"`,
+/// `"G8"`, `"OrganizationOfPetroleumExportingCountries"`).
 fn class_members(class: &str) -> Option<Vec<Expr>> {
   if class == "Countries" {
     return Some(country_entities());
