@@ -2016,8 +2016,15 @@ pub fn dispatch_list_operations(
       args: children.into(),
     };
     return Some(
-      crate::evaluator::evaluate_function_call_ast(name, &directed)
-        .and_then(|r| crate::evaluator::evaluate_expr_to_expr(&r)),
+      crate::evaluator::evaluate_function_call_ast(name, &directed).and_then(
+        |r| match &r {
+          // Unevaluated: `SortBy[Infinity]` is an operator.
+          Expr::FunctionCall { name: head, .. } if head == name => {
+            Ok(unevaluated(name, args))
+          }
+          _ => crate::evaluator::evaluate_expr_to_expr(&r),
+        },
+      ),
     );
   }
   // The parallel functions' options (Method, DistributedContexts,
@@ -3184,7 +3191,10 @@ pub fn dispatch_list_operations(
         other => other,
       });
     }
-    "SymmetricDifference" if !args.is_empty() => {
+    "SymmetricDifference" if args.is_empty() => {
+      return Some(Ok(Expr::List(vec![].into())));
+    }
+    "SymmetricDifference" => {
       return Some(list_helpers_ast::symmetric_difference_ast(args));
     }
     "UniqueElements" if args.len() == 1 || args.len() == 2 => {
@@ -5499,6 +5509,12 @@ pub fn dispatch_list_operations(
     {
       let (data, weights) = weighted_data_parts(&args[0]).unwrap();
       return Some(weighted_data_stat(name, &data, &weights));
+    }
+    "Median"
+      if matches!(args, [Expr::List(rows)]
+        if crate::functions::math_ast::holds_only_empty_rows(rows)) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
     }
     "Median" if args.len() == 1 => {
       // Median of an empirical DataDistribution is its 1/2 quantile
@@ -8035,6 +8051,19 @@ pub fn dispatch_list_operations(
     }
     // CountDistinctBy[list, f] — count distinct values of f applied to each
     // element.
+    // An association's values count.
+    "CountDistinctBy"
+      if args.len() == 2 && matches!(&args[0], Expr::Association(_)) =>
+    {
+      let Expr::Association(pairs) = &args[0] else {
+        unreachable!()
+      };
+      let values: Vec<Expr> = pairs.iter().map(|(_, v)| v.clone()).collect();
+      return Some(evaluate_function_call_ast(
+        name,
+        &[Expr::List(values.into()), args[1].clone()],
+      ));
+    }
     "CountDistinctBy" if args.len() == 2 => {
       // Any head's arguments count, like CountDistinct's.
       if let Expr::List(elems) | Expr::FunctionCall { args: elems, .. } =

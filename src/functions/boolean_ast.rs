@@ -3712,20 +3712,18 @@ pub fn tautology_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let expr = &args[0];
-  let explicit_vars = args.len() == 2;
+  // (An empty list names no variables.)
+  let explicit_vars =
+    args.len() == 2 && !matches!(&args[1], Expr::List(v) if v.is_empty());
 
   // Determine the variables to enumerate over.
   let var_list: Vec<Expr> = if explicit_vars {
     // A single variable may stand alone.
-    let items = match &args[1] {
+
+    match &args[1] {
       Expr::List(items) => items.to_vec(),
-      v @ Expr::Identifier(_) => vec![v.clone()],
-      _ => return unevaluated(),
-    };
-    if !items.iter().all(|item| matches!(item, Expr::Identifier(_))) {
-      return unevaluated();
+      v => vec![v.clone()],
     }
-    items
   } else {
     boolean_variable_list(expr)
   };
@@ -5212,7 +5210,9 @@ pub fn boolean_variables_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Resolve the variable list for the 1- or 2-argument satisfiability forms.
 fn satisfiability_vars(args: &[Expr]) -> std::vec::Vec<Expr> {
-  if args.len() >= 2 {
+  // (An empty list names none; the formula's own ones count then.)
+  if args.len() >= 2 && !matches!(&args[1], Expr::List(vars) if vars.is_empty())
+  {
     match &args[1] {
       Expr::List(items) => items.iter().cloned().collect(),
       single => vec![single.clone()],

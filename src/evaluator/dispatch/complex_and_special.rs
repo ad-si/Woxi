@@ -12317,6 +12317,7 @@ fn surely_no_region(e: &Expr) -> bool {
   // (A list of numbers is a point, no region.)
   matches!(e, Expr::List(items) if !items.is_empty()
     && items.iter().all(crate::functions::predicate_ast::is_numeric_q))
+    || matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. })
     || matches!(e, Expr::FunctionCall { name, .. }
     if !crate::evaluator::functions::is_builtin_symbol(name))
     || matches!(

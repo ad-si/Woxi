@@ -1310,11 +1310,12 @@ pub fn dispatch_linear_algebra_functions(
     // result is len(col) x len(row); the shared corner uses col[0].
     "ToeplitzMatrix" if args.len() == 2 => {
       // Both the column and the row must be nonempty vectors.
-      if let Some((pos, bad)) = args
-        .iter()
-        .enumerate()
-        .find(|(_, a)| !matches!(a, Expr::List(items) if !items.is_empty()))
-      {
+      if let Some((pos, bad)) = args.iter().enumerate().find(|(_, a)| match a {
+        Expr::List(items) => items.is_empty(),
+        // These may still become vectors.
+        Expr::Identifier(_) | Expr::Rule { .. } => false,
+        _ => true,
+      }) {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
           crate::syntax::MessagePiece::Text(
             "ToeplitzMatrix::vector: Argument ".to_string(),
@@ -2147,12 +2148,17 @@ pub fn dispatch_linear_algebra_functions(
         return Some(Ok(all));
       }
     }
-    "CoordinateTransformData" if args.len() == 2 || args.len() == 3 => {
+    "CoordinateTransformData" if (1..=3).contains(&args.len()) => {
       return Some(
         crate::functions::linear_algebra_ast::coordinate_transform_data_ast(
           args,
         ),
       );
+    }
+    "TransformedField" if args.len() == 3 => {
+      return Some(crate::functions::transformed_field::transformed_field_ast(
+        args,
+      ));
     }
     "CoordinateTransform" if args.len() == 2 => {
       return Some(

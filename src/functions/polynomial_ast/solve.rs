@@ -4180,12 +4180,12 @@ fn solve_ast_unchecked(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::List(items) => items.iter().collect(),
       v => vec![v],
     };
-    if let Some(bad) = candidates
-      .into_iter()
-      .find(|v| crate::functions::predicate_ast::is_numeric_q(v))
-    {
+    if let Some(bad) = candidates.into_iter().find(|v| {
+      matches!(v, Expr::String(_))
+        || crate::functions::predicate_ast::is_numeric_q(v)
+    }) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
-        "Solve::ivar: ",
+        &format!("{}::ivar: ", solver_head()),
         bad,
         " is not a valid variable.",
       ));
@@ -9790,7 +9790,8 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Constants (E, Pi, Degree) are not valid variables
     Expr::Constant(name) => {
       crate::emit_message(&format!(
-        "Solve::ivar: {name} is not a valid variable."
+        "{}::ivar: {name} is not a valid variable.",
+        solver_head()
       ));
       return Ok(unevaluated("Solve", args));
     }
@@ -9842,7 +9843,8 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let is_constant = crate::func_attrs_contains(var, A::Constant);
   if is_constant {
     crate::emit_message(&format!(
-      "Solve::ivar: {var} is not a valid variable."
+      "{}::ivar: {var} is not a valid variable.",
+      solver_head()
     ));
     return Ok(unevaluated("Solve", args));
   }

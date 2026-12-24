@@ -191,6 +191,7 @@ pub mod tabular_ast;
 pub mod ternary_list_plot;
 pub mod timeline_plot;
 pub mod timeseries_ast;
+pub mod transformed_field;
 pub mod transliterate_ast;
 pub mod tree_form;
 pub mod trig_factor_ast;

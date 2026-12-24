@@ -1221,10 +1221,19 @@ pub fn dispatch_polynomial_functions(
         args,
       ));
     }
-    "PolynomialExtendedGCD" if args.len() >= 3 => {
+    "AlgebraicNumber" if args.len() == 2 => {
+      return Some(crate::functions::polynomial_ast::algebraic_number_ast(args));
+    }
+    "PolynomialExtendedGCD" if args.len() >= 2 => {
       return Some(
         crate::functions::polynomial_ast::polynomial_extended_gcd_ast(args),
       );
+    }
+    // An empty list of options.
+    "Expand" | "ExpandAll"
+      if matches!(args, [_, Expr::List(options)] if options.is_empty()) =>
+    {
+      return dispatch_polynomial_functions(name, &args[..1]);
     }
     "Expand" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::expand_ast(args));
@@ -1359,19 +1368,9 @@ pub fn dispatch_polynomial_functions(
       );
     }
     "PrimitivePolynomialQ" if args.len() == 2 => {
-      // PrimitivePolynomialQ[poly, p] with a bare prime modulus p.
-      if let Some(p) = expr_to_i128(&args[1]) {
-        return Some(
-          match crate::functions::polynomial_ast::primitive_polynomial_q_modulus(
-            &args[0], p,
-          ) {
-            Ok(Some(result)) => Ok(result),
-            Ok(None) => Ok(unevaluated("PrimitivePolynomialQ", args)),
-            Err(e) => Err(e),
-          },
-        );
-      }
-      return Some(Ok(unevaluated("PrimitivePolynomialQ", args)));
+      return Some(
+        crate::functions::polynomial_ast::primitive_polynomial_q_ast(args),
+      );
     }
     // A number among the assumptions is no assumption: it is reported and
     // left out (`Simplify[x, 2]` is `x`).
@@ -1659,6 +1658,16 @@ pub fn dispatch_polynomial_functions(
     "NSolve" if !args.is_empty() && args.len() <= 3 => {
       // 1-arg NSolve[eqns] auto-detects the variables, as Solve does.
       return Some(crate::functions::polynomial_ast::nsolve_ast(args));
+    }
+    // A number is no variable, and leaves none.
+    "NSolveValues"
+      if args.len() >= 2
+        && crate::functions::predicate_ast::is_numeric_q(&args[1]) =>
+    {
+      crate::emit_message(
+        "NSolveValues::novars: No variables specified in NSolveValues.",
+      );
+      return Some(Ok(unevaluated(name, args)));
     }
     "NSolveValues"
       if args.len() == 2
