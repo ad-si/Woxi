@@ -4212,6 +4212,12 @@ pub fn expr_to_bigfloat(
           let z = expr_to_bigfloat(&args[0], bits, rm, cc)?;
           Ok(gamma_bigfloat(&z, bits, rm, cc))
         }
+        // z! = Gamma[z + 1]
+        "Factorial" if args.len() == 1 => {
+          let z = expr_to_bigfloat(&args[0], bits, rm, cc)?;
+          let z = z.add(&BigFloat::from_i32(1, bits), bits, rm);
+          Ok(gamma_bigfloat(&z, bits, rm, cc))
+        }
         // Non-integer degrees of the orthogonal-polynomial family (integer
         // degrees expand to exact polynomials before N sees them).
         "LegendreP"
@@ -5007,8 +5013,12 @@ fn expr_to_complex_bigfloat(
         let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
         Ok(complex_exp_integral_ei(&a, &b, bits, rm, cc))
       }
-      "Gamma" if args.len() == 1 => {
-        let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
+      "Gamma" | "Factorial" if args.len() == 1 => {
+        let (mut a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
+        // z! = Gamma[z + 1]
+        if name == "Factorial" {
+          a = a.add(&astro_float::BigFloat::from_i32(1, bits), bits, rm);
+        }
         let g = super::complex_bigfloat::Cbf::new(a, b).gamma(bits, cc);
         if g.is_finite() {
           Ok((g.re, g.im))
