@@ -6,6 +6,7 @@ mod audio_functions;
 mod boolean_functions;
 pub(crate) mod calculus_functions;
 pub mod complex_and_special;
+mod composite_variables;
 mod datetime_functions;
 pub(crate) mod evaluate_functions;
 pub(crate) mod evaluation_control;

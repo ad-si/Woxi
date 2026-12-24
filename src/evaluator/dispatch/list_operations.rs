@@ -2016,8 +2016,15 @@ pub fn dispatch_list_operations(
       args: children.into(),
     };
     return Some(
-      crate::evaluator::evaluate_function_call_ast(name, &directed)
-        .and_then(|r| crate::evaluator::evaluate_expr_to_expr(&r)),
+      crate::evaluator::evaluate_function_call_ast(name, &directed).and_then(
+        |r| match &r {
+          // Unevaluated: `SortBy[Infinity]` is an operator.
+          Expr::FunctionCall { name: head, .. } if head == name => {
+            Ok(unevaluated(name, args))
+          }
+          _ => crate::evaluator::evaluate_expr_to_expr(&r),
+        },
+      ),
     );
   }
   // The parallel functions' options (Method, DistributedContexts,
@@ -5499,6 +5506,12 @@ pub fn dispatch_list_operations(
     {
       let (data, weights) = weighted_data_parts(&args[0]).unwrap();
       return Some(weighted_data_stat(name, &data, &weights));
+    }
+    "Median"
+      if matches!(args, [Expr::List(rows)]
+        if crate::functions::math_ast::holds_only_empty_rows(rows)) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
     }
     "Median" if args.len() == 1 => {
       // Median of an empirical DataDistribution is its 1/2 quantile

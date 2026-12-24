@@ -10400,8 +10400,12 @@ crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity 
       // runs into a singularity there (a particle falling into an
       // attracting center). The adaptive steps up to it are the solution,
       // while the grid's diverging steps would carry on past it with a
-      // state that has nothing to do with it.
-      if diverging && stepped.is_some() {
+      // state that has nothing to do with it. (Where not even the grid's
+      // first step can be taken, they are the only solution there is, if they
+      // get further than that step.)
+      if (diverging && stepped.is_some())
+        || (stepped.is_none() && points.len() == 1)
+      {
         let from_grid = !state_events.events.is_empty() && event_fired;
         let (from_state, from_x) = if from_grid {
           (state.clone(), x)
@@ -10417,8 +10421,10 @@ crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity 
           &|_, _, _, _| false,
           0,
         )?;
-        if end == stiff::LegEnd::Failed && leg.len() > 1 {
-          let reached = leg.last().map_or(from_x, |p| p.0);
+        let reached = leg.last().map_or(from_x, |p| p.0);
+        let far_enough =
+          stepped.is_some() || (reached - from_x).abs() > h.abs();
+        if end == stiff::LegEnd::Failed && leg.len() > 1 && far_enough {
           let (leg, stopped) = if state_events.events.is_empty() {
             (leg, false)
           } else {

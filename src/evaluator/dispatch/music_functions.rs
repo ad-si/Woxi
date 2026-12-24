@@ -13,6 +13,7 @@ pub(super) fn dispatch_music_functions(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   match name {
+    "MusicObjectQ" if args.len() != 1 => Some(Ok(bool_expr(false))),
     "MusicObjectQ" if args.len() == 1 => {
       Some(Ok(crate::functions::music_ast::music_object_q(args)))
     }

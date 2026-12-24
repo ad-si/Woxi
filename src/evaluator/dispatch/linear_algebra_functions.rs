@@ -2147,12 +2147,17 @@ pub fn dispatch_linear_algebra_functions(
         return Some(Ok(all));
       }
     }
-    "CoordinateTransformData" if args.len() == 2 || args.len() == 3 => {
+    "CoordinateTransformData" if (1..=3).contains(&args.len()) => {
       return Some(
         crate::functions::linear_algebra_ast::coordinate_transform_data_ast(
           args,
         ),
       );
+    }
+    "TransformedField" if args.len() == 3 => {
+      return Some(crate::functions::transformed_field::transformed_field_ast(
+        args,
+      ));
     }
     "CoordinateTransform" if args.len() == 2 => {
       return Some(

@@ -672,7 +672,10 @@ pub fn dispatch_evaluation_control(
     // {r/2, r} — except for `Torus`, where wolframscript leaves `Torus[r]`
     // alone. `Annulus` is the 2-D member, so its origin has two coordinates.
     // (wolframscript-verified, symbolic radii included.)
-    "SphericalShell" | "Annulus" | "Torus" if args.len() <= 2 => {
+    "SphericalShell" | "Annulus" | "Torus" | "FilledTorus"
+      if args.len() <= 2
+        && !matches!(args.first(), Some(Expr::Rule { .. })) =>
+    {
       let dimension = if name == "Annulus" { 2 } else { 3 };
       let origin = || Expr::List(vec![Expr::Integer(0); dimension].into());
       let normalized = match args {
@@ -689,7 +692,22 @@ pub fn dispatch_evaluation_control(
         [Expr::List(radii)] if radii.len() == 2 => {
           Some((origin(), args[0].clone()))
         }
-        [r] if name != "Torus" && !matches!(r, Expr::List(_)) => {
+        // The solid and the surface keep their default radii for a center.
+        [Expr::List(center)]
+          if center.len() == 3 && name.ends_with("Torus") =>
+        {
+          Some((
+            args[0].clone(),
+            Expr::List(
+              vec![
+                call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]),
+                Expr::Integer(1),
+              ]
+              .into(),
+            ),
+          ))
+        }
+        [r] if !name.ends_with("Torus") && !matches!(r, Expr::List(_)) => {
           let half = crate::evaluator::evaluate_expr_to_expr(&div2(
             r.clone(),
             Expr::Integer(2),
@@ -719,6 +737,27 @@ pub fn dispatch_evaluation_control(
         Some((center, radii)) => call(name, vec![center, radii]),
         None => unevaluated(name, args),
       }));
+    }
+    // Options after nothing leave the defaults in place.
+    "Sphere" | "Ball" | "Cuboid" | "Cylinder" | "Cone" | "Tube" | "Pyramid"
+    | "Prism" | "Hexahedron" | "CapsuleShape" | "StadiumShape" | "Disk"
+    | "Rectangle" | "Torus" | "FilledTorus" | "SphericalShell" | "Annulus"
+      if !args.is_empty()
+        && args.iter().all(|a| {
+          matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        }) =>
+    {
+      let default =
+        match crate::evaluator::evaluate_function_call_ast(name, &[]) {
+          Ok(default) => default,
+          Err(e) => return Some(Err(e)),
+        };
+      let mut with_options = match &default {
+        Expr::FunctionCall { name: n, args } if n == name => args.to_vec(),
+        _ => Vec::new(),
+      };
+      with_options.extend(args.iter().cloned());
+      return Some(Ok(call(name, with_options)));
     }
     // A region primitive called with no arguments is not left as written:
     // wolframscript fills in the default its documentation names, so

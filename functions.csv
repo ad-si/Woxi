@@ -1531,7 +1531,7 @@ Quartiles,"Returns the quartiles of a list under optional Quantile parameters (o
 LegendFunction,"Option for legend formatting function",✅,pure,9.0,1499
 LengthWhile,"Returns the length of the longest initial run satisfying a test",✅,pure,6.0,1499
 RasterSize,"Option for raster resolution",✅,pure,6.0,1499
-TransformedField,"Transform vector or scalar field",✅,pure,9.0,1499
+TransformedField,"Transforms scalar, vector and tensor fields from one coordinate chart to another",✅,pure,9.0,1499
 Conditioned,"Symbolic conditional wrapper",✅,pure,8.0,1501
 GeoProjection,"Geographic projection specification",✅,pure,10.0,1503
 SoundVolume,"Sound volume specification",✅,pure,6.0,1503
@@ -1868,7 +1868,7 @@ StieltjesGamma,"Stieltjes constants (gamma_0 is EulerGamma; generalized order-0 
 DynamicWrapper,"Dynamic wrapper (stays symbolic in script mode)",✅,unevaluated,8.0,1846
 PolarTicks,"Polar ticks option",,unevaluated,7.0,1846
 BeckmannDistribution,"Beckmann distribution (numeric PDF and CDF and bisected Quantile)",✅,pure,8.0,1849
-CoordinateTransformData,"Mapping and Jacobian of the Polar/Spherical/Cylindrical/Cartesian coordinate transforms",✅,pure,9.0,1849
+CoordinateTransformData,"Mapping, Jacobians and orthonormal basis rotation of coordinate transforms",✅,pure,9.0,1849
 FirstCase,"First element matching a pattern",✅,pure,10.0,1849
 EndOfFile,"Symbol returned by Read at end of file",✅,pure,1.0,1852
 MathieuC,"Even Mathieu function (also for imaginary z; Floquet ODE integration with wolframscript's unit-norm Floquet normalization, also at characteristic values)",✅,pure,3.0,1852
@@ -2259,7 +2259,7 @@ NotebookFileName,"Notebook UI",🚫,None,7.0,2240
 AppearanceRules,"UI styling",🚫,None,10.0,2243
 LowerCaseQ,"Tests if a string consists entirely of lowercase letters",✅,pure,2.0,2243
 StationaryWaveletTransform,"Undecimated (a trous) stationary wavelet transform",✅,pure,8.0,2243
-AlgebraicNumber,"An element c0 + c1 θ + … of a number field kept symbolic and read by N and RootReduce and ToRadicals",✅,pure,6.0,2246
+AlgebraicNumber,"An element c0 + c1 θ + … of a number field in the normal form with an integral generator θ",✅,pure,6.0,2246
 DateHistogram,"Date visualization",🚫,None,10.2,2246
 DirectedGraph,"Directed version of a graph with each undirected edge as two arcs",✅,pure,8.0,2246
 BooleanRegion,"Region built by combining regions with a Boolean function",✅,pure,10.0,2251
@@ -4097,7 +4097,7 @@ KuwaharaFilter,"",,,8.0,4173
 MeshCellMarker,"",🚫,,10.0,4173
 PersistenceLocation,"",🚫,,11.1,4173
 PillaiTraceTest,"",,,9.0,4173
-PreviousDate,"Previous occurrence of a given day of the week before a date",✅,pure,11.1,4173
+PreviousDate,"Last unit of a granularity or day of a type before a date",✅,pure,11.1,4173
 PrivateNotebookOptions,"",🚫,,4.0,4173
 RegisterExternalEvaluator,"",🚫,,11.2,4173
 SASTriangle,"Triangle from two sides enclosing an angle via the law of cosines (symbolic angles and sides supported)",✅,pure,10.0,4173
@@ -4125,7 +4125,7 @@ ListFitPlot3D,"",,,14.0,4204
 ListFormat,"",,,10.0,4204
 Listen,"",,,8.0,4204
 MeanGraphDistance,"Average shortest-path distance (Infinity when disconnected)",✅,pure,9.0,4204
-NextDate,"Next occurrence of a given day of the week after a date",✅,pure,11.1,4204
+NextDate,"First unit of a granularity or day of a type after a date",✅,pure,11.1,4204
 PacletDirectoryLoad,"Registers directories in which the paclet manager looks for paclets and returns all loaded paclet directories",✅,effectful,12.1,4204
 ParallelAxisPlot,"",🚫,,12.2,4204
 ShowSelection,"",🚫,,4.0,4204

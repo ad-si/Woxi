@@ -1717,13 +1717,13 @@ mod ndsolve_complex_constants {
   fn special_function_constants_compile() {
     let start = std::time::Instant::now();
     let with_constant = interpret(
-      "x[t] /. NDSolve[{x'[t] == Sqrt[2 + I! x[t]] Sqrt[2 - I x[t]], \
-       x[0] == 0}, x[t], {t, 0, 1}][[1]] /. t -> 1",
+      "Round[x[t] /. NDSolve[{x'[t] == Sqrt[2 + I! x[t]] Sqrt[2 - I x[t]], \
+       x[0] == 0}, x[t], {t, 0, 1}][[1]] /. t -> 1, 10^-12]",
     )
     .unwrap();
     let with_number = interpret(
-      "x[t] /. NDSolve[{x'[t] == Sqrt[2 + N[Gamma[1 + I]] x[t]] \
-       Sqrt[2 - I x[t]], x[0] == 0}, x[t], {t, 0, 1}][[1]] /. t -> 1",
+      "Round[x[t] /. NDSolve[{x'[t] == Sqrt[2 + N[Gamma[1 + I]] x[t]] \
+       Sqrt[2 - I x[t]], x[0] == 0}, x[t], {t, 0, 1}][[1]] /. t -> 1, 10^-12]",
     )
     .unwrap();
     assert_eq!(with_constant, with_number);

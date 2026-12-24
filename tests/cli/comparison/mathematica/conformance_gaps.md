@@ -15824,9 +15824,6 @@ PolyLog[2.5, -3]
 Verified 2026-12-24.
 
 - `ContinuedFractionK[1, 2, {k, 1, n}]` has a closed form in WL.
-- `TransformedField["Polar" -> "Cartesian", r, {r, t} -> {x, y}]` is
-  `Sqrt[x^2 + y^2]` in WL, and a malformed third argument is
-  `TransformedField::mpvrs`.
 - `TensorSymmetry[t, slots]` stays unevaluated in Woxi.
 - `RegionMember[Disk[]]` is a `RegionMemberFunction` in WL.
 - `SubsetPosition[{1, 2}, {1}, 10]` ignores its third argument in WL.
@@ -15834,3 +15831,45 @@ Verified 2026-12-24.
 - `Covariance[{1, 2}, NormalDistribution[0, 1]]` is `Covariance::vctmat`.
 - `HornerForm[0.5 x^2 + x y/3 + 1, x]` begins with `1.` in WL.
 - `x*(1 + (1/2 + I)*x)` is ordered as `(1 + (1/2 + I)*x)*x` in WL.
+- `NextDate[date, "BusinessDay"]`, `"Instant"` and `Automatic` (and the same
+  for `PreviousDate`) stay unevaluated in Woxi.
+- `CForm[]`, `TeXForm[1, 2]` and the other output forms report `argx` in WL
+  when they are formatted (`ToString[CForm[], InputForm]`), not as a call.
+- `AlgebraicNumber[Sqrt[2], {0, 1}]^2` and other arithmetic with algebraic
+  numbers is carried out in WL and stays a sum, product or power in Woxi.
+- `CoefficientList[x^3 + x^2 + 1, x^2]` is `{1 + (x^2)^(3/2), 1}` in WL,
+  `{1 + x^3, 1}` in Woxi.
+- `PolynomialExtendedGCD[x^2 - 1., x - 1, x]` stays unevaluated in Woxi:
+  the inexact remainder `0.` is not taken for zero.
+- `FindInstance[x > 1, x, Integers]` is some other instance (`28`) in WL.
+- `Eliminate[{f[1] + x == 3, x - y == 1}, x]` is `2 - f[1] == y` in WL,
+  `2 - y == f[1]` in Woxi.
+- `RootIntervals[a^2 - 2]` stays unevaluated in Woxi.
+
+## Transformed fields and coordinate charts
+
+Verified 2026-12-24.
+
+- `CoordinateTransform["Bipolar" -> "Cartesian", {u, v}]` has the sign in the
+  numerator in Woxi, `-((a*Sin[u])/(Cos[u] - Cosh[v]))` in WL.
+- `CoordinateChartData[chart, "ScaleFactors", point]` stays unevaluated.
+- `TransformedField["PlanarParabolic" -> "Cartesian", …]` stays unevaluated:
+  the chart has no inverse mapping in Woxi.
+- `TransformedField["Cartesian" -> "Polar", Sqrt[x^2 + y^2], {x, y} -> {r,
+  t}]` is `Sqrt[r^2*(Cos[t]^2 + Sin[t]^2)]` in WL,
+  `Sqrt[r^2*Cos[t]^2 + r^2*Sin[t]^2]` in Woxi.
+
+## Maximum-likelihood estimates at machine precision
+
+Verified 2026-12-24. WL stops its numeric search early; Woxi's estimates
+satisfy the likelihood equations to more digits and are kept.
+
+```text
+EstimatedDistribution[{1, 1, 2}, LogisticDistribution[a, b]]
+  Wolfram: LogisticDistribution[1.2627407875726508, 0.28620162224680024]
+  Woxi:    LogisticDistribution[1.2627533499973866, 0.2861999390652034]
+```
+
+Where the likelihood has no maximum (`CauchyDistribution` on `{1, 1, 2}`,
+`NegativeBinomialDistribution` on underdispersed counts, `StudentT` on data
+within its unit scale) both return an arbitrary point of the search.

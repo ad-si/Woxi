@@ -1228,6 +1228,16 @@ fn is_inexact_number(e: &Expr) -> bool {
   matches!(e, Expr::Real(_) | Expr::BigFloat(..))
 }
 
+/// Whether a matrix has rows, but no columns (or an array of a higher rank
+/// no elements).
+pub(crate) fn holds_only_empty_rows(rows: &[Expr]) -> bool {
+  !rows.is_empty()
+    && rows.iter().all(|row| {
+      matches!(row, Expr::List(items)
+        if items.is_empty() || holds_only_empty_rows(items))
+    })
+}
+
 pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(dist) = args.first()
     && crate::functions::math_ast::distributions::reject_bad_distribution_params(
@@ -1274,10 +1284,10 @@ pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   match &args[0] {
     Expr::List(items) => {
-      if items.len() < 2 {
+      if items.len() < 2 || holds_only_empty_rows(items) {
         // A single-element list triggers the shlen message, but an empty
         // list returns unevaluated silently (matching wolframscript).
-        if items.len() == 1 {
+        if !items.is_empty() {
           crate::emit_message(&crate::syntax::format_message_with_expr(
             "Variance::shlen: The argument ",
             &args[0],
@@ -1665,9 +1675,9 @@ pub fn standard_deviation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // warning. A single-element list triggers the message; an empty list
   // returns unevaluated silently (matching wolframscript).
   if let Expr::List(items) = &args[0]
-    && items.len() < 2
+    && (items.len() < 2 || holds_only_empty_rows(items))
   {
-    if items.len() == 1 {
+    if !items.is_empty() {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "StandardDeviation::shlen: The argument ",
         &args[0],

@@ -4894,6 +4894,38 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     let product_led = |f: &[std::borrow::Cow<Expr>]| {
       f.len() >= 2 && f.last().is_some_and(|l| sum_power(l))
     };
+    // And for a power of a sum alone against calls and their products:
+    // `f[1] + (f[1] + f[2])^2`, `(1 + f[1])^2 + f[1]*f[2]`.
+    let call_term = |f: &[std::borrow::Cow<Expr>]| {
+      !f.is_empty()
+        && f.iter().all(|x| {
+          let (base, exp) = wl_base_exp(x);
+          matches!(exp.as_ref(), Expr::Integer(_))
+            && match base {
+              Expr::Identifier(_) => true,
+              Expr::FunctionCall { name, .. } => {
+                !matches!(name.as_str(), "Plus" | "Times" | "Power")
+              }
+              _ => false,
+            }
+        })
+        && f
+          .iter()
+          .any(|x| matches!(wl_base_exp(x).0, Expr::FunctionCall { .. }))
+    };
+    let lone_sum_power = |f: &[std::borrow::Cow<Expr>]| {
+      matches!(f, [x] if sum_power(x)
+        && matches!(wl_base_exp(x).1.as_ref(), Expr::Integer(_)))
+    };
+    if (lone_sum_power(&fa) && call_term(&fb))
+      || (lone_sum_power(&fb) && call_term(&fa))
+    {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
     // Two terms ending in sums, one in a power of a sum, too:
     // `(b + E^y)^2 + a (c + E^(3 y))`.
     let sum_led = |f: &[std::borrow::Cow<Expr>]| {
@@ -9512,6 +9544,18 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   }
   if call_head(b).is_some()
     && let Some(pargs) = plus_call_args(a)
+  {
+    return order_factor_vs_additive(b, pargs).reverse();
+  }
+  // The same against a power of the sum: `Cos[t]*(a + Sin[t])^2` but
+  // `(a + Cos[t])^2*Sin[t]`, `1/(f[x]*(1 + f[x]))`.
+  if call_head(a).is_some()
+    && let Some(pargs) = plus_call_args(&base_b)
+  {
+    return order_factor_vs_additive(a, pargs);
+  }
+  if call_head(b).is_some()
+    && let Some(pargs) = plus_call_args(&base_a)
   {
     return order_factor_vs_additive(b, pargs).reverse();
   }

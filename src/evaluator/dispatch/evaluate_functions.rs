@@ -2968,6 +2968,9 @@ fn evaluate_function_call_ast_inner(
     }
   }
 
+  if let Some(result) = composite_variables::call_with_symbols(name, args) {
+    return result;
+  }
   if let Some(result) = arg_count::check_atomic_subject(name, args) {
     return result;
   }
@@ -19620,15 +19623,6 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         "BoundingRegion::regl: The argument ",
         region,
         " should be a region or a list of points.",
-      ))
-    }
-    ("FindDistributionParameters", [_, distribution, ..])
-      if !matches!(distribution, Expr::FunctionCall { .. }) =>
-    {
-      Some(crate::syntax::format_message_with_expr(
-        "FindDistributionParameters::ntdist: The value ",
-        distribution,
-        " is not a recognized distribution.",
       ))
     }
     ("ArrayFlatten", [_, rank]) if !matches!(rank, Expr::Integer(r) if *r >= 0) =>
