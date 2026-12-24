@@ -538,10 +538,12 @@ mod solids {
   /// thin rod laid along it shows over the rod, as in Wolfram (the edges of
   /// an umbrella's panels run down the middle of its ribs). Regression: the
   /// edge lay a hair behind the rod's front and was painted over by it.
+  /// (The rod's front lies 0.8 % of the box diagonal before the edge, within
+  /// the outline's depth offset of 1 %.)
   #[test]
   fn polygon_outline_is_drawn_over_a_thin_rod_along_it() {
     let s = svg(
-      "Graphics3D[{{Yellow, Cylinder[{{0, 0, 0.03}, {4, 0, 0.03}}, 0.05]}, \
+      "Graphics3D[{{Yellow, Cylinder[{{0, 0, 0.02}, {4, 0, 0.02}}, 0.03]}, \
        Polygon[{{0, 0, 0}, {4, 0, 0}, {4, 4, 0}, {2, 5, 0}, {0, 4, 0}}]}, \
        Boxed -> False, ViewPoint -> {0.3, -1, 3}, ImageSize -> 300]",
     );
