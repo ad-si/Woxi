@@ -2194,6 +2194,45 @@ mod graphics {
       assert!(svg.contains("should be a pair of numbers"), "{svg}");
     }
 
+    /// The points of the first `<polygon>` (an arrowhead) of an SVG.
+    fn first_polygon_points(svg: &str) -> Vec<(f64, f64)> {
+      let start = svg.find("<polygon points=\"").expect(svg) + 17;
+      let end = start + svg[start..].find('"').unwrap();
+      svg[start..end]
+        .split(' ')
+        .map(|p| {
+          let (x, y) = p.split_once(',').unwrap();
+          (x.parse().unwrap(), y.parse().unwrap())
+        })
+        .collect()
+    }
+
+    // A head at either end sits along the chord to where its base meets
+    // the path, so a last segment that doubles back a little (a tiny loop
+    // at a cusp of a sampled curve) does not turn the head around.
+    #[test]
+    fn arrowhead_follows_chord_not_last_tiny_segment() {
+      for (path, forward) in [
+        ("{{0, 0}, {1, 0}, {0.99, 0}}", true),
+        ("{{0, 0}, {1, 0}, {1.01, 0.01}, {0.995, 0}}", true),
+      ] {
+        let svg = export_svg(&format!("Graphics[{{Arrow[{path}]}}]"));
+        let pts = first_polygon_points(&svg);
+        let tip = pts[0];
+        // The rest of the head lies behind its tip, to the left.
+        assert!(
+          pts[1..].iter().all(|p| (p.0 < tip.0) == forward),
+          "{path}: {svg}"
+        );
+      }
+      // The same holds for a head at the start of the arrow.
+      let svg = export_svg(
+        "Graphics[{Arrowheads[{-0.1, 0}], Arrow[{{0.01, 0}, {0, 0}, {1, 0}}]}]",
+      );
+      let pts = first_polygon_points(&svg);
+      assert!(pts[1..].iter().all(|p| p.0 > pts[0].0), "{svg}");
+    }
+
     #[test]
     fn arrow_along_bspline_curve() {
       let svg =

@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- An `Arrow` along a finely sampled curve points its end heads along the
+    chord to where the head's base meets the path, as Wolfram does, so a
+    tiny loop at a cusp no longer turns a head around.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

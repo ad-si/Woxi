@@ -598,26 +598,68 @@ pub(crate) fn stretched_arrowhead_polygon(
     .collect()
 }
 
-/// Shorten a screen polyline by `start` pixels at its first end and `end`
-/// pixels at its last, measured along the path.
+/// Where a screen polyline, walked from its first point, first gets `r`
+/// pixels away from that point: the index of the segment it leaves the
+/// circle on and the crossing point there. `None` when it never does.
+fn leave_circle(pts: &[(f64, f64)], r: f64) -> Option<(usize, (f64, f64))> {
+  let c = *pts.first()?;
+  let dist = |p: (f64, f64)| ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt();
+  let i = (0..pts.len().saturating_sub(1)).find(|&i| dist(pts[i + 1]) >= r)?;
+  let (a, b) = (pts[i], pts[i + 1]);
+  // Solve |a + f (b - a) - c| = r for the f in [0, 1]: `a` is inside the
+  // circle and `b` is not, so there is exactly one.
+  let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+  let (ex, ey) = (a.0 - c.0, a.1 - c.1);
+  let qa = dx * dx + dy * dy;
+  let qb = 2.0 * (ex * dx + ey * dy);
+  let qc = ex * ex + ey * ey - r * r;
+  let f = if qa > 0.0 {
+    ((-qb + (qb * qb - 4.0 * qa * qc).max(0.0).sqrt()) / (2.0 * qa))
+      .clamp(0.0, 1.0)
+  } else {
+    0.0
+  };
+  Some((i, (a.0 + f * dx, a.1 + f * dy)))
+}
+
+/// The direction a polyline heads in at its first point, over a head
+/// `len` pixels long: from where it first leaves the circle of that radius
+/// around the point back to the point. Wolfram sets an end arrowhead's
+/// base on the path this way, so on a finely sampled curve the head
+/// follows the curve's overall course, not its last tiny segment (which
+/// at a cusp may run almost backwards). A path that stays inside the
+/// circle points along the chord to its farthest point.
+fn end_chord_direction(pts: &[(f64, f64)], len: f64) -> Option<(f64, f64)> {
+  let c = *pts.first()?;
+  let base = leave_circle(pts, len).map(|(_, p)| p).or_else(|| {
+    pts.iter().copied().max_by(|p, q| {
+      let dp = (p.0 - c.0).powi(2) + (p.1 - c.1).powi(2);
+      let dq = (q.0 - c.0).powi(2) + (q.1 - c.1).powi(2);
+      dp.total_cmp(&dq)
+    })
+  })?;
+  let (dx, dy) = (c.0 - base.0, c.1 - base.1);
+  let n = (dx * dx + dy * dy).sqrt();
+  (n > 0.0 && n.is_finite()).then(|| (dx / n, dy / n))
+}
+
+/// Shorten a screen polyline at each end to where it first gets `start`
+/// pixels from its first point and `end` pixels from its last, so it
+/// stops inside heads whose bases sit on the path at those distances.
 fn trim_screen_path(
   pts: &[(f64, f64)],
   start: f64,
   end: f64,
 ) -> Vec<(f64, f64)> {
-  fn cut_front(pts: &[(f64, f64)], mut d: f64) -> Vec<(f64, f64)> {
-    for i in 0..pts.len().saturating_sub(1) {
-      let (a, b) = (pts[i], pts[i + 1]);
-      let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
-      if d < len {
-        let f = d / len;
-        let mut out = vec![(a.0 + f * (b.0 - a.0), a.1 + f * (b.1 - a.1))];
+  fn cut_front(pts: &[(f64, f64)], d: f64) -> Vec<(f64, f64)> {
+    match leave_circle(pts, d) {
+      Some((i, p)) => {
+        let mut out = vec![p];
         out.extend_from_slice(&pts[i + 1..]);
-        return out;
+        out
       }
-      d -= len;
+      None => Vec::new(),
     }
-    Vec::new()
   }
   let front = if start > 0.0 {
     cut_front(pts, start)
@@ -21831,9 +21873,22 @@ fn render_primitive_smoothing_as_given(
       // every position it names — except the ones carrying their own
       // graphic, which `parse_arrow` already placed.
       for (t, head_len, dir) in heads {
-        let Some(((tip_x, tip_y), (ux, uy))) = at(t) else {
+        let Some(((tip_x, tip_y), (mut ux, mut uy))) = at(t) else {
           continue;
         };
+        // A head at either end lies along the chord to where its base
+        // meets the path (see `end_chord_direction`).
+        let end_dir = if t >= 1.0 {
+          let rev: Vec<(f64, f64)> = screen.iter().rev().copied().collect();
+          end_chord_direction(&rev, head_len)
+        } else if t <= 0.0 {
+          end_chord_direction(&screen, head_len).map(|(x, y)| (-x, -y))
+        } else {
+          None
+        };
+        if let Some((x, y)) = end_dir {
+          (ux, uy) = (x, y);
+        }
         let pts: Vec<String> = default_arrowhead_polygon(
           (tip_x, tip_y),
           (ux * dir, uy * dir),
