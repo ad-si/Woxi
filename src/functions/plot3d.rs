@@ -18292,6 +18292,30 @@ fn same_point(a: Point3D, b: Point3D) -> bool {
   a.x == b.x && a.y == b.y && a.z == b.z
 }
 
+/// Whether the convex polygon `poly` lies on the outer side of the face plane
+/// `plane` (wound as [`cylinder_prism_planes`] gives it), at most touching
+/// it: no corner lies beyond the plane's tolerance on the inner side, and
+/// not every corner lies in the plane.
+fn polygon_outside_plane(
+  poly: &[(Point3D, bool)],
+  plane: &[Point3D; 3],
+) -> bool {
+  let n = triangle_normal(plane[0], plane[1], plane[2]);
+  let eps =
+    plane_tolerance(plane.iter().copied().chain(poly.iter().map(|c| c.0)));
+  let mut beyond = false;
+  for &(p, _) in poly {
+    let d = n[0] * (p.x - plane[0].x)
+      + n[1] * (p.y - plane[0].y)
+      + n[2] * (p.z - plane[0].z);
+    if d < -eps {
+      return false;
+    }
+    beyond |= d > eps;
+  }
+  beyond
+}
+
 /// The parts of the convex polygon `poly` (corners with the outline flags of
 /// their edges) that lie outside the convex solid bounded by `planes` (as
 /// [`cylinder_prism_planes`] gives them), or `None` when the solid does not
@@ -18301,6 +18325,20 @@ fn clip_outside_convex(
   poly: &[(Point3D, bool)],
   planes: &[[Point3D; 3]],
 ) -> Option<Vec<Vec<(Point3D, bool)>>> {
+  // A polygon with no corner inside some face plane of the solid at most
+  // touches it. Finding that face takes a few dot products, where clipping
+  // by all the planes allocates for each: a stack of thin `Cylinder` disks
+  // (orbital lobes) touches every neighbor at each facet, so the clipping
+  // made one picture take seconds. A `Cylinder`'s two end disks come last
+  // and are the faces that most often separate it from its neighbors, so
+  // they are tried first.
+  if planes
+    .iter()
+    .rev()
+    .any(|plane| polygon_outside_plane(poly, plane))
+  {
+    return None;
+  }
   // Cutting along the planes of faces the polygon never reaches would only
   // fragment it, so first make sure some of it lies inside the solid.
   let mut inside = poly.to_vec();
@@ -18761,6 +18799,110 @@ fn hidden_cuboid_faces(
           hidden.insert((axis, key));
         }
         seen.insert((axis, hi, key));
+      }
+    }
+  }
+  hidden
+}
+
+/// The end disks of opaque `Cylinder`s that lie flat against an end disk of
+/// another opaque `Cylinder` at least as large, each as the cylinder and
+/// whether it is its `p2` end. The other solid covers such a disk wholly,
+/// so it can never show. Regression: an orbital drawn as a stack of a
+/// hundred thin disks (`Cylinder[{{0, 0, z}, {0, 0, z + dz}}, r[z]]`) had
+/// every disk's caps pressed against its neighbors', which made half of
+/// the picture's facets invisible ones the depth sort still had to order.
+/// A disk with its outline drawn keeps its caps, as the outline shows.
+fn hidden_cylinder_caps(
+  prims: &[Primitive3D],
+  cylinder_scene: &CylinderScene,
+) -> std::collections::HashSet<(*const Primitive3D, bool)> {
+  struct Cap {
+    prim: *const Primitive3D,
+    is_p2: bool,
+    center: Point3D,
+    outward: [f64; 3],
+    axis: [f64; 3],
+    radius: f64,
+    sides: usize,
+    outlined: bool,
+  }
+  let mut caps: Vec<Cap> = Vec::new();
+  let mut scale = 1.0f64;
+  for prim in prims {
+    if let Primitive3D::Cylinder {
+      p1,
+      p2,
+      radius,
+      style,
+    } = prim
+      && style.opacity >= 1.0
+      && style.faces
+      && style.caps != TubeCaps::Open
+      && radius.is_finite()
+      && *radius > 0.0
+    {
+      let axis = [p2.x - p1.x, p2.y - p1.y, p2.z - p1.z];
+      let len = v_len(axis);
+      if !len.is_finite() || len < 1e-15 {
+        continue;
+      }
+      let axis = v_scale(axis, 1.0 / len);
+      let (_, sides) = cylinder_scene.budget(p1, p2, *radius);
+      for (is_p2, center) in [(false, *p1), (true, *p2)] {
+        scale = scale
+          .max(center.x.abs())
+          .max(center.y.abs())
+          .max(center.z.abs());
+        caps.push(Cap {
+          prim: std::ptr::from_ref(prim),
+          is_p2,
+          center,
+          outward: if is_p2 { axis } else { v_scale(axis, -1.0) },
+          axis,
+          radius: *radius,
+          sides,
+          outlined: style.edges,
+        });
+      }
+    }
+  }
+  let mut hidden = std::collections::HashSet::new();
+  if caps.len() < 4 {
+    return hidden;
+  }
+  let tol = 1e-9 * scale;
+  caps.sort_by(|a, b| a.center.x.total_cmp(&b.center.x));
+  // Whether the drawn disk of `big` covers that of `small`: both are the
+  // polygons circumscribing their circles. With the same facets around the
+  // same axis direction they are aligned; otherwise the corners of the
+  // smaller one must stay inside the circle the larger one circumscribes.
+  let covers = |big: &Cap, small: &Cap| {
+    let aligned = big.sides == small.sides
+      && v_dot(big.axis, small.axis) > 1.0 - 1e-9
+      && small.radius <= big.radius;
+    let corner =
+      small.radius / (std::f64::consts::PI / small.sides.max(3) as f64).cos();
+    aligned || corner <= big.radius
+  };
+  for i in 0..caps.len() {
+    for j in i + 1..caps.len() {
+      let (a, b) = (&caps[i], &caps[j]);
+      if b.center.x - a.center.x > tol {
+        break;
+      }
+      if a.prim == b.prim
+        || (a.center.y - b.center.y).abs() > tol
+        || (a.center.z - b.center.z).abs() > tol
+        || v_dot(a.outward, b.outward) > -1.0 + 1e-9
+      {
+        continue;
+      }
+      if !a.outlined && covers(b, a) {
+        hidden.insert((a.prim, a.is_p2));
+      }
+      if !b.outlined && covers(a, b) {
+        hidden.insert((b.prim, b.is_p2));
       }
     }
   }
@@ -22746,6 +22888,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   drop_covered_duplicate_polygons(&mut prims);
   drop_covered_duplicate_solids(&mut prims);
   let hidden_faces = hidden_cuboid_faces(&prims);
+  let hidden_caps = hidden_cylinder_caps(&prims, &cylinder_scene);
   let occluders = solid_occluders(&prims);
   // The faces of each opaque `Cylinder` among the occluders as it is drawn,
   // for cutting away the parts of other solids that pass into it.
@@ -22826,7 +22969,23 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           style,
         } => {
           let (max_subdiv, sides) = cylinder_scene.budget(p1, p2, *radius);
-          let tris = tessellate_cylinder(p1, p2, *radius, max_subdiv, sides);
+          let mut tris =
+            tessellate_cylinder(p1, p2, *radius, max_subdiv, sides);
+          // The fans of the end disks come last, `p1`'s before `p2`'s.
+          let key = std::ptr::from_ref(prim);
+          let hide =
+            [false, true].map(|is_p2| hidden_caps.contains(&(key, is_p2)));
+          if (hide[0] || hide[1]) && tris.len() >= 2 * sides {
+            let fan = tris.len() - 2 * sides;
+            let p2_fan = tris.split_off(fan + sides);
+            let p1_fan = tris.split_off(fan);
+            if !hide[0] {
+              tris.extend(p1_fan);
+            }
+            if !hide[1] {
+              tris.extend(p2_fan);
+            }
+          }
           if style.edges {
             let len = v_len([p2.x - p1.x, p2.y - p1.y, p2.z - p1.z]);
             let steps = cylinder_side_steps(len, *radius, max_subdiv);
@@ -40386,6 +40545,123 @@ mod cylinder_sides_tests {
     assert!(
       clip_outside_convex(&within, &planes).is_some_and(|p| p.is_empty())
     );
+  }
+
+  /// A polygon is outside a face plane only when some corner lies beyond
+  /// it and none lies inside; one lying in the plane is not.
+  #[test]
+  fn polygon_outside_plane_needs_a_corner_beyond_and_none_inside() {
+    let pt = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    // The plane z = 1, its normal pointing up (out of the solid below).
+    let plane = [pt(0.0, 0.0, 1.0), pt(1.0, 0.0, 1.0), pt(0.0, 1.0, 1.0)];
+    let tri = |z: [f64; 3]| {
+      [
+        (pt(0.0, 0.0, z[0]), true),
+        (pt(1.0, 0.0, z[1]), true),
+        (pt(0.0, 1.0, z[2]), true),
+      ]
+    };
+    assert!(polygon_outside_plane(&tri([2.0, 2.0, 2.0]), &plane));
+    // Touching the plane along an edge, the rest above it.
+    assert!(polygon_outside_plane(&tri([1.0, 1.0, 2.0]), &plane));
+    assert!(!polygon_outside_plane(&tri([1.0, 1.0, 1.0]), &plane));
+    assert!(!polygon_outside_plane(&tri([0.5, 2.0, 2.0]), &plane));
+    assert!(!polygon_outside_plane(&tri([0.0, 0.0, 0.0]), &plane));
+  }
+
+  /// A facet of a disk stacked on a cylinder touches it along the end disk
+  /// they share without entering it, so it is left whole.
+  #[test]
+  fn a_facet_touching_a_cylinder_end_is_not_clipped() {
+    let pt = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let planes = cylinder_prism_planes(
+      &pt(0.0, 0.0, 0.0),
+      &pt(0.0, 0.0, 0.01),
+      0.5,
+      MIN_CYLINDER_SIDES,
+    );
+    let disk = tessellate_cylinder(
+      &pt(0.0, 0.0, 0.01),
+      &pt(0.0, 0.0, 0.02),
+      0.3,
+      1,
+      MIN_CYLINDER_SIDES,
+    );
+    for (a, b, c) in disk {
+      let poly = [(a, true), (b, true), (c, true)];
+      assert!(clip_outside_convex(&poly, &planes).is_none());
+    }
+  }
+
+  /// The end disks two opaque cylinders press against each other are
+  /// hidden when the other one's disk is at least as large; outlined
+  /// disks, disks facing the same way, and disks merely nearby stay.
+  #[test]
+  fn touching_cylinder_end_disks_are_hidden() {
+    let pt = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let plain = StyleState3D {
+      edges: false,
+      ..StyleState3D::default()
+    };
+    let cyl = |z1: f64, z2: f64, radius: f64, style: &StyleState3D| {
+      Primitive3D::Cylinder {
+        p1: pt(0.0, 0.0, z1),
+        p2: pt(0.0, 0.0, z2),
+        radius,
+        style: style.clone(),
+      }
+    };
+    let hidden = |prims: &[Primitive3D]| {
+      let scene = CylinderScene::of(prims, None);
+      let caps = hidden_cylinder_caps(prims, &scene);
+      let mut out = Vec::new();
+      for (i, p) in prims.iter().enumerate() {
+        for is_p2 in [false, true] {
+          if caps.contains(&(std::ptr::from_ref(p), is_p2)) {
+            out.push((i, is_p2));
+          }
+        }
+      }
+      out.sort();
+      out
+    };
+    // A growing stack: each disk's top lies on the next, larger one.
+    let stack = [
+      cyl(0.0, 0.1, 0.2, &plain),
+      cyl(0.1, 0.2, 0.3, &plain),
+      cyl(0.2, 0.3, 0.4, &plain),
+    ];
+    assert_eq!(hidden(&stack), vec![(0, true), (1, true)]);
+    // Equal disks hide each other's touching ends.
+    let rod = [cyl(0.0, 1.0, 0.3, &plain), cyl(1.0, 2.0, 0.3, &plain)];
+    assert_eq!(hidden(&rod), vec![(0, true), (1, false)]);
+    // A disk drawn the other way round (`p2` below `p1`) still touches.
+    let flipped = [cyl(0.0, 1.0, 0.2, &plain), cyl(2.0, 1.0, 0.3, &plain)];
+    assert_eq!(hidden(&flipped), vec![(0, true)]);
+    // Its outline shows, so an outlined disk keeps its end.
+    let outlined = StyleState3D::default();
+    let edged = [cyl(0.0, 1.0, 0.2, &outlined), cyl(1.0, 2.0, 0.3, &plain)];
+    assert_eq!(hidden(&edged), vec![]);
+    // A translucent neighbor does not cover it.
+    let glass = StyleState3D {
+      opacity: 0.5,
+      ..plain.clone()
+    };
+    let seen = [cyl(0.0, 1.0, 0.2, &plain), cyl(1.0, 2.0, 0.3, &glass)];
+    assert_eq!(hidden(&seen), vec![]);
+    // Overlapping (not touching) or side by side: nothing is hidden.
+    let apart = [cyl(0.0, 1.0, 0.2, &plain), cyl(0.9, 2.0, 0.3, &plain)];
+    assert_eq!(hidden(&apart), vec![]);
+    let beside = [
+      cyl(0.0, 1.0, 0.2, &plain),
+      Primitive3D::Cylinder {
+        p1: pt(1.0, 0.0, 1.0),
+        p2: pt(1.0, 0.0, 2.0),
+        radius: 0.3,
+        style: plain.clone(),
+      },
+    ];
+    assert_eq!(hidden(&beside), vec![]);
   }
 
   /// The side facets of a tessellated `Cylinder` lie on the circumscribed
