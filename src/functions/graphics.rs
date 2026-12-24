@@ -44818,9 +44818,10 @@ fn pane_cell_in_grid_style(pane_args: &[Expr], style: &GridStyle) -> Expr {
 
 /// A `Column[…]` that is a cell of a `Grid` is set like the rest of the
 /// grid's text: in the grid's face and size, not as a free-standing column
-/// (which defaults to monospace at the base size). A column of plain text
-/// takes the grid's style directives, with the sans face as the default
-/// family. Other cells are returned unchanged.
+/// (which defaults to monospace at the base size). A column of plain text,
+/// bare or with a horizontal alignment, takes the grid's style directives,
+/// with the sans face as the default family. Other cells are returned
+/// unchanged.
 fn column_cell_in_grid_style(cell: &Expr, style: &GridStyle) -> Expr {
   // `Style[Column[…], 15]` is the same column with directives of its own:
   // the column underneath takes the grid's style, and the cell's
@@ -44882,12 +44883,26 @@ fn column_cell_in_grid_style(cell: &Expr, style: &GridStyle) -> Expr {
     id_expr("FontFamily"),
     Expr::String(grid_text_family(style)),
   ));
+  // `Column[items, Center]` aligns its lines the way the second argument
+  // says; any other second argument keeps the column's own layout.
+  let Expr::FunctionCall { args, .. } = cell else {
+    return cell.clone();
+  };
+  let alignment = match args.get(1) {
+    None => Some("Left"),
+    Some(Expr::Identifier(a))
+      if args.len() == 2
+        && matches!(a.as_str(), "Left" | "Center" | "Right") =>
+    {
+      Some(a.as_str())
+    }
+    Some(_) => None,
+  };
   // A column of plain text lines sets as one text run, the way a `Row` cell
   // does: a line break between the items, with no per-item boxes whose
   // widths are only estimated.
-  if let Expr::FunctionCall { args, .. } = cell
-    && let Some(Expr::List(items)) = args.first()
-    && args.len() == 1
+  if let Some(Expr::List(items)) = args.first()
+    && let Some(alignment) = alignment
     && !items.is_empty()
     && items.iter().all(is_plain_text_item)
   {
@@ -44901,7 +44916,7 @@ fn column_cell_in_grid_style(cell: &Expr, style: &GridStyle) -> Expr {
     let row = call("Row", vec![Expr::List(parts.into())]);
     // A `Column` aligns its items on the left by default; the block as a
     // whole is still placed by the grid's alignment.
-    directives.push(rule_expr(id_expr("TextAlignment"), id_expr("Left")));
+    directives.push(rule_expr(id_expr("TextAlignment"), id_expr(alignment)));
     return call(
       "Style",
       std::iter::once(row).chain(directives).collect::<Vec<_>>(),

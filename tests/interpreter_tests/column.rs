@@ -893,6 +893,33 @@ mod column_visual_mode {
     assert!(svg.contains("sans-serif"), "{svg}");
   }
 
+  #[test]
+  fn grid_cell_aligned_column_uses_the_grid_face() {
+    // A `Column[…, Center]` cell is set in the grid's face like a bare
+    // `Column[…]` cell; it used to keep a free-standing column's monospace
+    // face, so its header stood out from the rest of the table.
+    for (code, anchor) in [
+      ("Column[{\"cd\"}, Center]", "middle"),
+      ("Column[{\"cd\", \"wider line\"}, Right]", "end"),
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(&format!(
+        "Grid[{{{{\"ab\", {code}}}}}, Frame -> All]"
+      ))
+      .unwrap()
+      .graphics
+      .unwrap();
+      assert!(svg.contains(">cd"), "{code}: {svg}");
+      assert!(!svg.contains("monospace"), "{code}: {svg}");
+      let cd = svg.find(">cd").unwrap();
+      let tag = &svg[svg[..cd].rfind("<text").unwrap()..cd];
+      assert!(
+        tag.contains(&format!("text-anchor=\"{anchor}\"")),
+        "{code}: {tag}"
+      );
+    }
+  }
+
   /// `Item[…]` only sets a grid cell's size, alignment and background, so
   /// a `Text` inside or around it (`Text[Item[Style[Column[…], 12], opts]]`,
   /// `Item[Text[…], opts]`) still sets the column in the text face, with
