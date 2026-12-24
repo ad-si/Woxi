@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `GraphicsGrid` takes `ItemAspectRatio`, which gives every item a region of
+    that height-to-width ratio with its picture fitted inside. `Alignment`
+    places the pictures of `GraphicsGrid`, `GraphicsRow` and `GraphicsColumn`
+    in their regions. Both options used to be ignored.
 - `NDSolve` honors `PrecisionGoal` and `AccuracyGoal` below its default
     error, and `WorkingPrecision`: initial value problems with elementary
     right-hand sides are solved in arbitrary precision. Unusable values of
