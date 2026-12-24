@@ -19543,24 +19543,41 @@ pub(crate) struct BigFloatDisplay {
   pub(crate) exponent: Option<i64>,
 }
 
-/// Prepare BigFloat digits for graphical display, using scientific notation
+/// Prepare BigFloat digits for graphical display, showing the figures
+/// [`crate::bigfloat_shown_digits`] counts and using scientific notation
 /// when the number is very large (>= 1e6) or very small (< 1e-5).
-/// Returns a struct with the truncated mantissa and optional exponent.
+/// Returns a struct with the rounded mantissa and optional exponent.
 fn bigfloat_display_parts(digits: &str, prec: f64) -> BigFloatDisplay {
   let negative = digits.starts_with('-');
   let d = if negative { &digits[1..] } else { digits };
   let prefix = if negative { "-" } else { "" };
 
+  let shown = crate::bigfloat_shown_digits(d, prec);
+  // The number `d.ddd… 10^exp` of these significant digits, rounded to the
+  // shown figures; nines that round up carry into the exponent.
+  let scientific = |digits: &str, exp: i64| {
+    let (first, rest) = digits.split_at(1);
+    let rounded = crate::round_significant(
+      &format!("{first}.{rest}"),
+      shown.min(digits.len()),
+    );
+    let (mantissa, exp) = match rounded.strip_prefix("10.") {
+      Some(rest) => (format!("1.0{rest}"), exp + 1),
+      None => (rounded, exp),
+    };
+    BigFloatDisplay {
+      mantissa: format!("{prefix}{mantissa}"),
+      exponent: Some(exp),
+    }
+  };
+
   // Compact storage (`d.ddd…e<exponent>`) is already in scientific form.
   if let Some((mantissa, exponent)) =
     crate::functions::math_ast::numerical::split_compact_digits(d)
   {
-    let keep = (prec.ceil() as usize).max(1) + 1;
-    let mantissa: String = mantissa.chars().take(keep.max(2)).collect();
-    return BigFloatDisplay {
-      mantissa: format!("{prefix}{mantissa}"),
-      exponent: Some(exponent),
-    };
+    let digits: String =
+      mantissa.chars().filter(char::is_ascii_digit).collect();
+    return scientific(&digits, exponent);
   }
 
   let dot_pos = d.find('.');
@@ -19585,19 +19602,7 @@ fn bigfloat_display_parts(digits: &str, prec: f64) -> BigFloatDisplay {
       };
     }
     let exp = int_part.len() as i64 - 1;
-    // Truncate to prec significant digits
-    let prec_usize = (prec.ceil() as usize).max(1);
-    let trunc_len = prec_usize.min(sig_digits.len());
-    let trunc = &sig_digits[..trunc_len];
-    let mantissa = if trunc.len() > 1 {
-      format!("{}{}.{}", prefix, &trunc[..1], &trunc[1..])
-    } else {
-      format!("{}{}.", prefix, &trunc[..1])
-    };
-    return BigFloatDisplay {
-      mantissa,
-      exponent: Some(exp),
-    };
+    return scientific(sig_digits, exp);
   }
 
   // Very small number (5+ leading fractional zeros) → scientific notation
@@ -19613,27 +19618,13 @@ fn bigfloat_display_parts(digits: &str, prec: f64) -> BigFloatDisplay {
         };
       }
       let exp = -(leading_zeros as i64 + 1);
-      let prec_usize = (prec.ceil() as usize).max(1);
-      let trunc_len = prec_usize.min(sig_digits.len());
-      let trunc = &sig_digits[..trunc_len];
-      let mantissa = if trunc.len() > 1 {
-        format!("{}{}.{}", prefix, &trunc[..1], &trunc[1..])
-      } else {
-        format!("{}{}.", prefix, &trunc[..1])
-      };
-      return BigFloatDisplay {
-        mantissa,
-        exponent: Some(exp),
-      };
+      return scientific(sig_digits, exp);
     }
   }
 
-  // Normal range — just truncate
+  // Normal range — just round
   BigFloatDisplay {
-    mantissa: bigfloat_digits_at_precision(
-      digits,
-      (prec.ceil() as usize).max(1),
-    ),
+    mantissa: bigfloat_digits_at_precision(digits, shown),
     exponent: None,
   }
 }
@@ -35271,11 +35262,13 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       }
     }
   }
+  // The columns are as wide as their text is estimated to be; a font that
+  // runs wider must not lose the ends of the outer cells.
   let svg = format!(
     "<svg width=\"{width:.2}\" height=\"{height:.2}\" \
      viewBox=\"0 0 {width:.2} {height:.2}\" \
-     xmlns=\"http://www.w3.org/2000/svg\" font-family=\"sans-serif\" \
-     font-size=\"{size}\">\n{body}</svg>"
+     overflow=\"visible\" xmlns=\"http://www.w3.org/2000/svg\" \
+     font-family=\"sans-serif\" font-size=\"{size}\">\n{body}</svg>"
   );
   (width > 0.0).then_some((svg, width, height))
 }
@@ -49213,9 +49206,14 @@ pub(crate) fn embed_svg_centered(
   let view_box = parse_svg_dimensions(svg)
     .map_or_else(|| format!("0 0 {w} {h}"), |p| p.view_box);
   format!(
-    "<svg x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{view_box}\" preserveAspectRatio=\"xMidYMid meet\"{}>\n{}</svg>\n",
+    "<svg x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{view_box}\" preserveAspectRatio=\"xMidYMid meet\"{}{}>\n{}</svg>\n",
     cx - w / 2.0,
     cy - h / 2.0,
+    // A picture that may draw past its own size still may once nested.
+    svg_root_header(svg)
+      .and_then(|header| find_svg_attr(header, "overflow"))
+      .map(|v| format!(" overflow=\"{v}\""))
+      .unwrap_or_default(),
     root_text_attrs(svg),
     strip_svg_wrapper(svg),
   )

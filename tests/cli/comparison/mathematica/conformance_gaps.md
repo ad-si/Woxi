@@ -7619,6 +7619,19 @@ with `PlotPoints -> 5`, and 27 with `PlotPoints -> 5, MaxRecursion -> 0`.
 Woxi makes 10000 every time. The pictures look alike, but an expensive body
 (a compiled iteration, say) runs about 10–50 times longer than in Wolfram.
 
+### `Plot`: jumps of a tabled `Piecewise` that Wolfram joins
+
+Seen in the AnInventoryControlModel Demonstration, compared with its stored
+snapshots (made with Mathematica 14.1, not yet checked with wolframscript):
+
+- A curve written in the plot as `Piecewise[Table[{v, a <= x < b}, {k, n}]]`
+  is joined by a vertical line at each jump, for 2 cases as for 12.
+- A symbol holding the list `{Max[0, Piecewise[…]], Min[0, Piecewise[…]]}`
+  is broken at the one jump of 2 cases, but joined at the 11 jumps of 12.
+
+Woxi breaks the curves at every jump. The rule by which Wolfram gives up on
+the automatic exclusions is unknown.
+
 ### `DensityPlot`: automatic exclusions and the edge of clipped peaks
 
 Seen in a Demonstration plotting a probability density built from

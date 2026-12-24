@@ -35094,6 +35094,46 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.contains(">label<") && svg.contains(">6<"), "got: {svg}");
     }
 
+    /// A number of fixed accuracy shows as many figures in a `Grid` title as
+    /// anywhere else: its precision exceeds the accuracy by `Log10` of the
+    /// number, which is not another whole figure.
+    #[test]
+    fn plot_label_grid_shows_the_figures_of_a_set_accuracy() {
+      let label = |value: &str| {
+        export_svg(&format!(
+          "Plot[x, {{x, 0, 1}}, PlotLabel -> \
+           Grid[{{{{\"total\", {value}}}, {{\"rest\", 1}}}}]]"
+        ))
+      };
+      for (value, shown) in [
+        ("SetAccuracy[420., 3]", ">420.00<"),
+        ("SetAccuracy[2071.25, 3]", ">2071.25<"),
+        ("SetAccuracy[53.468, 3]", ">53.47<"),
+        ("SetPrecision[2.5, 4]", ">2.500<"),
+        // Scientific notation rounds the last figure as well, and carries.
+        ("SetPrecision[1234567.8, 4]", ">1.235×10<"),
+        ("SetPrecision[9999999., 3]", ">1.00×10<"),
+      ] {
+        let svg = label(value);
+        assert!(svg.contains(shown), "{value}: {svg}");
+      }
+    }
+
+    /// The columns of a `Grid` title are as wide as their text is estimated
+    /// to be, so the title does not clip a cell set in a wider font.
+    #[test]
+    fn plot_label_grid_does_not_clip_its_cells() {
+      let svg = export_svg(
+        "Plot[x, {x, 0, 1}, PlotLabel -> Grid[{{\"a\", 100}, {\"b\", 200}}]]",
+      );
+      let nested = svg
+        .split("<svg ")
+        .find(|part| part.contains(">200<"))
+        .and_then(|part| part.split('>').next())
+        .unwrap();
+      assert_eq!(nested.matches("overflow=\"visible\"").count(), 1, "{svg}");
+    }
+
     /// `Frame -> True` boxes the whole `Grid` title without inner rules,
     /// and frames even a single-column grid.
     #[test]

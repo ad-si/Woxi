@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- Plotting a `Piecewise[Table[{value, condition}, {k, …}]]` is much faster:
+    its cases are compiled instead of being tabulated anew at every sample.
+- Arbitrary-precision numbers in typeset output show as many figures as in
+    Wolfram (`SetAccuracy[420., 3]` in a `Grid` is `420.00`, not `420.000`),
+    and `Grid` plot labels no longer clip their outer cells.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
