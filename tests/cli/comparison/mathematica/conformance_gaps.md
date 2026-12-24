@@ -15713,3 +15713,20 @@ StruveH[1.2 + 0.5 I, 3.]
 KelvinBer[1.2 + 0.5 I, 3.]
   Wolfram: -2.0060845718579965 + 1.5344743139565777*I
 ```
+
+## Bessel's integrals over an angle: conditions and shifted ranges
+
+Verified 2026-12-24. The conditions are equivalent. In the last case Woxi
+uses that the integrand has the period Pi.
+
+```text
+Integrate[Cos[Sqrt[k] Cos[p]], {p, 0, Pi}]
+  Wolfram: ConditionalExpression[Pi*BesselJ[0, Sqrt[k]], Re[k] >= 0 && Im[k] == 0]
+  Woxi:    ConditionalExpression[Pi*BesselJ[0, Sqrt[k]], Element[Sqrt[k], Reals]]
+Integrate[Cos[(a b + c) Cos[p]], {p, 0, Pi}]
+  Wolfram: ... Im[c] + Im[b]*Re[a] + Im[a]*Re[b] == 0]
+  Woxi:    ... Im[a*b] + Im[c] == 0]
+Integrate[Cos[k Cos[p]], {p, Pi/4, 5 Pi/4}]
+  Wolfram: unevaluated
+  Woxi:    ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]
+```

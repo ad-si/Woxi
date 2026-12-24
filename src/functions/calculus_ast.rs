@@ -2809,22 +2809,13 @@ fn try_definite_integral(
     return Some(call1(head, hi.clone()));
   }
 
-  // Bessel integral representation:
-  //   ∫_0^Pi Cos[n · Sin[var]] d var = Pi · BesselJ[0, n]
-  // for any `n` independent of `var`.
-  if matches!(lo, Expr::Integer(0))
-    && is_pi(hi)
-    && let Expr::FunctionCall {
-      name: cos_name,
-      args: cos_args,
-    } = integrand
-    && cos_name == "Cos"
-    && cos_args.len() == 1
-    && let Some(n) = extract_coefficient_of_sin_var(&cos_args[0], var)
-    && !expr_depends_on_var(&n, var)
+  // Bessel's integrals: ∫_0^Pi Cos[k Cos[var]] dvar = Pi BesselJ[0, k]
+  if let Some(result) =
+    crate::functions::integrate_bessel_angle::bessel_angle_integral(
+      integrand, var, lo, hi,
+    )
   {
-    let bessel = call("BesselJ", vec![Expr::Integer(0), n]);
-    return Some(times2(const_expr("Pi"), bessel));
+    return Some(result);
   }
 
   // Euler's log-trig integrals:
@@ -2944,44 +2935,6 @@ fn is_pi_over_two(e: &Expr) -> bool {
 
 fn is_pi(e: &Expr) -> bool {
   matches!(e, Expr::Constant(c) if c == "Pi")
-}
-
-/// Match `Sin[var]` (coefficient 1) or `n * Sin[var]` for some `n`. Returns
-/// the `n` coefficient on success.
-fn extract_coefficient_of_sin_var(expr: &Expr, var: &str) -> Option<Expr> {
-  let is_sin_var = |e: &Expr| match e {
-    Expr::FunctionCall { name, args } => {
-      name == "Sin"
-        && args.len() == 1
-        && matches!(&args[0], Expr::Identifier(n) if n == var)
-    }
-    _ => false,
-  };
-  if is_sin_var(expr) {
-    return Some(Expr::Integer(1));
-  }
-  match expr {
-    Expr::FunctionCall { name, args } if name == "Times" => {
-      let mut found = false;
-      let mut other: Vec<Expr> = Vec::new();
-      for a in args {
-        if is_sin_var(a) {
-          found = true;
-        } else {
-          other.push(a.clone());
-        }
-      }
-      if !found {
-        return None;
-      }
-      match other.len() {
-        0 => Some(Expr::Integer(1)),
-        1 => Some(other.pop().unwrap()),
-        _ => Some(times(other)),
-      }
-    }
-    _ => None,
-  }
 }
 
 fn expr_depends_on_var(expr: &Expr, var: &str) -> bool {
