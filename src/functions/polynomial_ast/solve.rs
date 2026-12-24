@@ -9214,6 +9214,16 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       FiniteIntegerSolve::NotApplicable => {}
     }
+
+    // Polynomial equations that confine every variable to a finite box
+    // (`x^2 + y^2 == 25`) have their integer solutions enumerated, which
+    // also proves an empty answer (`x^2 + y^2 == 3`).
+    if let Some(vars) = plain_variables(&args[1])
+      && let Some(points) =
+        super::reduce_integer_box::bounded_integer_points(&args[0], &vars)
+    {
+      return Ok(integer_points_to_rules(&vars, points?));
+    }
   }
 
   // If another domain is specified, solve without domain first, then filter.
@@ -9284,6 +9294,24 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if dom == "Integers" {
       // Filter to only integer solutions
       if let Expr::List(solutions) = &base_solutions {
+        // A parametric solution (`y -> Sqrt[25 - x^2]`) may still hold
+        // integer points: dropping it would claim a false empty answer.
+        let requested = plain_variables(&args[1]).unwrap_or_default();
+        let parametric = solutions.iter().any(|sol| match sol {
+          Expr::List(rules) => {
+            rules.len() < requested.len()
+              || rules.iter().any(|rule| match rule {
+                Expr::Rule { replacement, .. } => {
+                  requested.iter().any(|v| !is_constant_wrt(replacement, v))
+                }
+                _ => true,
+              })
+          }
+          _ => true,
+        });
+        if parametric {
+          return Ok(unevaluated("Solve", args));
+        }
         let filtered: Vec<Expr> = solutions
           .iter()
           .filter(|sol| {
@@ -30275,6 +30303,20 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     solutions = find_instance_numerical(cond, &var_names, n);
   }
 
+  // Over the integers a condition that confines every variable to a finite
+  // box has all its solutions enumerated: that finds instances the search
+  // above misses and proves there are none (`x^2 + y^2 == 3`).
+  if domain.as_deref() == Some("Integers")
+    && !complete
+    && !solutions.iter().any(solution_is_integer)
+    && let Some(vars) = plain_variables(vars)
+    && let Some(points) =
+      super::reduce_integer_box::bounded_integer_points(cond, &vars)
+  {
+    let points: Vec<Vec<i128>> = points?.into_iter().take(n).collect();
+    return Ok(integer_points_to_rules(&vars, points));
+  }
+
   if solutions.is_empty() {
     if complete {
       return Ok(Expr::List(vec![].into()));
@@ -30953,6 +30995,40 @@ fn find_instance_numerical(
 }
 
 /// Check if all values in a solution are integers
+/// The variable names of a `Solve`/`FindInstance` variable spec, when
+/// every one is a plain symbol.
+fn plain_variables(spec: &Expr) -> Option<Vec<String>> {
+  let items = match spec {
+    Expr::List(items) => items.as_slice(),
+    single => std::slice::from_ref(single),
+  };
+  items
+    .iter()
+    .map(|item| match item {
+      Expr::Identifier(name) => Some(name.clone()),
+      _ => None,
+    })
+    .collect()
+}
+
+/// Integer solution points as a list of rule lists `{{x -> 1, y -> 2}, …}`.
+fn integer_points_to_rules(vars: &[String], points: Vec<Vec<i128>>) -> Expr {
+  Expr::List(
+    points
+      .into_iter()
+      .map(|point| {
+        Expr::List(
+          vars
+            .iter()
+            .zip(point)
+            .map(|(v, x)| rule_expr(id_expr(v), Expr::Integer(x)))
+            .collect(),
+        )
+      })
+      .collect(),
+  )
+}
+
 fn solution_is_integer(sol: &Expr) -> bool {
   if let Expr::List(rules) = sol {
     rules.iter().all(|rule| {

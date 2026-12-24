@@ -4641,6 +4641,11 @@ echo path.
   `27^5 + 84^5 + 110^5 + 133^5 == 144^5` stays unevaluated where wolframscript
   finds it.
 
+- `Solve[…, Integers]` of a nonlinear equation whose integer points are not
+  confined to a finite box (`x^2 - y^2 == 0`, `x^2 + y^3 == 100`) stays
+  unevaluated, where wolframscript gives parametric families in `C[1]` or the
+  finite list. Bounded ones (`x^2 + y^2 == 25`) are enumerated.
+
 ### `Reduce` over `Rationals` omits the `Element` conjunct
 
 Only a discrete solution set stands on its own over the rationals; an interval

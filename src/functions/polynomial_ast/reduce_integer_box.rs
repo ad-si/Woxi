@@ -543,6 +543,17 @@ pub(super) fn reduce_bounded_integer_box(
   cond: &Expr,
   vars: &[String],
 ) -> Option<Result<Expr, InterpreterError>> {
+  bounded_integer_points(cond, vars)
+    .map(|points| points.map(|points| solutions_expr(vars, &points)))
+}
+
+/// Every integer point satisfying `cond`, in lexicographic order, when
+/// `cond` bounds every variable to a small box; `None` when it does not.
+/// The list is complete, so an empty one proves there is no solution.
+pub(super) fn bounded_integer_points(
+  cond: &Expr,
+  vars: &[String],
+) -> Option<Result<Vec<Vec<i128>>, InterpreterError>> {
   if vars.is_empty() {
     return None;
   }
@@ -678,7 +689,7 @@ pub(super) fn reduce_bounded_integer_box(
       changed |= propagate(p, &mut boxes);
     }
     if boxes.iter().any(|b| b.lo > b.hi) {
-      return Some(Ok(Expr::Identifier("False".into())));
+      return Some(Ok(Vec::new()));
     }
     if !changed {
       break;
@@ -768,7 +779,7 @@ pub(super) fn reduce_bounded_integer_box(
     let mut k = last;
     loop {
       if k == 0 {
-        return Some(Ok(solutions_expr(vars, &solutions)));
+        return Some(Ok(solutions));
       }
       k -= 1;
       if point[k] < hi[k] {
