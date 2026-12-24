@@ -41832,15 +41832,24 @@ fn is_traditional_form_directive(directive: &Expr) -> bool {
   }
 }
 
-/// Whether `expr` is a style wrapper the display paths do not handle as
-/// spelled: a `StyleForm`, or a `Style` carrying a directive that selects
-/// traditional typesetting.
-fn is_respelled_style(expr: &Expr) -> bool {
+/// Whether `expr` is a `TraditionalForm[e, extra…]` given more than the one
+/// argument it takes: the front end typesets it as `TraditionalForm[e]`,
+/// ignoring the rest.
+fn is_traditional_form_with_extras(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, args }
-    if !args.is_empty()
-      && (name == "StyleForm"
-        || (name == "Style"
-          && args[1..].iter().any(is_traditional_form_directive))))
+    if name == "TraditionalForm" && args.len() > 1)
+}
+
+/// Whether `expr` is a style wrapper the display paths do not handle as
+/// spelled: a `StyleForm`, a `Style` carrying a directive that selects
+/// traditional typesetting, or a `TraditionalForm` with extra arguments.
+fn is_respelled_style(expr: &Expr) -> bool {
+  is_traditional_form_with_extras(expr)
+    || matches!(expr, Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && (name == "StyleForm"
+          || (name == "Style"
+            && args[1..].iter().any(is_traditional_form_directive))))
 }
 
 /// Whether `expr` holds a style wrapper for [`style_forms_as_style`] to
@@ -41870,7 +41879,8 @@ fn holds_respelled_style(expr: &Expr) -> bool {
 /// as, or `None` when it holds none to respell: a `StyleForm[…]` becomes
 /// the `Style[…]` it is an older spelling of, and a `Style` whose
 /// directives select traditional typesetting becomes a `Style` of
-/// `TraditionalForm[…]` (see [`style_form_name_as_wrapper`]). The display
+/// `TraditionalForm[…]` (see [`style_form_name_as_wrapper`]), and a
+/// `TraditionalForm[e, extra…]` becomes `TraditionalForm[e]`. The display
 /// entry points run this once so that no layout path needs its own case
 /// for either.
 pub(crate) fn style_forms_as_style(expr: &Expr) -> Option<Expr> {
@@ -41880,6 +41890,12 @@ pub(crate) fn style_forms_as_style(expr: &Expr) -> Option<Expr> {
     };
     if !is_respelled_style(e) {
       return None;
+    }
+    if is_traditional_form_with_extras(e) {
+      return Some(call1(
+        "TraditionalForm",
+        crate::functions::string_ast::map_expr_tree(&args[0], &respell),
+      ));
     }
     let styled = Expr::FunctionCall {
       name: "Style".to_string(),

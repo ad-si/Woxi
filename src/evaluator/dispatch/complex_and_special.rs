@@ -6217,9 +6217,10 @@ fn default_box_form(expr: &Expr) -> Expr {
     //   TagBox[FormBox[<inner-box>, <form>], <form>, Editable -> True]
     // The inner content uses [/] brackets in StandardForm and
     // (/) parentheses in TraditionalForm for function calls.
+    // Arguments of `TraditionalForm` after the first are ignored.
     Expr::FunctionCall { name, args }
-      if (name == "StandardForm" || name == "TraditionalForm")
-        && args.len() == 1 =>
+      if (name == "StandardForm" && args.len() == 1)
+        || (name == "TraditionalForm" && !args.is_empty()) =>
     {
       // These boxes are what `ToBoxes`/`MakeBoxes` hand back, so they take
       // the box-text shapes wolframscript writes (`TemplateBox[…,
