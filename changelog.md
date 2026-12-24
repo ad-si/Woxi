@@ -117,6 +117,10 @@
     (`ToExpression[ToString[Compile[…], InputForm]]`, or a stored
     `Manipulate` variable holding one) stays the same callable value
     instead of printing a spurious `CompiledFunction::argrx` message.
+- Woxi Studio: a `Manipulate` `Locator` control with `Appearance -> None`
+    can be dragged on the picture, where the body draws its own point; before,
+    only its sliders moved it. A locator disabled by `Enabled` can no longer
+    be dragged on the picture.
 - Woxi Studio: a `Manipulate` custom control whose builder draws a choice
     widget bound to its variable (`{{k, 1, "pick"}, choices,
     PopupMenu[Dynamic[k, setter], Sequence @@ #2, opts…] &}`), at the top

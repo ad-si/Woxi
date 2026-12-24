@@ -68641,13 +68641,20 @@ fn spec_marks_locator(items: &[Expr]) -> bool {
   })
 }
 
-/// A visible `Locator` control of a `Manipulate` (see
+/// The marker graphic of an `Appearance -> None` Locator control: a fully
+/// transparent disk as large as the default crosshair, so nothing shows but
+/// there is an area to grab.
+const INVISIBLE_LOCATOR_APPEARANCE: &str =
+  "Graphics[{Opacity[0], Disk[]}, ImageSize -> 16]";
+
+/// A `Locator` control of a `Manipulate` (see
 /// [`manipulate_locator_markers`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ManipulateLocatorMarker {
   /// The control's variable, holding one point or a list of points.
   pub var: String,
-  /// InputForm of its `Appearance -> …` graphic, when it gives one.
+  /// InputForm of its `Appearance -> …` graphic, when it gives one (a
+  /// transparent one for `Appearance -> None`).
   pub appearance: Option<String>,
   /// InputForm of its `{xmin, ymin}` and `{xmax, ymax}` corners, when the
   /// spec gives them (`{{p, init}, pmin, pmax, Locator}`): a drag keeps the
@@ -68655,15 +68662,15 @@ pub struct ManipulateLocatorMarker {
   pub bounds: Option<(String, String)>,
 }
 
-/// The visible `Locator` controls of a `Manipulate`: every spec declaring
+/// The `Locator` controls of a `Manipulate`: every spec declaring
 /// `Locator` (bare or as `ControlType -> Locator`) without a custom
 /// `LocatorPane` control function, with the InputForm of its
 /// `Appearance -> …` graphic when it gives one and its corners when it has
 /// a range.
 /// Wolfram draws these points over the first graphic the body displays; an
-/// `Appearance -> None` Locator draws nothing and is left out. Specs are
-/// found at top level and inside layout wrappers (`Control`, `Row`,
-/// `Column`, …). A body that places Locators itself (`LocatorPane`,
+/// `Appearance -> None` Locator shows nothing but is dragged all the same
+/// (the body usually draws its own point there). Specs are found at top
+/// level and inside layout wrappers (`Control`, `Row`, `Column`, …). A body that places Locators itself (`LocatorPane`,
 /// `Locator[…]`) already draws them, so it yields none.
 pub fn manipulate_locator_markers(expr: &Expr) -> Vec<ManipulateLocatorMarker> {
   fn collect(spec: &Expr, out: &mut Vec<ManipulateLocatorMarker>) {
@@ -68701,7 +68708,9 @@ pub fn manipulate_locator_markers(expr: &Expr) -> Vec<ManipulateLocatorMarker> {
               _ => None,
             });
             match appearance {
-              Some(Expr::Identifier(s)) if s == "None" => {}
+              Some(Expr::Identifier(s)) if s == "None" => {
+                out.push(marker(Some(INVISIBLE_LOCATOR_APPEARANCE.into())));
+              }
               Some(Expr::Identifier(s)) if s == "Automatic" => {
                 out.push(marker(None));
               }
