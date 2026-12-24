@@ -10172,6 +10172,15 @@ fn integrate_leg(
   // number of stiff steps, and otherwise stops where RK4 did.
   let costly = residuals.iter().any(NumFn::is_costly);
   let can_go_adaptive = time_events.is_empty() && !dde_active();
+  // A system that does not read `x` itself has no time derivative, which
+  // the stiff method then need not difference: of a right-hand side that
+  // solves constraints by Newton iteration that difference is only the
+  // iteration's noise, and it would hold the steps far below what the
+  // smooth solution allows.
+  let autonomous = !dde_active()
+    && residuals
+      .iter()
+      .all(|r| r.vars_from(0).is_some_and(|vars| !vars.contains(&0)));
   let rhs = |xv: f64, s: &[f64]| {
     Ok(system_derivative(
       residuals,
@@ -10199,6 +10208,7 @@ fn integrate_leg(
       return stiff::rosenbrock_leg_limited(
         &rhs,
         analytic_jac,
+        autonomous,
         start,
         a,
         b,
@@ -10210,7 +10220,9 @@ fn integrate_leg(
     if let Some(p) = stiff::dormand_prince_leg(&rhs, start, a, b, true)? {
       return Ok(Some(p));
     }
-    if let Some(p) = stiff::rosenbrock_leg(&rhs, analytic_jac, start, a, b)? {
+    if let Some(p) =
+      stiff::rosenbrock_leg(&rhs, analytic_jac, autonomous, start, a, b)?
+    {
       return Ok(Some(p));
     }
     stiff::dormand_prince_leg(&rhs, start, a, b, false)
@@ -11385,7 +11397,12 @@ fn newton_solve_unknowns(
       }
       factor /= 2.0;
     }
-    let (trial, rt) = accepted?;
+    let Some((trial, rt)) = accepted else {
+      // No damped step lowers residuals that are already at rounding
+      // level (a column's flows times its enthalpies cancel to a few parts
+      // in 1e8): the current point is the root, as when the steps stall.
+      return stalled_at_rounding(&r, scale).then_some(h);
+    };
     let small_step = trial
       .iter()
       .zip(&h)
@@ -11398,14 +11415,23 @@ fn newton_solve_unknowns(
       return residuals_vanish(&r, scale).then_some(h).or_else(|| {
         // Stalled at rounding level: accept when the residuals are
         // already tiny relative to their terms.
-        r.iter()
-          .zip(scale)
-          .all(|(v, s)| v.abs() <= 1e-6 * s)
-          .then(|| vars[first_slot..].to_vec())
+        stalled_at_rounding(&r, scale).then(|| vars[first_slot..].to_vec())
       });
     }
   }
   residuals_vanish(&r, scale).then_some(h)
+}
+
+/// Whether residuals a Newton iteration can no longer lower are small enough
+/// relative to the sizes `scale` of the terms they cancel to be taken as
+/// rounding noise rather than a missed root. The unknowns are shared by all
+/// the residuals, so a row whose own terms are tiny (a balance near steady
+/// state) still carries the rounding of the largest terms in the system.
+fn stalled_at_rounding(r: &[f64], scale: &[f64]) -> bool {
+  let floor = 64.0 * f64::EPSILON * scale.iter().copied().fold(0.0, f64::max);
+  r.iter()
+    .zip(scale)
+    .all(|(v, s)| v.abs() <= 1e-6 * s + floor)
 }
 
 /// The DAE's mass matrix — the highest-derivative coefficients in
@@ -23019,6 +23045,20 @@ fn dsolve_linear_system(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// Residuals Newton's method can no longer lower count as rounding noise
+  /// when they are tiny against their own terms, or against the largest
+  /// terms of the system for a row whose own terms nearly vanish; a residual
+  /// as large as its terms is a missed root.
+  #[test]
+  fn stalled_newton_accepts_only_rounding_level_residuals() {
+    // A balance of terms near 1e6 off by 0.001, and a row of terms near 1e-7
+    // (a derivative near steady state) off by 4e-13.
+    assert!(stalled_at_rounding(&[1e-3, 4e-13], &[1.2e6, 2e-7]));
+    assert!(!stalled_at_rounding(&[1e-3, 1e-7], &[1.2e6, 2e-7]));
+    assert!(!stalled_at_rounding(&[10.0, 0.0], &[1.2e6, 2e-7]));
+    assert!(stalled_at_rounding(&[0.0, 0.0], &[0.0, 0.0]));
+  }
 
   /// `Re`, `Im`, `Abs`, `Arg` and `Conjugate` of a complex subexpression
   /// compile to machine arithmetic.

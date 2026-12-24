@@ -29092,6 +29092,65 @@ mod ndsolve_stiff_system {
     );
   }
 
+  // A column with energy balances (stage temperatures held by their bubble
+  // points and differentiated in the enthalpies) and proportional controls
+  // that make the flows nonaffine. Its flows times its enthalpies cancel to
+  // rounding level, where Newton's method stalls without having failed, and
+  // the autonomous system's steps are not held back by differencing that
+  // rounding in time: it is integrated to its steady state, whose feed
+  // (10 of composition 0.5) leaves as distillate and bottoms.
+  #[test]
+  fn column_dae_with_energy_balances_reaches_steady_state() {
+    assert_eq!(
+      interpret(
+        "pa[T_] := 10^(6.90565 - 1211.033/(T + 220.79)); \
+         pb[T_] := 10^(6.95464 - 1344.8/(T + 219.482)); \
+         hl[x_, T_] := (138.2 x + 167.5 (1 - x)) (T - 80.1); \
+         hv[y_, T_] := 30820 y + 34223.65 (1 - y) + \
+           (96.3 y + 138.2 (1 - y)) (T - 80.1); \
+         eqs = {d[t] + l0[t] == v1[t], \
+           pa[T0[t]] y1[t] + pb[T0[t]] (1 - y1[t]) == 760, \
+           5 D[hl[y1[t], T0[t]], t] + (d[t] + l0[t]) hl[y1[t], T0[t]] == \
+             v1[t] hv[y1[t], T1[t]] + qc[t], \
+           v1[t] + l1[t] == v2[t] + l0[t], \
+           x1'[t] + v1[t] y1[t] + l1[t] x1[t] == \
+             v2[t] y2[t] + l0[t] y1[t], \
+           760 y1[t] == x1[t] pa[T1[t]], \
+           pa[T1[t]] x1[t] + pb[T1[t]] (1 - x1[t]) == 760, \
+           D[hl[x1[t], T1[t]], t] + v1[t] hv[y1[t], T1[t]] + \
+             l1[t] hl[x1[t], T1[t]] == \
+             v2[t] hv[y2[t], T2[t]] + l0[t] hl[y1[t], T0[t]], \
+           v2[t] + l2[t] == v3[t] + l1[t] + 10, \
+           x2'[t] + v2[t] y2[t] + l2[t] x2[t] == \
+             v3[t] y3[t] + l1[t] x1[t] + 5, \
+           760 y2[t] == x2[t] pa[T2[t]], \
+           pa[T2[t]] x2[t] + pb[T2[t]] (1 - x2[t]) == 760, \
+           D[hl[x2[t], T2[t]], t] + v2[t] hv[y2[t], T2[t]] + \
+             l2[t] hl[x2[t], T2[t]] == v3[t] hv[y3[t], T3[t]] + \
+             l1[t] hl[x1[t], T1[t]] + 10 hl[0.5, 95.], \
+           v3[t] + b[t] == l2[t], \
+           10 x3'[t] + v3[t] y3[t] + b[t] x3[t] == l2[t] x2[t], \
+           760 y3[t] == x3[t] pa[T3[t]], \
+           pa[T3[t]] x3[t] + pb[T3[t]] (1 - x3[t]) == 760, \
+           10 D[hl[x3[t], T3[t]], t] + v3[t] hv[y3[t], T3[t]] + \
+             b[t] hl[x3[t], T3[t]] == l2[t] hl[x2[t], T2[t]] + qr[t], \
+           l0[t] == r[t] d[t], r[t] == 3 + 5 (v1[t] - 19), \
+           v3[t] == s[t] b[t], s[t] == 2.5 + 5 (x3[t] - 0.1)}; \
+         ics = {x1[0] == 0.8, x2[0] == 0.55, x3[0] == 0.2, \
+           y1[0] == 0.911046010241833}; \
+         sol = First[NDSolve[Join[eqs, ics], {x1, x2, x3, y1, y2, y3, T0, \
+           T1, T2, T3, d, b, l0, l1, l2, v1, v2, v3, qc, qr, r, s}, \
+           {t, 0, 5000}]]; \
+         {(x1 /. sol)[\"Domain\"], \
+          Abs[(d[5000] + b[5000] /. sol) - 10] < 10^-8, \
+          Abs[(d[5000] y1[5000] + b[5000] x3[5000] /. sol) - 5] < 10^-6, \
+          Abs[(s[5000] - 2.5 - 5 (x3[5000] - 0.1) /. sol)] < 10^-8}"
+      )
+      .unwrap(),
+      "{{{0., 5000.}}, True, True, True}"
+    );
+  }
+
   // AccuracyGoal and PrecisionGoal set the adaptive steps' tolerances:
   // tighter goals take more steps, looser ones stay within theirs
   // (NonadiabaticTubularReactorWithNegligibleMassDispersion asks for
