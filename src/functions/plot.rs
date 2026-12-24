@@ -4980,6 +4980,10 @@ pub(crate) struct PlotOptions {
   /// cut off where it leaves it, and `Filling -> Bottom | Top` fills to its
   /// edges. `None` uses the displayed range.
   pub curve_clip_y: Option<(f64, f64)>,
+  /// The y range each curve is cut at, for the curves `Show` merged from
+  /// several plots: every one ends at the range of its own plot. A missing
+  /// entry falls back to `curve_clip_y` (see [`PlotOptions::series_clip`]).
+  pub series_clip_y: Vec<Option<(f64, f64)>>,
   /// `ClippingStyle`: how the stretches where a curve is cut off at the
   /// bottom / top of the plot range are drawn along that edge (`None`:
   /// left out).
@@ -5256,6 +5260,20 @@ impl PlotOptions {
   }
 }
 
+impl PlotOptions {
+  /// The y range the curve of series `idx` is cut at, `shown` being the
+  /// displayed range.
+  fn series_clip(&self, idx: usize, shown: (f64, f64)) -> (f64, f64) {
+    self
+      .series_clip_y
+      .get(idx)
+      .copied()
+      .flatten()
+      .or(self.curve_clip_y)
+      .unwrap_or(shown)
+  }
+}
+
 impl Default for PlotOptions {
   fn default() -> Self {
     Self {
@@ -5357,6 +5375,7 @@ impl Default for PlotOptions {
       image_size_value: None,
       unpadded_range: None,
       curve_clip_y: None,
+      series_clip_y: Vec::new(),
       clipping_style: [None, None],
       join_across_jumps: false,
       exclusions_style: [None, None],
@@ -8219,9 +8238,10 @@ fn generate_svg_with_options(
         let mesh_levels = crate::functions::plot_mesh::mesh_levels(
           &all_points
             .iter()
-            .map(|points| {
+            .enumerate()
+            .map(|(series_idx, points)| {
               let (clip_min, clip_max) =
-                opts.curve_clip_y.unwrap_or((y_min, y_max));
+                opts.series_clip(series_idx, (y_min, y_max));
               clip_segments_to_x_range(
                 clip_segments_to_y_range(
                   split_into_segments(points),
@@ -8277,7 +8297,7 @@ fn generate_svg_with_options(
                 FillTarget::Level(level) => {
                   // Fills stop at the plot range, not in its padding.
                   let (fill_min, fill_max) =
-                    opts.curve_clip_y.unwrap_or((y_min, y_max));
+                    opts.series_clip(series_idx, (y_min, y_max));
                   if let Some(ref_y) = level.reference_y(fill_min, fill_max) {
                     let fill_segments = clip_segments_to_x_range(
                       clamp_segments_to_y_range(points, fill_min, fill_max),
@@ -8434,7 +8454,8 @@ fn generate_svg_with_options(
             let stroke_w =
               series_thickness(&opts.plot_style, series_idx, curve_area_width);
             let dashing = series_dashing(&opts.plot_style, series_idx);
-            let (clip_min, clip_max) = opts.curve_clip_y.unwrap_or((y_min, y_max));
+            let (clip_min, clip_max) =
+              opts.series_clip(series_idx, (y_min, y_max));
             let segments = clip_segments_to_x_range(
               clip_segments_to_y_range(
                 split_into_segments(points),
@@ -11367,6 +11388,18 @@ pub(crate) fn render_merged_plot_source(
     let clip = (own.0.max(y_range.0), own.1.min(y_range.1));
     opts.curve_clip_y = Some(if clip.0 < clip.1 { clip } else { pinned });
   }
+  // Each curve ends at the range of the plot that sampled it: the poles of
+  // `Plot[Tan[x], …]` stay cut at its automatic range however far a curve
+  // shown with it, or the range `Show` pins, reaches.
+  let shown_clip = opts.curve_clip_y.unwrap_or(y_range);
+  opts.series_clip_y = drawn
+    .iter()
+    .map(|s| {
+      s.own_y_range
+        .filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && lo < hi)
+        .map(|(lo, hi)| (lo.max(shown_clip.0), hi.min(shown_clip.1)))
+    })
+    .collect();
   // The merged plot keeps the unpadded range of the plots shown (an axis
   // `Show` pins with a `PlotRange` is unpadded as given), so its frame
   // leaves out an axis lying on the end of that range, as each plot does
@@ -11471,8 +11504,18 @@ pub(crate) fn render_merged_plot_source(
     opts.epilog.insert(0, Expr::List(overlay.into()));
   }
 
-  let points: Vec<Vec<(f64, f64)>> =
-    drawn.iter().map(|s| s.points.clone()).collect();
+  // A curve whose own range lies outside the one shown has nothing to draw.
+  let points: Vec<Vec<(f64, f64)>> = drawn
+    .iter()
+    .zip(&mut opts.series_clip_y)
+    .map(|(s, clip)| {
+      if !all_scatter && clip.is_some_and(|(lo, hi)| lo >= hi) {
+        *clip = None;
+        return Vec::new();
+      }
+      s.points.clone()
+    })
+    .collect();
   reindex_merged_labels(&mut opts, &source.series, all_scatter);
   if all_scatter {
     generate_scatter_svg_with_options(&points, x_range, y_range, &opts)
