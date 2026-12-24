@@ -1192,7 +1192,7 @@ pub fn button_regions_of(svg: &str) -> Vec<ButtonRegion> {
 }
 
 /// The marker of a `Locator[Dynamic[pos, setter]]` drawn inside a rendered
-/// picture: its rectangle in the picture's pixel coordinates, its setter
+/// picture (the transparent grab area of an invisible one): its rectangle in the picture's pixel coordinates, its setter
 /// and the map from picture pixels back to the marker group's own SVG
 /// coordinates.
 #[derive(Debug, Clone, PartialEq)]
@@ -1244,7 +1244,7 @@ impl HandleRegion {
   }
 }
 
-/// Find the marker of every `Locator` with a setter function the renderer
+/// Find the marker of every `Locator` with a writable position the renderer
 /// drew in `svg` (see `woxi::functions::graphics::LOCATOR_HANDLE_ID_PREFIX`).
 pub fn locator_handle_regions_of(svg: &str) -> Vec<HandleRegion> {
   use resvg::usvg;
@@ -3244,7 +3244,7 @@ impl ManipulateState {
   }
 
   /// The pointer was pressed at the last pointer position: on the marker
-  /// of a `Locator` with a setter (the topmost one under it), start
+  /// of a draggable `Locator` (the topmost one under it), start
   /// dragging that handle. Returns whether one was grabbed.
   pub fn handle_press(&mut self) -> bool {
     let (px, py) = self.pointer;
@@ -13791,6 +13791,72 @@ mod tests {
     let away = handle.pixel_at(7.8, 3.0).unwrap();
     state.mouse_moved(away.0, away.1);
     assert!(!state.handle_press());
+  }
+
+  /// Tiles that are moved and turned on the picture: each has an invisible
+  /// `Locator` moving it and, on top of that, a smaller invisible one whose
+  /// setter turns it. Both must be draggable though neither draws a marker,
+  /// and their options must not show up as text.
+  #[test]
+  fn invisible_locators_move_and_turn_tiles_on_the_picture() {
+    let code = r#"Manipulate[
+      Graphics[{
+        Dynamic[Table[With[{k = k}, {
+          Dynamic[Translate[Rotate[Rectangle[{-1, -0.2}, {1, 0.2}], turn[[k]]], at[[k]]]],
+          Locator[Dynamic[at[[k]]], None, ImageSize -> 40]}], {k, Length[at]}]],
+        Dynamic[Table[With[{k = k},
+          Locator[Dynamic[at[[k]], (turn[[k]] = ArcTan @@ (#1 - at[[k]])) &],
+            Appearance -> None, ImageSize -> 16]], {k, Length[at]}]]},
+        PlotRange -> {{0, 10}, {0, 6}}, ImageSize -> 300],
+      {{at, {{2, 3}, {7, 3}}}, ControlType -> None},
+      {{turn, {0, 0}}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert!(!state.current_svg().unwrap().contains("<text"));
+    let widths: Vec<f32> = state
+      .handle_regions
+      .iter()
+      .map(|r| r.width.round())
+      .collect();
+    assert_eq!(widths, [40.0, 40.0, 16.0, 16.0]);
+    let value = |state: &ManipulateState, name: &str| {
+      state
+        .bindings()
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+
+    // The middle of the second tile turns it.
+    let turner = state.handle_regions[3].clone();
+    let (cx, cy) = turner.pixel_at(7.0, 3.0).unwrap();
+    state.mouse_moved(cx, cy);
+    assert!(state.handle_press());
+    let up = turner.pixel_at(7.0, 5.0).unwrap();
+    state.mouse_moved(up.0, up.1);
+    state.mouse_up();
+    assert!(state.error.is_none(), "drag failed: {:?}", state.error);
+    assert!(value(&state, "turn").starts_with("{0, 1.57"));
+    assert_eq!(value(&state, "at"), "{{2, 3}, {7, 3}}", "not moved");
+
+    // Beside the middle the larger locator is grabbed, which moves it.
+    let turned = value(&state, "turn");
+    state.mouse_moved(cx + 14.0, cy);
+    assert!(state.handle_press());
+    let to = turner.pixel_at(4.0, 1.0).unwrap();
+    state.mouse_moved(to.0, to.1);
+    state.mouse_up();
+    assert!(state.error.is_none(), "drag failed: {:?}", state.error);
+    let at = woxi::interpret(&format!(
+      "Round[{}, 0.01] == {{{{2, 3}}, {{4, 1}}}}",
+      value(&state, "at")
+    ));
+    assert_eq!(at.unwrap(), "True", "{}", value(&state, "at"));
+    assert_eq!(value(&state, "turn"), turned, "not turned");
   }
 
   /// A Manipulate `Locator` control drawn on the body's graphic is dragged

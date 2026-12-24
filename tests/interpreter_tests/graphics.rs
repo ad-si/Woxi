@@ -48970,7 +48970,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     // `pos` and records the setter, the held position and the map from
     // graphics to SVG coordinates on a group around it, so a live widget
     // can drag the marker and run the setter at the pointer (what a
-    // rotation handle does). A plain `Dynamic[pos]` records nothing.
+    // rotation handle does). A position that cannot be written records
+    // nothing.
     #[test]
     fn a_locator_with_a_setter_records_a_drag_handle() {
       use woxi::functions::graphics::{
@@ -49013,13 +49014,92 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         assert_eq!(interpret("pts").unwrap(), "{{1, 2}, {3, 4}}");
       }
       for plain in [
-        "Graphics[{Locator[Dynamic[q]]}, PlotRange -> 2]",
+        "Graphics[{Locator[q]}, PlotRange -> 2]",
         "Graphics[{Locator[Dynamic[q, None]]}, PlotRange -> 2]",
-        "Graphics[{Locator[Dynamic[q, (q = #)&], None]}, PlotRange -> 2]",
+        "Graphics[{Locator[Dynamic[{1, 0}]]}, PlotRange -> 2]",
+        "Graphics[{Locator[Dynamic[q], Enabled -> False]}, PlotRange -> 2]",
+        "Graphics[{Locator[Dynamic[q], None, ImageSize -> 0]}, PlotRange -> 2]",
+        // Dragging one of several points must not replace the whole list.
+        "qs = {{0, 0}, {1, 1}}; Graphics[{Locator[Dynamic[qs]]}, PlotRange -> 2]",
       ] {
         let svg = export_svg(&format!("q = {{1, 1}}; {plain}"));
         assert!(!svg.contains(LOCATOR_HANDLE_ID_PREFIX), "{plain}: {svg}");
       }
+      // Without a setter the point itself follows the drag.
+      for (dynamic, check) in [
+        ("Dynamic[q]", "q"),
+        ("Dynamic[q, Automatic]", "q"),
+        ("Dynamic[q, TrackedSymbols :> {q}]", "q"),
+        ("Dynamic[qs[[2]]]", "qs[[2]]"),
+      ] {
+        let svg = export_svg(&format!(
+          "q = {{1, 1}}; qs = {{{{0, 0}}, {{1, 1}}}}; \
+           Graphics[{{Locator[{dynamic}]}}, PlotRange -> 2]"
+        ));
+        let found = handles(&svg);
+        let [handle] = &found[..] else {
+          panic!("expected one handle for {dynamic}: {svg}");
+        };
+        interpret(&handle.drag_action(0.5, -1.5)).unwrap();
+        assert_eq!(interpret(check).unwrap(), "{0.5, -1.5}", "{dynamic}");
+      }
+    }
+
+    // A `Locator`'s options may follow the position directly: they are not
+    // its appearance and must not be drawn as text. An invisible locator
+    // stays draggable by a transparent area of its `ImageSize`, which
+    // leaves the automatic plot range alone.
+    #[test]
+    fn locator_options_are_not_its_appearance() {
+      use woxi::functions::graphics::LOCATOR_HANDLE_ID_PREFIX;
+      clear_state();
+      interpret("q = {1, 1}").unwrap();
+      for (spec, size) in [
+        ("Appearance -> None, ImageSize -> 20", (20.0, 20.0)),
+        ("ImageSize -> {24, 12}, Appearance -> None", (24.0, 12.0)),
+        ("None, ImageSize -> 35", (35.0, 35.0)),
+        ("None", (16.0, 16.0)),
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[{{Locator[Dynamic[q], {spec}]}}, PlotRange -> 2]"
+        ));
+        assert!(!svg.contains("<text"), "{spec}: {svg}");
+        assert!(!svg.contains("<circle"), "{spec}: {svg}");
+        assert!(svg.contains(LOCATOR_HANDLE_ID_PREFIX), "{spec}: {svg}");
+        let (w, h) = size;
+        assert!(
+          svg.contains(&format!(
+            "width=\"{w}\" height=\"{h}\" fill=\"#000\" fill-opacity=\"0\""
+          )),
+          "{spec}: {svg}"
+        );
+      }
+      let crosshair = export_svg(
+        "Graphics[{Locator[{1, 1}, ImageSize -> 20]}, PlotRange -> 2]",
+      );
+      assert!(crosshair.contains("<circle"), "{crosshair}");
+      assert!(!crosshair.contains("<text"), "{crosshair}");
+      let icon = "Graphics[{Red, Disk[]}, ImageSize -> 10]";
+      assert_eq!(
+        export_svg(&format!(
+          "Graphics[{{Locator[{{1, 1}}, Appearance -> {icon}]}}, PlotRange -> 2]"
+        )),
+        export_svg(&format!(
+          "Graphics[{{Locator[{{1, 1}}, {icon}]}}, PlotRange -> 2]"
+        )),
+      );
+      let epilog = export_svg(
+        "Plot[x, {x, 0, 1}, Epilog -> {Locator[{0.5, 0.5}, Appearance -> None]}]",
+      );
+      assert!(!epilog.contains("None"), "{epilog}");
+      assert_eq!(
+        interpret(
+          "PlotRange[Graphics[{Disk[], Locator[Dynamic[{9, 9}], None]}]] === \
+           PlotRange[Graphics[{Disk[]}]]"
+        )
+        .unwrap(),
+        "True"
+      );
     }
 
     // A `Slider[Dynamic[v], range]` cell of a layout draws as a track with
