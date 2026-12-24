@@ -3847,42 +3847,34 @@ Diff-fuzz seed 9303 (2026-11-13) shows it with a monomial denominator:
 `(-2*x - 5*Log[x])/2` here, yet both agree on
 `Integrate[(1 + x^2)/(3 x), x]` = `(x^2/2 + Log[x])/3`.
 
-### `Integrate[f[a*x + b], x]` is not angle-expanded for Sin and Cos
+### `Integrate[Sin[a*x + b], x]`: which shifts are angle-expanded
 
-```sh
-wolframscript -code 'ToString[Integrate[Sin[x + y], x], InputForm]'
-# -(Cos[x]*Cos[y]) + Sin[x]*Sin[y]
-woxi eval 'Integrate[Sin[x + y], x]'
-# -Cos[x + y]
-```
+wolframscript writes the integral of a shifted `Sin`, `Cos`, `Sinh` or `Cosh`
+with the angle-sum identities for some arguments and keeps `-Cos[u]/a` for
+others. Woxi (`src/functions/integrate_angle_sum.rs`) follows it for the
+regular cases, probed on 2026-12-24: every shift of a symbolic slope
+(`a x - b`, `2 Pi k x + p`, `a^2 x + 1`), positive shifts of `x`, positive
+integers minus `n x`, and `n x` plus symbolic terms without a numeric
+coefficient. The remaining cases follow no known rule and keep their
+argument in Woxi:
 
-Woxi integrates a shifted argument by substitution, so the antiderivative
-keeps the argument it was given. That substitution also divides the whole
-antiderivative by the slope where wolframscript divides each term:
-`Integrate[Sec[2 x + 1]^3, x]` is `(ArcTanh[Sin[1 + 2*x]]/2 + …)/2` in
-Woxi, `ArcTanh[Sin[1 + 2*x]]/4 + …/4` in wolframscript. wolframscript applies the angle-sum identity
-to the `Sin`/`Cos` results — but not to `Tan`, `Cot` or `Sec`, which agree,
-and not to `Integrate[Sin[2*x + 1], x]`, which it leaves as
-`-1/2*Cos[1 + 2*x]` while expanding `Integrate[Sin[x + 1], x]`. The same
-applies to `Integrate[Log[2*x + 3], x]` and `Integrate[ArcTan[2*x + 1], x]`,
-where wolframscript expands the product and drops the resulting constant.
+- Expanded by wolframscript only: `x - 2 y`, `2 x + 2 y`, `x - E`,
+  `x - Sqrt[2]`, `x + y - z`, `-1 + x + y`, `b + x/a`.
+- Kept by both: `x - y`, `x - y^2`, `x - Log[2]`, `1/2 - x`, `2 x + 1`,
+  `2 x + 3 y`, `2 x + y/2`, `x/2 + y`, `1 + x/a`, `-b + x/a`,
+  `Sqrt[a] x + b`, `a^b x + c`.
+- A rational multiple of `Pi` in the shift comes back with powers of `-1`
+  (`Sin[x + Pi/7]`), and a machine shift with complex machine coefficients
+  (`Sin[x + 1.5]`).
+- Kept arguments are sometimes factored: `Sin[2 x + 2]` gives
+  `-1/2*Cos[2*(1 + x)]`, `Sin[x/2 + 1]` gives `-2*Cos[(2 + x)/2]`.
 
-A 2026-12-09 probe (diff-fuzz seed 16018398619773977965) did not find a
-rule. Each integrand below is integrated in `x`:
-
-- Expanded: `Sin[x + 1]`, `Sin[x + 1/2]`, `Sin[1 - x]`, `Sin[1 - 2 x]`,
-  `Sin[3 - 2 x]`, `Sin[2 x + y]`, `Sin[3 x + y]`, `Sin[x + y/2]`,
-  `Sin[a x + b]`, `Sin[a x + 2/3]`, `Sin[2 x + Sqrt[3]]`, `Sin[2 x + E]`,
-  `Sin[2 x + Log[2]]`, `Sin[2 x + 1/Pi]`, `Sin[2 x + 1 + y]`.
-- Kept as `-Cos[u]/a`: `Sin[2 x + 1]`, `Sin[2 x + 2/3]`, `Sin[3 x + 1]`,
-  `Sin[2 x - y]`, `Sin[3 x - y]`, `Sin[x/2 + y]`, `Sin[3 x/2 + y]`,
-  `Sin[2 x + y/2]`, `Sin[Sqrt[2] x + 1]`, `Sin[Sqrt[2] x + y]`,
-  `Sin[2 x + 2]` (written `Cos[2*(1 + x)]`).
-
-`Sin[x + Pi/7]` comes back with `(-1)^(1/7)` factors. This suggests that
-WL goes through exponentials and converts back, so the shape depends on
-how the exponent is factored. That would explain why `2 x + y` and
-`2 x - y` differ.
+The substitution also divides the whole antiderivative by the slope where
+wolframscript divides each term: `Integrate[Sec[2 x + 1]^3, x]` is
+`(ArcTanh[Sin[1 + 2*x]]/2 + …)/2` in Woxi, `ArcTanh[Sin[1 + 2*x]]/4 + …/4`
+in wolframscript. In `Integrate[Log[2*x + 3], x]` and
+`Integrate[ArcTan[2*x + 1], x]` wolframscript expands the product and drops
+the resulting constant.
 
 ### The rise of a step primitive is not simplified like WL's
 

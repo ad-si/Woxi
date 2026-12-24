@@ -33701,6 +33701,119 @@ mod integrate_rational_scaled_denominator {
   }
 }
 
+mod integrate_angle_sum {
+  use super::*;
+
+  fn check(cases: &[(&str, &str)]) {
+    for (code, expected) in cases {
+      assert_eq!(interpret(code).unwrap(), *expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn shifted_circular_functions_are_expanded() {
+    check(&[
+      (
+        "Integrate[Sin[a x + b], x]",
+        "-((Cos[b]*Cos[a*x])/a) + (Sin[b]*Sin[a*x])/a",
+      ),
+      (
+        "Integrate[Cos[a x + b], x]",
+        "(Cos[a*x]*Sin[b])/a + (Cos[b]*Sin[a*x])/a",
+      ),
+      (
+        "Integrate[Sin[a x - b], x]",
+        "-((Cos[b]*Cos[a*x])/a) - (Sin[b]*Sin[a*x])/a",
+      ),
+      (
+        "Integrate[Sin[a x/2 + b], x]",
+        "(-2*Cos[b]*Cos[(a*x)/2])/a + (2*Sin[b]*Sin[(a*x)/2])/a",
+      ),
+      (
+        "Integrate[Sin[Pi x + 1], x]",
+        "-((Cos[1]*Cos[Pi*x])/Pi) + (Sin[1]*Sin[Pi*x])/Pi",
+      ),
+      (
+        "Integrate[Sin[x + 1], x]",
+        "-(Cos[1]*Cos[x]) + Sin[1]*Sin[x]",
+      ),
+      ("Integrate[Cos[x + y], x]", "Cos[y]*Sin[x] + Cos[x]*Sin[y]"),
+      (
+        "Integrate[Sin[2 x + y], x]",
+        "-1/2*(Cos[2*x]*Cos[y]) + (Sin[2*x]*Sin[y])/2",
+      ),
+      (
+        "Integrate[Sin[1 - 2 x], x]",
+        "(Cos[1]*Cos[2*x])/2 + (Sin[1]*Sin[2*x])/2",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn other_shifts_keep_their_argument() {
+    check(&[
+      ("Integrate[Sin[2 x + 1], x]", "-1/2*Cos[1 + 2*x]"),
+      ("Integrate[Sin[2 x + 3 y], x]", "-1/2*Cos[2*x + 3*y]"),
+      ("Integrate[Sin[x - y], x]", "-Cos[x - y]"),
+      (
+        "Integrate[Sin[Sqrt[a] x + b], x]",
+        "-(Cos[b + Sqrt[a]*x]/Sqrt[a])",
+      ),
+      // Neither do the steps of a multiple integral.
+      ("Integrate[Sin[x + y], x, y]", "-Sin[x + y]"),
+    ]);
+  }
+
+  #[test]
+  fn hyperbolic_functions_use_exponentials_for_numbers() {
+    check(&[
+      (
+        "Integrate[Sinh[a x + b], x]",
+        "(Cosh[b]*Cosh[a*x])/a + (Sinh[b]*Sinh[a*x])/a",
+      ),
+      (
+        "Integrate[Sinh[a x + 1], x]",
+        "((1 + E^2)*Cosh[a*x] + (-1 + E^2)*Sinh[a*x])/(2*a*E)",
+      ),
+      (
+        "Integrate[c Cosh[x + 2], x]",
+        "(c*((-1 + E^4)*Cosh[x] + (1 + E^4)*Sinh[x]))/(2*E^2)",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn coefficients_and_sums() {
+    check(&[
+      (
+        "Integrate[3 Sin[x + y], x]",
+        "3*(-(Cos[x]*Cos[y]) + Sin[x]*Sin[y])",
+      ),
+      (
+        "Integrate[Cos[x + y]/(p + q), x]",
+        "(Cos[y]*Sin[x] + Cos[x]*Sin[y])/(p + q)",
+      ),
+      ("Integrate[-Sin[x + y], x]", "Cos[x]*Cos[y] - Sin[x]*Sin[y]"),
+      (
+        "Integrate[2 Sin[x + y] + Cos[2 x], x]",
+        "-2*Cos[x]*Cos[y] + Sin[2*x]/2 + 2*Sin[x]*Sin[y]",
+      ),
+      (
+        "Integrate[x + a Cos[a x + b], x]",
+        "x^2/2 + Cos[a*x]*Sin[b] + Cos[b]*Sin[a*x]",
+      ),
+      (
+        "Integrate[Sin[a x + b] + g[x], x]",
+        "Integrate[g[x] + Sin[b + a*x], x]",
+      ),
+      (
+        "DSolve[y'[x] == Cos[x + 1], y[x], x]",
+        "{{y[x] -> C[1] + Cos[x]*Sin[1] + Cos[1]*Sin[x]}}",
+      ),
+    ]);
+  }
+}
+
 mod integrate_collected_linear_argument {
   use super::*;
 

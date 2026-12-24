@@ -1327,6 +1327,50 @@ fn definite_by_antiderivative(
   Ok(unevaluated("Integrate", args))
 }
 
+/// `Integrate[f, spec1, …, specN]` for at least two variables: the last one
+/// is integrated first.
+fn integrate_iterated(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let mut inner_args = vec![args[0].clone()];
+  inner_args.extend_from_slice(&args[2..]);
+  let inner = call("Integrate", inner_args);
+  let mut inner_result = crate::evaluator::evaluate_expr_to_expr(&inner)?;
+  let conditional = |e: &Expr| match e {
+    Expr::FunctionCall { name, args }
+      if name == "ConditionalExpression" && args.len() == 2 =>
+    {
+      Some((args[0].clone(), args[1].clone()))
+    }
+    _ => None,
+  };
+  // The inner integral may need no condition for the outer variable
+  // between its ends.
+  if conditional(&inner_result).is_some()
+    && let Expr::List(range) = &args[1]
+    && let [v, lo, hi] = &range[..]
+  {
+    let inside = Expr::Comparison {
+      operands: vec![lo.clone(), v.clone(), hi.clone()],
+      operators: vec![ComparisonOp::Less, ComparisonOp::Less],
+    };
+    inner_result = crate::evaluator::assuming_ast(&[inside, inner])?;
+    if let Some((value, condition)) = conditional(&inner_result)
+      && let Expr::Identifier(v) = v
+      && is_constant_wrt(&condition, v)
+    {
+      let outer = integrate_ast(&[value, args[1].clone()])?;
+      let (value, condition) = match conditional(&outer) {
+        Some((value, more)) => (value, call("And", vec![more, condition])),
+        None => (outer, condition),
+      };
+      return crate::evaluator::evaluate_expr_to_expr(&call(
+        "ConditionalExpression",
+        vec![value, condition],
+      ));
+    }
+  }
+  integrate_ast(&[inner_result, args[1].clone()])
+}
+
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
@@ -1512,45 +1556,9 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // = Integrate[Integrate[f, spec2, ..., specN], spec1]
   // i.e., innermost integration variable is listed last
   if args.len() > 2 {
-    let mut inner_args = vec![args[0].clone()];
-    inner_args.extend_from_slice(&args[2..]);
-    let inner = call("Integrate", inner_args);
-    let mut inner_result = crate::evaluator::evaluate_expr_to_expr(&inner)?;
-    let conditional = |e: &Expr| match e {
-      Expr::FunctionCall { name, args }
-        if name == "ConditionalExpression" && args.len() == 2 =>
-      {
-        Some((args[0].clone(), args[1].clone()))
-      }
-      _ => None,
-    };
-    // The inner integral may need no condition for the outer variable
-    // between its ends.
-    if conditional(&inner_result).is_some()
-      && let Expr::List(range) = &args[1]
-      && let [v, lo, hi] = &range[..]
-    {
-      let inside = Expr::Comparison {
-        operands: vec![lo.clone(), v.clone(), hi.clone()],
-        operators: vec![ComparisonOp::Less, ComparisonOp::Less],
-      };
-      inner_result = crate::evaluator::assuming_ast(&[inside, inner])?;
-      if let Some((value, condition)) = conditional(&inner_result)
-        && let Expr::Identifier(v) = v
-        && is_constant_wrt(&condition, v)
-      {
-        let outer = integrate_ast(&[value, args[1].clone()])?;
-        let (value, condition) = match conditional(&outer) {
-          Some((value, more)) => (value, call("And", vec![more, condition])),
-          None => (outer, condition),
-        };
-        return crate::evaluator::evaluate_expr_to_expr(&call(
-          "ConditionalExpression",
-          vec![value, condition],
-        ));
-      }
-    }
-    return integrate_ast(&[inner_result, args[1].clone()]);
+    return crate::functions::integrate_angle_sum::keeping_arguments(|| {
+      integrate_iterated(args)
+    });
   }
 
   // A path `{x, a, b, c, …}` integrates segment by segment: from a to b,
@@ -1759,6 +1767,14 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let result = call("SeriesData", data);
       return crate::evaluator::evaluate_expr_to_expr(&result);
     }
+  }
+
+  if let Some(result) =
+    crate::functions::integrate_angle_sum::integrate_angle_sums(
+      &args[0], &var_name,
+    )
+  {
+    return Ok(result);
   }
 
   // A constant multiple of a sum is integrated term by term with the

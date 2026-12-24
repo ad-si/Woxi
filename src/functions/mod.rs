@@ -90,6 +90,7 @@ pub mod hierarchical_clustering;
 pub mod http_ast;
 pub mod image_ast;
 pub mod information_render;
+pub mod integrate_angle_sum;
 pub mod integrate_bessel;
 pub mod integrate_bessel_angle;
 pub mod integrate_kernels;
