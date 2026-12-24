@@ -11546,3 +11546,329 @@ fn power_series_and_normal_forms_2() {
     ("HypergeometricPFQ[{1,2,3},{3,4},1/2]", "-6*(-3 + 4*Log[2])"),
   ]);
 }
+
+#[test]
+fn integrals_of_waves() {
+  check(&[
+    ("Integrate[Cos[x]/(1+x^2),{x,-Infinity,Infinity}]", "Pi/E"),
+    ("Integrate[Cos[x]/(1+x^2),{x,0,Infinity}]", "Pi/(2*E)"),
+    (
+      "Integrate[Cos[a x]/(1+x^2),{x,-Infinity,Infinity},Assumptions->a>0]",
+      "Pi/E^a",
+    ),
+    ("Integrate[Cos[2x]/(4+x^2),{x,0,Infinity}]", "Pi/(4*E^4)"),
+    ("Integrate[x Sin[x]/(1+x^2),{x,0,Infinity}]", "Pi/(2*E)"),
+    ("Integrate[x Sin[x]/(1+x^2),{x,-Infinity,Infinity}]", "Pi/E"),
+    ("Integrate[Cos[x]/(1+x^2)^2,{x,-Infinity,Infinity}]", "Pi/E"),
+    (
+      "Integrate[Cos[x]/(1+x^4),{x,-Infinity,Infinity}]",
+      "(Pi*(Cos[1/Sqrt[2]] + Sin[1/Sqrt[2]]))/(Sqrt[2]*E^(1/Sqrt[2]))",
+    ),
+    (
+      "Integrate[Cos[x]/(x^2+2x+2),{x,-Infinity,Infinity}]",
+      "(Pi*Cos[1])/E",
+    ),
+    (
+      "Integrate[Sin[x]/(x^2+2x+2),{x,-Infinity,Infinity}]",
+      "-((Pi*Sin[1])/E)",
+    ),
+    (
+      "Integrate[Sin[x]/(x(1+x^2)),{x,0,Infinity}]",
+      "((-1 + E)*Pi)/(2*E)",
+    ),
+    ("Integrate[Sin[x]/x,{x,0,Infinity}]", "Pi/2"),
+    (
+      "Integrate[Sin[a x]/x,{x,0,Infinity},Assumptions->a>0]",
+      "Pi/2",
+    ),
+    ("Integrate[Sin[x]^3/x,{x,0,Infinity}]", "Pi/4"),
+    ("Integrate[Sin[x]^3/x^3,{x,0,Infinity}]", "(3*Pi)/8"),
+    ("Integrate[Sin[x]^4/x^4,{x,0,Infinity}]", "Pi/3"),
+    ("Integrate[Sin[x]^4/x^2,{x,0,Infinity}]", "Pi/4"),
+    ("Integrate[(1-Cos[x])/x^2,{x,0,Infinity}]", "Pi/2"),
+    ("Integrate[Sin[x]Cos[x]/x,{x,0,Infinity}]", "Pi/4"),
+    ("Integrate[Sin[x]Sin[2x]/x^2,{x,0,Infinity}]", "Pi/2"),
+    ("Integrate[Sin[x^2],{x,0,Infinity}]", "Sqrt[Pi/2]/2"),
+    ("Integrate[Cos[x^2],{x,-Infinity,Infinity}]", "Sqrt[Pi/2]"),
+    ("Integrate[Sin[x]/Sqrt[x],{x,0,Infinity}]", "Sqrt[Pi/2]"),
+    ("Integrate[Cos[x]/Sqrt[x],{x,0,Infinity}]", "Sqrt[Pi/2]"),
+    ("Integrate[1/Cosh[x],{x,-Infinity,Infinity}]", "Pi"),
+    ("Integrate[1/Cosh[x]^2,{x,0,Infinity}]", "1"),
+    ("Integrate[1/(2+Cos[x]),{x,0,2Pi}]", "(2*Pi)/Sqrt[3]"),
+    (
+      "Integrate[1/(a+Cos[x]),{x,0,2Pi},Assumptions->a>1]",
+      "(2*Pi)/Sqrt[-1 + a^2]",
+    ),
+    ("Integrate[1/(2+Cos[x])^2,{x,0,2Pi}]", "(4*Pi)/(3*Sqrt[3])"),
+    ("Integrate[Cos[x]/(5-4Cos[x]),{x,0,2Pi}]", "Pi/3"),
+    ("Integrate[Cos[2x]/(5-4Cos[x]),{x,0,Pi}]", "Pi/12"),
+    ("Integrate[Cos[Sin[x]],{x,0,Pi}]", "Pi*BesselJ[0, 1]"),
+    ("Integrate[Sin[x]^6,{x,0,Pi/2}]", "(5*Pi)/32"),
+    (
+      "Integrate[1/(a+Cos[x]),{x,0,Pi},Assumptions->a>1]",
+      "Pi/Sqrt[-1 + a^2]",
+    ),
+    (
+      "Integrate[1/(a+b Cos[x]),{x,0,Pi},Assumptions->a>b>0]",
+      "Pi/Sqrt[a^2 - b^2]",
+    ),
+    (
+      "Integrate[1/(a+b Cos[x]),{x,0,2Pi},Assumptions->a>b>0]",
+      "(2*Pi)/Sqrt[a^2 - b^2]",
+    ),
+    (
+      "Integrate[1/(a+Sin[x]),{x,0,2Pi},Assumptions->a>1]",
+      "(2*Pi)/Sqrt[-1 + a^2]",
+    ),
+    (
+      "Integrate[1/(1+a Cos[x]),{x,0,2Pi},Assumptions->0<a<1]",
+      "(2*Pi)/Sqrt[1 - a^2]",
+    ),
+    (
+      "Integrate[1/(a+Cos[x])^2,{x,0,2Pi},Assumptions->a>1]",
+      "(2*a*Pi)/(-1 + a^2)^(3/2)",
+    ),
+    (
+      "Integrate[Cos[x]/(1-2a Cos[x]+a^2),{x,0,2Pi},Assumptions->0<a<1]",
+      "(-2*a*Pi)/(-1 + a^2)",
+    ),
+    (
+      "Integrate[Cos[x]/(a+Cos[x]),{x,0,2Pi},Assumptions->a>1]",
+      "(2 - (2*a)/Sqrt[-1 + a^2])*Pi",
+    ),
+    (
+      "Integrate[1/(a+Cos[x]^2),{x,0,Pi},Assumptions->a>0]",
+      "Pi/Sqrt[a*(1 + a)]",
+    ),
+    (
+      "Integrate[1/(a+Sin[x]^2),{x,0,Pi/2},Assumptions->a>0]",
+      "Pi/(2*Sqrt[a*(1 + a)])",
+    ),
+    (
+      "Integrate[Log[a+Cos[x]],{x,0,Pi},Assumptions->a>1]",
+      "Pi*Log[(a + Sqrt[-1 + a^2])/2]",
+    ),
+    (
+      "Integrate[Log[2+Cos[x]],{x,0,Pi}]",
+      "Pi*Log[(2 + Sqrt[3])/2]",
+    ),
+    ("Integrate[1/(2+Cos[x]+Sin[x]),{x,0,2Pi}]", "Sqrt[2]*Pi"),
+    ("Integrate[1/(3+2Cos[x]+Sin[x]),{x,0,2Pi}]", "Pi"),
+    ("Integrate[Cos[3x]/(5-4Cos[x]),{x,0,2Pi}]", "Pi/12"),
+    ("Integrate[Sin[x]^2/(5+4Cos[x]),{x,0,2Pi}]", "Pi/4"),
+    ("Integrate[Cos[x]^2/(5+3Sin[x]),{x,0,2Pi}]", "(2*Pi)/9"),
+    ("Integrate[1/(1+Sin[x]^2),{x,0,2Pi}]", "Sqrt[2]*Pi"),
+    (
+      "Integrate[Cos[3x]/(1+x^2),{x,-Infinity,Infinity}]",
+      "Pi/E^3",
+    ),
+    (
+      "Integrate[Cos[x]/(2+x^2),{x,-Infinity,Infinity}]",
+      "Pi/(Sqrt[2]*E^Sqrt[2])",
+    ),
+    (
+      "Integrate[Cos[x]/(9+4x^2),{x,0,Infinity}]",
+      "Pi/(12*E^(3/2))",
+    ),
+    (
+      "Integrate[Cos[x]/(1+x^2)^3,{x,-Infinity,Infinity}]",
+      "(7*Pi)/(8*E)",
+    ),
+    (
+      "Integrate[Cos[x]/((1+x^2)(4+x^2)),{x,-Infinity,Infinity}]",
+      "((-1 + 2*E)*Pi)/(6*E^2)",
+    ),
+    ("Integrate[x Sin[x]/(4+x^2)^2,{x,0,Infinity}]", "Pi/(8*E^2)"),
+    ("Integrate[x^3 Sin[x]/(1+x^2)^2,{x,0,Infinity}]", "Pi/(4*E)"),
+    ("Integrate[x^2 Cos[x]/(1+x^2)^2,{x,0,Infinity}]", "0"),
+    (
+      "Integrate[x Sin[x]/(1+x^4),{x,-Infinity,Infinity}]",
+      "(Pi*Sin[1/Sqrt[2]])/E^(1/Sqrt[2])",
+    ),
+    (
+      "Integrate[Cos[x]/(4+x^4),{x,-Infinity,Infinity}]",
+      "(Pi*(Cos[1] + Sin[1]))/(4*E)",
+    ),
+    (
+      "Integrate[(1+x)Cos[x]/(1+x^2),{x,-Infinity,Infinity}]",
+      "Pi/E",
+    ),
+    (
+      "Integrate[Sin[x]^2/(1+x^2),{x,-Infinity,Infinity}]",
+      "(Pi*Sinh[1])/E",
+    ),
+    (
+      "Integrate[Sin[x]^2/(1+x^2),{x,0,Infinity}]",
+      "(Pi*Sinh[1])/(2*E)",
+    ),
+    (
+      "Integrate[Sin[x]^2/(x^2(1+x^2)),{x,0,Infinity}]",
+      "((1 + E^(-2))*Pi)/4",
+    ),
+    (
+      "Integrate[Sin[x]/(x(4+x^2)),{x,0,Infinity}]",
+      "(Pi*Sinh[1])/(4*E)",
+    ),
+    (
+      "Integrate[Sin[x]/(x(1+x^2)^2),{x,0,Infinity}]",
+      "((-3 + 2*E)*Pi)/(4*E)",
+    ),
+    (
+      "Integrate[(1-Cos[x])/(x^2(1+x^2)),{x,0,Infinity}]",
+      "Pi/(2*E)",
+    ),
+    ("Integrate[Sin[Pi x]/(x(1-x^2)),{x,0,Infinity}]", "Pi"),
+    (
+      "Integrate[Cos[a x]/(b^2+x^2),{x,0,Infinity},Assumptions->a>0&&b>0]",
+      "Pi/(2*b*E^(a*b))",
+    ),
+    (
+      "Integrate[x Sin[a x]/(b^2+x^2),{x,0,Infinity},Assumptions->a>0&&b>0]",
+      "Pi/(2*E^(a*b))",
+    ),
+    (
+      "Integrate[Cos[a x]/(1+x^2)^2,{x,-Infinity,Infinity},Assumptions->a>0]",
+      "((1 + a)*Pi)/(2*E^a)",
+    ),
+    (
+      "Integrate[Cos[x]/(a^2+x^2),{x,-Infinity,Infinity},Assumptions->a>0]",
+      "Pi/(a*E^a)",
+    ),
+    (
+      "Integrate[Cos[x-1]/(1+x^2),{x,-Infinity,Infinity}]",
+      "(Pi*Cos[1])/E",
+    ),
+    (
+      "Integrate[Cos[x]Cos[2x]/(1+x^2),{x,-Infinity,Infinity}]",
+      "((1 + E^2)*Pi)/(2*E^3)",
+    ),
+    ("Integrate[E^(I x)/(1+x^2),{x,-Infinity,Infinity}]", "Pi/E"),
+    (
+      "Integrate[E^(I a x)/(1+x^2),{x,-Infinity,Infinity},Assumptions->a>0]",
+      "Pi/E^a",
+    ),
+    ("Integrate[Sin[x]/(1+x^2),{x,-Infinity,Infinity}]", "0"),
+    (
+      "Integrate[Cos[a x]/(1+x^2),{x,0,Infinity}]",
+      "ConditionalExpression[Pi/(2*E^Abs[a]), Element[a, Reals]]",
+    ),
+    (
+      "Integrate[Cos[a x]/(1+x^2),{x,0,Infinity},Assumptions->Element[a,Reals]]",
+      "Pi/(2*E^Abs[a])",
+    ),
+    ("Integrate[Sin[x]^5/x,{x,0,Infinity}]", "(3*Pi)/16"),
+    ("Integrate[Sin[x]^5/x^5,{x,0,Infinity}]", "(115*Pi)/384"),
+    ("Integrate[Sin[x]^5/x^3,{x,0,Infinity}]", "(5*Pi)/32"),
+    ("Integrate[Sin[x]^6/x^6,{x,0,Infinity}]", "(11*Pi)/40"),
+    ("Integrate[Sin[x]^3/x^2,{x,0,Infinity}]", "(3*Log[3])/4"),
+    ("Integrate[(x-Sin[x])/x^3,{x,0,Infinity}]", "Pi/4"),
+    ("Integrate[(1-Cos[x])^2/x^4,{x,0,Infinity}]", "Pi/6"),
+    ("Integrate[(1-Cos[2x])/x^2,{x,0,Infinity}]", "Pi"),
+    (
+      "Integrate[(1-Cos[a x])/x^2,{x,0,Infinity},Assumptions->a>0]",
+      "(a*Pi)/2",
+    ),
+    ("Integrate[Sin[x]Cos[2x]/x,{x,0,Infinity}]", "0"),
+    ("Integrate[Sin[2x]Cos[x]/x,{x,0,Infinity}]", "Pi/2"),
+    ("Integrate[Sin[x]Sin[2x]/x,{x,0,Infinity}]", "Log[3]/2"),
+    ("Integrate[Sin[x]^2/x^2,{x,-Infinity,Infinity}]", "Pi"),
+    ("Integrate[Sin[x]^4/x^4,{x,-Infinity,Infinity}]", "(2*Pi)/3"),
+    ("Integrate[Sin[x]^2 Cos[x]/x^2,{x,0,Infinity}]", "Pi/4"),
+    (
+      "Integrate[Cos[x]/(16+x^4),{x,-Infinity,Infinity}]",
+      "(Pi*(Cos[Sqrt[2]] + Sin[Sqrt[2]]))/(8*Sqrt[2]*E^Sqrt[2])",
+    ),
+    (
+      "Integrate[Cos[2x]/(1+x^4),{x,0,Infinity}]",
+      "(Pi*(Cos[Sqrt[2]] + Sin[Sqrt[2]]))/(2*Sqrt[2]*E^Sqrt[2])",
+    ),
+    (
+      "Integrate[Cos[x]/(x^4+5x^2+4),{x,0,Infinity}]",
+      "((-1 + 2*E)*Pi)/(12*E^2)",
+    ),
+    ("Integrate[Sin[x]/x,{x,-Infinity,Infinity}]", "Pi"),
+    (
+      "Integrate[Cos[Pi x]/(1-4x^2),{x,-Infinity,Infinity}]",
+      "Pi/2",
+    ),
+    (
+      "Integrate[c Cos[x]/(1+x^2),{x,-Infinity,Infinity}]",
+      "(c*Pi)/E",
+    ),
+    (
+      "Integrate[Cos[x+b]/(1+x^2),{x,-Infinity,Infinity}]",
+      "(Pi*Cos[b])/E",
+    ),
+    (
+      "Integrate[Sin[a x]^2/x^2,{x,0,Infinity},Assumptions->a>0]",
+      "(a*Pi)/2",
+    ),
+    (
+      "Integrate[Sin[a x]Cos[b x]/x,{x,0,Infinity},Assumptions->a>b>0]",
+      "Pi/2",
+    ),
+    (
+      "Integrate[Sin[a x]Sin[b x]/x^2,{x,0,Infinity},Assumptions->a>b>0]",
+      "(b*Pi)/2",
+    ),
+    (
+      "Integrate[Cos[x]/(a^2+x^2)^2,{x,-Infinity,Infinity},Assumptions->a>0]",
+      "((1 + a)*Pi)/(2*a^3*E^a)",
+    ),
+    ("Integrate[Sinc[x]^3,{x,0,Infinity}]", "(3*Pi)/8"),
+    ("Integrate[Sinc[x]^4,{x,-Infinity,Infinity}]", "(2*Pi)/3"),
+    ("Integrate[Sinc[x]Sinc[x/3],{x,0,Infinity}]", "Pi/2"),
+    (
+      "Integrate[Sinc[x]Sinc[x/3]Sinc[x/5],{x,0,Infinity}]",
+      "Pi/2",
+    ),
+    ("Integrate[1/(5+3Cos[x]),{x,0,Pi}]", "Pi/4"),
+    ("Integrate[1/(5-3Cos[x])^2,{x,0,2Pi}]", "(5*Pi)/32"),
+    ("Integrate[1/(5+4Cos[2x]),{x,0,Pi/2}]", "Pi/6"),
+    ("Integrate[Cos[x]/(2+Cos[2x]),{x,0,2Pi}]", "0"),
+    ("Integrate[Sin[x]/(2+Cos[x]),{x,0,2Pi}]", "0"),
+    (
+      "Integrate[Sin[x]^2/(a+b Cos[x]),{x,0,2Pi},Assumptions->a>b>0]",
+      "(2*(a - Sqrt[a^2 - b^2])*Pi)/b^2",
+    ),
+    (
+      "Integrate[1/(a+b Cos[x])^2,{x,0,2Pi},Assumptions->a>b>0]",
+      "(2*a*Pi)/(a^2 - b^2)^(3/2)",
+    ),
+    (
+      "Integrate[1/(a+b Cos[x])^3,{x,0,2Pi},Assumptions->a>b>0]",
+      "((2*a^2 + b^2)*Pi)/(a^2 - b^2)^(5/2)",
+    ),
+    (
+      "Integrate[Cos[2x]/(1-2a Cos[x]+a^2),{x,0,Pi},Assumptions->0<a<1]",
+      "-((a^2*Pi)/(-1 + a^2))",
+    ),
+    (
+      "Integrate[1/(a+Cos[x]),{x,-Pi,Pi},Assumptions->a>1]",
+      "(2*Pi)/Sqrt[-1 + a^2]",
+    ),
+    (
+      "Integrate[1/(a+Cos[x]),{x,0,2Pi},Assumptions->a<-1]",
+      "(-2*Pi)/Sqrt[-1 + a^2]",
+    ),
+    (
+      "Integrate[Log[a^2-2a Cos[x]+1],{x,0,Pi},Assumptions->a>1]",
+      "2*Pi*Log[a]",
+    ),
+    (
+      "Integrate[Log[a^2-2a Cos[x]+1],{x,0,Pi},Assumptions->0<a<1]",
+      "0",
+    ),
+    (
+      "Integrate[a/(1+a^2 x^2),{x,0,2},Assumptions->a>0]",
+      "ArcTan[2*a]",
+    ),
+    ("Integrate[a Sin[x],{x,0,2Pi}]", "0"),
+    ("Integrate[a Tan[x/2],{x,0,1}]", "-2*a*Log[Cos[1/2]]"),
+  ]);
+}
+
+#[test]
+fn messages_for_integrals_of_waves() {
+  check_messages(&[]);
+}

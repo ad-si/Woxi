@@ -563,6 +563,47 @@ fn examine_point(
   }
 }
 
+/// Whether the antiderivative of an integrand with parameters has a tangent
+/// with a pole inside of the range that the integrand has not: its jump
+/// there depends on the parameters.
+fn tangent_breaks(
+  f: &Expr,
+  antideriv: &Expr,
+  var: &str,
+  map: &RangeMap,
+) -> bool {
+  fn tangents(e: &Expr, var: &str, out: &mut Vec<Expr>) {
+    if let Expr::FunctionCall { name, args } = e
+      && args.len() == 1
+      && crate::functions::polynomial_ast::contains_var(&args[0], var)
+    {
+      let u = args[0].clone();
+      match name.as_str() {
+        "Tan" | "Sec" => out.push(call("Cos", vec![u])),
+        "Cot" | "Csc" => out.push(call("Sin", vec![u])),
+        _ => {}
+      }
+    }
+    for child in crate::syntax::expr_children(e) {
+      tangents(child, var, out);
+    }
+  }
+  let (mut ours, mut theirs) = (Vec::new(), Vec::new());
+  tangents(antideriv, var, &mut ours);
+  tangents(f, var, &mut theirs);
+  let margin = 1e-9 * (1.0 + (map.h - map.l).abs().min(1e6));
+  ours
+    .iter()
+    .filter(|g| !theirs.iter().any(|t| crate::evaluator::expr_equal(t, g)))
+    .any(|g| {
+      real_zeros(g, var, map).is_none_or(|zeros| {
+        zeros
+          .iter()
+          .any(|x| *x > map.l + margin && *x < map.h - margin)
+      })
+    })
+}
+
 /// Check the singular points of `[lo, hi]` for the integrand `f` and its
 /// antiderivative `antideriv`.
 pub fn check_singular_points(
@@ -611,7 +652,11 @@ pub fn check_singular_points(
       .any(|t| value_at(e, var, map.at(*t)).is_some())
   };
   if !numeric(f) || !numeric(antideriv) {
-    return SingularCheck::Continuous;
+    return if tangent_breaks(f, antideriv, var, &map) {
+      SingularCheck::Unknown
+    } else {
+      SingularCheck::Continuous
+    };
   }
   let mut zeros: Vec<(f64, Expr)> = Vec::new();
   for g in &candidates {

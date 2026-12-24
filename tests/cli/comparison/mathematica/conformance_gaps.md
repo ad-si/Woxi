@@ -15943,6 +15943,34 @@ within its unit scale) both return an arbitrary point of the search.
   `y*(x^2 - y^2)`; `FactorSquareFreeList[x^3 - Sqrt[2]]` differs in sign too.
 - `FactorSquareFree` of a polynomial with inexact coefficients only expands.
 
+## Definite integrals
+
+Without assumptions on the parameters wolframscript gives a `Piecewise` or
+`ConditionalExpression` where Woxi stays unevaluated or leaves a condition out:
+
+- `Integrate[1/(a + Cos[x]), {x, 0, 2 Pi}]`,
+  `Integrate[Cos[a x]/(b^2 + x^2), {x, 0, Infinity}]`,
+  `Integrate[1/(a^2 + x^2), {x, 0, Infinity}]`,
+  `Integrate[Tan[a x], {x, 0, 1}]`, `Integrate[Sin[a x]/x, {x, 0, Infinity}]`.
+
+The values agree numerically; wolframscript writes them in another form:
+
+- `Integrate[Cos[x]/(x^2 + x + 1), {x, -Infinity, Infinity}]` and
+  `Integrate[x^3 Sin[x]/(1 + x^4), {x, 0, Infinity}]` by powers of `-1`.
+- `Integrate[Cos[x]^2/(1 + x^2), {x, -Infinity, Infinity}]` is
+  `Pi - (Pi*Sinh[1])/E` and
+  `Integrate[Sin[a x]/(x (1 + x^2)), {x, 0, Infinity}, Assumptions -> a > 0]`
+  is `(Pi*(1 - Cosh[a] + Sinh[a]))/2`.
+- `Integrate[1/(a + Tan[x]^2), {x, 0, Pi/2}, Assumptions -> a > 0]` is
+  `Pi/(2*(Sqrt[a] + a))`, and an `ArcTanh` of an imaginary argument is an
+  `ArcTan` (`Integrate[1/(a + Cos[x]), {x, 0, 1}, Assumptions -> a > 1]`).
+
+Unevaluated in Woxi:
+
+- `Integrate[Cos[x]/(1 + x^6), {x, -Infinity, Infinity}]` (the roots are nested
+  radicals), `Integrate[1/(1 + Sin[x]^4), {x, 0, 2 Pi}]` and
+  `Integrate[Sin[x]/(1 + x^2), {x, 0, Infinity}]` (exponential integrals).
+
 ## Infinite sums
 
 The values agree numerically; wolframscript writes them in another form:

@@ -1087,6 +1087,11 @@ fn definite_integral(
   if kernel_first && let Some(result) = by_kernel() {
     return Ok(result);
   }
+  let by_waves =
+    || crate::functions::definite_waves::wave_integral(&args[0], var, lo, hi);
+  if kernel_first && let Some(result) = by_waves() {
+    return Ok(result);
+  }
   let result = definite_by_antiderivative(args, var, lo, hi, &symbols)?;
   let unresolved = matches!(&result, Expr::FunctionCall { name, .. }
     if name == "Integrate");
@@ -1100,7 +1105,7 @@ fn definite_integral(
   }
   if unresolved
     && !kernel_first
-    && let Some(result) = by_kernel()
+    && let Some(result) = by_kernel().or_else(by_waves)
   {
     return Ok(result);
   }
@@ -1274,7 +1279,12 @@ fn definite_by_antiderivative(
     };
     // An antiderivative without a value at a symbolic bound does not settle
     // the integral.
-    if !has_value(lo, &at_lo) || !has_value(hi, &at_hi) {
+    if !has_value(lo, &at_lo)
+      || !has_value(hi, &at_hi)
+      || [&at_lo, &at_hi]
+        .iter()
+        .any(|v| expr_contains_head(v, "Limit"))
+    {
       return Ok(unevaluated("Integrate", args));
     }
     // Apply Horner form to polynomial factors in products,

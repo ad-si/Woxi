@@ -51,6 +51,7 @@ pub mod country_data;
 pub mod csv_ast;
 pub mod dataset_ast;
 pub mod datetime_ast;
+pub mod definite_waves;
 pub mod delaunay;
 pub mod dendrogram;
 pub mod density_histogram;
