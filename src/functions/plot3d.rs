@@ -395,7 +395,8 @@ fn triangles_overlap_by(
 /// overlap checks a facet joining them makes.
 const TRANSLUCENT_LAYERS_MAX_FACETS: usize = 4096;
 
-/// Most translucent layers held open at once.
+/// Most translucent layers (and line entries between them) held open at
+/// once.
 const TRANSLUCENT_LAYERS_MAX: usize = 16;
 
 /// The translucent facets of a smoothly shaded surface, painted opaque
@@ -403,25 +404,75 @@ const TRANSLUCENT_LAYERS_MAX: usize = 16;
 /// lets the background show through the anti-aliased cut it shares with
 /// its neighbor, tracing the tessellation across the surface as light
 /// seams. Facets that cover no part of each other composite the same either
-/// way, so a facet joins the earliest open layer painted after every layer
-/// holding a facet it overlaps (the back half of a translucent solid ends
+/// way, so a facet joins the earliest open layer painted after every entry
+/// holding something it overlaps (the back half of a translucent solid ends
 /// up in one layer, its front half in the next), which keeps the painter's
 /// order of everything that overlaps. Each layer has its own opacity: a
 /// facet of another opacity (a translucent sphere seen through a
 /// differently translucent surface) takes the first later layer of its
 /// opacity, or a new one, so the two surfaces interleaved in depth do not
-/// break each other into single facets. A thin line crossing the layers (a
-/// mesh line on the surface) waits to be painted right after them, until a
-/// facet in front of it arrives; anything else painted in between that
-/// overlaps them closes the layers first.
+/// break each other into single facets. Thin lines and dots crossing the
+/// layers (a mesh line on the surface, a point marked on a solid) take
+/// their own entry right after the last one they overlap: only the facets
+/// drawn after them that cover them go after that entry, while the others
+/// keep joining their layers, so a point does not cut a translucent solid
+/// into two layers whose shared cuts show as seams. Anything else painted
+/// in between that overlaps the entries closes them first.
 #[derive(Default)]
 struct TranslucentLayers {
-  layers: Vec<(f64, Vec<LayerFacet>)>,
+  entries: Vec<LayerEntry>,
   facets: usize,
-  /// The lines waiting to be painted over the layers, and their on-screen
-  /// segments: a later facet crossing one is painted after it.
-  lines: String,
-  line_segments: Vec<[(f64, f64); 2]>,
+}
+
+/// One entry of the open translucent layers, painted in order.
+enum LayerEntry {
+  /// Facets painted opaque inside a group of this opacity.
+  Facets(f64, Vec<LayerFacet>),
+  /// Lines or dots (their SVG and on-screen traces) painted over the
+  /// entries before them.
+  Lines(String, Vec<LineMark>),
+}
+
+impl LayerEntry {
+  /// Whether something in this entry covers part of the on-screen facet
+  /// `corners`.
+  fn overlaps(&self, corners: &[(f64, f64); 3]) -> bool {
+    match self {
+      LayerEntry::Facets(_, facets) => {
+        facets.iter().any(|f| facets_overlap(&f.corners, corners))
+      }
+      LayerEntry::Lines(_, marks) => marks
+        .iter()
+        .any(|m| segment_crosses_facet(&m.segment, m.reach, corners)),
+    }
+  }
+
+  /// Whether something in this entry lies under part of a line or dot,
+  /// allowing for its width and anti-aliasing.
+  fn overlaps_mark(&self, mark: &LineMark) -> bool {
+    let [a, b] = mark.segment;
+    segment_areas(a, b, mark.reach + 1.5)
+      .iter()
+      .any(|area| self.overlaps(area))
+  }
+}
+
+/// The on-screen trace (in pixels) of a line piece or dot painted near the
+/// translucent layers: its `segment` (both ends the same for a dot) and how
+/// far its paint reaches to either side beyond a hairline (a dot's radius).
+#[derive(Clone, Copy)]
+struct LineMark {
+  segment: [(f64, f64); 2],
+  reach: f64,
+}
+
+impl LineMark {
+  fn line(segment: [(f64, f64); 2]) -> Self {
+    LineMark {
+      segment,
+      reach: 0.0,
+    }
+  }
 }
 
 /// A facet of a translucent layer: its corners on screen (in pixels) and
@@ -481,10 +532,15 @@ fn facets_overlap(a: &[(f64, f64); 3], b: &[(f64, f64); 3]) -> bool {
     })
 }
 
-/// Whether the segment `s` (on screen, in pixels) passes through the
-/// interior of the facet `t`, beyond touching its edges or corners: a line
-/// along the boundary of a surface only touches the facets it borders.
-fn segment_crosses_facet(s: &[(f64, f64); 2], t: &[(f64, f64); 3]) -> bool {
+/// Whether the segment `s` (on screen, in pixels), widened by `reach` to
+/// either side, passes through the interior of the facet `t`, beyond
+/// touching its edges or corners: a line along the boundary of a surface
+/// only touches the facets it borders.
+fn segment_crosses_facet(
+  s: &[(f64, f64); 2],
+  reach: f64,
+  t: &[(f64, f64); 3],
+) -> bool {
   const SLACK_PX: f64 = 0.01;
   let range = |points: &[(f64, f64)], (nx, ny): (f64, f64)| {
     points
@@ -505,6 +561,7 @@ fn segment_crosses_facet(s: &[(f64, f64); 2], t: &[(f64, f64); 3]) -> bool {
     }
     let axis = (nx / len, ny / len);
     let (slo, shi) = range(s, axis);
+    let (slo, shi) = (slo - reach, shi + reach);
     let (tlo, thi) = range(t, axis);
     if shi <= tlo + SLACK_PX || thi <= slo + SLACK_PX {
       return false;
@@ -514,46 +571,52 @@ fn segment_crosses_facet(s: &[(f64, f64); 2], t: &[(f64, f64); 3]) -> bool {
 }
 
 impl TranslucentLayers {
-  /// Whether a facet with on-screen `corners` covers part of an open layer.
-  /// One that does not may be painted before the layers instead of after.
+  /// Whether a facet with on-screen `corners` covers part of an open entry.
+  /// One that does not may be painted before the entries instead of after.
   fn covers(&self, corners: &[(f64, f64); 3]) -> bool {
-    self.layers.iter().any(|(_, facets)| {
-      facets.iter().any(|f| facets_overlap(&f.corners, corners))
-    }) || self.covers_lines(corners)
+    self.entries.iter().any(|entry| entry.overlaps(corners))
   }
 
-  /// Whether a facet with on-screen `corners` covers part of a waiting line.
-  fn covers_lines(&self, corners: &[(f64, f64); 3]) -> bool {
-    self
-      .line_segments
-      .iter()
-      .any(|s| segment_crosses_facet(s, corners))
-  }
-
-  /// Paint thin lines (`svg`) running along the on-screen `segments`,
-  /// drawn behind the next facet. Lines that cross none of the open layers
-  /// or waiting lines are painted beneath them; the others wait to be
-  /// painted over the layers.
-  fn paint_lines(
-    &mut self,
-    svg: &mut String,
-    lines: &str,
-    segments: &[[(f64, f64); 2]],
-  ) {
+  /// Paint thin lines and dots (`svg`) tracing the on-screen `marks`,
+  /// drawn behind the next facet. Those that cross none of the open
+  /// entries are painted beneath them; the others take an entry right
+  /// after the last one they cross.
+  fn paint_lines(&mut self, svg: &mut String, lines: &str, marks: &[LineMark]) {
     if lines.is_empty() {
       return;
     }
-    if !self.lines.is_empty()
-      || segments.iter().any(|&[a, b]| self.covers_segment(a, b))
-    {
-      self.lines.push_str(lines);
-      self.line_segments.extend_from_slice(segments);
-    } else {
+    let Some(last) = self
+      .entries
+      .iter()
+      .rposition(|entry| marks.iter().any(|m| entry.overlaps_mark(m)))
+    else {
       svg.push_str(lines);
+      return;
+    };
+    // The entries after the last one crossed cover no part of the lines,
+    // so their order against them does not matter. Lines crossing waiting
+    // lines (the next piece of the same curve) are painted after them in
+    // the same entry.
+    let join = if matches!(self.entries[last], LayerEntry::Lines(..)) {
+      last
+    } else {
+      last + 1
+    };
+    if let Some(LayerEntry::Lines(svg, traces)) = self.entries.get_mut(join) {
+      svg.push_str(lines);
+      traces.extend_from_slice(marks);
+    } else if self.entries.len() >= TRANSLUCENT_LAYERS_MAX {
+      self.close(svg);
+      svg.push_str(lines);
+    } else {
+      self.entries.insert(
+        last + 1,
+        LayerEntry::Lines(lines.to_string(), marks.to_vec()),
+      );
     }
   }
 
-  /// Paint the open layers, back to front. Each facet reaches a little
+  /// Paint the open entries, back to front. Each facet reaches a little
   /// across every edge it shares with a neighbor in its own layer, so the
   /// two overlap there and no anti-aliasing seam traces the edge. That
   /// includes the outlines of separate primitives meeting edge to edge,
@@ -570,7 +633,14 @@ impl TranslucentLayers {
       let (a, b) = (q(a), q(b));
       if a <= b { (a, b) } else { (b, a) }
     };
-    for (opacity, layer) in self.layers.drain(..) {
+    for entry in self.entries.drain(..) {
+      let (opacity, layer) = match entry {
+        LayerEntry::Facets(opacity, layer) => (opacity, layer),
+        LayerEntry::Lines(lines, _) => {
+          svg.push_str(&lines);
+          continue;
+        }
+      };
       let mut cuts: std::collections::HashMap<_, Vec<(f64, f64)>> =
         std::collections::HashMap::new();
       for f in &layer {
@@ -608,52 +678,46 @@ impl TranslucentLayers {
       svg.push_str("</g>\n");
     }
     self.facets = 0;
-    svg.push_str(&self.lines);
-    self.lines.clear();
-    self.line_segments.clear();
-  }
-
-  /// Whether a line from `a` to `b` (on screen, in pixels) crosses part of
-  /// an open layer, allowing for its width and anti-aliasing.
-  fn covers_segment(&self, a: (f64, f64), b: (f64, f64)) -> bool {
-    if self.layers.is_empty() && self.lines.is_empty() {
-      return false;
-    }
-    segment_areas(a, b, 1.5)
-      .iter()
-      .any(|area| self.covers(area))
   }
 
   /// Add a facet to a layer painted at `opacity`.
   fn admit(&mut self, svg: &mut String, opacity: f64, facet: LayerFacet) {
     let corners = facet.corners;
-    if self.facets >= TRANSLUCENT_LAYERS_MAX_FACETS
-      || self.covers_lines(&corners)
-    {
+    if self.facets >= TRANSLUCENT_LAYERS_MAX_FACETS {
       self.close(svg);
     }
-    // After every layer the facet overlaps, the first of its opacity: the
-    // layers in between cover no part of it, so their order against it
-    // does not matter.
+    // After every entry the facet overlaps, the first layer of its
+    // opacity: the entries in between cover no part of it, so their order
+    // against it does not matter.
     let after = self
-      .layers
+      .entries
       .iter()
-      .rposition(|(_, facets)| {
-        facets.iter().any(|f| facets_overlap(&f.corners, &corners))
-      })
+      .rposition(|entry| entry.overlaps(&corners))
       .map_or(0, |i| i + 1);
-    let mut index = self.layers[after..]
-      .iter()
-      .position(|(o, _)| *o == opacity)
-      .map_or(self.layers.len(), |i| after + i);
-    if index == TRANSLUCENT_LAYERS_MAX {
-      self.close(svg);
-      index = 0;
+    let found = self.entries[after..].iter().position(
+      |entry| matches!(entry, LayerEntry::Facets(o, _) if *o == opacity),
+    );
+    let index = match found {
+      Some(i) => after + i,
+      // A new layer goes right after the last entry the facet overlaps,
+      // before the lines waiting over the layers behind it: a line drawn
+      // over the next band of a meshed surface then joins those lines
+      // instead of opening an entry of its own past the new layer.
+      None if self.entries.len() < TRANSLUCENT_LAYERS_MAX => {
+        self
+          .entries
+          .insert(after, LayerEntry::Facets(opacity, Vec::new()));
+        after
+      }
+      None => {
+        self.close(svg);
+        self.entries.push(LayerEntry::Facets(opacity, Vec::new()));
+        0
+      }
+    };
+    if let LayerEntry::Facets(_, facets) = &mut self.entries[index] {
+      facets.push(facet);
     }
-    if index == self.layers.len() {
-      self.layers.push((opacity, Vec::new()));
-    }
-    self.layers[index].1.push(facet);
     self.facets += 1;
   }
 }
@@ -7445,17 +7509,21 @@ fn generate_svg(
       {
         let line = sorted_mesh[mi];
         behind.push_str(&mesh_svg(line));
-        behind_segments.push(line.projected.map(|(px, py)| to_svg(px, py)));
+        behind_segments.push(LineMark::line(
+          line.projected.map(|(px, py)| to_svg(px, py)),
+        ));
         mi += 1;
       }
       // Emit the face-grid pieces and box edges that are further from the
       // camera than this triangle
       while gi < grid_edges.len() && grid_edges[gi].depth >= tri.depth {
         behind.push_str(&grid_edge_svg(&grid_edges[gi]));
-        behind_segments.push(grid_edges[gi].endpoints.map(|p| {
-          let (px, py) = project(p, camera);
-          to_svg(px, py)
-        }));
+        behind_segments.push(LineMark::line(grid_edges[gi].endpoints.map(
+          |p| {
+            let (px, py) = project(p, camera);
+            to_svg(px, py)
+          },
+        )));
         gi += 1;
       }
       while ei < sorted_edges.len() && sorted_edges[ei].depth >= tri.depth {
@@ -7469,7 +7537,7 @@ fn generate_svg(
           project(edge.endpoints[1], camera).1,
         );
         behind.push_str(&box_edge_svg(edge, (ex0, ey0), (ex1, ey1)));
-        behind_segments.push([(ex0, ey0), (ex1, ey1)]);
+        behind_segments.push(LineMark::line([(ex0, ey0), (ex1, ey1)]));
         ei += 1;
       }
       let layered = mesh_mode != MeshMode::All
@@ -24992,26 +25060,26 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let outlines_flushed = !behind.is_empty();
       let run = &sorted_edges[run_start..ei];
       emit_edge_run(&mut behind, run);
-      // Thin line pieces go beneath the open translucent layers or wait
-      // over them (see `TranslucentLayers::paint_lines`), so a surface's
-      // mesh lines do not split its facets into many layers whose cuts
-      // show as seams. Anything else (face outlines, dots, arrowheads,
-      // wide strokes) closes them first.
+      // Thin line pieces and dots go beneath the open translucent layers
+      // or wait over them (see `TranslucentLayers::paint_lines`), so a
+      // surface's mesh lines, or a point marked on a translucent solid, do
+      // not split its facets into several layers whose cuts show as seams.
+      // Anything else (face outlines, arrowheads, wide strokes) closes
+      // them first.
       if outlines_flushed
-        || run.iter().any(|edge| {
-          edge.dot_radius.is_some() || edge.arrow_head || edge.width > 2.0
-        })
+        || run.iter().any(|edge| edge.arrow_head || edge.width > 2.0)
       {
         layer.close(&mut svg);
         svg.push_str(&behind);
       } else {
         let segments: Vec<_> = run
           .iter()
-          .map(|edge| {
-            edge.endpoints.map(|p| {
+          .map(|edge| LineMark {
+            segment: edge.endpoints.map(|p| {
               let (px, py) = project(p, &camera);
               to_svg(px, py)
-            })
+            }),
+            reach: edge.dot_radius.unwrap_or(0.0),
           })
           .collect();
         layer.paint_lines(&mut svg, &behind, &segments);
