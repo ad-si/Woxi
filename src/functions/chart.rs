@@ -10358,7 +10358,8 @@ fn date_list_plot_ast_impl(
         if let (Some(x), Some(y)) = (x, y)
           && (!log_y || y > 0.0)
         {
-          points.push((x, y));
+          // The value as given, which a `Tooltip` on the point shows.
+          points.push((x, value.clone()));
         }
       }
     }
@@ -10381,9 +10382,7 @@ fn date_list_plot_ast_impl(
         let points = Expr::List(
           series
             .iter()
-            .map(|&(x, y)| {
-              Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
-            })
+            .map(|(x, y)| Expr::List(vec![Expr::Real(*x), y.clone()].into()))
             .collect(),
         );
         // Put the dataset back into its display wrappers, innermost first.

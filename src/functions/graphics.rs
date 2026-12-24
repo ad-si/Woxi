@@ -77769,7 +77769,9 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       "Cross" if args.len() >= 2 => {
         joined_label_runs(args, "\u{00D7}", true, italic)
       }
-      _ => output_run(italic),
+      _ => {
+        raised_power_runs(expr, italic).unwrap_or_else(|| output_run(italic))
+      }
     },
     Expr::BinaryOp {
       op: BinaryOperator::Power,
@@ -77937,6 +77939,29 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
   }
 }
 
+/// The StandardForm typesetting on one line of an expression with a power
+/// somewhere inside (`f[n^2]`, `x^2 + 1`), whose OutputForm would spell the
+/// exponent with a caret: it reads `f[n²]`, as the notebook shows it. `None`
+/// for an expression without a power, and for one a line of text cannot
+/// show, such as an exponent Unicode has no superscript characters for.
+fn raised_power_runs(expr: &Expr, italic: bool) -> Option<Vec<LabelRun>> {
+  let source = crate::syntax::expr_to_source_form(expr);
+  if !source.contains('^') || source.contains('"') {
+    return None;
+  }
+  let mut runs = traditional_box_runs(
+    &crate::evaluator::dispatch::complex_and_special::expr_to_box_form(expr),
+  )?;
+  let on_one_line = !runs
+    .iter()
+    .any(|run| run.text.contains(['^', SUPERSCRIPT_START, SUBSCRIPT_START]));
+  for run in &mut runs {
+    // StandardForm sets its symbols upright.
+    run.italic = italic;
+  }
+  on_one_line.then_some(runs)
+}
+
 /// A label typeset in StandardForm, which draws the named constants of a
 /// number as their glyphs: an angle choice `15 Degree` reads `15 °` and
 /// `Pi/2` reads `π/2`, not their OutputForm names. Only a label free of
@@ -77949,6 +77974,9 @@ fn standard_form_text_runs(
 ) -> Vec<LabelRun> {
   if crate::syntax::expr_to_source_form(expr).contains('"') {
     return output_run(italic);
+  }
+  if let Some(runs) = raised_power_runs(expr, italic) {
+    return runs;
   }
   // `ToString` spaces a product the way the notebook does (`15 Degree`);
   // a quotient it stacks over several lines keeps the one-line OutputForm
@@ -81910,7 +81938,7 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     // be written on one line of text without losing that structure, so it
     // is typeset as a picture, the way the FrontEnd draws it.
     Expr::FunctionCall { name, args }
-      if name == "HoldForm" && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "Defer") && args.len() == 1 =>
     {
       stacked_standard_form_svg(label)
     }
@@ -90747,6 +90775,37 @@ mod manipulate_traditional_form_choice_svg_tests {
     assert!(value_label_svgs[1].is_none(), "{value_label_svgs:?}");
     assert_eq!(value_labels[1], "u + v");
     assert!(value_label_svgs[2].is_none());
+  }
+
+  /// A power inside a choice label's formula shows a raised exponent
+  /// wherever it stands — in the argument of a call, a held sum, an
+  /// equation — and a `Defer`red quotient stacks like a `HoldForm` one.
+  /// Regression: only a power at the top level was raised, so `Defer[f[n^2]]`
+  /// read `f[n^2]` next to a properly set `Defer[f[n]^2]`.
+  #[test]
+  fn nested_powers_in_choice_labels_are_raised() {
+    let ManipulateControl::Discrete {
+      value_labels,
+      value_label_svgs,
+      value_label_runs,
+      ..
+    } = discrete_control(
+      "Manipulate[s, {{s, 1, \"term\"}, \
+       {1 -> Defer[f[n^2]], 2 -> Defer[f[n]^2], 3 -> h[u^2, g[v^3]], \
+        4 -> HoldForm[n^2 + 1], 5 -> Defer[2 n^2], 6 -> Defer[f[n]], \
+        7 -> Defer[f[1/n]]}}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    assert_eq!(
+      value_labels[..6],
+      ["f[n²]", "f[n]²", "h[u², g[v³]]", "n² + 1", "2 n²", "f[n]"]
+    );
+    // StandardForm sets the symbols upright.
+    assert!(value_label_runs[0].iter().all(|r| !r.italic));
+    assert!(value_label_svgs[..6].iter().all(Option::is_none));
+    assert!(value_label_svgs[6].is_some(), "{value_label_svgs:?}");
   }
 
   /// A choice label written as arithmetic over a quoted parameter name

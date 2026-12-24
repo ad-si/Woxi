@@ -18183,6 +18183,38 @@ mod tooltip_region_tests {
     assert!(first.x + 100.0 < last.x, "{first:?} {last:?}");
   }
 
+  /// `ListPlot[{Tooltip[data], curve}, Joined -> True]` in a Manipulate with
+  /// a switch for the tooltips: every data point gets a hover region showing
+  /// its `{x, y}`, the other curve none, and switching off removes them.
+  /// Regression: list plots dropped the tooltip, so the switch did nothing.
+  #[test]
+  fn tooltip_data_of_a_list_plot_become_hover_regions_on_the_points() {
+    let build = |tips: &str| {
+      let code = format!(
+        "Manipulate[Module[{{d = Table[{{k, k^2}}, {{k, 4}}]}}, \
+         If[tips, d = Tooltip[d]]; \
+         ListPlot[{{d, {{{{1, 0}}, {{4, 9}}}}}}, Joined -> True, \
+           PlotRange -> {{{{0, 5}}, {{0, 20}}}}, ImageSize -> 300]], \
+         {{{{tips, {tips}, \"values\"}}, {{True, False}}}}]"
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("should parse");
+      let mut state = ManipulateState::from_expr(&expr).expect("should build");
+      state.reevaluate();
+      assert_eq!(state.error, None);
+      state.tooltip_regions
+    };
+    let regions = build("True");
+    let texts: Vec<&str> = regions.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(texts, ["{1, 1}", "{2, 4}", "{3, 9}", "{4, 16}"]);
+    assert!(
+      regions
+        .windows(2)
+        .all(|w| w[0].x < w[1].x && w[0].y > w[1].y),
+      "{regions:?}"
+    );
+    assert!(build("False").is_empty());
+  }
+
   /// `Tooltip[shape, label]` inside a Manipulate's picture: each wrapped
   /// shape — a `Text` included — becomes a hover region carrying the label,
   /// placed where the shape is drawn, and the regions follow the controls.

@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Tooltip` around the data of `ListPlot`, `ListLinePlot` and their relatives
+    shows on hover in Woxi Studio: each point's value for `Tooltip[data]`,
+    the label for `Tooltip[data, label]`. It used to be dropped.
+- The choice labels of a `Manipulate` control raise the exponents inside a
+    formula (`Defer[f[n^2]]` reads `f[n²]`, not `f[n^2]`).
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
