@@ -40643,6 +40643,50 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`rate$$ = 4}, DynamicBox[\[Ellipsis]
     );
   }
 
+  /// A widget whose curves are Padé approximants of a chosen function: the
+  /// approximant must draw at every order, also where its linear system is
+  /// singular (odd orders of an even function), and for a function with a
+  /// logarithmic singularity (`BesselY`), whose series used to run forever.
+  #[test]
+  fn pade_approximant_manipulate_draws_at_singular_orders() {
+    let code = r#"Manipulate[
+      With[{approx = PadeApproximant[g, {t, 0, {p, q}}]},
+        Plot[{approx, g}, {t, -5, 5}, Filling -> {1 -> {2}},
+          PlotRange -> All]],
+      {{p, 3, "top"}, 1, 4, 1},
+      {{q, 3, "bottom"}, 1, 4, 1},
+      {{g, Cos[t], "curve"}, {Cos[t], BesselY[0, t]}}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    assert!(state.error.is_none(), "body error: {:?}", state.error);
+    assert!(state.graphics_handle.is_some(), "the default must draw");
+
+    let render = |g: &str, p: u32, q: u32| {
+      woxi::with_scoped_globals(
+        &[
+          ("g".to_string(), g.to_string()),
+          ("p".to_string(), p.to_string()),
+          ("q".to_string(), q.to_string()),
+        ],
+        || woxi::interpret_with_stdout(&state.body),
+      )
+      .expect("body evaluates")
+      .graphics
+      .expect("the curves must render")
+    };
+    for g in ["Cos[t]", "BesselY[0, t]"] {
+      let singular = render(g, 3, 3);
+      assert!(
+        singular.matches("<polyline").count() >= 2,
+        "both the approximant and {g} must be drawn"
+      );
+      assert_eq!(singular, render(g, 2, 2), "orders of one block coincide");
+      assert_ne!(singular, render(g, 4, 4));
+    }
+  }
+
   /// Regression: a display `Checkbox[Dynamic[flag]]` bound to a variable that
   /// nothing sets. The body branches on `flag`; without Wolfram's implicit
   /// "off" assignment the `If` stayed unevaluated and nothing was drawn.

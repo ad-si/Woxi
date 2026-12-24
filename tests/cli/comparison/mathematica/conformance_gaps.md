@@ -15794,9 +15794,8 @@ Unevaluated in Woxi:
 ## Series of special functions about a singular point
 
 Verified 2026-12-24. Woxi's coefficients contain `Indeterminate` or
-unevaluated derivatives (`BesselY` and `BesselK` run very long).
+unevaluated derivatives.
 
-- `Series[BesselY[0, x], {x, 0, 4}]`, `Series[BesselK[0, x], {x, 0, 4}]`
 - `Series[Gamma[1/2, x], {x, 0, 4}]`, `Series[LogIntegral[1 + x], {x, 0, 4}]`
 - `Series[ArcSec[1 + x], {x, 0, 4}]`, `Series[Zeta[x], {x, 0, 4}]`,
   `Series[Binomial[2, x], {x, 0, 4}]`

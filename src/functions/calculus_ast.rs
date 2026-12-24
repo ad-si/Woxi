@@ -22362,51 +22362,122 @@ fn series_coeff_to_rat(e: &Expr) -> Option<(i128, i128)> {
   }
 }
 
-/// Solve a square rational linear system `A x = b` by Gaussian elimination.
-/// Returns None if the matrix is singular.
-fn rat_linear_solve(
-  mut a: Vec<Vec<(i128, i128)>>,
-  mut b: Vec<(i128, i128)>,
-) -> Option<Vec<(i128, i128)>> {
+/// Solve a square linear system `A x = b` with exact (possibly symbolic)
+/// entries by Gauss-Jordan elimination. Returns None if the matrix is
+/// singular.
+fn exact_linear_solve(
+  mut a: Vec<Vec<Expr>>,
+  mut b: Vec<Expr>,
+) -> Option<Vec<Expr>> {
+  use crate::functions::series_structural::{is_zero, tidy};
+  // `x - factor*y`
+  let reduced = |x: &Expr, factor: &Expr, y: &Expr| {
+    if is_zero(y) {
+      Some(x.clone())
+    } else {
+      tidy(&minus2(x.clone(), times2(factor.clone(), y.clone())))
+    }
+  };
   let n = b.len();
   for col in 0..n {
-    // Find a pivot row with a nonzero entry in this column.
-    let pivot = (col..n).find(|&r| a[r][col] != (0, 1))?;
+    let pivot = (col..n).find(|&r| !is_zero(&a[r][col]))?;
     a.swap(col, pivot);
     b.swap(col, pivot);
-    let inv_pivot = rat_div((1, 1), a[col][col]);
-    // Normalize the pivot row.
-    for j in col..n {
-      a[col][j] = rat_mul(a[col][j], inv_pivot);
+    let lead = a[col][col].clone();
+    for entry in a[col].iter_mut().skip(col).chain([&mut b[col]]) {
+      *entry = tidy(&div2(entry.clone(), lead.clone()))?;
     }
-    b[col] = rat_mul(b[col], inv_pivot);
-    // Eliminate this column from every other row.
+    let (pivot_row, pivot_rhs) = (a[col].clone(), b[col].clone());
     for r in 0..n {
-      if r == col || a[r][col] == (0, 1) {
+      if r == col || is_zero(&a[r][col]) {
         continue;
       }
-      let factor = a[r][col];
+      let factor = a[r][col].clone();
       for j in col..n {
-        a[r][j] =
-          rat_add(a[r][j], (-factor.0 * a[col][j].0, factor.1 * a[col][j].1));
-        a[r][j] = rat_reduce(a[r][j].0, a[r][j].1);
+        a[r][j] = reduced(&a[r][j], &factor, &pivot_row[j])?;
       }
-      b[r] = rat_reduce(
-        b[r].0 * (factor.1 * b[col].1) - factor.0 * b[col].0 * b[r].1,
-        b[r].1 * (factor.1 * b[col].1),
-      );
+      b[r] = reduced(&b[r], &factor, &pivot_rhs)?;
     }
   }
   Some(b)
 }
 
+/// The [m/n] Padé approximant of the power series `Σ c_k base^k`, given its
+/// coefficients through order m+n. None when there is none.
+///
+/// Equal approximants fill square blocks of the Padé table, and the linear
+/// system for the denominator is singular inside of such a block (the odd
+/// orders `[3/3]` of an even function, or high orders of a rational
+/// function). Its solution stands at the upper or left edge of the block, so
+/// going down the diagonal finds it.
+fn pade_quotient(c: &[Expr], m: usize, n: usize, base: &Expr) -> Option<Expr> {
+  use crate::functions::series_structural::{is_zero, tidy};
+  let (mut m, mut n) = (m, n);
+  let q = loop {
+    // Denominator coefficients q_1..q_n solve  sum_j c_{m+k-j} q_j = -c_{m+k}.
+    let matrix = (0..n)
+      .map(|r| {
+        (0..n)
+          .map(|s| {
+            (m + r)
+              .checked_sub(s)
+              .map_or(Expr::Integer(0), |k| c[k].clone())
+          })
+          .collect()
+      })
+      .collect();
+    let rhs = (0..n)
+      .map(|r| tidy(&neg(c[m + r + 1].clone())))
+      .collect::<Option<Vec<_>>>()?;
+    if let Some(solution) = exact_linear_solve(matrix, rhs) {
+      let mut q = vec![Expr::Integer(1)];
+      q.extend(solution);
+      break q;
+    }
+    m = m.checked_sub(1)?;
+    n -= 1;
+  };
+
+  // Numerator p_k = sum_{j=0}^{min(k,n)} q_j c_{k-j}, k = 0..m.
+  let p = (0..=m)
+    .map(|k| {
+      let products = (0..=n.min(k))
+        .map(|j| times2(q[j].clone(), c[k - j].clone()))
+        .collect();
+      tidy(&plus(products))
+    })
+    .collect::<Option<Vec<_>>>()?;
+  if p.iter().all(is_zero) {
+    return None;
+  }
+
+  let polynomial = |coefficients: Vec<Expr>| {
+    let terms: Vec<Expr> = coefficients
+      .into_iter()
+      .enumerate()
+      .filter(|(_, coefficient)| !is_zero(coefficient))
+      .map(|(k, coefficient)| match k {
+        0 => coefficient,
+        1 => times2(coefficient, base.clone()),
+        _ => times2(coefficient, pow2(base.clone(), Expr::Integer(k as i128))),
+      })
+      .collect();
+    crate::evaluator::evaluate_expr_to_expr(&plus(terms)).ok()
+  };
+  // P/Q keeps the displayed form as a ratio of the two polynomials (Woxi does
+  // not auto-combine it).
+  let quotient = div2(polynomial(p)?, polynomial(q)?);
+  crate::evaluator::evaluate_expr_to_expr(&quotient).ok()
+}
+
 /// PadeApproximant[f, {x, x0, {m, n}}] — the [m/n] Padé approximant of `f`
 /// about `x = x0`: the rational function P(x)/Q(x) with deg P <= m, deg Q <= n,
-/// Q(x0) = 1, whose Taylor series agrees with `f` through order m+n.
+/// Q(x0) = 1, whose Taylor series agrees with `f` through order m+n (or as far
+/// as such a function can, see [`pade_quotient`]).
 ///
-/// Only Padé approximants with exact rational Taylor coefficients and a
-/// non-singular denominator system are handled; degenerate (singular) systems
-/// — e.g. the Padé of an already-rational function — return unevaluated.
+/// A function with a logarithmic singularity at `x0` has the form
+/// `f0 + f1 Log[x - x0] + …` with power series `f0`, `f1`, …; each of them gets
+/// its own [m/n] approximant.
 pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("PadeApproximant", args));
   if args.len() != 2 {
@@ -22453,122 +22524,103 @@ pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .into(),
     ),
   ])?;
-  let mut c = vec![(0i128, 1i128); order + 1];
+  let mut c = vec![Expr::Integer(0); order + 1];
   match &series {
     Expr::FunctionCall { name, args: sd }
       if name == "SeriesData" && sd.len() == 6 =>
     {
-      let Expr::List(coeffs) = &sd[2] else {
+      let (Expr::List(coeffs), Expr::Integer(nmin), Expr::Integer(1)) =
+        (&sd[2], &sd[3], &sd[5])
+      else {
         return unevaluated();
       };
-      let Some(nmin) = crate::functions::math_ast::expr_to_i128(&sd[3]) else {
-        return unevaluated();
-      };
-      let Some(den) = crate::functions::math_ast::expr_to_i128(&sd[5]) else {
-        return unevaluated();
-      };
-      if den != 1 {
-        return unevaluated();
-      }
       for (i, cf) in coeffs.iter().enumerate() {
-        let k = nmin + i as i128;
-        if k < 0 {
+        let Ok(k) = usize::try_from(nmin + i as i128) else {
           return unevaluated(); // Laurent terms — out of scope.
-        }
-        if (k as usize) <= order {
-          match series_coeff_to_rat(cf) {
-            Some(r) => c[k as usize] = r,
-            None => return unevaluated(),
-          }
+        };
+        if k <= order {
+          c[k] = cf.clone();
         }
       }
     }
     // Series returned a bare value (f free of the variable): constant function.
-    other => match series_coeff_to_rat(other) {
-      Some(r) => c[0] = r,
-      None => return unevaluated(),
-    },
+    other if is_constant_wrt(other, &var) => c[0] = other.clone(),
+    _ => return unevaluated(),
   }
 
-  let cval = |i: i128| -> (i128, i128) {
-    if i < 0 || i as usize > order {
-      (0, 1)
-    } else {
-      c[i as usize]
-    }
-  };
-
-  // Denominator coefficients q_1..q_n solve  sum_j c_{m+k-j} q_j = -c_{m+k}.
-  let nn = n as usize;
-  let mut q_full = vec![(0i128, 1i128); nn + 1];
-  q_full[0] = (1, 1);
-  if nn > 0 {
-    let mut amat = vec![vec![(0i128, 1i128); nn]; nn];
-    let mut bvec = vec![(0i128, 1i128); nn];
-    for r in 0..nn {
-      for s in 0..nn {
-        amat[r][s] = cval(m + r as i128 - s as i128);
-      }
-      let rhs = cval(m + r as i128 + 1);
-      bvec[r] = (-rhs.0, rhs.1);
-    }
-    match rat_linear_solve(amat, bvec) {
-      Some(sol) => {
-        for (s, &qv) in sol.iter().enumerate() {
-          q_full[s + 1] = qv;
-        }
-      }
-      None => return unevaluated(),
-    }
-  }
-
-  // Numerator p_k = sum_{j=0}^{min(k,n)} q_j c_{k-j}, k = 0..m.
-  let mut p = vec![(0i128, 1i128); (m + 1) as usize];
-  for (k, pk) in p.iter_mut().enumerate() {
-    let mut acc = (0i128, 1i128);
-    for j in 0..=nn.min(k) {
-      acc = rat_add(acc, rat_mul(q_full[j], cval(k as i128 - j as i128)));
-    }
-    *pk = acc;
-  }
-
-  // Build polynomial expressions in the base (x - x0).
   let base = if matches!(&x0, Expr::Integer(0)) {
     Expr::Identifier(var.clone())
   } else {
-    minus2(Expr::Identifier(var.clone()), x0.clone())
+    crate::evaluator::evaluate_expr_to_expr(&minus2(
+      Expr::Identifier(var.clone()),
+      x0,
+    ))?
   };
-  let build_poly = |coeffs: &[(i128, i128)]| -> Expr {
-    let mut terms: Vec<Expr> = Vec::new();
-    for (k, &coef) in coeffs.iter().enumerate() {
-      if coef == (0, 1) {
-        continue;
+
+  // The coefficients as polynomials in Log[x - x0].
+  const LOG: &str = "System`Private`log";
+  let logarithm = call1("Log", base.clone());
+  let logarithm_str = crate::syntax::expr_to_string(&logarithm);
+  let mut parts: Vec<Vec<Expr>> = Vec::new();
+  for (k, cf) in c.iter().enumerate() {
+    let in_log =
+      crate::functions::string_ast::map_expr_tree(cf, &|e: &Expr| {
+        (crate::syntax::expr_to_string(e) == logarithm_str)
+          .then(|| id_expr(LOG))
+      });
+    if !is_constant_wrt(&in_log, &var)
+      || crate::functions::series_structural::is_singular(&in_log)
+      || expr_contains_head(&in_log, "Derivative")
+    {
+      return unevaluated();
+    }
+    let powers = if is_constant_wrt(&in_log, LOG) {
+      vec![in_log]
+    } else {
+      match crate::evaluator::evaluate_expr_to_expr(&call(
+        "CoefficientList",
+        vec![in_log, id_expr(LOG)],
+      ))? {
+        Expr::List(ref powers)
+          if powers.iter().all(|p| is_constant_wrt(p, LOG)) =>
+        {
+          powers.to_vec()
+        }
+        _ => return unevaluated(),
       }
-      let power = match k {
-        0 => Expr::Integer(1),
-        1 => base.clone(),
-        _ => pow2(base.clone(), Expr::Integer(k as i128)),
-      };
-      let term =
-        crate::functions::math_ast::times_ast(&[rat_to_expr(coef), power])
-          .unwrap_or(Expr::Integer(0));
-      terms.push(term);
+    };
+    for (power, coefficient) in powers.into_iter().enumerate() {
+      if parts.len() <= power {
+        parts.resize(power + 1, vec![Expr::Integer(0); order + 1]);
+      }
+      parts[power][k] = coefficient;
     }
-    if terms.is_empty() {
-      return Expr::Integer(0);
+  }
+
+  let mut terms = Vec::new();
+  for (power, part) in parts.iter().enumerate() {
+    if part
+      .iter()
+      .all(crate::functions::series_structural::is_zero)
+    {
+      continue;
     }
-    let sum =
-      crate::functions::math_ast::plus_ast(&terms).unwrap_or(Expr::Integer(0));
-    crate::evaluator::evaluate_expr_to_expr(&sum).unwrap_or(sum)
-  };
-
-  let p_expr = build_poly(&p);
-  let q_expr = build_poly(&q_full);
-
-  // Result P/Q. Building Times[P, Power[Q, -1]] keeps the displayed form as a
-  // ratio of the two polynomials (Woxi does not auto-combine it).
-  let result = div2(p_expr, q_expr);
-  crate::evaluator::evaluate_expr_to_expr(&result).or_else(|_| unevaluated())
+    let Some(quotient) = pade_quotient(part, m as usize, n as usize, &base)
+    else {
+      return unevaluated();
+    };
+    terms.push(match power {
+      0 => quotient,
+      _ => times2(
+        quotient,
+        pow2(logarithm.clone(), Expr::Integer(power as i128)),
+      ),
+    });
+  }
+  match terms.len() {
+    1 if parts.len() == 1 => Ok(terms.remove(0)),
+    _ => crate::evaluator::evaluate_expr_to_expr(&plus(terms)),
+  }
 }
 
 /// Truncated product of two rational coefficient vectors (indexed by power),
@@ -24178,7 +24230,8 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // Fractional powers, poles and logarithms have no Taylor coefficients.
   use crate::functions::series_structural::{
-    has_fractional_power, is_no_expansion, structural_series,
+    has_bessel_logarithm, has_fractional_power, is_no_expansion,
+    structural_series,
   };
   // (The expansion at infinity in terms of `1/x` runs through here too.)
   let inner = matches!(args.get(1), Some(Expr::List(spec))
@@ -24198,6 +24251,7 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if matches!(spec.as_slice(), [Expr::Identifier(var), center, _]
     if is_infinity(center)
       || is_negative_infinity(center)
+      || has_bessel_logarithm(&args[0], var, center)
       || (has_fractional_power(&args[0], var)
         && !crate::functions::math_ast::expr_contains_head(
           &args[0], "BesselJ",
