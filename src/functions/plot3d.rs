@@ -14957,9 +14957,8 @@ fn default_boundary_primitives(options: &[Expr]) -> Option<Expr> {
     }
     _ => None,
   };
-  let Expr::List(method) =
-    options.iter().find_map(|o| value_of(o, "Method"))?
-  else {
+  let method = options.iter().find_map(|o| value_of(o, "Method"))?;
+  let Expr::List(method) = &method else {
     return None;
   };
   let pairs = method.iter().find_map(|m| value_of(m, DEFAULT_BOUNDARY))?;
