@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `LegendreQ[n, m, x]` evaluates at integer orders, where it used to be
+    `Indeterminate`: with an inexact argument to a number, for integer
+    degrees otherwise to the closed form. The function types 2 and 3
+    (`LegendreQ[n, m, 3, x]`, also of `LegendreP`) evaluate for inexact
+    arguments. (#4286)
 - `LegendreP[ν, m, x]` evaluates at positive integer orders `m` with a
     non-integer degree, where it used to be `Indeterminate`, at arbitrary
     precision, and at `x = ±1`. (#4297)

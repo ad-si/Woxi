@@ -1,5 +1,5 @@
 //! Special functions of complex parameters and argument at any precision:
-//! `Hypergeometric2F1` and `LegendreP`.
+//! `Hypergeometric2F1`, `LegendreP` and `LegendreQ`.
 //!
 //! Every value carries a bound on its absolute error ([`Approx`]), so the
 //! cancellation in a series or a connection formula is measured rather than
@@ -142,6 +142,11 @@ fn sin_pi(z: &Cbf, w: usize, cc: &mut Consts) -> Approx {
     .fract()
     .is_zero();
   Approx::rounded(if odd { negated(&s) } else { s }, w, 4)
+}
+
+/// `Cos[Pi z] = Sin[Pi (z + 1/2)]`.
+fn cos_pi(z: &Cbf, w: usize, cc: &mut Consts) -> Approx {
+  sin_pi(&z.add(&Cbf::from_f64((0.5, 0.0), w), w), w, cc)
 }
 
 /// `1/Gamma[z]`, which is entire: 0 at the poles of `Gamma`.
@@ -536,7 +541,7 @@ fn hypergeometric_2f1_cbf(
   })
 }
 
-// ─── LegendreP ────────────────────────────────────────────────────────
+// ─── LegendreP and LegendreQ ──────────────────────────────────────────
 
 /// The branch-cut conventions of `LegendreP[nu, mu, a, z]`: the prefactor
 /// is `((1 + z)/(1 - z))^(mu/2)` for the types 1 and 2 and
@@ -582,9 +587,69 @@ fn legendre_p(
   Some(value.mul(&legendre_prefactor(mu, kind, z, w, cc), w))
 }
 
-/// `LegendreP` with the arguments
+/// `LegendreQ[nu, mu, kind, z]` from
+/// `Pi/(2 Sin[mu Pi]) (Cos[mu Pi] P[nu, mu, z] -
+///   Gamma[nu + mu + 1]/Gamma[nu - mu + 1] P[nu, -mu, z])`,
+/// for type 3 with `E^(I mu Pi)` in front and without the cosine
+/// (DLMF 14.9.2, 14.3.10). The formula is 0/0 at integer orders. Without an
+/// order, a degree that is no integer has
+/// `Pi/(2 Sin[nu Pi]) (Cos[nu Pi] P[nu, z] - P[nu, -z])` instead.
+fn legendre_q(
+  nu: &Cbf,
+  mu: &Cbf,
+  kind: i64,
+  z: &Cbf,
+  w: usize,
+  cc: &mut Consts,
+) -> Option<Approx> {
+  let half_pi = halved(&Cbf::real(cc.pi(w, RM), w), w);
+  let half_pi = Approx::rounded(half_pi, w, 1);
+  if mu.is_zero() && kind != 3 && exact_integer(nu).is_none() {
+    let zero = Cbf::from_f64((0.0, 0.0), w);
+    let here = legendre_p(nu, &zero, kind, z, w, cc)?;
+    let there = legendre_p(nu, &zero, kind, &negated(z), w, cc)?;
+    return Some(
+      here
+        .mul(&cos_pi(nu, w, cc), w)
+        .sub(&there, w)
+        .mul(&half_pi, w)
+        .div(&sin_pi(nu, w, cc), w),
+    );
+  }
+  if exact_integer(mu).is_some() {
+    return removable(w, |shift, w| {
+      legendre_q(nu, &mu.add(shift, w), kind, z, w, cc)
+    });
+  }
+  let next = nu.add(&one(w), w);
+  let top = reciprocal_gamma(&next.add(mu, w), w, cc);
+  if top.v.is_zero() {
+    return None;
+  }
+  let ratio = reciprocal_gamma(&next.sub(mu, w), w, cc).div(&top, w);
+  let direct = legendre_p(nu, mu, kind, z, w, cc)?;
+  let reflected = legendre_p(nu, &negated(mu), kind, z, w, cc)?.mul(&ratio, w);
+  let combined = if kind == 3 {
+    let phase = cos_pi(mu, w, cc).add(
+      &sin_pi(mu, w, cc)
+        .mul(&Approx::rounded(Cbf::from_f64((0.0, 1.0), w), w, 0), w),
+      w,
+    );
+    direct.sub(&reflected, w).mul(&phase, w)
+  } else {
+    direct.mul(&cos_pi(mu, w, cc), w).sub(&reflected, w)
+  };
+  Some(combined.mul(&half_pi, w).div(&sin_pi(mu, w, cc), w))
+}
+
+/// `LegendreP` (`second` false) or `LegendreQ` with the arguments
 /// `[nu, z]`, `[nu, mu, z]` or `[nu, mu, kind, z]`.
-fn legendre_cbf(args: &[Cbf], bits: usize, cc: &mut Consts) -> Option<Cbf> {
+fn legendre_cbf(
+  second: bool,
+  args: &[Cbf],
+  bits: usize,
+  cc: &mut Consts,
+) -> Option<Cbf> {
   let zero = Cbf::from_f64((0.0, 0.0), bits);
   let (nu, mu, kind, z) = match args {
     [nu, z] => (nu, &zero, 1, z),
@@ -596,7 +661,8 @@ fn legendre_cbf(args: &[Cbf], bits: usize, cc: &mut Consts) -> Option<Cbf> {
   if !(1..=3).contains(&kind) || at(1) || at(-1) {
     return None;
   }
-  converge(bits, |w| legendre_p(nu, mu, kind, z, w, cc))
+  let function = if second { legendre_q } else { legendre_p };
+  converge(bits, |w| function(nu, mu, kind, z, w, cc))
 }
 
 // ─── Entry points ─────────────────────────────────────────────────────
@@ -616,7 +682,8 @@ pub(crate) fn special_function_cbf(
     ("Hypergeometric2F1Regularized", [a, b, c, z]) => {
       hypergeometric_2f1_cbf(true, a, b, c, z, bits, cc)
     }
-    ("LegendreP", _) => legendre_cbf(args, bits, cc),
+    ("LegendreP", _) => legendre_cbf(false, args, bits, cc),
+    ("LegendreQ", _) => legendre_cbf(true, args, bits, cc),
     ("ExpIntegralE", [nu, z]) => {
       super::integrals::exp_integral_e_complex(nu, z, bits, cc)
     }

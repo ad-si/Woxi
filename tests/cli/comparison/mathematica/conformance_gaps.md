@@ -15698,3 +15698,16 @@ Hypergeometric2F1[1000.5, -1000.2, 1.5, 0.9]     (-0.00023186931745133479…)
   Wolfram: -3.04160865651508964069998268490933967784`15.95*^461
   Woxi:    -0.0002318693174513348
 ```
+
+## Legendre functions: closed forms that Woxi leaves unevaluated
+
+Verified 2026-12-24. Inexact arguments evaluate in all of these cases.
+
+```text
+LegendreQ[-1, 2, x]                    (negative integer degrees)
+  Wolfram: (-1 - x^2)/(-1 + x^2)
+LegendreP[2, 1, 2, x]                  (types 2 and 3 with an order)
+  Wolfram: -3*Sqrt[1 - x]*x*Sqrt[1 + x]
+LegendreQ[2, 0, 3, x]
+  Wolfram: (-3*x)/2 + ((-1 + 3*x^2)*(-1/2*Log[-1 + x] + Log[1 + x]/2))/2
+```
