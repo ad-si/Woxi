@@ -27,6 +27,11 @@
     unevaluated.
 - A `ContourPlot` with a list of `ContourStyle`s keeps each contour's own
     style when merged by `Show`; every contour used to take the last style.
+- The directives of a single grid line apply on top of `GridLinesStyle` in
+    plots: `GridLines -> {{{2, Dashed}}, None}` with
+    `GridLinesStyle -> Black` draws a black dashed line, where the line's own
+    directive used to discard the common style. Dashed grid lines of
+    horizontal bar charts show as well.
 - `ContourLabels -> f` labels each contour with the primitive
     `f[x, y, level]` gives (e.g. a `Style`d `Text` with a `Background`),
     instead of a plain `Text` of the level.
