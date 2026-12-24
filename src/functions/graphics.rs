@@ -46939,8 +46939,10 @@ fn grid_svg_styled_internal_reporting(
     } else {
       pad_x / 2.0
     };
+    // A negative spacing overlaps neighboring columns, but never pushes
+    // the outer columns past the grid's own edges.
     let edge_gap =
-      |position: usize| spacing_at(position).unwrap_or(edge_default);
+      |position: usize| spacing_at(position).unwrap_or(edge_default).max(0.0);
     let mut left = Vec::with_capacity(num_cols);
     let mut right = Vec::with_capacity(num_cols);
     for j in 0..num_cols {
@@ -47172,6 +47174,13 @@ fn grid_svg_styled_internal_reporting(
       };
       let cols = span_width(row, j);
       if cols > 1 {
+        // A spanning cell sits between the outer pads of its run of
+        // columns: the left one of its first and the right one of its
+        // last column, not both pads of its first column.
+        let last = (j + cols).min(num_cols) - 1;
+        let w = w - col_pad(j)
+          + col_pad_left.get(j).copied().unwrap_or(pad_x / 2.0)
+          + col_pad_right.get(last).copied().unwrap_or(pad_x / 2.0);
         spans.push((j, cols, w));
       } else if w > col_widths[j] {
         col_widths[j] = w;
@@ -47470,7 +47479,10 @@ fn grid_svg_styled_internal_reporting(
       0.0
     }
   } else if num_rows > 1 && !is_table_form {
-    row_gap
+    // A negative `Spacings` pulls the rows over each other, but the
+    // margins above the first and below the last row stay non-negative:
+    // the grid never pushes its cells outside its own box.
+    row_gap.max(0.0)
   } else {
     0.0
   };
@@ -47730,7 +47742,10 @@ fn grid_svg_styled_internal_reporting(
       let last_row = (i + span_height(&rows, i, j)).min(num_rows) - 1;
       // A TableForm has no margin outside its first and last row, so a cell
       // is centered on its own rows rather than on the gaps around them.
-      let (cell_top, cell_bottom) = if is_table_form {
+      // Rows that a negative `Spacings` pulls over each other share their
+      // overlap, so a cell is centered on its own rows as well rather than
+      // on bands that the overlap has cut off on one side.
+      let (cell_top, cell_bottom) = if is_table_form || row_gap < 0.0 {
         (
           content_y_starts[i],
           content_y_starts[last_row] + row_heights[last_row],

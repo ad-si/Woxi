@@ -55008,6 +55008,52 @@ mod graphics_grid {
     }
   }
 
+  /// Regression: a negative `Spacings` of a `Grid` mixing pictures and
+  /// text pulled its outer margins negative as well, so a picture spanning
+  /// the first row (`SpanFromLeft`) was drawn partly above and left of the
+  /// grid, and the picture of the last row hung below it. The overlap only
+  /// applies between neighboring rows and columns; every cell stays inside
+  /// the grid, which is at least as wide as its spanning picture.
+  #[test]
+  fn grid_negative_spacing_keeps_cells_inside() {
+    let svg = export_svg(
+      "Grid[{{Graphics[Disk[], ImageSize -> {300, 100}], SpanFromLeft}, \
+       {Graphics[Disk[], ImageSize -> {120, 120}], \"label\"}}, \
+       Spacings -> -4]",
+    );
+    let (width, height) = picture_size(&svg);
+    let cells = layout_cells(&svg);
+    assert_eq!(cells.len(), 2, "{svg}");
+    assert!(width >= 300.0, "grid narrower than its span: {svg}");
+    for [x, y, w, h] in &cells {
+      assert!(*x >= 0.0 && *y >= 0.0, "cell above or left of grid: {svg}");
+      assert!(
+        x + w <= width + 0.5 && y + h <= height + 0.5,
+        "cell past the grid's edge: {svg}"
+      );
+    }
+    // The rows still overlap: the grid is shorter than its two pictures.
+    assert!(height < 220.0, "rows not pulled together: {svg}");
+  }
+
+  /// A cell spanning several columns is fitted between the outer gaps of
+  /// its first and last column, not both gaps of its first column: with
+  /// `Spacings -> {{0, 0, 2}, 0}` the grid leaves the two-em trailing gap
+  /// beside the picture instead of squeezing it to the left of the grid.
+  #[test]
+  fn grid_span_fits_between_outer_gaps() {
+    let svg = export_svg(
+      "Grid[{{Graphics[Disk[], ImageSize -> {300, 100}], SpanFromLeft}, \
+       {\"a\", \"b\"}}, Spacings -> {{0, 0, 2}, 0}]",
+    );
+    let (width, _) = picture_size(&svg);
+    let cells = layout_cells(&svg);
+    assert_eq!(cells.len(), 1, "{svg}");
+    let [x, _, w, _] = cells[0];
+    assert!(x >= 0.0, "span pushed left of the grid: {svg}");
+    assert!(width - (x + w) >= 16.0, "trailing gap lost: {svg}");
+  }
+
   /// However negative the spacing, the cells keep their order.
   #[test]
   fn graphics_row_extreme_negative_spacing_keeps_cell_order() {
