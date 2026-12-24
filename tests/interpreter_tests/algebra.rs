@@ -27455,6 +27455,35 @@ mod find_root_compiled_system {
        114119615, 126492200, 116445629, 161369703}"
     );
   }
+
+  // A small system of large equations (a cubic equation of state coupled
+  // with two vapor-pressure balances) takes its Jacobian from the compiled
+  // gradient: differentiating and simplifying it symbolically took most of
+  // a second per call, so a loop of solves took minutes.
+  #[test]
+  fn small_system_of_large_equations_in_a_loop() {
+    let setup = "ps1 = Exp[70 - 6000/t - 8.4 Log[t] + 6.6*^-6 t^2]; \
+       ps2 = Exp[78 - 6900/t - 9.4 Log[t] + 6.5*^-6 t^2]; \
+       aa = 0.1 + 0.01 y; bb = 0.02 + 0.001 y; \
+       ph1 = Exp[(z - 1) 0.9 - Log[z - bb] - 0.2 aa/bb Log[(z + bb)/z]]; \
+       ph2 = Exp[(z - 1) 1.1 - Log[z - bb] - 0.4 aa/bb Log[(z + bb)/z]]; \
+       eqs[x_] := {z^3 - z^2 + z (aa - bb - bb^2) - aa bb, \
+         ps1 x Exp[(300. - ps1)/t]/ph1 + ps2 (1 - x) Exp[(300. - ps2)/t]/ph2 - 300., \
+         y - ps1 x Exp[(300. - ps1)/t]/(300. ph1)}; \
+       sols = Table[FindRoot[eqs[x] == 0, {z, 0.8, 0.99}, {y, 0.1, 0.9}, \
+         {t, 380, 420}], {x, 0.1, 0.9, 0.1}];";
+    let result = woxi::interpret_with_stdout(&format!(
+      "{setup} {{Length[sols], Max[Table[Abs[eqs[0.1 k] /. sols[[k]]], {{k, 9}}]] < 10^-8, \
+       And @@ Table[0 < (y /. s) < 1 && 0.8 < (z /. s) < 1, {{s, sols}}]}}"
+    ))
+    .unwrap();
+    assert_eq!(result.result, "{9, True, True}");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    let timing =
+      interpret(&format!("{setup} First[AbsoluteTiming[{setup}]] < 5"))
+        .unwrap();
+    assert_eq!(timing, "True");
+  }
 }
 
 mod solve_symbolic_root_forms {

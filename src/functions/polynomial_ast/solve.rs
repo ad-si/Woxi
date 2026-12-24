@@ -19404,21 +19404,25 @@ fn find_root_multivariate(
   // then cost a pass over each equation, where the symbolic Jacobian of a
   // large stage-by-stage model took most of a minute to differentiate and
   // simplify, and every entry was re-evaluated as an expression.
-  // Only for larger systems: a small one keeps the expression evaluation,
-  // whose last digits agree with Wolfram's.
-  let compiled: Option<Vec<NumNode>> = if n >= 8 {
-    eqns
-      .iter()
-      .map(|f| compile_numeric(f, &vars).filter(|node| !node.has_fallback()))
-      .collect()
-  } else {
-    None
-  };
+  // The Jacobian comes from the compiled gradient for systems of every
+  // size: differentiating and simplifying even a three-equation
+  // phase-equilibrium model symbolically took most of a second per
+  // FindRoot call, so a loop of a hundred solves (one per mole fraction)
+  // took over a minute. The residuals of a small system are still
+  // evaluated as expressions (see `compiled_residuals`), whose last digits
+  // agree with Wolfram's; the Jacobian only steers the Newton steps and
+  // does not change the root they converge to.
+  let compiled: Option<Vec<NumNode>> = eqns
+    .iter()
+    .map(|f| compile_numeric(f, &vars).filter(|node| !node.has_fallback()))
+    .collect();
+  let compiled_residuals = n >= 8;
   let mut jac: Vec<Vec<Option<Expr>>> = Vec::with_capacity(n);
   for f in &eqns {
     if compiled.is_some() {
-      // Not used: the compiled gradient stands for every entry.
-      jac.push(vec![Some(Expr::Integer(0)); n]);
+      // The compiled gradient stands for every entry; where it comes out
+      // non-finite, a central difference does.
+      jac.push(vec![None; n]);
       continue;
     }
     let mut row = Vec::with_capacity(n);
@@ -19449,9 +19453,10 @@ fn find_root_multivariate(
   // then cheaply rank-1 updated from the step already taken, so each
   // further iteration costs exactly the `n` evaluations needed for the
   // residual itself.
-  let needs_finite_diff = jac
-    .iter()
-    .any(|row| row.iter().any(std::option::Option::is_none));
+  let needs_finite_diff = compiled.is_none()
+    && jac
+      .iter()
+      .any(|row| row.iter().any(std::option::Option::is_none));
   let tol = 1e-13;
 
   // The point with the smallest residual seen so far, and that residual.
@@ -19654,7 +19659,7 @@ fn find_root_multivariate(
     // above already avoids by updating `best_x` right after each step.
     let eval_residual =
       |x: &[f64]| -> Result<(Vec<f64>, f64), InterpreterError> {
-        if let Some(nodes) = &compiled {
+        if let Some(nodes) = compiled.as_ref().filter(|_| compiled_residuals) {
           let fv: Vec<f64> = nodes.iter().map(|node| node.eval(x)).collect();
           if fv.iter().all(|v| v.is_finite()) {
             let resid = fv.iter().fold(0.0f64, |a, &b| a.max(b.abs()));
