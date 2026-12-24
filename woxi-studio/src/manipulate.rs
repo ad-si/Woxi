@@ -3676,7 +3676,7 @@ impl ManipulateState {
   /// Wolfram's `Block` rejects a spec that names the same local twice
   /// (`Block::dup`) — so an un-deduplicated list there silently drops the
   /// action instead of running it.
-  fn bindings(&self) -> Vec<(String, String)> {
+  pub fn bindings(&self) -> Vec<(String, String)> {
     let push_or_update = |b: &mut Vec<(String, String)>,
                           name: String,
                           code: String| {

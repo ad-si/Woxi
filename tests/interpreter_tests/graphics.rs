@@ -13176,11 +13176,12 @@ mod plot3d {
     );
     assert_eq!(apart, 24);
     assert_eq!(touching, 20);
-    // Translucent boxes keep every face.
+    // Translucent boxes keep the wall between them, drawn once: of its two
+    // coincident faces only the later one shows.
     let glass = polys(
       "Graphics3D[{Opacity[0.5], Cuboid[{0,0,0},{1,1,1}], Cuboid[{1,0,0},{2,1,1}]}]",
     );
-    assert_eq!(glass, 24);
+    assert_eq!(glass, 22);
   }
 
   /// `Glow[White]` makes a face plain white whatever its angle to the lamp.
