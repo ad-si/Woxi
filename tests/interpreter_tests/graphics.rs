@@ -25107,6 +25107,54 @@ mod plot3d {
       assert_ne!(fraction_rule_ys(&plain)[0], expected[0], "{plain}");
     }
 
+    // A fraction in running text is measured by its ink: its box ends at
+    // the top of the numerator's digits and at the baseline of a
+    // denominator without descenders. Regression: padded by the font's
+    // full line box, the fraction overflowed a 30-point bottom-aligned
+    // `Pane` and the top of its numerator was cut off.
+    #[test]
+    fn text_fraction_fits_a_pane_one_line_high() {
+      let svg = interpret(
+        r#"ExportString[Pane[Text[Style[Row[{"y = ", 3/2, "x"}], 20]],
+             {300, 30}, Alignment -> Bottom], "SVG"]"#,
+      )
+      .unwrap();
+      assert!(svg.contains("translate(0.0 0.0)"), "{svg}");
+      assert!(
+        !svg.contains("translate(0.0 -"),
+        "content shifted up: {svg}"
+      );
+      for frac in [
+        r#"TraditionalForm[13/3]"#,
+        r#"TraditionalForm[-13/3]"#,
+        r#"3/2"#,
+      ] {
+        let svg = interpret(&format!(
+          r#"ExportString[Text[Style[Row[{{"y = ", {frac}, "x"}}], 20]],
+               "SVG"]"#
+        ))
+        .unwrap();
+        let first = svg.lines().next().unwrap_or("");
+        let height: f64 = first
+          .split(" height=\"")
+          .nth(1)
+          .and_then(|r| r.split('"').next())
+          .and_then(|h| h.parse().ok())
+          .unwrap_or(f64::INFINITY);
+        assert!(height <= 31.0, "{frac}: {first}");
+      }
+      // A denominator with a descender keeps the room below its baseline.
+      let svg = interpret(
+        r#"ExportString[Text[Style[Row[{"y = ", 3/y, "x"}], 20]], "SVG"]"#,
+      )
+      .unwrap();
+      assert!(
+        svg.lines().next().unwrap().contains("height=\"34\""),
+        "{}",
+        svg.lines().next().unwrap()
+      );
+    }
+
     // A `"Text"` style sets its content as running text too.
     #[test]
     fn text_style_sets_fractions_as_running_text() {
