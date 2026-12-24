@@ -12075,3 +12075,385 @@ mod issue_4295_bessel_complex_order {
     ]);
   }
 }
+
+/// Only `Cos[k Sin[x]]` over exactly `{0, Pi}` was recognized, and without
+/// the condition on `k`.
+mod issue_4289_bessel_angle_integrals {
+  use super::*;
+
+  #[test]
+  fn cosine_of_a_wave() {
+    same(&[
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi},Assumptions->k<0]",
+        "Pi*BesselJ[0, k]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi},Assumptions->Element[k,Reals]]",
+        "Pi*BesselJ[0, Abs[k]]",
+      ),
+      (
+        "Integrate[Cos[k Sin[p]],{p,0,Pi},Assumptions->k>0]",
+        "Pi*BesselJ[0, k]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi},GenerateConditions->False]",
+        "Pi*BesselJ[0, k]",
+      ),
+      ("Integrate[Cos[-2 Cos[p]],{p,0,Pi}]", "Pi*BesselJ[0, 2]"),
+      ("Integrate[Cos[Cos[p]],{p,0,Pi}]", "Pi*BesselJ[0, 1]"),
+      ("Integrate[Cos[Sin[p]/3],{p,0,Pi}]", "Pi*BesselJ[0, 1/3]"),
+      (
+        "Integrate[Cos[2 I Cos[p]],{p,0,Pi}]",
+        "Integrate[Cosh[2*Cos[p]], {p, 0, Pi}]",
+      ),
+      (
+        "Integrate[Cos[(1+I) Cos[p]],{p,0,Pi}]",
+        "Pi*BesselJ[0, 1 + I]",
+      ),
+      (
+        "Integrate[Cos[a b Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, a*b], Element[a*b, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k^2 Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, k^2], Element[k^2, Reals]]",
+      ),
+      (
+        "Integrate[Cos[2 k Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, 2*Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[-k Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]/2],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[k]/2], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[(a+b) Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[a + b]], Im[a] + Im[b] == 0]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi/2}]",
+        "ConditionalExpression[(Pi*BesselJ[0, Abs[k]])/2, Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Sin[p]],{p,0,Pi/2}]",
+        "ConditionalExpression[(Pi*BesselJ[0, Abs[k]])/2, Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[2 Cos[p]],{p,0,3Pi/2}]",
+        "(3*Pi*BesselJ[0, 2])/2",
+      ),
+      ("Integrate[Cos[2 Cos[p]],{p,0,4Pi}]", "4*Pi*BesselJ[0, 2]"),
+      ("Integrate[Cos[2 Cos[p]],{p,Pi,0}]", "-(Pi*BesselJ[0, 2])"),
+      (
+        "Integrate[Cos[2 Cos[p]],{p,-Pi/2,Pi/2}]",
+        "Pi*BesselJ[0, 2]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]]/Pi,{p,0,Pi}]",
+        "ConditionalExpression[BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi},Assumptions->k>0]/Pi",
+        "BesselJ[0, k]",
+      ),
+      (
+        "Integrate[Cos[2 a b Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, 2*a*b], Element[a*b, Reals]]",
+      ),
+      (
+        "Integrate[Cos[-a b Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, a*b], Element[a*b, Reals]]",
+      ),
+      (
+        "Integrate[Cos[Pi k Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Pi*Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]/a],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, k/a], Element[k/a, Reals]]",
+      ),
+      (
+        "Integrate[Cos[a b Cos[p]],{p,0,Pi},Assumptions->a>0&&b>0]",
+        "Pi*BesselJ[0, a*b]",
+      ),
+      (
+        "Integrate[Cos[(2 a+1) Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[1 + 2*a]], Element[a, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi},Assumptions->k>2]",
+        "Pi*BesselJ[0, k]",
+      ),
+      ("Integrate[Cos[2 Cos[2 p]],{p,0,Pi}]", "Pi*BesselJ[0, 2]"),
+      (
+        "Integrate[Cos[k Cos[3 p]],{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      ("Integrate[Cos[2 Cos[p/2]],{p,0,Pi}]", "Pi*BesselJ[0, 2]"),
+      ("Integrate[Cos[2 Cos[p+1]],{p,0,2Pi}]", "2*Pi*BesselJ[0, 2]"),
+      (
+        "Integrate[Cos[(a+2b) Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[a + 2*b]], Im[a] == -2*Im[b]]",
+      ),
+      (
+        "Integrate[Cos[(a-b) Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[a - b]], Im[a] == Im[b]]",
+      ),
+      (
+        "Integrate[Cos[k^2 Cos[p]],{p,0,Pi},Assumptions->Element[k,Reals]]",
+        "Pi*BesselJ[0, k^2]",
+      ),
+      (
+        "Integrate[Cos[a b Cos[p]],{p,0,Pi},Assumptions->a>0]",
+        "ConditionalExpression[Pi*BesselJ[0, a*Abs[b]], Element[b, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi},Assumptions->k>0]",
+        "Pi*BesselJ[0, k]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      ("Integrate[Cos[2 Cos[p]],{p,0,Pi}]", "Pi*BesselJ[0, 2]"),
+      ("Integrate[Cos[2 Cos[p]],{p,0,2Pi}]", "2*Pi*BesselJ[0, 2]"),
+      (
+        "Integrate[Cos[2 Cos[p]],{p,0,Pi/2}]",
+        "(Pi*BesselJ[0, 2])/2",
+      ),
+      (
+        "Integrate[Cos[2 Cos[p]],{p,Pi/2,Pi}]",
+        "(Pi*BesselJ[0, 2])/2",
+      ),
+      (
+        "Integrate[Cos[k Sin[p]],{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      ("Integrate[Cos[2 Sin[p]],{p,0,2Pi}]", "2*Pi*BesselJ[0, 2]"),
+      (
+        "Integrate[Cos[2 Sin[p]],{p,0,Pi/2}]",
+        "(Pi*BesselJ[0, 2])/2",
+      ),
+      (
+        "Integrate[Cos[k Sin[q]],{q,-Pi/2,Pi/2}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Sin[p]],{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]],{p,-Pi,Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn sine_of_a_wave() {
+    same(&[
+      ("Integrate[Sin[2 Sin[p]],{p,0,Pi}]", "Pi*StruveH[0, 2]"),
+      (
+        "Integrate[Sin[k Sin[p]],{p,0,Pi/2}]",
+        "(Pi*StruveH[0, k])/2",
+      ),
+      (
+        "Integrate[Sin[k Cos[p]],{p,0,Pi/2}]",
+        "(Pi*StruveH[0, k])/2",
+      ),
+      ("Integrate[Sin[2 Sin[p]],{p,0,2Pi}]", "0"),
+      ("Integrate[Sin[2 Sin[p]],{p,-Pi,Pi}]", "0"),
+      ("Integrate[Sin[2 Sin[p]],{p,Pi,2Pi}]", "-(Pi*StruveH[0, 2])"),
+      (
+        "Integrate[Sin[2 Cos[p]],{p,-Pi/2,Pi/2}]",
+        "Pi*StruveH[0, 2]",
+      ),
+      (
+        "Integrate[Sin[2 Sin[p]],{p,0,3Pi/2}]",
+        "(Pi*StruveH[0, 2])/2",
+      ),
+      (
+        "Integrate[Sin[(1+I) Sin[p]],{p,0,Pi}]",
+        "Pi*StruveH[0, 1 + I]",
+      ),
+      ("Integrate[Sin[2 k Sin[p]],{p,0,Pi}]", "Pi*StruveH[0, 2*k]"),
+      (
+        "Integrate[Sin[k Sin[p]],{p,0,Pi},Assumptions->k<0]",
+        "Pi*StruveH[0, k]",
+      ),
+      ("Integrate[Sin[k Sin[p]],{p,0,Pi}]", "Pi*StruveH[0, k]"),
+      ("Integrate[Sin[k Cos[p]],{p,0,Pi}]", "0"),
+      ("Integrate[Sin[k Cos[p]],{p,0,2Pi}]", "0"),
+      (
+        "Integrate[Sin[2 Cos[p]],{p,0,Pi/2}]",
+        "(Pi*StruveH[0, 2])/2",
+      ),
+      (
+        "Integrate[Sin[2 Sin[p]],{p,0,Pi/2}]",
+        "(Pi*StruveH[0, 2])/2",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn exponential_of_a_wave() {
+    same(&[
+      ("Integrate[E^(2 Cos[p]),{p,0,Pi}]", "Pi*BesselI[0, 2]"),
+      ("Integrate[E^Cos[p],{p,0,Pi}]", "Pi*BesselI[0, 1]"),
+      ("Integrate[E^Cos[p],{p,0,2Pi}]", "2*Pi*BesselI[0, 1]"),
+      ("Integrate[E^(-k Cos[p]),{p,0,Pi}]", "Pi*BesselI[0, k]"),
+      ("Integrate[E^(-2 Cos[p]),{p,0,2Pi}]", "2*Pi*BesselI[0, 2]"),
+      (
+        "Integrate[E^(k Cos[p]),{p,0,Pi/2}]",
+        "(Pi*(BesselI[0, k] + StruveL[0, k]))/2",
+      ),
+      (
+        "Integrate[E^(2 Cos[p]),{p,0,Pi/2}]",
+        "(Pi*(BesselI[0, 2] + StruveL[0, 2]))/2",
+      ),
+      (
+        "Integrate[E^(k Sin[p]),{p,0,Pi}]",
+        "Pi*(BesselI[0, k] + StruveL[0, k])",
+      ),
+      (
+        "Integrate[E^(2 Sin[p]),{p,0,Pi}]",
+        "Pi*(BesselI[0, 2] + StruveL[0, 2])",
+      ),
+      (
+        "Integrate[E^(I k Sin[p]),{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[E^(-I k Cos[p]),{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      ("Integrate[E^(2 I Cos[p]),{p,0,2Pi}]", "2*Pi*BesselJ[0, 2]"),
+      ("Integrate[E^(I Cos[p]),{p,0,2Pi}]", "2*Pi*BesselJ[0, 1]"),
+      (
+        "Integrate[E^(I k Cos[p]),{p,0,2Pi},Assumptions->k>0]",
+        "2*Pi*BesselJ[0, k]",
+      ),
+      ("Integrate[E^(k Cos[p]),{p,-Pi,Pi}]", "2*Pi*BesselI[0, k]"),
+      (
+        "Integrate[E^(k Sin[p]),{p,0,3Pi/2}]",
+        "(Pi*(3*BesselI[0, k] + StruveL[0, k]))/2",
+      ),
+      (
+        "Integrate[E^(2 Sin[p]),{p,0,3Pi/2}]",
+        "(Pi*(3*BesselI[0, 2] + StruveL[0, 2]))/2",
+      ),
+      (
+        "Integrate[E^(-k Cos[p]),{p,0,Pi/2}]",
+        "(Pi*(BesselI[0, k] - StruveL[0, k]))/2",
+      ),
+      (
+        "Integrate[E^(k Sin[p]),{p,Pi,2Pi}]",
+        "Pi*(BesselI[0, k] - StruveL[0, k])",
+      ),
+      (
+        "Integrate[E^(I k Cos[p]),{p,0,Pi/2}]",
+        "ConditionalExpression[(Pi*(BesselJ[0, k] + I*StruveH[0, k]))/2, Element[k, Reals]]",
+      ),
+      (
+        "Integrate[E^(2 I Cos[p]),{p,0,Pi/2}]",
+        "(Pi*(BesselJ[0, 2] + I*StruveH[0, 2]))/2",
+      ),
+      (
+        "Integrate[E^(I k Sin[p]),{p,0,Pi}]",
+        "ConditionalExpression[Pi*(BesselJ[0, k] + I*StruveH[0, k]), Element[k, Reals]]",
+      ),
+      (
+        "Integrate[E^((a+I b) Cos[p]),{p,0,Pi}]",
+        "Integrate[E^((a + I*b)*Cos[p]), {p, 0, Pi}]",
+      ),
+      (
+        "Integrate[E^(k Cos[p]),{p,0,Pi},GenerateConditions->False]",
+        "Pi*BesselI[0, k]",
+      ),
+      (
+        "Integrate[E^(I a b Cos[p]),{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, a*b], Element[a*b, Reals]]",
+      ),
+      ("Integrate[E^(2 k Cos[p]),{p,0,Pi}]", "Pi*BesselI[0, 2*k]"),
+      ("Integrate[E^(a b Cos[p]),{p,0,Pi}]", "Pi*BesselI[0, a*b]"),
+      (
+        "Integrate[E^((a+b) Cos[p]),{p,0,Pi}]",
+        "Pi*BesselI[0, a + b]",
+      ),
+      (
+        "Integrate[E^(I k Cos[p]),{p,0,2Pi}]",
+        "ConditionalExpression[2*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[E^(I k Cos[p]),{p,0,Pi}]",
+        "ConditionalExpression[Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      ("Integrate[E^(k Cos[p]),{p,0,Pi}]", "Pi*BesselI[0, k]"),
+      ("Integrate[E^(k Cos[p]),{p,0,2Pi}]", "2*Pi*BesselI[0, k]"),
+      ("Integrate[E^(k Sin[p]),{p,0,2Pi}]", "2*Pi*BesselI[0, k]"),
+    ]);
+  }
+
+  #[test]
+  fn products_and_nested_integrals() {
+    same(&[
+      (
+        "Integrate[a Cos[k Cos[p]],{p,0,Pi}]",
+        "ConditionalExpression[a*Pi*BesselJ[0, Abs[k]], Element[k, Reals]]",
+      ),
+      (
+        "Integrate[Cosh[2 Cos[p]],{p,0,Pi}]",
+        "Integrate[Cosh[2*Cos[p]], {p, 0, Pi}]",
+      ),
+      (
+        "Integrate[r Cos[r Cos[p]],{r,0,1},{p,0,2Pi}]",
+        "2*Pi*BesselJ[1, 1]",
+      ),
+      ("Integrate[3 Cos[2 Cos[p]],{p,0,Pi}]", "3*Pi*BesselJ[0, 2]"),
+    ]);
+  }
+
+  // The closed forms agree with numerical integration.
+  #[test]
+  fn numeric_values() {
+    relatively_close(&[
+      (
+        "Integrate[Cos[2. Cos[p]], {p, 0, Pi}]",
+        "0.7033736269566009",
+      ),
+      ("Integrate[Sin[2. Sin[p]], {p, 0, Pi}]", "2.48455635164111"),
+      (
+        "N[Integrate[E^(2 Sin[p]), {p, 0, 3 Pi/2}]]",
+        "NIntegrate[E^(2 Sin[p]), {p, 0, 3 Pi/2}]",
+      ),
+      (
+        "N[Integrate[Cos[2 Cos[p]], {p, Pi/4, 5 Pi/4}]]",
+        "0.7033736269566009",
+      ),
+    ]);
+  }
+
+  // Part of a quarter period has no closed form.
+  #[test]
+  fn other_ranges_stay() {
+    same(&[
+      (
+        "Integrate[Sin[k Cos[p]], {p, Pi/4, 5 Pi/4}]",
+        "Integrate[Sin[k*Cos[p]], {p, Pi/4, (5*Pi)/4}]",
+      ),
+      (
+        "Integrate[Cos[k Cos[p]], {p, 0, Pi/4}]",
+        "Integrate[Cos[k*Cos[p]], {p, 0, Pi/4}]",
+      ),
+    ]);
+  }
+}
