@@ -20159,7 +20159,8 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
       Some(vec![plain(&text)])
     }
     Expr::String(s) => {
-      let s = strip_precision_marker(s);
+      let shown = strip_precision_marker(s);
+      let s: &str = &shown;
       let unquoted =
         s.strip_prefix('"').and_then(|rest| rest.strip_suffix('"'));
       Some(match unquoted {
@@ -27606,7 +27607,8 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
     }
     // A string box is stored as its quoted source but drawn without quotes.
     Expr::String(s) => {
-      let s = strip_precision_marker(s);
+      let shown = strip_precision_marker(s);
+      let s: &str = &shown;
       let unquoted = s
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
@@ -27622,7 +27624,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       }
     }
     Expr::Identifier(s) => {
-      BoxLayout::text(strip_precision_marker(s), font_size)
+      BoxLayout::text(&strip_precision_marker(s), font_size)
     }
     Expr::Integer(n) => {
       BoxLayout::text(&group_digits_str(&n.to_string()), font_size)
@@ -32705,10 +32707,6 @@ fn is_typeset_box_head(name: &str) -> bool {
   )
 }
 
-/// A box atom holding a machine-precision real carries the `` ` `` precision
-/// marker — `ToBoxes[1.5]` is the box string ``"1.5`"``. The marker is
-/// notation, not a glyph: the FrontEnd never draws it, so strip it before
-/// the number reaches a picture.
 /// The display text (`2.5×10⁷`) of a number token written in scientific
 /// input notation (`2.5\`*^7`, `-1.*^-12`); `None` for any other string.
 fn scientific_number_token_text(s: &str) -> Option<String> {
@@ -32727,17 +32725,27 @@ fn scientific_number_token_text(s: &str) -> Option<String> {
   })
 }
 
-fn strip_precision_marker(s: &str) -> &str {
-  match s.strip_suffix('`') {
-    Some(head)
-      if !head.is_empty()
-        && head
-          .chars()
-          .all(|c| c.is_ascii_digit() || c == '.' || c == '-') =>
-    {
-      head
-    }
-    _ => s,
+/// A box atom holding a real carries its precision marker — `ToBoxes[1.5]`
+/// is the box string ``"1.5`"`` and an arbitrary-precision real's is
+/// ``"1.50`3."``. The marker is notation, not a glyph: the FrontEnd never
+/// draws it, and it shows the number at its display precision, a machine
+/// real at 6 significant digits (`198.341` for ``198.34112531005047` ``).
+fn strip_precision_marker(s: &str) -> std::borrow::Cow<'_, str> {
+  use std::borrow::Cow;
+  let (sign, magnitude) = match s.strip_prefix('-') {
+    Some(rest) => ("-", rest),
+    None => ("", s),
+  };
+  let is_number_token = magnitude.contains('`')
+    && magnitude
+      .chars()
+      .all(|c| c.is_ascii_digit() || c == '.' || c == '`');
+  match is_number_token
+    .then(|| crate::precision_number_display(magnitude))
+    .flatten()
+  {
+    Some(display) => Cow::Owned(format!("{sign}{display}")),
+    None => Cow::Borrowed(s),
   }
 }
 
@@ -33018,7 +33026,8 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
     // A string box is stored as its quoted source (`"\"A\""`) but is drawn
     // without the quotes, as the front end does.
     Expr::String(s) => {
-      let s = strip_precision_marker(s);
+      let shown = strip_precision_marker(s);
+      let s: &str = &shown;
       let unquoted = s
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
@@ -33050,7 +33059,7 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       svg_escape(unquoted)
     }
     // Identifiers can appear for fallback cases
-    Expr::Identifier(s) => svg_escape(strip_precision_marker(s)),
+    Expr::Identifier(s) => svg_escape(&strip_precision_marker(s)),
     Expr::Integer(n) => group_digits_svg(&n.to_string()),
     Expr::BigInteger(n) => group_digits_svg(&n.to_string()),
 
@@ -36723,7 +36732,7 @@ fn box_expr_to_plain_in(e: &Expr, spaced: bool) -> String {
       s[1..s.len() - 1].to_string()
     }
     Expr::String(s) | Expr::Identifier(s) => {
-      strip_precision_marker(s).to_string()
+      strip_precision_marker(s).into_owned()
     }
     Expr::Integer(n) => n.to_string(),
     Expr::BigInteger(n) => n.to_string(),
