@@ -2022,6 +2022,17 @@ pub fn date_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("DatePlus", args));
   }
 
+  if is_uninterpretable_date_spec(&date_arg)
+    || matches!(&date_arg, Expr::Association(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DatePlus::date: Expression ",
+      &date_arg,
+      " cannot be interpreted as a date specification.",
+    ));
+    return Ok(unevaluated("DatePlus", args));
+  }
+
   // A date string comes back as a date string, in DateString's form:
   // DatePlus["Jan 1 2012", 3] is "Wed 4 Jan 2012 00:00:00".
   if let Expr::String(text) = &date_arg
@@ -4035,6 +4046,18 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let date_arg = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
   let n_arg = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
 
+  let days = match &n_arg {
+    Expr::Integer(n) => Some(*n as i64),
+    _ => None,
+  };
+  let refuse_days = || {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DayPlus::nint: Invalid day increment specification ",
+      &n_arg,
+      "; value must be an integer.",
+    ));
+  };
+
   // A date needs at least a year; an empty specification has none, and
   // indexing it used to abort the whole evaluation. A date object Woxi
   // cannot read is left alone rather than reported.
@@ -4055,6 +4078,9 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         " cannot be interpreted as a date specification.".to_string(),
       ),
     ]));
+    if days.is_none() {
+      refuse_days();
+    }
     return Ok(unevaluated("DayPlus", args));
   }
 
@@ -4070,17 +4096,9 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     1
   };
 
-  let n = match &n_arg {
-    Expr::Integer(n) => *n as i64,
-    Expr::Real(f) => *f as i64,
-    other => {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "DayPlus::nint: Invalid day increment specification ",
-        other,
-        "; value must be an integer.",
-      ));
-      return Ok(unevaluated("DayPlus", args));
-    }
+  let Some(n) = days else {
+    refuse_days();
+    return Ok(unevaluated("DayPlus", args));
   };
 
   // Check for "BusinessDay" mode

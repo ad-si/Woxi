@@ -2029,7 +2029,7 @@ pub fn quantity_magnitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       // A number (a numeric constant or a complex one included) is a
       // dimensionless quantity: its magnitude is itself.
-      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+      if is_dimensionless_number(&args[0]) {
         return Ok(args[0].clone());
       }
       Ok(unevaluated("QuantityMagnitude", args))
@@ -2080,6 +2080,16 @@ fn unit_idents_to_strings(unit: &Expr) -> Expr {
   }
 }
 
+/// A number or an infinity.
+fn is_dimensionless_number(e: &Expr) -> bool {
+  crate::functions::predicate_ast::is_numeric_q(e)
+    || crate::functions::math_ast::contains_infinity(e)
+      && matches!(
+        crate::syntax::expr_to_string(e).as_str(),
+        "Infinity" | "-Infinity" | "ComplexInfinity"
+      )
+}
+
 pub fn quantity_unit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -2096,7 +2106,7 @@ pub fn quantity_unit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((_mag, unit)) = is_quantity(&args[0]) {
     Ok(unit_idents_to_strings(unit))
-  } else if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+  } else if is_dimensionless_number(&args[0]) {
     // A number is a dimensionless quantity.
     Ok(Expr::String("DimensionlessUnit".to_string()))
   } else {

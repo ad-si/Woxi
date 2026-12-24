@@ -1025,7 +1025,7 @@ pub fn dispatch_polynomial_functions(
     return Some(result);
   }
   match name {
-    "HornerForm" if args.len() == 1 || args.len() == 2 => {
+    "HornerForm" if (1..=3).contains(&args.len()) => {
       return Some(crate::functions::polynomial_ast::horner_form_ast(args));
     }
     "Distribute" if !args.is_empty() && args.len() <= 5 => {

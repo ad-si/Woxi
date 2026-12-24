@@ -872,7 +872,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Level" => Some((2, 3)),
     "LeviCivitaTensor" => Some((1, 2)),
     "HodgeDual" => Some((1, 3)),
-    "SymmetrizedArrayRules" => Some((1, 1)),
+    "SymmetrizedArrayRules" => Some((1, 2)),
     "Likelihood" => Some((2, 2)),
     "LinearModelFit" => Some((1, 3)),
     "LinearProgramming" => Some((3, 5)),
@@ -2845,10 +2845,11 @@ pub fn check_arg_count(
   }
   // `DSolve[eqns]` reads its unknowns from the equations, yet two
   // arguments are one too few for the `DSolve[eqns, u, x]` form.
-  if name == "DSolve" && args.len() == 2 {
-    crate::emit_message(
-      "DSolve::argm: DSolve called with 2 arguments; 3 or more arguments are expected.",
-    );
+  if name == "DSolve" && matches!(args.len(), 0 | 2) {
+    crate::emit_message(&format!(
+      "DSolve::argm: DSolve called with {} arguments; 3 or more arguments are expected.",
+      args.len()
+    ));
     return Some(Ok(unevaluated(name, args)));
   }
   // A few functions take only some counts within their range.
@@ -3998,7 +3999,7 @@ pub fn check_argument_kind(
       (!ok).then(|| a.clone())
     }
     "SubsetCases" | "SubsetPosition" | "SubsetCount" | "SubsetReplace"
-      if args.len() >= 2 =>
+      if args.len() >= 2 && !is_list(&args[0]) =>
     {
       (!is_list(&args[0])).then(|| args[0].clone())
     }
@@ -5377,8 +5378,29 @@ pub fn check_argument_kind(
       (!matches!(
         a,
         Expr::List(_) | Expr::Identifier(_) | Expr::FunctionCall { .. }
-      ) || matches!(a, Expr::List(items) if items.len() == 1))
+      ) || matches!(a, Expr::List(items) if items.len() == 1)
+        || crate::functions::predicate_ast::is_numeric_q(a))
       .then(|| a.clone())
+    }
+    // A number or a string is no region.
+    "RegionMember" if args.len() == 2 => {
+      let a = &args[0];
+      (is_string(a) || crate::functions::predicate_ast::is_numeric_q(a))
+        .then(|| a.clone())
+    }
+    "RotationMatrix" if args.len() == 2 => {
+      let axis = &args[1];
+      let plane = matches!(axis, Expr::List(p)
+        if p.len() == 2 && p.iter().all(is_list));
+      (!plane && matches!(axis, Expr::List(v) if v.len() != 3))
+        .then(|| axis.clone())
+    }
+    "SubsetCount" if args.len() == 3 => {
+      let option = matches!(
+        &args[2],
+        Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
+      );
+      (!option).then(|| args[2].clone())
     }
     // The orientation comes first, then the data: an atom is no dataset.
     "Dendrogram" if !args.is_empty() => {
@@ -5965,7 +5987,9 @@ pub fn check_argument_kind(
         " to {name} is expected to be a list, an association or a string."
       )),
     ],
-    "SubsetCases" | "SubsetPosition" | "SubsetCount" | "SubsetReplace" => {
+    "SubsetCases" | "SubsetPosition" | "SubsetCount" | "SubsetReplace"
+      if !is_list(&args[0]) =>
+    {
       vec![
         MessagePiece::Text(format!(
           "{name}::list: List expected at position 1 in "
@@ -6288,6 +6312,27 @@ pub fn check_argument_kind(
       ),
       MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
+    ],
+    "RegionMember" => vec![
+      MessagePiece::Text("RegionMember::reg: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a correctly specified region.".to_string()),
+    ],
+    "RotationMatrix" => vec![
+      MessagePiece::Text("RotationMatrix::v3d: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a vector of length 3.".to_string()),
+    ],
+    "SubsetCount" if is_list(&args[0]) => vec![
+      MessagePiece::Text(
+        "SubsetCount::nonopt: Options expected (instead of ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(") beyond position 2 in ".to_string()),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(
+        ". An option must be a rule or a list of rules.".to_string(),
+      ),
     ],
     "ConvexHullMesh" | "DelaunayMesh" => vec![
       MessagePiece::Text(format!("{name}::pts: ")),

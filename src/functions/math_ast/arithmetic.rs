@@ -8404,6 +8404,33 @@ fn negative_numeric_coefficient(e: &Expr) -> bool {
     && expr_to_coeff(coeffs[0]).is_some_and(|c| c.is_negative())
 }
 
+/// A product `c*rest` of a number `c` whose real part is less than 1 and a
+/// single other factor: `-2*x`, `0.5*x`, `x^2/2`, `I*x`, but not `b*x/2`.
+fn numeric_coefficient_below_one(e: &Expr) -> bool {
+  let (product, sign) = match e {
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => (operand.as_ref(), -1.0),
+    other => (other, 1.0),
+  };
+  let factors = crate::functions::collect_multiplicative_factors(product);
+  let is_number = |f: &Expr| {
+    expr_to_coeff(f).is_some()
+      || matches!(f, Expr::Real(_) | Expr::BigFloat(..))
+      || matches!(f, Expr::Constant(s) | Expr::Identifier(s) if s == "I")
+      || matches!(f, Expr::FunctionCall { name, .. } if name == "Complex")
+  };
+  let (numbers, rest): (Vec<Expr>, Vec<Expr>) =
+    factors.into_iter().partition(is_number);
+  let coefficient = match numbers.as_slice() {
+    [] => Some((1.0, 0.0)),
+    [number] => try_extract_complex_f64(number),
+    _ => try_extract_complex_f64(&times(numbers)),
+  };
+  rest.len() == 1 && coefficient.is_some_and(|(re, _)| sign * re < 1.0)
+}
+
 fn collect_multiplicative_factors_count(e: &Expr) -> usize {
   crate::functions::collect_multiplicative_factors(e)
     .iter()
@@ -8822,14 +8849,15 @@ fn order_factor_vs_additive(
   if ord < 0 {
     return Ordering::Greater;
   }
-  // A top term with a negative numeric coefficient decides by its own
+  // A top term with a numeric coefficient below 1 decides by its own
   // exponent, whatever the factor's: the sum leads when that is at most 1,
-  // the factor when it is larger — `(a - x)*Sqrt[x]`, `(a - x^(4/5))*x^3`,
+  // the factor when it is larger — `(a - x)*Sqrt[x]`, `(a + 0.5*x)*x`,
+  // `(a + I*x)*x`, `(a - x^(4/5))*x^3`,
   // `(a - Sqrt[x])*x^(1/3)`, but `x^3*(a - x^2)`, `x^(1/4)*(a - x^(5/4))`
   // (wolframscript-verified). A symbolic coefficient is another factor
   // (`Sqrt[x]*(a - b*x)`), handled below.
   if let (Some(_), Some(h)) = (fe, he)
-    && negative_numeric_coefficient(top)
+    && numeric_coefficient_below_one(top)
   {
     return if h <= 1.0 {
       Ordering::Greater
@@ -8837,20 +8865,20 @@ fn order_factor_vs_additive(
       Ordering::Less
     };
   }
-  if let (Some(f), Some(h)) = (fe, he)
-    && f < h
-  {
-    return Ordering::Less;
-  }
   // A top term under a root (exponent strictly between 0 and 1) puts the
   // sum first, whatever its coefficient: `(a + Sqrt[y])*y`,
-  // `(a + Sqrt[y])*Sqrt[y]`, `(a + b*y^(1/3))*Sqrt[y]` — but
+  // `(a + Sqrt[y])*y^(1/3)`, `(a + b*y^(1/3))*Sqrt[y]` — but
   // `y^2*(a + y)` (wolframscript-verified).
   if let (Some(_), Some(h)) = (fe, he)
     && h > 0.0
     && h < 1.0
   {
     return Ordering::Greater;
+  }
+  if let (Some(f), Some(h)) = (fe, he)
+    && f < h
+  {
+    return Ordering::Less;
   }
   // A sum topped by a reciprocal power of a positive power's base leads
   // it: `(a + b/k)*k`, `(a + (b*c)/Sqrt[k])*Sqrt[k]`, `(a + b/k)*Sqrt[k]`

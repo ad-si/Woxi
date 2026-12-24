@@ -4894,6 +4894,14 @@ fn evaluate_function_call_ast_inner(
       return Ok(unevaluated(name, args));
     }
     let with_singletons = args.len() == 2;
+    if !matches!(&args[0], Expr::List(_)) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "PermutationCycles::perm: ",
+        &args[0],
+        " is not a valid permutation.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
     // A list has to be a genuine permutation of 1..n; a repeat used to be
     // read as the identity.
     if matches!(&args[0], Expr::List(_))
@@ -11099,8 +11107,10 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return Ok(unevaluated(name, args));
   }
   if name == "IsomorphicGraphQ"
-    && let [Expr::FunctionCall { name: head, .. }] = args
-    && head != "Graph"
+    && let [only] = args
+    && !matches!(only, Expr::Identifier(_))
+    && !matches!(only, Expr::FunctionCall { name: head, .. }
+      if head == "Graph")
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "IsomorphicGraphQ::graph: A graph object is expected at position 1 in ",

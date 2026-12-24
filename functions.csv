@@ -1705,7 +1705,7 @@ MoonPhase,"Illuminated fraction of the Moon (Meeus ephemeris; ""Name"" gives the
 BubbleChart,"Creates a bubble chart from data",✅,pure,7.0,1679
 ContentSize,"Content size option",,unevaluated,7.0,1679
 HazardFunction,"Hazard function PDF/SurvivalFunction of a distribution",✅,pure,8.0,1679
-HornerForm,"Converts a polynomial to Horner (nested) form",✅,pure,6.0,1682
+HornerForm,"Nested (Horner) form of a polynomial, or of the numerator and denominator of a rational function",✅,pure,6.0,1682
 NExpectation,"Numerical expected value of a function of a random variable computed as N of Expectation",✅,pure,8.0,1682
 WordBoundary,"Represents a word boundary in string patterns (like regex \b)",✅,pure,5.1,1682
 Mouseover,"Mouseover display wrapper (stays symbolic)",✅,unevaluated,6.0,1683
@@ -2264,7 +2264,7 @@ DateHistogram,"Date visualization",🚫,None,10.2,2246
 DirectedGraph,"Directed version of a graph with each undirected edge as two arcs",✅,pure,8.0,2246
 BooleanRegion,"Region built by combining regions with a Boolean function",✅,pure,10.0,2251
 GraphUnion,"Union of the vertices and edges of graphs",✅,pure,8.0,2251
-PrimeOmega,"Count prime factors with multiplicity (Listable)",✅,pure,7.0,2251
+PrimeOmega,"Count prime factors with multiplicity, also of Gaussian integers (Listable)",✅,pure,7.0,2251
 SubValues,"Returns the sub values of a symbol",✅,pure,2.0,2251
 ToDiscreteTimeModel,"Sampled model of a continuous transfer function (bilinear or rectangular rules)",✅,pure,8.0,2251
 FileNameSetter,"UI file picker",🚫,None,6.0,2254
@@ -2288,7 +2288,7 @@ EffectiveInterest,"Effective annual rate from nominal rate compounded over a per
 FindHamiltonianCycle,"Find a Hamiltonian cycle in a graph returning it as a list of edges or an empty list when none exists",✅,pure,8.0,2276
 GumbelDistribution,"Gumbel minimum extreme value distribution",✅,pure,6.0,2276
 LimitsPositioning,"Typesetting option",🚫,None,3.0,2276
-PrimeNu,"Count distinct prime factors of an integer (Listable)",✅,pure,7.0,2276
+PrimeNu,"Count distinct prime factors of an integer or a Gaussian integer (Listable)",✅,pure,7.0,2276
 SyntaxForm,"Typesetting",🚫,None,3.0,2276
 ProbabilityScalePlot,"Plots data on a Normal or Weibull probability scale with a fitted reference line",✅,pure,8.0,2278
 VectorDensityPlot,"Creates a density plot of a vector field's magnitude with its arrows",✅,pure,7.0,2278
@@ -3975,7 +3975,7 @@ WindowStatusArea,"",🚫,,6.0,4027
 WinsorizedMean,"Mean after replacing the lowest and highest Floor[f n] values with the nearest retained value",✅,pure,11.1,4027
 AnglePath3D,"3D angle path from successive {roll pitch yaw} rotations with unit or {dist angles} steps (exact radicals for exact angles)",✅,pure,11.1,4052
 AudioPitchShift,"Shift audio pitch by a ratio or semitone quantity preserving duration",✅,pure,11.0,4052
-BaseEncode,"Base64-encode a ByteArray to a string",✅,pure,11.3,4052
+BaseEncode,"Encode a ByteArray as a Base64, Base16 or Base85ASCII string",✅,pure,11.3,4052
 ButtonMinHeight,"",🚫,,3.0,4052
 CanonicalWarpingDistance,"",,,11.0,4052
 ClassPriors,"",🚫,,10.0,4052
@@ -4432,7 +4432,7 @@ PrecedesTilde,"Operator without built-in meaning displayed infix",✅,pure,3.0,4
 ProcessParameterAssumptions,"",,,9.0,4527
 RightCosetRepresentative,"",,,8.0,4527
 SemidefiniteOptimization,"",,,12.0,4527
-SyntaxLength,"",,,2.0,4527
+SyntaxLength,"Number of characters of a string that are correct syntax; two more than the string has when it is incomplete",✅,pure,2.0,4527
 SystemsConnectionsModel,"",,,12.0,4527
 WilksW,"",,,9.0,4527
 Antonyms,"",🚫,,12.0,4567
@@ -5037,7 +5037,7 @@ AtomCoordinates,"",,,12.0,5390
 AtomCount,"Number of atoms in a molecule",✅,pure,12.0,5390
 AuthenticationDialog,"",🚫,,11.3,5390
 AutocompletionFunction,"",🚫,,10.2,5390
-BaseDecode,"Base64-decode a string to a ByteArray",✅,pure,11.3,5390
+BaseDecode,"Decode a Base64, Base16 or Base85ASCII string to a ByteArray",✅,pure,11.3,5390
 BinomialPointProcess,"",🚫,,12.2,5390
 BlockchainContractValue,"",🚫,,12.0,5390
 BondList,"List of bonds in a molecule",✅,pure,12.0,5390

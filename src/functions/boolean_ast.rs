@@ -3738,16 +3738,28 @@ pub fn tautology_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let compiled = BoolNode::compile(expr, &var_list);
   let mut has_false = false;
-  for bits in 0..(1u64 << n) {
-    let values = |i: usize| (bits >> i) & 1 == 1;
+  // From all True on, the last variable changing fastest.
+  for bits in (0..(1u64 << n)).rev() {
+    let values = |i: usize| (bits >> (n - 1 - i)) & 1 == 1;
     match boolean_value_under(expr, compiled.as_ref(), &var_list, &values)? {
       Some(true) => {}
       Some(false) => has_false = true,
       None => {
         // A non-Boolean result means a free variable remained. With an explicit
-        // variable list this is the wolframscript `boolv` error → unevaluated;
-        // for the auto-detected form it cannot happen, but treat it as not-True.
+        // variable list this is an error; for the auto-detected form it
+        // cannot happen, but treat it as not-True.
         if explicit_vars {
+          use crate::syntax::MessagePiece;
+          let negated = call1("Not", expr.clone());
+          let assignment =
+            Expr::List((0..n).map(|i| bool_expr(values(i))).collect());
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            MessagePiece::Text("TautologyQ::boolv: ".to_string()),
+            MessagePiece::Expr(&negated),
+            MessagePiece::Text(" is not Boolean valued at ".to_string()),
+            MessagePiece::Expr(&assignment),
+            MessagePiece::Text(".".to_string()),
+          ]));
           return unevaluated();
         }
         has_false = true;

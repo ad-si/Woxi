@@ -123,7 +123,7 @@ pub fn nest_ast(
 
   let mut result = init.clone();
   for _ in 0..n {
-    result = apply_func_ast(func, &result)?;
+    result = crate::evaluator::apply_function_to_owned_arg(func, result)?;
     // Each value is read back by the next step, often several times over
     // (`{#[[1]] + 1, … #[[3]] …} &`): shared, its large parts are copied as
     // pointers and re-evaluated once, as for a stored variable.

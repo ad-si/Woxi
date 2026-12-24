@@ -2477,6 +2477,25 @@ fn covariance_two(xs: &[Expr], ys: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Covariance[list1, list2] - sample covariance of two equal-length lists.
 /// Covariance[matrix] - covariance matrix of the columns of an n×p matrix.
+/// Report two data sets that are not lists of the same length. (A
+/// distribution or a time series is a call and has rules of its own.)
+fn refuse_unpaired_data(name: &str, args: &[Expr]) -> bool {
+  let unpaired = match args {
+    [Expr::List(a), Expr::List(b)] => a.len() != b.len(),
+    [a, b] => ![a, b]
+      .iter()
+      .any(|e| matches!(e, Expr::FunctionCall { .. })),
+    _ => false,
+  };
+  if unpaired {
+    crate::emit_message(&format!(
+      "{name}::vctmat: The arguments to {name} are not a pair of vectors or a \
+       pair of matrices of equal length."
+    ));
+  }
+  unpaired
+}
+
 pub fn covariance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("Covariance", args));
 
@@ -2498,11 +2517,7 @@ pub fn covariance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ]));
       return unevaluated();
     }
-    [Expr::List(a), Expr::List(b)] if a.len() != b.len() => {
-      crate::emit_message(
-        "Covariance::vctmat: The arguments to Covariance are not a pair of \
-         vectors or a pair of matrices of equal length.",
-      );
+    [_, _] if refuse_unpaired_data("Covariance", args) => {
       return unevaluated();
     }
     _ => {}
@@ -3386,6 +3401,9 @@ pub fn correlation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return correlation_ast(&new_args);
   }
   let uneval = || Ok(unevaluated("Correlation", args));
+  if refuse_unpaired_data("Correlation", args) {
+    return uneval();
+  }
   // Single-argument form.
   if args.len() == 1 {
     if let Expr::List(items) = &args[0]

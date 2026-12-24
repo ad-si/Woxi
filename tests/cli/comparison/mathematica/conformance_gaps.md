@@ -15802,3 +15802,35 @@ ZTransform[n 2^n + 3, n, z]
   Wolfram: (2/(-2 + z)^2 + 3/(-1 + z))*z
   Woxi:    one fraction
 ```
+
+## Fractional order PolyLog, LerchPhi and Zeta at machine precision
+
+Verified 2026-12-24. WL's machine values are off from about the 10th digit;
+Woxi's agree with WL's own 20-digit arithmetic and are kept.
+
+```text
+PolyLog[2.5, 0.999]
+  Wolfram: 1.3389476333463128 (exact: 1.33894763328024948…)
+  Woxi:    1.3389476332802495
+PolyLog[2.5, -3]
+  Wolfram: -2.1627007121473225 - 1.4432899320127035*^-15*I
+  Woxi:    -2.1627007120020587
+```
+
+`LerchPhi[2, 2.5, 0.5]` stays unevaluated in Woxi.
+
+## Calls with unusual arguments
+
+Verified 2026-12-24.
+
+- `ContinuedFractionK[1, 2, {k, 1, n}]` has a closed form in WL.
+- `TransformedField["Polar" -> "Cartesian", r, {r, t} -> {x, y}]` is
+  `Sqrt[x^2 + y^2]` in WL, and a malformed third argument is
+  `TransformedField::mpvrs`.
+- `TensorSymmetry[t, slots]` stays unevaluated in Woxi.
+- `RegionMember[Disk[]]` is a `RegionMemberFunction` in WL.
+- `SubsetPosition[{1, 2}, {1}, 10]` ignores its third argument in WL.
+- `DatePlus["abc", 1]` is `DatePlus::date` in WL.
+- `Covariance[{1, 2}, NormalDistribution[0, 1]]` is `Covariance::vctmat`.
+- `HornerForm[0.5 x^2 + x y/3 + 1, x]` begins with `1.` in WL.
+- `x*(1 + (1/2 + I)*x)` is ordered as `(1 + (1/2 + I)*x)*x` in WL.

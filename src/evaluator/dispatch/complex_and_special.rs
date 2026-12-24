@@ -20064,10 +20064,23 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
     })
     .collect();
   if coords.len() != points.len() {
+    // A list of numbers is a single point.
+    if !points.iter().any(|p| matches!(p, Expr::List(_))) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Circumsphere::spec: ",
+        expr,
+        " is not a valid Circumsphere specification.",
+      ));
+    }
     return uneval();
   }
   let n = coords.len();
-  if n < 2 {
+  if n == 0 {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Circumsphere::spec: ",
+      expr,
+      " is not a valid Circumsphere specification.",
+    ));
     return uneval();
   }
   let d = coords[0].len();

@@ -1480,6 +1480,10 @@ pub fn coefficient_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // One-argument form: CoefficientRules[poly] auto-detects the variables via
   // Variables[poly] (whose ordering already matches Wolfram) and delegates to
   // the two-argument form.
+  // Each of a list of polynomials; none has no rules.
+  if matches!(&args[0], Expr::List(items) if items.is_empty()) {
+    return Ok(args[0].clone());
+  }
   // A string second argument names a monomial order, not a variable.
   if args.len() == 2 && matches!(&args[1], Expr::String(_)) {
     let vars = crate::evaluator::evaluate_expr_to_expr(&call1(
