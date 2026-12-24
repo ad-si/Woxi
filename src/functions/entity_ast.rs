@@ -87,7 +87,8 @@ pub fn register_entity_expr_label(
 }
 
 /// The `(label, type description)` a notebook displayed `entity` under, if
-/// it is an `Entity["type", name]` some parsed notebook showed as an icon.
+/// it is an `Entity["type", name]` some parsed notebook showed as an icon;
+/// otherwise, for a country of the bundled knowledge base, its common name.
 pub fn entity_label(entity: &Expr) -> Option<(String, String)> {
   let Expr::FunctionCall { name, args } = entity else {
     return None;
@@ -98,11 +99,18 @@ pub fn entity_label(entity: &Expr) -> Option<(String, String)> {
   let Expr::String(type_name) = &args[0] else {
     return None;
   };
-  ENTITY_LABELS
+  let registered = ENTITY_LABELS
     .lock()
     .ok()?
     .get(&(type_name.clone(), entity_name_key(&args[1])))
-    .cloned()
+    .cloned();
+  registered.or_else(|| match (type_name.as_str(), &args[1]) {
+    ("Country", Expr::String(entity_name)) => {
+      crate::functions::country_data::entity_display_name(entity_name)
+        .map(|label| (label.to_string(), "country".to_string()))
+    }
+    _ => None,
+  })
 }
 
 /// Parse an EntityStore expression and return the internal representation.

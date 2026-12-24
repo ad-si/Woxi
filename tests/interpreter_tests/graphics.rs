@@ -37394,6 +37394,76 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.contains("A163.64,163.64"), "{svg}");
     }
 
+    /// `ChartStyle -> "DarkBands"` colors the sectors with the named
+    /// scheme sampled in data order. Regression: the scheme was ignored
+    /// and the default palette used.
+    #[test]
+    fn sector_chart_named_chart_style_scheme() {
+      let svg = export_svg(
+        "SectorChart[{{1, 2}, {2, 3}, {1, 1}}, ChartStyle -> \"DarkBands\"]",
+      );
+      let fills: Vec<&str> = svg
+        .lines()
+        .filter(|l| l.starts_with("<path"))
+        .filter_map(|l| l.split("fill=\"").nth(1)?.split('"').next())
+        .collect();
+      assert_eq!(fills.len(), 3, "{svg}");
+      assert!(fills[0] != fills[1] && fills[1] != fills[2], "{fills:?}");
+      assert!(!svg.contains("rgb(255,213,64)"), "default palette used");
+    }
+
+    /// `SectorOrigin -> {{θ, d}, r0}` with a numeric direction `d` starts
+    /// at `θ`, running counterclockwise for `d > 0` and clockwise for
+    /// `d < 0`, around a hole of radius `r0`. Regression: the whole spec
+    /// was ignored.
+    #[test]
+    fn sector_chart_sector_origin_numeric_direction_and_hole() {
+      let first_wedge = |origin: &str| -> String {
+        let svg = export_svg(&format!(
+          "SectorChart[{{{{1, 1}}, {{1, 1}}}}, SectorOrigin -> {origin}]"
+        ));
+        svg
+          .lines()
+          .find(|l| l.starts_with("<path"))
+          .unwrap()
+          .to_string()
+      };
+      // Counterclockwise from 0: the first sector is the upper half.
+      let ccw = first_wedge("{{0, 1}, 1}");
+      assert!(
+        ccw.contains(
+          "d=\"M16.36,180.00 A163.64,163.64 0 0,1 343.64,180.00 \
+                      L261.82,180.00 A81.82,81.82"
+        ),
+        "{ccw}"
+      );
+      // Clockwise from 0: the lower half.
+      let cw = first_wedge("{{0, -1}, 1}");
+      assert!(cw.contains("d=\"M343.64,180.00 A163.64"), "{cw}");
+      // A bare `{θ, r0}` is still an angle with a hole.
+      let bare = first_wedge("{Pi/2, 1}");
+      assert!(bare.contains("d=\"M180.00,343.64"), "{bare}");
+      assert_eq!(bare.matches(" A").count(), 2, "{bare}");
+    }
+
+    /// Quantities in a chart legend read as magnitude and abbreviated
+    /// unit, and entities in the chart labels as their common names.
+    /// Regression: both were printed as raw (2D) expressions.
+    #[test]
+    fn sector_chart_quantity_legends_and_entity_labels() {
+      let svg = export_svg(
+        "SectorChart[{{1, 2}, {2, 3}}, \
+         ChartLegends -> {Quantity[3, \"Meters\"], Quantity[2.5*^11, \"Meters\"]}, \
+         ChartLabels -> {Entity[\"Country\", \"UnitedKingdom\"], \
+         Entity[\"Country\", \"Japan\"]}]",
+      );
+      assert!(svg.contains(">3 m</text>"), "{svg}");
+      assert!(svg.contains(">2.5×10¹¹ m</text>"), "{svg}");
+      assert!(svg.contains(">United Kingdom</text>"), "{svg}");
+      assert!(svg.contains(">Japan</text>"), "{svg}");
+      assert!(!svg.contains("Entity"), "{svg}");
+    }
+
     /// `ChartElementFunction -> "GlassSector"` shades a sector radially
     /// with a gradient; `ChartElementDataFunction["GlassSector",
     /// "GradientDirection" -> "Angular"]` shades it across its angle, in

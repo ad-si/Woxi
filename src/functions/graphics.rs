@@ -29454,7 +29454,7 @@ fn quantity_unit_abbrev(unit: &Expr, markup: bool) -> String {
 /// A Quantity as a graphics label shows it: the magnitude and the
 /// abbreviated unit (`286 K`, `13 °C`, `9.8 m/s²`), as the notebook
 /// typesets it, not the spelled-out `ToString` form (`286 kelvins`).
-fn quantity_label_text(args: &[Expr]) -> Option<String> {
+pub(crate) fn quantity_label_text(args: &[Expr]) -> Option<String> {
   let [magnitude, unit] = args else {
     return None;
   };

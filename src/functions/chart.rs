@@ -1885,6 +1885,21 @@ pub(crate) fn expr_to_label(e: &Expr) -> Option<String> {
         .map_or_else(|| s.clone(), str::to_string),
     ),
     Expr::Integer(_) | Expr::BigInteger(_) => Some(expr_to_string(e)),
+    // A quantity reads as its magnitude and abbreviated unit (`286 K`), as
+    // a graphic's text shows it.
+    Expr::FunctionCall { name, args }
+      if name == "Quantity" && args.len() == 2 =>
+    {
+      crate::functions::graphics::quantity_label_text(args)
+    }
+    // An entity reads as the name its icon shows (`"United Kingdom"` for
+    // `Entity["Country", "UnitedKingdom"]`).
+    Expr::FunctionCall { name, .. }
+      if name == "Entity"
+        && crate::functions::entity_ast::entity_label(e).is_some() =>
+    {
+      crate::functions::entity_ast::entity_label(e).map(|(label, _)| label)
+    }
     // A real reads as `ToString` prints it (six significant digits), so a
     // computed `Round[x, 0.1]` labels as `-0.6`, not `-0.6000000000000001`.
     Expr::Real(_) => {
@@ -6503,7 +6518,9 @@ fn extract_pie_rows(arg: &Expr) -> Result<Vec<Vec<f64>>, InterpreterError> {
 /// The `SectorOrigin` of a pie or sector chart as `(start angle,
 /// clockwise, inner radius)`. The default starts at `π` and runs clockwise;
 /// a bare angle `θ` runs counterclockwise from `θ`; `{θ, "Clockwise"}` names
-/// the direction and `{origin, r0}` adds an inner radius.
+/// the direction (as does `{θ, d}` with a number `d`: negative is
+/// clockwise, positive counterclockwise) and `{origin, r0}` adds an inner
+/// radius.
 pub(crate) fn parse_sector_origin(args: &[Expr]) -> (f64, bool, f64) {
   let default = (std::f64::consts::PI, true, 0.0);
   let Some(value) = args[1..].iter().find_map(|o| {
@@ -6514,7 +6531,9 @@ pub(crate) fn parse_sector_origin(args: &[Expr]) -> (f64, bool, f64) {
     return default;
   };
   // An angle spec: `Automatic`, `θ` or `{θ | Automatic, direction}`.
-  let angle_spec = |e: &Expr| -> Option<(f64, bool)> {
+  // A numeric direction is only read inside `{{θ, d}, r0}`: a bare
+  // `{θ, r0}` is an angle with a hole.
+  let angle_spec = |e: &Expr, numeric_dir: bool| -> Option<(f64, bool)> {
     match e {
       Expr::Identifier(s) if s == "Automatic" => Some((default.0, default.1)),
       Expr::List(items)
@@ -6530,15 +6549,23 @@ pub(crate) fn parse_sector_origin(args: &[Expr]) -> (f64, bool, f64) {
         };
         Some((angle, clockwise))
       }
+      Expr::List(items) if numeric_dir && items.len() == 2 => {
+        let dir = try_eval_to_f64(&items[1]).filter(|d| *d != 0.0)?;
+        let angle = match &items[0] {
+          Expr::Identifier(s) if s == "Automatic" => default.0,
+          a => try_eval_to_f64(a)?,
+        };
+        Some((angle, dir < 0.0))
+      }
       a => try_eval_to_f64(a).map(|t| (t, false)),
     }
   };
-  if let Some((angle, cw)) = angle_spec(&value) {
+  if let Some((angle, cw)) = angle_spec(&value, false) {
     return (angle, cw, 0.0);
   }
   if let Expr::List(items) = &value
     && items.len() == 2
-    && let Some((angle, cw)) = angle_spec(&items[0])
+    && let Some((angle, cw)) = angle_spec(&items[0], true)
   {
     let hole = try_eval_to_f64(&items[1])
       .filter(|r| *r >= 0.0)
@@ -9765,6 +9792,9 @@ pub fn sector_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut opts = parse_chart_options(args);
   // `ColorFunction -> f` colors each sector by `f[angle, radius]`.
   apply_color_function_2d(&mut opts, &sectors);
+  // A named `ChartStyle` scheme (`"DarkBands"`, …) colors the sectors in
+  // data order, sampled evenly from the gradient.
+  apply_color_scheme(&mut opts, sectors.len());
   let glass = glass_sector_direction(args);
   // A `PlotLabel` sits in headroom above the chart, as for a `PieChart`.
   let top_margin = pie_plot_label_margin(&opts);

@@ -1172,6 +1172,42 @@ mod country_data_tests {
     clear_state();
     assert_eq!(interpret("Length[CountryData[\"EU\"]]").unwrap(), "27");
     assert_eq!(
+      interpret("CountryData[\"G8\"]").unwrap(),
+      "{Entity[Country, Canada], Entity[Country, France], \
+       Entity[Country, Germany], Entity[Country, Italy], \
+       Entity[Country, Japan], Entity[Country, Russia], \
+       Entity[Country, UnitedKingdom], Entity[Country, UnitedStates]}"
+    );
+    assert_eq!(
+      interpret("Complement[CountryData[\"G8\"], CountryData[\"G7\"]]")
+        .unwrap(),
+      "{Entity[Country, Russia]}"
+    );
+    // The euro area is a proper subset of the EU.
+    assert_eq!(
+      interpret(
+        "{Complement[CountryData[\"EconomicAndMonetaryUnion\"], \
+         CountryData[\"EU\"]], \
+         MemberQ[CountryData[\"EconomicAndMonetaryUnion\"], \
+         Entity[\"Country\", \"Poland\"]]}"
+      )
+      .unwrap(),
+      "{{}, False}"
+    );
+    assert_eq!(
+      interpret(
+        "MemberQ[CountryData[\"OrganizationOfPetroleumExportingCountries\"], \
+         Entity[\"Country\", \"SaudiArabia\"]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    // A class with a property maps it over the members.
+    assert_eq!(
+      interpret("CountryData[\"G7\", \"Name\"]").unwrap(),
+      "{Canada, France, Germany, Italy, Japan, United Kingdom, United States}"
+    );
+    assert_eq!(
       interpret(
         "MemberQ[CountryData[\"EU\"], Entity[\"Country\", \"CzechRepublic\"]]"
       )
@@ -1439,6 +1475,25 @@ mod entity_display_name_tests {
       )
       .unwrap(),
       r#"TemplateBox[{"\"smoky breakfast\"", RowBox[{"Entity", "[", RowBox[{"\"TeaBlend\"", ",", "\"SmokyBreakfast\""}], "]"}], "\"Entity[\\\"TeaBlend\\\", \\\"SmokyBreakfast\\\"]\"", "\"tea blend\""}, "Entity"]"#
+    );
+  }
+
+  /// A country of the bundled knowledge base typesets as its icon under
+  /// its common name without any notebook having shown it.
+  #[test]
+  fn country_entity_typesets_as_its_icon() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"ToString[ToBoxes[Entity["Country", "UnitedKingdom"]], InputForm]"#
+      )
+      .unwrap(),
+      r#"TemplateBox[{"\"United Kingdom\"", RowBox[{"Entity", "[", RowBox[{"\"Country\"", ",", "\"UnitedKingdom\""}], "]"}], "\"Entity[\\\"Country\\\", \\\"UnitedKingdom\\\"]\"", "\"country\""}, "Entity"]"#
+    );
+    // The output form still prints the entity itself.
+    assert_eq!(
+      interpret(r#"Entity["Country", "UnitedKingdom"]"#).unwrap(),
+      "Entity[Country, UnitedKingdom]"
     );
   }
 
