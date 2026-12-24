@@ -5021,6 +5021,22 @@ fn expr_to_complex_bigfloat(
       "ExpIntegralE" | "LogIntegral" | "Gamma" | "PolyLog" => {
         exp_integral_family_bigfloat(name, args, bits, rm, cc)
       }
+      "Hypergeometric2F1" | "Hypergeometric2F1Regularized" => {
+        let values = args
+          .iter()
+          .map(|a| {
+            expr_to_complex_bigfloat(a, bits, rm, cc)
+              .map(|(re, im)| super::complex_bigfloat::Cbf::new(re, im))
+          })
+          .collect::<Result<Vec<_>, _>>()?;
+        super::complex_special::special_function_cbf(name, &values, bits, cc)
+          .map(|v| (v.re, v.im))
+          .ok_or_else(|| {
+            InterpreterError::EvaluationError(format!(
+              "N: {name} has no finite value here"
+            ))
+          })
+      }
       "BesselJ" | "BesselI" if args.len() == 2 => {
         let nu = expr_to_bigfloat(&args[0], bits, rm, cc)?;
         let z = expr_to_complex_bigfloat(&args[1], bits, rm, cc)?;

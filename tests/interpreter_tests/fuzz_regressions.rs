@@ -11420,3 +11420,149 @@ mod issue_4223_ndsolve_accuracy_options {
     }
   }
 }
+
+/// Checks that each input is a number within a relative `10^-12` of the
+/// value next to it.
+fn relatively_close(cases: &[(&str, &str)]) {
+  for (input, value) in cases {
+    clear_state();
+    assert_eq!(
+      interpret(&format!(
+        "With[{{v = {input}, w = {value}}}, \
+         NumericQ[v] && Abs[v - w] <= 10^-12 Abs[w]]"
+      ))
+      .unwrap(),
+      "True",
+      "{input}: {:?}",
+      interpret(input)
+    );
+  }
+}
+
+/// `Hypergeometric2F1` summed cancelling terms in double precision, and was
+/// continued past |z| = 0.75 with an error that grew with the parameters.
+/// The values are mpmath's, which agree with wolframscript's to its
+/// precision.
+mod issue_4287_hypergeometric_2f1_large_parameters {
+  use super::*;
+
+  #[test]
+  fn values_past_the_series_radius() {
+    relatively_close(&[
+      (
+        "Hypergeometric2F1[-40.3, 41.3, 1, 0.75]",
+        "-0.132606186723947",
+      ),
+      (
+        "Hypergeometric2F1[-40.3, 41.3, 1, 0.76]",
+        "-0.0947907451021234",
+      ),
+      (
+        "Hypergeometric2F1[-40.3, 41.3, 1, 0.85]",
+        "0.113565575639736",
+      ),
+      (
+        "Hypergeometric2F1[-20.3, 21.3, 1, 0.85]",
+        "-0.129068344624508",
+      ),
+      (
+        "Hypergeometric2F1[-40.5, 20., 3., 0.8]",
+        "-3.91362374485621*^-12",
+      ),
+      (
+        "Hypergeometric2F1[-40.3, 41.3, 1, 0.8 + 0.1 I]",
+        "1137.81597808221 - 831.613653522506 I",
+      ),
+      (
+        "Hypergeometric2F1[50.3, -60.2, 2.1, 0.95]",
+        "1.0575316179035995*^-11",
+      ),
+      (
+        "Hypergeometric2F1[40.3, 41.3, 1, -3.]",
+        "-1.28997969812139*^-26",
+      ),
+      (
+        "Hypergeometric2F1[0.5, 0.5, 1, 1. - 1.*^-10]",
+        "8.21189836325719",
+      ),
+      ("LegendreP[40.3, -0.7]", "0.113565575639736"),
+    ]);
+  }
+
+  #[test]
+  fn terminating_series_that_cancel() {
+    relatively_close(&[(
+      "Hypergeometric2F1[-33., -28.26, -60.26, 0.45 + 0.94 I]",
+      "-0.34753773058582 + 0.32826715644572 I",
+    )]);
+  }
+
+  // Real arguments past 1 lie on the branch cut and count as below it;
+  // the imaginary part used to be dropped.
+  #[test]
+  fn values_on_the_branch_cut() {
+    relatively_close(&[(
+      "Hypergeometric2F1[0.5, 1.5, 2, 1.2]",
+      "1.3774148866928352 - 1.7471100915154607 I",
+    )]);
+    relatively_close(&[(
+      "Hypergeometric2F1[1.3, 2.3, 1.5, 1.0001]",
+      "211589640.77620949 - 68749641.7564766 I",
+    )]);
+    relatively_close(&[(
+      "Hypergeometric2F1[2.5, 1.5, 3, 10.^6]",
+      "-4.000002500002187*^-15 + 1.6976717248827758*^-9 I",
+    )]);
+  }
+
+  // The point where none of the arguments 1 - z, 1/z, … is small.
+  #[test]
+  fn values_near_the_sixth_root_of_unity() {
+    relatively_close(&[(
+      "Hypergeometric2F1[1.5, 2.5, 3.5, 0.5 + 0.8660254 I]",
+      "0.4669511496711571 + 0.9721893439143213 I",
+    )]);
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    same(&[
+      (
+        "N[Hypergeometric2F1[-403/10, 413/10, 1, 17/20], 20] == \
+         0.11356557563973509800626862821736`20",
+        "True",
+      ),
+      (
+        "Hypergeometric2F1[-403/10, 413/10, 1, N[17/20, 30]] == \
+         0.113565575639735098006268628217362367629785`30",
+        "True",
+      ),
+      (
+        "N[Hypergeometric2F1[1/3, 1/2, 3/2, 5], 20] == \
+         0.86471884080892909688331843`20 - 0.49575374277203013535047318`20 I",
+        "True",
+      ),
+      (
+        "Precision[N[Hypergeometric2F1[1/3, 1/2, 3/2, -5], 20]]",
+        "20.",
+      ),
+      (
+        "Precision[Hypergeometric2F1[1/3, 1/3, 1, N[9/10, 25]]]",
+        "25.",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn a_value_past_the_machine_range_is_a_big_number() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Precision[Hypergeometric2F1[-400.3, 401.3, 1, -30.]] < 16 && \
+         Hypergeometric2F1[-400.3, 401.3, 1, -30.] > 10^400"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+}

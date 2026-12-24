@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Hypergeometric2F1` is accurate for large parameters and everywhere in
+    the complex plane, evaluates at arbitrary precision
+    (`N[Hypergeometric2F1[1/3, 1/2, 3/2, 5], 20]`), and keeps the imaginary
+    part of its values past `z = 1`. `LegendreP` and the other functions
+    built on it gain the same accuracy. (#4287)
 - `NDSolve` honors `PrecisionGoal` and `AccuracyGoal` below its default
     error, and `WorkingPrecision`: initial value problems with elementary
     right-hand sides are solved in arbitrary precision. Unusable values of

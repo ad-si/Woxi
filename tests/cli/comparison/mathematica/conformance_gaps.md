@@ -15684,3 +15684,17 @@ LaplaceTransform[t BesselJ[0, t], t, s]
 The principal value does not exist. Both report `NIntegrate::ncvb`, but the
 meaningless estimate returned with it differs (Wolfram about `2.29*^158`,
 Woxi about `2490`).
+
+## Hypergeometric2F1 with large machine parameters
+
+Verified 2026-12-24 against mpmath at 60 digits. Wolfram's machine values
+lose digits when the parameters are large; Woxi's are correct to rounding.
+
+```text
+Hypergeometric2F1[100.5, -90.2, 3.3, 0.9]        (0.016845667052182485…)
+  Wolfram: 0.016845666871342275
+  Woxi:    0.016845667052182486
+Hypergeometric2F1[1000.5, -1000.2, 1.5, 0.9]     (-0.00023186931745133479…)
+  Wolfram: -3.04160865651508964069998268490933967784`15.95*^461
+  Woxi:    -0.0002318693174513348
+```
