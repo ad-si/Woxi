@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- Characters such as `\[LeftBracketingBar]` that are drawn as another glyph
+    take the room of that glyph in typeset text, so a caption reading
+    `|KE|` no longer leaves a gap before what follows.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

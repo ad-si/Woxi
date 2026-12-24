@@ -173,6 +173,8 @@ const TIMES_ASCII: [u16; 95] = [
 pub(crate) fn times_width_em(c: char) -> f64 {
   match c {
     ' '..='~' => TIMES_ASCII[c as usize - 0x20] as f64 / 1000.0,
+    '\u{E000}'..='\u{F8FF}' => private_use_width_em(c, times_width_em)
+      .unwrap_or_else(|| char_width_em(c) * 0.9),
     _ => char_width_em(c) * 0.9,
   }
 }
@@ -191,6 +193,23 @@ pub(crate) fn display_char_units(c: char) -> f64 {
   } else {
     (char_width_em(c) / 0.6).max(1.0)
   }
+}
+
+/// The characters an SVG text draws in place of one of Wolfram's private-use
+/// characters (`|` for `\[LeftBracketingBar]`, nothing for
+/// `\[InvisibleSpace]`), or `None` when `c` has no such stand-in.
+fn private_use_stand_in(c: char) -> Option<String> {
+  let mut buf = [0u8; 4];
+  let s: &str = c.encode_utf8(&mut buf);
+  let drawn = crate::syntax::substitute_private_use_glyphs(s);
+  (drawn != s).then(|| drawn.into_owned())
+}
+
+/// Width, in the face whose advances `width_em` gives, of what is drawn for
+/// the private-use character `c`: the room a run is allotted has to match
+/// its glyphs, or the text following it is set too far away.
+fn private_use_width_em(c: char, width_em: fn(char) -> f64) -> Option<f64> {
+  private_use_stand_in(c).map(|drawn| drawn.chars().map(width_em).sum())
 }
 
 pub(crate) fn char_width_em(c: char) -> f64 {
@@ -246,6 +265,9 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     | '\u{FE30}'..='\u{FE4F}'
     | '\u{FF00}'..='\u{FF60}'
     | '\u{FFE0}'..='\u{FFE6}' => 1.0,
+    '\u{E000}'..='\u{F8FF}' => {
+      private_use_width_em(c, char_width_em).unwrap_or(1139.0 / 2048.0)
+    }
     _ => 1139.0 / 2048.0,
   }
 }
@@ -271,8 +293,12 @@ fn atkinson_lsb_em(c: char) -> f64 {
 
 /// Whether the embedded Atkinson Hyperlegible Next face draws `c` itself
 /// (the characters [`atkinson_width_em`] has a measured advance for); any
-/// other character falls back to a system font.
+/// other character falls back to a system font. A private-use character is
+/// judged by what is drawn in its place.
 pub(crate) fn atkinson_has_glyph(c: char) -> bool {
+  if let Some(drawn) = private_use_stand_in(c) {
+    return drawn.chars().all(atkinson_has_glyph);
+  }
   matches!(
     c,
     ' '..='~' | '\u{2212}' | '\u{00D7}' | '\u{2032}'..='\u{2034}' | '\u{00B7}'
@@ -297,6 +323,8 @@ pub(crate) fn atkinson_width_em(c: char) -> f64 {
     '\u{03C0}' => 0.586,
     '\u{0394}' => 0.626,
     '\u{03A9}' => 0.674,
+    '\u{E000}'..='\u{F8FF}' => private_use_width_em(c, atkinson_width_em)
+      .unwrap_or_else(|| char_width_em(c)),
     _ => char_width_em(c),
   }
 }
@@ -1667,6 +1695,24 @@ mod tests {
     let c = exported_text_extent("c", 10.0).1;
     assert!((nested - (0.5 * a + 0.5 * b + 0.25 * c)).abs() < 1e-9);
     assert!((atkinson_width_em('\u{00B7}') - 0.240).abs() < 1e-9);
+  }
+
+  /// A private-use character takes the room of the glyph drawn in its
+  /// place, in every face's advances.
+  #[test]
+  fn private_use_characters_measure_as_their_drawn_glyph() {
+    for width_em in [char_width_em, atkinson_width_em, times_width_em] {
+      for bar in ['\u{F603}', '\u{F604}'] {
+        assert_eq!(width_em(bar), width_em('|'));
+      }
+      assert_eq!(width_em('\u{F522}'), width_em('\u{2192}')); // \[Rule]
+      assert_eq!(width_em('\u{F7B5}'), width_em('\u{211D}')); // ℝ
+      assert_eq!(width_em('\u{F360}'), 0.0); // \[InvisibleSpace]
+      // Without a stand-in the generic advance is kept.
+      assert_eq!(width_em('\u{E000}'), width_em('\u{00E9}'));
+    }
+    assert!(atkinson_has_glyph('\u{F603}'));
+    assert!(!atkinson_has_glyph('\u{F522}'));
   }
 
   #[test]
