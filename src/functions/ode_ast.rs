@@ -13423,9 +13423,156 @@ fn compile_condition(expr: &Expr, var_names: &[String]) -> Option<NCond> {
   }
 }
 
+/// One `{value, condition}` case of a `Piecewise`.
+fn compile_piecewise_case(
+  case: &Expr,
+  var_names: &[String],
+) -> Option<(NCond, NExpr)> {
+  let Expr::List(pair) = case else {
+    return None;
+  };
+  let [value, cond] = pair.as_slice() else {
+    return None;
+  };
+  Some((
+    compile_condition(cond, var_names)?,
+    compile_numeric(value, var_names)?,
+  ))
+}
+
+/// The most cases a tabled `Piecewise` is compiled to: they nest as `If`s,
+/// which are evaluated and dropped recursively.
+const MAX_TABLED_CASES: usize = 1000;
+
+/// The cases of a held `Piecewise[Table[{value, condition}, {k, …}]]`, one
+/// per value of `k`. Like `Table`, this binds `k` dynamically while a case
+/// is compiled, so a symbol whose value mentions `k` sees it as well. That
+/// binding is gone once the case is evaluated, so a case left with an
+/// `External` leaf is given up on. `None` for any other expression.
+fn compile_tabled_cases(
+  table: &Expr,
+  var_names: &[String],
+) -> Option<Vec<(NCond, NExpr)>> {
+  let Expr::FunctionCall { name, args } = table else {
+    return None;
+  };
+  let [case, iterator @ Expr::List(spec)] = args.as_slice() else {
+    return None;
+  };
+  let [Expr::Identifier(index), _, ..] = spec.as_slice() else {
+    return None;
+  };
+  let mut refs = Vec::new();
+  collect_var_refs(iterator, var_names, &mut refs);
+  if name != "Table" || var_names.contains(index) || !refs.is_empty() {
+    return None;
+  }
+  let Expr::List(ref values) = evaluate_without_vars(
+    &call(
+      "Table",
+      vec![Expr::Identifier(index.clone()), iterator.clone()],
+    ),
+    var_names,
+  )?
+  else {
+    return None;
+  };
+  if values.len() > MAX_TABLED_CASES {
+    return None;
+  }
+  let saved = crate::ENV.with(|e| e.borrow_mut().remove(index));
+  let cases = values
+    .iter()
+    .map(|value| {
+      crate::ENV.with(|e| {
+        e.borrow_mut()
+          .insert(index.clone(), crate::StoredValue::ExprVal(value.clone()))
+      });
+      let case = crate::syntax::substitute_index_variable(case, index, value);
+      compile_piecewise_case(&case, var_names).filter(|(cond, value)| {
+        !value.has_external() && !cond.exprs().iter().any(|e| e.has_external())
+      })
+    })
+    .collect();
+  crate::ENV.with(|e| {
+    let mut env = e.borrow_mut();
+    match saved {
+      Some(value) => env.insert(index.clone(), value),
+      None => env.remove(index),
+    }
+  });
+  cases
+}
+
+/// The value of `expr` with the compiled variables left symbolic, whatever
+/// values they have in the session.
+fn evaluate_without_vars(expr: &Expr, var_names: &[String]) -> Option<Expr> {
+  let locals = var_names
+    .iter()
+    .map(|v| Expr::Identifier(v.clone()))
+    .collect();
+  crate::evaluator::evaluate_expr_to_expr(&call(
+    "Block",
+    vec![Expr::List(locals), expr.clone()],
+  ))
+  .ok()
+}
+
+/// The number a leaf such as `u[[3]]` or `Sum[a[[j]], {j, 5}]` stands for:
+/// arithmetic over list elements that mentions no variable and gives the
+/// same number every time, so it is worked out once instead of per sample.
+fn constant_leaf_value(expr: &Expr, var_names: &[String]) -> Option<f64> {
+  fn repeatable(e: &Expr) -> bool {
+    let own = match e {
+      Expr::FunctionCall { name, .. } => matches!(
+        name.as_str(),
+        "Plus"
+          | "Times"
+          | "Subtract"
+          | "Divide"
+          | "Power"
+          | "Rational"
+          | "Part"
+          | "First"
+          | "Last"
+          | "Length"
+          | "Total"
+          | "Mean"
+          | "Max"
+          | "Min"
+          | "Sum"
+          | "Product"
+      ),
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::Constant(_)
+      | Expr::Identifier(_)
+      | Expr::List(_)
+      | Expr::Part { .. }
+      | Expr::BinaryOp { .. }
+      | Expr::UnaryOp { .. } => true,
+      _ => false,
+    };
+    own && expr_children(e).into_iter().all(repeatable)
+  }
+  let mut refs = Vec::new();
+  collect_var_refs(expr, var_names, &mut refs);
+  if !refs.is_empty() || !repeatable(expr) {
+    return None;
+  }
+  crate::functions::math_ast::try_eval_to_f64(&evaluate_without_vars(
+    expr, var_names,
+  )?)
+  .filter(|v| v.is_finite())
+}
+
 /// Wrap a construct `compile_numeric` doesn't otherwise reduce to
 /// closed-form arithmetic as an `NExpr::External` leaf.
 fn compile_external_leaf(expr: &Expr, var_names: &[String]) -> NExpr {
+  if let Some(value) = constant_leaf_value(expr, var_names) {
+    return NExpr::Const(value);
+  }
   let mut refs = Vec::new();
   collect_var_refs(expr, var_names, &mut refs);
   NExpr::External {
@@ -14111,23 +14258,21 @@ fn compile_numeric_real(expr: &Expr, var_names: &[String]) -> Option<NExpr> {
         // case whose condition holds — nested `If`s, innermost the default.
         "Piecewise" if (1..=2).contains(&args.len()) => {
           let compiled = (|| {
-            let Expr::List(cases) = &args[0] else {
-              return None;
+            let cases = match &args[0] {
+              Expr::List(cases) => cases
+                .iter()
+                .map(|case| compile_piecewise_case(case, var_names))
+                .collect::<Option<Vec<_>>>()?,
+              table => compile_tabled_cases(table, var_names)?,
             };
             let mut acc = match args.get(1) {
               Some(d) => comp(d)?,
               None => NExpr::Const(0.0),
             };
-            for case in cases.iter().rev() {
-              let Expr::List(pair) = case else {
-                return None;
-              };
-              let [value, cond] = pair.as_slice() else {
-                return None;
-              };
+            for (cond, value) in cases.into_iter().rev() {
               acc = NExpr::If {
-                cond: Box::new(compile_condition(cond, var_names)?),
-                then: Box::new(comp(value)?),
+                cond: Box::new(cond),
+                then: Box::new(value),
                 otherwise: Box::new(acc),
               };
             }
@@ -23061,6 +23206,43 @@ mod tests {
       compiled("BesselI[2, x] BesselK[x + 1, y]").eval(&at),
       bessel::bessel_i(2.0, 0.3) * bessel::bessel_k(1.3, 0.4)
     );
+  }
+
+  /// A held `Piecewise[Table[…]]` compiles case by case, with the list
+  /// elements and sums in its cases worked out once.
+  #[test]
+  fn compiles_tabled_piecewise_cases() {
+    crate::interpret(
+      "tabled$a = {3, 5, 8}; tabled$n = 3; tabled$s = tabled$j^2",
+    )
+    .unwrap();
+    let vars = ["x".to_string()];
+    let compiled = |src: &str| {
+      let e = crate::syntax::string_to_expr(src).unwrap();
+      CompiledReal::new(&e, &vars).unwrap()
+    };
+    let steps = compiled(
+      "Piecewise[Table[{tabled$a[[j]] x + Sum[tabled$a[[i]], {i, 1, j - 1}], \
+       (j - 1)/tabled$n <= x < j/tabled$n}, {j, 1, tabled$n}], -1]",
+    );
+    assert!(!steps.0.has_external());
+    assert_eq!(steps.eval(&[0.0]), 0.0);
+    assert_eq!(steps.eval(&[0.5]), 5.5);
+    assert_eq!(steps.eval(&[0.75]), 14.0);
+    assert_eq!(steps.eval(&[2.0]), -1.0);
+    // A stored value sees the index, as it does in `Table`.
+    let stored = compiled(
+      "Piecewise[Table[{tabled$s x, x < tabled$j}, {tabled$j, {2, 3}}]]",
+    );
+    assert!(!stored.0.has_external());
+    assert_eq!(stored.eval(&[1.0]), 4.0);
+    assert_eq!(stored.eval(&[2.5]), 22.5);
+    // Bounds that depend on the variable are left to the evaluator.
+    let open = compiled("Piecewise[Table[{j, x < j}, {j, 1, Ceiling[x] + 1}]]");
+    assert!(open.0.has_external());
+    assert_eq!(open.eval(&[1.5]), 2.0);
+    // A random number is drawn at every sample.
+    assert!(compiled("RandomReal[]").0.has_external());
   }
 
   /// A complex value chosen by a real condition (`If`, `Piecewise`)
