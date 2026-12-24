@@ -5998,6 +5998,28 @@ mod graphics {
       }
     }
 
+    /// `\[LeftBracketingBar]` and `\[RightBracketingBar]` are drawn as a plain
+    /// `|`, so a caption written with them is laid out exactly like one with
+    /// typed bars. They were measured as an average letter, which left a wide
+    /// gap before the subscripted name that follows.
+    #[test]
+    fn bracketing_bars_take_the_room_of_a_plain_bar() {
+      let caption = |left: &str, right: &str| {
+        interpret(&format!(
+          "ExportString[Text[Column[{{\"radius {left}QR{right} meets \
+           \\!\\(\\*SubscriptBox[\\(T\\), \\(2\\)]\\) twice\" \
+           Invisible[TraditionalForm[3/7]]}}]], \"SVG\"]"
+        ))
+        .unwrap()
+      };
+      let named = caption("\\[LeftBracketingBar]", "\\[RightBracketingBar]");
+      assert!(named.contains("radius |QR| meets "));
+      assert!(
+        named == caption("|", "|"),
+        "the named bars must be laid out like typed ones"
+      );
+    }
+
     /// A label's inline box notation is measured by the characters it
     /// draws, not by its `\!\(\*SubscriptBox[…]\)` markup, when the plot
     /// range grows to fit the label: the subscript is set a little smaller
