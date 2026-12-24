@@ -4986,44 +4986,48 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   opts.unpadded_axes =
     field_plot_unpadded_axes(args, 3, (x_min, x_max), (y_min, y_max));
 
-  // Sample grid
-  let mut grid = vec![vec![f64::NAN; FIELD_GRID]; FIELD_GRID];
-  let mut samples = Vec::with_capacity(FIELD_GRID * FIELD_GRID);
-
   // Without refinement (`MaxRecursion -> 0`, or `PerformanceGoal ->
   // "Speed"` with explicit `PlotPoints`) only the initial `PlotPoints` grid
   // is evaluated and its values are interpolated across each cell, as
   // Wolfram blends the vertex colors of its unrefined mesh: detail finer
-  // than that grid is smoothed away rather than resolved.
-  let coarse = if opts.region_function.is_none() {
-    initial_grid_without_recursion(args, 3).map(|m| {
-      let mut coarse_grid = vec![vec![f64::NAN; m]; m];
-      for (i, column) in coarse_grid.iter_mut().enumerate() {
-        let x = x_min + i as f64 / (m - 1) as f64 * (x_max - x_min);
-        for (j, cell) in column.iter_mut().enumerate() {
-          let y = y_min + j as f64 / (m - 1) as f64 * (y_max - y_min);
-          if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
-            && v.is_finite()
-          {
-            *cell = v;
-          }
-        }
-      }
-      coarse_grid
-    })
+  // than that grid is smoothed away rather than resolved. An explicit
+  // `PlotPoints` finer than the color cells is sampled the same way, and
+  // the cells are made as fine as its nodes.
+  let unrefined = opts
+    .region_function
+    .is_none()
+    .then(|| initial_grid_without_recursion(args, 3))
+    .flatten();
+  let refined = if unrefined.is_none() {
+    refined_plot_points_grid(args, 3)
   } else {
     None
   };
+  let nodes = unrefined.or(refined).map(|counts| {
+    sample_node_grid(body, (&xvar, x_min, x_max), (&yvar, y_min, y_max), counts)
+  });
+  let [cols, rows] = unrefined
+    .or(refined)
+    .map_or([FIELD_GRID; 2], |ns| ns.map(|n| FIELD_GRID.max(n - 1)));
 
-  for i in 0..FIELD_GRID {
-    let fx = (i as f64 + 0.5) / FIELD_GRID as f64;
+  // Sample grid
+  let mut grid = vec![vec![f64::NAN; rows]; cols];
+  let mut samples = Vec::with_capacity(cols * rows);
+
+  for i in 0..cols {
+    let fx = (i as f64 + 0.5) / cols as f64;
     let x = x_min + fx * (x_max - x_min);
-    for j in 0..FIELD_GRID {
-      let fy = (j as f64 + 0.5) / FIELD_GRID as f64;
+    for j in 0..rows {
+      let fy = (j as f64 + 0.5) / rows as f64;
       let y = y_min + fy * (y_max - y_min);
-      let value = match &coarse {
-        Some(coarse_grid) => Some(bilinear_grid_value(coarse_grid, fx, fy)),
-        None => evaluate_at_xy(body, &xvar, &yvar, x, y),
+      let interpolated = nodes
+        .as_ref()
+        .map(|nodes| bilinear_grid_value(nodes, fx, fy));
+      let value = match interpolated {
+        // Beside a node without a value, a refining plot looks at the cell
+        // itself, so the edge of the body's domain stays sharp.
+        Some(v) if v.is_finite() || unrefined.is_some() => Some(v),
+        _ => evaluate_at_xy(body, &xvar, &yvar, x, y),
       };
       if let Some(v) = value
         && v.is_finite()
@@ -5424,51 +5428,122 @@ pub fn with_evaluated_options(
   result.map(|()| out)
 }
 
+/// The value of the option `key` among `args[start..]`, evaluated (the last
+/// one wins).
+fn evaluated_option(args: &[Expr], start: usize, key: &str) -> Option<Expr> {
+  args.get(start..)?.iter().rev().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == key) => Some(
+      evaluate_expr_to_expr(replacement)
+        .unwrap_or_else(|_| replacement.as_ref().clone()),
+    ),
+    _ => None,
+  })
+}
+
+/// The samples per axis an explicit `PlotPoints -> n` or `{nx, ny}` asks
+/// for (at least 2 each). `None` for `Automatic` and other values.
+fn explicit_plot_points(args: &[Expr], start: usize) -> Option<[usize; 2]> {
+  let count = |e: &Expr| match e {
+    Expr::Integer(k) if *k >= 2 => usize::try_from(*k).ok(),
+    _ => None,
+  };
+  match evaluated_option(args, start, "PlotPoints")? {
+    Expr::List(ref ks) => {
+      let nx = count(ks.first()?)?;
+      Some([nx, ks.get(1).map_or(Some(nx), count)?])
+    }
+    ref other => count(other).map(|n| [n, n]),
+  }
+}
+
 /// The number of samples per axis of the initial grid when the options
 /// among `args[start..]` ask for no refinement beyond it: `MaxRecursion ->
-/// 0` samples the explicit `PlotPoints -> n` (or the first of `{nx, ny}`,
-/// at least 2), else 15; `PerformanceGoal -> "Speed"` without an explicit
-/// `MaxRecursion` skips refinement when `PlotPoints` is given. `None` when
-/// the plot refines.
+/// 0` samples the explicit `PlotPoints` (`n` or `{nx, ny}`), else 15;
+/// `PerformanceGoal -> "Speed"` without an explicit `MaxRecursion` skips
+/// refinement when `PlotPoints` is given. `None` when the plot refines.
 fn initial_grid_without_recursion(
   args: &[Expr],
   start: usize,
-) -> Option<usize> {
-  let option = |key: &str| {
-    args.get(start..)?.iter().rev().find_map(|o| match o {
-      Expr::Rule {
-        pattern,
-        replacement,
-      }
-      | Expr::RuleDelayed {
-        pattern,
-        replacement,
-      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == key) => Some(
-        evaluate_expr_to_expr(replacement)
-          .unwrap_or_else(|_| replacement.as_ref().clone()),
-      ),
-      _ => None,
-    })
-  };
-  // A `{nx, ny}` pair samples the grid at its first count.
-  let points = match option("PlotPoints") {
-    Some(Expr::List(ref ks)) => ks.first().cloned(),
-    other => other,
-  };
-  match option("MaxRecursion") {
+) -> Option<[usize; 2]> {
+  let points = explicit_plot_points(args, start);
+  match evaluated_option(args, start, "MaxRecursion") {
     Some(Expr::Integer(0)) => {}
     None
-      if matches!(&points, Some(Expr::Integer(_)))
+      if points.is_some()
         && matches!(
-          option("PerformanceGoal"),
+          evaluated_option(args, start, "PerformanceGoal"),
           Some(Expr::String(ref g)) if g == "Speed"
         ) => {}
     _ => return None,
   }
-  match points {
-    Some(Expr::Integer(k)) if k >= 2 => usize::try_from(k.min(400)).ok(),
-    _ => Some(15),
+  Some(points.map_or([15, 15], |ns| ns.map(|n| n.min(400))))
+}
+
+/// The most samples along one axis of an explicit `PlotPoints` grid, and
+/// over the whole grid.
+const MAX_PLOT_POINTS_PER_AXIS: usize = 2000;
+const MAX_PLOT_POINTS_TOTAL: usize = 400 * 400;
+
+/// The number of samples per axis of a refining plot whose explicit
+/// `PlotPoints` resolves finer detail along some axis than the default
+/// `FIELD_GRID` cells do, as `PlotPoints -> {300, 2}` does for a field that
+/// only varies along x. Each of the `MaxRecursion` levels (2 by default)
+/// halves the cells, as long as the grid takes no more samples than the
+/// default one. `None` when the default grid is at least as fine.
+fn refined_plot_points_grid(args: &[Expr], start: usize) -> Option<[usize; 2]> {
+  let points =
+    explicit_plot_points(args, start)?.map(|n| n.min(MAX_PLOT_POINTS_PER_AXIS));
+  let total = points[0] * points[1];
+  let mut nodes = if total > MAX_PLOT_POINTS_TOTAL {
+    let shrink = (MAX_PLOT_POINTS_TOTAL as f64 / total as f64).sqrt();
+    points.map(|n| ((n as f64 * shrink) as usize).max(2))
+  } else {
+    points
+  };
+  let levels = match evaluated_option(args, start, "MaxRecursion") {
+    Some(Expr::Integer(r)) => r.clamp(0, 15),
+    _ => 2,
+  };
+  for _ in 0..levels {
+    let finer = nodes.map(|n| 2 * n - 1);
+    if finer[0] * finer[1] > FIELD_GRID * FIELD_GRID {
+      break;
+    }
+    nodes = finer;
   }
+  nodes.iter().any(|&n| n > FIELD_GRID + 1).then_some(nodes)
+}
+
+/// The body's values on a `nx` by `ny` grid of nodes (`grid[col][row]`)
+/// spanning the plot, NaN where it has none.
+fn sample_node_grid(
+  body: &Expr,
+  (xvar, x_min, x_max): (&str, f64, f64),
+  (yvar, y_min, y_max): (&str, f64, f64),
+  [nx, ny]: [usize; 2],
+) -> Vec<Vec<f64>> {
+  let at = |i: usize, n: usize, lo: f64, hi: f64| {
+    lo + i as f64 / (n - 1) as f64 * (hi - lo)
+  };
+  (0..nx)
+    .map(|i| {
+      let x = at(i, nx, x_min, x_max);
+      (0..ny)
+        .map(|j| {
+          evaluate_at_xy(body, xvar, yvar, x, at(j, ny, y_min, y_max))
+            .filter(|v| v.is_finite())
+            .unwrap_or(f64::NAN)
+        })
+        .collect()
+    })
+    .collect()
 }
 
 /// The value at fractional position `(u, v)` (each in [0, 1]) of a grid
@@ -5635,18 +5710,8 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     None
   };
   if let Some(m) = coarse {
-    let mut coarse_grid = vec![vec![f64::NAN; m]; m];
-    for (i, column) in coarse_grid.iter_mut().enumerate() {
-      let x = x_min + i as f64 / (m - 1) as f64 * (x_max - x_min);
-      for (j, cell) in column.iter_mut().enumerate() {
-        let y = y_min + j as f64 / (m - 1) as f64 * (y_max - y_min);
-        if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
-          && v.is_finite()
-        {
-          *cell = v;
-        }
-      }
-    }
+    let coarse_grid =
+      sample_node_grid(body, (&xvar, x_min, x_max), (&yvar, y_min, y_max), m);
     for (i, column) in grid.iter_mut().enumerate() {
       for (j, cell) in column.iter_mut().enumerate() {
         let v = bilinear_grid_value(
