@@ -15711,3 +15711,14 @@ LegendreP[2, 1, 2, x]                  (types 2 and 3 with an order)
 LegendreQ[2, 0, 3, x]
   Wolfram: (-3*x)/2 + ((-1 + 3*x^2)*(-1/2*Log[-1 + x] + Log[1 + x]/2))/2
 ```
+
+## Struve and Kelvin functions of complex order
+
+Verified 2026-12-24. They stay unevaluated in Woxi.
+
+```text
+StruveH[1.2 + 0.5 I, 3.]
+  Wolfram: 1.0822934631080379 - 0.09408827147326371*I
+KelvinBer[1.2 + 0.5 I, 3.]
+  Wolfram: -2.0060845718579965 + 1.5344743139565777*I
+```

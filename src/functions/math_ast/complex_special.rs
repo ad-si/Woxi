@@ -1,5 +1,6 @@
 //! Special functions of complex parameters and argument at any precision:
-//! `Hypergeometric2F1`, `LegendreP` and `LegendreQ`.
+//! `Hypergeometric2F1`, `LegendreP`, `LegendreQ` and the Bessel and Hankel
+//! functions.
 //!
 //! Every value carries a bound on its absolute error ([`Approx`]), so the
 //! cancellation in a series or a connection formula is measured rather than
@@ -205,7 +206,9 @@ fn converge(
       };
       return Some(Cbf::new(clean(&r.v.re), clean(&r.v.im)));
     }
-    let missing = (bits as i64 + 8 - correct).clamp(1, MAX_BITS as i64);
+    // A value that cancelled to nothing says only that all `w` bits are
+    // gone, so the precision at most about doubles.
+    let missing = bits as i64 + 8 - correct.max(-(w as i64));
     w = (w + missing as usize + 64)
       .next_multiple_of(64)
       .min(MAX_BITS);
@@ -665,7 +668,334 @@ fn legendre_cbf(
   converge(bits, |w| function(nu, mu, kind, z, w, cc))
 }
 
+// ─── Bessel functions ─────────────────────────────────────────────────
+
+/// `J` (`alternating`) or `I` of order `nu` by the power series
+/// `(z/2)^nu Σ (∓z^2/4)^k/(k! Gamma[nu + k + 1])`. At a negative integer
+/// order `-n` the first `n` terms vanish.
+fn bessel_series(
+  alternating: bool,
+  nu: &Cbf,
+  z: &Cbf,
+  w: usize,
+  cc: &mut Consts,
+) -> Option<Approx> {
+  let half = halved(z, w);
+  let square = half.mul(&half, w);
+  let step = if alternating {
+    negated(&square)
+  } else {
+    square
+  };
+  let next = nu.add(&one(w), w);
+  let scale = match exact_integer(nu) {
+    Some(n) => Approx::rounded(
+      half.powi(n, w),
+      w,
+      i64::from((n.unsigned_abs() + 1).ilog2()) + 4,
+    ),
+    None => power(&half, nu, w, cc),
+  };
+  let (first, start) = match pole_index(&next) {
+    None => (reciprocal_gamma(&next, w, cc), 0),
+    Some(n) => {
+      let start = n + 1;
+      if start as usize > MAX_TERMS {
+        return None;
+      }
+      let mut term = one(w);
+      for k in 1..=start {
+        term = term.mul(&step, w).div(&int(k, w), w);
+      }
+      (Approx::rounded(term, w, 12), start)
+    }
+  };
+  let mut term = first.v.clone();
+  let mut sum = term.clone();
+  let mut peak = term.exp2();
+  let mut k = start;
+  // Past this index the terms fall.
+  let settled = size(z) + size(nu);
+  while !term.is_zero() {
+    k += 1;
+    if (k - start) as usize > MAX_TERMS {
+      return None;
+    }
+    let den = nu.add(&int(k, w), w).mul(&int(k, w), w);
+    term = term.mul(&step, w).div(&den, w);
+    sum = sum.add(&term, w);
+    peak = peak.max(term.exp2());
+    if k as f64 > settled && term.exp2() < peak - w as i64 - 8 {
+      break;
+    }
+  }
+  let relative = (first.err - first.v.exp2()).max(-(w as i64));
+  let growth = i64::from((k as u64 + 1).ilog2()) + 3;
+  let sum = Approx {
+    v: sum,
+    err: (peak + relative + growth).max(ZERO_EXP),
+  };
+  Some(sum.mul(&scale, w))
+}
+
+/// `Σ a_k(nu) t^k` with `a_k = a_(k-1) (4 nu^2 - (2k - 1)^2)/(8k)`, the sum
+/// in Hankel's expansions (DLMF 10.17.1); `None` when its terms start to
+/// grow before they are negligible.
+fn hankel_sum(nu: &Cbf, t: &Cbf, w: usize) -> Option<Approx> {
+  let four_square = nu.mul(nu, w).mul(&int(4, w), w);
+  let mut term = one(w);
+  let mut sum = term.clone();
+  let mut peak = term.exp2();
+  let order = size(nu);
+  for k in 1..MAX_TERMS as i64 {
+    let odd = int((2 * k - 1) * (2 * k - 1), w);
+    let next = term
+      .mul(&four_square.sub(&odd, w), w)
+      .mul(t, w)
+      .div(&int(8 * k, w), w);
+    if next.exp2() > term.exp2() && k as f64 > order {
+      return None;
+    }
+    term = next;
+    sum = sum.add(&term, w);
+    peak = peak.max(term.exp2());
+    if term.exp2() < peak - w as i64 - 8 {
+      return Some(Approx {
+        v: sum,
+        err: peak - w as i64 + 12,
+      });
+    }
+  }
+  None
+}
+
+/// `J`, `Y`, `I`, `K`, or the Hankel functions `1` and `2`, from Hankel's
+/// expansions for large `z` with `Re z >= 0` (DLMF 10.17.5, 10.40.1–5).
+fn bessel_asymptotic(
+  kind: char,
+  nu: &Cbf,
+  z: &Cbf,
+  w: usize,
+  cc: &mut Consts,
+) -> Option<Approx> {
+  let i = Approx::rounded(Cbf::from_f64((0.0, 1.0), w), w, 0);
+  let pi = Cbf::real(cc.pi(w, RM), w);
+  let inverse = one(w).div(z, w);
+  // 1/Sqrt[2 Pi z]
+  let scale = power(
+    &pi.mul(z, w).mul(&int(2, w), w),
+    &Cbf::from_f64((-0.5, 0.0), w),
+    w,
+    cc,
+  );
+  let exact = |v: Cbf| Approx::rounded(v, w, 1);
+  match kind {
+    'J' | 'Y' => {
+      let first = bessel_asymptotic('1', nu, z, w, cc)?;
+      let second = bessel_asymptotic('2', nu, z, w, cc)?;
+      let half = exact(Cbf::from_f64((0.5, 0.0), w));
+      Some(if kind == 'J' {
+        first.add(&second, w).mul(&half, w)
+      } else {
+        second.sub(&first, w).mul(&half, w).mul(&i, w)
+      })
+    }
+    '1' | '2' => {
+      let turn = if kind == '1' { i.clone() } else { i.neg() };
+      // z - nu Pi/2 - Pi/4
+      let shift = nu.add(&Cbf::from_f64((0.5, 0.0), w), w).mul(&pi, w);
+      let angle = exact(z.clone()).sub(&exact(halved(&shift, w)), w);
+      let sum = hankel_sum(nu, &turn.v.mul(&inverse, w), w)?;
+      Some(
+        exp(&angle.mul(&turn, w), w, cc)
+          .mul(&sum, w)
+          .mul(&scale, w)
+          .mul(&exact(int(2, w)), w),
+      )
+    }
+    _ => {
+      let falling = exp(&exact(negated(z)), w, cc)
+        .mul(&hankel_sum(nu, &inverse, w)?, w)
+        .mul(&scale, w);
+      if kind == 'K' {
+        return Some(falling.mul(&exact(pi), w));
+      }
+      let rising = exp(&exact(z.clone()), w, cc)
+        .mul(&hankel_sum(nu, &negated(&inverse), w)?, w)
+        .mul(&scale, w);
+      let above = !z.im.is_negative();
+      let phase = half_turns(nu, above, w, cc).mul(&i, w);
+      let falling = falling.mul(&phase, w);
+      Some(if above {
+        rising.add(&falling, w)
+      } else {
+        rising.sub(&falling, w)
+      })
+    }
+  }
+}
+
+/// `E^(I Pi nu)`, or `E^(-I Pi nu)` when not `positive`.
+fn half_turns(nu: &Cbf, positive: bool, w: usize, cc: &mut Consts) -> Approx {
+  let i = Cbf::from_f64((0.0, if positive { 1.0 } else { -1.0 }), w);
+  let sine = sin_pi(nu, w, cc).mul(&Approx::rounded(i, w, 0), w);
+  cos_pi(nu, w, cc).add(&sine, w)
+}
+
+/// `J`, `Y`, `I`, `K`, or the Hankel functions `1` and `2`, of any complex
+/// order at `z != 0`.
+fn bessel(
+  kind: char,
+  nu: &Cbf,
+  z: &Cbf,
+  w: usize,
+  cc: &mut Consts,
+) -> Option<Approx> {
+  let i = Approx::rounded(Cbf::from_f64((0.0, 1.0), w), w, 0);
+  let distance = size(z);
+  // The terms of Hankel's expansions fall to about e^(-2 |z|).
+  if distance > 0.4 * w as f64 && distance > 0.5 * size(nu).powi(2) {
+    if !z.re.is_negative() || z.re.is_zero() {
+      if let Some(value) = bessel_asymptotic(kind, nu, z, w, cc) {
+        return Some(value);
+      }
+    } else if matches!(kind, '1' | '2') {
+      let j = bessel('J', nu, z, w, cc)?;
+      let y = bessel('Y', nu, z, w, cc)?.mul(&i, w);
+      return Some(if kind == '1' {
+        j.add(&y, w)
+      } else {
+        j.sub(&y, w)
+      });
+    } else {
+      // z = E^(±I Pi) (-z), with the upper sign on the negative axis
+      // (DLMF 10.11.1–2, 10.34.1–2).
+      let above = z.im.is_zero() || !z.im.is_negative();
+      let opposite = negated(z);
+      let same_kind = bessel_asymptotic(kind, nu, &opposite, w, cc);
+      if let Some(value) = same_kind {
+        let turned = matches!(kind, 'J' | 'I');
+        let value = value.mul(&half_turns(nu, above == turned, w, cc), w);
+        if turned {
+          return Some(value);
+        }
+        let (partner, factor) = if kind == 'Y' {
+          let two = Approx::rounded(int(2, w), w, 0);
+          ('J', cos_pi(nu, w, cc).mul(&two, w))
+        } else {
+          let pi = Cbf::real(cc.pi(w, RM), w);
+          ('I', Approx::rounded(negated(&pi), w, 1))
+        };
+        let extra = bessel_asymptotic(partner, nu, &opposite, w, cc)?
+          .mul(&factor, w)
+          .mul(&i, w);
+        return Some(if above {
+          value.add(&extra, w)
+        } else {
+          value.sub(&extra, w)
+        });
+      }
+    }
+  }
+  // The power series adds terms near e^|z|.
+  if distance > 0.5 * MAX_BITS as f64 {
+    return None;
+  }
+  match kind {
+    'J' | 'I' => bessel_series(kind == 'J', nu, z, w, cc),
+    _ if exact_integer(nu).is_some() => {
+      removable(w, |shift, w| bessel(kind, &nu.add(shift, w), z, w, cc))
+    }
+    'K' => {
+      // Pi/2 (I[-nu, z] - I[nu, z])/Sin[nu Pi]
+      let half_pi = halved(&Cbf::real(cc.pi(w, RM), w), w);
+      let minus = bessel_series(false, &negated(nu), z, w, cc)?;
+      let plus = bessel_series(false, nu, z, w, cc)?;
+      Some(
+        minus
+          .sub(&plus, w)
+          .mul(&Approx::rounded(half_pi, w, 1), w)
+          .div(&sin_pi(nu, w, cc), w),
+      )
+    }
+    'Y' => {
+      // (J[nu, z] Cos[nu Pi] - J[-nu, z])/Sin[nu Pi]
+      let minus = bessel_series(true, &negated(nu), z, w, cc)?;
+      let plus = bessel_series(true, nu, z, w, cc)?;
+      Some(
+        plus
+          .mul(&cos_pi(nu, w, cc), w)
+          .sub(&minus, w)
+          .div(&sin_pi(nu, w, cc), w),
+      )
+    }
+    _ => {
+      // (J[-nu, z] - E^(-I nu Pi) J[nu, z])/(I Sin[nu Pi]) and its mirror
+      // image, which cancel less than J ± I Y.
+      let first = kind == '1';
+      let minus = bessel_series(true, &negated(nu), z, w, cc)?;
+      let plus = bessel_series(true, nu, z, w, cc)?
+        .mul(&half_turns(nu, !first, w, cc), w);
+      let quotient = minus.sub(&plus, w).div(&sin_pi(nu, w, cc), w).mul(&i, w);
+      Some(if first { quotient.neg() } else { quotient })
+    }
+  }
+}
+
+/// The Bessel function `name[nu, z]`, or `Sqrt[Pi/(2 z)]` times the one of
+/// order `nu + 1/2` for the spherical ones.
+fn bessel_cbf(
+  name: &str,
+  nu: &Cbf,
+  z: &Cbf,
+  bits: usize,
+  cc: &mut Consts,
+) -> Option<Cbf> {
+  if z.is_zero() {
+    return None;
+  }
+  let (spherical, cylindrical) = match name.strip_prefix("Spherical") {
+    Some(rest) => (true, rest),
+    None => (false, name),
+  };
+  let kind = match cylindrical {
+    "BesselJ" => 'J',
+    "BesselY" => 'Y',
+    "BesselI" => 'I',
+    "BesselK" => 'K',
+    "HankelH1" => '1',
+    "HankelH2" => '2',
+    _ => return None,
+  };
+  converge(bits, |w| {
+    if !spherical {
+      return bessel(kind, nu, z, w, cc);
+    }
+    let half = Cbf::from_f64((0.5, 0.0), w);
+    let ratio = halved(&Cbf::real(cc.pi(w, RM), w), w).div(z, w);
+    let scale = power(&ratio, &half, w, cc);
+    Some(bessel(kind, &nu.add(&half, w), z, w, cc)?.mul(&scale, w))
+  })
+}
+
 // ─── Entry points ─────────────────────────────────────────────────────
+
+/// Whether `name` is one of the functions of [`bessel_cbf`].
+pub(crate) fn is_bessel_name(name: &str) -> bool {
+  matches!(
+    name,
+    "BesselJ"
+      | "BesselY"
+      | "BesselI"
+      | "BesselK"
+      | "HankelH1"
+      | "HankelH2"
+      | "SphericalBesselJ"
+      | "SphericalBesselY"
+      | "SphericalHankelH1"
+      | "SphericalHankelH2"
+  )
+}
 
 /// The value of `name[args…]` to `bits` bits; `None` at a singular point or
 /// for a function that is not one of these.
@@ -684,6 +1014,9 @@ pub(crate) fn special_function_cbf(
     }
     ("LegendreP", _) => legendre_cbf(false, args, bits, cc),
     ("LegendreQ", _) => legendre_cbf(true, args, bits, cc),
+    (name, [nu, z]) if is_bessel_name(name) => {
+      bessel_cbf(name, nu, z, bits, cc)
+    }
     ("ExpIntegralE", [nu, z]) => {
       super::integrals::exp_integral_e_complex(nu, z, bits, cc)
     }

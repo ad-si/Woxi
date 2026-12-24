@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `BesselJ`, `BesselY`, `BesselI`, `BesselK`, `HankelH1`, `HankelH2` and
+    their spherical variants evaluate for complex orders. They evaluate at
+    arbitrary precision for complex orders and arguments, are accurate for
+    arguments of any size, and give a big number past the machine range
+    (`BesselY[2, 3000. I]`). (#4295)
 - `LegendreP[ν, x]` and `LegendreQ[ν, x]` evaluate for a complex degree and
     at arbitrary precision, and `LegendreQ` is accurate for large
     non-integer degrees. (#4296)
