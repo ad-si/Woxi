@@ -33405,7 +33405,8 @@ mod nintegrate_box_cubature {
   }
 
   // A region bounded by quadratic comparisons has its crossings solved
-  // for, not scanned: the ball's volume took 7 s of 400-point scans.
+  // for, not scanned: the ball's volume took 7 s of 400-point scans. The
+  // solved path takes 3–5 s on a loaded machine, so the bound sits between.
   #[test]
   fn quadric_region_crossings_are_solved() {
     let start = std::time::Instant::now();
@@ -33416,7 +33417,7 @@ mod nintegrate_box_cubature {
       1e-8,
     );
     assert!(
-      start.elapsed() < std::time::Duration::from_secs(4),
+      start.elapsed() < std::time::Duration::from_secs(6),
       "took {:?}",
       start.elapsed()
     );
