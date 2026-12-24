@@ -1442,14 +1442,14 @@ fn laplace_from_start(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
   let rest = eval(&times(rest));
   let t0 = match start {
     Some(t0) => {
-      if crate::functions::assumed_sign::AssumedSigns::active().sign(&t0)? == 1
-      {
-        t0
-      } else {
+      let sign =
+        crate::functions::assumed_sign::AssumedSigns::active().sign(&t0)?;
+      if sign != 1 {
         // The step is on from the beginning.
         let whole = laplace_transform(&rest, &id_expr(t), s).ok()?;
         return (!mentions_head(&whole, "LaplaceTransform")).then_some(whole);
       }
+      t0
     }
     None => Expr::Integer(0),
   };
