@@ -2871,7 +2871,22 @@ pub(crate) fn continue_past_machine_range(
     }
   }
   let _done = Done;
-  let exact = call(head, args.iter().map(set_precision_exact).collect());
+  // Only the machine numbers are made exact. An operand that already left
+  // machine range (`Exp[6.*^6]` is about 10^2605766) is an
+  // arbitrary-precision number the arbitrary-precision evaluation takes
+  // as it is: its exact value would be a numerator or denominator of
+  // millions of digits, whose arithmetic took a quarter of a second per
+  // operation (seconds for one FindRoot whose trial point overflows).
+  let exact = call(
+    head,
+    args
+      .iter()
+      .map(|a| match a {
+        Expr::BigFloat(..) => a.clone(),
+        _ => set_precision_exact(a),
+      })
+      .collect(),
+  );
   let machine_part = |part: &Expr| match part {
     Expr::BigFloat(digits, _) => match digits.parse::<f64>() {
       Ok(f) if f.is_finite() && (f != 0.0 || part_is_zero(digits)) => {
@@ -2898,23 +2913,31 @@ pub(crate) fn continue_past_machine_range(
     ))
   };
   crate::push_quiet();
-  let continued = n_eval_arbitrary(&exact, 38.0)
-    .ok()
-    .and_then(|value| machine_number(&value))
-    .or_else(|| {
-      // A function without an arbitrary-precision kernel (`Beta`,
-      // `LucasL`): by its exact value, where that is not itself too large.
-      const LARGEST_EXACT_ARGUMENT: f64 = 1.0e5;
-      let small = |e: &Expr| {
-        crate::functions::math_ast::try_eval_to_f64(e)
-          .is_some_and(|v| v.abs() <= LARGEST_EXACT_ARGUMENT)
-      };
-      if !args.iter().all(small) {
-        return None;
-      }
-      let value = crate::evaluator::evaluate_expr_to_expr(&exact).ok()?;
-      machine_number(&n_eval_arbitrary(&value, 38.0).ok()?)
-    });
+  // A call with an arbitrary-precision operand is evaluated first
+  // (`n_eval_arbitrary` leaves `Power[-7.8*^2605766, 1/2]` as it is).
+  let has_big = args.iter().any(|a| matches!(a, Expr::BigFloat(..)));
+  let continued = if has_big {
+    crate::evaluator::evaluate_expr_to_expr(&exact)
+  } else {
+    Ok(exact.clone())
+  }
+  .and_then(|e| n_eval_arbitrary(&e, 38.0))
+  .ok()
+  .and_then(|value| machine_number(&value))
+  .or_else(|| {
+    // A function without an arbitrary-precision kernel (`Beta`,
+    // `LucasL`): by its exact value, where that is not itself too large.
+    const LARGEST_EXACT_ARGUMENT: f64 = 1.0e5;
+    let small = |e: &Expr| {
+      crate::functions::math_ast::try_eval_to_f64(e)
+        .is_some_and(|v| v.abs() <= LARGEST_EXACT_ARGUMENT)
+    };
+    if !args.iter().all(small) {
+      return None;
+    }
+    let value = crate::evaluator::evaluate_expr_to_expr(&exact).ok()?;
+    machine_number(&n_eval_arbitrary(&value, 38.0).ok()?)
+  });
   crate::pop_quiet();
   continued
 }
