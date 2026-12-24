@@ -12317,6 +12317,7 @@ fn surely_no_region(e: &Expr) -> bool {
   // (A list of numbers is a point, no region.)
   matches!(e, Expr::List(items) if !items.is_empty()
     && items.iter().all(crate::functions::predicate_ast::is_numeric_q))
+    || matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. })
     || matches!(e, Expr::FunctionCall { name, .. }
     if !crate::evaluator::functions::is_builtin_symbol(name))
     || matches!(
@@ -20064,10 +20065,23 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
     })
     .collect();
   if coords.len() != points.len() {
+    // A list of numbers is a single point.
+    if !points.iter().any(|p| matches!(p, Expr::List(_))) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Circumsphere::spec: ",
+        expr,
+        " is not a valid Circumsphere specification.",
+      ));
+    }
     return uneval();
   }
   let n = coords.len();
-  if n < 2 {
+  if n == 0 {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Circumsphere::spec: ",
+      expr,
+      " is not a valid Circumsphere specification.",
+    ));
     return uneval();
   }
   let d = coords[0].len();

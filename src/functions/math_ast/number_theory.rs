@@ -7347,6 +7347,13 @@ pub fn prime_omega_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect();
     return Ok(Expr::List(results?.into()));
   }
+  // A complex number counts its prime factors over the Gaussian integers.
+  if let Some((re, im)) = expr_to_gaussian_int(&args[0])
+    && im != 0
+    && let Some((_, factors)) = gaussian_factorization(re, im)
+  {
+    return Ok(Expr::Integer(factors.iter().map(|(_, e)| *e).sum()));
+  }
   // wolframscript leaves PrimeOmega[0] unevaluated (0 has no prime
   // factorization); without this guard FactorInteger[0] = {{0, 1}} would
   // be miscounted as one prime factor.
@@ -7403,6 +7410,13 @@ pub fn prime_nu_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map(|x| prime_nu_ast(std::slice::from_ref(x)))
       .collect();
     return Ok(Expr::List(results?.into()));
+  }
+  // A complex number counts its prime factors over the Gaussian integers.
+  if let Some((re, im)) = expr_to_gaussian_int(&args[0])
+    && im != 0
+    && let Some((_, factors)) = gaussian_factorization(re, im)
+  {
+    return Ok(Expr::Integer(factors.len() as i128));
   }
   // wolframscript leaves PrimeNu[0] unevaluated (0 has no prime
   // factorization); without this guard FactorInteger[0] = {{0, 1}} would

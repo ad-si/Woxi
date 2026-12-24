@@ -1310,11 +1310,12 @@ pub fn dispatch_linear_algebra_functions(
     // result is len(col) x len(row); the shared corner uses col[0].
     "ToeplitzMatrix" if args.len() == 2 => {
       // Both the column and the row must be nonempty vectors.
-      if let Some((pos, bad)) = args
-        .iter()
-        .enumerate()
-        .find(|(_, a)| !matches!(a, Expr::List(items) if !items.is_empty()))
-      {
+      if let Some((pos, bad)) = args.iter().enumerate().find(|(_, a)| match a {
+        Expr::List(items) => items.is_empty(),
+        // These may still become vectors.
+        Expr::Identifier(_) | Expr::Rule { .. } => false,
+        _ => true,
+      }) {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
           crate::syntax::MessagePiece::Text(
             "ToeplitzMatrix::vector: Argument ".to_string(),
@@ -2147,12 +2148,17 @@ pub fn dispatch_linear_algebra_functions(
         return Some(Ok(all));
       }
     }
-    "CoordinateTransformData" if args.len() == 2 || args.len() == 3 => {
+    "CoordinateTransformData" if (1..=3).contains(&args.len()) => {
       return Some(
         crate::functions::linear_algebra_ast::coordinate_transform_data_ast(
           args,
         ),
       );
+    }
+    "TransformedField" if args.len() == 3 => {
+      return Some(crate::functions::transformed_field::transformed_field_ast(
+        args,
+      ));
     }
     "CoordinateTransform" if args.len() == 2 => {
       return Some(
@@ -2733,6 +2739,26 @@ pub fn dispatch_linear_algebra_functions(
         let theta = call("VectorAngle", vec![pair[0].clone(), pair[1].clone()]);
         return Some(rotation_matrix_plane(&theta, &pair[0], &pair[1]));
       }
+      if let (Expr::List(uu), Expr::List(vv)) = (&pair[0], &pair[1])
+        && uu.len() != vv.len()
+      {
+        use crate::syntax::MessagePiece;
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text("RotationMatrix::idim: ".to_string()),
+          MessagePiece::Expr(&pair[0]),
+          MessagePiece::Text(" and ".to_string()),
+          MessagePiece::Expr(&pair[1]),
+          MessagePiece::Text(" must have the same length.".to_string()),
+        ]));
+      }
+      return Some(Ok(unevaluated("RotationMatrix", args)));
+    }
+    "RotationMatrix" if matches!(args, [Expr::List(_)]) => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RotationMatrix::inpf: ",
+        &args[0],
+        " is not a scalar or a list of two vectors.",
+      ));
       return Some(Ok(unevaluated("RotationMatrix", args)));
     }
     "RotationMatrix" if args.len() == 1 => {

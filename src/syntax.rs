@@ -10217,7 +10217,7 @@ fn expr_to_part_index_string(expr: &Expr, form: ExprForm) -> String {
       .iter()
       .map(|a| {
         let s = format_expr(a, form);
-        if matches!(a, Expr::FunctionCall { name: n, .. } if n == "Span") {
+        if span_operand_bracketed(a) {
           format!("({s})")
         } else {
           s
@@ -17108,9 +17108,7 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
         .iter()
         .map(|a| {
           let s = expr_to_input_form(a);
-          if matches!(a, Expr::FunctionCall { name: n, .. } if n == "Span")
-            || prints_as_not(a)
-          {
+          if span_operand_bracketed(a) || prints_as_not(a) {
             format!("({s})")
           } else {
             s
@@ -22532,6 +22530,11 @@ pub(crate) fn lay_out_pieces(pieces: &[MessagePiece]) -> String {
 }
 
 fn format_message_pieces_plain(pieces: &[MessagePiece]) -> String {
+  // (`!x` has no space before it, as in the text ToString makes.)
+  rendering_to_string_output(|| lay_out_message_pieces(pieces))
+}
+
+fn lay_out_message_pieces(pieces: &[MessagePiece]) -> String {
   // A text run with line breaks is a block on its first line, like a
   // multi-line string: `f::x = "x `1` y\nz"` indents the `z` to the
   // column where ` y` starts.

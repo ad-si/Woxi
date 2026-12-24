@@ -7319,6 +7319,11 @@ pub(crate) fn norm_distance_fallback(
   if let Some(refused) = distance_shape_check(head, args) {
     return Some(Ok(refused));
   }
+  // An association has a distance to another one only.
+  let association = |e: &Expr| matches!(e, Expr::Association(_));
+  if association(&args[0]) != association(&args[1]) {
+    return Some(Ok(crate::helpers::unevaluated(head, args)));
+  }
   match (&args[0], &args[1]) {
     (Expr::List(u), Expr::List(v)) => {
       if u.len() != v.len() {

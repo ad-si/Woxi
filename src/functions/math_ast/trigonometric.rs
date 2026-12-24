@@ -1761,6 +1761,9 @@ fn power_neg_one(x: &Expr) -> Expr {
 /// algebraic form (the reciprocals of the Sin/Cos/Tan identities). Returns
 /// `None` when the argument is not `ArcSin`/`ArcCos`/`ArcTan` of one argument.
 fn reciprocal_trig_of_inverse(outer: &str, inner: &Expr) -> Option<Expr> {
+  if let Some(result) = trig_of_point_angle(outer, inner) {
+    return Some(result);
+  }
   let (name, x) = match inner {
     Expr::FunctionCall { name, args } if args.len() == 1 => {
       (name.as_str(), &args[0])
@@ -1784,6 +1787,34 @@ fn reciprocal_trig_of_inverse(outer: &str, inner: &Expr) -> Option<Expr> {
     _ => return None,
   };
   Some(result)
+}
+
+/// A trigonometric function of `ArcTan[x, y]`, the angle of the point
+/// `{x, y}`: `Cos[ArcTan[x, y]]` is `x/Sqrt[x^2 + y^2]`.
+fn trig_of_point_angle(outer: &str, angle: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = angle else {
+    return None;
+  };
+  let [x, y] = args.as_slice() else {
+    return None;
+  };
+  if name != "ArcTan" {
+    return None;
+  }
+  let radius = || {
+    let square = |e: &Expr| pow(e.clone(), Expr::Integer(2));
+    call1("Sqrt", plus2(square(x), square(y)))
+  };
+  let ratio = match outer {
+    "Sin" => div2(y.clone(), radius()),
+    "Cos" => div2(x.clone(), radius()),
+    "Tan" => div2(y.clone(), x.clone()),
+    "Cot" => div2(x.clone(), y.clone()),
+    "Sec" => div2(radius(), x.clone()),
+    "Csc" => div2(radius(), y.clone()),
+    _ => return None,
+  };
+  crate::evaluator::evaluate_expr_to_expr(&ratio).ok()
 }
 
 /// `Sqrt[(-1 + x)/(1 + x)] * (1 + x)` — wolframscript's branch-cut form for
@@ -1910,6 +1941,9 @@ pub fn sin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(neg) = try_extract_negated(&args[0]) {
     let inner = crate::evaluator::evaluate_function_call_ast("Sin", &[neg])?;
     return Ok(negate_expr(inner));
+  }
+  if let Some(result) = trig_of_point_angle("Sin", &args[0]) {
+    return Ok(result);
   }
   // Sin[ArcSin[x]] = x (inverse function identity)
   if let Expr::FunctionCall { name, args: ia } = &args[0]
@@ -2079,6 +2113,9 @@ pub fn cos_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Cos[-x] → Cos[x] (even function)
   if let Some(neg) = try_extract_negated(&args[0]) {
     return crate::evaluator::evaluate_function_call_ast("Cos", &[neg]);
+  }
+  if let Some(result) = trig_of_point_angle("Cos", &args[0]) {
+    return Ok(result);
   }
   // Cos[ArcCos[x]] = x (inverse function identity)
   if let Expr::FunctionCall { name, args: ia } = &args[0]
@@ -2453,6 +2490,9 @@ pub fn tan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(neg) = try_extract_negated(&args[0]) {
     let inner = crate::evaluator::evaluate_function_call_ast("Tan", &[neg])?;
     return Ok(negate_expr(inner));
+  }
+  if let Some(result) = trig_of_point_angle("Tan", &args[0]) {
+    return Ok(result);
   }
   // Tan[ArcTan[x]] = x (inverse function identity)
   if let Expr::FunctionCall { name, args: ia } = &args[0]
