@@ -34829,9 +34829,12 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           let (_, rest) = text.split_once(&format!(" {key}=\"")).unwrap();
           rest.split_once('"').unwrap().0.to_string()
         };
-        let x = attr("x");
-        assert!(text.contains(&format!("<tspan x=\"{x}\"")), "{text}");
-        (attr("text-anchor"), x.parse().unwrap())
+        let x: f64 = attr("x").parse().unwrap();
+        // (A renderer may write the first line's x with more decimals.)
+        let (_, row) = text.split_once("<tspan x=\"").unwrap();
+        let row_x: f64 = row.split_once('"').unwrap().0.parse().unwrap();
+        assert!((row_x - x).abs() < 0.06, "{text}");
+        (attr("text-anchor"), x)
       };
       for picture in [
         "Graphics3D[Sphere[]",
