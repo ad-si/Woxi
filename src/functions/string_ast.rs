@@ -16305,7 +16305,7 @@ fn uncompress_corrupt(s: &str, args: &[Expr]) -> Expr {
 /// CompressedData[str] — inert form holding a compressed expression; evaluates
 /// to the original expression (like `Uncompress`).
 pub fn compressed_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 1 {
+  if args.is_empty() || args.len() > 2 {
     return Ok(unevaluated("CompressedData", args));
   }
   let evaluated = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
@@ -16324,12 +16324,15 @@ pub fn compressed_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       other => other,
     },
     other => {
-      crate::emit_message(&crate::syntax::format_message_pieces(&[
-crate::syntax::MessagePiece::Text("CompressedData::string: String expected at position 1 in CompressedData[".to_string()),
-crate::syntax::MessagePiece::Expr(other),
-crate::syntax::MessagePiece::Text("].".to_string()),
-]));
-      Ok(call1("CompressedData", evaluated))
+      let mut held = args.to_vec();
+      held[0] = other.clone();
+      let held = unevaluated("CompressedData", &held);
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CompressedData::string: String expected at position 1 in ",
+        &held,
+        ".",
+      ));
+      Ok(held)
     }
   }
 }

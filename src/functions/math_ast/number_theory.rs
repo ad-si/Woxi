@@ -4070,8 +4070,57 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   // Parse n
-  let Some(n) = expr_to_i128(&args[0]) else {
-    return Ok(unevaluated("IntegerPartitions", args));
+  let fraction = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Rational");
+  let whole = expr_to_i128(&args[0]).filter(|_| {
+    !matches!(args.get(2), Some(Expr::List(parts)) if parts.iter().any(fraction))
+  });
+  let Some(n) = whole else {
+    let Some((_, mut scale)) = expr_to_rational(&args[0]) else {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "IntegerPartitions::rat: Position 1 of ",
+        &unevaluated("IntegerPartitions", args),
+        " must be a rational number.",
+      ));
+      return Ok(unevaluated("IntegerPartitions", args));
+    };
+    // A fraction is no sum of integers, but one of the parts given. Scaled
+    // by the common denominator all of them are integers.
+    let parts = match args.get(2) {
+      None => return Ok(Expr::List(vec![].into())),
+      Some(Expr::Identifier(s)) if s == "All" => {
+        return Ok(Expr::List(vec![].into()));
+      }
+      Some(Expr::List(parts)) => parts,
+      Some(_) => return Ok(unevaluated("IntegerPartitions", args)),
+    };
+    for part in parts {
+      let Some((_, den)) = expr_to_rational(part) else {
+        return Ok(unevaluated("IntegerPartitions", args));
+      };
+      let common = scale / gcd_i128(scale, den);
+      let Some(lcm) = common.checked_mul(den) else {
+        return Ok(unevaluated("IntegerPartitions", args));
+      };
+      scale = lcm;
+    }
+    let scaled = |e: &Expr| {
+      crate::evaluator::evaluate_expr_to_expr(&times2(
+        Expr::Integer(scale),
+        e.clone(),
+      ))
+    };
+    let mut integral = args.to_vec();
+    integral[0] = scaled(&args[0])?;
+    integral[2] =
+      Expr::List(parts.iter().map(scaled).collect::<Result<_, _>>()?);
+    let result = integer_partitions_ast(&integral)?;
+    if !matches!(result, Expr::List(_)) {
+      return Ok(unevaluated("IntegerPartitions", args));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      result,
+      Expr::Integer(scale),
+    ));
   };
 
   if n < 0 {
@@ -4184,9 +4233,8 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
           }
         }
-        vals.sort_unstable();
-        vals.dedup();
-        vals.reverse(); // descending for generation
+        // The parts are taken from the last one listed to the first.
+        vals.reverse();
         Some(vals)
       }
       _ => {
@@ -4195,20 +4243,6 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   } else {
     None
-  };
-
-  // Check if allowed set has any non-positive values
-  let has_non_positive = allowed_signed
-    .as_ref()
-    .is_some_and(|v| v.iter().any(|&x| x <= 0));
-
-  // Convert to unsigned if all positive (optimization for common case)
-  let allowed: Option<Vec<u64>> = if has_non_positive {
-    None // we'll use the signed path
-  } else {
-    allowed_signed
-      .as_ref()
-      .map(|v| v.iter().map(|&x| x as u64).collect())
   };
 
   // Parse max results from fourth arg
@@ -4253,30 +4287,21 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(vec![].into()));
   }
 
-  if has_non_positive {
-    // Use signed partition generator for sets containing non-positive values
-    let elems = allowed_signed.as_ref().unwrap();
-    let mut result_signed: Vec<Vec<i128>> = Vec::new();
-    let mut current_signed: Vec<i128> = Vec::new();
-    generate_partitions_restricted_signed(
-      n as i128,
-      max_len,
-      min_len,
+  if let Some(elems) = &allowed_signed {
+    let mut result = Vec::new();
+    PartitionSearch {
       elems,
-      0,
-      &mut current_signed,
-      &mut result_signed,
-      gen_max,
-    );
+      min_len,
+      max_len,
+      max_results: gen_max,
+    }
+    .run(n as i128, 0, &mut Vec::new(), &mut result);
     if len_step != 1 {
-      result_signed
-        .retain(|p| (p.len() as u64 - min_len).is_multiple_of(len_step));
-      if let Some(m) = max_results {
-        result_signed.truncate(m);
-      }
+      result.retain(|p| (p.len() as u64 - min_len).is_multiple_of(len_step));
+      result.truncate(max_results.unwrap_or(usize::MAX));
     }
     return Ok(Expr::List(
-      result_signed
+      result
         .into_iter()
         .map(|p| Expr::List(p.into_iter().map(Expr::Integer).collect()))
         .collect(),
@@ -4284,33 +4309,15 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let mut result = Vec::new();
-  let mut current = Vec::new();
-
-  match &allowed {
-    Some(elems) => {
-      generate_partitions_restricted(
-        n,
-        max_len,
-        min_len,
-        elems,
-        0,
-        &mut current,
-        &mut result,
-        gen_max,
-      );
-    }
-    None => {
-      generate_partitions(
-        n,
-        n,
-        max_len,
-        min_len,
-        &mut current,
-        &mut result,
-        gen_max,
-      );
-    }
-  }
+  generate_partitions(
+    n,
+    n,
+    max_len,
+    min_len,
+    &mut Vec::new(),
+    &mut result,
+    gen_max,
+  );
 
   let result = apply_step(result);
   Ok(Expr::List(
@@ -4365,135 +4372,54 @@ fn generate_partitions(
   }
 }
 
-/// Generate partitions using only elements from `elems` (sorted descending, positive).
-fn generate_partitions_restricted(
-  remaining: u64,
-  max_len: u64,
+/// The partitions into given parts, which are used in the order of `elems`
+/// (any integers, repeated ones counting as different).
+struct PartitionSearch<'a> {
+  elems: &'a [i128],
   min_len: u64,
-  elems: &[u64],
-  start_idx: usize,
-  current: &mut Vec<u64>,
-  result: &mut Vec<Vec<u64>>,
+  max_len: u64,
   max_results: Option<usize>,
-) {
-  if max_results.is_some_and(|m| result.len() >= m) {
-    return;
-  }
-  if remaining == 0 {
-    if current.len() as u64 >= min_len {
-      result.push(current.clone());
-    }
-    return;
-  }
-  if current.len() as u64 >= max_len {
-    return;
-  }
-  // Skip elements that are too large via binary search on the
-  // descending-sorted slice (O(log n) vs the previous linear skip).
-  let skip = elems[start_idx..].partition_point(|&p| p > remaining);
-  let lo = start_idx + skip;
-  // Number of additional parts still allowed after we pick one here.
-  let parts_left_after = max_len - current.len() as u64 - 1;
-  // Fast path: when this is the final part, no need to recurse.
-  // A single value equal to `remaining` must exist in `elems[lo..]`
-  // (which is sorted descending). Binary-search for it.
-  if parts_left_after == 0 {
-    if (current.len() as u64 + 1) >= min_len
-      && let Ok(_) = elems[lo..].binary_search_by(|p| remaining.cmp(p))
-    {
-      current.push(remaining);
-      result.push(current.clone());
-      current.pop();
-    }
-    return;
-  }
-  for i in lo..elems.len() {
-    let part = elems[i];
-    // Lower-bound prune: with `parts_left_after` more parts available
-    // (each <= part, since elems is descending and start_idx grows),
-    // the maximum reachable sum is `(parts_left_after + 1) * part`.
-    // If that's still below `remaining`, no smaller part can reach it
-    // either — break out of the loop entirely.
-    if part * (parts_left_after + 1) < remaining {
-      break;
-    }
-    current.push(part);
-    generate_partitions_restricted(
-      remaining - part,
-      max_len,
-      min_len,
-      elems,
-      i,
-      current,
-      result,
-      max_results,
-    );
-    current.pop();
-    if max_results.is_some_and(|m| result.len() >= m) {
-      return;
-    }
-  }
 }
 
-/// Generate partitions using signed elements (supports negative and zero values).
-/// `elems` should be sorted descending.
-fn generate_partitions_restricted_signed(
-  remaining: i128,
-  max_len: u64,
-  min_len: u64,
-  elems: &[i128],
-  start_idx: usize,
-  current: &mut Vec<i128>,
-  result: &mut Vec<Vec<i128>>,
-  max_results: Option<usize>,
-) {
-  if max_results.is_some_and(|m| result.len() >= m) {
-    return;
+impl PartitionSearch<'_> {
+  fn full(&self, result: &[Vec<i128>]) -> bool {
+    self.max_results.is_some_and(|m| result.len() >= m)
   }
-  if remaining == 0 && current.len() as u64 >= min_len {
-    result.push(current.clone());
-    return;
-  }
-  if current.len() as u64 >= max_len {
-    return;
-  }
-  for i in start_idx..elems.len() {
-    let part = elems[i];
-    // Skip if adding this part makes the remaining impossible
-    // (for positive parts, remaining must stay >= 0 eventually;
-    //  for non-positive parts, remaining must stay <= n eventually)
-    if part > remaining && !elems[i..].iter().any(|&e| e < 0) {
-      continue;
-    }
-    // For non-positive parts, we need remaining to still be achievable
-    let new_remaining = remaining - part;
-    // Bound: with (max_len - current.len() - 1) parts left,
-    // using the largest element can give at most that * max_elem,
-    // and using smallest can give that * min_elem
-    let parts_left = max_len as i128 - current.len() as i128 - 1;
-    if parts_left >= 0 {
-      let max_elem = elems[0]; // largest
-      let min_elem = *elems.last().unwrap(); // smallest
-      let max_achievable = parts_left * max_elem;
-      let min_achievable = parts_left * min_elem;
-      if new_remaining > max_achievable || new_remaining < min_achievable {
-        continue;
+
+  /// Extends `current` by parts from `start` on that sum to `remaining`.
+  fn run(
+    &self,
+    remaining: i128,
+    start: usize,
+    current: &mut Vec<i128>,
+    result: &mut Vec<Vec<i128>>,
+  ) {
+    let parts = &self.elems[start..];
+    let left = self.max_len.saturating_sub(current.len() as u64) as i128;
+    let (Some(largest), Some(smallest)) =
+      (parts.iter().max(), parts.iter().min())
+    else {
+      return;
+    };
+    // What the parts left can reach; with none left only 0.
+    let reachable = remaining <= left.saturating_mul((*largest).max(0))
+      && remaining >= left.saturating_mul((*smallest).min(0));
+    if left > 0 && reachable && (remaining != 0 || *smallest <= 0) {
+      for (i, part) in parts.iter().enumerate() {
+        if *part > remaining && *smallest >= 0 {
+          continue;
+        }
+        current.push(*part);
+        self.run(remaining - part, start + i, current, result);
+        current.pop();
+        if self.full(result) {
+          return;
+        }
       }
     }
-    current.push(part);
-    generate_partitions_restricted_signed(
-      new_remaining,
-      max_len,
-      min_len,
-      elems,
-      i,
-      current,
-      result,
-      max_results,
-    );
-    current.pop();
-    if max_results.is_some_and(|m| result.len() >= m) {
-      return;
+    // (Longer ones, with zeros or cancelling parts added, come first.)
+    if remaining == 0 && current.len() as u64 >= self.min_len {
+      result.push(current.clone());
     }
   }
 }
@@ -6805,8 +6731,9 @@ pub fn frobenius_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("FrobeniusNumber", args));
   }
 
-  let Expr::List(items) = &args[0] else {
-    return Ok(unevaluated("FrobeniusNumber", args));
+  let items = match &args[0] {
+    Expr::List(items) => items.as_slice(),
+    _ => &[],
   };
 
   if items.is_empty() {

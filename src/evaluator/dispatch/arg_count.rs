@@ -3377,7 +3377,10 @@ pub(crate) fn check_arg_count_with_message(
   }
 
   // GraphEmbedding, ParallelCases and NetGraph fail outright.
-  if matches!(name, "GraphEmbedding" | "ParallelCases" | "NetGraph") {
+  if matches!(
+    name,
+    "GraphEmbedding" | "ParallelCases" | "NetGraph" | "StringToStream"
+  ) {
     return Some(Ok(Expr::Identifier("$Failed".to_string())));
   }
   Some(Ok(unevaluated(called, args)))
@@ -4870,9 +4873,10 @@ pub fn check_argument_kind(
         Some(Ok(call()))
       };
     }
-    // A permutation list is a list.
+    // A permutation list is a list of integers.
     "PermutationList" if !args.is_empty() => {
-      if matches!(&args[0], Expr::List(_))
+      if matches!(&args[0], Expr::List(items)
+        if items.iter().all(|e| matches!(e, Expr::Integer(_))))
         || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Cycles")
       {
         None
@@ -5806,11 +5810,6 @@ pub fn check_argument_kind(
       Expr::List(items) => items.iter().find(|i| !is_string(i)).cloned(),
       other => Some(other.clone()),
     },
-    "DeleteDuplicatesBy" if args.len() == 2 => (!matches!(
-      &args[0],
-      Expr::List(_) | Expr::FunctionCall { .. } | Expr::Association(_)
-    ))
-    .then(|| args[0].clone()),
     "HistogramDistribution" if !args.is_empty() => (!matches!(
       &args[0],
       Expr::List(_)
@@ -5997,9 +5996,53 @@ pub fn check_argument_kind(
       || is_string(&args[0])
       || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "SparseArray"))
     .then(|| args[0].clone()),
-    // A number is no square matrix.
-    "LyapunovSolve" if !args.is_empty() => {
-      (real_number(&args[0]) || is_string(&args[0])).then(|| args[0].clone())
+    // A number or a vector is no square matrix.
+    "LyapunovSolve" if !args.is_empty() => (real_number(&args[0])
+      || is_string(&args[0])
+      || matches!(&args[0], Expr::List(items)
+        if !items.iter().any(|row| matches!(row, Expr::List(_)))))
+    .then(|| args[0].clone()),
+    "CircularArcThrough" if args.len() == 1 => {
+      let points = |e: &Expr| {
+        matches!(e, Expr::List(items) if !items.is_empty()
+          && items.iter().all(is_list))
+      };
+      (!points(&args[0])).then(|| args[0].clone())
+    }
+    "TreeExpression" if args.len() == 1 => (!matches!(
+      &args[0],
+      Expr::FunctionCall { name, .. } if name == "Tree"
+    ))
+    .then(|| args[0].clone()),
+    "FindThreshold" if args.len() == 1 => (matches!(
+      &args[0],
+      Expr::Identifier(_) | Expr::Constant(_)
+    ) || real_number(&args[0])
+      || is_string(&args[0])
+      || matches!(&args[0], Expr::List(items) if items.is_empty()))
+    .then(|| args[0].clone()),
+    "EmpiricalDistribution" | "SmoothKernelDistribution"
+      if !args.is_empty() =>
+    {
+      let data = match &args[0] {
+        Expr::List(items) => {
+          name == "EmpiricalDistribution" || !items.is_empty()
+        }
+        // (Weighted data, time series and the like.)
+        Expr::FunctionCall { name, .. } => {
+          crate::evaluator::functions::is_builtin_symbol(name)
+        }
+        Expr::Rule { .. } | Expr::Association(_) => true,
+        _ => false,
+      };
+      (!data).then(|| args[0].clone())
+    }
+    "DiscretizeRegion" | "BoundaryDiscretizeRegion" if !args.is_empty() => {
+      crate::evaluator::dispatch::evaluate_functions::non_region_argument(
+        "Area",
+        &args[..1],
+      )
+      .cloned()
     }
     // The bounds come as a list of two.
     "TriangularDistribution" if !args.is_empty() => {
@@ -7086,7 +7129,7 @@ pub fn check_argument_kind(
         " is not a recognized date string specification.".to_string(),
       ),
     ],
-    "DeleteDuplicatesBy" | "TakeList" => vec![
+    "TakeList" => vec![
       MessagePiece::Text(format!(
         "{name}::normal: Nonatomic expression expected at position 1 in "
       )),
@@ -7264,6 +7307,61 @@ pub fn check_argument_kind(
          object expected at position 1 of "
           .to_string(),
       ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "CircularArcThrough" => vec![
+      MessagePiece::Text("CircularArcThrough::spec: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a valid CircularArcThrough specification.".to_string(),
+      ),
+    ],
+    "TreeExpression" => vec![
+      MessagePiece::Text(
+        "TreeExpression::tree: Tree expected at position 1 in ".to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "FindThreshold" => vec![
+      MessagePiece::Text(
+        "FindThreshold::arg1: The specified argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " should be either an image or an array of machine-sized numbers."
+          .to_string(),
+      ),
+    ],
+    "EmpiricalDistribution" => vec![
+      MessagePiece::Text(
+        "EmpiricalDistribution::invldgd: The input data ".to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(
+        " should be a vector, a matrix or a valid TemporalData object."
+          .to_string(),
+      ),
+    ],
+    "SmoothKernelDistribution" => vec![
+      MessagePiece::Text(
+        "SmoothKernelDistribution::invldd: The input data \
+         SmoothKernelDistribution["
+          .to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        "] should be a vector or a matrix of real numbers or a valid \
+         TemporalData object."
+          .to_string(),
+      ),
+    ],
+    "DiscretizeRegion" | "BoundaryDiscretizeRegion" => vec![
+      MessagePiece::Text(format!(
+        "{name}::regp: A correctly specified region expected at position 1 \
+         of "
+      )),
       MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
     ],

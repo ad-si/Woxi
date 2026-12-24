@@ -11551,6 +11551,16 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       return Ok(bool_expr(b));
     }
   }
+  // What is no region is no bounded one.
+  if name == "BoundedRegionQ"
+    && args.len() == 1
+    && matches!(
+      evaluate_function_call_ast("RegionQ", args)?,
+      Expr::Identifier(ref t) if t == "False"
+    )
+  {
+    return Ok(bool_expr(false));
+  }
 
   // RegionQ[expr] — True when expr is a geometric region (a call to a known
   // region head), False otherwise. A bare region symbol like `Disk` (no
@@ -19211,9 +19221,18 @@ pub(crate) fn non_region_argument<'a>(
   name: &str,
   args: &'a [Expr],
 ) -> Option<&'a Expr> {
+  // The first of several regions that is none.
+  if matches!(name, "RegionEqual" | "RegionWithin") {
+    return args
+      .iter()
+      .find_map(|a| non_region_argument("Area", std::slice::from_ref(a)));
+  }
   let ((
     "Area"
     | "Volume"
+    | "SurfaceArea"
+    | "RegionBoundary"
+    | "MomentOfInertia"
     | "Perimeter"
     | "ArcLength"
     | "RegionCentroid"
@@ -19252,7 +19271,9 @@ pub(crate) fn non_region_argument<'a>(
     Expr::List(items) => {
       items.is_empty()
         || matches!(name, "RegionCentroid" | "RegionBounds")
-        || numeric_array(region)
+        || (numeric_array(region)
+          && !(name == "SurfaceArea"
+            && items.iter().any(|i| matches!(i, Expr::List(_)))))
         || (name == "Region"
           && items
             .iter()
@@ -19262,7 +19283,7 @@ pub(crate) fn non_region_argument<'a>(
     Expr::FunctionCall { name, .. } => {
       matches!(
         name.as_str(),
-        "Plus" | "Times" | "Power" | "Missing" | "Text" | "Deploy"
+        "Plus" | "Times" | "Power" | "Rational" | "Missing" | "Text" | "Deploy"
       ) || !crate::evaluator::functions::is_builtin_symbol(name)
     }
     Expr::BinaryOp { .. } => true,

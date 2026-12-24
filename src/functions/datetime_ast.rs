@@ -1459,16 +1459,32 @@ pub fn max_min_date_ast(
   if args.is_empty() || args.len() > 2 {
     return unevaluated();
   }
+  let not_dates = |shown: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::arg: Argument "),
+      shown,
+      " is not a list of date specifications or a recognized data \
+       structure with dates.",
+    ));
+    unevaluated()
+  };
   match &args[0] {
+    // An association is searched by its values.
+    Expr::Association(pairs) if args.len() == 1 => {
+      let values: Vec<Expr> = pairs.iter().map(|(_, v)| v.clone()).collect();
+      if values.is_empty()
+        || !values.iter().all(|v| date_order_key(v).is_some())
+      {
+        return not_dates(&Expr::List(values.into()));
+      }
+      max_min_date_ast(&[Expr::List(values.into())], want_max)
+    }
     // The two-argument form is only checked for its data.
     Expr::List(_) if args.len() == 2 => unevaluated(),
     Expr::List(items) => {
-      if items.is_empty() {
-        return unevaluated();
-      }
       let keys: Option<Vec<f64>> = items.iter().map(date_order_key).collect();
-      let Some(keys) = keys else {
-        return unevaluated();
+      let Some(keys) = keys.filter(|k| !k.is_empty()) else {
+        return not_dates(&args[0]);
       };
       let mut best = 0usize;
       for i in 1..keys.len() {
@@ -1495,13 +1511,7 @@ pub fn max_min_date_ast(
         "TimeSeries" | "TemporalData" | "EventSeries" | "DateObject"
       )) =>
     {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        &format!("{head}::arg: Argument "),
-        other,
-        " is not a list of date specifications or a recognized data \
-         structure with dates.",
-      ));
-      unevaluated()
+      not_dates(other)
     }
     _ => unevaluated(),
   }
@@ -2022,9 +2032,49 @@ pub fn date_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("DatePlus", args));
   }
 
-  if is_uninterpretable_date_spec(&date_arg)
-    || matches!(&date_arg, Expr::Association(_))
-  {
+  // A number is an absolute time and stays one: `DatePlus[0, 1]` is 86400.
+  let seconds = crate::functions::math_ast::expr_to_rational(&date_arg)
+    .is_some()
+    || matches!(&date_arg, Expr::Real(_));
+  if seconds {
+    let whole = crate::evaluator::evaluate_function_call_ast(
+      "Floor",
+      std::slice::from_ref(&date_arg),
+    )?;
+    let absolute = |e: &Expr| {
+      crate::evaluator::evaluate_function_call_ast(
+        "AbsoluteTime",
+        std::slice::from_ref(e),
+      )
+    };
+    let start = crate::evaluator::evaluate_function_call_ast(
+      "DateList",
+      std::slice::from_ref(&whole),
+    )?;
+    let moved = date_plus_ast(&[start, delta_arg.clone()])?;
+    if !matches!(moved, Expr::List(_)) {
+      return Ok(call("DatePlus", vec![date_arg, delta_arg]));
+    }
+    let shift = crate::evaluator::evaluate_function_call_ast(
+      "Round",
+      &[minus2(absolute(&moved)?, whole)],
+    )?;
+    return crate::evaluator::evaluate_function_call_ast(
+      "Plus",
+      &[date_arg, shift],
+    );
+  }
+
+  let no_date = match &date_arg {
+    Expr::Association(_) => true,
+    Expr::List(items) => items.iter().any(|i| {
+      !matches!(i, Expr::Integer(_) | Expr::Real(_) | Expr::String(_))
+        && crate::functions::math_ast::try_eval_to_f64(i).is_none()
+    }),
+    Expr::Constant(_) => true,
+    other => is_uninterpretable_date_spec(other),
+  };
+  if no_date || matches!(&date_arg, Expr::List(items) if items.is_empty()) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "DatePlus::date: Expression ",
       &date_arg,

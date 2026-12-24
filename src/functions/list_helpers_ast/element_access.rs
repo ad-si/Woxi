@@ -726,6 +726,8 @@ pub fn seq_spec_shape_ok(spec: &Expr) -> bool {
 fn spec_range(n: &Expr) -> Option<(i128, i128)> {
   match n {
     Expr::Integer(v) if *v >= 0 => Some((1, *v)),
+    Expr::Identifier(s) if s == "None" => Some((1, 0)),
+    Expr::Identifier(s) if s == "All" => Some((1, -1)),
     Expr::Integer(v) => Some((*v, -1)),
     Expr::List(spec) => {
       let nums: Option<Vec<i128>> =

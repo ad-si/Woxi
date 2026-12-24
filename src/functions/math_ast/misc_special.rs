@@ -2817,6 +2817,20 @@ fn legendre_p_and_deriv(n: usize, x: f64) -> (f64, f64) {
 /// Computed via power series: (t/(e^t-1))^a = sum h_k t^k, B_n^(a) = n! * h_n.
 /// Each h_k is a polynomial in a with rational coefficients.
 pub fn norlund_b_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The order is a non-negative integer (or a symbol for one).
+  if matches!(args.len(), 2 | 3)
+    && !matches!(&args[0], Expr::Integer(n) if *n >= 0)
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    let held = unevaluated("NorlundB", args);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "NorlundB::intnm: Non-negative machine-sized integer expected at \
+       position 1 in ",
+      &held,
+      ".",
+    ));
+    return Ok(held);
+  }
   if args.len() == 3 {
     return norlund_b_poly_ast(args);
   }

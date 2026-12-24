@@ -7216,3 +7216,766 @@ fn elliptic_integral_values() {
     );
   }
 }
+
+#[test]
+fn partitions_dates_and_subset_positions() {
+  check(&[
+    ("KroneckerDelta[a,b,c]", "KroneckerDelta[a, b, c]"),
+    ("KroneckerDelta[c,a,1]", "KroneckerDelta[1, a, c]"),
+    ("KroneckerDelta[1,2,x]", "0"),
+    ("KroneckerDelta[x,x,y]", "KroneckerDelta[x, x, y]"),
+    ("KroneckerDelta[{1,2},1]", "KroneckerDelta[1, {1, 2}]"),
+    ("KroneckerDelta[{},1]", "KroneckerDelta[1, {}]"),
+    ("KroneckerDelta[\"a\",\"b\"]", "0"),
+    ("KroneckerDelta[None,1]", "KroneckerDelta[1, None]"),
+    ("KroneckerDelta[{1},{1},2]", "KroneckerDelta[2, {1}, {1}]"),
+    ("SubsetPosition[{a,b,c},{b,c},1]", "{{2, 3}}"),
+    ("SubsetPosition[{a,b,a,b},{a,b},2]", "{{1, 2}, {1, 4}}"),
+    ("SubsetPosition[{a,b},{c},1]", "{}"),
+    (
+      "MaxDate[<|\"a\"->DateObject[{2020,1,1}],\"b\"->DateObject[{2021,1,1}]|>]",
+      "DateObject[{2021, 1, 1}, \"Day\"]",
+    ),
+    ("MinDate[{3,1,2}]", "1"),
+    ("MaxDate[{3,1,2}]", "3"),
+    ("MinDate[<|\"a\"->3,\"b\"->1|>]", "1"),
+    ("Derivative[f]", "Derivative[f]"),
+    ("Derivative[1,0]", "Derivative[1, 0]"),
+    ("Enclose[5,f]", "5"),
+    ("Enclose[5,f,g]", "5"),
+    ("Enclose[a,b,c]", "a"),
+    ("RamanujanTauL[2+I]", "RamanujanTauL[2 + I]"),
+    ("ConnesWindow[0,2]", "1"),
+    ("ConnesWindow[1/4,2]", "225/256"),
+    ("ConnesWindow[x,a]", "ConnesWindow[x, a]"),
+    ("ConnesWindow[1/2]", "0"),
+    ("ConnesWindow[1,2]", "0"),
+    ("ConnesWindow[0.3,2]", "0.8281000000000001"),
+    ("DatePlus[{2020,1,1},1]", "{2020, 1, 2}"),
+    ("DatePlus[2.5,1]", "86402.5"),
+    ("IntegerPartitions[1/2]", "{}"),
+    ("LatticeReduce[x]", "LatticeReduce[x]"),
+    ("NorlundB[x,2]", "NorlundB[x, 2]"),
+    ("NorlundB[3,x]", "x^2/8 - x^3/8"),
+    ("NorlundB[2,x,y]", "-1/12*x + x^2/4 - x*y + y^2"),
+    ("DeleteDuplicatesBy[f[1,2,1],EvenQ]", "f[1, 2]"),
+    ("DeleteDuplicatesBy[x^2,f]", "x^2"),
+    ("KroneckerDelta[1,{1,2}]", "KroneckerDelta[1, {1, 2}]"),
+    ("KroneckerDelta[{1,2},{1,2}]", "1"),
+    ("KroneckerDelta[{1,2},{1,3}]", "0"),
+    ("KroneckerDelta[{1,2},{1}]", "0"),
+    ("KroneckerDelta[{1,2},x]", "KroneckerDelta[x, {1, 2}]"),
+    ("KroneckerDelta[2,3,{1}]", "0"),
+    ("KroneckerDelta[{x},{y}]", "KroneckerDelta[{x}, {y}]"),
+    (
+      "KroneckerDelta[{1,{2}},{1,2}]",
+      "KroneckerDelta[{1, 2}, {1, {2}}]",
+    ),
+    ("KroneckerDelta[{},{}]", "1"),
+    ("KroneckerDelta[{}]", "KroneckerDelta[{}]"),
+    (
+      "KroneckerDelta[{1,2},\"a\"]",
+      "KroneckerDelta[\"a\", {1, 2}]",
+    ),
+    (
+      "KroneckerDelta[{1,2},{3,4},5]",
+      "KroneckerDelta[5, {1, 2}, {3, 4}]",
+    ),
+    ("DiscreteDelta[{1,2}]", "DiscreteDelta[{1, 2}]"),
+    ("DiscreteDelta[{0}]", "DiscreteDelta[{0}]"),
+    (
+      "MaxDate[<|\"a\"->\"2020-01-01\",\"b\"->\"2021-01-01\"|>]",
+      "\"2021-01-01\"",
+    ),
+    (
+      "MinDate[<|\"a\"->{2020,1,1},\"b\"->{2021,1,1}|>]",
+      "{2020, 1, 1}",
+    ),
+    ("MaxDate[{{2020,1,1},{2021,1,1}}]", "{2021, 1, 1}"),
+    ("SubsetPosition[{a,b,a,b},{a,b},0]", "{}"),
+    (
+      "SubsetPosition[{a,b,a,b},{a,b},Infinity]",
+      "{{1, 2}, {1, 4}, {3, 2}, {3, 4}}",
+    ),
+    (
+      "SubsetPosition[{a,b,a,b},{a,b},3]",
+      "{{1, 2}, {1, 4}, {3, 2}}",
+    ),
+    (
+      "SubsetPosition[{a,b,a,b},{a,b},1,Overlaps->False]",
+      "{{1, 2}}",
+    ),
+    (
+      "SubsetPosition[{1,2,3,4},{_?EvenQ,_?OddQ},3]",
+      "{{2, 1}, {2, 3}, {4, 1}}",
+    ),
+    (
+      "SubsetPosition[{1,2,3,4},{_,_},4]",
+      "{{1, 2}, {1, 3}, {1, 4}, {2, 3}}",
+    ),
+    ("IntegerPartitions[1/2,2]", "{}"),
+    (
+      "IntegerPartitions[1/2,All,{1/4,1/6}]",
+      "{{1/6, 1/6, 1/6}, {1/4, 1/4}}",
+    ),
+    ("IntegerPartitions[-1/2]", "{}"),
+    ("IntegerPartitions[{3,4}]", "IntegerPartitions[{3, 4}]"),
+    ("IntegerPartitions[3.]", "IntegerPartitions[3.]"),
+    ("IntegerPartitions[Pi,2]", "IntegerPartitions[Pi, 2]"),
+    (
+      "LatticeReduce[{{1/2,1/3},{1,2}}]",
+      "{{1/2, 1/3}, {-1/2, 1}}",
+    ),
+    ("LatticeReduce[{{1,2},{2,4}}]", "{{1, 2}}"),
+    ("LatticeReduce[{{}}]", "LatticeReduce[{{}}]"),
+    ("LatticeReduce[{{0,0},{0,0}}]", "{}"),
+    ("LatticeReduce[\"a\"]", "LatticeReduce[\"a\"]"),
+    ("NorlundB[\"a\",2]", "NorlundB[\"a\", 2]"),
+    ("NorlundB[f[x],2]", "NorlundB[f[x], 2]"),
+    ("NorlundB[Pi,3]", "NorlundB[Pi, 3]"),
+    ("NorlundB[2,2.5]", "1.3541666666666667"),
+    ("NorlundB[2,1/2]", "1/48"),
+    ("Derivative[1,2][f]", "Derivative[1, 2][f]"),
+    ("DeleteDuplicatesBy[a+b,f]", "a + b"),
+    ("DeleteDuplicatesBy[a b c,1&]", "a"),
+    ("DatePlus[0,1]", "86400"),
+    ("DatePlus[100,{2,\"Month\"}]", "5097700"),
+    ("DatePlus[1/2,1]", "172801/2"),
+    ("FrobeniusNumber[{2,x}]", "FrobeniusNumber[{2, x}]"),
+    ("FrobeniusNumber[{2.5}]", "FrobeniusNumber[{2.5}]"),
+    ("TakeDrop[{1,2,3},2.5]", "TakeDrop[{1, 2, 3}, 2.5]"),
+    ("PermutationList[{2,1}]", "{2, 1}"),
+    ("Drop[\"abc\",1]", "Drop[\"abc\", 1]"),
+    ("SurfaceArea[x]", "SurfaceArea[x]"),
+    (
+      "KernelMixtureDistribution[f[x]]",
+      "KernelMixtureDistribution[f[x]]",
+    ),
+    (
+      "SmoothKernelDistribution[{1,\"b\"}]",
+      "SmoothKernelDistribution[{1, \"b\"}]",
+    ),
+    ("CircularArcThrough[f[x]]", "CircularArcThrough[f[x]]"),
+    ("FindThreshold[{x,1}]", "FindThreshold[{x, 1}]"),
+    ("FindThreshold[f[x]]", "FindThreshold[f[x]]"),
+    ("PeakDetect[{}]", "{}"),
+    ("PeakDetect[\"a\"]", "PeakDetect[\"a\"]"),
+    ("PeakDetect[f[x]]", "PeakDetect[f[x]]"),
+    ("PermutationList[{}]", "{}"),
+    ("FrobeniusNumber[2.5]", "FrobeniusNumber[2.5]"),
+    (
+      "SurfaceArea[{{1,2},{3,4}}]",
+      "SurfaceArea[{{1, 2}, {3, 4}}]",
+    ),
+    ("RegionEqual[x,y]", "RegionEqual[x, y]"),
+    ("BoundedRegionQ[1]", "False"),
+    ("BoundedRegionQ[{1,2}]", "False"),
+    ("LyapunovSolve[x,{{1}}]", "LyapunovSolve[x, {{1}}]"),
+    ("Simplify[x,x]", "True"),
+    ("Simplify[{x,y},x]", "{True, y}"),
+    ("Simplify[!x,x]", "False"),
+    ("Simplify[x&&y,x]", "y"),
+    ("Simplify[f[x],x]", "f[True]"),
+    ("Simplify[y,x]", "y"),
+    ("FullSimplify[x||y,x]", "True"),
+    ("Refine[x,x]", "True"),
+    (
+      "SubsetPosition[{1,2,3,4},{_?EvenQ,_?OddQ}]",
+      "{{2, 1}, {2, 3}, {4, 1}, {4, 3}}",
+    ),
+    (
+      "SubsetPosition[{1,2,3,4},{_?OddQ,_?EvenQ}]",
+      "{{1, 2}, {1, 4}, {3, 2}, {3, 4}}",
+    ),
+    ("SubsetPosition[{3,1,2},{2,1}]", "{{3, 2}}"),
+    (
+      "SubsetCases[{1,2,3,4},{_?EvenQ,_?OddQ}]",
+      "{{2, 1}, {4, 3}}",
+    ),
+    ("IntegerPartitions[6,All,{3,2}]", "{{2, 2, 2}, {3, 3}}"),
+    (
+      "IntegerPartitions[1,All,{1/2,1/3}]",
+      "{{1/3, 1/3, 1/3}, {1/2, 1/2}}",
+    ),
+    (
+      "IntegerPartitions[1,All,{1/2,1/3,1/6}]",
+      "{{1/6, 1/6, 1/6, 1/6, 1/6, 1/6}, {1/6, 1/6, 1/6, 1/6, 1/3}, {1/6, 1/6, 1/6, 1/2}, {1/6, 1/6, 1/3, 1/3}, {1/6, 1/3, 1/2}, {1/3, 1/3, 1/3}, {1/2, 1/2}}",
+    ),
+    (
+      "IntegerPartitions[3/2,All,{1/2,1}]",
+      "{{1, 1/2}, {1/2, 1/2, 1/2}}",
+    ),
+    (
+      "IntegerPartitions[5/2,2,{1/2,1,3/2,2}]",
+      "{{2, 1/2}, {3/2, 1}}",
+    ),
+    (
+      "IntegerPartitions[1/2,3,{1/6,1/4}]",
+      "{{1/4, 1/4}, {1/6, 1/6, 1/6}}",
+    ),
+    (
+      "IntegerPartitions[1,All,{1/6,1/4}]",
+      "{{1/4, 1/4, 1/4, 1/4}, {1/4, 1/4, 1/6, 1/6, 1/6}, {1/6, 1/6, 1/6, 1/6, 1/6, 1/6}}",
+    ),
+    ("LatticeReduce[\"b\"]", "LatticeReduce[\"b\"]"),
+    ("LatticeReduce[f[x]]", "LatticeReduce[f[x]]"),
+    ("DatePlus[\"2020-01-01\",2]", "\"Fri 3 Jan 2020 00:00:00\""),
+    ("DatePlus[0,{1,\"Year\"}]", "31536000"),
+    ("DatePlus[2.5,{1,\"Hour\"}]", "3602.5"),
+    ("DatePlus[-5,1]", "86395"),
+    ("DatePlus[f[x],1]", "DatePlus[f[x], 1]"),
+    ("Drop[f[],None]", "f[]"),
+    ("Drop[x,UpTo[2]]", "Drop[x, UpTo[2]]"),
+    ("RamanujanTauL[I]", "RamanujanTauL[I]"),
+    ("RamanujanTauL[1/2]", "RamanujanTauL[1/2]"),
+    ("RamanujanTauL[6]", "RamanujanTauL[6]"),
+    ("BoundedRegionQ[x]", "False"),
+    ("BoundedRegionQ[\"a\"]", "False"),
+    ("BoundedRegionQ[f[x]]", "False"),
+    ("BoundedRegionQ[{{1,2},{3,4}}]", "False"),
+    ("RegionQ[1]", "False"),
+    ("DeleteDuplicatesBy[a+b+c,1&]", "a"),
+    ("DeleteDuplicatesBy[a*b*c,1&]", "a"),
+    ("DeleteDuplicatesBy[Sin[x],f]", "Sin[x]"),
+    ("DeleteDuplicatesBy[a==b,1&]", "True"),
+    ("DeleteDuplicatesBy[{1,2,3},OddQ]", "{1, 2}"),
+    ("TakeDrop[{1,2,3},{}]", "{{}, {1, 2, 3}}"),
+    ("TakeDrop[{1,2,3},1/2]", "TakeDrop[{1, 2, 3}, 1/2]"),
+    (
+      "IntegerPartitions[10,All,{5,2,1}]",
+      "{{1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1, 2}, {1, 1, 1, 1, 1, 1, 2, 2}, {1, 1, 1, 1, 1, 5}, {1, 1, 1, 1, 2, 2, 2}, {1, 1, 1, 2, 5}, {1, 1, 2, 2, 2, 2}, {1, 2, 2, 5}, {2, 2, 2, 2, 2}, {5, 5}}",
+    ),
+    (
+      "IntegerPartitions[10,All,{2,5,1}]",
+      "{{1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1, 2}, {1, 1, 1, 1, 1, 1, 2, 2}, {1, 1, 1, 1, 1, 5}, {1, 1, 1, 1, 2, 2, 2}, {1, 1, 1, 5, 2}, {1, 1, 2, 2, 2, 2}, {1, 5, 2, 2}, {5, 5}, {2, 2, 2, 2, 2}}",
+    ),
+    ("IntegerPartitions[10,3,{2,5,1,3}]", "{{3, 5, 2}, {5, 5}}"),
+    ("IntegerPartitions[10,{3},{2,5,1,3}]", "{{3, 5, 2}}"),
+    (
+      "IntegerPartitions[10,All,{2,5,1},3]",
+      "{{1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1, 2}, {1, 1, 1, 1, 1, 1, 2, 2}}",
+    ),
+    (
+      "IntegerPartitions[10,All,{2,5,2,1}]",
+      "{{1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1, 2}, {1, 1, 1, 1, 1, 1, 1, 1, 2}, {1, 1, 1, 1, 1, 1, 2, 2}, {1, 1, 1, 1, 1, 1, 2, 2}, {1, 1, 1, 1, 1, 1, 2, 2}, {1, 1, 1, 1, 1, 5}, {1, 1, 1, 1, 2, 2, 2}, {1, 1, 1, 1, 2, 2, 2}, {1, 1, 1, 1, 2, 2, 2}, {1, 1, 1, 1, 2, 2, 2}, {1, 1, 1, 2, 5}, {1, 1, 1, 5, 2}, {1, 1, 2, 2, 2, 2}, {1, 1, 2, 2, 2, 2}, {1, 1, 2, 2, 2, 2}, {1, 1, 2, 2, 2, 2}, {1, 1, 2, 2, 2, 2}, {1, 2, 2, 5}, {1, 2, 5, 2}, {1, 5, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {5, 5}, {2, 2, 2, 2, 2}}",
+    ),
+    (
+      "IntegerPartitions[5,4,{3,-1,2}]",
+      "{{2, 2, 2, -1}, {2, 3}, {-1, 3, 3}}",
+    ),
+    (
+      "IntegerPartitions[5,4,{-1,2,3}]",
+      "{{3, 3, -1}, {3, 2}, {2, 2, 2, -1}}",
+    ),
+    (
+      "IntegerPartitions[5,4,{0,5,1}]",
+      "{{5, 0, 0, 0}, {5, 0, 0}, {5, 0}, {5}}",
+    ),
+    (
+      "IntegerPartitions[10,{2,4,2},{2,5,1}]",
+      "{{1, 5, 2, 2}, {5, 5}}",
+    ),
+    (
+      "IntegerPartitions[10,All,{2,5,1},-3]",
+      "{{1, 5, 2, 2}, {5, 5}, {2, 2, 2, 2, 2}}",
+    ),
+  ]);
+}
+
+#[test]
+fn messages_for_regions_and_data() {
+  check_messages(&[
+    (
+      "SubsetPosition[{a,b,a,b},{a,b},{2}]",
+      "SubsetPosition::innf: Non-negative integer or Infinity expected at position 3 in SubsetPosition[{a, b, a, b}, {a, b}, {2}].",
+    ),
+    (
+      "MaxDate[{}]",
+      "MaxDate::arg: Argument {} is not a list of date specifications or a recognized data structure with dates.",
+    ),
+    (
+      "MaxDate[{x,1}]",
+      "MaxDate::arg: Argument {x, 1} is not a list of date specifications or a recognized data structure with dates.",
+    ),
+    (
+      "DatePlus[x,1]",
+      "DatePlus::date: Expression x cannot be interpreted as a date specification.",
+    ),
+    (
+      "IntegerPartitions[x]",
+      "IntegerPartitions::rat: Position 1 of IntegerPartitions[x] must be a rational number.",
+    ),
+    (
+      "IntegerPartitions[2.5]",
+      "IntegerPartitions::rat: Position 1 of IntegerPartitions[2.5] must be a rational number.",
+    ),
+    (
+      "LatticeReduce[{}]",
+      "LatticeReduce::matrix: Argument {} at position 1 is not a nonempty rectangular matrix.",
+    ),
+    (
+      "LatticeReduce[{{1,2},{3}}]",
+      "LatticeReduce::matrix: Argument {{1, 2}, {3}} at position 1 is not a nonempty rectangular matrix.",
+    ),
+    (
+      "LatticeReduce[{{a,b},{c,d}}]",
+      "LatticeReduce::latm: The matrix contains an entry that is not rational.",
+    ),
+    (
+      "NorlundB[-1,2]",
+      "NorlundB::intnm: Non-negative machine-sized integer expected at position 1 in NorlundB[-1, 2].",
+    ),
+    (
+      "DeleteDuplicatesBy[2.5,f]",
+      "DeleteDuplicatesBy::normal: Nonatomic expression expected at position 1 in DeleteDuplicatesBy[2.5, f].",
+    ),
+    (
+      "DeleteDuplicatesBy[x,f]",
+      "DeleteDuplicatesBy::normal: Nonatomic expression expected at position 1 in DeleteDuplicatesBy[x, f].",
+    ),
+    (
+      "DeleteDuplicatesBy[x->1,EvenQ]",
+      "Rule::argr: Rule called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "MinDate[<||>]",
+      "MinDate::arg: Argument {} is not a list of date specifications or a recognized data structure with dates.",
+    ),
+    (
+      "MaxDate[{\"2020-01-01\",\"x\"}]",
+      "MaxDate::arg: Argument {2020-01-01, x} is not a list of date specifications or a recognized data structure with dates.",
+    ),
+    (
+      "MaxDate[{f[x]}]",
+      "MaxDate::arg: Argument {f[x]} is not a list of date specifications or a recognized data structure with dates.",
+    ),
+    (
+      "SubsetPosition[{a,b,a,b},{a,b},-1]",
+      "SubsetPosition::innf: Non-negative integer or Infinity expected at position 3 in SubsetPosition[{a, b, a, b}, {a, b}, -1].",
+    ),
+    (
+      "SubsetPosition[{a,b,a,b},{a,b},x]",
+      "SubsetPosition::innf: Non-negative integer or Infinity expected at position 3 in SubsetPosition[{a, b, a, b}, {a, b}, x].",
+    ),
+    (
+      "SubsetPosition[x,{a,b}]",
+      "SubsetPosition::list: List expected at position 1 in SubsetPosition[x, {a, b}].",
+    ),
+    (
+      "SubsetPosition[f[a,b],{a,b}]",
+      "SubsetPosition::list: List expected at position 1 in SubsetPosition[f[a, b], {a, b}].",
+    ),
+    (
+      "IntegerPartitions[x,2]",
+      "IntegerPartitions::rat: Position 1 of IntegerPartitions[x, 2] must be a rational number.",
+    ),
+    (
+      "IntegerPartitions[I]",
+      "IntegerPartitions::rat: Position 1 of IntegerPartitions[I] must be a rational number.",
+    ),
+    (
+      "LatticeReduce[{{1.5,2},{1,2}}]",
+      "LatticeReduce::latm: The matrix contains an entry that is not rational.",
+    ),
+    (
+      "LatticeReduce[{x,y}]",
+      "LatticeReduce::matrix: Argument {x, y} at position 1 is not a nonempty rectangular matrix.",
+    ),
+    (
+      "NorlundB[I,2]",
+      "NorlundB::intnm: Non-negative machine-sized integer expected at position 1 in NorlundB[I, 2].",
+    ),
+    (
+      "NorlundB[-1,2,x]",
+      "NorlundB::intnm: Non-negative machine-sized integer expected at position 1 in NorlundB[-1, 2, x].",
+    ),
+    (
+      "DeleteDuplicatesBy[1+I,f]",
+      "DeleteDuplicatesBy::normal: Nonatomic expression expected at position 1 in DeleteDuplicatesBy[1 + I, f].",
+    ),
+    (
+      "DatePlus[{},1]",
+      "DatePlus::date: Expression {} cannot be interpreted as a date specification.",
+    ),
+    (
+      "DatePlus[{x},1]",
+      "DatePlus::date: Expression {x} cannot be interpreted as a date specification.",
+    ),
+    (
+      "CompressedData[x]",
+      "CompressedData::string: String expected at position 1 in CompressedData[x].",
+    ),
+    (
+      "CompressedData[\"abc\"]",
+      "CompressedData::corrupt: Compressed data \"abc\" is corrupt and does not represent an expression.",
+    ),
+    (
+      "FrobeniusNumber[x]",
+      "FrobeniusNumber::coef: The first argument x of FrobeniusNumber should be a nonempty list of positive integers.",
+    ),
+    (
+      "FrobeniusNumber[{}]",
+      "FrobeniusNumber::coef: The first argument {} of FrobeniusNumber should be a nonempty list of positive integers.",
+    ),
+    (
+      "TakeDrop[{1,2,3},x]",
+      "TakeDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in TakeDrop[{1, 2, 3}, x].",
+    ),
+    (
+      "TakeDrop[{1,2,3},I]",
+      "TakeDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in TakeDrop[{1, 2, 3}, I].",
+    ),
+    (
+      "TakeDrop[{1,2,3},5]",
+      "TakeDrop::iseq: Invalid sequence specification 5 for an expression of length 3.",
+    ),
+    (
+      "PermutationList[x]",
+      "PermutationList::perm: x is not a valid permutation.",
+    ),
+    (
+      "PermutationList[{1,1}]",
+      "PermutationList::permlist: Invalid permutation list {1, 1}.",
+    ),
+    (
+      "PermutationList[Cycles[{{1,2}}],1]",
+      "PermutationList::lowlen: Required length 1 is smaller than maximum 2 of support of Cycles[{{1, 2}}].",
+    ),
+    (
+      "Drop[5,1]",
+      "Drop::drop: Cannot drop positions 1 through 1 in 5.",
+    ),
+    (
+      "Drop[x,None]",
+      "Drop::drop: Cannot drop positions 1 through 0 in x.",
+    ),
+    (
+      "CircularArcThrough[x]",
+      "CircularArcThrough::spec: x is not a valid CircularArcThrough specification.",
+    ),
+    (
+      "TreeExpression[x]",
+      "TreeExpression::tree: Tree expected at position 1 in TreeExpression[x].",
+    ),
+    (
+      "TreeExpression[{1,2}]",
+      "TreeExpression::tree: Tree expected at position 1 in TreeExpression[{1, 2}].",
+    ),
+    (
+      "SurfaceArea[{1,2}]",
+      "SurfaceArea::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "Volume[10]",
+      "Volume::reg: 10 is not a correctly specified region.",
+    ),
+    (
+      "Area[10]",
+      "Area::reg: 10 is not a correctly specified region.",
+    ),
+    (
+      "ArcLength[10]",
+      "ArcLength::reg: 10 is not a correctly specified region.",
+    ),
+    (
+      "RegionMeasure[10]",
+      "RegionMeasure::reg: 10 is not a correctly specified region.",
+    ),
+    (
+      "EmpiricalDistribution[x]",
+      "EmpiricalDistribution::invldgd: The input data EmpiricalDistribution[x] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "EmpiricalDistribution[f[x]]",
+      "EmpiricalDistribution::invldgd: The input data EmpiricalDistribution[f[x]] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "KernelMixtureDistribution[x]",
+      "KernelMixtureDistribution::invldgd: The input data KernelMixtureDistribution[x] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "KernelMixtureDistribution[3]",
+      "KernelMixtureDistribution::invldgd: The input data KernelMixtureDistribution[3] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "SmoothKernelDistribution[\"a\"]",
+      "SmoothKernelDistribution::invldd: The input data SmoothKernelDistribution[a] should be a vector or a matrix of real numbers or a valid TemporalData object.",
+    ),
+    (
+      "SmoothKernelDistribution[{}]",
+      "SmoothKernelDistribution::invldd: The input data SmoothKernelDistribution[{}] should be a vector or a matrix of real numbers or a valid TemporalData object.",
+    ),
+    (
+      "CircularArcThrough[1]",
+      "CircularArcThrough::spec: 1 is not a valid CircularArcThrough specification.",
+    ),
+    (
+      "CircularArcThrough[{{0,0}}]",
+      "CircularArcThrough::indep: CircularArcThrough does not exist for {{0, 0}}.",
+    ),
+    (
+      "FindThreshold[x]",
+      "FindThreshold::arg1: The specified argument x should be either an image or an array of machine-sized numbers.",
+    ),
+    (
+      "FindThreshold[\"a\"]",
+      "FindThreshold::arg1: The specified argument a should be either an image or an array of machine-sized numbers.",
+    ),
+    (
+      "PeakDetect[x]",
+      "PeakDetect::arg: The argument x at position 1 is not a consistent list of real values.",
+    ),
+    (
+      "PeakDetect[1]",
+      "PeakDetect::arg: The argument 1 at position 1 is not a consistent list of real values.",
+    ),
+    (
+      "KendallTauTest[x]",
+      "KendallTauTest::argtu: KendallTauTest called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "KendallTauTest[1]",
+      "KendallTauTest::argtu: KendallTauTest called with 1 argument; 2 or 3 arguments are expected.",
+    ),
+    (
+      "PermutationList[\"a\"]",
+      "PermutationList::perm: a is not a valid permutation.",
+    ),
+    (
+      "PermutationList[5]",
+      "PermutationList::perm: 5 is not a valid permutation.",
+    ),
+    (
+      "PermutationList[{1,3}]",
+      "PermutationList::permlist: Invalid permutation list {1, 3}.",
+    ),
+    (
+      "FrobeniusNumber[\"a\"]",
+      "FrobeniusNumber::coef: The first argument a of FrobeniusNumber should be a nonempty list of positive integers.",
+    ),
+    (
+      "FrobeniusNumber[-1]",
+      "FrobeniusNumber::coef: The first argument -1 of FrobeniusNumber should be a nonempty list of positive integers.",
+    ),
+    (
+      "SurfaceArea[\"a\"]",
+      "SurfaceArea::reg: a is not a correctly specified region.",
+    ),
+    (
+      "Volume[{1,2}]",
+      "Volume::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "Volume[\"a\"]",
+      "Volume::reg: a is not a correctly specified region.",
+    ),
+    (
+      "Area[{1,2}]",
+      "Area::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "Area[\"a\"]",
+      "Area::reg: a is not a correctly specified region.",
+    ),
+    (
+      "ArcLength[{1,2}]",
+      "ArcLength::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "RegionMeasure[{1,2}]",
+      "RegionMeasure::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "RegionMeasure[\"a\"]",
+      "RegionMeasure::reg: a is not a correctly specified region.",
+    ),
+    (
+      "RegionMember[1,{1,2}]",
+      "RegionMember::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionEqual[1,2]",
+      "RegionEqual::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionEqual[Disk[],2]",
+      "RegionEqual::reg: 2 is not a correctly specified region.",
+    ),
+    (
+      "RegionWithin[1,2]",
+      "RegionWithin::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionDisjoint[1,2]",
+      "RegionDisjoint::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionBoundary[1]",
+      "RegionBoundary::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionBoundary[{1,2}]",
+      "RegionBoundary::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "RegionCentroid[1]",
+      "RegionCentroid::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionCentroid[{1,2}]",
+      "RegionCentroid::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "RegionDimension[1]",
+      "RegionDimension::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionBounds[1]",
+      "RegionBounds::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionBounds[{1,2}]",
+      "RegionBounds::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "RegionSymmetricDifference[1,2]",
+      "RegionSymmetricDifference::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionUnion[1,2]",
+      "RegionUnion::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionIntersection[1,2]",
+      "RegionIntersection::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionDifference[1,2]",
+      "RegionDifference::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "BoundaryDiscretizeRegion[1]",
+      "BoundaryDiscretizeRegion::regp: A correctly specified region expected at position 1 of BoundaryDiscretizeRegion[1].",
+    ),
+    (
+      "BoundaryDiscretizeRegion[{1,2}]",
+      "BoundaryDiscretizeRegion::regp: A correctly specified region expected at position 1 of BoundaryDiscretizeRegion[{1, 2}].",
+    ),
+    (
+      "DiscretizeRegion[1]",
+      "DiscretizeRegion::regp: A correctly specified region expected at position 1 of DiscretizeRegion[1].",
+    ),
+    (
+      "DiscretizeRegion[{1,2}]",
+      "DiscretizeRegion::regp: A correctly specified region expected at position 1 of DiscretizeRegion[{1, 2}].",
+    ),
+    (
+      "RegionNearest[1,{1,2}]",
+      "RegionNearest::regp: A correctly specified region expected at position 1 of RegionNearest[1, {1, 2}].",
+    ),
+    (
+      "RegionConvert[1,\"Implicit\"]",
+      "RegionConvert::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "RegionMoment[1,{1,2}]",
+      "RegionMoment::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "MomentOfInertia[1]",
+      "MomentOfInertia::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "Perimeter[1]",
+      "Perimeter::reg: 1 is not a correctly specified region.",
+    ),
+    (
+      "Perimeter[{1,2}]",
+      "Perimeter::reg: {1, 2} is not a correctly specified region.",
+    ),
+    (
+      "TriangulateMesh[1]",
+      "TriangulateMesh::reg: TriangulateMesh[1] is not a correctly specified region.",
+    ),
+    (
+      "Drop[5,None]",
+      "Drop::drop: Cannot drop positions 1 through 0 in 5.",
+    ),
+    (
+      "Drop[\"abc\",None]",
+      "Drop::drop: Cannot drop positions 1 through 0 in abc.",
+    ),
+    (
+      "Take[5,None]",
+      "Take::take: Cannot take positions 1 through 0 in 5.",
+    ),
+    (
+      "Take[\"abc\",1]",
+      "Take::take: Cannot take positions 1 through 1 in abc.",
+    ),
+    (
+      "LyapunovSolve[{1,2,3},x]",
+      "LyapunovSolve::matsq: Argument {1, 2, 3} at position 1 is not a nonempty square matrix.",
+    ),
+    (
+      "LyapunovSolve[5,{{1}}]",
+      "LyapunovSolve::matsq: Argument 5 at position 1 is not a nonempty square matrix.",
+    ),
+    (
+      "CompressedData[x,1]",
+      "CompressedData::string: String expected at position 1 in CompressedData[x, 1].",
+    ),
+    (
+      "CompressedData[\"a\",1]",
+      "CompressedData::corrupt: Compressed data \"a\" is corrupt and does not represent an expression.",
+    ),
+    (
+      "Simplify[{x,0,1},0]",
+      "Simplify::bass: 0 is not a well-formed assumption.",
+    ),
+    (
+      "FrobeniusNumber[y]",
+      "FrobeniusNumber::coef: The first argument y of FrobeniusNumber should be a nonempty list of positive integers.",
+    ),
+    (
+      "LatticeReduce[2]",
+      "LatticeReduce::matrix: Argument 2 at position 1 is not a nonempty rectangular matrix.",
+    ),
+    (
+      "SmoothKernelDistribution[g[x]]",
+      "SmoothKernelDistribution::invldd: The input data SmoothKernelDistribution[g[x]] should be a vector or a matrix of real numbers or a valid TemporalData object.",
+    ),
+    (
+      "EmpiricalDistribution[g[x]]",
+      "EmpiricalDistribution::invldgd: The input data EmpiricalDistribution[g[x]] should be a vector, a matrix or a valid TemporalData object.",
+    ),
+    (
+      "DatePlus[I,1]",
+      "DatePlus::date: Expression I cannot be interpreted as a date specification.",
+    ),
+    (
+      "Drop[\"abc\",2]",
+      "Drop::drop: Cannot drop positions 1 through 2 in abc.",
+    ),
+    (
+      "Take[\"abc\",None]",
+      "Take::take: Cannot take positions 1 through 0 in abc.",
+    ),
+    (
+      "Drop[x,{1,2}]",
+      "Drop::drop: Cannot drop positions 1 through 2 in x.",
+    ),
+    (
+      "CompressedData[3,2]",
+      "CompressedData::string: String expected at position 1 in CompressedData[3, 2].",
+    ),
+    (
+      "TakeDrop[{1,2,3},{1,2,3,4}]",
+      "TakeDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in TakeDrop[{1, 2, 3}, {1, 2, 3, 4}].",
+    ),
+    (
+      "TakeDrop[{1,2,3},{x}]",
+      "TakeDrop::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in TakeDrop[{1, 2, 3}, {x}].",
+    ),
+  ]);
+}

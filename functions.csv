@@ -2825,7 +2825,7 @@ Modal,"",🚫,,6.0,2821
 StackedListPlot,"Plots datasets with their values stacked cumulatively",✅,pure,11.2,2821
 AlphabeticSort,"Sorts strings alphabetically (lower case first), optionally for a language such as Swedish or Spanish",✅,pure,10.3,2828
 AlternatingGroup,"Symbolic alternating group A_n of degree n; stays unevaluated and is consumed by GroupOrder/GroupGenerators/GroupElements",✅,unevaluated,8.0,2828
-BoundedRegionQ,"",🚫,,10.0,2828
+BoundedRegionQ,"Tests whether an expression is a bounded region",✅,pure,10.0,2828
 CloudObjects,"",🚫,,10.0,2828
 Pruning,"Remove the outermost branches of thin objects in an image",✅,pure,8.0,2828
 SignPadding,"Option for the NumberForm family: True puts the sign before the field padding; False (the default) keeps it next to the digits",✅,pure,2.0,2828

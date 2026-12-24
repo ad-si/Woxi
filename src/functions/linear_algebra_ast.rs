@@ -11386,48 +11386,80 @@ pub fn lattice_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("LatticeReduce", args));
   }
 
-  // Extract the matrix of integer vectors
-  let Expr::List(rows) = &args[0] else {
-    return Ok(unevaluated("LatticeReduce", args));
+  let rows: Option<Vec<&[Expr]>> = match &args[0] {
+    Expr::List(rows) => rows
+      .iter()
+      .map(|row| match row {
+        Expr::List(elems) => Some(elems.as_slice()),
+        _ => None,
+      })
+      .collect(),
+    e if crate::functions::predicate_ast::is_numeric_q(e) => None,
+    // (Anything else may still become a matrix.)
+    _ => return Ok(unevaluated("LatticeReduce", args)),
   };
-
-  if rows.is_empty() {
-    return Ok(Expr::List(vec![].into()));
-  }
-
-  // Parse into Vec<Vec<i128>>
-  let mut basis: Vec<Vec<i128>> = Vec::new();
-  for row in rows {
-    match row {
-      Expr::List(elems) => {
-        let mut vec = Vec::new();
-        for e in elems {
-          match e {
-            Expr::Integer(n) => vec.push(*n),
-            _ => {
-              return Ok(unevaluated("LatticeReduce", args));
-            }
-          }
-        }
-        basis.push(vec);
-      }
-      _ => {
-        return Ok(unevaluated("LatticeReduce", args));
-      }
-    }
-  }
-
-  // Verify all vectors have the same dimension
-  let dim = basis[0].len();
-  if basis.iter().any(|v| v.len() != dim) {
+  let rectangular = rows.filter(|rows| {
+    !rows.is_empty() && rows.iter().all(|r| r.len() == rows[0].len())
+  });
+  let Some(rows) = rectangular else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "LatticeReduce::matrix: Argument ",
       &args[0],
-      " at position 1 is not a nonempty \
-       rectangular matrix.",
+      " at position 1 is not a nonempty rectangular matrix.",
     ));
     return Ok(unevaluated("LatticeReduce", args));
+  };
+  if rows[0].is_empty() {
+    return Ok(unevaluated("LatticeReduce", args));
   }
+
+  // The rows as integers over a common denominator.
+  let fractions: Option<Vec<Vec<(i128, i128)>>> = rows
+    .iter()
+    .map(|row| {
+      row
+        .iter()
+        .map(|e| match e {
+          Expr::Real(_) => None,
+          _ => crate::functions::math_ast::expr_to_rational(e),
+        })
+        .collect()
+    })
+    .collect();
+  let Some(fractions) = fractions else {
+    // (Gaussian rationals would do, too.)
+    if !rows
+      .iter()
+      .flat_map(|r| r.iter())
+      .any(crate::functions::predicate_ast::is_complex_number)
+    {
+      crate::emit_message(
+        "LatticeReduce::latm: The matrix contains an entry that is not \
+         rational.",
+      );
+    }
+    return Ok(unevaluated("LatticeReduce", args));
+  };
+  let mut scale: i128 = 1;
+  for (_, den) in fractions.iter().flatten() {
+    let common = scale / crate::functions::math_ast::gcd_i128(scale, *den);
+    let Some(lcm) = common.checked_mul(*den) else {
+      return Ok(unevaluated("LatticeReduce", args));
+    };
+    scale = lcm;
+  }
+  let scaled: Option<Vec<Vec<i128>>> = fractions
+    .iter()
+    .map(|row| {
+      row
+        .iter()
+        .map(|(num, den)| num.checked_mul(scale / den))
+        .collect()
+    })
+    .collect();
+  let Some(mut basis) = scaled else {
+    return Ok(unevaluated("LatticeReduce", args));
+  };
 
   // Run LLL algorithm
   let result = lll_reduce(&mut basis);
@@ -11435,7 +11467,14 @@ pub fn lattice_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Convert back to Expr
   let result_rows: Vec<Expr> = result
     .iter()
-    .map(|row| Expr::List(row.iter().map(|&n| Expr::Integer(n)).collect()))
+    .map(|row| {
+      Expr::List(
+        row
+          .iter()
+          .map(|&n| crate::functions::math_ast::make_rational(n, scale))
+          .collect(),
+      )
+    })
     .collect();
 
   Ok(Expr::List(result_rows.into()))

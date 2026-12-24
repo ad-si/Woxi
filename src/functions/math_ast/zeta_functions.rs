@@ -3098,7 +3098,8 @@ pub fn ramanujan_tau_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(v.0));
   }
   // Complex machine argument (re + im I with at least one inexact part).
-  if let Some((re, im)) = try_extract_complex_float(&args[0])
+  if contains_inexact_real(&args[0])
+    && let Some((re, im)) = try_extract_complex_float(&args[0])
     && im != 0.0
   {
     let v = ramanujan_tau_l_numeric((re, im));

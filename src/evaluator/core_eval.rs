@@ -4043,7 +4043,14 @@ fn evaluate_expr_to_expr_uncached(
         // confirmation scope open, and turn any confirmation failure thrown
         // inside it into a result. `Enclose` is HoldFirst, so the body is
         // still unevaluated here.
-        if name == "Enclose" && !args.is_empty() && args.len() <= 2 {
+        if name == "Enclose"
+          && (matches!(args.len(), 1 | 2)
+            // A tagged one without a confirmation in it is its value.
+            || args.len() == 3
+              && !crate::functions::confirm_ast::contains_confirmation(
+                &args[0],
+              ))
+        {
           use crate::functions::confirm_ast;
           let outcome =
             confirm_ast::with_enclose_scope(|| evaluate_expr_to_expr(&args[0]));

@@ -4100,6 +4100,39 @@ pub fn dispatch_list_operations(
     "Subsets" if !args.is_empty() && args.len() <= 3 => {
       return Some(list_helpers_ast::subsets_ast(args));
     }
+    // SubsetPosition[list, sub, n] gives the first n.
+    "SubsetPosition"
+      if (3..=4).contains(&args.len())
+        && !matches!(
+          &args[2],
+          Expr::Rule { .. } | Expr::RuleDelayed { .. }
+        ) =>
+    {
+      let limit = match &args[2] {
+        Expr::Integer(n) if *n >= 0 => *n as usize,
+        Expr::Identifier(s) if s == "Infinity" => usize::MAX,
+        _ => {
+          let held = unevaluated(name, args);
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "SubsetPosition::innf: Non-negative integer or Infinity \
+             expected at position 3 in ",
+            &held,
+            ".",
+          ));
+          return Some(Ok(held));
+        }
+      };
+      let mut without = args.to_vec();
+      without.remove(2);
+      return Some(evaluate_function_call_ast(name, &without).map(|all| {
+        match &all {
+          Expr::List(found) => {
+            Expr::List(found.iter().take(limit).cloned().collect())
+          }
+          _ => unevaluated(name, args),
+        }
+      }));
+    }
     "SubsetPosition" if args.len() == 2 => {
       return Some(list_helpers_ast::subset_position_ast(&args[0], &args[1]));
     }
@@ -4734,6 +4767,9 @@ pub fn dispatch_list_operations(
           Expr::FunctionCall { args: a, .. } => a.len(),
           _ => return Some(Ok(unevaluated("TakeDrop", args))),
         };
+        if let Some(refused) = invalid_seq_spec("TakeDrop", args) {
+          return Some(refused);
+        }
         crate::emit_message(&crate::syntax::format_message_pieces(&[
           crate::syntax::MessagePiece::Text(
             "TakeDrop::iseq: Invalid sequence specification ".to_string(),
