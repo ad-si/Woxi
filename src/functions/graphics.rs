@@ -71790,13 +71790,13 @@ fn split_implicit_product(e: &Expr) -> Vec<Expr> {
 }
 
 /// The `(label, action)` of a button sharing a panel line with the item
-/// before it in its `Row`: another button (`None`), or the `Control[…]` of
+/// before it in its `Row` or `Grid` row: another button (`None`), or the `Control[…]` of
 /// the named variable.
 type RowJoinedButton = (String, String, Option<String>);
 
 /// Record the `(label, action)` of each `Button[label, action, …]` that a
-/// `Row[{…}]` places directly after another button or after a
-/// `Control[…]` (a slider with its "new sample" button beside it), so the
+/// `Row[{…}]` or a row of a `Grid` places directly after another button or
+/// after a `Control[…]` (a slider with its "new sample" button beside it), so the
 /// two share one line of the control panel instead of each getting a row
 /// of its own. Layout containers (`Column[{Row[…], Row[…]}]`, …) are
 /// searched for such rows. `Spacer[…]` and string items in between keep
@@ -71804,44 +71804,19 @@ type RowJoinedButton = (String, String, Option<String>);
 fn collect_row_joined_buttons(spec: &Expr, out: &mut Vec<RowJoinedButton>) {
   match spec {
     Expr::FunctionCall { name, args } if name == "Row" => {
-      let Some(Expr::List(items)) = args.first() else {
+      if let Some(Expr::List(items)) = args.first() {
+        joined_line_buttons(items, out);
+      }
+    }
+    // Each row of a `Grid` lays its cells out side by side like a `Row`.
+    Expr::FunctionCall { name, args } if name == "Grid" => {
+      let Some(Expr::List(rows)) = args.first() else {
         return;
       };
-      // What the next button would sit beside: `Some(None)` for a button,
-      // `Some(Some(var))` for the control of `var`.
-      let mut after: Option<Option<String>> = None;
-      for item in items {
-        let item = match item {
-          Expr::FunctionCall { name, args: inner }
-            if name == "Item" && !inner.is_empty() =>
-          {
-            &inner[0]
-          }
-          _ => item,
-        };
-        match item {
-          Expr::FunctionCall { name, args: b }
-            if name == "Button" && b.len() >= 2 =>
-          {
-            if let Some(beside) = after.take() {
-              let label =
-                flatten_label_runs(&manipulate_label_runs(&b[0], false));
-              let action = crate::syntax::expr_to_source_form(&b[1]);
-              out.push((label, action, beside));
-            }
-            after = Some(None);
-          }
-          Expr::FunctionCall { name, args: c }
-            if name == "Control" && !c.is_empty() =>
-          {
-            after = control_spec_variable(&c[0]).map(Some);
-          }
-          Expr::FunctionCall { name, .. } if name == "Spacer" => {}
-          Expr::String(_) => {}
-          other => {
-            after = None;
-            collect_row_joined_buttons(other, out);
-          }
+      for row in rows {
+        match row {
+          Expr::List(cells) => joined_line_buttons(cells, out),
+          other => collect_row_joined_buttons(other, out),
         }
       }
     }
@@ -71856,6 +71831,50 @@ fn collect_row_joined_buttons(spec: &Expr, out: &mut Vec<RowJoinedButton>) {
       }
     }
     _ => {}
+  }
+}
+
+/// The `collect_row_joined_buttons` walk over the items of one layout line
+/// (a `Row`'s items or a `Grid` row's cells).
+fn joined_line_buttons(items: &[Expr], out: &mut Vec<RowJoinedButton>) {
+  // What the next button would sit beside: `Some(None)` for a button,
+  // `Some(Some(var))` for the control of `var`.
+  let mut after: Option<Option<String>> = None;
+  for item in items {
+    let item = match item {
+      Expr::FunctionCall { name, args: inner }
+        if name == "Item" && !inner.is_empty() =>
+      {
+        &inner[0]
+      }
+      _ => item,
+    };
+    match item {
+      Expr::FunctionCall { name, args: b }
+        if name == "Button" && b.len() >= 2 =>
+      {
+        if let Some(beside) = after.take() {
+          let label = flatten_label_runs(&manipulate_label_runs(&b[0], false));
+          let action = crate::syntax::expr_to_source_form(&b[1]);
+          out.push((label, action, beside));
+        }
+        after = Some(None);
+      }
+      Expr::FunctionCall { name, args: c }
+        if name == "Control" && !c.is_empty() =>
+      {
+        after = control_spec_variable(&c[0]).map(Some);
+      }
+      Expr::FunctionCall { name, .. } if name == "Spacer" => {}
+      Expr::String(_) => {}
+      // The cells a span covers, and empty ones, only pad a `Grid` row.
+      other if is_span_marker(other) => {}
+      Expr::Identifier(name) if name == "Null" => {}
+      other => {
+        after = None;
+        collect_row_joined_buttons(other, out);
+      }
+    }
   }
 }
 
@@ -91823,6 +91842,47 @@ mod manipulate_button_enabled_tests {
     .map(|(l, j)| (l.to_string(), *j))
     .collect();
     assert_eq!(joins, expected);
+  }
+
+  /// The buttons in a row of a `Grid` share the line of the control or
+  /// button in the cell before them, across blank and spanned cells; the
+  /// first item of the next grid row starts a new line.
+  #[test]
+  fn button_in_grid_row_shares_its_line() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{a, b, k}, \
+       Grid[{{Control[{{a, 3, \"size\"}, 1, 9, 1}]}, \
+       {Control[{{b, 2, \"count\"}, 1, 9, 1}], \
+       Button[\"again\", k = k + 1, ImageSize -> 90]}, \
+       {Button[\"zero\", k = 0], \"\", Button[\"one\", k = 1], \
+       SpanFromLeft, Item[Button[\"two\", k = 2]]}, \
+       {Button[\"last\", k = 9]}}, Alignment -> Right], \
+       {{k, 0}, ControlType -> None}]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    let joins: Vec<(&str, bool)> = spec
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ManipulateControl::Button {
+          label,
+          joins_previous,
+          ..
+        } => Some((label.as_str(), *joins_previous)),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      joins,
+      [
+        ("again", true),
+        ("zero", false),
+        ("one", true),
+        ("two", true),
+        ("last", false),
+      ]
+    );
   }
 
   /// Controls written side by side in one `Row[{Control[…], Spacer[…],

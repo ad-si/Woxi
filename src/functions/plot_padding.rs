@@ -261,6 +261,45 @@ const ATKINSON_ASCII_LSB: [i16; 95] = [
   68, 72, 72, 36, 72, 36, 72, 31, 20, 70, 10, 15, 10, 10, 40, 38, 78, 34, 41,
 ];
 
+/// [`ATKINSON_ASCII`] for the bold face (weight 700), which a
+/// `font-weight="bold"` label is drawn with.
+const ATKINSON_BOLD_ASCII: [u16; 95] = [
+  312, 303, 390, 765, 610, 969, 725, 210, 335, 335, 485, 595, 271, 373, 272,
+  440, 659, 440, 579, 600, 624, 607, 626, 537, 624, 571, 272, 272, 569, 612,
+  569, 547, 781, 678, 643, 658, 688, 597, 566, 718, 701, 424, 561, 663, 552,
+  858, 717, 746, 629, 756, 650, 610, 607, 686, 644, 886, 685, 650, 618, 340,
+  440, 344, 582, 400, 288, 552, 596, 510, 596, 563, 365, 593, 571, 300, 259,
+  555, 318, 882, 571, 576, 596, 599, 376, 508, 376, 567, 530, 740, 539, 521,
+  505, 381, 254, 381, 537,
+];
+
+/// [`ATKINSON_ASCII_LSB`] for the bold face.
+const ATKINSON_BOLD_ASCII_LSB: [i16; 95] = [
+  0, 60, 40, 30, 25, 30, 44, 40, 44, 27, 55, 43, 44, 27, 44, 20, 48, 43, 30,
+  35, 26, 44, 54, 15, 42, 40, 44, 44, 40, 51, 40, 20, 33, 6, 60, 33, 60, 60,
+  60, 33, 60, 46, 7, 60, 60, 60, 60, 33, 60, 33, 60, 25, 14, 59, 10, 16, 10, 0,
+  34, 60, 20, 37, 53, -2, 44, 25, 57, 30, 30, 30, 11, 30, 57, 21, -68, 57, 53,
+  57, 57, 30, 57, 30, 57, 19, 12, 55, 10, 15, 10, 10, 32, 27, 60, 34, 39,
+];
+
+/// The advance of `c` and the blank before its ink in the bold Atkinson
+/// Hyperlegible Next face, in em. Characters without a measured bold advance
+/// widen the regular one.
+fn atkinson_bold_em(c: char) -> (f64, f64) {
+  match c {
+    ' '..='~' => {
+      let i = c as usize - 0x20;
+      (
+        ATKINSON_BOLD_ASCII[i] as f64 / 1000.0,
+        ATKINSON_BOLD_ASCII_LSB[i] as f64 / 1000.0,
+      )
+    }
+    '\u{2212}' => (0.595, 0.043),
+    '\u{00D7}' => (0.536, 0.043),
+    _ => (atkinson_width_em(c) * BOLD_WIDTH_SCALE, atkinson_lsb_em(c)),
+  }
+}
+
 fn atkinson_lsb_em(c: char) -> f64 {
   match c {
     ' '..='~' => ATKINSON_ASCII_LSB[c as usize - 0x20] as f64 / 1000.0,
@@ -726,7 +765,8 @@ pub(crate) fn exported_text_extent(markup: &str, size: f64) -> (f64, f64) {
 /// glyph by the monospace advance, so it is measured by that rather than by
 /// the wider proportional glyphs (a `%` would otherwise seem to overrun the
 /// canvas and be pulled back onto its neighbor), and one in a serif face by
-/// that face's narrower glyphs.
+/// that face's narrower glyphs. A bold label is measured by the wider glyphs
+/// of the bold face.
 fn exported_tag_text_extent(tag: &str, markup: &str, size: f64) -> (f64, f64) {
   let family = tag
     .split_once("font-family=\"")
@@ -746,7 +786,23 @@ fn exported_tag_text_extent(tag: &str, markup: &str, size: f64) -> (f64, f64) {
   if serif_scale < 1.0 {
     return (0.0, text_width(markup, size) * serif_scale);
   }
+  if tag_is_bold(tag) {
+    let chars = sized_visible_chars(markup);
+    let lead = chars
+      .first()
+      .map_or(0.0, |&(c, scale)| atkinson_bold_em(c).1 * scale);
+    let width = chars
+      .iter()
+      .map(|&(c, scale)| atkinson_bold_em(c).0 * scale)
+      .sum::<f64>();
+    return (lead * size, width * size);
+  }
   exported_text_extent(markup, size)
+}
+
+/// Whether the `<text …>` start tag `tag` sets its label in bold.
+fn tag_is_bold(tag: &str) -> bool {
+  tag.contains("font-weight=\"bold\"")
 }
 
 /// Marks a `<text>` that overhangs the canvas in Wolfram's own metrics and
@@ -854,7 +910,12 @@ pub(crate) fn keep_text_in_view(svg: &str) -> std::borrow::Cow<'_, str> {
     // The width the label has in the face the layout was made in, for a
     // label marked as overhanging in that face already.
     let cut_off = tag.contains(CUT_OFF_ATTR);
-    let layout_w = text_width(content, size).min(w);
+    let layout_scale = if tag_is_bold(tag) {
+      BOLD_WIDTH_SCALE
+    } else {
+      1.0
+    };
+    let layout_w = (text_width(content, size) * layout_scale).min(w);
     let (anchor, left, layout_left) = if tag.contains("text-anchor=\"end\"") {
       (2, x - w, x - layout_w)
     } else if tag.contains("text-anchor=\"middle\"") {
@@ -1704,6 +1765,12 @@ mod tests {
                0.10</text></svg>";
     let out = keep_text_in_view(svg);
     assert_eq!(out.matches("x=\"20.6\"").count(), 2, "{out}");
+    // Bold digits are wider still, so a bold label moves further.
+    let svg = "<svg viewBox=\"0 0 400 200\"><text x=\"19.5\" y=\"9\" \
+               text-anchor=\"end\" font-size=\"10\" font-weight=\"bold\">\
+               0.08</text></svg>";
+    let out = keep_text_in_view(svg);
+    assert!(out.contains("x=\"21.7\""), "{out}");
     // A centered label overhanging the right edge moves left.
     let svg = "<svg viewBox=\"0 0 400 200\"><text x=\"398\" y=\"9\" \
                text-anchor=\"middle\" font-size=\"10\">100</text></svg>";

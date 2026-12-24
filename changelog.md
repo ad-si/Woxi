@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- A `Button` in a `Grid` row of a `Manipulate`'s controls sits beside the
+    control or button before it instead of on a line of its own.
+- Bold tick labels at the edge of a plot are no longer cut off.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
