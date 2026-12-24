@@ -1,6 +1,7 @@
 use super::*;
 #[allow(unused_imports)]
 use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
+use crate::functions::math_ast::complex_bigfloat::Cbf;
 
 /// ExpIntegralEi[x] - Exponential integral Ei(x)
 pub fn exp_integral_ei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -675,7 +676,10 @@ pub fn exp_integral_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // wolframscript (e.g. ExpIntegralE[0, 1/2] = 2/Sqrt[E]). Symbolic and exact
   // arguments are handled here. Machine arguments use the guarded numeric
   // core below: rounding Exp[-z] before dividing can lose a final bit.
-  if matches!(n_expr, Expr::Integer(0)) && !matches!(z_expr, Expr::Real(_)) {
+  if matches!(n_expr, Expr::Integer(0))
+    && !matches!(z_expr, Expr::Real(_))
+    && machine_complex_parts(z_expr).is_none()
+  {
     let exp_neg_z =
       call("Exp", vec![times2(Expr::Integer(-1), z_expr.clone())]);
     let result = div2(exp_neg_z, z_expr.clone());
@@ -692,11 +696,29 @@ pub fn exp_integral_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_numeric_eval
     && let Some((re, im)) = exp_integral_e_f64(n_val.unwrap(), z_val.unwrap())
   {
+    if !(re.is_finite() && im.is_finite())
+      && let Some(value) =
+        exp_integral_family_beyond_machine("ExpIntegralE", n_expr, z_expr)
+    {
+      return Ok(value);
+    }
     return Ok(if im == 0.0 {
       Expr::Real(re)
     } else {
       build_complex_float_expr(re, im)
     });
+  }
+
+  if n_val.is_none() || z_val.is_none() {
+    // `0. + 0.*I` is a zero too.
+    if machine_complex_parts(z_expr) == Some((0.0, 0.0)) {
+      return exp_integral_e_ast(&[n_expr.clone(), Expr::Real(0.0)]);
+    }
+    if let Some(value) =
+      complex_exp_integral_family("ExpIntegralE", n_expr, z_expr)
+    {
+      return Ok(value);
+    }
   }
 
   Ok(unevaluated("ExpIntegralE", args))
@@ -1355,6 +1377,337 @@ pub(crate) fn upper_incomplete_gamma_bigfloat(
     .mul(&e_im, w, rm)
     .add(&p_im.mul(&e_re, w, rm), bits, rm);
   Some((re, im))
+}
+
+/// E_ν(z) for complex ν and z ≠ 0 on the principal branch (a negative real
+/// `z` takes the limit from above, as `Log` does). Real arguments go through
+/// [`exp_integral_e_bigfloat`]. `None` for z = 0.
+pub(crate) fn exp_integral_e_complex(
+  nu: &Cbf,
+  z: &Cbf,
+  bits: usize,
+  cc: &mut astro_float::Consts,
+) -> Option<Cbf> {
+  use crate::functions::math_ast::bigfloat_to_f64_approx as approx;
+  let rm = astro_float::RoundingMode::ToEven;
+  if z.is_zero() {
+    return None;
+  }
+  if nu.im.is_zero() && z.im.is_zero() {
+    let (re, im) = exp_integral_e_bigfloat(&nu.re, &z.re, bits, rm, cc)?;
+    return Some(Cbf::new(re, im));
+  }
+  // The parts of the result can differ in size; the smaller one keeps its
+  // digits thanks to these extra bits.
+  let bits = bits + 64;
+  let n_int = if nu.im.is_zero() {
+    bf_small_integer(&nu.re)
+  } else {
+    None
+  };
+  let minus_z = Cbf::new(z.re.neg(), z.im.neg());
+
+  // E_{-m}(z) = m! e^{-z} z^{-m-1} Σ_{k=0}^{m} z^k/k! is elementary.
+  if let Some(n) = n_int
+    && n <= 0
+  {
+    let m = n.unsigned_abs();
+    return Some(with_cancellation_guard(bits, |w| {
+      let mut term = Cbf::from_f64((1.0, 0.0), w);
+      let mut sum = term.clone();
+      let mut factorial = term.clone();
+      let mut largest = 0;
+      for k in 1..=m {
+        let k = Cbf::from_f64((k as f64, 0.0), w);
+        term = term.mul(z, w).div(&k, w);
+        factorial = factorial.mul(&k, w);
+        largest = largest.max(term.exp2());
+        sum = sum.add(&term, w);
+      }
+      let value = factorial
+        .mul(&minus_z.exp(w, cc), w)
+        .mul(&sum, w)
+        .div(&z.powi(m as i64 + 1, w), w);
+      (value, clamp_exponent(largest - sum.exp2()))
+    }));
+  }
+
+  let (x, y) = (approx(&z.re)?, approx(&z.im)?);
+  let (nu_re, nu_im) = (approx(&nu.re)?, approx(&nu.im)?);
+  let size = x.hypot(y);
+  let order = nu_re.hypot(nu_im);
+  // The continued fraction converges fast away from the negative axis,
+  // where the power series would lose all its digits to cancellation.
+  let threshold = 2.0 + bits as f64 / 32.0;
+  if (x > 0.0 || y.abs() >= x.abs())
+    && size > threshold
+    && size + nu_re > threshold
+    && let Some(v) = exp_integral_e_cf_complex(nu, z, bits + 64, cc)
+  {
+    return Some(v);
+  }
+  // Near the negative axis the asymptotic series does it for a large z.
+  if size > bits as f64 + 64.0 + 2.0 * order
+    && let Some(v) = exp_integral_e_asymptotic(nu, z, bits + 64, cc)
+  {
+    return Some(v);
+  }
+  Some(with_cancellation_guard(bits, |w| {
+    exp_integral_e_series_complex(nu, n_int, z, size, w, cc)
+  }))
+}
+
+/// An exponent difference as the `i32` bit count of a cancellation.
+fn clamp_exponent(e: i64) -> i32 {
+  e.clamp(0, i64::from(i32::MAX / 4)) as i32
+}
+
+/// E_ν(z) by the continued fraction of [`exp_integral_e_cf`] for complex
+/// arguments.
+fn exp_integral_e_cf_complex(
+  nu: &Cbf,
+  z: &Cbf,
+  w: usize,
+  cc: &mut astro_float::Consts,
+) -> Option<Cbf> {
+  let constant = |v: f64| Cbf::from_f64((v, 0.0), w);
+  let (one, two) = (constant(1.0), constant(2.0));
+  let nu_m1 = nu.sub(&one, w);
+  let mut b = z.add(nu, w);
+  let mut c = constant(1.0e300);
+  let mut d = one.div(&b, w);
+  let mut h = d.clone();
+  for i in 1..(50 * w + 10_000) {
+    let i = constant(i as f64);
+    let an = i.mul(&nu_m1.add(&i, w), w);
+    b = b.add(&two, w);
+    d = one.div(&b.sub(&an.mul(&d, w), w), w);
+    c = b.sub(&an.div(&c, w), w);
+    let del = c.mul(&d, w);
+    h = h.mul(&del, w);
+    if !h.is_finite() {
+      return None;
+    }
+    if del.sub(&one, w).exp2() < -(w as i64) + 4 {
+      let minus_z = Cbf::new(z.re.neg(), z.im.neg());
+      return Some(h.mul(&minus_z.exp(w, cc), w));
+    }
+  }
+  None
+}
+
+/// E_ν(z) ~ e^{-z}/z Σ (−1)^k (ν)_k/z^k (DLMF 8.20.2), or `None` when the
+/// terms start growing before they are negligible.
+fn exp_integral_e_asymptotic(
+  nu: &Cbf,
+  z: &Cbf,
+  w: usize,
+  cc: &mut astro_float::Consts,
+) -> Option<Cbf> {
+  let minus_z = Cbf::new(z.re.neg(), z.im.neg());
+  let mut term = Cbf::from_f64((1.0, 0.0), w);
+  let mut sum = term.clone();
+  for k in 0..(4 * w) {
+    let factor = nu.add(&Cbf::from_f64((k as f64, 0.0), w), w);
+    let next = term.mul(&factor, w).div(&minus_z, w);
+    if next.exp2() > term.exp2() + 1 {
+      return None;
+    }
+    term = next;
+    sum = sum.add(&term, w);
+    if term.exp2() < sum.exp2() - w as i64 {
+      return Some(sum.mul(&minus_z.exp(w, cc), w).div(z, w));
+    }
+  }
+  None
+}
+
+/// The power series of [`exp_integral_e_series`] for complex arguments.
+/// Returns the value and the bits lost to cancellation.
+fn exp_integral_e_series_complex(
+  nu: &Cbf,
+  n_int: Option<i64>,
+  z: &Cbf,
+  size: f64,
+  w: usize,
+  cc: &mut astro_float::Consts,
+) -> (Cbf, i32) {
+  let rm = astro_float::RoundingMode::ToEven;
+  let constant = |v: f64| Cbf::from_f64((v, 0.0), w);
+  let one = constant(1.0);
+  let minus_z = Cbf::new(z.re.neg(), z.im.neg());
+  let ln_z = z.ln(w, cc);
+  let one_minus_nu = one.sub(nu, w);
+  let (lead, skip) = if let Some(n) = n_int {
+    // (−z)^{n−1}/(n−1)! · (ψ(n) − ln z), with ψ(n) = −γ + H_{n−1}.
+    let gamma = crate::functions::math_ast::compute_euler_gamma(w, rm, cc);
+    let mut psi = Cbf::real(gamma.neg(), w);
+    let mut coef = one.clone();
+    for j in 1..n {
+      let j = constant(j as f64);
+      coef = coef.mul(&minus_z, w).div(&j, w);
+      psi = psi.add(&one.div(&j, w), w);
+    }
+    (coef.mul(&psi.sub(&ln_z, w), w), Some(n as usize - 1))
+  } else {
+    // Γ(1 − ν) z^{ν−1}.
+    let power = ln_z.mul(&nu.sub(&one, w), w).exp(w, cc);
+    (one_minus_nu.gamma(w, cc).mul(&power, w), None)
+  };
+  // − Σ_{k≥0, k≠n−1} (−z)^k / (k! (k + 1 − ν)).
+  let mut largest = lead.exp2();
+  let mut sum = lead;
+  let mut term = one;
+  let mut k = 0usize;
+  loop {
+    if skip != Some(k) {
+      let contribution = term.div(&one_minus_nu.add(&constant(k as f64), w), w);
+      largest = largest.max(contribution.exp2());
+      sum = sum.sub(&contribution, w);
+      if k as f64 > size && contribution.exp2() < largest - w as i64 - 8 {
+        break;
+      }
+    }
+    k += 1;
+    term = term.mul(&minus_z, w).div(&constant(k as f64), w);
+  }
+  let lost = clamp_exponent(largest - sum.exp2());
+  (sum, lost)
+}
+
+/// Gamma[a, z] = z^a E_{1−a}(z) for complex a and z ≠ 0.
+pub(crate) fn upper_incomplete_gamma_complex(
+  a: &Cbf,
+  z: &Cbf,
+  bits: usize,
+  cc: &mut astro_float::Consts,
+) -> Option<Cbf> {
+  let rm = astro_float::RoundingMode::ToEven;
+  if a.im.is_zero() && z.im.is_zero() {
+    let (re, im) = upper_incomplete_gamma_bigfloat(&a.re, &z.re, bits, rm, cc)?;
+    return Some(Cbf::new(re, im));
+  }
+  let w = bits + 64;
+  let nu = Cbf::from_f64((1.0, 0.0), w).sub(a, w);
+  let e = exp_integral_e_complex(&nu, z, w, cc)?;
+  Some(z.pow(a, w, cc).mul(&e, w))
+}
+
+/// The machine value of `head[a, z]` (`ExpIntegralE` or the incomplete
+/// `Gamma`) when an argument is inexact and at least one is complex, with
+/// z ≠ 0. A value past the machine range comes back as a big number, as in
+/// wolframscript. `None` for anything else.
+pub(crate) fn complex_exp_integral_family(
+  head: &str,
+  a: &Expr,
+  z: &Expr,
+) -> Option<Expr> {
+  if !contains_inexact_real(a) && !contains_inexact_real(z) {
+    return None;
+  }
+  // Arbitrary-precision arguments without a machine number among them give
+  // an arbitrary-precision value.
+  if let Some(precision) = arbitrary_precision_of(&[a, z]) {
+    let exact = call(
+      head,
+      vec![
+        crate::functions::math_ast::numerical::set_precision_exact(a),
+        crate::functions::math_ast::numerical::set_precision_exact(z),
+      ],
+    );
+    return crate::functions::math_ast::n_eval_arbitrary(&exact, precision)
+      .ok();
+  }
+  let (a_parts, z_parts) =
+    (try_extract_complex_float(a)?, try_extract_complex_float(z)?);
+  // Orders beyond this would take the series forever.
+  if a_parts.0.hypot(a_parts.1) > 1.0e7 || z_parts == (0.0, 0.0) {
+    return None;
+  }
+  let evaluate = if head == "Gamma" {
+    upper_incomplete_gamma_complex
+  } else {
+    exp_integral_e_complex
+  };
+  let value = crate::functions::math_ast::with_thread_consts(|cc| {
+    evaluate(
+      &Cbf::from_f64(a_parts, 64),
+      &Cbf::from_f64(z_parts, 64),
+      64,
+      cc,
+    )
+  })?;
+  if !value.is_finite() {
+    return None;
+  }
+  let part = |b: &astro_float::BigFloat| {
+    crate::functions::math_ast::bigfloat_to_f64_approx(b)
+      .filter(|v| v.is_finite())
+  };
+  let (Some(re), Some(im)) = (part(&value.re), part(&value.im)) else {
+    return exp_integral_family_beyond_machine(head, a, z);
+  };
+  Some(
+    if im == 0.0 && z_parts.1 == 0.0 && !has_inexact_imag_term(z) {
+      Expr::Real(re)
+    } else {
+      machine_complex_result(re, im)
+    },
+  )
+}
+
+/// The value of `head[a, z]` as a big number, for one past the machine range.
+/// An imaginary part too small to show at that precision (the `-I Pi` of
+/// `ExpIntegralE[1, -1000.]`) is dropped.
+fn exp_integral_family_beyond_machine(
+  head: &str,
+  a: &Expr,
+  z: &Expr,
+) -> Option<Expr> {
+  use crate::functions::math_ast::numerical::{
+    MACHINE_OVERFLOW_PRECISION, set_precision_exact,
+  };
+  let exact = call(head, vec![set_precision_exact(a), set_precision_exact(z)]);
+  let value = crate::functions::math_ast::n_eval_arbitrary(
+    &exact,
+    MACHINE_OVERFLOW_PRECISION,
+  )
+  .ok()?;
+  if let Expr::FunctionCall { name, args } = &value
+    && name == "Plus"
+    && args.len() == 2
+    && matches!(&args[0], Expr::BigFloat(..))
+    && let Expr::FunctionCall { name, args: im } = &args[1]
+    && name == "Times"
+    && im
+      .iter()
+      .any(|f| matches!(f, Expr::BigFloat(_, precision) if *precision < 1.0))
+  {
+    return Some(args[0].clone());
+  }
+  Some(value)
+}
+
+/// The lowest precision among the arbitrary-precision numbers in `exprs`;
+/// `None` when there are none, or a machine number is among them.
+fn arbitrary_precision_of(exprs: &[&Expr]) -> Option<f64> {
+  fn walk(e: &Expr, lowest: &mut f64) -> bool {
+    match e {
+      Expr::Real(_) => false,
+      Expr::BigFloat(_, p) => {
+        *lowest = lowest.min(*p);
+        true
+      }
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .all(|c| walk(c, lowest)),
+    }
+  }
+  let mut lowest = f64::INFINITY;
+  (exprs.iter().all(|e| walk(e, &mut lowest))
+    && lowest.is_finite()
+    && lowest > 0.0)
+    .then_some(lowest)
 }
 
 /// Runs `f` with this thread's cached astro-float constants at 64 bits and

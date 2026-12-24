@@ -10,6 +10,20 @@
     together (a line all but tangent to a circle). The exact system used to
     reject both, and with machine coefficients the pair was merged into
     one solution.
+- `NDSolve` honors `PrecisionGoal` and `AccuracyGoal` below its default
+    error, and `WorkingPrecision`: initial value problems with elementary
+    right-hand sides are solved in arbitrary precision. Unusable values of
+    these options are reported. (#4223)
+- `Series` expands `BesselJ`, `BesselY`, `BesselI` and `BesselK` at
+    `Infinity`, also in sums and in products with powers and exponentials.
+    Sums of oscillating or exponential terms (`Sin[x] + Cos[x]`,
+    `BesselJ[3/2, x]`) are expanded term by term there, where they used to
+    have wrong `Interval[…]` coefficients. (#4234)
+- `ExpIntegralE`, the incomplete `Gamma[a, z]` and `GammaRegularized`
+    evaluate at complex arguments and orders, at machine and at arbitrary
+    precision (`ExpIntegralE[1, 0.5 + 0.2 I]`, `N[Gamma[1/3, 2 + I], 25]`),
+    where they used to stay unevaluated. `ExpIntegralE[1, -1000.]` is a big
+    number, not `-Infinity`. (#4233)
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
