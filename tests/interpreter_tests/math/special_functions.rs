@@ -7286,8 +7286,12 @@ mod hypergeometric_pfq {
   #[test]
   fn two_one_unreducible_stays_pfq() {
     assert_eq!(
+      interpret("HypergeometricPFQ[{1/3, 1/2}, {3/2}, z]").unwrap(),
+      "HypergeometricPFQ[{1/3, 1/2}, {3/2}, z]"
+    );
+    assert_eq!(
       interpret("HypergeometricPFQ[{1/2, 1/2}, {3/2}, z]").unwrap(),
-      "HypergeometricPFQ[{1/2, 1/2}, {3/2}, z]"
+      "ArcSin[Sqrt[z]]/Sqrt[z]"
     );
   }
 

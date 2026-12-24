@@ -4052,7 +4052,7 @@ BottomHatTransform,"",🚫,,7.0,4138
 ContainsExactly,"Test if two lists contain exactly the same elements",✅,pure,10.2,4138
 ControllerMethod,"",,,6.0,4138
 CriticalityFailureImportance,"",,,9.0,4138
-DirichletTransform,"",,,7.0,4138
+DirichletTransform,"Dirichlet series of a sequence of arithmetic functions, powers and signs",✅,pure,7.0,4138
 DiscreteLyapunovSolve,"Solves a.x.aT - x == c (3-arg a.x.b - x == c) exactly for real numeric matrices; diagonal symbolic a gives Conjugate closed forms",✅,pure,8.0,4138
 EdgeTaggedGraph,"Graph whose edges all carry a tag; an untagged edge is tagged by how many copies of it came before",✅,pure,12.1,4138
 EstimatorRegulator,"",,,8.0,4138

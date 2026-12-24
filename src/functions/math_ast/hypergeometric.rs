@@ -1,5 +1,6 @@
-#[allow(unused_imports)]
 use super::*;
+#[allow(unused_imports)]
+use crate::functions::generating_sums::elementary_hypergeometric;
 
 /// Collect the factors of a product into `out`, descending through nested
 /// `Times` (both spellings) so that factors from separately evaluated parts
@@ -60,6 +61,14 @@ pub fn hypergeometric_0f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(hypergeometric_0f1_f64(a, z)));
   }
 
+  // The half-integer ones are elementary; a number keeps the call.
+  if z_val.is_none()
+    && matches!(expr_to_rational(a_expr), Some((1 | 3, 2)))
+    && let Some(form) =
+      elementary_hypergeometric(&[], std::slice::from_ref(a_expr), z_expr)
+  {
+    return Ok(form);
+  }
   Ok(unevaluated("Hypergeometric0F1", args))
 }
 
@@ -421,14 +430,41 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&poly);
   }
 
+  // An upper parameter cancels an equal lower one.
+  if a_list.len() + b_list.len() > 2
+    && let Some((i, j)) = a_list.iter().enumerate().find_map(|(i, a)| {
+      let j = b_list
+        .iter()
+        .position(|b| crate::evaluator::expr_equal(a, b))?;
+      Some((i, j))
+    })
+  {
+    let without = |list: &[Expr], at: usize| {
+      let mut list = list.to_vec();
+      list.remove(at);
+      Expr::List(list.into())
+    };
+    return hypergeometric_pfq_ast(&[
+      without(&a_list, i),
+      without(&b_list, j),
+      z.clone(),
+    ]);
+  }
+
   // p=q=1 form is just Hypergeometric1F1, which has its own closed-form
   // simplifications. Delegate so e.g. `HypergeometricPFQ[{6},{1},2]` →
   // `(719*E^2)/15` rather than the unsimplified series.
   if a_list.len() == 1 && b_list.len() == 1 {
-    return hypergeometric1f1_impl(
+    let reduced = hypergeometric1f1_impl(
       &[a_list[0].clone(), b_list[0].clone(), z.clone()],
       true,
-    );
+    )?;
+    if matches!(&reduced, Expr::FunctionCall { name, .. }
+      if name == "Hypergeometric1F1")
+    {
+      return Ok(unevaluated("HypergeometricPFQ", args));
+    }
+    return Ok(reduced);
   }
 
   // p=2, q=1 form is exactly Hypergeometric2F1, which carries its own
@@ -534,6 +570,17 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::Integer(-1),
       ),
     ]));
+  }
+
+  // Exact arguments have a closed form or stay as they are.
+  if !contains_inexact_real(&args[0])
+    && !contains_inexact_real(&args[1])
+    && !contains_inexact_real(z)
+  {
+    return Ok(
+      elementary_hypergeometric(&a_list, &b_list, z)
+        .unwrap_or_else(|| unevaluated("HypergeometricPFQ", args)),
+    );
   }
 
   // Numeric evaluation: all parameters and z must be numeric
@@ -1793,6 +1840,11 @@ fn hypergeometric1f1_impl(
     }
   }
 
+  if let Some(form) =
+    elementary_hypergeometric(&args[..1], &args[1..2], &args[2])
+  {
+    return Ok(form);
+  }
   Ok(unevaluated("Hypergeometric1F1", args))
 }
 
@@ -2560,6 +2612,11 @@ pub fn hypergeometric2f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(value);
   }
 
+  if let Some(form) =
+    elementary_hypergeometric(&args[..2], &args[2..3], &args[3])
+  {
+    return Ok(form);
+  }
   // Return unevaluated
   Ok(unevaluated("Hypergeometric2F1", args))
 }

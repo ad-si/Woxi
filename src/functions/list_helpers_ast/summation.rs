@@ -5578,7 +5578,7 @@ fn bessel_square_factorial_series(
   };
   let mut arg = vec![Expr::Integer(2), call1("Sqrt", k)];
   if let Some(r) = rest {
-    arg.push(call1("Sqrt", r));
+    arg.push(call1("PowerExpand", call1("Sqrt", r)));
   }
   let arg = crate::evaluator::evaluate_expr_to_expr(&times(arg))?;
   Ok(call(head, vec![Expr::Integer(0), arg]))

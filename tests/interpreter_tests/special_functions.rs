@@ -523,7 +523,7 @@ mod generating_function {
   fn linear_denominator_does_not_overflow() {
     assert_eq!(
       interpret("GeneratingFunction[1/(2 n + 1), n, x]").unwrap(),
-      "GeneratingFunction[(1 + 2*n)^(-1), n, x]"
+      "ArcTanh[Sqrt[x]]/Sqrt[x]"
     );
     assert_eq!(
       interpret("GeneratingFunction[1/(2 n), n, x]").unwrap(),

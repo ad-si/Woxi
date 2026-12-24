@@ -15961,11 +15961,21 @@ These stay unevaluated:
   (`Sum[n/(n^2 + 1)^2, {n, 1, Infinity}]`), and repeated cubic ones;
 - alternating sums with quadratic denominators and a linear numerator, or with
   poles at fifths and sixths;
-- cosines and sines over a factorial, a geometric term or an odd index
-  (`Sum[Cos[n x]/n!, {n, 0, Infinity}]`);
-- sums of inverse central binomials, of `HarmonicNumber`, `Fibonacci` and
-  `Zeta` terms, and of logarithms and arc tangents that telescope;
+- cosines and sines over the odd numbers (`Sum[Sin[(2 n + 1) x]/(2 n + 1),
+  {n, 0, Infinity}]`) and `Sum[Sin[n]^2/n^2, {n, 1, Infinity}]`;
+- `Fibonacci[n]/n!`, `Fibonacci[n]^2`, `HarmonicNumber[n]^2/n^2`, `Zeta[n]/n`,
+  `(-1)^n Log[n]/n`, and `ArcTan[1/n^2]`;
+- `QPolyGamma` sums (`Sum[1/(E^n - 1), {n, 1, Infinity}]`) and `EllipticTheta`
+  ones (`Sum[E^(-n^2), {n, -Infinity, Infinity}]`);
 - the finite `Sum[1/(n^2 + 1), {n, 1, m}]`.
 
 `Apart` writes `-((-1 + Sin[x])/(1 + x))` where wolframscript writes
 `(1 - Sin[x])/(1 + x)`.
+
+`Sum[Sqrt[n + 1] - Sqrt[n], {n, 1, Infinity}]` diverges, as Woxi says;
+wolframscript gives the regularized `-1`.
+
+Power series agree numerically but differ in form: `(1 - x)^(-1 - k)` for
+`-(1/((1 - x)^k*(-1 + x)))`, `E^Cos[x]*Cos[Sin[x]]` where wolframscript may
+write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
+`EllipticK[1/2]`, which wolframscript turns into gamma functions.

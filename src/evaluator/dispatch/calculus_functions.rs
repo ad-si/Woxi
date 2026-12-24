@@ -1230,6 +1230,19 @@ pub fn dispatch_calculus_functions(
         args,
       ));
     }
+    "DirichletTransform" if args.len() == 3 => {
+      return Some(Ok(
+        match &args[1] {
+          Expr::Identifier(n) => {
+            crate::functions::symbolic_sums::dirichlet_transform(
+              &args[0], n, &args[2],
+            )
+          }
+          _ => None,
+        }
+        .unwrap_or_else(|| unevaluated("DirichletTransform", args)),
+      ));
+    }
     "GeneratingFunction" if args.len() == 3 => {
       return Some(generating_function(&args[0], &args[1], &args[2]));
     }
@@ -6018,6 +6031,11 @@ fn generating_function(
 
   if let Some(result) = gf_inner(expr, n, x_expr)? {
     crate::evaluator::evaluate_expr_to_expr(&result)
+  } else if let Some(sum) = crate::functions::symbolic_sums::power_series_sum(
+    &times2(expr.clone(), pow2(x_expr.clone(), n_expr.clone())),
+    n,
+  ) {
+    Ok(sum)
   } else {
     Ok(call(
       "GeneratingFunction",
@@ -6643,6 +6661,14 @@ fn exponential_generating_function(
 
   if let Some(result) = egf_inner(expr, n, x_expr)? {
     crate::evaluator::evaluate_expr_to_expr(&result)
+  } else if let Some(sum) = crate::functions::symbolic_sums::power_series_sum(
+    &div2(
+      times2(expr.clone(), pow2(x_expr.clone(), n_expr.clone())),
+      call1("Factorial", n_expr.clone()),
+    ),
+    n,
+  ) {
+    Ok(sum)
   } else {
     Ok(call(
       "ExponentialGeneratingFunction",

@@ -532,6 +532,49 @@ pub(crate) fn evaluate_function_call_owned(
   result
 }
 
+/// Evaluate the closed form a numeric function returned, so that a call
+/// around it finds `Times[1/6, Pi^2]` for `Zeta[2]` and not a quotient as it
+/// was written down.
+fn in_normal_form(name: &str, result: Expr) -> Result<Expr, InterpreterError> {
+  thread_local! {
+    static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+  }
+  let is_arithmetic = match &result {
+    Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => true,
+    Expr::FunctionCall { name, .. } => {
+      matches!(name.as_str(), "Plus" | "Times" | "Power")
+    }
+    _ => false,
+  };
+  // The arithmetic functions build normal forms themselves.
+  if !is_arithmetic
+    || ACTIVE.get()
+    || matches!(
+      name,
+      "Plus" | "Times" | "Power" | "Divide" | "Subtract" | "Minus" | "Sqrt"
+    )
+    || !crate::evaluator::attributes::get_builtin_attributes(name)
+      .contains(crate::evaluator::attributes::Attributes::NumericFunction)
+    // A form in the function itself would be evaluated without end, and one
+    // out of range is left as it is.
+    || [name, "Overflow", "Underflow"]
+      .iter()
+      .any(|head| crate::functions::math_ast::expr_contains_head(&result, head))
+  {
+    return Ok(result);
+  }
+  struct Reset;
+  impl Drop for Reset {
+    fn drop(&mut self) {
+      ACTIVE.set(false);
+    }
+  }
+  ACTIVE.set(true);
+  let _reset = Reset;
+  // The parts have given their messages on the way here.
+  crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&result))
+}
+
 pub(crate) fn evaluate_function_call_ast(
   name: &str,
   args: &[Expr],
@@ -576,6 +619,7 @@ pub(crate) fn evaluate_function_call_ast(
   let result = stacker::maybe_grow(2 * 1024 * 1024, 4 * 1024 * 1024, || {
     evaluate_function_call_ast_inner(name, args)
   })?;
+  let result = in_normal_form(name, result)?;
   Ok(
     crate::functions::math_ast::numerical::continue_past_machine_range(
       name, args, &result,

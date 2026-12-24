@@ -1262,6 +1262,40 @@ pub fn infinite_sum(f: &Expr, var: &str, min: &Expr) -> Option<Expr> {
       })
       .or_else(|| digamma_sum(f, var, as_int(min)?))
       .or_else(|| super::infinite_sums::infinite_sum(f, var, as_int(min)?))
+      .or_else(|| {
+        super::generating_sums::generating_sum(
+          f,
+          var,
+          as_int(min)?,
+          super::generating_sums::Waves::Exponential,
+        )
+      })
+  })
+}
+
+/// `Sum[f, {var, 0, Infinity}]` as the generating functions write it.
+pub(crate) fn power_series_sum(f: &Expr, var: &str) -> Option<Expr> {
+  if contains_inexact_real(f) {
+    return None;
+  }
+  localized(f, var, |f, var| {
+    super::generating_sums::generating_sum(
+      f,
+      var,
+      0,
+      super::generating_sums::Waves::Real,
+    )
+  })
+}
+
+/// `DirichletTransform[f, var, s]`
+pub(crate) fn dirichlet_transform(
+  f: &Expr,
+  var: &str,
+  s: &Expr,
+) -> Option<Expr> {
+  localized(f, var, |f, var| {
+    super::generating_sums::dirichlet_transform(f, var, s)
   })
 }
 
