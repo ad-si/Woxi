@@ -17313,13 +17313,14 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
       (expr_to_bigint(&rargs[0]), expr_to_bigint(&rargs[1]))
   {
     let absk = k.unsigned_abs() as u32;
-    let np = n.pow(absk);
-    let dp = d.pow(absk);
-    return Ok(if *k >= 0 {
-      make_rational_expr(&np, &dp)
+    // Powers of coprime integers are coprime, so reducing the base is
+    // enough: a GCD of the powers takes seconds for `(194/77)^59999`.
+    let (n, d) = if *k >= 0 {
+      rat_reduce_bigint(&n, &d)
     } else {
-      make_rational_expr(&dp, &np)
-    });
+      rat_reduce_bigint(&d, &n)
+    };
+    return Ok(reduced_rational_expr(n.pow(absk), d.pow(absk)));
   }
 
   // (-I)^(p/q) → -(-1)^((2q - p)/(2q) mod 2). Wolfram canonicalizes a
