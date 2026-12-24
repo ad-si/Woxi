@@ -7842,6 +7842,19 @@ it crosses the range's edge. Woxi starts the leader at the range's right
 edge. Seen in a Demonstration snapshot; WL's leader optimizer has not been
 measured.
 
+### A framed axis or grid line at the very edge of the data range
+
+`Show[Plot[c, …, Frame -> True, GridLines -> Automatic, PlotRange -> All],
+…, Plot[f, {x, -2, 2}, …]]` where the highest value of `f` is a hair above
+0 (`32 - 32 Tanh[8]`, about `7.2*^-6`, with the data reaching down to
+`-8`): a Demonstration snapshot (Mathematica 14.1) draws neither the
+x-axis hairline at `y = 0` nor the grid line there, though it keeps the
+grid lines at `-2` and `-4` and the y-axis at `x = 0`. Woxi draws both,
+because 0 lies inside the unpadded range by more than its `1e-9` relative
+tolerance. Whether WL uses a wider tolerance, or takes the unpadded
+range of a `Show` from somewhere else, is not yet checked with
+wolframscript.
+
 ### A legend placed at a named corner is aligned to the whole image
 
 `PlotLegends -> Placed[legend, {Right, Top}]` (and the other named

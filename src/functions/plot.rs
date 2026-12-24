@@ -8112,53 +8112,6 @@ fn generate_svg_with_options(
           }
         }
 
-        // WL 15 keeps the axes of a framed plot: a hairline (0.2 pt) through
-        // the origin, drawn where the origin lies strictly inside the
-        // unpadded plot range.
-        if opts.frame && !log_x && !log_y {
-          let (ux, uy) = opts
-            .unpadded_range
-            .or(opts.grid_interior)
-            .unwrap_or(((x_min, x_max), (y_min, y_max)));
-          let inside = |v: f64, (a, b): (f64, f64)| {
-            let eps = (b - a).abs() * 1e-9;
-            v > a.min(b) + eps && v < a.max(b) - eps
-          };
-          let ox = opts.axes_origin.0.unwrap_or(0.0);
-          let oy = opts.axes_origin.1.unwrap_or(0.0);
-          let mut lines = Vec::new();
-          if show_x_axis && inside(oy, uy) {
-            lines.push((0, vec![(x_min, oy), (x_max, oy)]));
-          }
-          if show_y_axis && inside(ox, ux) {
-            lines.push((1, vec![(ox, y_min), (ox, y_max)]));
-          }
-          // `AxesStyle` colors and dashes the hairline of its axis.
-          for (axis, line) in lines {
-            let style = opts.axes_style[axis].as_ref();
-            let (r, g, b) = style
-              .and_then(|s| s.color)
-              .map_or((dark_gray.0, dark_gray.1, dark_gray.2), color_to_rgb8);
-            if let Some(dashes) = style.and_then(|s| s.dashing.clone()) {
-              defer_dashed!(chart, DashedOverlay {
-                color: (r, g, b),
-                opacity: 1.0,
-                stroke_w: 2,
-                dashes,
-                points: line,
-                continues: false,
-              });
-            } else {
-              chart
-                .draw_series(std::iter::once(PathElement::new(
-                  line,
-                  RGBColor(r, g, b).stroke_width(2),
-                )))
-                .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
-            }
-          }
-        }
-
         // Draw the frame's borders (all four unless `Frame` names edges),
         // each in its own `FrameStyle`.
         if opts.frame {
@@ -8915,6 +8868,55 @@ fn generate_svg_with_options(
             Circle::new(m.pos, radius, RGBColor(r, g, b).mix(m.opacity).filled())
           }))
           .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+
+        // WL 15 keeps the axes of a framed plot: a hairline (0.2 pt) through
+        // the origin, drawn where the origin lies strictly inside the
+        // unpadded plot range. Like WL's (whose `"AxesInFront"` method
+        // defaults to `True`) they lie over everything the plot draws, so
+        // a white `FillingStyle` does not hide them.
+        if opts.frame && !log_x && !log_y {
+          let (ux, uy) = opts
+            .unpadded_range
+            .or(opts.grid_interior)
+            .unwrap_or(((x_min, x_max), (y_min, y_max)));
+          let inside = |v: f64, (a, b): (f64, f64)| {
+            let eps = (b - a).abs() * 1e-9;
+            v > a.min(b) + eps && v < a.max(b) - eps
+          };
+          let ox = opts.axes_origin.0.unwrap_or(0.0);
+          let oy = opts.axes_origin.1.unwrap_or(0.0);
+          let mut lines = Vec::new();
+          if show_x_axis && inside(oy, uy) {
+            lines.push((0, vec![(x_min, oy), (x_max, oy)]));
+          }
+          if show_y_axis && inside(ox, ux) {
+            lines.push((1, vec![(ox, y_min), (ox, y_max)]));
+          }
+          // `AxesStyle` colors and dashes the hairline of its axis.
+          for (axis, line) in lines {
+            let style = opts.axes_style[axis].as_ref();
+            let (r, g, b) = style
+              .and_then(|s| s.color)
+              .map_or((dark_gray.0, dark_gray.1, dark_gray.2), color_to_rgb8);
+            if let Some(dashes) = style.and_then(|s| s.dashing.clone()) {
+              defer_dashed!(chart, DashedOverlay {
+                color: (r, g, b),
+                opacity: 1.0,
+                stroke_w: 2,
+                dashes,
+                points: line,
+                continues: false,
+              });
+            } else {
+              chart
+                .draw_series(std::iter::once(PathElement::new(
+                  line,
+                  RGBColor(r, g, b).stroke_width(2),
+                )))
+                .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+            }
+          }
+        }
 
         root
           .present()
