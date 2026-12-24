@@ -31874,6 +31874,43 @@ mod plot3d {
       assert!(width > 250.0 && width < 400.0, "{width}");
     }
 
+    // A `Graphics` marker's own absolute widths (`Thick`, `Thickness[…]`
+    // of a named size, `AbsoluteThickness`, `AbsolutePointSize`) stay that
+    // many points however far the inset is scaled down, like the 2 pt
+    // default line (they used to shrink with the picture).
+    #[test]
+    fn list_plot_graphics_marker_keeps_absolute_widths() {
+      let marker_width = |marker: &str| -> f64 {
+        let svg = export_svg(&format!(
+          "ListPlot[{{1, 2}}, PlotMarkers -> Graphics[{{{marker}}}]]"
+        ));
+        let inset = svg.split("<svg x=").nth(1).expect("inset marker");
+        inset
+          .split("stroke-width=\"")
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|s| s.parse().ok())
+          .unwrap_or_else(|| panic!("{svg}"))
+      };
+      let line = "Line[{{-1, 0}, {1, 0}}]";
+      let default = marker_width(line);
+      let ratio = |directive: &str| {
+        marker_width(&format!("{directive}, {line}")) / default
+      };
+      // `Thick` is a 2 pt line, the inset's default width.
+      assert!((ratio("Thick") - 1.0).abs() < 1e-6);
+      assert!((ratio("Thickness[Large]") - 1.0).abs() < 1e-6);
+      assert!((ratio("Thickness[Small]") - 0.25).abs() < 1e-6);
+      assert!((ratio("AbsoluteThickness[5]") - 2.5).abs() < 1e-6);
+      assert!(
+        (marker_width(&format!("Style[{line}, AbsoluteThickness[4]]"))
+          / default
+          - 2.0)
+          .abs()
+          < 1e-6
+      );
+    }
+
     // Geometric glyph markers are drawn as WL's font draws them: `●` at the
     // default size 10 is a 3.17 pt disk just below the point (it used to
     // be a small sans-serif glyph above it).
