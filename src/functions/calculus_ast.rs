@@ -4513,6 +4513,14 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
     Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_) => {
       Ok(Expr::Integer(0))
     }
+    Expr::FunctionCall { name, args }
+      if name == "RootSum"
+        && !is_constant_wrt(expr, var)
+        && let Some(result) =
+          crate::functions::polynomial_ast::root_sum_derivative(args, var)? =>
+    {
+      Ok(result)
+    }
 
     // Slots are independent variables of a pure function. When the
     // differentiation variable is itself one slot (substituted through

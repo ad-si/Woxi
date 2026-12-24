@@ -4306,6 +4306,19 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::sparse_array_normalize_ast(args));
     }
     "Normal" if args.len() == 1 => {
+      // Normal[RootSum[f, form]] writes the sum out over the roots.
+      if let Expr::FunctionCall {
+        name: head,
+        args: sum,
+      } = &args[0]
+        && head == "RootSum"
+      {
+        match crate::functions::polynomial_ast::root_sum_terms(sum) {
+          Ok(Some(terms)) => return Some(Ok(terms)),
+          Ok(None) => {}
+          Err(e) => return Some(Err(e)),
+        }
+      }
       // Normal[TemporalData[{p1, …}, tspec]] is the list of its paths.
       if let Some(paths) =
         crate::functions::timeseries_ast::temporal_data_normal(&args[0])

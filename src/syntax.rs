@@ -10683,6 +10683,24 @@ fn is_loose_assignment(e: &Expr) -> bool {
   }
 }
 
+/// A power that prints as the quotient `1/Sqrt[x]`.
+fn is_reciprocal_square_root(e: &Expr) -> bool {
+  let exponent = match e {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      &args[1]
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      right,
+      ..
+    } => right,
+    _ => return false,
+  };
+  matches!(exponent, Expr::FunctionCall { name, args }
+    if name == "Rational"
+      && matches!(&args[..], [Expr::Integer(-1), Expr::Integer(2)]))
+}
+
 /// Whether `e` prints with a leading `-`, in either spelling. A held
 /// `Minus[x]` keeps the call form until the recursion reaches it, so the
 /// parenthesization checks above the recursion have to recognize both:
@@ -14056,6 +14074,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
             }
           )
           || is_bare_pattern(&args[1])
+          || is_reciprocal_square_root(&args[1])
           // Any exponent printed with an operator looser than `^`:
           // `{}^(a . a)`.
           || (printed_infix_precedence(&args[1]).is_some_and(|p| p < 48)
@@ -14879,6 +14898,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
               ..
             }
           ) || is_right_multiplicative(right)
+            || is_reciprocal_square_root(right)
             || is_negative_expr(right)))
         || (matches!(
           op,

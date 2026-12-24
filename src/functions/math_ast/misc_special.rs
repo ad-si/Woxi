@@ -1558,10 +1558,10 @@ pub fn struve_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n_val = expr_to_f64(n_expr);
   let z_val = expr_to_f64(z_expr);
 
-  // Special case: StruveH[n, 0] for non-negative integer n => 0
+  // At 0 the function vanishes for every order above -1.
   if matches!(z_expr, Expr::Integer(0))
-    && let Expr::Integer(n) = n_expr
-    && *n >= 0
+    && crate::functions::math_ast::expr_to_rational(n_expr)
+      .is_some_and(|(n, d)| n > -d)
   {
     return Ok(Expr::Integer(0));
   }
@@ -1690,10 +1690,10 @@ pub fn struve_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n_val = expr_to_f64(n_expr);
   let z_val = expr_to_f64(z_expr);
 
-  // Special case: StruveL[n, 0] for non-negative integer n => 0
+  // At 0 the function vanishes for every order above -1.
   if matches!(z_expr, Expr::Integer(0))
-    && let Expr::Integer(n) = n_expr
-    && *n >= 0
+    && crate::functions::math_ast::expr_to_rational(n_expr)
+      .is_some_and(|(n, d)| n > -d)
   {
     return Ok(Expr::Integer(0));
   }

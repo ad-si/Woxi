@@ -3706,7 +3706,6 @@ fn is_indexed_variable(e: &Expr) -> bool {
         | "Complex"
         | "List"
         | "Sequence"
-        | "Slot"
         | "Cycles"
         | "Missing"
         | "Span"
@@ -4487,7 +4486,67 @@ fn contains_string(e: &Expr) -> bool {
       .any(contains_string)
 }
 
+/// An expression with `#n`, rules and the like as the calls they are
+/// (`Slot[n]`, `Rule[a, b]`), at every level.
+fn as_calls(e: &Expr) -> Expr {
+  use crate::functions::list_helpers_ast::sorting::{
+    rule_as_call, slot_as_call,
+  };
+  if let Some(c) = slot_as_call(e).or_else(|| rule_as_call(e)) {
+    return match &c {
+      Expr::FunctionCall { name, args } => Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(as_calls).collect(),
+      },
+      _ => c,
+    };
+  }
+  match e {
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(as_calls).collect(),
+    },
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(as_calls(left)),
+      right: Box::new(as_calls(right)),
+    },
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(as_calls(operand)),
+    },
+    _ => e.clone(),
+  }
+}
+
+/// Whether a slot, or a power of one, is among the factors of a term.
+fn has_slot_factor(e: &Expr) -> bool {
+  match e {
+    Expr::Slot(_) => true,
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Times" => args.iter().any(has_slot_factor),
+      "Power" => args.first().is_some_and(has_slot_factor),
+      _ => false,
+    },
+    Expr::BinaryOp {
+      op: BinaryOperator::Times | BinaryOperator::Divide,
+      left,
+      right,
+    } => has_slot_factor(left) || has_slot_factor(right),
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      ..
+    } => has_slot_factor(left),
+    _ => false,
+  }
+}
+
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // `#n` orders as the call `Slot[n]` it is: `-#1 + x*#1^3`.
+  if has_slot_factor(a) || has_slot_factor(b) {
+    return compare_plus_terms(&as_calls(a), &as_calls(b));
+  }
   // An infinite factor orders as the `DirectedInfinity[…]` call it is:
   // `y + x*Infinity`, `x*Infinity + f[x]`.
   {
@@ -4791,15 +4850,25 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     if let ([pa], [pb]) = (fa.as_slice(), fb.as_slice()) {
       let ((base_a, exp_a), (base_b, exp_b)) =
         (wl_base_exp(pa), wl_base_exp(pb));
-      let numeric = |e: &Expr| expr_to_f64(e).is_some();
-      if numeric(&exp_a) != numeric(&exp_b)
-        && crate::evaluator::pattern_matching::expr_equal(base_a, base_b)
-      {
-        return if numeric(&exp_a) {
-          std::cmp::Ordering::Less
-        } else {
-          std::cmp::Ordering::Greater
-        };
+      let number = crate::functions::math_ast::is_concrete_number;
+      if crate::evaluator::pattern_matching::expr_equal(base_a, base_b) {
+        match (number(&exp_a), number(&exp_b)) {
+          (true, false) => return std::cmp::Ordering::Less,
+          (false, true) => return std::cmp::Ordering::Greater,
+          // `Sqrt[f[x]] + f[x]`, `Sin[x] + Sin[x]^(3/2)`.
+          (true, true)
+            if matches!(base_a, Expr::FunctionCall { name, .. }
+              if !is_arithmetic_head(name)) =>
+          {
+            if let (Some(ea), Some(eb)) =
+              (expr_to_f64(&exp_a), expr_to_f64(&exp_b))
+              && ea != eb
+            {
+              return ea.total_cmp(&eb);
+            }
+          }
+          _ => {}
+        }
       }
     }
   }
@@ -5694,7 +5763,6 @@ fn is_arithmetic_head(name: &str) -> bool {
       | "Alternatives"
       | "HoldPattern"
       | "List"
-      | "Slot"
       | "Sequence"
       | "Underflow"
       | "Overflow"
@@ -9089,36 +9157,6 @@ pub fn sort_symbolic_factors(symbolic_args: &mut [Expr]) {
       }
       Expr::UnaryOp { operand, .. } => has_special(operand),
       _ => false,
-    }
-  }
-  fn as_calls(e: &Expr) -> Expr {
-    use crate::functions::list_helpers_ast::sorting::{
-      rule_as_call, slot_as_call,
-    };
-    if let Some(c) = slot_as_call(e).or_else(|| rule_as_call(e)) {
-      return match &c {
-        Expr::FunctionCall { name, args } => Expr::FunctionCall {
-          name: name.clone(),
-          args: args.iter().map(as_calls).collect(),
-        },
-        _ => c,
-      };
-    }
-    match e {
-      Expr::FunctionCall { name, args } => Expr::FunctionCall {
-        name: name.clone(),
-        args: args.iter().map(as_calls).collect(),
-      },
-      Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
-        op: *op,
-        left: Box::new(as_calls(left)),
-        right: Box::new(as_calls(right)),
-      },
-      Expr::UnaryOp { op, operand } => Expr::UnaryOp {
-        op: *op,
-        operand: Box::new(as_calls(operand)),
-      },
-      _ => e.clone(),
     }
   }
   if !symbolic_args.iter().any(has_special) {

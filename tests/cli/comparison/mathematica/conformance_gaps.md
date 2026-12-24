@@ -15928,3 +15928,17 @@ within its unit scale) both return an arbitrary point of the search.
 - `LinearSolve[m]` stays unevaluated instead of making a `LinearSolveFunction`.
 - `GaussianWindow[1, x]` and `KaiserWindow[2, x]` stay unevaluated;
   wolframscript gives 0 outside the window whatever the parameter is.
+
+## RootSum and square-free factors
+
+- A summand with a logarithm of the root and other terms
+  (`RootSum[#^3 - # - 1 &, Log[#]/2 + 1/# &]`) is summed term by term;
+  wolframscript keeps a `RootSum` of the whole summand.
+- `RootSum[#^3 - 1 &, 1/(# - 1) &]` is `ComplexInfinity`, in wolframscript -1.
+- Derivatives keep powers of the root as they are; wolframscript reduces them
+  by the polynomial (`#^4` becomes `# + #^2` for `#^3 - # - 1`).
+- `ToRadicals` of a `RootSum` over a cubic writes Cardano's formula in another
+  form.
+- `FactorSquareFree[x^2 y - y^3]` is `-(y*(-x^2 + y^2))`, in wolframscript
+  `y*(x^2 - y^2)`; `FactorSquareFreeList[x^3 - Sqrt[2]]` differs in sign too.
+- `FactorSquareFree` of a polynomial with inexact coefficients only expands.

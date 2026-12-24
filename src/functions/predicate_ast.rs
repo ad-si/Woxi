@@ -680,6 +680,9 @@ pub fn is_numeric_q(expr: &Expr) -> bool {
       crate::functions::math_ast::numerical::root_n_eval(&args[0], &args[1])
         .is_some()
     }
+    Expr::FunctionCall { name, args, .. } if name == "RootSum" => {
+      crate::functions::polynomial_ast::is_numeric_root_sum(args)
+    }
     Expr::FunctionCall { name, args, .. } => {
       // A built-in numeric function also takes a list of numbers as a
       // parameter (the invariants of `WeierstrassP[u, {g2, g3}]`); a

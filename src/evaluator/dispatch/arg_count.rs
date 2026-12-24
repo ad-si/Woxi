@@ -2788,6 +2788,7 @@ const ARGRX_ALWAYS: &[&str] = &[
   "NotElement",
   "PowerModList",
   "PrimitivePolynomialQ",
+  "RootSum",
   "WriteLine",
 ];
 

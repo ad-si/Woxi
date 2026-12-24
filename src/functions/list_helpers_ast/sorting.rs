@@ -478,6 +478,10 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   if let Some(order) = atomic_object_order(a, b) {
     return order;
   }
+  // Pure functions of slots order by their bodies.
+  if let (Expr::Function { body: ba }, Expr::Function { body: bb }) = (a, b) {
+    return canonical_cmp(ba, bb);
+  }
   #[cfg(test)]
   let general_only = plain_order_tests::GENERAL_ONLY.get();
   #[cfg(not(test))]
@@ -746,6 +750,8 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       // Same-base powers (or a power against its bare base) compare by
       // exponent, ascending: Sort[{Pi, 1/Pi}] = {Pi^(-1), Pi},
       // Sort[{x, Sqrt[x], x^2}] = {Sqrt[x], x, x^2} (wolframscript-verified).
+      // Exponents that are no plain numbers order canonically below:
+      // Sort[{x^(-Sqrt[2]), x^2}] = {x^2, x^(-Sqrt[2])}.
       // The bases are compared structurally, in place: rendering them (or
       // cloning them) for every comparison made sorting the factors of a
       // large product slow.
@@ -754,7 +760,9 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         let exponent = |e: &Expr, is_pow: bool| -> Option<f64> {
           if is_pow {
             let (_, exp) = power_parts(e)?;
-            crate::functions::math_ast::try_eval_to_f64(&exp)
+            crate::functions::math_ast::is_concrete_number(&exp)
+              .then(|| crate::functions::math_ast::try_eval_to_f64(&exp))
+              .flatten()
           } else {
             Some(1.0)
           }
@@ -2162,6 +2170,9 @@ pub fn compare_exprs(a: &Expr, b: &Expr) -> i64 {
       std::cmp::Ordering::Greater => -1,
       std::cmp::Ordering::Equal => 0,
     };
+  }
+  if matches!((a, b), (Expr::Function { .. }, Expr::Function { .. })) {
+    return canonical_cmp(a, b).reverse() as i64;
   }
   let (ra, rb) = (rule_as_call(a), rule_as_call(b));
   if ra.is_some() || rb.is_some() {
