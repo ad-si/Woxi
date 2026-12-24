@@ -13657,6 +13657,24 @@ mod find_root {
     );
   }
 
+  // A complex secant step that no halving improves is still taken at a
+  // length well above rounding: one shrunk to a few ulps made the next
+  // secant slope pure noise and flung the iteration to ~10^140 (the
+  // correction factor of a shell-and-tube heat exchanger, whose
+  // logarithms turn complex at the second starting value).
+  #[test]
+  fn complex_secant_keeps_steps_above_rounding() {
+    assert_eq!(
+      interpret(
+        "Table[With[{c = Sqrt[r^2 + 1.]/(r - 1), w = (1 - r x)/(1 - x)}, \
+         Round[10^10 Chop[x /. FindRoot[c Log[w]/Log[(1 + w - c + c w)/(1 + w + c - c w)] \
+         == 0.75, {x, 0.2, 0.75}]]]], {r, {1.5, 2, 4}}]"
+      )
+      .unwrap(),
+      "{4180867852, 3478225238, 2072177542}"
+    );
+  }
+
   // A large linear system mixing exact rationals with machine numbers goes
   // through the machine elimination with pivoting (CliffWalkingProblem lost
   // two unknowns to the fraction-free route).
