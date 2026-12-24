@@ -159,7 +159,7 @@ fn pfq_series_cbf(
 
 /// Cancellation of the complex double-precision series, as for
 /// [`pfq_cancellation_bits`].
-fn pfq_cancellation_bits_complex(
+pub(crate) fn pfq_cancellation_bits_complex(
   a: &[(f64, f64)],
   b: &[(f64, f64)],
   z: (f64, f64),

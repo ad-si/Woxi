@@ -7038,9 +7038,12 @@ answer. These do not:
 - `NIntegrate`'s `MaxRecursion`, `MinRecursion`, `WorkingPrecision`,
   `MaxPoints`, `PrecisionGoal`, `AccuracyGoal`.
 - `NSum` and `NProduct` accept `WorkingPrecision` and ignore it.
-- `NDSolve`'s `WorkingPrecision` and `PrecisionGoal`: the solution is always
-  machine precision. The Lorenz system with `WorkingPrecision -> 20` gives
-  `x[1] = -12.49383128851448835…` in WL and `-12.493889543181242` here.
+- `NDSolve`'s `WorkingPrecision`: initial value problems with elementary
+  right-hand sides are solved to that many digits, and values carry that
+  precision; WL solves them to about half as many and tracks a slightly
+  lower precision (``27.7`` for `WorkingPrecision -> 30`). Everything else
+  (boundary values, events, delays, DAEs, PDEs, `Piecewise`, `Abs`) is
+  solved in machine arithmetic with tight goals.
 - `Root[…, ExactRootIsolation -> True]` stays unevaluated.
 - `D[f[x] g[x], x, NonConstants -> {f}]` differentiates `f` anyway; WL holds it
   as `D[f[x], x, NonConstants -> {f}]`. (The plain
@@ -11786,13 +11789,25 @@ reference pages only plot them):
 
 Confirmed against the Wolfram reference pages, not fixed:
 
-- `Series[f, {x, Infinity, n}]` for `BesselJ`/`BesselY`/`BesselI`/`BesselK`,
-  `LegendreP[1/2, x]`, `ChebyshevT[1/3, x]` and `LaguerreL[1/2, x]` returns
-  wolframscript's asymptotic expansion (e.g. `Series[BesselJ[0, x],
-  {x, Infinity, 3}] // Normal` is a `Cos[Pi/4 - x]`/`Sin[Pi/4 - x]` form
-  with powers of `1/Sqrt[x]`). Woxi leaves these calls unevaluated, since
-  it no longer returns a Taylor series with `BesselJ[0, Infinity]`
-  coefficients.
+- `Series[f, {x, Infinity, n}]` for `LegendreP[1/2, x]`,
+  `ChebyshevT[1/3, x]` and `LaguerreL[1/2, x]` returns wolframscript's
+  asymptotic expansion. Woxi leaves these calls unevaluated, since it no
+  longer returns a Taylor series with coefficients at `Infinity`.
+- The expansions of the Bessel functions at `Infinity` differ in form:
+    - `BesselY` of an integer order has coefficients such as
+      `(9*(-1)^(1/4))/(128*Sqrt[2*Pi])` from the third term on, or with a
+      scaled argument, where Woxi keeps the form of the first two,
+      `(9/256 + (9*I)/256)/Sqrt[Pi]`.
+    - `BesselK[a, x]` has `((-1 + 4*a^2)*Sqrt[Pi/2])/8`, which Woxi orders
+      `(Sqrt[Pi/2]*(-1 + 4*a^2))/8`: `Sqrt[Pi/2]*(1 + a)` is
+      `(1 + a)*Sqrt[Pi/2]` in wolframscript.
+    - A symbolic, negative or shifted argument (`BesselJ[0, a x]`,
+      `BesselY[0, -x]`, `BesselJ[0, 1 + x]`), powers and quotients
+      (`BesselK[0, x]^2`, `BesselK[0, x]/BesselI[0, x]`), the order `-1`,
+      and `x -> Infinity` stay unevaluated.
+- `Series[(x + Sin[x])/x, {x, Infinity, n}]` and
+  `Series[(1 + x) Sin[x]/x^2, {x, Infinity, n}]` give the argument of `Sin`
+  to one order more in wolframscript.
 - `ZetaZero[k, t]` (the `k`th zero above height `t`, or below it for a
   negative `k`) is not implemented: `ZetaZero[-1, 5.6]` and
   `ZetaZero[-2, 15.]` are `0.5 - 14.1347 I` in wolframscript.
@@ -15675,3 +15690,30 @@ LaplaceTransform[t BesselJ[0, t], t, s]
 The principal value does not exist. Both report `NIntegrate::ncvb`, but the
 meaningless estimate returned with it differs (Wolfram about `2.29*^158`,
 Woxi about `2490`).
+
+## Hypergeometric2F1 with large machine parameters
+
+Verified 2026-12-24 against mpmath at 60 digits. Wolfram's machine values
+lose digits when the parameters are large; Woxi's are correct to rounding.
+
+```text
+Hypergeometric2F1[100.5, -90.2, 3.3, 0.9]        (0.016845667052182485…)
+  Wolfram: 0.016845666871342275
+  Woxi:    0.016845667052182486
+Hypergeometric2F1[1000.5, -1000.2, 1.5, 0.9]     (-0.00023186931745133479…)
+  Wolfram: -3.04160865651508964069998268490933967784`15.95*^461
+  Woxi:    -0.0002318693174513348
+```
+
+## Legendre functions: closed forms that Woxi leaves unevaluated
+
+Verified 2026-12-24. Inexact arguments evaluate in all of these cases.
+
+```text
+LegendreQ[-1, 2, x]                    (negative integer degrees)
+  Wolfram: (-1 - x^2)/(-1 + x^2)
+LegendreP[2, 1, 2, x]                  (types 2 and 3 with an order)
+  Wolfram: -3*Sqrt[1 - x]*x*Sqrt[1 + x]
+LegendreQ[2, 0, 3, x]
+  Wolfram: (-3*x)/2 + ((-1 + 3*x^2)*(-1/2*Log[-1 + x] + Log[1 + x]/2))/2
+```
