@@ -4146,6 +4146,36 @@ mod chained_order_comparisons {
     assert_eq!(interpret("x + I == 0").unwrap(), "I + x == 0");
   }
 
+  // Exact complex numbers compare by their exact difference, not by machine
+  // values that carry the rounding of the terms canceling in them: the
+  // square of `(3*10^8 - I Sqrt[10])/10^9 - 3/10` is `-1/10^17`, though its
+  // machine value has an imaginary part of `-3.5*^-25`.
+  #[test]
+  fn exact_complex_equality_ignores_machine_rounding() {
+    assert_eq!(
+      interpret("((300000000 - I Sqrt[10])/1000000000 - 3/10)^2 == -1/10^17")
+        .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("((300000000 - I Sqrt[10])/1000000000 - 3/10)^2 != -1/10^17")
+        .unwrap(),
+      "False"
+    );
+    assert_eq!(
+      interpret("(1 + Sqrt[2] I)^2 == -1 + 2 Sqrt[2] I").unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("(1 + Sqrt[2] I)^2 == -1 + 2 Sqrt[2] I + 10^-20").unwrap(),
+      "False"
+    );
+    assert_eq!(
+      interpret("(1 + Sqrt[2] I)^2 != -1 + 2 Sqrt[2] I + 10^-20").unwrap(),
+      "True"
+    );
+  }
+
   // Equal/Unequal between two complex infinities is indeterminate and
   // stays unevaluated without a message; against a number it decides.
   #[test]

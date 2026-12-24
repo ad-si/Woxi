@@ -2,6 +2,14 @@
 
 # Unreleased
 
+- `Equal` decides exact complex numbers by their exact difference:
+    `(1 + Sqrt[2] I)^2 == -1 + 2 Sqrt[2] I` is `True` instead of staying
+    unevaluated, and an exact value whose machine evaluation carries a
+    rounding residue in its imaginary part no longer compares `False`.
+- `Solve` keeps both solutions of a conjugate pair that lies very close
+    together (a line all but tangent to a circle). The exact system used to
+    reject both, and with machine coefficients the pair was merged into
+    one solution.
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,

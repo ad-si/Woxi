@@ -5411,8 +5411,15 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // rationals that rounded coefficients (`0.33333333333333337`) turn
     // into, and it can lose roots the elimination cannot express.
     let numeric = numeric_square_system_solutions(&args[0], &args[1]);
+    // Paths that ended at one root (a line all but tangent to a circle)
+    // leave the count of roots open; the exact route settles it.
+    let (numeric, merged) = match numeric {
+      Some((roots, merged)) => (Some(roots), merged),
+      None => (None, false),
+    };
     if let Some(numeric) = &numeric
       && system.has_huge_rationals()
+      && !merged
     {
       return Ok(system.announce(numeric.clone()));
     }
@@ -5426,9 +5433,10 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(system.announce(Expr::List(Vec::new().into())));
     }
-    let complete = numeric
-      .as_ref()
-      .is_none_or(|n| solution_count(n) == solution_count(&solved));
+    let complete = merged
+      || numeric
+        .as_ref()
+        .is_none_or(|n| solution_count(n) == solution_count(&solved));
     if solution_count(&solved) > 0 && complete {
       return system.numericize(solved);
     }
@@ -5720,13 +5728,14 @@ impl InexactSystem {
 
 /// The isolated solutions of a square polynomial system with numeric
 /// coefficients — as many equations as unknowns, all tied together —
-/// found numerically by homotopy continuation, as machine numbers.
+/// found numerically by homotopy continuation, as machine numbers, beside
+/// whether several paths ended at one of them (see `SquareSystemRoots`).
 /// `None` when the system is not of that shape or the continuation could
 /// not vouch for having found every solution.
 fn numeric_square_system_solutions(
   system: &Expr,
   unknowns: &Expr,
-) -> Option<Expr> {
+) -> Option<(Expr, bool)> {
   use super::homotopy::{Cx, Poly, solve_square_system};
   fn differences(e: &Expr, out: &mut Vec<Expr>) -> Option<()> {
     match e {
@@ -5820,8 +5829,9 @@ fn numeric_square_system_solutions(
       Some(Poly { terms })
     })
     .collect::<Option<_>>()?;
-  let roots = solve_square_system(&target)?;
-  Some(Expr::List(
+  let super::homotopy::SquareSystemRoots { roots, merged } =
+    solve_square_system(&target)?;
+  let solutions = Expr::List(
     roots
       .into_iter()
       .map(|root| {
@@ -5839,7 +5849,8 @@ fn numeric_square_system_solutions(
         )
       })
       .collect(),
-  ))
+  );
+  Some((solutions, merged))
 }
 
 /// Whether some second derivative of `eq` (an equation or expression) in

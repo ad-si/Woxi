@@ -7656,6 +7656,39 @@ Sign[Round[s[[All, 2]], 0.001]]}}"
     );
   }
 
+  // A conjugate pair of solutions split by a tiny imaginary part (a line
+  // all but tangent to a circle) is two solutions: checking them against
+  // the system used to reject both, and with machine coefficients the
+  // numeric continuation merged them into one.
+  #[test]
+  fn nearly_double_conjugate_pair_of_a_system() {
+    assert_eq!(
+      interpret("Solve[{(x - 3/10)^2 == -1/10^17, y == x}, {x, y}]").unwrap(),
+      "{{x -> (300000000 - I*Sqrt[10])/1000000000, \
+       y -> (300000000 - I*Sqrt[10])/1000000000}, \
+       {x -> (300000000 + I*Sqrt[10])/1000000000, \
+       y -> (300000000 + I*Sqrt[10])/1000000000}}"
+    );
+    assert_eq!(
+      interpret("Quiet[Solve[{(x - 0.3)^2 == -1.*^-17, y == x}, {x, y}]]")
+        .unwrap(),
+      "{{x -> 0.3 - 3.162277660168379*^-9*I, \
+       y -> 0.3 - 3.162277660168379*^-9*I}, \
+       {x -> 0.3 + 3.162277660168379*^-9*I, \
+       y -> 0.3 + 3.162277660168379*^-9*I}}"
+    );
+    // A circle touching a line at machine-number coordinates.
+    assert_eq!(
+      interpret(
+        "Length[Quiet[Solve[{(u - 0.31818181818181834)^2 + \
+         (v - 0.4090909090909094)^2 == 0.43121968093205165^2, \
+         u == -0.5 k, v == 1.5 k}, {u, v, k}]]]"
+      )
+      .unwrap(),
+      "2"
+    );
+  }
+
   // A system that falls apart into separate one-variable problems keeps
   // each root's multiplicity, one factor per group — wolframscript-verified.
   #[test]
