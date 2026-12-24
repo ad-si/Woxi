@@ -10188,14 +10188,20 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
               // A grid's `BaseStyle` font family reaches the captions of
               // its `Labeled` pictures.
               None if name == "Grid" => {
-                expr_to_svg(&unquoted_display_string(
-                  &crate::functions::graphics::labeled_cell_in_grid_options(
-                    c,
-                    &args[1..],
-                  ),
-                ))
+                crate::functions::graphics::flush_layout_cell_svg(
+                  c,
+                  expr_to_svg(&unquoted_display_string(
+                    &crate::functions::graphics::labeled_cell_in_grid_options(
+                      c,
+                      &args[1..],
+                    ),
+                  )),
+                )
               }
-              None => expr_to_svg(&unquoted_display_string(c)),
+              None => crate::functions::graphics::flush_layout_cell_svg(
+                c,
+                expr_to_svg(&unquoted_display_string(c)),
+              ),
             })
             .collect()
         })

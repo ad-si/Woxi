@@ -104564,3 +104564,46 @@ mod tables_inside_brackets_and_stirling_numbers {
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
   }
 }
+
+mod text_column_beside_pictures {
+  use super::*;
+
+  /// The `x` of the nested `<svg …>` that holds the text `needle`.
+  fn x_of_cell_holding(svg: &str, needle: &str) -> f64 {
+    let at = svg.find(needle).expect("text drawn");
+    let open = svg[..at].rfind("<svg x=\"").expect("a placed cell");
+    let rest = &svg[open + "<svg x=\"".len()..];
+    rest[..rest.find('"').unwrap()].parse().unwrap()
+  }
+
+  #[test]
+  fn nested_text_column_is_set_flush_in_a_grid_of_pictures() {
+    // The front end spaces the column from the picture and the spacer by
+    // the grid's own gaps only: 100 + 6 + 10 + 6.
+    let svg = export_svg(
+      "Grid[{{Graphics[Disk[], ImageSize -> 100], Spacer[10], \
+       Text@Column[{\"abc def\", \"x\"}]}}]",
+    );
+    assert_eq!(x_of_cell_holding(&svg, ">abc def<"), 122.0, "{svg}");
+    assert!(svg.starts_with("<svg width=\"168\""), "{svg}");
+  }
+
+  #[test]
+  fn nested_text_column_follows_a_picture_directly_in_a_row() {
+    let svg = export_svg(
+      "Row[{Graphics[Disk[], ImageSize -> 100], Column[{\"abc def\"}]}]",
+    );
+    assert_eq!(x_of_cell_holding(&svg, ">abc def<"), 100.0, "{svg}");
+    // The text itself is not cut off: the cell is as wide as its line.
+    assert!(svg.starts_with("<svg width=\"162\""), "{svg}");
+  }
+
+  #[test]
+  fn a_column_with_a_background_keeps_its_margins() {
+    let svg = export_svg(
+      "Row[{Graphics[Disk[], ImageSize -> 100], \
+       Column[{\"abc def\"}, Background -> Yellow]}]",
+    );
+    assert!(svg.starts_with("<svg width=\"174\""), "{svg}");
+  }
+}
