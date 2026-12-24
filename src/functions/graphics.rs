@@ -25599,7 +25599,7 @@ fn pane_box_lines(
 /// (see the host CSS), whose glyphs advance 632/1000 em. The per-atom width
 /// estimate must match this, or successive atoms (e.g. a function name and its
 /// opening `[`) overlap.
-pub(crate) const MONO_ADVANCE: f64 = 0.632;
+pub const MONO_ADVANCE: f64 = 0.632;
 
 /// The width of one `Grid` `ItemSize` unit as a fraction of the font size:
 /// the front end's item-size "em" is narrower than the full font size.
