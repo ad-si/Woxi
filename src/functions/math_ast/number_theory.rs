@@ -805,17 +805,26 @@ fn lcm_bigint(a: &BigInt, b: &BigInt) -> BigInt {
 /// Reduce numerator/denominator and emit either an Integer (when the
 /// denominator is 1) or a `Rational[p, q]` Expr.
 pub fn make_rational_expr(num: &BigInt, den: &BigInt) -> Expr {
-  use num_traits::One;
   if den.is_zero() {
     // Wolfram returns ComplexInfinity for 1/0 — preserve that here so
     // callers see the same surface behavior.
     return id_expr("ComplexInfinity");
   }
   let (n, d) = rat_reduce_bigint(num, den);
-  if d.is_one() {
-    return bigint_to_expr(n);
+  reduced_rational_expr(n, d)
+}
+
+/// [`make_rational_expr`] for a fraction already in lowest terms with a
+/// non-negative denominator, without the GCD.
+pub fn reduced_rational_expr(num: BigInt, den: BigInt) -> Expr {
+  use num_traits::One;
+  if den.is_zero() {
+    return id_expr("ComplexInfinity");
   }
-  call("Rational", vec![bigint_to_expr(n), bigint_to_expr(d)])
+  if den.is_one() {
+    return bigint_to_expr(num);
+  }
+  call("Rational", vec![bigint_to_expr(num), bigint_to_expr(den)])
 }
 
 /// Split-recursive factorial helper based on Fateman's `kg` algorithm.
