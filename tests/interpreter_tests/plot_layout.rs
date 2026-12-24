@@ -2606,7 +2606,7 @@ mod explicit_axis_ticks {
         svg_of(&format!("Plot[x, {{x, 0, 1}}, PlotLabel -> {wrapped}]"));
       text_with(&svg, "used").1.to_string()
     };
-    let sub = "<tspan baseline-shift=\"sub\" font-size=\"70%\">1</tspan>";
+    let sub = "<tspan baseline-shift=\"sub\" font-size=\"75%\">1</tspan>";
     assert_eq!(
       title(label),
       format!("of <tspan font-style=\"italic\">A</tspan>{sub} used")
