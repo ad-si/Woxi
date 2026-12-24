@@ -7981,6 +7981,60 @@ pub(crate) fn wrap_pane_text(
   wrap_pane_text_at(content, width, font_size, None, false, false)
 }
 
+/// The margin a layout keeps left of the label of a plate-less button.
+const BUTTON_LABEL_MARGIN: f64 = 6.0;
+
+/// The room a `Grid` cell keeps beside its text, left and right together.
+const GRID_CELL_PADDING: f64 = 6.0;
+
+/// Whether `Grid[args…]` has a single column that leaves its width to its
+/// cells (no `ItemSize`), at least one of them text under a hover wrapper
+/// or in a plate-less button.
+fn is_one_column_grid_of_wrapped_text(args: &[Expr]) -> bool {
+  let holds_wrapper = |cell: &Expr| {
+    matches!(crate::functions::graphics::strip_style_wrappers(cell),
+      Expr::FunctionCall { name, args }
+        if crate::functions::graphics::is_hover_wrapper(name)
+          || (name == "Button"
+            && crate::functions::graphics::is_plateless_button(args)))
+  };
+  let Some(Expr::List(rows)) = args.first() else {
+    return false;
+  };
+  let one_column = rows
+    .iter()
+    .all(|r| matches!(r, Expr::List(cells) if cells.len() == 1));
+  one_column
+    && rows
+      .iter()
+      .any(|r| matches!(r, Expr::List(cells) if holds_wrapper(&cells[0])))
+    && !args[1..].iter().any(|o| {
+      matches!(o, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "ItemSize"))
+    })
+}
+
+/// One item of a stacked layout (a `Column`, a one-column `Grid`) or the
+/// content of a display wrapper re-flowed to `width`, breaking at spaces
+/// only: a piece of text on its own flows as the `Row` of it. `None` for an
+/// item that fits, is no text or holds a word wider than `width`.
+fn wrap_pane_item(
+  item: &Expr,
+  width: f64,
+  font_size: f64,
+  family: Option<&str>,
+  proportional: bool,
+) -> Option<Expr> {
+  let row;
+  let content = if pane_row_piece(item).is_some() {
+    row = call1("Row", Expr::List(vec![item.clone()].into()));
+    &row
+  } else {
+    item
+  };
+  wrap_pane_text_at(content, width, font_size, family, true, proportional)
+}
+
 /// `wrap_pane_text`, which with `whole_words` gives up (`None`) rather than
 /// break a word too long for a line in two. `family` is the `FontFamily`
 /// an enclosing `Style` sets (`None`: the monospace default). With
@@ -8084,25 +8138,8 @@ fn wrap_pane_text_at(
       let wrapped: Vec<Expr> = items
         .iter()
         .map(|item| {
-          let flowed = if pane_row_piece(item).is_some() {
-            wrap_pane_text_at(
-              &call1("Row", Expr::List(vec![item.clone()].into())),
-              width,
-              font_size,
-              family,
-              true,
-              proportional,
-            )
-          } else {
-            wrap_pane_text_at(
-              item,
-              width,
-              font_size,
-              family,
-              true,
-              proportional,
-            )
-          };
+          let flowed =
+            wrap_pane_item(item, width, font_size, family, proportional);
           changed |= flowed.is_some();
           flowed.unwrap_or_else(|| item.clone())
         })
@@ -8113,6 +8150,86 @@ fn wrap_pane_text_at(
       let mut new_args = vec![Expr::List(wrapped.into())];
       new_args.extend(args[1..].iter().cloned());
       Some(call("Column", new_args))
+    }
+    // The cells of a one-column `Grid` share the full width like the items
+    // of a `Column`. A grid of plain text, of several columns or one that
+    // sizes its own items is fitted as a table instead (see
+    // `grid_wrapped_to_pane_width`), which looks inside no hover wrapper
+    // and no button.
+    "Grid" if is_one_column_grid_of_wrapped_text(args) => {
+      let Expr::List(rows) = &args[0] else {
+        return None;
+      };
+      let mut changed = false;
+      let wrapped: Vec<Expr> = rows
+        .iter()
+        .map(|row| {
+          let Expr::List(cells) = row else {
+            return row.clone();
+          };
+          match wrap_pane_item(
+            &cells[0],
+            width - GRID_CELL_PADDING,
+            font_size,
+            family,
+            proportional,
+          ) {
+            Some(lines) => {
+              changed = true;
+              Expr::List(vec![lines].into())
+            }
+            None => row.clone(),
+          }
+        })
+        .collect();
+      if !changed {
+        return None;
+      }
+      let mut new_args = vec![Expr::List(wrapped.into())];
+      new_args.extend(args[1..].iter().cloned());
+      Some(call("Grid", new_args))
+    }
+    // `Tooltip[content, tip]` (and the other hover wrappers) shows only its
+    // content, which re-flows under the wrapper.
+    _ if crate::functions::graphics::is_hover_wrapper(name)
+      && !args.is_empty() =>
+    {
+      let mut new_args = vec![wrap_pane_item(
+        &args[0],
+        width,
+        font_size,
+        family,
+        proportional,
+      )?];
+      new_args.extend(args[1..].iter().cloned());
+      Some(call(name, new_args))
+    }
+    // A `Button` without a plate shows only its label, set in the
+    // proportional text face beside the margin of the layout it sits in.
+    "Button" if crate::functions::graphics::is_plateless_button(args) => {
+      let line_width = (width - BUTTON_LABEL_MARGIN)
+        / crate::functions::graphics::drawn_text_spread(&args[0]);
+      // A word too long for a line of its own is broken only when no
+      // breaking between words will do.
+      let label = [true, false].into_iter().find_map(|whole_words| {
+        let row = call1("Row", Expr::List(vec![args[0].clone()].into()));
+        let content = if pane_row_piece(&args[0]).is_some() {
+          &row
+        } else {
+          &args[0]
+        };
+        wrap_pane_text_at(
+          content,
+          line_width,
+          font_size,
+          family,
+          whole_words,
+          true,
+        )
+      })?;
+      let mut new_args = vec![label];
+      new_args.extend(args[1..].iter().cloned());
+      Some(call("Button", new_args))
     }
     // An inner size-less `Pane` (e.g. a `Switch` branch under a sized outer
     // `Pane[Text[…], {w, h}]`) is looked through; its options are kept.
@@ -8443,7 +8560,13 @@ fn wrap_pane_text_at(
         };
       }
       let is_newline = |u: &PaneTextUnit| u.text == "\n";
-      let total: f64 = units.iter().map(|u| u.width).sum();
+      // A blank at the end of the text draws nothing that could overflow.
+      let total: f64 = units
+        .iter()
+        .rev()
+        .skip_while(|u| u.text == " ")
+        .map(|u| u.width)
+        .sum();
       if total <= capacity + 1e-9 && !units.iter().any(is_newline) {
         return None;
       }
@@ -8461,8 +8584,9 @@ fn wrap_pane_text_at(
             used += u.width;
             fit += 1;
           }
-          if fit == rest.len() {
-            lines.push(rest.to_vec());
+          // Blanks at the end of the text take no line of their own.
+          if rest[fit..].iter().all(|u| u.text == " ") {
+            lines.push(rest[..fit].to_vec());
             break;
           }
           // The FrontEnd breaks a row between its items before it breaks

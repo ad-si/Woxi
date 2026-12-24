@@ -4490,3 +4490,197 @@ mod serif_rows_in_fixed_width_columns {
     );
   }
 }
+
+/// The labels of buttons drawn without a plate, and the content of a
+/// `Tooltip`, are text like any other: a pane breaks them at its width, and
+/// a stacked layout spaces them as lines of text.
+mod plateless_buttons_in_panes {
+  use super::*;
+
+  const LONG: &str = "\"alpha beta gamma delta epsilon zeta\"";
+
+  fn svg_of(expr: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  /// The lines of text of an SVG in drawing order, each one a `<text>` of
+  /// its own or a positioned `<tspan>` of one (as in a `Grid` cell).
+  fn lines(svg: &str) -> Vec<String> {
+    svg
+      .split("</text>")
+      .filter_map(|part| Some(&part[part.rfind("<text ")?..]))
+      .flat_map(|text| {
+        let starts: Vec<usize> =
+          text.match_indices("<tspan x=").map(|(i, _)| i).collect();
+        if starts.is_empty() {
+          return vec![shown_text(text)];
+        }
+        let ends = starts.iter().skip(1).copied().chain([text.len()]);
+        starts
+          .iter()
+          .zip(ends)
+          .map(|(&start, end)| shown_text(&text[start..end]))
+          .collect()
+      })
+      .collect()
+  }
+
+  /// `svg` without its tags.
+  fn shown_text(svg: &str) -> String {
+    svg
+      .split('<')
+      .map(|part| part.split_once('>').map_or(part, |(_, text)| text))
+      .collect()
+  }
+
+  /// The attribute `name` of every nested `<svg x=…>` box of an SVG.
+  fn boxes(svg: &str, name: &str) -> Vec<f64> {
+    svg
+      .match_indices("<svg x=")
+      .filter_map(|(i, _)| {
+        let tag = &svg[i..i + svg[i..].find('>')?];
+        let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+        tag[start..].split('"').next()?.parse().ok()
+      })
+      .collect()
+  }
+
+  fn button(label: &str) -> String {
+    format!("Button[{label}, x = 1, Appearance -> \"None\"]")
+  }
+
+  #[test]
+  fn long_labels_break_at_the_pane_width() {
+    let styled = format!("Style[{LONG}, {{\"SmallText\", Red}}]");
+    let items = [
+      button(LONG),
+      button(&styled),
+      format!("Tooltip[{}, \"tip\"]", button(LONG)),
+      format!("Tooltip[{LONG}, \"tip\"]"),
+      format!("Tooltip[{styled}, \"tip\"]"),
+    ];
+    for item in items {
+      for layout in [
+        format!("Column[{{{item}, \"b\"}}]"),
+        format!("Grid[{{{{{item}}}, {{\"b\"}}}}, Alignment -> Left]"),
+      ] {
+        for size in ["100", "{100, 200}"] {
+          let code = format!("Pane[{layout}, {size}]");
+          let svg = svg_of(&code);
+          let shown = lines(&svg);
+          assert!(shown.len() > 3, "{code} must break its text:\n{svg}");
+          assert_eq!(
+            shown.join(" "),
+            "alpha beta gamma delta epsilon zeta b",
+            "{code} must keep every word:\n{svg}"
+          );
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn a_broken_label_stays_one_button() {
+    let svg = svg_of(&format!("Pane[Column[{{{}}}], 100]", button(LONG)));
+    assert_eq!(svg.matches("id=\"woxi-btn-").count(), 1, "{svg}");
+  }
+
+  #[test]
+  fn labels_that_fit_stay_on_one_line() {
+    let svg = svg_of(&format!("Pane[Column[{{{}}}], 400]", button(LONG)));
+    assert_eq!(lines(&svg).len(), 1, "{svg}");
+  }
+
+  /// A trailing blank pushed past the pane's edge opened an empty line.
+  #[test]
+  fn trailing_blanks_open_no_line() {
+    let word = "\"alphabetagamma\"";
+    let spaced = "\"alphabetagamma            \"";
+    for item in [button(word), button(spaced)] {
+      let svg = svg_of(&format!("Pane[Column[{{{item}}}], 130]"));
+      assert_eq!(lines(&svg).len(), 1, "{item}:\n{svg}");
+    }
+  }
+
+  /// A label word longer than a line is broken rather than cut off.
+  #[test]
+  fn a_word_wider_than_the_pane_is_broken() {
+    let label = "\"to incomprehensibilities\"";
+    let svg = svg_of(&format!("Pane[Column[{{{}}}], 90]", button(label)));
+    let shown = lines(&svg);
+    assert!(shown.len() > 2, "{svg}");
+    assert_eq!(shown.concat(), "toincomprehensibilities", "{svg}");
+  }
+
+  /// `Panel` and `Framed` drew the content of a fixed-size pane without
+  /// breaking its text, cutting it off at the pane's edge.
+  #[test]
+  fn a_pane_in_a_box_breaks_its_text_too() {
+    for head in ["Panel", "Framed"] {
+      for layout in [
+        format!("Column[{{{}, \"b\"}}]", button(LONG)),
+        format!("Column[{{{LONG}, \"b\"}}]"),
+        format!("Grid[{{{{{LONG}}}, {{\"b\"}}}}]"),
+      ] {
+        let code = format!("{head}[Pane[{layout}, {{100, 200}}]]");
+        let svg = svg_of(&code);
+        assert!(
+          !svg.contains("alpha beta gamma delta"),
+          "{code} must break its text:\n{svg}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn a_button_with_a_plate_keeps_its_label_whole() {
+    let svg = svg_of(&format!("Pane[Column[{{Button[{LONG}, x = 1]}}], 100]"));
+    assert_eq!(lines(&svg).len(), 1, "{svg}");
+  }
+
+  /// A line of 14 pt text is about 18 pt tall, so two buttons with next to
+  /// no spacing are set that far apart in a `Grid` and in a `Column` alike,
+  /// without their boxes overlapping.
+  #[test]
+  fn stacked_buttons_are_set_at_the_line_pitch() {
+    let (a, b) = (button("\"a\""), button("\"bcd\""));
+    for layout in [
+      format!("Grid[{{{{{a}}}, {{{b}}}}}, Spacings -> {{0.8, 0.05}}]"),
+      format!("Column[{{{a}, {b}}}, Spacings -> {{0.8, 0.05}}]"),
+    ] {
+      let svg = svg_of(&layout);
+      let (ys, heights) = (boxes(&svg, "y"), boxes(&svg, "height"));
+      assert_eq!(ys.len(), 2, "{layout}:\n{svg}");
+      let pitch = ys[1] - ys[0];
+      assert!((17.0..19.5).contains(&pitch), "{layout}: {pitch}\n{svg}");
+      assert!(pitch >= heights[0], "{layout} overlaps:\n{svg}");
+    }
+  }
+
+  /// A `Grid` whose `ItemSize` is wider than its pane breaks a text running
+  /// past the pane, and leaves one that fits where its column sets it.
+  #[test]
+  fn fixed_item_size_narrows_only_for_overflowing_text() {
+    let pane = |text: &str| {
+      svg_of(&format!(
+        "Pane[Grid[{{{{Row[{{{text}}}]}}}}, ItemSize -> {{60, 1}}], \
+         {{455, 100}}]"
+      ))
+    };
+    let long = pane(&format!("{LONG}, \" \", {LONG}, \" \", {LONG}"));
+    assert!(lines(&long).len() > 1, "{long}");
+    let short = pane("\"alpha\"");
+    assert_eq!(lines(&short), ["alpha"], "{short}");
+    let x: f64 = short
+      .split("<text x=\"")
+      .nth(1)
+      .and_then(|t| t.split('"').next())
+      .and_then(|t| t.parse().ok())
+      .unwrap();
+    assert!(
+      x > 455.0 / 2.0 + 30.0,
+      "centered in the 60 em column: {x}\n{short}"
+    );
+  }
+}
