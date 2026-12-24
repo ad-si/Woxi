@@ -12126,6 +12126,39 @@ mod reduce {
     );
   }
 
+  // A nonlinear equation that bounds every variable has its integer points
+  // enumerated in lexicographic order, rather than filtering the parametric
+  // complex solutions down to a false empty list.
+  #[test]
+  fn bounded_nonlinear_integer_solve() {
+    assert_eq!(
+      interpret("Solve[x^2 + y^2 == 25, {x, y}, Integers]").unwrap(),
+      "{{x -> -5, y -> 0}, {x -> -4, y -> -3}, {x -> -4, y -> 3}, \
+       {x -> -3, y -> -4}, {x -> -3, y -> 4}, {x -> 0, y -> -5}, \
+       {x -> 0, y -> 5}, {x -> 3, y -> -4}, {x -> 3, y -> 4}, \
+       {x -> 4, y -> -3}, {x -> 4, y -> 3}, {x -> 5, y -> 0}}"
+    );
+    assert_eq!(
+      interpret("Solve[x^2 + x y + y^2 == 3, {x, y}, Integers]").unwrap(),
+      "{{x -> -2, y -> 1}, {x -> -1, y -> -1}, {x -> -1, y -> 2}, \
+       {x -> 1, y -> -2}, {x -> 1, y -> 1}, {x -> 2, y -> -1}}"
+    );
+    assert_eq!(
+      interpret("Solve[x^2 + y^2 == 3, {x, y}, Integers]").unwrap(),
+      "{}"
+    );
+  }
+
+  // A parametric answer that no enumeration covers is not filtered down
+  // to an empty list.
+  #[test]
+  fn unbounded_nonlinear_integer_solve_stays_unevaluated() {
+    assert_eq!(
+      interpret("Solve[x^2 - y^2 == 0, {x, y}, Integers]").unwrap(),
+      "Solve[x^2 - y^2 == 0, {x, y}, Integers]"
+    );
+  }
+
   // Solve over the integers gives the same lattice as rules, the parametric
   // values under the membership conditions.
   #[test]
@@ -19064,6 +19097,45 @@ mod find_instance {
     assert_eq!(
       interpret("FindInstance[x > 3 && x < 5, x, Integers]").unwrap(),
       "{{x -> 4}}"
+    );
+  }
+
+  #[test]
+  fn integer_sum_of_squares_without_solution() {
+    // A bounded equation with no integer point gives an empty list, so
+    // replacing with it leaves the expression unchanged.
+    assert_eq!(
+      interpret("FindInstance[x^2 + y^2 == 3, {x, y}, Integers]").unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret("FindInstance[x^2 + y^2 == 300, {x, y}, Integers]").unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret("FindInstance[x^2 + y^2 == 5 && x > 2, {x, y}, Integers]")
+        .unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret("-{x, y} /. FindInstance[x^2 + y^2 == 21, {x, y}, Integers]")
+        .unwrap(),
+      "{-x, -y}"
+    );
+  }
+
+  #[test]
+  fn integer_sum_of_squares_instances() {
+    assert_eq!(
+      interpret("FindInstance[x^2 + y^2 == 25, {x, y}, Integers, 3]").unwrap(),
+      "{{x -> -5, y -> 0}, {x -> -4, y -> -3}, {x -> -4, y -> 3}}"
+    );
+    assert_eq!(
+      interpret(
+        "FindInstance[x^2 + 2 y^2 == 9 && x > 0 && y > 0, {x, y}, Integers]"
+      )
+      .unwrap(),
+      "{{x -> 1, y -> 2}}"
     );
   }
 

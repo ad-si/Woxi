@@ -99,6 +99,14 @@ $ wo 'Solve[0 <= x <= 5 && 0 <= y <= 5 && Mod[x + 2 y, 4] == 3, {x, y}, Integers
 {{x -> 1, y -> 1}, {x -> 1, y -> 3}, {x -> 1, y -> 5}, {x -> 3, y -> 0}, {x -> 3, y -> 2}, {x -> 3, y -> 4}, {x -> 5, y -> 1}, {x -> 5, y -> 3}, {x -> 5, y -> 5}}
 ```
 
+A nonlinear equation that bounds every variable has all its integer
+solutions listed:
+
+```scrut
+$ wo 'Solve[x^2 + 2 y^2 == 9, {x, y}, Integers]'
+{{x -> -3, y -> 0}, {x -> -1, y -> -2}, {x -> -1, y -> 2}, {x -> 1, y -> -2}, {x -> 1, y -> 2}, {x -> 3, y -> 0}}
+```
+
 `Modulus -> n` solves over the integers modulo `n`, so the answers are residues
 rather than radicals:
 
