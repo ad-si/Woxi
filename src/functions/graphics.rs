@@ -67062,19 +67062,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         {
           continue;
         }
-        let joins_previous = controls.last().is_some_and(|prev| {
-          row_joined_buttons.iter().any(|(l, a, after)| {
-            *l == label
-              && *a == action
-              && match after {
-                None => matches!(prev, ManipulateControl::Button { .. }),
-                Some(var) => {
-                  !matches!(prev, ManipulateControl::Button { .. })
-                    && prev.name() == var
-                }
-              }
-          })
-        });
+        let joins_previous = button_joins_previous_item(
+          &controls,
+          &row_joined_buttons,
+          &label,
+          &action,
+        );
         controls.push(ManipulateControl::Button {
           label,
           label_runs,
@@ -67168,6 +67161,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         .unwrap_or_else(|_| args[0].clone());
         if let Expr::List(items) = &entries {
           let mut any = false;
+          // `Appearance -> "Vertical"` stacks the buttons one below the
+          // other inside one item of the panel line.
+          let vertical = args[1..].iter().filter_map(option_kv).any(|(k, v)| {
+            k == "Appearance"
+              && matches!(v, Expr::String(s) | Expr::Identifier(s) if s == "Vertical")
+          });
           for item in items {
             let (Expr::Rule {
               pattern,
@@ -67181,14 +67180,30 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
               continue;
             };
             let label_runs = manipulate_label_runs(pattern, false);
+            let label = flatten_label_runs(&label_runs);
+            let action = crate::syntax::expr_to_source_form(replacement);
+            // A `ButtonBar` is one line of buttons (or one stack of them);
+            // its first button joins whatever its `Row` places it after.
+            let joins_previous = if !any {
+              button_joins_previous_item(
+                &controls,
+                &row_joined_buttons,
+                &label,
+                &action,
+              )
+            } else if vertical {
+              column_stacked_controls.push(column_button_key(&label, &action));
+              false
+            } else {
+              true
+            };
             controls.push(ManipulateControl::Button {
-              label: flatten_label_runs(&label_runs),
+              label,
               label_runs,
-              action: crate::syntax::expr_to_source_form(replacement),
+              action,
               enabled: None,
               label_code: dynamic_button_label_code(pattern),
-              // A `ButtonBar` is one line of buttons.
-              joins_previous: any,
+              joins_previous,
               background: extract_button_background(&args[1..]),
               label_svg: button_label_svg(pattern),
             });
@@ -71794,6 +71809,52 @@ fn split_implicit_product(e: &Expr) -> Vec<Expr> {
 /// the named variable.
 type RowJoinedButton = (String, String, Option<String>);
 
+/// Whether the button `(label, action)` about to be added after `controls`
+/// shares a panel line with the item before it, because its `Row` places
+/// it right after that button or control (see `collect_row_joined_buttons`).
+fn button_joins_previous_item(
+  controls: &[ManipulateControl],
+  row_joined_buttons: &[RowJoinedButton],
+  label: &str,
+  action: &str,
+) -> bool {
+  controls.last().is_some_and(|prev| {
+    row_joined_buttons.iter().any(|(l, a, after)| {
+      l == label
+        && a == action
+        && match after {
+          None => matches!(prev, ManipulateControl::Button { .. }),
+          Some(var) => {
+            !matches!(prev, ManipulateControl::Button { .. })
+              && prev.name() == var
+          }
+        }
+    })
+  })
+}
+
+/// The `(label, action)` of the first button of a `ButtonBar[{label :>
+/// action, …}, …]` whose buttons are written out as rules.
+fn first_button_bar_entry(args: &[Expr]) -> Option<(String, String)> {
+  let Some(Expr::List(entries)) = args.first() else {
+    return None;
+  };
+  match entries.first()? {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => Some((
+      flatten_label_runs(&manipulate_label_runs(pattern, false)),
+      crate::syntax::expr_to_source_form(replacement),
+    )),
+    _ => None,
+  }
+}
+
 /// Record the `(label, action)` of each `Button[label, action, …]` that a
 /// `Row[{…}]` places directly after another button or after a
 /// `Control[…]` (a slider with its "new sample" button beside it), so the
@@ -71827,6 +71888,18 @@ fn collect_row_joined_buttons(spec: &Expr, out: &mut Vec<RowJoinedButton>) {
               let label =
                 flatten_label_runs(&manipulate_label_runs(&b[0], false));
               let action = crate::syntax::expr_to_source_form(&b[1]);
+              out.push((label, action, beside));
+            }
+            after = Some(None);
+          }
+          // A `ButtonBar` is a run of buttons: its first one sits beside
+          // the item before it, and the next item beside its last one.
+          Expr::FunctionCall { name, args: b }
+            if name == "ButtonBar" && !b.is_empty() =>
+          {
+            if let Some(beside) = after.take()
+              && let Some((label, action)) = first_button_bar_entry(b)
+            {
               out.push((label, action, beside));
             }
             after = Some(None);
@@ -72199,9 +72272,11 @@ fn joined_line_controls(
         after_control = true;
         caption.clear();
       }
-      // A button is a panel row of its own that the control after it joins.
+      // A button (or a `ButtonBar` of them) is a panel row of its own that
+      // the control after it joins.
       Expr::FunctionCall { name, args: b }
-        if name == "Button" && b.len() >= 2 =>
+        if (name == "Button" && b.len() >= 2)
+          || (name == "ButtonBar" && !b.is_empty()) =>
       {
         after_control = true;
         record_joined_caption(&caption, caption_joins, out);
