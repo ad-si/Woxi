@@ -7312,6 +7312,71 @@ mod fuzz_hard_errors {
   }
 
   #[test]
+  fn reciprocal_radicals_of_a_positive_numeric_sum_merge() {
+    check("1/Sqrt[2 (1 + Sqrt[5])]", "1/Sqrt[2*(1 + Sqrt[5])]", &[]);
+    check(
+      "1/(Sqrt[2] Sqrt[1 + Sqrt[5]])",
+      "1/Sqrt[2*(1 + Sqrt[5])]",
+      &[],
+    );
+    check(
+      "(1 + Sqrt[5])^(-1/2)/Sqrt[3]",
+      "1/Sqrt[3*(1 + Sqrt[5])]",
+      &[],
+    );
+    check(
+      "1/Sqrt[3 (5/8 + Sqrt[5]/8)]",
+      "1/Sqrt[3*(5/8 + Sqrt[5]/8)]",
+      &[],
+    );
+    check(
+      "1/Sqrt[12 (1 + Sqrt[2])]",
+      "1/(2*Sqrt[3*(1 + Sqrt[2])])",
+      &[],
+    );
+  }
+
+  #[test]
+  fn quotients_of_radicals_of_a_positive_numeric_sum_merge() {
+    check("Sqrt[2] (1 + Sqrt[5])^(-1/2)", "Sqrt[2/(1 + Sqrt[5])]", &[]);
+    check("Sqrt[1 + Sqrt[5]]/Sqrt[2]", "Sqrt[(1 + Sqrt[5])/2]", &[]);
+    check(
+      "Sqrt[2/3]/Sqrt[5/8 + Sqrt[5]/8]",
+      "Sqrt[2/(3*(5/8 + Sqrt[5]/8))]",
+      &[],
+    );
+    // A radicand of only reciprocal sums is a reciprocal radical.
+    check("Sqrt[1/(3 (1 + Sqrt[5]))]", "1/Sqrt[3*(1 + Sqrt[5])]", &[]);
+    check("Sqrt[4/(3 (1 + Sqrt[5]))]", "2/Sqrt[3*(1 + Sqrt[5])]", &[]);
+    check(
+      "Sqrt[2] Sqrt[2/(3 (1 + Sqrt[5]))]",
+      "2/Sqrt[3*(1 + Sqrt[5])]",
+      &[],
+    );
+    // Symbolic radicands stay apart.
+    check("Sqrt[2]/Sqrt[1 + x]", "Sqrt[2]/Sqrt[1 + x]", &[]);
+    // A quotient of sums without a rational factor stays put (no loop).
+    check(
+      "Sqrt[(5 + Sqrt[5])/(5 - Sqrt[5])]/2",
+      "Sqrt[(5 + Sqrt[5])/(5 - Sqrt[5])]/2",
+      &[],
+    );
+  }
+
+  #[test]
+  fn radii_of_nested_circumscribed_polygons() {
+    // Each radius is the previous one over Cos[Pi/(n + 1)].
+    check(
+      "r[1] = 1; r[n_] := r[n] = r[n - 1]/Cos[Pi/(n + 1)]; \
+       {r[9], r[11]}",
+      "{(16*Sqrt[2/(3*(5/8 + Sqrt[5]/8))]*Sec[Pi/9]*Sec[Pi/8]*Sec[Pi/7])/\
+(1 + Sqrt[5]), (64*Sec[Pi/11]*Sec[Pi/9]*Sec[Pi/8]*Sec[Pi/7])/\
+((1 + Sqrt[3])*Sqrt[3*(5/8 + Sqrt[5]/8)]*(1 + Sqrt[5]))}",
+      &[],
+    );
+  }
+
+  #[test]
   fn radicals_of_numeric_sums_merge_without_looping() {
     check(
       "Sqrt[1 + Sqrt[5]]*Sqrt[3 + Sqrt[2]]",
