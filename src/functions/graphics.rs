@@ -8688,16 +8688,18 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
         to_unicode_script_digits(&parts.exponent.unwrap_or(0).to_string(), true)
       )
     }
-    // `ScientificForm`/`EngineeringForm` typeset as `mantissa×10ⁿ` on one
-    // line, with the exponent as a superscript — not the two-line OutputForm
-    // box `ToString` gives, which would split a label across two rows.
+    // `ScientificForm`/`EngineeringForm` typeset as `mantissa × 10ⁿ` on one
+    // line (spaced like a `NumberForm` in scientific notation, so a styled
+    // `Row` around one lines up with its label runs), with the exponent as a
+    // superscript — not the two-line OutputForm box `ToString` gives, which
+    // would split a label across two rows.
     Expr::FunctionCall { name, args }
       if matches!(name.as_str(), "ScientificForm" | "EngineeringForm")
         && !args.is_empty() =>
     {
       match exponent_form_display_parts(name, args) {
         Some((mantissa, Some(exp))) => {
-          format!("{mantissa}×10{}", to_unicode_script_digits(&exp, true))
+          format!("{mantissa} × 10{}", to_unicode_script_digits(&exp, true))
         }
         Some((mantissa, None)) => mantissa,
         None => graphics_text_content(&args[0]),
@@ -31292,7 +31294,7 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
         "ScientificForm" | "EngineeringForm" if !args.is_empty() => {
           match exponent_form_display_parts(name, args) {
             Some((mantissa, Some(exp))) => format!(
-              "{}×10<tspan baseline-shift=\"super\" font-size=\"70%\">{}</tspan>",
+              "{} × 10<tspan baseline-shift=\"super\" font-size=\"70%\">{}</tspan>",
               svg_escape(&mantissa),
               exp
             ),
@@ -32508,8 +32510,8 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
       "ScientificForm" | "EngineeringForm" if !args.is_empty() => {
         match exponent_form_display_parts(name, args) {
           Some((mantissa, Some(exp))) => {
-            // mantissa + "×10" (3) + exponent as a 70%-width superscript
-            mantissa.len() as f64 + 3.0 + exp.len() as f64 * 0.7
+            // mantissa + " × 10" (5) + exponent as a 70%-width superscript
+            mantissa.len() as f64 + 5.0 + exp.len() as f64 * 0.7
           }
           Some((mantissa, None)) => mantissa.len() as f64,
           None => estimate_display_width(&args[0]),

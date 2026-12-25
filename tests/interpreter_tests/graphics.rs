@@ -7581,7 +7581,7 @@ mod graphics {
       );
       assert!(
         svg.contains(
-          "V<tspan baseline-shift=\"sub\" font-size=\"90%\">in</tspan> == 2.\u{00d7}10\u{00b3}</text>"
+          "V<tspan baseline-shift=\"sub\" font-size=\"90%\">in</tspan> == 2. \u{00d7} 10\u{00b3}</text>"
         ),
         "{svg}"
       );
@@ -79913,7 +79913,7 @@ mod list_plot_markers_and_epilog {
       ("Row[{x, \" = \", NumberForm[3.14159, {4, 2}]}]", "x = 3.14"),
       ("Text[NumberForm[2.6521, {5, 2}]]", "2.65"),
       ("PaddedForm[7.5, {4, 2}]", "7.50"),
-      ("ScientificForm[123456.]", "1.23456×10⁵"),
+      ("ScientificForm[123456.]", "1.23456 × 10⁵"),
     ] {
       let svg = export_svg(&format!(
         "ListPlot[{{{{0, 1.}}}}, PlotMarkers -> {marker}]"
@@ -81935,7 +81935,7 @@ mod grid_text_in_graphics {
     .unwrap();
     assert!(svg.contains("3.54"), "{svg}");
     assert!(!svg.contains("NumberForm"), "{svg}");
-    assert!(svg.contains("3.62×10²"), "{svg}");
+    assert!(svg.contains("3.62 × 10²"), "{svg}");
     assert!(!svg.contains("<tspan"), "{svg}");
   }
 
@@ -104562,5 +104562,72 @@ mod tables_inside_brackets_and_stirling_numbers {
     );
     let texts = drawn_texts(&svg);
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
+  }
+}
+
+mod scientific_form_labels {
+  use super::*;
+
+  /// The text drawn by the `<text>` elements of an SVG, in order.
+  fn drawn_texts(svg: &str) -> Vec<String> {
+    svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| {
+        let body = t.split_once('>')?.1;
+        Some(body.split("</text>").next()?.to_string())
+      })
+      .collect()
+  }
+
+  // A `ScientificForm` label is spaced like a `NumberForm` in scientific
+  // notation, `5.43 × 10⁴`, as the front end typesets the `×`.
+  #[test]
+  fn spaced_like_number_form() {
+    let texts = drawn_texts(&export_svg(
+      "Graphics[{Text[ScientificForm[54323.1, 3], {0, 0}], \
+       Text[NumberForm[54323.1, 3, ExponentFunction -> (# &)], {0, 1}]}]",
+    ));
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert_eq!(texts[0], "5.43 × 10⁴");
+    assert_eq!(texts[0], texts[1]);
+    let texts = drawn_texts(&export_svg(
+      "Graphics[Text[EngineeringForm[0.00012, 3], {0, 0}]]",
+    ));
+    assert_eq!(texts, vec!["120. × 10⁻⁶".to_string()]);
+  }
+
+  // A `Row` with an italic part beside a `ScientificForm` keeps the
+  // italic. Regression: the label's styled runs spelled the number
+  // `5.43 × 10⁴` but its text `5.43×10⁴`, so the runs did not line up and
+  // the whole label fell back to upright text.
+  #[test]
+  fn italic_part_beside_scientific_form() {
+    let svg = export_svg(
+      r#"Graphics[Text[Row[{"force ", Style["F", Italic], " = ", ScientificForm[54323.1, 3], " N"}], {0, 0}]]"#,
+    );
+    assert_eq!(
+      drawn_texts(&svg),
+      vec![
+        "force <tspan font-style=\"italic\">F</tspan> = 5.43 × 10⁴ N"
+          .to_string()
+      ],
+      "{svg}"
+    );
+  }
+
+  // A `Graphics3D` label is set as markup, with the exponent as a raised
+  // `tspan` — spaced the same way.
+  #[test]
+  fn graphics3d_label_raises_the_exponent() {
+    let svg = export_svg(
+      r#"Graphics3D[{Text[Style[Row[{Style["F", Italic], " = ", ScientificForm[-0.05, 3]}], 18], {0, 0, 0}]}, Boxed -> False]"#,
+    );
+    assert!(
+      svg.contains(
+        "-5. × 10<tspan baseline-shift=\"super\" font-size=\"70%\">-2</tspan>"
+      ),
+      "{svg}"
+    );
   }
 }

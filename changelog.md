@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `ScientificForm` and `EngineeringForm` labels in graphics are spaced like
+    a `NumberForm` in scientific notation (`5.43 × 10⁴`), and a `Row` label
+    with an italic part beside one no longer loses its styling.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)

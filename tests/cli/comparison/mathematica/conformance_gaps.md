@@ -13029,6 +13029,14 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   `x` rather than a separate `_` below it.
 - `BarLegend` labels use an ASCII hyphen-minus (`-10`) where wolframscript
   draws a minus sign (`−10`). Continuous bars now use SVG gradients.
+- More generally, a negative number in a graphics label (`Text[Row[{-25,
+  " kPa"}]]`, a `ScientificForm[-54323.1, 3]` mantissa, a negative exponent,
+  `NumberForm`, grid cells, tick labels) is drawn with an ASCII hyphen-minus,
+  while the front end typesets it with a minus sign (`−25 kPa`, seen in the
+  LinearMomentumBalanceInAerodynamicThrust Demonstration snapshot). Only an
+  integer of five or more digits already gets `−` (`group_digits_svg`).
+  Switching needs every number-label path at once (plain label text, label
+  runs, markup, ticks, legends, gauges), or labels and ticks disagree.
 
 ## Plot styling and labeling options (graphics comparison sweep, 2026-11)
 
