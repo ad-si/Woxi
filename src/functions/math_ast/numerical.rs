@@ -5416,8 +5416,38 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let xmin_n = try_eval_to_f64(&range[0]).unwrap();
   let xmax_n = try_eval_to_f64(&range[1]).unwrap();
-  if (xmax_n - xmin_n).abs() < f64::EPSILON {
-    return unevaluated();
+  // The span is compared relative to the bounds, so a tiny range such as
+  // `{0, 10^-20}` still rescales; an exact span is empty only when it is 0.
+  let span = crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+    range[1].clone(),
+    neg(range[0].clone()),
+  ]))?;
+  let empty_range = match &span {
+    Expr::Integer(n) => *n == 0,
+    Expr::BigInteger(_) => false,
+    Expr::FunctionCall { name, .. } if name == "Rational" => false,
+    _ => {
+      (xmax_n - xmin_n).abs() <= f64::EPSILON * xmin_n.abs().max(xmax_n.abs())
+    }
+  };
+  if empty_range {
+    // A value sitting on an empty range maps to the lower end of the target,
+    // like the equal elements of `Rescale[{2, 2}]`; inexact input gives an
+    // inexact result.
+    if try_eval_to_f64(&args[0]) != Some(xmin_n) {
+      return unevaluated();
+    }
+    let inexact = [&args[0], &range[0], &range[1]]
+      .iter()
+      .any(|e| matches!(e, Expr::Real(_)));
+    return if inexact {
+      crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+        ymin.clone(),
+        Expr::Real(0.0),
+      ]))
+    } else {
+      Ok(ymin.clone())
+    };
   }
   // A value that is not a number literal (a symbol, a sum, a constant like
   // Pi) gets the line form, which distributes the offset the way

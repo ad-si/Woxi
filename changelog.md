@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Show` ends each curve at the range of the plot it comes from, so poles
+    stay cut when shown with a taller plot. `Rescale[a, {a, a}]` gives the
+    lower end of the target range, and tiny ranges rescale. (#4342)
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)

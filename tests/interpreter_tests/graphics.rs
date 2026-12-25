@@ -4456,6 +4456,57 @@ mod graphics {
       assert!(pole < 100.0, "{pole}");
     }
 
+    /// The drawn height of the curves of color `stroke` in `svg`.
+    fn curve_height(svg: &str, stroke: &str) -> f64 {
+      let (lo, hi) = svg
+        .split("<polyline ")
+        .skip(1)
+        .filter(|tag| tag.contains(&format!("stroke=\"{stroke}\"")))
+        .filter_map(|tag| tag.split("points=\"").nth(1)?.split('"').next())
+        .flat_map(str::split_whitespace)
+        .filter_map(|p| p.split_once(',')?.1.parse::<f64>().ok())
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), y| {
+          (lo.min(y), hi.max(y))
+        });
+      hi - lo
+    }
+
+    /// Plots shown together each end their curves at their own range: poles
+    /// stay cut at the automatic range of their plot although a curve shown
+    /// with them, and the range `Show` pins, reach further.
+    #[test]
+    fn show_cuts_each_plots_curve_at_its_own_range() {
+      let ratio = |options: &str| {
+        let svg = export_svg(&format!(
+          "Show[Plot[Cot[x], {{x, 1, 8}}, PlotRange -> {{-5, 5}}, \
+           PlotStyle -> RGBColor[1, 0, 0]], \
+           Plot[4 x - 18, {{x, 1, 8}}, PlotRange -> {{-10, 10}}, \
+           PlotStyle -> RGBColor[0, 0, 1]]{options}]"
+        ));
+        curve_height(&svg, "#FF0000") / curve_height(&svg, "#0000FF")
+      };
+      let pinned = ratio(", PlotRange -> {-10, 10}");
+      assert!((pinned - 0.5).abs() < 0.01, "{pinned}");
+      let padded = ratio(", PlotRange -> {-10, 10}, PlotRangePadding -> 1");
+      assert!((padded - 0.5).abs() < 0.01, "{padded}");
+      // Within the first plot's range both curves span it.
+      let first = ratio("");
+      assert!((0.9..=1.01).contains(&first), "{first}");
+    }
+
+    /// A curve whose own range lies outside the range shown is not drawn.
+    #[test]
+    fn show_drops_a_curve_cut_outside_the_shown_range() {
+      let svg = export_svg(
+        "Show[Plot[9 x, {x, 0, 1}, PlotRange -> {0, 1}, \
+         PlotStyle -> RGBColor[1, 0, 0]], \
+         Plot[9 x, {x, 0, 1}, PlotStyle -> RGBColor[0, 0, 1]], \
+         PlotRange -> {5, 8}]",
+      );
+      assert!(curve_height(&svg, "#0000FF") > 0.0);
+      assert!(!curve_height(&svg, "#FF0000").is_finite());
+    }
+
     /// `GridLines -> Automatic` on a log plot shown with other graphics
     /// draws its horizontal lines at the log ticks.
     #[test]
