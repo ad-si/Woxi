@@ -33,6 +33,7 @@ mod distributions;
 mod elementary;
 mod elliptic;
 mod elliptic_bigfloat;
+mod exact_expectation;
 pub(crate) mod extended_distributions;
 mod find_distribution_parameters;
 pub(crate) mod gamma;

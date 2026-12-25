@@ -1096,6 +1096,65 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Closed forms where the density over the survival function simplifies.
+  let on = |value: Expr, condition: &str, border: Expr| {
+    eval(&piecewise(
+      vec![(value, call(condition, vec![x.clone(), border]))],
+      int(0),
+    ))
+  };
+  match (dist_name, dargs) {
+    ("WeibullDistribution", [a, b, rest @ ..]) if rest.len() < 2 => {
+      let start = rest.first().cloned().unwrap_or(int(0));
+      let scaled = div2(minus2(x.clone(), start.clone()), b.clone());
+      let value = div2(
+        times2(a.clone(), pow2(scaled, minus2(a.clone(), int(1)))),
+        b.clone(),
+      );
+      return on(value, "Greater", start);
+    }
+    ("RayleighDistribution", [s]) => {
+      return on(div2(x.clone(), pow2(s.clone(), int(2))), "Greater", int(0));
+    }
+    ("GompertzMakehamDistribution", [a, b]) => {
+      let growth = pow2(id_expr("E"), times2(a.clone(), x.clone()));
+      return on(
+        times(vec![a.clone(), b.clone(), growth]),
+        "GreaterEqual",
+        int(0),
+      );
+    }
+    ("GeometricDistribution", [p]) => {
+      return on(p.clone(), "GreaterEqual", int(0));
+    }
+    ("GumbelDistribution", [a, b]) => {
+      let phase = div2(minus2(x.clone(), a.clone()), b.clone());
+      return eval(&div2(pow2(id_expr("E"), phase), b.clone()));
+    }
+    ("NormalDistribution", [m, s]) => {
+      let shifted = eval(&minus2(x.clone(), m.clone()))?;
+      let root = |e: Expr| call1("Sqrt", e);
+      let bell = pow2(
+        id_expr("E"),
+        div2(
+          pow2(shifted.clone(), int(2)),
+          times2(int(2), pow2(s.clone(), int(2))),
+        ),
+      );
+      let tail = call1("Erfc", div2(shifted, times2(root(int(2)), s.clone())));
+      return eval(&div2(
+        root(div2(int(2), pi())),
+        times(vec![bell, s.clone(), tail]),
+      ));
+    }
+    ("LogisticDistribution", [m, b]) => {
+      let phase = div2(minus2(m.clone(), x.clone()), b.clone());
+      let one = plus2(int(1), pow2(id_expr("E"), phase));
+      return eval(&div2(int(1), times2(b.clone(), one)));
+    }
+    _ => {}
+  }
+
   if !matches!(
     dist_name,
     "ExponentialDistribution"
@@ -1788,7 +1847,7 @@ pub fn inverse_survival_closed_form(
 
 /// The integer support `(min, max)` of a discrete distribution; `max` is `None`
 /// for unbounded support.
-fn discrete_support(
+pub(super) fn discrete_support(
   dist_name: &str,
   dargs: &[Expr],
 ) -> Option<(i128, Option<i128>)> {
@@ -4998,7 +5057,12 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some((mean, variance)) = &mean_variance {
     // Check if expr is just the variable (E[x] = mean)
     if matches!(expr, Expr::Identifier(n) if *n == var_name) {
-      return eval(mean);
+      let mean = eval(mean)?;
+      return if matches!(&mean, Expr::Identifier(n) if n == "Indeterminate") {
+        unevaluated()
+      } else {
+        Ok(mean)
+      };
     }
 
     // Check if expr is x^2 (E[x^2] = Var + Mean^2)
@@ -5015,8 +5079,18 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         return Ok(raw);
       }
-      let result = plus2(variance.clone(), pow2(mean.clone(), int(2)));
-      return eval(&result);
+      // A mean that exists only for some parameters is zero there.
+      let result = if dist_name == "StudentTDistribution" && dargs.len() == 1 {
+        variance.clone()
+      } else {
+        plus2(variance.clone(), pow2(mean.clone(), int(2)))
+      };
+      let result = eval(&result)?;
+      return if matches!(&result, Expr::Identifier(n) if n == "Indeterminate") {
+        unevaluated()
+      } else {
+        Ok(result)
+      };
     }
 
     // Check for linear expressions: a*x + b
@@ -5024,24 +5098,6 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // E[a*x + b] = a*E[x] + b
       let result = plus2(times2(a, mean.clone()), b);
       return eval(&result);
-    }
-
-    // MGF identity: E[c · Exp[t·x]] = c · MGF_X(t). Recognized for normal
-    // distributions where MGF(t) = exp(μ t + σ² t²/2), giving exact
-    // symbolic results like `3 Sqrt[E]` instead of numerical surrogates.
-    if dist_name == "NormalDistribution"
-      && let Some((c, t)) = extract_mgf_pattern(expr, &var_name)
-    {
-      let mu = mean.clone();
-      let sigma_sq = variance.clone();
-      // exponent = μ t + σ² t² / 2
-      let mu_t = times2(mu, t.clone());
-      let half = call("Rational", vec![int(1), int(2)]);
-      let sigma_sq_t_sq_half =
-        times2(times2(sigma_sq.clone(), pow2(t.clone(), int(2))), half);
-      let exponent = plus2(mu_t, sigma_sq_t_sq_half);
-      let mgf = pow2(id_expr("E"), exponent);
-      return eval(&times2(c, mgf));
     }
   }
 
@@ -5079,14 +5135,36 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // before falling back to quadrature, so e.g.
   // Expectation[Sin[x], x ∈ UniformDistribution[{0, Pi}]] = 2/Pi rather than a
   // numerical surrogate.
+  let expanded = eval(&call1("Expand", expr.clone()))?;
+  if !crate::evaluator::pattern_matching::expr_equal(&expanded, expr)
+    && let Some(result) =
+      polynomial_expectation(&expanded, &var_name, dist_name, dargs)
+  {
+    return eval(&call1("Factor", result));
+  }
+  if !super::exact_expectation::is_numeric(dargs)
+    && let Some(result) = super::exact_expectation::exact_expectation(
+      expr, &var_name, dist_name, dargs,
+    )
+  {
+    return Ok(result);
+  }
   if let Some(result) =
     try_symbolic_expectation(expr, &var_name, dist_name, dargs)
   {
     return Ok(result);
   }
 
-  // For more complex expressions, use numerical integration
-  Ok(expectation_numerical(expr, &var_name, dist_name, dargs))
+  if let Some(result) = super::exact_expectation::exact_expectation(
+    expr, &var_name, dist_name, dargs,
+  ) {
+    return Ok(result);
+  }
+  // Only machine numbers call for quadrature.
+  if contains_inexact_real(expr) || dargs.iter().any(contains_inexact_real) {
+    return Ok(expectation_numerical(expr, &var_name, dist_name, dargs));
+  }
+  unevaluated()
 }
 
 /// Attempt an exact expectation via symbolic definite integration of
@@ -5117,55 +5195,16 @@ fn try_symbolic_expectation(
   if expr_contains_head(&result, "Integrate") {
     return None;
   }
+  // The value for general exponents.
+  if let Expr::FunctionCall { name, args } = &result
+    && name == "ConditionalExpression"
+  {
+    return args.first().cloned();
+  }
   Some(result)
 }
 
 use crate::functions::math_ast::expr_contains_head;
-
-/// Match expressions of the form `c · Exp[t·x]` (with `c`, `t`
-/// constant w.r.t. `x`) and return `(c, t)`. Handles bare `Exp[x]`
-/// (c = 1, t = 1) and `Exp[x]^k` shapes too via the parser's standard
-/// `E^…` rewrites.
-fn extract_mgf_pattern(expr: &Expr, var: &str) -> Option<(Expr, Expr)> {
-  // Strip a leading constant multiplier: extract `c` and remainder.
-  let (c, rest) = strip_constant_multiplier(expr, var);
-  // `rest` should now be `Exp[t · x]` (i.e. `Power[E, t·x]`).
-  let exponent = match &rest {
-    Expr::FunctionCall { name, args } if name == "Exp" && args.len() == 1 => {
-      args[0].clone()
-    }
-    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
-      let base_is_e =
-        matches!(&args[0], Expr::Identifier(n) | Expr::Constant(n) if n == "E");
-      if !base_is_e {
-        return None;
-      }
-      args[1].clone()
-    }
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      left,
-      right,
-    } => {
-      let base_is_e = matches!(left.as_ref(), Expr::Identifier(n) | Expr::Constant(n) if n == "E");
-      if !base_is_e {
-        return None;
-      }
-      *right.clone()
-    }
-    _ => return None,
-  };
-  // exponent must be linear in `var`: a·var + b with b independent of var.
-  let (a, b) = extract_linear(&exponent, var)?;
-  // We only handle the homogeneous case b = 0; otherwise the factor
-  // exp(b) would multiply through and that's better folded into `c`.
-  let b_is_zero = matches!(&b, Expr::Integer(0))
-    || matches!(&b, Expr::Real(v) if v.abs() < 1e-300);
-  if !b_is_zero {
-    return None;
-  }
-  Some((c, a))
-}
 
 /// Split `expr` into `(c, rest)` where `c` is constant w.r.t. `var`.
 /// Pulls out a single Times-factor or returns `(1, expr)`.
@@ -5545,6 +5584,19 @@ pub fn probability_family_arguments(head: &str, args: &[Expr]) -> Option<Expr> {
 pub fn n_expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let exp = expectation_ast(args)?;
   if matches!(&exp, Expr::FunctionCall { name, .. } if name == "Expectation") {
+    if let [expr, Expr::FunctionCall { name, args: spec }] = args
+      && name == "Distributed"
+      && let [
+        Expr::Identifier(var),
+        Expr::FunctionCall { name, args: params },
+      ] = spec.as_slice()
+      && super::exact_expectation::is_numeric(params)
+    {
+      let value = expectation_numerical(expr, var, name, params);
+      if !expr_contains_head(&value, "Expectation") {
+        return Ok(value);
+      }
+    }
     return Ok(unevaluated("NExpectation", args));
   }
   eval(&call1("N", exp))
@@ -7362,7 +7414,7 @@ fn is_power_of_var(expr: &Expr, var: &str, n: i128) -> bool {
 
 /// Try to extract a linear expression a*x + b from expr.
 /// Returns Some((a, b)) if expr is linear in var.
-fn extract_linear(expr: &Expr, var: &str) -> Option<(Expr, Expr)> {
+pub(super) fn extract_linear(expr: &Expr, var: &str) -> Option<(Expr, Expr)> {
   match expr {
     // Pure variable: x → (1, 0)
     Expr::Identifier(n) if n == var => Some((int(1), int(0))),

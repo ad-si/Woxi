@@ -16130,3 +16130,20 @@ write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
   wolframscript's order 2 has the wrong sign, Woxi gives the leading term.
 - `NumberExpand` of a real is implemented for base 10 at machine precision;
   for `0.0012` wolframscript shows rounding artifacts (`9/100000, …`).
+
+## Exact `Expectation` and `HazardFunction`
+
+- `Expectation[Exp[x], x \[Distributed] ExponentialDistribution[1]]` diverges.
+  wolframscript reports `0`, and `-1` for `Exp[2 x]` (the continued
+  moment-generating function); Woxi leaves the first unevaluated.
+- `Expectation[1/x, …]` over `GammaDistribution[a, b]` and
+  `BetaDistribution[a, b]` stays unevaluated in wolframscript, Woxi gives the
+  value for `a > 1`.
+- Still unevaluated: `1/(x + 1)` and `x (x - 1)` over
+  `BinomialDistribution[n, p]`, `Mod[x, 2]` over `PoissonDistribution[m]`,
+  `1/(1 + x^2)` over `CauchyDistribution[0, 1]`, and `HazardFunction` of
+  Maxwell, Laplace, uniform, Gamma and log-normal distributions.
+- Exact expectations that cannot be found stay unevaluated; `NExpectation`
+  integrates numerically and differs in the last digits.
+- `HistogramList` picks other automatic bins for some small lists
+  (`{1, 2, 2, 3, 5}` gives width 2 in wolframscript, `{1, 2, 3}` width 1).

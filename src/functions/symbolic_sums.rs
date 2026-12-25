@@ -65,7 +65,7 @@ fn is_infinite(e: &Expr) -> bool {
 }
 
 /// The base and exponent of a power, a quotient `1/b` included.
-pub(super) fn as_power(e: &Expr) -> Option<(Expr, Expr)> {
+pub(crate) fn as_power(e: &Expr) -> Option<(Expr, Expr)> {
   match e {
     Expr::BinaryOp {
       op: BinaryOperator::Power,
