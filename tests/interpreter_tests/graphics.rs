@@ -90512,6 +90512,35 @@ mod plot_content_regressions {
     );
   }
 
+  /// A conditional reached through a pure function is broken at its jumps
+  /// too: a symbol holding a `Function` (as a popup control's variable
+  /// does when its choices are functions), a `Function` applied in place,
+  /// or a slot function. A symbol holding a continuous built-in stays in
+  /// one piece.
+  #[test]
+  fn conditional_jumps_behind_pure_functions_are_excluded() {
+    let pieces = |code: &str| {
+      clear_state();
+      export_svg(code)
+        .lines()
+        .filter(|l| l.starts_with("<polyline") && l.contains("#3D99CC"))
+        .count()
+    };
+    assert_eq!(
+      pieces(
+        "h = Function[u, Piecewise[{{u^2, u <= 0}, {u^2 + 1, u > 0}}]]; \
+         Plot[h[s], {s, -1, 1}]"
+      ),
+      2
+    );
+    assert_eq!(
+      pieces("Plot[Function[u, If[u < 1/2, u, 2 + u]][s], {s, -1, 1}]"),
+      2
+    );
+    assert_eq!(pieces("Plot[(If[# < 0, 1, 3] &)[s], {s, -1, 1}]"), 2);
+    assert_eq!(pieces("h = Abs; Plot[h[s], {s, -1, 1}]"), 1);
+  }
+
   /// A user function whose symbolic value still depends on an unbound
   /// symbol (a `Block` local left in a held `If` branch) is not analyzed
   /// for jumps: Wolfram draws its curve joined across them.

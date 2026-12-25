@@ -1668,11 +1668,28 @@ fn has_automatic_exclusions(body: &Expr, var: &str) -> bool {
     }
     crate::syntax::expr_children(e).into_iter().any(conditional)
   }
+  // A call of a defined function (`f[x_] := …`), of a symbol holding a
+  // value such as a pure function (`f = Function[x, …]`, or a control
+  // variable of a `Manipulate` whose choices are functions), or of a pure
+  // function written in place.
   fn calls_user_function(e: &Expr) -> bool {
-    if let Expr::FunctionCall { name, .. } = e
-      && crate::FUNC_DEFS.with(|m| m.borrow().contains_key(name))
-    {
-      return true;
+    match e {
+      Expr::FunctionCall { name, .. }
+        if crate::FUNC_DEFS.with(|m| m.borrow().contains_key(name))
+          || crate::ENV.with(|env| env.borrow().contains_key(name)) =>
+      {
+        return true;
+      }
+      Expr::CurriedCall { func, .. }
+        if matches!(
+          func.as_ref(),
+          Expr::Function { .. } | Expr::NamedFunction { .. }
+        ) || matches!(func.as_ref(), Expr::FunctionCall { name, .. }
+          if name == "Function") =>
+      {
+        return true;
+      }
+      _ => {}
     }
     crate::syntax::expr_children(e)
       .into_iter()
