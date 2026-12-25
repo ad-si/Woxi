@@ -12464,6 +12464,69 @@ mod nsolve {
     );
   }
 
+  // Taking a numeric factor off an equation `c x == 0` inverts nothing, so a
+  // linear system stays silent; taking off an exponential does not.
+  #[test]
+  fn linear_system_with_radical_coefficients_reports_no_ifun() {
+    assert_eq!(
+      interpret("Solve[{5 x/Sqrt[7] == 0, x + y == 1}, {x, y}]; $MessageList")
+        .unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret(
+        "Solve[{0 == 5 c/Sqrt[7 - Sqrt[5]], \
+         Sqrt[(5 + Sqrt[5])/(5 - Sqrt[5])] b + a == 1, a - b == c}, \
+         {a, b, c}]; $MessageList"
+      )
+      .unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret(
+        "Solve[{x E^(-x^2 - y^2) == 0, y E^(-x^2 - y^2) == 0}, {x, y}]; \
+         $MessageList"
+      )
+      .unwrap(),
+      "{HoldForm[MessageName[Solve, ifun]]}"
+    );
+  }
+
+  // Bringing a sum of nested radicals over a common denominator leaves
+  // quotients and negated factors among its terms; their content was taken
+  // out of the sum but also left in the term, which changed its value.
+  #[test]
+  fn simplify_keeps_the_value_of_nested_radical_sums() {
+    assert_eq!(
+      interpret(
+        "c = Sqrt[(5/8 + 11/(8 Sqrt[5])) (1 + 2/Sqrt[5])]; \
+         e = c/4 - Sqrt[1 + 2/Sqrt[5]] c/8 + c x/4; \
+         Table[Abs[N[(Simplify[e] - e) /. x -> k]] < 10^-10, {k, 3}]"
+      )
+      .unwrap(),
+      "{True, True, True}"
+    );
+  }
+
+  // The rotation taking three corners of one face of a dodecahedron to those
+  // of another, solved for exactly, is orthogonal.
+  #[test]
+  fn solve_exact_rotation_between_polyhedron_faces() {
+    assert_eq!(
+      interpret(
+        "v = PolyhedronData[\"Dodecahedron\", \"VertexCoordinates\"]; \
+         f = PolyhedronData[\"Dodecahedron\", \"FaceIndices\"]; \
+         p = v[[f[[1]]]]; q = RotateRight[v[[f[[2]]]]]; \
+         m = Array[r, {3, 3}]; \
+         s = N[m /. First[Solve[Table[p[[k]] == m . q[[k]], {k, 3}], \
+           Flatten[m]]]]; \
+         Max[Abs[Transpose[s] . s - IdentityMatrix[3]]] < 10^-10"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   // An InterpolatingFunction is inverted: the first root in its domain,
   // with NSolve::ifun.
   #[test]

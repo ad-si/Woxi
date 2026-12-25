@@ -3079,7 +3079,11 @@ fn factor_terms_wrt_var(expr: &Expr, var: &str) -> Expr {
   factor_terms_numeric(expr, &terms)
 }
 
-/// Extract non-numeric factors from a term (strip numeric coefficient including Rational).
+/// The factors of a term left once its coefficient, as
+/// `extract_rational_coeff` reads it, is divided out. The two have to split
+/// the term exactly: a number or sign counted in the coefficient and kept
+/// here as well (in a quotient, or a negation nested in a product) changes
+/// the value of the term that is rebuilt from both.
 fn extract_non_numeric_factors(term: &Expr) -> Vec<Expr> {
   match term {
     Expr::Integer(_) | Expr::Real(_) => vec![],
@@ -3093,27 +3097,31 @@ fn extract_non_numeric_factors(term: &Expr) -> Vec<Expr> {
       operand,
     } => extract_non_numeric_factors(operand),
     Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      ..
+      op: BinaryOperator::Divide,
+      left,
+      right,
     } => {
-      let factors = collect_multiplicative_factors(term);
-      factors
+      let num = extract_non_numeric_factors(left);
+      let den = extract_non_numeric_factors(right);
+      if den.is_empty() {
+        return num;
+      }
+      vec![div2(build_product(num), build_product(den))]
+    }
+    _ if matches!(
+      term,
+      Expr::BinaryOp {
+        op: BinaryOperator::Times,
+        ..
+      }
+    ) || matches!(term, Expr::FunctionCall { name, .. } if name == "Times") =>
+    {
+      collect_multiplicative_factors(term)
         .into_iter()
         .filter(|f| {
           !matches!(f, Expr::Integer(_) | Expr::Real(_))
             && !matches!(f, Expr::FunctionCall { name, args } if name == "Rational" && args.len() == 2)
-            && !matches!(f, Expr::UnaryOp { op: UnaryOperator::Minus, operand } if matches!(operand.as_ref(), Expr::Integer(_) | Expr::Real(_)))
         })
-        .collect()
-    }
-    Expr::FunctionCall { name, args } if name == "Times" => {
-      args
-        .iter()
-        .filter(|f| {
-          !matches!(f, Expr::Integer(_) | Expr::Real(_))
-            && !matches!(f, Expr::FunctionCall { name, args } if name == "Rational" && args.len() == 2)
-        })
-        .cloned()
         .collect()
     }
     _ => vec![term.clone()],
@@ -6096,5 +6104,38 @@ mod tests {
       assert_eq!(integer_divisors(n), expected, "first call for {n}");
       assert_eq!(integer_divisors(n), expected, "second call for {n}");
     }
+  }
+}
+
+#[cfg(test)]
+mod term_content_tests {
+  use super::*;
+
+  fn content_and_rest(term: &Expr) -> ((i128, i128), String) {
+    (
+      extract_rational_coeff(term).unwrap(),
+      expr_to_string(&build_product(extract_non_numeric_factors(term))),
+    )
+  }
+
+  // The coefficient read off a term and the factors kept beside it multiply
+  // back to the term, in whatever shape it is written.
+  #[test]
+  fn coefficient_and_remaining_factors_split_a_term_exactly() {
+    let (x, y) = (id_expr("x"), id_expr("y"));
+    let int = Expr::Integer;
+    let split = |c: (i128, i128), rest: &str| (c, rest.to_string());
+    // (-x*y)/(10*z): the content -1/10 is gone from the rest.
+    let quotient = div2(
+      times2(neg1(x.clone()), y.clone()),
+      times2(int(10), id_expr("z")),
+    );
+    assert_eq!(content_and_rest(&quotient), split((-1, 10), "(x*y)/z"));
+    // A numeric denominator is content as a whole.
+    let numeric = div2(times2(int(6), x.clone()), int(5));
+    assert_eq!(content_and_rest(&numeric), split((6, 5), "x"));
+    // The sign of a negated factor in a product is counted once.
+    let negated = times(vec![int(3), neg1(x), y]);
+    assert_eq!(content_and_rest(&negated), split((-3, 1), "x*y"));
   }
 }

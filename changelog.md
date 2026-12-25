@@ -302,6 +302,11 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- `Simplify`, and with it `Solve` of linear systems, keeps the value of sums
+    of nested radicals: the numeric content of a quotient or negated factor
+    was taken out of the sum but also left in its term.
+- `Solve` of a linear system with an equation such as `5 x/Sqrt[7] == 0` no
+    longer reports `Solve::ifun`.
 
 # 2026-12-07 - 0.5.0
 
