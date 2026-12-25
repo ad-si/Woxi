@@ -78736,6 +78736,19 @@ fn inline_box_label_runs(s: &str, italic: bool) -> Option<Vec<LabelRun>> {
       });
       continue;
     }
+    // An invisible space joins the glyphs around it into one word
+    // (`\(d\[InvisibleSpace]y\)` reads `dy`): read back as source it
+    // would turn into the product `d*y`, so the box is drawn as the display
+    // text it typesets to.
+    if seg.text.contains('\u{F360}') || seg.text.contains("\\[InvisibleSpace]")
+    {
+      runs.push(LabelRun {
+        text: crate::notebook::render_boxes_text(&seg.text),
+        italic,
+        ..Default::default()
+      });
+      continue;
+    }
     // A `GridBox` is a layout of formulas (a `Column` or matrix of
     // equations), drawn as the display text it typesets to rather than read
     // back as an expression.
