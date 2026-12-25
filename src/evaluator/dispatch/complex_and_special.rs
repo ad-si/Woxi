@@ -1717,6 +1717,38 @@ pub fn dispatch_complex_and_special(
       });
     }
     // Area[region] — compute the area of a geometric region
+    "Area" | "Volume" | "RegionMeasure"
+      if args.len() == 1
+        && let Some(measure) =
+          crate::functions::region_integral::formula_measure(
+            strip_region_wrapper(&args[0]),
+            match name {
+              "Area" => Some(2),
+              "Volume" => Some(3),
+              _ => None,
+            },
+          ) =>
+    {
+      return Some(Ok(measure));
+    }
+    "RegionCentroid"
+      if args.len() == 1
+        && let Some(centroid) =
+          crate::functions::region_integral::formula_centroid(
+            strip_region_wrapper(&args[0]),
+          ) =>
+    {
+      return Some(Ok(centroid));
+    }
+    "RegionBounds"
+      if args.len() == 1
+        && let Some(bounds) =
+          crate::functions::region_integral::formula_bounds(
+            strip_region_wrapper(&args[0]),
+          ) =>
+    {
+      return Some(Ok(bounds));
+    }
     "Area" if args.len() == 1 => {
       return Some(compute_area(strip_region_wrapper(&args[0])));
     }
@@ -1837,6 +1869,16 @@ pub fn dispatch_complex_and_special(
     }
     "RegionConvert" if args.len() == 2 => {
       return Some(crate::functions::region_convert::region_convert_ast(args));
+    }
+    "RegionMember"
+      if args.len() == 2
+        && let Some(member) =
+          crate::functions::region_integral::membership_formula(
+            strip_region_wrapper(&args[0]),
+            &args[1],
+          ) =>
+    {
+      return Some(Ok(member));
     }
     "RegionMember" if args.len() == 2 => {
       return Some(compute_region_member(

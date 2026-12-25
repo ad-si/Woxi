@@ -20843,3 +20843,1061 @@ fn derived_distributions_7() {
 fn messages_for_derived_distributions() {
   check_messages(&[]);
 }
+
+#[test]
+fn region_integrals() {
+  check(&[
+    (
+      "JordanDecomposition[{{2,1},{0,2}}]",
+      "{{{1, 0}, {0, 1}}, {{2, 1}, {0, 2}}}",
+    ),
+    (
+      "JordanDecomposition[{{1,2},{3,4}}]",
+      "{{{(-3 + Sqrt[33])/6, (-3 - Sqrt[33])/6}, {1, 1}}, {{(5 + Sqrt[33])/2, 0}, {0, (5 - Sqrt[33])/2}}}",
+    ),
+    (
+      "JordanDecomposition[{{3,1,0},{0,3,0},{0,0,1}}]",
+      "{{{0, 1, 0}, {0, 0, 1}, {1, 0, 0}}, {{1, 0, 0}, {0, 3, 1}, {0, 0, 3}}}",
+    ),
+    (
+      "HermiteDecomposition[{{2,3},{4,5}}]",
+      "{{{-5, 3}, {2, -1}}, {{2, 0}, {0, 1}}}",
+    ),
+    (
+      "CharacteristicPolynomial[{{a,b},{c,d}},x]",
+      "-(b*c) + a*d - a*x - d*x + x^2",
+    ),
+    (
+      "CharacteristicPolynomial[{{1,2,3},{4,5,6},{7,8,10}},x]",
+      "-3 + 12*x + 16*x^2 - x^3",
+    ),
+    (
+      "MatrixExp[{{0,1},{-1,0}}t]",
+      "{{Cos[t], Sin[t]}, {-Sin[t], Cos[t]}}",
+    ),
+    ("MatrixExp[{{1,1},{0,1}}]", "{{E, E}, {0, E}}"),
+    ("MatrixExp[{{a,0},{0,b}}]", "{{E^a, 0}, {0, E^b}}"),
+    ("MatrixLog[{{1,1},{0,1}}]", "{{0, 1}, {0, 0}}"),
+    (
+      "MatrixFunction[Sin,{{1,1},{0,1}}]",
+      "{{Sin[1], Cos[1]}, {0, Sin[1]}}",
+    ),
+    ("MatrixPower[{{1,1},{0,1}},n]", "{{1, n}, {0, 1}}"),
+    ("MatrixPower[{{2,0},{0,3}},n]", "{{2^n, 0}, {0, 3^n}}"),
+    ("Eigenvalues[{{a,b},{b,a}}]", "{a - b, a + b}"),
+    ("Eigenvectors[{{a,b},{b,a}}]", "{{-1, 1}, {1, 1}}"),
+    (
+      "Eigensystem[{{0,1},{1,1}}]",
+      "{{(1 + Sqrt[5])/2, (1 - Sqrt[5])/2}, {{(-1 + Sqrt[5])/2, 1}, {(-1 - Sqrt[5])/2, 1}}}",
+    ),
+    (
+      "Eigensystem[{{2,1,0},{1,2,1},{0,1,2}}]",
+      "{{2 + Sqrt[2], 2, 2 - Sqrt[2]}, {{1, Sqrt[2], 1}, {-1, 0, 1}, {1, -Sqrt[2], 1}}}",
+    ),
+    ("NullSpace[{{1,2,3},{4,5,6},{7,8,9}}]", "{{1, -2, 1}}"),
+    (
+      "RowReduce[{{1,2,a},{3,4,b}}]",
+      "{{1, 0, -2*a + b}, {0, 1, (3*a - b)/2}}",
+    ),
+    (
+      "LinearSolve[{{a,b},{c,d}},{e,f}]",
+      "{(d*e - b*f)/(-(b*c) + a*d), (c*e - a*f)/(b*c - a*d)}",
+    ),
+    (
+      "PseudoInverse[{{1,2},{3,4},{5,6}}]",
+      "{{-4/3, -1/3, 2/3}, {13/12, 1/3, -5/12}}",
+    ),
+    ("PseudoInverse[{{1,1},{1,1}}]", "{{1/4, 1/4}, {1/4, 1/4}}"),
+    (
+      "QRDecomposition[{{1,2},{3,4}}]",
+      "{{{1/Sqrt[10], 3/Sqrt[10]}, {3/Sqrt[10], -(1/Sqrt[10])}}, {{Sqrt[10], 7*Sqrt[2/5]}, {0, Sqrt[2/5]}}}",
+    ),
+    (
+      "LUDecomposition[{{1,2},{3,4}}]",
+      "{LowerTriangularMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 0}, {3, 1}}]], UpperTriangularMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {0, -2}}]], PermutationMatrix[StructuredArray`StructuredData[{2, 2}, {Cycles[{}], Infinity}]], 0}",
+    ),
+    (
+      "CholeskyDecomposition[{{2,1},{1,2}}]",
+      "{{Sqrt[2], 1/Sqrt[2]}, {0, Sqrt[3/2]}}",
+    ),
+    (
+      "SingularValueList[{{1,2},{3,4}}]",
+      "{Sqrt[15 + Sqrt[221]], Sqrt[15 - Sqrt[221]]}",
+    ),
+    (
+      "Orthogonalize[{{1,2},{3,4}}]",
+      "{{1/Sqrt[5], 2/Sqrt[5]}, {2/Sqrt[5], -(1/Sqrt[5])}}",
+    ),
+    ("Projection[{1,2,3},{1,1,1}]", "{2, 2, 2}"),
+    ("Adjugate[{{a,b},{c,d}}]", "{{d, -b}, {-c, a}}"),
+    (
+      "Minors[{{1,2,3},{4,5,6},{7,8,10}}]",
+      "{{-3, -6, -3}, {-6, -11, -4}, {-3, -2, 2}}",
+    ),
+    ("Minors[{{1,2,3},{4,5,6}},1]", "{{1, 2, 3}, {4, 5, 6}}"),
+    ("Tr[{{a,b},{c,d}}]", "a + d"),
+    ("Permanent[{{a,b},{c,d}}]", "b*c + a*d"),
+    ("Permanent[{{1,2,3},{4,5,6},{7,8,9}}]", "450"),
+    (
+      "KroneckerProduct[{{1,2},{3,4}},{{0,1},{1,0}}]",
+      "{{0, 1, 0, 2}, {1, 0, 2, 0}, {0, 3, 0, 4}, {3, 0, 4, 0}}",
+    ),
+    ("Norm[{a,b}]", "Sqrt[Abs[a]^2 + Abs[b]^2]"),
+    ("Norm[{1,2,3},p]", "(1 + 2^p + 3^p)^p^(-1)"),
+    ("Norm[{{1,2},{3,4}}]", "Sqrt[15 + Sqrt[221]]"),
+    ("Norm[{{1,2},{3,4}},\"Frobenius\"]", "Sqrt[30]"),
+    ("MatrixRank[{{1,2},{2,4}}]", "1"),
+    (
+      "Inverse[{{a,b},{c,d}}]",
+      "{{d/(-(b*c) + a*d), -(b/(-(b*c) + a*d))}, {-(c/(-(b*c) + a*d)), a/(-(b*c) + a*d)}}",
+    ),
+    ("Det[{{x,1,0},{1,x,1},{0,1,x}}]", "-2*x + x^3"),
+    ("LeastSquares[{{1,1},{1,2},{1,3}},{1,2,2}]", "{2/3, 1/2}"),
+    (
+      "CoefficientArrays[{x+2y==3,3x-y==1},{x,y}]//Normal",
+      "{{-3, -1}, {{1, 2}, {3, -1}}}",
+    ),
+    (
+      "PolynomialReduce[x^3+y^3,{x+y,x-y},{x,y}]",
+      "{{x^2 - x*y + y^2, 0}, 0}",
+    ),
+    (
+      "PolynomialReduce[x^2 y+x y^2+y^2,{x y-1,y^2-1},{x,y}]",
+      "{{x + y, 1}, 1 + x + y}",
+    ),
+    (
+      "GroebnerBasis[{x^2+y^2-1,x-y},{x,y}]",
+      "{-1 + 2*y^2, x - y}",
+    ),
+    ("GroebnerBasis[{x y-1,x^2-y},{x,y}]", "{-1 + y^3, x - y^2}"),
+    (
+      "GroebnerBasis[{x+y+z-3,x y+y z+z x-3,x y z-1},{x,y,z}]",
+      "{-1 + 3*z - 3*z^2 + z^3, 3 - 3*y + y^2 - 3*z + y*z + z^2, -3 + x + y + z}",
+    ),
+    (
+      "Resultant[x^2+a x+b,x^2+c x+d,x]",
+      "b^2 - a*b*c + b*c^2 + a^2*d - 2*b*d - a*c*d + d^2",
+    ),
+    (
+      "Discriminant[a x^3+b x^2+c x+d,x]",
+      "b^2*c^2 - 4*a*c^3 - 4*b^3*d + 18*a*b*c*d - 27*a^2*d^2",
+    ),
+    ("Subresultants[x^3+1,x^2+x+1,x]", "{4, 0, 1}"),
+    ("PolynomialExtendedGCD[x^2-1,x^3-1,x]", "{-1 + x, {-x, 1}}"),
+    ("PolynomialGCD[x^4-1,x^6-1]", "-1 + x^2"),
+    ("PolynomialLCM[x^2-1,x^3-1]", "(1 + x)*(-1 + x^3)"),
+    (
+      "PolynomialQuotientRemainder[x^4+x+1,x^2+1,x]",
+      "{-1 + x^2, 2 + x}",
+    ),
+    ("PolynomialMod[3x^3+5x+7,4]", "3 + x + 3*x^3"),
+    ("PolynomialMod[x^5,x^2+1]", "x"),
+    (
+      "FactorList[x^4-1]",
+      "{{1, 1}, {-1 + x, 1}, {1 + x, 1}, {1 + x^2, 1}}",
+    ),
+    (
+      "FactorSquareFree[x^5-x^4-2x^3+2x^2+x-1]",
+      "(-1 + x)^3*(1 + x)^2",
+    ),
+    ("FactorTerms[3x^2+6x+9]", "3*(3 + 2*x + x^2)"),
+    ("FactorTermsList[2x^2 y+4x y,x]", "{2, y, 2*x + x^2}"),
+    (
+      "Factor[x^4+1,Extension->Sqrt[2]]",
+      "-((-1 + Sqrt[2]*x - x^2)*(1 + Sqrt[2]*x + x^2))",
+    ),
+    ("Factor[x^2+1,GaussianIntegers->True]", "(-I + x)*(I + x)"),
+    ("Factor[x^4+1,Modulus->5]", "(2 + x^2)*(3 + x^2)"),
+    (
+      "Factor[x^10-1]",
+      "(-1 + x)*(1 + x)*(1 - x + x^2 - x^3 + x^4)*(1 + x + x^2 + x^3 + x^4)",
+    ),
+    (
+      "Decompose[x^6+6x^4+x^3+9x^2+3x-5,x]",
+      "{-5 + x + x^2, 3*x + x^3}",
+    ),
+    ("HornerForm[1+2x+3x^2+4x^3]", "1 + x*(2 + x*(3 + 4*x))"),
+    (
+      "SymmetricReduction[x^2+y^2,{x,y}]",
+      "{-2*x*y + (x + y)^2, 0}",
+    ),
+    (
+      "SymmetricReduction[x^3+y^3+z^3,{x,y,z}]",
+      "{3*x*y*z + (x + y + z)^3 - 3*(x + y + z)*(x*y + x*z + y*z), 0}",
+    ),
+    (
+      "InterpolatingPolynomial[{1,4,9,16},x]",
+      "1 + (-1 + x)*(1 + x)",
+    ),
+    (
+      "InterpolatingPolynomial[{{0,1},{1,3},{2,11}},x]",
+      "1 + (2 + 3*(-1 + x))*x",
+    ),
+    ("MinimalPolynomial[Sqrt[2]+Sqrt[3],x]", "1 - 10*x^2 + x^4"),
+    ("MinimalPolynomial[2^(1/3)+1,x]", "-3 + 3*x - 3*x^2 + x^3"),
+    (
+      "RootReduce[Sqrt[2]+Sqrt[3]]",
+      "Root[1 - 10*#1^2 + #1^4 & , 4, 0]",
+    ),
+    ("ToRadicals[Root[#^3-2&,1]]", "2^(1/3)"),
+    ("CountRoots[x^3-x+1,x]", "1"),
+    ("CountRoots[x^4-5x^2+4,{x,0,3}]", "2"),
+    ("Cyclotomic[12,x]", "1 - x^2 + x^4"),
+    ("PrimitiveRootList[13]", "{2, 6, 7, 11}"),
+  ]);
+}
+
+#[test]
+fn region_integrals_2() {
+  check(&[
+    ("PrimitiveRoot[18]", "11"),
+    ("MultiplicativeOrder[3,17]", "16"),
+    ("JacobiSymbol[5,21]", "1"),
+    ("KroneckerSymbol[-3,8]", "-1"),
+    ("DivisorSigma[2,12]", "210"),
+    ("EulerPhi[n]", "EulerPhi[n]"),
+    ("CarmichaelLambda[56]", "6"),
+    ("MoebiusMu[30]", "-1"),
+    ("LiouvilleLambda[12]", "-1"),
+    ("PrimeOmega[360]", "6"),
+    ("PrimeNu[360]", "3"),
+    ("SquaresR[2,25]", "12"),
+    ("PowersRepresentations[50,2,2]", "{{1, 7}, {5, 5}}"),
+    ("ChineseRemainder[{2,3,2},{3,5,7}]", "23"),
+    ("ContinuedFraction[Sqrt[13]]", "{3, {1, 1, 1, 1, 6}}"),
+    ("FromContinuedFraction[{3,{1,1,1,1,6}}]", "Sqrt[13]"),
+    ("Convergents[Pi,4]", "{3, 22/7, 333/106, 355/113}"),
+    ("Convergents[Sqrt[2],5]", "{1, 3/2, 7/5, 17/12, 41/29}"),
+    ("FactorInteger[2/3]", "{{2, 1}, {3, -1}}"),
+    (
+      "FactorInteger[5,GaussianIntegers->True]",
+      "{{-I, 1}, {1 + 2*I, 1}, {2 + I, 1}}",
+    ),
+    (
+      "Divisors[5,GaussianIntegers->True]",
+      "{1, 1 + 2*I, 2 + I, 5}",
+    ),
+    ("ExtendedGCD[12,18]", "{6, {-1, 1}}"),
+    ("ExtendedGCD[a,b]", "ExtendedGCD[a, b]"),
+    ("ModularInverse[3,11]", "4"),
+    ("PowerMod[2,1/2,7]", "3"),
+    ("PowerModList[4,1/2,15]", "{2, 7, 8, 13}"),
+    ("QuadraticIrrationalQ[Sqrt[2]+1]", "True"),
+    (
+      "IntegerPartitions[6,{3}]",
+      "{{4, 1, 1}, {3, 2, 1}, {2, 2, 2}}",
+    ),
+    ("FrobeniusNumber[{6,9,20}]", "43"),
+    ("FrobeniusSolve[{2,3},7]", "{{2, 1}}"),
+    (
+      "Reduce[x^2==2 mod 7,x]",
+      "x == -(Sqrt[14]*Sqrt[mod]) || x == Sqrt[14]*Sqrt[mod]",
+    ),
+    ("Reduce[x^2==2,x,Modulus->7]", "x == 3 || x == 4"),
+    ("Solve[x^2==2,x,Modulus->7]", "{{x -> 3}, {x -> 4}}"),
+    ("Solve[3x==4,x,Modulus->7]", "{{x -> 6}}"),
+    (
+      "Eigensystem[{{1,1,0},{1,1,1},{0,1,1}}]",
+      "{{1 + Sqrt[2], 1, 1 - Sqrt[2]}, {{1, Sqrt[2], 1}, {-1, 0, 1}, {1, -Sqrt[2], 1}}}",
+    ),
+    (
+      "Eigensystem[{{0,1,0},{1,0,1},{0,1,0}}]",
+      "{{-Sqrt[2], Sqrt[2], 0}, {{1, -Sqrt[2], 1}, {1, Sqrt[2], 1}, {-1, 0, 1}}}",
+    ),
+    (
+      "Eigensystem[{{3,1,0},{1,3,1},{0,1,3}}]",
+      "{{3 + Sqrt[2], 3, 3 - Sqrt[2]}, {{1, Sqrt[2], 1}, {-1, 0, 1}, {1, -Sqrt[2], 1}}}",
+    ),
+    (
+      "Eigensystem[{{1,2,0},{2,1,2},{0,2,1}}]",
+      "{{1 + 2*Sqrt[2], 1 - 2*Sqrt[2], 1}, {{1, Sqrt[2], 1}, {1, -Sqrt[2], 1}, {-1, 0, 1}}}",
+    ),
+    (
+      "Eigensystem[{{2,0,1},{0,2,0},{1,0,2}}]",
+      "{{3, 2, 1}, {{1, 0, 1}, {0, 1, 0}, {-1, 0, 1}}}",
+    ),
+    (
+      "Eigensystem[{{1,1,1},{1,1,1},{1,1,1}}]",
+      "{{3, 0, 0}, {{1, 1, 1}, {-1, 0, 1}, {-1, 1, 0}}}",
+    ),
+    (
+      "Eigensystem[{{2,-1,0},{-1,2,-1},{0,-1,2}}]",
+      "{{2 + Sqrt[2], 2, 2 - Sqrt[2]}, {{1, -Sqrt[2], 1}, {-1, 0, 1}, {1, Sqrt[2], 1}}}",
+    ),
+    (
+      "Eigensystem[{{0,1,1},{1,0,1},{1,1,0}}]",
+      "{{2, -1, -1}, {{1, 1, 1}, {-1, 0, 1}, {-1, 1, 0}}}",
+    ),
+    (
+      "Eigensystem[{{1,2,3},{2,4,6},{3,6,9}}]",
+      "{{14, 0, 0}, {{1, 2, 3}, {-3, 0, 1}, {-2, 1, 0}}}",
+    ),
+    (
+      "Eigensystem[{{2,1,1},{1,2,1},{1,1,2}}]",
+      "{{4, 1, 1}, {{1, 1, 1}, {-1, 0, 1}, {-1, 1, 0}}}",
+    ),
+    (
+      "Eigensystem[{{1,0,2},{0,3,0},{2,0,1}}]",
+      "{{3, 3, -1}, {{1, 0, 1}, {0, 1, 0}, {-1, 0, 1}}}",
+    ),
+    ("Eigensystem[{{1,2},{2,1}}]", "{{3, -1}, {{1, 1}, {-1, 1}}}"),
+    (
+      "Eigensystem[{{1,-1,0},{-1,2,-1},{0,-1,1}}]",
+      "{{3, 1, 0}, {{1, -2, 1}, {-1, 0, 1}, {1, 1, 1}}}",
+    ),
+    ("RegionMeasure[Disk[{0,0},r]]", "Pi*r^2"),
+    ("Area[Triangle[{{0,0},{1,0},{0,1}}]]", "1/2"),
+    ("Area[Polygon[{{0,0},{2,0},{2,1},{0,1}}]]", "2"),
+    ("Volume[Ball[{0,0,0},r]]", "(4*Pi*r^3)/3"),
+    ("Volume[Cylinder[{{0,0,0},{0,0,1}},r]]", "Pi*r^2"),
+    ("Volume[Cone[{{0,0,0},{0,0,h}},r]]", "(Sqrt[h^2]*Pi*r^2)/3"),
+    ("Volume[Ellipsoid[{0,0,0},{a,b,c}]]", "(4*a*b*c*Pi)/3"),
+    ("SurfaceArea[Ball[]]", "4*Pi"),
+    ("SurfaceArea[Cylinder[]]", "6*Pi"),
+    ("SurfaceArea[Cuboid[]]", "6"),
+    ("ArcLength[Circle[{0,0},r]]", "2*Pi*r"),
+    ("ArcLength[{Cos[t],Sin[t],t},{t,0,2Pi}]", "2*Sqrt[2]*Pi"),
+    (
+      "ArcCurvature[{Cos[t],Sin[t],t},t]",
+      "(1 + Cos[t]^2 + Sin[t]^2)^(-1)",
+    ),
+    (
+      "RegionCentroid[Triangle[{{0,0},{1,0},{0,1}}]]",
+      "{1/3, 1/3}",
+    ),
+    ("Perimeter[Rectangle[]]", "4"),
+    ("Perimeter[Triangle[{{0,0},{3,0},{0,4}}]]", "12"),
+    ("Perimeter[Ellipsoid[{0,0},{2,1}]]", "4*EllipticE[-3]"),
+    ("Area[ImplicitRegion[x^2+y^2<=1,{x,y}]]", "Pi"),
+    ("Area[ImplicitRegion[x^2/4+y^2<=1,{x,y}]]", "2*Pi"),
+    (
+      "Area[ParametricRegion[{r Cos[t],r Sin[t]},{{r,0,1},{t,0,Pi}}]]",
+      "Pi/2",
+    ),
+    ("Volume[ImplicitRegion[x^2+y^2+z^2<=1,{x,y,z}]]", "(4*Pi)/3"),
+    ("RegionBounds[Disk[{1,2},3]]", "{{-2, 4}, {-1, 5}}"),
+    (
+      "RegionBounds[Triangle[{{0,0},{1,0},{0,1}}]]",
+      "{{0, 1}, {0, 1}}",
+    ),
+    ("Integrate[x y,{x,y}\\[Element]Disk[]]", "0"),
+    ("Integrate[x^2+y^2,{x,y}\\[Element]Disk[]]", "Pi/2"),
+    (
+      "Integrate[1,{x,y}\\[Element]Triangle[{{0,0},{1,0},{0,1}}]]",
+      "1/2",
+    ),
+    ("Integrate[x y z,{x,y,z}\\[Element]Cuboid[]]", "1/8"),
+    ("Integrate[z,{x,y,z}\\[Element]Cone[]]", "-1/3*Pi"),
+    ("Integrate[x^2,{x,y,z}\\[Element]Sphere[]]", "(4*Pi)/3"),
+    ("RegionDistance[Disk[],{2,0}]", "1"),
+    ("RegionNearest[Disk[],{2,0}]", "{1, 0}"),
+    ("RegionMember[Disk[],{1/2,0}]", "True"),
+    (
+      "RegionMember[Disk[],{x,y}]",
+      "Element[x | y, Reals] && x^2 + y^2 <= 1",
+    ),
+  ]);
+}
+
+#[test]
+fn region_integrals_3() {
+  check(&[
+    ("SignedRegionDistance[Disk[],{0,0}]", "-1"),
+    ("RegionDimension[Circle[]]", "1"),
+    (
+      "Circumsphere[{{0,0},{1,0},{0,1}}]",
+      "Sphere[{1/2, 1/2}, 1/Sqrt[2]]",
+    ),
+    ("Insphere[{{0,0},{3,0},{0,4}}]", "Sphere[{1, 1}, 1]"),
+    (
+      "BoundingRegion[{{0,0},{1,2},{3,1}}]",
+      "Rectangle[{0, 0}, {3, 2}]",
+    ),
+    ("TriangleCenter[{{0,0},{3,0},{0,4}},\"Incenter\"]", "{1, 1}"),
+    ("TriangleMeasurement[{{0,0},{3,0},{0,4}},\"Inradius\"]", "1"),
+    (
+      "AngleBisector[{{1,0},{0,0},{0,1}}]",
+      "InfiniteLine[{0, 0}, {1, 1}]",
+    ),
+    (
+      "PerpendicularBisector[{{0,0},{1,1}}]",
+      "InfiniteLine[{1/2, 1/2}, {1, -1}]",
+    ),
+    ("PlanarAngle[{{1,0},{0,0},{0,1}}]", "Pi/2"),
+    ("VectorAngle[{1,0},{1,1}]", "Pi/4"),
+    (
+      "VectorAngle[{a,b},{c,d}]",
+      "ArcCos[(a*Conjugate[c] + b*Conjugate[d])/(Sqrt[Abs[a]^2 + Abs[b]^2]*Sqrt[Abs[c]^2 + Abs[d]^2])]",
+    ),
+    ("RotationMatrix[t]", "{{Cos[t], -Sin[t]}, {Sin[t], Cos[t]}}"),
+    (
+      "RotationMatrix[Pi/3,{0,0,1}]",
+      "{{1/2, -1/2*Sqrt[3], 0}, {Sqrt[3]/2, 1/2, 0}, {0, 0, 1}}",
+    ),
+    ("RotationMatrix[{{1,0},{0,1}}]", "{{0, -1}, {1, 0}}"),
+    ("ReflectionMatrix[{1,1}]", "{{0, -1}, {-1, 0}}"),
+    ("ScalingMatrix[{a,b}]", "{{a, 0}, {0, b}}"),
+    ("ShearingMatrix[t,{1,0},{0,1}]", "{{1, Tan[t]}, {0, 1}}"),
+    (
+      "EulerMatrix[{a,b,c}]",
+      "{{Cos[a]*Cos[b]*Cos[c] - Sin[a]*Sin[c], -(Cos[c]*Sin[a]) - Cos[a]*Cos[b]*Sin[c], Cos[a]*Sin[b]}, {Cos[b]*Cos[c]*Sin[a] + Cos[a]*Sin[c], Cos[a]*Cos[c] - Cos[b]*Sin[a]*Sin[c], Sin[a]*Sin[b]}, {-(Cos[c]*Sin[b]), Sin[b]*Sin[c], Cos[b]}}",
+    ),
+    (
+      "RollPitchYawMatrix[{a,b,c}]",
+      "{{Cos[a]*Cos[b], -(Cos[b]*Sin[a]), Sin[b]}, {Cos[c]*Sin[a] + Cos[a]*Sin[b]*Sin[c], Cos[a]*Cos[c] - Sin[a]*Sin[b]*Sin[c], -(Cos[b]*Sin[c])}, {-(Cos[a]*Cos[c]*Sin[b]) + Sin[a]*Sin[c], Cos[c]*Sin[a]*Sin[b] + Cos[a]*Sin[c], Cos[b]*Cos[c]}}",
+    ),
+    ("RotationTransform[Pi/2][{x,y}]", "{-y, x}"),
+    (
+      "RotationTransform[t,{1,1}]",
+      "TransformationFunction[{{Cos[t], -Sin[t], 1 - Cos[t] + Sin[t]}, {Sin[t], Cos[t], 1 - Cos[t] - Sin[t]}, {0, 0, 1}}]",
+    ),
+    ("TranslationTransform[{1,2}][{x,y}]", "{1 + x, 2 + y}"),
+    (
+      "AffineTransform[{{a,b},{c,d}}][{x,y}]",
+      "{a*x + b*y, c*x + d*y}",
+    ),
+    (
+      "TransformationFunction[{{1,0,1},{0,1,2},{0,0,1}}][{x,y}]",
+      "{1 + x, 2 + y}",
+    ),
+    (
+      "InverseFunction[ScalingTransform[{2,3}]]",
+      "TransformationFunction[{{1/2, 0, 0}, {0, 1/3, 0}, {0, 0, 1}}]",
+    ),
+    (
+      "Composition[RotationTransform[Pi/2],TranslationTransform[{1,0}]]",
+      "TransformationFunction[{{0, -1, 0}, {1, 0, 1}, {0, 0, 1}}]",
+    ),
+    (
+      "CoordinateTransform[\"Polar\"->\"Cartesian\",{r,t}]",
+      "{r*Cos[t], r*Sin[t]}",
+    ),
+    (
+      "CoordinateTransform[\"Cartesian\"->\"Spherical\",{x,y,z}]",
+      "{Sqrt[x^2 + y^2 + z^2], ArcTan[z, Sqrt[x^2 + y^2]], ArcTan[x, y]}",
+    ),
+    (
+      "CoordinateTransformData[\"Spherical\"->\"Cartesian\",\"Mapping\",{r,t,p}]",
+      "{r*Cos[p]*Sin[t], r*Sin[p]*Sin[t], r*Cos[t]}",
+    ),
+    (
+      "CoordinateChartData[\"Spherical\",\"ScaleFactors\",{r,t,p}]",
+      "{1, r, r*Sin[t]}",
+    ),
+    (
+      "CoordinateChartData[\"Polar\",\"Metric\",{r,t}]",
+      "{{1, 0}, {0, r^2}}",
+    ),
+    (
+      "CoordinateChartData[\"Cylindrical\",\"VolumeFactor\",{r,t,z}]",
+      "r",
+    ),
+    (
+      "TransformedField[\"Polar\"->\"Cartesian\",r^2,{r,t}->{x,y}]",
+      "x^2 + y^2",
+    ),
+    (
+      "TransformedField[\"Cartesian\"->\"Polar\",x^2+y^2,{x,y}->{r,t}]",
+      "r^2*Cos[t]^2 + r^2*Sin[t]^2",
+    ),
+    ("Grad[r^2 Sin[t],{r,t},\"Polar\"]", "{2*r*Sin[t], r*Cos[t]}"),
+    (
+      "Laplacian[r^n,{r,t,p},\"Spherical\"]",
+      "2*n*r^(-2 + n) + (-1 + n)*n*r^(-2 + n)",
+    ),
+    ("Curl[{y,-x,z},{x,y,z}]", "{0, 0, -2}"),
+    (
+      "Curl[f[x,y],{x,y}]",
+      "{-Derivative[0, 1][f][x, y], Derivative[1, 0][f][x, y]}",
+    ),
+    ("Div[{x^2,y^2,z^2},{x,y,z}]", "2*x + 2*y + 2*z"),
+    ("Laplacian[Sin[x]Cos[y],{x,y}]", "-2*Cos[y]*Sin[x]"),
+    ("VectorQ[{a,b}]", "True"),
+    ("Wronskian[{Sin[x],Cos[x]},x]", "-1"),
+    ("Wronskian[{E^x,E^(2x),E^(3x)},x]", "2*E^(6*x)"),
+    (
+      "VariationalD[y'[x]^2/2-y[x]^2/2,y[x],x]",
+      "VariationalD[-1/2*y[x]^2 + Derivative[1][y][x]^2/2, y[x], x]",
+    ),
+    (
+      "EulerEquations[y'[x]^2/2-y[x]^2/2,y[x],x]",
+      "EulerEquations[-1/2*y[x]^2 + Derivative[1][y][x]^2/2, y[x], x]",
+    ),
+    (
+      "FirstIntegrals[y'[x]^2/2-y[x]^2/2,y[x],x]",
+      "FirstIntegrals[-1/2*y[x]^2 + Derivative[1][y][x]^2/2, y[x], x]",
+    ),
+    (
+      "FourierSeries[x,x,3]",
+      "I/E^(I*x) - I*E^(I*x) - (I/2)/E^((2*I)*x) + (I/2)*E^((2*I)*x) + (I/3)/E^((3*I)*x) - (I/3)*E^((3*I)*x)",
+    ),
+    (
+      "FourierTrigSeries[x^2,x,3]",
+      "Pi^2/3 + 4*(-Cos[x] + Cos[2*x]/4 - Cos[3*x]/9)",
+    ),
+    (
+      "FourierSinSeries[x,x,3]",
+      "-2*(-Sin[x] + Sin[2*x]/2 - Sin[3*x]/3)",
+    ),
+    (
+      "FourierCosSeries[x,x,3]",
+      "Pi/2 - (4*Cos[x])/Pi - (4*Cos[3*x])/(9*Pi)",
+    ),
+    (
+      "FourierCoefficient[x,x,n]",
+      "Piecewise[{{0, n == 0}}, (I*(-1)^n)/n]",
+    ),
+    ("FourierSinCoefficient[x,x,n]", "(-2*(-1)^n)/n"),
+    ("FourierCosCoefficient[x^2,x,n]", "(4*(-1)^n)/n^2"),
+    ("Integrate[1,{x,y}\\[Element]Disk[{0,0},r]]", "Pi*r^2"),
+    ("Integrate[x^2,{x,y}\\[Element]Disk[{1,0},2]]", "8*Pi"),
+    ("Integrate[x,{x,y}\\[Element]Rectangle[{0,0},{2,1}]]", "2"),
+    (
+      "Integrate[x+y,{x,y}\\[Element]Polygon[{{0,0},{1,0},{1,1}}]]",
+      "1/2",
+    ),
+    ("Integrate[x y,{x,y}\\[Element]Triangle[]]", "1/24"),
+    ("Integrate[x y,{x,y}\\[Element]Simplex[2]]", "1/24"),
+    ("Integrate[1,{x,y,z}\\[Element]Ball[]]", "(4*Pi)/3"),
+    ("Integrate[x^2,{x,y,z}\\[Element]Ball[]]", "(4*Pi)/15"),
+    (
+      "Integrate[x^2+y^2+z^2,{x,y,z}\\[Element]Ball[{0,0,0},2]]",
+      "(128*Pi)/5",
+    ),
+    (
+      "Integrate[z,{x,y,z}\\[Element]Cylinder[{{0,0,0},{0,0,1}},1]]",
+      "Pi/2",
+    ),
+    (
+      "Integrate[1,{x,y,z}\\[Element]Ellipsoid[{0,0,0},{1,2,3}]]",
+      "8*Pi",
+    ),
+    (
+      "Integrate[x,{x,y,z}\\[Element]Tetrahedron[{{0,0,0},{1,0,0},{0,1,0},{0,0,1}}]]",
+      "1/24",
+    ),
+    ("Integrate[1,{x,y}\\[Element]Circle[]]", "2*Pi"),
+    ("Integrate[x^2,{x,y}\\[Element]Circle[]]", "Pi"),
+    (
+      "Integrate[x,{x,y}\\[Element]Line[{{0,0},{1,1}}]]",
+      "1/Sqrt[2]",
+    ),
+    (
+      "Integrate[x y,{x,y}\\[Element]Line[{{0,0},{1,0},{1,1}}]]",
+      "1/2",
+    ),
+    ("Integrate[1,x\\[Element]Interval[{0,2}]]", "2"),
+    (
+      "Integrate[x y,{x,y}\\[Element]ImplicitRegion[x^2+y^2<=1&&x>0&&y>0,{x,y}]]",
+      "1/8",
+    ),
+    (
+      "Integrate[1,{x,y}\\[Element]ImplicitRegion[0<y<x^2&&0<x<1,{x,y}]]",
+      "1/3",
+    ),
+    (
+      "Integrate[x,{x,y}\\[Element]ImplicitRegion[y>x^2&&y<x,{x,y}]]",
+      "1/12",
+    ),
+    (
+      "Integrate[Exp[-x^2-y^2],{x,y}\\[Element]FullRegion[2]]",
+      "Pi",
+    ),
+    (
+      "Integrate[Sqrt[x^2+y^2],{x,y}\\[Element]Disk[]]",
+      "(2*Pi)/3",
+    ),
+    (
+      "Integrate[f[x,y],{x,y}\\[Element]Disk[]]",
+      "Integrate[f[x, y], Element[{x, y}, Disk[{0, 0}]]]",
+    ),
+    (
+      "Integrate[f[x,y],{x,y}\\[Element]Rectangle[]]",
+      "Integrate[f[x, y], Element[{x, y}, Rectangle[{0, 0}]]]",
+    ),
+    ("Integrate[1,p\\[Element]Disk[]]", "Pi"),
+    ("Integrate[x,{x,y}\\[Element]Annulus[{0,0},{1,2}]]", "0"),
+  ]);
+}
+
+#[test]
+fn region_integrals_4() {
+  check(&[
+    ("Integrate[1,{x,y}\\[Element]Annulus[{0,0},{1,2}]]", "3*Pi"),
+    ("Integrate[y,{x,y}\\[Element]Disk[{0,0},1,{0,Pi}]]", "2/3"),
+    ("Integrate[1,{x,y,z}\\[Element]Sphere[]]", "4*Pi"),
+    (
+      "Integrate[z^2,{x,y,z}\\[Element]Sphere[{0,0,0},r]]",
+      "(4*Pi*r^4)/3",
+    ),
+    (
+      "Integrate[x,{x,y,z}\\[Element]Triangle[{{0,0,0},{1,0,0},{0,1,1}}]]",
+      "1/(3*Sqrt[2])",
+    ),
+    ("Integrate[1,{x,y}\\[Element]Point[{0,0}]]", "1"),
+    ("Integrate[x+y,{x,y}\\[Element]Point[{{1,2},{3,4}}]]", "10"),
+    (
+      "Integrate[x,{x,y}\\[Element]Parallelogram[{0,0},{{1,0},{1,1}}]]",
+      "1",
+    ),
+    ("Area[ImplicitRegion[x^2<=y<=1,{x,y}]]", "4/3"),
+    ("Area[ImplicitRegion[x^2+y^2<=r^2,{x,y}]]", "Pi*r^2"),
+    ("Area[ImplicitRegion[Abs[x]+Abs[y]<=1,{x,y}]]", "2"),
+    ("Area[ImplicitRegion[y>=0&&y<=1-x^2,{x,y}]]", "4/3"),
+    ("Area[ImplicitRegion[1<=x^2+y^2<=4,{x,y}]]", "3*Pi"),
+    ("RegionMeasure[ImplicitRegion[x^2+y^2<=1,{x,y}]]", "Pi"),
+    ("RegionMeasure[ImplicitRegion[x^2+y^2==1,{x,y}]]", "2*Pi"),
+    ("RegionMeasure[ImplicitRegion[0<=x<=1,{x}]]", "1"),
+    (
+      "RegionCentroid[ImplicitRegion[x^2+y^2<=1&&y>=0,{x,y}]]",
+      "{0, 4/(3*Pi)}",
+    ),
+    (
+      "RegionCentroid[ImplicitRegion[x^2<=y<=1,{x,y}]]",
+      "{0, 3/5}",
+    ),
+    (
+      "RegionBounds[ImplicitRegion[x^2+y^2<=1,{x,y}]]",
+      "{{-1, 1}, {-1, 1}}",
+    ),
+    ("Volume[ImplicitRegion[x^2+y^2<=z<=1,{x,y,z}]]", "Pi/2"),
+    (
+      "Volume[ImplicitRegion[x+y+z<=1&&x>=0&&y>=0&&z>=0,{x,y,z}]]",
+      "1/6",
+    ),
+    (
+      "RegionMember[Ball[],{x,y,z}]",
+      "Element[x | y | z, Reals] && x^2 + y^2 + z^2 <= 1",
+    ),
+    (
+      "RegionMember[Rectangle[],{x,y}]",
+      "Element[x | y, Reals] && 0 <= x <= 1 && 0 <= y <= 1",
+    ),
+    (
+      "RegionMember[Triangle[{{0,0},{1,0},{0,1}}],{x,y}]",
+      "Element[x | y, Reals] && x >= 0 && y >= 0 && x + y <= 1",
+    ),
+    (
+      "RegionMember[Circle[],{x,y}]",
+      "Element[x | y, Reals] && x^2 + y^2 == 1",
+    ),
+    (
+      "RegionMember[Cuboid[],{x,y,z}]",
+      "Element[x | y | z, Reals] && 0 <= x <= 1 && 0 <= y <= 1 && 0 <= z <= 1",
+    ),
+    (
+      "RegionMember[ImplicitRegion[x^2+y^2<=1,{x,y}],{a,b}]",
+      "Element[a | b, Reals] && a^2 + b^2 <= 1",
+    ),
+    (
+      "RegionMember[ImplicitRegion[x^2+y^2<=1,{x,y}],{1/2,1/2}]",
+      "True",
+    ),
+    (
+      "RegionMember[Interval[{0,1}],x]",
+      "RegionMember[Interval[{0, 1}], x]",
+    ),
+    (
+      "RegionMember[Sphere[],{x,y,z}]",
+      "Element[x | y | z, Reals] && x^2 + y^2 + z^2 == 1",
+    ),
+    (
+      "RegionMember[Ellipsoid[{0,0},{2,1}],{x,y}]",
+      "Element[x | y, Reals] && x^2 + 4*y^2 <= 4",
+    ),
+    (
+      "RegionMember[Annulus[{0,0},{1,2}],{x,y}]",
+      "Element[x | y, Reals] && 1 <= x^2 + y^2 <= 4",
+    ),
+    (
+      "CoordinateChartData[\"Spherical\",\"Metric\",{r,t,p}]",
+      "{{1, 0, 0}, {0, r^2, 0}, {0, 0, r^2*Sin[t]^2}}",
+    ),
+    (
+      "CoordinateChartData[\"Spherical\",\"VolumeFactor\",{r,t,p}]",
+      "r^2*Sin[t]",
+    ),
+    (
+      "CoordinateChartData[\"Cylindrical\",\"ScaleFactors\",{r,t,z}]",
+      "{1, r, 1}",
+    ),
+    (
+      "CoordinateChartData[\"Cylindrical\",\"Metric\",{r,t,z}]",
+      "{{1, 0, 0}, {0, r^2, 0}, {0, 0, 1}}",
+    ),
+    (
+      "CoordinateChartData[\"Cartesian\",\"Metric\",{x,y,z}]",
+      "{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}",
+    ),
+    (
+      "CoordinateChartData[\"Cartesian\",\"ScaleFactors\",{x,y,z}]",
+      "{1, 1, 1}",
+    ),
+    (
+      "CoordinateChartData[\"Polar\",\"ScaleFactors\",{r,t}]",
+      "{1, r}",
+    ),
+    ("CoordinateChartData[\"Polar\",\"VolumeFactor\",{r,t}]", "r"),
+    (
+      "CoordinateChartData[\"Polar\",\"InverseMetric\",{r,t}]",
+      "{{1, 0}, {0, r^(-2)}}",
+    ),
+    (
+      "CoordinateChartData[\"Spherical\",\"InverseMetric\",{r,t,p}]",
+      "{{1, 0, 0}, {0, r^(-2), 0}, {0, 0, Csc[t]^2/r^2}}",
+    ),
+    ("CoordinateChartData[\"Spherical\",\"Dimension\"]", "3"),
+    (
+      "CoordinateChartData[\"Spherical\",\"CoordinateRangeAssumptions\",{r,t,p}]",
+      "r > 0 && 0 < t < Pi && Inequality[-Pi, Less, p, LessEqual, Pi]",
+    ),
+    (
+      "CoordinateChartData[\"Polar\",\"CoordinateRangeAssumptions\",{r,t}]",
+      "r > 0 && Inequality[-Pi, Less, t, LessEqual, Pi]",
+    ),
+    (
+      "CoordinateChartData[\"Spherical\",\"StandardCoordinateNames\"]",
+      "{\"r\", \"θ\", \"φ\"}",
+    ),
+    (
+      "CoordinateChartData[\"Spherical\",\"Properties\"]",
+      "{\"AlternateCoordinateNames\", \"CoordinateRangeAssumptions\", \"Dimension\", \"InverseMetric\", \"Metric\", \"ParameterRangeAssumptions\", \"ScaleFactors\", \"StandardCoordinateNames\", \"StandardName\", \"VolumeFactor\"}",
+    ),
+    (
+      "CoordinateChartData[\"ParabolicCylindrical\",\"ScaleFactors\",{u,v,z}]",
+      "{Sqrt[u^2 + v^2], Sqrt[u^2 + v^2], 1}",
+    ),
+    (
+      "CoordinateChartData[\"Toroidal\",\"ScaleFactors\",{s,t,p}]",
+      "{/(-Cos[t] + Cosh[s]), /(-Cos[t] + Cosh[s]), (*Sinh[s])/(-Cos[t] + Cosh[s])}",
+    ),
+    (
+      "CoordinateChartData[\"Bipolar\",\"ScaleFactors\",{s,t}]",
+      "{/(-Cos[s] + Cosh[t]), /(-Cos[s] + Cosh[t])}",
+    ),
+    (
+      "VectorAngle[{a,b},{1,0}]",
+      "ArcCos[a/Sqrt[Abs[a]^2 + Abs[b]^2]]",
+    ),
+    (
+      "VectorAngle[{x},{y}]",
+      "ArcCos[(x*Conjugate[y])/(Abs[x]*Abs[y])]",
+    ),
+    ("ArcCurvature[{t,t^2},t]", "2/(1 + 4*t^2)^(3/2)"),
+    (
+      "ArcCurvature[{t,t^2,t^3},t]",
+      "(2*Sqrt[1 + 9*t^2 + 9*t^4])/(1 + 4*t^2 + 9*t^4)^(3/2)",
+    ),
+    ("ArcCurvature[{r Cos[t],r Sin[t]},t]", "Sqrt[r^(-2)]"),
+    (
+      "ArcCurvature[Sin[x],x]",
+      "RealAbs[Sin[x]]/(1 + Cos[x]^2)^(3/2)",
+    ),
+    ("ArcCurvature[{Cos[t],Sin[t]},t]", "1"),
+    (
+      "ArcCurvature[{a Cos[t],b Sin[t]},t]",
+      "Sqrt[(a^2*b^2)/(b^2*Cos[t]^2 + a^2*Sin[t]^2)^3]",
+    ),
+    ("ArcLength[{Cos[t]^3,Sin[t]^3},{t,0,Pi/2}]", "3/2"),
+    ("ArcLength[Cosh[x],{x,0,1}]", "Sinh[1]"),
+    (
+      "ArcLength[{Exp[t],t},{t,0,1}]",
+      "-Sqrt[2] + Sqrt[1 + E^2] + ArcTanh[Sqrt[2]] - ArcTanh[Sqrt[1 + E^2]]",
+    ),
+    (
+      "ArcLength[Log[x],{x,1,2}]",
+      "-Sqrt[2] + Sqrt[5] + ArcTanh[Sqrt[2]] - ArcTanh[Sqrt[5]]",
+    ),
+    ("ArcLength[{t-Sin[t],1-Cos[t]},{t,0,2Pi}]", "8"),
+    (
+      "RegionConvert[Circle[],\"Implicit\"]",
+      "ImplicitRegion[^2 + ^2 == 1, {, }]",
+    ),
+    (
+      "RegionConvert[Sphere[],\"Implicit\"]",
+      "ImplicitRegion[^2 + ^2 + ^2 == 1, {, , }]",
+    ),
+    (
+      "RegionConvert[Annulus[{0,0},{1,2}],\"Implicit\"]",
+      "ImplicitRegion[1 <= ^2 + ^2 <= 4, {, }]",
+    ),
+    (
+      "RegionConvert[Ellipsoid[{0,0},{2,1}],\"Implicit\"]",
+      "ImplicitRegion[^2 + 4*^2 <= 4, {, }]",
+    ),
+    (
+      "RegionConvert[Triangle[{{0,0},{1,0},{0,1}}],\"Implicit\"]",
+      "ImplicitRegion[ >= 0 &&  >= 0 &&  +  <= 1, {, }]",
+    ),
+    (
+      "RegionConvert[Triangle[{{0,0},{2,1},{1,3}}],\"Implicit\"]",
+      "ImplicitRegion[3* >=  && 2* >=  && 2* +  <= 5, {, }]",
+    ),
+    (
+      "RegionConvert[Interval[{0,1}],\"Implicit\"]",
+      "ImplicitRegion[0 <=  <= 1, {}]",
+    ),
+    (
+      "RegionConvert[Disk[{1,2},3],\"Implicit\"]",
+      "ImplicitRegion[(-1 + )^2 + (-2 + )^2 <= 9, {, }]",
+    ),
+    (
+      "RegionMember[Triangle[{{0,0},{2,1},{1,3}}],{x,y}]",
+      "Element[x | y, Reals] && 3*x >= y && 2*y >= x && 2*x + y <= 5",
+    ),
+    (
+      "RegionMember[Disk[{1,2},3],{x,y}]",
+      "Element[x | y, Reals] && (-1 + x)^2 + (-2 + y)^2 <= 9",
+    ),
+    (
+      "RegionMember[Ball[{0,0,1},2],{x,y,z}]",
+      "Element[x | y | z, Reals] && x^2 + y^2 + (-1 + z)^2 <= 4",
+    ),
+    (
+      "RegionMember[Circle[{1,0},2],{x,y}]",
+      "Element[x | y, Reals] && (-1 + x)^2 + y^2 == 4",
+    ),
+    (
+      "RegionMember[Rectangle[{0,0},{2,3}],{a,b}]",
+      "Element[a | b, Reals] && 0 <= a <= 2 && 0 <= b <= 3",
+    ),
+    (
+      "RegionMember[Point[{1,2}],{x,y}]",
+      "Element[x | y, Reals] && x == 1 && y == 2",
+    ),
+    (
+      "RegionMember[Polygon[{{0,0},{1,0},{1,1},{0,1}}],{x,y}]",
+      "Element[x | y, Reals] && y >= 0 && x <= 1 && y <= 1 && x >= 0",
+    ),
+    (
+      "Eigenvectors[{{2,1,0},{1,2,1},{0,1,2}}]",
+      "{{1, Sqrt[2], 1}, {-1, 0, 1}, {1, -Sqrt[2], 1}}",
+    ),
+    (
+      "Eigenvectors[{{0,1,0},{1,0,0},{0,0,Sqrt[2]}}]",
+      "{{0, 0, 1}, {-1, 1, 0}, {1, 1, 0}}",
+    ),
+  ]);
+}
+
+#[test]
+fn region_integrals_5() {
+  check(&[
+    (
+      "Eigensystem[{{5,2,0},{2,5,2},{0,2,5}}]",
+      "{{5 + 2*Sqrt[2], 5, 5 - 2*Sqrt[2]}, {{1, Sqrt[2], 1}, {-1, 0, 1}, {1, -Sqrt[2], 1}}}",
+    ),
+    (
+      "Eigensystem[{{1,1,0,0},{1,1,0,0},{0,0,1,2},{0,0,2,1}}]",
+      "{{3, 2, -1, 0}, {{0, 0, 1, 1}, {1, 1, 0, 0}, {0, 0, -1, 1}, {-1, 1, 0, 0}}}",
+    ),
+    (
+      "Eigensystem[{{4,1,1},{1,3,2},{1,2,3}}]",
+      "{{6, 3, 1}, {{1, 1, 1}, {-2, 1, 1}, {0, -1, 1}}}",
+    ),
+    (
+      "Eigensystem[{{1,3,0},{3,1,3},{0,3,1}}]",
+      "{{1 + 3*Sqrt[2], 1 - 3*Sqrt[2], 1}, {{1, Sqrt[2], 1}, {1, -Sqrt[2], 1}, {-1, 0, 1}}}",
+    ),
+    (
+      "Eigensystem[{{0,2,0},{1,0,1},{0,2,0}}]",
+      "{{-2, 2, 0}, {{1, -1, 1}, {1, 1, 1}, {-1, 0, 1}}}",
+    ),
+    (
+      "Eigensystem[{{1,1,0},{2,1,1},{0,1,1}}]",
+      "{{1 + Sqrt[3], 1, 1 - Sqrt[3]}, {{1, Sqrt[3], 1}, {-1, 0, 2}, {1, -Sqrt[3], 1}}}",
+    ),
+    (
+      "Eigensystem[{{2,1,0},{1,3,1},{0,1,2}}]",
+      "{{4, 2, 1}, {{1, 2, 1}, {-1, 0, 1}, {1, -1, 1}}}",
+    ),
+    (
+      "Eigensystem[{{2,1,0},{1,1,1},{0,1,2}}]",
+      "{{3, 2, 0}, {{1, 1, 1}, {-1, 0, 1}, {1, -2, 1}}}",
+    ),
+    (
+      "Eigensystem[{{0,1,1,0},{1,0,0,1},{1,0,0,1},{0,1,1,0}}]",
+      "{{-2, 2, 0, 0}, {{1, -1, -1, 1}, {1, 1, 1, 1}, {-1, 0, 0, 1}, {0, -1, 1, 0}}}",
+    ),
+    (
+      "Integrate[Sqrt[1+1/x^2],{x,1,2}]",
+      "-Sqrt[2] + Sqrt[5] + ArcTanh[Sqrt[2]] - ArcTanh[Sqrt[5]]",
+    ),
+    (
+      "Integrate[Sqrt[1+E^(2t)],t]",
+      "Sqrt[1 + E^(2*t)] - ArcTanh[Sqrt[1 + E^(2*t)]]",
+    ),
+    (
+      "Integrate[Sqrt[1+E^(2t)],{t,0,1}]",
+      "-Sqrt[2] + Sqrt[1 + E^2] + ArcTanh[Sqrt[2]] - ArcTanh[Sqrt[1 + E^2]]",
+    ),
+    ("Integrate[Sqrt[Cosh[x]^2],{x,0,1}]", "Sinh[1]"),
+    (
+      "Integrate[Sqrt[1+E^x],x]",
+      "2*Sqrt[1 + E^x] - 2*ArcTanh[Sqrt[1 + E^x]]",
+    ),
+    ("Integrate[1/Sqrt[1+E^x],x]", "-2*ArcTanh[Sqrt[1 + E^x]]"),
+    (
+      "Integrate[Sqrt[1+x^2]/x,x]",
+      "Sqrt[1 + x^2] - ArcTanh[Sqrt[1 + x^2]]",
+    ),
+    (
+      "Integrate[Sqrt[1-x^2]/x,x]",
+      "Sqrt[1 - x^2] - ArcTanh[Sqrt[1 - x^2]]",
+    ),
+    (
+      "Integrate[Sqrt[x^2-1]/x,x]",
+      "Sqrt[-1 + x^2] - ArcTan[Sqrt[-1 + x^2]]",
+    ),
+    ("Integrate[1/(x Sqrt[1+x^2]),x]", "-ArcTanh[Sqrt[1 + x^2]]"),
+    ("Integrate[Sqrt[Cos[t]^2 Sin[t]^2],{t,0,Pi/2}]", "1/2"),
+    ("Integrate[Sqrt[1-Cos[t]],{t,0,2Pi}]", "4*Sqrt[2]"),
+    ("Integrate[Sqrt[1+Cos[t]],{t,0,Pi}]", "2*Sqrt[2]"),
+    ("Integrate[Sqrt[2-2Cos[t]],{t,0,2Pi}]", "8"),
+    ("Integrate[Sqrt[(1-Cos[t])^2+Sin[t]^2],{t,0,2Pi}]", "8"),
+    ("ArcCurvature[x^2,x]", "2/(1 + 4*x^2)^(3/2)"),
+    ("ArcCurvature[x^3,x]", "(6*RealAbs[x])/(1 + 9*x^4)^(3/2)"),
+    ("ArcCurvature[Exp[x],x]", "E^x/(1 + E^(2*x))^(3/2)"),
+    ("ArcCurvature[Log[x],x]", "RealAbs[x]/(1 + x^2)^(3/2)"),
+    ("ArcCurvature[-x^2,x]", "2/(1 + 4*x^2)^(3/2)"),
+    (
+      "ArcCurvature[{t,Sin[t]},t]",
+      "RealAbs[Sin[t]]/(1 + Cos[t]^2)^(3/2)",
+    ),
+    (
+      "ArcCurvature[{t,t^3},t]",
+      "(6*RealAbs[t])/(1 + 9*t^4)^(3/2)",
+    ),
+    (
+      "ArcCurvature[{2Cos[t],3Sin[t]},t]",
+      "6/(9*Cos[t]^2 + 4*Sin[t]^2)^(3/2)",
+    ),
+    ("ArcCurvature[{t^2,t^3},t]", "6*Sqrt[1/(t^2*(4 + 9*t^2)^3)]"),
+    ("ArcCurvature[{t,t^2,0},t]", "2/(1 + 4*t^2)^(3/2)"),
+    (
+      "ArcCurvature[{Cos[t],Sin[t],2t},t]",
+      "(4 + Cos[t]^2 + Sin[t]^2)^(-1)",
+    ),
+    (
+      "ArcCurvature[{a Cos[t],a Sin[t],b t},t]",
+      "Sqrt[a^2/(b^2 + a^2*Cos[t]^2 + a^2*Sin[t]^2)^2]",
+    ),
+    ("ArcCurvature[{t,2t},t]", "0"),
+    ("ArcCurvature[Sqrt[1-x^2],x]", "1"),
+    (
+      "ArcCurvature[{t-Sin[t],1-Cos[t]},t]",
+      "Sqrt[(-Cos[t] + Cos[t]^2 + Sin[t]^2)^2/(1 - 2*Cos[t] + Cos[t]^2 + Sin[t]^2)^3]",
+    ),
+    (
+      "FrenetSerretSystem[{t,t^2},t]",
+      "{{2/(1 + 4*t^2)^(3/2)}, {{1/Sqrt[1 + 4*t^2], (2*t)/Sqrt[1 + 4*t^2]}, {(-2*t)/Sqrt[1 + 4*t^2], 1/Sqrt[1 + 4*t^2]}}}",
+    ),
+    ("Factor[-Pi+E*Pi]", "(-1 + E)*Pi"),
+    ("Factor[(-Pi+E*Pi)/E]", "((-1 + E)*Pi)/E"),
+    ("Factor[E+E^2]", "E*(1 + E)"),
+    ("Factor[2 Pi+2E Pi]", "2*(1 + E)*Pi"),
+    ("Factor[Pi^2-1]", "(-1 + Pi)*(1 + Pi)"),
+    ("Factor[E^2-Pi^2]", "(E - Pi)*(E + Pi)"),
+    ("Factor[1+2E+E^2]", "(1 + E)^2"),
+    ("Factor[Pi/2+E Pi/3]", "((3 + 2*E)*Pi)/6"),
+    ("Factor[Pi+1]", "1 + Pi"),
+    ("Factor[E^2+E^(-1)]", "((1 + E)*(1 - E + E^2))/E"),
+    ("Factor[Pi x+Pi]", "Pi*(1 + x)"),
+    ("Factor[x^2-Pi^2]", "-((Pi - x)*(Pi + x))"),
+    ("Factor[E x+E]", "E*(1 + x)"),
+    ("Factor[3 Pi]", "3*Pi"),
+    (
+      "Factor[EulerGamma^2-EulerGamma]",
+      "(-1 + EulerGamma)*EulerGamma",
+    ),
+    ("Factor[Degree^2+Degree]", "Degree*(1 + Degree)"),
+    (
+      "Factor[GoldenRatio^2-1]",
+      "(-1 + GoldenRatio)*(1 + GoldenRatio)",
+    ),
+    ("Factor[Pi^2+2]", "2 + Pi^2"),
+    ("Cancel[(E^2-1)/(E-1)]", "1 + E"),
+    ("Together[1/E+1/Pi]", "(E + Pi)/(E*Pi)"),
+    ("Simplify[(E^2-1)/(E-1)]", "1 + E"),
+    (
+      "Integrate[Sqrt[1+E^t],{t,0,1}]",
+      "-2*(Sqrt[2] - Sqrt[1 + E] - ArcTanh[Sqrt[2]] + ArcTanh[Sqrt[1 + E]])",
+    ),
+    ("Integrate[E^t/(1+E^(2t)),{t,0,1}]", "-1/4*Pi + ArcTan[E]"),
+    ("Integrate[1/(E^t+E^(-t)),{t,0,1}]", "-1/4*Pi + ArcTan[E]"),
+    (
+      "Integrate[Sqrt[E^t-1],{t,0,1}]",
+      "2*(Sqrt[-1 + E] - ArcTan[Sqrt[-1 + E]])",
+    ),
+    (
+      "Integrate[E^(2t)/(1+E^t),{t,0,1}]",
+      "-1 + E + Log[2] - Log[1 + E]",
+    ),
+    ("Integrate[Sqrt[1+Sqrt[x]],{x,0,1}]", "(8*(1 + Sqrt[2]))/15"),
+    ("Integrate[Sqrt[x]/(1+x),{x,0,1}]", "2 - Pi/2"),
+    ("Integrate[x^3 Sqrt[1+x^2],{x,0,1}]", "(2*(1 + Sqrt[2]))/15"),
+    (
+      "Integrate[1/(x^2 Sqrt[1+x^2]),{x,1,2}]",
+      "Sqrt[2] - Sqrt[5]/2",
+    ),
+    ("Integrate[Log[1+Sqrt[x]],{x,0,1}]", "1/2"),
+    ("Integrate[x/(1+x^4),{x,0,1}]", "Pi/8"),
+    (
+      "Integrate[Cos[Log[x]],{x,1,2}]",
+      "-1/2 + Cos[Log[2]] + Sin[Log[2]]",
+    ),
+    ("Integrate[ArcTan[Sqrt[x]],{x,0,1}]", "(-2 + Pi)/2"),
+    ("Integrate[E^Sqrt[x],{x,0,1}]", "2"),
+    ("Integrate[Sin[Sqrt[x]],{x,0,1}]", "-2*Cos[1] + 2*Sin[1]"),
+    ("Integrate[1/(2+Cos[x]),{x,0,Pi/2}]", "Pi/(3*Sqrt[3])"),
+    ("Integrate[1/(1+Sin[x]),{x,0,Pi/2}]", "1"),
+    (
+      "Integrate[x Tan[x]^2,{x,0,Pi/4}]",
+      "(8*Pi - Pi^2 - 16*Log[2])/32",
+    ),
+  ]);
+}
+
+#[test]
+fn messages_for_region_integrals() {
+  check_messages(&[
+    (
+      "HessenbergDecomposition[{{1,2},{3,4}}]",
+      "HessenbergDecomposition::schurf: HessenbergDecomposition has received a matrix with infinite precision.",
+    ),
+    (
+      "RegionCentroid[HalfDisk[]]",
+      "RegionCentroid::reg: HalfDisk[] is not a correctly specified region.",
+    ),
+  ]);
+}
+
+#[test]
+fn exponential_moments_of_discrete_uniform_variables() {
+  check(&[
+    (
+      "Expectation[Exp[2x],x\\[Distributed]DiscreteUniformDistribution[{0,3}]]",
+      "(1 + E^2 + E^4 + E^6)/4",
+    ),
+    (
+      "Expectation[Exp[x],x\\[Distributed]DiscreteUniformDistribution[{1,4}]]",
+      "(E*(1 + E + E^2 + E^3))/4",
+    ),
+    (
+      "Expectation[Exp[x],x\\[Distributed]DiscreteUniformDistribution[{1,3}]]",
+      "(E*(1 + E + E^2))/3",
+    ),
+    (
+      "Expectation[Exp[3x],x\\[Distributed]DiscreteUniformDistribution[{2,5}]]",
+      "(E^6*(1 + E^3 + E^6 + E^9))/4",
+    ),
+    (
+      "Expectation[Exp[-x],x\\[Distributed]DiscreteUniformDistribution[{1,3}]]",
+      "(1 + E + E^2)/(3*E^3)",
+    ),
+    (
+      "Expectation[x^2,x\\[Distributed]DiscreteUniformDistribution[{1,6}]]",
+      "91/6",
+    ),
+  ]);
+}

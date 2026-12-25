@@ -940,6 +940,41 @@ fn finite_bound_value(
   crate::evaluator::evaluate_expr_to_expr(&sub)
 }
 
+/// `e` with the even powers taken out of its square roots as absolute
+/// values, `Sqrt[Cosh[x]^2]` as `Abs[Cosh[x]]` and `Sqrt[1 + x^(-2)]` as
+/// `Sqrt[1 + x^2]/Abs[x]`: the same for real `var`.
+fn with_squares_out_of_roots(e: &Expr, var: &str) -> Expr {
+  let ev = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let split = |base: &Expr, exponent: &Expr| -> Option<Expr> {
+    let (p, 2) = crate::functions::math_ast::expr_to_rational(exponent)? else {
+      return None;
+    };
+    let base = ev(&call1("Factor", call1("Together", base.clone())))?;
+    let mut inside = Vec::new();
+    let mut outside = Vec::new();
+    for f in
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&base)
+    {
+      match crate::functions::symbolic_sums::as_power(&f) {
+        Some((b, Expr::Integer(m))) if m % 2 == 0 && contains_var(&b, var) => {
+          outside.push(pow2(call1("Abs", b), Expr::Integer(m / 2 * p)));
+        }
+        _ => inside.push(f),
+      }
+    }
+    if outside.is_empty() {
+      return None;
+    }
+    outside.push(pow2(times(inside), exponent.clone()));
+    ev(&times(outside))
+  };
+  let e =
+    crate::syntax::map_children(e, &|c| with_squares_out_of_roots(c, var));
+  crate::functions::symbolic_sums::as_power(&e)
+    .and_then(|(b, m)| split(&b, &m))
+    .unwrap_or(e)
+}
+
 /// `f` with the roots `Sqrt[c + c w]` and `Sqrt[c - c w]`, for a rational
 /// `c > 0` and a sine or cosine `w` in `var`, as waves of half the angle.
 fn with_half_angle_roots(f: &Expr, var: &str) -> Expr {
@@ -1284,6 +1319,21 @@ fn definite_integral(
   }
   // `Sqrt[1 + Cos[x]]` is `Sqrt[2] Abs[Cos[x/2]]`, which switches its sign.
   if unresolved && symbols.is_empty() && !infinite {
+    // `(1 - Cos[t])^2 + Sin[t]^2` is `2 - 2 Cos[t]`.
+    let shorter = crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Simplify",
+      args[0].clone(),
+    ))?;
+    let squares_out = with_squares_out_of_roots(&shorter, var);
+    if !crate::evaluator::pattern_matching::expr_equal(&squares_out, &args[0]) {
+      let value = crate::evaluator::evaluate_expr_to_expr(&call(
+        "Integrate",
+        vec![squares_out, args[1].clone()],
+      ))?;
+      if !expr_contains_head(&value, "Integrate") {
+        return Ok(value);
+      }
+    }
     let half_angle = with_half_angle_roots(&args[0], var);
     if !crate::evaluator::pattern_matching::expr_equal(&half_angle, &args[0]) {
       let value = crate::evaluator::evaluate_expr_to_expr(&call(
@@ -1382,7 +1432,25 @@ fn definite_by_antiderivative(
   // Fall back: compute indefinite integral and evaluate at bounds
   // An enclosing integral keeps the radicands noted so far, plus these.
   let outer = BRANCH_RADICANDS.with(|r| std::mem::take(&mut *r.borrow_mut()));
-  let antideriv = integrate(&args[0], var);
+  // (What the indefinite integral finds by rewriting the integrand is checked
+  // by quadrature.)
+  let antideriv = integrate(&args[0], var).or_else(|| {
+    let numeric = symbols.is_empty()
+      && bound_to_f64(lo).is_some_and(f64::is_finite)
+      && bound_to_f64(hi).is_some_and(f64::is_finite);
+    if !numeric {
+      return None;
+    }
+    let primitive = crate::evaluator::evaluate_expr_to_expr(&call(
+      "Integrate",
+      vec![args[0].clone(), id_expr(var)],
+    ))
+    .ok()?;
+    if expr_contains_head(&primitive, "Integrate") {
+      return None;
+    }
+    crate::functions::primitive_rules::with_cuts(primitive)
+  });
   let radicands = BRANCH_RADICANDS.with(|r| {
     let mut r = r.borrow_mut();
     let inner = std::mem::replace(&mut *r, outer);
@@ -1547,12 +1615,11 @@ fn definite_by_antiderivative(
       emit_idiv(&args[0], lo, hi);
       return Ok(unevaluated("Integrate", args));
     }
-    if symbols.is_empty()
-      && ["ArcTan", "ArcSin", "ArcCos"]
+    if symbols.is_empty() {
+      let has_angle = ["ArcTan", "ArcSin", "ArcCos"]
         .iter()
-        .any(|h| expr_contains_head(&antideriv, h))
-    {
-      return Ok(over_one_denominator(result));
+        .any(|h| expr_contains_head(&antideriv, h));
+      return Ok(over_one_denominator(result, has_angle));
     }
     if !symbols.is_empty() && has_infinite_bound {
       let mut seen = std::collections::BTreeSet::new();
@@ -1569,8 +1636,10 @@ fn definite_by_antiderivative(
 }
 
 /// An exact number over one denominator, `n Log[m]` as `Log[m^n]`, where that
-/// is no longer than `value` (`-2 + Pi^2/4` is `(-8 + Pi^2)/4`).
-fn over_one_denominator(value: Expr) -> Expr {
+/// is no longer than `value` (`-2 + Pi^2/4` is `(-8 + Pi^2)/4`). Without an
+/// inverse function in the primitive only a shorter form counts, and
+/// logarithms stay apart.
+fn over_one_denominator(value: Expr, has_angle: bool) -> Expr {
   if crate::syntax::contains_inexact(&value)
     || crate::functions::assumed_sign::mentions_imaginary_unit(&value)
     || !crate::functions::predicate_ast::is_numeric_q(&value)
@@ -1586,12 +1655,14 @@ fn over_one_denominator(value: Expr) -> Expr {
   };
   let candidate = crate::quietly(|| {
     let together = by("Together", by("Expand", value.clone())?)?;
-    Ok::<_, InterpreterError>(
-      crate::functions::polynomial_ast::merge_integer_logarithms(&together),
-    )
+    Ok::<_, InterpreterError>(if has_angle {
+      crate::functions::polynomial_ast::merge_integer_logarithms(&together)
+    } else {
+      together
+    })
   });
   match candidate {
-    Ok(c) if size(&c) <= size(&value) => c,
+    Ok(c) if size(&c) < size(&value) + i128::from(has_angle) => c,
     _ => value,
   }
 }
@@ -1690,6 +1761,19 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::syntax::MessagePiece::Text(".".to_string()),
     ]));
     return Ok(unevaluated("Integrate", args));
+  }
+
+  // `Integrate[f, {x, y} ∈ region]`, or `p ∈ region` for the whole point.
+  if let Expr::FunctionCall { name, args: parts } = &args[1]
+    && name == "Element"
+    && let [vars, region @ Expr::FunctionCall { .. }] = parts.as_slice()
+  {
+    return Ok(
+      crate::functions::region_integral::integrate_over_region(
+        &args[0], vars, region,
+      )
+      .unwrap_or_else(|| unevaluated("Integrate", args)),
+    );
   }
 
   // An indexed variable (`x[1]`) is integrated as a fresh symbol put in
@@ -26151,6 +26235,16 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 pub fn nintegrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Machine underflow in the evaluated function is silent here.
   let _silent_underflow = crate::SilentMachineUnderflow::new();
+  if let Some(Expr::FunctionCall { name, args: parts }) = args.get(1)
+    && name == "Element"
+    && let [vars, region @ Expr::FunctionCall { .. }] = parts.as_slice()
+    && let Some(value) =
+      crate::functions::region_integral::integrate_over_region(
+        &args[0], vars, region,
+      )
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&call1("N", value));
+  }
   with_nintegrate_budget(|| nintegrate_ast_impl(args))
 }
 
@@ -33155,7 +33249,155 @@ pub fn asymptotic_integrate_ast(
   Ok(unevaluated("AsymptoticIntegrate", args))
 }
 
+/// The curvature of `curve` at `var` from its square,
+/// `(|r'|^2 |r''|^2 - (r'.r'')^2)/|r'|^6`, in lowest terms: an absolute
+/// value over a power when the speed is plainly positive, one root
+/// otherwise. `None` when the square does not factor into polynomials.
+fn curvature_from_square(curve: &Expr, var: &str) -> Option<Expr> {
+  let ev = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let x = id_expr(var);
+  let point: Vec<Expr> = match curve {
+    Expr::List(items) => items.to_vec(),
+    graph => vec![x.clone(), graph.clone()],
+  };
+  // (Polynomials in `E^t` do not come out in lowest terms.)
+  fn has_exponential(e: &Expr, var: &str) -> bool {
+    if crate::functions::symbolic_sums::as_power(e)
+      .is_some_and(|(_, m)| contains_var(&m, var))
+    {
+      return true;
+    }
+    let found = std::cell::Cell::new(false);
+    crate::syntax::map_children(e, &|c| {
+      found.set(found.get() || has_exponential(c, var));
+      c.clone()
+    });
+    found.get()
+  }
+  if has_exponential(curve, var) {
+    return None;
+  }
+  let d = |e: &Expr| ev(&call("D", vec![e.clone(), x.clone()]));
+  let first: Vec<Expr> = point.iter().map(d).collect::<Option<_>>()?;
+  let second: Vec<Expr> = first.iter().map(d).collect::<Option<_>>()?;
+  let dot = |a: &[Expr], b: &[Expr]| {
+    plus(
+      a.iter()
+        .zip(b)
+        .map(|(a, b)| times2(a.clone(), b.clone()))
+        .collect(),
+    )
+  };
+  let speed = dot(&first, &first);
+  let square = div2(
+    minus2(
+      times2(speed.clone(), dot(&second, &second)),
+      pow2(dot(&first, &second), Expr::Integer(2)),
+    ),
+    pow2(speed, Expr::Integer(3)),
+  );
+  let square = ev(&call1("Together", square))?;
+  // Each factor with its exponent, `Cos[t]^2 + Sin[t]^2` being 1.
+  let is_one = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, args } if name == "Plus"
+      && args.len() == 2)
+      && crate::functions::dsolve_tools::mentions_head(e, "Sin")
+      && matches!(ev(&call1("TrigReduce", e.clone())), Some(Expr::Integer(1)))
+  };
+  let factors = |head: &str| -> Option<(Expr, Vec<(Expr, i128)>)> {
+    let part = ev(&call1(head, square.clone()))?;
+    let Expr::List(ref items) = ev(&call1("FactorList", part))? else {
+      return None;
+    };
+    let mut constant = Expr::Integer(1);
+    let mut out = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+      let Expr::List(pair) = item else {
+        return None;
+      };
+      let [base, Expr::Integer(m)] = pair.as_slice() else {
+        return None;
+      };
+      if i == 0 {
+        constant = ev(&pow2(base.clone(), Expr::Integer(*m)))?;
+      } else if !is_one(base) {
+        out.push((base.clone(), *m));
+      }
+    }
+    Some((constant, out))
+  };
+  let (nc, above) = factors("Numerator")?;
+  let (dc, below) = factors("Denominator")?;
+  // A sum of even powers of functions of the variable alone.
+  let plainly_positive = |e: &Expr| {
+    let mut symbols = std::collections::BTreeSet::new();
+    crate::functions::assumed_sign::parameters(e, &mut symbols);
+    symbols.remove(var);
+    let terms = crate::functions::polynomial_ast::collect_additive_terms(e);
+    symbols.is_empty()
+      && terms.len() > 1
+      && terms.iter().all(|t| {
+        crate::functions::polynomial_ast::collect_multiplicative_factors(t)
+          .iter()
+          .all(|f| {
+            crate::functions::math_ast::try_eval_to_f64(f)
+              .is_some_and(|v| v > 0.0)
+              || matches!(
+                crate::functions::symbolic_sums::as_power(f),
+                Some((_, Expr::Integer(m))) if m % 2 == 0
+              )
+          })
+      })
+  };
+  let build = |factors: &[(Expr, i128)]| {
+    times(
+      factors
+        .iter()
+        .map(|(b, m)| pow2(b.clone(), Expr::Integer(*m)))
+        .collect(),
+    )
+  };
+  let half = |m: i128| crate::functions::math_ast::make_rational(m, 2);
+  let constant = call1("Sqrt", div2(nc, dc));
+  if below.iter().all(|(b, _)| plainly_positive(b))
+    && above.iter().all(|(b, m)| m % 2 == 0 || plainly_positive(b))
+  {
+    let mut parts = vec![constant];
+    for (b, m) in &above {
+      parts.push(if plainly_positive(b) {
+        pow2(b.clone(), half(*m))
+      } else {
+        let size = if contains_var(b, var) {
+          "RealAbs"
+        } else {
+          "Abs"
+        };
+        if size == "Abs" {
+          return ev(&times2(
+            parts[0].clone(),
+            call1("Sqrt", div2(build(&above), build(&below))),
+          ));
+        }
+        pow2(call1(size, b.clone()), Expr::Integer(m / 2))
+      });
+    }
+    for (b, m) in &below {
+      parts.push(pow2(b.clone(), half(-m)));
+    }
+    return ev(&times(parts));
+  }
+  ev(&times2(
+    constant,
+    call1("Sqrt", div2(build(&above), build(&below))),
+  ))
+}
+
 pub fn arc_curvature_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [curve, Expr::Identifier(var)] = args
+    && let Some(curvature) = curvature_from_square(curve, var)
+  {
+    return Ok(curvature);
+  }
   // Reuse FrenetSerretSystem and extract the curvature
   let fss = frenet_serret_system_for("ArcCurvature", args)?;
   if matches!(&fss, Expr::FunctionCall { name, .. } if name == "ArcCurvature") {

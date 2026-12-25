@@ -16166,3 +16166,31 @@ write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
   `Mean[TruncatedDistribution[{a, b}, UniformDistribution[{0, 1}]]]`.
 - Moments of truncated and censored normal distributions, and
   `Kurtosis[BetaDistribution[a, b]]`, are not brought to wolframscript's form.
+
+## Integrals over regions, arc length and curvature
+
+- `Integrate[f, p \[Element] reg]` works for the basic solids, polygons in
+  the plane, lines, points, `ImplicitRegion` with polynomial inequalities and
+  `ParametricRegion` with constant ranges. Unions and other Boolean regions,
+  cylinders and cones about a slanted axis, and ellipsoid surfaces stay
+  unevaluated. `x \[Element] Line[{{0}, {1}}]` gives a list in wolframscript.
+- `NIntegrate` over a region evaluates the exact integral and differs in the
+  last digits.
+- `RegionMember[reg, {x, y}]` with symbolic coordinates: unevaluated for
+  regions with symbolic parameters, `Line`, `Cylinder`, `HalfPlane` and
+  `InfiniteLine`; a partly numeric point is not simplified further
+  (`RegionMember[Disk[], {x, 2}]` is `False` in wolframscript). The operator
+  form `RegionMember[reg]` stays unevaluated.
+- `ArcCurvature` of curves with exponentials and of the astroid
+  (`Sqrt[Csc[t]^2 + Sec[t]^2]/3`) has another form, and
+  `FrenetSerretSystem` is not simplified the same way.
+- `ArcLength[{t, t^2}, {t, 0, 1}]` and other lengths are not written over one
+  denominator.
+- Definite integrals in another form: `1/(1 + E^t)^2`,
+  `Sin[x] Sin[2 x] Sin[3 x]`, `1/(1 + Sqrt[x])`, `1/(x + Sqrt[x])`,
+  `Tan[x]^3`, `Sec[x]^3`, `Sqrt[Tan[x]]`, `Log[x]^2/x^2`.
+- `Integrate[Sqrt[1 + 1/x^2], x]` and `Integrate[Sqrt[1 - 1/x^2], x]` stay
+  unevaluated.
+- `Eigensystem` of a matrix with nested or complex radicals as eigenvalues
+  (the path graph on four vertices, a circulant) is not denested.
+- `IsolatingInterval` and `RootIntervals` choose other or no intervals.

@@ -2831,7 +2831,7 @@ Pruning,"Remove the outermost branches of thin objects in an image",✅,pure,8.0
 SignPadding,"Option for the NumberForm family: True puts the sign before the field padding; False (the default) keeps it next to the digits",✅,pure,2.0,2828
 TransposeLayer,"",🚫,,11.1,2828
 ContainsOnly,"Tests if a list contains only specified elements",✅,pure,10.2,2837
-CoordinateChartData,"",🚫,,9.0,2837
+CoordinateChartData,"Metric, scale factors, volume factor and coordinate ranges of a coordinate chart",✅,pure,9.0,2837
 Dated,"Symbolic wrapper associating a value with a date",✅,pure,11.0,2837
 DisjointQ,"True if lists share no common elements",✅,pure,10.0,2837
 FormObject,"",🚫,,10.0,2837
