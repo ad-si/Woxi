@@ -25166,12 +25166,13 @@ fn find_minimum_in_domains(
 /// A local minimum of `f` near the starting values `a` and `b`: the
 /// golden-section point between them brackets one when it lies below both,
 /// otherwise the bracket is grown downhill from the lower start; Brent's
-/// parabolic/golden-section search then narrows it. None when no finite
-/// bracket turns up.
+/// parabolic/golden-section search then narrows it to the relative
+/// tolerance `rel_tol`. None when no finite bracket turns up.
 fn two_point_brent_minimum(
   f: impl Fn(f64) -> f64,
   a: f64,
   b: f64,
+  rel_tol: f64,
 ) -> Option<f64> {
   const GOLD: f64 = std::f64::consts::GOLDEN_RATIO;
   const CGOLD: f64 = 0.381_966_011_250_105;
@@ -25179,8 +25180,9 @@ fn two_point_brent_minimum(
   let m = a + CGOLD * (b - a);
   let fm = f(m);
   let (mut ax, bx, mut cx);
-  if fm < fa && fm < fb {
+  let fbx = if fm < fa && fm < fb {
     (ax, bx, cx) = (a, m, b);
+    fm
   } else {
     // Downhill from the higher start toward (and past) the lower one.
     let (mut p, mut fp, mut q, mut fq) = if fb <= fa {
@@ -25200,10 +25202,25 @@ fn two_point_brent_minimum(
         return None;
       }
     }
-    let _ = fp;
+    // An exact tie past a descent is a plateau, which brackets nothing: the
+    // last stride may have cleared a minimum lying on the slope. Halve it
+    // back toward that slope, and keep the first lower point found.
+    if fr == fq && fq < fp {
+      let mut outer = q;
+      for _ in 0..8 {
+        let inner = f64::midpoint(p, outer);
+        let f_inner = f(inner);
+        if f_inner < fq {
+          (q, fq, r) = (inner, f_inner, outer);
+          break;
+        }
+        outer = inner;
+      }
+    }
     (ax, bx, cx) = (p, q, r);
-  }
-  if !f(bx).is_finite() {
+    fq
+  };
+  if !fbx.is_finite() {
     return None;
   }
   // Brent's method on the bracket (ax, bx, cx).
@@ -25212,11 +25229,11 @@ fn two_point_brent_minimum(
   }
   let (mut lo, mut hi) = (ax, cx);
   let (mut x, mut w, mut v) = (bx, bx, bx);
-  let (mut fx, mut fw, mut fv) = (f(bx), f(bx), f(bx));
+  let (mut fx, mut fw, mut fv) = (fbx, fbx, fbx);
   let (mut d, mut e) = (0.0f64, 0.0f64);
   for _ in 0..200 {
     let xm = f64::midpoint(lo, hi);
-    let tol1 = 1.0e-10 * x.abs() + 1.0e-20;
+    let tol1 = rel_tol * x.abs() + 1.0e-20;
     let tol2 = 2.0 * tol1;
     if (x - xm).abs() <= tol2 - 0.5 * (hi - lo) {
       break;
@@ -25276,6 +25293,23 @@ fn two_point_brent_minimum(
     }
   }
   fx.is_finite().then_some(x)
+}
+
+/// Whether `expr` holds a derivative of a user-defined function that has no
+/// symbolic form (`Derivative[1][f][x]` for `f[x_?NumericQ] := …`). It has a
+/// value at a point, but only by finite differences of `f`: many evaluations
+/// each, and too noisy for a Newton search to converge on.
+fn has_opaque_derivative(expr: &Expr) -> bool {
+  if let Expr::CurriedCall { func, args } = expr
+    && let Expr::FunctionCall { name, .. } = func.as_ref()
+    && name == "Derivative"
+    && let [Expr::Identifier(f)] = args.as_slice()
+  {
+    return crate::FUNC_DEFS.with(|defs| defs.borrow().contains_key(f));
+  }
+  crate::syntax::expr_children(expr)
+    .iter()
+    .any(|c| has_opaque_derivative(c))
 }
 
 type Derivatives = Option<(Vec<Expr>, Vec<Vec<Expr>>)>;
@@ -25529,13 +25563,39 @@ fn find_minimum_inner(
       return Ok(unevaluated(func_name, args));
     }
     let sign = if maximize { -1.0 } else { 1.0 };
+    // Without symbolic derivatives there is nothing to polish the point
+    // with, so Brent's search has the last word. A minimum cannot be placed
+    // more precisely than the square root of the machine precision by
+    // comparing values.
+    let opaque = crate::functions::calculus_ast::differentiate_expr(f, var)
+      .is_ok_and(|d| has_opaque_derivative(&simplify(d)));
+    let rel_tol = if opaque { f64::EPSILON.sqrt() } else { 1.0e-10 };
     let objective = |x: f64| {
-      crate::quietly(|| find_root_eval_at(f, var, x))
+      let value = crate::quietly(|| find_root_eval_at(f, var, x))
         .ok()
         .filter(|v| v.is_finite())
-        .map_or(f64::INFINITY, |v| sign * v)
+        .map_or(f64::INFINITY, |v| sign * v);
+      if opaque {
+        fire_step_monitor(evaluation_monitor, std::slice::from_ref(var), &[x]);
+      }
+      value
     };
-    if let Some(best) = two_point_brent_minimum(objective, x0v, x1v) {
+    if let Some(best) = two_point_brent_minimum(objective, x0v, x1v, rel_tol) {
+      if opaque {
+        // Evaluated at the returned point last, as the search below does, so
+        // that anything the objective assigns belongs to the minimum.
+        let value = sign * objective(best);
+        return Ok(Expr::List(
+          vec![
+            Expr::Real(value),
+            Expr::List(
+              vec![rule_expr(Expr::Identifier(var.clone()), Expr::Real(best))]
+                .into(),
+            ),
+          ]
+          .into(),
+        ));
+      }
       let mut polished = args.to_vec();
       polished[1] = Expr::List(
         vec![Expr::Identifier(var.clone()), Expr::Real(best)].into(),
@@ -25593,7 +25653,7 @@ fn find_minimum_inner(
             value_at(&p)
           };
           if let Some(x) =
-            two_point_brent_minimum(along, point[k], point[k] + steps[k])
+            two_point_brent_minimum(along, point[k], point[k] + steps[k], 1e-10)
           {
             let fx = along(x);
             if fx <= best {
@@ -25848,12 +25908,15 @@ fn find_minimum_inner(
   // least-squares objective built from `NDSolve`/`ReplaceAll` that
   // intentionally blocks symbolic differentiation. `differentiate_expr`
   // then falls back to an unevaluated `Derivative[…][…]` form, which
-  // doesn't reduce to a real number at any point. Detect that once at the
-  // starting point, and fall back to a derivative-free search below
+  // doesn't reduce to a real number at any point, or only by finite
+  // differences, whose noise keeps a one-dimensional Newton search from ever
+  // meeting its tolerance. Detect that once at the starting point, and fall
+  // back to a derivative-free search below
   // instead of failing outright — matching Wolfram, which switches
   // methods automatically whenever the objective isn't symbolically
   // differentiable.
   let symbolic_works = symbolic_derivatives.is_some()
+    && !(n == 1 && grad_exprs.iter().any(has_opaque_derivative))
     && (0..n).all(|i| eval_at(&grad_exprs[i], &x).is_ok())
     && hess_exprs
       .iter()
