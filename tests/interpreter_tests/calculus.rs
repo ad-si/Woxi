@@ -2219,6 +2219,50 @@ mod integrate_reciprocal_powers {
   }
 }
 
+/// A product that expands to a sum of powers of the variable is integrated
+/// term by term, so a `1/x` term gives `Log[x]` and not the `Log[x^2]/2` of
+/// the substitution `u = x^2`.
+mod integrate_laurent_product {
+  use super::*;
+
+  #[test]
+  fn power_times_sum_with_reciprocal_square() {
+    assert_eq!(
+      interpret("Integrate[x (1 + x^(-2)), x]").unwrap(),
+      "x^2/2 + Log[x]"
+    );
+    assert_eq!(
+      interpret("Integrate[x (2 + x^(-2)), x]").unwrap(),
+      "x^2 + Log[x]"
+    );
+  }
+
+  #[test]
+  fn power_of_sum_with_reciprocal_square() {
+    assert_eq!(
+      interpret("Integrate[x (1 + x^(-2))^2, x]").unwrap(),
+      "-1/2*1/x^2 + x^2/2 + 2*Log[x]"
+    );
+  }
+
+  #[test]
+  fn product_expanding_to_a_polynomial() {
+    assert_eq!(
+      interpret("Integrate[x^3 (1 + x^(-2)), x]").unwrap(),
+      "x^2/2 + x^4/4"
+    );
+    assert_eq!(
+      interpret("Integrate[(a + x^(-1)) x^2, x]").unwrap(),
+      "x^2/2 + (a*x^3)/3"
+    );
+  }
+
+  #[test]
+  fn polynomial_power_keeps_its_form() {
+    assert_eq!(interpret("Integrate[(1 + x)^5, x]").unwrap(), "(1 + x)^6/6");
+  }
+}
+
 mod differentiate_arctan2 {
   use super::*;
 
@@ -10291,6 +10335,42 @@ mod quadratic_denominator {
 
 mod dsolve {
   use super::*;
+
+  /// With an algebraic integrating factor nothing merges term by term, so
+  /// the factor multiplies the antiderivative as a whole.
+  #[test]
+  fn first_order_linear_algebraic_integrating_factor() {
+    assert_eq!(
+      interpret("DSolve[-2 p x[p] + (p - p^2) x'[p] == p^2, x[p], p]").unwrap(),
+      "{{x[p] -> (p^2/2 - p^3/3)/(-1 + p)^2 + C[1]/(-1 + p)^2}}"
+    );
+    assert_eq!(
+      interpret("DSolve[-2 x[p] - p x'[p] == -Log[p], x[p], p]").unwrap(),
+      "{{x[p] -> C[1]/p^2 + (-1 + 2*Log[p])/4}}"
+    );
+  }
+
+  /// An exponential integrating factor still cancels term by term.
+  #[test]
+  fn first_order_linear_exponential_integrating_factor() {
+    assert_eq!(
+      interpret("DSolve[y'[x] + 2 y[x] == E^x + E^(3 x), y[x], x]").unwrap(),
+      "{{y[x] -> E^x/3 + E^(3*x)/5 + C[1]/E^(2*x)}}"
+    );
+  }
+
+  /// `x/x^2` is `1/x` before it is integrated: `Log[x]`, not `Log[x^2]/2`.
+  #[test]
+  fn first_order_linear_reciprocal_forcing() {
+    assert_eq!(
+      interpret("DSolve[y'[x] + y[x]/x == 1/x^2, y[x], x]").unwrap(),
+      "{{y[x] -> C[1]/x + Log[x]/x}}"
+    );
+    assert_eq!(
+      interpret("DSolve[y'[x] + y[x]/x == 1/x^2 + 1, y[x], x]").unwrap(),
+      "{{y[x] -> C[1]/x + (x^2/2 + Log[x])/x}}"
+    );
+  }
 
   /// `a x y' + b y + c y^2 == d x^k` is a Riccati equation that the
   /// substitution `y = (a/c) x u'/u` turns into a Bessel equation; it used

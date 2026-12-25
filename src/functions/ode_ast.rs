@@ -16286,8 +16286,14 @@ fn solve_first_order_linear(
 
   let mu = pow2(const_expr("E"), p_integral.clone());
 
-  let mu_q =
-    crate::functions::calculus_ast::simplify(times2(mu.clone(), q_expr));
+  // Evaluated before simplifying, so `x/x^2` is `1/x` and its primitive
+  // `Log[x]`, not `Log[x^2]/2`.
+  let mu_q = {
+    let product = times2(mu.clone(), q_expr);
+    crate::functions::calculus_ast::simplify(
+      crate::evaluator::evaluate_expr_to_expr(&product).unwrap_or(product),
+    )
+  };
 
   let mu_q_integral = primitive(&mu_q, x_name, 1, start);
 
@@ -16304,8 +16310,23 @@ fn solve_first_order_linear(
     .unwrap_or(mu_q_integral);
   let particular = match &mu_q_integral {
     // A sum of several antiderivative terms: scale each one so the
-    // exponentials cancel term by term instead of staying nested.
+    // exponentials cancel term by term instead of staying nested. An
+    // algebraic factor (`E^(-2 Log[-1 + p])` is `(-1 + p)^(-2)`) has no
+    // exponentials to merge, so it multiplies the sum as a whole:
+    // `(p^2/2 - p^3/3)/(-1 + p)^2`, as in wolframscript.
     Expr::FunctionCall { name, args } if name == "Plus" => {
+      let factor = crate::evaluator::evaluate_expr_to_expr(&inv_mu)?;
+      if !crate::functions::polynomial_ast::solve_periodic::has_exponential(
+        &factor, x_name,
+      ) {
+        return Ok(plus2(
+          crate::evaluator::evaluate_expr_to_expr(&times2(
+            factor.clone(),
+            mu_q_integral.clone(),
+          ))?,
+          crate::functions::calculus_ast::simplify(times2(factor, make_c(1))),
+        ));
+      }
       let scaled: Vec<Expr> = args
         .iter()
         .map(|t| {
