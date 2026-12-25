@@ -6140,7 +6140,12 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // closed-form `(tr ± Sqrt[tr² − 4·det]) / 2`. Sort descending so the
   // result matches `Eigenvalues[{{1.5, 0.5}, {0.5, 2.0}}]`
   // → `{2.3090169…, 1.1909830…}`.
+  let inexact = matrix
+    .iter()
+    .flatten()
+    .any(crate::functions::math_ast::contains_inexact_real);
   if n == 2
+    && inexact
     && let (Some(a), Some(b), Some(c), Some(d)) = (
       try_eval_to_f64(&matrix[0][0]),
       try_eval_to_f64(&matrix[0][1]),
@@ -6165,19 +6170,23 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // Triangular (incl. diagonal) matrices with symbolic entries: the
-  // eigenvalues are the diagonal entries, in matrix order. (All-numeric
-  // matrices are handled by the integer/float paths above, which also sort,
-  // so this only fires when at least one entry is symbolic or complex —
-  // otherwise the generic characteristic-polynomial path would print an
-  // unsimplified `(a + b ± Sqrt[a² − 2ab + b²]) / 2` instead of `{a, b}`.)
-  if !matrix_all_numeric(&matrix) && is_triangular_matrix(&matrix) {
+  // Triangular (incl. diagonal) matrices: the eigenvalues are the diagonal
+  // entries. (Inexact real matrices are handled by the float paths.)
+  if !(inexact && matrix_all_numeric(&matrix)) && is_triangular_matrix(&matrix)
+  {
     // Complex-numeric diagonals sort like wolframscript: descending
     // magnitude, ties ascending by (Re, Im) — Eigenvalues[{{I, 0}, {0, 2}}]
     // is {2, I} and {{2 I, 0}, {0, -2}} gives {-2, 2 I}. Symbolic entries
     // follow in canonical order: {{x, 0, 0}, {0, 2, 0}, {0, 0, -3}} gives
     // {-3, 2, x}.
-    let diag: Vec<Expr> = (0..n).map(|i| matrix[i][i].clone()).collect();
+    let mut diag: Vec<Expr> = (0..n).map(|i| matrix[i][i].clone()).collect();
+    if diag
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+    {
+      sort_eigenvalues(&mut diag);
+      return Ok(Expr::List(diag.into()));
+    }
     return Ok(Expr::List(sort_with_canonical(diag).into()));
   }
 
@@ -6240,6 +6249,15 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       times(vec![Expr::Integer(-2), a.clone(), d.clone()]),
       pow(d.clone(), Expr::Integer(2)),
     ]);
+    // The squares of a cosine and a sine of the same number add up.
+    let disc = if crate::functions::predicate_ast::is_numeric_q(&disc)
+      && expr_contains_head(&disc, "Cos")
+      && expr_contains_head(&disc, "Sin")
+    {
+      evaluate_expr_to_expr(&call1("Simplify", disc))?
+    } else {
+      disc
+    };
     let (sqrt_disc, halve) = discriminant_root(&disc)?;
     let trace = plus(vec![a, d]);
     let lambda_minus = div2(
@@ -6766,10 +6784,11 @@ fn symbolic_3x3_eigenvalues(
 fn symbolic_2x2_eigenvectors(
   matrix: &[Vec<Expr>],
 ) -> Result<Option<Expr>, InterpreterError> {
-  if matrix
-    .iter()
-    .flatten()
-    .all(crate::functions::predicate_ast::is_numeric_q)
+  if matrix.iter().flatten().all(|e| expr_to_gq(e).is_some())
+    || matrix
+      .iter()
+      .flatten()
+      .any(crate::functions::math_ast::contains_inexact_real)
   {
     return Ok(None);
   }

@@ -3961,6 +3961,14 @@ fn match_neg_a_x_squared(expr: &Expr, var: &str) -> Option<Expr> {
             if is_var_squared(&rest_expr, var) {
               return Some(positive_coeff);
             }
+            // Times[-coeff, a, x^2] => coeff a
+            if let Some(a) = match_a_x_squared(&rest_expr, var) {
+              return crate::evaluator::evaluate_expr_to_expr(&times2(
+                positive_coeff,
+                a,
+              ))
+              .ok();
+            }
           }
         }
       }
@@ -12060,21 +12068,6 @@ std::thread_local! {
   static IBP_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// Check if expr is a polynomial in var (derivatives eventually reach 0).
-fn is_polynomial_in(expr: &Expr, var: &str) -> bool {
-  let mut current = expr.clone();
-  for _ in 0..20 {
-    if matches!(&current, Expr::Integer(0)) {
-      return true;
-    }
-    match differentiate(&current, var) {
-      Ok(d) => current = simplify(d),
-      Err(_) => return false,
-    }
-  }
-  false
-}
-
 /// Match `1/p(x)` where `p` is an irreducible-looking univariate polynomial
 /// of degree ≥ 5 with no rational roots. Returns the wolframscript-style
 /// `RootSum[Function[p in #1], Function[Log[x - #1] / p'(#1)]]` antiderivative.
@@ -12712,7 +12705,7 @@ fn try_integration_by_parts(factors: &[&Expr], var: &str) -> Option<Expr> {
     && is_constant_wrt(base, var)
     && !is_constant_wrt(exp, var)
     && let Some(coeff) = try_match_linear_arg(exp, var)
-    && is_polynomial_in(u, var)
+    && crate::functions::polynomial_ast::is_polynomial(u, var)
   {
     return try_integrate_poly_times_const_exp(
       u,
@@ -12732,7 +12725,7 @@ fn try_integration_by_parts(factors: &[&Expr], var: &str) -> Option<Expr> {
     && name == "Tan"
     && args.len() == 1
     && let Some(a) = try_match_linear_arg(&args[0], var)
-    && is_polynomial_in(u, var)
+    && crate::functions::polynomial_ast::is_polynomial(u, var)
   {
     let i = id_expr("I");
     let rate = times(vec![Expr::Integer(2), i.clone(), a.clone()]);
@@ -13255,6 +13248,22 @@ fn classify_quadratic_const(q: &Expr) -> Option<(bool, Expr)> {
       operand,
     } if is_manifestly_positive_symbolic(operand) => {
       Some((true, symbolic_sqrt(operand)))
+    }
+    // An irrational number shows its sign by its value: `Log[2]`, `-Pi`.
+    _ if crate::functions::predicate_ast::is_numeric_q(q)
+      && crate::functions::math_ast::expr_to_rational(q).is_none() =>
+    {
+      let value =
+        crate::functions::math_ast::try_eval_to_f64(q).filter(|v| *v != 0.0)?;
+      let magnitude = if value < 0.0 {
+        neg(q.clone())
+      } else {
+        q.clone()
+      };
+      let root =
+        crate::evaluator::evaluate_expr_to_expr(&call1("Sqrt", magnitude))
+          .ok()?;
+      Some((value < 0.0, root))
     }
     _ => None,
   }
@@ -14004,7 +14013,7 @@ fn try_integrate_rational_times_sqrt_quadratic(
   eval(plus(terms)).or(Some(result))
 }
 
-fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
+pub(crate) fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
   use crate::functions::integrate_kernels::{
     exponential_primitive, incomplete_gamma_primitive,
     is_exponential_times_wave,
@@ -14031,6 +14040,7 @@ fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
   {
     return Some(primitive);
   }
+  use crate::functions::integrate_constant_base::integrate_constant_base;
   use crate::functions::integrate_exponential_integrals::{
     integrate_kernel_over_pole, integrate_kernel_times_rational,
     integrate_trig_product_over_pole,
@@ -14048,6 +14058,7 @@ fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
     .or_else(|| integrate_kernel_times_rational(expr, var))
     .or_else(|| integrate_trig_product_over_pole(expr, var))
     .or_else(|| integrate_by_substitution(expr, var, Stage::First))
+    .or_else(|| integrate_constant_base(expr, var))
     .or_else(|| integrate_by_rules(expr, var))
     .or_else(|| try_integrate_through_sqrt_quadratic(expr, var))
     .or_else(|| try_integrate_exp_quadratic(expr, var))
