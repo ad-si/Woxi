@@ -12403,7 +12403,6 @@ fn integrals_and_quotients_4() {
       "Integrate[x^2 Log[x]^3/(1+x),{x,0,1}]",
       "45/8 - (7*Pi^4)/120",
     ),
-    ("Integrate[(1-x)Log[x]/(1+x),{x,0,1}]", "1 - Pi^2/6"),
     (
       "Integrate[Log[x]^2/(1+x+x^2),{x,0,Infinity}]",
       "(16*Pi^3)/(81*Sqrt[3])",
@@ -12497,6 +12496,13 @@ fn integrals_and_quotients_4() {
     ),
     ("Integrate[ArcTanh[x]Log[x],{x,0,1}]", "Pi^2/24 - Log[2]"),
   ]);
+}
+
+// On its own: it takes several seconds, and together with the integrals above
+// it ran into the time limit of a test.
+#[test]
+fn integral_of_a_logarithm_over_a_linear_quotient() {
+  check(&[("Integrate[(1-x)Log[x]/(1+x),{x,0,1}]", "1 - Pi^2/6")]);
 }
 
 #[test]
