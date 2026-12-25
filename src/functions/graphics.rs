@@ -78653,11 +78653,31 @@ fn quote_box_constant_names(code: &str) -> String {
   out
 }
 
+/// The label runs of a string whose linear syntax is written as input
+/// rather than as `\*`-introduced box code: `"\!\(x\^2\)"` is an x with a
+/// superscript 2, and `"\!\(StandardForm\`V\)"` is the V the form prefix
+/// typesets (the form name itself shows nothing). `None` for a string
+/// without such a group, or one a single line of text cannot show.
+fn linear_syntax_label_runs(s: &str, italic: bool) -> Option<Vec<LabelRun>> {
+  use crate::functions::string_ast::{BOX_OPEN, BOX_START};
+  if !s.contains(&format!("{BOX_START}{BOX_OPEN}")) {
+    return None;
+  }
+  let boxes = inline_box_string_to_box_expr(s)?;
+  let mut runs = traditional_box_runs(&boxes)?;
+  if italic {
+    for run in &mut runs {
+      run.italic = true;
+    }
+  }
+  Some(runs)
+}
+
 fn inline_box_label_runs(s: &str, italic: bool) -> Option<Vec<LabelRun>> {
   let segments =
     crate::functions::string_ast::split_inline_boxes_keeping_punctuation(s);
   if !segments.iter().any(|seg| seg.is_box) {
-    return None;
+    return linear_syntax_label_runs(s, italic);
   }
   let mut runs = Vec::new();
   for seg in segments {
