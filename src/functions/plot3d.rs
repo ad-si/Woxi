@@ -16654,14 +16654,36 @@ fn collect_3d_primitives_styled(
           }
         }
         // `BSplineCurve[{p1, …}, opts…]` draws the spline its control
-        // points define. (`Tube[BSplineCurve[…], r]` thickens the same
-        // curve — see the `Tube` arm above.)
+        // points define, and `BSplineCurve[{{p11, …}, {p21, …}, …}, opts…]`
+        // one such spline for each list of control points.
+        // (`Tube[BSplineCurve[…], r]` thickens the same curve — see the
+        // `Tube` arm above.)
         "BSplineCurve" if !args.is_empty() => {
-          if let Some(pts) = bspline_curve_points(args)
-            && pts.len() >= 2
-          {
+          let evaluated =
+            evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+          let curves: Vec<Expr> = match &evaluated {
+            Expr::List(items)
+              if !items.is_empty()
+                && items.iter().all(|c| {
+                  matches!(c, Expr::List(_)) && parse_point3d_list(c).is_some()
+                }) =>
+            {
+              items.to_vec()
+            }
+            _ => vec![evaluated],
+          };
+          let segments: Vec<Vec<Point3D>> = curves
+            .into_iter()
+            .filter_map(|curve| {
+              let mut curve_args = args.to_vec();
+              curve_args[0] = curve;
+              bspline_curve_points(&curve_args)
+            })
+            .filter(|pts| pts.len() >= 2)
+            .collect();
+          if !segments.is_empty() {
             prims.push(Primitive3D::Line3D {
-              segments: vec![pts],
+              segments,
               style: style.clone(),
             });
           }
@@ -16669,7 +16691,7 @@ fn collect_3d_primitives_styled(
         "BSplineSurface" if !args.is_empty() => {
           if let Some(grid) = parse_point3d_grid(&args[0]) {
             prims.push(Primitive3D::Surface3D {
-              tris: tessellate_bspline_surface(&grid),
+              tris: tessellate_bspline_surface(&grid, &args[1..]),
               style: style.clone(),
               smooth: true,
               outlined: true,
@@ -17294,35 +17316,90 @@ const BSPLINE_SURFACE_SAMPLES_PER_SPAN: usize = 3;
 /// bounds the triangle count of a grid with hundreds of control points.
 const BSPLINE_SURFACE_MAX_SAMPLES: usize = 256;
 
-/// Samples along one parameter of a `BSplineSurface` with `n` control
-/// points: at least `BSPLINE_SURFACE_MIN_SAMPLES`, and enough to resolve
-/// each of its `n - degree` polynomial spans (up to
+/// Samples along one parameter of a `BSplineSurface` with `spans`
+/// polynomial spans: at least `BSPLINE_SURFACE_MIN_SAMPLES` (fewer for one
+/// or two spans), and enough to resolve each span (up to
 /// `BSPLINE_SURFACE_MAX_SAMPLES`). A fixed count left a grid
 /// with dozens of control points per row about one sample per span, which
 /// draws the smooth surface as a crumpled strip of large flat facets.
-fn bspline_surface_samples(n: usize, degree: usize) -> usize {
-  let spans = n.saturating_sub(degree).max(1);
+fn bspline_surface_samples(spans: usize) -> usize {
+  let spans = spans.max(1);
+  // A single cubic span is smooth with a few chords; the floor only
+  // matters for surfaces of a handful of spans.
+  let floor = BSPLINE_SURFACE_MIN_SAMPLES.min(8 * spans + 1);
   (BSPLINE_SURFACE_SAMPLES_PER_SPAN * spans + 1)
-    .clamp(BSPLINE_SURFACE_MIN_SAMPLES, BSPLINE_SURFACE_MAX_SAMPLES)
+    .clamp(floor, BSPLINE_SURFACE_MAX_SAMPLES)
+}
+
+/// The spline options of one direction (`axis` 0 for the rows, 1 for the
+/// columns) of a `BSplineSurface`: a pair given for `SplineDegree`,
+/// `SplineKnots` or `SplineClosed` is split into its two directions, a
+/// single value applies to both.
+fn bspline_surface_axis_opts(opts: &[Expr], axis: usize) -> Vec<Expr> {
+  opts
+    .iter()
+    .map(|opt| match opt {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(),
+          Expr::Identifier(s)
+            if s == "SplineDegree" || s == "SplineKnots" || s == "SplineClosed") =>
+      {
+        let value = evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| replacement.as_ref().clone());
+        // `SplineKnots -> {k1, k2, …}` with numbers is one knot vector for
+        // both directions; a pair of vectors or names is one per direction.
+        let per_axis = match &value {
+          Expr::List(items) if items.len() == 2 => {
+            matches!(pattern.as_ref(), Expr::Identifier(s) if s != "SplineKnots")
+              || items
+                .iter()
+                .all(|k| matches!(k, Expr::List(_) | Expr::String(_)))
+          }
+          _ => false,
+        };
+        let value = match &value {
+          Expr::List(items) if per_axis => items[axis].clone(),
+          _ => value,
+        };
+        Expr::Rule {
+          pattern: pattern.clone(),
+          replacement: Box::new(value),
+        }
+      }
+      other => other.clone(),
+    })
+    .collect()
 }
 
 /// Tessellate a B-spline surface from its control-point grid by sampling
 /// the tensor-product spline on a grid fine enough for each of its spans.
+/// `opts` are the surface's spline options (`SplineDegree`, `SplineKnots`,
+/// `SplineClosed`), each given once for both directions or as a pair.
 fn tessellate_bspline_surface(
   grid: &[Vec<Point3D>],
+  opts: &[Expr],
 ) -> Vec<(Point3D, Point3D, Point3D)> {
   let n_rows = grid.len();
   let n_cols = grid[0].len();
-  let degree_u = 3usize.min(n_rows - 1);
-  let degree_v = 3usize.min(n_cols - 1);
-  let samples_u = bspline_surface_samples(n_rows, degree_u);
-  let samples_v = bspline_surface_samples(n_cols, degree_v);
-  let wu = crate::functions::graphics::bspline_sample_weights(
-    n_rows, degree_u, samples_u, true,
-  );
-  let wv = crate::functions::graphics::bspline_sample_weights(
-    n_cols, degree_v, samples_v, true,
-  );
+  let axis_basis = |n: usize, axis: usize| {
+    let opts = bspline_surface_axis_opts(opts, axis);
+    let degree = crate::functions::graphics::spline_degree_from_args(&opts, n);
+    let spans = if crate::functions::graphics::spline_closed(&opts) {
+      n
+    } else {
+      n.saturating_sub(degree)
+    };
+    crate::functions::graphics::bspline_option_basis(
+      n,
+      &opts,
+      bspline_surface_samples(spans),
+    )
+  };
+  let wu = axis_basis(n_rows, 0);
+  let wv = axis_basis(n_cols, 1);
+  let (samples_u, samples_v) = (wu.len(), wv.len());
   let surface: Vec<Vec<Point3D>> = wu
     .iter()
     .map(|row_w| {
@@ -17333,6 +17410,8 @@ fn tessellate_bspline_surface(
             y: 0.0,
             z: 0.0,
           };
+          // A closed direction's basis rows run past the grid onto its
+          // leading points again.
           for (r, &rw) in row_w.iter().enumerate() {
             if rw == 0.0 {
               continue;
@@ -17342,9 +17421,10 @@ fn tessellate_bspline_surface(
               if w == 0.0 {
                 continue;
               }
-              acc.x += w * grid[r][c].x;
-              acc.y += w * grid[r][c].y;
-              acc.z += w * grid[r][c].z;
+              let p = grid[r % n_rows][c % n_cols];
+              acc.x += w * p.x;
+              acc.y += w * p.y;
+              acc.z += w * p.z;
             }
           }
           acc

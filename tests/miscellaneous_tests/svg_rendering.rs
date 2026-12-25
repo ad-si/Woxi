@@ -3278,6 +3278,33 @@ mod tests {
     }
 
     #[test]
+    fn bspline_curve_with_several_curves_in_graphics3d() {
+      // `BSplineCurve[{curve1, curve2}]` draws both splines.
+      let one = svg_of(
+        "Graphics3D[{Red, BSplineCurve[{{0, 0, 0}, {1, 2, 0}, {2, 0, 0}, \
+         {3, 2, 0}}]}, PlotRange -> {{0, 6}, {0, 2}, {-1, 1}}]",
+      );
+      let two = svg_of(
+        "Graphics3D[{Red, BSplineCurve[{{{0, 0, 0}, {1, 2, 0}, {2, 0, 0}, \
+         {3, 2, 0}}, {{3, 0, 0}, {4, 2, 0}, {5, 0, 0}, {6, 2, 0}}}]}, \
+         PlotRange -> {{0, 6}, {0, 2}, {-1, 1}}]",
+      );
+      // The red polylines, by their vertex counts.
+      let curves = |svg: &str| -> Vec<usize> {
+        svg
+          .split("<polyline points=\"")
+          .skip(1)
+          .filter(|p| p.contains("stroke=\"rgb(255,0,0)\""))
+          .filter_map(|p| p.split('"').next())
+          .map(|p| p.split_whitespace().count())
+          .collect()
+      };
+      let (one, two) = (curves(&one), curves(&two));
+      assert!(one.len() == 1 && one[0] > 20, "{one:?}");
+      assert_eq!(two, vec![one[0], one[0]]);
+    }
+
+    #[test]
     fn bspline_curve_closes_on_spline_closed() {
       // `SplineClosed -> True` wraps the leading control points onto the
       // end, so the curve comes back to where it started: a closed ring

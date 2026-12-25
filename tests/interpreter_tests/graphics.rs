@@ -2484,6 +2484,35 @@ mod graphics {
       assert_ne!(skewed, uniform);
     }
 
+    // `BSplineCurve[{curve1, curve2, …}]` draws one spline per list of
+    // control points. Woxi took the nested list for a malformed coordinate
+    // and tinted the whole graphic as an error.
+    #[test]
+    fn bspline_curve_with_several_curves() {
+      let svg = export_svg(
+        "Graphics[BSplineCurve[{{{0, 0}, {1, 1}, {2, 0}, {3, 1}}, \
+         {{1, 1}, {2, 0}, {3, 1}, {4, 0}}}, SplineKnots -> \"Unclamped\"]]",
+      );
+      assert!(!svg.contains("should be a pair of numbers"), "{svg}");
+      assert_eq!(svg.matches("<polyline").count(), 2, "{svg}");
+      // Each curve is the one it draws on its own.
+      let single = |pts: &str| {
+        let s = export_svg(&format!(
+          "Graphics[BSplineCurve[{pts}, SplineKnots -> \"Unclamped\"], \
+           PlotRange -> {{{{0, 4}}, {{0, 1}}}}]"
+        ));
+        let poly = s.split("<polyline points=\"").nth(1).unwrap().to_string();
+        poly[..poly.find('"').unwrap()].to_string()
+      };
+      let both = export_svg(
+        "Graphics[BSplineCurve[{{{0, 0}, {1, 1}, {2, 0}, {3, 1}}, \
+         {{1, 1}, {2, 0}, {3, 1}, {4, 0}}}, SplineKnots -> \"Unclamped\"], \
+         PlotRange -> {{0, 4}, {0, 1}}]",
+      );
+      assert!(both.contains(&single("{{0, 0}, {1, 1}, {2, 0}, {3, 1}}")));
+      assert!(both.contains(&single("{{1, 1}, {2, 0}, {3, 1}, {4, 0}}")));
+    }
+
     #[test]
     fn bspline_curve_closed() {
       insta::assert_snapshot!(export_svg(
