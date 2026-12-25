@@ -11506,6 +11506,61 @@ fn is_power_call(e: &Expr) -> bool {
 /// that hands back a product the grouping would rebuild.
 const COMBINE_LIKE_BASES_MAX_ROUNDS: usize = 4;
 
+/// A positive numeric sum (`1 + Sqrt[5]`), which joins numeric radicals
+/// into one: `Sqrt[2] Sqrt[1 + Sqrt[5]]` is `Sqrt[2 (1 + Sqrt[5])]`.
+/// (Not while such a merge is being built: its radical may split again.)
+/// So does a positive numeric product or quotient of such sums:
+/// `Sqrt[2] Sqrt[2/(3 (1 + Sqrt[5]))]` is `2/Sqrt[3 (1 + Sqrt[5])]`.
+fn positive_numeric_sum(e: &Expr) -> bool {
+  !SUM_RADICAL_MERGE.with(std::cell::Cell::get)
+    && is_positive_numeric_sum_product(e)
+}
+
+/// A positive numeric sum, or a positive numeric product or integer power
+/// with such a sum among its factors.
+pub fn is_positive_numeric_sum_product(e: &Expr) -> bool {
+  fn has_sum_factor(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "Plus" => true,
+        "Times" => args.iter().any(has_sum_factor),
+        "Power" => {
+          args.len() == 2
+            && matches!(&args[1], Expr::Integer(_))
+            && has_sum_factor(&args[0])
+        }
+        _ => false,
+      },
+      Expr::BinaryOp {
+        op: BinaryOperator::Times,
+        left,
+        right,
+      } => has_sum_factor(left) || has_sum_factor(right),
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => matches!(right.as_ref(), Expr::Integer(_)) && has_sum_factor(left),
+      _ => false,
+    }
+  }
+  has_sum_factor(e)
+    && crate::functions::predicate_ast::is_numeric_q(e)
+    && try_eval_to_f64(e).is_some_and(|v| v > 0.0)
+}
+
+/// The number of radical factors (powers with a non-integer rational
+/// exponent) of a product.
+pub fn radical_factor_count(e: &Expr) -> usize {
+  product_factors_of(e)
+    .iter()
+    .filter(|f| {
+      let (_, exp) = extract_base_exponent_ref(f);
+      matches!(exp.as_ref(), Expr::FunctionCall { name, .. } if name == "Rational")
+    })
+    .count()
+}
+
 fn combine_like_bases_depth(
   args: Vec<Expr>,
   depth: usize,
@@ -11735,12 +11790,6 @@ fn combine_like_bases_depth(
     // A positive numeric sum (`1 + Sqrt[5]`) joins a radical too:
     // Sqrt[2] Sqrt[1 + Sqrt[5]] is Sqrt[2 (1 + Sqrt[5])].
     // (Not while such a merge is being built: its radical may split again.)
-    fn positive_numeric_sum(e: &Expr) -> bool {
-      !SUM_RADICAL_MERGE.with(std::cell::Cell::get)
-        && matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
-        && crate::functions::predicate_ast::is_numeric_q(e)
-        && try_eval_to_f64(e).is_some_and(|v| v > 0.0)
-    }
     let is_combinable_base = is_numeric_like(&base_i)
       || positive_numeric_sum(&base_i)
       || (is_negative_exp && numeric_like_with_idents(&base_i));
@@ -11968,9 +12017,9 @@ fn combine_like_bases_depth(
         (Some(e), _) => combined.push(e),
         (None, Some(e)) => combined.push(e),
         (None, None)
-          if bases_to_multiply.iter().any(
-            |b| matches!(b, Expr::FunctionCall { name, .. } if name == "Plus"),
-          ) =>
+          if bases_to_multiply
+            .iter()
+            .any(is_positive_numeric_sum_product) =>
         {
           // A merged sum stands only as one radical of the product; when
           // the power splits it again, the factors stay as they were.
@@ -11978,14 +12027,7 @@ fn combine_like_bases_depth(
           let merged = power_two(&product, &exp_i);
           SUM_RADICAL_MERGE.with(|m| m.set(false));
           let merged = merged?;
-          let (merged_base, merged_exp) = extract_base_exponent_ref(&merged);
-          if crate::evaluator::pattern_matching::expr_equal(
-            &merged_base,
-            &product,
-          ) && crate::evaluator::pattern_matching::expr_equal(
-            &merged_exp,
-            &exp_i,
-          ) {
+          if radical_factor_count(&merged) < bases_to_multiply.len() {
             combined.push(merged);
           } else {
             combined.push(result[i].clone());
@@ -12021,7 +12063,10 @@ fn combine_like_bases_depth(
       Expr::FunctionCall { name, args } if name == "Rational" && args.len() == 2
         && matches!(&args[0], Expr::Integer(n) if *n > 0)
     );
-    if !is_pos_numeric(base_i) || !exp_i_is_pos_rat {
+    // A positive numeric sum pairs up too: `Sqrt[2]/Sqrt[1 + Sqrt[5]]` is
+    // `Sqrt[2/(1 + Sqrt[5])]` (at most one of the two may be a sum).
+    let sum_i = positive_numeric_sum(base_i);
+    if !(is_pos_numeric(base_i) || sum_i) || !exp_i_is_pos_rat {
       continue;
     }
     let neg_exp_i = times_ast(&[Expr::Integer(-1), exp_i.clone()])?;
@@ -12031,7 +12076,24 @@ fn combine_like_bases_depth(
         continue;
       }
       let (base_j, exp_j) = extract_base_exponent(&combined[j]);
-      if is_pos_numeric(&base_j) && expr_to_string(&exp_j) == neg_exp_key {
+      let sum_j = !sum_i && positive_numeric_sum(&base_j);
+      if (is_pos_numeric(&base_j) || sum_j)
+        && expr_to_string(&exp_j) == neg_exp_key
+      {
+        if sum_i || sum_j {
+          // The quotient stands only as one radical; when its power splits
+          // again, the factors stay as they were.
+          SUM_RADICAL_MERGE.with(|m| m.set(true));
+          let quotient = divide_two(base_i, &base_j).and_then(|r| {
+            let r = crate::evaluator::evaluate_expr_to_expr(&r)?;
+            power_two(&r, exp_i).map(|m| (r, m))
+          });
+          SUM_RADICAL_MERGE.with(|m| m.set(false));
+          let (_, merged) = quotient?;
+          if radical_factor_count(&merged) >= 2 {
+            continue;
+          }
+        }
         pairs.push((i, j));
         consumed[i] = true;
         consumed[j] = true;
@@ -18163,12 +18225,21 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         // The same holds for a rational factor and any root `1/d`:
         // `Sqrt[(3 + Sqrt[17])/2]` and `((3 + Sqrt[17])/2)^(1/3)` stay
         // merged, `Sqrt[9/16 (-15 - 2 Sqrt[70])]`... gives `3/4 Sqrt[…]`.
+        // A reciprocal root `-1/d` keeps it merged as well:
+        // `1/Sqrt[2 (1 + Sqrt[5])]` stays one radical.
         let root_index = match (&rargs[0], &rargs[1]) {
-          (Expr::Integer(1), Expr::Integer(d)) if *d >= 2 && *d <= 16 => {
+          (Expr::Integer(1 | -1), Expr::Integer(d)) if *d >= 2 && *d <= 16 => {
             Some(*d as u32)
           }
           _ => None,
         };
+        let reciprocal_root = matches!(&rargs[0], Expr::Integer(-1));
+        let (Expr::Integer(p_exp), Expr::Integer(d_exp)) =
+          (&rargs[0], &rargs[1])
+        else {
+          unreachable!("checked to be integers above")
+        };
+        let (p_exp, d_exp) = (*p_exp, *d_exp);
         let numeric_parts = match &numeric {
           Expr::Integer(c) => Some((*c, 1)),
           Expr::FunctionCall { name, args: ra }
@@ -18206,6 +18277,53 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
           };
           let (sp, rp) = extract(p);
           let (sq, rq) = extract(q);
+          // The extracted factor leaves a reciprocal root in the denominator.
+          let coefficient = if reciprocal_root {
+            make_rational(sq, sp)
+          } else {
+            make_rational(sp, sq)
+          };
+          // A radicand that is only the reciprocal of positive numeric sums
+          // is a reciprocal root: `Sqrt[1/(3 (1 + Sqrt[5]))]` is
+          // `1/Sqrt[3 (1 + Sqrt[5])]`, `Sqrt[4/(1 + Sqrt[2])]` is
+          // `2/Sqrt[1 + Sqrt[2]]`.
+          let reciprocal_sums: Option<Vec<Expr>> = rest
+            .iter()
+            .map(|f| match f {
+              Expr::FunctionCall { name, args }
+                if name == "Power"
+                  && args.len() == 2
+                  && matches!(&args[1], Expr::Integer(-1))
+                  && is_positive_numeric_sum_product(&args[0]) =>
+              {
+                Some(args[0].clone())
+              }
+              Expr::BinaryOp {
+                op: BinaryOperator::Power,
+                left,
+                right,
+              } if matches!(right.as_ref(), Expr::Integer(-1))
+                && is_positive_numeric_sum_product(left) =>
+              {
+                Some(left.as_ref().clone())
+              }
+              _ => None,
+            })
+            .collect();
+          if rp == 1
+            && let Some(mut denominator) = reciprocal_sums
+          {
+            if rq != 1 {
+              denominator.insert(0, Expr::Integer(rq));
+            }
+            let denominator = if denominator.len() == 1 {
+              denominator.into_iter().next().unwrap()
+            } else {
+              times(denominator)
+            };
+            let root = power_two(&denominator, &make_rational(-p_exp, d_exp))?;
+            return times_ast(&[coefficient, root]);
+          }
           if sp == 1 && sq == 1 {
             // Nothing to extract: keep the radical merged (skip the
             // distribution below and every later rewrite of this power).
@@ -18223,18 +18341,7 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
           } else {
             times(radicand_factors)
           };
-          let lone_reciprocal = rp == 1
-            && rq == 1
-            && matches!(&radicand, Expr::BinaryOp { op: BinaryOperator::Power, right, .. }
-              if matches!(right.as_ref(), Expr::Integer(-1)));
-          let root = if lone_reciprocal {
-            // `4/(1 + Sqrt[2])` leaves `1/(1 + Sqrt[2])` under the root,
-            // which is the reciprocal of a root.
-            power_two(&radicand, exp)?
-          } else {
-            pow2(radicand, exp.clone())
-          };
-          return times_ast(&[make_rational(sp, sq), root]);
+          return times_ast(&[coefficient, pow2(radicand, exp.clone())]);
         }
         let rest_has_nonnumeric =
           rest.iter().any(|f| !is_numeric_like_extended(f));

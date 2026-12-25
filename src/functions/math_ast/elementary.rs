@@ -932,6 +932,26 @@ pub fn sqrt_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return sqrt_ast(&[flipped]);
   }
+  // A positive numeric product of sums is Power's, which keeps it as one
+  // radical or turns it into a reciprocal one: `Sqrt[1/(3 (1 + Sqrt[5]))]`
+  // is `1/Sqrt[3 (1 + Sqrt[5])]`. (Power hands a square root it leaves
+  // alone back to Sqrt, so this is done once.)
+  thread_local! {
+    static IN_POWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+  }
+  if !IN_POWER.with(std::cell::Cell::get)
+    && matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Times")
+    && crate::functions::math_ast::is_positive_numeric_sum_product(&args[0])
+  {
+    IN_POWER.with(|f| f.set(true));
+    let result = power_two(&args[0], &make_rational(1, 2));
+    IN_POWER.with(|f| f.set(false));
+    // Taken only while it stays one radical; a split one is left to Sqrt.
+    let result = result?;
+    if crate::functions::math_ast::radical_factor_count(&result) <= 1 {
+      return Ok(result);
+    }
+  }
   // A symbolic product with a negative number is Power's: the negated rest
   // stays whole under the root (`Sqrt[-4 x y]` is `2 Sqrt[-(x y)]`).
   if let Expr::FunctionCall {
