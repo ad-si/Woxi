@@ -473,9 +473,9 @@ mod row_visual_mode {
     assert_eq!(left[left.len() - 3..], [0.0, 0.0, 0.0], "{left:?}");
     let centered = line_xs(&format!("Column[{{{row}}}, Center]"));
     assert!(centered[centered.len() - 1] > 1.0, "{centered:?}");
-    // On its own the row keeps centering its short lines.
+    // On its own the `Text` is a paragraph: its lines start flush left.
     let bare = line_xs(row);
-    assert!(bare[2] > 1.0, "{bare:?}");
+    assert_eq!(bare[bare.len() - 3..], [0.0, 0.0, 0.0], "{bare:?}");
   }
 
   /// A newline in the middle of a prose string (a blank line between

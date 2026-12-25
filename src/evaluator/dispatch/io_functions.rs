@@ -9676,7 +9676,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
       crate::functions::graphics::with_inline_text_math(|| {
         crate::functions::graphics::with_text_display_grids(|| {
-          expr_to_svg(&crate::functions::graphics::in_text_face(
+          expr_to_svg(&crate::functions::graphics::text_display_face(
             &unquoted_display_string(&args[0]),
           ))
         })
