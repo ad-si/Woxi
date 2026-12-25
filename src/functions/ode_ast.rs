@@ -15023,10 +15023,17 @@ fn solve_constant_coefficient_ode(
 ) -> Result<Expr, InterpreterError> {
   // Symbolic coefficients (`y'' + k^2 y == 0`) have symbolic roots.
   if max_order == 2
-    && terms
+    && (terms
       .iter()
       .filter(|t| t.order >= 0)
       .any(|t| eval_to_f64(&t.coefficient).is_err())
+      || has_irrational_roots(terms)
+        && terms.iter().filter(|t| t.order < 0).all(|t| {
+          crate::functions::calculus_ast::is_constant_wrt(
+            &t.coefficient,
+            x_name,
+          )
+        }))
     && let Some(solution) = solve_symbolic_second_order(terms, x_name)?
   {
     return Ok(solution);
@@ -15571,7 +15578,8 @@ fn exact_constant_coefficient_solution(
   }
   let symbolic = coefficients
     .iter()
-    .any(|c| crate::functions::math_ast::try_eval_to_f64(c).is_none());
+    .any(|c| crate::functions::math_ast::try_eval_to_f64(c).is_none())
+    || has_irrational_roots(terms);
   if order != 2 || forcing_is_constant || !symbolic {
     return None;
   }
@@ -15586,6 +15594,53 @@ fn exact_constant_coefficient_solution(
   let general = solve_symbolic_second_order(&homogeneous, x_name).ok()??;
   let part = constant::particular_solution(&coefficients, &forcing, x_name)?;
   Some(plus2(general, part))
+}
+
+/// The sum of the coefficients of the `order`th derivative.
+fn total_coefficient(terms: &[OdeTerm], order: i32) -> Option<Expr> {
+  crate::evaluator::evaluate_expr_to_expr(&plus(
+    terms
+      .iter()
+      .filter(|t| t.order == order)
+      .map(|t| t.coefficient.clone())
+      .chain(std::iter::once(Expr::Integer(0)))
+      .collect(),
+  ))
+  .ok()
+}
+
+/// Whether `a2 y'' + a1 y' + a0 y` has exact numeric coefficients, a nonzero
+/// `a0`, and characteristic roots whose real or imaginary parts are not
+/// rational.
+fn has_irrational_roots(terms: &[OdeTerm]) -> bool {
+  let coefficients: Option<Vec<Expr>> =
+    (0..=2).map(|k| total_coefficient(terms, k)).collect();
+  let Some([a0, a1, a2]) = coefficients.as_deref() else {
+    return false;
+  };
+  let exact = |c: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(c)
+      && crate::functions::math_ast::try_eval_to_f64(c).is_some()
+      && !crate::functions::math_ast::numeric_utils::contains_inexact_real(c)
+  };
+  if matches!(a0, Expr::Integer(0)) || ![a0, a1, a2].into_iter().all(exact) {
+    return false;
+  }
+  let root = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Sqrt",
+    call1(
+      "Abs",
+      plus2(
+        pow2(a1.clone(), Expr::Integer(2)),
+        times(vec![Expr::Integer(-4), a2.clone(), a0.clone()]),
+      ),
+    ),
+  ));
+  !root.is_ok_and(|r| {
+    [&r, a0, a1, a2]
+      .into_iter()
+      .all(|c| crate::functions::math_ast::expr_to_rational(c).is_some())
+  })
 }
 
 /// Build homogeneous solution from characteristic roots
@@ -15631,7 +15686,52 @@ fn solve_symbolic_second_order(
     pow2(a1.clone(), Expr::Integer(2)),
     times(vec![Expr::Integer(-4), a2.clone(), a0.clone()]),
   ))?;
-  let homogeneous = if matches!(disc, Expr::Integer(0)) {
+  let value = crate::functions::math_ast::try_eval_to_f64;
+  let homogeneous = if let (Some(d), Some(_), Some(_), true) = (
+    value(&disc),
+    value(&a1),
+    value(&a2),
+    !matches!(disc, Expr::Integer(0)),
+  ) {
+    // Numbers: the sign of the discriminant is known.
+    let half = |e: Expr| eval(&div2(e, times2(Expr::Integer(2), a2.clone())));
+    let center = half(neg(a1.clone()))?;
+    if d < 0.0 {
+      let frequency = if matches!(a1, Expr::Integer(0)) {
+        eval(&call1("Sqrt", div2(a0.clone(), a2.clone())))?
+      } else {
+        half(call1("Sqrt", neg(disc)))?
+      };
+      let wave = |head: &str| call1(head, times2(frequency.clone(), x.clone()));
+      if matches!(a1, Expr::Integer(0)) {
+        plus2(times2(c(1), wave("Cos")), times2(c(2), wave("Sin")))
+      } else {
+        let ratio =
+          |e: &Expr| value(&div2(e.clone(), a2.clone())).unwrap_or_default();
+        let (cos, sin) = if damped_pair_swaps_constants(ratio(&a1), ratio(&a0))
+        {
+          (2, 1)
+        } else {
+          (1, 2)
+        };
+        plus2(
+          times(vec![exp_of(&center), c(cos), wave("Cos")]),
+          times(vec![exp_of(&center), c(sin), wave("Sin")]),
+        )
+      }
+    } else if matches!(a1, Expr::Integer(0)) {
+      let rate = eval(&call1("Sqrt", neg(div2(a0.clone(), a2.clone()))))?;
+      plus2(
+        times2(exp_of(&rate), c(1)),
+        times2(exp_of(&neg(rate)), c(2)),
+      )
+    } else {
+      let spread = half(call1("Sqrt", disc))?;
+      let low = eval(&minus2(center.clone(), spread.clone()))?;
+      let high = eval(&plus2(center, spread))?;
+      plus2(times2(exp_of(&low), c(1)), times2(exp_of(&high), c(2)))
+    }
+  } else if matches!(disc, Expr::Integer(0)) {
     let root = simplify(div2(
       times2(Expr::Integer(-1), a1),
       times2(Expr::Integer(2), a2),

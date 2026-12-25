@@ -4222,12 +4222,14 @@ fn with_logarithms_of_primes(solved: Expr) -> Expr {
       } => {
         matches!(right.as_ref(), Expr::Integer(n) if *n < 0)
           && holds_logarithm(left)
+          || divides_by_logarithm(left)
       }
       Expr::FunctionCall { name, args }
         if name == "Power" && args.len() == 2 =>
       {
         matches!(&args[1], Expr::Integer(n) if *n < 0)
           && holds_logarithm(&args[0])
+          || divides_by_logarithm(&args[0])
       }
       Expr::FunctionCall { args, .. } => args.iter().any(divides_by_logarithm),
       Expr::List(items) => items.iter().any(divides_by_logarithm),

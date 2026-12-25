@@ -20600,16 +20600,16 @@ mod fourier_sin_transform {
     // Integer w > 1 → symbolic Pi/Sqrt[2*Pi].
     assert_eq!(
       interpret("FourierSinTransform[Cos[t]/t, t, 2]").unwrap(),
-      "Pi/Sqrt[2*Pi]"
+      "Sqrt[Pi/2]"
     );
   }
 
   #[test]
   fn cos_over_t_integer_w_equals_one() {
-    // w = 1 boundary: Pi/(2*Sqrt[2*Pi]).
+    // w = 1 boundary: Sqrt[Pi/2]/2.
     assert_eq!(
       interpret("FourierSinTransform[Cos[t]/t, t, 1]").unwrap(),
-      "Pi/(2*Sqrt[2*Pi])"
+      "Sqrt[Pi/2]/2"
     );
   }
 }

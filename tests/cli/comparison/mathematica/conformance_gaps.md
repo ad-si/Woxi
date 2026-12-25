@@ -16244,3 +16244,45 @@ write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
 - `SpectrogramArray` stays unevaluated; `TotalVariationFilter`,
   `FourierDCT`, `FourierDST` and the wavelet filter coefficients differ in
   the last digits or in the stopping point of the iteration.
+
+## Radicals of numeric values
+
+- A negative numeric value does not join a radical: `Sqrt[2] Sqrt[Cos[2]]`
+  is `Sqrt[2*Cos[2]]` in wolframscript.
+- `Solve[E^(x^2) == 4, x, Reals]` has `Sqrt[2*Log[2]]`, Woxi `Sqrt[Log[4]]`.
+
+## Exponentials of a constant base and equations with irrational roots
+
+- wolframscript's antiderivatives fold multiples of logarithms:
+  `2^(1 + 3*x)/Log[8]`, `(-1 + Log[4])/Log[2]^2`,
+  `(2^x*(2 + x^2*Log[2]^2 - x*Log[4]))/Log[2]^3`, where Woxi has `3*Log[2]`,
+  `2*Log[2]`.
+- `Integrate[1/(1 + E^x), x]` is `-2*ArcTanh[1 + 2*E^x]`;
+  `Integrate[1/(1 + E^(k x)), x]` and `Integrate[1/(1 + a^x), x]` stay
+  unevaluated.
+- `Integrate[2^(-x) Sin[x], x]` and `Integrate[(2/3)^x x, x]` have the sign
+  pulled out of the numerator.
+- `Integrate[1/(x Log[2]), x]` is `Log[x]/Log[2]`, not `Log[x*Log[2]]/Log[2]`.
+- `DSolve[y''[x] + Log[2]^2 y[x] == 0, y[x], x]` is
+  `2^(I*x)*C[1] + C[2]/2^(I*x)`; an inexact coefficient leaves `1.*C[1]`.
+
+## Exact matrices and lists of numeric constants
+
+- `SingularValueDecomposition`, `PseudoInverse`, `Covariance[m]` and
+  `Correlation[u, v]` stay unevaluated for exact irrational entries
+  (`{{Pi, 0}, {0, 1}}`).
+- `Interpolation[…, InterpolationOrder -> 1]` and `ListInterpolation` give
+  machine numbers for exact irrational data; wolframscript gives
+  `E + (-E + Pi)/2`.
+- `BezierFunction[{{0, 0}, {1, Pi}}][1/2]` stays unevaluated.
+- `SchurDecomposition` of an exact matrix reports `matsq` instead of
+  `schurf`; `HermiteDecomposition[{{Pi, 1}, {0, 1}}]` lacks its `latm`
+  message.
+- Written differently: `Eigenvalues[{{1, Pi}, {-Pi, 1}}]`,
+  `Eigenvalues[{{Cos[1], -Sin[1]}, {Sin[1], Cos[1]}}]`,
+  `MatrixExp[{{1, 1}, {1, 0}}]`, `Insphere[{{0, 0}, {2, 0}, {0, 2}}]`,
+  `Variance[{Pi, E, 1}]`, `Standardize[{Pi, E, 1}]`,
+  `Rescale[{1, Pi, E}]`, `LeastSquares` with a constant on the right.
+- `DSolve[y''[x] + 3 y[x] == Sin[x], y[x], x]` keeps
+  `Cos[Sqrt[3]*x]^2 + Sin[Sqrt[3]*x]^2` in wolframscript, and initial
+  conditions leave the exponents as `(-1/2 - Sqrt[5]/2)*x`.
