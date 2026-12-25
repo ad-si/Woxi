@@ -14946,6 +14946,24 @@ mod nearest {
     assert_eq!(interpret("Nearest[{1, 3, 5, 7, 9}, 4]").unwrap(), "{3, 5}");
   }
 
+  // Exact irrational coordinates are measured by their value, and exact
+  // ties among them all count.
+  #[test]
+  fn exact_irrational_points() {
+    assert_eq!(
+      interpret("Nearest[CirclePoints[4], {0, 5}]").unwrap(),
+      "{{1/Sqrt[2], 1/Sqrt[2]}, {-(1/Sqrt[2]), 1/Sqrt[2]}}"
+    );
+    assert_eq!(
+      interpret("Nearest[{{Sqrt[2], 0}, {3, 0}}, {0, 0}]").unwrap(),
+      "{{Sqrt[2], 0}}"
+    );
+    assert_eq!(
+      interpret("Nearest[{{Pi, E}, {3, 0}}, {3, 3}]").unwrap(),
+      "{{Pi, E}}"
+    );
+  }
+
   // Only exact ties count: machine distances a bit apart pick the closer.
   #[test]
   fn machine_near_ties_are_not_ties() {

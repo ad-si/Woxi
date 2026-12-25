@@ -10356,7 +10356,14 @@ fn nearest_distance(a: &Expr, b: &Expr) -> Option<f64> {
     (Expr::List(va), Expr::List(vb)) if va.len() == vb.len() => {
       let mut sum = 0.0;
       for (x, y) in va.iter().zip(vb.iter()) {
-        let dx = expr_to_f64(x)? - expr_to_f64(y)?;
+        // Exact coordinates such as `1/Sqrt[2]` (from `CirclePoints`) are
+        // measured by their numeric value, as scalars are.
+        let real = |e: &Expr| {
+          expr_to_f64(e).or_else(|| {
+            crate::functions::math_ast::numeric_utils::try_eval_to_f64(e)
+          })
+        };
+        let dx = real(x)? - real(y)?;
         sum += dx * dx;
       }
       Some(sum.sqrt())
