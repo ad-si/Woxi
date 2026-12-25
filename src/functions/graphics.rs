@@ -66582,7 +66582,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     // flattened list holds every pane's, so each pane's controls also pick
     // up the condition under which they are on screen.
     collect_pane_visibility(spec, &place_map, &mut control_visible, None);
-    collect_row_joined_buttons(spec, &mut row_joined_buttons);
+    collect_row_joined_buttons(spec, &place_map, &mut row_joined_buttons);
     collect_row_joined_controls(
       spec,
       &place_map,
@@ -71795,67 +71795,105 @@ fn split_implicit_product(e: &Expr) -> Vec<Expr> {
 type RowJoinedButton = (String, String, Option<String>);
 
 /// Record the `(label, action)` of each `Button[label, action, …]` that a
-/// `Row[{…}]` places directly after another button or after a
-/// `Control[…]` (a slider with its "new sample" button beside it), so the
-/// two share one line of the control panel instead of each getting a row
-/// of its own. Layout containers (`Column[{Row[…], Row[…]}]`, …) are
-/// searched for such rows. `Spacer[…]` and string items in between keep
-/// them on the same line; any other item (a picture) breaks the run.
-fn collect_row_joined_buttons(spec: &Expr, out: &mut Vec<RowJoinedButton>) {
+/// `Row[{…}]` (or a row of a `Grid[{{…}, …}]`) places directly after
+/// another button or after a `Control[…]` (a slider with its "new sample"
+/// button beside it), so the two share one line of the control panel
+/// instead of each getting a row of its own. A `Manipulate`Place[n]` slot
+/// stands for the controls `place_map` gives it. Layout containers
+/// (`Column[{Row[…], Row[…]}]`, …) are searched for such rows.
+/// `Spacer[…]` and string items in between keep them on the same line; any
+/// other item (a picture) breaks the run.
+fn collect_row_joined_buttons(
+  spec: &Expr,
+  place_map: &[Vec<String>],
+  out: &mut Vec<RowJoinedButton>,
+) {
   match spec {
     Expr::FunctionCall { name, args } if name == "Row" => {
       let Some(Expr::List(items)) = args.first() else {
         return;
       };
-      // What the next button would sit beside: `Some(None)` for a button,
-      // `Some(Some(var))` for the control of `var`.
-      let mut after: Option<Option<String>> = None;
-      for item in items {
-        let item = match item {
-          Expr::FunctionCall { name, args: inner }
-            if name == "Item" && !inner.is_empty() =>
-          {
-            &inner[0]
-          }
-          _ => item,
-        };
-        match item {
-          Expr::FunctionCall { name, args: b }
-            if name == "Button" && b.len() >= 2 =>
-          {
-            if let Some(beside) = after.take() {
-              let label =
-                flatten_label_runs(&manipulate_label_runs(&b[0], false));
-              let action = crate::syntax::expr_to_source_form(&b[1]);
-              out.push((label, action, beside));
-            }
-            after = Some(None);
-          }
-          Expr::FunctionCall { name, args: c }
-            if name == "Control" && !c.is_empty() =>
-          {
-            after = control_spec_variable(&c[0]).map(Some);
-          }
-          Expr::FunctionCall { name, .. } if name == "Spacer" => {}
-          Expr::String(_) => {}
-          other => {
-            after = None;
-            collect_row_joined_buttons(other, out);
-          }
+      joined_line_buttons(items, place_map, out);
+    }
+    // Each row of a `Grid` lays its cells out side by side like a `Row`.
+    Expr::FunctionCall { name, args } if name == "Grid" => {
+      let Some(Expr::List(rows)) = args.first() else {
+        return;
+      };
+      for row in rows {
+        match row {
+          Expr::List(cells) => joined_line_buttons(cells, place_map, out),
+          other => collect_row_joined_buttons(other, place_map, out),
         }
       }
     }
     Expr::FunctionCall { args, .. } => {
       for a in args {
-        collect_row_joined_buttons(a, out);
+        collect_row_joined_buttons(a, place_map, out);
       }
     }
     Expr::List(items) => {
       for a in items {
-        collect_row_joined_buttons(a, out);
+        collect_row_joined_buttons(a, place_map, out);
       }
     }
     _ => {}
+  }
+}
+
+/// The buttons of one line of a layout (the items of a `Row` or the cells
+/// of a `Grid` row) that sit beside the item before them (see
+/// `collect_row_joined_buttons`).
+fn joined_line_buttons(
+  items: &[Expr],
+  place_map: &[Vec<String>],
+  out: &mut Vec<RowJoinedButton>,
+) {
+  // What the next button would sit beside: `Some(None)` for a button,
+  // `Some(Some(var))` for the control of `var`.
+  let mut after: Option<Option<String>> = None;
+  for item in items {
+    let item = match item {
+      Expr::FunctionCall { name, args: inner }
+        if name == "Item" && !inner.is_empty() =>
+      {
+        &inner[0]
+      }
+      _ => item,
+    };
+    match item {
+      Expr::FunctionCall { name, args: b }
+        if name == "Button" && b.len() >= 2 =>
+      {
+        if let Some(beside) = after.take() {
+          let label = flatten_label_runs(&manipulate_label_runs(&b[0], false));
+          let action = crate::syntax::expr_to_source_form(&b[1]);
+          out.push((label, action, beside));
+        }
+        after = Some(None);
+      }
+      Expr::FunctionCall { name, args: c }
+        if name == "Control" && !c.is_empty() =>
+      {
+        after = control_spec_variable(&c[0]).map(Some);
+      }
+      // A placed slot ends on the last of the controls it stands for.
+      Expr::FunctionCall { name, args: p } if is_place_head(name) => {
+        after = match p.as_slice() {
+          [Expr::Integer(n)] if *n >= 1 => place_map
+            .get(*n as usize - 1)
+            .and_then(|vars| vars.last().cloned())
+            .map(Some),
+          _ => None,
+        };
+      }
+      Expr::FunctionCall { name, .. } if name == "Spacer" => {}
+      Expr::String(_) => {}
+      other => {
+        after = None;
+        collect_row_joined_buttons(other, place_map, out);
+      }
+    }
   }
 }
 
