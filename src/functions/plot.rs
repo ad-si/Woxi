@@ -10156,6 +10156,23 @@ fn inject_point_labels(
   buf.insert_str(insert_pos, &label_svg);
 }
 
+/// `options` with every repeated option name after its first setting
+/// dropped: the first setting of an option is the one in force. Entries that
+/// are not option rules are kept as they are.
+pub(crate) fn first_option_settings(options: Vec<Expr>) -> Vec<Expr> {
+  let mut seen: std::collections::HashSet<String> =
+    std::collections::HashSet::new();
+  options
+    .into_iter()
+    .filter(
+      |opt| match crate::functions::graphics::option_name_value(opt) {
+        Some((name, _)) => seen.insert(name.to_string()),
+        None => true,
+      },
+    )
+    .collect()
+}
+
 /// Build a `PlotSource` from sampled plot data so that `Show` can later
 /// merge multiple pre-rendered plots and re-render via plotters.
 pub(crate) fn build_plot_source(
@@ -10169,6 +10186,11 @@ pub(crate) fn build_plot_source(
   filling_style: Option<FillStyle>,
   options: Vec<Expr>,
 ) -> crate::syntax::PlotSource {
+  // The plot itself honors the first setting of a repeated option
+  // (`ImageSize -> 200, …, ImageSize -> {400, 400}` is 200 wide). A redraw
+  // from the source (in a layout, or merged by `Show`) applies the stored
+  // rules in order, so only that first setting is kept.
+  let options = first_option_settings(options);
   let series_filling = filling.to_series_filling();
   let (fill_color, fill_opacity, fill_below_color) = match filling_style {
     Some(fs) => (fs.color, fs.effective_opacity(), fs.below_color),
