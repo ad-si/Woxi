@@ -69,6 +69,18 @@ isosurface without the dark rim wolframscript shows at the box walls. An
 explicit `BoundaryStyle -> style` is kept as `Line` primitives and survives
 `Show`.
 
+### Translucent surfaces interleaved with a meshed opaque one show seams
+
+Woxi paints the facets of a smooth translucent surface opaque inside shared
+`<g opacity="…">` layers (`TranslucentLayers` in `plot3d.rs`), so the
+tessellation leaves no anti-aliasing seams. An opaque facet or a waiting
+mesh line that overlaps the open layers closes them all. When a `Show`
+mixes several `Opacity[…]` surfaces with an opaque, meshed one in the same
+depth range, the layers break into hundreds of small groups, and faint pale
+seams trace the facets where two groups meet. Mathematica's picture is
+smooth. Closing the gap needs opaque facets and mesh lines to join the
+layers instead of ending them.
+
 ### `Epilog` placement in an outline-fitted wide 3D picture
 
 In a sphere-framed `Graphics3D` the `Epilog`'s scaled coordinates span the
