@@ -13999,6 +13999,39 @@ mod parenthesized_products_in_implicit_chains {
       "Hold[tt[a, b, c]]"
     );
   }
+
+  /// A parenthesized quotient is one factor too, whether it is juxtaposed
+  /// or joined with `*`, and with a product for its numerator.
+  #[test]
+  fn a_bracketed_quotient_is_one_factor() {
+    for (code, expected) in [
+      (
+        "ToString[FullForm[Hold[(a/b) c]]]",
+        "Hold[Times[Times[a, Power[b, -1]], c]]",
+      ),
+      (
+        "ToString[FullForm[Hold[(a/b)*c]]]",
+        "Hold[Times[Times[a, Power[b, -1]], c]]",
+      ),
+      (
+        "ToString[FullForm[Hold[f[x] (a/b)]]]",
+        "Hold[Times[f[x], Times[a, Power[b, -1]]]]",
+      ),
+      (
+        "ToString[FullForm[Hold[((a b)/c) d]]]",
+        "Hold[Times[Times[Times[a, b], Power[c, -1]], d]]",
+      ),
+      (
+        "ToString[FullForm[Hold[(16/9) x]]]",
+        "Hold[Times[Times[16, Power[9, -1]], x]]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+    // Evaluated, the product is the same as without the brackets.
+    assert_eq!(interpret("(a/b) c").unwrap(), "(a*c)/b");
+    assert_eq!(interpret("(2/3) x").unwrap(), "(2*x)/3");
+  }
 }
 
 /// The double-struck letters and digits are named characters in the private

@@ -20873,3 +20873,39 @@ mod named_constants_order_like_symbols {
     );
   }
 }
+
+/// A parenthesized quotient is one factor of the product around it, as in
+/// Wolfram's `Times[Times[16, Power[9, -1]], 7, …]`: its exact value folds
+/// before it meets a machine number, so a product and its negation round
+/// alike, and a sum times its conjugate written out by hand (the
+/// probability density `psi* psi`) has an exactly zero imaginary part.
+mod parenthesized_quotient_factors {
+  use super::*;
+
+  #[test]
+  fn product_and_its_negation_round_alike() {
+    clear_state();
+    assert_eq!(
+      interpret("InputForm[{(16/9) 7 Pi^2 0.5, -(16/9) 7 Pi^2 0.5}]").unwrap(),
+      "InputForm[{61.41087182900045, -61.41087182900045}]"
+    );
+    assert_eq!(
+      interpret("t = 0.5; InputForm[(16/9) 7 Pi^2 t + (-(16/9)) 7 Pi^2 t]")
+        .unwrap(),
+      "InputForm[0.]"
+    );
+  }
+
+  #[test]
+  fn hand_written_conjugate_product_is_real() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "InputForm[(0.2 + 0.3 E^(I (16/9) 7 Pi^2 0.5)) \
+         (0.2 + 0.3 E^(-(16/9) I 7 Pi^2 0.5))]"
+      )
+      .unwrap(),
+      "InputForm[0.14791063483918504 + 0.*I]"
+    );
+  }
+}

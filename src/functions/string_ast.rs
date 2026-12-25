@@ -7642,7 +7642,7 @@ fn product_factors(expr: &Expr, inverted: bool, out: &mut Vec<Expr>) {
       let Expr::Integer(n) = &args[1] else {
         unreachable!()
       };
-      out.push(pow(args[0].clone(), Expr::Integer(-n)));
+      out.push(flipped_power(&args[0], *n));
     }
     Expr::BinaryOp {
       op: BinaryOperator::Power,
@@ -7652,9 +7652,20 @@ fn product_factors(expr: &Expr, inverted: bool, out: &mut Vec<Expr>) {
       let Expr::Integer(n) = right.as_ref() else {
         unreachable!()
       };
-      out.push(pow(left.as_ref().clone(), Expr::Integer(-n)));
+      out.push(flipped_power(left, *n));
     }
     _ => out.push(pow(expr.clone(), Expr::Integer(-1))),
+  }
+}
+
+/// The divisor `base^n` as a factor: `base^-n`, which for a reciprocal
+/// (`n = -1`, the `d^-1` of a bracketed quotient `(c/d)` in a denominator)
+/// is the base itself.
+fn flipped_power(base: &Expr, n: i128) -> Expr {
+  if n == -1 {
+    base.clone()
+  } else {
+    pow(base.clone(), Expr::Integer(-n))
   }
 }
 
