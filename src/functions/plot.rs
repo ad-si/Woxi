@@ -10164,12 +10164,19 @@ pub(crate) fn first_option_settings(options: Vec<Expr>) -> Vec<Expr> {
     std::collections::HashSet::new();
   options
     .into_iter()
-    .filter(
-      |opt| match crate::functions::graphics::option_name_value(opt) {
-        Some((name, _)) => seen.insert(name.to_string()),
-        None => true,
-      },
-    )
+    // Only the name is read: a delayed value (`EvaluationMonitor :>
+    // Sow[…]`) must not be evaluated here.
+    .filter(|opt| match opt {
+      Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+        match pattern.as_ref() {
+          Expr::Identifier(name) | Expr::Constant(name) => {
+            seen.insert(name.clone())
+          }
+          _ => true,
+        }
+      }
+      _ => true,
+    })
     .collect()
 }
 
