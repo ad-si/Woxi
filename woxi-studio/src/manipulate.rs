@@ -41,7 +41,14 @@ pub fn text_svg_handle(svg: &str) -> svg::Handle {
   svg::Handle::from_memory(woxi::with_default_text_family(&svg).into_bytes())
 }
 
-/// The box a scrolling `Pane` body is shown in, scrollbars included.
+/// Thickness of a scrollbar, which the FrontEnd takes out of the box it
+/// scrolls.
+pub const SCROLLBAR_WIDTH: f32 = 11.0;
+/// Free space on either side of a scrollbar's thumb.
+pub const SCROLLBAR_MARGIN: f32 = 2.0;
+
+/// The box a scrolling `Pane` body, or a picture larger than the widget's
+/// `ContentSize`, is shown in, scrollbars included.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollViewport {
   pub width: f32,
@@ -1966,7 +1973,8 @@ pub struct ManipulateState {
   /// The rendered widget tree for each display element.
   pub display_trees: Vec<DisplayNode>,
   pub graphics_handle: Option<svg::Handle>,
-  /// The box of a `Pane[…, Scrollbars -> …]` body. `graphics_handle` then
+  /// The box of a `Pane[…, Scrollbars -> …]` body, or the `ContentSize`
+  /// area of a picture too large for it. `graphics_handle` then
   /// holds the whole content at its own size, which the view scrolls inside
   /// this box; the regions below are in the content's coordinates.
   pub scroll_viewport: Option<ScrollViewport>,
@@ -5155,6 +5163,15 @@ impl ManipulateState {
               vertical: pane.vertical,
             });
           let svg = scroll_pane.map_or(svg, |pane| pane.content_svg);
+          // So does the content area around a picture larger than it.
+          if self.scroll_viewport.is_none() {
+            self.scroll_viewport = content_area_viewport(
+              &svg,
+              result.expr.as_ref(),
+              content_width,
+              content_height,
+            );
+          }
           let handle = text_svg_handle(&svg);
           self.button_regions = button_regions_of(&svg);
           self.handle_regions = locator_handle_regions_of(&svg);
@@ -16416,6 +16433,75 @@ pub fn text_pane_width(render: &woxi::InterpretResult) -> Option<f64> {
   }
 }
 
+/// The axes (width, height) along which the FrontEnd is free to shrink
+/// `shown` into the content area: those of a `Graphics` whose `ImageSize`
+/// leaves them automatic. Any other output keeps its size.
+fn automatic_picture_axes(shown: Option<&Expr>) -> (bool, bool) {
+  let is_automatic =
+    |e: &Expr| matches!(e, Expr::Identifier(n) if n == "Automatic");
+  let Some(Expr::FunctionCall { name, args }) = shown else {
+    return (false, false);
+  };
+  if !matches!(name.as_str(), "Graphics" | "Graphics3D") {
+    return (false, false);
+  }
+  let size = args.iter().skip(1).find_map(|opt| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  });
+  match size {
+    None => (true, true),
+    Some(Expr::List(sizes)) => (sizes.first().is_some_and(is_automatic), false),
+    Some(size) => (is_automatic(size), is_automatic(size)),
+  }
+}
+
+/// The scrolling box a picture larger than the widget's `ContentSize ->
+/// {width, height}` area is shown in: the FrontEnd keeps such a picture (a
+/// `Pane` of a fixed size, a wide `Grid`) at its own size and gives the area
+/// a scrollbar along each side it overflows. `None` when the picture fits.
+fn content_area_viewport(
+  svg: &str,
+  shown: Option<&Expr>,
+  width: Option<f64>,
+  height: Option<f64>,
+) -> Option<ScrollViewport> {
+  let (picture_w, picture_h) = svg_root_size(svg)?;
+  let (auto_w, auto_h) = automatic_picture_axes(shown);
+  let bar = SCROLLBAR_WIDTH + 2.0 * SCROLLBAR_MARGIN;
+  let overflows = |picture: f32, area: Option<f64>, taken: f32| {
+    area.is_some_and(|area| picture > area as f32 - taken + 0.5)
+  };
+  let mut horizontal = !auto_w && overflows(picture_w, width, 0.0);
+  let vertical =
+    !auto_h && overflows(picture_h, height, if horizontal { bar } else { 0.0 });
+  // A vertical scrollbar takes its room from the width in turn.
+  horizontal |= vertical && !auto_w && overflows(picture_w, width, bar);
+  if !horizontal && !vertical {
+    return None;
+  }
+  // A side without a set size is as long as the picture and the scrollbar.
+  let side = |area: Option<f64>, picture: f32, crossed: bool| {
+    let needed = picture + if crossed { bar } else { 0.0 };
+    area.map_or(needed, |area| area as f32)
+  };
+  Some(ScrollViewport {
+    width: side(width, picture_w, vertical),
+    height: side(height, picture_h, horizontal),
+    horizontal,
+    vertical,
+  })
+}
+
 /// The room a Manipulate's content area keeps free on each side of a
 /// picture it fits into its `ContentSize`, in points.
 const CONTENT_AREA_MARGIN: f64 = 10.0;
@@ -17025,6 +17111,74 @@ mod repeated_option_tests {
     )
     .expect("evaluate a sized picture");
     assert!(fit_to_content_height(&sized, 400.0).is_none());
+  }
+
+  /// A body wider or taller than the `ContentSize` area keeps its size and
+  /// scrolls inside the area, as the FrontEnd shows it; the editor used to
+  /// scale the whole picture down to the width of the column.
+  #[test]
+  fn content_size_scrolls_a_larger_picture() {
+    let build = |body: &str, size: &str| {
+      let code = format!(
+        "Manipulate[{body}, {{{{n, 3}}, 1, 9, 1}}, ContentSize -> {size}]"
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("parse Manipulate");
+      let state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      assert_eq!(state.error, None);
+      state
+    };
+    let viewport = |width, height, horizontal, vertical| {
+      Some(ScrollViewport {
+        width,
+        height,
+        horizontal,
+        vertical,
+      })
+    };
+    let pane = |size: &str| {
+      format!(
+        "Text@Pane[Column[{{n/7, Graphics[Disk[], ImageSize -> 90]}}], {size}]"
+      )
+    };
+
+    // Too wide: one horizontal bar. The picture itself is not cut or scaled.
+    let mut wide = build(&pane("{900, 200}"), "{500, 300}");
+    assert_eq!(wide.scroll_viewport, viewport(500.0, 300.0, true, false));
+    let svg = wide.current_svg().expect("the pane is drawn").to_string();
+    assert_eq!(svg_root_size(&svg), Some((900.0, 200.0)));
+    wide.reevaluate();
+    assert_eq!(wide.scroll_viewport, viewport(500.0, 300.0, true, false));
+
+    // Too tall: one vertical bar.
+    let tall = build(&pane("{300, 700}"), "{500, 300}");
+    assert_eq!(tall.scroll_viewport, viewport(500.0, 300.0, false, true));
+
+    // The room a bar takes can push the other side over as well.
+    let both = build(&pane("{900, 295}"), "{500, 300}");
+    assert_eq!(both.scroll_viewport, viewport(500.0, 300.0, true, true));
+
+    // Only the width is set: the area is as tall as the picture and its bar.
+    let width_only = build(&pane("{900, 200}"), "500");
+    assert_eq!(
+      width_only.scroll_viewport,
+      viewport(500.0, 215.0, true, false)
+    );
+
+    // A picture that fits, or any picture without a `ContentSize`, does not
+    // scroll.
+    let fits = build(&pane("{400, 200}"), "{500, 300}");
+    assert_eq!(fits.scroll_viewport, None);
+    let unset = build(&pane("{900, 200}"), "Automatic");
+    assert_eq!(unset.scroll_viewport, None);
+
+    // A picture of automatic size shrinks into the area instead, unless it
+    // names its size.
+    let automatic = build("Graphics[Disk[{0, 0}, n]]", "{200, 200}");
+    assert_eq!(automatic.scroll_viewport, None);
+    let sized =
+      build("Graphics[Disk[{0, 0}, n], ImageSize -> 400]", "{200, 500}");
+    assert_eq!(sized.scroll_viewport, viewport(200.0, 500.0, true, false));
   }
 
   /// A style a pure function applies in the body survives the round trip

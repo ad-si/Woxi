@@ -302,6 +302,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a `Manipulate` output larger than the `ContentSize` keeps its
+    size and scrolls inside that area, where it used to be scaled down to the
+    width of the cell.
 
 # 2026-12-07 - 0.5.0
 

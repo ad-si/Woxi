@@ -6456,7 +6456,8 @@ fn render_manipulate_widget<'a>(
         .on_release(Message::ManipulateMouseReleased(cell_idx))
         .into()
     };
-    // A `Pane[…, Scrollbars -> …]` body scrolls inside its box.
+    // A `Pane[…, Scrollbars -> …]` body scrolls inside its box, and a
+    // picture larger than the `ContentSize` inside that area.
     let picture = match state.scroll_viewport {
       Some(viewport) => scroll_pane_element(picture, viewport),
       None => picture,
@@ -7151,20 +7152,15 @@ fn render_display_node<'a>(
   }
 }
 
-/// Thickness of a scrolling `Pane`'s scrollbar, which the FrontEnd takes
-/// out of the pane's box.
-const PANE_SCROLLBAR_WIDTH: f32 = 11.0;
-const PANE_SCROLLBAR_MARGIN: f32 = 2.0;
-
 /// The scrollbars a scrolling `Pane` shows: one per direction it scrolls
 /// in, embedded in the pane's box rather than floating over its content.
 fn scroll_pane_direction(
   viewport: manipulate::ScrollViewport,
 ) -> scrollable::Direction {
   let bar = scrollable::Scrollbar::new()
-    .width(PANE_SCROLLBAR_WIDTH)
-    .scroller_width(PANE_SCROLLBAR_WIDTH)
-    .margin(PANE_SCROLLBAR_MARGIN)
+    .width(manipulate::SCROLLBAR_WIDTH)
+    .scroller_width(manipulate::SCROLLBAR_WIDTH)
+    .margin(manipulate::SCROLLBAR_MARGIN)
     .spacing(0);
   match (viewport.horizontal, viewport.vertical) {
     (true, false) => scrollable::Direction::Horizontal(bar),
