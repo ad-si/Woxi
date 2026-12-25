@@ -750,7 +750,7 @@ impl WoxiStudio {
               woxi::clear_state();
               state_cleared = true;
             }
-            evaluate_pending_initialization(&mut pending_init);
+            evaluate_pending_initialization(&mut pending_init, &cell.content);
             if let Some(state) =
               instantiate_manipulate_from_box_dump(&cell.content)
             {
@@ -841,7 +841,10 @@ impl WoxiStudio {
                 // the widget's body first evaluates; the dump's saved
                 // Initialization (SaveDefinitions -> True) then runs on
                 // top of them inside instantiate_stored_manipulate.
-                evaluate_pending_initialization(&mut pending_init);
+                evaluate_pending_initialization(
+                  &mut pending_init,
+                  output.as_deref().unwrap_or(""),
+                );
                 instantiate_stored_manipulate(
                   &cell.content,
                   output.as_deref().unwrap_or(""),
@@ -904,7 +907,10 @@ impl WoxiStudio {
                   woxi::clear_state();
                   state_cleared = true;
                 }
-                evaluate_pending_initialization(&mut pending_init);
+                evaluate_pending_initialization(
+                  &mut pending_init,
+                  &cell.content,
+                );
                 instantiate_manipulate_from_box_dump(&cell.content)
               }
             {
@@ -7786,13 +7792,42 @@ fn is_dynamic_box_dump(output: &str) -> bool {
 /// Code" section) are in scope when the widget's body evaluates. Results
 /// and errors are discarded — the cells keep their stored outputs until
 /// the user explicitly evaluates them.
-fn evaluate_pending_initialization(pending: &mut Vec<String>) {
+///
+/// `stored_output` is the widget dump these cells precede: the names its
+/// saved initialization kept in `` $CellContext` `` are unprotected first
+/// (see [`unprotect_saved_context_symbols`]), since the initialization cells
+/// define those same helpers, and a helper named like a built-in a later
+/// Wolfram Language version added (`TreeMap`, `Midpoint`) must not be
+/// refused there either.
+fn evaluate_pending_initialization(
+  pending: &mut Vec<String>,
+  stored_output: &str,
+) {
+  unprotect_saved_context_symbols(stored_output);
   let cells: Vec<String> = std::mem::take(pending);
   for code in woxi::notebook::join_continuation_cells(&cells) {
     for stmt in woxi::split_into_statements(&code) {
       manipulate::trace_evaluation(&stmt);
       let _ = woxi::interpret_with_stdout(&stmt);
     }
+  }
+}
+
+/// Unprotect the names a widget dump's saved initialization kept in the
+/// DynamicModule's private `` $CellContext` `` (see
+/// [`woxi::notebook::saved_initialization_context_symbols`]). There they
+/// were isolated from anything of the same name elsewhere, including a
+/// built-in a later Wolfram Language version introduced; once the prefix is
+/// stripped so bare references resolve, unprotecting restores that
+/// isolation, so the notebook's own definition can win as it does in
+/// Wolfram.
+fn unprotect_saved_context_symbols(stored_output: &str) {
+  let names =
+    woxi::notebook::saved_initialization_context_symbols(stored_output);
+  if !names.is_empty() {
+    let unprotect = format!("Unprotect[{}]", names.join(", "));
+    manipulate::trace_evaluation(&unprotect);
+    let _ = woxi::interpret(&unprotect);
   }
 }
 
@@ -7857,13 +7892,7 @@ fn instantiate_stored_manipulate(
   // the notebook's own definition can still win, as it does in Wolfram.
   // This holds whether the stored copy or the live source's own
   // `Initialization` runs the definitions.
-  let names =
-    woxi::notebook::saved_initialization_context_symbols(stored_output);
-  if !names.is_empty() {
-    let unprotect = format!("Unprotect[{}]", names.join(", "));
-    manipulate::trace_evaluation(&unprotect);
-    let _ = woxi::interpret(&unprotect);
-  }
+  unprotect_saved_context_symbols(stored_output);
   if let Some(init) =
     woxi::notebook::extract_saved_initialization(stored_output)
   {
@@ -16400,6 +16429,35 @@ Cell[BoxData["standalone output"], "Output"]
       Some("5"),
       "the notebook's own Midpoint must win over the built-in"
     );
+  }
+
+  #[test]
+  fn initialization_cells_may_shadow_a_builtin_saved_in_cell_context() {
+    // A Demonstration's "Initialization Code" cell may define a helper
+    // named like a built-in a later Wolfram Language version added (here
+    // `TreeMap`, a tree function since 12.3). The widget dump saves the
+    // helper under `$CellContext``, so in Wolfram it never collides.
+    // Regression: the names were unprotected only after the notebook's
+    // initialization cells ran, so their definition was refused with
+    // `SetDelayed::write` and only the dump's saved copy took effect.
+    woxi::clear_state();
+    let dump = "DynamicModuleBox[{$CellContext`n$$ = 2}, \
+      DynamicBox[…],\n\
+      Initialization:>($CellContext`TreeMap[\
+      Pattern[$CellContext`t, Blank[]], Pattern[$CellContext`g, Blank[]], \
+      Pattern[$CellContext`d, Blank[]]] := {\"saved\", $CellContext`g}; \
+      Typeset`initDone$$ = True),\n\
+      SynchronousInitialization->True]";
+    let mut pending =
+      vec!["TreeMap[t_, g_, d_] := {\"cell\", g + d}".to_string()];
+    evaluate_pending_initialization(&mut pending, dump);
+    assert!(pending.is_empty());
+    assert_eq!(
+      woxi::interpret("TreeMap[x, 1, 2]").unwrap(),
+      "{cell, 3}",
+      "the initialization cell's own TreeMap must be defined"
+    );
+    woxi::clear_state();
   }
 
   #[test]

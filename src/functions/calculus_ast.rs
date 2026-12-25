@@ -12600,10 +12600,14 @@ fn try_integration_by_parts(factors: &[&Expr], var: &str) -> Option<Expr> {
 
   // Differentiating `1/(1 + x)` against a logarithm only raises the order of
   // the pole.
-  if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(u)
-    && matches!(exponent, Expr::Integer(k) if k < 0)
-    && crate::functions::polynomial_ast::collect_additive_terms(&base).len() > 1
-    && factors.iter().any(|f| expr_contains_head(f, "Log"))
+  let pole_base = crate::functions::symbolic_sums::as_power(u)
+    .filter(|(base, exponent)| {
+      matches!(exponent, Expr::Integer(k) if *k < 0)
+        && crate::functions::polynomial_ast::collect_additive_terms(base).len()
+          > 1
+    })
+    .map(|(base, _)| base);
+  if pole_base.is_some() && factors.iter().any(|f| expr_contains_head(f, "Log"))
   {
     return None;
   }
@@ -12695,6 +12699,15 @@ fn try_integration_by_parts(factors: &[&Expr], var: &str) -> Option<Expr> {
 
   // v = ∫ dv
   let v = integrate(&dv_expr, var)?;
+  // Neither does it lower the order of a pole `u = 1/(1 + x)^k` when `v`
+  // has no power of `1 + x` to cancel with: `∫ v du` then has a pole of
+  // order k + 1 and every round is harder than the last
+  // (`Sqrt[x]/(a E^x - 1)`, `E^x Sqrt[x]/(a E^x - 1)^2`).
+  if let Some(base) = &pole_base
+    && !expr_to_string(&v).contains(&expr_to_string(base))
+  {
+    return None;
+  }
   // (Primitives of these do not get simpler by another round.)
   if ["Hypergeometric2F1", "EllipticE", "EllipticF"]
     .iter()
