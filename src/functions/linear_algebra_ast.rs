@@ -8529,8 +8529,9 @@ fn normalize_symbolic_eigenvector(v: Vec<Expr>) -> Vec<Expr> {
     if g == 0 {
       return v;
     }
-    let leading_neg = ints.iter().find(|&&x| x != 0).is_some_and(|&x| x < 0);
-    let sign: i128 = if leading_neg { -1 } else { 1 };
+    // The last entry is positive, as in a null space: `{-1, 0, 1}`.
+    let last_neg = ints.iter().rfind(|&&x| x != 0).is_some_and(|&x| x < 0);
+    let sign: i128 = if last_neg { -1 } else { 1 };
     return ints
       .into_iter()
       .map(|x| Expr::Integer(sign * (x / g)))
@@ -13584,16 +13585,9 @@ pub fn vector_angle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Build ArcCos[u.Conjugate[v] / (Norm[u] * Norm[v])] and evaluate. The
   // conjugate matters for complex vectors (VectorAngle[{1, I}, {1, -I}]
-  // is Pi/2, not 0) and wolframscript keeps a genuinely complex cosine
-  // symbolic (VectorAngle[{1, 0}, {I, 0}] = ArcCos[-I]). Real vectors
-  // skip the wrapper so the symbolic path is unchanged.
-  let complex =
-    contains_imaginary_unit(&args[0]) || contains_imaginary_unit(&args[1]);
-  let second = if complex {
-    evaluate_expr_to_expr(&call1("Conjugate", args[1].clone()))?
-  } else {
-    args[1].clone()
-  };
+  // is Pi/2, not 0) and symbolic ones, and wolframscript keeps a genuinely
+  // complex cosine symbolic (VectorAngle[{1, 0}, {I, 0}] = ArcCos[-I]).
+  let second = evaluate_expr_to_expr(&call1("Conjugate", args[1].clone()))?;
   let dot_expr = call("Dot", vec![args[0].clone(), second]);
   let norm_u = call1("Norm", args[0].clone());
   let norm_v = call1("Norm", args[1].clone());

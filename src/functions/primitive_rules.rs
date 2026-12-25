@@ -37,7 +37,7 @@ pub(crate) fn noting_cuts<T>(compute: impl FnOnce() -> T) -> (T, bool) {
   (value, inner)
 }
 
-fn with_cuts(e: impl Into<Option<Expr>>) -> Option<Expr> {
+pub(crate) fn with_cuts(e: impl Into<Option<Expr>>) -> Option<Expr> {
   let e = e.into()?;
   HAS_CUTS.with(|c| c.set(true));
   Some(e)

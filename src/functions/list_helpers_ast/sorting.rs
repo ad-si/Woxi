@@ -822,7 +822,8 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
           }
         }
       }
-      // A power with a symbolic exponent against a sum compares its base
+      // A power with a symbolic exponent, or of a product (`Sqrt[2*Pi]`),
+      // against a sum compares its base
       // with the sum: `Sort[{1 - E^(-2 t), E^(-t)}]` puts the power first
       // (`E` precedes `E^(-2 t)`, the sum's greatest term), while
       // `Sort[{a + b, w^z}]` keeps the sum first.
@@ -830,7 +831,8 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         let symbolic_power = |e: &Expr| {
           power_parts(e).filter(|(base, exp)| {
             sum_terms_list(base).is_none()
-              && crate::functions::math_ast::try_eval_to_f64(exp).is_none()
+              && (crate::functions::math_ast::try_eval_to_f64(exp).is_none()
+                || is_product(base))
           })
         };
         match (symbolic_power(a), symbolic_power(b)) {
@@ -2699,7 +2701,7 @@ fn linear_sum_vs_monomial(
   let ((c, c_im), lead_rest) = numeric_coeff_and_rest_expr(lead);
   let lead_var =
     lead_rest.map_or_else(|| lead.clone(), std::borrow::Cow::into_owned);
-  if !matches!(lead_var, Expr::Identifier(_)) {
+  if !matches!(lead_var, Expr::Identifier(_) | Expr::Constant(_)) {
     return None;
   }
   let ((k, k_im), mono_rest) = numeric_coeff_and_rest_expr(monomial);
@@ -2712,7 +2714,7 @@ fn linear_sum_vs_monomial(
     }
     None => mono_core,
   };
-  if !matches!(mono_var, Expr::Identifier(_)) {
+  if !matches!(mono_var, Expr::Identifier(_) | Expr::Constant(_)) {
     return None;
   }
   let ord = canonical_cmp(&lead_var, &mono_var);
@@ -2813,15 +2815,23 @@ fn sum_lead_term_order(
   })
 }
 
-/// The terms below a sum's lead are all numbers and one is negative:
-/// `-3 + x` sorts before `x`, while `-b + q` and `-3 + b + q` sort after
+/// The terms below a sum's lead are all number literals and one is negative:
+/// `-3 + x` sorts before `x`, while `-Pi + x` and `-E^(-1) + E` sort after
+/// their leads, and `-b + q` and `-3 + b + q` sort after
 /// `q` (wolframscript-verified).
 fn negative_constant_lower_terms(terms: &[Expr]) -> bool {
   let lower = &terms[..terms.len().saturating_sub(1)];
   lower.iter().any(term_is_negative)
-    && lower
-      .iter()
-      .all(crate::functions::predicate_ast::is_numeric_q)
+    && lower.iter().all(|t| {
+      matches!(
+        t,
+        Expr::Integer(_)
+          | Expr::BigInteger(_)
+          | Expr::Real(_)
+          | Expr::BigFloat(..)
+      ) || matches!(t, Expr::FunctionCall { name, .. } if name == "Rational")
+        || crate::functions::predicate_ast::is_complex_number(t)
+    })
 }
 
 /// Whether a sum sorts in the EARLY class — before monomials and atoms —
@@ -3027,6 +3037,15 @@ pub fn rendered_form_order(a: &str, b: &str) -> i64 {
 fn expr_le(a: &Expr, b: &Expr) -> bool {
   // Use canonical_cmp for consistency with Sort
   !matches!(canonical_cmp(a, b), std::cmp::Ordering::Greater)
+}
+
+/// Whether `e` is a product, a number times something included.
+fn is_product(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } => name == "Times" && args.len() >= 2,
+    Expr::BinaryOp { op, .. } => *op == BinaryOperator::Times,
+    _ => false,
+  }
 }
 
 /// The factors of a product, flattened, for the canonical order's

@@ -76,6 +76,7 @@ pub use interpolating_polynomial::*;
 pub use linear_programming::*;
 pub use minimal_polynomial::*;
 pub(crate) use optimization_domain::variables_in_domain;
+pub use polynomial_cells::iterated_ranges;
 pub use polynomial_division::*;
 pub use polynomial_extended_gcd::*;
 pub use polynomial_gcd::*;
