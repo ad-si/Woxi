@@ -130,16 +130,9 @@ impl EpilogStyle {
         edge.stroke_width(area),
       );
       if let Some(dashes) = &edge.dashing {
-        let parts: Vec<String> = dashes
-          .iter()
-          .map(|d| {
-            format!(
-              "{:.1}",
-              crate::functions::plot::dash_len(*d, area.w, area.scale)
-            )
-          })
-          .collect();
-        stroke.push_str(&format!(" stroke-dasharray=\"{}\"", parts.join(",")));
+        stroke.push_str(&crate::functions::plot::dasharray_attr(
+          dashes, area.w, area.scale,
+        ));
       }
       let alpha = edge.color.a * edge.opacity;
       if alpha < 1.0 {
@@ -175,16 +168,9 @@ impl EpilogStyle {
       self.stroke_width(area),
     );
     if let Some(dashes) = &self.dashing {
-      let parts: Vec<String> = dashes
-        .iter()
-        .map(|d| {
-          format!(
-            "{:.1}",
-            crate::functions::plot::dash_len(*d, area.w, area.scale)
-          )
-        })
-        .collect();
-      s.push_str(&format!(" stroke-dasharray=\"{}\"", parts.join(",")));
+      s.push_str(&crate::functions::plot::dasharray_attr(
+        dashes, area.w, area.scale,
+      ));
     }
     let alpha = self.color.a * self.opacity;
     if alpha < 1.0 {

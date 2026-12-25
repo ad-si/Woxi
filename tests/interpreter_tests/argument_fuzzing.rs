@@ -12399,6 +12399,12 @@ fn integrals_and_quotients_4() {
     ("Integrate[x^3/(E^x+1),{x,0,Infinity}]", "(7*Pi^4)/120"),
     ("Integrate[x^4 E^x/(E^x-1)^2,{x,0,Infinity}]", "(4*Pi^4)/15"),
     ("Integrate[x^x,{x,0,1}]", "Integrate[x^x, {x, 0, 1}]"),
+  ]);
+}
+
+#[test]
+fn integrals_and_quotients_8() {
+  check(&[
     (
       "Integrate[x^2 Log[x]^3/(1+x),{x,0,1}]",
       "45/8 - (7*Pi^4)/120",
@@ -12485,6 +12491,12 @@ fn integrals_and_quotients_4() {
     ("Integrate[Sqrt[-Log[x]],{x,0,1}]", "Sqrt[Pi]/2"),
     ("Integrate[(-Log[x])^(3/2),{x,0,1}]", "(3*Sqrt[Pi])/4"),
     ("Integrate[Log[-Log[x]],{x,0,1}]", "-EulerGamma"),
+  ]);
+}
+
+#[test]
+fn integrals_and_quotients_9() {
+  check(&[
     (
       "Integrate[Log[1+x^2]Log[x],{x,0,1}]",
       "4 - 2*Catalan - Pi/2 - Log[2]",

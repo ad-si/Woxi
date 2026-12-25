@@ -6019,15 +6019,7 @@ fn contour_dash_attr(
     return String::new();
   };
   let scale = render_width as f64 / svg_width.max(1) as f64;
-  let lens: Vec<String> = dashes
-    .iter()
-    .map(|d| {
-      let len =
-        crate::functions::plot::dash_len(*d, render_width as f64, scale);
-      format!("{len:.1}")
-    })
-    .collect();
-  format!(" stroke-dasharray=\"{}\"", lens.join(","))
+  crate::functions::plot::dasharray_attr(dashes, render_width as f64, scale)
 }
 
 /// The x and y ranges the frame of an equation's `ContourPlot` spans: the

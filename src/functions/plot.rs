@@ -2215,13 +2215,10 @@ fn render_exclusion_marks(
         if lo <= hi {
           let (r, g, b) = rgb(style);
           let width = style.thickness.unwrap_or(1.0) * scale;
-          let dash = style.dashing.as_ref().map_or_default(|d| {
-            let lens: Vec<String> = d
-              .iter()
-              .map(|&l| format!("{:.1}", dash_len(l, render_w, scale)))
-              .collect();
-            format!(" stroke-dasharray=\"{}\"", lens.join(","))
-          });
+          let dash = style
+            .dashing
+            .as_ref()
+            .map_or_default(|d| dasharray_attr(d, render_w, scale));
           if (py(hi) - py(lo)).abs() < 0.5 {
             // The zero-length line WL strokes with square caps: a square
             // as wide as the line.
@@ -5610,18 +5607,36 @@ struct DashedOverlay {
 ///
 /// A negative length is absolute pixels (a named size — `Dashed` is 4 on / 4
 /// off whatever the image size); a positive one is a fraction of `reference`,
-/// the width Wolfram measures relative dashes against; zero is the dot
-/// Wolfram draws as one pixel. `px_per_unit` converts a pixel length into the
+/// the width Wolfram measures relative dashes against; zero stays zero, as
+/// it means a dot or no gap depending on its place in the pattern (see
+/// [`dasharray_attr`]). `px_per_unit` converts a pixel length into the
 /// target system (render space counts `RESOLUTION_SCALE` units per pixel).
 pub(crate) fn dash_len(d: f64, reference: f64, px_per_unit: f64) -> f64 {
+  if d == 0.0 {
+    return 0.0;
+  }
   let len = if d < 0.0 {
     -d * px_per_unit
-  } else if d == 0.0 {
-    px_per_unit
   } else {
     d * reference
   };
   len.max(0.5)
+}
+
+/// The ` stroke-dasharray=…` attribute of a dash pattern whose lengths are
+/// converted by [`dash_len`]. A zero dash is a one-pixel dot and a zero gap
+/// no gap at all, so `AbsoluteDashing[{15, 0}]` is a solid line (see
+/// `graphics::dash_array_px`).
+pub(crate) fn dasharray_attr(
+  dashes: &[f64],
+  reference: f64,
+  px_per_unit: f64,
+) -> String {
+  let lens =
+    crate::functions::graphics::dash_array_units(dashes, px_per_unit, |d| {
+      dash_len(d, reference, px_per_unit)
+    });
+  format!(" stroke-dasharray=\"{}\"", lens.join(","))
 }
 
 /// Invisible hover areas along each curve that has a `Tooltip` label: the
@@ -5786,19 +5801,13 @@ fn render_dash_overlays(
       .iter()
       .map(|&(px, py)| format!("{px:.1},{py:.1}"))
       .collect();
-    let dash: Vec<String> = ov
-      .dashes
-      .iter()
-      .map(|d| {
-        format!("{:.1}", dash_len(*d, render_w, RESOLUTION_SCALE as f64))
-      })
-      .collect();
+    let dash = dasharray_attr(&ov.dashes, render_w, RESOLUTION_SCALE as f64);
     let (r, g, b) = ov.color;
     // WL ends every dash square (`CapForm["Butt"]`); round caps would
     // close the short gaps of a dotted or `{6, 2}` pattern.
     svg.push_str(&format!(
       "<polyline fill=\"none\" stroke=\"rgb({},{},{})\" \
-       {}stroke-width=\"{}\" stroke-dasharray=\"{}\"{} stroke-linecap=\"butt\" \
+       {}stroke-width=\"{}\"{}{} stroke-linecap=\"butt\" \
        points=\"{}\"/>\n",
       r,
       g,
@@ -5809,7 +5818,7 @@ fn render_dash_overlays(
         String::new()
       },
       ov.stroke_w,
-      dash.join(","),
+      dash,
       if offset > 0.0 {
         format!(" stroke-dashoffset=\"{offset:.1}\"")
       } else {
@@ -14095,13 +14104,8 @@ pub(crate) fn generate_horizontal_bar_svg(
       // of its own keeps that opacity.
       let (r, g, b) = rgb.unwrap_or((128, 128, 128));
       let alpha = style.opacity.unwrap_or(0.4);
-      let dash_attr = dash.map_or_default(|d| {
-        let parts: Vec<String> = d
-          .iter()
-          .map(|f| format!("{:.2}", f * plot_w.max(1.0)))
-          .collect();
-        format!(" stroke-dasharray=\"{}\"", parts.join(","))
-      });
+      let dash_attr =
+        dash.map_or_default(|d| dasharray_attr(&d, plot_w.max(1.0), sf));
       let gxp = plot_x0 + (gx - x_min) / (x_max - x_min) * plot_w;
       out.push_str(&format!(
         "<line x1=\"{gxp:.2}\" y1=\"{plot_y0:.2}\" x2=\"{gxp:.2}\" \
@@ -15291,11 +15295,7 @@ fn legend_swatch_svg(
   let sw = (thickness as f64 / RESOLUTION_SCALE as f64 * sf).max(sf);
   let mut dash_attr = String::new();
   if let Some(ref pattern) = dashing {
-    let dash_vals: Vec<String> = pattern
-      .iter()
-      .map(|d| format!("{:.1}", dash_len(*d, dash_scale, sf)))
-      .collect();
-    dash_attr = format!(" stroke-dasharray=\"{}\"", dash_vals.join(","));
+    dash_attr = dasharray_attr(pattern, dash_scale, sf);
   }
   let line = format!(
     "<line x1=\"{x:.1}\" y1=\"{y:.1}\" x2=\"{:.1}\" y2=\"{y:.1}\" \
@@ -17610,10 +17610,9 @@ pub(crate) fn apply_style_directive(expr: &Expr, style: &mut SeriesStyle) {
           Expr::List(items) => items
             .iter()
             .filter_map(try_eval_to_f64)
-            .map(|d| -d.abs().max(0.1))
+            .map(|d| -d.abs())
             .collect(),
-          other => try_eval_to_f64(other)
-            .map_or_default(|d| vec![-d.abs().max(0.1); 2]),
+          other => try_eval_to_f64(other).map_or_default(|d| vec![-d.abs(); 2]),
         };
         if !dashes.is_empty() {
           style.dashing = Some(dashes);
@@ -18372,14 +18371,13 @@ where
           let width = chart.plotting_area().dim_in_pixel().0 as f64;
           // A zero dash is a one-pixel dot, a zero gap no gap at all (see
           // `graphics::dash_array_px`).
-          let len = |d: f64, min: f64| {
-            dash_len(d, width, scale).round().max(min) as u32
-          };
+          let len =
+            |d: f64, min: f64| dash_len(d, width, scale).round().max(min);
           chart.draw_series(std::iter::once(
             plotters::element::DashedPathElement::new(
               stem,
-              len(dash, 1.0),
-              len(gap, 0.0),
+              (if dash == 0.0 { scale } else { len(dash, 1.0) }) as u32,
+              len(gap, 0.0) as u32,
               style,
             ),
           ))

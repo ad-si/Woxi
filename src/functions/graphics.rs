@@ -17583,6 +17583,16 @@ pub(crate) fn dash_array_px(
   dashes: &[f64],
   to_px: impl Fn(f64) -> f64,
 ) -> Vec<String> {
+  dash_array_units(dashes, 1.0, to_px)
+}
+
+/// [`dash_array_px`] for a coordinate system counting `dot` units per
+/// pixel, which `to_px` converts to: the length a zero dash is drawn with.
+pub(crate) fn dash_array_units(
+  dashes: &[f64],
+  dot: f64,
+  to_px: impl Fn(f64) -> f64,
+) -> Vec<String> {
   let has_zero = dashes.iter().any(|&d| to_px(d) <= 0.0);
   let repeats = if dashes.len() % 2 == 1 && has_zero {
     2
@@ -17597,7 +17607,7 @@ pub(crate) fn dash_array_px(
     .map(|(i, &d)| {
       let px = to_px(d).max(0.0);
       let is_dash = i % 2 == 0;
-      format!("{:.1}", if px <= 0.0 && is_dash { 1.0 } else { px })
+      format!("{:.1}", if px <= 0.0 && is_dash { dot } else { px })
     })
     .collect()
 }
@@ -44131,11 +44141,10 @@ impl DividerLine {
     let width = self.width.or(default.width).unwrap_or(1.0);
     let mut out = format!(" stroke-width=\"{width}\"");
     if let Some((on, off)) = self.dash.or(default.dash) {
-      let len = |v| crate::functions::plot::dash_len(v, reference, 1.0);
-      out.push_str(&format!(
-        " stroke-dasharray=\"{:.1},{:.1}\"",
-        len(on),
-        len(off)
+      out.push_str(&crate::functions::plot::dasharray_attr(
+        &[on, off],
+        reference,
+        1.0,
       ));
     }
     out
@@ -59990,13 +59999,7 @@ fn framed_box_to_svg(
       return String::new();
     }
     let dash_attr = frame_dashing.as_ref().map_or_else(String::new, |d| {
-      let lens: Vec<String> = d
-        .iter()
-        .map(|&v| {
-          format!("{:.1}", crate::functions::plot::dash_len(v, box_w, 1.0))
-        })
-        .collect();
-      format!(" stroke-dasharray=\"{}\"", lens.join(","))
+      crate::functions::plot::dasharray_attr(d, box_w, 1.0)
     });
     format!(
       "stroke=\"{frame_color}\" stroke-width=\"{stroke_width}\"{dash_attr}"

@@ -4624,6 +4624,89 @@ mod graphics {
       assert!(plain.contains("stroke-dasharray=\"20.0\""), "{plain}");
     }
 
+    /// A plot's own lines and its `Epilog` follow the same rule, wherever
+    /// the dashing is given: `AbsoluteDashing[{15, 0}]` is a solid line
+    /// rather than one with a blank pixel after every dash, while the zero
+    /// dash of `Dotted` stays a visible dot. The lengths of a plot are in
+    /// render units, ten to a pixel.
+    #[test]
+    fn plot_dashing_zero_gap_stays_zero() {
+      let dashes = |code: &str| -> Vec<String> {
+        let mut found: Vec<String> = export_svg(code)
+          .split("stroke-dasharray=\"")
+          .skip(1)
+          .map(|rest| rest.split('"').next().unwrap().to_string())
+          .collect();
+        found.dedup();
+        found
+      };
+      let line = "Line[{{0, 0}, {1, 1}}]";
+      for (code, solid, dotted) in [
+        (
+          format!("Plot[x, {{x, 0, 1}}, Epilog -> {{DASH, {line}}}]"),
+          "150.0,0.0",
+          "10.0,40.0",
+        ),
+        (
+          "Plot[x, {x, 0, 1}, Epilog -> {EdgeForm[DASH], Disk[]}]".into(),
+          "150.0,0.0",
+          "10.0,40.0",
+        ),
+        (
+          "Plot[x, {x, 0, 1}, PlotStyle -> DASH]".into(),
+          "150.0,0.0",
+          "10.0,40.0",
+        ),
+        (
+          "Plot[x, {x, 0, 1}, AxesStyle -> DASH]".into(),
+          "150.0,0.0",
+          "10.0,40.0",
+        ),
+        (
+          "Plot[x, {x, 0, 1}, GridLines -> Automatic, \
+           GridLinesStyle -> DASH]"
+            .into(),
+          "150.0,0.0",
+          "10.0,40.0",
+        ),
+        (
+          "ContourPlot[x^2 + y^2 == 1, {x, -2, 2}, {y, -2, 2}, \
+           ContourStyle -> DASH]"
+            .into(),
+          "150.0,0.0",
+          "10.0,40.0",
+        ),
+        (
+          "Framed[x, FrameStyle -> DASH]".into(),
+          "15.0,0.0",
+          "1.0,4.0",
+        ),
+        (
+          "Grid[{{1, 2}}, Frame -> All, FrameStyle -> DASH]".into(),
+          "15.0,0.0",
+          "1.0,4.0",
+        ),
+      ] {
+        assert_eq!(
+          dashes(&code.replace("DASH", "AbsoluteDashing[{15, 0}]")),
+          [solid],
+          "{code}"
+        );
+        assert_eq!(dashes(&code.replace("DASH", "Dotted")), [dotted], "{code}");
+      }
+    }
+
+    /// The value grid lines of a horizontal bar chart take named dash sizes,
+    /// which are absolute lengths, like any other line.
+    #[test]
+    fn horizontal_bar_chart_grid_lines_are_dashed() {
+      let svg = export_svg(
+        "BarChart[{1, 2}, BarOrigin -> Left, GridLines -> {{1}, None}, \
+         GridLinesStyle -> Dashed]",
+      );
+      assert!(svg.contains("stroke-dasharray=\"40.0,40.0\""), "{svg}");
+    }
+
     /// `Graphics3D` lines follow the same zero-dash/zero-gap rule.
     #[test]
     fn graphics3d_dashing_zero_gap_stays_zero() {
