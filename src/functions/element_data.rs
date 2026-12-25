@@ -2861,8 +2861,10 @@ fn get_property(elem: &Element, property: &str) -> Expr {
     | "OceanAbundance"
     | "SolarAbundance"
     | "ThermalExpansion"
-    | "UniverseAbundance"
-    | "Valence" => missing_not_available(),
+    | "UniverseAbundance" => missing_not_available(),
+    "Valence" => VALENCES
+      .get(elem.atomic_number as usize - 1)
+      .map_or_else(missing_not_available, |&v| Expr::Integer(i128::from(v))),
     "SpecificHeat" => tabulated_quantity(
       &SPECIFIC_HEATS,
       elem,
@@ -2896,6 +2898,16 @@ fn get_property(elem: &Element, property: &str) -> Expr {
     _ => missing_not_found(),
   }
 }
+
+/// The typical valence of each element with a known one, by atomic number
+/// (hydrogen first). Elements beyond bohrium have none on record.
+const VALENCES: [u8; 107] = [
+  1, 0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 5, 0, 1, 2, 3, 4, 5, 6, 4, 3,
+  4, 2, 2, 2, 3, 4, 5, 6, 5, 2, 1, 2, 3, 4, 5, 6, 6, 6, 6, 4, 1, 2, 3, 4, 5, 6,
+  7, 6, 1, 2, 3, 4, 4, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 5, 6, 7, 6, 6, 6,
+  5, 2, 3, 4, 5, 6, 7, 6, 1, 2, 3, 4, 5, 6, 6, 6, 4, 4, 4, 4, 4, 3, 3, 3, 3, 4,
+  5, 6, 7,
+];
 
 /// `Quantity[value, unit]` from one of the per-element string tables, with
 /// the value's significant digits as its precision, or

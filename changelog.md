@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A styled `PaneSelector` in a `Grid`, `Column` or `Row` draws its selected
+    pane instead of its source, and reserves the size of its largest pane.
+    `LineSpacing` sets the line pitch of multi-line strings, whose width is
+    now measured correctly when they hold symbols. `ElementData` knows the
+    `"Valence"` of the elements.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)

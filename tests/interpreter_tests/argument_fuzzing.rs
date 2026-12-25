@@ -12403,11 +12403,23 @@ fn integrals_and_quotients_4() {
       "Integrate[x^2 Log[x]^3/(1+x),{x,0,1}]",
       "45/8 - (7*Pi^4)/120",
     ),
+  ]);
+}
+
+#[test]
+fn integrals_of_logarithms_over_quadratics() {
+  check(&[
     ("Integrate[(1-x)Log[x]/(1+x),{x,0,1}]", "1 - Pi^2/6"),
     (
       "Integrate[Log[x]^2/(1+x+x^2),{x,0,Infinity}]",
       "(16*Pi^3)/(81*Sqrt[3])",
     ),
+  ]);
+}
+
+#[test]
+fn integrals_with_powers_of_logarithms_and_hyperbolics() {
+  check(&[
     (
       "Integrate[Log[x]^2/(x^2+4),{x,0,Infinity}]",
       "(Pi^3 + 4*Pi*Log[2]^2)/16",
