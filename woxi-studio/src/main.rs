@@ -6445,6 +6445,7 @@ fn render_manipulate_widget<'a>(
       && state.slider_regions.is_empty()
       && state.button_regions.is_empty()
       && state.handle_regions.is_empty()
+      && state.mouseover_regions.is_empty()
       && state.mouse_region.is_none()
     {
       picture

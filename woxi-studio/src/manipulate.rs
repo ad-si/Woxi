@@ -1301,12 +1301,72 @@ pub struct TooltipRegion {
 /// its glyphs. A tooltip nested in another one comes after it, so the
 /// innermost label is the one on top.
 pub fn tooltip_regions_of(svg: &str) -> Vec<TooltipRegion> {
-  use resvg::usvg;
-  use std::sync::{Arc, OnceLock};
   use woxi::functions::graphics::{
     TOOLTIP_HIT_ID_PREFIX, tooltip_text_from_hit_id,
   };
-  if !svg.contains(TOOLTIP_HIT_ID_PREFIX) {
+  hit_group_boxes(svg, TOOLTIP_HIT_ID_PREFIX)
+    .into_iter()
+    .filter_map(|(id, [x, y, width, height])| {
+      Some(TooltipRegion {
+        x,
+        y,
+        width,
+        height,
+        text: tooltip_text_from_hit_id(&id)?,
+      })
+    })
+    .collect()
+}
+
+/// The shapes of a `Mouseover[g, over]` drawn inside a rendered picture:
+/// their bounding rectangle in the picture's pixel coordinates and the id
+/// naming the `Mouseover` (see `woxi::functions::graphics::mouseover_hit_id`).
+/// While the pointer is over the rectangle the picture is drawn with
+/// `over` in place of `g`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MouseoverRegion {
+  pub x: f32,
+  pub y: f32,
+  pub width: f32,
+  pub height: f32,
+  pub id: String,
+}
+
+impl MouseoverRegion {
+  fn contains(&self, px: f32, py: f32) -> bool {
+    px >= self.x
+      && px <= self.x + self.width
+      && py >= self.y
+      && py <= self.y + self.height
+  }
+}
+
+/// Find the shapes of every `Mouseover` the renderer marked in `svg` (see
+/// `woxi::functions::graphics::MOUSEOVER_HIT_ID_PREFIX`). One nested in
+/// another comes after it, so the innermost is the one on top.
+pub fn mouseover_regions_of(svg: &str) -> Vec<MouseoverRegion> {
+  use woxi::functions::graphics::MOUSEOVER_HIT_ID_PREFIX;
+  hit_group_boxes(svg, MOUSEOVER_HIT_ID_PREFIX)
+    .into_iter()
+    .map(|(id, [x, y, width, height])| MouseoverRegion {
+      x,
+      y,
+      width,
+      height,
+      id,
+    })
+    .collect()
+}
+
+/// The id and bounding rectangle (x, y, width, height in the picture's
+/// pixel coordinates) of every non-empty group in `svg` whose id starts
+/// with `prefix`, outer groups before the ones nested in them. The picture
+/// is laid out with the embedded fonts, so a group around a `Text` gets
+/// the area of its glyphs.
+fn hit_group_boxes(svg: &str, prefix: &str) -> Vec<(String, [f32; 4])> {
+  use resvg::usvg;
+  use std::sync::{Arc, OnceLock};
+  if !svg.contains(prefix) {
     return Vec::new();
   }
   static FONTDB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
@@ -1320,28 +1380,29 @@ pub fn tooltip_regions_of(svg: &str) -> Vec<TooltipRegion> {
   let Ok(tree) = usvg::Tree::from_str(&svg, &opts) else {
     return Vec::new();
   };
-  fn walk(group: &usvg::Group, out: &mut Vec<TooltipRegion>) {
+  fn walk(
+    group: &usvg::Group,
+    prefix: &str,
+    out: &mut Vec<(String, [f32; 4])>,
+  ) {
     for node in group.children() {
       if let usvg::Node::Group(g) = node {
-        if let Some(text) = tooltip_text_from_hit_id(g.id()) {
+        if g.id().starts_with(prefix) {
           let r = g.abs_bounding_box();
           if r.width() > 0.0 || r.height() > 0.0 {
-            out.push(TooltipRegion {
-              x: r.x(),
-              y: r.y(),
-              width: r.width(),
-              height: r.height(),
-              text,
-            });
+            out.push((
+              g.id().to_string(),
+              [r.x(), r.y(), r.width(), r.height()],
+            ));
           }
         }
-        walk(g, out);
+        walk(g, prefix, out);
       }
     }
   }
-  let mut regions = Vec::new();
-  walk(tree.root(), &mut regions);
-  regions
+  let mut boxes = Vec::new();
+  walk(tree.root(), prefix, &mut boxes);
+  boxes
 }
 
 /// A `Slider`/`Manipulator`/`Animator` drawn in a rendered picture: the
@@ -1982,6 +2043,15 @@ pub struct ManipulateState {
   /// `Tooltip`-wrapped shapes drawn in the picture; the view shows a
   /// region's label while the pointer is over it.
   pub tooltip_regions: Vec<TooltipRegion>,
+  /// `Mouseover`-wrapped shapes drawn in the picture; while the pointer is
+  /// over one the picture shows that `Mouseover`'s hover appearance.
+  pub mouseover_regions: Vec<MouseoverRegion>,
+  /// The `mouseover_regions` entry the picture currently shows hovered.
+  hovered_mouseover: Option<usize>,
+  /// The picture as rendered, kept while a hovered one is shown instead.
+  unhovered_handle: Option<svg::Handle>,
+  /// The SVG of the picture shown while a `Mouseover` is hovered.
+  pub hover_svg: Option<String>,
   /// `ClickPane`s drawn in the picture; a click inside one runs its handler
   /// on the click position.
   pub click_regions: Vec<ClickRegion>,
@@ -2857,6 +2927,10 @@ impl ManipulateState {
       handle_regions: Vec::new(),
       handle_drag: None,
       tooltip_regions: Vec::new(),
+      mouseover_regions: Vec::new(),
+      hovered_mouseover: None,
+      unhovered_handle: None,
+      hover_svg: None,
       click_regions: Vec::new(),
       slider_regions: Vec::new(),
       play_regions: Vec::new(),
@@ -3365,6 +3439,16 @@ impl ManipulateState {
   pub fn mouse_moved(&mut self, px: f32, py: f32) {
     self.pointer = (px, py);
     self.pointer_over = true;
+    if self.handle_drag.is_none()
+      && self.slider_drag.is_none()
+      && !self.mouse_pressed
+    {
+      let over = self
+        .mouseover_regions
+        .iter()
+        .rposition(|r| r.contains(px, py));
+      self.hover_mouseover(over);
+    }
     if let Some(region) = &self.handle_drag {
       if let Some(action) = region.drag_action(px, py) {
         self.apply_button_action(&action);
@@ -3389,6 +3473,49 @@ impl ManipulateState {
   /// The pointer left the picture: `MousePosition` reports `None` again.
   pub fn mouse_left(&mut self) {
     self.pointer_over = false;
+    self.hover_mouseover(None);
+  }
+
+  /// Show the picture with the `mouseover_regions[index]` `Mouseover` in
+  /// its hover appearance, or as rendered for `None`. The picture is drawn
+  /// again from the body's value, so the body itself is not re-run.
+  fn hover_mouseover(&mut self, index: Option<usize>) {
+    if index == self.hovered_mouseover {
+      return;
+    }
+    if let Some(handle) = self.unhovered_handle.take() {
+      self.graphics_handle = Some(handle);
+    }
+    self.hovered_mouseover = None;
+    self.hover_svg = None;
+    let Some(index) = index else {
+      return;
+    };
+    let Some(region) = self.mouseover_regions.get(index) else {
+      return;
+    };
+    let Some(value) = self
+      .last_render
+      .as_ref()
+      .and_then(|r| r.as_ref().ok())
+      .and_then(|r| r.expr.as_ref())
+    else {
+      return;
+    };
+    let Some(shown) =
+      woxi::functions::graphics::show_mouseover_hover(value, &region.id)
+    else {
+      return;
+    };
+    let bindings = self.bindings();
+    let Some(svg) = woxi::with_scoped_globals(&bindings, || {
+      woxi::interpret_expr_with_stdout(&shown).ok()?.graphics
+    }) else {
+      return;
+    };
+    self.unhovered_handle = self.graphics_handle.replace(text_svg_handle(&svg));
+    self.hovered_mouseover = Some(index);
+    self.hover_svg = Some(svg);
   }
 
   /// `MousePosition["Graphics"]` for the cursor: its graphics coordinates
@@ -5122,6 +5249,10 @@ impl ManipulateState {
     // dragging. The `svg` widget uploads synchronously in the same frame, so
     // the new graphic is drawn the instant it replaces the old one.
     self.body_sound = render.as_ref().ok().and_then(|r| r.sound.clone());
+    // A new picture starts out unhovered; the next pointer move hovers it.
+    self.hovered_mouseover = None;
+    self.unhovered_handle = None;
+    self.hover_svg = None;
     match render {
       Ok(result) => {
         let cleaned = if result.graphics.is_some() || result.result == "\0" {
@@ -5159,6 +5290,7 @@ impl ManipulateState {
           self.button_regions = button_regions_of(&svg);
           self.handle_regions = locator_handle_regions_of(&svg);
           self.tooltip_regions = tooltip_regions_of(&svg);
+          self.mouseover_regions = mouseover_regions_of(&svg);
           self.click_regions = click_regions_of(&svg);
           (self.slider_regions, self.play_regions) = slider_regions_of(&svg);
           if !std::mem::replace(&mut self.picture_drawn, true) {
@@ -5178,6 +5310,7 @@ impl ManipulateState {
           self.button_regions.clear();
           self.handle_regions.clear();
           self.tooltip_regions.clear();
+          self.mouseover_regions.clear();
           self.click_regions.clear();
           self.slider_regions.clear();
           self.play_regions.clear();
@@ -5204,6 +5337,7 @@ impl ManipulateState {
         self.button_regions.clear();
         self.handle_regions.clear();
         self.tooltip_regions.clear();
+        self.mouseover_regions.clear();
         self.click_regions.clear();
         self.slider_regions.clear();
         self.play_regions.clear();
@@ -18252,6 +18386,59 @@ mod tooltip_region_tests {
     state.reevaluate();
     assert_eq!(state.error, None);
     assert_eq!(state.text_output.as_deref(), Some("{1, 0, 1, 0}"));
+  }
+
+  /// `Mouseover[shape, over]` inside a Manipulate's picture: each wrapped
+  /// shape becomes a hover region, and while the pointer is over it the
+  /// picture shows that `Mouseover`'s hover appearance in its place — here
+  /// a readout drawn elsewhere in the picture. Regression: only the base
+  /// shapes were ever drawn, so readouts shown on hover never appeared.
+  #[test]
+  fn mouseover_shapes_show_their_hover_appearance_under_the_pointer() {
+    let code = r#"Manipulate[
+      Graphics[{Rectangle[{0, 0}, {1, 1}],
+        (Mouseover[{PointSize[0.05], Point[#1]},
+          Text[Row[{#2, " = ", c #3}], {2, 3}]] &) @@@
+          {{{1, 2}, "low", 1}, {{3, 1}, "high", 2}}},
+        PlotRange -> {{0, 4}, {0, 4}}, ImageSize -> 200],
+      {{c, 5, "scale"}, 1, 10}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let static_svg = state.current_svg().expect("picture").to_string();
+    assert!(!static_svg.contains("high"), "hover text drawn statically");
+    let [ref low, ref high] = state.mouseover_regions.clone()[..] else {
+      panic!("expected two regions, got {:?}", state.mouseover_regions);
+    };
+    // The point at (3, 1) of 0..4 sits at (150, 150) on the 200 px picture.
+    let (cx, cy) = (high.x + high.width / 2.0, high.y + high.height / 2.0);
+    assert!(
+      (cx - 150.0).abs() < 3.0 && (cy - 150.0).abs() < 3.0,
+      "{high:?}"
+    );
+    assert!(low.x + low.width < high.x, "{low:?} {high:?}");
+
+    state.mouse_moved(cx, cy);
+    let hover = state.hover_svg.clone().expect("hovered picture");
+    assert!(hover.contains("high"), "{hover}");
+    assert!(
+      hover.contains("10"),
+      "the readout uses the control: {hover}"
+    );
+    assert!(!hover.contains("low"), "{hover}");
+
+    state.mouse_moved(low.x + low.width / 2.0, low.y + low.height / 2.0);
+    let hover = state.hover_svg.clone().expect("hovered picture");
+    assert!(hover.contains("low") && !hover.contains("high"), "{hover}");
+
+    // Away from every shape the picture is drawn as rendered again.
+    state.mouse_moved(5.0, 5.0);
+    assert_eq!(state.hover_svg, None);
+    state.mouse_moved(cx, cy);
+    state.mouse_left();
+    assert_eq!(state.hover_svg, None);
   }
 
   /// A picture without any `Tooltip` has no hover regions.

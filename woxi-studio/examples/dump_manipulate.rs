@@ -17,6 +17,9 @@
 //! Set `CLICKS="1.5,2.5;9.5,2.5"` to click the picture's `ClickPane` at
 //! those pane coordinates in turn; the variables (and, with `svg-out-dir`,
 //! the picture as `widget-<n>-click-<k>.svg`) are dumped after each click.
+//! Set `HOVER=1` to rest the pointer on each `Mouseover` region of the
+//! picture in turn; with `svg-out-dir`, each hovered picture is written as
+//! `widget-<n>-hover-<k>.svg`.
 //! Set `MOUSE="1.5,2.5;9.5,2.5"` to press and release the pointer over the
 //! picture's mouse `EventHandler` at those graphics coordinates in turn; the
 //! variables (and, with `svg-out-dir`, the picture as
@@ -401,6 +404,9 @@ fn main() {
       }
       if let Ok(clicks) = std::env::var("CLICKS") {
         click_pane(&mut state, &clicks, widget_count, svg_out_dir.as_deref());
+      }
+      if std::env::var("HOVER").is_ok() {
+        hover_mouseovers(&mut state, widget_count, svg_out_dir.as_deref());
       }
       if let Ok(presses) = std::env::var("MOUSE") {
         press_mouse(&mut state, &presses, widget_count, svg_out_dir.as_deref());
@@ -853,4 +859,33 @@ fn tick_delay() {
   {
     std::thread::sleep(std::time::Duration::from_millis(ms));
   }
+}
+
+/// Rest the pointer on the middle of each `Mouseover` region in turn and
+/// report (and, with `svg_out_dir`, write) the hovered picture.
+fn hover_mouseovers(
+  state: &mut manipulate::ManipulateState,
+  widget_count: usize,
+  svg_out_dir: Option<&std::path::Path>,
+) {
+  let regions = state.mouseover_regions.clone();
+  println!("mouseover regions: {}", regions.len());
+  for (k, r) in regions.iter().enumerate() {
+    state.mouse_moved(r.x + r.width / 2.0, r.y + r.height / 2.0);
+    println!(
+      "  hover {k} at ({:.0}, {:.0}) {:.0}x{:.0}: shown={}",
+      r.x,
+      r.y,
+      r.width,
+      r.height,
+      state.hover_svg.is_some()
+    );
+    if let (Some(dir), Some(svg)) = (svg_out_dir, &state.hover_svg) {
+      std::fs::create_dir_all(dir).expect("create svg out dir");
+      let out = dir.join(format!("widget-{widget_count}-hover-{k}.svg"));
+      std::fs::write(&out, svg).expect("write svg");
+      println!("wrote {}", out.display());
+    }
+  }
+  state.mouse_left();
 }
