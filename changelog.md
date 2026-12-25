@@ -6,7 +6,7 @@
     `"PointDensity"`, `"GlassQuantile"`, `"FadingQuantile"`,
     `"DensityQuantile"`, `"LineDensity"` and `"DistributionRectangle"`
     no longer fall back to the default violin, and `"SmoothDensity"` and
-    `"Density"` trail off over the density's tails beyond the data's range.
+    `"Density"` trail off over the density's tails beyond the data's range. (#4466)
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
