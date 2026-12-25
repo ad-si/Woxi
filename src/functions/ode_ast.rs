@@ -9789,43 +9789,11 @@ fn parse_periodic_when_event(
   })
 }
 
-/// Integrate one leg with RK4. Returns the points in integration order
-/// (starting at `x_from`), or `None` if a derivative evaluation failed.
 /// State events on a leg integrated with adaptive steps: each crossing is
 /// located between two output points by bisecting the straight line
 /// between their states, the action runs there, and a reset state (or a
-/// stop) restarts (or ends) the integration from the event.
-#[allow(clippy::type_complexity)]
-fn state_events_on_points(
-  leg: Vec<(f64, Vec<f64>)>,
-  state_events: &StateEventCtx,
-  funcs: &[SysFunc],
-  state_offset: &[usize],
-  x_name: &str,
-  x_to: f64,
-  integrate: &dyn Fn(
-    &[f64],
-    f64,
-    f64,
-  )
-    -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError>,
-) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
-  Ok(
-    state_events_on_points_flagged(
-      leg,
-      state_events,
-      funcs,
-      state_offset,
-      x_name,
-      x_to,
-      integrate,
-    )?
-    .map(|(points, _)| points),
-  )
-}
-
-/// [`state_events_on_points`], also telling whether an event's action
-/// stopped the integration.
+/// stop) restarts (or ends) the integration from the event. Also tells
+/// whether an event's action stopped the integration.
 fn state_events_on_points_flagged(
   mut leg: Vec<(f64, Vec<f64>)>,
   state_events: &StateEventCtx,
@@ -10215,30 +10183,104 @@ fn integrate_leg(
     }
     stiff::dormand_prince_leg(&rhs, start, a, b, false)
   };
+  // Whether an armed state event fires across the step from `(x0, y0)`
+  // to `(x1, y1)`.
+  let crossing = |x0: f64, y0: &[f64], x1: f64, y1: &[f64]| {
+    state_events.events.iter().any(|ev| {
+      ev.active.get()
+        && matches!(
+          (state_value(ev, x0, y0), state_value(ev, x1, y1)),
+          (Some(g0), Some(g1)) if ev.fires(g0, g1)
+        )
+    })
+  };
+  // [`adaptive`] whose piece ends after the first step an event fires in.
+  let adaptive_until =
+    |start: &[f64],
+     a: f64,
+     b: f64|
+     -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
+      if costly {
+        return stiff::rosenbrock_leg_until(
+          &rhs,
+          analytic_jac,
+          start,
+          a,
+          b,
+          COSTLY_STIFF_STEPS,
+          error_goals((COSTLY_STIFF_ATOL, COSTLY_STIFF_RTOL)).1,
+          error_goals((COSTLY_STIFF_ATOL, COSTLY_STIFF_RTOL)).0,
+          &crossing,
+        );
+      }
+      use stiff::LegEnd;
+      let (p, end) =
+        stiff::dormand_prince_leg_until(&rhs, start, a, b, true, &crossing, 0)?;
+      if matches!(end, LegEnd::Done | LegEnd::Event) {
+        return Ok(Some(p));
+      }
+      if let Some(p) = stiff::rosenbrock_leg_crossing(
+        &rhs,
+        analytic_jac,
+        start,
+        a,
+        b,
+        &crossing,
+      )? {
+        return Ok(Some(p));
+      }
+      let (p, end) = stiff::dormand_prince_leg_until(
+        &rhs, start, a, b, false, &crossing, 0,
+      )?;
+      Ok(matches!(end, LegEnd::Done | LegEnd::Event).then_some(p))
+    };
   // With state events the leg goes on adaptively from where the fixed
   // steps stopped (the events found up to there have run their actions),
-  // and the events of the rest are located on the adaptive points.
+  // piece by piece: each piece ends after the first step an event fires
+  // in, the events of the piece are located on its points, and the next
+  // piece starts from where the last one ended (or from an event's reset).
+  // An event that stops the integration (glucose running out in a fed-batch
+  // culture) thus ends the leg without the steps going on to the end of a
+  // long leg first, perhaps into trouble beyond the event.
   let adaptive_with_events =
     |points: &mut Vec<(f64, Vec<f64>)>,
      from_state: &[f64],
      from_x: f64|
      -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
-      let Some(leg) = adaptive(from_state, from_x, x_to)? else {
-        return Ok(None);
-      };
+      let restart = |s: &[f64], a: f64, _: f64| Ok(Some(vec![(a, s.to_vec())]));
       let mut done = std::mem::take(points);
-      if let Some(rest) = state_events_on_points(
-        leg,
-        &state_events,
-        funcs,
-        state_offset,
-        x_name,
-        x_to,
-        &adaptive,
-      )? {
-        done.extend(rest.into_iter().skip(1));
+      if done.is_empty() {
+        done.push((from_x, from_state.to_vec()));
       }
-      Ok(Some(done))
+      let mut first = true;
+      loop {
+        let (cx, cs) = done.last().cloned().unwrap_or_default();
+        let Some(piece) = adaptive_until(&cs, cx, x_to)? else {
+          return Ok(if first { None } else { Some(done) });
+        };
+        first = false;
+        let reached = piece.last().map_or(cx, |p| p.0);
+        let (piece, stopped) = if piece.len() > 1 {
+          state_events_on_points_flagged(
+            piece,
+            &state_events,
+            funcs,
+            state_offset,
+            x_name,
+            reached,
+            &restart,
+          )?
+          .unwrap_or_default()
+        } else {
+          (piece, false)
+        };
+        let progressed = piece.len() > 1;
+        done.extend(piece.into_iter().skip(1));
+        let lx = done.last().map_or(cx, |p| p.0);
+        if stopped || lx == x_to || !progressed {
+          return Ok(Some(done));
+        }
+      }
     };
   // Where a step cannot be taken (the state runs into a singularity inside
   // it) and events are watched, the leg creeps up to the trouble with ever
@@ -10279,15 +10321,6 @@ fn integrate_leg(
     && (residuals.iter().any(NumFn::is_interpreted) || goals_beat_the_grid())
   {
     adaptive_tried = true;
-    let crossing = |x0: f64, y0: &[f64], x1: f64, y1: &[f64]| {
-      state_events.events.iter().any(|ev| {
-        ev.active.get()
-          && matches!(
-            (state_value(ev, x0, y0), state_value(ev, x1, y1)),
-            (Some(g0), Some(g1)) if ev.fires(g0, g1)
-          )
-      })
-    };
     // An event's reset hands back the state it leaves, and the next piece
     // starts from there.
     let restart = |s: &[f64], a: f64, _: f64| Ok(Some(vec![(a, s.to_vec())]));

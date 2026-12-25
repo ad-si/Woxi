@@ -47,8 +47,23 @@ pub(super) fn rosenbrock_leg(
   x_from: f64,
   x_to: f64,
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
+  rosenbrock_leg_crossing(f, jac, init, x_from, x_to, &|_, _, _, _| false)
+}
+
+/// [`rosenbrock_leg`] ending after the first step `crossing` holds across
+/// (see [`rosenbrock_leg_until`]).
+pub(super) fn rosenbrock_leg_crossing(
+  f: &Rhs,
+  jac: Option<&Jac>,
+  init: &[f64],
+  x_from: f64,
+  x_to: f64,
+  crossing: &dyn Fn(f64, &[f64], f64, &[f64]) -> bool,
+) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
   let (atol, rtol) = error_goals((ATOL, RTOL));
-  rosenbrock_leg_limited(f, jac, init, x_from, x_to, MAX_STEPS, rtol, atol)
+  rosenbrock_leg_until(
+    f, jac, init, x_from, x_to, MAX_STEPS, rtol, atol, crossing,
+  )
 }
 
 /// [`rosenbrock_leg`] with its own tolerances, giving up after `max_steps`
@@ -65,6 +80,36 @@ pub(super) fn rosenbrock_leg_limited(
   max_steps: usize,
   rtol: f64,
   atol: f64,
+) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
+  rosenbrock_leg_until(
+    f,
+    jac,
+    init,
+    x_from,
+    x_to,
+    max_steps,
+    rtol,
+    atol,
+    &|_, _, _, _| false,
+  )
+}
+
+/// [`rosenbrock_leg_limited`] that also ends after the first accepted step
+/// across which `crossing(x0, y0, x1, y1)` holds — an event's condition
+/// turning true. The leg then ends short of `x_to`, at that step's end, so
+/// that an event which stops the integration is found before the steps go
+/// on to the end of a long leg (and perhaps into trouble beyond the event).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rosenbrock_leg_until(
+  f: &Rhs,
+  jac: Option<&Jac>,
+  init: &[f64],
+  x_from: f64,
+  x_to: f64,
+  max_steps: usize,
+  rtol: f64,
+  atol: f64,
+  crossing: &dyn Fn(f64, &[f64], f64, &[f64]) -> bool,
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
   let n = init.len();
   let span = x_to - x_from;
@@ -240,14 +285,19 @@ pub(super) fn rosenbrock_leg_limited(
       continue;
     };
     let step = DenseStep::new(x, hs, &y, &y_new, &ks);
+    let x_prev = x;
     x += hs;
     if (x_to - x) * dir <= h_min {
       x = x_to;
     }
     grade_points(&mut points, prev_step.as_ref(), &step);
+    let crossed = crossing(x_prev, &y, x, &y_new);
     y = y_new;
     f0 = f_new;
     points.push((x, y.clone()));
+    if crossed {
+      return Ok(Some(points));
+    }
     prev_step = Some(step);
     h *= factor;
   }

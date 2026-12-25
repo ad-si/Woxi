@@ -13602,6 +13602,27 @@ mod ndsolve {
     }
   }
 
+  // A stiff system over a long range whose right-hand side blows up past
+  // the event (z' = 1/(5 - t)^2 at t = 5): the adaptive steps must stop at
+  // the event rather than integrate the whole range first and then look
+  // for it, which was slow and located the event on coarse points.
+  // z = 1/(5 - t) - 1/5 reaches 1/4 at t = 25/9.
+  #[test]
+  fn event_locator_stops_stiff_leg_before_its_end() {
+    clear_state();
+    let result = interpret(
+      "sol = NDSolve[{y'[t] == -1000 (y[t] - Cos[t]), \
+       z'[t] == 1/(5 - t)^2, y[0] == 0, z[0] == 0}, {y, z}, {t, 0, 1000}, \
+       Method -> {\"EventLocator\", \"Event\" :> z[t] - 1/4, \
+       \"EventAction\" :> Throw[tEnd = t, \"StopIntegration\"]}]; \
+       {Abs[tEnd - 25/9] < 10^-8, \
+       Abs[Last[First[(y /. sol[[1]])[\"Domain\"]]] - 25/9] < 10^-8, \
+       Abs[(y /. sol[[1]])[1] - Cos[1.]] < 10^-2}",
+    )
+    .unwrap();
+    assert_eq!(result, "{True, True, True}");
+  }
+
   #[test]
   fn event_locator_stops_integration() {
     // Method -> {"EventLocator", …} stops at the event crossing and runs
