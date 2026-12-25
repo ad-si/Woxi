@@ -32665,6 +32665,19 @@ pub fn discrete_convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let m_var = match &args[3] {
     Expr::Identifier(name) => name.clone(),
+    // At a number: the value there of the sequence.
+    Expr::Integer(_) => {
+      let m = "DiscreteConvolve$m";
+      let mut general = args.to_vec();
+      general[3] = id_expr(m);
+      let value = discrete_convolve_ast(&general)?;
+      if expr_contains_head(&value, "DiscreteConvolve") {
+        return Ok(unevaluated("DiscreteConvolve", args));
+      }
+      return crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(&value, m, &args[3]),
+      );
+    }
     _ => {
       return Ok(unevaluated("DiscreteConvolve", args));
     }
@@ -32693,6 +32706,14 @@ pub fn discrete_convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(res) = sift(g_expr, &d)
   {
     return Ok(res);
+  }
+
+  if let Some(value) =
+    crate::functions::integral_operators::causal_discrete_convolution(
+      f_expr, g_expr, &n_var, &m_var,
+    )
+  {
+    return Ok(value);
   }
 
   // Build: Sum[(f /. n -> k$dc) * (g /. m -> (m - k$dc)), {k$dc, -Infinity, Infinity}]

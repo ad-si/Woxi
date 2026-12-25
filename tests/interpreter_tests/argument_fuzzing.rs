@@ -21901,3 +21901,868 @@ fn exponential_moments_of_discrete_uniform_variables() {
     ),
   ]);
 }
+
+#[test]
+fn integral_transforms() {
+  check(&[
+    (
+      "DSolve[y''[x]+y[x]==Sin[x],y[x],x]",
+      "{{y[x] -> C[1]*Cos[x] + C[2]*Sin[x] + (-2*x*Cos[x] - 2*Cos[x]^2*Sin[x] + Cos[x]*Sin[2*x])/4}}",
+    ),
+    (
+      "DSolve[{y'[x]==y[x](1-y[x]),y[0]==1/2},y[x],x]",
+      "{{y[x] -> E^x/(1 + E^x)}}",
+    ),
+    (
+      "DSolve[x y'[x]+y[x]==x^2,y[x],x]",
+      "{{y[x] -> x^2/3 + C[1]/x}}",
+    ),
+    (
+      "DSolve[y'[x]+2x y[x]==x,y[x],x]",
+      "{{y[x] -> 1/2 + C[1]/E^x^2}}",
+    ),
+    (
+      "DSolve[y''[x]-2y'[x]+y[x]==E^x,y[x],x]",
+      "{{y[x] -> (E^x*x^2)/2 + E^x*C[1] + E^x*x*C[2]}}",
+    ),
+    (
+      "DSolve[x^2 y''[x]+x y'[x]-y[x]==0,y[x],x]",
+      "{{y[x] -> C[1]/x + x*C[2]}}",
+    ),
+    (
+      "DSolve[{y''[x]+4y[x]==0,y[0]==1,y'[0]==0},y[x],x]",
+      "{{y[x] -> Cos[2*x]}}",
+    ),
+    (
+      "DSolve[{x'[t]==y[t],y'[t]==-x[t]},{x[t],y[t]},t]",
+      "{{x[t] -> C[1]*Cos[t] + C[2]*Sin[t], y[t] -> C[2]*Cos[t] - C[1]*Sin[t]}}",
+    ),
+    (
+      "DSolve[{x'[t]==x[t]+y[t],y'[t]==x[t]-y[t]},{x[t],y[t]},t]",
+      "{{x[t] -> ((2 - Sqrt[2] + 2*E^(2*Sqrt[2]*t) + Sqrt[2]*E^(2*Sqrt[2]*t))*C[1])/(4*E^(Sqrt[2]*t)) + ((-1 + E^(2*Sqrt[2]*t))*C[2])/(2*Sqrt[2]*E^(Sqrt[2]*t)), y[t] -> ((-1 + E^(2*Sqrt[2]*t))*C[1])/(2*Sqrt[2]*E^(Sqrt[2]*t)) - ((-2 - Sqrt[2] - 2*E^(2*Sqrt[2]*t) + Sqrt[2]*E^(2*Sqrt[2]*t))*C[2])/(4*E^(Sqrt[2]*t))}}",
+    ),
+    (
+      "DSolve[y'[x]==y[x]^2,y[x],x]",
+      "{{y[x] -> (-x - C[1])^(-1)}}",
+    ),
+    (
+      "DSolve[y'[x]==x/y[x],y[x],x]",
+      "{{y[x] -> -Sqrt[x^2 + 2*C[1]]}, {y[x] -> Sqrt[x^2 + 2*C[1]]}}",
+    ),
+    (
+      "DSolve[y'''[x]==y[x],y[x],x]",
+      "{{y[x] -> E^x*C[1] + (C[2]*Cos[(Sqrt[3]*x)/2])/E^(x/2) + (C[3]*Sin[(Sqrt[3]*x)/2])/E^(x/2)}}",
+    ),
+    (
+      "DSolve[y''''[x]==0,y[x],x]",
+      "{{y[x] -> C[1] + x*C[2] + x^2*C[3] + x^3*C[4]}}",
+    ),
+    (
+      "DSolve[y'[x]==a y[x]+b,y[x],x]",
+      "{{y[x] -> -(b/a) + E^(a*x)*C[1]}}",
+    ),
+    (
+      "DSolve[(1-x^2)y''[x]-2x y'[x]+2y[x]==0,y[x],x]",
+      "{{y[x] -> x*C[1] + C[2]*(-1 + x*(-1/2*Log[1 - x] + Log[1 + x]/2))}}",
+    ),
+    (
+      "DSolve[y''[x]==x y[x],y[x],x]",
+      "{{y[x] -> AiryAi[x]*C[1] + AiryBi[x]*C[2]}}",
+    ),
+    (
+      "DSolve[x y''[x]+y'[x]+x y[x]==0,y[x],x]",
+      "{{y[x] -> BesselJ[0, x]*C[1] + BesselY[0, x]*C[2]}}",
+    ),
+    (
+      "DSolve[D[u[x,t],t]==D[u[x,t],x],u[x,t],{x,t}]",
+      "{{u[x, t] -> C[1][t + x]}}",
+    ),
+    (
+      "DSolve[y'[x]==Tan[x]y[x],y[x],x]",
+      "{{y[x] -> C[1]*Sec[x]}}",
+    ),
+    (
+      "DSolve[y''[x]+y'[x]+y[x]==0,y[x],x]",
+      "{{y[x] -> (C[2]*Cos[(Sqrt[3]*x)/2])/E^(x/2) + (C[1]*Sin[(Sqrt[3]*x)/2])/E^(x/2)}}",
+    ),
+    (
+      "DSolve[y'[x]==1+y[x]^2,y[x],x]",
+      "{{y[x] -> Tan[x + C[1]]}}",
+    ),
+    (
+      "DSolve[y'[x]^2==y[x],y[x],x]",
+      "{{y[x] -> (x^2 - 2*x*C[1] + C[1]^2)/4}, {y[x] -> (x^2 + 2*x*C[1] + C[1]^2)/4}}",
+    ),
+    ("DSolveValue[{y'[x]==y[x],y[0]==1},y[x],x]", "E^x"),
+    (
+      "DSolveValue[{y''[x]==-y[x],y[0]==0,y'[0]==1},y[Pi/2],x]",
+      "1",
+    ),
+    (
+      "RSolve[a[n+1]==2a[n]+1,a[n],n]",
+      "{{a[n] -> 2^n*(1 - 2^(-n)) + 2^(-1 + n)*C[1]}}",
+    ),
+    (
+      "RSolve[{a[n+2]==a[n+1]+a[n],a[0]==0,a[1]==1},a[n],n]",
+      "{{a[n] -> Fibonacci[n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==n a[n],a[n],n]",
+      "{{a[n] -> C[1]*Pochhammer[1, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]-a[n]==n^2,a[n],n]",
+      "{{a[n] -> (n*(1 - 3*n + 2*n^2))/6 + C[1]}}",
+    ),
+    ("RSolveValue[{a[n]==3a[n-1],a[0]==2},a[n],n]", "2*3^n"),
+    (
+      "RecurrenceTable[{a[n+1]==a[n]^2-1,a[0]==2},a,{n,0,4}]",
+      "{2, 3, 8, 63, 3968}",
+    ),
+    ("LaplaceTransform[t^2 Exp[-3t],t,s]", "2/(3 + s)^3"),
+    ("LaplaceTransform[Sin[a t]/t,t,s]", "ArcTan[a/s]"),
+    ("LaplaceTransform[Cosh[t]Cos[t],t,s]", "s^3/(4 + s^4)"),
+    ("LaplaceTransform[Sqrt[t],t,s]", "Sqrt[Pi]/(2*s^(3/2))"),
+    (
+      "LaplaceTransform[y''[t],t,s]",
+      "s^2*LaplaceTransform[y[t], t, s] - s*y[0] - Derivative[1][y][0]",
+    ),
+    ("LaplaceTransform[Erf[t],t,s]", "(E^(s^2/4)*Erfc[s/2])/s"),
+    ("LaplaceTransform[BesselJ[0,t],t,s]", "1/Sqrt[1 + s^2]"),
+    (
+      "InverseLaplaceTransform[1/(s^2+1)^2,s,t]",
+      "(-(t*Cos[t]) + Sin[t])/2",
+    ),
+    (
+      "InverseLaplaceTransform[E^(-2s)/s,s,t]",
+      "HeavisideTheta[-2 + t]",
+    ),
+    ("InverseLaplaceTransform[1/(s(s+1)),s,t]", "1 - E^(-t)"),
+    (
+      "InverseLaplaceTransform[1/Sqrt[s],s,t]",
+      "1/(Sqrt[Pi]*Sqrt[t])",
+    ),
+    ("InverseLaplaceTransform[Log[1+1/s],s,t]", "(1 - E^(-t))/t"),
+    ("FourierTransform[Exp[-t^2],t,w]", "1/(Sqrt[2]*E^(w^2/4))"),
+    ("FourierTransform[Exp[-Abs[t]],t,w]", "Sqrt[2/Pi]/(1 + w^2)"),
+    ("FourierTransform[1/(1+t^2),t,w]", "Sqrt[Pi/2]/E^Abs[w]"),
+    ("FourierTransform[UnitBox[t],t,w]", "Sinc[w/2]/Sqrt[2*Pi]"),
+    (
+      "FourierTransform[Cos[t],t,w]",
+      "Sqrt[Pi/2]*DiracDelta[-1 + w] + Sqrt[Pi/2]*DiracDelta[1 + w]",
+    ),
+    (
+      "FourierTransform[Sin[t]/t,t,w]",
+      "(Sqrt[Pi/2]*(Sign[1 - w] + Sign[1 + w]))/2",
+    ),
+    (
+      "FourierTransform[DiracDelta[t-1],t,w]",
+      "E^(I*w)/Sqrt[2*Pi]",
+    ),
+    (
+      "InverseFourierTransform[Exp[-w^2],w,t]",
+      "1/(Sqrt[2]*E^(t^2/4))",
+    ),
+    (
+      "FourierSinTransform[Exp[-t],t,w]",
+      "(Sqrt[2/Pi]*w)/(1 + w^2)",
+    ),
+    ("FourierCosTransform[Exp[-t],t,w]", "Sqrt[2/Pi]/(1 + w^2)"),
+    ("ZTransform[a^n,n,z]", "-(z/(a - z))"),
+    ("ZTransform[n^2,n,z]", "(z*(1 + z))/(-1 + z)^3"),
+    ("InverseZTransform[z/(z-2),z,n]", "2^n"),
+    ("MellinTransform[Exp[-x],x,s]", "Gamma[s]"),
+    ("HankelTransform[Exp[-r],r,s]", "(1 + s^2)^(-3/2)"),
+    (
+      "Convolve[Exp[-x]UnitStep[x],Exp[-2x]UnitStep[x],x,y]",
+      "((-1 + E^y)*UnitStep[y])/E^(2*y)",
+    ),
+    ("Convolve[UnitBox[x],UnitBox[x],x,y]", "UnitTriangle[y]"),
+    (
+      "DiscreteConvolve[UnitStep[n],UnitStep[n],n,m]",
+      "Piecewise[{{1 + m, m >= 0}}, 0]",
+    ),
+    (
+      "GreenFunction[{u''[x],u[0]==0,u[1]==0},u[x],{x,0,1},y]",
+      "(-1 + x)*y*HeavisideTheta[x - y] + x*(-1 + y)*HeavisideTheta[-x + y]",
+    ),
+    (
+      "DEigenvalues[{-u''[x],DirichletCondition[u[x]==0,True]},u[x],{x,0,Pi},4]",
+      "{1, 4, 9, 16}",
+    ),
+    (
+      "DEigensystem[{-u''[x],DirichletCondition[u[x]==0,True]},u[x],{x,0,Pi},3]",
+      "{{1, 4, 9}, {Sin[x], Sin[2*x], Sin[3*x]}}",
+    ),
+    (
+      "Series[Tan[x],{x,0,7}]",
+      "SeriesData[x, 0, {1, 0, 1/3, 0, 2/15, 0, 17/315}, 1, 8, 1]",
+    ),
+    (
+      "Series[Log[Sin[x]/x],{x,0,6}]",
+      "SeriesData[x, 0, {-1/6, 0, -1/180, 0, -1/2835}, 2, 7, 1]",
+    ),
+    (
+      "Series[Exp[Sin[x]],{x,0,5}]",
+      "SeriesData[x, 0, {1, 1, 1/2, 0, -1/8, -1/15}, 0, 6, 1]",
+    ),
+    (
+      "Series[1/Sin[x],{x,0,5}]",
+      "SeriesData[x, 0, {1, 0, 1/6, 0, 7/360, 0, 31/15120}, -1, 6, 1]",
+    ),
+    (
+      "Series[x^x,{x,0,2}]",
+      "SeriesData[x, 0, {1, Log[x], Log[x]^2/2}, 0, 3, 1]",
+    ),
+    (
+      "Series[Gamma[x],{x,0,2}]",
+      "SeriesData[x, 0, {1, -EulerGamma, (6*EulerGamma^2 + Pi^2)/12, (-2*EulerGamma^3 - EulerGamma*Pi^2 + 2*PolyGamma[2, 1])/12}, -1, 3, 1]",
+    ),
+    (
+      "Series[Sqrt[1+1/x],{x,Infinity,3}]",
+      "SeriesData[x, Infinity, {1, 1/2, -1/8, 1/16}, 0, 4, 1]",
+    ),
+    (
+      "Series[ArcTan[x],{x,Infinity,5}]",
+      "SeriesData[x, Infinity, {Pi/2, -1, 0, 1/3, 0, -1/5}, 0, 6, 1]",
+    ),
+    (
+      "SeriesCoefficient[Log[1+x],{x,0,n}]",
+      "Piecewise[{{-((-1)^n/n), n >= 1}}, 0]",
+    ),
+    ("Limit[(1+a/x)^x,x->Infinity]", "E^a"),
+    ("Limit[Sin[x]/x,x->0]", "1"),
+    ("Limit[(Tan[x]-Sin[x])/x^3,x->0]", "1/2"),
+    ("Limit[x Log[x],x->0]", "0"),
+    ("Limit[Abs[x]/x,x->0,Direction->\"FromAbove\"]", "1"),
+    ("Limit[(n!)^(1/n)/n,n->Infinity]", "E^(-1)"),
+    ("Limit[Sum[1/k,{k,1,n}]-Log[n],n->Infinity]", "EulerGamma"),
+    ("Limit[x^(1/x),x->Infinity]", "1"),
+  ]);
+}
+
+#[test]
+fn integral_transforms_2() {
+  check(&[
+    ("Limit[(Sin[x]/x)^(1/x^2),x->0]", "E^(-1/6)"),
+    ("Limit[(x^y-1)/y,y->0]", "Log[x]"),
+    ("Residue[1/(z^2+1),{z,I}]", "-1/2*I"),
+    ("Residue[Exp[1/z],{z,0}]", "1"),
+    ("Residue[Gamma[z],{z,-2}]", "1/2"),
+    ("Sum[1/(k(k+1)),{k,1,Infinity}]", "1"),
+    ("Sum[k^2 x^k,{k,0,Infinity}]", "-((x*(1 + x))/(-1 + x)^3)"),
+    ("Sum[1/k^4,{k,1,Infinity}]", "Pi^4/90"),
+    ("Sum[(-1)^k/(2k+1),{k,0,Infinity}]", "Pi/4"),
+    ("Sum[Binomial[n,k]^2,{k,0,n}]", "Binomial[2*n, n]"),
+    ("Sum[k Binomial[n,k],{k,0,n}]", "2^(-1 + n)*n"),
+    ("Sum[1/(k^2+1),{k,1,Infinity}]", "(-1 + Pi*Coth[Pi])/2"),
+    (
+      "Sum[HarmonicNumber[k],{k,1,n}]",
+      "HyperHarmonicNumber[2, n]",
+    ),
+    ("Product[1-1/k^2,{k,2,Infinity}]", "1/2"),
+    (
+      "Product[(2k)/(2k-1),{k,1,n}]",
+      "(Sqrt[Pi]*Gamma[1 + n])/Gamma[1/2 + n]",
+    ),
+    ("Product[1+x^(2^k),{k,0,n}]", "(-1 + x^2^(1 + n))/(-1 + x)"),
+    ("DSolveValue[{y'[x]==y[x],y[0]==1},y[2],x]", "E^2"),
+    (
+      "DSolveValue[{y'[x]==y[x],y[0]==1},y,x]",
+      "Function[{x}, E^x]",
+    ),
+    ("DSolveValue[y'[x]==y[x],y[x],x]", "E^x*C[1]"),
+    (
+      "DSolveValue[{y''[x]==-y[x],y[0]==0,y'[0]==1},y'[x],x]",
+      "Cos[x]",
+    ),
+    (
+      "DSolveValue[{x'[t]==y[t],y'[t]==-x[t],x[0]==1,y[0]==0},{x[t],y[t]},t]",
+      "{Cos[t], -Sin[t]}",
+    ),
+    ("HankelTransform[Exp[-r^2],r,s]", "1/(2*E^(s^2/4))"),
+    ("HankelTransform[1/r,r,s]", "s^(-1)"),
+    ("HankelTransform[Exp[-r]/r,r,s]", "1/Sqrt[1 + s^2]"),
+    ("HankelTransform[r Exp[-r^2],r,s,1]", "s/(4*E^(s^2/4))"),
+    ("HankelTransform[UnitStep[1-r],r,s]", "BesselJ[1, s]/s"),
+    ("Convolve[Exp[-x^2],Exp[-x^2],x,y]", "Sqrt[Pi/2]/E^(y^2/2)"),
+    ("Convolve[DiracDelta[x-1],Sin[x],x,y]", "-Sin[1 - y]"),
+    ("Convolve[UnitStep[x],UnitStep[x],x,y]", "y*UnitStep[y]"),
+    (
+      "Convolve[Exp[-x]UnitStep[x],Exp[-x]UnitStep[x],x,y]",
+      "(y*UnitStep[y])/E^y",
+    ),
+    (
+      "Convolve[x UnitStep[x],Exp[-x]UnitStep[x],x,y]",
+      "(-1 + E^(-y) + y)*UnitStep[y]",
+    ),
+    (
+      "DiscreteConvolve[2^-n UnitStep[n],3^-n UnitStep[n],n,m]",
+      "Piecewise[{{3/2^m - 2/3^m, m >= 0}}, 0]",
+    ),
+    ("DiscreteConvolve[KroneckerDelta[n],n^2,n,m]", "m^2"),
+    (
+      "DiscreteConvolve[KroneckerDelta[n-1],2^n,n,m]",
+      "2^(-1 + m)",
+    ),
+    (
+      "DiscreteConvolve[n UnitStep[n],UnitStep[n],n,m]",
+      "Piecewise[{{(m*(1 + m))/2, m >= 0}}, 0]",
+    ),
+    (
+      "DiscreteConvolve[2^n UnitStep[n],2^n UnitStep[n],n,m]",
+      "Piecewise[{{2^m*(1 + m), m >= 0}}, 0]",
+    ),
+    (
+      "GreenFunction[{u'[x]+u[x],u[0]==0},u[x],{x,0,Infinity},y]",
+      "E^(-x + y)*HeavisideTheta[x - y]",
+    ),
+    (
+      "GreenFunction[{-u''[x],u[0]==0,u[1]==0},u[x],{x,0,1},y]",
+      "(y - x*y)*HeavisideTheta[x - y] + (x - x*y)*HeavisideTheta[-x + y]",
+    ),
+    (
+      "GreenFunction[{u''[x]+u[x],u[0]==0,u[1]==0},u[x],{x,0,1},y]",
+      "-(Csc[1]*HeavisideTheta[-x + y]*Sin[x]*Sin[1 - y]) - Csc[1]*HeavisideTheta[x - y]*Sin[1 - x]*Sin[y]",
+    ),
+    (
+      "GreenFunction[{-u''[x],u[0]==0,u'[1]==0},u[x],{x,0,1},y]",
+      "y*HeavisideTheta[x - y] + x*HeavisideTheta[-x + y]",
+    ),
+    (
+      "DEigenvalues[{-u''[x],DirichletCondition[u[x]==0,True]},u[x],{x,0,1},3]",
+      "{Pi^2, 4*Pi^2, 9*Pi^2}",
+    ),
+    (
+      "DEigenvalues[{-u''[x],DirichletCondition[u[x]==0,True]},u[x],{x,0,L},3]",
+      "{Pi^2/L^2, (4*Pi^2)/L^2, (9*Pi^2)/L^2}",
+    ),
+    ("DEigenvalues[-u''[x],u[x],{x,0,Pi},4]", "{0, 1, 4, 9}"),
+    (
+      "DEigensystem[-u''[x],u[x],{x,0,Pi},3]",
+      "{{0, 1, 4}, {1, Cos[x], Cos[2*x]}}",
+    ),
+    (
+      "DEigenvalues[{-Laplacian[u[x,y],{x,y}],DirichletCondition[u[x,y]==0,True]},u[x,y],{x,0,Pi},{y,0,Pi},4]",
+      "{2, 5, 5, 8}",
+    ),
+    (
+      "DEigensystem[{-u''[x]+x^2 u[x]},u[x],{x,-Infinity,Infinity},3]",
+      "{{1, 3, 5}, {E^(-1/2*x^2), (2*x)/E^(x^2/2), (-2 + 4*x^2)/E^(x^2/2)}}",
+    ),
+    (
+      "SeriesCoefficient[1/(1-x)^2,{x,0,n}]",
+      "Piecewise[{{1 + n, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/(1-2x),{x,0,n}]",
+      "Piecewise[{{2^n, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[Exp[2x],{x,0,n}]",
+      "Piecewise[{{2^n/n!, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[Sin[x],{x,0,n}]",
+      "Piecewise[{{((I/2)*I^n*(-1 + (-1)^n))/n!, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[Cos[x],{x,0,n}]",
+      "Piecewise[{{(I^n*(1 + (-1)^n))/(2*n!), n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/((1-x)(1-2x)),{x,0,n}]",
+      "Piecewise[{{-1 + 2^(1 + n), n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[x/(1-x-x^2),{x,0,n}]",
+      "Piecewise[{{Fibonacci[n], n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/(1-3x+x^2),{x,0,n}]",
+      "Piecewise[{{ChebyshevU[n, 3/2], n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[(1+x)^a,{x,0,n}]",
+      "Piecewise[{{Binomial[a, n], n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[Sqrt[1-4x],{x,0,n}]",
+      "Piecewise[{{(-4)^n*Binomial[1/2, n], n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[ArcTan[x],{x,0,n}]",
+      "Piecewise[{{((I/2)*((-I)^n - I^n))/n, n > 0}}, 0]",
+    ),
+    ("SeriesCoefficient[Exp[x]/(1-x),{x,0,5}]", "163/60"),
+    (
+      "SeriesCoefficient[x Exp[x],{x,0,n}]",
+      "Piecewise[{{(-1 + n)!^(-1), n >= 1}}, 0]",
+    ),
+    (
+      "FourierTransform[Sin[a t]/t,t,w]",
+      "(Sqrt[Pi/2]*(Sign[a - w] + Sign[a + w]))/2",
+    ),
+    (
+      "FourierTransform[Sin[2t]/t,t,w]",
+      "(Sqrt[Pi/2]*(Sign[2 - w] + Sign[2 + w]))/2",
+    ),
+    (
+      "FourierTransform[t Exp[-t^2],t,w]",
+      "((I/2)*w)/(Sqrt[2]*E^(w^2/4))",
+    ),
+    (
+      "FourierTransform[Exp[-t]UnitStep[t],t,w]",
+      "I/(Sqrt[2*Pi]*(I + w))",
+    ),
+    (
+      "FourierTransform[Sinc[t],t,w]",
+      "(Sqrt[Pi/2]*(Sign[1 - w] + Sign[1 + w]))/2",
+    ),
+    ("FourierTransform[Sign[t],t,w]", "(I*Sqrt[2/Pi])/w"),
+    ("FourierTransform[1/t,t,w]", "I*Sqrt[Pi/2]*Sign[w]"),
+    (
+      "FourierTransform[UnitTriangle[t],t,w]",
+      "Sinc[w/2]^2/Sqrt[2*Pi]",
+    ),
+    (
+      "InverseLaplaceTransform[1/(s^2+s+1),s,t]",
+      "(2*Sin[(Sqrt[3]*t)/2])/(Sqrt[3]*E^(t/2))",
+    ),
+    ("LaplaceTransform[UnitStep[t-1],t,s]", "1/(E^s*s)"),
+    (
+      "LaplaceTransform[UnitStep[t-3]Exp[-t],t,s]",
+      "1/(E^(3*(1 + s))*(1 + s))",
+    ),
+    (
+      "LaplaceTransform[UnitStep[t-a]t,t,s,Assumptions->a>0]",
+      "(1 + a*s)/(E^(a*s)*s^2)",
+    ),
+    (
+      "LaplaceTransform[HeavisideTheta[t-2]t,t,s]",
+      "(1 + 2*s)/(E^(2*s)*s^2)",
+    ),
+    ("Product[1+x^(2^k),{k,0,Infinity}]", "(1 - x)^(-1)"),
+    (
+      "Product[1+2^(2^k),{k,0,n}]",
+      "Product[1 + 2^2^k, {k, 0, n}]",
+    ),
+    ("Product[1+1/k^2,{k,1,Infinity}]", "Sinh[Pi]/Pi"),
+    ("Product[1+1/k,{k,1,n}]", "1 + n"),
+    ("Product[k^2/(k^2-1),{k,2,n}]", "(2*n)/(1 + n)"),
+    ("Product[a^k,{k,0,n}]", "a^((n*(1 + n))/2)"),
+    ("Sum[1/(k 2^k),{k,1,Infinity}]", "Log[2]"),
+    ("Sum[1/(k^2 3^k),{k,1,Infinity}]", "PolyLog[2, 1/3]"),
+  ]);
+}
+
+#[test]
+fn integral_transforms_3() {
+  check(&[
+    ("Sum[(-1)^k/k^2,{k,1,Infinity}]", "-1/12*Pi^2"),
+    (
+      "DSolve[y'[x]==Exp[2x-y[x]],y[x],x]",
+      "{{y[x] -> Log[E^(2*x)/2 + C[1]]}}",
+    ),
+    (
+      "DSolve[{y'[x]==Exp[x-y[x]],y[0]==0},y[x],x]",
+      "{{y[x] -> Log[E^x]}}",
+    ),
+    ("HankelTransform[Exp[-2r],r,s]", "2/(4 + s^2)^(3/2)"),
+    ("HankelTransform[Exp[-2r]/r,r,s]", "1/Sqrt[4 + s^2]"),
+    ("HankelTransform[Exp[-3r^2],r,s]", "1/(6*E^(s^2/12))"),
+    (
+      "HankelTransform[3Exp[-r]+Exp[-r^2],r,s]",
+      "1/(2*E^(s^2/4)) + 3/(1 + s^2)^(3/2)",
+    ),
+    (
+      "HankelTransform[UnitStep[a-r],r,s]",
+      "(a*BesselJ[1, a*s])/s",
+    ),
+    (
+      "HankelTransform[UnitStep[2-r],r,s]",
+      "(2*BesselJ[1, 2*s])/s",
+    ),
+    (
+      "HankelTransform[1/r^2,r,s]",
+      "HankelTransform[r^(-2), r, s, 0]",
+    ),
+    (
+      "HankelTransform[1/Sqrt[r],r,s]",
+      "(Sqrt[2]*Gamma[3/4])/(s^(3/2)*Gamma[1/4])",
+    ),
+    ("HankelTransform[1/Sqrt[1+r^2],r,s]", "1/(E^s*s)"),
+    (
+      "HankelTransform[f[r],r,s]",
+      "HankelTransform[f[r], r, s, 0]",
+    ),
+    ("HankelTransform[1/r,r,s,1]", "s^(-1)"),
+    ("HankelTransform[Exp[-r],r,s,1]", "s/(1 + s^2)^(3/2)"),
+    ("InverseHankelTransform[Exp[-s],s,r]", "(1 + r^2)^(-3/2)"),
+    ("InverseHankelTransform[1/s,s,r]", "r^(-1)"),
+    (
+      "Convolve[x UnitStep[x],UnitStep[x],x,y]",
+      "(y^2*UnitStep[y])/2",
+    ),
+    (
+      "Convolve[x UnitStep[x],x UnitStep[x],x,y]",
+      "(y^3*UnitStep[y])/6",
+    ),
+    (
+      "Convolve[Cos[x]UnitStep[x],UnitStep[x],x,y]",
+      "Sin[y]*UnitStep[y]",
+    ),
+    ("Convolve[DiracDelta[x-a],f[x],x,y]", "f[-a + y]"),
+    ("Convolve[DiracDelta[x-2],x^2,x,y]", "(-2 + y)^2"),
+    ("Convolve[DiracDelta[x+1],Exp[-x^2],x,y]", "E^(-(1 + y)^2)"),
+    ("Convolve[f[x],g[x],x,y]", "Convolve[f[x], g[x], x, y]"),
+    (
+      "Convolve[HeavisideTheta[x],HeavisideTheta[x],x,y]",
+      "y*HeavisideTheta[y]",
+    ),
+    (
+      "Convolve[Exp[-x]HeavisideTheta[x],Exp[-2x]HeavisideTheta[x],x,y]",
+      "((-1 + E^y)*HeavisideTheta[y])/E^(2*y)",
+    ),
+    (
+      "Convolve[Exp[-x^2],UnitStep[x],x,y]",
+      "(Sqrt[Pi]*(1 + Erf[y]))/2",
+    ),
+    (
+      "DiscreteConvolve[2^-n UnitStep[n],UnitStep[n],n,m]",
+      "Piecewise[{{2 - 2^(-m), m >= 0}}, 0]",
+    ),
+    (
+      "DiscreteConvolve[a^n UnitStep[n],UnitStep[n],n,m]",
+      "Piecewise[{{(-1 + a^(1 + m))/(-1 + a), m >= 0}}, 0]",
+    ),
+    (
+      "DiscreteConvolve[n UnitStep[n],n UnitStep[n],n,m]",
+      "Piecewise[{{((-1 + m)*m*(1 + m))/6, m >= 0}}, 0]",
+    ),
+    (
+      "DiscreteConvolve[n^2 UnitStep[n],UnitStep[n],n,m]",
+      "Piecewise[{{(m*(1 + m)*(1 + 2*m))/6, m >= 0}}, 0]",
+    ),
+    (
+      "DiscreteConvolve[3^n UnitStep[n],2^n UnitStep[n],n,m]",
+      "Piecewise[{{-2^(1 + m) + 3^(1 + m), m >= 0}}, 0]",
+    ),
+    (
+      "DiscreteConvolve[UnitStep[n-1],UnitStep[n],n,m]",
+      "DiscreteConvolve[UnitStep[-1 + n], UnitStep[n], n, m]",
+    ),
+    ("DiscreteConvolve[UnitStep[n],UnitStep[n],n,5]", "6"),
+    (
+      "GreenFunction[{u'[x]+2u[x],u[0]==0},u[x],{x,0,Infinity},y]",
+      "HeavisideTheta[x - y]/E^(2*(x - y))",
+    ),
+    (
+      "GreenFunction[{u'[x],u[0]==0},u[x],{x,0,1},y]",
+      "GreenFunction[{Derivative[1][u][x], u[0] == 0}, u[x], {x, 0, 1}, y]",
+    ),
+    (
+      "GreenFunction[{u'[x]+a u[x],u[0]==0},u[x],{x,0,Infinity},y]",
+      "HeavisideTheta[x - y]/E^(a*(x - y))",
+    ),
+    (
+      "GreenFunction[{u''[x],u[0]==0,u'[1]==0},u[x],{x,0,1},y]",
+      "-(y*HeavisideTheta[x - y]) - x*HeavisideTheta[-x + y]",
+    ),
+    (
+      "GreenFunction[{u''[x],u[0]==0,u'[0]==0},u[x],{x,0,Infinity},y]",
+      "(x - y)*HeavisideTheta[x - y]",
+    ),
+    (
+      "GreenFunction[{u''[x]+u[x],u[0]==0,u'[0]==0},u[x],{x,0,Infinity},y]",
+      "HeavisideTheta[x - y]*Sin[x - y]",
+    ),
+    (
+      "GreenFunction[{u''[x]+4u[x],u[0]==0,u'[0]==0},u[x],{x,0,Infinity},y]",
+      "Cos[x - y]*HeavisideTheta[x - y]*Sin[x - y]",
+    ),
+    (
+      "GreenFunction[{u''[t]+3u'[t]+2u[t],u[0]==0,u'[0]==0},u[t],{t,0,Infinity},s]",
+      "((-1 + E^(-s + t))*HeavisideTheta[-s + t])/E^(2*(-s + t))",
+    ),
+    (
+      "GreenFunction[{-u''[x],u[0]==0,u[L]==0},u[x],{x,0,L},y]",
+      "(y - (x*y)/L)*HeavisideTheta[x - y] + (x - (x*y)/L)*HeavisideTheta[-x + y]",
+    ),
+    (
+      "GreenFunction[{-u''[x],DirichletCondition[u[x]==0,True]},u[x],{x,0,1},y]",
+      "GreenFunction[{-Derivative[2][u][x], DirichletCondition[u[x] == 0, True]}, u[x], {x, 0, 1}, y]",
+    ),
+    (
+      "GreenFunction[-u''[x]+u[x],u[x],{x,-Infinity,Infinity},y]",
+      "GreenFunction[u[x] - Derivative[2][u][x], u[x], {x, -Infinity, Infinity}, y]",
+    ),
+    (
+      "GreenFunction[{-u''[x],u[0]==0,u[2]==0},u[x],{x,0,2},y]",
+      "(y - (x*y)/2)*HeavisideTheta[x - y] + (x - (x*y)/2)*HeavisideTheta[-x + y]",
+    ),
+    (
+      "DEigenvalues[{-u''[x],DirichletCondition[u[x]==0,True]},u[x],{x,1,2},3]",
+      "{Pi^2, 4*Pi^2, 9*Pi^2}",
+    ),
+    (
+      "DEigensystem[{-u''[x],DirichletCondition[u[x]==0,True]},u[x],{x,1,2},2]",
+      "{{Pi^2, 4*Pi^2}, {Sin[Pi*(-1 + x)], Sin[2*Pi*(-1 + x)]}}",
+    ),
+    (
+      "DEigensystem[{-u''[x],DirichletCondition[u[x]==0,True]},u[x],{x,-1,1},3]",
+      "{{Pi^2/4, Pi^2, (9*Pi^2)/4}, {Sin[(Pi*(1 + x))/2], Sin[Pi*(1 + x)], Sin[(3*Pi*(1 + x))/2]}}",
+    ),
+    (
+      "DEigensystem[{-u''[x],DirichletCondition[u[x]==0,True]},u[x],{x,0,L},2]",
+      "{{Pi^2/L^2, (4*Pi^2)/L^2}, {Sin[(Pi*x)/L], Sin[(2*Pi*x)/L]}}",
+    ),
+    ("DEigenvalues[-u''[x],u[x],{x,0,2},3]", "{0, Pi^2/4, Pi^2}"),
+    (
+      "DEigensystem[-u''[x],u[x],{x,0,2},3]",
+      "{{0, Pi^2/4, Pi^2}, {1, Cos[(Pi*x)/2], Cos[Pi*x]}}",
+    ),
+    (
+      "DEigensystem[-u''[x],u[x],{x,-1,1},3]",
+      "{{0, Pi^2/4, Pi^2}, {1, Cos[(Pi*(1 + x))/2], Cos[Pi*(1 + x)]}}",
+    ),
+    (
+      "DEigenvalues[{-4u''[x],DirichletCondition[u[x]==0,True]},u[x],{x,0,Pi},3]",
+      "{4, 16, 36}",
+    ),
+    (
+      "DEigenvalues[{-u''[x]+u[x],DirichletCondition[u[x]==0,True]},u[x],{x,0,Pi},3]",
+      "{2, 5, 10}",
+    ),
+    (
+      "DEigensystem[{-u''[x],DirichletCondition[u[x]==0,x==0]},u[x],{x,0,Pi},3]",
+      "DEigensystem[{-Derivative[2][u][x], DirichletCondition[u[x] == 0, x == 0]}, u[x], {x, 0, Pi}, 3]",
+    ),
+    (
+      "DEigensystem[{u''[x],DirichletCondition[u[x]==0,True]},u[x],{x,0,Pi},3]",
+      "{{-1, -4, -9}, {Sin[x], Sin[2*x], Sin[3*x]}}",
+    ),
+    (
+      "DEigensystem[{-Laplacian[u[x,y],{x,y}],DirichletCondition[u[x,y]==0,True]},u[x,y],{x,0,Pi},{y,0,Pi},4]",
+      "{{2, 5, 5, 8}, {Sin[x]*Sin[y], Sin[2*x]*Sin[y], Sin[x]*Sin[2*y], Sin[2*x]*Sin[2*y]}}",
+    ),
+    (
+      "DEigenvalues[-Laplacian[u[x,y],{x,y}],u[x,y],{x,0,Pi},{y,0,Pi},4]",
+      "{0, 1, 1, 2}",
+    ),
+    (
+      "DEigenvalues[{-Laplacian[u[x,y],{x,y}],DirichletCondition[u[x,y]==0,True]},u[x,y],{x,y}\\[Element]Rectangle[],3]",
+      "{2*Pi^2, 5*Pi^2, 5*Pi^2}",
+    ),
+    (
+      "DEigenvalues[-u''[x]+x^2 u[x],u[x],{x,-Infinity,Infinity},4]",
+      "{1, 3, 5, 7}",
+    ),
+    (
+      "SeriesCoefficient[Cos[2x],{x,0,n}]",
+      "Piecewise[{{(I^n*2^(-1 + n)*(1 + (-1)^n))/n!, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[Sinh[x],{x,0,n}]",
+      "Piecewise[{{n!^(-1), Mod[n, 2] == 1 && n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[Cosh[x],{x,0,n}]",
+      "Piecewise[{{n!^(-1), Mod[n, 2] == 0 && n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/(1-x^2),{x,0,n}]",
+      "Piecewise[{{(1 + (-1)^n)/2, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/((1-x)(2-x)),{x,0,n}]",
+      "Piecewise[{{1 - 2^(-1 - n), n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/((1-2x)(1-3x)),{x,0,n}]",
+      "Piecewise[{{-2^(1 + n) + 3^(1 + n), n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[x/(1-x)^2,{x,0,n}]",
+      "Piecewise[{{n, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[(1+x)/(1-x),{x,0,n}]",
+      "Piecewise[{{1, n == 0}, {2, n > 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[(1+x)/(1-x)^2,{x,0,n}]",
+      "Piecewise[{{1 + 2*n, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/(1-x)^3,{x,0,n}]",
+      "Piecewise[{{(2 + 3*n + n^2)/2, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/(1-x)^a,{x,0,n}]",
+      "Piecewise[{{(-1)^n*Binomial[-a, n], n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[(1+x)^5,{x,0,n}]",
+      "Piecewise[{{Binomial[5, n], Inequality[0, LessEqual, n, LessEqual, 5]}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[Sqrt[1+x],{x,0,n}]",
+      "Piecewise[{{Binomial[1/2, n], n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/Sqrt[1+x],{x,0,n}]",
+      "Piecewise[{{Binomial[-1/2, n], n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[x^2 Exp[x],{x,0,n}]",
+      "Piecewise[{{(-2 + n)!^(-1), n >= 2}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[x/(1-2x),{x,0,n}]",
+      "Piecewise[{{2^(-1 + n), n > 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[x^2/(1-x),{x,0,n}]",
+      "Piecewise[{{1, n > 1}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[3Exp[x],{x,0,n}]",
+      "Piecewise[{{3/n!, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[Exp[x],{x,1,n}]",
+      "Piecewise[{{E/n!, n >= 0}}, 0]",
+    ),
+  ]);
+}
+
+#[test]
+fn integral_transforms_4() {
+  check(&[
+    (
+      "SeriesCoefficient[1/x,{x,1,n}]",
+      "Piecewise[{{(-1)^n, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/(a-x),{x,0,n}]",
+      "Piecewise[{{a^(-1 - n), n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/(1-2x+x^2),{x,0,n}]",
+      "Piecewise[{{1 + n, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/(1-4x+x^2),{x,0,n}]",
+      "Piecewise[{{ChebyshevU[n, 2], n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[f[x],{x,0,n}]",
+      "SeriesCoefficient[f[x], {x, 0, n}]",
+    ),
+    (
+      "GreenFunction[{u'[x],u[0]==0},u[x],{x,0,Infinity},y]",
+      "HeavisideTheta[x - y]",
+    ),
+    (
+      "GreenFunction[{2u'[x]+u[x],u[0]==0},u[x],{x,0,Infinity},y]",
+      "(E^((-x + y)/2)*HeavisideTheta[x - y])/2",
+    ),
+    (
+      "GreenFunction[{u'[x]+u[x],u[0]==0},u[x],{x,0,1},y]",
+      "GreenFunction[{u[x] + Derivative[1][u][x], u[0] == 0}, u[x], {x, 0, 1}, y]",
+    ),
+    (
+      "GreenFunction[{u'[x]+u[x],u[1]==0},u[x],{x,1,Infinity},y]",
+      "GreenFunction[{u[x] + Derivative[1][u][x], u[1] == 0}, u[x], {x, 1, Infinity}, y]",
+    ),
+    (
+      "Product[1+x^(3^k)+x^(2 3^k),{k,0,n}]",
+      "Product[1 + x^3^k + x^(2*3^k), {k, 0, n}]",
+    ),
+    (
+      "Product[1-x^(2^k),{k,0,n}]",
+      "Product[1 - x^2^k, {k, 0, n}]",
+    ),
+    (
+      "Product[1+x^(2^k),{k,1,n}]",
+      "(-1 + x^2^(1 + n))/(-1 + x^2)",
+    ),
+    (
+      "Product[1+3^(2^k),{k,0,n}]",
+      "Product[1 + 3^2^k, {k, 0, n}]",
+    ),
+    (
+      "Convolve[Exp[-x^2],HeavisideTheta[x],x,y]",
+      "(Sqrt[Pi]*(1 + Erf[y]))/2",
+    ),
+    ("Convolve[1/(1+x^2),UnitStep[x],x,y]", "Pi/2 + ArcTan[y]"),
+    (
+      "Convolve[UnitStep[x],Exp[-2x^2],x,y]",
+      "(Sqrt[Pi/2]*(1 + Erf[Sqrt[2]*y]))/2",
+    ),
+    ("Convolve[Exp[x],UnitStep[x],x,y]", "E^y"),
+    (
+      "SeriesCoefficient[ArcTan[2x],{x,0,n}]",
+      "Piecewise[{{((-I)*(2*I)^n)/n, Mod[n, 2] == 1 && n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[ArcTanh[x],{x,0,n}]",
+      "Piecewise[{{n^(-1), Mod[n, 2] == 1 && n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/(a-x)^2,{x,0,n}]",
+      "Piecewise[{{a^(-2 - n)*(1 + n), n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/(a+x),{x,0,n}]",
+      "Piecewise[{{1/((-a)^n*a), n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/(1-a x),{x,0,n}]",
+      "Piecewise[{{a^n, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[1/(a-b x),{x,0,n}]",
+      "Piecewise[{{(b/a)^n/a, n >= 0}}, 0]",
+    ),
+    (
+      "DSolve[y'[x]==3Exp[-2y[x]],y[x],x]",
+      "{{y[x] -> Log[-2*(-3*x - C[1])]/2}}",
+    ),
+    (
+      "DSolve[{y'[x]==Exp[-y[x]],y[0]==0},y[x],x]",
+      "{{y[x] -> Log[1 + x]}}",
+    ),
+    (
+      "DiscreteConvolve[(-1)^n UnitStep[n],UnitStep[n],n,m]",
+      "Piecewise[{{(1 + (-1)^m)/2, m >= 0}}, 0]",
+    ),
+  ]);
+}
+
+#[test]
+fn messages_for_integral_transforms() {
+  check_messages(&[
+    (
+      "DSolve[y'[x]==Exp[x-y[x]],y[x],x]",
+      "DSolve::ifun: Inverse functions are being used by DSolve, so some solutions may not be found.",
+    ),
+    (
+      "DSolve[y'[x]==Exp[x+y[x]],y[x],x]",
+      "DSolve::ifun: Inverse functions are being used by DSolve, so some solutions may not be found.",
+    ),
+    (
+      "DSolve[y'[x]==Exp[y[x]],y[x],x]",
+      "DSolve::ifun: Inverse functions are being used by DSolve, so some solutions may not be found.",
+    ),
+    (
+      "DSolve[y'[x]==Exp[2y[x]],y[x],x]",
+      "DSolve::ifun: Inverse functions are being used by DSolve, so some solutions may not be found.",
+    ),
+    (
+      "DSolve[y'[x]==Cos[x]Exp[y[x]],y[x],x]",
+      "DSolve::ifun: Inverse functions are being used by DSolve, so some solutions may not be found.",
+    ),
+  ]);
+}

@@ -16194,3 +16194,35 @@ write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
 - `Eigensystem` of a matrix with nested or complex radicals as eigenvalues
   (the path graph on four vertices, a circulant) is not denested.
 - `IsolatingInterval` and `RootIntervals` choose other or no intervals.
+
+## Integral transforms, convolutions, Green's functions, eigenvalues
+
+- `HankelTransform`: powers, exponentials and Gaussians with a numeric rate,
+  a unit step and `1/Sqrt[c + r^2]` only. Symbolic rates stay unevaluated
+  (wolframscript: `1/(a^2*(1 + s^2/a^2)^(3/2))`), as do results that need
+  `MeijerG`; `r Exp[-r]` and `r^2 Exp[-r^2]` differ in form.
+- `Convolve`: `Exp[-Abs[x]]` with itself, `UnitBox` or `UnitTriangle` with a
+  step or a triangle and a numeric point stay unevaluated. Products of causal
+  exponentials and sines have another form (`Sinh[y]/E^(2*y)`,
+  `1 - Cosh[y] + Sinh[y]`).
+- `DiscreteConvolve[n UnitStep[n], 2^n UnitStep[n], n, m]` stays unevaluated;
+  `a^n` with `b^n`, and `(1/2)^n` with `(1/4)^n`, have another form.
+- `GreenFunction` handles constant coefficients: initial value problems on
+  `{x, 0, Infinity}` and two-point conditions without a first derivative. With
+  exponential solutions (`u'' - u`) the branches are not factored.
+- `DEigenvalues` and `DEigensystem` handle constant coefficients on intervals
+  and boxes with Dirichlet or Neumann conditions, and the oscillator.
+- `SeriesCoefficient` at a symbolic index: no closed form for denominators
+  with irrational roots except `x/(1 - x - x^2)` and `1/(1 - p x + x^2)`, for
+  `Exp[x]/(1 - x)`, `BesselJ[0, x]`, `(1 - Sqrt[1 - 4 x])/(2 x)` and
+  `-Log[1 - x]/(1 - x)`; `1/(1 + x^2)`, `Sin[2 x]` and `Exp[x] + 1/(1 - x)`
+  differ in form.
+- `FourierTransform[Sin[t]^2/t^2, t, w]` stays unevaluated.
+- `InverseLaplaceTransform` at complex poles is written with sines and
+  cosines, by wolframscript with complex exponentials
+  (`1/(s^2 + 2 s + 5)`); `LaplaceTransform[UnitStep[t - 2] t, t, s]` is over
+  one denominator.
+- `Product[1 + x^(-2^k), {k, 0, n}]` has another form, and
+  `Product[1 + 1/2^(2^k), {k, 0, Infinity}]` stays unevaluated.
+- `Sum[1/(k^2 2^k), {k, 1, Infinity}]` and the cube are written over one
+  denominator.
