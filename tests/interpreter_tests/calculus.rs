@@ -2219,6 +2219,44 @@ mod integrate_reciprocal_powers {
   }
 }
 
+// A rational cofactor of a transcendental factor is split into partial
+// fractions, each piece integrated on its own.
+mod integrate_rational_cofactor {
+  use super::*;
+
+  #[test]
+  fn rational_times_log_has_a_primitive() {
+    for integrand in [
+      "(1 - x) Log[x]/(1 + x)",
+      "x Log[x]/(1 + x)",
+      "(x^2 + 1) Log[x]/(x (x + 2))",
+    ] {
+      let primitive = interpret(&format!("Integrate[{integrand}, x]")).unwrap();
+      assert!(
+        !primitive.contains("Integrate"),
+        "{integrand}: no primitive: {primitive}"
+      );
+      assert_eq!(
+        interpret(&format!(
+          "Chop[N[(D[Integrate[{integrand}, x], x] - ({integrand})) \
+           /. x -> 7/10]]"
+        ))
+        .unwrap(),
+        "0",
+        "{integrand}: {primitive}"
+      );
+    }
+  }
+
+  #[test]
+  fn definite_integral_through_the_primitive() {
+    assert_eq!(
+      interpret("Integrate[(1 - x) Log[x]/(1 + x), {x, 0, 1}]").unwrap(),
+      "1 - Pi^2/6"
+    );
+  }
+}
+
 mod differentiate_arctan2 {
   use super::*;
 
