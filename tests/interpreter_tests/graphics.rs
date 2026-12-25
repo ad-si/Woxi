@@ -70713,7 +70713,7 @@ mod manipulate {
   /// Without an `AnimationRate`, a finite Trigger sweeps its range over
   /// its `DefaultDuration` (5 seconds by default) instead of jumping a
   /// whole step per tick. An explicit step alone keeps per-tick stepping,
-  /// and an infinite sweep has no duration-derived rate.
+  /// and a stepless infinite sweep runs in real time.
   #[test]
   fn trigger_default_duration_sets_the_sweep_rate() {
     let rate = |spec: &str| {
@@ -70754,9 +70754,19 @@ mod manipulate {
       rate("{{x, 0}, 0, 12, ControlType -> Trigger, AnimationRate -> 1}"),
       (Some(2.4), Some(1.0))
     );
-    // An unbounded sweep has no duration to spread over.
+    // A stepless unbounded sweep has no duration to spread over: it runs
+    // in real time, one unit per second, instead of a unit per tick.
     assert_eq!(
       rate("{{x, 0}, 0, Infinity, ControlType -> Trigger}"),
+      (Some(1.0), Some(1.0))
+    );
+    assert_eq!(
+      rate("{{t, 0, \"time\"}, 0, Infinity, ControlType -> Trigger}"),
+      (Some(1.0), Some(1.0))
+    );
+    // An unbounded sweep with an explicit step keeps stepping per tick.
+    assert_eq!(
+      rate("{{x, 0}, 0, Infinity, 1, ControlType -> Trigger}"),
       (None, None)
     );
   }
