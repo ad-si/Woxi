@@ -34,6 +34,7 @@ mod minimal_polynomial;
 mod nonlinear_program;
 mod optimization_domain;
 mod poly_expand;
+mod polynomial_cells;
 mod polynomial_division;
 mod polynomial_extended_gcd;
 mod polynomial_gcd;

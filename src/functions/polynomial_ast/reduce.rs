@@ -213,10 +213,66 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = try_linear_integer_reduce(args) {
     return Ok(result);
   }
+  if let Some(result) = try_polynomial_inequalities(args) {
+    return Ok(result);
+  }
   if let Some(result) = try_linear_rational_reduce(args) {
     return Ok(result);
   }
   reduce_internal_ast(args)
+}
+
+/// Inequalities between polynomials in several real variables, as cylindrical
+/// cells. A symbol that is not among the variables is one more real, and
+/// comes first.
+pub(super) fn try_polynomial_inequalities(args: &[Expr]) -> Option<Expr> {
+  let stated = match args.get(2) {
+    None => false,
+    Some(Expr::Identifier(d)) if d == "Reals" => true,
+    Some(_) => return None,
+  };
+  if !mentions_inequality(args.first()?, stated) {
+    return None;
+  }
+  let mut named = extract_reduce_vars(args.get(1)?);
+  let mut all = Vec::new();
+  constraint_variables(&args[0], &mut all);
+  named.retain(|v| all.contains(v));
+  // Conjuncts without a common variable are reduced on their own.
+  let mut conjuncts = Vec::new();
+  super::reduce_integer_box::flatten_conjuncts(&args[0], &mut conjuncts);
+  if group_by_shared_variables(&conjuncts).len() > 1 {
+    return None;
+  }
+  let mut vars: Vec<String> =
+    all.into_iter().filter(|v| !named.contains(v)).collect();
+  if vars.len() > 1 || named.is_empty() {
+    return None;
+  }
+  vars.extend(named);
+  super::polynomial_cells::cylindrical_cells(&args[0], &vars, !stated)
+}
+
+/// Whether `e` compares by order, which makes its variables real. With
+/// `unequal` a `!=` counts as well, for variables that are known to be real.
+fn mentions_inequality(e: &Expr, unequal: bool) -> bool {
+  let any = |a: &Expr| mentions_inequality(a, unequal);
+  match e {
+    Expr::Comparison { operators, .. } => operators.iter().any(|op| match op {
+      ComparisonOp::NotEqual => unequal,
+      op => *op != ComparisonOp::Equal,
+    }),
+    Expr::BinaryOp { left, right, .. } => any(left) || any(right),
+    Expr::UnaryOp { operand, .. } => any(operand),
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Less" | "LessEqual" | "Greater" | "GreaterEqual" | "Inequality"
+      ) || (unequal && name == "Unequal")
+        || args.iter().any(any)
+    }
+    _ => false,
+  }
 }
 
 fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -3135,7 +3191,22 @@ fn reduce_and(
   if splits {
     let mut parts = Vec::new();
     for (group, group_vars) in groups {
-      let reduced = reduce_expr(&and_chain(&group), &group_vars, domain)?;
+      let condition = and_chain(&group);
+      let cells = if domain.is_none_or(|d| d == "Reals")
+        && mentions_inequality(&condition, domain.is_some())
+      {
+        super::polynomial_cells::cylindrical_cells(
+          &condition,
+          &group_vars,
+          domain.is_none(),
+        )
+      } else {
+        None
+      };
+      let reduced = match cells {
+        Some(cells) => cells,
+        None => reduce_expr(&condition, &group_vars, domain)?,
+      };
       if matches!(&reduced, Expr::Identifier(s) if s == "False") {
         return Ok(bool_expr(false));
       }

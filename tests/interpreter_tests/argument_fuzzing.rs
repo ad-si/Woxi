@@ -18097,3 +18097,963 @@ fn messages_for_asymptotic_roots_and_integrals() {
     ),
   ]);
 }
+
+#[test]
+fn polynomial_inequalities() {
+  check(&[
+    (
+      "CylindricalDecomposition[x^2+y^2<1,{x,y}]",
+      "Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]]",
+    ),
+    (
+      "CylindricalDecomposition[x^2+y^2<=1,{x,y}]",
+      "(x == -1 && y == 0) || (Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], LessEqual, y, LessEqual, Sqrt[1 - x^2]]) || (x == 1 && y == 0)",
+    ),
+    (
+      "CylindricalDecomposition[x^2+y^2<1&&x>y,{x,y}]",
+      "(Inequality[-(1/Sqrt[2]), Less, x, LessEqual, 1/Sqrt[2]] && Inequality[-Sqrt[1 - x^2], Less, y, Less, x]) || (Inequality[1/Sqrt[2], Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]])",
+    ),
+    (
+      "CylindricalDecomposition[x y>1,{x,y}]",
+      "(x < 0 && y < x^(-1)) || (x > 0 && y > x^(-1))",
+    ),
+    (
+      "CylindricalDecomposition[x+y>1&&x-y<2,{x,y}]",
+      "(x <= 3/2 && y > 1 - x) || (x > 3/2 && y > -2 + x)",
+    ),
+    (
+      "CylindricalDecomposition[y>x^2&&y<=x,{x,y}]",
+      "Inequality[0, Less, x, Less, 1] && Inequality[x^2, Less, y, LessEqual, x]",
+    ),
+    (
+      "Reduce[x^2+y^2<=1,{x,y},Reals]",
+      "(x == -1 && y == 0) || (Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], LessEqual, y, LessEqual, Sqrt[1 - x^2]]) || (x == 1 && y == 0)",
+    ),
+    (
+      "Reduce[x^2+y^2>1,{x,y},Reals]",
+      "x < -1 || (Inequality[-1, LessEqual, x, LessEqual, 1] && (y < -Sqrt[1 - x^2] || y > Sqrt[1 - x^2])) || x > 1",
+    ),
+    (
+      "Reduce[x^2+y^2>=1,{x,y},Reals]",
+      "x < -1 || (Inequality[-1, LessEqual, x, LessEqual, 1] && (y <= -Sqrt[1 - x^2] || y >= Sqrt[1 - x^2])) || x > 1",
+    ),
+    (
+      "Reduce[y^2<x,{x,y},Reals]",
+      "x > 0 && Inequality[-Sqrt[x], Less, y, Less, Sqrt[x]]",
+    ),
+    (
+      "Reduce[y^2<=x,{x,y},Reals]",
+      "(x == 0 && y == 0) || (x > 0 && Inequality[-Sqrt[x], LessEqual, y, LessEqual, Sqrt[x]])",
+    ),
+    (
+      "Reduce[y^2>x,{x,y},Reals]",
+      "x < 0 || (x >= 0 && (y < -Sqrt[x] || y > Sqrt[x]))",
+    ),
+    (
+      "Reduce[y^2>=x,{x,y},Reals]",
+      "x <= 0 || (x > 0 && (y <= -Sqrt[x] || y >= Sqrt[x]))",
+    ),
+    (
+      "Reduce[x y>0,{x,y},Reals]",
+      "(x < 0 && y < 0) || (x > 0 && y > 0)",
+    ),
+    (
+      "Reduce[x y>=0,{x,y},Reals]",
+      "(x < 0 && y <= 0) || x == 0 || (x > 0 && y >= 0)",
+    ),
+    (
+      "Reduce[x y>=1,{x,y},Reals]",
+      "(x < 0 && y <= x^(-1)) || (x > 0 && y >= x^(-1))",
+    ),
+    (
+      "Reduce[x y<1,{x,y},Reals]",
+      "(x < 0 && y > x^(-1)) || x == 0 || (x > 0 && y < x^(-1))",
+    ),
+    (
+      "Reduce[x y<=1,{x,y},Reals]",
+      "(x < 0 && y >= x^(-1)) || x == 0 || (x > 0 && y <= x^(-1))",
+    ),
+    (
+      "Reduce[x y!=1,{x,y},Reals]",
+      "(x < 0 && (y < x^(-1) || y > x^(-1))) || x == 0 || (x > 0 && (y < x^(-1) || y > x^(-1)))",
+    ),
+    (
+      "Reduce[x^2<y^2,{x,y},Reals]",
+      "y < -Sqrt[x^2] || y > Sqrt[x^2]",
+    ),
+    (
+      "Reduce[x^2+y^2<1||x>2,{x,y},Reals]",
+      "(Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]]) || x > 2",
+    ),
+    (
+      "Reduce[x^2+y^2<4&&x^2+y^2>1,{x,y},Reals]",
+      "(Inequality[-2, Less, x, Less, -1] && Inequality[-Sqrt[4 - x^2], Less, y, Less, Sqrt[4 - x^2]]) || (Inequality[-1, LessEqual, x, LessEqual, 1] && (Inequality[-Sqrt[4 - x^2], Less, y, Less, -Sqrt[1 - x^2]] || Inequality[Sqrt[1 - x^2], Less, y, Less, Sqrt[4 - x^2]])) || (Inequality[1, Less, x, Less, 2] && Inequality[-Sqrt[4 - x^2], Less, y, Less, Sqrt[4 - x^2]])",
+    ),
+    (
+      "Reduce[x^2+y^2<=4&&x^2+y^2>=1,{x,y},Reals]",
+      "(x == -2 && y == 0) || (Inequality[-2, Less, x, Less, -1] && Inequality[-Sqrt[4 - x^2], LessEqual, y, LessEqual, Sqrt[4 - x^2]]) || (Inequality[-1, LessEqual, x, LessEqual, 1] && (Inequality[-Sqrt[4 - x^2], LessEqual, y, LessEqual, -Sqrt[1 - x^2]] || Inequality[Sqrt[1 - x^2], LessEqual, y, LessEqual, Sqrt[4 - x^2]])) || (Inequality[1, Less, x, Less, 2] && Inequality[-Sqrt[4 - x^2], LessEqual, y, LessEqual, Sqrt[4 - x^2]]) || (x == 2 && y == 0)",
+    ),
+    (
+      "Reduce[x^2+y^2<1&&(x-1)^2+y^2<1,{x,y},Reals]",
+      "(Inequality[0, Less, x, LessEqual, 1/2] && Inequality[-Sqrt[2*x - x^2], Less, y, Less, Sqrt[2*x - x^2]]) || (Inequality[1/2, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]])",
+    ),
+    (
+      "Reduce[x^2+y^2<=1&&y>=0,{x,y},Reals]",
+      "(x == -1 && y == 0) || (Inequality[-1, Less, x, Less, 1] && Inequality[0, LessEqual, y, LessEqual, Sqrt[1 - x^2]]) || (x == 1 && y == 0)",
+    ),
+    (
+      "Reduce[x^2+y^2<=1&&x>=0&&y>=0,{x,y},Reals]",
+      "(Inequality[0, LessEqual, x, Less, 1] && Inequality[0, LessEqual, y, LessEqual, Sqrt[1 - x^2]]) || (x == 1 && y == 0)",
+    ),
+    (
+      "Reduce[x>0&&y>0&&x+y<1,{x,y},Reals]",
+      "Inequality[0, Less, x, Less, 1] && Inequality[0, Less, y, Less, 1 - x]",
+    ),
+    (
+      "Reduce[x>=0&&y>=0&&x+y<=1,{x,y},Reals]",
+      "(Inequality[0, LessEqual, x, Less, 1] && Inequality[0, LessEqual, y, LessEqual, 1 - x]) || (x == 1 && y == 0)",
+    ),
+    (
+      "Reduce[0<x<1&&0<y<x,{x,y},Reals]",
+      "Inequality[0, Less, x, Less, 1] && Inequality[0, Less, y, Less, x]",
+    ),
+    (
+      "Reduce[0<x<1&&x<y<2x,{x,y},Reals]",
+      "Inequality[0, Less, x, Less, 1] && Inequality[x, Less, y, Less, 2*x]",
+    ),
+    (
+      "Reduce[x^2/4+y^2/9<1,{x,y},Reals]",
+      "Inequality[-2, Less, x, Less, 2] && Inequality[-1/2*Sqrt[36 - 9*x^2], Less, y, Less, Sqrt[36 - 9*x^2]/2]",
+    ),
+    (
+      "Reduce[y==x^2&&y>1,{x,y},Reals]",
+      "(x < -1 || x > 1) && y == x^2",
+    ),
+    (
+      "Reduce[y==x^2&&y<=x,{x,y},Reals]",
+      "Inequality[0, LessEqual, x, LessEqual, 1] && y == x^2",
+    ),
+    (
+      "Reduce[y>x^2&&y<2-x^2,{x,y},Reals]",
+      "Inequality[-1, Less, x, Less, 1] && Inequality[x^2, Less, y, Less, 2 - x^2]",
+    ),
+    (
+      "Reduce[y>=x^2&&y<=2-x^2,{x,y},Reals]",
+      "(x == -1 && y == 1) || (Inequality[-1, Less, x, Less, 1] && Inequality[x^2, LessEqual, y, LessEqual, 2 - x^2]) || (x == 1 && y == 1)",
+    ),
+    (
+      "Reduce[y>x^2&&x>y^2,{x,y},Reals]",
+      "Inequality[0, Less, x, Less, 1] && Inequality[x^2, Less, y, Less, Sqrt[x]]",
+    ),
+    (
+      "Reduce[x^2-y^2<1,{x,y},Reals]",
+      "(x <= -1 && (y < -Sqrt[-1 + x^2] || y > Sqrt[-1 + x^2])) || Inequality[-1, Less, x, Less, 1] || (x >= 1 && (y < -Sqrt[-1 + x^2] || y > Sqrt[-1 + x^2]))",
+    ),
+    (
+      "Reduce[x^2-y^2>1,{x,y},Reals]",
+      "(x < -1 && Inequality[-Sqrt[-1 + x^2], Less, y, Less, Sqrt[-1 + x^2]]) || (x > 1 && Inequality[-Sqrt[-1 + x^2], Less, y, Less, Sqrt[-1 + x^2]])",
+    ),
+    (
+      "Reduce[x^2-y^2>=1,{x,y},Reals]",
+      "(x < -1 && Inequality[-Sqrt[-1 + x^2], LessEqual, y, LessEqual, Sqrt[-1 + x^2]]) || (x == -1 && y == 0) || (x == 1 && y == 0) || (x > 1 && Inequality[-Sqrt[-1 + x^2], LessEqual, y, LessEqual, Sqrt[-1 + x^2]])",
+    ),
+    (
+      "Reduce[x^2+x y+y^2<1,{x,y},Reals]",
+      "Inequality[-2/Sqrt[3], Less, x, Less, 2/Sqrt[3]] && Inequality[-1/2*x - Sqrt[4 - 3*x^2]/2, Less, y, Less, -1/2*x + Sqrt[4 - 3*x^2]/2]",
+    ),
+    (
+      "Reduce[(x-1)^2+(y-2)^2<=4,{x,y},Reals]",
+      "(x == -1 && y == 2) || (Inequality[-1, Less, x, Less, 3] && Inequality[2 - Sqrt[3 + 2*x - x^2], LessEqual, y, LessEqual, 2 + Sqrt[3 + 2*x - x^2]]) || (x == 3 && y == 2)",
+    ),
+    ("Reduce[x^2+y^2<0,{x,y},Reals]", "False"),
+    ("Reduce[x^2+y^2<=0,{x,y},Reals]", "x == 0 && y == 0"),
+    (
+      "Reduce[x^2+y^2>0,{x,y},Reals]",
+      "x < 0 || (x == 0 && (y < 0 || y > 0)) || x > 0",
+    ),
+    ("Reduce[x^2+y^2>=0,{x,y},Reals]", "True"),
+    ("Reduce[x^2+y^2>-1,{x,y},Reals]", "True"),
+    (
+      "Reduce[y<1/x,{x,y},Reals]",
+      "(x < 0 && y < x^(-1)) || (x > 0 && y < x^(-1))",
+    ),
+    (
+      "Reduce[y>x^3&&y<x,{x,y},Reals]",
+      "(x < -1 && Inequality[x^3, Less, y, Less, x]) || (Inequality[0, Less, x, Less, 1] && Inequality[x^3, Less, y, Less, x])",
+    ),
+    (
+      "Reduce[y^2<x^3,{x,y},Reals]",
+      "x > 0 && Inequality[-Sqrt[x^3], Less, y, Less, Sqrt[x^3]]",
+    ),
+    (
+      "Reduce[y^2<x^3-x,{x,y},Reals]",
+      "(Inequality[-1, Less, x, Less, 0] && Inequality[-Sqrt[-x + x^3], Less, y, Less, Sqrt[-x + x^3]]) || (x > 1 && Inequality[-Sqrt[-x + x^3], Less, y, Less, Sqrt[-x + x^3]])",
+    ),
+    (
+      "Reduce[Abs[x]+Abs[y]<1,{x,y},Reals]",
+      "(Inequality[-1, Less, x, LessEqual, 0] && Inequality[-1 - x, Less, y, Less, 1 + x]) || (Inequality[0, Less, x, Less, 1] && Inequality[-1 + x, Less, y, Less, 1 - x])",
+    ),
+    (
+      "Reduce[Abs[x-y]<1,{x,y},Reals]",
+      "Inequality[-1 + x, Less, y, Less, 1 + x]",
+    ),
+    (
+      "Reduce[x^2 y>1,{x,y},Reals]",
+      "(x < 0 && y > x^(-2)) || (x > 0 && y > x^(-2))",
+    ),
+    (
+      "Reduce[x^2 y>=1,{x,y},Reals]",
+      "(x < 0 && y >= x^(-2)) || (x > 0 && y >= x^(-2))",
+    ),
+    ("Reduce[y<x&&x<3,{x,y}]", "x < 3 && y < x"),
+    ("Reduce[y<x^2&&x<3,{x,y}]", "x < 3 && y < x^2"),
+    (
+      "Reduce[y<x&&y<-x,{x,y},Reals]",
+      "(x <= 0 && y < x) || (x > 0 && y < -x)",
+    ),
+    (
+      "Reduce[y<=x&&y<=-x,{x,y},Reals]",
+      "(x <= 0 && y <= x) || (x > 0 && y <= -x)",
+    ),
+    (
+      "Reduce[y>x&&y>-x&&y>1,{x,y},Reals]",
+      "(x <= -1 && y > -x) || (Inequality[-1, Less, x, LessEqual, 1] && y > 1) || (x > 1 && y > x)",
+    ),
+    (
+      "Reduce[y<x||y<-x,{x,y},Reals]",
+      "(x <= 0 && y < -x) || (x > 0 && y < x)",
+    ),
+    (
+      "Reduce[y<x||y>2,{x,y},Reals]",
+      "(x <= 2 && (y < x || y > 2)) || x > 2",
+    ),
+    (
+      "Reduce[x^2+y^2<1,{y,x},Reals]",
+      "Inequality[-1, Less, y, Less, 1] && Inequality[-Sqrt[1 - y^2], Less, x, Less, Sqrt[1 - y^2]]",
+    ),
+    ("Reduce[x+y+z>1,{x,y,z},Reals]", "z > 1 - x - y"),
+    (
+      "Reduce[x^2+y^2+z^2<1,{x,y,z},Reals]",
+      "Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]] && Inequality[-Sqrt[1 - x^2 - y^2], Less, z, Less, Sqrt[1 - x^2 - y^2]]",
+    ),
+    (
+      "Reduce[x>0&&y>0&&z>0&&x+y+z<1,{x,y,z},Reals]",
+      "Inequality[0, Less, x, Less, 1] && Inequality[0, Less, y, Less, 1 - x] && Inequality[0, Less, z, Less, 1 - x - y]",
+    ),
+    (
+      "Reduce[x^2+y^2<a^2,{x,y},Reals]",
+      "(a < 0 && Inequality[-Sqrt[a^2], Less, x, Less, Sqrt[a^2]] && Inequality[-Sqrt[a^2 - x^2], Less, y, Less, Sqrt[a^2 - x^2]]) || (a > 0 && Inequality[-Sqrt[a^2], Less, x, Less, Sqrt[a^2]] && Inequality[-Sqrt[a^2 - x^2], Less, y, Less, Sqrt[a^2 - x^2]])",
+    ),
+    (
+      "Reduce[x^2+y^2<=1&&x+y==1,{x,y},Reals]",
+      "Inequality[0, LessEqual, x, LessEqual, 1] && y == 1 - x",
+    ),
+    (
+      "Reduce[x^2+y^2<=1&&x+y>1,{x,y},Reals]",
+      "Inequality[0, Less, x, Less, 1] && Inequality[1 - x, Less, y, LessEqual, Sqrt[1 - x^2]]",
+    ),
+    (
+      "Reduce[x^2+b x+1>0,{b,x},Reals]",
+      "(b <= -2 && (x < -1/2*b - Sqrt[-4 + b^2]/2 || x > -1/2*b + Sqrt[-4 + b^2]/2)) || Inequality[-2, Less, b, Less, 2] || (b >= 2 && (x < -1/2*b - Sqrt[-4 + b^2]/2 || x > -1/2*b + Sqrt[-4 + b^2]/2))",
+    ),
+    (
+      "Reduce[x^2+b x+1<0,{b,x},Reals]",
+      "(b < -2 && Inequality[-1/2*b - Sqrt[-4 + b^2]/2, Less, x, Less, -1/2*b + Sqrt[-4 + b^2]/2]) || (b > 2 && Inequality[-1/2*b - Sqrt[-4 + b^2]/2, Less, x, Less, -1/2*b + Sqrt[-4 + b^2]/2])",
+    ),
+    (
+      "Reduce[x^2+b x+1>=0,{b,x},Reals]",
+      "(b < -2 && (x <= -1/2*b - Sqrt[-4 + b^2]/2 || x >= -1/2*b + Sqrt[-4 + b^2]/2)) || Inequality[-2, LessEqual, b, LessEqual, 2] || (b > 2 && (x <= -1/2*b - Sqrt[-4 + b^2]/2 || x >= -1/2*b + Sqrt[-4 + b^2]/2))",
+    ),
+    (
+      "Reduce[a x>1,{a,x},Reals]",
+      "(a < 0 && x < a^(-1)) || (a > 0 && x > a^(-1))",
+    ),
+    (
+      "Reduce[a x>=1,{a,x},Reals]",
+      "(a < 0 && x <= a^(-1)) || (a > 0 && x >= a^(-1))",
+    ),
+    (
+      "Reduce[a x^2>1,{a,x},Reals]",
+      "a > 0 && (x < -Sqrt[a^(-1)] || x > Sqrt[a^(-1)])",
+    ),
+    (
+      "Reduce[a x^2+x>0,{a,x},Reals]",
+      "(a < 0 && Inequality[0, Less, x, Less, -a^(-1)]) || (a == 0 && x > 0) || (a > 0 && (x < -a^(-1) || x > 0))",
+    ),
+    (
+      "Reduce[(x-y)(x+y-2)>0,{x,y},Reals]",
+      "(x < 1 && Inequality[x, Less, y, Less, 2 - x]) || (x > 1 && Inequality[2 - x, Less, y, Less, x])",
+    ),
+    (
+      "Reduce[y^2<x^2&&x>0,{x,y},Reals]",
+      "x > 0 && Inequality[-Sqrt[x^2], Less, y, Less, Sqrt[x^2]]",
+    ),
+    (
+      "Reduce[y^2<=x^2,{x,y},Reals]",
+      "(x < 0 && Inequality[-Sqrt[x^2], LessEqual, y, LessEqual, Sqrt[x^2]]) || (x == 0 && y == 0) || (x > 0 && Inequality[-Sqrt[x^2], LessEqual, y, LessEqual, Sqrt[x^2]])",
+    ),
+    (
+      "Reduce[y^2<4x^2,{x,y},Reals]",
+      "(x < 0 && Inequality[-2*Sqrt[x^2], Less, y, Less, 2*Sqrt[x^2]]) || (x > 0 && Inequality[-2*Sqrt[x^2], Less, y, Less, 2*Sqrt[x^2]])",
+    ),
+    (
+      "Reduce[2y^2<1-x^2,{x,y},Reals]",
+      "Inequality[-1, Less, x, Less, 1] && Inequality[-(Sqrt[1 - x^2]/Sqrt[2]), Less, y, Less, Sqrt[1 - x^2]/Sqrt[2]]",
+    ),
+  ]);
+}
+
+#[test]
+fn polynomial_inequalities_2() {
+  check(&[
+    (
+      "Reduce[y^2<4-4x^2,{x,y},Reals]",
+      "Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[4 - 4*x^2], Less, y, Less, Sqrt[4 - 4*x^2]]",
+    ),
+    (
+      "Reduce[3x^2+2y^2<=5,{x,y},Reals]",
+      "(x == -Sqrt[5/3] && y == 0) || (Inequality[-Sqrt[5/3], Less, x, Less, Sqrt[5/3]] && Inequality[-(Sqrt[5 - 3*x^2]/Sqrt[2]), LessEqual, y, LessEqual, Sqrt[5 - 3*x^2]/Sqrt[2]]) || (x == Sqrt[5/3] && y == 0)",
+    ),
+    (
+      "Reduce[y^2-2x y<0,{x,y},Reals]",
+      "(x < 0 && Inequality[2*x, Less, y, Less, 0]) || (x > 0 && Inequality[0, Less, y, Less, 2*x])",
+    ),
+    (
+      "Reduce[y^2-2x y+x^2<1,{x,y},Reals]",
+      "Inequality[-1 + x, Less, y, Less, 1 + x]",
+    ),
+    (
+      "Reduce[2y^2+x y+x<0,{x,y},Reals]",
+      "(x < 0 && Inequality[-1/4*x - Sqrt[-8*x + x^2]/4, Less, y, Less, -1/4*x + Sqrt[-8*x + x^2]/4]) || (x > 8 && Inequality[-1/4*x - Sqrt[-8*x + x^2]/4, Less, y, Less, -1/4*x + Sqrt[-8*x + x^2]/4])",
+    ),
+    (
+      "Reduce[x y^2<1,{x,y},Reals]",
+      "x <= 0 || (x > 0 && Inequality[-Sqrt[x^(-1)], Less, y, Less, Sqrt[x^(-1)]])",
+    ),
+    (
+      "Reduce[x y^2+y<0,{x,y},Reals]",
+      "(x < 0 && (y < 0 || y > -x^(-1))) || (x == 0 && y < 0) || (x > 0 && Inequality[-x^(-1), Less, y, Less, 0])",
+    ),
+    (
+      "Reduce[x y^2+y+1<0,{x,y},Reals]",
+      "(x < 0 && (y < -1/2*Sqrt[(1 - 4*x)/x^2] - 1/(2*x) || y > Sqrt[(1 - 4*x)/x^2]/2 - 1/(2*x))) || (x == 0 && y < -1) || (Inequality[0, Less, x, Less, 1/4] && Inequality[-1/2*Sqrt[(1 - 4*x)/x^2] - 1/(2*x), Less, y, Less, Sqrt[(1 - 4*x)/x^2]/2 - 1/(2*x)])",
+    ),
+    (
+      "Reduce[(y-x)(y+x)<0,{x,y},Reals]",
+      "(x < 0 && Inequality[-Sqrt[x^2], Less, y, Less, Sqrt[x^2]]) || (x > 0 && Inequality[-Sqrt[x^2], Less, y, Less, Sqrt[x^2]])",
+    ),
+    (
+      "Reduce[y^2<x&&y<x-1,{x,y},Reals]",
+      "(Inequality[(3 - Sqrt[5])/2, Less, x, LessEqual, (3 + Sqrt[5])/2] && Inequality[-Sqrt[x], Less, y, Less, -1 + x]) || (x > (3 + Sqrt[5])/2 && Inequality[-Sqrt[x], Less, y, Less, Sqrt[x]])",
+    ),
+    (
+      "Reduce[x^2+y^2<1&&x y>0,{x,y},Reals]",
+      "(Inequality[-1, Less, x, Less, 0] && Inequality[-Sqrt[1 - x^2], Less, y, Less, 0]) || (Inequality[0, Less, x, Less, 1] && Inequality[0, Less, y, Less, Sqrt[1 - x^2]])",
+    ),
+    (
+      "Reduce[x^2+y^2<1&&x!=0,{x,y},Reals]",
+      "(Inequality[-1, Less, x, Less, 0] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]]) || (Inequality[0, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]])",
+    ),
+    (
+      "Reduce[x^2+y^2<1&&y!=0,{x,y},Reals]",
+      "Inequality[-1, Less, x, Less, 1] && (Inequality[-Sqrt[1 - x^2], Less, y, Less, 0] || Inequality[0, Less, y, Less, Sqrt[1 - x^2]])",
+    ),
+    ("Reduce[y!=x^2,{x,y},Reals]", "y < x^2 || y > x^2"),
+    ("Reduce[y>x^2||y<0,{x,y},Reals]", "y < 0 || y > x^2"),
+    (
+      "Reduce[!(x^2+y^2<1),{x,y},Reals]",
+      "x < -1 || (Inequality[-1, LessEqual, x, LessEqual, 1] && (y <= -Sqrt[1 - x^2] || y >= Sqrt[1 - x^2])) || x > 1",
+    ),
+    (
+      "Reduce[x/y>1,{x,y},Reals]",
+      "(x < 0 && Inequality[x, Less, y, Less, 0]) || (x > 0 && Inequality[0, Less, y, Less, x])",
+    ),
+    ("Reduce[1/(x+y)>0,{x,y},Reals]", "y > -x"),
+    (
+      "Reduce[(x+y)/(x-y)>0,{x,y},Reals]",
+      "(x < 0 && Inequality[x, Less, y, Less, -x]) || (x > 0 && Inequality[-x, Less, y, Less, x])",
+    ),
+    (
+      "Reduce[y>1/(x^2-1),{x,y},Reals]",
+      "(x < -1 && y > (-1 + x^2)^(-1)) || (Inequality[-1, Less, x, Less, 1] && y > (-1 + x^2)^(-1)) || (x > 1 && y > (-1 + x^2)^(-1))",
+    ),
+    ("Reduce[y (x^2+1)>1,{x,y},Reals]", "y > (1 + x^2)^(-1)"),
+    (
+      "Reduce[y^4<x,{x,y},Reals]",
+      "x > 0 && Inequality[-x^(1/4), Less, y, Less, x^(1/4)]",
+    ),
+    (
+      "Reduce[x^2+y^2<1,{x,y}]",
+      "Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]]",
+    ),
+    ("Reduce[y>x^2,{x,y}]", "Element[x, Reals] && y > x^2"),
+    ("Reduce[y>x^2,y,Reals]", "y > x^2"),
+    (
+      "Reduce[x^2<a,x,Reals]",
+      "a > 0 && Inequality[-Sqrt[a], Less, x, Less, Sqrt[a]]",
+    ),
+    (
+      "Reduce[x^2<=a,x,Reals]",
+      "(a == 0 && x == 0) || (a > 0 && Inequality[-Sqrt[a], LessEqual, x, LessEqual, Sqrt[a]])",
+    ),
+    ("Reduce[y^2==x&&y>0,{x,y},Reals]", "x > 0 && y == Sqrt[x]"),
+    (
+      "Reduce[x^2+y^2==1&&y>0,{x,y},Reals]",
+      "Inequality[-1, Less, x, Less, 1] && y == Sqrt[1 - x^2]",
+    ),
+    (
+      "Reduce[x^2+y^2==1&&y>=0,{x,y},Reals]",
+      "Inequality[-1, LessEqual, x, LessEqual, 1] && y == Sqrt[1 - x^2]",
+    ),
+    ("Reduce[x y==1&&x>0,{x,y},Reals]", "x > 0 && y == x^(-1)"),
+    (
+      "Reduce[x y==1&&x+y<3,{x,y},Reals]",
+      "(x < 0 || Inequality[(3 - Sqrt[5])/2, Less, x, Less, (3 + Sqrt[5])/2]) && y == x^(-1)",
+    ),
+    (
+      "Reduce[x+y==1&&x^2+y^2<1,{x,y},Reals]",
+      "Inequality[0, Less, x, Less, 1] && y == 1 - x",
+    ),
+    (
+      "Reduce[x+y==1&&x y>0,{x,y},Reals]",
+      "Inequality[0, Less, x, Less, 1] && y == 1 - x",
+    ),
+    (
+      "Reduce[y==x^2&&x+y<2,{x,y},Reals]",
+      "Inequality[-2, Less, x, Less, 1] && y == x^2",
+    ),
+    (
+      "Reduce[x^2+y^2==1&&x^2>y,{x,y},Reals]",
+      "(x == -1 && y == 0) || (Inequality[-1, Less, x, Less, -Sqrt[(-1 + Sqrt[5])/2]] && (y == -Sqrt[1 - x^2] || y == Sqrt[1 - x^2])) || (Inequality[-Sqrt[(-1 + Sqrt[5])/2], LessEqual, x, LessEqual, Sqrt[(-1 + Sqrt[5])/2]] && y == -Sqrt[1 - x^2]) || (Inequality[Sqrt[(-1 + Sqrt[5])/2], Less, x, Less, 1] && (y == -Sqrt[1 - x^2] || y == Sqrt[1 - x^2])) || (x == 1 && y == 0)",
+    ),
+    ("Reduce[z>x^2+y^2,{x,y,z},Reals]", "z > x^2 + y^2"),
+    (
+      "Reduce[z>x^2+y^2&&z<1,{x,y,z},Reals]",
+      "Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]] && Inequality[x^2 + y^2, Less, z, Less, 1]",
+    ),
+    (
+      "Reduce[x^2+y^2+z^2<=1,{x,y,z},Reals]",
+      "Inequality[-1, LessEqual, x, LessEqual, 1] && ((y == -Sqrt[1 - x^2] && z == 0) || (Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]] && Inequality[-Sqrt[1 - x^2 - y^2], LessEqual, z, LessEqual, Sqrt[1 - x^2 - y^2]]) || (y == Sqrt[1 - x^2] && z == 0))",
+    ),
+    (
+      "Reduce[x y z>0,{x,y,z},Reals]",
+      "(x < 0 && ((y < 0 && z > 0) || (y > 0 && z < 0))) || (x > 0 && ((y < 0 && z < 0) || (y > 0 && z > 0)))",
+    ),
+    (
+      "Reduce[x^2+y^2<1&&0<z<x,{x,y,z},Reals]",
+      "Inequality[0, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]] && Inequality[0, Less, z, Less, x]",
+    ),
+    (
+      "Reduce[Abs[x y]<1,{x,y},Reals]",
+      "(x < 0 && Inequality[x^(-1), Less, y, Less, -x^(-1)]) || x == 0 || (x > 0 && Inequality[-x^(-1), Less, y, Less, x^(-1)])",
+    ),
+    (
+      "Reduce[Abs[x]<Abs[y],{x,y},Reals]",
+      "(x <= 0 && (y < x || y > -x)) || (x > 0 && (y < -x || y > x))",
+    ),
+    (
+      "Reduce[x^2+y^2<2&&x^2+y^2>=2 x,{x,y},Reals]",
+      "(Inequality[-Sqrt[2], Less, x, LessEqual, 0] && Inequality[-Sqrt[2 - x^2], Less, y, Less, Sqrt[2 - x^2]]) || (Inequality[0, Less, x, Less, 1] && (Inequality[-Sqrt[2 - x^2], Less, y, LessEqual, -Sqrt[2*x - x^2]] || Inequality[Sqrt[2*x - x^2], LessEqual, y, Less, Sqrt[2 - x^2]]))",
+    ),
+    (
+      "Reduce[y>=x^2&&x>=y^2,{x,y},Reals]",
+      "(x == 0 && y == 0) || (Inequality[0, Less, x, Less, 1] && Inequality[x^2, LessEqual, y, LessEqual, Sqrt[x]]) || (x == 1 && y == 1)",
+    ),
+    ("Reduce[y<=x&&y>=x,{x,y},Reals]", "y == x"),
+    (
+      "Reduce[x+y<1&&x-y<1&&x>0,{x,y},Reals]",
+      "Inequality[0, Less, x, Less, 1] && Inequality[-1 + x, Less, y, Less, 1 - x]",
+    ),
+    (
+      "Reduce[x+y<=1&&x-y<=1&&x>=0,{x,y},Reals]",
+      "(Inequality[0, LessEqual, x, Less, 1] && Inequality[-1 + x, LessEqual, y, LessEqual, 1 - x]) || (x == 1 && y == 0)",
+    ),
+    ("Reduce[x<y<z,{x,y,z},Reals]", "y > x && z > y"),
+    (
+      "Reduce[y>x&&y>-x,{x,y},Reals]",
+      "(x <= 0 && y > -x) || (x > 0 && y > x)",
+    ),
+    (
+      "Reduce[y>=x&&y>=-x&&y<=1,{x,y},Reals]",
+      "(x == -1 && y == 1) || (Inequality[-1, Less, x, LessEqual, 0] && Inequality[-x, LessEqual, y, LessEqual, 1]) || (Inequality[0, Less, x, Less, 1] && Inequality[x, LessEqual, y, LessEqual, 1]) || (x == 1 && y == 1)",
+    ),
+    (
+      "Reduce[2x+3y<6&&x>0&&y>0,{x,y},Reals]",
+      "Inequality[0, Less, x, Less, 3] && Inequality[0, Less, y, Less, (6 - 2*x)/3]",
+    ),
+    (
+      "Reduce[y>0&&x^2+y^2<4&&y<x,{x,y},Reals]",
+      "(Inequality[0, Less, x, LessEqual, Sqrt[2]] && Inequality[0, Less, y, Less, x]) || (Inequality[Sqrt[2], Less, x, Less, 2] && Inequality[0, Less, y, Less, Sqrt[4 - x^2]])",
+    ),
+    (
+      "Reduce[x^4+y^2<1,{x,y},Reals]",
+      "Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^4], Less, y, Less, Sqrt[1 - x^4]]",
+    ),
+    (
+      "Reduce[x^2+y^4<1,{x,y},Reals]",
+      "Inequality[-1, Less, x, Less, 1] && Inequality[-(1 - x^2)^(1/4), Less, y, Less, (1 - x^2)^(1/4)]",
+    ),
+    (
+      "Reduce[x^3+y^2<1,{x,y},Reals]",
+      "x < 1 && Inequality[-Sqrt[1 - x^3], Less, y, Less, Sqrt[1 - x^3]]",
+    ),
+    (
+      "Reduce[x^2-y^2<=1,{x,y},Reals]",
+      "(x < -1 && (y <= -Sqrt[-1 + x^2] || y >= Sqrt[-1 + x^2])) || Inequality[-1, LessEqual, x, LessEqual, 1] || (x > 1 && (y <= -Sqrt[-1 + x^2] || y >= Sqrt[-1 + x^2]))",
+    ),
+    (
+      "Reduce[y^2>=x&&x<1,{x,y},Reals]",
+      "x <= 0 || (Inequality[0, Less, x, Less, 1] && (y <= -Sqrt[x] || y >= Sqrt[x]))",
+    ),
+    (
+      "Reduce[y^2>=x&&x<=1,{x,y},Reals]",
+      "x <= 0 || (Inequality[0, Less, x, LessEqual, 1] && (y <= -Sqrt[x] || y >= Sqrt[x]))",
+    ),
+    (
+      "Reduce[y^2>=x&&x>-1,{x,y},Reals]",
+      "Inequality[-1, Less, x, LessEqual, 0] || (x > 0 && (y <= -Sqrt[x] || y >= Sqrt[x]))",
+    ),
+    (
+      "Reduce[y^2>=-x,{x,y},Reals]",
+      "(x <= 0 && (y <= -Sqrt[-x] || y >= Sqrt[-x])) || x > 0",
+    ),
+    (
+      "Reduce[y^2>=-x&&x<1,{x,y},Reals]",
+      "(x <= 0 && (y <= -Sqrt[-x] || y >= Sqrt[-x])) || Inequality[0, Less, x, Less, 1]",
+    ),
+    (
+      "Reduce[y^2>=x^3-x,{x,y},Reals]",
+      "x <= -1 || (Inequality[-1, Less, x, LessEqual, 0] && (y <= -Sqrt[-x + x^3] || y >= Sqrt[-x + x^3])) || Inequality[0, Less, x, LessEqual, 1] || (x > 1 && (y <= -Sqrt[-x + x^3] || y >= Sqrt[-x + x^3]))",
+    ),
+    (
+      "Reduce[y^2>=x(x-1)(x-2),{x,y},Reals]",
+      "x <= 0 || (Inequality[0, Less, x, LessEqual, 1] && (y <= -Sqrt[2*x - 3*x^2 + x^3] || y >= Sqrt[2*x - 3*x^2 + x^3])) || Inequality[1, Less, x, LessEqual, 2] || (x > 2 && (y <= -Sqrt[2*x - 3*x^2 + x^3] || y >= Sqrt[2*x - 3*x^2 + x^3]))",
+    ),
+    (
+      "Reduce[x^2+y^2>=1&&x<1,{x,y},Reals]",
+      "x <= -1 || (Inequality[-1, Less, x, Less, 1] && (y <= -Sqrt[1 - x^2] || y >= Sqrt[1 - x^2]))",
+    ),
+    (
+      "Reduce[x^2+y^2>=1&&x<=1,{x,y},Reals]",
+      "x <= -1 || (Inequality[-1, Less, x, LessEqual, 1] && (y <= -Sqrt[1 - x^2] || y >= Sqrt[1 - x^2]))",
+    ),
+    (
+      "Reduce[x^2+y^2>=1&&x>-1,{x,y},Reals]",
+      "(Inequality[-1, Less, x, LessEqual, 1] && (y <= -Sqrt[1 - x^2] || y >= Sqrt[1 - x^2])) || x > 1",
+    ),
+    (
+      "Reduce[x^2+y^2>=1&&x<=0,{x,y},Reals]",
+      "x <= -1 || (Inequality[-1, Less, x, LessEqual, 0] && (y <= -Sqrt[1 - x^2] || y >= Sqrt[1 - x^2]))",
+    ),
+    (
+      "Reduce[y>=x^2-1||y<=0,{x,y},Reals]",
+      "(x < -1 && (y <= 0 || y >= -1 + x^2)) || Inequality[-1, LessEqual, x, LessEqual, 1] || (x > 1 && (y <= 0 || y >= -1 + x^2))",
+    ),
+    (
+      "Reduce[y>=1-x^2||y<=0,{x,y},Reals]",
+      "x <= -1 || (Inequality[-1, Less, x, Less, 1] && (y <= 0 || y >= 1 - x^2)) || x >= 1",
+    ),
+    (
+      "Reduce[y>=x||y<=-x,{x,y},Reals]",
+      "x <= 0 || (x > 0 && (y <= -x || y >= x))",
+    ),
+    (
+      "Reduce[y>=x||y<=0,{x,y},Reals]",
+      "x <= 0 || (x > 0 && (y <= 0 || y >= x))",
+    ),
+    (
+      "Reduce[y>=x&&y>=-x&&y>=1,{x,y},Reals]",
+      "(x <= -1 && y >= -x) || (Inequality[-1, Less, x, LessEqual, 1] && y >= 1) || (x > 1 && y >= x)",
+    ),
+    (
+      "Reduce[y<=x&&y<=-x&&y<=-1,{x,y},Reals]",
+      "(x <= -1 && y <= x) || (Inequality[-1, Less, x, LessEqual, 1] && y <= -1) || (x > 1 && y <= -x)",
+    ),
+    (
+      "Reduce[y>=x^2&&y>=1,{x,y},Reals]",
+      "(x < -1 && y >= x^2) || (Inequality[-1, LessEqual, x, LessEqual, 1] && y >= 1) || (x > 1 && y >= x^2)",
+    ),
+    (
+      "Reduce[y>x^2&&y>1,{x,y},Reals]",
+      "(x < -1 && y > x^2) || (Inequality[-1, LessEqual, x, LessEqual, 1] && y > 1) || (x > 1 && y > x^2)",
+    ),
+    (
+      "Reduce[y>x^2||y>1,{x,y},Reals]",
+      "(x < -1 && y > 1) || (Inequality[-1, LessEqual, x, LessEqual, 1] && y > x^2) || (x > 1 && y > 1)",
+    ),
+    (
+      "Reduce[y>=x^2||y>=1,{x,y},Reals]",
+      "(x < -1 && y >= 1) || (Inequality[-1, LessEqual, x, LessEqual, 1] && y >= x^2) || (x > 1 && y >= 1)",
+    ),
+    (
+      "Reduce[x^2+y^2>=1||x>3,{x,y},Reals]",
+      "x <= -1 || (Inequality[-1, Less, x, LessEqual, 1] && (y <= -Sqrt[1 - x^2] || y >= Sqrt[1 - x^2])) || x > 1",
+    ),
+    (
+      "Reduce[(x^2+y^2-1)(x^2+y^2-4)>=0,{x,y},Reals]",
+      "x < -2 || (Inequality[-2, LessEqual, x, Less, -1] && (y <= -Sqrt[4 - x^2] || y >= Sqrt[4 - x^2])) || (x == -1 && (y <= -Sqrt[3] || y == 0 || y >= Sqrt[3])) || (Inequality[-1, Less, x, Less, 1] && (y <= -Sqrt[4 - x^2] || Inequality[-Sqrt[1 - x^2], LessEqual, y, LessEqual, Sqrt[1 - x^2]] || y >= Sqrt[4 - x^2])) || (x == 1 && (y <= -Sqrt[3] || y == 0 || y >= Sqrt[3])) || (Inequality[1, Less, x, LessEqual, 2] && (y <= -Sqrt[4 - x^2] || y >= Sqrt[4 - x^2])) || x > 2",
+    ),
+  ]);
+}
+
+#[test]
+fn polynomial_inequalities_3() {
+  check(&[
+    (
+      "Reduce[(x^2+y^2-1)(x^2+y^2-4)<=0,{x,y},Reals]",
+      "(x == -2 && y == 0) || (Inequality[-2, Less, x, Less, -1] && Inequality[-Sqrt[4 - x^2], LessEqual, y, LessEqual, Sqrt[4 - x^2]]) || (Inequality[-1, LessEqual, x, LessEqual, 1] && (Inequality[-Sqrt[4 - x^2], LessEqual, y, LessEqual, -Sqrt[1 - x^2]] || Inequality[Sqrt[1 - x^2], LessEqual, y, LessEqual, Sqrt[4 - x^2]])) || (Inequality[1, Less, x, Less, 2] && Inequality[-Sqrt[4 - x^2], LessEqual, y, LessEqual, Sqrt[4 - x^2]]) || (x == 2 && y == 0)",
+    ),
+    (
+      "Reduce[y^2(x^2-1)>=0,{x,y},Reals]",
+      "x <= -1 || (Inequality[-1, Less, x, Less, 1] && y == 0) || x >= 1",
+    ),
+    (
+      "Reduce[y(x-1)>=0,{x,y},Reals]",
+      "(x < 1 && y <= 0) || x == 1 || (x > 1 && y >= 0)",
+    ),
+    (
+      "Reduce[y(x^2-1)>=0,{x,y},Reals]",
+      "(x < -1 && y >= 0) || x == -1 || (Inequality[-1, Less, x, Less, 1] && y <= 0) || x == 1 || (x > 1 && y >= 0)",
+    ),
+    (
+      "Reduce[x^2+y^2>=1&&y>0,{x,y},Reals]",
+      "(x <= -1 && y > 0) || (Inequality[-1, Less, x, Less, 1] && y >= Sqrt[1 - x^2]) || (x >= 1 && y > 0)",
+    ),
+    (
+      "Reduce[x^2+y^2>=1&&y^2<4,{x,y},Reals]",
+      "(x < -1 && Inequality[-2, Less, y, Less, 2]) || (Inequality[-1, LessEqual, x, LessEqual, 1] && (Inequality[-2, Less, y, LessEqual, -Sqrt[1 - x^2]] || Inequality[Sqrt[1 - x^2], LessEqual, y, Less, 2])) || (x > 1 && Inequality[-2, Less, y, Less, 2])",
+    ),
+    (
+      "Reduce[x^2+y^2>=1&&y^2<=1,{x,y},Reals]",
+      "(x < -1 && Inequality[-1, LessEqual, y, LessEqual, 1]) || (Inequality[-1, LessEqual, x, Less, 0] && (Inequality[-1, LessEqual, y, LessEqual, -Sqrt[1 - x^2]] || Inequality[Sqrt[1 - x^2], LessEqual, y, LessEqual, 1])) || (x == 0 && (y == -1 || y == 1)) || (Inequality[0, Less, x, LessEqual, 1] && (Inequality[-1, LessEqual, y, LessEqual, -Sqrt[1 - x^2]] || Inequality[Sqrt[1 - x^2], LessEqual, y, LessEqual, 1])) || (x > 1 && Inequality[-1, LessEqual, y, LessEqual, 1])",
+    ),
+    (
+      "Reduce[x^2+y^2>=1&&x^2<9,{x,y},Reals]",
+      "Inequality[-3, Less, x, Less, -1] || (Inequality[-1, LessEqual, x, LessEqual, 1] && (y <= -Sqrt[1 - x^2] || y >= Sqrt[1 - x^2])) || Inequality[1, Less, x, Less, 3]",
+    ),
+    (
+      "Reduce[x^4+y^2>=1,{x,y},Reals]",
+      "x < -1 || (Inequality[-1, LessEqual, x, LessEqual, 1] && (y <= -Sqrt[1 - x^4] || y >= Sqrt[1 - x^4])) || x > 1",
+    ),
+    (
+      "Reduce[x^2+x^4+y^2>=2,{x,y},Reals]",
+      "x < -1 || (Inequality[-1, LessEqual, x, LessEqual, 1] && (y <= -Sqrt[2 - x^2 - x^4] || y >= Sqrt[2 - x^2 - x^4])) || x > 1",
+    ),
+    (
+      "Reduce[4x^2+y^2>=1,{x,y},Reals]",
+      "x < -1/2 || (Inequality[-1/2, LessEqual, x, LessEqual, 1/2] && (y <= -Sqrt[1 - 4*x^2] || y >= Sqrt[1 - 4*x^2])) || x > 1/2",
+    ),
+    (
+      "Reduce[x^2+y^2>=2,{x,y},Reals]",
+      "x < -Sqrt[2] || (Inequality[-Sqrt[2], LessEqual, x, LessEqual, Sqrt[2]] && (y <= -Sqrt[2 - x^2] || y >= Sqrt[2 - x^2])) || x > Sqrt[2]",
+    ),
+    (
+      "Reduce[x^2+y^2>=2x,{x,y},Reals]",
+      "x <= 0 || (Inequality[0, Less, x, LessEqual, 2] && (y <= -Sqrt[2*x - x^2] || y >= Sqrt[2*x - x^2])) || x > 2",
+    ),
+    (
+      "Reduce[(x-1)^2+y^2>=1,{x,y},Reals]",
+      "x <= 0 || (Inequality[0, Less, x, LessEqual, 2] && (y <= -Sqrt[2*x - x^2] || y >= Sqrt[2*x - x^2])) || x > 2",
+    ),
+    (
+      "Reduce[(x-1)^2+(y-2)^2>=1,{x,y},Reals]",
+      "x <= 0 || (Inequality[0, Less, x, Less, 2] && (y <= 2 - Sqrt[2*x - x^2] || y >= 2 + Sqrt[2*x - x^2])) || x >= 2",
+    ),
+    (
+      "Reduce[y>x^2&&y>x,{x,y},Reals]",
+      "(x <= 0 && y > x^2) || (Inequality[0, Less, x, LessEqual, 1] && y > x) || (x > 1 && y > x^2)",
+    ),
+    (
+      "Reduce[y>x^2&&y>x+2,{x,y},Reals]",
+      "(x <= -1 && y > x^2) || (Inequality[-1, Less, x, LessEqual, 2] && y > 2 + x) || (x > 2 && y > x^2)",
+    ),
+    (
+      "Reduce[y>=x^2&&y>=x+1,{x,y},Reals]",
+      "(x <= (1 - Sqrt[5])/2 && y >= x^2) || (Inequality[(1 - Sqrt[5])/2, Less, x, LessEqual, (1 + Sqrt[5])/2] && y >= 1 + x) || (x > (1 + Sqrt[5])/2 && y >= x^2)",
+    ),
+    (
+      "Reduce[y>x^2-2x&&y>0,{x,y},Reals]",
+      "(x <= 0 && y > -2*x + x^2) || (Inequality[0, Less, x, LessEqual, 2] && y > 0) || (x > 2 && y > -2*x + x^2)",
+    ),
+    (
+      "Reduce[y>x^2-1&&y>0,{x,y},Reals]",
+      "(x < -1 && y > -1 + x^2) || (Inequality[-1, LessEqual, x, LessEqual, 1] && y > 0) || (x > 1 && y > -1 + x^2)",
+    ),
+    (
+      "Reduce[y>x^2&&y>2,{x,y},Reals]",
+      "(x < -Sqrt[2] && y > x^2) || (Inequality[-Sqrt[2], LessEqual, x, LessEqual, Sqrt[2]] && y > 2) || (x > Sqrt[2] && y > x^2)",
+    ),
+    (
+      "Reduce[y>x^2&&y>1&&y<4,{x,y},Reals]",
+      "(Inequality[-2, Less, x, Less, -1] && Inequality[x^2, Less, y, Less, 4]) || (Inequality[-1, LessEqual, x, LessEqual, 1] && Inequality[1, Less, y, Less, 4]) || (Inequality[1, Less, x, Less, 2] && Inequality[x^2, Less, y, Less, 4])",
+    ),
+    (
+      "Reduce[y^2>x^2-1&&y>0,{x,y},Reals]",
+      "(x < -1 && y > Sqrt[-1 + x^2]) || (Inequality[-1, LessEqual, x, LessEqual, 1] && y > 0) || (x > 1 && y > Sqrt[-1 + x^2])",
+    ),
+    (
+      "Reduce[y^2>=x^2-1&&y>0,{x,y},Reals]",
+      "(x < -1 && y >= Sqrt[-1 + x^2]) || (Inequality[-1, LessEqual, x, LessEqual, 1] && y > 0) || (x > 1 && y >= Sqrt[-1 + x^2])",
+    ),
+    (
+      "Reduce[y>=x^2-1&&y>=1-x^2,{x,y},Reals]",
+      "(x < -1 && y >= -1 + x^2) || (Inequality[-1, LessEqual, x, LessEqual, 1] && y >= 1 - x^2) || (x > 1 && y >= -1 + x^2)",
+    ),
+    (
+      "Reduce[y>x^4&&y>x^2,{x,y},Reals]",
+      "(x < -1 && y > x^4) || (Inequality[-1, LessEqual, x, LessEqual, 1] && y > x^2) || (x > 1 && y > x^4)",
+    ),
+    (
+      "Reduce[y>Abs[x]&&y>1,{x,y},Reals]",
+      "(x <= -1 && y > -x) || (Inequality[-1, Less, x, LessEqual, 1] && y > 1) || (x > 1 && y > x)",
+    ),
+    (
+      "Reduce[x^2+y^2>=1&&z>0,{x,y,z},Reals]",
+      "(x < -1 || (Inequality[-1, LessEqual, x, LessEqual, 1] && (y <= -Sqrt[1 - x^2] || y >= Sqrt[1 - x^2])) || x > 1) && z > 0",
+    ),
+    (
+      "Reduce[b^2 x^2>=1+x,{b,x},Reals]",
+      "(b < 0 && (x <= 1/(2*b^2) - Sqrt[(1 + 4*b^2)/b^4]/2 || x >= 1/(2*b^2) + Sqrt[(1 + 4*b^2)/b^4]/2)) || (b == 0 && x <= -1) || (b > 0 && (x <= 1/(2*b^2) - Sqrt[(1 + 4*b^2)/b^4]/2 || x >= 1/(2*b^2) + Sqrt[(1 + 4*b^2)/b^4]/2))",
+    ),
+    (
+      "Reduce[p^2+q^2<9&&p>1,{p,q},Reals]",
+      "Inequality[1, Less, p, Less, 3] && Inequality[-Sqrt[9 - p^2], Less, q, Less, Sqrt[9 - p^2]]",
+    ),
+    (
+      "Reduce[x^2+4y^2<=4,{x,y},Reals]",
+      "(x == -2 && y == 0) || (Inequality[-2, Less, x, Less, 2] && Inequality[-1/2*Sqrt[4 - x^2], LessEqual, y, LessEqual, Sqrt[4 - x^2]/2]) || (x == 2 && y == 0)",
+    ),
+    (
+      "Reduce[y>x^2+1||x<0,{x,y},Reals]",
+      "x < 0 || (x >= 0 && y > 1 + x^2)",
+    ),
+    (
+      "Reduce[y^2-x^2>=4,{x,y},Reals]",
+      "y <= -Sqrt[4 + x^2] || y >= Sqrt[4 + x^2]",
+    ),
+    (
+      "Reduce[x y>2&&x+y<4,{x,y},Reals]",
+      "(x < 0 && y < 2/x) || (Inequality[2 - Sqrt[2], Less, x, Less, 2 + Sqrt[2]] && Inequality[2/x, Less, y, Less, 4 - x])",
+    ),
+    (
+      "Reduce[x y>=2&&x+y<=3,{x,y},Reals]",
+      "(x < 0 && y <= 2/x) || (x == 1 && y == 2) || (Inequality[1, Less, x, Less, 2] && Inequality[2/x, LessEqual, y, LessEqual, 3 - x]) || (x == 2 && y == 1)",
+    ),
+    (
+      "Reduce[y<2x+1&&y>x^2-2,{x,y},Reals]",
+      "Inequality[-1, Less, x, Less, 3] && Inequality[-2 + x^2, Less, y, Less, 1 + 2*x]",
+    ),
+    (
+      "Reduce[y<=2x+1&&y>=x^2-2,{x,y},Reals]",
+      "(x == -1 && y == -1) || (Inequality[-1, Less, x, Less, 3] && Inequality[-2 + x^2, LessEqual, y, LessEqual, 1 + 2*x]) || (x == 3 && y == 7)",
+    ),
+    (
+      "Reduce[1<x^2+y^2<9&&y>0,{x,y},Reals]",
+      "(Inequality[-3, Less, x, Less, -1] && Inequality[0, Less, y, Less, Sqrt[9 - x^2]]) || (Inequality[-1, LessEqual, x, LessEqual, 1] && Inequality[Sqrt[1 - x^2], Less, y, Less, Sqrt[9 - x^2]]) || (Inequality[1, Less, x, Less, 3] && Inequality[0, Less, y, Less, Sqrt[9 - x^2]])",
+    ),
+    (
+      "Reduce[x^2+y^2<1&&(x+1)^2+y^2<1,{x,y},Reals]",
+      "(Inequality[-1, Less, x, LessEqual, -1/2] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]]) || (Inequality[-1/2, Less, x, Less, 0] && Inequality[-Sqrt[-2*x - x^2], Less, y, Less, Sqrt[-2*x - x^2]])",
+    ),
+    (
+      "Reduce[Abs[x+y]<=2,{x,y},Reals]",
+      "Inequality[-2 - x, LessEqual, y, LessEqual, 2 - x]",
+    ),
+    (
+      "Reduce[Abs[x]+Abs[y]<=1,{x,y},Reals]",
+      "(x == -1 && y == 0) || (Inequality[-1, Less, x, LessEqual, 0] && Inequality[-1 - x, LessEqual, y, LessEqual, 1 + x]) || (Inequality[0, Less, x, Less, 1] && Inequality[-1 + x, LessEqual, y, LessEqual, 1 - x]) || (x == 1 && y == 0)",
+    ),
+    (
+      "Reduce[Abs[x]<1&&Abs[y]<2,{x,y},Reals]",
+      "Inequality[-1, Less, x, Less, 1] && Inequality[-2, Less, y, Less, 2]",
+    ),
+    (
+      "Reduce[y/x>2,{x,y},Reals]",
+      "(x < 0 && y < 2*x) || (x > 0 && y > 2*x)",
+    ),
+    (
+      "Reduce[y/x<=2,{x,y},Reals]",
+      "(x < 0 && y >= 2*x) || (x > 0 && y <= 2*x)",
+    ),
+    (
+      "Reduce[(y-1)/(x-2)>0,{x,y},Reals]",
+      "(x < 2 && y < 1) || (x > 2 && y > 1)",
+    ),
+    (
+      "Reduce[x/(x+y)>1,{x,y},Reals]",
+      "(x < 0 && Inequality[0, Less, y, Less, -x]) || (x > 0 && Inequality[-x, Less, y, Less, 0])",
+    ),
+    (
+      "Reduce[y>1/x&&x>0&&y<2,{x,y},Reals]",
+      "x > 1/2 && Inequality[x^(-1), Less, y, Less, 2]",
+    ),
+    (
+      "Reduce[x^2 y^2<1,{x,y},Reals]",
+      "(x < 0 && Inequality[-Sqrt[x^(-2)], Less, y, Less, Sqrt[x^(-2)]]) || x == 0 || (x > 0 && Inequality[-Sqrt[x^(-2)], Less, y, Less, Sqrt[x^(-2)]])",
+    ),
+    (
+      "Reduce[x^2 y^2>=4,{x,y},Reals]",
+      "(x < 0 && (y <= -2*Sqrt[x^(-2)] || y >= 2*Sqrt[x^(-2)])) || (x > 0 && (y <= -2*Sqrt[x^(-2)] || y >= 2*Sqrt[x^(-2)]))",
+    ),
+    (
+      "Reduce[x^2-3x y+y^2<0,{x,y},Reals]",
+      "(x < 0 && Inequality[(3*x)/2 - (Sqrt[5]*Sqrt[x^2])/2, Less, y, Less, (3*x)/2 + (Sqrt[5]*Sqrt[x^2])/2]) || (x > 0 && Inequality[(3*x)/2 - (Sqrt[5]*Sqrt[x^2])/2, Less, y, Less, (3*x)/2 + (Sqrt[5]*Sqrt[x^2])/2])",
+    ),
+    ("Reduce[x^2-2x y+y^2<=0,{x,y},Reals]", "y == x"),
+    (
+      "Reduce[x^2+2x y+3y^2<=4,{x,y},Reals]",
+      "(x == -Sqrt[6] && y == Sqrt[2/3]) || (Inequality[-Sqrt[6], Less, x, Less, Sqrt[6]] && Inequality[-1/3*x - (Sqrt[2]*Sqrt[6 - x^2])/3, LessEqual, y, LessEqual, -1/3*x + (Sqrt[2]*Sqrt[6 - x^2])/3]) || (x == Sqrt[6] && y == -Sqrt[2/3])",
+    ),
+    (
+      "Reduce[k x^2+1>0,{k,x},Reals]",
+      "(k < 0 && Inequality[-Sqrt[-k^(-1)], Less, x, Less, Sqrt[-k^(-1)]]) || k >= 0",
+    ),
+    (
+      "Reduce[x^2+k>0,{k,x},Reals]",
+      "(k <= 0 && (x < -Sqrt[-k] || x > Sqrt[-k])) || k > 0",
+    ),
+    (
+      "Reduce[x^2-2k x+1<0,{k,x},Reals]",
+      "(k < -1 && Inequality[k - Sqrt[-1 + k^2], Less, x, Less, k + Sqrt[-1 + k^2]]) || (k > 1 && Inequality[k - Sqrt[-1 + k^2], Less, x, Less, k + Sqrt[-1 + k^2]])",
+    ),
+    (
+      "Reduce[x^2+k x<0,{k,x},Reals]",
+      "(k < 0 && Inequality[0, Less, x, Less, -k]) || (k > 0 && Inequality[-k, Less, x, Less, 0])",
+    ),
+    (
+      "Reduce[k x+1>0,x,Reals]",
+      "(k < 0 && x < -k^(-1)) || k == 0 || (k > 0 && x > -k^(-1))",
+    ),
+    (
+      "Reduce[x^2<k x,x,Reals]",
+      "(k < 0 && Inequality[k, Less, x, Less, 0]) || (k > 0 && Inequality[0, Less, x, Less, k])",
+    ),
+    (
+      "Reduce[y<x+1&&y>x-1,{x,y},Reals]",
+      "Inequality[-1 + x, Less, y, Less, 1 + x]",
+    ),
+    (
+      "Reduce[y<x+1&&y>x-1&&x>0,{x,y},Reals]",
+      "x > 0 && Inequality[-1 + x, Less, y, Less, 1 + x]",
+    ),
+    (
+      "Reduce[x>0&&y>0&&x y<1,{x,y},Reals]",
+      "x > 0 && Inequality[0, Less, y, Less, x^(-1)]",
+    ),
+    (
+      "Reduce[x>=1&&y>=1&&x y<=4,{x,y},Reals]",
+      "(Inequality[1, LessEqual, x, Less, 4] && Inequality[1, LessEqual, y, LessEqual, 4/x]) || (x == 4 && y == 1)",
+    ),
+    (
+      "Reduce[y>=0&&y<=1&&x>=y,{x,y},Reals]",
+      "(x == 0 && y == 0) || (Inequality[0, Less, x, LessEqual, 1] && Inequality[0, LessEqual, y, LessEqual, x]) || (x > 1 && Inequality[0, LessEqual, y, LessEqual, 1])",
+    ),
+    (
+      "Reduce[0<=y<=x<=1,{x,y},Reals]",
+      "(x == 0 && y == 0) || (Inequality[0, Less, x, LessEqual, 1] && Inequality[0, LessEqual, y, LessEqual, x])",
+    ),
+    (
+      "Reduce[0<=x<=y<=1,{x,y},Reals]",
+      "(Inequality[0, LessEqual, x, Less, 1] && Inequality[x, LessEqual, y, LessEqual, 1]) || (x == 1 && y == 1)",
+    ),
+    (
+      "Reduce[0<x<y<z<1,{x,y,z},Reals]",
+      "Inequality[0, Less, x, Less, 1] && Inequality[x, Less, y, Less, 1] && Inequality[y, Less, z, Less, 1]",
+    ),
+    (
+      "Reduce[x+y+z==1&&x>0&&y>0&&z>0,{x,y,z},Reals]",
+      "Inequality[0, Less, x, Less, 1] && Inequality[0, Less, y, Less, 1 - x] && z == 1 - x - y",
+    ),
+    (
+      "Reduce[x^2+y^2==z&&z<1,{x,y,z},Reals]",
+      "Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]] && z == x^2 + y^2",
+    ),
+    (
+      "Reduce[x+y==3&&x y>2,{x,y},Reals]",
+      "Inequality[1, Less, x, Less, 2] && y == 3 - x",
+    ),
+    (
+      "Reduce[x^2+y^2==4&&x+y>0,{x,y},Reals]",
+      "(Inequality[-Sqrt[2], Less, x, LessEqual, Sqrt[2]] && y == Sqrt[4 - x^2]) || (Inequality[Sqrt[2], Less, x, Less, 2] && (y == -Sqrt[4 - x^2] || y == Sqrt[4 - x^2])) || (x == 2 && y == 0)",
+    ),
+    (
+      "Reduce[x-y^2==0&&y>x,{x,y},Reals]",
+      "Inequality[0, Less, x, Less, 1] && y == Sqrt[x]",
+    ),
+    ("Reduce[x!=y,{x,y},Reals]", "y < x || y > x"),
+    (
+      "Reduce[x y!=0,{x,y},Reals]",
+      "(x < 0 && (y < 0 || y > 0)) || (x > 0 && (y < 0 || y > 0))",
+    ),
+    (
+      "Reduce[x^2+y^2!=0,{x,y},Reals]",
+      "x < 0 || (x == 0 && (y < 0 || y > 0)) || x > 0",
+    ),
+    ("Reduce[Not[x>y],{x,y},Reals]", "y >= x"),
+    (
+      "Reduce[Implies[x>0,y>0],{x,y},Reals]",
+      "x <= 0 || (x > 0 && y > 0)",
+    ),
+    (
+      "Reduce[Xor[x>0,y>0],{x,y},Reals]",
+      "(x <= 0 && y > 0) || (x > 0 && y <= 0)",
+    ),
+    ("Reduce[x>y&&x<y,{x,y},Reals]", "False"),
+    ("Reduce[x>=y&&x<=y&&x>1,{x,y},Reals]", "x > 1 && y == x"),
+    (
+      "Reduce[x>1&&x+y>1&&y<5,{x,y},Reals]",
+      "x > 1 && Inequality[1 - x, Less, y, Less, 5]",
+    ),
+  ]);
+}
+
+#[test]
+fn polynomial_inequalities_4() {
+  check(&[
+    (
+      "Reduce[x^2>y&&y>4,{x,y},Reals]",
+      "(x < -2 && Inequality[4, Less, y, Less, x^2]) || (x > 2 && Inequality[4, Less, y, Less, x^2])",
+    ),
+    (
+      "Reduce[x^2>y&&y>4,{y,x},Reals]",
+      "y > 4 && (x < -Sqrt[y] || x > Sqrt[y])",
+    ),
+    ("Reduce[2x+3y>6,{x,y},Reals]", "y > (6 - 2*x)/3"),
+    (
+      "Reduce[2x+3y>6&&x-y<1,{x,y},Reals]",
+      "(x <= 9/5 && y > (6 - 2*x)/3) || (x > 9/5 && y > -1 + x)",
+    ),
+    ("Reduce[x+y<z,{x,y,z},Reals]", "z > x + y"),
+    ("Reduce[x<2y,{x,y},Reals]", "y > x/2"),
+    (
+      "Reduce[x^2+y^2<2y,{x,y},Reals]",
+      "Inequality[-1, Less, x, Less, 1] && Inequality[1 - Sqrt[1 - x^2], Less, y, Less, 1 + Sqrt[1 - x^2]]",
+    ),
+    (
+      "Reduce[x>1||a^2<4,x]",
+      "x > 1 || Inequality[-2, Less, a, Less, 2]",
+    ),
+    ("Reduce[x>1||y>2,{x,y},Reals]", "(x <= 1 && y > 2) || x > 1"),
+    (
+      "Reduce[x^2<a,x]",
+      "a > 0 && Inequality[-Sqrt[a], Less, x, Less, Sqrt[a]]",
+    ),
+    (
+      "Reduce[a x>1,x]",
+      "(a < 0 && x < a^(-1)) || (a > 0 && x > a^(-1))",
+    ),
+    (
+      "Reduce[x^2+y^2>=1&&z<0,{x,y,z},Reals]",
+      "(x < -1 || (Inequality[-1, LessEqual, x, LessEqual, 1] && (y <= -Sqrt[1 - x^2] || y >= Sqrt[1 - x^2])) || x > 1) && z < 0",
+    ),
+    (
+      "Reduce[x y>0,{x,y}]",
+      "(x < 0 && y < 0) || (x > 0 && y > 0)",
+    ),
+  ]);
+}
+
+#[test]
+fn messages_for_polynomial_inequalities() {
+  check_messages(&[]);
+}

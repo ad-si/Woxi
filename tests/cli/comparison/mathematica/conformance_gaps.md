@@ -12673,15 +12673,20 @@ sorts the distinct roots.
 `FindInstance[x < -1000, x]` is `{{x -> -1075}}` in wolframscript (an
 internal heuristic); Woxi gives the nearest integers `1001` and `-1001`.
 
-## `CylindricalDecomposition` cell boundaries (unverified against wolframscript)
+## `CylindricalDecomposition` and `Reduce` of polynomial inequalities
 
-Linear formulas are decomposed exactly, but where two bounds of a variable
-tie (`y > x && y > -x` at `x == 0`) the tie goes to the cell of the bound
-listed later (`(x < 0 && y > -x) || (x >= 0 && y > x)`), and cells from
-different disjuncts are merged only when they are adjacent pieces of the
-same cell. Wolfram may attach the boundary to the other side, split it
-into a cell of its own, or merge cells differently. Nonlinear formulas go
-through `Reduce` over the reals and stay unevaluated where it does.
+Polynomial inequalities in two to four real variables are decomposed when
+every later variable enters with degree one or two or as `a y^n + b` with an
+even `n`. A boundary point goes to the cell on its left whose description
+covers it, else to the one on its right, and inward when the formula holds
+the first variable only in even powers. wolframscript keeps some points
+apart where different borders cross (`Reduce[x^2 + 4 y^2 <= 4 && y > x,
+{x, y}, Reals]` at `x == -2/Sqrt[5]`, `Reduce[(x^2 + y^2 - 1) (x - y) < 0,
+{x, y}, Reals]`), and splits `x^2 + y^2 + z^2 >= 1` at `x == 0`.
+Not covered: odd roots (`y^3 < x`, a `Root`), radicals, `Min` and `Max`, two
+or more parameters (`Reduce[x^2 + b x + c > 0, x, Reals]`), equations without
+an inequality (`y^2 == x^3 - x` lacks the conditions on `x`), and the product
+form of `x != 0 && y != 0`.
 
 ## `NDSolve` accuracy and step control
 
@@ -16125,4 +16130,3 @@ write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
   wolframscript's order 2 has the wrong sign, Woxi gives the leading term.
 - `NumberExpand` of a real is implemented for base 10 at machine precision;
   for `0.0012` wolframscript shows rounding artifacts (`9/100000, …`).
-- `Reduce[x^2 + y^2 < 1 && x > y, {x, y}, Reals]` stays unevaluated.
