@@ -42,6 +42,11 @@ fn rescale_relative_point_sizes(primitives: &mut [Primitive], factor: f64) {
   }
 }
 
+/// How far a drawing reaches past an explicit plot range by default: half
+/// the width of a default stroke, so a line along the range's edge shows
+/// whole.
+const EDGE_BLEED: f64 = 0.5;
+
 /// Half of the one-pixel minimum diameter of a drawn point.
 pub(crate) const MIN_POINT_RADIUS: f64 = 0.5;
 
@@ -24458,8 +24463,15 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           (left, right.max(1.0), bottom.max(1.0), top)
         },
       ),
+      // Content on the edge of an explicit range is common (such a range has
+      // no padding), so there the point is split evenly: a line along any
+      // edge keeps its whole width inside the picture.
       None if !frame && !axes.0 && !axes.1 && pad.title == 0.0 => {
-        (0.0, 1.0, 1.0, 0.0)
+        if clip_x.is_some() || clip_y.is_some() {
+          (EDGE_BLEED, EDGE_BLEED, EDGE_BLEED, EDGE_BLEED)
+        } else {
+          (0.0, 1.0, 1.0, 0.0)
+        }
       }
       None => (pad.left, pad.right, pad.bottom, pad.above()),
     };
@@ -24688,12 +24700,37 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     format!("plotClip_{svg_w:.0}x{svg_h:.0}")
   };
+  // A line along the edge of an explicit range shows at its whole width,
+  // so the clip leaves room for the outer half of a default stroke unless
+  // `PlotRangeClipping -> True` asks for the exact range. (A frame or axes
+  // have margins of their own to spill into.)
+  let bare = !frame && !axes.0 && !axes.1;
+  let bleed = |explicit: bool| {
+    if explicit && bare && !clipping_requested {
+      EDGE_BLEED
+    } else {
+      0.0
+    }
+  };
+  let (bleed_x, bleed_y) = (bleed(clip_x.is_some()), bleed(clip_y.is_some()));
+  let clip_id = if bleed_x > 0.0 || bleed_y > 0.0 {
+    let sides = match (bleed_x > 0.0, bleed_y > 0.0) {
+      (true, true) => "xy",
+      (true, false) => "x",
+      _ => "y",
+    };
+    clip_id.replacen("plotClip_", &format!("plotClip_edge_{sides}_"), 1)
+  } else {
+    clip_id
+  };
   svg.push_str("<defs>\n");
-  if narrowed {
+  if narrowed || bleed_x > 0.0 || bleed_y > 0.0 {
     svg.push_str(&format!(
-      "<clipPath id=\"{clip_id}\"><rect x=\"{clip_x0:.2}\" y=\"{clip_y0:.2}\" width=\"{:.2}\" height=\"{:.2}\"/></clipPath>\n",
-      clip_x1 - clip_x0,
-      clip_y1 - clip_y0
+      "<clipPath id=\"{clip_id}\"><rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\"/></clipPath>\n",
+      clip_x0 - bleed_x,
+      clip_y0 - bleed_y,
+      clip_x1 - clip_x0 + 2.0 * bleed_x,
+      clip_y1 - clip_y0 + 2.0 * bleed_y
     ));
   } else {
     svg.push_str(&format!(

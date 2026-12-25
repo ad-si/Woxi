@@ -10259,11 +10259,12 @@ mod graphics {
         svg.contains("clip-path"),
         "the primitives must be clipped to the drawing area: {svg}"
       );
-      // No frame/axes means the drawing area is the whole canvas but the
-      // point a bare picture keeps on its right and bottom.
+      // No frame/axes means the drawing area is the whole canvas but half
+      // a point on each side, which the outer half of a line along the edge
+      // of the range may use.
       assert!(
         svg.contains(
-          "<rect x=\"0\" y=\"0\" width=\"359.00\" height=\"359.00\"/>"
+          "<rect x=\"-0.50\" y=\"-0.50\" width=\"360.00\" height=\"360.00\"/>"
         ),
         "the clip rect must match the drawing area: {svg}"
       );
@@ -84213,10 +84214,13 @@ fn explicit_plot_range_clips_content_in_widened_drawing_area() {
   };
   let clip_rect =
     "<rect x=\"66.61\" y=\"0.00\" width=\"415.79\" height=\"395.00\"/>";
+  // The default leaves room for the outer half of a line on the edge.
+  let bled_rect =
+    "<rect x=\"66.11\" y=\"-0.50\" width=\"416.79\" height=\"396.00\"/>";
   let svg = export_svg(&code(""));
-  assert!(svg.contains(clip_rect), "{svg}");
+  assert!(svg.contains(bled_rect), "{svg}");
   assert!(svg.contains("clip-path=\"url("), "{svg}");
-  // `PlotRangeClipping -> True` keeps the same bound.
+  // `PlotRangeClipping -> True` cuts exactly at the range.
   let clipped = export_svg(&code(", PlotRangeClipping -> True"));
   assert!(clipped.contains(clip_rect), "{clipped}");
   // `PlotRangeClipping -> False` lets the content run to the image edge.
@@ -84226,6 +84230,35 @@ fn explicit_plot_range_clips_content_in_widened_drawing_area() {
   let auto = export_svg("Graphics[{Rectangle[{-12, 0}, {12, 1}]}]");
   assert!(auto.contains("<clipPath id=\"plotClip_"), "{auto}");
   assert!(auto.contains("<rect x=\"0\" y=\"0\" width="), "{auto}");
+}
+
+#[test]
+fn line_on_the_edge_of_an_explicit_plot_range_keeps_its_width() {
+  // Regression: a line along the edge of a bare picture's explicit range
+  // was cut to half its width, by the clip and by the picture's own edge.
+  let code = |options: &str| {
+    format!(
+      "Graphics[Line[{{{{0, 0}}, {{0, 4}}, {{3, 4}}, {{3, 0}}, {{0, 0}}}}], \
+       PlotRange -> {{{{0, 3}}, {{0, 4}}}}{options}]"
+    )
+  };
+  // `ImageSize -> {301, 401}` leaves a drawing area of exactly 300 x 400.
+  for options in ["", ", ImageSize -> 200", ", ImageSize -> {301, 401}"] {
+    let svg = export_svg(&code(options));
+    // The area starts half a point inside the picture …
+    assert!(svg.contains("translate(0.50,0.50)"), "{svg}");
+    // … and the clip reaches that half point past it on every side.
+    let clip = &svg[svg.find("<clipPath id=\"plotClip_").expect("clip")..];
+    assert!(clip.contains("<rect x=\"-0.50\" y=\"-0.50\""), "{svg}");
+  }
+  // The same in a `Pane`, which places the picture at its corner.
+  let pane = export_svg(&format!("Pane[{}, {{500, 400}}]", code("")));
+  assert!(pane.contains("translate(0.50,0.50)"), "{pane}");
+  assert!(pane.contains("<rect x=\"-0.50\" y=\"-"), "{pane}");
+  // An axis with an automatic range is not widened.
+  let partly =
+    export_svg("Graphics[Line[{{0, 0}, {3, 4}}], PlotRange -> {{0, 3}, All}]");
+  assert!(partly.contains("<rect x=\"-0.50\" y=\"0.00\""), "{partly}");
 }
 
 #[test]
@@ -84240,7 +84273,7 @@ fn explicit_plot_range_clips_lattice_in_wide_image_on_both_sides() {
   );
   // 24.9 px per unit: the range spans the middle 199.2 px of the image.
   assert!(
-    svg.contains("<rect x=\"149.90\" y=\"0.00\" width=\"199.20\""),
+    svg.contains("<rect x=\"149.40\" y=\"-0.50\" width=\"200.20\""),
     "{svg}"
   );
   assert!(svg.contains("clip-path=\"url("), "{svg}");
