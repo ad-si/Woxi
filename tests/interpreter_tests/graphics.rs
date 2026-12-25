@@ -31622,6 +31622,34 @@ mod plot3d {
       assert!((areas[0] - areas[1]).abs() < 0.01 * areas[0], "{areas:?}");
     }
 
+    // The per-series fills of a list line plot survive in its primitives,
+    // so `Part` and `Show` with other graphics still draw them.
+    #[test]
+    fn list_line_plot_filling_rules_kept_in_primitives() {
+      assert_eq!(
+        interpret(
+          "First /@ Split[Head /@ Cases[ListLinePlot[{{1, 2, 3}, {2, 3, 4}, \
+           {0, 1, 2}}, Filling -> {2 -> {3}}][[1]], _Polygon | _Line, Infinity]]"
+        )
+        .unwrap(),
+        "{Polygon, Line}"
+      );
+      assert_eq!(
+        interpret(
+          "Count[Show[ListLinePlot[{{{0, 0}, {1, 1}}, {{0, 1}, {1, 2}}}, \
+           Filling -> {1 -> Axis}], Graphics[Point[{0, 0}]]], _Polygon, \
+           Infinity]"
+        )
+        .unwrap(),
+        "1"
+      );
+      let svg = export_svg(
+        "Show[ListLinePlot[{{1, 2, 3}, {2, 3, 4}, {0, 1, 2}}, \
+         Filling -> {2 -> {3}}], Graphics[Point[{1, 1}]]]",
+      );
+      assert_eq!(svg.matches("<polygon").count(), 1, "{svg}");
+    }
+
     #[test]
     fn plot_filling_between_curves() {
       insta::assert_snapshot!(export_svg(
