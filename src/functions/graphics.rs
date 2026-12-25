@@ -66731,6 +66731,9 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   // branch-governed variable, in declaration order (`None` for a variant
   // whose choices are not a plain domain; see `variant_dynamic_values`).
   let mut variant_values: Vec<(String, Vec<Option<String>>)> = Vec::new();
+  // The caption code of every variant of a pane- or branch-governed
+  // variable, in declaration order (see `variant_dynamic_labels`).
+  let mut variant_labels: Vec<(String, Vec<Option<String>>)> = Vec::new();
   for spec in &arg_items {
     if let Expr::Rule {
       pattern,
@@ -67366,6 +67369,13 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           match variant_values.iter_mut().find(|(n, _)| n == name) {
             Some((_, all)) => all.push(domain),
             None => variant_values.push((name.clone(), vec![domain])),
+          }
+        }
+        if pane_governed_names.contains(c.name()) && !c.name().is_empty() {
+          let label = variant_caption_code(&spec);
+          match variant_labels.iter_mut().find(|(n, _)| n == c.name()) {
+            Some((_, all)) => all.push(label),
+            None => variant_labels.push((c.name().to_string(), vec![label])),
           }
         }
         if pane_governed_names.contains(c.name())
@@ -68143,8 +68153,23 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   // offering other side counts per symmetry mode) follows the choices of
   // whichever variant is on screen. Choices the spec already made dynamic
   // win.
-  if !variant_bounds.is_empty() || !variant_values.is_empty() {
+  if !variant_bounds.is_empty()
+    || !variant_values.is_empty()
+    || !variant_labels.is_empty()
+  {
     let conditions = branch_variant_conditions(&spliced_specs, &place_map);
+    // The caption follows the variant on screen too ("sum of distances" in
+    // one mode, "difference of distances" in another).
+    for (name, labels) in &variant_labels {
+      if dynamic_labels.iter().any(|(n, _)| n == name) {
+        continue;
+      }
+      if let Some((_, conds)) = conditions.iter().find(|(n, _)| n == name)
+        && let Some(code) = variant_dynamic_values(labels, conds)
+      {
+        dynamic_labels.push((name.clone(), code));
+      }
+    }
     for (name, bounds) in &variant_bounds {
       if dynamic_bounds.iter().any(|(n, ..)| n == name) {
         continue;
@@ -68164,6 +68189,28 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       {
         dynamic_values.push((name.clone(), code));
       }
+    }
+  }
+
+  // `If[mode == 2, d = 2.5; Control[…], d = 1; Control[…]]` in a control
+  // layout runs the assignments of the branch it shows each time the
+  // layout is drawn again, i.e. whenever a variable its conditions read
+  // changes: switching the mode resets `d` to the new branch's value.
+  for (conds, code) in layout_branch_resets(&spliced_specs) {
+    let mut triggers: Vec<String> = Vec::new();
+    for c in &controls {
+      let name = c.name().to_string();
+      if !name.is_empty()
+        && !triggers.contains(&name)
+        && conds
+          .iter()
+          .any(|cond| expr_references_any(cond, std::slice::from_ref(&name)))
+      {
+        triggers.push(name);
+      }
+    }
+    for name in triggers {
+      tracking.push((name, code.clone()));
     }
   }
 
@@ -73997,6 +74044,135 @@ fn pane_or_tab_governed_names(
   let mut out = std::collections::HashSet::new();
   for a in args {
     walk(a, place_map, &mut out);
+  }
+  out
+}
+
+/// The caption code of a control variant (`{{d, 1, "difference"}, 0.7,
+/// 1.16}` gives `"difference"`), for `variant_dynamic_labels`. A variant
+/// without a caption is named by its variable, as Wolfram labels it.
+fn variant_caption_code(spec: &Expr) -> Option<String> {
+  let Expr::List(items) = spec else { return None };
+  match items.first()? {
+    Expr::List(head) => match head.get(2) {
+      Some(label) => Some(crate::syntax::expr_to_source_form(label)),
+      None => control_spec_variable(spec)
+        .map(|v| crate::syntax::expr_to_source_form(&Expr::String(v))),
+    },
+    Expr::Identifier(v) => {
+      Some(crate::syntax::expr_to_source_form(&Expr::String(v.clone())))
+    }
+    _ => None,
+  }
+}
+
+/// The side effects of a control layout's `If` tree whose branches assign
+/// variables next to the controls they show (`If[mode == 1, Control[…],
+/// If[mode == 2, d = 2.5; Control[…], d = 1; Control[…]]]`), as
+/// `(conditions, function code)`: the function runs the taken branch's
+/// assignments (`If[mode == 1, Null, If[mode == 2, d = 2.5, d = 1]] &`).
+/// Wolfram runs them whenever it redraws the layout, which happens when a
+/// variable the conditions read changes. Layouts whose branches assign
+/// nothing contribute nothing.
+fn layout_branch_resets(specs: &[Expr]) -> Vec<(Vec<Expr>, String)> {
+  /// The assignments of one branch, `None` when it makes none.
+  fn branch_effect(branch: &Expr) -> Option<Expr> {
+    match branch {
+      Expr::FunctionCall { name, .. } if name == "If" => if_effect(branch),
+      Expr::CompoundExpr(items) => {
+        let kept: Vec<Expr> = items
+          .iter()
+          .filter_map(|it| {
+            if expr_contains_call(it, &["Control"]) {
+              branch_effect(it)
+            } else if matches!(it, Expr::Identifier(s) if s == "Null") {
+              None
+            } else {
+              Some(it.clone())
+            }
+          })
+          .collect();
+        match kept.len() {
+          0 => None,
+          1 => kept.into_iter().next(),
+          _ => Some(Expr::CompoundExpr(kept)),
+        }
+      }
+      _ => None,
+    }
+  }
+  /// An `If` choosing between controls, reduced to its branches'
+  /// assignments.
+  fn if_effect(e: &Expr) -> Option<Expr> {
+    let Expr::FunctionCall { name, args } = e else {
+      return None;
+    };
+    if name != "If"
+      || !(2..=3).contains(&args.len())
+      || !expr_contains_call(e, &["Control"])
+    {
+      return None;
+    }
+    let effects: Vec<Option<Expr>> =
+      args[1..].iter().map(branch_effect).collect();
+    if effects.iter().all(Option::is_none) {
+      return None;
+    }
+    let mut out = vec![args[0].clone()];
+    out.extend(
+      effects
+        .into_iter()
+        .map(|e| e.unwrap_or_else(|| Expr::Identifier("Null".to_string()))),
+    );
+    Some(call("If", out))
+  }
+  /// Every condition of an `If` tree, nested branches included.
+  fn conditions<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+    match e {
+      Expr::FunctionCall { name, args } if name == "If" && !args.is_empty() => {
+        out.push(&args[0]);
+        for a in &args[1..] {
+          conditions(a, out);
+        }
+      }
+      Expr::CompoundExpr(items) => {
+        for it in items {
+          conditions(it, out);
+        }
+      }
+      _ => {}
+    }
+  }
+  fn walk(e: &Expr, out: &mut Vec<(Vec<Expr>, String)>) {
+    if let Some(effect) = if_effect(e) {
+      let mut conds = Vec::new();
+      conditions(&effect, &mut conds);
+      let conds = conds.into_iter().cloned().collect();
+      let code = format!("({}) &", crate::syntax::expr_to_source_form(&effect));
+      out.push((conds, code));
+      return;
+    }
+    match e {
+      Expr::FunctionCall { args, .. } => {
+        for a in args {
+          walk(a, out);
+        }
+      }
+      Expr::List(items) => {
+        for it in items {
+          walk(it, out);
+        }
+      }
+      Expr::PrefixApply { func, arg } => {
+        walk(func, out);
+        walk(arg, out);
+      }
+      _ => {}
+    }
+  }
+  let mut out = Vec::new();
+  for spec in specs {
+    walk(spec, &mut out);
   }
   out
 }

@@ -71828,6 +71828,47 @@ mod manipulate {
     assert!(spec.tracking.iter().all(|(n, _)| n != "step"));
   }
 
+  /// A control layout `If` whose branches assign a variable next to the
+  /// control they show (`If[m == 2, r = 2; Control[…], r = 7; Control[…]]`)
+  /// runs the shown branch's assignments when the variable its conditions
+  /// read changes, and the merged row's caption follows the branch.
+  #[test]
+  fn layout_branch_assignments_track_the_condition_variable() {
+    use woxi::functions::graphics::apply_manipulate_button_action;
+    let expr = interpret_to_expr(
+      "Manipulate[r, \
+       Dynamic@Column[{Control[{{m, 1, \"\"}, {1, 2, 3}}], \
+         If[m == 1, Control[{{s, 1, \"first\"}, 0, 2}], \
+           If[m == 2, r = 2; Control[{{r, 5, \"low\"}, 1, 3}], \
+             r = 7; Control[{{r, 5, \"high\"}, 6, 9}]]]}]]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed manipulate");
+    let (_, code) = spec
+      .tracking
+      .iter()
+      .find(|(n, _)| n == "m")
+      .expect("the mode switch runs the branch assignments");
+    assert!(spec.tracking.iter().all(|(n, _)| n != "r" && n != "s"));
+    let run = |mode: &str| {
+      let bindings = vec![
+        ("m".to_string(), mode.to_string()),
+        ("r".to_string(), "5".to_string()),
+        ("s".to_string(), "1".to_string()),
+      ];
+      apply_manipulate_button_action(&bindings, &format!("({code})[{mode}]"))
+    };
+    assert!(run("1").iter().all(|(n, v)| n != "r" || v == "5"));
+    assert!(run("2").contains(&("r".to_string(), "2".to_string())));
+    assert!(run("3").contains(&("r".to_string(), "7".to_string())));
+    let (_, label) = spec
+      .dynamic_labels
+      .iter()
+      .find(|(n, _)| n == "r")
+      .expect("the caption follows the branch");
+    assert!(label.contains("\"low\"") && label.contains("\"high\""));
+  }
+
   /// A custom builder's `Dynamic[v, setter]` runs as the control's tracking
   /// function: `{start, during, end}` keeps the non-`Automatic` entries, a
   /// lone function is taken as is, and a plain `Dynamic[v]` adds none.
