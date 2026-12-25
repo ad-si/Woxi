@@ -2474,6 +2474,96 @@ mod column_item_style_and_size {
     }
   }
 
+  /// The picture `code` shows as a notebook result.
+  fn shown_svg(code: &str) -> String {
+    clear_state();
+    interpret_with_stdout(code).unwrap().graphics.expect(code)
+  }
+
+  /// A label with a slanted Greek letter or an inline subscript is still one
+  /// line of text: its table column is sized by the glyphs it draws, not by
+  /// the fixed advance of output text, which left a wide blank before the
+  /// next column.
+  #[test]
+  fn text_table_measures_labels_with_inline_spans_by_their_glyphs() {
+    let width = |label: &str| {
+      svg_dims(&shown_svg(&format!(
+        "Text[Grid[{{{{\"{label}\", 7}}}}, Alignment -> Left]]"
+      )))
+      .0
+    };
+    let plain = width("inclination of the lower ramp f = ");
+    let greek = width("inclination of the lower ramp \\[Phi] = ");
+    assert!((greek - plain).abs() < 10.0, "{greek} vs {plain}");
+    let plain = width("thickness of the upper plate w = ");
+    let script = width(
+      "thickness of the upper plate \\!\\(\\*SubscriptBox[\\(w\\), \\(2\\)]\\) = ",
+    );
+    assert!(
+      script > plain && script - plain < 14.0,
+      "{script} vs {plain}"
+    );
+  }
+
+  /// A `Row` of text and typeset matrices under `Text` stays on one line in a
+  /// `Pane` it fits: the matrices are measured in the text face they are
+  /// drawn in, not in the wider output face.
+  #[test]
+  fn sized_pane_keeps_a_fitting_row_of_matrices_on_one_line() {
+    let row = "Text[Column[{Row[{\"rotation \", Style[\"Q\", Italic], \" = \", \
+       TraditionalForm[{{Subscript[a, 1]^2, b Subscript[a, 2]}, \
+       {b Subscript[a, 2], Subscript[a, 3]^2}}], \" = \", \
+       MatrixForm[{{2.5, 0.25}, {0.25, 4.5}}]}]}]]";
+    let (w, h) = svg_dims(&shown_svg(row));
+    // The size of the row, and whether it is set at the full 14 pt, in a pane
+    // `width` wide.
+    let laid_out = |width: f64| {
+      let svg = shown_svg(&format!(
+        "Pane[Column[{{\"note\", {row}}}], {{{width}, 300}}]"
+      ));
+      let at = svg.find("y=\"22.0\"").expect("the row below the note");
+      let full_size = svg[at..].contains("font-size=\"14\"");
+      (svg_dims(&svg[at..]), full_size)
+    };
+    assert_eq!(laid_out(w + 300.0), ((w, h), true));
+    assert_eq!(laid_out(w + 8.0), ((w, h), true));
+    // The embedded face runs a little wider than the front end's, so a row
+    // slightly too wide is set smaller on its one line.
+    for narrower in [4.0, 15.0, 24.0] {
+      let ((row_w, row_h), full_size) = laid_out(w - narrower);
+      assert!(row_w <= w - narrower, "{row_w} in {}", w - narrower);
+      assert!(row_h <= h, "{row_h} vs {h}");
+      assert!(!full_size);
+    }
+    // A pane far too narrow for the row still breaks it.
+    let ((_, broken_h), full_size) = laid_out(w - 80.0);
+    assert!(broken_h > h && full_size, "{broken_h} vs {h}");
+  }
+
+  /// Text laid out as a table, or around a typeset matrix, carries its own
+  /// leading like a line of text: a column adds no gap around it. Two
+  /// pictures keep the default gap.
+  #[test]
+  fn text_layouts_stack_without_the_picture_gap() {
+    let height = |code: &str| svg_dims(&shown_svg(code)).1;
+    let table = "Grid[{{\"mass\", 3}, {\"speed\", 5}}, Alignment -> Left]";
+    let matrix = "Row[{\"M = \", MatrixForm[{{1, 2}, {3, 4}}]}]";
+    let disk = "Graphics[Disk[], ImageSize -> {120, 90}]";
+    let stacked = |a: &str, b: &str| {
+      height(&format!("Column[{{Text[{a}], Text[{b}]}}, Left]"))
+        - height(&format!("Column[{{Text[{a}]}}, Left]"))
+        - height(&format!("Column[{{Text[{b}]}}, Left]"))
+    };
+    assert!(stacked(table, matrix).abs() <= 1.0);
+    assert!(stacked(matrix, matrix).abs() <= 1.0);
+    let captioned = |caption: &str| {
+      height(&format!("Column[{{{disk}, {caption}}}]"))
+        - height(&format!("Column[{{{caption}}}]"))
+    };
+    assert!((captioned(&format!("Text[{matrix}]")) - 90.0).abs() <= 1.0);
+    assert!((captioned(disk) - 96.0).abs() <= 1.0);
+  }
+
   /// Stacked framed boxes are set apart like stacked pictures, whether or
   /// not the `Column` has an alignment argument.
   #[test]
