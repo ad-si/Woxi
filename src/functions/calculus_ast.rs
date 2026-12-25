@@ -11814,6 +11814,33 @@ fn is_exponential(expr: &Expr) -> bool {
   } if matches!(left.as_ref(), Expr::Constant(c) if c == "E"))
 }
 
+/// Whether `expr` holds a power of `E` whose exponent depends on `var`.
+fn contains_exponential_in(expr: &Expr, var: &str) -> bool {
+  let exponential_base =
+    |base: &Expr| matches!(base, Expr::Constant(c) if c == "E");
+  match expr {
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if exponential_base(left) && !is_constant_wrt(right, var) => true,
+    Expr::FunctionCall { name, args }
+      if (name == "Power"
+        && args.len() == 2
+        && exponential_base(&args[0])
+        && !is_constant_wrt(&args[1], var))
+        || (name == "Exp"
+          && args.len() == 1
+          && !is_constant_wrt(&args[0], var)) =>
+    {
+      true
+    }
+    _ => crate::syntax::expr_children(expr)
+      .iter()
+      .any(|c| contains_exponential_in(c, var)),
+  }
+}
+
 /// Compare two expressions by their string representation.
 pub(crate) fn expr_str_eq(a: &Expr, b: &Expr) -> bool {
   expr_to_string(a) == expr_to_string(b)
@@ -12692,6 +12719,18 @@ fn try_integration_by_parts(factors: &[&Expr], var: &str) -> Option<Expr> {
     .filter(|(i, _)| *i != best_u_idx)
     .map(|(_, f)| *f)
     .collect();
+
+  // With `dv = E^(a x)`, a `u` that itself holds an exponential in `x`
+  // (`t/(1 + E^t)`, say) never differentiates away: every round brings the
+  // exponential back with more terms, so the recursion runs to its depth
+  // limit and fails.
+  if let [dv] = dv_factors.as_slice()
+    && is_exponential(dv)
+    && !is_constant_wrt(dv, var)
+    && contains_exponential_in(u, var)
+  {
+    return None;
+  }
 
   // Special case: polynomial × constant-base exponential (including E base)
   // Use closed-form formula: ∫ P(x)*a^(cx) dx = a^(cx) * Σ (-1)^k P^(k)(x) / (c*Log[a])^(k+1)
@@ -14013,7 +14052,60 @@ fn try_integrate_rational_times_sqrt_quadratic(
   eval(plus(terms)).or(Some(result))
 }
 
+std::thread_local! {
+  /// The integrands that found no primitive during the current top-level
+  /// integration, keyed by their text and variable, with the smallest
+  /// integration-by-parts depth they failed at. `None` while no
+  /// integration is running.
+  static FAILED_PRIMITIVES: std::cell::RefCell<
+    Option<std::collections::HashMap<(String, String), u32>>,
+  > = const { std::cell::RefCell::new(None) };
+}
+
+/// The primitive of `expr` with respect to `var`, or `None` if none is found.
+///
+/// Integration by parts nests several levels deep, and its branches meet
+/// the same integrands again and again. Without a memory of the ones that
+/// already failed, a hard integrand such as `x Log[x]/(1 + x^3)` costs a
+/// search exponential in the nesting depth. A failure at some depth also
+/// holds at any deeper one, which has less depth left to work with.
 pub(crate) fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
+  let outermost = FAILED_PRIMITIVES.with(|f| {
+    let mut f = f.borrow_mut();
+    let outermost = f.is_none();
+    if outermost {
+      *f = Some(std::collections::HashMap::new());
+    }
+    outermost
+  });
+  let key = (crate::syntax::expr_to_input_form(expr), var.to_string());
+  let depth = IBP_DEPTH.with(std::cell::Cell::get);
+  let failed_before = FAILED_PRIMITIVES.with(|f| {
+    f.borrow()
+      .as_ref()
+      .and_then(|m| m.get(&key))
+      .is_some_and(|&d| d <= depth)
+  });
+  let result = if failed_before {
+    None
+  } else {
+    integrate_uncached(expr, var)
+  };
+  if result.is_none() && !failed_before {
+    FAILED_PRIMITIVES.with(|f| {
+      if let Some(m) = f.borrow_mut().as_mut() {
+        let entry = m.entry(key).or_insert(depth);
+        *entry = (*entry).min(depth);
+      }
+    });
+  }
+  if outermost {
+    FAILED_PRIMITIVES.with(|f| *f.borrow_mut() = None);
+  }
+  result
+}
+
+fn integrate_uncached(expr: &Expr, var: &str) -> Option<Expr> {
   use crate::functions::integrate_kernels::{
     exponential_primitive, incomplete_gamma_primitive,
     is_exponential_times_wave,
