@@ -7555,7 +7555,10 @@ fn stored_output_editor(cell: &Cell) -> Option<CellEditor> {
 /// themes.
 fn plain_text_svg(text: &str) -> String {
   let lines: Vec<&str> = text.lines().collect();
-  let char_w = 8.4_f64;
+  let font_size = 14.0_f64;
+  // The advance of the face `monospace` is drawn in: a narrower guess cuts
+  // the end of a long line off at the card's edge.
+  let char_w = font_size * woxi::functions::graphics::MONO_ADVANCE;
   let line_h = 20.0_f64;
   let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64
     * char_w
@@ -7574,7 +7577,7 @@ fn plain_text_svg(text: &str) -> String {
     let y = 6.0 + i as f64 * line_h + 14.0;
     svg.push_str(&format!(
       "<text x=\"8\" y=\"{y:.0}\" font-family=\"monospace\" \
-       font-size=\"14\" fill=\"#333\">{escaped}</text>\n"
+       font-size=\"{font_size}\" fill=\"#333\">{escaped}</text>\n"
     ));
   }
   svg.push_str("</svg>");
@@ -41043,6 +41046,38 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`a$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       "Part::partw: Part 3 of {1, 2} does not exist."
     ));
     assert!(!is_deprecation_notice("obsolete::x is not a tag: here"));
+  }
+
+  /// A stored checkbox output is drawn on a card wide enough for its longest
+  /// line in the face the text is really set in, margins included.
+  #[test]
+  fn plain_text_card_holds_its_longest_line() {
+    let fontdb = pdf_fontdb();
+    for text in [
+      "[x] On",
+      "[ ] A fairly long description (with a closing remark)",
+      "[ ] Short\n[x] Several lines, of which the second one is longest\n[ ] M",
+    ] {
+      let svg = plain_text_svg(text);
+      let prepared =
+        woxi::functions::image_ast::prepare_svg_text(&svg, &fontdb);
+      let opts =
+        woxi::functions::image_ast::svg_render_options(fontdb.clone());
+      let tree = svg2pdf::usvg::Tree::from_str(&prepared, &opts).unwrap();
+      let right = tree
+        .root()
+        .children()
+        .iter()
+        .filter(|n| matches!(n, svg2pdf::usvg::Node::Text(_)))
+        .map(|n| n.abs_bounding_box().right())
+        .fold(0.0_f32, f32::max);
+      let width = tree.size().width();
+      assert!(right > 8.0, "no text drawn for {text:?}");
+      assert!(
+        right <= width - 7.0,
+        "{text:?} ends at {right} on a card {width} wide"
+      );
+    }
   }
 
   #[test]
