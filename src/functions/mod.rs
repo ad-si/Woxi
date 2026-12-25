@@ -101,6 +101,7 @@ pub(crate) mod integral_operators;
 pub mod integrate_angle_sum;
 pub mod integrate_bessel;
 pub mod integrate_bessel_angle;
+pub(crate) mod integrate_constant_base;
 pub mod integrate_exponential_integrals;
 pub mod integrate_kernels;
 pub mod integrate_poles;
