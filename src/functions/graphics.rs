@@ -13054,6 +13054,17 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     }
     other => other,
   };
+  // A label that is only a hyphen (the `-` beside an electrode, opposite a
+  // `+`) is set as an operator: Wolfram draws a minus sign as wide as the
+  // plus. A hyphen within a longer string stays as it is.
+  let minus_label;
+  let content = match content {
+    Expr::String(s) if s.trim() == "-" => {
+      minus_label = Expr::String(s.replace('-', "\u{2212}"));
+      &minus_label
+    }
+    other => other,
+  };
   // `Style[Invisible[…], dirs…]` — the wrapper inside the styling.
   let content = match peel_invisible(content) {
     Some(inner) => {
@@ -82752,8 +82763,11 @@ pub fn read_manipulate_state(names: &[String]) -> Vec<(String, String)> {
       if matches!(&value, Expr::Identifier(s) if s == name) {
         return None;
       }
-      let source = crate::freeze_graphic(name, &value)
-        .unwrap_or_else(|| crate::syntax::expr_to_source_form(&value));
+      let source = crate::freeze_graphic(name, &value).unwrap_or_else(|| {
+        let source = crate::syntax::expr_to_source_form(&value);
+        crate::remember_binding_value(&source, &value);
+        source
+      });
       Some((name.clone(), source))
     })
     .collect()

@@ -13994,6 +13994,15 @@ it is open whether the front end does the same for strings outside
 `Text`, for other graphics `Text` labels, and whether
 `SingleLetterItalics -> False` turns it off.
 
+### A lone hyphen as a graphics label is a minus sign
+
+Saved snapshots of a labeled diagram holding `Text[Style["-", 24], pt]` and
+`Text[Style["+", 24], pt]` draw the first as a minus sign exactly as wide as
+the plus, and Woxi now does so for a graphics `Text` whose whole string is
+`"-"`. Not verified against `wolframscript`: it is open whether hyphens
+inside a longer string (`"2024-09"`) and a lone `"-"` outside a graphics
+`Text` are widened too; Woxi keeps the hyphen there.
+
 ### A one-letter string subscripted in a graphics label is drawn upright
 
 A saved snapshot of `Graphics[{…, Inset[Style[Column[{Row[{Subscript["ζ",
