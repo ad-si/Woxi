@@ -6125,6 +6125,21 @@ fn default_box_form(expr: &Expr) -> Expr {
     Expr::FunctionCall { name, args } if name == "Sqrt" && args.len() == 1 => {
       call("SqrtBox", vec![expr_to_box_form(&args[0])])
     }
+    // Surd[x, n] → RadicalBox[x, n, SurdForm -> True]: the real-valued
+    // n-th root drawn as a radical with its index in the hook.
+    Expr::FunctionCall { name, args } if name == "Surd" && args.len() == 2 => {
+      call(
+        "RadicalBox",
+        vec![
+          expr_to_box_form(&args[0]),
+          expr_to_box_form(&args[1]),
+          Expr::Rule {
+            pattern: Box::new(Expr::Identifier("SurdForm".to_string())),
+            replacement: Box::new(Expr::Identifier("True".to_string())),
+          },
+        ],
+      )
+    }
     // NumberForm[Quantity[m, u], spec] → the quantity with its magnitude
     // formatted.
     Expr::FunctionCall { name, args }

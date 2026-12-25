@@ -5326,6 +5326,19 @@ mod special_function_listability {
     assert_eq!(interpret("CubeRoot[-8]").unwrap(), "-2");
   }
 
+  // A symbolic Surd is boxed as a radical with its index, marked as a surd.
+  #[test]
+  fn surd_boxes_as_radical() {
+    assert_eq!(
+      interpret("ToBoxes[Surd[x, 3]]").unwrap(),
+      "RadicalBox[x, 3, SurdForm -> True]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[CubeRoot[a + b]]").unwrap(),
+      "RadicalBox[RowBox[{a, +, b}], 3, SurdForm -> True]"
+    );
+  }
+
   // Surd of exact arguments returns the exact real n-th root (via Power),
   // not a machine-float approximation.
   #[test]

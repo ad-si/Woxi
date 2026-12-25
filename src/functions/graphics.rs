@@ -28079,7 +28079,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       }
 
       // RadicalBox: like SqrtBox but with a small index tucked into the hook.
-      "RadicalBox" if args.len() == 2 => {
+      "RadicalBox" if args.len() >= 2 => {
         let content = layout_box(&args[0], font_size);
         let index = layout_box(&args[1], font_size * 0.6);
         let index_w = index.width + font_size * 0.05;
@@ -33140,7 +33140,7 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       }
 
       // RadicalBox[expr, n] → index√content with overline
-      "RadicalBox" if args.len() == 2 => {
+      "RadicalBox" if args.len() >= 2 => {
         let content = boxes_to_svg(&args[0]);
         let index = boxes_to_svg(&args[1]);
         format!(
@@ -37179,7 +37179,7 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
         // √( + content + )
         3.0 + estimate_box_display_width(&args[0])
       }
-      "RadicalBox" if args.len() == 2 => {
+      "RadicalBox" if args.len() >= 2 => {
         estimate_box_display_width(&args[1]) * 0.7
           + 2.0
           + estimate_box_display_width(&args[0])
@@ -81696,6 +81696,8 @@ fn is_arithmetic_label(label: &Expr) -> bool {
           | "Power"
           | "Rational"
           | "Sqrt"
+          | "Surd"
+          | "CubeRoot"
           | "Divide"
           | "Subtract"
       ) && args.iter().all(operand)
@@ -90638,6 +90640,35 @@ mod manipulate_traditional_form_choice_svg_tests {
     let has_icon: Vec<bool> =
       value_label_svgs.iter().map(Option::is_some).collect();
     assert_eq!(has_icon, vec![true, true, false, false, true]);
+  }
+
+  /// A radical label other than a square root (`CubeRoot[u]`, which
+  /// evaluates to `Surd[u, 3]`, or an explicit `Surd[u, 5]`) is typeset as
+  /// a radical with its index, like `Sqrt[2]` above, rather than listed as
+  /// the InputForm `Surd[u, 3]`.
+  #[test]
+  fn surd_choice_labels_typeset_as_radicals() {
+    let ManipulateControl::Discrete {
+      value_labels,
+      value_label_svgs,
+      ..
+    } = discrete_control(
+      "Manipulate[g, {{g, 1, \"g\"}, \
+       {1 -> CubeRoot[u], 2 -> Surd[u, 5]}, \
+       ControlType -> PopupMenu}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    for (i, index) in ["3", "5"].iter().enumerate() {
+      let svg = value_label_svgs[i]
+        .as_deref()
+        .unwrap_or_else(|| panic!("label {i} must typeset: {value_labels:?}"));
+      assert!(svg.starts_with("<svg"), "{svg}");
+      assert!(!svg.contains("Surd"), "no InputForm: {svg}");
+      assert!(svg.contains("<path"), "a radical sign: {svg}");
+      assert!(svg.contains(&format!(">{index}</text>")), "index: {svg}");
+    }
   }
 
   /// `TraditionalForm[Row[{…, Invisible[pad]}]]` (padding that keeps a
