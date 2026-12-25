@@ -23807,6 +23807,20 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let free_x = free_ends(plot_range_x, half_open_range[0]);
   let free_y = free_ends(plot_range_y, half_open_range[1]);
+  // The horizontal extent of the drawing itself, without the room its
+  // labels take: Wolfram sets that room aside as image padding, so relative
+  // sizes (`Arrowheads`, `Thickness`, `PointSize`) are fractions of this
+  // extent rather than of the range widened for the labels.
+  let mut drawn_x = (bb.x_min, bb.x_max);
+  // Takes in what a drawn primitive (not a label) added to the range.
+  let extend_drawn = |drawn: &mut (f64, f64), before: &BBox, after: &BBox| {
+    if after.x_min < before.x_min {
+      drawn.0 = after.x_min;
+    }
+    if after.x_max > before.x_max {
+      drawn.1 = after.x_max;
+    }
+  };
   for _ in 0..24 {
     let kx = plot_w / bb.width();
     let ky = if explicit_height {
@@ -24012,6 +24026,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         grown.y_max = grown.y_max.max(extent.y_max + r / ky);
       }
     }
+    extend_drawn(&mut drawn_x, &bb, &grown);
     // A label laid out as its own picture (a framed one) takes its room
     // the same way, centered on its (already offset) anchor.
     for prim in &primitives {
@@ -24117,6 +24132,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       0.0
     };
+    let labeled = grown;
     for prim in &primitives {
       let Primitive::InsetGraphic {
         x,
@@ -24150,6 +24166,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
+    extend_drawn(&mut drawn_x, &labeled, &grown);
     if grown == bb {
       break;
     }
@@ -24570,6 +24587,16 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && requested_aspect > 0.0)
     .then_some(svg_h / requested_aspect)
     .filter(|&w| w < svg_w);
+  // Labels sticking out of a bare drawing took their room beside it, which
+  // leaves the drawing itself narrower still. (A frame or axes span the
+  // widened range, so there the whole of it is the drawing.)
+  let drawn_share = (drawn_x.1 - drawn_x.0) / requested_bb.width();
+  let drawing_width =
+    if !frame && !axes.0 && !axes.1 && drawn_share < 1.0 - 1e-9 {
+      Some((drawn_x.1 - drawn_x.0) * svg_w / bb.width())
+    } else {
+      drawing_width
+    };
   // A bare drawing flatter than the box is centered in the room below the
   // `PlotLabel`, which stays right above the drawing instead of at the top
   // edge of the picture.
