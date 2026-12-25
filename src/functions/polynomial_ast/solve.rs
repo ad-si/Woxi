@@ -24585,6 +24585,22 @@ fn polynomial_degree_at_most(e: &Expr, vars: &[String], max: i64) -> bool {
 
 /// The variables and starting values of `{x, x0}` specifications (each
 /// possibly in one list), with the bounds `{x, x0, xmin, xmax}` sets.
+/// `{x, y, z}`: variables only, no starting values.
+fn bare_variable_list(items: &[Expr]) -> bool {
+  items.len() >= 2
+    && items.iter().all(|i| matches!(i, Expr::Identifier(_)))
+    && items[1..].iter().all(|i| find_root_eval_number(i).is_err())
+}
+
+/// Whether some variable comes without a starting value.
+fn lacks_starting_values(var_specs: &[Expr]) -> bool {
+  var_specs.iter().any(|spec| match spec {
+    Expr::Identifier(_) => true,
+    Expr::List(items) => bare_variable_list(items),
+    _ => false,
+  })
+}
+
 fn local_search_start(
   var_specs: &[Expr],
 ) -> Option<(Vec<String>, Vec<f64>, Vec<Expr>)> {
@@ -24592,8 +24608,22 @@ fn local_search_start(
   let mut start: Vec<f64> = Vec::new();
   // `{x, x0, xmin, xmax}` also confines x to [xmin, xmax].
   let mut spec_bounds: Vec<Expr> = Vec::new();
+  // A bare variable starts at 1, as in the unconstrained search.
   let mut take_spec = |spec: &Expr| -> Option<()> {
+    if let Expr::Identifier(v) = spec {
+      vars.push(v.clone());
+      start.push(1.0);
+      return Some(());
+    }
     let Expr::List(items) = spec else { return None };
+    if bare_variable_list(items) {
+      for i in items {
+        let Expr::Identifier(v) = i else { return None };
+        vars.push(v.clone());
+        start.push(1.0);
+      }
+      return Some(());
+    }
     let (v, x0) = match items.as_slice() {
       [Expr::Identifier(v), x0] => (v, x0),
       [Expr::Identifier(v), x0, lo, hi] => {
@@ -24636,21 +24666,40 @@ fn find_minimum_local_constrained(
   maximize: bool,
   monitor: Option<(&str, &Expr)>,
 ) -> Option<Expr> {
+  // Without starting values a local search from an arbitrary point cannot
+  // be trusted where the problem has kinks or jumps, and a constant
+  // objective has no point to lead it to: the global search takes those.
+  if lacks_starting_values(var_specs)
+    && (super::nonlinear_program::has_kinks(f)
+      || constraints.iter().any(super::nonlinear_program::has_kinks)
+      || local_search_start(var_specs)
+        .is_some_and(|(vars, ..)| !vars.iter().any(|v| contains_var(f, v))))
+  {
+    return None;
+  }
   let first =
     find_minimum_interior(f, constraints, var_specs, maximize, monitor);
   let refined = || -> Option<Expr> {
     let (vars, start, spec_bounds) = local_search_start(var_specs)?;
     let all: Vec<Expr> =
       constraints.iter().chain(&spec_bounds).cloned().collect();
+    // (`Thread[xs >= 0]` gives a list of comparisons.)
+    fn flatten<'a>(c: &'a Expr, parts: &mut Vec<&'a Expr>) {
+      match c {
+        Expr::List(items) => items.iter().for_each(|i| flatten(i, parts)),
+        other => flatten_and_constraints_ref(other, parts),
+      }
+    }
     let mut parts = Vec::new();
     for c in &all {
-      flatten_and_constraints_ref(c, &mut parts);
+      flatten(c, &mut parts);
     }
     // `False` or a domain is no comparison the search could follow.
     if !parts.iter().all(|c| matches!(c, Expr::Comparison { .. })) {
       return None;
     }
-    let program = coupled_program(f, &all, &vars, maximize)?;
+    let atoms: Vec<Expr> = parts.iter().map(|c| (*c).clone()).collect();
+    let program = coupled_program(f, &atoms, &vars, maximize)?;
     let from = match &first {
       Some(Expr::List(parts)) => match &parts[1] {
         Expr::List(rules) => rules
