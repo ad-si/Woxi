@@ -48,7 +48,7 @@ fn int(n: i128) -> Expr {
 }
 
 /// A template with its placeholders filled in, evaluated.
-fn form(template: &str, parts: &[(&str, &Expr)]) -> Expr {
+pub(crate) fn form(template: &str, parts: &[(&str, &Expr)]) -> Expr {
   let mut e = crate::syntax::string_to_expr(template)
     .expect("templates of antiderivatives parse");
   for (name, value) in parts {

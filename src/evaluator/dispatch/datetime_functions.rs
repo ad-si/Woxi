@@ -628,6 +628,19 @@ pub fn dispatch_datetime_functions(
     // DateObject. A DateObject's embedded time-zone offset (its last element,
     // when a Real) shifts the calendar time back to UTC. Computed from
     // AbsoluteTime (Wolfram epoch is 2_208_988_800 s before the Unix epoch).
+    // An explicit time zone is the one the date is given in.
+    "UnixTime"
+      if args.len() == 2
+        && let Some(zone) = parse_timezone_option(&args[1]) =>
+    {
+      let local = dispatch_datetime_functions("UnixTime", &args[..1])?;
+      return Some(local.map(|t| match t {
+        Expr::Integer(n) => {
+          Expr::Integer(n - (zone * 3600.0).round() as i128)
+        }
+        _ => unevaluated("UnixTime", args),
+      }));
+    }
     "UnixTime" if args.len() == 1 => {
       const WOLFRAM_EPOCH_TO_UNIX: f64 = 2_208_988_800.0;
       // Resolve the date spec and any time-zone offset (in hours).

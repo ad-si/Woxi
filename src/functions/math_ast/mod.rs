@@ -53,6 +53,7 @@ mod polylog;
 mod quasi_random;
 mod random;
 mod statistics;
+pub mod symbolic_quantiles;
 mod triangles;
 mod trigonometric;
 mod weierstrass;

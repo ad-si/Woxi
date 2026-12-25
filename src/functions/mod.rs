@@ -107,6 +107,7 @@ pub mod integrate_switches;
 pub mod interval_ast;
 pub mod isotope_data;
 pub mod julia_set;
+pub mod knapsack;
 pub mod knot_data;
 pub mod laplace_rules;
 pub mod lattice_data;

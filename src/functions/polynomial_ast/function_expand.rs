@@ -787,6 +787,15 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
     // the mathematically equal factored one. Rubi's exponential rules lean
     // on this: `Int[x E^x, x]` comes back as `Simplify[FunctionExpand[
     // Gamma[2, -x]]]`, which is `E^x (x - 1)` only once the Gamma is gone.
+    // (At half-integers wolframscript writes error functions instead.)
+    "GammaRegularized"
+      if args.len() == 2 && half_integer_numerator(&args[0]).is_none() =>
+    {
+      Some(div2(
+        call("Gamma", args.to_vec()),
+        call1("Gamma", args[0].clone()),
+      ))
+    }
     "Gamma" if args.len() == 2 => {
       let Expr::Integer(n) = &args[0] else {
         // A half-integer order is the complementary error function rather

@@ -16096,3 +16096,27 @@ Power series agree numerically but differ in form: `(1 - x)^(-1 - k)` for
 `-(1/((1 - x)^k*(-1 + x)))`, `E^Cos[x]*Cos[Sin[x]]` where wolframscript may
 write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
 `EllipticK[1/2]`, which wolframscript turns into gamma functions.
+
+## Optimization, units and probabilities
+
+- `KnapsackSolve` has several best answers when payoffs per cost agree;
+  `KnapsackSolve[{4, 6}, 7]` is `{0, 1}` in wolframscript (Woxi `{1, 0}`), and
+  `KnapsackSolve[{{2, 2}, {3, 3}}, 6]` is `{0, 2}` (Woxi `{3, 0}`). The same
+  holds for `FindVertexCover[WheelGraph[5]]` and for
+  `LinearOptimization[x + y, {1 <= x <= 3, x + y == 4}, {x, y}]`.
+- `LinearOptimization` does not support vector inequalities, irrational data
+  (`x >= Pi`) and the property `"DualMaximizer"`; wolframscript reads `y != 2`
+  as an equation.
+- `UnitSimplify` gives square meters for products of imperial lengths, where
+  wolframscript picks square centimeters or hectares, and newtons and pascals
+  where it picks ponds and decibars; `5 Amperes Hours` is `18 Kilocoulombs`.
+- `BooleanFunction[110, {a, b, c}]` is another minimal disjunction.
+- `Quantile` at a symbolic probability is missing for `FRatioDistribution`,
+  `TriangularDistribution` and discrete distributions.
+- `Probability[a < x < b, x \[Distributed] NormalDistribution[0, 1]]` is a
+  `Piecewise` over `a < b`; chi-square, Student t and Maxwell tails stay in
+  regularized functions or in another form.
+- `LineGraph[PathGraph[Range[4]]]` writes its edges as `2 <-> 1`, and
+  `ConnectedComponents` lists the vertices of a component as they are found
+  (`{{2, 1}, {4, 3}}`); Woxi keeps the order of the vertex list.
+- `AsymptoticSolve` and `AsymptoticIntegrate` cover few cases.

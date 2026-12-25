@@ -4251,8 +4251,89 @@ pub fn probability_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(result);
   }
+  if let Expr::FunctionCall { name, .. } = dist
+    && matches!(
+      name.as_str(),
+      "NormalDistribution" | "LogNormalDistribution"
+    )
+    && let Expr::Comparison { operands, .. } = event
+  {
+    let absolute = operands
+      .iter()
+      .any(|o| crate::functions::dsolve_tools::mentions_head(o, "Abs"));
+    if absolute
+      || operands
+        .iter()
+        .any(|o| matches!(o, Expr::Identifier(v) if v == var_name))
+    {
+      return normal_probability(&result, absolute);
+    }
+  }
   // Apply Together to normalize fractions (e.g. 1 - E^(-2) → (-1 + E^2)/E^2)
   eval(&call1("Together", result))
+}
+
+/// A probability under a normal distribution in the functions
+/// wolframscript writes it in: `Erf` of positive numbers, and `Erfc` for
+/// symbolic bounds and for bounds on `Abs[x]`.
+fn normal_probability(
+  value: &Expr,
+  bounds_absolute: bool,
+) -> Result<Expr, InterpreterError> {
+  fn numbers(e: &Expr) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Erfc"
+      && args.len() == 1
+      && let Some(z) = crate::functions::math_ast::try_eval_to_f64(&args[0])
+      && !matches!(args[0], Expr::Real(_))
+    {
+      return if z < 0.0 {
+        let opposite = times2(int(-1), args[0].clone());
+        plus2(int(1), call1("Erf", opposite))
+      } else {
+        minus2(int(1), call1("Erf", args[0].clone()))
+      };
+    }
+    crate::syntax::map_children(e, &|c| numbers(c))
+  }
+  let numeric = numbers(value);
+  if !crate::evaluator::pattern_matching::expr_equal(&numeric, value) {
+    let together = eval(&call1("Together", numeric))?;
+    if !bounds_absolute {
+      return Ok(together);
+    }
+    let complementary = eval(&call(
+      "ReplaceAll",
+      vec![
+        together,
+        crate::syntax::string_to_expr("Erf[z_] :> 1 - Erfc[z]")?,
+      ],
+    ))?;
+    return Ok(complementary);
+  }
+  // 1 - Erfc[-z]/2 is Erfc[z]/2, written that way when z is the simpler.
+  if let Some(z) = upper_tail(value)
+    && crate::functions::math_ast::strip_negation(&z).is_some()
+  {
+    let opposite = eval(&times2(int(-1), z))?;
+    return eval(&div2(call1("Erfc", opposite), int(2)));
+  }
+  Ok(value.clone())
+}
+
+/// The `z` of `1 - Erfc[z]/2`.
+fn upper_tail(value: &Expr) -> Option<Expr> {
+  let double = eval(&call1(
+    "Expand",
+    times2(int(-2), plus2(value.clone(), int(-1))),
+  ))
+  .ok()?;
+  match &double {
+    Expr::FunctionCall { name, args } if name == "Erfc" && args.len() == 1 => {
+      Some(args[0].clone())
+    }
+    _ => None,
+  }
 }
 
 /// True when `event` is a comparison chain (inequality/equality) or a logical
@@ -4325,6 +4406,13 @@ fn probability_from_event(
     }
   }
 
+  // 1 - CDF, for the gamma family as the upper incomplete function.
+  let above = |cdf: Expr| match &cdf {
+    Expr::FunctionCall { name, .. } if name == "GammaRegularized" => {
+      eval(&call1("FunctionExpand", complement_cdf_value(&cdf)?))
+    }
+    _ => eval(&minus2(int(1), cdf)),
+  };
   // Handle Comparison: a < x, x > a, a <= x <= b, etc.
   if let Expr::Comparison {
     operands,
@@ -4353,8 +4441,7 @@ fn probability_from_event(
       if is_left_var
         && (*op == ComparisonOp::Greater || *op == ComparisonOp::GreaterEqual)
       {
-        let cdf_val = cdf_ast(&[dist.clone(), right.clone()])?;
-        return eval(&minus2(int(1), cdf_val));
+        return above(cdf_ast(&[dist.clone(), right.clone()])?);
       }
       // x < a → CDF[dist, a]
       if is_left_var
@@ -4372,8 +4459,7 @@ fn probability_from_event(
       if is_right_var
         && (*op == ComparisonOp::Less || *op == ComparisonOp::LessEqual)
       {
-        let cdf_val = cdf_ast(&[dist.clone(), left.clone()])?;
-        return eval(&minus2(int(1), cdf_val));
+        return above(cdf_ast(&[dist.clone(), left.clone()])?);
       }
     }
 

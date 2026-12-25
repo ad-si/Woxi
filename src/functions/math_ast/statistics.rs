@@ -4769,6 +4769,13 @@ pub fn quantile_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return r;
   }
+  if args.len() == 2
+    && let Expr::FunctionCall { name, args: dargs } = &args[0]
+    && let Some(value) =
+      super::symbolic_quantiles::symbolic_quantile(name, dargs, &args[1])
+  {
+    return Ok(value);
+  }
   // Quantile[WakebyDistribution[...], q] — quantile-defined form.
   if let Expr::FunctionCall { name, args: dargs } = &args[0]
     && name == "WakebyDistribution"

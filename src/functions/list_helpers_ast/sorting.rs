@@ -692,7 +692,17 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         }
         _ => false,
       };
+      // Against a sum, or a power of one, the sum's greatest term decides.
+      let against_sum = |sum: &Expr, other: &Expr| {
+        let base = power_base_ref(sum);
+        let terms = sum_terms_list(base.unwrap_or(sum))?;
+        sum_lead_call_order(&terms, other)
+      };
       match (compound_head(a), compound_head(b)) {
+        (true, false) if let Some(ord) = against_sum(b, a) => {
+          return ord.reverse();
+        }
+        (false, true) if let Some(ord) = against_sum(a, b) => return ord,
         (true, false) => return std::cmp::Ordering::Greater,
         (false, true) => return std::cmp::Ordering::Less,
         (true, true) => {
@@ -2571,11 +2581,12 @@ fn is_led_by_call(e: &Expr) -> bool {
   match power_base_ref(e) {
     Some(base) => is_led_by_call(base),
     None => {
-      is_plain_func_call(e)
-        && !matches!(e, Expr::FunctionCall { name, .. } if matches!(
-          name.as_str(),
-          "Plus" | "Times" | "Rational" | "Complex" | "DirectedInfinity"
-        ))
+      matches!(e, Expr::CurriedCall { .. })
+        || is_plain_func_call(e)
+          && !matches!(e, Expr::FunctionCall { name, .. } if matches!(
+            name.as_str(),
+            "Plus" | "Times" | "Rational" | "Complex" | "DirectedInfinity"
+          ))
     }
   }
 }

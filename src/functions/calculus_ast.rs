@@ -31049,71 +31049,78 @@ fn cc_reciprocal(e: Expr) -> Expr {
 }
 
 /// Divergence in orthogonal curvilinear coordinates with scale factors h:
-/// Div F = (1/J) Σ_i ∂/∂x_i( (J/h_i) F_i ),  J = Π h_i.
+/// the trace of the covariant derivative in the orthonormal frame,
+/// Div F = Σ_i (1/h_i) (∂F_i/∂x_i + Σ_{j≠i} F_j (∂h_i/∂x_j)/h_j).
 fn divergence_curvilinear(
   funcs: &[Expr],
   var_names: &[String],
   scales: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let jac = cc_product(scales.to_vec());
   let eval = crate::evaluator::evaluate_expr_to_expr;
   let mut terms = Vec::with_capacity(funcs.len());
   for i in 0..funcs.len() {
-    let coef = eval(&cc_product(vec![
-      jac.clone(),
+    let mut parts = vec![differentiate_expr(&funcs[i], &var_names[i])?];
+    for j in (0..funcs.len()).filter(|&j| j != i) {
+      parts.push(eval(&cc_product(vec![
+        funcs[j].clone(),
+        differentiate_expr(&scales[i], &var_names[j])?,
+        cc_reciprocal(scales[j].clone()),
+      ]))?);
+    }
+    let along = eval(&plus(parts))?;
+    terms.push(eval(&cc_product(vec![
+      along,
       cc_reciprocal(scales[i].clone()),
-    ]))?;
-    let inner = eval(&cc_product(vec![coef, funcs[i].clone()]))?;
-    terms.push(differentiate_expr(&inner, &var_names[i])?);
+    ]))?);
   }
-  let sum = plus(terms);
-  eval(&cc_product(vec![sum, cc_reciprocal(jac)]))
+  eval(&plus(terms))
 }
 
 /// Laplacian in orthogonal curvilinear coordinates with scale factors h:
-/// Lap f = (1/J) Σ_i ∂/∂x_i( (J/h_i²) ∂f/∂x_i ),  J = Π h_i.
+/// the divergence of the gradient, whose components are (1/h_i) ∂f/∂x_i.
 fn laplacian_curvilinear(
   f: &Expr,
   var_names: &[String],
   scales: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let jac = cc_product(scales.to_vec());
-  let eval = crate::evaluator::evaluate_expr_to_expr;
-  let mut terms = Vec::with_capacity(var_names.len());
-  for (i, var) in var_names.iter().enumerate() {
-    let coef = eval(&cc_product(vec![
-      jac.clone(),
-      cc_reciprocal(scales[i].clone()),
-      cc_reciprocal(scales[i].clone()),
-    ]))?;
-    let dfi = differentiate_expr(f, var)?;
-    let inner = eval(&cc_product(vec![coef, dfi]))?;
-    terms.push(differentiate_expr(&inner, var)?);
+  let mut gradient = Vec::with_capacity(var_names.len());
+  for (var, scale) in var_names.iter().zip(scales) {
+    let along = differentiate_expr(f, var)?;
+    gradient.push(crate::evaluator::evaluate_expr_to_expr(&cc_product(vec![
+      along,
+      cc_reciprocal(scale.clone()),
+    ]))?);
   }
-  let sum = plus(terms);
-  eval(&cc_product(vec![sum, cc_reciprocal(jac)]))
+  divergence_curvilinear(&gradient, var_names, scales)
 }
 
 /// Curl in orthogonal curvilinear coordinates with scale factors h.
-/// 2D ({F1, F2}) gives the scalar (1/(h1 h2))[∂(h2 F2)/∂x1 − ∂(h1 F1)/∂x2].
+/// 2D ({F1, F2}) gives the scalar ∇1 F2 − ∇2 F1 with the covariant derivative
+/// ∇a Fb = (1/h_a)[∂F_b/∂x_a − F_a (∂h_a/∂x_b)/h_b] in the orthonormal frame.
 /// 3D gives the vector whose i-th component (with (i,j,k) cyclic) is
-/// (1/(hj hk))[∂(hk Fk)/∂xj − ∂(hj Fj)/∂xk].
+/// ∇j Fk − ∇k Fj.
 fn curl_curvilinear(
   field: &[Expr],
   var_names: &[String],
   scales: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let eval = crate::evaluator::evaluate_expr_to_expr;
-  // (1/(h_a h_b)) [ ∂(h_b F_b)/∂x_a − ∂(h_a F_a)/∂x_b ]
+  // The derivative of F_b along x_a.
+  let covariant = |a: usize, b: usize| -> Result<Expr, InterpreterError> {
+    let turn = eval(&cc_product(vec![
+      Expr::Integer(-1),
+      field[a].clone(),
+      differentiate_expr(&scales[a], &var_names[b])?,
+      cc_reciprocal(scales[b].clone()),
+    ]))?;
+    let along = eval(&plus(vec![
+      differentiate_expr(&field[b], &var_names[a])?,
+      turn,
+    ]))?;
+    eval(&cc_product(vec![along, cc_reciprocal(scales[a].clone())]))
+  };
   let component = |a: usize, b: usize| -> Result<Expr, InterpreterError> {
-    let prefactor =
-      cc_reciprocal(cc_product(vec![scales[a].clone(), scales[b].clone()]));
-    let hb_fb = eval(&cc_product(vec![scales[b].clone(), field[b].clone()]))?;
-    let d1 = differentiate_expr(&hb_fb, &var_names[a])?;
-    let ha_fa = eval(&cc_product(vec![scales[a].clone(), field[a].clone()]))?;
-    let d2 = differentiate_expr(&ha_fa, &var_names[b])?;
-    let inner = plus(vec![d1, cc_product(vec![Expr::Integer(-1), d2])]);
-    eval(&cc_product(vec![prefactor, inner]))
+    eval(&minus2(covariant(a, b)?, covariant(b, a)?))
   };
   if field.len() == 2 {
     return component(0, 1);
@@ -31131,6 +31138,13 @@ fn curl_curvilinear(
 fn coord_scales_from_arg(cs_arg: &Expr, vars: &[Expr]) -> Option<Vec<Expr>> {
   let cs = match cs_arg {
     Expr::String(s) | Expr::Identifier(s) => s.as_str(),
+    // {"Polar", 2}: the system with its dimension.
+    Expr::List(spec) => match spec.as_slice() {
+      [Expr::String(s), Expr::Integer(n)] if *n == vars.len() as i128 => {
+        s.as_str()
+      }
+      _ => return None,
+    },
     _ => return None,
   };
   coord_scale_factors(cs, vars)

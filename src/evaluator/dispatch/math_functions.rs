@@ -2504,6 +2504,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           crate::functions::math_ast::quantile_distribution_closed_form(
             dist_name, dargs, &args[1],
           )
+          .or_else(|| {
+            crate::functions::math_ast::symbolic_quantiles::symbolic_quantile(
+              dist_name, dargs, &args[1],
+            )
+          })
       {
         return Some(Ok(result));
       }

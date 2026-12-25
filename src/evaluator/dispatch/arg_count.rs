@@ -904,6 +904,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Overflow" | "Underflow" => Some((0, 0)),
     "FormulaLookup" => Some((1, 2)),
     "LinearOptimization" => Some((2, 4)),
+    "KnapsackSolve" => Some((2, 2)),
+    "UnitSimplify" => Some((1, 2)),
     "LinearRecurrence" => Some((3, 3)),
     "LinearSolve" => Some((1, 2)),
     "ListDeconvolve" => Some((2, usize::MAX)),
