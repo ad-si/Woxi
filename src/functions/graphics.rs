@@ -5026,7 +5026,7 @@ fn collect_primitives(
                     )
                   }
                 });
-              let width_factor = (sx * sy).abs().sqrt();
+              let width_factor = relative_width_factor([[sx, 0.0], [0.0, sy]]);
               for p in &inner {
                 let mut p = scale_primitive(p, cx, cy, sx, sy);
                 scale_relative_thickness(&mut p, width_factor);
@@ -5056,8 +5056,7 @@ fn collect_primitives(
             prims.extend(inner);
           } else {
             for (m, v) in &transforms {
-              let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
-              let width_factor = det.abs().sqrt();
+              let width_factor = relative_width_factor(*m);
               for p in &inner {
                 let mut p = affine_primitive(p, *m, *v);
                 scale_relative_thickness(&mut p, width_factor);
@@ -16884,16 +16883,26 @@ fn clip_infinite_line_to_box(
   ))
 }
 
+/// How much an affine map with the matrix `m` widens a relative `Thickness`.
+/// Such a thickness is a fraction of the picture's *width*, so it grows as
+/// the horizontal unit vector does: `Scale[…, {sx, sy}]` widens it by `sx`
+/// whatever `sy` is, and the stroke stays equally wide in all directions.
+pub(crate) fn relative_width_factor(m: [[f64; 2]; 2]) -> f64 {
+  let factor = m[0][0].hypot(m[1][0]);
+  if factor.is_finite() && factor > 0.0 {
+    factor
+  } else {
+    1.0
+  }
+}
+
 /// Widen a primitive's relative `Thickness` (and its `EdgeForm`'s) by
-/// `factor`, the linear magnification of the `Scale` or
+/// `factor`, the [`relative_width_factor`] of the `Scale` or
 /// `GeometricTransformation` that drew it. Wolfram renders a transformed
 /// group as a magnified picture, so a line drawn with `Thickness[t]` inside
 /// `Scale[…, 2]` comes out twice as wide; absolute widths
 /// (`AbsoluteThickness`, the default hairline, `Thick`) stay as they are.
 fn scale_relative_thickness(prim: &mut Primitive, factor: f64) {
-  if !factor.is_finite() || factor <= 0.0 || factor == 1.0 {
-    return;
-  }
   if let Some(style) = prim.style_mut() {
     if style.thickness > 0.0 {
       style.thickness *= factor;
