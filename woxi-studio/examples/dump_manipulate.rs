@@ -190,6 +190,17 @@ fn main() {
       if let Some(next) = all_cells.get(idx + 1)
         && next.style == CellStyle::Output
       {
+        if let Some(stored) =
+          woxi::notebook::reconstruct_manipulate_controls_from_box_dump(
+            &next.content,
+          )
+          .and_then(|code| woxi::interpret_to_expr(&code).ok())
+          .and_then(|expr| {
+            manipulate::ManipulateState::from_expr_unrendered(&expr)
+          })
+        {
+          state.restore_dropped_choices(&stored);
+        }
         state.apply_saved_variables(
           &woxi::notebook::extract_saved_manipulate_variables(&next.content),
         );

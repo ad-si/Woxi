@@ -3105,6 +3105,70 @@ impl ManipulateState {
     self.reevaluate();
   }
 
+  /// Offer the choices a stored widget was saved with where the live source
+  /// now yields only some of them. A choice list can be computed from data
+  /// that differs between versions (`Intersection[PolyhedronData[class],
+  /// PolyhedronData[;; n]]`), and Wolfram opens a saved widget with the
+  /// list its dump holds, whatever the source would give today.
+  ///
+  /// A list that is not a subset of the stored one was changed on purpose,
+  /// and one that follows other variables is resolved with the body; both
+  /// stay as they are, as does the control's own styling.
+  pub fn restore_dropped_choices(&mut self, stored: &Self) {
+    // Several rows can share one variable, each with its own choices, so
+    // only a name that is unique on both sides pairs two controls up.
+    fn unique<'a>(
+      controls: &'a [ControlState],
+      name: &str,
+    ) -> Option<&'a ControlState> {
+      let mut named = controls.iter().filter(|c| c.name() == name);
+      named.next().filter(|_| named.next().is_none())
+    }
+    for idx in 0..self.controls.len() {
+      let name = self.controls[idx].name().to_string();
+      if self.dynamic_values.iter().any(|(n, _)| *n == name)
+        || unique(&self.controls, &name).is_none()
+      {
+        continue;
+      }
+      let Some(ControlState::Discrete {
+        values: s_values,
+        value_labels: s_labels,
+        value_label_svgs: s_svgs,
+        value_label_runs: s_runs,
+        value_tooltips: s_tooltips,
+        ..
+      }) = unique(&stored.controls, &name)
+      else {
+        continue;
+      };
+      let current = self.controls[idx].current_code();
+      let ControlState::Discrete {
+        values,
+        value_labels,
+        value_label_svgs,
+        value_label_runs,
+        value_tooltips,
+        ..
+      } = &mut self.controls[idx]
+      else {
+        continue;
+      };
+      if values.len() >= s_values.len()
+        || !values.iter().all(|v| s_values.contains(v))
+      {
+        continue;
+      }
+      values.clone_from(s_values);
+      value_labels.clone_from(s_labels);
+      value_label_svgs.clone_from(s_svgs);
+      value_label_runs.clone_from(s_runs);
+      value_tooltips.clone_from(s_tooltips);
+      // The list moved under the index, so select the same value again.
+      self.controls[idx].set_current_from_code(&current);
+    }
+  }
+
   /// [`apply_saved_variables`] without the re-render, for a caller that
   /// still adjusts the restored values first.
   ///
