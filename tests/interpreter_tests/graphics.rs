@@ -92469,6 +92469,19 @@ mod ranges_and_ticks {
   }
 
   #[test]
+  fn crossing_label_beside_the_axis_is_measured_by_its_glyphs() {
+    // The padding stands the vertical axis about 4.8 pt left of the `0`
+    // tick. A one-digit label is about 5.6 pt wide, so it clears the axis
+    // and stays, as in Wolfram (a rough 0.6 em per character dropped it).
+    let svg = export_svg(
+      "Histogram[{3, 3, 4, 5, 6, 7, 12}, PlotRange -> {{0, 15}, All}, \
+       ImageSize -> {450, 170}]",
+    );
+    assert_eq!(count(&svg, "0"), 1);
+    assert_eq!(count(&svg, "0.0"), 1);
+  }
+
+  #[test]
   fn crossing_label_depends_on_the_overrun_in_points() {
     // A 2 % padding under 2.6 pt (a small plot) keeps the x axis's 0.
     let data = "Table[Binomial[9, k], {k, 0, 9}]";
