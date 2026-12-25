@@ -1499,7 +1499,7 @@ pub(crate) fn list_value_extent(
 /// refinement that piles samples up at a pole does not skew them, and a
 /// sparsely sampled flank of a peak counts for the values it sweeps
 /// through rather than for the one value of its nearest sample.
-fn drawn_y_range(
+pub(crate) fn drawn_y_range(
   curves: &[Vec<(f64, f64)>],
   keep_outliers: bool,
 ) -> (f64, f64) {
