@@ -80695,6 +80695,68 @@ fn the_default_arrowhead_is_four_percent_of_the_width() {
   }
 }
 
+/// Labels sticking out of a bare picture take their room beside the drawing,
+/// so arrowheads and other relative sizes are fractions of the narrower
+/// drawing, not of the whole picture.
+#[test]
+fn relative_sizes_follow_the_drawing_beside_its_overhanging_labels() {
+  // The shaft's data length, the head's length and the shaft's stroke width.
+  let measure = |labels: &str, size: &str| {
+    let svg = export_svg(&format!(
+      "Graphics[{{Arrowheads[0.1], Thickness[0.02], \
+       Arrow[{{{{0, 0}}, {{10, 0}}}}]{labels}}}, ImageSize -> {size}]"
+    ));
+    let numbers = |tag: &str, attr: &str| -> Vec<f64> {
+      let element = svg
+        .lines()
+        .find(|l| l.contains(tag))
+        .unwrap_or_else(|| panic!("no {tag} in {svg}"));
+      element
+        .split(attr)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap()
+        .split([' ', ','])
+        .map(|n| n.parse().unwrap())
+        .collect()
+    };
+    let xs: Vec<f64> = numbers("<polygon", " points=\"")
+      .into_iter()
+      .step_by(2)
+      .collect();
+    let tip = xs.iter().copied().fold(f64::MIN, f64::max);
+    let back = xs.iter().copied().fold(f64::MAX, f64::min);
+    let tail = numbers("<polyline", " points=\"")[0];
+    let stroke = numbers("<polyline", " stroke-width=\"")[0];
+    (tip - tail, tip - back, stroke)
+  };
+  let labels = ", Text[\"a long label on the left\", {0, 1}], \
+     Text[\"a long label on the right\", {10, 1}]";
+  for size in ["400", "{400, 150}"] {
+    let (bare_arrow, bare_head, bare_stroke) = measure("", size);
+    let (arrow, head, stroke) = measure(labels, size);
+    assert!(
+      arrow < 0.8 * bare_arrow,
+      "the labels narrow the drawing: {arrow} of {bare_arrow}"
+    );
+    let share = arrow / bare_arrow;
+    assert!(
+      (head / bare_head - share).abs() < 0.01,
+      "ImageSize {size}: the head shrinks with the drawing ({share}): \
+       {head} of {bare_head}"
+    );
+    assert!(
+      (stroke / bare_stroke - share).abs() < 0.01,
+      "ImageSize {size}: so does a relative thickness ({share}): \
+       {stroke} of {bare_stroke}"
+    );
+  }
+  // A label inside the drawing takes no room beside it.
+  let (_, bare_head, _) = measure("", "400");
+  let (_, head, _) = measure(", Text[\"x\", {5, 1}]", "400");
+  assert!((head - bare_head).abs() < 0.01, "{head} vs {bare_head}");
+}
+
 /// An undirected primitive is stroked 1 pixel wide whatever the image size —
 /// Wolfram's default is absolute, not a fraction of the picture's width.
 #[test]
