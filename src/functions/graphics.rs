@@ -4573,7 +4573,7 @@ fn collect_primitives(
             // `Column` with such a row among its lines (a heading row of
             // two lists over a paragraph) is laid out the same way.
             content if holds_side_by_side_stack(content) => {
-              match text_row_layout_inset(args, errors) {
+              match text_row_layout_inset(args, style.font_size, errors) {
                 Some(inner) => prims.extend(inner),
                 None => parse_text(args, style, prims),
               }
@@ -10932,14 +10932,18 @@ fn holds_side_by_side_stack(expr: &Expr) -> bool {
 }
 
 /// `Text[row, pos, offset]` for a row laid out as a picture: the row is
-/// rendered in the proportional text face and embedded at the anchor like
-/// an `Inset`, the text offset naming the matching point of its box.
+/// rendered in the proportional text face at the graphic's `font_size` and
+/// embedded at the anchor like an `Inset`, the text offset naming the matching point of its box.
 fn text_row_layout_inset(
   args: &[Expr],
+  font_size: f64,
   errors: &mut Vec<String>,
 ) -> Option<Vec<Primitive>> {
   let svg = with_text_display_grids(|| {
-    crate::evaluator::expr_to_svg(&in_text_face(&args[0]))
+    crate::evaluator::expr_to_svg(&in_label_size(
+      &in_text_face(&args[0]),
+      font_size,
+    ))
   });
   if !svg.starts_with("<svg") {
     return None;
@@ -11905,6 +11909,26 @@ fn in_label_face(body: &Expr, style: &StyleState) -> Expr {
       },
     ],
   )
+}
+
+/// A graphics label's `body`, about to be laid out as a picture of its own,
+/// set in the `size` points the graphic gives its text rather than the
+/// notebook's 14 points, as the one-line labels beside it are. The size goes
+/// first among the directives of a `Style` the body already wears, so a size
+/// it sets itself still takes precedence.
+fn in_label_size(body: &Expr, size: f64) -> Expr {
+  let size = rule_expr(id_expr("FontSize"), Expr::Real(size));
+  let (content, own): (&Expr, &[Expr]) = match body {
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      (&args[0], &args[1..])
+    }
+    _ => (body, &[]),
+  };
+  let mut args = vec![content.clone(), size];
+  args.extend(own.iter().cloned());
+  call("Style", args)
 }
 
 /// The picture of a `Row`/`Column` label holding a `Grid`, with its natural
@@ -13105,8 +13129,10 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   if frame_opts.is_empty()
     && let Some(offset) = picture_offset
     && layout_holds_grid(&colored_body)
-    && let Some((svg, w, h)) =
-      layout_grid_picture(&in_label_face(&colored_body, &local_style))
+    && let Some((svg, w, h)) = layout_grid_picture(&in_label_size(
+      &in_label_face(&colored_body, &local_style),
+      style.font_size,
+    ))
     && let Some((x, y, scaled)) = match args.get(1) {
       Some(pos) => expr_to_anchor(pos),
       None => Some((0.0, 0.0, false)),
