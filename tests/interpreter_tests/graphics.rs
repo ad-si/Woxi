@@ -24231,6 +24231,54 @@ mod plot3d {
       );
     }
 
+    // An explicit frame tick of a `Graphics` keeps its own mark length and
+    // style: `{plen, mlen}` reach into and out of the frame as fractions of
+    // its width, `{0, 0}` leaves the tick unmarked (only labeled), and the
+    // style paints the mark.
+    #[test]
+    fn graphics_frame_ticks_keep_their_mark_lengths_and_styles() {
+      let svg = export_svg(
+        r#"Graphics[{Point[{0, 0}], Point[{10, 10}]}, Frame -> True,
+          ImageSize -> 200,
+          FrameTicks -> {{{{2, "a", {0, 0}}}, None},
+            {{{3, "b", {0.05, 0}, Gray}, {5, "c", {0.1, 0.02}, Red}}, None}}]"#,
+      );
+      let lines: Vec<&str> = svg
+        .split("<line")
+        .skip(1)
+        .map(|l| l.split("/>").next().unwrap())
+        .collect();
+      // The unmarked `a` draws no line; `b` and `c` one each.
+      assert_eq!(lines.len(), 2, "{svg}");
+      let attr = |line: &str, name: &str| -> f64 {
+        let at = line.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        line[at..at + line[at..].find('"').unwrap()]
+          .parse()
+          .unwrap()
+      };
+      let frame_w = {
+        let rect = svg.split("<rect").nth(1).unwrap();
+        attr(rect, "width")
+      };
+      let span = |line: &str| attr(line, "y1") - attr(line, "y2");
+      assert!(
+        (span(lines[0]) - 0.05 * frame_w).abs() < 0.05,
+        "{}: {svg}",
+        lines[0]
+      );
+      assert!(lines[0].contains("rgb(128,128,128)"), "{svg}");
+      // `c` reaches 0.1 in and 0.02 out of the bottom edge.
+      assert!(
+        (span(lines[1]) - 0.12 * frame_w).abs() < 0.05,
+        "{}: {svg}",
+        lines[1]
+      );
+      assert!(lines[1].contains("rgb(255,0,0)"), "{svg}");
+      for label in ["a", "b", "c"] {
+        assert!(svg.contains(&format!(">{label}</text>")), "{svg}");
+      }
+    }
+
     // Inline `UnderoverscriptBox` notation in text stacks the underscript
     // below and the overscript above the base, centered on it, rather than
     // setting them as a subscript and a superscript beside it; the label

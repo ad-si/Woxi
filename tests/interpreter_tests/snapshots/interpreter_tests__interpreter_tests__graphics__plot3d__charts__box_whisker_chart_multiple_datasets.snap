@@ -30,17 +30,17 @@ expression: "export_svg(\"BoxWhiskerChart[{{12, 15, 18, 22}, {8, 10, 14, 16}, {5
 <polyline points="285.83,90.83 261.24,90.83" fill="none" stroke="rgb(128,128,128)" stroke-width="1.00" stroke-linejoin="round" stroke-linecap="butt"/>
 </g>
 <rect x="0" y="0" width="343.54" height="212.32" fill="none" stroke="#666666" stroke-width="0.5"/>
-<line x1="70.01" y1="212.32" x2="70.01" y2="208.32" stroke="#666666" stroke-width="0.5"/>
+<line x1="70.01" y1="212.32" x2="70.01" y2="209.57" stroke="#666666" stroke-width="0.5"/>
 <text x="70.01" y="224.37" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
-<line x1="171.77" y1="212.32" x2="171.77" y2="208.32" stroke="#666666" stroke-width="0.5"/>
+<line x1="171.77" y1="212.32" x2="171.77" y2="209.57" stroke="#666666" stroke-width="0.5"/>
 <text x="171.77" y="224.37" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
-<line x1="273.53" y1="212.32" x2="273.53" y2="208.32" stroke="#666666" stroke-width="0.5"/>
+<line x1="273.53" y1="212.32" x2="273.53" y2="209.57" stroke="#666666" stroke-width="0.5"/>
 <text x="273.53" y="224.37" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
-<line x1="70.01" y1="0" x2="70.01" y2="4.00" stroke="#666666" stroke-width="0.5"/>
+<line x1="70.01" y1="0" x2="70.01" y2="2.75" stroke="#666666" stroke-width="0.5"/>
 <text x="70.01" y="-5.12" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
-<line x1="171.77" y1="0" x2="171.77" y2="4.00" stroke="#666666" stroke-width="0.5"/>
+<line x1="171.77" y1="0" x2="171.77" y2="2.75" stroke="#666666" stroke-width="0.5"/>
 <text x="171.77" y="-5.12" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
-<line x1="273.53" y1="0" x2="273.53" y2="4.00" stroke="#666666" stroke-width="0.5"/>
+<line x1="273.53" y1="0" x2="273.53" y2="2.75" stroke="#666666" stroke-width="0.5"/>
 <text x="273.53" y="-5.12" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
 <line x1="0" y1="193.02" x2="4.00" y2="193.02" stroke="#666666" stroke-width="0.5"/>
 <text x="-3.00" y="196.48" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="end">5</text>

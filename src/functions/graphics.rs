@@ -1,7 +1,9 @@
 use super::*;
 use crate::evaluator::evaluate_expr_to_expr;
 use crate::functions::math_ast::try_eval_to_f64;
-use crate::functions::plot::{DEFAULT_HEIGHT, DEFAULT_WIDTH, parse_image_size};
+use crate::functions::plot::{
+  DEFAULT_HEIGHT, DEFAULT_WIDTH, ExplicitTick, parse_image_size,
+};
 
 /// Dash length for the "Small" named size in Dashing directives.
 /// This is the default dash segment length used by Dashed, Dotted, etc.
@@ -18581,14 +18583,14 @@ fn parse_frame_tick_modes(value: &Expr) -> [EdgeTicks; 4] {
   }
 }
 
-/// Explicit tick lists (`{pos, …}` / `{pos, label}` entries) a `FrameTicks`
-/// value gives per edge, in bottom, left, top, right order. Edges given as
+/// Explicit tick lists (`{pos, …}` / `{pos, label}` entries, which may state
+/// their mark's length and style) a `FrameTicks` value gives per edge, in bottom, left, top, right order. Edges given as
 /// anything else (`Automatic`, `None`, `All`) hold `None`.
-fn parse_frame_tick_lists(value: &Expr) -> [Option<Vec<(f64, String)>>; 4] {
+fn parse_frame_tick_lists(value: &Expr) -> [Option<Vec<ExplicitTick>>; 4] {
   let one = |e: &Expr| {
     let ticks = match e {
       Expr::List(_) | Expr::FunctionCall { .. } => {
-        crate::functions::plot::parse_explicit_ticks(e)
+        crate::functions::plot::parse_explicit_tick_entries(e)
       }
       _ => None,
     };
@@ -18596,13 +18598,25 @@ fn parse_frame_tick_lists(value: &Expr) -> [Option<Vec<(f64, String)>>; 4] {
       // Charting separates a tick mark with Spacer[0] from its label at
       // the same position. Draw one combined tick, retaining every visible
       // label and avoiding a duplicate stroke under it.
+      // The combined tick takes the blank one's mark (its length and style).
       ticks
         .iter()
-        .filter(|(pos, label)| {
-          !label.is_empty()
-            || !ticks.iter().any(|(p, l)| p == pos && !l.is_empty())
+        .filter(|t| {
+          !t.label.is_empty()
+            || !ticks.iter().any(|o| o.pos == t.pos && !o.label.is_empty())
         })
-        .cloned()
+        .map(|t| {
+          let mut t = t.clone();
+          if !t.label.is_empty()
+            && let Some(mark) = ticks
+              .iter()
+              .find(|o| o.pos == t.pos && o.label.is_empty() && o.len.is_some())
+          {
+            t.len = mark.len;
+            t.style = mark.style.clone();
+          }
+          t
+        })
         .collect()
     })
   };
@@ -18792,7 +18806,7 @@ fn graphics_decorations(
   axes: (bool, bool),
   origin: (Option<f64>, Option<f64>),
   ticks: (&TickSpec, &TickSpec),
-  frame: Option<(&[EdgeTicks; 4], &[Option<Vec<(f64, String)>>; 4])>,
+  frame: Option<(&[EdgeTicks; 4], &[Option<Vec<ExplicitTick>>; 4])>,
   frame_label: Option<&(String, String, String, String)>,
   rotate_label: bool,
   axes_label: Option<&(String, String)>,
@@ -18879,13 +18893,16 @@ fn graphics_decorations(
         continue;
       }
       let horizontal = edge % 2 == 0;
-      let listed = lists[edge].clone().unwrap_or_else(|| {
-        if horizontal {
-          auto_labels(bb.x_min, bb.x_max)
-        } else {
-          auto_labels(bb.y_min, bb.y_max)
-        }
-      });
+      let listed = lists[edge].as_ref().map_or_else(
+        || {
+          if horizontal {
+            auto_labels(bb.x_min, bb.x_max)
+          } else {
+            auto_labels(bb.y_min, bb.y_max)
+          }
+        },
+        |ticks| ticks.iter().map(|t| (t.pos, t.label.clone())).collect(),
+      );
       d.frame_ticks[edge] = listed
         .iter()
         .filter(|(_, l)| !l.is_empty())
@@ -19019,7 +19036,7 @@ fn render_frame(
   svg_h: f64,
   edges: [bool; 4],
   ticks: [EdgeTicks; 4],
-  explicit: &[Option<Vec<(f64, String)>>; 4],
+  explicit: &[Option<Vec<ExplicitTick>>; 4],
   frame_styles: &[AxisLineStyle; 4],
   ticks_style: Option<AxisLineStyle>,
   label_fill: Option<Color>,
@@ -19078,10 +19095,6 @@ fn render_frame(
     return;
   }
 
-  let x_ticks = generate_ticks(bb.x_min, bb.x_max);
-  let y_ticks = generate_ticks(bb.y_min, bb.y_max);
-  let x_step = tick_sequence_step(&x_ticks);
-  let y_step = tick_sequence_step(&y_ticks);
   // A tick starting on the origin edge is written as a bare `0`.
   let tick_coord = |v: f64| {
     if v == 0.0 {
@@ -19119,30 +19132,26 @@ fn render_frame(
     }
     let (tick_stroke, tick_label_fill) =
       (&tick_strokes[i], &tick_label_fills[i]);
-    let (listed, minor): (Vec<(f64, String)>, Vec<f64>) = match &explicit[i] {
-      Some(list) => (list.clone(), Vec::new()),
-      None => (
-        x_ticks
-          .iter()
-          .map(|&v| (v, svg_escape(&format_tick_in_sequence(v, x_step))))
-          .collect(),
-        axis_minor_ticks(&TickSpec::Automatic, bb.x_min, bb.x_max),
-      ),
-    };
-    let marks = listed
-      .iter()
-      .map(|(v, l)| (*v, Some(l.as_str()), major_len))
-      .chain(minor.iter().map(|&v| (v, None, minor_len)));
-    for (t_val, label, len) in marks {
+    let marks = frame_edge_marks(
+      explicit[i].as_deref(),
+      (bb.x_min, bb.x_max),
+      (major_len, minor_len),
+      svg_w,
+      tick_stroke,
+    );
+    for (t_val, label, (len, out), stroke) in &marks {
+      let (t_val, label, len, out) = (*t_val, label.as_deref(), *len, *out);
       let x = coord_x(t_val, bb, svg_w);
       if !x.is_finite() || !in_range(t_val, bb.x_min, bb.x_max) {
         continue;
       }
-      svg.push_str(&format!(
-        "<line x1=\"{x:.2}\" y1=\"{}\" x2=\"{x:.2}\" y2=\"{}\" {tick_stroke}/>\n",
-        tick_coord(edge_y),
-        tick_coord(edge_y + inward * len)
-      ));
+      if len + out > 0.0 {
+        svg.push_str(&format!(
+          "<line x1=\"{x:.2}\" y1=\"{}\" x2=\"{x:.2}\" y2=\"{}\" {stroke}/>\n",
+          tick_coord(edge_y - inward * out),
+          tick_coord(edge_y + inward * len)
+        ));
+      }
       if let Some(label) = label
         && ticks[i] == EdgeTicks::Labels
       {
@@ -19207,30 +19216,26 @@ fn render_frame(
     }
     let (tick_stroke, tick_label_fill) =
       (&tick_strokes[i], &tick_label_fills[i]);
-    let (listed, minor): (Vec<(f64, String)>, Vec<f64>) = match &explicit[i] {
-      Some(list) => (list.clone(), Vec::new()),
-      None => (
-        y_ticks
-          .iter()
-          .map(|&v| (v, svg_escape(&format_tick_in_sequence(v, y_step))))
-          .collect(),
-        axis_minor_ticks(&TickSpec::Automatic, bb.y_min, bb.y_max),
-      ),
-    };
-    let marks = listed
-      .iter()
-      .map(|(v, l)| (*v, Some(l.as_str()), major_len))
-      .chain(minor.iter().map(|&v| (v, None, minor_len)));
-    for (t_val, label, len) in marks {
+    let marks = frame_edge_marks(
+      explicit[i].as_deref(),
+      (bb.y_min, bb.y_max),
+      (major_len, minor_len),
+      svg_w,
+      tick_stroke,
+    );
+    for (t_val, label, (len, out), stroke) in &marks {
+      let (t_val, label, len, out) = (*t_val, label.as_deref(), *len, *out);
       let y = coord_y(t_val, bb, svg_h);
       if !y.is_finite() || !in_range(t_val, bb.y_min, bb.y_max) {
         continue;
       }
-      svg.push_str(&format!(
-        "<line x1=\"{}\" y1=\"{y:.2}\" x2=\"{}\" y2=\"{y:.2}\" {tick_stroke}/>\n",
-        tick_coord(edge_x),
-        tick_coord(edge_x + inward * len)
-      ));
+      if len + out > 0.0 {
+        svg.push_str(&format!(
+          "<line x1=\"{}\" y1=\"{y:.2}\" x2=\"{}\" y2=\"{y:.2}\" {stroke}/>\n",
+          tick_coord(edge_x - inward * out),
+          tick_coord(edge_x + inward * len)
+        ));
+      }
       if let Some(label) = label
         && ticks[i] == EdgeTicks::Labels
       {
@@ -19272,6 +19277,79 @@ fn render_frame(
       }
     }
   }
+}
+
+/// The marks of one frame edge spanning `range`: the explicit ticks when the
+/// edge lists them, else the automatic labeled and unlabeled ones. Each is
+/// its position, its label (none for a minor mark), how far it reaches into
+/// and out of the frame, and its stroke attributes. An explicit tick's own
+/// length (`{pos, label, {plen, mlen}}`) is a fraction of the frame width
+/// `svg_w`, and its own style (`{pos, label, len, Red}`) paints its mark.
+#[allow(clippy::type_complexity)]
+fn frame_edge_marks(
+  explicit: Option<&[ExplicitTick]>,
+  range: (f64, f64),
+  (major_len, minor_len): (f64, f64),
+  svg_w: f64,
+  edge_stroke: &str,
+) -> Vec<(f64, Option<String>, (f64, f64), String)> {
+  if let Some(list) = explicit {
+    list
+      .iter()
+      .map(|t| {
+        let reach = t
+          .len
+          .map_or((major_len, 0.0), |(i, o)| (i * svg_w, o * svg_w));
+        let stroke = t.style.as_ref().map_or_else(
+          || edge_stroke.to_string(),
+          |st| frame_tick_mark_stroke(st, edge_stroke),
+        );
+        (t.pos, Some(t.label.clone()), reach, stroke)
+      })
+      .collect()
+  } else {
+    let ticks = generate_ticks(range.0, range.1);
+    let step = tick_sequence_step(&ticks);
+    let minor = axis_minor_ticks(&TickSpec::Automatic, range.0, range.1);
+    ticks
+      .iter()
+      .map(|&v| {
+        let label = svg_escape(&format_tick_in_sequence(v, step));
+        (v, Some(label), (major_len, 0.0), edge_stroke.to_string())
+      })
+      .chain(
+        minor
+          .into_iter()
+          .map(|v| (v, None, (minor_len, 0.0), edge_stroke.to_string())),
+      )
+      .collect()
+  }
+}
+
+/// The stroke attributes of a frame tick mark given its own style: its color
+/// and thickness replace the edge's (`edge_stroke`), whose other attributes
+/// stay.
+fn frame_tick_mark_stroke(
+  style: &crate::functions::plot::SeriesStyle,
+  edge_stroke: &str,
+) -> String {
+  let mut attrs: Vec<String> =
+    edge_stroke.split_whitespace().map(str::to_string).collect();
+  let mut set = |key: &str, value: String| {
+    let attr = format!("{key}=\"{value}\"");
+    match attrs.iter_mut().find(|a| a.starts_with(&format!("{key}="))) {
+      Some(a) => *a = attr,
+      None => attrs.push(attr),
+    }
+  };
+  if let Some(c) = style.color {
+    let (r, g, b) = crate::functions::plot::color_to_rgb8(c);
+    set("stroke", format!("rgb({r},{g},{b})"));
+  }
+  if let Some(t) = style.thickness {
+    set("stroke-width", format!("{}", (t * 100.0).round() / 100.0));
+  }
+  attrs.join(" ")
 }
 
 /// One frame tick label whose first line has its baseline at `y`. A label
@@ -23185,7 +23263,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut frame_edges = [false; 4];
   // What each frame edge carries (see `parse_frame_tick_modes`).
   let mut frame_tick_modes = DEFAULT_FRAME_TICKS;
-  let mut frame_tick_lists: [Option<Vec<(f64, String)>>; 4] =
+  let mut frame_tick_lists: [Option<Vec<ExplicitTick>>; 4] =
     [None, None, None, None];
   let mut stored_frame_ticks = None;
   // `GridLines -> {xspec, yspec}` / `Ticks -> {xspec, yspec}` when a side

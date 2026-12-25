@@ -24,13 +24,13 @@ expression: "export_svg(r##\"BoxWhiskerChart[{{12, 15, 18, 22}, {8, 10, 14, 16}}
 <polyline points="256.34,93.75 225.76,93.75" fill="none" stroke="rgb(128,128,128)" stroke-width="1.00" stroke-linejoin="round" stroke-linecap="butt"/>
 </g>
 <rect x="0" y="0" width="343.54" height="212.32" fill="none" stroke="#666666" stroke-width="0.5"/>
-<line x1="102.49" y1="212.32" x2="102.49" y2="208.32" stroke="#666666" stroke-width="0.5"/>
+<line x1="102.49" y1="212.32" x2="102.49" y2="209.57" stroke="#666666" stroke-width="0.5"/>
 <text x="102.49" y="224.37" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
-<line x1="241.05" y1="212.32" x2="241.05" y2="208.32" stroke="#666666" stroke-width="0.5"/>
+<line x1="241.05" y1="212.32" x2="241.05" y2="209.57" stroke="#666666" stroke-width="0.5"/>
 <text x="241.05" y="224.37" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
-<line x1="102.49" y1="0" x2="102.49" y2="4.00" stroke="#666666" stroke-width="0.5"/>
+<line x1="102.49" y1="0" x2="102.49" y2="2.75" stroke="#666666" stroke-width="0.5"/>
 <text x="102.49" y="-5.12" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
-<line x1="241.05" y1="0" x2="241.05" y2="4.00" stroke="#666666" stroke-width="0.5"/>
+<line x1="241.05" y1="0" x2="241.05" y2="2.75" stroke="#666666" stroke-width="0.5"/>
 <text x="241.05" y="-5.12" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
 <line x1="0" y1="168.20" x2="4.00" y2="168.20" stroke="#666666" stroke-width="0.5"/>
 <text x="-3.00" y="171.67" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="end">10</text>
