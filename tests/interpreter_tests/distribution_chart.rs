@@ -38,8 +38,9 @@ fn quantile_element() {
   );
 }
 
-// ChartElementFunction -> "Density": a bar over the data range whose
-// color fades to white where the density estimate is lowest. Resolve WL's
+// ChartElementFunction -> "Density": a bar reaching over the density's
+// tails beyond the data range, its color fading to white where the
+// density estimate is lowest. Resolve WL's
 // paired light/dark directives before inspecting the light palette.
 #[test]
 fn density_element() {
@@ -50,10 +51,11 @@ fn density_element() {
        {Length[Cases[g, _Rectangle, Infinity]] == 1, \
         Length[Cases[g, _GraphicsComplex, Infinity]] == 1, \
         Min[cs[[All, 3]]] == 0.25, Max[cs[[All, 3]]] == 1., \
-        MinMax[Cases[g, Rectangle[{_, a_}, {_, b_}] :> {a, b}, Infinity]]}"
+        MinMax[Cases[g, Rectangle[{_, a_}, {_, b_}] :> {a, b}, Infinity]] // \
+          (#[[1]] < 1 && #[[2]] > 9 &)}"
     )
     .unwrap(),
-    "{True, True, True, True, {1., 9.}}"
+    "{True, True, True, True, True}"
   );
 }
 
@@ -111,5 +113,77 @@ fn histogram_density_element() {
     .unwrap(),
     "{0, {{0.2, -0.5, 0.5}, {0.4, 0.5, 1.5}, {0.8, 1.5, 2.5}, \
      {0.2, 2.5, 3.5}, {0.2, 8.5, 9.5}, {0.8, 4.5, 5.5}, {0.4, 5.5, 6.5}}}"
+  );
+}
+
+// "SmoothDensity" (like the default element) lets the violin trail off
+// beyond the data's range instead of cutting it at the extremes.
+#[test]
+fn smooth_density_trails_beyond_data_range() {
+  assert_eq!(
+    interpret(
+      "g = DistributionChart[{{1, 2, 2, 3, 3, 3, 4, 5, 9}}, ChartElementFunction -> \"SmoothDensity\"]; \
+       ys = Cases[g, Polygon[pts_] :> pts[[All, 2]], Infinity][[1]]; \
+       {Min[ys] < 1, Max[ys] > 9}"
+    )
+    .unwrap(),
+    "{True, True}"
+  );
+}
+
+// Every element ChartElementData lists draws a chart of its own.
+#[test]
+fn every_listed_element_draws_shapes() {
+  assert_eq!(
+    interpret(
+      "d = {{1, 2, 2, 3, 3, 3, 4, 5, 9}, {2, 4, 4, 6}}; \
+       Table[Length[Cases[DistributionChart[d, ChartElementFunction -> e], \
+         _Rectangle | _Polygon | _GraphicsComplex, Infinity]] >= 2, \
+         {e, ChartElementData[\"DistributionChart\"]}] // Union"
+    )
+    .unwrap(),
+    "{True}"
+  );
+}
+
+// "PointDensity": a point at each datum over a density-shaded bar.
+#[test]
+fn point_density_element() {
+  assert_eq!(
+    interpret(
+      "g = DistributionChart[{{1, 2, 2, 3, 3, 3, 4, 5, 9}}, ChartElementFunction -> \"PointDensity\"]; \
+       pts = Last[Cases[g, Point[p_] :> p, Infinity]]; \
+       {Sort[pts[[All, 2]]], Length[Cases[g, _GraphicsComplex, Infinity]], \
+        MinMax[Cases[g, Rectangle[{_, a_}, {_, b_}] :> {a, b}, Infinity]]}"
+    )
+    .unwrap(),
+    "{{1., 2., 2., 3., 3., 3., 4., 5., 9.}, 1, {1., 9.}}"
+  );
+}
+
+// The quantile variants cross their bars at the quartiles and median.
+#[test]
+fn quantile_variants_draw_quantile_lines() {
+  assert_eq!(
+    interpret(
+      "Table[Cases[DistributionChart[{{1, 2, 2, 3, 3, 3, 4, 4, 5, 9}}, \
+         ChartElementFunction -> e], {_RGBColor, Line[{{_, y_}, _}]} :> y, Infinity], \
+         {e, {\"GlassQuantile\", \"FadingQuantile\", \"DensityQuantile\"}}]"
+    )
+    .unwrap(),
+    "{{2., 3., 4.}, {2., 3., 4.}, {2., 3., 4.}}"
+  );
+}
+
+// "LineDensity": a line across the bar at every datum.
+#[test]
+fn line_density_element() {
+  assert_eq!(
+    interpret(
+      "g = DistributionChart[{{1, 2, 2, 7}}, ChartElementFunction -> \"LineDensity\"]; \
+       Cases[g, Line[{{_, y_}, _}] :> y, Infinity]"
+    )
+    .unwrap(),
+    "{1., 2., 2., 7.}"
   );
 }

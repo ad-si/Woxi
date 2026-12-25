@@ -87,29 +87,19 @@ pub(crate) fn chart_styles(spec: Option<&Expr>, n: usize) -> Vec<Expr> {
 /// The violin of one dataset centered at `x`: its density estimate at
 /// `SAMPLES` heights across `[lo, hi]`, scaled to a half-width of at most
 /// `half_width`, traced up the right side and back down the left.
-fn violin(data: &[f64], x: f64, half_width: f64, smooth: bool) -> Vec<Expr> {
+fn violin(data: &[f64], x: f64, half_width: f64) -> Vec<Expr> {
   const SAMPLES: usize = 64;
-  let h = silverman_bandwidth(data);
-  let h = if h.is_finite() && h > 0.0 { h } else { 1.0 };
+  let h = bandwidth(data);
   let (min, max) = data
     .iter()
     .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
       (a.min(v), b.max(v))
     });
-  // "SmoothDensity" keeps to the data's range; the default density
-  // trails off over three bandwidths either side.
-  let (lo, hi) = if smooth {
-    (min, max)
-  } else {
-    (min - 3.0 * h, max + 3.0 * h)
-  };
+  // The density (the default as well as "SmoothDensity") trails off
+  // over three bandwidths either side of the data.
+  let (lo, hi) = (min - 3.0 * h, max + 3.0 * h);
   let (lo, hi) = if hi > lo { (lo, hi) } else { (lo - h, hi + h) };
-  let density = |y: f64| {
-    data
-      .iter()
-      .map(|v| (-0.5 * ((y - v) / h).powi(2)).exp())
-      .sum::<f64>()
-  };
+  let density = |y: f64| kernel_density(data, h, y);
   let ys: Vec<f64> = (0..SAMPLES)
     .map(|k| lo + (hi - lo) * k as f64 / (SAMPLES - 1) as f64)
     .collect();
@@ -212,111 +202,117 @@ fn column_rectangle(
   )
 }
 
-/// `ChartElementFunction -> "Quantile"`: a rectangle from the minimum to
-/// the maximum crossed by lines (in the fill darkened by 30%) at the
-/// quartiles and the median.
-fn quantile_column(
-  sorted: &[f64],
-  c: f64,
-  half: f64,
-  origin: Origin,
-  fill: &Expr,
-) -> Expr {
-  let n = sorted.len() as f64;
-  // `Quantile`'s default definition: the ceil(n q)-th smallest value.
-  let q = |p: f64| sorted[((n * p).ceil() as usize).clamp(1, sorted.len()) - 1];
-  let line_color = match fill_rgb(fill) {
-    Some((r, g, b)) => rgb(0.7 * r, 0.7 * g, 0.7 * b),
-    None => call("GrayLevel", vec![Expr::Real(0.35)]),
-  };
-  let mut rectangle =
-    column_rectangle(origin, c, half, sorted[0], sorted[sorted.len() - 1]);
-  if let Expr::FunctionCall { args, .. } = &mut rectangle {
-    args.push(Expr::Rule {
-      pattern: Box::new(Expr::String("RoundingRadius".into())),
-      replacement: Box::new(Expr::Integer(0)),
-    });
-  }
-  let mut parts = vec![rectangle];
-  for p in [0.25, 0.5, 0.75] {
-    let v = q(p);
-    parts.push(Expr::List(
-      vec![
-        line_color.clone(),
-        call(
-          "Line",
-          vec![Expr::List(
-            vec![origin.point(c - half, v), origin.point(c + half, v)].into(),
-          )],
-        ),
-      ]
-      .into(),
-    ));
-  }
-  Expr::List(parts.into())
+/// The rectangle-shaped `ChartElementFunction`s: one bar per dataset
+/// instead of a violin.
+#[derive(Clone, Copy, PartialEq)]
+enum ColumnElement {
+  /// A plain bar from the minimum to the maximum.
+  DistributionRectangle,
+  /// A bar crossed by lines at the quartiles and the median.
+  Quantile,
+  /// A bar whose color follows the density estimate, reaching as far as
+  /// the density's tails.
+  Density,
+  /// A density-shaded bar over the data's range with quantile lines.
+  DensityQuantile,
+  /// A bar fading from the median toward both extremes, with quantile
+  /// lines.
+  FadingQuantile,
+  /// A bar shaded across like a glass cylinder, with quantile lines.
+  GlassQuantile,
+  /// A density-shaded bar with a point at each datum.
+  PointDensity,
+  /// A light bar with a line across it at each datum.
+  LineDensity,
 }
 
-/// `ChartElementFunction -> "Density"`: a bar over the data's range whose
-/// color fades from the fill (where the kernel density estimate peaks)
-/// to white (where it is lowest).
-fn density_column(
-  sorted: &[f64],
+impl ColumnElement {
+  fn parse(name: &str) -> Option<Self> {
+    Some(match name {
+      "DistributionRectangle" => Self::DistributionRectangle,
+      "Quantile" => Self::Quantile,
+      "Density" => Self::Density,
+      "DensityQuantile" => Self::DensityQuantile,
+      "FadingQuantile" => Self::FadingQuantile,
+      "GlassQuantile" => Self::GlassQuantile,
+      "PointDensity" => Self::PointDensity,
+      "LineDensity" => Self::LineDensity,
+      _ => return None,
+    })
+  }
+
+  fn has_quantile_lines(self) -> bool {
+    matches!(
+      self,
+      Self::Quantile
+        | Self::DensityQuantile
+        | Self::FadingQuantile
+        | Self::GlassQuantile
+    )
+  }
+}
+
+/// The Silverman bandwidth of `data`, 1 when that is degenerate.
+fn bandwidth(data: &[f64]) -> f64 {
+  let h = silverman_bandwidth(data);
+  if h.is_finite() && h > 0.0 { h } else { 1.0 }
+}
+
+/// The (unnormalized) Gaussian kernel density of `data` at `y`.
+fn kernel_density(data: &[f64], h: f64, y: f64) -> f64 {
+  data
+    .iter()
+    .map(|v| (-0.5 * ((y - v) / h).powi(2)).exp())
+    .sum()
+}
+
+/// The fill `(r, g, b)` faded toward the background: `t = 1` is the fill
+/// itself, `t = 0` white (a dark gray in dark mode).
+fn tint((r, g, b): (f64, f64, f64), t: f64) -> Expr {
+  let base = if crate::is_dark_mode() { 0.1 } else { 1.0 };
+  rgb(
+    base + t * (r - base),
+    base + t * (g - base),
+    base + t * (b - base),
+  )
+}
+
+/// The fill darkened to `factor` of its brightness.
+fn darken((r, g, b): (f64, f64, f64), factor: f64) -> Expr {
+  rgb(factor * r, factor * g, factor * b)
+}
+
+/// The fill's channels, the default chart color for a fill that is not a
+/// plain color.
+fn fill_channels(fill: &Expr) -> (f64, f64, f64) {
+  fill_rgb(fill).unwrap_or((DEFAULT_STYLE.0, DEFAULT_STYLE.1, DEFAULT_STYLE.2))
+}
+
+/// A `GraphicsComplex` covering the bar `(c ± half) × [lo, hi]` with
+/// colors interpolated between the `stops` (fraction, color), the
+/// fractions running along the value axis (`along`) or across the bar.
+fn shaded_column(
+  origin: Origin,
   c: f64,
   half: f64,
-  origin: Origin,
-  fill: &Expr,
+  (lo, hi): (f64, f64),
+  stops: &[(f64, Expr)],
+  along: bool,
 ) -> Expr {
-  const STRIPS: usize = 120;
-  let (r, g, b) = fill_rgb(fill).unwrap_or((
-    DEFAULT_STYLE.0,
-    DEFAULT_STYLE.1,
-    DEFAULT_STYLE.2,
-  ));
-  let h = silverman_bandwidth(sorted);
-  let h = if h.is_finite() && h > 0.0 { h } else { 1.0 };
-  let (lo, hi) = (sorted[0], sorted[sorted.len() - 1]);
-  let (lo, hi) = if hi > lo { (lo, hi) } else { (lo - h, hi + h) };
-  let density = |y: f64| {
-    sorted
-      .iter()
-      .map(|v| (-0.5 * ((y - v) / h).powi(2)).exp())
-      .sum::<f64>()
-  };
-  let ys: Vec<f64> = (0..=STRIPS)
-    .map(|k| lo + (hi - lo) * k as f64 / STRIPS as f64)
-    .collect();
-  let densities: Vec<f64> = ys.iter().map(|&y| density(y)).collect();
-  let (d_min, d_max) = densities
-    .iter()
-    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &d| {
-      (lo.min(d), hi.max(d))
-    });
-  let mut vertices = Vec::with_capacity(2 * ys.len());
-  let mut colors = Vec::with_capacity(2 * ys.len());
-  for (&y, &d) in ys.iter().zip(&densities) {
-    let t = if d_max > d_min {
-      (d - d_min) / (d_max - d_min)
+  let mut vertices = Vec::with_capacity(2 * stops.len());
+  let mut colors = Vec::with_capacity(2 * stops.len());
+  for (u, color) in stops {
+    let (a, b) = if along {
+      let y = lo + (hi - lo) * u;
+      (origin.point(c - half, y), origin.point(c + half, y))
     } else {
-      1.0
+      let x = c - half + 2.0 * half * u;
+      (origin.point(x, lo), origin.point(x, hi))
     };
-    vertices.push(origin.point(c - half, y));
-    vertices.push(origin.point(c + half, y));
-    let color = if crate::is_dark_mode() {
-      rgb(
-        0.1 + t * (r - 0.1),
-        0.1 + t * (g - 0.1),
-        0.1 + t * (b - 0.1),
-      )
-    } else {
-      rgb(
-        1.0 - t * (1.0 - r),
-        1.0 - t * (1.0 - g),
-        1.0 - t * (1.0 - b),
-      )
-    };
-    colors.extend([color.clone(), color]);
+    vertices.extend([a, b]);
+    colors.extend([color.clone(), color.clone()]);
   }
-  let indices = (0..STRIPS)
+  let indices = (0..stops.len().saturating_sub(1))
     .map(|i| {
       Expr::List(
         [2 * i + 1, 2 * i + 2, 2 * i + 4, 2 * i + 3]
@@ -326,22 +322,249 @@ fn density_column(
       )
     })
     .collect();
-  let parts = vec![
-    call("EdgeForm", vec![]),
-    column_rectangle(origin, c, half, lo, hi),
-    call(
-      "GraphicsComplex",
+  call(
+    "GraphicsComplex",
+    vec![
+      Expr::List(vertices.into()),
+      call("Polygon", vec![Expr::List(indices)]),
+      Expr::Rule {
+        pattern: Box::new(Expr::Identifier("VertexColors".into())),
+        replacement: Box::new(Expr::List(colors.into())),
+      },
+    ],
+  )
+}
+
+/// Color stops along `[lo, hi]` following the density estimate of
+/// `sorted`, from `floor` (lowest density) up to the full fill.
+fn density_stops(
+  sorted: &[f64],
+  h: f64,
+  (lo, hi): (f64, f64),
+  channels: (f64, f64, f64),
+  floor: f64,
+) -> Vec<(f64, Expr)> {
+  const STRIPS: usize = 120;
+  let us: Vec<f64> = (0..=STRIPS).map(|k| k as f64 / STRIPS as f64).collect();
+  let ds: Vec<f64> = us
+    .iter()
+    .map(|u| kernel_density(sorted, h, lo + (hi - lo) * u))
+    .collect();
+  let (d_min, d_max) = ds
+    .iter()
+    .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &d| {
+      (a.min(d), b.max(d))
+    });
+  us.iter()
+    .zip(&ds)
+    .map(|(&u, &d)| {
+      let t = if d_max > d_min {
+        (d - d_min) / (d_max - d_min)
+      } else {
+        1.0
+      };
+      (u, tint(channels, floor + (1.0 - floor) * t))
+    })
+    .collect()
+}
+
+/// The empirical distribution function of `sorted`, linearly
+/// interpolated between consecutive data.
+fn empirical_cdf(sorted: &[f64], y: f64) -> f64 {
+  let n = sorted.len();
+  if n < 2 {
+    return 0.5;
+  }
+  if y <= sorted[0] {
+    return 0.0;
+  }
+  if y >= sorted[n - 1] {
+    return 1.0;
+  }
+  let i = sorted.partition_point(|&v| v <= y).clamp(1, n - 1);
+  let (a, b) = (sorted[i - 1], sorted[i]);
+  let frac = if b > a { (y - a) / (b - a) } else { 1.0 };
+  ((i - 1) as f64 + frac) / (n - 1) as f64
+}
+
+/// Lines across the bar (in the fill darkened by 30%) at the quartiles
+/// and the median, `Quantile`'s default definition picking the
+/// ceil(n q)-th smallest value.
+fn quantile_lines(
+  sorted: &[f64],
+  c: f64,
+  half: f64,
+  origin: Origin,
+  fill: &Expr,
+) -> Vec<Expr> {
+  let n = sorted.len() as f64;
+  let q = |p: f64| sorted[((n * p).ceil() as usize).clamp(1, sorted.len()) - 1];
+  let line_color = match fill_rgb(fill) {
+    Some(channels) => darken(channels, 0.7),
+    None => call("GrayLevel", vec![Expr::Real(0.35)]),
+  };
+  [0.25, 0.5, 0.75]
+    .into_iter()
+    .map(|p| {
+      let v = q(p);
+      Expr::List(
+        vec![
+          line_color.clone(),
+          call(
+            "Line",
+            vec![Expr::List(
+              vec![origin.point(c - half, v), origin.point(c + half, v)].into(),
+            )],
+          ),
+        ]
+        .into(),
+      )
+    })
+    .collect()
+}
+
+/// The bar of one dataset for a rectangle-shaped element, with the value
+/// range it covers.
+fn element_column(
+  kind: ColumnElement,
+  sorted: &[f64],
+  c: f64,
+  half: f64,
+  origin: Origin,
+  fill: &Expr,
+) -> (Expr, (f64, f64)) {
+  let (min, max) = (sorted[0], sorted[sorted.len() - 1]);
+  let h = bandwidth(sorted);
+  let range = match kind {
+    ColumnElement::Density => (min - 3.0 * h, max + 3.0 * h),
+    _ if max > min => (min, max),
+    _ => (min - h, max + h),
+  };
+  let channels = fill_channels(fill);
+  let outline = || {
+    Expr::List(
       vec![
-        Expr::List(vertices.into()),
-        call("Polygon", vec![Expr::List(indices)]),
-        Expr::Rule {
-          pattern: Box::new(Expr::Identifier("VertexColors".into())),
-          replacement: Box::new(Expr::List(colors.into())),
-        },
-      ],
-    ),
-  ];
-  Expr::List(parts.into())
+        call("FaceForm", vec![id("None")]),
+        column_rectangle(origin, c, half, range.0, range.1),
+      ]
+      .into(),
+    )
+  };
+  let shaded = |stops: Vec<(f64, Expr)>, along: bool| {
+    Expr::List(
+      vec![
+        call("EdgeForm", vec![]),
+        shaded_column(origin, c, half, range, &stops, along),
+      ]
+      .into(),
+    )
+  };
+  let mut parts = match kind {
+    ColumnElement::DistributionRectangle | ColumnElement::Quantile => {
+      let mut rectangle = column_rectangle(origin, c, half, range.0, range.1);
+      if kind == ColumnElement::Quantile
+        && let Expr::FunctionCall { args, .. } = &mut rectangle
+      {
+        args.push(Expr::Rule {
+          pattern: Box::new(Expr::String("RoundingRadius".into())),
+          replacement: Box::new(Expr::Integer(0)),
+        });
+      }
+      vec![rectangle]
+    }
+    ColumnElement::Density | ColumnElement::DensityQuantile => vec![
+      shaded(density_stops(sorted, h, range, channels, 0.0), true),
+      outline(),
+    ],
+    ColumnElement::PointDensity => {
+      // Points scattered across the bar by the golden-ratio sequence, so
+      // repeated values stay apart and the picture is reproducible.
+      let golden = (5f64.sqrt() - 1.0) / 2.0;
+      let points = sorted
+        .iter()
+        .enumerate()
+        .map(|(k, &v)| {
+          let u = ((k + 1) as f64 * golden).fract();
+          origin.point(c + 0.8 * half * (2.0 * u - 1.0), v)
+        })
+        .collect();
+      vec![
+        shaded(density_stops(sorted, h, range, channels, 0.4), true),
+        outline(),
+        Expr::List(
+          vec![
+            call("GrayLevel", vec![Expr::Integer(0)]),
+            call("PointSize", vec![Expr::Real(0.006)]),
+            call("Point", vec![Expr::List(points)]),
+          ]
+          .into(),
+        ),
+      ]
+    }
+    ColumnElement::FadingQuantile => {
+      const STRIPS: usize = 120;
+      let stops = (0..=STRIPS)
+        .map(|k| {
+          let u = k as f64 / STRIPS as f64;
+          let y = range.0 + (range.1 - range.0) * u;
+          let t = 1.0 - (2.0 * empirical_cdf(sorted, y) - 1.0).abs();
+          (u, tint(channels, 0.15 + 0.85 * t))
+        })
+        .collect();
+      vec![shaded(stops, true), outline()]
+    }
+    ColumnElement::GlassQuantile => {
+      // A highlight a third of the way across, darkening toward the
+      // edges, as light falls on a glass cylinder.
+      const STRIPS: usize = 40;
+      let stops = (0..=STRIPS)
+        .map(|k| {
+          let u = k as f64 / STRIPS as f64;
+          let shine = 0.55 * (-((u - 0.3) / 0.18).powi(2)).exp();
+          let shade = 1.0 - 0.35 * (2.0 * u - 1.0).powi(4);
+          let (r, g, b) = channels;
+          let mix = |x: f64| (x * shade) + shine * (1.0 - x * shade);
+          (u, rgb(mix(r), mix(g), mix(b)))
+        })
+        .collect();
+      vec![shaded(stops, false), outline()]
+    }
+    ColumnElement::LineDensity => {
+      let line_color = darken(channels, 0.7);
+      let lines = sorted
+        .iter()
+        .map(|&v| {
+          call(
+            "Line",
+            vec![Expr::List(
+              vec![origin.point(c - half, v), origin.point(c + half, v)].into(),
+            )],
+          )
+        })
+        .collect();
+      vec![
+        Expr::List(
+          vec![
+            call("Opacity", vec![Expr::Real(0.3)]),
+            column_rectangle(origin, c, half, range.0, range.1),
+          ]
+          .into(),
+        ),
+        Expr::List(
+          vec![
+            line_color,
+            call("Opacity", vec![Expr::Real(0.5)]),
+            Expr::List(lines),
+          ]
+          .into(),
+        ),
+      ]
+    }
+  };
+  if kind.has_quantile_lines() {
+    parts.extend(quantile_lines(sorted, c, half, origin, fill));
+  }
+  (Expr::List(parts.into()), range)
 }
 
 pub fn distribution_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -401,8 +624,6 @@ pub fn distribution_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let n = datasets.len();
   let fills = chart_styles(style.as_ref(), n);
-  let smooth =
-    matches!(&element, Some(Expr::String(s)) if s == "SmoothDensity");
   let histogram =
     matches!(&element, Some(Expr::String(s)) if s == "HistogramDensity");
   let edge = call(
@@ -419,24 +640,21 @@ pub fn distribution_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(Expr::List(items)) => items.to_vec(),
     _ => Vec::new(),
   };
-  if let Some(Expr::String(name)) = &element
-    && (name == "Quantile" || name == "Density")
-  {
-    let quantile = name == "Quantile";
+  if let Some(kind) = match &element {
+    Some(Expr::String(name)) => ColumnElement::parse(name),
+    _ => None,
+  } {
     let slots = BoxSlots::new(n, spacing, false);
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     let mut columns = Vec::with_capacity(n);
     for (i, data) in datasets.iter().enumerate() {
       let mut sorted = data.clone();
       sorted.sort_by(f64::total_cmp);
-      lo = lo.min(sorted[0]);
-      hi = hi.max(sorted[sorted.len() - 1]);
       let c = (i + 1) as f64;
-      let column = if quantile {
-        quantile_column(&sorted, c, slots.half, origin, &fills[i])
-      } else {
-        density_column(&sorted, c, slots.half, origin, &fills[i])
-      };
+      let (column, (a, b)) =
+        element_column(kind, &sorted, c, slots.half, origin, &fills[i]);
+      lo = lo.min(a);
+      hi = hi.max(b);
       columns.push(Expr::List(
         vec![
           call("Directive", vec![edge.clone(), fills[i].clone()]),
@@ -467,10 +685,7 @@ pub fn distribution_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let shape = if histogram {
       Expr::List(histogram_violin(data, x, 0.4).into())
     } else {
-      call(
-        "Polygon",
-        vec![Expr::List(violin(data, x, 0.4, smooth).into())],
-      )
+      call("Polygon", vec![Expr::List(violin(data, x, 0.4).into())])
     };
     content.push(Expr::List(
       vec![
@@ -570,10 +785,19 @@ mod review_density_tests {
   #[test]
   fn density_fades_at_both_ends_without_a_horizontal_color_ramp() {
     for data in [vec![-2., -1., 0., 0., 0., 1., 2.], vec![1., 2., 3., 4., 5.]] {
-      let expr =
-        density_column(&data, 1.0, 0.3, Origin::Bottom, &rgb(1.0, 0.8, 0.2));
+      let (expr, _) = element_column(
+        ColumnElement::Density,
+        &data,
+        1.0,
+        0.3,
+        Origin::Bottom,
+        &rgb(1.0, 0.8, 0.2),
+      );
       let Expr::List(parts) = &expr else { panic!() };
-      let Expr::FunctionCall { args, .. } = &parts[2] else {
+      let Expr::List(shaded) = &parts[0] else {
+        panic!()
+      };
+      let Expr::FunctionCall { args, .. } = &shaded[1] else {
         panic!()
       };
       let Expr::Rule { replacement, .. } = &args[2] else {
