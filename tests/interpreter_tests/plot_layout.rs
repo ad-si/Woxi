@@ -774,6 +774,91 @@ mod series_end_labels {
     assert!(shown.contains(">a</text>") && shown.contains(">b</text>"));
   }
 
+  /// The points of each gray leader line, one list per leader.
+  fn leaders(svg: &str) -> Vec<Vec<(f64, f64)>> {
+    svg
+      .split("<polyline ")
+      .skip(1)
+      .filter(|tag| tag.contains("fill=\"none\" stroke=\"#AAAAAA\""))
+      .map(|tag| {
+        let start = tag.find("points=\"").unwrap() + 8;
+        let end = start + tag[start..].find('"').unwrap();
+        tag[start..end]
+          .split_whitespace()
+          .map(|p| {
+            let (x, y) = p.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect()
+      })
+      .collect()
+  }
+
+  /// A curve that leaves the top of the plot range is labeled from where
+  /// it crosses the range's edge: its leader runs along the top from the
+  /// crossing to the label, as in WL. Regression: the leader started at
+  /// the range's right edge, far from the curve.
+  #[test]
+  fn a_curve_leaving_the_range_is_labeled_from_its_crossing() {
+    for (expr, cross) in [
+      ("10 x", 0.2),
+      ("4 - 10 x", 0.4),
+      ("If[x < 0.5, 0.5, 5 x]", 0.5),
+    ] {
+      let svg = svg_of(&format!(
+        "Plot[{{x, {expr}}}, {{x, 0, 1}}, PlotRange -> {{0, 2}}, \
+         PlotLabels -> {{\"a\", \"b\"}}]"
+      ));
+      let lines = leaders(&svg);
+      assert_eq!(lines.len(), 2, "{expr}: {svg}");
+      // The first curve spans the x range.
+      let xs: Vec<f64> = polyline_points(&svg, "#3D99CC")
+        .iter()
+        .map(|p| p.0)
+        .collect();
+      let x0 = xs.iter().copied().fold(f64::INFINITY, f64::min);
+      let x1 = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+      let b = lines
+        .iter()
+        .find(|l| l[0].0 < x1 - 1.0)
+        .unwrap_or_else(|| panic!("{expr}: {lines:?}"));
+      let frac = (b[0].0 - x0) / (x1 - x0);
+      assert!((frac - cross).abs() < 0.03, "{expr}: {frac} {lines:?}");
+      // It is horizontal, at the edge the curve leaves through.
+      assert!(b.iter().all(|p| (p.1 - b[0].1).abs() < 0.5), "{b:?}");
+    }
+  }
+
+  /// A curve that ends on the x axis has its label lifted clear of the
+  /// x `AxesLabel` beside the axis's end, the leader climbing to it at
+  /// once. Regression: the label was drawn over the axis label.
+  #[test]
+  fn an_end_label_clears_the_x_axis_label() {
+    let plot = "Plot[{Exp[-x], 1 - Exp[-x]}, {x, 0, 10}, \
+                PlotLabels -> {\"decay\", \"growth\"}";
+    for style in ["", ", LabelStyle -> 14"] {
+      let svg =
+        svg_of(&format!("{plot}, AxesLabel -> {{\"x\", \"y\"}}{style}]"));
+      let (_, axis_label_y) = label_at(&svg, "x");
+      let (_, decay_y) = label_at(&svg, "decay");
+      // The label's baseline sits above the axis label's top.
+      assert!(decay_y < axis_label_y - 140.0, "{style}: {decay_y} {svg}");
+      let lines = leaders(&svg);
+      let decay = lines
+        .iter()
+        .max_by(|p, q| p[0].1.total_cmp(&q[0].1))
+        .unwrap();
+      assert_eq!(decay.len(), 3, "{decay:?}");
+      // The curve at the top is labeled where it ends, straight across.
+      let (_, growth_y) = label_at(&svg, "growth");
+      assert!(growth_y < decay_y, "{growth_y} {decay_y}");
+    }
+    // Without an axis label it stays level with its curve end.
+    let svg = svg_of(&format!("{plot}]"));
+    let lines = leaders(&svg);
+    assert!(lines.iter().all(|l| l.len() == 2), "{lines:?}");
+  }
+
   #[test]
   fn a_positioned_callout_keeps_its_place() {
     // `Callout[data, label, Above]` is not moved to the series end: it

@@ -7851,17 +7851,15 @@ Minimal/Grid/Frame themes and callout leaders. Still different:
 - `Charting`SimpleTicks` frame ticks of the themes (majors only, at most six)
   are reproduced, but their tick marks keep the default length.
 
-### `Plot` end labels do not avoid the axis label
+### `Plot` end labels sit closer to the axis label and the range edge
 
 `Plot[{f1, f2}, …, PlotLabels -> {"a", "b"}, AxesLabel -> {"x", "y"}]`
-hangs each label past the right end of the plot at its curve's height. A
-curve that ends on the x axis (a spectrum decaying to 0) puts its label
-right on top of the `AxesLabel` that sits there. Wolfram lifts the label
-clear of the axis label and joins it to the curve end with a bent gray
-leader. A curve that leaves the top of the plot range is labeled from where
-it crosses the range's edge. Woxi starts the leader at the range's right
-edge. Seen in a Demonstration snapshot; WL's leader optimizer has not been
-measured.
+lifts the label of a curve that ends on the x axis just clear (4 pt) of the
+`AxesLabel` there, and labels a curve that leaves the top of the range level
+with that edge, its leader running from the crossing. In a Demonstration
+snapshot Wolfram lifts the first label further (about three label heights)
+and pulls the second down from the edge (about two), both joined by rounded
+gray leaders. WL's leader optimizer has not been measured.
 
 ### A legend placed at a named corner is aligned to the whole image
 

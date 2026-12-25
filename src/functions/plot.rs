@@ -9706,59 +9706,147 @@ fn inject_plot_labels(
   let Some(insert_pos) = buf.rfind("</svg>") else {
     return;
   };
-  // Each label's series, its curve end (px, py) and its own text height.
-  let mut placed: Vec<(usize, &String, f64, f64, f64)> = Vec::new();
+  let to_px = |x: f64| plot_x0 + (x - x_min) / (x_max - x_min) * plot_w;
+  let to_py = |y: f64| {
+    plot_top + plot_h * (1.0 - ((y - y_min) / (y_max - y_min)).clamp(0.0, 1.0))
+  };
+  let label_h = plot_padding::line_height(font_size);
+  // The band the x `AxesLabel` covers past the right end of the x axis:
+  // an end label there is moved clear of it, as Wolfram lifts the label
+  // of a curve that ends on the axis (a spectrum decaying to 0).
+  let axis_label_band = opts
+    .axes_label
+    .as_ref()
+    .filter(|(x_label, _)| opts.axes.0 && !opts.frame && !x_label.is_empty())
+    .map(|(x_label, _)| {
+      let x_scale = AxisScale {
+        min: x_min,
+        max: x_max,
+        log: opts.log_x,
+      };
+      let y_scale = AxisScale {
+        min: y_min,
+        max: y_max,
+        log: opts.log_y,
+      };
+      let (_, axis_y) = crate::functions::plot_axes::axes_crossing_px(
+        plot_area,
+        x_scale,
+        y_scale,
+        opts.axes_origin_point(x_scale, y_scale),
+      );
+      let axis_font = plot_padding::plot_label_font(opts) * sf;
+      let half = if let Some((_, h)) =
+        crate::functions::graphics::axes_label_picture_size(x_label)
+      {
+        h * axis_font / plot_padding::LABEL_FONT / 2.0
+      } else {
+        let lines = label_markup_lines(x_label).len().max(1) as f64;
+        f64::midpoint(
+          plot_padding::line_height(axis_font),
+          (lines - 1.0) * plot_padding::line_pitch(axis_font),
+        )
+      };
+      (axis_y - half, axis_y + half)
+    });
+  // Each label's series, where its leader starts, its curve end (px, py),
+  // the height its text is set at, and whether it was lifted off the axis
+  // label.
+  let mut placed: Vec<(usize, &String, f64, f64, f64, f64, bool)> = Vec::new();
   for (series_idx, label) in opts.plot_labels.iter().enumerate() {
     let Some(label_text) = label else { continue };
     let Some(points) = all_points.get(series_idx) else {
       continue;
     };
+    let shown: Vec<(f64, f64)> = points
+      .iter()
+      .copied()
+      .filter(|(x, y)| {
+        x.is_finite() && y.is_finite() && *x <= x_max && *x >= x_min
+      })
+      .collect();
     // The curve's right-hand end: the last point inside the plotted range.
-    let Some(&(data_x, data_y)) = points.iter().rev().find(|(x, y)| {
-      x.is_finite() && y.is_finite() && *x <= x_max && *x >= x_min
-    }) else {
+    let Some(&(data_x, data_y)) = shown.last() else {
       continue;
     };
-    let frac_x = (data_x - x_min) / (x_max - x_min);
-    let frac_y = ((data_y - y_min) / (y_max - y_min)).clamp(0.0, 1.0);
-    let px = plot_x0 + frac_x * plot_w;
-    let py = plot_top + plot_h * (1.0 - frac_y);
-    placed.push((series_idx, label_text, px, py, py));
+    let px = to_px(data_x);
+    let py = to_py(data_y);
+    // A curve that ends outside the y range is labeled from where it last
+    // crosses the range's edge: the leader runs along that edge from the
+    // crossing to the label.
+    let inside = |y: f64| y >= y_min && y <= y_max;
+    let start_x = if inside(data_y) {
+      px
+    } else {
+      shown
+        .windows(2)
+        .rev()
+        .find(|w| inside(w[0].1) && !inside(w[1].1))
+        .map_or(px, |w| {
+          let edge = if w[1].1 > y_max { y_max } else { y_min };
+          let t = (edge - w[0].1) / (w[1].1 - w[0].1);
+          to_px(w[0].0 + t * (w[1].0 - w[0].0))
+        })
+    };
+    let mut ly = py;
+    let mut lifted = false;
+    if let Some((top, bottom)) = axis_label_band {
+      let gap = 4.0 * sf;
+      if ly + label_h / 2.0 + gap > top && ly - label_h / 2.0 - gap < bottom {
+        ly = if ly <= f64::midpoint(top, bottom) {
+          top - gap - label_h / 2.0
+        } else {
+          bottom + gap + label_h / 2.0
+        };
+        lifted = true;
+      }
+    }
+    placed.push((series_idx, label_text, start_x, px, py, ly, lifted));
   }
   // Labels whose curves end close together are spread apart vertically
   // (top to bottom, one line height between them); a callout's leader
   // then bends from its curve end to its label.
   let line_h = font_size * 1.6;
   placed
-    .sort_by(|a, b| a.3.partial_cmp(&b.3).unwrap_or(std::cmp::Ordering::Equal));
+    .sort_by(|a, b| a.5.partial_cmp(&b.5).unwrap_or(std::cmp::Ordering::Equal));
+  let wanted: Vec<f64> = placed.iter().map(|p| p.5).collect();
   for i in 1..placed.len() {
-    let min_y = placed[i - 1].4 + line_h;
-    if placed[i].4 < min_y {
-      placed[i].4 = min_y;
+    let min_y = placed[i - 1].5 + line_h;
+    if placed[i].5 < min_y {
+      placed[i].5 = min_y;
     }
   }
-  // Re-center a spread group on its curve ends.
-  if let (Some(first), Some(last)) = (placed.first(), placed.last()) {
-    let shift = ((first.3 + last.3) - (first.4 + last.4)) / 2.0;
+  // Re-center a spread group on the heights its labels asked for.
+  if let (Some(first), Some(last)) = (wanted.first(), wanted.last()) {
+    let n = placed.len();
+    let shift = ((first + last) - (placed[0].5 + placed[n - 1].5)) / 2.0;
     if shift < 0.0 {
       for p in &mut placed {
-        p.4 += shift;
+        p.5 += shift;
       }
     }
   }
 
   let mut label_svg = String::new();
-  for (series_idx, label_text, px, py, ly) in placed {
+  for (series_idx, label_text, start_x, px, py, ly, lifted) in placed {
     // A callout's leader: a gray 1.25 pt line on a translucent white halo,
     // from 3.5 pt past the point, as WL 15 draws it.
     let mut text_x = px + sf * 6.0;
     if opts.plot_label_leaders.get(series_idx) == Some(&true) {
       let (x1, x2) = (px + 3.5 * sf, px + (3.5 + PLOT_LABEL_LEADER) * sf);
+      // A leader from a crossing of the range's edge starts at it.
+      let x0 = if start_x < px { start_x } else { x1 };
       let points = if (ly - py).abs() < 0.5 * sf {
-        format!("{x1:.1},{py:.1} {x2:.1},{py:.1}")
+        format!("{x0:.1},{py:.1} {x2:.1},{py:.1}")
+      } else if lifted {
+        // Off the axis label it climbs at once, before the label begins.
+        format!(
+          "{x0:.1},{py:.1} {:.1},{ly:.1} {x2:.1},{ly:.1}",
+          x1 + 6.0 * sf
+        )
       } else {
         format!(
-          "{x1:.1},{py:.1} {:.1},{py:.1} {:.1},{ly:.1} {x2:.1},{ly:.1}",
+          "{x0:.1},{py:.1} {:.1},{py:.1} {:.1},{ly:.1} {x2:.1},{ly:.1}",
           x1 + 8.0 * sf,
           x1 + 16.0 * sf,
         )
