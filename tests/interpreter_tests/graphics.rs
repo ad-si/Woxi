@@ -5242,7 +5242,7 @@ mod graphics {
         (
           format!(
             "GeometricTransformation[{{Thickness[0.02], {line}}}, \
-             {{{{0, -2}}, {{2, 0}}}}]"
+             {{{{0, 2}}, {{2, 0}}}}]"
           ),
           2.0,
         ),
