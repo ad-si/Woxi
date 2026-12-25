@@ -8,7 +8,7 @@
     simple and otherwise `Root[{f, z0}]` objects, and `N` evaluates those for
     complex `z0` and multiple zeros. `Abs[z] < r` now bounds periodic `Solve`
     families on both sides, and bounded trigonometric `Reduce` results are
-    in increasing order.
+    in increasing order. (#4449)
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
