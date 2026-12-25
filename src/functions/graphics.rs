@@ -20213,7 +20213,7 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
           {
             runs.push(plain(&format!(" {op} ")));
           }
-          Expr::String(op) if op == "," && i + 1 < items.len() => {
+          Expr::String(op) if op == "," && spaced_after_separator(items, i) => {
             runs.push(plain(", "));
           }
           _ => runs.extend(traditional_box_runs(item)?),
@@ -20266,6 +20266,16 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
     }
     _ => None,
   }
+}
+
+/// Whether the separator (a comma) at `items[i]` of a box row is set with an
+/// automatic space after it: something follows it, and that is not a space
+/// written out in the row (`RowBox[{"0", ",", " ", "1"}]`), which already
+/// sets the gap.
+fn spaced_after_separator(items: &[Expr], i: usize) -> bool {
+  items.get(i + 1).is_some_and(|next| {
+    !matches!(next, Expr::String(s) if !s.is_empty() && s.trim().is_empty())
+  })
 }
 
 /// Whether `token` is the glyph of a binary logical connective in a
@@ -20401,6 +20411,107 @@ fn stacked_label_rows(text: &str) -> Option<Vec<LabelRow<'_>>> {
   any_fraction.then_some(rows)
 }
 
+/// The digit or sign a Unicode sub-/superscript glyph shrinks (`₀` → `0`).
+fn bare_script_glyph(c: char, superscript: bool) -> Option<char> {
+  "0123456789+-=()"
+    .chars()
+    .find(|&plain| unicode_script_char(plain, superscript) == Some(c))
+}
+
+/// Spell the Unicode script glyphs of a label (`x₀`) as marked scripts when
+/// the label also holds a marked script of the same kind (`p` sub `0,`).
+/// The glyphs are smaller than the scripts the SVG writer lowers or raises
+/// with a `<tspan>`, so a label mixing the two would set its scripts in two
+/// sizes. `ranges` are carried over to the new text. `None` when the label
+/// does not mix them.
+fn mark_bare_script_glyphs(
+  text: &str,
+  ranges: &[StyledRange],
+) -> Option<(String, Vec<StyledRange>)> {
+  let marked_sub = text.contains(SUBSCRIPT_START);
+  let marked_super = text.contains(SUPERSCRIPT_START);
+  if !marked_sub && !marked_super {
+    return None;
+  }
+  let script_of = |c: char| {
+    let sub = marked_sub.then(|| bare_script_glyph(c, false)).flatten();
+    let sup = || marked_super.then(|| bare_script_glyph(c, true)).flatten();
+    sub.map(|p| (p, false)).or_else(|| sup().map(|p| (p, true)))
+  };
+  let close = |superscript| {
+    if superscript {
+      SUPERSCRIPT_END
+    } else {
+      SUBSCRIPT_END
+    }
+  };
+  let mut out: Vec<char> = Vec::new();
+  // Where each character of `text` starts and ends in `out`.
+  let mut starts = Vec::new();
+  let mut ends: Vec<usize> = Vec::new();
+  let mut depth = 0usize;
+  let mut open: Option<bool> = None;
+  let mut changed = false;
+  for (i, c) in text.chars().enumerate() {
+    match c {
+      SUBSCRIPT_START | SUPERSCRIPT_START => depth += 1,
+      SUBSCRIPT_END | SUPERSCRIPT_END => depth = depth.saturating_sub(1),
+      _ => {}
+    }
+    let script = if depth == 0 { script_of(c) } else { None };
+    // A run of glyphs is one script, unless a style begins or ends in it.
+    let at_edge = ranges.iter().any(|r| r.start == i || r.end == i);
+    if let Some(superscript) = open
+      && (at_edge || script.map(|(_, s)| s) != Some(superscript))
+    {
+      out.push(close(superscript));
+      if let Some(end) = ends.last_mut() {
+        *end = out.len();
+      }
+      open = None;
+    }
+    starts.push(out.len());
+    match script {
+      Some((plain, superscript)) => {
+        changed = true;
+        if open.is_none() {
+          out.push(if superscript {
+            SUPERSCRIPT_START
+          } else {
+            SUBSCRIPT_START
+          });
+          open = Some(superscript);
+        }
+        out.push(plain);
+      }
+      None => out.push(c),
+    }
+    ends.push(out.len());
+  }
+  if !changed {
+    return None;
+  }
+  if let Some(superscript) = open {
+    out.push(close(superscript));
+    if let Some(end) = ends.last_mut() {
+      *end = out.len();
+    }
+  }
+  let ranges = ranges
+    .iter()
+    .map(|r| StyledRange {
+      start: starts.get(r.start).copied().unwrap_or(out.len()),
+      end: r
+        .end
+        .checked_sub(1)
+        .and_then(|last| ends.get(last).copied())
+        .unwrap_or(if r.end == 0 { 0 } else { out.len() }),
+      ..*r
+    })
+    .collect();
+  Some((out.into_iter().collect(), ranges))
+}
+
 /// [`svg_escape`] a single-line label, wrapping the characters inside
 /// `ranges` in a `<tspan>` that sets whatever of their slant, weight and
 /// color differs from the label's own (`style`, drawn in `fill`).
@@ -20410,6 +20521,9 @@ fn svg_escape_with_styles(
   style: &StyleState,
   fill: &str,
 ) -> String {
+  if let Some((text, ranges)) = mark_bare_script_glyphs(text, ranges) {
+    return svg_escape_with_styles(&text, &ranges, style, fill);
+  }
   if ranges.is_empty() {
     return svg_escape(text);
   }
@@ -27869,7 +27983,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           // Add space after bare comma (or semicolon, the parameter-group
           // separator of `₂F₁(a, b; c; x)`)
           if matches!(&items[i], Expr::String(s) if s == "," || s == ";")
-            && i + 1 < items.len()
+            && spaced_after_separator(items, i)
           {
             x += ch * 0.4;
           }
@@ -33077,7 +33191,7 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
             }
             result.push_str(&rendered);
             // Add space after comma separators (bare "," strings)
-            if rendered == "," && i + 1 < items.len() {
+            if rendered == "," && spaced_after_separator(items, i) {
               result.push(' ');
             }
           }
@@ -36741,7 +36855,9 @@ fn box_expr_to_plain_in(e: &Expr, spaced: bool) -> String {
         }
         // A comma separating items is followed by a space, as the front end
         // lays out `RowBox[{"4", ",", "1"}]` (`{4, 1}`).
-        Expr::String(op) if spaced && op == "," && i + 1 < items.len() => {
+        Expr::String(op)
+          if spaced && op == "," && spaced_after_separator(items, i) =>
+        {
           ", ".to_string()
         }
         Expr::String(op)
@@ -87585,6 +87701,79 @@ baseline-shift=\"sub\" font-size=\"90%\">m</tspan>)"
       "<tspan font-style=\"italic\">x</tspan>\
 <tspan baseline-shift=\"super\" font-size=\"90%\">*</tspan>"
     );
+  }
+
+  /// A label with one script the SVG writer lowers (`p` sub `0,`) sets its
+  /// digit scripts the same way: the Unicode glyph `₀` is smaller, so the
+  /// two subscripts of `(p₀, x₀)` came out in different sizes. The space
+  /// written after the comma is not doubled by the automatic one.
+  #[test]
+  fn scripts_of_one_text_label_share_a_size() {
+    let text_markup = |label: &str| -> String {
+      let svg = crate::interpret(&format!(
+        "ExportString[Graphics[Text[{label}]], \"SVG\"]"
+      ))
+      .unwrap();
+      let start = svg.find("<text").unwrap();
+      let open_end = start + svg[start..].find('>').unwrap() + 1;
+      let end = svg.find("</text>").unwrap();
+      svg[open_end..end].to_string()
+    };
+    let sub = |s: &str| {
+      format!("<tspan baseline-shift=\"sub\" font-size=\"90%\">{s}</tspan>")
+    };
+    let it = |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
+    assert_eq!(
+      text_markup(
+        r#""[\!\(\*SubscriptBox[\(a\), \(\(1\)\(,\)\(\ \)\)]\)\!\(\*SubscriptBox[\(b\), \(12\)]\)]""#
+      ),
+      format!(
+        "[{}{}{}{}{}{}]",
+        it("a"),
+        sub("1"),
+        sub(","),
+        sub(" "),
+        it("b"),
+        sub("12")
+      )
+    );
+    // Typeset expressions mix the same way.
+    assert_eq!(
+      text_markup("Row[{Subscript[a, 3], Subscript[b, \"max\"]}]"),
+      format!("{}{}{}{}", it("a"), sub("3"), it("b"), sub("max"))
+    );
+    // A label of digit scripts alone keeps the glyphs.
+    assert_eq!(
+      text_markup("Row[{Subscript[a, 3], Subscript[b, 4]}]"),
+      format!("{}\u{2083}{}\u{2084}", it("a"), it("b"))
+    );
+  }
+
+  /// Marking the script glyphs of a label moves the styled ranges with the
+  /// characters they cover, and leaves the other kind of script alone.
+  #[test]
+  fn marked_script_glyphs_carry_their_styles() {
+    let range = |start, end| StyledRange {
+      start,
+      end,
+      italic: true,
+      bold: false,
+      color: None,
+      size: None,
+      underline: false,
+    };
+    let marked = |s: &str| format!("{SUBSCRIPT_START}{s}{SUBSCRIPT_END}");
+    // `a₁₂` + `q` lowered + `²`: the first range ends inside the glyph run.
+    let text = format!("a\u{2081}\u{2082}b{}\u{B2}", marked("q"));
+    let (out, ranges) =
+      mark_bare_script_glyphs(&text, &[range(0, 2), range(3, 4)]).unwrap();
+    assert_eq!(
+      out,
+      format!("a{}{}b{}\u{B2}", marked("1"), marked("2"), marked("q"))
+    );
+    assert_eq!(ranges, vec![range(0, 4), range(7, 8)]);
+    assert!(mark_bare_script_glyphs("a\u{2081}", &[]).is_none());
+    assert!(mark_bare_script_glyphs(&marked("q"), &[]).is_none());
   }
 
   /// A styled string holding a subscript in box notation
