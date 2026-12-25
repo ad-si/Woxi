@@ -15796,6 +15796,7 @@ Unevaluated in Woxi:
 Verified 2026-12-24. Woxi's coefficients contain `Indeterminate` or
 unevaluated derivatives.
 
+- `Series[EllipticK[x], {x, 1, 1}]` (runs very long; WL's output not recorded)
 - `Series[Gamma[1/2, x], {x, 0, 4}]`, `Series[LogIntegral[1 + x], {x, 0, 4}]`
 - `Series[ArcSec[1 + x], {x, 0, 4}]`, `Series[Zeta[x], {x, 0, 4}]`,
   `Series[Binomial[2, x], {x, 0, 4}]`
@@ -15803,6 +15804,12 @@ unevaluated derivatives.
 - `Series[SinIntegral[x], {x, 1, 2}]` has `Sinc[1]` for WL's `Sin[1]`.
 - `Series[ExpIntegralEi[x], {x, 0, 4}]` lacks WL's branch term
   `-I*Pi*Floor[(Pi + Arg[x])/(2*Pi)]`.
+
+Not yet compared with WL: how it writes the logarithmic coefficients of
+`Series[BesselY[0, x], {x, 0, 4}]` and `PadeApproximant[BesselY[0, x], {x, 0,
+{2, 3}}]`, and what it gives where no approximant agrees through the full
+order (`PadeApproximant[Cos[x], {x, 0, {3, 3}}]`; Woxi gives the solution of
+`Q f - P = O[x]^7` in lowest terms).
 
 `Limit[UnitStep[x] + 1/Log[-x], x -> 0, Direction -> "FromBelow"]` is `1` in
 Woxi, `0` in WL: the slow logarithm hides the jump from the samples.
