@@ -38619,26 +38619,37 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
         continue;
       }
       let segments = crate::functions::plot::split_into_segments(&sd.points);
+      let fill_levels = sd.fill_levels(source_clip_y);
       for seg in &segments {
         // The plot's own (outlier-trimmed) y range clips the curve, as it
         // does in Wolfram: a pole such as `1/(x - a)` must not stretch the
         // range of whatever `Show` layers the curve onto.
         for piece in clip_segment_to_y_range(seg, clip_y) {
-          let coords: Vec<Expr> = piece
-            .iter()
-            .map(|&(x, y)| {
-              Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
-            })
-            .collect();
-          if coords.len() < 2 {
+          if piece.len() < 2 {
             continue;
           }
           // A `ColorFunction` curve is shaded through the colors at its
           // vertices, as Wolfram draws it (`Line[pts, VertexColors -> …]`).
+          // Where it crosses a level it is filled to, it has one more.
+          let vertices = crate::functions::plot::with_level_crossings(
+            &piece,
+            if sd.color_function.is_some() {
+              &fill_levels
+            } else {
+              &[]
+            },
+            (false, false),
+          );
+          let coords: Vec<Expr> = vertices
+            .iter()
+            .map(|&((x, y), _)| {
+              Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
+            })
+            .collect();
           let vertex_colors = sd.color_function.as_ref().and_then(|c| {
-            piece
+            vertices
               .iter()
-              .map(|&p| {
+              .map(|&(_, p)| {
                 crate::functions::plot::color_function_rgb(
                   &c.function,
                   c.scaling,
@@ -38747,8 +38758,9 @@ fn mesh_mark_primitives(marks: &[crate::syntax::MeshMark]) -> Vec<Expr> {
 /// shaded through the colors `color_at` gives the curve's vertices: one
 /// piece per step of the curve, each colored down to the level like the
 /// curve above (or below) it. A step crossing the level is split there
-/// into its two triangles, and one ending on it is a single triangle.
-/// `None` when a vertex has no color.
+/// into its two triangles, both colored there like the step's start (see
+/// [`crate::functions::plot::with_level_crossings`]), and one ending on it
+/// is a single triangle. `None` when a vertex has no color.
 ///
 /// The corners run counterclockwise, as Wolfram lists them: from the
 /// curve's start down to the level, along it and back up for a piece above
@@ -38760,56 +38772,52 @@ fn color_function_fill_polygons(
   ref_y: f64,
   color_at: &dyn Fn((f64, f64)) -> Option<Expr>,
 ) -> Option<Vec<Expr>> {
+  use crate::functions::plot::{ColoredVertex, with_level_crossings};
   let point =
     |(x, y): (f64, f64)| Expr::List(vec![Expr::Real(x), Expr::Real(y)].into());
   // The piece between the curve from `a` to `b` and the level, `above`
   // telling which side of the level it lies on.
-  let piece =
-    |a: (f64, f64), b: (f64, f64), above: bool| -> Option<Option<Expr>> {
-      let (base_a, base_b) = ((a.0, ref_y), (b.0, ref_y));
-      let ring = if above {
-        [a, base_a, base_b, b]
-      } else {
-        [base_a, a, b, base_b]
-      };
-      let mut corners: Vec<(f64, f64)> = Vec::with_capacity(4);
-      for corner in ring {
-        if corners.last() != Some(&corner) {
-          corners.push(corner);
-        }
-      }
-      if corners.len() > 1 && corners.first() == corners.last() {
-        corners.pop();
-      }
-      if corners.len() < 3 {
-        // A step along the level encloses nothing.
-        return Some(None);
-      }
-      // A corner on the level takes the color of the curve above it.
-      let colors = corners
-        .iter()
-        .map(|&(x, _)| color_at(if x == a.0 { a } else { b }))
-        .collect::<Option<Vec<Expr>>>()?;
-      Some(Some(call(
-        "Polygon",
-        vec![
-          Expr::List(corners.into_iter().map(point).collect::<Vec<_>>().into()),
-          rule_expr(id_expr("VertexColors"), Expr::List(colors.into())),
-        ],
-      )))
-    };
-  let mut polygons = Vec::new();
-  for step in seg.windows(2) {
-    let (a, b) = (step[0], step[1]);
-    if (a.1 - ref_y) * (b.1 - ref_y) < 0.0 {
-      let t = (ref_y - a.1) / (b.1 - a.1);
-      let crossing = (a.0 + t * (b.0 - a.0), ref_y);
-      polygons.extend(piece(a, crossing, a.1 > ref_y)?);
-      polygons.extend(piece(crossing, b, b.1 > ref_y)?);
+  let piece = |(a, color_a): ColoredVertex,
+               (b, color_b): ColoredVertex,
+               above: bool|
+   -> Option<Option<Expr>> {
+    let (base_a, base_b) = ((a.0, ref_y), (b.0, ref_y));
+    let ring = if above {
+      [a, base_a, base_b, b]
     } else {
-      let above = a.1 > ref_y || b.1 > ref_y;
-      polygons.extend(piece(a, b, above)?);
+      [base_a, a, b, base_b]
+    };
+    let mut corners: Vec<(f64, f64)> = Vec::with_capacity(4);
+    for corner in ring {
+      if corners.last() != Some(&corner) {
+        corners.push(corner);
+      }
     }
+    if corners.len() > 1 && corners.first() == corners.last() {
+      corners.pop();
+    }
+    if corners.len() < 3 {
+      // A step along the level encloses nothing.
+      return Some(None);
+    }
+    // A corner on the level takes the color of the curve above it.
+    let colors = corners
+      .iter()
+      .map(|&(x, _)| color_at(if x == a.0 { color_a } else { color_b }))
+      .collect::<Option<Vec<Expr>>>()?;
+    Some(Some(call(
+      "Polygon",
+      vec![
+        Expr::List(corners.into_iter().map(point).collect::<Vec<_>>().into()),
+        rule_expr(id_expr("VertexColors"), Expr::List(colors.into())),
+      ],
+    )))
+  };
+  let mut polygons = Vec::new();
+  let vertices = with_level_crossings(seg, &[ref_y], (false, false));
+  for step in vertices.windows(2) {
+    let above = step[0].0.1 > ref_y || step[1].0.1 > ref_y;
+    polygons.extend(piece(step[0], step[1], above)?);
   }
   Some(polygons)
 }

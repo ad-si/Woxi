@@ -302,6 +302,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- A filled `ColorFunction` curve and its fill keep the color of the previous
+    sample up to the point where they cross the filling level, as in Wolfram,
+    instead of calling the color function at the crossing.
 
 # 2026-12-07 - 0.5.0
 
