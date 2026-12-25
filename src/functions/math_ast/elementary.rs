@@ -1084,6 +1084,12 @@ pub fn sqrt_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return power_two(&flipped, &make_rational(-1, 2));
   }
+  if let Some(split) = crate::functions::math_ast::root_of_constant_powers(
+    &args[0],
+    &make_rational(1, 2),
+  )? {
+    return Ok(split);
+  }
   // Sqrt[I] / Sqrt[-I]: delegate to Power[base, 1/2] so the imaginary-unit
   // canonicalization (Sqrt[I] = (-1)^(1/4), Sqrt[-I] = -(-1)^(3/4)) applies.
   if matches!(&args[0], Expr::Identifier(s) if s == "I")

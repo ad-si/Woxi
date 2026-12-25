@@ -3702,12 +3702,12 @@ mod cases {
   fn struve_half_integer_closed_form() {
     assert_case(
       "StruveH[1/2, z]",
-      "Sqrt[2*Pi]/(Pi*Sqrt[z]) - (Sqrt[2/Pi]*Cos[z])/Sqrt[z]",
+      "Sqrt[2/Pi]/Sqrt[z] - (Sqrt[2/Pi]*Cos[z])/Sqrt[z]",
     );
     assert_case("StruveH[-1/2, z]", "(Sqrt[2/Pi]*Sin[z])/Sqrt[z]");
     assert_case(
       "StruveL[1/2, z]",
-      "-(Sqrt[2*Pi]/(Pi*Sqrt[z])) + (Sqrt[2/Pi]*Cosh[z])/Sqrt[z]",
+      "-(Sqrt[2/Pi]/Sqrt[z]) + (Sqrt[2/Pi]*Cosh[z])/Sqrt[z]",
     );
     assert_case("StruveL[-1/2, z]", "(Sqrt[2/Pi]*Sinh[z])/Sqrt[z]");
     // A machine-Real argument folds to the same float as wolframscript.

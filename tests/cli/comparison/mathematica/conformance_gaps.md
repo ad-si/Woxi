@@ -16244,3 +16244,13 @@ write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
 - `SpectrogramArray` stays unevaluated; `TotalVariationFilter`,
   `FourierDCT`, `FourierDST` and the wavelet filter coefficients differ in
   the last digits or in the stopping point of the iteration.
+
+## Radicals of numeric values
+
+- A negative numeric value does not join a radical: `Sqrt[2] Sqrt[Cos[2]]`
+  is `Sqrt[2*Cos[2]]` in wolframscript.
+- `Sqrt[2 (1 + Log[2])] x` prints the radical before `x`; wolframscript
+  sorts it behind.
+- `Solve[E^(x^2) == 4, x, Reals]` has `Sqrt[2*Log[2]]`, Woxi `Sqrt[Log[4]]`.
+- `Integrate[2^(-x^2), x]`, `Integrate[1/(x^2 + Log[2]), x]` and
+  `Integrate[1/(x^2 + Sin[1]), x]` stay unevaluated.
