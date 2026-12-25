@@ -2181,6 +2181,42 @@ mod integrate_split_power_derivative {
   }
 }
 
+/// Regression: integration by parts re-ran the same failing integrands in
+/// every branch and kept pairing `dv = E^t` with a `u` that holds `E^t`
+/// itself, so integrals such as `∫ (1 - x) Log[x]/(1 + x)` took seconds
+/// before finding their value another way.
+mod integration_by_parts_search {
+  use super::*;
+
+  #[test]
+  fn definite_integrals_whose_primitive_is_not_found() {
+    assert_eq!(
+      interpret("Integrate[(1 - x) Log[x]/(1 + x), {x, 0, 1}]").unwrap(),
+      "1 - Pi^2/6"
+    );
+    assert_eq!(
+      interpret("Integrate[x Log[x]/(1 + x^3), {x, 0, Infinity}]").unwrap(),
+      "(2*Pi^2)/27"
+    );
+  }
+
+  #[test]
+  fn exponential_parts_still_used() {
+    assert_eq!(
+      interpret("Integrate[t E^t/(1 + E^t), t]").unwrap(),
+      "t*Log[1 + E^t] + PolyLog[2, -E^t]"
+    );
+    assert_eq!(
+      interpret("Integrate[x E^x/(1 + E^x)^2, x]").unwrap(),
+      "x - x/(1 + E^x) - Log[1 + E^x]"
+    );
+    assert_eq!(
+      interpret("Integrate[x^2 E^x, x]").unwrap(),
+      "E^x*(2 - 2*x + x^2)"
+    );
+  }
+}
+
 mod integrate_reciprocal_powers {
   use super::*;
 
