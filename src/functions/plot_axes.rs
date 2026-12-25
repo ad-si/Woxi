@@ -300,13 +300,7 @@ fn axis_dash_attr(style: Option<&SeriesStyle>, w: f64, sf: f64) -> String {
   style
     .and_then(|s| s.dashing.as_ref())
     .filter(|d| !d.is_empty())
-    .map_or_default(|d| {
-      let lens: Vec<String> = d
-        .iter()
-        .map(|&l| format!("{:.1}", crate::functions::plot::dash_len(l, w, sf)))
-        .collect();
-      format!(" stroke-dasharray=\"{}\"", lens.join(","))
-    })
+    .map_or_default(|d| crate::functions::plot::dasharray_attr(d, w, sf))
 }
 
 /// The axis lines, tick marks and tick labels of an unframed plot.

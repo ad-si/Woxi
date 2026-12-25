@@ -302,6 +302,12 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- A zero gap in a dash pattern is no gap wherever the pattern is given:
+    `AbsoluteDashing[{15, 0}]` draws a solid line in the `PlotStyle`,
+    `Epilog`, axes, grid lines and contours of a plot and in the frames of
+    `Framed` and `Grid`, as it did in `Graphics`.
+- Named dash sizes (`Dashed`) apply to the value grid lines of a horizontal
+    bar chart.
 
 # 2026-12-07 - 0.5.0
 
