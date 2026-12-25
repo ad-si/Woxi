@@ -12144,6 +12144,10 @@ struct StyleState3D {
   /// color and opacity that lines, points, arrows and labels still use:
   /// `FaceForm` styles faces only.
   face_form: Option<FaceFormOverride>,
+  /// The label of the `Tooltip[g, label]` the primitive is drawn inside:
+  /// its dots are marked with it in the picture, so a live widget can show
+  /// the label while the pointer is over them. `None` outside a tooltip.
+  tooltip: Option<std::sync::Arc<str>>,
 }
 
 /// What a `FaceForm[spec]` overrides for faces, and the plain color and
@@ -12236,6 +12240,7 @@ impl Default for StyleState3D {
       font_family: None,
       text_background: None,
       face_form: None,
+      tooltip: None,
     }
   }
 }
@@ -16778,6 +16783,26 @@ fn collect_3d_primitives_styled(
         // Geometric transforms: collect the wrapped graphics, then map the
         // primitives through the affine transform (per copy for the
         // multi-offset Translate form).
+        // `Tooltip[g, label]` draws `g` only: the label must not leak into
+        // the scene. The label is kept on the style of `g`'s primitives so
+        // their dots can be marked with it (see `SceneEdge::tooltip`).
+        "Tooltip" if !args.is_empty() => {
+          let saved = style.tooltip.clone();
+          let label = args
+            .get(1)
+            .map_or_default(crate::functions::graphics::tooltip_label_text);
+          if !label.trim().is_empty() {
+            style.tooltip = Some(label.into());
+          }
+          collect_3d_primitives(&args[0], style, prims);
+          style.tooltip = saved;
+        }
+        // `Mouseover[g, hover]` draws `g`: the hover appearance replaces it
+        // only while the pointer is over it. `StatusArea[g, text]` draws
+        // `g` as it is.
+        "Mouseover" | "StatusArea" if !args.is_empty() => {
+          collect_3d_primitives(&args[0], style, prims);
+        }
         "Translate" | "Rotate" | "Scale" if args.len() >= 2 => {
           let mut sub = Vec::new();
           let saved = style.clone();
@@ -22920,6 +22945,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             font_family: None,
             text_background: None,
             face_form: None,
+            tooltip: None,
           },
         ),
       };
@@ -24238,6 +24264,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     /// sight, to hide it (see `line_draw_slots`): the Wolfram front end's
     /// depth offset for `Line` primitives. Zero for box edges and dots.
     lift: f64,
+    /// For a dot drawn inside `Tooltip[g, label]`: the label, recorded
+    /// on a group around the dot (see
+    /// [`crate::functions::graphics::TOOLTIP_HIT_ID_PREFIX`]).
+    tooltip: Option<std::sync::Arc<str>>,
   }
 
   // Build depth-sorted segments: the bounding-box edges plus all Line
@@ -24317,6 +24347,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           arrow_head: false,
           end_zone: [0.0, 1.0],
           lift: 0.0,
+          tooltip: None,
         });
       }
     }
@@ -24357,6 +24388,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           arrow_head: false,
           end_zone: [0.0, 1.0],
           lift: 0.0,
+          tooltip: None,
         });
       }
     }
@@ -24443,6 +24475,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             arrow_head: true,
             end_zone: [0.0, 1.0],
             lift: line_lift,
+            tooltip: None,
           });
         }
       }
@@ -24500,6 +24533,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 (1.0 - LINE_END_REACH - t0) / (t1 - t0),
               ],
               lift: line_lift,
+              tooltip: None,
             });
             piece_index += 1;
           }
@@ -24550,6 +24584,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             arrow_head: false,
             end_zone: [0.0, 1.0],
             lift: 0.0,
+            tooltip: None,
           });
         }
       }
@@ -24577,6 +24612,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           arrow_head: false,
           end_zone: [0.0, 1.0],
           lift: 0.0,
+          tooltip: style.tooltip.clone(),
         });
       }
     }
@@ -24683,10 +24719,23 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return;
       }
       if let Some(radius) = edge.dot_radius {
+        let tip = edge.tooltip.as_deref().map(|label| {
+          format!(
+            "<g id=\"{}{}\">\n",
+            crate::functions::graphics::TOOLTIP_HIT_ID_PREFIX,
+            crate::functions::graphics::hex_encode(label)
+          )
+        });
+        if let Some(open) = &tip {
+          svg.push_str(open);
+        }
         svg.push_str(&format!(
           "<circle cx=\"{ex0:.1}\" cy=\"{ey0:.1}\" r=\"{radius:.2}\" fill=\"{}\"{opacity_attr}/>\n",
           edge.color
         ));
+        if tip.is_some() {
+          svg.push_str("</g>\n");
+        }
         return;
       }
       let dash_attr =

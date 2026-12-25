@@ -18232,6 +18232,39 @@ mod tooltip_region_tests {
     assert!(note.y + note.height < 100.0, "{note:?}");
   }
 
+  /// `Tooltip[Point[…], label]` in a 3D picture: each labeled dot becomes a
+  /// small hover region carrying its label, so pointing at a marked point
+  /// of a scene (a star of a star map) names it. An unlabeled dot gets none.
+  #[test]
+  fn tooltip_points_of_a_3d_picture_become_hover_regions() {
+    let code = r#"Manipulate[
+      Graphics3D[{
+        Tooltip[Point[{0, 0, 0}], "first"],
+        Tooltip[Point[{s, 1, 1}], "second"],
+        Point[{1, 0, 1}]},
+        ImageSize -> 300],
+      {{s, 1, "shift"}, 0, 1}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let regions = &state.tooltip_regions;
+    let mut texts: Vec<&str> =
+      regions.iter().map(|r| r.text.as_str()).collect();
+    texts.sort_unstable();
+    assert_eq!(texts, ["first", "second"], "{regions:?}");
+    // Each region is the dot's disc, a few pixels across.
+    assert!(
+      regions.iter().all(|r| r.width > 1.0 && r.width < 10.0),
+      "{regions:?}"
+    );
+    assert!(
+      regions.iter().all(|r| r.x > 0.0 && r.x < 300.0),
+      "{regions:?}"
+    );
+  }
+
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
   /// randomly sampled Wolfram Demonstration notebook (a ring of sites
   /// stepped by nested `For` loops). Its body defines `f[t_, i_] = …` from
