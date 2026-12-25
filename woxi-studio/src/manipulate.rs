@@ -14539,6 +14539,35 @@ mod tests {
     );
   }
 
+  /// A stepless Trigger toward `Infinity` runs in real time, one unit per
+  /// second, and never wraps. Regression: it stepped a whole unit per tick
+  /// (about 17 per second), so a traveling wave `Cos[ω t - x]` driven by
+  /// it flickered instead of moving smoothly.
+  #[test]
+  fn stepless_infinite_trigger_runs_in_real_time() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[t, {{t, 0, \"time\"}, 0, Infinity, ControlType -> Trigger}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let current = |s: &ManipulateState| match &s.controls[0] {
+      ControlState::Trigger { current, .. } => *current,
+      other => panic!("expected a Trigger, got {other:?}"),
+    };
+    state.toggle_play();
+    let ticks = 500;
+    for _ in 0..ticks {
+      state.advance_animation();
+    }
+    let expected = (ticks as u64 * ANIM_INTERVAL_MS) as f64 / 1000.0;
+    assert!(
+      (current(&state) - expected).abs() < 1e-6,
+      "t = {} after {ticks} ticks, expected {expected}",
+      current(&state)
+    );
+  }
+
   /// A Trigger whose step names another control's variable (a speed
   /// setter) advances by that control's value, and follows it when the
   /// setter changes. Regression: the step fell back to 1, so the animation

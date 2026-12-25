@@ -64383,8 +64383,8 @@ pub enum ManipulateControl {
     /// The units per second the sweep moves at when the spec sets no
     /// `AnimationRate`: Wolfram runs a Trigger from `min` to `max` over its
     /// `DefaultDuration` (5 seconds unless set). `None` steps once per
-    /// tick — a sweep with an explicit step and no `DefaultDuration`, or
-    /// one with an infinite end.
+    /// tick — a sweep with an explicit step and no `DefaultDuration`. A
+    /// stepless sweep with an infinite end runs in real time (1 per second).
     default_rate: Option<f64>,
     label: String,
     label_runs: Vec<LabelRun>,
@@ -80099,10 +80099,18 @@ fn parse_manipulate_control(
       }
       _ => None,
     });
+    // A stepless sweep toward an infinite end has no duration to spread
+    // over: Wolfram runs it in real time, one unit per second (a clock).
+    let real_time = (step.is_none()
+      && default_duration.is_none()
+      && min.is_finite()
+      && max.is_infinite())
+    .then_some(1.0);
     let default_rate = default_duration
       .or(step.is_none().then_some(5.0))
       .filter(|_| min.is_finite() && max.is_finite() && min != max)
-      .map(|duration| (max - min).abs() / duration);
+      .map(|duration| (max - min).abs() / duration)
+      .or(real_time);
     let step = step.unwrap_or(1.0);
     let initial = explicit_initial
       .as_ref()
