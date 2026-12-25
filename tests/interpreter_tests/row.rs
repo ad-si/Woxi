@@ -1761,7 +1761,7 @@ fn row_draws_the_imaginary_unit_double_struck() {
     let svg = interpret(code).unwrap();
     assert!(!svg.contains('\u{2148}'), "raw imaginary unit: {svg}");
     assert!(
-      svg.contains("font-weight=\"800\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"0.035em\">i</tspan>"),
+      svg.contains("font-weight=\"800\" fill=\"none\" stroke=\"black\" stroke-width=\"0.035em\">i</tspan>"),
       "no double-struck i: {svg}"
     );
   }

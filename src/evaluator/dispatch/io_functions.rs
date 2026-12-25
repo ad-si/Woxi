@@ -11240,6 +11240,9 @@ pub fn with_default_text_family(svg: &str) -> String {
 /// Atkinson. The Mono face is embedded only when the document actually uses
 /// monospace text, to avoid bloating graphics that don't.
 fn embed_used_fonts(svg: &str) -> String {
+  // A double-struck letter's outline takes the color of its text, which a
+  // viewer would otherwise draw in black.
+  let svg = &*crate::functions::graphics::color_double_struck_outlines(svg);
   // Only SVG documents that actually draw text need embedded fonts.
   if !svg.contains("<svg") || !svg.contains("<text") {
     return svg.to_string();

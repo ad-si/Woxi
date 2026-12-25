@@ -14974,7 +14974,9 @@ pub fn load_embedded_fonts(fontdb: &mut resvg::usvg::fontdb::Database) {
 }
 
 /// Prepare the text of `svg` for usvg (rasterization or PDF export), so
-/// usvg lays it out the way a browser does: pin its script shifts
+/// usvg lays it out the way a browser does: outline its double-struck
+/// letters in the color of their text ([`color_double_struck_outlines`]),
+/// pin its script shifts
 /// ([`pin_script_baseline_shifts`]), keep combining marks in the run of
 /// their base ([`unwrap_spans_before_combining_marks`]) and slant italic
 /// text whose face has no italic ([`synthesize_oblique_text`]).
@@ -14985,7 +14987,11 @@ pub fn prepare_svg_text<'a>(
   fontdb: &resvg::usvg::fontdb::Database,
 ) -> std::borrow::Cow<'a, str> {
   use std::borrow::Cow;
-  let pinned = pin_script_baseline_shifts(svg);
+  let colored = crate::functions::graphics::color_double_struck_outlines(svg);
+  let pinned = match colored {
+    Cow::Borrowed(s) => pin_script_baseline_shifts(s),
+    Cow::Owned(s) => Cow::Owned(pin_script_baseline_shifts(&s).into_owned()),
+  };
   let unwrapped = match unwrap_spans_before_combining_marks(&pinned) {
     Cow::Borrowed(_) => None,
     Cow::Owned(s) => Some(s),

@@ -48098,7 +48098,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "must not contain the raw U+2147 glyph: {svg}"
       );
       assert!(
-        svg.contains("<tspan font-style=\"normal\" font-weight=\"800\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"0.035em\">e</tspan>"),
+        svg.contains("<tspan font-style=\"normal\" font-weight=\"800\" fill=\"none\" stroke=\"rgb(0,0,0)\" stroke-width=\"0.035em\">e</tspan>"),
         "E must typeset as a double-struck plain \"e\": {svg}"
       );
       assert!(!svg.contains(">Infinity<"), "not the name: {svg}");
@@ -80857,7 +80857,7 @@ fn manipulate_module_which_affine_prolog_checkbox_and_traditional_plot_label() {
   );
   assert!(
     with_label.contains("\u{222b}")
-      && with_label.contains("<tspan font-style=\"normal\" font-weight=\"800\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"0.035em\">d</tspan>"),
+      && with_label.contains("<tspan font-style=\"normal\" font-weight=\"800\" fill=\"none\" stroke=\"#404040\" stroke-width=\"0.035em\">d</tspan>"),
     "PlotLabel should typeset the held integral (\u{222b} \u{2026} dx, the \
      differential as a double-struck plain \"d\" rather than the raw U+2146 \
      glyph most fonts have no glyph for), not raw TraditionalForm/HoldForm \
@@ -89216,6 +89216,82 @@ mod wl_table_layout {
     assert!(svg.contains(&tspan('e')), "{svg}");
     assert!(svg.contains(&tspan('i')), "{svg}");
     assert!(!svg.contains("font-style=\"italic\">i<"), "{svg}");
+  }
+
+  /// The double-struck outline of `letter`, stroked in `stroke`.
+  fn double_struck_outline(letter: char, stroke: &str) -> String {
+    format!(
+      "<tspan font-style=\"normal\" font-weight=\"800\" fill=\"none\" \
+       stroke=\"{stroke}\" stroke-width=\"0.035em\">{letter}</tspan>"
+    )
+  }
+
+  #[test]
+  fn double_struck_letters_of_a_colored_label_are_outlined_in_its_color() {
+    // The outlined `ⅈ` of a red label is red, like the rest of its text,
+    // not the black `currentColor` no label sets.
+    for (code, letter, stroke) in [
+      (
+        "Graphics[{Text[Style[1. - 1. I, Red], {0, 0}]}]",
+        'i',
+        "rgb(255,0,0)",
+      ),
+      (
+        "Graphics[{Blue, Text[Row[{\"z = \", 2 + 3 I}], {0, 0}]}]",
+        'i',
+        "rgb(0,0,255)",
+      ),
+      (
+        "Plot[x, {x, 0, 1}, PlotLabel -> Style[E^x, Red]]",
+        'e',
+        "rgb(255,0,0)",
+      ),
+      (
+        "Plot[x, {x, 0, 1}, Epilog -> {Red, Text[1. + 2. I, {0.5, 0.5}]}]",
+        'i',
+        "rgb(255,0,0)",
+      ),
+      // Unstyled text keeps its default black.
+      ("Graphics[{Text[1. - 1. I, {0, 0}]}]", 'i', "rgb(0,0,0)"),
+    ] {
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      assert!(
+        svg.contains(&double_struck_outline(letter, stroke)),
+        "{code}: {svg}"
+      );
+      assert!(!svg.contains("stroke=\"currentColor\""), "{code}: {svg}");
+    }
+  }
+
+  #[test]
+  fn double_struck_outline_takes_the_nearest_fill_and_its_opacity() {
+    use woxi::functions::graphics::color_double_struck_outlines;
+    let outline = double_struck_outline('i', "currentColor");
+    // The innermost fill wins, a `fill="none"` passes the outer one on,
+    // and a translucent fill makes the stroke as translucent.
+    let svg = format!(
+      "<svg><g fill=\"rgb(0,0,255)\"><text fill=\"rgb(255,0,0)\" \
+       fill-opacity=\"0.5\">a{outline}</text><text>b<tspan fill=\"none\">\
+       {outline}</tspan></text></g><text>c{outline}</text></svg>"
+    );
+    let colored = color_double_struck_outlines(&svg);
+    assert_eq!(
+      colored,
+      format!(
+        "<svg><g fill=\"rgb(0,0,255)\"><text fill=\"rgb(255,0,0)\" \
+         fill-opacity=\"0.5\">a<tspan font-style=\"normal\" \
+         font-weight=\"800\" fill=\"none\" stroke=\"rgb(255,0,0)\" \
+         stroke-opacity=\"0.5\" stroke-width=\"0.035em\">i</tspan></text>\
+         <text>b<tspan fill=\"none\">{}</tspan></text></g>\
+         <text>c{outline}</text></svg>",
+        double_struck_outline('i', "rgb(0,0,255)"),
+      )
+    );
+    // Markup without an outline is returned as is.
+    assert!(matches!(
+      color_double_struck_outlines("<svg><text>x</text></svg>"),
+      std::borrow::Cow::Borrowed(_)
+    ));
   }
 
   #[test]
