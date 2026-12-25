@@ -7538,6 +7538,27 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_grid_tooltip_cells_are_marked_as_hover_regions() {
+    // `Tooltip[label, tip]` cells of a `Grid` are grouped under a hover id
+    // carrying the tip (hex-encoded), also when wrapped in `Item`; plain
+    // cells and empty tips are not. Regression: grid cells dropped the tip.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Grid[{{Tooltip[Style[\"ab\", Red], \"first\"], \"cd\",        Item[Tooltip[\"ef\", \"third\"]], Tooltip[\"gh\", \"\"]}}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(svg.matches("woxi-tip-").count(), 2, "{svg}");
+    // "first" and "third".
+    assert!(svg.contains("woxi-tip-6669727374\""), "{svg}");
+    assert!(svg.contains("woxi-tip-7468697264\""), "{svg}");
+    // The group holds the label's own text.
+    let start = svg.find("woxi-tip-6669727374").unwrap();
+    let group = &svg[start..start + svg[start..].find("</g>").unwrap()];
+    assert!(group.contains(">ab</text>"), "{group}");
+    assert!(!group.contains(">cd</text>"), "{group}");
+  }
+
+  #[test]
   fn test_tooltip_label_shows_private_use_characters_visibly() {
     // A tooltip label is shown in an ordinary UI font, which has no glyph
     // for Wolfram's private-use characters. Regression: `\[Wolf]` (U+F720)
