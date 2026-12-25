@@ -104563,134 +104563,134 @@ mod tables_inside_brackets_and_stirling_numbers {
     let texts = drawn_texts(&svg);
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
   }
+}
 
-  /// `Mesh` on the curves of a `ParametricPlot3D`: the mesh points are one
-  /// `Point[{…}]` per curve, in the curve's own style and after the lines.
-  mod parametric_plot3d_curve_mesh {
-    use super::*;
+/// `Mesh` on the curves of a `ParametricPlot3D`: the mesh points are one
+/// `Point[{…}]` per curve, in the curve's own style and after the lines.
+mod parametric_plot3d_curve_mesh {
+  use super::*;
 
-    /// Runs `code` with `pts` giving a plot's mesh points, rounded.
-    fn check(code: &str, expected: &str) {
-      clear_state();
-      let setup = "pts[g_] := Round[Cases[g, Point[l_] :> l, Infinity], \
+  /// Runs `code` with `pts` giving a plot's mesh points, rounded.
+  fn check(code: &str, expected: &str) {
+    clear_state();
+    let setup = "pts[g_] := Round[Cases[g, Point[l_] :> l, Infinity], \
                    0.0001]; ";
-      assert_eq!(
-        interpret(&format!("{setup}{code}")).unwrap(),
-        expected,
-        "{code}"
-      );
-    }
+    assert_eq!(
+      interpret(&format!("{setup}{code}")).unwrap(),
+      expected,
+      "{code}"
+    );
+  }
 
-    #[test]
-    fn count_spaces_the_parameter_evenly() {
-      check(
-        "pts[ParametricPlot3D[{u^2, 1, u}, {u, 0, 4}, Mesh -> 3]] == \
+  #[test]
+  fn count_spaces_the_parameter_evenly() {
+    check(
+      "pts[ParametricPlot3D[{u^2, 1, u}, {u, 0, 4}, Mesh -> 3]] == \
          {{{1, 1, 1}, {4, 1, 2}, {9, 1, 3}}}",
-        "True",
-      );
-      // No mesh by default, nor for `Mesh -> None`.
-      check("pts[ParametricPlot3D[{u^2, 1, u}, {u, 0, 4}]]", "{}");
-      check(
-        "pts[ParametricPlot3D[{u^2, 1, u}, {u, 0, 4}, Mesh -> None]]",
-        "{}",
-      );
-    }
+      "True",
+    );
+    // No mesh by default, nor for `Mesh -> None`.
+    check("pts[ParametricPlot3D[{u^2, 1, u}, {u, 0, 4}]]", "{}");
+    check(
+      "pts[ParametricPlot3D[{u^2, 1, u}, {u, 0, 4}, Mesh -> None]]",
+      "{}",
+    );
+  }
 
-    #[test]
-    fn explicit_levels_and_mesh_functions() {
-      check(
-        "pts[ParametricPlot3D[{u^2, 1, u}, {u, 0, 4}, \
+  #[test]
+  fn explicit_levels_and_mesh_functions() {
+    check(
+      "pts[ParametricPlot3D[{u^2, 1, u}, {u, 0, 4}, \
          Mesh -> {{1/2, 3}}]] == {{{0.25, 1, 0.5}, {9, 1, 3}}}",
-        "True",
-      );
-      // Levels of the height `z = 2 u`, not of the parameter.
-      check(
-        "pts[ParametricPlot3D[{u, 0, 2 u}, {u, 0, 4}, Mesh -> {{2, 6}}, \
+      "True",
+    );
+    // Levels of the height `z = 2 u`, not of the parameter.
+    check(
+      "pts[ParametricPlot3D[{u, 0, 2 u}, {u, 0, 4}, Mesh -> {{2, 6}}, \
          MeshFunctions -> {#3 &}]] == {{{1, 0, 2}, {3, 0, 6}}}",
-        "True",
-      );
-      // The mesh function's fourth argument is the parameter.
-      check(
-        "pts[ParametricPlot3D[{u, 0, 2 u}, {u, 0, 4}, Mesh -> {{2}}, \
+      "True",
+    );
+    // The mesh function's fourth argument is the parameter.
+    check(
+      "pts[ParametricPlot3D[{u, 0, 2 u}, {u, 0, 4}, Mesh -> {{2}}, \
          MeshFunctions -> {#4 &}]] == {{{2, 0, 4}}}",
-        "True",
-      );
-    }
+      "True",
+    );
+  }
 
-    #[test]
-    fn each_curve_gets_its_own_points() {
-      check(
-        "Length /@ pts[ParametricPlot3D[{{u, 0, 0}, {0, u, 1}}, \
+  #[test]
+  fn each_curve_gets_its_own_points() {
+    check(
+      "Length /@ pts[ParametricPlot3D[{{u, 0, 0}, {0, u, 1}}, \
          {u, 0, 1}, Mesh -> 5]]",
-        "{5, 5}",
-      );
-    }
+      "{5, 5}",
+    );
+  }
 
-    #[test]
-    fn full_marks_the_initial_points_and_all_every_point() {
-      check(
-        "Length /@ pts[ParametricPlot3D[{u, u, u}, {u, 0, 1}, \
+  #[test]
+  fn full_marks_the_initial_points_and_all_every_point() {
+    check(
+      "Length /@ pts[ParametricPlot3D[{u, u, u}, {u, 0, 1}, \
          Mesh -> Full, PlotPoints -> 7]]",
-        "{7}",
-      );
-      check(
-        "g = ParametricPlot3D[{Cos[u], Sin[u], u}, {u, 0, 1}, Mesh -> All]; \
+      "{7}",
+    );
+    check(
+      "g = ParametricPlot3D[{Cos[u], Sin[u], u}, {u, 0, 1}, Mesh -> All]; \
          Length /@ pts[g] == Length /@ Cases[g, Line[l_] :> l, Infinity]",
-        "True",
-      );
-    }
+      "True",
+    );
+  }
 
-    /// The mesh stays off the parts of the curve that are not drawn.
-    #[test]
-    fn region_function_cuts_the_mesh() {
-      check(
-        "AllTrue[pts[ParametricPlot3D[{u, 0, 0}, {u, 0, 1}, Mesh -> Full, \
+  /// The mesh stays off the parts of the curve that are not drawn.
+  #[test]
+  fn region_function_cuts_the_mesh() {
+    check(
+      "AllTrue[pts[ParametricPlot3D[{u, 0, 0}, {u, 0, 1}, Mesh -> Full, \
          RegionFunction -> (#1 < 1/2 &)]][[1]], First[#] < 0.52 &]",
-        "True",
-      );
-    }
+      "True",
+    );
+  }
 
-    #[test]
-    fn points_are_drawn_in_the_curve_style_or_mesh_style() {
-      clear_state();
-      let dots = |svg: &str, rgb: &str| {
-        svg
-          .split('<')
-          .filter(|e| e.starts_with("circle") && e.contains(rgb))
-          .count()
-      };
-      let plot = |opts: &str| {
-        export_svg(&format!(
-          "ParametricPlot3D[{{Cos[u], Sin[u], u}}, {{u, 0, 5}}, \
+  #[test]
+  fn points_are_drawn_in_the_curve_style_or_mesh_style() {
+    clear_state();
+    let dots = |svg: &str, rgb: &str| {
+      svg
+        .split('<')
+        .filter(|e| e.starts_with("circle") && e.contains(rgb))
+        .count()
+    };
+    let plot = |opts: &str| {
+      export_svg(&format!(
+        "ParametricPlot3D[{{Cos[u], Sin[u], u}}, {{u, 0, 5}}, \
            PlotStyle -> {{Red, AbsoluteThickness[2]}}, {opts}]"
-        ))
-      };
-      assert_eq!(dots(&plot("Mesh -> 6"), "rgb(255,0,0)"), 6);
-      assert_eq!(dots(&plot("Mesh -> None"), "rgb(255,0,0)"), 0);
-      assert_eq!(
-        dots(&plot("Mesh -> 6, MeshStyle -> Blue"), "rgb(0,0,255)"),
-        6
-      );
-      // 3 pt across, just wider than the curve, unless a style says so.
-      assert!(plot("Mesh -> 6").contains("r=\"1.50\""));
-      assert!(
-        plot("Mesh -> 6, MeshStyle -> AbsolutePointSize[8]")
-          .contains("r=\"4.00\"")
-      );
-      let own = plot("Mesh -> {{1, {2, Blue}, 3}}");
-      assert_eq!(dots(&own, "rgb(0,0,255)"), 1);
-      assert_eq!(dots(&own, "rgb(255,0,0)"), 2);
-    }
+      ))
+    };
+    assert_eq!(dots(&plot("Mesh -> 6"), "rgb(255,0,0)"), 6);
+    assert_eq!(dots(&plot("Mesh -> None"), "rgb(255,0,0)"), 0);
+    assert_eq!(
+      dots(&plot("Mesh -> 6, MeshStyle -> Blue"), "rgb(0,0,255)"),
+      6
+    );
+    // 3 pt across, just wider than the curve, unless a style says so.
+    assert!(plot("Mesh -> 6").contains("r=\"1.50\""));
+    assert!(
+      plot("Mesh -> 6, MeshStyle -> AbsolutePointSize[8]")
+        .contains("r=\"4.00\"")
+    );
+    let own = plot("Mesh -> {{1, {2, Blue}, 3}}");
+    assert_eq!(dots(&own, "rgb(0,0,255)"), 1);
+    assert_eq!(dots(&own, "rgb(255,0,0)"), 2);
+  }
 
-    /// The points survive a `Show` with a surface.
-    #[test]
-    fn points_survive_show() {
-      check(
-        "Length /@ pts[Show[{ParametricPlot3D[{u, v, 0}, {u, 0, 1}, \
+  /// The points survive a `Show` with a surface.
+  #[test]
+  fn points_survive_show() {
+    check(
+      "Length /@ pts[Show[{ParametricPlot3D[{u, v, 0}, {u, 0, 1}, \
          {v, 0, 1}, Mesh -> None], ParametricPlot3D[{u, u, 1}, {u, 0, 1}, \
          Mesh -> 4]}]]",
-        "{4}",
-      );
-    }
+      "{4}",
+    );
   }
 }
