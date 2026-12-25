@@ -7,6 +7,7 @@ use crate::functions::math_ast::{
   gcd_i128, is_sqrt, lcm_i128, make_sqrt, rat_reduce, rat_reduce_bigint,
 };
 
+mod analytic_zeros;
 mod apart;
 mod cancel;
 pub mod coefficient;

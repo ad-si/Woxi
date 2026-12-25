@@ -42,6 +42,19 @@ $ wo 'Reduce[Mod[x, 6] == 4 && x > 10, x, Integers]'
 Element[C[1], Integers] && C[1] >= 2 && x == 4 + 6*C[1]
 ```
 
+A transcendental equation has finitely many solutions in a bounded disk.
+They are exact where possible, and otherwise transcendental `Root` objects:
+
+```scrut
+$ wo 'Reduce[Sin[z] == 0 && Abs[z] < 4, z]'
+z == -Pi || z == 0 || z == Pi
+```
+
+```scrut
+$ wo 'Length[{ToRules[Reduce[Cos[5 z] == Sinh[3 z] && Abs[z] < 2, z]]}]'
+7
+```
+
 Neither engine invokes Wolfram, an SMT solver, or another subprocess. Inputs
 outside the documented exact-linear fragment continue to use Woxi's
 specialized internal fallback routes.
