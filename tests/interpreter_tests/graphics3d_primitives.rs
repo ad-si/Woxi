@@ -2391,6 +2391,31 @@ mod plot_range_clipping {
     assert!(!plain.contains("<rect x="), "{plain}");
   }
 
+  // A `Style[…, Background -> c]` that is the label itself (inside the
+  // `Text`) shades the label's box too, as it does in a 2D `Text`, and it
+  // wins over the `Text`'s own `Background`.
+  #[test]
+  fn label_style_background_paints_a_panel() {
+    for code in [
+      "Graphics3D[{Text[Style[\"lbl\", 20, Red, Bold, Background -> Yellow], \
+       {0, 0, 0}]}]",
+      "Graphics3D[{Text[Style[Row[{\"a \", 2}], Background -> Yellow], \
+       {1, 2, 3}]}]",
+      "Graphics3D[{Text[Style[Style[\"lbl\", Background -> Yellow], 18], \
+       {0, 0, 0}, Background -> Red]}]",
+    ] {
+      let out = svg(code);
+      let rect = out
+        .find("fill=\"rgb(255,255,0)\"")
+        .unwrap_or_else(|| panic!("no panel for {code}: {out}"));
+      let text = out.rfind("<text ").unwrap();
+      assert!(rect < text, "panel drawn over the label: {out}");
+      assert!(!out.contains("fill=\"rgb(255,0,0)\"/>"), "{out}");
+    }
+    let plain = svg("Graphics3D[{Text[Style[\"a\", Red], {0, 0, 0}]}]");
+    assert!(!plain.contains("<rect x="), "{plain}");
+  }
+
   /// The `x` and `y` attributes of the `<text>` element drawing `label`.
   fn text_xy(svg: &str, label: &str) -> (f64, f64) {
     let end = svg.find(&format!(">{label}<")).expect(label);
