@@ -8331,6 +8331,50 @@ mod graphics {
     }
 
     #[test]
+    fn text_layout_holding_grid_takes_the_graphics_font_size() {
+      // Regression: a `Column` holding a `Grid` in a `Text` was laid out at
+      // the notebook's 14 points instead of the graphic's 10, so a ruled
+      // table with an `ItemSize` was drawn 40% too wide and ran out of the
+      // picture.
+      let line = "<line x1=\"0.0\" y1=\"0.0\" x2=\"";
+      let rule_width = |svg: &str| -> f64 {
+        let at = svg.find(line).unwrap() + line.len();
+        svg[at..at + svg[at..].find('"').unwrap()].parse().unwrap()
+      };
+      let grid = "Grid[{{\"ab\", \"cd\"}}, Dividers -> All, \
+                  ItemSize -> {9, 2}]";
+      let alone = export_svg(&format!("Graphics[Text[{grid}]]"));
+      for layout in ["Column", "Row"] {
+        let svg =
+          export_svg(&format!("Graphics[Text[{layout}[{{{grid}, \"ef\"}}]]]"));
+        assert_eq!(rule_width(&svg), rule_width(&alone), "{svg}");
+        assert!(!svg.contains("font-size=\"14\""), "{svg}");
+        // A size in effect around the label, or its own, still applies.
+        for sized in [
+          format!("Style[Text[{layout}[{{{grid}, \"ef\"}}]], 20]"),
+          format!("Text[Style[{layout}[{{{grid}, \"ef\"}}], 20]]"),
+        ] {
+          let svg = export_svg(&format!("Graphics[{sized}]"));
+          assert!(
+            (rule_width(&svg) - 2.0 * rule_width(&alone)).abs() < 0.2,
+            "{svg}"
+          );
+          assert!(!svg.contains("font-size=\"10\""), "{svg}");
+        }
+      }
+    }
+
+    #[test]
+    fn text_row_of_columns_takes_the_graphics_font_size() {
+      let svg = export_svg(
+        "Graphics[Text[Row[{Column[{\"a\", \"b\"}], \
+         Column[{\"c\", Style[\"d\", 17]}]}]]]",
+      );
+      assert_eq!(svg.matches("font-size=\"10\"").count(), 3, "{svg}");
+      assert_eq!(svg.matches("font-size=\"17\"").count(), 1, "{svg}");
+    }
+
+    #[test]
     fn text_column_holding_row_of_columns_sets_them_side_by_side() {
       // Regression: a `Column` whose first line is a `Row` of two
       // `Column`s (two lists side by side over a paragraph) was flattened
