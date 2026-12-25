@@ -42,6 +42,7 @@ mod polynomial_mod;
 mod polynomial_q;
 mod real_cells;
 mod reduce;
+mod reduce_analytic;
 mod reduce_backend;
 mod reduce_integer_box;
 mod resultant;

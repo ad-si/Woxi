@@ -39,7 +39,16 @@ pub fn reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     vec![],
   );
   let previous = REDUCE_PRESENTATION.with(|f| f.replace(true));
-  let result = reduce_ast_unquieted(args);
+  let mut result = reduce_ast_unquieted(args);
+  // A transcendental equation in a bounded region has finitely many
+  // roots there, all of which the argument principle locates: those the
+  // general methods missed are added to their answer.
+  if let Ok(found) = &result
+    && let Some(roots) =
+      super::reduce_analytic::reduce_analytic_in_region(args, found)
+  {
+    result = Ok(roots);
+  }
   REDUCE_PRESENTATION.with(|f| f.set(previous));
   crate::pop_quiet_filter();
   result

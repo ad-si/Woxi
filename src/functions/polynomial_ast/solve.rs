@@ -16401,17 +16401,27 @@ pub fn transcendental_root_value(f: &Expr, x0: &Expr) -> Option<Expr> {
     )],
   ))
   .ok()?;
-  let Expr::List(rules) = &found else {
-    return None;
+  let complex_value =
+    crate::functions::math_ast::numeric_utils::try_extract_complex_float;
+  // `FindRoot` can stall next to a multiple root; `x0` itself is then
+  // the start.
+  let start = match &found {
+    Expr::List(rules) => match rules.first() {
+      Some(Expr::Rule { replacement, .. })
+        if complex_value(replacement).is_some() =>
+      {
+        replacement.as_ref().clone()
+      }
+      _ => x0.clone(),
+    },
+    _ => x0.clone(),
   };
-  let Some(Expr::Rule { replacement, .. }) = rules.first() else {
-    return None;
-  };
-  crate::functions::math_ast::try_eval_to_f64(replacement)?;
-  // A few Newton steps at 40 digits make the machine root correctly
-  // rounded.
+  // A few steps of Schröder's iteration `t - f f' / (f'^2 - f f'')` at 60
+  // digits (a multiple root is only fixed to a fraction of them) make the machine root correctly rounded; unlike Newton's, it
+  // converges quadratically at a multiple root too.
   let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
-  let derivative = eval(call("D", vec![applied.clone(), t.clone()]))?;
+  let d1 = eval(call("D", vec![applied.clone(), t.clone()]))?;
+  let d2 = eval(call("D", vec![d1.clone(), t.clone()]))?;
   let step = call(
     "Plus",
     vec![
@@ -16421,22 +16431,49 @@ pub fn transcendental_root_value(f: &Expr, x0: &Expr) -> Option<Expr> {
         vec![
           Expr::Integer(-1),
           applied.clone(),
-          call("Power", vec![derivative, Expr::Integer(-1)]),
+          d1.clone(),
+          call(
+            "Power",
+            vec![
+              call(
+                "Plus",
+                vec![
+                  call("Power", vec![d1, Expr::Integer(2)]),
+                  call("Times", vec![Expr::Integer(-1), applied.clone(), d2]),
+                ],
+              ),
+              Expr::Integer(-1),
+            ],
+          ),
         ],
       ),
     ],
   );
-  let mut x = eval(call(
-    "SetPrecision",
-    vec![replacement.as_ref().clone(), Expr::Integer(40)],
-  ))?;
-  for _ in 0..4 {
-    x = eval(call(
-      "N",
-      vec![substitute_expr(&step, &t, &x), Expr::Integer(40)],
-    ))?;
+  let mut x = eval(call("SetPrecision", vec![start, Expr::Integer(60)]))?;
+  complex_value(&x)?;
+  for _ in 0..6 {
+    // At the exact root the step is 0/0: the root is reached.
+    let next = crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "N",
+        vec![substitute_expr(&step, &t, &x), Expr::Integer(60)],
+      ))
+    })
+    .ok()?;
+    if complex_value(&next)
+      .is_none_or(|(re, im)| !re.is_finite() || !im.is_finite())
+    {
+      break;
+    }
+    x = next;
   }
-  crate::functions::math_ast::try_eval_to_f64(&x).map(Expr::Real)
+  // A complex root stays complex (`Root[{Sin[#] - 2 &, 1.57 + 1.32 I}]`).
+  match complex_value(&x)? {
+    (re, im) if im == 0.0 || im.abs() <= 1e-17 * re.abs() => {
+      Some(Expr::Real(re))
+    }
+    (re, im) => eval(call("Complex", vec![Expr::Real(re), Expr::Real(im)])),
+  }
 }
 
 /// `Root[{f, x0}]` — the root of the transcendental function `f` that the

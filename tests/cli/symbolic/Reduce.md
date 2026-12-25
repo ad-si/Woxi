@@ -55,3 +55,15 @@ explicit `Reals`, `Rationals`, or `Integers`. Nonlinear products/powers,
 approximate coefficients, mixed integer/real theories, algebraic-number
 coefficients, and transcendental atoms are outside this systematic fragment;
 some retain separate specialized Woxi behavior.
+
+
+## Transcendental equations in a bounded region
+
+An equation between entire functions (polynomials, `Exp`, `Sin`, `Cos`,
+`Sinh`, `Cosh`) has finitely many roots in a disk `Abs[z] < r`
+or a real interval. All of them are listed, including the complex ones:
+
+```scrut
+$ wo 'Reduce[Sinh[z] == 0 && Abs[z] < 4, z]'
+z == -I*Pi || z == 0 || z == I*Pi
+```
