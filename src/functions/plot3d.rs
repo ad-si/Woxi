@@ -35022,23 +35022,40 @@ fn parametric_plot3d_curve_ast(
       curve_items.push(call1("Directive", style.clone()));
     }
     let mut current_segment: Vec<Expr> = Vec::new();
-    let flush = |seg: &mut Vec<Expr>, sink: &mut Vec<Expr>| {
-      if seg.len() >= 2 {
-        let points = Expr::List(std::mem::take(seg).into());
-        sink.push(match &tube_args {
-          Some(extra) => call(
-            "Tube",
-            std::iter::once(points)
-              .chain(extra.iter().cloned())
-              .collect::<Vec<_>>(),
-          ),
-          None => call1("Line", points),
-        });
-      } else {
-        seg.clear();
-      }
-    };
-    let mut prev: Option<(f64, f64, f64, f64)> = None;
+    // Under a `ColorFunction`, the color of each point of
+    // `current_segment`: the run is one `Line[pts, VertexColors -> cols]`,
+    // as Wolfram draws it, so its color blends along one unbroken curve
+    // (a `Line[l_, r___] :> Tube[l, w, r]` rewrite then gives one smooth
+    // tube rather than a chain of separately cut pieces).
+    let mut current_colors: Vec<Expr> = Vec::new();
+    let flush =
+      |seg: &mut Vec<Expr>, cols: &mut Vec<Expr>, sink: &mut Vec<Expr>| {
+        if seg.len() >= 2 {
+          let points = Expr::List(std::mem::take(seg).into());
+          let vertex_colors = (!cols.is_empty()).then(|| {
+            rule_expr(
+              id_expr("VertexColors"),
+              Expr::List(std::mem::take(cols).into()),
+            )
+          });
+          sink.push(match &tube_args {
+            Some(extra) => call(
+              "Tube",
+              std::iter::once(points)
+                .chain(extra.iter().cloned())
+                .chain(vertex_colors)
+                .collect::<Vec<_>>(),
+            ),
+            None => call(
+              "Line",
+              std::iter::once(points).chain(vertex_colors).collect(),
+            ),
+          });
+        } else {
+          seg.clear();
+        }
+        cols.clear();
+      };
     let samples = sample_parametric_curve_adaptive(
       &curve.fx, &curve.fy, &curve.fz, tvar, t_min, t_max, sample_n,
     );
@@ -35068,49 +35085,25 @@ fn parametric_plot3d_curve_ast(
     for (t, point) in samples {
       if let Some((x, y, z)) = point {
         if color_function.is_some() {
-          // One colored segment per step, joined to the previous vertex.
-          if let Some((px, py, pz, pt)) = prev {
-            let col = segment_color(
-              [
-                f64::midpoint(px, x),
-                f64::midpoint(py, y),
-                f64::midpoint(pz, z),
-              ],
-              f64::midpoint(pt, t),
-            )
-            .unwrap_or_else(|| palette_color.clone());
-            curve_items.push(call1("Directive", col));
-            curve_items.push(call1(
-              "Line",
-              Expr::List(
-                vec![
-                  Expr::List(
-                    vec![Expr::Real(px), Expr::Real(py), Expr::Real(pz)].into(),
-                  ),
-                  Expr::List(
-                    vec![Expr::Real(x), Expr::Real(y), Expr::Real(z)].into(),
-                  ),
-                ]
-                .into(),
-              ),
-            ));
-            produced_any = true;
-          }
-          prev = Some((x, y, z, t));
-          continue;
+          current_colors.push(
+            segment_color([x, y, z], t)
+              .unwrap_or_else(|| palette_color.clone()),
+          );
         }
         current_segment.push(Expr::List(
           vec![Expr::Real(x), Expr::Real(y), Expr::Real(z)].into(),
         ));
       } else {
-        prev = None;
-        flush(&mut current_segment, &mut curve_items);
+        if current_segment.len() >= 2 {
+          produced_any = true;
+        }
+        flush(&mut current_segment, &mut current_colors, &mut curve_items);
       }
     }
     if current_segment.len() >= 2 {
       produced_any = true;
     }
-    flush(&mut current_segment, &mut curve_items);
+    flush(&mut current_segment, &mut current_colors, &mut curve_items);
     produced_line |= curve_items.iter().any(
       |e| matches!(e, Expr::FunctionCall { name, .. } if name == "Line" || name == "Tube"),
     );

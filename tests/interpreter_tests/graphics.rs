@@ -15505,6 +15505,32 @@ mod plot3d {
       assert_eq!(result, "{True, True, True}");
     }
 
+    /// A `ColorFunction` colors the curve through `VertexColors` on one
+    /// unbroken `Line`, one color per point, as Wolfram draws it. It used to
+    /// be cut into a separately colored `Line` per step, so rewriting the
+    /// lines into tubes (`Line[l_, r___] :> Tube[l, w, r]`) gave a chain of
+    /// uncapped pieces with visible seams between them.
+    #[test]
+    fn parametric_curve_color_function_vertex_colors() {
+      clear_state();
+      let result = interpret(
+        "lines = Cases[ParametricPlot3D[{Cos[t], Sin[t], t}, {t, 0, 6}, \
+         ColorFunction -> Function[{x, y, z}, Hue[z]]], _Line, Infinity]; \
+         {Length[lines], Length[lines[[1, 2, 2]]] == Length[lines[[1, 1]]], \
+          Length[DeleteDuplicates[lines[[1, 2, 2]]]] > 10}",
+      )
+      .unwrap();
+      assert_eq!(result, "{1, True, True}");
+      // The tube rewrite keeps the colors and stays one piece.
+      let result = interpret(
+        "Cases[ParametricPlot3D[{Cos[t], Sin[t], t}, {t, 0, 6}, \
+         ColorFunction -> Hue] /. Line[l_, r___] :> Tube[l, 0.1, r], \
+         Tube[_, _, VertexColors -> c_] :> Length[c] > 10, Infinity]",
+      )
+      .unwrap();
+      assert_eq!(result, "{True}");
+    }
+
     /// Regression: `ParametricPlot3D` surfaces ignored `RegionFunction`, so
     /// cylinders meant to have holes cut into them were drawn solid.
     #[test]
