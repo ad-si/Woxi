@@ -181,13 +181,27 @@ pub(crate) fn times_width_em(c: char) -> f64 {
 /// that draw it.
 const DOUBLE_STRUCK_CAPITAL_EM: f64 = 0.8;
 
+/// Whether `c` takes no room in a line of text: the joiners and invisible
+/// operators of Unicode (`\[NoBreak]` is U+2060, zero-width spaces,
+/// `\[InvisibleTimes]`), and Wolfram's private-use characters that are drawn
+/// as nothing (`\[InvisibleSpace]`, `\[InvisibleComma]`).
+pub(crate) fn is_zero_width(c: char) -> bool {
+  matches!(
+    c,
+    '\u{200B}'..='\u{200D}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
+  ) || crate::syntax::is_glyphless_private_use(c)
+}
+
 /// How many advances of the monospace estimate (0.6 em) a character takes
 /// up. A character the embedded face lacks is drawn by a fallback face, at
 /// that face's own advance, so one that runs wider than a character advance
 /// (a double-struck letter, an arrow, a wide ideograph) counts as wider.
+/// A zero-width character counts for nothing.
 pub(crate) fn display_char_units(c: char) -> f64 {
   if c.is_ascii() || atkinson_has_glyph(c) {
     1.0
+  } else if is_zero_width(c) {
+    0.0
   } else {
     (char_width_em(c) / 0.6).max(1.0)
   }
@@ -218,8 +232,7 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     '\u{2102}' | '\u{210D}' | '\u{2115}' | '\u{2119}' | '\u{211A}'
     | '\u{211D}' | '\u{2124}' => DOUBLE_STRUCK_CAPITAL_EM,
     '\u{1D538}'..='\u{1D551}' => DOUBLE_STRUCK_CAPITAL_EM,
-    // Narrow combining marks and zero-width characters.
-    '\u{200B}'..='\u{200D}' | '\u{2061}'..='\u{2063}' => 0.0,
+    c if is_zero_width(c) => 0.0,
     // The thin space between digit blocks (`10 000`).
     '\u{2009}' => DIGIT_BLOCK_GAP_EM,
     // Arrows are an em wide, the long ones (`⟶`, `⟹`, …) a third more.
@@ -310,7 +323,8 @@ fn visible_chars(markup: &str) -> Vec<char> {
     .collect()
 }
 
-/// The visible text of SVG label markup, each character paired with the
+/// The visible text of SVG label markup (without the characters that take
+/// no room, see [`is_zero_width`]), each character paired with the
 /// fraction of the label's font size it is set at: a run inside a
 /// `<tspan font-size="70%">` (a superscript or subscript) is drawn at 70%
 /// of the size around it, so it advances the line by only that much.
@@ -397,6 +411,7 @@ fn sized_visible_chars_at(markup: &str, base: Option<f64>) -> Vec<(char, f64)> {
         };
         out.push((decoded, scale));
       }
+      c if is_zero_width(c) => {}
       _ => out.push((c, scale)),
     }
   }
@@ -1628,6 +1643,21 @@ mod tests {
     // same.
     assert!((tick_label_width("10\u{2009}000", 10.0) - 29.199).abs() < 1e-3);
     assert!((text_width("time", 10.0) - 18.892).abs() < 1e-3);
+  }
+
+  #[test]
+  fn invisible_characters_take_no_room() {
+    // `\[NoBreak]`, zero-width space, `\[InvisibleSpace]`,
+    // `\[InvisibleComma]`.
+    for c in ['\u{2060}', '\u{200B}', '\u{F360}', '\u{F765}'] {
+      assert_eq!(char_width_em(c), 0.0, "{c:?}");
+      assert_eq!(atkinson_width_em(c), 0.0, "{c:?}");
+      assert_eq!(times_width_em(c), 0.0, "{c:?}");
+      assert_eq!(display_char_units(c), 0.0, "{c:?}");
+      let label = format!("a{c}b");
+      assert_eq!(visible_chars(&label), ['a', 'b']);
+      assert_eq!(size_weighted_char_count(&label, 10.0), 2.0);
+    }
   }
 
   #[test]
