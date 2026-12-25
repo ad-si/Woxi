@@ -9332,6 +9332,32 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       }
     }
   }
+  // The root of a product with numeric calls or sums orders as in Sort, by
+  // the last factor under it: `Erf[x]*Sqrt[2*Log[2]]`,
+  // `Sqrt[Pi/Log[2]]*Zeta[x]`, `x*Sqrt[2*(1 + Log[2])]`.
+  {
+    fn holds_call(e: &Expr) -> bool {
+      is_positive_numeric_call(e)
+        || matches!(e, Expr::FunctionCall { name, args }
+          if name == "Plus" && args.iter().any(holds_call))
+    }
+    let numeric_root = |e: &Expr| {
+      let (base, exponent) = extract_base_exponent_ref(e);
+      matches!(exponent.as_ref(), Expr::FunctionCall { name, .. }
+        if name == "Rational")
+        && matches!(base.as_ref(), Expr::FunctionCall { name, args }
+          if name == "Times"
+            && args.iter().any(holds_call)
+            && crate::functions::predicate_ast::is_numeric_q(base.as_ref()))
+    };
+    if numeric_root(a) || numeric_root(b) {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+  }
   // A power of a named constant compares with a polynomial in that
   // constant by the same coefficient-vector rule as a plain symbol.
   for (factor, sum, reverse) in [(a, b, false), (b, a, true)] {

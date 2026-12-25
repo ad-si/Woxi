@@ -20179,6 +20179,59 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(call("Sphere", vec![center_expr, radius]));
   }
 
+  // Other exact numbers: the same equations solved exactly, the radius
+  // measured to the last point.
+  if coords.iter().copied().flatten().all(|c| {
+    crate::functions::predicate_ast::is_numeric_q(c)
+      && !crate::functions::math_ast::contains_inexact_real(c)
+  }) {
+    let squares = |p: &[Expr]| {
+      plus(p.iter().map(|c| pow(c.clone(), Expr::Integer(2))).collect())
+    };
+    let difference = |a: &Expr, b: &Expr| plus(vec![a.clone(), neg(b.clone())]);
+    let rows: Vec<Expr> = coords[1..]
+      .iter()
+      .map(|p| {
+        Expr::List(
+          p.iter()
+            .zip(coords[0])
+            .map(|(a, b)| times(vec![Expr::Integer(2), difference(a, b)]))
+            .collect(),
+        )
+      })
+      .collect();
+    let right: Vec<Expr> = coords[1..]
+      .iter()
+      .map(|p| difference(&squares(p), &squares(coords[0])))
+      .collect();
+    let matrix = evaluate_expr_to_expr(&Expr::List(rows.into()))?;
+    let determinant =
+      evaluate_expr_to_expr(&call1("Simplify", call1("Det", matrix.clone())))?;
+    if matches!(determinant, Expr::Integer(0)) {
+      return no_sphere();
+    }
+    let center = evaluate_expr_to_expr(&call(
+      "LinearSolve",
+      vec![matrix, Expr::List(right.into())],
+    ))?;
+    if let Expr::List(ref c) = center
+      && c.len() == d
+    {
+      let last = coords[n - 1];
+      let radius = evaluate_expr_to_expr(&call1(
+        "Sqrt",
+        plus(
+          last
+            .iter()
+            .zip(c.iter())
+            .map(|(a, b)| pow(difference(a, b), Expr::Integer(2)))
+            .collect(),
+        ),
+      ))?;
+      return Ok(call("Sphere", vec![center.clone(), radius]));
+    }
+  }
+
   // Float path.
   let fpts: Option<Vec<Vec<f64>>> = coords
     .iter()
