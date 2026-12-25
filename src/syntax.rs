@@ -7677,6 +7677,15 @@ pub fn inert_infix_char(name: &str) -> Option<&'static str> {
   visible.then_some(row.0)
 }
 
+/// Whether `glyph` is the character of an operator-only head's infix form
+/// (`∼` of `Tilde`, `⊕` of `CirclePlus`; see [`inert_infix_char`]).
+pub fn is_inert_infix_glyph(glyph: &str) -> bool {
+  SPELLED_INFIX_OPERATORS.iter().any(|row| row.1 == glyph)
+    || GENERIC_INFIX_OPERATORS
+      .iter()
+      .any(|row| row.0 == glyph && inert_infix_char(row.2) == Some(row.0))
+}
+
 /// Heads that 2D OutputForm (`ToString`, messages) writes infix with their
 /// private-use operator character while a printed result and InputForm keep
 /// the call: `Distributed[x, d]` is `x \[Distributed] d` in a message.
@@ -7716,30 +7725,35 @@ fn connective_shows_output_only_infix(e: &Expr) -> bool {
 /// through [`GENERIC_INFIX_OPERATORS`]: their character and how a chain of
 /// them groups.
 fn spelled_infix_operator(name: &str) -> Option<(&'static str, InfixGrouping)> {
-  use InfixGrouping::{Flat, Left, Right};
-  Some(match name {
-    "CenterDot" => ("\u{00B7}", Flat),
-    "CircleDot" => ("\u{2299}", Flat),
-    "CircleTimes" => ("\u{2297}", Flat),
-    "CirclePlus" => ("\u{2295}", Flat),
-    "Cap" => ("\u{2322}", Flat),
-    "Cup" => ("\u{2323}", Flat),
-    "CircleMinus" => ("\u{2296}", Left),
-    "Wedge" => ("\u{22C0}", Flat),
-    "Vee" => ("\u{22C1}", Flat),
-    "Star" => ("\u{22C6}", Flat),
-    "Diamond" => ("\u{22C4}", Flat),
-    "Backslash" => ("\u{2216}", Flat),
-    "SmallCircle" => ("\u{2218}", Flat),
-    "TildeTilde" => ("\u{2248}", Flat),
-    "Congruent" => ("\u{2261}", Flat),
-    "RightTee" => ("\u{22A2}", Right),
-    "DoubleRightTee" => ("\u{22A8}", Right),
-    "LeftTee" => ("\u{22A3}", Left),
-    "DoubleLeftTee" => ("\u{2AE4}", Left),
-    _ => return None,
-  })
+  SPELLED_INFIX_OPERATORS
+    .iter()
+    .find(|row| row.0 == name)
+    .map(|row| (row.1, row.2))
 }
+
+/// `(head, character, grouping)` of the operators the grammar spells out
+/// on their own (see [`spelled_infix_operator`]).
+static SPELLED_INFIX_OPERATORS: &[(&str, &str, InfixGrouping)] = &[
+  ("CenterDot", "\u{00B7}", InfixGrouping::Flat),
+  ("CircleDot", "\u{2299}", InfixGrouping::Flat),
+  ("CircleTimes", "\u{2297}", InfixGrouping::Flat),
+  ("CirclePlus", "\u{2295}", InfixGrouping::Flat),
+  ("Cap", "\u{2322}", InfixGrouping::Flat),
+  ("Cup", "\u{2323}", InfixGrouping::Flat),
+  ("CircleMinus", "\u{2296}", InfixGrouping::Left),
+  ("Wedge", "\u{22C0}", InfixGrouping::Flat),
+  ("Vee", "\u{22C1}", InfixGrouping::Flat),
+  ("Star", "\u{22C6}", InfixGrouping::Flat),
+  ("Diamond", "\u{22C4}", InfixGrouping::Flat),
+  ("Backslash", "\u{2216}", InfixGrouping::Flat),
+  ("SmallCircle", "\u{2218}", InfixGrouping::Flat),
+  ("TildeTilde", "\u{2248}", InfixGrouping::Flat),
+  ("Congruent", "\u{2261}", InfixGrouping::Flat),
+  ("RightTee", "\u{22A2}", InfixGrouping::Right),
+  ("DoubleRightTee", "\u{22A8}", InfixGrouping::Right),
+  ("LeftTee", "\u{22A3}", InfixGrouping::Left),
+  ("DoubleLeftTee", "\u{2AE4}", InfixGrouping::Left),
+];
 
 /// An operand of an operator-only head's infix form, bracketed when it
 /// binds no tighter than the operator: `(a + b) ⊕ c`, `1 ↑ (-1)`, but
@@ -7751,6 +7765,22 @@ fn inert_infix_operand(
   count: usize,
   text: String,
 ) -> String {
+  if inert_infix_operand_bracketed(head, operand, position, count) {
+    format!("({text})")
+  } else {
+    text
+  }
+}
+
+/// Whether the operand at `position` of the `count` operands of an
+/// operator-only head's infix form is bracketed (see
+/// [`inert_infix_operand`]); its box form brackets the same operands.
+pub fn inert_infix_operand_bracketed(
+  head: &str,
+  operand: &Expr,
+  position: usize,
+  count: usize,
+) -> bool {
   // A left-grouped operator chains its first operand and a right-grouped
   // one its last: `a ⊖ b ⊖ c` is `CircleMinus[CircleMinus[a, b], c]`.
   let grouping = match spelled_infix_operator(head) {
@@ -7786,21 +7816,17 @@ fn inert_infix_operand(
       if name == "Times" && args.len() >= 2);
   match crate::evaluator::dispatch::precedence_table::tabulated_precedence(head)
   {
-    Some(p) if product && p >= 400.0 => format!("({text})"),
-    Some(p) if !chained && bracketed_display_operand(operand, p as i64) => {
-      format!("({text})")
+    Some(p) if product && p >= 400.0 => true,
+    Some(p) if !chained && bracketed_display_operand(operand, p as i64) => true,
+    Some(p) => {
+      bracketed_operator_call
+        && matches!(operand, Expr::FunctionCall { name, .. }
+          if crate::evaluator::dispatch::precedence_table::tabulated_precedence(
+            name,
+          )
+          .is_some_and(|q| q <= p))
     }
-    Some(p)
-      if bracketed_operator_call
-        && let Expr::FunctionCall { name, .. } = operand
-        && crate::evaluator::dispatch::precedence_table::tabulated_precedence(
-          name,
-        )
-        .is_some_and(|q| q <= p) =>
-    {
-      format!("({text})")
-    }
-    _ => text,
+    None => false,
   }
 }
 
@@ -14218,6 +14244,27 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           right: Box::new(Expr::Integer(-1)),
         };
         return format!("-{}", expr_to_string(&reciprocal));
+      }
+      // A held quotient of a rational coefficient, `Rational[1, 4]/y`, is
+      // `Times[Rational[1, 4], Power[y, -1]]`: its denominator joins the
+      // divisor, `1/(4*y)`, never `1/4/y`, which reads back as `(1/4)/y`.
+      if in_held_format()
+        && matches!(op, BinaryOperator::Divide)
+        && matches!(left.as_ref(), Expr::FunctionCall { name, args }
+          if name == "Rational" && args.len() == 2)
+      {
+        let product = Expr::FunctionCall {
+          name: "Times".to_string(),
+          args: vec![
+            *left.clone(),
+            Expr::FunctionCall {
+              name: "Power".to_string(),
+              args: vec![*right.clone(), Expr::Integer(-1)].into(),
+            },
+          ]
+          .into(),
+        };
+        return format_expr(&product, form);
       }
       if in_held_format()
         && matches!(op, BinaryOperator::Divide)

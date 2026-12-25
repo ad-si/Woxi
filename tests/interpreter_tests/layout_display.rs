@@ -4490,3 +4490,48 @@ mod serif_rows_in_fixed_width_columns {
     );
   }
 }
+
+mod inert_infix_formulas {
+  use super::*;
+
+  fn svg(code: &str) -> String {
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  /// The x offset of the item whose text is `glyph` in a typeset row.
+  fn glyph_offset(svg: &str, glyph: &str) -> f64 {
+    let at = svg
+      .find(&format!(">{glyph}</text>"))
+      .unwrap_or_else(|| panic!("no {glyph} item in {svg}"));
+    let start = svg[..at].rfind("translate(").unwrap() + "translate(".len();
+    let end = start + svg[start..].find(',').unwrap();
+    svg[start..end].parse().unwrap()
+  }
+
+  // A quotient beside an operator-only head's character (`a ∼ 1/(1 + x)`,
+  // a formula set as a `Text` caption) is stacked, not flattened into one
+  // line of text.
+  #[test]
+  fn text_of_an_inert_infix_formula_stacks_its_fractions() {
+    for code in [
+      "Text[Tilde[a, HoldForm[1/(1 + x)]]]",
+      "Style[Tilde[a, HoldForm[1/(1 + x)]], 14]",
+      "Pane[Text[Tilde[a, 16/9 HoldForm[1/(1 + HoldForm[Rational[1, 4]/(1 + x)])]]], 250]",
+    ] {
+      let out = svg(code);
+      assert!(out.contains("<line"), "{code}: no fraction bar in {out}");
+      assert!(!out.contains("1/(1 + x)"), "{code}: flattened in {out}");
+      assert!(!out.contains(">Tilde<"), "{code}: bracketed call in {out}");
+    }
+  }
+
+  // The character is set off from its operands like a sum's sign.
+  #[test]
+  fn inert_infix_character_is_spaced() {
+    let tilde = svg("Tilde[a, b]");
+    let plus = svg("HoldForm[a + b]");
+    let gap = |s: &str, op: &str| glyph_offset(s, "b") - glyph_offset(s, op);
+    assert!(glyph_offset(&tilde, "\u{223C}") > glyph_offset(&plus, "a") + 9.0);
+    assert!((gap(&tilde, "\u{223C}") - gap(&plus, "+")).abs() < 0.5);
+  }
+}
