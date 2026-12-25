@@ -2302,6 +2302,55 @@ mod differentiate_arctan2 {
   }
 }
 
+mod differentiate_log_and_nested_fractions {
+  use super::*;
+
+  // The reciprocal of a product argument distributes and cancels against
+  // its derivative, as wolframscript's evaluation does.
+  #[test]
+  fn log_of_a_quotient() {
+    assert_eq!(interpret("D[Log[r/z], z]").unwrap(), "-z^(-1)");
+    assert_eq!(
+      interpret("D[r/z + Log[r/z], z]").unwrap(),
+      "-(r/z^2) - z^(-1)"
+    );
+    assert_eq!(interpret("D[Log[a x^2], x]").unwrap(), "2/x");
+  }
+
+  // A fraction nested in the denominator's sum stays: D does not clear it.
+  #[test]
+  fn nested_fraction_in_denominator_stays() {
+    assert_eq!(
+      interpret("D[1/(r/z + Log[r/z]), z]").unwrap(),
+      "-((-(r/z^2) - z^(-1))/(r/z + Log[r/z])^2)"
+    );
+    assert_eq!(
+      interpret("D[1/(r/z + 0.2 Log[r/z] + 0.97), z]").unwrap(),
+      "-((-(r/z^2) - 0.2/z)/(0.97 + r/z + 0.2*Log[r/z])^2)"
+    );
+    assert_eq!(
+      interpret("D[1/(r/z + 2), z]").unwrap(),
+      "r/((2 + r/z)^2*z^2)"
+    );
+  }
+
+  // Canceling the nested fractions (expanding a polynomial in `r`, `z` and
+  // `Log[r/z]`) took ~50 ms a call, which made a table of derivatives slow.
+  #[test]
+  fn table_of_derivatives_is_fast() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "f[r_, z_] := D[1/(r/w + 0.2 Log[r/w] + 0.97), w] /. w -> z; \
+         Length[Table[f[2, i/10], {i, 100}]]"
+      )
+      .unwrap(),
+      "100"
+    );
+    assert!(start.elapsed().as_secs_f64() < 2.0);
+  }
+}
+
 mod differentiate_plus_times {
   use super::*;
 

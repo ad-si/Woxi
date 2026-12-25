@@ -441,6 +441,12 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if matches!(&den, Expr::Integer(_) | Expr::BigInteger(_)) {
     return crate::evaluator::evaluate_expr_to_expr(&result);
   }
+  // A denominator with a fraction nested in a sum (`(r/z + Log[r/z])^2`)
+  // is no polynomial: canceling would only clear the inner fraction
+  // (`(r + z Log[r/z])^2`), which D does not do either.
+  if has_nested_fraction_in_sum(&den, false) {
+    return Ok(result);
+  }
   let canceled =
     crate::functions::polynomial_ast::cancel_expr_keep_quotient_sign(&result);
   // A cancellation that leaves the denominator as it was up to a number
@@ -464,6 +470,51 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
   Ok(canceled)
+}
+
+/// Whether `e` has a symbolic reciprocal (`z^-1`, `1/z`) inside a sum, as
+/// in `(r/z + Log[r/z])^2`. `in_sum` tells whether a `Plus` encloses `e`.
+fn has_nested_fraction_in_sum(e: &Expr, in_sum: bool) -> bool {
+  let negative = |exp: &Expr| {
+    crate::functions::math_ast::try_eval_to_f64(exp).is_some_and(|v| v < 0.0)
+  };
+  let symbolic =
+    |base: &Expr| !crate::functions::predicate_ast::is_numeric_q(base);
+  match e {
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Plus" => args.iter().any(|a| has_nested_fraction_in_sum(a, true)),
+      "Power" if args.len() == 2 => {
+        (in_sum && negative(&args[1]) && symbolic(&args[0]))
+          || has_nested_fraction_in_sum(&args[0], in_sum)
+      }
+      "Times" => args.iter().any(|a| has_nested_fraction_in_sum(a, in_sum)),
+      _ => false,
+    },
+    Expr::BinaryOp { op, left, right } => match op {
+      BinaryOperator::Plus | BinaryOperator::Minus => {
+        has_nested_fraction_in_sum(left, true)
+          || has_nested_fraction_in_sum(right, true)
+      }
+      BinaryOperator::Power => {
+        (in_sum && negative(right) && symbolic(left))
+          || has_nested_fraction_in_sum(left, in_sum)
+      }
+      BinaryOperator::Divide => {
+        (in_sum && symbolic(right))
+          || has_nested_fraction_in_sum(left, in_sum)
+          || has_nested_fraction_in_sum(right, in_sum)
+      }
+      BinaryOperator::Times => {
+        has_nested_fraction_in_sum(left, in_sum)
+          || has_nested_fraction_in_sum(right, in_sum)
+      }
+      _ => false,
+    },
+    Expr::UnaryOp { operand, .. } => {
+      has_nested_fraction_in_sum(operand, in_sum)
+    }
+    _ => false,
+  }
 }
 
 /// Recursively replace every occurrence of `target` in `expr` with `replacement`.
@@ -5284,7 +5335,12 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
         "Log" if args.len() == 1 => {
           // d/dx[ln(f(x))] = f'(x) * f(x)^(-1)
           let df = differentiate(&args[0], var)?;
-          let power_neg_one = pow(args[0].clone(), Expr::Integer(-1));
+          // The reciprocal is evaluated, so that a product argument
+          // distributes its exponent and cancels against the derivative:
+          // `D[Log[r/z], z]` is `-1/z`, not `(-(r/z^2))/(r/z)`.
+          let power_neg_one =
+            crate::functions::math_ast::power_two(&args[0], &Expr::Integer(-1))
+              .unwrap_or_else(|_| pow(args[0].clone(), Expr::Integer(-1)));
           if matches!(df, Expr::Integer(1)) {
             Ok(power_neg_one)
           } else {
