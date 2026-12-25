@@ -11383,8 +11383,9 @@ mod boundary_discretize_region {
     assert_eq!(
       interpret("BoundaryDiscretizeRegion[Polygon[{{0,0},{1,0},{1,1},{0,1}}]]")
         .unwrap(),
-      "BoundaryMeshRegion[{{0., 0.}, {1., 0.}, {1., 1.}, {0., 1.}}, \
-       {Line[{{1, 2}, {2, 3}, {3, 4}, {4, 1}}]}]"
+      "BoundaryMeshRegion[{{0., 0.}, {0., 1.}, {1., 0.}, {1., 1.}}, \
+       {Line[{{1, 3}, {3, 4}, {4, 2}, {2, 1}}]}, \
+       Method -> {SeparateBoundaries -> False}]"
     );
   }
 
@@ -11447,8 +11448,9 @@ mod boundary_discretize_region {
   fn rectangle() {
     assert_eq!(
       interpret("BoundaryDiscretizeRegion[Rectangle[{0,0},{2,1}]]").unwrap(),
-      "BoundaryMeshRegion[{{0., 0.}, {2., 0.}, {2., 1.}, {0., 1.}}, \
-       {Line[{{1, 2}, {2, 3}, {3, 4}, {4, 1}}]}]"
+      "BoundaryMeshRegion[{{0., 0.}, {0., 1.}, {2., 0.}, {2., 1.}}, \
+       {Line[{{1, 3}, {3, 4}, {4, 2}, {2, 1}}]}, \
+       Method -> {SeparateBoundaries -> False}]"
     );
   }
 
@@ -11457,7 +11459,7 @@ mod boundary_discretize_region {
     assert_eq!(
       interpret(
         "r = ConvexHullMesh[{{0,0},{1,0},{0,1}}]; \
-         BoundaryDiscretizeRegion[r] === r"
+         MeshCells[BoundaryDiscretizeRegion[r], 1] === MeshCells[r, 1]"
       )
       .unwrap(),
       "True"

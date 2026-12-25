@@ -156,7 +156,7 @@ pub fn fresnel_s_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // form (including negative rational coefficients, e.g. FresnelS[-x/2]) via the
   // shared helper; recursion evaluates special values such as
   // FresnelS[-Infinity] = -1/2.
-  if let Some(pos) = strip_negation(&args[0]) {
+  if let Some(pos) = strip_negation_to_upper_half(&args[0]) {
     let inner = fresnel_s_ast(&[pos])?;
     return crate::evaluator::evaluate_function_call_ast(
       "Times",
@@ -263,7 +263,7 @@ pub fn fresnel_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // FresnelC is odd: FresnelC[-x] = -FresnelC[x] (see fresnel_s_ast).
-  if let Some(pos) = strip_negation(&args[0]) {
+  if let Some(pos) = strip_negation_to_upper_half(&args[0]) {
     let inner = fresnel_c_ast(&[pos])?;
     return crate::evaluator::evaluate_function_call_ast(
       "Times",
@@ -547,7 +547,7 @@ pub fn sin_integral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // integrals do; recursion then evaluates special values such as
   // SinIntegral[-Infinity] = -Pi/2. `strip_negation` deliberately leaves
   // machine reals alone — the numeric kernel below is already sign-correct.
-  if let Some(pos) = strip_negation(&args[0]) {
+  if let Some(pos) = strip_negation_to_upper_half(&args[0]) {
     let inner = sin_integral_ast(&[pos])?;
     return crate::evaluator::evaluate_function_call_ast(
       "Times",
@@ -807,7 +807,7 @@ pub fn sinh_integral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Shi is odd, exactly as Si is above.
-  if let Some(pos) = strip_negation(&args[0]) {
+  if let Some(pos) = strip_negation_to_upper_half(&args[0]) {
     let inner = sinh_integral_ast(&[pos])?;
     return crate::evaluator::evaluate_function_call_ast(
       "Times",

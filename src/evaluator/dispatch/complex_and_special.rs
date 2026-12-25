@@ -1412,13 +1412,16 @@ pub fn dispatch_complex_and_special(
     // other forms stay unevaluated.
     "ToBoxes" if args.len() == 1 || args.len() == 2 => {
       return Some(Ok(match args.get(1) {
-        None => expr_to_box_form(&args[0]),
+        None => with_text_glyphs(&expr_to_box_form(&args[0])),
         Some(Expr::Identifier(f)) if f == "StandardForm" => {
-          expr_to_box_form(&args[0])
+          with_text_glyphs(&expr_to_box_form(&args[0]))
         }
         Some(Expr::Identifier(f)) if f == "TraditionalForm" => call(
           "FormBox",
-          vec![expr_to_box_form_traditional_text(&args[0]), args[1].clone()],
+          vec![
+            with_text_glyphs(&expr_to_box_form_traditional_text(&args[0])),
+            args[1].clone(),
+          ],
         ),
         Some(_) => unevaluated(name, args),
       }));
@@ -1453,9 +1456,11 @@ pub fn dispatch_complex_and_special(
       }
       if matches!(args.get(1), Some(Expr::Identifier(f)) if f == "TraditionalForm")
       {
-        return Some(Ok(with_tf_box_text(|| default_tf(&args[0]))));
+        return Some(Ok(with_text_glyphs(&with_tf_box_text(|| {
+          default_tf(&args[0])
+        }))));
       }
-      return Some(Ok(default_box_form(&args[0])));
+      return Some(Ok(with_text_glyphs(&default_box_form(&args[0]))));
     }
     // RawBoxes[boxes] — wrapper that tells the display system to render boxes directly
     // It simply returns itself; the rendering pipeline in generate_output_svg() handles it.
@@ -3437,10 +3442,34 @@ fn interpretation_box_of(boxes: Expr, expr: &Expr) -> Expr {
 
 /// The most `RowBox`es nested one in another along any path of a box tree.
 fn row_box_depth(boxes: &Expr) -> usize {
+  /// A letter or number, styled or not.
+  fn is_atom_box(b: &Expr) -> bool {
+    match b {
+      Expr::String(_) => true,
+      Expr::FunctionCall { name, args } if name == "StyleBox" => {
+        args.first().is_some_and(is_atom_box)
+      }
+      _ => false,
+    }
+  }
   match boxes {
     Expr::FunctionCall { name, args } => {
       let inner = args.iter().map(row_box_depth).max().unwrap_or(0);
-      inner + usize::from(name == "RowBox")
+      let row: &[Expr] = match args.as_slice() {
+        [Expr::List(row)] if name == "RowBox" => row,
+        _ => &[],
+      };
+      let is_sign =
+        |b: &Expr| matches!(b, Expr::String(s) if s == "-" || s == "+");
+      // A signed argument, `-x`, is as light as the argument; a sum of
+      // anything but bare symbols and numbers counts as nested.
+      if row.len() == 2 && is_sign(&row[0]) {
+        return inner;
+      }
+      if row.len() > 2 && is_sign(&row[1]) && !row.iter().all(is_atom_box) {
+        return (inner + 1).max(2);
+      }
+      inner + usize::from(name == "RowBox" || name == "FractionBox")
     }
     Expr::List(items) => items.iter().map(row_box_depth).max().unwrap_or(0),
     _ => 0,
@@ -4028,6 +4057,39 @@ fn box_with_paren_if_needed(expr: &Expr) -> Expr {
   }
 }
 
+/// An argument of a graphics primitive or directive as its box holds it:
+/// exact coordinates other than integers come with their machine values,
+/// `NCache[{1/2, 1}, {0.5, 1}]`.
+fn with_cached_numbers(arg: &Expr) -> Expr {
+  fn approximate(e: &Expr, found: &mut bool) -> Expr {
+    match e {
+      Expr::List(items) => {
+        Expr::List(items.iter().map(|i| approximate(i, found)).collect())
+      }
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) => e.clone(),
+      _ if crate::functions::predicate_ast::is_numeric_q(e)
+        && !crate::syntax::contains_inexact(e) =>
+      {
+        match crate::functions::math_ast::try_eval_to_f64(e) {
+          Some(v) => {
+            *found = true;
+            Expr::Real(v)
+          }
+          None => e.clone(),
+        }
+      }
+      _ => e.clone(),
+    }
+  }
+  let mut found = false;
+  let approximation = approximate(arg, &mut found);
+  if found {
+    call("NCache", vec![arg.clone(), approximation])
+  } else {
+    arg.clone()
+  }
+}
+
 /// Convert graphics primitives to their box equivalents, recursing into
 /// Lists and inner Graphics/Graphics3D expressions. Leaves non-primitive
 /// expressions (numbers, symbols, options, colors) untouched. Used only
@@ -4060,10 +4122,30 @@ fn to_graphics_boxes(expr: &Expr) -> Expr {
         "Text",
         "Tube",
       ];
+      const DIRECTIVES: &[&str] = &[
+        "CMYKColor",
+        "Dashing",
+        "GrayLevel",
+        "Hue",
+        "LABColor",
+        "LCHColor",
+        "LUVColor",
+        "Opacity",
+        "PointSize",
+        "RGBColor",
+        "Thickness",
+        "XYZColor",
+      ];
       if PRIMITIVES.contains(&name.as_str()) {
         return Expr::FunctionCall {
           name: format!("{name}Box"),
-          args: args.to_vec().into(),
+          args: args.iter().map(with_cached_numbers).collect(),
+        };
+      }
+      if DIRECTIVES.contains(&name.as_str()) {
+        return Expr::FunctionCall {
+          name: name.clone(),
+          args: args.iter().map(with_cached_numbers).collect(),
         };
       }
       Expr::FunctionCall {
@@ -4395,6 +4477,26 @@ fn number_display_form_box(name: &str, args: &[Expr]) -> Option<Expr> {
       _ => return None,
     })
   };
+  // A specification that is no digit count (`{4, a}`) leaves the numbers as
+  // they are and stays in the tag.
+  if name == "NumberForm"
+    && let [value, Expr::List(spec)] = args
+    && !matches!(&spec[..], [n, Expr::Integer(f)]
+      if *f >= 0 && string_ast::number_form_digit_budget(n).is_some())
+  {
+    let body = match value {
+      Expr::String(_) => expr_to_box_form(value),
+      _ => number_display_form_box(name, std::slice::from_ref(value))
+        .or_else(|| {
+          symbolic_number_display_box(name, std::slice::from_ref(value))
+        })
+        .map(strip_number_display_tag)?,
+    };
+    return Some(call(
+      "TagBox",
+      vec![body, number_display_tag(name, &args[1..])],
+    ));
+  }
   // These forms are Listable in wolframscript: a list argument is rendered as a
   // braced, comma-separated row of per-element display boxes, all wrapped in a
   // single `TagBox[..., Head]`.
@@ -4613,7 +4715,19 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
       _ => None,
     }
   }
-  let canonical = canonical_operator_call(&args[0]);
+  let mut canonical = canonical_operator_call(&args[0]);
+  // A machine imaginary number shows its real part too:
+  // `NumberForm[0.5 I, {4, 3}]` is `0.000 + 0.500 I`.
+  if let Expr::FunctionCall {
+    name,
+    args: factors,
+  } = &canonical
+    && name == "Times"
+    && let [Expr::Real(_), Expr::Identifier(unit)] = &factors[..]
+    && unit == "I"
+  {
+    canonical = call("Plus", vec![Expr::Real(0.0), canonical.clone()]);
+  }
   Some(call(
     "TagBox",
     vec![
@@ -4778,7 +4892,13 @@ fn braced_row_box(elems: Vec<Expr>) -> Expr {
     }
     row.push(elem);
   }
-  row_box(vec![str_expr("{"), row_box(row), str_expr("}")])
+  // A single element needs no row of its own.
+  let inner = if row.len() == 1 {
+    row.remove(0)
+  } else {
+    row_box(row)
+  };
+  row_box(vec![str_expr("{"), inner, str_expr("}")])
 }
 
 /// StandardForm boxes for a derivative — `f′[x]`, `f′′[x]`, `f⁽⁴⁾[x]`,
@@ -5218,17 +5338,7 @@ fn entity_icon_boxes(expr: &Expr) -> Option<Expr> {
 
 /// The tagged `TooltipBox` that `Tooltip[content, label]` boxes as.
 fn tooltip_box(content: Expr, label: &Expr) -> Expr {
-  let tooltip = call(
-    "TooltipBox",
-    vec![
-      content,
-      expr_to_box_form(label),
-      rule_expr(
-        id_expr("TooltipStyle"),
-        Expr::String("TextStyling".to_string()),
-      ),
-    ],
-  );
+  let tooltip = call("TooltipBox", vec![content, expr_to_box_form(label)]);
   let annotation = Expr::Function {
     body: Box::new(call(
       "Annotation",
@@ -5663,14 +5773,16 @@ fn default_box_form(expr: &Expr) -> Expr {
             "FractionBox",
             vec![str_expr(&p.abs().to_string()), str_expr(&q.to_string())],
           );
-          // The factors follow it in one flat row.
-          let mut parts = vec![fraction];
+          // The factors follow it in one flat row, a minus sign stays with
+          // the fraction: `-1/4 x` is `(-1/4) x`.
+          let mut parts = vec![if *p < 0 {
+            row_box(vec![str_expr("-"), fraction])
+          } else {
+            fraction
+          }];
           for factor in &rest {
             parts.push(str_expr(" "));
             parts.push(box_with_paren_if_needed(factor));
-          }
-          if *p < 0 {
-            return row_box(vec![str_expr("-"), row_box(parts)]);
           }
           return row_box(parts);
         }
@@ -6852,13 +6964,29 @@ const TF_SYMBOL_GLYPHS: &[(&str, &str)] = &[
   ("ComplexInfinity", "\u{221E}"), // ∞
 ];
 
-/// The private-use characters wolframscript spells `ⅇ`/`ⅈ` with in box
-/// text (`\[ExponentialE]`, `\[ImaginaryI]`), paired with the Unicode
-/// letters Woxi's own renderers draw.
+/// The private-use characters wolframscript spells `ⅆ`/`ⅇ`/`ⅈ` with in box
+/// text (`\[DifferentialD]`, `\[ExponentialE]`, `\[ImaginaryI]`), paired
+/// with the Unicode letters Woxi's own renderers draw.
 const TF_TEXT_GLYPHS: &[(&str, &str)] = &[
+  ("\u{2146}", "\u{F74C}"), // ⅆ
   ("\u{2147}", "\u{F74D}"), // ⅇ
   ("\u{2148}", "\u{F74E}"), // ⅈ
 ];
+
+/// Boxes made for Woxi's renderers with the letters of `TF_TEXT_GLYPHS`
+/// spelled the way wolframscript does.
+fn with_text_glyphs(boxes: &Expr) -> Expr {
+  match boxes {
+    Expr::String(s) => TF_TEXT_GLYPHS
+      .iter()
+      .find(|(glyph, _)| glyph == s)
+      .map_or_else(|| boxes.clone(), |(_, text)| tf_string(text)),
+    Expr::List(_) | Expr::FunctionCall { .. } => {
+      crate::syntax::map_children(boxes, &with_text_glyphs)
+    }
+    _ => boxes.clone(),
+  }
+}
 
 fn tf_symbol(name: &str) -> String {
   let glyph = tf_render_symbol(name);
@@ -7931,12 +8059,10 @@ impl TfProduct {
 /// rather than `a b⁻¹`.
 fn tf_times(expr: &Expr) -> Expr {
   // A rational coefficient is folded into one fraction with factors that
-  // box lightly, as TeXForm does (see
-  // `rational_coefficient_factors_weight`): `(n - 1)/3`, `(a b + c)/4`,
-  // `log(x)/2` and `-u²/2` stack over the bar. Factors that box too heavily
-  // keep it as a fraction in front: `1/2 (p² - r²)`, `6/5 (x - 7/8)²`,
-  // `1/4 x sin(2 x)` and `-1/2 log(2 - 2 u)`. A negative coefficient is set
-  // behind a minus. Another divisor keeps the whole product over the bar.
+  // box lightly (see `row_box_depth`): `(n - 1)/3`, `log(x)/2` and `-u²/2`
+  // stack over the bar. Factors with nested rows keep it as a fraction in
+  // front: `1/4 x sin(2 x)` and `-1/2 log(2 - 2 u)`. Another divisor keeps
+  // the whole product over the bar.
   if let Expr::FunctionCall { name, args } = expr
     && name == "Times"
     && args.len() >= 2
@@ -7950,25 +8076,39 @@ fn tf_times(expr: &Expr) -> Expr {
     && *q > 1
   {
     let rest = &args[1..];
-    let heavy =
-      crate::functions::string_ast::rational_coefficient_factors_weight(rest)
-        + usize::from(*p < 0)
-        > 2;
-    if heavy && rest.iter().all(|f| tf_reciprocal_factor(f).is_none()) {
-      let fraction = tf_box(
-        "FractionBox",
-        vec![tf_string(&p.abs().to_string()), tf_string(&q.to_string())],
-      );
+    if rest.iter().all(|f| tf_reciprocal_factor(f).is_none()) {
+      // (The same depth rule as in StandardForm.)
       let product = if let [only] = rest {
-        tf_factor_boxed(only)
+        tf(only)
       } else {
         tf_times(&unevaluated("Times", rest))
       };
-      let row = tf_row(vec![fraction, tf_thin_space(), product]);
-      if *p < 0 {
-        return tf_row(vec![tf_string("-"), row]);
+      if row_box_depth(&product) >= 2 {
+        let fraction = tf_box(
+          "FractionBox",
+          vec![tf_string(&p.abs().to_string()), tf_string(&q.to_string())],
+        );
+        let mut row = vec![
+          if *p < 0 {
+            tf_row(vec![tf_string("-"), fraction])
+          } else {
+            fraction
+          },
+          tf_thin_space(),
+        ];
+        // The factors stand in the same row as the fraction.
+        match &product {
+          _ if rest.len() == 1 => row.push(tf_factor_boxed(&rest[0])),
+          Expr::FunctionCall { name, args: inner }
+            if name == "RowBox"
+              && let [Expr::List(items)] = inner.as_slice() =>
+          {
+            row.extend(items.iter().cloned());
+          }
+          other => row.push((*other).clone()),
+        }
+        return tf_row(row);
       }
-      return row;
     }
   }
   let mut product = TfProduct::default();
@@ -10548,7 +10688,10 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     "D" if args.len() >= 2 => tf_derivative("D", "\u{2202}", args), // ∂
     "Dt" if args.len() >= 2 => tf_derivative("Dt", "\u{2146}", args), // ⅆ
     // The total differential `ⅆx`, the same way `DifferentialD` is drawn.
-    "Dt" if args.len() == 1 => tf_row(vec![tf_string("\u{2146}"), tf(&args[0])]),
+    "Dt" if args.len() == 1 => tf_row(vec![
+      call("TagBox", vec![tf_string("\u{2146}"), id_expr("Dt")]),
+      tf(&args[0]),
+    ]),
     "Abs" if args.len() == 1 => {
       tf_row(vec![tf_string("|"), tf(&args[0]), tf_string("|")])
     }

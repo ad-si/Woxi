@@ -3473,6 +3473,21 @@ fn inverse_laplace_exact_rational(
   // `E^(-t)/2 - E^(-2 t) + E^(-3 t)/2` comes back as
   // `(-1 + E^t)^2/(2 E^(3 t))`. Apply the same regrouping, on the same
   // cost test Simplify uses.
+  // Three and more distinct real poles go over one denominator:
+  // `(3 - 5*E^(2*t) + 2*E^(5*t))/(30*E^(3*t))`.
+  let simple_real_poles = terms.len() > 2
+    && terms.iter().all(|term| {
+      use crate::functions::dsolve_tools::ev;
+      let denominator = ev("Denominator", vec![term.clone()]);
+      matches!(
+        ev("Exponent", vec![denominator, s_id.clone()]),
+        Expr::Integer(1)
+      )
+    });
+  if simple_real_poles {
+    return crate::evaluator::evaluate_expr_to_expr(&call1("Simplify", sum))
+      .ok();
+  }
   Some(
     crate::functions::polynomial_ast::factor_exponential_sum(&sum)
       .filter(|regrouped| {

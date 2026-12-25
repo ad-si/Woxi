@@ -10,6 +10,7 @@
 //!   of a (possibly shifted, possibly scaled) Gaussian matches — a bare
 //!   `E^(-a x^2)`, `PDF[NormalDistribution[mu, sigma], x]`, etc.
 //! - E^(-a x) UnitStep[x] ⊛ E^(-a x) UnitStep[x]  →  y E^(-a y) UnitStep[y]
+//! - c UnitBox[m x + s] ⊛ h(x) UnitStep[x - a]  →  a Piecewise over the step
 //! - UnitBox[x] ⊛ g  →  Integrate[g(y - x), {x, -1/2, 1/2}] for a smooth `g`
 //!   whose integral has a closed form (e.g. a Gaussian or a Fresnel phase)
 //!
@@ -162,6 +163,13 @@ pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(value);
   }
 
+  // A box ⊛ a function that starts at a point.
+  for (f, g) in [(&args[0], &args[1]), (&args[1], &args[0])] {
+    if let Some(value) = box_with_step(f, g, &x_var, &y) {
+      return Ok(value);
+    }
+  }
+
   // UnitBox[x] ⊛ g → ∫_{-1/2}^{1/2} g(y - x) dx for a smooth g.
   for (f, g) in [(&args[0], &args[1]), (&args[1], &args[0])] {
     if !is_call_on_x(f, "UnitBox") {
@@ -211,6 +219,115 @@ pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(unevaluated(full_args))
+}
+
+/// `c UnitBox[m x + s] ⊛ h(x) UnitStep[x - a]` for a smooth `h`: while the
+/// box slides over the step at `a` the integral of `h` runs from `a`, after
+/// that over the whole box.
+fn box_with_step(f: &Expr, g: &Expr, x: &str, y: &Expr) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    collect_multiplicative_factors, contains_var,
+  };
+  let ev = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  // `c head[m x + s]` as (c, m, s).
+  let linear_call = |e: &Expr, head: &str| -> Option<(Vec<Expr>, Frac, Frac)> {
+    let mut rest = collect_multiplicative_factors(e);
+    let at = rest.iter().position(|factor| {
+      matches!(factor, Expr::FunctionCall { name, args }
+        if name == head && args.len() == 1)
+    })?;
+    let found = rest.remove(at);
+    let Expr::FunctionCall { args, .. } = &found else {
+      return None;
+    };
+    let coefficients =
+      ev(call("CoefficientList", vec![args[0].clone(), id_expr(x)]))?;
+    let Expr::List(coefficients) = &coefficients else {
+      return None;
+    };
+    let [s, m] = &coefficients[..] else {
+      return None;
+    };
+    let rational = crate::functions::math_ast::expr_to_rational;
+    Some((rest, rational(m)?, rational(s)?))
+  };
+  let (outer, m, s) = linear_call(f, "UnitBox")?;
+  if outer.iter().any(|c| contains_var(c, x)) {
+    return None;
+  }
+  let (parts, step_m, step_s) = linear_call(g, "UnitStep")?;
+  if step_m.0 <= 0 {
+    return None;
+  }
+  const NON_SMOOTH: [&str; 8] = [
+    "UnitBox",
+    "UnitStep",
+    "HeavisideTheta",
+    "DiracDelta",
+    "Piecewise",
+    "UnitTriangle",
+    "Abs",
+    "Sign",
+  ];
+  let (constants, density): (Vec<Expr>, Vec<Expr>) =
+    parts.into_iter().partition(|p| !contains_var(p, x));
+  if density.iter().any(|p| {
+    NON_SMOOTH.iter().any(|h| {
+      crate::functions::math_ast::numeric_utils::expr_contains_head(p, h)
+    })
+  }) {
+    return None;
+  }
+  let quotient = |n: Expr, d: Frac| ev(div2(n, frac_to_expr(d)));
+  let half =
+    |sign: i128| quotient(minus2(frac_to_expr((sign, 2)), frac_to_expr(s)), m);
+  let (low, high) = if m.0 > 0 {
+    (half(-1)?, half(1)?)
+  } else {
+    (half(1)?, half(-1)?)
+  };
+  let start = quotient(neg1(frac_to_expr(step_s)), step_m)?;
+  let primitive =
+    crate::quietly(|| ev(call("Integrate", vec![times(density), id_expr(x)])))?;
+  if crate::functions::math_ast::numeric_utils::expr_contains_head(
+    &primitive,
+    "Integrate",
+  ) {
+    return None;
+  }
+  let at =
+    |point: Expr| crate::syntax::substitute_variable(&primitive, x, &point);
+  let entered = at(ev(minus2(y.clone(), low.clone()))?);
+  let left = at(ev(minus2(y.clone(), high.clone()))?);
+  let simplified = |e: Expr| ev(call1("Simplify", e));
+  let inside = simplified(minus2(entered.clone(), at(start.clone())))?;
+  let past = simplified(minus2(entered, left))?;
+  let from = ev(plus2(low, start.clone()))?;
+  let to = ev(plus2(high, start))?;
+  // `2*y > 1`: the bound without its denominator.
+  let (num, den) = crate::functions::math_ast::expr_to_rational(&to)?;
+  let beyond = Expr::Comparison {
+    operands: vec![
+      ev(times2(Expr::Integer(den), y.clone()))?,
+      Expr::Integer(num),
+    ],
+    operators: vec![crate::syntax::ComparisonOp::Greater],
+  };
+  let within = call(
+    "Inequality",
+    vec![from, id_expr("Less"), y.clone(), id_expr("LessEqual"), to],
+  );
+  let branches = Expr::List(
+    vec![
+      Expr::List(vec![past, beyond].into()),
+      Expr::List(vec![inside, within].into()),
+    ]
+    .into(),
+  );
+  let mut factors = outer;
+  factors.extend(constants);
+  factors.push(call("Piecewise", vec![branches, Expr::Integer(0)]));
+  ev(times(factors))
 }
 
 /// `a - b` in whichever of its two signs wolframscript prints where the sign

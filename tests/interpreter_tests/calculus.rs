@@ -1342,7 +1342,7 @@ mod integrate_exp_of_quadratic {
   fn completes_the_square() {
     assert_eq!(
       interpret("Integrate[Exp[-y^2 + y], y]").unwrap(),
-      "-1/2*(E^(1/4)*Sqrt[Pi]*Erf[1/2 - y])"
+      "(E^(1/4)*Sqrt[Pi]*Erf[(-1 + 2*y)/2])/2"
     );
     assert_eq!(
       interpret("Integrate[Exp[-y^2 + 2 y + 1], y]").unwrap(),
@@ -1362,7 +1362,7 @@ mod integrate_exp_of_quadratic {
   fn definite_shifted_gaussian() {
     assert_eq!(
       interpret("Integrate[Exp[-(x - y)^2], {y, -1/2, 1/2}]").unwrap(),
-      "(Sqrt[Pi]*Erf[1/2 - x])/2 + (Sqrt[Pi]*Erf[1/2 + x])/2"
+      "(Sqrt[Pi]*(Erf[1/2 - x] + Erf[1/2 + x]))/2"
     );
   }
 }
@@ -23347,7 +23347,7 @@ mod convolve {
     );
     assert_eq!(
       interpret("Convolve[UnitBox[x], E^(-x^2), x, y]").unwrap(),
-      "(Sqrt[Pi]*Erf[1/2 - y])/2 + (Sqrt[Pi]*Erf[1/2 + y])/2"
+      "(Sqrt[Pi]*(Erf[1/2 - y] + Erf[1/2 + y]))/2"
     );
     // Either argument may be the box.
     assert_eq!(
@@ -23372,10 +23372,10 @@ mod convolve {
   }
 
   #[test]
-  fn unit_box_with_non_smooth_function_stays_unevaluated() {
+  fn unit_box_with_non_smooth_function() {
     assert_eq!(
       interpret("Convolve[UnitBox[x], UnitStep[x], x, y]").unwrap(),
-      "Convolve[UnitBox[x], UnitStep[x], x, y]"
+      "Piecewise[{{1, 2*y > 1}, {1/2 + y, Inequality[-1/2, Less, y, LessEqual, 1/2]}}, 0]"
     );
     assert_eq!(
       interpret("Convolve[f[x], g[x], x, y, Assumptions -> y > 0]").unwrap(),
@@ -28554,7 +28554,7 @@ mod asymptotic_special_series {
       interpret("ToString[Series[Gamma[x], {x, Infinity, 0}], InputForm]")
         .unwrap(),
       "E^SeriesData[x, Infinity, {-1 + Log[x]}, -1, 1, 1]*SeriesData[x, Infinity, \
-       {Sqrt[2*Pi]}, 1, 3, 2]"
+       {Sqrt[2*Pi]}, 1, 2, 2]"
     );
     assert_eq!(
       interpret("Simplify[Normal[Series[Erfc[x], {x, Infinity, 0}]]]").unwrap(),
@@ -28596,7 +28596,8 @@ mod asymptotic_special_series {
     assert_eq!(
       interpret("ToString[Series[x Erfc[x], {x, Infinity, 3}], InputForm]")
         .unwrap(),
-      "SeriesData[x, Infinity, {1/Sqrt[Pi], 0, -1/2*1/Sqrt[Pi]}, 0, 4, 1]/E^x^2"
+      "E^SeriesData[x, Infinity, {-1}, -2, 5, 1]*SeriesData[x, Infinity, \
+       {1/Sqrt[Pi], 0, -1/2*1/Sqrt[Pi]}, 0, 4, 1]"
     );
   }
 
@@ -37595,5 +37596,122 @@ mod exponential_integrals {
       "Chop[N[D[Integrate[Sin[x]^2/x^2, x], x] - Sin[x]^2/x^2 /. x -> 13/10]]",
       "0",
     )]);
+  }
+}
+
+mod exponentials_and_error_functions {
+  use super::*;
+
+  // The remaining Gaussian is an error function whose argument leads with a
+  // positive constant.
+  #[test]
+  fn exponential_times_erf() {
+    clear_state();
+    for (input, expected) in [
+      (
+        r#"Integrate[E^x Erf[x], x]"#,
+        r#"E^(1/4)*Erf[1/2 - x] + E^x*Erf[x]"#,
+      ),
+      (
+        r#"Integrate[E^x Erf[2 x], x]"#,
+        r#"E^(1/16)*Erf[1/4 - 2*x] + E^x*Erf[2*x]"#,
+      ),
+      (
+        r#"Integrate[E^(3 x) Erf[2 x + 1], x]"#,
+        r#"(-(Erf[1/4 + 2*x]/E^(15/16)) + E^(3*x)*Erf[1 + 2*x])/3"#,
+      ),
+      (
+        r#"Integrate[E^(a x) Erf[b x], x]"#,
+        r#"(E^(a*x)*Erf[b*x] + E^(a^2/(4*b^2))*Erf[a/(2*b) - b*x])/a"#,
+      ),
+      (
+        r#"Integrate[E^(-x) Erf[2 x], x]"#,
+        r#"-(Erf[2*x]/E^x) + E^(1/16)*Erf[(1 + 8*x)/4]"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+
+  // Three simple real poles go over one denominator.
+  #[test]
+  fn inverse_laplace_of_simple_poles() {
+    clear_state();
+    for (input, expected) in [
+      (
+        r#"InverseLaplaceTransform[1/((s + 1) (s - 2) (s + 3)), s, t]"#,
+        r#"(3 - 5*E^(2*t) + 2*E^(5*t))/(30*E^(3*t))"#,
+      ),
+      (
+        r#"InverseLaplaceTransform[1/((s + 1) (s + 2) (s + 5)), s, t]"#,
+        r#"(1 - 4*E^(3*t) + 3*E^(4*t))/(12*E^(5*t))"#,
+      ),
+      (
+        r#"InverseLaplaceTransform[1/(s (s + 1)), s, t]"#,
+        r#"1 - E^(-t)"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+
+  // The order of the leading terms, and the exponent of `x^k Erfc[x]`.
+  #[test]
+  fn series_at_infinity_keep_the_order() {
+    clear_state();
+    for (input, expected) in [
+      (
+        r#"Series[Gamma[x], {x, Infinity, 0}]"#,
+        r#"E^SeriesData[x, Infinity, {-1 + Log[x]}, -1, 1, 1]*SeriesData[x, Infinity, {Sqrt[2*Pi]}, 1, 2, 2]"#,
+      ),
+      (
+        r#"Series[x Erfc[x], {x, Infinity, 3}]"#,
+        r#"E^SeriesData[x, Infinity, {-1}, -2, 5, 1]*SeriesData[x, Infinity, {1/Sqrt[Pi], 0, -1/2*1/Sqrt[Pi]}, 0, 4, 1]"#,
+      ),
+      (
+        r#"Series[x^2 Erfc[x], {x, Infinity, 3}]"#,
+        r#"E^SeriesData[x, Infinity, {-1}, -2, 6, 1]*SeriesData[x, Infinity, {1/Sqrt[Pi], 0, -1/2*1/Sqrt[Pi], 0, 3/(4*Sqrt[Pi])}, -1, 4, 1]"#,
+      ),
+      (
+        r#"Series[Erfc[x], {x, Infinity, 3}]"#,
+        r#"SeriesData[x, Infinity, {1/Sqrt[Pi], 0, -1/2*1/Sqrt[Pi]}, 1, 4, 1]/E^x^2"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+
+  // An imaginary slope stays one coefficient of the variable.
+  #[test]
+  fn laplace_equation_with_imaginary_slopes() {
+    clear_state();
+    for (input, expected) in [
+      (
+        r#"DSolveValue[D[u[x, y], x, x] + D[u[x, y], y, y] == 0, u, {x, y}]"#,
+        r#"Function[{x, y}, C[1][I*x + y] + C[2][(-I)*x + y]]"#,
+      ),
+      (
+        r#"DSolveValue[D[u[x, y], x, x] + 4 D[u[x, y], y, y] == 0, u, {x, y}]"#,
+        r#"Function[{x, y}, C[1][(2*I)*x + y] + C[2][(-2*I)*x + y]]"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
   }
 }

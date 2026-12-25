@@ -2699,7 +2699,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     "Sinc" if args.len() == 1 => {
       // Sinc is even: Sinc[-x] = Sinc[x]. Fold the negation before the Sin[x]/x
       // rewrite below (Sin[-x] = -Sin[x] would otherwise expand it incorrectly).
-      if let Some(pos) = crate::functions::math_ast::strip_negation(&args[0]) {
+      if let Some(pos) =
+        crate::functions::math_ast::strip_negation_to_upper_half(&args[0])
+      {
         return Some(crate::evaluator::evaluate_function_call_ast(
           "Sinc",
           &[pos],
@@ -9692,6 +9694,19 @@ fn parity_reflection(
     Expr::Integer(n) => Some(*n),
     _ => None,
   };
+  // These go by the imaginary part of a complex number, not by the sign of
+  // its leading term.
+  if matches!(
+    name,
+    "FresnelC" | "FresnelS" | "SinIntegral" | "SinhIntegral" | "Sinc"
+  ) && args.len() == 1
+    && crate::functions::math_ast::numeric_utils::try_extract_complex_f64(
+      &args[0],
+    )
+    .is_some_and(|(re, im)| re != 0.0 && im != 0.0)
+  {
+    return None;
+  }
   let (idx, odd) = match (name, args.len()) {
     (
       "JacobiSN" | "JacobiSD" | "JacobiSC" | "JacobiNS" | "JacobiDS"

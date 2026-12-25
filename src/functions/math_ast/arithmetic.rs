@@ -12848,25 +12848,26 @@ pub fn times_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       other => expr_to_coeff(other).is_some(),
     })
   {
+    // The product of machine numbers is good to the machine mantissa,
+    // whatever its size (`Precision[1.*^200 * 1.*^200]` is
+    // `15.954589770191005`).
     let promoted: Vec<Expr> = args
       .iter()
       .map(|a| match a {
+        // The binary value itself, not its shortest decimal digits.
         Expr::Real(r) => {
-          Expr::BigFloat(format!("{r}"), MACHINE_PRECISION_DIGITS)
+          let decimals = if r.abs() >= 2f64.powi(53) { 0 } else { 1074 };
+          let digits = format!("{r:.decimals$}");
+          let digits = match digits.split_once('.') {
+            Some(_) => digits.trim_end_matches('0').to_string(),
+            None => digits + ".",
+          };
+          Expr::BigFloat(digits, MACHINE_PRECISION_DIGITS)
         }
         other => other.clone(),
       })
       .collect();
-    // The product of machine numbers is good to the machine mantissa,
-    // whatever its size (`Precision[1.*^200 * 1.*^200]` is
-    // `15.954589770191005`).
-    return bigfloat_times(&promoted).map(|p| match &p {
-      Expr::BigFloat(digits, _) => Expr::BigFloat(
-        digits.clone(),
-        super::numerical::MACHINE_OVERFLOW_PRECISION,
-      ),
-      _ => p,
-    });
+    return bigfloat_times(&promoted).map(with_machine_overflow_precision);
   }
   if let Expr::Real(r) = product
     && r.abs() < f64::MIN_POSITIVE
@@ -15457,6 +15458,11 @@ pub fn divide_head_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// rounding); everything else shares the operator path in `divide_two`.
 fn divide_two_head(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(r) = direct_real_divide(a, b) {
+    return Ok(r);
+  }
+  if let (Expr::Real(x), Expr::Real(y)) = (a, b)
+    && let Some(r) = super::numerical::machine_quotient_overflow(*x, *y)
+  {
     return Ok(r);
   }
   // An exact symbolic numerator over a machine real is the quotient the

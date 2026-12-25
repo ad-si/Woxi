@@ -2490,8 +2490,8 @@ pub fn harmonic_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 ///   Sum over  n ≥ i1 > i2 > … > ik ≥ 1  of  Product_j 1/ij^sj
 /// (strictly decreasing indices). The one-argument form
 /// MultipleHarmonicNumber[n] uses the weight {1}, i.e. the ordinary harmonic
-/// number H_n. Only a non-negative integer `n` and a list of positive-integer
-/// weights are evaluated; anything else stays unevaluated.
+/// number H_n. Only a non-negative integer `n` and a list of integer weights are
+/// evaluated; anything else stays unevaluated.
 pub fn multiple_harmonic_number_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -2523,8 +2523,8 @@ pub fn multiple_harmonic_number_ast(
     }
   };
   // Weight list: {1} for the one-argument form, otherwise a list of
-  // positive integers.
-  let exps: Vec<u32> = if args.len() == 1 {
+  // integers.
+  let exps: Vec<i32> = if args.len() == 1 {
     vec![1]
   } else if let Expr::List(items) = &args[1] {
     if items.is_empty() {
@@ -2533,8 +2533,11 @@ pub fn multiple_harmonic_number_ast(
     let mut v = Vec::with_capacity(items.len());
     for it in items {
       match expr_to_i128(it) {
-        Some(s) if s >= 1 && s <= i128::from(u32::MAX) => v.push(s as u32),
-        _ => return Ok(unevaluated()),
+        Some(s) => match i32::try_from(s) {
+          Ok(s) => v.push(s),
+          Err(_) => return Ok(unevaluated()),
+        },
+        None => return Ok(unevaluated()),
       }
     }
     v
@@ -2580,17 +2583,20 @@ pub fn multiple_harmonic_number_ast(
   )?;
 
   // Recursively enumerate each strictly-decreasing index tuple, accumulating
-  // its denominator ∏ ij^sj as a `1/denom` term (times ∏ xj^ij).
+  // its value ∏ ij^-sj (times ∏ xj^ij).
   fn gen_terms(
-    exps: &[u32],
+    exps: &[i32],
     xs: &[Expr],
     max_i: i128,
-    denom: &BigInt,
+    value: &(BigInt, BigInt),
     powers: &mut Vec<Expr>,
     terms: &mut Vec<Expr>,
   ) {
     let Some((&s, rest)) = exps.split_first() else {
-      let unit = div2(Expr::Integer(1), bigint_to_expr(denom.clone()));
+      let unit = div2(
+        bigint_to_expr(value.0.clone()),
+        bigint_to_expr(value.1.clone()),
+      );
       terms.push(if powers.is_empty() {
         unit
       } else {
@@ -2603,12 +2609,17 @@ pub fn multiple_harmonic_number_ast(
     // Leave room for the `rest.len()` smaller indices still to be chosen.
     let mut i = rest.len() as i128 + 1;
     while i <= max_i {
-      let factor = BigInt::from(i).pow(s);
+      let power = BigInt::from(i).pow(s.unsigned_abs());
+      let next = if s < 0 {
+        (&value.0 * power, value.1.clone())
+      } else {
+        (value.0.clone(), &value.1 * power)
+      };
       if let Some(x) = xs.first() {
         powers.push(pow2(x.clone(), Expr::Integer(i)));
       }
       let rest_xs = if xs.is_empty() { xs } else { &xs[1..] };
-      gen_terms(rest, rest_xs, i - 1, &(denom * &factor), powers, terms);
+      gen_terms(rest, rest_xs, i - 1, &next, powers, terms);
       if !xs.is_empty() {
         powers.pop();
       }
@@ -2616,7 +2627,14 @@ pub fn multiple_harmonic_number_ast(
     }
   }
   let mut terms: Vec<Expr> = Vec::new();
-  gen_terms(&exps, &xs, n, &BigInt::from(1), &mut Vec::new(), &mut terms);
+  gen_terms(
+    &exps,
+    &xs,
+    n,
+    &(BigInt::from(1), BigInt::from(1)),
+    &mut Vec::new(),
+    &mut terms,
+  );
   if terms.is_empty() {
     return Ok(Expr::Integer(0));
   }
@@ -7833,6 +7851,10 @@ pub fn bell_y_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let compositions = bell_y_compositions(n, &cols[1..])?;
   let mut terms = Vec::new();
   for (k, inner) in compositions.into_iter().enumerate().skip(1) {
+    // Each partial polynomial is factored: `3*a2*a3*b1*(a3^2*b2 + a2*b3)`.
+    let inner = crate::evaluator::evaluate_expr_to_expr(
+      &crate::helpers::call1("Factor", inner),
+    )?;
     terms.push(crate::helpers::times2(cols[0][k - 1].clone(), inner));
   }
   crate::evaluator::evaluate_expr_to_expr(&crate::helpers::call("Plus", terms))

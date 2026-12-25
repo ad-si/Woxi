@@ -3301,7 +3301,17 @@ fn evaluate_function_call_ast_inner(
   {
     return result;
   }
+  if let [arg] = args
+    && matches!(name, "Sin" | "Cos" | "Tan" | "Cot" | "Csc" | "Haversine")
+    && let Some(radians) = crate::functions::quantity_ast::angle_in_radians(arg)
+  {
+    return evaluate_function_call_ast(name, &[radians?]);
+  }
   if let Some(result) = math_functions::dispatch_math_functions(name, args) {
+    let result =
+      crate::functions::math_ast::complex_sign::canonical_complex_argument(
+        name, result,
+      );
     return result;
   }
   if let Some(result) =

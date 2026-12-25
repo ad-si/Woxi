@@ -6437,6 +6437,24 @@ pub fn strip_negation(e: &Expr) -> Option<Expr> {
   }
 }
 
+/// [`strip_negation`] for the functions that take an exact complex
+/// coefficient to the upper half plane: `SinIntegral[4 - 3 I]` is
+/// `-SinIntegral[-4 + 3 I]`, and `SinIntegral[-4 + 3 I]` stays.
+pub fn strip_negation_to_upper_half(e: &Expr) -> Option<Expr> {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(e);
+  let Some((_, im)) = factors.iter().find_map(|f| {
+    try_extract_complex_f64(f).filter(|(re, im)| *re != 0.0 && *im != 0.0)
+  }) else {
+    return strip_negation(e);
+  };
+  if im > 0.0 || contains_inexact_real(e) {
+    return None;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times2(Expr::Integer(-1), e.clone()))
+    .ok()
+}
+
 pub fn gudermannian_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(

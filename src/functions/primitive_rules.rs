@@ -327,6 +327,72 @@ fn gaussian(m: &Expr, exponent: &Expr, var: &str) -> Option<Expr> {
   ))
 }
 
+/// `E^(p x) Erf[c x + d]` with an integer or symbolic `p`: by parts, the
+/// Gaussian that is left being another error function whose argument leads
+/// with a positive constant.
+fn exponential_times_erf(exponent: &Expr, u: &Expr, var: &str) -> Option<Expr> {
+  let p = multiple(exponent, var)?;
+  let (c, d) = linear(u, var)?;
+  let symbol = |e: &Expr| matches!(e, Expr::Identifier(n) if n != "I");
+  if ![&p, &c, &d].iter().all(|e| symbol(e) || is_rational(e))
+    || (is_rational(&p) && as_int(&p).is_none())
+    || as_int(&p) == Some(-1)
+    || term_is_negative(&c)
+  {
+    return None;
+  }
+  let expand = |e: Expr| ev("Expand", vec![e]);
+  let shift = expand(form(
+    "p$/(2 c$) - d$",
+    &[("p$", &p), ("c$", &c), ("d$", &d)],
+  ));
+  let power = expand(form(
+    "p$^2/(4 c$^2) - p$ d$/c$",
+    &[("p$", &p), ("c$", &c), ("d$", &d)],
+  ));
+  // (A whole power of E is not kept in the numerator.)
+  if as_int(&power).is_some() {
+    return None;
+  }
+  let numeric = expr_to_rational(&shift);
+  let flipped = match numeric {
+    Some((n, _)) => n > 0,
+    None => !term_is_negative(&p),
+  };
+  let rest = if flipped {
+    form(
+      "E^s$ Erf[k$ - c$ x$]",
+      &[
+        ("s$", &power),
+        ("k$", &shift),
+        ("c$", &c),
+        ("x$", &id_expr(var)),
+      ],
+    )
+  } else {
+    form(
+      "-E^s$ Erf[c$ x$ - k$]",
+      &[
+        ("s$", &power),
+        ("k$", &shift),
+        ("c$", &c),
+        ("x$", &id_expr(var)),
+      ],
+    )
+  };
+  let sum = eval(&plus2(
+    form("E^e$ Erf[u$]", &[("e$", exponent), ("u$", u)]),
+    rest,
+  ));
+  match as_int(&p) {
+    Some(n) if n < 0 => {
+      let turned = ev("Expand", vec![times2(int(-1), sum)]);
+      Some(eval(&div2(turned, int(-n))))
+    }
+    _ => Some(eval(&div2(sum, p))),
+  }
+}
+
 fn gaussian_with_polynomial(
   p: Vec<Expr>,
   exponent: &Expr,
@@ -1275,6 +1341,13 @@ fn pair(
   var: &str,
 ) -> Option<Expr> {
   if is_e(&a.0) {
+    if is_zero(m)
+      && as_int(&b.1) == Some(1)
+      && let Some(("Erf", u)) = applied(&b.0)
+      && let Some(primitive) = exponential_times_erf(&a.1, u, var)
+    {
+      return Some(primitive);
+    }
     return over_exponential(m, &b.0, &b.1, Some(&a.1), var);
   }
   let (Some(i), Some(j), Some(m)) = (as_int(&a.1), as_int(&b.1), as_int(m))

@@ -6066,6 +6066,48 @@ fn unwrap_single_matrix_list(args: &[Expr]) -> Option<Vec<Expr>> {
   Some(new_args)
 }
 
+/// `Eigenvalues[m]` as the user reads it: of two conjugate irrational
+/// eigenvalues one of which nearly cancels, that one is written as the
+/// quotient of their product and the other.
+pub fn eigenvalues_for_display(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let values = eigenvalues_ast(args)?;
+  let Expr::List(items) = &values else {
+    return Ok(values);
+  };
+  let mut items = items.to_vec();
+  for i in 0..items.len() {
+    for j in i + 1..items.len() {
+      let mut pair = [items[i].clone(), items[j].clone()];
+      if !pair
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_q)
+        || pair.iter().any(|v| {
+          crate::functions::math_ast::contains_inexact_real(v)
+            || !matches!(v, Expr::FunctionCall { .. } | Expr::BinaryOp { .. })
+            || crate::functions::assumed_sign::mentions_imaginary_unit(v)
+        })
+      {
+        continue;
+      }
+      let product = evaluate_expr_to_expr(&call1(
+        "Expand",
+        times2(pair[0].clone(), pair[1].clone()),
+      ))?;
+      if crate::functions::polynomial_ast::rewrite_canceling_root(
+        &mut pair, &product,
+      )
+      .is_some()
+        && matches!(product, Expr::Integer(_))
+      {
+        [items[i], items[j]] = pair;
+      }
+    }
+  }
+  Ok(Expr::List(items.into()))
+}
+
 pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(inner) = unwrap_single_matrix_list(args) {
     return eigenvalues_ast(&inner);

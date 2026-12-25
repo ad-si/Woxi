@@ -828,7 +828,8 @@ fn table_over_iterator(
     for k in 0..count {
       // `min + k*step`: a machine-real step makes even the first value a
       // machine real (`{i, 1, 2, 1.}` starts at `1.`).
-      let current_expr = nth_iterator_value(&min_expr, &step_expr, k as usize)?;
+      let current_expr =
+        nth_iterator_value(&min_expr, &step_expr, max_num, k as usize)?;
       let val = eval_at(&current_expr)?;
       crate::evaluator::listable::push_list_element(&mut results, val);
     }
@@ -849,20 +850,21 @@ use crate::functions::math_ast::expr_to_rational;
 pub(crate) fn nth_iterator_value(
   min_expr: &Expr,
   step_expr: &Expr,
+  max: f64,
   k: usize,
 ) -> Result<Expr, InterpreterError> {
   // Machine reals: one fused multiply-add, as Wolfram computes it
   // (`{c, 0.1, 3.1, 0.1}` reaches 1.8, not 1.8000000000000003), an exact
-  // rational bound or step numericized first. A value that cancels to
-  // within the rounding error of `min` and `k*step` is zero: `{x, -1, 0,
-  // 0.01}` ends at `0.`, not at `2.0816681711721685*^-17` (whose `Sqrt[-x]`
-  // would turn complex), while `{t, 0.25, 0.95, 0.05}` still ends just past
-  // `max`, at `0.9500000000000001`.
+  // rational bound or step numericized first. An iterator that ends at zero
+  // ends there exactly: the last value of `{x, -1, 0, 0.01}` is `0.`, not
+  // `2.0816681711721685*^-17` (whose `Sqrt[-x]` would turn complex), while
+  // `{t, 0.25, 0.95, 0.05}` still ends just past `max`, at
+  // `0.9500000000000001`.
   let machine = super::utilities::numeric_expr_to_f64;
   if (matches!(min_expr, Expr::Real(_)) || matches!(step_expr, Expr::Real(_)))
     && let (Some(min), Some(step)) = (machine(min_expr), machine(step_expr))
   {
-    return Ok(Expr::Real(machine_iterator_value(min, step, k)));
+    return Ok(Expr::Real(machine_iterator_value(min, step, max, k)));
   }
   // Machine-size integers: `min + k*step` directly, without evaluating a
   // symbolic `Plus` per value (a million-step iterator with a real bound
@@ -890,14 +892,23 @@ pub(crate) fn nth_iterator_value(
 
 /// The machine-real `k`-th iterator value `min + k*step`, shared by `Range`
 /// and the `Table`/`Do`/`Sum` iterators: one fused multiply-add, except that
-/// a value cancelling to within the rounding error of `min` and `k*step` is
-/// exactly zero, as in Wolfram (`Range[-1, 1, 0.1][[11]]` is `0.`, not
-/// `5.551115123125783*^-17`).
-pub(crate) fn machine_iterator_value(min: f64, step: f64, k: usize) -> f64 {
+/// the last value of a range up to zero is exactly zero (`Range[-1, 0, 0.01]`).
+/// A zero crossed on the way keeps its rounding error, as in Wolfram:
+/// `Range[-1, 1, 0.1][[11]]` is `5.551115123125783*^-17`.
+pub(crate) fn machine_iterator_value(
+  min: f64,
+  step: f64,
+  max: f64,
+  k: usize,
+) -> f64 {
   let k = k as f64;
   let val = k.mul_add(step, min);
   let rounding = f64::EPSILON * min.abs().max((k * step).abs());
-  if val.abs() <= rounding { 0.0 } else { val }
+  if val.abs() <= rounding && max.abs() <= rounding {
+    0.0
+  } else {
+    val
+  }
 }
 
 /// Number of steps from `min` to `max` implied by `ratio = (max - min) /
@@ -1304,7 +1315,7 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Reserving the elements can already exceed a MemoryConstrained budget.
   crate::evaluator::check_limits()?;
   for k in 0..count {
-    let mut val = machine_iterator_value(min, step, k);
+    let mut val = machine_iterator_value(min, step, max, k);
     if (step > 0.0 && val > max) || (step < 0.0 && val < max) {
       val = max;
     }

@@ -219,6 +219,38 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&pow);
   }
 
+  // 1F2[1; 3/2, 2; z] = (Cosh[2 Sqrt[z]] - 1)/(2 z), as (3/2)_n (2)_n is
+  // (2 n + 2)!/(2 4^n).
+  if let ([Expr::Integer(1)], [b1, b2]) = (&a_list[..], &b_list[..])
+    && !contains_inexact_real(z)
+  {
+    let half = |e: &Expr| expr_to_rational(e) == Some((3, 2));
+    let two = |e: &Expr| matches!(e, Expr::Integer(2));
+    if (half(b1) && two(b2)) || (two(b1) && half(b2)) {
+      // With a negated argument the waves are circular.
+      let form = |template: &str, z: &Expr| {
+        let root = crate::functions::dsolve_tools::ev(
+          "PowerExpand",
+          vec![call1("Sqrt", z.clone())],
+        );
+        Ok(crate::functions::primitive_rules::form(
+          template,
+          &[("r$", &root), ("z$", z)],
+        ))
+      };
+      return match try_extract_negated(z) {
+        Some(positive)
+          if try_eval_to_f64(&positive).is_none()
+            && crate::functions::predicate_ast::is_numeric_q(&positive) =>
+        {
+          form("(-1 + Cos[2 r$])/(-2 z$)", &positive)
+        }
+        Some(positive) => form("(1 - Cos[2 r$])/(2 z$)", &positive),
+        None => form("(-1 + Cosh[2 r$])/(2 z$)", z),
+      };
+    }
+  }
+
   // HypergeometricPFQ[{}, {b}, z] = Gamma[b] z^(1/2 - b/2) BesselI[b-1, 2 Sqrt[z]]
   // (the 0F1 → modified Bessel relation). Reduced for a positive integer b, a
   // half-integer b (where BesselI collapses to Sinh/Cosh, e.g.

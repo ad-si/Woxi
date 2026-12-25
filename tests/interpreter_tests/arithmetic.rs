@@ -3481,11 +3481,11 @@ mod infinity_arithmetic {
     assert_eq!(interpret("a = 1.36930634*^-315; a/(a + 0.)").unwrap(), "1.");
     assert_eq!(
       interpret("1/1.*^-310").unwrap(),
-      "1.00000000000000305506724971024013649984`15.653559774527023*^310"
+      "1.0000000000000030550672497102401364998425`15.954589770191005*^310"
     );
     assert_eq!(
       interpret("2./1.*^-310").unwrap(),
-      "2.00000000000000611013449942048027299968`15.954589770191005*^310"
+      "2.000000000000006110134499420480272999685`15.954589770191005*^310"
     );
     // A softmax weight whose terms underflow past the normalized range.
     let quiet = "Quiet[Exp[-725.]/(Exp[-725.] + Exp[-875.])]";
@@ -3496,14 +3496,18 @@ mod infinity_arithmetic {
   // result past the machine range like the `/` operator does.
   #[test]
   fn divide_past_machine_range_promotes() {
-    let big = "1.`15.954589770191005*^310";
-    assert_eq!(interpret("Divide[1.*^300, 1.*^-10]").unwrap(), big);
+    assert_eq!(
+      interpret("Divide[1.*^300, 1.*^-10]").unwrap(),
+      "1.0000000000000000160725629397066780839801`15.954589770191005*^310"
+    );
+    let big =
+      "1.0000000000000000525047602552044202487045`15.954589770191005*^310";
     assert_eq!(interpret("Divide[1.*^300, 10^-10]").unwrap(), big);
     assert_eq!(interpret("1.*^300/10^-10").unwrap(), big);
     assert_eq!(interpret("1.*^300/(1/10^10)").unwrap(), big);
     assert_eq!(
       interpret("Divide[2., 1.*^-310]").unwrap(),
-      "2.00000000000000611013449942048027299968`15.954589770191005*^310"
+      "2.000000000000006110134499420480272999685`15.954589770191005*^310"
     );
     // The message lays the product out in 2D, its exponents raised.
     for input in ["Divide[1.*^-300, 1.*^10]", "1.*^-300/10^10"] {
@@ -7371,7 +7375,7 @@ mod expand_threading {
     assert_eq!(
       interpret("Sin[-2*(1 - t) + I*(-a - b)] /. {a -> 1, b -> 2, t -> 3}")
         .unwrap(),
-      "Sin[4 - 3*I]"
+      "-I*Sinh[3 + 4*I]"
     );
     assert_eq!(
       interpret(
@@ -20871,5 +20875,92 @@ mod named_constants_order_like_symbols {
       interpret("{Sort[{Pi^4, c + b Pi}], Sort[{a E^4, c + b E}], a Pi^4 + Pi^2 (c + b Pi)}").unwrap(),
       "{{Pi^4, c + b*Pi}, {a*E^4, c + b*E}, a*Pi^4 + Pi^2*(c + b*Pi)}"
     );
+  }
+}
+
+mod complex_signs_and_angles {
+  use super::*;
+
+  // Odd and even functions take a canonical sign for a complex coefficient.
+  // Terms that merge when the argument is turned leave it as it is.
+  #[test]
+  fn sign_of_a_complex_argument() {
+    clear_state();
+    for (input, expected) in [
+      (r#"Sin[4 - 3 I]"#, r#"(-I)*Sinh[3 + 4*I]"#),
+      (r#"Sin[I (a + b) - z]"#, r#"I*Sinh[a + b + I*z]"#),
+      (r#"Sin[I a - 2 b]"#, r#"I*Sinh[a + (2*I)*b]"#),
+      (r#"Cos[-I x - 2 y]"#, r#"Cosh[x - (2*I)*y]"#),
+      (r#"SinIntegral[4 - 3 I]"#, r#"-SinIntegral[-4 + 3*I]"#),
+      (
+        r#"Sin[-2 (1 - t) + I (-2 (1 - t) - 2 t)]"#,
+        r#"Sin[I*(-2*(1 - t) - 2*t) - 2*(1 - t)]"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+
+  // An angle quantity is its radians; a turn is not an angle here.
+  #[test]
+  fn trigonometric_functions_of_angle_quantities() {
+    clear_state();
+    for (input, expected) in [
+      (r#"Sin[Quantity[30, "AngularDegrees"]]"#, r#"1/2"#),
+      (r#"Cos[Quantity[Pi/3, "Radians"]]"#, r#"1/2"#),
+      (r#"Sin[Quantity[2, "HoursOfRightAscension"]]"#, r#"1/2"#),
+      (
+        r#"Tan[Quantity[45., "AngularDegrees"]]"#,
+        r#"0.9999999999999999"#,
+      ),
+      (
+        r#"Sin[Quantity[x, "AngularDegrees"]]"#,
+        r#"Sin[(Pi*x)/180]"#,
+      ),
+      (
+        r#"Sin[Quantity[1/4, "Revolutions"]]"#,
+        r#"Sin[Quantity[1/4, "Revolutions"]]"#,
+      ),
+      (
+        r#"Sin[Quantity[2, "Meters"]]"#,
+        r#"Sin[Quantity[2, "Meters"]]"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+
+  // `Divide` divides once, `/` multiplies by the reciprocal.
+  #[test]
+  fn quotients_past_the_machine_range() {
+    clear_state();
+    for (input, expected) in [
+      (
+        r#"Divide[3.*^200, 7.*^-150]"#,
+        r#"4.28571428571428580677365139081064808405085`15.954589770191005*^349"#,
+      ),
+      (
+        r#"3.*^200/7.*^-150"#,
+        r#"4.28571428571428589181525252242255170943177`15.954589770191005*^349"#,
+      ),
+      (
+        r#"Divide[2., 1.*^-310]"#,
+        r#"2.000000000000006110134499420480272999685`15.954589770191005*^310"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
   }
 }

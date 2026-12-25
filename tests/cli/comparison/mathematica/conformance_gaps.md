@@ -536,11 +536,9 @@ The TraditionalForm builder keeps a held `TagBox`; the StandardForm one does
 not. (`ToBoxes[Style[x, Red]]` is `StyleBox["x", RGBColor[1, 0, 0],
 StripOnInput -> False]` in both, as in wolframscript.)
 
-### StandardForm boxes: `I`, logical operands of a sum
+### StandardForm boxes: complex numbers, logical operands of a sum
 
-The imaginary unit boxes as `"I"`
-rather than `\[ImaginaryI]` (`U+F74E`), and the odd shape WL gives an
-inexact complex coefficient's parts (a trailing `" "` token after the real
+The odd shape WL gives an inexact complex coefficient's parts (a trailing `" "` token after the real
 part) is not reproduced. A logical operand of a sum is
 not parenthesized: `ToBoxes[x + (a && b)]` gives `RowBox[{x, +, RowBox[{a,
 &&, b}]}]`, WL wraps the `&&` in parentheses (the infix `&&`/`||`/`|`/`!`
@@ -9045,16 +9043,13 @@ picture resembles but does not match Wolfram's; `ColorFunction` and
 `Boxed -> True` are ignored. The CLI still prints the `Image3D[…]`
 expression.
 
-### `ImageEffect[img, {"Comics", {t1, t2}}]` dither pattern and `ListDeconvolve`
+### `ImageEffect[img, {"Comics", {t1, t2}}]` draws edges, and `ListDeconvolve`
 
-Both are undecoded: "Comics" is a two-threshold binarization whose middle
-band is dithered by a position-dependent pattern that also depends on the
-image size. Woxi turns luminance below `t1` black and above `t2` white,
-like Wolfram, but dithers the middle band with a 4×4 Bayer matrix, so the
-individual pixels there differ (the bare-`"Comics"` default thresholds
-`{1/3, 2/3}` are also unverified). `ListDeconvolve` is unimplemented: its
-`"DampedLS"` damping does not match a plain Tikhonov solve with either
-cyclic or zero padding.
+Wolfram also draws the edges of the picture in black, by a filter that is not
+decoded: it is not `EdgeDetect`, whose result differs in place and number of
+pixels. Thresholds, their default and the dots of the middle band agree, so a
+picture without edges is the same. Regularized `ListDeconvolve` finds another
+solution than Wolfram's `"DampedLS"` and `"TotalVariation"` methods.
 
 ### `HistogramTransform` equalizes on the bands, not on a spline
 
@@ -10155,9 +10150,10 @@ Star names, positions and magnitudes are built from Hipparcos, the Yale Bright
 Star Catalogue and the IAU star-name list (`scripts/gen_star_data.py`), not
 from Wolfram's curated star data, and were not diffed against wolframscript:
 
-- Properties use the classic (pre-Entity) convention of plain numbers
-  (right ascension in hours, declination in degrees). Current wolframscript
-  wraps them in `Quantity` objects.
+- Names known only to the IAU list (`"Tabit"`, `"Schedar"`, `"Copernicus"`,
+  `"Pipirima"`) stay unevaluated in wolframscript, which names those stars by
+  their Bayer designation (`π 3 Orionis`).
+- The right ascension of Polaris differs in its last digits.
 - `AstronomicalData["NakedEyeStar"]` lists the Hipparcos stars brighter than
   V = 6.5, brightest first. Wolfram's list may have a different cutoff and
   order, and an unnamed star is called `"HIPn"` here.
@@ -16286,3 +16282,92 @@ write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
 - `DSolve[y''[x] + 3 y[x] == Sin[x], y[x], x]` keeps
   `Cos[Sqrt[3]*x]^2 + Sin[Sqrt[3]*x]^2` in wolframscript, and initial
   conditions leave the exponents as `(-1/2 - Sqrt[5]/2)*x`.
+
+## Remaining differences of the 2026-12-25 conformance run
+
+Verified 2026-12-25. The unit tests concerned are skipped or compared to
+within 1e-8 in `tests/wolframscript/verify_unit_tests.ts`.
+
+### Plot and graphics internals
+
+The pictures agree, their expressions do not:
+
+- `RegionPlot` traces simple regions exactly as polygons in a
+  `GraphicsComplex`; WL returns sampled polygons in a list.
+- `ParametricPlot3D`, `SphericalPlot3D`, `RevolutionPlot3D`,
+  `RegionPlot3D` and `Plot3D` differ in the place of the point list, in the
+  number of sample points and in where boundary lines, mesh lines, vertex
+  colors and `Directive`s sit. The `PlotRange` option of a `Plot3D` holds the
+  sampled range (`{0., 3.14159…}`) in WL, the given one in Woxi.
+- `VectorPlot3D` draws a tube with a separate head in WL, so counts of
+  `Arrow` and their colors differ.
+- `ListDensityPlot3D`, `ListSliceDensityPlot3D` and
+  `ListSliceContourPlot3D` give `Raster3D` or polygons in one, a
+  `GraphicsComplex` in the other.
+- Empty `ListPointPlot3D[{}]` and `ListLinePlot3D[{}]` carry the full option
+  list in WL. `SphericalPlot3D[1, 5, 6]` is a nest of `Show[$Failed, …]`.
+- `ContourPlot` line counts, `Filling` with two colors, `AxesOrigin` of
+  logarithmic plots, `AbsoluteOptions[…, PlotRange]` with a clipped range,
+  `DiscretePlot` markers, `ListPointPlot3D` with `Filling`.
+- `GraphPlot3D` draws undirected edges as `Tube`s and passes
+  `UndirectedEdge[a, b]` to `EdgeRenderingFunction`; `GraphPlot` with
+  `MultiedgeStyle -> False` has no `Line`.
+- The bars of ``BarCharts`BarChart`` are 3% narrower on each side in WL, and
+  its options repeat the defaults behind the given ones.
+
+### Last digits
+
+- `NSolve` and `FindMinimum` stop in other places. `N[Gamma[401/2]/Gamma[200.5]]`
+  is `1.` in Woxi and `0.9999999999999755` in WL.
+- The accuracy that arbitrary-precision numbers record
+  (`(1.`20 + 1.`20 I)^2`, `Cos[0.5`20 Pi]`) differs in the 14th digit.
+- `1/3.*^-310`, `10.^400`, `1.3^3000`, `2.5*^200^3`, `Exp[1000.]` and
+  `3 2.^1024`: the last digits of results past the machine range.
+
+### Equations under `Simplify`
+
+- `x^2 + x - 1 == 0` is `x + x^2 == 1` in WL, `x*(1 + x) == 1` in Woxi.
+- Inequalities keep their terms where they are: WL turns `x - 1 < y` into
+  `x < 1 + y` and `2 x > 4` into `x > 2`.
+- Equations inside `&&` and chains such as `2 x == 2 y == 2 z` stay as they
+  are.
+
+### Integrals, series and convolutions
+
+- `Integrate[x E^x Erf[x], x]` stays unevaluated and definite integrals of
+  `E^x Erf[x]` are written differently.
+- `Series[q ExpIntegralEi[x], {x, Infinity, 2}]` is a `SeriesData` with the
+  exponential split off in WL. `Series[Erfc[x]/x, {x, Infinity, 3}]` writes
+  the exponential differently.
+- `Sum[k PolyGamma[0, k], {k, 2, n}]` has a closed form in WL.
+- `Convolve` of `UnitBox` with `Sign` or `Abs` stays unevaluated; that with
+  `E^-x` has another form.
+- `HypergeometricPFQ[{1}, {3/2, 2}, 1/4]` is written differently.
+
+### Other
+
+- Strings, patterns and `Pi` are sorted differently among the terms of a sum
+  (`2 + Pi + "a" + Hold["a"] + …`).
+- `UnitConvert` and sums of different angle units (`Quantity[1, "Radians"] +
+  Quantity[1, "AngularDegrees"]`) are not done.
+- `Hold[(-I)*x]`: an evaluated coefficient spliced into held code prints as
+  a power or product of its parts in WL.
+- `Compile` with a real and an integer branch returns the real
+  (`25250.`) in WL.
+- `BoundaryDiscretizeRegion` starts the second and later loops at another
+  vertex and keeps some vertices inside the straight sides of a union (60
+  instead of 40 for a 10×10 tiling).
+- `FindArgMin` from a saddle, `NSum[Sin[0.3 n]/n, {n, 1, Infinity}]` to 12
+  digits, `NSolve[x^(10^20 + 2) == 2, x, Reals]`: the methods end elsewhere.
+- `MathieuC` and `MathieuS` lack the `0.*I` of a complex argument on the real
+  axis, and near-integer characteristic exponents jump in WL.
+- `ParametricNDSolve` with two functions answers with
+  `ParametricFunction::argr` in the reference kernel.
+- `Manipulate[…, Initialization :> …]` defines its functions only when it is
+  displayed in WL.
+- ``ToExpression[GraphicsBox[TagBox[RasterBox[…], BoxForm`ImageTag[…]]]]`` is
+  a symbol in a kernel without a front end.
+- `FindIndependentEdgeSet` picks another matching of the same size, and
+  `BellY` of a 2×4 matrix differs.
+- `FactorialPower[5, 2^63]` exhausts the memory of the reference kernel.
+- `Speak` returns `Null` only where speech can be played.

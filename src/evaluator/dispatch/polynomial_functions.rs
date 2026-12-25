@@ -1637,14 +1637,31 @@ pub fn dispatch_polynomial_functions(
       // 1-arg Solve[eqns] auto-detects the variables.
       return Some(crate::functions::polynomial_ast::solve_ast(args).map(
         |solved| {
-          crate::functions::polynomial_ast::inverse_ranges::restrict_to_inverse_range(
+          let solved = crate::functions::polynomial_ast::inverse_ranges::restrict_to_inverse_range(
+            args, solved,
+          );
+          crate::functions::polynomial_ast::solve::without_cancellation(
             args, solved,
           )
         },
       ));
     }
     "SolveValues" if args.len() == 2 || args.len() == 3 => {
-      return Some(crate::functions::polynomial_ast::solve_values_ast(args));
+      return Some(crate::functions::polynomial_ast::solve_values_ast(args).map(
+        |solved| {
+          if let [equation, Expr::Identifier(var)] = args
+            && let Expr::List(values) = &solved
+            && let [first, second] = &values[..]
+            && let Some(roots) =
+              crate::functions::polynomial_ast::solve::stable_quadratic_roots(
+                equation, var, first, second,
+              )
+          {
+            return Expr::List(roots.to_vec().into());
+          }
+          solved
+        },
+      ));
     }
     // NSolve at a working precision: `WorkingPrecision -> p`, or a number
     // as the last positional argument (`NSolve[eqns, vars, p]`,
@@ -1862,7 +1879,13 @@ pub fn dispatch_polynomial_functions(
     }
     // `Reduce[expr]` names no variables and eliminates all of them.
     "Reduce" if args.len() == 1 || args.len() == 2 => {
-      return Some(crate::functions::polynomial_ast::reduce_ast(args));
+      return Some(crate::functions::polynomial_ast::reduce_ast(args).map(
+        |reduced| {
+          crate::functions::polynomial_ast::solve::disjunction_without_cancellation(
+            args, reduced,
+          )
+        },
+      ));
     }
     "CylindricalDecomposition" if args.len() == 2 => {
       return Some(

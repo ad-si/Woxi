@@ -11226,16 +11226,35 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
         bool_expr(true)
       } else if sides_agree_after_identities(&lhs, &rhs) {
         bool_expr(true)
-      } else if let Some((l, r)) = cancel_equation_constant_factor(&lhs, &rhs) {
+      } else {
+        let (l, r) =
+          cancel_equation_constant_factor(&lhs, &rhs).unwrap_or((lhs, rhs));
+        let (l, r) = equation_of_positive_terms(&l, &r).unwrap_or((l, r));
         Expr::Comparison {
           operands: vec![l, r],
           operators: operators.clone(),
         }
-      } else {
-        Expr::Comparison {
-          operands: vec![lhs, rhs],
+      }
+    }
+
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operators[..] == [ComparisonOp::NotEqual] && operands.len() == 2 => {
+      let equation = simplify_expr(&Expr::Comparison {
+        operands: operands.clone(),
+        operators: vec![ComparisonOp::Equal],
+      });
+      match &equation {
+        Expr::Comparison { operands, .. } => Expr::Comparison {
+          operands: operands.clone(),
           operators: operators.clone(),
-        }
+        },
+        decided => crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Not",
+          decided.clone(),
+        ))
+        .unwrap_or_else(|_| expr.clone()),
       }
     }
 
@@ -11310,6 +11329,97 @@ fn cancel_equation_constant_factor(
     Some(simplify_expr(&quotient))
   };
   Some((reduce(lhs)?, reduce(rhs)?))
+}
+
+/// A polynomial equation with every term on the side where it is positive,
+/// as `Simplify` writes it: `x - 1 == 2 y` is `x == 1 + 2 y`, and
+/// `-x - y == 3` is `3 + x + y == 0`. `None` when that is no simpler than the
+/// equation as it stands.
+fn equation_of_positive_terms(lhs: &Expr, rhs: &Expr) -> Option<(Expr, Expr)> {
+  use crate::functions::dsolve_tools::ev;
+  use crate::functions::math_ast::{contains_inexact_real, term_is_negative};
+  use crate::functions::predicate_ast::is_numeric_q;
+  let difference = ev("Expand", vec![minus2(lhs.clone(), rhs.clone())]);
+  if contains_inexact_real(&difference)
+    || crate::functions::assumed_sign::mentions_imaginary_unit(&difference)
+  {
+    return None;
+  }
+  let variables = ev("Variables", vec![difference.clone()]);
+  // (`Arg[Conjugate[z]] == -Arg[z]` stays as it is.)
+  let is_unknown = |v: &Expr| match v {
+    _ if is_numeric_q(v) => true,
+    Expr::FunctionCall { name, .. } => {
+      !crate::evaluator::is_builtin_symbol(name)
+    }
+    Expr::Identifier(_) | Expr::CurriedCall { .. } => true,
+    _ => false,
+  };
+  if !matches!(&variables, Expr::List(v) if !v.is_empty() && v.iter().all(is_unknown))
+    || !matches!(
+      ev("PolynomialQ", vec![difference.clone(), variables]),
+      Expr::Identifier(ref s) if s == "True"
+    )
+  {
+    return None;
+  }
+  let over = ev(
+    "Denominator",
+    vec![ev("Together", vec![difference.clone()])],
+  );
+  let cleared = ev("Expand", vec![times2(over, difference)]);
+  let (negative, positive): (Vec<Expr>, Vec<Expr>) =
+    collect_additive_terms(&cleared)
+      .into_iter()
+      .partition(term_is_negative);
+  let negative: Vec<Expr> = negative
+    .into_iter()
+    .map(|t| ev("Times", vec![Expr::Integer(-1), t]))
+    .collect();
+
+  // The term that decides the side: the first in canonical order, a multiple
+  // before what it is a multiple of (`x^2 == x`), constants like Pi in front
+  // and integers not at all.
+  let precedes = |a: &Expr, b: &Expr| {
+    if is_numeric_q(a) != is_numeric_q(b) {
+      return is_numeric_q(a);
+    }
+    let quotient = ev("Cancel", vec![div2(a.clone(), b.clone())]);
+    let divides = |q: &Expr| {
+      !is_numeric_q(q)
+        && matches!(ev("Denominator", vec![q.clone()]), ref d if is_numeric_q(d))
+    };
+    if divides(&quotient) {
+      return true;
+    }
+    if divides(&ev("Cancel", vec![div2(b.clone(), a.clone())])) {
+      return false;
+    }
+    crate::functions::list_helpers_ast::compare_exprs(a, b) > 0
+  };
+  let leader = |side: &[Expr]| {
+    side
+      .iter()
+      .filter(|t| crate::functions::math_ast::expr_to_rational(t).is_none())
+      .cloned()
+      .reduce(|a, b| if precedes(&b, &a) { b } else { a })
+  };
+  let constant = |side: &[Expr]| side.iter().all(is_numeric_q);
+  let swap = match (leader(&positive), leader(&negative)) {
+    _ if constant(&negative) => false,
+    _ if constant(&positive) => true,
+    (Some(p), Some(n)) => precedes(&n, &p),
+    (p, _) => p.is_none(),
+  };
+  let (first, second) = if swap {
+    (negative, positive)
+  } else {
+    (positive, negative)
+  };
+  let side = |terms: Vec<Expr>| ev("Plus", terms);
+  let (left, right) = (side(first), side(second));
+  let count = |l: &Expr, r: &Expr| wl_simplify_count(l) + wl_simplify_count(r);
+  (count(&left, &right) <= count(lhs, rhs)).then_some((left, right))
 }
 
 /// Simplify ConditionalExpression[value, cond] under current $Assumptions.

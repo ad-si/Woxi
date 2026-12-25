@@ -1580,6 +1580,11 @@ fn definite_by_antiderivative(
     // matching Wolfram's canonical output for definite integrals.
     let at_hi = hornerize_product_polys(at_hi);
     let at_lo = hornerize_product_polys(at_lo);
+    if jumps.is_none()
+      && let Some(value) = error_function_difference(&at_hi, &at_lo)
+    {
+      return Ok(value);
+    }
     let mut result = simplify(minus2(at_hi, at_lo));
     if let Some(jumps) = jumps {
       result = crate::evaluator::evaluate_function_call_ast(
@@ -9871,17 +9876,7 @@ fn try_integrate_monomial_times_negative_power(
 /// Split `n > 0` into `(k, m)` with `n == k*k*m` and `m` square-free, so
 /// that `Sqrt[n]` is `k*Sqrt[m]`.
 fn square_free_split(n: i128) -> (i128, i128) {
-  let mut outside = 1i128;
-  let mut inside = n;
-  let mut factor = 2i128;
-  while factor * factor <= inside {
-    while inside % (factor * factor) == 0 {
-      outside *= factor;
-      inside /= factor * factor;
-    }
-    factor += 1;
-  }
-  (outside, inside)
+  crate::functions::math_ast::numeric_utils::extract_square_factor_i128(n)
 }
 
 /// ∫ (B x + C)/(a x² + b x + c) dx for integer coefficients, in the shape
@@ -14131,7 +14126,7 @@ fn try_integrate_exp_quadratic(expr: &Expr, var: &str) -> Option<Expr> {
   }
   let two_a = times(vec![Expr::Integer(2), a.clone()]);
   let shift = eval(&times(vec![b.clone(), pow2(two_a, Expr::Integer(-1))]))?;
-  let u = eval(&plus(vec![id_expr(var), shift]))?;
+  let u = eval(&plus(vec![id_expr(var), shift.clone()]))?;
   let offset = eval(&plus(vec![
     c.clone(),
     times(vec![
@@ -14140,8 +14135,169 @@ fn try_integrate_exp_quadratic(expr: &Expr, var: &str) -> Option<Expr> {
       pow2(times(vec![Expr::Integer(4), a.clone()]), Expr::Integer(-1)),
     ]),
   ]))?;
+  if let Some(primitive) = shifted_error_function(a, &shift, &offset, var) {
+    return Some(primitive);
+  }
   let shifted = crate::syntax::substitute_variable(&primitive, w, &u);
   eval(&times(vec![pow2(const_expr("E"), offset), shifted]))
+}
+
+/// `E^offset` times the primitive of `E^(a (x + shift)^2)` as wolframscript
+/// writes it: the argument of the error function is over one denominator,
+/// `Erf[(-1 + 6 x)/(2 Sqrt[3])]`. `None` for a complex `a`.
+fn shifted_error_function(
+  a: &Expr,
+  shift: &Expr,
+  offset: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  use crate::functions::math_ast::{expr_to_rational, try_eval_to_f64};
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  if [a, shift, offset].iter().any(|e| {
+    crate::functions::math_ast::contains_inexact_real(e)
+      || crate::functions::assumed_sign::mentions_imaginary_unit(e)
+  }) {
+    return None;
+  }
+  let negated = eval(&neg(a.clone()))?;
+  // (A symbolic coefficient is negative where it is written so.)
+  let decays = match try_eval_to_f64(a) {
+    Some(v) => v < 0.0,
+    None => crate::functions::math_ast::try_extract_negated(a).is_some(),
+  };
+  let (rate, head) = if decays {
+    (negated, "Erf")
+  } else {
+    (a.clone(), "Erfi")
+  };
+  let root = eval(&make_sqrt(rate.clone()))?;
+  let together = eval(&call1("Together", shift.clone()))?;
+  let denominator = eval(&call1("Denominator", together.clone()))?;
+  let numerator = eval(&call1("Numerator", together))?;
+  let unit = matches!(&denominator, Expr::Integer(1));
+  let positive_number = try_eval_to_f64(shift).is_some_and(|v| v > 0.0);
+  let keep = unit || (matches!(&rate, Expr::Integer(1)) && positive_number);
+  let mut sign = 1;
+  let argument = if keep {
+    let mut sum = eval(&plus2(shift.clone(), id_expr(var)))?;
+    // `Sqrt[2] (-x + y)` leads with its positive term.
+    if try_eval_to_f64(shift).is_none()
+      && expr_to_rational(&rate).is_none_or(|(_, q)| q == 1)
+      && crate::functions::math_ast::try_extract_negated(shift).is_some()
+    {
+      sign = -1;
+      sum = eval(&minus2(neg(shift.clone()), id_expr(var)))?;
+    }
+    eval(&times2(root.clone(), sum))?
+  } else {
+    let sum =
+      eval(&plus2(numerator, times2(denominator.clone(), id_expr(var))))?;
+    eval(&times2(eval(&div2(root.clone(), denominator))?, sum))?
+  };
+  // A numeric radicand joins Pi.
+  let merged = expr_to_rational(&rate).is_some();
+  let power = pow2(const_expr("E"), offset.clone());
+  let function = call1(head, argument);
+  let value = if merged {
+    times(vec![
+      make_rational(sign, 2),
+      power,
+      make_sqrt(div2(const_expr("Pi"), rate)),
+      function,
+    ])
+  } else {
+    times(vec![
+      power,
+      make_sqrt(const_expr("Pi")),
+      function,
+      pow2(times2(Expr::Integer(2 * sign), root), Expr::Integer(-1)),
+    ])
+  };
+  eval(&value)
+}
+
+/// `c (f[u] - f[l])` for the end values `c f[u]` and `c f[l]` of a primitive
+/// with an error function `f`, neither of which is a number. An irrational
+/// scale leaves the shift of its argument with a positive sign.
+fn error_function_difference(at_hi: &Expr, at_lo: &Expr) -> Option<Expr> {
+  use crate::functions::math_ast::{try_eval_to_f64, try_extract_negated};
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let split = |e: &Expr| -> Option<(Expr, String, Expr)> {
+    let e = eval(e)?;
+    let (e, sign) = match try_extract_negated(&e) {
+      Some(positive) => (positive, -1),
+      None => (e, 1),
+    };
+    let mut constants = vec![Expr::Integer(sign)];
+    let mut function = None;
+    for f in
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&e)
+    {
+      match &f {
+        Expr::FunctionCall { name, args }
+          if matches!(name.as_str(), "Erf" | "Erfi")
+            && args.len() == 1
+            && function.is_none()
+            && try_eval_to_f64(&args[0]).is_none() =>
+        {
+          function = Some((name.clone(), args[0].clone()));
+        }
+        _ => constants.push(f),
+      }
+    }
+    let (name, argument) = function?;
+    Some((eval(&times(constants))?, name, argument))
+  };
+  let (c, name, u) = split(at_hi)?;
+  let (d, other, l) = split(at_lo)?;
+  if name != other || expr_contains_head(&c, "Erf") {
+    return None;
+  }
+  let ratio = eval(&div2(d, c.clone()))?;
+  let Expr::Integer(ratio @ (1 | -1)) = ratio else {
+    return None;
+  };
+  // `Erf[r (b - x)]` for an irrational `r` is `-Erf[r (-b + x)]`.
+  let oriented = |argument: &Expr| -> Option<Expr> {
+    let value = call1(&name, argument.clone());
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(
+        argument,
+      );
+    let is_sum = |f: &Expr| {
+      crate::functions::polynomial_ast::collect_additive_terms(f).len() > 1
+    };
+    let Some(sum) = factors.iter().find(|f| is_sum(f)) else {
+      return eval(&value);
+    };
+    let terms = crate::functions::polynomial_ast::collect_additive_terms(sum);
+    let scale: Vec<Expr> =
+      factors.iter().filter(|f| !is_sum(f)).cloned().collect();
+    if scale
+      .iter()
+      .all(|f| crate::functions::math_ast::expr_to_rational(f).is_some())
+    {
+      let expanded = eval(&call1("Expand", argument.clone()))?;
+      return eval(&call1(&name, expanded));
+    }
+    if try_extract_negated(terms.last()?).is_none() {
+      return eval(&value);
+    }
+    let flipped = plus(terms.iter().map(|t| neg(t.clone())).collect());
+    let mut product = scale;
+    product.push(eval(&flipped)?);
+    eval(&neg(call1(&name, eval(&times(product))?)))
+  };
+  // (The common factor has a positive sign.)
+  let (c, sign) = match try_extract_negated(&c) {
+    Some(positive) => (positive, -1),
+    None => (c, 1),
+  };
+  let difference = eval(&plus2(
+    times2(Expr::Integer(sign), oriented(&u)?),
+    times2(Expr::Integer(-sign * ratio), oriented(&l)?),
+  ))?;
+  eval(&times2(c, difference))
 }
 
 /// ∫ R(x) (a + b x^2)^(n/2) dx for a rational `R`, then
@@ -35061,7 +35217,7 @@ fn special_asymptotic_series(
         vec![
           call("Power", vec![id_expr("E"), exponent]),
           // At least the leading term, even for order 0.
-          series(c, 1, 2 * order.max(1) + 1, 2),
+          series(c, 1, (2 * order + 1).max(2), 2),
         ],
       )
     }
@@ -35408,6 +35564,31 @@ fn asymptotic_combination_series(
     }
     _ => product,
   };
+  // Times a growing power, the exponent of Erfc's own factor becomes a series
+  // as well: `E^SeriesData[x, Infinity, {-1}, -2, 5, 1]` for `x Erfc[x]`.
+  let gaussian = ev(&pow2(
+    id_expr("E"),
+    times2(Expr::Integer(-1), pow2(id_expr(var), Expr::Integer(2))),
+  ))?;
+  if regular_nmin < 0
+    && crate::evaluator::pattern_matching::expr_equal(&outer, &gaussian)
+  {
+    let exponent = call(
+      "SeriesData",
+      vec![
+        id_expr(var),
+        id_expr("Infinity"),
+        Expr::List(vec![Expr::Integer(-1)].into()),
+        Expr::Integer(-2),
+        Expr::Integer(order - regular_nmin + 1),
+        Expr::Integer(1),
+      ],
+    );
+    return Ok(Some(ev(&times(vec![
+      call("Power", vec![id_expr("E"), exponent]),
+      product,
+    ]))?));
+  }
   Ok(Some(ev(&times(vec![outer, product]))?))
 }
 

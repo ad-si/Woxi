@@ -21223,8 +21223,27 @@ fn try_second_order_constant_pde_body(
   };
   // `λ*x + y`, with the coefficient folded in by the evaluator so that
   // λ = 1 leaves a bare `x`.
-  let arg_of =
-    |lambda: Expr| eval(plus2(times2(lambda, id_expr(xn)), id_expr(yn)));
+  // An imaginary λ stays one coefficient in the unevaluated body of the
+  // solution's `Function`: `(-I)*x + y`.
+  let arg_of = |lambda: Expr| {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&lambda);
+    match &factors[..] {
+      [
+        Expr::Integer(n),
+        Expr::Identifier(unit) | Expr::Constant(unit),
+      ] if unit == "I" => {
+        let coefficient = match n {
+          1 => "I".to_string(),
+          -1 => "(-I)".to_string(),
+          n => format!("({n}*I)"),
+        };
+        crate::syntax::string_to_expr(&format!("{coefficient}*{xn} + {yn}"))
+          .expect("a multiple of one variable plus another parses")
+      }
+      _ => eval(plus2(times2(lambda, id_expr(xn)), id_expr(yn))),
+    }
+  };
   let c_of = |k: i128, arg: Expr| Expr::CurriedCall {
     func: Box::new(call1("C", Expr::Integer(k))),
     args: vec![arg],

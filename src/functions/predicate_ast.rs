@@ -284,17 +284,8 @@ impl QuadNum {
 }
 
 /// Extract `k` and square-free `m` from `n = k^2 * m` for a positive integer.
-fn qi_square_free(mut n: i128) -> (i128, i128) {
-  let mut k = 1i128;
-  let mut f = 2i128;
-  while f * f <= n {
-    while n % (f * f) == 0 {
-      n /= f * f;
-      k *= f;
-    }
-    f += 1;
-  }
-  (k, n)
+fn qi_square_free(n: i128) -> (i128, i128) {
+  crate::functions::math_ast::numeric_utils::extract_square_factor_i128(n)
 }
 
 /// Check if an expression is Rational[-1, 2].

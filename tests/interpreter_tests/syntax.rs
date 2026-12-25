@@ -11273,7 +11273,7 @@ mod cases {
   fn to_boxes_symbolic_negative_exponent_in_product() {
     assert_case(
       r#"ToBoxes[x Exp[-x]]"#,
-      r#"RowBox[{SuperscriptBox["ⅇ", RowBox[{"-", "x"}]], " ", "x"}]"#,
+      r#"RowBox[{SuperscriptBox["", RowBox[{"-", "x"}]], " ", "x"}]"#,
     );
     assert_case(
       r#"ToBoxes[a/x^n]"#,

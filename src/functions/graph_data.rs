@@ -1057,16 +1057,19 @@ fn graph_property(
       None => eval_on_graph(spec, "GraphEmbedding"),
     }),
     "Image" => Some(eval_on_graph(spec, "GraphPlot")),
-    // The drawing with every vertex tagged by its index.
-    "LabeledImage" => Some(crate::evaluator::evaluate_expr_to_expr(&call(
-      "GraphPlot",
-      vec![
-        graph_expr(spec),
-        Expr::Rule {
-          pattern: Box::new(Expr::Identifier("VertexLabels".into())),
-          replacement: Box::new(str_expr("Name")),
-        },
-      ],
+    // The drawing with every vertex tagged by its index, as a raster.
+    "LabeledImage" => Some(crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Rasterize",
+      call(
+        "GraphPlot",
+        vec![
+          graph_expr(spec),
+          Expr::Rule {
+            pattern: Box::new(Expr::Identifier("VertexLabels".into())),
+            replacement: Box::new(str_expr("Name")),
+          },
+        ],
+      ),
     ))),
     "AutomorphismCount" => {
       let (n, edges) = vertices_and_edges(spec);

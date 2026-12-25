@@ -1926,38 +1926,18 @@ fn extract_part_ast_rest(
     }
     // Strings are atoms in Wolfram Language — Part[string, n] for n ≠ 0
     // returns unevaluated (handled by the fallback arm below).
-    Expr::BinaryOp { op, left, right } => {
-      // Decompose BinaryOp into head + args consistent with Head[]
-      let (head_name, parts): (&str, Vec<Expr>) = match op {
-        BinaryOperator::Plus => ("Plus", vec![*left.clone(), *right.clone()]),
-        BinaryOperator::Minus => {
-          // a - b = Plus[a, Times[-1, b]]
-          let neg_right = neg(*right.clone());
-          ("Plus", vec![*left.clone(), neg_right])
-        }
-        BinaryOperator::Times => ("Times", vec![*left.clone(), *right.clone()]),
-        BinaryOperator::Divide => {
-          if matches!(left.as_ref(), Expr::Integer(1)) {
-            // 1/b = Power[b, -1]
-            ("Power", vec![*right.clone(), Expr::Integer(-1)])
-          } else {
-            // a/b = Times[a, Power[b, -1]]
-            let inv_right = pow(*right.clone(), Expr::Integer(-1));
-            ("Times", vec![*left.clone(), inv_right])
-          }
-        }
-        BinaryOperator::Power => ("Power", vec![*left.clone(), *right.clone()]),
-        BinaryOperator::And => ("And", vec![*left.clone(), *right.clone()]),
-        BinaryOperator::Or => ("Or", vec![*left.clone(), *right.clone()]),
-        BinaryOperator::StringJoin => {
-          ("StringJoin", vec![*left.clone(), *right.clone()])
-        }
-        BinaryOperator::Alternatives => {
-          ("Alternatives", vec![*left.clone(), *right.clone()])
-        }
+    Expr::BinaryOp { .. } => {
+      // The parts of the call the operators stand for: `a - b + c` is
+      // `Plus[a, Times[-1, b], c]`.
+      let crate::functions::expr_form::ExprForm::Composite {
+        head: head_name,
+        children: parts,
+      } = crate::functions::expr_form::decompose_expr(expr)
+      else {
+        return Ok(part_take_unevaluated(expr, index));
       };
       if idx == 0 {
-        return Ok(id_expr(head_name));
+        return Ok(id_expr(&head_name));
       }
       let len = parts.len() as i64;
       let actual_idx = if idx < 0 { len + idx } else { idx - 1 };

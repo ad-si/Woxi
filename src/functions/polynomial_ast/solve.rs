@@ -2374,6 +2374,11 @@ fn nsolve_numerize(expr: &Expr) -> Result<Expr, InterpreterError> {
 ///
 /// Returns solutions as `x == val1 || x == val2 || ...`
 pub fn roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  roots_of_equation(args)
+    .map(|roots| disjunction_without_cancellation(args, roots))
+}
+
+fn roots_of_equation(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
       "Roots expects at least 2 arguments".into(),
@@ -4075,6 +4080,195 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(with_logarithms_of_primes(solved));
   }
   Ok(solved)
+}
+
+/// Write the smaller of two irrational real roots without the cancellation
+/// of the quadratic formula: when `-b` and the root of the discriminant
+/// nearly agree, `(-b - Sqrt[d])/(2 a)` reads `2 c/(-b + Sqrt[d])`.
+/// `product` is the product `c/a` of the roots. Wolfram does so once the
+/// ratio of the roots falls below `10^(-5/2)`.
+pub(crate) fn rewrite_canceling_root(
+  roots: &mut [Expr],
+  product: &Expr,
+) -> Option<()> {
+  let numeric = crate::functions::math_ast::try_eval_to_f64;
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let [first, second] = roots else {
+    return None;
+  };
+  let p = numeric(product)?;
+  let (small, large) = if numeric(first)?.abs() < numeric(second)?.abs() {
+    (first, second)
+  } else {
+    (second, first)
+  };
+  let size = numeric(large)?;
+  let exact = |e: &Expr| {
+    !crate::functions::math_ast::contains_inexact_real(e)
+      && matches!(e, Expr::FunctionCall { .. } | Expr::BinaryOp { .. })
+      && has_radical(e)
+  };
+  if p == 0.0
+    || (p / (size * size)).abs() >= 10f64.powf(-2.5)
+    || !exact(small)
+    || !exact(large)
+  {
+    return None;
+  }
+  // The numerator is positive, the denominator carries the sign.
+  let sign = Expr::Integer(if p < 0.0 { -1 } else { 1 });
+  let (num, den) = super::together::extract_num_den(&eval(
+    super::together_ast(std::slice::from_ref(large)).ok()?,
+  )?);
+  let num = eval(call1("Expand", times2(sign.clone(), num)))?;
+  *small = eval(times(vec![
+    sign,
+    product.clone(),
+    den,
+    pow2(num, Expr::Integer(-1)),
+  ]))?;
+  Some(())
+}
+
+/// The roots of `equation`, a single quadratic equation in `var` with
+/// numeric coefficients, without cancellation
+/// (see [`rewrite_canceling_root`]). Of two negative roots the rewritten one
+/// comes first.
+pub(crate) fn stable_quadratic_roots(
+  equation: &Expr,
+  var: &str,
+  first: &Expr,
+  second: &Expr,
+) -> Option<[Expr; 2]> {
+  if !has_radical(first) || !has_radical(second) {
+    return None;
+  }
+  let sides: &[Expr] = match equation {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operators.len() == 1 && operators[0] == ComparisonOp::Equal => {
+      operands
+    }
+    Expr::FunctionCall { name, args } if name == "Equal" => args,
+    _ => return None,
+  };
+  let [lhs, rhs] = sides else {
+    return None;
+  };
+  let coefficients = crate::evaluator::evaluate_expr_to_expr(&call(
+    "CoefficientList",
+    vec![minus2(lhs.clone(), rhs.clone()), id_expr(var)],
+  ))
+  .ok()?;
+  let Expr::List(coefficients) = &coefficients else {
+    return None;
+  };
+  let [c, _, a] = &coefficients[..] else {
+    return None;
+  };
+  let product =
+    crate::evaluator::evaluate_expr_to_expr(&div2(c.clone(), a.clone()))
+      .ok()?;
+  let mut roots = [first.clone(), second.clone()];
+  rewrite_canceling_root(&mut roots, &product)?;
+  let negative = |e: &Expr| {
+    crate::functions::math_ast::try_eval_to_f64(e).is_some_and(|v| v < 0.0)
+  };
+  // (Both negative: `first` was the larger in magnitude.)
+  if negative(first)
+    && negative(second)
+    && expr_to_string(&roots[0]) == expr_to_string(first)
+  {
+    roots.swap(0, 1);
+  }
+  Some(roots)
+}
+
+/// `Solve[quadratic, x]` as the user reads it: see
+/// [`stable_quadratic_roots`].
+pub(crate) fn without_cancellation(args: &[Expr], solved: Expr) -> Expr {
+  let [equation, vars] = args else {
+    return solved;
+  };
+  let var = match vars {
+    Expr::Identifier(v) => v,
+    Expr::List(items) => match &items[..] {
+      [Expr::Identifier(v)] => v,
+      _ => return solved,
+    },
+    _ => return solved,
+  };
+  let replacement = |solution: &Expr| match solution {
+    Expr::List(rules) => match &rules[..] {
+      [Expr::Rule { replacement, .. }] => Some((**replacement).clone()),
+      _ => None,
+    },
+    _ => None,
+  };
+  let Expr::List(solutions) = &solved else {
+    return solved;
+  };
+  let [first, second] = &solutions[..] else {
+    return solved;
+  };
+  let (Some(first), Some(second)) = (replacement(first), replacement(second))
+  else {
+    return solved;
+  };
+  match stable_quadratic_roots(equation, var, &first, &second) {
+    Some(roots) => Expr::List(
+      roots
+        .into_iter()
+        .map(|root| {
+          Expr::List(vec![crate::helpers::rule_expr(id_expr(var), root)].into())
+        })
+        .collect::<Vec<_>>()
+        .into(),
+    ),
+    None => solved,
+  }
+}
+
+/// The same for the disjunction `x == r1 || x == r2` that `Roots` and
+/// `Reduce` answer with.
+pub(crate) fn disjunction_without_cancellation(
+  args: &[Expr],
+  disjunction: Expr,
+) -> Expr {
+  let [equation, Expr::Identifier(var)] = args else {
+    return disjunction;
+  };
+  let root = |e: &Expr| match e {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operators[..] == [ComparisonOp::Equal]
+      && matches!(&operands[0], Expr::Identifier(v) if v == var) =>
+    {
+      Some(operands[1].clone())
+    }
+    _ => None,
+  };
+  let parts = match &disjunction {
+    Expr::FunctionCall { name, args } if name == "Or" => args.to_vec(),
+    Expr::BinaryOp {
+      op: BinaryOperator::Or,
+      left,
+      right,
+    } => vec![(**left).clone(), (**right).clone()],
+    _ => return disjunction,
+  };
+  let [first, second] = &parts[..] else {
+    return disjunction;
+  };
+  let (Some(first), Some(second)) = (root(first), root(second)) else {
+    return disjunction;
+  };
+  match stable_quadratic_roots(equation, var, &first, &second) {
+    Some(roots) => build_or_of_roots(var, roots.to_vec()),
+    None => disjunction,
+  }
 }
 
 /// A conjunction without the bounds that every real number keeps
@@ -16303,18 +16497,7 @@ pub fn simplify_sqrt_parts(n: i128) -> (i128, i128) {
   if n < 0 {
     return (1, n);
   }
-  let mut outside = 1i128;
-  let mut inside = n;
-  // Extract perfect square factors
-  let mut factor = 2i128;
-  while factor * factor <= inside {
-    while inside % (factor * factor) == 0 {
-      inside /= factor * factor;
-      outside *= factor;
-    }
-    factor += 1;
-  }
-  (outside, inside)
+  crate::functions::math_ast::numeric_utils::extract_square_factor_i128(n)
 }
 
 // ─── Root ─────────────────────────────────────────────────────────────

@@ -7888,7 +7888,7 @@ pub fn find_eulerian_cycle_ast(
   let limit = match args.len() {
     1 => 1,
     2 => match &args[1] {
-      Expr::Integer(k) if *k >= 0 => *k as usize,
+      Expr::Integer(k) if *k >= 1 => *k as usize,
       Expr::Identifier(s) if s == "All" || s == "Infinity" => usize::MAX,
       _ => return unevaluated(),
     },
@@ -9523,10 +9523,10 @@ pub fn acyclic_graph_q(graph: &Expr) -> bool {
       *index.entry(expr_to_string(x)).or_insert(len)
     };
     let (u, v) = (id(&u), id(&v));
-    if u == v {
-      return false;
+    // A self-loop is no cycle: `AcyclicGraphQ[Graph[{1 -> 1}]]` is True.
+    if u != v {
+      ends.push((u, v, directed));
     }
-    ends.push((u, v, directed));
   }
   let n = index.len();
 
@@ -9666,7 +9666,17 @@ pub fn find_independent_edge_set_ast(
     if mate[u] == Some(v) && !used[u] && !used[v] {
       used[u] = true;
       used[v] = true;
-      chosen.push(edges[k].clone());
+      // An undirected edge names its ends in the order of the vertex list.
+      chosen.push(match &edges[k] {
+        Expr::FunctionCall { name, args }
+          if name == "UndirectedEdge" && u > v =>
+        {
+          let mut ends = args.to_vec();
+          ends.swap(0, 1);
+          call(name, ends)
+        }
+        edge => edge.clone(),
+      });
     }
   }
   Ok(Expr::List(chosen.into()))

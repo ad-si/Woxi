@@ -5445,6 +5445,9 @@ fn parse_expression_inner(
   // A prefix `+` on the next term: `+x` is `Plus[x]`, a one-argument sum
   // that only shows inside held code (`HoldForm[+##] & @@ terms`).
   let mut leading_plus = false;
+  // Whether that `+` stands behind a prefix minus (`-+x` is `-(+x)`, while
+  // `+-x` is `+(-x)`).
+  let mut plus_after_minus = false;
   // How many prefix `!`s the next term carries (`!!a` is `Not[Not[a]]`).
   let mut leading_not: usize = 0;
   // True iff the *first* term was prefixed by `!`. Survives operator
@@ -5486,6 +5489,21 @@ fn parse_expression_inner(
   // Bare `name : body` terms directly followed by an operator that binds
   // tighter than `:` (see `apply_named_patterns`).
   let colon_prec = operator_precedence(":");
+  // A prefix `+` on a term of a sum is no `Plus` of its own: `a + +b` and
+  // `+a + b` are both `Plus[a, b]`. The operand reaches up to the next
+  // operator that binds no tighter than `+`.
+  let plus_prec = operator_precedence("+");
+  let sum_operators: Vec<bool> = (0..inner.len())
+    .map(|k| {
+      inner[k..]
+        .iter()
+        .find(|next| {
+          matches!(next.as_rule(), Rule::Operator | Rule::ConditionOp)
+            && operator_precedence(next.as_str().trim()) <= plus_prec
+        })
+        .is_some_and(|next| is_sum_operator(next.as_str().trim()))
+    })
+    .collect();
   let open_named_patterns: Vec<usize> = (0..inner.len())
     .filter(|&k| {
       inner[k].as_rule() == Rule::PatternNamed
@@ -5500,7 +5518,9 @@ fn parse_expression_inner(
       Rule::LeadingPlus => {
         // `+x` parses as `Plus[x]` (PrePlus binds like PreMinus), which
         // evaluates to `x` but keeps the sum head in held expressions.
+        // Several of them are one (`+ +x`).
         leading_plus = true;
+        plus_after_minus = leading_minus;
       }
       Rule::LeadingMinus => {
         // Insert synthetic 0 and "NEGATE" operator so that -x^2 becomes 0 - x^2
@@ -5699,6 +5719,50 @@ fn parse_expression_inner(
         leading_not = 0;
       }
       _ => {
+        // An operator tighter than the prefix takes the signed operand.
+        let after_tighter = operators.last().is_some_and(|o| {
+          operator_precedence(o) > operator_precedence("POSITE")
+        });
+        if leading_plus && leading_minus && plus_after_minus {
+          // `-+x`: the minus takes the one-argument sum.
+          if after_tighter {
+            let op = operators.pop().unwrap();
+            operators.push(format!("{op}_NEG_POS"));
+          } else {
+            terms.push(Expr::Integer(0));
+            term_was_implicit_times.push(false);
+            operators.push("NEGATE_POS".to_string());
+          }
+          leading_plus = false;
+          leading_minus = false;
+        }
+        // The first term leads the sum it belongs to; a later one does when
+        // the operator in front of it is the `+` of that sum.
+        if leading_plus
+          && match operators.last() {
+            None => sum_operators[item_index],
+            Some(op) => {
+              op == "+"
+                || (operator_precedence(op) < plus_prec
+                  && sum_operators[item_index])
+            }
+          }
+        {
+          leading_plus = false;
+        }
+        if leading_plus && leading_minus {
+          // `+-x`: the one-argument sum takes the negated operand.
+          if after_tighter {
+            let op = operators.pop().unwrap();
+            operators.push(format!("{op}_POS_NEG"));
+          } else {
+            terms.push(Expr::Integer(0));
+            term_was_implicit_times.push(false);
+            operators.push("POSITE_NEG".to_string());
+          }
+          leading_plus = false;
+          leading_minus = false;
+        }
         if leading_plus {
           // Same placement as the synthetic unary minus below.
           if operators.last().is_some_and(|o| {
@@ -6624,9 +6688,7 @@ fn operator_precedence(op: &str) -> u16 {
   }
   // The scale is ten times `base_operator_precedence`, so the generated
   // operators can sit between two of the hand-placed levels.
-  if let Some(op) =
-    generic_infix_operator(op.strip_suffix("_NEG").unwrap_or(op))
-  {
+  if let Some(op) = generic_infix_operator(unsigned_operator(op)) {
     return op.3;
   }
   u16::from(base_operator_precedence(op)) * 10
@@ -6639,10 +6701,12 @@ fn base_operator_precedence(op: &str) -> u8 {
   // rule and keeps its own explicit entry below, so it is excluded here to
   // avoid a redundant recursive step; every other operator's `_NEG` variant
   // is generated (and needs a precedence) only through this generic path.
-  if op != "^_NEG"
-    && let Some(base) = op.strip_suffix("_NEG")
-  {
-    return base_operator_precedence(base);
+  // `op_POS` and the operands with both signs are the same case.
+  if op != "^_NEG" {
+    let base = unsigned_operator(op);
+    if base != op {
+      return base_operator_precedence(base);
+    }
   }
   match op {
     ">>" | ">>>" => 0,      // Put/PutAppend (lowest precedence)
@@ -6975,7 +7039,7 @@ fn build_expr_with_precedence(
     // but its associativity is still its base operator's, so the check
     // below is against `assoc_op_str` (the `_NEG` suffix stripped) rather
     // than `op_str` directly.
-    let assoc_op_str = op_str.strip_suffix("_NEG").unwrap_or(op_str);
+    let assoc_op_str = unsigned_operator(op_str);
     let next_min_prec = if assoc_op_str == "^"
       || assoc_op_str == "@"
       || assoc_op_str == "="
@@ -7016,10 +7080,11 @@ fn build_expr_with_precedence(
     // `op_NEG`: the negation owns everything that binds tighter than unary
     // minus, whatever `op` itself is — `a ** -b ** c` is
     // `a ** -(b ** c)` and `a ^ -b ** c` is `a ^ -(b ** c)`.
-    let next_min_prec = if op_str.ends_with("_NEG") {
-      operator_precedence("NEGATE") + 1
-    } else {
+    // The same goes for the prefix plus of `op_POS`.
+    let next_min_prec = if assoc_op_str == op_str {
       next_min_prec
+    } else {
+      operator_precedence("NEGATE") + 1
     };
 
     // Build the right side with higher precedence
@@ -7037,11 +7102,7 @@ fn build_expr_with_precedence(
       && flat_chain_op == flat_head
       && let Expr::FunctionCall { args, .. } = &mut result
     {
-      args.push(if op_str.ends_with("_NEG") {
-        neg1(right)
-      } else {
-        right
-      });
+      args.push(signed_operand(op_str, right));
       result
     } else {
       make_binary_op_owned(
@@ -7231,6 +7292,71 @@ fn parsed_subtraction(left: Expr, right: Expr) -> Expr {
   } else {
     minus2(left, right)
   }
+}
+
+/// The flat `Times[-1, x, Infinity]` for a product of a negative infinity
+/// with something else.
+fn negative_infinity_term(term: &Expr) -> Option<Expr> {
+  let (operand, mut negative) = match term {
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => (operand.as_ref(), true),
+    _ => (term, false),
+  };
+  let mut factors: Vec<&Expr> = Vec::new();
+  flatten_binary_times(operand, &mut factors);
+  let factors: Vec<Expr> = match factors.as_slice() {
+    [Expr::FunctionCall { name, args }] if name == "Times" => args.to_vec(),
+    _ => factors.into_iter().cloned().collect(),
+  };
+  let rest: Vec<Expr> = factors
+    .iter()
+    .filter(|f| {
+      let sign = matches!(f, Expr::Integer(-1));
+      negative ^= sign;
+      !sign
+    })
+    .cloned()
+    .collect();
+  let infinite = rest.len() > 1
+    && rest
+      .iter()
+      .any(|f| matches!(f, Expr::Identifier(s) if s == "Infinity"));
+  (negative && infinite).then(|| {
+    let mut args = vec![Expr::Integer(-1)];
+    args.extend(rest);
+    times(args)
+  })
+}
+
+/// An operator without the prefix signs of its right operand: `@` for both
+/// `@_NEG` (`f @ -x`) and `@_POS` (`f @ +x`).
+fn unsigned_operator(op: &str) -> &str {
+  let mut op = op;
+  while let Some(base) =
+    op.strip_suffix("_NEG").or_else(|| op.strip_suffix("_POS"))
+  {
+    op = base;
+  }
+  op
+}
+
+/// The right operand of `op` with the prefix signs that `op` carries for it
+/// applied, the one written last first.
+fn signed_operand(op: &str, operand: Expr) -> Expr {
+  if let Some(base) = op.strip_suffix("_NEG") {
+    signed_operand(base, neg1(operand))
+  } else if let Some(base) = op.strip_suffix("_POS") {
+    signed_operand(base, call1("Plus", operand))
+  } else {
+    operand
+  }
+}
+
+/// The operators that make their operands the terms of one sum.
+fn is_sum_operator(op: &str) -> bool {
+  matches!(op, "+" | "-" | "\u{2212}" | "\\[Minus]")
 }
 
 fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
@@ -10114,6 +10240,14 @@ fn format_times_with_denominator(
         numer_factors_owned.insert(0, Expr::Integer(rn));
       }
       denom_exprs.insert(0, Expr::Integer(rd));
+    } else if let Expr::FunctionCall { name, args: rargs } = a
+      && name == "Rational"
+      && let [n, d @ Expr::BigInteger(_)] = &rargs[..]
+    {
+      if !matches!(n, Expr::Integer(1)) {
+        numer_factors_owned.insert(0, n.clone());
+      }
+      denom_exprs.insert(0, d.clone());
     } else if is_denominator_factor(a) {
       denom_exprs.push(denominator_form(a));
     } else {
@@ -13740,7 +13874,11 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           fmt_plus_term(&args[0])
         };
         for arg in args.iter().skip(1) {
-          if let Some(positive) = negated_complex_coefficient_term(arg) {
+          if let Some(directed) = negative_infinity_term(arg) {
+            // The sign belongs to the infinity: `b + x*-Infinity`.
+            result.push_str(" + ");
+            result.push_str(&fmt(&directed));
+          } else if let Some(positive) = negated_complex_coefficient_term(arg) {
             // `x + (-1 - 2 I) y` is written `x - (1 + 2 I) y`.
             result.push_str(" - ");
             result.push_str(&fmt_plus_term(&positive));
@@ -17821,7 +17959,10 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
       };
       for arg in args.iter().skip(1) {
         // Check for negation patterns
-        if let Some(positive) = negated_complex_coefficient_term(arg) {
+        if let Some(directed) = negative_infinity_term(arg) {
+          result.push_str(" + ");
+          result.push_str(&expr_to_input_form(&directed));
+        } else if let Some(positive) = negated_complex_coefficient_term(arg) {
           result.push_str(" - ");
           result.push_str(&expr_to_input_form(&positive));
         } else if let Expr::UnaryOp {

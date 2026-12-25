@@ -753,14 +753,15 @@ fn try_ast_pattern_replace_impl(
       // as the unheld form.
       let func_name = binary_op_to_func_name(*op);
       if !func_name.is_empty() {
-        let args: Vec<Expr> =
-          if matches!(func_name, "Plus" | "Times" | "And" | "Or") {
-            let mut operands = Vec::new();
-            collect_flat_binary_operands(expr, *op, &mut operands);
-            operands
-          } else {
-            vec![(**left).clone(), (**right).clone()]
-          };
+        let args: Vec<Expr> = if func_name == "Plus" {
+          crate::functions::expr_form::collect_additive_children(expr)
+        } else if matches!(func_name, "Times" | "And" | "Or") {
+          let mut operands = Vec::new();
+          collect_flat_binary_operands(expr, *op, &mut operands);
+          operands
+        } else {
+          vec![(**left).clone(), (**right).clone()]
+        };
         let as_call = call(func_name, args);
         if let Some(result) = try_ast_pattern_replace_single(
           &as_call,

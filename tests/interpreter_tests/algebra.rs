@@ -2194,7 +2194,7 @@ mod simplify {
     assert_eq!(interpret("Simplify[Pi x == Pi^2]").unwrap(), "x == Pi");
     assert_eq!(
       interpret("FullSimplify[Pi/2 (x - Pi) == -Pi (y - Pi/2)]").unwrap(),
-      "-Pi + x == Pi - 2*y"
+      "x + 2*y == 2*Pi"
     );
   }
 
@@ -4888,8 +4888,9 @@ mod apart {
     assert_eq!(
       interpret("InverseLaplaceTransform[1/((s + 1)(s - 10^20)(s + 3)), s, t]")
         .unwrap(),
-      "1/(200000000000000000006*E^(3*t)) - 1/(200000000000000000002*E^t) + \
-       E^(100000000000000000000*t)/10000000000000000000400000000000000000003"
+      "(100000000000000000001 - 100000000000000000003*E^(2*t) + \
+       2*E^(100000000000000000003*t))/\
+       (20000000000000000000800000000000000000006*E^(3*t))"
     );
     // The general solver gives up instead of overflowing.
     assert!(interpret("Apart[x/((x^2 - 10^20)(x^2 + 4))]").is_ok());
@@ -32856,12 +32857,12 @@ mod collect_non_power_terms {
     );
     assert_eq!(
       interpret("Collect[1/(1 + x) + x + a x, x]").unwrap(),
-      "(1 + a)*x + (1 + x)^(-1)"
+      "x + a*x + (1 + x)^(-1)"
     );
     assert_eq!(interpret("Collect[__ + x, x]").unwrap(), "x + __");
     assert_eq!(
       interpret("Collect[2 Sin[z] (Sqrt[x] + x + y x), x]").unwrap(),
-      "2*x*(1 + y)*Sin[z] + 2*Sqrt[x]*Sin[z]"
+      "2*Sqrt[x]*Sin[z] + 2*x*(1 + y)*Sin[z]"
     );
   }
 }
@@ -33084,5 +33085,68 @@ mod trig_expand_negated_terms {
       interpret("TrigExpand[Cos[x] - Cos[x]^3]").unwrap(),
       "Cos[x]/4 - Cos[x]^3/4 + (3*Cos[x]*Sin[x]^2)/4"
     );
+  }
+}
+
+mod equation_normal_form {
+  use super::*;
+
+  // `Simplify` moves every term of a polynomial equation to the side where
+  // it is positive.
+  #[test]
+  fn terms_stand_where_they_are_positive() {
+    clear_state();
+    for (input, expected) in [
+      (r#"Simplify[x - 1 == 2 y]"#, r#"x == 1 + 2*y"#),
+      (r#"Simplify[-x == 3]"#, r#"3 + x == 0"#),
+      (r#"Simplify[x - y == 0]"#, r#"x == y"#),
+      (r#"Simplify[x - Pi == y]"#, r#"Pi + y == x"#),
+      (r#"Simplify[a - b == c - d]"#, r#"a + d == b + c"#),
+      (r#"Simplify[x^2 - 1 == y]"#, r#"x^2 == 1 + y"#),
+      (r#"Simplify[x - x^2 == 3]"#, r#"3 + x^2 == x"#),
+      (r#"Simplify[1 - x != y]"#, r#"x + y != 1"#),
+      (r#"Simplify[x == -3]"#, r#"x == -3"#),
+      (
+        r#"Simplify[(x + 1) (x + 2) == y]"#,
+        r#"(1 + x)*(2 + x) == y"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+}
+
+mod stable_quadratic_roots {
+  use super::*;
+
+  // The small root of a quadratic with roots of very different size is
+  // written without the difference that cancels.
+  #[test]
+  fn small_root_avoids_cancellation() {
+    clear_state();
+    for (input, expected) in [
+      (
+        r#"Solve[x^2 - 10^10 x + 1 == 0, x]"#,
+        r#"{{x -> (5000000000 + Sqrt[24999999999999999999])^(-1)}, {x -> 5000000000 + Sqrt[24999999999999999999]}}"#,
+      ),
+      (
+        r#"Eigenvalues[{{10^30, 1}, {1, 2}}]"#,
+        r#"{500000000000000000000000000001 + Sqrt[249999999999999999999999999999000000000000000000000000000002], 1999999999999999999999999999999/(500000000000000000000000000001 + Sqrt[249999999999999999999999999999000000000000000000000000000002])}"#,
+      ),
+      (
+        r#"Solve[x^2 - 3 x + 1 == 0, x]"#,
+        r#"{{x -> (3 - Sqrt[5])/2}, {x -> (3 + Sqrt[5])/2}}"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
   }
 }

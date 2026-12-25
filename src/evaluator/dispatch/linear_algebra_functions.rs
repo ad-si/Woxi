@@ -1816,7 +1816,9 @@ pub fn dispatch_linear_algebra_functions(
       ));
     }
     "Eigenvalues" if args.len() == 1 => {
-      return Some(crate::functions::linear_algebra_ast::eigenvalues_ast(args));
+      return Some(
+        crate::functions::linear_algebra_ast::eigenvalues_for_display(args),
+      );
     }
     "Eigenvalues" if args.len() == 2 => {
       return Some(

@@ -24,6 +24,7 @@ mod carlson;
 pub(crate) mod categorical;
 pub mod complex;
 pub(crate) mod complex_bigfloat;
+pub(crate) mod complex_sign;
 pub(crate) mod complex_special;
 mod coordinate_arrays;
 pub(crate) mod derived_distributions;

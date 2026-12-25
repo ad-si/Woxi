@@ -3815,55 +3815,72 @@ fn try_symbolic_sum(
     }
   }
 
-  // Sum[k^s * PolyGamma[0, k], {k, 1, n}] via discrete summation by parts,
-  // with T(x) = Sum_{j=1}^x j^s and ΔPolyGamma[0, k] = 1/k:
-  //   Sum_{k=1}^n k^s ψ(k) = T(n) ψ(n + 1) - Sum_{k=1}^n T(k)/k.
-  // T has no constant term, so q(k) = T(k)/k is a polynomial of degree s
-  // whose sum closes term-by-term through Faulhaber's formula. This also
-  // closes the indefinite `Sum[k^s PolyGamma[k], k]` (upper bound k - 1),
-  // which lands on `T(k - 1) PolyGamma[0, k] - Sum_{j=1}^{k-1} q(j)`.
+  // Sum[PolyGamma[1, k], {k, 1, n}] = H(n) + n PolyGamma[1, 1 + n]
+  if let Some(1) = min_concrete
+    && let Expr::FunctionCall { name, args } = body
+    && name == "PolyGamma"
+    && matches!(args.as_slice(), [Expr::Integer(1), Expr::Identifier(v)]
+      if v == var_name)
+  {
+    let n = || max_expr.clone();
+    let psi = call(
+      "PolyGamma",
+      vec![Expr::Integer(1), plus2(Expr::Integer(1), n())],
+    );
+    return crate::evaluator::evaluate_expr_to_expr(&plus2(
+      call1("HarmonicNumber", n()),
+      times2(n(), psi),
+    ))
+    .map(Some);
+  }
+
+  // Sum[k^s * PolyGamma[0, k], {k, 1, n}]: closed forms for s = 0 and 1,
+  // MultipleHarmonicNumber[n, {-s, 1}] less EulerGamma times the power sum
+  // for higher s.
   if let Some(1) = min_concrete
     && let Some(s) = monomial_times_single_digamma(body, var_name)
     && (0..=64).contains(&s)
   {
-    let k = id_expr(var_name);
-    // `faulhaber_power_sum` counts the `0^0` term at `s == 0`.
-    let t_of = |x: &Expr| -> Result<Expr, InterpreterError> {
-      if s == 0 {
-        Ok(x.clone())
+    let n = || max_expr.clone();
+    let psi = call(
+      "PolyGamma",
+      vec![Expr::Integer(0), plus2(n(), Expr::Integer(1))],
+    );
+    if s <= 1 {
+      // n (-1 + psi) and -n (3 + n - 2 (1 + n) psi)/4
+      let value = if s == 0 {
+        times2(n(), plus2(Expr::Integer(-1), psi))
       } else {
-        faulhaber_power_sum(s, x)
-      }
-    };
-    let qr =
-      crate::functions::polynomial_ast::polynomial_quotient_remainder_ast(&[
-        crate::evaluator::evaluate_expr_to_expr(&t_of(&k)?)?,
-        k.clone(),
-        k,
-      ])?;
-    if let Expr::List(ref qr_list) = qr
-      && qr_list.len() == 2
-      && matches!(qr_list[1], Expr::Integer(0))
-    {
-      let q_sum = sum_polynomial_over_var(&qr_list[0], var_name, max_expr)?;
-      let t_of_n = crate::evaluator::evaluate_expr_to_expr(&t_of(max_expr)?)?;
-      let psi_coeff = crate::functions::polynomial_ast::factor_ast(&[t_of_n])?;
-      let poly_part = crate::functions::polynomial_ast::factor_ast(&[
-        crate::evaluator::evaluate_expr_to_expr(&times2(
-          Expr::Integer(-1),
-          q_sum,
-        ))?,
-      ])?;
-      let psi = call(
-        "PolyGamma",
-        vec![Expr::Integer(0), plus2(max_expr.clone(), Expr::Integer(1))],
-      );
-      let result = crate::evaluator::evaluate_expr_to_expr(&plus2(
-        times2(psi_coeff, psi),
-        poly_part,
-      ))?;
-      return Ok(Some(result));
+        let bracket = plus(vec![
+          Expr::Integer(3),
+          n(),
+          times(vec![Expr::Integer(-2), plus2(Expr::Integer(1), n()), psi]),
+        ]);
+        times(vec![
+          crate::functions::math_ast::make_rational(-1, 4),
+          n(),
+          bracket,
+        ])
+      };
+      return crate::evaluator::evaluate_expr_to_expr(&value).map(Some);
     }
+    // PolyGamma[0, k] is the sum of 1/j for j < k, less EulerGamma.
+    let power_sum = crate::functions::polynomial_ast::factor_ast(&[
+      crate::evaluator::evaluate_expr_to_expr(&faulhaber_power_sum(
+        s, max_expr,
+      )?)?,
+    ])?;
+    return crate::evaluator::evaluate_expr_to_expr(&plus2(
+      times(vec![Expr::Integer(-1), const_expr("EulerGamma"), power_sum]),
+      call(
+        "MultipleHarmonicNumber",
+        vec![
+          n(),
+          Expr::List(vec![Expr::Integer(-s), Expr::Integer(1)].into()),
+        ],
+      ),
+    ))
+    .map(Some);
   }
 
   if let Some(1) = min_concrete {

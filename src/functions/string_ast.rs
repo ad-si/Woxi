@@ -1529,11 +1529,11 @@ pub fn string_split_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Leading/trailing empty pieces are only dropped when no explicit
     // maximum number of pieces was requested.
     let parts = if max_parts.is_none() {
-      trim_empty_strings(&parts)
+      no_lone_empty_piece(trim_empty_strings(&parts))
     } else {
       parts
     };
-    return Ok(Expr::List(no_lone_empty_piece(parts).into()));
+    return Ok(Expr::List(parts.into()));
   }
 
   // Collect delimiters: either a single string or a list of strings
@@ -1602,15 +1602,15 @@ pub fn string_split_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Leading/trailing empty pieces are only dropped when no explicit maximum
   // number of pieces was requested.
   let parts = if max_parts.is_none() {
-    trim_empty_strings(&parts)
+    no_lone_empty_piece(trim_empty_strings(&parts))
   } else {
     parts
   };
-  Ok(Expr::List(no_lone_empty_piece(parts).into()))
+  Ok(Expr::List(parts.into()))
 }
 
-/// An empty string splits into no pieces at all: `StringSplit["", "a", 2]`
-/// is `{}`.
+/// Without a count of pieces an empty string splits into none at all:
+/// `StringSplit["", "a"]` is `{}`, but `StringSplit["", "a", 2]` is `{""}`.
 fn no_lone_empty_piece(parts: Vec<Expr>) -> Vec<Expr> {
   if matches!(parts.as_slice(), [Expr::String(p)] if p.is_empty()) {
     Vec::new()
@@ -4997,6 +4997,15 @@ pub(crate) fn scientific_form_parts(
   if let Expr::BigFloat(digits, _) = x {
     let (neg, sig, exp) = bigfloat_scientific_digits(digits, n)?;
     let sign = if neg { "-" } else { "" };
+    // Without an exponent the number keeps its places when rounding carries
+    // it to ten: `ScientificForm[9.996`20, 3]` is `10.0`.
+    let before_rounding =
+      bigfloat_scientific_digits(digits, digits.len() as i64)
+        .map_or(exp, |(_, _, e)| e);
+    if exp == 1 && before_rounding == 0 && !sig[1..].contains(|c| c != '0') {
+      let zeros = "0".repeat(sig.len().saturating_sub(2));
+      return Some((format!("{sign}10.{zeros}"), None));
+    }
     let mantissa = format!("{sign}{}.{}", &sig[..1], &sig[1..]);
     return Some((mantissa, (exp != 0).then_some(exp)));
   }
@@ -5730,64 +5739,82 @@ fn real_to_base_string(
 }
 
 /// Render `TableForm[matrix]` (or a 1D vector) as the aligned text grid that
-/// Wolfram produces under `ToString`. Columns are left-aligned and padded to the
-/// widest cell in the column, joined by three spaces; rows are separated by a
-/// blank line (`\n\n`); trailing whitespace is trimmed from every line.
+/// Wolfram produces under `ToString`. Columns are left-aligned and padded to
+/// the widest cell in the column.
 /// Returns `None` for arguments that are not lists.
 fn table_form_to_string(arg: &Expr) -> Option<String> {
-  let Expr::List(items) = arg else {
+  text_table(arg, (1, 3), false)
+}
+
+/// Lay a matrix (or a vector, one element per row) out as text with
+/// `row_gap` blank lines between its rows and `col_gap` spaces between its
+/// left-aligned columns. Each column is as wide as its widest cell, or all
+/// are as wide as the widest cell anywhere when `uniform`. Trailing
+/// whitespace is trimmed from every line.
+fn text_table(
+  data: &Expr,
+  (row_gap, col_gap): (usize, usize),
+  uniform: bool,
+) -> Option<String> {
+  let Expr::List(items) = data else {
     return None;
   };
+  let row_sep = "\n".repeat(row_gap + 1);
   // A matrix is a non-empty list whose every element is itself a list.
   let is_matrix =
     !items.is_empty() && items.iter().all(|it| matches!(it, Expr::List(_)));
-  if is_matrix {
-    let rows: Vec<Vec<String>> = items
-      .iter()
-      .map(|row| match row {
-        Expr::List(cells) => cells.iter().map(expr_to_output).collect(),
-        _ => vec![],
-      })
-      .collect();
-    let ncols = rows.iter().map(std::vec::Vec::len).max().unwrap_or(0);
-    let mut col_w = vec![0usize; ncols];
-    for row in &rows {
-      for (j, cell) in row.iter().enumerate() {
-        col_w[j] = col_w[j].max(cell.chars().count());
-      }
-    }
-    let lines: Vec<String> = rows
-      .iter()
-      .map(|row| {
-        let padded: Vec<String> = row
-          .iter()
-          .enumerate()
-          .map(|(j, cell)| {
-            let pad = col_w[j].saturating_sub(cell.chars().count());
-            format!("{}{}", cell, " ".repeat(pad))
-          })
-          .collect();
-        padded.join("   ").trim_end().to_string()
-      })
-      .collect();
-    Some(lines.join("\n\n"))
-  } else {
-    // A flat vector renders one element per row.
+  if !is_matrix {
     let lines: Vec<String> = items.iter().map(expr_to_output).collect();
-    Some(lines.join("\n\n"))
+    return Some(lines.join(&row_sep));
   }
+  let rows: Vec<Vec<String>> = items
+    .iter()
+    .map(|row| match row {
+      Expr::List(cells) => cells.iter().map(expr_to_output).collect(),
+      _ => vec![],
+    })
+    .collect();
+  let ncols = rows.iter().map(Vec::len).max().unwrap_or(0);
+  let mut widths = vec![0usize; ncols];
+  for row in &rows {
+    for (width, cell) in widths.iter_mut().zip(row) {
+      *width = (*width).max(cell.chars().count());
+    }
+  }
+  if uniform {
+    let widest = widths.iter().copied().max().unwrap_or(0);
+    widths.fill(widest);
+  }
+  let col_sep = " ".repeat(col_gap);
+  let lines: Vec<String> = rows
+    .iter()
+    .map(|row| {
+      let padded: Vec<String> = row
+        .iter()
+        .zip(&widths)
+        .map(|(cell, width)| {
+          let pad = width.saturating_sub(cell.chars().count());
+          format!("{}{}", cell, " ".repeat(pad))
+        })
+        .collect();
+      padded.join(&col_sep).trim_end().to_string()
+    })
+    .collect();
+  Some(lines.join(&row_sep))
 }
 
-/// The `{row gap, column gap}` that `TableSpacing` gives a matrix laid out
+/// The `{row gap, column gap}` that `TableSpacing` gives a table laid out
 /// as text: the number of blank lines between rows and of spaces between
-/// columns. A single number spaces both levels alike, and `Automatic` (or a
-/// missing entry) keeps the default `{1, 3}`. `None` when `opts` holds
-/// anything other than option rules, or a `TableSpacing` that is no such
-/// spacing, so the caller can leave the expression as written.
+/// columns. `Automatic` is `{1, 3}`; a level that a number or a shorter list
+/// leaves out gets no blank line or a single space, so `3` is `{3, 1}`. The
+/// columns are never set closer than one space by a single number. `None`
+/// when `opts` holds anything other than option rules, or a `TableSpacing`
+/// that is no such spacing (an `Automatic` inside a list included), so the
+/// caller can leave the expression as written.
 fn text_table_spacing(opts: &[Expr]) -> Option<(usize, usize)> {
-  let gap = |e: &Expr, default: usize| match e {
+  let gap = |e: &Expr| match e {
     Expr::Integer(n) => usize::try_from(*n).ok(),
-    Expr::Identifier(s) if s == "Automatic" => Some(default),
+    Expr::Real(x) if (0.0..1e6).contains(x) => Some(x.round() as usize),
     _ => None,
   };
   let mut spacing = (1, 3);
@@ -5807,15 +5834,12 @@ fn text_table_spacing(opts: &[Expr]) -> Option<(usize, usize)> {
     }
     spacing = match replacement.as_ref() {
       Expr::List(items) => match items.as_slice() {
-        [r] => (gap(r, 1)?, 3),
-        [r, c, ..] => (gap(r, 1)?, gap(c, 3)?),
-        [] => (1, 3),
+        [] => (0, 1),
+        [r] => (gap(r)?, 1),
+        [r, c, ..] => (gap(r)?, gap(c)?),
       },
       Expr::Identifier(s) if s == "Automatic" => (1, 3),
-      other => {
-        let n = gap(other, 0)?;
-        (n, n)
-      }
+      other => (gap(other)?, 1),
     };
   }
   Some(spacing)
@@ -5824,53 +5848,10 @@ fn text_table_spacing(opts: &[Expr]) -> Option<(usize, usize)> {
 /// Render `MatrixForm[matrix, opts…]` (given its arguments) to a text grid.
 /// Unlike `TableForm` (which sizes each column independently), every cell is
 /// padded to a single uniform width — the widest cell anywhere in the
-/// matrix — left-aligned. Columns are separated by three spaces and rows by
-/// a blank line unless a `TableSpacing` option says otherwise. A flat vector
-/// renders as a single column, one element per row.
+/// matrix. A flat vector renders as a single column, one element per row.
 pub(crate) fn matrix_form_to_string(args: &[Expr]) -> Option<String> {
   let (data, opts) = args.split_first()?;
-  let (row_gap, col_gap) = text_table_spacing(opts)?;
-  let Expr::List(items) = data else {
-    return None;
-  };
-  let row_sep = "\n".repeat(row_gap + 1);
-  let col_sep = " ".repeat(col_gap);
-  let is_matrix =
-    !items.is_empty() && items.iter().all(|it| matches!(it, Expr::List(_)));
-  if is_matrix {
-    let rows: Vec<Vec<String>> = items
-      .iter()
-      .map(|row| match row {
-        Expr::List(cells) => cells.iter().map(expr_to_output).collect(),
-        _ => vec![],
-      })
-      .collect();
-    // Single uniform column width: the widest cell anywhere in the matrix.
-    let width = rows
-      .iter()
-      .flat_map(|r| r.iter())
-      .map(|c| c.chars().count())
-      .max()
-      .unwrap_or(0);
-    let lines: Vec<String> = rows
-      .iter()
-      .map(|row| {
-        let padded: Vec<String> = row
-          .iter()
-          .map(|cell| {
-            let pad = width.saturating_sub(cell.chars().count());
-            format!("{}{}", cell, " ".repeat(pad))
-          })
-          .collect();
-        padded.join(&col_sep).trim_end().to_string()
-      })
-      .collect();
-    Some(lines.join(&row_sep))
-  } else {
-    // A flat vector renders one element per row (single column).
-    let lines: Vec<String> = items.iter().map(expr_to_output).collect();
-    Some(lines.join(&row_sep))
-  }
+  text_table(data, text_table_spacing(opts)?, true)
 }
 
 /// Recursively remove `HoldForm[x]` wrappers, replacing each with its content.
@@ -6073,8 +6054,13 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && name == "TableForm"
     && !is_input_form
     && !typesets
-    && inner_args.len() == 1
-    && let Some(rendered) = table_form_to_string(&inner_args[0])
+    && let Some((data, opts)) = inner_args.split_first()
+    && opts.iter().all(|opt| {
+      matches!(opt, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "TableSpacing"))
+    })
+    && let Some(spacing) = text_table_spacing(opts)
+    && let Some(rendered) = text_table(data, spacing, false)
   {
     return Ok(Expr::String(rendered));
   }

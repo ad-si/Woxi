@@ -977,12 +977,17 @@ pub fn machine_power_out_of_range(
   // An exact integer power of a machine real keeps all but one bit of the
   // mantissa (`Precision[10.^400]` is `15.653559774527023`, 52 bits); an
   // inexact exponent loses the digits `b ln a` amplifies its error by.
-  let result_prec = if integer_exponent {
+  // A reciprocal is good to the whole mantissa.
+  let result_prec = if integer_exponent && b == -1.0 {
+    MACHINE_OVERFLOW_PRECISION
+  } else if integer_exponent {
     52.0 / std::f64::consts::LOG2_10
   } else {
     MACHINE_PRECISION_DIGITS - (b * a.ln()).abs().max(1.0).log10()
   };
-  let bits = nominal_bits(MACHINE_PRECISION_DIGITS.ceil() as usize);
+  // (An integer power shows more digits than those bits resolve.)
+  let bits = nominal_bits(MACHINE_PRECISION_DIGITS.ceil() as usize)
+    + if integer_exponent { 128 } else { 0 };
   let computed = with_astro_consts(|cc| {
     let base =
       crate::functions::math_ast::numerical::bigfloat_from_f64(a, bits);
@@ -2762,35 +2767,46 @@ pub(crate) fn n_eval_beyond_machine_range(expr: &Expr) -> Option<Expr> {
   }
 }
 
-/// A digit string cut to the digits a machine-precision computation past the
-/// machine range carries (128 bits): `10^400 + 1.5` is computed exactly but
-/// has only those.
+/// A digit string rounded to the limb grid of a machine-precision number past
+/// the machine range (see [`wl_fraction_digits`]): `10^400 + 1.5` is computed
+/// exactly but has only those digits.
 pub(crate) fn round_long_digits(digits: &str) -> String {
-  const SIGNIFICANT: usize = 40;
   let rm = astro_float::RoundingMode::ToEven;
-  let (mantissa, _) = split_compact_digits(digits).unwrap_or((digits, 0));
-  let significant = mantissa
-    .trim_start_matches(['-', '0', '.'])
-    .trim_end_matches(['0', '.']);
-  if significant.len() <= SIGNIFICANT + 1 {
-    return digits.to_string();
-  }
   with_astro_consts(|cc| {
     let value = astro_float::BigFloat::parse(
       digits,
       astro_float::Radix::Dec,
-      128,
+      256,
       rm,
       cc,
     );
-    // As many fraction digits as keep `SIGNIFICANT` in total.
-    let leading = bigfloat_log10_abs(&value)?.floor() as i64;
-    bigfloat_to_string(&value, Some(SIGNIFICANT as i64 - 1 - leading), rm, cc)
-      .ok()
+    let shown = wl_fraction_digits(&value, MACHINE_OVERFLOW_PRECISION);
+    bigfloat_to_string(&value, Some(shown), rm, cc).ok()
   })
   .ok()
   .flatten()
   .unwrap_or_else(|| digits.to_string())
+}
+
+/// The quotient of two machine numbers that is past the machine range.
+pub(crate) fn machine_quotient_overflow(a: f64, b: f64) -> Option<Expr> {
+  if !a.is_finite() || !b.is_finite() || !(a / b).is_infinite() || b == 0.0 {
+    return None;
+  }
+  let rm = astro_float::RoundingMode::ToEven;
+  let digits = with_astro_consts(|cc| {
+    // (A subnormal divisor is scaled up first: `from_f64` misreads it.)
+    let scale = 2f64.powi(100);
+    let big = |v: f64| astro_float::BigFloat::from_f64(v, 256);
+    let value = big(a)
+      .mul(&big(scale), 256, rm)
+      .div(&big(b * scale), 256, rm);
+    let shown = wl_fraction_digits(&value, MACHINE_OVERFLOW_PRECISION);
+    bigfloat_to_string(&value, Some(shown), rm, cc).ok()
+  })
+  .ok()
+  .flatten()?;
+  Some(Expr::BigFloat(digits, MACHINE_OVERFLOW_PRECISION))
 }
 
 /// Whether `expr` is a number, real or complex, all of whose parts are

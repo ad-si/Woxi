@@ -1079,6 +1079,7 @@ pub fn indefinite_sum(f: &Expr, var: &str) -> Option<Expr> {
         .or_else(|| range.sinusoidal_antidifference(f))
         .or_else(|| range.rational_antidifference(f))
         .or_else(|| range.factorial_antidifference(f))
+        .or_else(|| range.polygamma_antidifference(f))
     };
     let sum = whole(&f).or_else(|| {
       let expanded = by("Expand", f.clone())?;
@@ -1213,6 +1214,97 @@ impl Range<'_> {
     let algebraic = eval(&plus(terms))?;
     psi.push(algebraic);
     eval(&plus(psi))
+  }
+
+  /// `Σ p(k) ψ^(m)(k)` for a polynomial `p`, by parts: with
+  /// `S(k) = p(1) + ... + p(k-1)` it is
+  /// `S(k) ψ^(m)(k) - (-1)^m m! Σ S(k+1)/k^(m+1)`. `HarmonicNumber[k]` goes
+  /// the same way.
+  fn polygamma_antidifference(&self, f: &Expr) -> Option<Expr> {
+    let var = self.var;
+    let k = || id_expr(var);
+    let is_index = |e: &Expr| matches!(e, Expr::Identifier(v) if v == var);
+    let mut order = None;
+    let mut weight = Vec::new();
+    for factor in collect_multiplicative_factors(f) {
+      match &factor {
+        Expr::FunctionCall { name, args }
+          if name == "PolyGamma" && order.is_none() =>
+        {
+          order = match &args[..] {
+            [Expr::Integer(m @ 0..=20), at] if is_index(at) => Some(*m),
+            _ => return None,
+          };
+        }
+        Expr::FunctionCall { name, args }
+          if name == "HarmonicNumber"
+            && order.is_none()
+            && args.len() == 1
+            && is_index(&args[0]) =>
+        {
+          order = Some(-1);
+        }
+        _ => weight.push(factor),
+      }
+    }
+    let order = order?;
+    let weight = eval(&times(weight))?;
+    if contains_inexact_real(&weight) {
+      return None;
+    }
+    if order < 0 {
+      // Σ H(k) = k H(k) - k
+      return is_constant_wrt(&weight, var).then(|| {
+        let value = times2(k(), call1("HarmonicNumber", k()));
+        eval(&plus2(
+          neg(times2(weight.clone(), k())),
+          times2(weight.clone(), value),
+        ))
+      })?;
+    }
+    let antidifference = self.polynomial_antidifference(&weight)?;
+    // S has S(1) = 0.
+    let start =
+      eval(&substitute_index_variable(&antidifference, var, &int(1)))?;
+    let shifted =
+      substitute_index_variable(&antidifference, var, &plus2(k(), int(1)));
+    let next = polynomial(&by("Expand", minus2(shifted, start.clone()))?, var)?;
+    let factorial: i128 = (1..=order).product();
+    let scale = if order % 2 == 0 {
+      -factorial
+    } else {
+      factorial
+    };
+    let psi = |m: i128| call("PolyGamma", vec![int(m), k()]);
+    let mut powers = Vec::new();
+    let mut terms = Vec::new();
+    for (i, c) in next.iter().enumerate() {
+      if is_int(c, 0) {
+        continue;
+      }
+      let exponent = i as i128 - order - 1;
+      if exponent >= 0 {
+        powers.push(times2(c.clone(), pow(k(), int(exponent))));
+      } else {
+        // Σ 1/k^r = (-1)^(r-1)/(r-1)! ψ^(r-1)(k)
+        let r = -exponent;
+        let denominator: i128 = (1..r).product();
+        let sign = if r % 2 == 1 { 1 } else { -1 };
+        terms.push(times(vec![
+          ratio(scale * sign, denominator),
+          c.clone(),
+          psi(r - 1),
+        ]));
+      }
+    }
+    if !powers.is_empty() {
+      let sum = self.polynomial_antidifference(&eval(&plus(powers))?)?;
+      terms.push(by("Factor", eval(&times2(int(scale), sum))?)?);
+    }
+    // The constant of S stands on its own.
+    terms.push(times2(neg(start), psi(order)));
+    terms.push(times2(antidifference, psi(order)));
+    eval(&plus(terms))
   }
 
   fn factorial_antidifference(&self, f: &Expr) -> Option<Expr> {
