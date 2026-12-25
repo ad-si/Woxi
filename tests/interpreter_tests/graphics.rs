@@ -74907,6 +74907,67 @@ mod manipulate {
     woxi::interpret("cacheBase = 10").unwrap();
     assert_eq!(eval_dep(), "11");
   }
+
+  /// The state a Manipulate body leaves behind is installed again for the
+  /// next frame. A simulation changes that state on every frame, so its
+  /// text is new each time; it must not be parsed back, since the value it
+  /// was written from is known. The values still have to survive the round
+  /// trip exactly.
+  #[test]
+  fn manipulate_state_read_back_is_not_parsed_again() {
+    clear_state();
+    let names = ["simDots".to_string(), "simPic".to_string()];
+    let mut state = vec![
+      (names[0].clone(), "{{0.1, 1/3}}".to_string()),
+      (names[1].clone(), "0".to_string()),
+    ];
+    let mut parses = None;
+    for _ in 0..10 {
+      state = woxi::with_scoped_globals(&state, || {
+        woxi::interpret(
+          "AppendTo[simDots, simDots[[-1]] + {0.1, 1/7}]; \
+           simPic = {Red, Style[\"a \\\"q\\\"\", FontSize -> 12], x^2 - y, \
+             Map[Disk, simDots]};",
+        )
+        .unwrap();
+        woxi::functions::graphics::read_manipulate_state(&names)
+      });
+      // The first frame parses the initial sources; later ones only
+      // install what the frame before them left.
+      let count = woxi::binding_source_parse_count();
+      assert_eq!(*parses.get_or_insert(count), count);
+    }
+    let check = woxi::with_scoped_globals(&state, || {
+      woxi::interpret(
+        "{Length[simDots], simDots[[-1, 2]], simPic[[2]], simPic[[3]], \
+          simPic[[4, -1, 1]] === simDots[[-1]], \
+          simDots[[-1, 1]] == Fold[Plus, 0.1, Table[0.1, {10}]]}",
+      )
+      .unwrap()
+    });
+    assert_eq!(check, "{11, 37/21, a \"q\", x^2 - y, True, True}");
+  }
+
+  /// A `Text` primitive that is only a hyphen is drawn as a minus sign, as
+  /// wide as the `+` it is usually paired with; a hyphen inside a longer
+  /// label keeps its shape.
+  #[test]
+  fn lone_hyphen_label_is_drawn_as_a_minus_sign() {
+    clear_state();
+    let svg = |label: &str| {
+      woxi::interpret(&format!(
+        "ExportString[Graphics[{{Circle[], Text[{label}, {{0, 0}}]}}], \
+         \"SVG\"]"
+      ))
+      .unwrap()
+    };
+    for label in ["\"-\"", "Style[\"-\", 24]", "Style[\"-\", Bold, Blue]"] {
+      let out = svg(label);
+      assert!(out.contains(">\u{2212}</text>"), "{label}: {out}");
+    }
+    assert!(svg("\"x-axis\"").contains(">x-axis</text>"));
+    assert!(svg("\"+\"").contains(">+</text>"));
+  }
 }
 
 // ----- Callout tests -----
