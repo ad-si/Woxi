@@ -885,6 +885,18 @@ mod graph_plot_labeled_edges {
     assert!((large - 0.3).abs() < 0.05, "0.3: {large}");
   }
 
+  /// Regression: `MultiedgeStyle -> Automatic` (the default) spread a
+  /// pair of parallel edges only half as far as Wolfram, whose curves each
+  /// bulge out by about 0.075 of the edge length, like
+  /// `MultiedgeStyle -> 0.15`.
+  #[test]
+  fn automatic_multiedge_style_spreads_like_0_15() {
+    let default = parallel_label_gap("Automatic");
+    let explicit = parallel_label_gap("0.15");
+    assert!((default - explicit).abs() < 1e-6, "{default} vs {explicit}");
+    assert!((default - 0.15).abs() < 0.03, "Automatic: {default}");
+  }
+
   /// The number of edge curves drawn for a graph with two self-loops and
   /// two ordinary edges, under a `SelfLoopStyle` setting.
   fn drawn_edges(self_loop_style: &str) -> String {

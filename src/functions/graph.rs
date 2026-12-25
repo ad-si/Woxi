@@ -1534,15 +1534,19 @@ fn graph_render(
       // Parallel edges fan out by a fraction of their length: under
       // `MultiedgeStyle -> d` each curve bulges out by about `d` times the
       // length from its neighbor, so the control points sit `2 d` apart.
-      // Without an explicit spread, a large bundle of parallel edges (a
-      // multigraph from an integer adjacency matrix) is squeezed so its
-      // outermost curves stay within a lens around the straight edge
-      // instead of fanning out without bound.
+      // Without an explicit spread the edges fan out like
+      // `MultiedgeStyle -> 0.15` (a pair of antiparallel or repeated edges
+      // forms a lens whose curves each bulge out by about 0.075 of the
+      // length, as measured on Wolfram's rendering), and a large bundle of
+      // parallel edges (a multigraph from an integer adjacency matrix) is
+      // squeezed so its outermost curves stay within a lens around the
+      // straight edge instead of fanning out without bound.
       let spacing = multiedge_spread.map_or_else(
         || {
           let max_outer = clen * 0.3;
           let outer = (total as f64 - 1.0) / 2.0;
-          (clen * 0.15).min(max_outer / outer.max(1.0))
+          (2.0 * DEFAULT_MULTIEDGE_SPREAD * clen)
+            .min(max_outer / outer.max(1.0))
         },
         |d| 2.0 * d * clen,
       );
@@ -2231,6 +2235,11 @@ fn graph_render(
 /// The blank margin around a layout stretched to an `AspectRatio`, as a
 /// fraction of the layout's width.
 const LAYOUT_WINDOW_MARGIN: f64 = 0.04;
+
+/// The `MultiedgeStyle -> d` spread that `MultiedgeStyle -> Automatic`
+/// draws parallel edges with: each curve of a pair bulges out by about
+/// `d / 2` of the edge's length.
+const DEFAULT_MULTIEDGE_SPREAD: f64 = 0.15;
 
 /// The gap, in points, between a vertex label and the picture's edge.
 const LABEL_PADDING_PT: f64 = 6.0;
