@@ -7957,3 +7957,60 @@ mod translucent_surface_seams {
     );
   }
 }
+
+mod interaction_wrappers {
+  use super::*;
+
+  /// `Tooltip[g, label]` in a 3D scene draws `g` alone and marks its dots
+  /// with the label, so a live widget can show it while the pointer is
+  /// over them, as for a tooltip in 2D graphics.
+  #[test]
+  fn tooltip_marks_its_points_with_the_label() {
+    let s = svg(
+      "Graphics3D[{Point[{1, 1, 1}], Tooltip[Point[{0, 0, 0}], \"origin\"], \
+       Tooltip[{Red, Point[{{1, 0, 0}, {0, 1, 0}}]}, \"pair\"]}]",
+    );
+    // The labels "origin" and "pair", hex-encoded.
+    let origin = "<g id=\"woxi-tip-6f726967696e\">";
+    let pair = "<g id=\"woxi-tip-70616972\">";
+    assert_eq!(s.matches(origin).count(), 1, "{s}");
+    assert_eq!(s.matches(pair).count(), 2, "one group per dot: {s}");
+    assert_eq!(s.matches("<circle").count(), 4, "{s}");
+    // Each group holds just its dot.
+    let at = s.find(origin).unwrap() + origin.len();
+    let inside = s[at..].trim_start();
+    assert!(inside.starts_with("<circle"), "{inside}");
+    assert!(
+      inside
+        .split_once("/>")
+        .unwrap()
+        .1
+        .trim_start()
+        .starts_with("</g>")
+    );
+    // The untipped dot gets no group.
+    assert_eq!(s.matches("<g id=\"woxi-tip-").count(), 3, "{s}");
+  }
+
+  /// The label of a `Tooltip` is not drawn into the scene, even when it is
+  /// itself a graphics primitive.
+  #[test]
+  fn tooltip_label_is_not_drawn() {
+    let s = svg("Graphics3D[{Tooltip[Point[{0, 0, 0}], Sphere[]]}]");
+    assert_eq!(polygon_count(&s), 0, "{s}");
+    assert_eq!(s.matches("<circle").count(), 1, "{s}");
+  }
+
+  /// `Mouseover[g, hover]` and `StatusArea[g, text]` draw `g` only: the
+  /// hover appearance replaces it only while the pointer is over it.
+  #[test]
+  fn mouseover_draws_its_first_argument_only() {
+    let s = svg(
+      "Graphics3D[{Mouseover[Point[{0, 0, 0}], Cuboid[]], \
+       StatusArea[Point[{1, 1, 1}], Sphere[]]}]",
+    );
+    assert_eq!(polygon_count(&s), 0, "{s}");
+    assert_eq!(s.matches("<circle").count(), 2, "{s}");
+    assert!(!s.contains("woxi-tip-"), "{s}");
+  }
+}
