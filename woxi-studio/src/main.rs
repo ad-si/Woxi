@@ -41061,8 +41061,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`a$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       let svg = plain_text_svg(text);
       let prepared =
         woxi::functions::image_ast::prepare_svg_text(&svg, &fontdb);
-      let opts =
-        woxi::functions::image_ast::svg_render_options(fontdb.clone());
+      let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
       let tree = svg2pdf::usvg::Tree::from_str(&prepared, &opts).unwrap();
       let right = tree
         .root()
