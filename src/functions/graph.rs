@@ -996,23 +996,22 @@ fn graph_render(
             let (rules, rest) = split_style_rules(replacement);
             if !rules.is_empty() && rest.is_empty() {
               coordinate_rules = Some(vertex_rule_points(&vertices, &rules));
-            } else {
-              let pts: Option<Vec<(f64, f64)>> =
-                items.iter().map(expr_to_point).collect();
-              if let Some(pts) = pts
-                && pts.len() == n
-              {
-                explicit_coordinates = Some(pts);
-              }
+            } else if let Some(pts) = points_in_vertex_order(items, n) {
+              explicit_coordinates = Some(pts);
             }
           }
         }
         // `GraphPlot`'s legacy spelling: `{vertex -> {x, y}, …}`, in any
-        // order. It only applies when every vertex is placed.
+        // order, or `{{x, y}, …}` in vertex order. It only applies when
+        // every vertex is placed.
         "VertexCoordinateRules" => {
           let (rules, _) = split_style_rules(replacement);
-          let pts: Option<Vec<(f64, f64)>> =
-            vertex_rule_points(&vertices, &rules).into_iter().collect();
+          let pts: Option<Vec<(f64, f64)>> = match replacement {
+            Expr::List(items) if rules.is_empty() => {
+              points_in_vertex_order(items, n)
+            }
+            _ => vertex_rule_points(&vertices, &rules).into_iter().collect(),
+          };
           if pts.is_some() {
             explicit_coordinates = pts;
           }
@@ -8360,6 +8359,15 @@ fn rule_directives(style: &Expr) -> Vec<Expr> {
   }
 }
 
+/// The coordinates `{{x, y}, …}` lists for the `n` vertices of a graph, one
+/// pair per vertex in order, or `None` when `items` is not such a list.
+fn points_in_vertex_order(items: &[Expr], n: usize) -> Option<Vec<(f64, f64)>> {
+  if items.len() != n {
+    return None;
+  }
+  items.iter().map(expr_to_point).collect()
+}
+
 /// Split a `VertexStyle` / `EdgeStyle` value into its per-part rules and
 /// the directives that apply to every part.
 ///
@@ -10203,8 +10211,9 @@ fn weighted_adjacency_graph_core(
 /// AdjacencyGraph[matrix, opts...] / AdjacencyGraph[vertices, matrix, opts...]
 /// — graph from an adjacency matrix, where a positive integer entry `k`
 /// gives `k` parallel edges. Symmetric matrices give undirected
-/// edges (upper triangle, row-major); anything else gives directed edges in
-/// row-major order. Trailing `option -> value` rules are carried over to
+/// edges (upper triangle, row-major); anything else, or any matrix under
+/// `DirectedEdges -> True`, gives directed edges in row-major order. The
+/// matrix may be a `SparseArray`. Trailing `option -> value` rules are carried over to
 /// the resulting `Graph`.
 pub fn adjacency_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("AdjacencyGraph", args);
@@ -10216,12 +10225,19 @@ pub fn adjacency_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated(args));
   }
   let (vertices, matrix) = match data {
-    [Expr::List(m)] => (None, m),
-    [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m),
+    [m] => (None, m),
+    [Expr::List(v), m] => (Some(v.clone()), m),
     _ => return Ok(unevaluated(args)),
   };
-  let Some(graph) = adjacency_matrix_to_graph(vertices.as_deref(), matrix)
-  else {
+  let dense = crate::functions::list_helpers_ast::densify_sparse_array(matrix);
+  let Expr::List(matrix) = dense.as_ref().unwrap_or(matrix) else {
+    return Ok(unevaluated(args));
+  };
+  let Some(graph) = adjacency_matrix_to_graph(
+    vertices.as_deref(),
+    matrix,
+    directed_edges_requested(options),
+  ) else {
     return Ok(unevaluated(args));
   };
   if options.is_empty() {
@@ -10242,14 +10258,73 @@ pub fn adjacency_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   })
 }
 
+/// The value the options give `key`, if any. Given twice, the first setting
+/// wins, as for any option.
+fn option_setting<'a>(options: &'a [Expr], key: &str) -> Option<&'a Expr> {
+  options.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == key) => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  })
+}
+
+/// Whether the options ask for `DirectedEdges -> True`.
+fn directed_edges_requested(options: &[Expr]) -> bool {
+  matches!(option_setting(options, "DirectedEdges"),
+    Some(Expr::Identifier(b)) if b == "True")
+}
+
+/// The graph the `GraphPlot` family draws for a bare adjacency matrix. Its
+/// self-loops are left out unless `SelfLoopStyle` asks for them: by default
+/// they only show in a graph given by its edges.
+pub fn plotted_matrix_graph(rows: &[Expr], options: &[Expr]) -> Option<Expr> {
+  let mut graph =
+    adjacency_matrix_to_graph(None, rows, directed_edges_requested(options))?;
+  let hide_loops = match option_setting(options, "SelfLoopStyle") {
+    None => true,
+    Some(Expr::Identifier(s)) => s == "Automatic" || s == "None",
+    Some(_) => false,
+  };
+  if hide_loops
+    && let Expr::FunctionCall { args, .. } = &mut graph
+    && let Expr::List(edges) = &args[1]
+  {
+    let kept: Vec<Expr> = edges
+      .iter()
+      .filter(|e| {
+        !matches!(e, Expr::FunctionCall { args: ends, .. }
+        if ends.len() == 2
+          && crate::evaluator::pattern_matching::expr_equal(
+            &ends[0], &ends[1],
+          ))
+      })
+      .cloned()
+      .collect();
+    args[1] = Expr::List(kept.into());
+  }
+  Some(graph)
+}
+
 /// Shared conversion from a square adjacency matrix (list of rows) into a
 /// `Graph[{vertices}, {edges}]` expression. Returns `None` when `matrix`
 /// isn't a square list of lists, or `vertices` (when given) doesn't match
-/// its dimension. Used by `AdjacencyGraph` and by `GraphPlot[m]`, which
-/// accepts a bare adjacency matrix directly.
+/// its dimension. Used by `AdjacencyGraph` and by `GraphPlot[m]` (through
+/// [`plotted_matrix_graph`]), which accepts a bare adjacency matrix directly. A symmetric matrix is an
+/// undirected graph unless `force_directed` (`DirectedEdges -> True`) reads
+/// each entry as an edge of its own; a nonzero diagonal entry is a self-loop
+/// either way.
 pub fn adjacency_matrix_to_graph(
   vertices: Option<&[Expr]>,
   matrix: &[Expr],
+  force_directed: bool,
 ) -> Option<Expr> {
   let n = matrix.len();
   let rows: Option<Vec<&[Expr]>> = matrix
@@ -10268,16 +10343,14 @@ pub fn adjacency_matrix_to_graph(
   let is_edge = |e: &Expr| {
     crate::functions::math_ast::try_eval_to_f64(e).is_some_and(|v| v != 0.0)
   };
-  let symmetric = (0..n)
-    .all(|i| (0..n).all(|j| is_edge(&rows[i][j]) == is_edge(&rows[j][i])));
+  let undirected = !force_directed
+    && (0..n)
+      .all(|i| (0..n).all(|j| is_edge(&rows[i][j]) == is_edge(&rows[j][i])));
 
   let mut edges: Vec<Expr> = Vec::new();
   for i in 0..n {
-    let j_start = if symmetric { i } else { 0 };
+    let j_start = if undirected { i } else { 0 };
     for j in j_start..n {
-      if symmetric && i == j {
-        continue;
-      }
       if is_edge(&rows[i][j]) {
         // A positive integer entry `k` joins the two vertices by `k`
         // parallel edges, making the graph a multigraph.
@@ -10286,7 +10359,7 @@ pub fn adjacency_matrix_to_graph(
           _ => 1,
         };
         let edge = call(
-          edge_head(!symmetric),
+          edge_head(!undirected),
           vec![verts[i].clone(), verts[j].clone()],
         );
         edges.extend(std::iter::repeat_n(edge, multiplicity));
@@ -15224,7 +15297,7 @@ pub(crate) fn graph_coordinates(
       if !rows.is_empty()
         && rows.iter().all(|r| matches!(r, Expr::List(_))) =>
     {
-      adjacency_matrix_to_graph(None, rows)
+      plotted_matrix_graph(rows, &[])
     }
     _ => None,
   };

@@ -1512,7 +1512,7 @@ pub fn dispatch_complex_and_special(
     "TemplateBox" if args.len() >= 2 => {
       return Some(Ok(unevaluated(name, args)));
     }
-    "InterpretationBox" if args.len() == 2 => {
+    "InterpretationBox" if args.len() >= 2 => {
       return Some(Ok(unevaluated(name, args)));
     }
     // FormBox[content, form] — inert box wrapper tagging the
@@ -5242,6 +5242,20 @@ fn tooltip_box(content: Expr, label: &Expr) -> Expr {
   call("TagBox", vec![tooltip, annotation])
 }
 
+/// The `InterpretationBox[boxes, meaning, opts…]` that `Interpretation[content,
+/// meaning, opts…]` boxes as, with `make_boxes` typesetting the content.
+fn interpretation_box(args: &[Expr], make_boxes: fn(&Expr) -> Expr) -> Expr {
+  // Local variables may precede the content.
+  let locals = usize::from(
+    matches!(args[0], Expr::List(_))
+      && args.len() >= 3
+      && !matches!(args[2], Expr::Rule { .. } | Expr::RuleDelayed { .. }),
+  );
+  let mut boxed = args[locals..].to_vec();
+  boxed[0] = make_boxes(&boxed[0]);
+  call("InterpretationBox", boxed)
+}
+
 /// The StandardForm boxes of `expr` itself without a user's definitions.
 fn default_box_form(expr: &Expr) -> Expr {
   // A number format around a `Style` typesets as the style around the
@@ -6209,6 +6223,14 @@ fn default_box_form(expr: &Expr) -> Expr {
       if name == "Tooltip" && args.len() == 2 =>
     {
       tooltip_box(expr_to_box_form(&args[0]), &args[1])
+    }
+    // `Interpretation[content, meaning]` draws `content` and reads back as
+    // `meaning`: `ToBoxes[Interpretation[x, 5]]` is
+    // `InterpretationBox["x", 5]`.
+    Expr::FunctionCall { args, .. }
+      if crate::functions::graphics::interpretation_content(expr).is_some() =>
+    {
+      interpretation_box(args, expr_to_box_form)
     }
     // `Invisible[expr]` keeps the room `expr` takes but draws nothing: its
     // box is the content's, with `ShowContents -> False`.
@@ -10100,6 +10122,15 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
         tf(&args[0])
       };
       call("TagBox", vec![inner, id_expr("HoldForm")])
+    }
+    "Interpretation"
+      if crate::functions::graphics::interpretation_content(&call(
+        name,
+        args.to_vec(),
+      ))
+      .is_some() =>
+    {
+      interpretation_box(args, tf)
     }
     // Wrappers that only hold or re-label their content: typeset what is
     // inside them.

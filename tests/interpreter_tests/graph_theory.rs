@@ -749,6 +749,39 @@ mod adjacency_graph_from_matrix {
     }
   }
 
+  /// Regression: `AdjacencyGraph` left a `SparseArray` unevaluated, dropped
+  /// the self-loops of a symmetric matrix, and ignored `DirectedEdges`.
+  #[test]
+  fn adjacency_graph_sparse_loops_and_direction() {
+    for (graph, edges) in [
+      (
+        "SparseArray[{{1, 2} -> 1, {2, 3} -> 1}, {3, 3}]",
+        "{{DirectedEdge, DirectedEdge}, {{1, 2}, {2, 3}}}",
+      ),
+      (
+        "{a, b}, SparseArray[{{0, 1}, {1, 0}}]",
+        "{{UndirectedEdge}, {{a, b}}}",
+      ),
+      (
+        "{{1, 1}, {1, 0}}",
+        "{{UndirectedEdge, UndirectedEdge}, {{1, 1}, {1, 2}}}",
+      ),
+      (
+        "{{0, 1}, {1, 0}}, DirectedEdges -> True",
+        "{{DirectedEdge, DirectedEdge}, {{1, 2}, {2, 1}}}",
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!(
+          "e = EdgeList[AdjacencyGraph[{graph}]]; {{Head /@ e, List @@@ e}}"
+        ))
+        .unwrap(),
+        edges,
+        "{graph}"
+      );
+    }
+  }
+
   #[test]
   fn directed_asymmetric() {
     assert_eq!(
@@ -1189,6 +1222,87 @@ mod graph_plot_from_matrix {
       .unwrap(),
       "Graphics"
     );
+  }
+
+  /// Regression: a `SparseArray` adjacency matrix was handed to `Graph` as
+  /// an edge list, so the plot stayed an unevaluated `Graph[SparseArray[…]]`.
+  #[test]
+  fn sparse_matrix_plots_like_the_dense_one() {
+    for head in ["GraphPlot", "LayeredGraphPlot", "TreePlot"] {
+      assert_eq!(
+        interpret(&format!(
+          "m = {{{{0, 1, 0}}, {{0, 0, 1}}, {{0, 0, 0}}}}; \
+           p = {head}[SparseArray[m]]; \
+           {{Head[p], ExportString[p, \"SVG\"] === ExportString[{head}[m], \"SVG\"]}}"
+        ))
+        .unwrap(),
+        "{Graphics, True}",
+        "{head}"
+      );
+    }
+  }
+
+  /// The edges `GraphPlot[matrix, opts]` draws, as `{from, to}` pairs.
+  fn drawn_edges(matrix: &str, opts: &str) -> String {
+    interpret(&format!(
+      "r = {{}}; GraphPlot[{matrix}{opts}, \
+       EdgeRenderingFunction -> ((AppendTo[r, #2]; Line[#1]) &)]; r"
+    ))
+    .unwrap()
+  }
+
+  /// Regression: a symmetric matrix drew one arrow per pair of vertices
+  /// under `DirectedEdges -> True`, though it holds an edge each way.
+  #[test]
+  fn symmetric_matrix_drawn_directed_has_both_edges() {
+    let m = "{{0, 1, 0}, {1, 0, 1}, {0, 1, 0}}";
+    assert_eq!(drawn_edges(m, ""), "{{1, 2}, {2, 3}}");
+    assert_eq!(
+      drawn_edges(m, ", DirectedEdges -> True"),
+      "{{1, 2}, {2, 1}, {2, 3}, {3, 2}}"
+    );
+  }
+
+  /// The self-loops of an adjacency matrix only show when `SelfLoopStyle`
+  /// asks for them.
+  #[test]
+  fn matrix_self_loops_are_hidden_by_default() {
+    for (m, plain, with_loops) in [
+      ("{{1, 1}, {0, 0}}", "{{1, 2}}", "{{1, 1}, {1, 2}}"),
+      ("{{1, 1}, {1, 0}}", "{{1, 2}}", "{{1, 1}, {1, 2}}"),
+    ] {
+      assert_eq!(drawn_edges(m, ""), plain);
+      assert_eq!(drawn_edges(m, ", SelfLoopStyle -> Automatic"), plain);
+      assert_eq!(drawn_edges(m, ", SelfLoopStyle -> None"), plain);
+      assert_eq!(drawn_edges(m, ", SelfLoopStyle -> All"), with_loops);
+    }
+  }
+
+  /// Regression: `VertexCoordinateRules` given as a plain list of points, in
+  /// vertex order, was ignored in favor of a computed layout.
+  #[test]
+  fn vertex_coordinate_rules_as_a_list_of_points() {
+    let drawn_at = |rules: &str| {
+      interpret(&format!(
+        "r = {{}}; GraphPlot[{{{{0, 1, 0}}, {{0, 0, 1}}, {{0, 0, 0}}}}, \
+         VertexCoordinateRules -> {rules}, \
+         VertexRenderingFunction -> ((AppendTo[r, Round[2 #1]]; Point[#1]) &)]; r"
+      ))
+      .unwrap()
+    };
+    let placed = "{{6, 0}, {-3, 5}, {-3, -5}}";
+    assert_eq!(
+      drawn_at("Table[3 {Cos[t], Sin[t]}, {t, 0, 4 Pi/3, 2 Pi/3}]"),
+      placed
+    );
+    assert_eq!(
+      drawn_at(
+        "Table[k -> 3 {Cos[2 Pi (k - 1)/3], Sin[2 Pi (k - 1)/3]}, {k, 3}]"
+      ),
+      placed
+    );
+    // A list that does not place every vertex leaves the layout alone.
+    assert_ne!(drawn_at("{{3, 0}, {-3, 5}}"), placed);
   }
 
   /// A positive integer entry `k` of the matrix joins its two vertices by

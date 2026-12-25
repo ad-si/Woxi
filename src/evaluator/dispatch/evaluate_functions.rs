@@ -6766,6 +6766,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     {
       args[0] = g;
     }
+    // A sparse adjacency matrix plots as the dense one it stands for.
+    if let Some(dense) =
+      crate::functions::list_helpers_ast::densify_sparse_array(&args[0])
+    {
+      args[0] = dense;
+    }
     let args = &args[..];
     // `GraphPlot[{{u -> v, label}, …}]` attaches a label to each edge: the
     // pairs split into the plain edges and their `u -> v -> label` rules.
@@ -6962,7 +6968,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           if !rows.is_empty()
             && rows.iter().all(|r| matches!(r, Expr::List(_))) =>
         {
-          crate::functions::graph::adjacency_matrix_to_graph(None, rows)
+          crate::functions::graph::plotted_matrix_graph(rows, &forwarded[1..])
         }
         _ => None,
       };

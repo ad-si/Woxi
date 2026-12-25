@@ -302,6 +302,13 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- `GraphPlot`, `LayeredGraphPlot`, `TreePlot` and `AdjacencyGraph` take a
+    `SparseArray` adjacency matrix and read a symmetric matrix as an edge
+    each way under `DirectedEdges -> True`. `VertexCoordinateRules` may list
+    the points in vertex order, and `AdjacencyGraph` keeps the self-loops of
+    a symmetric matrix.
+- `Interpretation[content, meaning]` displays as its content and boxes as an
+    `InterpretationBox`.
 
 # 2026-12-07 - 0.5.0
 
