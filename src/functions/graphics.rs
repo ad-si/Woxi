@@ -51912,29 +51912,42 @@ pub fn with_click_pane_marker(svg: String, pane: &Expr) -> String {
   // Without an explicit range, a click reports the coordinates of the
   // graphic under it. A graphic whose `ImageSize` has another shape than
   // its `PlotRange` is drawn letterboxed with its range widened to fill the
-  // picture, so map the whole picture through the drawing area the graphic
-  // recorded (see `with_plot_frame_markers`) rather than its bare range.
+  // picture, and a framed plot leaves a margin around its range, so map the
+  // whole picture through the drawing area the graphic recorded (see
+  // `with_plot_frame_markers` and `plot_frame_attr`) rather than its bare
+  // range.
   if args.len() == 2
     && let Some((left, top, w, h, (bx0, by0, bx1, by1))) =
-      outer_plot_frame(&svg[..close])
+      outer_plot_frame(&svg[..close]).or_else(|| {
+        let ((x0, x1), (y0, y1), (left, top, w, h)) =
+          parse_plot_frame_attr(&svg)?;
+        Some((left, top, w, h, (x0, y0, x1, y1)))
+      })
     && w > 0.0
     && h > 0.0
   {
-    // Only an axis the graphic widened is remapped; the other keeps its
-    // range over the whole picture.
-    let widened = |lo: f64, hi: f64, a: f64, b: f64| {
-      let tol = 1e-9 * (hi - lo).abs().max(1.0);
-      (a - lo).abs() > tol || (b - hi).abs() > tol
-    };
-    if widened(x_min, x_max, bx0, bx1) {
+    // An unframed graphic showing its range as given leaves a pixel or so
+    // of drawing slack at the picture's edges; such an axis keeps its range
+    // over the whole picture.
+    let units_per_pixel = parse_svg_numeric_attr(&svg, "width")
+      .filter(|width| *width > 0.0)
+      .map_or(1.0, |width| vb_w / width);
+    let spans_picture =
+      |given: (f64, f64), drawn: (f64, f64), margins: (f64, f64)| {
+        let tol = 1e-9 * (given.1 - given.0).abs().max(1.0);
+        (drawn.0 - given.0).abs() <= tol
+          && (drawn.1 - given.1).abs() <= tol
+          && margins.0.max(margins.1) <= 1.5 * units_per_pixel
+      };
+    let x_margins = (left - vb_x, vb_x + vb_w - left - w);
+    if !spans_picture((x_min, x_max), (bx0, bx1), x_margins) {
       let sx = (bx1 - bx0) / w;
-      x_min = bx0 - (left - vb_x) * sx;
-      x_max = bx1 + (vb_x + vb_w - left - w) * sx;
+      (x_min, x_max) = (bx0 - x_margins.0 * sx, bx1 + x_margins.1 * sx);
     }
-    if widened(y_min, y_max, by0, by1) {
+    let y_margins = (vb_y + vb_h - top - h, top - vb_y);
+    if !spans_picture((y_min, y_max), (by0, by1), y_margins) {
       let sy = (by1 - by0) / h;
-      y_max = by1 + (top - vb_y) * sy;
-      y_min = by0 - (vb_y + vb_h - top - h) * sy;
+      (y_min, y_max) = (by0 - y_margins.0 * sy, by1 + y_margins.1 * sy);
     }
   }
   let handler = crate::syntax::expr_to_source_form(&args[args.len() - 1]);
@@ -52047,15 +52060,18 @@ pub(crate) fn plot_frame_marker_for_range(
   )
 }
 
-/// The first drawing area a plot-frame marker records in `svg` (see
-/// [`plot_frame_marker`]): its rectangle `(x, y, width, height)` in the
+/// The first drawing area a plot-frame marker (see [`plot_frame_marker`])
+/// or, without one, a [`plot_frame_attr`] records in `svg`: its rectangle `(x, y, width, height)` in the
 /// picture's coordinates and the graphics coordinates `((xmin, ymin),
 /// (xmax, ymax))` at its edges.
 #[allow(clippy::type_complexity)]
 fn first_plot_frame_of(
   svg: &str,
 ) -> Option<((f64, f64, f64, f64), ((f64, f64), (f64, f64)))> {
-  let start = svg.find(&format!("id=\"{PLOT_FRAME_ID_PREFIX}"))?;
+  let Some(start) = svg.find(&format!("id=\"{PLOT_FRAME_ID_PREFIX}")) else {
+    let ((x_min, x_max), (y_min, y_max), rect) = parse_plot_frame_attr(svg)?;
+    return Some((rect, ((x_min, y_min), (x_max, y_max))));
+  };
   let tag_end = start + svg[start..].find("/>")?;
   let tag = &svg[start..tag_end];
   let id = tag.strip_prefix("id=\"")?.split('"').next()?;
@@ -52120,15 +52136,8 @@ pub fn plot_frame_from_id(id: &str) -> Option<(f64, f64, f64, f64)> {
 fn first_plot_frame(
   svg: &str,
 ) -> Option<((f64, f64, f64, f64), (f64, f64, f64, f64))> {
-  let start = svg.find(&format!("id=\"{PLOT_FRAME_ID_PREFIX}"))? + 4;
-  let id_end = start + svg[start..].find('"')?;
-  let range = plot_frame_from_id(&svg[start..id_end])?;
-  let tag = &svg[id_end..id_end + svg[id_end..].find('>')?];
-  let attr = |key: &str| -> Option<f64> {
-    let at = tag.find(&format!(" {key}=\""))? + key.len() + 3;
-    tag[at..at + tag[at..].find('"')?].parse().ok()
-  };
-  let rect = (attr("x")?, attr("y")?, attr("width")?, attr("height")?);
+  let (rect, ((x_min, y_min), (x_max, y_max))) = first_plot_frame_of(svg)?;
+  let range = (x_min, y_min, x_max, y_max);
   // The marker is in viewBox units; report it in the picture's pixels.
   let dims = parse_svg_dimensions(svg)?;
   let vb: Vec<f64> = dims
@@ -66299,6 +66308,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     }
     let control_names: Vec<String> =
       args[1..].iter().filter_map(control_spec_variable).collect();
+    let whole_module_hoisted = !dynamic_module_state.is_empty();
     // A module whose body is itself `Dynamic[setup; picture]` re-runs the
     // setup on every refresh of that `Dynamic`: it is not run-once module
     // setup, so it is left unguarded.
@@ -66318,6 +66328,13 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       &mut module_initializations,
     ) {
       unwrapped = hoisted;
+    }
+    if whole_module_hoisted {
+      unwrapped = restart_module_locals(
+        unwrapped,
+        &visible_control_variables(&args[1..]),
+        &mut dynamic_module_state,
+      );
     }
     module_locals = dynamic_module_state
       .iter()
@@ -71126,6 +71143,13 @@ fn unwrap_dynamic_module_locals(
 /// a hoisted `DynamicModule` body last ran for (see [`guard_module_setup`]).
 const MODULE_SETUP_KEY: &str = "woxiModuleSetupKey$$";
 
+/// The statement giving a module local its initial value again. The
+/// parentheses keep an initializer that is itself a sequence
+/// (`pts = (SeedRandom[1]; RandomReal[1, 5])`) in one piece.
+fn local_assignment(name: &str, init: &str) -> String {
+  format!("{name} = ({init})")
+}
+
 /// Guard the setup statements of a hoisted `DynamicModule` body
 /// (`info = <|…|>; Column[{Dynamic[…]}]`, the module's locals already moved
 /// into the widget's hidden `state`).
@@ -71194,7 +71218,7 @@ fn guard_module_setup(
   let mut setup: Vec<String> = initialized
     .iter()
     .map(|(name, init)| {
-      format!("{name} = {}", crate::syntax::expr_to_source_form(init))
+      local_assignment(name, &crate::syntax::expr_to_source_form(init))
     })
     .collect();
   setup.extend(pre.iter().map(|e| crate::syntax::expr_to_source_form(e)));
@@ -71210,6 +71234,63 @@ fn guard_module_setup(
   guarded.extend(button_builds.into_iter().cloned());
   guarded.push(last.clone());
   Expr::CompoundExpr(guarded)
+}
+
+/// Start the locals of a hoisted `DynamicModule` (already moved into the
+/// widget's hidden `state`) over whenever a visible control their
+/// initializers read changes (`DynamicModule[{pts = f[n], …}, Dynamic[…]]`
+/// under a slider for `n`): the front end then re-evaluates the Manipulate
+/// body around the module, which creates a fresh one. Controls read only
+/// inside the module's `Dynamic` leave the locals alone. Nothing is added
+/// when no initializer reads a control, or when [`guard_module_setup`] or
+/// [`hoist_tail_dynamic_module`] already re-runs the initializers.
+fn restart_module_locals(
+  body: Expr,
+  control_names: &[String],
+  state: &mut Vec<(String, String)>,
+) -> Expr {
+  if state
+    .iter()
+    .any(|(n, _)| n == MODULE_SETUP_KEY || n == TAIL_MODULE_KEY)
+  {
+    return body;
+  }
+  let initializers: Vec<Expr> = state
+    .iter()
+    .filter_map(|(_, init)| crate::syntax::string_to_expr(init).ok())
+    .collect();
+  let key_vars: Vec<&str> = control_names
+    .iter()
+    .map(String::as_str)
+    .filter(|n| {
+      !state.iter().any(|(local, _)| local == n)
+        && initializers
+          .iter()
+          .any(|init| crate::syntax::mentions_symbol(init, n))
+    })
+    .collect();
+  if key_vars.is_empty() {
+    return body;
+  }
+  let key = format!("{{{}}}", key_vars.join(", "));
+  let assignments: Vec<String> = state
+    .iter()
+    .map(|(name, init)| local_assignment(name, init))
+    .collect();
+  let guard_code = format!(
+    "If[{MODULE_SETUP_KEY} =!= {key}, {MODULE_SETUP_KEY} = {key}; {}]",
+    assignments.join("; ")
+  );
+  let Ok(guard) = crate::syntax::string_to_expr(&guard_code) else {
+    return body;
+  };
+  state.push((MODULE_SETUP_KEY.to_string(), "Null".to_string()));
+  let mut statements = vec![guard];
+  match &body {
+    Expr::CompoundExpr(items) => statements.extend(items.iter().cloned()),
+    _ => statements.push(body),
+  }
+  Expr::CompoundExpr(statements)
 }
 
 /// Whether `stmt` is `var = Button[label, action, …]`.
@@ -71270,7 +71351,7 @@ fn hoist_tail_dynamic_module(
   let key = format!("{{{}}}", key_vars.join(", "));
   let assignments: Vec<String> = locals
     .iter()
-    .map(|(name, init)| format!("{name} = {init}"))
+    .map(|(name, init)| local_assignment(name, init))
     .collect();
   let guard_code = format!(
     "If[{TAIL_MODULE_KEY} =!= {key}, {TAIL_MODULE_KEY} = {key}; {}]",

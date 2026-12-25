@@ -46701,6 +46701,128 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(contour.contains(">2000</text>"), "{contour}");
     }
 
+    /// The numbers a plot's picture records about its drawing area: the
+    /// ranges `xmin xmax ymin ymax` and the rectangle `x y w h`.
+    fn recorded_plot_frame(svg: &str) -> Vec<f64> {
+      let attr = svg.split("data-plot-frame=\"").nth(1).expect(svg);
+      let attr = attr.split('"').next().unwrap();
+      attr.split(' ').map(|v| v.parse().unwrap()).collect()
+    }
+
+    /// The bounding box `(left, top, right, bottom)` of the filled `<path>`s
+    /// of `svg`, written with absolute `M` and `L` commands only.
+    fn filled_paths_bounds(svg: &str) -> (f64, f64, f64, f64) {
+      let mut bounds = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+      );
+      for path in svg.split("<path d=\"").skip(1) {
+        if !path.split("/>").next().unwrap().contains("fill=\"rgb(") {
+          continue;
+        }
+        let d = path.split('"').next().unwrap();
+        for point in d.split(['M', 'L', 'Z']).filter(|p| !p.is_empty()) {
+          let (x, y) = point.trim().split_once(' ').expect(d);
+          let (x, y): (f64, f64) = (x.parse().unwrap(), y.parse().unwrap());
+          bounds.0 = bounds.0.min(x);
+          bounds.1 = bounds.1.min(y);
+          bounds.2 = bounds.2.max(x);
+          bounds.3 = bounds.3.max(y);
+        }
+      }
+      bounds
+    }
+
+    /// Regression: the nearest-sample cells of scattered data stopped at the
+    /// samples' bounding box, and the plot was fitted to it, whatever the
+    /// `PlotRange`. They fill the requested range, wider or narrower than
+    /// the data.
+    #[test]
+    fn nearest_sample_list_plots_fill_the_plot_range() {
+      let data = "{{2, 3, 0}, {8, 2, 1}, {3, 8, 2}, {7, 7, 3}, {5, 5, 4}}";
+      for head in ["ListContourPlot", "ListDensityPlot"] {
+        for (range, expected) in [
+          ("{{0, 10}, {-1, 11}}", [0.0, 10.0, -1.0, 11.0]),
+          ("{{4, 6}, {4, 9}}", [4.0, 6.0, 4.0, 9.0]),
+          ("{{0, 10}, {-1, 11}, All}", [0.0, 10.0, -1.0, 11.0]),
+          ("{{0, 10}, Automatic}", [0.0, 10.0, 2.0, 8.0]),
+          ("All", [2.0, 8.0, 2.0, 8.0]),
+        ] {
+          let svg = export_svg(&format!(
+            "{head}[{data}, InterpolationOrder -> 0, PlotRange -> {range}]"
+          ));
+          let frame = recorded_plot_frame(&svg);
+          assert_eq!(frame[..4], expected, "{head} {range}");
+          let (left, top, right, bottom) = filled_paths_bounds(&svg);
+          let near = |a: f64, b: f64| (a - b).abs() < 0.2;
+          assert!(
+            near(left, frame[4])
+              && near(top, frame[5])
+              && near(right, frame[4] + frame[6])
+              && near(bottom, frame[5] + frame[7]),
+            "{head} {range}: {left} {top} {right} {bottom} in {frame:?}"
+          );
+        }
+      }
+    }
+
+    /// Regression: interpolated list plots ignored a spatial `PlotRange`
+    /// too. The data keeps its place in a wider window, with nothing drawn
+    /// around it, and is cut at the edges of a narrower one.
+    #[test]
+    fn interpolated_list_plots_show_the_plot_range() {
+      let data = "{{1, 2, 3}, {2, 4, 6}, {3, 6, 9}}";
+      for head in ["ListContourPlot", "ListDensityPlot"] {
+        let wide = export_svg(&format!(
+          "{head}[{data}, PlotRange -> {{{{0, 5}}, {{0, 5}}}}]"
+        ));
+        assert_eq!(recorded_plot_frame(&wide)[..4], [0.0, 5.0, 0.0, 5.0]);
+        assert!(!wide.contains("overflow=\"hidden\""), "{head}");
+        let narrow = export_svg(&format!(
+          "{head}[{data}, PlotRange -> {{{{1.5, 2}}, {{1, 3}}}}]"
+        ));
+        let frame = recorded_plot_frame(&narrow);
+        assert_eq!(frame[..4], [1.5, 2.0, 1.0, 3.0]);
+        assert!(
+          narrow.contains(&format!(
+            "<svg x=\"{:.3}\" y=\"{:.3}\" width=\"{:.3}\" height=\"{:.3}\"",
+            frame[4], frame[5], frame[6], frame[7]
+          )),
+          "{head}: the data is not cut at the window"
+        );
+      }
+      // The data's columns 1 … 3 lie at 1/5 … 3/5 of the wide window.
+      let wide = export_svg(&format!(
+        "ListDensityPlot[{data}, PlotRange -> {{{{0, 5}}, {{0, 5}}}}]"
+      ));
+      let frame = recorded_plot_frame(&wide);
+      let image = wide.split("<image ").nth(1).expect("a shaded image");
+      let attr = |name: &str| -> f64 {
+        let value = image.split(&format!("{name}=\"")).nth(1).unwrap();
+        value.split('"').next().unwrap().parse().unwrap()
+      };
+      assert!((attr("x") - (frame[4] + 0.2 * frame[6])).abs() < 1.0);
+      assert!((attr("width") - 0.4 * frame[6]).abs() < 1.0);
+      assert!((attr("y") - (frame[5] + 0.4 * frame[7])).abs() < 1.0);
+    }
+
+    /// The window is part of the plot, so `Show` keeps it.
+    #[test]
+    fn list_contour_plot_reports_its_plot_range() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "Options[ListContourPlot[{{2, 3, 0}, {8, 2, 1}, {3, 8, 2}, \
+           {7, 7, 3}}, InterpolationOrder -> 0, \
+           PlotRange -> {{0, 10}, {0, 10}}], PlotRange]"
+        )
+        .unwrap(),
+        "{PlotRange -> {{0., 10.}, {0., 10.}}}"
+      );
+    }
+
     /// Regression: the marching-squares case table used to swap the
     /// side cases (5/10) with the saddle cases (6/9), which interpolated
     /// along edges without a sign change and drew long spurious spikes

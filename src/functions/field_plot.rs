@@ -9371,6 +9371,7 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if nearest && triples {
     return Ok(crate::graphics_result(nearest_sample_density_svg(
       &parse_triple_points(rows),
+      args,
       &mut opts,
     )));
   }
@@ -9385,7 +9386,11 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  let mut area = field_plot_axes((x_min, x_max), (y_min, y_max), &mut opts);
+  let (window_x, window_y) =
+    list_plot_window(args, (x_min, x_max), (y_min, y_max))
+      .unwrap_or(((x_min, x_max), (y_min, y_max)));
+  let mut area = field_plot_axes(window_x, window_y, &mut opts);
+  let data_area = plot_area_of_data(&area, (x_min, x_max), (y_min, y_max));
 
   // Taken out of `area` so the geometry stays available for the overlays
   // appended once the plot's own content is drawn.
@@ -9393,6 +9398,8 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(pos) = svg.rfind("</svg>") {
     svg.truncate(pos);
   }
+
+  let clipped = open_window_clip(&mut svg, &area, &data_area);
 
   // The data's own node grid, which `Mesh -> All` / `Full` draws through.
   let data_dims = (grid.len(), grid[0].len());
@@ -9417,27 +9424,35 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &grid,
     v_min,
     v_max,
-    area.plot_x0,
-    area.plot_y0,
-    area.plot_w,
-    area.plot_h,
+    data_area.plot_x0,
+    data_area.plot_y0,
+    data_area.plot_w,
+    data_area.plot_h,
     opts.color_function.as_deref(),
     opts.cf_expr(),
   );
   match opts.data_mesh {
     Some(kind) if !triples => {
-      push_data_mesh(&mut svg, kind, data_dims, &area, &opts);
+      push_data_mesh(&mut svg, kind, data_dims, &data_area, &opts);
     }
     Some(DataMesh::All) => {
-      push_delaunay_mesh(&mut svg, &parse_triple_points(rows), &area, &opts);
+      push_delaunay_mesh(
+        &mut svg,
+        &parse_triple_points(rows),
+        &data_area,
+        &opts,
+      );
     }
     _ => push_list_sample_mesh(
       &mut svg,
       &grid,
       ((x_min, x_max), (y_min, y_max)),
-      &area,
+      &data_area,
       &opts,
     ),
+  }
+  if clipped {
+    svg.push_str("</svg>\n");
   }
   push_field_frame(&mut svg, &area, &opts);
   push_field_plot_overlays(&mut svg, &area, &opts);
@@ -9448,11 +9463,13 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// The SVG of `ListDensityPlot` for scattered `samples` with
 /// `InterpolationOrder -> 0`: every point of the data's bounding rectangle
-/// takes the value of its nearest sample, so the plot is the samples'
+/// (or of an explicit `PlotRange` among `args`) takes the value of its
+/// nearest sample, so the plot is the samples'
 /// Voronoi cells, each one flat in its sample's color. `Mesh -> All` draws
 /// the borders between the cells.
 fn nearest_sample_density_svg(
   samples: &[(f64, f64, f64)],
+  args: &[Expr],
   opts: &mut DensityContourOptions,
 ) -> String {
   let bounds = |f: fn(&(f64, f64, f64)) -> f64| {
@@ -9468,6 +9485,8 @@ fn nearest_sample_density_svg(
   if samples.is_empty() {
     return "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string();
   }
+  let (x_range, y_range) =
+    list_plot_window(args, x_range, y_range).unwrap_or((x_range, y_range));
   let mut area = field_plot_axes(x_range, y_range, opts);
   let mut svg = std::mem::take(&mut area.svg);
   if let Some(pos) = svg.rfind("</svg>") {
@@ -10358,8 +10377,13 @@ fn parse_triples_to_grid(
     );
   }
 
-  // Nearest-sample shading needs a finer grid for sharp cell borders.
-  let grid_n = if nearest { 256 } else { FIELD_GRID };
+  if nearest {
+    let grid = nearest_sample_grid(&points, (x_min, x_max), (y_min, y_max));
+    let n = grid.len();
+    return (grid, x_min, x_max, y_min, y_max, z_min, z_max, n, n);
+  }
+
+  let grid_n = FIELD_GRID;
   let x_range = x_max - x_min;
   let y_range = y_max - y_min;
 
@@ -10370,18 +10394,6 @@ fn parse_triples_to_grid(
     let gx = x_min + i as f64 / (grid_n - 1) as f64 * x_range;
     for j in 0..grid_n {
       let gy = y_min + j as f64 / (grid_n - 1) as f64 * y_range;
-
-      if nearest {
-        let mut best = (f64::INFINITY, f64::NAN);
-        for &(px, py, pz) in &points {
-          let d = (gx - px).powi(2) + (gy - py).powi(2);
-          if d < best.0 {
-            best = (d, pz);
-          }
-        }
-        grid[i][j] = best.1;
-        continue;
-      }
 
       let mut w_sum = 0.0;
       let mut z_sum = 0.0;
@@ -10407,6 +10419,125 @@ fn parse_triples_to_grid(
   (
     grid, x_min, x_max, y_min, y_max, z_min, z_max, grid_n, grid_n,
   )
+}
+
+/// The value grid (`grid[col][row]`) over `x_range` × `y_range` whose nodes
+/// each hold the value of the nearest of `points`. It is finer than the
+/// interpolating grids, to keep the borders between the samples sharp.
+fn nearest_sample_grid(
+  points: &[(f64, f64, f64)],
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+) -> Vec<Vec<f64>> {
+  const NODES: usize = 256;
+  let node =
+    |lo: f64, hi: f64, k: usize| lo + k as f64 / (NODES - 1) as f64 * (hi - lo);
+  (0..NODES)
+    .map(|i| {
+      let gx = node(x_min, x_max, i);
+      (0..NODES)
+        .map(|j| {
+          let gy = node(y_min, y_max, j);
+          let mut best = (f64::INFINITY, f64::NAN);
+          for &(px, py, pz) in points {
+            let d = (gx - px).powi(2) + (gy - py).powi(2);
+            if d < best.0 {
+              best = (d, pz);
+            }
+          }
+          best.1
+        })
+        .collect()
+    })
+    .collect()
+}
+
+/// The rectangle an explicit spatial `PlotRange -> {{xmin, xmax}, {ymin,
+/// ymax}}` (or a three-axis `{{…}, {…}, z}`) makes a list density or contour
+/// plot show, narrower or wider than the data's own `x_range` × `y_range`.
+/// An axis not given numerically keeps the data's extent; `None` when the
+/// call fixes neither axis.
+fn list_plot_window(
+  args: &[Expr],
+  x_range: (f64, f64),
+  y_range: (f64, f64),
+) -> Option<((f64, f64), (f64, f64))> {
+  let spec = option_rule(args.get(1..)?, "PlotRange")?;
+  let spec = evaluate_expr_to_expr(spec).unwrap_or_else(|_| spec.clone());
+  let Expr::List(axes) = &spec else {
+    return None;
+  };
+  if !matches!(axes.len(), 2 | 3) {
+    return None;
+  }
+  let bounds = |axis: &Expr| -> Option<(f64, f64)> {
+    let Expr::List(ends) = axis else {
+      return None;
+    };
+    let [a, b] = ends.as_slice() else {
+      return None;
+    };
+    let (a, b) = (try_eval_to_f64(a)?, try_eval_to_f64(b)?);
+    (a.is_finite() && b.is_finite() && a != b).then(|| (a.min(b), a.max(b)))
+  };
+  let (x, y) = (bounds(&axes[0]), bounds(&axes[1]));
+  (x.is_some() || y.is_some())
+    .then(|| (x.unwrap_or(x_range), y.unwrap_or(y_range)))
+}
+
+/// The part of the canvas the data's own rectangle `x_range` × `y_range`
+/// takes when `area` shows another window of the plane. It may reach past
+/// `area` (see [`open_window_clip`]).
+fn plot_area_of_data(
+  area: &crate::functions::plot::PlotArea,
+  x_range: (f64, f64),
+  y_range: (f64, f64),
+) -> crate::functions::plot::PlotArea {
+  let same =
+    x_range == (area.x_min, area.x_max) && y_range == (area.y_min, area.y_max);
+  let (x0, y0, w, h) = if same {
+    (area.plot_x0, area.plot_y0, area.plot_w, area.plot_h)
+  } else {
+    let device = plot_device(area);
+    let (left, top) = device((x_range.0, y_range.1));
+    let (right, bottom) = device((x_range.1, y_range.0));
+    (left, top, right - left, bottom - top)
+  };
+  crate::functions::plot::PlotArea {
+    svg: String::new(),
+    plot_x0: x0,
+    plot_y0: y0,
+    plot_w: w,
+    plot_h: h,
+    render_width: area.render_width,
+    x_min: x_range.0,
+    x_max: x_range.1,
+    y_min: y_range.0,
+    y_max: y_range.1,
+  }
+}
+
+/// When the data's rectangle reaches past the window `area` shows, open a
+/// nested `<svg>` that cuts what is drawn next at the window's edges.
+/// Returns whether one was opened, for the caller to close.
+fn open_window_clip(
+  svg: &mut String,
+  area: &crate::functions::plot::PlotArea,
+  data_area: &crate::functions::plot::PlotArea,
+) -> bool {
+  let inside = data_area.x_min >= area.x_min
+    && data_area.x_max <= area.x_max
+    && data_area.y_min >= area.y_min
+    && data_area.y_max <= area.y_max;
+  if inside {
+    return false;
+  }
+  let rect = (area.plot_x0, area.plot_y0, area.plot_w, area.plot_h);
+  svg.push_str(&format!(
+    "<svg x=\"{0:.3}\" y=\"{1:.3}\" width=\"{2:.3}\" height=\"{3:.3}\" viewBox=\"{0:.3} {1:.3} {2:.3} {3:.3}\" preserveAspectRatio=\"none\" overflow=\"hidden\">\n",
+    rect.0, rect.1, rect.2, rect.3
+  ));
+  true
 }
 
 /// The `(x, y, value)` samples at the nodes of a value grid spanning the
@@ -10883,6 +11014,26 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     triangulated_grid(&grid)
   };
+  let window = list_plot_window(args, (x_min, x_max), (y_min, y_max));
+  let (window_x, window_y) = window.unwrap_or(((x_min, x_max), (y_min, y_max)));
+  let (data_x, data_y) = ((x_min, x_max), (y_min, y_max));
+  // `InterpolationOrder -> 0`: every point of the plane takes the value of
+  // its nearest sample, so the shading fills the whole window, however far
+  // beyond the outermost samples it reaches. Interpolated data has no value
+  // outside its own extent, which stays blank.
+  let samples = nearest.then(|| {
+    if is_triples_data(rows) {
+      parse_triple_points(rows)
+    } else {
+      grid_node_samples(&grid, data_x, data_y)
+    }
+  });
+  let (grid, (x_min, x_max), (y_min, y_max)) = match (&samples, window) {
+    (Some(samples), Some((wx, wy))) => {
+      (nearest_sample_grid(samples, wx, wy), wx, wy)
+    }
+    _ => (grid, data_x, data_y),
+  };
   // The levels are chosen over all the data and the colors over the part
   // a `RegionFunction` keeps.
   let levels = resolve_contour_levels(&opts.contours, v_min, v_max);
@@ -10907,7 +11058,10 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => (grid, v_min, v_max),
   };
 
-  let mut area = field_plot_axes((x_min, x_max), (y_min, y_max), &mut opts);
+  let mut area = field_plot_axes(window_x, window_y, &mut opts);
+  // Where the data's nodes and the value grid lie on the canvas.
+  let data_area = plot_area_of_data(&area, data_x, data_y);
+  let grid_area = plot_area_of_data(&area, (x_min, x_max), (y_min, y_max));
 
   // Taken out of `area` so the geometry stays available for the overlays
   // appended once the plot's own content is drawn.
@@ -10916,26 +11070,22 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg.truncate(pos);
   }
 
+  let clipped = open_window_clip(&mut svg, &area, &data_area);
+
   // The grid holds node values: n columns of n rows span n-1 cells each way.
   let grid_cols = grid.len();
   let grid_rows = grid[0].len();
-  let cell_w = area.plot_w / (grid_cols.max(2) - 1) as f64;
-  let cell_h = area.plot_h / (grid_rows.max(2) - 1) as f64;
+  let cell_w = grid_area.plot_w / (grid_cols.max(2) - 1) as f64;
+  let cell_h = grid_area.plot_h / (grid_rows.max(2) - 1) as f64;
 
-  if nearest {
-    // `InterpolationOrder -> 0`: every point of the plane takes the value
-    // of its nearest sample, so the plot is the samples' Voronoi cells,
-    // each shaded in the color of the band its value falls in. The value
-    // only jumps across the cell borders, so no contour line is drawn.
-    let samples = if is_triples_data(rows) {
-      parse_triple_points(rows)
-    } else {
-      grid_node_samples(&grid, (x_min, x_max), (y_min, y_max))
-    };
+  if let Some(samples) = &samples {
+    // The plot is the samples' Voronoi cells, each shaded in the color of
+    // the band its value falls in. The value only jumps across the cell
+    // borders, so no contour line is drawn.
     if opts.contour_shading {
       render_voronoi_bands(
         &mut svg,
-        &samples,
+        samples,
         &levels,
         (v_min, v_max),
         &area,
@@ -10949,8 +11099,8 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &levels,
       v_min,
       v_max,
-      area.plot_x0,
-      area.plot_y0,
+      grid_area.plot_x0,
+      grid_area.plot_y0,
       cell_w,
       cell_h,
       &opts.band_coloring((v_min, v_max)),
@@ -10961,14 +11111,14 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &mut svg,
     &grid,
     line_levels,
-    &area,
+    &grid_area,
     cell_w,
     cell_h,
     &opts,
   );
   match opts.data_mesh {
     Some(kind) if !is_triples_data(rows) => {
-      push_data_mesh(&mut svg, kind, data_dims, &area, &opts);
+      push_data_mesh(&mut svg, kind, data_dims, &data_area, &opts);
     }
     Some(DataMesh::All) if nearest => {
       let samples = parse_triple_points(rows);
@@ -10981,20 +11131,32 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       push_voronoi_mesh(&mut svg, &cells, &area, &opts);
     }
     Some(DataMesh::All) => {
-      push_delaunay_mesh(&mut svg, &parse_triple_points(rows), &area, &opts);
+      push_delaunay_mesh(
+        &mut svg,
+        &parse_triple_points(rows),
+        &data_area,
+        &opts,
+      );
     }
     _ => push_list_sample_mesh(
       &mut svg,
       &grid,
       ((x_min, x_max), (y_min, y_max)),
-      &area,
+      &grid_area,
       &opts,
     ),
+  }
+  if clipped {
+    svg.push_str("</svg>\n");
   }
   push_field_frame(&mut svg, &area, &opts);
   push_field_plot_overlays(&mut svg, &area, &opts);
   if opts.contour_labels {
-    push_contour_labels(&mut svg, &grid, line_levels, &area, &opts);
+    let clipped = open_window_clip(&mut svg, &area, &data_area);
+    push_contour_labels(&mut svg, &grid, line_levels, &grid_area, &opts);
+    if clipped {
+      svg.push_str("</svg>\n");
+    }
   }
 
   svg.push_str("</svg>");
@@ -11011,9 +11173,9 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let structure = field_plot_structure(
     vec![plot_graphics_complex(&structure_items, false)],
     args,
-    (x_min, x_max),
-    (y_min, y_max),
-    false,
+    window_x,
+    window_y,
+    window.is_some(),
     (FIELD_RANGE_PADDING, FIELD_RANGE_PADDING),
   );
   let graphic = crate::plot_result_with_structure(svg, structure);

@@ -14512,6 +14512,18 @@ grid, Woxi draws the edges of their Delaunay triangulation, and with
 available to check the exact line styling, nor `ColorFunction -> None`,
 which Woxi draws as a flat `GrayLevel[0.8]` as that rendering does.
 
+## `ClickPane` over `Plot` and `ListPlot` in Woxi Studio (unverified)
+
+```wolfram
+ClickPane[ListPlot[{1, 2, 3}, PlotRange -> {{0, 10}, {0, 10}}], (p = #) &]
+```
+
+A click should report the coordinates under the pointer. Woxi reads it off
+the drawing area a `Graphics`, density, contour or array plot records, but
+`Plot` and `ListPlot` record none: with an explicit `PlotRange` the range is
+stretched over the whole picture, tick margins included, and without one the
+click is not delivered at all.
+
 ## Lighting of a `RegionPlot3D` box face re-drawn from its `GraphicsComplex` (unverified)
 
 ```wolfram
