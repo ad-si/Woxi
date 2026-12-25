@@ -7186,6 +7186,43 @@ mod graphics {
       );
     }
 
+    /// A `Row` label with one shaded part draws that part's shading behind
+    /// it, in a plot as in a graphic, keeping the other parts' styles; a
+    /// plot shades a shaded `Style` label as a graphic does.
+    #[test]
+    fn plot_label_row_with_shaded_part_draws_background() {
+      for plot in [
+        "Graphics[Disk[], PlotLabel -> ",
+        "ListLinePlot[{1, 3, 2}, PlotLabel -> ",
+      ] {
+        let svg = export_svg(&format!(
+          "{plot}Row[{{Style[\"mean: \", Purple], \
+           Style[2.5, 14, Background -> Yellow]}}]]"
+        ));
+        assert!(svg.contains("fill=\"rgb(255,255,0)\""), "{svg}");
+        assert!(svg.contains("mean:"), "{svg}");
+        assert!(svg.contains("2.5"), "{svg}");
+        assert!(svg.contains("rgb(128,0,128)"), "{svg}");
+      }
+
+      // Shaded text alone is shaded in a plot as in a graphic.
+      let shaded = export_svg(
+        "Plot[x, {x, 0, 1}, PlotLabel -> Style[\"abc\", Background -> Yellow]]",
+      );
+      assert!(shaded.contains("fill=\"rgb(255,255,0)\""), "{shaded}");
+      assert!(shaded.contains(">abc<"), "{shaded}");
+
+      // A row without shading stays one line of title text.
+      let plain = export_svg(
+        "Graphics[Disk[], PlotLabel -> Row[{\"a\", Style[\"b\", Red]}]]",
+      );
+      assert!(!plain.contains("rgb(255,255,0)"), "{plain}");
+      assert!(
+        plain.contains("a<tspan fill=\"rgb(255,0,0)\">b</tspan>"),
+        "{plain}"
+      );
+    }
+
     /// `PlotLabel -> Null` draws no text, so the word "Null" never shows.
     /// On a `Graphics` (including a `Show` of several) it still takes up the
     /// title's line, unlike `None`.

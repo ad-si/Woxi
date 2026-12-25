@@ -34536,7 +34536,9 @@ pub(crate) fn plot_label_column_row_svg(
 /// line instead of being dropped from the text. A label that is itself
 /// `Framed` (`Style[Framed[time], 14]`), or that a `Style` shades with a
 /// `Background` (`Style[label, Background -> Yellow]`), is set the same
-/// way, so its box and shading are drawn behind the title text.
+/// way, so its box and shading are drawn behind the title text, and so is
+/// a `Row` with a shaded part (`Row[{"mean: ", Style[x, Background ->
+/// Yellow]}]`).
 fn plot_label_inline_frame_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   fn holds_frame(e: &Expr) -> bool {
     match e {
@@ -34547,33 +34549,11 @@ fn plot_label_inline_frame_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       _ => false,
     }
   }
-  fn style_sets_background(e: &Expr) -> bool {
-    match e {
-      Expr::FunctionCall { name, args }
-        if is_style_wrapper(name) && !args.is_empty() =>
-      {
-        args[1..].iter().any(|opt| {
-          matches!(
-            opt,
-            Expr::Rule { pattern, replacement }
-              | Expr::RuleDelayed { pattern, replacement }
-              if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Background")
-                && !matches!(replacement.as_ref(), Expr::Identifier(n) if n == "None")
-          )
-        }) || style_sets_background(&args[0])
-      }
-      _ => false,
-    }
+  if let Some(shaded) = plot_label_shaded_text_svg(expr) {
+    return Some(shaded);
   }
-  let body = peel_style_wrapper(expr);
-  let Expr::FunctionCall { name, args } = body else {
-    // A plain string or number under a shading `Style`.
-    if !style_sets_background(expr)
-      || !matches!(body, Expr::String(_) | Expr::Integer(_) | Expr::Real(_))
-    {
-      return None;
-    }
-    return inline_frame_layout(expr);
+  let Expr::FunctionCall { name, args } = peel_style_wrapper(expr) else {
+    return None;
   };
   // A framed picture is not running text; it keeps its own path.
   let framed = name == "Framed"
@@ -34582,8 +34562,63 @@ fn plot_label_inline_frame_svg(expr: &Expr) -> Option<(String, f64, f64)> {
     && !matches!(&args[0], Expr::FunctionCall { name, .. }
       if name == "Graphics" || name == "Graphics3D" || name == "Image");
   let row_with_frame = name == "Row" && args.iter().any(holds_frame);
-  let shaded_text = name == "Row" && style_sets_background(expr);
-  if !(framed || row_with_frame || shaded_text) {
+  if !(framed || row_with_frame) {
+    return None;
+  }
+  inline_frame_layout(expr)
+}
+
+/// Whether a `Style` (possibly nested) shades what it wraps with a
+/// `Background` other than `None`.
+fn style_sets_background(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name) && !args.is_empty() =>
+    {
+      args[1..].iter().any(|opt| {
+        matches!(
+          opt,
+          Expr::Rule { pattern, replacement }
+            | Expr::RuleDelayed { pattern, replacement }
+            if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Background")
+              && !matches!(replacement.as_ref(), Expr::Identifier(n) if n == "None")
+        )
+      }) || style_sets_background(&args[0])
+    }
+    _ => false,
+  }
+}
+/// Whether a `Style` with a `Background` appears anywhere inside `e`.
+fn holds_shading(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { args, .. } => {
+      style_sets_background(e) || args.iter().any(holds_shading)
+    }
+    Expr::List(items) => items.iter().any(holds_shading),
+    _ => false,
+  }
+}
+
+/// A `PlotLabel` of running text with shading but no frame: a string or
+/// number under a `Style` with a `Background` (`Style["abc", Background ->
+/// Yellow]`), or a `Row` shaded as a whole or in one of its parts
+/// (`Row[{"mean: ", Style[x, Background -> Yellow]}]`). It is typeset as a
+/// picture, so the shading is drawn behind its part of the line instead of
+/// being dropped from the text. Shared by graphics and plots, which set
+/// such a label the same way.
+pub(crate) fn plot_label_shaded_text_svg(
+  expr: &Expr,
+) -> Option<(String, f64, f64)> {
+  let shaded = match peel_style_wrapper(expr) {
+    Expr::String(_) | Expr::Integer(_) | Expr::Real(_) => {
+      style_sets_background(expr)
+    }
+    Expr::FunctionCall { name, args } if name == "Row" => {
+      style_sets_background(expr) || args.iter().any(holds_shading)
+    }
+    _ => false,
+  };
+  if !shaded {
     return None;
   }
   inline_frame_layout(expr)
