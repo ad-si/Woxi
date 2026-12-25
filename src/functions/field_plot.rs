@@ -2880,11 +2880,6 @@ fn scaled_color(
   density_gradient(t)
 }
 
-/// Robust value range over a set of function samples — an IQR fence
-/// excludes extreme outliers so a singularity in the sampled domain (e.g. a
-/// pole in the plotted function) can't collapse the color scale and contour
-/// levels onto a handful of pixels around it, leaving the rest of the plot a
-/// single flat color.
 /// The smallest and largest finite sample.
 fn full_value_range(values: &[f64]) -> (f64, f64) {
   values
@@ -2896,39 +2891,16 @@ fn full_value_range(values: &[f64]) -> (f64, f64) {
     })
 }
 
+/// The automatic value range of a set of function samples, with outliers
+/// left out by the same rule as every other automatic plot range
+/// ([`crate::functions::plot::list_value_extent`]): a singularity in the
+/// sampled domain (a pole of the plotted function) can't collapse the color
+/// scale and contour levels onto a handful of pixels around it, while a
+/// smooth peak (a Gaussian bump) keeps its top. Non-finite when no sample
+/// is finite.
 fn robust_value_range(values: &[f64]) -> (f64, f64) {
-  let mut vs: Vec<f64> =
-    values.iter().copied().filter(|v| v.is_finite()).collect();
-  if vs.is_empty() {
-    return (f64::INFINITY, f64::NEG_INFINITY);
-  }
-  vs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-  let n = vs.len();
-  if n == 1 {
-    return (vs[0], vs[0]);
-  }
-
-  let q1 = vs[n / 4];
-  let q3 = vs[3 * n / 4];
-  let iqr = q3 - q1;
-
-  // If IQR is negligible, no outliers — use the full min/max.
-  if iqr < 1e-10 {
-    return (vs[0], vs[n - 1]);
-  }
-
-  let fence_lo = q1 - 3.0 * iqr;
-  let fence_hi = q3 + 3.0 * iqr;
-
-  let v_min = vs.iter().copied().find(|&v| v >= fence_lo).unwrap_or(vs[0]);
-  let v_max = vs
-    .iter()
-    .rev()
-    .copied()
-    .find(|&v| v <= fence_hi)
-    .unwrap_or(vs[n - 1]);
-
-  (v_min, v_max)
+  crate::functions::plot::list_value_extent(values.iter().copied(), false)
+    .unwrap_or((f64::INFINITY, f64::NEG_INFINITY))
 }
 
 /// Scale a value into [0,1] over [v_min, v_max] (0.5 for a flat range).
@@ -14131,6 +14103,21 @@ mod robust_range_tests {
     let (v_min, v_max) = robust_value_range(&samples);
     assert_eq!(v_min, 0.0);
     assert_eq!(v_max, 9.9);
+  }
+
+  #[test]
+  fn robust_value_range_keeps_the_top_of_a_smooth_peak() {
+    // Samples of `Exp[-0.05 r^2]` over a square of side 20: most are
+    // small, but the few near the top are no outliers.
+    let samples: Vec<f64> = (0..81)
+      .flat_map(|i| (0..81).map(move |j| (i, j)))
+      .map(|(i, j)| {
+        let (x, y) = (i as f64 / 4.0 - 10.0, j as f64 / 4.0 - 10.0);
+        (-0.05 * (x * x + y * y)).exp()
+      })
+      .collect();
+    let (_, v_max) = robust_value_range(&samples);
+    assert_eq!(v_max, 1.0);
   }
 
   #[test]
