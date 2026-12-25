@@ -1571,6 +1571,47 @@ impl MouseRegion {
   }
 }
 
+/// The drawing areas of the graphics in `svg` that the renderer recorded
+/// (see `woxi::functions::graphics::PLOT_FRAME_ID_PREFIX`), in the
+/// picture's pixel coordinates.
+pub fn plot_frames_of(svg: &str) -> Vec<PlotFrame> {
+  use resvg::usvg;
+  use woxi::functions::graphics::{PLOT_FRAME_ID_PREFIX, plot_frame_from_id};
+  if !svg.contains(PLOT_FRAME_ID_PREFIX) {
+    return Vec::new();
+  }
+  let Ok(tree) = usvg::Tree::from_str(svg, &usvg::Options::default()) else {
+    return Vec::new();
+  };
+  fn walk(group: &usvg::Group, frames: &mut Vec<PlotFrame>) {
+    for node in group.children() {
+      match node {
+        usvg::Node::Group(g) => walk(g, frames),
+        usvg::Node::Path(p) => {
+          if let Some((x_min, y_min, x_max, y_max)) = plot_frame_from_id(p.id())
+          {
+            let r = p.abs_bounding_box();
+            frames.push(PlotFrame {
+              x: r.x(),
+              y: r.y(),
+              width: r.width(),
+              height: r.height(),
+              x_min,
+              y_min,
+              x_max,
+              y_max,
+            });
+          }
+        }
+        _ => {}
+      }
+    }
+  }
+  let mut frames = Vec::new();
+  walk(tree.root(), &mut frames);
+  frames
+}
+
 /// Find the outermost `EventHandler` with mouse events the renderer marked
 /// in `svg` (see `woxi::functions::graphics::MOUSE_EVENTS_ID_PREFIX`), with
 /// the graphics drawn in it.
@@ -1782,6 +1823,16 @@ fn collect_accesses(
               reads.push(v.clone());
             }
           }
+          // `v[[k]] = x` changes part of `v`: it writes `v` and keeps the
+          // rest of its value, so it reads `v` as well.
+          other if part_target_symbol(other).is_some() => {
+            let (v, indices) = part_target_symbol(other).unwrap();
+            writes.push(v.clone());
+            reads.push(v.clone());
+            for index in indices {
+              collect_accesses(index, reads, writes, skip_dynamics);
+            }
+          }
           other => collect_accesses(other, reads, writes, skip_dynamics),
         }
       }
@@ -1793,6 +1844,29 @@ fn collect_accesses(
   }
   for sub in sub_exprs(expr) {
     collect_accesses(sub, reads, writes, skip_dynamics);
+  }
+}
+
+/// The symbol and the index expressions of a part `v[[i, …]]` (also
+/// nested, `v[[i]][[j]]`) assigned to.
+fn part_target_symbol(
+  target: &woxi::syntax::Expr,
+) -> Option<(&String, Vec<&woxi::syntax::Expr>)> {
+  use woxi::syntax::Expr;
+  let (base, indices): (&Expr, Vec<&Expr>) = match target {
+    Expr::Part { expr, index } => (expr, vec![index.as_ref()]),
+    Expr::FunctionCall { name, args } if name == "Part" && !args.is_empty() => {
+      (&args[0], args[1..].iter().collect())
+    }
+    _ => return None,
+  };
+  match base {
+    Expr::Identifier(v) => Some((v, indices)),
+    nested => {
+      let (v, mut inner) = part_target_symbol(nested)?;
+      inner.extend(indices);
+      Some((v, inner))
+    }
   }
 }
 
@@ -1974,6 +2048,11 @@ pub struct ManipulateState {
   /// game's clickable squares in a `GraphicsGrid`), in the picture's pixel
   /// coordinates. The view overlays a real clickable area on each.
   pub button_regions: Vec<ButtonRegion>,
+  /// The drawing areas the rendered picture records for its graphics (see
+  /// [`plot_frames_of`]), so pressing an `EventHandler` shape drawn in a
+  /// graphic runs its action with `MousePosition["Graphics"]` at the
+  /// pointer.
+  pub picture_frames: Vec<PlotFrame>,
   /// The markers of the `Locator[Dynamic[pos, setter]]`s drawn in the
   /// picture; dragging one runs its setter at the pointer.
   pub handle_regions: Vec<HandleRegion>,
@@ -2854,6 +2933,7 @@ impl ManipulateState {
       graphics_handle: None,
       scroll_viewport: None,
       button_regions: Vec::new(),
+      picture_frames: Vec::new(),
       handle_regions: Vec::new(),
       handle_drag: None,
       tooltip_regions: Vec::new(),
@@ -3181,7 +3261,16 @@ impl ManipulateState {
     else {
       return false;
     };
+    // `MousePosition["Graphics"]` in the action reads the pointer in the
+    // graphic under it.
+    let position = self
+      .picture_frames
+      .iter()
+      .find(|f| f.contains(px, py))
+      .map(|f| f.graphics_position(px, py));
+    woxi::set_mouse_position(position);
     self.apply_button_action(&action);
+    woxi::set_mouse_position(None);
     true
   }
 
@@ -5157,6 +5246,7 @@ impl ManipulateState {
           let svg = scroll_pane.map_or(svg, |pane| pane.content_svg);
           let handle = text_svg_handle(&svg);
           self.button_regions = button_regions_of(&svg);
+          self.picture_frames = plot_frames_of(&svg);
           self.handle_regions = locator_handle_regions_of(&svg);
           self.tooltip_regions = tooltip_regions_of(&svg);
           self.click_regions = click_regions_of(&svg);
@@ -5176,6 +5266,7 @@ impl ManipulateState {
           self.graphics_handle = None;
           self.scroll_viewport = None;
           self.button_regions.clear();
+          self.picture_frames.clear();
           self.handle_regions.clear();
           self.tooltip_regions.clear();
           self.click_regions.clear();
@@ -5202,6 +5293,7 @@ impl ManipulateState {
         self.graphics_handle = None;
         self.scroll_viewport = None;
         self.button_regions.clear();
+        self.picture_frames.clear();
         self.handle_regions.clear();
         self.tooltip_regions.clear();
         self.click_regions.clear();
@@ -14184,6 +14276,67 @@ mod tests {
     );
   }
 
+  /// A `DynamicModule` nested in a graphic of the body (shown over a plot
+  /// that reads the controls) keeps its locals while its own `Dynamic`
+  /// refreshes, so a click handler drawn inside it that sets a local from
+  /// `MousePosition["Graphics"]` starts a simulation that the timer then
+  /// advances. Changing a control read around the module creates it anew.
+  #[test]
+  fn nested_dynamic_module_keeps_its_locals_and_reads_the_click_position() {
+    let code = r#"Manipulate[
+      Show[Graphics[{GrayLevel[g], Rectangle[{0, 0}, {10, 10}]}],
+        Graphics[{DynamicModule[{p = {0, 0}, on = False, n = 0},
+          EventHandler[{Opacity[0], Rectangle[{0, 0}, {10, 10}],
+            Opacity[1], Dynamic[{If[on && p[[1]] < 8, p += {1, 0}; n++],
+              Disk[p, 0.5]}]},
+            {"MouseClicked" :> (on = True; p = MousePosition["Graphics"];
+              n = 0)}]]}],
+        PlotRange -> {{0, 10}, {0, 10}}, ImageSize -> 200],
+      {{g, 0.5}, 0, 1}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let local = |state: &ManipulateState, name: &str| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| panic!("{name} is widget state: {:?}", state.state))
+    };
+    assert_eq!(local(&state, "on"), "False");
+    assert!(!state.wants_tick(), "nothing moves before the click");
+    assert_eq!(state.button_regions.len(), 1, "the click area");
+    assert_eq!(state.picture_frames.len(), 1, "the graphic's drawing area");
+
+    // Click at graphics {2, 5}.
+    let f = state.picture_frames[0].clone();
+    let px = f.x + f.width * ((2.0 - f.x_min) / (f.x_max - f.x_min)) as f32;
+    let py = f.y + f.height * ((f.y_max - 5.0) / (f.y_max - f.y_min)) as f32;
+    state.mouse_moved(px, py);
+    assert!(state.press_picture_button(), "the click area is pressed");
+    assert!(state.error.is_none(), "click failed: {:?}", state.error);
+    assert_eq!(local(&state, "on"), "True");
+    let p = woxi::interpret(&format!("Round[{}]", local(&state, "p"))).unwrap();
+    // The redraw after the click already ran one step of the simulation.
+    assert_eq!(p, "{3, 5}");
+    assert!(state.wants_tick(), "the dot keeps moving");
+    for _ in 0..10 {
+      state.tick();
+    }
+    let p = woxi::interpret(&format!("Round[{}]", local(&state, "p"))).unwrap();
+    assert_eq!(p, "{8, 5}", "one step per refresh until it stops");
+    assert_eq!(local(&state, "n"), "6");
+    assert!(!state.wants_tick(), "the dot came to rest");
+
+    // A control read around the module creates it anew.
+    state.controls[0].set_current_from_code("0.25");
+    state.reevaluate();
+    assert_eq!(local(&state, "on"), "False");
+    assert_eq!(local(&state, "p"), "{0, 0}");
+  }
+
   /// Clickable `EventHandler` shapes are pressed by their outline, not
   /// their bounding box: a U-shaped region drawn over a square that sits in
   /// its gap must leave the square pressable, and a press in the empty part
@@ -17784,6 +17937,29 @@ mod dynamic_feedback_tests {
       dynamic_feedback("n = n + k; Disk[{n, 0}]", true).outer_reads,
       ["k", "n"]
     );
+  }
+
+  /// Assigning a part of a symbol (`trail[[k]] = p`, also nested) inside a
+  /// self-feeding `Dynamic` writes that symbol: it is one of the
+  /// `Dynamic`'s own writes, stepped once per refresh, and its index is
+  /// read.
+  #[test]
+  fn dynamic_feedback_counts_part_assignments_as_writes() {
+    let feedback = dynamic_feedback(
+      "Dynamic[k++; trail[[Mod[k, n]]] = p; m[[1]][[2]] = 0; \
+       Line[trail]]",
+      false,
+    );
+    assert_eq!(feedback.vars, ["k", "trail", "m"]);
+    assert_eq!(feedback.own_writes, ["k", "trail", "m"]);
+    let (mut reads, mut writes) = (Vec::new(), Vec::new());
+    collect_reads_and_writes(
+      &woxi::syntax::string_to_expr("t[[j, 2]] = q").unwrap(),
+      &mut reads,
+      &mut writes,
+    );
+    assert_eq!(writes, ["t"]);
+    assert_eq!(reads, ["t", "j", "q"]);
   }
 
   /// A symbol a `Dynamic` draws in one statement and only assigns in a

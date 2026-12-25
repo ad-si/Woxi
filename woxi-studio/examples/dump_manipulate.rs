@@ -35,7 +35,8 @@
 //! `widget-<n>-ticks.svg`) are dumped afterwards.
 //! Set `PRESS_PICTURE=k` to press the k-th `Button` drawn inside the
 //! picture, or `PRESS_PICTURE="3,0,7"` to press several in turn (each index
-//! counts the buttons as they are drawn after the previous press); the
+//! counts the buttons as they are drawn after the previous press) at the
+//! middle of its area; the
 //! variables (and, with `svg-out-dir`, the picture as
 //! `widget-<n>-press.svg`) are dumped after each press.
 //! Set `TOGGLE_OPENERS=1` to click every `OpenerView` section heading of
@@ -453,7 +454,16 @@ fn main() {
         };
         let action = region.action.clone();
         println!("picture button {k}: {action}");
-        state.apply_button_action(&action);
+        // Press at the middle of the button, as the pointer would, so an
+        // action reading `MousePosition["Graphics"]` sees that point.
+        let center = (
+          region.x + region.width / 2.0,
+          region.y + region.height / 2.0,
+        );
+        state.pointer = center;
+        if !state.press_picture_button() {
+          state.apply_button_action(&action);
+        }
         println!("error={:?}", state.error);
         for (n, v) in &state.state {
           println!("  {n} = {v}");
