@@ -2789,6 +2789,29 @@ mod differentiate_piecewise {
     assert!(result.warnings.is_empty(), "{:?}", result.warnings);
   }
 
+  /// The default region of a two-sided machine bound condition, the
+  /// negation of a conjunction, is split without messages. Regression: it
+  /// raised Reduce::nsmet (e.g. inside NDEigensystem with a step potential).
+  #[test]
+  fn two_sided_machine_bound_condition() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "D[Piecewise[{{100, x > -2.5 && x < 0}}, 0] u + v, u]",
+    )
+    .unwrap();
+    assert_eq!(result.result, "Piecewise[{{100, x > -2.5 && x < 0}}, 0]");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    clear_state();
+    let result = interpret_with_stdout(
+      "NDEigenvalues[-Laplacian[u[x], {x}] + \
+       Piecewise[{{1, x > -2.5 && x < 0}}] u[x], u[x], {x, -3, 5}, 1] // \
+       Length",
+    )
+    .unwrap();
+    assert_eq!(result.result, "1");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
   #[test]
   fn explicit_default_ignored() {
     assert_eq!(
