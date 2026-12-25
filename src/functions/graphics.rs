@@ -25641,9 +25641,8 @@ pub(crate) fn is_monospace_font_family(family: &str) -> bool {
 pub(crate) const SANS_ADVANCE: f64 = 0.55;
 
 /// How wide the content of a plain-text `Text[…]` display sets at `size`
-/// points in the proportional text face: a one-line string glyph by glyph
-/// (the metrics a `Pane` breaks such text into lines by), anything else at
-/// the face's average advance.
+/// points in the proportional text face: a one-line string, a number or a list
+/// of them glyph by glyph, anything else at the face's average advance.
 fn text_display_width(content: &Expr, size: f64) -> f64 {
   match content {
     // Inline box notation (`"x\!\(\*SubscriptBox[…]\)"`) draws far fewer
@@ -25667,11 +25666,22 @@ fn text_display_width(content: &Expr, size: f64) -> f64 {
         parse_box_units(&cs).iter().map(box_expr_to_plain).collect();
       text_display_width(&Expr::String(drawn), size)
     }
-    Expr::String(s) if !s.contains('\n') => {
-      s.chars()
-        .map(crate::functions::plot_padding::char_width_em)
-        .sum::<f64>()
-        * size
+    Expr::String(s) if !s.contains('\n') => drawn_text_width(s, size),
+    // A number is as wide as its digits, with the thin gaps between the
+    // digit groups of a long one.
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) => {
+      text_markup_width(&expr_to_svg_markup(content), size)
+    }
+    // A list of plain text and numbers sets as one line of such text.
+    Expr::List(_) => {
+      let mut runs = Vec::new();
+      match text_cell_runs(content, false, &mut runs) {
+        Some(()) => runs
+          .iter()
+          .map(|(markup, _)| text_markup_width(markup, size))
+          .sum(),
+        None => estimate_display_width(content) * SANS_ADVANCE * size,
+      }
     }
     _ => estimate_display_width(content) * SANS_ADVANCE * size,
   }
@@ -44954,6 +44964,23 @@ pub fn with_text_display_grids<T>(f: impl FnOnce() -> T) -> T {
   f()
 }
 
+/// The width of a line of label markup in the face the SVG draws it with: its
+/// glyphs, and the thin gaps between the digit groups of a long number
+/// (`<tspan dx="0.18em">`), which advance the line beyond them.
+fn drawn_markup_width(line: &str, font_size: f64) -> f64 {
+  let (_, glyphs) =
+    crate::functions::plot_padding::exported_text_extent(line, font_size);
+  glyphs + crate::functions::plot_padding::tspan_shift_em(line) * font_size
+}
+
+/// The width a line of label markup takes in the proportional text face: the
+/// larger of the front end's Arial layout and the extent of the face the SVG
+/// actually draws, so a column matches Wolfram's while its text still fits.
+fn text_markup_width(line: &str, font_size: f64) -> f64 {
+  crate::functions::plot_padding::sized_text_width(line, font_size, 1.0)
+    .max(drawn_markup_width(line, font_size))
+}
+
 /// How wide a grid cell of plain text (a string or a number, possibly under
 /// `Style`/`NumberForm`) sets at `font_size` in the proportional text face of
 /// a `Text[…]` display. `None` outside such a display, or for a cell that is
@@ -44972,26 +44999,18 @@ fn text_display_cell_width(
   {
     return text_display_layout_cell_width(cell, default_style, font_size);
   }
-  // Each run measures the larger of the front end's Arial layout and the
-  // extent of the face the SVG actually draws, so the column matches
-  // Wolfram's while the drawn text still fits inside it. Bold text is set
-  // wider (a bold 20 pt `"fraction"` heading takes about 85 pt).
+  // Bold text is set wider (a bold 20 pt `"fraction"` heading takes about
+  // 85 pt).
   Some(
     runs
       .iter()
       .map(|(markup, bold)| {
-        let layout = crate::functions::plot_padding::sized_text_width(
-          markup, font_size, 1.0,
-        );
-        let (_, drawn) = crate::functions::plot_padding::exported_text_extent(
-          markup, font_size,
-        );
         let weight = if *bold {
           crate::functions::plot_padding::BOLD_WIDTH_SCALE
         } else {
           1.0
         };
-        layout.max(drawn) * weight
+        text_markup_width(markup, font_size) * weight
       })
       .sum(),
   )
@@ -45062,10 +45081,13 @@ fn text_cell_runs(
 ) -> Option<()> {
   match cell {
     Expr::String(s) if s.contains('\n') || s.contains("\\!") => None,
-    Expr::String(_)
-    | Expr::Identifier(_)
-    | Expr::Integer(_)
-    | Expr::Real(_) => {
+    // A long integer is marked up only by the gaps between its digit
+    // groups, which are measured along with its digits.
+    Expr::Integer(_) | Expr::BigInteger(_) => {
+      runs.push((expr_to_svg_markup(cell), bold));
+      Some(())
+    }
+    Expr::String(_) | Expr::Identifier(_) | Expr::Real(_) => {
       let markup = expr_to_svg_markup(cell);
       if markup.contains('<') || markup.contains('\n') {
         return None;
@@ -45182,7 +45204,9 @@ fn text_display_layout_cell_width(
   fn run_markup(e: &Expr) -> Option<String> {
     match e {
       Expr::String(s) if !s.contains("\\!") => Some(expr_to_svg_markup(e)),
-      Expr::Integer(_) | Expr::Real(_) => Some(expr_to_svg_markup(e)),
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) => {
+        Some(expr_to_svg_markup(e))
+      }
       Expr::FunctionCall { name, args }
         if matches!(name.as_str(), "Style" | "NumberForm")
           && !args.is_empty() =>
@@ -45265,14 +45289,16 @@ fn text_display_layout_cell_width(
       }
       out
     };
+    // The digit-group gaps of a long number are set by its tags.
     text
       .split('\n')
-      .map(|line| {
+      .zip(markup.split('\n'))
+      .map(|(line, tagged)| {
+        let gaps =
+          crate::functions::plot_padding::tspan_shift_em(tagged) * font_size;
         let layout =
           crate::functions::plot_padding::text_width(line, font_size);
-        let (_, drawn) =
-          crate::functions::plot_padding::exported_text_extent(line, font_size);
-        layout.max(drawn)
+        layout.max(drawn_markup_width(line, font_size)) + gaps
       })
       .reduce(f64::max)
   };
