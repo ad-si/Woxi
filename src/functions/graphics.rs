@@ -26132,13 +26132,93 @@ pub(crate) fn letter_for_double_struck_glyph(c: char) -> Option<char> {
   }
 }
 
+/// The paint attributes of a double-struck letter's outline (see
+/// [`double_struck_tspan`]). Its stroke is resolved to the fill of the text
+/// around it by [`color_double_struck_outlines`].
+const DOUBLE_STRUCK_OUTLINE_ATTRS: &str =
+  "fill=\"none\" stroke=\"currentColor\" stroke-width=\"0.035em\"";
+
 /// `letter` drawn double-struck inside an SVG `<text>`: the heavy weight of
 /// the letter in outline, so every stem shows as two parallel strokes.
 fn double_struck_tspan(letter: char) -> String {
   format!(
-    "<tspan font-style=\"normal\" font-weight=\"800\" fill=\"none\" \
-     stroke=\"currentColor\" stroke-width=\"0.035em\">{letter}</tspan>"
+    "<tspan font-style=\"normal\" font-weight=\"800\" \
+     {DOUBLE_STRUCK_OUTLINE_ATTRS}>{letter}</tspan>"
   )
+}
+
+/// Draw the outline of every double-struck letter of `svg`
+/// ([`double_struck_tspan`]) in the fill color of the text around it.
+///
+/// The text of a label is colored by its `fill`, which the outline (drawn
+/// unfilled) does not use; its `currentColor` stroke reads the CSS `color`
+/// instead, which no label sets, so an `ⅈ` in a red `Style[1. - 1. I, Red]`
+/// was outlined in black. Each outline takes the `fill` (and
+/// `fill-opacity`) of its nearest ancestor that paints one; an outline
+/// without such an ancestor keeps `currentColor`, the default black text.
+pub fn color_double_struck_outlines(svg: &str) -> std::borrow::Cow<'_, str> {
+  use std::borrow::Cow;
+  if !svg.contains(DOUBLE_STRUCK_OUTLINE_ATTRS) {
+    return Cow::Borrowed(svg);
+  }
+  fn attr<'t>(tag: &'t str, name: &str) -> Option<&'t str> {
+    let key = format!(" {name}=\"");
+    let start = tag.find(&key)? + key.len();
+    let end = tag[start..].find('"')?;
+    Some(&tag[start..start + end])
+  }
+  let mut out = String::with_capacity(svg.len() + 64);
+  // The fill (and its opacity) in effect inside each open element.
+  let mut paints: Vec<Option<(String, Option<String>)>> = vec![None];
+  let mut rest = svg;
+  while let Some(open) = rest.find('<') {
+    out.push_str(&rest[..open]);
+    let Some(close) = rest[open..].find('>') else {
+      rest = &rest[open..];
+      break;
+    };
+    let tag = &rest[open..=open + close];
+    rest = &rest[open + close + 1..];
+    if tag.starts_with("</") {
+      if paints.len() > 1 {
+        paints.pop();
+      }
+      out.push_str(tag);
+      continue;
+    }
+    if tag.starts_with("<!") || tag.starts_with("<?") {
+      out.push_str(tag);
+      continue;
+    }
+    let around = paints.last().cloned().flatten();
+    let inside = match attr(tag, "fill") {
+      Some("none") | None => around.clone(),
+      Some(fill) => Some((
+        fill.to_string(),
+        attr(tag, "fill-opacity").map(str::to_string),
+      )),
+    };
+    match (&around, tag.contains(DOUBLE_STRUCK_OUTLINE_ATTRS)) {
+      (Some((fill, opacity)), true) => {
+        let opacity = opacity
+          .as_ref()
+          .map_or_else(String::new, |o| format!(" stroke-opacity=\"{o}\""));
+        out.push_str(&tag.replacen(
+          DOUBLE_STRUCK_OUTLINE_ATTRS,
+          &format!(
+            "fill=\"none\" stroke=\"{fill}\"{opacity} stroke-width=\"0.035em\""
+          ),
+          1,
+        ));
+      }
+      _ => out.push_str(tag),
+    }
+    if !tag.ends_with("/>") {
+      paints.push(inside);
+    }
+  }
+  out.push_str(rest);
+  Cow::Owned(out)
 }
 
 /// The set of single-character bracket/bar glyphs that can be vertically
