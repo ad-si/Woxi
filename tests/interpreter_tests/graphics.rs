@@ -43383,6 +43383,53 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn contour_and_density_plots_without_frame_draw_requested_axes() {
+      // Regression: `Frame -> False, Axes -> True` drew the shading but no
+      // axes, ticks or axis labels; they now cross at the `AxesOrigin` as
+      // in `Graphics`.
+      for head in ["ContourPlot", "DensityPlot"] {
+        let svg = interpret(&format!(
+          "ExportString[{head}[x + y, {{x, 0, 10}}, {{y, 0, 10}}, \
+             Frame -> False, Axes -> True, AxesOrigin -> {{0, 0}}, \
+             Ticks -> {{{{{{5, \"five\"}}}}, {{{{5, \"FIVE\"}}}}}}, \
+             AxesLabel -> {{\"xlab\", \"ylab\"}}], \"SVG\"]"
+        ))
+        .unwrap();
+        for label in [">five<", ">FIVE<", ">xlab<", ">ylab<"] {
+          assert!(svg.contains(label), "{head} {label}: {svg}");
+        }
+      }
+      // The result is still the plot's own Graphics.
+      assert_eq!(
+        interpret(
+          "g = ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}, Frame -> False, \
+             Axes -> True]; {Head[g], Options[g, {Frame, Axes}]}"
+        )
+        .unwrap(),
+        "{Graphics, {Frame -> False, Axes -> True}}"
+      );
+    }
+
+    #[test]
+    fn contour_plot_without_contour_lines_has_no_lines() {
+      // Regression: `ContourLines -> False` hid the curves in the picture
+      // but still listed them as `Line`s in the plot's structure, so a
+      // picture drawn from it (as with `Axes -> True`) showed them.
+      assert_eq!(
+        interpret(
+          "{Count[ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}, \
+             ContourLines -> False], _Line, Infinity] , \
+           Count[ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}], _Line, \
+             Infinity] > 0, \
+           Count[ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}, \
+             ContourLines -> False], _Polygon, Infinity] > 0}"
+        )
+        .unwrap(),
+        "{0, True, True}"
+      );
+    }
+
+    #[test]
     fn vector_plot_stream_points_add_streamlines() {
       clear_state();
       // Regression: VectorPlot ignored `StreamPoints`, so no streamlines

@@ -4598,7 +4598,10 @@ fn contour_structure_items(
   // Endpoint snapping must stay proportional to each axis's range (the
   // pixel callers use 16.0 on a ~400px canvas).
   let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 4096.0);
-  for (&level, &style_index) in levels.iter().zip(&level_styles) {
+  // `ContourLines -> False` draws the bands without the curves between
+  // them.
+  let line_levels = if opts.contour_lines { levels } else { &[] };
+  for (&level, &style_index) in line_levels.iter().zip(&level_styles) {
     // `plot_y0 = y_max` with a negated cell height turns the screen-space
     // (top-down) y mapping into the plain data-space one.
     let segments =
@@ -5159,7 +5162,7 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     true,
     opts.axis_padding(),
   );
-  let graphic = crate::plot_result_with_structure(svg, structure);
+  let graphic = field_plot_result(svg, structure, args, 3, &opts)?;
   // `PlotLegends -> Automatic` gives `Legended[plot, Placed[BarLegend[…],
   // After]]`, as in Wolfram: a color bar over the plotted value range,
   // which `Show` keeps when it merges the plot with other graphics.
@@ -5904,7 +5907,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   svg.push_str("</svg>");
-  let graphic = crate::plot_result_with_structure(svg, structure);
+  let graphic = field_plot_result(svg, structure, args, 3, &opts)?;
   Ok(contour_legend(graphic, &opts, &levels, (v_min, v_max)))
 }
 
@@ -8345,10 +8348,6 @@ fn render_sampled_vector_plot(
 
 /// The result of a vector or stream plot: its picture `svg` with the
 /// `Graphics` structure of its `primitives`.
-///
-/// `Frame -> False, Axes -> True` draws axes crossing at the `AxesOrigin`
-/// instead of a frame, so such a plot is drawn from that structure the way
-/// `Graphics` draws axes.
 fn arrow_plot_result(
   svg: String,
   primitives: Vec<Expr>,
@@ -8365,6 +8364,22 @@ fn arrow_plot_result(
     true,
     opts.axis_padding(),
   );
+  field_plot_result(svg, structure, args, start, opts)
+}
+
+/// The result of a field plot: its picture `svg` with its `Graphics`
+/// `structure`.
+///
+/// `Frame -> False, Axes -> True` draws axes crossing at the `AxesOrigin`
+/// (with their ticks and labels) instead of a frame, so such a plot is
+/// drawn from that structure the way `Graphics` draws axes.
+fn field_plot_result(
+  svg: String,
+  structure: Expr,
+  args: &[Expr],
+  start: usize,
+  opts: &DensityContourOptions,
+) -> Result<Expr, InterpreterError> {
   if !opts.frame
     && axes_requested(&args[start.min(args.len())..])
     && let Expr::FunctionCall { args: items, .. } = &structure
