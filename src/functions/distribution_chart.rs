@@ -296,12 +296,12 @@ fn shaded_column(
   c: f64,
   half: f64,
   (lo, hi): (f64, f64),
-  stops: Vec<(f64, Expr)>,
+  stops: &[(f64, Expr)],
   along: bool,
 ) -> Expr {
   let mut vertices = Vec::with_capacity(2 * stops.len());
   let mut colors = Vec::with_capacity(2 * stops.len());
-  for (u, color) in &stops {
+  for (u, color) in stops {
     let (a, b) = if along {
       let y = lo + (hi - lo) * u;
       (origin.point(c - half, y), origin.point(c + half, y))
@@ -454,7 +454,7 @@ fn element_column(
     Expr::List(
       vec![
         call("EdgeForm", vec![]),
-        shaded_column(origin, c, half, range, stops, along),
+        shaded_column(origin, c, half, range, &stops, along),
       ]
       .into(),
     )
