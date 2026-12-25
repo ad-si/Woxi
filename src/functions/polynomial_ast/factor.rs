@@ -55,7 +55,14 @@ pub fn factor_builtin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(factored);
   }
-  factor_ast(args)
+  let factored = factor_ast(args)?;
+  Ok(super::together::signs_before_quotient(&factored).unwrap_or(factored))
+}
+
+/// `e` evaluated and factored, the signs of a quotient left where they are.
+pub(crate) fn factored(e: &Expr) -> Result<Expr, InterpreterError> {
+  let e = crate::evaluator::evaluate_expr_to_expr(e)?;
+  crate::evaluator::evaluate_expr_to_expr(&factor_ast(&[e])?)
 }
 
 /// The final form of a Factor / FactorSquareFree result: an unfactored sum

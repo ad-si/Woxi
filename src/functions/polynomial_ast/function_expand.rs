@@ -1,6 +1,68 @@
 use super::*;
 
 /// FunctionExpand[expr] — expand special mathematical functions into simpler forms.
+/// `PolyGamma[m, r]` at a rational place where it is elementary or a zeta
+/// value.
+fn polygamma_at_rational(args: &[Expr]) -> Option<Expr> {
+  let [Expr::Integer(order), at] = args else {
+    return None;
+  };
+  let order = *order;
+  let (p, q) = crate::functions::math_ast::expr_to_rational(at)?;
+  let factorial = || call1("Factorial", Expr::Integer(order));
+  let value = match (order, p, q) {
+    (0, _, 2..) => {
+      let (whole, r) = (p.div_euclid(q), p.rem_euclid(q));
+      if whole.abs() > 100 {
+        return None;
+      }
+      // `PolyGamma[0, x + 1]` is `PolyGamma[0, x] + 1/x`.
+      let steps = if whole >= 0 {
+        (0..whole).map(|j| (q, r + j * q)).collect::<Vec<_>>()
+      } else {
+        (whole..0).map(|j| (-q, r + j * q)).collect()
+      };
+      let shift = plus(
+        steps
+          .into_iter()
+          .map(|(n, d)| crate::functions::math_ast::make_rational(n, d))
+          .collect(),
+      );
+      plus2(shift, crate::functions::symbolic_sums::digamma_at(r, q)?)
+    }
+    (2.., 1..=100, 1) if order % 2 == 0 => {
+      let zeta = call1("Zeta", Expr::Integer(order + 1));
+      if p == 1 {
+        neg1(times2(factorial(), zeta))
+      } else {
+        let head = call(
+          "HarmonicNumber",
+          vec![Expr::Integer(p - 1), Expr::Integer(order + 1)],
+        );
+        times2(factorial(), plus2(head, neg1(zeta)))
+      }
+    }
+    (2.., 1, 2) if order % 2 == 0 => neg1(times(vec![
+      factorial(),
+      plus2(
+        pow2(Expr::Integer(2), Expr::Integer(order + 1)),
+        Expr::Integer(-1),
+      ),
+      call1("Zeta", Expr::Integer(order + 1)),
+    ])),
+    (1, 1 | 3, 4) => plus2(
+      pow2(const_expr("Pi"), Expr::Integer(2)),
+      times2(
+        Expr::Integer(if p == 1 { 8 } else { -8 }),
+        id_expr("Catalan"),
+      ),
+    ),
+    _ => return None,
+  };
+  let value = crate::evaluator::evaluate_expr_to_expr(&value).ok()?;
+  Some(super::simplify::merge_integer_logarithms(&value))
+}
+
 pub fn function_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
     return Err(InterpreterError::EvaluationError(
@@ -648,6 +710,25 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
       "E^(-fX/2) fX^(1/2 + fM) HypergeometricU[1/2 - fK + fM, 1 + 2 fM, fX]",
       &["fK", "fM", "fX"],
     ),
+    "PolyGamma" if args.len() == 2 => polygamma_at_rational(args),
+    // `Zeta[m, p/q]` by the same polygamma function.
+    "Zeta" if args.len() == 2 => {
+      let order = match &args[0] {
+        Expr::Integer(m) if *m >= 2 => *m,
+        _ => return None,
+      };
+      crate::functions::math_ast::expr_to_rational(&args[1])
+        .filter(|(_, q)| *q > 1)?;
+      let polygamma = vec![mk_int(order - 1), args[1].clone()];
+      Some(mk_times(
+        mk_div(
+          mk_int(if order % 2 == 0 { 1 } else { -1 }),
+          call1("Factorial", mk_int(order - 1)),
+        ),
+        polygamma_at_rational(&polygamma)
+          .unwrap_or_else(|| call("PolyGamma", polygamma)),
+      ))
+    }
     // HurwitzZeta[m, a] with an integer m >= 2 → (-1)^m/(m-1)! PolyGamma[m-1, a].
     "HurwitzZeta" if args.len() == 2 => {
       if let Expr::Integer(m) = &args[0]

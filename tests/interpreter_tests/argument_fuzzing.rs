@@ -11872,3 +11872,2072 @@ fn integrals_of_waves() {
 fn messages_for_integrals_of_waves() {
   check_messages(&[]);
 }
+
+#[test]
+fn integrals_and_quotients() {
+  check(&[
+    (
+      "Integrate[(1+x)Cos[x]/(1+x^2),{x,-Infinity,Infinity}]",
+      "Pi/E",
+    ),
+    ("Integrate[(1-Cos[2x])/x^2,{x,0,Infinity}]", "Pi"),
+    (
+      "Integrate[(1-Cos[a x])/x^2,{x,0,Infinity},Assumptions->a>0]",
+      "(a*Pi)/2",
+    ),
+    (
+      "Integrate[(1-Cos[x])/(x^2(1+x^2)),{x,0,Infinity}]",
+      "Pi/(2*E)",
+    ),
+    ("Integrate[(1-Cos[x])/x^2,{x,0,Infinity}]", "Pi/2"),
+    ("Integrate[(1-Cos[x])^2/x^4,{x,0,Infinity}]", "Pi/6"),
+    ("Integrate[(1-E^(-x))^2/x^2,{x,0,Infinity}]", "Log[4]"),
+    ("Integrate[(1-E^(-x^2))/x^2,{x,0,Infinity}]", "Sqrt[Pi]"),
+    (
+      "Integrate[(ArcTan[2x]-ArcTan[x])/x,{x,0,Infinity}]",
+      "(Pi*Log[2])/2",
+    ),
+    (
+      "Integrate[(Cos[a x]-Cos[b x])/x,{x,0,Infinity},Assumptions->a>0&&b>0]",
+      "-Log[a/b]",
+    ),
+    ("Integrate[(Cos[x]-Cos[2x])/x,{x,0,Infinity}]", "Log[2]"),
+    (
+      "Integrate[(E^(-a x)-E^(-b x))/x,{x,0,Infinity},Assumptions->a>0&&b>0]",
+      "-Log[a/b]",
+    ),
+    ("Integrate[(E^(-x)-Cos[x])/x,{x,0,Infinity}]", "0"),
+    ("Integrate[(E^(-x)-E^(-2x))/x,{x,0,Infinity}]", "Log[2]"),
+    ("Integrate[(Sqrt[x]-1)/Log[x],{x,0,1}]", "Log[3/2]"),
+    ("Integrate[(x-1)/Log[x],{x,0,1}]", "Log[2]"),
+    ("Integrate[(x-1)^2/Log[x]^2,{x,0,1}]", "Log[27/16]"),
+    ("Integrate[(x-Sin[x])/x^3,{x,0,Infinity}]", "Pi/4"),
+    ("Integrate[(x^2-1)/Log[x],{x,0,1}]", "Log[3]"),
+    ("Integrate[(x^3-x)/Log[x],{x,0,1}]", "Log[2]"),
+    (
+      "Integrate[(x^a-1)/Log[x],{x,0,1},Assumptions->a>0]",
+      "Log[1 + a]",
+    ),
+    ("Integrate[1/(1+E^x),{x,0,Infinity}]", "Log[2]"),
+    ("Integrate[1/(1+Sin[x]^2),{x,0,2Pi}]", "Sqrt[2]*Pi"),
+    (
+      "Integrate[1/(1+Tan[x]^Pi),{x,0,Pi/2}]",
+      "Integrate[(1 + Tan[x]^Pi)^(-1), {x, 0, Pi/2}]",
+    ),
+    (
+      "Integrate[1/(1+a Cos[x]),{x,0,2Pi},Assumptions->0<a<1]",
+      "(2*Pi)/Sqrt[1 - a^2]",
+    ),
+    ("Integrate[1/(1+x^3),{x,0,Infinity}]", "(2*Pi)/(3*Sqrt[3])"),
+    ("Integrate[1/(1+x^6),{x,0,Infinity}]", "Pi/3"),
+    ("Integrate[1/(2+Cos[x]),{x,0,2Pi}]", "(2*Pi)/Sqrt[3]"),
+    ("Integrate[1/(2+Cos[x])^2,{x,0,2Pi}]", "(4*Pi)/(3*Sqrt[3])"),
+    ("Integrate[1/(2+Cos[x]+Sin[x]),{x,0,2Pi}]", "Sqrt[2]*Pi"),
+    ("Integrate[1/(3+2Cos[x]+Sin[x]),{x,0,2Pi}]", "Pi"),
+    ("Integrate[1/(Sqrt[x](1+x)),{x,0,Infinity}]", "Pi"),
+    (
+      "Integrate[1/(a+Cos[x]),{x,0,2Pi},Assumptions->a>1]",
+      "(2*Pi)/Sqrt[-1 + a^2]",
+    ),
+    (
+      "Integrate[1/(a+Cos[x]),{x,0,Pi},Assumptions->a>1]",
+      "Pi/Sqrt[-1 + a^2]",
+    ),
+    (
+      "Integrate[1/(a+Cos[x])^2,{x,0,2Pi},Assumptions->a>1]",
+      "(2*a*Pi)/(-1 + a^2)^(3/2)",
+    ),
+    (
+      "Integrate[1/(a+Cos[x]^2),{x,0,Pi},Assumptions->a>0]",
+      "Pi/Sqrt[a*(1 + a)]",
+    ),
+    (
+      "Integrate[1/(a+Sin[x]),{x,0,2Pi},Assumptions->a>1]",
+      "(2*Pi)/Sqrt[-1 + a^2]",
+    ),
+    (
+      "Integrate[1/(a+Sin[x]^2),{x,0,Pi/2},Assumptions->a>0]",
+      "Pi/(2*Sqrt[a*(1 + a)])",
+    ),
+    (
+      "Integrate[1/(a+b Cos[x]),{x,0,2Pi},Assumptions->a>b>0]",
+      "(2*Pi)/Sqrt[a^2 - b^2]",
+    ),
+    (
+      "Integrate[1/(a+b Cos[x]),{x,0,Pi},Assumptions->a>b>0]",
+      "Pi/Sqrt[a^2 - b^2]",
+    ),
+    ("Integrate[1/(x^2+1)^3,{x,-Infinity,Infinity}]", "(3*Pi)/8"),
+    ("Integrate[1/Cosh[x],{x,-Infinity,Infinity}]", "Pi"),
+    ("Integrate[1/Cosh[x]^2,{x,0,Infinity}]", "1"),
+    ("Integrate[1/Sqrt[Log[1/x]],{x,0,1}]", "Sqrt[Pi]"),
+    ("Integrate[ArcSin[x]^2,{x,0,1}]", "(-8 + Pi^2)/4"),
+    ("Integrate[ArcTan[x],{x,0,1}]", "(Pi - Log[4])/4"),
+    ("Integrate[ArcTan[x]/(1+x^2),{x,0,Infinity}]", "Pi^2/8"),
+    ("Integrate[ArcTan[x]/x,{x,0,1}]", "Catalan"),
+    ("Integrate[ArcTan[x]/x^2,{x,1,Infinity}]", "(Pi + Log[4])/4"),
+    ("Integrate[ArcTan[x]Log[x]/x,{x,0,1}]", "-1/32*Pi^3"),
+    ("Integrate[ArcTan[x^2]/x,{x,0,1}]", "Catalan/2"),
+    ("Integrate[ArcTanh[x]/x,{x,0,1}]", "Pi^2/8"),
+    ("Integrate[BesselJ[0,x],{x,0,Infinity}]", "1"),
+    ("Integrate[BesselJ[1,x]/x,{x,0,Infinity}]", "1"),
+    ("Integrate[BesselK[0,x],{x,0,Infinity}]", "Pi/2"),
+    ("Integrate[CosIntegral[x],{x,0,Infinity}]", "0"),
+    ("Integrate[Cos[2x]/(4+x^2),{x,0,Infinity}]", "Pi/(4*E^4)"),
+    ("Integrate[Cos[2x]/(5-4Cos[x]),{x,0,Pi}]", "Pi/12"),
+    (
+      "Integrate[Cos[2x]/Cosh[x],{x,0,Infinity}]",
+      "(Pi*Sech[Pi])/2",
+    ),
+    (
+      "Integrate[Cos[3x]/(1+x^2),{x,-Infinity,Infinity}]",
+      "Pi/E^3",
+    ),
+    ("Integrate[Cos[3x]/(5-4Cos[x]),{x,0,2Pi}]", "Pi/12"),
+    ("Integrate[Cos[Sin[x]],{x,0,Pi}]", "Pi*BesselJ[0, 1]"),
+    (
+      "Integrate[Cos[a x]/(1+x^2),{x,-Infinity,Infinity},Assumptions->a>0]",
+      "Pi/E^a",
+    ),
+    (
+      "Integrate[Cos[a x]/(1+x^2),{x,0,Infinity},Assumptions->Element[a,Reals]]",
+      "Pi/(2*E^Abs[a])",
+    ),
+    (
+      "Integrate[Cos[a x]/(1+x^2),{x,0,Infinity}]",
+      "ConditionalExpression[Pi/(2*E^Abs[a]), Element[a, Reals]]",
+    ),
+    (
+      "Integrate[Cos[a x]/(1+x^2)^2,{x,-Infinity,Infinity},Assumptions->a>0]",
+      "((1 + a)*Pi)/(2*E^a)",
+    ),
+    (
+      "Integrate[Cos[a x]/(b^2+x^2),{x,0,Infinity},Assumptions->a>0&&b>0]",
+      "Pi/(2*b*E^(a*b))",
+    ),
+    (
+      "Integrate[Cos[a x]/Cosh[x],{x,0,Infinity},Assumptions->a>0]",
+      "(Pi*Sech[(a*Pi)/2])/2",
+    ),
+    (
+      "Integrate[Cos[x-1]/(1+x^2),{x,-Infinity,Infinity}]",
+      "(Pi*Cos[1])/E",
+    ),
+    (
+      "Integrate[Cos[x]/((1+x^2)(4+x^2)),{x,-Infinity,Infinity}]",
+      "((-1 + 2*E)*Pi)/(6*E^2)",
+    ),
+    ("Integrate[Cos[x]/(1+x^2),{x,-Infinity,Infinity}]", "Pi/E"),
+    ("Integrate[Cos[x]/(1+x^2),{x,0,Infinity}]", "Pi/(2*E)"),
+    ("Integrate[Cos[x]/(1+x^2)^2,{x,-Infinity,Infinity}]", "Pi/E"),
+    (
+      "Integrate[Cos[x]/(1+x^2)^3,{x,-Infinity,Infinity}]",
+      "(7*Pi)/(8*E)",
+    ),
+    (
+      "Integrate[Cos[x]/(1+x^4),{x,-Infinity,Infinity}]",
+      "(Pi*(Cos[1/Sqrt[2]] + Sin[1/Sqrt[2]]))/(Sqrt[2]*E^(1/Sqrt[2]))",
+    ),
+    (
+      "Integrate[Cos[x]/(1-2a Cos[x]+a^2),{x,0,2Pi},Assumptions->0<a<1]",
+      "(-2*a*Pi)/(-1 + a^2)",
+    ),
+    (
+      "Integrate[Cos[x]/(2+x^2),{x,-Infinity,Infinity}]",
+      "Pi/(Sqrt[2]*E^Sqrt[2])",
+    ),
+    (
+      "Integrate[Cos[x]/(4+x^4),{x,-Infinity,Infinity}]",
+      "(Pi*(Cos[1] + Sin[1]))/(4*E)",
+    ),
+    ("Integrate[Cos[x]/(5-4Cos[x]),{x,0,2Pi}]", "Pi/3"),
+    (
+      "Integrate[Cos[x]/(9+4x^2),{x,0,Infinity}]",
+      "Pi/(12*E^(3/2))",
+    ),
+  ]);
+}
+
+#[test]
+fn integrals_and_quotients_2() {
+  check(&[
+    (
+      "Integrate[Cos[x]/(a+Cos[x]),{x,0,2Pi},Assumptions->a>1]",
+      "(2 - (2*a)/Sqrt[-1 + a^2])*Pi",
+    ),
+    (
+      "Integrate[Cos[x]/(a^2+x^2),{x,-Infinity,Infinity},Assumptions->a>0]",
+      "Pi/(a*E^a)",
+    ),
+    (
+      "Integrate[Cos[x]/(x^2+2x+2),{x,-Infinity,Infinity}]",
+      "(Pi*Cos[1])/E",
+    ),
+    ("Integrate[Cos[x]/Sqrt[x],{x,0,Infinity}]", "Sqrt[Pi/2]"),
+    (
+      "Integrate[Cos[x]Cos[2x]/(1+x^2),{x,-Infinity,Infinity}]",
+      "((1 + E^2)*Pi)/(2*E^3)",
+    ),
+    ("Integrate[Cos[x]^10,{x,0,2Pi}]", "(63*Pi)/128"),
+    ("Integrate[Cos[x]^2/(5+3Sin[x]),{x,0,2Pi}]", "(2*Pi)/9"),
+    ("Integrate[Cos[x^2],{x,-Infinity,Infinity}]", "Sqrt[Pi/2]"),
+    (
+      "Integrate[E^(-2x)Log[x],{x,0,Infinity}]",
+      "(-EulerGamma - Log[2])/2",
+    ),
+    ("Integrate[E^(-2x)Sin[x]/x,{x,0,Infinity}]", "ArcTan[1/2]"),
+    (
+      "Integrate[E^(-a x)Log[x],{x,0,Infinity},Assumptions->a>0]",
+      "-((EulerGamma + Log[a])/a)",
+    ),
+    (
+      "Integrate[E^(-a x)Sin[x]/x,{x,0,Infinity},Assumptions->a>0]",
+      "ArcTan[a^(-1)]",
+    ),
+    ("Integrate[E^(-x)(1-Cos[x])/x,{x,0,Infinity}]", "Log[2]/2"),
+    ("Integrate[E^(-x)/Sqrt[x],{x,0,Infinity}]", "Sqrt[Pi]"),
+    ("Integrate[E^(-x)BesselJ[0,x],{x,0,Infinity}]", "1/Sqrt[2]"),
+    ("Integrate[E^(-x)Cos[x],{x,0,Infinity}]", "1/2"),
+    ("Integrate[E^(-x)Log[x],{x,0,Infinity}]", "-EulerGamma"),
+    (
+      "Integrate[E^(-x)Log[x]/Sqrt[x],{x,0,Infinity}]",
+      "-(Sqrt[Pi]*(EulerGamma + Log[4]))",
+    ),
+    (
+      "Integrate[E^(-x)Log[x]^2,{x,0,Infinity}]",
+      "EulerGamma^2 + Pi^2/6",
+    ),
+    (
+      "Integrate[E^(-x)Log[x]^3,{x,0,Infinity}]",
+      "-EulerGamma^3 - (EulerGamma*Pi^2)/2 - 2*Zeta[3]",
+    ),
+    ("Integrate[E^(-x)Sin[2x]/x,{x,0,Infinity}]", "ArcTan[2]"),
+    ("Integrate[E^(-x)Sin[x]/x,{x,0,Infinity}]", "Pi/4"),
+    ("Integrate[E^(-x)Sin[x]^2/x,{x,0,Infinity}]", "Log[5]/4"),
+    (
+      "Integrate[E^(-x)Sin[x]^2/x^2,{x,0,Infinity}]",
+      "ArcTan[2] - Log[5]/4",
+    ),
+    (
+      "Integrate[E^(-x^2)Cos[2 a x],{x,0,Infinity}]",
+      "Sqrt[Pi]/(2*E^a^2)",
+    ),
+    (
+      "Integrate[E^(-x^2)Cos[x],{x,-Infinity,Infinity}]",
+      "Sqrt[Pi]/E^(1/4)",
+    ),
+    (
+      "Integrate[E^(-x^2)Log[x],{x,0,Infinity}]",
+      "-1/4*(Sqrt[Pi]*(EulerGamma + Log[4]))",
+    ),
+    (
+      "Integrate[E^(-x^2-1/x^2),{x,0,Infinity}]",
+      "Sqrt[Pi]/(2*E^2)",
+    ),
+    (
+      "Integrate[E^(I a x)/(1+x^2),{x,-Infinity,Infinity},Assumptions->a>0]",
+      "Pi/E^a",
+    ),
+    ("Integrate[E^(I x)/(1+x^2),{x,-Infinity,Infinity}]", "Pi/E"),
+    ("Integrate[E^Cos[x],{x,0,2Pi}]", "2*Pi*BesselI[0, 1]"),
+    ("Integrate[EllipticE[x],{x,0,1}]", "4/3"),
+    ("Integrate[EllipticE[x^2],{x,0,1}]", "1/2 + Catalan"),
+    ("Integrate[EllipticK[x],{x,0,1}]", "2"),
+    ("Integrate[EllipticK[x]/Sqrt[x],{x,0,1}]", "4*Catalan"),
+    ("Integrate[EllipticK[x^2],{x,0,1}]", "2*Catalan"),
+    ("Integrate[Erfc[x],{x,0,Infinity}]", "1/Sqrt[Pi]"),
+    ("Integrate[Log[(1+x)/(1-x)]/x,{x,0,1}]", "Pi^2/4"),
+    ("Integrate[Log[1+Cos[x]],{x,0,Pi}]", "-(Pi*Log[2])"),
+    ("Integrate[Log[1+E^(-x)],{x,0,Infinity}]", "Pi^2/12"),
+    ("Integrate[Log[1+x],{x,0,1}]", "-1 + 2*Log[2]"),
+    ("Integrate[Log[1+x]/x^2,{x,1,2}]", "3*Log[2] - (3*Log[3])/2"),
+    ("Integrate[Log[1+x]Log[x]/x,{x,0,1}]", "(-3*Zeta[3])/4"),
+    ("Integrate[Log[1+x]^2/x,{x,0,1}]", "Zeta[3]/4"),
+    ("Integrate[Log[1+x^2]/x,{x,0,1}]", "Pi^2/24"),
+    ("Integrate[Log[1+x^2]/x^2,{x,0,Infinity}]", "Pi"),
+    ("Integrate[Log[1+x^3]/x,{x,0,1}]", "Pi^2/36"),
+    ("Integrate[Log[1-Cos[x]],{x,0,Pi}]", "-(Pi*Log[2])"),
+    ("Integrate[Log[1-E^(-x)],{x,0,Infinity}]", "-1/6*Pi^2"),
+    ("Integrate[Log[1-x]/x,{x,0,1}]", "-1/6*Pi^2"),
+    ("Integrate[Log[1-x]/x^(1/2),{x,0,1}]", "-4 + Log[16]"),
+    ("Integrate[Log[1-x]Log[x]^2/x,{x,0,1}]", "-1/45*Pi^4"),
+    ("Integrate[Log[1-x]^2,{x,0,1}]", "2"),
+    ("Integrate[Log[1-x]^2/x,{x,0,1}]", "2*Zeta[3]"),
+    ("Integrate[Log[1-x^2]/x,{x,0,1}]", "-1/12*Pi^2"),
+    ("Integrate[Log[1/x]^(1/2),{x,0,1}]", "Sqrt[Pi]/2"),
+    (
+      "Integrate[Log[2+Cos[x]],{x,0,Pi}]",
+      "Pi*Log[(2 + Sqrt[3])/2]",
+    ),
+    ("Integrate[Log[Cos[x]],{x,0,Pi/2}]", "-1/2*(Pi*Log[2])"),
+    ("Integrate[Log[Log[1/x]],{x,0,1}]", "-EulerGamma"),
+    ("Integrate[Log[Sin[x]],{x,0,Pi}]", "-(Pi*Log[2])"),
+    ("Integrate[Log[Tanh[x]],{x,0,Infinity}]", "-1/8*Pi^2"),
+    (
+      "Integrate[Log[a+Cos[x]],{x,0,Pi},Assumptions->a>1]",
+      "Pi*Log[(a + Sqrt[-1 + a^2])/2]",
+    ),
+    (
+      "Integrate[Log[x] Log[1+x],{x,0,1}]",
+      "2 - Pi^2/12 - 2*Log[2]",
+    ),
+    ("Integrate[Log[x] Log[1-x],{x,0,1}]", "2 - Pi^2/6"),
+    ("Integrate[Log[x] Log[1-x]/x,{x,0,1}]", "Zeta[3]"),
+    (
+      "Integrate[Log[x]/((1+x)(4+x)),{x,0,Infinity}]",
+      "(2*Log[2]^2)/3",
+    ),
+    (
+      "Integrate[Log[x]/(1+4x^2),{x,0,Infinity}]",
+      "-1/4*(Pi*Log[2])",
+    ),
+    ("Integrate[Log[x]/(1+x),{x,0,1}]", "-1/12*Pi^2"),
+    ("Integrate[Log[x]/(1+x)^2,{x,0,1}]", "-Log[2]"),
+    ("Integrate[Log[x]/(1+x)^2,{x,0,Infinity}]", "0"),
+    ("Integrate[Log[x]/(1+x^2),{x,0,1}]", "-Catalan"),
+    ("Integrate[Log[x]/(1+x^2),{x,0,Infinity}]", "0"),
+    ("Integrate[Log[x]/(1+x^2)^2,{x,0,Infinity}]", "-1/4*Pi"),
+    ("Integrate[Log[x]/(1+x^3),{x,0,Infinity}]", "(-2*Pi^2)/27"),
+    ("Integrate[Log[x]/(1-x),{x,0,1}]", "-1/6*Pi^2"),
+    ("Integrate[Log[x]/(1-x^2),{x,0,1}]", "-1/8*Pi^2"),
+    ("Integrate[Log[x]/(4+x^2),{x,0,Infinity}]", "(Pi*Log[2])/4"),
+    ("Integrate[Log[x]/(9+x^2),{x,0,Infinity}]", "(Pi*Log[3])/6"),
+    ("Integrate[Log[x]/(Sqrt[x](1+x)),{x,0,1}]", "-4*Catalan"),
+    ("Integrate[Log[x]/(Sqrt[x](1-x)),{x,0,1}]", "-1/2*Pi^2"),
+  ]);
+}
+
+#[test]
+fn integrals_and_quotients_3() {
+  check(&[
+    (
+      "Integrate[Log[x]/(a^2+x^2),{x,0,Infinity},Assumptions->a>0]",
+      "(Pi*Log[a])/(2*a)",
+    ),
+    ("Integrate[Log[x]/(x^2+x+1),{x,0,Infinity}]", "0"),
+    ("Integrate[Log[x]/(x^2-1),{x,0,Infinity}]", "Pi^2/4"),
+    ("Integrate[Log[x]/Sqrt[x],{x,0,1}]", "-4"),
+    ("Integrate[Log[x]Log[Log[1/x]],{x,0,1}]", "-1 + EulerGamma"),
+    ("Integrate[Log[x]^2/(1+x),{x,0,1}]", "(3*Zeta[3])/2"),
+    ("Integrate[Log[x]^2/(1+x)^2,{x,0,1}]", "Pi^2/6"),
+    ("Integrate[Log[x]^2/(1+x)^2,{x,0,Infinity}]", "Pi^2/3"),
+    ("Integrate[Log[x]^2/(1+x^2),{x,0,Infinity}]", "Pi^3/8"),
+    ("Integrate[Log[x]^2/(1-x),{x,0,1}]", "2*Zeta[3]"),
+    ("Integrate[Log[x]^3,{x,0,1}]", "-6"),
+    ("Integrate[Log[x]^3/(1+x),{x,0,1}]", "(-7*Pi^4)/120"),
+    ("Integrate[Log[x]^4/(1+x^2),{x,0,Infinity}]", "(5*Pi^5)/32"),
+    ("Integrate[PolyLog[2,-x],{x,0,1}]", "-1 - Pi^2/12 + Log[4]"),
+    ("Integrate[PolyLog[2,x],{x,0,1}]", "-1 + Pi^2/6"),
+    ("Integrate[PolyLog[2,x]/x,{x,0,1}]", "Zeta[3]"),
+    ("Integrate[PolyLog[2,x]Log[x],{x,0,1}]", "3 - Pi^2/3"),
+    ("Integrate[PolyLog[3,x],{x,0,1}]", "1 - Pi^2/6 + Zeta[3]"),
+    ("Integrate[Sin[2x]Cos[x]/x,{x,0,Infinity}]", "Pi/2"),
+    ("Integrate[Sin[Pi x]/(x(1-x^2)),{x,0,Infinity}]", "Pi"),
+    (
+      "Integrate[Sin[a x]/Sinh[x],{x,0,Infinity},Assumptions->a>0]",
+      "(Pi*Tanh[(a*Pi)/2])/2",
+    ),
+    (
+      "Integrate[Sin[a x]/x,{x,0,Infinity},Assumptions->a>0]",
+      "Pi/2",
+    ),
+    ("Integrate[Sin[x]/(1+x^2),{x,-Infinity,Infinity}]", "0"),
+    (
+      "Integrate[Sin[x]/(E^(2Pi x)-1),{x,0,Infinity}]",
+      "(-2 + Coth[1/2])/4",
+    ),
+    (
+      "Integrate[Sin[x]/(E^x+1),{x,0,Infinity}]",
+      "(1 - Pi*Csch[Pi])/2",
+    ),
+    (
+      "Integrate[Sin[x]/(E^x-1),{x,0,Infinity}]",
+      "(-1 + Pi*Coth[Pi])/2",
+    ),
+    (
+      "Integrate[Sin[x]/(x(1+x^2)),{x,0,Infinity}]",
+      "((-1 + E)*Pi)/(2*E)",
+    ),
+    (
+      "Integrate[Sin[x]/(x(1+x^2)^2),{x,0,Infinity}]",
+      "((-3 + 2*E)*Pi)/(4*E)",
+    ),
+    (
+      "Integrate[Sin[x]/(x(4+x^2)),{x,0,Infinity}]",
+      "(Pi*Sinh[1])/(4*E)",
+    ),
+    (
+      "Integrate[Sin[x]/(x^2+2x+2),{x,-Infinity,Infinity}]",
+      "-((Pi*Sin[1])/E)",
+    ),
+    (
+      "Integrate[Sin[x]/Sinh[x],{x,0,Infinity}]",
+      "(Pi*Tanh[Pi/2])/2",
+    ),
+    ("Integrate[Sin[x]/Sqrt[x],{x,0,Infinity}]", "Sqrt[Pi/2]"),
+    ("Integrate[Sin[x]/x,{x,0,Infinity}]", "Pi/2"),
+    ("Integrate[Sin[x]Cos[2x]/x,{x,0,Infinity}]", "0"),
+    ("Integrate[Sin[x]Cos[x]/x,{x,0,Infinity}]", "Pi/4"),
+    ("Integrate[Sin[x]Log[Sin[x]],{x,0,Pi/2}]", "-1 + Log[2]"),
+    ("Integrate[Sin[x]Sin[2x]/x,{x,0,Infinity}]", "Log[3]/2"),
+    ("Integrate[Sin[x]Sin[2x]/x^2,{x,0,Infinity}]", "Pi/2"),
+    (
+      "Integrate[Sin[x]^(3/2)Cos[x]^(1/2),{x,0,Pi/2}]",
+      "Pi/(4*Sqrt[2])",
+    ),
+    ("Integrate[Sin[x]^2 Cos[x]/x^2,{x,0,Infinity}]", "Pi/4"),
+    (
+      "Integrate[Sin[x]^2/(1+x^2),{x,-Infinity,Infinity}]",
+      "(Pi*Sinh[1])/E",
+    ),
+    (
+      "Integrate[Sin[x]^2/(1+x^2),{x,0,Infinity}]",
+      "(Pi*Sinh[1])/(2*E)",
+    ),
+    ("Integrate[Sin[x]^2/(5+4Cos[x]),{x,0,2Pi}]", "Pi/4"),
+    (
+      "Integrate[Sin[x]^2/(x^2(1+x^2)),{x,0,Infinity}]",
+      "((1 + E^(-2))*Pi)/4",
+    ),
+    ("Integrate[Sin[x]^2/x^2,{x,-Infinity,Infinity}]", "Pi"),
+    ("Integrate[Sin[x]^3/x,{x,0,Infinity}]", "Pi/4"),
+    ("Integrate[Sin[x]^3/x^2,{x,0,Infinity}]", "(3*Log[3])/4"),
+    ("Integrate[Sin[x]^3/x^3,{x,0,Infinity}]", "(3*Pi)/8"),
+    ("Integrate[Sin[x]^4 Cos[x]^4,{x,0,2Pi}]", "(3*Pi)/64"),
+    ("Integrate[Sin[x]^4/x^2,{x,0,Infinity}]", "Pi/4"),
+    ("Integrate[Sin[x]^4/x^4,{x,-Infinity,Infinity}]", "(2*Pi)/3"),
+    ("Integrate[Sin[x]^4/x^4,{x,0,Infinity}]", "Pi/3"),
+    ("Integrate[Sin[x]^5/x,{x,0,Infinity}]", "(3*Pi)/16"),
+    ("Integrate[Sin[x]^5/x^3,{x,0,Infinity}]", "(5*Pi)/32"),
+    ("Integrate[Sin[x]^5/x^5,{x,0,Infinity}]", "(115*Pi)/384"),
+    ("Integrate[Sin[x]^6,{x,0,Pi/2}]", "(5*Pi)/32"),
+    ("Integrate[Sin[x]^6/x^6,{x,0,Infinity}]", "(11*Pi)/40"),
+    ("Integrate[Sin[x]^7,{x,0,Pi}]", "32/35"),
+    (
+      "Integrate[Sin[x]^a,{x,0,Pi/2},Assumptions->a>0]",
+      "(Sqrt[Pi]*Gamma[(1 + a)/2])/(2*Gamma[1 + a/2])",
+    ),
+    ("Integrate[Sin[x^2],{x,0,Infinity}]", "Sqrt[Pi/2]/2"),
+    ("Integrate[Sqrt[x(1-x)],{x,0,1}]", "Pi/8"),
+    ("Integrate[Sqrt[x] Log[x],{x,0,1}]", "-4/9"),
+    ("Integrate[Sqrt[x]/(1+x^2),{x,0,Infinity}]", "Pi/Sqrt[2]"),
+    (
+      "Integrate[Sqrt[x]/(E^x-1),{x,0,Infinity}]",
+      "(Sqrt[Pi]*Zeta[3/2])/2",
+    ),
+    (
+      "Integrate[Sqrt[x]E^(-x)Log[x],{x,0,Infinity}]",
+      "-1/2*(Sqrt[Pi]*(-2 + EulerGamma + Log[4]))",
+    ),
+    ("Integrate[Tan[x]^(1/3),{x,0,Pi/2}]", "Pi/Sqrt[3]"),
+    ("Integrate[x ArcSin[x],{x,0,1}]", "Pi/8"),
+    ("Integrate[x ArcTan[x],{x,0,1}]", "(-2 + Pi)/4"),
+    ("Integrate[x BesselK[0,x],{x,0,Infinity}]", "1"),
+    ("Integrate[x E^(-x)/(1+E^(-x)),{x,0,Infinity}]", "Pi^2/12"),
+    ("Integrate[x E^(-x)/(1-E^(-x)),{x,0,Infinity}]", "Pi^2/6"),
+    ("Integrate[x E^(-x)/Sinh[x],{x,0,Infinity}]", "Pi^2/12"),
+    ("Integrate[x E^(-x)Log[x],{x,0,Infinity}]", "1 - EulerGamma"),
+    ("Integrate[x E^(-x)Sin[x],{x,0,Infinity}]", "1/2"),
+    ("Integrate[x E^x,{x,0,1}]", "1"),
+    ("Integrate[x E^x/(E^x+1)^2,{x,0,Infinity}]", "Log[2]"),
+    ("Integrate[x Log[1-E^(-x)],{x,0,Infinity}]", "-Zeta[3]"),
+    ("Integrate[x Log[1-x]Log[x],{x,0,1}]", "1 - Pi^2/12"),
+    ("Integrate[x Log[x]/(1+x),{x,0,1}]", "-1 + Pi^2/12"),
+    ("Integrate[x Log[x]/(1+x^2),{x,0,1}]", "-1/48*Pi^2"),
+  ]);
+}
+
+#[test]
+fn integrals_and_quotients_4() {
+  check(&[
+    ("Integrate[x Log[x]/(1+x^3),{x,0,Infinity}]", "(2*Pi^2)/27"),
+    ("Integrate[x Log[x]/(1-x^2),{x,0,1}]", "-1/24*Pi^2"),
+    ("Integrate[x PolyLog[2,x],{x,0,1}]", "-3/8 + Pi^2/12"),
+    (
+      "Integrate[x Sin[a x]/(b^2+x^2),{x,0,Infinity},Assumptions->a>0&&b>0]",
+      "Pi/(2*E^(a*b))",
+    ),
+    ("Integrate[x Sin[x],{x,0,Pi}]", "Pi"),
+    ("Integrate[x Sin[x]/(1+x^2),{x,-Infinity,Infinity}]", "Pi/E"),
+    ("Integrate[x Sin[x]/(1+x^2),{x,0,Infinity}]", "Pi/(2*E)"),
+    (
+      "Integrate[x Sin[x]/(1+x^4),{x,-Infinity,Infinity}]",
+      "(Pi*Sin[1/Sqrt[2]])/E^(1/Sqrt[2])",
+    ),
+    ("Integrate[x Sin[x]/(4+x^2)^2,{x,0,Infinity}]", "Pi/(8*E^2)"),
+    ("Integrate[x/(1+Cos[x]),{x,0,Pi/2}]", "Pi/2 - Log[2]"),
+    ("Integrate[x/(1+Sin[x]),{x,0,Pi}]", "Pi"),
+    ("Integrate[x/(1+x^3),{x,0,Infinity}]", "(2*Pi)/(3*Sqrt[3])"),
+    ("Integrate[x/(E^(2x)+1),{x,0,Infinity}]", "Pi^2/48"),
+    ("Integrate[x/(E^(2x)-1),{x,0,Infinity}]", "Pi^2/24"),
+    ("Integrate[x/(E^x+1),{x,0,Infinity}]", "Pi^2/12"),
+    ("Integrate[x/Cosh[x],{x,0,Infinity}]", "2*Catalan"),
+    ("Integrate[x/Cosh[x]^2,{x,0,Infinity}]", "Log[2]"),
+    ("Integrate[x/Sinh[x],{x,0,Infinity}]", "Pi^2/4"),
+    ("Integrate[x^2 ArcTan[x],{x,0,1}]", "(-2 + Pi + Log[4])/12"),
+    ("Integrate[x^2 Cos[x]/(1+x^2)^2,{x,0,Infinity}]", "0"),
+    (
+      "Integrate[x^2 E^(-x^2)Log[x],{x,0,Infinity}]",
+      "-1/8*(Sqrt[Pi]*(-2 + EulerGamma + Log[4]))",
+    ),
+    ("Integrate[x^2 E^x Sin[x],{x,0,1}]", "1/2"),
+    ("Integrate[x^2 E^x/(E^x+1)^2,{x,0,Infinity}]", "Pi^2/6"),
+    ("Integrate[x^2 E^x/(E^x-1)^2,{x,0,Infinity}]", "Pi^2/3"),
+    ("Integrate[x^2 Log[x],{x,0,1}]", "-1/9"),
+    ("Integrate[x^2 Log[x]/(1+x^2),{x,0,1}]", "-1 + Catalan"),
+    ("Integrate[x^2/(1+x^2),{x,0,1}]", "1 - Pi/4"),
+    ("Integrate[x^2/(E^x+1),{x,0,Infinity}]", "(3*Zeta[3])/2"),
+    ("Integrate[x^2/(E^x-1),{x,0,Infinity}]", "2*Zeta[3]"),
+    (
+      "Integrate[x^2/(x^4+x^2+1),{x,-Infinity,Infinity}]",
+      "Pi/Sqrt[3]",
+    ),
+    ("Integrate[x^2/Cosh[x]^2,{x,0,Infinity}]", "Pi^2/12"),
+    ("Integrate[x^2/Sinh[x]^2,{x,0,Infinity}]", "Pi^2/6"),
+    ("Integrate[x^3 Sin[x]/(1+x^2)^2,{x,0,Infinity}]", "Pi/(4*E)"),
+    ("Integrate[x^3(1-x)^4,{x,0,1}]", "1/280"),
+    ("Integrate[x^3/(E^x+1),{x,0,Infinity}]", "(7*Pi^4)/120"),
+    ("Integrate[x^4 E^x/(E^x-1)^2,{x,0,Infinity}]", "(4*Pi^4)/15"),
+    ("Integrate[x^x,{x,0,1}]", "Integrate[x^x, {x, 0, 1}]"),
+    (
+      "Integrate[x^2 Log[x]^3/(1+x),{x,0,1}]",
+      "45/8 - (7*Pi^4)/120",
+    ),
+    ("Integrate[(1-x)Log[x]/(1+x),{x,0,1}]", "1 - Pi^2/6"),
+    (
+      "Integrate[Log[x]^2/(1+x+x^2),{x,0,Infinity}]",
+      "(16*Pi^3)/(81*Sqrt[3])",
+    ),
+    (
+      "Integrate[Log[x]^2/(x^2+4),{x,0,Infinity}]",
+      "(Pi^3 + 4*Pi*Log[2]^2)/16",
+    ),
+    ("Integrate[Log[x]^3/(x^2+1),{x,0,Infinity}]", "0"),
+    ("Integrate[Log[x]/(x+2)^2,{x,0,Infinity}]", "Log[2]/2"),
+    (
+      "Integrate[Log[x]/(x+2)^3,{x,0,Infinity}]",
+      "(-1 + Log[2])/8",
+    ),
+    ("Integrate[Log[x]^2/(x+1)^3,{x,0,Infinity}]", "Pi^2/6"),
+    (
+      "Integrate[Log[x]/(a+x)^2,{x,0,Infinity},Assumptions->a>0]",
+      "Log[a]/a",
+    ),
+    (
+      "Integrate[Log[x]/((x+1)(x+2)),{x,0,Infinity}]",
+      "Log[2]^2/2",
+    ),
+    (
+      "Integrate[Log[x]/((x+1)(x^2+1)),{x,0,Infinity}]",
+      "-1/16*Pi^2",
+    ),
+    (
+      "Integrate[x E^(-x^2)Log[x],{x,0,Infinity}]",
+      "-1/4*EulerGamma",
+    ),
+    ("Integrate[x^3/(E^(2x)-1),{x,0,Infinity}]", "Pi^4/240"),
+    (
+      "Integrate[x^3/(E^(a x)-1),{x,0,Infinity},Assumptions->a>0]",
+      "Pi^4/(15*a^4)",
+    ),
+    ("Integrate[x/(E^x-1)^2 E^x x,{x,0,Infinity}]", "Pi^2/3"),
+    ("Integrate[1/(E^x+E^(-x)),{x,0,Infinity}]", "Pi/4"),
+    (
+      "Integrate[x Tanh[x]E^(-x),{x,0,Infinity}]",
+      "-1 + 2*Catalan",
+    ),
+    ("Integrate[x(1-Tanh[x]),{x,0,Infinity}]", "Pi^2/24"),
+    ("Integrate[1-Tanh[x],{x,0,Infinity}]", "Log[2]"),
+    ("Integrate[x(Coth[x]-1),{x,0,Infinity}]", "Pi^2/12"),
+    ("Integrate[Sech[x]^3,{x,0,Infinity}]", "Pi/4"),
+    (
+      "Integrate[Sin[x]/(E^(2x)-1),{x,0,Infinity}]",
+      "(-2 + Pi*Coth[Pi/2])/4",
+    ),
+    (
+      "Integrate[Sin[2x]/(E^x-1),{x,0,Infinity}]",
+      "(-1 + 2*Pi*Coth[2*Pi])/4",
+    ),
+    ("Integrate[(Cos[x]-E^(-x))/x,{x,0,Infinity}]", "0"),
+    ("Integrate[(E^(-x)-E^(-3x))/x,{x,0,Infinity}]", "Log[3]"),
+    (
+      "Integrate[(E^(-x)-E^(-3x))^2/x^2,{x,0,Infinity}]",
+      "Log[729/256]",
+    ),
+    (
+      "Integrate[(1-Cos[x])E^(-x)/x^2,{x,0,Infinity}]",
+      "(Pi - Log[4])/4",
+    ),
+    (
+      "Integrate[Sin[x]Sin[2x]E^(-x)/x,{x,0,Infinity}]",
+      "Log[5]/4",
+    ),
+    ("Integrate[(Sin[x]-x Cos[x])/x^3,{x,0,Infinity}]", "Pi/4"),
+    ("Integrate[(Sin[x]-x Cos[x])^2/x^4,{x,0,Infinity}]", "Pi/6"),
+    ("Integrate[(Sin[2x]-2Sin[x])/x^2,{x,0,Infinity}]", "-Log[4]"),
+    ("Integrate[(x^2-x)/Log[x],{x,0,1}]", "Log[3/2]"),
+    ("Integrate[(x^3-3x+2)/Log[x]^2,{x,0,1}]", "Log[4]"),
+    (
+      "Integrate[(x^a-x^b)/Log[x],{x,0,1},Assumptions->a>0&&b>0]",
+      "Log[(1 + a)/(1 + b)]",
+    ),
+    ("Integrate[x^2/Sqrt[Log[1/x]],{x,0,1}]", "Sqrt[Pi/3]"),
+    ("Integrate[Sqrt[-Log[x]],{x,0,1}]", "Sqrt[Pi]/2"),
+    ("Integrate[(-Log[x])^(3/2),{x,0,1}]", "(3*Sqrt[Pi])/4"),
+    ("Integrate[Log[-Log[x]],{x,0,1}]", "-EulerGamma"),
+    (
+      "Integrate[Log[1+x^2]Log[x],{x,0,1}]",
+      "4 - 2*Catalan - Pi/2 - Log[2]",
+    ),
+    ("Integrate[Log[1-x^2]Log[x]/x,{x,0,1}]", "Zeta[3]/4"),
+    ("Integrate[Log[1+Sqrt[x]],{x,0,1}]", "1/2"),
+    (
+      "Integrate[x ArcTan[x]Log[x],{x,0,1}]",
+      "(6 - 4*Catalan - Pi)/8",
+    ),
+    ("Integrate[ArcTanh[x]Log[x],{x,0,1}]", "Pi^2/24 - Log[2]"),
+  ]);
+}
+
+#[test]
+fn integrals_and_quotients_5() {
+  check(&[
+    ("Integrate[ArcTanh[x],{x,0,1}]", "Log[2]"),
+    ("Integrate[x EllipticK[x],{x,0,1}]", "10/9"),
+    ("Integrate[EllipticE[x]/Sqrt[x],{x,0,1}]", "1 + 2*Catalan"),
+    ("Integrate[PolyLog[2,x^2],{x,0,1}]", "-4 + Pi^2/6 + Log[16]"),
+    ("Integrate[Log[x](1-x)^3,{x,0,1}]", "-25/48"),
+    ("Integrate[Tan[x]^(1/2),{x,0,Pi/2}]", "Pi/Sqrt[2]"),
+    (
+      "Integrate[Sin[x]^(5/2)Cos[x]^(3/2),{x,0,Pi/2}]",
+      "(3*Pi)/(32*Sqrt[2])",
+    ),
+    ("Integrate[Log[Coth[x]],{x,0,Infinity}]", "Pi^2/8"),
+    (
+      "Integrate[x Log[Tanh[x]],{x,0,Infinity}]",
+      "(-7*Zeta[3])/16",
+    ),
+    ("Integrate[Log[1+E^(-2x)],{x,0,Infinity}]", "Pi^2/24"),
+    (
+      "Integrate[(ArcTan[3x]-ArcTan[x])/x,{x,0,Infinity}]",
+      "(Pi*Log[3])/2",
+    ),
+    (
+      "Integrate[(ArcTan[a x]-ArcTan[b x])/x,{x,0,Infinity},Assumptions->a>0&&b>0]",
+      "(Pi*Log[a/b])/2",
+    ),
+    ("Integrate[(Tanh[2x]-Tanh[x])/x,{x,0,Infinity}]", "Log[2]"),
+    ("Integrate[1/(1+x^2),{x,0,1}]", "Pi/4"),
+    ("Integrate[x^2/(1+x^2)^2,{x,0,1}]", "(-2 + Pi)/8"),
+    (
+      "Integrate[(1+E^(-x))/x,{x,0,Infinity}]",
+      "Integrate[(1 + E^(-x))/x, {x, 0, Infinity}]",
+    ),
+    (
+      "Integrate[Cos[x]E^(-x)/x,{x,0,Infinity}]",
+      "Integrate[Cos[x]/(E^x*x), {x, 0, Infinity}]",
+    ),
+    ("Integrate[x/(E^x-E^(-x)),{x,0,Infinity}]", "Pi^2/8"),
+    ("PolyGamma[0,1/2]", "PolyGamma[0, 1/2]"),
+    ("PolyGamma[2,1]", "PolyGamma[2, 1]"),
+    ("PolyGamma[0,3/2]", "PolyGamma[0, 3/2]"),
+    ("PolyGamma[1,1/2]", "Pi^2/2"),
+    ("FunctionExpand[PolyGamma[0,1/2]]", "-EulerGamma - Log[4]"),
+    (
+      "FunctionExpand[PolyGamma[0,3/2]]",
+      "2 - EulerGamma - Log[4]",
+    ),
+    ("FunctionExpand[PolyGamma[2,1]]", "-2*Zeta[3]"),
+    (
+      "Sum[(-1)^k/((k+1)^2+1),{k,0,Infinity}]",
+      "(1 - Pi*Csch[Pi])/2",
+    ),
+    (
+      "Sum[(-1)^k (2k+1)/((2k+1)^2+1),{k,0,Infinity}]",
+      "(Pi*Sech[Pi/2])/4",
+    ),
+    (
+      "Sum[(-1)^k (2k+1)/((2k+1)^2+a^2),{k,0,Infinity}]",
+      "(Pi*Sech[(a*Pi)/2])/4",
+    ),
+    ("Sum[(-1)^k/(k^2+1),{k,1,Infinity}]", "(-1 + Pi*Csch[Pi])/2"),
+    (
+      "Sum[(-1)^k HarmonicNumber[k]/k^2,{k,1,Infinity}]",
+      "(-5*Zeta[3])/8",
+    ),
+    ("Sum[HarmonicNumber[k]/k^2,{k,1,Infinity}]", "2*Zeta[3]"),
+    (
+      "Sum[(-1)^k/(3k+1)^2,{k,0,Infinity}]",
+      "(Zeta[2, 1/6] - Zeta[2, 2/3])/36",
+    ),
+    ("Simplify[(-6+Pi^2)/6]", "(-6 + Pi^2)/6"),
+    ("Simplify[-1+Pi^2/6]", "(-6 + Pi^2)/6"),
+    (
+      "Simplify[(-EulerGamma-Log[a])/a]",
+      "-((EulerGamma + Log[a])/a)",
+    ),
+    ("Simplify[(-a-b)/c]", "-((a + b)/c)"),
+    ("Simplify[-a-b]", "-a - b"),
+    ("Simplify[(-a-b)c]", "-((a + b)*c)"),
+    ("Simplify[Pi/4-Log[2]/2]", "(Pi - Log[4])/4"),
+    ("Simplify[-2+Pi^2/4]", "(-8 + Pi^2)/4"),
+    ("Simplify[Log[a]-Log[b],a>0&&b>0]", "Log[a/b]"),
+    ("Simplify[Log[b]-Log[a],a>0&&b>0]", "Log[b/a]"),
+    ("Simplify[Pi-Pi Log[2]]", "Pi - Pi*Log[2]"),
+    ("Simplify[(-1/2+Log[2]/2)/3+Pi/12]", "(-2 + Pi + Log[4])/12"),
+    ("Simplify[2 Log[2]]", "Log[4]"),
+    ("Simplify[2 Log[2]/3]", "(2*Log[2])/3"),
+    ("Simplify[1+2 Log[2]]", "1 + Log[4]"),
+    ("Simplify[(1+2 Log[2])/5]", "(1 + Log[4])/5"),
+    ("Simplify[Pi Log[2]/2]", "(Pi*Log[2])/2"),
+    ("Simplify[Pi-2 Log[3]]", "Pi - Log[9]"),
+    ("Simplify[Pi+3 Log[2]+2Log[3]]", "Pi + Log[72]"),
+    ("Simplify[Log[2]+Log[3]]", "Log[6]"),
+    ("Simplify[Pi+Log[2]+Log[3]]", "Pi + Log[6]"),
+    ("Simplify[Log[2]-Log[3]]", "-Log[3/2]"),
+    ("Simplify[Pi+Log[2]-Log[3]]", "Pi - Log[3/2]"),
+    ("Simplify[a+2 Log[2]]", "a + Log[4]"),
+    ("Simplify[a 2 Log[2]]", "a*Log[4]"),
+    ("Simplify[(a-2 Log[2])/b]", "(a - Log[4])/b"),
+    ("Simplify[10 Log[2]+x]", "x + Log[1024]"),
+    ("Simplify[20 Log[2]+Pi]", "Pi + 20*Log[2]"),
+    ("Simplify[100 Log[2]+Pi]", "Pi + 100*Log[2]"),
+    ("Simplify[Pi+2 Log[10]]", "Pi + Log[100]"),
+    ("Simplify[Log[4]]", "Log[4]"),
+    ("Simplify[Log[4]+Log[2]]", "Log[8]"),
+    ("Simplify[Pi^2-6 Log[2]^2]", "Pi^2 - 6*Log[2]^2"),
+    ("Simplify[Pi(1-2 Log[2])]", "Pi - Pi*Log[4]"),
+    ("Simplify[Pi/4 (1-2 Log[2])+1]", "(4 + Pi - Pi*Log[4])/4"),
+    ("Simplify[(-a-b)/(c+d)]", "-((a + b)/(c + d))"),
+    ("Simplify[(-a-b c)/d]", "-((a + b*c)/d)"),
+    ("Simplify[(-1-x)/y]", "-((1 + x)/y)"),
+    ("Simplify[(-1-x)/(1-x)]", "(1 + x)/(-1 + x)"),
+    ("Simplify[(-1-x)/2]", "(-1 - x)/2"),
+    ("Simplify[(-a-b)/2]", "(-a - b)/2"),
+    ("Simplify[(-Pi-Log[2])/2]", "(-Pi - Log[2])/2"),
+    ("Simplify[(-Pi-a)/E]", "-((a + Pi)/E)"),
+    ("Simplify[(-a-b)/Sqrt[c]]", "(-a - b)/Sqrt[c]"),
+    ("Simplify[E^(-x)(-a-b)]", "-((a + b)/E^x)"),
+    ("Simplify[(-1-Sin[x])/x]", "-((1 + Sin[x])/x)"),
+    ("Simplify[(-2-2x)/y]", "(-2*(1 + x))/y"),
+    ("Simplify[(-a-b)/(3c)]", "-1/3*(a + b)/c"),
+  ]);
+}
+
+#[test]
+fn integrals_and_quotients_6() {
+  check(&[
+    ("Simplify[-(a/c)-b/c]", "-((a + b)/c)"),
+    ("FullSimplify[(-a-b)/c]", "-((a + b)/c)"),
+    ("FullSimplify[2Log[2]+Pi]", "Pi + Log[4]"),
+    ("Together[-(a/c)-b/c]", "(-a - b)/c"),
+    ("Factor[-(a/c)-b/c]", "-((a + b)/c)"),
+    ("Simplify[Log[a]+Log[b],a>0&&b>0]", "Log[a*b]"),
+    ("Simplify[2Log[a],a>0]", "2*Log[a]"),
+    ("Simplify[Log[a]+2Log[b],a>0&&b>0]", "Log[a] + 2*Log[b]"),
+    ("Simplify[x+Log[a]-Log[b],a>0&&b>0]", "x + Log[a] - Log[b]"),
+    (
+      "Simplify[Log[a]-Log[b]+Log[c],a>0&&b>0&&c>0]",
+      "Log[(a*c)/b]",
+    ),
+    ("Simplify[Log[2]+Log[a],a>0]", "Log[2*a]"),
+    ("Simplify[Log[a]-Log[2],a>0]", "Log[a/2]"),
+    ("Simplify[2 Log[2]+Log[a],a>0]", "Log[4*a]"),
+    ("Factor[(-1-x)/y]", "-((1 + x)/y)"),
+    ("Factor[(-a-b)/c]", "-((a + b)/c)"),
+    ("Factor[(a-b)/c]", "(a - b)/c"),
+    ("Factor[(b-a)/c]", "-((a - b)/c)"),
+    ("Factor[(1-x)/y]", "-((-1 + x)/y)"),
+    ("Factor[(-1-x^2)/y]", "-((1 + x^2)/y)"),
+    ("Factor[(1-x^2)/y]", "-(((-1 + x)*(1 + x))/y)"),
+    ("Factor[(-a-b)/2]", "(-a - b)/2"),
+    ("Factor[(-a-b)/(2c)]", "-1/2*(a + b)/c"),
+    ("Factor[(-x-x^2)/y]", "-((x*(1 + x))/y)"),
+    ("Factor[(-a-b)/(c+d)]", "-((a + b)/(c + d))"),
+    ("Factor[(-1-Sin[x])/x]", "-((1 + Sin[x])/x)"),
+    ("Factor[-a-b]", "-a - b"),
+    ("Factor[(-1-x)/(y-1)]", "-((1 + x)/(-1 + y))"),
+    ("Factor[(-1-x)/(1-y)]", "(1 + x)/(-1 + y)"),
+    ("Factor[(1+x)/(-1-y)]", "-((1 + x)/(1 + y))"),
+    ("Factor[(-1-x)/x]", "-((1 + x)/x)"),
+    ("Factor[(-1-x)/x^2]", "-((1 + x)/x^2)"),
+    ("Factor[-1-1/x]", "-((1 + x)/x)"),
+    ("Factor[(1-a)/c]", "-((-1 + a)/c)"),
+    ("Factor[(1-2a)/c]", "-((-1 + 2*a)/c)"),
+    ("Factor[(-3-2a)/c]", "-((3 + 2*a)/c)"),
+    ("Factor[(-3+2a-a^2)/c]", "-((3 - 2*a + a^2)/c)"),
+    ("Factor[(3+2a-a^2)/c]", "-(((-3 + a)*(1 + a))/c)"),
+    ("Simplify[(b-a)/c]", "(-a + b)/c"),
+    ("Simplify[(a-b)/c]", "(a - b)/c"),
+    ("Simplify[(1-a)/c]", "(1 - a)/c"),
+    ("Simplify[(-a+b-c)/d]", "-((a - b + c)/d)"),
+    ("Simplify[(-a-b+c)/d]", "-((a + b - c)/d)"),
+    ("Simplify[(-a+b+c)/d]", "(-a + b + c)/d"),
+    ("Simplify[(-1-Sqrt[2])/x]", "-((1 + Sqrt[2])/x)"),
+    ("Simplify[(-1-Sqrt[x])/y]", "-((1 + Sqrt[x])/y)"),
+    ("Simplify[(-Log[2]-Pi)/x]", "-((Pi + Log[2])/x)"),
+    ("Simplify[(-1-E^x)/x]", "-((1 + E^x)/x)"),
+    ("Simplify[(-1-x)/(1+x+y)]", "-((1 + x)/(1 + x + y))"),
+    ("Simplify[(-1-x)/(1-y)]", "(1 + x)/(-1 + y)"),
+    ("Simplify[(1-Sin[x])/x]", "(1 - Sin[x])/x"),
+    ("Simplify[(-Sin[x]-Cos[x])/x]", "-((Cos[x] + Sin[x])/x)"),
+    ("Simplify[(-f[x]-g[x])/h[x]]", "-((f[x] + g[x])/h[x])"),
+    ("Simplify[(-a-b)/(c d)]", "-((a + b)/(c*d))"),
+    ("Simplify[(-a-b)/(c^2-d^2)]", "-((a + b)/(c^2 - d^2))"),
+    ("Simplify[(-a-b)^2/c]", "(a + b)^2/c"),
+    ("Simplify[(-a-b)^3/c]", "-((a + b)^3/c)"),
+    ("Simplify[x(-a-b)/c]", "-(((a + b)*x)/c)"),
+    ("Simplify[2(-a-b)/c]", "(-2*(a + b))/c"),
+    ("Simplify[(-a-b)/c^2]", "-((a + b)/c^2)"),
+    ("Simplify[(-2a-2b)/c]", "(-2*(a + b))/c"),
+    (
+      "FunctionExpand[PolyGamma[0,5/2]]",
+      "8/3 - EulerGamma - Log[4]",
+    ),
+    (
+      "FunctionExpand[PolyGamma[0,1/3]]",
+      "-EulerGamma - Pi/(2*Sqrt[3]) - (3*Log[3])/2",
+    ),
+    (
+      "FunctionExpand[PolyGamma[0,1/4]]",
+      "-EulerGamma - Pi/2 - Log[8]",
+    ),
+    (
+      "FunctionExpand[PolyGamma[0,-1/2]]",
+      "2 - EulerGamma - Log[4]",
+    ),
+    ("FunctionExpand[PolyGamma[2,3]]", "2*(9/8 - Zeta[3])"),
+    ("FunctionExpand[PolyGamma[4,1]]", "-24*Zeta[5]"),
+    ("FunctionExpand[PolyGamma[2,1/2]]", "-14*Zeta[3]"),
+    ("FunctionExpand[PolyGamma[1,1/4]]", "8*Catalan + Pi^2"),
+    ("FunctionExpand[PolyGamma[1,3/4]]", "-8*Catalan + Pi^2"),
+    ("FunctionExpand[PolyGamma[1,5/2]]", "-40/9 + Pi^2/2"),
+    ("FunctionExpand[PolyGamma[3,1/2]]", "Pi^4"),
+    (
+      "FunctionExpand[PolyGamma[0,2/3]]",
+      "-EulerGamma + Pi/(2*Sqrt[3]) - (3*Log[3])/2",
+    ),
+    (
+      "FunctionExpand[PolyGamma[0,1/6]]",
+      "-EulerGamma - (Sqrt[3]*Pi)/2 - (3*Log[3])/2 - Log[4]",
+    ),
+    ("FunctionExpand[PolyGamma[0,1+x]]", "PolyGamma[0, 1 + x]"),
+    ("FunctionExpand[PolyGamma[1,1+x]]", "PolyGamma[1, 1 + x]"),
+    ("FunctionExpand[Zeta[2,1/4]]", "8*Catalan + Pi^2"),
+    ("FunctionExpand[Zeta[2,1/3]]", "PolyGamma[1, 1/3]"),
+    ("FunctionExpand[Zeta[3,1/2]]", "7*Zeta[3]"),
+    ("FullSimplify[PolyGamma[0,1/2]]", "PolyGamma[0, 1/2]"),
+    ("FullSimplify[PolyGamma[2,1]]", "PolyGamma[2, 1]"),
+  ]);
+}
+
+#[test]
+fn integrals_and_quotients_7() {
+  check(&[
+    ("PolyGamma[3,1]", "Pi^4/15"),
+    ("PolyGamma[1,3]", "-5/4 + Pi^2/6"),
+    ("PolyGamma[0,5]", "25/12 - EulerGamma"),
+    ("PolyGamma[2,3]", "PolyGamma[2, 3]"),
+    (
+      "Simplify[(2*E^t - 2*Cos[2*t] - Sin[2*t])/(10*E^t)]",
+      "(2*E^t - 2*Cos[2*t] - Sin[2*t])/(10*E^t)",
+    ),
+    (
+      "Simplify[1/5 - Cos[2 t]/(5 E^t) - Sin[2 t]/(10 E^t)]",
+      "(2*E^t - 2*Cos[2*t] - Sin[2*t])/(10*E^t)",
+    ),
+    ("Simplify[(1-E^x-x)/E^x]", "-((-1 + E^x + x)/E^x)"),
+    ("Simplify[(-E^x-x)/E^x]", "-1 - x/E^x"),
+    ("Simplify[(-1-Cos[x]-x)/E^x]", "-((1 + x + Cos[x])/E^x)"),
+    ("Simplify[(-1-Cos[x]-x)/x]", "-((1 + x + Cos[x])/x)"),
+    ("Simplify[(-1-E^x-x)/x^2]", "-((1 + E^x + x)/x^2)"),
+    ("Simplify[(a - b - c)/(10 d)]", "-1/10*(-a + b + c)/d"),
+    (
+      "Simplify[(-E^x-Cos[x])/E^(2x)]",
+      "-((E^x + Cos[x])/E^(2*x))",
+    ),
+    ("Factor[(-E^x-Cos[x])/E^(2x)]", "-((E^x + Cos[x])/E^(2*x))"),
+    ("Factor[(1-x)/(3-x)]", "(-1 + x)/(-3 + x)"),
+    ("Factor[(1-x)(2-y)/z]", "((-1 + x)*(-2 + y))/z"),
+    ("Simplify[(1-E^x-x)/(10E^x)]", "-1/10*(-1 + E^x + x)/E^x"),
+    ("Simplify[(2E^x-2x-y)/(10z)]", "-1/10*(-2*E^x + 2*x + y)/z"),
+    ("Simplify[(2E^x-2x-y)/z]", "-((-2*E^x + 2*x + y)/z)"),
+    ("Simplify[(2a-2x-y)/(10a)]", "-1/10*(-2*a + 2*x + y)/a"),
+    ("Simplify[(2a-2x-y)/a]", "-((-2*a + 2*x + y)/a)"),
+    ("Simplify[(a-x-y)/(10a)]", "-1/10*(-a + x + y)/a"),
+    ("Simplify[(a-x-y)/a]", "-((-a + x + y)/a)"),
+    (
+      "Simplify[(E^t-Cos[t]-Sin[t])/(10E^t)]",
+      "(E^t - Cos[t] - Sin[t])/(10*E^t)",
+    ),
+    (
+      "Simplify[(E^t-Cos[t]-Sin[t])/E^t]",
+      "(E^t - Cos[t] - Sin[t])/E^t",
+    ),
+    (
+      "Simplify[(E^t-2Cos[t]-Sin[t])/E^t]",
+      "(E^t - 2*Cos[t] - Sin[t])/E^t",
+    ),
+    (
+      "Simplify[(1-2Cos[t]-Sin[t])/E^t]",
+      "-((-1 + 2*Cos[t] + Sin[t])/E^t)",
+    ),
+    (
+      "Simplify[(1-2Cos[t]-Sin[t])/(3E^t)]",
+      "-1/3*(-1 + 2*Cos[t] + Sin[t])/E^t",
+    ),
+  ]);
+}
+
+#[test]
+fn messages_for_integrals_and_quotients() {
+  check_messages(&[]);
+}
+
+#[test]
+fn recurrences_and_transforms() {
+  check(&[
+    (
+      "RSolve[a[n+1]==n a[n],a[n],n]",
+      "{{a[n] -> C[1]*Pochhammer[1, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==(n+1) a[n],a[n],n]",
+      "{{a[n] -> C[1]*Pochhammer[1, n]}}",
+    ),
+    (
+      "RSolve[{a[n+1]==(n+1) a[n],a[0]==1},a[n],n]",
+      "{{a[n] -> Pochhammer[1, n]}}",
+    ),
+    (
+      "RSolve[{a[n]==n a[n-1],a[0]==1},a[n],n]",
+      "{{a[n] -> Pochhammer[1, n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==a[n]/n,a[n],n]",
+      "{{a[n] -> C[1]/Pochhammer[1, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==(n+1)/(n+2) a[n],a[n],n]",
+      "{{a[n] -> C[1]/(1 + n)}}",
+    ),
+    (
+      "RSolve[a[n+1]==2(n+1) a[n],a[n],n]",
+      "{{a[n] -> 2^n*C[1]*Pochhammer[1, n]}}",
+    ),
+    (
+      "RSolve[a[n+1]-a[n]==n^2,a[n],n]",
+      "{{a[n] -> (n*(1 - 3*n + 2*n^2))/6 + C[1]}}",
+    ),
+    (
+      "RSolve[a[n+1]-a[n]==n,a[n],n]",
+      "{{a[n] -> ((-1 + n)*n)/2 + C[1]}}",
+    ),
+    (
+      "RSolve[{a[n+1]-a[n]==n,a[0]==0},a[n],n]",
+      "{{a[n] -> ((-1 + n)*n)/2}}",
+    ),
+    (
+      "RSolve[{a[n+1]==a[n]+n^2,a[1]==1},a[n],n]",
+      "{{a[n] -> (6 + n - 3*n^2 + 2*n^3)/6}}",
+    ),
+    (
+      "RSolve[{a[n]==a[n-1]+n,a[0]==1},a[n],n]",
+      "{{a[n] -> (2 + n + n^2)/2}}",
+    ),
+    (
+      "RSolve[a[n+1]-a[n]==2^n,a[n],n]",
+      "{{a[n] -> -1 + 2^n + C[1]}}",
+    ),
+    (
+      "RSolve[a[n+1]-2a[n]==2^n,a[n],n]",
+      "{{a[n] -> 2^(-1 + n)*n + 2^(-1 + n)*C[1]}}",
+    ),
+    (
+      "RSolve[a[n+1]-2a[n]==3^n,a[n],n]",
+      "{{a[n] -> 2^n*(-1 + (3/2)^n) + 2^(-1 + n)*C[1]}}",
+    ),
+    (
+      "RSolve[a[n+1]-2a[n]==n,a[n],n]",
+      "{{a[n] -> 2^n*(1 - (1 + n)/2^n) + 2^(-1 + n)*C[1]}}",
+    ),
+    (
+      "RSolve[{a[n+1]-2a[n]==n,a[0]==1},a[n],n]",
+      "{{a[n] -> -1 + 2^(1 + n) - n}}",
+    ),
+    (
+      "RSolve[a[n+1]-a[n]==1/n,a[n],n]",
+      "{{a[n] -> EulerGamma + C[1] + PolyGamma[0, n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==r a[n]+b,a[n],n]",
+      "{{a[n] -> (b*r^n*(1 - r^(-n)))/(-1 + r) + r^(-1 + n)*C[1]}}",
+    ),
+    (
+      "RSolve[a[n+2]-a[n+1]-6a[n]==0,a[n],n]",
+      "{{a[n] -> (-2)^n*C[1] + 3^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-4a[n+1]+4a[n]==0,a[n],n]",
+      "{{a[n] -> 2^n*C[1] + 2^n*n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]+a[n]==0,a[n],n]",
+      "{{a[n] -> I^n*C[1] + (-I)^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-2a[n+1]+2a[n]==0,a[n],n]",
+      "{{a[n] -> (1 - I)^n*C[1] + (1 + I)^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-a[n]==1,a[n],n]",
+      "{{a[n] -> n/2 + C[1] + (-1)^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-3a[n+1]+2a[n]==n,a[n],n]",
+      "{{a[n] -> -1/2*(n*(1 + n)) + C[1] + 2^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-3a[n+1]+2a[n]==3^n,a[n],n]",
+      "{{a[n] -> 3^n/2 + C[1] + 2^n*C[2]}}",
+    ),
+    (
+      "RSolve[{a[n]==5a[n-1]-6a[n-2],a[0]==0,a[1]==1},a[n],n]",
+      "{{a[n] -> -2^n + 3^n}}",
+    ),
+    (
+      "RSolve[{a[n]==3a[n-1]-2a[n-2],a[0]==1,a[1]==3},a[n],n]",
+      "{{a[n] -> -1 + 2^(1 + n)}}",
+    ),
+    (
+      "RSolve[{a[n+2]==2a[n+1]+a[n],a[0]==0,a[1]==1},a[n],n]",
+      "{{a[n] -> -1/2*((1 - Sqrt[2])^n - (1 + Sqrt[2])^n)/Sqrt[2]}}",
+    ),
+    (
+      "RSolve[{a[n+2]==a[n+1]+2a[n],a[0]==1,a[1]==1},a[n],n]",
+      "{{a[n] -> ((-1)^n + 2^(1 + n))/3}}",
+    ),
+    (
+      "RSolve[a[n+1]==n a[n],a,n]",
+      "{{a -> Function[{n}, C[1]*Pochhammer[1, -1 + n]]}}",
+    ),
+    (
+      "RSolve[a[n+1]-a[n]==n^2,a,n]",
+      "{{a -> Function[{n}, (n*(1 - 3*n + 2*n^2))/6 + C[1]]}}",
+    ),
+    (
+      "RSolveValue[a[n+1]-a[n]==n^2,a[n],n]",
+      "(n*(1 - 3*n + 2*n^2))/6 + C[1]",
+    ),
+    ("RSolve[(n+1)a[n+1]==n a[n],a[n],n]", "{{a[n] -> C[1]/n}}"),
+    (
+      "RSolve[{a[n+1]==(2n+1)a[n],a[0]==1},a[n],n]",
+      "{{a[n] -> 2^(-1 + n)*Pochhammer[3/2, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==a[n]+Sin[n],a[n],n]",
+      "{{a[n] -> C[1] + (Cot[1/2] - Cos[n]*Cot[1/2] - Sin[n])/2}}",
+    ),
+    (
+      "RSolve[a[n+1]==x^n a[n],a[n],n]",
+      "{{a[n] -> x^(((-1 + n)*n)/2)*C[1]}}",
+    ),
+    (
+      "RSolve[a[n+1]==3n a[n],a[n],n]",
+      "{{a[n] -> 3^(-1 + n)*C[1]*Pochhammer[1, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==(n+2) a[n],a[n],n]",
+      "{{a[n] -> C[1]*Pochhammer[1, 1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==(n+3) a[n],a[n],n]",
+      "{{a[n] -> C[1]*Pochhammer[1, 2 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==(n-1) a[n],a[n],n]",
+      "{{a[n] -> C[1]*Pochhammer[1, -2 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==(2n+1) a[n],a[n],n]",
+      "{{a[n] -> 2^(-1 + n)*C[1]*Pochhammer[3/2, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==(2n+3) a[n],a[n],n]",
+      "{{a[n] -> 2^(-1 + n)*C[1]*Pochhammer[5/2, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==(n+1/2) a[n],a[n],n]",
+      "{{a[n] -> C[1]*Pochhammer[3/2, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==(n+c) a[n],a[n],n]",
+      "{{a[n] -> C[1]*Pochhammer[1 + c, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==n^2 a[n],a[n],n]",
+      "{{a[n] -> C[1]*Pochhammer[1, -1 + n]^2}}",
+    ),
+    (
+      "RSolve[a[n+1]==(n+1)^2 a[n],a[n],n]",
+      "{{a[n] -> C[1]*Pochhammer[1, n]^2}}",
+    ),
+    (
+      "RSolve[a[n+1]==n(n+1) a[n],a[n],n]",
+      "{{a[n] -> C[1]*Pochhammer[1, -1 + n]*Pochhammer[2, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==-n a[n],a[n],n]",
+      "{{a[n] -> (-1)^(-1 + n)*C[1]*Pochhammer[1, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==a[n]/(n+1),a[n],n]",
+      "{{a[n] -> C[1]/Pochhammer[2, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==2a[n]/(n+1),a[n],n]",
+      "{{a[n] -> (2^(-1 + n)*C[1])/Pochhammer[2, -1 + n]}}",
+    ),
+    ("RSolve[a[n+1]==n/(n+1) a[n],a[n],n]", "{{a[n] -> C[1]/n}}"),
+    ("RSolve[a[n+1]==(n+1)/n a[n],a[n],n]", "{{a[n] -> n*C[1]}}"),
+    (
+      "RSolve[a[n+1]==n/(n+2) a[n],a[n],n]",
+      "{{a[n] -> C[1]/(n*(1 + n))}}",
+    ),
+    (
+      "RSolve[a[n+1]==(2n+1)/(n+1) a[n],a[n],n]",
+      "{{a[n] -> (2^(-1 + n)*C[1]*Pochhammer[3/2, -1 + n])/Pochhammer[2, -1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==2(2n+1)/(n+2) a[n],a[n],n]",
+      "{{a[n] -> (4^(-1 + n)*C[1]*Pochhammer[3/2, -1 + n])/Pochhammer[3, -1 + n]}}",
+    ),
+    (
+      "RSolve[{a[n+1]==2(2n+1)/(n+2) a[n],a[0]==1},a[n],n]",
+      "{{a[n] -> (4^(-1 + n)*Pochhammer[3/2, -1 + n])/Pochhammer[3, -1 + n]}}",
+    ),
+    (
+      "RSolve[{a[n+1]==n a[n],a[1]==1},a[n],n]",
+      "{{a[n] -> Pochhammer[1, -1 + n]}}",
+    ),
+    (
+      "RSolve[{a[n+1]==2(n+1) a[n],a[0]==1},a[n],n]",
+      "{{a[n] -> 2^n*Pochhammer[1, n]}}",
+    ),
+    (
+      "RSolve[{a[n+1]==a[n]/(n+1),a[0]==1},a[n],n]",
+      "{{a[n] -> Pochhammer[2, -1 + n]^(-1)}}",
+    ),
+    (
+      "RSolve[{a[n+1]==(n+1)/(n+2) a[n],a[0]==1},a[n],n]",
+      "{{a[n] -> (1 + n)^(-1)}}",
+    ),
+    (
+      "RSolve[a[n]==n a[n-1],a[n],n]",
+      "{{a[n] -> C[1]*Pochhammer[1, n]}}",
+    ),
+    (
+      "RSolve[a[n]==2n a[n-1],a[n],n]",
+      "{{a[n] -> 2^n*C[1]*Pochhammer[1, n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==2^n a[n],a[n],n]",
+      "{{a[n] -> 2^(((-1 + n)*n)/2)*C[1]}}",
+    ),
+    (
+      "RSolve[{a[n+1]==2^n a[n],a[0]==1},a[n],n]",
+      "{{a[n] -> 2^(((-1 + n)*n)/2)}}",
+    ),
+    ("RSolve[a[n+1]==a[n]+2n+1,a[n],n]", "{{a[n] -> n^2 + C[1]}}"),
+    (
+      "RSolve[a[n+1]==a[n]+n 2^n,a[n],n]",
+      "{{a[n] -> 2 + 2^n*(-2 + n) + C[1]}}",
+    ),
+    (
+      "RSolve[a[n+1]==a[n]+3^n,a[n],n]",
+      "{{a[n] -> (-1 + 3^n)/2 + C[1]}}",
+    ),
+    (
+      "RSolve[a[n+1]==a[n]+1/n^2,a[n],n]",
+      "{{a[n] -> Pi^2/6 + C[1] - PolyGamma[1, n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==a[n]+1/(n+1),a[n],n]",
+      "{{a[n] -> EulerGamma + C[1] + PolyGamma[0, 1 + n]}}",
+    ),
+    (
+      "RSolve[a[n+1]==a[n]+Cos[n],a[n],n]",
+      "{{a[n] -> C[1] + (1 - Cos[n] + Cot[1/2]*Sin[n])/2}}",
+    ),
+    (
+      "RSolve[a[n+1]==a[n]+x^n,a[n],n]",
+      "{{a[n] -> (-1 + x^n)/(-1 + x) + C[1]}}",
+    ),
+    (
+      "RSolve[a[n+1]==a[n]+(-1)^n,a[n],n]",
+      "{{a[n] -> (1 - (-1)^n)/2 + C[1]}}",
+    ),
+    (
+      "RSolve[a[n]==2a[n-1]+n,a[n],n]",
+      "{{a[n] -> 2^n*(2 - (2 + n)/2^n) + 2^(-1 + n)*C[1]}}",
+    ),
+    (
+      "RSolve[a[n]==2a[n-1]+2^n,a[n],n]",
+      "{{a[n] -> 2^n*n + 2^(-1 + n)*C[1]}}",
+    ),
+    (
+      "RSolve[a[n+1]==3a[n]+2^n,a[n],n]",
+      "{{a[n] -> 3^n*(1 - (2/3)^n) + 3^(-1 + n)*C[1]}}",
+    ),
+    (
+      "RSolve[a[n+1]==3a[n]+n 2^n,a[n],n]",
+      "{{a[n] -> 3^n*(2 - (2/3)^n*(2 + n)) + 3^(-1 + n)*C[1]}}",
+    ),
+    (
+      "RSolve[{a[n+1]==2a[n]+3^n,a[0]==1},a[n],n]",
+      "{{a[n] -> 3^n}}",
+    ),
+    (
+      "RSolve[{a[n+1]==2a[n]+2^n,a[0]==1},a[n],n]",
+      "{{a[n] -> 2^(-1 + n)*(2 + n)}}",
+    ),
+    (
+      "RSolve[{a[n+1]==a[n]+2^n,a[0]==0},a[n],n]",
+      "{{a[n] -> -1 + 2^n}}",
+    ),
+  ]);
+}
+
+#[test]
+fn recurrences_and_transforms_2() {
+  check(&[
+    (
+      "RSolve[{a[n+1]==a[n]+2^n,a[0]==1},a[n],n]",
+      "{{a[n] -> 2^n}}",
+    ),
+    (
+      "RSolve[{a[n]==2a[n-1]+n,a[0]==0},a[n],n]",
+      "{{a[n] -> -2 + 2^(1 + n) - n}}",
+    ),
+    (
+      "RSolve[{a[n]==2a[n-1]+n,a[1]==1},a[n],n]",
+      "{{a[n] -> -2 + 2^(1 + n) - n}}",
+    ),
+    (
+      "RSolve[{a[n+1]==a[n]+1/(n(n+1)),a[1]==0},a[n],n]",
+      "{{a[n] -> (-1 + n)/n}}",
+    ),
+    (
+      "RSolve[{a[n+1]==a[n]+1/n,a[1]==0},a[n],n]",
+      "{{a[n] -> EulerGamma + PolyGamma[0, n]}}",
+    ),
+    (
+      "RSolve[{a[n+1]==a[n]+2n+1,a[0]==0},a[n],n]",
+      "{{a[n] -> n^2}}",
+    ),
+    (
+      "RSolve[{a[n+1]==3a[n]+n,a[0]==c},a[n],n]",
+      "{{a[n] -> (-1 + 3^n + 4*3^n*c - 2*n)/4}}",
+    ),
+    (
+      "RSolve[a[n+1]==n a[n]+n!,a[n],n]",
+      "{{a[n] -> n*Pochhammer[1, -1 + n] + C[1]*Pochhammer[1, -1 + n]}}",
+    ),
+    (
+      "RSolve[(n+1)a[n+1]==n a[n]+1,a[n],n]",
+      "{{a[n] -> 1 + C[1]/n}}",
+    ),
+    (
+      "RSolve[n a[n+1]==(n+1) a[n]+n,a[n],n]",
+      "{{a[n] -> n*C[1] + n*(EulerGamma + PolyGamma[0, 1 + n])}}",
+    ),
+    (
+      "RSolve[a[n+2]-3a[n+1]+2a[n]==1,a[n],n]",
+      "{{a[n] -> -n + C[1] + 2^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-3a[n+1]+2a[n]==2^n,a[n],n]",
+      "{{a[n] -> 2^(-1 + n)*(-2 + n) + C[1] + 2^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-3a[n+1]+2a[n]==n^2,a[n],n]",
+      "{{a[n] -> -1/6*(n*(13 + 3*n + 2*n^2)) + C[1] + 2^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-5a[n+1]+6a[n]==n,a[n],n]",
+      "{{a[n] -> (3 + 2*n)/4 + 2^n*C[1] + 3^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-5a[n+1]+6a[n]==1,a[n],n]",
+      "{{a[n] -> 1/2 + 2^n*C[1] + 3^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-5a[n+1]+6a[n]==4^n,a[n],n]",
+      "{{a[n] -> 2^(-1 + 2*n) + 2^n*C[1] + 3^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-5a[n+1]+6a[n]==2^n,a[n],n]",
+      "{{a[n] -> -(2^(-1 + n)*(2 + n)) + 2^n*C[1] + 3^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-2a[n+1]+a[n]==1,a[n],n]",
+      "{{a[n] -> n^2/2 + C[1] + n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-2a[n+1]+a[n]==n,a[n],n]",
+      "{{a[n] -> ((-3 + n)*n^2)/6 + C[1] + n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-4a[n+1]+4a[n]==2^n,a[n],n]",
+      "{{a[n] -> 2^(-3 + n)*(-1 + n)*n + 2^n*C[1] + 2^n*n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-4a[n+1]+4a[n]==n,a[n],n]",
+      "{{a[n] -> 2 + n + 2^n*C[1] + 2^n*n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-a[n]==n,a[n],n]",
+      "{{a[n] -> ((-2 + n)*n)/4 + C[1] + (-1)^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]+a[n]==1,a[n],n]",
+      "{{a[n] -> 1/2 + I^n*C[1] + (-I)^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-a[n+1]-a[n]==1,a[n],n]",
+      "{{a[n] -> -1 + C[1]*Fibonacci[n] + C[2]*LucasL[n]}}",
+    ),
+    (
+      "RSolve[{a[n+2]-3a[n+1]+2a[n]==1,a[0]==0,a[1]==1},a[n],n]",
+      "{{a[n] -> -2 + 2^(1 + n) - n}}",
+    ),
+    (
+      "RSolve[{a[n+2]-5a[n+1]+6a[n]==n,a[0]==0,a[1]==1},a[n],n]",
+      "{{a[n] -> (3 - 2^(3 + n) + 5*3^n + 2*n)/4}}",
+    ),
+    (
+      "RSolve[{a[n+2]-2a[n+1]+a[n]==1,a[0]==0,a[1]==0},a[n],n]",
+      "{{a[n] -> (-n + n^2)/2}}",
+    ),
+    (
+      "RSolve[{a[n]==a[n-1]+a[n-2]+1,a[0]==0,a[1]==1},a[n],n]",
+      "{{a[n] -> (-2 + 3*Fibonacci[n] + LucasL[n])/2}}",
+    ),
+    (
+      "RSolve[{a[n+2]-a[n]==n,a[0]==0,a[1]==0},a[n],n]",
+      "{{a[n] -> (1 - (-1)^n - 4*n + 2*n^2)/8}}",
+    ),
+    (
+      "RSolve[{a[n]==4a[n-1]-4a[n-2],a[0]==1,a[1]==4},a[n],n]",
+      "{{a[n] -> 2^n*(1 + n)}}",
+    ),
+    (
+      "RSolve[{a[n]==6a[n-1]-9a[n-2],a[0]==1,a[1]==6},a[n],n]",
+      "{{a[n] -> 3^n*(1 + n)}}",
+    ),
+    (
+      "RSolve[{a[n]==7a[n-1]-10a[n-2],a[0]==2,a[1]==1},a[n],n]",
+      "{{a[n] -> 3*2^n - 5^n}}",
+    ),
+    (
+      "RSolve[{a[n+2]==-a[n],a[0]==1,a[1]==0},a[n],n]",
+      "{{a[n] -> ((-I)^n + I^n)/2}}",
+    ),
+    (
+      "RSolve[{a[n+2]==4a[n],a[0]==1,a[1]==1},a[n],n]",
+      "{{a[n] -> 2^(-2 + n)*(3 + (-1)^n)}}",
+    ),
+    (
+      "RSolve[{a[n+2]==2a[n+1]-2a[n],a[0]==0,a[1]==1},a[n],n]",
+      "{{a[n] -> (I/2)*((1 - I)^n - (1 + I)^n)}}",
+    ),
+    (
+      "RSolve[{a[n+2]==4a[n+1]-a[n],a[0]==0,a[1]==1},a[n],n]",
+      "{{a[n] -> -1/2*((2 - Sqrt[3])^n - (2 + Sqrt[3])^n)/Sqrt[3]}}",
+    ),
+    (
+      "RSolve[{a[n+3]==6a[n+2]-11a[n+1]+6a[n],a[0]==0,a[1]==1,a[2]==2},a[n],n]",
+      "{{a[n] -> (-3 + 2^(2 + n) - 3^n)/2}}",
+    ),
+    (
+      "RSolve[{a[n+1]==3a[n],a[0]==2},a[n],n]",
+      "{{a[n] -> 2*3^n}}",
+    ),
+    (
+      "RSolve[{a[n+1]==3a[n],a[0]==3},a[n],n]",
+      "{{a[n] -> 3^(1 + n)}}",
+    ),
+    (
+      "RSolve[{a[n+1]==3a[n],a[1]==1},a[n],n]",
+      "{{a[n] -> 3^(-1 + n)}}",
+    ),
+    (
+      "RSolve[{a[n+1]==2a[n],a[0]==1/2},a[n],n]",
+      "{{a[n] -> 2^(-1 + n)}}",
+    ),
+    (
+      "RSolve[{a[n+1]==4a[n],a[0]==2},a[n],n]",
+      "{{a[n] -> 2^(1 + 2*n)}}",
+    ),
+    (
+      "RSolve[{a[n+1]==a[n]/2,a[0]==4},a[n],n]",
+      "{{a[n] -> 2^(2 - n)}}",
+    ),
+    (
+      "RSolve[{a[n]==3a[n-1]-2a[n-2],a[0]==2,a[1]==6},a[n],n]",
+      "{{a[n] -> 2*(-1 + 2^(1 + n))}}",
+    ),
+    (
+      "RSolve[{a[n]==5a[n-1]-6a[n-2],a[0]==1,a[1]==0},a[n],n]",
+      "{{a[n] -> 3*2^n - 2*3^n}}",
+    ),
+    (
+      "RSolve[{a[n]==5a[n-1]-6a[n-2],a[0]==0,a[1]==2},a[n],n]",
+      "{{a[n] -> -2*(2^n - 3^n)}}",
+    ),
+    (
+      "RSolve[{a[n]==5a[n-1]-6a[n-2],a[0]==0,a[1]==6},a[n],n]",
+      "{{a[n] -> -6*(2^n - 3^n)}}",
+    ),
+    (
+      "RSolve[a[n+2]-4a[n]==0,a[n],n]",
+      "{{a[n] -> 2^n*C[1] + (-2)^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]+3a[n+1]+2a[n]==0,a[n],n]",
+      "{{a[n] -> (-2)^n*C[1] + (-1)^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]+a[n+1]-6a[n]==0,a[n],n]",
+      "{{a[n] -> (-3)^n*C[1] + 2^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-9a[n]==0,a[n],n]",
+      "{{a[n] -> 3^n*C[1] + (-3)^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]+4a[n]==0,a[n],n]",
+      "{{a[n] -> (2*I)^n*C[1] + (-2*I)^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-2a[n]==0,a[n],n]",
+      "{{a[n] -> 2^(n/2)*C[1] + (-1)^n*2^(n/2)*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]+a[n+1]+a[n]==0,a[n],n]",
+      "{{a[n] -> (-1/2 - (I/2)*Sqrt[3])^n*C[1] + (-1/2 + (I/2)*Sqrt[3])^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-2a[n+1]-a[n]==0,a[n],n]",
+      "{{a[n] -> (1 - Sqrt[2])^n*C[1] + (1 + Sqrt[2])^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+2]-2a[n+1]+5a[n]==0,a[n],n]",
+      "{{a[n] -> (1 - 2*I)^n*C[1] + (1 + 2*I)^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+3]-a[n]==0,a[n],n]",
+      "{{a[n] -> C[1] + (-1/2 + (I/2)*Sqrt[3])^n*C[2] + (-1/2 - (I/2)*Sqrt[3])^n*C[3]}}",
+    ),
+    (
+      "RSolve[a[n+3]-2a[n+2]-a[n+1]+2a[n]==0,a[n],n]",
+      "{{a[n] -> (-1)^n*C[1] + C[2] + 2^n*C[3]}}",
+    ),
+    (
+      "RSolve[a[n+4]-a[n]==0,a[n],n]",
+      "{{a[n] -> C[1] + I^n*C[2] + (-1)^n*C[3] + (-I)^n*C[4]}}",
+    ),
+    (
+      "RSolve[2a[n+2]-3a[n+1]+a[n]==0,a[n],n]",
+      "{{a[n] -> C[1]/2^n + C[2]}}",
+    ),
+    (
+      "RSolve[4a[n+2]-a[n]==0,a[n],n]",
+      "{{a[n] -> C[1]/2^n + (-1/2)^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+3]-3a[n+2]+3a[n+1]-a[n]==0,a[n],n]",
+      "{{a[n] -> C[1] + n*C[2] + n^2*C[3]}}",
+    ),
+    (
+      "RSolve[a[n+3]-4a[n+2]+5a[n+1]-2a[n]==0,a[n],n]",
+      "{{a[n] -> C[1] + n*C[2] + 2^n*C[3]}}",
+    ),
+    ("LaplaceTransform[Log[t],t,s]", "-((EulerGamma + Log[s])/s)"),
+    (
+      "LaplaceTransform[t Log[t],t,s]",
+      "(1 - EulerGamma - Log[s])/s^2",
+    ),
+    (
+      "LaplaceTransform[t^2 Log[t],t,s]",
+      "(3 - 2*EulerGamma - 2*Log[s])/s^3",
+    ),
+    (
+      "LaplaceTransform[Log[t]/Sqrt[t],t,s]",
+      "-((Sqrt[Pi]*(EulerGamma + Log[4] + Log[s]))/Sqrt[s])",
+    ),
+    ("LaplaceTransform[Erf[t],t,s]", "(E^(s^2/4)*Erfc[s/2])/s"),
+    ("LaplaceTransform[Erf[Sqrt[t]],t,s]", "1/(s*Sqrt[1 + s])"),
+    (
+      "LaplaceTransform[E^(-t^2),t,s]",
+      "(E^(s^2/4)*Sqrt[Pi]*Erfc[s/2])/2",
+    ),
+    ("LaplaceTransform[1/(1+t),t,s]", "-(E^s*ExpIntegralEi[-s])"),
+    (
+      "LaplaceTransform[E^(-1/t),t,s]",
+      "(2*BesselK[1, 2*Sqrt[s]])/Sqrt[s]",
+    ),
+    (
+      "LaplaceTransform[Sin[Sqrt[t]],t,s]",
+      "Sqrt[Pi]/(2*E^(1/(4*s))*s^(3/2))",
+    ),
+    (
+      "LaplaceTransform[Erfc[t],t,s]",
+      "(1 - E^(s^2/4)*Erfc[s/2])/s",
+    ),
+    (
+      "LaplaceTransform[E^(-1/t)/Sqrt[t],t,s]",
+      "Sqrt[Pi]/(E^(2*Sqrt[s])*Sqrt[s])",
+    ),
+    (
+      "LaplaceTransform[Sqrt[t] E^(-t),t,s]",
+      "Sqrt[Pi]/(2*(1 + s)^(3/2))",
+    ),
+    (
+      "LaplaceTransform[Log[1+t],t,s]",
+      "-((E^s*ExpIntegralEi[-s])/s)",
+    ),
+    ("LaplaceTransform[SinIntegral[t],t,s]", "ArcCot[s]/s"),
+    (
+      "LaplaceTransform[BesselJ[0,Sqrt[t]],t,s]",
+      "1/(E^(1/(4*s))*s)",
+    ),
+    ("LaplaceTransform[t BesselJ[0,t],t,s]", "s/(1 + s^2)^(3/2)"),
+  ]);
+}
+
+#[test]
+fn recurrences_and_transforms_3() {
+  check(&[
+    ("LaplaceTransform[ExpIntegralEi[-t],t,s]", "-(Log[1 + s]/s)"),
+    (
+      "LaplaceTransform[1/Sqrt[1+t],t,s]",
+      "(E^s*Sqrt[Pi]*Erfc[Sqrt[s]])/Sqrt[s]",
+    ),
+    ("LaplaceTransform[Min[t,1],t,s]", "(-1 + E^s)/(E^s*s^2)"),
+    ("LaplaceTransform[Mod[t,1],t,s]", "(1 - s/(-1 + E^s))/s^2"),
+    ("LaplaceTransform[Sin[t]Sinh[t],t,s]", "(2*s)/(4 + s^4)"),
+    ("LaplaceTransform[Cosh[t]Cos[t],t,s]", "s^3/(4 + s^4)"),
+    ("LaplaceTransform[t Sinh[t],t,s]", "(2*s)/(-1 + s^2)^2"),
+    (
+      "LaplaceTransform[t^2 E^(-t) Sin[t],t,s]",
+      "(2*(2 + 6*s + 3*s^2))/(2 + 2*s + s^2)^3",
+    ),
+    (
+      "LaplaceTransform[Sin[t+1],t,s]",
+      "(Cos[1] + s*Sin[1])/(1 + s^2)",
+    ),
+    (
+      "LaplaceTransform[Cos[2t-c],t,s]",
+      "(s*Cos[c] + 2*Sin[c])/(4 + s^2)",
+    ),
+    ("LaplaceTransform[Sinh[t]/t,t,s]", "ArcTanh[s^(-1)]"),
+    (
+      "LaplaceTransform[Sin[a t]^2,t,s]",
+      "(2*a^2)/(4*a^2*s + s^3)",
+    ),
+    (
+      "LaplaceTransform[Cos[t]^4,t,s]",
+      "(24 + 16*s^2 + s^4)/(64*s + 20*s^3 + s^5)",
+    ),
+    (
+      "LaplaceTransform[t Sin[t]^2,t,s]",
+      "(2*(4 + 3*s^2))/(s^2*(4 + s^2)^2)",
+    ),
+    (
+      "LaplaceTransform[t Cos[a t],t,s]",
+      "(-a^2 + s^2)/(a^2 + s^2)^2",
+    ),
+    (
+      "LaplaceTransform[t^n E^(-t),t,s]",
+      "(1 + s)^(-1 - n)*Gamma[1 + n]",
+    ),
+    ("LaplaceTransform[t Sin[a t],t,s]", "(2*a*s)/(a^2 + s^2)^2"),
+    (
+      "LaplaceTransform[(Cos[a t]-Cos[b t])/t,t,s]",
+      "Log[(b^2 + s^2)/(a^2 + s^2)]/2",
+    ),
+    (
+      "LaplaceTransform[(E^(-a t)-E^(-b t))/t,t,s]",
+      "-Log[a + s] + Log[b + s]",
+    ),
+    (
+      "LaplaceTransform[Sin[t]/t E^(-t),t,s]",
+      "ArcTan[(1 + s)^(-1)]",
+    ),
+    (
+      "LaplaceTransform[Sin[t]^3/t,t,s]",
+      "(3*ArcTan[s^(-1)] - ArcTan[3/s])/4",
+    ),
+    ("LaplaceTransform[(1-E^(-t))/t,t,s]", "Log[1 + s^(-1)]"),
+    ("LaplaceTransform[Sinh[t]Cosh[t],t,s]", "(-4 + s^2)^(-1)"),
+    (
+      "LaplaceTransform[LaguerreL[2,t],t,s]",
+      "(2/s^3 - 4/s^2 + 2/s)/2",
+    ),
+    (
+      "LaplaceTransform[Hypergeometric1F1[1,2,t],t,s]",
+      "Log[s/(-1 + s)]",
+    ),
+    ("LaplaceTransform[t^(3/2),t,s]", "(3*Sqrt[Pi])/(4*s^(5/2))"),
+    (
+      "LaplaceTransform[t^2 Sinh[t],t,s]",
+      "(2*(1 + 3*s^2))/(-1 + s^2)^3",
+    ),
+    (
+      "LaplaceTransform[E^(-2t) t Cos[3t],t,s]",
+      "(-5 + 4*s + s^2)/(13 + 4*s + s^2)^2",
+    ),
+    (
+      "LaplaceTransform[HeavisideTheta[t-1] Sin[t],t,s]",
+      "(Cos[1] + s*Sin[1])/(E^s*(1 + s^2))",
+    ),
+    (
+      "LaplaceTransform[E^(-a t) Sin[b t],t,s]",
+      "b/(b^2 + (a + s)^2)",
+    ),
+    (
+      "LaplaceTransform[Sin[t]^2 E^(-t),t,s]",
+      "2/(5 + 7*s + 3*s^2 + s^3)",
+    ),
+    (
+      "LaplaceTransform[Cos[t]Cos[2t]Cos[3t],t,s]",
+      "(576 + 392*s^2 + 42*s^4 + s^6)/(2304*s + 784*s^3 + 56*s^5 + s^7)",
+    ),
+    (
+      "InverseLaplaceTransform[1/(s^2+4)^2,s,t]",
+      "(-2*t*Cos[2*t] + Sin[2*t])/16",
+    ),
+    (
+      "InverseLaplaceTransform[1/(s^2+1)^2,s,t]",
+      "(-(t*Cos[t]) + Sin[t])/2",
+    ),
+    ("InverseLaplaceTransform[s/(s^2+1)^2,s,t]", "(t*Sin[t])/2"),
+    (
+      "InverseLaplaceTransform[s^2/(s^2+1)^2,s,t]",
+      "(t*Cos[t] + Sin[t])/2",
+    ),
+    (
+      "InverseLaplaceTransform[1/(s^2+a^2)^2,s,t]",
+      "(-(a*t*Cos[a*t]) + Sin[a*t])/(2*a^3)",
+    ),
+    (
+      "InverseLaplaceTransform[1/Sqrt[s],s,t]",
+      "1/(Sqrt[Pi]*Sqrt[t])",
+    ),
+    (
+      "InverseLaplaceTransform[1/Sqrt[s^2+1],s,t]",
+      "BesselJ[0, t]",
+    ),
+    (
+      "InverseLaplaceTransform[1/(Sqrt[s](s-1)),s,t]",
+      "E^t*Erf[Sqrt[t]]",
+    ),
+    ("InverseLaplaceTransform[Log[1+1/s],s,t]", "(1 - E^(-t))/t"),
+    ("InverseLaplaceTransform[ArcTan[1/s],s,t]", "Sin[t]/t"),
+    (
+      "InverseLaplaceTransform[E^(-Sqrt[s]),s,t]",
+      "1/(2*E^(1/(4*t))*Sqrt[Pi]*t^(3/2))",
+    ),
+    (
+      "InverseLaplaceTransform[E^(-s)/(s^2+1),s,t]",
+      "-(HeavisideTheta[-1 + t]*Sin[1 - t])",
+    ),
+    (
+      "InverseLaplaceTransform[s/(s-1),s,t]",
+      "E^t + DiracDelta[t]",
+    ),
+    (
+      "InverseLaplaceTransform[1/(s+a)^n,s,t]",
+      "t^(-1 + n)/(E^(a*t)*Gamma[n])",
+    ),
+    ("LaplaceTransform[Sin[a t]/t,t,s]", "ArcTan[a/s]"),
+    ("LaplaceTransform[(1-Cos[t])/t,t,s]", "Log[1 + s^(-2)]/2"),
+    (
+      "LaplaceTransform[(E^(-t)-E^(-2t))/t,t,s]",
+      "Log[(2 + s)/(1 + s)]",
+    ),
+    ("LaplaceTransform[Sin[t]^2/t,t,s]", "Log[1 + 4/s^2]/4"),
+    ("LaplaceTransform[Cos[t]^2,t,s]", "(2 + s^2)/(4*s + s^3)"),
+    ("LaplaceTransform[Sin[t]^2,t,s]", "2/(4*s + s^3)"),
+    ("LaplaceTransform[Sin[t]^3,t,s]", "6/(9 + 10*s^2 + s^4)"),
+    ("LaplaceTransform[Sin[t]Cos[t],t,s]", "(4 + s^2)^(-1)"),
+    (
+      "LaplaceTransform[Sin[t]Cos[2t],t,s]",
+      "(-3 + s^2)/(9 + 10*s^2 + s^4)",
+    ),
+    ("LaplaceTransform[t Sin[t],t,s]", "(2*s)/(1 + s^2)^2"),
+    (
+      "LaplaceTransform[t^2 Cos[3t],t,s]",
+      "(2*s*(-27 + s^2))/(9 + s^2)^3",
+    ),
+    ("LaplaceTransform[Sqrt[t],t,s]", "Sqrt[Pi]/(2*s^(3/2))"),
+    ("LaplaceTransform[BesselJ[0,t],t,s]", "1/Sqrt[1 + s^2]"),
+    ("LaplaceTransform[Floor[t],t,s]", "1/((-1 + E^s)*s)"),
+    ("LaplaceTransform[t^n,t,s]", "s^(-1 - n)*Gamma[1 + n]"),
+    (
+      "LaplaceTransform[y'[t],t,s]",
+      "s*LaplaceTransform[y[t], t, s] - y[0]",
+    ),
+    (
+      "LaplaceTransform[y''[t]+y[t],t,s]",
+      "LaplaceTransform[y[t], t, s] + s^2*LaplaceTransform[y[t], t, s] - s*y[0] - Derivative[1][y][0]",
+    ),
+    ("LaplaceTransform[DiracDelta[t-1],t,s]", "E^(-s)"),
+    ("InverseZTransform[z/(z-2)^2,z,n]", "2^(-1 + n)*n"),
+    ("InverseZTransform[z^2/(z-2)^2,z,n]", "2^n*(1 + n)"),
+    ("InverseZTransform[z/(z-2)^3,z,n]", "2^(-3 + n)*(-1 + n)*n"),
+    ("InverseZTransform[z^2/(z-1)^2,z,n]", "1 + n"),
+    ("InverseZTransform[z/(z-1)^3,z,n]", "((-1 + n)*n)/2"),
+    ("InverseZTransform[z^3/(z-1)^3,z,n]", "(2 + 3*n + n^2)/2"),
+    ("InverseZTransform[1/(z-1),z,n]", "UnitStep[-1 + n]"),
+    (
+      "InverseZTransform[1/(z-2)^2,z,n]",
+      "2^(-2 + n)*(-1 + n)*UnitStep[-1 + n]",
+    ),
+    (
+      "InverseZTransform[1/(z-1)^2,z,n]",
+      "(-1 + n)*UnitStep[-1 + n]",
+    ),
+    ("InverseZTransform[z/(z-a)^2,z,n]", "a^(-1 + n)*n"),
+    ("InverseZTransform[z/(z-a),z,n]", "a^n"),
+    (
+      "InverseZTransform[1/(z-a),z,n]",
+      "a^(-1 + n)*UnitStep[-1 + n]",
+    ),
+    ("InverseZTransform[z/((z-1)(z-2)),z,n]", "-1 + 2^n"),
+    ("InverseZTransform[z^2/((z-1)(z-2)),z,n]", "-1 + 2^(1 + n)"),
+    ("InverseZTransform[z/((z-2)(z-3)),z,n]", "-2^n + 3^n"),
+    (
+      "InverseZTransform[z/((z-1/2)(z-1/3)),z,n]",
+      "6*(2^(-n) - 3^(-n))",
+    ),
+  ]);
+}
+
+#[test]
+fn recurrences_and_transforms_4() {
+  check(&[
+    ("InverseZTransform[z/(z^2-1),z,n]", "(1 - (-1)^n)/2"),
+    ("InverseZTransform[z^2/(z^2-1),z,n]", "(1 + (-1)^n)/2"),
+    ("InverseZTransform[z/(z+1),z,n]", "(-1)^n"),
+    ("InverseZTransform[z/(z^2-3z+2),z,n]", "-1 + 2^n"),
+    ("InverseZTransform[z/(z^2-5z+6),z,n]", "-2^n + 3^n"),
+    ("InverseZTransform[(2z^2-3z)/(z^2-3z+2),z,n]", "1 + 2^n"),
+    ("InverseZTransform[z/((z-1)^2(z-2)),z,n]", "-1 + 2^n - n"),
+    (
+      "InverseZTransform[z/((z-a)(z-b)),z,n]",
+      "(a^n - b^n)/(a - b)",
+    ),
+    ("InverseZTransform[1/z,z,n]", "KroneckerDelta[1 - n]"),
+    ("InverseZTransform[1/z^2,z,n]", "KroneckerDelta[2 - n]"),
+    ("InverseZTransform[3z/(z-2),z,n]", "3*2^n"),
+    ("InverseZTransform[z/(2z-1),z,n]", "2^(-1 - n)"),
+    ("InverseZTransform[Log[z/(z-1)],z,n]", "UnitStep[-1 + n]/n"),
+    (
+      "InverseZTransform[Log[1+1/z],z,n]",
+      "-(((-1)^n*UnitStep[-1 + n])/n)",
+    ),
+    ("InverseZTransform[z(z+1)/(z-1)^3,z,n]", "n^2"),
+    ("InverseZTransform[z/(z-1/2)^2,z,n]", "2^(1 - n)*n"),
+    ("InverseZTransform[z^2/((z-1)(z-1/2)),z,n]", "2 - 2^(-n)"),
+    ("ZTransform[n 2^n,n,z]", "(2*z)/(-2 + z)^2"),
+    ("ZTransform[1/n!,n,z]", "E^z^(-1)"),
+    (
+      "ZTransform[Cos[n],n,z]",
+      "(z*(z - Cos[1]))/(1 + z^2 - 2*z*Cos[1])",
+    ),
+    ("ZTransform[n^3,n,z]", "(z*(1 + 4*z + z^2))/(-1 + z)^4"),
+    ("ZTransform[1/(n+1),n,z]", "-(z*Log[1 - z^(-1)])"),
+    ("ZTransform[UnitStep[n-2],n,z]", "1/((-1 + z)*z)"),
+    (
+      "ZTransform[a^n Sin[b n],n,z]",
+      "(a*z*Sin[b])/(a^2 + z^2 - 2*a*z*Cos[b])",
+    ),
+    ("ZTransform[n^2 2^n,n,z]", "(2*z*(2 + z))/(-2 + z)^3"),
+    ("ZTransform[n a^n,n,z]", "(a*z)/(a - z)^2"),
+    ("ZTransform[(-1)^n,n,z]", "z/(1 + z)"),
+    ("ZTransform[n(n-1),n,z]", "(2*z)/(-1 + z)^3"),
+    ("ZTransform[Binomial[n,2],n,z]", "z/(-1 + z)^3"),
+    ("ZTransform[2^n/n!,n,z]", "E^(2/z)"),
+    ("ZTransform[Sin[n Pi/2],n,z]", "z/(1 + z^2)"),
+    ("ZTransform[DiscreteDelta[n],n,z]", "1"),
+    ("ZTransform[DiscreteDelta[n-3],n,z]", "z^(-3)"),
+    ("ZTransform[KroneckerDelta[n],n,z]", "1"),
+    ("ZTransform[UnitStep[n-1],n,z]", "(-1 + z)^(-1)"),
+    ("ZTransform[UnitStep[n-1] 2^n,n,z]", "2/(-2 + z)"),
+    ("ZTransform[n UnitStep[n-1],n,z]", "z/(-1 + z)^2"),
+    ("ZTransform[Fibonacci[n],n,z]", "z/(-1 - z + z^2)"),
+    ("ZTransform[E^(-n),n,z]", "(E*z)/(-1 + E*z)"),
+    ("ZTransform[a^n/n!,n,z]", "E^(a/z)"),
+    ("ZTransform[(1/2)^n,n,z]", "(2*z)/(-1 + 2*z)"),
+    (
+      "ZTransform[Cosh[n],n,z]",
+      "(z*(z - Cosh[1]))/(1 + z^2 - 2*z*Cosh[1])",
+    ),
+    (
+      "ZTransform[2^n+3^n,n,z]",
+      "(z*(-5 + 2*z))/((-3 + z)*(-2 + z))",
+    ),
+    (
+      "ZTransform[a[n+1],n,z]",
+      "-(z*a[0]) + z*ZTransform[a[n], n, z]",
+    ),
+    (
+      "ZTransform[a[n+2],n,z]",
+      "-(z^2*a[0]) - z*a[1] + z^2*ZTransform[a[n], n, z]",
+    ),
+    ("ZTransform[a[n-1],n,z]", "a[-1] + ZTransform[a[n], n, z]/z"),
+    (
+      "ZTransform[1/(2n+1),n,z]",
+      "ArcTanh[Sqrt[z^(-1)]]/Sqrt[z^(-1)]",
+    ),
+    (
+      "ZTransform[HarmonicNumber[n],n,z]",
+      "Log[1 - z^(-1)]/(-1 + z^(-1))",
+    ),
+    ("ZTransform[1/(2n)!,n,z]", "Cosh[Sqrt[z^(-1)]]"),
+    ("ZTransform[2^(n+1),n,z]", "(2*z)/(-2 + z)"),
+    ("ZTransform[(n+1)(n+2)/2,n,z]", "z^3/(-1 + z)^3"),
+    (
+      "Limit[ExpIntegralEi[-t]-ExpIntegralEi[-3t],t->0]",
+      "-Log[3]",
+    ),
+    (
+      "Limit[Log[t]/s-Log[t+s t]/s,t->0,Direction->\"FromAbove\"]",
+      "-(Log[1 + s]/s)",
+    ),
+    (
+      "Limit[Gamma[0,t]-Gamma[0,s t],t->0,Direction->\"FromAbove\"]",
+      "Log[s]",
+    ),
+    (
+      "Limit[Log[Sin[2t]]-Log[t],t->0,Direction->\"FromAbove\"]",
+      "Log[2]",
+    ),
+    (
+      "Limit[Log[-t]-Log[t],t->0,Direction->\"FromAbove\"]",
+      "I*Pi",
+    ),
+    ("Limit[ExpIntegralEi[t]-Log[t],t->0]", "Indeterminate"),
+    (
+      "Integrate[ExpIntegralEi[-t] E^(-s t),{t,0,Infinity},Assumptions->s>0]",
+      "-(Log[1 + s]/s)",
+    ),
+    (
+      "Integrate[ExpIntegralEi[-t] E^(-2 t),{t,0,Infinity}]",
+      "-1/2*Log[3]",
+    ),
+    (
+      "RSolve[a[n] == a[n+1] + n, a[n], n]",
+      "{{a[n] -> -1/2*((-1 + n)*n) + C[1]}}",
+    ),
+    (
+      "RSolve[{a[n] == a[n+1] + n, a[0]==0}, a[n], n]",
+      "{{a[n] -> -1/2*((-1 + n)*n)}}",
+    ),
+    (
+      "RSolve[{a[n] == a[n+1] + n, a[0]==1}, a[n], n]",
+      "{{a[n] -> (2 + n - n^2)/2}}",
+    ),
+    ("Solve[Sqrt[x+3]+Sqrt[x-2]==5,x]", "{{x -> 6}}"),
+    (
+      "Solve[x^4-5x^2+4==0,x]",
+      "{{x -> -2}, {x -> -1}, {x -> 1}, {x -> 2}}",
+    ),
+    (
+      "Solve[{x+y==3,x y==2},{x,y}]",
+      "{{x -> 1, y -> 2}, {x -> 2, y -> 1}}",
+    ),
+    ("Solve[Log[x]+Log[x-1]==Log[2],x]", "{{x -> 2}}"),
+    (
+      "Solve[2^x==8,x]",
+      "{{x -> ConditionalExpression[((2*I)*Pi*C[1])/Log[2] + Log[8]/Log[2], Element[C[1], Integers]]}}",
+    ),
+    (
+      "Solve[Sin[x]==1/2&&0<x<2Pi,x]",
+      "{{x -> Pi/6}, {x -> (5*Pi)/6}}",
+    ),
+    ("Reduce[x^2-3x+2>0,x]", "x < 1 || x > 2"),
+    (
+      "Reduce[Abs[x-1]<2,x,Reals]",
+      "Inequality[-1, Less, x, Less, 3]",
+    ),
+    (
+      "Reduce[x^2+y^2==25&&x>0&&y>0,{x,y},Integers]",
+      "(x == 3 && y == 4) || (x == 4 && y == 3)",
+    ),
+    ("Reduce[(x-1)/(x+2)>=0,x]", "x < -2 || x >= 1"),
+    (
+      "Reduce[a x==b,x]",
+      "(b == 0 && a == 0) || (a != 0 && x == b/a)",
+    ),
+    (
+      "FindInstance[x^2+y^2==13&&x>0&&y>0,{x,y},Integers]",
+      "{{x -> 2, y -> 3}}",
+    ),
+    (
+      "FindInstance[x^2-2y^2==1&&x>1&&y>0,{x,y},Integers]",
+      "{{x -> 3, y -> 2}}",
+    ),
+    ("Minimize[x^2+2x+3,x]", "{2, {x -> -1}}"),
+    (
+      "Minimize[{x+y,x^2+y^2<=1},{x,y}]",
+      "{-Sqrt[2], {x -> -(1/Sqrt[2]), y -> -(1/Sqrt[2])}}",
+    ),
+    ("Maximize[{x y,x+y==10},{x,y}]", "{25, {x -> 5, y -> 5}}"),
+    ("Minimize[{x^2+y^2,x+2y>=5},{x,y}]", "{5, {x -> 1, y -> 2}}"),
+    ("MinValue[x^4-3x^2+2,x]", "-1/4"),
+  ]);
+}
+
+#[test]
+fn recurrences_and_transforms_5() {
+  check(&[
+    ("ArgMin[x^2-4x,x]", "2"),
+    ("LinearProgramming[{1,1},{{1,2}},{3}]", "{0, 3/2}"),
+    ("FindRoot[Cos[x]==x,{x,1}]", "{x -> 0.7390851332151607}"),
+    (
+      "RSolve[a[n+1]==2a[n]+1,a[n],n]",
+      "{{a[n] -> 2^n*(1 - 2^(-n)) + 2^(-1 + n)*C[1]}}",
+    ),
+    (
+      "RSolve[{a[n+2]==a[n+1]+a[n],a[0]==0,a[1]==1},a[n],n]",
+      "{{a[n] -> Fibonacci[n]}}",
+    ),
+    (
+      "DSolve[y'[x]+y[x]==x,y[x],x]",
+      "{{y[x] -> -1 + x + C[1]/E^x}}",
+    ),
+    (
+      "DSolve[{y'[x]==y[x]^2,y[0]==1},y[x],x]",
+      "{{y[x] -> (1 - x)^(-1)}}",
+    ),
+    (
+      "DSolve[y''[x]+y[x]==Tan[x],y[x],x]",
+      "{{y[x] -> -(ArcTanh[Sin[x]]*Cos[x]) + C[1]*Cos[x] + C[2]*Sin[x]}}",
+    ),
+    (
+      "DSolve[x y'[x]==y[x]+x^2,y[x],x]",
+      "{{y[x] -> x^2 + x*C[1]}}",
+    ),
+    (
+      "DSolve[x^2 y''[x]+x y'[x]-y[x]==0,y[x],x]",
+      "{{y[x] -> C[1]/x + x*C[2]}}",
+    ),
+    (
+      "DSolve[{x'[t]==y[t],y'[t]==-x[t]},{x[t],y[t]},t]",
+      "{{x[t] -> C[1]*Cos[t] + C[2]*Sin[t], y[t] -> C[2]*Cos[t] - C[1]*Sin[t]}}",
+    ),
+    (
+      "DSolve[y''[x]==y'[x]^2,y[x],x]",
+      "{{y[x] -> C[2] - Log[x + C[1]]}}",
+    ),
+    (
+      "DSolve[D[u[x,t],t]==D[u[x,t],x],u[x,t],{x,t}]",
+      "{{u[x, t] -> C[1][t + x]}}",
+    ),
+    (
+      "Series[Exp[Sin[x]],{x,0,5}]",
+      "SeriesData[x, 0, {1, 1, 1/2, 0, -1/8, -1/15}, 0, 6, 1]",
+    ),
+    (
+      "Series[Log[Cos[x]],{x,0,6}]",
+      "SeriesData[x, 0, {-1/2, 0, -1/12, 0, -1/45}, 2, 7, 1]",
+    ),
+    (
+      "Series[1/(1-x-x^2),{x,0,6}]",
+      "SeriesData[x, 0, {1, 1, 2, 3, 5, 8, 13}, 0, 7, 1]",
+    ),
+    (
+      "Series[Sqrt[1+x],{x,Infinity,3}]",
+      "SeriesData[x, Infinity, {1, 0, 1/2, 0, -1/8, 0, 1/16}, -1, 7, 2]",
+    ),
+    (
+      "Series[Gamma[x],{x,0,2}]",
+      "SeriesData[x, 0, {1, -EulerGamma, (6*EulerGamma^2 + Pi^2)/12, (-2*EulerGamma^3 - EulerGamma*Pi^2 + 2*PolyGamma[2, 1])/12}, -1, 3, 1]",
+    ),
+    (
+      "Series[Tan[x],{x,Pi/2,3}]",
+      "SeriesData[x, Pi/2, {-1, 0, 1/3, 0, 1/45}, -1, 4, 1]",
+    ),
+    (
+      "Series[x^x,{x,0,3}]",
+      "SeriesData[x, 0, {1, Log[x], Log[x]^2/2, Log[x]^3/6}, 0, 4, 1]",
+    ),
+    (
+      "Series[Zeta[s],{s,1,2}]",
+      "SeriesData[s, 1, {1, EulerGamma, -StieltjesGamma[1], StieltjesGamma[2]/2}, -1, 3, 1]",
+    ),
+    (
+      "Normal[Series[ArcTan[x],{x,Infinity,5}]]",
+      "Pi/2 - 1/(5*x^5) + 1/(3*x^3) - x^(-1)",
+    ),
+    (
+      "SeriesCoefficient[1/(1-x)^2,{x,0,n}]",
+      "Piecewise[{{1 + n, n >= 0}}, 0]",
+    ),
+    (
+      "SeriesCoefficient[Exp[2x],{x,0,n}]",
+      "Piecewise[{{2^n/n!, n >= 0}}, 0]",
+    ),
+    ("Residue[1/(z^2+1),{z,I}]", "-1/2*I"),
+    ("Residue[Gamma[z],{z,-2}]", "1/2"),
+    ("Residue[Exp[1/z],{z,0}]", "1"),
+    ("Limit[(1+a/x)^x,x->Infinity]", "E^a"),
+    ("Limit[(Sin[x]-x)/x^3,x->0]", "-1/6"),
+    ("Limit[x^2 Log[x],x->0]", "0"),
+    ("Limit[(3^x+5^x)^(1/x),x->Infinity]", "5"),
+    ("Limit[Sin[x]/x,x->Infinity]", "0"),
+    ("Limit[(x^x-1)/(x-1),x->1]", "1"),
+    ("Limit[Gamma[x+1/2]/Gamma[x]/Sqrt[x],x->Infinity]", "1"),
+    ("LaplaceTransform[t^2 E^(-3t),t,s]", "2/(3 + s)^3"),
+    ("LaplaceTransform[HeavisideTheta[t-2],t,s]", "1/(E^(2*s)*s)"),
+    (
+      "InverseLaplaceTransform[1/(s(s+1)^2),s,t]",
+      "(-1 + E^t - t)/E^t",
+    ),
+    (
+      "InverseLaplaceTransform[E^(-2s)/s^2,s,t]",
+      "(-2 + t)*HeavisideTheta[-2 + t]",
+    ),
+    ("FourierTransform[E^(-t^2),t,w]", "1/(Sqrt[2]*E^(w^2/4))"),
+    ("FourierTransform[1/(1+t^2),t,w]", "Sqrt[Pi/2]/E^Abs[w]"),
+    ("FourierTransform[UnitBox[t],t,w]", "Sinc[w/2]/Sqrt[2*Pi]"),
+    (
+      "InverseFourierTransform[E^(-w^2),w,t]",
+      "1/(Sqrt[2]*E^(t^2/4))",
+    ),
+    (
+      "FourierSeries[x,x,3]",
+      "I/E^(I*x) - I*E^(I*x) - (I/2)/E^((2*I)*x) + (I/2)*E^((2*I)*x) + (I/3)/E^((3*I)*x) - (I/3)*E^((3*I)*x)",
+    ),
+    ("FourierSinCoefficient[x,x,n]", "(-2*(-1)^n)/n"),
+    (
+      "FourierTrigSeries[x^2,x,3]",
+      "Pi^2/3 + 4*(-Cos[x] + Cos[2*x]/4 - Cos[3*x]/9)",
+    ),
+    ("ZTransform[n^2,n,z]", "(z*(1 + z))/(-1 + z)^3"),
+    ("ZTransform[2^n,n,z]", "z/(-2 + z)"),
+    ("InverseZTransform[z/(z-1),z,n]", "1"),
+    ("MellinTransform[E^(-x),x,s]", "Gamma[s]"),
+    ("MellinTransform[1/(1+x),x,s]", "Pi*Csc[Pi*s]"),
+    ("Convolve[E^(-x^2),E^(-x^2),x,y]", "Sqrt[Pi/2]/E^(y^2/2)"),
+    ("Convolve[UnitBox[x],UnitBox[x],x,y]", "UnitTriangle[y]"),
+  ]);
+}
+
+#[test]
+fn messages_for_recurrences_and_transforms() {
+  check_messages(&[]);
+}

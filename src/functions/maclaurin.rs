@@ -274,8 +274,20 @@ pub(crate) fn expanded_for_limit(
   let mut found = Vec::new();
   specials(f, var, &mut found);
   found.retain(|s| vanishes(&s.argument, var, point));
+  let mut logs = Vec::new();
+  logarithms(f, &mut logs);
+  // `Log[c x]` is `Log[c] + Log[x]` for a positive `x`, whatever `c` is.
+  let above = !two_sided && side == 1;
   if found.is_empty() {
-    return None;
+    let near = |l: &Expr| {
+      expr_children(l)
+        .first()
+        .is_some_and(|a| vanishes(a, var, point))
+    };
+    if !above || logs.iter().filter(|l| near(l)).count() < 2 {
+      return None;
+    }
+    logs.retain(near);
   }
   let distance = id_expr(var);
   let moved = |e: &Expr| {
@@ -287,16 +299,35 @@ pub(crate) fn expanded_for_limit(
     let (slope, offset) = linear(&moved(argument), var)?;
     matches!(offset, Expr::Integer(0)).then_some(slope)
   };
+  // The sign of a rate, by the active assumptions if need be.
+  let is_positive = |rate: &Expr| -> Option<bool> {
+    if let Some(x) = try_eval_to_f64(rate) {
+      return Some(x > 0.0);
+    }
+    match crate::functions::assumed_sign::AssumedSigns::active().sign(rate)? {
+      1 => Some(true),
+      -1 => Some(false),
+      _ => None,
+    }
+  };
   let log_distance = || call1("Log", distance.clone());
   let mut replacements = Vec::new();
   for special in &found {
     let rate = slope(&special.argument)?;
     let mut log = log_distance();
     if special.is_logarithmic() {
-      let positive = try_eval_to_f64(&rate)? > 0.0;
-      // The principal value of `ExpIntegralEi` is real on both sides.
+      let known = is_positive(&rate);
+      let positive = match known {
+        Some(positive) => positive,
+        None if above => true,
+        None => return None,
+      };
+      // The principal value of `ExpIntegralEi` is real on both sides, a
+      // logarithm next to it is not.
       let exponential = special.name == "ExpIntegralEi";
-      if exponential && two_sided || !exponential && !positive {
+      if exponential && two_sided && !logs.is_empty()
+        || !exponential && !positive
+      {
         return None;
       }
       let size = if positive {
@@ -304,7 +335,19 @@ pub(crate) fn expanded_for_limit(
       } else {
         neg(rate.clone())
       };
-      log = plus2(call1("Log", size), log);
+      let constant = if exponential && known.is_none() {
+        // The principal value for a rate of any sign.
+        times2(
+          make_rational(1, 2),
+          minus2(
+            call1("Log", size.clone()),
+            call1("Log", pow2(size, int(-1))),
+          ),
+        )
+      } else {
+        call1("Log", size)
+      };
+      log = plus2(constant, log);
     }
     let t = times2(rate, distance.clone());
     replacements.push((
@@ -312,19 +355,19 @@ pub(crate) fn expanded_for_limit(
       special.expansion(&t, &log, LIMIT_TERMS),
     ));
   }
-  if found.iter().any(Special::is_logarithmic) {
-    let mut logs = Vec::new();
-    logarithms(f, &mut logs);
+  if found.is_empty() || found.iter().any(Special::is_logarithmic) {
     for logarithm in &logs {
       let Expr::FunctionCall { args, .. } = logarithm else {
         continue;
       };
       if let Some(rate) = slope(&args[0]) {
-        if try_eval_to_f64(&rate)? <= 0.0 {
+        if !above && !is_positive(&rate)? {
           return None;
         }
         let split = plus2(call1("Log", rate), log_distance());
         replacements.push((logarithm.clone(), split));
+      } else if found.is_empty() {
+        return None;
       }
     }
   }

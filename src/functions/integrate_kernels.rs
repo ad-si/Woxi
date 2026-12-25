@@ -1234,16 +1234,28 @@ fn quarter_period(f: &Expr, var: &str) -> Option<KernelIntegral> {
     let Expr::FunctionCall { name, args } = base else {
       return None;
     };
-    let slot = ["Sin", "Cos"].iter().position(|n| n == name)?;
+    let slot = match name.as_str() {
+      "Sin" | "Tan" => 0,
+      "Cos" | "Cot" => 1,
+      _ => return None,
+    };
     if !matches!(&args[..], [Expr::Identifier(v)] if v == var)
       || !is_constant_wrt(&exponent, var)
     {
       return None;
     }
     exponents[slot] = add(&exponents[slot], &exponent);
+    if matches!(name.as_str(), "Tan" | "Cot") {
+      exponents[1 - slot] = add(&exponents[1 - slot], &negated(&exponent));
+    }
   }
   if !exponents.iter().any(has_parameters) {
-    return None;
+    // Two fractional powers with an integer sum: `Gamma[a] Gamma[n - a]`.
+    let rational = |e: &Expr| crate::functions::math_ast::expr_to_rational(e);
+    let ((p, d), (q, e)) = (rational(&exponents[0])?, rational(&exponents[1])?);
+    if d < 2 || d != e || (p + q) % (2 * d) != 0 || p <= -d || q <= -d {
+      return None;
+    }
   }
   let mut conditions = Conditions::new();
   let half = |e: &Expr| {
@@ -1264,6 +1276,27 @@ fn quarter_period(f: &Expr, var: &str) -> Option<KernelIntegral> {
     ]),
   ));
   let gamma = |e: Expr| call1("Gamma", e);
+  if let Some((a, b)) = crate::functions::math_ast::expr_to_rational(&half(&p))
+    && let Expr::Integer(n) = sum
+  {
+    // `Gamma[r] Gamma[1 - r]` for the fractional part, and the steps.
+    let r = a.rem_euclid(b);
+    let steps = |from: i128, to: i128| -> Vec<Expr> {
+      (0..(to - from) / b)
+        .map(|j| make_rational(from + j * b, b))
+        .collect()
+    };
+    let mut factors = steps(r, a);
+    factors.extend(steps(b - r, n * b - a));
+    factors.push(constant);
+    factors.push(const_expr("Pi"));
+    factors.push(call1("Csc", times2(const_expr("Pi"), make_rational(r, b))));
+    let value = evaluate(&div2(
+      times(factors),
+      times2(Expr::Integer(2), factorial(n - 1)),
+    ));
+    return Some(KernelIntegral::Value(value, conditions.written()));
+  }
   let value = evaluate(&div2(
     times(vec![constant, gamma(half(&p)), gamma(half(&q))]),
     times2(Expr::Integer(2), gamma(sum)),
