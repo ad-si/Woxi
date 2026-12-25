@@ -31801,7 +31801,7 @@ mod integrate_substitution_fallbacks {
   fn variable_outside_exponential_is_not_substituted() {
     assert_eq!(
       interpret("Integrate[x E^x/(1 + E^x), x]").unwrap(),
-      "Integrate[(E^x*x)/(1 + E^x), x]"
+      "x*Log[1 + E^x] + PolyLog[2, -E^x]"
     );
   }
 

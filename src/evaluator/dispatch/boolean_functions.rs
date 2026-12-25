@@ -202,6 +202,17 @@ pub fn dispatch_boolean_functions(
     "BooleanTable" => {
       return Some(crate::functions::boolean_ast::boolean_table_ast(args));
     }
+    // BooleanFunction[spec, vars], [spec, vars, form] and
+    // [k, n, vars, form]: the function written out.
+    "BooleanFunction"
+      if (args.len() == 2 || args.len() == 3)
+        && matches!(&args[1], Expr::List(_))
+        || args.len() == 4 =>
+    {
+      return Some(crate::functions::boolean_ast::boolean_function_of_ast(
+        args,
+      ));
+    }
     "BooleanFunction"
       if args.len() == 1 && matches!(&args[0], Expr::List(_)) =>
     {

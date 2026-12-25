@@ -885,8 +885,27 @@ fn finite_bound_value(
     let order = bound_to_f64(bound)
       .zip(bound_to_f64(other))
       .filter(|(b, o)| b != o);
+    // Close to the bound the root of a square has one sign, which often
+    // cancels the infinity: `Sqrt[Cos[x]^2] Sec[x]`.
+    let mut f = std::borrow::Cow::Borrowed(f);
+    if let Some((b, o)) = order {
+      let near = b + 1e-4 * (o - b);
+      let signed = with_signed_roots(&f, var, near);
+      if !crate::evaluator::pattern_matching::expr_equal(&signed, &f) {
+        let signed = crate::evaluator::evaluate_expr_to_expr(&signed)?;
+        let at = crate::syntax::substitute_variable(&signed, var, bound);
+        let value =
+          crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&at))?;
+        if !is_nonfinite_result(&value)
+          && !part_is_infinite(&signed, var, bound)
+        {
+          return Ok(value);
+        }
+        f = std::borrow::Cow::Owned(signed);
+      }
+    }
     let mut limit_args = vec![
-      f.clone(),
+      f.clone().into_owned(),
       call(
         "Rule",
         vec![Expr::Identifier(var.to_string()), bound.clone()],
@@ -914,11 +933,102 @@ fn finite_bound_value(
     {
       return Ok(limit);
     }
-    if let Some(value) = arctangent_at_vanishing_root(f, var, bound) {
+    if let Some(value) = arctangent_at_vanishing_root(&f, var, bound) {
       return Ok(value);
     }
   }
   crate::evaluator::evaluate_expr_to_expr(&sub)
+}
+
+/// `f` with the roots `Sqrt[c + c w]` and `Sqrt[c - c w]`, for a rational
+/// `c > 0` and a sine or cosine `w` in `var`, as waves of half the angle.
+fn with_half_angle_roots(f: &Expr, var: &str) -> Expr {
+  use crate::functions::math_ast::expr_to_rational;
+  let half_angle = || {
+    let (sum, half) = crate::functions::symbolic_sums::as_power(f)?;
+    if expr_to_rational(&half)? != (1, 2) {
+      return None;
+    }
+    let terms = crate::functions::polynomial_ast::collect_additive_terms(&sum);
+    let [constant, wave] = &terms[..] else {
+      return None;
+    };
+    let (p, q) = expr_to_rational(constant).filter(|(p, _)| *p > 0)?;
+    let scaled = crate::evaluator::evaluate_expr_to_expr(&times2(
+      make_rational(q, p),
+      wave.clone(),
+    ))
+    .ok()?;
+    let (falls, scaled) =
+      match crate::functions::math_ast::strip_negation(&scaled) {
+        Some(positive) => (true, positive),
+        None => (false, scaled),
+      };
+    let Expr::FunctionCall { name, args } = &scaled else {
+      return None;
+    };
+    if !matches!(name.as_str(), "Sin" | "Cos") || args.len() != 1 {
+      return None;
+    }
+    crate::functions::symbolic_sums::linear(&args[0], var)?;
+    let mut angle = times2(make_rational(1, 2), args[0].clone());
+    if name == "Sin" {
+      angle = plus2(angle, times2(make_rational(-1, 4), const_expr("Pi")));
+    }
+    let root = call1(if falls { "Sin" } else { "Cos" }, angle);
+    Some(times2(
+      pow2(make_rational(2 * p, q), make_rational(1, 2)),
+      call1("Abs", root),
+    ))
+  };
+  half_angle().unwrap_or_else(|| {
+    crate::syntax::map_children(f, &|c| with_half_angle_roots(c, var))
+  })
+}
+
+/// `f` with `PolyGamma[-2, n]` for a natural number `n` by logarithms:
+/// `(n Log[2 Pi])/2 - n (n - 1)/2 + Log[1] + 2 Log[2] + ...`.
+fn with_log_gamma_integrals(f: &Expr) -> Expr {
+  if let Expr::FunctionCall { name, args } = f
+    && name == "PolyGamma"
+    && let [Expr::Integer(-2), Expr::Integer(n @ 1..=20)] = &args[..]
+  {
+    let mut terms = vec![
+      times(vec![
+        make_rational(*n, 2),
+        call1("Log", times2(Expr::Integer(2), const_expr("Pi"))),
+      ]),
+      Expr::Integer(-n * (n - 1) / 2),
+    ];
+    terms.extend(
+      (2..*n).map(|k| times2(Expr::Integer(k), call1("Log", Expr::Integer(k)))),
+    );
+    return plus(terms);
+  }
+  crate::syntax::map_children(f, &with_log_gamma_integrals)
+}
+
+/// `f` with `Sqrt[w^2]` as `w` or `-w`, for the sines and cosines `w` that
+/// are real at `var = near`.
+fn with_signed_roots(f: &Expr, var: &str, near: f64) -> Expr {
+  if let Some((square, half)) = crate::functions::symbolic_sums::as_power(f)
+    && crate::functions::math_ast::expr_to_rational(&half) == Some((1, 2))
+    && let Some((wave, Expr::Integer(2))) =
+      crate::functions::symbolic_sums::as_power(&square)
+    && matches!(&wave, Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Sin" | "Cos"))
+  {
+    let at = crate::syntax::substitute_variable(&wave, var, &Expr::Real(near));
+    let value = crate::evaluator::evaluate_expr_to_expr(&at)
+      .ok()
+      .and_then(|v| try_eval_to_f64(&v));
+    return match value {
+      Some(v) if v > 0.0 => wave,
+      Some(v) if v < 0.0 => neg1(wave),
+      _ => f.clone(),
+    };
+  }
+  crate::syntax::map_children(f, &|c| with_signed_roots(c, var, near))
 }
 
 /// Whether an integral function in `f` is infinite at `bound`: the infinities
@@ -1099,7 +1209,9 @@ fn definite_integral(
       None => Ok(Expr::Integer(0)),
     };
   }
-  let kernel_first = infinite || !symbols.is_empty();
+  let kernel_first = infinite
+    || !symbols.is_empty()
+    || crate::functions::integrate_kernels::has_fractional_wave(&args[0], var);
   // (`1/Log[x]` is an exponential integral that hides that the poles of a
   // sum cancel.)
   if !infinite
@@ -1131,7 +1243,29 @@ fn definite_integral(
   if kernel_first && let Some(result) = by_waves() {
     return Ok(result);
   }
-  let result = definite_by_antiderivative(args, var, lo, hi, &symbols)?;
+  let (result, has_cuts) =
+    crate::functions::primitive_rules::noting_cuts(|| {
+      definite_by_antiderivative(args, var, lo, hi, &symbols)
+    });
+  let mut result = result?;
+  if expr_contains_head(&result, "PolyGamma") {
+    let expanded = with_log_gamma_integrals(&result);
+    if !crate::evaluator::pattern_matching::expr_equal(&expanded, &result) {
+      result =
+        crate::evaluator::evaluate_expr_to_expr(&call1("Together", expanded))?;
+    }
+  }
+  // Between two ends a primitive with branch cuts may jump, and the other
+  // methods find shorter forms.
+  let result = if !has_cuts {
+    result
+  } else if !kernel_first && let Some(value) = by_kernel().or_else(by_waves) {
+    value
+  } else if agrees_with_quadrature(&result, args) {
+    result
+  } else {
+    unevaluated("Integrate", args)
+  };
   let unresolved = matches!(&result, Expr::FunctionCall { name, .. }
     if name == "Integrate");
   // Where a step switches says something about a real range only.
@@ -1148,6 +1282,19 @@ fn definite_integral(
   {
     return Ok(result);
   }
+  // `Sqrt[1 + Cos[x]]` is `Sqrt[2] Abs[Cos[x/2]]`, which switches its sign.
+  if unresolved && symbols.is_empty() && !infinite {
+    let half_angle = with_half_angle_roots(&args[0], var);
+    if !crate::evaluator::pattern_matching::expr_equal(&half_angle, &args[0]) {
+      let value = crate::evaluator::evaluate_expr_to_expr(&call(
+        "Integrate",
+        vec![half_angle, args[1].clone()],
+      ))?;
+      if !expr_contains_head(&value, "Integrate") {
+        return Ok(value);
+      }
+    }
+  }
   if unresolved
     && let Some(result) =
       crate::functions::integrate_switches::integrate_between_switches(
@@ -1157,6 +1304,34 @@ fn definite_integral(
     return Ok(result);
   }
   Ok(result)
+}
+
+/// Whether the value of a definite integral is that of `NIntegrate`.
+fn agrees_with_quadrature(result: &Expr, args: &[Expr]) -> bool {
+  use crate::functions::math_ast::{
+    try_eval_to_f64, try_extract_complex_float,
+  };
+  // (`N` would integrate an integral again.)
+  if expr_contains_head(result, "Integrate") {
+    return false;
+  }
+  let as_complex = |e: &Expr| {
+    let n =
+      crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone())).ok()?;
+    try_eval_to_f64(&n)
+      .map(|r| (r, 0.0))
+      .or_else(|| try_extract_complex_float(&n))
+  };
+  crate::quietly(|| {
+    let (Some(exact), Some(numeric)) = (
+      as_complex(result),
+      nintegrate_ast(args).ok().as_ref().and_then(as_complex),
+    ) else {
+      return false;
+    };
+    let error = (exact.0 - numeric.0).hypot(exact.1 - numeric.1);
+    error <= 1e-5 * numeric.0.hypot(numeric.1).max(1.0)
+  })
 }
 
 /// [`definite_integral`] by the known integrals and from an antiderivative.
@@ -5976,7 +6151,11 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
           .unwrap_or_else(|_| {
             simplify(plus2(args[0].clone(), Expr::Integer(1)))
           });
-          let g = call("PolyGamma", vec![n_plus_1, args[1].clone()]);
+          let g = if matches!(n_plus_1, Expr::Integer(-1)) {
+            call1("LogGamma", args[1].clone())
+          } else {
+            call("PolyGamma", vec![n_plus_1, args[1].clone()])
+          };
           Ok(if matches!(dz, Expr::Integer(1)) {
             simplify(g)
           } else {
@@ -11690,9 +11869,7 @@ fn integrate_across_branch_points(
   hi: &Expr,
   radicands: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
-  use crate::functions::math_ast::{
-    try_eval_to_f64, try_extract_complex_float,
-  };
+  use crate::functions::math_ast::try_eval_to_f64;
   let (Some(l), Some(h)) = (try_eval_to_f64(lo), try_eval_to_f64(hi)) else {
     return Ok(None);
   };
@@ -11751,26 +11928,11 @@ fn integrate_across_branch_points(
     "Simplify",
     vec![plus(pieces)],
   ))?;
-  let as_complex = |e: &Expr| {
-    let n =
-      crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone())).ok()?;
-    try_eval_to_f64(&n)
-      .map(|r| (r, 0.0))
-      .or_else(|| try_extract_complex_float(&n))
-  };
-  let Some(exact) = as_complex(&result) else {
-    return Ok(None);
-  };
-  let numeric = nintegrate_ast(&[
-    integrand.clone(),
-    Expr::List(vec![x, lo.clone(), hi.clone()].into()),
-  ])?;
-  let Some(numeric) = as_complex(&numeric) else {
-    return Ok(None);
-  };
-  let error = (exact.0 - numeric.0).hypot(exact.1 - numeric.1);
-  let scale = numeric.0.hypot(numeric.1).max(1.0);
-  Ok((error <= 1e-6 * scale).then_some(result))
+  let range = Expr::List(vec![x, lo.clone(), hi.clone()].into());
+  Ok(
+    agrees_with_quadrature(&result, &[integrand.clone(), range])
+      .then_some(result),
+  )
 }
 
 /// Whether the even radicand `q` (`a + b x^2` or `c x^m`) vanishes or
@@ -12436,6 +12598,16 @@ fn try_integration_by_parts(factors: &[&Expr], var: &str) -> Option<Expr> {
 
   let u = factors[best_u_idx];
 
+  // Differentiating `1/(1 + x)` against a logarithm only raises the order of
+  // the pole.
+  if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(u)
+    && matches!(exponent, Expr::Integer(k) if k < 0)
+    && crate::functions::polynomial_ast::collect_additive_terms(&base).len() > 1
+    && factors.iter().any(|f| expr_contains_head(f, "Log"))
+  {
+    return None;
+  }
+
   // dv is the product of the remaining factors
   let dv_factors: Vec<&Expr> = factors
     .iter()
@@ -12523,6 +12695,13 @@ fn try_integration_by_parts(factors: &[&Expr], var: &str) -> Option<Expr> {
 
   // v = ∫ dv
   let v = integrate(&dv_expr, var)?;
+  // (Primitives of these do not get simpler by another round.)
+  if ["Hypergeometric2F1", "EllipticE", "EllipticF"]
+    .iter()
+    .any(|h| expr_contains_head(&v, h) && !expr_contains_head(&dv_expr, h))
+  {
+    return None;
+  }
 
   // du = D[u, var]
   let du = differentiate(u, var).ok()?;
@@ -13775,8 +13954,13 @@ fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
   use crate::functions::integrate_substitution::{
     Stage, integrate_by_substitution,
   };
+  use crate::functions::primitive_rules::{
+    primitive_by_family, squared_logarithm_over_variable, total_derivative,
+  };
   // (Integration by parts would go around in circles for these.)
-  integrate_kernel_over_pole(expr, var)
+  primitive_by_family(expr, var)
+    .or_else(|| squared_logarithm_over_variable(expr, var))
+    .or_else(|| integrate_kernel_over_pole(expr, var))
     .or_else(|| integrate_kernel_times_rational(expr, var))
     .or_else(|| integrate_trig_product_over_pole(expr, var))
     .or_else(|| integrate_by_substitution(expr, var, Stage::First))
@@ -13784,6 +13968,11 @@ fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
     .or_else(|| try_integrate_through_sqrt_quadratic(expr, var))
     .or_else(|| try_integrate_exp_quadratic(expr, var))
     .or_else(|| integrate_by_substitution(expr, var, Stage::Last))
+    .or_else(|| {
+      (!unknown.is_empty())
+        .then(|| total_derivative(expr, var))
+        .flatten()
+    })
 }
 
 /// ∫ E^(a x^2 + b x + c) dx for coefficients free of `x`, by completing the
@@ -26670,6 +26859,18 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // Nothing is sampled where the range has no width.
+  if let Expr::List(range) = &args[1]
+    && let [Expr::Identifier(_), lo, hi] = &range[..]
+    && !matches!(args.get(2), Some(Expr::List(_)))
+    && !matches!(&args[0], Expr::List(_))
+    && let Some(lo) = try_eval_to_f64(lo)
+    && lo.is_finite()
+    && try_eval_to_f64(hi) == Some(lo)
+  {
+    return Ok(Expr::Real(0.0));
+  }
+
   // A list-valued integrand is integrated component-wise.
   if let Expr::List(items) = &args[0] {
     let mut results = Vec::with_capacity(items.len());
@@ -30848,71 +31049,78 @@ fn cc_reciprocal(e: Expr) -> Expr {
 }
 
 /// Divergence in orthogonal curvilinear coordinates with scale factors h:
-/// Div F = (1/J) Σ_i ∂/∂x_i( (J/h_i) F_i ),  J = Π h_i.
+/// the trace of the covariant derivative in the orthonormal frame,
+/// Div F = Σ_i (1/h_i) (∂F_i/∂x_i + Σ_{j≠i} F_j (∂h_i/∂x_j)/h_j).
 fn divergence_curvilinear(
   funcs: &[Expr],
   var_names: &[String],
   scales: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let jac = cc_product(scales.to_vec());
   let eval = crate::evaluator::evaluate_expr_to_expr;
   let mut terms = Vec::with_capacity(funcs.len());
   for i in 0..funcs.len() {
-    let coef = eval(&cc_product(vec![
-      jac.clone(),
+    let mut parts = vec![differentiate_expr(&funcs[i], &var_names[i])?];
+    for j in (0..funcs.len()).filter(|&j| j != i) {
+      parts.push(eval(&cc_product(vec![
+        funcs[j].clone(),
+        differentiate_expr(&scales[i], &var_names[j])?,
+        cc_reciprocal(scales[j].clone()),
+      ]))?);
+    }
+    let along = eval(&plus(parts))?;
+    terms.push(eval(&cc_product(vec![
+      along,
       cc_reciprocal(scales[i].clone()),
-    ]))?;
-    let inner = eval(&cc_product(vec![coef, funcs[i].clone()]))?;
-    terms.push(differentiate_expr(&inner, &var_names[i])?);
+    ]))?);
   }
-  let sum = plus(terms);
-  eval(&cc_product(vec![sum, cc_reciprocal(jac)]))
+  eval(&plus(terms))
 }
 
 /// Laplacian in orthogonal curvilinear coordinates with scale factors h:
-/// Lap f = (1/J) Σ_i ∂/∂x_i( (J/h_i²) ∂f/∂x_i ),  J = Π h_i.
+/// the divergence of the gradient, whose components are (1/h_i) ∂f/∂x_i.
 fn laplacian_curvilinear(
   f: &Expr,
   var_names: &[String],
   scales: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let jac = cc_product(scales.to_vec());
-  let eval = crate::evaluator::evaluate_expr_to_expr;
-  let mut terms = Vec::with_capacity(var_names.len());
-  for (i, var) in var_names.iter().enumerate() {
-    let coef = eval(&cc_product(vec![
-      jac.clone(),
-      cc_reciprocal(scales[i].clone()),
-      cc_reciprocal(scales[i].clone()),
-    ]))?;
-    let dfi = differentiate_expr(f, var)?;
-    let inner = eval(&cc_product(vec![coef, dfi]))?;
-    terms.push(differentiate_expr(&inner, var)?);
+  let mut gradient = Vec::with_capacity(var_names.len());
+  for (var, scale) in var_names.iter().zip(scales) {
+    let along = differentiate_expr(f, var)?;
+    gradient.push(crate::evaluator::evaluate_expr_to_expr(&cc_product(vec![
+      along,
+      cc_reciprocal(scale.clone()),
+    ]))?);
   }
-  let sum = plus(terms);
-  eval(&cc_product(vec![sum, cc_reciprocal(jac)]))
+  divergence_curvilinear(&gradient, var_names, scales)
 }
 
 /// Curl in orthogonal curvilinear coordinates with scale factors h.
-/// 2D ({F1, F2}) gives the scalar (1/(h1 h2))[∂(h2 F2)/∂x1 − ∂(h1 F1)/∂x2].
+/// 2D ({F1, F2}) gives the scalar ∇1 F2 − ∇2 F1 with the covariant derivative
+/// ∇a Fb = (1/h_a)[∂F_b/∂x_a − F_a (∂h_a/∂x_b)/h_b] in the orthonormal frame.
 /// 3D gives the vector whose i-th component (with (i,j,k) cyclic) is
-/// (1/(hj hk))[∂(hk Fk)/∂xj − ∂(hj Fj)/∂xk].
+/// ∇j Fk − ∇k Fj.
 fn curl_curvilinear(
   field: &[Expr],
   var_names: &[String],
   scales: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let eval = crate::evaluator::evaluate_expr_to_expr;
-  // (1/(h_a h_b)) [ ∂(h_b F_b)/∂x_a − ∂(h_a F_a)/∂x_b ]
+  // The derivative of F_b along x_a.
+  let covariant = |a: usize, b: usize| -> Result<Expr, InterpreterError> {
+    let turn = eval(&cc_product(vec![
+      Expr::Integer(-1),
+      field[a].clone(),
+      differentiate_expr(&scales[a], &var_names[b])?,
+      cc_reciprocal(scales[b].clone()),
+    ]))?;
+    let along = eval(&plus(vec![
+      differentiate_expr(&field[b], &var_names[a])?,
+      turn,
+    ]))?;
+    eval(&cc_product(vec![along, cc_reciprocal(scales[a].clone())]))
+  };
   let component = |a: usize, b: usize| -> Result<Expr, InterpreterError> {
-    let prefactor =
-      cc_reciprocal(cc_product(vec![scales[a].clone(), scales[b].clone()]));
-    let hb_fb = eval(&cc_product(vec![scales[b].clone(), field[b].clone()]))?;
-    let d1 = differentiate_expr(&hb_fb, &var_names[a])?;
-    let ha_fa = eval(&cc_product(vec![scales[a].clone(), field[a].clone()]))?;
-    let d2 = differentiate_expr(&ha_fa, &var_names[b])?;
-    let inner = plus(vec![d1, cc_product(vec![Expr::Integer(-1), d2])]);
-    eval(&cc_product(vec![prefactor, inner]))
+    eval(&minus2(covariant(a, b)?, covariant(b, a)?))
   };
   if field.len() == 2 {
     return component(0, 1);
@@ -30930,6 +31138,13 @@ fn curl_curvilinear(
 fn coord_scales_from_arg(cs_arg: &Expr, vars: &[Expr]) -> Option<Vec<Expr>> {
   let cs = match cs_arg {
     Expr::String(s) | Expr::Identifier(s) => s.as_str(),
+    // {"Polar", 2}: the system with its dimension.
+    Expr::List(spec) => match spec.as_slice() {
+      [Expr::String(s), Expr::Integer(n)] if *n == vars.len() as i128 => {
+        s.as_str()
+      }
+      _ => return None,
+    },
     _ => return None,
   };
   coord_scale_factors(cs, vars)

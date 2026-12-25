@@ -166,7 +166,7 @@ fn integer_shift_without_closed_form(
   Some(crate::evaluator::evaluate_expr_to_expr(&shifted))
 }
 
-fn is_number_literal(e: &Expr) -> bool {
+pub fn is_number_literal(e: &Expr) -> bool {
   match e {
     Expr::Integer(_)
     | Expr::BigInteger(_)
@@ -1104,6 +1104,18 @@ pub fn hurwitz_zeta_complex(
 
 /// PolyGamma[z] - digamma function (equivalent to PolyGamma[0, z])
 /// PolyGamma[n, z] - n-th derivative of the digamma function
+/// `PolyGamma[-2, z]`, the integral of the logarithm of the gamma function
+/// from zero, by the Barnes function.
+fn log_gamma_integral(z: f64) -> f64 {
+  if z == 0.0 {
+    return 0.0;
+  }
+  z * (1.0 - z) / 2.0
+    + z / 2.0 * (2.0 * std::f64::consts::PI).ln()
+    + z * libm::lgamma(z)
+    - crate::functions::math_ast::log_barnes_g_float(z + 1.0)
+}
+
 pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (n_val, z_expr) = match args.len() {
     1 => (0_i128, &args[0]),
@@ -1113,6 +1125,13 @@ pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // An inexact order evaluates numerically when it is integral. A
         // non-integral order (WL's fractional-calculus continuation) is not
         // implemented and stays unevaluated.
+        if let Expr::Real(order) = &args[0]
+          && *order == -2.0
+          && let Some(z) = crate::functions::math_ast::try_eval_to_f64(&args[1])
+          && z >= 0.0
+        {
+          return Ok(Expr::Real(log_gamma_integral(z)));
+        }
         return Ok(
           polygamma_order(&args[0])
             .and_then(|n| polygamma_inexact(n, &args[0], &args[1]))
@@ -1131,6 +1150,23 @@ pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if n_val < 0 {
+    // `PolyGamma[-1, x]` is the logarithm of the gamma function, and the
+    // further integrals start at zero.
+    if n_val == -1 {
+      return crate::evaluator::evaluate_expr_to_expr(&call1(
+        "LogGamma",
+        z_expr.clone(),
+      ));
+    }
+    if matches!(z_expr, Expr::Integer(0)) {
+      return Ok(Expr::Integer(0));
+    }
+    if n_val == -2
+      && let Expr::Real(z) = z_expr
+      && *z >= 0.0
+    {
+      return Ok(Expr::Real(log_gamma_integral(*z)));
+    }
     return Ok(unevaluated("PolyGamma", args));
   }
   let n = n_val as usize;

@@ -21322,7 +21322,8 @@ fn compute_region_set_op(
       {
         region
       }
-      "RegionIntersection" => match region_box_intersection(&acc, next)
+      "RegionIntersection" => match region_points_intersection(&acc, next)
+        .or_else(|| region_box_intersection(&acc, next))
         .or_else(|| region_line_intersection(&acc, next))
         .or_else(|| region_flat_line_intersection(&acc, next))
         .or_else(|| region_infinite_lines_intersection(&acc, next))
@@ -21341,6 +21342,62 @@ fn compute_region_set_op(
     };
   }
   Ok(acc)
+}
+
+/// The common part of two intervals, or the points among those of a `Point`
+/// that lie in the other region.
+fn region_points_intersection(a: &Expr, b: &Expr) -> Option<Expr> {
+  let head = |e: &Expr, h: &str| matches!(e, Expr::FunctionCall { name, .. } if name == h);
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  if head(a, "Interval") && head(b, "Interval") {
+    let common =
+      eval(&call("IntervalIntersection", vec![a.clone(), b.clone()]))?;
+    return match &common {
+      Expr::FunctionCall { name, args } if name == "Interval" => {
+        Some(if args.is_empty() {
+          call1("EmptyRegion", Expr::Integer(1))
+        } else {
+          common.clone()
+        })
+      }
+      _ => None,
+    };
+  }
+  let (points, region) = if head(a, "Point") { (a, b) } else { (b, a) };
+  let Expr::FunctionCall { name, args } = points else {
+    return None;
+  };
+  let [Expr::List(coordinates)] = &args[..] else {
+    return None;
+  };
+  if name != "Point" || coordinates.is_empty() {
+    return None;
+  }
+  let several = coordinates.iter().all(|c| matches!(c, Expr::List(_)));
+  let candidates: Vec<Expr> = if several {
+    coordinates.to_vec()
+  } else {
+    vec![args[0].clone()]
+  };
+  let dimension = match &candidates[0] {
+    Expr::List(c) => c.len() as i128,
+    _ => return None,
+  };
+  let mut inside = Vec::new();
+  for point in candidates {
+    let member =
+      eval(&call("RegionMember", vec![region.clone(), point.clone()]))?;
+    match &member {
+      Expr::Identifier(s) if s == "True" => inside.push(point),
+      Expr::Identifier(s) if s == "False" => {}
+      _ => return None,
+    }
+  }
+  Some(match inside.len() {
+    0 => call1("EmptyRegion", Expr::Integer(dimension)),
+    1 => call1("Point", inside.remove(0)),
+    _ => call1("Point", Expr::List(inside.into())),
+  })
 }
 
 /// The `BooleanRegion[op, {…}]` form Wolfram leaves behind when a set

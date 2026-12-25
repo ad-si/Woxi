@@ -4112,6 +4112,60 @@ pub fn boolean_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(truth_table_to_expr(&table, &vars[..n]))
 }
 
+/// `BooleanFunction[spec, {x1, …}]`, where `spec` is an index, a truth table
+/// or a list of rules, written out in the variables; a form such as `"CNF"`
+/// may follow, also after `BooleanFunction[k, n, {x1, …}]`.
+pub fn boolean_function_of_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let bad = || {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanFunction::bspec: ",
+      &unevaluated("BooleanFunction", args),
+      " is not a valid BooleanFunction specification.",
+    ));
+    Ok(unevaluated("BooleanFunction", args))
+  };
+  let (written, format) = if args.len() == 4 {
+    (boolean_function_ast(&args[..3])?, Some(&args[3]))
+  } else {
+    let Expr::List(vars) = &args[1] else {
+      return bad();
+    };
+    let written = match &args[0] {
+      Expr::Integer(_) => boolean_function_ast(&[
+        args[0].clone(),
+        Expr::Integer(vars.len() as i128),
+        args[1].clone(),
+      ])?,
+      Expr::List(entries) => {
+        // (The messages name the whole call.)
+        let object = crate::quietly(|| boolean_function_rules_ast(&args[..1]))?;
+        match &object {
+          Expr::Function { body } => body.as_ref().clone(),
+          _ => match bdd_from_object(&object) {
+            Some((n, table)) if n == vars.len() && !entries.is_empty() => {
+              truth_table_to_expr(&table, vars)
+            }
+            _ => return bad(),
+          },
+        }
+      }
+      _ => return bad(),
+    };
+    (written, args.get(2))
+  };
+  if matches!(&written, Expr::FunctionCall { name, .. }
+    if name == "BooleanFunction")
+  {
+    return bad();
+  }
+  match format {
+    Some(format) => boolean_convert_ast(&[written, format.clone()]),
+    None => Ok(written),
+  }
+}
+
 /// BooleanFunction[{{b1, …, bn} -> v, …}] — the Boolean function given by
 /// rules whose left sides are lists of 1/0/True/False or `_` (any value).
 /// The first rule matching an input decides its value. Inputs no rule
@@ -4141,6 +4195,15 @@ pub fn boolean_function_rules_ast(
     Expr::Identifier(s) if s == "False" => Some(false),
     _ => None,
   };
+  // A list of values is the truth table, from all inputs True to all False.
+  if let Some(table) = rules.iter().map(bit).collect::<Option<Vec<bool>>>()
+    && table.len() > 1
+    && table.len().is_power_of_two()
+  {
+    let n = table.len().trailing_zeros() as usize;
+    let table: Vec<bool> = table.into_iter().rev().collect();
+    return Ok(bdd_object(&table, n));
+  }
   // Each rule as (per-variable constraint, value); `None` matches anything.
   let mut parsed: Vec<(Vec<Option<bool>>, bool)> = Vec::new();
   for r in rules {

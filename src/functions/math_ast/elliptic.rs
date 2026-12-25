@@ -233,6 +233,12 @@ pub fn elliptic_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(result);
     }
 
+    if let Some(result) =
+      elliptic_at_quarter_periods("EllipticE", phi_expr, m_expr)
+    {
+      return result;
+    }
+
     // Numeric evaluation
     let phi_val = expr_to_f64(phi_expr);
     let m_val = expr_to_f64(m_expr);
@@ -456,6 +462,12 @@ pub fn elliptic_f_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
+  if let Some(result) =
+    elliptic_at_quarter_periods("EllipticK", phi_expr, m_expr)
+  {
+    return result;
+  }
+
   // Numeric evaluation
   let phi_val = expr_to_f64(phi_expr);
   let m_val = expr_to_f64(m_expr);
@@ -487,6 +499,31 @@ pub fn elliptic_f_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(unevaluated("EllipticF", args))
+}
+
+/// The incomplete integral at the amplitude `k Pi/2`: `k` times the complete
+/// one, `None` at another or an inexact amplitude.
+fn elliptic_at_quarter_periods(
+  complete: &str,
+  phi: &Expr,
+  m: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  if expr_is_inexact(phi) || expr_is_inexact(m) {
+    return None;
+  }
+  let quarters = crate::functions::math_ast::times_ast(&[
+    phi.clone(),
+    Expr::Integer(2),
+    pow2(const_expr("Pi"), Expr::Integer(-1)),
+  ])
+  .ok()?;
+  let Expr::Integer(k) = quarters else {
+    return None;
+  };
+  Some(crate::evaluator::evaluate_expr_to_expr(&times2(
+    Expr::Integer(k),
+    call1(complete, m.clone()),
+  )))
 }
 
 /// At parameter m == 0, EllipticF[phi, 0] = EllipticE[phi, 0] = phi and

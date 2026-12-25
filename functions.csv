@@ -1981,7 +1981,7 @@ URLBuild,"Builds a URL from a path list or from an association of URLParse compo
 CellGroup,"Notebook structure element for grouping cells",🚫,,6.0,1954
 MultinomialDistribution,"Multivariate discrete distribution for modeling outcomes of n independent trials with m categories",✅,none,8.0,1954
 NonConstants,"Option for Simplify specifying which symbols are not constants",✅,pure,1.0,1954
-BooleanFunction,"Integer-indexed Boolean function; BooleanFunction[k n] is the opaque BooleanFunction[""BDD"" -> ...] object and BooleanFunction[k n vars] writes it out in those variables; BooleanFunction[{lhs -> v ...}] builds one from rules",✅,pure,7.0,1956
+BooleanFunction,"Integer-indexed Boolean function; BooleanFunction[k n] is the opaque BooleanFunction[""BDD"" -> ...] object and BooleanFunction[k n vars] writes it out in those variables and optionally in a form such as CNF; the function may also be given by rules or a truth table",✅,pure,7.0,1956
 ViewVector,"3D graphics option placing a perspective camera at a position and optionally its target",✅,pure,6.0,1956
 MathieuS,"Odd Mathieu function (also for imaginary z and negative characteristic values; Floquet ODE integration with wolframscript's unit-norm Floquet normalization)",✅,pure,3.0,1960
 NumberFormat,"Option for NumberForm specifying how mantissa/base/exponent are assembled",🚫,,2.0,1960
@@ -2044,7 +2044,7 @@ FileByteCount,"Count bytes in file (file I/O)",✅,,2.0,2018
 NegativeBinomialDistribution,"Discrete distribution for number of failures before n successes",✅,none,6.0,2018
 RandomWord,"Generate random words (requires dictionary)",🚫,,10.3,2018
 NMaxValue,"Numerical maximum value optimization (numerical optimization)",✅,,7.0,2020
-UnitSimplify,"Simplify physical units (unit system)",🚫,,9.0,2020
+UnitSimplify,"Rewrites the unit of a quantity as a single named unit where one exists",✅,pure,9.0,2020
 AirTemperatureData,"",🚫,,10.0,2024
 ListVectorPlot,"Creates a vector field plot from position-vector pairs or an array of vectors",✅,pure,7.0,2024
 OrderDistribution,"Order statistic distribution (sampled by RandomVariate)",✅,pure,8.0,2024
@@ -2363,7 +2363,7 @@ InverseSurvivalFunction,"Inverse survival function giving x where the survival p
 WeierstrassInvariants,"Invariants {g2 g3} of the Weierstrass elliptic function for a lattice given by its half-periods (numeric via theta constants; exact closed forms for the square and hexagonal CM lattices)",✅,pure,3.0,2350
 ZipfDistribution,"Zipf distribution (Zeta and HarmonicNumber normalizations)",✅,pure,6.0,2350
 GeoBubbleChart,"geographic visualization",🚫,None,11.1,2355
-MixedUnit,"Compound unit list inside Quantity (inert canonical form)",✅,pure,10.4,2355
+MixedUnit,"Compound unit list inside Quantity; UnitConvert converts to and from it and arithmetic carries over",✅,pure,10.4,2355
 RankedMax,"k-th largest element",✅,pure,8.0,2355
 WindowFrame,"notebook UI",🚫,None,3.0,2355
 FindProcessParameters,"stochastic process fitting",🚫,None,9.0,2360
@@ -3390,7 +3390,7 @@ StratonovichProcess,"",🚫,,9.0,3413
 UnitVectorLayer,"",🚫,,11.1,3413
 WindowToolbars,"",🚫,,3.0,3413
 AndersonDarlingTest,"Anderson-Darling goodness-of-fit test",✅,pure,8.0,3427
-KnapsackSolve,"",,,11.0,3427
+KnapsackSolve,"Numbers of items with the greatest total payoff within a maximum total cost",✅,pure,11.0,3427
 LQRegulatorGains,"",,,8.0,3427
 MeanAbsoluteLossLayer,"",🚫,,11.0,3427
 NevilleThetaS,"Neville theta S function",✅,pure,3.0,3427
@@ -3729,7 +3729,7 @@ BuildingData,"",🚫,,10.0,3785
 ChampernowneNumber,"Champernowne constant in any base >= 2 (symbolic until N; exact big-integer digit generation; NumericQ True)",✅,pure,7.0,3785
 DynamicSetting,"",🚫,,6.0,3785
 EmptyGraphQ,"Tests whether a graph has no edges",✅,pure,8.0,3785
-FindVertexCover,"",,,8.0,3785
+FindVertexCover,"A smallest set of vertices that meets every edge of a graph",✅,pure,8.0,3785
 ImageFeatureTrack,"",🚫,,9.0,3785
 KendallTau,"Kendall rank-correlation coefficient of two lists",✅,pure,9.0,3785
 LogMultinormalDistribution,"",,,9.0,3785
@@ -3750,7 +3750,7 @@ FitRegularization,"",,,12.0,3803
 HumanGrowthData,"",🚫,,10.1,3803
 Iconize,"",🚫,,11.3,3803
 LandauDistribution,"Landau distribution (numeric PDF and CDF and bisected Quantile)",✅,pure,8.0,3803
-LinearOptimization,"Minimizes a linear objective over real vectors subject to linear constraints given in matrix form ({a; b} meaning a.x + b >= 0 and {aeq; beq} meaning aeq.x + beq == 0); symbolic constraint forms and solution properties are not supported",🚧,pure,12.0,3803
+LinearOptimization,"Minimizes a linear objective subject to linear constraints given as inequalities in variables (also integer ones) or as matrices; returns rules or the requested solution properties",✅,pure,12.0,3803
 LocatorRegion,"",🚫,,6.0,3803
 MatrixTDistribution,"",,,10.3,3803
 NetArrayLayer,"",🚫,,12.2,3803

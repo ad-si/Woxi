@@ -490,7 +490,11 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     return order;
   }
   if matches!(a, Expr::Association(_)) || matches!(b, Expr::Association(_)) {
-    return compare_exprs(a, b).cmp(&0).reverse();
+    return association_order(a, b);
+  }
+  // Byte arrays order by their bytes, not by the base64 string they hold.
+  if let (Some(ba), Some(bb)) = (decode_byte_array(a), decode_byte_array(b)) {
+    return ba.cmp(&bb);
   }
   let (sa, sb) = (slot_as_call(a), slot_as_call(b));
   if sa.is_some() || sb.is_some() {
@@ -688,7 +692,17 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         }
         _ => false,
       };
+      // Against a sum, or a power of one, the sum's greatest term decides.
+      let against_sum = |sum: &Expr, other: &Expr| {
+        let base = power_base_ref(sum);
+        let terms = sum_terms_list(base.unwrap_or(sum))?;
+        sum_lead_call_order(&terms, other)
+      };
       match (compound_head(a), compound_head(b)) {
+        (true, false) if let Some(ord) = against_sum(b, a) => {
+          return ord.reverse();
+        }
+        (false, true) if let Some(ord) = against_sum(a, b) => return ord,
         (true, false) => return std::cmp::Ordering::Greater,
         (false, true) => return std::cmp::Ordering::Less,
         (true, true) => {
@@ -789,9 +803,12 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       // class rules below.
       {
         let (pa, pb) = (power_parts(a), power_parts(b));
+        let of_call = |p: &Option<(Expr, Expr)>| {
+          p.as_ref().is_some_and(|(b, _)| is_led_by_call(b))
+        };
         if (pa.is_some() || pb.is_some())
-          && sum_terms_list(a).is_none()
-          && sum_terms_list(b).is_none()
+          && (sum_terms_list(a).is_none() || of_call(&pb))
+          && (sum_terms_list(b).is_none() || of_call(&pa))
         {
           let (ba, ea) = pa.unwrap_or_else(|| (a.clone(), Expr::Integer(1)));
           let (bb, eb) = pb.unwrap_or_else(|| (b.clone(), Expr::Integer(1)));
@@ -886,6 +903,14 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
               if ord != std::cmp::Ordering::Equal {
                 return ord;
               }
+            }
+            // Where calls lead, the sum's greatest term decides:
+            // `Sort[{f[a] - f[b], x}]` puts the symbol first.
+            (Some(ta), None) if let Some(ord) = sum_lead_call_order(ta, b) => {
+              return ord;
+            }
+            (None, Some(tb)) if let Some(ord) = sum_lead_call_order(tb, a) => {
+              return ord.reverse();
             }
             // A sum led by another symbol than the monomial's: by those
             // symbols (`Sort[{a, a - 2/c}]` = `{a, a - 2/c}`); the classes
@@ -2160,537 +2185,76 @@ pub fn ordered_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// Whether the greatest part of `e` is a number: the base of a power, the
+/// last factor of a product or the last term of a sum.
+fn is_led_by_number(e: &Expr) -> bool {
+  if crate::functions::math_ast::is_number_literal(e)
+    || crate::functions::predicate_ast::is_complex_number(e)
+  {
+    return true;
+  }
+  if let Some(base) = power_base_ref(e) {
+    return is_led_by_number(base);
+  }
+  if let Some(terms) = sum_terms_list(e) {
+    return terms.last().is_some_and(is_led_by_number);
+  }
+  match numeric_coeff_and_rest_expr(e) {
+    (_, Some(rest)) => is_led_by_number(&rest),
+    _ => times_factors_for_order(e)
+      .and_then(|factors| factors.last().copied())
+      .is_some_and(is_led_by_number),
+  }
+}
+
+/// The order of an association and another expression. Associations precede
+/// everything not led by a number. Two of them compare entry by entry in insertion
+/// order, with delayed entries first, then keys and values; a shared prefix
+/// precedes its extension.
+fn association_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  use std::cmp::Ordering;
+  let (Expr::Association(aa), Expr::Association(ab)) = (a, b) else {
+    let (other, ahead) = if matches!(a, Expr::Association(_)) {
+      (b, Ordering::Less)
+    } else {
+      (a, Ordering::Greater)
+    };
+    return if is_led_by_number(other) {
+      ahead.reverse()
+    } else {
+      ahead
+    };
+  };
+  fn entry<'a>(key: &Expr, value: &'a Expr) -> (bool, &'a Expr) {
+    if let Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } = value
+      && crate::syntax::assoc_marker_matches(key, pattern)
+    {
+      (true, replacement)
+    } else {
+      (false, value)
+    }
+  }
+  for ((ka, va), (kb, vb)) in aa.iter().zip(ab) {
+    let (da, va) = entry(ka, va);
+    let (db, vb) = entry(kb, vb);
+    let order = db
+      .cmp(&da)
+      .then_with(|| canonical_cmp(ka, kb))
+      .then_with(|| canonical_cmp(va, vb));
+    if order != Ordering::Equal {
+      return order;
+    }
+  }
+  aa.len().cmp(&ab.len())
+}
+
 /// Compare two Expr values for canonical ordering.
 /// Returns 1 if a < b, -1 if a > b, 0 if equal (Wolfram Order convention).
 pub fn compare_exprs(a: &Expr, b: &Expr) -> i64 {
-  use crate::functions::math_ast::try_eval_to_f64_with_infinity;
-  if let Some(order) = atomic_object_order(a, b) {
-    return match order {
-      std::cmp::Ordering::Less => 1,
-      std::cmp::Ordering::Greater => -1,
-      std::cmp::Ordering::Equal => 0,
-    };
-  }
-  if matches!((a, b), (Expr::Function { .. }, Expr::Function { .. })) {
-    return canonical_cmp(a, b).reverse() as i64;
-  }
-  let (ra, rb) = (rule_as_call(a), rule_as_call(b));
-  if ra.is_some() || rb.is_some() {
-    return compare_exprs(ra.as_ref().unwrap_or(a), rb.as_ref().unwrap_or(b));
-  }
-  // Two calls of the same non-built-in head: none of the special cases
-  // below concern them, and they end up comparing argument by argument.
-  if let (
-    Expr::FunctionCall { name: na, args: aa },
-    Expr::FunctionCall { name: nb, args: ab },
-  ) = (a, b)
-    && na == nb
-    && crate::functions::math_ast::canonical_polynomial::is_plain_symbol(na)
-  {
-    return compare_same_head_args(aa, ab);
-  }
-  // Two calls with compound heads (`h[f[a]][x]`, `f'[a]`) order by their
-  // heads first, then by their arguments.
-  if let (Some((ha, aa)), Some((hb, ab))) =
-    (compound_head_view(a), compound_head_view(b))
-  {
-    let ord = compare_exprs(&ha, &hb);
-    if ord != 0 {
-      return ord;
-    }
-    return compare_same_head_args(aa, ab);
-  }
-  let (sa, sb) = (slot_as_call(a), slot_as_call(b));
-  if sa.is_some() || sb.is_some() {
-    return compare_exprs(sa.as_ref().unwrap_or(a), sb.as_ref().unwrap_or(b));
-  }
-  // ByteArray vs ByteArray: compare by decoded byte payload, not by the
-  // wrapping `ByteArray["<base64>"]` string. wolframscript:
-  //   Order[ByteArray[{1, 99}], ByteArray[{2, 0}]] = 1
-  // because the first byte 1 < 2.
-  if let (Some(a_bytes), Some(b_bytes)) =
-    (decode_byte_array(a), decode_byte_array(b))
-  {
-    return match a_bytes.as_slice().cmp(b_bytes.as_slice()) {
-      std::cmp::Ordering::Less => 1,
-      std::cmp::Ordering::Greater => -1,
-      std::cmp::Ordering::Equal => 0,
-    };
-  }
-  // Only NUMBER LITERALS compare by value — symbolic constants (Pi, E)
-  // and numeric composites (2*Pi, Sqrt[2]) sort structurally after all
-  // numbers in Wolfram's canonical order (Sort[{Pi, 7}] = {7, Pi}).
-  // Complex literals order by real part, then imaginary magnitude and sign
-  // (Sort[{I, -I, 1, 1 + I}] = {-I, I, 1, 1 + I}).
-  let literal_parts = |e: &Expr| -> Option<(f64, f64)> {
-    match e {
-      Expr::Integer(_)
-      | Expr::BigInteger(_)
-      | Expr::Real(_)
-      | Expr::BigFloat(..) => {
-        try_eval_to_f64_with_infinity(e).map(|v| (v, 0.0))
-      }
-      Expr::FunctionCall { name, args }
-        if name == "Rational" && args.len() == 2 =>
-      {
-        try_eval_to_f64_with_infinity(e).map(|v| (v, 0.0))
-      }
-      _ if crate::functions::predicate_ast::is_complex_number(e) => {
-        crate::functions::math_ast::try_extract_complex_float(e)
-      }
-      _ => None,
-    }
-  };
-  let a_lit = literal_parts(a);
-  let b_lit = literal_parts(b);
-  if let (Some((ar, ai)), Some((br, bi))) = (a_lit, b_lit) {
-    if ar != br {
-      return if ar < br { 1 } else { -1 };
-    }
-    if ai.abs() != bi.abs() {
-      return if ai.abs() < bi.abs() { 1 } else { -1 };
-    }
-    if ai != bi {
-      return if ai < bi { 1 } else { -1 };
-    }
-    // Numerically equal number atoms tie-break by type: Integer
-    // before Real before Rational. wolframscript: Sort[{1., 1}] =
-    // {1, 1.} and Sort[{3/2, 1.5}] = {1.5, 3/2}.
-    let type_rank = |e: &Expr| -> Option<i64> {
-      match e {
-        Expr::Integer(_) | Expr::BigInteger(_) => Some(0),
-        Expr::Real(_) | Expr::BigFloat(..) => Some(1),
-        Expr::FunctionCall { name, args }
-          if name == "Rational" && args.len() == 2 =>
-        {
-          Some(2)
-        }
-        _ => None,
-      }
-    };
-    return match (type_rank(a), type_rank(b)) {
-      (Some(ra), Some(rb)) if ra < rb => 1,
-      (Some(ra), Some(rb)) if ra > rb => -1,
-      _ => 0,
-    };
-  }
-  // Numbers come before non-numbers
-  if a_lit.is_some() {
-    return 1;
-  }
-  if b_lit.is_some() {
-    return -1;
-  }
-  // Directed infinities (Infinity, -Infinity, ComplexInfinity) order as
-  // their DirectedInfinity[...] head: after symbols, among composites,
-  // with -Infinity before Infinity (Sort[{-Infinity, 5}] = {5, -Infinity}).
-  let normalize_infinity = |e: &Expr| -> Option<Expr> {
-    if matches!(e, Expr::FunctionCall { name, .. } if name == "DirectedInfinity")
-    {
-      return None; // already in canonical form
-    }
-    if !crate::functions::predicate_ast::is_directed_infinity(e) {
-      return None;
-    }
-    let dir = if matches!(e, Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity")
-    {
-      vec![]
-    } else if crate::functions::math_ast::is_neg_infinity(e) {
-      vec![Expr::Integer(-1)]
-    } else {
-      vec![Expr::Integer(1)]
-    };
-    Some(call("DirectedInfinity", dir))
-  };
-  let a_inf = normalize_infinity(a);
-  let b_inf = normalize_infinity(b);
-  if a_inf.is_some() || b_inf.is_some() {
-    return compare_exprs(
-      a_inf.as_ref().unwrap_or(a),
-      b_inf.as_ref().unwrap_or(b),
-    );
-  }
-
-  // A power of a sum against another sum compares its base with that sum
-  // (the power last on a tie): Sort[{(1 - x)^2, -1 + x}] keeps the power
-  // first, since 1 - x orders before -1 + x.
-  {
-    let is_sum = |e: &Expr| {
-      matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
-        || matches!(
-          e,
-          Expr::BinaryOp {
-            op: BinaryOperator::Plus | BinaryOperator::Minus,
-            ..
-          }
-        )
-    };
-    let sum_power_base = |e: &Expr| -> Option<Expr> {
-      let (base, _) = power_parts(e)?;
-      is_sum(&base).then_some(base)
-    };
-    match (sum_power_base(a), sum_power_base(b)) {
-      (Some(base), None) if is_sum(b) => {
-        let r = compare_exprs(&base, b);
-        return if r != 0 { r } else { -1 };
-      }
-      (None, Some(base)) if is_sum(a) => {
-        let r = compare_exprs(a, &base);
-        return if r != 0 { r } else { 1 };
-      }
-      _ => {}
-    }
-  }
-
-  // Two Lists: Wolfram's canonical order compares expressions with the same
-  // head by length first, then element by element — so `{2}` and `{3}` (each
-  // length 1) precede `{1, 2}` (length 2). Without this, Lists fell through to
-  // a lexicographic string comparison that ordered `{1, 2}` first.
-  if let (Expr::List(la), Expr::List(lb)) = (a, b) {
-    match la.len().cmp(&lb.len()) {
-      std::cmp::Ordering::Less => return 1,
-      std::cmp::Ordering::Greater => return -1,
-      std::cmp::Ordering::Equal => {}
-    }
-    for (ai, bi) in la.iter().zip(lb.iter()) {
-      let ord = compare_exprs(ai, bi);
-      if ord != 0 {
-        return ord;
-      }
-    }
-    return 0;
-  }
-
-  // Lists are List-headed calls against ordinary function calls. Reuse
-  // Sort's structural comparison instead of comparing their printed braces.
-  if matches!(a, Expr::List(_)) && is_plain_func_call(b)
-    || matches!(b, Expr::List(_)) && is_plain_func_call(a)
-  {
-    return match canonical_cmp(a, b) {
-      std::cmp::Ordering::Less => 1,
-      std::cmp::Ordering::Equal => 0,
-      std::cmp::Ordering::Greater => -1,
-    };
-  }
-
-  // A complex linear leading coefficient uses the same coefficient
-  // comparison as Sort when its sum is compared with a monomial.
-  for (sum, monomial, reverse) in [(a, b, false), (b, a, true)] {
-    if let Some(terms) = sum_terms_list(sum)
-      && terms
-        .last()
-        .is_some_and(|lead| numeric_coeff_and_rest_expr(lead).0.1 != 0.0)
-      && let Some(ord) = linear_sum_vs_monomial(&terms, monomial)
-    {
-      let order = match ord {
-        std::cmp::Ordering::Less => 1,
-        std::cmp::Ordering::Equal => 0,
-        std::cmp::Ordering::Greater => -1,
-      };
-      return if reverse { -order } else { order };
-    }
-  }
-  // Two sums: like products, Wolfram compares them from their LAST term
-  // backwards, so the leading (highest) terms decide and the constant only
-  // breaks a tie — Order[-3 + x^2, 3 + x] = -1 (x < x^2), Order[2 + x^3,
-  // 1 + x^4] = 1, Order[3 + x^5, 1 + x + x^2] = -1 (element-wise beats the
-  // shorter length). A sum that runs out of terms first comes first:
-  // Order[x + x^2, 1 + x + x^2] = 1. All wolframscript-verified.
-  if let (Some(ta), Some(tb)) =
-    (plus_terms_for_order(a), plus_terms_for_order(b))
-  {
-    let mut i = ta.len();
-    let mut j = tb.len();
-    while i > 0 && j > 0 {
-      let ord = compare_exprs(ta[i - 1], tb[j - 1]);
-      if ord != 0 {
-        return ord;
-      }
-      i -= 1;
-      j -= 1;
-    }
-    if i != j {
-      return if i < j { 1 } else { -1 };
-    }
-    return 0;
-  }
-
-  // Wolfram's canonical order compares terms with their number-literal
-  // coefficients stripped first — Order[2*Sqrt[2], Sqrt[11]] = 1 because
-  // Sqrt[2] < Sqrt[11], Order[-Sqrt[11], 2*Sqrt[6]] = -1 — and only breaks
-  // a tie on the symbolic part by the coefficients, ascending:
-  // Order[-6*x^2, -5*x^2] = 1, Order[-x, x] = 1, Order[2*x, x] = -1
-  // (all wolframscript-verified).
-  {
-    let (ca, ra) = numeric_coeff_and_rest_expr(a);
-    let (cb, rb) = numeric_coeff_and_rest_expr(b);
-    if ra.is_some() || rb.is_some() {
-      let ord =
-        compare_exprs(ra.as_deref().unwrap_or(a), rb.as_deref().unwrap_or(b));
-      if ord != 0 {
-        return ord;
-      }
-      if ca != cb {
-        let ka = (ca.0, ca.1.abs(), ca.1);
-        let kb = (cb.0, cb.1.abs(), cb.1);
-        return if ka < kb { 1 } else { -1 };
-      }
-      // Coefficient and symbolic part both tie (e.g. 2*x vs 2.*x): fall
-      // through so the structural comparison below can still distinguish
-      // numerically-equal-but-distinct coefficient types.
-    }
-  }
-
-  // A leading factor that is not a number literal behaves like a coefficient
-  // too, products comparing from their last factor backwards:
-  // Order[(a + b)*x, a*x] = -1 because the tie on x falls to a vs a + b.
-  let (fa, fb) = (times_factors_for_order(a), times_factors_for_order(b));
-  if fa.is_some() || fb.is_some() {
-    let single_a = [a];
-    let single_b = [b];
-    let fa = fa.unwrap_or_else(|| single_a.to_vec());
-    let fb = fb.unwrap_or_else(|| single_b.to_vec());
-    let mut i = fa.len();
-    let mut j = fb.len();
-    while i > 0 && j > 0 {
-      let ord = compare_exprs(fa[i - 1], fb[j - 1]);
-      if ord != 0 {
-        return ord;
-      }
-      i -= 1;
-      j -= 1;
-    }
-    if i != j {
-      return if i < j { 1 } else { -1 };
-    }
-  }
-
-  // Two powers of integer or rational bases with numeric exponents compare
-  // by base ascending, then exponent ascending: Order[Sqrt[2], Sqrt[11]] = 1,
-  // Order[2^(1/3), Sqrt[2]] = 1, Order[Sqrt[5/3], Sqrt[3]] = 1 (all
-  // wolframscript-verified). The string comparisons below would order
-  // "11" before "2" lexicographically.
-  if let (Some((ba, ea)), Some((bb, eb))) =
-    (int_base_power(a), int_base_power(b))
-  {
-    match ratio_cmp(ba, bb) {
-      std::cmp::Ordering::Equal => {}
-      std::cmp::Ordering::Less => return 1,
-      std::cmp::Ordering::Greater => return -1,
-    }
-    if ea != eb {
-      return if ea < eb { 1 } else { -1 };
-    }
-    return 0;
-  }
-
-  // A power of a number compares by its base first, and a number precedes
-  // everything that is not one — so it sorts ahead of every symbol, string
-  // or compound, and two such powers of the same base compare by exponent:
-  // Sort[{E, "s", 2^x, Sqrt[2]}] = {Sqrt[2], 2^x, s, E}
-  // (wolframscript-verified).
-  {
-    match (number_base_power(a), number_base_power(b)) {
-      (Some(_), None) => return 1,
-      (None, Some(_)) => return -1,
-      (Some((ba, ea)), Some((bb, eb))) => {
-        let ord = compare_exprs(&ba, &bb);
-        if ord != 0 {
-          return ord;
-        }
-        let ord = compare_exprs(&ea, &eb);
-        if ord != 0 {
-          return ord;
-        }
-      }
-      (None, None) => {}
-    }
-  }
-
-  // Associations precede other nonnumeric expressions. Compare entries
-  // lexicographically in insertion order, with delayed entries first, then
-  // keys and values; a shared prefix precedes its extension.
-  match (a, b) {
-    (Expr::Association(aa), Expr::Association(ab)) => {
-      fn entry<'a>(key: &Expr, value: &'a Expr) -> (bool, &'a Expr) {
-        if let Expr::RuleDelayed {
-          pattern,
-          replacement,
-        } = value
-          && crate::syntax::assoc_marker_matches(key, pattern)
-        {
-          (true, replacement)
-        } else {
-          (false, value)
-        }
-      }
-      for ((ka, va), (kb, vb)) in aa.iter().zip(ab) {
-        let (da, va) = entry(ka, va);
-        let (db, vb) = entry(kb, vb);
-        if da != db {
-          return if da { 1 } else { -1 };
-        }
-        let key_order = compare_exprs(ka, kb);
-        if key_order != 0 {
-          return key_order;
-        }
-        let value_order = compare_exprs(va, vb);
-        if value_order != 0 {
-          return value_order;
-        }
-      }
-      return match aa.len().cmp(&ab.len()) {
-        std::cmp::Ordering::Less => 1,
-        std::cmp::Ordering::Greater => -1,
-        std::cmp::Ordering::Equal => 0,
-      };
-    }
-    (Expr::Association(_), _) => return 1,
-    (_, Expr::Association(_)) => return -1,
-    _ => {}
-  }
-
-  // Powers with the same symbolic base compare by exponent, canonically:
-  // Order[E^(-2*t), E^(-1/9*t^2)] = 1 because the exponent -2*t precedes
-  // -1/9*t^2 (degree ascending; wolframscript-verified). The string
-  // comparison below would order "E^(-1/9*t^2)" first on '1' < '2'.
-  if let (Some((ba, ea)), Some((bb, eb))) = (power_parts(a), power_parts(b))
-    && expr_to_string(&ba) == expr_to_string(&bb)
-  {
-    let ord = compare_exprs(&ea, &eb);
-    if ord != 0 {
-      return ord;
-    }
-  }
-
-  // A power against a string, or a power of a string against any atom,
-  // orders by base and then exponent (the atom being itself^1), with the
-  // bases compared by the one string order. The rendered-form comparison
-  // below quotes strings, so it disagreed with the string-to-string order
-  // and made the order intransitive: Sort's comparator then panicked on a
-  // product of strings and their powers.
-  for (p, atom, sign) in [(a, b, 1), (b, a, -1)] {
-    if let Some((base, exp)) = power_parts(p)
-      && is_atom_expr(atom)
-      && (matches!(atom, Expr::String(_)) || matches!(base, Expr::String(_)))
-    {
-      let ord = compare_exprs(&base, atom);
-      let ord = if ord != 0 {
-        ord
-      } else {
-        compare_exprs(&exp, &Expr::Integer(1))
-      };
-      return sign * ord;
-    }
-  }
-
-  // Wolfram canonical ordering: symbols and compounds are compared structurally
-  // Classification: atom-like (atoms, constants, powers) sort before function calls
-  let a_is_atom = is_atom_expr(a);
-  let b_is_atom = is_atom_expr(b);
-  let a_is_power = is_power_expr(a);
-  let b_is_power = is_power_expr(b);
-  let a_is_func_call = !a_is_atom && !a_is_power && is_plain_func_call(a);
-  let b_is_func_call = !b_is_atom && !b_is_power && is_plain_func_call(b);
-  // Patterns (`_Symbol`, `x_`, `x_Integer`, etc.) sort like function calls
-  // for canonical-order purposes: an atom always comes before a Pattern,
-  // matching wolframscript's `Sort[{a, _Symbol, _Integer}]` =
-  // `{a, _Integer, _Symbol}`.
-  let a_is_pattern = matches!(a, Expr::Pattern { .. });
-  let b_is_pattern = matches!(b, Expr::Pattern { .. });
-
-  // Atoms and powers always sort before plain function calls
-  let a_is_atom_like = a_is_atom || a_is_power;
-  let b_is_atom_like = b_is_atom || b_is_power;
-  let a_is_compound = a_is_func_call || a_is_pattern;
-  let b_is_compound = b_is_func_call || b_is_pattern;
-
-  if a_is_atom_like && b_is_compound {
-    1 // atom/power always before function call / pattern
-  } else if a_is_compound && b_is_atom_like {
-    -1 // function call / pattern always after atom/power
-  } else {
-    // Same category: use standard ordering
-    match (a_is_atom, b_is_atom) {
-      (true, true) => {
-        if let (Expr::String(x), Expr::String(y)) = (a, b) {
-          return wolfram_string_order(x, y);
-        }
-        // Both atoms: alphabetical comparison
-        let a_str = expr_to_string(a);
-        let b_str = expr_to_string(b);
-        rendered_form_order(&a_str, &b_str)
-      }
-      (true, false) => {
-        // Atom vs compound: compare atom with compound's sort key
-        // Special case: Plus[neg, atom] with same atom sorts before the atom
-        // (Wolfram: (-3+x)*x not x*(-3+x))
-        if crate::functions::additive_is_neg_const_plus_ident(b, a) {
-          return -1; // compound (Plus) comes before atom
-        }
-        // A sum whose highest canonical term is the NEGATED atom sorts
-        // before the atom (coefficient -1 < 1 on the tied term), matching
-        // wolframscript: Gamma[a - s]*Gamma[s], but Gamma[s]*Gamma[2 + s].
-        if sum_highest_term_negates(b, a) {
-          return -1;
-        }
-        let b_key = expr_sort_key(b);
-        let a_str = expr_to_string(a);
-        let cmp = rendered_form_order(&a_str, &b_key);
-        if cmp == 0 {
-          1 // atom comes before compound with same key
-        } else {
-          cmp
-        }
-      }
-      (false, true) => {
-        // Compound vs atom: reverse of above
-        if crate::functions::additive_is_neg_const_plus_ident(a, b) {
-          return 1; // compound (Plus) comes before atom
-        }
-        if sum_highest_term_negates(a, b) {
-          return 1;
-        }
-        let a_key = expr_sort_key(a);
-        let b_str = expr_to_string(b);
-        let cmp = rendered_form_order(&a_key, &b_str);
-        if cmp == 0 {
-          -1 // compound comes after atom with same key
-        } else {
-          cmp
-        }
-      }
-      (false, false) => {
-        // Same-head plain function calls: compare arguments structurally.
-        // This matches Wolfram's canonical ordering, e.g. Cos[x] before
-        // Cos[Cos[x]] (because x < Cos[x] — atoms precede function calls).
-        if let (
-          Expr::FunctionCall { name: na, args: aa },
-          Expr::FunctionCall { name: nb, args: ab },
-        ) = (a, b)
-          && na == nb
-          && a_is_func_call
-          && b_is_func_call
-        {
-          return compare_same_head_args(aa, ab);
-        }
-        // Both compounds: compare sort keys, then by full string
-        let a_key = expr_sort_key(a);
-        let b_key = expr_sort_key(b);
-        let cmp = rendered_form_order(&a_key, &b_key);
-        if cmp != 0 {
-          return cmp;
-        }
-        // Identical expressions tie without being formatted.
-        if crate::evaluator::pattern_matching::expr_equal(a, b) {
-          return 0;
-        }
-        let a_str = order_string(a);
-        let b_str = order_string(b);
-        rendered_form_order(&a_str, &b_str)
-      }
-    }
-  }
+  canonical_cmp(a, b).reverse() as i64
 }
 
 /// A call whose head is itself compound, as `(head, arguments)`. The
@@ -2740,47 +2304,6 @@ fn compare_same_head_args(aa: &[Expr], ab: &[Expr]) -> i64 {
     }
   }
   0
-}
-
-/// The full string two otherwise tied compound expressions are ordered by.
-/// An `InterpolatingFunction[…]` head spells out every tabulated point, so
-/// ordering `H[t] xA[t]` after substituting NDSolve results would format
-/// thousands of numbers per comparison; a digest of the data stands in for
-/// them, which still tells two different functions apart.
-fn order_string(e: &Expr) -> String {
-  if let Expr::CurriedCall { func, args } = e
-    && let Expr::FunctionCall { name, args: fargs } = func.as_ref()
-    && name == "InterpolatingFunction"
-  {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    fargs.len().hash(&mut hasher);
-    for part in fargs {
-      hash_numeric_tree(part, &mut hasher);
-    }
-    let call_args = args.iter().map(order_string).collect::<Vec<_>>();
-    return format!(
-      "InterpolatingFunction[<{:016x}>][{}]",
-      hasher.finish(),
-      call_args.join(", ")
-    );
-  }
-  expr_to_string(e)
-}
-
-fn hash_numeric_tree(e: &Expr, hasher: &mut impl std::hash::Hasher) {
-  use std::hash::Hash;
-  match e {
-    Expr::Integer(n) => n.hash(hasher),
-    Expr::Real(x) => x.to_bits().hash(hasher),
-    Expr::List(items) => {
-      items.len().hash(hasher);
-      for item in items {
-        hash_numeric_tree(item, hasher);
-      }
-    }
-    other => expr_to_string(other).hash(hasher),
-  }
 }
 
 /// A power of an integer base with a numeric exponent — Sqrt[2],
@@ -3051,6 +2574,41 @@ fn sum_terms_list(e: &Expr) -> Option<Vec<Expr>> {
 /// in a term's degree.
 fn is_order_symbol(e: &Expr) -> bool {
   matches!(e, Expr::Identifier(_)) || matches!(e, Expr::Constant(c) if c != "I")
+}
+
+/// Whether `e` is an ordinary call or a power, or a power of a power, of one.
+fn is_led_by_call(e: &Expr) -> bool {
+  match power_base_ref(e) {
+    Some(base) => is_led_by_call(base),
+    None => {
+      matches!(e, Expr::CurriedCall { .. })
+        || is_plain_func_call(e)
+          && !matches!(e, Expr::FunctionCall { name, .. } if matches!(
+            name.as_str(),
+            "Plus" | "Times" | "Rational" | "Complex" | "DirectedInfinity"
+          ))
+    }
+  }
+}
+
+/// The order of a sum and a non-sum by the sum's greatest term, if that term
+/// or the non-sum is led by a call and they differ.
+fn sum_lead_call_order(
+  terms: &[Expr],
+  other: &Expr,
+) -> Option<std::cmp::Ordering> {
+  let lead = terms.last()?;
+  let (_, rest) = numeric_coeff_and_rest_expr(lead);
+  let lead = rest.as_deref().unwrap_or(lead);
+  let leads = |e: &Expr| match times_factors_for_order(e) {
+    Some(factors) => factors.last().is_some_and(|f| is_led_by_call(f)),
+    None => is_led_by_call(e),
+  };
+  if !leads(lead) && !leads(other) {
+    return None;
+  }
+  let ord = canonical_cmp(lead, other);
+  (ord != std::cmp::Ordering::Equal).then_some(ord)
 }
 
 /// Whether one of a product's factors is a negative power.
@@ -3341,59 +2899,6 @@ fn is_plain_call_non_power(e: &Expr) -> bool {
     && !matches!(e, Expr::FunctionCall { name, args } if name == "Sqrt" && args.len() == 1)
 }
 
-/// True when `sum` is an additive expression whose highest (last) canonical
-/// term is exactly the negation of `atom`. Wolfram's canonical order compares
-/// sums by their highest term first, and on a symbol tie the negative
-/// coefficient sorts first — so `a - s` and `2 - s` sort before `s`, while
-/// `2 + s` sorts after it.
-fn sum_highest_term_negates(sum: &Expr, atom: &Expr) -> bool {
-  let last = match sum {
-    Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2 => {
-      args.last().cloned()
-    }
-    Expr::BinaryOp {
-      op: BinaryOperator::Minus,
-      right,
-      ..
-    } => Some(Expr::UnaryOp {
-      op: UnaryOperator::Minus,
-      operand: right.clone(),
-    }),
-    Expr::BinaryOp {
-      op: BinaryOperator::Plus,
-      right,
-      ..
-    } => Some((**right).clone()),
-    _ => None,
-  };
-  let Some(last) = last else { return false };
-  let negated_inner = match &last {
-    Expr::UnaryOp {
-      op: UnaryOperator::Minus,
-      operand,
-    } => Some((**operand).clone()),
-    Expr::FunctionCall { name, args }
-      if name == "Times"
-        && args.len() == 2
-        && matches!(&args[0], Expr::Integer(n) if *n < 0) =>
-    {
-      Some(args[1].clone())
-    }
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } if matches!(left.as_ref(), Expr::Integer(n) if *n < 0) => {
-      Some((**right).clone())
-    }
-    _ => None,
-  };
-  match negated_inner {
-    Some(inner) => expr_to_string(&inner) == expr_to_string(atom),
-    None => false,
-  }
-}
-
 /// If `expr` is `ByteArray["<base64>"]`, decode and return its raw byte
 /// payload. Used by `compare_exprs` so canonical-order comparisons walk
 /// the underlying bytes rather than the base64 wrapper string.
@@ -3408,17 +2913,6 @@ fn decode_byte_array(expr: &Expr) -> Option<Vec<u8>> {
     return engine.decode(b64).ok();
   }
   None
-}
-
-/// Check if an expression is a Power (BinaryOp or FunctionCall)
-fn is_power_expr(e: &Expr) -> bool {
-  matches!(
-    e,
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      ..
-    }
-  ) || matches!(e, Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2)
 }
 
 /// Check if an expression is a plain function call (not Plus/Times/Power/Rational)
@@ -3533,44 +3027,6 @@ pub fn rendered_form_order(a: &str, b: &str) -> i64 {
 fn expr_le(a: &Expr, b: &Expr) -> bool {
   // Use canonical_cmp for consistency with Sort
   !matches!(canonical_cmp(a, b), std::cmp::Ordering::Greater)
-}
-
-/// The terms of a sum, flattened, for the canonical order's
-/// last-term-first comparison. `None` for anything that is not a sum. A
-/// `a - b` binary node is rejected rather than flattened: its second term
-/// carries an implicit negation that the borrowed terms cannot express, and
-/// evaluated sums always arrive as `Plus[...]` with explicit `-1` factors.
-fn plus_terms_for_order(e: &Expr) -> Option<Vec<&Expr>> {
-  fn flatten<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) -> bool {
-    match e {
-      Expr::FunctionCall { name, args }
-        if name == "Plus" && args.len() >= 2 =>
-      {
-        for a in args {
-          flatten(a, out);
-        }
-        true
-      }
-      Expr::BinaryOp {
-        op: BinaryOperator::Plus,
-        left,
-        right,
-      } => {
-        flatten(left, out);
-        flatten(right, out);
-        true
-      }
-      other => {
-        out.push(other);
-        false
-      }
-    }
-  }
-  let mut terms = Vec::new();
-  if !flatten(e, &mut terms) || terms.len() < 2 {
-    return None;
-  }
-  Some(terms)
 }
 
 /// The factors of a product, flattened, for the canonical order's

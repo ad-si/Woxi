@@ -1982,7 +1982,7 @@ pub fn dispatch_polynomial_functions(
       }
       return Some(Ok(unevaluated(name, args)));
     }
-    "LinearOptimization" if (2..=3).contains(&args.len()) => {
+    "LinearOptimization" if (2..=4).contains(&args.len()) => {
       return Some(crate::functions::polynomial_ast::linear_optimization_ast(
         args,
       ));

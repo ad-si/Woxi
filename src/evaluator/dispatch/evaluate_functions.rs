@@ -8177,6 +8177,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return crate::functions::graph::find_independent_edge_set_ast(args);
   }
 
+  if name == "FindVertexCover" && args.len() == 1 {
+    return crate::functions::knapsack::find_vertex_cover_ast(args);
+  }
+  if name == "KnapsackSolve" && args.len() == 2 {
+    return crate::functions::knapsack::knapsack_solve_ast(args);
+  }
+
   // FindIndependentVertexSet[graph] → {maximum independent vertex set}
   if name == "FindIndependentVertexSet" && (1..=3).contains(&args.len()) {
     return crate::functions::graph::find_independent_vertex_set_ast(args);

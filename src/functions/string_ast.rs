@@ -13796,6 +13796,80 @@ pub fn string_delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 // ─── Capitalize ────────────────────────────────────────────────────
 
 /// Capitalize[string] - capitalizes the first letter of the string
+/// The articles, conjunctions and prepositions that a title leaves in lower
+/// case between its first and last word.
+const TITLE_MINOR_WORDS: &[&str] = &[
+  "a",
+  "about",
+  "above",
+  "across",
+  "after",
+  "against",
+  "along",
+  "although",
+  "among",
+  "an",
+  "and",
+  "around",
+  "as",
+  "at",
+  "because",
+  "before",
+  "behind",
+  "below",
+  "beneath",
+  "beside",
+  "between",
+  "beyond",
+  "but",
+  "by",
+  "down",
+  "during",
+  "except",
+  "for",
+  "from",
+  "if",
+  "in",
+  "inside",
+  "into",
+  "like",
+  "near",
+  "nor",
+  "of",
+  "off",
+  "on",
+  "onto",
+  "or",
+  "out",
+  "outside",
+  "over",
+  "past",
+  "per",
+  "since",
+  "so",
+  "than",
+  "that",
+  "the",
+  "though",
+  "through",
+  "throughout",
+  "till",
+  "to",
+  "toward",
+  "under",
+  "until",
+  "up",
+  "upon",
+  "via",
+  "vs",
+  "when",
+  "while",
+  "with",
+  "within",
+  "without",
+  "yet",
+];
+
 pub fn capitalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -13831,26 +13905,42 @@ pub fn capitalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::String(k) => k.clone(),
       _ => expr_to_string(&args[1]),
     };
-    if !matches!(kind.as_str(), "AllWords" | "FirstWord" | "LongWords") {
-      // "TitleCase" depends on part-of-speech data we do not model; any
-      // other value is invalid (Capitalize::nform). Leave unevaluated.
-      if kind != "TitleCase" {
-        crate::emit_message(&crate::syntax::format_message_with_expr(
-          "Capitalize::nform: Argument ",
-          &args[1],
-          " is not \"AllWords\", \"FirstWord\", \"LongWords\" or \"TitleCase\".",
-        ));
-      }
+    if !matches!(
+      kind.as_str(),
+      "AllWords" | "FirstWord" | "LongWords" | "TitleCase"
+    ) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Capitalize::nform: Argument ",
+        &args[1],
+        " is not \"AllWords\", \"FirstWord\", \"LongWords\" or \"TitleCase\".",
+      ));
       return Ok(unevaluated("Capitalize", args));
     }
     // Rebuild the string, capitalizing the selected words while preserving
     // the original whitespace runs.
     let mut result = String::new();
     let mut word_idx = 0usize;
+    let last_word = split_keep_whitespace(&s)
+      .iter()
+      .filter(|(is_ws, _)| !is_ws)
+      .count()
+      .saturating_sub(1);
     for (is_ws, seg) in split_keep_whitespace(&s) {
       if is_ws {
         result.push_str(&seg);
       } else {
+        if kind == "TitleCase" {
+          let minor = word_idx != 0
+            && word_idx != last_word
+            && TITLE_MINOR_WORDS.contains(&seg.as_str());
+          result.push_str(&if minor {
+            seg.clone()
+          } else {
+            seg.split('-').map(cap_word).collect::<Vec<_>>().join("-")
+          });
+          word_idx += 1;
+          continue;
+        }
         let cap = match kind.as_str() {
           "AllWords" => true,
           "FirstWord" => word_idx == 0,

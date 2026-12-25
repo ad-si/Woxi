@@ -15979,6 +15979,38 @@ Unevaluated in Woxi:
 
 `Infinity/s - Infinity/s` is 0 in Woxi, in wolframscript it stays.
 
+## Antiderivatives of special functions and roots
+
+The derivatives agree; wolframscript writes these in another form:
+
+- `Integrate[1/(1 + E^x), x]` and the like by `ArcTanh[1 + 2*E^x]`,
+  `Integrate[1/(a + b E^x), x]` by `Log[E^x]`.
+- `Integrate[1/(1 + x^2)^2, x]` over the common denominator,
+  `Integrate[1/(x^n + 1), x]` for `n` of 5, 6 and 8 without `RootSum`,
+  `Integrate[x^2/(x^6 + 1), x]` as `ArcTan[x^3]/3`.
+- `Integrate[x Sqrt[a x + b], x]`, `Integrate[x/(a x + b), x]` and
+  `Integrate[x^n Log[x], x]` over a common denominator.
+- `Integrate[Sqrt[Tan[x]], x]` and `Integrate[Tan[x]^(1/3), x]` by powers of
+  `-1`, `Integrate[1/(1 + Tan[x]), x]` by complex logarithms.
+- `Integrate[(1 + x^2)^(-4/3), x]` and `Integrate[x^4/Sqrt[1 - x^4], x]` with
+  the power reduced first.
+
+Unevaluated in Woxi:
+
+- `Integrate[Sqrt[(1 - x)/(1 + x)], x]` and other roots of linear fractions,
+  `ArcSec[x]`, `x^2/(1 + x^2) ArcTan[x]`, `x^n Log[x]^2`, `Sqrt[Cot[x]]`,
+  `Sqrt[Sinh[x]]`, `Sqrt[Cosh[x]]`, `(1 + Cos[x])^(3/2)`,
+  `Sqrt[1 - k^2 x^2]/Sqrt[1 - x^2]`, `1/(1 + E^(a x))`, `1/(1 + 2^x)`,
+  `x/(1 + E^x)^2`, `Log[1 + x]/(1 + x^2)`, `Log[1 + x]/(2 + x)`.
+- Over a range: `Log[Sin[x]]` over `{x, 0, 1}`, `x Cot[x]` and `x Csc[x]` over
+  a quarter period, `ArcTan[x]^2` over `{x, 0, 1}`, `Erfc[x]^2` over the half
+  line.
+
+`Integrate[Sin[x]^(4/3), {x, 0, Pi/2}]` has other arguments of `Gamma` in
+wolframscript, `Integrate[x^2 E^(-x^2), {x, 0, 1}]` has `Erfc[1]` for `Erf[1]`.
+
+`Series[BarnesG[x], {x, 0, 3}]` has an unevaluated third derivative in Woxi.
+
 ## Definite integrals
 
 Without assumptions on the parameters wolframscript gives a `Piecewise` or
@@ -16064,3 +16096,27 @@ Power series agree numerically but differ in form: `(1 - x)^(-1 - k)` for
 `-(1/((1 - x)^k*(-1 + x)))`, `E^Cos[x]*Cos[Sin[x]]` where wolframscript may
 write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
 `EllipticK[1/2]`, which wolframscript turns into gamma functions.
+
+## Optimization, units and probabilities
+
+- `KnapsackSolve` has several best answers when payoffs per cost agree;
+  `KnapsackSolve[{4, 6}, 7]` is `{0, 1}` in wolframscript (Woxi `{1, 0}`), and
+  `KnapsackSolve[{{2, 2}, {3, 3}}, 6]` is `{0, 2}` (Woxi `{3, 0}`). The same
+  holds for `FindVertexCover[WheelGraph[5]]` and for
+  `LinearOptimization[x + y, {1 <= x <= 3, x + y == 4}, {x, y}]`.
+- `LinearOptimization` does not support vector inequalities, irrational data
+  (`x >= Pi`) and the property `"DualMaximizer"`; wolframscript reads `y != 2`
+  as an equation.
+- `UnitSimplify` gives square meters for products of imperial lengths, where
+  wolframscript picks square centimeters or hectares, and newtons and pascals
+  where it picks ponds and decibars; `5 Amperes Hours` is `18 Kilocoulombs`.
+- `BooleanFunction[110, {a, b, c}]` is another minimal disjunction.
+- `Quantile` at a symbolic probability is missing for `FRatioDistribution`,
+  `TriangularDistribution` and discrete distributions.
+- `Probability[a < x < b, x \[Distributed] NormalDistribution[0, 1]]` is a
+  `Piecewise` over `a < b`; chi-square, Student t and Maxwell tails stay in
+  regularized functions or in another form.
+- `LineGraph[PathGraph[Range[4]]]` writes its edges as `2 <-> 1`, and
+  `ConnectedComponents` lists the vertices of a component as they are found
+  (`{{2, 1}, {4, 3}}`); Woxi keeps the order of the vertex list.
+- `AsymptoticSolve` and `AsymptoticIntegrate` cover few cases.

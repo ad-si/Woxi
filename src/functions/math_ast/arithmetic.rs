@@ -4779,7 +4779,22 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     }
     _ => {}
   }
-  if has_call_sum_factor(a) || has_call_sum_factor(b) {
+  // (`x + (-1 + Log[x])/2`.)
+  let scaled_call_sum = |e: &Expr| {
+    let factors = plus_term_factors(std::slice::from_ref(e));
+    let mut symbolic = factors.iter().filter(|f| {
+      plus_call_args(f).is_some()
+        || !crate::functions::predicate_ast::is_numeric_q(f)
+    });
+    matches!((symbolic.next().map(AsRef::as_ref), symbolic.next()),
+      (Some(Expr::FunctionCall { name, args }), None)
+        if name == "Plus" && args.iter().any(|a| !is_purely_algebraic(a)))
+  };
+  if has_call_sum_factor(a)
+    || has_call_sum_factor(b)
+    || is_purely_algebraic(a) && scaled_call_sum(b)
+    || is_purely_algebraic(b) && scaled_call_sum(a)
+  {
     match (is_purely_algebraic(a), is_purely_algebraic(b)) {
       (true, false) => return std::cmp::Ordering::Less,
       (false, true) => return std::cmp::Ordering::Greater,
@@ -9227,6 +9242,12 @@ fn sum_constant_and_rest(e: &Expr) -> Option<((f64, f64), Vec<&Expr>)> {
   (any_constant && !rest.is_empty()).then_some(((re, im), rest))
 }
 
+/// Whether `e` is a power whose exponent is no number.
+fn symbolic_exponent(e: &Expr) -> bool {
+  let (_, exponent) = extract_base_exponent_ref(e);
+  !crate::functions::predicate_ast::is_numeric_q(exponent.as_ref())
+}
+
 pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // Strings and their powers order as Sort orders them: the rules below
   // are for algebraic factors, and mixing them with the string order made
@@ -9318,6 +9339,8 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     let symbol_base = |e: &Expr| {
       matches!(extract_base_exponent_ref(e).0.as_ref(), Expr::Identifier(_))
     };
+    // (So do those with a symbolic exponent: `x*(a + b*x^n)^p`.)
+    let negative_power = |e: &Expr| negative_power(e) || symbolic_exponent(e);
     if (negative_power(a) && sum_base(a) && symbol_base(b))
       || (negative_power(b) && sum_base(b) && symbol_base(a))
     {
@@ -9396,17 +9419,16 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // A power of a power against (a power of) a symbol orders by the bases, as
   // in Sort: `x*Sqrt[x^2]`, `Sqrt[x^2]*x^3`.
   {
+    let is_atom_or_call = |e: &Expr| {
+      matches!(e, Expr::Identifier(_)) || call_factor_parts(e).is_some()
+    };
     let nested = |e: &Expr| {
       let (base, _) = extract_base_exponent_ref(e);
       is_power_call(base.as_ref())
-        && matches!(
-          extract_base_exponent_ref(base.as_ref()).0.as_ref(),
-          Expr::Identifier(_)
-        )
+        && is_atom_or_call(extract_base_exponent_ref(base.as_ref()).0.as_ref())
     };
-    let symbolic = |e: &Expr| {
-      matches!(extract_base_exponent_ref(e).0.as_ref(), Expr::Identifier(_))
-    };
+    let symbolic =
+      |e: &Expr| is_atom_or_call(extract_base_exponent_ref(e).0.as_ref());
     if (nested(a) && symbolic(b)) || (nested(b) && symbolic(a)) {
       let ord =
         crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
