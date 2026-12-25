@@ -18147,9 +18147,10 @@ fn render_axes(
   label_fill: Option<Color>,
   tick_font: f64,
   label_font: f64,
-  // The ` font-family`, ` font-weight` and ` font-style` attributes the
-  // `BaseStyle` / `LabelStyle` set on the tick labels and the axes labels.
-  face: &str,
+  // The ` font-family`, ` font-weight` and ` font-style` attributes of the
+  // tick labels (`BaseStyle` / `LabelStyle`, with the weight and slant of
+  // `TicksStyle` added) and of the axes labels (`BaseStyle` / `LabelStyle`).
+  (tick_face, face): (&str, &str),
 ) {
   let t = theme();
   let axis_stroke = t.axis_stroke;
@@ -18259,7 +18260,7 @@ fn render_axes(
         continue;
       }
       svg.push_str(&format!(
-        "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{tick_label_fill}\" font-size=\"{tick_font}\"{face} text-anchor=\"middle\">{label}</text>\n",
+        "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{tick_label_fill}\" font-size=\"{tick_font}\"{tick_face} text-anchor=\"middle\">{label}</text>\n",
         axis_y_px + TICK_LABEL_GAP + ascent(tick_font),
       ));
     }
@@ -18336,7 +18337,7 @@ fn render_axes(
         continue;
       }
       svg.push_str(&format!(
-        "<text x=\"{:.2}\" y=\"{:.2}\" fill=\"{tick_label_fill}\" font-size=\"{tick_font}\"{face} text-anchor=\"end\">{label}</text>\n",
+        "<text x=\"{:.2}\" y=\"{:.2}\" fill=\"{tick_label_fill}\" font-size=\"{tick_font}\"{tick_face} text-anchor=\"end\">{label}</text>\n",
         axis_x_px - TICK_LABEL_GAP,
         y + center_to_baseline(tick_font),
       ));
@@ -24347,8 +24348,16 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     ticks_style.as_ref()
   };
-  let tick_font = tick_style_spec
-    .and_then(crate::functions::plot::LabelStyleSpec::parse)
+  let tick_style =
+    tick_style_spec.and_then(crate::functions::plot::LabelStyleSpec::parse);
+  // A weight or slant in that tick style (`TicksStyle -> Bold`) sets the
+  // tick labels in that face, over the `BaseStyle` / `LabelStyle` one.
+  let tick_label_font = GraphicsLabelFont {
+    bold: label_font.bold || tick_style.is_some_and(|spec| spec.bold),
+    italic: label_font.italic || tick_style.is_some_and(|spec| spec.italic),
+    ..label_font.clone()
+  };
+  let tick_font = tick_style
     .and_then(|spec| spec.font_size)
     .or(axes_font)
     .or(frame_font)
@@ -25072,7 +25081,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     label_color,
     tick_font,
     axes_label_font,
-    &label_font.face_attrs(),
+    (&tick_label_font.face_attrs(), &label_font.face_attrs()),
   );
 
   if frame {
@@ -25090,7 +25099,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|spec| AxisLineStyle::from_directive(spec, &bb, svg_w)),
       label_color,
       tick_font,
-      &label_font.face_attrs(),
+      &tick_label_font.face_attrs(),
     );
   }
 

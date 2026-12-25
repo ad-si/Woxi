@@ -7789,7 +7789,8 @@ fn generate_svg_with_options(
   // marks and its tick labels.
   let frame_paints = frame_edge_paints(opts, theme_gray, theme_label_rgb());
   let dark_gray = theme_gray;
-  let label_weight = if opts.label_style.is_some_and(|s| s.bold) {
+  // The weight of the frame's tick labels.
+  let label_weight = if plot_padding::plot_tick_bold(opts) {
     FontStyle::Bold
   } else {
     FontStyle::Normal
@@ -9191,7 +9192,7 @@ fn generate_svg_with_options(
       paints: &frame_paints,
       sf,
       font: plot_padding::plot_tick_font(opts),
-      bold: opts.label_style.is_some_and(|s| s.bold),
+      bold: plot_padding::plot_tick_bold(opts),
     });
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &ticks_svg);
@@ -9237,7 +9238,7 @@ fn generate_svg_with_options(
         paints: &frame_paints,
         sf,
         font: plot_padding::plot_tick_font(opts),
-        bold: opts.label_style.is_some_and(|s| s.bold),
+        bold: plot_padding::plot_tick_bold(opts),
       }));
       let spine_x = if side == 0 {
         x0 + shift
@@ -9297,7 +9298,7 @@ fn generate_svg_with_options(
       label_color: label_style_fill.as_deref(),
       tick_font: plot_padding::plot_tick_font(opts),
       mark_lens: [&opts.tick_mark_lens[0], &opts.tick_mark_lens[1]],
-      bold: opts.label_style.is_some_and(|s| s.bold),
+      bold: plot_padding::plot_tick_bold(opts),
     });
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &axes_svg);
@@ -21212,10 +21213,10 @@ pub(crate) fn apply_common_plot_option(
     }
     "TicksStyle" => {
       plot_opts.ticks_style = parse_axis_pair_styles(replacement);
-      // A bare size (`TicksStyle -> Directive[Red, 14]`) sets the tick
-      // labels' font.
+      // A bare size or weight (`TicksStyle -> Directive[Red, Bold, 14]`)
+      // sets the tick labels' font.
       if let Some(spec) = LabelStyleSpec::parse(replacement)
-        && spec.font_size.is_some()
+        && (spec.font_size.is_some() || spec.bold)
       {
         plot_opts.tick_label_style = Some(spec);
       }
