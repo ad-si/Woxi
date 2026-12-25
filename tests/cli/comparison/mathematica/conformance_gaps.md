@@ -16226,3 +16226,21 @@ write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
   `Product[1 + 1/2^(2^k), {k, 0, Infinity}]` stays unevaluated.
 - `Sum[1/(k^2 2^k), {k, 1, Infinity}]` and the cube are written over one
   denominator.
+
+## Exact optimization: which of several optimal points is named
+
+- On a flat stretch of an objective with `Abs`, `Max` or `Min`, the point is
+  the middle of the first cell between breakpoints (0 being one) or one beyond
+  an unbounded cell. wolframscript does the same for `Abs`, but names other
+  points for `Max[x, 0]`, `Min[x, 1]`, `UnitStep[x]` and `Ramp[x - 1]`, for
+  `Abs[x^2 - 1]` (`1`, not `-1`) and with constraints
+  (`Minimize[{Abs[x - 1] + Abs[x - 3], x >= 2}, x]` at `5/2`).
+- `Minimize[Sin[x], x]` names `(-97*Pi)/2`; `Maximize[Sin[x] + Cos[x], x]` and
+  `Maximize[Sin[x] Cos[x], x]` are answered through `ArcTan[1 - Sqrt[2]]`.
+- Unbounded objectives in several variables give `Indeterminate` for every
+  variable; wolframscript names a direction (`Minimize[x y, {x, y}]` with
+  `{x -> -Infinity, y -> 27}`).
+- `Maximize[{x^3 - x, -1 <= x <= 1}, x]` at `-(Sqrt[3]/3)` instead of
+  `-(1/Sqrt[3])`.
+- `NMinimize` and `FindMinimum` return the exact optimum where wolframscript's
+  iterations stop short of it.

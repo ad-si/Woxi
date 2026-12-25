@@ -22766,3 +22766,453 @@ fn messages_for_integral_transforms() {
     ),
   ]);
 }
+
+#[test]
+fn exact_optimization() {
+  check(&[
+    ("Minimize[x^2-4x+y^2,{x,y}]", "{-4, {x -> 2, y -> 0}}"),
+    (
+      "Maximize[{x+y,x^2+y^2<=1},{x,y}]",
+      "{Sqrt[2], {x -> 1/Sqrt[2], y -> 1/Sqrt[2]}}",
+    ),
+    (
+      "Maximize[{x y,x^2+y^2==1},{x,y}]",
+      "{1/2, {x -> -(1/Sqrt[2]), y -> -(1/Sqrt[2])}}",
+    ),
+    ("MinValue[x^4-x^2,x]", "-1/4"),
+    ("ArgMin[x^2-4x,x]", "2"),
+    ("Maximize[x Exp[-x],x]", "{E^(-1), {x -> 1}}"),
+    ("Minimize[Abs[x-1]+Abs[x-3],x]", "{2, {x -> 2}}"),
+    ("Minimize[{x+2y,x>=1&&y>=2},{x,y}]", "{5, {x -> 1, y -> 2}}"),
+    ("NMinimize[x^2-2x,x]", "{-1., {x -> 1.}}"),
+    ("LinearProgramming[{1,1},{{1,2}},{3}]", "{0, 3/2}"),
+    ("TensorProduct[{1,2},{3,4}]", "{{3, 4}, {6, 8}}"),
+    (
+      "KroneckerProduct[{{1,2},{3,4}},{{0,1},{1,0}}]",
+      "{{0, 1, 0, 2}, {1, 0, 2, 0}, {0, 3, 0, 4}, {3, 0, 4, 0}}",
+    ),
+    ("Signature[{3,1,2}]", "1"),
+    (
+      "LeviCivitaTensor[3]//Normal",
+      "{{{0, 0, 0}, {0, 0, 1}, {0, -1, 0}}, {{0, 0, -1}, {0, 0, 0}, {1, 0, 0}}, {{0, 1, 0}, {-1, 0, 0}, {0, 0, 0}}}",
+    ),
+    ("PermutationCycles[{2,3,1}]", "Cycles[{{1, 2, 3}}]"),
+    ("PermutationOrder[Cycles[{{1,2},{3,4,5}}]]", "6"),
+    (
+      "PermutationProduct[Cycles[{{1,2}}],Cycles[{{2,3}}]]",
+      "Cycles[{{1, 3, 2}}]",
+    ),
+    ("GroupOrder[SymmetricGroup[4]]", "24"),
+    (
+      "GroupElements[AlternatingGroup[3]]",
+      "{Cycles[{}], Cycles[{{1, 2, 3}}], Cycles[{{1, 3, 2}}]}",
+    ),
+    (
+      "GroupOrbits[PermutationGroup[{Cycles[{{1,2}}],Cycles[{{3,4}}]}]]",
+      "{{1, 2}, {3, 4}}",
+    ),
+    (
+      "CycleIndexPolynomial[SymmetricGroup[3],{a,b,c}]",
+      "a^3/6 + (a*b)/2 + c/3",
+    ),
+    (
+      "GroupMultiplicationTable[CyclicGroup[3]]",
+      "{{1, 2, 3}, {2, 3, 1}, {3, 1, 2}}",
+    ),
+    (
+      "IntegerPartitions[5]",
+      "{{5}, {4, 1}, {3, 2}, {3, 1, 1}, {2, 2, 1}, {2, 1, 1, 1}, {1, 1, 1, 1, 1}}",
+    ),
+    ("PartitionsQ[10]", "10"),
+    ("StirlingS1[5,2]", "-50"),
+    ("StirlingS2[5,2]", "15"),
+    ("BellB[5]", "52"),
+    ("CatalanNumber[5]", "42"),
+    ("Subfactorial[5]", "44"),
+    ("FrobeniusSolve[{2,3},12]", "{{0, 4}, {3, 2}, {6, 0}}"),
+    ("FrobeniusNumber[{5,7}]", "23"),
+    ("MultiplicativeOrder[2,7]", "3"),
+    ("PrimitiveRoot[11]", "2"),
+    ("PrimitiveRootList[7]", "{3, 5}"),
+    ("JacobiSymbol[5,21]", "1"),
+    ("ChineseRemainder[{1,2},{3,5}]", "7"),
+    ("PowersRepresentations[25,2,2]", "{{0, 5}, {3, 4}}"),
+    ("SquaresR[2,25]", "12"),
+    ("DivisorSigma[1,28]", "56"),
+    ("MoebiusMu[30]", "-1"),
+    ("CarmichaelLambda[15]", "4"),
+    ("ContinuedFraction[Sqrt[7]]", "{2, {1, 1, 1, 4}}"),
+    ("FromContinuedFraction[{1,{2}}]", "Sqrt[2]"),
+    ("Convergents[Pi,4]", "{3, 22/7, 333/106, 355/113}"),
+    ("Rationalize[3.14159,0.001]", "201/64"),
+    ("IntegerDigits[255,16]", "{15, 15}"),
+    ("RealDigits[1/7]", "{{{1, 4, 2, 8, 5, 7}}, 0}"),
+    ("BaseForm[255,16]", "BaseForm[255, 16]"),
+    ("FactorInteger[360]", "{{2, 3}, {3, 2}, {5, 1}}"),
+    ("EulerPhi[36]", "12"),
+    ("PrimePi[100]", "25"),
+    ("NextPrime[100,3]", "107"),
+    ("DirichletCharacter[5,2,3]", "-I"),
+    ("KroneckerSymbol[3,7]", "-1"),
+    (
+      "ArithmeticGeometricMean[1,2]",
+      "ArithmeticGeometricMean[1, 2]",
+    ),
+    ("GraphDistance[CycleGraph[6],1,4]", "3"),
+    ("FindShortestPath[GridGraph[{3,3}],1,9]", "{1, 2, 3, 6, 9}"),
+    (
+      "ChromaticPolynomial[CycleGraph[4],x]",
+      "-3*x + 6*x^2 - 4*x^3 + x^4",
+    ),
+    ("TuttePolynomial[CycleGraph[3],{x,y}]", "x + x^2 + y"),
+    (
+      "AdjacencyMatrix[PathGraph[{1,2,3}]]//Normal",
+      "{{0, 1, 0}, {1, 0, 1}, {0, 1, 0}}",
+    ),
+    (
+      "KirchhoffMatrix[CompleteGraph[3]]//Normal",
+      "{{2, -1, -1}, {-1, 2, -1}, {-1, -1, 2}}",
+    ),
+    ("GraphDiameter[PetersenGraph[]]", "2"),
+    ("VertexConnectivity[CompleteGraph[4]]", "3"),
+    ("EdgeConnectivity[CycleGraph[5]]", "2"),
+    (
+      "FindSpanningTree[CompleteGraph[4]]//EdgeList",
+      "{UndirectedEdge[1, 2], UndirectedEdge[1, 3], UndirectedEdge[1, 4]}",
+    ),
+    (
+      "FindEulerianCycle[CycleGraph[4]]",
+      "{{UndirectedEdge[1, 4], UndirectedEdge[4, 3], UndirectedEdge[3, 2], UndirectedEdge[2, 1]}}",
+    ),
+    (
+      "FindHamiltonianCycle[CompleteGraph[4]]",
+      "{{UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 4], UndirectedEdge[4, 1]}}",
+    ),
+    ("BipartiteGraphQ[CycleGraph[4]]", "True"),
+    ("PlanarGraphQ[CompleteGraph[5]]", "False"),
+    (
+      "BetweennessCentrality[PathGraph[{1,2,3,4}]]",
+      "{0., 2., 2., 0.}",
+    ),
+    (
+      "ClosenessCentrality[PathGraph[{1,2,3}]]",
+      "{0.6666666666666666, 1., 0.6666666666666666}",
+    ),
+    ("DegreeCentrality[StarGraph[4]]", "{3, 1, 1, 1}"),
+    (
+      "GraphComplement[CycleGraph[5]]//EdgeList",
+      "{UndirectedEdge[1, 3], UndirectedEdge[1, 4], UndirectedEdge[2, 4], UndirectedEdge[2, 5], UndirectedEdge[3, 5]}",
+    ),
+    (
+      "LineGraph[CycleGraph[4]]//EdgeList",
+      "{UndirectedEdge[1, 2], UndirectedEdge[1, 3], UndirectedEdge[2, 4], UndirectedEdge[3, 4]}",
+    ),
+    ("TopologicalSort[Graph[{1->2,2->3,1->3}]]", "{1, 2, 3}"),
+    (
+      "TransitiveClosureGraph[Graph[{1->2,2->3}]]//EdgeList",
+      "{DirectedEdge[1, 2], DirectedEdge[1, 3], DirectedEdge[2, 3]}",
+    ),
+    ("FindClique[CompleteGraph[3]]", "{{1, 2, 3}}"),
+    ("FindIndependentVertexSet[CycleGraph[5]]", "{{1, 3}}"),
+    ("FindMaximumFlow[Graph[{1->2,2->3,1->3}],1,3]", "2"),
+    ("IsomorphicGraphQ[CycleGraph[3],CompleteGraph[3]]", "True"),
+  ]);
+}
+
+#[test]
+fn exact_optimization_2() {
+  check(&[
+    (
+      "WeightedAdjacencyMatrix[Graph[{1<->2,2<->3},EdgeWeight->{2,3}]]//Normal",
+      "{{0, 2, 0}, {2, 0, 3}, {0, 3, 0}}",
+    ),
+    ("GraphDensity[CycleGraph[5]]", "1/2"),
+    (
+      "LocalClusteringCoefficient[CompleteGraph[4]]",
+      "{1, 1, 1, 1}",
+    ),
+    (
+      "EccentricityCentrality[PathGraph[{1,2,3}]]",
+      "{0.5, 1., 0.5}",
+    ),
+    ("KCoreComponents[CompleteGraph[4],3]", "{{1, 2, 3, 4}}"),
+    (
+      "FindCycle[CycleGraph[4]]",
+      "{{UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[3, 4], UndirectedEdge[4, 1]}}",
+    ),
+    ("AcyclicGraphQ[Graph[{1->2,2->3}]]", "True"),
+    ("GraphPeriphery[PathGraph[{1,2,3,4}]]", "{1, 4}"),
+    ("GraphCenter[PathGraph[{1,2,3,4,5}]]", "{3}"),
+    ("VertexEccentricity[PathGraph[{1,2,3}],1]", "2"),
+    (
+      "IncidenceMatrix[CycleGraph[3]]//Normal",
+      "{{1, 1, 0}, {1, 0, 1}, {0, 1, 1}}",
+    ),
+    ("Minimize[Abs[x],x]", "{0, {x -> 0}}"),
+    ("Minimize[Abs[x-2]+3,x]", "{3, {x -> 2}}"),
+    ("Minimize[Abs[x-1]+2Abs[x-3],x]", "{2, {x -> 3}}"),
+    ("Minimize[Abs[x]+Abs[x-1]+Abs[x-2],x]", "{2, {x -> 1}}"),
+    ("Minimize[Abs[x-1]+x^2,x]", "{3/4, {x -> 1/2}}"),
+    ("Minimize[Max[x,1-x],x]", "{1/2, {x -> 1/2}}"),
+    ("Minimize[Max[x^2,x+2],x]", "{1, {x -> -1}}"),
+    ("Maximize[Min[x,2-x],x]", "{1, {x -> 1}}"),
+    ("Maximize[-Abs[x-5],x]", "{0, {x -> 5}}"),
+    ("Maximize[1-Abs[x]-Abs[y],{x,y}]", "{1, {x -> 0, y -> 0}}"),
+    ("Minimize[Abs[x]+Abs[y],{x,y}]", "{0, {x -> 0, y -> 0}}"),
+    ("Minimize[{Abs[x],x>=2},x]", "{2, {x -> 2}}"),
+    ("MinValue[Abs[x-1]+Abs[x-3],x]", "2"),
+    ("ArgMin[Abs[x-1]+Abs[x-3],x]", "2"),
+    (
+      "Maximize[{x y,x+y==1},{x,y}]",
+      "{1/4, {x -> 1/2, y -> 1/2}}",
+    ),
+    (
+      "Maximize[{x y,x+y==10&&x>0&&y>0},{x,y}]",
+      "{25, {x -> 5, y -> 5}}",
+    ),
+    (
+      "Minimize[{x^2+y^2,x+y==1},{x,y}]",
+      "{1/2, {x -> 1/2, y -> 1/2}}",
+    ),
+    ("Minimize[{x^2+y^2,x+2y==5},{x,y}]", "{5, {x -> 1, y -> 2}}"),
+    (
+      "Minimize[{x+y,x y==4&&x>0&&y>0},{x,y}]",
+      "{4, {x -> 2, y -> 2}}",
+    ),
+    (
+      "Maximize[{x^2 y,x+y==3&&x>0&&y>0},{x,y}]",
+      "{4, {x -> 2, y -> 1}}",
+    ),
+    (
+      "Minimize[{x^2+y^2+z^2,x+y+z==3},{x,y,z}]",
+      "{3, {x -> 1, y -> 1, z -> 1}}",
+    ),
+    (
+      "Maximize[{x+y+z,x^2+y^2+z^2==1},{x,y,z}]",
+      "{Sqrt[3], {x -> 1/Sqrt[3], y -> 1/Sqrt[3], z -> 1/Sqrt[3]}}",
+    ),
+    (
+      "Maximize[{3x+4y,x^2+y^2<=25},{x,y}]",
+      "{25, {x -> 3, y -> 4}}",
+    ),
+    (
+      "Maximize[{x,x^2+y^2<=1&&y>=1/2},{x,y}]",
+      "{Sqrt[3]/2, {x -> Sqrt[3]/2, y -> 1/2}}",
+    ),
+    (
+      "Maximize[{x+2y,x+y<=4&&x>=0&&y>=0&&y<=3},{x,y}]",
+      "{7, {x -> 1, y -> 3}}",
+    ),
+    (
+      "Minimize[{x^3-x,0<=x<=1},x]",
+      "{-2/(3*Sqrt[3]), {x -> 1/Sqrt[3]}}",
+    ),
+    (
+      "Minimize[x^4-3x^2+x,x]",
+      "{Root[1 - 6*#1 + 4*#1^3 & , 1, 0] - 3*Root[1 - 6*#1 + 4*#1^3 & , 1, 0]^2 + Root[1 - 6*#1 + 4*#1^3 & , 1, 0]^4, {x -> Root[1 - 6*#1 + 4*#1^3 & , 1, 0]}}",
+    ),
+    ("Minimize[x^4+y^4-4x y,{x,y}]", "{-2, {x -> -1, y -> -1}}"),
+    ("Minimize[(x-1)^2+(y-2)^2+3,{x,y}]", "{3, {x -> 1, y -> 2}}"),
+    ("Minimize[x^2+x y+y^2-3x,{x,y}]", "{-3, {x -> 2, y -> -1}}"),
+    ("Minimize[{x+1/x,x>0},x]", "{2, {x -> 1}}"),
+    ("Minimize[{x+4/x,x>0},x]", "{4, {x -> 2}}"),
+    ("Minimize[Exp[x]-x,x]", "{1, {x -> 0}}"),
+    ("Minimize[x Log[x],x]", "{-E^(-1), {x -> E^(-1)}}"),
+    ("Minimize[{x Log[x],x>0},x]", "{-E^(-1), {x -> E^(-1)}}"),
+    ("Maximize[{Sin[x],0<=x<=Pi},x]", "{1, {x -> Pi/2}}"),
+    ("Maximize[1/(1+x^2),x]", "{1, {x -> 0}}"),
+    ("Maximize[x/(1+x^2),x]", "{1/2, {x -> 1}}"),
+    (
+      "Maximize[{x Sqrt[1-x^2],0<=x<=1},x]",
+      "{1/2, {x -> 1/Sqrt[2]}}",
+    ),
+    ("Minimize[Sqrt[x],x]", "{0, {x -> 0}}"),
+    ("Minimize[Sqrt[x^2+1],x]", "{1, {x -> 0}}"),
+    ("Maximize[-x^2+a x,x]", "{a^2/4, {x -> a/2}}"),
+    ("Minimize[x^2+a x,x]", "{-1/4*a^2, {x -> -1/2*a}}"),
+    ("Minimize[(x-a)^2+1,x]", "{1, {x -> a}}"),
+    ("Minimize[x^2,x\\[Element]Integers]", "{0, {x -> 0}}"),
+    (
+      "Minimize[{x^2-3x,x\\[Element]Integers},x]",
+      "{-2, {x -> 1}}",
+    ),
+    ("Minimize[(x-1/3)^2,x,Integers]", "{1/9, {x -> 0}}"),
+    (
+      "Maximize[{x+y,2x+3y<=12&&x>=0&&y>=0},{x,y},Integers]",
+      "{6, {x -> 6, y -> 0}}",
+    ),
+    (
+      "Maximize[{5x+4y,6x+4y<=24&&x+2y<=6&&x>=0&&y>=0},{x,y},Integers]",
+      "{20, {x -> 4, y -> 0}}",
+    ),
+    ("Minimize[3,x]", "{3, {x -> -12/5}}"),
+    ("Minimize[{x,x>=1},x]", "{1, {x -> 1}}"),
+    ("MaxValue[{x,x<3},x]", "3"),
+    ("ArgMax[-(x-1)^2,x]", "1"),
+    ("ArgMax[{x+y,x^2+y^2<=1},{x,y}]", "{1/Sqrt[2], 1/Sqrt[2]}"),
+    ("MinValue[{x+y,x^2+y^2<=1},{x,y}]", "-Sqrt[2]"),
+    ("MaxValue[Sin[x],x]", "1"),
+    (
+      "FindMinimum[(x-1)^2+(y-2)^2,{{x,0},{y,0}}]",
+      "{0., {x -> 1., y -> 2.}}",
+    ),
+    (
+      "FindMinimum[Cos[x],{x,3}]",
+      "{-1., {x -> 3.141592653589793}}",
+    ),
+    ("FindArgMin[(x-1)^2,{x,0}]", "{1.}"),
+    ("FindMinValue[(x-1)^2+2,{x,0}]", "2."),
+    (
+      "Minimize[x^2+y^2,{x,y}\\[Element]Rectangle[{1,1},{2,2}]]",
+      "{2, {x -> 1, y -> 1}}",
+    ),
+    (
+      "Maximize[x+y,{x,y}\\[Element]Disk[]]",
+      "{Sqrt[2], {x -> 1/Sqrt[2], y -> 1/Sqrt[2]}}",
+    ),
+    ("Minimize[x^2-2x y+2y^2-2y,{x,y}]", "{-1, {x -> 1, y -> 1}}"),
+    (
+      "Minimize[{x^2+y^2,x y==1},{x,y}]",
+      "{2, {x -> -1, y -> -1}}",
+    ),
+    (
+      "Minimize[{2x+3y,x+y>=4&&x+3y>=6&&x>=0&&y>=0},{x,y}]",
+      "{9, {x -> 3, y -> 1}}",
+    ),
+    ("Minimize[Abs[x-1]+Abs[x-4],x]", "{3, {x -> 5/2}}"),
+    ("Minimize[Abs[x-1]+Abs[x-2],x]", "{1, {x -> 3/2}}"),
+    ("Minimize[Abs[x]+Abs[x-1],x]", "{1, {x -> 1/2}}"),
+    ("Minimize[Abs[x+1]+Abs[x-5],x]", "{6, {x -> -1/2}}"),
+  ]);
+}
+
+#[test]
+fn exact_optimization_3() {
+  check(&[
+    (
+      "Minimize[Abs[x-1]+Abs[x-2]+Abs[x-3]+Abs[x-4],x]",
+      "{4, {x -> 5/2}}",
+    ),
+    ("Maximize[-Abs[x-1]-Abs[x-3],x]", "{-2, {x -> 2}}"),
+    ("Minimize[Abs[2x-1]+Abs[2x-3],x]", "{2, {x -> 1}}"),
+    ("Minimize[Max[Abs[x],Abs[x-2]],x]", "{1, {x -> 1}}"),
+    ("Minimize[Max[x,2x-1,3-x],x]", "{5/3, {x -> 4/3}}"),
+    ("Minimize[Max[x^2,(x-2)^2],x]", "{1, {x -> 1}}"),
+    ("Minimize[{Max[x,1-x],x>=2},x]", "{2, {x -> 2}}"),
+    ("Minimize[Max[x,-x,1],x]", "{1, {x -> -1/2}}"),
+    ("MinValue[Max[x,1-x],x]", "1/2"),
+    ("ArgMin[Max[x,1-x],x]", "1/2"),
+    (
+      "Minimize[Max[x,y,1-x-y],{x,y}]",
+      "{1/3, {x -> 1/3, y -> 1/3}}",
+    ),
+    ("Minimize[Sqrt[x]+1,x]", "{1, {x -> 0}}"),
+    ("Maximize[Sqrt[4-x^2],x]", "{2, {x -> 0}}"),
+    ("Maximize[Sqrt[x]-x,x]", "{1/4, {x -> 1/4}}"),
+    ("Minimize[Sqrt[x-1],x]", "{0, {x -> 1}}"),
+    ("Minimize[Abs[x-Sqrt[2]],x]", "{0, {x -> Sqrt[2]}}"),
+    ("Minimize[Abs[x]-Abs[x-1],x]", "{-1, {x -> -1}}"),
+    ("Maximize[Abs[x]-Abs[x-1],x]", "{1, {x -> 2}}"),
+    ("Minimize[5,{x,y}]", "{5, {x -> -12/5, y -> -1/2}}"),
+    (
+      "Minimize[{x y,x-y==1},{x,y}]",
+      "{-1/4, {x -> 1/2, y -> -1/2}}",
+    ),
+    (
+      "Minimize[{x^3+y,x+y==1},{x,y}]",
+      "{-Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+    ),
+    (
+      "Minimize[{x+y,x>=0},{x,y}]",
+      "{-Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+    ),
+    (
+      "Minimize[x+y,{x,y}]",
+      "{-Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+    ),
+    (
+      "Minimize[Max[x^2-1,x],x]",
+      "{-1 + (1 - Sqrt[5])^2/4, {x -> (1 - Sqrt[5])/2}}",
+    ),
+    ("Minimize[Max[x^2-4x,2x],x]", "{0, {x -> 0}}"),
+    (
+      "Maximize[Min[4-x^2,x+1],x]",
+      "{1 + (-1 + Sqrt[13])/2, {x -> (-1 + Sqrt[13])/2}}",
+    ),
+    ("Minimize[Abs[x-1]-2,x]", "{-2, {x -> 1}}"),
+    ("Minimize[Abs[x-1]^2+Abs[x],x]", "{3/4, {x -> 1/2}}"),
+    ("Minimize[x+Abs[x],x]", "{0, {x -> -1}}"),
+    ("Maximize[x-Abs[x],x]", "{0, {x -> 1}}"),
+    ("Minimize[Max[Abs[x-1],Abs[x+1]],x]", "{1, {x -> 0}}"),
+    ("Minimize[Max[x-1,2-x,3],x]", "{3, {x -> -1/2}}"),
+    ("Minimize[Min[x^2,(x-1)^2+1],x]", "{0, {x -> 0}}"),
+    ("Minimize[Max[x,2-x]+Abs[x-3],x]", "{3, {x -> 2}}"),
+    ("Minimize[x+Sqrt[x],x]", "{0, {x -> 0}}"),
+    ("Minimize[Sqrt[x-1]+Sqrt[3-x],x]", "{Sqrt[2], {x -> 1}}"),
+    ("Maximize[Sqrt[x-1]+Sqrt[3-x],x]", "{2, {x -> 2}}"),
+    ("Minimize[Sqrt[x^2-1],x]", "{0, {x -> -1}}"),
+    ("Minimize[x-Sqrt[x],x]", "{-1/4, {x -> 1/4}}"),
+    (
+      "Minimize[3,{x,y,z}]",
+      "{3, {x -> -12/5, y -> -1/2, z -> -9/5}}",
+    ),
+    (
+      "Minimize[3,{a,b,c,d}]",
+      "{3, {a -> -12/5, b -> -1/2, c -> -9/5, d -> 3/5}}",
+    ),
+    ("Maximize[7,x]", "{7, {x -> -12/5}}"),
+    ("Maximize[7,{x,y}]", "{7, {x -> -12/5, y -> -1/2}}"),
+    ("Minimize[a,x]", "{a, {x -> -12/5}}"),
+    ("MinValue[3,x]", "3"),
+    ("ArgMin[3,x]", "-12/5"),
+    ("Minimize[{3,x>=1},x]", "{3, {x -> 1}}"),
+    ("ArgMax[x,y]", "-12/5"),
+    ("MinValue[x,y]", "x"),
+    ("Minimize[x,y]", "{x, {y -> -12/5}}"),
+    ("ArgMin[a+1,{y,z}]", "{-12/5, -1/2}"),
+    ("Maximize[a^2,y]", "{a^2, {y -> -12/5}}"),
+    ("MinValue[Pi,y]", "Pi"),
+    ("ArgMin[Pi,y]", "-12/5"),
+    ("MaxValue[Sqrt[2],y]", "Sqrt[2]"),
+    ("Minimize[3,{x,y}]", "{3, {x -> -12/5, y -> -1/2}}"),
+    ("MaxValue[a,{x,y}]", "a"),
+  ]);
+}
+
+#[test]
+fn messages_for_exact_optimization() {
+  check_messages(&[
+    (
+      "Minimize[{x y,x+y==1},{x,y}]",
+      "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+    ),
+    (
+      "Minimize[{x-y,x^2<=y},{x,y}]",
+      "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+    ),
+    (
+      "Minimize[x+1/x,x]",
+      "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+    ),
+    (
+      "Minimize[{x,x>1},x]",
+      "Minimize::wksol: Warning: there is no minimum in the region in which the objective function is defined and the constraints are satisfied; returning a result on the boundary.",
+    ),
+    (
+      "Minimize[Floor[x],x]",
+      "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+    ),
+    (
+      "Minimize[{x y,x+y==2},{x,y}]",
+      "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+    ),
+    (
+      "Maximize[{x^2+y^2,x+y==1},{x,y}]",
+      "Maximize::natt: The maximum is not attained at any point satisfying the given constraints.",
+    ),
+    (
+      "Maximize[{x y,x-y==1},{x,y}]",
+      "Maximize::natt: The maximum is not attained at any point satisfying the given constraints.",
+    ),
+  ]);
+}

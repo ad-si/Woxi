@@ -20089,6 +20089,24 @@ fn minimize_ast_inner(
     return Ok(result);
   }
 
+  // A constant is attained everywhere; wolframscript names these points.
+  if constraints.is_empty()
+    && !integer.contains(&true)
+    && !vars.iter().any(|v| contains_var(&objective, v))
+    && !matches!(&objective, Expr::Identifier(n) if n == "Infinity")
+  {
+    const POINTS: [(i128, i128); 4] = [(-12, 5), (-1, 2), (-9, 5), (3, 5)];
+    let rules = var_exprs
+      .iter()
+      .enumerate()
+      .map(|(i, v)| {
+        let (p, q) = POINTS.get(i).copied().unwrap_or((0, 1));
+        rule_expr(v.clone(), crate::functions::math_ast::make_rational(p, q))
+      })
+      .collect();
+    return Ok(Expr::List(vec![objective, Expr::List(rules)].into()));
+  }
+
   let result = if integer.contains(&true) {
     if integer.contains(&false) {
       crate::emit_message(&format!(
@@ -21229,6 +21247,33 @@ fn minimize_single_var(
     f.clone()
   };
 
+  if let Some((value, at)) = minimize_switched(&f_inner, var) {
+    let value = if maximize {
+      crate::evaluator::evaluate_expr_to_expr(&neg1(value))?
+    } else {
+      value
+    };
+    let rule = rule_expr(id_expr(var), at);
+    return Ok(Expr::List(
+      vec![value, Expr::List(vec![rule].into())].into(),
+    ));
+  }
+  // An even root is real on a part of the line only.
+  let radicands = even_radicands(f, var);
+  if !radicands.is_empty() {
+    let domain: Vec<Expr> = radicands
+      .into_iter()
+      .map(|r| Expr::Comparison {
+        operands: vec![r, Expr::Integer(0)],
+        operators: vec![ComparisonOp::GreaterEqual],
+      })
+      .collect();
+    let found = minimize_constrained_1d(f, &domain, var, maximize, func_name)?;
+    if matches!(found, Expr::List(_)) {
+      return Ok(found);
+    }
+  }
+
   // Compute symbolic derivative
   let df = simplify(crate::functions::calculus_ast::differentiate_expr(
     &f_inner, var,
@@ -21403,6 +21448,267 @@ fn minimize_single_var(
   Ok(Expr::List(
     vec![result_val, Expr::List(vec![rule].into())].into(),
   ))
+}
+
+/// The polynomials in `var` under an even root in `f` that are negative
+/// somewhere.
+fn even_radicands(f: &Expr, var: &str) -> Vec<Expr> {
+  let mut out = Vec::new();
+  if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(f)
+    && let Some((_, q)) =
+      crate::functions::math_ast::expr_to_rational(&exponent)
+    && q % 2 == 0
+    && contains_var(&base, var)
+    && is_polynomial(&base, var)
+  {
+    let least = crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "MinValue",
+        vec![base.clone(), id_expr(var)],
+      ))
+    });
+    if least
+      .ok()
+      .and_then(|v| try_eval_to_f64(&v))
+      .is_none_or(|v| v < 0.0)
+    {
+      out.push(base);
+    }
+  }
+  for child in crate::syntax::expr_children(f) {
+    out.extend(even_radicands(child, var));
+  }
+  out
+}
+
+/// `e` with its `Abs`, `Max` and `Min` resolved as at `var == at`.
+fn switches_resolved(e: &Expr, var: &str, at: f64) -> Expr {
+  let e = crate::syntax::map_children(e, &|c| switches_resolved(c, var, at));
+  let Expr::FunctionCall { name, args } = &e else {
+    return e;
+  };
+  if !contains_var(&e, var) {
+    return e;
+  }
+  let value = |a: &Expr| {
+    let point = crate::syntax::substitute_variable(a, var, &Expr::Real(at));
+    crate::evaluator::evaluate_expr_to_expr(&point)
+      .ok()
+      .and_then(|v| minimize_try_f64(&v))
+      .unwrap_or(f64::NAN)
+  };
+  match name.as_str() {
+    "Abs" | "RealAbs" if args.len() == 1 => {
+      if value(&args[0]) < 0.0 {
+        neg1(args[0].clone())
+      } else {
+        args[0].clone()
+      }
+    }
+    "Max" | "Min" if !args.is_empty() => {
+      let sign = if name == "Max" { 1.0 } else { -1.0 };
+      args
+        .iter()
+        .max_by(|a, b| (sign * value(a)).total_cmp(&(sign * value(b))))
+        .cloned()
+        .unwrap_or_else(|| e.clone())
+    }
+    _ => e.clone(),
+  }
+}
+
+/// The expressions at whose zeros a switch in `e` turns: the arguments of
+/// `Abs` and the differences of those of `Max` and `Min`.
+fn switch_conditions(e: &Expr, var: &str, out: &mut Vec<Expr>) {
+  if let Expr::FunctionCall { name, args } = e
+    && contains_var(e, var)
+  {
+    match name.as_str() {
+      "Abs" | "RealAbs" if args.len() == 1 => out.push(args[0].clone()),
+      "Max" | "Min" => {
+        for (i, a) in args.iter().enumerate() {
+          for b in &args[i + 1..] {
+            out.push(minus2(a.clone(), b.clone()));
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  for child in crate::syntax::expr_children(e) {
+    switch_conditions(child, var, out);
+  }
+}
+
+/// The least value of `f`, made of polynomials, `Abs`, `Max` and `Min`, and
+/// a point where it is taken: `None` without a switch or a lower bound.
+/// On a stretch of least values it is the middle of the first cell between
+/// two breakpoints, 0 being one, or one beyond the end of an unbounded cell.
+fn minimize_switched(f: &Expr, var: &str) -> Option<(Expr, Expr)> {
+  let ev = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let mut conditions = Vec::new();
+  switch_conditions(f, var, &mut conditions);
+  if conditions.is_empty() {
+    return None;
+  }
+  // The conditions may hold switches themselves: `Max[Abs[x], 1]`.
+  let mut breaks: Vec<(f64, Expr)> = vec![(0.0, Expr::Integer(0))];
+  let mut add = |x: &Expr| {
+    if let Some(v) = minimize_try_f64(x)
+      && !minimize_cp_is_complex(x)
+      && !breaks.iter().any(|(b, _)| (b - v).abs() < 1e-12)
+    {
+      breaks.push((v, x.clone()));
+    }
+  };
+  let polynomial_roots = |p: &Expr| -> Option<Vec<Expr>> {
+    let p = ev(&call1("Expand", p.clone()))?;
+    if !is_polynomial(&p, var) {
+      return None;
+    }
+    if !contains_var(&p, var) {
+      return Some(vec![]);
+    }
+    let equation = Expr::Comparison {
+      operands: vec![p, Expr::Integer(0)],
+      operators: vec![ComparisonOp::Equal],
+    };
+    let Expr::List(ref sets) =
+      crate::quietly(|| solve_ast(&[equation, id_expr(var)])).ok()?
+    else {
+      return None;
+    };
+    sets
+      .iter()
+      .map(|set| match set {
+        Expr::List(rules) => match rules.first() {
+          Some(Expr::Rule { replacement, .. }) => {
+            Some(replacement.as_ref().clone())
+          }
+          _ => None,
+        },
+        _ => None,
+      })
+      .collect()
+  };
+  let mut inner = Vec::new();
+  let mut nested = Vec::new();
+  for c in &conditions {
+    let mut below = Vec::new();
+    switch_conditions(c, var, &mut below);
+    if below.is_empty() {
+      inner.extend(polynomial_roots(c)?);
+    } else {
+      nested.push(c.clone());
+    }
+  }
+  for root in &inner {
+    add(root);
+  }
+  if !nested.is_empty() {
+    // Every reading of the inner switches.
+    let mut places: Vec<f64> =
+      inner.iter().filter_map(minimize_try_f64).collect();
+    places.push(0.0);
+    places.sort_by(f64::total_cmp);
+    let mut samples = vec![places[0] - 1.0, places[places.len() - 1] + 1.0];
+    samples.extend(places.windows(2).map(|w| f64::midpoint(w[0], w[1])));
+    for c in &nested {
+      for at in &samples {
+        for root in polynomial_roots(&switches_resolved(c, var, *at))? {
+          add(&root);
+        }
+      }
+    }
+  }
+  breaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+  let mut best: Option<(f64, Expr, Expr)> = None;
+  let mut offer = |piece: &Expr, at: &Expr, flat: bool| -> Option<()> {
+    let value = ev(&crate::syntax::substitute_variable(piece, var, at))?;
+    let number = minimize_try_f64(&value)?;
+    // A flat stretch comes before its ends, the first one before others.
+    if best.as_ref().is_none_or(|(b, _, x)| {
+      number < b - 1e-12
+        || (flat
+          && number <= b + 1e-12
+          && breaks
+            .iter()
+            .any(|(_, e)| crate::evaluator::pattern_matching::expr_equal(e, x)))
+    }) {
+      best = Some((number, value, at.clone()));
+    }
+    Some(())
+  };
+  for i in 0..=breaks.len() {
+    let lower = i.checked_sub(1).map(|j| &breaks[j]);
+    let upper = breaks.get(i);
+    let sample = match (lower, upper) {
+      (Some(l), Some(u)) => f64::midpoint(l.0, u.0),
+      (None, Some(u)) => u.0 - 1.0,
+      (Some(l), None) => l.0 + 1.0,
+      (None, None) => return None,
+    };
+    let piece = ev(&switches_resolved(f, var, sample))?;
+    let expanded = ev(&call1("Expand", piece.clone()))?;
+    if !is_polynomial(&expanded, var) {
+      return None;
+    }
+    if !contains_var(&expanded, var) {
+      let middle = match (lower, upper) {
+        (Some(l), Some(u)) => {
+          div2(plus2(l.1.clone(), u.1.clone()), Expr::Integer(2))
+        }
+        (None, Some(u)) => minus2(u.1.clone(), Expr::Integer(1)),
+        (Some(l), None) => plus2(l.1.clone(), Expr::Integer(1)),
+        (None, None) => return None,
+      };
+      offer(&expanded, &ev(&middle)?, true)?;
+      continue;
+    }
+    // No lower bound towards an open end: the general search reports it.
+    for (open, far) in [(lower.is_none(), -1.0), (upper.is_none(), 1.0)] {
+      if !open {
+        continue;
+      }
+      let list = ev(&call(
+        "CoefficientList",
+        vec![expanded.clone(), id_expr(var)],
+      ))?;
+      let Expr::List(ref coefficients) = list else {
+        return None;
+      };
+      let leading = minimize_try_f64(coefficients.last()?)?;
+      let degree = coefficients.len() - 1;
+      let falls = if far < 0.0 && degree % 2 == 1 {
+        leading > 0.0
+      } else {
+        leading < 0.0
+      };
+      if falls {
+        return None;
+      }
+    }
+    if let Some(l) = lower {
+      offer(&piece, &l.1, false)?;
+    }
+    let slope = ev(&call("D", vec![expanded, id_expr(var)]))?;
+    for root in polynomial_roots(&slope)? {
+      let Some(at) = minimize_try_f64(&root) else {
+        continue;
+      };
+      if !minimize_cp_is_complex(&root)
+        && lower.is_none_or(|l| at > l.0)
+        && upper.is_none_or(|u| at < u.0)
+      {
+        offer(&piece, &root, false)?;
+      }
+    }
+    if let Some(u) = upper {
+      offer(&piece, &u.1, false)?;
+    }
+  }
+  best.map(|(_, value, at)| (value, at))
 }
 
 /// Find critical points of f' = 0 in one variable.
@@ -23086,6 +23392,17 @@ fn minimize_eliminating_equations(
     let [value, Expr::List(free_rules)] = pair.as_slice() else {
       return Ok(None);
     };
+    if crate::functions::calculus_ast::is_infinity(value)
+      || crate::functions::calculus_ast::is_negative_infinity(value)
+    {
+      let rules = vars
+        .iter()
+        .map(|v| rule_expr(id_expr(v), id_expr("Indeterminate")))
+        .collect();
+      return Ok(Some(Expr::List(
+        vec![value.clone(), Expr::List(rules)].into(),
+      )));
+    }
     if free_rules.iter().any(|r| {
       matches!(r, Expr::Rule { replacement, .. }
         if free.iter().any(|v| contains_var(replacement, v)))
