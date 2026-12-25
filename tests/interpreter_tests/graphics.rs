@@ -8983,6 +8983,62 @@ mod graphics {
       }
     }
 
+    /// A formula `ToString` sets in `TraditionalForm` keeps its own size in
+    /// the running text of a label string: the outermost fraction is as
+    /// large as the words before it, one nested in it smaller.
+    #[test]
+    fn traditional_form_fraction_in_a_text_string_is_full_size() {
+      for value in [
+        "ToString[TraditionalForm[-7/9]]",
+        "ToString[-7/9, TraditionalForm]",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[{{Text[Style[\"m = \" <> {value}, 20], {{0, 0}}]}}]"
+        ));
+        assert!(svg.contains("<line"), "{value}: {svg}");
+        assert!(!svg.contains("font-size=\"15.0\""), "{value}: {svg}");
+      }
+      let svg = export_svg(
+        "Graphics[{Text[Style[\"m = \" <> \
+         ToString[TraditionalForm[a/(1 + b/c)]], 20], {0, 0}]}]",
+      );
+      assert!(svg.contains("font-size=\"15.0\""), "{svg}");
+    }
+
+    /// Regression: a rational number in a list (the coordinates written
+    /// beside a point) or in a function's argument lost its fraction bar
+    /// once the `TraditionalForm` label was styled or set in a `Row`:
+    /// `{5/7, 3}` read `{57, 3}`.
+    #[test]
+    fn fractions_inside_a_wrapped_label_stack() {
+      for label in [
+        "{5/7, 3}",
+        "Style[{5/7, 3}, Bold]",
+        "TraditionalForm[{5/7, 3}]",
+        "Style[TraditionalForm[{5/7, 3}], Bold]",
+        "Style[TraditionalForm[{5/7, 3}], Italic, Red, 20]",
+        "Style[TraditionalForm[{-TraditionalForm[5/7], 3}], Bold]",
+        "Row[{\"at \", TraditionalForm[{5/7, 3}]}]",
+        "Style[Row[{\"at \", {5/7, 3}}], Bold]",
+        "Style[TraditionalForm[Sin[5 t/7]], Bold]",
+      ] {
+        let svg = export_svg(&format!("Graphics[{{Text[{label}, {{0, 0}}]}}]"));
+        assert!(svg.contains("<line"), "{label}: {svg}");
+        assert!(svg.contains(">7</text>"), "{label}: {svg}");
+        assert!(!svg.contains("57"), "{label}: {svg}");
+      }
+      // The styling reaches the stacked digits.
+      let svg = export_svg(
+        "Graphics[{Text[Style[TraditionalForm[{5/7, 3}], Bold], {0, 0}]}]",
+      );
+      assert!(svg.contains("font-weight=\"bold\""), "{svg}");
+      // A list without a fraction is still one line of text.
+      let svg = export_svg(
+        "Graphics[{Text[Style[TraditionalForm[{5, 3}], Bold], {0, 0}]}]",
+      );
+      assert!(svg.contains(">{5, 3}</text>"), "{svg}");
+    }
+
     /// A label string that is nothing but one inline fraction box has no
     /// running text around it: like the fraction itself, it is set at the
     /// label's full size, whether drawn by `Text` or `Inset`, in a plain
