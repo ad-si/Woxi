@@ -39,6 +39,7 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
     ..PlotOptions::default()
   };
   let mut overrides = PlotRangeOverrides::default();
+  let mut explicit_padding = false;
   let mut seen: std::collections::HashSet<String> =
     std::collections::HashSet::new();
   let (opts, simple_ticks) =
@@ -68,7 +69,9 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
       // like `{{min, max}, {min, max}}`; a curve running past `min` or
       // `max` horizontally is clipped there too. Verified against
       // FrontEnd-saved rasters. A bare `PlotRange -> r` is likewise the
-      // square `{{-r, r}, {-r, r}}`.
+      // square `{{-r, r}, {-r, r}}`. The pair pins only the vertical ends,
+      // though: across, the range keeps the automatic `Scaled[0.05]`
+      // padding (measured on such a raster too).
       if name == "PlotRange" && overrides.x.is_none() {
         let val = evaluate_expr_to_expr(replacement)
           .unwrap_or_else(|_| replacement.clone());
@@ -79,9 +82,15 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
         if scalar || scalar_pair {
           overrides.x = overrides.y;
         }
+        overrides.x_padded = scalar_pair;
+      }
+      if name == "PlotRangePadding" {
+        explicit_padding = !matches!(replacement,
+          Expr::Identifier(s) if s == "Automatic");
       }
     }
   }
+  overrides.x_padded &= !explicit_padding;
   // Only a fully explicit range applies to the parametric plots.
   overrides.x = crate::functions::plot::closed_range(overrides.x);
   overrides.y = crate::functions::plot::closed_range(overrides.y);
@@ -99,7 +108,14 @@ fn apply_ranges_and_aspect(
   data_x: (f64, f64),
   data_y: (f64, f64),
 ) -> ((f64, f64), (f64, f64)) {
-  let x_range = overrides.x.unwrap_or(data_x);
+  let x_range = match overrides.x {
+    Some((lo, hi)) if overrides.x_padded => {
+      let pad = curve_margin(hi - lo);
+      (lo - pad, hi + pad)
+    }
+    Some(range) => range,
+    None => data_x,
+  };
   let y_range = overrides.y.unwrap_or(data_y);
 
   if let Some(ar) = overrides.aspect_ratio {
@@ -3316,6 +3332,16 @@ pub(crate) fn source_options(args: &[Expr]) -> Vec<Expr> {
   options
 }
 
+/// The `Scaled[0.05]` margin beside a range of the given span: 5% of the
+/// padded span is 1/18 of the unpadded one.
+fn curve_margin(span: f64) -> f64 {
+  if span.abs() < f64::EPSILON {
+    1.0
+  } else {
+    span * 0.05 / 0.9
+  }
+}
+
 /// Compute x/y ranges from point data, padded by `Scaled[0.05]` on every
 /// side as Wolfram pads a parametric curve: each margin is 5% of the
 /// displayed span, so the data fills the middle 90% of it.
@@ -3349,16 +3375,8 @@ fn compute_data_ranges(
     y_max = 1.0;
   }
 
-  // A margin of 5% of the padded span is 1/18 of the data span.
-  let margin = |span: f64| {
-    if span.abs() < f64::EPSILON {
-      1.0
-    } else {
-      span * 0.05 / 0.9
-    }
-  };
-  let xp = margin(x_max - x_min);
-  let yp = margin(y_max - y_min);
+  let xp = curve_margin(x_max - x_min);
+  let yp = curve_margin(y_max - y_min);
 
   ((x_min - xp, x_max + xp), (y_min - yp, y_max + yp))
 }
