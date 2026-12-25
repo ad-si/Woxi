@@ -13044,6 +13044,118 @@ mod tests {
     assert!(region.click_action(0.0, 100.0).contains(", 0}]"));
   }
 
+  /// A `ClickPane` over a framed list plot: the plot leaves a margin around
+  /// its `PlotRange`, so a click must be read through the plot's drawing
+  /// area, not stretched over the whole picture. The body keeps its state in
+  /// a `DynamicModule`, and each click recolors the nearest site's cell.
+  #[test]
+  fn click_pane_over_voronoi_board_flips_the_nearest_cell() {
+    for ticks in ["False", "Automatic"] {
+      let code = format!(
+        r#"Manipulate[
+        DynamicModule[{{sites = {{{{2, 2}}, {{8, 2}}, {{2, 8}}, {{8, 8}}}},
+            spot, marks = {{0, 0, 1, -1}}, turn = 5}},
+          Dynamic[ClickPane[
+            ListContourPlot[MapThread[Append, {{sites, marks}}],
+              PlotRange -> {{{{0, 10}}, {{0, 10}}}}, InterpolationOrder -> 0,
+              Mesh -> All, FrameTicks -> {ticks}, ColorFunction -> scheme,
+              ImageSize -> {{300, 300}}],
+            (spot = #;
+             marks = ReplacePart[marks,
+               First[Ordering[Norm[# - spot] & /@ sites, 1]] -> turn];
+             turn = -turn) &]]],
+        {{{{scheme, "PigeonTones"}}, {{"PigeonTones", "Rainbow"}}}}
+      ]"#
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("should parse");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("should build a widget");
+      assert!(state.error.is_none(), "body failed: {:?}", state.error);
+      let svg = |state: &ManipulateState| {
+        let Some(Ok(render)) = &state.last_render else {
+          panic!("no render");
+        };
+        render.graphics.clone().expect("a picture")
+      };
+      let picture = svg(&state);
+      let frame: Vec<f64> = picture
+        .split("data-plot-frame=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("a recorded frame")
+        .split(' ')
+        .map(|v| v.parse().unwrap())
+        .collect();
+      assert_eq!(frame[..4], [0.0, 10.0, 0.0, 10.0]);
+      assert_eq!(state.click_regions.len(), 1);
+      let region = state.click_regions[0].clone();
+      let value = |state: &ManipulateState, name: &str| {
+        state
+          .state
+          .iter()
+          .find(|(n, _)| n == name)
+          .map(|(_, v)| v.clone())
+          .unwrap_or_default()
+      };
+      // The pixel drawing the plot coordinates `(x, y)`; the picture is
+      // rendered at ten units per pixel.
+      let pixel = |x: f64, y: f64| {
+        (
+          region.x + ((frame[4] + x / 10.0 * frame[6]) / 10.0) as f32,
+          region.y + ((frame[5] + (1.0 - y / 10.0) * frame[7]) / 10.0) as f32,
+        )
+      };
+      // Just left of the border between the two upper cells.
+      state.pointer = pixel(4.95, 9.9);
+      state.apply_pane_click();
+      assert!(state.error.is_none(), "click failed: {:?}", state.error);
+      let spot = value(&state, "spot");
+      let at: Vec<f64> = spot
+        .trim_matches(['{', '}'])
+        .split(", ")
+        .map(|v| v.parse().unwrap())
+        .collect();
+      assert!(
+        (at[0] - 4.95).abs() < 1e-3 && (at[1] - 9.9).abs() < 1e-3,
+        "clicked {spot} with FrameTicks -> {ticks}"
+      );
+      assert_eq!(value(&state, "marks"), "{0, 0, 5, -1}");
+      assert_ne!(svg(&state), picture);
+      // The next click, on another cell, plays the other mark.
+      state.pointer = pixel(9.9, 4.9);
+      state.apply_pane_click();
+      assert_eq!(value(&state, "marks"), "{0, -5, 5, -1}");
+    }
+  }
+
+  /// A `DynamicModule` that is the whole body starts over when a control
+  /// its locals' initializers read changes, as the front end then creates a
+  /// new module, while a control read only inside its `Dynamic` leaves the
+  /// locals as they are.
+  #[test]
+  fn module_locals_restart_with_the_controls_their_initializers_read() {
+    let code = r#"Manipulate[
+      DynamicModule[{board = (SeedRandom[1]; ConstantArray[0, n]), hits = 0},
+        Dynamic[{board, hits, shade}]],
+      {n, {2, 3}}, {shade, {5, 6}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    let shown = |s: &ManipulateState| s.text_output.clone().unwrap_or_default();
+    assert_eq!(shown(&state), "{{0, 0}, 0, 5}");
+    state.apply_button_action("board[[2]] = 7; hits = 1");
+    assert_eq!(shown(&state), "{{0, 7}, 1, 5}");
+    assert!(state.select_discrete(1, "6"));
+    state.reevaluate();
+    assert_eq!(shown(&state), "{{0, 7}, 1, 6}");
+    assert!(state.select_discrete(0, "3"));
+    state.reevaluate();
+    assert_eq!(shown(&state), "{{0, 0, 0}, 0, 6}");
+    state.apply_button_action("hits = 4");
+    assert_eq!(shown(&state), "{{0, 0, 0}, 4, 6}");
+  }
+
   /// A `ClickPane` laid out as a `Grid` cell, showing a picture held in a
   /// state variable (`ClickPane[Dynamic[pic], handler]`, so no `PlotRange`
   /// is visible in the call). The click handler only records the spot; a

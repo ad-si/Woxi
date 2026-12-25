@@ -2,6 +2,14 @@
 
 # Unreleased
 
+- `ListContourPlot` and `ListDensityPlot` honor a spatial
+    `PlotRange -> {{xmin, xmax}, {ymin, ymax}}`: with
+    `InterpolationOrder -> 0` the cells of the samples fill the whole range.
+- Woxi Studio: a click on a `ClickPane` over a framed plot reports the
+    coordinates under the pointer, taking the margins around the plot into
+    account.
+- A `Manipulate` whose body is a `DynamicModule` starts the module's locals
+    over when a control their initializers read changes.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
