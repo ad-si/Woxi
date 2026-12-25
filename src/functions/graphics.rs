@@ -25673,6 +25673,11 @@ fn text_display_width(content: &Expr, size: f64) -> f64 {
         .sum::<f64>()
         * size
     }
+    // Several lines are as wide as the widest of them.
+    Expr::String(s) => s
+      .split('\n')
+      .map(|line| text_display_width(&Expr::String(line.to_string()), size))
+      .fold(0.0, f64::max),
     _ => estimate_display_width(content) * SANS_ADVANCE * size,
   }
 }
@@ -32169,10 +32174,16 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
     }
     // `ToString[1/3, FormatType -> TraditionalForm]` returns a stacked
     // "1\n-\n3" — the string reads as several display lines, not one
-    // `len()`-long line, so measure the widest line instead.
-    Expr::String(s) if s.contains('\n') => {
-      s.split('\n').map(str::len).max().unwrap_or(0) as f64
-    }
+    // long line, so measure the widest line instead.
+    Expr::String(s) if s.contains('\n') => s
+      .split('\n')
+      .map(|line| {
+        line
+          .chars()
+          .map(crate::functions::plot_padding::display_char_units)
+          .sum()
+      })
+      .fold(0.0, f64::max),
     Expr::String(s) => s
       .chars()
       .map(crate::functions::plot_padding::display_char_units)
@@ -46014,6 +46025,17 @@ fn grid_svg_styled_internal_reporting(
   }
   for row in &mut rows {
     for cell in row.iter_mut() {
+      if let Some(shown) = pane_selector_item(cell, |pane| {
+        match &pane_cell_in_grid_style(
+          std::slice::from_ref(pane),
+          default_style,
+        ) {
+          Expr::FunctionCall { args, .. } => args[0].clone(),
+          other => other.clone(),
+        }
+      }) {
+        *cell = shown;
+      }
       *cell = labeled_cell_in_grid_family(cell, default_style);
       // A `Pane[content, {w, h}]` cell reserves exactly that box (clipping
       // what overflows it), so it is drawn by the `Pane` renderer as a
@@ -47329,7 +47351,9 @@ fn grid_svg_styled_internal_reporting(
         let base = style.size_in(font_size);
         if markup.contains('\n') {
           let lines = markup.split('\n').count() as f64;
-          cell_h = cell_h.max(pad_y + lines * markup_line_height(markup, base));
+          let line_h = markup_line_height(markup, base);
+          let pitch = line_spacing_pitch(cell).unwrap_or(line_h);
+          cell_h = cell_h.max(pad_y + line_h + (lines - 1.0) * pitch);
         } else {
           // A raised (or lowered) script may reach past the line's own
           // glyphs; the row grows just enough to keep it inside.
@@ -48070,21 +48094,22 @@ fn grid_svg_styled_internal_reporting(
         };
         let (text_y, markup) = if multiline {
           let lh = markup_line_height(&markup, fs);
+          let pitch = line_spacing_pitch(cell).unwrap_or(lh);
           let lines = split_markup_lines(&markup);
-          let block_h = lines.len() as f64 * lh;
+          let block_h = lh + (lines.len() as f64 - 1.0) * pitch;
           let top = if first_line_on_axis {
             // Kept inside the cell when the lines below run past its foot.
             cy.min(cell_bottom - pad_y / 2.0 - block_h + lh / 2.0)
               .max(cell_top + pad_y / 2.0 + lh / 2.0)
           } else {
             aligned_top(block_h)
-              .map_or(cy - (lines.len() as f64 - 1.0) / 2.0 * lh, |t| {
+              .map_or(cy - (lines.len() as f64 - 1.0) / 2.0 * pitch, |t| {
                 first_line_center(t, lh)
               })
           };
           let mut body = String::new();
           for (k, line) in lines.iter().enumerate() {
-            let dy = if k == 0 { 0.0 } else { lh };
+            let dy = if k == 0 { 0.0 } else { pitch };
             body.push_str(&stacked_line_tspan(
               &format!("x=\"{cx:.1}\" dy=\"{dy:.1}\""),
               "central",
@@ -54092,6 +54117,12 @@ pub fn unwrap_display_wrappers_with(expr: &Expr, peel_tabview: bool) -> Expr {
         current = selected_pane_content(args);
         continue;
       }
+      // `Style[PaneSelector[…], directives]` styles the pane it shows.
+      "Style" | "StyleForm" if styled_pane_selector(&current).is_some() => {
+        let (selector, directives) = styled_pane_selector(&current).unwrap();
+        current = styled_with(selected_pane_content(selector), &directives);
+        continue;
+      }
       // `TabView[{label -> pane, …}, sel]` nested in a layout is drawn as
       // the front end shows it: the row of tab labels above the pane its
       // selector names (the first pane without a selector), framed in a
@@ -56569,6 +56600,9 @@ pub fn column_to_svg_with_text_items(
   if let Some(styled) = column_item_style_pushed_args(args) {
     return column_to_svg_with_text_items(&styled, text_items);
   }
+  if let Some(shown) = pane_selector_items_args(args) {
+    return column_to_svg_with_text_items(&shown, text_items);
+  }
   if let Some(grid_args) = column_as_grid_args(args) {
     return grid_svg_with_gaps(&grid_args, &[]).ok();
   }
@@ -57760,12 +57794,13 @@ fn column_layout_svg(
             .font_family
             .as_deref()
             .map_or(*plain, is_text_face_family);
-          stack_room
-            + if in_text_face {
-              fs * lines as f64 * TEXT_FACE_LINE_PITCH
-            } else {
-              fs * lines as f64 + pad_y
-            }
+          let (line, padding) = if in_text_face {
+            (fs * TEXT_FACE_LINE_PITCH, 0.0)
+          } else {
+            (fs, pad_y)
+          };
+          let pitch = line_spacing_pitch(e).unwrap_or(line);
+          stack_room + line + (lines as f64 - 1.0) * pitch + padding
         }
       };
       item_size_entry_at(item_size_h, i, n_items)
@@ -57947,11 +57982,12 @@ fn column_layout_svg(
         }
         // The lines stack at the pitch the row's height was measured with:
         // the text line pitch in the proportional text face.
-        let pitch = if proportional {
+        // `LineSpacing -> {c, n}` sets a pitch of its own.
+        let pitch = line_spacing_pitch(expr).unwrap_or(if proportional {
           fs * TEXT_FACE_LINE_PITCH
         } else {
           fs
-        };
+        });
         for (k, line) in lines.iter().enumerate() {
           let line_y = cy + (k as f64 - (lines.len() - 1) as f64 / 2.0) * pitch;
           svg.push_str(&format!(
@@ -58626,6 +58662,9 @@ pub fn row_to_svg(args: &[Expr]) -> Option<String> {
   if let Some(styled) = base_style_pushed_args("Row", args) {
     return row_to_svg(&styled);
   }
+  if let Some(shown) = pane_selector_items_args(args) {
+    return row_to_svg(&shown);
+  }
   // The plots of a row with a `Background` are transparent, so the
   // background shows through behind them.
   let transparent: Vec<Expr>;
@@ -59151,6 +59190,9 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
       height: f64,
       fill: String,
       size: f64,
+      /// The distance between the lines of a text with line breaks: its
+      /// font size, unless `LineSpacing` sets another.
+      pitch: f64,
       weight: String,
       slant: String,
       /// The face `FontFamily -> "…"` asked for; empty keeps the default.
@@ -59244,6 +59286,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
     // line's worth of height per line, or the cell is sized for a single
     // line and the rest overflows/overlaps its neighbors.
     let line_count = markup.matches('\n').count() + 1;
+    let pitch = line_spacing_pitch(item).unwrap_or(st.font_size);
     // A single drawn line is as wide as its visible characters: the
     // structural estimate stacks a fraction (`t/2`) that a flat text
     // line spells out in full, which would clip the row's last item.
@@ -59315,7 +59358,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
     Cell::Text {
       markup,
       width,
-      height: line_count as f64 * st.font_size + pad_y,
+      height: st.font_size + (line_count as f64 - 1.0) * pitch + pad_y,
       fill: if hidden {
         "none".to_string()
       } else {
@@ -59323,6 +59366,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
           .map_or_else(|| theme().text_primary.to_string(), Color::to_svg_rgb)
       },
       size: st.font_size,
+      pitch,
       weight: st.font_weight,
       slant: st.font_style,
       family: st.font_family,
@@ -59386,6 +59430,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
                 markup: String::new(),
                 width,
                 height: font_size + pad_y,
+                pitch: font_size,
                 fill: theme().text_primary.to_string(),
                 size: font_size,
                 weight: "normal".to_string(),
@@ -59549,6 +59594,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
         height,
         fill,
         size,
+        pitch,
         weight,
         slant,
         family,
@@ -59598,7 +59644,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
         // newline to whitespace and runs every line together.
         if markup.contains('\n') {
           let lines: Vec<&str> = markup.split('\n').collect();
-          let start_y = cy - (lines.len() as f64 - 1.0) / 2.0 * size;
+          let start_y = cy - (lines.len() as f64 - 1.0) / 2.0 * pitch;
           svg.push_str(&format!(
             "<text x=\"{cx:.1}\" y=\"{start_y:.1}\" font-family=\"{ff}\" font-size=\"{size}\" fill=\"{fill}\"{weight_attr}{slant_attr}{deco_attr} text-anchor=\"middle\" dominant-baseline=\"central\">"
           ));
@@ -59607,7 +59653,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
               svg.push_str(line);
             } else {
               svg.push_str(&stacked_line_tspan(
-                &format!("x=\"{cx:.1}\" dy=\"{size}\""),
+                &format!("x=\"{cx:.1}\" dy=\"{pitch}\""),
                 "central",
                 line,
               ));
@@ -72986,8 +73032,183 @@ pub(crate) fn selected_pane_content(args: &[Expr]) -> Expr {
     _ => None,
   };
   matched
-    .or_else(|| args.get(2).cloned())
+    .or_else(|| args.get(2).filter(|a| option_kv(a).is_none()).cloned())
     .unwrap_or_else(|| Expr::String(String::new()))
+}
+
+/// The `PaneSelector[…]` call an item shows, looking through the `Style`
+/// wrappers around it, with their directives (the outer ones first).
+fn styled_pane_selector(item: &Expr) -> Option<(&[Expr], Vec<Expr>)> {
+  let mut directives: Vec<Expr> = Vec::new();
+  let mut inner = item;
+  while let Expr::FunctionCall { name, args } = inner
+    && is_style_wrapper(name)
+    && !args.is_empty()
+  {
+    directives.extend(args[1..].iter().cloned());
+    inner = &args[0];
+  }
+  match inner {
+    Expr::FunctionCall { name, args }
+      if name == "PaneSelector" && args.len() >= 2 =>
+    {
+      Some((args.as_slice(), directives))
+    }
+    _ => None,
+  }
+}
+
+/// `content` set in `directives`, or as it is without any.
+fn styled_with(content: Expr, directives: &[Expr]) -> Expr {
+  if directives.is_empty() {
+    return content;
+  }
+  call(
+    "Style",
+    std::iter::once(content)
+      .chain(directives.iter().cloned())
+      .collect(),
+  )
+}
+
+/// A pane of a `PaneSelector` drawn on its own, without the blank margin a
+/// `Column` keeps beside its lines of text: its picture, width and height.
+/// Lines of text are aligned by `align` (0 for left, 0.5 for centered and 1
+/// for right).
+fn drawn_pane(pane: &Expr, align: f64) -> (String, f64, f64) {
+  const TEXT_INSET: f64 = 6.0;
+  let resolved = resolve_display_item(pane);
+  if grid_cell_graphic(&resolved).is_none() {
+    let side = match align {
+      a if a <= 0.0 => "Left",
+      a if a >= 1.0 => "Right",
+      _ => "Center",
+    };
+    let column = [Expr::List(vec![resolved].into()), id_expr(side)];
+    if let Some(svg) = column_to_svg(&column) {
+      let (w, h) = parse_svg_wh(&svg);
+      let w = (w - 2.0 * TEXT_INSET).max(0.0);
+      let inner = format!(
+        "<g transform=\"translate(-{TEXT_INSET} 0)\">\n{}</g>\n",
+        strip_svg_wrapper(&svg)
+      );
+      return (inner, w, h);
+    }
+  }
+  let svg = crate::evaluator::expr_to_svg(pane);
+  let (w, h) = parse_svg_wh(&svg);
+  let view_box = parse_svg_dimensions(&svg)
+    .map_or_else(|| format!("0 0 {w} {h}"), |p| p.view_box);
+  let inner = format!(
+    "<svg width=\"{w}\" height=\"{h}\" viewBox=\"{view_box}\" overflow=\"visible\">\n{}</svg>\n",
+    strip_svg_wrapper(&svg)
+  );
+  (inner, w, h)
+}
+
+/// What a `PaneSelector[{v1 -> e1, …}, sel]` item of a layout (possibly
+/// under `Style` wrappers) is drawn as: the selected pane, in a box as
+/// large as the largest of all the panes. That is the default `ImageSize ->
+/// All`, which keeps the items around a selector in place while it switches;
+/// `ImageSize -> Automatic` takes the size of the shown pane alone, and
+/// `ImageSize -> {w, h}` sets the box. `dress` sets a pane the way the
+/// layout sets its items, so it is measured at the size it is drawn at.
+/// `None` for any other item.
+fn pane_selector_item(
+  item: &Expr,
+  dress: impl Fn(&Expr) -> Expr,
+) -> Option<Expr> {
+  use crate::evaluator::dispatch::io_functions::{
+    pane_alignment, pane_size_component,
+  };
+  let (args, directives) = styled_pane_selector(item)?;
+  let shown = styled_with(selected_pane_content(args), &directives);
+  let Expr::List(panes) = &args[0] else {
+    return Some(shown);
+  };
+  let image_size = args[2..]
+    .iter()
+    .filter_map(option_kv)
+    .find(|(k, _)| *k == "ImageSize")
+    .map(|(_, v)| v);
+  let fixed = match image_size {
+    None => None,
+    Some(Expr::Identifier(s)) if s == "All" => None,
+    Some(Expr::List(size)) if size.len() == 2 => {
+      match (pane_size_component(&size[0]), pane_size_component(&size[1])) {
+        (Some(w), Some(h)) => Some((w, h)),
+        _ => return Some(shown),
+      }
+    }
+    Some(_) => return Some(shown),
+  };
+  // Controls and live pictures stay items of the layout itself: drawn as
+  // part of a sized box they would no longer react to the pointer.
+  let live = expr_contains_call(
+    &args[0],
+    &[
+      "Dynamic",
+      "Control",
+      "Button",
+      "EventHandler",
+      "ClickPane",
+      "LocatorPane",
+      "Locator",
+    ],
+  );
+  if live || (panes.len() < 2 && fixed.is_none()) {
+    return Some(shown);
+  }
+  let (h_align, v_align) = pane_alignment(&args[2..]).unwrap_or((0.0, 0.0));
+  let (inner, shown_w, shown_h) = drawn_pane(&dress(&shown), h_align);
+  let (width, height) = fixed.unwrap_or_else(|| {
+    panes
+      .iter()
+      .filter_map(|pane| match pane {
+        Expr::Rule { replacement, .. }
+        | Expr::RuleDelayed { replacement, .. } => {
+          let styled = styled_with(replacement.as_ref().clone(), &directives);
+          let (_, w, h) = drawn_pane(&dress(&styled), h_align);
+          Some((w, h))
+        }
+        _ => None,
+      })
+      .fold((shown_w, shown_h), |(w, h), (pw, ph)| {
+        (w.max(pw), h.max(ph))
+      })
+  });
+  let (width, height) = (width.ceil(), height.ceil());
+  Some(Expr::Graphics {
+    svg: format!(
+      "<svg width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\" xmlns=\"http://www.w3.org/2000/svg\">\n\
+       <g transform=\"translate({:.1} {:.1})\">\n{inner}</g>\n</svg>",
+      (width - shown_w) * h_align,
+      (height - shown_h) * v_align,
+    ),
+    is_3d: false,
+    source: None,
+    head: None,
+    structure: None,
+  })
+}
+
+/// The arguments of a `Row`/`Column` with its `PaneSelector` items replaced
+/// by the panes they show (see [`pane_selector_item`]). `None` when it has
+/// no such item.
+pub(crate) fn pane_selector_items_args(args: &[Expr]) -> Option<Vec<Expr>> {
+  let Some(Expr::List(items)) = args.first() else {
+    return None;
+  };
+  if !items.iter().any(|i| styled_pane_selector(i).is_some()) {
+    return None;
+  }
+  let shown: Vec<Expr> = items
+    .iter()
+    .map(|i| pane_selector_item(i, Expr::clone).unwrap_or_else(|| i.clone()))
+    .collect();
+  let mut new_args = args.to_vec();
+  new_args[0] = Expr::List(shown.into());
+  Some(new_args)
 }
 
 /// The characters an SVG text markup fragment draws: `markup` with its
