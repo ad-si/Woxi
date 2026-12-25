@@ -103455,6 +103455,77 @@ fn vector_overscript_box_in_plot_label_is_drawn_as_an_arrow() {
   assert!(svg.contains("<path d=\"M "), "{svg}");
 }
 
+/// An accented letter in one line of a multi-line plot label keeps its math
+/// italics and drawn arrow, as in a one-line label: the lines are typeset as
+/// boxes instead of one text run whose combining mark no italic face has.
+#[test]
+fn accented_letter_in_multi_line_plot_label_stays_italic() {
+  let title =
+    r#""\!\(\*OverscriptBox[\(p\), \(\[RightVector]\)]\) = \[Gamma]""#;
+  for label in [
+    format!("Grid[{{{{{title}}}, {{5}}}}]"),
+    format!("Grid[{{{{Row[{{{title}}}]}}, {{5}}}}, ItemSize -> 10]"),
+    format!("Column[{{{title}, 5}}]"),
+    format!("Row[{{{title}, \"\\nn = \", 5}}]"),
+  ] {
+    for code in [
+      format!("Graphics[Circle[], PlotLabel -> {label}]"),
+      format!("Plot[x, {{x, 0, 1}}, PlotLabel -> {label}]"),
+    ] {
+      let svg = export_svg(&code);
+      assert!(
+        !svg.contains('\u{20D7}'),
+        "no combining arrow: {code}\n{svg}"
+      );
+      for letter in ["p", "\u{3B3}"] {
+        assert!(
+          svg.contains(&format!(
+            "font-style=\"italic\" xml:space=\"preserve\">{letter}</text>"
+          )),
+          "{letter} is italic: {code}\n{svg}"
+        );
+      }
+    }
+  }
+}
+
+/// A lone Greek letter in the text of a label typeset as boxes is italic,
+/// one inside a word is not, and a `Text[…]` label stays upright.
+#[test]
+fn greek_letters_in_typeset_plot_label_are_italic_only_when_alone() {
+  let label =
+    r#""\!\(\*OverscriptBox[\(p\), \(\[RightVector]\)]\) = \[Gamma] m\[Beta]""#;
+  let italic = "font-style=\"italic\" xml:space=\"preserve\">";
+  let svg = export_svg(&format!("Graphics[Circle[], PlotLabel -> {label}]"));
+  assert!(svg.contains(&format!("{italic}\u{3B3}</text>")), "{svg}");
+  assert!(svg.contains(">m\u{3B2}</text>"), "{svg}");
+  let svg =
+    export_svg(&format!("Graphics[Circle[], PlotLabel -> Text[{label}]]"));
+  assert!(!svg.contains(&format!("{italic}\u{3B3}</text>")), "{svg}");
+}
+
+/// The lines of a typeset `Row` with a line break follow each other at the
+/// title's line pitch, whatever they hold.
+#[test]
+fn line_break_in_typeset_plot_label_keeps_the_title_pitch() {
+  let svg = export_svg(
+    r#"Graphics[Circle[], PlotLabel -> Row[{"\!\(\*FractionBox[\(p\), \(q\)]\)\nab\ncd"}]]"#,
+  );
+  let line_y = |text: &str| -> f64 {
+    let at = svg.find(&format!(">{text}</text>")).expect(text);
+    // The innermost group that moves the line down.
+    svg[..at]
+      .split("translate(")
+      .skip(1)
+      .filter_map(|t| t.split(')').next()?.split(',').nth(1)?.parse().ok())
+      .filter(|y: &f64| *y > 0.0)
+      .last()
+      .expect("a moved line")
+  };
+  let pitch = line_y("cd") - line_y("ab");
+  assert!((16.0..18.0).contains(&pitch), "pitch {pitch}: {svg}");
+}
+
 /// A spaced operator the embedded face lacks (` ⊕ `) is centered in its
 /// width: the blanks around it become an offset rather than text, and it
 /// is given the round sign's full advance.

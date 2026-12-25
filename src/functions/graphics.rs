@@ -27504,8 +27504,10 @@ fn split_outside_box_escapes(text: &str) -> Vec<&str> {
 }
 
 /// Lines of boxes stacked top to bottom, each centered on the widest; the
-/// block's baseline is its first line's.
-fn stack_box_lines_centered(lines: &[BoxLayout]) -> BoxLayout {
+/// block's baseline is its first line's. A line is followed at the pitch of
+/// text at `font_size`, or further down when it is taller than that.
+fn stack_box_lines_centered(lines: &[BoxLayout], font_size: f64) -> BoxLayout {
+  let pitch = crate::functions::plot_padding::line_pitch(font_size);
   let width = lines.iter().map(|l| l.width).fold(0.0_f64, f64::max);
   let mut elements = String::new();
   let mut y = 0.0;
@@ -27515,7 +27517,11 @@ fn stack_box_lines_centered(lines: &[BoxLayout]) -> BoxLayout {
       baseline = line.baseline;
     }
     elements.push_str(&line.translate((width - line.width) / 2.0, y));
-    y += line.height;
+    y += if i + 1 < lines.len() {
+      line.height.max(pitch)
+    } else {
+      line.height
+    };
   }
   BoxLayout {
     width,
@@ -27603,6 +27609,11 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           inline_box_string_to_box_expr(&text).expect("checked by the guard");
         layout_box(&boxes, font_size)
       }
+    }
+    // A lone lowercase Greek letter in the text of a graphic's label is a
+    // math variable, set in italics between its upright neighbors.
+    Expr::String(s) if let Some(runs) = label_greek_letter_runs(s) => {
+      layout_box(&call1("RowBox", Expr::List(runs.into())), font_size)
     }
     // A string box is stored as its quoted source but drawn without quotes.
     Expr::String(s) => {
@@ -27715,7 +27726,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               })
               .collect()
           });
-          return stack_box_lines_centered(&laid);
+          return stack_box_lines_centered(&laid, font_size);
         }
         let mut children: Vec<BoxLayout> =
           items.iter().map(|e| layout_box(e, font_size)).collect();
@@ -32926,25 +32937,98 @@ fn is_lowercase_greek_letter(c: char) -> bool {
 /// snapshots show the `π` of a `"total: π"` label in italics), whereas a
 /// `Text[…]` display keeps it upright.
 fn svg_escape_label_greek_italics(text: &str, include_pi: bool) -> String {
+  split_lone_greek_letters(text, include_pi)
+    .into_iter()
+    .map(|(run, lone)| {
+      if lone {
+        format!("<tspan font-style=\"italic\">{run}</tspan>")
+      } else {
+        svg_escape(&run)
+      }
+    })
+    .collect()
+}
+
+/// `text` cut into runs, each lowercase Greek letter that stands alone as a
+/// word (and, with `include_pi`, a lone `π`) being a run of its own, marked
+/// `true`.
+fn split_lone_greek_letters(
+  text: &str,
+  include_pi: bool,
+) -> Vec<(String, bool)> {
   let chars: Vec<char> = text.chars().collect();
   let is_word_char =
     |i: usize| chars.get(i).is_some_and(|c| c.is_alphanumeric());
-  let mut out = String::new();
+  let mut runs = Vec::new();
   let mut plain = String::new();
   for (i, &c) in chars.iter().enumerate() {
     let lone = (is_lowercase_greek_letter(c) || (include_pi && c == '\u{3C0}'))
       && !(i > 0 && is_word_char(i - 1))
       && !is_word_char(i + 1);
     if lone {
-      out.push_str(&svg_escape(&plain));
-      plain.clear();
-      out.push_str(&format!("<tspan font-style=\"italic\">{c}</tspan>"));
+      if !plain.is_empty() {
+        runs.push((std::mem::take(&mut plain), false));
+      }
+      runs.push((c.to_string(), true));
     } else {
       plain.push(c);
     }
   }
-  out.push_str(&svg_escape(&plain));
-  out
+  if !plain.is_empty() {
+    runs.push((plain, false));
+  }
+  runs
+}
+
+/// The boxes of a label's text box `s` (`"\" = γ \""`) with its lone Greek
+/// letters slanted, for the box layout: what
+/// [`svg_escape_label_greek_italics`] is for a line of text. `None` outside
+/// a graphic's label ([`LABEL_GREEK_ITALICS`]) and for text without such a
+/// letter. An unquoted one-letter box is a symbol, not text, and has its own
+/// slant.
+fn label_greek_letter_runs(s: &str) -> Option<Vec<Expr>> {
+  if !LABEL_GREEK_ITALICS.with(std::cell::Cell::get) || export_upright_letters()
+  {
+    return None;
+  }
+  let quoted = s.strip_prefix('"').and_then(|rest| rest.strip_suffix('"'));
+  let text = quoted.unwrap_or(s);
+  if text.contains('\n') || (quoted.is_none() && text.chars().count() < 2) {
+    return None;
+  }
+  let runs = split_lone_greek_letters(text, true);
+  runs.iter().any(|(_, lone)| *lone).then(|| {
+    runs
+      .into_iter()
+      .map(|(run, lone)| {
+        if lone {
+          call(
+            "StyleBox",
+            vec![
+              str_expr(&run),
+              Expr::Rule {
+                pattern: Box::new(Expr::Identifier("FontSlant".to_string())),
+                replacement: Box::new(Expr::Identifier("Italic".to_string())),
+              },
+            ],
+          )
+        } else {
+          str_expr(&format!("\"{run}\""))
+        }
+      })
+      .collect()
+  })
+}
+
+/// Run `f`, which lays out a `PlotLabel` as boxes, with the lone Greek
+/// letters of its text in italics — unless the label is a `Text[…]`, whose
+/// letters stay upright.
+fn with_title_greek_italics<R>(f: impl FnOnce() -> R) -> R {
+  if BOX_UPRIGHT_TEXT.with(std::cell::Cell::get) {
+    f()
+  } else {
+    with_label_greek_italics(f)
+  }
 }
 
 /// Run `f` with [`SINGLE_LETTER_ITALICS`] on, restoring it afterwards.
@@ -34393,12 +34477,14 @@ pub(crate) fn plot_label_inline_box_string_svg(
   if !has_stacked_inline_box(s) {
     return None;
   }
-  stacked_label_picture(
-    expr,
-    crate::functions::plot_padding::TITLE_FONT,
-    "sans-serif",
-    "currentColor",
-  )
+  with_title_greek_italics(|| {
+    stacked_label_picture(
+      expr,
+      crate::functions::plot_padding::TITLE_FONT,
+      "sans-serif",
+      "currentColor",
+    )
+  })
 }
 
 /// A `PlotLabel` running text around inline pictures — a `Row` that leads
@@ -35403,11 +35489,12 @@ fn layout_box_at_script_level_one(expr: &Expr, font_size: f64) -> BoxLayout {
 /// set line by line (see `row_box_lines`), so a fraction standing in one of
 /// its lines stacks just as it does in a one-line title. A multi-line `Row`
 /// of plain text parts stays a block of text lines.
-/// Whether a (non-string) label part's `TraditionalForm` boxes stack
-/// material: a fraction, a radical, an over- or underscript.
+/// Whether a label part's `TraditionalForm` boxes (for a string, the inline
+/// box notation it carries) stack material: a fraction, a radical, an over-
+/// or underscript.
 fn label_part_stacks(part: &Expr) -> bool {
-  if matches!(part, Expr::String(_)) {
-    return false;
+  if let Expr::String(s) = part {
+    return has_stacked_inline_box(s);
   }
   let boxes = crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional_quoted(part);
   let source = crate::syntax::expr_to_string(&boxes);
@@ -35429,7 +35516,8 @@ fn label_part_stacks(part: &Expr) -> bool {
 /// Wolfram sets it in `TraditionalForm`, so the fraction stacks on its own
 /// line instead of being flattened to `C/(2 r)` in a line of text. A
 /// `Style[Column[…], 17]` title is the same column, typeset whole with its
-/// styling (the size and face carry into the picture).
+/// styling (the size and face carry into the picture), and a `Grid` of a
+/// single column stacks its lines the same way.
 pub(crate) fn plot_label_formula_column_svg(
   expr: &Expr,
 ) -> Option<(String, f64, f64)> {
@@ -35446,19 +35534,27 @@ pub(crate) fn plot_label_formula_column_svg(
   let Expr::FunctionCall { name, args } = peel_style(expr) else {
     return None;
   };
-  if name != "Column" {
-    return None;
-  }
   let Some(Expr::List(items)) = args.first() else {
     return None;
   };
-  if !items
+  let lines: Vec<&Expr> = match name.as_str() {
+    "Column" => items.iter().collect(),
+    "Grid" => items
+      .iter()
+      .map(|row| match row {
+        Expr::List(cells) if cells.len() == 1 => Some(&cells[0]),
+        _ => None,
+      })
+      .collect::<Option<_>>()?,
+    _ => return None,
+  };
+  if !lines
     .iter()
-    .any(|item| label_part_stacks(item) || label_line_holds_matrix(item))
+    .any(|line| label_part_stacks(line) || label_line_holds_matrix(line))
   {
     return None;
   }
-  inline_frame_layout(expr)
+  title_boxes_picture(expr)
 }
 
 /// Whether a line of a `Column` title shows a matrix: a rectangular list of
@@ -35535,10 +35631,18 @@ pub(crate) fn plot_label_structured_svg(
   {
     return None;
   }
-  let svg = structured_label_svg_sized(
-    &in_text_face(&nested_text_as_style(expr)),
-    TITLE_FONT,
-  )?;
+  title_boxes_picture(expr)
+}
+
+/// A title typeset from its `TraditionalForm` boxes in the graphic's text
+/// face, at the title size.
+fn title_boxes_picture(expr: &Expr) -> Option<(String, f64, f64)> {
+  let svg = with_title_greek_italics(|| {
+    structured_label_svg_sized(
+      &in_text_face(&nested_text_as_style(expr)),
+      TITLE_FONT,
+    )
+  })?;
   let (w, h) = svg_natural_size(&svg)?;
   (w > 0.0 && h > 0.0).then_some((svg, w, h))
 }
