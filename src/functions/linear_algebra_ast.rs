@@ -13764,6 +13764,21 @@ fn triangularize_ast(args: &[Expr], upper: bool) -> Expr {
     return unevaluated(name, args);
   }
 
+  // A SparseArray is triangularized as the matrix it represents and stays
+  // a SparseArray.
+  if let Some(dense) =
+    crate::functions::list_helpers_ast::densify_sparse_array(&args[0])
+  {
+    let mut dense_args = args.to_vec();
+    dense_args[0] = dense;
+    let result = triangularize_ast(&dense_args, upper);
+    if !matches!(result, Expr::List(_)) {
+      return unevaluated(name, args);
+    }
+    let wrapped = crate::helpers::call("SparseArray", vec![result.clone()]);
+    return evaluate_expr_to_expr(&wrapped).unwrap_or(result);
+  }
+
   let Expr::List(rows) = &args[0] else {
     return unevaluated(name, args);
   };
