@@ -104564,3 +104564,38 @@ mod tables_inside_brackets_and_stirling_numbers {
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
   }
 }
+
+mod contour_plot_keeps_the_top_of_a_smooth_peak {
+  use super::*;
+
+  /// The automatic levels of a smooth bump span all its values: the
+  /// samples near its top are no outliers by the automatic-range rule
+  /// of every other plot (17.5 % / 82.5 % quantiles), so
+  /// `Exp[-0.05 r^2]` over `-10..10` gets the nine levels 0.1, …, 0.9,
+  /// the innermost circle close to the center. An interquartile fence
+  /// used to cut the range off at about 0.75, leaving six levels and an
+  /// empty middle.
+  #[test]
+  fn gaussian_bump_gets_levels_up_to_its_top() {
+    let plot = |contours: &str| {
+      export_svg(&format!(
+        "ContourPlot[Exp[-0.05 (x^2 + y^2)], {{x, -10, 10}}, \
+         {{y, -10, 10}}, ContourShading -> None, Contours -> {contours}]"
+      ))
+    };
+    assert_eq!(plot("Automatic"), plot("Table[0.1 k, {k, 9}]"));
+  }
+
+  /// A pole is still an outlier: its spike does not stretch the levels
+  /// over values only a few samples reach.
+  #[test]
+  fn pole_is_still_left_out() {
+    let plot = |range: &str| {
+      export_svg(&format!(
+        "ContourPlot[1/(x^2 + y^2), {{x, -1, 1}}, {{y, -1, 1}}, \
+         ContourShading -> None, PlotRange -> {range}]"
+      ))
+    };
+    assert_ne!(plot("Automatic"), plot("All"));
+  }
+}
