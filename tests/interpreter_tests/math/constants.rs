@@ -128,6 +128,40 @@ mod degree_constant {
     assert_eq!(interpret("Cot[-Pi/12]").unwrap(), "-2 - Sqrt[3]");
   }
 
+  // A sum of Pi and Degree multiples stays a sum, but its trig values are
+  // those of the rational multiple of Pi it adds up to.
+  #[test]
+  fn trig_of_mixed_pi_and_degree_sum() {
+    assert_eq!(interpret("Cos[90 Degree + Pi]").unwrap(), "0");
+    assert_eq!(interpret("Cos[90 Degree - 3 Pi/4]").unwrap(), "1/Sqrt[2]");
+    assert_eq!(
+      interpret("Sin[90 Degree - 3 Pi/4]").unwrap(),
+      "-(1/Sqrt[2])"
+    );
+    assert_eq!(interpret("Sin[45 Degree + Pi/4]").unwrap(), "1");
+    assert_eq!(interpret("Tan[30 Degree + Pi/6]").unwrap(), "Sqrt[3]");
+    assert_eq!(interpret("Tan[90 Degree + Pi]").unwrap(), "ComplexInfinity");
+    // A symbolic term keeps the sum out of the exact table.
+    assert_eq!(
+      interpret("Sin[45 Degree + x]").unwrap(),
+      "Sin[45*Degree + x]"
+    );
+  }
+
+  // Rotating a point by 90 Degree through ArcTan gives exact coordinates.
+  #[test]
+  fn rotate_point_by_degree_through_arc_tan() {
+    assert_eq!(
+      interpret(
+        "f[{x_, y_}, a_] := Sqrt[x^2 + y^2] {Cos[ArcTan[x, y] + a], \
+         Sin[ArcTan[x, y] + a]}; {f[{-2/3, -2/3}, 90 Degree], \
+         f[{-2/3, 0}, 90 Degree], f[{1, 1}, 180 Degree]}"
+      )
+      .unwrap(),
+      "{{2/3, -2/3}, {0, -2/3}, {-1, -1}}"
+    );
+  }
+
   #[test]
   fn tan_complex_infinity() {
     assert_eq!(interpret("Tan[Pi/2]").unwrap(), "ComplexInfinity");
