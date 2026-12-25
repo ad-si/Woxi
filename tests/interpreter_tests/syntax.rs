@@ -553,6 +553,25 @@ mod trailing_semicolon {
   /// `a (b/c)^(-1)` is `a/(b/c)`, not `a/b/c` (which reads back as
   /// `(a/b)/c`, the reciprocal of the factor).
   #[test]
+  fn held_quotient_of_a_rational_joins_its_denominator() {
+    // `Rational[1, 4]/y` is `Times[Rational[1, 4], Power[y, -1]]`, printed
+    // `1/(4*y)` like the product it is, never `1/4/y`.
+    assert_eq!(
+      interpret("Hold[Rational[1, 4]/(1 + x)]").unwrap(),
+      "Hold[1/(4*(1 + x))]"
+    );
+    assert_eq!(
+      interpret("Hold[Rational[3, 4]/y]").unwrap(),
+      "Hold[3/(4*y)]"
+    );
+    // A continued fraction a `Fold` builds unevaluated.
+    assert_eq!(
+      interpret("Fold[HoldForm[#2/(1 + #1)] &, 0, {7/36, 1/4, 1}]").unwrap(),
+      "HoldForm[1/(1 + HoldForm[1/(4*(1 + HoldForm[7/(36*(1 + 0))]))])]"
+    );
+  }
+
+  #[test]
   fn reciprocal_of_a_quotient_is_grouped_in_the_denominator() {
     assert_eq!(interpret("Hold[a (b/c)^(-1)]").unwrap(), "Hold[a/(b/c)]");
     assert_eq!(interpret("Hold[(b/c)^(-1) d]").unwrap(), "Hold[d/(b/c)]");
@@ -11392,6 +11411,33 @@ mod cases {
     assert_case(
       r#"ToBoxes[Not[x + y]]"#,
       r#"RowBox[{"!", RowBox[{"x", "+", "y"}]}]"#,
+    );
+  }
+
+  // An operator-only head (`Tilde`, `CirclePlus`, …) is boxed infix around
+  // its character, as it prints, not as a bracketed call.
+  #[test]
+  fn inert_infix_operators_box_infix() {
+    assert_case(
+      r#"ToBoxes[Tilde[a, b]]"#,
+      "RowBox[{\"a\", \"\u{223C}\", \"b\"}]",
+    );
+    assert_case(
+      r#"ToBoxes[Tilde[a, b, c]]"#,
+      "RowBox[{\"a\", \"\u{223C}\", \"b\", \"\u{223C}\", \"c\"}]",
+    );
+    assert_case(
+      r#"ToBoxes[CirclePlus[a + b, c]]"#,
+      "RowBox[{RowBox[{\"(\", RowBox[{\"a\", \"+\", \"b\"}], \")\"}], \"\u{2295}\", \"c\"}]",
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[Tilde[a, 1/b]]]"#,
+      "TagBox[RowBox[{\"a\", \"\u{223C}\", FractionBox[\"1\", \"b\"]}], HoldForm]",
+    );
+    // With a single operand the call keeps its brackets.
+    assert_case(
+      r#"ToBoxes[Tilde[a]]"#,
+      r#"RowBox[{"Tilde", "[", "a", "]"}]"#,
     );
   }
   // A held `+`/`-` (or `&&`, `||`, `<>`) chain is one flat call.
