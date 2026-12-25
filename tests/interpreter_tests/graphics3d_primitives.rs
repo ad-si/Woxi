@@ -7970,15 +7970,14 @@ mod interaction_wrappers {
       "Graphics3D[{Point[{1, 1, 1}], Tooltip[Point[{0, 0, 0}], \"origin\"], \
        Tooltip[{Red, Point[{{1, 0, 0}, {0, 1, 0}}]}, \"pair\"]}]",
     );
-    let hex =
-      |t: &str| t.bytes().map(|b| format!("{b:02x}")).collect::<String>();
-    let origin = format!("<g id=\"woxi-tip-{}\">", hex("origin"));
-    let pair = format!("<g id=\"woxi-tip-{}\">", hex("pair"));
-    assert_eq!(s.matches(&origin).count(), 1, "{s}");
-    assert_eq!(s.matches(&pair).count(), 2, "one group per dot: {s}");
+    // The labels "origin" and "pair", hex-encoded.
+    let origin = "<g id=\"woxi-tip-6f726967696e\">";
+    let pair = "<g id=\"woxi-tip-70616972\">";
+    assert_eq!(s.matches(origin).count(), 1, "{s}");
+    assert_eq!(s.matches(pair).count(), 2, "one group per dot: {s}");
     assert_eq!(s.matches("<circle").count(), 4, "{s}");
     // Each group holds just its dot.
-    let at = s.find(&origin).unwrap() + origin.len();
+    let at = s.find(origin).unwrap() + origin.len();
     let inside = s[at..].trim_start();
     assert!(inside.starts_with("<circle"), "{inside}");
     assert!(
