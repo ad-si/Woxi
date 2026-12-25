@@ -400,6 +400,47 @@ mod container_layout {
     assert!((width("7777") - width("777") - per_digit).abs() < 1.5);
   }
 
+  /// Regression: a long integer in a `Column`, `Grid` or list of a `Text`
+  /// display was sized by an average advance per digit, too narrow for wide
+  /// digits and too wide for narrow ones, so its last digits were cut off.
+  /// Its cell is as wide as its digits with the gaps between their groups.
+  #[test]
+  fn text_column_makes_room_for_long_integers() {
+    let width = |e: &str| -> f64 {
+      root_size(&export_svg(&format!("Text[{e}]")))
+        .0
+        .parse()
+        .unwrap()
+    };
+    for digit in ["3", "8", "9"] {
+      for count in [7, 18, 50] {
+        let n = digit.repeat(count);
+        // The row measures the digits and gaps as they are drawn, with 6 pt
+        // of padding on each side. The upper bound leaves room for the
+        // column's own padding and a minus sign.
+        let row = width(&format!("Row[{{{n}}}]")) - 12.0;
+        for shown in [
+          format!("Grid[{{{{{n}}}}}]"),
+          format!("Column[{{{n}}}]"),
+          format!("Column[{{-{n}}}]"),
+          format!("Column[{{Style[{n}, Red], 1}}]"),
+        ] {
+          let column = width(&shown);
+          assert!(
+            column >= row && column <= row + 34.0,
+            "{shown}: {column} vs {row}"
+          );
+        }
+      }
+    }
+    // The gaps count between the braces of a list, too.
+    let nines = "9".repeat(30);
+    let gaps = 9.0 * 0.18 * 14.0;
+    let list = width(&format!("Column[{{{{{nines}}}}}]"));
+    let plain = width(&format!("Column[{{\"{{{nines}}}\"}}]"));
+    assert!((list - plain - gaps).abs() < 2.5, "{list} vs {plain}");
+  }
+
   /// A picture centered in a wider grid column sits on a whole pixel, so
   /// the crisp-edged frame lines of a plot are not lost between pixels.
   #[test]
