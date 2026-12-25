@@ -302,6 +302,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Calls to a memoized curried function (`f[i_][x_] := f[i][x] = …`) stay
+    fast with many stored values, which makes widgets built on such
+    functions respond several times faster.
 
 # 2026-12-07 - 0.5.0
 

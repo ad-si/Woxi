@@ -1754,13 +1754,22 @@ fn try_sub_value_curried_match(
   // Only the rules that can match are copied out: a pattern-free left-hand
   // side with a different atom where the call has one cannot, and a
   // thousand `Subscript[x, i, j][t] = …` definitions were each copied and
-  // matched on every call.
+  // matched on every call. Neither can a rule with more or fewer argument
+  // groups than the call, which every head `f[i][j]` of a memoized
+  // `f[i_][j_][x_] := f[i][j][x] = …` is looked up against.
+  let depth = curry_depth(&actual);
   let rules: Vec<(Expr, Expr)> = crate::evaluator::assignment::SUB_VALUES
     .with(|m| {
       m.borrow().get(&head).map(|rules| {
         rules
           .iter()
-          .filter(|(lhs, ..)| !literal_atoms_rule_out(&actual, lhs))
+          .filter(|(lhs, ..)| {
+            let same_depth = match (depth, curry_depth(lhs)) {
+              (Some(call), Some(rule)) => call == rule,
+              _ => true,
+            };
+            same_depth && !literal_atoms_rule_out(&actual, lhs)
+          })
           .map(|(lhs, body, _)| (lhs.clone(), body.clone()))
           .collect()
       })
@@ -1822,6 +1831,23 @@ fn try_sub_value_curried_match(
     }
   }
   None
+}
+
+/// How many argument groups a curried call `f[a…][b…]…` applies to its head
+/// symbol; `None` when the innermost head is not a plain call.
+fn curry_depth(e: &Expr) -> Option<usize> {
+  let mut depth = 1;
+  let mut cur = e;
+  loop {
+    match cur {
+      Expr::CurriedCall { func, .. } => {
+        depth += 1;
+        cur = func;
+      }
+      Expr::FunctionCall { .. } => return Some(depth),
+      _ => return None,
+    }
+  }
 }
 
 /// Whether two curried calls `f[a…][b…]…` of the same shape hold different
