@@ -10257,7 +10257,7 @@ pub(crate) fn build_plot_source(
     })
     .collect();
 
-  crate::syntax::PlotSource {
+  let mut source = crate::syntax::PlotSource {
     series,
     x_range,
     y_range,
@@ -10275,7 +10275,10 @@ pub(crate) fn build_plot_source(
     mesh_marks: Vec::new(),
     mesh_baked: false,
     axes_origin_low: (None, None),
-  }
+  };
+  // Every plot built from these options carries its per-series fills.
+  apply_filling_rules_to_source(&mut source, opts);
+  source
 }
 
 /// The height/width ratio of the plotting area a plot with these options is
@@ -22922,15 +22925,13 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for (s, grid) in source.series.iter_mut().zip(&plot_opts.mesh_full_points) {
     s.mesh_full_points.clone_from(grid);
   }
-  apply_filling_rules_to_source(&mut source, &plot_opts);
 
   // Return -Graphics- as the text representation
   Ok(crate::graphics_result_with_source(svg, source))
 }
 
-/// `build_plot_source` only knows the single global `Filling` mode; a
-/// per-series `Filling -> {i -> spec, …}` rule list is resolved here
-/// instead, so `source.series[i].filling` (which `Part`/`First` reads to
+/// Resolves a per-series `Filling -> {i -> spec, …}` rule list (beyond
+/// the single global `Filling` mode) for `build_plot_source`, so `source.series[i].filling` (which `Part`/`First` reads to
 /// reconstitute the plot's primitives, and which `Show` reads to re-render
 /// it) reflects each series' own target rather than staying unfilled.
 /// A curve-to-curve target (`{i -> {j}}`) is kept as `SeriesFilling::Series`.
