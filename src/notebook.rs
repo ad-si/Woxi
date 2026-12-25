@@ -3113,6 +3113,32 @@ fn reads_as_one_unit(s: &str) -> bool {
   wrapped_whole || depth == 0
 }
 
+/// Whether a box shows a coefficient directly in front of another factor
+/// (`RowBox[{"2", "k"}]`, `RowBox[{"2", RowBox[{"(", …, ")"}]}]`), given its
+/// flattened `text`. Nothing marks the multiplication, so the text looks like
+/// one token, yet `1/2k` and `x^2n` read as `(1/2) k` and `x^2 n`. A single
+/// string token (`"2n"`) is a name of its own and no product.
+fn is_implied_product(boxes: &str, text: &str) -> bool {
+  let text = text.trim();
+  let body = text.strip_prefix(['-', '+', '\u{2212}']).unwrap_or(text);
+  let factor =
+    body.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+  boxes.contains("RowBox[")
+    && factor.len() < body.len()
+    && factor.starts_with(|c: char| c.is_alphabetic() || "(√".contains(c))
+}
+
+/// The denominator of a flattened fraction: grouped like any fraction part,
+/// and also when it is a product written without a sign, `1/(2k)`.
+fn group_denominator(boxes: &str) -> String {
+  let text = render_boxes_text(boxes);
+  if is_implied_product(boxes, &text) {
+    format!("({})", text.trim())
+  } else {
+    group_fraction_part(&text)
+  }
+}
+
 /// One side of a flattened fraction. A two-dimensional fraction states its
 /// own grouping by being two-dimensional; flattened onto one line that
 /// grouping has to come back as parentheses, or `FractionBox[μ/ρ, k/(C_p ρ)]`
@@ -3304,7 +3330,7 @@ fn render_linear_syntax_escapes(s: &str) -> String {
 /// flat prose rendering stays unambiguous: an exponent `-b e^(-c t)` must
 /// not read as `e^-b e^-c t`. Single words, numbers and lone symbols
 /// (`*`, `†`) stay bare, and an already parenthesized script is kept as is.
-fn group_script(script: &str) -> String {
+fn group_script(boxes: &str, script: &str) -> String {
   // Padding spaces inside a script (`SubscriptBox["a", "1 "]`) draw
   // nothing and must not force parentheses around a one-token script.
   let script = script.trim();
@@ -3328,7 +3354,8 @@ fn group_script(script: &str) -> String {
   };
   if encloses_all
     || script.chars().count() <= 1
-    || script.chars().all(|c| c.is_alphanumeric() || c == '.')
+    || (script.chars().all(|c| c.is_alphanumeric() || c == '.')
+      && !is_implied_product(boxes, script))
   {
     script.to_string()
   } else {
@@ -3503,7 +3530,7 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
     return format!(
       "{}/{}",
       group_fraction_part(&render_boxes_text(&args[0])),
-      group_fraction_part(&render_boxes_text(&args[1]))
+      group_denominator(&args[1])
     );
   }
   if let Some(args) = positional_box_args("SubscriptBox", s)
@@ -3522,7 +3549,7 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
     if draws_nothing(&base) {
       return sub;
     }
-    return format!("{base}_{}", group_script(&sub));
+    return format!("{base}_{}", group_script(&args[1], &sub));
   }
   if let Some(args) = positional_box_args("SuperscriptBox", s)
     && args.len() == 2
@@ -3536,7 +3563,7 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
     let exp = render_boxes_text(&args[1]);
     return match superscript_unicode(&exp) {
       Some(sup) if !sup.is_empty() => format!("{base}{sup}"),
-      _ => format!("{base}^{}", group_script(&exp)),
+      _ => format!("{base}^{}", group_script(&args[1], &exp)),
     };
   }
   if let Some(args) = positional_box_args("SubsuperscriptBox", s)
@@ -3547,9 +3574,13 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
     let exp = render_boxes_text(&args[2]);
     return match superscript_unicode(&exp) {
       Some(sup) if !sup.is_empty() => {
-        format!("{base}_{}{sup}", group_script(&sub))
+        format!("{base}_{}{sup}", group_script(&args[1], &sub))
       }
-      _ => format!("{base}_{}^{}", group_script(&sub), group_script(&exp)),
+      _ => format!(
+        "{base}_{}^{}",
+        group_script(&args[1], &sub),
+        group_script(&args[2], &exp)
+      ),
     };
   }
   if let Some(args) = positional_box_args("SqrtBox", s)
@@ -3558,7 +3589,9 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
     let radicand = render_boxes_text(&args[0]);
     // A multi-token radicand needs parentheses to stay unambiguous in
     // linear text: `√(a+b)`, but `√x`.
-    return if radicand.chars().all(|c| c.is_alphanumeric() || c == '.') {
+    return if radicand.chars().all(|c| c.is_alphanumeric() || c == '.')
+      && !is_implied_product(&args[0], &radicand)
+    {
       format!("√{radicand}")
     } else {
       format!("√({radicand})")
@@ -3568,9 +3601,12 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
   // operator: `∑_(n=1)^m`. Multi-token limits get parentheses so the
   // sum's range stays legible, and a big operator keeps a space to its
   // body, which follows it in the enclosing row.
-  fn group_limit(limit: &str) -> String {
-    if limit.chars().all(|c| c.is_alphanumeric() || c == '.') {
-      limit.to_string()
+  fn group_limit(boxes: &str) -> String {
+    let limit = render_boxes_text(boxes);
+    if limit.chars().all(|c| c.is_alphanumeric() || c == '.')
+      && !is_implied_product(boxes, &limit)
+    {
+      limit
     } else {
       format!("({limit})")
     }
@@ -3581,14 +3617,11 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
       positional_box_args("UnderscriptBox", s).filter(|a| a.len() == 2)
     })
   {
-    let mut out = format!(
-      "{}_{}",
-      render_boxes_text(&args[0]),
-      group_limit(&render_boxes_text(&args[1]))
-    );
+    let mut out =
+      format!("{}_{}", render_boxes_text(&args[0]), group_limit(&args[1]));
     if let Some(over) = args.get(2) {
       out.push('^');
-      out.push_str(&group_limit(&render_boxes_text(over)));
+      out.push_str(&group_limit(over));
     }
     if big_operator_head(&args[0]).is_some() {
       out.push(' ');
@@ -3607,7 +3640,7 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
     if let Some(combining) = combining_accent(&over) {
       return format!("{base}{combining}");
     }
-    let mut out = format!("{base}^{}", group_limit(&over));
+    let mut out = format!("{base}^{}", group_limit(&args[1]));
     if big_operator_head(&args[0]).is_some() {
       out.push(' ');
     }
@@ -7171,6 +7204,46 @@ Cell[TextData[{
       flat[0].1.content,
       "Model y_G=y_(i+1) e^(-b e^(-c t))+x^n+x² done"
     );
+  }
+
+  #[test]
+  fn flattened_implied_products_keep_their_grouping() {
+    // `1/2k` would read as `(1/2) k`, and `x^2n` as `x^2 n`.
+    let two_k = r#"RowBox[{"2", "k"}]"#;
+    let bracketed =
+      r#"RowBox[{"3", RowBox[{"(", RowBox[{"k", "+", "1"}], ")"}]}]"#;
+    for (boxes, expected) in [
+      (format!(r#"FractionBox["a", {two_k}]"#), "a/(2k)"),
+      (format!(r#"FractionBox["a", {bracketed}]"#), "a/(3(k+1))"),
+      (
+        r#"FractionBox["a", RowBox[{"2", SqrtBox["b"]}]]"#.to_string(),
+        "a/(2√b)",
+      ),
+      (format!(r#"SuperscriptBox["x", {two_k}]"#), "x^(2k)"),
+      (format!(r#"SubscriptBox["x", {two_k}]"#), "x_(2k)"),
+      (
+        format!(r#"SubsuperscriptBox["x", "i", {two_k}]"#),
+        "x_i^(2k)",
+      ),
+      (format!("SqrtBox[{two_k}]"), "√(2k)"),
+      (
+        format!(
+          r#"UnderoverscriptBox["\[Sum]", RowBox[{{"j", "=", "1"}}], {two_k}]"#
+        ),
+        "∑_(j=1)^(2k) ",
+      ),
+      // A numerator needs no help: `2k/a` is the same quantity either way.
+      (format!(r#"FractionBox[{two_k}, "a"]"#), "2k/a"),
+      // Single tokens and function calls stay bare.
+      (r#"FractionBox["a", "12"]"#.to_string(), "a/12"),
+      (r#"SubscriptBox["x", "2k"]"#.to_string(), "x_2k"),
+      (
+        r#"FractionBox["a", RowBox[{"f", "(", "k", ")"}]]"#.to_string(),
+        "a/f(k)",
+      ),
+    ] {
+      assert_eq!(render_boxes_text(&boxes), expected, "{boxes}");
+    }
   }
 
   #[test]

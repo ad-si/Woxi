@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- Formulas in the text of a notebook keep the grouping of products written
+    without a sign: `1/(2k)` and `x^(2n)` instead of `1/2k` and `x^2n`.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
