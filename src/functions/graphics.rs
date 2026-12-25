@@ -46214,6 +46214,34 @@ fn grid_svg_styled_internal_reporting(
       // that parser; a frame goes all the way around what it frames, so
       // `Frame -> {False, All}` boxes every row — the lines between the
       // rows and the left and right edges — and `{All, False}` every column.
+      // `Frame -> {xspec, yspec, {block -> True, …}}` also outlines the
+      // listed blocks of cells; its first two parts rule the columns and
+      // rows like the two-part form.
+      let frame_parts;
+      let replacement = match replacement.as_ref() {
+        Expr::List(items)
+          if name == "Frame"
+            && items.len() == 3
+            && matches!(&items[2], Expr::List(_)) =>
+        {
+          if let Expr::List(rules) = &items[2] {
+            for rule in rules {
+              if let Expr::Rule {
+                pattern,
+                replacement: flag,
+              } = rule
+                && matches!(flag.as_ref(), Expr::Identifier(v) if v == "True")
+                && let Some(block) = grid_rule_block(pattern)
+              {
+                cell_frames.push((block, None));
+              }
+            }
+          }
+          frame_parts = Box::new(Expr::List(items[..2].to_vec().into()));
+          &frame_parts
+        }
+        _ => replacement,
+      };
       let key = match replacement.as_ref() {
         Expr::List(items) if name == "Frame" && items.len() == 2 => {
           let all = |e: &Expr| matches!(e, Expr::Identifier(v) if v == "All");
@@ -46233,23 +46261,6 @@ fn grid_svg_styled_internal_reporting(
           Expr::Identifier(val) if val == "True" => frame_outer = true,
           Expr::FunctionCall { name: fn_name, .. } if fn_name == "True" => {
             frame_outer = true;
-          }
-          Expr::List(items)
-            if items.len() >= 3 && matches!(&items[2], Expr::List(_)) =>
-          {
-            if let Expr::List(rules) = &items[2] {
-              for rule in rules {
-                if let Expr::Rule {
-                  pattern,
-                  replacement: flag,
-                } = rule
-                  && matches!(flag.as_ref(), Expr::Identifier(v) if v == "True")
-                  && let Some(block) = grid_rule_block(pattern)
-                {
-                  cell_frames.push((block, None));
-                }
-              }
-            }
           }
           expr => {
             // A color expression means Frame -> True with that color
