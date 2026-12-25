@@ -5291,7 +5291,11 @@ fn render_manipulate_widget<'a>(
       }
       // A slider given a width of its own (`ImageSize -> Tiny`) takes only
       // the room it needs on its line instead of an equal share of it.
-      let item_width = if fixed_slider_width(state, ctrl_idx).is_some() {
+      // So does a checkbox, setter bar or dropdown with text written right
+      // after it, which has to stay beside it.
+      let item_width = if fixed_slider_width(state, ctrl_idx).is_some()
+        || hugs_following_text(state, ctrl_idx)
+      {
         iced::Length::Shrink
       } else {
         Fill
@@ -5655,15 +5659,10 @@ fn render_manipulate_widget<'a>(
               segment_of[i] = (pos, line.len());
             }
           }
-          // In a grid the cells of a column line up, so every button takes
-          // the width of the widest text label.
-          let cell_width = bar_grid.is_some().then(|| {
-            let chars = value_labels
-              .iter()
-              .map(|l| l.chars().count())
-              .max()
-              .unwrap_or(1);
-            chars as f32 * 7.0 + 20.0
+          // In a grid or a vertical bar the cells of a column line up, so
+          // every button takes the width of the widest choice.
+          let cell_width = (bar_grid.is_some() || is_vertical).then(|| {
+            setter_cell_width(value_labels, value_label_svgs, choice_size)
           });
           // A `Background -> color` option paints the faces the way it
           // paints a `Button`'s (a selected segment keeps the accent so the
@@ -8505,6 +8504,55 @@ fn bar_grid_lines(
     .collect()
 }
 
+/// The width shared by the buttons of a setter bar whose choices line up in
+/// a column: that of the widest choice, a text label at `font_size` or a
+/// picture in its [`SETTER_ICON_SLOT`], plus the button's side padding.
+fn setter_cell_width(
+  value_labels: &[String],
+  value_label_svgs: &[Option<svg::Handle>],
+  font_size: f32,
+) -> f32 {
+  // ~7.3px per character at 12px, as for the label column.
+  let char_width = 7.3 * font_size / 12.0;
+  let widest = value_labels
+    .iter()
+    .enumerate()
+    .map(|(i, label)| {
+      if value_label_svgs.get(i).is_some_and(Option::is_some) {
+        SETTER_ICON_SLOT.0
+      } else {
+        label.chars().count() as f32 * char_width
+      }
+    })
+    .fold(char_width, f32::max);
+  widest + 20.0
+}
+
+/// Whether the control at `ctrl_idx` takes only the room it needs on its
+/// line because text follows it there (`Row[{Control[…], "caption"}]`): the
+/// FrontEnd sets the text right after the control. Sliders keep their
+/// stretching track, and a horizontal radio bar the width it wraps at.
+fn hugs_following_text(
+  state: &manipulate::ManipulateState,
+  ctrl_idx: usize,
+) -> bool {
+  let sized_by_content = matches!(
+    state.controls.get(ctrl_idx),
+    Some(manipulate::ControlState::Discrete {
+      slider: false,
+      radio,
+      vertical,
+      ..
+    }) if !*radio || *vertical
+  );
+  sized_by_content
+    && matches!(
+      state.controls.get(ctrl_idx + 1),
+      Some(manipulate::ControlState::Heading { .. })
+    )
+    && state.joins_previous_control(ctrl_idx + 1)
+}
+
 fn setter_button_style(
   theme: &Theme,
   status: button::Status,
@@ -10857,6 +10905,57 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
 
   /// A `"Vertical" -> {rows, columns}` grid fills its columns top to
   /// bottom, and a short last line keeps only the remaining choices.
+  /// Text written after a control in one `Row` sits right beside it, so the
+  /// control takes only the room it needs; one without such text, a slider
+  /// and a horizontal radio bar keep stretching along the line.
+  #[test]
+  fn controls_hug_the_text_written_after_them() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[{grid, side, mode, speed, dots, plain},
+        Row[{Control[{{grid, True, ""}, {True, False}}], "  draw grid"}],
+        Row[{Control[{{side, 1, ""}, {1 -> "left", 2 -> "right"}}], " side"}],
+        Row[{Control[{{mode, 2, ""}, {2, 4, 6}, ControlType -> PopupMenu}],
+          " teeth"}],
+        Row[{Control[{{speed, 1, ""}, 0, 5}], " rpm"}],
+        Row[{Control[{{dots, 1, ""}, {1, 2, 3}, ControlType -> RadioButtonBar}],
+          " dots"}],
+        {{plain, True}, {True, False}},
+        "separate line"]"#,
+    )
+    .expect("parse Manipulate expr");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("build Manipulate widget");
+    let hugs = |name: &str| {
+      let idx = state
+        .controls
+        .iter()
+        .position(|c| c.name() == name)
+        .unwrap_or_else(|| panic!("no control {name}"));
+      hugs_following_text(&state, idx)
+    };
+    assert!(hugs("grid"));
+    assert!(hugs("side"));
+    assert!(hugs("mode"));
+    assert!(!hugs("speed"));
+    assert!(!hugs("dots"));
+    assert!(!hugs("plain"));
+  }
+
+  /// The buttons lined up in a column share the width of the widest choice,
+  /// scaled with the label size; a picture counts at its drawn width however
+  /// long its source text is.
+  #[test]
+  fn setter_buttons_in_a_column_share_the_widest_width() {
+    let labels = ["on".to_string(), "a longer choice".to_string()];
+    let width = setter_cell_width(&labels, &[None, None], 12.0);
+    assert!((width - (15.0 * 7.3 + 20.0)).abs() < 1e-3);
+    let large = setter_cell_width(&labels, &[None, None], 24.0);
+    assert!((large - (15.0 * 14.6 + 20.0)).abs() < 1e-3);
+    let icon = || Some(svg::Handle::from_memory(b"<svg/>".to_vec()));
+    let icons = setter_cell_width(&labels, &[icon(), icon()], 12.0);
+    assert!((icons - (SETTER_ICON_SLOT.0 + 20.0)).abs() < 1e-3);
+  }
+
   #[test]
   fn vertical_setter_bar_grid_fills_columns() {
     assert_eq!(
