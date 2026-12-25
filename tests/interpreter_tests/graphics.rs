@@ -33678,6 +33678,71 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Where a filled `ColorFunction` curve crosses the level, the curve
+    /// and its fill keep the color of the sample before the crossing; the
+    /// color function used to be called at the crossing itself, which put
+    /// a color between the samples' (here green) into the fill.
+    #[test]
+    fn color_function_filling_crossing_keeps_the_previous_color() {
+      const PLOT: &str = "ListLinePlot[{{0, -1}, {2, 1}, {4, 2}}, \
+         ColorFunction -> (If[# < 1/8, Red, If[# < 3/8, Green, Blue]] &), \
+         Filling -> Axis]";
+      let line = "Line[{{0., -1.}, {1., 0.}, {2., 1.}, {4., 2.}}, \
+         VertexColors -> {RGBColor[1., 0., 0.], RGBColor[1., 0., 0.], \
+         RGBColor[0., 0., 1.], RGBColor[0., 0., 1.]}]";
+      // The plot on its own, layered by `Show`, and as rendered.
+      assert_eq!(
+        interpret(&format!("Cases[{PLOT}, _Line, Infinity]")).unwrap(),
+        format!("{{{line}}}")
+      );
+      let show = format!("Show[Graphics[Point[{{0, 0}}]], {PLOT}]");
+      assert_eq!(
+        interpret(&format!("Cases[{show}, _Line, Infinity]")).unwrap(),
+        format!("{{{line}}}")
+      );
+      assert_eq!(
+        interpret(&format!(
+          "Cases[{show}, Polygon[p_ /; Length[p] == 3, _ -> c_] :> \
+           {{p, c}}, Infinity]"
+        ))
+        .unwrap(),
+        "{{{{0., 0.}, {0., -1.}, {1., 0.}}, {RGBColor[1., 0., 0.], \
+         RGBColor[1., 0., 0.], RGBColor[1., 0., 0.]}}, \
+         {{{1., 0.}, {2., 0.}, {2., 1.}}, {RGBColor[1., 0., 0.], \
+         RGBColor[0., 0., 1.], RGBColor[0., 0., 1.]}}}"
+      );
+      let svg = export_svg(PLOT);
+      let stops = "<stop offset=\"0.000000\" stop-color=\"#FF0000\"/>\
+         <stop offset=\"0.250000\" stop-color=\"#FF0000\"/>\
+         <stop offset=\"0.500000\" stop-color=\"#0000FF\"/>\
+         <stop offset=\"1.000000\" stop-color=\"#0000FF\"/>";
+      assert_eq!(svg.matches(stops).count(), 2, "fill and curve");
+    }
+
+    /// Without a filling the curve has no vertex but its samples, and on a
+    /// log axis the crossing lies on the straight line drawn between them.
+    #[test]
+    fn color_function_level_crossing_vertices() {
+      let xs = |plot: &str| {
+        interpret(&format!(
+          "Cases[{plot}, Line[p_, VertexColors -> c_] :> \
+           {{p[[All, 1]], Length[c]}}, Infinity]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(
+        xs("ListLinePlot[{{0, -1}, {2, 1}}, ColorFunction -> Hue]"),
+        "{{{0., 2.}, 2}}"
+      );
+      assert_eq!(
+        xs(
+          "ListLogPlot[{{0, 1}, {2, 100}}, Joined -> True, \
+            ColorFunction -> Hue, Filling -> 10]"
+        ),
+        "{{{0., 1., 2.}, 3}}"
+      );
+    }
+
     /// The corners of a fill piece run counterclockwise: down to the level
     /// and back up above it (`{p0, b0, b1, p1}`), from the level down to
     /// the curve and back below it (`{b0, p0, p1, b1}`).
@@ -33801,8 +33866,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
-    /// Each piece of the colored fill is drawn as one gradient, not as
-    /// flat facets, and none at the default filling opacity.
+    /// Each piece of the colored fill whose ends differ in color is drawn
+    /// as one gradient, not as flat facets, and none at the default filling opacity.
     #[test]
     fn show_color_function_filling_is_drawn_as_gradients() {
       let svg = export_svg(
@@ -33812,8 +33877,14 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
       let polygons: Vec<&str> =
         svg.lines().filter(|l| l.contains("<polygon")).collect();
-      assert_eq!(polygons.len(), 6, "{polygons:?}");
+      assert_eq!(polygons.len(), 4, "{polygons:?}");
       assert!(polygons.iter().all(|l| l.contains("fill=\"url(#")));
+      // The two pieces leading up to a crossing are of one color.
+      let flat = svg
+        .lines()
+        .filter(|l| l.starts_with("<path") && l.contains("fill=\"rgb("))
+        .count();
+      assert_eq!(flat, 2);
       assert!(!svg.contains("fill-opacity=\"0.2\""));
     }
 

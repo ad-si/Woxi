@@ -4260,6 +4260,23 @@ fn series_fills(
     .collect()
 }
 
+/// The constant levels series `idx` is filled to, in a plot of range
+/// `y_range`. Fills stop at the plot range, not in its padding.
+fn series_fill_levels(
+  opts: &PlotOptions,
+  idx: usize,
+  y_range: (f64, f64),
+) -> Vec<f64> {
+  let (y_min, y_max) = opts.curve_clip_y.unwrap_or(y_range);
+  series_fills(opts, idx)
+    .into_iter()
+    .filter_map(|(target, _)| match target {
+      FillTarget::Level(level) => level.reference_y(y_min, y_max),
+      FillTarget::Series(_) => None,
+    })
+    .collect()
+}
+
 /// Linearly interpolate a polyline (in data order) at `x`. Returns `None`
 /// when `x` lies outside every segment's x-span, so filling between series
 /// with different x-domains stops at the overlap.
@@ -8271,6 +8288,8 @@ fn generate_svg_with_options(
                 continue;
               }
               let (r, g, b) = series_color(&opts.plot_style, series_idx);
+              let fill_levels =
+                series_fill_levels(opts, series_idx, (y_min, y_max));
               for (target, fill_style) in series_fills(opts, series_idx) {
               let paint = fill_paint(fill_style, (r, g, b));
               match target {
@@ -8297,10 +8316,15 @@ fn generate_svg_with_options(
                       let tinted =
                         curve_color_function(opts, series_idx, color_scale_ranges)
                           .filter(|_| fill_style.is_none());
+                      let vertices = with_level_crossings(
+                        segment,
+                        if tinted.is_some() { &fill_levels } else { &[] },
+                        (opts.log_x, opts.log_y),
+                      );
                       let pieces: Vec<(plotters::style::RGBAColor, Vec<(f64, f64)>)> =
                         match tinted {
                           Some((cf, cf_scaling, cf_ranges)) if let Some(stops) = color_function_gradient_stops(
-                            segment,
+                            &vertices,
                             cf,
                             cf_scaling,
                             cf_ranges,
@@ -8310,7 +8334,10 @@ fn generate_svg_with_options(
                               color_function_gradient_sentinel(cf_gradients.len());
                             cf_gradients.push(ColorFunctionGradient { sentinel, stops });
                             let (sr, sg, sb) = sentinel;
-                            vec![(RGBColor(sr, sg, sb).mix(1.0), segment.clone())]
+                            vec![(
+                              RGBColor(sr, sg, sb).mix(1.0),
+                              vertices.iter().map(|&(p, _)| p).collect(),
+                            )]
                           }
                           Some((cf, cf_scaling, cf_ranges)) => {
                             let runs = color_function_runs(
@@ -8671,9 +8698,16 @@ fn generate_svg_with_options(
                     }
                   }
                 } else if let Some((cf, cf_scaling, cf_ranges)) = color_function {
+                  let fill_levels =
+                    series_fill_levels(opts, series_idx, (y_min, y_max));
                   for segment in segments {
-                    if let Some(stops) = color_function_gradient_stops(
+                    let vertices = with_level_crossings(
                       segment,
+                      &fill_levels,
+                      (opts.log_x, opts.log_y),
+                    );
+                    if let Some(stops) = color_function_gradient_stops(
+                      &vertices,
                       cf,
                       cf_scaling,
                       cf_ranges,
@@ -8685,7 +8719,7 @@ fn generate_svg_with_options(
                       let (sr, sg, sb) = sentinel;
                       chart
                         .draw_series(LineSeries::new(
-                          segment.iter().copied(),
+                          vertices.iter().map(|&(p, _)| p),
                           RGBColor(sr, sg, sb).stroke_width(stroke_w),
                         ))
                         .map_err(|e| {
@@ -10614,29 +10648,74 @@ struct ColorFunctionGradient {
   stops: Vec<(f64, (u8, u8, u8))>,
 }
 
+/// A vertex of a filled `ColorFunction` curve: where it lies, and the point
+/// whose color it takes.
+pub(crate) type ColoredVertex = ((f64, f64), (f64, f64));
+
+/// The vertices of a `ColorFunction` curve filled to the constant `levels`:
+/// its samples, plus one where a step crosses a level. As in Wolfram, the
+/// color function is not called at such a crossing; both the curve and its
+/// fill carry the color of the sample before it up to the level and only
+/// blend towards the next sample beyond it. On a log axis the curve is
+/// straight in log space, which is where the crossing is placed.
+pub(crate) fn with_level_crossings(
+  segment: &[(f64, f64)],
+  levels: &[f64],
+  (log_x, log_y): (bool, bool),
+) -> Vec<ColoredVertex> {
+  let to_axis = |v: f64, log: bool| if log { v.ln() } else { v };
+  let mut out: Vec<ColoredVertex> = Vec::with_capacity(segment.len());
+  out.extend(segment.first().map(|&p| (p, p)));
+  for step in segment.windows(2) {
+    let (a, b) = (step[0], step[1]);
+    let mut crossings: Vec<(f64, f64)> = levels
+      .iter()
+      .filter(|&&level| (a.1 - level) * (b.1 - level) < 0.0)
+      .map(|&level| {
+        let (ya, yb) = (to_axis(a.1, log_y), to_axis(b.1, log_y));
+        ((to_axis(level, log_y) - ya) / (yb - ya), level)
+      })
+      .filter(|(t, _)| t.is_finite())
+      .collect();
+    crossings.sort_by(|p, q| p.0.total_cmp(&q.0));
+    crossings.dedup();
+    out.extend(crossings.into_iter().map(|(t, level)| {
+      let x = if log_x {
+        (a.0.ln() + t * (b.0.ln() - a.0.ln())).exp()
+      } else {
+        a.0 + t * (b.0 - a.0)
+      };
+      ((x, level), a)
+    }));
+    out.push((b, b));
+  }
+  out
+}
+
 /// The gradient stops of a `ColorFunction` segment, colored at its
 /// vertices. `None` unless x strictly increases along the segment (a
 /// function plot), where a horizontal gradient is exact.
 fn color_function_gradient_stops(
-  segment: &[(f64, f64)],
+  segment: &[ColoredVertex],
   cf: &Expr,
   scaling: (bool, bool),
   ranges: (f64, f64, f64, f64),
   log_x: bool,
 ) -> Option<Vec<(f64, (u8, u8, u8))>> {
-  if segment.len() < 2 || segment.windows(2).any(|w| w[1].0 <= w[0].0) {
+  if segment.len() < 2 || segment.windows(2).any(|w| w[1].0.0 <= w[0].0.0) {
     return None;
   }
   let t = |x: f64| if log_x { x.log10() } else { x };
-  let (t0, t1) = (t(segment[0].0), t(segment[segment.len() - 1].0));
+  let (t0, t1) = (t(segment[0].0.0), t(segment[segment.len() - 1].0.0));
   if t1.partial_cmp(&t0) != Some(std::cmp::Ordering::Greater) {
     return None;
   }
   Some(
     segment
       .iter()
-      .map(|&p| {
-        let c = color_function_rgb(cf, scaling, p, ranges).unwrap_or((0, 0, 0));
+      .map(|&(p, colored_at)| {
+        let c = color_function_rgb(cf, scaling, colored_at, ranges)
+          .unwrap_or((0, 0, 0));
         ((t(p.0) - t0) / (t1 - t0), c)
       })
       .collect(),

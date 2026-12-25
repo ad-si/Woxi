@@ -928,10 +928,23 @@ pub fn graphics_symbolic_form(expr: &Expr) -> Option<Expr> {
           // is a `Line[pts, VertexColors -> {…}]`.
           let line = |pts: &[(f64, f64)]| match &s.color_function {
             Some(cf) => {
-              let colors: Option<Vec<Expr>> = pts
+              let finite: Vec<(f64, f64)> = pts
                 .iter()
+                .copied()
                 .filter(|(x, y)| x.is_finite() && y.is_finite())
-                .map(|&p| {
+                .collect();
+              // One more vertex where it crosses a level it is filled to.
+              let (vertices, colored_at): (Vec<_>, Vec<_>) =
+                crate::functions::plot::with_level_crossings(
+                  &finite,
+                  &s.fill_levels(clip_y),
+                  (false, false),
+                )
+                .into_iter()
+                .unzip();
+              let colors: Option<Vec<Expr>> = colored_at
+                .into_iter()
+                .map(|p| {
                   crate::functions::plot::color_function_color(
                     &cf.function,
                     cf.scaling,
@@ -952,7 +965,7 @@ pub fn graphics_symbolic_form(expr: &Expr) -> Option<Expr> {
                 Some(colors) => call(
                   "Line",
                   vec![
-                    to_list(pts),
+                    to_list(&vertices),
                     Expr::Rule {
                       pattern: Box::new(Expr::Identifier(
                         "VertexColors".to_string(),

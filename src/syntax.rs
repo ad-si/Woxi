@@ -396,6 +396,16 @@ impl PlotSeriesData {
       .chain(self.extra_fills.iter().copied())
       .collect()
   }
+
+  /// The constant levels the series is filled to, in a plot whose own
+  /// y range is `y_range`.
+  pub fn fill_levels(&self, y_range: (f64, f64)) -> Vec<f64> {
+    self
+      .fills()
+      .iter()
+      .filter_map(|f| f.filling.reference_y(y_range.0, y_range.1))
+      .collect()
+  }
 }
 
 /// Convert a Wolfram named character name (e.g. "Pi", "Alpha", "Sum") to its
