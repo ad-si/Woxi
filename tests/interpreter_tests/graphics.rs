@@ -10772,6 +10772,42 @@ mod graphics {
         );
       }
 
+      // A layered plot keeps its `AspectRatio -> Full` even without a
+      // frame to fill, so a later `Show[g, ImageSize -> {w, h}]` (also with
+      // an empty list of further graphics) still stretches it over that
+      // frame; with no frame it keeps the plot's own shape.
+      #[test]
+      fn later_show_with_image_size_stretches_a_full_aspect_layer() {
+        let layered = "Show[Plot[x, {x, 0, 1}], \
+                       Graphics[Line[{{0, 0}, {1, 1}}]], \
+                       AspectRatio -> Full, \
+                       ImagePadding -> {{50, 10}, {40, 10}}]";
+        assert_eq!(
+          interpret(&format!("Options[{layered}, AspectRatio]")).unwrap(),
+          "{AspectRatio -> Full}"
+        );
+        for shown in [
+          format!("Show[{layered}, ImageSize -> {{310, 400}}]"),
+          format!("Show[{layered}, {{}}, ImageSize -> {{310, 400}}]"),
+        ] {
+          let svg = export_svg(&shown);
+          assert!(
+            svg.contains(
+              "<rect x=\"0\" y=\"0\" width=\"250.00\" height=\"350.00\""
+            ),
+            "{shown}: expected a 250x350 plot area: {svg}"
+          );
+        }
+        // Without a frame the drawing keeps the plot's 1/GoldenRatio shape.
+        let svg = export_svg(layered);
+        assert!(
+          svg.contains(
+            "<rect x=\"0\" y=\"0\" width=\"300.00\" height=\"185.41\""
+          ),
+          "expected a 300x185.41 plot area: {svg}"
+        );
+      }
+
       // Each axis entry may independently be a single amount or a
       // `{low, high}` pair: `{None, {Scaled[1], Scaled[1]}}` leaves x
       // unpadded and pads y to `{-1, 2}`.
