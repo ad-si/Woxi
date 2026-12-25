@@ -25180,10 +25180,9 @@ fn two_point_brent_minimum(
   let m = a + CGOLD * (b - a);
   let fm = f(m);
   let (mut ax, bx, mut cx);
-  let fbx;
-  if fm < fa && fm < fb {
+  let fbx = if fm < fa && fm < fb {
     (ax, bx, cx) = (a, m, b);
-    fbx = fm;
+    fm
   } else {
     // Downhill from the higher start toward (and past) the lower one.
     let (mut p, mut fp, mut q, mut fq) = if fb <= fa {
@@ -25219,8 +25218,8 @@ fn two_point_brent_minimum(
       }
     }
     (ax, bx, cx) = (p, q, r);
-    fbx = fq;
-  }
+    fq
+  };
   if !fbx.is_finite() {
     return None;
   }
