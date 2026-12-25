@@ -2192,22 +2192,27 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     integrate_by_substitution(&integrand, &var_name, Stage::Whole)
   };
+  // A rational cofactor of a transcendental factor (`(1 - x)/(1 + x)` in
+  // `∫ (1 - x) Log[x]/(1 + x) dx`) is split into partial fractions first:
+  // each piece (`-Log[x]`, `2 Log[x]/(1 + x)`) has a known primitive,
+  // where the search over the product as a whole finds none, slowly.
   let integral =
-    whole
-      .or_else(|| integrate(&integrand, &var_name))
-      .or_else(|| {
-        let expanded = crate::evaluator::evaluate_function_call_ast(
-          "Expand",
-          std::slice::from_ref(&args[0]),
-        )
-        .ok()?;
-        if crate::syntax::expr_to_string(&expanded)
-          == crate::syntax::expr_to_string(&args[0])
-        {
-          return None;
-        }
-        integrate(&expanded, &var_name)
-      });
+    whole.or_else(|| try_integrate_rational_cofactor(&integrand, &var_name));
+  let integral = integral
+    .or_else(|| integrate(&integrand, &var_name))
+    .or_else(|| {
+      let expanded = crate::evaluator::evaluate_function_call_ast(
+        "Expand",
+        std::slice::from_ref(&args[0]),
+      )
+      .ok()?;
+      if crate::syntax::expr_to_string(&expanded)
+        == crate::syntax::expr_to_string(&args[0])
+      {
+        return None;
+      }
+      integrate(&expanded, &var_name)
+    });
   // Last resorts that re-enter `Integrate` on a rewritten integrand, so
   // their result is already in its final, evaluated form.
   if integral.is_none()
@@ -15735,6 +15740,85 @@ fn try_integrate_by_apart(expr: &Expr, var: &str) -> Option<Expr> {
   }
   let primitive = eval("Integrate", vec![apart, id_expr(var)])?;
   (!expr_mentions_head(&primitive, "Integrate")).then_some(primitive)
+}
+
+/// ∫ r(x) f(x) dx for a rational function `r` with a denominator in `x`
+/// times logarithmic factors `f`: when `Apart` splits `r` into
+/// several terms, the product is distributed over them and integrated
+/// term by term. `None` unless every term has a primitive.
+fn try_integrate_rational_cofactor(expr: &Expr, var: &str) -> Option<Expr> {
+  let Expr::FunctionCall {
+    name,
+    args: factors,
+  } = expr
+  else {
+    return None;
+  };
+  if name != "Times" {
+    return None;
+  }
+  let is_rational = |e: &Expr| {
+    let mut rational = true;
+    let mut stack = vec![e];
+    while let Some(e) = stack.pop() {
+      match e {
+        Expr::FunctionCall { name, args }
+          if name == "Plus" || name == "Times" =>
+        {
+          stack.extend(args.iter());
+        }
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          right,
+        } if matches!(right.as_ref(), Expr::Integer(_)) => stack.push(left),
+        _ if is_constant_wrt(e, var) => {}
+        Expr::Identifier(n) if n == var => {}
+        _ => rational = false,
+      }
+    }
+    rational
+  };
+  let (rational, rest): (Vec<&Expr>, Vec<&Expr>) =
+    factors.iter().partition(|f| is_rational(f));
+  // Only a rational factor with a denominator in `x` is worth splitting.
+  let has_denominator = rational.iter().any(|f| {
+    matches!(f, Expr::BinaryOp { op: BinaryOperator::Power, left, right }
+      if !is_constant_wrt(left, var)
+        && matches!(right.as_ref(), Expr::Integer(n) if *n < 0))
+  });
+  // Logarithmic cofactors only: their pieces over linear and quadratic
+  // denominators have polylogarithmic primitives, while the other
+  // transcendental factors (`E^x`, `Sin[x]`) are integrated against the
+  // rational function as a whole.
+  if rest.is_empty()
+    || !has_denominator
+    || !rest.iter().all(|f| expr_mentions_head(f, "Log"))
+  {
+    return None;
+  }
+  let eval = |name: &str, args: Vec<Expr>| {
+    crate::evaluator::evaluate_function_call_ast(name, &args).ok()
+  };
+  let rational = times(rational.into_iter().cloned().collect());
+  let apart = eval("Apart", vec![rational, id_expr(var)])?;
+  let Expr::FunctionCall { name, args: terms } = &apart else {
+    return None;
+  };
+  if name != "Plus" {
+    return None;
+  }
+  let rest = times(rest.into_iter().cloned().collect());
+  let mut primitives = Vec::with_capacity(terms.len());
+  for term in terms {
+    let piece = eval("Times", vec![term.clone(), rest.clone()])?;
+    let primitive = eval("Integrate", vec![piece, id_expr(var)])?;
+    if expr_mentions_head(&primitive, "Integrate") {
+      return None;
+    }
+    primitives.push(primitive);
+  }
+  eval("Plus", primitives)
 }
 
 /// ∫ f dx for a trigonometric integrand with multiple angles
