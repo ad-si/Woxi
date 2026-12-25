@@ -3107,4 +3107,41 @@ mod text_face_under_form_wrapper {
       }
     }
   }
+
+  /// Regression: a `Row` cell whose items set their own font size
+  /// (`Row[{Style["x ", 36], Style[6, 36]}]`), in a `Grid` or in a `Column`
+  /// with `Dividers` (laid out as one), was measured as one line of text at
+  /// the grid's 14 pt: its row was too short and its column too narrow for
+  /// the large glyphs, which spilled over the neighboring cells.
+  #[test]
+  fn row_cell_with_sized_items_is_measured_at_their_size() {
+    clear_state();
+    let export_svg = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    fn dims(svg: &str) -> (f64, f64) {
+      let attr = |name: &str| -> f64 {
+        let at = svg.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+        svg[at..at + svg[at..].find('"').unwrap()].parse().unwrap()
+      };
+      (attr("width"), attr("height"))
+    }
+    let row = "Row[{Style[\"x \", 36], Style[6, 36]}]";
+    let (alone_w, alone_h) = dims(&export_svg(row));
+    for size in ["36", "48"] {
+      let sized = row.replace("36", size);
+      for layout in [
+        format!("Grid[{{{{{sized}}}}}]"),
+        format!("Column[{{1, {sized}}}, Dividers -> {{None, -1 -> True}}]"),
+      ] {
+        let svg = export_svg(&layout);
+        let (w, h) = dims(&svg);
+        let scale = size.parse::<f64>().unwrap() / 36.0;
+        assert!(w >= alone_w * scale * 0.9, "{layout}: {w} wide: {svg}");
+        assert!(h >= alone_h * scale * 0.9, "{layout}: {h} tall: {svg}");
+        // The pieces keep their own size, not the grid's line of text.
+        assert!(svg.contains(&format!("font-size=\"{size}\"")), "{svg}");
+      }
+    }
+  }
 }
