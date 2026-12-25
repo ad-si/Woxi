@@ -49190,6 +49190,57 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    // `Mouseover[shape, over]` inside a picture draws `shape` only, in a
+    // group whose id names the whole `Mouseover`, so a live widget can draw
+    // the picture again with `over` in its place while the pointer is over
+    // the group; `show_mouseover_hover` makes that replacement.
+    #[test]
+    fn a_mouseover_shape_is_grouped_under_its_hover_id() {
+      use woxi::functions::graphics::{
+        MOUSEOVER_HIT_ID_PREFIX, mouseover_hit_id, show_mouseover_hover,
+      };
+      let code = "Graphics[{Rectangle[], \
+         Mouseover[Point[{2, 2}], Text[\"two\", {0, 3}]], \
+         Inset[Mouseover[Graphics[Disk[]], \"inset over\"], {3, 0}]}]";
+      let svg = export_svg(code);
+      let ids: Vec<&str> = svg
+        .split("id=\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap())
+        .filter(|id| id.starts_with(MOUSEOVER_HIT_ID_PREFIX))
+        .collect();
+      assert_eq!(ids.len(), 2, "{svg}");
+      assert!(!svg.contains(">two<"), "the hover is not drawn: {svg}");
+      assert_eq!(svg.matches("<g").count(), svg.matches("</g>").count());
+
+      let graphics = woxi::interpret_to_expr(code).unwrap();
+      let woxi::syntax::Expr::FunctionCall { args, .. } = &graphics else {
+        panic!("{graphics:?}");
+      };
+      let woxi::syntax::Expr::List(items) = &args[0] else {
+        panic!("{graphics:?}");
+      };
+      assert_eq!(ids[0], mouseover_hit_id(&items[1]));
+      let shown = show_mouseover_hover(&graphics, ids[0]).expect("found");
+      assert_eq!(
+        woxi::syntax::expr_to_input_form(&shown),
+        "Graphics[{Rectangle[{0, 0}], Text[\"two\", {0, 3}], \
+         Inset[Mouseover[Graphics[Disk[{0, 0}]], \"inset over\"], {3, 0}]}]"
+      );
+      let shown = show_mouseover_hover(&graphics, ids[1]).expect("found");
+      assert!(
+        woxi::syntax::expr_to_input_form(&shown)
+          .contains("Inset[\"inset over\", {3, 0}]"),
+        "{shown:?}"
+      );
+      assert!(show_mouseover_hover(&graphics, "woxi-mo-00").is_none());
+
+      // A one-argument `Mouseover` has nothing to show on hover.
+      let svg = export_svg("Graphics[Mouseover[Disk[]]]");
+      assert!(svg.contains("<ellipse"), "{svg}");
+      assert!(!svg.contains(MOUSEOVER_HIT_ID_PREFIX), "{svg}");
+    }
+
     // `Plot[{Tooltip[f, label], g}, …]` marks hover areas along the
     // tooltipped curve only, each a short stretch of its line carrying the
     // label; a whole-list `Tooltip[{f, g}, label]` labels both curves, a
