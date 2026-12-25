@@ -2192,22 +2192,22 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     integrate_by_substitution(&integrand, &var_name, Stage::Whole)
   };
-  let integral =
-    whole
-      .or_else(|| integrate(&integrand, &var_name))
-      .or_else(|| {
-        let expanded = crate::evaluator::evaluate_function_call_ast(
-          "Expand",
-          std::slice::from_ref(&args[0]),
-        )
-        .ok()?;
-        if crate::syntax::expr_to_string(&expanded)
-          == crate::syntax::expr_to_string(&args[0])
-        {
-          return None;
-        }
-        integrate(&expanded, &var_name)
-      });
+  let integral = integrate_laurent_product(&integrand, &var_name)
+    .or(whole)
+    .or_else(|| integrate(&integrand, &var_name))
+    .or_else(|| {
+      let expanded = crate::evaluator::evaluate_function_call_ast(
+        "Expand",
+        std::slice::from_ref(&args[0]),
+      )
+      .ok()?;
+      if crate::syntax::expr_to_string(&expanded)
+        == crate::syntax::expr_to_string(&args[0])
+      {
+        return None;
+      }
+      integrate(&expanded, &var_name)
+    });
   // Last resorts that re-enter `Integrate` on a rewritten integrand, so
   // their result is already in its final, evaluated form.
   if integral.is_none()
@@ -14068,6 +14068,107 @@ pub(crate) fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
         .then(|| total_derivative(expr, var))
         .flatten()
     })
+}
+
+/// A product, not itself a polynomial in `var`, that expands to a Laurent
+/// polynomial (constant multiples of integer powers of `var`) integrates
+/// term by term: `x (1 + x^(-2))` is `x + 1/x`, so its primitive is
+/// `x^2/2 + Log[x]` (a substitution `u = x^2` would leave `Log[x^2]/2`),
+/// and `x^3 (1 + x^(-2))` gives `x^2/2 + x^4/4`.
+fn integrate_laurent_product(expr: &Expr, var: &str) -> Option<Expr> {
+  use crate::functions::polynomial_ast::is_polynomial;
+  let is_product = match expr {
+    Expr::FunctionCall { name, .. } => name == "Times" || name == "Power",
+    Expr::BinaryOp { op, .. } => {
+      matches!(op, BinaryOperator::Times | BinaryOperator::Power)
+    }
+    _ => false,
+  };
+  if !is_product || is_constant_wrt(expr, var) || is_polynomial(expr, var) {
+    return None;
+  }
+  // Some factor is a sum with a negative power of `var`; a polynomial over
+  // a monomial keeps its constant outside: `(-5/x + 5*x - Log[x])/4`.
+  let factors: Vec<Expr> = match expr {
+    Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+    Expr::BinaryOp { left, right, .. } => {
+      vec![left.as_ref().clone(), right.as_ref().clone()]
+    }
+    other => vec![other.clone()],
+  };
+  let base = |f: &Expr| match f {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      args[0].clone()
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      ..
+    } => left.as_ref().clone(),
+    other => other.clone(),
+  };
+  let laurent_sum = |b: &Expr| {
+    matches!(b, Expr::FunctionCall { name, .. } if name == "Plus")
+      && !is_polynomial(b, var)
+  };
+  if !factors.iter().any(|f| laurent_sum(&base(f))) {
+    return None;
+  }
+  let expanded =
+    crate::evaluator::evaluate_expr_to_expr(&call1("Expand", expr.clone()))
+      .ok()?;
+  let Expr::FunctionCall { name, args } = &expanded else {
+    return None;
+  };
+  if name != "Plus" {
+    return None;
+  }
+  // The integer exponent of `var` in a monomial term, `None` otherwise.
+  fn exponent(term: &Expr, var: &str) -> Option<i128> {
+    match term {
+      Expr::Identifier(v) if v == var => Some(1),
+      Expr::FunctionCall { name, args }
+        if name == "Power"
+          && args.len() == 2
+          && matches!(&args[0], Expr::Identifier(v) if v == var) =>
+      {
+        match &args[1] {
+          Expr::Integer(k) => Some(*k),
+          _ => None,
+        }
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } if matches!(left.as_ref(), Expr::Identifier(v) if v == var) => {
+        match right.as_ref() {
+          Expr::Integer(k) => Some(*k),
+          _ => None,
+        }
+      }
+      Expr::FunctionCall { name, args } if name == "Times" => {
+        let mut found = None;
+        for factor in args {
+          if is_constant_wrt(factor, var) {
+            continue;
+          }
+          if found.is_some() {
+            return None;
+          }
+          found = Some(exponent(factor, var)?);
+        }
+        found
+      }
+      _ if is_constant_wrt(term, var) => Some(0),
+      _ => None,
+    }
+  }
+  for term in args {
+    exponent(term, var)?;
+  }
+  let primitive = integrate_ast(&[expanded, id_expr(var)]).ok()?;
+  (!expr_contains_head(&primitive, "Integrate")).then_some(primitive)
 }
 
 /// ∫ E^(a x^2 + b x + c) dx for coefficients free of `x`, by completing the

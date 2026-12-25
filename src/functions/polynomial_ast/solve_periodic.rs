@@ -1360,7 +1360,7 @@ pub(super) fn solve_bounded_product(args: &[Expr]) -> Option<Expr> {
 }
 
 /// Whether `var` stands in an exponent somewhere in `e`.
-fn has_exponential(e: &Expr, var: &str) -> bool {
+pub(crate) fn has_exponential(e: &Expr, var: &str) -> bool {
   match e {
     Expr::BinaryOp {
       op: BinaryOperator::Power,
