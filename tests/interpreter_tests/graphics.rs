@@ -103498,7 +103498,7 @@ fn greek_letters_in_typeset_plot_label_are_italic_only_when_alone() {
   let italic = "font-style=\"italic\" xml:space=\"preserve\">";
   let svg = export_svg(&format!("Graphics[Circle[], PlotLabel -> {label}]"));
   assert!(svg.contains(&format!("{italic}\u{3B3}</text>")), "{svg}");
-  assert!(svg.contains(" m\u{3B2}</text>"), "{svg}");
+  assert!(svg.contains(">m\u{3B2}</text>"), "{svg}");
   let svg =
     export_svg(&format!("Graphics[Circle[], PlotLabel -> Text[{label}]]"));
   assert!(!svg.contains(&format!("{italic}\u{3B3}</text>")), "{svg}");
