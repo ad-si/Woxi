@@ -9305,6 +9305,33 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       }
     }
   }
+  // A power of a named constant, or of a product, against a sum or
+  // a power of a sum orders as in Sort: `(1 - E^(-1))^(-1)*E^(-x)`,
+  // `1/(Sqrt[2*Pi]*(f[1] - f[2]))`.
+  {
+    let constant_power = |e: &Expr| {
+      let (base, exponent) = extract_base_exponent_ref(e);
+      !matches!(exponent.as_ref(), Expr::Integer(1))
+        && match base.as_ref() {
+          Expr::Constant(_) => true,
+          Expr::FunctionCall { name, .. } => name == "Times",
+          Expr::BinaryOp { op, .. } => *op == BinaryOperator::Times,
+          _ => false,
+        }
+    };
+    let sum_power = |e: &Expr| {
+      plus_call_args(extract_base_exponent_ref(e).0.as_ref()).is_some()
+    };
+    if (constant_power(a) && sum_power(b))
+      || (constant_power(b) && sum_power(a))
+    {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+  }
   // A power of a named constant compares with a polynomial in that
   // constant by the same coefficient-vector rule as a plain symbol.
   for (factor, sum, reverse) in [(a, b, false), (b, a, true)] {

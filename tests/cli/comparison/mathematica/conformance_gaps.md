@@ -16147,3 +16147,82 @@ write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
   integrates numerically and differs in the last digits.
 - `HistogramList` picks other automatic bins for some small lists
   (`{1, 2, 2, 3, 5}` gives width 2 in wolframscript, `{1, 2, 3}` width 1).
+
+## Probabilities and derived distributions
+
+- Equivalent forms that differ:
+  `Probability[x + y < 1, …]` over exponentials with rates `a` and `b`;
+  `x < y` over geometric variables with symbolic parameters; `x <= 3` and
+  `1 <= x <= 3` over geometric, binomial and negative binomial variables;
+  tails of binomial variables with a symbolic number of trials; `x > a` over
+  Poisson, Weibull, Gamma, Beta, Laplace, logistic and Cauchy variables;
+  `a < x < b` over `UniformDistribution[]`.
+- `Probability[x > a, x \[Distributed] LogNormalDistribution[0, 1]]` is `0`
+  for `a <= 0` in wolframscript, where the probability is 1.
+- Still unevaluated: `Probability[Mod[x, 2] == 0, …]` over
+  `PoissonDistribution[m]`; `PDF` and `CDF` of
+  `TransformedDistribution[Exp[x], …]` and other transformations that are no
+  powers; `StationaryDistribution` of a `DiscreteMarkovProcess`;
+  `Mean[TruncatedDistribution[{a, b}, UniformDistribution[{0, 1}]]]`.
+- Moments of truncated and censored normal distributions, and
+  `Kurtosis[BetaDistribution[a, b]]`, are not brought to wolframscript's form.
+
+## Integrals over regions, arc length and curvature
+
+- `Integrate[f, p \[Element] reg]` works for the basic solids, polygons in
+  the plane, lines, points, `ImplicitRegion` with polynomial inequalities and
+  `ParametricRegion` with constant ranges. Unions and other Boolean regions,
+  cylinders and cones about a slanted axis, and ellipsoid surfaces stay
+  unevaluated. `x \[Element] Line[{{0}, {1}}]` gives a list in wolframscript.
+- `NIntegrate` over a region evaluates the exact integral and differs in the
+  last digits.
+- `RegionMember[reg, {x, y}]` with symbolic coordinates: unevaluated for
+  regions with symbolic parameters, `Line`, `Cylinder`, `HalfPlane` and
+  `InfiniteLine`; a partly numeric point is not simplified further
+  (`RegionMember[Disk[], {x, 2}]` is `False` in wolframscript). The operator
+  form `RegionMember[reg]` stays unevaluated.
+- `ArcCurvature` of curves with exponentials and of the astroid
+  (`Sqrt[Csc[t]^2 + Sec[t]^2]/3`) has another form, and
+  `FrenetSerretSystem` is not simplified the same way.
+- `ArcLength[{t, t^2}, {t, 0, 1}]` and other lengths are not written over one
+  denominator.
+- Definite integrals in another form: `1/(1 + E^t)^2`,
+  `Sin[x] Sin[2 x] Sin[3 x]`, `1/(1 + Sqrt[x])`, `1/(x + Sqrt[x])`,
+  `Tan[x]^3`, `Sec[x]^3`, `Sqrt[Tan[x]]`, `Log[x]^2/x^2`.
+- `Integrate[Sqrt[1 + 1/x^2], x]` and `Integrate[Sqrt[1 - 1/x^2], x]` stay
+  unevaluated.
+- `Eigensystem` of a matrix with nested or complex radicals as eigenvalues
+  (the path graph on four vertices, a circulant) is not denested.
+- `IsolatingInterval` and `RootIntervals` choose other or no intervals.
+
+## Integral transforms, convolutions, Green's functions, eigenvalues
+
+- `HankelTransform`: powers, exponentials and Gaussians with a numeric rate,
+  a unit step and `1/Sqrt[c + r^2]` only. Symbolic rates stay unevaluated
+  (wolframscript: `1/(a^2*(1 + s^2/a^2)^(3/2))`), as do results that need
+  `MeijerG`; `r Exp[-r]` and `r^2 Exp[-r^2]` differ in form.
+- `Convolve`: `Exp[-Abs[x]]` with itself, `UnitBox` or `UnitTriangle` with a
+  step or a triangle and a numeric point stay unevaluated. Products of causal
+  exponentials and sines have another form (`Sinh[y]/E^(2*y)`,
+  `1 - Cosh[y] + Sinh[y]`).
+- `DiscreteConvolve[n UnitStep[n], 2^n UnitStep[n], n, m]` stays unevaluated;
+  `a^n` with `b^n`, and `(1/2)^n` with `(1/4)^n`, have another form.
+- `GreenFunction` handles constant coefficients: initial value problems on
+  `{x, 0, Infinity}` and two-point conditions without a first derivative. With
+  exponential solutions (`u'' - u`) the branches are not factored.
+- `DEigenvalues` and `DEigensystem` handle constant coefficients on intervals
+  and boxes with Dirichlet or Neumann conditions, and the oscillator.
+- `SeriesCoefficient` at a symbolic index: no closed form for denominators
+  with irrational roots except `x/(1 - x - x^2)` and `1/(1 - p x + x^2)`, for
+  `Exp[x]/(1 - x)`, `BesselJ[0, x]`, `(1 - Sqrt[1 - 4 x])/(2 x)` and
+  `-Log[1 - x]/(1 - x)`; `1/(1 + x^2)`, `Sin[2 x]` and `Exp[x] + 1/(1 - x)`
+  differ in form.
+- `FourierTransform[Sin[t]^2/t^2, t, w]` stays unevaluated.
+- `InverseLaplaceTransform` at complex poles is written with sines and
+  cosines, by wolframscript with complex exponentials
+  (`1/(s^2 + 2 s + 5)`); `LaplaceTransform[UnitStep[t - 2] t, t, s]` is over
+  one denominator.
+- `Product[1 + x^(-2^k), {k, 0, n}]` has another form, and
+  `Product[1 + 1/2^(2^k), {k, 0, Infinity}]` stays unevaluated.
+- `Sum[1/(k^2 2^k), {k, 1, Infinity}]` and the cube are written over one
+  denominator.

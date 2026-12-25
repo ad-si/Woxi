@@ -879,6 +879,13 @@ pub fn dispatch_calculus_functions(
       if let Some(result) = symbolic_series_coefficient(&args[0], &args[1]) {
         return Some(crate::evaluator::evaluate_expr_to_expr(&result));
       }
+      if let Some(result) =
+        crate::functions::series_coefficients::symbolic_index(
+          &args[0], &args[1],
+        )
+      {
+        return Some(Ok(result));
+      }
       return Some(Ok(unevaluated("SeriesCoefficient", args)));
     }
     "RSolve" if args.len() == 3 => {
@@ -894,6 +901,24 @@ pub fn dispatch_calculus_functions(
       return Some(crate::functions::ztransform_ast::inverse_z_transform_ast(
         args,
       ));
+    }
+    "HankelTransform" | "InverseHankelTransform"
+      if args.len() == 3 || args.len() == 4 =>
+    {
+      return Some(Ok(
+        crate::functions::integral_operators::hankel_transform_ast(name, args),
+      ));
+    }
+    "GreenFunction" if args.len() == 4 => {
+      return Some(Ok(
+        crate::functions::integral_operators::green_function_ast(args)
+          .unwrap_or_else(|| unevaluated(name, args)),
+      ));
+    }
+    "DEigenvalues" | "DEigensystem" if args.len() >= 4 => {
+      return Some(Ok(crate::functions::integral_operators::deigen_ast(
+        name, args,
+      )));
     }
     "Convolve" if args.len() >= 4 => {
       return Some(crate::functions::convolve_ast::convolve_ast(args));
@@ -1001,6 +1026,35 @@ pub fn dispatch_calculus_functions(
     }
     "DSolve" if args.len() == 3 => {
       return Some(crate::functions::ode_ast::dsolve_ast(args));
+    }
+    // Any expression in the unknowns: the solutions as functions, put in.
+    "DSolveValue"
+      if args.len() == 3
+        && dsolve_target_functions(&args[1], &args[2]).is_some() =>
+    {
+      let functions = dsolve_target_functions(&args[1], &args[2])?;
+      let solved = match crate::evaluator::evaluate_function_call_ast(
+        "DSolve",
+        &[
+          args[0].clone(),
+          Expr::List(functions.into()),
+          args[2].clone(),
+        ],
+      ) {
+        Ok(solved) => solved,
+        Err(e) => return Some(Err(e)),
+      };
+      if let Expr::List(ref solutions) = solved
+        && let Some(rules @ Expr::List(_)) = solutions.first()
+      {
+        return Some(
+          crate::evaluator::pattern_matching::apply_replace_all_ast(
+            &args[1], rules,
+          )
+          .and_then(|e| evaluate_expr_to_expr(&e)),
+        );
+      }
+      return Some(Ok(unevaluated("DSolveValue", args)));
     }
     "DSolveValue" if args.len() == 3 => {
       // DSolveValue[eqs, y[x], x] = value from DSolve[eqs, y[x], x]
@@ -5887,6 +5941,67 @@ fn contains_variable(expr: &Expr, var: &str) -> bool {
 ///   1/(1 - a x)^k   -> {{Binomial[n+k-1, k-1] a^n, n >= 0}, 0}
 /// Returns `None` for anything else (left unevaluated), matching wolframscript's
 /// support for these forms.
+/// The unknown functions in a target of `DSolveValue` that is no plain
+/// `y`, `y[x]` or list of them: `{y}` for `y[2]` or `y'[x] + 1`.
+fn dsolve_target_functions(target: &Expr, var: &Expr) -> Option<Vec<Expr>> {
+  let Expr::Identifier(x) = var else {
+    return None;
+  };
+  let plain = |e: &Expr| match e {
+    Expr::Identifier(_) => true,
+    Expr::FunctionCall { args, .. } => {
+      matches!(&args[..], [Expr::Identifier(v)] if v == x)
+    }
+    _ => false,
+  };
+  let is_plain = match target {
+    Expr::List(items) => items.iter().all(plain),
+    e => plain(e),
+  };
+  if is_plain {
+    return None;
+  }
+  fn collect(e: &Expr, found: &mut Vec<String>) {
+    let mut add = |name: &String| {
+      if !found.contains(name) {
+        found.push(name.clone());
+      }
+    };
+    match e {
+      Expr::FunctionCall { name, args } => {
+        if args.len() == 1
+          && name.chars().next().is_some_and(char::is_lowercase)
+        {
+          add(name);
+        }
+        for a in args {
+          collect(a, found);
+        }
+      }
+      Expr::CurriedCall { func, args } => {
+        if let Expr::CurriedCall { func: d, args: of } = func.as_ref()
+          && matches!(d.as_ref(), Expr::FunctionCall { name, .. }
+            if name == "Derivative")
+          && let [Expr::Identifier(name)] = &of[..]
+        {
+          add(name);
+        }
+        for a in args {
+          collect(a, found);
+        }
+      }
+      other => {
+        for c in crate::syntax::expr_children(other) {
+          collect(c, found);
+        }
+      }
+    }
+  }
+  let mut found = Vec::new();
+  collect(target, &mut found);
+  (!found.is_empty()).then(|| found.iter().map(|name| id_expr(name)).collect())
+}
+
 fn symbolic_series_coefficient(f: &Expr, spec: &Expr) -> Option<Expr> {
   let Expr::List(parts) = spec else {
     return None;

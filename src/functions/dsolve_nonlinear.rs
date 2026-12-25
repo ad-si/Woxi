@@ -35,6 +35,9 @@ pub fn solve_first_order(
   x: &str,
   start: Option<&(Expr, Expr)>,
 ) -> Option<FirstOrder> {
+  if let Some(solved) = solve_exponential(rhs, u, x, start) {
+    return Some(solved);
+  }
   let rhs = ev("Factor", vec![together(rhs.clone())]);
   if let Some((g, h)) = separated(&rhs, u, x)
     && let Some(solved) = solve_separable(&g, &h, u, x, start)
@@ -42,6 +45,58 @@ pub fn solve_first_order(
     return Some(solved);
   }
   solve_bernoulli(&rhs, u, x, start)
+}
+
+/// `y' == g(x) E^(c y)`, also with the exponents in one power:
+/// `y == -Log[c (-G(x) - C[1])]/c` for a primitive `G` of `g`.
+fn solve_exponential(
+  rhs: &Expr,
+  u: &str,
+  x: &str,
+  start: Option<&(Expr, Expr)>,
+) -> Option<FirstOrder> {
+  let mut g = Vec::new();
+  let mut rate = None;
+  for factor in collect_multiplicative_factors(&together(rhs.clone())) {
+    if is_constant_wrt(&factor, u) {
+      g.push(factor);
+      continue;
+    }
+    let (base, exponent) = crate::functions::symbolic_sums::as_power(&factor)?;
+    if rate.is_some() || !matches!(&base, Expr::Constant(e) if e == "E") {
+      return None;
+    }
+    let c = coefficients(&exponent, u)?;
+    let [rest, c] = &c[..] else {
+      return None;
+    };
+    if !is_constant_wrt(c, x) {
+      return None;
+    }
+    g.push(pow2(base.clone(), rest.clone()));
+    rate = Some(c.clone());
+  }
+  let rate = rate?;
+  let integral = closed_primitive(&eval(&times(g)), x)?;
+  let c = match start {
+    None => constant(1),
+    Some((x0, y0)) => eval(&minus2(
+      neg(div2(
+        pow2(
+          Expr::Constant("E".into()),
+          neg(times2(rate.clone(), y0.clone())),
+        ),
+        rate.clone(),
+      )),
+      substitute_variable(&integral, x, x0),
+    )),
+  };
+  let inside = eval(&times2(rate.clone(), eval(&minus2(neg(integral), c))));
+  let solution = eval(&neg(div2(call1("Log", inside), rate)));
+  Some(FirstOrder {
+    solutions: through_start(vec![solution], x, start)?,
+    inverse_functions: true,
+  })
 }
 
 /// `rhs == g(x) h(u)`, the constant factors in `g`.
