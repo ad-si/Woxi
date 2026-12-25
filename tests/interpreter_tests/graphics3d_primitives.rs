@@ -7957,3 +7957,62 @@ mod translucent_surface_seams {
     );
   }
 }
+
+/// The automatic range of a `ParametricPlot3D` curve drops its outlying
+/// stretches axis by axis, as `Plot` does with its y range: a trajectory
+/// whose transient shoots far out (an ODE solution settling onto a limit
+/// cycle) is framed where it settles and cut off at the box, while
+/// `PlotRange -> All` keeps every point and a curve without outliers keeps
+/// its whole extent.
+mod parametric_curve_automatic_range {
+  use super::*;
+
+  fn z_range(options: &str) -> (f64, f64) {
+    let out = interpret(&format!(
+      "N[Last[PlotRange /. Options[ParametricPlot3D[{{t, Sin[t], \
+       1/(t^2 + 1/1000)}}, {{t, -3, 3}}{options}]]]]"
+    ))
+    .unwrap();
+    let nums: Vec<f64> = out
+      .trim_matches(|c| c == '{' || c == '}')
+      .split(',')
+      .map(|v| v.trim().parse().unwrap())
+      .collect();
+    (nums[0], nums[1])
+  }
+
+  #[test]
+  fn clips_a_spike_off_the_automatic_range() {
+    clear_state();
+    let (lo, hi) = z_range("");
+    assert!(lo > 0.0 && hi > 1.0 && hi < 50.0, "{lo} {hi}");
+    let (lo, hi) = z_range(", PlotRange -> Automatic");
+    assert!(lo > 0.0 && hi < 50.0, "{lo} {hi}");
+  }
+
+  #[test]
+  fn plot_range_all_keeps_the_spike() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "PlotRange /. Options[ParametricPlot3D[{t, Sin[t], \
+         1/(t^2 + 1/1000)}, {t, -3, 3}, PlotRange -> All]]"
+      )
+      .unwrap(),
+      "{All, All, All}"
+    );
+  }
+
+  #[test]
+  fn a_curve_without_outliers_keeps_its_extent() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Round[PlotRange /. Options[ParametricPlot3D[{Cos[t], Sin[t], t}, \
+         {t, 0, 6}]], 1/100]"
+      )
+      .unwrap(),
+      "{{-1, 1}, {-1, 1}, {0, 6}}"
+    );
+  }
+}
