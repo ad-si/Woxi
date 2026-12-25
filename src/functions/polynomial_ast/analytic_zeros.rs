@@ -352,10 +352,12 @@ fn disk_problem(expr: &Expr, var: &str) -> Option<(Expr, f64, bool)> {
     let (value, op) = if abs_var(l) {
       (r, *op)
     } else if abs_var(r) {
+      // `r > Abs[z]` is an upper bound; `r < Abs[z]` a lower one, which
+      // leaves infinitely many zeros.
       let flipped = match op {
         ComparisonOp::Greater => ComparisonOp::Less,
         ComparisonOp::GreaterEqual => ComparisonOp::LessEqual,
-        other => *other,
+        _ => return None,
       };
       (l, flipped)
     } else {

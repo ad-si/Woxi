@@ -9411,6 +9411,15 @@ mod reduce_entire_function_in_disk {
   }
 
   #[test]
+  fn lower_bound_on_abs_is_not_a_disk() {
+    // `7 < Abs[z]` bounds `Abs[z]` from below: no finite list of zeros.
+    assert_ne!(
+      interpret("Reduce[Exp[z] == 1 && 7 < Abs[z], z]").unwrap(),
+      interpret("Reduce[Exp[z] == 1 && Abs[z] < 7, z]").unwrap()
+    );
+  }
+
+  #[test]
   fn numeric_value_of_complex_root() {
     assert_eq!(
       interpret(

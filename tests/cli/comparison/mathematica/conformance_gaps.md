@@ -11561,6 +11561,8 @@ fallback. Woxi does not record whether a symbol's value came from `=` or
   `Root[{f, z0}]` with a complex machine `z0`, ordered by real, then
   imaginary part. The function `f` is `lhs - rhs` as evaluated, and the
   order of the disjuncts has not been checked against wolframscript.
+- A lower bound (`Exp[z] == 1 && 7 < Abs[z]`) leaves infinitely many zeros;
+  Woxi answers `False` instead of the periodic family outside the disk.
 - `Root::invrt` is reported when the refined root is more than 10^-6
   (relative) away from `x0`; wolframscript's exact threshold is somewhere
   between 1.6*10^-7 and 4.8*10^-6 for the cases probed.
