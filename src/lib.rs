@@ -3028,6 +3028,10 @@ pub(crate) fn remember_binding_value(source: &str, value: &syntax::Expr) {
         pattern,
         replacement,
       } => reads_back(pattern) && reads_back(replacement),
+      Expr::BinaryOp { left, right, .. } => {
+        reads_back(left) && reads_back(right)
+      }
+      Expr::UnaryOp { operand, .. } => reads_back(operand),
       _ => false,
     }
   }
