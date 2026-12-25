@@ -2688,6 +2688,45 @@ mod grid_graphics {
     );
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a spring-suspended
+  /// double pendulum). Its readout table is `Grid[…, Frame -> {All, None,
+  /// {block -> True, …}}]`: the front end rules every column edge and also
+  /// outlines the listed blocks. Only the block outlines were drawn; the
+  /// first two parts of the three-part spec were dropped.
+  #[test]
+  fn grid_frame_triple_rules_columns_and_outlines_blocks() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "Grid[{{a, b, c}, {d, e, f}, {g, h, i}}, Frame -> {All, None, \
+       {{{1, 2}, {1, 3}} -> True, {{3, 3}, {1, 3}} -> True}}]",
+    )
+    .unwrap();
+    let svg = result.graphics.unwrap();
+    let lines = svg_line_endpoints(&svg);
+    assert_eq!(
+      lines.iter().filter(|l| l[0] == l[2]).count(),
+      4,
+      "3 columns have 4 column edges: {lines:?}"
+    );
+    assert_eq!(
+      svg
+        .split("<rect")
+        .skip(1)
+        .filter(|r| r.split('>').next().unwrap().contains("fill=\"none\""))
+        .count(),
+      2,
+      "the two listed blocks are outlined: {svg}"
+    );
+    // The same spec without the block rules rules only the columns.
+    let plain = interpret_with_stdout(
+      "Grid[{{a, b, c}, {d, e, f}, {g, h, i}}, Frame -> {All, None}]",
+    )
+    .unwrap();
+    let plain_lines = svg_line_endpoints(&plain.graphics.unwrap());
+    assert_eq!(lines, plain_lines);
+  }
+
   #[test]
   fn grid_frame_pair_shares_the_lines_of_dividers() {
     // `Frame -> {xspec, yspec}` rules the lines `Dividers` does; a spec
