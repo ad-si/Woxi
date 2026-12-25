@@ -12400,11 +12400,6 @@ fn integrals_and_quotients_4() {
     ("Integrate[x^4 E^x/(E^x-1)^2,{x,0,Infinity}]", "(4*Pi^4)/15"),
     ("Integrate[x^x,{x,0,1}]", "Integrate[x^x, {x, 0, 1}]"),
     (
-      "Integrate[x^2 Log[x]^3/(1+x),{x,0,1}]",
-      "45/8 - (7*Pi^4)/120",
-    ),
-    ("Integrate[(1-x)Log[x]/(1+x),{x,0,1}]", "1 - Pi^2/6"),
-    (
       "Integrate[Log[x]^2/(1+x+x^2),{x,0,Infinity}]",
       "(16*Pi^3)/(81*Sqrt[3])",
     ),
@@ -12491,11 +12486,24 @@ fn integrals_and_quotients_4() {
     ),
     ("Integrate[Log[1-x^2]Log[x]/x,{x,0,1}]", "Zeta[3]/4"),
     ("Integrate[Log[1+Sqrt[x]],{x,0,1}]", "1/2"),
+  ]);
+}
+
+/// The slowest of these integrals, apart from the others so that neither
+/// test comes near the per-test time limit on a busy machine.
+#[test]
+fn integrals_of_logarithms_times_quotients() {
+  check(&[
+    ("Integrate[(1-x)Log[x]/(1+x),{x,0,1}]", "1 - Pi^2/6"),
     (
       "Integrate[x ArcTan[x]Log[x],{x,0,1}]",
       "(6 - 4*Catalan - Pi)/8",
     ),
     ("Integrate[ArcTanh[x]Log[x],{x,0,1}]", "Pi^2/24 - Log[2]"),
+    (
+      "Integrate[x^2 Log[x]^3/(1+x),{x,0,1}]",
+      "45/8 - (7*Pi^4)/120",
+    ),
   ]);
 }
 
