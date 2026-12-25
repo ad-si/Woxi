@@ -1044,6 +1044,27 @@ mod epilog_text_rows_and_triangles {
     assert!(lines.len() > 2, "{lines:?}");
     assert_eq!(lines.join(" ").trim(), "one two three four five six");
   }
+
+  /// An inline `\!\(\*SubscriptBox[…]\)` box in a wrapped row counts as
+  /// wide as the glyphs it typesets to (`V₁`), not as its box source, so
+  /// the line holds as many words as with the plain text in its place.
+  #[test]
+  fn graphics_inset_row_measures_inline_boxes_as_typeset() {
+    let tail = " and V2, and its foci, F1 and F2 end of the text here.";
+    let boxed = svg_of(&format!(
+      "Graphics[Inset[Row[{{\"aaa bbb ccc ddd eee, \
+       \\!\\(\\*SubscriptBox[\\(V\\), \\(1\\)]\\){tail}\"}}, \
+       ImageSize -> 300], {{0, 0}}]]"
+    ));
+    let plain = svg_of(&format!(
+      "Graphics[Inset[Row[{{\"aaa bbb ccc ddd eee, V₁{tail}\"}}, \
+       ImageSize -> 300], {{0, 0}}]]"
+    ));
+    let boxed_lines = text_lines(&boxed);
+    assert_eq!(boxed_lines, text_lines(&plain), "{boxed}");
+    assert_eq!(boxed_lines.len(), 2, "{boxed_lines:?}");
+    assert!(boxed_lines[0].ends_with("end of the"), "{boxed_lines:?}");
+  }
 }
 
 /// `Inset[Framed[Column[{…}]], pos, opos]` in a `Plot` `Epilog` — a boxed

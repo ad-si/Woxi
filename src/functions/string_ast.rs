@@ -10515,11 +10515,7 @@ fn split_inline_boxes_with(
   while i < chars.len() {
     // A box segment is `BOX_START BOX_OPEN BOX_SEP … BOX_CLOSE`, where the
     // closing marker is the one that balances the opening one.
-    if chars[i] == BOX_START
-      && chars.get(i + 1) == Some(&BOX_OPEN)
-      && chars.get(i + 2) == Some(&BOX_SEP)
-      && let Some(end) = matching_box_close(&chars, i + 1)
-    {
+    if let Some(end) = inline_box_segment_end(&chars, i) {
       if !literal.is_empty() {
         segments.push(InlineBoxSegment {
           text: std::mem::take(&mut literal),
@@ -10634,6 +10630,20 @@ fn group_items_as_row(inner: &[char]) -> Vec<char> {
   format!("{BOX_SEP}RowBox[{{{}}}]", items.join(", "))
     .chars()
     .collect()
+}
+
+/// The index of the marker closing the inline box segment
+/// (`BOX_START BOX_OPEN BOX_SEP … BOX_CLOSE`) that starts at `start`, or
+/// `None` when no such segment starts there.
+pub fn inline_box_segment_end(chars: &[char], start: usize) -> Option<usize> {
+  if chars.get(start) == Some(&BOX_START)
+    && chars.get(start + 1) == Some(&BOX_OPEN)
+    && chars.get(start + 2) == Some(&BOX_SEP)
+  {
+    matching_box_close(chars, start + 1)
+  } else {
+    None
+  }
 }
 
 /// Index of the `BOX_CLOSE` that balances the `BOX_OPEN` at `open`, or None

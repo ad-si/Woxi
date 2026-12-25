@@ -10672,18 +10672,34 @@ fn flow_text_runs(runs: &[String], width: f64, size: f64) -> Vec<String> {
   let mut last_space: Option<(usize, usize)> = None;
   let mut since_space = 0.0;
   for r in 0..chars.len() {
-    for i in 0..chars[r].len() {
+    let mut i = 0;
+    while i < chars[r].len() {
       let c = chars[r][i];
+      i += 1;
       if c == '\n' {
         line_width = 0.0;
         since_space = 0.0;
         last_space = None;
         continue;
       }
-      let w = char_width(c);
+      // An inline `\!\(\*…\)` box segment is one unbreakable piece as
+      // wide as the glyphs it typesets to (`V₁`), not as its box source.
+      let w = match crate::functions::string_ast::inline_box_segment_end(
+        &chars[r],
+        i - 1,
+      ) {
+        Some(end) => {
+          let source: String = chars[r][i - 1..=end].iter().collect();
+          i = end + 1;
+          let shown = inline_box_label_runs(&source, false)
+            .map_or(source, |runs| flatten_label_runs(&runs));
+          crate::functions::plot_padding::text_width(&shown, size)
+        }
+        None => char_width(c),
+      };
       line_width += w;
       if c == ' ' {
-        last_space = Some((r, i));
+        last_space = Some((r, i - 1));
         since_space = 0.0;
         continue;
       }
