@@ -1017,7 +1017,60 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(expanded) = expand_index_dependent_symbols(args) {
     return product_ast(&expanded);
   }
+  if let Some(value) = doubling_product(args) {
+    return Ok(value);
+  }
   product_ast_expanded(args)
+}
+
+/// `Product[1 + b^(c 2^k), {k, lo, hi}]` for a symbolic or infinite `hi`:
+/// each factor `1 + u` is `(1 - u^2)/(1 - u)`, `u^2` being the next `u`.
+fn doubling_product(args: &[Expr]) -> Option<Expr> {
+  use crate::functions::math_ast::try_eval_to_f64;
+  let [body, Expr::List(spec)] = args else {
+    return None;
+  };
+  let [Expr::Identifier(k), lo, hi] = spec.as_slice() else {
+    return None;
+  };
+  let endless = crate::functions::calculus_ast::is_infinity(hi);
+  if !endless && try_eval_to_f64(hi).is_some() {
+    return None;
+  }
+  let ev = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let terms = crate::functions::polynomial_ast::collect_additive_terms(body);
+  let [Expr::Integer(1), u] = &terms[..] else {
+    return None;
+  };
+  let (base, exponent) = crate::functions::symbolic_sums::as_power(u)?;
+  if crate::functions::polynomial_ast::contains_var(&base, k)
+    || !crate::functions::polynomial_ast::contains_var(&exponent, k)
+  {
+    return None;
+  }
+  let at = |e: &Expr, v: &Expr| crate::syntax::substitute_variable(e, k, v);
+  let next = at(&exponent, &plus2(id_expr(k), Expr::Integer(1)));
+  let twice = times2(Expr::Integer(2), exponent.clone());
+  if !matches!(
+    ev(&call1("Simplify", minus2(next, twice)))?,
+    Expr::Integer(0)
+  ) {
+    return None;
+  }
+  // A numeric base keeps the product as written.
+  if !endless && try_eval_to_f64(&base).is_some() {
+    return None;
+  }
+  let first = ev(&at(u, lo))?;
+  if endless {
+    if try_eval_to_f64(&first).is_some_and(|v| v.abs() >= 1.0) {
+      return None;
+    }
+    return ev(&pow2(minus2(Expr::Integer(1), first), Expr::Integer(-1)));
+  }
+  let last = at(u, &plus2(hi.clone(), Expr::Integer(1)));
+  let less = |e: Expr| plus2(Expr::Integer(-1), e);
+  ev(&div2(less(last), less(first)))
 }
 
 /// An iterator of a multiple Sum or Product: a list or a variable. With one

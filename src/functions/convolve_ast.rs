@@ -76,6 +76,27 @@ pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // DiracDelta[x - a] ⊛ g → g(y - a)
+  for (f, g) in [(&args[0], &args[1]), (&args[1], &args[0])] {
+    if let Expr::FunctionCall { name, args: at } = f
+      && name == "DiracDelta"
+      && let [at] = &at[..]
+    {
+      let shift = crate::evaluator::evaluate_expr_to_expr(&minus2(
+        at.clone(),
+        id_expr(&x_var),
+      ))?;
+      if crate::functions::polynomial_ast::contains_var(&shift, &x_var) {
+        continue;
+      }
+      let point =
+        crate::evaluator::evaluate_expr_to_expr(&plus2(y.clone(), shift))?;
+      return crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(g, &x_var, &point),
+      );
+    }
+  }
+
   // UnitBox[x] ⊛ UnitBox[x] → UnitTriangle[y]
   if is_call_on_x(&args[0], "UnitBox") && is_call_on_x(&args[1], "UnitBox") {
     return Ok(call1("UnitTriangle", y));
@@ -128,6 +149,17 @@ pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       times(vec![y.clone(), unit_step_y()]),
       pow2(e_sym(), rate_term),
     ));
+  }
+
+  if let Some(value) = crate::functions::integral_operators::causal_convolution(
+    &args[0], &args[1], &x_var, &y,
+  )
+  .or_else(|| {
+    crate::functions::integral_operators::step_convolution(
+      &args[0], &args[1], &x_var, &y,
+    )
+  }) {
+    return Ok(value);
   }
 
   // UnitBox[x] ⊛ g → ∫_{-1/2}^{1/2} g(y - x) dx for a smooth g.

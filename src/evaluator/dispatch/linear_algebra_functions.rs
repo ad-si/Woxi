@@ -2168,6 +2168,21 @@ pub fn dispatch_linear_algebra_functions(
     "SolidAngle" if args.len() == 2 => {
       return Some(crate::functions::linear_algebra_ast::solid_angle_ast(args));
     }
+    "CoordinateChartData" if matches!(args.len(), 2 | 3) => {
+      return Some(Ok(
+        match &args[1] {
+          Expr::String(property) => {
+            crate::functions::coordinate_charts::chart_data(
+              &args[0],
+              property,
+              args.get(2),
+            )
+          }
+          _ => None,
+        }
+        .unwrap_or_else(|| unevaluated("CoordinateChartData", args)),
+      ));
+    }
     "CoordinateTransformData" if args.is_empty() => {
       if let Some(all) =
         crate::functions::coordinate_charts::all_transformations()

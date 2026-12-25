@@ -439,7 +439,30 @@ fn over_density(
   }
   match name {
     "DiscreteUniformDistribution" if is_numeric(params) => {
-      evaluated(&call1("Factor", found))
+      // Only the common power of E comes out: `(E*(1 + E))/2`, but
+      // `(1 + E^2 + E^4 + E^6)/4`.
+      let part = |head: &str, e: &Expr| evaluated(&call1(head, e.clone()));
+      let whole = part("Together", &found)?;
+      let (above, below) =
+        (part("Numerator", &whole)?, part("Denominator", &whole)?);
+      let base = id_expr("Expectation$e");
+      let e = Expr::Constant("E".into());
+      let lowest = evaluated(&call(
+        "Exponent",
+        vec![
+          crate::functions::polynomial_ast::solve::substitute_expr(
+            &above, &e, &base,
+          ),
+          base,
+          id_expr("Min"),
+        ],
+      ))?;
+      let Expr::Integer(m @ 1..) = lowest else {
+        return Some(whole);
+      };
+      let common = pow2(e, Expr::Integer(m));
+      let rest = part("Expand", &div2(above, common.clone()))?;
+      evaluated(&div2(times2(common, rest), below))
     }
     // Their parameters are all positive.
     "ExponentialDistribution"

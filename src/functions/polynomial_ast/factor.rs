@@ -45,6 +45,71 @@ pub fn factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   canonical_factored_result(factor_ast_impl(args)?)
 }
 
+/// A polynomial in named constants alone, such as `E + E^2` or
+/// `-Pi + E*Pi`, factored with the constants as its variables.
+fn factor_in_constants(e: &Expr) -> Result<Option<Expr>, InterpreterError> {
+  fn scan(e: &Expr, found: &mut Vec<String>) -> bool {
+    match e {
+      Expr::Constant(name) => {
+        if !found.contains(name) {
+          found.push(name.clone());
+        }
+        true
+      }
+      Expr::Integer(_) | Expr::BigInteger(_) => true,
+      Expr::FunctionCall { name, args } => match (name.as_str(), &args[..]) {
+        ("Plus" | "Times", _) => args.iter().all(|a| scan(a, found)),
+        ("Power", [base, Expr::Integer(_)]) => scan(base, found),
+        ("Rational", _) => true,
+        _ => false,
+      },
+      Expr::BinaryOp { op, left, right } => match op {
+        BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide => scan(left, found) && scan(right, found),
+        BinaryOperator::Power => {
+          matches!(right.as_ref(), Expr::Integer(_)) && scan(left, found)
+        }
+        _ => false,
+      },
+      _ => false,
+    }
+  }
+  let mut names = Vec::new();
+  if !scan(e, &mut names) || names.is_empty() {
+    return Ok(None);
+  }
+  // Symbols that order as the constants do.
+  let symbol = |name: &str| format!("{name}$factor");
+  let rules = |back: bool| {
+    Expr::List(
+      names
+        .iter()
+        .map(|n| {
+          let constant = Expr::Constant(n.clone());
+          let symbol = Expr::Identifier(symbol(n));
+          if back {
+            crate::helpers::rule_expr(symbol, constant)
+          } else {
+            crate::helpers::rule_expr(constant, symbol)
+          }
+        })
+        .collect::<Vec<_>>()
+        .into(),
+    )
+  };
+  let replace = |e: &Expr, back: bool| {
+    crate::evaluator::pattern_matching::apply_replace_all_ast(e, &rules(back))
+  };
+  let polynomial =
+    crate::evaluator::evaluate_expr_to_expr(&replace(e, false)?)?;
+  let factored = factor_ast(&[polynomial])?;
+  Ok(Some(crate::evaluator::evaluate_expr_to_expr(&replace(
+    &factored, true,
+  )?)?))
+}
+
 /// The `Factor[…]` a user calls. A machine-coefficient polynomial comes
 /// back the way Wolfram leaves it, every coefficient written out and not
 /// evaluated again (`2.*(0.5 + 1.*x)`); internal callers of `factor_ast`
@@ -52,6 +117,11 @@ pub fn factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn factor_builtin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() == 1
     && let Some(factored) = factor_inexact(&args[0], true)?
+  {
+    return Ok(factored);
+  }
+  if let [e] = args
+    && let Some(factored) = factor_in_constants(e)?
   {
     return Ok(factored);
   }
