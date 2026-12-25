@@ -4456,15 +4456,8 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
           // whole, as a `Times` call, so that splicing the chain into a
           // surrounding `/` (see `flatten_times_chain`) cannot reach into
           // it: `a/(b c) d` is `(a/(b c)) d`, not `(a/b) c d`.
-          let factor = if inners[i].as_rule() == Rule::Expression
-            && matches!(
-              factor,
-              Expr::BinaryOp {
-                op: BinaryOperator::Times,
-                ..
-              }
-            ) {
-            times(flatten_times_chain(&factor))
+          let factor = if inners[i].as_rule() == Rule::Expression {
+            parenthesized_factor(factor)
           } else {
             factor
           };
@@ -4595,6 +4588,31 @@ fn parse_postfix_function(pair: Pair<Rule>) -> Expr {
 /// individual factors. Used when splicing the contents of an
 /// `ImplicitTimes` term back into the parent operator chain so that
 /// `a/b c d` parses as `(a*c*d)/b` rather than `a/(b*c*d)`.
+/// A parenthesized product or quotient that is a factor of a surrounding
+/// product: one `Times` call, which the chain does not flatten into its own
+/// factors before evaluating it. Wolfram reads `(a/b) c` as
+/// `Times[Times[a, Power[b, -1]], c]`, so `(16/9) 7 Pi^2 0.5` folds the
+/// exact `16/9` before meeting the machine number, and comes out with
+/// the same rounding as `-(16/9) 7 Pi^2 0.5`.
+fn parenthesized_factor(factor: Expr) -> Expr {
+  match &factor {
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      ..
+    } => times(flatten_times_chain(&factor)),
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left,
+      right,
+    } => {
+      let mut factors = flatten_times_chain(left);
+      factors.push(pow((**right).clone(), Expr::Integer(-1)));
+      times(factors)
+    }
+    _ => factor,
+  }
+}
+
 fn flatten_times_chain(expr: &Expr) -> Vec<Expr> {
   flatten_binary_chain(expr, BinaryOperator::Times)
 }
@@ -5115,15 +5133,8 @@ fn parse_function_call_extended(pair: &Pair<Rule>) -> Expr {
           // A parenthesized product stays one factor, as in the
           // `ImplicitTimes` arm: `f[x] (g[y] h[z])` is
           // `Times[f[x], Times[g[y], h[z]]]`.
-          let factor = if inners[i].as_rule() == Rule::Expression
-            && matches!(
-              factor,
-              Expr::BinaryOp {
-                op: BinaryOperator::Times,
-                ..
-              }
-            ) {
-            times(flatten_times_chain(&factor))
+          let factor = if inners[i].as_rule() == Rule::Expression {
+            parenthesized_factor(factor)
           } else {
             factor
           };
@@ -5495,6 +5506,27 @@ fn parse_expression_inner(
         })
     })
     .collect();
+  // Operands of a `*`, `/` or `×` itself: next to one of them, and not
+  // next to an operator binding tighter (the `(1/2)` of `a/b^(1/2)` is an
+  // exponent, not a factor).
+  // (`/` is the tightest of the three here.)
+  let times_prec = operator_precedence("/");
+  let multiplicative_operands: Vec<usize> = (0..inner.len())
+    .filter(|&k| {
+      let neighbors = [
+        k.checked_sub(1).and_then(|j| inner.get(j)),
+        inner.get(k + 1),
+      ];
+      let ops: Vec<&str> = neighbors
+        .iter()
+        .flatten()
+        .filter(|n| n.as_rule() == Rule::Operator)
+        .map(|n| n.as_str().trim())
+        .collect();
+      ops.iter().any(|op| matches!(*op, "*" | "/" | "×"))
+        && ops.iter().all(|op| operator_precedence(op) <= times_prec)
+    })
+    .collect();
   for (item_index, item) in inner.into_iter().enumerate() {
     match item.as_rule() {
       Rule::LeadingPlus => {
@@ -5773,14 +5805,21 @@ fn parse_expression_inner(
         // operator chain. The call form marks that boundary for held forms.
         let expr = if parenthesized
           && has_multiplicative_operator
-          && matches!(
+          && (matches!(
             expr,
             Expr::BinaryOp {
               op: BinaryOperator::Times,
               ..
             }
-          ) {
-          times(flatten_times_chain(&expr))
+          ) || (multiplicative_operands.contains(&item_index)
+            && matches!(
+              expr,
+              Expr::BinaryOp {
+                op: BinaryOperator::Divide,
+                ..
+              }
+            ))) {
+          parenthesized_factor(expr)
         } else if parenthesized
           && has_additive_operator
           && matches!(
