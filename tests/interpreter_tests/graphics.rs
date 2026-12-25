@@ -5196,11 +5196,12 @@ mod graphics {
         let rest = line.split(&format!("{name}=\"")).nth(1).expect(name);
         rest[..rest.find('"').unwrap()].to_string()
       };
-      svg
-        .lines()
-        .filter(|l| {
-          l.starts_with("<polyline") && l.contains("stroke=\"rgb(255,0,0)\"")
-        })
+      // The first line shares its row with the clip path around it.
+      let lines: Vec<_> = svg
+        .split("<polyline")
+        .skip(1)
+        .map(|rest| &rest[..rest.find('>').unwrap()])
+        .filter(|l| l.contains("stroke=\"rgb(255,0,0)\""))
         .map(|l| {
           let points = attr(l, "points")
             .split_whitespace()
@@ -5211,7 +5212,9 @@ mod graphics {
             .collect();
           (attr(l, "stroke-width").parse().unwrap(), points)
         })
-        .collect()
+        .collect();
+      assert!(!lines.is_empty(), "no lines drawn: {epilog}");
+      lines
     }
 
     /// A plot's `Epilog` widens a relative `Thickness` with the horizontal
