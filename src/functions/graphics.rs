@@ -19429,6 +19429,13 @@ fn grid_positions(
 /// is left out, the padding between it and the frame staying empty.
 const PLOT_INTERIOR_OPTION: &str = "Woxi`PlotInterior";
 
+/// The hidden option by which `Show` hands the renderer the height/width
+/// ratio its leading plot was drawn in, for a layered picture that keeps
+/// `AspectRatio -> Full`: without an `ImageSize -> {w, h}` frame to fill,
+/// the picture takes that shape (rather than the aspect of its data, a
+/// sliver for a wide `PlotRange`); with one, it stretches over the frame.
+const FULL_ASPECT_FALLBACK_OPTION: &str = "Woxi`FullAspectFallback";
+
 /// Whether `v` lies inside `range`, off both of its ends.
 fn strictly_inside(v: f64, (a, b): (f64, f64)) -> bool {
   let eps = (b - a).abs() * 1e-9;
@@ -23216,6 +23223,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // When true, skip uniform scaling so x and y axes scale independently
   // (needed for plots where data aspect ≠ image aspect).
   let mut aspect_ratio_full = false;
+  // See [`FULL_ASPECT_FALLBACK_OPTION`].
+  let mut full_aspect_fallback: Option<f64> = None;
   // `AspectRatio -> r`: height/width of the drawing, applied after the option
   // list is read so it does not depend on where `ImageSize` sits in it.
   let mut aspect_ratio: Option<f64> = None;
@@ -23298,6 +23307,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if let (Some(x), Some(y)) = parse_plot_range(replacement) {
             plot_interior = Some((x, y));
           }
+        }
+        FULL_ASPECT_FALLBACK_OPTION => {
+          full_aspect_fallback =
+            expr_to_f64(replacement).filter(|r| r.is_finite() && *r > 0.0);
         }
         "PlotRangeClipping" => {
           clip_primitives =
@@ -23541,6 +23554,16 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg_width = w;
     svg_height = h;
     full_width = fw;
+  }
+
+  // A layered plot's `AspectRatio -> Full` with no `ImageSize -> {w, h}`
+  // frame to fill keeps the shape its leading plot was drawn in.
+  if let Some(r) = full_aspect_fallback
+    && aspect_ratio_full
+    && aspect_ratio.is_none()
+    && !size_names_height
+  {
+    aspect_ratio = Some(r);
   }
 
   // The height an `AspectRatio` asks for follows from the *final* width, so it
@@ -41271,6 +41294,11 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 && items.iter().all(|i| expr_to_f64(i).is_some()))
         })
       });
+      // It stays `AspectRatio -> Full` all the same (as Wolfram reports
+      // it), so a later `Show[g, ImageSize -> {w, h}]` still stretches the
+      // picture over that frame: the shape drawn without one is handed to
+      // the renderer in a hidden option (see [`FULL_ASPECT_FALLBACK_OPTION`]).
+      let refill_full = full_aspect.is_some() && !size_names_frame;
       if let Some(i) = full_aspect
         && !size_names_frame
       {
@@ -41309,8 +41337,23 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
               .unwrap_or(own)
           },
         );
-        merged_options
-          .push(rule_expr(id_expr("AspectRatio"), Expr::Real(aspect)));
+        if refill_full {
+          merged_options
+            .push(rule_expr(id_expr("AspectRatio"), id_expr("Full")));
+          merged_options.retain(|o| {
+            !matches!(
+              option_name_value(o),
+              Some((FULL_ASPECT_FALLBACK_OPTION, _))
+            )
+          });
+          merged_options.push(rule_expr(
+            id_expr(FULL_ASPECT_FALLBACK_OPTION),
+            Expr::Real(aspect),
+          ));
+        } else {
+          merged_options
+            .push(rule_expr(id_expr("AspectRatio"), Expr::Real(aspect)));
+        }
       }
       if log_x || log_y {
         add_log_axis_ticks(
