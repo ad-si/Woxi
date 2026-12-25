@@ -68674,11 +68674,26 @@ pub fn manipulate_locator_markers(expr: &Expr) -> Vec<ManipulateLocatorMarker> {
             && custom_locator_pane_options(items).is_none()
           {
             // `{{p, init}, {xmin, ymin}, {xmax, ymax}, Locator, …}`.
-            let corner = |e: &Expr| matches!(e, Expr::List(c) if c.len() == 2);
-            let bounds = match (items.get(1), items.get(2)) {
-              (Some(lo), Some(hi)) if corner(lo) && corner(hi) => Some((
-                crate::syntax::expr_to_input_form(lo),
-                crate::syntax::expr_to_input_form(hi),
+            // A corner may be `Dynamic[{x, y}]` (one depending on other
+            // controls, as `{p[[1]] + r, 0}`): the setter then evaluates
+            // its contents at each drag, so the box follows those controls.
+            let corner = |e: &Expr| match e {
+              Expr::List(c) if c.len() == 2 => Some(e.clone()),
+              Expr::FunctionCall { name, args }
+                if name == "Dynamic"
+                  && matches!(args.first(), Some(Expr::List(c)) if c.len() == 2) =>
+              {
+                Some(args[0].clone())
+              }
+              _ => None,
+            };
+            let bounds = match (
+              items.get(1).and_then(corner),
+              items.get(2).and_then(corner),
+            ) {
+              (Some(lo), Some(hi)) => Some((
+                crate::syntax::expr_to_input_form(&lo),
+                crate::syntax::expr_to_input_form(&hi),
               )),
               _ => None,
             };

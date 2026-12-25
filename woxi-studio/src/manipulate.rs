@@ -13850,6 +13850,63 @@ mod tests {
   }
 
   #[test]
+  fn manipulate_locator_control_drag_keeps_inside_a_dynamic_corner() {
+    // The second Locator's lower corner follows the first point and a
+    // slider: dragging it past that corner stops at the corner's current
+    // value, and moving the first point moves the corner along.
+    let code = r#"Manipulate[
+      Graphics[Line[{p, q}], PlotRange -> {{0, 20}, {0, 14}}, ImageSize -> 300],
+      {{w, 3}, 1, 5},
+      {{p, {2, 2}}, {0, 0}, {10, 14}, Locator},
+      {{q, {15, 2}}, Dynamic[{p[[1]] + w, 0}], {20, 14}, Locator}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert_eq!(state.handle_regions.len(), 2, "one handle per locator");
+    let coords = |state: &ManipulateState, name: &str| -> Vec<f64> {
+      state
+        .controls
+        .iter()
+        .find(|c| c.name() == name)
+        .map(|c| c.current_code())
+        .unwrap_or_default()
+        .trim_matches(|c| c == '{' || c == '}')
+        .split(", ")
+        .map(|v| v.parse().unwrap())
+        .collect()
+    };
+    let drag = |state: &mut ManipulateState, k: usize, target: (f64, f64)| {
+      let handle = state.handle_regions[k].clone();
+      state.mouse_moved(
+        handle.x + handle.width / 2.0,
+        handle.y + handle.height / 2.0,
+      );
+      assert!(state.handle_press(), "the press grabs handle {k}");
+      let (px, py) = handle.pixel_at(target.0, target.1).unwrap();
+      state.mouse_moved(px, py);
+      state.mouse_up();
+      assert!(state.error.is_none(), "drag failed: {:?}", state.error);
+    };
+    // Past the corner {2 + 3, 0}: x stops at 5.
+    drag(&mut state, 1, (1.0, 6.0));
+    let q = coords(&state, "q");
+    assert!((q[0] - 5.0).abs() < 1e-9, "q after the drag: {q:?}");
+    assert!((q[1] - 6.0).abs() < 0.1, "q after the drag: {q:?}");
+    // Move p to x = 8; the corner is now at x = 11.
+    drag(&mut state, 0, (8.0, 2.0));
+    assert!((coords(&state, "p")[0] - 8.0).abs() < 0.1);
+    drag(&mut state, 1, (1.0, 6.0));
+    let p = coords(&state, "p");
+    let q = coords(&state, "q");
+    assert!(
+      (q[0] - (p[0] + 3.0)).abs() < 1e-9,
+      "q after the drag: {q:?}"
+    );
+  }
+
+  #[test]
   fn event_handler_mouse_drag_moves_a_token() {
     let code = r#"Manipulate[
       pos = start;

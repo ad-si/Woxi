@@ -155,6 +155,11 @@
     (`ToExpression[ToString[Compile[…], InputForm]]`, or a stored
     `Manipulate` variable holding one) stays the same callable value
     instead of printing a spurious `CompiledFunction::argrx` message.
+- Woxi Studio: a `Manipulate` Locator control whose corner is given as
+    `Dynamic[{x, y}]` (e.g. `{{q, init}, Dynamic[{p[[1]] + r, 0}], {xmax,
+    ymax}, Locator}`) keeps the point inside the box when it is dragged on
+    the picture, with the corner following the controls it depends on.
+    Such a point used to move freely.
 - Woxi Studio: a `Manipulate` custom control whose builder draws a choice
     widget bound to its variable (`{{k, 1, "pick"}, choices,
     PopupMenu[Dynamic[k, setter], Sequence @@ #2, opts…] &}`), at the top
