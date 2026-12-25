@@ -34257,8 +34257,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
 
     /// A scalar-pair `PlotRange -> {min, max}` of a parametric plot limits
     /// both axes (unlike in `Plot`, where it is the y range only), so a
-    /// curve wider than the range is clipped horizontally too and the
-    /// picture stays square (`PolarPlot` shares the parser).
+    /// curve wider than the range is clipped horizontally too (`PolarPlot`
+    /// shares the parser).
     #[test]
     fn parametric_plot_scalar_pair_plot_range_fixes_both_axes() {
       assert_eq!(
@@ -34276,16 +34276,56 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}, \
          PlotRange -> {-5, 5}]",
       );
-      let head = svg.lines().next().unwrap();
-      assert!(
-        head.starts_with("<svg width=\"360\" height=\"36"),
-        "expected a square canvas: {head}"
-      );
       let xs = x_tick_labels(&svg);
       assert!(
         xs.iter().any(|l| l == "4") && xs.iter().any(|l| l == "-4"),
         "expected the fixed -5..5 x axis to carry ±4 tick labels: {xs:?}"
       );
+    }
+
+    /// The scalar pair pins only the vertical ends exactly: across, the
+    /// range keeps the default `Scaled[0.05]` padding, so with one unit the
+    /// same length on both axes the frame is 10/9 as wide as it is tall. A
+    /// range given per axis, or an explicit `PlotRangePadding -> None`,
+    /// leaves the frame square.
+    #[test]
+    fn parametric_plot_scalar_pair_plot_range_pads_the_x_axis() {
+      let proportion = |options: &str| -> f64 {
+        let svg = export_svg(&format!(
+          "ParametricPlot[{{2 + Cos[t], 2 + Sin[t]}}, {{t, 0, 2 Pi}}, \
+           Frame -> True, Axes -> False, {options}]"
+        ));
+        // The ticks on all four edges start on the frame, so together they
+        // span exactly its box.
+        let extent = |names: [&str; 2]| -> f64 {
+          let values = svg.split("<line ").skip(1).flat_map(|tag| {
+            names.map(|name| -> f64 {
+              tag
+                .split(&format!("{name}=\""))
+                .nth(1)
+                .and_then(|t| t.split('"').next())
+                .and_then(|v| v.parse().ok())
+                .unwrap()
+            })
+          });
+          let (lo, hi) = values
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+              (lo.min(v), hi.max(v))
+            });
+          hi - lo
+        };
+        let (width, height) = (extent(["x1", "x2"]), extent(["y1", "y2"]));
+        width / height
+      };
+      let padded = proportion("PlotRange -> {0, 5}");
+      assert!((padded - 10.0 / 9.0).abs() < 0.01, "{padded}");
+      for exact in [
+        "PlotRange -> {{0, 5}, {0, 5}}",
+        "PlotRange -> {0, 5}, PlotRangePadding -> None",
+      ] {
+        let square = proportion(exact);
+        assert!((square - 1.0).abs() < 0.01, "{exact}: {square}");
+      }
     }
 
     /// A bare `PlotRange -> r` still fixes both axes to `{-r, r}`.
@@ -49571,6 +49611,44 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           "marker must be round, got rx={rx} ry={ry} for {body}"
         );
       }
+    }
+
+    // A captioned or framed picture (`Labeled[Plot[…], …]`) carries the
+    // pane's locators on the picture inside the wrapper, one per point and
+    // as large as on the bare picture, whether the picture is written out,
+    // selected by an `If` or returned by a helper function.
+    #[test]
+    fn locator_pane_draws_its_locators_inside_a_display_wrapper() {
+      let draw = |body: &str| {
+        clear_state();
+        let svg = export_svg(&format!(
+          "helper[] := Plot[x, {{x, 0, 4}}, PlotRange -> {{0, 5}}]; \
+           a = {{0, 1}}; b = {{0, 3}}; \
+           LocatorPane[Dynamic[{{a, b}}], Dynamic[{body}], \
+           {{{{0, 0}}, {{0, 5}}}}]"
+        ));
+        assert_eq!(svg.matches("<ellipse").count(), 2, "{body}: {svg}");
+        first_ellipse_radii(&svg).0
+      };
+      let plot = "Plot[x, {x, 0, 4}, PlotRange -> {0, 5}]";
+      let drawing = "Graphics[Line[{{0, 0}, {4, 4}}], \
+         PlotRange -> {{0, 4}, {0, 5}}]";
+      for picture in [plot, drawing] {
+        let bare = draw(picture);
+        for body in [
+          format!("Labeled[{picture}, \"time\", Bottom]"),
+          format!("Labeled[Framed[{picture}], \"time\", Bottom]"),
+          format!("If[1 > 2, 0, Labeled[{picture}, \"time\", Bottom]]"),
+        ] {
+          let wrapped = draw(&body);
+          assert!(
+            (wrapped - bare).abs() / bare < 0.1,
+            "{body}: radius {wrapped}, bare {bare}"
+          );
+        }
+      }
+      draw("Labeled[helper[], \"time\", Bottom]");
+      draw("Labeled[Labeled[helper[], \"a\"], \"b\", Top]");
     }
 
     // A drawing shown through `Show[Graphics[…]]` (directly or from a

@@ -20984,6 +20984,8 @@ pub(crate) struct PlotRangeOverrides {
   /// domain, reaching to 0 when close if `Some(true)` (see
   /// [`plot_range_x_from_points`]).
   pub x_from_points: Option<bool>,
+  /// The given `x` range is drawn with the automatic padding around it.
+  pub x_padded: bool,
   pub aspect_ratio: Option<f64>,
   /// `AspectRatio -> Automatic`.
   pub aspect_automatic: bool,
