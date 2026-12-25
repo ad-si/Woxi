@@ -8412,8 +8412,8 @@ mod make_boxes {
        2, NumberSigns -> {\"-\", \"+\"}], LightGray]}}], \"SVG\"]",
     )
     .unwrap();
-    assert!(svg.contains(">+1.4\u{00d7}10<tspan"), "{svg}");
-    assert!(svg.contains(">-1.4\u{00d7}10<tspan"), "{svg}");
+    assert!(svg.contains(">+1.4 \u{00d7} 10<tspan"), "{svg}");
+    assert!(svg.contains(">-1.4 \u{00d7} 10<tspan"), "{svg}");
     assert!(!svg.contains("0.14159"), "{svg}");
   }
 
@@ -8441,7 +8441,7 @@ mod make_boxes {
       "ExportString[Grid[{{\"a\", ScientificForm[3.3333333*^-9, {3, 2}]}}], \"SVG\"]",
     )
     .unwrap();
-    assert!(svg.contains("3.33\u{00d7}10<tspan"), "{svg}");
+    assert!(svg.contains("3.33 \u{00d7} 10<tspan"), "{svg}");
     assert!(!svg.contains("3.333"), "{svg}");
   }
 
