@@ -13129,11 +13129,10 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   if frame_opts.is_empty()
     && let Some(offset) = picture_offset
     && layout_holds_grid(&colored_body)
-    && let Some((svg, w, h)) =
-      layout_grid_picture(&in_label_size(
-        &in_label_face(&colored_body, &local_style),
-        style.font_size,
-      ))
+    && let Some((svg, w, h)) = layout_grid_picture(&in_label_size(
+      &in_label_face(&colored_body, &local_style),
+      style.font_size,
+    ))
     && let Some((x, y, scaled)) = match args.get(1) {
       Some(pos) => expr_to_anchor(pos),
       None => Some((0.0, 0.0, false)),
