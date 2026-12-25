@@ -150,6 +150,26 @@ pub fn rsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
   }
 
+  let equation = minus2(rec_lhs.clone(), rec_rhs.clone());
+  let mut offsets = Vec::new();
+  if all_func_offsets(&equation, &func_name, &var_name, &mut offsets) {
+    offsets.sort_unstable();
+    offsets.dedup();
+    if let Some(solution) = crate::functions::rsolve_linear::recurrence(
+      &equation, &offsets, &func_name, &var_name,
+    )
+    .and_then(|r| {
+      crate::functions::rsolve_linear::solve(&r, &var_name, &conditions)
+    }) {
+      return Ok(wrap_rsolve_result(
+        solution,
+        &func_name,
+        &var_name,
+        return_as_func_call,
+      ));
+    }
+  }
+
   // Try to solve as constant-coefficient linear recurrence
   // Extract: a[n+k] = c_{k-1}*a[n+k-1] + ... + c_0*a[n]
   if let Some(solution) = solve_const_coeff_linear(
@@ -1714,6 +1734,39 @@ fn build_first_order_with_ic(
     plus2(Expr::Integer(off), n_var)
   };
   let power = pow2(Expr::Integer(rn), exponent);
+  // `2 4^n` is `2^(1 + 2 n)`.
+  let square_root = (2..=rn).find(|b| {
+    let mut p = *b;
+    while p < rn {
+      p *= b;
+    }
+    p == rn
+  });
+  if let Some(b) = square_root.filter(|b| *b < rn)
+    && v % b == 0
+  {
+    let (mut j, mut e, mut p) = (0, 0, 1);
+    while p < rn {
+      p *= b;
+      e += 1;
+    }
+    while v % b == 0 {
+      v /= b;
+      j += 1;
+    }
+    let power = pow2(
+      Expr::Integer(b),
+      plus2(
+        Expr::Integer(j + e * off),
+        times2(Expr::Integer(e), id_expr(var_name)),
+      ),
+    );
+    return Some(if v == 1 {
+      power
+    } else {
+      times2(Expr::Integer(v), power)
+    });
+  }
   let result = if v == 1 {
     power
   } else if v == -1 {

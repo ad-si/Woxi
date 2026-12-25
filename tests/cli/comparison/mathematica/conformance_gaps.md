@@ -15943,6 +15943,42 @@ within its unit scale) both return an arbitrary point of the search.
   `y*(x^2 - y^2)`; `FactorSquareFreeList[x^3 - Sqrt[2]]` differs in sign too.
 - `FactorSquareFree` of a polynomial with inexact coefficients only expands.
 
+## Recurrences and transforms
+
+The values agree; wolframscript writes them in another form:
+
+- `RSolve` with a sum over a shifted polynomial: `RSolve[a[n] == a[n-1] + n,
+  a[n], n]` is `-1/2*((-1 - n)*n) + C[1]`, `RSolve[a[n+1] == a[n] + n^3, …]` is
+  `((-1 + n)*n*(-n + n^2))/4 + C[1]`, `RSolve[a[n+1] == 3 a[n] + n^2, …]` is in
+  terms of `HarmonicNumber[n, -2, 1/3]`.
+- `LaplaceTransform[Sinh[t]^2, t, s]` is `Beta[-1 + s/2, 3]/8`,
+  `LaplaceTransform[E^t Cos[t]^2, t, s]` is in Horner form.
+- `InverseLaplaceTransform` of quadratics to a power that are shifted, and of
+  `1/(s^4 + 4)`, is in terms of `E^((1 + I) t)`.
+- `InverseZTransform` of functions with complex poles is in terms of
+  `E^((I/2) n Pi)`; `InverseZTransform[1/((z - 1) (z - 2)), z, n]` is
+  `((-2 + 2^n)*(1 - UnitStep[-n]))/2`.
+
+Values that are wrong in wolframscript:
+
+- `LaplaceTransform[Sin[t] Cos[t]/t, t, s]` is `Pi/8` there, in Woxi
+  `ArcTan[2/s]/2`.
+- `InverseZTransform[z/(z - 1) + z/(z - 2), z, n]` is `2^(1 + n)` there, in Woxi
+  `1 + 2^n`.
+
+Unevaluated in Woxi:
+
+- Systems of recurrences (`RSolve[{a[n+1] == b[n], b[n+1] == a[n]}, …]`),
+  `RSolve[a[2 n] == a[n] + 1, …]`, `RSolve[{a[n+1] == a[n]^2, a[0] == 2}, …]`,
+  `RSolve[{a[n+1] == a[n]/(1 + a[n]), a[0] == 1}, …]`,
+  `RSolve[a[n+1] == n a[n] + 1, …]`.
+- `LaplaceTransform` of `1/(a + t)`, `1/(1 + t^2)`, `Tanh[t]`, `Sech[t]`,
+  `FresnelS[t]`, `BesselI[0, t]`, `SquareWave[t]` and `Abs[Sin[t]]`.
+- `InverseZTransform[(z + 1)/(z - 1), z, n]` and
+  `ZTransform[If[n < 3, 1, 0], n, z]`.
+
+`Infinity/s - Infinity/s` is 0 in Woxi, in wolframscript it stays.
+
 ## Definite integrals
 
 Without assumptions on the parameters wolframscript gives a `Piecewise` or
