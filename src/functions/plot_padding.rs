@@ -1296,6 +1296,15 @@ pub(crate) fn plot_tick_font(
     .unwrap_or(TICK_FONT)
 }
 
+/// Whether a plot's tick labels are set in the bold face: `TicksStyle`
+/// (or `FrameTicksStyle`) or `LabelStyle` names `Bold`.
+pub(crate) fn plot_tick_bold(
+  opts: &crate::functions::plot::PlotOptions,
+) -> bool {
+  opts.tick_label_style.is_some_and(|s| s.bold)
+    || opts.label_style.is_some_and(|s| s.bold)
+}
+
 /// The `FrameLabel` / `AxesLabel` font of a plot, in points.
 pub(crate) fn plot_label_font(
   opts: &crate::functions::plot::PlotOptions,

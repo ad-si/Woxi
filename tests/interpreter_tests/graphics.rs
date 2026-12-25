@@ -28832,6 +28832,42 @@ mod plot3d {
       }
     }
 
+    /// A weight in `TicksStyle` (or `FrameTicksStyle` on a frame) sets
+    /// the tick labels in the bold face, with or without a size beside it;
+    /// the axes labels keep the regular face.
+    #[test]
+    fn ticks_style_bold_sets_tick_labels_bold() {
+      for code in [
+        "Plot[Sin[t], {t, 0, 3}, TicksStyle -> Directive[Bold, 16], \
+         AxesLabel -> {\"t\", \"v\"}]",
+        "Plot[Sin[t], {t, 0, 3}, TicksStyle -> Bold, \
+         AxesLabel -> {\"t\", \"v\"}]",
+        "Plot[Sin[t], {t, 0, 3}, Frame -> True, FrameTicksStyle -> Bold]",
+        "Graphics[Circle[], Axes -> True, TicksStyle -> Directive[Bold, 12], \
+         AxesLabel -> {\"t\", \"v\"}]",
+        "Graphics[Circle[], Frame -> True, FrameTicksStyle -> Bold]",
+      ] {
+        let svg = export_svg(code);
+        let texts: Vec<&str> = svg
+          .split("<text")
+          .skip(1)
+          .map(|t| t.split("</text>").next().unwrap())
+          .collect();
+        let (labels, ticks): (Vec<&str>, Vec<&str>) = texts
+          .iter()
+          .partition(|t| t.ends_with(">t") || t.ends_with(">v"));
+        assert!(ticks.len() > 2, "{code}: {texts:?}");
+        assert!(
+          ticks.iter().all(|t| t.contains("font-weight=\"bold\"")),
+          "{code}: {texts:?}"
+        );
+        assert!(
+          labels.iter().all(|t| !t.contains("font-weight=\"bold\"")),
+          "{code}: {texts:?}"
+        );
+      }
+    }
+
     /// A larger axes-label font keeps the x label at its size: the gap
     /// before it is a fixed length, as the automatic padding reserves it,
     /// rather than growing with the font and squeezing the label.
