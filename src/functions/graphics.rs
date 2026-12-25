@@ -23244,6 +23244,14 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut clip_primitives = true;
   // `PlotRangeClipping -> True` was asked for outright.
   let mut clipping_requested = false;
+  // Whether a `BaseStyle` is given, which outranks a legacy `TextStyle`
+  // wherever the two sit in the option list.
+  let has_base_style = args[1..].iter().any(|o| match o {
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      matches!(pattern.as_ref(), Expr::Identifier(n) if n == "BaseStyle")
+    }
+    _ => false,
+  });
 
   for raw_opt in &args[1..] {
     let opt =
@@ -23491,6 +23499,11 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         "FrameTicksStyle" => frame_ticks_style = Some(replacement.clone()),
         "LabelStyle" => label_style = Some(replacement.clone()),
         "BaseStyle" => base_style = Some(replacement.clone()),
+        // `TextStyle` is the legacy name of `BaseStyle`, still honored for
+        // the text of a picture; an explicit `BaseStyle` takes precedence.
+        "TextStyle" if !has_base_style => {
+          base_style = Some(replacement.clone());
+        }
         "DefaultBaseStyle" => default_base_style = Some(replacement.clone()),
         "ImageSizeRaw" => image_size_raw = Some(replacement.clone()),
         "AxesOrigin" => {

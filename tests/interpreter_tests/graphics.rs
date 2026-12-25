@@ -6885,6 +6885,24 @@ mod graphics {
       assert!(!plain.contains("font-style=\"italic\""), "{plain}");
     }
 
+    /// `TextStyle`, the legacy name of `BaseStyle`, styles the picture's
+    /// text — also when `Show` adds it — while an explicit `BaseStyle`
+    /// outranks it wherever the two appear.
+    #[test]
+    fn legacy_text_style_acts_as_base_style() {
+      for code in [
+        "Graphics[Text[\"A\", {0, 0}], TextStyle -> {FontSize -> 14}]",
+        "Show[Graphics[Text[\"A\", {0, 0}]], TextStyle -> {FontSize -> 14}]",
+        "Graphics[Text[\"A\", {0, 0}], TextStyle -> {FontSize -> 9}, \
+           BaseStyle -> {FontSize -> 14}]",
+        "Graphics[Text[\"A\", {0, 0}], BaseStyle -> {FontSize -> 14}, \
+           TextStyle -> {FontSize -> 9}]",
+      ] {
+        let svg = export_svg(code);
+        assert!(svg.contains("font-size=\"14\""), "{code}:\n{svg}");
+      }
+    }
+
     /// `FontSize -> Scaled[s]` sets a `Text` label at the fraction `s` of
     /// the picture's width.
     #[test]
