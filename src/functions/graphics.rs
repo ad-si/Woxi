@@ -27141,6 +27141,20 @@ fn template_box_items(e: &Expr) -> Option<&[Expr]> {
   }
 }
 
+/// The parts of a `TemplateBox[{…}, "RowDefault"]` (the box text of a
+/// `Row`) as they are drawn: a `Null` part — what `Row[{a, Null, b}]` or a
+/// stray comma leaves — is an empty slot one space wide, never the word
+/// "Null", just as in the plain text of a `Row`.
+fn row_default_parts(items: &[Expr]) -> Vec<Expr> {
+  items
+    .iter()
+    .map(|item| match item {
+      // The symbol arrives bare or as its (unquoted) box string.
+      Expr::Identifier(s) | Expr::String(s) if s == "Null" => str_expr("\" \""),
+      other => other.clone(),
+    })
+    .collect()
+}
 /// The interior dividers a `GridBoxDividers` option rules, as 1-based
 /// divider positions (divider `k` runs before column/row `k`): the
 /// `"ColumnsIndexed"`/`"RowsIndexed"` rules `{k -> True, …}` (a negative
@@ -27641,7 +27655,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           && matches!(&args[1], Expr::String(t) if t == "RowDefault")
           && template_box_items(&args[0]).is_some() =>
       {
-        let items = template_box_items(&args[0]).unwrap();
+        let items = row_default_parts(template_box_items(&args[0]).unwrap());
         let parts: Vec<Expr> = items
           .iter()
           .map(|item| match item {
@@ -28985,7 +28999,10 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       // `FractionBox` built from `Row`, `Style` and `Short`) lay out as
       // the boxes they stand for.
       "Row" if args.len() == 1 && matches!(&args[0], Expr::List(_)) => {
-        layout_box(&args[0], font_size)
+        let Expr::List(items) = &args[0] else {
+          unreachable!()
+        };
+        layout_box(&Expr::List(row_default_parts(items).into()), font_size)
       }
       "Style" if !args.is_empty() => layout_box(
         &Expr::FunctionCall {
@@ -33357,8 +33374,7 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
             if t.trim_matches('"') == "RowDefault")
           && template_box_items(&args[0]).is_some() =>
       {
-        template_box_items(&args[0])
-          .unwrap()
+        row_default_parts(template_box_items(&args[0]).unwrap())
           .iter()
           .map(boxes_to_svg)
           .collect()
@@ -37219,8 +37235,7 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
             if t.trim_matches('"') == "RowDefault")
           && template_box_items(&args[0]).is_some() =>
       {
-        template_box_items(&args[0])
-          .unwrap()
+        row_default_parts(template_box_items(&args[0]).unwrap())
           .iter()
           .map(estimate_box_display_width)
           .sum()
