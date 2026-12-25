@@ -12675,6 +12675,22 @@ mod tests {
     assert!(dump.contains("label: \"σ₁₂= \""), "{dump}");
   }
 
+  /// A setter choice whose superscript sits on a lone closing parenthesis
+  /// (`"f(x\!\(\*SuperscriptBox[\()\), \(k\)]\)"`, how the FrontEnd stores
+  /// `f(x)ᵏ` typed with the script on its last character) reads `f(x)ᵏ`,
+  /// not `f(x` and a caret spelling `)^k`.
+  #[test]
+  fn setter_label_raises_script_on_closing_parenthesis() {
+    let code = r#"Manipulate[h, {h, {1 -> "f(x\!\(\*SuperscriptBox[\()\), \(k\)]\)", 2 -> "\!\(\*SuperscriptBox[\(]\), \(2\)]\)"}, ControlType -> Setter}]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let state = ManipulateState::from_expr(&expr).expect("widget should build");
+    let ControlState::Discrete { value_labels, .. } = &state.controls[0] else {
+      panic!("expected a discrete control: {:?}", state.controls[0]);
+    };
+    assert_eq!(value_labels, &["f(x)ᵏ", "]²"], "{:?}", state.controls[0]);
+  }
+
   /// A toggle captioned with a typeset derivative operator
   /// (`\!\(\*FractionBox[\(\[DifferentialD]\), \(\[DifferentialD]x\)]\)`)
   /// reads `ⅆ/ⅆx`, not the evaluated `ⅆ/DifferentialD[x]` source.
