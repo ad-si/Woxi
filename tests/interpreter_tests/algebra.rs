@@ -9331,6 +9331,28 @@ mod reduce_univariate_polynomial_inequalities {
       "{msgs:?}"
     );
   }
+
+  // A negated or otherwise compound condition with machine bounds is
+  // rationalized like a single inequality. Regression: it used to stay
+  // unevaluated with Reduce::nsmet.
+  #[test]
+  fn inexact_compound_conditions() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "{Reduce[!(x > -2.5 && x < 0), x, Reals], \
+       Reduce[!(x > 1.5) || x == 3, x, Reals]}",
+    )
+    .unwrap();
+    assert_eq!(result.result, "{x <= -2.5 || x >= 0, x <= 1.5 || x == 3.}");
+    assert!(
+      result
+        .warnings
+        .iter()
+        .all(|w| w.starts_with("Reduce::ratnz")),
+      "{:?}",
+      result.warnings
+    );
+  }
 }
 
 // `Element[Piecewise[…], Reals]` holds where the applicable branch is real;

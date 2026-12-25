@@ -1207,8 +1207,9 @@ fn reduce_on_real_line(
   {
     return None;
   }
-  let inexact =
-    elementary && crate::functions::math_ast::contains_inexact_real(expr);
+  // Machine numbers are rationalized, solved exactly and numericized, as
+  // for a single inequality, whatever the shape of the condition.
+  let inexact = crate::functions::math_ast::contains_inexact_real(expr);
   let cells = if inexact {
     let exact = crate::evaluator::evaluate_function_call_ast(
       "Rationalize",
