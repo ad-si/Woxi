@@ -6362,6 +6362,19 @@ pub fn box_source_to_graphics_expr(s: &str) -> String {
     return format!("Inset[{}]", parts.join(", "));
   }
 
+  // `TextBox[label, pos, …]` is the box `ToBoxes` makes of a `Text`
+  // primitive: its label is still an expression, so it maps straight back
+  // to `Text`. Typeset boxes inside the label (a string's linear syntax,
+  // already turned into `FractionBox[…]` and the like) are shown as the
+  // formula they typeset rather than as the literal box expression.
+  if let Some(args) = box_call("TextBox")
+    && let Some(first) = args.first()
+  {
+    let mut parts = vec![text_box_label_to_expr(first)];
+    parts.extend(args[1..].iter().map(|a| box_source_to_graphics_expr(a)));
+    return format!("Text[{}]", parts.join(", "));
+  }
+
   for (box_head, head) in
     [("GraphicsBox", "Graphics"), ("Graphics3DBox", "Graphics3D")]
   {
@@ -6447,6 +6460,46 @@ pub fn box_source_to_graphics_expr(s: &str) -> String {
     return format!("{head}[{}]", converted.join(", "));
   }
 
+  s.to_string()
+}
+
+/// The label of a `TextBox[label, …]` as the expression `Text` takes: a
+/// bare box (`RowBox[…]`, `FractionBox[…]`, …) is wrapped in `DisplayForm`
+/// so it draws as the formula it typesets, also inside the `Style[…]`
+/// that carries the label's font settings; anything else is kept as is.
+fn text_box_label_to_expr(s: &str) -> String {
+  let s = s.trim();
+  let head_len = s
+    .find('[')
+    .filter(|&i| {
+      i > 0
+        && s[..i]
+          .chars()
+          .all(|c| c.is_ascii_alphanumeric() || c == '`')
+    })
+    .unwrap_or(0);
+  if head_len == 0 {
+    return s.to_string();
+  }
+  let head = &s[..head_len];
+  let Ok((inner, tail)) = find_matching_bracket(&s[head_len + 1..]) else {
+    return s.to_string();
+  };
+  if !tail.trim().is_empty() {
+    return s.to_string();
+  }
+  if head == "Style" {
+    let args = split_top_level_commas(inner);
+    let Some(first) = args.first() else {
+      return s.to_string();
+    };
+    let mut parts = vec![text_box_label_to_expr(first)];
+    parts.extend(args[1..].iter().map(|a| a.trim().to_string()));
+    return format!("Style[{}]", parts.join(", "));
+  }
+  if head.ends_with("Box") {
+    return format!("DisplayForm[{s}]");
+  }
   s.to_string()
 }
 
@@ -8866,6 +8919,24 @@ Cell["Chapter 2", "Chapter"]
     assert!(
       svg.contains("<path") || svg.contains("<polyline"),
       "expected a stroked path/polyline for the joined curve: {svg}"
+    );
+  }
+
+  #[test]
+  fn test_box_source_to_graphics_expr_maps_text_box_to_text() {
+    assert_eq!(
+      box_source_to_graphics_expr(r#"TextBox["ab", {0, 0}]"#),
+      r#"Text["ab", {0, 0}]"#
+    );
+    assert_eq!(
+      box_source_to_graphics_expr(
+        r#"TextBox[Style[RowBox[{FractionBox["p", "100"]}], 20, Bold], {2, 0}]"#
+      ),
+      r#"Text[Style[DisplayForm[RowBox[{FractionBox["p", "100"]}]], 20, Bold], {2, 0}]"#
+    );
+    assert_eq!(
+      box_source_to_graphics_expr(r#"TextBox[x^2, {1, 1}, {-1, 0}]"#),
+      r#"Text[x^2, {1, 1}, {-1, 0}]"#
     );
   }
 

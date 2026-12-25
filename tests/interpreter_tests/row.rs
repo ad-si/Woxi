@@ -2202,3 +2202,24 @@ mod proportional_row_separator {
     );
   }
 }
+
+/// A picture nested in a styled grid row is typeset from its boxes; the
+/// labels its `Text` primitives draw (also one whose string carries a
+/// typeset fraction in linear syntax) survive that round trip.
+mod typeset_picture_keeps_its_labels {
+  use super::*;
+
+  #[test]
+  fn text_labels_of_picture_in_styled_grid_row() {
+    clear_state();
+    let svg = interpret(
+      r#"ExportString[Style[Grid[{{Row[{Graphics[{Text["\!\(\*FractionBox[\(p\), \(100\)]\)", {2, 0}], Text["ab", {0, 0}], Text[Style["cd", 20, Bold], {1, 0}]}], "\n"}]}}], Bold], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(svg.contains(">ab<"), "{svg}");
+    assert!(svg.contains(">cd<"), "{svg}");
+    assert!(svg.contains(">p<"), "{svg}");
+    assert!(svg.contains(">100<"), "{svg}");
+    assert!(!svg.contains("RowBox"), "{svg}");
+  }
+}
