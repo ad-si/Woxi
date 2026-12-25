@@ -3642,17 +3642,24 @@ impl ManipulateState {
     let Some(control) = self.controls.get(ctrl_idx) else {
       return;
     };
-    let Some((_, code)) =
-      self.tracking.iter().find(|(n, _)| n == control.name())
-    else {
-      return;
-    };
-    let action = format!("({code})[{}]", control.current_code());
-    let updated = woxi::functions::graphics::apply_manipulate_button_action(
-      &self.bindings(),
-      &action,
-    );
-    self.apply_variable_updates(updated);
+    let value = control.current_code();
+    // A control may carry several callbacks (its own `TrackingFunction` and
+    // the assignments of a layout `If` its value switches); each runs in
+    // turn, seeing what the ones before it changed.
+    let codes: Vec<String> = self
+      .tracking
+      .iter()
+      .filter(|(n, _)| n == control.name())
+      .map(|(_, code)| code.clone())
+      .collect();
+    for code in codes {
+      let action = format!("({code})[{value}]");
+      let updated = woxi::functions::graphics::apply_manipulate_button_action(
+        &self.bindings(),
+        &action,
+      );
+      self.apply_variable_updates(updated);
+    }
   }
 
   /// The full binding set (visible controls + mutable state) used to
@@ -11387,6 +11394,71 @@ mod tests {
     };
     assert!(vis("p"), "`p` is shown in mode 1");
     assert!(!vis("d"), "`d` is hidden in mode 1");
+  }
+
+  /// The same nested-`If` control area, switched between modes: each mode
+  /// runs its branch's assignment (`d = 2.5` / `d = 1`) before the body is
+  /// drawn, and the merged `d` slider takes the caption and range of the
+  /// branch on screen. Before, `d` kept its old value (only clamped into the
+  /// new range, after the body had already been drawn with it) and kept the
+  /// first branch's caption.
+  #[test]
+  fn nested_if_branch_assignments_reset_on_mode_switch() {
+    let code = r#"Manipulate[
+      Text[d],
+      Dynamic@Column[{
+        Control[{{mode, 1, ""}, {1 -> "a", 2 -> "b", 3 -> "c"}, ControlType -> RadioButtonBar}],
+        If[mode == 1, Control[{{p, 0.5, "directrix"}, 0.4, 1, 0.1}],
+          If[mode == 2, d = 2.5; Control[{{d, 3.5, "sum"}, 2.33, 3.6}],
+            d = 1; Control[{{d, 1, "difference"}, 0.7, 1.16}]]]}],
+      TrackedSymbols -> {mode, p, d}
+    ]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let mut state = ManipulateState::from_expr(&expr)
+      .expect("the conditional controls should build a ManipulateState");
+    let mode = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "mode")
+      .unwrap();
+    let slider = |state: &ManipulateState| {
+      state
+        .controls
+        .iter()
+        .find_map(|c| match c {
+          ControlState::Continuous {
+            name,
+            label,
+            min,
+            max,
+            current,
+            ..
+          } if name == "d" => Some((label.clone(), *min, *max, *current)),
+          _ => None,
+        })
+        .expect("`d` must be a slider")
+    };
+    for (idx, label, range, value) in [
+      (1, "sum", (2.33, 3.6), 2.5),
+      (2, "difference", (0.7, 1.16), 1.0),
+      (1, "sum", (2.33, 3.6), 2.5),
+    ] {
+      assert!(state.select_discrete_index(mode, idx));
+      state.apply_tracking(mode);
+      state.reevaluate();
+      assert_eq!(state.error, None);
+      assert_eq!(
+        slider(&state),
+        (label.to_string(), range.0, range.1, value),
+        "mode #{idx}"
+      );
+      assert_eq!(
+        state.text_output.as_deref().map(str::trim),
+        Some(if value == 1.0 { "1" } else { "2.5" }),
+        "the body must be drawn with the branch's value"
+      );
+    }
   }
 
   /// A `TabView` whose panes are `Grid`s with `SetterBar[Dynamic[var],
