@@ -21900,6 +21900,15 @@ fn render_primitive_smoothing_as_given(
       // A label set in a box of fixed width (`Pane[…, w]`,
       // `Row[…, ImageSize -> w]`) is positioned by that box.
       let block_w = style.text_block_width.filter(|_| frame.is_none());
+      // A painted panel is never narrower than the glyphs as drawn: what it
+      // hides would otherwise show through the outermost ones.
+      let box_line_em = if (background.is_some() || frame.is_some())
+        && style.font_family.is_empty()
+      {
+        label_line_drawn_width_em
+      } else {
+        label_line_width_em
+      };
       let box_w = if frame.is_some() {
         text_w
       } else if let Some(w) = block_w {
@@ -21907,11 +21916,7 @@ fn render_primitive_smoothing_as_given(
       } else if let Some((w, _)) = fraction_size {
         w
       } else {
-        text
-          .split('\n')
-          .map(label_line_width_em)
-          .fold(0.0, f64::max)
-          * fs
+        text.split('\n').map(box_line_em).fold(0.0, f64::max) * fs
       };
       // A single line flush with one edge of its box hangs from that edge,
       // just as the lines of a multi-line label do.
@@ -22005,16 +22010,7 @@ fn render_primitive_smoothing_as_given(
         // panel never reaches past that box over what the label points at.
         let glyphs_w = text
           .split('\n')
-          .map(|line| {
-            // Never narrower than the glyphs as drawn: what the panel
-            // hides would otherwise show through the outermost ones.
-            let em = if style.font_family.is_empty() {
-              label_line_drawn_width_em(line)
-            } else {
-              label_line_width_em(line)
-            };
-            em * fs
-          })
+          .map(|line| box_line_em(line) * fs)
           .fold(0.0, f64::max)
           * if style.font_weight == "bold" {
             crate::functions::plot_padding::BOLD_WIDTH_SCALE
