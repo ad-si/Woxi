@@ -7915,13 +7915,15 @@ fn instantiate_stored_manipulate(
   // The controls are compared first without the dump's body, which is only
   // read once that widget is the one used (see
   // `reconstruct_manipulate_controls_from_box_dump`).
-  let dump_has_more_controls =
+  let stored_controls =
     woxi::notebook::reconstruct_manipulate_controls_from_box_dump(
       stored_output,
     )
     .and_then(|controls| woxi::interpret_to_expr(&controls).ok())
-    .and_then(|expr| manipulate::ManipulateState::from_expr_unrendered(&expr))
-    .is_some_and(|rebuilt| rebuilt.controls.len() > state.controls.len());
+    .and_then(|expr| manipulate::ManipulateState::from_expr_unrendered(&expr));
+  let dump_has_more_controls = stored_controls
+    .as_ref()
+    .is_some_and(|stored| stored.controls.len() > state.controls.len());
   if dump_has_more_controls
     && let Some(rebuilt) =
       woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
@@ -7931,6 +7933,9 @@ fn instantiate_stored_manipulate(
     && rebuilt_state.controls.len() > state.controls.len()
   {
     state = rebuilt_state;
+  }
+  if let Some(stored) = &stored_controls {
+    state.restore_dropped_choices(stored);
   }
   repair_degenerate_ranges(&mut state, stored_output);
   // The live source's own spec defaults may be stale — the dump's
@@ -11658,6 +11663,68 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       }
       other => panic!("expected a discrete control, got {other:?}"),
     }
+  }
+
+  /// The choices, their labels and the selected value of the one control `c`
+  /// of a widget opened from `code` and a dump storing the choices `spec`
+  /// and the value `saved`.
+  fn opened_choices(
+    code: &str,
+    spec: &str,
+    saved: &str,
+  ) -> (Vec<String>, Vec<String>, String) {
+    let stored = format!(
+      "DynamicModuleBox[{{$CellContext`c$$ = {saved}}}, \
+       DynamicBox[Manipulate`ManipulateBoxes[1, StandardForm, \
+       \"Variables\" :> {{$CellContext`c$$ = {saved}}}, \
+       \"Body\" :> $CellContext`c$$, \
+       \"Specifications\" :> {{{{{{$CellContext`c$$, 2, \"kind\"}}, {spec}}}}}, \
+       \"Options\" :> {{}}, \"DefaultOptions\" :> {{}}]]]"
+    );
+    let state = instantiate_stored_manipulate(code, &stored)
+      .expect("the stored widget opens");
+    assert_eq!(state.controls.len(), 1);
+    let control = &state.controls[0];
+    let manipulate::ControlState::Discrete {
+      values,
+      value_labels,
+      value_label_svgs,
+      value_label_runs,
+      value_tooltips,
+      ..
+    } = control
+    else {
+      panic!("expected a discrete control, got {control:?}");
+    };
+    assert_eq!(value_label_svgs.len(), values.len());
+    assert_eq!(value_label_runs.len(), values.len());
+    assert_eq!(value_tooltips.len(), values.len());
+    (values.clone(), value_labels.clone(), control.current_code())
+  }
+
+  /// A choice list computed from data that has shrunk since the notebook was
+  /// saved opens with every choice the dump stores, on the saved one.
+  #[test]
+  fn instantiate_stored_manipulate_restores_dropped_choices() {
+    let code = "Manipulate[c, {{c, 2, \"kind\"}, \
+      Union[{2, 5}, Intersection[{3, 4}, {}]]}]";
+    let (values, labels, current) = opened_choices(code, "{2, 3, 4, 5}", "3");
+    assert_eq!(values, ["2", "3", "4", "5"]);
+    assert_eq!(labels, ["2", "3", "4", "5"]);
+    assert_eq!(current, "3");
+    // The selection follows its value, not its position, in the longer list.
+    let (_, _, current) = opened_choices(code, "{2, 3, 4, 5}", "5");
+    assert_eq!(current, "5");
+  }
+
+  /// Choices the dump does not know mean the source was edited after the
+  /// widget was saved: the live list wins.
+  #[test]
+  fn instantiate_stored_manipulate_keeps_edited_choices() {
+    let code = "Manipulate[c, {{c, 2, \"kind\"}, {2, 7}}]";
+    let (values, _, current) = opened_choices(code, "{2, 3, 4, 5}", "2");
+    assert_eq!(values, ["2", "7"]);
+    assert_eq!(current, "2");
   }
 
   /// A control bounded by symbols the notebook never defines (the "Apple in
