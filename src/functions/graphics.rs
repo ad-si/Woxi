@@ -66081,9 +66081,9 @@ fn unwrap_dynamic_wrapper_body(args: &[Expr]) -> Option<Vec<Expr>> {
     {
       targets(lhs, out);
     }
-    crate::syntax::expr_children(e)
-      .into_iter()
-      .for_each(|c| assigned(c, out));
+    for c in crate::syntax::expr_children(e) {
+      assigned(c, out);
+    }
   }
 
   let mut body = args.first()?;
