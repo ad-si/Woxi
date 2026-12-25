@@ -19293,8 +19293,8 @@ fn frame_edge_marks(
   svg_w: f64,
   edge_stroke: &str,
 ) -> Vec<(f64, Option<String>, (f64, f64), String)> {
-  match explicit {
-    Some(list) => list
+  if let Some(list) = explicit {
+    list
       .iter()
       .map(|t| {
         let reach = t
@@ -19306,24 +19306,23 @@ fn frame_edge_marks(
         );
         (t.pos, Some(t.label.clone()), reach, stroke)
       })
-      .collect(),
-    None => {
-      let ticks = generate_ticks(range.0, range.1);
-      let step = tick_sequence_step(&ticks);
-      let minor = axis_minor_ticks(&TickSpec::Automatic, range.0, range.1);
-      ticks
-        .iter()
-        .map(|&v| {
-          let label = svg_escape(&format_tick_in_sequence(v, step));
-          (v, Some(label), (major_len, 0.0), edge_stroke.to_string())
-        })
-        .chain(
-          minor
-            .into_iter()
-            .map(|v| (v, None, (minor_len, 0.0), edge_stroke.to_string())),
-        )
-        .collect()
-    }
+      .collect()
+  } else {
+    let ticks = generate_ticks(range.0, range.1);
+    let step = tick_sequence_step(&ticks);
+    let minor = axis_minor_ticks(&TickSpec::Automatic, range.0, range.1);
+    ticks
+      .iter()
+      .map(|&v| {
+        let label = svg_escape(&format_tick_in_sequence(v, step));
+        (v, Some(label), (major_len, 0.0), edge_stroke.to_string())
+      })
+      .chain(
+        minor
+          .into_iter()
+          .map(|v| (v, None, (minor_len, 0.0), edge_stroke.to_string())),
+      )
+      .collect()
   }
 }
 
