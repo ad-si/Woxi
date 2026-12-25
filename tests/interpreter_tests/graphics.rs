@@ -14961,6 +14961,55 @@ mod plot3d {
         );
       }
 
+      // `PlotPoints -> n` sets the sampling grid: a coarser grid gives a
+      // surface of fewer triangles, a finer one more.
+      #[test]
+      fn plot_points_sets_the_grid() {
+        assert_eq!(
+          interpret(
+            "n[p_] := Length[Cases[RegionPlot3D[x^2 + y^2 + z^2 < 1, \
+             {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, PlotPoints -> p], \
+             Polygon[l_] :> l, Infinity][[1]]]; \
+             {n[6] < n[10] < n[20]}"
+          )
+          .unwrap(),
+          "{True}"
+        );
+      }
+
+      // `Axes -> Dynamic[False]` (a `Manipulate` toggling the axes) hides
+      // them like `Axes -> False`; the symbolic form keeps the `Dynamic`.
+      #[test]
+      fn dynamic_axes_option() {
+        assert_eq!(
+          interpret(
+            "g = RegionPlot3D[x^2 + y^2 + z^2 < 1, {x, -1, 1}, {y, -1, 1}, \
+             {z, -1, 1}, Axes -> Dynamic[False], PlotPoints -> 5]; \
+             {StringFreeQ[ExportString[g, \"SVG\"], \"<text\"], \
+             Options[g, Axes]}"
+          )
+          .unwrap(),
+          "{True, {Axes -> Dynamic[False]}}"
+        );
+      }
+
+      #[test]
+      fn dynamic_options_in_plot_and_graphics3d() {
+        assert_eq!(
+          interpret(
+            "p = Plot[x, {x, 0, 1}, Axes -> Dynamic[False]]; \
+             {StringFreeQ[ExportString[p, \"SVG\"], \"<text\"], \
+             Options[p, Axes], \
+             StringFreeQ[ExportString[Graphics3D[Sphere[], \
+             Axes -> Dynamic[False]], \"SVG\"], \"<text\"], \
+             StringFreeQ[ExportString[Graphics3D[Sphere[], \
+             Axes -> Dynamic[True]], \"SVG\"], \"<text\"]}"
+          )
+          .unwrap(),
+          "{True, {Axes -> Dynamic[False]}, True, False}"
+        );
+      }
+
       /// A steep condition combined with shallow ones keeps its curved
       /// boundary on the true surface. Regression: the shallow conditions
       /// clipped the combined field near the curve, so the well's wall came

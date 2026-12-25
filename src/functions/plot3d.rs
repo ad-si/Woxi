@@ -29019,19 +29019,37 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // closed off where it meets the box — as wolframscript draws it.
   if let Some(field) = region_signed_field(body) {
     reset_scalar_3d_cache();
-    const CELLS: usize = 24;
+    // `PlotPoints -> n` samples n points per direction (n - 1 cells), as
+    // in `ContourPlot3D`; the default grid stands in for `Automatic`.
+    let plot_points = args[4..].iter().find_map(|o| match o {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotPoints") => {
+        match evaluate_expr_to_expr(replacement).ok()? {
+          Expr::Integer(n) if n >= 2 => Some(n as usize),
+          Expr::List(ref items) => match items.first() {
+            Some(Expr::Integer(n)) if *n >= 2 => Some(*n as usize),
+            _ => None,
+          },
+          _ => None,
+        }
+      }
+      _ => None,
+    });
+    let cells: usize = plot_points.map_or(24, |p| p - 1);
     let ranges = [(x_min, x_max), (y_min, y_max), (z_min, z_max)];
     // One layer beyond each face, outside the region, so the surface
     // closes on the face itself.
-    let n = CELLS + 3;
+    let n = cells + 3;
     let samples = sample_region_field(
       &field,
       [xvar.as_str(), yvar.as_str(), zvar.as_str()],
       ranges,
-      CELLS,
+      cells,
       false,
     );
-    let m = CELLS + 1;
+    let m = cells + 1;
     let mut grid = vec![vec![vec![f64::NAN; n]; n]; n];
     let mut inside_any = false;
     for (i, plane) in grid.iter_mut().enumerate() {
@@ -29064,7 +29082,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if inside_any {
       // The padded grid spans one cell more on each side; the faces of the
       // box are where the padding meets the samples.
-      let h = [0, 1, 2].map(|d| (ranges[d].1 - ranges[d].0) / CELLS as f64);
+      let h = [0, 1, 2].map(|d| (ranges[d].1 - ranges[d].0) / cells as f64);
       let padded: [(f64, f64); 3] =
         [0, 1, 2].map(|d| (ranges[d].0 - h[d], ranges[d].1 + h[d]));
       // Shift the outer layer onto the face: `contour3d_render` spaces the
