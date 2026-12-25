@@ -717,12 +717,12 @@ fn find_search_spec_message(
         || crate::evaluator::evaluate_expr_to_expr(e)
           .is_ok_and(|v| crate::functions::predicate_ast::is_numeric_q(&v))
     };
-    // `{x, y}` names two variables for the optimizers; a start that is no
-    // variable (`{x, -Infinity}`), or any value of a longer spec, is
-    // checked.
+    // `{x, y}` and `{x, y, z, …}` name variables for the optimizers; a
+    // start that is no variable (`{x, -Infinity}`), or any value of a
+    // longer spec that is not all variables, is checked.
     let checked = no_variable
       || root
-      || items.len() >= 3
+      || (items.len() >= 3 && !items[1..].iter().all(is_var))
       || (items.len() == 2
         && !is_var(&items[1])
         // (Any non-numeric symbol counts, `Infinity` included.)
