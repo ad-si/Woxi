@@ -654,3 +654,249 @@ mod entity_property_qualifiers {
     }
   }
 }
+
+mod astronomical_classes {
+  use super::*;
+
+  fn eval(code: &str) -> String {
+    interpret(code).unwrap()
+  }
+
+  #[test]
+  fn classes_list_their_objects() {
+    assert_eq!(
+      eval("AstronomicalData[\"Classes\"]"),
+      "{DwarfPlanet, NakedEyeStar, Planet, PlanetaryMoon, StarBrightest10, \
+       StarBrightest100}"
+    );
+    assert_eq!(
+      eval("AstronomicalData[\"Planet\"]"),
+      "{Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, Neptune}"
+    );
+    assert_eq!(
+      eval("AstronomicalData[\"StarBrightest10\"]"),
+      "{Sun, Sirius, Canopus, Arcturus, RigelKentaurusA, Vega, Capella, \
+       Rigel, Procyon, Betelgeuse}"
+    );
+    assert_eq!(
+      eval("Length[AstronomicalData[\"StarBrightest100\"]]"),
+      "100"
+    );
+    assert_eq!(
+      eval("Take[AstronomicalData[\"PlanetaryMoon\"], 5]"),
+      "{Moon, Phobos, Deimos, Metis, Adrastea}"
+    );
+  }
+
+  /// Every property a class lists has a value (possibly `Missing`) for each
+  /// of its objects, and every class is non-empty.
+  #[test]
+  fn listed_properties_evaluate_for_every_object() {
+    assert_eq!(
+      eval(
+        "AllTrue[{\"Planet\", \"DwarfPlanet\", \"StarBrightest10\"}, \
+         Function[c, FreeQ[Outer[AstronomicalData, AstronomicalData[c], \
+         AstronomicalData[c, \"Properties\"]], AstronomicalData]]]"
+      ),
+      "True"
+    );
+    assert_eq!(
+      eval(
+        "SubsetQ[AstronomicalData[\"Properties\"], \
+         AstronomicalData[\"PlanetaryMoon\", \"Properties\"]]"
+      ),
+      "True"
+    );
+    assert_eq!(
+      eval(
+        "AstronomicalData[\"Mars\", \"Properties\"] === \
+         AstronomicalData[\"Planet\", \"Properties\"]"
+      ),
+      "True"
+    );
+  }
+
+  #[test]
+  fn physical_properties_are_si_quantities() {
+    assert_eq!(
+      eval("AstronomicalData[\"Jupiter\", \"Gravity\"]"),
+      "Quantity[24.79, Meters/Seconds^2]"
+    );
+    assert_eq!(
+      eval("AstronomicalData[\"Earth\", \"Radius\"]"),
+      eval("Quantity[6371008.4, \"Meters\"]")
+    );
+    assert_eq!(
+      eval(
+        "AstronomicalData[\"Earth\", \"Diameter\"] == \
+         2 AstronomicalData[\"Earth\", \"Radius\"]"
+      ),
+      "True"
+    );
+  }
+
+  /// The tabulated gravity and density agree with mass and radius.
+  #[test]
+  fn moon_properties_are_consistent() {
+    assert_eq!(
+      eval(
+        "With[{m = QuantityMagnitude[AstronomicalData[\"Titan\", \"Mass\"]], \
+         r = QuantityMagnitude[AstronomicalData[\"Titan\", \"Radius\"]]}, \
+         {Abs[6.6743*^-11 m/r^2/QuantityMagnitude[AstronomicalData[\"Titan\", \
+         \"Gravity\"]] - 1] < 0.001, Abs[m/(4/3 Pi r^3)/QuantityMagnitude[\
+         AstronomicalData[\"Titan\", \"Density\"]] - 1] < 0.001}]"
+      ),
+      "{True, True}"
+    );
+  }
+
+  #[test]
+  fn satellites_from_the_closest_outward() {
+    assert_eq!(
+      eval(
+        "AstronomicalData[#, \"Satellites\"] & /@ {\"Venus\", \"Earth\", \"Mars\"}"
+      ),
+      "{{}, {Moon}, {Phobos, Deimos}}"
+    );
+    assert_eq!(
+      eval("Take[AstronomicalData[\"Jupiter\", \"Satellites\"], 8]"),
+      "{Metis, Adrastea, Amalthea, Thebe, Io, Europa, Ganymede, Callisto}"
+    );
+    assert_eq!(
+      eval("AstronomicalData[\"Titan\", \"OrbitCenter\"]"),
+      "Saturn"
+    );
+  }
+
+  /// Atlas is a moon of Saturn and a star of the Pleiades: the moon has the
+  /// name, and the star is listed and found under its designation.
+  #[test]
+  fn a_name_shared_by_a_moon_and_a_star_is_the_moons() {
+    assert_eq!(
+      eval("AstronomicalData[\"Atlas\", \"OrbitCenter\"]"),
+      "Saturn"
+    );
+    assert_eq!(eval("AstronomicalData[\"27Tauri\"]"), "27Tauri");
+    assert_eq!(
+      eval("MemberQ[AstronomicalData[\"NakedEyeStar\"], \"Atlas\"]"),
+      "False"
+    );
+  }
+
+  /// A provisional designation is addressed run together and written with
+  /// its slash and blanks.
+  #[test]
+  fn names_and_missing_values() {
+    assert_eq!(
+      eval("AstronomicalData[\"S2003J2\", \"Name\"]"),
+      "S/2003 J 2"
+    );
+    assert_eq!(eval("AstronomicalData[\"S/2003 J 2\"]"), "S2003J2");
+    assert_eq!(
+      eval("AstronomicalData[\"RigelKentaurusA\", \"Name\"]"),
+      "Rigel Kentaurus A"
+    );
+    assert_eq!(
+      eval("AstronomicalData[\"S2003J2\", \"Mass\"]"),
+      "Missing[NotAvailable]"
+    );
+    assert_eq!(
+      eval("AstronomicalData[\"Mars\", \"NoSuchProperty\"]"),
+      "AstronomicalData[Mars, NoSuchProperty]"
+    );
+  }
+
+  #[test]
+  fn constellations_from_designations() {
+    assert_eq!(
+      eval(
+        "AstronomicalData[#, \"Constellation\"] & /@ {\"Sirius\", \
+         \"Procyon\", \"Vega\", \"RigelKentaurusA\", \"Capella\"}"
+      ),
+      "{CanisMajor, CanisMinor, Lyra, Centaurus, Auriga}"
+    );
+    // The Sun is always in one of the 13 constellations of the ecliptic.
+    assert_eq!(
+      eval(
+        "MemberQ[{\"Aries\", \"Taurus\", \"Gemini\", \"Cancer\", \"Leo\", \
+         \"Virgo\", \"Libra\", \"Scorpius\", \"Ophiuchus\", \"Sagittarius\", \
+         \"Capricornus\", \"Aquarius\", \"Pisces\"}, \
+         AstronomicalData[\"Sun\", \"Constellation\"]]"
+      ),
+      "True"
+    );
+  }
+
+  #[test]
+  fn pictures_are_images() {
+    assert_eq!(
+      eval(
+        "Union[ImageDimensions[AstronomicalData[#, \"Image\"]] & /@ \
+         AstronomicalData[\"Planet\"]]"
+      ),
+      "{{120, 120}}"
+    );
+  }
+}
+
+mod formatted_grid_cells {
+  use super::*;
+
+  fn svg_width(code: &str) -> f64 {
+    let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+    let start = svg.find("width=\"").unwrap() + 7;
+    svg[start..].split('"').next().unwrap().parse().unwrap()
+  }
+
+  /// A number format around a picture leaves the picture: it used to print
+  /// `-Image-`.
+  #[test]
+  fn number_form_of_an_image_draws_the_image() {
+    for form in ["NumberForm", "PaddedForm"] {
+      for cell in [
+        format!("{form}[Image[{{{{0, 1}}, {{1, 0}}}}], {{4, 2}}]"),
+        format!("Text[{form}[Image[{{{{0, 1}}, {{1, 0}}}}], {{4, 2}}]]"),
+      ] {
+        for code in [cell.clone(), format!("Grid[{{{{\"a\", {cell}}}}}]")] {
+          let svg =
+            interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+          assert!(svg.contains("<image"), "{code}");
+          assert!(!svg.contains("-Image-"), "{code}");
+        }
+      }
+    }
+  }
+
+  /// Each number of a formatted list raises its own exponent; the exponents
+  /// used to be printed in front of the list.
+  #[test]
+  fn number_form_of_a_list_in_scientific_notation() {
+    for code in [
+      "Text[NumberForm[{1.234*^9, 2.5, -5.678*^10}, {4, 2}]]",
+      "Grid[{{\"a\", Text[NumberForm[{1.234*^9, 2.5, -5.678*^10}, {4, 2}]]}}]",
+    ] {
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      let raised = |e: &str| {
+        format!(
+          "10<tspan baseline-shift=\"super\" font-size=\"70%\">{e}</tspan>"
+        )
+      };
+      assert!(svg.contains(&format!("{{1.23 × {}", raised("9"))), "{code}");
+      assert!(
+        svg.contains(&format!(", 2.50, -5.68 × {}}}", raised("10"))),
+        "{code}"
+      );
+    }
+  }
+
+  /// The column is as wide as the typeset `3.70 m/s²`, not as the source
+  /// text of its `NumberForm[Quantity[…], …]`.
+  #[test]
+  fn formatted_quantity_column_is_as_wide_as_its_text() {
+    let quantity = "Quantity[3.71, \"Meters\"/\"Seconds\"^2]";
+    assert_eq!(
+      svg_width(&format!("Grid[{{{{NumberForm[{quantity}, {{4, 2}}]}}}}]")),
+      svg_width(&format!("Grid[{{{{{quantity}}}}}]"))
+    );
+  }
+}

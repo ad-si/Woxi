@@ -20257,7 +20257,11 @@ pub fn number_form_numberless_value<'a>(
       | Expr::BigInteger(_)
       | Expr::Real(_)
       | Expr::BigFloat(..) => true,
-      Expr::String(_) | Expr::Identifier(_) | Expr::Constant(_) => false,
+      Expr::String(_)
+      | Expr::Identifier(_)
+      | Expr::Constant(_)
+      | Expr::Image { .. }
+      | Expr::Graphics { .. } => false,
       Expr::List(items) => items.iter().any(has_number),
       Expr::FunctionCall { name, args } => {
         name == "BaseForm" || args.iter().any(has_number)

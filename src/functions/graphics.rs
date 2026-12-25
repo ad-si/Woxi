@@ -30768,6 +30768,11 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
   {
     return expr_to_svg_markup(&q);
   }
+  if let Expr::FunctionCall { name, args } = expr
+    && let Some(list) = number_form_of_scientific_list(name, args)
+  {
+    return expr_to_svg_markup(&list);
+  }
   // `Derivative[n][f]` typesets as `f` followed by its prime marks
   // (`θ₁′`), not as the raw `Derivative[1][…]` application.
   if let Some((func, order)) = as_derivative_of(expr) {
@@ -32100,6 +32105,21 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
   // format hoisted out of its `Style`/`Text`), not the raw wrapper text.
   if let Some(styled) = normalize_display_style(expr) {
     return estimate_display_width(&styled);
+  }
+  // `NumberForm[Quantity[m, u], spec]` is drawn as its formatted magnitude
+  // and abbreviated unit (see `expr_to_svg_markup`).
+  if let Expr::FunctionCall { name, args } = expr
+    && let Some(q) =
+      crate::evaluator::dispatch::complex_and_special::number_form_of_quantity(
+        name, args,
+      )
+  {
+    return estimate_display_width(&q);
+  }
+  if let Expr::FunctionCall { name, args } = expr
+    && let Some(list) = number_form_of_scientific_list(name, args)
+  {
+    return estimate_display_width(&list);
   }
   if let Some((base, exp)) = as_power(expr) {
     // `Subscript[x, i]^k` stacks the exponent over the index.
@@ -43420,6 +43440,9 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
   {
     return grid_cell_graphic(&call1("Text", call("Grid", args.to_vec())));
   }
+  if let Some(picture) = formatted_picture(cell) {
+    return grid_cell_graphic(picture);
+  }
   if let Some(svg) = traditional_inline_box_cell_svg(cell) {
     return parse_svg_dimensions(&svg).map(|d| (svg, d.nat_w, d.nat_h));
   }
@@ -43830,8 +43853,33 @@ fn grid_image_shown_size(cell: &Expr) -> Option<(f64, f64)> {
   }
 }
 
+/// The picture a number format is put around, as when a table formats a
+/// whole column: there is no number in `NumberForm[image, {4, 2}]` to
+/// format, so it shows the image itself.
+pub(crate) fn formatted_picture(expr: &Expr) -> Option<&Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if !matches!(
+    name.as_str(),
+    "NumberForm"
+      | "PaddedForm"
+      | "AccountingForm"
+      | "ScientificForm"
+      | "EngineeringForm"
+  ) {
+    return None;
+  }
+  args
+    .first()
+    .filter(|a| matches!(a, Expr::Image { .. } | Expr::Graphics { .. }))
+}
+
 /// Check if a cell is or contains an Expr::Image (unwrapping Style).
 fn unwrap_to_image(cell: &Expr) -> Option<&Expr> {
+  if let Some(picture) = formatted_picture(cell) {
+    return unwrap_to_image(picture);
+  }
   match cell {
     Expr::Image { .. } => Some(cell),
     Expr::FunctionCall { name, args }
@@ -54121,6 +54169,7 @@ pub fn unwrap_display_wrappers_with(expr: &Expr, peel_tabview: bool) -> Expr {
         }
         None => false,
       },
+      _ if formatted_picture(&current).is_some() => true,
       // `PaddedForm[Grid[…], spec]` & co. format the numbers inside the
       // layout; the layout itself is drawn as usual.
       "NumberForm" | "PaddedForm" | "AccountingForm"
@@ -54243,6 +54292,34 @@ fn is_number_form_layout(expr: &Expr) -> bool {
           if args.first().is_some_and(is_number_form_layout))))
 }
 
+/// The list of formatted elements a number format around a list with a
+/// number in scientific notation typesets as: `NumberForm[{1.5*^9, 2}, 3]`
+/// raises the exponent of its first element, where the two-line text of the
+/// whole list would put it out of place. `None` for any other expression.
+fn number_form_of_scientific_list(name: &str, args: &[Expr]) -> Option<Expr> {
+  if !matches!(name, "NumberForm" | "PaddedForm" | "AccountingForm") {
+    return None;
+  }
+  let Some((Expr::List(items), spec)) = args.split_first() else {
+    return None;
+  };
+  crate::functions::string_ast::number_form_family_to_string(name, args)
+    .filter(|text| text.contains('\n'))?;
+  Some(Expr::List(
+    items
+      .iter()
+      .map(|item| {
+        call(
+          name,
+          std::iter::once(item.clone())
+            .chain(spec.iter().cloned())
+            .collect(),
+        )
+      })
+      .collect(),
+  ))
+}
+
 /// Apply a `NumberForm`-family wrapper (head `head`, extra arguments
 /// `spec`) to every number in the cells of a `Grid`/`Column`/`Row`,
 /// leaving layout options and non-numeric cells untouched.
@@ -54254,6 +54331,9 @@ fn number_form_layout_items(head: &str, spec: &[Expr], expr: &Expr) -> Expr {
       match crate::functions::string_ast::number_form_family_to_string(
         head, &inner,
       ) {
+        // Scientific notation needs its raised exponent typeset, which the
+        // number form itself is.
+        Some(s) if split_scientific_2d(&s).is_some() => call(head, inner),
         Some(s) => Expr::String(s.trim().to_string()),
         None => expr.clone(),
       }
@@ -54264,6 +54344,18 @@ fn number_form_layout_items(head: &str, spec: &[Expr], expr: &Expr) -> Expr {
         .map(|e| number_form_layout_items(head, spec, e))
         .collect(),
     ),
+    // A quantity keeps its unit beside the formatted magnitude.
+    Expr::FunctionCall { name, args }
+      if name == "Quantity" && args.len() == 2 =>
+    {
+      call(
+        name,
+        vec![
+          number_form_layout_items(head, spec, &args[0]),
+          args[1].clone(),
+        ],
+      )
+    }
     Expr::FunctionCall { name, args }
       if matches!(
         name.as_str(),
@@ -60835,6 +60927,35 @@ pub fn wrap_wide_text_to_width(expr: &Expr, width: f64) -> Option<Expr> {
   })
 }
 
+/// An upper bound, in points, of the width of a cell that is a plain
+/// one-line string in the default text style, also under `Text` or a number
+/// format it has no number for. `None` for any other cell.
+fn plain_text_width_bound(cell: &Expr) -> Option<f64> {
+  match cell {
+    Expr::String(s)
+      if !s.contains(crate::functions::string_ast::BOX_START)
+        && !s.contains('\n') =>
+    {
+      Some(s.chars().count() as f64 * 16.0)
+    }
+    Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
+      plain_text_width_bound(&args[0])
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "NumberForm" | "PaddedForm" | "AccountingForm"
+      ) =>
+    {
+      let value = args.first()?;
+      matches!(value, Expr::String(_))
+        .then(|| plain_text_width_bound(value))
+        .flatten()
+    }
+    _ => None,
+  }
+}
+
 fn wrap_wide_layout_text(
   layout: &Expr,
   width: f64,
@@ -60945,13 +61066,70 @@ fn wrap_wide_layout_text(
     "Grid" => {
       let (opts, mut rows) = grid_rows_of(layout)?;
       // A cell keeps its padding on either side of the text.
-      let line_width = (width - 12.0).max(1.0);
+      let widths: Vec<Vec<f64>> = rows
+        .iter()
+        .map(|row| {
+          row
+            .iter()
+            .map(|cell| {
+              // Rendering each cell of a long table just to measure it is
+              // slow, and most are words that cannot be too wide.
+              match plain_text_width_bound(cell) {
+                Some(bound) if styles.is_empty() && bound <= width / 3.0 => {
+                  bound
+                }
+                _ => styled_width(cell),
+              }
+            })
+            .collect()
+        })
+        .collect();
+      let too_wide = |w: f64| w > width + 0.5;
+      if !widths.iter().flatten().any(|&w| too_wide(w)) {
+        return None;
+      }
+      // The columns beside a too wide one keep their room: what they leave
+      // is the width its lines break at.
+      let ncols = widths.iter().map(Vec::len).max().unwrap_or(0);
+      let column_widths: Vec<f64> = (0..ncols)
+        .map(|j| {
+          rows
+            .iter()
+            .zip(&widths)
+            .filter_map(|(row, w)| row.get(j).zip(w.get(j)))
+            .filter(|(cell, w)| !too_wide(**w) && !is_span_marker(cell))
+            .map(|(cell, w)| {
+              if plain_text_width_bound(cell).is_some() {
+                // The bound is generous; the typeset text is what counts.
+                w.min(estimate_display_width(cell) * 8.4)
+              } else {
+                *w
+              }
+            })
+            .fold(0.0, f64::max)
+        })
+        .collect();
+      let line_width_in = |j: usize, row: &[f64]| {
+        let beside: f64 = (0..row.len())
+          .filter(|&k| k != j)
+          .map(|k| column_widths[k] + 14.0)
+          .sum();
+        // Columns that leave too little room are not made way for.
+        let left = width - 12.0 - beside;
+        if left >= width / 3.0 {
+          left
+        } else {
+          width - 12.0
+        }
+        .max(1.0)
+      };
       let mut changed = false;
-      for row in &mut rows {
-        for cell in row.iter_mut() {
+      for (row, row_widths) in rows.iter_mut().zip(&widths) {
+        for (j, cell) in row.iter_mut().enumerate() {
+          let line_width = line_width_in(j, row_widths);
           // A cell holding a table of its own (`Text[Grid[…]]`) narrows
           // that table's widest text columns until it fits the cell.
-          if styled_width(cell) > width + 0.5
+          if too_wide(row_widths[j])
             && let Some(flowed) =
               wrap_list_text(cell, line_width, styles, traditional, cell_width)
                 .or_else(|| {
@@ -61428,6 +61606,23 @@ fn wrap_list_text_in(
         prose,
       )?;
       Some(rebuilt(name, args, content))
+    }
+    // A number format around a list formats its elements, and breaks between
+    // them like the bare list.
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "NumberForm" | "PaddedForm" | "AccountingForm"
+      ) && matches!(args.first(), Some(Expr::List(_))) =>
+    {
+      wrap_list_text_in(
+        &number_form_layout_items(name, &args[1..], &args[0]),
+        width,
+        styles,
+        traditional,
+        cell_width,
+        prose,
+      )
     }
     Expr::List(items) if !items.is_empty() && no_graphic(items) => {
       let mut segments: Vec<Vec<Expr>> = vec![Vec::new()];
