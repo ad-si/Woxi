@@ -7617,6 +7617,55 @@ mod tests {
     }
   }
 
+  /// A `Grid` row whose cells are a control and a `Button` puts the button
+  /// beside the control, as it does for a `Row`, also when the control is
+  /// a numbered `Place[n]` slot; a button in a row of its own still starts
+  /// a line. Regression: such a button was drawn on a line of its own below
+  /// its grid row.
+  #[test]
+  fn grid_row_button_joins_the_control_before_it() {
+    for place in ["Control", "Place", "Manipulate`Place"] {
+      let show = if place == "Control" {
+        r#"Control[{{show, False, "show"}, {True, False}}]"#.to_string()
+      } else {
+        format!("{place}[1]")
+      };
+      let placed = if place == "Control" {
+        String::new()
+      } else {
+        r#"{{show, False, "show"}, {True, False}, ControlPlacement -> 1},"#
+          .to_string()
+      };
+      let code = format!(
+        r#"Manipulate[
+          {{a, show}},
+          {placed}
+          Grid[{{
+            {{Control[{{{{a, 1, "a"}}, 0, 2}}]}},
+            {{{show}, Button["reset", a = 1; show = False]}},
+            {{Button["again", a = 2]}}
+          }}]
+        ]"#
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("parse Manipulate expr");
+      let state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      assert!(state.error.is_none(), "{place}: {:?}", state.error);
+      let joins: Vec<bool> = (0..state.controls.len())
+        .map(|i| state.joins_previous_control(i))
+        .collect();
+      assert_eq!(state.controls.len(), 4, "{place}: {:?}", state.controls);
+      assert_eq!(joins, vec![false, false, true, false], "{place}");
+      assert!(
+        matches!(
+          &state.controls[2],
+          ControlState::Button { label, .. } if label == "reset"
+        ),
+        "{place}"
+      );
+    }
+  }
+
   /// Text written between the controls of one `Row` (blank padding or a
   /// caption) stays on their line: the heading row it becomes joins the
   /// control before it, and the control after it joins in turn. A text row
