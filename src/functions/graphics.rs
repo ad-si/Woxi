@@ -45932,6 +45932,13 @@ fn grid_svg_styled_internal_reporting(
   // literal `Dynamic[…]` expression), which is how a Demonstration's
   // readout panel used to render. `resolve_display_item` already does this
   // for `Row`/`Column` cells; `Grid` cells need the same treatment.
+  // A `Tooltip[content, tip]` cell shows its content; note its tip before
+  // the wrapper comes off, so the drawn cell can be marked as a hover
+  // region.
+  let cell_tips: Vec<Vec<Option<String>>> = rows
+    .iter()
+    .map(|row| row.iter().map(grid_cell_tooltip).collect())
+    .collect();
   // `Item[content, opts…]` sets one cell's own `Alignment`, `Background`
   // and `Frame`, over the grid's; note them before the wrapper comes off.
   let mut item_aligns: Vec<((usize, usize), &'static str)> = Vec::new();
@@ -47722,6 +47729,10 @@ fn grid_svg_styled_internal_reporting(
         x_offset += col_widths[j];
         continue;
       }
+      // Where this cell's drawing starts, so a `Tooltip` cell can be
+      // marked as a hover region once it is drawn.
+      let cell_start = svg.len();
+      let cell_tip = cell_tips.get(i).and_then(|r| r.get(j)).cloned().flatten();
       let col_w: f64 = {
         let end = (j + span_width(row, j)).min(num_cols);
         col_widths[j..end].iter().sum()
@@ -47879,6 +47890,7 @@ fn grid_svg_styled_internal_reporting(
           "<svg x=\"{gx:.1}\" y=\"{gy:.1}\" width=\"{nat_w:.1}\" height=\"{nat_h:.1}\" viewBox=\"{}\" preserveAspectRatio=\"xMidYMid meet\">\n{}</svg>\n",
           parsed.view_box, parsed.inner_content
         ));
+        mark_tooltip_region(&mut svg, cell_start, cell_tip.as_deref());
         x_offset += col_widths[j];
         continue;
       }
@@ -48151,6 +48163,7 @@ fn grid_svg_styled_internal_reporting(
           svg.push_str(&text_elem);
         }
       }
+      mark_tooltip_region(&mut svg, cell_start, cell_tip.as_deref());
       // Only this column's width: the placeholders of a spanned cell add
       // their own columns as the loop reaches them.
       x_offset += col_widths[j];
@@ -51367,6 +51380,41 @@ pub(crate) fn button_hit_rect(
 /// plain text of the label (see [`tooltip_label_text`]). A live widget (Woxi
 /// Studio) shows that text while the pointer is over the group.
 pub const TOOLTIP_HIT_ID_PREFIX: &str = "woxi-tip-";
+
+/// The hover text of a `Grid` cell `Tooltip[content, label, …]`, looking
+/// through `Item[…]` and `Style[…]` around it, or `None` for a cell without
+/// a tooltip or with an empty label.
+fn grid_cell_tooltip(cell: &Expr) -> Option<String> {
+  let Expr::FunctionCall { name, args } = cell else {
+    return None;
+  };
+  match name.as_str() {
+    "Tooltip" if args.len() >= 2 => {
+      let text = tooltip_label_text(&args[1]);
+      (!text.trim().is_empty()).then_some(text)
+    }
+    "Item" | "Style" if !args.is_empty() => grid_cell_tooltip(&args[0]),
+    _ => None,
+  }
+}
+
+/// Group what was drawn into `svg` since `start` under a
+/// [`TOOLTIP_HIT_ID_PREFIX`] id carrying `tip`, so a live widget shows the
+/// text while the pointer is over it. Nothing drawn, or no tip, leaves `svg`
+/// as it is.
+fn mark_tooltip_region(svg: &mut String, start: usize, tip: Option<&str>) {
+  let Some(tip) = tip else {
+    return;
+  };
+  if svg.len() <= start {
+    return;
+  }
+  svg.insert_str(
+    start,
+    &format!("<g id=\"{TOOLTIP_HIT_ID_PREFIX}{}\">\n", hex_encode(tip)),
+  );
+  svg.push_str("</g>\n");
+}
 
 /// Decode the label text of a [`TOOLTIP_HIT_ID_PREFIX`] id.
 pub fn tooltip_text_from_hit_id(id: &str) -> Option<String> {

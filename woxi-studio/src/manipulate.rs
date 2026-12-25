@@ -18254,6 +18254,52 @@ mod tooltip_region_tests {
     assert_eq!(state.text_output.as_deref(), Some("{1, 0, 1, 0}"));
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a grid of styled
+  /// labels, each explained by a tooltip). `Tooltip[label, tip]` cells of a
+  /// `Grid` become hover regions over their own cell, carrying the tip,
+  /// while plain cells and empty tips get none. Regression: grid cells
+  /// dropped the tip, so hovering a label showed nothing.
+  /// This is a self-authored, construct-equivalent example.
+  #[test]
+  fn tooltip_cells_of_a_grid_become_hover_regions() {
+    let code = r#"Manipulate[
+      Grid[Partition[Table[
+        If[k <= n,
+          Tooltip[Style[FromCharacterCode[64 + k], RGBColor[1, 0, 0]],
+            "letter " <> ToString[k]],
+          Tooltip["-", ""]], {k, 6}], 3],
+        ItemSize -> {3, 2}, Background -> Black],
+      {{n, 4, "count"}, {2, 4}}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let regions = &state.tooltip_regions;
+    let texts: Vec<&str> = regions.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(texts, ["letter 1", "letter 2", "letter 3", "letter 4"]);
+    // Each region covers just its own label: the first row's labels sit
+    // side by side, the fourth starts the second row below them.
+    let [a, b, c, d] = &regions[..] else {
+      unreachable!()
+    };
+    assert!(a.x + a.width <= b.x && b.x + b.width <= c.x, "{regions:?}");
+    assert!((a.y - b.y).abs() < 1.0, "{regions:?}");
+    assert!(d.y >= a.y + a.height, "{regions:?}");
+    assert!((d.x - a.x).abs() < 1.0, "{regions:?}");
+
+    assert!(state.select_discrete_index(0, 0));
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let texts: Vec<&str> = state
+      .tooltip_regions
+      .iter()
+      .map(|r| r.text.as_str())
+      .collect();
+    assert_eq!(texts, ["letter 1", "letter 2"]);
+  }
+
   /// A picture without any `Tooltip` has no hover regions.
   #[test]
   fn a_picture_without_tooltips_has_no_hover_regions() {
