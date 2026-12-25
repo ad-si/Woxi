@@ -1231,9 +1231,11 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
     return Some(label);
   }
   // Columns standing side by side in a `Row` keep their own widths and
-  // alignments, so the row is typeset whole as well.
+  // alignments, so the row is typeset whole as well, and so is shaded
+  // text, whose `Background` is drawn behind its part of the line.
   if let Some((svg, w, h)) =
     crate::functions::graphics::plot_label_column_row_svg(expr)
+      .or_else(|| crate::functions::graphics::plot_label_shaded_text_svg(expr))
   {
     let text = crate::functions::graphics::expr_to_svg_markup_lines(expr)
       .iter()
