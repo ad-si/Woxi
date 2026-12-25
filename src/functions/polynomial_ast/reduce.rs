@@ -39,10 +39,44 @@ pub fn reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     vec![],
   );
   let previous = REDUCE_PRESENTATION.with(|f| f.replace(true));
-  let result = reduce_ast_unquieted(args);
+  let result = reduce_ast_unquieted(args).map(|result| {
+    // A transcendental entire equation in a disk the solvers gave up on
+    // (`False` or unevaluated) has finitely many zeros there, found
+    // numerically.
+    let gave_up = matches!(&result, Expr::Identifier(b) if b == "False")
+      || matches!(&result, Expr::FunctionCall { name, .. } if name == "Reduce");
+    if gave_up
+      && let Some(var) = single_complex_variable(args)
+      && let Some(zeros) =
+        super::analytic_zeros::reduce_entire_in_disk(&args[0], &var)
+    {
+      return zeros;
+    }
+    result
+  });
   REDUCE_PRESENTATION.with(|f| f.set(previous));
   crate::pop_quiet_filter();
   result
+}
+
+/// The variable of `Reduce[expr, z]` / `Reduce[expr, {z}]`, optionally
+/// with the domain `Complexes`.
+fn single_complex_variable(args: &[Expr]) -> Option<String> {
+  let var = match args.get(1)? {
+    Expr::Identifier(v) => v.clone(),
+    Expr::List(vs) => match vs.as_slice() {
+      [Expr::Identifier(v)] => v.clone(),
+      _ => return None,
+    },
+    _ => return None,
+  };
+  match args.get(2) {
+    None => Some(var),
+    Some(Expr::Identifier(d)) if d == "Complexes" && args.len() == 3 => {
+      Some(var)
+    }
+    _ => None,
+  }
 }
 
 thread_local! {
@@ -976,6 +1010,24 @@ fn try_reduce_bounded_trig(
   }
   if eqs.is_empty() {
     return Ok(Some(bool_expr(false)));
+  }
+  // The solutions in increasing order (`x == -Pi || x == 0 || x == Pi`),
+  // complex ones by real, then imaginary part.
+  let numeric_key = |e: &Expr| {
+    let (_, value, _) = extract_comparison(e)?;
+    crate::functions::list_helpers_ast::sorting::expr_to_complex_parts(
+      &crate::evaluator::evaluate_expr_to_expr(&call("N", vec![value])).ok()?,
+    )
+  };
+  if let Some(mut keyed) = eqs
+    .iter()
+    .map(|e| numeric_key(e).map(|k| (k, e.clone())))
+    .collect::<Option<Vec<_>>>()
+  {
+    keyed.sort_by(|((ar, ai), _), ((br, bi), _)| {
+      ar.total_cmp(br).then(ai.total_cmp(bi))
+    });
+    eqs = keyed.into_iter().map(|(_, e)| e).collect();
   }
   Ok(Some(build_or(eqs)))
 }
