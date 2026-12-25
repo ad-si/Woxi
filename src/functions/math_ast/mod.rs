@@ -26,6 +26,7 @@ pub mod complex;
 pub(crate) mod complex_bigfloat;
 pub(crate) mod complex_special;
 mod coordinate_arrays;
+pub(crate) mod derived_distributions;
 pub(crate) mod digits;
 mod discrete_asymptotic;
 mod distribution_fit_test;

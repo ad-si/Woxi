@@ -9,11 +9,11 @@ use crate::helpers::{
 };
 use crate::syntax::Expr;
 
-fn evaluated(e: &Expr) -> Option<Expr> {
+pub(super) fn evaluated(e: &Expr) -> Option<Expr> {
   crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(e)).ok()
 }
 
-fn depends(e: &Expr, var: &str) -> bool {
+pub(super) fn depends(e: &Expr, var: &str) -> bool {
   !crate::functions::calculus_ast::is_constant_wrt(e, var)
 }
 
@@ -277,7 +277,10 @@ fn normal_wave(e: &Expr, var: &str, params: &[Expr]) -> Option<Expr> {
 }
 
 /// Where the density of a continuous distribution lives.
-fn continuous_support(name: &str, params: &[Expr]) -> Option<(Expr, Expr)> {
+pub(super) fn continuous_support(
+  name: &str,
+  params: &[Expr],
+) -> Option<(Expr, Expr)> {
   let infinity = || id_expr("Infinity");
   let zero = || Expr::Integer(0);
   Some(match name {
@@ -310,7 +313,7 @@ fn continuous_support(name: &str, params: &[Expr]) -> Option<(Expr, Expr)> {
 }
 
 /// The density where it does not vanish.
-fn density(var: &str, dist: Expr) -> Option<Expr> {
+pub(super) fn density(var: &str, dist: Expr) -> Option<Expr> {
   let density = evaluated(&call("PDF", vec![dist, id_expr(var)]))?;
   if mentions(&density, "PDF") {
     return None;
@@ -334,7 +337,7 @@ fn mentions(e: &Expr, head: &str) -> bool {
 }
 
 /// Whether an integral or sum has been done and has a finite value.
-fn is_finished(e: &Expr) -> bool {
+pub(super) fn is_finished(e: &Expr) -> bool {
   ![
     "Integrate",
     "Sum",

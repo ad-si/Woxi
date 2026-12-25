@@ -930,6 +930,54 @@ pub(super) fn cylindrical_cells(
   vars: &[String],
   real: bool,
 ) -> Option<Expr> {
+  let (decomposition, pieces) = decomposed(formula, vars)?;
+  if real && pieces.len() > 1 && pieces.iter().any(has_free_variable) {
+    return None;
+  }
+  evaluated(&decomposition.described(&pieces, 0, real))
+}
+
+/// The limits of the iterated integrals over the region of `formula`: for
+/// each cell of full dimension the range of every variable, in terms of the
+/// ones before it.
+pub fn iterated_ranges(
+  formula: &Expr,
+  vars: &[String],
+) -> Option<Vec<Vec<(Expr, Expr)>>> {
+  fn walk(
+    pieces: &[Piece],
+    path: &mut Vec<(Expr, Expr)>,
+    out: &mut Vec<Vec<(Expr, Expr)>>,
+  ) {
+    for piece in pieces {
+      let Span::Interval(lower, upper) = &piece.span else {
+        continue;
+      };
+      let infinity = || id_expr("Infinity");
+      path.push((
+        lower.as_ref().map_or_else(
+          || times2(Expr::Integer(-1), infinity()),
+          |e| e.at.clone(),
+        ),
+        upper.as_ref().map_or_else(infinity, |e| e.at.clone()),
+      ));
+      match &piece.then {
+        Some(then) => walk(then, path, out),
+        None => out.push(path.clone()),
+      }
+      path.pop();
+    }
+  }
+  let (_, pieces) = decomposed(formula, vars)?;
+  let mut out = Vec::new();
+  walk(&pieces, &mut Vec::new(), &mut out);
+  Some(out)
+}
+
+fn decomposed<'a>(
+  formula: &Expr,
+  vars: &'a [String],
+) -> Option<(Decomposition<'a>, Vec<Piece>)> {
   if vars.len() < 2 || vars.len() > 4 {
     return None;
   }
@@ -1015,8 +1063,5 @@ pub(super) fn cylindrical_cells(
     formula: tree,
   };
   let pieces = decomposition.lift(&mut Vec::new(), &mut Vec::new())?;
-  if real && pieces.len() > 1 && pieces.iter().any(has_free_variable) {
-    return None;
-  }
-  evaluated(&decomposition.described(&pieces, 0, real))
+  Some((decomposition, pieces))
 }

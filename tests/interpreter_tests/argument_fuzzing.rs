@@ -19684,3 +19684,1162 @@ fn exact_expectations_3() {
 fn messages_for_exact_expectations() {
   check_messages(&[]);
 }
+
+#[test]
+fn derived_distributions() {
+  check(&[
+    (
+      "Probability[x+y<1,{x\\[Distributed]ExponentialDistribution[1],y\\[Distributed]ExponentialDistribution[1]}]",
+      "(-2 + E)/E",
+    ),
+    (
+      "Probability[x>2y,{x\\[Distributed]ExponentialDistribution[1],y\\[Distributed]ExponentialDistribution[1]}]",
+      "1/3",
+    ),
+    (
+      "Probability[x>y,{x\\[Distributed]UniformDistribution[],y\\[Distributed]UniformDistribution[{0,2}]}]",
+      "1/4",
+    ),
+    (
+      "Probability[Abs[x-y]<1/2,{x\\[Distributed]UniformDistribution[],y\\[Distributed]UniformDistribution[]}]",
+      "3/4",
+    ),
+    (
+      "Probability[x+y+z<1,{x\\[Distributed]UniformDistribution[],y\\[Distributed]UniformDistribution[],z\\[Distributed]UniformDistribution[]}]",
+      "1/6",
+    ),
+    (
+      "Probability[x<y<z,{x\\[Distributed]UniformDistribution[],y\\[Distributed]UniformDistribution[],z\\[Distributed]UniformDistribution[]}]",
+      "1/6",
+    ),
+    (
+      "Probability[x>1/2&&y<1/3,{x\\[Distributed]UniformDistribution[],y\\[Distributed]UniformDistribution[]}]",
+      "1/6",
+    ),
+    (
+      "Probability[x+y>1,{x\\[Distributed]NormalDistribution[],y\\[Distributed]NormalDistribution[]}]",
+      "(1 - Erf[1/2])/2",
+    ),
+    (
+      "Probability[x-y>1,{x\\[Distributed]NormalDistribution[1,2],y\\[Distributed]NormalDistribution[3,4]}]",
+      "(1 - Erf[3/(2*Sqrt[10])])/2",
+    ),
+    (
+      "Probability[x^2+y^2<1,{x\\[Distributed]NormalDistribution[],y\\[Distributed]NormalDistribution[]}]",
+      "Probability[x^2 + y^2 < 1, {Distributed[x, NormalDistribution[0, 1]], Distributed[y, NormalDistribution[0, 1]]}]",
+    ),
+    (
+      "Probability[x>0&&y>0,{x\\[Distributed]NormalDistribution[],y\\[Distributed]NormalDistribution[]}]",
+      "1/4",
+    ),
+    (
+      "Probability[x<y,{x\\[Distributed]UniformDistribution[],y\\[Distributed]ExponentialDistribution[1]}]",
+      "(-1 + E)/E",
+    ),
+    (
+      "Probability[y<x^2,{x\\[Distributed]UniformDistribution[],y\\[Distributed]UniformDistribution[]}]",
+      "1/3",
+    ),
+    (
+      "Probability[x<y,{x\\[Distributed]GeometricDistribution[1/2],y\\[Distributed]GeometricDistribution[1/3]}]",
+      "1/2",
+    ),
+    (
+      "Probability[x==y,{x\\[Distributed]GeometricDistribution[p],y\\[Distributed]GeometricDistribution[q]}]",
+      "(p*q)/(p + q - p*q)",
+    ),
+    (
+      "Probability[x+y==2,{x\\[Distributed]PoissonDistribution[a],y\\[Distributed]PoissonDistribution[b]}]",
+      "((a + b)^2*E^(-a - b))/2",
+    ),
+    (
+      "Probability[x+y==3,{x\\[Distributed]PoissonDistribution[1],y\\[Distributed]PoissonDistribution[2]}]",
+      "9/(2*E^3)",
+    ),
+    (
+      "Probability[x==0,x\\[Distributed]BinomialDistribution[n,p]]",
+      "(1 - p)^n",
+    ),
+    (
+      "Probability[x==1,x\\[Distributed]PoissonDistribution[m]]",
+      "m/E^m",
+    ),
+    (
+      "Probability[x<=1,x\\[Distributed]PoissonDistribution[m]]",
+      "(1 + m)/E^m",
+    ),
+    (
+      "Probability[x<2,x\\[Distributed]PoissonDistribution[m]]",
+      "(1 + m)/E^m",
+    ),
+    (
+      "Probability[x>1,x\\[Distributed]PoissonDistribution[m]]",
+      "(-1 + E^m - m)/E^m",
+    ),
+    (
+      "Probability[1<=x<=2,x\\[Distributed]PoissonDistribution[m]]",
+      "(m*(2 + m))/(2*E^m)",
+    ),
+    (
+      "Probability[x>=3,x\\[Distributed]GeometricDistribution[p]]",
+      "(1 - p)^3",
+    ),
+    (
+      "Probability[x>a,x\\[Distributed]NormalDistribution[m,s]]",
+      "Erfc[(a - m)/(Sqrt[2]*s)]/2",
+    ),
+    (
+      "Probability[x<a,x\\[Distributed]ExponentialDistribution[l]]",
+      "Piecewise[{{1 - E^(-(a*l)), a >= 0}}, 0]",
+    ),
+    (
+      "Probability[x>a,x\\[Distributed]UniformDistribution[]]",
+      "Piecewise[{{1 - a, 0 <= a <= 1}, {0, a > 1}}, 1]",
+    ),
+    (
+      "Probability[x>1&&x<2,x\\[Distributed]ExponentialDistribution[l]]",
+      "(-1 + E^l)/E^(2*l)",
+    ),
+    (
+      "Probability[x>1\\[Conditioned]x>0,x\\[Distributed]NormalDistribution[]]",
+      "Erfc[1/Sqrt[2]]",
+    ),
+    (
+      "Probability[x^2>x,x\\[Distributed]UniformDistribution[{0,2}]]",
+      "1/2",
+    ),
+    (
+      "TransformedDistribution[2x+3y,{x\\[Distributed]NormalDistribution[],y\\[Distributed]NormalDistribution[1,2]}]",
+      "NormalDistribution[3, 2*Sqrt[10]]",
+    ),
+    (
+      "TransformedDistribution[x-y,{x\\[Distributed]NormalDistribution[a,b],y\\[Distributed]NormalDistribution[c,d]}]",
+      "NormalDistribution[a - c, Sqrt[b^2 + d^2]]",
+    ),
+    (
+      "TransformedDistribution[x+y+z,{x\\[Distributed]PoissonDistribution[a],y\\[Distributed]PoissonDistribution[b],z\\[Distributed]PoissonDistribution[1]}]",
+      "PoissonDistribution[1 + a + b]",
+    ),
+    (
+      "TransformedDistribution[x+y,{x\\[Distributed]GammaDistribution[a,c],y\\[Distributed]GammaDistribution[b,c]}]",
+      "GammaDistribution[a + b, c]",
+    ),
+    (
+      "TransformedDistribution[x+y,{x\\[Distributed]ExponentialDistribution[1],y\\[Distributed]ExponentialDistribution[1]}]",
+      "ErlangDistribution[2, 1]",
+    ),
+    (
+      "TransformedDistribution[x+y,{x\\[Distributed]ExponentialDistribution[a],y\\[Distributed]ExponentialDistribution[b]}]",
+      "HypoexponentialDistribution[{a, b}]",
+    ),
+    (
+      "TransformedDistribution[x+y,{x\\[Distributed]BinomialDistribution[n,p],y\\[Distributed]BinomialDistribution[m,p]}]",
+      "BinomialDistribution[m + n, p]",
+    ),
+    (
+      "TransformedDistribution[x+y,{x\\[Distributed]ChiSquareDistribution[2],y\\[Distributed]ChiSquareDistribution[3]}]",
+      "ChiSquareDistribution[5]",
+    ),
+    (
+      "TransformedDistribution[x+y,{x\\[Distributed]UniformDistribution[],y\\[Distributed]UniformDistribution[]}]",
+      "TriangularDistribution[{0, 2}]",
+    ),
+    (
+      "TransformedDistribution[x-y,{x\\[Distributed]PoissonDistribution[a],y\\[Distributed]PoissonDistribution[b]}]",
+      "SkellamDistribution[a, b]",
+    ),
+    (
+      "TransformedDistribution[Exp[x],x\\[Distributed]NormalDistribution[m,s]]",
+      "LogNormalDistribution[m, s]",
+    ),
+    (
+      "TransformedDistribution[Log[x],x\\[Distributed]LogNormalDistribution[m,s]]",
+      "NormalDistribution[m, s]",
+    ),
+    (
+      "TransformedDistribution[x^2,x\\[Distributed]NormalDistribution[]]",
+      "ChiSquareDistribution[1]",
+    ),
+    (
+      "TransformedDistribution[a x+b,x\\[Distributed]NormalDistribution[m,s]]",
+      "NormalDistribution[b + a*m, s*Abs[a]]",
+    ),
+    (
+      "TransformedDistribution[-x,x\\[Distributed]NormalDistribution[m,s]]",
+      "NormalDistribution[-m, s]",
+    ),
+    (
+      "TransformedDistribution[1/x,x\\[Distributed]GammaDistribution[a,b]]",
+      "InverseGammaDistribution[a, b^(-1)]",
+    ),
+    (
+      "TransformedDistribution[-Log[x],x\\[Distributed]UniformDistribution[]]",
+      "ExponentialDistribution[1]",
+    ),
+    (
+      "TransformedDistribution[1-x,x\\[Distributed]UniformDistribution[]]",
+      "UniformDistribution[{0, 1}]",
+    ),
+    (
+      "Mean[TransformedDistribution[x^2,x\\[Distributed]NormalDistribution[]]]",
+      "1",
+    ),
+    (
+      "Mean[TransformedDistribution[x+y,{x\\[Distributed]UniformDistribution[],y\\[Distributed]PoissonDistribution[2]}]]",
+      "5/2",
+    ),
+    (
+      "Variance[TransformedDistribution[x^2,x\\[Distributed]NormalDistribution[]]]",
+      "2",
+    ),
+    (
+      "Mean[TransformedDistribution[Exp[x],x\\[Distributed]ExponentialDistribution[2]]]",
+      "2",
+    ),
+    (
+      "PDF[TransformedDistribution[x^2,x\\[Distributed]NormalDistribution[]],y]",
+      "Piecewise[{{1/(E^(y/2)*Sqrt[2*Pi]*Sqrt[y]), y > 0}}, 0]",
+    ),
+    (
+      "PDF[TransformedDistribution[Sqrt[x],x\\[Distributed]ExponentialDistribution[1]],y]",
+      "Piecewise[{{(2*y)/E^y^2, y > 0}}, 0]",
+    ),
+    (
+      "PDF[TransformedDistribution[1/x,x\\[Distributed]UniformDistribution[]],y]",
+      "Piecewise[{{y^(-2), y >= 1}}, 0]",
+    ),
+    (
+      "PDF[TransformedDistribution[x^3,x\\[Distributed]UniformDistribution[]],y]",
+      "Piecewise[{{1/(3*y^(2/3)), 0 < y < 1}}, 0]",
+    ),
+    (
+      "PDF[TransformedDistribution[x+y,{x\\[Distributed]UniformDistribution[],y\\[Distributed]UniformDistribution[]}],z]",
+      "Piecewise[{{z, 0 <= z <= 1}, {2 - z, Inequality[1, Less, z, LessEqual, 2]}}, 0]",
+    ),
+    (
+      "CDF[TransformedDistribution[x^2,x\\[Distributed]UniformDistribution[]],y]",
+      "Piecewise[{{Sqrt[y], 0 < y < 1}, {1, y >= 1}}, 0]",
+    ),
+    (
+      "PDF[OrderDistribution[{UniformDistribution[],3},2],x]",
+      "Piecewise[{{6*(1 - x)*x, 0 < x < 1}}, 0]",
+    ),
+    (
+      "PDF[OrderDistribution[{UniformDistribution[],n},k],x]",
+      "Piecewise[{{((1 - x)^(-k + n)*x^(-1 + k))/Beta[k, 1 - k + n], 0 < x < 1}}, 0]",
+    ),
+    (
+      "CDF[OrderDistribution[{UniformDistribution[],3},2],x]",
+      "Piecewise[{{BetaRegularized[x, 2, 2], 0 < x < 1}, {1, x >= 1}}, 0]",
+    ),
+    (
+      "CDF[OrderDistribution[{ExponentialDistribution[l],3},1],x]",
+      "Piecewise[{{1 - E^(-3*l*x), x >= 0}}, 0]",
+    ),
+    (
+      "PDF[OrderDistribution[{ExponentialDistribution[1],2},2],x]",
+      "Piecewise[{{(2*(1 - E^(-x)))/E^x, x >= 0}}, 0]",
+    ),
+    (
+      "PDF[OrderDistribution[{NormalDistribution[],2},2],x]",
+      "Erfc[-(x/Sqrt[2])]/(E^(x^2/2)*Sqrt[2*Pi])",
+    ),
+    (
+      "Mean[OrderDistribution[{UniformDistribution[],3},2]]",
+      "1/2",
+    ),
+    (
+      "Mean[OrderDistribution[{ExponentialDistribution[l],3},1]]",
+      "1/(3*l)",
+    ),
+    (
+      "Mean[OrderDistribution[{ExponentialDistribution[1],3},3]]",
+      "11/6",
+    ),
+    (
+      "Variance[OrderDistribution[{UniformDistribution[],3},2]]",
+      "1/20",
+    ),
+    (
+      "MarginalDistribution[MultinormalDistribution[{a,b},{{c,d},{d,e}}],2]",
+      "NormalDistribution[b, Sqrt[e]]",
+    ),
+    (
+      "MarginalDistribution[BinormalDistribution[r],2]",
+      "NormalDistribution[0, 1]",
+    ),
+    (
+      "MarginalDistribution[ProductDistribution[NormalDistribution[],PoissonDistribution[2]],2]",
+      "PoissonDistribution[2]",
+    ),
+    (
+      "Mean[ParameterMixtureDistribution[ExponentialDistribution[l],l\\[Distributed]GammaDistribution[3,1]]]",
+      "1/2",
+    ),
+    (
+      "Variance[ParameterMixtureDistribution[PoissonDistribution[m],m\\[Distributed]ExponentialDistribution[1]]]",
+      "2",
+    ),
+    (
+      "PDF[TruncatedDistribution[{0,1},ExponentialDistribution[1]],x]",
+      "Piecewise[{{1/((1 - E^(-1))*E^x), Inequality[0, Less, x, LessEqual, 1]}}, 0]",
+    ),
+    (
+      "PDF[TruncatedDistribution[{-1,1},NormalDistribution[]],x]",
+      "Piecewise[{{1/(E^(x^2/2)*Sqrt[2*Pi]*(Erfc[-(1/Sqrt[2])]/2 - Erfc[1/Sqrt[2]]/2)), Inequality[-1, Less, x, LessEqual, 1]}}, 0]",
+    ),
+    (
+      "PDF[TruncatedDistribution[{a,b},NormalDistribution[]],x]",
+      "Piecewise[{{1/(E^(x^2/2)*Sqrt[2*Pi]*(-1/2*Erfc[-(a/Sqrt[2])] + Erfc[-(b/Sqrt[2])]/2)), Inequality[a, Less, x, LessEqual, b]}}, 0]",
+    ),
+    (
+      "Probability[x>1,x\\[Distributed]NormalDistribution[]]",
+      "(1 - Erf[1/Sqrt[2]])/2",
+    ),
+    (
+      "Probability[x>a,x\\[Distributed]ExponentialDistribution[l]]",
+      "Piecewise[{{E^(-(a*l)), a >= 0}}, 1]",
+    ),
+    (
+      "Probability[1<x<2,x\\[Distributed]NormalDistribution[m,s]]",
+      "(Erfc[(-2 + m)/(Sqrt[2]*s)] - Erfc[(-1 + m)/(Sqrt[2]*s)])/2",
+    ),
+    (
+      "Probability[x==2,x\\[Distributed]BinomialDistribution[n,p]]",
+      "Piecewise[{{((-1 + n)*n*(1 - p)^(-2 + n)*p^2)/2, 2 <= n}}, 0]",
+    ),
+  ]);
+}
+
+#[test]
+fn derived_distributions_2() {
+  check(&[
+    (
+      "Probability[x>=2,x\\[Distributed]PoissonDistribution[m]]",
+      "(-1 + E^m - m)/E^m",
+    ),
+    (
+      "Probability[x^2<1,x\\[Distributed]NormalDistribution[]]",
+      "(Erfc[-(1/Sqrt[2])] - Erfc[1/Sqrt[2]])/2",
+    ),
+    (
+      "Probability[Abs[x]>2,x\\[Distributed]NormalDistribution[]]",
+      "Erfc[Sqrt[2]]",
+    ),
+    (
+      "Probability[x+y>1,{x\\[Distributed]UniformDistribution[],y\\[Distributed]UniformDistribution[]}]",
+      "1/2",
+    ),
+    (
+      "Probability[x<y,{x\\[Distributed]ExponentialDistribution[a],y\\[Distributed]ExponentialDistribution[b]}]",
+      "a/(a + b)",
+    ),
+    (
+      "Probability[x y<1/2,{x\\[Distributed]UniformDistribution[],y\\[Distributed]UniformDistribution[]}]",
+      "(1 + Log[2])/2",
+    ),
+    (
+      "Probability[x^2+y^2<1,{x\\[Distributed]UniformDistribution[],y\\[Distributed]UniformDistribution[]}]",
+      "Pi/4",
+    ),
+    (
+      "Probability[x>y,{x\\[Distributed]NormalDistribution[],y\\[Distributed]NormalDistribution[]}]",
+      "1/2",
+    ),
+    (
+      "Probability[x==y,{x\\[Distributed]GeometricDistribution[1/2],y\\[Distributed]GeometricDistribution[1/2]}]",
+      "1/3",
+    ),
+    (
+      "Covariance[BinormalDistribution[{0,0},{1,2},1/2]]",
+      "{{1, 1}, {1, 4}}",
+    ),
+    ("Correlation[BinormalDistribution[r]]", "{{1, r}, {r, 1}}"),
+    (
+      "PDF[BinormalDistribution[r],{x,y}]",
+      "E^((-x^2 + 2*r*x*y - y^2)/(2*(1 - r^2)))/(2*Pi*Sqrt[1 - r^2])",
+    ),
+    (
+      "PDF[MultinormalDistribution[{0,0},{{1,0},{0,1}}],{x,y}]",
+      "E^((-x^2 - y^2)/2)/(2*Pi)",
+    ),
+    (
+      "MarginalDistribution[BinormalDistribution[{a,b},{c,d},r],1]",
+      "NormalDistribution[a, c]",
+    ),
+    (
+      "PDF[OrderDistribution[{ExponentialDistribution[l],3},1],x]",
+      "Piecewise[{{(3*l)/E^(3*l*x), x >= 0}}, 0]",
+    ),
+    (
+      "PDF[MixtureDistribution[{1,2},{NormalDistribution[],NormalDistribution[1,1]}],x]",
+      "Sqrt[2/Pi]/(3*E^((-1 + x)^2/2)) + 1/(3*E^(x^2/2)*Sqrt[2*Pi])",
+    ),
+    (
+      "Mean[MixtureDistribution[{1,2},{NormalDistribution[],NormalDistribution[1,1]}]]",
+      "2/3",
+    ),
+    (
+      "PDF[TransformedDistribution[2x+1,x\\[Distributed]NormalDistribution[]],x]",
+      "1/(2*E^((-1 + x)^2/8)*Sqrt[2*Pi])",
+    ),
+    (
+      "TransformedDistribution[x+y,{x\\[Distributed]NormalDistribution[],y\\[Distributed]NormalDistribution[1,2]}]",
+      "NormalDistribution[1, Sqrt[5]]",
+    ),
+    (
+      "TransformedDistribution[x+y,{x\\[Distributed]PoissonDistribution[a],y\\[Distributed]PoissonDistribution[b]}]",
+      "PoissonDistribution[a + b]",
+    ),
+    (
+      "PDF[TransformedDistribution[Exp[x],x\\[Distributed]NormalDistribution[]],y]",
+      "Piecewise[{{1/(E^(Log[y]^2/2)*Sqrt[2*Pi]*y), y > 0}}, 0]",
+    ),
+    (
+      "PDF[TransformedDistribution[x^2,x\\[Distributed]UniformDistribution[]],y]",
+      "Piecewise[{{1/(2*Sqrt[y]), 0 < y < 1}}, 0]",
+    ),
+    (
+      "CDF[TransformedDistribution[Sqrt[x],x\\[Distributed]UniformDistribution[]],y]",
+      "Piecewise[{{y^2, 0 < y < 1}, {1, y >= 1}}, 0]",
+    ),
+    (
+      "InverseCDF[ExponentialDistribution[l],q]",
+      "ConditionalExpression[Piecewise[{{-(Log[1 - q]/l), q < 1}}, Infinity], 0 <= q <= 1]",
+    ),
+    (
+      "InverseCDF[NormalDistribution[m,s],q]",
+      "ConditionalExpression[m - Sqrt[2]*s*InverseErfc[2*q], 0 <= q <= 1]",
+    ),
+    (
+      "Quantile[WeibullDistribution[a,b],q]",
+      "ConditionalExpression[Piecewise[{{b*(-Log[1 - q])^a^(-1), 0 < q < 1}, {0, q <= 0}}, Infinity], 0 <= q <= 1]",
+    ),
+    ("Median[ExponentialDistribution[l]]", "Log[2]/l"),
+    ("Median[LogNormalDistribution[m,s]]", "E^m"),
+    (
+      "InterquartileRange[NormalDistribution[]]",
+      "2*Sqrt[2]*InverseErfc[1/2]",
+    ),
+    ("Entropy[2,{1,1,2,3}]", "3/2"),
+    (
+      "Likelihood[ExponentialDistribution[l],{1,2,3}]",
+      "l^3/E^(6*l)",
+    ),
+    (
+      "LogLikelihood[PoissonDistribution[m],{1,2,3}]",
+      "-3*m - Log[2] - Log[6] + 6*Log[m]",
+    ),
+    (
+      "EstimatedDistribution[{1,2,3,4},PoissonDistribution[m]]",
+      "PoissonDistribution[2.5]",
+    ),
+    (
+      "FindDistributionParameters[{1.,2.,3.},ExponentialDistribution[l]]",
+      "{l -> 0.5}",
+    ),
+    ("Cumulant[NormalDistribution[m,s],2]", "s^2"),
+    (
+      "Cumulant[PoissonDistribution[m],r]",
+      "Piecewise[{{m, r >= 1}}, 0]",
+    ),
+    ("FactorialMoment[PoissonDistribution[m],3]", "m^3"),
+    ("Moment[{1,2,3},2]", "14/3"),
+    ("Kurtosis[ExponentialDistribution[l]]", "9"),
+    ("Skewness[PoissonDistribution[m]]", "1/Sqrt[m]"),
+    ("Skewness[GammaDistribution[a,b]]", "2/Sqrt[a]"),
+    ("Mean[HypergeometricDistribution[n,k,m]]", "(k*n)/m"),
+    ("Variance[HypergeometricDistribution[5,10,50]]", "36/49"),
+    ("PDF[HypergeometricDistribution[5,10,50],2]", "11115/52969"),
+    ("Mean[NegativeBinomialDistribution[r,p]]", "((1 - p)*r)/p"),
+    (
+      "Variance[NegativeBinomialDistribution[r,p]]",
+      "((1 - p)*r)/p^2",
+    ),
+    (
+      "CDF[PoissonDistribution[m],x]",
+      "Piecewise[{{GammaRegularized[1 + Floor[x], m], x >= 0}}, 0]",
+    ),
+    (
+      "CDF[BinomialDistribution[3,1/2],x]",
+      "Piecewise[{{BetaRegularized[1/2, 3 - Floor[x], 1 + Floor[x]], Inequality[0, LessEqual, x, Less, 3]}, {1, x >= 3}}, 0]",
+    ),
+    (
+      "CDF[GammaDistribution[a,b],x]",
+      "Piecewise[{{GammaRegularized[a, 0, x/b], x > 0}}, 0]",
+    ),
+    (
+      "SurvivalFunction[ExponentialDistribution[l],x]",
+      "Piecewise[{{E^(-(l*x)), x >= 0}}, 1]",
+    ),
+    ("CDF[DiscreteUniformDistribution[{1,6}],3]", "1/2"),
+    (
+      "PDF[DiscreteUniformDistribution[{a,b}],x]",
+      "Piecewise[{{(1 - a + b)^(-1), a <= x <= b}}, 0]",
+    ),
+    ("Mean[BetaDistribution[a,b]]", "a/(a + b)"),
+    (
+      "Variance[BetaDistribution[a,b]]",
+      "(a*b)/((a + b)^2*(1 + a + b))",
+    ),
+    (
+      "Mean[StudentTDistribution[n]]",
+      "Piecewise[{{0, n > 1}}, Indeterminate]",
+    ),
+    ("Variance[StudentTDistribution[5]]", "5/3"),
+    (
+      "Mean[ParetoDistribution[k,a]]",
+      "Piecewise[{{(a*k)/(-1 + a), a > 1}}, Indeterminate]",
+    ),
+    (
+      "Variance[LogNormalDistribution[m,s]]",
+      "E^(2*m + s^2)*(-1 + E^s^2)",
+    ),
+    ("Mean[WeibullDistribution[a,b]]", "b*Gamma[1 + a^(-1)]"),
+    (
+      "CharacteristicFunction[PoissonDistribution[m],t]",
+      "E^((-1 + E^(I*t))*m)",
+    ),
+    (
+      "CharacteristicFunction[NormalDistribution[m,s],t]",
+      "E^(I*m*t - (s^2*t^2)/2)",
+    ),
+    (
+      "MomentGeneratingFunction[GammaDistribution[a,b],t]",
+      "(1 - b*t)^(-a)",
+    ),
+    (
+      "CumulantGeneratingFunction[PoissonDistribution[m],t]",
+      "(-1 + E^t)*m",
+    ),
+    (
+      "PDF[StationaryDistribution[DiscreteMarkovProcess[1,{{1/2,1/2},{1/3,2/3}}]],1]",
+      "2/5",
+    ),
+    (
+      "Mean[ParameterMixtureDistribution[PoissonDistribution[m],m\\[Distributed]ExponentialDistribution[1]]]",
+      "1",
+    ),
+    (
+      "PDF[ProductDistribution[ExponentialDistribution[1],ExponentialDistribution[2]],{x,y}]",
+      "Piecewise[{{2*E^(-x - 2*y), x >= 0 && y >= 0}}, 0]",
+    ),
+    (
+      "Mean[ProductDistribution[NormalDistribution[1,1],PoissonDistribution[2]]]",
+      "{1, 2}",
+    ),
+    (
+      "Mean[TruncatedDistribution[{0,1},ExponentialDistribution[1]]]",
+      "(-2 + E)/(-1 + E)",
+    ),
+    (
+      "PDF[TruncatedDistribution[{0,Infinity},NormalDistribution[]],x]",
+      "Piecewise[{{Sqrt[2/Pi]/E^(x^2/2), x > 0}}, 0]",
+    ),
+    ("Variance[UniformDistribution[{a,b}]]", "(-a + b)^2/12"),
+    ("Mean[TriangularDistribution[{a,b},c]]", "(a + b + c)/3"),
+    ("Mean[EmpiricalDistribution[{1,2,2,3}]]", "2"),
+    ("1/((1-E^(-1))*E^x)", "1/((1 - E^(-1))*E^x)"),
+    (
+      "1/(E^(x^2/2)*Sqrt[2Pi]*(a/2-b/2))",
+      "1/((a/2 - b/2)*E^(x^2/2)*Sqrt[2*Pi])",
+    ),
+    (
+      "1/(Sqrt[2Pi]*(Erfc[-(1/Sqrt[2])]/2-Erfc[1/Sqrt[2]]/2))",
+      "1/(Sqrt[2*Pi]*(Erfc[-(1/Sqrt[2])]/2 - Erfc[1/Sqrt[2]]/2))",
+    ),
+    (
+      "SurvivalFunction[GeometricDistribution[q],k]",
+      "Piecewise[{{(1 - q)^(1 + Floor[k]), k >= 0}}, 1]",
+    ),
+    (
+      "SurvivalFunction[NormalDistribution[m,s],a]",
+      "Erfc[(a - m)/(Sqrt[2]*s)]/2",
+    ),
+    (
+      "SurvivalFunction[ExponentialDistribution[l],a]",
+      "Piecewise[{{E^(-(a*l)), a >= 0}}, 1]",
+    ),
+    (
+      "SurvivalFunction[UniformDistribution[],a]",
+      "Piecewise[{{1 - a, 0 <= a <= 1}, {0, a > 1}}, 1]",
+    ),
+    (
+      "SurvivalFunction[PoissonDistribution[m],k]",
+      "Piecewise[{{GammaRegularized[1 + Floor[k], 0, m], k >= 0}}, 1]",
+    ),
+  ]);
+}
+
+#[test]
+fn derived_distributions_3() {
+  check(&[
+    (
+      "SurvivalFunction[WeibullDistribution[a,b],x]",
+      "Piecewise[{{E^(-(x/b)^a), x > 0}}, 1]",
+    ),
+    (
+      "SurvivalFunction[GammaDistribution[a,b],x]",
+      "Piecewise[{{GammaRegularized[a, x/b], x > 0}}, 1]",
+    ),
+    (
+      "SurvivalFunction[NormalDistribution[],x]",
+      "Erfc[x/Sqrt[2]]/2",
+    ),
+    (
+      "Probability[x==k,x\\[Distributed]PoissonDistribution[m]]",
+      "Piecewise[{{m^k/(E^m*k!), k == Floor[k] && k >= 0}}, 0]",
+    ),
+    (
+      "Probability[x==k,x\\[Distributed]BinomialDistribution[n,p]]",
+      "Piecewise[{{(1 - p)^(-k + n)*p^k*Binomial[n, k], k == Floor[k] && k >= 0 && k <= n}}, 0]",
+    ),
+    (
+      "Probability[2<=x<=4,x\\[Distributed]GeometricDistribution[p]]",
+      "(-1 + p)^2*p*(3 - 3*p + p^2)",
+    ),
+    (
+      "Probability[x<=3,x\\[Distributed]PoissonDistribution[m]]",
+      "(6 + 6*m + 3*m^2 + m^3)/(6*E^m)",
+    ),
+    (
+      "Probability[x>5,x\\[Distributed]PoissonDistribution[m]]",
+      "(-120 + 120*E^m - 120*m - 60*m^2 - 20*m^3 - 5*m^4 - m^5)/(120*E^m)",
+    ),
+    (
+      "Probability[x<=20,x\\[Distributed]PoissonDistribution[m]]",
+      "GammaRegularized[21, m]",
+    ),
+    (
+      "Probability[x!=1,x\\[Distributed]PoissonDistribution[m]]",
+      "1 - m/E^m",
+    ),
+    (
+      "Probability[x<=6,x\\[Distributed]PoissonDistribution[m]]",
+      "(720 + 720*m + 360*m^2 + 120*m^3 + 30*m^4 + 6*m^5 + m^6)/(720*E^m)",
+    ),
+    (
+      "Probability[x<=8,x\\[Distributed]PoissonDistribution[m]]",
+      "(40320 + 40320*m + 20160*m^2 + 6720*m^3 + 1680*m^4 + 336*m^5 + 56*m^6 + 8*m^7 + m^8)/(40320*E^m)",
+    ),
+    (
+      "Probability[x<=9,x\\[Distributed]PoissonDistribution[m]]",
+      "GammaRegularized[10, m]",
+    ),
+    (
+      "Probability[x<=10,x\\[Distributed]PoissonDistribution[m]]",
+      "GammaRegularized[11, m]",
+    ),
+    (
+      "Probability[x<=11,x\\[Distributed]PoissonDistribution[m]]",
+      "GammaRegularized[12, m]",
+    ),
+    (
+      "Probability[x<=15,x\\[Distributed]PoissonDistribution[m]]",
+      "GammaRegularized[16, m]",
+    ),
+    (
+      "Probability[x>12,x\\[Distributed]PoissonDistribution[m]]",
+      "GammaRegularized[13, 0, m]",
+    ),
+    (
+      "Probability[x<=3,x\\[Distributed]PoissonDistribution[2]]",
+      "19/(3*E^2)",
+    ),
+    (
+      "Probability[x>3,x\\[Distributed]PoissonDistribution[2]]",
+      "(-19 + 3*E^2)/(3*E^2)",
+    ),
+    (
+      "Probability[x<=12,x\\[Distributed]PoissonDistribution[2]]",
+      "691283/(93555*E^2)",
+    ),
+    (
+      "Probability[x<=30,x\\[Distributed]PoissonDistribution[2]]",
+      "29205803000242518049708411/(3952575621190533915703125*E^2)",
+    ),
+    (
+      "Probability[x<3,x\\[Distributed]GeometricDistribution[p]]",
+      "p*(3 - 3*p + p^2)",
+    ),
+    (
+      "Probability[x>3,x\\[Distributed]GeometricDistribution[p]]",
+      "(-1 + p)^4",
+    ),
+    (
+      "Probability[x==3,x\\[Distributed]GeometricDistribution[p]]",
+      "-((-1 + p)^3*p)",
+    ),
+    (
+      "Probability[x<=2,x\\[Distributed]BinomialDistribution[5,p]]",
+      "-((-1 + p)^3*(1 + 3*p + 6*p^2))",
+    ),
+    (
+      "Probability[x>=3,x\\[Distributed]BinomialDistribution[5,p]]",
+      "p^3*(10 - 15*p + 6*p^2)",
+    ),
+    (
+      "Probability[x==2,x\\[Distributed]BinomialDistribution[5,p]]",
+      "-10*(-1 + p)^3*p^2",
+    ),
+    (
+      "Probability[x<=2,x\\[Distributed]BinomialDistribution[5,1/3]]",
+      "64/81",
+    ),
+    (
+      "Probability[x==1,x\\[Distributed]BernoulliDistribution[p]]",
+      "p",
+    ),
+    (
+      "Probability[x==0,x\\[Distributed]BernoulliDistribution[p]]",
+      "1 - p",
+    ),
+    (
+      "Probability[x>=1,x\\[Distributed]BernoulliDistribution[p]]",
+      "p",
+    ),
+    (
+      "Probability[x<=2,x\\[Distributed]LogSeriesDistribution[p]]",
+      "1 + Beta[p, 3, 0]/Log[1 - p]",
+    ),
+    (
+      "Probability[x==k,x\\[Distributed]GeometricDistribution[p]]",
+      "Piecewise[{{(1 - p)^k*p, k == Floor[k] && k >= 0}}, 0]",
+    ),
+    (
+      "Probability[x==a,x\\[Distributed]NormalDistribution[]]",
+      "0",
+    ),
+    (
+      "Probability[x==1,x\\[Distributed]ExponentialDistribution[l]]",
+      "0",
+    ),
+    (
+      "Probability[x>=a,x\\[Distributed]ExponentialDistribution[l]]",
+      "Piecewise[{{E^(-(a*l)), a >= 0}}, 1]",
+    ),
+    (
+      "Probability[x>1,x\\[Distributed]ExponentialDistribution[l]]",
+      "E^(-l)",
+    ),
+    (
+      "Probability[1<x<2,x\\[Distributed]ExponentialDistribution[l]]",
+      "(-1 + E^l)/E^(2*l)",
+    ),
+    (
+      "Probability[x>1,x\\[Distributed]NormalDistribution[m,s]]",
+      "1 - Erfc[(-1 + m)/(Sqrt[2]*s)]/2",
+    ),
+    (
+      "Probability[x<1,x\\[Distributed]NormalDistribution[m,s]]",
+      "Erfc[(-1 + m)/(Sqrt[2]*s)]/2",
+    ),
+    (
+      "Probability[x>m,x\\[Distributed]NormalDistribution[m,s]]",
+      "1/2",
+    ),
+    (
+      "Probability[x>m+s,x\\[Distributed]NormalDistribution[m,s]]",
+      "(1 - Erf[1/Sqrt[2]])/2",
+    ),
+    (
+      "Probability[m-s<x<m+s,x\\[Distributed]NormalDistribution[m,s]]",
+      "Erf[1/Sqrt[2]]",
+    ),
+    (
+      "Probability[x>2,x\\[Distributed]GammaDistribution[a,b]]",
+      "Gamma[a, 2/b]/Gamma[a]",
+    ),
+    (
+      "Probability[x>2,x\\[Distributed]GammaDistribution[3,1]]",
+      "5/E^2",
+    ),
+    (
+      "Probability[x>2,x\\[Distributed]ParetoDistribution[1,3]]",
+      "1/8",
+    ),
+    (
+      "Probability[x>a,x\\[Distributed]ParetoDistribution[1,3]]",
+      "Piecewise[{{a^(-3), a >= 1}}, 1]",
+    ),
+    (
+      "Probability[x>1,x\\[Distributed]CauchyDistribution[0,1]]",
+      "1/4",
+    ),
+    (
+      "Probability[x>a,x\\[Distributed]NormalDistribution[]]",
+      "Erfc[a/Sqrt[2]]/2",
+    ),
+    (
+      "Probability[x>a,x\\[Distributed]RayleighDistribution[1]]",
+      "Piecewise[{{E^(-1/2*a^2), a > 0}}, 1]",
+    ),
+    (
+      "Probability[x>1/2,x\\[Distributed]BetaDistribution[2,3]]",
+      "5/16",
+    ),
+    (
+      "Probability[x>a,x\\[Distributed]ChiSquareDistribution[2]]",
+      "Piecewise[{{E^(-1/2*a), a > 0}}, 1]",
+    ),
+    ("Skewness[ErlangDistribution[k,l]]", "2/Sqrt[k]"),
+    (
+      "Skewness[BinomialDistribution[n,p]]",
+      "(1 - 2*p)/Sqrt[n*(1 - p)*p]",
+    ),
+    ("Skewness[ExponentialDistribution[l]]", "2"),
+    ("Skewness[GeometricDistribution[p]]", "(2 - p)/Sqrt[1 - p]"),
+    (
+      "Skewness[BetaDistribution[a,b]]",
+      "(2*(-a + b)*Sqrt[1 + a + b])/(Sqrt[a]*Sqrt[b]*(2 + a + b))",
+    ),
+    ("Skewness[UniformDistribution[{a,b}]]", "0"),
+    ("Kurtosis[GammaDistribution[a,b]]", "3 + 6/a"),
+    (
+      "Kurtosis[BinomialDistribution[n,p]]",
+      "3 + (1 - 6*(1 - p)*p)/(n*(1 - p)*p)",
+    ),
+    ("Kurtosis[PoissonDistribution[m]]", "3 + m^(-1)"),
+    ("Kurtosis[LaplaceDistribution[m,b]]", "6"),
+    ("Kurtosis[UniformDistribution[{a,b}]]", "9/5"),
+    ("StandardDeviation[GammaDistribution[a,b]]", "Sqrt[a]*b"),
+    (
+      "StandardDeviation[UniformDistribution[{a,b}]]",
+      "(-a + b)/(2*Sqrt[3])",
+    ),
+    ("StandardDeviation[ExponentialDistribution[l]]", "l^(-1)"),
+    ("Cumulant[PoissonDistribution[m],3]", "m"),
+    ("Cumulant[NormalDistribution[m,s],3]", "0"),
+    (
+      "Cumulant[NormalDistribution[m,s],r]",
+      "Piecewise[{{m, r == 1}, {s^2, r == 2}}, 0]",
+    ),
+    ("Cumulant[GammaDistribution[a,b],3]", "2*a*b^3"),
+    (
+      "Cumulant[ExponentialDistribution[l],r]",
+      "Piecewise[{{(-1 + r)!/l^r, r >= 1}}, 0]",
+    ),
+    (
+      "Mean[TruncatedDistribution[{0,Infinity},NormalDistribution[]]]",
+      "Sqrt[2/Pi]",
+    ),
+    (
+      "Mean[TruncatedDistribution[{1,Infinity},ExponentialDistribution[l]]]",
+      "1 + l^(-1)",
+    ),
+    ("Order[(1-E^(-1))^(-1),E^(-x)]", "1"),
+    ("Order[1-E^(-1),E]", "1"),
+    ("Order[1+E,E]", "-1"),
+    ("Order[(1+E)^(-1),E^(-x)]", "-1"),
+    ("Order[(1+E)^2,E^x]", "-1"),
+    ("Order[(1+Pi)^(-1),E^(-x)]", "-1"),
+    ("Order[(1+Pi)^(-1),Pi^(-x)]", "-1"),
+  ]);
+}
+
+#[test]
+fn derived_distributions_4() {
+  check(&[
+    ("Order[(1+a)^(-1),a^(-x)]", "-1"),
+    ("Order[(1-a^(-1))^(-1),a^(-x)]", "1"),
+    ("Order[1-a^(-1),a]", "1"),
+    ("Order[1-a^(-2),a]", "1"),
+    ("Order[1+a^2,a]", "-1"),
+    ("Order[1+Sqrt[a],a]", "1"),
+    ("Order[1/2-a,a]", "1"),
+    ("Order[Sqrt[2Pi],Erfc[1]-Erfc[2]]", "1"),
+    ("Order[Pi,Erfc[1]-Erfc[2]]", "1"),
+    ("Order[Pi,Erfc[1]]", "1"),
+    ("Order[Sqrt[Pi],Erfc[1]]", "1"),
+    ("Order[1/Sqrt[2Pi],1/(Erfc[1]-Erfc[2])]", "1"),
+    ("Order[1/Sqrt[Pi],1/(Erfc[1]/2-Erfc[2]/2)]", "1"),
+    ("Order[Pi,f[1]+f[2]]", "1"),
+    ("Order[Pi^(-1/2),(f[1]+f[2])^(-1)]", "1"),
+    ("Order[Pi,f[1]/2+f[2]/2]", "1"),
+    ("Order[Pi,f[1]/2]", "1"),
+    ("Order[b^(-1/2),(f[1]/2-f[2]/2)^(-1)]", "1"),
+    ("Order[b,f[1]/2-f[2]/2]", "1"),
+    ("E^x (1+E)", "E^x*(1 + E)"),
+    ("E^x (1-E)", "(1 - E)*E^x"),
+    ("E^(-x)/(1+E)", "1/(E^x*(1 + E))"),
+    ("E^x (1-1/E)", "(1 - E^(-1))*E^x"),
+    ("E^x (2-1/E)", "(2 - E^(-1))*E^x"),
+    ("E^x (1+1/E)", "(1 + E^(-1))*E^x"),
+    ("E^x (1+E^2)", "E^x*(1 + E^2)"),
+    ("E^(x^2) (1-1/E)", "(1 - E^(-1))*E^x^2"),
+    ("a^x (1-1/a)", "(1 - a^(-1))*a^x"),
+    ("a^x (1+a)", "a^x*(1 + a)"),
+    ("Pi^x (1-1/Pi)", "(1 - Pi^(-1))*Pi^x"),
+    ("2^x (1-1/E)", "2^x*(1 - E^(-1))"),
+    ("x (1-1/E)", "(1 - E^(-1))*x"),
+    ("E^x (E-1/E)", "E^x*(-E^(-1) + E)"),
+    ("E^x (1-1/E^2)", "(1 - E^(-2))*E^x"),
+    ("E^x(1+Sqrt[E])", "(1 + Sqrt[E])*E^x"),
+    ("Sqrt[Pi] (Erfc[1]-Erfc[2])", "Sqrt[Pi]*(Erfc[1] - Erfc[2])"),
+    (
+      "Sqrt[Pi] (Erfc[1]/2-Erfc[2]/2)",
+      "Sqrt[Pi]*(Erfc[1]/2 - Erfc[2]/2)",
+    ),
+    ("Pi (Erfc[1]/2-Erfc[2]/2)", "Pi*(Erfc[1]/2 - Erfc[2]/2)"),
+    ("Sqrt[Pi] (Erfc[1]/2+1)", "Sqrt[Pi]*(1 + Erfc[1]/2)"),
+    ("Sqrt[Pi] (f[1]/2-f[2]/2)", "Sqrt[Pi]*(f[1]/2 - f[2]/2)"),
+    ("b (f[1]/2-f[2]/2)", "b*(f[1]/2 - f[2]/2)"),
+    ("Sqrt[b] (f[1]/2-f[2]/2)", "Sqrt[b]*(f[1]/2 - f[2]/2)"),
+    ("b/(f[1]/2-f[2]/2)", "b/(f[1]/2 - f[2]/2)"),
+    ("b (f[1]-f[2])", "b*(f[1] - f[2])"),
+    (
+      "1/(Sqrt[2Pi]*(f[1]/2-f[2]/2))",
+      "1/(Sqrt[2*Pi]*(f[1]/2 - f[2]/2))",
+    ),
+    (
+      "1/(Sqrt[Pi]*(f[1]/2-f[2]/2))",
+      "1/(Sqrt[Pi]*(f[1]/2 - f[2]/2))",
+    ),
+    (
+      "1/(Sqrt[2]*(f[1]/2-f[2]/2))",
+      "1/(Sqrt[2]*(f[1]/2 - f[2]/2))",
+    ),
+    ("(1+E)*E^x", "E^x*(1 + E)"),
+    ("(1+E)*Sqrt[Pi]", "(1 + E)*Sqrt[Pi]"),
+    ("(1+E)*Pi^2", "(1 + E)*Pi^2"),
+    ("(1+E)*E^2", "E^2*(1 + E)"),
+    ("(1+E)*1/E", "(1 + E)/E"),
+    ("(1-1/E)*E^(-x)", "(1 - E^(-1))/E^x"),
+    ("(1-1/E)*Sqrt[2Pi]", "(1 - E^(-1))*Sqrt[2*Pi]"),
+    ("(1-1/E)*1/Pi", "(1 - E^(-1))/Pi"),
+    ("(1-1/E)*E^(x^2/2)", "(1 - E^(-1))*E^(x^2/2)"),
+    ("(1+Sqrt[E])*E^x", "(1 + Sqrt[E])*E^x"),
+    ("(1+Sqrt[E])*Sqrt[Pi]", "(1 + Sqrt[E])*Sqrt[Pi]"),
+    ("(1+Sqrt[E])*Pi^2", "(1 + Sqrt[E])*Pi^2"),
+    ("(1+Sqrt[E])*E^2", "(1 + Sqrt[E])*E^2"),
+    ("(1+Sqrt[E])*1/E", "(1 + Sqrt[E])/E"),
+    ("(1+E^2)*E^(-x)", "(1 + E^2)/E^x"),
+    ("(1+E^2)*Sqrt[2Pi]", "(1 + E^2)*Sqrt[2*Pi]"),
+    ("(1+E^2)*1/Pi", "(1 + E^2)/Pi"),
+    ("(1+E^2)*E^(x^2/2)", "E^(x^2/2)*(1 + E^2)"),
+    ("(a+b)*E^x", "(a + b)*E^x"),
+    ("(a+b)*Sqrt[Pi]", "(a + b)*Sqrt[Pi]"),
+    ("(a+b)*Pi^2", "(a + b)*Pi^2"),
+    ("(a+b)*E^2", "(a + b)*E^2"),
+    ("(a+b)*1/E", "(a + b)/E"),
+    ("(1+x)*E^(-x)", "(1 + x)/E^x"),
+    ("(1+x)*Sqrt[2Pi]", "Sqrt[2*Pi]*(1 + x)"),
+    ("(1+x)*1/Pi", "(1 + x)/Pi"),
+    ("(1+x)*E^(x^2/2)", "E^(x^2/2)*(1 + x)"),
+    ("(1-x)*E^x", "E^x*(1 - x)"),
+    ("(1-x)*Sqrt[Pi]", "Sqrt[Pi]*(1 - x)"),
+    ("(1-x)*Pi^2", "Pi^2*(1 - x)"),
+    ("(1-x)*E^2", "E^2*(1 - x)"),
+    ("(1-x)*1/E", "(1 - x)/E"),
+    ("(1+Pi)*E^(-x)", "(1 + Pi)/E^x"),
+  ]);
+}
+
+#[test]
+fn derived_distributions_5() {
+  check(&[
+    ("(1+Pi)*Sqrt[2Pi]", "Sqrt[2*Pi]*(1 + Pi)"),
+    ("(1+Pi)*1/Pi", "(1 + Pi)/Pi"),
+    ("(1+Pi)*E^(x^2/2)", "E^(x^2/2)*(1 + Pi)"),
+    ("(1-Pi)*E^x", "E^x*(1 - Pi)"),
+    ("(1-Pi)*Sqrt[Pi]", "(1 - Pi)*Sqrt[Pi]"),
+    ("(1-Pi)*Pi^2", "(1 - Pi)*Pi^2"),
+    ("(1-Pi)*E^2", "E^2*(1 - Pi)"),
+    ("(1-Pi)*1/E", "(1 - Pi)/E"),
+    ("(f[1]/2-f[2]/2)*E^(-x)", "(f[1]/2 - f[2]/2)/E^x"),
+    ("(f[1]/2-f[2]/2)*Sqrt[2Pi]", "Sqrt[2*Pi]*(f[1]/2 - f[2]/2)"),
+    ("(f[1]/2-f[2]/2)*1/Pi", "(f[1]/2 - f[2]/2)/Pi"),
+    ("(f[1]/2-f[2]/2)*E^(x^2/2)", "E^(x^2/2)*(f[1]/2 - f[2]/2)"),
+    ("(1+f[x])*E^x", "E^x*(1 + f[x])"),
+    ("(1+f[x])*Sqrt[Pi]", "Sqrt[Pi]*(1 + f[x])"),
+    ("(1+f[x])*Pi^2", "Pi^2*(1 + f[x])"),
+    ("(1+f[x])*E^2", "E^2*(1 + f[x])"),
+    ("(1+f[x])*1/E", "(1 + f[x])/E"),
+    ("(F+1)*E^(-x)", "(1 + F)/E^x"),
+    ("(F+1)*Sqrt[2Pi]", "(1 + F)*Sqrt[2*Pi]"),
+    ("(F+1)*1/Pi", "(1 + F)/Pi"),
+    ("(F+1)*E^(x^2/2)", "E^(x^2/2)*(1 + F)"),
+    ("(1+Sqrt[2])*E^x", "(1 + Sqrt[2])*E^x"),
+    ("(1+Sqrt[2])*Sqrt[Pi]", "(1 + Sqrt[2])*Sqrt[Pi]"),
+    ("(1+Sqrt[2])*Pi^2", "(1 + Sqrt[2])*Pi^2"),
+    ("(1+Sqrt[2])*E^2", "(1 + Sqrt[2])*E^2"),
+    ("(1+Sqrt[2])*1/E", "(1 + Sqrt[2])/E"),
+    ("(x+E^x)*E^(-x)", "(E^x + x)/E^x"),
+    ("(x+E^x)*Sqrt[2Pi]", "Sqrt[2*Pi]*(E^x + x)"),
+    ("(x+E^x)*1/Pi", "(E^x + x)/Pi"),
+    ("(x+E^x)*E^(x^2/2)", "E^(x^2/2)*(E^x + x)"),
+    ("(1+E^x)*E^x", "E^x*(1 + E^x)"),
+    ("(1+E^x)*Sqrt[Pi]", "(1 + E^x)*Sqrt[Pi]"),
+    ("(1+E^x)*Pi^2", "(1 + E^x)*Pi^2"),
+    ("(1+E^x)*E^2", "E^2*(1 + E^x)"),
+    ("(1+E^x)*1/E", "(1 + E^x)/E"),
+    ("(1-E^(2x))*E^(-x)", "(1 - E^(2*x))/E^x"),
+    ("(1-E^(2x))*Sqrt[2Pi]", "(1 - E^(2*x))*Sqrt[2*Pi]"),
+    ("(1-E^(2x))*1/Pi", "(1 - E^(2*x))/Pi"),
+    ("(1-E^(2x))*E^(x^2/2)", "E^(x^2/2)*(1 - E^(2*x))"),
+    ("(I+Pi)*E^x", "E^x*(I + Pi)"),
+    ("(I+Pi)*Sqrt[Pi]", "Sqrt[Pi]*(I + Pi)"),
+    ("(I+Pi)*Pi^2", "Pi^2*(I + Pi)"),
+    ("(I+Pi)*E^2", "E^2*(I + Pi)"),
+    ("(I+Pi)*1/E", "(I + Pi)/E"),
+    ("(1+z)*E^(-x)", "(1 + z)/E^x"),
+    ("(1+z)*Sqrt[2Pi]", "Sqrt[2*Pi]*(1 + z)"),
+    ("(1+z)*1/Pi", "(1 + z)/Pi"),
+    ("(1+z)*E^(x^2/2)", "E^(x^2/2)*(1 + z)"),
+    ("(2-3x^2)*E^x", "E^x*(2 - 3*x^2)"),
+    ("(2-3x^2)*Sqrt[Pi]", "Sqrt[Pi]*(2 - 3*x^2)"),
+    ("(2-3x^2)*Pi^2", "Pi^2*(2 - 3*x^2)"),
+    ("(2-3x^2)*E^2", "E^2*(2 - 3*x^2)"),
+    ("(2-3x^2)*1/E", "(2 - 3*x^2)/E"),
+    ("(Log[2]+1)*E^(-x)", "(1 + Log[2])/E^x"),
+    ("(Log[2]+1)*Sqrt[2Pi]", "Sqrt[2*Pi]*(1 + Log[2])"),
+    ("(Log[2]+1)*1/Pi", "(1 + Log[2])/Pi"),
+    ("(Log[2]+1)*E^(x^2/2)", "E^(x^2/2)*(1 + Log[2])"),
+    ("(E+Pi)*E^x", "E^x*(E + Pi)"),
+    ("(E+Pi)*Sqrt[Pi]", "Sqrt[Pi]*(E + Pi)"),
+    ("(E+Pi)*Pi^2", "Pi^2*(E + Pi)"),
+    ("(E+Pi)*E^2", "E^2*(E + Pi)"),
+    ("(E+Pi)*1/E", "(E + Pi)/E"),
+    ("Order[Sqrt[2Pi],1+E]", "-1"),
+    ("Order[Sqrt[2Pi],a+b]", "-1"),
+    ("Order[Sqrt[2Pi],1-x]", "1"),
+    ("Order[Sqrt[2Pi],1+x]", "1"),
+    ("Order[Sqrt[2Pi],a]", "-1"),
+    ("Order[Sqrt[2Pi],x]", "1"),
+    ("Order[2Pi,a+b]", "-1"),
+    ("Order[2Pi,1+x]", "1"),
+    ("Order[2Pi,1-x]", "1"),
+    ("Order[(2Pi)^2,a+b]", "-1"),
+    ("Order[1/Sqrt[2Pi],a+b]", "-1"),
+    ("Order[Sqrt[2z],1-x]", "-1"),
+    ("Order[Sqrt[2b],1-x]", "1"),
+    ("Order[Sqrt[2b],1+x]", "1"),
+    ("Order[Sqrt[2b],a+c]", "1"),
+    ("Order[Sqrt[2b],x+y]", "1"),
+    ("Order[Sqrt[2z],x+y]", "-1"),
+    ("Order[Sqrt[2z],1+x]", "-1"),
+  ]);
+}
+
+#[test]
+fn derived_distributions_6() {
+  check(&[
+    ("Order[Sqrt[b],1-x]", "1"),
+    ("Order[E^x,-E^(-1)+E]", "1"),
+    ("Order[E^x,1-E]", "-1"),
+    ("Order[E^x,2E]", "-1"),
+    ("Order[E^x,E^2+E]", "1"),
+    ("Order[E^x,-1/E+E^2]", "1"),
+    ("Order[a^x,-1/a+a]", "1"),
+    ("Order[a^x,-1/a+a^2]", "1"),
+    ("a^x (-1/a+a)", "a^x*(-a^(-1) + a)"),
+    ("a^x (-1/a+a^2)", "a^x*(-a^(-1) + a^2)"),
+    ("E^x (-1/E+E^2)", "E^x*(-E^(-1) + E^2)"),
+    ("E^x (1/E+E)", "E^x*(E^(-1) + E)"),
+    ("E^x (3/E+2E)", "E^x*(3/E + 2*E)"),
+    ("Sqrt[2b] (1-x)", "Sqrt[2]*Sqrt[b]*(1 - x)"),
+    ("Sqrt[2b] (1+x)", "Sqrt[2]*Sqrt[b]*(1 + x)"),
+    ("Sqrt[2b] (a+c)", "Sqrt[2]*Sqrt[b]*(a + c)"),
+    ("Sqrt[2z] (x+y)", "Sqrt[2]*(x + y)*Sqrt[z]"),
+    ("Sqrt[2z] (1-x)", "Sqrt[2]*(1 - x)*Sqrt[z]"),
+    ("Sqrt[2Pi] (1-a)", "(1 - a)*Sqrt[2*Pi]"),
+    ("Sqrt[2Pi] (1-2a)", "(1 - 2*a)*Sqrt[2*Pi]"),
+    ("Sqrt[2Pi] (1+2a)", "(1 + 2*a)*Sqrt[2*Pi]"),
+    ("Sqrt[2Pi] (1+2x)", "Sqrt[2*Pi]*(1 + 2*x)"),
+    ("Sqrt[2Pi] (1-z)", "Sqrt[2*Pi]*(1 - z)"),
+    ("Sqrt[3Pi] (1-x^2)", "Sqrt[3*Pi]*(1 - x^2)"),
+    ("Sqrt[3Pi] (1-f[x])", "Sqrt[3*Pi]*(1 - f[x])"),
+    ("Sqrt[2Pi] (1+Pi)", "Sqrt[2*Pi]*(1 + Pi)"),
+    ("Sqrt[2Pi] (1-Pi)", "(1 - Pi)*Sqrt[2*Pi]"),
+    ("Order[E,E-1/E]", "1"),
+    ("Order[E,E+1/E]", "1"),
+    ("Order[E,1/E-E]", "-1"),
+    ("Order[a,a-1/a]", "1"),
+    ("Order[a,a+1/a]", "1"),
+    ("Order[a,1/a+a^2]", "1"),
+    ("Order[E,1/E+E^2]", "1"),
+    ("Order[Pi,Pi-1/Pi]", "1"),
+    ("Order[E,E-1/E^2]", "1"),
+    ("Order[E,2E-1/E]", "1"),
+    ("Order[E^2,E-1/E]", "1"),
+    ("Order[a^2,a-1/a]", "1"),
+    ("E (E-1/E)", "E*(-E^(-1) + E)"),
+    ("E^2 (E-1/E)", "E^2*(-E^(-1) + E)"),
+    ("a (a-1/a)", "a*(-a^(-1) + a)"),
+    ("a^2 (a-1/a)", "a^2*(-a^(-1) + a)"),
+    ("Sqrt[a c] (1-x)", "Sqrt[a*c]*(1 - x)"),
+    ("Sqrt[a x] (1+x)", "Sqrt[a*x]*(1 + x)"),
+    ("Sqrt[a x] (1-x)", "(1 - x)*Sqrt[a*x]"),
+    ("Sqrt[2 x] (1-x)", "Sqrt[2]*(1 - x)*Sqrt[x]"),
+    ("Sqrt[2 x] (1+x)", "Sqrt[2]*Sqrt[x]*(1 + x)"),
+    ("Sqrt[2 x] (2+x)", "Sqrt[2]*Sqrt[x]*(2 + x)"),
+    ("Sqrt[a x] (a+x)", "Sqrt[a*x]*(a + x)"),
+    ("Sqrt[a b] (a+b)", "Sqrt[a*b]*(a + b)"),
+    ("Sqrt[a b] (a-b)", "(a - b)*Sqrt[a*b]"),
+    ("Sqrt[a b] (b+c)", "Sqrt[a*b]*(b + c)"),
+    ("1/(Sqrt[a b] (b+c))", "1/(Sqrt[a*b]*(b + c))"),
+    ("1/(Sqrt[2 x] (1-x))", "1/(Sqrt[2]*(1 - x)*Sqrt[x])"),
+    ("(a b)^(3/2) (a+b)", "(a*b)^(3/2)*(a + b)"),
+    ("Order[Sqrt[a b],a+b]", "1"),
+    ("Order[Sqrt[a b],a-b]", "-1"),
+    ("Order[Sqrt[2x],1+x]", "1"),
+    ("Order[Sqrt[2x],1-x]", "-1"),
+    ("Order[(a b)^(-1/2),1+b]", "1"),
+    ("Order[Sqrt[a f[x]],1+b]", "-1"),
+    ("Order[Sqrt[2 Log[x]],1+x]", "-1"),
+    ("Order[Sqrt[2 Log[x]],1+Log[x]]", "1"),
+    ("Order[Sqrt[2 x],1+Log[x]]", "1"),
+    ("Order[Sqrt[2 Pi],f[1]+f[2]]", "1"),
+    ("Order[Sqrt[2 a],(1+x)^2]", "1"),
+    ("Order[Sqrt[2 x],(1+x)^2]", "1"),
+    ("Order[Sqrt[2 x],1/(1+x)]", "1"),
+    ("Order[Sqrt[2 z],1/(1+x)]", "-1"),
+    ("Order[x,x-Pi]", "1"),
+    ("Order[x,x-Sqrt[2]]", "1"),
+    ("Order[x,x-E^2]", "1"),
+    ("Order[x,x-Log[2]]", "1"),
+    ("Order[x,x-3/2]", "-1"),
+    ("Order[E,E-3]", "-1"),
+    ("Order[E,E-Sqrt[2]]", "1"),
+    ("Order[Pi,Pi-E]", "1"),
+    ("Order[Pi,Pi-Log[2]]", "1"),
+    ("Order[E,E-1/Sqrt[E]]", "1"),
+  ]);
+}
+
+#[test]
+fn derived_distributions_7() {
+  check(&[
+    ("Order[x,2x-Pi]", "1"),
+    ("Order[x,x-Pi-1]", "1"),
+    ("Order[x,x-2+Sqrt[2]]", "1"),
+    ("Order[E,E-3+1/E]", "1"),
+    ("Order[E,E-3-1/E]", "1"),
+    ("Order[E,E+3-1/E]", "1"),
+    ("Order[a,a+3-1/a]", "1"),
+    ("Order[a,a-3+1/a]", "1"),
+    ("Order[1+E/2,E]", "1"),
+    ("Order[1+E/2,E^E]", "1"),
+    ("Order[1+2E,E]", "-1"),
+    ("Order[1+2E,E^2]", "-1"),
+    ("Order[1+E/2,E^2]", "1"),
+    ("Order[1+E/2,1/E]", "1"),
+    ("Order[-1+2E,E]", "-1"),
+    ("Order[-1+E/2,2E]", "1"),
+    ("Order[1+Pi/3,Pi^x]", "1"),
+    ("Order[1+x/2,x^y]", "1"),
+    ("(1+E/2)*E^E", "(1 + E/2)*E^E"),
+    ("(1+E/2)*E^2", "(1 + E/2)*E^2"),
+    ("(1+E/2)/E", "(1 + E/2)/E"),
+    ("(1-E/2)*E", "(1 - E/2)*E"),
+    ("E/(1+E/2)", "E/(1 + E/2)"),
+    ("Hypergeometric1F1[-1,2,E]", "1 - E/2"),
+    ("Hypergeometric1F1[3,2,1]", "(3*E)/2"),
+    ("Hypergeometric1F1[3,2,x]", "E^x*(1 + x/2)"),
+  ]);
+}
+
+#[test]
+fn messages_for_derived_distributions() {
+  check_messages(&[]);
+}

@@ -670,6 +670,12 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let dist = &args[0];
+  if let Expr::FunctionCall { name, args: params } = dist
+    && let Some(found) =
+      super::derived_distributions::derived_density(name, params, &args[1])
+  {
+    return Ok(found);
+  }
 
   if let Some(r) =
     crate::functions::math_ast::categorical::categorical_pdf(dist, &args[1])
@@ -2953,6 +2959,12 @@ pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let dist = &args[0];
+  if let Expr::FunctionCall { name, args: params } = dist
+    && let Some(found) =
+      super::derived_distributions::derived_cumulative(name, params, &args[1])
+  {
+    return Ok(found);
+  }
 
   // CDF over process time slices delegates to the slice distribution.
   if args.len() == 2
@@ -4205,10 +4217,16 @@ pub fn probability_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   //   x \[Distributed] d1 && y \[Distributed] d2 && ...
   // Handle it by enumerating the finite discrete support of every variable.
   if let Some(pairs) = collect_distributed_pairs(dist_spec)
+    .or_else(|| super::derived_distributions::distributed_list(dist_spec))
     && pairs.len() >= 2
   {
     if let Some(result) = try_joint_probability_discrete(event, &pairs)? {
       return eval(&call1("Together", result));
+    }
+    if let Some(result) =
+      super::derived_distributions::joint_probability(event, &pairs)
+    {
+      return Ok(result);
     }
     return unevaluated();
   }
@@ -4310,6 +4328,13 @@ pub fn probability_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(result);
   }
+  // Sums of symbolic point probabilities are in their final form.
+  if let Expr::FunctionCall { args, .. } = dist
+    && is_discrete
+    && !super::exact_expectation::is_numeric(args)
+  {
+    return Ok(result);
+  }
   if let Expr::FunctionCall { name, .. } = dist
     && matches!(
       name.as_str(),
@@ -4356,6 +4381,16 @@ fn normal_probability(
     crate::syntax::map_children(e, &|c| numbers(c))
   }
   let numeric = numbers(value);
+  // Two symbolic tails share the factor 1/2.
+  if matches!(value, Expr::FunctionCall { name, args }
+  if name == "Plus" && args.len() == 2
+    && args.iter().all(|t| {
+      crate::functions::dsolve_tools::mentions_head(t, "Erfc")
+    }))
+    && crate::evaluator::pattern_matching::expr_equal(&numeric, value)
+  {
+    return eval(&call1("Together", value.clone()));
+  }
   if !crate::evaluator::pattern_matching::expr_equal(&numeric, value) {
     let together = eval(&call1("Together", numeric))?;
     if !bounds_absolute {
@@ -4466,7 +4501,15 @@ fn probability_from_event(
   }
 
   // 1 - CDF, for the gamma family as the upper incomplete function.
-  let above = |cdf: Expr| match &cdf {
+  let above = |cdf: Expr, bound: &Expr| match &cdf {
+    // At a symbolic bound, as the survival function is written.
+    Expr::FunctionCall { name, .. }
+      if !is_discrete
+        && try_eval_to_f64(bound).is_none()
+        && (name == "Piecewise" || match_erfc_half(&cdf).is_some()) =>
+    {
+      survival_function_ast(&[dist.clone(), bound.clone()])
+    }
     Expr::FunctionCall { name, .. } if name == "GammaRegularized" => {
       eval(&call1("FunctionExpand", complement_cdf_value(&cdf)?))
     }
@@ -4483,16 +4526,28 @@ fn probability_from_event(
       let op = &operators[0];
       let (left, right) = (&operands[0], &operands[1]);
 
-      let is_left_var = matches!(left, Expr::Identifier(n) if n == var);
-      let is_right_var = matches!(right, Expr::Identifier(n) if n == var);
+      // The other side is a bound only when it is free of the variable.
+      let is_left_var = matches!(left, Expr::Identifier(n) if n == var)
+        && !contains_variable(right, var);
+      let is_right_var = matches!(right, Expr::Identifier(n) if n == var)
+        && !contains_variable(left, var);
 
       // x == k → PDF[dist, k] for discrete distributions
       if *op == ComparisonOp::Equal {
-        if is_left_var {
-          return pdf_ast(&[dist.clone(), right.clone()]);
+        // A single value of a continuous variable has no probability.
+        if (is_left_var || is_right_var)
+          && distribution_kind(dist) == Some(DistributionKind::Continuous)
+        {
+          return Ok(int(0));
         }
-        if is_right_var {
-          return pdf_ast(&[dist.clone(), left.clone()]);
+        let value = if is_left_var { right } else { left };
+        if is_left_var || is_right_var {
+          let point = pdf_ast(&[dist.clone(), value.clone()])?;
+          return Ok(if is_discrete && matches!(value, Expr::Identifier(_)) {
+            super::derived_distributions::probability_of_symbol(point, value)
+          } else {
+            point
+          });
         }
       }
 
@@ -4500,7 +4555,7 @@ fn probability_from_event(
       if is_left_var
         && (*op == ComparisonOp::Greater || *op == ComparisonOp::GreaterEqual)
       {
-        return above(cdf_ast(&[dist.clone(), right.clone()])?);
+        return above(cdf_ast(&[dist.clone(), right.clone()])?, right);
       }
       // x < a → CDF[dist, a]
       if is_left_var
@@ -4518,7 +4573,7 @@ fn probability_from_event(
       if is_right_var
         && (*op == ComparisonOp::Less || *op == ComparisonOp::LessEqual)
       {
-        return above(cdf_ast(&[dist.clone(), left.clone()])?);
+        return above(cdf_ast(&[dist.clone(), left.clone()])?, left);
       }
     }
 
@@ -4658,6 +4713,34 @@ fn probability_of_real_cells(
     return Ok(None);
   };
   let cdf = |x: &Expr| cdf_ast(&[dist.clone(), x.clone()]);
+  if kind == DistributionKind::Discrete {
+    let whole = |end: &Option<(Expr, bool)>, lower: bool| {
+      let Some((value, closed)) = end else {
+        return Some(None);
+      };
+      let next = match (lower, closed) {
+        (true, true) => call1("Ceiling", value.clone()),
+        (true, false) => plus2(call1("Floor", value.clone()), int(1)),
+        (false, true) => call1("Floor", value.clone()),
+        (false, false) => plus2(call1("Ceiling", value.clone()), int(-1)),
+      };
+      match eval(&next) {
+        Ok(Expr::Integer(n)) => Some(Some(n)),
+        _ => None,
+      }
+    };
+    let ends: Option<Vec<_>> = cells
+      .intervals()
+      .iter()
+      .map(|i| Some((whole(&i.lower, true)?, whole(&i.upper, false)?)))
+      .collect();
+    if let Some(ends) = ends
+      && let Some(found) =
+        super::derived_distributions::probability_of_values(dist, &ends)
+    {
+      return Ok(Some(found));
+    }
+  }
   // A discrete distribution lives on the integers: P[x <= u] is the CDF at
   // Floor[u], P[x < u] the CDF at Ceiling[u] - 1.
   let below = |x: &Expr, inclusive: bool| -> Result<Expr, InterpreterError> {
@@ -4673,6 +4756,23 @@ fn probability_of_real_cells(
   };
   let mut terms = Vec::new();
   for interval in cells.intervals() {
+    if interval.upper.is_none()
+      && let Some((l, closed)) = &interval.lower
+    {
+      let cdf = below(l, !closed)?;
+      if match_erfc_half(&cdf).is_some()
+        || matches!(&cdf, Expr::FunctionCall { name, .. }
+          if name == "GammaRegularized")
+          && kind == DistributionKind::Discrete
+      {
+        terms.push(if kind == DistributionKind::Discrete {
+          complement_cdf_value(&cdf)?
+        } else {
+          survival_function_ast(&[dist.clone(), l.clone()])?
+        });
+        continue;
+      }
+    }
     let upper = match &interval.upper {
       None => int(1),
       Some((u, closed)) => below(u, *closed)?,
@@ -5118,7 +5218,12 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && bargs.len() == 1
   {
     let prob = call("Probability", vec![bargs[0].clone(), dist_spec.clone()]);
-    return crate::evaluator::evaluate_expr_to_expr(&prob);
+    let prob = eval(&prob)?;
+    return if distribution_kind(dist) == Some(DistributionKind::Discrete) {
+      eval(&call1("Together", prob))
+    } else {
+      Ok(prob)
+    };
   }
 
   // An indicator or piecewise integrand: integrate (or sum) it against the
@@ -5799,6 +5904,11 @@ pub fn distribution_mean_variance(
       variances.push(variance);
     }
     return Ok((Expr::List(means.into()), Expr::List(variances.into())));
+  }
+  if let Some(found) =
+    super::derived_distributions::mean_and_variance(dist_name, dargs)
+  {
+    return Ok(found);
   }
   match dist_name {
     "SmoothKernelDistribution" => smooth_kernel_mean_variance(dargs)
@@ -13894,6 +14004,15 @@ pub fn transformed_distribution_ast(
   if args.len() != 2 {
     return Ok(unevaluated(args));
   }
+  let single = Expr::List(vec![args[1].clone()].into());
+  if let Some(pairs) = super::derived_distributions::distributed_list(&args[1])
+    .or_else(|| super::derived_distributions::distributed_list(&single))
+    && !pairs.is_empty()
+    && let Some(found) =
+      super::derived_distributions::named_transform(&args[0], &pairs)
+  {
+    return Ok(found);
+  }
   let (var, dist) = match &args[1] {
     Expr::FunctionCall { name, args: dargs }
       if name == "Distributed" && dargs.len() == 2 =>
@@ -19123,6 +19242,12 @@ fn truncated_normalization(
   base: &Expr,
 ) -> Result<Expr, InterpreterError> {
   let at = |x: &Expr| -> Result<Expr, InterpreterError> {
+    if is_infinite_bound(x, true) {
+      return Ok(int(1));
+    }
+    if is_infinite_bound(x, false) {
+      return Ok(int(0));
+    }
     cdf_ast(&[base.clone(), x.clone()])
   };
   crate::evaluator::evaluate_expr_to_expr(&call(
@@ -19154,6 +19279,10 @@ pub fn truncated_mean_variance(
       vec![
         integrand,
         Expr::List(vec![x.clone(), lo.clone(), hi.clone()].into()),
+        rule_expr(
+          id_expr("Assumptions"),
+          call1("DistributionParameterAssumptions", base.clone()),
+        ),
       ],
     ))?;
     if matches!(&integral, Expr::FunctionCall { name, .. } if name == "Integrate")
@@ -19173,7 +19302,15 @@ pub fn truncated_mean_variance(
     "Subtract",
     vec![m2, pow(m1.clone(), Expr::Integer(2))],
   ))?;
-  Ok(Some((m1, variance)))
+  Ok(Some((simplest(m1)?, simplest(variance)?)))
+}
+
+/// An exact moment in its simplest form.
+fn simplest(moment: Expr) -> Result<Expr, InterpreterError> {
+  if contains_inexact_real(&moment) {
+    return Ok(moment);
+  }
+  eval(&call1("Simplify", moment))
 }
 
 /// `PDF`/`CDF`/`Quantile` of a truncated distribution, each expressed through
@@ -19220,7 +19357,9 @@ pub fn truncated_distribution_value(
         Ok(Some(eval("Divide", vec![pdf_ast(&[base, x.clone()])?, z])?))
       }
       Some(false) => Ok(Some(Expr::Integer(0))),
-      None => Ok(None),
+      None => Ok(super::derived_distributions::truncated_density(
+        &lo, &hi, &base, x,
+      )),
     },
     "CDF" => match inside(x) {
       Some(true) => Ok(Some(eval(

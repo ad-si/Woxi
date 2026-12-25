@@ -144,6 +144,13 @@ pub fn dispatch_evaluation_control(
       {
         return Some(r);
       }
+      if let Some(found) =
+        crate::functions::math_ast::derived_distributions::marginal_distribution(
+          &args[0], &args[1],
+        )
+      {
+        return Some(Ok(found));
+      }
     }
     "RegularExpression" if args.len() == 1 => {
       return Some(Ok(unevaluated("RegularExpression", args)));

@@ -998,6 +998,25 @@ pub fn mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     Expr::FunctionCall {
+      name: dist_name,
+      args: dargs,
+    } if matches!(
+      dist_name.as_str(),
+      "TransformedDistribution"
+        | "ParameterMixtureDistribution"
+        | "OrderDistribution"
+    ) =>
+    {
+      Ok(
+        crate::functions::math_ast::derived_distributions::mean_and_variance(
+          dist_name, dargs,
+        )
+        .map(|(mean, _)| mean)
+        .filter(|m| !matches!(m, Expr::Identifier(n) if n == "Indeterminate"))
+        .unwrap_or_else(|| unevaluated("Mean", args)),
+      )
+    }
+    Expr::FunctionCall {
       name: dist_name, ..
     } if dist_name == "CensoredDistribution"
       && censored_mean_variance(&args[0])?.is_some() =>
@@ -1466,6 +1485,25 @@ pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Ok((_, variance)) => crate::evaluator::evaluate_expr_to_expr(&variance),
         Err(_) => Ok(unevaluated("Variance", args)),
       }
+    }
+    Expr::FunctionCall {
+      name: dist_name,
+      args: dargs,
+    } if matches!(
+      dist_name.as_str(),
+      "TransformedDistribution"
+        | "ParameterMixtureDistribution"
+        | "OrderDistribution"
+    ) =>
+    {
+      Ok(
+        crate::functions::math_ast::derived_distributions::mean_and_variance(
+          dist_name, dargs,
+        )
+        .map(|(_, variance)| variance)
+        .filter(|v| !matches!(v, Expr::Identifier(n) if n == "Indeterminate"))
+        .unwrap_or_else(|| unevaluated("Variance", args)),
+      )
     }
     Expr::FunctionCall {
       name: dist_name,
@@ -4116,6 +4154,35 @@ pub fn central_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   crate::evaluator::evaluate_expr_to_expr(&result)
 }
 
+/// The cumulant of symbolic order `r`, where all of them are known.
+fn general_cumulant(name: &str, params: &[Expr], r: &Expr) -> Option<Expr> {
+  let case = |value: Expr, op: &str, order: i128| {
+    Expr::List(
+      vec![value, call(op, vec![r.clone(), Expr::Integer(order)])].into(),
+    )
+  };
+  let cases = match (name, params) {
+    ("PoissonDistribution", [m]) => vec![case(m.clone(), "GreaterEqual", 1)],
+    ("NormalDistribution", [m, s]) => vec![
+      case(m.clone(), "Equal", 1),
+      case(pow2(s.clone(), Expr::Integer(2)), "Equal", 2),
+    ],
+    ("ExponentialDistribution", [l]) => vec![case(
+      div2(
+        call1("Factorial", minus2(r.clone(), Expr::Integer(1))),
+        pow2(l.clone(), r.clone()),
+      ),
+      "GreaterEqual",
+      1,
+    )],
+    _ => return None,
+  };
+  Some(call(
+    "Piecewise",
+    vec![Expr::List(cases.into()), Expr::Integer(0)],
+  ))
+}
+
 /// Cumulant[list, r] - the r-th (sample) cumulant of the data in `list`.
 ///
 /// Computed from the raw moments mu'_j = (1/n) Sum[x_i^j] via the standard
@@ -4156,6 +4223,12 @@ pub fn cumulant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return symbolic();
   }
   // A Real order past the machine integers stays as it is, silently.
+  if let Expr::Identifier(_) = &args[1]
+    && let Expr::FunctionCall { name, args: params } = &args[0]
+    && let Some(general) = general_cumulant(name, params, &args[1])
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&general);
+  }
   let r = match expr_to_num(&args[1]) {
     Some(r) if r >= 0.0 && r.fract() == 0.0 && r < i64::MAX as f64 => {
       r as usize
@@ -4469,6 +4542,34 @@ pub fn skewness_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let sqrt = call1("Sqrt", times2(one_plus_p.clone(), t));
     let den = times2(one_plus_p, sqrt);
     let result = div2(num, den);
+    return crate::evaluator::evaluate_expr_to_expr(&result);
+  }
+  // The gamma family is as skewed as its shape says, whatever its scale:
+  // 2/Sqrt[a].
+  if let Some((shape, _)) = two_params_of(&args[0], "GammaDistribution")
+    .or_else(|| two_params_of(&args[0], "ErlangDistribution"))
+  {
+    let result = div2(Expr::Integer(2), call1("Sqrt", shape));
+    return crate::evaluator::evaluate_expr_to_expr(&result);
+  }
+  if one_param_of(&args[0], "ExponentialDistribution").is_some() {
+    return Ok(Expr::Integer(2));
+  }
+  // Beta: Skewness = 2 (b - a) Sqrt[1 + a + b]/(Sqrt[a] Sqrt[b] (2 + a + b)).
+  if let Some((a, b)) = two_params_of(&args[0], "BetaDistribution") {
+    let sum = |n: i128| plus(vec![Expr::Integer(n), a.clone(), b.clone()]);
+    let result = div2(
+      times(vec![
+        Expr::Integer(2),
+        minus2(b.clone(), a.clone()),
+        call1("Sqrt", sum(1)),
+      ]),
+      times(vec![
+        call1("Sqrt", a.clone()),
+        call1("Sqrt", b.clone()),
+        sum(2),
+      ]),
+    );
     return crate::evaluator::evaluate_expr_to_expr(&result);
   }
   // Geometric: Skewness = (2 - p)/Sqrt[1 - p]. Built directly to preserve the

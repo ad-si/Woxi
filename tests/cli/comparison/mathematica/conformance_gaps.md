@@ -16147,3 +16147,22 @@ write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
   integrates numerically and differs in the last digits.
 - `HistogramList` picks other automatic bins for some small lists
   (`{1, 2, 2, 3, 5}` gives width 2 in wolframscript, `{1, 2, 3}` width 1).
+
+## Probabilities and derived distributions
+
+- Equivalent forms that differ:
+  `Probability[x + y < 1, …]` over exponentials with rates `a` and `b`;
+  `x < y` over geometric variables with symbolic parameters; `x <= 3` and
+  `1 <= x <= 3` over geometric, binomial and negative binomial variables;
+  tails of binomial variables with a symbolic number of trials; `x > a` over
+  Poisson, Weibull, Gamma, Beta, Laplace, logistic and Cauchy variables;
+  `a < x < b` over `UniformDistribution[]`.
+- `Probability[x > a, x \[Distributed] LogNormalDistribution[0, 1]]` is `0`
+  for `a <= 0` in wolframscript, where the probability is 1.
+- Still unevaluated: `Probability[Mod[x, 2] == 0, …]` over
+  `PoissonDistribution[m]`; `PDF` and `CDF` of
+  `TransformedDistribution[Exp[x], …]` and other transformations that are no
+  powers; `StationaryDistribution` of a `DiscreteMarkovProcess`;
+  `Mean[TruncatedDistribution[{a, b}, UniformDistribution[{0, 1}]]]`.
+- Moments of truncated and censored normal distributions, and
+  `Kurtosis[BetaDistribution[a, b]]`, are not brought to wolframscript's form.
