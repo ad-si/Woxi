@@ -16717,6 +16717,46 @@ mod repeated_option_tests {
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a table of partition
+  /// counts by largest part). Its Initialization fills a `SparseArray` by
+  /// part assignment and the body shows the matrix minus its
+  /// `UpperTriangularize[…, k]` in a shaded `Grid`. `UpperTriangularize` of
+  /// a `SparseArray` used to stay unevaluated, so the grid showed the
+  /// unevaluated difference in every cell instead of the counts.
+  #[test]
+  fn partition_table_of_a_triangularized_sparse_array_renders() {
+    let code = r#"Manipulate[
+      Pane[Labeled[Text@Grid[Prepend[Normal@Transpose[Prepend[
+          tab - UpperTriangularize[tab, band], Range[n]]],
+          Prepend[Range[n], ""]],
+        Dividers -> {{False, True}, {False, True}}, ItemSize -> All,
+        Background -> {{}, {}, {{2, 2} -> LightBlue}}],
+        {Text@Style["total", Red], Text@Style["largest", Red]},
+        {Left, Top}, RotateLabel -> True], {400, 300}],
+      {{band, 6, "diagonals"}, 1, n, 1, Appearance -> "Labeled"},
+      Deployed -> True,
+      Initialization :> (n = 6;
+        tab = SparseArray[{{i_, i_} -> 1, {1, i_} -> 1}, {n, n}];
+        Do[tab[[r]][[c + r - 1]] =
+            tab[[r - 1]][[c + r - 2]] + tab[[r]][[c - 1]],
+          {c, 2, n}, {r, 2, n + 1 - c}])]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    assert!(state.graphics_handle.is_some(), "{:?}", state.text_output);
+    let body = woxi::with_scoped_globals(&state.bindings(), || {
+      woxi::interpret_with_stdout(&state.body)
+    })
+    .expect("evaluate the body");
+    let svg = body.graphics.expect("the output is a picture");
+    assert!(!svg.contains("UpperTriangularize"), "{svg}");
+    // Two headers read 3, and so do the counts of the partitions of 6 with
+    // largest part 2 and 3.
+    assert_eq!(svg.matches(">3</text>").count(), 4, "{svg}");
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
   /// randomly sampled Wolfram Demonstration notebook (searching for a digit
   /// string in the decimal digits of a constant). Its output is a centered
   /// `Pane` holding a `Grid` whose last row is `StandardForm[list]`, a long

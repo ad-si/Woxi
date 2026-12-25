@@ -5283,6 +5283,44 @@ mod vector_order {
 mod upper_triangularize {
   use super::*;
 
+  /// A SparseArray is triangularized as the matrix it represents and the
+  /// result stays a SparseArray, so arithmetic with the original works.
+  #[test]
+  fn sparse_array_stays_sparse() {
+    assert_eq!(
+      interpret(
+        "s = SparseArray[{{i_, i_} -> 1, {1, i_} -> 2}, {3, 3}]; \
+         u = UpperTriangularize[s, 1]; {Head[u], Normal[u]}"
+      )
+      .unwrap(),
+      "{SparseArray, {{0, 2, 2}, {0, 0, 0}, {0, 0, 0}}}"
+    );
+  }
+
+  #[test]
+  fn sparse_array_difference_keeps_the_band() {
+    assert_eq!(
+      interpret(
+        "s = SparseArray[{{i_, j_} /; j >= i -> i + j}, {3, 3}]; \
+         Normal[s - UpperTriangularize[s, 2]]"
+      )
+      .unwrap(),
+      "{{2, 3, 0}, {0, 4, 5}, {0, 0, 6}}"
+    );
+  }
+
+  #[test]
+  fn sparse_array_lower() {
+    assert_eq!(
+      interpret(
+        "s = SparseArray[{{1, 2} -> 5, {2, 1} -> 7, {3, 3} -> 9}, {3, 3}]; \
+         l = LowerTriangularize[s]; {Head[l], Normal[l]}"
+      )
+      .unwrap(),
+      "{SparseArray, {{0, 0, 0}, {7, 0, 0}, {0, 0, 9}}}"
+    );
+  }
+
   #[test]
   fn basic_3x3() {
     assert_eq!(
