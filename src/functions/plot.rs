@@ -19761,7 +19761,9 @@ pub(crate) fn parse_explicit_tick_entries(
         );
         let traditional =
           crate::functions::graphics::traditional_tick_label(&label_expr);
+        let degree = degree_tick_label(&label_expr);
         let label = match crate::functions::chart::expr_to_label(&label_expr) {
+          _ if degree.is_some() => degree.unwrap_or_default(),
           _ if fraction.is_some() => fraction.unwrap_or_default(),
           // A mathematical label (`Q`, `Style[x[t], 12]`) is set in
           // TraditionalForm, a one-letter symbol in italics.
@@ -19884,9 +19886,41 @@ pub(crate) fn bare_tick_label(e: &Expr, pos: f64) -> String {
 /// [`tick_label_picture_svg`] places; anything else is the usual text
 /// markup.
 pub(crate) fn tick_label_markup(e: &Expr) -> String {
+  if let Some(label) = degree_tick_label(e) {
+    return label;
+  }
   crate::functions::graphics::fraction_label_svg(e, plot_padding::TICK_FONT)
     .or_else(|| crate::functions::graphics::traditional_tick_label(e))
     .unwrap_or_else(|| crate::functions::graphics::expr_to_svg_markup(e))
+}
+
+/// The markup of a tick label that is an angle in degrees, `q Degree` with
+/// `q` a literal integer or real. Tick labels are set in TraditionalForm,
+/// which writes the degree sign right after the number (`45°`, `-22.5°`),
+/// not spaced off like the `45 °` of StandardForm. `None` for anything
+/// else.
+pub(crate) fn degree_tick_label(e: &Expr) -> Option<String> {
+  let is_degree = |e: &Expr| matches!(e, Expr::Constant(s) | Expr::Identifier(s) if s == "Degree");
+  let value = evaluate_expr_to_expr(e).unwrap_or_else(|_| e.clone());
+  let Expr::FunctionCall { name, args } = &value else {
+    return None;
+  };
+  if name != "Times" || args.len() != 2 || !is_degree(&args[1]) {
+    return None;
+  }
+  let number = match &args[0] {
+    n @ (Expr::Integer(_) | Expr::BigInteger(_)) => {
+      crate::syntax::expr_to_string(n)
+    }
+    r @ (Expr::Real(_) | Expr::BigFloat(..)) => {
+      crate::functions::graphics::expr_to_svg_markup(r)
+    }
+    _ => return None,
+  };
+  Some(format!(
+    "{}\u{00B0}",
+    crate::functions::graphics::svg_escape(&number)
+  ))
 }
 
 /// Draw a tick label that is a typeset picture (see [`tick_label_markup`]):

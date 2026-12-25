@@ -3146,3 +3146,50 @@ mod decimal_range_tick_step {
     );
   }
 }
+
+/// Tick labels are set in TraditionalForm, so an angle in degrees has its
+/// degree sign right after the number (`45°`), not spaced off as in
+/// StandardForm (`45 °`).
+mod degree_tick_labels {
+  use super::*;
+
+  fn texts(svg: &str) -> Vec<String> {
+    svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| {
+        let body = &t[t.find('>')? + 1..];
+        Some(body[..body.find("</text>")?].to_string())
+      })
+      .collect()
+  }
+
+  #[test]
+  fn bare_frame_ticks_in_degrees() {
+    let svg = svg_of(
+      "ListPlot[{{0, 0}}, Frame -> True, FrameTicks -> \
+       {{Range[-30 Degree, 30 Degree, 15 Degree], None}, \
+       {Range[-30 Degree, 30 Degree, 15 Degree], None}}]",
+    );
+    let labels = texts(&svg);
+    for want in ["-30°", "-15°", "0", "15°", "30°"] {
+      assert_eq!(
+        labels.iter().filter(|l| l.as_str() == want).count(),
+        2,
+        "{want} in {labels:?}"
+      );
+    }
+    assert!(!svg.contains(" \u{00B0}"), "{labels:?}");
+  }
+
+  #[test]
+  fn explicit_tick_labels_in_degrees() {
+    let svg = svg_of(
+      "Plot[x, {x, -1, 1}, Ticks -> {{{Pi/4, 45 Degree}, \
+       {-Pi/6, -30 Degree}}, None}]",
+    );
+    let labels = texts(&svg);
+    assert!(labels.contains(&"45°".to_string()), "{labels:?}");
+    assert!(labels.contains(&"-30°".to_string()), "{labels:?}");
+  }
+}
