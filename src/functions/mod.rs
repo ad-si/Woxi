@@ -195,6 +195,7 @@ pub mod socket_ast;
 pub mod sound;
 pub mod spline_interpolation;
 pub mod splines_package;
+pub(crate) mod state_space;
 pub mod streamlines;
 pub mod string_ast;
 pub mod sum_convergence_ast;

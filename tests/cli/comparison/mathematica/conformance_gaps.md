@@ -646,28 +646,6 @@ quotients over the same denominator by their coefficient before their
 numerator. `Sort` agrees with wolframscript on the stripped terms. It shows
 in `ComplexExpand` (`I*(Sin[x] + Sin[2*x]) + Cos[x]`).
 
-### `WaveletPsi[MexicanHatWavelet[1], t]` keeps the polynomial factor's sign
-
-```sh
-wolframscript -code 'WaveletPsi[MexicanHatWavelet[1], t]'  # (-2*(-1 + t^2))/(Sqrt[3]*E^(t^2/2)*Pi^(1/4))
-woxi eval 'WaveletPsi[MexicanHatWavelet[1], t]'            # (2*(1 - t^2))/(Sqrt[3]*E^(t^2/2)*Pi^(1/4))
-```
-
-The values are equal, and Woxi's form is what both engines print for the
-product typed in directly. WL builds it from the second derivative of a
-Gaussian, which leaves `-2 (-1 + t^2)` unexpanded.
-
-Woxi has three independent canonical-order comparators (one for `Sort`, one for
-`Order`, one for `Plus` terms) and they drift from each other as well as from
-Wolfram. Diagnose an ordering divergence by testing `Sort[…]`, `Order[a, b]`
-and the bare `a + b` separately.
-
-The `Plus` comparator follows Wolfram for every term led by a function call
-(`plus_call_led_ordering` in `tests/interpreter_tests/arithmetic.rs`): calls
-sort after the symbols, powers and products, by head name, then from the
-last factor of a product by that call's arguments, its exponent and the
-remaining factors. What is left are the entries below.
-
 ### A symbol sorts before `1/(E^x*(1 + E^x))` in `Plus`
 
 ```sh
@@ -16244,3 +16222,25 @@ write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
   `-(1/Sqrt[3])`.
 - `NMinimize` and `FindMinimum` return the exact optimum where wolframscript's
   iterations stop short of it.
+
+## Control systems, random processes and wavelets
+
+- `CovarianceFunction[ARProcess[{1/2}, 1], 2]` is `7/12` and
+  `CorrelationFunction[ARProcess[{1/2}, 1], 1]` is `7/8` in wolframscript,
+  which contradicts its own symbolic formula (`1/3` and `1/2`, as in Woxi).
+- `RiccatiSolve` and `LQRegulatorGains` (written with unreduced `Root`
+  objects), `SystemsModelSeriesConnect` and `SystemsModelFeedbackConnect`
+  stay unevaluated.
+- `OutputResponse[TransferFunctionModel[1/(s + 1), s], Sin[t], t]` has its
+  sign pulled out: `-1/2*(-1 + E^t*Cos[t] - E^t*Sin[t])/E^t`.
+- `MarkovProcessProperties`: `"Reversible"`, `"InitialProbabilities"` (a
+  `SparseArray`), `"ReachabilityProbability"`, limits with several closed
+  classes, and the message `invmprop` with its two-dimensional matrix.
+- `QueueingProcess` with infinitely many servers or a finite capacity;
+  `StationaryDistribution` shown as `QueueingProcess[...][Infinity]`.
+- `Probability[x[2] == 0, x \[Distributed] RandomWalkProcess[1/2]]`.
+- `BusinessDayQ` stays unevaluated. (wolframscript calls Saturday,
+  2024-03-02, a business day.)
+- `SpectrogramArray` stays unevaluated; `TotalVariationFilter`,
+  `FourierDCT`, `FourierDST` and the wavelet filter coefficients differ in
+  the last digits or in the stopping point of the iteration.

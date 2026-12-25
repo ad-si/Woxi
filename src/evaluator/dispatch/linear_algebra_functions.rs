@@ -608,11 +608,7 @@ pub fn dispatch_linear_algebra_functions(
     // ObservabilityMatrix[ssm] stacks {c, c.a, ..., c.a^(n-1)};
     // ControllabilityMatrix[ssm] joins {b, a.b, ..., a^(n-1).b} columnwise.
     "ObservabilityMatrix" | "ControllabilityMatrix" if args.len() == 1 => {
-      return Some(control_structure_matrix(
-        name,
-        &args[0],
-        name == "ObservabilityMatrix",
-      ));
+      return Some(control_structure_matrix(name, &args[0]));
     }
     // Dot[x] returns its single argument unchanged; Dot[a, b, c, …] contracts
     // neighbors left-to-right, but only where a pair actually evaluates —
@@ -6772,7 +6768,6 @@ fn discrete_lyapunov_solve_ast(
 fn control_structure_matrix(
   fname: &str,
   ssm: &Expr,
-  observability: bool,
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(call1(fname, ssm.clone()));
   // What is no system model at all is named.
@@ -6791,107 +6786,10 @@ fn control_structure_matrix(
     ));
     return unevaluated();
   }
-  // Parse StateSpaceModel[{a, b, c, d}] (d optional for our purposes).
-  let Expr::FunctionCall { name, args } = ssm else {
-    return unevaluated();
-  };
-  if name != "StateSpaceModel" || args.len() != 1 {
-    return unevaluated();
-  }
-  let Expr::List(mats) = &args[0] else {
-    return unevaluated();
-  };
-  if mats.len() < 3 {
-    return unevaluated();
-  }
-  let rows_of = |m: &Expr| -> Option<Vec<Expr>> {
-    match m {
-      Expr::List(rows)
-        if !rows.is_empty()
-          && rows.iter().all(|r| matches!(r, Expr::List(_))) =>
-      {
-        Some(rows.iter().cloned().collect())
-      }
-      _ => None,
-    }
-  };
-  let (Some(a_rows), Some(b_rows), Some(c_rows)) =
-    (rows_of(&mats[0]), rows_of(&mats[1]), rows_of(&mats[2]))
-  else {
-    return unevaluated();
-  };
-  let n = a_rows.len();
-  // a must be square n x n; c must have n columns; b must have n rows.
-  if a_rows
-    .iter()
-    .any(|r| !matches!(r, Expr::List(c) if c.len() == n))
-  {
-    return unevaluated();
-  }
-  let dot = |x: &Expr, y: &Expr| -> Result<Expr, InterpreterError> {
-    crate::evaluator::evaluate_expr_to_expr(&call(
-      "Dot",
-      vec![x.clone(), y.clone()],
-    ))
-  };
-  let a = mats[0].clone();
-  if observability {
-    if c_rows
-      .iter()
-      .any(|r| !matches!(r, Expr::List(cols) if cols.len() == n))
-    {
-      return unevaluated();
-    }
-    // Stack the row blocks of c, c.a, c.a^2, ...
-    let mut block = mats[2].clone();
-    let mut out_rows: Vec<Expr> = Vec::with_capacity(n * c_rows.len());
-    for k in 0..n {
-      if k > 0 {
-        block = dot(&block, &a)?;
-      }
-      let Expr::List(rows) = &block else {
-        return unevaluated();
-      };
-      out_rows.extend(rows.iter().cloned());
-    }
-    Ok(Expr::List(out_rows.into()))
-  } else {
-    if b_rows.len() != n {
-      return unevaluated();
-    }
-    // Join the column blocks of b, a.b, a^2.b, ... — assemble per row.
-    let mut block = mats[1].clone();
-    let mut blocks: Vec<Vec<Expr>> = Vec::with_capacity(n);
-    for k in 0..n {
-      if k > 0 {
-        block = dot(&a, &block)?;
-      }
-      let Expr::List(rows) = &block else {
-        return unevaluated();
-      };
-      let mut block_rows = Vec::with_capacity(n);
-      for r in rows {
-        let Expr::List(cols) = r else {
-          return unevaluated();
-        };
-        block_rows
-          .push(Expr::List(cols.iter().cloned().collect::<Vec<_>>().into()));
-      }
-      blocks.push(block_rows.into_iter().collect());
-    }
-    let mut out_rows: Vec<Expr> = Vec::with_capacity(n);
-    for i in 0..n {
-      let mut row: Vec<Expr> = Vec::new();
-      for block_rows in &blocks {
-        let Expr::List(cols) = &block_rows[i] else {
-          return unevaluated();
-        };
-        row.extend(cols.iter().cloned());
-      }
-      out_rows.push(Expr::List(row.into()));
-    }
-    Ok(Expr::List(out_rows.into()))
-  }
+  Ok(
+    crate::functions::state_space::property(fname, ssm)
+      .unwrap_or_else(|| call1(fname, ssm.clone())),
+  )
 }
 
 /// A matrix of machine reals only (already numericized).

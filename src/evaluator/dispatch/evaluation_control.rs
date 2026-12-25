@@ -500,6 +500,52 @@ pub fn dispatch_evaluation_control(
     | "SARIMAProcess" => {
       return Some(Ok(unevaluated(name, args)));
     }
+    "RandomWalkProcess" if matches!(args.len(), 1 | 2) => {
+      return Some(Ok(unevaluated(name, args)));
+    }
+    // QueueingProcess[l, m] is a single server without a limit that starts
+    // empty.
+    "QueueingProcess" if (2..=5).contains(&args.len()) => {
+      let defaults = [Expr::Integer(1), id_expr("Infinity"), Expr::Integer(0)];
+      let mut full = args.to_vec();
+      full.extend(defaults[args.len() - 2..].iter().cloned());
+      return Some(Ok(call(name, full)));
+    }
+    "QueueProperties" | "MarkovProcessProperties" => {
+      use crate::functions::math_ast::process_slices;
+      let value = match args {
+        [process, Expr::String(property)] if name == "QueueProperties" => {
+          process_slices::queue_property(process, property)
+        }
+        [process, Expr::String(property)] => {
+          process_slices::markov_property(process, property)
+        }
+        _ => None,
+      };
+      return Some(Ok(value.unwrap_or_else(|| unevaluated(name, args))));
+    }
+    "PowerSpectralDensity" if args.len() == 2 => {
+      let value =
+        crate::functions::math_ast::process_slices::power_spectral_density(
+          &args[0], &args[1],
+        );
+      return Some(Ok(value.unwrap_or_else(|| unevaluated(name, args))));
+    }
+    "StateResponse" => {
+      let states = crate::functions::state_space::response(args, false);
+      return Some(Ok(states.unwrap_or_else(|| unevaluated(name, args))));
+    }
+    "ControllableModelQ"
+    | "ObservableModelQ"
+    | "ControllabilityGramian"
+    | "ObservabilityGramian"
+    | "SystemsModelOrder"
+    | "SystemsModelDimensions"
+      if args.len() == 1 =>
+    {
+      let value = crate::functions::state_space::property(name, &args[0]);
+      return Some(Ok(value.unwrap_or_else(|| unevaluated(name, args))));
+    }
     // RandomFunction[proc, {t0, t1, dt}] simulates one realization of the
     // process, returned as a TemporalData object. Only WienerProcess and
     // OrnsteinUhlenbeckProcess are simulated (see
@@ -519,6 +565,12 @@ pub fn dispatch_evaluation_control(
     // it echoes unevaluated and is consumed by ObservabilityMatrix /
     // ControllabilityMatrix.
     "StateSpaceModel" => {
+      if let [model] = args
+        && let Some(realized) =
+          crate::functions::state_space::realization(model)
+      {
+        return Some(Ok(realized));
+      }
       return Some(Ok(unevaluated("StateSpaceModel", args)));
     }
     // FailureDistribution[bexpr, {{x1, d1}, …}] normalizes the event

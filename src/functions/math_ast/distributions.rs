@@ -613,6 +613,12 @@ fn reliability_distribution_pdf(
 }
 
 pub fn pdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [dist, x] = args
+    && let Some(value) =
+      crate::functions::math_ast::process_slices::probability(dist, x, false)
+  {
+    return Ok(value);
+  }
   // The factors of a density can leave the machine range where the density
   // itself is an ordinary number (`x^999 E^-x/999!` at 1000), so a machine
   // value of zero or none is taken again from the exact parameters.
@@ -2943,6 +2949,12 @@ fn is_multivariate_distribution(name: &str) -> bool {
 }
 
 pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [dist, x] = args
+    && let Some(value) =
+      crate::functions::math_ast::process_slices::probability(dist, x, true)
+  {
+    return Ok(value);
+  }
   if let Some(dist) = args.first()
     && reject_bad_distribution_params(dist)
   {

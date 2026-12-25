@@ -729,6 +729,12 @@ pub fn mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(unevaluated("Mean", args));
   }
+  if let [dist] = args
+    && let Some(value) =
+      crate::functions::math_ast::process_slices::moment(dist, false)
+  {
+    return Ok(value);
+  }
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
       "Mean expects exactly 1 argument".into(),
@@ -1264,6 +1270,12 @@ pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     )
   {
     return Ok(unevaluated("Variance", args));
+  }
+  if let [dist] = args
+    && let Some(value) =
+      crate::functions::math_ast::process_slices::moment(dist, true)
+  {
+    return Ok(value);
   }
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -7826,6 +7838,16 @@ fn process_covariance(proc: &Expr, t1: &Expr, t2: &Expr) -> Option<Expr> {
       times2(plus2(Expr::Integer(1), neg(pp.clone())), pp.clone()),
       min,
     )),
+    ("RandomWalkProcess", [_] | [_, _]) => {
+      let step = call1(
+        "Variance",
+        Expr::CurriedCall {
+          func: Box::new(proc.clone()),
+          args: vec![Expr::Integer(1)],
+        },
+      );
+      Some(times2(step, min))
+    }
     // Only equal times covary for the independent-step processes.
     ("BernoulliProcess", [pp]) => {
       let value = times2(plus2(Expr::Integer(1), neg(pp.clone())), pp.clone());
@@ -8020,7 +8042,8 @@ pub fn process_correlation(proc: &Expr, t1: &Expr, t2: &Expr) -> Option<Expr> {
   let min = call("Min", vec![t1.clone(), t2.clone()]);
   match (name.as_str(), args.as_slice()) {
     // The scale cancels for all three counting/Brownian cases.
-    ("WienerProcess", [_, _]) | ("PoissonProcess" | "BinomialProcess", [_]) => {
+    ("WienerProcess" | "RandomWalkProcess", [_, _])
+    | ("PoissonProcess" | "BinomialProcess" | "RandomWalkProcess", [_]) => {
       Some(div2(min, call1("Sqrt", times2(t1.clone(), t2.clone()))))
     }
     ("OrnsteinUhlenbeckProcess", [_, _, th]) => Some(pow2(
@@ -8210,7 +8233,9 @@ pub fn process_absolute_correlation(
 
 /// Extract `(ar_list, ma_list, variance)` from an `ARMAProcess[...]` call,
 /// stripping a leading scalar constant if present.
-fn extract_arma_params(proc: &Expr) -> Option<(Vec<Expr>, Vec<Expr>, Expr)> {
+pub(crate) fn extract_arma_params(
+  proc: &Expr,
+) -> Option<(Vec<Expr>, Vec<Expr>, Expr)> {
   let (name, args) = match proc {
     Expr::FunctionCall { name, args } => (name.as_str(), args),
     _ => return None,
@@ -8262,7 +8287,7 @@ fn extract_arma_params(proc: &Expr) -> Option<(Vec<Expr>, Vec<Expr>, Expr)> {
   Some((ar, ma, rest[2].clone()))
 }
 
-fn arma_covariance(proc: &Expr, s: &Expr, t: &Expr) -> Option<Expr> {
+pub(crate) fn arma_covariance(proc: &Expr, s: &Expr, t: &Expr) -> Option<Expr> {
   let (ar, ma, sigma2) = extract_arma_params(proc)?;
   // An `ARProcess`/`MAProcess` at integer times is evaluated lag by lag;
   // the symbolic closed forms below are in `ARMAProcess`'s own shapes, and

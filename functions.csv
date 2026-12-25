@@ -1123,7 +1123,7 @@ AtomQ,"Tests if expression is an atom (not a compound expression)",✅,pure,1.0,
 VertexTextureCoordinates,"",🚫,,8.0,1076
 BarSpacing,"",🚫,,7.0,1077
 WeierstrassP,"Weierstrass elliptic function",✅,pure,1.0,1078
-StateSpaceModel,"Symbolic state-space control system object consumed by ObservabilityMatrix/ControllabilityMatrix",✅,unevaluated,8.0,1079
+StateSpaceModel,"State-space model of a linear control system; the companion form of a transfer function",✅,pure,8.0,1079
 LCM,"Returns the least common multiple of integers and rationals (and Gaussian integers)",✅,pure,1.0,1080
 Predict,"",🚫,,10.0,1081
 RomanNumeral,"Converts an integer to a Roman numeral string",✅,pure,10.2,1082
@@ -2111,7 +2111,7 @@ SuperMinus,"Typesetting notation for superscript minus",✅,none,6.0,2087
 Symmetric,"Represents the symmetry of a tensor that is symmetric in the specified slots",✅,pure,9.0,2087
 AbortProtect,"Evaluates its argument and returns the result (abort protection during the body)",✅,pure,2.0,2089
 ConnectedGraphQ,"Test whether a graph is connected (strongly connected for directed graphs)",✅,pure,8.0,2089
-PowerSpectralDensity,"Power spectral density of signal",🚫,,9.0,2091
+PowerSpectralDensity,"Power spectral density of an autoregressive moving-average process",✅,pure,9.0,2091
 Thursday,"Day of the week symbol",✅,unevaluated,9.0,2091
 GeoEntities,"Geographic entities lookup",🚫,,10.0,2094
 HeavisidePi,"Rectangular pulse function: 1 for |x| < 1/2",✅,1,7.0,2094
@@ -2145,7 +2145,7 @@ Entropy,"Shannon information entropy of the categorical distribution of a list's
 IntegerExponent,"Returns the largest power of a base dividing n",✅,pure,4.0,2124
 PercentForm,"Formats a non-negative real number as a percentage",✅,pure,12.0,2124
 GroupOrder,"Order of a group",✅,pure,8.0,2129
-QueueingProcess,"Queueing theory process",🚫,,9.0,2129
+QueueingProcess,"M/M/c queue with an arrival and a service rate",✅,pure,9.0,2129
 RegionProduct,"Cartesian product of regions — named as a box cylinder prism or parallelotope where one exists",✅,pure,10.0,2129
 TrackingFunction,"Tracking callback option",✅,none,10.0,2129
 MathieuCharacteristicB,"Characteristic value b_r(q) of the Mathieu equation for integer r (machine-precision q)",✅,pure,3.0,2131
@@ -2269,7 +2269,7 @@ SubValues,"Returns the sub values of a symbol",✅,pure,2.0,2251
 ToDiscreteTimeModel,"Sampled model of a continuous transfer function (bilinear or rectangular rules)",✅,pure,8.0,2251
 FileNameSetter,"UI file picker",🚫,None,6.0,2254
 FindLinearRecurrence,"Finds a minimal linear recurrence for a sequence",✅,None,7.0,2254
-StateResponse,"Control systems",🚫,None,8.0,2254
+StateResponse,"States of a state-space model for an input",✅,pure,8.0,2254
 FullRegion,"Geometric region",🚫,None,10.0,2260
 PairedBarChart,"Two bar series drawn back to back as horizontal bars",✅,pure,8.0,2260
 Path,"Graph theory path",🚫,None,4.0,2260
@@ -2443,7 +2443,7 @@ KolmogorovSmirnovTest,"Kolmogorov-Smirnov goodness-of-fit test with exact p-valu
 Arrays,"type system",🚫,None,9.0,2435
 ExpandDenominator,"Expands the denominator of a rational expression",✅,pure,1.0,2435
 KleinInvariantJ,"Normalized elliptic modular invariant J(tau) equal to j(tau)/1728 (exact at tau=I; numeric via theta ratio)",✅,pure,3.0,2435
-QueueProperties,"queueing theory",🚫,None,9.0,2435
+QueueProperties,"Steady-state properties of an M/M/c queue",✅,pure,9.0,2435
 Byte,"Symbol for byte type in BinaryRead/BinaryWrite",✅,pure,1.0,2438
 FeatureSpacePlot,"ML visualization",🚫,None,11.1,2438
 TakeSmallest,"Takes the n smallest elements from a list; supports the operator form TakeSmallest[n][list]",✅,pure,10.1,2438
@@ -2564,7 +2564,7 @@ ArrayResample,"Resample every axis of an array to a given number of points by li
 RowLines,"option for grid formatting row lines",✅,Symbolic,3.0,2557
 Underflow,"Symbol representing arithmetic underflow",✅,pure,1.0,2557
 InterpretationFunction,"",🚫,,12.2,2561
-RandomWalkProcess,"",🚫,,9.0,2561
+RandomWalkProcess,"Random walk with steps up and down; its slices have a mean, variance, PDF and CDF",✅,pure,9.0,2561
 RegionEqual,"Tests whether geometric regions are equal by normalizing to canonical forms and comparing",✅,pure,11.1,2561
 SymmetricPolynomial,"Compute elementary symmetric polynomial",✅,none,6.0,2561
 CellFrameLabels,"",🚫,,4.0,2565
@@ -2754,7 +2754,7 @@ TimeSeriesRescale,"Carries the time stamps of a series linearly onto a given spa
 BreadthFirstScan,"",🚫,,8.0,2755
 CellGrouping,"",🚫,,3.0,2755
 ImageColorSpace,"Returns the color space of an image",✅,pure,8.0,2755
-MarkovProcessProperties,"",🚫,,9.0,2755
+MarkovProcessProperties,"Classes, periodicity and limits of a discrete Markov chain",✅,pure,9.0,2755
 SierpinskiMesh,"",🚫,,11.1,2755
 SubsetMap,"Map a function over a subset of a list at flat/deep/span/Part-style positions and recombine",✅,pure,12.0,2755
 XMLObject,"represents an XML object",✅,Symbolic,4.2,2755
@@ -2839,7 +2839,7 @@ ImageCorrespondingPoints,"",🚫,,8.0,2837
 PositiveSemidefiniteMatrixQ,"Test whether a matrix is positive semidefinite",✅,none,10.0,2837
 StringPadLeft,"Pads a string on the left to a specified length; a bare list of strings is padded to the longest",✅,pure,10.1,2837
 UniformPolyhedron,"",🚫,,12.0,2837
-ControllableModelQ,"",🚫,,8.0,2842
+ControllableModelQ,"Whether a state-space model is controllable",✅,pure,8.0,2842
 KeyUnion,"Extends associations to have the union of all keys with Missing for absent keys",✅,pure,10.0,2842
 LinkProtocol,"",🚫,,3.0,2842
 SpatialGraphDistribution,"Random geometric graphs on the unit cube of any dimension or on a region or with the points of a distribution (recognized by RandomGraph)",✅,pure,9.0,2842
@@ -3360,7 +3360,7 @@ FunctionCompile,"",🚫,,12.0,3389
 KillProcess,"",🚫,,10.0,3389
 LyapunovSolve,"Solves a.x + x.aT == c (3-arg Sylvester a.x + x.b == c) exactly for real numeric matrices; diagonal symbolic a gives Conjugate closed forms",✅,pure,8.0,3389
 NotebookPrint,"",🚫,,3.0,3389
-ObservableModelQ,"",,,8.0,3389
+ObservableModelQ,"Whether a state-space model is observable",✅,pure,8.0,3389
 Permanent,"Permanent of a square matrix",✅,pure,10.2,3389
 PlaneCurveData,"",🚫,,10.0,3389
 WaveletBestBasis,"Entropy-optimal basis selection for wavelet packet data",✅,pure,8.0,3389
@@ -3889,7 +3889,7 @@ PerfectNumber,"Gives the nth perfect number",✅,pure,10.4,3947
 PermutationSupport,"Elements moved by a permutation or a permutation group",✅,pure,8.0,3947
 RepairMesh,"",,,11.0,3947
 RootOfUnityQ,"Tests whether a number is exactly a root of unity",✅,pure,6.0,3947
-SystemsModelOrder,"",🚫,,8.0,3947
+SystemsModelOrder,"Number of states of a state-space model",✅,pure,8.0,3947
 TemplateExpression,"Embedded expression inside a TemplateObject evaluated at TemplateApply time",✅,pure,10.0,3947
 TimeSeriesInvertibility,"",🚫,,9.0,3947
 TimeZoneOffset,"UTC offset of a numeric or named IANA time zone (DST-aware via chrono-tz; 3-arg form takes a reference date)",✅,pure,10.3,3947
@@ -4021,7 +4021,7 @@ PacletUninstall,"",🚫,,12.1,4081
 ParagraphIndent,"",,,3.0,4081
 PartitionGranularity,"",,,11.0,4081
 SolarEclipse,"Time of greatest eclipse and ""Type"" of the next solar eclipse after a date",✅,contextual,10.0,4081
-SystemsModelDimensions,"",🚫,,8.0,4081
+SystemsModelDimensions,"Numbers of inputs and outputs of a state-space model",✅,pure,8.0,4081
 TrimmedVariance,"Variance after dropping the lowest and highest Floor[f n] values",✅,pure,11.1,4081
 URLDownloadSubmit,"",🚫,,11.2,4081
 UpperRightArrow,"Operator without built-in meaning displayed infix",✅,pure,3.0,4081
@@ -4109,7 +4109,7 @@ AngleBisector,"Interior or exterior angle bisector at a vertex as an InfiniteLin
 AudioMeasurements,"Scalar measurements of audio (amplitude spectral and pitch properties)",✅,pure,11.0,4204
 BoxObject,"",🚫,,10.0,4204
 CloudExpressions,"",🚫,,10.4,4204
-ControllabilityGramian,"",,,8.0,4204
+ControllabilityGramian,"Controllability Gramian of a stable state-space model",✅,pure,8.0,4204
 CreateManagedLibraryExpression,"",🚫,,10.0,4204
 DiceDissimilarity,"Dice dissimilarity between binary vectors",✅,pure,6.0,4204
 DualPolyhedron,"",,,12.0,4204
@@ -4178,7 +4178,7 @@ IsolatingInterval,"",,,6.0,4262
 MaxExtraBandwidths,"",,,8.0,4262
 MemoryConstraint,"",,,10.0,4262
 NondimensionalizationTransform,"",,,11.3,4262
-ObservabilityGramian,"",,,8.0,4262
+ObservabilityGramian,"Observability Gramian of a stable state-space model",✅,pure,8.0,4262
 OperatorApplied,"Builds an operator that applies a function to arguments supplied one at a time",✅,pure,12.1,4262
 OrderingBy,"Gives the positions that order a list by a function applied to each element",✅,pure,12.0,4262
 PoissonWindow,"Poisson window E^(-2 alpha abs x) on [-1/2 1/2] (default alpha 3; unfolded E powers)",✅,pure,9.0,4262

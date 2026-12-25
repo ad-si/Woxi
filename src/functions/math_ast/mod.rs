@@ -52,6 +52,7 @@ pub(crate) mod numerical;
 pub(crate) mod orthogonal_bigfloat;
 mod orthogonal_polynomials;
 mod polylog;
+pub(crate) mod process_slices;
 mod quasi_random;
 mod random;
 mod statistics;

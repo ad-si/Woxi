@@ -23216,3 +23216,773 @@ fn messages_for_exact_optimization() {
     ),
   ]);
 }
+
+#[test]
+fn control_and_processes() {
+  check(&[
+    (
+      "TransferFunctionModel[1/(s+1),s]",
+      "TransferFunctionModel[{{{1}}, 1 + s}, s]",
+    ),
+    (
+      "TransferFunctionPoles[TransferFunctionModel[1/(s^2+3s+2),s]]",
+      "{{{-2, -1}}}",
+    ),
+    (
+      "TransferFunctionZeros[TransferFunctionModel[(s+1)/(s^2+3s+2),s]]",
+      "{{{-1}}}",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[1/(s+1),s]]",
+      "StateSpaceModel[{{{-1}}, {{1}}, {{1}}, {{0}}}]",
+    ),
+    (
+      "OutputResponse[TransferFunctionModel[1/(s+1),s],UnitStep[t],t]",
+      "{((-1 + E^t)*UnitStep[t])/E^t}",
+    ),
+    (
+      "ControllableModelQ[StateSpaceModel[{{{1,2},{0,1}},{{0},{1}}}]]",
+      "True",
+    ),
+    (
+      "ObservableModelQ[StateSpaceModel[{{{1,2},{0,1}},{{0},{1}},{{1,0}}}]]",
+      "True",
+    ),
+    (
+      "ControllabilityMatrix[StateSpaceModel[{{{1,2},{0,1}},{{0},{1}}}]]",
+      "{{0, 2}, {1, 1}}",
+    ),
+    (
+      "ObservabilityMatrix[StateSpaceModel[{{{1,2},{0,1}},{{0},{1}},{{1,0}}}]]",
+      "{{1, 0}, {1, 2}}",
+    ),
+    (
+      "LyapunovSolve[{{-1,0},{0,-2}},{{1,0},{0,1}}]",
+      "{{-1/2, 0}, {0, -1/4}}",
+    ),
+    (
+      "MatrixExp[{{0,1},{-1,0}}t]",
+      "{{Cos[t], Sin[t]}, {-Sin[t], Cos[t]}}",
+    ),
+    ("TimeValue[1000,0.05,10]", "1628.8946267774418"),
+    (
+      "TimeValue[Cashflow[{-1000,500,600}],0.1,0]",
+      "-49.5867768595042",
+    ),
+    ("EffectiveInterest[0.05,12]", "0.03994410769050427"),
+    (
+      "Fourier[{1,2,3,4}]",
+      "{5. + 0.*I, -1. - 1.*I, -1. + 0.*I, -1. + 1.*I}",
+    ),
+    ("InverseFourier[{1,0,0,0}]", "{0.5, 0.5, 0.5, 0.5}"),
+    ("ListConvolve[{1,1},{1,2,3,4}]", "{3, 5, 7}"),
+    ("ListCorrelate[{1,1},{1,2,3,4}]", "{3, 5, 7}"),
+    ("MovingAverage[{1,2,3,4,5},2]", "{3/2, 5/2, 7/2, 9/2}"),
+    ("MovingMedian[{1,5,2,8,3},3]", "{2, 5, 3}"),
+    ("ExponentialMovingAverage[{1,2,3},1/2]", "{1, 3/2, 9/4}"),
+    ("Differences[{1,4,9,16},2]", "{2, 2}"),
+    ("Accumulate[{1,2,3}]", "{1, 3, 6}"),
+    ("Ratios[{1,2,6}]", "{2, 3}"),
+    (
+      "LowpassFilter[{1.,2.,3.,4.},1]",
+      "{1.0362403899844286, 1.5362403899844286, 2.5, 3.463759610015571}",
+    ),
+    ("BlackmanWindow[0.2]", "0.509787137637478"),
+    ("HannWindow[1/4]", "1/2"),
+    ("HammingWindow[1/4]", "25/46"),
+    (
+      "GaussianFilter[{1,2,3,4,5},1]",
+      "{1.0993804832086067, 2., 3., 4., 4.9006195167913935}",
+    ),
+    ("MeanFilter[{1,2,3,4,5},1]", "{3/2, 2, 3, 4, 9/2}"),
+    ("MedianFilter[{1,5,2,8,3},1]", "{3, 2, 5, 3, 11/2}"),
+    ("MinFilter[{3,1,2},1]", "{1, 1, 1}"),
+    ("MaxFilter[{3,1,2},1]", "{3, 3, 2}"),
+    ("HaarWavelet[]", "HaarWavelet[]"),
+    (
+      "WaveletPhi[HaarWavelet[],x]",
+      "Piecewise[{{1, Inequality[0, LessEqual, x, Less, 1]}}, 0]",
+    ),
+    (
+      "WaveletPsi[HaarWavelet[],x]",
+      "Piecewise[{{-1, 1/2 < x < 1}, {1, 0 < x < 1/2}}, 0]",
+    ),
+    (
+      "DiscreteFourierTransform[{1,2}]",
+      "DiscreteFourierTransform[{1, 2}]",
+    ),
+    (
+      "CrossCorrelation[{1,2,3},{1,2,3}]",
+      "CrossCorrelation[{1, 2, 3}, {1, 2, 3}]",
+    ),
+    ("CorrelationFunction[{1,2,3,4},1]", "1/4"),
+    ("CovarianceFunction[{1,2,3,4},1]", "5/16"),
+    (
+      "CovarianceFunction[ARProcess[{1/2},1],h]",
+      "2^(2 - Abs[h])/3",
+    ),
+    (
+      "CovarianceFunction[MAProcess[{1/2},1],h]",
+      "Piecewise[{{1/2, Abs[h] == 1}, {5/4, Abs[h] == 0}}, 0]",
+    ),
+    (
+      "PowerSpectralDensity[ARProcess[{1/2},1],w]",
+      "(5/4 - Cos[w])^(-1)",
+    ),
+    ("Mean[ARProcess[{1/2},1][t]]", "0"),
+    ("Variance[WienerProcess[][t]]", "t"),
+    ("Mean[PoissonProcess[l][t]]", "l*t"),
+    ("Variance[PoissonProcess[l][t]]", "l*t"),
+    (
+      "PDF[WienerProcess[][t],x]",
+      "1/(E^(x^2/(2*t))*Sqrt[2*Pi]*Sqrt[t])",
+    ),
+    (
+      "PDF[PoissonProcess[l][t],k]",
+      "Piecewise[{{(l*t)^k/(E^(l*t)*k!), k >= 0}}, 0]",
+    ),
+    ("CovarianceFunction[WienerProcess[],s,t]", "Min[s, t]"),
+    (
+      "Mean[GeometricBrownianMotionProcess[m,s,x0][t]]",
+      "E^((s^2*t)/2 + (m - s^2/2)*t)*x0",
+    ),
+    (
+      "Variance[OrnsteinUhlenbeckProcess[m,s,th][t]]",
+      "s^2/(2*th)",
+    ),
+    ("Mean[BinomialProcess[p][n]]", "n*p"),
+    (
+      "PDF[StationaryDistribution[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}]],x]",
+      "Piecewise[{{Boole[x == 1]/3 + (2*Boole[x == 2])/3, Inequality[1, LessEqual, x, LessEqual, 2]}}, 0]",
+    ),
+    ("Mean[RandomWalkProcess[p][t]]", "(-1 + 2*p)*t"),
+    (
+      "PDF[RandomWalkProcess[1/2][3],x]",
+      "Piecewise[{{2^(-1 + (-3 - x)/2 + (-3 + x)/2)*(1 + (-1)^(3 + x))*Binomial[3, (3 + x)/2], Inequality[-3, LessEqual, x, LessEqual, 3]}}, 0]",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"MeanQueueSize\"]",
+      "1/2",
+    ),
+    (
+      "PDF[BrownianBridgeProcess[][1/2],x]",
+      "Sqrt[2/Pi]/E^(2*x^2)",
+    ),
+    ("WeakStationarity[ARProcess[{1/2},1]]", "True"),
+    ("CompoundExpression[a=3,a^2]", "9"),
+    (
+      "DateDifference[DateObject[{2020,1,1}],DateObject[{2020,3,1}]]",
+      "Quantity[60, \"Days\"]",
+    ),
+    ("DatePlus[{2020,1,31},{1,\"Month\"}]", "{2020, 2, 29}"),
+    ("DayName[{2024,2,29}]", "Thursday"),
+    ("DayCount[{2020,1,1},{2020,12,31}]", "365"),
+    ("DateList[{2020,14,1}]", "{2021, 2, 1, 0, 0, 0.}"),
+    ("LeapYearQ[{2024}]", "True"),
+    ("JulianDate[{2000,1,1}]", "2.4515445*^6"),
+    (
+      "FromJulianDate[2451544.5]",
+      "DateObject[{2000, 1, 1, 0, 0, 0.}, \"Instant\", \"Gregorian\", 0.]",
+    ),
+    ("UnixTime[{1970,1,2},TimeZone->0]", "86400"),
+    (
+      "DateString[{2020,3,5},{\"Day\",\"/\",\"Month\",\"/\",\"Year\"}]",
+      "\"05/03/2020\"",
+    ),
+    ("DateString[{2020,3,5},\"ISODate\"]", "\"2020-03-05\""),
+    ("DateValue[{2020,3,5},\"DayOfYear\"]", "65"),
+    (
+      "DateBounds[{{2020,1,1},{2021,5,6}}]",
+      "{{2020, 1, 1}, {2021, 5, 6}}",
+    ),
+    (
+      "ControllableModelQ[StateSpaceModel[{{{1,0},{0,1}},{{0},{1}}}]]",
+      "False",
+    ),
+    (
+      "ControllableModelQ[StateSpaceModel[{{{a,1},{0,b}},{{0},{1}}}]]",
+      "True",
+    ),
+    (
+      "ObservabilityMatrix[StateSpaceModel[{{{1,2},{3,4}},{{0},{1}},{{1,1}}}]]",
+      "{{1, 1}, {4, 6}}",
+    ),
+    (
+      "ObservabilityMatrix[StateSpaceModel[{{{1,2},{3,4}},{{0},{1}}}]]",
+      "{{1, 0}, {0, 1}, {1, 2}, {3, 4}}",
+    ),
+    (
+      "ControllabilityMatrix[StateSpaceModel[{{{1,2,0},{0,1,1},{1,0,1}},{{0},{1},{0}}}]]",
+      "{{0, 2, 4}, {1, 1, 1}, {0, 0, 2}}",
+    ),
+    (
+      "ControllabilityMatrix[StateSpaceModel[{{{1,2},{0,1}},{{0,1},{1,1}}}]]",
+      "{{0, 1, 2, 3}, {1, 1, 1, 1}}",
+    ),
+    (
+      "ObservableModelQ[StateSpaceModel[{{{1,0},{0,1}},{{0},{1}},{{1,0}}}]]",
+      "False",
+    ),
+  ]);
+}
+
+#[test]
+fn control_and_processes_2() {
+  check(&[
+    (
+      "ControllabilityGramian[StateSpaceModel[{{{-1,0},{0,-2}},{{1},{1}},{{1,1}}}]]",
+      "{{1/2, 1/3}, {1/3, 1/4}}",
+    ),
+    (
+      "ObservabilityGramian[StateSpaceModel[{{{-1,0},{0,-2}},{{1},{1}},{{1,1}}}]]",
+      "{{1/2, 1/3}, {1/3, 1/4}}",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[1/(s^2+3s+2),s]]",
+      "StateSpaceModel[{{{0, 1}, {-2, -3}}, {{0}, {1}}, {{1, 0}}, {{0}}}]",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[(s+3)/(s^2+3s+2),s]]",
+      "StateSpaceModel[{{{0, 1}, {-2, -3}}, {{0}, {1}}, {{3, 1}}, {{0}}}]",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[(s+3)/(s+2),s]]",
+      "StateSpaceModel[{{{-2}}, {{1}}, {{1}}, {{1}}}]",
+    ),
+    (
+      "TransferFunctionModel[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,0}}}],s]",
+      "TransferFunctionModel[{{{1}}, 2 + 3*s + s^2}, s]",
+    ),
+    (
+      "OutputResponse[TransferFunctionModel[1/(s+1),s],1,t]",
+      "{(-1 + E^t)/E^t}",
+    ),
+    (
+      "OutputResponse[TransferFunctionModel[1/(s+1),s],DiracDelta[t],t]",
+      "{HeavisideTheta[t]/E^t}",
+    ),
+    (
+      "OutputResponse[TransferFunctionModel[1/(s^2+3s+2),s],UnitStep[t],t]",
+      "{((-1 + E^t)^2*UnitStep[t])/(2*E^(2*t))}",
+    ),
+    (
+      "StateResponse[StateSpaceModel[{{{-1}},{{1}}}],1,t]",
+      "{(-1 + E^t)/E^t}",
+    ),
+    ("Mean[ARProcess[{1/2},1][3]]", "0"),
+    ("Variance[ARProcess[{1/2},1][t]]", "4/3"),
+    ("Variance[ARProcess[{a},v][t]]", "-(v/(-1 + a^2))"),
+    ("Mean[ARProcess[2,{1/2},1][t]]", "4"),
+    ("Mean[MAProcess[{1/2},1][t]]", "0"),
+    ("Variance[MAProcess[{1/2},1][t]]", "5/4"),
+    ("Mean[MAProcess[3,{1/2},1][t]]", "3"),
+    ("Mean[ARMAProcess[{1/2},{1/3},1][t]]", "0"),
+    (
+      "PowerSpectralDensity[ARProcess[{a},v],w]",
+      "v/(1 + a^2 - 2*a*Cos[w])",
+    ),
+    ("PowerSpectralDensity[MAProcess[{1/2},1],w]", "5/4 + Cos[w]"),
+    (
+      "PowerSpectralDensity[MAProcess[{b},v],w]",
+      "v*(1 + b^2 + 2*b*Cos[w])",
+    ),
+    (
+      "PowerSpectralDensity[ARProcess[{1/2,1/4},1],w]",
+      "(21/16 - (3*Cos[w])/4 - Cos[2*w]/2)^(-1)",
+    ),
+    (
+      "PowerSpectralDensity[ARMAProcess[{1/2},{1/3},1],w]",
+      "(10/9 + (2*Cos[w])/3)/(5/4 - Cos[w])",
+    ),
+    ("CorrelationFunction[MAProcess[{1/2},1],1]", "2/5"),
+    (
+      "CorrelationFunction[MAProcess[{1/2},1],h]",
+      "(4*Piecewise[{{1/2, Abs[h] == 1}, {5/4, Abs[h] == 0}}, 0])/5",
+    ),
+    ("CorrelationFunction[ARProcess[{1/2},1],h]", "2^(-Abs[h])"),
+    ("Variance[RandomWalkProcess[p][t]]", "4*(1 - p)*p*t"),
+    ("Mean[RandomWalkProcess[1/3][5]]", "-5/3"),
+    ("Variance[RandomWalkProcess[1/3][5]]", "40/9"),
+    ("Mean[RandomWalkProcess[p,q][t]]", "(p - q)*t"),
+    (
+      "Variance[RandomWalkProcess[p,q][t]]",
+      "(p - (p - q)^2 + q)*t",
+    ),
+    (
+      "PDF[RandomWalkProcess[p][t],x]",
+      "Piecewise[{{((1 + (-1)^(t + x))*(1 - p)^((t - x)/2)*p^((t + x)/2)*Binomial[t, (t + x)/2])/2, t + x >= 0 && t - x >= 0}}, 0]",
+    ),
+    ("PDF[RandomWalkProcess[1/3][4],2]", "8/81"),
+    (
+      "CovarianceFunction[RandomWalkProcess[p],s,t]",
+      "4*(1 - p)*p*Min[s, t]",
+    ),
+    ("CDF[RandomWalkProcess[1/2][2],0]", "3/4"),
+    (
+      "Mean[StationaryDistribution[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}]]]",
+      "5/3",
+    ),
+    (
+      "Probability[x==1,x\\[Distributed]StationaryDistribution[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}]]]",
+      "1/3",
+    ),
+    (
+      "PDF[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}][2],x]",
+      "(3*Boole[1 == x])/8 + (5*Boole[2 == x])/8",
+    ),
+    (
+      "PDF[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}][2],1]",
+      "3/8",
+    ),
+    (
+      "PDF[DiscreteMarkovProcess[{1/2,1/2},{{1/2,1/2},{1/4,3/4}}][1],2]",
+      "5/8",
+    ),
+    (
+      "Mean[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}][1]]",
+      "3/2",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}],\"Irreducible\"]",
+      "True",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{0,1}}],\"AbsorbingClasses\"]",
+      "{{2}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{0,1}}],\"TransientClasses\"]",
+      "{{1}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{0,1}}],\"RecurrentClasses\"]",
+      "{{2}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}],\"TransitionMatrix\"]//Normal",
+      "{{1/2, 1/2}, {1/4, 3/4}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}],\"Primitive\"]",
+      "True",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}],\"LimitTransitionMatrix\"]",
+      "{{1/3, 2/3}, {1/3, 2/3}}",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"UtilizationFactor\"]",
+      "1/2",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"MeanSystemSize\"]",
+      "1",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"MeanSystemTime\"]",
+      "1",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"MeanQueueTime\"]",
+      "1/2",
+    ),
+    (
+      "QueueProperties[QueueingProcess[l,m],\"MeanSystemSize\"]",
+      "l/(-l + m)",
+    ),
+    (
+      "QueueProperties[QueueingProcess[l,m],\"UtilizationFactor\"]",
+      "l/m",
+    ),
+    (
+      "QueueProperties[QueueingProcess[3,2,2],\"MeanQueueSize\"]",
+      "27/14",
+    ),
+    (
+      "PDF[StationaryDistribution[QueueingProcess[1,2]],k]",
+      "Piecewise[{{2^(-1 - k), k >= 0}}, 0]",
+    ),
+    ("Mean[StationaryDistribution[QueueingProcess[1,2]]]", "1"),
+    ("WaveletPsi[HaarWavelet[],1/4]", "1."),
+    ("WaveletPsi[HaarWavelet[],1/2]", "0."),
+    ("WaveletPhi[HaarWavelet[],1/4]", "1."),
+    (
+      "WaveletPsi[MexicanHatWavelet[],x]",
+      "(-2*(-1 + x^2))/(Sqrt[3]*E^(x^2/2)*Pi^(1/4))",
+    ),
+    (
+      "WaveletPsi[ShannonWavelet[],x]",
+      "(2*(-Cos[Pi*x] + Sin[2*Pi*x]))/(Pi - 2*Pi*x)",
+    ),
+    ("WaveletPhi[ShannonWavelet[],x]", "Sinc[Pi*x]"),
+    (
+      "WaveletFilterCoefficients[HaarWavelet[],\"PrimalLowpass\"]",
+      "{{0, 0.5}, {1, 0.5}}",
+    ),
+    (
+      "WaveletFilterCoefficients[HaarWavelet[],\"PrimalHighpass\"]",
+      "{{0, 0.5}, {1, -0.5}}",
+    ),
+    (
+      "FourierDCT[{1,0,0}]",
+      "{0.5773502691896258, 0.5000000000000001, 0.288675134594813}",
+    ),
+    (
+      "QueueProperties[QueueingProcess[l,m],\"MeanQueueSize\"]",
+      "l^2/(m*(-l + m))",
+    ),
+    (
+      "QueueProperties[QueueingProcess[l,m],\"MeanQueueTime\"]",
+      "l/(m*(-l + m))",
+    ),
+    (
+      "QueueProperties[QueueingProcess[l,m],\"MeanSystemTime\"]",
+      "(-l + m)^(-1)",
+    ),
+    ("QueueProperties[QueueingProcess[l,m],\"Throughput\"]", "l"),
+    ("QueueProperties[QueueingProcess[1,2],\"Throughput\"]", "1"),
+    (
+      "QueueProperties[QueueingProcess[2,1],\"MeanSystemSize\"]",
+      "Missing[\"NotAvailable\"]",
+    ),
+    ("QueueProperties[QueueingProcess[1,2],\"ArrivalRate\"]", "1"),
+    ("QueueProperties[QueueingProcess[1,2],\"ServiceRate\"]", "2"),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"ServiceChannels\"]",
+      "1",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"SystemCapacity\"]",
+      "Infinity",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"InitialState\"]",
+      "0",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"QueueNotation\"]",
+      "\"M/M/1\"",
+    ),
+    (
+      "QueueProperties[QueueingProcess[3,2,2],\"MeanSystemSize\"]",
+      "24/7",
+    ),
+    (
+      "QueueProperties[QueueingProcess[3,2,2],\"MeanSystemTime\"]",
+      "8/7",
+    ),
+  ]);
+}
+
+#[test]
+fn control_and_processes_3() {
+  check(&[
+    (
+      "QueueProperties[QueueingProcess[3,2,2],\"MeanQueueTime\"]",
+      "9/14",
+    ),
+    (
+      "QueueProperties[QueueingProcess[3,2,2],\"UtilizationFactor\"]",
+      "3/4",
+    ),
+    (
+      "QueueProperties[QueueingProcess[5,2,4],\"MeanQueueSize\"]",
+      "3125/5862",
+    ),
+    (
+      "QueueingProcess[1,2]",
+      "QueueingProcess[1, 2, 1, Infinity, 0]",
+    ),
+    (
+      "QueueingProcess[1,2,3]",
+      "QueueingProcess[1, 2, 3, Infinity, 0]",
+    ),
+    (
+      "PDF[StationaryDistribution[QueueingProcess[l,m]],k]",
+      "Piecewise[{{-(((l - m)*(l/m)^k)/m), k >= 0}}, 0]",
+    ),
+    (
+      "PDF[StationaryDistribution[QueueingProcess[1,3]],2]",
+      "2/27",
+    ),
+    (
+      "Variance[StationaryDistribution[QueueingProcess[1,2]]]",
+      "2",
+    ),
+    (
+      "CDF[StationaryDistribution[QueueingProcess[1,2]],3]",
+      "15/16",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}],\"CommunicatingClasses\"]",
+      "{{1, 2}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{0,1},{1,0}}],\"Primitive\"]",
+      "False",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{0,1},{1,0}}],\"PeriodicClasses\"]",
+      "{{1, 2}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{0,1},{1,0}}],\"Aperiodic\"]",
+      "False",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{0,1},{1,0}}],\"Irreducible\"]",
+      "True",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}],\"HoldingTimeMean\"]",
+      "{1, 3}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2,0},{0,1,0},{1/3,1/3,1/3}}],\"TransientClasses\"]",
+      "{{1}, {3}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2,0},{0,1,0},{1/3,1/3,1/3}}],\"CommunicatingClasses\"]",
+      "{{2}, {1}, {3}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{0,1,0},{1,0,0},{1/3,1/3,1/3}}],\"RecurrentClasses\"]",
+      "{{1, 2}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{0,1,0},{1,0,0},{1/3,1/3,1/3}}],\"AbsorbingClasses\"]",
+      "{}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2,0},{0,1,0},{1/3,1/3,1/3}}],\"LimitTransitionMatrix\"]",
+      "{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1,0,0},{1/2,0,1/2},{0,0,1}}],\"RecurrentClasses\"]",
+      "{{1}, {3}}",
+    ),
+    (
+      "Mean[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}][2]]",
+      "13/8",
+    ),
+    (
+      "Variance[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}][1]]",
+      "1/4",
+    ),
+    ("Variance[ARProcess[{1/2,1/4},1][t]]", "48/25"),
+    ("Variance[ARMAProcess[{1/2},{1/3},1][t]]", "52/27"),
+    (
+      "Variance[ARMAProcess[{a},{b},v][t]]",
+      "(-v - 2*a*b*v - b^2*v)/(-1 + a^2)",
+    ),
+    ("Variance[MAProcess[{b},v][t]]", "(1 + b^2)*v"),
+    ("Variance[MAProcess[{1/2,1/3},1][t]]", "49/36"),
+    ("Mean[ARProcess[c,{a},v][t]]", "c/(1 - a)"),
+    ("Mean[ARProcess[c,{a,b},v][t]]", "c/(1 - a - b)"),
+    ("Mean[ARMAProcess[c,{a},{b},v][t]]", "c/(1 - a)"),
+    ("Mean[MAProcess[c,{b},v][t]]", "c"),
+    (
+      "PowerSpectralDensity[ARProcess[{1/2},3],w]",
+      "3/(5/4 - Cos[w])",
+    ),
+    (
+      "PowerSpectralDensity[ARMAProcess[{a},{b},v],w]",
+      "(v*(1 + b^2 + 2*b*Cos[w]))/(1 + a^2 - 2*a*Cos[w])",
+    ),
+    (
+      "PowerSpectralDensity[MAProcess[{1/2,1/3},1],w]",
+      "49/36 + (4*Cos[w])/3 + (2*Cos[2*w])/3",
+    ),
+    ("PowerSpectralDensity[ARProcess[{1/2},1],0]", "4"),
+    (
+      "PDF[ARProcess[{1/2},1][t],x]",
+      "Sqrt[3/(2*Pi)]/(2*E^((3*x^2)/8))",
+    ),
+    (
+      "PDF[MAProcess[{1/2},1][t],x]",
+      "Sqrt[2/(5*Pi)]/E^((2*x^2)/5)",
+    ),
+    (
+      "PDF[RandomWalkProcess[1/2][t],x]",
+      "Piecewise[{{2^(-1 + (-t - x)/2 + (-t + x)/2)*(1 + (-1)^(t + x))*Binomial[t, (t + x)/2], t + x >= 0 && t - x >= 0}}, 0]",
+    ),
+    ("PDF[RandomWalkProcess[1/2][4],0]", "3/8"),
+    ("PDF[RandomWalkProcess[1/2][4],1]", "0"),
+    (
+      "PDF[RandomWalkProcess[p][2],x]",
+      "Piecewise[{{((1 + (-1)^(2 + x))*(1 - p)^((2 - x)/2)*p^((2 + x)/2)*Binomial[2, (2 + x)/2])/2, Inequality[-2, LessEqual, x, LessEqual, 2]}}, 0]",
+    ),
+    ("CDF[RandomWalkProcess[1/2][4],1]", "11/16"),
+    ("CovarianceFunction[RandomWalkProcess[1/2],2,3]", "2"),
+    (
+      "CorrelationFunction[RandomWalkProcess[p],s,t]",
+      "Min[s, t]/Sqrt[s*t]",
+    ),
+    (
+      "StateResponse[StateSpaceModel[{{{-1}},{{1}}}],UnitStep[t],t]",
+      "{((-1 + E^t)*UnitStep[t])/E^t}",
+    ),
+    (
+      "StateResponse[{StateSpaceModel[{{{-1}},{{1}}}],{2}},1,t]",
+      "{(1 + E^t)/E^t}",
+    ),
+    (
+      "StateResponse[{StateSpaceModel[{{{-1}},{{1}}}],{2}},0,t]",
+      "{2/E^t}",
+    ),
+    (
+      "StateResponse[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}}}],1,t]",
+      "{(-1 + E^t)^2/(2*E^(2*t)), (-1 + E^t)/E^(2*t)}",
+    ),
+    (
+      "OutputResponse[StateSpaceModel[{{{-1}},{{1}},{{1}}}],1,t]",
+      "{(-1 + E^t)/E^t}",
+    ),
+    (
+      "OutputResponse[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,0}}}],1,t]",
+      "{(-1 + E^t)^2/(2*E^(2*t))}",
+    ),
+    (
+      "OutputResponse[StateSpaceModel[{{{-1}},{{1}},{{1}},{{1}}}],1,t]",
+      "{1 + (-1 + E^t)/E^t}",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[2/(3s+1),s]]",
+      "StateSpaceModel[{{{-1/3}}, {{1}}, {{2/3}}, {{0}}}]",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[(2s+1)/(3s+1),s]]",
+      "StateSpaceModel[{{{-1/3}}, {{1}}, {{1/9}}, {{2/3}}}]",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[1/(s^3+2s^2+3s+4),s]]",
+      "StateSpaceModel[{{{0, 1, 0}, {0, 0, 1}, {-4, -3, -2}}, {{0}, {0}, {1}}, {{1, 0, 0}}, {{0}}}]",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[a/(s+b),s]]",
+      "StateSpaceModel[{{{-b}}, {{1}}, {{a}}, {{0}}}]",
+    ),
+    (
+      "TransferFunctionModel[StateSpaceModel[{{{-1}},{{1}},{{1}}}],s]",
+      "TransferFunctionModel[{{{-1}}, -1 - s}, s]",
+    ),
+    (
+      "TransferFunctionModel[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,1}}}],s]",
+      "TransferFunctionModel[{{{1 + s}}, 2 + 3*s + s^2}, s]",
+    ),
+    (
+      "TransferFunctionModel[StateSpaceModel[{{{a}},{{b}},{{c}},{{d}}}],s]",
+      "TransferFunctionModel[{{{-(b*c) + a*d - d*s}}, a - s}, s]",
+    ),
+    (
+      "TransferFunctionModel[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}}}],s]",
+      "TransferFunctionModel[{{{1}, {s}}, 2 + 3*s + s^2}, s]",
+    ),
+    (
+      "ControllabilityGramian[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}}}]]",
+      "{{1/12, 0}, {0, 1/6}}",
+    ),
+    (
+      "ObservabilityGramian[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,0}}}]]",
+      "{{11/12, 1/4}, {1/4, 1/12}}",
+    ),
+    (
+      "ObservableModelQ[StateSpaceModel[{{{1,2},{3,4}},{{0},{1}}}]]",
+      "True",
+    ),
+    (
+      "Eigenvalues[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,0}}}]]",
+      "Eigenvalues[StateSpaceModel[{{{0, 1}, {-2, -3}}, {{0}, {1}}, {{1, 0}}}]]",
+    ),
+    (
+      "SystemsModelOrder[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,0}}}]]",
+      "2",
+    ),
+    (
+      "SystemsModelDimensions[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,0}}}]]",
+      "{1, 1}",
+    ),
+    ("WaveletPhi[HaarWavelet[],0]", "1."),
+    ("WaveletPhi[HaarWavelet[],1]", "0."),
+    ("WaveletPsi[HaarWavelet[],3/4]", "-1."),
+    ("WaveletPsi[HaarWavelet[],0]", "0."),
+    ("WaveletPsi[HaarWavelet[],1]", "0."),
+    ("WaveletPsi[HaarWavelet[],0.3]", "1."),
+    ("WaveletPsi[HaarWavelet[],2]", "0."),
+    ("WaveletPhi[HaarWavelet[],2]", "0."),
+    (
+      "WaveletPsi[MexicanHatWavelet[2],x]",
+      "-((Sqrt[2/3]*(-1 + x^2/4))/(E^(x^2/8)*Pi^(1/4)))",
+    ),
+    ("WaveletPsi[MexicanHatWavelet[],1]", "0."),
+    (
+      "WaveletPsi[GaborWavelet[],x]",
+      "E^((6*I)*x - x^2/2)/Pi^(1/4)",
+    ),
+    (
+      "WaveletPsi[DGaussianWavelet[],x]",
+      "(-2*(-1 + x^2))/(Sqrt[3]*E^(x^2/2)*Pi^(1/4))",
+    ),
+    (
+      "WaveletPsi[DGaussianWavelet[3],x]",
+      "(-2*Sqrt[2/15]*x*(-3 + x^2))/(E^(x^2/2)*Pi^(1/4))",
+    ),
+    (
+      "WaveletPsi[PaulWavelet[],x]",
+      "(8*Sqrt[2/(35*Pi)])/(1 - I*x)^5",
+    ),
+  ]);
+}
+
+#[test]
+fn control_and_processes_4() {
+  check(&[
+    ("Sqrt[2/Log[2]]", "Sqrt[2/Log[2]]"),
+    (
+      "WaveletPsi[DGaussianWavelet[4],x]",
+      "(-4*(3 - 6*x^2 + x^4))/(Sqrt[105]*E^(x^2/2)*Pi^(1/4))",
+    ),
+    (
+      "WaveletPsi[DGaussianWavelet[5],x]",
+      "(-4*Sqrt[2/105]*x*(15 - 10*x^2 + x^4))/(3*E^(x^2/2)*Pi^(1/4))",
+    ),
+    (
+      "WaveletPsi[DGaussianWavelet[1],x]",
+      "-((Sqrt[2]*x)/(E^(x^2/2)*Pi^(1/4)))",
+    ),
+    (
+      "WaveletPsi[MexicanHatWavelet[1/2],x]",
+      "(-2*Sqrt[2/3]*(-1 + 4*x^2))/(E^(2*x^2)*Pi^(1/4))",
+    ),
+  ]);
+}
+
+#[test]
+fn messages_for_control_and_processes() {
+  check_messages(&[
+    (
+      "ControllabilityMatrix[{{1,2},{0,1}}]",
+      "ControllabilityMatrix::invss: {{1, 2}, {0, 1}} is not a valid StateSpaceModel object.",
+    ),
+    (
+      "ControllabilityGramian[StateSpaceModel[{{{1,0},{0,-2}},{{1},{1}},{{1,1}}}]]",
+      "ControllabilityGramian::uns: The controllability Gramian is not defined because StateSpaceModel[{{{1, 0}, {0, -2}}, {{1}, {1}}}, SamplingPeriod -> None] is unstable.",
+    ),
+    (
+      "ControllableModelQ[3]",
+      "ControllableModelQ::invsys2: 3 is not a valid StateSpaceModel or AffineStateSpaceModel.",
+    ),
+    (
+      "SystemsModelOrder[TransferFunctionModel[1/(s^2+1),s]]",
+      "SystemsModelOrder::nspt: SystemsModelOrder does not currently support TransferFunctionModel objects.",
+    ),
+    (
+      "WaveletPsi[MexicanHatWavelet[s],x]",
+      "MexicanHatWavelet::width: The specified width parameter s should be a positive machine number.",
+    ),
+    (
+      "WaveletPsi[MexicanHatWavelet[-1],x]",
+      "MexicanHatWavelet::width: The specified width parameter -1 should be a positive machine number.",
+    ),
+  ]);
+}
