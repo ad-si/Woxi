@@ -60557,17 +60557,13 @@ fn shrink_scalable_svg(
   }
   let scale = (width / natural_w).min(height / natural_h);
   let (new_w, new_h) = (natural_w * scale, natural_h * scale);
-  let new_root = root
-    .replacen(
-      &format!("width=\"{natural_w}\""),
-      &format!("width=\"{new_w:.1}\""),
-      1,
-    )
-    .replacen(
-      &format!("height=\"{natural_h}\""),
-      &format!("height=\"{new_h:.1}\""),
-      1,
-    );
+  // Set by name: a root may spell its size `600` or `600.0`.
+  let mut new_root = root.to_string();
+  for (name, value) in [("width", new_w), ("height", new_h)] {
+    let start = new_root.find(&format!(" {name}=\""))? + name.len() + 3;
+    let end = start + new_root[start..].find('"')?;
+    new_root.replace_range(start..end, &format!("{value:.1}"));
+  }
   Some(format!(
     "{}{}{}",
     &svg[..root_start],
@@ -61963,8 +61959,21 @@ pub(crate) fn with_grid_background(svg: String, options: &[Expr]) -> String {
 }
 
 /// Whether a `Pane`'s picture takes its size from the pane: a rendered
-/// graphic whose own expression states no `ImageSize`.
+/// graphic whose own expression states no `ImageSize`. Magnifying such a
+/// picture (`Magnify[picture, s]`, `Style[picture, Magnification -> s]`)
+/// scales its automatic size, which still gives way to the pane.
 pub(crate) fn pane_picture_is_auto_sized(content: &Expr) -> bool {
+  if let Expr::FunctionCall { name, args } = content
+    && let Some(picture) = args.first()
+    && (name == "Magnify"
+      || (name == "Style"
+        && args[1..]
+          .iter()
+          .filter_map(option_kv)
+          .any(|(option, _)| option == "Magnification")))
+  {
+    return pane_picture_is_auto_sized(picture);
+  }
   // An image with no `ImageSize` of its own is shown at its pixel size
   // only while it fits; a fixed-size `Pane` shrinks a larger one to fit.
   if let Expr::Image { display_size, .. } = content {
@@ -62020,7 +62029,10 @@ fn fit_auto_sized_picture_to_box(
       let (w, h) = parse_svg_wh(svg);
       (name, args, w, h)
     }
-    Expr::FunctionCall { name, args } => {
+    // (A magnified picture is scaled as a whole, text included, not redrawn.)
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Graphics" | "Graphics3D") =>
+    {
       let captured = crate::captured_graphics_count();
       let (w, h) = parse_svg_wh(&crate::evaluator::expr_to_svg(content));
       crate::truncate_captured_graphics(captured);

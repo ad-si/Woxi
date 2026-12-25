@@ -97486,6 +97486,56 @@ mod magnify_display {
     assert_eq!(svg_width(&svg), 200.0, "{svg}");
   }
 
+  /// A picture without an `ImageSize` of its own still shrinks to a
+  /// fixed-size `Pane` when it is magnified past the pane's box, keeping its
+  /// aspect ratio. Regression: only the middle of the magnified picture was
+  /// shown, cropped to the box.
+  #[test]
+  fn a_magnified_automatic_picture_shrinks_to_its_pane() {
+    let image = "Image[ConstantArray[0.5, {100, 300}]]";
+    let graphic = "Graphics[Disk[], PlotRange -> {{-3, 3}, {-1, 1}}]";
+    for content in [
+      format!("Magnify[{image}, 2]"),
+      format!("Magnify[{graphic}, 2]"),
+      format!("Style[{image}, Magnification -> 2]"),
+      format!("Style[{graphic}, Magnification -> 2]"),
+    ] {
+      let pane = format!(
+        "Pane[{content}, ImageSize -> {{210, 200}}, Alignment -> Center]"
+      );
+      woxi::clear_state();
+      let shown = interpret_with_stdout(&pane)
+        .unwrap()
+        .graphics
+        .unwrap_or_else(|| panic!("{pane} should be drawn"));
+      let exported =
+        woxi::interpret(&format!("ExportString[{pane}, \"SVG\"]")).unwrap();
+      for svg in [shown, exported] {
+        assert_eq!(svg_width(&svg), 210.0, "{pane}: {svg}");
+        assert!(!svg.contains("paneClip"), "{pane} is cropped: {svg}");
+        // The whole 3:1 picture fills the pane's width, centered in height.
+        let at = svg.find("translate(0.0 ").expect("picture is placed") + 14;
+        let inner = &svg[at..];
+        let y: f64 = inner[..inner.find(')').unwrap()].parse().unwrap();
+        assert!((y - 65.0).abs() < 1.0, "{pane}: {svg}");
+        assert_eq!(svg_width(inner), 210.0, "{pane}: {svg}");
+      }
+    }
+  }
+
+  /// A picture with an `ImageSize` of its own keeps its magnified size in a
+  /// smaller `Pane`, which cuts it off.
+  #[test]
+  fn a_magnified_picture_of_explicit_size_is_cut_off_by_its_pane() {
+    let r = interpret_with_stdout(
+      "Pane[Magnify[Image[ConstantArray[0.5, {100, 300}], \
+       ImageSize -> 300], 2], {200, 200}]",
+    )
+    .unwrap();
+    let svg = r.graphics.unwrap();
+    assert!(svg.contains("paneClip_200x200"), "{svg}");
+  }
+
   /// `Magnify[g]` shows `g` at its own size.
   #[test]
   fn magnify_without_a_factor_keeps_the_size() {
