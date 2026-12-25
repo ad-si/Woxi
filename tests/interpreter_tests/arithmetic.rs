@@ -9718,6 +9718,34 @@ mod cases {
     );
   }
 
+  /// An imaginary coefficient other than `±I` in an exponent is a row of its
+  /// own, which makes the exponential too heavy to stack over a number:
+  /// `1/2 e^(3 i t)` and `1/5 i e^(-4 i t)`, but `e^(-i t)/2` and `e^(2 x)/2`.
+  #[test]
+  fn traditional_form_rational_coefficient_of_complex_exponential() {
+    for (code, expected) in [
+      ("Exp[3 I t]/2", r"\frac{1}{2} e^{3 i t}"),
+      ("Exp[-4 I t]/5", r"\frac{1}{5} e^{-4 i t}"),
+      ("Exp[2 I Pi t]/3", r"\frac{1}{3} e^{2 i \pi  t}"),
+      ("I Exp[-4 I t]/5", r"\frac{1}{5} i e^{-4 i t}"),
+      ("-Exp[3 I t]/2", r"-\frac{1}{2} e^{3 i t}"),
+      ("Exp[I t]/2", r"\frac{e^{i t}}{2}"),
+      ("Exp[-I t]/2", r"\frac{e^{-i t}}{2}"),
+      ("Exp[2 x]/2", r"\frac{e^{2 x}}{2}"),
+      ("3 I x/2", r"\frac{3 i x}{2}"),
+    ] {
+      assert_case(&format!("ToString[TeXForm[{code}]]"), expected);
+    }
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Exp[3 I t]/2]][[1, 1, 1, 1]]"#,
+      r#"FractionBox[1, 2]"#,
+    );
+    assert_case(
+      r#"Head[ToBoxes[TraditionalForm[Exp[-I t]/2]][[1, 1]]]"#,
+      r#"FractionBox"#,
+    );
+  }
+
   #[test]
   fn traditional_form_negative_rational_sign_precedes_the_bar() {
     assert_case(
