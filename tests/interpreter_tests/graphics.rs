@@ -8200,6 +8200,39 @@ mod graphics {
       assert!(svg.contains(">bottom</tspan>"), "{svg}");
     }
 
+    fn svg_height(svg: &str) -> f64 {
+      let rest = &svg[svg.find("height=\"").unwrap() + 8..];
+      rest[..rest.find('"').unwrap()].parse().unwrap()
+    }
+
+    /// Regression: a `Spacer[{w, h}]` cell of a `Grid` reserved only one
+    /// text line, so its row was not `h` points tall.
+    #[test]
+    fn grid_spacer_with_height_sets_the_row_height() {
+      let plain = svg_height(&export_svg("Grid[{{\"a\"}, {\"c\"}}]"));
+      let spaced =
+        svg_height(&export_svg("Grid[{{\"a\"}, {Spacer[{20, 70}]}, {\"c\"}}]"));
+      assert!(spaced - plain >= 70.0, "{plain} vs {spaced}");
+      // A width-only spacer still takes one line, not 70 points.
+      let narrow =
+        svg_height(&export_svg("Grid[{{\"a\"}, {Spacer[20]}, {\"c\"}}]"));
+      assert!(narrow - plain < 30.0, "{plain} vs {narrow}");
+    }
+
+    /// Regression: a `Spacer[{w, h}]` item of a `Column` collapsed to a
+    /// one-point-wide gap one text line tall.
+    #[test]
+    fn column_spacer_with_height_is_a_blank_box() {
+      let plain = svg_height(&export_svg("Column[{\"a\", \"b\"}]"));
+      let spaced =
+        svg_height(&export_svg("Column[{\"a\", Spacer[{20, 70}], \"b\"}]"));
+      assert!(spaced - plain >= 70.0, "{plain} vs {spaced}");
+      assert!(
+        !export_svg("Column[{\"a\", Spacer[{20, 70}], \"b\"}]")
+          .contains("Spacer")
+      );
+    }
+
     #[test]
     fn inset_row_of_styled_number_form_resolves_to_text() {
       // Regression: an Inset whose content is a Row of Styled text with a
