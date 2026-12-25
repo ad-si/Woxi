@@ -737,6 +737,13 @@ fn side_of_plane_within(
   }
 }
 
+/// Whether the corners of triangle `t` run counterclockwise as the viewer
+/// sees them.
+fn faces_viewer(t: &[Point3D; 3], camera: &Camera) -> bool {
+  let normal = triangle_normal(t[0], t[1], t[2]);
+  v_dot(normal, camera.toward_viewer(t[0])) >= 0.0
+}
+
 /// Which lines a `FaceGrids` face draws along one of its two axes.
 enum FaceGridLines {
   None,
@@ -2714,17 +2721,22 @@ fn depth_order_edges(
   let tolerance = near_coplanar_tolerance(verts);
   let order_pair = |i: usize, j: usize| {
     // Faces lying in one plane (two boxes sharing a face) have no depth
-    // order; the one given later is drawn on top, as in Wolfram. Wolfram
+    // order; of two opaque ones, the one given later is drawn on top, as in
+    // Wolfram. Of two translucent ones, the one given later lies on the side
+    // its corners wind counterclockwise around: on top when it faces the
+    // viewer, beneath the earlier one when it is turned away. Wolfram
     // draws the opaque faces first and a translucent face only where it is
     // strictly nearer, so a translucent face lying on an opaque one (a
     // translucent pyramid glued to an opaque solid) stays beneath it
     // whatever the order they were given in.
     let i_behind = if coplanar(&verts[i], &verts[j], tolerance) {
       let (i_opaque, j_opaque) = (opacities[i] >= 1.0, opacities[j] >= 1.0);
-      if i_opaque == j_opaque {
-        Some(i < j)
-      } else {
-        Some(j_opaque)
+      match (i_opaque, j_opaque) {
+        (true, true) => Some(i < j),
+        (false, false) => {
+          Some((i < j) == faces_viewer(&verts[i.max(j)], camera))
+        }
+        _ => Some(j_opaque),
       }
     } else {
       side_of_plane_within(&verts[i], &verts[j], camera, tolerance)

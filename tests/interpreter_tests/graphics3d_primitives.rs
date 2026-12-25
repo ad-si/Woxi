@@ -4592,7 +4592,7 @@ mod smooth_shading {
     assert!(glassy > opaque * 3 / 2, "{opaque} vs {glassy}");
   }
 
-  // Of two faces in one plane, the one given later is drawn on top.
+  // Of two opaque faces in one plane, the one given later is drawn on top.
   #[test]
   fn coplanar_faces_draw_in_order() {
     let s = svg(
@@ -4767,6 +4767,48 @@ mod smooth_shading {
         !polys.last().unwrap().contains("fill-opacity"),
         "the opaque face must be drawn last: {s}"
       );
+    }
+  }
+
+  // Of two translucent faces in one plane, the one given later blends on
+  // top when its corners run counterclockwise as seen by the viewer, and
+  // beneath the earlier one otherwise. Regression: a translucent solid
+  // holding a second translucent solid that shares some of its faces showed
+  // those faces too much in the inner solid's color.
+  #[test]
+  fn coplanar_translucent_faces_are_layered_by_their_winding() {
+    let red_over_blue = [(0, 0, 255), (255, 0, 0)];
+    let blue_over_red = [(255, 0, 0), (0, 0, 255)];
+    // Counterclockwise seen from above, then clockwise.
+    let up = [
+      "Polygon[{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}}]",
+      "Polygon[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}]",
+    ];
+    let down = [
+      "Polygon[{{0, 2, 0}, {2, 0, 0}, {0, 0, 0}}]",
+      "Polygon[{{0, 1, 0}, {1, 0, 0}, {0, 0, 0}}]",
+    ];
+    for (view, from_above) in [("{1, -2, 2}", true), ("{1, -2, -2}", false)] {
+      for red in up.iter().chain(&down) {
+        for (blues, blue_up) in [(up, true), (down, false)] {
+          for blue in blues {
+            for (red_opacity, blue_opacity) in [(0.3, 0.5), (0.8, 0.5)] {
+              let s = svg(&format!(
+                "Graphics3D[{{{{Opacity[{red_opacity}], Red, {red}}}, \
+                 {{Opacity[{blue_opacity}], Blue, {blue}}}}}, \
+                 Boxed -> False, ViewPoint -> {view}, \
+                 Lighting -> {{{{\"Ambient\", White}}}}]"
+              ));
+              let expected = if blue_up == from_above {
+                blue_over_red
+              } else {
+                red_over_blue
+              };
+              assert_eq!(fill_colors(&s), expected, "{view} {red} {blue}");
+            }
+          }
+        }
+      }
     }
   }
 
