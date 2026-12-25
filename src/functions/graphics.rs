@@ -14200,6 +14200,21 @@ fn parse_bspline(
   style: &StyleState,
   prims: &mut Vec<Primitive>,
 ) {
+  // `BSplineCurve[{{p11, …}, {p21, …}, …}, opts…]` draws one spline for
+  // each list of control points, all with the same options.
+  if let Expr::List(curves) = &args[0]
+    && !curves.is_empty()
+    && curves
+      .iter()
+      .all(|c| matches!(c, Expr::List(_)) && expr_to_point_list(c).is_some())
+  {
+    for curve in curves {
+      let mut curve_args = args.to_vec();
+      curve_args[0] = curve.clone();
+      parse_bspline(&curve_args, style, prims);
+    }
+    return;
+  }
   if let Some(pts) = expr_to_point_list(&args[0])
     && pts.len() >= 2
   {
@@ -14276,24 +14291,17 @@ pub(crate) fn sample_bspline_curve(
     .collect();
   let weights: Option<Vec<f64>> =
     weights.map(|ws| (0..wrap(ws.len())).map(|i| ws[i % ws.len()]).collect());
-  let knot_list = spline_knots_list(opts);
   // A degree-1 spline on uniform (clamped, unclamped or periodic) knots is
   // exactly its control polygon, weights or not. Its vertices are the
   // corners, which evenly spaced parameter samples would cut off.
   if degree.min(points.len() - 1) == 1
-    && knot_list
+    && spline_knots_list(opts)
       .as_ref()
       .is_none_or(|knots| closed || knots.len() != points.len() + 2)
   {
     return points.into_iter().cloned().collect();
   }
-  let clamped = !closed && !spline_knots_unclamped(opts);
-  let basis = match knot_list {
-    Some(knots) if !closed && knots.len() == points.len() + degree + 1 => {
-      bspline_sample_weights_with_knots(points.len(), degree, samples, &knots)
-    }
-    _ => bspline_sample_weights(points.len(), degree, samples, clamped),
-  };
+  let basis = bspline_option_basis(control.len(), opts, samples);
   let dim = control[0].len();
   basis
     .iter()
@@ -14318,6 +14326,34 @@ pub(crate) fn sample_bspline_curve(
       acc
     })
     .collect()
+}
+
+/// The B-spline basis rows the spline options of a curve with `n` control
+/// points ask for, at `samples` evenly spaced parameters over its valid
+/// domain: `SplineDegree`, `SplineClosed` (the leading `degree` control
+/// points wrap onto the end, so a row has `n + degree` entries, entry `j`
+/// weighting control point `j mod n`) and `SplineKnots` (`"Clamped"`, the
+/// default, `"Unclamped"` or an explicit vector of `n + degree + 1`
+/// values). Shared by curves and by each direction of a surface.
+pub(crate) fn bspline_option_basis(
+  n: usize,
+  opts: &[Expr],
+  samples: usize,
+) -> Vec<Vec<f64>> {
+  let closed = spline_closed(opts);
+  let degree = spline_degree_from_args(opts, n);
+  let len = if closed { n + degree } else { n };
+  match spline_knots_list(opts) {
+    Some(knots) if !closed && knots.len() == len + degree + 1 => {
+      bspline_sample_weights_with_knots(len, degree, samples, &knots)
+    }
+    _ => bspline_sample_weights(
+      len,
+      degree,
+      samples,
+      !closed && !spline_knots_unclamped(opts),
+    ),
+  }
 }
 
 /// B-spline basis rows of a curve of the given `degree` on an explicit knot

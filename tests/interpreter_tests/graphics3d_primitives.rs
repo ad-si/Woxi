@@ -6203,6 +6203,93 @@ mod surface_outlines_and_meshes {
     );
   }
 
+  /// The horizontal and vertical extent, in pixels, of the facets of a
+  /// `BSplineSurface` over the control grid `{i, j, 0}` (`i`, `j` from 0
+  /// to 3) seen from above, as fractions of the full plot range.
+  fn bspline_surface_extent(opts: &str) -> ((f64, f64), (f64, f64)) {
+    let s = svg(&format!(
+      "Graphics3D[{{EdgeForm[], BSplineSurface[Table[{{i, j, 0}}, \
+       {{i, 0, 3}}, {{j, 0, 3}}]{opts}]}}, \
+       PlotRange -> {{{{0, 3}}, {{0, 3}}, {{-1, 1}}}}, \
+       ViewPoint -> {{0, 0, Infinity}}, Boxed -> False, ImageSize -> 300]"
+    ));
+    let corners: Vec<(f64, f64)> =
+      polygon_corners(&s).into_iter().flatten().collect();
+    assert!(!corners.is_empty(), "{s}");
+    let span = |f: fn(&(f64, f64)) -> f64| {
+      let lo = corners.iter().map(f).fold(f64::INFINITY, f64::min);
+      let hi = corners.iter().map(f).fold(f64::NEG_INFINITY, f64::max);
+      (lo / 300.0, hi / 300.0)
+    };
+    (span(|p| p.0), span(|p| p.1))
+  }
+
+  fn close_to(actual: (f64, f64), expected: (f64, f64)) -> bool {
+    (actual.0 - expected.0).abs() < 0.02 && (actual.1 - expected.1).abs() < 0.02
+  }
+
+  // `BSplineSurface` ignored its spline options and always drew a clamped
+  // cubic surface through the corners of its control grid. A uniform
+  // cubic on four points, unclamped, covers only its middle span: a third
+  // of the grid along that direction.
+  #[test]
+  fn bspline_surface_honors_unclamped_knots() {
+    let (x, y) = bspline_surface_extent("");
+    assert!(
+      close_to(x, (0.0, 1.0)) && close_to(y, (0.0, 1.0)),
+      "{x:?} {y:?}"
+    );
+    let (x, y) = bspline_surface_extent(", SplineKnots -> \"Unclamped\"");
+    let third = (1.0 / 3.0, 2.0 / 3.0);
+    assert!(close_to(x, third) && close_to(y, third), "{x:?} {y:?}");
+  }
+
+  // A pair of values sets each direction on its own: the rows (`x` here)
+  // unclamped cubic, the columns clamped and linear.
+  #[test]
+  fn bspline_surface_options_per_direction() {
+    let (x, y) = bspline_surface_extent(
+      ", SplineDegree -> {3, 1}, SplineKnots -> {\"Unclamped\", \"Clamped\"}",
+    );
+    assert!(
+      close_to(x, (1.0 / 3.0, 2.0 / 3.0)) && close_to(y, (0.0, 1.0)),
+      "{x:?} {y:?}"
+    );
+    // An explicit knot vector for one direction, clamped and linear,
+    // reaches both ends of the grid; the other direction is unclamped.
+    let (x, y) = bspline_surface_extent(
+      ", SplineDegree -> {1, 3}, SplineKnots -> {{0, 0, 1, 2, 3, 3}, \"Unclamped\"}",
+    );
+    assert!(
+      close_to(x, (0.0, 1.0)) && close_to(y, (1.0 / 3.0, 2.0 / 3.0)),
+      "{x:?} {y:?}"
+    );
+  }
+
+  // `SplineClosed -> {True, False}` closes the surface along its rows: it
+  // runs from the last row of control points back toward the first, so it
+  // no longer reaches the first and last rows themselves.
+  #[test]
+  fn bspline_surface_closed_in_one_direction() {
+    let (x, y) = bspline_surface_extent(", SplineClosed -> {True, False}");
+    assert!(x.0 > 0.1 && x.1 < 0.9, "{x:?}");
+    assert!(close_to(y, (0.0, 1.0)), "{y:?}");
+  }
+
+  // A single span is smooth with far fewer facets than the floor a long
+  // surface needs: a tube pieced together from sixty one-span patches
+  // exported a 22 MB picture.
+  #[test]
+  fn one_span_bspline_surface_stays_light() {
+    let s = svg(
+      "Graphics3D[{EdgeForm[], BSplineSurface[Table[{i, j, i j}, \
+       {i, 0, 3}, {j, 0, 2}], SplineDegree -> {3, 2}, \
+       SplineKnots -> \"Unclamped\"]}, Boxed -> False]",
+    );
+    let n = polygon_count(&s);
+    assert!(n > 50 && n < 300, "{n}");
+  }
+
   // A torus is closed: it has no rim to outline.
   #[test]
   fn closed_surfaces_have_no_rim() {
