@@ -30314,7 +30314,8 @@ pub(crate) fn shallow_for_display(expr: &Expr, spec: Option<&Expr>) -> Expr {
 
 /// The display preprocessing every typeset label goes through: a number
 /// format hoisted out of a `Style` (see [`hoist_style_out_of_number_form`]),
-/// and any `StyleForm` respelled as the `Style` it is displayed as and the
+/// any `Interpretation` replaced by its content, any `StyleForm` respelled
+/// as the `Style` it is displayed as and the
 /// `"TraditionalForm"` style name turned into its form wrapper (see
 /// [`style_forms_as_style`]) — a label typeset on its own, such as a tick
 /// label, passes no display entry point that would have respelled it.
@@ -41843,12 +41844,47 @@ fn is_respelled_style(expr: &Expr) -> bool {
           && args[1..].iter().any(is_traditional_form_directive))))
 }
 
-/// Whether `expr` holds a style wrapper for [`style_forms_as_style`] to
-/// respell, at any depth.
+/// The content an `Interpretation[content, meaning, opts…]` is drawn as
+/// (the meaning only matters when the picture is read back as input); in
+/// `Interpretation[{x = x0, …}, content, meaning, opts…]` the content
+/// follows the local variables.
+pub(crate) fn interpretation_content(expr: &Expr) -> Option<&Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name != "Interpretation" {
+    return None;
+  }
+  let positional = args
+    .iter()
+    .take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .count();
+  match positional {
+    // The meaning itself may be a rule (`Interpretation["a", a -> 1]`).
+    1 if args.len() >= 2 => args.first(),
+    2 => args.first(),
+    3 if matches!(args[0], Expr::List(_)) => args.get(1),
+    _ => None,
+  }
+}
+
+/// Whether `expr` shows its argument as source text, in which a wrapper is
+/// spelled out rather than drawn.
+fn shows_source_text(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { name, .. }
+    if name == "InputForm" || name == "FullForm")
+}
+
+/// Whether `expr` holds a wrapper for [`style_forms_as_style`] to respell,
+/// at any depth.
 fn holds_respelled_style(expr: &Expr) -> bool {
   let go = holds_respelled_style;
+  if interpretation_content(expr).is_some() {
+    return true;
+  }
   is_respelled_style(expr)
     || match expr {
+      _ if shows_source_text(expr) => false,
       Expr::FunctionCall { args, .. } => args.iter().any(go),
       Expr::List(items) => items.iter().any(go),
       Expr::BinaryOp { left, right, .. } => go(left) || go(right),
@@ -41870,11 +41906,20 @@ fn holds_respelled_style(expr: &Expr) -> bool {
 /// as, or `None` when it holds none to respell: a `StyleForm[…]` becomes
 /// the `Style[…]` it is an older spelling of, and a `Style` whose
 /// directives select traditional typesetting becomes a `Style` of
-/// `TraditionalForm[…]` (see [`style_form_name_as_wrapper`]). The display
+/// `TraditionalForm[…]` (see [`style_form_name_as_wrapper`]). An
+/// `Interpretation[content, meaning]` becomes its content. The display
 /// entry points run this once so that no layout path needs its own case
-/// for either.
+/// for any of them.
 pub(crate) fn style_forms_as_style(expr: &Expr) -> Option<Expr> {
   fn respell(e: &Expr) -> Option<Expr> {
+    if shows_source_text(e) {
+      return Some(e.clone());
+    }
+    if let Some(content) = interpretation_content(e) {
+      return Some(crate::functions::string_ast::map_expr_tree(
+        content, &respell,
+      ));
+    }
     let Expr::FunctionCall { args, .. } = e else {
       return None;
     };

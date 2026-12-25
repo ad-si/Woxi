@@ -3804,6 +3804,56 @@ mod batch_unevaluated_wrappers_2 {
       "RootApproximant[x]"
     );
   }
+  /// Regression: `Interpretation[content, meaning]` was drawn as the literal
+  /// call wherever it was displayed; only its content shows.
+  #[test]
+  fn interpretation_draws_its_content() {
+    let svg = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    for (wrapped, content) in [
+      ("Interpretation[\"ab\", 5]", "\"ab\""),
+      ("Interpretation[{v = 1}, \"ab\", 5]", "\"ab\""),
+      ("Interpretation[\"ab\", 5, Editable -> False]", "\"ab\""),
+      (
+        "Row[{Interpretation[OverBar[\"ab\"], 5], \"c\"}]",
+        "Row[{OverBar[\"ab\"], \"c\"}]",
+      ),
+      (
+        "Grid[{{Interpretation[Row[{\"0.\", OverBar[\"3\"]}], 1/3], \"c\"}}]",
+        "Grid[{{Row[{\"0.\", OverBar[\"3\"]}], \"c\"}}]",
+      ),
+      (
+        "Graphics[Text[Interpretation[\"ab\", 5]]]",
+        "Graphics[Text[\"ab\"]]",
+      ),
+    ] {
+      assert_eq!(svg(wrapped), svg(content), "{wrapped}");
+    }
+    // Source text still spells the wrapper out.
+    assert!(
+      svg("InputForm[Interpretation[x, 5]]").contains("Interpretation[x, 5]")
+    );
+  }
+
+  /// `Interpretation` boxes as an `InterpretationBox`, which reads back as
+  /// the meaning.
+  #[test]
+  fn interpretation_boxes() {
+    assert_eq!(
+      interpret("ToBoxes[Interpretation[x, 5]]").unwrap(),
+      "InterpretationBox[x, 5]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Interpretation[x^2, 5], TraditionalForm]").unwrap(),
+      "FormBox[InterpretationBox[SuperscriptBox[x, 2], 5], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToExpression[ToBoxes[Interpretation[x, 5]]]").unwrap(),
+      "5"
+    );
+  }
+
   #[test]
   fn interpretation() {
     assert_eq!(interpret("Interpretation[x]").unwrap(), "Interpretation[x]");
