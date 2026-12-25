@@ -1128,6 +1128,41 @@ mod graphics {
       );
     }
 
+    /// Regression: `ParametricPlot` and `PolarPlot` ignored an explicit
+    /// `PlotRangePadding`, so what lay in the padding was cut off.
+    #[test]
+    fn parametric_plots_honor_plot_range_padding() {
+      clear_state();
+      // The width of the unit circle as a fraction of the picture.
+      let width = |plot: &str, options: &str| -> f64 {
+        let svg = export_svg(&format!(
+          "{plot}, {{t, 0, 2 Pi}}, Axes -> False, ImageSize -> 300, {options}]"
+        ));
+        let points = svg.split(" points=\"").nth(1).unwrap();
+        let xs: Vec<f64> = points[..points.find('"').unwrap()]
+          .split_whitespace()
+          .map(|p| p.split_once(',').unwrap().0.parse().unwrap())
+          .collect();
+        let lo = xs.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (hi - lo) / 3000.0
+      };
+      for plot in ["ParametricPlot[{Cos[t], Sin[t]}", "PolarPlot[1"] {
+        for (options, expected) in [
+          ("PlotRange -> 2", 0.5),
+          ("PlotRange -> 2, PlotRangePadding -> 1", 1.0 / 3.0),
+          ("PlotRange -> 2, PlotRangePadding -> Automatic", 0.5),
+          ("PlotRange -> 2, PlotRangePadding -> Scaled[0.25]", 0.25),
+          ("PlotRangePadding -> None", 1.0),
+          ("PlotRangePadding -> 1", 0.5),
+          ("PlotRangePadding -> {{0, 2}, {1, 1}}", 0.5),
+        ] {
+          let got = width(plot, options);
+          assert!((got - expected).abs() < 0.01, "{plot} {options}: {got}");
+        }
+      }
+    }
+
     #[test]
     fn show_pads_explicit_range_by_parametric_plot_padding() {
       // A parametric curve is padded by `Scaled[0.05]` on every side, and

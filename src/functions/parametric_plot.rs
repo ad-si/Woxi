@@ -88,6 +88,47 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
   (plot_opts, overrides)
 }
 
+/// The displayed ranges of a parametric-style plot with an explicit
+/// `PlotRangePadding`: it is laid around the `unpadded` range (an explicit
+/// `PlotRange` as given, the extent of the curves otherwise) in place of the
+/// default margins of `drawn`; a side left `Automatic` keeps those. A curve
+/// stops at a pinned vertical range and leaves its padding empty, as in
+/// `Plot`.
+fn apply_range_padding(
+  opts: &[Expr],
+  plot_opts: &mut PlotOptions,
+  overrides: &PlotRangeOverrides,
+  unpadded: Option<((f64, f64), (f64, f64))>,
+  drawn: ((f64, f64), (f64, f64)),
+) -> ((f64, f64), (f64, f64)) {
+  let Some((x, y)) = unpadded else {
+    return drawn;
+  };
+  // Only the padding itself is read: reading an option evaluates a delayed
+  // one, which must not fire a held `EvaluationMonitor`.
+  let is_padding = |o: &&Expr| {
+    matches!(o, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotRangePadding"))
+  };
+  let padding = opts
+    .iter()
+    .find(is_padding)
+    .and_then(crate::functions::graphics::option_name_value)
+    .map(|(_, v)| crate::functions::graphics::parse_plot_range_padding(&v));
+  let Some(padding) = padding else {
+    return drawn;
+  };
+  // A flat extent has no width to show without its default margins.
+  let pad = |range: (f64, f64),
+             drawn: (f64, f64),
+             spec: &crate::functions::graphics::AxisPadding| {
+    let padded = spec.pad_over(range, drawn);
+    if padded.0 < padded.1 { padded } else { drawn }
+  };
+  plot_opts.curve_clip_y = overrides.y;
+  (pad(x, drawn.0, &padding.x), pad(y, drawn.1, &padding.y))
+}
+
 /// Pick the displayed x/y ranges and the SVG height for a parametric-style
 /// plot: explicit PlotRange components override the data extents, and the
 /// image aspect follows the displayed data (so circles render round) unless
@@ -1453,6 +1494,13 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (x_range, y_range) =
     apply_ranges_and_aspect(&mut plot_opts, &overrides, data_x, data_y);
   let plot_range = unpadded_plot_range(&all_points, &plot_opts, &overrides);
+  let (x_range, y_range) = apply_range_padding(
+    &args[2..],
+    &mut plot_opts,
+    &overrides,
+    plot_range,
+    (x_range, y_range),
+  );
 
   render_curves(
     &all_points,
@@ -3285,6 +3333,13 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     unpadded_plot_range(&all_points, &plot_opts, &overrides)
   };
+  let (x_range, y_range) = apply_range_padding(
+    &args[2..],
+    &mut plot_opts,
+    &overrides,
+    plot_range,
+    (x_range, y_range),
+  );
 
   render_curves(
     &all_points,
