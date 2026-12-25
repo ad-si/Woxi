@@ -8335,6 +8335,61 @@ fn tex_power_weight(base: &Expr, exp: &Expr) -> usize {
   }
 }
 
+/// Whether a product is led by an imaginary number other than `±I` that is
+/// spelled as separate factors: the `2 I` of `2 I t`. Wolfram stores it as the
+/// one number `Complex[0, 2]`, whose boxes are a row of their own, so it weighs
+/// one more than a bare unit does: `\frac{e^{-i t}}{2}`, but
+/// `\frac{1}{2} e^{2 i t}`.
+fn has_imaginary_coefficient(product: &Expr) -> bool {
+  fn factors<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+    match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Times,
+        left,
+        right,
+      } => {
+        factors(left, out);
+        factors(right, out);
+      }
+      Expr::UnaryOp {
+        op: UnaryOperator::Minus,
+        operand,
+      } => factors(operand, out),
+      Expr::FunctionCall { name, args } if name == "Times" => {
+        args.iter().for_each(|a| factors(a, out));
+      }
+      _ => out.push(e),
+    }
+  }
+  let mut all = Vec::new();
+  factors(product, &mut all);
+  let unit = all.iter().any(|f| is_imaginary_unit(f));
+  let number = all.iter().any(|f| match f {
+    Expr::Integer(n) => n.abs() != 1,
+    Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..) => true,
+    _ => false,
+  });
+  let others = all.iter().any(|f| {
+    !is_imaginary_unit(f)
+      && !matches!(
+        f,
+        Expr::Integer(_)
+          | Expr::BigInteger(_)
+          | Expr::Real(_)
+          | Expr::BigFloat(..)
+      )
+  });
+  unit && number && others
+}
+
+/// The imaginary unit, as the symbol `I` or as `Complex[0, 1]`.
+fn is_imaginary_unit(f: &Expr) -> bool {
+  matches!(f, Expr::Identifier(s) | Expr::Constant(s) if s == "I")
+    || matches!(f, Expr::FunctionCall { name, args }
+      if name == "Complex"
+        && matches!(args.as_slice(), [Expr::Integer(0), Expr::Integer(1)]))
+}
+
 /// A rough count of the boxes wolframscript's TraditionalForm would build
 /// for an expression: one for each row, script, radical or bracket, two for
 /// a fraction, none for an atom. It decides whether a rational coefficient
@@ -8363,7 +8418,9 @@ fn tex_box_weight(expr: &Expr) -> usize {
       right,
     } => tex_power_weight(left, right),
     Expr::BinaryOp { left, right, .. } => {
-      1 + tex_box_weight(left) + tex_box_weight(right)
+      1 + tex_box_weight(left)
+        + tex_box_weight(right)
+        + usize::from(has_imaginary_coefficient(expr))
     }
     // `f(x)'` is a script on the row of the call; `f'(x)` a script on `f`
     // in a row.
@@ -8383,7 +8440,10 @@ fn tex_box_weight(expr: &Expr) -> usize {
       // `x'` is a script on `x`; `f'(x)` a script on `f` in a row.
       "Derivative" if args.len() == 2 => 1 + tex_box_weight(&args[1]),
       "Derivative" if args.len() > 2 => 2 + sum_of(&args[2..]),
-      "Plus" | "Times" | "Star" | "Sqrt" | "Abs" => 1 + sum_of(args),
+      "Times" => {
+        1 + sum_of(args) + usize::from(has_imaginary_coefficient(expr))
+      }
+      "Plus" | "Star" | "Sqrt" | "Abs" => 1 + sum_of(args),
       // A style wrapper adds no box structure of its own: `Style[a, Red]`
       // weighs what `a` does, so `Style[a, Red]/2` stacks like `a/2`.
       "Style" if !args.is_empty() => tex_box_weight(&args[0]),
@@ -8417,12 +8477,6 @@ fn tex_box_weight(expr: &Expr) -> usize {
 /// coefficient (`Complex[0, -1/2] Sqrt[3]`) is part of the coefficient, not
 /// a factor of its own: `-\frac{i \sqrt{3}}{2}` like `-\frac{\sqrt{3}}{2}`.
 pub(crate) fn rational_coefficient_factors_weight(rest: &[Expr]) -> usize {
-  let is_imaginary_unit = |f: &Expr| {
-    matches!(f, Expr::Identifier(s) | Expr::Constant(s) if s == "I")
-      || matches!(f, Expr::FunctionCall { name, args }
-        if name == "Complex"
-          && matches!(args.as_slice(), [Expr::Integer(0), Expr::Integer(1)]))
-  };
   if rest.iter().any(is_imaginary_unit) {
     let real: Vec<Expr> = rest
       .iter()
