@@ -4164,6 +4164,19 @@ fn is_empty_line_collection(e: &Expr) -> bool {
   matches!(e, Expr::List(items) if items.iter().all(is_empty_list))
 }
 
+/// A well-formed curve coordinate list that is too short to draw: a list
+/// of at most one point, or a list of such lists (e.g. a trail of points
+/// that is still being collected, `BezierCurve[{{}}]` or
+/// `BezierCurve[{{{x, y}}}]`). It draws nothing but is no coordinate error.
+fn is_short_curve_collection(e: &Expr) -> bool {
+  let short_points = |e: &Expr| {
+    matches!(e, Expr::List(items)
+      if items.len() <= 1 && items.iter().all(|p| expr_to_point(p).is_some()))
+  };
+  short_points(e)
+    || matches!(e, Expr::List(curves) if curves.iter().all(short_points))
+}
+
 // ── AST walker ───────────────────────────────────────────────────────────
 
 /// Turn the primitives a `FilledCurve` component produced (from index
@@ -4584,7 +4597,7 @@ fn collect_primitives(
         "BezierCurve" if !args.is_empty() => {
           let before = prims.len();
           parse_bezier(args, &style.stroked(), prims);
-          if prims.len() == before {
+          if prims.len() == before && !is_short_curve_collection(&args[0]) {
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
         }
@@ -25236,13 +25249,15 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg.push_str("</g>\n");
   }
 
-  svg.push_str(&plot_frame_marker(
-    &bb,
-    margin_left,
-    margin_top,
-    svg_w,
-    svg_h,
-  ));
+  // A pressable shape whose action reads `MousePosition["Graphics"]` (an
+  // `EventHandler` drawn inside the graphic) needs the drawing area, so a
+  // live widget can map the press to graphics coordinates.
+  let marker = || plot_frame_marker(&bb, margin_left, margin_top, svg_w, svg_h);
+  if primitives.iter().any(click_action_reads_mouse_position) {
+    svg.push_str(&with_plot_frame_markers(marker));
+  } else {
+    svg.push_str(&marker());
+  }
   svg.push_str("</svg>");
   if let Some(margins) = image_margins {
     svg = with_image_margins(svg, margins);
@@ -52011,6 +52026,13 @@ pub fn with_plot_frame_markers<T>(f: impl FnOnce() -> T) -> T {
   out
 }
 
+/// Whether `prim` starts a pressable group whose action reads
+/// `MousePosition`.
+fn click_action_reads_mouse_position(prim: &Primitive) -> bool {
+  matches!(prim, Primitive::ClickGroupStart { hex }
+    if decode_hit_id_hex(hex).is_some_and(|a| a.contains("MousePosition")))
+}
+
 pub(crate) fn hex_encode(text: &str) -> String {
   use std::fmt::Write;
   text.bytes().fold(String::new(), |mut s, b| {
@@ -70953,8 +70975,11 @@ fn has_proxy_local(locals: &Expr) -> bool {
     return false;
   };
   items.iter().any(|local| match local {
+    // A built-in symbol (`col = White`) is a plain value, not a copy of
+    // another variable.
     Expr::FunctionCall { name, args } if name == "Set" && args.len() == 2 => {
-      matches!(&args[1], Expr::Identifier(_))
+      matches!(&args[1], Expr::Identifier(source)
+        if !crate::evaluator::functions::is_builtin_symbol(source))
     }
     _ => false,
   })
@@ -71356,24 +71381,96 @@ fn rewrite_tail_dynamic_module(
         inner,
       ]))
     }
+    // A module nested inside the displayed expression (a graphic's
+    // `DynamicModule[{pt = …}, EventHandler[{…, Dynamic[…]}, …]]` shown
+    // over a plot): created anew, like a tail module, whenever the
+    // expression around it is re-evaluated, and otherwise kept alive while
+    // its own `Dynamic`s refresh.
+    _ => {
+      let module = single_nested_dynamic_module(e)?;
+      let rewritten = replace_nested_dynamic_module(
+        e,
+        &Expr::Identifier(TAIL_MODULE_GUARD.to_string()),
+      );
+      collect_symbols(&rewritten, outer_symbols);
+      let inner = unwrap_dynamic_module_locals(module, locals, inits);
+      for (_, init) in locals.iter() {
+        if let Ok(init) = crate::syntax::string_to_expr(init) {
+          collect_symbols(&init, outer_symbols);
+        }
+      }
+      let placeholder = Expr::CompoundExpr(vec![
+        Expr::Identifier(TAIL_MODULE_GUARD.to_string()),
+        inner,
+      ]);
+      Some(replace_nested_dynamic_module(e, &placeholder))
+    }
+  }
+}
+
+/// Whether `e` is a `DynamicModule` whose locals can live on as hidden
+/// widget state: plain (`v` or `v = init`, no copies of other variables)
+/// and refreshed by a `Dynamic` inside its body.
+fn is_hoistable_nested_dynamic_module(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+    if name == "DynamicModule"
+      && args.len() >= 2
+      && expr_contains_call(&args[1], &["Dynamic"])
+      && !has_proxy_local(&args[0])
+      && matches!(&args[0], Expr::List(locals) if locals.iter().all(|l|
+        matches!(l, Expr::Identifier(_))
+          || matches!(l, Expr::FunctionCall { name, args }
+            if name == "Set" && args.len() == 2
+              && matches!(&args[0], Expr::Identifier(_))))))
+}
+
+/// The only `DynamicModule` nested in `e` (none inside another), when it
+/// is drawn among the primitives of a `Graphics` and can be hoisted (see
+/// [`is_hoistable_nested_dynamic_module`]). Modules elsewhere (a layout or
+/// pane holding one) are left to the rewrites made for them.
+fn single_nested_dynamic_module(e: &Expr) -> Option<&Expr> {
+  fn find<'a>(
+    e: &'a Expr,
+    in_graphics: bool,
+    found: &mut Vec<(&'a Expr, bool)>,
+  ) {
+    if matches!(e, Expr::FunctionCall { name, .. } if name == "DynamicModule") {
+      found.push((e, in_graphics));
+      return;
+    }
+    let in_graphics = in_graphics
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Graphics");
+    for child in crate::syntax::expr_children(e) {
+      find(child, in_graphics, found);
+    }
+  }
+  let mut found = Vec::new();
+  find(e, false, &mut found);
+  match found[..] {
+    [(module, true)] if is_hoistable_nested_dynamic_module(module) => {
+      Some(module)
+    }
     _ => None,
   }
+}
+
+/// `e` with its (only) nested `DynamicModule` replaced by `with`.
+fn replace_nested_dynamic_module(e: &Expr, with: &Expr) -> Expr {
+  if matches!(e, Expr::FunctionCall { name, .. } if name == "DynamicModule") {
+    return with.clone();
+  }
+  crate::syntax::map_children(e, &|child| {
+    replace_nested_dynamic_module(child, with)
+  })
 }
 
 /// Swap the [`TAIL_MODULE_GUARD`] placeholder for the real guard.
 fn replace_tail_guard(e: &Expr, guard: &Expr) -> Expr {
   match e {
     Expr::Identifier(name) if name == TAIL_MODULE_GUARD => guard.clone(),
-    Expr::CompoundExpr(items) => Expr::CompoundExpr(
-      items.iter().map(|i| replace_tail_guard(i, guard)).collect(),
-    ),
-    Expr::FunctionCall { name, args } if name == "With" && args.len() == 2 => {
-      Expr::FunctionCall {
-        name: name.clone(),
-        args: vec![args[0].clone(), replace_tail_guard(&args[1], guard)].into(),
-      }
-    }
-    other => other.clone(),
+    other => crate::syntax::map_children(other, &|child| {
+      replace_tail_guard(child, guard)
+    }),
   }
 }
 

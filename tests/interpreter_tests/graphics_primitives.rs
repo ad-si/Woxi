@@ -80,6 +80,37 @@ mod graphics_primitives {
   }
 
   #[test]
+  fn bezier_curves_too_short_to_draw_are_no_coordinate_error() {
+    // A curve with no points or a single point (e.g. a trail that has only
+    // begun to collect points) draws nothing, also inside a list of curves.
+    for curve in [
+      "BezierCurve[{}]",
+      "BezierCurve[{{}}]",
+      "BezierCurve[{{1, 2}}]",
+      "BezierCurve[{{{1, 2}}}]",
+      "BezierCurve[{{}, {{1, 2}}}]",
+    ] {
+      let svg = svg_of(&format!(
+        "Graphics[{{Red, {curve}, Point[{{0, 0}}]}}, PlotRange -> 3]"
+      ));
+      assert!(
+        !svg.contains("should be a pair of numbers"),
+        "{curve}: {svg}"
+      );
+      assert!(!svg.contains("<path"), "{curve}: {svg}");
+    }
+    // A list of curves draws each curve that has enough points.
+    let svg = svg_of(
+      "Graphics[{BezierCurve[{{{0, 0}, {1, 1}, {2, 0}, {3, 1}}, {{1, 2}}}]}]",
+    );
+    assert!(!svg.contains("should be a pair of numbers"), "{svg}");
+    assert_eq!(svg.matches("<path").count(), 1, "{svg}");
+    // Malformed coordinates are still reported.
+    let svg = svg_of("Graphics[{BezierCurve[{{a, b}}]}]");
+    assert!(svg.contains("should be a pair of numbers"), "{svg}");
+  }
+
+  #[test]
   fn scaled_coordinates_resolve_against_the_plot_range() {
     let svg = svg_of(
       "Graphics[{Rectangle[{0, 0}, {10, 5}], Red, \
