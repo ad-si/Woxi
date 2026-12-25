@@ -12349,6 +12349,11 @@ fn row_frame_as_framed(label: &Expr) -> Option<Expr> {
       Some(("FrameStyle", _)) if framed => wrapper_opts.push(o.clone()),
       Some(("FrameStyle", _)) => {}
       Some(("Background", _)) => wrapper_opts.push(o.clone()),
+      Some(("FrameMargins", _)) => {
+        if framed {
+          wrapper_opts.push(o.clone());
+        }
+      }
       _ => row_args.push(o.clone()),
     }
   }
@@ -12364,38 +12369,6 @@ fn row_frame_as_framed(label: &Expr) -> Option<Expr> {
   })
 }
 
-/// The `FrameMargins` of a `Framed` label as `(left, right, bottom, top)`
-/// points: one number for all sides, or `{{l, r}, {b, t}}`. Sides left
-/// unsaid take `default_margin`.
-fn frame_margins(
-  frame_opts: &[Expr],
-  default_margin: f64,
-) -> (f64, f64, f64, f64) {
-  let margins = frame_opts.iter().find_map(|o| match option_kv(o) {
-    Some(("FrameMargins", v)) => Some(v),
-    _ => None,
-  });
-  let pair = |v: &Expr| -> Option<(f64, f64)> {
-    match v {
-      Expr::List(p) if p.len() == 2 => {
-        Some((expr_to_f64(&p[0])?, expr_to_f64(&p[1])?))
-      }
-      other => expr_to_f64(other).map(|m| (m, m)),
-    }
-  };
-  match margins {
-    Some(Expr::List(p)) if p.len() == 2 => {
-      let (l, r) = pair(&p[0]).unwrap_or((default_margin, default_margin));
-      let (b, t) = pair(&p[1]).unwrap_or((default_margin, default_margin));
-      (l, r, b, t)
-    }
-    other => {
-      let m = other.and_then(expr_to_f64).unwrap_or(default_margin);
-      (m, m, m, m)
-    }
-  }
-}
-
 /// Box a label already typeset as a picture — a string whose box notation
 /// stacks a fraction — the way `Framed` does: the `FrameMargins` around it,
 /// the optional `background` behind and, unless `FrameStyle -> None` left
@@ -12407,7 +12380,8 @@ fn frame_typeset_picture(
   background: Option<Color>,
   frame_opts: &[Expr],
 ) -> (String, f64, f64) {
-  let (left, right, bottom, top) = frame_margins(frame_opts, 5.0);
+  let (left, right, bottom, top) =
+    framed_margins(frame_opts, FRAMED_DEFAULT_MARGIN);
   let w = (picture_w + left + right).ceil().max(1.0);
   let h = (picture_h + top + bottom).ceil().max(1.0);
   let (fill, fill_opacity) = match background {
@@ -12697,8 +12671,14 @@ fn framed_label_picture(
   let content_w = pane_size.0.map_or(content_w, |w| w.max(content_w));
   let content_h = pane_size.1.map_or(content_h, |h| h.max(content_h));
 
-  let (left, right, bottom, top) =
-    frame_margins(frame_opts, if frame_color.is_some() { 5.0 } else { 0.0 });
+  let (left, right, bottom, top) = framed_margins(
+    frame_opts,
+    if frame_color.is_some() {
+      FRAMED_DEFAULT_MARGIN
+    } else {
+      0.0
+    },
+  );
   let w = (content_w + left + right).ceil().max(1.0);
   let h = (content_h + top + bottom).ceil().max(1.0);
   let (fill, fill_opacity) = match background {
@@ -13581,7 +13561,7 @@ fn split_framed_column_label(
     }
     let pitch = crate::functions::plot_padding::line_pitch(fs);
     let margins = frame_opts.map_or(0.0, |opts| {
-      let (_, _, bottom, top) = frame_margins(opts, 5.0);
+      let (_, _, bottom, top) = framed_margins(opts, FRAMED_DEFAULT_MARGIN);
       bottom + top
     });
     if lines == 1 {
@@ -22025,7 +22005,16 @@ fn render_primitive_smoothing_as_given(
         // panel never reaches past that box over what the label points at.
         let glyphs_w = text
           .split('\n')
-          .map(|line| label_line_width_em(line) * fs)
+          .map(|line| {
+            // Never narrower than the glyphs as drawn: what the panel
+            // hides would otherwise show through the outermost ones.
+            let em = if style.font_family.is_empty() {
+              label_line_drawn_width_em(line)
+            } else {
+              label_line_width_em(line)
+            };
+            em * fs
+          })
           .fold(0.0, f64::max)
           * if style.font_weight == "bold" {
             crate::functions::plot_padding::BOLD_WIDTH_SCALE
@@ -36965,12 +36954,7 @@ fn text_label_range_width(
     }
   };
   let base_bold = style.font_weight == "bold";
-  let line_width = |line: &str| {
-    label_line_width_em(line).max(label_line_width(
-      line,
-      crate::functions::plot_padding::atkinson_width_em,
-    ))
-  };
+  let line_width = label_line_drawn_width_em;
   let has_boxes = text.contains(crate::functions::string_ast::BOX_START)
     || text.contains("\\!\\(");
   if has_boxes {
@@ -58622,6 +58606,37 @@ pub(crate) fn spaced_row_separator(separator: &Expr) -> Expr {
   }
 }
 
+/// A laid-out `Row` with the room its `FrameMargins` ask for between the
+/// items and the `Frame -> True` border. A row whose `ImageSize` fixes its
+/// box keeps that outer size, and an unframed one has no margins to set.
+fn row_svg_with_frame_margins(svg: String, opts: &[Expr]) -> String {
+  let framed = matches!(
+    option_value(opts, "Frame"),
+    Some(Expr::Identifier(v)) if v == "True" || v == "All"
+  );
+  if !framed || option_value(opts, "ImageSize").is_some() {
+    return svg;
+  }
+  let (left, right, bottom, top) = framed_margins(opts, 0.0);
+  let (left, right) = (left.max(0.0), right.max(0.0));
+  let (bottom, top) = (bottom.max(0.0), top.max(0.0));
+  let (extra_w, extra_h) = (left + right, top + bottom);
+  if extra_w + extra_h == 0.0 {
+    return svg;
+  }
+  let share =
+    |lead: f64, total: f64| if total > 0.0 { lead / total } else { 0.0 };
+  let (w, h) = parse_svg_wh(&svg);
+  place_in_pane_box(
+    &svg,
+    w,
+    h,
+    w + extra_w,
+    h + extra_h,
+    Some((share(left, extra_w), share(top, extra_h))),
+  )
+}
+
 pub fn row_to_svg(args: &[Expr]) -> Option<String> {
   if let Some(styled) = base_style_pushed_args("Row", args) {
     return row_to_svg(&styled);
@@ -58646,7 +58661,10 @@ pub fn row_to_svg(args: &[Expr]) -> Option<String> {
     .cloned()
     .collect();
   if let Some(svg) = sized_text_row_svg(args) {
-    return Some(decorate_layout_svg(svg, &opts));
+    return Some(decorate_layout_svg(
+      row_svg_with_frame_margins(svg, &opts),
+      &opts,
+    ));
   }
   let fitted = row_pictures_fitted_to_box(args);
   let svg = match &fitted {
@@ -58659,7 +58677,10 @@ pub fn row_to_svg(args: &[Expr]) -> Option<String> {
     }
     None => row_layout_svg(args)?,
   };
-  Some(decorate_layout_svg(svg, &opts))
+  Some(decorate_layout_svg(
+    row_svg_with_frame_margins(svg, &opts),
+    &opts,
+  ))
 }
 
 /// A `Row[{text…}, ImageSize -> w]` (or `ImageSize -> {w, h}`) of prose
@@ -78892,6 +78913,16 @@ fn label_line_width_units(line: &str) -> f64 {
 /// [`char_width_em`]: crate::functions::plot_padding::char_width_em
 fn label_line_width_em(line: &str) -> f64 {
   label_line_width(line, crate::functions::plot_padding::char_width_em)
+}
+
+/// The width in ems a one-line picture label takes when drawn: the wider of
+/// [`label_line_width_em`] and its width in the embedded face, whose glyphs
+/// (the digits above all) run a little wider than the layout's metrics.
+fn label_line_drawn_width_em(line: &str) -> f64 {
+  label_line_width_em(line).max(label_line_width(
+    line,
+    crate::functions::plot_padding::atkinson_width_em,
+  ))
 }
 
 /// Sum `char_width` over the drawn characters of a one-line label: the
