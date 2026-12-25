@@ -6398,7 +6398,9 @@ fn is_popup_menu_item(expr: &Expr) -> bool {
 /// "produces a graphic" head test so nothing tries to give a wrapper an
 /// `ImageSize` of its own.
 pub(crate) fn lays_out_a_graphic(expr: &Expr) -> bool {
-  if is_inline_graphic(expr) {
+  if is_inline_graphic(expr)
+    || crate::functions::graphics::formatted_picture(expr).is_some()
+  {
     return true;
   }
   // `Labeled["", label, …]`: the blank spot a lifted control leaves behind,
@@ -9146,6 +9148,9 @@ fn is_styled_pane(expr: &Expr) -> bool {
 }
 
 fn styled_expr_to_svg(expr: &Expr) -> String {
+  if let Some(picture) = crate::functions::graphics::formatted_picture(expr) {
+    return expr_to_svg(picture);
+  }
   // A `Graphics3D[…]` still in its symbolic form is drawn as the picture
   // it evaluates to.
   if let Expr::FunctionCall { name, args } = expr

@@ -1826,55 +1826,383 @@ fn position_property_date(spec: &[Expr]) -> Option<f64> {
   }
 }
 
-/// AstronomicalData[n] / AstronomicalData[name] / AstronomicalData[name,
-/// {"Position", date?}] — with the classic (pre-Entity) calling
-/// convention this Demonstration-era code relies on: an integer
-/// `1`–`9` names the nth major solar-system body counting outward from
-/// the Sun (Mercury … Pluto), and `{"Position", date}` gives its
-/// heliocentric ecliptic position in metres at that date. Stars are
-/// named as in the star table above; `AstronomicalData["NakedEyeStar"]`
-/// lists them brightest first and `AstronomicalData[star, property]`
-/// gives "RightAscension" (hours), "Declination" (degrees),
-/// "ApparentMagnitude", "HipparcosNumber" or "Name".
+/// `AstronomicalData` in the classic (pre-Entity) calling convention:
+///
+/// - `AstronomicalData["Classes"]` lists the classes of objects and
+///   `AstronomicalData[class]` the objects of one;
+/// - `AstronomicalData["Properties"]`, `AstronomicalData[class,
+///   "Properties"]` and `AstronomicalData[name, "Properties"]` list
+///   property names;
+/// - `AstronomicalData[n]` for `n` from 1 to 9 names the nth major body
+///   counting outward from the Sun (Mercury … Pluto) and
+///   `AstronomicalData[name]` gives an object's standard name;
+/// - `AstronomicalData[name, property]` is a property's value, with
+///   `{"Position", date}` the heliocentric ecliptic position of a planet
+///   in meters at a date.
 pub fn astronomical_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  match args {
-    [Expr::Integer(n)] if (1..=9).contains(n) => Ok(Expr::String(
-      PLANET_ELEMENTS[(*n - 1) as usize].name.to_string(),
-    )),
-    [Expr::String(name)] if planet_by_name(name).is_some() => {
-      Ok(Expr::String(name.clone()))
+  let known = match args {
+    [Expr::Integer(n)] if (1..=9).contains(n) => {
+      Some(str_expr(PLANET_ELEMENTS[(*n - 1) as usize].name))
     }
-    [Expr::String(class)] if class == "NakedEyeStar" => Ok(Expr::List(
-      star_catalog()
-        .stars
+    [Expr::String(s)] if s == "Classes" => {
+      Some(string_list(ASTRONOMICAL_CLASSES))
+    }
+    [Expr::String(s)] if s == "Properties" => {
+      let mut names: Vec<&str> = ASTRONOMICAL_CLASSES
         .iter()
-        .filter(|s| s.vmag <= NAKED_EYE_LIMIT)
-        .map(|s| Expr::String(s.canonical_name()))
-        .collect::<Vec<_>>()
-        .into(),
-    )),
-    [Expr::String(name)] if star_by_name(name).is_some() => {
-      Ok(Expr::String(star_by_name(name).unwrap().canonical_name()))
+        .flat_map(|class| class_properties(class))
+        .collect();
+      names.sort_unstable();
+      names.dedup();
+      Some(string_list(&names))
+    }
+    [Expr::String(s)] => class_members(s)
+      .or_else(|| CelestialObject::by_name(s).map(|o| o.standard_name())),
+    [Expr::String(s), Expr::String(p)] if p == "Properties" => {
+      let class = if ASTRONOMICAL_CLASSES.contains(&s.as_str()) {
+        Some(s.as_str())
+      } else {
+        CelestialObject::by_name(s).map(|o| o.class())
+      };
+      class.map(|c| string_list(&class_properties(c)))
     }
     [Expr::String(name), Expr::String(property)] => {
-      match star_by_name(name).and_then(|star| star.property(property)) {
-        Some(value) => Ok(value),
-        None => Ok(unevaluated("AstronomicalData", args)),
+      CelestialObject::by_name(name).and_then(|o| o.property(property))
+    }
+    [Expr::String(name), Expr::List(spec)] => planet_by_name(name)
+      .zip(position_property_date(spec))
+      .map(|(planet, jd)| planet_position(planet, jd)),
+    _ => None,
+  };
+  Ok(known.unwrap_or_else(|| unevaluated("AstronomicalData", args)))
+}
+
+/// Heliocentric ecliptic position in meters at the Julian date `jd` (UTC).
+fn planet_position(planet: &PlanetElements, jd: f64) -> Expr {
+  let (x, y, z) = planet_heliocentric_position_m(planet, jd_utc_to_jde(jd));
+  Expr::List(vec![Expr::Real(x), Expr::Real(y), Expr::Real(z)].into())
+}
+
+fn string_list(names: &[&str]) -> Expr {
+  Expr::List(names.iter().map(|n| str_expr(n)).collect::<Vec<_>>().into())
+}
+
+/// The classes `AstronomicalData["Classes"]` lists: those there is bundled
+/// data for.
+const ASTRONOMICAL_CLASSES: &[&str] = &[
+  "DwarfPlanet",
+  "NakedEyeStar",
+  "Planet",
+  "PlanetaryMoon",
+  "StarBrightest10",
+  "StarBrightest100",
+];
+
+/// The objects of a class, by standard name. A table over a class asks for
+/// this list once per row, so it is built only once per thread.
+fn class_members(class: &str) -> Option<Expr> {
+  thread_local! {
+    static MEMBERS: std::cell::RefCell<
+      std::collections::HashMap<&'static str, Expr>,
+    > = std::cell::RefCell::default();
+  }
+  let class = *ASTRONOMICAL_CLASSES.iter().find(|c| **c == class)?;
+  if let Some(known) = MEMBERS.with_borrow(|m| m.get(class).cloned()) {
+    return Some(known);
+  }
+  let brightest = |n: usize| {
+    let mut stars: Vec<&Star> = star_catalog().stars.iter().take(n).collect();
+    stars.sort_by(|a, b| a.mean_magnitude().total_cmp(&b.mean_magnitude()));
+    std::iter::once("Sun".to_string())
+      .chain(stars.iter().map(|s| s.canonical_name()))
+      .take(n)
+      .collect::<Vec<_>>()
+  };
+  let names: Vec<String> = match class {
+    "NakedEyeStar" => star_catalog()
+      .stars
+      .iter()
+      .filter(|s| s.vmag <= NAKED_EYE_LIMIT)
+      .map(Star::canonical_name)
+      .collect(),
+    "StarBrightest10" => brightest(10),
+    "StarBrightest100" => brightest(100),
+    _ => solar_system()
+      .iter()
+      .filter(|b| b.class == class)
+      .map(|b| b.name.to_string())
+      .collect(),
+  };
+  let mut items: crate::ExprList = names
+    .into_iter()
+    .map(Expr::String)
+    .collect::<Vec<_>>()
+    .into();
+  // The clones handed out share one storage.
+  items.share();
+  let list = Expr::List(items);
+  MEMBERS.with_borrow_mut(|m| m.insert(class, list.clone()));
+  Some(list)
+}
+
+/// The names of the properties known for some object of a class, sorted.
+fn class_properties(class: &str) -> Vec<&'static str> {
+  let mut names: Vec<&'static str> = match class {
+    "Planet" | "DwarfPlanet" | "PlanetaryMoon" => {
+      let bodies = || solar_system().iter().filter(|b| b.class == class);
+      SOLAR_SYSTEM_PROPERTIES
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| {
+          bodies().any(|b| {
+            b.property(name).is_some_and(|value| {
+              !matches!(&value, Expr::FunctionCall { name, .. }
+                if name == "Missing")
+            })
+          })
+        })
+        .collect()
+    }
+    _ => STAR_PROPERTIES.to_vec(),
+  };
+  names.sort_unstable();
+  names
+}
+
+/// Anything `AstronomicalData` knows by name.
+enum CelestialObject {
+  Sun,
+  Star(&'static Star),
+  Body(&'static SolarSystemBody),
+}
+
+impl CelestialObject {
+  fn by_name(name: &str) -> Option<Self> {
+    if name == "Sun" {
+      return Some(Self::Sun);
+    }
+    solar_system()
+      .iter()
+      .find(|b| b.name == name || b.display_name == name)
+      .map(Self::Body)
+      .or_else(|| star_by_name(name).map(Self::Star))
+  }
+
+  fn standard_name(&self) -> Expr {
+    match self {
+      Self::Sun => str_expr("Sun"),
+      Self::Star(star) => Expr::String(star.canonical_name()),
+      Self::Body(body) => str_expr(body.name),
+    }
+  }
+
+  /// A class the object is in, for looking up its property names.
+  fn class(&self) -> &'static str {
+    match self {
+      Self::Sun | Self::Star(_) => "NakedEyeStar",
+      Self::Body(body) => body.class,
+    }
+  }
+
+  fn property(&self, property: &str) -> Option<Expr> {
+    match self {
+      Self::Sun => sun_property(property),
+      Self::Star(star) => star.property(property),
+      Self::Body(body) => body.property(property),
+    }
+  }
+}
+
+// ─── Planets, dwarf planets and moons ────────────────────────────────
+//
+// The table (crates/woxi-data/resources/solar_system.tsv.gz, built by
+// scripts/gen_solar_system_data.py) holds JPL's physical parameters,
+// satellite elements and discovery years, and small NASA pictures. The
+// planets' own orbits come from `PLANET_ELEMENTS`.
+
+struct SolarSystemBody {
+  class: &'static str,
+  /// The name the body is addressed by (`"S2003J2"`).
+  name: &'static str,
+  /// The name as it is written (`"S/2003 J 2"`).
+  display_name: &'static str,
+  orbit_center: &'static str,
+  /// Measured values in SI units and degrees.
+  values: Vec<(&'static str, f64)>,
+  /// A base64 JPEG, or empty.
+  image: &'static str,
+}
+
+/// The properties of a solar system body with the unit of each, empty for
+/// a value that is not a quantity.
+const SOLAR_SYSTEM_PROPERTIES: &[(&str, &str)] = &[
+  ("AbsoluteMagnitude", ""),
+  ("Albedo", ""),
+  ("Apoapsis", "Meters"),
+  ("Density", "Kilograms/Meters^3"),
+  ("Diameter", "Meters"),
+  ("DiscoveryYear", ""),
+  ("Eccentricity", ""),
+  ("EquatorialDiameter", "Meters"),
+  ("EquatorialRadius", "Meters"),
+  ("EscapeVelocity", "Meters/Seconds"),
+  ("Gravity", "Meters/Seconds^2"),
+  ("Image", ""),
+  ("Inclination", "AngularDegrees"),
+  ("Mass", "Kilograms"),
+  ("Name", ""),
+  ("ObjectType", ""),
+  ("Obliquity", "AngularDegrees"),
+  ("OrbitCenter", ""),
+  ("OrbitPeriod", "Seconds"),
+  ("OrbitPeriodYears", "Years"),
+  ("Periapsis", "Meters"),
+  ("Position", ""),
+  ("Radius", "Meters"),
+  ("RotationPeriod", "Seconds"),
+  ("Satellites", ""),
+  ("SemimajorAxis", "Meters"),
+  ("SurfaceArea", "Meters^2"),
+  ("Volume", "Meters^3"),
+];
+
+/// The unit expression written `Kilograms/Meters^3`.
+fn unit_expr(unit: &str) -> Expr {
+  let power = |factor: &str| match factor.split_once('^') {
+    Some((base, exponent)) => Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left: Box::new(str_expr(base)),
+      right: Box::new(Expr::Integer(exponent.parse().unwrap_or(1))),
+    },
+    None => str_expr(factor),
+  };
+  match unit.split_once('/') {
+    Some((numerator, denominator)) => Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left: Box::new(power(numerator)),
+      right: Box::new(power(denominator)),
+    },
+    None => power(unit),
+  }
+}
+
+fn missing(reason: &str) -> Expr {
+  call("Missing", vec![str_expr(reason)])
+}
+
+fn solar_system() -> &'static [SolarSystemBody] {
+  static BODIES: std::sync::LazyLock<Vec<SolarSystemBody>> =
+    std::sync::LazyLock::new(|| {
+      gunzip_static(woxi_data::SOLAR_SYSTEM_TSV_GZ)
+        .lines()
+        .filter_map(|line| {
+          let f: Vec<&'static str> = line.split('\t').collect();
+          let [class, name, display_name, orbit_center, values, image] =
+            f.as_slice()
+          else {
+            return None;
+          };
+          Some(SolarSystemBody {
+            class,
+            name,
+            display_name,
+            orbit_center,
+            values: values
+              .split(' ')
+              .filter_map(|pair| {
+                let (key, value) = pair.split_once('=')?;
+                Some((key, value.parse().ok()?))
+              })
+              .collect(),
+            image,
+          })
+        })
+        .collect()
+    });
+  &BODIES
+}
+
+impl SolarSystemBody {
+  /// A numeric property in SI units (degrees for angles): a tabulated one,
+  /// or one that follows from those.
+  fn value(&self, property: &str) -> Option<f64> {
+    if let Some((_, v)) = self.values.iter().find(|(k, _)| *k == property) {
+      return Some(*v);
+    }
+    let elements = || planet_by_name(self.name);
+    match property {
+      "SemimajorAxis" => elements().map(|p| p.a.0 * AU_KM * 1000.0),
+      "Eccentricity" => elements().map(|p| p.e.0),
+      "Inclination" => elements().map(|p| p.i.0),
+      "Apoapsis" => {
+        Some(self.value("SemimajorAxis")? * (1.0 + self.value("Eccentricity")?))
       }
+      "Periapsis" => {
+        Some(self.value("SemimajorAxis")? * (1.0 - self.value("Eccentricity")?))
+      }
+      "OrbitPeriodYears" => {
+        Some(self.value("OrbitPeriod")? / (365.25 * 86_400.0))
+      }
+      "Diameter" => Some(2.0 * self.value("Radius")?),
+      "EquatorialDiameter" => Some(2.0 * self.value("EquatorialRadius")?),
+      // Of the sphere with the mean radius.
+      "SurfaceArea" => {
+        Some(4.0 * std::f64::consts::PI * self.value("Radius")?.powi(2))
+      }
+      "Volume" => {
+        Some(4.0 / 3.0 * std::f64::consts::PI * self.value("Radius")?.powi(3))
+      }
+      _ => None,
     }
-    [Expr::String(name), Expr::List(spec)] => {
-      let Some(planet) = planet_by_name(name) else {
-        return Ok(unevaluated("AstronomicalData", args));
-      };
-      let Some(jd) = position_property_date(spec) else {
-        return Ok(unevaluated("AstronomicalData", args));
-      };
-      let (x, y, z) = planet_heliocentric_position_m(planet, jd_utc_to_jde(jd));
-      Ok(Expr::List(
-        vec![Expr::Real(x), Expr::Real(y), Expr::Real(z)].into(),
-      ))
+  }
+
+  /// The value of a property, `Missing["NotAvailable"]` where it is not
+  /// known for this body, `None` when there is no such property.
+  fn property(&self, property: &str) -> Option<Expr> {
+    let (_, unit) = SOLAR_SYSTEM_PROPERTIES
+      .iter()
+      .find(|(name, _)| *name == property)?;
+    let known = match property {
+      "Name" => Some(str_expr(self.display_name)),
+      "ObjectType" => Some(str_expr(self.class)),
+      "OrbitCenter" => Some(str_expr(self.orbit_center)),
+      "Image" => self.picture(),
+      "Position" => {
+        planet_by_name(self.name).map(|p| planet_position(p, now_jd()))
+      }
+      "Satellites" => self.satellites(),
+      "DiscoveryYear" => self.value(property).map(|v| Expr::Integer(v as i128)),
+      _ => self.value(property).map(|v| {
+        if unit.is_empty() {
+          Expr::Real(v)
+        } else {
+          call("Quantity", vec![Expr::Real(v), unit_expr(unit)])
+        }
+      }),
+    };
+    Some(known.unwrap_or_else(|| missing("NotAvailable")))
+  }
+
+  fn picture(&self) -> Option<Expr> {
+    use base64::Engine;
+    if self.image.is_empty() {
+      return None;
     }
-    _ => Ok(unevaluated("AstronomicalData", args)),
+    let jpeg = base64::engine::general_purpose::STANDARD
+      .decode(self.image)
+      .ok()?;
+    crate::functions::image_ast::import_image_from_bytes(&jpeg).ok()
+  }
+
+  /// The moons, from the closest one outward. Only the planets and Pluto
+  /// have their moons in the table.
+  fn satellites(&self) -> Option<Expr> {
+    let moons: Vec<&str> = solar_system()
+      .iter()
+      .filter(|b| b.class == "PlanetaryMoon" && b.orbit_center == self.name)
+      .map(|b| b.name)
+      .collect();
+    (self.class == "Planet" || !moons.is_empty()).then(|| string_list(&moons))
   }
 }
 
@@ -1900,9 +2228,11 @@ struct Star {
 
 impl Star {
   /// The proper name, else the Bayer or Flamsteed designation, else the
-  /// Hipparcos designation.
+  /// Hipparcos designation. A name a moon has too (Atlas) is the moon's,
+  /// so the star goes by its next one and every name leads to one object.
   fn canonical_name(&self) -> String {
-    match self.names.first() {
+    let taken = |name: &str| solar_system().iter().any(|b| b.name == name);
+    match self.names.iter().find(|name| !taken(name)) {
       Some(name) => (*name).to_string(),
       None => format!("HIP{}", self.hip),
     }
@@ -1913,7 +2243,13 @@ impl Star {
   /// degrees.
   fn property(&self, property: &str) -> Option<Expr> {
     match property {
-      "Name" => Some(Expr::String(self.canonical_name())),
+      "Name" => Some(Expr::String(spaced_name(&self.canonical_name()))),
+      "ObjectType" => Some(str_expr("Star")),
+      "Constellation" => Some(
+        self
+          .constellation()
+          .map_or_else(|| missing("NotAvailable"), str_expr),
+      ),
       "RightAscension" => Some(Expr::Real(self.ra_hours)),
       "Declination" => Some(Expr::Real(self.dec_deg)),
       "ApparentMagnitude" => Some(Expr::Real(self.vmag)),
@@ -1921,6 +2257,216 @@ impl Star {
       _ => None,
     }
   }
+}
+
+impl Star {
+  /// The magnitude averaged over the variation. Of the brightest stars only
+  /// Betelgeuse varies enough for its catalog value to misplace it: its
+  /// mean V of 0.42 (SIMBAD) puts it before Achernar.
+  fn mean_magnitude(&self) -> f64 {
+    if self.canonical_name() == "Betelgeuse" {
+      0.42
+    } else {
+      self.vmag
+    }
+  }
+
+  /// The constellation, read off the star's Bayer or Flamsteed designation:
+  /// a Greek letter or number before the constellation's genitive.
+  fn constellation(&self) -> Option<&'static str> {
+    self.names.iter().find_map(|name| {
+      CONSTELLATION_GENITIVES
+        .iter()
+        .find(|(genitive, _)| {
+          name.strip_suffix(genitive).is_some_and(|prefix| {
+            let letter = prefix.trim_end_matches(|c: char| c.is_ascii_digit());
+            !prefix.is_empty()
+              && (letter.is_empty() || GREEK_LETTERS.contains(&letter))
+          })
+        })
+        .map(|(_, constellation)| *constellation)
+    })
+  }
+}
+
+/// A run-together name as it is written: `"RigelKentaurusA"` is
+/// "Rigel Kentaurus A".
+fn spaced_name(name: &str) -> String {
+  let mut spaced = String::with_capacity(name.len() + 2);
+  let mut previous = ' ';
+  for c in name.chars() {
+    if c.is_uppercase() && (previous.is_lowercase() || previous.is_numeric()) {
+      spaced.push(' ');
+    }
+    spaced.push(c);
+    previous = c;
+  }
+  spaced
+}
+
+/// The properties of a star, sorted.
+const STAR_PROPERTIES: &[&str] = &[
+  "ApparentMagnitude",
+  "Constellation",
+  "Declination",
+  "HipparcosNumber",
+  "Name",
+  "ObjectType",
+  "RightAscension",
+];
+
+/// The properties of the Sun as a star; its place in the sky is today's.
+fn sun_property(property: &str) -> Option<Expr> {
+  let jde = jd_utc_to_jde(now_jd());
+  match property {
+    "Name" => Some(str_expr("Sun")),
+    "ObjectType" => Some(str_expr("Star")),
+    "ApparentMagnitude" => Some(Expr::Real(-26.74)),
+    "RightAscension" => Some(Expr::Real(sun_ra_dec(jde).0 / 15.0)),
+    "Declination" => Some(Expr::Real(sun_ra_dec(jde).1)),
+    "Constellation" => Some(str_expr(sun_constellation(jde))),
+    "HipparcosNumber" => Some(missing("NotApplicable")),
+    _ => None,
+  }
+}
+
+/// The J2000.0 ecliptic longitudes at which the ecliptic enters each
+/// constellation (IAU boundaries).
+const ECLIPTIC_CONSTELLATIONS: [(f64, &str); 13] = [
+  (29.09, "Aries"),
+  (53.47, "Taurus"),
+  (90.43, "Gemini"),
+  (118.26, "Cancer"),
+  (138.18, "Leo"),
+  (174.15, "Virgo"),
+  (217.80, "Libra"),
+  (241.14, "Scorpius"),
+  (248.04, "Ophiuchus"),
+  (266.61, "Sagittarius"),
+  (299.71, "Capricornus"),
+  (327.89, "Aquarius"),
+  (351.57, "Pisces"),
+];
+
+/// The constellation the Sun stands in at a Julian ephemeris day.
+fn sun_constellation(jde: f64) -> &'static str {
+  // The Sun's longitude is measured from the equinox of date, which moves
+  // by 1.397° per century against the stars.
+  let precession = 1.396_971 * (jde - 2_451_545.0) / 36_525.0;
+  let longitude = norm360(sun_coordinates(jde).0 - precession);
+  ECLIPTIC_CONSTELLATIONS
+    .iter()
+    .rev()
+    .find(|(start, _)| longitude >= *start)
+    .map_or("Pisces", |(_, name)| *name)
+}
+
+const GREEK_LETTERS: [&str; 24] = [
+  "Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta", "Iota",
+  "Kappa", "Lambda", "Mu", "Nu", "Xi", "Omicron", "Pi", "Rho", "Sigma", "Tau",
+  "Upsilon", "Phi", "Chi", "Psi", "Omega",
+];
+
+/// The genitive a star designation carries, and the constellation it is of.
+const CONSTELLATION_GENITIVES: &[(&str, &str)] = &[
+  ("Andromedae", "Andromeda"),
+  ("Antliae", "Antlia"),
+  ("Apodis", "Apus"),
+  ("Aquarii", "Aquarius"),
+  ("Aquilae", "Aquila"),
+  ("Arae", "Ara"),
+  ("Arietis", "Aries"),
+  ("Aurigae", "Auriga"),
+  ("Bootis", "Bootes"),
+  ("Caeli", "Caelum"),
+  ("Camelopardalis", "Camelopardalis"),
+  ("Cancri", "Cancer"),
+  ("CanumVenaticorum", "CanesVenatici"),
+  ("CanisMajoris", "CanisMajor"),
+  ("CanisMinoris", "CanisMinor"),
+  ("Capricorni", "Capricornus"),
+  ("Carinae", "Carina"),
+  ("Cassiopeiae", "Cassiopeia"),
+  ("Centauri", "Centaurus"),
+  ("Cephei", "Cepheus"),
+  ("Ceti", "Cetus"),
+  ("Chamaeleontis", "Chamaeleon"),
+  ("Circini", "Circinus"),
+  ("Columbae", "Columba"),
+  ("ComaeBerenices", "ComaBerenices"),
+  ("CoronaeAustralis", "CoronaAustralis"),
+  ("CoronaeBorealis", "CoronaBorealis"),
+  ("Corvi", "Corvus"),
+  ("Crateris", "Crater"),
+  ("Crucis", "Crux"),
+  ("Cygni", "Cygnus"),
+  ("Delphini", "Delphinus"),
+  ("Doradus", "Dorado"),
+  ("Draconis", "Draco"),
+  ("Equulei", "Equuleus"),
+  ("Eridani", "Eridanus"),
+  ("Fornacis", "Fornax"),
+  ("Geminorum", "Gemini"),
+  ("Gruis", "Grus"),
+  ("Herculis", "Hercules"),
+  ("Horologii", "Horologium"),
+  ("Hydrae", "Hydra"),
+  ("Hydri", "Hydrus"),
+  ("Indi", "Indus"),
+  ("Lacertae", "Lacerta"),
+  ("Leonis", "Leo"),
+  ("LeonisMinoris", "LeoMinor"),
+  ("Leporis", "Lepus"),
+  ("Librae", "Libra"),
+  ("Lupi", "Lupus"),
+  ("Lyncis", "Lynx"),
+  ("Lyrae", "Lyra"),
+  ("Mensae", "Mensa"),
+  ("Microscopii", "Microscopium"),
+  ("Monocerotis", "Monoceros"),
+  ("Muscae", "Musca"),
+  ("Normae", "Norma"),
+  ("Octantis", "Octans"),
+  ("Ophiuchi", "Ophiuchus"),
+  ("Orionis", "Orion"),
+  ("Pavonis", "Pavo"),
+  ("Pegasi", "Pegasus"),
+  ("Persei", "Perseus"),
+  ("Phoenicis", "Phoenix"),
+  ("Pictoris", "Pictor"),
+  ("Piscium", "Pisces"),
+  ("PiscisAustrini", "PiscisAustrinus"),
+  ("Puppis", "Puppis"),
+  ("Pyxidis", "Pyxis"),
+  ("Reticulii", "Reticulum"),
+  ("Sagittae", "Sagitta"),
+  ("Sagittarii", "Sagittarius"),
+  ("Scorpii", "Scorpius"),
+  ("Sculptoris", "Sculptor"),
+  ("Scuti", "Scutum"),
+  ("Serpentis", "Serpens"),
+  ("Sextantis", "Sextans"),
+  ("Tauri", "Taurus"),
+  ("Telescopii", "Telescopium"),
+  ("Trianguli", "Triangulum"),
+  ("TrianguliAustralis", "TriangulumAustrale"),
+  ("Tucanae", "Tucana"),
+  ("UrsaeMajoris", "UrsaMajor"),
+  ("UrsaeMinoris", "UrsaMinor"),
+  ("Velorum", "Vela"),
+  ("Virginis", "Virgo"),
+  ("Volantis", "Volans"),
+  ("Vulpeculae", "Vulpecula"),
+];
+
+/// The text of a gzipped resource, unpacked once for the whole run.
+fn gunzip_static(bytes: &[u8]) -> &'static str {
+  use std::io::Read;
+  let mut text = String::new();
+  flate2::read::GzDecoder::new(bytes)
+    .read_to_string(&mut text)
+    .expect("bundled resource is valid gzip");
+  Box::leak(text.into_boxed_str())
 }
 
 struct StarCatalog {
@@ -1932,14 +2478,7 @@ struct StarCatalog {
 fn star_catalog() -> &'static StarCatalog {
   static CATALOG: std::sync::LazyLock<StarCatalog> =
     std::sync::LazyLock::new(|| {
-      use flate2::read::GzDecoder;
-      use std::io::Read;
-      let mut text = String::new();
-      GzDecoder::new(woxi_data::STAR_DATA_TSV_GZ)
-        .read_to_string(&mut text)
-        .expect("star_data.tsv.gz is valid gzip");
-      let text: &'static str = Box::leak(text.into_boxed_str());
-      let stars: Vec<Star> = text
+      let stars: Vec<Star> = gunzip_static(woxi_data::STAR_DATA_TSV_GZ)
         .lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
         .filter_map(|line| {

@@ -132,6 +132,13 @@ resource!(
   "star_data.tsv.gz"
 );
 
+resource!(
+  /// `AstronomicalData` planets, dwarf planets and moons (JPL Solar System
+  /// Dynamics, NASA), gzipped TSV with the pictures as base64 JPEG.
+  SOLAR_SYSTEM_TSV_GZ,
+  "solar_system.tsv.gz"
+);
+
 /// The indexed color schemes behind `ColorData[n]`, as TSV.
 pub static INDEXED_COLOR_SCHEMES_TSV: &str =
   include_str!("../resources/indexed_color_schemes.tsv");

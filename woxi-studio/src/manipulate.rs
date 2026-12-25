@@ -16740,6 +16740,58 @@ mod repeated_option_tests {
     assert!(lines > 3, "the list spans too few lines: {svg}");
   }
 
+  /// A long list under a number format, in a table beside a column of
+  /// captions, breaks at the width the captions leave. It used to run off in
+  /// one line, because `NumberForm` was not looked through.
+  #[test]
+  fn content_size_width_breaks_a_number_formatted_list_beside_captions() {
+    let (svg, _) = flowed_content_svg(
+      "Manipulate[\
+         Grid[{{Text[\"First few\"], Text[NumberForm[{1.234, 2}, {4, 2}]]}, \
+           {Text[\"Many\"], Text[NumberForm[Table[k/8., {k, n}], {4, 2}]]}}, \
+           Alignment -> {{{Left, Right}}}], \
+         {{n, 60}, 1, 80, 1}, ContentSize -> {350, 390}]",
+    );
+    assert!(svg.contains(">Many<"), "{svg}");
+    assert!(svg.contains("1.23"), "{svg}");
+    assert!(
+      !svg.contains("0.125"),
+      "the numbers are not formatted: {svg}"
+    );
+  }
+
+  /// `Dynamic` choices of a popup follow another control: the properties
+  /// offered are those of the chosen class of objects.
+  #[test]
+  fn popup_choices_follow_the_chosen_astronomical_class() {
+    let choices = |class: &str| {
+      let expr = woxi::interpret_to_expr(&format!(
+        "Manipulate[{{class, prop}}, \
+           {{{{class, \"{class}\"}}, Dynamic[AstronomicalData[\"Classes\"]], \
+             ControlType -> PopupMenu}}, \
+           {{{{prop, \"Name\"}}, Dynamic[AstronomicalData[class, \
+             \"Properties\"]], ControlType -> PopupMenu}}]"
+      ))
+      .expect("parse Manipulate expr");
+      let state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      assert_eq!(state.error, None);
+      state
+        .controls
+        .iter()
+        .find_map(|c| match c {
+          ControlState::Discrete {
+            name, value_labels, ..
+          } if name == "prop" => Some(value_labels.clone()),
+          _ => None,
+        })
+        .expect("a property popup")
+    };
+    assert!(choices("Planet").contains(&"Gravity".to_string()));
+    assert!(choices("StarBrightest10").contains(&"Constellation".to_string()));
+    assert!(!choices("StarBrightest10").contains(&"Gravity".to_string()));
+  }
+
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
   /// randomly sampled Wolfram Demonstration notebook (ideals of a matrix
   /// and their Gröbner bases). Its output is a `Column` in

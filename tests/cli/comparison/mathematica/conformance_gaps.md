@@ -10165,6 +10165,21 @@ from Wolfram's curated star data, and were not diffed against wolframscript:
   `"Navi"`, …) map to the stars that Demonstration-era code assumes.
   `"Navi"` resolves to ε Cassiopeiae, as the W of Cassiopeia needs.
 
+### `AstronomicalData` planets and moons come from JPL and NASA (unverified)
+
+`scripts/gen_solar_system_data.py` builds them from JPL's Solar System
+Dynamics tables, so the values were not diffed against wolframscript:
+
+- `"Classes"` lists only the classes there is data for. `"Exoplanet"`,
+  `"MinorPlanet"`, `"Comet"`, `"Galaxy"` and the other deep-sky classes are
+  missing, and so are properties without a public source.
+- `"Satellites"` holds every moon in JPL's current list, more than Wolfram's.
+- `"Image"` shows a different NASA picture than Wolfram's, at 120 pixels, and
+  is `Missing["NotAvailable"]` for most moons.
+- Lengths, masses, times and speeds are SI `Quantity` objects. A star's
+  constellation is read off its Bayer or Flamsteed designation, and the Sun's
+  is the one it stands in today.
+
 
 ## Import, export, units and system
 

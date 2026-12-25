@@ -18,6 +18,7 @@ keeps its own license:
 | `country_flag_descriptions.tsv.gz` | CIA World Factbook, public domain |
 | `isotope_data.tsv.gz` | AME2020 / NUBASE2020 via IAEA AMDC, CC BY 3.0 |
 | `star_data.tsv.gz` | Hipparcos (ESA) via NASA HEASARC and Yale Bright Star Catalogue, public domain; IAU-CSN star names, CC BY 4.0 |
+| `solar_system.tsv.gz` | JPL Solar System Dynamics, NASA NSSDC fact sheet and NASA image library, public domain |
 | `ne_110m_countries.bin` | Natural Earth, public domain |
 | `protein_data.tsv.gz` | UniProtKB and Gene Ontology (CC BY 4.0), HGNC (CC0) |
 | `leland/Leland.otf` | Leland music font, SIL OFL 1.1 (`leland/LICENSE.txt`) |

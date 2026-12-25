@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `AstronomicalData` knows the planets, dwarf planets and moons, with their
+    physical and orbital properties, satellites and pictures, lists its
+    `"Classes"` and `"Properties"`, and gives the constellation of stars.
+- A number format around an image (`NumberForm[image, {4, 2}]`) shows the
+    image, and a `Grid` column of formatted quantities is as wide as its text.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
