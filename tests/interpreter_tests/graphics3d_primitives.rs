@@ -4592,7 +4592,7 @@ mod smooth_shading {
     assert!(glassy > opaque * 3 / 2, "{opaque} vs {glassy}");
   }
 
-  // Of two faces in one plane, the one given later is drawn on top.
+  // Of two opaque faces in one plane, the one given later is drawn on top.
   #[test]
   fn coplanar_faces_draw_in_order() {
     let s = svg(
@@ -4767,6 +4767,33 @@ mod smooth_shading {
         !polys.last().unwrap().contains("fill-opacity"),
         "the opaque face must be drawn last: {s}"
       );
+    }
+  }
+
+  // Of two translucent faces in one plane, the one given earlier blends on
+  // top, whichever side they are seen from. Regression: a translucent solid
+  // holding a second translucent solid that shares some of its faces showed
+  // those faces too much in the inner solid's color.
+  #[test]
+  fn coplanar_translucent_faces_draw_the_earlier_on_top() {
+    let triangle = "Polygon[{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}}]";
+    let within = "Polygon[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}]";
+    let reversed = "Polygon[{{0, 2, 0}, {2, 0, 0}, {0, 0, 0}}]";
+    for view in ["{1, -2, 2}", "{1, -2, -2}"] {
+      for other in [triangle, within, reversed] {
+        for (first, second) in [(triangle, other), (other, triangle)] {
+          let s = svg(&format!(
+            "Graphics3D[{{{{Opacity[0.3], Red, {first}}}, \
+             {{Opacity[0.5], Blue, {second}}}}}, Boxed -> False, \
+             ViewPoint -> {view}, Lighting -> {{{{\"Ambient\", White}}}}]"
+          ));
+          assert_eq!(
+            fill_colors(&s),
+            [(0, 0, 255), (255, 0, 0)],
+            "{view} {first} {second}"
+          );
+        }
+      }
     }
   }
 

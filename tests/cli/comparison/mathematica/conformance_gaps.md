@@ -14165,7 +14165,7 @@ show only the shrunk copy's color and its edges. Even the frames' own edges
 are hidden; only a few hairline slivers of the outer surface show along
 silhouettes. That looks like depth-buffer precision under a far camera, with
 the earlier primitive winning the near-tie. But Woxi already draws exactly
-coplanar faces later-on-top, as in Wolfram. With that rule, a depth tie would
+coplanar opaque faces later-on-top, as in Wolfram. With that rule, a depth tie would
 put the outer surface on top, so the cause is unconfirmed. Not yet checked
 against wolframscript.
 

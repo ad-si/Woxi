@@ -2714,17 +2714,19 @@ fn depth_order_edges(
   let tolerance = near_coplanar_tolerance(verts);
   let order_pair = |i: usize, j: usize| {
     // Faces lying in one plane (two boxes sharing a face) have no depth
-    // order; the one given later is drawn on top, as in Wolfram. Wolfram
+    // order; of two opaque ones, the one given later is drawn on top, as in
+    // Wolfram. Two translucent ones blend the other way round there: the one
+    // given earlier lies on top, whichever side they are seen from. Wolfram
     // draws the opaque faces first and a translucent face only where it is
     // strictly nearer, so a translucent face lying on an opaque one (a
     // translucent pyramid glued to an opaque solid) stays beneath it
     // whatever the order they were given in.
     let i_behind = if coplanar(&verts[i], &verts[j], tolerance) {
       let (i_opaque, j_opaque) = (opacities[i] >= 1.0, opacities[j] >= 1.0);
-      if i_opaque == j_opaque {
-        Some(i < j)
-      } else {
-        Some(j_opaque)
+      match (i_opaque, j_opaque) {
+        (true, true) => Some(i < j),
+        (false, false) => Some(i > j),
+        _ => Some(j_opaque),
       }
     } else {
       side_of_plane_within(&verts[i], &verts[j], camera, tolerance)
