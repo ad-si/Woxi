@@ -38,6 +38,34 @@ mod list_threading {
   }
 
   #[test]
+  fn integer_list_arithmetic_overflowing_machine_integers() {
+    assert_eq!(
+      interpret("{2^126, 1} + {2^126, 2}").unwrap(),
+      "{170141183460469231731687303715884105728, 3}"
+    );
+    assert_eq!(
+      interpret("{2^100, 3} * {2^30, -5}").unwrap(),
+      "{1361129467683753853853498429727072845824, -15}"
+    );
+    assert_eq!(
+      interpret("{-2^126, 0} + {-2^126, 0}").unwrap(),
+      "{-170141183460469231731687303715884105728, 0}"
+    );
+  }
+
+  #[test]
+  fn nested_integer_list_arithmetic() {
+    assert_eq!(
+      interpret("{{1, 2}, {3, 4}} + {10, 20}").unwrap(),
+      "{{11, 12}, {23, 24}}"
+    );
+    assert_eq!(
+      interpret("{{1, 2}, {3, 4}} * {{2, 3}, {4, 5}}").unwrap(),
+      "{{2, 6}, {12, 20}}"
+    );
+  }
+
+  #[test]
   fn rational_list_plus_rational_list() {
     assert_eq!(interpret("{1/2} + {1/3}").unwrap(), "{5/6}");
   }
@@ -9737,6 +9765,34 @@ mod range {
     assert_eq!(
       interpret("Range[0, 2, 1/2]").unwrap(),
       "{0, 1/2, 1, 3/2, 2}"
+    );
+  }
+
+  #[test]
+  fn range_integer_steps_not_dividing_the_span() {
+    assert_eq!(interpret("Range[10, 1, -3]").unwrap(), "{10, 7, 4, 1}");
+    assert_eq!(interpret("Range[-7, 0, 2]").unwrap(), "{-7, -5, -3, -1}");
+    assert_eq!(interpret("Range[1, 10, 4]").unwrap(), "{1, 5, 9}");
+    assert_eq!(interpret("Range[-1, -10, -4]").unwrap(), "{-1, -5, -9}");
+  }
+
+  #[test]
+  fn range_integer_step_away_from_max_is_empty() {
+    assert_eq!(interpret("Range[0, -5]").unwrap(), "{}");
+    assert_eq!(interpret("Range[1, 10, -1]").unwrap(), "{}");
+    assert_eq!(interpret("Range[10, 1, 2]").unwrap(), "{}");
+  }
+
+  #[test]
+  fn range_integer_zero_step() {
+    assert_eq!(interpret("Range[2, 2, 0]").unwrap(), "{2}");
+  }
+
+  #[test]
+  fn range_integer_past_machine_bounds() {
+    assert_eq!(
+      interpret("Range[-9000000000000000000, 9000000000000000000]").unwrap(),
+      "Range[-9000000000000000000, 9000000000000000000]"
     );
   }
 

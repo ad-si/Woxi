@@ -963,6 +963,57 @@ fn quantity_range(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
   )))
 }
 
+/// `Range` over machine integers (each already known to fit an `i64`),
+/// with a nonzero step. `None` for any other arguments.
+fn integer_range(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
+  let mut ints = [0i128; 3];
+  for (slot, arg) in ints.iter_mut().zip(args) {
+    let Expr::Integer(n) = arg else {
+      return Ok(None);
+    };
+    *slot = *n;
+  }
+  let (min, max, step) = match args.len() {
+    1 => (1, ints[0], 1),
+    2 => (ints[0], ints[1], 1),
+    _ => (ints[0], ints[1], ints[2]),
+  };
+  if step == 0 {
+    return Ok(None);
+  }
+  // floor((max - min) / step) + 1 elements.
+  let span = max - min;
+  let mut quotient = span / step;
+  if span % step != 0 && ((span < 0) != (step < 0)) {
+    quotient -= 1;
+  }
+  let count = quotient + 1;
+  if count <= 0 {
+    return Ok(Some(Expr::List(Vec::new().into())));
+  }
+  // More elements than a machine integer counts is no range.
+  if count > i64::MAX as i128 {
+    return Ok(Some(range_bounds_failure(args)));
+  }
+  crate::evaluator::reserve_memory(
+    (count as u128).saturating_mul(std::mem::size_of::<Expr>() as u128),
+  )?;
+  if count > MAX_RANGE_LENGTH as i128 {
+    return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
+  }
+  let mut results = Vec::with_capacity(count as usize);
+  let mut value = min;
+  for k in 0..count {
+    results.push(Expr::Integer(value));
+    value += step;
+    // A long range can exceed a MemoryConstrained budget on its way.
+    if k % 4096 == 4095 {
+      crate::evaluator::check_limits()?;
+    }
+  }
+  Ok(Some(Expr::List(results.into())))
+}
+
 /// AST-based Range: generate a range of numbers.
 /// Range[n] -> {1, 2, ..., n}
 /// Range[min, max] -> {min, ..., max}
@@ -1003,6 +1054,12 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => false,
   }) {
     return Ok(range_bounds_failure(args));
+  }
+  // Machine-integer bounds and step (the common case, run in tight loops)
+  // need no rational arithmetic: the same count and elements come out of
+  // plain integer arithmetic.
+  if let Some(result) = integer_range(args)? {
+    return Ok(result);
   }
   let numeric: Option<Vec<f64>> = args.iter().map(try_eval_to_f64).collect();
   if let Some(v) = numeric {

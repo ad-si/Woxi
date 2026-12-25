@@ -524,6 +524,20 @@ pub fn thread_listable(
         }
       })
       .collect();
+    // Two machine-size integers add and multiply exactly as the general
+    // path would, so they skip a dispatch per element too.
+    if let (Some(op), [Expr::Integer(l), Expr::Integer(r)]) =
+      (machine_op, threaded_args.as_slice())
+      && let Some(value) = match op {
+        crate::syntax::BinaryOperator::Plus => l.checked_add(*r),
+        crate::syntax::BinaryOperator::Times => l.checked_mul(*r),
+        _ => None,
+      }
+      && value != i128::MIN
+    {
+      results.push(Expr::Integer(value));
+      continue;
+    }
     if let (Some(op), [l, r]) = (machine_op, threaded_args.as_slice())
       && let Some(value) =
         crate::functions::math_ast::fast_machine_complex_binop(op, l, r)
