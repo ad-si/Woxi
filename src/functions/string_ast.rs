@@ -6035,6 +6035,31 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   .collect();
   let args = &args[..];
 
+  // `HoldForm` prints as its bare content in OutputForm, so a held form
+  // wrapper (`ToString[HoldForm[TraditionalForm[Limit[f, x -> 1]]]]`) is
+  // typeset exactly like the unheld wrapper, with its content still
+  // unevaluated: the `Limit` stays a `lim` rather than its value.
+  let is_output_form = args.len() == 1
+    || matches!(&args[1], Expr::Identifier(f) if f == "OutputForm");
+  if is_output_form
+    && let Expr::FunctionCall { name, args: held } = &args[0]
+    && name == "HoldForm"
+    && held.len() == 1
+    && let Expr::FunctionCall {
+      name: form,
+      args: form_args,
+    } = &held[0]
+    && form_args.len() == 1
+    && matches!(
+      form.as_str(),
+      "TraditionalForm" | "StandardForm" | "TeXForm" | "MathMLForm"
+    )
+  {
+    let mut unheld = args.to_vec();
+    unheld[0] = held[0].clone();
+    return to_string_ast_inner(&unheld);
+  }
+
   // When the requested form is structural InputForm, display-directive
   // wrappers (TableForm, Column, BaseForm, NumberForm, AccountingForm,
   // DecimalForm, PaddedForm) are NOT rendered to their 2D text form — they
@@ -10607,6 +10632,15 @@ fn group_items_as_row(inner: &[char]) -> Vec<char> {
       let mut in_str = false;
       while j < inner.len() {
         match inner[j] {
+          // A nested group is one argument of the box, whatever brackets
+          // it holds: a `\(]\)` base is a typeset bracket, not the end of
+          // the box's own argument list.
+          BOX_OPEN if !in_str => {
+            if let Some(close) = matching_box_close(inner, j) {
+              j = close + 1;
+              continue;
+            }
+          }
           '"' => in_str = !in_str,
           '[' if !in_str => depth += 1,
           ']' if !in_str => {

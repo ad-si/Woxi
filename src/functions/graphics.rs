@@ -78791,6 +78791,17 @@ fn inline_box_label_runs(s: &str, italic: bool) -> Option<Vec<LabelRun>> {
         manipulate_label_runs(&source_products(&expr), italic)
       });
     match rendered {
+      // A script box on a typeset bracket (`SuperscriptBox[")", k]`, the
+      // `)ᵏ` closing `f(x)ᵏ`) has no expression form, since `)^k` is no
+      // source; its box tree still raises or lowers the script.
+      None
+        if let Ok(boxes) = crate::parse_to_expr(&seg.text)
+          && matches!(&boxes, Expr::FunctionCall { name, args }
+            if matches!(name.as_str(), "SuperscriptBox" | "SubscriptBox")
+              && args.len() == 2) =>
+      {
+        runs.extend(manipulate_label_runs(&boxes, italic));
+      }
       // A box with no expression form (a `TagBox`/`GridBox` layout of
       // formulas) is drawn as the display text it typesets to.
       None => runs.push(LabelRun {
