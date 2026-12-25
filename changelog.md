@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `FindMinimum` and `FindMaximum` of a function of one variable that only
+    takes numbers (`f[x_?NumericQ] := …`) settle after some dozens of
+    evaluations instead of thousands, and from two starting values no longer
+    stride over a minimum onto a plateau. (#4381)
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
