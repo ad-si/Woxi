@@ -3146,3 +3146,56 @@ mod decimal_range_tick_step {
     );
   }
 }
+
+/// A plot given the same option twice uses the first setting, and so does
+/// every later redraw of it from its stored data (in a layout, or merged by
+/// `Show`), not the setting given last.
+mod repeated_option_in_stored_plot {
+  use super::*;
+
+  /// The `width`/`height` of the first nested `<svg x=…>` cell of a layout.
+  fn first_cell_size(svg: &str) -> (f64, f64) {
+    let start = svg.find("<svg x=").unwrap();
+    svg_size(&svg[start..])
+  }
+
+  #[test]
+  fn layout_keeps_the_first_image_size_of_a_stored_plot() {
+    let svg = svg_of(
+      "p = Plot[Sin[x], {x, 0, Pi}, ImageSize -> 200, AspectRatio -> 3/4, \
+       ImageSize -> {400, 400}]; \
+       GraphicsColumn[{p, Graphics[Disk[]]}, Center, -10, \
+       ImageSize -> {400, 400}]",
+    );
+    let (w, h) = first_cell_size(&svg);
+    // Drawn 200 wide at its 3/4 aspect ratio, as the inline call is — not
+    // as the square 400 x 400 picture of the last `ImageSize`.
+    assert!((h / w - 0.72).abs() < 0.05, "cell is {w} x {h}");
+    let inline = svg_of(
+      "GraphicsColumn[{Plot[Sin[x], {x, 0, Pi}, ImageSize -> 200, \
+       AspectRatio -> 3/4, ImageSize -> {400, 400}], Graphics[Disk[]]}, \
+       Center, -10, ImageSize -> {400, 400}]",
+    );
+    let (wi, hi) = first_cell_size(&inline);
+    assert!((h / w - hi / wi).abs() < 0.02, "{w} x {h} vs {wi} x {hi}");
+  }
+
+  /// The aspect ratio (height / width) of the first cell of a column of
+  /// the stored picture `def` (assigned to `p`) and a disk.
+  fn stored_cell_aspect(def: &str) -> f64 {
+    let (w, h) = first_cell_size(&svg_of(&format!(
+      "p = {def}; GraphicsColumn[{{p, Graphics[Disk[]]}}, \
+       ImageSize -> {{400, 400}}]"
+    )));
+    h / w
+  }
+
+  #[test]
+  fn layout_keeps_the_first_image_size_of_a_stored_parametric_plot() {
+    let aspect = stored_cell_aspect(
+      "ParametricPlot[{t, Sin[t]}, {t, 0, 2 Pi}, ImageSize -> 150, \
+       AspectRatio -> 1/2, ImageSize -> {300, 300}]",
+    );
+    assert!((aspect - 0.5).abs() < 0.05, "aspect {aspect}");
+  }
+}
