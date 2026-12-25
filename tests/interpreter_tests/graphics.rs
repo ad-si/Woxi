@@ -96177,12 +96177,11 @@ mod line_spacing_of_multi_line_strings {
       &svg[svg[..end].rfind('<').unwrap()..end]
     };
     let (a, b, c) = (tag_of("a"), tag_of("b"), tag_of("c"));
-    match (number(b, "dy"), number(c, "dy")) {
-      (Some(first), Some(second)) => vec![first, second],
-      _ => {
-        let y = |tag| number(tag, "y").unwrap();
-        vec![y(b) - y(a), y(c) - y(b)]
-      }
+    if let (Some(first), Some(second)) = (number(b, "dy"), number(c, "dy")) {
+      vec![first, second]
+    } else {
+      let y = |tag| number(tag, "y").unwrap();
+      vec![y(b) - y(a), y(c) - y(b)]
     }
   }
 
