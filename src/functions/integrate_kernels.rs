@@ -1250,11 +1250,19 @@ fn quarter_period(f: &Expr, var: &str) -> Option<KernelIntegral> {
     }
   }
   if !exponents.iter().any(has_parameters) {
-    // Two fractional powers with an integer sum: `Gamma[a] Gamma[n - a]`.
     let rational = |e: &Expr| crate::functions::math_ast::expr_to_rational(e);
     let ((p, d), (q, e)) = (rational(&exponents[0])?, rational(&exponents[1])?);
-    if d < 2 || d != e || (p + q) % (2 * d) != 0 || p <= -d || q <= -d {
+    if d.max(e) < 2 || p <= -d || q <= -e {
       return None;
+    }
+    let lone = match (p, q) {
+      (_, 0) => Some((p, d)),
+      (0, _) => Some((q, e)),
+      _ => None,
+    };
+    if let Some((p, d)) = lone {
+      let value = evaluate(&times2(constant, lone_wave_power(p, d)));
+      return Some(KernelIntegral::Value(value, vec![]));
     }
   }
   let mut conditions = Conditions::new();
@@ -1328,6 +1336,54 @@ fn truncated_gamma(f: &Expr, var: &str, hi: &Expr) -> Option<KernelIntegral> {
   ))
 }
 
+/// The integral of `Sin[x]^(p/d)` over a quarter period, `p/d > -1` no
+/// integer. The half-integer powers step down to the lemniscate constants.
+fn lone_wave_power(p: i128, d: i128) -> Expr {
+  let half = |n: i128| pow2(Expr::Integer(n), make_rational(1, 2));
+  if d == 2 {
+    let start = if (p + 1).rem_euclid(4) == 0 { -1 } else { 1 };
+    let base = if start == -1 {
+      times2(half(2), call1("EllipticK", make_rational(1, 2)))
+    } else {
+      times2(
+        pow2(
+          div2(Expr::Integer(2), const_expr("Pi")),
+          make_rational(1, 2),
+        ),
+        pow2(call1("Gamma", make_rational(3, 4)), Expr::Integer(2)),
+      )
+    };
+    // `I[p] = (p - 1)/p I[p - 2]`
+    let mut factors: Vec<Expr> = (start + 4..=p)
+      .step_by(4)
+      .map(|p| make_rational(p - 2, p))
+      .collect();
+    factors.push(base);
+    return times(factors);
+  }
+  div2(
+    times(vec![
+      make_rational(d, p + d),
+      pow2(const_expr("Pi"), make_rational(1, 2)),
+      call1("Gamma", make_rational(p + 3 * d, 2 * d)),
+    ]),
+    call1("Gamma", make_rational(p + 2 * d, 2 * d)),
+  )
+}
+
+/// Whether `f` has a sine or cosine under a fractional power.
+pub fn has_fractional_wave(f: &Expr, var: &str) -> bool {
+  collect_multiplicative_factors(f).iter().any(|factor| {
+    as_power(factor).is_some_and(|(base, exponent)| {
+      matches!(base, Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Sin" | "Cos")
+          && matches!(&args[..], [Expr::Identifier(v)] if v == var))
+        && crate::functions::math_ast::expr_to_rational(&exponent)
+          .is_some_and(|(_, d)| d > 1)
+    })
+  })
+}
+
 /// The integral of `f` over `(lo, hi)` by a gamma or beta function formula,
 /// `None` for an integrand or range of another kind.
 pub fn kernel_integral(
@@ -1353,6 +1409,21 @@ pub fn kernel_integral(
       }
       if expr_to_string(hi) == "Pi/2" {
         return quarter_period(f, var);
+      }
+      // The sine is even about the quarter period.
+      if expr_to_string(hi) == "Pi"
+        && has_fractional_wave(f, var)
+        && !crate::functions::dsolve_tools::mentions_head(f, "Cos")
+      {
+        return match quarter_period(f, var)? {
+          KernelIntegral::Value(value, conditions) => {
+            Some(KernelIntegral::Value(
+              evaluate(&times2(Expr::Integer(2), value)),
+              conditions,
+            ))
+          }
+          KernelIntegral::Divergent => Some(KernelIntegral::Divergent),
+        };
       }
     }
     beta_integral(f, var, hi)

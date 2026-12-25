@@ -15979,6 +15979,38 @@ Unevaluated in Woxi:
 
 `Infinity/s - Infinity/s` is 0 in Woxi, in wolframscript it stays.
 
+## Antiderivatives of special functions and roots
+
+The derivatives agree; wolframscript writes these in another form:
+
+- `Integrate[1/(1 + E^x), x]` and the like by `ArcTanh[1 + 2*E^x]`,
+  `Integrate[1/(a + b E^x), x]` by `Log[E^x]`.
+- `Integrate[1/(1 + x^2)^2, x]` over the common denominator,
+  `Integrate[1/(x^n + 1), x]` for `n` of 5, 6 and 8 without `RootSum`,
+  `Integrate[x^2/(x^6 + 1), x]` as `ArcTan[x^3]/3`.
+- `Integrate[x Sqrt[a x + b], x]`, `Integrate[x/(a x + b), x]` and
+  `Integrate[x^n Log[x], x]` over a common denominator.
+- `Integrate[Sqrt[Tan[x]], x]` and `Integrate[Tan[x]^(1/3), x]` by powers of
+  `-1`, `Integrate[1/(1 + Tan[x]), x]` by complex logarithms.
+- `Integrate[(1 + x^2)^(-4/3), x]` and `Integrate[x^4/Sqrt[1 - x^4], x]` with
+  the power reduced first.
+
+Unevaluated in Woxi:
+
+- `Integrate[Sqrt[(1 - x)/(1 + x)], x]` and other roots of linear fractions,
+  `ArcSec[x]`, `x^2/(1 + x^2) ArcTan[x]`, `x^n Log[x]^2`, `Sqrt[Cot[x]]`,
+  `Sqrt[Sinh[x]]`, `Sqrt[Cosh[x]]`, `(1 + Cos[x])^(3/2)`,
+  `Sqrt[1 - k^2 x^2]/Sqrt[1 - x^2]`, `1/(1 + E^(a x))`, `1/(1 + 2^x)`,
+  `x/(1 + E^x)^2`, `Log[1 + x]/(1 + x^2)`, `Log[1 + x]/(2 + x)`.
+- Over a range: `Log[Sin[x]]` over `{x, 0, 1}`, `x Cot[x]` and `x Csc[x]` over
+  a quarter period, `ArcTan[x]^2` over `{x, 0, 1}`, `Erfc[x]^2` over the half
+  line.
+
+`Integrate[Sin[x]^(4/3), {x, 0, Pi/2}]` has other arguments of `Gamma` in
+wolframscript, `Integrate[x^2 E^(-x^2), {x, 0, 1}]` has `Erfc[1]` for `Erf[1]`.
+
+`Series[BarnesG[x], {x, 0, 3}]` has an unevaluated third derivative in Woxi.
+
 ## Definite integrals
 
 Without assumptions on the parameters wolframscript gives a `Piecewise` or
