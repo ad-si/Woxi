@@ -207,34 +207,6 @@ impl AxisTicks {
   }
 }
 
-/// A rough width for a tick label's markup: its visible characters at
-/// ~0.6 em each.
-fn label_width(markup: &str) -> f64 {
-  // A typeset picture (a stacked fraction) is as wide as it was laid out.
-  if let Some((w, _)) =
-    crate::functions::graphics::axes_label_picture_size(markup)
-  {
-    return w * AXIS_TICK_FONT / crate::functions::plot_padding::TICK_FONT;
-  }
-  let mut visible = 0usize;
-  let mut in_tag = false;
-  let mut in_entity = false;
-  for c in markup.chars() {
-    match c {
-      '<' => in_tag = true,
-      '>' => in_tag = false,
-      '&' if !in_tag => {
-        in_entity = true;
-        visible += 1;
-      }
-      ';' if in_entity => in_entity = false,
-      _ if in_tag || in_entity => {}
-      _ => visible += 1,
-    }
-  }
-  visible as f64 * AXIS_TICK_FONT * 0.6
-}
-
 /// Everything [`origin_axes_svg`] draws from.
 pub(crate) struct OriginAxes<'a> {
   /// The plotting rectangle `(x0, y0, w, h)` in render units.
@@ -435,7 +407,12 @@ pub(crate) fn origin_axes_svg(a: &OriginAxes) -> String {
         // The label would straddle the vertical axis below the crossing.
         if a.show.1
           && crossing_label_blocked((y0 + h - axis_y) / sf)
-          && (x - axis_x).abs() < (label_width(label) / 2.0 + 2.0) * sf
+          && (x - axis_x).abs()
+            < (crate::functions::plot_padding::tick_label_width(
+              label, tick_font,
+            ) / 2.0
+              + 2.0)
+              * sf
         {
           continue;
         }
