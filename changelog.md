@@ -302,6 +302,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- In Woxi Studio, a `Locator` control whose `Appearance` is a glyph or other
+    text (`Style["●", Gray]`) can be dragged on the picture like the default
+    marker, and a `Text` inside an `EventHandler` can be clicked.
 
 # 2026-12-07 - 0.5.0
 

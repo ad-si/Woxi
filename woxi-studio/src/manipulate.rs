@@ -1127,6 +1127,23 @@ fn hit_shapes_of(node: &resvg::usvg::Node, out: &mut Vec<HitShape>) {
   }
 }
 
+/// The parsed tree of a rendered picture, laid out with the embedded fonts.
+/// Without fonts `usvg` drops every `<text>`, so a region drawn as text (a
+/// `Locator`'s glyph, a clickable or tooltipped `Text`) would have no area.
+fn picture_tree(svg: &str) -> Option<resvg::usvg::Tree> {
+  use resvg::usvg;
+  use std::sync::{Arc, OnceLock};
+  static FONTDB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+  let fontdb = FONTDB.get_or_init(|| {
+    let mut db = usvg::fontdb::Database::new();
+    woxi::functions::image_ast::load_embedded_fonts(&mut db);
+    Arc::new(db)
+  });
+  let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
+  let svg = woxi::functions::image_ast::prepare_svg_text(svg, fontdb);
+  usvg::Tree::from_str(&svg, &opts).ok()
+}
+
 /// Find every pressable `Button` cell the renderer marked in `svg` (see
 /// `woxi::functions::graphics::BUTTON_HIT_ID_PREFIX`). The marker's absolute
 /// position is read from the parsed tree, so it is right however deeply the
@@ -1139,7 +1156,7 @@ pub fn button_regions_of(svg: &str) -> Vec<ButtonRegion> {
   if !svg.contains(BUTTON_HIT_ID_PREFIX) {
     return Vec::new();
   }
-  let Ok(tree) = usvg::Tree::from_str(svg, &usvg::Options::default()) else {
+  let Some(tree) = picture_tree(svg) else {
     return Vec::new();
   };
   fn walk(group: &usvg::Group, out: &mut Vec<ButtonRegion>) {
@@ -1254,7 +1271,7 @@ pub fn locator_handle_regions_of(svg: &str) -> Vec<HandleRegion> {
   if !svg.contains(LOCATOR_HANDLE_ID_PREFIX) {
     return Vec::new();
   }
-  let Ok(tree) = usvg::Tree::from_str(svg, &usvg::Options::default()) else {
+  let Some(tree) = picture_tree(svg) else {
     return Vec::new();
   };
   fn walk(group: &usvg::Group, out: &mut Vec<HandleRegion>) {
@@ -1302,22 +1319,13 @@ pub struct TooltipRegion {
 /// innermost label is the one on top.
 pub fn tooltip_regions_of(svg: &str) -> Vec<TooltipRegion> {
   use resvg::usvg;
-  use std::sync::{Arc, OnceLock};
   use woxi::functions::graphics::{
     TOOLTIP_HIT_ID_PREFIX, tooltip_text_from_hit_id,
   };
   if !svg.contains(TOOLTIP_HIT_ID_PREFIX) {
     return Vec::new();
   }
-  static FONTDB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-  let fontdb = FONTDB.get_or_init(|| {
-    let mut db = usvg::fontdb::Database::new();
-    woxi::functions::image_ast::load_embedded_fonts(&mut db);
-    Arc::new(db)
-  });
-  let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
-  let svg = woxi::functions::image_ast::prepare_svg_text(svg, fontdb);
-  let Ok(tree) = usvg::Tree::from_str(&svg, &opts) else {
+  let Some(tree) = picture_tree(svg) else {
     return Vec::new();
   };
   fn walk(group: &usvg::Group, out: &mut Vec<TooltipRegion>) {
@@ -13847,6 +13855,78 @@ mod tests {
       );
       assert!(got.contains(expected.2), "{name} pinned: {got}");
     }
+  }
+
+  /// A `Locator` control whose `Appearance` is text (a styled glyph, a
+  /// plain string) is dragged on the picture like the default crosshair:
+  /// the glyph itself is the handle.
+  #[test]
+  fn locator_control_with_a_glyph_appearance_drags_on_the_picture() {
+    for appearance in [
+      r#"Style["\[FilledCircle]", Medium, Gray]"#,
+      r#"Style["\[CircleTimes]", Blue, Bold, 16]"#,
+      r#""\[CirclePlus]""#,
+      r#""Q""#,
+    ] {
+      let code = format!(
+        "Manipulate[
+          Row[{{Graphics[Arrow[{{{{0, 0}}, p}}], PlotRange -> 5,
+              ImageSize -> {{200, 200}}],
+            Plot[Norm[p] Sin[t], {{t, 0, 3}}, ImageSize -> {{200, 200}}]}}],
+          {{{{p, {{2, 1}}}}, {{-5, -5}}, {{5, 5}}, Locator,
+            Appearance -> {appearance}}}]"
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("should parse");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("should build a widget");
+      assert_eq!(state.error, None, "{appearance}");
+      let [handle] = &state.handle_regions[..] else {
+        panic!("one handle for {appearance}: {:?}", state.handle_regions);
+      };
+      let handle = handle.clone();
+      // The glyph sits on the point it marks.
+      let (px, py) = handle.pixel_at(2.0, 1.0).unwrap();
+      state.mouse_moved(px, py);
+      assert!(state.handle_press(), "{appearance}: the press grabs it");
+      let (px, py) = handle.pixel_at(-3.0, 4.0).unwrap();
+      state.mouse_moved(px, py);
+      state.mouse_up();
+      assert_eq!(state.error, None, "{appearance}");
+      let got = state.controls[0].current_code();
+      let coords: Vec<f64> = got
+        .trim_matches(|c| c == '{' || c == '}')
+        .split(", ")
+        .map(|v| v.parse().unwrap())
+        .collect();
+      assert!(
+        (coords[0] + 3.0).abs() < 1e-3 && (coords[1] - 4.0).abs() < 1e-3,
+        "{appearance} after the drag: {got}"
+      );
+    }
+  }
+
+  /// A `Text` wrapped in an `EventHandler` is clickable over its glyphs.
+  #[test]
+  fn event_handler_text_is_pressable() {
+    let code = r#"Manipulate[
+      Graphics[EventHandler[Text[Style["next", 20], {0, 0}],
+        "MouseClicked" :> (n = n + 1)], PlotRange -> 1, ImageSize -> 200],
+      {{n, 1}, 0, 5, 1}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert_eq!(state.error, None);
+    let [region] = &state.button_regions[..] else {
+      panic!("one clickable text: {:?}", state.button_regions);
+    };
+    let (px, py) = (
+      region.x + region.width / 2.0,
+      region.y + region.height / 2.0,
+    );
+    state.mouse_moved(px, py);
+    assert!(state.press_picture_button(), "the click lands on the text");
+    assert_eq!(state.controls[0].current_code(), "2");
   }
 
   #[test]
