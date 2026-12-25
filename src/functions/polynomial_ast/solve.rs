@@ -31,6 +31,28 @@ fn split_monomial_sqrt(arg: &Expr) -> Option<Expr> {
 /// powers of the symbols come out (`(a^3 b)^(1/3) → a b^(1/3)`). Only a
 /// square root turns a negative coefficient into `I`; for a higher root
 /// that is `None`.
+/// Whether `e` is a product led by a negative number, like `-a` or
+/// `-2 a b^2` (no sum, no number on its own).
+fn is_negated_monomial(e: &Expr) -> bool {
+  let negative = |c: &Expr| match c {
+    Expr::Integer(k) => *k < 0,
+    Expr::FunctionCall { name, args } if name == "Rational" => {
+      matches!(args.first(), Some(Expr::Integer(k)) if *k < 0)
+    }
+    _ => false,
+  };
+  match e {
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.first().is_some_and(negative)
+    }
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => !matches!(operand.as_ref(), Expr::Integer(_) | Expr::Real(_)),
+    _ => false,
+  }
+}
+
 fn split_monomial_root(arg: &Expr, n: i128) -> Option<Expr> {
   fn factors(e: &Expr, out: &mut Vec<Expr>) {
     match e {
@@ -2590,7 +2612,14 @@ fn roots_in_own_order(poly: &Expr, var: &str) -> Option<Vec<Expr>> {
   // x^n == c
   if n >= 2 && !zero(&coeffs[0]) && coeffs[1..n].iter().all(zero) {
     let value = eval(div2(neg1(coeffs[0].clone()), coeffs[n].clone()))?;
-    let principal = eval(pow(value.clone(), reciprocal(n)))?;
+    // For an odd degree a negated monomial keeps its sign outside the
+    // radical: the roots of x^3 + a are led by -a^(1/3), not (-a)^(1/3).
+    let principal = if n % 2 == 1 && is_negated_monomial(&value) {
+      let magnitude = eval(neg1(value.clone()))?;
+      eval(neg1(pow(magnitude, reciprocal(n))))?
+    } else {
+      eval(pow(value.clone(), reciprocal(n)))?
+    };
     let root = |k: usize| {
       let turn = pow(
         minus_one(),
@@ -10721,10 +10750,12 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
           // basis wolframscript reports the remaining roots against:
           // Solve[x^3 == -2, x] gives -2^(1/3), not (-2)^(1/3), as its
           // second solution.
-          let negative_val = matches!(
-            try_eval_to_f64(&val),
-            Some(v) if v < 0.0
-          );
+          // A symbolic monomial led by a negative number counts as negative
+          // too: Solve[x^3 + a == 0, x] reports -a^(1/3), not (-a)^(1/3).
+          let negative_val = match try_eval_to_f64(&val) {
+            Some(v) => v < 0.0,
+            None => n % 2 == 1 && is_negated_monomial(&val),
+          };
           let root_of = |value: &Expr| -> Expr {
             let raw = pow(
               value.clone(),

@@ -7951,6 +7951,40 @@ Sign[Round[s[[All, 2]], 0.001]]}}"
     );
   }
 
+  /// For an odd degree a negated parameter keeps its sign outside the
+  /// radical: the real root of `y^3 + a == 0` is `-a^(1/3)`, not
+  /// `(-a)^(1/3)`.
+  #[test]
+  fn solve_odd_pure_power_of_negated_parameter() {
+    assert_eq!(
+      interpret("Solve[y^3 + a == 0, y]").unwrap(),
+      "{{y -> -a^(1/3)}, {y -> (-1)^(1/3)*a^(1/3)}, {y -> -((-1)^(2/3)*a^(1/3))}}"
+    );
+    assert_eq!(
+      interpret("Solve[y^3 == -a, y]").unwrap(),
+      "{{y -> -a^(1/3)}, {y -> (-1)^(1/3)*a^(1/3)}, {y -> -((-1)^(2/3)*a^(1/3))}}"
+    );
+    assert_eq!(
+      interpret("Solve[y^5 + a == 0, y]").unwrap(),
+      "{{y -> -a^(1/5)}, {y -> (-1)^(1/5)*a^(1/5)}, \
+       {y -> -((-1)^(2/5)*a^(1/5))}, {y -> (-1)^(3/5)*a^(1/5)}, \
+       {y -> -((-1)^(4/5)*a^(1/5))}}"
+    );
+    assert_eq!(
+      interpret("Solve[y^3 + a b == 0, y]").unwrap(),
+      "{{y -> -(a*b)^(1/3)}, {y -> (-1)^(1/3)*(a*b)^(1/3)}, {y -> -((-1)^(2/3)*(a*b)^(1/3))}}"
+    );
+    // An even degree keeps the radical of the negated value.
+    assert_eq!(
+      interpret("Solve[y^4 + a == 0, y]").unwrap(),
+      "{{y -> -(-a)^(1/4)}, {y -> -I*(-a)^(1/4)}, {y -> I*(-a)^(1/4)}, {y -> (-a)^(1/4)}}"
+    );
+    assert_eq!(
+      interpret("Roots[y^3 + a == 0, y]").unwrap(),
+      "y == -((-1)^(2/3)*a^(1/3)) || y == (-1)^(1/3)*a^(1/3) || y == -a^(1/3)"
+    );
+  }
+
   #[test]
   fn solve_pure_quintic_symbolic() {
     assert_eq!(

@@ -12705,6 +12705,19 @@ mod tests {
     assert!(dump.contains("label: \"ⅆ²/ⅆx²\""), "{dump}");
   }
 
+  /// A derivative caption whose letters are joined by an invisible space
+  /// (`\(d\[InvisibleSpace]y\)`) reads `dy/dt`: the invisible space
+  /// takes no room and is no multiplication.
+  #[test]
+  fn control_label_drops_invisible_space_in_fraction() {
+    let code = r#"Manipulate[s, {{s, 1, "\!\(\*FractionBox[\(d\[InvisibleSpace]y\), \(\[InvisibleSpace]\(d\[InvisibleSpace]t\)\)]\) ="}, {1, 2}, PopupMenu}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state = ManipulateState::from_expr(&expr).expect("widget should build");
+    let dump = format!("{:?}", state.controls);
+    assert!(!dump.contains('*'), "{dump}");
+    assert!(dump.contains("label: \"dy/dt =\""), "{dump}");
+  }
+
   /// A unit caption typeset as a fraction of powers
   /// (`\!\(\*FractionBox[SuperscriptBox[\(m\), \(3\)], \(s\)]\)`) reads
   /// `m³/s`: the `SuperscriptBox` is a superscript, not an OutputForm

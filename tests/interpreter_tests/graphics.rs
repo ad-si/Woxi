@@ -92495,6 +92495,22 @@ mod ranges_and_ticks {
     }
   }
 
+  /// A value that is real but reached through complex intermediates keeps
+  /// only rounding noise as its imaginary part (`-(-1)^(2/3) x^(1/3)` at a
+  /// negative `x`, a real cube root): the curve is drawn there, while its
+  /// genuinely complex part (positive `x`) stays out of the plot.
+  #[test]
+  fn plot_draws_values_with_rounding_noise_imaginary_part() {
+    assert_eq!(
+      interpret(
+        "ToString[PlotRange[Plot[-(-1)^(2/3) x^(1/3), {x, -2, 2}, \
+         PlotRange -> Automatic]][[1]], InputForm]"
+      )
+      .unwrap(),
+      "{-1.999999918367347, 0.}"
+    );
+  }
+
   #[test]
   fn automatic_x_range_trims_to_the_curve() {
     assert_eq!(

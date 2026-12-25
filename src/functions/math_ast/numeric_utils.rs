@@ -1897,18 +1897,20 @@ pub fn big_complex_to_expr(c: &BigComplex) -> Expr {
 }
 
 /// Like [`try_eval_to_f64`], but also accepts a machine `Complex[re, im]`
-/// whose imaginary part is exactly zero as the real number `re`. Scoped to
-/// samplers — a plot's per-point evaluator, say — where an expression that
-/// is mathematically real (e.g. a `SphericalHarmonicY` combination whose
-/// imaginary parts cancel) can still evaluate through complex
-/// intermediates and come out in that shape. `try_eval_to_f64` itself stays
+/// whose imaginary part is zero, or only rounding noise next to its real
+/// part, as the real number `re`. Scoped to samplers — a plot's per-point
+/// evaluator, say — where an expression that is mathematically real (e.g. a
+/// `SphericalHarmonicY` combination whose imaginary parts cancel, or the
+/// real cube root `-(-1)^(2/3) x^(1/3)` at a negative `x`) can still
+/// evaluate through complex intermediates and come out in that shape, as
+/// wolframscript's `Plot` also draws it. `try_eval_to_f64` itself stays
 /// strict: many callers rely on it rejecting a genuine `Complex[…]`.
 pub fn try_eval_to_f64_lenient(expr: &Expr) -> Option<f64> {
   if let Some(v) = try_eval_to_f64(expr) {
     return Some(v);
   }
   let (re, im) = try_extract_complex_float(expr)?;
-  (im == 0.0).then_some(re)
+  (im.abs() <= 1e-10 * re.abs().max(1.0)).then_some(re)
 }
 
 /// True when `e` is a machine complex number `re + im*I` with an inexact
