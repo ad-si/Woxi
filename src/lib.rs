@@ -6181,7 +6181,7 @@ fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
     // text of a layout inside (`Text[Row[{"Depth = ", x, " m"}]]`) is
     // proportional too.
     let in_face = functions::graphics::with_text_display_grids(|| {
-      render_inline_display_wrapper(&functions::graphics::in_text_face(
+      render_inline_display_wrapper(&functions::graphics::text_display_face(
         &args[0],
       ))
     });
@@ -7147,13 +7147,13 @@ fn render_styled_layout_if_needed(expr: syntax::Expr) -> syntax::Expr {
   }
   // `Style[Text[Row[…]], 16]`: the `Text` adds the proportional text face
   // to the directives, nearest the layout.
-  if let Some((layout, family)) =
+  if let Some((layout, directives)) =
     functions::graphics::text_layout_face(&args[0])
     && !matches!(layout, syntax::Expr::String(_))
   {
     let mut styled = vec![layout.clone()];
     styled.extend(args[1..].iter().cloned());
-    styled.push(family);
+    styled.extend(directives);
     return render_styled_layout_if_needed(syntax::Expr::FunctionCall {
       name: name.clone(),
       args: styled.into(),

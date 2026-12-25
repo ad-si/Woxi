@@ -25740,6 +25740,25 @@ pub(crate) fn in_text_face(content: &Expr) -> Expr {
   }
 }
 
+/// `content` set the way `Text[content]` displays it outside a `Graphics`:
+/// in the proportional text face ([`in_text_face`]), a `Row` broken into
+/// lines also carrying the paragraph alignment a `Text` gives it (see
+/// [`text_display_directives`]).
+pub(crate) fn text_display_face(content: &Expr) -> Expr {
+  let styled = in_text_face(content);
+  let extra = text_display_directives(content).split_off(1);
+  match &styled {
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !extra.is_empty() =>
+    {
+      let mut new_args = args.to_vec();
+      new_args.extend(extra);
+      call("Style", new_args)
+    }
+    _ => styled,
+  }
+}
+
 /// `expr` with every `TraditionalForm[Text[content]]` in it wrapped in
 /// `Style[…, SingleLetterItalics -> False]`. A `Text` inside a
 /// `TraditionalForm` sets its content as text: still laid out by the form
@@ -54033,10 +54052,12 @@ pub fn unwrap_display_wrappers_with(expr: &Expr, peel_tabview: bool) -> Expr {
   while let Expr::FunctionCall { name, args } = &current {
     // `Text[Row[…]]` sets the layout in the proportional text face: it
     // comes off as the `Style` that face is, for the layout renderers.
-    if let Some((layout, family)) = text_layout_face(&current)
+    if let Some((layout, directives)) = text_layout_face(&current)
       && !matches!(layout, Expr::String(_))
     {
-      current = call("Style", vec![layout.clone(), family]);
+      let mut styled = vec![layout.clone()];
+      styled.extend(directives);
+      current = call("Style", styled);
       break;
     }
     // `Text[Pane[Column[…], size]]`: the face of a `Text` peeled further
@@ -54504,7 +54525,7 @@ fn resolve_display_item_face(expr: &Expr) -> (Expr, bool) {
       || matches!(&args[0], Expr::FunctionCall { name, args }
         if name == "Style" && args.first().is_some_and(is_row)))
   {
-    let in_face = in_text_face(&resolved);
+    let in_face = text_display_face(&resolved);
     // A row or a formula keeps the level its `Text` starts at; the items
     // of a `Column` are raised again by the grid that lays them out.
     let core = match &args[0] {
@@ -54844,9 +54865,9 @@ fn resolve_display_item_content(expr: &Expr) -> (Expr, bool) {
 
 /// A one-argument `Text[…]` around a string or a `Row`/`Column`/`Grid`
 /// sets its text in the proportional text face. Returns what it wraps and
-/// the `FontFamily` directive that face is, for the caller to apply (or
-/// push into a layout's items).
-pub(crate) fn text_layout_face(expr: &Expr) -> Option<(&Expr, Expr)> {
+/// the directives that face is (see [`text_display_directives`]), for the
+/// caller to apply (or push into a layout's items).
+pub(crate) fn text_layout_face(expr: &Expr) -> Option<(&Expr, Vec<Expr>)> {
   let Expr::FunctionCall { name, args } = expr else {
     return None;
   };
@@ -54867,7 +54888,66 @@ pub(crate) fn text_layout_face(expr: &Expr) -> Option<(&Expr, Expr)> {
   if !laid_out {
     return None;
   }
-  Some((&args[0], text_face_family()))
+  Some((&args[0], text_display_directives(&args[0])))
+}
+
+/// The directives a `Text[…]` display sets its `content` with: the
+/// proportional text face and, for a `Row` broken into lines by a `"\n"`,
+/// `TextAlignment -> Left`. A `Text` is an inline cell of its own, whose
+/// lines are a paragraph set flush left, the block as a whole placed by
+/// the layout around it (a `Grid`, say) — except in a `Column`, whose
+/// alignment places the lines of its items.
+pub(crate) fn text_display_directives(content: &Expr) -> Vec<Expr> {
+  let mut directives = vec![text_face_family()];
+  // The items of a `Column` follow its alignment instead, which sets the
+  // text alignment of its items too.
+  if row_breaks_lines(content)
+    && !has_text_alignment(content)
+    && COLUMN_TEXT_ALIGNMENT.with(std::cell::Cell::get).is_none()
+  {
+    directives.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("TextAlignment".to_string())),
+      replacement: Box::new(Expr::Identifier("Left".to_string())),
+    });
+  }
+  directives
+}
+
+/// Whether `e` (under any `Style` wrappers) is a `Row` that a string item
+/// carrying a `"\n"` breaks into several lines.
+fn row_breaks_lines(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name) && !args.is_empty() =>
+    {
+      row_breaks_lines(&args[0])
+    }
+    Expr::FunctionCall { name, args } if name == "Row" && args.len() == 1 => {
+      matches!(&args[0], Expr::List(items) if items.iter().any(|i| {
+        times_flow_factors(i)
+          .unwrap_or_else(|| vec![i.clone()])
+          .iter()
+          .any(|f| newline_text(f).is_some())
+      }))
+    }
+    _ => false,
+  }
+}
+
+/// Whether a `Style` wrapper around `e` (or `e` itself) gives a
+/// `TextAlignment` of its own.
+fn has_text_alignment(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name) && !args.is_empty() =>
+    {
+      args[1..]
+        .iter()
+        .any(|o| option_kv(o).is_some_and(|(k, _)| k == "TextAlignment"))
+        || has_text_alignment(&args[0])
+    }
+    _ => false,
+  }
 }
 
 /// Distribute a `Style[…]`'s directives over the items of the layout it
@@ -54912,9 +54992,17 @@ pub(crate) fn style_pushed_into_layout(
   // `Style[Text[Row[…]], 16]`: the `Text` sets its layout in the
   // proportional text face, nearer the items than the outer directives.
   if let Some(face) = text_layout_face(inner) {
-    let (layout, family) = face;
+    let (layout, face_directives) = face;
     let mut all: Vec<Expr> = directives.to_vec();
-    all.push(family);
+    // A `TextAlignment` among the outer directives still places the lines.
+    let is_alignment =
+      |d: &Expr| option_kv(d).is_some_and(|(k, _)| k == "TextAlignment");
+    let outer_alignment = directives.iter().any(is_alignment);
+    all.extend(
+      face_directives
+        .into_iter()
+        .filter(|d| !(outer_alignment && is_alignment(d))),
+    );
     return style_pushed_into_layout(layout, &all);
   }
   let Expr::FunctionCall { name, args } = inner else {
@@ -56073,12 +56161,12 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
       }
       // `Text[Row[…]]` sets the layout's items in the text face.
       "Text"
-        if text_layout_face(expr).is_some_and(|(layout, family)| {
-          style_pushed_into_layout(layout, &[family]).is_some()
+        if text_layout_face(expr).is_some_and(|(layout, directives)| {
+          style_pushed_into_layout(layout, &directives).is_some()
         }) =>
       {
-        let (layout, family) = text_layout_face(expr)?;
-        let styled = style_pushed_into_layout(layout, &[family])?;
+        let (layout, directives) = text_layout_face(expr)?;
+        let styled = style_pushed_into_layout(layout, &directives)?;
         return nested_layout_svg(&styled);
       }
       // An `Underscript`/`Overscript` over or under a picture or layout
