@@ -42786,7 +42786,7 @@ pub(crate) fn label_has_large_operator_script(expr: &Expr) -> bool {
 /// typeset through the box layout at the style's size, so the typeset
 /// sub-expression is drawn instead of its escape source. `None` for any
 /// other cell.
-fn traditional_inline_box_cell_svg(cell: &Expr) -> Option<String> {
+pub(crate) fn traditional_inline_box_cell_svg(cell: &Expr) -> Option<String> {
   let mut content = cell;
   let mut size = 14.0;
   // The outermost of the innermost run of style wrappers: a stacked
@@ -45048,6 +45048,29 @@ fn proportional_family_cell_width(
   )
 }
 
+/// The tags of label markup, each without its closing `>`.
+fn markup_tags(markup: &str) -> impl Iterator<Item = &str> {
+  markup.match_indices('<').map(move |(i, _)| {
+    &markup[i..markup[i..].find('>').map_or(markup.len(), |e| i + e)]
+  })
+}
+
+/// Whether `markup` is marked up only by spans that color, slant, shift or
+/// resize the glyphs relative to the text: a span that re-weights its glyphs,
+/// changes their face or sets an absolute size is not measured by the plain
+/// text widths.
+fn only_inline_spans(markup: &str) -> bool {
+  markup_tags(markup).all(|tag| {
+    (tag.starts_with("<tspan") || tag.starts_with("</tspan"))
+      && !tag.contains("font-weight")
+      && !tag.contains("font-family")
+      && tag.find("font-size=\"").is_none_or(|at| {
+        let value = &tag[at + "font-size=\"".len()..];
+        value[..value.find('"').unwrap_or(value.len())].ends_with('%')
+      })
+  })
+}
+
 /// The one-line runs of plain text (each run's markup and whether it is
 /// bold) a grid cell of a `Text[…]` display sets: a string, a symbol or a
 /// number, possibly under `Style`/`NumberForm`, a `Subscript` or
@@ -45066,8 +45089,11 @@ fn text_cell_runs(
     | Expr::Identifier(_)
     | Expr::Integer(_)
     | Expr::Real(_) => {
+      // A string may draw some of its glyphs slanted (a Greek letter) or as
+      // scripts (`"\!\(\*SubscriptBox[\(σ\), \(1\)]\)"`): still one line of
+      // text, its scripts measured at their reduced size.
       let markup = expr_to_svg_markup(cell);
-      if markup.contains('<') || markup.contains('\n') {
+      if !only_inline_spans(&markup) || markup.contains('\n') {
         return None;
       }
       runs.push((markup, bold));
@@ -45212,27 +45238,7 @@ fn text_display_layout_cell_width(
       _ => None,
     }
   }
-  /// The tags of label markup, each without its closing `>`.
-  fn tags(markup: &str) -> impl Iterator<Item = &str> {
-    markup.match_indices('<').map(move |(i, _)| {
-      &markup[i..markup[i..].find('>').map_or(markup.len(), |e| i + e)]
-    })
-  }
-  // Only spans that color, slant or resize the glyphs relative to the text
-  // may mark it up: a span that re-weights its glyphs, changes their face
-  // or sets an absolute size is not measured by the plain text widths.
-  fn only_inline_spans(markup: &str) -> bool {
-    tags(markup).all(|tag| {
-      (tag.starts_with("<tspan") || tag.starts_with("</tspan"))
-        && !tag.contains("font-weight")
-        && !tag.contains("font-family")
-        && tag.find("font-size=\"").is_none_or(|at| {
-          let value = &tag[at + "font-size=\"".len()..];
-          value[..value.find('"').unwrap_or(value.len())].ends_with('%')
-        })
-    })
-  }
-  // `scripts`: the markup is one `Row` line, whose scripts
+  // `scripts`: the markup is one line of text, whose scripts
   // (`V<tspan font-size="70%">i</tspan>`) are measured at their reduced
   // size.
   let run_width = |markup: &str, scripts: bool| -> Option<f64> {
@@ -45241,13 +45247,16 @@ fn text_display_layout_cell_width(
     }
     if scripts
       && !markup.contains('\n')
-      && tags(markup).any(|t| t.contains("font-size"))
+      && markup_tags(markup).any(|t| t.contains("font-size"))
     {
-      return Some(crate::functions::plot_padding::sized_text_width(
+      let layout = crate::functions::plot_padding::sized_text_width(
         markup, font_size, 1.0,
-      ));
+      );
+      let (_, drawn) =
+        crate::functions::plot_padding::exported_text_extent(markup, font_size);
+      return Some(layout.max(drawn));
     }
-    if tags(markup).any(|t| t.contains("font-size")) {
+    if markup_tags(markup).any(|t| t.contains("font-size")) {
       return None;
     }
     // The text of a span may carry on across a line break, so the lines
@@ -45288,14 +45297,16 @@ fn text_display_layout_cell_width(
   let width = match layout {
     // A multi-line string (a `Column` cell is laid out as one) is as wide
     // as its widest line.
-    Expr::String(text) if text.contains('\n') && !text.contains("\\!") => text
-      .split('\n')
-      .map(|line| {
-        run_width(&expr_to_svg_markup(&Expr::String(line.into())), false)
-      })
-      .collect::<Option<Vec<f64>>>()?
-      .into_iter()
-      .fold(0.0, f64::max),
+    Expr::String(text) if text.contains('\n') && !text.contains("\\!") => {
+      split_outside_boxes(text, '\n')
+        .into_iter()
+        .map(|line| {
+          run_width(&expr_to_svg_markup(&Expr::String(line.into())), true)
+        })
+        .collect::<Option<Vec<f64>>>()?
+        .into_iter()
+        .fold(0.0, f64::max)
+    }
     Expr::FunctionCall { name, .. } if name == "Row" => {
       run_width(&run_markup(layout)?, true)?
     }
@@ -56542,6 +56553,7 @@ fn stacked_boxes_svg(items: Vec<Expr>, align: &str) -> Option<String> {
       text: false,
       text_line: None,
       inset_column: false,
+      typeset_text: false,
     };
     items.len()
   ];
@@ -57197,6 +57209,9 @@ pub struct ColumnItemKind {
   /// The item was a nested `Column` of text that insets its own lines
   /// (see [`is_inset_text_column`]).
   pub inset_column: bool,
+  /// The item was text laid out around typeset matrices, drawn as a picture
+  /// (see [`crate::evaluator::is_typeset_text_layout`]).
+  pub typeset_text: bool,
 }
 
 /// Whether `expr` (under any `Style`/`Text` wrappers) is a `Row` of plain text
@@ -57788,6 +57803,19 @@ fn column_layout_svg(
     if text { text_margin } else { 0.0 }
   };
   let n = cells.len();
+  // Text carries its own leading, also when laid out as a table or around a
+  // typeset matrix.
+  let own_leading = |i: usize| {
+    text_layout(i)
+      || text_items.map_or_else(
+        || {
+          items
+            .get(i)
+            .is_some_and(crate::evaluator::is_typeset_text_layout)
+        },
+        |t| t.get(i).is_some_and(|k| k.typeset_text),
+      )
+  };
   // Without a stated spacing, two pictures stacked one on the other are
   // set the default 6 pt apart (a text line carries its own leading), as
   // in a `Column` laid out without an alignment argument; a stack of
@@ -57797,12 +57825,13 @@ fn column_layout_svg(
       Some(s) => s * font_size - f64::midpoint(margin(i - 1), margin(i)),
       None => match (&cells[i - 1], &cells[i]) {
         // A one-line text `Row` carries its own leading like a text line.
-        // So does a nested `Column` of text lines.
+        // So does text laid out in lines of its own: a nested `Column`, a
+        // table, or a `Row` holding a typeset matrix.
         (Cell::Svg { text_line: a, .. }, Cell::Svg { text_line: b, .. })
           if a.is_none()
             && b.is_none()
-            && !own_inset(i - 1)
-            && !own_inset(i) =>
+            && !own_leading(i - 1)
+            && !own_leading(i) =>
         {
           6.0
         }

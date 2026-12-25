@@ -302,6 +302,12 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- `Text[…]` layouts take the room their glyphs need: a table column with a
+    slanted Greek letter or an inline subscript in a label is no longer far
+    too wide, a `Row` holding typeset matrices stays on one line in a
+    `Pane` it fits (set slightly smaller when only the wider digits of the
+    embedded face make it overrun), and tables and matrix rows stack in a
+    `Column` without the gap meant for pictures.
 
 # 2026-12-07 - 0.5.0
 

@@ -7857,6 +7857,40 @@ fn is_written_out_atom(expr: &Expr) -> bool {
   }
 }
 
+/// How small a row of text and matrices is set, relative to its own size,
+/// to keep it on one line of a `Pane`: about how much narrower the front
+/// end's face sets the same numbers than the embedded text face.
+const ROW_SQUEEZE_LIMIT: f64 = 0.9;
+
+/// The part of a typeset matrix's width, in points, that does not follow its
+/// font size: the margins of its cells.
+const MATRIX_MARGINS: f64 = 8.0;
+
+/// Whether a `Row` item is typeset as a matrix or table: a `MatrixForm`, a
+/// `TableForm`, or a list of rows in `TraditionalForm`.
+fn is_typeset_matrix_item(item: &Expr) -> bool {
+  is_traditional_matrix_form(item)
+    || crate::functions::graphics::is_typeset_grid_item(item)
+}
+
+/// The width in points the item `expr` of a `Row` under `Text[…]` takes up
+/// on its line. A formula in `TraditionalForm` is set on the line without
+/// the margin it has as a display of its own.
+fn text_row_item_width(expr: &Expr) -> Option<f64> {
+  let inline = crate::functions::graphics::with_inline_text_math(|| {
+    crate::functions::graphics::traditional_inline_box_cell_svg(
+      &crate::functions::graphics::in_text_face(expr),
+    )
+  });
+  if let Some(svg) = inline {
+    let (w, _) = crate::functions::graphics::parse_svg_wh(&svg);
+    if w > 0.0 {
+      return Some(w);
+    }
+  }
+  drawn_width(&call1("Text", expr.clone()))
+}
+
 /// The width in points `expr` is drawn at when it lays out as a picture of
 /// its own (a `Column`, a typeset fraction), or `None` for plain text,
 /// whose width the caller measures glyph by glyph.
@@ -8312,12 +8346,18 @@ fn wrap_pane_text_at(
             .ceil() as usize;
           // A typeset matrix or table is as wide as its drawn grid (at its
           // own `Style` size), which its source text says nothing about.
+          // Under `Text[…]` its entries are set in the narrower proportional
+          // text face.
           atom_px.push(
             crate::functions::graphics::is_typeset_grid_item(item)
               .then(|| {
-                crate::functions::graphics::parse_svg_wh(&expr_to_svg(item)).0
+                if proportional {
+                  text_row_item_width(item)
+                } else {
+                  drawn_width(item)
+                }
               })
-              .filter(|w| *w > 0.0),
+              .flatten(),
           );
           styles.push(None);
           atoms.push(Some(item.clone()));
@@ -8387,8 +8427,7 @@ fn wrap_pane_text_at(
         if let Some(px) = atom_px[u.idx].or_else(|| {
           let atom = atoms[u.idx].as_ref()?;
           if proportional {
-            drawn_width(&call1("Text", atom.clone()))
-              .or_else(|| drawn_width(atom))
+            text_row_item_width(atom).or_else(|| drawn_width(atom))
           } else {
             drawn_width(atom)
           }
@@ -8446,6 +8485,62 @@ fn wrap_pane_text_at(
       let total: f64 = units.iter().map(|u| u.width).sum();
       if total <= capacity + 1e-9 && !units.iter().any(is_newline) {
         return None;
+      }
+      // The embedded text face sets its digits wider than the front end's
+      // face does, so a row of text around typeset matrices can run a little
+      // past a width it fits in a notebook. Such a row stays on its line, set
+      // just small enough to fit, instead of moving a matrix to a line the
+      // pane may have no height for.
+      if proportional
+        && total * ROW_SQUEEZE_LIMIT <= capacity
+        && !units.iter().any(is_newline)
+        && units
+          .iter()
+          .any(|u| atoms[u.idx].as_ref().is_some_and(is_typeset_matrix_item))
+        && styles
+          .iter()
+          .flatten()
+          .all(|d| style_font_size(d).is_none())
+      {
+        // The margins around a matrix's cells keep their size, so only the
+        // rest of the row shrinks; rounded down to stay inside the width.
+        let margins = MATRIX_MARGINS
+          * units
+            .iter()
+            .filter(|u| {
+              atoms[u.idx].as_ref().is_some_and(is_typeset_matrix_item)
+            })
+            .count() as f64;
+        // The strings are laid out in the front end's metrics, but drawn in
+        // the wider embedded face.
+        let drawn: f64 = units
+          .iter()
+          .map(|u| {
+            let glyphs = u
+              .text
+              .chars()
+              .map(crate::functions::plot_padding::atkinson_width_em)
+              .sum::<f64>()
+              * line_size;
+            if u.text.chars().count() == u.cols {
+              u.width.max(glyphs)
+            } else {
+              u.width
+            }
+          })
+          .sum();
+        let scale = (capacity - margins) / (drawn - margins);
+        let size = (line_size * scale * 10.0).floor() / 10.0;
+        return Some(call(
+          "Style",
+          vec![
+            call1("Row", Expr::List(items.into())),
+            Expr::Rule {
+              pattern: Box::new(Expr::Identifier("FontSize".to_string())),
+              replacement: Box::new(Expr::Real(size)),
+            },
+          ],
+        ));
       }
       let mut lines: Vec<Vec<PaneTextUnit>> = Vec::new();
       for hard in units.split(is_newline) {
@@ -11051,6 +11146,46 @@ fn tableform_graphics_grid_svg(args: &[Expr]) -> Option<String> {
   table_args.extend(args[1..].iter().cloned());
   let (grid_args, gaps) = crate::tableform_layout_args(&table_args)?;
   crate::functions::graphics::grid_svg_with_gaps(&grid_args, &gaps).ok()
+}
+
+/// Whether `expr` lays out text around typeset matrices or tables
+/// (`Row[{"V = ", MatrixForm[m]}]`, or a `Column` of such rows) and holds no
+/// other picture: lines of text, though drawn as a picture.
+pub(crate) fn is_typeset_text_layout(expr: &Expr) -> bool {
+  fn is_matrix(expr: &Expr) -> bool {
+    is_traditional_matrix_form(expr)
+      || matches!(expr, Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "MatrixForm" | "TableForm")
+          && !args.is_empty())
+  }
+  fn holds_matrix(expr: &Expr) -> bool {
+    is_matrix(expr)
+      || match expr {
+        Expr::FunctionCall { args, .. } => args.iter().any(holds_matrix),
+        Expr::List(items) => items.iter().any(holds_matrix),
+        _ => false,
+      }
+  }
+  /// `expr` with a word in place of each matrix or table of text.
+  fn matrices_as_text(expr: &Expr) -> Expr {
+    match expr {
+      Expr::FunctionCall { args, .. }
+        if is_matrix(expr) && !lays_out_a_graphic(&args[0]) =>
+      {
+        Expr::String("matrix".to_string())
+      }
+      Expr::FunctionCall { name, args } => {
+        call(name, args.iter().map(matrices_as_text).collect())
+      }
+      Expr::List(items) => {
+        Expr::List(items.iter().map(matrices_as_text).collect())
+      }
+      other => other.clone(),
+    }
+  }
+  // Without a matrix there is nothing to tell apart (and no rendered plot
+  // to copy).
+  holds_matrix(expr) && !lays_out_a_graphic(&matrices_as_text(expr))
 }
 
 /// `TraditionalForm[{{…}, …}]` typesets a list of lists as a parenthesized
