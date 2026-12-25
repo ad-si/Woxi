@@ -3581,6 +3581,46 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
 /// `FontFamily -> "Consolas"`, `FontWeight -> "Medium"`,
 /// `FontSlant -> "Italic"`. Returns `true` if the directive was
 /// recognized so callers can avoid double-applying via other paths.
+/// The value `v` of a grid box option set alike for every column or row,
+/// `option -> {…, key -> {{v}}, …}` (as `GridBoxAlignment -> {"Columns" ->
+/// {{Left}}}`).
+fn grid_box_uniform_option<'a>(
+  options: &'a [Expr],
+  option: &str,
+  key: &str,
+) -> Option<&'a Expr> {
+  options.iter().find_map(|o| {
+    let Expr::Rule {
+      pattern,
+      replacement,
+    } = o
+    else {
+      return None;
+    };
+    if !matches!(pattern.as_ref(), Expr::Identifier(k) if k == option) {
+      return None;
+    }
+    let Expr::List(entries) = replacement.as_ref() else {
+      return None;
+    };
+    entries.iter().find_map(|e| match e {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::String(k) if k == key) => {
+        match replacement.as_ref() {
+          Expr::List(outer) if outer.len() == 1 => match &outer[0] {
+            Expr::List(inner) if inner.len() == 1 => Some(&inner[0]),
+            _ => None,
+          },
+          _ => None,
+        }
+      }
+      _ => None,
+    })
+  })
+}
+
 /// The font size and color a named style carries in Wolfram's default
 /// stylesheet — `Style[expr, "Section"]` is large and orange, `"Label"`
 /// small and black. Measured from wolframscript's own rendering.
@@ -28454,6 +28494,11 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         // Whether the box sets a weight of its own, bold or plain; otherwise
         // its text keeps the weight around it.
         let mut weight_set = false;
+        // A named style is the base the box's own directives refine: an
+        // explicit size or color wins over the style's, written before or
+        // after it (`Directive[24, "Label"]` is set at 24 points).
+        let mut size_set = false;
+        let mut color_set = false;
         // Scan style options (Rule expressions) in args[1..]. A directive can
         // also be bare rather than a `Rule` — `Style[expr, Red]`/`StyleBox[b,
         // Red]` — the short form Wolfram itself expands to `FontColor->Red`
@@ -28476,6 +28521,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             Expr::Integer(_) | Expr::Real(_) => {
               if let Some(sz) = expr_to_f64(opt).filter(|s| *s > 0.0) {
                 effective_font_size = sz;
+                size_set = true;
               }
               continue;
             }
@@ -28499,8 +28545,10 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             // boxes it.
             Expr::String(s) if named_style_appearance(s).is_some() => {
               let (size, rgb) = named_style_appearance(s).unwrap();
-              effective_font_size = size;
-              if let Some((r, g, b)) = rgb {
+              if !size_set {
+                effective_font_size = size;
+              }
+              if let Some((r, g, b)) = rgb.filter(|_| !color_set) {
                 font_color = Some(Color::new(
                   f64::from(r) / 255.0,
                   f64::from(g) / 255.0,
@@ -28516,6 +28564,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             {
               effective_font_size =
                 named_font_size(n, effective_font_size).unwrap();
+              size_set = true;
               continue;
             }
             _ => {
@@ -28523,6 +28572,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
                 opacity = Some(a);
               } else if let Some(color) = parse_color(opt) {
                 font_color = Some(color);
+                color_set = true;
               }
               continue;
             }
@@ -28543,14 +28593,17 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               "FontSize" => {
                 if let Some(sz) = expr_to_f64(val) {
                   effective_font_size = sz;
+                  size_set = true;
                 } else if let Expr::Identifier(n) = val
                   && let Some(sz) = named_font_size(n, effective_font_size)
                 {
                   effective_font_size = sz;
+                  size_set = true;
                 }
               }
               "FontColor" => {
                 font_color = parse_color(val);
+                color_set = true;
               }
               "FontFamily" => {
                 if let Expr::String(ff) = val {
@@ -28694,12 +28747,23 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           // Wolfram's default ColumnSpacings -> 1 is 0.8 em; RowSpacings ->
           // 1 adds 0.4 em to a 0.93 em line, a row pitch of 1.33 em.
           let gap_x = font_size * 0.8;
-          let gap_y = font_size * 0.28;
-          // `ColumnAlignments -> {Left}` (Piecewise's cases, a `Column`)
-          // sets the columns flush left and `{Right}` flush right; they
+          // `GridBoxSpacings -> {"Rows" -> {{s}}}` (a `Column`'s spacing)
+          // scales the space between the rows.
+          let gap_y = font_size
+            * 0.28
+            * grid_box_uniform_option(&args[1..], "GridBoxSpacings", "Rows")
+              .and_then(expr_to_f64)
+              .filter(|s| *s >= 0.0)
+              .unwrap_or(1.0);
+          // `ColumnAlignments -> {Left}` (Piecewise's cases) or
+          // `GridBoxAlignment -> {"Columns" -> {{Left}}}` (a `Column`)
+          // sets the columns flush left and `Right` flush right; they
           // are centered otherwise.
+          let grid_alignment =
+            grid_box_uniform_option(&args[1..], "GridBoxAlignment", "Columns");
           let aligned = |side: &str| {
-            args[1..].iter().any(|o| {
+            matches!(grid_alignment, Some(Expr::Identifier(l)) if l == side)
+              || args[1..].iter().any(|o| {
               matches!(o, Expr::Rule { pattern, replacement }
                 if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "ColumnAlignments")
                   && match replacement.as_ref() {
@@ -28708,6 +28772,17 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
                     _ => false,
                   })
             })
+          };
+          // `GridBoxItemStyle -> {"Columns" -> {{s}}}` (a `Column`'s
+          // `ItemStyle`) styles every item.
+          let item_style =
+            grid_box_uniform_option(&args[1..], "GridBoxItemStyle", "Columns");
+          let styled_cell = |c: &Expr| match item_style {
+            Some(style) => Expr::FunctionCall {
+              name: "StyleBox".to_string(),
+              args: vec![c.clone(), style.clone()].into(),
+            },
+            None => c.clone(),
           };
           let left_aligned = aligned("Left");
           let right_aligned = aligned("Right");
@@ -28723,11 +28798,15 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           // wrapping to it.
           let fixed_widths =
             legacy_grid_box_column_widths(&args[1..], n_cols, font_size);
-          let lay_cell = |ci: usize, c: &Expr| match fixed_widths[ci] {
-            Some(w) => {
-              layout_box_nested(&wrap_grid_box_cell(c, w, font_size), font_size)
+          let lay_cell = |ci: usize, c: &Expr| {
+            let c = &styled_cell(c);
+            match fixed_widths[ci] {
+              Some(w) => layout_box_nested(
+                &wrap_grid_box_cell(c, w, font_size),
+                font_size,
+              ),
+              None => layout_box_nested(c, font_size),
             }
-            None => layout_box_nested(c, font_size),
           };
           let laid_out: Vec<Vec<BoxLayout>> = rows
             .iter()
@@ -43056,6 +43135,13 @@ fn traditional_inline_box_content_svg(
   {
     return standard_fraction_cell_svg(styled.unwrap_or(content), size);
   }
+  // A column in StandardForm is laid out as the column it is, each item
+  // typeset on its own, not as the one grid box its boxes make.
+  if name == "StandardForm"
+    && matches!(&args[0], Expr::FunctionCall { name: c, .. } if c == "Column")
+  {
+    return None;
+  }
   // The style wrappers around the form (`Style[TraditionalForm[1], Blue,
   // Bold]`) are typeset with it, so their color and weight reach the text.
   let body = match styled {
@@ -54189,6 +54275,9 @@ pub fn unwrap_display_wrappers_with(expr: &Expr, peel_tabview: bool) -> Expr {
     && !matches!(&current, Expr::String(_))
     && !crate::evaluator::lays_out_a_graphic(&current)
     && !styles_a_layout
+    // A column is drawn by the layout renderer, its items typeset there,
+    // though its own boxes are a grid box.
+    && !matches!(&current, Expr::FunctionCall { name, .. } if name == "Column")
   {
     let boxes =
       crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
@@ -74889,6 +74978,22 @@ fn resolve_choice_label(label: &Expr) -> Option<Expr> {
   .then_some(evaluated)
 }
 
+/// `expr` as a user's `Format[…]` definitions for StandardForm show it,
+/// `None` when none of them changes it.
+fn user_formatted(expr: &Expr) -> Option<Expr> {
+  if crate::evaluator::assignment::FORMAT_VALUES.with(|m| m.borrow().is_empty())
+  {
+    return None;
+  }
+  let formatted =
+    crate::evaluator::dispatch::complex_and_special::apply_format_top_down(
+      expr,
+      "StandardForm",
+    );
+  (!crate::evaluator::pattern_matching::expr_equal(&formatted, expr))
+    .then_some(formatted)
+}
+
 fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
   let mut values = Vec::with_capacity(items.len());
   let mut labels = Vec::with_capacity(items.len());
@@ -74920,13 +75025,24 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
       let label = released_label.as_ref().unwrap_or(label);
       let resolved_label = resolve_choice_label(label);
       let label = resolved_label.as_ref().unwrap_or(label);
+      // A label with a user `Format[…]` definition shows as what the
+      // definition makes of it, as the FrontEnd typesets the menu.
+      let formatted_label = user_formatted(label);
+      let label = formatted_label.as_ref().unwrap_or(label);
       values.push(crate::syntax::expr_to_source_form(value));
       // A rule label that is itself a graphic (the crosshair icons of
       // the Demonstrations site) renders as an SVG icon; its text column
       // falls back to the bound value so a non-graphical frontend still
       // shows something short and meaningful. A typeset quotient of styled
       // text keeps its own flat spelling (`(a1)/(b2)`) there instead.
-      let svg = discrete_choice_label_svg(label);
+      let svg = discrete_choice_label_svg(label).or_else(|| {
+        // What a `Format` definition makes of a label (a framed card) is
+        // drawn the way the layout is drawn anywhere else.
+        formatted_label
+          .as_ref()
+          .and_then(nested_layout_svg)
+          .filter(|svg| svg.starts_with("<svg"))
+      });
       // A label typeset as a picture only for its lowered subscript is
       // still text, so its text column keeps the label's own runs.
       // So is a phrase with a matrix in it, read on one line by a consumer
@@ -74957,6 +75073,22 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
       labels.push(flatten_label_runs(&runs));
       label_runs.push(runs);
       svgs.push(Some(color_swatch_svg(&color)));
+      tooltips.push(None);
+    } else if let Some(formatted) = user_formatted(item) {
+      // A bare choice with a user `Format[…]` definition is listed as what
+      // the definition makes of it, its value staying the choice itself.
+      let svg = discrete_choice_label_svg(&formatted)
+        .or_else(|| nested_layout_svg(&formatted))
+        .filter(|svg| svg.starts_with("<svg"));
+      let runs = discrete_choice_label_runs(if svg.is_some() {
+        item
+      } else {
+        &formatted
+      });
+      values.push(crate::syntax::expr_to_source_form(item));
+      labels.push(flatten_label_runs(&runs));
+      label_runs.push(runs);
+      svgs.push(svg);
       tooltips.push(None);
     } else {
       // An entity is listed under its display name, as its icon shows it.

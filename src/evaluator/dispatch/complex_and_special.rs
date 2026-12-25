@@ -4209,6 +4209,61 @@ pub fn has_format_rules() -> bool {
 /// rules so subexpressions surface in their formatted shape. Used by
 /// `MakeBoxes[OutputForm[expr], …]` so the printed text matches what
 /// the OutputForm renderer would show after Format substitution.
+/// `expr` with each part shown in `target_form` by a user `Format[…]`
+/// definition replaced by what that definition makes of it. Unlike
+/// [`apply_format_recursively`], an expression is formatted before its
+/// parts, as the FrontEnd does: a rule sees the parts as they are, and what
+/// it makes of them is formatted in turn.
+pub fn apply_format_top_down(expr: &Expr, target_form: &str) -> Expr {
+  format_top_down(expr, target_form, 0)
+}
+
+fn format_top_down(expr: &Expr, target_form: &str, depth: usize) -> Expr {
+  // A rule whose result keeps matching it (`Format[f[x_]] := f[x + 1]`)
+  // would never finish.
+  const MAX_DEPTH: usize = 256;
+  if depth > MAX_DEPTH {
+    return expr.clone();
+  }
+  if let Some(Ok(formatted)) = lookup_format_rule(expr, Some(target_form))
+    && !crate::evaluator::pattern_matching::expr_equal(&formatted, expr)
+  {
+    return format_top_down(&formatted, target_form, depth + 1);
+  }
+  let part = |e: &Expr| format_top_down(e, target_form, depth + 1);
+  match expr {
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(part).collect(),
+    },
+    Expr::List(items) => Expr::List(items.iter().map(part).collect()),
+    Expr::BinaryOp { op, left, right } => binop(*op, part(left), part(right)),
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(part(operand)),
+    },
+    Expr::CurriedCall { func, args } => Expr::CurriedCall {
+      func: Box::new(part(func)),
+      args: args.iter().map(part).collect(),
+    },
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => Expr::Rule {
+      pattern: Box::new(part(pattern)),
+      replacement: Box::new(part(replacement)),
+    },
+    Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => Expr::RuleDelayed {
+      pattern: Box::new(part(pattern)),
+      replacement: Box::new(part(replacement)),
+    },
+    _ => expr.clone(),
+  }
+}
+
 pub fn apply_format_recursively(expr: &Expr, target_form: &str) -> Expr {
   let recursed = match expr {
     Expr::FunctionCall { name, args } => Expr::FunctionCall {
@@ -5942,6 +5997,14 @@ fn default_box_form(expr: &Expr) -> Expr {
         unreachable!("guarded by the match arm")
       };
       grid_tag_box(rows, expr_to_box_form)
+    }
+    // `Column[{a, b, …}, alignment, spacing, opts…]` is a one-column grid
+    // box tagged so it reads back as a `Column` (see `column_tag_box`).
+    Expr::FunctionCall { name, args }
+      if name == "Column"
+        && let Some(boxes) = column_tag_box(args) =>
+    {
+      boxes
     }
     Expr::FunctionCall { name, args }
       if name == "Subscript" && args.len() == 2 =>
@@ -11101,6 +11164,109 @@ fn default_tf(expr: &Expr) -> Expr {
 /// `Grid`: `TagBox[GridBox[{{a, b}, …}, AutoDelete -> False,
 /// GridBoxItemSize -> {…}], "Grid"]`. Shared by the StandardForm and the
 /// TraditionalForm box text.
+/// The FrontEnd's box for `Column[{a, b, …}, alignment, spacing, opts…]`:
+/// `TagBox[GridBox[{{a}, {b}, …}, GridBoxAlignment -> {"Columns" ->
+/// {{Left}}}, DefaultBaseStyle -> "Column", GridBoxItemSize -> {…}],
+/// "Column"]`, its items boxed as expressions. The alignment (also given as
+/// `Alignment -> …`) sets the column's alignment, the spacing (also
+/// `Spacings -> s`) the space between the rows and `ItemStyle -> s` the
+/// style of every item. `None` for any other argument, which the column
+/// keeps as its source.
+fn column_tag_box(args: &[Expr]) -> Option<Expr> {
+  let Some(Expr::List(items)) = args.first() else {
+    return None;
+  };
+  let mut alignment = Expr::Identifier("Left".into());
+  let mut spacing: Option<Expr> = None;
+  let mut item_style: Option<Expr> = None;
+  let single = |e: &Expr| match e {
+    Expr::List(v) if v.len() == 1 => Some(v[0].clone()),
+    Expr::List(_) => None,
+    other => Some(other.clone()),
+  };
+  let is_alignment = |e: &Expr| {
+    matches!(e, Expr::Identifier(a)
+      if matches!(a.as_str(), "Left" | "Center" | "Right" | "Automatic"))
+  };
+  let is_spacing = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::Real(_))
+      || matches!(e, Expr::Identifier(a) if a == "Automatic")
+  };
+  for (i, arg) in args.iter().enumerate().skip(1) {
+    match arg {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => match pattern.as_ref() {
+        Expr::Identifier(k) if k == "Alignment" => {
+          alignment = single(replacement).filter(is_alignment)?;
+        }
+        Expr::Identifier(k) if k == "Spacings" => {
+          spacing = Some(single(replacement).filter(is_spacing)?);
+        }
+        Expr::Identifier(k) if k == "ItemStyle" => {
+          item_style = Some((**replacement).clone());
+        }
+        _ => return None,
+      },
+      positional if i == 1 => {
+        alignment = single(positional).filter(is_alignment)?;
+      }
+      positional if i == 2 => {
+        spacing = Some(single(positional).filter(is_spacing)?);
+      }
+      _ => return None,
+    }
+  }
+  let rule = |k: &str, v: Expr| Expr::Rule {
+    pattern: Box::new(Expr::Identifier(k.into())),
+    replacement: Box::new(v),
+  };
+  let per = |key: &str, v: Expr| Expr::Rule {
+    pattern: Box::new(str_expr(key)),
+    replacement: Box::new(Expr::List(vec![Expr::List(vec![v].into())].into())),
+  };
+  let automatic = || Expr::Identifier("Automatic".into());
+  let rows: Vec<Expr> = items
+    .iter()
+    .map(|item| Expr::List(vec![expr_to_box_form(item)].into()))
+    .collect();
+  let mut options = vec![
+    Expr::List(rows.into()),
+    rule(
+      "GridBoxAlignment",
+      Expr::List(vec![per("Columns", alignment)].into()),
+    ),
+    rule("DefaultBaseStyle", str_expr("Column")),
+    rule(
+      "GridBoxItemSize",
+      Expr::List(
+        vec![per("Columns", automatic()), per("Rows", automatic())].into(),
+      ),
+    ),
+  ];
+  if let Some(style) = item_style {
+    options.push(rule(
+      "GridBoxItemStyle",
+      Expr::List(
+        vec![per("Columns", style.clone()), per("Rows", style)].into(),
+      ),
+    ));
+  }
+  if let Some(spacing) = spacing {
+    options.push(rule(
+      "GridBoxSpacings",
+      Expr::List(
+        vec![per("Columns", automatic()), per("Rows", spacing)].into(),
+      ),
+    ));
+  }
+  Some(call(
+    "TagBox",
+    vec![call("GridBox", options), str_expr("Column")],
+  ))
+}
+
 fn grid_tag_box(rows: &[Expr], cell: impl Fn(&Expr) -> Expr) -> Expr {
   let rows: Vec<Expr> = rows
     .iter()
