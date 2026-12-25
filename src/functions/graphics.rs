@@ -8919,7 +8919,7 @@ fn spacer_gap_text(expr: &Expr) -> Option<String> {
   if name != "Spacer" {
     return None;
   }
-  let width = args.first().and_then(expr_to_f64).unwrap_or(1.0);
+  let width = spacer_points(args).unwrap_or(1.0);
   Some(" ".repeat((width.max(0.0).round() as usize).max(1)))
 }
 
@@ -31710,7 +31710,7 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
         // On its own it is the same tracked-out run it is among the items
         // of a `Row` (see [`markup_with_leading_gap`]).
         "Spacer" => {
-          let pts = args.first().and_then(expr_to_f64).unwrap_or(1.0);
+          let pts = spacer_points(args).unwrap_or(1.0);
           markup_with_leading_gap("", pts)
         }
 
@@ -32043,12 +32043,16 @@ pub(crate) fn stacked_scripts_markup(sub: &str, sup: &str) -> String {
 /// advances of the standard 14-point text, 8.4 points each.
 fn spacer_char_width(args: &[Expr]) -> f64 {
   const CHAR_W: f64 = 8.4;
-  let pts = match args.first() {
-    Some(Expr::List(dims)) => dims.first().and_then(expr_to_f64),
-    Some(w) => expr_to_f64(w),
-    None => None,
-  };
-  pts.unwrap_or(1.0).max(0.0) / CHAR_W
+  spacer_points(args).unwrap_or(1.0).max(0.0) / CHAR_W
+}
+
+/// The width in printer's points of `Spacer[args]`: `w` of `Spacer[w]` or
+/// `Spacer[{w, h}]`; `None` when it is missing or unreadable.
+fn spacer_points(args: &[Expr]) -> Option<f64> {
+  match args.first()? {
+    Expr::List(dims) => dims.first().and_then(expr_to_f64),
+    w => expr_to_f64(w),
+  }
 }
 
 /// The widths of the lines a `Row` part breaks into: one entry for a part
@@ -43712,6 +43716,10 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
       match name.as_str() {
         "Grid" if !args.is_empty() => grid_svg_with_gaps(&args, &[]).ok()?,
         "Column" if !args.is_empty() => column_to_svg(&args)?,
+        // `Spacer[{w, h}]` reserves a blank box `h` points tall as well as
+        // `w` wide, so its row is that tall; the text pass, which only
+        // knows the width of a gap, would collapse it to one text line.
+        "Spacer" if args.len() == 1 => spacer_box_svg(&args[0])?.0,
         // A `Row` of `Button`s (built with `Map`) is a row of plates, not
         // the text of the buttons' source.
         // Likewise a `Row` holding a `PopupMenu` (a fill-in-the-blank
@@ -57454,6 +57462,20 @@ fn column_layout_svg(
       // with the content placed in it by the pane's `Alignment`.
       if let Some(svg) = fixed_size_pane_svg(item) {
         let (w, h) = parse_svg_wh(&svg);
+        return Cell::Svg {
+          svg,
+          width: w,
+          height: h,
+          picture: true,
+          text_line: None,
+        };
+      }
+      // So does a `Spacer[{w, h}]` item: a blank `w`×`h` box.
+      if let Expr::FunctionCall { name, args: sargs } = item
+        && name == "Spacer"
+        && sargs.len() == 1
+        && let Some((svg, w, h)) = spacer_box_svg(&sargs[0])
+      {
         return Cell::Svg {
           svg,
           width: w,
@@ -84628,6 +84650,31 @@ fn spacer_width(arg: &Expr) -> f64 {
     }
     other => expr_to_f64(other).unwrap_or(0.0),
   }
+}
+
+/// `Spacer[{w, h}]` — the vertical size it reserves, in printer's points;
+/// `None` for the width-only `Spacer[w]` or an unreadable height.
+fn spacer_height(arg: &Expr) -> Option<f64> {
+  match arg {
+    Expr::List(items) if items.len() == 2 => expr_to_f64(&items[1])
+      .filter(|h| h.is_finite())
+      .map(|h| h.max(0.0)),
+    _ => None,
+  }
+}
+
+/// The blank box `Spacer[{w, h}]` reserves, as an empty SVG with its
+/// width and height; `None` for the width-only `Spacer[w]`.
+fn spacer_box_svg(arg: &Expr) -> Option<(String, f64, f64)> {
+  let h = spacer_height(arg)?;
+  let w = spacer_width(arg).max(0.0);
+  Some((
+    format!(
+      "<svg width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\"></svg>"
+    ),
+    w,
+    h,
+  ))
 }
 
 /// A text leaf rendered through the label machinery, so `Style[…, Bold,
