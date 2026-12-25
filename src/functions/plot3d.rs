@@ -15191,6 +15191,24 @@ fn text3d_background_option(opt: &Expr) -> Option<Option<(u8, u8, u8)>> {
   Some(rgb)
 }
 
+/// The `Background -> color` a chain of `Style` wrappers around a label
+/// sets (`Style[Style[s, Background -> c], 20]`), the innermost one
+/// winning. `None` when no wrapper names a background.
+fn label_style_background(label: &Expr) -> Option<Option<(u8, u8, u8)>> {
+  let mut current = label;
+  let mut found = None;
+  while let Expr::FunctionCall { name, args } = current
+    && name == "Style"
+    && !args.is_empty()
+  {
+    if let Some(bg) = args[1..].iter().find_map(text3d_background_option) {
+      found = Some(bg);
+    }
+    current = &args[0];
+  }
+  found
+}
+
 /// Typesets `label_expr` (a `Text`/`Inset` label, e.g. a plain string or
 /// `Style[…]`) and pushes a `Text3D` primitive for it at `pos`, if it
 /// renders to non-empty text.
@@ -15407,6 +15425,12 @@ fn push_text3d_label(
   // alpha) fades it further, so `Style[s, Transparent]` hides the label.
   if let Some(a) = label_style_opacity(label_expr) {
     text_style.opacity = a;
+  }
+  // `Text[Style[s, …, Background -> c], pos]` shades the label's own box,
+  // as it does in a 2D `Text`; it is the most specific background, so it
+  // wins over one the `Text` or an enclosing `Style` gives.
+  if let Some(bg) = label_style_background(label_expr) {
+    text_style.text_background = bg;
   }
   if let Some(c) = color {
     text_style.color = Some((
