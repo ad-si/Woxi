@@ -10732,27 +10732,48 @@ pub(crate) fn inset_object_is_plain_value(obj: &Expr) -> bool {
 /// numeric `opos` is already a `Text` offset (`{-1, 0}` is the middle of
 /// the label's left edge) and is passed on as it is.
 pub(crate) fn inset_text(obj: &Expr, pos: &Expr, inset_args: &[Expr]) -> Expr {
-  if let Some(Expr::List(opos)) = inset_args.get(2)
-    && opos.len() == 2
-    && opos
-      .iter()
-      .all(|c| matches!(c, Expr::Integer(_) | Expr::Real(_)))
-  {
-    return call(
-      "Text",
-      vec![obj.clone(), pos.clone(), inset_args[2].clone()],
-    );
+  let offset = match inset_args.get(2) {
+    Some(Expr::List(opos))
+      if opos.len() == 2
+        && opos
+          .iter()
+          .all(|c| matches!(c, Expr::Integer(_) | Expr::Real(_))) =>
+    {
+      Some(inset_args[2].clone())
+    }
+    other => other.and_then(symbolic_alignment_offset).map(|(dx, dy)| {
+      Expr::List(vec![Expr::Integer(dx), Expr::Integer(dy)].into())
+    }),
+  };
+  let mut text_args = vec![obj.clone(), pos.clone()];
+  // `dirs` turns the label: `Inset[Text["…"], pos, opos, size, {0, 1}]`
+  // runs upward, like `Text["…", pos, opos, {0, 1}]`.
+  match (offset, inset_x_direction(inset_args)) {
+    (offset, Some(dir)) => {
+      text_args.push(offset.unwrap_or_else(|| {
+        Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into())
+      }));
+      text_args.push(dir);
+    }
+    (Some(offset), None) => text_args.push(offset),
+    (None, None) => {}
   }
-  match inset_args.get(2).and_then(symbolic_alignment_offset) {
-    Some((dx, dy)) => call(
-      "Text",
-      vec![
-        obj.clone(),
-        pos.clone(),
-        Expr::List(vec![Expr::Integer(dx), Expr::Integer(dy)].into()),
-      ],
-    ),
-    None => call("Text", vec![obj.clone(), pos.clone()]),
+  call("Text", text_args)
+}
+
+/// The direction of the object's x axis that the `dirs` slot of
+/// `Inset[obj, pos, opos, size, dirs, …]` gives: either the pair
+/// `{{dx, dy}, {ex, ey}}` of axis directions or just `{dx, dy}`.
+fn inset_x_direction(args: &[Expr]) -> Option<Expr> {
+  let is_option =
+    |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  match args.iter().take_while(|e| !is_option(e)).nth(4) {
+    Some(Expr::List(rows)) if rows.len() == 2 => match &rows[0] {
+      Expr::List(v) if v.len() == 2 => Some(rows[0].clone()),
+      Expr::List(_) => None,
+      _ => Some(Expr::List(rows.clone())),
+    },
+    _ => None,
   }
 }
 
@@ -10794,17 +10815,7 @@ fn inset_as_text_args(args: &[Expr]) -> Vec<Expr> {
       vec![Expr::Integer(ox), Expr::Integer(oy)].into(),
     ));
   }
-  // `dirs` is either the pair `{{dx, dy}, {ex, ey}}` of the object's axis
-  // directions or just the x direction `{dx, dy}`.
-  let x_direction = match positional.get(4) {
-    Some(Expr::List(rows)) if rows.len() == 2 => match &rows[0] {
-      Expr::List(v) if v.len() == 2 => Some(rows[0].clone()),
-      Expr::List(_) => None,
-      _ => Some(Expr::List(rows.clone())),
-    },
-    _ => None,
-  };
-  if let Some(dir) = x_direction {
+  if let Some(dir) = inset_x_direction(args) {
     // `opos` defaults to the center, which is `Text`'s zero offset.
     while text_args.len() < 3 {
       text_args

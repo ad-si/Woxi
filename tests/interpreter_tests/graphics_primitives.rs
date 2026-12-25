@@ -1363,4 +1363,32 @@ mod graphics_box_primitives {
     assert!(svg.contains("<ellipse"), "{svg}");
     assert!(svg.contains("<polyline"), "{svg}");
   }
+
+  /// The `dirs` slot of `Inset[Text[…], pos, opos, size, dirs]` turns the
+  /// label like `Text`'s direction does, whatever `opos` is.
+  #[test]
+  fn inset_of_text_follows_dirs() {
+    for opos in ["Automatic", "{0, 0}", "Center"] {
+      let inset = svg_of(&format!(
+        "Graphics[{{Circle[], Inset[Text[\"up\"], {{0, 0}}, {opos}, \
+         Automatic, {{0, 1}}]}}]"
+      ));
+      assert!(inset.contains("rotate(-90"), "{opos}: {inset}");
+      let text =
+        svg_of("Graphics[{Circle[], Text[\"up\", {0, 0}, {0, 0}, {0, 1}]}]");
+      assert_eq!(inset, text, "{opos}");
+    }
+    // The pair-of-axes form gives the x direction first.
+    let pair = svg_of(
+      "Graphics[{Circle[], Inset[Text[\"up\"], {0, 0}, Automatic, \
+       Automatic, {{0, 1}, {-1, 0}}]}]",
+    );
+    assert!(pair.contains("rotate(-90"), "{pair}");
+    // Without `dirs` the label stays horizontal.
+    let flat = svg_of(
+      "Graphics[{Circle[], Inset[Text[\"up\"], {0, 0}, Automatic, \
+       Automatic, Automatic]}]",
+    );
+    assert!(!flat.contains("rotate("), "{flat}");
+  }
 }
