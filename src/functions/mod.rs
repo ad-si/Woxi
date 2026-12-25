@@ -141,6 +141,7 @@ pub mod number_line_plot;
 pub mod ode_ast;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod paclet;
+pub mod pade_ast;
 pub mod parametric_plot;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pdf_import;

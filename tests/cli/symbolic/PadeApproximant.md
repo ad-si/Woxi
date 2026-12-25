@@ -30,3 +30,10 @@ With denominator degree `0` the result is just the Taylor polynomial:
 $ wo 'PadeApproximant[Exp[x], {x, 0, {2, 0}}]'
 1 + x + x^2/2
 ```
+
+The approximant of a rational function of lower degrees is the function itself:
+
+```scrut
+$ wo 'PadeApproximant[1/(1 - x), {x, 0, {2, 2}}]'
+(1 - x)^(-1)
+```
