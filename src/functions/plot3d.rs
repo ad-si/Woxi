@@ -21127,6 +21127,32 @@ fn primitives_bounds(prims: &[Primitive3D]) -> [(f64, f64); 3] {
   primitives_extent(prims).map(widen)
 }
 
+/// The range displayed by a 3D scene without any contents: a cube, as in
+/// Wolfram's `SphericalPlot3D` of a radius that is not a number.
+const EMPTY_SCENE_RANGE: [(f64, f64); 3] = [(-1.0, 1.0); 3];
+
+/// An invisible primitive spanning `range`: a line whose pieces are single
+/// points at two opposite corners, which gives a scene without contents the
+/// extent its box is drawn around.
+fn empty_scene_extent(range: [(f64, f64); 3]) -> Primitive3D {
+  let [(x0, x1), (y0, y1), (z0, z1)] = range;
+  Primitive3D::Line3D {
+    segments: vec![
+      vec![Point3D {
+        x: x0,
+        y: y0,
+        z: z0,
+      }],
+      vec![Point3D {
+        x: x1,
+        y: y1,
+        z: z1,
+      }],
+    ],
+    style: StyleState3D::default(),
+  }
+}
+
 /// Whether the contents do not extend along an axis whose range is
 /// `(lo, hi)` (a flat polygon, a vertical line).
 fn range_is_flat((lo, hi): (f64, f64)) -> bool {
@@ -22032,7 +22058,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(partial) = partial_range
   {
     // The axes without an interval keep the extent of the contents.
-    let bounds = primitives_bounds(&prims);
+    let bounds = if prims.is_empty() {
+      EMPTY_SCENE_RANGE
+    } else {
+      primitives_bounds(&prims)
+    };
     let mut full = bounds;
     for i in 0..3 {
       if let Some(range) = partial[i] {
@@ -22317,17 +22347,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect::<Vec<_>>(),
   );
 
+  // A scene without contents still draws its box (and axes, background,
+  // `Epilog`, …), so it goes through the same steps as any other one.
   if prims.is_empty() {
-    // Even with no primitives, return the marker — with its title, since
-    // a `PlotLabel` is drawn whether or not the picture has contents.
-    let empty_svg = format!(
-      "<svg width=\"{svg_width}\" height=\"{svg_height}\" xmlns=\"http://www.w3.org/2000/svg\"></svg>"
-    );
-    let empty_svg =
-      with_plot_label(empty_svg, &args[1..], svg_width, svg_height);
-    return Ok(crate::graphics3d_result_with_structure(
-      empty_svg, structure,
-    ));
+    prims.push(empty_scene_extent(plot_range.unwrap_or(EMPTY_SCENE_RANGE)));
   }
 
   // A `ViewVector` camera sits inside the scene, so the picture is a true

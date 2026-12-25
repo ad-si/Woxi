@@ -13091,6 +13091,51 @@ mod plot3d {
     assert!(svg.contains("translate("), "{svg}");
   }
 
+  /// A 3D scene without any contents still draws its box, as in Wolfram;
+  /// regression: it came out as an entirely empty picture.
+  #[test]
+  fn empty_3d_scenes_draw_their_box() {
+    // The box is the cube an equally empty `Graphics3D` displays.
+    let cube = export_svg("Graphics3D[{}]");
+    assert!(cube.contains("<line "), "{cube}");
+    assert!(!cube.contains("<text"), "{cube}");
+    assert!(!cube.contains("<polygon"), "{cube}");
+    for code in [
+      // Contents that set a style but draw nothing.
+      "Graphics3D[{Red}]",
+      // A radius without a numeric value.
+      "SphericalPlot3D[q, {t, 0, Pi}, {p, 0, 2 Pi}, Axes -> False]",
+      // A radius that only evaluates to a list, unlike a literal list of
+      // surfaces.
+      "Module[{r = {a}}, SphericalPlot3D[r /. a -> 2, {t, 0, 1}, \
+       {p, 0, 2 Pi}, Axes -> False, Mesh -> False]]",
+    ] {
+      assert_eq!(export_svg(code), cube, "{code}");
+    }
+  }
+
+  /// The box of an empty 3D scene obeys the picture's options.
+  #[test]
+  fn empty_3d_scenes_honor_graphics3d_options() {
+    let unboxed = export_svg("Graphics3D[{}, Boxed -> False]");
+    assert!(!unboxed.contains("<line "), "{unboxed}");
+    assert!(!unboxed.contains("<polyline"), "{unboxed}");
+    // An explicit range fixes the proportions of the box.
+    assert_ne!(
+      export_svg("Graphics3D[{}, PlotRange -> {{0, 4}, {0, 1}, {0, 1}}]"),
+      export_svg("Graphics3D[{}]")
+    );
+    // The axes are drawn along the box, in addition to its edges.
+    let axes = export_svg("Graphics3D[{}, Axes -> True]");
+    let edges = export_svg("Graphics3D[{}]").matches("<line ").count();
+    assert!(axes.matches("<line ").count() > edges, "{axes}");
+    assert!(axes.contains("<text"), "{axes}");
+    // A range given along z only leaves the other two sides at the default.
+    let flat = export_svg("Graphics3D[{}, PlotRange -> {All, All, {0, 0.1}}]");
+    assert_eq!(flat.matches("<line ").count(), edges, "{flat}");
+    assert_ne!(flat, export_svg("Graphics3D[{}]"));
+  }
+
   /// SphericalPlot3D is drawn with the data's own proportions (WL's
   /// `BoxRatios -> Automatic`) and honors `PlotRange`, `Boxed` and `Axes`
   /// like any `Graphics3D`; regression: a sphere came out as a flat disc in
