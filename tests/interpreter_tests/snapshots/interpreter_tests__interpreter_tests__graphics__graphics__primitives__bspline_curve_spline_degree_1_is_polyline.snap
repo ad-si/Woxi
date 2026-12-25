@@ -1,6 +1,5 @@
 ---
 source: tests/interpreter_tests/graphics.rs
-assertion_line: 1231
 expression: "export_svg(\"Graphics[{BSplineCurve[{{0, 0}, {1, 2}, {2, 0}, {3, 1}}, SplineDegree -> 1]}]\")"
 ---
 <svg width="360" height="245" viewBox="0 0 360 245" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
