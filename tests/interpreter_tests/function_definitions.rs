@@ -2085,6 +2085,42 @@ mod subvalues {
     );
   }
 
+  // A memoized curried definition looks its own head up on every call
+  // (`g[1][k, l]` on the way to `g[1][k, l][1]`), which must not try the
+  // stored values: they take one more argument list than the head has.
+  #[test]
+  fn memoized_curried_calls_stay_cheap_with_many_stored_values() {
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "g[i_][k_, l_][a_] := (g[i][k, l][a] = i + a k l); \
+         Do[g[i][k, l][1], {2}, {i, 4}, {k, 25}, {l, 25}]; \
+         {g[3][4, 5][1], g[3][4, 5][2], Length[SubValues[g]]}"
+      )
+      .unwrap(),
+      "{23, 43, 2502}"
+    );
+    let elapsed = start.elapsed();
+    assert!(elapsed.as_secs() < 10, "5000 calls took {elapsed:?}");
+  }
+
+  // Rules of one symbol that take different numbers of argument lists only
+  // answer the calls with as many.
+  #[test]
+  fn sub_values_of_different_depths_coexist() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f[x_][y_] := two[x, y]; f[x_][y_][z_] := three[x, y, z]; \
+         q[x_][y_][z_] := q3[x, y, z]; q[1][2][3] = lit; \
+         {f[1][2], f[1][2][3], q[1][2], q[1][2][3], q[1][2][4], q[1][2][3][4]}"
+      )
+      .unwrap(),
+      "{two[1, 2], two[1, 2][3], q[1][2], lit, q3[1, 2, 4], lit[4]}"
+    );
+  }
+
   // A rule with patterns is passed over when one of its literal atoms
   // differs from the call's in an argument list that lines up position by
   // position — and only then (sequence patterns, optional arguments and

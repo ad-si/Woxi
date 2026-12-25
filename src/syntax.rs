@@ -19262,6 +19262,11 @@ pub fn substitute_index_variable(
   var_name: &str,
   value: &Expr,
 ) -> Expr {
+  // Without a nested construct over the same name there is nothing to
+  // shield, and the expression needs to be rebuilt only once per term.
+  if !rebinds_index(expr, var_name) {
+    return substitute_variable(expr, var_name, value);
+  }
   let placeholder = format!("{var_name}$index$shadowed");
   let shielded = shield_rebound_index(expr, var_name, &placeholder);
   let substituted = substitute_variable(&shielded, var_name, value);
@@ -19283,20 +19288,45 @@ const ITERATING_HEADS: &[&str] = &[
   "ParallelDo",
 ];
 
+/// The position of the argument by which an iterating construct such as
+/// `Table[…, {i, …}]` binds `var_name` itself, if `expr` is one.
+fn rebinding_spec_position(expr: &Expr, var_name: &str) -> Option<usize> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if args.len() < 2 || !ITERATING_HEADS.contains(&name.as_str()) {
+    return None;
+  }
+  args[1..]
+    .iter()
+    .position(|spec| {
+      matches!(spec, Expr::List(items)
+        if matches!(items.first(), Some(Expr::Identifier(v)) if v == var_name))
+    })
+    .map(|k| k + 1)
+}
+
+/// Whether some construct inside `expr` iterates over `var_name` again.
+fn rebinds_index(expr: &Expr, var_name: &str) -> bool {
+  match expr {
+    Expr::List(items) if crate::evaluator::is_shared_inert_list(items) => false,
+    _ => {
+      rebinding_spec_position(expr, var_name).is_some()
+        || expr_children(expr)
+          .into_iter()
+          .any(|child| rebinds_index(child, var_name))
+    }
+  }
+}
+
 fn shield_rebound_index(
   expr: &Expr,
   var_name: &str,
   placeholder: &str,
 ) -> Expr {
   if let Expr::FunctionCall { name, args } = expr
-    && ITERATING_HEADS.contains(&name.as_str())
-    && args.len() >= 2
-    && let Some(k) = args[1..].iter().position(|spec| {
-      matches!(spec, Expr::List(items)
-        if matches!(items.first(), Some(Expr::Identifier(v)) if v == var_name))
-    })
+    && let Some(k) = rebinding_spec_position(expr, var_name)
   {
-    let k = k + 1;
     let mut new_args: Vec<Expr> = Vec::with_capacity(args.len());
     new_args.push(rename_symbol(&args[0], var_name, placeholder));
     for (j, spec) in args.iter().enumerate().skip(1) {

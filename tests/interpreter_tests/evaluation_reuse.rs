@@ -147,6 +147,22 @@ mod evaluation_reuse {
       );
     }
 
+    /// The index of a `Sum` or `Product` reaches the bounds of a nested
+    /// iterator over the same name but not what that iterator binds.
+    #[test]
+    fn sum_index_leaves_a_nested_iterator_of_the_same_name_alone() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "{Sum[Table[f[i], {i, i}], {i, 2, 2}], \
+           Sum[i + Sum[i^2, {i, 3}], {i, 2}], \
+           Product[g[i, Table[i, {j, 2}]], {i, 2}]}"
+        )
+        .unwrap(),
+        "{{f[1], f[2]}, 31, g[1, {1, 1}]*g[2, {2, 2}]}"
+      );
+    }
+
     #[test]
     fn sum_index_with_a_value_is_localized_and_restored() {
       clear_state();
