@@ -5969,6 +5969,40 @@ fn holds_typeset_layout(expr: &woxi::syntax::Expr) -> bool {
 #[cfg(test)]
 mod tests {
 
+  /// A body written as nested `DynamicWrapper[expr, aux]`s shows `expr`
+  /// and runs each `aux` initially and again only when a variable it reads
+  /// changes, the outer one first. Two wrappers keeping `x` and `y` in step
+  /// follow either slider, and moving an unrelated control re-runs neither
+  /// (`hits` counts the inner one's runs). Regression: the wrappers stayed
+  /// unevaluated, so the body drew nothing.
+  #[test]
+  fn dynamic_wrapper_body_runs_aux_when_its_variables_change() {
+    let code = "Manipulate[DynamicWrapper[DynamicWrapper[{x, y, hits}, \
+      y = 2 x; hits = hits + 1], x = y/2], {{x, 1}, 0, 10, 1}, \
+      {{y, 4}, 0, 20, 1}, {{u, 0}, 0, 5, 1}, {{hits, 0}, ControlType -> None}]";
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.check_render().unwrap().result, "{2, 4, 1}");
+    for (name, value, expected) in [
+      ("u", 3.0, "{2, 4, 1}"),
+      ("x", 3.0, "{3, 6, 2}"),
+      ("y", 10.0, "{5, 10, 3}"),
+    ] {
+      let idx = state
+        .controls
+        .iter()
+        .position(|c| c.name() == name)
+        .unwrap_or_else(|| panic!("a slider for {name}"));
+      assert!(state.slide_continuous(idx, value));
+      state.apply_tracking(idx);
+      if state.request_reeval(idx) {
+        state.run_scheduled_reeval();
+      }
+      assert_eq!(state.check_render().unwrap().result, expected, "{name}");
+    }
+  }
+
   /// A custom builder binding its slider through `Dynamic[t, {Automatic,
   /// Automatic, (t = #; r = #) &}]` keeps the hidden `r` in step with the
   /// slider. Regression: the setter was dropped, so `r` (and everything the

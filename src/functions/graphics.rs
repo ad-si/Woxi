@@ -66012,6 +66012,148 @@ fn hoist_nested_animate(args: &[Expr]) -> Option<Vec<Expr>> {
   Some(out)
 }
 
+/// A `Manipulate` body written as `DynamicWrapper[expr, aux]` (possibly
+/// nested) shows `expr`, and the front end evaluates `aux` once when the
+/// body is first displayed and again whenever a variable `aux` reads
+/// changes. Rewrite the body into plain statements that emulate that
+/// dependency tracking: each `aux` runs behind a guard comparing the
+/// Manipulate variables it reads against their values at its last run,
+/// which a hidden `ControlType -> None` variable remembers. The outermost
+/// wrapper's `aux` runs first, then the inner ones, then `expr`. Returns
+/// the rewritten `Manipulate` arguments, or `None` when the body is not a
+/// `DynamicWrapper`.
+fn unwrap_dynamic_wrapper_body(args: &[Expr]) -> Option<Vec<Expr>> {
+  fn is_dynamic_wrapper(e: &Expr) -> bool {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "DynamicWrapper" && args.len() >= 2)
+  }
+  // Every Manipulate variable declared by a control spec, including the
+  // ones laid out through `Control[spec]` inside `Row`/`Column` arguments.
+  fn collect_vars(e: &Expr, top_level: bool, vars: &mut Vec<String>) {
+    if top_level && let Some(v) = control_spec_variable(e) {
+      if !vars.contains(&v) {
+        vars.push(v);
+      }
+      return;
+    }
+    match e {
+      Expr::FunctionCall { name, args } if name == "Control" => {
+        if let Some(spec) = args.first() {
+          collect_vars(spec, true, vars);
+        }
+      }
+      Expr::FunctionCall { args, .. } => {
+        args.iter().for_each(|a| collect_vars(a, false, vars));
+      }
+      Expr::List(items) => {
+        items.iter().for_each(|a| collect_vars(a, false, vars));
+      }
+      _ => {}
+    }
+  }
+  // The symbols `aux` assigns itself (`v = …`, `{u, v} = …`, `v += …`,
+  // `v++`, …). They are no dependency: the front end does not re-run an
+  // expression for a change it made itself.
+  fn assigned(e: &Expr, out: &mut Vec<String>) {
+    fn targets(lhs: &Expr, out: &mut Vec<String>) {
+      match lhs {
+        Expr::Identifier(v) => out.push(v.clone()),
+        Expr::List(items) => items.iter().for_each(|i| targets(i, out)),
+        _ => {}
+      }
+    }
+    if let Expr::FunctionCall { name, args } = e
+      && matches!(
+        name.as_str(),
+        "Set"
+          | "AddTo"
+          | "SubtractFrom"
+          | "TimesBy"
+          | "DivideBy"
+          | "Increment"
+          | "Decrement"
+          | "PreIncrement"
+          | "PreDecrement"
+          | "AppendTo"
+          | "PrependTo"
+      )
+      && let Some(lhs) = args.first()
+    {
+      targets(lhs, out);
+    }
+    for c in crate::syntax::expr_children(e) {
+      assigned(c, out);
+    }
+  }
+
+  let mut body = args.first()?;
+  if !is_dynamic_wrapper(body) {
+    return None;
+  }
+  let mut auxes = Vec::new();
+  while is_dynamic_wrapper(body) {
+    let Expr::FunctionCall { args: wargs, .. } = body else {
+      unreachable!()
+    };
+    auxes.push(&wargs[1]);
+    body = &wargs[0];
+  }
+  let mut vars = Vec::new();
+  args[1..]
+    .iter()
+    .for_each(|spec| collect_vars(spec, true, &mut vars));
+  let taken = |name: &str| {
+    vars.iter().any(|v| v == name)
+      || args.iter().any(|a| crate::syntax::mentions_symbol(a, name))
+  };
+  let mut statements = Vec::new();
+  let mut hidden = Vec::new();
+  let mut counter = 0usize;
+  for aux in auxes {
+    let mut own = Vec::new();
+    assigned(aux, &mut own);
+    let deps: Vec<Expr> = vars
+      .iter()
+      .filter(|v| !own.contains(v) && crate::syntax::mentions_symbol(aux, v))
+      .map(|v| id_expr(v))
+      .collect();
+    let memo = loop {
+      counter += 1;
+      let candidate = format!("dynamicWrapperDeps${counter}");
+      if !taken(&candidate) {
+        break candidate;
+      }
+    };
+    let deps = Expr::List(deps.into());
+    statements.push(call(
+      "If",
+      vec![
+        call("UnsameQ", vec![deps.clone(), id_expr(&memo)]),
+        Expr::CompoundExpr(vec![
+          call("Set", vec![id_expr(&memo), deps]),
+          aux.clone(),
+        ]),
+      ],
+    ));
+    hidden.push(Expr::List(
+      vec![
+        Expr::List(vec![id_expr(&memo), id_expr("Null")].into()),
+        rule_expr(id_expr("ControlType"), id_expr("None")),
+      ]
+      .into(),
+    ));
+  }
+  statements.push(body.clone());
+  let mut out = vec![Expr::CompoundExpr(statements)];
+  let mut rest = args[1..].to_vec();
+  let is_option =
+    |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  let at = rest.iter().position(is_option).unwrap_or(rest.len());
+  rest.splice(at..at, hidden);
+  out.extend(rest);
+  Some(out)
+}
+
 /// Move every control spec carrying `ControlPlacement -> n` (a positive
 /// integer) to where a layout argument references it with `Place[n]` (or
 /// the FrontEnd-saved `` Manipulate`Place[n] ``), as Wolfram does: the
@@ -66161,8 +66303,9 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   }
   if let Expr::FunctionCall { name, args } = expr
     && name == "Manipulate"
-    && let Some(new_args) =
-      hoist_nested_animate(args).or_else(|| place_numbered_controls(args))
+    && let Some(new_args) = hoist_nested_animate(args)
+      .or_else(|| place_numbered_controls(args))
+      .or_else(|| unwrap_dynamic_wrapper_body(args))
   {
     return extract_manipulate_spec(&call("Manipulate", new_args));
   }

@@ -65579,6 +65579,32 @@ mod manipulate {
     assert_eq!(spec.body_wrapper, BodyWrapper::Plain);
   }
 
+  // A body of nested `DynamicWrapper[expr, aux]`s becomes plain statements:
+  // each `aux`, outer one first, runs behind a guard on the Manipulate
+  // variables it reads (not the ones it assigns itself), remembered in a
+  // hidden `ControlType -> None` variable, and then `expr` is shown.
+  #[test]
+  fn dynamic_wrapper_body_guards_aux_by_its_dependencies() {
+    clear_state();
+    let expr = interpret_to_expr(
+      "Manipulate[DynamicWrapper[DynamicWrapper[Dynamic[{a, b, c}], \
+       c = b + 1; n = n + 1], b = 2 a], {a, 0, 1}, {{b, 0}, None}, \
+       {{c, 0}, None}, {{n, 0}, None}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("a Manipulate spec");
+    assert_eq!(
+      spec.body_code,
+      "If[{a} =!= dynamicWrapperDeps$1, dynamicWrapperDeps$1 = {a}; \
+       b = 2*a]; If[{b} =!= dynamicWrapperDeps$2, dynamicWrapperDeps$2 = \
+       {b}; c = b + 1; n = n + 1]; Dynamic[{a, b, c}]"
+    );
+    let hidden: Vec<&str> =
+      spec.state.iter().map(|(name, _)| name.as_str()).collect();
+    assert!(hidden.contains(&"dynamicWrapperDeps$1"), "{hidden:?}");
+    assert!(hidden.contains(&"dynamicWrapperDeps$2"), "{hidden:?}");
+  }
+
   // A list-valued `FrameLabel` labels the edges of the content area: the
   // body's output is set in a `Labeled` frame (bottom and left here), and
   // `RotateLabel -> True` turns the left caption.
