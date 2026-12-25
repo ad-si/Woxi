@@ -12330,14 +12330,15 @@ enum JoinKeys {
   Test(Expr),
 }
 
-/// A `JoinAcross` key: `Key[k]` stands for `k`, a string for itself.
+/// A `JoinAcross` key: `Key[k]` stands for `k`, any other for itself.
 fn join_key(e: &Expr) -> Option<Expr> {
   match e {
     Expr::String(_) => Some(e.clone()),
     Expr::FunctionCall { name, args } if name == "Key" && args.len() == 1 => {
       Some(args[0].clone())
     }
-    _ => None,
+    Expr::List(_) | Expr::Rule { .. } | Expr::Function { .. } => None,
+    _ => Some(e.clone()),
   }
 }
 
@@ -12371,7 +12372,10 @@ fn join_across(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
     [keyspec, Expr::String(j)] => (keyspec, j.as_str()),
     // The keyspec may itself be a rule, which split_trailing_options takes
     // for an option.
-    [] if args.len() >= 3 => (&args[2], "Inner"),
+    [] if args.len() >= 3 => match args.get(3) {
+      Some(Expr::String(j)) => (&args[2], j.as_str()),
+      _ => (&args[2], "Inner"),
+    },
     _ => return None,
   };
   let opts = if positional.is_empty() {
@@ -12379,8 +12383,10 @@ fn join_across(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
   } else {
     &opts[..]
   };
-  // Right and Outer joins are not implemented yet.
-  if !matches!(join_type, "Inner" | "Left") {
+  if !matches!(join_type, "Inner" | "Left" | "Right" | "Outer") {
+    crate::emit_message(&format!(
+      "JoinAcross::jbspc: The join method {join_type} is not \"Inner\", \"Outer\", \"Left\" or \"Right\"."
+    ));
     return None;
   }
   let mut collision = Expr::Identifier("Left".to_string());
@@ -12412,6 +12418,15 @@ fn join_across(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
     }
     Expr::FunctionCall { name, .. } if name == "Key" => {
       JoinKeys::Keys(vec![join_key_pair(keyspec)?])
+    }
+    // Any other expression that is a key of a row names it.
+    key
+      if left
+        .iter()
+        .chain(&right)
+        .any(|row| assoc_lookup(row, key).is_some()) =>
+    {
+      JoinKeys::Keys(vec![(key.clone(), key.clone())])
     }
     f => JoinKeys::Test(f.clone()),
   };
@@ -12485,24 +12500,29 @@ fn join_across(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
     Ok(Expr::Association(out))
   };
 
-  // The keys of the right associations, which an unmatched left row of a
-  // "Left" join is padded with.
-  let mut right_keys: Vec<Expr> = Vec::new();
-  for b in &right {
-    for (k, _) in b {
-      if !right_keys.iter().any(|r| same_q_pair(r, k)) {
-        right_keys.push(k.clone());
+  // The keys of all rows of a side, which the unmatched rows of the other
+  // are padded with.
+  let keys_of = |rows: &[Vec<(Expr, Expr)>]| {
+    let mut found: Vec<Expr> = Vec::new();
+    for (k, _) in rows.iter().flatten() {
+      if !found.iter().any(|r| same_q_pair(r, k)) {
+        found.push(k.clone());
       }
     }
-  }
+    found
+  };
+  let right_keys = keys_of(&right);
+  let unmatched = || call1("Missing", str_expr("Unmatched"));
+  let mut right_matched = vec![false; right.len()];
 
   let mut results = Vec::new();
   for a in &left {
     let mut matched = false;
-    for b in &right {
+    for (b, seen) in right.iter().zip(&mut right_matched) {
       match matches(a, b) {
         Ok(true) => {
           matched = true;
+          *seen = true;
           match merge(a, b) {
             Ok(m) => results.push(m),
             Err(e) => return Some(Err(e)),
@@ -12512,17 +12532,33 @@ fn join_across(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
         Err(e) => return Some(Err(e)),
       }
     }
-    if !matched && join_type == "Left" {
+    if !matched && matches!(join_type, "Left" | "Outer") {
       let mut row = a.clone();
       for k in &right_keys {
         if assoc_lookup(a, k).is_none() {
-          row.push((
-            k.clone(),
-            Expr::FunctionCall {
-              name: "Missing".to_string(),
-              args: vec![Expr::String("Unmatched".to_string())].into(),
-            },
-          ));
+          row.push((k.clone(), unmatched()));
+        }
+      }
+      results.push(Expr::Association(row));
+    }
+  }
+  if matches!(join_type, "Right" | "Outer") {
+    let left_keys = keys_of(&left);
+    let from_right = matches!(&collision, Expr::Identifier(c) if c == "Right");
+    for (b, _) in right.iter().zip(right_matched).filter(|(_, seen)| !seen) {
+      let mut row: Vec<(Expr, Expr)> = left_keys
+        .iter()
+        .map(|k| {
+          let value = assoc_lookup(b, k)
+            .filter(|_| from_right || is_shared(k))
+            .cloned()
+            .unwrap_or_else(unmatched);
+          (k.clone(), value)
+        })
+        .collect();
+      for (k, v) in b {
+        if !left_keys.iter().any(|l| same_q_pair(l, k)) {
+          row.push((k.clone(), v.clone()));
         }
       }
       results.push(Expr::Association(row));

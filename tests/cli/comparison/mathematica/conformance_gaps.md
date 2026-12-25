@@ -11692,9 +11692,6 @@ images), so they are not implemented yet:
   Abel's identity the answer is `C Exp[-∫ p]`, and the reference page says the
   result agrees with the explicit-basis Wronskian only "except for a
   constant", but which constant wolframscript picks is unconfirmed.
-- `AsymptoticSolve[eqn, y, {x, x0, n}]` and its `Reals` 4-argument form: the
-  3-argument series-in-`x` form is not implemented, so neither is the `Reals`
-  filter on top of it.
 - `CircleThrough[pts, q]` / `CircleThrough[pts, q, r]` with points that are not
   all at distance `r` from `q` stay unevaluated; wolframscript's behavior
   there is unverified.
@@ -16119,4 +16116,13 @@ write `Cosh[Cos[x]] + Sinh[Cos[x]]`, `ArcTanh[1/3]` for `Log[2]/2`, and
 - `LineGraph[PathGraph[Range[4]]]` writes its edges as `2 <-> 1`, and
   `ConnectedComponents` lists the vertices of a component as they are found
   (`{{2, 1}, {4, 3}}`); Woxi keeps the order of the vertex list.
-- `AsymptoticSolve` and `AsymptoticIntegrate` cover few cases.
+- `AsymptoticSolve` leaves equations whose unperturbed roots are `Root`
+  objects unevaluated, and systems without a point; complex cube roots of
+  unity keep other forms in the coefficients.
+- `AsymptoticIntegrate` has no oscillating kernels (`Cos[x t]`, `E^(I x t)`),
+  no contributions of several end points, no `t^x` kernels, and only the
+  leading term of Laplace's method; for `E^(-x t^2)` over `{t, 0, 1}`
+  wolframscript's order 2 has the wrong sign, Woxi gives the leading term.
+- `NumberExpand` of a real is implemented for base 10 at machine precision;
+  for `0.0012` wolframscript shows rounding artifacts (`9/100000, …`).
+- `Reduce[x^2 + y^2 < 1 && x > y, {x, y}, Reals]` stays unevaluated.

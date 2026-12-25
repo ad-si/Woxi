@@ -16,6 +16,8 @@ pub mod assessment_render;
 pub mod association_ast;
 pub mod assumed_sign;
 pub mod astronomy_ast;
+pub mod asymptotic_integrate;
+pub mod asymptotic_solve;
 pub mod audio_ast;
 pub(crate) mod bessel_k_kernels;
 pub(crate) mod bessel_primitives;

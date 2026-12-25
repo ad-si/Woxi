@@ -16864,3 +16864,1236 @@ fn messages_for_knapsacks_units_and_quantiles() {
     ),
   ]);
 }
+
+#[test]
+fn asymptotic_roots_and_integrals() {
+  check(&[
+    (
+      "AsymptoticSolve[e x^2+x-1==0,x,{e,0,1}]",
+      "{{x -> 1 - e}, {x -> -e^(-1)}}",
+    ),
+    (
+      "AsymptoticSolve[e x^2+x-1==0,x,{e,0,3}]",
+      "{{x -> 1 - e + 2*e^2 - 5*e^3}, {x -> -1 - e^(-1) + e}}",
+    ),
+    (
+      "AsymptoticSolve[e x^2+x-1==0,x,{e,0,4}]",
+      "{{x -> 1 - e + 2*e^2 - 5*e^3 + 14*e^4}, {x -> -1 - e^(-1) + e - 2*e^2}}",
+    ),
+    (
+      "AsymptoticSolve[e x^3+x-1==0,x,{e,0,2}]",
+      "{{x -> 1 - e + 3*e^2}, {x -> -1/2 + I/Sqrt[e] + ((3*I)/8)*Sqrt[e] + e/2}, {x -> -1/2 - I/Sqrt[e] - ((3*I)/8)*Sqrt[e] + e/2}}",
+    ),
+    (
+      "AsymptoticSolve[e x^3+x-1==0,x,{e,0,3}]",
+      "{{x -> 1 - e + 3*e^2 - 12*e^3}, {x -> -1/2 + I/Sqrt[e] + ((3*I)/8)*Sqrt[e] + e/2 - ((105*I)/128)*e^(3/2) - (3*e^2)/2}, {x -> -1/2 - I/Sqrt[e] - ((3*I)/8)*Sqrt[e] + e/2 + ((105*I)/128)*e^(3/2) - (3*e^2)/2}}",
+    ),
+    (
+      "AsymptoticSolve[e^2 x^2+x-1==0,x,{e,0,3}]",
+      "{{x -> 1 - e^2}, {x -> -e^(-2)}}",
+    ),
+    (
+      "AsymptoticSolve[x^2==e,x,{e,0,1}]",
+      "{{x -> -Sqrt[e]}, {x -> Sqrt[e]}}",
+    ),
+    (
+      "AsymptoticSolve[x^2==e+e^2,x,{e,0,1}]",
+      "{{x -> -Sqrt[e]}, {x -> Sqrt[e]}}",
+    ),
+    (
+      "AsymptoticSolve[x^2==e+e^2,x,{e,0,2}]",
+      "{{x -> -Sqrt[e] - e^(3/2)/2}, {x -> Sqrt[e] + e^(3/2)/2}}",
+    ),
+    (
+      "AsymptoticSolve[x^2==e+e^2,x->0,{e,0,3}]",
+      "{{x -> -Sqrt[e] - e^(3/2)/2 + e^(5/2)/8}, {x -> Sqrt[e] + e^(3/2)/2 - e^(5/2)/8}}",
+    ),
+    (
+      "AsymptoticSolve[x^3==e,x,{e,0,1}]",
+      "{{x -> e^(1/3)}, {x -> -((-1)^(1/3)*e^(1/3))}, {x -> (-1)^(2/3)*e^(1/3)}}",
+    ),
+    (
+      "AsymptoticSolve[x^3==e,x->0,{e,0,1}]",
+      "{{x -> e^(1/3)}, {x -> -((-1)^(1/3)*e^(1/3))}, {x -> (-1)^(2/3)*e^(1/3)}}",
+    ),
+    (
+      "AsymptoticSolve[x^2-2x+1==e,x,{e,0,2}]",
+      "{{x -> 1 - Sqrt[e]}, {x -> 1 + Sqrt[e]}}",
+    ),
+    (
+      "AsymptoticSolve[x^2-2x+1==e,x->1,{e,0,2}]",
+      "{{x -> 1 - Sqrt[e]}, {x -> 1 + Sqrt[e]}}",
+    ),
+    (
+      "AsymptoticSolve[(x-1)^2==e x,x,{e,0,2}]",
+      "{{x -> 1 - Sqrt[e] + e/2 - e^(3/2)/8}, {x -> 1 + Sqrt[e] + e/2 + e^(3/2)/8}}",
+    ),
+    (
+      "AsymptoticSolve[(x-1)^2 (x-2)==e,x,{e,0,1}]",
+      "{{x -> 1 - I*Sqrt[e] - e/2}, {x -> 1 + I*Sqrt[e] - e/2}, {x -> 2 + e}}",
+    ),
+    (
+      "AsymptoticSolve[x^2-3x+2+e==0,x,{e,0,2}]",
+      "{{x -> 1 + e + e^2}, {x -> 2 - e - e^2}}",
+    ),
+    (
+      "AsymptoticSolve[x^2-3x+2+e==0,x->1,{e,0,2}]",
+      "{{x -> 1 + e + e^2}}",
+    ),
+    ("AsymptoticSolve[x^2-3x+2+e==0,x->2,e->0]", "{{x -> 2 - e}}"),
+    (
+      "AsymptoticSolve[x^2-3x+2+e==0,x,e->0]",
+      "{{x -> 1 + e}, {x -> 2 - e}}",
+    ),
+    ("AsymptoticSolve[x^2-3x+2+e==0,x->5,{e,0,2}]", "{}"),
+    (
+      "AsymptoticSolve[x^2-2==e x,x,{e,0,2}]",
+      "{{x -> -Sqrt[2] + e/2 - e^2/(8*Sqrt[2])}, {x -> Sqrt[2] + e/2 + e^2/(8*Sqrt[2])}}",
+    ),
+    (
+      "AsymptoticSolve[Cos[x]==x+e,x->0,{e,1,2}]",
+      "{{x -> 1 - (-1 + e)^2/2 - e}}",
+    ),
+    (
+      "AsymptoticSolve[Exp[x]==1+e,x->0,{e,0,4}]",
+      "{{x -> e - e^2/2 + e^3/3 - e^4/4}}",
+    ),
+    (
+      "AsymptoticSolve[Exp[x]==1+e+x^2,x->0,{e,0,3}]",
+      "{{x -> e + e^2/2 + e^3/3}}",
+    ),
+    (
+      "AsymptoticSolve[Tan[x]==e,x->0,{e,0,5}]",
+      "{{x -> e - e^3/3 + e^5/5}}",
+    ),
+    (
+      "AsymptoticSolve[Cos[x]==1-e,x->0,{e,0,2}]",
+      "{{x -> -(Sqrt[2]*Sqrt[e]) - e^(3/2)/(6*Sqrt[2])}, {x -> Sqrt[2]*Sqrt[e] + e^(3/2)/(6*Sqrt[2])}}",
+    ),
+    (
+      "AsymptoticSolve[x^2-x-a e==0,x,{e,0,2}]",
+      "{{x -> -(a*e) + a^2*e^2}, {x -> 1 + a*e - a^2*e^2}}",
+    ),
+    (
+      "AsymptoticSolve[x^2-a x+e==0,x,{e,0,2}]",
+      "{{x -> e/a + e^2/a^3}, {x -> a - e/a - e^2/a^3}}",
+    ),
+    (
+      "AsymptoticSolve[x^2-a^2+e==0,x,{e,0,2}]",
+      "{{x -> -a + e/(2*a) + e^2/(8*a^3)}, {x -> a - e/(2*a) - e^2/(8*a^3)}}",
+    ),
+    (
+      "AsymptoticSolve[a x+e x^2==b,x->b/a,{e,0,2}]",
+      "{{x -> b/a - (b^2*e)/a^3 + (2*b^3*e^2)/a^5}}",
+    ),
+    (
+      "AsymptoticSolve[x^2-x-1/n==0,x,{n,Infinity,2}]",
+      "{{x -> n^(-2) - n^(-1)}, {x -> 1 - n^(-2) + n^(-1)}}",
+    ),
+    (
+      "AsymptoticSolve[x^2-n==0,x,{n,Infinity,2}]",
+      "{{x -> -(1/Sqrt[n^(-1)])}, {x -> 1/Sqrt[n^(-1)]}}",
+    ),
+    (
+      "AsymptoticSolve[x^2+y^2==1,y,{x,0,4}]",
+      "{{y -> -1 + x^2/2 + x^4/8}, {y -> 1 - x^2/2 - x^4/8}}",
+    ),
+    (
+      "AsymptoticSolve[x^2+y^2==1,y->1,{x,0,4}]",
+      "{{y -> 1 - x^2/2 - x^4/8}}",
+    ),
+    (
+      "AsymptoticSolve[x^2+y^2==1,y,{x,1,1}]",
+      "{{y -> (-I)*Sqrt[2]*Sqrt[-1 + x]}, {y -> I*Sqrt[2]*Sqrt[-1 + x]}}",
+    ),
+    (
+      "AsymptoticSolve[x^2+y^2==1,y->0,{x,1,2}]",
+      "{{y -> (-I)*Sqrt[2]*Sqrt[-1 + x] - ((I/2)*(-1 + x)^(3/2))/Sqrt[2]}, {y -> I*Sqrt[2]*Sqrt[-1 + x] + ((I/2)*(-1 + x)^(3/2))/Sqrt[2]}}",
+    ),
+    (
+      "AsymptoticSolve[y^2==x^3+x^2,y,{x,0,3}]",
+      "{{y -> -x - x^2/2 + x^3/8}, {y -> x + x^2/2 - x^3/8}}",
+    ),
+    (
+      "AsymptoticSolve[y^2==x^3+x^2,y->0,{x,0,3}]",
+      "{{y -> -x - x^2/2 + x^3/8}, {y -> x + x^2/2 - x^3/8}}",
+    ),
+    (
+      "AsymptoticSolve[y^2==x^3,y->0,{x,0,3}]",
+      "{{y -> -x^(3/2)}, {y -> x^(3/2)}}",
+    ),
+    (
+      "AsymptoticSolve[x^3+y^3==3x y,y,{x,0,4}]",
+      "{{y -> x^2/3}, {y -> -(Sqrt[3]*Sqrt[x]) - x^2/6 + x^(7/2)/(24*Sqrt[3])}, {y -> Sqrt[3]*Sqrt[x] - x^2/6 - x^(7/2)/(24*Sqrt[3])}}",
+    ),
+    (
+      "AsymptoticSolve[x^3+y^3==3x y,y->0,{x,0,4}]",
+      "{{y -> x^2/3}, {y -> -(Sqrt[3]*Sqrt[x]) - x^2/6 + x^(7/2)/(24*Sqrt[3])}, {y -> Sqrt[3]*Sqrt[x] - x^2/6 - x^(7/2)/(24*Sqrt[3])}}",
+    ),
+    (
+      "AsymptoticSolve[x^3+y^3==3x y,y->0,{x,0,5}]",
+      "{{y -> x^2/3 + x^5/81}, {y -> -(Sqrt[3]*Sqrt[x]) - x^2/6 + x^(7/2)/(24*Sqrt[3]) - x^5/162}, {y -> Sqrt[3]*Sqrt[x] - x^2/6 - x^(7/2)/(24*Sqrt[3]) - x^5/162}}",
+    ),
+    (
+      "AsymptoticSolve[{x+y==e,x-y==0},{{x,y},{0,0}},{e,0,2}]",
+      "{{x -> e/2, y -> e/2}}",
+    ),
+    (
+      "AsymptoticSolve[{x+y^2==1+e,x-y==1},{{x,y},{1,0}},{e,0,3}]",
+      "{{x -> 1 + e - e^2 + 2*e^3, y -> e - e^2 + 2*e^3}}",
+    ),
+    (
+      "AsymptoticSolve[{x^2+y==1+e,x-y==1},{{x,y},{1,0}},{e,0,3}]",
+      "{{x -> 1 + e/3 - e^2/27 + (2*e^3)/243, y -> e/3 - e^2/27 + (2*e^3)/243}}",
+    ),
+    (
+      "AsymptoticSolve[{Sin[x]+y==e,x-y==e},{{x,y},{0,0}},{e,0,3}]",
+      "{{x -> e + e^3/12, y -> e^3/12}}",
+    ),
+    (
+      "AsymptoticSolve[x^5-x+e==0,x,{e,0,3}]",
+      "{{x -> -1 - e/4 + (5*e^2)/32 - (5*e^3)/32}, {x -> e}, {x -> -I - e/4 - ((5*I)/32)*e^2 + (5*e^3)/32}, {x -> I - e/4 + ((5*I)/32)*e^2 + (5*e^3)/32}, {x -> 1 - e/4 - (5*e^2)/32 - (5*e^3)/32}}",
+    ),
+    (
+      "AsymptoticSolve[x^4-1==e,x,{e,0,1}]",
+      "{{x -> -1 - e/4}, {x -> -I - (I/4)*e}, {x -> I + (I/4)*e}, {x -> 1 + e/4}}",
+    ),
+    (
+      "AsymptoticSolve[x^2==1+e,x,{e,3,2}]",
+      "{{x -> -2 + (3 - e)/4 + (-3 + e)^2/64}, {x -> 2 + (-3 + e)/4 - (-3 + e)^2/64}}",
+    ),
+    (
+      "AsymptoticSolve[x^2==1+e,x->2,{e,3,2}]",
+      "{{x -> 2 + (-3 + e)/4 - (-3 + e)^2/64}}",
+    ),
+    (
+      "AsymptoticSolve[x^2==1+e,x,{e,0,2},Reals]",
+      "{{x -> -1 - e/2 + e^2/8}, {x -> 1 + e/2 - e^2/8}}",
+    ),
+    (
+      "AsymptoticSolve[x^3+x==e,x,{e,0,3},Reals]",
+      "{{x -> e - e^3}}",
+    ),
+    ("AsymptoticSolve[x^2==-1+e,x,{e,0,2},Reals]", "{}"),
+    ("AsymptoticSolve[x==1+e,x,{e,0,2}]", "{{x -> 1 + e}}"),
+    ("AsymptoticSolve[e x==1,x,{e,0,2}]", "{{x -> e^(-1)}}"),
+    (
+      "AsymptoticSolve[x==1+e x,x,{e,0,3}]",
+      "{{x -> 1 + e + e^2 + e^3}}",
+    ),
+    (
+      "AsymptoticSolve[x+e==1/x,x,{e,0,2}]",
+      "{{x -> -1 - e/2 - e^2/8}, {x -> 1 - e/2 + e^2/8}}",
+    ),
+    (
+      "AsymptoticSolve[Sqrt[x]==1+e,x->1,{e,0,2}]",
+      "{{x -> 1 + 2*e + e^2}}",
+    ),
+    (
+      "AsymptoticSolve[x^2 - 2 x + 1 - e^2==0,x,{e,0,2}]",
+      "{{x -> 1 - e}, {x -> 1 + e}}",
+    ),
+    (
+      "AsymptoticSolve[x Log[x]==e,x->1,{e,0,3}]",
+      "{{x -> 1 + e - e^2/2 + (2*e^3)/3}}",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-t^2),{t,x,Infinity},{x,Infinity,3}]",
+      "(-1/4*1/x^3 + 1/(2*x))/E^x^2",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-t^2),{t,x,Infinity},{x,Infinity,4}]",
+      "(-1/4*1/x^3 + 1/(2*x))/E^x^2",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-t^2),{t,x,Infinity},{x,Infinity,1}]",
+      "1/(2*E^x^2*x)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-t)/t,{t,x,Infinity},{x,Infinity,3}]",
+      "(2/x^3 - x^(-2) + x^(-1))/E^x",
+    ),
+    (
+      "AsymptoticIntegrate[Sin[t]/t,{t,0,x},{x,0,5}]",
+      "x - x^3/18 + x^5/600",
+    ),
+    (
+      "AsymptoticIntegrate[Exp[-t^2],{t,0,x},{x,0,5}]",
+      "x - x^3/3 + x^5/10",
+    ),
+    (
+      "AsymptoticIntegrate[Cos[t^2],{t,0,x},{x,0,5}]",
+      "x - x^5/10",
+    ),
+    (
+      "AsymptoticIntegrate[E^(x t),{t,0,1},{x,0,2}]",
+      "1 + x/2 + x^2/6",
+    ),
+    (
+      "AsymptoticIntegrate[Sin[x t],{t,0,1},{x,0,4}]",
+      "x/2 - x^3/24",
+    ),
+    (
+      "AsymptoticIntegrate[1/(1+x t^2),{t,0,1},{x,0,3}]",
+      "1 - x/3 + x^2/5 - x^3/7",
+    ),
+    (
+      "AsymptoticIntegrate[Cos[x t],t,{x,0,4}]",
+      "t - (t^3*x^2)/6 + (t^5*x^4)/120",
+    ),
+    (
+      "AsymptoticIntegrate[Exp[x Cos[t]],{t,0,Pi},{x,0,4}]",
+      "Pi + (Pi*x^2)/4 + (Pi*x^4)/64",
+    ),
+    (
+      "AsymptoticIntegrate[Sqrt[1-x^2 Sin[t]^2],{t,0,Pi/2},{x,0,4}]",
+      "Pi/2 - (Pi*x^2)/8 - (3*Pi*x^4)/128",
+    ),
+    (
+      "AsymptoticIntegrate[Exp[-t^2],t,{t,0,5}]",
+      "t - t^3/3 + t^5/10",
+    ),
+    (
+      "AsymptoticIntegrate[Sin[t]/t,t,{t,0,5}]",
+      "t - t^3/18 + t^5/600",
+    ),
+    (
+      "AsymptoticIntegrate[Cos[t],t,{t,0,5}]",
+      "t - t^3/6 + t^5/120",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t) Sin[t],{t,0,Infinity},{x,Infinity,6}]",
+      "x^(-6) - x^(-4) + x^(-2)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t)/(1+t^2),{t,0,Infinity},{x,Infinity,5}]",
+      "24/x^5 - 2/x^3 + x^(-1)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t)/(1+t),{t,0,Infinity},{x,Infinity,1}]",
+      "x^(-1)",
+    ),
+  ]);
+}
+
+#[test]
+fn asymptotic_roots_and_integrals_2() {
+  check(&[
+    (
+      "AsymptoticIntegrate[E^(-x t)/Sqrt[1+t],{t,0,Infinity},{x,Infinity,3}]",
+      "3/(4*x^3) - 1/(2*x^2) + x^(-1)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t) Sqrt[t],{t,0,Infinity},{x,Infinity,3}]",
+      "Sqrt[Pi]/(2*x^(3/2))",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t) Log[1+t],{t,0,Infinity},{x,Infinity,3}]",
+      "-x^(-3) + x^(-2)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t) Cos[t],{t,0,1},{x,Infinity,3}]",
+      "-x^(-3) + x^(-1)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t^2) Cos[t],{t,-Infinity,Infinity},{x,Infinity,2}]",
+      "Sqrt[Pi]*Sqrt[x^(-1)]",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t^2) Cos[t],{t,-Infinity,Infinity},{x,Infinity,1}]",
+      "Sqrt[Pi]*Sqrt[x^(-1)]",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t^2)/(1+t),{t,0,Infinity},{x,Infinity,2}]",
+      "-1/2*1/x + Sqrt[Pi]/(2*Sqrt[x])",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x Cosh[t]),{t,0,Infinity},{x,Infinity,2}]",
+      "AsymptoticIntegrate[E^(-(x*Cosh[t])), {t, 0, Infinity}, {x, Infinity, 2}]",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x Cosh[t]),{t,-Infinity,Infinity},{x,Infinity,1}]",
+      "(Sqrt[2*Pi]*Sqrt[x^(-1)])/E^x",
+    ),
+    (
+      "AsymptoticIntegrate[E^(x Cos[t]),{t,0,Pi},{x,Infinity,1}]",
+      "E^x*Sqrt[Pi/2]*Sqrt[x^(-1)]",
+    ),
+    (
+      "AsymptoticIntegrate[E^(x Cos[t]),{t,-Pi,Pi},{x,Infinity,1}]",
+      "E^x*Sqrt[2*Pi]*Sqrt[x^(-1)]",
+    ),
+    (
+      "AsymptoticIntegrate[E^(x Sin[t]),{t,0,Pi},{x,Infinity,1}]",
+      "E^x*Sqrt[2*Pi]*Sqrt[x^(-1)]",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x (t-1)^2),{t,0,2},{x,Infinity,1}]",
+      "Sqrt[Pi]*Sqrt[x^(-1)]",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x (t-1)^2) t^2,{t,0,3},{x,Infinity,2}]",
+      "Sqrt[Pi]*Sqrt[x^(-1)]",
+    ),
+    (
+      "AsymptoticIntegrate[E^(x t),{t,0,1},{x,Infinity,1}]",
+      "-x^(-1) + E^x/x",
+    ),
+    (
+      "AsymptoticIntegrate[1/(x+t),{t,0,1},{x,Infinity,3}]",
+      "1/(3*x^3) - 1/(2*x^2) + x^(-1)",
+    ),
+    (
+      "AsymptoticIntegrate[1/(x+t^2),{t,0,1},{x,Infinity,3}]",
+      "1/(5*x^3) - 1/(3*x^2) + x^(-1)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-t/x),{t,0,1},{x,Infinity,3}]",
+      "1 - 1/(24*x^3) + 1/(6*x^2) - 1/(2*x)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-t/e)/(1+t),{t,0,Infinity},{e,0,3}]",
+      "e - e^2 + 2*e^3",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-t)/(1+e t),{t,0,Infinity},{e,0,3}]",
+      "1 - e + 2*e^2 - 6*e^3",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t)/(1+t),{t,0,Infinity},x->Infinity]",
+      "x^(-1)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t^2)/(1+t),{t,-1/2,1},x->Infinity]",
+      "Sqrt[Pi]*Sqrt[x^(-1)]",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t^4),{t,0,Infinity},{x,Infinity,1}]",
+      "Gamma[5/4]/x^(1/4)",
+    ),
+    (
+      "AsymptoticIntegrate[Exp[t],{t,0,x},{x,0,3}]",
+      "x + x^2/2 + x^3/6 + x^4/24",
+    ),
+    (
+      "AsymptoticIntegrate[Exp[t^2],{t,0,x},{x,0,6}]",
+      "x + x^3/3 + x^5/10 + x^7/42",
+    ),
+    (
+      "AsymptoticIntegrate[1/Sqrt[1+t^4],{t,0,x},{x,0,6}]",
+      "x - x^5/10",
+    ),
+    (
+      "AsymptoticIntegrate[1/Sqrt[1+t^4],{t,x,Infinity},{x,Infinity,6}]",
+      "-1/10*1/x^5 + x^(-1)",
+    ),
+    ("KnapsackSolve[{1,2,3},5]", "{5, 0, 0}"),
+    ("KnapsackSolve[{{1,2},{3,4}},{10}]", "{1, 2}"),
+    ("KnapsackSolve[{3,4,5},10]", "{3, 0, 0}"),
+    ("KnapsackSolve[{{60,10},{100,20},{120,30}},50]", "{5, 0, 0}"),
+    (
+      "KnapsackSolve[{{60,10,1},{100,20,1},{120,30,1}},50]",
+      "{0, 1, 1}",
+    ),
+    (
+      "KnapsackSolve[<|\"a\"->{60,10},\"b\"->{100,20}|>,50]",
+      "<|\"a\" -> 5, \"b\" -> 0|>",
+    ),
+    (
+      "KnapsackSolve[{{10,5},{40,4},{30,6},{50,3}},10]",
+      "{0, 0, 0, 3}",
+    ),
+    (
+      "KnapsackSolve[{{10,5,1},{40,4,1},{30,6,1},{50,3,1}},10]",
+      "{0, 1, 0, 1}",
+    ),
+    ("KnapsackSolve[{2,3},7]", "{3, 0}"),
+    ("KnapsackSolve[{1.5,2.5},5]", "{3, 0}"),
+    ("FindVertexCover[PathGraph[Range[4]]]", "{2, 4}"),
+    ("FindVertexCover[CycleGraph[5]]", "{1, 2, 4}"),
+    ("FindVertexCover[CompleteGraph[4]]", "{1, 2, 3}"),
+    ("FindVertexCover[StarGraph[5]]", "{1}"),
+    ("FindVertexCover[{1<->2,2<->3}]", "{2}"),
+    ("FindVertexCover[Graph[{1->2,2->3,3->4,4->5}]]", "{2, 4}"),
+    ("FindVertexCover[PetersenGraph[]]", "{1, 2, 3, 7, 9, 10}"),
+    ("FindVertexCover[Graph[{},{}]]", "{}"),
+    (
+      "LinearOptimization[x+y,{x>=1,y>=2},{x,y}]",
+      "{x -> 1, y -> 2}",
+    ),
+    (
+      "LinearOptimization[x+y,{x+2y>=3,x>=0,y>=0},{x,y}]",
+      "{x -> 0, y -> 3/2}",
+    ),
+    (
+      "LinearOptimization[2x+3y,{x+y>=4,x+3y>=6,x>=0,y>=0},{x,y}]",
+      "{x -> 3, y -> 1}",
+    ),
+    (
+      "LinearOptimization[2x+3y,{x+y>=4,x>=0,y>=0},{x,y},\"PrimalMinimumValue\"]",
+      "8",
+    ),
+    (
+      "LinearOptimization[2x+3y,{x+y>=4,x>=0,y>=0},{x,y},{\"PrimalMinimumValue\",\"PrimalMinimizer\"}]",
+      "{8, {4, 0}}",
+    ),
+    (
+      "LinearOptimization[x,{x>=3/2},{Element[x,Integers]}]",
+      "{x -> 2}",
+    ),
+    (
+      "LinearOptimization[{1,1},{{{1,0},{0,1}},{-1,-2}}]",
+      "{1, 2}",
+    ),
+    (
+      "LinearOptimization[{2,3},{{{1,1},{1,0},{0,1}},{-4,0,0}}]",
+      "{4, 0}",
+    ),
+    (
+      "LinearOptimization[x+y,{x>=1.5,y>=2},{x,y}]",
+      "{x -> 1.5, y -> 2.}",
+    ),
+    (
+      "LinearOptimization[x+y,x>=1&&y>=2,{x,y}]",
+      "{x -> 1, y -> 2}",
+    ),
+    (
+      "BooleanFunction[30,{a,b,c}]",
+      "(a &&  !b &&  !c) || ( !a && b) || ( !a && c)",
+    ),
+    ("BooleanFunction[8,{a,b}]", "a && b"),
+    ("BooleanFunction[6,{a,b}]", "(a &&  !b) || ( !a && b)"),
+    (
+      "BooleanFunction[7,2]",
+      "BooleanFunction[\"BDD\" -> {-2, 0, 2, -1, 1, 1, -1}]",
+    ),
+    (
+      "BooleanFunction[30,3]",
+      "BooleanFunction[\"BDD\" -> {-3, 0, 2, -2, 1, 1, 3, 2, 1, -1}]",
+    ),
+    ("BooleanFunction[30,3][True,False,True]", "False"),
+    (
+      "BooleanFunction[{True,False,False,True},{a,b}]",
+      "(a && b) || ( !a &&  !b)",
+    ),
+    (
+      "BooleanFunction[{{True,False}->True,{False,_}->False},{a,b}]",
+      "a",
+    ),
+    (
+      "BooleanFunction[30,{a,b,c},\"CNF\"]",
+      "( !a ||  !b) && ( !a ||  !c) && (a || b || c)",
+    ),
+    (
+      "BooleanFunction[30,{a,b,c},\"DNF\"]",
+      "(a &&  !b &&  !c) || ( !a && b) || ( !a && c)",
+    ),
+    ("BooleanFunction[0,{a,b}]", "False"),
+    ("BooleanFunction[15,{a,b}]", "True"),
+    (
+      "BooleanFunction[232,{a,b,c}]",
+      "(a && b) || (a && c) || (b && c)",
+    ),
+    ("BooleanFunction[1,{a}]", " !a"),
+    ("BooleanFunction[2,{a}]", "a"),
+    (
+      "BooleanFunction[{1,0,0,1},{a,b}]",
+      "(a && b) || ( !a &&  !b)",
+    ),
+    (
+      "AsymptoticSolve[x^2+e x-1==0,x,{e,0,2}]",
+      "{{x -> -1 - e/2 - e^2/8}, {x -> 1 - e/2 + e^2/8}}",
+    ),
+    (
+      "AsymptoticSolve[x^2+e x-1==0,x->1,{e,0,2}]",
+      "{{x -> 1 - e/2 + e^2/8}}",
+    ),
+    (
+      "AsymptoticSolve[x^3+x==e,x,{e,0,3}]",
+      "{{x -> e - e^3}, {x -> -I - e/2 - ((3*I)/8)*e^2 + e^3/2}, {x -> I - e/2 + ((3*I)/8)*e^2 + e^3/2}}",
+    ),
+    (
+      "AsymptoticSolve[x^3+x==e,x->0,{e,0,5}]",
+      "{{x -> e - e^3 + 3*e^5}}",
+    ),
+    (
+      "AsymptoticSolve[e x^2+x-1==0,x,{e,0,2}]",
+      "{{x -> 1 - e + 2*e^2}, {x -> -1 - e^(-1)}}",
+    ),
+    (
+      "AsymptoticSolve[x^2==e,x,{e,0,2}]",
+      "{{x -> -Sqrt[e]}, {x -> Sqrt[e]}}",
+    ),
+    (
+      "AsymptoticSolve[x^2==1+e,x,{e,0,3}]",
+      "{{x -> -1 - e/2 + e^2/8 - e^3/16}, {x -> 1 + e/2 - e^2/8 + e^3/16}}",
+    ),
+    ("AsymptoticSolve[y^2==1+x,y->1,x->0]", "{{y -> 1 + x/2}}"),
+    (
+      "AsymptoticSolve[y^2==1+x,y->1,{x,0,2}]",
+      "{{y -> 1 + x/2 - x^2/8}}",
+    ),
+  ]);
+}
+
+#[test]
+fn asymptotic_roots_and_integrals_3() {
+  check(&[
+    (
+      "AsymptoticSolve[y E^y==x,y->0,{x,0,3}]",
+      "{{y -> x - x^2 + (3*x^3)/2}}",
+    ),
+    (
+      "AsymptoticSolve[Sin[y]==x,y->0,{x,0,5}]",
+      "{{y -> x + x^3/6 + (3*x^5)/40}}",
+    ),
+    (
+      "AsymptoticSolve[{x^2+y==e,x-y==0},{{x,y},{0,0}},{e,0,2}]",
+      "{{x -> e - e^2, y -> e - e^2}}",
+    ),
+    (
+      "AsymptoticSolve[y^3-x y+x^2==0,y,{x,0,2}]",
+      "{{y -> x + x^2}, {y -> -Sqrt[x] - x/2 + (3*x^(3/2))/8 - x^2/2}, {y -> Sqrt[x] - x/2 - (3*x^(3/2))/8 - x^2/2}}",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-t^2),{t,x,Infinity},{x,Infinity,2}]",
+      "1/(2*E^x^2*x)",
+    ),
+    (
+      "AsymptoticIntegrate[Sin[t]/t,{t,0,x},{x,0,3}]",
+      "x - x^3/18",
+    ),
+    (
+      "AsymptoticIntegrate[E^(x t),t,{x,0,2}]",
+      "t + (t^2*x)/2 + (t^3*x^2)/6",
+    ),
+    (
+      "AsymptoticIntegrate[1/(1+x t),{t,0,1},{x,0,3}]",
+      "1 - x/2 + x^2/3 - x^3/4",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t)/(1+t),{t,0,Infinity},{x,Infinity,3}]",
+      "2/x^3 - x^(-2) + x^(-1)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t^2),{t,-1,1},{x,Infinity,1}]",
+      "Sqrt[Pi]*Sqrt[x^(-1)]",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x Cosh[t]),{t,0,Infinity},{x,Infinity,1}]",
+      "(Sqrt[Pi/2]*Sqrt[x^(-1)])/E^x",
+    ),
+    (
+      "AsymptoticIntegrate[Cos[x t],{t,0,1},{x,0,4}]",
+      "1 - x^2/6 + x^4/120",
+    ),
+    (
+      "AsymptoticIntegrate[Sqrt[1+x t],{t,0,1},{x,0,2}]",
+      "1 + x/4 - x^2/24",
+    ),
+    (
+      "Solve[Sinh[t]==0&&-Infinity<=t<=Infinity,t,Reals]",
+      "{{t -> 0}}",
+    ),
+    (
+      "Solve[t^2==1&&-Infinity<t<Infinity,t]",
+      "{{t -> -1}, {t -> 1}}",
+    ),
+    ("Solve[t^2==1&&t<Infinity,t,Reals]", "{{t -> -1}, {t -> 1}}"),
+    (
+      "Reduce[t^2==1&&-Infinity<t<Infinity,t]",
+      "t == -1 || t == 1",
+    ),
+    (
+      "AsymptoticSolve[x^2-3 x+e x^3==0,x,{e,0,2}]",
+      "{{x -> 0}, {x -> 3 - 9*e + 54*e^2}, {x -> -3 - e^(-1)}}",
+    ),
+    (
+      "AsymptoticSolve[x^4-e x^2+e^3==0,x,{e,0,2}]",
+      "{{x -> -e - e^2/2}, {x -> e + e^2/2}, {x -> -Sqrt[e] + e^(3/2)/2}, {x -> Sqrt[e] - e^(3/2)/2}}",
+    ),
+    (
+      "AsymptoticSolve[(x-1)^3==e,x,{e,0,1}]",
+      "{{x -> 1 + e^(1/3)}, {x -> 1 - (-1)^(1/3)*e^(1/3)}, {x -> 1 + (-1)^(2/3)*e^(1/3)}}",
+    ),
+    (
+      "AsymptoticSolve[x^2==e^2,x,{e,0,3}]",
+      "{{x -> -e}, {x -> e}}",
+    ),
+    (
+      "AsymptoticSolve[x^2-2 a x+a^2==e,x,{e,0,1}]",
+      "{{x -> a - Sqrt[e]}, {x -> a + Sqrt[e]}}",
+    ),
+    (
+      "AsymptoticSolve[Log[x]==e,x->1,{e,0,3}]",
+      "{{x -> 1 + e + e^2/2 + e^3/6}}",
+    ),
+    (
+      "AsymptoticSolve[x Sin[x]==e,x->0,{e,0,2}]",
+      "{{x -> -Sqrt[e] - e^(3/2)/12}, {x -> Sqrt[e] + e^(3/2)/12}}",
+    ),
+    (
+      "AsymptoticSolve[x+E^x==1+e,x->0,{e,0,3}]",
+      "{{x -> e/2 - e^2/16 + e^3/192}}",
+    ),
+    ("AsymptoticSolve[2x==3e,x,e->0]", "{{x -> (3*e)/2}}"),
+    (
+      "AsymptoticIntegrate[E^(-x t) (1+t)^a,{t,0,Infinity},{x,Infinity,3}]",
+      "((-1 + a)*a)/x^3 + a/x^2 + x^(-1)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t) ArcTan[t],{t,0,Infinity},{x,Infinity,4}]",
+      "-2/x^4 + x^(-2)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x t) t^(-1/3),{t,0,Infinity},{x,Infinity,2}]",
+      "Gamma[2/3]/x^(2/3)",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-x (t^2+1)),{t,0,Infinity},{x,Infinity,1}]",
+      "(Sqrt[Pi]*Sqrt[x^(-1)])/(2*E^x)",
+    ),
+    (
+      "AsymptoticIntegrate[Sin[t^2],{t,0,x},{x,0,8}]",
+      "x^3/3 - x^7/42",
+    ),
+    (
+      "AsymptoticIntegrate[Log[1+t]/t,{t,0,x},{x,0,4}]",
+      "x - x^2/4 + x^3/9 - x^4/16 + x^5/25",
+    ),
+    (
+      "AsymptoticIntegrate[Sqrt[t] Cos[t],{t,0,x},{x,0,4}]",
+      "(2*x^(3/2))/3 - x^(7/2)/7",
+    ),
+    (
+      "AsymptoticIntegrate[E^(-t) t^3,{t,x,Infinity},{x,Infinity,2}]",
+      "(6 + 6*x + 3*x^2 + x^3)/E^x",
+    ),
+    (
+      "AsymptoticIntegrate[1/(1+t^2),{t,x,Infinity},{x,Infinity,5}]",
+      "-1/3*1/x^3 + x^(-1)",
+    ),
+    (
+      "AsymptoticIntegrate[1/(1+t^3),{t,x,Infinity},{x,Infinity,5}]",
+      "1/(2*x^2)",
+    ),
+    ("StringPadLeft[\"abc\",6,\"xy\"]", "\"xyxabc\""),
+    (
+      "StringRiffle[{{1,2},{3,4}},\"\\n\",\"\\t\"]",
+      "\"1\\t2\\n3\\t4\"",
+    ),
+    (
+      "StringTemplate[\"`a` and `b`\"][<|\"a\"->1,\"b\"->2|>]",
+      "\"1 and 2\"",
+    ),
+    (
+      "TextWords[\"Hello, world. It's fine.\"]",
+      "{\"Hello\", \"world\", \"It's\", \"fine\"}",
+    ),
+    (
+      "StringPartition[\"abcdefg\",3,1]",
+      "{\"abc\", \"bcd\", \"cde\", \"def\", \"efg\"}",
+    ),
+    ("StringRotateLeft[\"abcdef\",2]", "\"cdefab\""),
+    ("StringReverse[{\"abc\",\"de\"}]", "{\"cba\", \"ed\"}"),
+    (
+      "Counts[Characters[\"mississippi\"]]",
+      "<|\"m\" -> 1, \"i\" -> 4, \"s\" -> 4, \"p\" -> 2|>",
+    ),
+    (
+      "CharacterCounts[\"banana\"]",
+      "<|\"a\" -> 3, \"n\" -> 2, \"b\" -> 1|>",
+    ),
+    (
+      "LetterCounts[\"Hello World\"]",
+      "<|\"l\" -> 3, \"o\" -> 2, \"d\" -> 1, \"r\" -> 1, \"W\" -> 1, \"e\" -> 1, \"H\" -> 1|>",
+    ),
+    (
+      "WordCounts[\"the cat and the dog\"]",
+      "<|\"the\" -> 2, \"dog\" -> 1, \"and\" -> 1, \"cat\" -> 1|>",
+    ),
+    ("DigitCount[1023,2]", "{10, 0}"),
+    ("IntegerName[1234567]", "\"1 million 234 thousand 567\""),
+    ("IntegerName[21,\"Ordinal\"]", "\"twenty-first\""),
+    ("RomanNumeral[{1994,2024}]", "{\"MCMXCIV\", \"MMXXIV\"}"),
+    ("FromRomanNumeral[\"MCMXCIV\"]", "1994"),
+    (
+      "NumberExpand[123.45]",
+      "{100, 20, 3, 2/5, 1/20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.}",
+    ),
+    ("RealDigits[1/7]", "{{{1, 4, 2, 8, 5, 7}}, 0}"),
+    ("RealDigits[Pi,10,5]", "{{3, 1, 4, 1, 5}, 1}"),
+    ("MixedFractionParts[17/5]", "{3, 2/5}"),
+    ("Rationalize[0.333,0.01]", "1/3"),
+    ("ContinuedFraction[Sqrt[7]]", "{2, {1, 1, 1, 4}}"),
+    ("FromContinuedFraction[{2,{1,1,1,4}}]", "Sqrt[7]"),
+    ("Convergents[Pi,4]", "{3, 22/7, 333/106, 355/113}"),
+    ("EulerPhi[Range[10]]", "{1, 1, 2, 2, 4, 2, 6, 4, 6, 4}"),
+    ("DivisorSum[12,#^2&]", "210"),
+    ("MoebiusMu[Range[10]]", "{1, -1, -1, 0, -1, 1, -1, 0, 0, 1}"),
+    ("PrimeNu[360]", "3"),
+    ("PrimeOmega[360]", "6"),
+    ("LiouvilleLambda[Range[8]]", "{1, -1, -1, 1, -1, 1, -1, -1}"),
+    ("JacobiSymbol[2,15]", "1"),
+    ("PrimitiveRoot[23]", "5"),
+    ("PrimitiveRootList[13]", "{2, 6, 7, 11}"),
+    ("MultiplicativeOrder[3,17]", "16"),
+    ("PowerModList[3,1/2,11]", "{5, 6}"),
+    ("ChineseRemainder[{2,3,2},{3,5,7}]", "23"),
+    (
+      "IntegerPartitions[6,3]",
+      "{{6}, {5, 1}, {4, 2}, {4, 1, 1}, {3, 3}, {3, 2, 1}, {2, 2, 2}}",
+    ),
+    ("PartitionsQ[10]", "10"),
+    ("FrobeniusNumber[{6,9,20}]", "43"),
+    ("FrobeniusSolve[{3,5},17]", "{{4, 1}}"),
+    ("SquaresR[2,25]", "12"),
+    ("PowersRepresentations[50,2,2]", "{{1, 7}, {5, 5}}"),
+    ("Permanent[{{1,2},{3,4}}]", "10"),
+    ("MatrixRank[{{1,2},{2,4}}]", "1"),
+  ]);
+}
+
+#[test]
+fn asymptotic_roots_and_integrals_4() {
+  check(&[
+    ("NullSpace[{{1,2,3},{4,5,6},{7,8,9}}]", "{{1, -2, 1}}"),
+    ("Eigensystem[{{2,1},{1,2}}]", "{{3, 1}, {{1, 1}, {-1, 1}}}"),
+    (
+      "JordanDecomposition[{{1,1},{0,1}}]",
+      "{{{1, 0}, {0, 1}}, {{1, 1}, {0, 1}}}",
+    ),
+    (
+      "MatrixExp[{{0,1},{-1,0}}t]",
+      "{{Cos[t], Sin[t]}, {-Sin[t], Cos[t]}}",
+    ),
+    ("MatrixLog[{{1,1},{0,1}}]", "{{0, 1}, {0, 0}}"),
+    (
+      "CharacteristicPolynomial[{{a,b},{c,d}},x]",
+      "-(b*c) + a*d - a*x - d*x + x^2",
+    ),
+    (
+      "LUDecomposition[{{1,2},{3,4}}]",
+      "{LowerTriangularMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 0}, {3, 1}}]], UpperTriangularMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 2}, {0, -2}}]], PermutationMatrix[StructuredArray`StructuredData[{2, 2}, {Cycles[{}], Infinity}]], 0}",
+    ),
+    (
+      "QRDecomposition[{{1,2},{3,4}}]",
+      "{{{1/Sqrt[10], 3/Sqrt[10]}, {3/Sqrt[10], -(1/Sqrt[10])}}, {{Sqrt[10], 7*Sqrt[2/5]}, {0, Sqrt[2/5]}}}",
+    ),
+    (
+      "CholeskyDecomposition[{{2,1},{1,2}}]",
+      "{{Sqrt[2], 1/Sqrt[2]}, {0, Sqrt[3/2]}}",
+    ),
+    (
+      "HermiteDecomposition[{{2,3},{4,5}}]",
+      "{{{-5, 3}, {2, -1}}, {{2, 0}, {0, 1}}}",
+    ),
+    (
+      "Orthogonalize[{{1,1},{1,0}}]",
+      "{{1/Sqrt[2], 1/Sqrt[2]}, {1/Sqrt[2], -(1/Sqrt[2])}}",
+    ),
+    ("Projection[{1,2,3},{1,1,1}]", "{2, 2, 2}"),
+    ("KroneckerProduct[{{1,2}},{{3},{4}}]", "{{3, 6}, {4, 8}}"),
+    ("Tr[Array[a,{3,3}]]", "a[1, 1] + a[2, 2] + a[3, 3]"),
+    (
+      "Minors[{{1,2,3},{4,5,6},{7,8,9}}]",
+      "{{-3, -6, -3}, {-6, -12, -6}, {-3, -6, -3}}",
+    ),
+    ("Adjugate[{{a,b},{c,d}}]", "{{d, -b}, {-c, a}}"),
+    (
+      "ArrayFlatten[{{{{1}},{{2}}},{{{3}},{{4}}}}]",
+      "{{1, 2}, {3, 4}}",
+    ),
+    (
+      "TensorContract[Array[a,{2,2,2}],{{1,3}}]",
+      "{a[1, 1, 1] + a[2, 1, 2], a[1, 2, 1] + a[2, 2, 2]}",
+    ),
+    (
+      "LeviCivitaTensor[3]//Normal",
+      "{{{0, 0, 0}, {0, 0, 1}, {0, -1, 0}}, {{0, 0, -1}, {0, 0, 0}, {1, 0, 0}}, {{0, 1, 0}, {-1, 0, 0}, {0, 0, 0}}}",
+    ),
+    ("Signature[{3,1,2}]", "1"),
+    (
+      "PermutationCycles[{2,3,1,5,4}]",
+      "Cycles[{{1, 2, 3}, {4, 5}}]",
+    ),
+    ("PermutationOrder[Cycles[{{1,2},{3,4,5}}]]", "6"),
+    ("GroupOrder[SymmetricGroup[5]]", "120"),
+    (
+      "GroupElements[CyclicGroup[4]]",
+      "{Cycles[{}], Cycles[{{1, 2, 3, 4}}], Cycles[{{1, 3}, {2, 4}}], Cycles[{{1, 4, 3, 2}}]}",
+    ),
+    (
+      "PermutationProduct[Cycles[{{1,2}}],Cycles[{{2,3}}]]",
+      "Cycles[{{1, 3, 2}}]",
+    ),
+    ("Tally[{a,b,a,c,b,a}]", "{{a, 3}, {b, 2}, {c, 1}}"),
+    ("SplitBy[{1,3,2,4,5},OddQ]", "{{1, 3}, {2, 4}, {5}}"),
+    (
+      "GatherBy[Range[10],Mod[#,3]&]",
+      "{{1, 4, 7, 10}, {2, 5, 8}, {3, 6, 9}}",
+    ),
+    (
+      "SequenceCases[{1,2,3,4,5},{x_,y_}/;y>x]",
+      "{{1, 2}, {3, 4}}",
+    ),
+    ("SequencePosition[{a,b,a,b},{a,b}]", "{{1, 2}, {3, 4}}"),
+    ("SequenceSplit[{1,2,0,3,4},{0}]", "{{1, 2}, {3, 4}}"),
+    ("LongestCommonSequence[\"abcde\",\"ace\"]", "\"ace\""),
+    ("LongestCommonSubsequence[\"abcde\",\"bcd\"]", "\"bcd\""),
+    ("EditDistance[\"kitten\",\"sitting\"]", "3"),
+    (
+      "SequenceAlignment[\"abcde\",\"abxde\"]",
+      "{\"ab\", {\"c\", \"x\"}, \"de\"}",
+    ),
+    ("DamerauLevenshteinDistance[\"ab\",\"ba\"]", "1"),
+    (
+      "Subsequences[{1,2,3}]",
+      "{{}, {1}, {2}, {3}, {1, 2}, {2, 3}, {1, 2, 3}}",
+    ),
+    ("TakeLargestBy[{-5,3,4},Abs,2]", "{-5, 4}"),
+    ("MinimalBy[{-3,2,-1},Abs]", "{-1}"),
+    ("PositionLargest[{3,1,4,1,5}]", "{5}"),
+    ("FoldPairList[{#1+#2,#1 #2}&,1,{1,2,3}]", "{2, 3, 5}"),
+    ("FoldWhileList[Plus,0,{1,2,3,4},#<5&]", "{0, 1, 3, 6}"),
+    ("NestWhileList[#/2&,16,EvenQ]", "{16, 8, 4, 2, 1}"),
+    ("FixedPointList[Floor[#/2]&,10]", "{10, 5, 2, 1, 0, 0}"),
+    ("TakeDrop[Range[6],2]", "{{1, 2}, {3, 4, 5, 6}}"),
+    ("BlockMap[Total,Range[6],2]", "{3, 7, 11}"),
+    ("ArrayReduce[Total,{{1,2},{3,4}},1]", "{4, 6}"),
+    (
+      "GroupBy[{{a,1},{b,2},{a,3}},First->Last]",
+      "<|a -> {1, 3}, b -> {2}|>",
+    ),
+    ("KeySortBy[<|b->1,a->2|>,ToString]", "<|a -> 2, b -> 1|>"),
+    ("AssociationMap[#^2&,{1,2}]", "<|1 -> 1, 2 -> 4|>"),
+    ("PositionIndex[{a,b,a}]", "<|a -> {1, 3}, b -> {2}|>"),
+    ("Query[All,\"x\"][{<|\"x\"->1|>,<|\"x\"->2|>}]", "{1, 2}"),
+    (
+      "NumberExpand[1.5]",
+      "{1, 1/2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.}",
+    ),
+    (
+      "NumberExpand[0.125]",
+      "{0, 1/10, 1/50, 1/200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.}",
+    ),
+    ("NumberExpand[12345]", "{10000, 2000, 300, 40, 5}"),
+    (
+      "NumberExpand[-12.5]",
+      "{-10, -2, -1/2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.}",
+    ),
+    (
+      "NumberExpand[1234,2]",
+      "{1024, 0, 0, 128, 64, 0, 16, 0, 0, 2, 0}",
+    ),
+    (
+      "JoinAcross[{<|\"a\"->1,\"b\"->2|>},{<|\"k\"->1,\"c\"->3|>},\"a\"->\"k\"]",
+      "{<|\"a\" -> 1, \"b\" -> 2, \"k\" -> 1, \"c\" -> 3|>}",
+    ),
+    (
+      "JoinAcross[{<|1->1,b->2|>},{<|1->1,c->3|>},1]",
+      "{<|1 -> 1, b -> 2, c -> 3|>}",
+    ),
+    (
+      "Integrate[x^2 Exp[-a x],{x,0,Infinity},Assumptions->a>0]",
+      "2/a^3",
+    ),
+    (
+      "Integrate[Sin[x]^4,x]",
+      "(3*x)/8 - Sin[2*x]/4 + Sin[4*x]/32",
+    ),
+    (
+      "Integrate[1/(a+b Cos[x]),x]",
+      "(-2*ArcTanh[((a - b)*Tan[x/2])/Sqrt[-a^2 + b^2]])/Sqrt[-a^2 + b^2]",
+    ),
+    (
+      "Integrate[Sqrt[a^2-x^2],x]",
+      "(x*Sqrt[a^2 - x^2])/2 + (a^2*ArcTan[x/Sqrt[a^2 - x^2]])/2",
+    ),
+    ("Integrate[x ArcTan[x],x]", "(-x + (1 + x^2)*ArcTan[x])/2"),
+    ("Integrate[Log[x]/x^2,x]", "(-1 - Log[x])/x"),
+    ("Integrate[1/(x Sqrt[x^2-1]),x]", "ArcTan[Sqrt[-1 + x^2]]"),
+    ("Integrate[Tan[x]^3,x]", "Log[Cos[x]] + Sec[x]^2/2"),
+    (
+      "Integrate[E^(2x) Sin[3x],x]",
+      "(E^(2*x)*(-3*Cos[3*x] + 2*Sin[3*x]))/13",
+    ),
+    (
+      "Integrate[x/(x^2+2x+5),x]",
+      "-1/2*ArcTan[(1 + x)/2] + Log[5 + 2*x + x^2]/2",
+    ),
+    ("Integrate[(x+1)/(x^3-x),x]", "Log[1 - x] - Log[x]"),
+    ("Limit[(1+1/n)^n,n->Infinity]", "E"),
+    ("Limit[(Sin[x]-x)/x^3,x->0]", "-1/6"),
+    ("Limit[x Log[x],x->0]", "0"),
+    ("Limit[(a^x-1)/x,x->0]", "Log[a]"),
+    ("Limit[Gamma[x] x,x->0]", "1"),
+    ("Limit[(x^x-1)/(x Log[x]),x->0]", "1"),
+    (
+      "Series[Tan[x],{x,Pi/2,2}]",
+      "SeriesData[x, Pi/2, {-1, 0, 1/3}, -1, 3, 1]",
+    ),
+    (
+      "Series[x/(E^x-1),{x,0,6}]",
+      "SeriesData[x, 0, {1, -1/2, 1/12, 0, -1/720, 0, 1/30240}, 0, 7, 1]",
+    ),
+    (
+      "Series[Sqrt[1+x+x^2],{x,0,3}]",
+      "SeriesData[x, 0, {1, 1/2, 3/8, -3/16}, 0, 4, 1]",
+    ),
+    (
+      "Series[Gamma[x],{x,0,1}]",
+      "SeriesData[x, 0, {1, -EulerGamma, (6*EulerGamma^2 + Pi^2)/12}, -1, 2, 1]",
+    ),
+  ]);
+}
+
+#[test]
+fn asymptotic_roots_and_integrals_5() {
+  check(&[
+    (
+      "Series[Log[Sin[x]],{x,0,4}]",
+      "SeriesData[x, 0, {Log[x], 0, -1/6, 0, -1/180}, 0, 5, 1]",
+    ),
+    (
+      "Sum[1/(k(k+2)),{k,1,n}]",
+      "3/4 - (3 + 2*n)/(2*(1 + n)*(2 + n))",
+    ),
+    ("Sum[k^3,{k,1,n}]", "(n^2*(1 + n)^2)/4"),
+    ("Sum[Binomial[n,k]^2,{k,0,n}]", "Binomial[2*n, n]"),
+    ("Sum[(-1)^k/(2k+1),{k,0,Infinity}]", "Pi/4"),
+    ("Product[1-1/k^2,{k,2,Infinity}]", "1/2"),
+    ("Product[k,{k,1,n}]", "n!"),
+    (
+      "Solve[x^4-5x^2+4==0,x]",
+      "{{x -> -2}, {x -> -1}, {x -> 1}, {x -> 2}}",
+    ),
+    ("Solve[Sqrt[x+3]==x-3,x]", "{{x -> 6}}"),
+    (
+      "Solve[{x^2+y^2==25,x+y==7},{x,y}]",
+      "{{x -> 3, y -> 4}, {x -> 4, y -> 3}}",
+    ),
+    (
+      "Solve[a x^2+b x+c==0,x]",
+      "{{x -> (-b - Sqrt[b^2 - 4*a*c])/(2*a)}, {x -> (-b + Sqrt[b^2 - 4*a*c])/(2*a)}}",
+    ),
+    (
+      "Solve[2^x==8,x]",
+      "{{x -> ConditionalExpression[((2*I)*Pi*C[1])/Log[2] + Log[8]/Log[2], Element[C[1], Integers]]}}",
+    ),
+    ("Solve[Log[x]+Log[x-1]==Log[6],x]", "{{x -> 3}}"),
+    ("Solve[Abs[2x-1]==5,x,Reals]", "{{x -> -2}, {x -> 3}}"),
+    ("Reduce[x^2-5x+6<0,x]", "Inequality[2, Less, x, Less, 3]"),
+    (
+      "Reduce[Abs[x-2]<3,x,Reals]",
+      "Inequality[-1, Less, x, Less, 5]",
+    ),
+    (
+      "Reduce[a x==b,x]",
+      "(b == 0 && a == 0) || (a != 0 && x == b/a)",
+    ),
+    (
+      "FindInstance[x^2+y^2==25&&x>0&&y>0,{x,y},Integers]",
+      "{{x -> 3, y -> 4}}",
+    ),
+    ("Minimize[x^2+2x+3,x]", "{2, {x -> -1}}"),
+    (
+      "Minimize[{x+y,x^2+y^2<=1},{x,y}]",
+      "{-Sqrt[2], {x -> -(1/Sqrt[2]), y -> -(1/Sqrt[2])}}",
+    ),
+    ("Maximize[{x y,x+y==10},{x,y}]", "{25, {x -> 5, y -> 5}}"),
+    ("ArgMin[(x-3)^2,x]", "3"),
+    (
+      "NMinimize[(x-1)^2+(y-2)^2,{x,y}]",
+      "{0., {x -> 1., y -> 2.}}",
+    ),
+    ("FindRoot[Cos[x]==x,{x,1}]", "{x -> 0.7390851332151607}"),
+    ("DSolve[y'[x]==y[x],y[x],x]", "{{y[x] -> E^x*C[1]}}"),
+    (
+      "DSolve[{y''[x]+y[x]==0,y[0]==1,y'[0]==0},y[x],x]",
+      "{{y[x] -> Cos[x]}}",
+    ),
+    (
+      "DSolve[y'[x]+y[x]==Sin[x],y[x],x]",
+      "{{y[x] -> C[1]/E^x + (-Cos[x] + Sin[x])/2}}",
+    ),
+    (
+      "DSolve[x y'[x]==y[x]+x^2,y[x],x]",
+      "{{y[x] -> x^2 + x*C[1]}}",
+    ),
+    (
+      "DSolve[y''[x]+2y'[x]+5y[x]==0,y[x],x]",
+      "{{y[x] -> (C[2]*Cos[2*x])/E^x + (C[1]*Sin[2*x])/E^x}}",
+    ),
+    (
+      "RSolve[{a[n+1]==2a[n]+1,a[0]==0},a[n],n]",
+      "{{a[n] -> -1 + 2^n}}",
+    ),
+    (
+      "RSolve[a[n+2]==a[n+1]+a[n],a[n],n]",
+      "{{a[n] -> C[1]*Fibonacci[n] + C[2]*LucasL[n]}}",
+    ),
+    ("LaplaceTransform[t^2 Exp[-3t],t,s]", "2/(3 + s)^3"),
+    ("FourierTransform[Exp[-t^2],t,w]", "1/(Sqrt[2]*E^(w^2/4))"),
+    ("ZTransform[n 2^n,n,z]", "(2*z)/(-2 + z)^2"),
+    ("Simplify[Sin[x]^2+Cos[x]^2]", "1"),
+    ("FullSimplify[Gamma[n+1]/Gamma[n]]", "n"),
+    ("TrigExpand[Sin[a+b]]", "Cos[b]*Sin[a] + Cos[a]*Sin[b]"),
+    ("TrigReduce[Sin[x]^3]", "(3*Sin[x] - Sin[3*x])/4"),
+    (
+      "TrigFactor[Sin[x]+Sin[y]]",
+      "2*Cos[x/2 - y/2]*Sin[x/2 + y/2]",
+    ),
+    (
+      "Factor[x^6-1]",
+      "(-1 + x)*(1 + x)*(1 - x + x^2)*(1 + x + x^2)",
+    ),
+    ("Factor[x^4+4]", "(2 - 2*x + x^2)*(2 + 2*x + x^2)"),
+    (
+      "Expand[(a+b+c)^3]",
+      "a^3 + 3*a^2*b + 3*a*b^2 + b^3 + 3*a^2*c + 6*a*b*c + 3*b^2*c + 3*a*c^2 + 3*b*c^2 + c^3",
+    ),
+    ("Apart[1/(x^2 (x+1))]", "x^(-2) - x^(-1) + (1 + x)^(-1)"),
+    ("Together[1/x+1/(x+1)]", "(1 + 2*x)/(x*(1 + x))"),
+    ("Cancel[(x^3-1)/(x-1)]", "1 + x + x^2"),
+    (
+      "Collect[(x+a)^2+(x+b)^2,x]",
+      "a^2 + b^2 + (2*a + 2*b)*x + 2*x^2",
+    ),
+    (
+      "PolynomialQuotientRemainder[x^4+1,x^2+1,x]",
+      "{-1 + x^2, 2}",
+    ),
+    ("PolynomialGCD[x^4-1,x^6-1]", "-1 + x^2"),
+    ("Resultant[x^2+a,x^3+b,x]", "a^3 + b^2"),
+    ("Discriminant[x^3+p x+q,x]", "-4*p^3 - 27*q^2"),
+    (
+      "GroebnerBasis[{x^2+y^2-1,x-y},{x,y}]",
+      "{-1 + 2*y^2, x - y}",
+    ),
+    ("MinimalPolynomial[Sqrt[2]+Sqrt[3],x]", "1 - 10*x^2 + x^4"),
+    (
+      "RootReduce[Sqrt[2]+Sqrt[3]]",
+      "Root[1 - 10*#1^2 + #1^4 & , 4, 0]",
+    ),
+    ("ToRadicals[Root[#^3-2&,1]]", "2^(1/3)"),
+    (
+      "NumberExpand[0.1]",
+      "{0, 1/10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.}",
+    ),
+    (
+      "NumberExpand[12345.678]",
+      "{10000, 2000, 300, 40, 5, 3/5, 7/100, 1/125, 0, 0, 0, 0, 0, 0, 0, 0.}",
+    ),
+    ("NumberExpand[1/8]", "{1/8}"),
+    ("NumberExpand[1/3]", "{1/3}"),
+    ("NumberExpand[Pi]", "NumberExpand[Pi]"),
+    (
+      "NumberExpand[-0.5]",
+      "{0, -1/2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.}",
+    ),
+    (
+      "NumberExpand[100.]",
+      "{100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.}",
+    ),
+    (
+      "NumberExpand[1.*^20]",
+      "{100000000000000000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.}",
+    ),
+    (
+      "NumberExpand[3.14159]",
+      "{3, 1/10, 1/25, 1/1000, 1/2000, 9/100000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.}",
+    ),
+    ("NumberExpand[1234,10,2]", "{1000, 234}"),
+    ("NumberExpand[1.5,10,3]", "{1, 1/2, 0.}"),
+    ("NumberExpand[3/4]", "{3/4}"),
+    ("NumberExpand[0]", "{0}"),
+    ("NumberExpand[-120]", "{-100, -20, 0}"),
+    (
+      "JoinAcross[{<|\"a\"->1,\"b\"->2|>,<|\"a\"->2,\"b\"->5|>},{<|\"a\"->3,\"c\"->7|>,<|\"a\"->1,\"c\"->3|>},\"a\",\"Outer\"]",
+      "{<|\"a\" -> 1, \"b\" -> 2, \"c\" -> 3|>, <|\"a\" -> 2, \"b\" -> 5, \"c\" -> Missing[\"Unmatched\"]|>, <|\"a\" -> 3, \"b\" -> Missing[\"Unmatched\"], \"c\" -> 7|>}",
+    ),
+    (
+      "JoinAcross[{<|\"a\"->1,\"b\"->2|>,<|\"a\"->2,\"b\"->5|>},{<|\"a\"->3,\"c\"->7|>,<|\"a\"->1,\"c\"->3|>},\"a\",\"Right\"]",
+      "{<|\"a\" -> 1, \"b\" -> 2, \"c\" -> 3|>, <|\"a\" -> 3, \"b\" -> Missing[\"Unmatched\"], \"c\" -> 7|>}",
+    ),
+    (
+      "JoinAcross[{<|\"a\"->1,\"b\"->2|>,<|\"a\"->2,\"b\"->5|>},{<|\"a\"->3,\"c\"->7|>,<|\"a\"->1,\"c\"->3|>},\"a\",\"Left\"]",
+      "{<|\"a\" -> 1, \"b\" -> 2, \"c\" -> 3|>, <|\"a\" -> 2, \"b\" -> 5, \"c\" -> Missing[\"Unmatched\"]|>}",
+    ),
+    (
+      "JoinAcross[{<|\"a\"->1,\"b\"->2|>,<|\"a\"->2,\"b\"->5|>},{<|\"k\"->3,\"c\"->7|>,<|\"k\"->1,\"c\"->3|>},\"a\"->\"k\",\"Outer\"]",
+      "{<|\"a\" -> 1, \"b\" -> 2, \"k\" -> 1, \"c\" -> 3|>, <|\"a\" -> 2, \"b\" -> 5, \"k\" -> Missing[\"Unmatched\"], \"c\" -> Missing[\"Unmatched\"]|>, <|\"a\" -> Missing[\"Unmatched\"], \"b\" -> Missing[\"Unmatched\"], \"k\" -> 3, \"c\" -> 7|>}",
+    ),
+    (
+      "JoinAcross[{<|\"a\"->1,\"b\"->2|>,<|\"a\"->2,\"b\"->5|>},{<|\"k\"->3,\"c\"->7|>,<|\"k\"->1,\"c\"->3|>},\"a\"->\"k\",\"Right\"]",
+      "{<|\"a\" -> 1, \"b\" -> 2, \"k\" -> 1, \"c\" -> 3|>, <|\"a\" -> Missing[\"Unmatched\"], \"b\" -> Missing[\"Unmatched\"], \"k\" -> 3, \"c\" -> 7|>}",
+    ),
+    (
+      "JoinAcross[{<|\"a\"->1,\"b\"->2|>},{<|\"a\"->1,\"b\"->3|>,<|\"a\"->4,\"b\"->3|>},\"a\",\"Right\"]",
+      "{<|\"a\" -> 1, \"b\" -> 2|>, <|\"a\" -> 4, \"b\" -> Missing[\"Unmatched\"]|>}",
+    ),
+    (
+      "JoinAcross[{<|\"a\"->1|>,<|\"a\"->1|>},{<|\"a\"->1,\"c\"->3|>,<|\"a\"->1,\"c\"->4|>},\"a\",\"Right\"]",
+      "{<|\"a\" -> 1, \"c\" -> 3|>, <|\"a\" -> 1, \"c\" -> 4|>, <|\"a\" -> 1, \"c\" -> 3|>, <|\"a\" -> 1, \"c\" -> 4|>}",
+    ),
+  ]);
+}
+
+#[test]
+fn messages_for_asymptotic_roots_and_integrals() {
+  check_messages(&[
+    (
+      "AsymptoticSolve[{x^2+y==1+e,x-y==1},{x->1,y->0},{e,0,2}]",
+      "AsymptoticSolve::ivar: x -> 1 is not a valid variable.",
+    ),
+    (
+      "AsymptoticSolve[x^2==1+e,x,{e,0,0}]",
+      "AsymptoticSolve::ords: The order specification 0 is not a positive integer.",
+    ),
+    (
+      "AsymptoticSolve[x^2==1+e,x]",
+      "AsymptoticSolve::argt: AsymptoticSolve called with 2 arguments; 3 or 4 arguments are expected.",
+    ),
+    (
+      "AsymptoticSolve[x^2==1+e,x,3]",
+      "AsymptoticSolve::arg3: The third argument to AsymptoticSolve should be a list of three elements or a rule.",
+    ),
+    (
+      "AsymptoticSolve[x^2==1+e,x,{e,0,2},Foo]",
+      "AsymptoticSolve::doms: The domain specification Foo should be Reals or Complexes.",
+    ),
+    (
+      "KnapsackSolve[{a,b},3]",
+      "KnapsackSolve::invsttr: Each collection of payoff, cost and maximum count is expected to be given as a numeric quantity, a quantity, a list, a list of rules, an association or a quantity array.",
+    ),
+    (
+      "KnapsackSolve[{1,2,3}]",
+      "KnapsackSolve::argr: KnapsackSolve called with 1 argument; 2 arguments are expected.",
+    ),
+    (
+      "KnapsackSolve[{{1,2,{0,3}},{3,4,{1,2}}},10]",
+      "KnapsackSolve::invmcnt: Each maximum count specification is expected to be a dimensionless non-negative integer or Infinity.",
+    ),
+    (
+      "FindVertexCover[x]",
+      "FindVertexCover::graph: A graph object is expected at position 1 in FindVertexCover[x].",
+    ),
+    (
+      "LinearOptimization[x+y,{x>=3/2,y>=1/3},{Element[x,Integers],y}]",
+      "LinearOptimization::lpip: Warning: integer linear programming will use a machine-precision approximation of the inputs.",
+    ),
+    (
+      "LinearOptimization[-x,{x>=1},{x}]",
+      "LinearOptimization::ubnd: The problem is unbounded.",
+    ),
+    (
+      "LinearOptimization[x,{x>=2,x<=1},{x}]",
+      "LinearOptimization::nsolc: There are no points that satisfy the constraints.",
+    ),
+    (
+      "AsymptoticSolve[x^2+x+1==e,x,Reals]",
+      "AsymptoticSolve::arg3: The third argument to AsymptoticSolve should be a list of three elements or a rule.",
+    ),
+  ]);
+}

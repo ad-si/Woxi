@@ -2541,7 +2541,7 @@ PolynomialLCM,"Least common multiple of polynomials",✅,pure,2.0,2533
 TensorWedge,"Antisymmetrized product of tensors as a SymmetrizedArray",✅,pure,9.0,2533
 SmithDecomposition,"gives the Smith normal form decomposition of an integer matrix",✅,none,10.2,2535
 SpheroidalPS,"",🚫,,6.0,2535
-AsymptoticSolve,"Find asymptotic solutions to equations near a point",✅,pure,12.0,2541
+AsymptoticSolve,"Series of the roots of an equation or of a regular system in a parameter, also Puiseux series and roots that go to infinity",✅,pure,12.0,2541
 CandlestickChart,"Open-high-low-close candles of dated financial data",✅,pure,8.0,2541
 ListFourierSequenceTransform,"Discrete-time Fourier transform of a list sequence",✅,pure,9.0,2541
 LogitModelFit,"Logistic regression model fitting via IRLS",✅,pure,7.0,2541
@@ -2881,7 +2881,7 @@ PairedSmoothHistogram,"Two smooth kernel density histograms drawn back to back",
 PrimitiveRootList,"List of primitive roots modulo n",✅,none,10.0,2880
 RefreshRate,"",🚫,,6.0,2880
 AlphabeticOrder,"Compare strings in alphabetical order",✅,none,10.3,2889
-AsymptoticIntegrate,"Compute the asymptotic series of an integral or antiderivative",✅,pure,11.3,2889
+AsymptoticIntegrate,"Series of an integral in a variable or a parameter; at infinity by Watson lemma, integration by parts and the leading term of the Laplace method",✅,pure,11.3,2889
 DerivativeFilter,"",🚫,,8.0,2889
 DifferenceDelta,"Compute the forward difference of an expression",✅,pure,7.0,2889
 GraphPeriphery,"Vertices with maximum eccentricity",✅,1,8.0,2889

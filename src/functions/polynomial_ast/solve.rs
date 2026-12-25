@@ -4034,6 +4034,12 @@ fn contains_inequality_call(e: &Expr) -> bool {
 }
 
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [system, vars, domain @ Expr::Identifier(d)] = args
+    && d == "Reals"
+    && let Some(bounded) = without_infinite_bounds(system)
+  {
+    return solve_ast(&[bounded, vars.clone(), domain.clone()]);
+  }
   if let Some(solutions) = super::solve_periodic::solve_bounded_product(args)
     .or_else(|| super::solve_periodic::solve_mixed_product(args))
   {
@@ -4069,6 +4075,78 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(with_logarithms_of_primes(solved));
   }
   Ok(solved)
+}
+
+/// A conjunction without the bounds that every real number keeps
+/// (`-Infinity <= x`, `x < Infinity`); `None` if there are none, or nothing
+/// else.
+fn without_infinite_bounds(system: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = system else {
+    return None;
+  };
+  if name != "And" {
+    return None;
+  }
+  let endless = |e: &Expr| -> Option<bool> {
+    if matches!(e, Expr::Identifier(s) if s == "Infinity") {
+      Some(true)
+    } else {
+      crate::functions::math_ast::is_neg_infinity(e).then_some(false)
+    }
+  };
+  let mut changed = false;
+  let mut kept = Vec::with_capacity(args.len());
+  for part in args {
+    let Expr::Comparison {
+      operands,
+      operators,
+    } = part
+    else {
+      kept.push(part.clone());
+      continue;
+    };
+    let (mut first, mut last) = (0, operators.len());
+    while first < last {
+      let rising = match operators[first] {
+        ComparisonOp::Less | ComparisonOp::LessEqual => true,
+        ComparisonOp::Greater | ComparisonOp::GreaterEqual => false,
+        _ => break,
+      };
+      if endless(&operands[first]) != Some(!rising) {
+        break;
+      }
+      first += 1;
+    }
+    while first < last {
+      let rising = match operators[last - 1] {
+        ComparisonOp::Less | ComparisonOp::LessEqual => true,
+        ComparisonOp::Greater | ComparisonOp::GreaterEqual => false,
+        _ => break,
+      };
+      if endless(&operands[last]) != Some(rising) {
+        break;
+      }
+      last -= 1;
+    }
+    if first == 0 && last == operators.len() {
+      kept.push(part.clone());
+      continue;
+    }
+    changed = true;
+    if first < last {
+      kept.push(Expr::Comparison {
+        operands: operands[first..=last].to_vec(),
+        operators: operators[first..last].to_vec(),
+      });
+    }
+  }
+  if !changed || kept.is_empty() {
+    return None;
+  }
+  if kept.len() == 1 {
+    return kept.pop();
+  }
+  Some(call("And", kept))
 }
 
 /// Solutions over the reals have their quotients of logarithms of rational

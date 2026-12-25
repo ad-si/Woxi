@@ -32496,245 +32496,6 @@ pub fn leading_series_term(
   None
 }
 
-/// AsymptoticSolve[eqn, x -> x0, n] — find asymptotic solutions of eqn near x = x0 to order n.
-///
-/// Uses Series expansion and iterative coefficient solving.
-pub fn asymptotic_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 3 {
-    return Ok(unevaluated("AsymptoticSolve", args));
-  }
-
-  // Parse the equation: eqn can be f == 0 or just f (treated as f == 0)
-  let f_expr = match &args[0] {
-    Expr::Comparison {
-      operands,
-      operators,
-    } if operators.len() == 1
-      && operators[0] == ComparisonOp::Equal
-      && operands.len() == 2 =>
-    {
-      // f == g becomes f - g
-      if matches!(&operands[1], Expr::Integer(0)) {
-        operands[0].clone()
-      } else {
-        plus2(
-          operands[0].clone(),
-          times2(Expr::Integer(-1), operands[1].clone()),
-        )
-      }
-    }
-    // Also handle FunctionCall "Equal"
-    Expr::FunctionCall {
-      name,
-      args: eq_args,
-    } if name == "Equal" && eq_args.len() == 2 => {
-      if matches!(&eq_args[1], Expr::Integer(0)) {
-        eq_args[0].clone()
-      } else {
-        plus2(
-          eq_args[0].clone(),
-          times2(Expr::Integer(-1), eq_args[1].clone()),
-        )
-      }
-    }
-    other => other.clone(),
-  };
-
-  // Parse x -> x0
-  let (var_name, x0) = match &args[1] {
-    Expr::Rule {
-      pattern,
-      replacement,
-    } => match pattern.as_ref() {
-      Expr::Identifier(name) => (name.clone(), *replacement.clone()),
-      _ => {
-        return Ok(unevaluated("AsymptoticSolve", args));
-      }
-    },
-    _ => {
-      return Ok(unevaluated("AsymptoticSolve", args));
-    }
-  };
-
-  // Parse order: must be a list {param, val, n} or a rule param -> val.
-  // A plain integer is not valid (Wolfram returns unevaluated).
-  let order = match &args[2] {
-    Expr::List(items) if items.len() == 3 => match &items[2] {
-      Expr::Integer(n) => *n,
-      _ => {
-        return Ok(unevaluated("AsymptoticSolve", args));
-      }
-    },
-    Expr::Integer(n) => *n,
-    _ => {
-      return Ok(unevaluated("AsymptoticSolve", args));
-    }
-  };
-
-  // When 3rd arg is a plain integer (not a list/rule with perturbation param),
-  // Wolfram returns unevaluated.
-  if matches!(&args[2], Expr::Integer(_)) {
-    return Ok(unevaluated("AsymptoticSolve", args));
-  }
-
-  if order < 1 {
-    return Ok(Expr::List(vec![].into()));
-  }
-
-  // Compute the series expansion of f around x0
-  let series_result = series_ast(&[
-    f_expr.clone(),
-    Expr::List(
-      vec![
-        Expr::Identifier(var_name.clone()),
-        x0.clone(),
-        Expr::Integer(order),
-      ]
-      .into(),
-    ),
-  ])?;
-
-  // Extract SeriesData coefficients
-  let Some((coeffs, min_pow)) = extract_series_coefficients(&series_result)
-  else {
-    return Ok(unevaluated("AsymptoticSolve", args));
-  };
-
-  if coeffs.is_empty() {
-    return Ok(Expr::List(vec![].into()));
-  }
-
-  // Use the series to find solutions via InverseSeries approach:
-  // f(x) = c0 + c1*(x-x0) + c2*(x-x0)^2 + ... = 0
-  // If c0 == 0, x = x0 is already a solution. Look at the structure.
-  // If c0 != 0, we need to solve for x-x0.
-
-  // Use Newton-like iteration on the truncated polynomial
-  // Build the polynomial: sum of c_k * t^(k + min_power) where t = x - x0
-  // and solve this polynomial for t using Solve
-
-  // Build the polynomial expression in a temporary variable
-  let t_var = id_expr("AsymptoticSolve$t");
-
-  let mut poly_terms: Vec<Expr> = Vec::new();
-  for (i, coeff) in coeffs.iter().enumerate() {
-    if matches!(coeff, Expr::Integer(0)) {
-      continue;
-    }
-    let power = min_pow + i as i128;
-    let term = if power == 0 {
-      coeff.clone()
-    } else if power == 1 {
-      times2(coeff.clone(), t_var.clone())
-    } else {
-      times2(coeff.clone(), pow2(t_var.clone(), Expr::Integer(power)))
-    };
-    poly_terms.push(term);
-  }
-
-  if poly_terms.is_empty() {
-    // f is identically zero to this order — any x works
-    return Ok(Expr::List(
-      vec![Expr::List(
-        vec![rule_expr(Expr::Identifier(var_name), x0)].into(),
-      )]
-      .into(),
-    ));
-  }
-
-  let poly_expr = if poly_terms.len() == 1 {
-    poly_terms.pop().unwrap()
-  } else {
-    plus(poly_terms)
-  };
-
-  // Solve poly_expr == 0 for t
-  use crate::evaluator::evaluate_expr_to_expr;
-
-  let solve_expr = call(
-    "Solve",
-    vec![
-      Expr::Comparison {
-        operands: vec![poly_expr, Expr::Integer(0)],
-        operators: vec![ComparisonOp::Equal],
-      },
-      id_expr("AsymptoticSolve$t"),
-    ],
-  );
-
-  let solutions = evaluate_expr_to_expr(&solve_expr)?;
-
-  // Convert solutions from t -> val to x -> x0 + val
-  match &solutions {
-    Expr::List(sol_list) => {
-      let mut result = Vec::new();
-      for sol in sol_list {
-        if let Expr::List(rules) = sol {
-          let mut new_rules = Vec::new();
-          for rule in rules {
-            if let Expr::Rule { replacement, .. } = rule {
-              // x = x0 + t
-              let x_val = if matches!(x0, Expr::Integer(0)) {
-                *replacement.clone()
-              } else {
-                plus2(x0.clone(), *replacement.clone())
-              };
-              let simplified = evaluate_expr_to_expr(&x_val)?;
-              new_rules.push(rule_expr(
-                Expr::Identifier(var_name.clone()),
-                simplified,
-              ));
-            }
-          }
-          if !new_rules.is_empty() {
-            result.push(Expr::List(new_rules.into()));
-          }
-        }
-      }
-      Ok(Expr::List(result.into()))
-    }
-    _ => Ok(unevaluated("AsymptoticSolve", args)),
-  }
-}
-
-/// Extract coefficients from a SeriesData expression.
-/// Returns (coefficients, min_power).
-fn extract_series_coefficients(expr: &Expr) -> Option<(Vec<Expr>, i128)> {
-  match expr {
-    Expr::FunctionCall { name, args } if name == "SeriesData" => {
-      // SeriesData[var, x0, coeffs_list, nmin, nmax, den]
-      if args.len() >= 4 {
-        let coeffs = match &args[2] {
-          Expr::List(items) => items.clone(),
-          _ => return None,
-        };
-        let nmin = match &args[3] {
-          Expr::Integer(n) => *n,
-          _ => return None,
-        };
-        let den = if args.len() >= 6 {
-          match &args[5] {
-            Expr::Integer(d) => *d,
-            _ => 1,
-          }
-        } else {
-          1
-        };
-        // The actual power of the i-th coefficient is (nmin + i) / den
-        // For simplicity, handle den == 1
-        if den == 1 {
-          Some((coeffs.to_vec(), nmin))
-        } else {
-          None
-        }
-      } else {
-        None
-      }
-    }
-    _ => None,
-  }
-}
-
 /// DiscreteConvolve[f, g, n, m] — discrete convolution.
 ///
 /// Computes Sum[f /. n -> k, g /. m -> (m - k), {k, -Infinity, Infinity}]
@@ -33164,6 +32925,19 @@ pub fn asymptotic_integrate_ast(
       }
     };
 
+    if let Some(result) =
+      crate::functions::asymptotic_integrate::definite_expansion(
+        f,
+        int_items,
+        &x_var_expr,
+        &x0_expr,
+        order,
+      )
+    {
+      return Ok(result);
+    }
+    let at_infinity =
+      matches!(&x0_expr, Expr::Identifier(s) if s == "Infinity");
     let max_order = if leading_only { 20 } else { order };
     let mut series_result;
     loop {
@@ -33216,6 +32990,8 @@ pub fn asymptotic_integrate_ast(
         let power_num = nmin + i as i128;
         let base = if matches!(&x0_expr, Expr::Integer(0)) {
           x_var_expr.clone()
+        } else if at_infinity {
+          pow2(x_var_expr.clone(), Expr::Integer(-1))
         } else {
           minus2(x_var_expr.clone(), x0_expr.clone())
         };
@@ -33253,17 +33029,34 @@ pub fn asymptotic_integrate_ast(
 
     // Fallback: series wasn't a SeriesData (e.g. f is constant).
     // Use Normal -> Integrate path.
+    if crate::functions::dsolve_tools::mentions_head(&series_result, "Series") {
+      return Ok(unevaluated("AsymptoticIntegrate", args));
+    }
     let polynomial = crate::evaluator::evaluate_expr_to_expr(&call(
       "Normal",
       vec![series_result],
     ))?;
     let integrated = integrate_ast(&[polynomial, var.clone()])?;
+    if crate::functions::dsolve_tools::mentions_head(&integrated, "Integrate") {
+      return Ok(unevaluated("AsymptoticIntegrate", args));
+    }
     return crate::evaluator::evaluate_expr_to_expr(&integrated);
   }
 
   // spec must be {x, x0, n}
   if !matches!(spec, Expr::List(items) if items.len() == 3) {
     return Ok(unevaluated("AsymptoticIntegrate", args));
+  }
+
+  if let Expr::List(items) = spec
+    && !crate::evaluator::pattern_matching::expr_equal(&items[0], var)
+    && let Some(order) = crate::functions::math_ast::expr_to_i128(&items[2])
+    && let Some(result) =
+      crate::functions::asymptotic_integrate::indefinite_expansion(
+        f, var, &items[0], &items[1], order,
+      )
+  {
+    return Ok(result);
   }
 
   // Try to compute the exact antiderivative first

@@ -725,8 +725,10 @@ pub fn dispatch_calculus_functions(
         return Some(Ok(normalized));
       }
     }
-    "AsymptoticSolve" if args.len() == 3 => {
-      return Some(crate::functions::calculus_ast::asymptotic_solve_ast(args));
+    "AsymptoticSolve" if args.len() == 3 || args.len() == 4 => {
+      return Some(crate::functions::asymptotic_solve::asymptotic_solve_ast(
+        args,
+      ));
     }
     "Asymptotic" if args.len() == 2 => {
       return Some(crate::functions::calculus_ast::asymptotic_ast(args));
