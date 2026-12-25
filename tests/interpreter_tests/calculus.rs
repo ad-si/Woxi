@@ -37597,3 +37597,61 @@ mod exponential_integrals {
     )]);
   }
 }
+
+mod derivative_of_definition_reused {
+  use super::*;
+
+  #[test]
+  fn redefinition_gives_the_new_derivative() {
+    assert_eq!(
+      interpret("f[x_] := x^3; a = f'[2]; f[x_] := x^4; {a, f'[2], f'[y]}")
+        .unwrap(),
+      "{12, 32, 4*y^3}"
+    );
+  }
+
+  #[test]
+  fn changed_own_value_in_the_body_gives_the_new_derivative() {
+    assert_eq!(
+      interpret("c = 2; g[x_] := c x^2; a = g'[1]; c = 5; {a, g'[1], g''[t]}")
+        .unwrap(),
+      "{4, 10, 10}"
+    );
+  }
+
+  #[test]
+  fn side_effects_of_the_definition_happen_each_time() {
+    assert_eq!(
+      interpret("n = 0; h[x_] := (n++; x^2); {h'[1], h'[2], h''[3], n > 2}")
+        .unwrap(),
+      "{2, 4, 2, True}"
+    );
+  }
+
+  #[test]
+  fn derivatives_at_many_points_and_of_vector_functions() {
+    assert_eq!(
+      interpret(
+        "p[s_] = {s^3, 1 - s^2}; \
+         {Table[p'[k], {k, 0, 3}], p''[1/2], Total[Table[p'[k/100], {k, 100}]]}"
+      )
+      .unwrap(),
+      "{{{0, 0}, {3, -2}, {12, -4}, {27, -6}}, {3, -2}, {20301/200, -101}}"
+    );
+  }
+
+  #[test]
+  fn curvature_radius_along_a_parametric_plot() {
+    // The radius of curvature of a curve, sampled by a plot through
+    // first and second derivatives of a defined vector function.
+    assert_eq!(
+      interpret(
+        "q[s_] = {Cos[s], 2 Sin[s]}; \
+         r[s_] := Norm[q'[s]]^3/(q'[s][[1]] q''[s][[2]] - q'[s][[2]] q''[s][[1]]); \
+         {Simplify[r[0]], Head[ParametricPlot[q[s] - r[s] {0, 1}, {s, 0, 1}]]}"
+      )
+      .unwrap(),
+      "{4, Graphics}"
+    );
+  }
+}
