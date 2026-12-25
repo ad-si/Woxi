@@ -303,8 +303,9 @@
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
 - In `Graphics3D`, where two translucent faces lie in one plane, the one
-    given earlier blends on top, as in Wolfram. The one given later used to
-    tint the shared face too strongly.
+    given later blends on top only when it is wound toward the viewer, as in
+    Wolfram. It always used to, which gave the faces shared by nested
+    translucent solids the wrong tint.
 
 # 2026-12-07 - 0.5.0
 
