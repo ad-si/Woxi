@@ -6,7 +6,8 @@
 //! sine and cosine, and `u = g[x]` whenever the integrand is `h[g[x]] g'[x]`.
 //! A few special functions have known primitives.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 
 use crate::functions::calculus_ast::is_constant_wrt;
 use crate::functions::math_ast::expr_to_rational;
@@ -28,7 +29,14 @@ const MAX_DEGREE: i128 = 24;
 
 thread_local! {
   static DEPTH: Cell<u32> = const { Cell::new(0) };
+  /// The integrands, with their variable and depth, that the changes of
+  /// variable tried before parts could not integrate.
+  static REFUSED: RefCell<HashSet<(String, String, u32)>> =
+    RefCell::new(HashSet::new());
 }
+
+/// Integrands remembered as refused before the record starts over.
+const MAX_REFUSED: usize = 1000;
 
 fn eval(e: &Expr) -> Option<Expr> {
   crate::evaluator::evaluate_expr_to_expr(e).ok()
@@ -314,6 +322,7 @@ pub fn integrate_by_substitution(
   DEPTH.with(|d| d.set(depth + 1));
   let snapshot = crate::snapshot_warnings();
   crate::push_quiet();
+  let refusal_key = || (expr_to_string(f), var.to_string(), depth);
   let result = match stage {
     // (Leaving early would keep the depth and the silence.)
     _ if !suits(f, var) => None,
@@ -325,28 +334,49 @@ pub fn integrate_by_substitution(
       .or_else(|| quadratic_radical(f, var))
       .or_else(|| quartic_binomial(f, var))
       .or_else(|| by_multiple_angles(f, var)),
-    Stage::BeforeParts => known_primitive(f, var)
-      .or_else(|| by_root(f, var))
-      .or_else(|| by_inner_function(f, var))
-      .or_else(|| {
+    Stage::BeforeParts => {
+      let direct = by_direct_change(f, var);
+      REFUSED.with_borrow_mut(|refused| {
+        if direct.is_some() {
+          refused.remove(&refusal_key());
+        } else {
+          if refused.len() >= MAX_REFUSED {
+            refused.clear();
+          }
+          refused.insert(refusal_key());
+        }
+      });
+      direct.or_else(|| {
         divides_by_sum_of_waves(f)
           .then(|| by_tangent(f, var).or_else(|| by_half_angle(f, var)))
           .flatten()
-      }),
-    Stage::Last => known_primitive(f, var)
-      .or_else(|| by_root(f, var))
-      .or_else(|| by_inner_function(f, var))
-      .or_else(|| by_logarithm(f, var))
-      .or_else(|| by_inverse_sine(f, var))
-      .or_else(|| by_parts(f, var, Form::Other))
-      .or_else(|| exponential_wave(f, var))
-      .or_else(|| by_tangent(f, var))
-      .or_else(|| by_half_angle(f, var)),
+      })
+    }
+    // What was refused before parts is refused again: repeating the search
+    // would double its cost at every nested change of variable.
+    Stage::Last => (!REFUSED
+      .with_borrow_mut(|refused| refused.remove(&refusal_key())))
+    .then(|| by_direct_change(f, var))
+    .flatten()
+    .or_else(|| by_logarithm(f, var))
+    .or_else(|| by_inverse_sine(f, var))
+    .or_else(|| by_parts(f, var, Form::Other))
+    .or_else(|| exponential_wave(f, var))
+    .or_else(|| by_tangent(f, var))
+    .or_else(|| by_half_angle(f, var)),
   };
   crate::pop_quiet();
   crate::restore_warnings(snapshot);
   DEPTH.with(|d| d.set(depth));
   result.and_then(|r| eval(&r))
+}
+
+/// A known primitive, or the change of variable to a root or an inner
+/// function of the integrand.
+fn by_direct_change(f: &Expr, var: &str) -> Option<Expr> {
+  known_primitive(f, var)
+    .or_else(|| by_root(f, var))
+    .or_else(|| by_inner_function(f, var))
 }
 
 /// Primitives of special functions of a linear argument, and those that are

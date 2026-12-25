@@ -46018,11 +46018,15 @@ fn grid_svg_styled_internal_reporting(
       // A `Pane[content, {w, h}]` cell reserves exactly that box (clipping
       // what overflows it), so it is drawn by the `Pane` renderer as a
       // picture of that size; peeled to its content, a wide image row in
-      // a ruled column was drawn at its own, larger size.
+      // a ruled column was drawn at its own, larger size. A width alone
+      // (`Pane[content, ImageSize -> 200]`) fixes the box the same way, as
+      // tall as its content: peeled, a long table stretched the whole grid.
       if let Expr::FunctionCall { name, args } = &*cell
         && name == "Pane"
-        && crate::evaluator::dispatch::io_functions::pane_fixed_size(args)
+        && (crate::evaluator::dispatch::io_functions::pane_fixed_size(args)
           .is_some()
+          || crate::evaluator::dispatch::io_functions::pane_width_only(args)
+            .is_some())
       {
         let svg = crate::evaluator::expr_to_svg(&pane_cell_in_grid_style(
           args,

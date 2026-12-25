@@ -8919,10 +8919,35 @@ pub(crate) fn pane_width_only(args: &[Expr]) -> Option<f64> {
   })
 }
 
+/// The width a `Pane` with only a width given takes around content
+/// `natural` points wide. A number fixes the box at that width; a named size
+/// (`ImageSize -> Medium`) is the most the box grows to, and narrower content
+/// keeps its own width. `None` when the pane fixes no width.
+fn pane_box_width(args: &[Expr], natural: f64) -> Option<f64> {
+  let width = pane_width_only(args)?;
+  let is_named = args.iter().skip(1).any(|arg| {
+    let size = match arg {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(&**pattern, Expr::Identifier(n) if n == "ImageSize") => {
+        replacement
+      }
+      other => other,
+    };
+    matches!(size, Expr::Identifier(_)) && pane_size_component(size).is_some()
+  });
+  Some(if is_named && natural > 0.0 {
+    width.min(natural)
+  } else {
+    width
+  })
+}
+
 /// One dimension of a `Pane` size, in points: an explicit number, or one of
 /// the named box sizes. The FrontEnd sizes a box (`Pane[text, Medium]`)
-/// half as wide as a `Graphics` of the same named size, so `Medium` wraps
-/// text at 180 points rather than a picture's 360.
+/// about half as wide as a `Graphics` of the same named size, so `Medium`
+/// wraps text at 200 points rather than a picture's 360.
 pub(crate) fn pane_size_component(expr: &Expr) -> Option<f64> {
   match expr {
     Expr::Integer(n) => Some(*n as f64),
@@ -8930,7 +8955,7 @@ pub(crate) fn pane_size_component(expr: &Expr) -> Option<f64> {
     Expr::Identifier(name) => match name.as_str() {
       "Tiny" => Some(50.0),
       "Small" => Some(90.0),
-      "Medium" => Some(180.0),
+      "Medium" => Some(200.0),
       "Large" => Some(288.0),
       _ => None,
     },
@@ -9477,10 +9502,11 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
         });
         let inner_svg = expr_to_svg(wrapped.as_ref().unwrap_or(&args[0]));
         if inner_svg.starts_with("<svg") {
-          let (_, h) = crate::functions::graphics::parse_svg_wh(&inner_svg);
+          let (natural, h) =
+            crate::functions::graphics::parse_svg_wh(&inner_svg);
           return crate::functions::graphics::clip_svg_to_pane_box(
             &inner_svg,
-            w,
+            pane_box_width(args, natural).unwrap_or(w),
             h,
             pane_alignment(&args[1..]),
             false,
@@ -9528,10 +9554,11 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
         // as its content, however narrow the content is.
         ("Pane", None) => match pane_width_only(args) {
           Some(w) if w > 0.0 && inner_svg.starts_with("<svg") => {
-            let (_, h) = crate::functions::graphics::parse_svg_wh(&inner_svg);
+            let (natural, h) =
+              crate::functions::graphics::parse_svg_wh(&inner_svg);
             crate::functions::graphics::clip_svg_to_pane_box(
               &inner_svg,
-              w,
+              pane_box_width(args, natural).unwrap_or(w),
               h,
               pane_alignment(&args[1..]),
               false,

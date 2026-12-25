@@ -51188,6 +51188,65 @@ mod pane_wrapper_display {
     assert!(svg.contains("<ellipse"), "the picture row draws: {svg}");
   }
 
+  /// The width of the outermost `<svg>` of `code`'s export.
+  fn exported_width(code: &str) -> f64 {
+    export_svg(code)
+      .split(" width=\"")
+      .nth(1)
+      .and_then(|t| t.split('"').next())
+      .and_then(|t| t.parse().ok())
+      .expect("a rendered picture")
+  }
+
+  // Regression: a `Pane` with only a width was peeled off in a grid cell,
+  // so a long table in it stretched the whole grid to its natural width.
+  #[test]
+  fn width_only_pane_in_a_grid_cell_cuts_off_a_long_table() {
+    clear_state();
+    let table = "Grid[{Range[80], Range[5]}, ItemSize -> {Infinity, 1}]";
+    for content in [table.to_string(), format!("Style[{table}, Red]")] {
+      for (size, width) in [
+        ("150", 150.0),
+        ("ImageSize -> 150", 150.0),
+        ("ImageSize -> Medium", 200.0),
+        ("ImageSize -> Large", 288.0),
+      ] {
+        let pane = format!("Pane[{content}, {size}]");
+        assert_eq!(exported_width(&pane), width, "{pane}");
+        let grid = format!(
+          "Grid[{{{{ArrayPlot[{{{{0, 1}}, {{1, 0}}}}], 7}}, {{8, {pane}}}}}]"
+        );
+        let grid_width = exported_width(&grid);
+        assert!(
+          grid_width > width + 100.0 && grid_width < width + 220.0,
+          "{grid}: {grid_width}"
+        );
+      }
+    }
+  }
+
+  // A named pane width is the most the box grows to: a table narrower than
+  // it keeps its own width, while a number fixes the box.
+  #[test]
+  fn named_pane_width_shrinks_to_narrow_content() {
+    clear_state();
+    let table = "Grid[{Range[6]}]";
+    let natural = exported_width(table);
+    assert!(natural < 200.0, "{natural}");
+    assert_eq!(
+      exported_width(&format!("Pane[{table}, ImageSize -> Medium]")),
+      natural
+    );
+    assert_eq!(
+      exported_width(&format!("Pane[{table}, ImageSize -> 200]")),
+      200.0
+    );
+    let in_grid = |size: &str| {
+      exported_width(&format!("Grid[{{{{1, Pane[{table}, {size}]}}}}]"))
+    };
+    assert_eq!(in_grid("200") - in_grid("Medium"), 200.0 - natural);
+  }
+
   // A styled `Text[Grid[…]]` readout above a picture (Demonstration
   // layout): the nested tables must be laid out, not printed as source.
   #[test]
@@ -56159,7 +56218,7 @@ mod graphics_grid {
     let (tiny, small, medium, large) = (
       named("Tiny", 50),
       named("Small", 90),
-      named("Medium", 180),
+      named("Medium", 200),
       named("Large", 288),
     );
     assert!(large >= 2, "Large must still wrap this text: {large} lines");
