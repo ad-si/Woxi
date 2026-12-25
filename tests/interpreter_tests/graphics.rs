@@ -6149,6 +6149,25 @@ mod graphics {
       assert!(col.contains(">Step: 3</tspan>"), "{col}");
     }
 
+    /// The same one-space slot when the `Row` is typeset as boxes because
+    /// a part needs it (a radical, a styled letter): the `Null` part of its
+    /// `RowDefault` template box is never drawn as the word "Null".
+    #[test]
+    fn typeset_row_null_part_renders_as_one_space() {
+      for code in [
+        "Graphics[{Text[Row[{\"a\", Null, Sqrt[3]}], {0, 0}]}]",
+        "Graphics[{Inset[Row[{\"Hyperbola\", Spacer[5], Null, \
+         Style[\"e\", Italic], \" = \", Sqrt[3]}], {0, 0}]}]",
+      ] {
+        let svg = export_svg(code);
+        assert!(!svg.contains("Null"), "{code}: {svg}");
+        assert!(
+          svg.contains("xml:space=\"preserve\"> </text>"),
+          "{code}: {svg}"
+        );
+      }
+    }
+
     /// SVG collapses a run of blanks to one unless told otherwise, but
     /// Wolfram draws every blank of `Row[{"Real step:", "  ", 0}]`.
     #[test]
