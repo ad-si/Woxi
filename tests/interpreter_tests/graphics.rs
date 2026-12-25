@@ -7698,6 +7698,55 @@ mod graphics {
       );
     }
 
+    /// The background panel covers the digits as drawn, which run wider
+    /// than the metrics that lay the label out. Regression: the panel ended
+    /// inside the outermost digits, so the line under a distance label ran
+    /// through them.
+    #[test]
+    fn background_panel_covers_the_drawn_digits() {
+      let panel_width = |label: &str| -> f64 {
+        let svg = export_svg(&format!(
+          "Graphics[{{Line[{{{{0, 0}}, {{4, 4}}}}], \
+            Text[Style[{label}, 20, Background -> White], {{2, 2}}]}}]"
+        ));
+        let panel = svg
+          .lines()
+          .find(|l| l.starts_with("<rect"))
+          .unwrap_or_else(|| panic!("no background panel in {svg}"));
+        let start = panel.find("width=\"").unwrap() + 7;
+        let end = start + panel[start..].find('"').unwrap();
+        panel[start..end].parse().unwrap()
+      };
+      // A `0` of the embedded face is over 0.6 em wide.
+      for (label, digits) in [("0", 1.0), ("400", 3.0), ("1000/7", 4.0)] {
+        let width = panel_width(label);
+        assert!(width > 0.57 * 20.0 * digits, "{label}: {width}");
+        assert!(width < 0.75 * 20.0 * digits, "{label}: {width}");
+      }
+    }
+
+    /// `Row[…, Frame -> True, FrameMargins -> m]` is boxed like
+    /// `Framed[Row[…], FrameMargins -> m]`. Regression: the row's margins
+    /// were dropped, so its box always had the default ones.
+    #[test]
+    fn framed_row_label_honors_its_frame_margins() {
+      let label = |label: &str| {
+        export_svg(&format!("Graphics[{{Text[{label}, {{0, 0}}]}}]"))
+      };
+      let mut seen = Vec::new();
+      for margins in ["0", "2", "12", "{{10, 1}, {3, 6}}"] {
+        let row = label(&format!(
+          "Row[{{\"a\", 1}}, Frame -> True, FrameMargins -> {margins}]"
+        ));
+        let framed = label(&format!(
+          "Framed[Row[{{\"a\", 1}}], FrameMargins -> {margins}]"
+        ));
+        assert_eq!(row, framed, "{margins}");
+        assert!(!seen.contains(&row), "{margins} changes the box");
+        seen.push(row);
+      }
+    }
+
     /// A `Column` label of `Framed` items sets each item as its own label:
     /// every framed row keeps its font size and gets a panel of its own,
     /// one row high, while `Spacer` and `Null` rows only take up room.

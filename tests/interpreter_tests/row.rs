@@ -2202,3 +2202,50 @@ mod proportional_row_separator {
     );
   }
 }
+
+mod framed_row_margins {
+  use woxi::interpret;
+
+  fn size(options: &str) -> (f64, f64) {
+    let svg = interpret(&format!(
+      r#"ExportString[Row[{{"a", 1}}, {options}], "SVG"]"#
+    ))
+    .unwrap();
+    let attr = |key: &str| -> f64 {
+      let start = svg.find(key).unwrap() + key.len();
+      let end = start + svg[start..].find('"').unwrap();
+      svg[start..end].parse().unwrap()
+    };
+    (attr("width=\""), attr("height=\""))
+  }
+
+  /// `FrameMargins` puts room between a framed row's items and its border.
+  /// Regression: the option was ignored, the border hugging the items.
+  #[test]
+  fn frame_margins_widen_the_box() {
+    let (w, h) = size("Frame -> True");
+    assert_eq!(
+      size("Frame -> True, FrameMargins -> 10"),
+      (w + 20.0, h + 20.0)
+    );
+    assert_eq!(
+      size("Frame -> True, FrameMargins -> {{10, 1}, {3, 6}}"),
+      (w + 11.0, h + 9.0)
+    );
+    assert_eq!(size("Frame -> True, FrameMargins -> 0"), (w, h));
+  }
+
+  /// Without a frame there is nothing to keep a margin from, and an
+  /// `ImageSize` is the outer size of the box, margins included.
+  #[test]
+  fn frame_margins_need_a_frame_of_automatic_size() {
+    assert_eq!(
+      size("Background -> Red, FrameMargins -> 10"),
+      size("Background -> Red")
+    );
+    assert_eq!(
+      size("Frame -> True, ImageSize -> 120, FrameMargins -> 10"),
+      size("Frame -> True, ImageSize -> 120")
+    );
+  }
+}
