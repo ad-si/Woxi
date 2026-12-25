@@ -6593,6 +6593,10 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
   // Studio).
   let original = expr;
   let pane_box = pane_fixed_size(expr);
+  // Drawing a magnified picture leaves only its finished drawing, so note
+  // now whether its size was automatic.
+  let auto_sized = pane_box.is_some()
+    && functions::graphics::pane_picture_is_auto_sized(pane_content(expr));
   // A `Pane[content, w]` that sets a width alone wraps its text at `w`
   // (its height follows the lines the text takes).
   let pane_width = pane_box.map(|(w, ..)| w).or_else(|| match expr {
@@ -6727,7 +6731,7 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
       w,
       h,
       align,
-      functions::graphics::pane_picture_is_auto_sized(&expr),
+      auto_sized || functions::graphics::pane_picture_is_auto_sized(&expr),
       shrink,
     ));
     return helpers::id_expr("-Image-");
@@ -6785,7 +6789,7 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
         w,
         h,
         align,
-        functions::graphics::pane_picture_is_auto_sized(&result),
+        auto_sized || functions::graphics::pane_picture_is_auto_sized(&result),
         shrink,
       );
       let mut clipped_result = result.clone();
@@ -6948,6 +6952,23 @@ fn pane_fixed_size(
       _ => return None,
     }
   }
+}
+
+/// What the `Pane` found by [`pane_fixed_size`] holds: `expr` without that
+/// `Pane` and the pass-through wrappers around it.
+fn pane_content(expr: &syntax::Expr) -> &syntax::Expr {
+  let mut current = expr;
+  while let syntax::Expr::FunctionCall { name, args } = current
+    && let Some(first) = args.first()
+  {
+    match name.as_str() {
+      "Text" | "TraditionalForm" | "StandardForm" | "DisplayForm"
+      | "Deploy" | "Item" => current = first,
+      "Pane" => return first,
+      _ => break,
+    }
+  }
+  current
 }
 
 /// If `expr` is `Overlay[{…}]`, composite its items into the one stacked
