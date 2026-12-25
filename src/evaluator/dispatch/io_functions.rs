@@ -8949,6 +8949,27 @@ fn is_layout_box(expr: &Expr) -> bool {
         && (name == "Pane" || LAYOUT_HEADS.contains(&name.as_str())))
 }
 
+/// Whether `expr` is a sum, product or power with a framed or stacked box
+/// (`Framed`, `Panel`, `Column`, `Grid`) somewhere among its operands.
+fn math_with_layout_operand(expr: &Expr) -> bool {
+  fn holds_layout_box(e: &Expr) -> bool {
+    matches!(e, Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && matches!(name.as_str(), "Framed" | "Panel" | "Column" | "Grid"))
+      || match e {
+        Expr::FunctionCall { name, args }
+          if matches!(name.as_str(), "Plus" | "Times" | "Power") =>
+        {
+          args.iter().any(holds_layout_box)
+        }
+        _ => false,
+      }
+  }
+  matches!(expr, Expr::FunctionCall { name, args }
+    if matches!(name.as_str(), "Plus" | "Times" | "Power")
+      && args.iter().any(holds_layout_box))
+}
+
 /// The factors of a product that holds a layout box (`Text[…] Pane[…]`, two
 /// expressions written one after the other with no separator), which the
 /// FrontEnd typesets side by side with a space between them: a `Row` of
@@ -9120,7 +9141,29 @@ fn export_svg(expr: &Expr) -> String {
   })
 }
 
+thread_local! {
+  /// Set while [`expr_to_svg`] draws an expression whose user `Format`
+  /// definitions it has already applied, so its recursive calls on the
+  /// parts do not apply them again.
+  static USER_FORMATS_APPLIED: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
 pub(crate) fn expr_to_svg(expr: &Expr) -> String {
+  // A typeset display shows each part with a user's `Format[…]`
+  // definition for StandardForm as what that definition makes of it,
+  // wherever it sits in the expression.
+  if !USER_FORMATS_APPLIED.get()
+    && crate::evaluator::assignment::FORMAT_VALUES
+      .with(|m| !m.borrow().is_empty())
+  {
+    let formatted =
+      super::complex_and_special::apply_format_top_down(expr, "StandardForm");
+    let outer = USER_FORMATS_APPLIED.replace(true);
+    let svg = expr_to_svg(&formatted);
+    USER_FORMATS_APPLIED.set(outer);
+    return svg;
+  }
   // `StyleForm` is displayed exactly as `Style`.
   match crate::functions::graphics::style_forms_as_style(expr) {
     Some(styled) => styled_expr_to_svg(&styled),
@@ -9884,6 +9927,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
         &args[0],
         &args[1..],
       );
+      // Styled math with a layout box among its operands (`Style[2 +
+      // Framed[…], Bold]`) is typeset as its boxes, which keep the frame,
+      // rather than flattened into one line of styled text.
+      if pushed.is_none() && math_with_layout_operand(&args[0]) {
+        return expr_text_svg(expr);
+      }
       // Styled text (`Style[5, 16, Red]`) keeps its size and color: the
       // row renderer applies the directives to the text it sets.
       if pushed.is_none()

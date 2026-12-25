@@ -10351,6 +10351,36 @@ mod tests {
     }
   }
 
+  /// Regression: a popup menu whose choices have a user `Format[…]`
+  /// definition (playing cards drawn as framed columns) listed them as
+  /// their raw calls, `pk[{1, 1}]`, instead of as the formatted pictures.
+  #[test]
+  fn popup_choices_with_user_format_render_as_formatted_icons() {
+    let code = r#"Manipulate[pk[a],
+      {{a, 3}, Dynamic[MapIndexed[First[#2] -> #1 &,
+        Table[pk[{1, j}], {j, 1, 4}]]], ControlType -> PopupMenu},
+      Initialization :> (Format[pk[{s_, v_}], StandardForm] :=
+        Framed[Column[{v, s}, Center, 0, ItemStyle -> Bold]])
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    match &state.controls[0] {
+      ControlState::Discrete {
+        value_labels,
+        value_label_svgs,
+        ..
+      } => {
+        assert_eq!(value_labels, &["1", "2", "3", "4"]);
+        assert!(
+          value_label_svgs.iter().all(Option::is_some),
+          "{value_labels:?}"
+        );
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
   /// A setter choice labeled with a picture stacked above its words
   /// (`1 -> Column[{Rotate[Graphics[…], 90 Degree], "Right"}, Center]`)
   /// draws the whole column, picture included, on its button — not the

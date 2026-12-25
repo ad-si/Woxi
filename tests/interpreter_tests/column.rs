@@ -3108,3 +3108,136 @@ mod text_face_under_form_wrapper {
     }
   }
 }
+
+mod column_in_typeset_expressions {
+  use super::*;
+
+  fn export_svg(expr: &str) -> String {
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  fn svg_texts(svg: &str) -> Vec<String> {
+    svg
+      .split("</text>")
+      .filter_map(|chunk| chunk.rfind('>').map(|i| chunk[i + 1..].to_string()))
+      .filter(|t| !t.trim().is_empty())
+      .collect()
+  }
+
+  /// The `y` of every `<text>` in `svg`, in order, each within the group
+  /// offsets around it.
+  fn svg_text_ys(svg: &str) -> Vec<f64> {
+    let mut offsets: Vec<f64> = Vec::new();
+    let mut ys = Vec::new();
+    for tag in svg.split('<').skip(1) {
+      if tag.starts_with("/g") {
+        offsets.pop();
+      } else if tag.starts_with("g ") || tag.starts_with("g>") {
+        let dy = tag
+          .split_once("translate(")
+          .and_then(|(_, r)| r.split_once(')'))
+          .and_then(|(t, _)| t.split(',').nth(1)?.trim().parse().ok())
+          .unwrap_or(0.0);
+        offsets.push(dy);
+      } else if tag.starts_with("text ") {
+        let start = tag.find(" y=\"").unwrap() + 4;
+        let y: f64 = tag[start..].split('"').next().unwrap().parse().unwrap();
+        ys.push(y + offsets.iter().sum::<f64>());
+      }
+    }
+    ys
+  }
+
+  /// `Column` is boxed as the FrontEnd's one-column grid, tagged so it
+  /// reads back as a `Column`, its items aligned to the left by default.
+  #[test]
+  fn column_boxes_as_tagged_grid_box() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Column[{a, b}]]").unwrap(),
+      "TagBox[GridBox[{{a}, {b}}, GridBoxAlignment -> {Columns -> {{Left}}}, \
+       DefaultBaseStyle -> Column, GridBoxItemSize -> {Columns -> \
+       {{Automatic}}, Rows -> {{Automatic}}}], Column]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Column[{a, b}, Center]]").unwrap(),
+      "TagBox[GridBox[{{a}, {b}}, GridBoxAlignment -> {Columns -> \
+       {{Center}}}, DefaultBaseStyle -> Column, GridBoxItemSize -> {Columns \
+       -> {{Automatic}}, Rows -> {{Automatic}}}], Column]"
+    );
+  }
+
+  /// Regression: a `Column` inside a typeset expression (an operand of a
+  /// sum, the content of a `Framed`) was drawn as its source text,
+  /// `Column[{7, x}, Center, 0]`, instead of its items stacked.
+  #[test]
+  fn column_in_an_expression_stacks_its_items() {
+    clear_state();
+    for code in [
+      "2 + Column[{7, \"x\"}]",
+      "2 + Framed[Column[{7, \"x\"}, Center, 0]]",
+      "2 + Column[{7, \"x\"}, Right, 1, ItemStyle -> Red]",
+    ] {
+      let svg = export_svg(code);
+      assert_eq!(svg_texts(&svg), ["2", "+", "7", "x"], "{code}: {svg}");
+      let ys = svg_text_ys(&svg);
+      assert!(ys[3] > ys[2], "{code}: items stack: {svg}");
+    }
+    // `ItemStyle` styles every item.
+    let svg = export_svg("2 + Column[{7, \"x\"}, ItemStyle -> Red]");
+    assert_eq!(svg.matches("fill=\"rgb(255,0,0)\"").count(), 2, "{svg}");
+  }
+
+  /// A smaller row spacing sets a column's items closer together.
+  #[test]
+  fn column_spacing_in_an_expression_spaces_its_rows() {
+    clear_state();
+    let gap = |code: &str| {
+      let ys = svg_text_ys(&export_svg(code));
+      ys[3] - ys[2]
+    };
+    let tight = gap("2 + Column[{7, 8}, Left, 0]");
+    let loose = gap("2 + Column[{7, 8}, Left, 2]");
+    assert!(tight < loose, "{tight} vs {loose}");
+  }
+
+  /// Regression: a user `Format[…]` definition was applied only to the
+  /// whole typeset result, so a formatted part of a larger expression
+  /// showed as its raw call (`2 + cd[7]`).
+  #[test]
+  fn user_format_applies_to_parts_of_a_typeset_expression() {
+    clear_state();
+    let svg = export_svg(
+      "Format[cd[v_], StandardForm] := Framed[Column[{v, \"s\"}, Center, \
+       0]]; Style[cd[7] + 2, Bold]",
+    );
+    assert_eq!(svg_texts(&svg), ["2", "+", "7", "s"], "{svg}");
+    assert!(svg.contains("<rect"), "the formatted part is framed: {svg}");
+    // What a definition makes of a part is formatted in turn.
+    clear_state();
+    let svg = export_svg(
+      "Format[pa[x_]] := pb[x]; Format[pb[x_]] := Framed[x]; {pa[1], 2}",
+    );
+    assert!(svg.contains("<rect"), "{svg}");
+    assert!(!svg_texts(&svg).iter().any(|t| t.contains("pb")), "{svg}");
+  }
+
+  /// A named style is the base an explicit size or color refines, in
+  /// whichever order they are written: `"Label"` text set at 24 points is
+  /// as large as plain 24-point text.
+  #[test]
+  fn explicit_size_wins_over_named_style_in_style_box() {
+    clear_state();
+    for code in [
+      "RawBoxes[StyleBox[\"7\", 24, \"Label\", RGBColor[1, 0, 0]]]",
+      "RawBoxes[StyleBox[\"7\", \"Label\", FontSize -> 24, RGBColor[1, 0, \
+       0]]]",
+    ] {
+      let svg = export_svg(code);
+      assert!(svg.contains("font-size=\"24.0\""), "{code}: {svg}");
+      assert!(svg.contains("rgb(255,0,0)"), "{code}: {svg}");
+    }
+    let svg = export_svg("RawBoxes[StyleBox[\"7\", \"Label\"]]");
+    assert!(svg.contains("font-size=\"9.0\""), "{svg}");
+  }
+}
