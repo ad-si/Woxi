@@ -46965,8 +46965,35 @@ fn grid_svg_styled_internal_reporting(
 
   // A cell's own `Style[…, size]` sets its text larger or smaller than the
   // grid's font; its column and row grow or shrink with it.
+  // So does a `Row` whose items all set their own size
+  // (`Row[{Style["× ", 36], Style[6, 36]}]`): its line is as tall and its
+  // glyphs as wide as those items' size.
   let cell_text_scale = |cell: &Expr| -> f64 {
-    extract_cell_style(cell).size_in(font_size) / font_size
+    let style = extract_cell_style(cell);
+    let own = style.size_in(font_size);
+    let row_items = match strip_style_wrappers(cell) {
+      Expr::FunctionCall { name, args } if name == "Row" => {
+        match args.first() {
+          Some(Expr::List(items)) if !items.is_empty() => Some(items),
+          _ => None,
+        }
+      }
+      _ => None,
+    };
+    let items_size = row_items.and_then(|items| {
+      items
+        .iter()
+        .map(|item| {
+          let item_style = extract_cell_style(item);
+          item_style
+            .font_size
+            .is_some()
+            .then(|| item_style.size_in(own))
+        })
+        .collect::<Option<Vec<f64>>>()
+        .map(|sizes| sizes.into_iter().fold(f64::INFINITY, f64::min))
+    });
+    items_size.unwrap_or(own) / font_size
   };
 
   // The fixed size `ItemSize` gives position `pos` (0-based) of `n`: a
@@ -70655,6 +70682,21 @@ fn contains_stacked_traditional_string(expr: &Expr) -> bool {
   }
 }
 
+/// Whether the `Row[{items…}, …]` given by `args` sets a `Button` side by
+/// side with at least one other item that is not a control (a caption, a
+/// readout, a spacer).
+fn row_lays_out_button_among_items(args: &[Expr]) -> bool {
+  let Some(Expr::List(items)) = args.first() else {
+    return false;
+  };
+  let is_button = |e: &Expr| {
+    matches!(strip_style_wrappers(e),
+      Expr::FunctionCall { name, args } if name == "Button" && args.len() >= 2)
+  };
+  items.iter().any(is_button)
+    && items.iter().any(|item| !holds_control_item(item))
+}
+
 /// Whether `expr` has a `Button[label, action, …]` anywhere inside it.
 fn contains_body_button(expr: &Expr) -> bool {
   match expr {
@@ -70812,7 +70854,12 @@ fn extract_body_togglerbars_in(
       expr.clone()
     }
     Expr::FunctionCall { name, args } => {
-      let in_grid = in_grid || matches!(name.as_str(), "Grid" | "GraphicsGrid");
+      // A `Row` lays its buttons out among its other items (a "start
+      // timer" button beside the clock it starts) like a grid does: lifting
+      // one out would tear it from its place beside them.
+      let in_grid = in_grid
+        || matches!(name.as_str(), "Grid" | "GraphicsGrid")
+        || (name == "Row" && row_lays_out_button_among_items(args));
       call(
         name.as_str(),
         args

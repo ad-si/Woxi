@@ -10555,6 +10555,36 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`p$$ = 0.5, $CellContext`n$$ = 50}, 
   }
 
   use super::*;
+  /// A `Button` a Manipulate body sets inside a `Row` beside other items
+  /// (a "start" button next to the clock it starts) stays in its place in
+  /// the picture, drawn as a pressable plate. Regression: it was lifted out
+  /// into a separate widget, tearing it from the caption beside it.
+  #[test]
+  fn row_button_in_body_stays_beside_its_caption() {
+    let code = r#"Manipulate[Column[{n,
+      Row[{Button["start clock", t0 = n, ImageSize -> {100, 30}],
+        Spacer[20], Style["clock: ", 16], t0}]}],
+      {n, 1, 5, 1}, {{t0, 0, ""}, 0, 10, ControlType -> None}]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the controls should build a ManipulateState");
+    assert_eq!(state.error, None, "{:?}", state.error);
+    assert!(
+      state.displays.is_empty(),
+      "the button stays in the body: {:?}",
+      state.displays
+    );
+    let svg = state
+      .check_render()
+      .expect("the body renders")
+      .graphics
+      .expect("the body draws a picture");
+    assert!(svg.contains("start clock"), "{svg}");
+    assert!(svg.contains("woxi-btn-"), "the button must be pressable");
+    assert!(svg.contains("clock: "), "{svg}");
+  }
+
   /// A board Manipulate in the style of a Demonstrations puzzle: a
   /// `Button` control whose label is a `Dynamic` string reading another
   /// control (`{{board, init, ""}, Button[Dynamic["reset " <> ToString[n]],
