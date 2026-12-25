@@ -9353,6 +9353,116 @@ mod reduce_piecewise_in_reals {
 
 // A comparison against `±Infinity` used to fold the variable into the
 // infinity and return a statement without it (`-Infinity < 0`).
+mod reduce_transcendental_in_bounded_region {
+  use super::*;
+
+  /// The roots a `Reduce` result names, as `{Re, Im}` pairs scaled by
+  /// 10^8 and rounded.
+  fn roots(reduce: &str) -> String {
+    interpret(&format!(
+      "Round[10^8 N[{{Re[z], Im[z]}} /. {{ToRules[{reduce}]}}]]"
+    ))
+    .unwrap()
+  }
+
+  #[test]
+  fn exact_roots_in_a_disk() {
+    assert_eq!(
+      interpret("Reduce[Sin[z] == 0 && Abs[z] < 4, z]").unwrap(),
+      "z == -Pi || z == 0 || z == Pi"
+    );
+    assert_eq!(
+      interpret("Reduce[Sinh[z] == 0 && Abs[z] < 4, z]").unwrap(),
+      "z == -I*Pi || z == 0 || z == I*Pi"
+    );
+    assert_eq!(
+      interpret("Reduce[(z - Sin[z])^3 == 0 && Abs[z] < 1, z]").unwrap(),
+      "z == 0"
+    );
+  }
+
+  #[test]
+  fn transcendental_roots_are_root_objects() {
+    assert_eq!(
+      interpret("Reduce[Sin[z] == z/2 && Abs[z] < 3, z]").unwrap(),
+      "z == Root[{-1/2*#1 + Sin[#1] & , -1.895494267033981}] || z == 0 || \
+       z == Root[{-1/2*#1 + Sin[#1] & , 1.895494267033981}]"
+    );
+    assert_eq!(
+      interpret("N[Reduce[Exp[z] == 2 && Abs[z] < 3, z]]").unwrap(),
+      "z == 0.6931471805599453"
+    );
+  }
+
+  #[test]
+  fn complex_roots_in_a_disk() {
+    // Seven zeros of an entire function, five of them non-real and in
+    // conjugate pairs.
+    assert_eq!(
+      roots("Reduce[Cos[5 z] - Sinh[3 z] == 0 && Abs[z] < 2, z]"),
+      "{{-138607772, -83161990}, {-138607772, 83161990}, \
+       {-43965699, -26873161}, {-43965699, 26873161}, {18738947, 0}, \
+       {92354065, -55565285}, {92354065, 55565285}}"
+    );
+  }
+
+  #[test]
+  fn multiple_roots_are_listed_once() {
+    // The square of an entire function with three zeros in the disk.
+    let squared = roots(
+      "Reduce[409 + 120 z + 400 z^2 - 400 Cos[z]^2 - 120 Sin[z] - \
+       800 z Sin[z] == 0 && Abs[z] < 2, z]",
+    );
+    assert_eq!(
+      squared,
+      "{{-98112161, 0}, {46805808, -83564615}, {46805808, 83564615}}"
+    );
+    assert_eq!(
+      roots("Reduce[3 + 20 z - 20 Sin[z] == 0 && Abs[z] < 2, z]"),
+      squared
+    );
+  }
+
+  #[test]
+  fn the_disk_bounds_the_roots() {
+    assert_eq!(
+      roots("Reduce[Cos[5 z] - Sinh[3 z] == 0 && Abs[z] <= 1/2, z]"),
+      "{{18738947, 0}}"
+    );
+    assert_eq!(
+      interpret("Reduce[Cos[z] == 3 && Abs[z] < 1, z]").unwrap(),
+      "False"
+    );
+  }
+
+  #[test]
+  fn roots_in_a_real_interval() {
+    assert_eq!(
+      interpret("Reduce[Sin[x] == x/2 && -3 < x < 3, x]").unwrap(),
+      "x == Root[{-1/2*#1 + Sin[#1] & , -1.895494267033981}] || x == 0 || \
+       x == Root[{-1/2*#1 + Sin[#1] & , 1.895494267033981}]"
+    );
+    // Over the reals, the complex roots of `Cos[5 x] - Sinh[3 x]` drop out.
+    assert_eq!(
+      roots(
+        "Reduce[Cos[5 x] - Sinh[3 x] == 0 && Abs[x] < 2, x, Reals] /. x -> z"
+      ),
+      "{{18738947, 0}}"
+    );
+  }
+
+  #[test]
+  fn complex_transcendental_root_numerically() {
+    assert_eq!(
+      interpret(
+        "N[Root[{Sin[#] - 2 &, 1.5707963267948966 + 1.3169578969248166 I}]]"
+      )
+      .unwrap(),
+      "1.5707963267948966 + 1.3169578969248168*I"
+    );
+  }
+}
+
 mod reduce_infinite_bounds {
   use super::*;
 
