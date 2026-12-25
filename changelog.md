@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `PadeApproximant` gives the approximant in lowest terms where the system
+    for it is singular (even functions at two odd degrees, rational
+    functions), and accepts series with symbolic or logarithmic coefficients.
+- `Series` expands `BesselY` and `BesselK` of integer order at a zero of
+    their argument, where it used to run very long.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)

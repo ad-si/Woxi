@@ -667,7 +667,7 @@ pub fn dispatch_calculus_functions(
       return Some(crate::functions::calculus_ast::compose_series_ast(args));
     }
     "PadeApproximant" if args.len() == 2 => {
-      return Some(crate::functions::calculus_ast::pade_approximant_ast(args));
+      return Some(crate::functions::pade_ast::pade_approximant_ast(args));
     }
     // DiscreteLimit[expr, n -> val] / DiscreteLimit[expr, {m -> ..., n -> ...}]
     // The Method option only chooses how the limit is found, not its value.

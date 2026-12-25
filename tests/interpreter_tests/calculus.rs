@@ -6122,13 +6122,139 @@ mod pade_approximant {
     );
   }
 
+  // A rank-deficient system still has one rational function as its
+  // solution, given in lowest terms.
   #[test]
-  fn degenerate_rational_input_stays_unevaluated() {
-    // The denominator system is singular for an already-rational function;
-    // Woxi leaves it unevaluated rather than guessing the minimal-degree form.
+  fn rank_deficient_system_gives_the_reduced_form() {
+    for (code, expected) in [
+      ("PadeApproximant[1/(1 - x), {x, 0, {2, 2}}]", "(1 - x)^(-1)"),
+      (
+        "PadeApproximant[(1 + x)/(1 - x + x^2), {x, 0, {3, 4}}]",
+        "(1 + x)/(1 - x + x^2)",
+      ),
+      ("PadeApproximant[1 + x, {x, 0, {3, 3}}]", "1 + x"),
+      ("PadeApproximant[7, {x, 0, {2, 2}}]", "7"),
+      // Even functions at two odd degrees.
+      (
+        "PadeApproximant[Cos[x], {x, 0, {3, 3}}]",
+        "(1 - (5*x^2)/12)/(1 + x^2/12)",
+      ),
+      ("PadeApproximant[Exp[-x^2], {x, 0, {3, 1}}]", "1 - x^2"),
+      (
+        "PadeApproximant[Sinc[x], {x, 0, {5, 3}}] === \
+         PadeApproximant[Sinc[x], {x, 0, {4, 2}}]",
+        "True",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "for {code}");
+    }
+  }
+
+  // Here no P/Q of these degrees agrees through x^2; the solution of
+  // Q f - P = O[x]^3 is P = Q = x.
+  #[test]
+  fn common_power_of_the_variable_cancels() {
     assert_eq!(
-      interpret("PadeApproximant[1/(1 - x), {x, 0, {2, 2}}]").unwrap(),
-      "PadeApproximant[(1 - x)^(-1), {x, 0, {2, 2}}]"
+      interpret("PadeApproximant[1 + x^2, {x, 0, {1, 1}}]").unwrap(),
+      "1"
+    );
+  }
+
+  #[test]
+  fn symbolic_coefficients() {
+    assert_eq!(
+      interpret("PadeApproximant[Exp[a x], {x, 0, {1, 1}}]").unwrap(),
+      "(1 + (a*x)/2)/(1 - (a*x)/2)"
+    );
+  }
+
+  // The logarithm at a branch point belongs to the coefficients. The
+  // quotient is close to the function near the point.
+  #[test]
+  fn logarithmic_series() {
+    assert_eq!(
+      interpret("PadeApproximant[Log[x], {x, 0, {2, 2}}]").unwrap(),
+      "Log[x]"
+    );
+    assert_eq!(
+      interpret(
+        "Table[p = PadeApproximant[BesselY[0, x], {x, 0, d}]; \
+         Abs[(p /. x -> 0.5) - BesselY[0, 0.5]] < 2*10^-3, \
+         {d, {{2, 1}, {2, 3}, {3, 3}, {4, 5}, {5, 3}}}] // Union"
+      )
+      .unwrap(),
+      "{True}"
+    );
+  }
+}
+
+mod bessel_series_at_zero {
+  use super::*;
+
+  // `BesselY` and `BesselK` have a logarithm at 0 and a pole for nonzero
+  // orders. The Taylor formula ran into limits that took very long.
+  #[test]
+  fn order_zero() {
+    assert_eq!(
+      interpret("Series[BesselK[0, x], {x, 0, 2}]").unwrap(),
+      "SeriesData[x, 0, {-EulerGamma + Log[2] - Log[x], 0, \
+       (1 - EulerGamma + Log[2] - Log[x])/4}, 0, 3, 1]"
+    );
+    assert_eq!(
+      interpret(
+        "Simplify[Normal[Series[BesselY[0, x], {x, 0, 2}]] - \
+         (2 (EulerGamma + Log[x/2]) - \
+         (EulerGamma + Log[x/2] - 1) x^2/2)/Pi /. Log[x/2] -> Log[x] - Log[2]]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+
+  #[test]
+  fn pole_of_nonzero_order() {
+    for (code, expected) in [
+      (
+        "Series[BesselY[1, x], {x, 0, 0}]",
+        "SeriesData[x, 0, {-2/Pi}, -1, 1, 1]",
+      ),
+      (
+        "Series[BesselK[2, x], {x, 0, 1}]",
+        "SeriesData[x, 0, {2, 0, -1/2}, -2, 2, 1]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "for {code}");
+    }
+  }
+
+  // Truncated after x^8, the series is within rounding of the function.
+  #[test]
+  fn agrees_with_the_function() {
+    assert_eq!(
+      interpret(
+        "Table[Abs[(Normal[Series[f[n, 2 x], {x, 0, 8}]] /. x -> 0.05)/\
+         f[n, 0.1] - 1] < 10^-10, {f, {BesselY, BesselK}}, {n, -3, 4}] // \
+         Flatten // Union"
+      )
+      .unwrap(),
+      "{True}"
+    );
+    assert_eq!(
+      interpret(
+        "Abs[(Normal[Series[x^2 BesselY[1, Sin[x]] + Cos[x], {x, 0, 8}]] /. \
+         x -> 0.1) - (0.01 BesselY[1, Sin[0.1]] + Cos[0.1])] < 10^-9"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // Elsewhere the functions are analytic.
+  #[test]
+  fn regular_point() {
+    assert_eq!(
+      interpret("Series[BesselY[0, x], {x, 1, 1}]").unwrap(),
+      "SeriesData[x, 1, {BesselY[0, 1], -BesselY[1, 1]}, 0, 2, 1]"
     );
   }
 }

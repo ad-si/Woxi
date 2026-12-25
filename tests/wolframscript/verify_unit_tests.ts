@@ -1981,7 +1981,6 @@ function main() {
     "HypergeometricPFQ[{1/2, 1/2}, {3/2}, z]",
     "HypergeometricPFQ[{3, 1}, {2}, x]",
     "GroebnerBasis[{Sin[x]}, {x}]", // non-polynomial generator passthrough
-    "PadeApproximant[1/(1 - x), {x, 0, {2, 2}}]", // rank-deficient Padé system
     "TrigFactor[Sin[2 x] + Sin[4 x]]", // sum-to-product factoring
     "DSolve[y'[x] == y[x]^2, y[x], x]", // nonlinear first-order ODE
     "DSolve[y'[x] == Sin[y[x]], y[x], x]",

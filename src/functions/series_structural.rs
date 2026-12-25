@@ -52,7 +52,7 @@ fn eval(e: &Expr) -> Option<Expr> {
   crate::evaluator::evaluate_expr_to_expr(e).ok()
 }
 
-fn is_zero(e: &Expr) -> bool {
+pub(crate) fn is_zero(e: &Expr) -> bool {
   matches!(e, Expr::Integer(0)) || matches!(e, Expr::Real(r) if *r == 0.0)
 }
 
@@ -120,6 +120,22 @@ pub fn has_fractional_power(e: &Expr, var: &str) -> bool {
     .any(|c| has_fractional_power(c, var))
 }
 
+/// Whether `e` holds a `BesselY` or `BesselK` of integer order whose argument
+/// vanishes at `center`, where the function has a logarithm.
+pub fn has_bessel_logarithm(e: &Expr, var: &str, center: &Expr) -> bool {
+  if let Expr::FunctionCall { name, args } = e
+    && matches!(name.as_str(), "BesselY" | "BesselK")
+    && let [Expr::Integer(_), argument] = args.as_slice()
+    && !is_constant_wrt(argument, var)
+  {
+    let at_center = crate::syntax::substitute_variable(argument, var, center);
+    return crate::quietly(|| eval(&at_center)).is_some_and(|v| is_zero(&v));
+  }
+  expr_children(e)
+    .into_iter()
+    .any(|c| has_bessel_logarithm(c, var, center))
+}
+
 fn power(e: &Expr) -> Option<(Expr, Expr)> {
   match e {
     Expr::BinaryOp {
@@ -138,7 +154,7 @@ fn power(e: &Expr) -> Option<(Expr, Expr)> {
 }
 
 /// A coefficient in lowest terms, so that zeros show.
-fn tidy(e: &Expr) -> Option<Expr> {
+pub(crate) fn tidy(e: &Expr) -> Option<Expr> {
   let value = eval(e)?;
   if matches!(value, Expr::Integer(_) | Expr::Real(_))
     || expr_to_rational(&value).is_some()
@@ -790,6 +806,12 @@ impl Point<'_> {
       return None;
     }
     let (center, small) = split_constant(inner);
+    if let [Expr::Integer(order), _] = args
+      && matches!(name, "BesselY" | "BesselK")
+      && is_zero(&center)
+    {
+      return self.bessel_logarithmic(name, *order, &small);
+    }
     let terms = self.terms_needed(&small);
     if let Some((min, coefficients)) = taylor(apply, &center, terms) {
       let sum = self.substituted(&coefficients, &small)?;
@@ -877,6 +899,78 @@ impl Point<'_> {
       return Some(value);
     }
     None
+  }
+
+  /// `BesselY[n, s]` or `BesselK[n, s]` for an integer `n` and a series `s`
+  /// that vanishes: with `u = s/2` and `L = Log[u]`,
+  ///
+  /// `Pi Y_n = Σ_k (-1)^k u^(n + 2 k)/(k! (n + k)!) (2 L + 2 γ - H_k - H_(n+k))
+  ///   - Σ_(k<n) (n - k - 1)!/k! u^(2 k - n)`,
+  ///
+  /// and `2 (-1)^(n + 1) K_n` is the first sum without its signs, less
+  /// `Σ_(k<n) (-1)^(n + k) (n - k - 1)!/k! u^(2 k - n)`.
+  fn bessel_logarithmic(
+    &self,
+    name: &str,
+    order: i128,
+    small: &Puiseux,
+  ) -> Option<Puiseux> {
+    let n = order.abs();
+    if n > MAX_ORDER || small.coefficients.is_empty() {
+      return None;
+    }
+    let is_y = name == "BesselY";
+    let half = small.scaled(&ratio(1, 2))?;
+    let square = half.times(&half, self.order)?;
+    let terms = self.terms_needed(&square) + n;
+    let factorial = |k: i128| call1("Factorial", int(k));
+    let harmonic = |k: i128| call1("HarmonicNumber", int(k));
+    let mut regular = Vec::new();
+    let mut shifted = Vec::new();
+    for k in 0..=terms {
+      let sign = if is_y && k % 2 == 1 { -1 } else { 1 };
+      let weight =
+        eval(&div2(int(sign), times2(factorial(k), factorial(n + k))))?;
+      shifted.push(eval(&times(vec![
+        int(-1),
+        weight.clone(),
+        plus2(harmonic(k), harmonic(n + k)),
+      ]))?);
+      regular.push(weight);
+    }
+    let logarithm = self
+      .logarithm(&half)?
+      .plus(&Puiseux::constant(id_expr("EulerGamma")))?
+      .scaled(&int(2))?;
+    let mut value = self
+      .substituted(&regular, &square)?
+      .times(&logarithm, self.order)?
+      .plus(&self.substituted(&shifted, &square)?)?;
+    if n > 0 {
+      value = value.times(&self.raised(&half, &int(n))?, self.order)?;
+      let mut polar = Vec::new();
+      for k in 0..=terms {
+        polar.push(if k < n {
+          let sign = if is_y || (n + k) % 2 == 0 { -1 } else { 1 };
+          let quotient = div2(factorial(n - k - 1), factorial(k));
+          eval(&times2(int(sign), quotient))?
+        } else {
+          int(0)
+        });
+      }
+      let pole = self
+        .substituted(&polar, &square)?
+        .times(&self.raised(&half, &int(-n))?, self.order)?;
+      value = value.plus(&pole)?;
+    }
+    // `Y_(-n) = (-1)^n Y_n`, `K_(-n) = K_n`.
+    let factor = if is_y {
+      let sign = if order < 0 && n % 2 == 1 { -1 } else { 1 };
+      div2(int(sign), const_expr("Pi"))
+    } else {
+      ratio(if n % 2 == 0 { -1 } else { 1 }, 2)
+    };
+    value.scaled(&eval(&factor)?)
   }
 
   fn series_data(&self, s: &Puiseux, order: i128) -> Expr {
