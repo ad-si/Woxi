@@ -26712,10 +26712,8 @@ impl BoxLayout {
     // parentheses), zero-width spaces and `\[InvisibleApplication]` take no
     // room, and neither do the private-use characters that are drawn as
     // nothing (`\[InvisibleSpace]`, `\[InvisibleComma]`).
-    let zero_width = |c: &char| {
-      matches!(c, '\u{2060}' | '\u{200b}' | '\u{2061}' | '\u{feff}')
-        || crate::syntax::is_glyphless_private_use(*c)
-    };
+    let zero_width =
+      |c: &char| crate::functions::plot_padding::is_zero_width(*c);
     let family = BOX_FONT_FAMILY.with(|f| f.borrow().clone());
     let w = match family.as_deref() {
       // A proportional face (`StyleBox[…, FontFamily -> "Times"]`, a
@@ -32051,6 +32049,15 @@ fn spacer_char_width(args: &[Expr]) -> f64 {
   pts.unwrap_or(1.0).max(0.0) / CHAR_W
 }
 
+/// The number of characters of a plain text line that take up room (a
+/// `\[NoBreak]` or `\[InvisibleSpace]` does not).
+fn visible_char_count(line: &str) -> f64 {
+  line
+    .chars()
+    .filter(|c| !crate::functions::plot_padding::is_zero_width(*c))
+    .count() as f64
+}
+
 /// The widths of the lines a `Row` part breaks into: one entry for a part
 /// without a line break, and one per line for a string (or a styled
 /// string) that contains `\n`.
@@ -32060,7 +32067,7 @@ fn row_part_line_widths(part: &Expr) -> Vec<f64> {
       if s.contains('\n')
         && !s.contains(crate::functions::string_ast::BOX_START) =>
     {
-      s.split('\n').map(|l| l.chars().count() as f64).collect()
+      s.split('\n').map(visible_char_count).collect()
     }
     Expr::FunctionCall { name, args }
       if (name == "Style" || name == "StyleForm") && !args.is_empty() =>
@@ -32171,7 +32178,7 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
     // "1\n-\n3" — the string reads as several display lines, not one
     // `len()`-long line, so measure the widest line instead.
     Expr::String(s) if s.contains('\n') => {
-      s.split('\n').map(str::len).max().unwrap_or(0) as f64
+      s.split('\n').map(visible_char_count).fold(0.0, f64::max)
     }
     Expr::String(s) => s
       .chars()
@@ -58471,7 +58478,12 @@ fn markup_visible_chars(markup: &str) -> usize {
         count += 1;
       }
       ';' if in_entity => in_entity = false,
-      _ if !in_tag && !in_entity => count += 1,
+      _ if !in_tag
+        && !in_entity
+        && !crate::functions::plot_padding::is_zero_width(c) =>
+      {
+        count += 1;
+      }
       _ => {}
     }
   }

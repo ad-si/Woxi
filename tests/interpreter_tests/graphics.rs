@@ -26605,6 +26605,43 @@ mod plot3d {
       assert_eq!(label(r"d\[InvisibleSpace]M", r"d\[InvisibleSpace]x"), plain);
     }
 
+    /// A `\[NoBreak]` (or another invisible character) in a `Row` takes no
+    /// room, whether it is a part of its own or belongs to a longer string,
+    /// and whichever face the row is set in.
+    #[test]
+    fn invisible_characters_in_row_have_no_width() {
+      for wrap in ["Identity", "Text", "Style[#, 20, FontFamily -> \"Times\"]&"]
+      {
+        let xs = |part: &str, comma: &str| -> Vec<String> {
+          let svg = export_svg(&format!(
+            r#"({wrap})[Row[{{"f(", 12345, {part}"{comma}, ", 678, ")"}}]]"#
+          ));
+          svg
+            .split("<text ")
+            .skip(1)
+            // The invisible part itself draws nothing.
+            .filter(|t| {
+              t.split_once('>').is_some_and(|(_, body)| {
+                body.starts_with(|c: char| c.is_ascii_graphic() && c != '<')
+                  || body.contains(", ")
+              })
+            })
+            .map(|t| t.split('"').nth(1).unwrap().to_string())
+            .collect()
+        };
+        let plain = xs("", "");
+        assert_eq!(plain.len(), 5, "{wrap}: {plain:?}");
+        for invisible in [r"\[NoBreak]", r"\[InvisibleSpace]"] {
+          assert_eq!(xs("", invisible), plain, "{wrap}: {invisible}");
+          assert_eq!(
+            xs(&format!("\"{invisible}\", "), invisible),
+            plain,
+            "{wrap}: {invisible}"
+          );
+        }
+      }
+    }
+
     /// An `AxesLabel` written as a stacked fraction (`FractionBox`) is drawn
     /// as numerator over denominator, not flattened to a wide `a/b` line
     /// that squeezes the plotting area; a `PlotLabel` sits above the
