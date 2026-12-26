@@ -9731,6 +9731,10 @@ internal hash order. Woxi keeps input order.
   overhangs. Read off one stored picture (eight 55-point pictures with
   5-point padding in 3-em columns of a 400-point pane); WL's exact
   column widths in that case are not decoded.
+- **Pictures spanning fixed `ItemSize` columns** (`SpanFromLeft`): a
+  picture wider than the columns it spans widens the last of them by what
+  it still needs, so the grid is as wide as the picture plus its padding.
+  How WL shares that extra width among the spanned columns is not decoded.
 - **Complete graphs with doubled edges** (every pair of vertices adjacent
   and some pair joined more than once, e.g. a complete digraph listing
   both directions) are laid out as a regular polygon in
