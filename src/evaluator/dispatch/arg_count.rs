@@ -2882,6 +2882,13 @@ pub fn check_arg_count(
   if name == "CompiledFunction" && is_compiled_function_value(args) {
     return None;
   }
+  // Likewise the `ParametricFunction[Function[params, solve]]` that
+  // `ParametricNDSolve` and `ParametricNDSolveValue` return.
+  if name == "ParametricFunction"
+    && matches!(args, [Expr::NamedFunction { .. }])
+  {
+    return None;
+  }
   // `DSolve[eqns]` reads its unknowns from the equations, yet two
   // arguments are one too few for the `DSolve[eqns, u, x]` form.
   if name == "DSolve" && matches!(args.len(), 0 | 2) {

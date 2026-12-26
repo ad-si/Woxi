@@ -45,6 +45,12 @@
     under `ContourShading -> False` are translucent, `GraphicsGrid` sizes a
     `Tooltip[picture, tip]` cell like its picture, and a 3D cell of a
     graphics layout inside a `Manipulate` is fitted to its box.
+- `NDSolve` solves large systems, such as a partial differential equation
+    discretized by hand, about four times as fast. A `NonlinearModelFit`
+    through a `ParametricNDSolveValue` of one gains as much, since it
+    solves the system again for every set of parameters it tries.
+- A `ParametricFunction` used inside a definition no longer reports a false
+    `ParametricFunction::argr`.
 - `NIntegrate` over a region bounded by quadratic comparisons
     (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
 - A `Manipulate` control without a caption shows a one-letter Latin variable
