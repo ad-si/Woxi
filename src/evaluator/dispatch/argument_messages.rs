@@ -285,10 +285,10 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[&call()],
       ))
     }
-    ("ArcCurvature" | "FrenetSerretSystem", [curve @ Expr::List(_), var])
-      if matches!(var, Expr::Identifier(v)
-        if !crate::functions::polynomial_ast::contains_var(curve, v)) =>
-    {
+    (
+      "ArcCurvature" | "FrenetSerretSystem",
+      [curve @ Expr::List(_), Expr::Identifier(v)],
+    ) if !crate::functions::polynomial_ast::contains_var(curve, v) => {
       Some(format_message_slots(
         &format!("{name}::sing: Input curve {{}} is singular."),
         &[curve],
@@ -1037,14 +1037,17 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         classes.len()
       ))
     }
-    ("Root", [number @ (Expr::Integer(_) | Expr::Real(_)), f, ..])
-      if matches!(f, Expr::Function { .. }) =>
-    {
-      Some(format_message_slots(
-        "Root::nup: {} is not a univariate polynomial.",
-        &[number],
-      ))
-    }
+    (
+      "Root",
+      [
+        number @ (Expr::Integer(_) | Expr::Real(_)),
+        Expr::Function { .. },
+        ..,
+      ],
+    ) => Some(format_message_slots(
+      "Root::nup: {} is not a univariate polynomial.",
+      &[number],
+    )),
     (
       "Root",
       [f @ Expr::Function { .. }, index @ Expr::Function { .. }, ..],
