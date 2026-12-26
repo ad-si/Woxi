@@ -422,6 +422,20 @@ fn is_inert_list(items: &crate::ExprList) -> bool {
 /// representation once they are a symbol's OwnValue.
 const SHARE_MIN_LEN: usize = 16;
 
+/// Mark `value`, which an evaluation that produced no message or output has
+/// just returned, as the fixed point it is at the current epoch (see
+/// `evaluate_reusing_fixed_point`): an iteration that hands each value back
+/// to its next step (`Fold`) then does not evaluate the whole of it again,
+/// which made growing a list one element per step quadratic. Only a shared
+/// or tree-backed list carries the mark.
+pub(crate) fn mark_fresh_result_evaluated(value: &Expr) {
+  if let Expr::List(items) | Expr::FunctionCall { args: items, .. } = value
+    && (items.is_shared() || items.is_tree())
+  {
+    items.mark_evaluated(crate::epoch::current_epoch(), owner_tag(value));
+  }
+}
+
 /// Switch `expr`'s large lists (and large argument lists) to the shared
 /// representation, stopping at lists that already are shared.
 pub(crate) fn share_large_lists(expr: &mut Expr, depth: usize) {

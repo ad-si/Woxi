@@ -7360,14 +7360,184 @@ fn apply_replace_all_multi_ast(
 struct RuleSet<'a> {
   rules: &'a [(&'a Expr, &'a Expr)],
   heads: Option<std::collections::HashSet<&'a str>>,
+  literals: Option<LiteralRuleIndex>,
+}
+
+/// The rules of a long list whose left side is a plain literal (see
+/// `plain_literal_hash`), indexed by a hash of that literal. Such a rule
+/// matches a node only when the node is the very same literal, so a node
+/// offered the list looks its own hash up instead of trying every one of
+/// them: substituting a `Fold`'s growing list of `x[i] -> value` solutions
+/// into each next equation was quadratic without this. The hash only narrows
+/// the rules down; the matcher still decides each one it leaves.
+struct LiteralRuleIndex {
+  /// Whether the rule at each position is indexed.
+  indexed: Vec<bool>,
+  /// The positions of the indexed rules, by their literal's hash, in order.
+  by_hash: std::collections::HashMap<u64, Vec<usize>>,
+}
+
+/// Below this many plain literal rules an index costs more than it saves.
+const LITERAL_INDEX_MIN_RULES: usize = 8;
+
+impl LiteralRuleIndex {
+  fn new(rules: &[(&Expr, &Expr)]) -> Option<Self> {
+    let mut plain_heads = std::collections::HashMap::new();
+    let mut indexed = vec![false; rules.len()];
+    let mut by_hash: std::collections::HashMap<u64, Vec<usize>> =
+      std::collections::HashMap::new();
+    for (i, (pattern, _)) in rules.iter().enumerate() {
+      if matches!(pattern, Expr::FunctionCall { .. })
+        && let Some(hash) = plain_literal_hash(pattern, &mut plain_heads)
+      {
+        indexed[i] = true;
+        by_hash.entry(hash).or_default().push(i);
+      }
+    }
+    let count = indexed.iter().filter(|&&b| b).count();
+    (count >= LITERAL_INDEX_MIN_RULES).then_some(Self { indexed, by_hash })
+  }
+
+  /// The positions of the indexed rules that can match `expr`: those whose
+  /// literal hashes like it. A node that is no plain literal matches none.
+  fn candidates(&self, expr: &Expr) -> &[usize] {
+    if !matches!(expr, Expr::FunctionCall { .. }) {
+      return &[];
+    }
+    plain_literal_hash(expr, &mut std::collections::HashMap::new())
+      .and_then(|hash| self.by_hash.get(&hash))
+      .map_or(&[], Vec::as_slice)
+  }
+}
+
+/// A hash of `expr` when it is a plain literal: a call of a user symbol
+/// without `Flat`, `Orderless` or `OneIdentity`, whose arguments are machine
+/// integers, strings, user symbols or plain literals themselves. A pattern
+/// that is such a literal matches only expressions that are the same
+/// literal, which hash alike. `None` for anything else (a builtin head can
+/// stand for several shapes, a real compares with a tolerance).
+/// `plain_heads` remembers which call names qualify.
+fn plain_literal_hash<'e>(
+  expr: &'e Expr,
+  plain_heads: &mut std::collections::HashMap<&'e str, bool>,
+) -> Option<u64> {
+  use std::hash::{Hash, Hasher};
+  fn user_symbol(name: &str) -> bool {
+    !name.is_empty()
+      && !name.contains('_')
+      && !crate::evaluator::functions::is_builtin_symbol(name)
+  }
+  fn feed<'e>(
+    expr: &'e Expr,
+    state: &mut std::collections::hash_map::DefaultHasher,
+    plain_heads: &mut std::collections::HashMap<&'e str, bool>,
+  ) -> bool {
+    match expr {
+      Expr::Integer(n) => {
+        0u8.hash(state);
+        n.hash(state);
+        true
+      }
+      Expr::String(s) => {
+        1u8.hash(state);
+        s.hash(state);
+        true
+      }
+      Expr::Identifier(name) if user_symbol(name) => {
+        2u8.hash(state);
+        name.hash(state);
+        true
+      }
+      Expr::FunctionCall { name, args } => {
+        let plain = *plain_heads.entry(name.as_str()).or_insert_with(|| {
+          user_symbol(name)
+            && !crate::func_attrs_contains(name, Attributes::Flat)
+            && !crate::func_attrs_contains(name, Attributes::Orderless)
+            && !crate::func_attrs_contains(name, Attributes::OneIdentity)
+        });
+        if !plain {
+          return false;
+        }
+        3u8.hash(state);
+        name.hash(state);
+        args.len().hash(state);
+        args.iter().all(|arg| feed(arg, state, plain_heads))
+      }
+      _ => false,
+    }
+  }
+  let mut state = std::collections::hash_map::DefaultHasher::new();
+  feed(expr, &mut state, plain_heads).then(|| state.finish())
+}
+
+/// A pattern that is a plain literal (see `plain_literal_hash`), ready to
+/// rule out the many subexpressions a search offers it without running the
+/// matcher on each: only an expression of the same shape and hash can be
+/// the same literal.
+pub(crate) struct PlainLiteral<'p> {
+  pattern: &'p Expr,
+}
+
+impl<'p> PlainLiteral<'p> {
+  pub(crate) fn of(pattern: &'p Expr) -> Option<Self> {
+    plain_literal_hash(pattern, &mut std::collections::HashMap::new())
+      .map(|_| Self { pattern })
+  }
+
+  /// Whether `expr` certainly does not match the literal: it is not built
+  /// the same way from the same integers, strings, symbols and heads.
+  pub(crate) fn cannot_match(&self, expr: &Expr) -> bool {
+    fn same(literal: &Expr, expr: &Expr) -> bool {
+      match (literal, expr) {
+        (Expr::Integer(a), Expr::Integer(b)) => a == b,
+        (Expr::String(a), Expr::String(b))
+        | (Expr::Identifier(a), Expr::Identifier(b)) => a == b,
+        (
+          Expr::FunctionCall { name, args },
+          Expr::FunctionCall {
+            name: other,
+            args: other_args,
+          },
+        ) => {
+          name == other
+            && args.len() == other_args.len()
+            && args.iter().zip(other_args.iter()).all(|(a, b)| same(a, b))
+        }
+        _ => false,
+      }
+    }
+    !same(self.pattern, expr)
+  }
 }
 
 impl<'a> RuleSet<'a> {
   fn new(rules: &'a [(&'a Expr, &'a Expr)]) -> Self {
     Self {
       heads: required_rule_heads(rules),
+      literals: LiteralRuleIndex::new(rules),
       rules,
     }
+  }
+
+  /// The rules that may match `expr` itself, in their order.
+  fn rules_for(
+    &self,
+    expr: &Expr,
+  ) -> impl Iterator<Item = &'a (&'a Expr, &'a Expr)> + '_ {
+    let skip_all = self.cannot_match(expr);
+    let candidates: &[usize] = match &self.literals {
+      Some(index) if !skip_all => index.candidates(expr),
+      _ => &[],
+    };
+    let rules: &'a [(&'a Expr, &'a Expr)] =
+      if skip_all { &[] } else { self.rules };
+    rules
+      .iter()
+      .enumerate()
+      .filter_map(move |(i, rule)| match &self.literals {
+        Some(index) if index.indexed[i] && !candidates.contains(&i) => None,
+        _ => Some(rule),
+      })
   }
 
   /// Whether no rule can possibly match `expr` itself, so the whole list may
@@ -7527,11 +7697,7 @@ fn apply_replace_all_multi_ast_impl(
   held: bool,
 ) -> Result<Expr, InterpreterError> {
   // Try each rule against the whole expression
-  for (pattern, replacement) in if rules.cannot_match(expr) {
-    &[][..]
-  } else {
-    rules.rules
-  } {
+  for (pattern, replacement) in rules.rules_for(expr) {
     // Handle Expr::Raw patterns (conditional patterns like n_ /; EvenQ[n])
     if let Expr::Raw(pat_str) = pattern
       && let Some(wolfram_pattern) = parse_wolfram_pattern(pat_str)

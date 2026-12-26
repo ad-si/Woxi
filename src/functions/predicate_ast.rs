@@ -1556,6 +1556,14 @@ fn parse_level_spec(spec: &Expr) -> (i64, i64) {
 }
 
 /// FreeQ[expr, form] - Tests if expr is free of form
+/// The literal form `FreeQ` looks for: its text, and the quick structural
+/// test when it is a plain literal (comparing the text of every compound
+/// subexpression made a search among thousands of `x[i]` slow).
+struct LiteralForm<'a> {
+  text: String,
+  plain: Option<crate::evaluator::pattern_matching::PlainLiteral<'a>>,
+}
+
 pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(args) = with_graphic_form(args) {
     return free_q_ast(&args);
@@ -1612,7 +1620,10 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     form => form,
   };
-  let form_str = expr_to_string(form);
+  let form_str = LiteralForm {
+    text: expr_to_string(form),
+    plain: crate::evaluator::pattern_matching::PlainLiteral::of(form),
+  };
 
   // A packed array object or a tree is an atom: nothing inside it counts as
   // a part, so only the object itself can match.
@@ -1679,7 +1690,15 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   /// to text made FreeQ quadratic in the size of the expression; an atom
   /// can only equal an atom, so only like with like is rendered, and an
   /// identical structure is accepted without rendering at all.
-  fn literal_form_matches(expr: &Expr, form: &Expr, form_str: &str) -> bool {
+  fn literal_form_matches(
+    expr: &Expr,
+    form: &Expr,
+    form_str: &LiteralForm,
+  ) -> bool {
+    // A plain literal is decided by its structure alone.
+    if let Some(plain) = &form_str.plain {
+      return !plain.cannot_match(expr);
+    }
     if is_atom(form) != is_atom(expr) {
       return false;
     }
@@ -1687,14 +1706,14 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return a == b;
     }
     crate::evaluator::pattern_matching::expr_equal(expr, form)
-      || expr_to_string(expr) == form_str
+      || expr_to_string(expr) == form_str.text
         && crate::syntax::same_imaginary_units(expr, form)
   }
 
   fn contains_form(
     expr: &Expr,
     form: &Expr,
-    form_str: &str,
+    form_str: &LiteralForm,
     use_pattern: bool,
   ) -> bool {
     // A held operator form (`a - b`, `-x`) is searched as the call its

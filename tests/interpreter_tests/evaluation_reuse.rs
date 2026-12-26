@@ -796,4 +796,180 @@ mod evaluation_reuse {
       clear_state();
     }
   }
+
+  /// Interpret `code` from a clean state, asserting it took less than
+  /// `secs` seconds (each case below was quadratic before).
+  fn interpret_within(code: &str, secs: f64) -> String {
+    clear_state();
+    let start = std::time::Instant::now();
+    let result = interpret(code).unwrap();
+    let elapsed = start.elapsed().as_secs_f64();
+    assert!(elapsed < secs, "{code} took {elapsed} s");
+    result
+  }
+
+  // A fold hands each value back to its next step; the value is not
+  // evaluated element by element again unless a definition changed.
+  mod fold_accumulators {
+    use super::*;
+
+    #[test]
+    fn growing_a_rule_list_is_linear() {
+      assert_eq!(
+        interpret_within(
+          "Length[Fold[Flatten[{#1, {x[#2] -> #2}}] &, {}, Range[2000]]]",
+          3.0
+        ),
+        "2000"
+      );
+      assert_eq!(
+        interpret_within(
+          "Length[Last[FoldList[Flatten[{#1, {x[#2] -> #2}}] &, {}, \
+           Range[2000]]]]",
+          6.0
+        ),
+        "2000"
+      );
+    }
+
+    #[test]
+    fn a_definition_made_by_a_step_reaches_the_accumulator() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "First[Fold[(If[#2 == 18, x[1] = 7]; Append[#1, x[#2]]) &, {}, \
+           Range[20]]]"
+        )
+        .unwrap(),
+        "7"
+      );
+      clear_state();
+      assert_eq!(
+        interpret(
+          "Take[Last[FoldList[(If[#2 == 18, x[1] = 7]; Append[#1, x[#2]]) &, \
+           {}, Range[20]]], 2]"
+        )
+        .unwrap(),
+        "{7, x[2]}"
+      );
+    }
+  }
+
+  // A long list of rules whose left sides are literals (`x[i] -> value`)
+  // is looked up by the literal instead of tried rule by rule.
+  mod literal_rule_lists {
+    use super::*;
+
+    #[test]
+    fn many_literal_rules_are_not_tried_one_by_one() {
+      assert_eq!(
+        interpret_within(
+          "Total[Table[g[i], {i, 6000}]] /. Table[g[i] -> i, {i, 6000}]",
+          3.0
+        ),
+        "18003000"
+      );
+    }
+
+    #[test]
+    fn the_first_applicable_rule_still_wins() {
+      for (code, expected) in [
+        (
+          "{g[1], g[2]} /. Join[{g[1] -> 100}, Table[g[i] -> i, {i, 10}]]",
+          "{100, 2}",
+        ),
+        (
+          "{g[1], g[2]} /. Join[Table[g[i] -> i, {i, 10}], {g[1] -> 100}]",
+          "{1, 2}",
+        ),
+        (
+          "g[3] /. Join[{g[3] :> 0 /; False}, Table[g[i] -> i, {i, 10}]]",
+          "3",
+        ),
+        (
+          "{g[1], g[50]} /. Join[{g[x_] :> -x}, Table[g[i] -> i, {i, 10}]]",
+          "{-1, -50}",
+        ),
+        (
+          "{g[1], g[50]} /. Join[Table[g[i] -> i, {i, 10}], {g[x_] :> -x}]",
+          "{1, -50}",
+        ),
+      ] {
+        clear_state();
+        assert_eq!(interpret(code).unwrap(), expected, "{code}");
+      }
+    }
+
+    #[test]
+    fn literals_match_only_themselves() {
+      for (code, expected) in [
+        ("{g[1.], g[1]} /. Table[g[i] -> i, {i, 10}]", "{g[1.], 1}"),
+        (
+          "{f[\"a\", h[1]], f[\"a\", h[2]], f[a, h[2]]} /. \
+           Table[f[\"a\", h[i]] -> i, {i, 10}]",
+          "{1, 2, f[a, h[2]]}",
+        ),
+        (
+          "SetAttributes[o, Orderless]; {o[2, 1], o[1, 3]} /. \
+           Table[o[i, 1] -> i, {i, 10}]",
+          "{2, 3}",
+        ),
+      ] {
+        clear_state();
+        assert_eq!(interpret(code).unwrap(), expected, "{code}");
+      }
+    }
+  }
+
+  // Searching for a literal compares structure instead of running the
+  // matcher (or rendering text) for every subexpression.
+  mod literal_searches {
+    use super::*;
+
+    #[test]
+    fn position_of_a_literal_among_many_calls() {
+      assert_eq!(
+        interpret_within(
+          "Table[Position[Array[node, 3000], node[k]], {k, 2990, 3010, 5}]",
+          3.0
+        ),
+        "{{{2990}}, {{2995}}, {{3000}}, {}, {}}"
+      );
+    }
+
+    #[test]
+    fn position_of_a_literal_matches_only_itself() {
+      clear_state();
+      assert_eq!(
+        interpret("Position[{f[1], g[1], f[1][2], {f[1]}, f[1.]}, f[1]]")
+          .unwrap(),
+        "{{1}, {3, 0}, {4, 1}}"
+      );
+    }
+
+    #[test]
+    fn free_q_of_a_literal_among_many_calls() {
+      assert_eq!(
+        interpret_within(
+          "l = Array[node, 3000]; \
+           Table[FreeQ[l, node[k]], {k, 2990, 3010, 5}]",
+          3.0
+        ),
+        "{False, False, False, True, True}"
+      );
+    }
+
+    #[test]
+    fn free_q_of_a_literal_matches_only_itself() {
+      for (code, expected) in [
+        ("FreeQ[{f[1.]}, f[1]]", "True"),
+        ("FreeQ[{f[\"1\"]}, f[1]]", "True"),
+        ("FreeQ[{g[f[1]]}, f[1]]", "False"),
+        ("FreeQ[h[f[1][2]], f[1]]", "False"),
+      ] {
+        clear_state();
+        assert_eq!(interpret(code).unwrap(), expected, "{code}");
+      }
+    }
+  }
 }

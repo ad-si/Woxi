@@ -19,11 +19,37 @@ pub fn fold_ast(
   };
 
   let mut acc = init.clone();
+  share_large_lists_of(&mut acc);
   for item in items {
-    acc = apply_func_to_two_args(func, &acc, item)?;
+    acc = fold_step(func, &acc, item)?;
   }
 
   Ok(acc)
+}
+
+/// One step of a fold: `func[acc, item]`, prepared to be read back by the
+/// next step.
+fn fold_step(
+  func: &Expr,
+  acc: &Expr,
+  item: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let effects = crate::epoch::side_effect_count();
+  let mut next = apply_func_to_two_args(func, acc, item)?;
+  share_large_lists_of(&mut next);
+  if crate::epoch::side_effect_count() == effects {
+    crate::evaluator::core_eval::mark_fresh_result_evaluated(&next);
+  }
+  Ok(next)
+}
+
+/// Each accumulator of a fold is read back by the next step, which
+/// substitutes it into the function's body: shared, as in `Nest`, its large
+/// lists are copied as pointers, and marked as evaluated they are not
+/// evaluated element by element again (a `Fold` that grows a list of rules
+/// was quadratic).
+fn share_large_lists_of(acc: &mut Expr) {
+  crate::evaluator::share_large_lists(acc, 0);
 }
 
 /// AST-based FoldWhile: fold `func` over `items` starting from `init`,
@@ -894,8 +920,9 @@ pub fn fold_list_ast(
 
   let mut results = vec![init.clone()];
   let mut acc = init.clone();
+  share_large_lists_of(&mut acc);
   for item in items {
-    acc = apply_func_to_two_args(func, &acc, item)?;
+    acc = fold_step(func, &acc, item)?;
     results.push(acc.clone());
   }
 
