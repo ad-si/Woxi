@@ -25297,8 +25297,9 @@ mod mutated_test_snippets {
       ("Fourier[{{1.,2.},{3.,4.}},{{1,2},{2,2}}]", "{-1., 0.}"),
       ("Fourier[{1.,2.,3.,4.},{3}]", "{-1.}"),
       (
-        "Fourier[{1,2,3,4,5},{2}]",
-        "{-1.118033988749895 - 1.5388417685876266*I}",
+        // The last digit depends on the platform's `sin` and `cos`.
+        "Max[Abs[Fourier[{1,2,3,4,5},{2}]+{Sqrt[5]+I Sqrt[5+2Sqrt[5]]}/2]]<10^-12",
+        "True",
       ),
       ("Graph[{1->2,2->3,3->1},{1->2}]", "Graph[<5>, <1>]"),
       ("EdgeList[Graph[{1->2,2->3},{1->2,2->3}]]", "{1  2, 2  3}"),
