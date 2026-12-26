@@ -318,15 +318,23 @@ fn decompose(
       if let (Some(low), Some(high)) = (&lower_endpoint, &upper_endpoint) {
         let gap = high.term.subtract(&low.term);
         if !low.strict && !high.strict {
-          // A closed interval degenerates to a point when its ends meet.
-          let mut point = conditions.clone();
-          point.push((Relation::Equal, gap.clone()));
-          for mut cell in decompose(point, variables, count - 1, steps)? {
-            cell.push(Bound::Equal(low.term.clone()));
-            cells.push(cell);
+          // A closed interval whose ends always meet is a point.
+          if gap.is_constant() && gap.constant.is_zero() {
+            for mut cell in decompose(conditions, variables, count - 1, steps)?
+            {
+              cell.push(Bound::Equal(low.term.clone()));
+              cells.push(cell);
+            }
+            continue;
           }
+          // Otherwise it stays one closed interval wherever it is
+          // nonempty, the place where its ends meet included: Wolfram
+          // writes `x >= 0 && 0 <= y <= x`, not a separate point cell
+          // for `x == 0`.
+          conditions.push((Relation::GreaterEqual, gap));
+        } else {
+          conditions.push((Relation::Greater, gap));
         }
-        conditions.push((Relation::Greater, gap));
       }
       for mut cell in decompose(conditions, variables, count - 1, steps)? {
         cell.push(Bound::Interval {
@@ -361,8 +369,21 @@ fn substitute_equalities(mut cell: Cell, variables: &[Variable]) -> Cell {
         known.push((variables[index].clone(), term.clone()));
       }
       Bound::Interval { lower, upper } => {
-        for endpoint in [lower, upper].into_iter().flatten() {
+        for endpoint in
+          [lower.iter_mut(), upper.iter_mut()].into_iter().flatten()
+        {
           endpoint.term = apply(&endpoint.term, &known);
+        }
+        // A closed interval whose ends coincide once the fixed variables
+        // are substituted is the single point.
+        if let (Some(low), Some(high)) = (&*lower, &*upper)
+          && !low.strict
+          && !high.strict
+          && low.term == high.term
+        {
+          let point = low.term.clone();
+          known.push((variables[index].clone(), point.clone()));
+          *bound = Bound::Equal(point);
         }
       }
     }

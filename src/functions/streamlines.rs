@@ -171,7 +171,7 @@ pub(crate) fn even_streamlines(
     let (vx, vy) = field.at(x, y)?;
     let (du, dv) = (vx / xr, vy / yr);
     let speed = (du * du + dv * dv).sqrt();
-    (speed > 1e-12).then(|| (du / speed, dv / speed))
+    (speed > 1e-12).then_some((du / speed, dv / speed))
   };
 
   let d_sep = separation;
@@ -309,6 +309,83 @@ pub(crate) fn even_streamlines(
     .into_iter()
     .filter(|points| points.len() > 1)
     .map(|points| points.into_iter().map(|(u, v)| to_data(u, v)).collect())
+    .collect()
+}
+
+/// The streamlines of `field` through each of `seeds` (points in data
+/// coordinates), as `StreamPlot` draws them for `StreamPoints -> {pt1, pt2,
+/// …}`: each one grown both ways from its seed until it leaves the plot,
+/// the flow stalls or it comes back round to its seed, without regard to
+/// the others. `step` is the integration step as a fraction of each axis'
+/// range. A seed outside the plot or where the flow stalls gives no line.
+pub(crate) fn seeded_streamlines(
+  field: &SampledField,
+  seeds: &[(f64, f64)],
+  step: f64,
+) -> Vec<Option<Vec<(f64, f64)>>> {
+  let (x_min, x_max) = field.x_range;
+  let (y_min, y_max) = field.y_range;
+  let (xr, yr) = (x_max - x_min, y_max - y_min);
+  let to_data = |u: f64, v: f64| (x_min + u * xr, y_min + v * yr);
+  let in_bounds =
+    |u: f64, v: f64| (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v);
+  let direction = |u: f64, v: f64| -> Option<(f64, f64)> {
+    let (x, y) = to_data(u, v);
+    let (vx, vy) = field.at(x, y)?;
+    let (du, dv) = (vx / xr, vy / yr);
+    let speed = (du * du + dv * dv).sqrt();
+    (speed > 1e-12).then(|| (du / speed, dv / speed))
+  };
+  let max_steps = (16.0 / step) as usize;
+  // A return to the seed closes the line only after it has gone a fifth
+  // of the plot away (not on its first steps).
+  let skip = (0.2 / step).ceil() as usize;
+  let trace = |seed: (f64, f64), sign: f64| -> (Vec<(f64, f64)>, bool) {
+    let mut points = Vec::new();
+    let (mut u, mut v) = seed;
+    for k in 1..=max_steps {
+      let Some((du, dv)) = direction(u, v) else {
+        break;
+      };
+      let (mu, mv) = (u + sign * du * step / 2.0, v + sign * dv * step / 2.0);
+      let Some((du, dv)) = direction(mu, mv) else {
+        break;
+      };
+      let (nu, nv) = (u + sign * du * step, v + sign * dv * step);
+      if k > skip
+        && (nu - seed.0).hypot(nv - seed.1) < step
+        && (u - seed.0) * du * sign + (v - seed.1) * dv * sign < 0.0
+      {
+        points.push(seed);
+        return (points, true);
+      }
+      if !in_bounds(nu, nv) {
+        break;
+      }
+      points.push((nu, nv));
+      (u, v) = (nu, nv);
+    }
+    (points, false)
+  };
+  seeds
+    .iter()
+    .map(|&(x, y)| {
+      let seed = ((x - x_min) / xr, (y - y_min) / yr);
+      if !in_bounds(seed.0, seed.1) || direction(seed.0, seed.1).is_none() {
+        return None;
+      }
+      let (forward, closed) = trace(seed, 1.0);
+      let backward = if closed {
+        Vec::new()
+      } else {
+        trace(seed, -1.0).0
+      };
+      let mut points: Vec<(f64, f64)> = backward.into_iter().rev().collect();
+      points.push(seed);
+      points.extend(forward);
+      (points.len() > 1)
+        .then(|| points.into_iter().map(|(u, v)| to_data(u, v)).collect())
+    })
     .collect()
 }
 

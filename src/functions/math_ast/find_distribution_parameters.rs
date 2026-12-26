@@ -4,6 +4,7 @@
 
 use crate::InterpreterError;
 use crate::functions::math_ast::try_eval_to_f64;
+use crate::helpers::rule_expr;
 use crate::syntax::Expr;
 
 fn call(name: &str, args: Vec<Expr>) -> Expr {
@@ -29,10 +30,128 @@ fn is_parameter(e: &Expr) -> bool {
   try_eval_to_f64(e).is_none()
 }
 
+/// The two ends of `UniformDistribution[{a, b}]` and its discrete relative.
+fn uniform_bounds(dist_args: &[Expr]) -> Option<&[Expr]> {
+  match dist_args {
+    [Expr::List(bounds)] if bounds.len() == 2 => Some(bounds),
+    _ => None,
+  }
+}
+
+/// Whether a value may come from a distribution, whatever its parameters
+/// (a number among them counts: `BinomialDistribution[3, p]` ends at 3).
+fn in_support(name: &str, dist_args: &[Expr], x: f64) -> bool {
+  let fixed = |i: usize| dist_args.get(i).and_then(try_eval_to_f64);
+  match name {
+    "PoissonDistribution"
+    | "GeometricDistribution"
+    | "NegativeBinomialDistribution" => x >= 0.0,
+    "BinomialDistribution" => x >= 0.0 && fixed(0).is_none_or(|n| x <= n),
+    "BernoulliDistribution" => x == 0.0 || x == 1.0,
+    "LogSeriesDistribution" => x >= 1.0,
+    "UniformDistribution" | "DiscreteUniformDistribution" => {
+      uniform_bounds(dist_args).is_none_or(|bounds| {
+        try_eval_to_f64(&bounds[0]).is_none_or(|a| x >= a)
+          && try_eval_to_f64(&bounds[1]).is_none_or(|b| x <= b)
+      })
+    }
+    "ExponentialDistribution" => x >= 0.0,
+    "HalfNormalDistribution"
+    | "RayleighDistribution"
+    | "GammaDistribution"
+    | "LogNormalDistribution"
+    | "ChiSquareDistribution"
+    | "ChiDistribution"
+    | "InverseGammaDistribution"
+    | "MaxwellDistribution"
+    | "InverseGaussianDistribution" => x > 0.0,
+    "WeibullDistribution" => x > fixed(2).unwrap_or(0.0),
+    "BetaDistribution" => 0.0 < x && x < 1.0,
+    "ParetoDistribution" if dist_args.len() == 2 => {
+      x > 0.0 && fixed(0).is_none_or(|k| x >= k)
+    }
+    _ => true,
+  }
+}
+
+/// Report the data and the distribution of an estimation that cannot start:
+/// `head` (`EstimatedDistribution`, `FindDistributionParameters`) stays
+/// unevaluated then.
+fn rejects_estimation(head: &str, args: &[Expr]) -> bool {
+  use crate::syntax::{format_message_pieces, format_message_with_expr};
+  let (data, distribution) = (&args[0], &args[1]);
+  let values: Option<&[Expr]> = match data {
+    Expr::List(items) => Some(items),
+    Expr::Identifier(_) | Expr::String(_) => Some(&[]),
+    e if try_eval_to_f64(e).is_some() => Some(&[]),
+    _ => None,
+  };
+  let known = |name: &str| {
+    name.ends_with("Distribution") && crate::evaluator::is_builtin_symbol(name)
+  };
+  match distribution {
+    Expr::FunctionCall { name, .. } if known(name) => {}
+    // Processes are fitted to paths.
+    Expr::FunctionCall { name, .. } if name.ends_with("Process") => {
+      return false;
+    }
+    _ => {
+      crate::emit_message(&format_message_with_expr(
+        &format!("{head}::ntdist: The value "),
+        distribution,
+        " is not a recognized distribution.",
+      ));
+      return true;
+    }
+  }
+  let Some(values) = values else {
+    return false;
+  };
+  if values.is_empty() {
+    crate::emit_message(&format!(
+      "{head}::insffdt: There is insufficient data to proceed with the \
+       computation. The data must contain at least 1 elements."
+    ));
+    return true;
+  }
+  let Expr::FunctionCall { name, args: parts } = distribution else {
+    return false;
+  };
+  let counts = matches!(
+    name.as_str(),
+    "PoissonDistribution"
+      | "GeometricDistribution"
+      | "NegativeBinomialDistribution"
+      | "BinomialDistribution"
+      | "BernoulliDistribution"
+      | "LogSeriesDistribution"
+      | "DiscreteUniformDistribution"
+  );
+  // Points of several coordinates and quantities have checks of their own.
+  let supported = values.iter().all(|v| match v {
+    Expr::List(_) => true,
+    Expr::FunctionCall { name, .. } if name == "Quantity" => true,
+    // (Counts are integers; `2.` is none.)
+    v if counts && !matches!(v, Expr::Integer(_)) => false,
+    v => try_eval_to_f64(v).is_some_and(|x| in_support(name, parts, x)),
+  });
+  if !supported {
+    crate::emit_message(&format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "{head}::ntsprt: One or more data points are not in support of the \
+         process or distribution "
+      )),
+      crate::syntax::MessagePiece::Expr(distribution),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
+  }
+  !supported
+}
+
 pub fn find_distribution_parameters_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  if args.len() < 2 {
+  if args.len() < 2 || rejects_estimation("FindDistributionParameters", args) {
     return Ok(unevaluated(args));
   }
   let Some((data, censored)) = event_observations(&args[0]) else {
@@ -165,22 +284,39 @@ fn closed_form(
       Some(vec![rule(&dist_args[0], 1.0 / mean)])
     }
     ("PoissonDistribution", 1) if all => Some(vec![rule(&dist_args[0], mean)]),
-    // The likelihood of UniformDistribution[{a, b}] grows as the interval
+    // The likelihood of a uniform distribution grows as the interval
     // shrinks onto the data.
-    ("UniformDistribution", 1) => {
-      let Expr::List(bounds) = &dist_args[0] else {
-        return None;
-      };
-      let [a, b] = bounds.as_slice() else {
-        return None;
-      };
-      if !is_parameter(a) || !is_parameter(b) {
-        return None;
-      }
-      let lo = data.iter().copied().fold(f64::INFINITY, f64::min);
-      let hi = data.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-      Some(vec![rule(a, lo), rule(b, hi)])
+    ("UniformDistribution" | "DiscreteUniformDistribution", 1) => {
+      let bounds = uniform_bounds(dist_args)?;
+      let extremes = [
+        data.iter().copied().fold(f64::INFINITY, f64::min),
+        data.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+      ];
+      Some(
+        bounds
+          .iter()
+          .zip(extremes)
+          .filter(|(bound, _)| is_parameter(bound))
+          .map(|(bound, v)| {
+            if name == "UniformDistribution" {
+              rule(bound, v)
+            } else {
+              rule_expr(bound.clone(), Expr::Integer(v as i128))
+            }
+          })
+          .collect(),
+      )
     }
+    ("InverseGaussianDistribution", 2) if all => {
+      let excess = data.iter().map(|x| 1.0 / x - 1.0 / mean).sum::<f64>() / n;
+      (excess > 0.0).then(|| {
+        vec![rule(&dist_args[0], mean), rule(&dist_args[1], 1.0 / excess)]
+      })
+    }
+    ("GeometricDistribution", 1) if all => Some(vec![rule(
+      &dist_args[0],
+      n / (n + data.iter().sum::<f64>()),
+    )]),
     ("BinomialDistribution", 2) => binomial_mle(dist_args, params, data, mean),
     // The mean -θ/((1 - θ) Log[1 - θ]) increases with θ on (0, 1).
     ("LogSeriesDistribution", 1) if all && mean > 1.0 => {
@@ -616,7 +752,7 @@ fn solve_small(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
 pub fn estimated_distribution_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  if args.len() < 2 {
+  if args.len() < 2 || rejects_estimation("EstimatedDistribution", args) {
     return Ok(call("EstimatedDistribution", args.to_vec()));
   }
   // Data in one unit fit the distribution of their magnitudes, which is
