@@ -256,17 +256,21 @@ pub(crate) fn merge_bindings(
 /// to it the way `f[a][b]` does, which is where the Wolfram Language leaves
 /// them: `<|"a" -> {1, 2}|>["a", 3]` is `{1, 2}[3]`.
 pub fn association_lookup_chain(pairs: &[(Expr, Expr)], keys: &[Expr]) -> Expr {
-  lookup_chain_from(Expr::Association(pairs.to_vec()), keys)
+  lookup_chain_from(Expr::Association(pairs.to_vec()), keys).unwrap_or_else(
+    || Expr::CurriedCall {
+      func: Box::new(Expr::Association(pairs.to_vec())),
+      args: keys.to_vec(),
+    },
+  )
 }
 
 /// [`association_lookup_chain`] continued from a value already in hand.
-fn lookup_chain_from(mut current: Expr, keys: &[Expr]) -> Expr {
-  for (i, key) in keys.iter().enumerate() {
+/// `None` when the keys go on past the innermost association, which leaves
+/// the whole call as it is.
+fn lookup_chain_from(mut current: Expr, keys: &[Expr]) -> Option<Expr> {
+  for key in keys {
     let Expr::Association(items) = &current else {
-      return keys[i..].iter().fold(current, |acc, k| Expr::CurriedCall {
-        func: Box::new(acc),
-        args: vec![k.clone()],
-      });
+      return None;
     };
     let key_str = expr_to_string(key);
     match items.iter().find(|(k, _)| expr_to_string(k) == key_str) {
@@ -275,11 +279,11 @@ fn lookup_chain_from(mut current: Expr, keys: &[Expr]) -> Expr {
           crate::functions::association_ast::assoc_entry_value(k, value);
       }
       None => {
-        return call("Missing", vec![str_expr("KeyAbsent"), key.clone()]);
+        return Some(call("Missing", vec![str_expr("KeyAbsent"), key.clone()]));
       }
     }
   }
-  current
+  Some(current)
 }
 
 /// How far [`association_nested_access`] got while the store was borrowed.
@@ -370,6 +374,14 @@ pub fn association_nested_access(
   });
   // The borrow is released before anything is evaluated: a delayed entry
   // (`a["k"] := …`) runs arbitrary code, which reads the store again.
+  let whole_call = || {
+    Ok(Expr::CurriedCall {
+      func: Box::new(crate::evaluator::evaluate_expr_to_expr(
+        &Expr::Identifier(var_name.to_string()),
+      )?),
+      args: keys.to_vec(),
+    })
+  };
   match step {
     ChainStep::NotAnAssociation => Err(InterpreterError::EvaluationError(
       format!("{var_name} is not an association"),
@@ -379,12 +391,12 @@ pub fn association_nested_access(
       vec![str_expr("KeyAbsent"), keys[i].clone()],
     )),
     ChainStep::Value { value, next } => {
-      Ok(lookup_chain_from(value, &keys[next..]))
+      lookup_chain_from(value, &keys[next..]).map_or_else(whole_call, Ok)
     }
     ChainStep::Delayed { key, value, next } => {
       let current =
         crate::functions::association_ast::assoc_entry_value(&key, &value);
-      Ok(lookup_chain_from(current, &keys[next..]))
+      lookup_chain_from(current, &keys[next..]).map_or_else(whole_call, Ok)
     }
   }
 }
@@ -756,14 +768,15 @@ fn try_ast_pattern_replace_impl(
       // as the unheld form.
       let func_name = binary_op_to_func_name(*op);
       if !func_name.is_empty() {
-        let args: Vec<Expr> =
-          if matches!(func_name, "Plus" | "Times" | "And" | "Or") {
-            let mut operands = Vec::new();
-            collect_flat_binary_operands(expr, *op, &mut operands);
-            operands
-          } else {
-            vec![(**left).clone(), (**right).clone()]
-          };
+        let args: Vec<Expr> = if func_name == "Plus" {
+          crate::functions::expr_form::collect_additive_children(expr)
+        } else if matches!(func_name, "Times" | "And" | "Or") {
+          let mut operands = Vec::new();
+          collect_flat_binary_operands(expr, *op, &mut operands);
+          operands
+        } else {
+          vec![(**left).clone(), (**right).clone()]
+        };
         let as_call = call(func_name, args);
         if let Some(result) = try_ast_pattern_replace_single(
           &as_call,
@@ -911,17 +924,18 @@ fn try_ast_pattern_replace_impl(
         Ok(None)
       }
     }
-    // `<|k -> 1.5|> /. x_Real :> ...` descends into every key and value.
+    // `<|k -> 1.5|> /. x_Real :> ...` descends into every value; the keys
+    // are no parts of the association.
     Expr::Association(pairs) => {
       let mut any = false;
       let mut new_pairs = Vec::with_capacity(pairs.len());
       for (k, v) in pairs {
-        let nk = recurse(k, &mut any)?;
         let nv = recurse(v, &mut any)?;
-        new_pairs.push((nk, nv));
+        new_pairs.push((k.clone(), keep_delayed_key(k, v, nv)));
       }
+      let new_head = recurse(&id_expr("Association"), &mut any)?;
       if any {
-        Ok(Some(Expr::Association(new_pairs)))
+        Ok(Some(association_with_head(new_head, new_pairs)))
       } else {
         Ok(None)
       }
@@ -2392,6 +2406,11 @@ fn may_mention_symbol(expr: &Expr, sym: &str) -> bool {
     Expr::FunctionCall { name, args } => {
       name == sym || args.iter().any(|a| may_mention_symbol(a, sym))
     }
+    // Rules do not reach the keys.
+    Expr::Association(pairs) => {
+      sym == "Association"
+        || pairs.iter().any(|(_, v)| may_mention_symbol(v, sym))
+    }
     Expr::List(_)
     | Expr::BinaryOp { .. }
     | Expr::UnaryOp { .. }
@@ -2400,7 +2419,6 @@ fn may_mention_symbol(expr: &Expr, sym: &str) -> bool {
     | Expr::Rule { .. }
     | Expr::RuleDelayed { .. }
     | Expr::CompoundExpr(_)
-    | Expr::Association(_)
     | Expr::ReplaceAll { .. }
     | Expr::ReplaceRepeated { .. }
     | Expr::Map { .. }
@@ -2414,6 +2432,35 @@ fn may_mention_symbol(expr: &Expr, sym: &str) -> bool {
       .any(|c| may_mention_symbol(c, sym)),
     _ => true,
   }
+}
+
+/// The entry `k :> v` of an association is stored with the whole rule as its
+/// value; the key in there is no more reachable for rules than any other.
+fn keep_delayed_key(key: &Expr, old: &Expr, new: Expr) -> Expr {
+  match (old, &new) {
+    (
+      Expr::RuleDelayed { pattern, .. },
+      Expr::RuleDelayed { replacement, .. },
+    ) if expr_equal(pattern, key) => {
+      rule_delayed_expr(key.clone(), (**replacement).clone())
+    }
+    _ => new,
+  }
+}
+
+/// `<|k -> v, …|>` with `head` in place of `Association`.
+fn association_with_head(head: Expr, pairs: Vec<(Expr, Expr)>) -> Expr {
+  if matches!(&head, Expr::Identifier(h) if h == "Association") {
+    return Expr::Association(pairs);
+  }
+  let rules = pairs
+    .into_iter()
+    .map(|(k, v)| match &v {
+      Expr::RuleDelayed { pattern, .. } if expr_equal(pattern, &k) => v,
+      _ => rule_expr(k, v),
+    })
+    .collect();
+  rebuild_call_with_head(head, rules)
 }
 
 fn try_symbol_replace_all(
@@ -2719,17 +2766,14 @@ fn try_symbol_replace_all(
       let mut new_pairs = Vec::with_capacity(pairs.len());
       let mut any_changed = false;
       for (k, v) in pairs {
-        let new_k = try_symbol_replace_all(k, pattern_sym, replacement);
         let new_v = try_symbol_replace_all(v, pattern_sym, replacement);
-        if new_k.is_some() || new_v.is_some() {
-          any_changed = true;
-        }
-        new_pairs.push((
-          new_k.unwrap_or_else(|| k.clone()),
-          new_v.unwrap_or_else(|| v.clone()),
-        ));
+        any_changed |= new_v.is_some();
+        let new_v = new_v.unwrap_or_else(|| v.clone());
+        new_pairs.push((k.clone(), keep_delayed_key(k, v, new_v)));
       }
-      if any_changed {
+      if pattern_sym == "Association" {
+        Some(association_with_head(replacement.clone(), new_pairs))
+      } else if any_changed {
         Some(Expr::Association(new_pairs))
       } else {
         None
@@ -3896,6 +3940,21 @@ fn replace_literal_subexpr(
         hit.set(hit.get() || replaced.is_some());
         return Some(replaced.unwrap_or_else(|| node.clone()));
       }
+      // The keys of an association are out of reach.
+      if let Expr::Association(pairs) = node {
+        let new_pairs = pairs
+          .iter()
+          .map(|(k, v)| {
+            let new_v = replace_literal_subexpr(v, target, replacement);
+            if new_v.is_some() {
+              hit.set(true);
+            }
+            let new_v = new_v.unwrap_or_else(|| v.clone());
+            (k.clone(), keep_delayed_key(k, v, new_v))
+          })
+          .collect();
+        return Some(Expr::Association(new_pairs));
+      }
       let (Some(k), Some(flat_target)) = (derivative_arity, &flat_target)
       else {
         return None;
@@ -4292,7 +4351,7 @@ fn is_inexact_number(e: &Expr) -> bool {
 }
 
 /// A machine or arbitrary-precision number atom.
-fn is_number(e: &Expr) -> bool {
+pub(crate) fn is_number(e: &Expr) -> bool {
   is_exact_number(e) || is_inexact_number(e)
 }
 
@@ -5816,17 +5875,21 @@ fn match_key_value_pattern(
     _ => return None,
   };
 
-  // For each required rule, find a subject pair whose key and value both match.
+  // For each required rule, take the first subject pair left whose key and
+  // value both match. An earlier choice is never revised.
+  let mut used = vec![false; subject.len()];
   let mut bindings: Vec<(String, Expr)> = Vec::new();
   for (key_pat, val_pat) in &required {
     let mut found = false;
-    for (k, v) in &subject {
-      if let Some(kb) = match_pattern(k, key_pat)
+    for (i, (k, v)) in subject.iter().enumerate() {
+      if !used[i]
+        && let Some(kb) = match_pattern(k, key_pat)
         && let Some(vb) = match_pattern(v, val_pat)
       {
         let mut trial = bindings.clone();
         if merge_bindings(&mut trial, kb) && merge_bindings(&mut trial, vb) {
           bindings = trial;
+          used[i] = true;
           found = true;
           break;
         }
@@ -7722,18 +7785,18 @@ fn apply_replace_all_multi_ast_impl(
       }
       Ok(rule_delayed_expr(new_pat, new_rep))
     }
-    // `<|k -> v|> /. rules` descends into every key and value.
+    // `<|k -> v|> /. rules` descends into every value (not the keys).
     Expr::Association(pairs) => {
       let new_pairs: Result<Vec<(Expr, Expr)>, InterpreterError> = pairs
         .iter()
         .map(|(k, v)| {
-          Ok((
-            apply_replace_all_multi_ast_impl(k, rules, held)?,
-            apply_replace_all_multi_ast_impl(v, rules, held)?,
-          ))
+          let new_v = apply_replace_all_multi_ast_impl(v, rules, held)?;
+          Ok((k.clone(), keep_delayed_key(k, v, new_v)))
         })
         .collect();
-      Ok(Expr::Association(new_pairs?))
+      let new_head =
+        apply_replace_all_multi_ast_impl(&id_expr("Association"), rules, held)?;
+      Ok(association_with_head(new_head, new_pairs?))
     }
     // Symbolic comparisons (`y == x`, `a < b < c`) stay unevaluated: each
     // is its call form (`Equal[y, x]`, `Inequality[a, Less, b, Less, c]`),
