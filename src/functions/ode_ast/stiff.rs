@@ -48,13 +48,28 @@ pub(super) fn rosenbrock_leg(
   x_to: f64,
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
   let (atol, rtol) = error_goals((ATOL, RTOL));
-  rosenbrock_leg_limited(f, jac, init, x_from, x_to, MAX_STEPS, rtol, atol)
+  rosenbrock_leg_limited(
+    f, jac, init, x_from, x_to, MAX_STEPS, rtol, atol, false, false,
+  )
 }
 
 /// [`rosenbrock_leg`] with its own tolerances, giving up after `max_steps`
 /// accepted plus rejected steps — for a right-hand side so expensive (a
 /// Newton solve per evaluation) that a leg crawling toward a singular
 /// point must stop early.
+///
+/// `central` differences the Jacobian centrally rather than forward. A
+/// Rosenbrock step conserves a linear invariant of the system (the mole
+/// fractions of a residue curve summing to 1) only as far as the
+/// Jacobian is exact along it, and where that invariant is unstable (the
+/// sum's deviation grows like `e^t`) the forward differences' error of
+/// about `1e-8` grows into a visible drift over a long leg.
+///
+/// `autonomous` says `f` does not depend on `x`, so that its time
+/// derivative is exactly zero. Differenced instead, a right-hand side that
+/// solves constraints by Newton iteration yields its convergence noise
+/// divided by the difference step, which leaks into the invariant the same
+/// way.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn rosenbrock_leg_limited(
   f: &Rhs,
@@ -65,6 +80,8 @@ pub(super) fn rosenbrock_leg_limited(
   max_steps: usize,
   rtol: f64,
   atol: f64,
+  central: bool,
+  autonomous: bool,
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
   let n = init.len();
   let span = x_to - x_from;
@@ -92,7 +109,10 @@ pub(super) fn rosenbrock_leg_limited(
   };
   let h_min = 16.0 * f64::EPSILON * x_from.abs().max(x_to.abs()).max(1.0);
   let mut failures = 0;
-  let mut sparsity = JacobianSparsity::default();
+  let mut sparsity = JacobianSparsity {
+    central,
+    ..JacobianSparsity::default()
+  };
   let mut prev_step: Option<DenseStep> = None;
 
   for _ in 0..max_steps {
@@ -103,7 +123,7 @@ pub(super) fn rosenbrock_leg_limited(
     let hs = h * dir;
 
     // The Jacobian (in closed form where the system gives it, else by
-    // forward differences) and the time derivative.
+    // finite differences) and the time derivative.
     let analytic = jac.and_then(|j| j(x, &y));
     let jacobian = if let Some(j) = analytic {
       j
@@ -118,15 +138,18 @@ pub(super) fn rosenbrock_leg_limited(
     // right-hand side that solves constraints by Newton iteration is only
     // exact to its convergence tolerance, which a difference over a step of
     // 1e-12 blows up into a derivative of order one.
-    let dt = f64::EPSILON.sqrt() * x.abs().max(span.abs());
-    let Some(ft) = f(x + dt * dir, &y)? else {
-      return Ok(None);
+    let t: Vec<f64> = if autonomous {
+      vec![0.0; n]
+    } else {
+      let dt = f64::EPSILON.sqrt() * x.abs().max(span.abs());
+      let Some(ft) = f(x + dt * dir, &y)? else {
+        return Ok(None);
+      };
+      ft.iter()
+        .zip(&f0)
+        .map(|(a, b)| (a - b) / (dt * dir))
+        .collect()
     };
-    let t: Vec<f64> = ft
-      .iter()
-      .zip(&f0)
-      .map(|(a, b)| (a - b) / (dt * dir))
-      .collect();
 
     // One Rodas4 step (Hairer & Wanner's stiffly accurate order-4
     // Rosenbrock method with an embedded order-3 solution): six linear
@@ -421,6 +444,9 @@ struct JacobianSparsity {
   rows: Vec<Vec<usize>>,
   groups: Vec<Vec<usize>>,
   uses: usize,
+  /// Central rather than forward differences (see
+  /// [`rosenbrock_leg_limited`]).
+  central: bool,
 }
 
 const JACOBIAN_PATTERN_REFRESH: usize = 25;
@@ -437,7 +463,7 @@ impl JacobianSparsity {
     let refresh = self.uses.is_multiple_of(JACOBIAN_PATTERN_REFRESH);
     self.uses += 1;
     if n < 16 || refresh || self.groups.is_empty() {
-      let Some(jac) = jacobian(f, x, y, f0)? else {
+      let Some(jac) = jacobian(f, x, y, f0, self.central)? else {
         return Ok(None);
       };
       if n >= 16 {
@@ -450,7 +476,7 @@ impl JacobianSparsity {
     for group in &self.groups {
       let deltas: Vec<f64> = group
         .iter()
-        .map(|&j| f64::EPSILON.sqrt() * y[j].abs().max(1e-5))
+        .map(|&j| difference_step(y[j], self.central))
         .collect();
       for (&j, d) in group.iter().zip(&deltas) {
         probe[j] = y[j] + d;
@@ -458,10 +484,21 @@ impl JacobianSparsity {
       let Some(fg) = f(x, &probe)? else {
         return Ok(None);
       };
+      let fm = if self.central {
+        for (&j, d) in group.iter().zip(&deltas) {
+          probe[j] = y[j] - d;
+        }
+        f(x, &probe)?
+      } else {
+        None
+      };
       for (&j, d) in group.iter().zip(&deltas) {
         probe[j] = y[j];
         for &i in &self.rows[j] {
-          jac[i][j] = (fg[i] - f0[i]) / d;
+          jac[i][j] = match &fm {
+            Some(fm) => (fg[i] - fm[i]) / (2.0 * d),
+            None => (fg[i] - f0[i]) / d,
+          };
         }
       }
     }
@@ -509,28 +546,53 @@ impl JacobianSparsity {
   }
 }
 
-/// `∂f/∂y` at `(x, y)` by forward differences, given `f0 = f(x, y)`.
+/// `∂f/∂y` at `(x, y)` by forward (or, with `central`, central)
+/// differences, given `f0 = f(x, y)`.
 fn jacobian(
   f: &Rhs,
   x: f64,
   y: &[f64],
   f0: &[f64],
+  central: bool,
 ) -> Result<Option<Vec<Vec<f64>>>, InterpreterError> {
   let n = y.len();
   let mut jac = vec![vec![0.0; n]; n];
   let mut probe = y.to_vec();
   for j in 0..n {
-    let delta = f64::EPSILON.sqrt() * y[j].abs().max(1e-5);
+    let delta = difference_step(y[j], central);
     probe[j] = y[j] + delta;
     let Some(fj) = f(x, &probe)? else {
       return Ok(None);
     };
+    // A backward probe outside the right-hand side's domain (a mole
+    // fraction pushed below 0 into a `Log`) leaves that column forward.
+    let fm = if central {
+      probe[j] = y[j] - delta;
+      f(x, &probe)?
+    } else {
+      None
+    };
     probe[j] = y[j];
     for i in 0..n {
-      jac[i][j] = (fj[i] - f0[i]) / delta;
+      jac[i][j] = match &fm {
+        Some(fm) => (fj[i] - fm[i]) / (2.0 * delta),
+        None => (fj[i] - f0[i]) / delta,
+      };
     }
   }
   Ok(Some(jac))
+}
+
+/// The finite-difference step for an unknown of value `y`: `√ε` relative
+/// for forward differences, `∛ε` for central ones, whose truncation error
+/// is of second order.
+fn difference_step(y: f64, central: bool) -> f64 {
+  let rel = if central {
+    f64::EPSILON.cbrt()
+  } else {
+    f64::EPSILON.sqrt()
+  };
+  rel * y.abs().max(1e-5)
 }
 
 /// The shortest step from `x` that still counts as one: a few units in the

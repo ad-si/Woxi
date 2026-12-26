@@ -10171,6 +10171,12 @@ fn integrate_leg(
   // singular point prohibitively slow: such a leg only gets a bounded
   // number of stiff steps, and otherwise stops where RK4 did.
   let costly = residuals.iter().any(NumFn::is_costly);
+  let solves_constraints = residuals.iter().any(NumFn::solves_constraints);
+  // Whether no residual reads the independent variable (slot 0), so that
+  // the stiff method need not difference its time derivative.
+  let autonomous = residuals
+    .iter()
+    .all(|r| r.vars_from(0).is_some_and(|vars| !vars.contains(&0)));
   let can_go_adaptive = time_events.is_empty() && !dde_active();
   let rhs = |xv: f64, s: &[f64]| {
     Ok(system_derivative(
@@ -10205,6 +10211,8 @@ fn integrate_leg(
         COSTLY_STIFF_STEPS,
         error_goals((COSTLY_STIFF_ATOL, COSTLY_STIFF_RTOL)).1,
         error_goals((COSTLY_STIFF_ATOL, COSTLY_STIFF_RTOL)).0,
+        solves_constraints,
+        autonomous,
       );
     }
     if let Some(p) = stiff::dormand_prince_leg(&rhs, start, a, b, true)? {
@@ -12360,10 +12368,6 @@ impl NumFn {
     }
   }
 
-  /// Whether each evaluation solves an algebraic system by Newton
-  /// iteration (an index-1 DAE's constraints) or goes through the symbolic
-  /// evaluator — too costly for the thousands of evaluations an adaptive
-  /// leg spends near a singular point.
   /// Whether each evaluation solves algebraic constraints by Newton
   /// iteration.
   fn solves_constraints(&self) -> bool {
@@ -12381,6 +12385,10 @@ impl NumFn {
     }
   }
 
+  /// Whether each evaluation solves an algebraic system by Newton
+  /// iteration (an index-1 DAE's constraints) or goes through the symbolic
+  /// evaluator — too costly for the thousands of evaluations an adaptive
+  /// leg spends near a singular point.
   fn is_costly(&self) -> bool {
     match self {
       Self::Compiled(e, _, _) => e.has_implicit(),
