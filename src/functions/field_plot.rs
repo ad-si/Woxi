@@ -8370,8 +8370,13 @@ fn render_sampled_vector_plot(
   if option_rule(opts_tail, "StreamPoints").is_some_and(
     |p| !matches!(p, Expr::Identifier(s) if s == "None" || s == "False"),
   ) {
-    let streams =
-      stream_primitives(field_at, (x_min, x_max), (y_min, y_max), opts_tail);
+    let streams = stream_primitives(
+      field_at,
+      (x_min, x_max),
+      (y_min, y_max),
+      opts_tail,
+      None,
+    );
     push_field_primitives_svg(&mut svg, &streams, &area, "streams");
     primitives.extend(streams);
   }
@@ -8649,9 +8654,13 @@ pub fn list_stream_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let samples = parse_vector_field_data(&data);
   let (x_range, y_range) = vector_data_ranges(&samples);
   let field = ScatteredVectorField::new(&samples);
-  render_stream_plot(args, 1, x_range, y_range, &|x, y| {
-    field.as_ref().and_then(|f| f.at(x, y))
-  })
+  render_stream_plot(
+    args,
+    1,
+    x_range,
+    y_range,
+    &[&|x, y| field.as_ref().and_then(|f| f.at(x, y))],
+  )
 }
 
 /// StreamPlot[{vx, vy}, {x, xmin, xmax}, {y, ymin, ymax}]
@@ -8667,9 +8676,95 @@ pub fn stream_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &[xvar.as_str(), yvar.as_str()],
   );
   let body = resolved.as_ref().unwrap_or(&args[0]);
-  render_stream_plot(args, 3, (x_min, x_max), (y_min, y_max), &|x, y| {
-    evaluate_vector(body, &xvar, &yvar, x, y)
-  })
+  // `{{vx, vy}, {wx, wy}, …}` plots several fields together.
+  let count =
+    stream_field_count(body, &xvar, &yvar, (x_min, x_max), (y_min, y_max));
+  if count > 1 {
+    let fields: Vec<Box<dyn Fn(f64, f64) -> Option<(f64, f64)>>> = (0..count)
+      .map(|i| {
+        let body = body.clone();
+        let (xvar, yvar) = (xvar.clone(), yvar.clone());
+        Box::new(move |x, y| evaluate_field_of(&body, &xvar, &yvar, x, y, i))
+          as Box<dyn Fn(f64, f64) -> Option<(f64, f64)>>
+      })
+      .collect();
+    let fields: Vec<&dyn Fn(f64, f64) -> Option<(f64, f64)>> =
+      fields.iter().map(|f| &**f).collect();
+    return render_stream_plot(
+      args,
+      3,
+      (x_min, x_max),
+      (y_min, y_max),
+      &fields,
+    );
+  }
+  render_stream_plot(
+    args,
+    3,
+    (x_min, x_max),
+    (y_min, y_max),
+    &[&|x, y| evaluate_vector(body, &xvar, &yvar, x, y)],
+  )
+}
+
+/// How many vector fields the `StreamPlot` body `body` holds: 1 for a
+/// field `{vx, vy}`, `n` for a list `{{vx, vy}, {wx, wy}, …}` of `n`
+/// fields, told apart by evaluating the body at a few points of the plot.
+fn stream_field_count(
+  body: &Expr,
+  xvar: &str,
+  yvar: &str,
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+) -> usize {
+  for (s, t) in [(0.5, 0.5), (0.31, 0.47), (0.73, 0.21), (0.17, 0.83)] {
+    let x = x_min + s * (x_max - x_min);
+    let y = y_min + t * (y_max - y_min);
+    let sub = substitute_var(body, xvar, &Expr::Real(x));
+    let sub = substitute_var(&sub, yvar, &Expr::Real(y));
+    let Ok(result) = evaluate_expr_to_expr(&sub) else {
+      continue;
+    };
+    let Expr::List(items) = &result else {
+      continue;
+    };
+    if items
+      .iter()
+      .all(|item| matches!(item, Expr::List(v) if v.len() == 2))
+    {
+      return items.len().max(1);
+    }
+    if items.len() == 2
+      && items.iter().all(|item| try_eval_to_f64(item).is_some())
+    {
+      return 1;
+    }
+  }
+  1
+}
+
+/// The `index`-th of the fields `{{vx, vy}, {wx, wy}, …}` at (x, y).
+fn evaluate_field_of(
+  body: &Expr,
+  xvar: &str,
+  yvar: &str,
+  xval: f64,
+  yval: f64,
+  index: usize,
+) -> Option<(f64, f64)> {
+  let sub = substitute_var(body, xvar, &Expr::Real(xval));
+  let sub = substitute_var(&sub, yvar, &Expr::Real(yval));
+  let result = evaluate_expr_to_expr(&sub).ok()?;
+  let Expr::List(fields) = &result else {
+    return None;
+  };
+  let Expr::List(items) = fields.get(index)? else {
+    return None;
+  };
+  if items.len() != 2 {
+    return None;
+  }
+  Some((try_eval_to_f64(&items[0])?, try_eval_to_f64(&items[1])?))
 }
 
 /// The stream plot of the field `field_at` over the given ranges, with the
@@ -8681,8 +8776,9 @@ fn render_stream_plot(
   start: usize,
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
-  field_at: &dyn Fn(f64, f64) -> Option<(f64, f64)>,
+  fields: &[&dyn Fn(f64, f64) -> Option<(f64, f64)>],
 ) -> Result<Expr, InterpreterError> {
+  let field_at = fields[0];
   let mut opts = parse_density_contour_options(args, start);
   opts.range_padding = 0.05;
   let mut area = field_plot_axes((x_min, x_max), (y_min, y_max), &mut opts);
@@ -8697,8 +8793,33 @@ fn render_stream_plot(
   // The axes go under the streamlines, which are drawn over them.
   push_field_origin_axes(&mut svg, &area, &opts);
 
-  let mut primitives =
-    stream_primitives(field_at, (x_min, x_max), (y_min, y_max), &args[start..]);
+  // Several fields are told apart by color, each in the next plot color.
+  let mut primitives: Vec<Expr> = if fields.len() > 1 {
+    fields
+      .iter()
+      .enumerate()
+      .flat_map(|(i, field)| {
+        stream_primitives(
+          *field,
+          (x_min, x_max),
+          (y_min, y_max),
+          &args[start..],
+          Some(
+            crate::functions::plot::PLOT_COLORS
+              [i % crate::functions::plot::PLOT_COLORS.len()],
+          ),
+        )
+      })
+      .collect()
+  } else {
+    stream_primitives(
+      field_at,
+      (x_min, x_max),
+      (y_min, y_max),
+      &args[start..],
+      None,
+    )
+  };
   if opts.boundary_style.is_some()
     && let Some(style) = option_rule(&args[start..], "BoundaryStyle")
   {
@@ -8939,6 +9060,7 @@ fn stream_primitives(
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
   options: &[Expr],
+  field_color: Option<(u8, u8, u8)>,
 ) -> Vec<Expr> {
   // `StreamStyle -> color` paints every streamline alike; the default
   // cycles through the plot colors. An `Opacity[a]` in it makes every
@@ -9009,8 +9131,31 @@ fn stream_primitives(
     (y_min, y_max),
     64,
   );
-  let lines =
-    crate::functions::streamlines::even_streamlines(&field, 1.0 / lines_across);
+  // `StreamPoints -> {pt1, {pt2, style2}, …}` draws just the streamlines
+  // through those points, each in its own style if it has one; any other
+  // setting fills the plot with evenly spaced ones.
+  let (lines, line_styles): (Vec<Vec<(f64, f64)>>, Vec<Option<Expr>>) =
+    if let Some(seeds) =
+      option_rule(options, "StreamPoints").and_then(explicit_stream_seeds)
+    {
+      let points: Vec<(f64, f64)> = seeds.iter().map(|(p, _)| *p).collect();
+      crate::functions::streamlines::seeded_streamlines(
+        &field,
+        &points,
+        0.1 / lines_across,
+      )
+      .into_iter()
+      .zip(seeds)
+      .filter_map(|(line, (_, style))| Some((line?, style)))
+      .unzip()
+    } else {
+      let lines = crate::functions::streamlines::even_streamlines(
+        &field,
+        1.0 / lines_across,
+      );
+      let styles = vec![None; lines.len()];
+      (lines, styles)
+    };
 
   // By default the speed picks a color on WL12DefaultVectorGradient, which
   // overrides a `StreamStyle` color as in Wolfram. `StreamColorFunction ->
@@ -9020,8 +9165,9 @@ fn stream_primitives(
   // drawn streamlines unless `StreamColorFunctionScaling -> False`).
   let color_function = option_rule(options, "StreamColorFunction")
     .filter(|f| !matches!(f, Expr::Identifier(s) if s == "Automatic"));
-  let uniform_color =
-    matches!(color_function, Some(Expr::Identifier(s)) if s == "None");
+  // One of several fields is drawn all in its own color.
+  let uniform_color = field_color.is_some()
+    || matches!(color_function, Some(Expr::Identifier(s)) if s == "None");
   let scaling = !matches!(
     option_rule(options, "StreamColorFunctionScaling"),
     Some(Expr::Identifier(s)) if s == "False"
@@ -9036,7 +9182,10 @@ fn stream_primitives(
   // so the color can follow the flow along them.
   let scale = option_rule(options, "StreamScale");
   let headless = matches!(scale, Some(Expr::Identifier(s)) if s == "None");
+  // `StreamScale -> Full` draws each streamline as one arrow.
+  let full = matches!(scale, Some(Expr::Identifier(s)) if s == "Full");
   let segment = match (headless, uniform_color) {
+    (false, _) if full => f64::INFINITY,
     (false, _) => stream_segment_length(scale),
     (true, false) => 0.02,
     (true, true) => f64::INFINITY,
@@ -9046,27 +9195,32 @@ fn stream_primitives(
     let dv = (b.1 - a.1) / (y_max - y_min);
     (du * du + dv * dv).sqrt()
   };
-  let mut segments: Vec<(Vec<(f64, f64)>, f64)> = Vec::new();
-  for line in &lines {
+  // Each piece of a streamline with the index of its streamline.
+  let mut segments: Vec<(Vec<(f64, f64)>, f64, usize)> = Vec::new();
+  for (index, line) in lines.iter().enumerate() {
     let mut current = vec![line[0]];
     let mut length = 0.0;
     for pair in line.windows(2) {
       current.push(pair[1]);
       length += normalized_len(pair[0], pair[1]);
       if length >= segment {
-        segments.push((std::mem::replace(&mut current, vec![pair[1]]), length));
+        segments.push((
+          std::mem::replace(&mut current, vec![pair[1]]),
+          length,
+          index,
+        ));
         length = 0.0;
       }
     }
     if current.len() > 1 {
-      segments.push((current, length));
+      segments.push((current, length, index));
     }
   }
 
   // The color arguments `x, y, vx, vy, |v|` of each piece, at its middle.
   let samples: Vec<[f64; 5]> = segments
     .iter()
-    .map(|(points, _)| {
+    .map(|(points, _, _)| {
       let (x, y) = points[points.len() / 2];
       let (vx, vy) = field.at(x, y).unwrap_or((0.0, 0.0));
       [x, y, vx, vy, vx.hypot(vy)]
@@ -9083,6 +9237,9 @@ fn stream_primitives(
   };
   let color_of = |sample: &[f64; 5]| -> (u8, u8, u8) {
     let t = rescale(sample[4], ranges[4]);
+    if let Some(color) = field_color {
+      return color;
+    }
     match color_function {
       None => crate::functions::plot::wl_default_vector_gradient(t),
       Some(Expr::Identifier(s)) if s == "None" => {
@@ -9120,7 +9277,7 @@ fn stream_primitives(
   segments
     .into_iter()
     .zip(&samples)
-    .map(|((points, length), sample)| {
+    .map(|((points, length, index), sample)| {
       let coords = Expr::List(
         points
           .into_iter()
@@ -9128,8 +9285,10 @@ fn stream_primitives(
           .collect(),
       );
       let color = rgb_color(color_of(sample));
+      // A seed's own style comes last, so it overrides the others.
       let style: Vec<Expr> = std::iter::once(color)
         .chain(stream_opacity.clone())
+        .chain(line_styles[index].clone())
         .collect();
       if headless {
         return Expr::List(
@@ -9141,7 +9300,13 @@ fn stream_primitives(
       }
       // The head is a quarter of the full arrow length, so it grows and
       // shrinks with `StreamScale` (0.02 of the plot width by default).
-      let head = 0.25 * length.min(segment);
+      // A whole streamline (`StreamScale -> Full`) keeps the default head.
+      let head_basis = if full {
+        stream_segment_length(None)
+      } else {
+        segment
+      };
+      let head = 0.25 * length.min(head_basis);
       Expr::List(
         vec![call1(
           "Arrowheads",
@@ -9157,6 +9322,43 @@ fn stream_primitives(
       )
     })
     .collect()
+}
+
+/// The seeds of an explicit `StreamPoints` setting, in data coordinates
+/// with their styles: `{pt1, pt2, …}`, `{{pt1, style1}, …}` (the two may
+/// be mixed), or either of those as the first element of `{seeds, dmin,
+/// maxlen}`. `None` for a count, a named density or `Automatic`.
+fn explicit_stream_seeds(
+  spec: &Expr,
+) -> Option<Vec<((f64, f64), Option<Expr>)>> {
+  let spec = evaluate_expr_to_expr(spec).unwrap_or_else(|_| spec.clone());
+  let point = |e: &Expr| match e {
+    Expr::List(items) if items.len() == 2 => {
+      Some((try_eval_to_f64(&items[0])?, try_eval_to_f64(&items[1])?))
+    }
+    _ => None,
+  };
+  let seed = |e: &Expr| {
+    if let Some(p) = point(e) {
+      return Some((p, None));
+    }
+    match e {
+      Expr::List(items) if items.len() == 2 => {
+        Some((point(&items[0])?, Some(items[1].clone())))
+      }
+      _ => None,
+    }
+  };
+  let seeds = |e: &Expr| match e {
+    Expr::List(items) if !items.is_empty() => {
+      items.iter().map(seed).collect::<Option<Vec<_>>>()
+    }
+    _ => None,
+  };
+  seeds(&spec).or_else(|| match &spec {
+    Expr::List(items) => seeds(items.first()?),
+    _ => None,
+  })
 }
 
 /// The length of each streamline arrow, as a fraction of the plot range,
@@ -9277,6 +9479,7 @@ pub fn stream_density_plot_ast(
     (x_min, x_max),
     (y_min, y_max),
     &args[3..],
+    None,
   );
   push_field_primitives_svg(&mut svg, &primitives, &area, "streams");
   push_field_frame(&mut svg, &area, &density_opts);

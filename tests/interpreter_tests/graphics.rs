@@ -45139,6 +45139,94 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    // `StreamPoints -> {pt1, …}` draws only the streamlines through the
+    // given points, each running both ways from its point to the edge.
+    #[test]
+    fn stream_plot_explicit_stream_points() {
+      // A uniform flow: one horizontal streamline per seed, across the plot.
+      assert_eq!(
+        interpret(
+          "s = StreamPlot[{1, 0}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{0, 0.5}, {0.25, -0.5}}, StreamScale -> None]; \
+           pts = Flatten[Cases[s[[1]], Line[p_] :> p, Infinity], 1]; \
+           {Union[Round[pts[[All, 2]], 0.01]], \
+            Round[{Min[pts[[All, 1]]], Max[pts[[All, 1]]]}, 0.01]}"
+        )
+        .unwrap(),
+        "{{-0.5, 0.5}, {-1., 1.}}"
+      );
+      // `{{pt, style}}` (also as the first of `{spec, …}`) styles its
+      // streamline, overriding the color of the flow speed.
+      for spec in ["{{{0, 0}, Red}}", "{{{{0, 0}, Red}}}"] {
+        assert_eq!(
+          interpret(&format!(
+            "s = StreamPlot[{{1, x}}, {{x, -1, 1}}, {{y, -1, 1}}, \
+               StreamPoints -> {spec}, StreamScale -> Full]; \
+             Cases[s[[1]], {{___, c_, Arrow[_]}} :> c, Infinity]"
+          ))
+          .unwrap(),
+          "{RGBColor[1, 0, 0]}"
+        );
+      }
+      // A seed outside the plot draws nothing.
+      assert_eq!(
+        interpret(
+          "Cases[StreamPlot[{1, 0}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{3, 3}}], _Arrow | _Line, Infinity]"
+        )
+        .unwrap(),
+        "{}"
+      );
+    }
+
+    // `StreamPlot[{{vx, vy}, {wx, wy}}, …]` draws the streamlines of each
+    // field, every field in its own plot color.
+    #[test]
+    fn stream_plot_several_fields() {
+      assert_eq!(
+        interpret(
+          "s = StreamPlot[{{1, 0}, {0, 1}}, {x, -1, 1}, {y, -1, 1}]; \
+           Length[Union[Cases[s[[1]], _RGBColor, Infinity]]]"
+        )
+        .unwrap(),
+        "2"
+      );
+      // Through one seed, a horizontal and a vertical streamline.
+      assert_eq!(
+        interpret(
+          "s = StreamPlot[{{1, 0}, {0, 1}}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{0.5, 0.25}}, StreamScale -> Full]; \
+           Sort[Cases[s[[1]], Arrow[p_] :> Round[Max /@ Transpose[p], 0.01], \
+             Infinity]]"
+        )
+        .unwrap(),
+        "{{0.5, 1.}, {1., 0.25}}"
+      );
+      // A body naming its fields indirectly is evaluated to find them.
+      assert_eq!(
+        interpret(
+          "fs = {{1, 0}, {0, 1}}; \
+           Length[Cases[StreamPlot[{fs[[1]], fs[[2]]}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{0, 0}}], _Arrow, Infinity]] > 2"
+        )
+        .unwrap(),
+        "True"
+      );
+    }
+
+    // `StreamScale -> Full` draws every streamline as one arrow.
+    #[test]
+    fn stream_plot_stream_scale_full() {
+      assert_eq!(
+        interpret(
+          "Length[Cases[StreamPlot[{1, 0}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{0, 0}}, StreamScale -> Full], _Arrow, Infinity]]"
+        )
+        .unwrap(),
+        "1"
+      );
+    }
+
     // Regression: a field built from a Module-local helper that depends on
     // the plot variables (`y1` below) left every streamline stuck at its
     // seed, because the body already named both plot variables and was
