@@ -16,6 +16,61 @@ mod dot {
     );
   }
 
+  // Integer operands multiply in machine integers and switch to big
+  // integers once a product or sum overflows, in every operand shape.
+  #[test]
+  fn integer_entries_overflow_into_big_integers() {
+    assert_eq!(
+      interpret("{{2^100, 1}, {3, -4}} . {{5, 6}, {7, 2^70}}").unwrap(),
+      "{{6338253001141147007483516026887, 7605903602549968029697630535680}, \
+       {-13, -4722366482869645213678}}"
+    );
+    assert_eq!(
+      interpret("{2^64, 2^64} . {2^63, 2^63}").unwrap(),
+      "340282366920938463463374607431768211456"
+    );
+    assert_eq!(
+      interpret("{{2^70, 0}} . {{2^70}, {1}}").unwrap(),
+      "{{1393796574908163946345982392040522594123776}}"
+    );
+    // -2^127 is exactly the smallest machine integer.
+    assert_eq!(
+      interpret(
+        "{{-2^63, 0} . {2^64, 5}, Abs[{-2^63, 0} . {2^64, 5}] - 2^127}"
+      )
+      .unwrap(),
+      "{-170141183460469231731687303715884105728, 0}"
+    );
+  }
+
+  #[test]
+  fn integer_vector_matrix_shapes() {
+    assert_eq!(
+      interpret("{{1, 2} . {{1, 2, 3}, {4, 5, 6}}, {{1, 2}, {3, 4}} . {5, 6}}")
+        .unwrap(),
+      "{{9, 12, 15}, {17, 39}}"
+    );
+    // A symbolic entry keeps the general path.
+    assert_eq!(
+      interpret("{{1, 2}, {3, x}} . {{1, 0}, {0, 1}}").unwrap(),
+      "{{1, 2}, {3, x}}"
+    );
+  }
+
+  // A long chain of integer matrix products whose entries outgrow machine
+  // integers agrees with MatrixPower.
+  #[test]
+  fn long_integer_matrix_chain() {
+    assert_eq!(
+      interpret(
+        "m = Table[Mod[i^2 + j, 3], {i, 30}, {j, 30}]; \
+         p = Dot @@ Table[m, 30]; {p == MatrixPower[m, 30], Max[p] > 2^127}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
   #[test]
   fn vector_dot_product() {
     assert_eq!(interpret("Dot[{1, 2, 3}, {4, 5, 6}]").unwrap(), "32");

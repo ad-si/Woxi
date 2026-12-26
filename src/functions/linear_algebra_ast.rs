@@ -1628,6 +1628,9 @@ pub fn dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(product) = machine_complex_dot(&args[0], &args[1]) {
     return Ok(product);
   }
+  if let Some(product) = integer_dot(&args[0], &args[1]) {
+    return Ok(product);
+  }
 
   // Vector . Vector -> scalar
   if let (Some(va), Some(vb)) =
@@ -1869,6 +1872,158 @@ fn machine_complex_dot(a: &Expr, b: &Expr) -> Option<Expr> {
 /// with each sum folded left in index order — the order `Plus` folds the
 /// same products in. `None` when either operand holds anything but machine
 /// reals, or the shapes do not fit.
+/// `Dot` of integer vectors and matrices in plain integer arithmetic,
+/// without building a symbolic `Times`/`Plus` term per entry: checked
+/// machine integers first, big integers once a product or sum overflows
+/// (or an operand already holds one). `None` when an operand holds anything
+/// but integers or the shapes do not match; the general code then decides.
+fn integer_dot(a: &Expr, b: &Expr) -> Option<Expr> {
+  let machine = |e: &Expr| match e {
+    Expr::Integer(n) => Some(*n),
+    _ => None,
+  };
+  // `i128::MIN` counts as an overflow: Woxi stores it as a big integer.
+  let machine_mul_add = |acc: &mut i128, x: &i128, y: &i128| match x
+    .checked_mul(*y)
+    .and_then(|p| acc.checked_add(p))
+  {
+    Some(r) if r != i128::MIN => {
+      *acc = r;
+      true
+    }
+    _ => false,
+  };
+  if let Some(product) =
+    integer_dot_in(a, b, 0i128, machine, machine_mul_add, Expr::Integer)
+  {
+    return product;
+  }
+  let big = |e: &Expr| match e {
+    Expr::Integer(n) => Some(BigInt::from(*n)),
+    Expr::BigInteger(n) => Some(n.clone()),
+    _ => None,
+  };
+  integer_dot_in(
+    a,
+    b,
+    BigInt::from(0),
+    big,
+    |acc: &mut BigInt, x: &BigInt, y: &BigInt| {
+      *acc += x * y;
+      true
+    },
+    crate::functions::math_ast::bigint_to_expr,
+  )?
+}
+
+/// [`integer_dot`] over one integer type `T`. The outer `None` means an
+/// operand is not a vector or matrix of `T` with matching shapes; the inner
+/// one that `mul_add` (`acc += x y`, `false` on overflow) overflowed.
+fn integer_dot_in<T: Clone + PartialEq>(
+  a: &Expr,
+  b: &Expr,
+  zero: T,
+  entry: impl Fn(&Expr) -> Option<T>,
+  mul_add: impl Fn(&mut T, &T, &T) -> bool,
+  to_expr: impl Fn(T) -> Expr,
+) -> Option<Option<Expr>> {
+  let vector = |e: &Expr| -> Option<Vec<T>> {
+    let Expr::List(items) = e else { return None };
+    items.iter().map(&entry).collect()
+  };
+  // Row-major entries with the row count and width.
+  let matrix = |e: &Expr| -> Option<(Vec<T>, usize, usize)> {
+    let Expr::List(rows) = e else { return None };
+    let width = match rows.first()? {
+      Expr::List(r) if !r.is_empty() => r.len(),
+      _ => return None,
+    };
+    let mut flat = Vec::with_capacity(rows.len() * width);
+    for row in rows {
+      let r = vector(row)?;
+      if r.len() != width {
+        return None;
+      }
+      flat.extend(r);
+    }
+    Some((flat, rows.len(), width))
+  };
+  let list = |v: Vec<T>| {
+    Expr::List(v.into_iter().map(&to_expr).collect::<Vec<_>>().into())
+  };
+  let dot = |pairs: &mut dyn Iterator<Item = (&T, &T)>| -> Option<T> {
+    let mut acc = zero.clone();
+    for (x, y) in pairs {
+      if !mul_add(&mut acc, x, y) {
+        return None;
+      }
+    }
+    Some(acc)
+  };
+  match (vector(a), vector(b)) {
+    (Some(u), Some(v)) => {
+      if u.is_empty() || u.len() != v.len() {
+        return None;
+      }
+      return Some(dot(&mut u.iter().zip(&v)).map(&to_expr));
+    }
+    (Some(u), None) => {
+      let (mb, rows, cols) = matrix(b)?;
+      if u.is_empty() || rows != u.len() {
+        return None;
+      }
+      let out: Option<Vec<T>> = (0..cols)
+        .map(|j| dot(&mut (0..rows).map(|i| (&u[i], &mb[i * cols + j]))))
+        .collect();
+      return Some(out.map(list));
+    }
+    (None, Some(v)) => {
+      let (ma, rows, cols) = matrix(a)?;
+      if cols != v.len() {
+        return None;
+      }
+      let out: Option<Vec<T>> = (0..rows)
+        .map(|i| dot(&mut (0..cols).map(|k| (&ma[i * cols + k], &v[k]))))
+        .collect();
+      return Some(out.map(list));
+    }
+    (None, None) => {}
+  }
+  let (ma, n, inner) = matrix(a)?;
+  let (mb, inner_b, m) = matrix(b)?;
+  if inner != inner_b {
+    return None;
+  }
+  // i-k-j order walks both operands row by row; zero entries (common in
+  // the 0/1 matrices of permutation and incidence data) are skipped.
+  let product = || -> Option<Vec<T>> {
+    let mut out = vec![zero.clone(); n * m];
+    for i in 0..n {
+      let row = &mut out[i * m..(i + 1) * m];
+      for k in 0..inner {
+        let x = &ma[i * inner + k];
+        if *x == zero {
+          continue;
+        }
+        for (acc, y) in row.iter_mut().zip(&mb[k * m..(k + 1) * m]) {
+          if !mul_add(acc, x, y) {
+            return None;
+          }
+        }
+      }
+    }
+    Some(out)
+  };
+  Some(product().map(|out| {
+    let mut rows = Vec::with_capacity(n);
+    let mut entries = out.into_iter();
+    for _ in 0..n {
+      rows.push(list(entries.by_ref().take(m).collect()));
+    }
+    Expr::List(rows.into())
+  }))
+}
+
 fn machine_dot(a: &Expr, b: &Expr) -> Option<Expr> {
   // Exact numbers multiply in machine arithmetic once a machine real takes
   // part (`{1, Sqrt[2]} . {1.5, 2.}` is a machine number in wolframscript).
