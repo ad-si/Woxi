@@ -1445,6 +1445,64 @@ mod tests {
       assert!(svg.contains(">https://u.org<"), "got '{svg}'");
     }
 
+    #[test]
+    fn hyperlink_in_row_is_a_link_blue_anchor_as_wide_as_its_label() {
+      // A `Hyperlink` item of a `Row` (also under `Text`, as in a caption)
+      // shows its label in the link color and links to its target. It is
+      // measured by its label, not by the whole `Hyperlink[…]` call, so the
+      // following items sit right after it instead of after a wide gap.
+      for code in [
+        r#"ExportString[Row[{Hyperlink["ab", "https://x.org/p?a&b"], " cd"}], "SVG"]"#,
+        r#"ExportString[Text[Row[{Hyperlink["ab", "https://x.org/p?a&b"], " cd"}]], "SVG"]"#,
+      ] {
+        let svg = woxi::interpret(code).expect("interpret should succeed");
+        assert!(
+          svg.contains(
+            "<a href=\"https://x.org/p?a&amp;b\" target=\"_blank\" rel=\"noopener\">"
+          ),
+          "expected an escaped anchor for {code}: got '{svg}'"
+        );
+        let label = svg
+          .split("<text")
+          .find(|t| t.contains(">ab<"))
+          .expect("label text");
+        assert!(
+          label.contains("fill=\"#1a73e8\""),
+          "expected link-blue label for {code}: got '{label}'"
+        );
+        let rest = svg
+          .split("<text")
+          .find(|t| t.contains("> cd<"))
+          .expect("following text");
+        assert!(
+          !rest.contains("#1a73e8"),
+          "plain text stays plain: '{rest}'"
+        );
+        let width: f64 = svg
+          .split("width=\"")
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|w| w.parse().ok())
+          .expect("svg width");
+        assert!(width < 60.0, "row as wide as its text for {code}: {width}");
+        assert!(!svg.contains("Hyperlink"), "no raw call: got '{svg}'");
+      }
+    }
+
+    #[test]
+    fn hyperlink_in_row_keeps_style_color() {
+      let svg = woxi::interpret(
+        r#"ExportString[Row[{Style[Hyperlink["red link", "https://r.org"], Red], "!"}], "SVG"]"#,
+      )
+      .expect("interpret should succeed");
+      let red = svg
+        .split("<text")
+        .find(|t| t.contains(">red link<"))
+        .expect("red label");
+      assert!(red.contains("fill=\"rgb(255,0,0)\""), "got '{red}'");
+      assert!(svg.contains("<a href=\"https://r.org\""), "got '{svg}'");
+    }
+
     // ── Number-display forms (ScientificForm / EngineeringForm / NumberForm) ──
     //
     // These render in the Playground/Studio as 2D `mantissa × 10^exp` notation

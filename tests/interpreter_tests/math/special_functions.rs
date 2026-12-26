@@ -5737,6 +5737,29 @@ mod fourier {
     );
   }
 
+  // The twiddle factors of a length that is no power of 2 come from the
+  // angle folded into the first octant: the transform of real data is then
+  // exactly conjugate symmetric, and its elements round correctly
+  // (-Sqrt[5]/2 for the real parts of length 5).
+  #[test]
+  fn dft_twiddles_are_accurate_and_symmetric() {
+    assert_eq!(
+      interpret("Fourier[{1, 2, 3, 4, 5}]").unwrap(),
+      "{6.7082039324993685 + 0.*I, -1.118033988749895 - 1.5388417685876266*I, \
+       -1.1180339887498951 - 0.3632712640026805*I, \
+       -1.1180339887498951 + 0.3632712640026805*I, \
+       -1.118033988749895 + 1.5388417685876266*I}"
+    );
+    for n in [3, 5, 7, 9, 11, 13] {
+      let code = format!(
+        "With[{{f = Fourier[N[Range[{n}]]]}}, \
+         ToString[InputForm[Rest[f]]] === \
+         ToString[InputForm[Reverse[Conjugate[Rest[f]]]]]]"
+      );
+      assert_eq!(interpret(&code).unwrap(), "True", "length {n}");
+    }
+  }
+
   // For power-of-2 inputs, the FFT path should produce identical
   // results to the naive DFT at small sizes (matches existing
   // basic_integer_list output).
