@@ -14632,12 +14632,15 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
               && name == var
               && is_constant_wrt(exp, var)
             {
-              let neg_exp = Expr::UnaryOp {
-                op: UnaryOperator::Minus,
-                operand: exp.clone(),
-              };
-              let x_neg_n = pow2(*base.clone(), neg_exp);
-              let rewritten = times2(*left.clone(), x_neg_n);
+              // (As the canonical product, so that the rules for quotients
+              // of polynomials come before integration by parts.)
+              let x_neg_n = pow2(*base.clone(), simplify(neg1(*exp.clone())));
+              let mut factors =
+                crate::functions::polynomial_ast::together::flatten_times_args(
+                  std::slice::from_ref(left.as_ref()),
+                );
+              factors.push(x_neg_n);
+              let rewritten = times(factors);
               if let Some(result) = integrate(&rewritten, var) {
                 return Some(result);
               }

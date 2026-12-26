@@ -803,3 +803,113 @@ mod coordinate_transform_charts {
     );
   }
 }
+
+mod worked_solutions_of_linear_odes {
+  use super::*;
+
+  fn check(cases: &[(&str, &str)]) {
+    for (input, expected) in cases {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), *expected, "{input}");
+    }
+  }
+
+  // The quotient `Simplify` returns is integrated like the one written out,
+  // without the stray constant integration by parts leaves in the result.
+  #[test]
+  fn integrate_simplified_quotient_by_power() {
+    check(&[
+      ("Integrate[Simplify[(5 + 4 x)/x^2], x]", "-5/x + 4*Log[x]"),
+      ("Integrate[(5 + 4 x)/x^2, x]", "-5/x + 4*Log[x]"),
+      ("Integrate[Simplify[(5 - 4 x)/x^2], x]", "-5/x - 4*Log[x]"),
+      (
+        "Integrate[Simplify[(a + b x)/x^3], x] - Integrate[(a + b x)/x^3, x]",
+        "0",
+      ),
+    ]);
+  }
+
+  // An unknown that depends on another one, `f[x]` or `c'[x]`, counts as a
+  // variable of its own in the order `Simplify` gives an equation.
+  #[test]
+  fn simplify_orders_equations_for_unknown_functions() {
+    check(&[
+      ("Simplify[f[x] == 1 + x]", "1 + x == f[x]"),
+      (
+        "FullSimplify[c'[x] == 4 + x]",
+        "4 + x == Derivative[1][c][x]",
+      ),
+      ("Simplify[f[y] == 1 + x]", "1 + x == f[y]"),
+      ("Simplify[2 f[x] == 4 x]", "2*x == f[x]"),
+      // Not a polynomial in its unknowns.
+      ("Simplify[f[x] == (1 + x)/x^2]", "f[x] == (1 + x)/x^2"),
+    ]);
+  }
+
+  // The constants of a general solution are typeset c₁, c₂, …
+  #[test]
+  fn generated_constants_are_typeset_with_a_subscript() {
+    check(&[
+      ("ToBoxes[C[1]]", "TemplateBox[{1}, C]"),
+      (
+        "ToBoxes[C[2], TraditionalForm]",
+        "FormBox[TemplateBox[{2}, CTraditional], TraditionalForm]",
+      ),
+      ("ToString[C[1], TeXForm]", "c_1"),
+      ("ToExpression[ToBoxes[C[1]]]", "C[1]"),
+      ("ToExpression[ToBoxes[x + C[1] y]]", "x + y*C[1]"),
+      (
+        "ToExpression[ToBoxes[Superscript[a, b]]]",
+        "Superscript[a, b]",
+      ),
+      ("ToExpression[ToBoxes[Transpose[m]]]", "Transpose[m]"),
+      // `C` alone and other calls of it are no such constant.
+      ("ToBoxes[C]", "C"),
+    ]);
+  }
+
+  // The constant's term comes last in a two-term sum.
+  #[test]
+  fn generated_constant_term_follows_in_traditional_form() {
+    clear_state();
+    let boxes =
+      interpret("ToBoxes[(6 + x)/3 + C[1]/x, TraditionalForm]").unwrap();
+    let constant = boxes.find("CTraditional").unwrap();
+    let polynomial = boxes.find('6').unwrap();
+    assert!(polynomial < constant, "{boxes}");
+  }
+
+  #[test]
+  fn generated_constant_is_drawn_as_a_subscripted_c() {
+    for form in ["C[7]", "TraditionalForm[C[7]]"] {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{form}, \"SVG\"]")).unwrap();
+      assert!(!svg.contains("C["), "{svg}");
+      assert!(svg.contains(">c<") && svg.contains(">7<"), "{svg}");
+    }
+  }
+
+  // A column insets its items, so a text line may only be as wide as the
+  // pane less the left margin of its cells.
+  #[test]
+  fn column_text_in_a_pane_breaks_before_the_pane_edge() {
+    clear_state();
+    let text = "item ".repeat(40);
+    let svg = interpret(&format!(
+      "ExportString[Pane[Column[{{Text[\"{}\"], Text[\"end\"]}}], \
+       {{300, 200}}], \"SVG\"]",
+      text.trim()
+    ))
+    .unwrap();
+    let longest = svg
+      .split('>')
+      .filter_map(|piece| piece.split('<').next())
+      .filter(|piece| piece.starts_with("item"))
+      .map(|piece| piece.split(' ').count())
+      .max()
+      .unwrap();
+    // Ten words take 299.5 points of 14-point text, more than the 294 the
+    // margin leaves of the 300; nine take 269.2.
+    assert_eq!(longest, 9, "{svg}");
+  }
+}
