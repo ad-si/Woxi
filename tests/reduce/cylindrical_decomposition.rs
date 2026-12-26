@@ -19,13 +19,14 @@ fn later_variable_is_bounded_by_earlier_ones() {
 fn competing_bounds_split_the_earlier_variable() {
   assert_reduces(
     "CylindricalDecomposition[y > x && y > -x, {x, y}]",
-    "(x < 0 && y > -x) || (x >= 0 && y > x)",
+    "(x <= 0 && y > -x) || (x > 0 && y > x)",
   );
   assert_reduces(
     "CylindricalDecomposition[(a > b + 1 && b < 3 && c > a) || \
      (a < -5 && c == 2), {a, b, c}]",
-    "(a < -5 && c == 2) || (a < 4 && b < -1 + a && c > a) || \
-     (a >= 4 && b < 3 && c > a)",
+    "(a < -5 && ((b < -1 + a && c > a) || (b >= -1 + a && c == 2))) || \
+     (Inequality[-5, LessEqual, a, LessEqual, 4] && b < -1 + a && c > a) || \
+     (a > 4 && b < 3 && c > a)",
   );
 }
 

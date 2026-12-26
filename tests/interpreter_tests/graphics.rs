@@ -48265,7 +48265,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         let shown = text(&format!(
           "\\!\\(\\*SuperscriptBox[\\\"y\\\", \\\"\\[Prime]\\\", {option}]\\)"
         ));
-        assert!(shown.ends_with(&format!("y{}", sup("\u{2032}"))), "{shown}");
+        // A derivative's prime is set inline, not raised.
+        assert!(shown.ends_with("y\u{2032}"), "{shown}");
       }
     }
 
@@ -48767,7 +48768,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     fn traditional_form_typesets_inside_a_picture() {
       let svg = export_svg(
         "Graphics[{Text[Style[Row[{TraditionalForm[LegendreP[n, x]], \
-         \" = \", TraditionalForm[Sum[LegendreP[n, x] t^n, \
+         \" = \", TraditionalForm[Sum[LegendreP[n, x] a[n], \
          {n, 0, Infinity}]]}], 24], {0, 0}]}, \
          PlotRange -> 1, ImageSize -> 300]",
       );
@@ -80362,7 +80363,8 @@ mod demonstration_plot_layout {
   }
 
   /// A label written as a function of the plot variable typesets the way a
-  /// graphic's labels do: `y[t]` reads `y(t)` and `y'[t]` reads `y′(t)`.
+  /// graphic's labels do: `y[t]` reads `y(t)` and `y'[t]` reads `y′(t)`,
+  /// its prime inline.
   /// They used to be dropped entirely.
   #[test]
   fn function_labels_typeset_with_parentheses_and_primes() {
@@ -80383,10 +80385,8 @@ mod demonstration_plot_layout {
       "the bottom frame label: {svg}"
     );
     assert!(
-      svg.contains(&format!(
-        ">{y}<tspan baseline-shift=\"super\" font-size=\"70%\">\u{2032}</tspan>{of_t}"
-      )),
-      "the left frame label needs its prime: {svg}"
+      svg.contains(&format!(">{y}\u{2032}{of_t}")),
+      "the left frame label needs its prime, set inline: {svg}"
     );
   }
 
@@ -90854,10 +90854,10 @@ mod plot_range_clipping_and_exclusions {
          ClippingStyle -> Red, Axes -> False]]",
     );
     assert!(svg.contains("#FF0000"));
-    // The 51st sample is x = 0. exactly (as in Wolfram, not a rounding
-    // residue like 5.55*^-16), so Sin[x]/x^2 is Indeterminate there and the
-    // joined line breaks: one piece of curve on each side of the pole.
-    assert_eq!(svg.matches("stroke=\"#3D99CC\"").count(), 2, "{svg}");
+    // The 51st sample is x = 5.55*^-16 (as in Wolfram, not zero), where
+    // Sin[x]/x^2 is 1.8*^15: the curve leaves the frame at the bottom,
+    // crosses it once upward and comes back from the top.
+    assert_eq!(svg.matches("stroke=\"#3D99CC\"").count(), 3, "{svg}");
   }
 
   #[test]
@@ -95625,8 +95625,7 @@ mod rational_coefficient_boxes {
     clear_state();
     assert_eq!(
       interpret("ToBoxes[-Sin[2 x]/4]").unwrap(),
-      "RowBox[{-, RowBox[{FractionBox[1, 4],  , \
-       RowBox[{Sin, [, RowBox[{2,  , x}], ]}]}]}]"
+      "RowBox[{RowBox[{-, FractionBox[1, 4]}],  , RowBox[{Sin, [, RowBox[{2,  , x}], ]}]}]"
     );
     assert_eq!(
       interpret("ToBoxes[x/2 - Sin[2 x]/4]").unwrap(),
@@ -104021,7 +104020,7 @@ fn traditional_form_integral_differentials_innermost_first() {
      {z, 0, 2}]]]]]",
   )
   .unwrap();
-  assert!(boxes.contains("\u{2146}, z, \u{2146}, t"), "{boxes}");
+  assert!(boxes.contains("\u{f74c}, z, \u{f74c}, t"), "{boxes}");
   let svg = interpret(
     "ExportString[TraditionalForm[HoldForm[Integrate[r, {t, 0, 1}, \
      {z, 0, 2}]]], \"SVG\"]",
@@ -104562,5 +104561,65 @@ mod tables_inside_brackets_and_stirling_numbers {
     );
     let texts = drawn_texts(&svg);
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
+  }
+}
+
+/// `GridLinesStyle -> {xstyle, ystyle}` styles the vertical and horizontal
+/// grid lines apart also when both are bare directives. Regression: such a
+/// pair was read as one style for all the lines.
+#[test]
+fn grid_lines_style_pair_of_bare_directives_styles_each_axis() {
+  // `Graphics`: the first style is the vertical line's.
+  let svg = export_svg(
+    "Graphics[Disk[], GridLines -> {{0}, {0}}, \
+     GridLinesStyle -> {Green, Red}]",
+  );
+  let line = |color: &str| -> &str {
+    let end = svg.find(&format!("stroke=\"rgb({color})\"")).expect(color);
+    &svg[svg[..end].rfind("<line").unwrap()..end]
+  };
+  assert!(line("0,255,0").contains("y1=\"0\""), "{svg}");
+  assert!(line("255,0,0").contains("x1=\"0\""), "{svg}");
+  // `Plot`: `{Thin, Red}` colors the horizontal lines only.
+  let strokes = |style: &str| {
+    let svg = export_svg(&format!(
+      "Plot[Sin[x], {{x, 0, 6}}, GridLines -> Automatic, \
+       GridLinesStyle -> {style}]"
+    ));
+    svg.matches("stroke=\"#FF0000\"").count()
+  };
+  let horizontal = strokes("{Thin, Red}");
+  let vertical = strokes("{Red, Thin}");
+  assert!(horizontal > 0 && vertical > 0);
+  assert_eq!(horizontal + vertical, strokes("Red"));
+}
+
+mod derivative_prime_marks {
+  use super::*;
+
+  /// The primes of a derivative typeset inline at full size: a plot label
+  /// `Row[{Style["n", Italic]', …}]` reads `n′`, not an `n` with a shrunken
+  /// prime raised above the top of the letter.
+  #[test]
+  fn plot_label_primes_stay_inline() {
+    let svg = export_svg(
+      "Graphics[{}, PlotLabel -> Row[{Style[\"n\", Italic]', \" = \", f''}]]",
+    );
+    assert!(
+      svg.contains("<tspan font-style=\"italic\">n</tspan>\u{2032} = "),
+      "{svg}"
+    );
+    assert!(svg.contains("\u{2032}\u{2032}</text>"), "{svg}");
+    assert!(!svg.contains("baseline-shift=\"super\""), "{svg}");
+  }
+
+  /// A number's exponent in the same kind of label is still raised.
+  #[test]
+  fn plot_label_powers_stay_raised() {
+    let svg = export_svg("Graphics[{}, PlotLabel -> x^2]");
+    assert!(
+      svg.contains("<tspan baseline-shift=\"super\" font-size=\"70%\">2"),
+      "{svg}"
+    );
   }
 }

@@ -10305,21 +10305,21 @@ mod demonstration_image_filters {
   #[test]
   fn image_effect_comics_thresholds_and_dithers() {
     clear_state();
-    // Below t1 is black, above t2 white, and the result is a bit image.
+    // Below t1 is black, above t2 white, and the result is a byte image.
     assert_eq!(
       interpret(
         "ImageData[ImageEffect[Image[{{0.1, 0.9}, {0.2, 0.95}}], \
          {\"Comics\", {0.3, 0.7}}]]"
       )
       .unwrap(),
-      "{{0, 1}, {0, 1}}"
+      "{{0., 1.}, {0., 1.}}"
     );
     assert_eq!(
       interpret(
         "ImageType[ImageEffect[Image[{{0.1, 0.9}}], {\"Comics\", {0.3, 0.7}}]]"
       )
       .unwrap(),
-      "Bit"
+      "Byte"
     );
     // Color images are reduced to one channel by luminance.
     assert_eq!(
@@ -10331,8 +10331,7 @@ mod demonstration_image_filters {
       .unwrap(),
       "{5, 3} -> 1"
     );
-    // In the middle band the share of white pixels grows with the
-    // brightness, so ImageValuePositions finds fewer black dots.
+    // The middle band has one black dot in five pixels at every brightness.
     assert_eq!(
       interpret(
         "Table[Length[ImageValuePositions[ImageEffect[\
@@ -10340,19 +10339,34 @@ mod demonstration_image_filters {
          {v, {0.1, 0.35, 0.5, 0.65, 0.9}}]"
       )
       .unwrap(),
-      "{64, 48, 32, 16, 0}"
+      "{64, 13, 13, 13, 0}"
     );
-    // A bare "Comics" uses default thresholds.
     assert_eq!(
-      interpret("ImageData[ImageEffect[Image[{{0., 1.}}], \"Comics\"]]")
-        .unwrap(),
-      "{{0, 1}}"
+      interpret(
+        "Round[ImageData[ImageEffect[Image[ConstantArray[0.5, {5, 5}]], \
+         {\"Comics\", {0.2, 0.8}}]]]"
+      )
+      .unwrap(),
+      "{{1, 1, 0, 1, 1}, {0, 1, 1, 1, 1}, {1, 1, 1, 0, 1}, {1, 0, 1, 1, 1}, \
+       {1, 1, 1, 1, 0}}"
     );
-    // Reversed thresholds leave the call unevaluated.
+    // A bare "Comics" uses the thresholds 0.3 and 0.6.
     assert_eq!(
-      interpret("Head[ImageEffect[Image[{{0.5}}], {\"Comics\", {0.8, 0.2}}]]")
-        .unwrap(),
-      "ImageEffect"
+      interpret(
+        "Table[ImageData[ImageEffect[Image[{{v}}], \"Comics\"]], \
+         {v, {0.29, 0.31, 0.7}}]"
+      )
+      .unwrap(),
+      "{{{0.}}, {{1.}}, {{1.}}}"
+    );
+    // With reversed thresholds the second one alone decides.
+    assert_eq!(
+      interpret(
+        "Table[ImageData[ImageEffect[Image[{{v}}], \
+         {\"Comics\", {0.8, 0.2}}]], {v, {0.1, 0.5}}]"
+      )
+      .unwrap(),
+      "{{{0.}}, {{1.}}}"
     );
   }
 
