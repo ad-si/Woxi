@@ -1154,6 +1154,10 @@ fn graph_render(
     };
   }
   let layout_is_computed = explicit_coordinates.is_none();
+  // The routes of the edges a layered embedding runs through several
+  // layers, and the vertex positions they were laid out against.
+  let mut edge_routes: Vec<EdgeRoute> = Vec::new();
+  let mut route_frame: Vec<(f64, f64)> = Vec::new();
   let positions: Vec<(f64, f64)> = if let Some(pts) = explicit_coordinates {
     if let Some(((x0, x1), (y0, y1))) = explicit_range {
       // Keep the caller's window: map it onto the same diameter-2 scale
@@ -1183,7 +1187,9 @@ fn graph_render(
     // `GraphPlot` drawing undirected lines (a rule list's plot) lays out
     // the undirected graph.
     layout_choice.plain_lines = !draw_directed || legacy_plot == Some(false);
-    let pts = layout_choice.positions(&graph, &index_map);
+    let (pts, routes) = layout_choice.positions_with_routes(&graph, &index_map);
+    edge_routes = routes;
+    route_frame = pts.clone();
     // `GraphPlot` reports its layout with edges 1 long on average, moved
     // to the origin; the drawing keeps the internal scale and maps back.
     // The components of a disconnected graph are packed in plot units
@@ -1242,6 +1248,9 @@ fn graph_render(
     Some(ratio) => stretch_layout_to_aspect_ratio(positions, ratio),
     None => positions,
   };
+  // The routes take the same reshaping as the vertices.
+  let edge_routes =
+    map_routes_like_vertices(edge_routes, &route_frame, &positions);
   // The caller's units of an internal point, and the transform taking
   // graphics drawn in the caller's units onto the internal scale.
   let to_caller = |(x, y): (f64, f64)| {
@@ -1398,8 +1407,8 @@ fn graph_render(
   // the next parallel edge takes the next `{u -> v, label}` given for it.
   let mut edge_label_uses: std::collections::HashMap<String, usize> =
     std::collections::HashMap::new();
-  // The points the self-loops are drawn along, so a window cut around
-  // the layout (for an `AspectRatio`) keeps them in view.
+  // The points the self-loops and routed edges are drawn along, so a
+  // window cut around the layout (for an `AspectRatio`) keeps them in view.
   let mut self_loop_pts: Vec<(f64, f64)> = Vec::new();
   for edge_ref in graph.edge_references() {
     let si = edge_ref.source().index();
@@ -1569,11 +1578,47 @@ fn graph_render(
           vertex_radii[graph[edge_ref.source()]],
           vertex_radii[graph[edge_ref.target()]],
         );
-        let sx = x1 + ux * r1;
-        let sy = y1 + uy * r1;
-        let ex = x2 - ux * r2;
-        let ey = y2 - uy * r2;
-        shape_pts = vec![(sx, sy), (ex, ey)];
+        // A layered embedding runs an edge spanning several layers
+        // through the points its dummy vertices took, around the
+        // vertices in the layers between.
+        let bends: Vec<(f64, f64)> = edge_routes
+          .iter()
+          .find_map(|r| {
+            if (r.from, r.to) == (si, di) {
+              Some(r.bends.clone())
+            } else if (r.from, r.to) == (di, si) {
+              Some(r.bends.iter().rev().copied().collect())
+            } else {
+              None
+            }
+          })
+          .filter(|bends| {
+            // Off the straight line by more than a vertex radius.
+            bends.iter().any(|&(bx, by)| {
+              ((bx - x1) * uy - (by - y1) * ux).abs() > vertex_radius
+            })
+          })
+          .unwrap_or_default();
+        if let (Some(&first), Some(&last)) = (bends.first(), bends.last()) {
+          let toward = |v: (f64, f64), t: (f64, f64), r: f64| {
+            let (tx, ty) = (t.0 - v.0, t.1 - v.1);
+            let d = tx.hypot(ty).max(1e-9);
+            (v.0 + tx / d * r, v.1 + ty / d * r)
+          };
+          let mut ctrl = Vec::with_capacity(bends.len() + 2);
+          ctrl.push(toward((x1, y1), first, r1));
+          ctrl.extend_from_slice(&bends);
+          ctrl.push(toward((x2, y2), last, r2));
+          // A smooth curve guided by the route, as Wolfram draws it.
+          shape_pts = quadratic_bspline_points(&ctrl, 12);
+          self_loop_pts.extend_from_slice(&shape_pts);
+        } else {
+          let sx = x1 + ux * r1;
+          let sy = y1 + uy * r1;
+          let ex = x2 - ux * r2;
+          let ey = y2 - uy * r2;
+          shape_pts = vec![(sx, sy), (ex, ey)];
+        }
         default_pts = shape_pts.clone();
       } else {
         // Curved edge: quadratic Bézier through a perpendicular-offset
@@ -2238,6 +2283,102 @@ const LABEL_PADDING_PT: f64 = 6.0;
 /// Stretch a layout about its center so its bounding box is `ratio` times
 /// as tall as it is wide, keeping its larger extent. A layout without
 /// width or height is returned unchanged.
+/// Points along the clamped uniform quadratic B-spline with control points
+/// `ctrl`, `per_span` of them per span: the curve starts and ends at the
+/// end points, leaves and enters them toward their neighbors, and cuts
+/// each corner in between halfway along its two legs.
+fn quadratic_bspline_points(
+  ctrl: &[(f64, f64)],
+  per_span: usize,
+) -> Vec<(f64, f64)> {
+  if ctrl.len() < 3 {
+    return ctrl.to_vec();
+  }
+  let mid = |a: (f64, f64), b: (f64, f64)| {
+    (f64::midpoint(a.0, b.0), f64::midpoint(a.1, b.1))
+  };
+  let last = ctrl.len() - 1;
+  let mut pts = vec![ctrl[0]];
+  // Span k is the quadratic Bézier from the middle of leg k-1 (or the
+  // start) over corner k to the middle of leg k (or the end).
+  for k in 1..last {
+    let from = if k == 1 {
+      ctrl[0]
+    } else {
+      mid(ctrl[k - 1], ctrl[k])
+    };
+    let to = if k + 1 == last {
+      ctrl[last]
+    } else {
+      mid(ctrl[k], ctrl[k + 1])
+    };
+    let c = ctrl[k];
+    for step in 1..=per_span {
+      let t = step as f64 / per_span as f64;
+      let u = 1.0 - t;
+      pts.push((
+        u * u * from.0 + 2.0 * u * t * c.0 + t * t * to.0,
+        u * u * from.1 + 2.0 * u * t * c.1 + t * t * to.1,
+      ));
+    }
+  }
+  pts
+}
+
+/// `routes` laid out against the vertex positions `before`, moved along
+/// with the vertices to `after`. Every reshaping of a finished layout
+/// scales and shifts each axis on its own, so each axis's map is read off
+/// two vertices that differ along it; an axis along which all vertices
+/// agree takes the scale of the other one, about the common coordinate.
+fn map_routes_like_vertices(
+  routes: Vec<EdgeRoute>,
+  before: &[(f64, f64)],
+  after: &[(f64, f64)],
+) -> Vec<EdgeRoute> {
+  if routes.is_empty() || before.len() != after.len() || before.is_empty() {
+    return routes;
+  }
+  let axis_map = |get: fn(&(f64, f64)) -> f64| -> Option<(f64, f64)> {
+    let (lo, hi) = (0..before.len()).fold((0, 0), |(lo, hi), i| {
+      (
+        if get(&before[i]) < get(&before[lo]) {
+          i
+        } else {
+          lo
+        },
+        if get(&before[i]) > get(&before[hi]) {
+          i
+        } else {
+          hi
+        },
+      )
+    });
+    let span = get(&before[hi]) - get(&before[lo]);
+    (span > 1e-12).then(|| {
+      let scale = (get(&after[hi]) - get(&after[lo])) / span;
+      (scale, get(&after[lo]) - scale * get(&before[lo]))
+    })
+  };
+  let (mx, my) = (axis_map(|p| p.0), axis_map(|p| p.1));
+  let fallback = |known: Option<(f64, f64)>, a: f64, b: f64| {
+    let scale = known.map_or(1.0, |m| m.0);
+    (scale, b - scale * a)
+  };
+  let mx = mx.unwrap_or_else(|| fallback(my, before[0].0, after[0].0));
+  let my = my.unwrap_or_else(|| fallback(Some(mx), before[0].1, after[0].1));
+  routes
+    .into_iter()
+    .map(|r| EdgeRoute {
+      bends: r
+        .bends
+        .into_iter()
+        .map(|(x, y)| (mx.0 * x + mx.1, my.0 * y + my.1))
+        .collect(),
+      ..r
+    })
+    .collect()
+}
+
 fn stretch_layout_to_aspect_ratio(
   positions: Vec<(f64, f64)>,
   ratio: f64,
@@ -3225,9 +3366,44 @@ fn layered_layout(
   layer_size: Option<&Expr>,
   plain_lines: bool,
 ) -> Vec<(f64, f64)> {
+  layered_layout_routed(
+    graph,
+    dir,
+    root,
+    scale_tree,
+    close_up,
+    layer_size,
+    plain_lines,
+  )
+  .0
+}
+
+/// The route of an edge that spans several layers of a layered drawing:
+/// the edge's two vertices (the one in the upper layer first) and the
+/// points, one per layer crossed, its chain of dummy vertices was placed
+/// at, in the same coordinates as the vertices.
+#[derive(Clone, Debug)]
+struct EdgeRoute {
+  from: usize,
+  to: usize,
+  bends: Vec<(f64, f64)>,
+}
+
+/// [`layered_layout`] together with the routes of the edges that span more
+/// than one layer, so they can be drawn around the vertices in between
+/// rather than straight through them, as Wolfram's layered drawings do.
+fn layered_layout_routed(
+  graph: &DiGraph<usize, RenderEdgeData>,
+  dir: LayerDirection,
+  root: Option<usize>,
+  scale_tree: bool,
+  close_up: bool,
+  layer_size: Option<&Expr>,
+  plain_lines: bool,
+) -> (Vec<(f64, f64)>, Vec<EdgeRoute>) {
   let n = graph.node_count();
   if n == 0 {
-    return vec![];
+    return (vec![], vec![]);
   }
 
   // Disconnected pieces are layered one by one, each from its own
@@ -3235,10 +3411,11 @@ fn layered_layout(
   let components = weakly_connected_components(graph);
   if components.len() > 1 {
     let mut pts = vec![(0.0, 0.0); n];
+    let mut routes: Vec<EdgeRoute> = Vec::new();
     for comp in &components {
       let sub = component_subgraph(graph, comp);
       let sub_root = root.and_then(|r| comp.iter().position(|&v| v == r));
-      let sub_pts = layered_layout(
+      let (sub_pts, sub_routes) = layered_layout_routed(
         &sub,
         dir,
         sub_root,
@@ -3250,8 +3427,22 @@ fn layered_layout(
       for (&v, p) in comp.iter().zip(sub_pts) {
         pts[v] = p;
       }
+      routes.extend(sub_routes.into_iter().map(|r| EdgeRoute {
+        from: comp[r.from],
+        to: comp[r.to],
+        bends: r.bends,
+      }));
     }
-    return pack_square_components(&components, pts);
+    let before = pts.clone();
+    let packed = pack_square_components(&components, pts);
+    // Packing moves each component as a whole: its routes move with it.
+    for route in &mut routes {
+      let (a, b) = (before[route.from], packed[route.from]);
+      for p in &mut route.bends {
+        *p = (snap_coord(p.0 + b.0 - a.0), snap_coord(p.1 + b.1 - a.1));
+      }
+    }
+    return (packed, routes);
   }
 
   let mut successors: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -3294,7 +3485,8 @@ fn layered_layout(
       .into_iter()
       .map(|(along, depth)| orient_layers(along, offsets[depth as usize], dir))
       .collect();
-    return if scale_tree {
+    // A tree's edges join neighboring layers only: no routes.
+    let pts = if scale_tree {
       unit_mean_edge(pts, graph)
     } else {
       // The deepest layer at 0, the vertices across a layer centered on
@@ -3316,6 +3508,7 @@ fn layered_layout(
         })
         .collect()
     };
+    return (pts, vec![]);
   }
 
   // An edge that comes with its reverse (`u -> v` and `v -> u`) sets no
@@ -3422,6 +3615,8 @@ fn layered_layout(
   // does not take up twice the room in the layers it crosses.
   let mut seen_pairs: std::collections::HashSet<(usize, usize)> =
     std::collections::HashSet::new();
+  // The dummy vertices each long edge runs through, top to bottom.
+  let mut chains: Vec<(usize, usize, Vec<usize>)> = Vec::new();
   for edge in graph.edge_references() {
     let (mut s, mut d) = (edge.source().index(), edge.target().index());
     if s == d || !seen_pairs.insert((s.min(d), s.max(d))) {
@@ -3431,11 +3626,16 @@ fn layered_layout(
       std::mem::swap(&mut s, &mut d);
     }
     let mut prev = s;
+    let mut chain = Vec::new();
     for l in rank[s] + 1..rank[d] {
       let dummy = rank.len();
       rank.push(l);
       links.push((prev, dummy));
+      chain.push(dummy);
       prev = dummy;
+    }
+    if !chain.is_empty() {
+      chains.push((s, d, chain));
     }
     if rank[prev] != rank[d] {
       links.push((prev, d));
@@ -3550,11 +3750,27 @@ fn layered_layout(
   } else {
     1.0
   };
-  shift_to_origin(
-    (0..n)
-      .map(|v| orient_layers(slot[v], offsets[layer[v]] * step, dir))
-      .collect(),
-  )
+  let place_at =
+    |v: usize| orient_layers(slot[v], offsets[rank[v]] * step, dir);
+  let raw: Vec<(f64, f64)> = (0..n).map(place_at).collect();
+  // The routes move with the vertices (see `shift_to_origin`).
+  let x0 = raw.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+  let y0 = raw.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+  let routes = chains
+    .into_iter()
+    .map(|(from, to, chain)| EdgeRoute {
+      from,
+      to,
+      bends: chain
+        .into_iter()
+        .map(|d| {
+          let (x, y) = place_at(d);
+          (snap_coord(x - x0), snap_coord(y - y0))
+        })
+        .collect(),
+    })
+    .collect();
+  (shift_to_origin(raw), routes)
 }
 
 /// The embedding a `GraphLayout` value asks for.
@@ -3656,6 +3872,37 @@ impl LayoutChoice {
       Some(NamedLayout::Spring) => weakly_connected_components(graph).len() > 1,
       _ => false,
     }
+  }
+
+  /// [`Self::positions`] together with the routes of the edges a layered
+  /// embedding runs through several layers (none for other embeddings).
+  fn positions_with_routes(
+    &self,
+    graph: &DiGraph<usize, RenderEdgeData>,
+    index_map: &HashMap<String, NodeIndex>,
+  ) -> (Vec<(f64, f64)>, Vec<EdgeRoute>) {
+    let packed = self.packing.is_some()
+      && !self.circular
+      && weakly_connected_components(graph).len() > 1;
+    if let Some(dir) = self.layered
+      && !packed
+    {
+      let root = self
+        .layered_root
+        .as_ref()
+        .and_then(|r| index_map.get(&vertex_key(r)))
+        .map(|idx| idx.index());
+      return layered_layout_routed(
+        graph,
+        dir,
+        root,
+        !self.layered_digraph,
+        true,
+        self.layer_size.as_ref(),
+        self.plain_lines,
+      );
+    }
+    (self.positions(graph, index_map), vec![])
   }
 
   fn positions(
