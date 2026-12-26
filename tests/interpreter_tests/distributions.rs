@@ -9239,6 +9239,26 @@ mod mixture_distribution_random_variate {
 mod multidimensional_fourier {
   use super::*;
 
+  /// The twiddle factors of a list whose length is no power of two are
+  /// the roots of unity taken from the reduced angle, so the transform of
+  /// real data is exactly conjugate-symmetric, as in Wolfram.
+  #[test]
+  fn fourier_of_real_odd_length_is_conjugate_symmetric() {
+    assert_eq!(
+      interpret("Fourier[{1, 2, 3, 4, 5}][[{2, 5}]]").unwrap(),
+      "{-1.118033988749895 - 1.5388417685876266*I, \
+       -1.118033988749895 + 1.5388417685876266*I}"
+    );
+    assert_eq!(
+      interpret(
+        "f = Fourier[{1., 4., 2., 8., 5., 7., 3.}]; \
+         Table[f[[k]] === Conjugate[f[[9 - k]]], {k, 2, 7}]"
+      )
+      .unwrap(),
+      "{True, True, True, True, True, True}"
+    );
+  }
+
   #[test]
   fn fourier_matrix() {
     assert_eq!(
