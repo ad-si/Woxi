@@ -43392,7 +43392,8 @@ fn contains_base_form(expr: &Expr) -> bool {
 /// combined content-and-caption rectangle.
 fn graphic_content_anchor(cell: &Expr, height: f64) -> f64 {
   if let Expr::FunctionCall { name, args } = cell {
-    if is_style_wrapper(name) && !args.is_empty() {
+    // `Deploy` only makes its content uneditable; it lays out the same.
+    if (is_style_wrapper(name) || name == "Deploy") && !args.is_empty() {
       return graphic_content_anchor(&args[0], height);
     }
     if name == "Labeled"
@@ -43409,6 +43410,19 @@ fn graphic_content_anchor(cell: &Expr, height: f64) -> f64 {
     }
   }
   height / 2.0
+}
+
+/// The height, as a share of the cell's own, at which a `Grid` cell drawn
+/// as `svg` lines up with the pictures beside it: the middle of its picture
+/// for a `Labeled` one captioned above or below, the middle of the cell for
+/// anything else.
+pub fn grid_cell_anchor(cell: &Expr, svg: &str) -> f64 {
+  match parse_svg_dimensions(svg) {
+    Some(dims) if dims.nat_h > 0.0 => {
+      (graphic_content_anchor(cell, dims.nat_h) / dims.nat_h).clamp(0.0, 1.0)
+    }
+    _ => 0.5,
+  }
 }
 
 fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
@@ -49656,8 +49670,24 @@ pub fn combine_layout_svgs(
   gap: f64,
   row_align: Vec<f64>,
 ) -> Option<String> {
+  combine_layout_svgs_anchored(rows, option_args, gap, row_align, Vec::new())
+}
+
+/// Like [`combine_layout_svgs`], with the height (as a share of each cell's
+/// own, indexed like `rows`) at which every cell lines up with the others
+/// of its row; a cell not listed lines up on its middle. A `Labeled`
+/// picture lines up on its picture rather than on the middle of picture
+/// and caption together (see [`grid_cell_anchor`]).
+pub fn combine_layout_svgs_anchored(
+  rows: &[Vec<String>],
+  option_args: &[Expr],
+  gap: f64,
+  row_align: Vec<f64>,
+  cell_anchors: Vec<Vec<f64>>,
+) -> Option<String> {
   let mut opts = parse_layout_options(option_args);
   opts.row_align = row_align;
+  opts.cell_anchors = cell_anchors;
   // A `Grid`'s numeric `Spacings` count ems of its 14 pt text (as for a
   // grid of text cells), not the printer's points of `GraphicsGrid`:
   // `Spacings -> {0, 1}` stacks two pictures one em apart.
@@ -49907,6 +49937,10 @@ struct LayoutOptions {
   /// centered. A `Column` sets its items at the left unless an
   /// `Item[…, Alignment -> …]` says otherwise.
   row_align: Vec<f64>,
+  /// The height, as a share of each cell's own (indexed by row, then
+  /// cell), at which the cells of a row line up; a cell not listed lines
+  /// up on its middle.
+  cell_anchors: Vec<Vec<f64>>,
   /// `FrameStyle -> style`: the color of the frame lines and dividers
   /// (black by default).
   frame_color: Option<Color>,
@@ -50518,7 +50552,7 @@ fn compute_grid_layout(
 
   // Row heights, and the gap between two rows, come first: a cell that
   // spans rows is fitted to the ones it covers.
-  let row_heights: Vec<f64> = scaled_rows
+  let mut row_heights: Vec<f64> = scaled_rows
     .iter()
     .enumerate()
     .map(|(i, cell_dims)| {
@@ -50527,6 +50561,36 @@ fn compute_grid_layout(
       }
       let heights: Vec<f64> = cell_dims.iter().map(|(_, h)| *h).collect();
       row_height_of(i, &heights, scale).max(10.0)
+    })
+    .collect();
+  // Where the cells of a row line up, from the row's top, when one of
+  // them lines up off its middle (a `Labeled` picture on its picture):
+  // the row then grows to hold every cell above and below that line.
+  let anchor_of = |i: usize, j: usize| {
+    opts
+      .cell_anchors
+      .get(i)
+      .and_then(|row| row.get(j))
+      .copied()
+      .unwrap_or(0.5)
+  };
+  let row_anchors: Vec<Option<f64>> = scaled_rows
+    .iter()
+    .enumerate()
+    .map(|(i, cell_dims)| {
+      let own: Vec<(f64, f64)> = cell_dims
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| extra_rows[i][*j] == 0 && extra_cols[i][*j] == 0)
+        .map(|(j, (_, h))| (anchor_of(i, j), *h))
+        .collect();
+      if own.iter().all(|(a, _)| (a - 0.5).abs() < 1e-9) {
+        return None;
+      }
+      let above = own.iter().map(|(a, h)| a * h).fold(0.0, f64::max);
+      let below = own.iter().map(|(a, h)| (1.0 - a) * h).fold(0.0, f64::max);
+      row_heights[i] = row_heights[i].max(above + below);
+      Some(above)
     })
     .collect();
   let v_gap = if opts.outer_margin {
@@ -50584,7 +50648,12 @@ fn compute_grid_layout(
         (*cw, *ch)
       };
       let (cw, ch) = (&cw, &ch);
-      let y_off = ((covered_h - ch) / 2.0).max(0.0);
+      let y_off = match row_anchors[i] {
+        Some(line) if down == 0 && spans[j] == 0 => {
+          (line - anchor_of(i, j) * ch).max(0.0)
+        }
+        _ => ((covered_h - ch) / 2.0).max(0.0),
+      };
       let frac = opts.row_align.get(i).copied().unwrap_or(0.5);
       let x = col_x[j] + (span_w - cw) * frac;
       cells.push(LayoutCell {
@@ -50890,6 +50959,7 @@ fn default_layout_options() -> LayoutOptions {
     aspect_full: false,
     outer_margin: false,
     row_align: Vec::new(),
+    cell_anchors: Vec::new(),
     frame_color: None,
     image_size_fit: ImageSizeFit::Within,
     width_share: 1.0,

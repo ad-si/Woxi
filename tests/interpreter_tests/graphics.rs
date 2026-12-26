@@ -17766,6 +17766,39 @@ mod plot3d {
       assert!((center[1] - (center[0] + 20.0)).abs() < 1e-6, "{center:?}");
     }
 
+    // Regression: a `Labeled` picture beside a taller (or shorter) one in a
+    // `Grid` lines up on the middle of its picture, not on the middle of
+    // picture and caption together, also inside `Deploy` and with the
+    // caption on top.
+    #[test]
+    fn grid_lines_up_labeled_pictures_on_their_picture() {
+      for (labeled, picture_offset) in [
+        ("Labeled[Graphics[Disk[], ImageSize -> 60], \"lab\"]", 0.0),
+        (
+          "Deploy[Labeled[Graphics[Disk[], ImageSize -> 60], \"lab\"]]",
+          0.0,
+        ),
+        (
+          "Labeled[Graphics[Disk[], ImageSize -> 60], \"lab\", Top]",
+          19.0,
+        ),
+      ] {
+        for other in [100.0, 20.0] {
+          let ys = nested_svg_ys(&export_svg(&format!(
+            "Grid[{{{{{labeled}, Graphics[Disk[], ImageSize -> {other}]}}}}]"
+          )));
+          assert_eq!(ys.len(), 4, "{labeled} {other}: {ys:?}");
+          // Labeled block, its two parts (in drawing order), the neighbor.
+          let picture_middle = ys[0] + picture_offset + 30.0;
+          let other_middle = ys[3] + other / 2.0;
+          assert!(
+            (picture_middle - other_middle).abs() < 1.0,
+            "{labeled} {other}: {ys:?}"
+          );
+        }
+      }
+    }
+
     // A per-row list (and `Item`'s own `Alignment`) aligns rows/cells
     // individually.
     #[test]
