@@ -12457,3 +12457,948 @@ mod issue_4289_bessel_angle_integrals {
     ]);
   }
 }
+
+mod mutated_test_snippets {
+  use super::*;
+
+  // Moments, hazard functions and parameter checks of distributions, and
+  // polynomials with constant coefficients.
+  #[test]
+  fn distribution_properties() {
+    for (input, expected) in [
+      (
+        "Skewness[ExtremeValueDistribution[a,b]]",
+        "(12*Sqrt[6]*Zeta[3])/Pi^3",
+      ),
+      (
+        "HazardFunction[ExtremeValueDistribution[a,b],x]",
+        "E^((a - x)/b)/(b*(-1 + E^E^((a - x)/b)))",
+      ),
+      (
+        "CentralMoment[ExtremeValueDistribution[a,b],2]",
+        "(b^2*Pi^2)/6",
+      ),
+      (
+        "Kurtosis[StudentTDistribution[n]]",
+        "Piecewise[{{3 + 6/(-4 + n), n > 4}}, Indeterminate]",
+      ),
+      (
+        "HazardFunction[StudentTDistribution[n],x]",
+        "Piecewise[{{(2*(n/(n + x^2))^((1 + n)/2))/(Sqrt[n]*Beta[n/2, 1/2]*BetaRegularized[n/(n + x^2), n/2, 1/2]), x >= 0}}, (2*(n/(n + x^2))^((1 + n)/2))/(Sqrt[n]*Beta[n/2, 1/2]*(1 + BetaRegularized[x^2/(n + x^2), 1/2, n/2]))]",
+      ),
+      (
+        "CentralMoment[StudentTDistribution[n],3]",
+        "Piecewise[{{0, 3 < n}}, Indeterminate]",
+      ),
+      (
+        "Skewness[BeniniDistribution[a,b,s]]",
+        "(-2*s*(-6*b*E^((-3 + a)^2/(4*b))*Erfc[(-3 + a)/(2*Sqrt[b])] + 12*b*E^((-2 + a)^2/(4*b))*Erfc[(-2 + a)/(2*Sqrt[b])] - 6*b*E^((-1 + a)^2/(4*b))*Erfc[(-1 + a)/(2*Sqrt[b])] + 6*Sqrt[b]*E^((-2 + a)^2/(4*b) + (-1 + a)^2/(4*b))*Sqrt[Pi]*Erfc[(-2 + a)/(2*Sqrt[b])]*Erfc[(-1 + a)/(2*Sqrt[b])] - 6*Sqrt[b]*E^((-1 + a)^2/(2*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]^2 - E^((3*(-1 + a)^2)/(4*b))*Pi*Erfc[(-1 + a)/(2*Sqrt[b])]^3))/(Sqrt[b]*Pi^(1/4)*(4*Sqrt[b]*E^((-2 + a)^2/(4*b))*Erfc[(-2 + a)/(2*Sqrt[b])] - 4*Sqrt[b]*E^((-1 + a)^2/(4*b))*Erfc[(-1 + a)/(2*Sqrt[b])] - E^((-1 + a)^2/(2*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]^2)*Sqrt[(s^2*(4*Sqrt[b]*E^((-2 + a)^2/(4*b))*Erfc[(-2 + a)/(2*Sqrt[b])] - 4*Sqrt[b]*E^((-1 + a)^2/(4*b))*Erfc[(-1 + a)/(2*Sqrt[b])] - E^((-1 + a)^2/(2*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]^2))/b])",
+      ),
+      (
+        "HazardFunction[BeniniDistribution[a,b,s],x]",
+        "Piecewise[{{(a + 2*b*Log[x/s])/x, x >= s}}, 0]",
+      ),
+      (
+        "CentralMoment[BeniniDistribution[a,b,s],4]",
+        "-1/16*(s^4*(32*b^(3/2)*E^((-1 + a)^2/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])] + 48*b*E^((-1 + a)^2/(2*b))*Pi*Erfc[(-1 + a)/(2*Sqrt[b])]^2 + 24*Sqrt[b]*E^((3*(-1 + a)^2)/(4*b))*Pi^(3/2)*Erfc[(-1 + a)/(2*Sqrt[b])]^3 + 3*E^((-1 + a)^2/b)*Pi^2*Erfc[(-1 + a)/(2*Sqrt[b])]^4 - 64*b^(3/2)*HermiteH[-1, (-4 + a)/(2*Sqrt[b])] + 192*b^(3/2)*HermiteH[-1, (-3 + a)/(2*Sqrt[b])] + 96*b*E^((-1 + a)^2/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]*HermiteH[-1, (-3 + a)/(2*Sqrt[b])] - 192*b^(3/2)*HermiteH[-1, (-2 + a)/(2*Sqrt[b])] - 192*b*E^((-1 + a)^2/(4*b))*Sqrt[Pi]*Erfc[(-1 + a)/(2*Sqrt[b])]*HermiteH[-1, (-2 + a)/(2*Sqrt[b])] - 48*Sqrt[b]*E^((-1 + a)^2/(2*b))*Pi*Erfc[(-1 + a)/(2*Sqrt[b])]^2*HermiteH[-1, (-2 + a)/(2*Sqrt[b])]))/b^2",
+      ),
+      (
+        "Kurtosis[WeibullDistribution[a,b]]",
+        "(-3*Gamma[1 + a^(-1)]^4 + 6*Gamma[1 + a^(-1)]^2*Gamma[1 + 2/a] - 4*Gamma[1 + a^(-1)]*Gamma[1 + 3/a] + Gamma[1 + 4/a])/(-Gamma[1 + a^(-1)]^2 + Gamma[1 + 2/a])^2",
+      ),
+      (
+        "HazardFunction[WeibullDistribution[a,b],x]",
+        "Piecewise[{{(a*(x/b)^(-1 + a))/b, x > 0}}, 0]",
+      ),
+      (
+        "CentralMoment[WeibullDistribution[a,b],2]",
+        "-(b^2*Gamma[1 + a^(-1)]^2) + b^2*Gamma[1 + 2/a]",
+      ),
+      (
+        "Skewness[BetaDistribution[a,b]]",
+        "(2*(-a + b)*Sqrt[1 + a + b])/(Sqrt[a]*Sqrt[b]*(2 + a + b))",
+      ),
+      (
+        "HazardFunction[BetaDistribution[a,b],x]",
+        "Piecewise[{{((1 - x)^(-1 + b)*x^(-1 + a))/Beta[x, 1, a, b], 0 < x < 1}}, 0]",
+      ),
+      (
+        "CentralMoment[BetaDistribution[a,b],3]",
+        "(-2*a*(a*b - b^2))/((a + b)^3*(1 + a + b)*(2 + a + b))",
+      ),
+      (
+        "Kurtosis[LogNormalDistribution[m,s]]",
+        "-3 + 3*E^(2*s^2) + 2*E^(3*s^2) + E^(4*s^2)",
+      ),
+      (
+        "HazardFunction[LogNormalDistribution[m,s],x]",
+        "Piecewise[{{Sqrt[2/Pi]/(E^((m - Log[x])^2/(2*s^2))*s*x*Erfc[-((m - Log[x])/(Sqrt[2]*s))]), x > 0}}, 0]",
+      ),
+      (
+        "CentralMoment[LogNormalDistribution[m,s],4]",
+        "-3*E^(4*m + 2*s^2) + 6*E^(4*m + 3*s^2) - 4*E^(4*m + 5*s^2) + E^(4*m + 8*s^2)",
+      ),
+      (
+        "Skewness[ParetoDistribution[k,a]]",
+        "Piecewise[{{(2*Sqrt[(-2 + a)/a]*(1 + a))/(-3 + a), a > 3}}, Indeterminate]",
+      ),
+      (
+        "HazardFunction[ParetoDistribution[k,a],x]",
+        "Piecewise[{{a/x, x >= k}}, 0]",
+      ),
+      (
+        "CentralMoment[ParetoDistribution[k,a],2]",
+        "Piecewise[{{(a*k^2)/((1 - a)^2*(-2 + a)), 2 < a}}, Indeterminate]",
+      ),
+      (
+        "Kurtosis[InverseGammaDistribution[a,b]]",
+        "Piecewise[{{(3*(-2 + a)*(5 + a))/(12 - 7*a + a^2), a > 4}}, Indeterminate]",
+      ),
+      (
+        "HazardFunction[InverseGammaDistribution[a,b],x]",
+        "Piecewise[{{(b/x)^a/(E^(b/x)*x*Gamma[a, 0, b/x]), x > 0}}, 0]",
+      ),
+      (
+        "CentralMoment[InverseGammaDistribution[a,b],3]",
+        "Piecewise[{{((-2 + (3*(1 - a))/(2 - a) - (1 - a)^2/((2 - a)*(3 - a)))*b^3)/(1 - a)^3, 3 < a}}, Indeterminate]",
+      ),
+      (
+        "Skewness[BernoulliDistribution[p]]",
+        "(1 - 2*p)/Sqrt[(1 - p)*p]",
+      ),
+      (
+        "HazardFunction[BernoulliDistribution[p],x]",
+        "Piecewise[{{1 - p, x == 0}, {1, x == 1}}, 0]",
+      ),
+      (
+        "CentralMoment[BernoulliDistribution[p],4]",
+        "(1 - p)*p*((1 - p)^3 + p^3)",
+      ),
+      (
+        "Kurtosis[DiscreteUniformDistribution[{a,b}]]",
+        "(3*(3 - 4/(-1 + (1 - a + b)^2)))/5",
+      ),
+      (
+        "HazardFunction[DiscreteUniformDistribution[{a,b}],x]",
+        "Piecewise[{{(1 + b - x)^(-1), a <= x <= b}}, 0]",
+      ),
+      (
+        "CentralMoment[DiscreteUniformDistribution[{a,b}],2]",
+        "((-a + b)*(2 - a + b))/12",
+      ),
+      (
+        "Skewness[TriangularDistribution[{a,b},c]]",
+        "(Sqrt[2]*(2*a^3 - 3*a^2*b - 3*a*b^2 + 2*b^3 - 3*a^2*c + 12*a*b*c - 3*b^2*c - 3*a*c^2 - 3*b*c^2 + 2*c^3))/(5*(a^2 - a*b + b^2 - a*c - b*c + c^2)^(3/2))",
+      ),
+      (
+        "HazardFunction[TriangularDistribution[{a,b},c],x]",
+        "Piecewise[{{(2*(-a + x))/((-a + b)*(-a + c) - (-a + x)^2), a <= x <= c}, {2/(b - x), c < x < b}}, 0]",
+      ),
+      (
+        "CentralMoment[TriangularDistribution[{a,b},c],3]",
+        "((-a - b + 2*c)^3/27 + ((2*a - b - c)^2*((2*a - b - c)^3/27 - (-a - b + 2*c)^3/27))/(9*(-a + b)*(-a + c)) + ((-a + 2*b - c)^2*((-a + 2*b - c)^3/27 - (-a - b + 2*c)^3/27))/(9*(-a + b)*(b - c)))/10",
+      ),
+      (r#"Kurtosis[JohnsonDistribution["SN",g,d,m,s]]"#, "3"),
+      (
+        r#"HazardFunction[JohnsonDistribution["SN",g,d,m,s],x]"#,
+        "Piecewise[{{0, Erfc[(g + (d*(-m + x))/s)/Sqrt[2]] == 0}}, (d*Sqrt[2/Pi])/(E^((g + (d*(-m + x))/s)^2/2)*s*Erfc[(g + (d*(-m + x))/s)/Sqrt[2]])]",
+      ),
+      (
+        r#"CentralMoment[JohnsonDistribution["SN",g,d,m,s],4]"#,
+        "(3*s^4)/d^4",
+      ),
+      (
+        "Skewness[NakagamiDistribution[m,w]]",
+        "(Pochhammer[m, 1/2]*(1/2 - 2*(m - Pochhammer[m, 1/2]^2)))/(m - Pochhammer[m, 1/2]^2)^(3/2)",
+      ),
+      (
+        "HazardFunction[NakagamiDistribution[m,w],x]",
+        "Piecewise[{{(2*((m*x^2)/w)^m)/(E^((m*x^2)/w)*x*Gamma[m, (m*x^2)/w]), x > 0}}, 0]",
+      ),
+      (
+        "CentralMoment[NakagamiDistribution[m,w],2]",
+        "(w*(-2*Pochhammer[m, 1/2]^2 + m*(1 + Pochhammer[m, 1/2]^2/m)))/m",
+      ),
+      ("Kurtosis[ArcSinDistribution[{a,b}]]", "3/2"),
+      (
+        "HazardFunction[ArcSinDistribution[{a,b}],x]",
+        "Piecewise[{{1/(2*Sqrt[(b - x)*(-a + x)]*ArcCos[Sqrt[(-a + x)/(-a + b)]]), a < x < b}}, 0]",
+      ),
+      ("CentralMoment[ArcSinDistribution[{a,b}],3]", "0"),
+      (
+        "Skewness[MoyalDistribution[m,s]]",
+        "(28*Sqrt[2]*Zeta[3])/Pi^3",
+      ),
+      (
+        "HazardFunction[MoyalDistribution[m,s],x]",
+        "E^(-1/2*1/E^((-m + x)/s) - (-m + x)/(2*s))/(Sqrt[2*Pi]*s*Erf[1/(Sqrt[2]*E^((-m + x)/(2*s)))])",
+      ),
+      ("CentralMoment[MoyalDistribution[m,s],4]", "(7*Pi^4*s^4)/4"),
+      (
+        "Kurtosis[KumaraswamyDistribution[a,b]]",
+        "(-3*b^4*Beta[b, 1 + a^(-1)]^4 + 6*b^3*Beta[b, 1 + a^(-1)]^2*Beta[b, 1 + 2/a] - 4*b^2*Beta[b, 1 + a^(-1)]*Beta[b, 1 + 3/a] + b*Beta[b, 1 + 4/a])/(-(b^2*Beta[b, 1 + a^(-1)]^2) + b*Beta[b, 1 + 2/a])^2",
+      ),
+      (
+        "HazardFunction[KumaraswamyDistribution[a,b],x]",
+        "Piecewise[{{(a*b*x^(-1 + a))/(1 - x^a), 0 < x < 1}}, 0]",
+      ),
+      (
+        "CentralMoment[KumaraswamyDistribution[a,b],2]",
+        "-(b^2*Beta[b, 1 + a^(-1)]^2) + b*Beta[b, 1 + 2/a]",
+      ),
+      (
+        "Skewness[LogLogisticDistribution[g,s]]",
+        "Piecewise[{{(2*Pi^2*Csc[Pi/g]^3 - 6*g*Pi*Csc[Pi/g]*Csc[(2*Pi)/g] + 3*g^2*Csc[(3*Pi)/g])/(Sqrt[Pi]*(-(Pi*Csc[Pi/g]^2) + 2*g*Csc[(2*Pi)/g])^(3/2)), g > 3}}, Indeterminate]",
+      ),
+      (
+        "HazardFunction[LogLogisticDistribution[g,s],x]",
+        "Piecewise[{{g/(x*(1 + (x/s)^(-g))), x > 0}}, 0]",
+      ),
+      (
+        "CentralMoment[LogLogisticDistribution[g,s],3]",
+        "Piecewise[{{(2*Pi^3*s^3*Csc[Pi/g]^3)/g^3 - (3*Pi*s^3*Csc[Pi/g])/(g*Sinc[(2*Pi)/g]) + s^3/Sinc[(3*Pi)/g], g > 3}}, Indeterminate]",
+      ),
+      ("Kurtosis[BatesDistribution[n]]", "(3*(-2 + 5*n))/(5*n)"),
+      (
+        "HazardFunction[BatesDistribution[n],x]",
+        "HazardFunction[BatesDistribution[n], x]",
+      ),
+      (
+        "CentralMoment[BatesDistribution[n],4]",
+        "(-2 + 5*n)/(240*n^3)",
+      ),
+      (
+        "Skewness[SkewNormalDistribution[m,s,a]]",
+        "(Sqrt[2]*a^3*(4 - Pi))/(a^2*(-2 + Pi) + Pi)^(3/2)",
+      ),
+      (
+        "HazardFunction[SkewNormalDistribution[m,s,a],x]",
+        "(Sqrt[2/Pi]*Erfc[-((a*(-m + x))/(Sqrt[2]*s))])/(E^((-m + x)^2/(2*s^2))*(s*Erfc[(-m + x)/(Sqrt[2]*s)] + 4*s*OwenT[(-m + x)/s, a]))",
+      ),
+      (
+        "CentralMoment[SkewNormalDistribution[m,s,a],2]",
+        "((-2*a^2 + Pi + a^2*Pi)*s^2)/((1 + a^2)*Pi)",
+      ),
+      ("Kurtosis[WignerSemicircleDistribution[r]]", "2"),
+      (
+        "HazardFunction[WignerSemicircleDistribution[r],x]",
+        "Piecewise[{{(4*Sqrt[1 - x^2/r^2])/(Pi*r - 2*x*Sqrt[1 - x^2/r^2] - 2*r*ArcSin[x/r]), -r < x < r}}, 0]",
+      ),
+      ("CentralMoment[WignerSemicircleDistribution[r],3]", "0"),
+      (
+        "Skewness[FRatioDistribution[n,m]]",
+        "Piecewise[{{(2*Sqrt[2]*Sqrt[-4 + m]*(-2 + m + 2*n))/((-6 + m)*Sqrt[n]*Sqrt[-2 + m + n]), m > 6}}, Indeterminate]",
+      ),
+      (
+        "HazardFunction[FRatioDistribution[n,m],x]",
+        "Piecewise[{{0, x <= 0}}, (m^(m/2)*n^(n/2)*x^(-1 + n/2)*(m + n*x)^((-m - n)/2))/(Beta[n/2, m/2]*BetaRegularized[m/(m + n*x), m/2, n/2])]",
+      ),
+      (
+        "CentralMoment[FRatioDistribution[n,m],4]",
+        "Piecewise[{{(12*m^4*(-32 + 48*m - 24*m^2 + 4*m^3 + 56*n - 52*m*n + 10*m^2*n + m^3*n - 40*n^2 + 16*m*n^2 + 2*m^2*n^2 + 10*n^3 + m*n^3))/((2 - m)^4*(-8 + m)*(-6 + m)*(-4 + m)*n^3), 8 < m}}, Indeterminate]",
+      ),
+      ("Kurtosis[LevyDistribution[m,s]]", "Indeterminate"),
+      (
+        "HazardFunction[LevyDistribution[m,s],x]",
+        "Piecewise[{{(s/(-m + x))^(3/2)/(E^(s/(2*(-m + x)))*Sqrt[2*Pi]*s*Erf[Sqrt[s/(-m + x)]/Sqrt[2]]), -m + x > 0}}, 0]",
+      ),
+      ("CentralMoment[LevyDistribution[m,s],2]", "Infinity"),
+      (
+        "MonomialList[EulerGamma^2-EulerGamma]",
+        "{-EulerGamma + EulerGamma^2}",
+      ),
+      ("MonomialList[Pi]", "{Pi}"),
+      ("CoefficientRules[Pi^2+Pi]", "{{} -> Pi + Pi^2}"),
+      (
+        "CoefficientRules[x Sin[1]+x Cos[1]]",
+        "{{1} -> Cos[1] + Sin[1]}",
+      ),
+      ("PolynomialGCD[Sin[1]^2-1,Sin[1]-1]", "-1 + Sin[1]"),
+      (
+        "PolynomialLCM[(Sin[1]^2+Cos[1]^2)/2,2]",
+        "2*(Cos[1]^2 + Sin[1]^2)",
+      ),
+      ("DistributionParameterQ[BetaDistribution[2,3]]", "True"),
+      (
+        "DistributionParameterAssumptions[BetaDistribution[a,b]]",
+        "a > 0 && b > 0",
+      ),
+      (
+        "DistributionParameterAssumptions[TriangularDistribution[{a,b},c]]",
+        "Element[a, Reals] && Element[b, Reals] && b >= c && a <= c && b > a",
+      ),
+      (
+        "DistributionParameterAssumptions[BinomialDistribution[n,p]]",
+        "Element[n, Integers] && n >= 0 && 0 <= p <= 1",
+      ),
+      ("Clear[f];f[x_]:=x^1;Derivative[-1][f]", "#1^2/2 & "),
+      (
+        "Probability[x>1,Distributed[x,GammaDistribution[-1,2]]]",
+        "Probability[x > 1, Distributed[x, GammaDistribution[-1, 2]]]",
+      ),
+      (
+        "Expectation[x,Distributed[x,GammaDistribution[-1,2]]]",
+        "Expectation[x, Distributed[x, GammaDistribution[-1, 2]]]",
+      ),
+      ("MonomialList[x a+x b+y,{x,y}]", "{(a + b)*x, y}"),
+      ("MonomialList[a+b+x,{x}]", "{x, a + b}"),
+      ("MonomialList[2 a x+4 b x+x^2,{x}]", "{x^2, (2*a + 4*b)*x}"),
+      (
+        "MonomialList[(a+b x)^2+x y,{x,y}]",
+        "{b^2*x^2, x*y, 2*a*b*x, a^2}",
+      ),
+      (
+        r#"MonomialList[(x+y)^3,{x,y},"DegreeReverseLexicographic"]"#,
+        "{x^3, 3*x^2*y, 3*x*y^2, y^3}",
+      ),
+      ("MonomialList[a x-b x+3,x]", "{(a - b)*x, 3}"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+    reports(
+      "PDF[UniformDistribution[{1,1}],x]",
+      "PDF[UniformDistribution[{1, 1}], x]",
+      &[
+        "UniformDistribution::lss: Parameter 1 at position {1, 1} in UniformDistribution[{1, 1}] is expected to be less than 1.",
+      ],
+    );
+    reports(
+      "PDF[NormalDistribution[I,1],x]",
+      "PDF[NormalDistribution[I, 1], x]",
+      &[
+        "NormalDistribution::realprm: Parameter I at position 1 in NormalDistribution[I, 1] is expected to be real.",
+      ],
+    );
+    reports(
+      "Mean[GammaDistribution[-1,2]]",
+      "Mean[GammaDistribution[-1, 2]]",
+      &[
+        "GammaDistribution::posprm: Parameter -1 at position 1 in GammaDistribution[-1, 2] is expected to be positive.",
+      ],
+    );
+    reports(
+      "Variance[BinomialDistribution[3,2]]",
+      "Variance[BinomialDistribution[3, 2]]",
+      &[
+        "BinomialDistribution::probprm: Parameter 2 at position 2 in BinomialDistribution[3, 2] is expected to be between 0 and 1 inclusive.",
+      ],
+    );
+    reports(
+      "PDF[WeibullDistribution[0,1],x]",
+      "PDF[WeibullDistribution[0, 1], x]",
+      &[
+        "WeibullDistribution::posprm: Parameter 0 at position 1 in WeibullDistribution[0, 1] is expected to be positive.",
+      ],
+    );
+    reports(
+      "Median[ExponentialDistribution[-1]]",
+      "Median[ExponentialDistribution[-1]]",
+      &[
+        "ExponentialDistribution::posprm: Parameter -1 at position 1 in ExponentialDistribution[-1] is expected to be positive.",
+      ],
+    );
+    reports(
+      "PDF[TriangularDistribution[{0,1},3],x]",
+      "PDF[TriangularDistribution[{0, 1}, 3], x]",
+      &[
+        "TriangularDistribution::grteq: Parameter 1 at position {1, 2} in TriangularDistribution[{0, 1}, 3] is expected to be greater than or equal to 3.",
+      ],
+    );
+    reports(
+      "PDF[HypergeometricDistribution[5,3,2],x]",
+      "PDF[HypergeometricDistribution[5, 3, 2], x]",
+      &[
+        "HypergeometricDistribution::grteq: Parameter 2 at position 3 in HypergeometricDistribution[5, 3, 2] is expected to be greater than or equal to 5.",
+      ],
+    );
+    reports(
+      "Mean[ParetoDistribution[1,-2]]",
+      "Mean[ParetoDistribution[1, -2]]",
+      &[
+        "ParetoDistribution::posprm: Parameter -2 at position 2 in ParetoDistribution[1, -2] is expected to be positive.",
+      ],
+    );
+    reports(
+      "PDF[DiscreteUniformDistribution[{3,1}],x]",
+      "PDF[DiscreteUniformDistribution[{3, 1}], x]",
+      &[
+        "DiscreteUniformDistribution::grteq: Parameter 1 at position {1, 2} in DiscreteUniformDistribution[{3, 1}] is expected to be greater than or equal to 3.",
+      ],
+    );
+    reports(
+      "DistributionParameterQ[BetaDistribution[2,-3]]",
+      "False",
+      &[
+        "BetaDistribution::posprm: Parameter -3 at position 2 in BetaDistribution[2, -3] is expected to be positive.",
+      ],
+    );
+  }
+
+  // Test snippets with one part changed.
+  #[test]
+  fn mutated_snippets() {
+    for (input, expected) in [
+      (
+        "BlockMap[f, Range[6], 2]",
+        "{f[{1, 2}], f[{3, 4}], f[{5, 6}]}",
+      ),
+      (
+        "BlockMap[f, Range[7], 3, 1]",
+        "{f[{1, 2, 3}], f[{2, 3, 4}], f[{3, 4, 5}], f[{4, 5, 6}], f[{5, 6, 7}]}",
+      ),
+      (
+        "BlockMap[f, Partition[Range[16], 4], {2, 2}]",
+        "{{f[{{1, 2}, {5, 6}}], f[{{3, 4}, {7, 8}}]}, {f[{{9, 10}, {13, 14}}], f[{{11, 12}, {15, 16}}]}}",
+      ),
+      ("BlockMap[f, g[1, 2, 3, 4], 2]", "{f[g[1, 2]], f[g[3, 4]]}"),
+      ("Cot[2]*Infinity", "-Infinity"),
+      ("Cot[-2] Infinity", "Infinity"),
+      ("Pi Cos[2] Infinity", "-Infinity"),
+      ("E^I*Infinity", "DirectedInfinity[E^I]"),
+      (
+        "(1+Sqrt[2] I) Infinity",
+        "DirectedInfinity[(1 + I*Sqrt[2])/Sqrt[3]]",
+      ),
+      ("Sin[4] ComplexInfinity", "ComplexInfinity"),
+      ("HypergeometricPFQ[{1, 3, 8}, {3}, 1]", "ComplexInfinity"),
+      (
+        "HypergeometricPFQ[{1, 3, 8}, {}, x]",
+        "HypergeometricPFQ[{1, 3, 8}, {}, x]",
+      ),
+      ("HypergeometricPFQ[{1, -3, 8}, {}, 2]", "-32879"),
+      ("HypergeometricPFQ[{1.5, 3, 8}, {}, 2]", "ComplexInfinity"),
+      (
+        "Probability[x>1, Distributed[x, NormalDistribution[0,-1]]]",
+        "Probability[x > 1, Distributed[x, NormalDistribution[0, -1]]]",
+      ),
+      (
+        "DistributionParameterAssumptions[StableDistribution[t,a,b,m,s]]",
+        "DistributionParameterAssumptions[StableDistribution[t, a, b, m, s]]",
+      ),
+      (r#"Skewness[JohnsonDistribution["SN",1,2,3,4]]"#, "0"),
+      ("Kurtosis[StudentTDistribution[7]]", "5"),
+      ("Kurtosis[StudentTDistribution[3]]", "Indeterminate"),
+      (
+        "Skewness[MoyalDistribution[1.,2]]",
+        "(28*Sqrt[2]*Zeta[3])/Pi^3",
+      ),
+      (
+        "CentralMoment[GumbelDistribution[1.,2],3]",
+        "8*PolyGamma[2, 1]",
+      ),
+      (
+        "HazardFunction[GammaDistribution[2,3],x]",
+        "Piecewise[{{x/(9*E^(x/3)*Gamma[2, x/3]), x > 0}}, 0]",
+      ),
+      ("HazardFunction[BetaDistribution[2,3],1/2]", "24/5"),
+      (
+        "HazardFunction[PoissonDistribution[2],3]",
+        "4/(3*E^2*GammaRegularized[3, 0, 2])",
+      ),
+      ("HazardFunction[LaplaceDistribution[0,1],2.]", "1"),
+      ("HazardFunction[UniformDistribution[{0,1}],1/4]", "4/3"),
+      (
+        "HazardFunction[UniformDistribution[],x]",
+        "Piecewise[{{(1 - x)^(-1), Inequality[0, LessEqual, x, Less, 1]}, {Infinity, x == 1}}, 0]",
+      ),
+      (
+        "HazardFunction[NormalDistribution[],2]",
+        "Sqrt[2/Pi]/(E^2*Erfc[Sqrt[2]])",
+      ),
+      ("Groupings[{a,b,c},1]", "{}"),
+      ("Groupings[3,1]", "{}"),
+      ("Groupings[{a},1]", "{a, {a}}"),
+      ("Groupings[{a,b,c},f->1]", "{}"),
+      ("Groupings[{a},f->1]", "{a, f[a]}"),
+      (
+        "Groupings[{a,b},{f->1,g->2}]",
+        "{g[a, b], f[g[a, b]], g[a, f[b]], f[g[a, f[b]]], g[f[a], b], f[g[f[a], b]], g[f[a], f[b]], f[g[f[a], f[b]]]}",
+      ),
+      ("Groupings[{},2]", "{}"),
+      ("Groupings[1,2]", "{1}"),
+      ("Variables[Sin[2]]", "{}"),
+      ("Variables[Sin[x]]", "{Sin[x]}"),
+      ("Variables[f[2]+Sqrt[2] y]", "{y, f[2]}"),
+      ("Variables[Pi+Degree+EulerGamma+GoldenRatio x]", "{x}"),
+      ("Variables[Log[3] y+Gamma[1/3]]", "{y}"),
+      ("Variables[1.5+BesselJ[0,1]]", "{}"),
+      ("LaguerreL[2/3,0]", "1"),
+      ("LaguerreL[n,0]", "LaguerreL[n, 0]"),
+      ("LaguerreL[n,a,0]", "LaguerreL[n, a, 0]"),
+      ("LaguerreL[-2,0]", "1"),
+      ("LaguerreL[2/3,0.]", "1."),
+      ("ErlangC[1,1/Sqrt[2]]", "1/Sqrt[2]"),
+      ("ErlangC[2,Sqrt[2]]", "2 - Sqrt[2]"),
+      ("ErlangC[1,Pi]", "1"),
+      (
+        "ErlangC[2,a]",
+        "Piecewise[{{0, a == 0}, {(1 + ((2 - a)*E^a*Gamma[2, a])/a^2)^(-1), Element[a, Reals] && 0 < a < 2}, {1, Element[a, Reals] && 2 <= a}}, Indeterminate]",
+      ),
+      ("ErlangC[3,1/Sqrt[2]]", "(8 + 13*Sqrt[2])^(-1)"),
+      ("ErlangB[2,Sqrt[2]]", "(2 + Sqrt[2])^(-1)"),
+      ("InverseHaversine[-1]", "InverseHaversine[-1]"),
+      ("InverseHaversine[-2]", "InverseHaversine[-2]"),
+      ("InverseHaversine[2]", "InverseHaversine[2]"),
+      ("InverseHaversine[3/4]", "(2*Pi)/3"),
+      ("InverseHaversine[-1.]", "0. + 1.762747174039086*I"),
+      ("InverseHaversine[1/3]", "InverseHaversine[1/3]"),
+      (r#"LetterNumber["1"]"#, "0"),
+      (r#"LetterNumber["a","Greek"]"#, "0"),
+      ("DiscreteLimit[n/(2 n+2.5),n->Infinity]", "0.5"),
+      ("DiscreteLimit[(3n+1.)/(n),n->Infinity]", "3."),
+      ("Limit[(3x+1.)/x,x->Infinity]", "3."),
+      ("Limit[x/(2 x+2.5),x->Infinity]", "0.5"),
+      ("Limit[x-x*Log[x],x->0.]", "0."),
+      ("FindInstance[x>4&&x<5,x,Integers]", "{}"),
+      ("FindInstance[x>4&&x<5,x,Reals]", "{{x -> 9/2}}"),
+      ("FindInstance[2x==3,x,Integers]", "{}"),
+      ("FindInstance[x^2==2,x,Integers]", "{}"),
+      ("FindInstance[1<x<2&&y>0,{x,y},Integers]", "{}"),
+      ("FindInstance[x^2<0,x,Integers]", "{}"),
+      ("FindInstance[x>4&&x<5,x,Integers,3]", "{}"),
+      ("Around[0.1]", "0.1"),
+      ("Around[3]", "3"),
+      ("Around[2/3]", "2/3"),
+      ("Around[x]", "Around[x]"),
+      (r#"Around["a"]"#, "Around[a]"),
+      ("Around[Pi]", "Pi"),
+      ("Around[{1,2}]", "Around[1.5, 0.7071067811865475]"),
+      ("Around[1+I]", "1 + I"),
+      ("Re[Around[-5,{1,2}]]", "Around[-5., {1., 2.}]"),
+      ("Im[Around[5,1]]", "0"),
+      ("Conjugate[Around[5,1]]", "Around[5., 1.]"),
+      ("Pochhammer[3,-12]", "ComplexInfinity"),
+      ("Pochhammer[3,-2]", "1/2"),
+      ("Pochhammer[1,-1]", "ComplexInfinity"),
+      ("Pochhammer[-3,-2]", "1/20"),
+      ("Pochhammer[3.,-12]", "ComplexInfinity"),
+      ("EdgeBetweennessCentrality[CycleGraph[2]]", "{1., 1.}"),
+      (
+        "EdgeBetweennessCentrality[Graph[{1<->2,1<->2}]]",
+        "{1., 1.}",
+      ),
+      (
+        "EdgeBetweennessCentrality[Graph[{1<->2,1<->2,2<->3}]]",
+        "{2., 2., 4.}",
+      ),
+      (
+        "EdgeBetweennessCentrality[Graph[{1->2,1->2,2->3}]]",
+        "{1., 1., 2.}",
+      ),
+      ("EdgeCount[CycleGraph[2]]", "2"),
+      ("FindDivisions[{0,Pi},5]", "{0, 1, 2, 3, 4}"),
+      ("FindDivisions[{Sqrt[2],E},5]", "{1, 3/2, 2, 5/2, 3}"),
+      ("FindDivisions[{1,2 Pi},4]", "{0, 2, 4, 6, 8}"),
+      (
+        "MatrixMinimalPolynomial[{{1,0},{0,2}},{a,b}]",
+        "MatrixMinimalPolynomial[{{1, 0}, {0, 2}}, {a, b}]",
+      ),
+      ("MatrixMinimalPolynomial[{{1,0},{0,2}},2]", "0"),
+      (
+        "MatrixMinimalPolynomial[{{1,0},{0,2}},f[x]]",
+        "2 - 3*f[x] + f[x]^2",
+      ),
+      ("PowerExpand[(x^2)^(1/2),x]", "x"),
+      ("PowerExpand[(x^2 y^2)^(1/2),x]", "x*Sqrt[y^2]"),
+      ("PowerExpand[(x^2 y^2)^(1/2),{x,y}]", "x*y"),
+      ("PowerExpand[Log[a b^2],{a}]", "Log[a] + Log[b^2]"),
+      ("PowerExpand[Log[a b^2],b]", "Log[a] + 2*Log[b]"),
+      ("PowerExpand[Sqrt[x y],y]", "Sqrt[x]*Sqrt[y]"),
+      ("PowerExpand[Log[a^b],a]", "b*Log[a]"),
+      ("PowerExpand[Log[a^b],b]", "Log[a^b]"),
+      ("PowerExpand[Log[a^b],c]", "Log[a^b]"),
+      ("PowerExpand[Sqrt[x^2],Assumptions->x<0]", "-x"),
+      (
+        "PowerExpand[Sqrt[x^2],Assumptions->True]",
+        "E^(I*Pi*Floor[1/2 - Arg[x]/Pi])*x",
+      ),
+      (
+        "PowerExpand[Log[x y],Assumptions->True]",
+        "(2*I)*Pi*Floor[1/2 - Arg[x]/(2*Pi) - Arg[y]/(2*Pi)] + Log[x] + Log[y]",
+      ),
+      ("PowerExpand[ArcTan[Tan[x]]]", "x"),
+      (
+        "PowerExpand[Sqrt[x y],Assumptions->True]",
+        "E^(I*Pi*Floor[1/2 - Arg[x]/(2*Pi) - Arg[y]/(2*Pi)])*Sqrt[x]*Sqrt[y]",
+      ),
+      (
+        "PowerExpand[(x y)^a,Assumptions->True]",
+        "E^((2*I)*a*Pi*Floor[1/2 - Arg[x]/(2*Pi) - Arg[y]/(2*Pi)])*x^a*y^a",
+      ),
+      (
+        "PowerExpand[(x^a)^b,Assumptions->True]",
+        "E^((2*I)*b*Pi*Floor[1/2 - Im[a*Log[x]]/(2*Pi)])*x^(a*b)",
+      ),
+      (
+        "PowerExpand[Log[x^a],Assumptions->True]",
+        "(2*I)*Pi*Floor[1/2 - Im[a*Log[x]]/(2*Pi)] + a*Log[x]",
+      ),
+      (
+        "PowerExpand[Log[x^2],Assumptions->True]",
+        "(2*I)*Pi*Floor[1/2 - Arg[x]/Pi] + 2*Log[x]",
+      ),
+      (
+        "PowerExpand[Log[x^2],Assumptions->x<0]",
+        "(-2*I)*Pi + 2*Log[x]",
+      ),
+      ("PowerExpand[Sqrt[x y],Assumptions->x>0]", "Sqrt[x]*Sqrt[y]"),
+      ("PowerExpand[(x^3)^(1/3),Assumptions->x>0]", "x"),
+      (
+        "PowerExpand[Sqrt[x^2 y],Assumptions->x>0&&y>0]",
+        "x*Sqrt[y]",
+      ),
+      ("PowerExpand[ArcSin[Sin[x]]]", "x"),
+      ("PowerExpand[ArcCos[Cos[x]]]", "x"),
+      ("PowerExpand[ArcSinh[Sinh[x]]]", "x"),
+      ("PowerExpand[ArcTanh[Tanh[x]]]", "x"),
+      ("PowerExpand[Log[E^x]]", "x"),
+      ("PowerExpand[Log[E^(x y)]]", "x*y"),
+      ("PowerExpand[ProductLog[x E^x]]", "x"),
+      ("PowerExpand[Log[x/y]]", "Log[x] - Log[y]"),
+      ("PowerExpand[Log[1/x]]", "-Log[x]"),
+      ("PowerExpand[{Sqrt[x^2],Log[x y]}]", "{x, Log[x] + Log[y]}"),
+      ("PowerExpand[Sqrt[x^2]==y]", "x == y"),
+      ("PowerExpand[Abs[x y]]", "Abs[x*y]"),
+      ("PowerExpand[Arg[x]]", "Arg[x]"),
+      (
+        "PowerExpand[Sqrt[x^2+2 x y+y^2]]",
+        "Sqrt[x^2 + 2*x*y + y^2]",
+      ),
+      ("PowerExpand[Sqrt[(x+y)^2],x]", "Sqrt[(x + y)^2]"),
+      ("PowerExpand[Sqrt[(x+y)^2]]", "x + y"),
+      ("PowerExpand[PolyLog[2,x]]", "PolyLog[2, x]"),
+      ("PowerExpand[ArcTan[Tan[x]],y]", "x"),
+      ("Groupings[{a,b,c},{f->1,g->2}]//Length", "64"),
+      ("Groupings[{a,b},{f->1}]", "{}"),
+      ("Groupings[2,{f->1,h->1}]", "{}"),
+      (
+        "Groupings[{a,b},{f->1,h->1,g->2}]",
+        "{g[a, b], f[g[a, b]], h[g[a, b]], g[a, f[b]], f[g[a, f[b]]], h[g[a, f[b]]], g[f[a], b], f[g[f[a], b]], h[g[f[a], b]], g[a, h[b]], f[g[a, h[b]]], h[g[a, h[b]]], g[h[a], b], f[g[h[a], b]], h[g[h[a], b]], g[f[a], f[b]], f[g[f[a], f[b]]], h[g[f[a], f[b]]], g[f[a], h[b]], f[g[f[a], h[b]]], h[g[f[a], h[b]]], g[h[a], f[b]], f[g[h[a], f[b]]], h[g[h[a], f[b]]], g[h[a], h[b]], f[g[h[a], h[b]]], h[g[h[a], h[b]]]}",
+      ),
+      ("Groupings[{a},{f->1,h->1}]", "{a, f[a], h[a]}"),
+      (
+        "Groupings[{a,b},{1,2}]",
+        "{{a, b}, {{a, b}}, {a, {b}}, {{a, {b}}}, {{a}, b}, {{{a}, b}}, {{a}, {b}}, {{{a}, {b}}}}",
+      ),
+      ("Groupings[{},1]", "{}"),
+      ("Groupings[{a},{f->1,g->2}]", "{a, f[a]}"),
+      ("Groupings[{a},2]", "{a}"),
+      ("Groupings[{a,b},f->1]", "{}"),
+      (
+        "ErlangC[5,a]",
+        "Piecewise[{{0, a == 0}, {(1 + ((5 - a)*E^a*Gamma[5, a])/a^5)^(-1), Element[a, Reals] && 0 < a < 5}, {1, Element[a, Reals] && 5 <= a}}, Indeterminate]",
+      ),
+      (
+        "ErlangC[1,a]",
+        "Piecewise[{{0, a == 0}, {(1 + (1 - a)/a)^(-1), Element[a, Reals] && 0 < a < 1}, {1, Element[a, Reals] && 1 <= a}}, Indeterminate]",
+      ),
+      ("ErlangC[2,Sqrt[7]]", "1"),
+      (
+        "ErlangB[c,a]",
+        "Piecewise[{{a^c/(E^a*Gamma[1 + c, a]), Element[c, Integers] && Element[a, Reals] && a > 0 && c > 0}}, Indeterminate]",
+      ),
+      (
+        "ErlangB[2,a]",
+        "Piecewise[{{a^2/(E^a*Gamma[3, a]), Element[a, Reals] && a > 0}}, Indeterminate]",
+      ),
+      ("Limit[(3x+1.)/x,x->1]", "4."),
+      ("Limit[2.5 x,x->Infinity]", "Infinity"),
+      ("Limit[1/(2.5 x),x->Infinity]", "0."),
+      ("Limit[Sin[1.5 x]/x,x->0]", "1.5"),
+      ("Limit[x^2+2,x->1.5]", "4.25"),
+      ("Limit[(x^2-1)/(x-1),x->1.]", "2."),
+      ("Limit[Exp[-1.5 x],x->Infinity]", "0"),
+      ("Limit[1.5,x->0]", "1.5"),
+      ("Limit[Sin[x]/x,x->0.]", "1."),
+      ("Limit[(1+1.5/x)^x,x->Infinity]", "4.4816890703380645"),
+      ("Limit[a x+1.5 x^2,x->0]", "0."),
+      ("DiscreteLimit[1.5^(-n),n->Infinity]", "0"),
+      (
+        "DiscreteLimit[(1+1/n)^n+1.5,n->Infinity]",
+        "4.218281828459045",
+      ),
+      ("FindInstance[x>4&&x<6,x,Integers]", "{{x -> 5}}"),
+      ("FindInstance[x>4&&x<5||x>7&&x<9,x,Integers]", "{{x -> 8}}"),
+      ("FindInstance[3 x+6 y==1,{x,y},Integers]", "{}"),
+      ("FindInstance[x>2.5&&x<2.7,x,Integers]", "{}"),
+      ("FindInstance[x>4&&x<5,x,Rationals]", "{{x -> 9/2}}"),
+      ("FindInstance[x+y>4&&x<1&&y<2,{x,y},Integers]", "{}"),
+      ("FindInstance[x>4&&x<5,x,Primes]", "{}"),
+      ("FindInstance[23<x<29,x,Primes]", "{}"),
+      ("FindInstance[23<x<30,x,Primes]", "{{x -> 29}}"),
+      ("Around[{1,2,3}]", "Around[2., 1.]"),
+      ("Around[{1.5,2,4,6}]", "Around[3.375, 2.056493779875511]"),
+      ("Around[{}]", "Around[{}]"),
+      ("Around[{5}]", "5"),
+      (
+        "Around[{a,b}]",
+        "Around[(a + b)/2, Sqrt[(a - b)*(Conjugate[a] - Conjugate[b])]/Sqrt[2]]",
+      ),
+      ("Around[Infinity]", "Around[Infinity]"),
+      ("Around[I]", "I"),
+      ("Around[Sqrt[2]+x]", "Around[Sqrt[2] + x]"),
+      ("Re[Around[2,1]+I]", "Around[2., 1.]"),
+      ("PowerExpand[Sqrt[(1+x) y],x]", "Sqrt[(1 + x)*y]"),
+      ("PowerExpand[Sqrt[f[x] y],x]", "Sqrt[y*f[x]]"),
+      ("PowerExpand[Sqrt[x^a y],a]", "Sqrt[x^a*y]"),
+      ("PowerExpand[Log[f[x]^2],x]", "Log[f[x]^2]"),
+      ("PowerExpand[Log[f[x]^2],f[x]]", "2*Log[f[x]]"),
+      ("PowerExpand[Sqrt[x^2 z^2 y^2],{x,z}]", "x*Sqrt[y^2]*z"),
+      ("FindDivisions[{0,10},5,2]", "{0, 2, 4, 6, 8, 10}"),
+      ("FindDivisions[{0,3.14159},5,3]", "{0, 1, 2, 3, 4}"),
+      ("FindInstance[x>0&&x^2<2,x,Rationals]", "{{x -> 1}}"),
+      ("FindInstance[x^2==2,x,Rationals]", "{}"),
+      ("FindInstance[x^2==4/9,x,Rationals]", "{{x -> 2/3}}"),
+      ("Limit[1.5 E^(-x)+1/x,x->Infinity]", "0."),
+      ("Limit[2.5/x^2,x->Infinity]", "0."),
+      ("Limit[(1.5 x+1)/x^2,x->Infinity]", "0."),
+      ("Limit[Exp[-x]/2.5,x->Infinity]", "0."),
+      ("Limit[1.5 Log[x]/x,x->Infinity]", "0."),
+      ("Limit[Sin[2.5 x]/x,x->Infinity]", "0."),
+      ("Limit[2.5 x,x->0]", "0."),
+      ("Limit[x Log[2.5 x],x->0]", "0"),
+      ("Derivative[-1][Sin]", "-Cos[#1] & "),
+      ("Derivative[-1][#^2&]", "#1^3/3 & "),
+      ("Derivative[-2][#^2&]", "#1^4/12 & "),
+      ("Derivative[-1][f]", "Derivative[-1][f]"),
+      ("Derivative[-1][Tan][x]", "-Log[Cos[x]]"),
+      ("Derivative[-1][1/#&]", "Log[#1] & "),
+      ("Clear[f];f[x_]:=x^2;Derivative[-1][f]", "#1^3/3 & "),
+      ("Clear[f];f[x_]:=x^2;Derivative[-2][f][y]", "y^4/12"),
+      (
+        "Clear[f];f[x_]:=Sin[x] x;Derivative[-1][f][2]",
+        "-2*Cos[2] + Sin[2]",
+      ),
+      ("Derivative[-1][3]", "0 & "),
+      ("Derivative[1/2][Sin]", "Derivative[1/2][Sin]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+    reports(
+      "BlockMap[{{1}}, {2, 2}, 1, -1]",
+      "BlockMap[{{1}}, {2, 2}, 1, -1]",
+      &[
+        "BlockMap::ilsmp: The specified argument -1 should be a single or a list of positive machine-sized integers.",
+      ],
+    );
+    reports(
+      "PDF[StableDistribution[1,3,0,0,1],x]",
+      "PDF[StableDistribution[1, 3, 0, 0, 1], x]",
+      &[
+        "StableDistribution::lsseq: Parameter 3 at position 2 in StableDistribution[1, 3, 0, 0, 1] is expected to be less than or equal to 2.",
+      ],
+    );
+    reports(
+      "PDF[MultivariateHypergeometricDistribution[3,{1,1}],{1,1}]",
+      "PDF[MultivariateHypergeometricDistribution[3, {1, 1}], {1, 1}]",
+      &[
+        "MultivariateHypergeometricDistribution::bprm: The parameters of distribution MultivariateHypergeometricDistribution[3, {1, 1}] are not valid. Use DistributionParameterAssumptions to obtain the parameter assumptions.",
+      ],
+    );
+    reports(
+      "Mean[ChiDistribution[-2]]",
+      "Mean[ChiDistribution[-2]]",
+      &[
+        "ChiDistribution::posprm: Parameter -2 at position 1 in ChiDistribution[-2] is expected to be positive.",
+      ],
+    );
+    reports(
+      "DistributionParameterQ[NormalDistribution[0,-1]]",
+      "False",
+      &[
+        "NormalDistribution::posprm: Parameter -1 at position 2 in NormalDistribution[0, -1] is expected to be positive.",
+      ],
+    );
+    reports(
+      "Rescale[3,4]",
+      "Rescale[3, 4]",
+      &[
+        "Rescale::rtwo: The argument 4 at position 2 is expected to be a list of a lower bound and an upper bound.",
+      ],
+    );
+    reports(
+      "Rescale[{3,5},3]",
+      "Rescale[{3, 5}, 3]",
+      &[
+        "Rescale::rtwo: The argument 3 at position 2 is expected to be a list of a lower bound and an upper bound.",
+      ],
+    );
+    reports(
+      "Rescale[{3,5},{1,2,3}]",
+      "Rescale[{3, 5}, {1, 2, 3}]",
+      &[
+        "Rescale::rtwo: The argument {1, 2, 3} at position 2 is expected to be a list of a lower bound and an upper bound.",
+      ],
+    );
+    reports(
+      "Rescale[x,y]",
+      "Rescale[x, y]",
+      &[
+        "Rescale::rtwo: The argument y at position 2 is expected to be a list of a lower bound and an upper bound.",
+      ],
+    );
+    reports(
+      "Rescale[2,{0,1},5]",
+      "Rescale[2, {0, 1}, 5]",
+      &[
+        "Rescale::rtwo: The argument 5 at position 3 is expected to be a list of a lower bound and an upper bound.",
+      ],
+    );
+    reports(
+      "Rescale[2,{0,1},{1,2,3}]",
+      "Rescale[2, {0, 1}, {1, 2, 3}]",
+      &[
+        "Rescale::rtwo: The argument {1, 2, 3} at position 3 is expected to be a list of a lower bound and an upper bound.",
+      ],
+    );
+    reports(
+      "Rescale[2,{0},{1,2}]",
+      "Rescale[2, {0}, {1, 2}]",
+      &[
+        "Rescale::rtwo: The argument {0} at position 2 is expected to be a list of a lower bound and an upper bound.",
+      ],
+    );
+    reports(
+      "Variables[PascalBinomial[5]]",
+      "{}",
+      &[
+        "PascalBinomial::argr: PascalBinomial called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      r#"LetterNumber["1","1"]"#,
+      "Missing[NotAvailable]",
+      &[
+        "Alphabet::noalpha: The alphabet 1 is not known or not available.",
+        "LetterNumber::nalph: The alphabet 1 is not known or not available.",
+      ],
+    );
+    reports(
+      r#"LetterNumber["ab","Foo"]"#,
+      "Missing[NotAvailable]",
+      &[
+        "Alphabet::noalpha: The alphabet Foo is not known or not available.",
+        "LetterNumber::nalph: The alphabet Foo is not known or not available.",
+      ],
+    );
+    reports(
+      r#"LetterNumber[{"a","b"},"Foo"]"#,
+      "{Missing[NotAvailable], Missing[NotAvailable]}",
+      &[
+        "Alphabet::noalpha: The alphabet Foo is not known or not available.",
+        "LetterNumber::nalph: The alphabet Foo is not known or not available.",
+        "Alphabet::noalpha: The alphabet Foo is not known or not available.",
+        "LetterNumber::nalph: The alphabet Foo is not known or not available.",
+      ],
+    );
+    reports(
+      r#"Alphabet["Foo"]"#,
+      "Alphabet[Foo]",
+      &["Alphabet::noalpha: The alphabet Foo is not known or not available."],
+    );
+    reports(
+      "Alphabet[3]",
+      "Alphabet[3]",
+      &["Alphabet::noalpha: The alphabet 3 is not known or not available."],
+    );
+    reports(
+      r#"FromLetterNumber[3,"Foo"]"#,
+      "Missing[NotAvailable]",
+      &[
+        "Alphabet::noalpha: The alphabet Foo is not known or not available.",
+        "FromLetterNumber::nalph: The alphabet Foo is not known or not available.",
+      ],
+    );
+    reports(
+      "PowerExpand[x,y,z]",
+      "PowerExpand[x, y, z]",
+      &[
+        "PowerExpand::nonopt: Options expected (instead of z) beyond position 2 in PowerExpand[x, y, z]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "Groupings[{a,b,c},0]",
+      "Groupings[{a, b, c}, 0]",
+      &["Groupings::arity: Invalid arity specification 0."],
+    );
+    reports(
+      "Groupings[{a,b,c},{f->{1,1}}]",
+      "Groupings[{a, b, c}, {f -> {1, 1}}]",
+      &[
+        "Groupings::arities: Invalid list of arity specifications {f -> {1, 1}}.",
+      ],
+    );
+    reports(
+      "ErlangC[2,-1]",
+      "ErlangC[2, -1]",
+      &[
+        "ErlangC::posprm: Parameter -1 at position 2 in ErlangC[2, -1] is expected to be positive.",
+      ],
+    );
+    reports(
+      "ErlangC[2,1+I]",
+      "ErlangC[2, 1 + I]",
+      &[
+        "ErlangC::posprm: Parameter 1 + I at position 2 in ErlangC[2, 1 + I] is expected to be positive.",
+      ],
+    );
+    reports(
+      "ErlangC[0,1]",
+      "ErlangC[0, 1]",
+      &[
+        "ErlangC::intp: Positive integer expected at position 1 in ErlangC[0, 1].",
+      ],
+    );
+    reports(
+      "FindInstance[x>4&&x<5&&a>2,x,Integers]",
+      "FindInstance[x > 4 && x < 5 && a > 2, x, Integers]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression a independent of variables {x}.",
+      ],
+    );
+    reports(
+      "FindInstance[x>a,x]",
+      "FindInstance[x > a, x]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression a independent of variables {x}.",
+      ],
+    );
+    reports(
+      "FindInstance[x==a,x]",
+      "FindInstance[x == a, x]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression a independent of variables {x}.",
+      ],
+    );
+    reports(
+      "FindInstance[x>a&&x<3,x,Reals]",
+      "FindInstance[x > a && x < 3, x, Reals]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression a independent of variables {x}.",
+      ],
+    );
+    reports(
+      "FindInstance[x^2==a,x,Integers]",
+      "FindInstance[x^2 == a, x, Integers]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression a independent of variables {x}.",
+      ],
+    );
+    reports(
+      "FindInstance[a x==1,x]",
+      "FindInstance[a*x == 1, x]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression a independent of variables {x}.",
+      ],
+    );
+    reports(
+      "FindInstance[x^2+y^2==a,{x,y},Reals]",
+      "FindInstance[x^2 + y^2 == a, {x, y}, Reals]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression a independent of variables {x, y}.",
+      ],
+    );
+  }
+}

@@ -1401,7 +1401,37 @@ pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   term_info.sort_by(|a, b| order.compare(&a.0, &b.0));
 
-  Ok(Expr::List(term_info.into_iter().map(|(_, t)| t).collect()))
+  // Terms with the same powers are one monomial, their coefficients added.
+  let mut monomials = Vec::new();
+  let mut rest = term_info.as_slice();
+  while let Some((exponents, first)) = rest.first() {
+    let same = rest.iter().take_while(|(e, _)| e == exponents).count();
+    let (group, others) = rest.split_at(same);
+    rest = others;
+    if same == 1 {
+      monomials.push(first.clone());
+      continue;
+    }
+    let powers = |sign: i128| {
+      vars
+        .iter()
+        .zip(exponents)
+        .map(|(v, e)| pow2(id_expr(v), Expr::Integer(sign * e)))
+        .collect::<Vec<_>>()
+    };
+    let coefficients = group.iter().map(|(_, term)| {
+      let mut quotient = powers(-1);
+      quotient.push(term.clone());
+      times(quotient)
+    });
+    let coefficient = crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&plus(coefficients.collect()))
+    })?;
+    let mut factors = powers(1);
+    factors.push(coefficient);
+    monomials.push(crate::evaluator::evaluate_expr_to_expr(&times(factors))?);
+  }
+  Ok(Expr::List(monomials.into()))
 }
 
 /// Get the power of a single variable in a term

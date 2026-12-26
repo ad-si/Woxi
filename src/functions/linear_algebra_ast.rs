@@ -2303,20 +2303,15 @@ fn is_polynomial_matrix(matrix: &[Vec<Expr>]) -> bool {
     if crate::functions::math_ast::numeric_utils::contains_inexact_real(e) {
       return false;
     }
-    if let Ok(Expr::List(ref vs)) = crate::evaluator::evaluate_function_call_ast(
-      "Variables",
-      std::slice::from_ref(e),
-    ) {
-      for v in vs {
-        if !symbols
-          .iter()
-          .any(|s| crate::evaluator::pattern_matching::expr_equal(s, v))
-        {
-          symbols.push(v.clone());
-        }
+    let kernels =
+      crate::functions::math_ast::polynomial_kernels(std::slice::from_ref(e));
+    for v in kernels {
+      if !symbols
+        .iter()
+        .any(|s| crate::evaluator::pattern_matching::expr_equal(s, &v))
+      {
+        symbols.push(v);
       }
-    } else {
-      return false;
     }
   }
   let vars = Expr::List(symbols.into());

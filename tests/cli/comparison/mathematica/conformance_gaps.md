@@ -16371,3 +16371,26 @@ The pictures agree, their expressions do not:
   `BellY` of a 2×4 matrix differs.
 - `FactorialPower[5, 2^63]` exhausts the memory of the reference kernel.
 - `Speak` returns `Null` only where speech can be played.
+
+## Mutated test snippets
+
+Found by replacing one part of a test snippet by another value.
+
+- `FindDivisions[{x1, x2}, n, k]` for a base `k` other than 10 picks finer
+  steps than WL: `FindDivisions[{0, 7}, 5, 2]` has step 1 instead of 2, and
+  `FindDivisions[{0, 10}, 10, 3]` step 1 instead of 3/2. WL also divides
+  powers of the base by 2, 4 and 5 (6/5 in base 6, 16/5 in base 16).
+- Messages about a wrong number of parameters of a distribution come once per
+  internal use (`Skewness[UniformDistribution[{a, b}, {a, b}]]`), and WL
+  repeats some about their values (`CDF[NormalDistribution[0, 0], x]`).
+- `HazardFunction` of `HypergeometricDistribution` and higher central moments
+  of `HypergeometricDistribution`, `TsallisQGaussianDistribution` and
+  `GompertzMakehamDistribution` with symbolic parameters stay unevaluated.
+- `ErlangC[c, a]` with a symbolic number of servers stays unevaluated.
+- `Sign` and `Arg` of an `Around` stay unevaluated.
+- `FindInstance` names other instances over the integers and none on a circle
+  over the rationals (`x^2 + y^2 == 1 && x > 0 && y > 0`).
+- Inverse Jacobi functions of real arguments outside their real range, such
+  as `InverseJacobiNS[0.5, -1]`, are the conjugate value or a period away.
+- `Variables[x Sin[1] + x Cos[1] + y]` is `{y, x}`: terms with a constant
+  function value come after a plain symbol.

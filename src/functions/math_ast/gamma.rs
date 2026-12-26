@@ -12,6 +12,14 @@ pub fn pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if matches!(&args[1], Expr::Integer(0)) {
     return Ok(Expr::Integer(1));
   }
+  // A falling factorial through 0 divides by it.
+  if let (Expr::Real(a), Some(n)) = (&args[0], expr_to_i128(&args[1]))
+    && n < 0
+    && a.fract() == 0.0
+    && (1.0..=-(n as f64)).contains(a)
+  {
+    return Ok(id_expr("ComplexInfinity"));
+  }
   // Both arguments are numeric integers → compute directly
   if let (Some(a), Some(n)) = (expr_to_i128(&args[0]), expr_to_i128(&args[1])) {
     // |n| factors of about log2(|a| + |n|) bits each.
@@ -25,6 +33,9 @@ pub fn pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let mut denom = BigInt::from(1);
       for i in 1..=abs_n as i128 {
         denom *= BigInt::from(a - i);
+      }
+      if denom == BigInt::from(0) {
+        return Ok(id_expr("ComplexInfinity"));
       }
       let denom_expr = bigint_to_expr(denom);
       let result = div2(Expr::Integer(1), denom_expr);

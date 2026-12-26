@@ -972,35 +972,19 @@ pub fn dispatch_evaluation_control(
     }
     // DistributionParameterQ[dist] — test if a distribution's parameters are valid
     "DistributionParameterQ" if args.len() == 1 => {
-      if let Expr::FunctionCall {
-        name: dist_name,
-        args: dist_args,
-      } = &args[0]
-      {
-        let result = validate_distribution_params(dist_name, dist_args);
-        return Some(Ok(bool_expr(result)));
-      }
-      // Not a recognized distribution — return unevaluated
-      return Some(Ok(unevaluated("DistributionParameterQ", args)));
+      return Some(Ok(
+        match crate::functions::math_ast::distribution_parameters::distribution_parameter_q(&args[0]) {
+          Some(valid) => bool_expr(valid),
+          None => unevaluated("DistributionParameterQ", args),
+        },
+      ));
     }
     // DistributionParameterAssumptions[dist] — conditions on the parameters
     // under which `dist` is a valid distribution
     "DistributionParameterAssumptions" if args.len() == 1 => {
-      if let Expr::FunctionCall {
-        name: dist_name,
-        args: dist_args,
-      } = &args[0]
-        && let Some(conds) =
-          distribution_parameter_assumptions(dist_name, dist_args)
-      {
-        let result = if conds.len() == 1 {
-          conds.into_iter().next().unwrap()
-        } else {
-          call("And", conds)
-        };
-        return Some(crate::evaluator::evaluate_expr_to_expr(&result));
-      }
-      return Some(Ok(unevaluated("DistributionParameterAssumptions", args)));
+      return Some(
+        crate::functions::math_ast::distribution_parameters::distribution_parameter_assumptions(args),
+      );
     }
     // ByteArray[{b1, b2, ...}] — create a byte array from a list of unsigned bytes
     // ByteArray["base64string"] — create a byte array from base64
@@ -1426,43 +1410,6 @@ fn detect_numeric_array_dtype(e: &Expr) -> Option<String> {
   }
 }
 
-/// Helper to check if a numeric expression is positive.
-fn is_positive(expr: &Expr) -> bool {
-  match expr {
-    Expr::Integer(n) => *n > 0,
-    Expr::Real(f) => *f > 0.0,
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
-    {
-      if let (Expr::Integer(n), Expr::Integer(d)) = (&args[0], &args[1]) {
-        (*n > 0 && *d > 0) || (*n < 0 && *d < 0)
-      } else {
-        false
-      }
-    }
-    _ => false,
-  }
-}
-
-/// Helper to check if a numeric expression is a probability (in [0, 1]).
-fn is_probability(expr: &Expr) -> bool {
-  match expr {
-    Expr::Integer(n) => *n == 0 || *n == 1,
-    Expr::Real(f) => (0.0..=1.0).contains(f),
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
-    {
-      if let (Expr::Integer(n), Expr::Integer(d)) = (&args[0], &args[1]) {
-        let val = *n as f64 / *d as f64;
-        (0.0..=1.0).contains(&val)
-      } else {
-        false
-      }
-    }
-    _ => false,
-  }
-}
-
 /// Helper to check if a numeric expression is a positive integer.
 /// `QuantityDistribution[dist[magnitudes…], unit]` for a distribution whose
 /// dimensional parameters (location and scale; `UniformDistribution`'s
@@ -1522,224 +1469,6 @@ fn common_unit_magnitudes(args: &[Expr]) -> Option<(Vec<Expr>, Expr)> {
     magnitudes.push(q[0].clone());
   }
   Some((magnitudes, unit?.clone()))
-}
-
-fn is_positive_integer(expr: &Expr) -> bool {
-  matches!(expr, Expr::Integer(n) if *n > 0)
-}
-
-/// Validate distribution parameters. Returns true if valid.
-/// Parameter constraints of the common continuous distributions: `true`
-/// means the parameter must be a positive real, `false` any real.
-fn distribution_parameter_kinds(
-  name: &str,
-  n: usize,
-) -> Option<&'static [bool]> {
-  Some(match (name, n) {
-    ("NormalDistribution" | "LogNormalDistribution", 2) => &[false, true],
-    (
-      "CauchyDistribution" | "LaplaceDistribution" | "LogisticDistribution",
-      2,
-    ) => &[false, true],
-    ("GumbelDistribution" | "LevyDistribution", 2) => &[false, true],
-    ("StudentTDistribution", 3) => &[false, true, true],
-    (
-      "GammaDistribution"
-      | "InverseGammaDistribution"
-      | "WeibullDistribution"
-      | "BetaDistribution"
-      | "ParetoDistribution"
-      | "FrechetDistribution"
-      | "NakagamiDistribution",
-      2,
-    ) => &[true, true],
-    (
-      "ExponentialDistribution"
-      | "PoissonDistribution"
-      | "ChiSquareDistribution"
-      | "RayleighDistribution"
-      | "HalfNormalDistribution"
-      | "ChiDistribution"
-      | "StudentTDistribution",
-      1,
-    ) => &[true],
-    _ => return None,
-  })
-}
-
-/// `DistributionParameterAssumptions` conditions, one per parameter.
-fn distribution_parameter_assumptions(
-  name: &str,
-  args: &[Expr],
-) -> Option<Vec<Expr>> {
-  let kinds = distribution_parameter_kinds(name, args.len())?;
-  Some(
-    kinds
-      .iter()
-      .zip(args)
-      .map(|(positive, p)| {
-        if *positive {
-          call("Greater", vec![p.clone(), Expr::Integer(0)])
-        } else {
-          call("Element", vec![p.clone(), id_expr("Reals")])
-        }
-      })
-      .collect(),
-  )
-}
-
-fn validate_distribution_params(name: &str, args: &[Expr]) -> bool {
-  match name {
-    "NormalDistribution" => {
-      // NormalDistribution[mu, sigma] — sigma must be positive
-      if args.len() == 2 {
-        is_positive(&args[1])
-      } else {
-        args.is_empty() // NormalDistribution[] uses defaults
-      }
-    }
-    "ExponentialDistribution" => {
-      // ExponentialDistribution[lambda] — lambda must be positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "PoissonDistribution" => {
-      // PoissonDistribution[mu] — mu must be positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "BernoulliDistribution" => {
-      // BernoulliDistribution[p] — p must be in [0, 1]
-      args.len() == 1 && is_probability(&args[0])
-    }
-    "BinomialDistribution" => {
-      // BinomialDistribution[n, p] — n positive integer, p in [0, 1]
-      args.len() == 2
-        && is_positive_integer(&args[0])
-        && is_probability(&args[1])
-    }
-    "UniformDistribution" => {
-      // UniformDistribution[{a, b}] — a < b
-      if args.is_empty() {
-        return true;
-      }
-      let [Expr::List(bounds)] = args else {
-        return false;
-      };
-      // Check a < b
-      match &bounds[..] {
-        [Expr::Integer(a), Expr::Integer(b)] => a < b,
-        [Expr::Real(a), Expr::Real(b)] => a < b,
-        [Expr::Integer(a), Expr::Real(b)] => (*a as f64) < *b,
-        [Expr::Real(a), Expr::Integer(b)] => *a < (*b as f64),
-        _ => false,
-      }
-    }
-    "GeometricDistribution" => {
-      // GeometricDistribution[p] — p in (0, 1]
-      args.len() == 1 && is_probability(&args[0]) && is_positive(&args[0])
-    }
-    "BenfordDistribution" => {
-      // BenfordDistribution[b] — integer base b >= 2
-      args.len() == 1 && matches!(&args[0], Expr::Integer(b) if *b >= 2)
-    }
-    "BenktanderWeibullDistribution" => {
-      // BenktanderWeibullDistribution[a, b] — a > 0 and 0 < b <= 1
-      args.len() == 2
-        && is_positive(&args[0])
-        && is_positive(&args[1])
-        && is_probability(&args[1])
-    }
-    "SinghMaddalaDistribution" => {
-      // SinghMaddalaDistribution[q, a, b] — all parameters positive
-      args.len() == 3 && args.iter().all(is_positive)
-    }
-    "LogSeriesDistribution" => {
-      // LogSeriesDistribution[theta] — theta in (0, 1)
-      args.len() == 1 && is_probability(&args[0]) && is_positive(&args[0])
-    }
-    "NakagamiDistribution" => {
-      // NakagamiDistribution[m, w] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "LogLogisticDistribution" => {
-      // LogLogisticDistribution[g, s] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "GammaDistribution" => {
-      // GammaDistribution[alpha, beta] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "BetaDistribution" => {
-      // BetaDistribution[alpha, beta] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "ChiSquareDistribution" => {
-      // ChiSquareDistribution[k] — k positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "StudentTDistribution" => {
-      // StudentTDistribution[nu] — nu positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "WeibullDistribution" => {
-      // WeibullDistribution[alpha, beta] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "CauchyDistribution" => {
-      // CauchyDistribution[a, b] — b positive
-      args.len() == 2 && is_positive(&args[1])
-    }
-    "LogNormalDistribution" => {
-      // LogNormalDistribution[mu, sigma] — sigma positive
-      args.len() == 2 && is_positive(&args[1])
-    }
-    "NegativeBinomialDistribution" => {
-      // NegativeBinomialDistribution[n, p] — n positive, p in (0, 1]
-      args.len() == 2
-        && is_positive(&args[0])
-        && is_probability(&args[1])
-        && is_positive(&args[1])
-    }
-    "HalfNormalDistribution" => {
-      // HalfNormalDistribution[theta] — theta positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "ChiDistribution" => {
-      // ChiDistribution[k] — k positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "FRatioDistribution" => {
-      // FRatioDistribution[n, m] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "LaplaceDistribution" => {
-      // LaplaceDistribution[mu, beta] — beta positive
-      if args.is_empty() {
-        true
-      } else {
-        args.len() == 2 && is_positive(&args[1])
-      }
-    }
-    // Recognize as a distribution but with symbolic params — assume valid
-    _ => {
-      // Check if it's a known distribution name
-      let known = [
-        "DiscreteUniformDistribution",
-        "MultinormalDistribution",
-        "DirichletDistribution",
-        "InverseGaussianDistribution",
-        "RayleighDistribution",
-        "MaxwellDistribution",
-        "GumbelDistribution",
-        "StableDistribution",
-        "TruncatedDistribution",
-        "CensoredDistribution",
-        "MixtureDistribution",
-        "ParameterMixtureDistribution",
-        "TransformedDistribution",
-      ];
-      known.contains(&name) || name.ends_with("Distribution")
-    }
-  }
 }
 
 /// The payload of `NumericArray[data, ty, "Clip…"]`: every number clipped

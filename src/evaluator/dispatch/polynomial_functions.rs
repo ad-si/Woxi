@@ -1481,6 +1481,12 @@ pub fn dispatch_polynomial_functions(
           Ok(v) => v,
           Err(e) => return Some(Err(e)),
         };
+      // A constant is its own only term.
+      if matches!(&vars, Expr::List(v) if v.is_empty())
+        && crate::functions::predicate_ast::is_numeric_q(&args[0])
+      {
+        return Some(Ok(Expr::List(vec![args[0].clone()].into())));
+      }
       return Some(crate::functions::polynomial_ast::monomial_list_ast(&[
         args[0].clone(),
         vars,

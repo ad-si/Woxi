@@ -1966,6 +1966,91 @@ fn with_held_default(
   })
 }
 
+/// `BlockMap[f, list, n, d]`: `f` applied to every block of the partition of
+/// `list` into blocks of size `n` (or `{n1, n2, …}` over the leading levels)
+/// at offset `d`.
+fn block_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let echo = || Ok(unevaluated("BlockMap", args));
+  let positive = |e: &Expr| matches!(e, Expr::Integer(n) if (1..=i64::MAX as i128).contains(n));
+  for spec in &args[2..] {
+    let valid = match spec {
+      Expr::List(sizes) => !sizes.is_empty() && sizes.iter().all(positive),
+      other => positive(other),
+    };
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "BlockMap::ilsmp: The specified argument ",
+        spec,
+        " should be a single or a list of positive machine-sized integers.",
+      ));
+      return echo();
+    }
+  }
+  let depth = |spec: &Expr| match spec {
+    Expr::List(sizes) => sizes.len(),
+    _ => 1,
+  };
+  let levels = depth(&args[2]);
+  if !matches!(&args[1], Expr::List(_) | Expr::FunctionCall { .. }) {
+    crate::emit_message(
+      "BlockMap::ldep: The expression has insufficient depth 1.",
+    );
+    return echo();
+  }
+  if let Some(offset) = args.get(3)
+    && matches!(offset, Expr::List(_))
+    && depth(offset) != levels
+  {
+    crate::emit_message(&format!(
+      "BlockMap::dncpat: The specified arguments {} and {} should have the same length.",
+      crate::syntax::expr_to_output(&args[2]),
+      crate::syntax::expr_to_output(offset)
+    ));
+    return echo();
+  }
+  // The array depth of the subject bounds the number of block levels.
+  let dimensions = crate::evaluator::evaluate_function_call_ast(
+    "Dimensions",
+    std::slice::from_ref(&args[1]),
+  )?;
+  if let Expr::List(dims) = &dimensions
+    && levels > dims.len().max(1)
+  {
+    crate::emit_message(&format!(
+      "BlockMap::ndep: The length {levels} of the specified block size should not be greater than {}.",
+      dims.len()
+    ));
+    return echo();
+  }
+  let blocks =
+    crate::evaluator::evaluate_function_call_ast("Partition", &args[1..])?;
+  // `Partition` keeps the head of its subject; the blocks are collected in
+  // lists down to the last block level.
+  fn apply(
+    f: &Expr,
+    blocks: &Expr,
+    level: usize,
+  ) -> Result<Expr, InterpreterError> {
+    let items = match blocks {
+      Expr::List(items) => items,
+      Expr::FunctionCall { args, .. } => args,
+      other => return Ok(other.clone()),
+    };
+    let mapped: Result<Vec<Expr>, InterpreterError> = items
+      .iter()
+      .map(|b| {
+        if level > 1 {
+          apply(f, b, level - 1)
+        } else {
+          crate::evaluator::apply_function_to_arg(f, b)
+        }
+      })
+      .collect();
+    Ok(Expr::List(mapped?.into()))
+  }
+  apply(&args[0], &blocks, levels)
+}
+
 pub fn dispatch_list_operations(
   name: &str,
   args: &[Expr],
@@ -3614,25 +3699,7 @@ pub fn dispatch_list_operations(
       }
     }
     "BlockMap" if args.len() == 3 || args.len() == 4 => {
-      // BlockMap[f, list, n] or BlockMap[f, list, n, offset]. A single-element
-      // block specification {n} is equivalent to the integer n (non-overlapping
-      // blocks of size n), matching wolframscript.
-      let block_size = match &args[2] {
-        Expr::List(spec) if spec.len() == 1 => expr_to_i128(&spec[0]),
-        other => expr_to_i128(other),
-      };
-      if let Some(n) = block_size {
-        let d = if args.len() == 4 {
-          expr_to_i128(&args[3])
-        } else {
-          None
-        };
-        return Some(
-          list_helpers_ast::partition_ast(&args[1], n, d, None, None).and_then(
-            |partitioned| list_helpers_ast::map_ast(&args[0], &partitioned),
-          ),
-        );
-      }
+      return Some(block_map_ast(args));
     }
     // Partition[list, n, d, {kL, kR}, padding, h] wraps every output block in
     // the head h instead of List.

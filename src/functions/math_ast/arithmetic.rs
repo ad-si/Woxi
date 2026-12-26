@@ -13387,7 +13387,10 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     if !complex_inf
       && !dirs.is_empty()
-      && general
+      && (general
+        || rest.iter().any(|r| {
+          matches!(try_extract_complex_float(r), Some((_, im)) if im != 0.0)
+        }))
       && (dirs.len() > 1 || !rest.is_empty())
       && rest_is_nonzero_numeric()
     {
@@ -13497,6 +13500,15 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
           left,
           right,
         } => Some(real_factor_sign(left)? * real_factor_sign(right)?),
+        // Any other exact real number (`Cot[2]`, `1 - Sqrt[2]`) has the sign
+        // of its value, as long as that is clear of rounding.
+        _ if crate::functions::predicate_ast::is_numeric_q(e) => {
+          match try_extract_complex_float(e) {
+            Some((re, 0.0)) if re > 1e-9 => Some(1),
+            Some((re, 0.0)) if re < -1e-9 => Some(-1),
+            _ => None,
+          }
+        }
         _ => None,
       }
     }
@@ -19555,6 +19567,11 @@ struct AroundNum {
   minus: f64,
   plus: f64,
   asym: bool,
+}
+
+/// Whether `e` is a number with an uncertainty.
+pub(crate) fn is_around(e: &Expr) -> bool {
+  as_around(e).is_some()
 }
 
 fn as_around(e: &Expr) -> Option<AroundNum> {

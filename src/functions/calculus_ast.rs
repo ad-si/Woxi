@@ -20695,9 +20695,49 @@ pub fn limit_call_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(unevaluated("Limit", args));
   }
-  limit_under_options("Limit", args, |effective, _| {
+  let limit = limit_under_options("Limit", args, |effective, _| {
     conditional_limit_ast(effective)
-  })
+  })?;
+  Ok(numeric_like_input(limit, args))
+}
+
+/// An exact number as the limit of something with machine numbers in it is
+/// one of those too.
+pub(crate) fn numeric_like_input(limit: Expr, args: &[Expr]) -> Expr {
+  let exact_number = matches!(limit, Expr::Integer(_) | Expr::BigInteger(_))
+    || matches!(&limit, Expr::FunctionCall { name, .. } if name == "Rational");
+  // A decaying exponential vanishes exactly, whatever its rate: a machine
+  // number in an exponential or a logarithm does not reach a limit of 0.
+  fn reaches(e: &Expr, vanishing: bool) -> bool {
+    use crate::functions::predicate_ast::is_numeric_q;
+    let hidden = vanishing
+      && match e {
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          right,
+          ..
+        } => !is_numeric_q(right),
+        Expr::FunctionCall { name, args } => {
+          name == "Log" || (name == "Power" && !is_numeric_q(&args[1]))
+        }
+        _ => false,
+      };
+    !hidden
+      && (matches!(e, Expr::Real(_) | Expr::BigFloat(_, _))
+        || crate::syntax::expr_children(e)
+          .into_iter()
+          .any(|child| reaches(child, vanishing)))
+  }
+  let vanishing = matches!(limit, Expr::Integer(0));
+  if exact_number && args.iter().take(2).any(|arg| reaches(arg, vanishing)) {
+    crate::evaluator::evaluate_function_call_ast(
+      "N",
+      std::slice::from_ref(&limit),
+    )
+    .unwrap_or(limit)
+  } else {
+    limit
+  }
 }
 
 /// Whether `spec` is `x -> a`, `{x, …} -> {a, …}` or a list of such rules;

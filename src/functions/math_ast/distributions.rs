@@ -84,58 +84,6 @@ pub fn erlang_gamma_dargs(
 
 /// PDF[dist, x] - Probability density function
 /// PDF[dist] - Pure function form (returns unevaluated for now)
-/// The 1-based argument positions a distribution requires to be strictly
-/// positive. Read off wolframscript, which reports `<Dist>::posprm` naming
-/// the first offending one and refuses to compute with it.
-/// The location–scale `StudentTDistribution[μ, σ, ν]` (`arity` 3) requires
-/// σ and ν, not μ, to be positive.
-pub(crate) fn positive_param_positions_for(
-  name: &str,
-  arity: usize,
-) -> &'static [usize] {
-  match name {
-    "StudentTDistribution" if arity == 3 => &[2, 3],
-    "WakebyDistribution" if arity == 5 => &[1, 3],
-    "BetaDistribution" | "GammaDistribution" | "WeibullDistribution" => &[1, 2],
-    "NormalDistribution" | "LogNormalDistribution" | "CauchyDistribution" => {
-      &[2]
-    }
-    "ExponentialDistribution"
-    | "PoissonDistribution"
-    | "ChiSquareDistribution"
-    | "StudentTDistribution"
-    | "RayleighDistribution" => &[1],
-    _ => &[],
-  }
-}
-
-/// Report and refuse a distribution whose parameters are out of range, the
-/// way Wolfram does: a scale or shape that is not strictly positive gets a
-/// `<Dist>::posprm` message naming the first offending parameter, and the
-/// call that would have used it stays unevaluated. Returns `true` when the
-/// caller should hand back its own arguments unevaluated.
-pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
-  let Expr::FunctionCall { name, args } = dist else {
-    return false;
-  };
-  for &pos in positive_param_positions_for(name, args.len()) {
-    let Some(arg) = args.get(pos - 1) else {
-      continue;
-    };
-    // Only a value that is *known* to be non-positive is refused; a
-    // symbolic parameter says nothing either way.
-    let Some(v) = crate::functions::math_ast::try_eval_to_f64(arg) else {
-      continue;
-    };
-    if v > 0.0 {
-      continue;
-    }
-    emit_posprm(dist, pos);
-    return true;
-  }
-  false
-}
-
 /// `posprm`: the parameter at (1-based) position `pos` of the distribution
 /// `dist` is not positive.
 pub(crate) fn emit_posprm(dist: &Expr, pos: usize) {
@@ -660,11 +608,6 @@ pub fn pdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if let Some(dist) = args.first()
-    && reject_bad_distribution_params(dist)
-  {
-    return Ok(unevaluated("PDF", args));
-  }
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
       "PDF expects 1 or 2 arguments".into(),
@@ -1165,6 +1108,13 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return eval(&div2(int(1), times2(b.clone(), one)));
     }
     _ => {}
+  }
+
+  if let Some(hazard) = super::distribution_forms::closed_form(
+    &args[0],
+    &super::distribution_forms::Property::Hazard(&x),
+  ) {
+    return Ok(hazard);
   }
 
   if !matches!(
@@ -2954,11 +2904,6 @@ pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::functions::math_ast::process_slices::probability(dist, x, true)
   {
     return Ok(value);
-  }
-  if let Some(dist) = args.first()
-    && reject_bad_distribution_params(dist)
-  {
-    return Ok(unevaluated("CDF", args));
   }
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -9756,8 +9701,7 @@ pub fn dmp_stationary_mean(
   Ok(Some(eval(&plus(terms))?))
 }
 
-/// Validation for WakebyDistribution[α, β, γ, δ, μ]: α and γ positive
-/// (posprm at positions 1 and 3), arity 5 (argrx).
+/// The arguments of WakebyDistribution[α, β, γ, δ, μ], arity 5 (argrx).
 fn wakeby_checked(dargs: &[Expr]) -> Option<()> {
   if dargs.len() != 5 {
     let word = if dargs.len() == 1 {
@@ -9771,13 +9715,6 @@ fn wakeby_checked(dargs: &[Expr]) -> Option<()> {
       word
     ));
     return None;
-  }
-  let num = try_eval_to_f64;
-  for pos in [0usize, 2] {
-    if num(&dargs[pos]).is_some_and(|v| v <= 0.0) {
-      emit_posprm(&unevaluated("WakebyDistribution", dargs), pos + 1);
-      return None;
-    }
   }
   Some(())
 }
@@ -10020,8 +9957,7 @@ fn compound_poisson_mean_variance(
   Ok((mean, variance))
 }
 
-/// Validation for HoytDistribution[q, ω]: q in (0, 1] (pprobprm),
-/// ω positive (posprm), arity 2 (argr).
+/// The arguments of HoytDistribution[q, ω], arity 2 (argr).
 fn hoyt_checked(dargs: &[Expr]) -> Option<()> {
   if dargs.len() != 2 {
     let word = if dargs.len() == 1 {
@@ -10034,20 +9970,6 @@ fn hoyt_checked(dargs: &[Expr]) -> Option<()> {
       dargs.len(),
       word
     ));
-    return None;
-  }
-  let num = try_eval_to_f64;
-  if num(&dargs[0]).is_some_and(|v| !(v > 0.0 && v <= 1.0)) {
-    emit_parameter_message(
-      &unevaluated("HoytDistribution", dargs),
-      "pprobprm",
-      1,
-      "be positive and less than or equal to 1",
-    );
-    return None;
-  }
-  if num(&dargs[1]).is_some_and(|v| v <= 0.0) {
-    emit_posprm(&unevaluated("HoytDistribution", dargs), 2);
     return None;
   }
   Some(())
@@ -10133,8 +10055,7 @@ fn hoyt_mean_variance(
   Ok((eval(&mean)?, eval(&variance)?))
 }
 
-/// Validation for VarianceGammaDistribution[λ, α, β, μ]: λ, α positive
-/// (posprm); numeric |β| >= α → bprm; arity 4 (argrx).
+/// The arguments of VarianceGammaDistribution[λ, α, β, μ], arity 4 (argrx).
 fn variance_gamma_checked(dargs: &[Expr]) -> Option<()> {
   if dargs.len() != 4 {
     let word = if dargs.len() == 1 {
@@ -10146,24 +10067,6 @@ fn variance_gamma_checked(dargs: &[Expr]) -> Option<()> {
       "VarianceGammaDistribution::argrx: VarianceGammaDistribution called with {} {}; 4 arguments are expected.",
       dargs.len(),
       word
-    ));
-    return None;
-  }
-  let num = try_eval_to_f64;
-  for pos in 0..2 {
-    if num(&dargs[pos]).is_some_and(|v| v <= 0.0) {
-      emit_posprm(&unevaluated("VarianceGammaDistribution", dargs), pos + 1);
-      return None;
-    }
-  }
-  if let (Some(a), Some(b)) = (num(&dargs[1]), num(&dargs[2]))
-    && b.abs() >= a
-  {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "VarianceGammaDistribution::bprm: The parameters of distribution ",
-      &unevaluated("VarianceGammaDistribution", dargs),
-      " are not valid. Use DistributionParameterAssumptions to obtain the \
-       parameter assumptions.",
     ));
     return None;
   }
@@ -10291,8 +10194,7 @@ fn variance_gamma_mean_variance(
   Ok((eval(&mean)?, eval(&variance)?))
 }
 
-/// Validation for TsallisQGaussianDistribution[μ, β, q]: β positive
-/// (posprm, position 2), q < 3 (lss, position 3), arity 3 (argrx).
+/// The arguments of TsallisQGaussianDistribution[μ, β, q], arity 3 (argrx).
 fn tsallis_checked(dargs: &[Expr]) -> Option<()> {
   if dargs.len() != 3 {
     let word = if dargs.len() == 1 {
@@ -10305,20 +10207,6 @@ fn tsallis_checked(dargs: &[Expr]) -> Option<()> {
       dargs.len(),
       word
     ));
-    return None;
-  }
-  let num = try_eval_to_f64;
-  if num(&dargs[1]).is_some_and(|v| v <= 0.0) {
-    emit_posprm(&unevaluated("TsallisQGaussianDistribution", dargs), 2);
-    return None;
-  }
-  if num(&dargs[2]).is_some_and(|v| v >= 3.0) {
-    emit_parameter_message(
-      &unevaluated("TsallisQGaussianDistribution", dargs),
-      "lss",
-      3,
-      "be less than 3",
-    );
     return None;
   }
   Some(())
@@ -10826,9 +10714,8 @@ fn tukey_lambda_mean_variance(
   }
 }
 
-/// Validation for HotellingTSquareDistribution[p, m]: both parameters
-/// must be positive numbers (posprm); wrong arity emits argr. Messages
-/// come from consuming functions.
+/// The arguments of HotellingTSquareDistribution[p, m]; a wrong arity emits
+/// argr.
 fn hotelling_checked(dargs: &[Expr]) -> Option<()> {
   if dargs.len() != 2 {
     let word = if dargs.len() == 1 {
@@ -10842,13 +10729,6 @@ fn hotelling_checked(dargs: &[Expr]) -> Option<()> {
       word
     ));
     return None;
-  }
-  let num = try_eval_to_f64;
-  for pos in 0..2 {
-    if num(&dargs[pos]).is_some_and(|v| v <= 0.0) {
-      emit_posprm(&unevaluated("HotellingTSquareDistribution", dargs), pos + 1);
-      return None;
-    }
   }
   Some(())
 }
@@ -11049,9 +10929,7 @@ fn piecewise_with_default(cases: Vec<(Expr, Expr)>, default: Expr) -> Expr {
   call("Piecewise", vec![Expr::List(pairs.into()), default])
 }
 
-/// Validation for BeniniDistribution[α, β, σ]: α and β must be
-/// non-negative (nnegprm), σ positive (posprm); wrong arity emits argrx.
-/// All messages come from consuming functions.
+/// The arguments of BeniniDistribution[α, β, σ]; a wrong arity emits argrx.
 fn benini_checked(dargs: &[Expr]) -> Option<()> {
   if dargs.len() != 3 {
     let word = if dargs.len() == 1 {
@@ -11064,22 +10942,6 @@ fn benini_checked(dargs: &[Expr]) -> Option<()> {
       dargs.len(),
       word
     ));
-    return None;
-  }
-  let num = try_eval_to_f64;
-  for pos in 0..2 {
-    if num(&dargs[pos]).is_some_and(|v| v < 0.0) {
-      emit_parameter_message(
-        &unevaluated("BeniniDistribution", dargs),
-        "nnegprm",
-        pos + 1,
-        "be non-negative",
-      );
-      return None;
-    }
-  }
-  if num(&dargs[2]).is_some_and(|v| v <= 0.0) {
-    emit_posprm(&unevaluated("BeniniDistribution", dargs), 3);
     return None;
   }
   Some(())

@@ -3114,6 +3114,45 @@ fn evaluate_function_call_ast_inner(
     );
   }
 
+  // The properties of a distribution with an invalid parameter stay
+  // unevaluated under its message.
+  if matches!(
+    name,
+    "PDF"
+      | "CDF"
+      | "SurvivalFunction"
+      | "HazardFunction"
+      | "InverseCDF"
+      | "InverseSurvivalFunction"
+      | "Quantile"
+      | "Quartiles"
+      | "InterquartileRange"
+      | "QuartileSkewness"
+      | "QuartileDeviation"
+      | "Mean"
+      | "Median"
+      | "Variance"
+      | "StandardDeviation"
+      | "Skewness"
+      | "Kurtosis"
+      | "Moment"
+      | "CentralMoment"
+      | "FactorialMoment"
+      | "Cumulant"
+      | "CharacteristicFunction"
+      | "MomentGeneratingFunction"
+      | "CentralMomentGeneratingFunction"
+      | "CumulantGeneratingFunction"
+      | "FactorialMomentGeneratingFunction"
+      | "DistributionDomain"
+      | "Likelihood"
+      | "LogLikelihood"
+  ) && let Some(dist @ Expr::FunctionCall { .. }) = args.first()
+    && crate::functions::math_ast::distribution_parameters::reject_bad_distribution_params(dist)
+  {
+    return Ok(crate::helpers::unevaluated(name, args));
+  }
+
   // Several statistics functions operate on an association's values: replace
   // an association first argument with its list of values, like wolframscript.
   // (Mean/Total/Max/Min already handle associations in their own routines.)

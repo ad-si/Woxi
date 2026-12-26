@@ -1153,17 +1153,11 @@ fn gcd_with_kernels_as_variables(
   polys: &[Expr],
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
-  let kernels = match crate::evaluator::evaluate_function_call_ast(
-    "Variables",
-    &[Expr::List(polys.to_vec().into())],
-  ) {
-    Ok(Expr::List(ref vs)) => vs
-      .iter()
+  let kernels: Vec<Expr> =
+    crate::functions::math_ast::polynomial_kernels(polys)
+      .into_iter()
       .filter(|v| !matches!(v, Expr::Identifier(_)))
-      .cloned()
-      .collect::<Vec<_>>(),
-    _ => return None,
-  };
+      .collect();
   // A string is a generator too, though Variables leaves it out: kept as a
   // coefficient, it swelled every Euclidean step (seconds for a gcd of a
   // sum of eight terms with two strings).

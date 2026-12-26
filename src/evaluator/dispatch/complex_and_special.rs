@@ -2367,6 +2367,28 @@ pub fn dispatch_complex_and_special(
           }
           unevaluated()
         }
+        // Repeated measurements: their mean and how far they scatter.
+        Expr::List(items) if items.len() == 1 => {
+          Some(crate::evaluator::evaluate_function_call_ast(
+            "Around",
+            items.as_slice(),
+          ))
+        }
+        Expr::List(items) if items.len() > 1 => {
+          let statistic = |head: &str| {
+            crate::evaluator::evaluate_function_call_ast(head, args)
+          };
+          Some(statistic("Mean").and_then(|mean| {
+            crate::evaluator::evaluate_function_call_ast(
+              "Around",
+              &[mean, statistic("StandardDeviation")?],
+            )
+          }))
+        }
+        // A number alone is taken to be exact.
+        number if crate::functions::predicate_ast::is_numeric_q(number) => {
+          Some(Ok(number.clone()))
+        }
         _ => unevaluated(),
       };
     }

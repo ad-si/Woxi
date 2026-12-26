@@ -2583,6 +2583,14 @@ pub fn laguerre_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("LaguerreL", args));
   }
 
+  // L_n(0) = 1 whatever number the degree is.
+  if args.len() == 2
+    && matches!(args[1], Expr::Integer(0))
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    return Ok(Expr::Integer(1));
+  }
+
   // 3-argument form: LaguerreL[n, a, x] — generalized Laguerre polynomial
   if args.len() == 3 {
     return generalized_laguerre_l_ast(&args[0], &args[1], &args[2]);

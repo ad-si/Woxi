@@ -54,6 +54,23 @@ thread_local! {
 }
 
 fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The primes in a bounded range are listed.
+  if let [condition, variable, Expr::Identifier(domain)] = args
+    && domain == "Primes"
+    && let Some(primes) = super::solve::primes_satisfying(condition, variable)?
+  {
+    let variable = match variable {
+      Expr::List(items) => &items[0],
+      single => single,
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&call(
+      "Or",
+      primes
+        .into_iter()
+        .map(|p| call("Equal", vec![variable.clone(), p]))
+        .collect(),
+    ));
+  }
   // `Element[Piecewise[…], Reals]` holds where the branch that applies has
   // a real value: a disjunction over the branches.
   if let Some(first) = args.first()

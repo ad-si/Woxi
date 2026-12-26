@@ -219,6 +219,19 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&pow);
   }
 
+  // With at least two more upper than lower parameters the series diverges
+  // everywhere but at 0, unless a nonpositive integer parameter ends it.
+  // wolframscript gives every numeric case as ComplexInfinity.
+  if a_list.len() >= b_list.len() + 2
+    && crate::functions::predicate_ast::is_numeric_q(z)
+    && a_list.iter().chain(b_list.iter()).all(|p| {
+      crate::functions::predicate_ast::is_numeric_q(p)
+        && !matches!(try_eval_to_f64(p), Some(v) if v <= 0.0 && v.fract() == 0.0)
+    })
+  {
+    return Ok(id_expr("ComplexInfinity"));
+  }
+
   // 1F2[1; 3/2, 2; z] = (Cosh[2 Sqrt[z]] - 1)/(2 z), as (3/2)_n (2)_n is
   // (2 n + 2)!/(2 4^n).
   if let ([Expr::Integer(1)], [b1, b2]) = (&a_list[..], &b_list[..])

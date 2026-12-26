@@ -6162,13 +6162,14 @@ pub fn betweenness(
   use std::collections::{HashMap, VecDeque};
   let m = edge_pairs.len();
   let mut adj: Vec<Vec<usize>> = vec![vec![]; n];
-  let mut edge_idx: HashMap<(usize, usize), usize> = HashMap::new();
+  // Parallel edges share the paths between their ends evenly.
+  let mut edge_idx: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
   for (k, &(i, j, directed)) in edge_pairs.iter().enumerate() {
     adj[i].push(j);
-    edge_idx.entry((i, j)).or_insert(k);
+    edge_idx.entry((i, j)).or_default().push(k);
     if !directed && i != j {
       adj[j].push(i);
-      edge_idx.entry((j, i)).or_insert(k);
+      edge_idx.entry((j, i)).or_default().push(k);
     }
   }
   let mut vb = vec![0.0_f64; n];
@@ -6199,8 +6200,10 @@ pub fn betweenness(
     while let Some(w) = stack.pop() {
       for &v in &pred[w] {
         let c = (sigma[v] / sigma[w]) * (1.0 + delta[w]);
-        if let Some(&k) = edge_idx.get(&(v, w)) {
-          eb[k] += c;
+        if let Some(parallel) = edge_idx.get(&(v, w)) {
+          for &k in parallel {
+            eb[k] += c / parallel.len() as f64;
+          }
         }
         delta[v] += c;
       }

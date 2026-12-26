@@ -378,6 +378,11 @@ pub fn re_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A number with an uncertainty is real.
+  if super::arithmetic::is_around(&args[0]) {
+    return Ok(args[0].clone());
+  }
+
   if let Some(part) = infinity_part(&args[0], false) {
     return Ok(part);
   }
@@ -489,6 +494,11 @@ pub fn im_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "Im expects exactly 1 argument".into(),
     ));
+  }
+
+  // A number with an uncertainty is real.
+  if super::arithmetic::is_around(&args[0]) {
+    return Ok(Expr::Integer(0));
   }
 
   if let Some(part) = infinity_part(&args[0], true) {
@@ -1110,6 +1120,11 @@ pub fn conjugate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "Conjugate expects exactly 1 argument".into(),
     ));
+  }
+
+  // A number with an uncertainty is real.
+  if super::arithmetic::is_around(&args[0]) {
+    return Ok(args[0].clone());
   }
 
   conjugate_one(&args[0])

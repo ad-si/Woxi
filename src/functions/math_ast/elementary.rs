@@ -4583,7 +4583,10 @@ pub fn find_divisions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Real(x) if x.is_finite() && x.abs() < 1e20 => {
         Some(((x * 1e12).round() as i128, 1_000_000_000_000))
       }
-      _ => None,
+      // So do the ends given as other quantities, such as Pi.
+      other => try_eval_to_f64(other)
+        .filter(|x| x.is_finite() && x.abs() < 1e20)
+        .map(|x| ((x * 1e12).round() as i128, 1_000_000_000_000)),
     })
   };
   let (Some(min), Some(max)) = (endpoint(&range[0]), endpoint(&range[1]))

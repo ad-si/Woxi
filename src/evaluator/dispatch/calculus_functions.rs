@@ -471,12 +471,22 @@ pub fn dispatch_calculus_functions(
       // A negative order is that many indefinite integrals:
       // `Derivative[-1][Sin]` is `-Cos[#1] &`. One that does not come out
       // in closed form keeps the derivative unevaluated.
-      if let (Expr::Integer(n), Expr::Identifier(func_name)) =
-        (&args[0], &args[1])
+      if let Expr::Integer(n) = &args[0]
         && *n < 0
+        && matches!(&args[1], Expr::Identifier(_) | Expr::Function { .. })
       {
         let dummy = "__d_slot__";
-        let mut body = call1(func_name, id_expr(dummy));
+        let mut body = match &args[1] {
+          Expr::Identifier(func_name) => call1(func_name, id_expr(dummy)),
+          function => Expr::CurriedCall {
+            func: Box::new(function.clone()),
+            args: vec![id_expr(dummy)],
+          },
+        };
+        body = match crate::evaluator::evaluate_expr_to_expr(&body) {
+          Ok(value) => value,
+          Err(e) => return Some(Err(e)),
+        };
         for _ in 0..n.unsigned_abs() {
           if crate::evaluator::limit_reached() {
             return Some(Ok(curried_derivative(args)));
@@ -688,7 +698,11 @@ pub fn dispatch_calculus_functions(
       }));
     }
     "DiscreteLimit" if args.len() == 2 => {
-      return Some(crate::functions::limit_discrete::discrete_limit_ast(args));
+      return Some(
+        crate::functions::limit_discrete::discrete_limit_ast(args).map(|l| {
+          crate::functions::calculus_ast::numeric_like_input(l, args)
+        }),
+      );
     }
     "MaxLimit" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::max_limit_ast(args));

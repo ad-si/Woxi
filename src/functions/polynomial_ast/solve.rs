@@ -30683,7 +30683,12 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Identifier(name)
         if matches!(
           name.as_str(),
-          "Integers" | "Reals" | "Complexes" | "Rationals" | "Booleans"
+          "Integers"
+            | "Reals"
+            | "Complexes"
+            | "Rationals"
+            | "Booleans"
+            | "Primes"
         ) =>
       {
         domain = Some(name.clone());
@@ -30780,6 +30785,86 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if var_names.len() == var_exprs.len()
+    && let Some(parameter) = free_parameter(cond, &var_names)
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "FindInstance::exvar: The system contains a nonconstant expression {} \
+       independent of variables {}.",
+      &[&parameter, &Expr::List(var_exprs.into())],
+    ));
+    return Ok(call("FindInstance", args.to_vec()));
+  }
+
+  // A real instance that happens to be rational is one over the rationals.
+  if domain.as_deref() == Some("Rationals") {
+    let mut over_reals = vec![cond.clone(), vars.clone(), id_expr("Reals")];
+    if n != 1 {
+      over_reals.push(Expr::Integer(n as i128));
+    }
+    let instances = find_instance_ast(&over_reals)?;
+    let rational = |instance: &Expr| {
+      matches!(instance, Expr::List(rules) if rules.iter().all(|r| {
+        matches!(r, Expr::Rule { replacement, .. }
+          if crate::functions::math_ast::expr_to_rational(replacement)
+            .is_some())
+      }))
+    };
+    if let Expr::List(found) = &instances
+      && found.iter().all(rational)
+    {
+      return Ok(instances);
+    }
+    let all = crate::quietly(|| solve_ast(&[cond.clone(), vars.clone()]));
+    if let Ok(Expr::List(solutions)) = &all {
+      let concrete = solutions.iter().all(|s| {
+        matches!(s, Expr::List(rules) if rules.len() == var_names.len()
+          && rules.iter().all(|r| matches!(r, Expr::Rule { replacement, .. }
+            if crate::functions::predicate_ast::is_numeric_q(replacement))))
+      });
+      if concrete {
+        return Ok(Expr::List(
+          solutions
+            .iter()
+            .filter(|s| rational(s))
+            .take(n)
+            .cloned()
+            .collect(),
+        ));
+      }
+    }
+    return Ok(call("FindInstance", args.to_vec()));
+  }
+
+  // Prime numbers are picked from the integers in a bounded range.
+  if domain.as_deref() == Some("Primes") {
+    return Ok(match primes_satisfying(cond, vars)? {
+      Some(primes) => Expr::List(
+        primes
+          .into_iter()
+          .rev()
+          .take(n)
+          .rev()
+          .map(|p| Expr::List(vec![rule_expr(var_exprs[0].clone(), p)].into()))
+          .collect(),
+      ),
+      None => call("FindInstance", args.to_vec()),
+    });
+  }
+  // `Reduce` may prove that nothing in the domain satisfies the condition.
+  let none_exists = || {
+    domain.as_deref() == Some("Integers")
+      && matches!(
+        crate::quietly(|| {
+          crate::evaluator::evaluate_function_call_ast(
+            "Reduce",
+            &[cond.clone(), vars.clone(), id_expr("Integers")],
+          )
+        }),
+        Ok(Expr::Identifier(ref b)) if b == "False"
+      )
+  };
+
   // Whether the solution set below is provably complete: Solve returned the
   // full (finite) solution set and the concreteness filter dropped nothing.
   // Only then may an empty result become `{}` ("no instance exists");
@@ -30856,7 +30941,7 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if solutions.is_empty() {
-    if complete {
+    if complete || none_exists() {
       return Ok(Expr::List(vec![].into()));
     }
     // Search exhausted without proving emptiness: leave unevaluated.
@@ -30881,7 +30966,7 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if filtered.is_empty() {
-    if complete {
+    if complete || none_exists() {
       return Ok(Expr::List(vec![].into()));
     }
     // A partial (e.g. numerically found) solution set that the domain
@@ -30897,6 +30982,88 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     filtered.into_iter().skip(len - n).collect()
   };
   Ok(Expr::List(result.into()))
+}
+
+/// A symbol in a condition that is neither one of its variables nor a
+/// constant. `None` for a condition that binds variables of its own.
+fn free_parameter(cond: &Expr, variables: &[String]) -> Option<Expr> {
+  fn walk(e: &Expr, variables: &[String], found: &mut Option<Expr>) -> bool {
+    match e {
+      Expr::Identifier(name) => {
+        let known = variables.contains(name)
+          || crate::functions::predicate_ast::is_numeric_q(e)
+          || crate::evaluator::functions::is_builtin_symbol(name);
+        if !known && found.is_none() {
+          *found = Some(e.clone());
+        }
+        true
+      }
+      Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "ForAll" | "Exists" | "Function") =>
+      {
+        false
+      }
+      Expr::Function { .. } | Expr::NamedFunction { .. } => false,
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .all(|child| walk(child, variables, found)),
+    }
+  }
+  let mut found = None;
+  walk(cond, variables, &mut found).then_some(found).flatten()
+}
+
+/// The primes satisfying a condition on one variable, when `Reduce` can
+/// list the integers above 1 that do.
+pub(crate) fn primes_satisfying(
+  cond: &Expr,
+  var: &Expr,
+) -> Result<Option<Vec<Expr>>, InterpreterError> {
+  let var = match var {
+    Expr::List(items) if items.len() == 1 => &items[0],
+    other => other,
+  };
+  if !matches!(var, Expr::Identifier(_)) {
+    return Ok(None);
+  }
+  let above_one = call("GreaterEqual", vec![var.clone(), Expr::Integer(2)]);
+  let condition = match cond {
+    Expr::List(items) => {
+      let mut all = items.to_vec();
+      all.push(above_one);
+      call("And", all)
+    }
+    single => call("And", vec![single.clone(), above_one]),
+  };
+  let reduced = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "Reduce",
+      vec![condition, var.clone(), id_expr("Integers")],
+    ))
+  })?;
+  let Some(alternatives) = condition_dnf(&reduced, 10_000) else {
+    return Ok(None);
+  };
+  let mut primes = Vec::new();
+  for alternative in alternatives {
+    let [Expr::Comparison { operands, .. }] = alternative.as_slice() else {
+      return Ok(None);
+    };
+    let [left, value @ Expr::Integer(_)] = operands.as_slice() else {
+      return Ok(None);
+    };
+    if !crate::evaluator::pattern_matching::expr_equal(left, var) {
+      return Ok(None);
+    }
+    let prime = crate::evaluator::evaluate_function_call_ast(
+      "PrimeQ",
+      std::slice::from_ref(value),
+    )?;
+    if matches!(&prime, Expr::Identifier(t) if t == "True") {
+      primes.push(value.clone());
+    }
+  }
+  Ok(Some(primes))
 }
 
 /// The disjuncts of a condition built from `And`, `Or` and lists over

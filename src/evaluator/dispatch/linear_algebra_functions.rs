@@ -5619,6 +5619,9 @@ fn matrix_minimal_polynomial(
   matrix: &Expr,
   x: &Expr,
 ) -> Option<Result<Expr, InterpreterError>> {
+  if matches!(x, Expr::List(_)) {
+    return None;
+  }
   let Expr::List(rows) = matrix else {
     return None;
   };

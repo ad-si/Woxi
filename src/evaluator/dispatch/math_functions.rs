@@ -2536,6 +2536,14 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       {
         return Some(Ok(held));
       }
+      // Nothing is distributed as an invalid distribution.
+      if let Expr::FunctionCall { name: h, args: d } = &args[1]
+        && h == "Distributed"
+        && d.len() == 2
+        && crate::functions::math_ast::distribution_parameters::has_bad_parameters(&d[1])
+      {
+        return Some(Ok(unevaluated(name, args)));
+      }
       // The options (`Assumptions -> …`, `Method -> …`) are currently
       // ignored: only the event and the distribution are passed on.
       let result = match name {
@@ -2857,7 +2865,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       if contains_float_expr(&args[0])
         && let Some((a, b)) =
           crate::functions::math_ast::try_extract_complex_float(&args[0])
-        && b != 0.0
+        && (b != 0.0 || a < 0.0)
       {
         // Compute 2·arcsin(sqrt(z)) via Hull–Fairgrieve–Tang decomposition at
         // ~130 bits of precision, then round to f64. Working in extended
@@ -2961,7 +2969,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           _ => false,
         }
       }
-      if contains_arcsin(&result) {
+      let inexact = contains_float_expr(&args[0]);
+      if contains_arcsin(&result)
+        // An exact argument outside the range of `Haversine` stays.
+        || (!inexact
+          && crate::functions::math_ast::try_eval_to_f64(&args[0])
+            .is_some_and(|x| !(0.0..=1.0).contains(&x)))
+      {
         return Some(Ok(unevaluated("InverseHaversine", args)));
       }
       return Some(Ok(result));

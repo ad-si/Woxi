@@ -12990,6 +12990,10 @@ pub fn alphabet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect(),
     Some("Greek") => chars_to_list("αβγδεζηθικλμνξοπρστυφχψω"),
     Some(_) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Alphabet::noalpha: The alphabet {} is not known or not available.",
+        &[&args[0]],
+      ));
       return Ok(unevaluated("Alphabet", args));
     }
   };
@@ -13010,6 +13014,9 @@ pub fn from_letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let unevaluated = || Ok(unevaluated("FromLetterNumber", args));
     let alphabet = alphabet_ast(std::slice::from_ref(&args[1]))?;
     let Expr::List(letters) = &alphabet else {
+      if matches!(&args[1], Expr::String(_)) {
+        return Ok(unknown_alphabet("FromLetterNumber", &args[1]));
+      }
       return unevaluated();
     };
     let len = letters.len() as i128;
@@ -13089,6 +13096,15 @@ pub fn from_letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// The value of `head` for a letter of an alphabet nobody knows.
+fn unknown_alphabet(head: &str, alphabet: &Expr) -> Expr {
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!("{head}::nalph: The alphabet {{}} is not known or not available."),
+    &[alphabet],
+  ));
+  call1("Missing", str_expr("NotAvailable"))
+}
+
 /// Position of a character in the requested alphabet (1-indexed, 0 if not
 /// present). Supports English (default), Greek, Cyrillic, Russian.
 fn alphabet_position(ch: char, alphabet: &str) -> i128 {
@@ -13141,7 +13157,18 @@ fn alphabet_position(ch: char, alphabet: &str) -> i128 {
         _ => 0,
       }
     }
-    _ => 0,
+    other => {
+      let letter = Expr::String(ch.to_lowercase().collect());
+      match alphabet_ast(&[str_expr(other)]) {
+        Ok(Expr::List(ref letters)) => letters
+          .iter()
+          .position(|l| {
+            crate::evaluator::pattern_matching::expr_equal(l, &letter)
+          })
+          .map_or(0, |i| i as i128 + 1),
+        _ => 0,
+      }
+    }
   }
 }
 
@@ -13180,6 +13207,11 @@ pub fn letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   match &args[0] {
     Expr::String(s) => {
+      if args.len() == 2
+        && !matches!(alphabet_ast(&[str_expr(&alphabet)])?, Expr::List(_))
+      {
+        return Ok(unknown_alphabet("LetterNumber", &args[1]));
+      }
       let chars: Vec<char> = s.chars().collect();
       if chars.len() == 1 {
         Ok(Expr::Integer(alphabet_position(chars[0], &alphabet)))
