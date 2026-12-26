@@ -302,6 +302,11 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: `Alignment` places the output of a `Manipulate` inside its
+    `ContentSize` area, so `Alignment -> Center` centers it. The option used
+    to be ignored, leaving the output at the top left.
+- Woxi Studio: the card of a stored checkbox grid is wide enough for its
+    text. The ends of long captions used to be cut off.
 
 # 2026-12-07 - 0.5.0
 

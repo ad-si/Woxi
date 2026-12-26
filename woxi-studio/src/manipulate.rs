@@ -52,6 +52,17 @@ pub struct ScrollViewport {
   pub vertical: bool,
 }
 
+/// The `ContentSize` area a Manipulate's output is aligned in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContentArea {
+  /// `None` leaves the side to the size of the output.
+  pub width: Option<f32>,
+  pub height: Option<f32>,
+  /// Where the output sits, as fractions from the left and the top.
+  pub x: f32,
+  pub y: f32,
+}
+
 impl LabelIcon {
   pub fn from_svg(svg: String) -> Self {
     let (width, height) = svg_root_size(&svg).unwrap_or((24.0, 24.0));
@@ -2108,6 +2119,11 @@ pub struct ManipulateState {
   /// The height of `ContentSize -> {w, h}`: a picture of automatic size
   /// taller than the content area is laid out again to fit it.
   pub content_height: Option<f64>,
+  /// `Alignment -> spec`: where output smaller than the `ContentSize` area
+  /// sits inside it, as fractions from the left and the top.
+  pub content_alignment: Option<(f64, f64)>,
+  /// The size the current picture or typeset text is drawn at.
+  output_size: Option<(f32, f32)>,
   /// Names of the controls drawn on the same line as the control before
   /// them (see `ManipulateSpec::row_joined_controls`).
   row_joined_controls: Vec<String>,
@@ -2888,6 +2904,8 @@ impl ManipulateState {
       successive_placements: spec.successive_placements,
       content_width: spec.content_width,
       content_height: spec.content_height,
+      content_alignment: spec.content_alignment,
+      output_size: None,
       row_joined_controls: spec.row_joined_controls,
       column_stacked_controls: spec.column_stacked_controls,
       grid_column_offsets: spec.grid_column_offsets,
@@ -5122,6 +5140,7 @@ impl ManipulateState {
     // dragging. The `svg` widget uploads synchronously in the same frame, so
     // the new graphic is drawn the instant it replaces the old one.
     self.body_sound = render.as_ref().ok().and_then(|r| r.sound.clone());
+    self.output_size = None;
     match render {
       Ok(result) => {
         let cleaned = if result.graphics.is_some() || result.result == "\0" {
@@ -5155,6 +5174,10 @@ impl ManipulateState {
               vertical: pane.vertical,
             });
           let svg = scroll_pane.map_or(svg, |pane| pane.content_svg);
+          self.output_size = self
+            .scroll_viewport
+            .map(|viewport| (viewport.width, viewport.height))
+            .or_else(|| svg_root_size(&svg));
           let handle = text_svg_handle(&svg);
           self.button_regions = button_regions_of(&svg);
           self.handle_regions = locator_handle_regions_of(&svg);
@@ -5184,6 +5207,8 @@ impl ManipulateState {
           self.mouse_region = None;
           self.typeset_output =
             result.output_svg.filter(|_| !cleaned.is_empty());
+          self.output_size =
+            self.typeset_output.as_deref().and_then(svg_root_size);
           self.typeset_handle = self
             .typeset_output
             .as_ref()
@@ -5214,6 +5239,23 @@ impl ManipulateState {
         self.error = Some(format!("{e}"));
       }
     }
+  }
+
+  /// The content area an explicit `Alignment` places the output in, or
+  /// `None` when there is no `Alignment` or no `ContentSize` to align
+  /// within. Output larger than the area grows it.
+  pub fn content_area(&self) -> Option<ContentArea> {
+    let (x, y) = self.content_alignment?;
+    let (output_width, output_height) = self.output_size?;
+    if self.content_width.is_none() && self.content_height.is_none() {
+      return None;
+    }
+    Some(ContentArea {
+      width: self.content_width.map(|w| (w as f32).max(output_width)),
+      height: self.content_height.map(|h| (h as f32).max(output_height)),
+      x: x as f32,
+      y: y as f32,
+    })
   }
 
   /// Move each named continuous control to its freshly resolved bounds and
@@ -16973,6 +17015,59 @@ mod repeated_option_tests {
     assert_eq!(width, 250.0);
     // Each broken line ends in the operator before the next term.
     assert!(svg.contains("+<") || svg.contains("+ <"), "{svg}");
+  }
+
+  /// `Alignment` places output smaller than the `ContentSize` area inside
+  /// it. The option used to be ignored, leaving the output at the top left.
+  #[test]
+  fn alignment_places_the_output_inside_the_content_area() {
+    let area = |body: &str, options: &str| {
+      let code = format!("Manipulate[{body}, {{n, 2, 9, 1}}, {options}]");
+      let expr = woxi::interpret_to_expr(&code).expect("parse Manipulate expr");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      state.reevaluate();
+      assert_eq!(state.error, None);
+      state.content_area()
+    };
+    let list = "Style[Range[n], 20]";
+    let expected = |width, height, x, y| {
+      Some(ContentArea {
+        width,
+        height,
+        x,
+        y,
+      })
+    };
+    let (w, h) = (Some(400.0), Some(250.0));
+    let sized = |alignment: &str| {
+      area(
+        list,
+        &format!("ContentSize -> {{400, 250}}, Alignment -> {alignment}"),
+      )
+    };
+    assert_eq!(sized("Center"), expected(w, h, 0.5, 0.5));
+    assert_eq!(sized("{Right, Center}"), expected(w, h, 1.0, 0.5));
+    assert_eq!(sized("Bottom"), expected(w, h, 0.0, 1.0));
+    assert_eq!(sized("Automatic"), None);
+    // A bare width leaves the height to the output.
+    assert_eq!(
+      area(list, "ContentSize -> 400, Alignment -> Center"),
+      expected(w, None, 0.5, 0.5)
+    );
+    // Without a content size or an alignment there is nothing to place.
+    assert_eq!(area(list, "Alignment -> Center"), None);
+    assert_eq!(area(list, "ContentSize -> {400, 250}"), None);
+    // A picture is aligned too, and grows an area too small for it.
+    let picture = "Graphics[Disk[], ImageSize -> {300, 200}]";
+    assert_eq!(
+      area(picture, "ContentSize -> {400, 250}, Alignment -> Center"),
+      expected(w, h, 0.5, 0.5)
+    );
+    assert_eq!(
+      area(picture, "ContentSize -> {100, 250}, Alignment -> Center"),
+      expected(Some(300.0), h, 0.5, 0.5)
+    );
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
