@@ -8976,7 +8976,10 @@ Found comparing `Export[…, "SVG"]` of both engines:
   but a `Grid` without `Spacings` adds nothing in Woxi, so the two do not
   meet at Wolfram's default `v`. (Measured off a stored front-end
   rendering of a `Text@Grid` table, not re-verified against
-  wolframscript.)
+  wolframscript.) A lone `Spacings -> h` is `{h, Automatic}` in both
+  engines: a snapshot of `Grid[…, ItemSize -> {{6, 2}}, Spacings -> 1]`
+  of 18 pt rows has a row pitch of about 21 pt, the same as without
+  `Spacings`.
 - A `TableHeadings` rule adds 1 pt to the gap it sits in only in Wolfram.
 - Table and typeset text is 14 pt in Woxi, 13 pt in Wolfram, so every
   table is about 8% larger (the row pitch, 1.33 em, and the column gaps
