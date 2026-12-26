@@ -114,6 +114,7 @@ fn main() {
   let all_cells = with_sources;
 
   let mut widget_count = 0;
+  let mut recomputed: Vec<String> = Vec::new();
   for (idx, cell) in all_cells.iter().enumerate() {
     // A standalone stored widget dump (no Input cell, e.g. a notebook
     // downloaded from the Demonstrations Project) is rebuilt into a plain
@@ -150,6 +151,13 @@ fn main() {
       unprotect_context_symbols(&next.content);
     }
     for stmt in woxi::split_into_statements(&code) {
+      // Like the Studio, a computed own value the cells made gives way to
+      // the saved one of a later widget.
+      for sym in woxi::functions::graphics::computed_own_value_symbols(&stmt) {
+        if !recomputed.contains(&sym) {
+          recomputed.push(sym);
+        }
+      }
       // Evaluate once, exactly like the studio, and inspect the returned
       // expression (evaluating again would repeat the side effects).
       let eval = woxi::interpret_with_stdout(&stmt);
@@ -174,7 +182,9 @@ fn main() {
         && let Some(init) =
           woxi::notebook::extract_saved_initialization(&next.content)
       {
-        woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(&init);
+        woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(
+          &init, &recomputed,
+        );
       }
       let Some(state) = manipulate::ManipulateState::from_expr(&expr) else {
         if let Ok(res) = &eval
