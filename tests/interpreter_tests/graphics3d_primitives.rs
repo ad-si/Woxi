@@ -1402,6 +1402,24 @@ mod solids {
   }
 }
 
+/// Two halves of a face split along a cut overlap there, so no light seam
+/// traces the cut, but only the half drawn first is widened: the other one
+/// paints over the overlap. Regression: both were widened, and the later
+/// one covered what lay in front of the first.
+#[test]
+fn only_the_earlier_half_of_a_split_face_is_widened() {
+  let s = svg("Graphics3D[{EdgeForm[], Cuboid[]}, Boxed -> False]");
+  let corners: Vec<usize> = s
+    .lines()
+    .filter(|l| l.starts_with("<polygon"))
+    .filter_map(|l| l.split("points=\"").nth(1)?.split('"').next())
+    .map(|points| points.split_whitespace().count())
+    .collect();
+  assert!(!corners.is_empty(), "{s}");
+  let widened = corners.iter().filter(|&&n| n > 3).count();
+  assert_eq!(2 * widened, corners.len(), "{corners:?}");
+}
+
 /// A `Line` is drawn with a depth offset toward the viewer, like the
 /// Wolfram front end draws it: a curve lying a little inside a solid (a
 /// profile curve through the stack of disks approximating its solid of
@@ -1488,6 +1506,27 @@ mod line_depth_offset {
     let (covered, total) = red_pieces_covered(&s);
     assert!(total > 0, "{s}");
     assert_eq!(covered, total, "{s}");
+  }
+
+  /// Regression: the offset was half again as large as Wolfram's, so an
+  /// axis running through the middle of a ring was drawn over the ring,
+  /// while it should only show over a rod too thin to hide it.
+  #[test]
+  fn axis_shows_over_a_thin_rod_but_not_a_thick_one() {
+    let axis_in_rod = |radius: &str| {
+      let s = svg(&format!(
+        "Graphics3D[{{Red, Line[{{{{0, -8, 0}}, {{0, 8, 0}}}}], White, \
+         Cylinder[{{{{0, -10, 0}}, {{0, 10, 0}}}}, {radius}]}}, \
+         PlotRange -> {{{{-20, 20}}, {{-20, 20}}, {{-20, 20}}}}, \
+         ViewPoint -> {{0, 0.3, -3}}, Boxed -> False]"
+      ));
+      let (covered, total) = red_pieces_covered(&s);
+      assert!(total > 0, "{s}");
+      (covered, total)
+    };
+    assert_eq!(axis_in_rod("0.3").0, 0);
+    let (covered, total) = axis_in_rod("1");
+    assert_eq!(covered, total);
   }
 
   /// A profile curve along the edge of its surface of revolution, cut
