@@ -96,6 +96,14 @@ pub fn throw_failure(f: Expr) -> InterpreterError {
   )
 }
 
+/// Whether a held expression mentions one of the `Confirm*` functions.
+pub fn contains_confirmation(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { name, .. } if name.starts_with("Confirm"))
+    || crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(contains_confirmation)
+}
+
 /// True when a caught `Throw` is one of ours.
 pub fn is_confirmation_throw(tag: &Option<Box<Expr>>) -> bool {
   matches!(tag.as_deref(), Some(Expr::Identifier(s)) if s == CONFIRMATION_TAG)

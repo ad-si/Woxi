@@ -3397,6 +3397,109 @@ fn real_quadratic_fundamental_unit(
   Some(((p, one.clone()), (q, one)))
 }
 
+/// `AlgebraicNumber[θ, {c0, c1, …}]` in its normal form: θ is an algebraic
+/// integer, as `RootReduce` writes it, with as many coefficients as its
+/// degree. A rational number, one with coefficients that are not rational or
+/// a θ that is not algebraic is the plain value `c0 + c1 θ + …`.
+pub fn algebraic_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let unchanged = || Ok(unevaluated("AlgebraicNumber", args));
+  let (theta, Expr::List(coefficients)) = (&args[0], &args[1]) else {
+    return unchanged();
+  };
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let value = || {
+    Ok(
+      algebraic_number_value(&unevaluated("AlgebraicNumber", args))
+        .unwrap_or_else(|| unevaluated("AlgebraicNumber", args)),
+    )
+  };
+  let rational = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  let golden = matches!(theta, Expr::Identifier(s) | Expr::Constant(s) if s == "GoldenRatio");
+  let theta = &if golden {
+    crate::functions::polynomial_ast::root_reduce_ast(&[ev(&call1(
+      "FunctionExpand",
+      theta.clone(),
+    ))?])?
+  } else {
+    theta.clone()
+  };
+  if !coefficients.iter().all(rational)
+    || rational(theta)
+    || !is_explicit_algebraic(theta)
+    || crate::functions::math_ast::contains_inexact_real(theta)
+  {
+    return value();
+  }
+  let x = id_expr("generator$0");
+  let minimal =
+    crate::quietly(|| minimal_polynomial_core(&[theta.clone(), x.clone()]))?;
+  let list = |e: Expr| -> Result<Vec<Expr>, InterpreterError> {
+    Ok(match ev(&call("CoefficientList", vec![e, x.clone()]))? {
+      Expr::List(ref items) => items.to_vec(),
+      _ => Vec::new(),
+    })
+  };
+  let minimal_list = list(minimal.clone())?;
+  let degree = minimal_list.len().saturating_sub(1);
+  let Some(leading) = minimal_list.last().filter(|c| rational(c)) else {
+    return unchanged();
+  };
+  if degree < 2 {
+    return unchanged();
+  }
+  let powers = coefficients
+    .iter()
+    .enumerate()
+    .map(|(i, c)| times2(c.clone(), pow2(x.clone(), Expr::Integer(i as i128))))
+    .collect();
+  let mut reduced = list(call(
+    "PolynomialRemainder",
+    vec![plus(powers), minimal, x.clone()],
+  ))?;
+  while reduced.len() > 1 && matches!(reduced.last(), Some(Expr::Integer(0))) {
+    reduced.pop();
+  }
+  if reduced.len() <= 1 {
+    return Ok(reduced.pop().unwrap_or(Expr::Integer(0)));
+  }
+  // The least multiple of θ that is an algebraic integer: k θ is a root of
+  // the monic polynomial with the coefficients c_i/c_n k^(n - i).
+  let leading = {
+    let integral = |k: i128| {
+      minimal_list.iter().enumerate().all(|(i, c)| {
+        ev(&div2(
+          times2(
+            c.clone(),
+            pow2(Expr::Integer(k), Expr::Integer((degree - i) as i128)),
+          ),
+          leading.clone(),
+        ))
+        .is_ok_and(|q| matches!(q, Expr::Integer(_) | Expr::BigInteger(_)))
+      })
+    };
+    match leading {
+      Expr::Integer(n) => (1..n.abs().min(1000))
+        .find(|k| n % k == 0 && integral(*k))
+        .map_or_else(|| leading.clone(), Expr::Integer),
+      _ => leading.clone(),
+    }
+  };
+  let theta = ev(&call1("RootReduce", times2(leading.clone(), theta.clone())))?;
+  let mut scaled = reduced
+    .into_iter()
+    .enumerate()
+    .map(|(i, c)| ev(&div2(c, pow2(leading.clone(), Expr::Integer(i as i128)))))
+    .collect::<Result<Vec<_>, _>>()?;
+  scaled.resize(degree, Expr::Integer(0));
+  Ok(call(
+    "AlgebraicNumber",
+    vec![theta, Expr::List(scaled.into())],
+  ))
+}
+
 /// The number `AlgebraicNumber[θ, {c0, c1, …}]` stands for, `c0 + c1 θ +
 /// …`, or None for anything else.
 pub fn algebraic_number_value(e: &Expr) -> Option<Expr> {
