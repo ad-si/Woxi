@@ -6347,6 +6347,38 @@ mod nonlinear_model_fit {
     );
   }
 
+  // The derivative of (x/b)^c in the exponent is 0 Log[0] at x = 0, though
+  // the model itself is smooth in its parameters there. That one point must
+  // not keep the fit at its starting values, whatever the method.
+  #[test]
+  fn fit_moves_past_a_point_where_a_derivative_is_indeterminate() {
+    let data = "Table[{x, 6 (1 - Exp[-(x/20)^3])}, {x, 0., 50., 5.}]";
+    let model = "a (1 - Exp[-(x/b)^c]), {{a, 5.}, {b, 25.}, {c, 2.}}, x";
+    assert_eq!(
+      interpret(&format!(
+        "Round[{{a, b, c}} /. NonlinearModelFit[{data}, {model}][\
+         \"BestFitParameters\"], 10^-6]"
+      ))
+      .unwrap(),
+      "{6, 20, 3}"
+    );
+    assert_eq!(
+      interpret(&format!(
+        "Round[{{a, b, c}} /. FindFit[{data}, {model}], 10^-6]"
+      ))
+      .unwrap(),
+      "{6, 20, 3}"
+    );
+    assert_eq!(
+      interpret(&format!(
+        "Round[{{a, b, c}} /. NonlinearModelFit[{data}, {model}, \
+         Method -> \"QuasiNewton\"][\"BestFitParameters\"], 10^-3]"
+      ))
+      .unwrap(),
+      "{6, 20, 3}"
+    );
+  }
+
   // "RSquared"/"AdjustedRSquared" are the same goodness-of-fit properties
   // LinearModelFit reports; NonlinearModelFit must answer them too (a
   // Demonstrations pattern is displaying the fit quality next to a plot).

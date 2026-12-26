@@ -64072,8 +64072,19 @@ const UNBOUNDED_POINT_LIMITS: (usize, usize) = (0, usize::MAX);
 /// disables it.
 ///
 /// `True`, `Automatic` and `All` leave the count unbounded, `{min, max}`
-/// keeps it within that range, and a bare positive integer caps it.
+/// keeps it within that range, a bare positive integer caps it, and
+/// `{mode, limits}` combines one of the symbols with either count form.
+/// Limits that are not literal (`{n, n}` with a control variable `n`) are
+/// evaluated against the current bindings.
 fn locator_auto_create_limits(option: &Expr) -> Option<(usize, usize)> {
+  let value = manipulate_bound_expr_deep(locator_auto_create_value(option)?).0;
+  let value = crate::evaluator::evaluate_expr_to_expr(&value).unwrap_or(value);
+  auto_create_value_limits(&value)
+}
+
+/// The value of a `LocatorAutoCreate -> value` option, `None` for any other
+/// expression.
+fn locator_auto_create_value(option: &Expr) -> Option<&Expr> {
   let (Expr::Rule {
     pattern,
     replacement,
@@ -64085,10 +64096,39 @@ fn locator_auto_create_limits(option: &Expr) -> Option<(usize, usize)> {
   else {
     return None;
   };
-  if !matches!(pattern.as_ref(), Expr::Identifier(s) if s == "LocatorAutoCreate")
-  {
-    return None;
-  }
+  matches!(pattern.as_ref(), Expr::Identifier(s) if s == "LocatorAutoCreate")
+    .then_some(replacement.as_ref())
+}
+
+/// The code of a Locator spec's `LocatorAutoCreate` value when it follows
+/// other control variables (`{All, {n, n}}` next to a setter for `n`) or
+/// mentions `Dynamic[…]`, so the point-count limits can follow them.
+fn dynamic_point_limits_code(
+  spec: &Expr,
+  siblings: &[String],
+) -> Option<String> {
+  let Expr::List(items) = spec else { return None };
+  let value = items.iter().find_map(locator_auto_create_value)?;
+  let (stripped, found) = manipulate_bound_expr_deep(value);
+  (found || expr_references_any(&stripped, siblings))
+    .then(|| crate::syntax::expr_to_source_form(&stripped))
+}
+
+/// Re-resolve the code of a Locator's dynamic `LocatorAutoCreate` value
+/// against the interpreter's current globals, as
+/// [`manipulate_eval_bound_code`] does for a slider's bound. `None` when it
+/// states no limits, in which case the control keeps the ones it has.
+pub fn manipulate_eval_point_limits_code(code: &str) -> Option<(usize, usize)> {
+  auto_create_value_limits(&crate::interpret_to_expr(code).ok()?)
+}
+
+/// The point-count limits an evaluated `LocatorAutoCreate` value states (see
+/// [`locator_auto_create_limits`]).
+fn auto_create_value_limits(value: &Expr) -> Option<(usize, usize)> {
+  let is_mode = |e: &Expr| {
+    matches!(e, Expr::Identifier(s)
+      if s == "True" || s == "Automatic" || s == "All")
+  };
   // A count bound: a non-negative integer, or `Infinity` for "no limit".
   let bound = |e: &Expr| -> Option<usize> {
     match e {
@@ -64100,12 +64140,11 @@ fn locator_auto_create_limits(option: &Expr) -> Option<(usize, usize)> {
       _ => None,
     }
   };
-  match replacement.as_ref() {
-    Expr::Identifier(s) if s == "True" || s == "Automatic" || s == "All" => {
-      Some(UNBOUNDED_POINT_LIMITS)
-    }
+  match value {
+    mode if is_mode(mode) => Some(UNBOUNDED_POINT_LIMITS),
     Expr::List(bounds) => match bounds.as_slice() {
       [] => None,
+      [mode, limits] if is_mode(mode) => auto_create_value_limits(limits),
       [lo, hi] => match (bound(lo), bound(hi)) {
         (Some(lo), Some(hi)) if lo <= hi => Some((lo, hi)),
         _ => Some(UNBOUNDED_POINT_LIMITS),
@@ -64814,6 +64853,11 @@ pub struct ManipulateSpec {
   /// initial values produce — the frontend re-evaluates this code fragment
   /// against the live bindings after every change and rebuilds the choices.
   pub dynamic_values: Vec<(String, String)>,
+  /// `LocatorAutoCreate` values that reference other control variables, as
+  /// `(control name, value code)`: `LocatorAutoCreate -> {All, {n, n}}` next
+  /// to a setter for `n` allows as many points as the setter says, so the
+  /// frontend re-evaluates the limits against the live bindings.
+  pub dynamic_point_limits: Vec<(String, String)>,
   /// Control captions that follow another control's variable, as `(control
   /// name, caption code)`: `{{c, -2, Dynamic[If[mode == 0, Subscript[x, 2],
   /// Subscript[z, 0]]]}, -2, 1}` names the same slider after a different
@@ -66731,6 +66775,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   // branch-governed variable, in declaration order (`None` for a variant
   // whose choices are not a plain domain; see `variant_dynamic_values`).
   let mut variant_values: Vec<(String, Vec<Option<String>>)> = Vec::new();
+  let mut dynamic_point_limits: Vec<(String, String)> = Vec::new();
   for spec in &arg_items {
     if let Expr::Rule {
       pattern,
@@ -67405,6 +67450,11 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         }
         if let Some(code) = values_code {
           dynamic_values.push((c.name().to_string(), code));
+        }
+        if matches!(c, ManipulateControl::Locator { .. })
+          && let Some(code) = dynamic_point_limits_code(&spec, &sibling_names)
+        {
+          dynamic_point_limits.push((c.name().to_string(), code));
         }
         if let Some(code) = dynamic_label_code(&spec, &sibling_names) {
           dynamic_labels.push((c.name().to_string(), code));
@@ -68266,6 +68316,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     }
     for (_, code) in dynamic_values
       .iter_mut()
+      .chain(dynamic_point_limits.iter_mut())
       .chain(dynamic_labels.iter_mut())
       .chain(control_backgrounds.iter_mut())
     {
@@ -68372,6 +68423,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_visible,
     dynamic_bounds,
     dynamic_values,
+    dynamic_point_limits,
     dynamic_labels,
     control_backgrounds,
     control_image_widths,
@@ -74520,6 +74572,25 @@ fn manipulate_initial_value_bindings(specs: &[Expr]) -> Vec<(String, String)> {
         }
         Expr::Identifier(name) => {
           let first = items.get(1)?;
+          // `{u, {}, {}, ControlType -> None}`: a hidden variable spelled
+          // with a range starts at its lower end, whatever that is, and one
+          // with an empty domain starts at `{}`, so a sibling that is
+          // initialized from it (`{{p, u}, …, Locator}`) resolves.
+          let is_domain =
+            |it: &&Expr| {
+              !matches!(it, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+                && !matches!(it, Expr::Identifier(s) if is_control_type_name(s) || s == "None")
+            };
+          if spec_hides_control(items)
+            && is_domain(&first)
+            && (items[2..].iter().any(|it| is_domain(&it))
+              || matches!(first, Expr::List(l) if l.is_empty()))
+          {
+            return Some((
+              name.clone(),
+              crate::syntax::expr_to_source_form(first),
+            ));
+          }
           // `{u, {c1, c2, …}}` (optionally followed by options or a control
           // type): a choice control starts at its first choice — the
           // left-hand side of a `value -> label` entry — so a sibling
@@ -75602,6 +75673,7 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
+    dynamic_point_limits: Vec::new(),
     dynamic_labels: Vec::new(),
     control_backgrounds: Vec::new(),
     control_image_widths: Vec::new(),
@@ -75705,6 +75777,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
+    dynamic_point_limits: Vec::new(),
     dynamic_labels: Vec::new(),
     control_backgrounds: Vec::new(),
     control_image_widths: Vec::new(),
@@ -75819,6 +75892,7 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
+    dynamic_point_limits: Vec::new(),
     dynamic_labels: Vec::new(),
     control_backgrounds: Vec::new(),
     control_image_widths: Vec::new(),
@@ -76164,6 +76238,7 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
+    dynamic_point_limits: Vec::new(),
     dynamic_labels: Vec::new(),
     control_backgrounds: Vec::new(),
     control_image_widths: Vec::new(),
@@ -76247,6 +76322,7 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
+    dynamic_point_limits: Vec::new(),
     dynamic_labels: Vec::new(),
     control_backgrounds: Vec::new(),
     control_image_widths: Vec::new(),
@@ -76339,6 +76415,7 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
+    dynamic_point_limits: Vec::new(),
     dynamic_labels: Vec::new(),
     control_backgrounds: Vec::new(),
     control_image_widths: Vec::new(),
@@ -83179,8 +83256,13 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
       } => {
         let point_parts: Vec<String> =
           points.iter().map(|(x, y)| format!("[{x},{y}]")).collect();
+        // Limits that follow another control are only the initial ones; the
+        // browser front ends keep no track of them, so they leave the count
+        // free rather than hold it at a stale bound.
+        let follows = spec.dynamic_point_limits.iter().any(|(n, _)| n == name);
+        let min_points = if follows { &0 } else { min_points };
         // An unbounded count has no `maxPoints`.
-        let max_json = if *max_points == usize::MAX {
+        let max_json = if follows || *max_points == usize::MAX {
           "null".to_string()
         } else {
           max_points.to_string()
@@ -88275,6 +88357,72 @@ mod manipulate_dynamic_control_list_tests {
       json("LocatorAutoCreate -> True")
         .contains(r#""autoCreate":true,"minPoints":0,"maxPoints":null"#)
     );
+  }
+
+  /// `LocatorAutoCreate -> {mode, limits}` combines a mode with the count
+  /// limits, and limits naming another control follow it.
+  #[test]
+  fn locator_auto_create_limits_follow_another_control() {
+    let limits = |option: &str| {
+      let s = spec(&format!(
+        "Manipulate[pts, {{{{pts, {{{{0, 0}}, {{1, 1}}}}}}, {{-1, -1}}, \
+         {{3, 2}}, Locator, LocatorAutoCreate -> {option}}}, \
+         {{{{n, 2}}, {{1, 2, 3}}}}]"
+      ));
+      let json = manipulate_spec_to_json(&s);
+      match &s.controls[0] {
+        ManipulateControl::Locator {
+          auto_create,
+          point_limits,
+          ..
+        } => (*auto_create, *point_limits, s.dynamic_point_limits, json),
+        other => panic!("expected a Locator control, got {other:?}"),
+      }
+    };
+    let (auto, count, dynamic, json) = limits("{All, {1, 4}}");
+    assert_eq!((auto, count), (true, (1, 4)));
+    assert!(dynamic.is_empty(), "{dynamic:?}");
+    assert!(json.contains(r#""minPoints":1,"maxPoints":4"#), "{json}");
+    assert_eq!(limits("{True, 3}").1, (0, 3));
+
+    let (auto, count, dynamic, json) = limits("{All, {n, 2 n}}");
+    assert_eq!((auto, count), (true, (2, 4)));
+    assert_eq!(dynamic.len(), 1, "{dynamic:?}");
+    assert_eq!(dynamic[0].0, "pts");
+    let eval = |n: &str| {
+      crate::with_scoped_globals(&[("n".to_string(), n.to_string())], || {
+        manipulate_eval_point_limits_code(&dynamic[0].1)
+      })
+    };
+    assert_eq!(eval("3"), Some((3, 6)));
+    assert!(json.contains(r#""minPoints":0,"maxPoints":null"#), "{json}");
+  }
+
+  /// A control initialized from a hidden variable that is spelled with a
+  /// range (`{u, start, end, ControlType -> None}`) or an empty domain
+  /// starts at that variable's starting value, whatever its type.
+  #[test]
+  fn locator_starts_from_a_hidden_variable_spelled_with_a_range() {
+    for (hidden, count) in [
+      ("{start, {}, {}, ControlType -> None}", 0),
+      ("{start, {}, ControlType -> None}", 0),
+      (
+        "{start, {{1, 1}, {2, 1}}, {{1, 1}, {2, 1}}, ControlType -> None}",
+        2,
+      ),
+    ] {
+      let s = spec(&format!(
+        "Manipulate[Length[pts], {{{{pts, start}}, {{0, 0}}, {{3, 2}}, \
+         Locator, LocatorAutoCreate -> True}}, {hidden}]"
+      ));
+      match &s.controls[0] {
+        ManipulateControl::Locator { points, single, .. } => {
+          assert_eq!(points.len(), count, "{hidden}");
+          assert!(!single, "{hidden}");
+        }
+        other => panic!("{hidden}: expected a Locator, got {other:?}"),
+      }
+    }
   }
 
   /// The pane form of the same option carries its limits too.

@@ -2171,6 +2171,10 @@ pub struct ManipulateState {
   /// (InputForm code), re-resolved on every change the way
   /// `dynamic_bounds` are.
   dynamic_values: Vec<(String, String)>,
+  /// Per-Locator `LocatorAutoCreate` values that follow another control's
+  /// variable (`(control name, code)`), re-resolved to point-count limits
+  /// on every change (`{All, {n, n}}` next to a setter for `n`).
+  dynamic_point_limits: Vec<(String, String)>,
   /// Per-control captions that follow another control's variable (InputForm
   /// code), re-typeset on every change like `dynamic_values` are.
   dynamic_labels: Vec<(String, String)>,
@@ -2913,6 +2917,7 @@ impl ManipulateState {
       dynamic_bounds: spec.dynamic_bounds,
       default_step_controls,
       dynamic_values: spec.dynamic_values,
+      dynamic_point_limits: spec.dynamic_point_limits,
       dynamic_labels: spec.dynamic_labels,
       label_svgs: Vec::new(),
       value_icons: Default::default(),
@@ -4728,6 +4733,7 @@ impl ManipulateState {
       .collect();
     let dynamic_bounds = self.dynamic_bounds.clone();
     let dynamic_values = self.dynamic_values.clone();
+    let dynamic_point_limits = self.dynamic_point_limits.clone();
     let dynamic_labels = self.dynamic_labels.clone();
     let control_label_code = self.control_label_code.clone();
     let content_width = self.content_width;
@@ -4747,7 +4753,7 @@ impl ManipulateState {
       display_trees,
       (enabled, faces, continuous),
       (visible, shown_parts),
-      (resolved_bounds, resolved_corners),
+      (resolved_bounds, resolved_corners, resolved_point_limits),
       resolved_values,
       resolved_labels,
       resolved_button_labels,
@@ -4932,6 +4938,14 @@ impl ManipulateState {
           (lo.is_some() || hi.is_some()).then(|| (name.clone(), lo, hi))
         })
         .collect();
+      // And how many points a Locator may hold (as many as a setter says).
+      let point_limits: Vec<(String, (usize, usize))> = dynamic_point_limits
+        .iter()
+        .filter_map(|(name, code)| {
+          woxi::functions::graphics::manipulate_eval_point_limits_code(code)
+            .map(|limits| (name.clone(), limits))
+        })
+        .collect();
       // Likewise for choice lists built from another control's variable
       // (a level setter offering fewer levels in 3D).
       let values: Vec<(String, _)> = dynamic_values
@@ -4966,7 +4980,7 @@ impl ManipulateState {
         trees,
         (enabled, faces, continuous),
         (visible, shown_parts),
-        (resolved, corners),
+        (resolved, corners, point_limits),
         values,
         labels,
         button_labels,
@@ -5068,6 +5082,19 @@ impl ManipulateState {
     }
     self.apply_dynamic_bounds(&resolved_bounds);
     self.apply_dynamic_corners(&resolved_corners);
+    for (name, limits) in resolved_point_limits {
+      for ctrl in &mut self.controls {
+        if let ControlState::Locator {
+          name: n,
+          point_limits,
+          ..
+        } = ctrl
+          && *n == name
+        {
+          *point_limits = limits;
+        }
+      }
+    }
     self.apply_dynamic_labels(resolved_labels);
     self.apply_button_labels(resolved_button_labels);
     // A re-resolved choice list may drop the value the body was just
@@ -15722,6 +15749,71 @@ mod mapped_layout_tests {
     let dump = format!("{node:?}");
     assert!(dump.contains("high") && dump.contains("150.00"), "{dump}");
     assert!(!dump.contains("Switch"), "{dump}");
+  }
+
+  /// A Locator starting from a hidden `{start, {}, {}, ControlType ->
+  /// None}` variable is a live list of points: a button-like setter seeds
+  /// it with as many points as another control says, `LocatorAutoCreate ->
+  /// {All, {n, n}}` holds it at that count, dragged points reach the body,
+  /// and `Enabled` freezes it. It used to be baked into the body as a
+  /// constant, so no locator ever showed.
+  #[test]
+  fn locator_seeded_by_a_setter_holds_the_count_another_control_sets() {
+    let code = r#"Manipulate[
+      If[place, place = False; open = True; marks = seeds[[1 ;; n]]];
+      If[accept, accept = False; open = False; kept = marks];
+      Graphics[{Point[kept]}, PlotRange -> {{0, 10}, {0, 5}}, Frame -> True],
+      {{n, 0}, {0, 1, 2, 3}},
+      {{marks, start}, {0, 0}, {w, 5}, Locator,
+        LocatorAutoCreate -> {All, {n, n}}, Enabled -> open},
+      {{place, False}, {True -> "place"}, ControlType -> Setter},
+      {{accept, False}, {True -> "accept"}, ControlType -> Setter},
+      {{w, 10}, 5, 20},
+      {start, {}, {}, ControlType -> None},
+      {{kept, {}}, ControlType -> None},
+      {{open, True}, ControlType -> None},
+      {{seeds, {{1, 1}, {4, 1}, {7, 1}}}, ControlType -> None},
+      TrackedSymbols :> {n, place, accept, w}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let position = |state: &ManipulateState, name: &str| {
+      state
+        .controls
+        .iter()
+        .position(|c| c.name() == name)
+        .unwrap_or_else(|| panic!("no control {name}"))
+    };
+    let marks = position(&state, "marks");
+    let locator = |state: &ManipulateState| match &state.controls[marks] {
+      ControlState::Locator {
+        points,
+        point_limits,
+        ..
+      } => (points.clone(), *point_limits),
+      other => panic!("expected a Locator, got {other:?}"),
+    };
+    assert_eq!(locator(&state), (vec![], (0, 0)));
+    assert!(!state.controls[marks].add_locator_point());
+
+    let set = |state: &mut ManipulateState, name: &str, value: &str| {
+      let idx = position(state, name);
+      state.controls[idx].set_current_from_code(value);
+      state.reevaluate();
+    };
+    set(&mut state, "n", "2");
+    set(&mut state, "place", "True");
+    assert_eq!(locator(&state), (vec![(1.0, 1.0), (4.0, 1.0)], (2, 2)));
+    assert!(!state.controls[marks].add_locator_point());
+    assert!(!state.controls[marks].remove_locator_point(0));
+    assert!(state.control_is_enabled[marks]);
+
+    assert!(state.controls[marks].move_locator_point(1, 0, 6.5));
+    set(&mut state, "accept", "True");
+    let kept = state.state.iter().find(|(n, _)| n == "kept").unwrap();
+    assert_eq!(kept.1, "{{1, 1}, {6.5, 1}}");
+    assert_eq!(locator(&state).0, vec![(1.0, 1.0), (6.5, 1.0)]);
+    assert!(!state.control_is_enabled[marks]);
   }
 
   /// A point `Locator` whose far corner is written with two other controls
