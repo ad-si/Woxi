@@ -9412,6 +9412,106 @@ mod distribution_parameter_assumptions {
   }
 
   #[test]
+  fn list_bounded_and_dependent_parameters() {
+    for (dist, expected) in [
+      (
+        "NegativeMultinomialDistribution[n, {p, q}]",
+        "n > 0 && p >= 0 && q >= 0 && p + q < 1",
+      ),
+      (
+        "MultivariateHypergeometricDistribution[n, {a, b, c}]",
+        "Element[n, Integers] && n > 0 && Element[a | b | c, Integers] && a >= 0 && b >= 0 && c >= 0 && a + b + c >= n",
+      ),
+      ("BernoulliDistribution[p]", "0 <= p <= 1"),
+      (
+        "BinomialDistribution[n, p]",
+        "Element[n, Integers] && n >= 0 && 0 <= p <= 1",
+      ),
+      (
+        "ParetoDistribution[k, a, m]",
+        "k > 0 && a > 0 && Element[m, Reals]",
+      ),
+      (
+        "UniformDistribution[{a, b}]",
+        "Element[a | b, Reals] && a < b",
+      ),
+      (
+        "TriangularDistribution[{a, b}, c]",
+        "Element[a | b, Reals] && a < c < b",
+      ),
+      ("DirichletDistribution[{a, b}]", "a > 0 && b > 0"),
+      (
+        "BinormalDistribution[{a, b}, r]",
+        "a > 0 && b > 0 && -1 < r < 1",
+      ),
+      (
+        "HyperbolicDistribution[a, b, d, m]",
+        "Element[b, Reals] && Abs[b] < a && d > 0 && Element[m, Reals]",
+      ),
+      (
+        "HypergeometricDistribution[n, k, t]",
+        "Element[n | k | t, Integers] && Inequality[0, Less, n, LessEqual, t] && 0 <= k <= t",
+      ),
+      ("NormalDistribution[]", "True"),
+      ("PERTDistribution[{0, 1}, 2]", "False"),
+      (
+        "MultinormalDistribution[{0, 0}, {{1, 1/2}, {1/2, 1}}]",
+        "True",
+      ),
+      ("MultinormalDistribution[{0, 0}, {{1, 2}, {2, 1}}]", "False"),
+    ] {
+      assert_eq!(
+        interpret(&format!("DistributionParameterAssumptions[{dist}]"))
+          .unwrap(),
+        expected,
+        "{dist}"
+      );
+    }
+  }
+
+  #[test]
+  fn parameter_q_rejects_a_violated_condition() {
+    for (dist, expected) in [
+      ("RayleighDistribution[-1]", "False"),
+      ("RayleighDistribution[2]", "True"),
+      ("TriangularDistribution[{0, 1}, 3]", "False"),
+      ("DirichletDistribution[{1, -2}]", "False"),
+    ] {
+      assert_eq!(
+        interpret(&format!("DistributionParameterQ[{dist}]")).unwrap(),
+        expected,
+        "{dist}"
+      );
+    }
+  }
+
+  #[test]
+  fn fisher_hypergeometric_pdf() {
+    for (code, expected) in [
+      // With even odds it is the hypergeometric distribution.
+      (
+        "PDF[FisherHypergeometricDistribution[3, 4, 10, 1], 2]",
+        "3/10",
+      ),
+      (
+        "PDF[FisherHypergeometricDistribution[3, 4, 10, 2], 2]",
+        "36/79",
+      ),
+      ("PDF[FisherHypergeometricDistribution[3, 4, 10, 2], 4]", "0"),
+      (
+        "Sum[PDF[FisherHypergeometricDistribution[5, 4, 7, 3], k], {k, 0, 5}]",
+        "1",
+      ),
+      (
+        "PDF[FisherHypergeometricDistribution[n, a, b, w], k]",
+        "PDF[FisherHypergeometricDistribution[n, a, b, w], k]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
   fn unknown_distribution_stays_unevaluated() {
     assert_eq!(
       interpret("DistributionParameterAssumptions[FooDistribution[l]]")

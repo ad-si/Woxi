@@ -543,8 +543,8 @@ fn apart_linear_factors(
     };
     composite |= [&slope, &offset].iter().any(|c| {
       crate::functions::math_ast::expr_to_rational(c).is_none()
-        && !(crate::functions::predicate_ast::is_numeric_q(c)
-          && !super::contains_imaginary(c))
+        && (!crate::functions::predicate_ast::is_numeric_q(c)
+          || super::contains_imaginary(c))
     });
     // The factor over its slope, `x - root`.
     let root = eval(&call1(

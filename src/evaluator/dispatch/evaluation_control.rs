@@ -397,6 +397,9 @@ pub fn dispatch_evaluation_control(
     "HypergeometricDistribution" if args.len() == 3 => {
       return Some(Ok(unevaluated("HypergeometricDistribution", args)));
     }
+    "FisherHypergeometricDistribution" if args.len() == 4 => {
+      return Some(Ok(unevaluated("FisherHypergeometricDistribution", args)));
+    }
     "BinormalDistribution" if (1..=3).contains(&args.len()) => {
       return Some(Ok(unevaluated("BinormalDistribution", args)));
     }

@@ -1178,6 +1178,12 @@ fn extract_typeset_box(s: &str) -> Option<String> {
       "ConjugateTranspose2" => "ConjugateTranspose",
       other => other,
     };
+    // `TemplateBox[{}, "Reals"]` (typeset as `ℝ`) is the domain itself.
+    if parts.iter().all(|p| p.trim().is_empty())
+      && crate::functions::graphics::number_domain_glyph(name).is_some()
+    {
+      return Some(name.to_string());
+    }
     if matches!(
       name,
       "Superscript"
@@ -3649,6 +3655,14 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
     && args.len() >= 2
   {
     let tag = args.last().unwrap().trim().trim_matches('"');
+    // `TemplateBox[{}, "Reals"]` reads as the letter it is typeset as.
+    if template_box_parts(&args[0])
+      .iter()
+      .all(|p| p.trim().is_empty())
+      && let Some(glyph) = crate::functions::graphics::number_domain_glyph(tag)
+    {
+      return glyph.to_string();
+    }
     if matches!(tag, "RowDefault" | "RowWithSeparator" | "RowWithSeparators") {
       // A string-typed slot is written doubly quoted (the FrontEnd's usual
       // convention for a `Row[…]` element that is itself a string, e.g.
@@ -11775,6 +11789,20 @@ Cell[BoxData[
       panic!("expected a single cell");
     };
     assert_eq!(cell.content, "Integrate[(2-x), {x, 0, 1}]");
+  }
+
+  /// The slotless template of a number domain (`ℝ`) reads as the domain in
+  /// input and as its letter in prose.
+  #[test]
+  fn number_domain_template_reads_as_the_domain() {
+    let boxes = r#"RowBox[{"x", "\[Element]", TemplateBox[{}, "Reals"]}]"#;
+    let source = extract_cell_content(&format!("BoxData[{boxes}]"));
+    assert_eq!(
+      crate::interpret(&source).unwrap(),
+      "Element[x, Reals]",
+      "{source}"
+    );
+    assert_eq!(render_boxes_text(r#"TemplateBox[{}, "Reals"]"#), "\u{211D}");
   }
 
   /// A row that ends in a statement `;` and is the operand of a following
