@@ -48265,7 +48265,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         let shown = text(&format!(
           "\\!\\(\\*SuperscriptBox[\\\"y\\\", \\\"\\[Prime]\\\", {option}]\\)"
         ));
-        assert!(shown.ends_with(&format!("y{}", sup("\u{2032}"))), "{shown}");
+        // A derivative's prime is set inline, not raised.
+        assert!(shown.ends_with("y\u{2032}"), "{shown}");
       }
     }
 
@@ -48767,7 +48768,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     fn traditional_form_typesets_inside_a_picture() {
       let svg = export_svg(
         "Graphics[{Text[Style[Row[{TraditionalForm[LegendreP[n, x]], \
-         \" = \", TraditionalForm[Sum[LegendreP[n, x] t^n, \
+         \" = \", TraditionalForm[Sum[LegendreP[n, x] a[n], \
          {n, 0, Infinity}]]}], 24], {0, 0}]}, \
          PlotRange -> 1, ImageSize -> 300]",
       );
@@ -63860,6 +63861,94 @@ mod parametric_plot3d {
     );
   }
 
+  /// Regression: `Mesh` and `MeshShading` on a space curve were ignored, so
+  /// the whole curve was drawn in the plot color. The stretches between the
+  /// mesh values of the curve parameter cycle through the shading colors.
+  #[test]
+  fn parametric_plot3d_curve_mesh_shading_cycles_along_parameter() {
+    assert_eq!(
+      interpret(
+        "p = ParametricPlot3D[{t^2, t, 1 - t}, {t, 0, 4}, Mesh -> 3, \
+         MeshShading -> {Red, Blue, Green}]; \
+         Cases[p, {Directive[c_], Line[l_]} :> \
+         {c, Round[{l[[1, 2]], l[[-1, 2]]}, 0.001]}, Infinity]"
+      )
+      .unwrap(),
+      "{{RGBColor[1, 0, 0], {0., 1.}}, {RGBColor[0, 0, 1], {1., 2.}}, \
+       {RGBColor[0, 1, 0], {2., 3.}}, {RGBColor[1, 0, 0], {3., 4.}}}"
+    );
+    let svg = export_svg(
+      "ParametricPlot3D[{t^2, t, 1 - t}, {t, 0, 4}, Mesh -> 3, \
+       MeshShading -> {Red, Blue}, PlotStyle -> Thick]",
+    );
+    for color in ["255,0,0", "0,0,255"] {
+      assert!(svg.contains(color), "expected a {color} stretch: {svg}");
+    }
+  }
+
+  /// `Mesh -> n` marks a space curve at `n` values of the mesh function
+  /// `f[x, y, z, t]`; `Mesh -> {{v, …}}` gives the values. Several curves
+  /// share the values, and `Mesh -> None` marks nothing.
+  #[test]
+  fn parametric_plot3d_curve_mesh_points() {
+    let points = |code: &str| {
+      interpret(&format!(
+        "Cases[ParametricPlot3D[{code}], Point[q_] :> Round[q, 0.01], Infinity]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(
+      points("{t, 2 t, 0}, {t, 0, 3}, Mesh -> 2"),
+      "{{1., 2., 0.}, {2., 4., 0.}}"
+    );
+    assert_eq!(
+      points(
+        "{t, 2 t, 0}, {t, 0, 3}, Mesh -> {{1, 5}}, MeshFunctions -> {#2 &}"
+      ),
+      "{{0.5, 1., 0.}, {2.5, 5., 0.}}"
+    );
+    assert_eq!(
+      points(
+        "{t, 2 t, 1}, {t, 0, 3}, Mesh -> {{4}}, \
+         MeshFunctions -> {Function[{x, y, z, u}, x + z + u]}"
+      ),
+      "{{1.5, 3., 1.}}"
+    );
+    assert_eq!(
+      points("{{t, 0, 0}, {0, t, 0}}, {t, 0, 2}, Mesh -> 1"),
+      "{{1., 0., 0.}, {0., 1., 0.}}"
+    );
+    assert_eq!(points("{t, 2 t, 0}, {t, 0, 3}, Mesh -> None"), "{}");
+    assert_eq!(points("{t, 2 t, 0}, {t, 0, 3}"), "{}");
+    // Every regular sample of the curve.
+    assert_eq!(
+      interpret(
+        "Count[ParametricPlot3D[{t, t, t}, {t, 0, 1}, PlotPoints -> 11, \
+         Mesh -> Full], _Point, Infinity]"
+      )
+      .unwrap(),
+      "11"
+    );
+  }
+
+  /// `MeshStyle` styles the mesh points only. An `Automatic` stretch keeps
+  /// the curve's own style and a `None` stretch is left out.
+  #[test]
+  fn parametric_plot3d_curve_mesh_style_and_special_shades() {
+    assert_eq!(
+      interpret(
+        "p = ParametricPlot3D[{t, t, t}, {t, 0, 3}, Mesh -> 2, \
+         MeshStyle -> Orange, MeshShading -> {Automatic, None, Red}]; \
+         {Cases[p, {___, Directive[c_], Point[_]} :> c, Infinity], \
+          Cases[p, {d___, Line[l_]} :> \
+          {{d}, Round[{l[[1, 1]], l[[-1, 1]]}, 0.001]}, Infinity]}"
+      )
+      .unwrap(),
+      "{{RGBColor[1, 0.5, 0], RGBColor[1, 0.5, 0]}, \
+       {{{}, {0., 1.}}, {{Directive[RGBColor[1, 0, 0]]}, {2., 3.}}}}"
+    );
+  }
+
   /// Regression (Wolfram Demonstration on cumulative sums and change
   /// detection): `ListLinePlot` with `MeshFunctions`, `Mesh` and
   /// `MeshShading` colors the stretches of the curve between mesh values
@@ -70026,11 +70115,10 @@ mod manipulate {
           *orientation,
           woxi::functions::graphics::ControlOrientation::Horizontal
         );
-        // Unlabeled control → a single run of the variable name, italic
-        // because the name is one letter.
+        // Unlabeled control → a single upright run of the variable name.
         assert_eq!(label_runs.len(), 1);
         assert_eq!(label_runs[0].text, "x");
-        assert!(label_runs[0].italic);
+        assert!(!label_runs[0].italic);
         // {x, 0, 10} gives no step, so x varies continuously and binds
         // machine reals once moved, despite its exact integer bounds.
         assert!(is_real);
@@ -70039,15 +70127,15 @@ mod manipulate {
     }
   }
 
-  /// An unlabeled control shows its variable the way the FrontEnd sets a
-  /// symbol: a one-letter name (Latin or Greek) in italics, a longer name
-  /// upright. Regression: every default label was upright, so `{θ, 0, 1}`
-  /// and `{μ, 0, 1}` sliders read `θ`/`μ` instead of `𝜃`/`𝜇`.
+  /// An unlabeled control shows its variable name upright, one letter or
+  /// more, as the FrontEnd does; only a lone lowercase Greek letter is
+  /// slanted. Regression: a one-letter Latin name was set in italics.
   #[test]
-  fn spec_default_label_italic_for_single_letter_names() {
+  fn spec_default_label_italic_only_for_greek_letters() {
     let expr = interpret_to_expr(
-      "Manipulate[{θ, μ, m1, speed, b}, {{θ, 0.5}, 0, 1}, {μ, 0, 1}, \
-       {{m1, 0.5}, 0, 1}, {speed, 0, 1}, {{b, 0.2}, 0, 1}]",
+      "Manipulate[{θ, μ, m1, speed, b, k}, {{θ, 0.5}, 0, 1}, {μ, 0, 1}, \
+       {{m1, 0.5}, 0, 1}, {speed, 0, 1}, {{b, 0.2}, 0, 1}, \
+       {k, {1, 2, 3}}]",
     )
     .unwrap();
     let spec = extract_manipulate_spec(&expr).expect("well-formed manipulate");
@@ -70055,11 +70143,12 @@ mod manipulate {
       .controls
       .iter()
       .map(|c| match c {
-        ManipulateControl::Continuous { label_runs, .. } => {
+        ManipulateControl::Continuous { label_runs, .. }
+        | ManipulateControl::Discrete { label_runs, .. } => {
           assert_eq!(label_runs.len(), 1, "{label_runs:?}");
           (label_runs[0].text.clone(), label_runs[0].italic)
         }
-        other => panic!("expected continuous control, got {other:?}"),
+        other => panic!("unexpected control {other:?}"),
       })
       .collect();
     assert_eq!(
@@ -70069,7 +70158,8 @@ mod manipulate {
         ("μ".to_string(), true),
         ("m1".to_string(), false),
         ("speed".to_string(), false),
-        ("b".to_string(), true),
+        ("b".to_string(), false),
+        ("k".to_string(), false),
       ]
     );
   }
@@ -80362,7 +80452,8 @@ mod demonstration_plot_layout {
   }
 
   /// A label written as a function of the plot variable typesets the way a
-  /// graphic's labels do: `y[t]` reads `y(t)` and `y'[t]` reads `y′(t)`.
+  /// graphic's labels do: `y[t]` reads `y(t)` and `y'[t]` reads `y′(t)`,
+  /// its prime inline.
   /// They used to be dropped entirely.
   #[test]
   fn function_labels_typeset_with_parentheses_and_primes() {
@@ -80383,10 +80474,8 @@ mod demonstration_plot_layout {
       "the bottom frame label: {svg}"
     );
     assert!(
-      svg.contains(&format!(
-        ">{y}<tspan baseline-shift=\"super\" font-size=\"70%\">\u{2032}</tspan>{of_t}"
-      )),
-      "the left frame label needs its prime: {svg}"
+      svg.contains(&format!(">{y}\u{2032}{of_t}")),
+      "the left frame label needs its prime, set inline: {svg}"
     );
   }
 
@@ -90854,10 +90943,10 @@ mod plot_range_clipping_and_exclusions {
          ClippingStyle -> Red, Axes -> False]]",
     );
     assert!(svg.contains("#FF0000"));
-    // The 51st sample is x = 0. exactly (as in Wolfram, not a rounding
-    // residue like 5.55*^-16), so Sin[x]/x^2 is Indeterminate there and the
-    // joined line breaks: one piece of curve on each side of the pole.
-    assert_eq!(svg.matches("stroke=\"#3D99CC\"").count(), 2, "{svg}");
+    // The 51st sample is x = 5.55*^-16 (as in Wolfram, not zero), where
+    // Sin[x]/x^2 is 1.8*^15: the curve leaves the frame at the bottom,
+    // crosses it once upward and comes back from the top.
+    assert_eq!(svg.matches("stroke=\"#3D99CC\"").count(), 3, "{svg}");
   }
 
   #[test]
@@ -95625,8 +95714,7 @@ mod rational_coefficient_boxes {
     clear_state();
     assert_eq!(
       interpret("ToBoxes[-Sin[2 x]/4]").unwrap(),
-      "RowBox[{-, RowBox[{FractionBox[1, 4],  , \
-       RowBox[{Sin, [, RowBox[{2,  , x}], ]}]}]}]"
+      "RowBox[{RowBox[{-, FractionBox[1, 4]}],  , RowBox[{Sin, [, RowBox[{2,  , x}], ]}]}]"
     );
     assert_eq!(
       interpret("ToBoxes[x/2 - Sin[2 x]/4]").unwrap(),
@@ -104021,7 +104109,7 @@ fn traditional_form_integral_differentials_innermost_first() {
      {z, 0, 2}]]]]]",
   )
   .unwrap();
-  assert!(boxes.contains("\u{2146}, z, \u{2146}, t"), "{boxes}");
+  assert!(boxes.contains("\u{f74c}, z, \u{f74c}, t"), "{boxes}");
   let svg = interpret(
     "ExportString[TraditionalForm[HoldForm[Integrate[r, {t, 0, 1}, \
      {z, 0, 2}]]], \"SVG\"]",
@@ -104562,5 +104650,65 @@ mod tables_inside_brackets_and_stirling_numbers {
     );
     let texts = drawn_texts(&svg);
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
+  }
+}
+
+/// `GridLinesStyle -> {xstyle, ystyle}` styles the vertical and horizontal
+/// grid lines apart also when both are bare directives. Regression: such a
+/// pair was read as one style for all the lines.
+#[test]
+fn grid_lines_style_pair_of_bare_directives_styles_each_axis() {
+  // `Graphics`: the first style is the vertical line's.
+  let svg = export_svg(
+    "Graphics[Disk[], GridLines -> {{0}, {0}}, \
+     GridLinesStyle -> {Green, Red}]",
+  );
+  let line = |color: &str| -> &str {
+    let end = svg.find(&format!("stroke=\"rgb({color})\"")).expect(color);
+    &svg[svg[..end].rfind("<line").unwrap()..end]
+  };
+  assert!(line("0,255,0").contains("y1=\"0\""), "{svg}");
+  assert!(line("255,0,0").contains("x1=\"0\""), "{svg}");
+  // `Plot`: `{Thin, Red}` colors the horizontal lines only.
+  let strokes = |style: &str| {
+    let svg = export_svg(&format!(
+      "Plot[Sin[x], {{x, 0, 6}}, GridLines -> Automatic, \
+       GridLinesStyle -> {style}]"
+    ));
+    svg.matches("stroke=\"#FF0000\"").count()
+  };
+  let horizontal = strokes("{Thin, Red}");
+  let vertical = strokes("{Red, Thin}");
+  assert!(horizontal > 0 && vertical > 0);
+  assert_eq!(horizontal + vertical, strokes("Red"));
+}
+
+mod derivative_prime_marks {
+  use super::*;
+
+  /// The primes of a derivative typeset inline at full size: a plot label
+  /// `Row[{Style["n", Italic]', …}]` reads `n′`, not an `n` with a shrunken
+  /// prime raised above the top of the letter.
+  #[test]
+  fn plot_label_primes_stay_inline() {
+    let svg = export_svg(
+      "Graphics[{}, PlotLabel -> Row[{Style[\"n\", Italic]', \" = \", f''}]]",
+    );
+    assert!(
+      svg.contains("<tspan font-style=\"italic\">n</tspan>\u{2032} = "),
+      "{svg}"
+    );
+    assert!(svg.contains("\u{2032}\u{2032}</text>"), "{svg}");
+    assert!(!svg.contains("baseline-shift=\"super\""), "{svg}");
+  }
+
+  /// A number's exponent in the same kind of label is still raised.
+  #[test]
+  fn plot_label_powers_stay_raised() {
+    let svg = export_svg("Graphics[{}, PlotLabel -> x^2]");
+    assert!(
+      svg.contains("<tspan baseline-shift=\"super\" font-size=\"70%\">2"),
+      "{svg}"
+    );
   }
 }

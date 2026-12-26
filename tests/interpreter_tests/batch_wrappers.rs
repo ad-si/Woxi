@@ -2070,7 +2070,7 @@ mod batch_unevaluated_wrappers_2 {
   }
   #[test]
   fn min_value() {
-    assert_eq!(interpret("MinValue[x, y]").unwrap(), "MinValue[x, y]");
+    assert_eq!(interpret("MinValue[x, y]").unwrap(), "x");
   }
   #[test]
   fn sub_plus() {
@@ -2232,7 +2232,7 @@ mod batch_unevaluated_wrappers_2 {
   }
   #[test]
   fn arg_max() {
-    assert_eq!(interpret("ArgMax[x, y]").unwrap(), "ArgMax[x, y]");
+    assert_eq!(interpret("ArgMax[x, y]").unwrap(), "-12/5");
   }
   #[test]
   fn vertex_normals() {

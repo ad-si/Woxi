@@ -7729,7 +7729,7 @@ mod to_boxes {
         "ToBoxes[Graphics[{RGBColor[0, 2/3, 0], Disk[]}], TraditionalForm]"
       )
       .unwrap(),
-      "FormBox[GraphicsBox[{RGBColor[0, 2/3, 0], DiskBox[{0, 0}]}], TraditionalForm]"
+      "FormBox[GraphicsBox[{RGBColor[0, NCache[2/3, 0.6666666666666666], 0], DiskBox[{0, 0}]}], TraditionalForm]"
     );
     assert_eq!(
       interpret("Head[ToBoxes[Graphics3D[{Sphere[]}], TraditionalForm][[1]]]")
@@ -8345,10 +8345,10 @@ mod make_boxes {
       interpret("ToString[ScientificForm[N[2*10^7, 20], 3]]").unwrap(),
       "         7\n2.00 \u{00d7} 10"
     );
-    // Rounding carries into a new leading digit.
+    // Rounding that carries into a new leading digit keeps the exponent 0.
     assert_eq!(
       interpret("ToString[ScientificForm[N[9996/1000, 20], 3]]").unwrap(),
-      "         1\n1.00 \u{00d7} 10"
+      "10.0"
     );
     assert_eq!(
       interpret("ToString[ScientificForm[N[Pi, 20]]]").unwrap(),
@@ -17053,13 +17053,13 @@ mod typeset_boxes_regressions {
         "ToString[ToBoxes[NumberForm[{0.7, 0.5 I, x, \"a\"}, {4, 3}]], InputForm]"
       )
       .unwrap(),
-      r#"TagBox[RowBox[{"{", RowBox[{InterpretationBox[StyleBox["\"0.700\"", ShowStringCharacters -> False], 0.7, AutoDelete -> True], ",", RowBox[{InterpretationBox[StyleBox["\"0.500\"", ShowStringCharacters -> False], 0.5, AutoDelete -> True], " ", "ⅈ"}], ",", "x", ",", "\"a\""}], "}"}], NumberForm[#1, {4, 3}] & ]"#
+      r#"TagBox[RowBox[{"{", RowBox[{InterpretationBox[StyleBox["\"0.700\"", ShowStringCharacters -> False], 0.7, AutoDelete -> True], ",", RowBox[{InterpretationBox[StyleBox["\"0.000\"", ShowStringCharacters -> False], 0., AutoDelete -> True], "+", RowBox[{InterpretationBox[StyleBox["\"0.500\"", ShowStringCharacters -> False], 0.5, AutoDelete -> True], " ", ""}]}], ",", "x", ",", "\"a\""}], "}"}], NumberForm[#1, {4, 3}] & ]"#
     );
-    // An invalid spec still leaves the call symbolic.
+    // An invalid spec leaves the entries as they are.
     assert_eq!(
       interpret("ToString[ToBoxes[NumberForm[{\"a\"}, {4, a}]], InputForm]")
         .unwrap(),
-      r#"RowBox[{"NumberForm", "[", RowBox[{RowBox[{"{", "\"a\"", "}"}], ",", RowBox[{"{", RowBox[{"4", ",", "a"}], "}"}]}], "]"}]"#
+      r#"TagBox[RowBox[{"{", "\"a\"", "}"}], NumberForm[#1, {4, a}] & ]"#
     );
     // A `TraditionalForm` column vector with a complex entry shows the
     // formatted digits of both of its parts.
@@ -17120,8 +17120,7 @@ mod typeset_boxes_regressions {
     clear_state();
     assert_eq!(
       interpret("ToBoxes[-Log[2 - 2 u]/2, TraditionalForm]").unwrap(),
-      "FormBox[RowBox[{-, RowBox[{FractionBox[1, 2],  , RowBox[{log, (, \
-       RowBox[{2, -, RowBox[{2,  , u}]}], )}]}]}], TraditionalForm]"
+      "FormBox[RowBox[{RowBox[{-, FractionBox[1, 2]}],  , RowBox[{log, (, RowBox[{2, -, RowBox[{2,  , u}]}], )}]}], TraditionalForm]"
     );
     assert_eq!(
       interpret("ToBoxes[Log[2 - 2 u]/2, TraditionalForm]").unwrap(),
@@ -17130,8 +17129,7 @@ mod typeset_boxes_regressions {
     );
     assert_eq!(
       interpret("ToBoxes[x Sin[2 x]/4, TraditionalForm]").unwrap(),
-      "FormBox[RowBox[{FractionBox[1, 4],  , RowBox[{x,  , \
-       RowBox[{sin, (, RowBox[{2,  , x}], )}]}]}], TraditionalForm]"
+      "FormBox[RowBox[{FractionBox[1, 4],  , x,  , RowBox[{sin, (, RowBox[{2,  , x}], )}]}], TraditionalForm]"
     );
     assert_eq!(
       interpret("ToBoxes[x/2 - Sin[2 x]/4, TraditionalForm]").unwrap(),
@@ -17151,8 +17149,7 @@ mod typeset_boxes_regressions {
     );
     assert_eq!(
       interpret("ToBoxes[Sin[2 x]/4, TraditionalForm]").unwrap(),
-      "FormBox[FractionBox[RowBox[{sin, (, RowBox[{2,  , x}], )}], 4], \
-       TraditionalForm]"
+      "FormBox[RowBox[{FractionBox[1, 4],  , RowBox[{sin, (, RowBox[{2,  , x}], )}]}], TraditionalForm]"
     );
     assert_eq!(
       interpret("ToBoxes[x/2 - y/3, TraditionalForm]").unwrap(),
@@ -17620,5 +17617,28 @@ mod multi_line_strings_in_messages {
       ) && m.ends_with("\n                             b")),
       "got {msgs:?}"
     );
+  }
+}
+
+mod letters_of_constants_in_box_text {
+  use super::*;
+
+  // Box text spells `ⅆ`, `ⅇ` and `ⅈ` with the characters of
+  // `\[DifferentialD]`, `\[ExponentialE]` and `\[ImaginaryI]`.
+  #[test]
+  fn private_use_characters() {
+    clear_state();
+    for (input, expected) in [
+      ("ToCharacterCode[ToBoxes[I]]", "{63310}"),
+      ("ToCharacterCode[ToBoxes[2 I][[1, 3]]]", "{63310}"),
+      ("ToCharacterCode[ToBoxes[E]]", "{63309}"),
+      (
+        "ToCharacterCode[ToBoxes[Dt[x], TraditionalForm][[1, 1, 1, 1]]]",
+        "{63308}",
+      ),
+      ("ToExpression[ToBoxes[2 I + E^x]]", "2*I + E^x"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
   }
 }

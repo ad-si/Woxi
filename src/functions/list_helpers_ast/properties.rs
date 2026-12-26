@@ -291,6 +291,7 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // two-integer list is unambiguously one pair, since real pairs are lists.
   let single_pair = pairs_list.len() == 2
     && pairs_list.iter().all(|e| expr_as_pos_int(e).is_some());
+  let first_level = pairs_list[..].first().cloned();
   let owned_single = [Expr::List(pairs_list.clone())];
   let pairs_list: &[Expr] = if single_pair {
     &owned_single
@@ -319,18 +320,63 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     let (Some(i), Some(j)) = (expr_as_pos_int(&ij[0]), expr_as_pos_int(&ij[1]))
     else {
+      let low = ij
+        .iter()
+        .find(|e| matches!(e, Expr::Integer(level) if *level <= 0));
+      crate::emit_message(&match low {
+        Some(level) => crate::syntax::format_message_slots(
+          "TensorContract::pcontr: Contraction level {} must be positive.",
+          &[level],
+        ),
+        None => crate::syntax::format_message_slots(
+          "TensorContract::contr: Invalid contraction {}.",
+          &[p],
+        ),
+      });
       return Ok(unevaluated());
     };
-    if i == j || i == 0 || j == 0 || i > rank || j > rank {
+    if single_pair
+      && (i > rank || j > rank || i == j)
+      && let Some(level) = &first_level
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "TensorContract::contr: Invalid contraction {}.",
+        &[level],
+      ));
+      return Ok(unevaluated());
+    }
+    if i > rank || j > rank {
+      crate::emit_message(&format!(
+        "TensorContract::lvrank: Cannot contract level {} because rank is \
+         {rank}.",
+        if i > rank { i } else { j }
+      ));
+      return Ok(unevaluated());
+    }
+    if i == j {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "TensorContract::lvrep: Contraction {} contains repeated levels.",
+        &[p],
+      ));
       return Ok(unevaluated());
     }
     if used[i - 1] || used[j - 1] {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "TensorContract::lvreps: Contractions {} contain repeated levels.",
+        &[&args[1]],
+      ));
       return Ok(unevaluated());
     }
     used[i - 1] = true;
     used[j - 1] = true;
     let (a, b) = if i < j { (i, j) } else { (j, i) };
     if shape[a - 1] != shape[b - 1] {
+      crate::emit_message(&format!(
+        "TensorContract::ctdims: Contraction levels {{{i}, {j}}} have \
+         different dimensions {{{}, {}}}.",
+        shape[i - 1],
+        shape[j - 1]
+      ));
       return Ok(unevaluated());
     }
     pairs.push((a, b));

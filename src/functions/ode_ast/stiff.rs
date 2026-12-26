@@ -711,6 +711,18 @@ pub(super) fn dormand_prince_leg_until(
   } else {
     span.abs() / 100.0
   };
+  // A leg taken adaptively for its goals still looks at least as closely as
+  // the fixed grid does, so that no narrow feature (a pulse the solution
+  // rests before) is stepped over, and keeps to `MaxStepSize`.
+  let longest = if goals_beat_the_grid() {
+    STEP_HINT
+      .with(std::cell::Cell::get)
+      .unwrap_or(f64::INFINITY)
+      .min(span.abs() / 1000.0)
+      .max(span.abs() / (MAX_EXPLICIT_STEPS / 2) as f64)
+  } else {
+    f64::INFINITY
+  };
   let h_min = 16.0 * f64::EPSILON * x_from.abs().max(x_to.abs()).max(1.0);
   let (mut stiff_steps, mut calm_steps) = (0, 0);
   let mut failures = 0;
@@ -719,7 +731,7 @@ pub(super) fn dormand_prince_leg_until(
     if (x_to - x) * dir <= h_min {
       return Ok((points, LegEnd::Done));
     }
-    h = h.min((x_to - x).abs());
+    h = h.min((x_to - x).abs()).min(longest);
     if h < min_step_at(x) {
       return Ok((points, LegEnd::Failed));
     }
