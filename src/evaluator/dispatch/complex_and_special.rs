@@ -3878,7 +3878,27 @@ fn negated_term(term: &Expr) -> Option<Expr> {
           || (matches!(re, Expr::Integer(0))
             && positive_of_negative_number(&im).is_some())
       }
-      ComplexParts::Float { re, im } => re < 0.0 || (re == 0.0 && im < 0.0),
+      ComplexParts::Float { re, im } => {
+        let negative = re < 0.0 || (re == 0.0 && im < 0.0);
+        // A machine complex sum stays a sum with its real part, a `0.`
+        // included, which re-evaluating `-e` would not keep: `z +
+        // Complex[0., -0.2]` is set as `z - (0. + 0.2 i)`.
+        if negative
+          && matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+        {
+          return Some(unevaluated(
+            "Plus",
+            &[
+              Expr::Real(0.0 - re),
+              unevaluated(
+                "Times",
+                &[Expr::Real(0.0 - im), Expr::Identifier("I".to_string())],
+              ),
+            ],
+          ));
+        }
+        negative
+      }
     };
     if !negative {
       return None;
@@ -7705,13 +7725,17 @@ fn tf_flatten_additive(expr: &Expr, neg: bool, out: &mut Vec<(bool, Expr)>) {
   }
 }
 
-/// Whether `expr` is a complex number with a nonzero real part, which Woxi
-/// stores as its `re + im I` sum.
+/// Whether `expr` is a complex number with a real part, which Woxi stores
+/// as its `re + im I` sum. An exact one has it unless it is `0`; a machine
+/// one whenever its sum holds that part, a `0.` included
+/// (`z - (0. + 0.2 i)`, as in WL).
 fn tf_is_complex_with_real_part(expr: &Expr) -> bool {
   use crate::functions::expr_form::{ComplexParts, complex_full_form_parts};
   match complex_full_form_parts(expr) {
     Some(ComplexParts::Exact { re, .. }) => !matches!(re, Expr::Integer(0)),
-    Some(ComplexParts::Float { re, .. }) => re != 0.0,
+    Some(ComplexParts::Float { .. }) => {
+      matches!(expr, Expr::FunctionCall { name, .. } if name == "Plus")
+    }
     None => false,
   }
 }
