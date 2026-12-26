@@ -16083,6 +16083,49 @@ fn collect_3d_primitives_styled(
             None => collect_3d_primitives(&args[0], style, prims),
           }
         }
+        // `Arrow[Line[pts]]`, `Arrow[BSplineCurve[…]]` and
+        // `Arrow[BezierCurve[…]]` run along the curve the inner primitive
+        // draws: the curve is sampled into a polyline and the arrow follows
+        // that, exactly as the 2D renderer does.
+        "Arrow"
+          if matches!(args.first(), Some(Expr::FunctionCall { name: n, args: inner })
+            if matches!(n.as_str(), "Line" | "BSplineCurve" | "BezierCurve")
+              && !inner.is_empty()) =>
+        {
+          let Expr::FunctionCall {
+            name: n,
+            args: inner,
+          } = &args[0]
+          else {
+            unreachable!()
+          };
+          let paths: Vec<Vec<Point3D>> = match n.as_str() {
+            "Line" => {
+              let pts = evaluate_expr_to_expr(&inner[0])
+                .unwrap_or_else(|_| inner[0].clone());
+              match parse_point3d_list(&pts) {
+                Some(p) => vec![p],
+                None => match &pts {
+                  Expr::List(items) => {
+                    items.iter().filter_map(parse_point3d_list).collect()
+                  }
+                  _ => vec![],
+                },
+              }
+            }
+            "BSplineCurve" => bspline_curve_points(inner).into_iter().collect(),
+            _ => bezier_curve_samples(inner, None)
+              .map_or_default(|(curves, _)| curves),
+          };
+          let setback = arrow_setback_3d(args.get(1));
+          for pts in paths.into_iter().filter(|p| p.len() >= 2) {
+            prims.push(Primitive3D::Arrow3D {
+              points: pts,
+              setback,
+              style: style.clone(),
+            });
+          }
+        }
         "Arrow" if !args.is_empty() => {
           let setback = arrow_setback_3d(args.get(1));
           if let Some(pts) = parse_point3d_list(&args[0]) {
