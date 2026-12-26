@@ -17145,9 +17145,21 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
-    let lines = svg.matches("<text").count();
+    // The list is typeset from boxes, one `<text>` per token.
+    let tokens: String = svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| t.split_once('>')?.1.split_once("</text>"))
+      .map(|(token, _)| token)
+      .collect();
+    assert!(tokens.contains("{{1,2},{2,3},"), "{tokens}");
+    assert!(tokens.ends_with("{40,41}}"), "{tokens}");
+    let lines = svg
+      .split("<g transform=\"translate(0.0,")
+      .skip(1)
+      .filter_map(|g| g.split(')').next())
+      .collect::<std::collections::BTreeSet<_>>()
+      .len();
     assert!(lines > 3, "the list spans too few lines: {svg}");
   }
 

@@ -23848,26 +23848,45 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
     // nothing at all), but every outline survives. Neighboring cells share
     // faces, and an opaque face covered by an identical later one is left
     // out, so the opaque sheet draws each shared edge once while the
-    // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
+    // transparent one may draw it twice. An edge is also split where a solid
+    // in front starts to hide it, at different points in the two sheets. So
+    // compare the lines covered, not the segments they are drawn in.
     let outlines = |svg: &str| {
-      let attr = |l: &str, name: &str| -> String {
+      let attr = |l: &str, name: &str| -> f64 {
         l.split(&format!(" {name}=\""))
           .nth(1)
           .and_then(|r| r.split('"').next())
-          .unwrap_or("")
-          .to_string()
+          .and_then(|v| v.parse().ok())
+          .expect("a line coordinate")
       };
       svg
         .lines()
         .filter(|l| l.starts_with("<line"))
         .filter(|l| l.contains("stroke=\"rgb(64,64,64)\""))
-        .map(|l| {
-          let a = (attr(l, "x1"), attr(l, "y1"));
-          let b = (attr(l, "x2"), attr(l, "y2"));
-          if a <= b { (a, b) } else { (b, a) }
+        .map(|l| [attr(l, "x1"), attr(l, "y1"), attr(l, "x2"), attr(l, "y2")])
+        .collect::<Vec<[f64; 4]>>()
+    };
+    let distance = |(x, y): (f64, f64), [x1, y1, x2, y2]: [f64; 4]| {
+      let (dx, dy) = (x2 - x1, y2 - y1);
+      let along = ((x - x1) * dx + (y - y1) * dy)
+        / (dx * dx + dy * dy).max(f64::MIN_POSITIVE);
+      let along = along.clamp(0.0, 1.0);
+      (x - x1 - along * dx).hypot(y - y1 - along * dy)
+    };
+    // The segments with a point farther than the coordinates' rounding from
+    // every segment of `others`.
+    let uncovered = |segments: &[[f64; 4]], others: &[[f64; 4]]| {
+      segments
+        .iter()
+        .copied()
+        .filter(|&[x1, y1, x2, y2]| {
+          (0..=20).any(|k| {
+            let s = f64::from(k) / 20.0;
+            let point = (x1 + s * (x2 - x1), y1 + s * (y2 - y1));
+            others.iter().all(|&other| distance(point, other) > 0.15)
+          })
         })
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<Vec<_>>()
     };
     set(&mut widget, 4, 0.0);
     widget.reevaluate();
@@ -23878,12 +23897,15 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       hidden.iter().all(|l| l.contains("opacity=\"0\"")),
       "no blue face may show through: {hidden:?}"
     );
-    assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
+    let (sheet, hollow) = (outlines(&sheet), outlines(&hollow));
+    assert!(!sheet.is_empty(), "the cells are outlined");
+    let none: Vec<[f64; 4]> = Vec::new();
     assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
+      uncovered(&sheet, &hollow),
+      none,
       "the transparent cells keep every edge they had"
     );
+    assert_eq!(uncovered(&hollow, &sheet), none, "and gain no other");
   }
 
   /// End-to-end regression for the "Constant Price Elasticity of Demand"
