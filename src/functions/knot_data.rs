@@ -1287,8 +1287,13 @@ pub fn knot_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ("SpaceCurve", _) => space_curve(&knot).unwrap_or_else(unevaluated),
         ("ImageData", _) => found(image_data(&knot)),
         ("Image", _) => found(knot_image(&knot)),
+        ("KnotDiagram", Knot::Table(0, _)) => {
+          Ok(call("Missing", vec![str_expr("NotAvailable")]))
+        }
         ("KnotDiagram", _) => found(knot_diagram(&knot)),
         ("BraidWord", _) => found(knot.braid_word().map(|w| int_list(&w))),
+        // The closure of a single crossing is the unknot.
+        ("BraidImage", Knot::Table(0, _)) => Ok(braid_image(&[1])),
         ("BraidImage", _) => found(knot.braid_word().map(|w| braid_image(&w))),
         ("BraidDiagram", _) => {
           found(knot.braid_word().map(|w| braid_diagram(&w)))

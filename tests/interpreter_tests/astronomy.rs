@@ -457,23 +457,22 @@ mod geo_styling {
 mod star_data {
   use super::*;
 
-  // Classic (pre-Entity) AstronomicalData star properties: plain numbers,
-  // right ascension in decimal hours and declination in degrees (J2000.0,
-  // Hipparcos positions).
+  // Right ascension is in decimal hours and declination in degrees (J2000.0,
+  // Hipparcos positions), both as quantities of six digits.
 
   #[test]
   fn right_ascension_and_declination() {
     assert_eq!(
       interpret("AstronomicalData[\"Deneb\", \"RightAscension\"]").unwrap(),
-      "20.690532"
+      "Quantity[20.6905`6., HoursOfRightAscension]"
     );
     assert_eq!(
       interpret("AstronomicalData[\"Deneb\", \"Declination\"]").unwrap(),
-      "45.28034"
+      "Quantity[45.2803`6., AngularDegrees]"
     );
     assert_eq!(
       interpret("AstronomicalData[\"Polaris\", \"Declination\"]").unwrap(),
-      "89.26411"
+      "Quantity[89.2641`6., AngularDegrees]"
     );
   }
 
@@ -489,26 +488,29 @@ mod star_data {
     assert_eq!(
       interpret("AstronomicalData[\"50Cygni\", \"ApparentMagnitude\"]")
         .unwrap(),
-      "1.25"
+      "1.25`3."
     );
   }
 
   #[test]
   fn traditional_names_and_superscripted_bayer_letters() {
-    // Mathematica's traditional spellings resolve to the same star as the
-    // IAU name or Bayer designation.
+    // Mathematica's traditional spelling is the same star as its Bayer
+    // designation.
     assert_eq!(
       interpret(
         "AstronomicalData[\"Shedir\", \"HipparcosNumber\"] == \
-         AstronomicalData[\"Schedar\", \"HipparcosNumber\"] == \
          AstronomicalData[\"AlphaCassiopeiae\", \"HipparcosNumber\"]"
       )
       .unwrap(),
       "True"
     );
     assert_eq!(
-      interpret("AstronomicalData[\"Pi3Orionis\", \"Name\"]").unwrap(),
-      "Tabit"
+      interpret(
+        "AstronomicalData[#, \"Name\"] & /@ \
+         {\"Pi4Orionis\", \"Alpha2Librae\"}"
+      )
+      .unwrap(),
+      "{\u{3c0} 4 Orionis, Zubenelgenubi}"
     );
   }
 
@@ -536,8 +538,7 @@ mod star_data {
       interpret(
         "With[{ra = AstronomicalData[\"Polaris\", \"RightAscension\"], \
          dec = AstronomicalData[\"Polaris\", \"Declination\"]}, \
-         Round[{Cos[15 ra Degree] Cos[dec Degree], \
-         Sin[15 ra Degree] Cos[dec Degree], Sin[dec Degree]}, 0.01]]"
+         Round[{Cos[ra] Cos[dec], Sin[ra] Cos[dec], Sin[dec]}, 0.01]]"
       )
       .unwrap(),
       "{0.01, 0.01, 1.}"

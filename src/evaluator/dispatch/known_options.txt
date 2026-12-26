@@ -33,6 +33,7 @@ ClusteringComponents	name	AllowExpressionFeatures,CriterionFunction,DistanceFunc
 CoefficientArrays	name	Symmetric
 CoefficientList	name	Modulus
 CoefficientRules	name	Modulus
+Collect	name	Modulus,Trig
 Colorize	name	ColorFunction,ColorFunctionScaling,ColorRules,ImageSize
 ComplexListPlot	name	AlignmentPoint,AspectRatio,Axes,Axes,AxesLabel,AxesOrigin,AxesStyle,Background,BaselinePosition,BaseStyle,ClippingStyle,ColorFunction,ColorFunctionScaling,ColorOutput,ContentSelectable,CoordinatesToolOptions,DisplayFunction,Epilog,Filling,FillingStyle,FormatType,Frame,FrameLabel,FrameStyle,FrameTicks,FrameTicksStyle,GridLines,GridLinesStyle,ImageMargins,ImagePadding,ImageSize,ImageSizeRaw,InterpolationOrder,Joined,LabelingFunction,LabelingSize,LabelStyle,MaxPlotPoints,Mesh,MeshFunctions,MeshShading,MeshStyle,Method,PerformanceGoal,PlotHighlighting,PlotInteractivity,PlotLabel,PlotLabels,PlotLegends,PlotMarkers,PlotRange,PlotRangeClipping,PlotRangePadding,PlotRegion,PlotStyle,PlotTheme,PolarAxes,PolarAxesOrigin,PolarGridLines,PolarTicks,PreserveImageOptions,Prolog,RotateLabel,ScalingFunctions,Ticks,TicksStyle
 CompositeQ	name	GaussianIntegers
@@ -72,6 +73,7 @@ DiscreteHadamardTransform	name	Method
 DiscreteWaveletData	name	Method,Padding,SampleRate,WorkingPrecision
 DiscreteWaveletPacketTransform	name	Method,Padding,WorkingPrecision
 DiscreteWaveletTransform	name	Method,Padding,WorkingPrecision
+Discriminant	name	Method,Modulus
 DistanceMatrix	name	DistanceFunction,FeatureExtractor,FeatureNames,FeatureTypes,NumericalDistance,PerformanceGoal,ProcessorCaching,RandomSeeding,WorkingPrecision
 DistanceTransform	name	DistanceFunction,Padding
 DistributionFitTest	name	Method,SignificanceLevel
@@ -85,6 +87,7 @@ Eigenvalues	name	Cubics,Method,Quartics
 Eigenvectors	name	Cubics,Method,Quartics,ZeroTest
 Entropy	name	SameTest
 EulerMatrix	name	TargetStructure
+Expand	name	Modulus,Trig
 Exponent	name	Modulus,Trig
 ExpressionTree	name	AlignmentPoint,AspectRatio,Axes,AxesLabel,AxesOrigin,AxesStyle,Background,BaselinePosition,BaseStyle,ContentSelectable,Epilog,FormatType,Frame,FrameLabel,FrameStyle,FrameTicks,FrameTicksStyle,GridLines,GridLinesStyle,Heads,ImageMargins,ImagePadding,ImageSize,LabelStyle,MaxDisplayedChildren,ParentEdgeLabel,ParentEdgeLabelFunction,ParentEdgeLabelStyle,ParentEdgeShapeFunction,ParentEdgeStyle,ParentEdgeStyleFunction,PerformanceGoal,PlotLabel,PlotRange,PlotRangeClipping,PlotRangePadding,PlotRegion,Prolog,RotateLabel,Ticks,TicksStyle,TreeElementCoordinates,TreeElementLabel,TreeElementLabelFunction,TreeElementLabelStyle,TreeElementShape,TreeElementShapeFunction,TreeElementSize,TreeElementSizeFunction,TreeElementStyle,TreeElementStyleFunction,TreeLayout
 Factor	name	Extension,GaussianIntegers,Modulus,Trig
@@ -256,6 +259,7 @@ Region	name	AlignmentPoint,AnnotationRules,AspectRatio,AutomaticImageSize,Axes,A
 ReliefImage	name	ClippingStyle,ColorFunction,ColorFunctionScaling,ImageSize,LightingAngle,Method,PlotRange
 ReliefPlot	rule	AlignmentPoint,AspectRatio,Axes,AxesLabel,AxesOrigin,AxesStyle,Background,BaselinePosition,BaseStyle,BoxRatios,ClippingStyle,ColorFunction,ColorFunctionScaling,ColorOutput,ContentSelectable,CoordinatesToolOptions,DataRange,DataReversed,DisplayFunction,Epilog,FormatType,Frame,FrameLabel,FrameStyle,FrameTicks,FrameTicksStyle,GridLines,GridLinesStyle,ImageMargins,ImagePadding,ImageSize,ImageSizeRaw,LabelStyle,LightingAngle,MaxPlotPoints,Mesh,MeshStyle,Method,PerformanceGoal,PlotInteractivity,PlotLabel,PlotLegends,PlotRange,PlotRangeClipping,PlotRangePadding,PlotRegion,PlotTheme,PreserveImageOptions,Prolog,RotateLabel,TargetUnits,Ticks,TicksStyle
 Resolve	name	Backsubstitution,Cubics,Method,Quartics,WorkingPrecision
+Resultant	name	Method,Modulus
 RollPitchYawMatrix	name	TargetStructure
 RootApproximant	name	Method
 RootReduce	name	Method
@@ -313,6 +317,8 @@ TreeCases	name	TreeTraversalOrder
 TreeExpression	name	Heads
 TreePosition	name	TreeTraversalOrder
 TreeSelect	name	TreeTraversalOrder
+TrigExpand	name	
+TrigReduce	name	Modulus
 UnitVector	name	WorkingPrecision
 UpValues	name	Sort
 UpperTriangularMatrix	name	TargetStructure

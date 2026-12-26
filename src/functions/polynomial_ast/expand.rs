@@ -53,11 +53,7 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     None
   };
-  let trig = if args.len() == 2 {
-    extract_trig_option(&args[1])
-  } else {
-    false
-  };
+  let trig = args.len() == 2 && extract_trig_option(&args[1]);
   // Two-arg `Expand[expr, pattern]` (where the second arg is not an
   // option rule like `Modulus -> n` or `Trig -> True`) expands only
   // sub-expressions containing `pattern` and groups the resulting
@@ -1675,11 +1671,7 @@ pub fn expand_all_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     None
   };
-  let trig = if args.len() == 2 {
-    extract_trig_option(&args[1])
-  } else {
-    false
-  };
+  let trig = args.len() == 2 && extract_trig_option(&args[1]);
   // `ExpandAll[expr, patt]` leaves the parts free of `patt` unexpanded.
   let pattern =
     (args.len() == 2 && modulus.is_none() && !trig && is_pattern_arg(&args[1]))

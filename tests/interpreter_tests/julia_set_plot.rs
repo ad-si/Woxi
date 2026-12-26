@@ -43,7 +43,7 @@ fn color_function_as_function() {
       "g = JuliaSetPlot[-0.5 + 0.5 I, PlotRange -> 2, ColorFunction -> (RGBColor[1, 0, 0] &)]; {g[[1, 1, 1, 1]], g[[1, 1, 251, 60]], g[[1, 1, 251, 251]]}"
     )
     .unwrap(),
-    "{{1., 0., 0.}, {1., 0., 0.}, {0., 0., 0.}}"
+    "{{1, 0, 0}, {1, 0, 0}, {1, 0, 0}}"
   );
   assert_eq!(
     interpret(
