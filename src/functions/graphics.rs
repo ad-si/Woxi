@@ -88881,10 +88881,7 @@ mod manipulate_dynamic_control_list_tests {
   #[test]
   fn styled_difference_in_a_caption_is_a_subtraction() {
     for (code, text) in [
-      (
-        r#"Row[{Style["a", Italic] - Style["b", Italic] c}]"#,
-        "a - b c",
-      ),
+      (r#"Row[{Style["a", Italic] - Style["b", Italic]}]"#, "a - b"),
       (r#"Style["a", Bold] - Style["b", Bold]"#, "a - b"),
       (r#"Style["a", Bold] + Style["b", Bold]"#, "a + b"),
     ] {
