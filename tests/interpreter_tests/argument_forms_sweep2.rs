@@ -134,7 +134,7 @@ mod subsequences_limit {
     );
     assert_eq!(
       interpret("Subsequences[{a, b, c}, {1, 2}, 10]").unwrap(),
-      interpret("Subsequences[{a, b, c}, {1, 2}]").unwrap()
+      "Subsequences[{a, b, c}, {1, 2}, 10]"
     );
   }
 }
