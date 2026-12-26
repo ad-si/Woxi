@@ -35129,7 +35129,14 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         assert!(line.contains(&format!("<tspan x=\"{x}\"")), "{line}");
         (attr("text-anchor"), x.parse().unwrap())
       };
-      for picture in ["Graphics[{Circle[]}", "Plot[x, {x, 0, 1}"] {
+      for picture in [
+        "Graphics[{Circle[]}",
+        "Plot[x, {x, 0, 1}",
+        "Graphics3D[{Sphere[]}",
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}",
+        "BarChart[{1, 2}",
+        "PieChart[{1, 2}",
+      ] {
         let (left_anchor, left_x) = title(picture, "");
         let (center_anchor, center_x) = title(picture, ", Center");
         assert_eq!(left_anchor, "start", "{picture}");
@@ -35146,6 +35153,39 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           );
         }
       }
+    }
+
+    /// The framed and unframed rows of a `Column` title above a 3-D picture
+    /// line up at the edge the column asks for, boxes included.
+    #[test]
+    fn plot_label_3d_framed_column_rows_line_up() {
+      // The left and right edges of the boxes of the two framed rows.
+      let edges = |rest: &str| -> Vec<(f64, f64)> {
+        let svg = export_svg(&format!(
+          "Graphics3D[Sphere[], PlotLabel -> \
+           Column[{{Framed[\"a\"], Framed[\"bbbbbbbbbbbb\"]}}{rest}]]"
+        ));
+        let attr = |tag: &str, key: &str| -> f64 {
+          let (_, r) = tag.split_once(&format!(" {key}=\"")).unwrap();
+          r.split_once('"').unwrap().0.parse().unwrap()
+        };
+        svg
+          .lines()
+          .filter(|l| l.starts_with("<rect") && l.contains("stroke-width"))
+          .map(|l| (attr(l, "x"), attr(l, "x") + attr(l, "width")))
+          .collect()
+      };
+      let left = edges("");
+      let center = edges(", Center");
+      let right = edges(", Right");
+      for boxes in [&left, &center, &right] {
+        assert_eq!(boxes.len(), 2, "{boxes:?}");
+        assert_eq!(boxes[1], left[1], "the widest row stays centered");
+      }
+      assert!((left[0].0 - left[1].0).abs() < 0.11, "{left:?}");
+      assert!((right[0].1 - right[1].1).abs() < 0.21, "{right:?}");
+      let mid = |(a, b): (f64, f64)| (a + b) / 2.0;
+      assert!((mid(center[0]) - mid(center[1])).abs() < 0.11, "{center:?}");
     }
 
     /// The lines one item of a `Column` title breaks into (a `Row` holding

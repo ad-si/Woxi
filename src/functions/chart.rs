@@ -617,6 +617,44 @@ impl StyledLabel {
     out
   }
 
+  /// Where the lines of this title are anchored when the title as a whole
+  /// is centered on `cx`: how they line up, and the `x` of each line. A
+  /// `Column` lines its rows up at one edge (the left one unless it asks
+  /// otherwise); every other title centers each line on its own. The lines
+  /// are measured at `base` like [`Self::widest_line_width`], times
+  /// `unit_scale` render units per point.
+  pub(crate) fn line_anchors(
+    &self,
+    cx: f64,
+    base: f64,
+    size_scale: f64,
+    unit_scale: f64,
+  ) -> (ColumnAlignment, Vec<f64>) {
+    let alignment = if self.extra_lines.is_empty() || !self.segments.is_empty()
+    {
+      ColumnAlignment::Center
+    } else {
+      self.line_alignment
+    };
+    if alignment == ColumnAlignment::Center {
+      return (alignment, vec![cx; 1 + self.extra_lines.len()]);
+    }
+    let width_scale = if self.bold {
+      unit_scale * crate::functions::plot_padding::BOLD_WIDTH_SCALE
+    } else {
+      unit_scale
+    };
+    let width = self.widest_line_width(base, size_scale) * width_scale;
+    let x = alignment.anchor_x(cx, width);
+    // The lines of one item of a `Column` center on that item.
+    let xs = self
+      .line_group_shifts(alignment, base, size_scale, width_scale)
+      .iter()
+      .map(|shift| x + shift)
+      .collect();
+    (alignment, xs)
+  }
+
   /// The horizontal shift of each line that centers it on the widest line
   /// of its `line_groups` item, for lines lined up at the `alignment` edge
   /// (each line measured at `base` like [`Self::widest_line_width`], times
@@ -6813,11 +6851,14 @@ fn pie_plot_label_svg(opts: &ChartOptions, cx: f64, top_margin: f64) -> String {
   if sl.italic {
     style_attrs.push_str(" font-style=\"italic\"");
   }
+  let (alignment, xs) = sl.line_anchors(cx, fs, 1.0, 1.0);
   format!(
-    "<text x=\"{cx:.1}\" y=\"{ty:.1}\" text-anchor=\"middle\" \
+    "<text x=\"{:.1}\" y=\"{ty:.1}\" text-anchor=\"{}\" \
      font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
      fill=\"{fill}\"{style_attrs}>{}</text>\n",
-    sl.svg_scaled_stacked(1.0, cx, fs * 1.2)
+    xs[0],
+    alignment.text_anchor(),
+    sl.svg_scaled_stacked_at(1.0, &xs, fs * 1.2)
   )
 }
 
