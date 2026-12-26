@@ -11317,6 +11317,22 @@ Round[N[closed] - N[numeric], 10^-6]"
 mod ndsolve {
   use super::*;
 
+  // `{t, tmax}` is a range from the initial conditions, even while `tmax`
+  // is still a symbol. Regression: the argument check read it as the two
+  // independent variables `t` and `tmax` and refused the system (`dvlen`).
+  #[test]
+  fn two_element_range_with_a_symbolic_end() {
+    assert_eq!(
+      interpret(
+        "span = 2; s = NDSolve[{p'[t] == q[t], q'[t] == -p[t], p[0] == 1, \
+         q[0] == 0}, {p, q}, {t, span}]; \
+         Round[1000 {p[1], q[1]} /. First[s]]"
+      )
+      .unwrap(),
+      "{540, -841}"
+    );
+  }
+
   // A plot re-evaluates its held expression at every sample point; an
   // NDSolve call in it is solved once per plot (Demonstration
   // ReactionPathsOfWeiPraterComplexReactionNetworks plots 18 of them).

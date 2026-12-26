@@ -11997,7 +11997,8 @@ fn label_holds_traditional_matrix(expr: &Expr) -> bool {
 }
 
 /// Whether `expr` is a `Row`/`Column`/`TableForm` (possibly under a `Style`) that has a
-/// `Grid` somewhere among its items.
+/// `Grid` somewhere among its items, or is (or holds) a `PopupMenu`, whose
+/// menu plate is a picture as well.
 fn layout_holds_grid(expr: &Expr) -> bool {
   // A `MatrixForm`/`TableForm` (possibly under a number format, as in
   // `NumberForm[MatrixForm[v], {3, 2}]`) is a grid picture as well.
@@ -12007,7 +12008,10 @@ fn layout_holds_grid(expr: &Expr) -> bool {
     }
     match e {
       Expr::FunctionCall { name, args } => {
-        name == "Grid" || name == "Framed" || args.iter().any(has_grid)
+        name == "Grid"
+          || name == "Framed"
+          || is_popup_menu(e)
+          || args.iter().any(has_grid)
       }
       Expr::List(items) => items.iter().any(has_grid),
       _ => false,
@@ -12018,7 +12022,8 @@ fn layout_holds_grid(expr: &Expr) -> bool {
       args.first().is_some_and(layout_holds_grid)
     }
     _ if crate::evaluator::is_table_form_layout(expr)
-      || is_framed_layout(expr) =>
+      || is_framed_layout(expr)
+      || is_popup_menu(expr) =>
     {
       true
     }
@@ -12029,6 +12034,12 @@ fn layout_holds_grid(expr: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// Whether `e` is a `PopupMenu[value, choices, …]`, drawn as a menu plate.
+fn is_popup_menu(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+    if name == "PopupMenu" && args.len() >= 2)
 }
 
 /// Whether `e` is a `Column`/`Row` that draws a frame (`Frame -> True` or
@@ -61373,6 +61384,18 @@ pub(crate) fn wrap_wide_grid_text(
 /// Unlike the layout of a `Pane` (which sets its prose itself), the area
 /// also breaks running text, a long string or a `Row` of words, and the
 /// items of a nested `Column`.
+/// Whether `e` is a `Column[{DisplayForm[…], …}]` of typeset lines, as
+/// [`wrap_list_text_in`] breaks a long expression.
+fn column_of_display_form_lines(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+    if name == "Column"
+      && matches!(args.first(), Some(Expr::List(lines))
+        if !lines.is_empty()
+          && lines.iter().all(|l| matches!(l,
+            Expr::FunctionCall { name, args }
+              if name == "DisplayForm" && args.len() == 1))))
+}
+
 pub fn wrap_wide_text_to_width(expr: &Expr, width: f64) -> Option<Expr> {
   wrap_wide_layout_text(expr, width, &[], false, true, &|c| {
     parse_svg_wh(&crate::evaluator::expr_to_svg(c)).0
@@ -61956,6 +61979,12 @@ fn wrap_list_text_in(
     {
       let content =
         wrap_list_text_in(&args[0], width, styles, false, cell_width, prose)?;
+      // Lines already typeset in the standard form (`DisplayForm` boxes)
+      // stack as a plain `Column`: under the `StandardForm` wrapper the
+      // column itself would be boxed and set glyph by glyph as one formula.
+      if column_of_display_form_lines(&content) {
+        return Some(content);
+      }
       Some(rebuilt(name, args, content))
     }
     Expr::FunctionCall { name, args }
@@ -67161,6 +67190,20 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   // while the specs are parsed, so those bounds resolve to their build-time
   // numbers regardless of declaration order.
   let initial_bindings = manipulate_initial_value_bindings(&arg_items);
+  // A body pick list's choices may read the locals of a `DynamicModule`
+  // wrapping the body (`DynamicModule[{w = f[p]}, … PopupMenu[Dynamic[v],
+  // g[w]] …]`); those were hoisted into the widget's state, so they are
+  // bound after the controls they are initialized from.
+  let popup_bindings: Vec<(String, String)> = initial_bindings
+    .iter()
+    .cloned()
+    .chain(
+      state
+        .iter()
+        .filter(|(n, _)| module_locals.contains(n))
+        .cloned(),
+    )
+    .collect();
   // `Sequence@@If[cond, ctrlSpec, {}]` (the Demonstrations idiom for a
   // control that only appears under some condition on another control, e.g.
   // an extra slider shown only in one mode) is not itself a control spec —
@@ -68302,7 +68345,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         // other controls — and the body draws it that way too.
         if let Some(popup) = body_popups.iter().find(|p| p.var == name)
           && let Some(choices) =
-            crate::with_scoped_globals(&initial_bindings, || {
+            crate::with_scoped_globals(&popup_bindings, || {
               crate::interpret_to_expr(&popup.choices_code)
                 .ok()
                 .and_then(|e| evaluate_expr_to_expr(&e).ok())

@@ -3296,6 +3296,21 @@ mod text_in_fixed_panes {
     (attr("width"), attr("height"))
   }
 
+  /// A list broken at a sized pane's width inside a `Column` (bare or in
+  /// `StandardForm`) stacks its lines as text. Regression: once `Column`
+  /// got boxes, the broken lines were typeset glyph by glyph, or printed as
+  /// the column's own `Column[…]` source.
+  #[test]
+  fn list_broken_in_a_column_in_a_sized_pane_stacks_its_lines() {
+    for content in ["StandardForm[{{1, 2}, {2, 3}}]", "{{1, 2}, {2, 3}}"] {
+      let svg = svg_of(&format!(r#"Pane[Column[{{"P", {content}}}], 100]"#));
+      let body = body(&svg);
+      assert!(!body.contains("Column["), "{content}: {body}");
+      assert!(body.contains(">{{1, 2},</text>"), "{content}: {body}");
+      assert!(body.contains(">{2, 3}}</text>"), "{content}: {body}");
+    }
+  }
+
   #[test]
   fn text_of_a_styled_string_uses_the_sans_serif_face() {
     let svg = svg_of(r#"Text[Style["No, try again", 24, Red]]"#);

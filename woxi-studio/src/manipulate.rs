@@ -19667,3 +19667,42 @@ mod module_button_variable_tests {
     );
   }
 }
+
+#[cfg(test)]
+mod dynamic_module_body_popup_tests {
+  use super::*;
+
+  /// A pick list drawn inside the graphic of a `DynamicModule` body, its
+  /// choices counted from a list the body derives from a module local that
+  /// is itself initialized from a control. Self-authored construct
+  /// equivalent of a randomly sampled Demonstration — not its code.
+  ///
+  /// Regression: the promoted popup's choice list was evaluated without the
+  /// hoisted module locals bound, so the body's earlier statements failed on
+  /// the bare local (`Subsets[w]` messages) at build time.
+  #[test]
+  fn body_popup_choices_see_dynamic_module_locals() {
+    let code = r#"Manipulate[
+      DynamicModule[{w = Range[k], s},
+        Dynamic[s = Rest[Subsets[w]]; pick = Min[pick, Length[s]];
+          Graphics[{Text[Row[{PopupMenu[Dynamic[pick], Range[Length[s]]],
+            " of ", Length[s]}], {0, 0}], Disk[{0, 1}, 1/2]}]]],
+      {{k, 3, "size"}, 2, 5, 1},
+      {{pick, 1}, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let state = ManipulateState::from_expr(&expr).expect("should build");
+    assert_eq!(state.error, None);
+    match state.controls.iter().find(|c| c.name() == "pick") {
+      Some(ControlState::Discrete { value_labels, .. }) => assert_eq!(
+        value_labels,
+        &["1", "2", "3", "4", "5", "6", "7"]
+          .map(String::from)
+          .to_vec()
+      ),
+      other => panic!("expected the promoted popup, got {other:?}"),
+    }
+    let svg = state.current_svg().expect("the body draws a picture");
+    assert!(!svg.contains("PopupMenu"), "menu printed as source: {svg}");
+    assert!(svg.contains("<rect"), "menu plate drawn: {svg}");
+  }
+}
