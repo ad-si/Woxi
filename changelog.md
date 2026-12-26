@@ -302,6 +302,10 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- `RegionPlot` samples conditions built from numeric comparisons in machine
+    arithmetic, and `Compile`d bodies run `Piecewise`, `Erf` and `Erfc`
+    there too. A region bounded by a large compiled expression draws in
+    under a second instead of minutes.
 
 # 2026-12-07 - 0.5.0
 
