@@ -714,19 +714,24 @@ impl Decomposition<'_> {
     let mut at_border: Vec<(Ends, &Piece)> = Vec::new();
     let mut before: Option<usize> = None;
     for piece in general {
-      let Some(found) = ends(&piece.span) else {
+      let Some(mut found) = ends(&piece.span) else {
         return false;
       };
       if let (Span::Interval(..), (Some((a, x)), Some((b, y)))) =
         (&piece.span, found)
         && (near(a, b) || a > b)
       {
-        // An interval shrunk to a point is another description, unless it
-        // is open and drops out before the last variable.
-        if last || x || y {
+        if near(a, b) && x && y {
+          // A closed interval whose ends meet is the point where they do:
+          // `x <= y <= 1` at `x == 1` gives `y == 1`.
+          found = (Some((a, true)), Some((a, true)));
+        } else if last || x || y {
+          // An interval shrunk to a point is another description, unless it
+          // is open and drops out before the last variable.
           return false;
+        } else {
+          continue;
         }
-        continue;
       }
       if !last
         && matches!(piece.span, Span::Point(_))

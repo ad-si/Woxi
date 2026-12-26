@@ -238,7 +238,16 @@ fn field_plot_label_is_blank(lines: &[String]) -> bool {
 
 /// Split `Style[expr, …, n, …]` into its content and the font size `n`.
 /// The other directives (a color, `Bold`, …) stay on the content.
+///
+/// A named style (`"Label"`) sizes the label too, but an explicit size
+/// wins wherever it is written: `Style[t, 14, "Label"]` is 14-point text in
+/// the "Label" color. Since the size is applied to the label as a whole,
+/// the named style left on the content is told to inherit it rather than
+/// set its own stylesheet size again.
 fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
+  use crate::functions::graphics::{
+    named_style_appearance, style_directives_in_application_order,
+  };
   let Expr::FunctionCall { name, args } = value else {
     return (value.clone(), None);
   };
@@ -246,16 +255,28 @@ fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
     return (value.clone(), None);
   }
   let is_size = |d: &Expr| matches!(d, Expr::Integer(_) | Expr::Real(_));
-  let size = args[1..].iter().find_map(|d| match d {
+  let is_named = |d: &Expr| matches!(d, Expr::String(s) if named_style_appearance(s).is_some());
+  let ordered = style_directives_in_application_order(&args[1..]);
+  let size = ordered.iter().rev().find_map(|d| match d {
     Expr::Integer(n) => Some(*n as f64),
     Expr::Real(f) => Some(*f),
+    Expr::String(s) => named_style_appearance(s).map(|(size, _)| size),
     _ => None,
   });
   if size.is_none() {
     return (value.clone(), None);
   }
-  let rest: Vec<Expr> =
-    args[1..].iter().filter(|d| !is_size(d)).cloned().collect();
+  let mut rest: Vec<Expr> = ordered
+    .iter()
+    .filter(|d| !is_size(d))
+    .map(|d| (*d).clone())
+    .collect();
+  if rest.iter().any(is_named) {
+    rest.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("FontSize".to_string())),
+      replacement: Box::new(Expr::Identifier("Inherited".to_string())),
+    });
+  }
   if rest.is_empty() {
     return (args[0].clone(), size);
   }

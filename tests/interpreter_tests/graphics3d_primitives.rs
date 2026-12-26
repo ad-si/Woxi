@@ -2018,6 +2018,92 @@ mod framing {
     );
   }
 
+  /// Regression: an explicit `AspectRatio` stretched a scene whose box is
+  /// drawn, so a tall body and a flat one both filled a square picture.
+  /// The box keeps the data's proportions; only `Boxed -> False` scenes are
+  /// stretched to the picture's shape.
+  #[test]
+  fn explicit_aspect_ratio_keeps_the_proportions_of_a_boxed_scene() {
+    let shape = |code: &str| {
+      let s = svg(code);
+      let (x0, x1, y0, y1) = s
+        .split("<polygon points=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .flat_map(str::split_whitespace)
+        .filter_map(|pair| {
+          let (x, y) = pair.split_once(',')?;
+          Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?))
+        })
+        .fold(
+          (f64::MAX, f64::MIN, f64::MAX, f64::MIN),
+          |(x0, x1, y0, y1), (x, y)| {
+            (x0.min(x), x1.max(x), y0.min(y), y1.max(y))
+          },
+        );
+      ((y1 - y0) / (x1 - x0), size(&s))
+    };
+    for plot in [
+      // Tall and narrow, then wide and flat.
+      "SphericalPlot3D[1 + 3 Cos[t]^2, {t, 0, Pi}, {p, 0, 2 Pi}, \
+       PlotPoints -> 12",
+      "SphericalPlot3D[1 + 3 Sin[t]^2, {t, 0, Pi}, {p, 0, 2 Pi}, \
+       PlotPoints -> 12",
+      "Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 4}]",
+      "Graphics3D[Cuboid[{0, 0, 0}, {4, 4, 1}]",
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> None, PlotPoints -> 8",
+    ] {
+      let (natural, _) = shape(&format!("{plot}, Axes -> False]"));
+      for ratio in [0.5, 1.0, 1.5] {
+        let height = 300.0 * ratio;
+        for image_size in ["300".to_string(), format!("{{300, {height}}}")] {
+          let options = format!(
+            "Axes -> False, AspectRatio -> {ratio}, ImageSize -> {image_size}"
+          );
+          let (boxed, picture) = shape(&format!("{plot}, {options}]"));
+          assert_eq!(picture, (300.0, height), "{plot} {options}");
+          assert!(
+            (boxed / natural - 1.0).abs() < 0.03,
+            "{plot} {options}: {natural} became {boxed}"
+          );
+          // Without the box the same scene takes the picture's shape.
+          let (unboxed, _) =
+            shape(&format!("{plot}, Boxed -> False, {options}]"));
+          assert!(
+            (unboxed / boxed - 1.0).abs() > 0.05,
+            "{plot} {options}: unboxed scene kept {boxed}"
+          );
+        }
+      }
+    }
+  }
+
+  /// Regression: a surface plot given an `AspectRatio` drew a square
+  /// picture whatever the ratio, even for `AspectRatio -> Automatic`.
+  #[test]
+  fn aspect_ratio_sets_the_height_of_surface_plots() {
+    for plot in [
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, PlotPoints -> 8",
+      "ListPlot3D[{{1, 2}, {3, 5}}",
+      "ParametricPlot3D[{u, v, u v}, {u, 0, 1}, {v, 0, 1}, PlotPoints -> 8",
+      "RevolutionPlot3D[t^2, {t, 0, 1}, PlotPoints -> 8",
+      "ContourPlot3D[x + y + z, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, \
+       PlotPoints -> 6",
+    ] {
+      let picture = |options: &str| {
+        size(&svg(&format!("{plot}, ImageSize -> 300{options}]")))
+      };
+      for (ratio, height) in [("1/2", 150.0), ("1", 300.0), ("3/2", 450.0)] {
+        assert_eq!(
+          picture(&format!(", AspectRatio -> {ratio}")),
+          (300.0, height),
+          "{plot} {ratio}"
+        );
+      }
+      assert_eq!(picture(", AspectRatio -> Automatic"), picture(""), "{plot}");
+    }
+  }
+
   /// Regression: with an explicit `AspectRatio` the tick labels' reach was
   /// measured at the unstretched scale, so a box stretched taller than its
   /// natural shape pushed the labels at its top and bottom corners past
@@ -2027,6 +2113,7 @@ mod framing {
     for ratio in ["1", "1.2", "3/2"] {
       let s = svg(&format!(
         "Graphics3D[Arrow[{{{{0, 0, 0}}, {{5, 5, 0}}}}], Axes -> True, \
+         Boxed -> False, \
          PlotRange -> {{{{-10, 10}}, {{-10, 10}}, {{-5, 10}}}}, \
          AspectRatio -> {ratio}]"
       ));
@@ -3106,6 +3193,76 @@ mod ticks {
     assert!(!box_faces.is_empty(), "{s}");
     // The far edge is drawn in several pieces, the others in one or more.
     assert!(edge_lines > 4, "{s}");
+  }
+
+  // The far edge of a floor passes behind a roller lying on it and comes
+  // out beyond the roller's end. Regression: the piece of the edge that is
+  // only partly hidden was drawn whole, up to 23 pixels across the roller.
+  #[test]
+  fn outline_edge_stops_where_a_roller_starts_to_hide_it() {
+    let attr = |line: &str, name: &str| {
+      let rest = line.split(&format!(" {name}=\"")).nth(1);
+      let value = rest.expect("attribute").split('"').next();
+      value.expect("value").to_string()
+    };
+    // Even-odd test of a point against a polygon.
+    let inside = |poly: &[(f64, f64)], (x, y): (f64, f64)| {
+      let mut odd = false;
+      for (i, &(x1, y1)) in poly.iter().enumerate() {
+        let (x2, y2) = poly[(i + 1) % poly.len()];
+        if (y1 > y) != (y2 > y) && x < x1 + (y - y1) * (x2 - x1) / (y2 - y1) {
+          odd = !odd;
+        }
+      }
+      odd
+    };
+    for x in ["1.2", "1.6", "2.1", "2.5", "2.9", "3.4"] {
+      let s = svg(&format!(
+        "Graphics3D[{{{{Blue, EdgeForm[Red], \
+         Polygon[{{{{0, 0, 0}}, {{4, 0, 0}}, {{4, 2, 0}}, {{0, 2, 0}}}}]}}, \
+         {{Yellow, EdgeForm[None], \
+         Cylinder[{{{{{x}, 0, 1/6}}, {{{x}, 2, 1/6}}}}, 1/6]}}}}, \
+         ViewPoint -> {{3, -4, 1}}, Boxed -> False, ImageSize -> 400]"
+      ));
+      // The roller's facets painted so far (the only smoothly shaded ones),
+      // and the length of the floor's edges drawn over them.
+      let mut facets: Vec<Vec<(f64, f64)>> = Vec::new();
+      let (mut across, mut visible) = (0.0_f64, 0.0);
+      for line in s.lines() {
+        if line.starts_with("<polygon") && attr(line, "fill").contains("url(") {
+          let points = attr(line, "points");
+          let points = points.split(' ').map(|p| {
+            let (x, y) = p.split_once(',').expect("point");
+            (x.parse().expect("number"), y.parse().expect("number"))
+          });
+          facets.push(points.collect());
+        } else if line.starts_with("<line ")
+          && attr(line, "stroke") == "rgb(255,0,0)"
+        {
+          let [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"]
+            .map(|name| attr(line, name).parse::<f64>().expect("number"));
+          let length = (x2 - x1).hypot(y2 - y1);
+          // Sampled every quarter of a pixel.
+          let samples = (length * 4.0).ceil().max(1.0);
+          let step = length / samples;
+          for i in 0..samples as usize {
+            let t = (i as f64 + 0.5) / samples;
+            let at = (x1 + t * (x2 - x1), y1 + t * (y2 - y1));
+            if facets.iter().any(|f| inside(f, at)) {
+              across += step;
+            } else {
+              visible += step;
+            }
+          }
+        }
+      }
+      assert!(!facets.is_empty(), "{s}");
+      assert!(visible > 200.0, "edges missing at x = {x}: {visible}");
+      assert!(
+        across < 10.0,
+        "edge drawn {across} across the roller at x = {x}"
+      );
+    }
   }
 
   // The fan triangles of a translucent cap touch the outline on one side

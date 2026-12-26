@@ -5,6 +5,28 @@
 - `Graphics3D` shows the labels of `Tooltip[g, label]` on hover in Woxi
     Studio, and takes options given as `Dynamic[x]` or with `:>`
     (`PlotRange -> Dynamic[r]`) at their current values.
+- The outline of a `Polygon` in `Graphics3D` stops where a solid in front
+    starts to hide it. The far edge of a floor passing behind a cylinder
+    used to be drawn up to 23 pixels across it.
+- The Jacobi elliptic functions (`JacobiSN`, `JacobiCN`, `JacobiDN` and their
+    quotients) evaluate at complex machine arguments and parameters, where
+    they used to stay unevaluated and could stall plots of their real part.
+    Their circular and hyperbolic limits are evaluated too:
+    `JacobiSN[Pi/6, 0]` is `1/2`, not `Sin[Pi/6]`.
+- Plots draw a function whose values are real only up to rounding: outside
+    the real domain of `Log`, `Plot[Exp[Log[x]], {x, -2, 2}]` samples
+    `-1.5 + 1.8*^-16 I`, which used to be left out, so half of the line was
+    missing.
+- A graphics `Text` offset is measured by the sizes nested `Style`s give the
+    label's parts, and a label with a subscript by the height of its glyphs.
+    A digit script beside a base with its own size
+    (`Subscript[Style["w", 20], 1]`) is drawn at the script size of the text
+    around it instead of as a much smaller Unicode glyph.
+- In dark mode, `Graphics` primitives and labels without a color directive
+    are drawn in the theme's light foreground instead of black, which was
+    almost unreadable on a dark page. A picture with its own `Background`
+    gets the ink that contrasts with it. Woxi Studio redraws `Manipulate`
+    widgets when the theme changes, and keeps PDF exports dark on white.
 - Inline box notation ignores the bare spaces typed around an infix operator
     (`"\!\(a + b\)"`, the `\(n = 1\)` limit of a typeset sum), which used to
     be drawn on top of the operator's own spacing. A script written as a
@@ -106,6 +128,10 @@
     form integral (e.g. `1/12 + y^2` for `x^2`), and `Convolve` accepts
     options such as `Assumptions -> t > 0`, which used to leave it
     unevaluated.
+- The range of a `ListPlot` or `ListLinePlot` starts at an explicit
+    `AxesOrigin` below the data instead of reaching out to 0
+    (`ListPlot[{5, 6, 7}, AxesOrigin -> {0.9, 0}]`), so a framed plot has no
+    stray axis line inside its frame.
 - A `ContourPlot` with a list of `ContourStyle`s keeps each contour's own
     style when merged by `Show`; every contour used to take the last style.
 - `ContourLabels -> f` labels each contour with the primitive

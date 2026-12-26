@@ -2789,6 +2789,22 @@ mod differentiate_piecewise {
     assert!(result.warnings.is_empty(), "{:?}", result.warnings);
   }
 
+  /// Pieces between machine bounds written as reversed chains split the
+  /// line without messages, as their exact counterparts do.
+  #[test]
+  fn reversed_chain_with_machine_bounds() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "D[Piecewise[{{q, x < 0}, {0, 0.5 > x > 0}, {2 q, x > 0.5}}], q]",
+    )
+    .unwrap();
+    assert_eq!(
+      result.result,
+      "Piecewise[{{1, x < 0}, {0, 0.5 > x > 0}, {2, x > 0.5}}, 0]"
+    );
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
   #[test]
   fn explicit_default_ignored() {
     assert_eq!(
@@ -29601,6 +29617,27 @@ mod nd_eigensystem {
       "{0.812, 2.632, 4.777}"
     );
   }
+
+  // A step potential whose steps sit at machine numbers, between pieces
+  // written as reversed chains (`0.5 > x > 0`), is solved as its exact
+  // counterpart is, with no messages. It used to report Reduce::nsmet while
+  // splitting the coefficients of the operator.
+  #[test]
+  fn step_potential_with_machine_bounds() {
+    let eigenvalues = |half: &str| {
+      clear_state();
+      let result = interpret_with_stdout(&format!(
+        "pot[x_] := Piecewise[{{{{1, x < 0}}, {{0, {half} > x > 0}}, \
+         {{2, x > {half}}}}}]; \
+         Round[NDEigenvalues[-Laplacian[u[x], {{x}}] + pot[x] u[x], u[x], \
+         {{x, -3, 5}}, 2], 10.^-4]"
+      ))
+      .unwrap();
+      assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+      result.result
+    };
+    assert_eq!(eigenvalues("0.5"), eigenvalues("1/2"));
+  }
 }
 
 mod derivative_definitions {
@@ -33448,6 +33485,27 @@ mod nintegrate_box_cubature {
     );
   }
 
+  // The condition is compiled once for all slices of a region, whose
+  // crossings then depend on where the slice is taken: in a coefficient, a
+  // negation, a sliding limit, or a comparison that has to be scanned.
+  #[test]
+  fn region_slices_follow_the_outer_variable_at_sliding_limits() {
+    for (integral, value) in [
+      (
+        "Boole[u v < 1/3], {u, 0, 1}, {v, 0, 1}",
+        (1.0 + 3f64.ln()) / 3.0,
+      ),
+      (
+        "Boole[!(u^2 + v^2 > 1)], {u, -1, 1}, {v, -2, u}",
+        std::f64::consts::FRAC_PI_2,
+      ),
+      ("Boole[v^3 + u < 1], {u, 0, 1}, {v, 0, 1}", 0.75),
+      ("Boole[1/u > v], {u, 0, 2}, {v, 0, 2}", 1.0 + 4f64.ln()),
+    ] {
+      assert_rel(&format!("NIntegrate[{integral}]"), value, 1e-7);
+    }
+  }
+
   // The inner slices of an area are cut by a condition that is compiled
   // once in both variables; the outer one may enter it through any
   // function, next to a quadratic comparison and to one that is not.
@@ -33504,7 +33562,8 @@ mod nintegrate_box_cubature {
 
   // A region bounded by quadratic comparisons has its crossings solved
   // for, not scanned: the ball's volume took 7 s of 400-point scans.
-  // (Solving takes 2 s on a laptop and 5 s on a CI runner.)
+  // Solved, it takes 4 to 5 s on a CI runner; scanning takes over a minute
+  // there, so the limit leaves room for a loaded machine.
   #[test]
   fn quadric_region_crossings_are_solved() {
     let start = std::time::Instant::now();
@@ -33515,9 +33574,29 @@ mod nintegrate_box_cubature {
       1e-8,
     );
     assert!(
-      start.elapsed() < std::time::Duration::from_secs(10),
+      start.elapsed() < std::time::Duration::from_secs(15),
       "took {:?}",
       start.elapsed()
+    );
+  }
+
+  // Only comparisons that are visibly polynomials of degree at most 2 in
+  // the inner variable have their crossings solved; a function of it
+  // (`Exp[y] > 1`) or a product of degree 3 is left to the scan and still
+  // gives the exact region.
+  #[test]
+  fn non_quadric_region_crossings_are_scanned() {
+    // Half the ellipse x^2 + y^2/2 < 1: Pi/Sqrt[2].
+    assert_rel(
+      "NIntegrate[Boole[x^2 + y^2/2 < 1 && Exp[y] > 1], {x, -2, 2}, {y, -2, 2}]",
+      std::f64::consts::PI / std::f64::consts::SQRT_2,
+      1e-6,
+    );
+    // A cubic in the inner variable y: the area under x^(1/3) is 3/4.
+    assert_rel(
+      "NIntegrate[Boole[y y y < x], {x, 0, 1}, {y, 0, 1}]",
+      0.75,
+      1e-6,
     );
   }
 

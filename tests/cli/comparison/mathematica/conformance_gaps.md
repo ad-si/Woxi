@@ -32,6 +32,18 @@ a flat surface at height 0 over the unit square, inside a unit box, whatever
 the data is. Woxi draws the data as usual, over its default index ranges.
 The rule behind Mathematica's degenerate surface is unknown.
 
+### StandardForm boxes of `Column` with a spacing, options or `Frame`
+
+`ToBoxes[Column[{a, b}]]` and `ToBoxes[Column[{a, b}, Center]]` give the
+`TagBox[GridBox[{{a}, {b}}, GridBoxAlignment -> …, DefaultBaseStyle ->
+"Column", GridBoxItemSize -> …], "Column"]` that notebooks store. The forms
+Woxi gives for a spacing (`GridBoxSpacings -> {"Columns" -> {{Automatic}},
+"Rows" -> {{s}}}`) and an `ItemStyle` (`GridBoxItemStyle -> {"Columns" ->
+{{s}}, "Rows" -> {{s}}}`), and their position among the options, are not
+verified against wolframscript. Any other option (`Frame`, `Background`,
+`Dividers`, …) leaves the boxes as the plain call `RowBox[{"Column", "[",
+…, "]"}]`.
+
 ### StandardForm boxes of `Piecewise` are its plain call
 
 `ToBoxes[Piecewise[{{a, b}, {c, d}}, 0]]` is
@@ -90,7 +102,8 @@ holds the scripts of a graphics `Text` primitive to that minimum
 (`Graphics[Text[Subscript["F", "net"], {0, 0}]]` sets `net` at 90 % of
 `F`), but tick labels (`10^5`), plot and axes labels, legends and control
 labels still set every script at 70 % of its base, and a digit script
-folded into a Unicode glyph (`x₂`) keeps that glyph's own size. The widths
+folded into a Unicode glyph (`x₂`) keeps that glyph's own size, unless the
+base or the script has a size of its own. The widths
 used to place an offset `Text` also still count a script at 70 %.
 
 ### Inline box code in a graphics `Text` is never italic
@@ -8963,7 +8976,10 @@ Found comparing `Export[…, "SVG"]` of both engines:
   but a `Grid` without `Spacings` adds nothing in Woxi, so the two do not
   meet at Wolfram's default `v`. (Measured off a stored front-end
   rendering of a `Text@Grid` table, not re-verified against
-  wolframscript.)
+  wolframscript.) A lone `Spacings -> h` is `{h, Automatic}` in both
+  engines: a snapshot of `Grid[…, ItemSize -> {{6, 2}}, Spacings -> 1]`
+  of 18 pt rows has a row pitch of about 21 pt, the same as without
+  `Spacings`.
 - A `TableHeadings` rule adds 1 pt to the gap it sits in only in Wolfram.
 - Table and typeset text is 14 pt in Woxi, 13 pt in Wolfram, so every
   table is about 8% larger (the row pitch, 1.33 em, and the column gaps
@@ -9637,7 +9653,9 @@ internal hash order. Woxi keeps input order.
   coordinates, orientation and choice between symmetry-equivalent vertex
   placements are not reproduced. Small graphs with several cycles now use
   this layout too, including `HypercubeGraph[3]` and the reviewed six-vertex
-  `GraphPlot`; they no longer fall back to a circle. `GraphPlot3D` also uses
+  `GraphPlot`; they no longer fall back to a circle. `HypercubeGraph[2]` is
+  drawn as a diamond (a square standing on a corner), where WL draws an
+  axis-aligned square. `GraphPlot3D` also uses
   its own deterministic force layout, scaled like the 2D spring layouts so
   its edges are 1 long on average (the 3D scale itself is not verified
   against wolframscript), and turned onto its principal axes (widest
@@ -12505,6 +12523,13 @@ so its wording can differ from WL's older curated text, and territories the
 Factbook does not describe (French overseas departments, the Gaza Strip, the
 West Bank, Western Sahara, the Aland Islands) give `Missing["NotAvailable",
 "FlagDescription"]`.
+`"InternationalOrganizations"` lists the memberships of the current CIA World
+Factbook "International organization participation" entry (see
+`scripts/gen_country_organizations.py`), named with WL's organization names.
+Only organizations WL has a name for are listed, observers, partners and
+candidates are left out, and memberships that changed since WL's curated data
+differ; territories the Factbook has no entry for give
+`Missing["NotAvailable", "InternationalOrganizations"]`.
 
 ### CityData beyond the verified cities
 
@@ -13907,6 +13932,18 @@ scene about 4% larger than wolframscript, so the outermost solids touch the
 picture's top and bottom edges. With an explicit `ViewAngle` the scale comes
 from the view volume alone (calibrated without `SphericalRegion`); how
 wolframscript combines the two has not been measured.
+
+### Which 3D scenes an explicit `AspectRatio` stretches
+
+Woxi stretches a scene to an explicit `AspectRatio -> r` only when its box is
+not drawn (`Boxed -> False`). The rule is inferred from snapshots: every
+stretched one is unboxed, while four of a boxed `SphericalPlot3D` at
+`AspectRatio -> 1`, `ImageSize -> {325, 325}` (bodies from flat to three times
+as tall as wide) keep the data's proportions. The web page of the same
+Demonstration, drawn by the Wolfram Cloud's own renderer, does stretch the
+boxed scene to a square. None of this has been checked with `wolframscript`,
+nor has a boxed scene with `AspectRatio -> Full` or an explicit `ViewAngle`,
+which Woxi still stretches.
 
 ### `ViewAngle` with an explicit `AspectRatio`
 

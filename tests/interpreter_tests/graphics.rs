@@ -15472,6 +15472,48 @@ mod plot3d {
       assert!(wide.contains("charge (C per mol)"), "{wide}");
     }
 
+    /// A table cell holding a `Row` with a separator, whose items are
+    /// tooltips around styled entities, also wraps to the width of its
+    /// pane: the row breaks into several lines instead of running past
+    /// the pane's right edge.
+    #[test]
+    fn pane_wraps_separated_row_of_tooltips_in_a_table() {
+      clear_state();
+      for (items, options) in [
+        (
+          "Table[Tooltip[Style[\"Item\" <> ToString[i], Magenta], i], {i, 20}]",
+          "",
+        ),
+        (
+          "Tooltip[Style[#, Magenta], #] & /@ Take[CountryData[], 20]",
+          "",
+        ),
+        // Smaller text takes less room, so its lines hold more items.
+        (
+          "Tooltip[Style[#, Magenta], #] & /@ Take[CountryData[], 40]",
+          ", BaseStyle -> {\"Small\"}",
+        ),
+      ] {
+        let code = format!(
+          "Pane[Grid[{{{{Row[{items}, \" | \"]}}}}{options}], {{300, 200}}]"
+        );
+        let svg = export_svg(&code);
+        // One nested picture per line of the wrapped row.
+        let lines = svg.matches("<svg x=\"6.0\" y=\"").count();
+        assert!(lines >= 3, "{code}: {lines} lines: {svg}");
+        for line in svg.split("<svg x=\"6.0\" y=\"").skip(1) {
+          let w: f64 = line
+            .split(" width=\"")
+            .nth(1)
+            .and_then(|t| t.split('"').next())
+            .and_then(|t| t.parse().ok())
+            .unwrap();
+          assert!(w <= 300.0, "{code}: a line {w} wide: {svg}");
+        }
+        assert!(!svg.contains("Entity"), "{code}: {svg}");
+      }
+    }
+
     /// A width alone (`Pane[table, w]`) also wraps the text of a table
     /// wider than the pane, both in an export and in the picture a
     /// notebook shows. The wrapped lines are flush left inside their cell
@@ -21771,6 +21813,50 @@ mod plot3d {
         .unwrap(),
         "{{0., 2.}, {1., 2.}}"
       );
+    }
+
+    /// A function composed with its inverse goes through complex numbers
+    /// outside the inverse's real domain and comes back real up to rounding
+    /// (`Exp[Log[-1.5]]` is `-1.5 + 1.8*^-16 I`), so its curve covers the
+    /// whole plot range.
+    #[test]
+    fn plot_ignores_rounding_noise_in_the_imaginary_part() {
+      for body in [
+        "Exp[Log[x]]",
+        "Sin[ArcSin[x]]",
+        "Cosh[ArcCosh[x]]",
+        "outer[inner[x][[2]]][[1]]",
+      ] {
+        assert_eq!(
+          interpret(&format!(
+            "outer[x_] := {{Exp[x], x^2}}; inner[x_] := {{Sqrt[x], Log[x]}}; \
+             pts = Cases[Plot[{body}, {{x, -2, 2}}], \
+               Line[p_] :> p, Infinity]; \
+             {{Round[MinMax[Join @@ pts[[All, All, 1]]], 0.01], \
+              Max[Abs[#1 - #2] & @@@ Join @@ pts] < 10^-6}}"
+          ))
+          .unwrap(),
+          "{{-2., 2.}, True}",
+          "{body}"
+        );
+      }
+    }
+
+    /// An imaginary part that is no rounding noise still hides the curve,
+    /// however small the values are.
+    #[test]
+    fn plot_leaves_out_complex_values_of_any_magnitude() {
+      for body in ["Sqrt[x]", "10^-20 Sqrt[x]", "1 + Sqrt[x]/10^6"] {
+        assert_eq!(
+          interpret(&format!(
+            "Min[Cases[Plot[{body}, {{x, -2, 2}}], \
+               Line[p_] :> p[[All, 1]], Infinity]] >= 0"
+          ))
+          .unwrap(),
+          "True",
+          "{body}"
+        );
+      }
     }
 
     /// The same holds for three curves of which two start late.
@@ -32567,7 +32653,7 @@ mod plot3d {
       assert_eq!(
         interpret(&format!(
           "(PlotRange /. AbsoluteOptions[ListPlot[{data}, \
-           PlotRange -> {{{{0, All}}, {{0, 1}}}}], PlotRange])[[1, 2]] > 2 10^7"
+           PlotRange -> {{{{0, All}}, {{0, 1}}}}], PlotRange])[[1, 2]] >= 2 10^7"
         ))
         .unwrap(),
         "True"
@@ -36656,8 +36742,13 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       let svg = export_svg(
         r#"BarChart[{3, 5}, ChartElementFunction -> "FadingRectangle", ChartStyle -> Blue]"#,
       );
-      assert_eq!(svg.matches("<linearGradient").count(), 2, "{svg}");
-      assert!(svg.contains("fill=\"url(#wxbar1)\""), "{svg}");
+      // Both bars share the color, so they share one gradient.
+      assert_eq!(svg.matches("<linearGradient").count(), 1, "{svg}");
+      assert_eq!(
+        svg.matches("fill=\"url(#wxbarfv0000FF)\"").count(),
+        2,
+        "{svg}"
+      );
       assert!(svg.contains("stop-color=\"#0000FF\""), "{svg}");
     }
 
@@ -36671,8 +36762,12 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           "BarChart[{{3, 5}}, BarOrigin -> Left, \
            ChartElementFunction -> \"{name}\", ChartStyle -> Blue]"
         ));
-        assert_eq!(svg.matches("<linearGradient").count(), 2, "{name}: {svg}");
-        assert!(svg.contains("fill=\"url(#wxhbar1)\""), "{name}: {svg}");
+        assert_eq!(svg.matches("<linearGradient").count(), 1, "{name}: {svg}");
+        assert_eq!(
+          svg.matches("fill=\"url(#wxbar").count(),
+          2,
+          "{name}: {svg}"
+        );
         assert!(
           svg.contains("x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\""),
           "{name}: {svg}"
@@ -36698,8 +36793,12 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           "Histogram[{{1, 2, 2, 3, 3, 3}}, ChartElementFunction -> \"{name}\", \
            ChartStyle -> Blue]"
         ));
-        assert_eq!(svg.matches("<linearGradient").count(), 3, "{name}: {svg}");
-        assert!(svg.contains("fill=\"url(#wxbar2)\""), "{name}: {svg}");
+        assert_eq!(svg.matches("<linearGradient").count(), 1, "{name}: {svg}");
+        assert_eq!(
+          svg.matches("fill=\"url(#wxbar").count(),
+          3,
+          "{name}: {svg}"
+        );
         assert!(!svg.contains("fill=\"#0000FF\""), "{name}: {svg}");
       }
       // The default element keeps the flat fill.
@@ -36707,6 +36806,38 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "Histogram[{1, 2, 2, 3, 3, 3}, ChartElementFunction -> \"Rectangle\"]",
       );
       assert!(!svg.contains("<linearGradient"), "{svg}");
+    }
+
+    /// Charts combined into one picture keep their own bar gradients: the
+    /// gradient ids depend on the color, so the second histogram of a `Grid`
+    /// does not repaint the first one's bars in its color.
+    #[test]
+    fn grid_of_fading_histograms_keeps_each_color() {
+      let svg = export_svg(
+        r#"h[c_] := Histogram[{1, 2, 2, 3}, ChartElementFunction -> "FadingRectangle", ChartStyle -> c]; Grid[{{h[Green], h[Red]}}]"#,
+      );
+      for (hex, color) in [("00FF00", "green"), ("FF0000", "red")] {
+        let id = format!("wxbarfv{hex}");
+        assert!(
+          svg.contains(&format!("id=\"{id}\"")),
+          "missing {color} gradient: {svg}"
+        );
+        assert!(
+          svg.contains(&format!("fill=\"url(#{id})\"")),
+          "no {color} bar: {svg}"
+        );
+      }
+      let mut ids: Vec<&str> = svg
+        .match_indices("<linearGradient id=\"")
+        .map(|(i, m)| {
+          let rest = &svg[i + m.len()..];
+          &rest[..rest.find('"').unwrap()]
+        })
+        .collect();
+      let n = ids.len();
+      ids.sort_unstable();
+      ids.dedup();
+      assert_eq!(ids.len(), n, "a gradient id is defined twice: {svg}");
     }
 
     /// `ChartElements -> {g1, g2, …}` draws each bar as copies of its
@@ -45508,6 +45639,52 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       // The picture keeps its 360x359 size (the default PlotRangePadding is
       // 1/48 vs 1/50 of the grid); the canvas grows by the caption.
       assert!(svg.starts_with("<svg width=\"360\" height=\"384\""));
+    }
+
+    #[test]
+    fn array_plot_plot_label_explicit_size_beats_named_style() {
+      // Regression: `Style[t, 14, "Label"]` drew the title at the 9-point
+      // size of the "Label" stylesheet entry, as a nested `tspan` that
+      // overrode the 14 points the label was laid out for. An explicit
+      // size wins wherever it is written; the named style keeps its color.
+      let title = |code: &str| -> String {
+        let svg = export_svg(code);
+        let end = svg.find("</text>").unwrap();
+        let start = svg[..end].rfind("<text").unwrap();
+        svg[start..end].to_string()
+      };
+      for label in [
+        "Style[\"Cap\", 14, \"Label\"]",
+        "Style[\"Cap\", \"Label\", 14]",
+      ] {
+        let t =
+          title(&format!("ArrayPlot[{{{{0, 1}}}}, PlotLabel -> {label}]"));
+        assert!(t.contains("font-size=\"14\""), "{t}");
+        assert!(!t.contains("font-size=\"9\""), "{t}");
+        assert!(t.ends_with(">Cap"), "{t}");
+      }
+      // On its own the named style sizes the whole title.
+      let t =
+        title("ArrayPlot[{{0, 1}}, PlotLabel -> Style[\"Cap\", \"Label\"]]");
+      assert!(t.contains("font-size=\"9\""), "{t}");
+      assert!(!t.contains("<tspan"), "{t}");
+    }
+
+    #[test]
+    fn style_font_size_inherited_undoes_named_style_size() {
+      // `FontSize -> Inherited` after a named style keeps the size of the
+      // text around it, and the named style still colors it.
+      let svg = export_svg(
+        "Graphics[{Disk[]}, PlotLabel -> Style[\"Cap\", \"Label\", FontSize -> Inherited]]",
+      );
+      let end = svg.find("Cap</text>").unwrap();
+      let start = svg[..end].rfind("<text").unwrap();
+      let t = &svg[start..end];
+      assert!(!t.contains("<tspan font-size"), "{t}");
+      let svg = export_svg(
+        "Graphics[{Disk[]}, PlotLabel -> Style[\"Cap\", \"Label\"]]",
+      );
+      assert!(svg.contains("<tspan font-size=\"9\""), "{svg}");
     }
 
     #[test]
@@ -58237,6 +58414,50 @@ mod grid_frame_and_background {
     assert!(
       ((xs[1] - xs[0]) - (xs[2] - xs[1])).abs() < 0.01,
       "equal column pitch: {xs:?}"
+    );
+  }
+
+  fn text_ys(svg: &str) -> Vec<f64> {
+    svg
+      .lines()
+      .filter(|l| l.starts_with("<text "))
+      .filter_map(|l| {
+        l.split(" y=\"")
+          .nth(1)
+          .and_then(|t| t.split('"').next())
+          .and_then(|v| v.parse().ok())
+      })
+      .collect()
+  }
+
+  /// A lone `Spacings -> h` is the horizontal spec only, `{h, Automatic}`
+  /// (like `ItemSize -> w`): it widens the column gaps but leaves the rows
+  /// at their default spacing, whatever `h` is. `{h, v}` still spaces the
+  /// rows.
+  #[test]
+  fn scalar_spacings_leaves_row_spacing_alone() {
+    let rows = r#"{{"ab", 1}, {"cd", 2}, {"ef", 3}}"#;
+    let default_ys =
+      text_ys(&export_svg(&format!("Grid[{rows}, Alignment -> Left]")));
+    for s in ["1", "2.5", "0"] {
+      let svg = export_svg(&format!(
+        "Grid[{rows}, Alignment -> Left, Spacings -> {s}]"
+      ));
+      assert_eq!(text_ys(&svg), default_ys, "Spacings -> {s}: {svg}");
+    }
+    // The horizontal gap still follows the lone value.
+    let narrow = text_xs(&export_svg(&format!("Grid[{rows}, Spacings -> 0]")));
+    let wide = text_xs(&export_svg(&format!("Grid[{rows}, Spacings -> 3]")));
+    assert!(
+      wide[1] - wide[0] > narrow[1] - narrow[0] + 20.0,
+      "{narrow:?} vs {wide:?}"
+    );
+    // An explicit vertical spacing moves the rows apart.
+    let spaced =
+      text_ys(&export_svg(&format!("Grid[{rows}, Spacings -> {{1, 2}}]")));
+    assert!(
+      spaced[2] - spaced[0] > default_ys[2] - default_ys[0] + 20.0,
+      "{default_ys:?} vs {spaced:?}"
     );
   }
 
@@ -84430,6 +84651,57 @@ mod static_dynamic_controls {
     }
   }
 
+  /// Charts box a `Framed` title too, inside the image and above their
+  /// bars, with or without an explicit `ImagePadding`.
+  #[test]
+  fn framed_chart_title_is_boxed_above_the_bars() {
+    for chart in [
+      "Histogram[{1, 2, 2, 3, 3, 3}",
+      "BarChart[{1, 2, 3}",
+      "BarChart[{1, 2, 3}, BarOrigin -> Left",
+      "Histogram[{1, 2, 2, 3, 3, 3}, ImagePadding -> 20",
+      "BarChart[{1, 2, 3}, ImagePadding -> 20",
+    ] {
+      let plain = export_svg(&format!("{chart}, PlotLabel -> \"abc\"]"));
+      let svg = export_svg(&format!(
+        "{chart}, PlotLabel -> Framed[Style[\"abc\", Italic]]]"
+      ));
+      assert_eq!(
+        svg.matches("<rect").count(),
+        plain.matches("<rect").count() + 1,
+        "{chart}: {svg}"
+      );
+      let rects: Vec<(f64, f64, bool)> = svg
+        .split("<rect")
+        .skip(1)
+        .filter_map(|r| {
+          let tag = &r[..r.find('>')?];
+          let attr = |name: &str| -> Option<f64> {
+            let i = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+            tag[i..].split('"').next()?.parse().ok()
+          };
+          Some((attr("y")?, attr("height")?, tag.contains("fill=\"none\"")))
+        })
+        .collect();
+      let (box_y, box_h, _) = rects
+        .iter()
+        .copied()
+        .find(|r| r.2)
+        .unwrap_or_else(|| panic!("{chart}: no title box: {svg}"));
+      assert!(box_y > 0.0, "{chart}: box starts above the image: {svg}");
+      let bars_top = rects
+        .iter()
+        .filter(|r| !r.2 && r.0 > 0.0)
+        .map(|r| r.0)
+        .fold(f64::INFINITY, f64::min);
+      assert!(
+        box_y + box_h <= bars_top,
+        "{chart}: box ends at {} below the bars' top {bars_top}: {svg}",
+        box_y + box_h
+      );
+    }
+  }
+
   /// An enclosing `Style`'s color strokes a framed title's box and its
   /// `Background` fills it.
   #[test]
@@ -89950,6 +90222,74 @@ mod list_plot_wl15_ranges {
       ),
       &explicit("ListPlot", values, (0.5, 11.0), (0.0, 2.0)),
     );
+  }
+
+  // Regression: the 0 an automatic range reaches out to is where the
+  // automatic axis crosses, so an explicit origin below the data takes its
+  // place — for the positions 1, 2, … of a plain value list as for pairs.
+  #[test]
+  fn axes_origin_below_the_data_replaces_the_reach_to_zero() {
+    for data in [
+      "{12, 14, 15, 13, 19, 18, 17, 20}",
+      "{12, 14, _, 13, 19, 18, 17, 20}",
+      "{{1, 12}, {2, 14}, {4, 13}, {8, 20}}",
+    ] {
+      for head in ["ListPlot", "ListLinePlot"] {
+        // By the 1/6 rule x 0.75..8 would reach 0, by the 1/2 rule
+        // y 9..20 would.
+        same(
+          &format!("{head}[{data}, AxesOrigin -> {{0.75, 9}}]"),
+          &explicit(head, data, (0.75, 8.0), (9.0, 20.0)),
+        );
+      }
+    }
+    // Beside a pinned y range the x range is reported without its padding,
+    // as it is when both are automatic.
+    assert_eq!(
+      interpret(
+        "PlotRange[ListPlot[{12, 14, 15}, AxesOrigin -> {0.75, 0}, \
+         PlotRange -> {0, 20}]]"
+      )
+      .unwrap(),
+      interpret(
+        "{First[PlotRange[ListPlot[{12, 14, 15}, \
+         AxesOrigin -> {0.75, 0}]]], {0., 20.}}"
+      )
+      .unwrap()
+    );
+    // An `Automatic` coordinate keeps the reach on its own axis.
+    let values = "{12, 14, 15}";
+    assert_eq!(
+      interpret(&format!(
+        "PlotRange[ListPlot[{values}, AxesOrigin -> {{Automatic, 0}}]]"
+      ))
+      .unwrap(),
+      "{{0., 3.}, {0., 15.}}"
+    );
+  }
+
+  // Regression: in a framed list plot the range starts at the explicit
+  // origin, so no axis hairline runs through the inside of the frame, also
+  // with a curve laid over it by `Show`.
+  #[test]
+  fn framed_list_plot_starts_at_its_axes_origin() {
+    let points = "ListPlot[{22, 25, _, 31, 36}, AxesOrigin -> {0.8, 0}, \
+                  PlotRange -> {0, 40}, Frame -> True]";
+    let bare = "ListPlot[{22, 25, _, 31, 36}, AxesOrigin -> {0.8, 0}, \
+                PlotRange -> {0, 40}, Frame -> True, Axes -> False]";
+    let curve = "Plot[18 + 3.5 x, {x, 1, 5}]";
+    for (with_axes, without) in [
+      (points.to_string(), bare.to_string()),
+      (
+        format!("Show[{points}, {curve}]"),
+        format!("Show[{bare}, {curve}]"),
+      ),
+    ] {
+      let svg = export_svg(&with_axes);
+      assert_eq!(svg, export_svg(&without), "{with_axes}");
+      let ticks = x_tick_labels(&svg);
+      assert!(!ticks.contains(&"0".to_string()), "{ticks:?}");
+    }
   }
 
   // Regression: an explicit origin above the low end of the data is where
@@ -102070,6 +102410,87 @@ fn text_scripts_are_held_at_the_minimum_script_size() {
       .contains(">P<tspan baseline-shift=\"sub\" font-size=\"70%\">q</tspan><"),
     "the 20-point subscript: {svg}"
   );
+}
+
+/// A digit script beside a base given its own size is a real script of the
+/// surrounding text. It used to be folded into a Unicode script glyph, which
+/// a renderer draws at about 60 % of that small size: a speck beside the
+/// large base.
+#[test]
+fn text_script_beside_a_sized_base_keeps_the_script_size() {
+  let svg = export_svg(
+    "Graphics[{Text[Subscript[Style[\"q\", 24], 3], {0, 0}], \
+     Text[Superscript[Style[\"r\", 18], 2], {1, 0}]}]",
+  );
+  assert!(
+    svg.contains(
+      "<tspan font-size=\"24\">q</tspan>\
+       <tspan baseline-shift=\"sub\" font-size=\"90%\">3</tspan><"
+    ),
+    "the subscript: {svg}"
+  );
+  assert!(
+    svg.contains(
+      "<tspan font-size=\"18\">r</tspan>\
+       <tspan baseline-shift=\"super\" font-size=\"90%\">2</tspan><"
+    ),
+    "the superscript: {svg}"
+  );
+}
+
+/// The position of the first `<text>` of a picture.
+fn first_text_position(svg: &str) -> (f64, f64) {
+  let tag = &svg[svg.find("<text ").expect("a label")..];
+  let attr = |name: &str| -> f64 {
+    let start = tag.find(name).expect("attribute") + name.len();
+    let end = start + tag[start..].find('"').expect("closing quote");
+    tag[start..end].parse().expect("a number")
+  };
+  (attr(" x=\""), attr(" y=\""))
+}
+
+/// How far the offset `{dx, dy}` moves `label` from where it is centered.
+fn text_offset_shift(label: &str, offset: &str) -> (f64, f64) {
+  let at = |offset: &str| {
+    first_text_position(&export_svg(&format!(
+      "Graphics[{{Text[{label}, {{0, 0}}, {offset}]}}, \
+       PlotRange -> 2, ImageSize -> {{300, 300}}]"
+    )))
+  };
+  let ((x0, y0), (x1, y1)) = (at("{0, 0}"), at(offset));
+  (x1 - x0, y1 - y0)
+}
+
+/// The offset of a `Text` counts in halves of the label's box, whose width
+/// follows the sizes nested `Style`s give its parts. A part set larger than
+/// the label used to be measured at the label's own size, which left the
+/// label on top of its point.
+#[test]
+fn text_offset_measures_nested_sizes() {
+  let (whole, _) = text_offset_shift("Style[\"mn\", 30]", "{2, 0}");
+  let (nested, _) =
+    text_offset_shift("Row[{Style[\"m\", 30], Style[\"n\", 30]}]", "{2, 0}");
+  assert!((whole - nested).abs() < 0.02, "{whole} vs {nested}");
+  let (small, _) = text_offset_shift("Row[{\"m\", \"n\"}]", "{2, 0}");
+  let (mixed, _) =
+    text_offset_shift("Row[{Style[\"m\", 30], \"n\"}]", "{2, 0}");
+  assert!(whole < mixed && mixed < small, "{whole} {mixed} {small}");
+}
+
+/// The box of a label with a subscript is as tall as the glyphs in it, so
+/// the vertical offset moves a lowercase letter with an index by less than
+/// the height of its font, and a capital by more than the lowercase letter.
+#[test]
+fn text_offset_of_a_subscripted_label_follows_its_glyphs() {
+  let (_, lower) =
+    text_offset_shift("Subscript[Style[\"u\", 20], 1]", "{0, 1}");
+  let (_, upper) =
+    text_offset_shift("Subscript[Style[\"U\", 20], 1]", "{0, 1}");
+  assert!((6.0..7.5).contains(&lower), "lowercase: {lower}");
+  assert!((8.0..9.5).contains(&upper), "capital: {upper}");
+  // Without a subscript the box stays one em tall.
+  let (_, plain) = text_offset_shift("Style[\"u\", 20]", "{0, 1}");
+  assert!((plain - 10.0).abs() < 0.02, "plain: {plain}");
 }
 
 mod numeric_array_plot_data {

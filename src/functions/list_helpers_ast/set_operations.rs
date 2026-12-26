@@ -456,6 +456,18 @@ fn pairs_contain(pairs: &[(Expr, Expr)], k: &Expr, v: &Expr) -> bool {
     .any(|(k2, v2)| expr_to_string(k2) == ks && expr_to_string(v2) == vs)
 }
 
+/// Whether a machine real occurs anywhere in `e`: only then can two
+/// differently spelled expressions still be `SameQ`.
+fn contains_machine_real(e: &Expr) -> bool {
+  match e {
+    Expr::Real(_) => true,
+    Expr::Integer(_) | Expr::String(_) | Expr::Identifier(_) => false,
+    _ => crate::syntax::expr_children(e)
+      .iter()
+      .any(|c| contains_machine_real(c)),
+  }
+}
+
 pub fn union_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
   use std::collections::HashSet;
 
@@ -512,6 +524,18 @@ pub fn union_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Union sorts its result in Mathematica
   sort_canonical(&mut result);
+
+  // Distinct spellings can still be `SameQ`: machine reals one ulp apart
+  // (`Norm` of two vectors of the same length can land on neighboring
+  // floats) are one element. Sorting puts them side by side; each is
+  // compared with the last element kept.
+  if same_test.is_none() {
+    result.dedup_by(|item, kept| {
+      contains_machine_real(item)
+        && contains_machine_real(kept)
+        && crate::functions::boolean_ast::same_q_pair(kept, item)
+    });
+  }
 
   if let Some(test) = same_test {
     // Deduplicate by equivalence. Each sorted element is compared
