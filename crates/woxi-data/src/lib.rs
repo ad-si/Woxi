@@ -87,6 +87,12 @@ resource!(
   "country_flag_descriptions.tsv.gz"
 );
 resource!(
+  /// `CountryData` international organization memberships (CIA World
+  /// Factbook), gzipped TSV.
+  COUNTRY_ORGANIZATIONS_TSV_GZ,
+  "country_organizations.tsv.gz"
+);
+resource!(
   /// The word list behind `DictionaryLookup` and `DictionaryWordQ`,
   /// gzipped.
   DICTIONARY_WORDS_TXT_GZ,

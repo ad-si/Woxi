@@ -13,7 +13,29 @@ pub fn eliminate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let mut equations = Vec::new();
   match collect_equations(&args[0], &mut equations) {
-    None => return Ok(unevaluated("Eliminate", args)),
+    None => {
+      fn malformed(e: &Expr) -> Option<&Expr> {
+        match e {
+          Expr::List(items) => items.iter().find_map(malformed),
+          Expr::FunctionCall { name, args } if name == "And" => {
+            args.iter().find_map(malformed)
+          }
+          other => collect_equations(other, &mut Vec::new())
+            .is_none()
+            .then_some(other),
+        }
+      }
+      if let Some(bad) = malformed(&args[0])
+        && !matches!(bad, Expr::Comparison { .. })
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Eliminate::eqf: ",
+          bad,
+          " is not a well-formed equation.",
+        ));
+      }
+      return Ok(unevaluated("Eliminate", args));
+    }
     Some(false) => return Ok(bool_expr(false)),
     Some(true) if equations.is_empty() => return Ok(bool_expr(true)),
     Some(true) => {}

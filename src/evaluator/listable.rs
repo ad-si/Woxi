@@ -350,7 +350,11 @@ pub fn thread_listable(
   // Without lists, a Listable function threads over the values of its
   // associations, which must share their keys:
   // `<|"a" -> 1|> + 3` is `<|"a" -> 4|>`.
-  if !has_list && args.iter().any(|a| matches!(a, Expr::Association(_))) {
+  // (NextPrime threads over lists by its own definition only.)
+  if !has_list
+    && name != "NextPrime"
+    && args.iter().any(|a| matches!(a, Expr::Association(_)))
+  {
     return thread_over_associations(name, args);
   }
   if !has_list {

@@ -45,6 +45,137 @@ fn assert_complex(expr: &str, re: f64, im: f64, tol: f64) {
   assert_close(&format!("Im[{expr}]"), im, tol);
 }
 
+mod jacobi_at_complex_arguments {
+  use super::*;
+
+  /// `Jacobi<kind>[u, m]` against mpmath's `ellipfun`.
+  #[test]
+  fn machine_values() {
+    let tol = 1e-13;
+    for (expr, re, im) in [
+      (
+        "JacobiSN[0.5 + 0.7 I, 0.3]",
+        0.6292074755858843,
+        0.6390456695306943,
+      ),
+      (
+        "JacobiCN[0.5 + 0.7 I, 1.7]",
+        0.9394050102304329,
+        -0.3988850344115897,
+      ),
+      (
+        "JacobiDN[0.5 + 0.7 I, -2.3]",
+        0.696152660715749,
+        0.9111189787623332,
+      ),
+      (
+        "JacobiSN[5.3 - 7.1 I, 0.4]",
+        -1.1393999478122907,
+        -0.012339010311358069,
+      ),
+      (
+        "JacobiCN[5.3 - 7.1 I, 0.4]",
+        -0.02572223219198909,
+        0.5465726146891421,
+      ),
+      (
+        "JacobiDN[5.3 - 7.1 I, 0.4]",
+        0.6934217876501435,
+        -0.00810996594292766,
+      ),
+      (
+        "JacobiSN[0.5, 0.3 + 0.2 I]",
+        0.47421235837051046,
+        -0.0034684644046468266,
+      ),
+      (
+        "JacobiCN[3.1 - 1.4 I, -0.6 + 1.1 I]",
+        -0.998640943941923,
+        -0.21582856240551276,
+      ),
+      (
+        "JacobiSN[0.7 I, 0.3]",
+        3.0798857348760447e-88,
+        0.7827151868844014,
+      ),
+    ] {
+      assert_complex(expr, re, im, tol);
+    }
+  }
+
+  /// `pq = pn/qn` for the functions that are quotients of sn, cn and dn.
+  #[test]
+  fn quotients_agree_with_their_parts() {
+    for (num, den) in [
+      ("S", "C"),
+      ("D", "C"),
+      ("C", "D"),
+      ("S", "D"),
+      ("C", "S"),
+      ("D", "S"),
+    ] {
+      let args = "[0.4 - 1.3 I, 0.6 + 0.2 I]";
+      let expr = format!(
+        "Abs[Jacobi{num}{den}{args} - Jacobi{num}N{args}/Jacobi{den}N{args}]"
+      );
+      assert_close(&expr, 0.0, 1e-13);
+      let expr = format!("Abs[JacobiN{num}{args} Jacobi{num}N{args} - 1]");
+      assert_close(&expr, 0.0, 1e-13);
+    }
+  }
+
+  /// JacobiSN inverts EllipticF where the amplitude leaves the real line.
+  #[test]
+  fn sn_inverts_elliptic_f() {
+    assert_close(
+      "Abs[JacobiSN[EllipticF[ArcSin[1.2], 0.3], 0.3] - 1.2]",
+      0.0,
+      1e-13,
+    );
+  }
+
+  #[test]
+  fn exact_arguments_stay_symbolic() {
+    assert_eq!(
+      interpret("JacobiSN[1/2 + I, 1/3]").unwrap(),
+      "JacobiSN[1/2 + I, 1/3]"
+    );
+    assert_eq!(
+      interpret("JacobiSN[0.5 + I x, 1/3]").unwrap(),
+      "JacobiSN[0.5 + I*x, 1/3]"
+    );
+  }
+
+  /// The circular and hyperbolic limits are evaluated, not returned as
+  /// written.
+  #[test]
+  fn elementary_limits_are_evaluated() {
+    assert_eq!(interpret("JacobiSN[Pi/6, 0]").unwrap(), "1/2");
+    assert_eq!(interpret("JacobiSC[Pi/4, 0]").unwrap(), "1");
+    assert_eq!(interpret("JacobiSN[x, 0]").unwrap(), "Sin[x]");
+    assert_complex(
+      "JacobiSN[0.5 + 0.7 I, 1]",
+      0.6860294318300019,
+      0.5752610889245908,
+      1e-13,
+    );
+  }
+
+  /// The real part of an expression in complex Jacobi functions is a curve
+  /// to draw: each sample used to be expanded symbolically by `Re`, which
+  /// never came to an end.
+  #[test]
+  fn parametric_plot_of_a_real_part() {
+    let svg = interpret(
+      "ExportString[ParametricPlot[With[{r = Re[(0.4 - 0.3 JacobiSN[0.4 (t - \
+       (1.1 - 2.6 I)), 0.9]^2)/(1 - JacobiSN[0.4 (t - (1.1 - 2.6 I)), \
+       0.9]^2)]}, {r Cos[t], r Sin[t]}], {t, 0, 2 Pi}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("<polyline") || svg.contains("<path"), "{svg}");
+  }
+}
+
 mod inverse_jacobi {
   use super::*;
 

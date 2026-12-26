@@ -166,7 +166,7 @@ fn integer_shift_without_closed_form(
   Some(crate::evaluator::evaluate_expr_to_expr(&shifted))
 }
 
-fn is_number_literal(e: &Expr) -> bool {
+pub fn is_number_literal(e: &Expr) -> bool {
   match e {
     Expr::Integer(_)
     | Expr::BigInteger(_)
@@ -1104,6 +1104,18 @@ pub fn hurwitz_zeta_complex(
 
 /// PolyGamma[z] - digamma function (equivalent to PolyGamma[0, z])
 /// PolyGamma[n, z] - n-th derivative of the digamma function
+/// `PolyGamma[-2, z]`, the integral of the logarithm of the gamma function
+/// from zero, by the Barnes function.
+fn log_gamma_integral(z: f64) -> f64 {
+  if z == 0.0 {
+    return 0.0;
+  }
+  z * (1.0 - z) / 2.0
+    + z / 2.0 * (2.0 * std::f64::consts::PI).ln()
+    + z * libm::lgamma(z)
+    - crate::functions::math_ast::log_barnes_g_float(z + 1.0)
+}
+
 pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (n_val, z_expr) = match args.len() {
     1 => (0_i128, &args[0]),
@@ -1113,6 +1125,13 @@ pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // An inexact order evaluates numerically when it is integral. A
         // non-integral order (WL's fractional-calculus continuation) is not
         // implemented and stays unevaluated.
+        if let Expr::Real(order) = &args[0]
+          && *order == -2.0
+          && let Some(z) = crate::functions::math_ast::try_eval_to_f64(&args[1])
+          && z >= 0.0
+        {
+          return Ok(Expr::Real(log_gamma_integral(z)));
+        }
         return Ok(
           polygamma_order(&args[0])
             .and_then(|n| polygamma_inexact(n, &args[0], &args[1]))
@@ -1131,6 +1150,23 @@ pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if n_val < 0 {
+    // `PolyGamma[-1, x]` is the logarithm of the gamma function, and the
+    // further integrals start at zero.
+    if n_val == -1 {
+      return crate::evaluator::evaluate_expr_to_expr(&call1(
+        "LogGamma",
+        z_expr.clone(),
+      ));
+    }
+    if matches!(z_expr, Expr::Integer(0)) {
+      return Ok(Expr::Integer(0));
+    }
+    if n_val == -2
+      && let Expr::Real(z) = z_expr
+      && *z >= 0.0
+    {
+      return Ok(Expr::Real(log_gamma_integral(*z)));
+    }
     return Ok(unevaluated("PolyGamma", args));
   }
   let n = n_val as usize;
@@ -1424,6 +1460,15 @@ pub fn lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // (a machine number); exact arguments give the exact power
   // (e.g. LerchPhi[0, 2, 3] -> 1/9, LerchPhi[0.0, 2, 3] -> 0.1111...).
   if is_expr_zero(z) {
+    // At a = 0 the only term left is the singular one, which is left out.
+    if is_expr_zero(a) && try_eval_to_f64(s).is_some_and(|s| s > 0.0) {
+      let inexact = contains_float(z) || contains_float(a) || contains_float(s);
+      return Ok(if inexact {
+        Expr::Real(0.0)
+      } else {
+        Expr::Integer(0)
+      });
+    }
     if (contains_float(z) || contains_float(a) || contains_float(s))
       && let (Some(af), Some(sf)) = (try_eval_to_f64(a), try_eval_to_f64(s))
     {
@@ -1434,6 +1479,68 @@ pub fn lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&pow2(
       a.clone(),
       neg(s.clone()),
+    ));
+  }
+
+  if matches!(z, Expr::Integer(-1))
+    && let Expr::Integer(order) = s
+    && let Some(value) =
+      crate::functions::infinite_sums::rational_alternating_zeta(*order, a)
+  {
+    return if matches!(a, Expr::Integer(_)) {
+      crate::evaluator::evaluate_function_call_ast("Expand", &[value])
+    } else {
+      Ok(value)
+    };
+  }
+
+  // From an integer `a` on, the series is that of the polylogarithm without
+  // its first terms.
+  if let (Expr::Integer(order), Expr::Integer(start @ 2..=200)) = (s, a)
+    && *order != 0
+    && !contains_float(z)
+    && !matches!(z, Expr::Integer(1 | -1))
+  {
+    use crate::functions::primitive_rules::form;
+    let mut terms = vec![form("PolyLog[s$, z$]/z$", &[("s$", s), ("z$", z)])];
+    for k in 0..start - 1 {
+      terms.push(form(
+        "-z$^k$/(k$ + 1)^s$",
+        &[("s$", s), ("z$", z), ("k$", &Expr::Integer(k))],
+      ));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      pow2(z.clone(), Expr::Integer(1 - start)),
+      plus(terms),
+    ));
+  }
+  if matches!(s, Expr::Integer(1))
+    && matches!(z, Expr::Identifier(_))
+    && matches!(a, Expr::FunctionCall { name, args } if name == "Rational"
+      && matches!(args[..], [Expr::Integer(1), Expr::Integer(2)]))
+  {
+    return Ok(crate::functions::primitive_rules::form(
+      "2 ArcTanh[Sqrt[z$]]/Sqrt[z$]",
+      &[("z$", z)],
+    ));
+  }
+
+  // At a root of unity 1 or -1 and an integer order above 1, the Hurwitz zeta
+  // function without its singular term.
+  if let Expr::Integer(order) = s
+    && *order > 1
+    && matches!(a, Expr::Identifier(_))
+    && matches!(z, Expr::Integer(1 | -1))
+  {
+    let template = if matches!(z, Expr::Integer(1)) {
+      "Zeta[s$, a$, IncludeSingularTerm -> False]"
+    } else {
+      "Zeta[s$, a$/2, IncludeSingularTerm -> False]/2^s$
+        - Zeta[s$, (1 + a$)/2, IncludeSingularTerm -> False]/2^s$"
+    };
+    return Ok(crate::functions::primitive_rules::form(
+      template,
+      &[("s$", s), ("a$", a)],
     ));
   }
 
@@ -1802,6 +1909,34 @@ pub fn hurwitz_lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // 2^-s HurwitzZeta[s, a/2] - 2^-s HurwitzZeta[s, (1 + a)/2].
   if matches!(&args[0], Expr::Integer(-1)) {
     let (s, a) = (&args[1], &args[2]);
+    if let Expr::Integer(order) = s
+      && let Some(value) =
+        crate::functions::infinite_sums::rational_alternating_zeta(*order, a)
+    {
+      return if matches!(a, Expr::Integer(_)) {
+        crate::evaluator::evaluate_function_call_ast("Expand", &[value])
+      } else {
+        Ok(value)
+      };
+    }
+    match s {
+      Expr::Integer(0) => return Ok(make_rational(1, 2)),
+      // The two halves have poles that cancel.
+      Expr::Integer(1) if !matches!(a, Expr::Real(_)) => return symbolic(),
+      Expr::Integer(1) => {
+        let half = |e: Expr| {
+          call(
+            "PolyGamma",
+            vec![Expr::Integer(0), times2(make_rational(1, 2), e)],
+          )
+        };
+        return crate::evaluator::evaluate_expr_to_expr(&times2(
+          make_rational(1, 2),
+          minus2(half(plus2(Expr::Integer(1), a.clone())), half(a.clone())),
+        ));
+      }
+      _ => {}
+    }
     let two_s = pow2(Expr::Integer(2), times2(Expr::Integer(-1), s.clone()));
     let half = |e: Expr| times2(make_rational(1, 2), e);
     let result = plus(vec![
@@ -1819,6 +1954,14 @@ pub fn hurwitz_lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ]),
     ]);
     return crate::evaluator::evaluate_expr_to_expr(&result);
+  }
+  if matches!(&args[0], Expr::Integer(1))
+    && matches!(&args[1], Expr::Integer(s) if *s > 1)
+  {
+    return crate::evaluator::evaluate_function_call_ast(
+      "HurwitzZeta",
+      &args[1..],
+    );
   }
   // Otherwise delegate to LerchPhi; keep the HurwitzLerchPhi head when LerchPhi
   // itself stays unevaluated.
@@ -2186,8 +2329,9 @@ fn lerch_phi_numeric(z: f64, s: f64, a: f64) -> f64 {
   let mut sum = 0.0;
   let mut z_pow = 1.0; // z^k
   for k in 0..n_terms {
-    let denom = (k as f64 + a).powf(s);
-    if denom.abs() > 1e-300 {
+    // The terms are ((k + a)^2)^(-s/2).
+    let denom = (k as f64 + a).abs().powf(s);
+    if denom > 1e-300 {
       let term = z_pow / denom;
       sum += term;
       if term.abs() < 1e-15 * sum.abs() && k > 5 {
@@ -3088,7 +3232,8 @@ pub fn ramanujan_tau_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(v.0));
   }
   // Complex machine argument (re + im I with at least one inexact part).
-  if let Some((re, im)) = try_extract_complex_float(&args[0])
+  if contains_inexact_real(&args[0])
+    && let Some((re, im)) = try_extract_complex_float(&args[0])
     && im != 0.0
   {
     let v = ramanujan_tau_l_numeric((re, im));

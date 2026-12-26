@@ -171,7 +171,7 @@ pub(crate) fn even_streamlines(
     let (vx, vy) = field.at(x, y)?;
     let (du, dv) = (vx / xr, vy / yr);
     let speed = (du * du + dv * dv).sqrt();
-    (speed > 1e-12).then(|| (du / speed, dv / speed))
+    (speed > 1e-12).then_some((du / speed, dv / speed))
   };
 
   let d_sep = separation;
