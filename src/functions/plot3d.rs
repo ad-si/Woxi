@@ -28855,10 +28855,61 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // 3-coordinate form is the Demonstrations idiom for a curve built with
   // `Sqrt`/trig components that already sits off the xz-plane; sweeping it
   // rotates the (fx, fy) vector by theta instead of assuming fy = 0.
-  let has_theta = theta_var.is_some();
+  // This is the point of `body` at parameter `t` and angle `theta`.
+  let point_at = |body: &Expr, tval: f64, theta: f64| -> Option<Point3D> {
+    let parametric_len: Option<usize> = match body {
+      Expr::List(items) if items.len() == 2 || items.len() == 3 => {
+        Some(items.len())
+      }
+      _ => None,
+    };
+    let finite = |v: Option<f64>| v.filter(|v| v.is_finite());
+    let (fx, fy, z) = match (parametric_len, body, theta_var.as_ref()) {
+      (Some(n), Expr::List(items), theta_v) => {
+        let at = |e: &Expr| match theta_v {
+          Some(theta_v) => evaluate_at_t_theta(e, &tvar, tval, theta_v, theta),
+          None => evaluate_at_t(e, &tvar, tval),
+        };
+        let fy = if n == 3 { at(&items[1]) } else { Some(0.0) };
+        (
+          finite(at(&items[0]))?,
+          finite(fy)?,
+          finite(at(&items[n - 1]))?,
+        )
+      }
+      // A scalar f(t): revolve (t, f(t)), so r = t and z = f(t).
+      (_, _, Some(theta_v)) => (
+        tval,
+        0.0,
+        finite(evaluate_at_t_theta(body, &tvar, tval, theta_v, theta))?,
+      ),
+      (_, _, None) => (tval, 0.0, finite(evaluate_at_t(body, &tvar, tval))?),
+    };
+    // Rotate the (fx, fy) vector by theta around the axis; fy = 0 reduces
+    // to the plain r·cos/r·sin sweep of the 2-coordinate and scalar forms.
+    let [x, y, z] = rotate_about_axis([fx, fy, z], axis, theta);
+    Some(Point3D { x, y, z })
+  };
 
-  let n_t = GRID_N;
   let n_theta = GRID_N;
+  // Wolfram's adaptive sampler subdivides the profile where it bends
+  // between samples, so a corrugated profile (a bellows over several
+  // periods of a sine) keeps its rounded crests. A coarse grid there folds
+  // the facets over each other along the silhouette. The t direction is
+  // refined uniformly until no cell edge bends by more than the automatic
+  // grid's tolerance, up to the grid `ParametricPlot3D` caps at.
+  let (n_t, _) = bend_refined_cells(
+    &|t, theta| {
+      bodies
+        .iter()
+        .map(|b| point_at(b, t, theta).map(|p| (p.x, p.y, p.z)))
+        .collect()
+    },
+    (t_min, t_max),
+    &|_| (theta_min, theta_max),
+    (GRID_N, n_theta),
+    (PARAMETRIC_MAX_GRID, n_theta),
+  );
   let t_step = (t_max - t_min) / n_t as f64;
   let theta_step = (theta_max - theta_min) / n_theta as f64;
 
@@ -28886,84 +28937,18 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut all_profiles = true;
 
   for body in &bodies {
-    let parametric_len: Option<usize> = match body {
-      Expr::List(items) if items.len() == 2 || items.len() == 3 => {
-        Some(items.len())
-      }
-      _ => None,
-    };
     // A scalar body is the height `z = f(t, θ)` above the point at radius
     // `t` and angle `θ`, whether or not it varies with θ.
-    all_profiles &= parametric_len.is_none();
+    all_profiles &= !matches!(body, Expr::List(items) if items.len() == 2 || items.len() == 3);
     let mut grid: Vec<Vec<Option<Point3D>>> =
       vec![vec![None; n_theta + 1]; n_t + 1];
     for i in 0..=n_t {
       let tval = t_min + i as f64 * t_step;
       for j in 0..=n_theta {
         let theta = theta_min + j as f64 * theta_step;
-
-        let (fx, fy, z) = if has_theta {
-          let theta_v = theta_var.as_ref().unwrap();
-          if let Some(n) = parametric_len {
-            if let Expr::List(items) = body {
-              let fx_val =
-                evaluate_at_t_theta(&items[0], &tvar, tval, theta_v, theta);
-              let fy_val = if n == 3 {
-                evaluate_at_t_theta(&items[1], &tvar, tval, theta_v, theta)
-              } else {
-                Some(0.0)
-              };
-              let fz_val =
-                evaluate_at_t_theta(&items[n - 1], &tvar, tval, theta_v, theta);
-              match (fx_val, fy_val, fz_val) {
-                (Some(fx), Some(fy), Some(fz))
-                  if fx.is_finite() && fy.is_finite() && fz.is_finite() =>
-                {
-                  (fx, fy, fz)
-                }
-                _ => continue,
-              }
-            } else {
-              continue;
-            }
-          } else {
-            match evaluate_at_t_theta(body, &tvar, tval, theta_v, theta) {
-              Some(z) if z.is_finite() => (tval, 0.0, z),
-              _ => continue,
-            }
-          }
-        } else if let Some(n) = parametric_len {
-          if let Expr::List(items) = body {
-            let fx_val = evaluate_at_t(&items[0], &tvar, tval);
-            let fy_val = if n == 3 {
-              evaluate_at_t(&items[1], &tvar, tval)
-            } else {
-              Some(0.0)
-            };
-            let fz_val = evaluate_at_t(&items[n - 1], &tvar, tval);
-            match (fx_val, fy_val, fz_val) {
-              (Some(fx), Some(fy), Some(fz))
-                if fx.is_finite() && fy.is_finite() && fz.is_finite() =>
-              {
-                (fx, fy, fz)
-              }
-              _ => continue,
-            }
-          } else {
-            continue;
-          }
-        } else {
-          // Scalar f(t): revolve (t, f(t)) → r = t, z = f(t)
-          match evaluate_at_t(body, &tvar, tval) {
-            Some(z) if z.is_finite() => (tval, 0.0, z),
-            _ => continue,
-          }
+        let Some(Point3D { x, y, z }) = point_at(body, tval, theta) else {
+          continue;
         };
-
-        // Rotate the (fx, fy) vector by theta around the z axis; fy = 0
-        // reduces to the plain r·cos/r·sin sweep the 2-coordinate and scalar
-        // forms already used.
-        let [x, y, z] = rotate_about_axis([fx, fy, z], axis, theta);
 
         grid[i][j] = Some(Point3D { x, y, z });
 
@@ -29383,8 +29368,9 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           ));
         }
       }
-      // The mesh, every `MESH_STEP`-th line of constant t and of
-      // constant θ, as the standalone render rules it.
+      // The mesh, about every `MESH_STEP`-th line of constant t and of
+      // constant θ of a `GRID_N` grid, as the standalone render rules it:
+      // a grid refined where the profile bends keeps that many lines.
       if mesh_mode == MeshMode::Default {
         let mut segments: Vec<Expr> = Vec::new();
         let mut push_segment = |a: Option<usize>, b: Option<usize>| {
@@ -29395,7 +29381,10 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             ));
           }
         };
-        let rows = |n: usize| (0..=n).step_by(MESH_STEP).chain([n]);
+        let rows = |n: usize| {
+          let step = (MESH_STEP * n).div_ceil(GRID_N).max(1);
+          (0..=n).step_by(step).chain([n])
+        };
         let mut seen_rows = std::collections::BTreeSet::new();
         for i in rows(n_t).filter(|i| seen_rows.insert(*i)) {
           for j in 0..n_theta {
@@ -36641,6 +36630,10 @@ fn part_of(body: &Expr, index: i128) -> Expr {
 /// circle, the density of the automatic grid.
 const PARAMETRIC_MAX_BEND: f64 = 0.04;
 
+/// Most cells per parameter direction the automatic grid of a parametric
+/// surface is refined to.
+const PARAMETRIC_MAX_GRID: usize = 300;
+
 /// The largest bend (sagitta over chord, see [`PARAMETRIC_MAX_BEND`]) of
 /// the cell edges along `u` and along `v` of a `cells_u` × `cells_v` grid
 /// over the parameter domain. `sample` gives the point of every surface at
@@ -38128,7 +38121,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let auto_grid = |span: f64| -> usize {
     let turns = (span.abs() / std::f64::consts::TAU).ceil();
     if turns.is_finite() {
-      ((turns as usize).saturating_mul(20)).clamp(GRID_N, 300)
+      ((turns as usize).saturating_mul(20)).clamp(GRID_N, PARAMETRIC_MAX_GRID)
     } else {
       GRID_N
     }

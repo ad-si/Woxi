@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `RevolutionPlot3D` samples a profile that bends between the points of
+    its default grid more finely along the curve (up to 300 cells), so a
+    corrugated profile keeps round crests instead of folding facets over
+    each other along the silhouette. The mesh keeps its number of lines.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
