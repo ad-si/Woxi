@@ -105,24 +105,26 @@ pub fn elliptic_nome_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, args: rargs }
       if name == "Rational" && rargs.len() == 2 =>
     {
-      if let (Expr::Integer(n), Expr::Integer(d)) = (&rargs[0], &rargs[1]) {
-        if *n == 1 && *d == 2 {
-          // q(1/2) = exp(-Pi * K(1/2) / K(1/2)) = exp(-Pi)
-          return Ok(pow(const_expr("E"), neg(const_expr("Pi"))));
-        }
-        // For other rationals, compute numerically
-        let f = *n as f64 / *d as f64;
-        if f > 0.0 && f < 1.0 {
-          let k_m = elliptic_k(f);
-          let k_1m = elliptic_k(1.0 - f);
-          let q = (-std::f64::consts::PI * k_1m / k_m).exp();
-          return Ok(Expr::Real(q));
-        }
+      if let (Expr::Integer(n), Expr::Integer(d)) = (&rargs[0], &rargs[1])
+        && *n == 1
+        && *d == 2
+      {
+        // q(1/2) = exp(-Pi * K(1/2) / K(1/2)) = exp(-Pi)
+        return Ok(pow(const_expr("E"), neg(const_expr("Pi"))));
       }
-      Ok(unevaluated("EllipticNomeQ", args))
+      Ok(exact_nome(&args[0]))
     }
+    Expr::Integer(_) => Ok(exact_nome(&args[0])),
     _ => Ok(unevaluated("EllipticNomeQ", args)),
   }
+}
+
+/// `E^(-Pi K(1 - m)/K(m))` for an exact `m`.
+fn exact_nome(m: &Expr) -> Expr {
+  crate::functions::primitive_rules::form(
+    "E^(-((Pi EllipticK[1 - m$])/EllipticK[m$]))",
+    &[("m$", m)],
+  )
 }
 
 /// Numeric inverse of the elliptic nome: the parameter m in [0, 1] with
@@ -231,6 +233,12 @@ pub fn elliptic_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(result) = elliptic_param_zero_reduces_to_first(phi_expr, m_expr)
     {
       return Ok(result);
+    }
+
+    if let Some(result) =
+      elliptic_at_quarter_periods("EllipticE", phi_expr, m_expr)
+    {
+      return result;
     }
 
     // Numeric evaluation
@@ -456,6 +464,12 @@ pub fn elliptic_f_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
+  if let Some(result) =
+    elliptic_at_quarter_periods("EllipticK", phi_expr, m_expr)
+  {
+    return result;
+  }
+
   // Numeric evaluation
   let phi_val = expr_to_f64(phi_expr);
   let m_val = expr_to_f64(m_expr);
@@ -487,6 +501,31 @@ pub fn elliptic_f_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(unevaluated("EllipticF", args))
+}
+
+/// The incomplete integral at the amplitude `k Pi/2`: `k` times the complete
+/// one, `None` at another or an inexact amplitude.
+fn elliptic_at_quarter_periods(
+  complete: &str,
+  phi: &Expr,
+  m: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  if expr_is_inexact(phi) || expr_is_inexact(m) {
+    return None;
+  }
+  let quarters = crate::functions::math_ast::times_ast(&[
+    phi.clone(),
+    Expr::Integer(2),
+    pow2(const_expr("Pi"), Expr::Integer(-1)),
+  ])
+  .ok()?;
+  let Expr::Integer(k) = quarters else {
+    return None;
+  };
+  Some(crate::evaluator::evaluate_expr_to_expr(&times2(
+    Expr::Integer(k),
+    call1(complete, m.clone()),
+  )))
 }
 
 /// At parameter m == 0, EllipticF[phi, 0] = EllipticE[phi, 0] = phi and
@@ -642,103 +681,328 @@ pub fn elliptic_pi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  if args.len() == 2 {
-    // Complete: EllipticPi[n, m]
-    let n_expr = &args[0];
-    let m_expr = &args[1];
-
-    // EllipticPi[0, m] = EllipticK[m]
-    if is_expr_zero(n_expr) {
-      return elliptic_k_ast(std::slice::from_ref(m_expr));
-    }
-    // At n = 1 the integrand 1 / ((1 - Sin[t]^2) Sqrt[…]) is not
-    // integrable at t = Pi/2, whatever m is.
-    if matches!(n_expr, Expr::Integer(1))
-      || matches!(n_expr, Expr::Real(f) if *f == 1.0)
-    {
+  let inexact = args.iter().any(expr_is_inexact);
+  if args.len() == 3 && is_expr_zero(&args[1]) {
+    return Ok(if inexact {
+      Expr::Real(0.0)
+    } else {
+      Expr::Integer(0)
+    });
+  }
+  // The characteristic 0 drops out: EllipticK[m] or EllipticF[phi, m].
+  if is_expr_zero(&args[0]) {
+    return if args.len() == 2 {
+      elliptic_k_ast(&args[1..])
+    } else {
+      elliptic_f_ast(&args[1..])
+    };
+  }
+  if let Some(value) = elliptic_pi_special(args) {
+    return value;
+  }
+  // (`N[…, p]` has its own arbitrary-precision code.)
+  if inexact
+    && !args.iter().any(|a| matches!(a, Expr::BigFloat(..)))
+    && let Some(values) = args
+      .iter()
+      .map(try_extract_complex_float)
+      .collect::<Option<Vec<C64>>>()
+  {
+    let (n, m) = (values[0], values[values.len() - 1]);
+    let phi = (args.len() == 3).then(|| values[1]);
+    // The complete integral, which an amplitude past Pi/2 contains, diverges
+    // for n = 1, for m = 1 and for n = m > 1.
+    let one = (1.0, 0.0);
+    let beyond = phi.is_none_or(|p| p.0.abs() > std::f64::consts::FRAC_PI_2);
+    if beyond && (n == one || m == one || (n == m && n.1 == 0.0 && n.0 > 1.0)) {
       return Ok(Expr::Identifier("ComplexInfinity".into()));
     }
-
-    let n_val = try_eval_to_f64(n_expr);
-    let m_val = try_eval_to_f64(m_expr);
-    let is_numeric = n_val.is_some()
-      && m_val.is_some()
-      && (matches!(n_expr, Expr::Real(_)) || matches!(m_expr, Expr::Real(_)));
-
-    if is_numeric {
-      let n = n_val.unwrap();
-      let m = m_val.unwrap();
-      return Ok(Expr::Real(elliptic_pi_f64(
-        n,
-        std::f64::consts::FRAC_PI_2,
-        m,
-      )));
+    if n.1 == 0.0
+      && m.1 == 0.0
+      && phi.is_none_or(|p| p.1 == 0.0)
+      && let Some(value) = elliptic_pi_real(n.0, phi.map(|p| p.0), m.0)
+    {
+      return Ok(Expr::Real(value));
     }
-  } else {
-    // Incomplete: EllipticPi[n, phi, m]
-    let n_expr = &args[0];
-    let phi_expr = &args[1];
-    let m_expr = &args[2];
-
-    // EllipticPi[n, 0, m] = 0 (Real if any argument is Real)
-    if is_expr_zero(phi_expr) {
-      if matches!(n_expr, Expr::Real(_))
-        || matches!(phi_expr, Expr::Real(_))
-        || matches!(m_expr, Expr::Real(_))
-      {
-        return Ok(Expr::Real(0.0));
-      }
-      return Ok(Expr::Integer(0));
-    }
-
-    // EllipticPi[0, phi, m] = EllipticF[phi, m] (the characteristic drops out).
-    // EllipticF then handles the further m == 0 reduction to phi.
-    if is_expr_zero(n_expr) {
-      return elliptic_f_ast(&[phi_expr.clone(), m_expr.clone()]);
-    }
-
-    let n_val = try_eval_to_f64(n_expr);
-    let phi_val = try_eval_to_f64(phi_expr);
-    let m_val = try_eval_to_f64(m_expr);
-    let is_numeric = n_val.is_some()
-      && phi_val.is_some()
-      && m_val.is_some()
-      && (matches!(n_expr, Expr::Real(_))
-        || matches!(phi_expr, Expr::Real(_))
-        || matches!(m_expr, Expr::Real(_)));
-
-    if is_numeric {
-      let n = n_val.unwrap();
-      let phi = phi_val.unwrap();
-      let m = m_val.unwrap();
-      return Ok(Expr::Real(elliptic_pi_f64(n, phi, m)));
+    if let Some((re, im)) = elliptic_pi_c64(n, phi, m) {
+      let imaginary_path = phi.is_some_and(|p| p.0 == 0.0 && p.1 != 0.0);
+      return Ok(if imaginary_path && n.1 == 0.0 && m.1 == 0.0 {
+        build_complex_float_expr_keep_real(0.0, im)
+      } else {
+        build_complex_float_expr(re, im)
+      });
     }
   }
 
   Ok(unevaluated("EllipticPi", args))
 }
 
-/// Compute incomplete elliptic integral of the third kind via Simpson's rule
-fn elliptic_pi_f64(n: f64, phi: f64, m: f64) -> f64 {
-  if phi == 0.0 {
-    return 0.0;
-  }
-  let num_steps = 1000;
-  let h = phi / num_steps as f64;
-  let f = |theta: f64| {
-    let sin2 = theta.sin().powi(2);
-    1.0 / ((1.0 - n * sin2) * (1.0 - m * sin2).sqrt())
+/// The integral of the third kind from 0 to `phi`, as
+/// `s R_F(c², Δ, 1) + n/3 s³ R_J(c², Δ, 1, 1 - n s²)` with `s = Sin[r]`,
+/// `c = Cos[r]`, `Δ = 1 - m s²` and `phi = r + k Pi`, plus `2 k` complete
+/// ones. (`phi` is None for the complete integral.) A pole on a real path is
+/// passed by Cauchy's principal value; None where the side taken by a
+/// complex path is open.
+fn elliptic_pi_c64(n: C64, phi: Option<C64>, m: C64) -> Option<C64> {
+  let half_pi = std::f64::consts::FRAC_PI_2;
+  let pi = std::f64::consts::PI;
+  let k = match phi {
+    Some(p) if p.0.abs() > half_pi => (p.0 / pi).round(),
+    _ => 0.0,
   };
-  let mut sum = f(0.0) + f(phi);
-  for i in 1..num_steps {
-    let theta = i as f64 * h;
-    if i % 2 == 0 {
-      sum += 2.0 * f(theta);
-    } else {
-      sum += 4.0 * f(theta);
+  let r = phi.map(|p| (p.0 - k * pi, p.1));
+  let (s, c) = match r {
+    Some(r) => (c_sin(r), c_cos(r)),
+    None => ((1.0, 0.0), (0.0, 0.0)),
+  };
+  let s2 = c_mul(s, s);
+  let c2 = c_mul(c, c);
+  let ms2 = c_mul(m, s2);
+  let ns2 = c_mul(n, s2);
+  let one = (1.0, 0.0);
+  // (Without a negative zero, which the square roots would read as the other
+  // side of their branch cut.)
+  let delta = (1.0 - ms2.0, 0.0 - ms2.1);
+  let p = (1.0 - ns2.0, 0.0 - ns2.1);
+  let rf = c_mul(s, carlson_rf_complex(c2, delta, one));
+  let rj = c_mul(
+    c_mul((n.0 / 3.0, n.1 / 3.0), c_mul(s2, s)),
+    carlson_rj_complex(c2, delta, one, p),
+  );
+  let mut value = (rf.0 + rj.0, rf.1 + rj.1);
+  // Half the jump between the two sides of the pole at `Sin[t]² = 1/n`:
+  // `Pi I/(2 Sqrt[n - 1] Sqrt[1 - m/n])`.
+  let denominator = {
+    let over_n = c_mul(m, (n.0, -n.1));
+    let norm = n.0 * n.0 + n.1 * n.1;
+    c_mul(
+      csqrt((n.0 - 1.0, n.1)),
+      csqrt((1.0 - over_n.0 / norm, 0.0 - over_n.1 / norm)),
+    )
+  };
+  let half_jump = {
+    let norm = denominator.0 * denominator.0 + denominator.1 * denominator.1;
+    (
+      half_pi * denominator.1 / norm,
+      half_pi * denominator.0 / norm,
+    )
+  };
+  let real_path = r.is_none_or(|r| r.1 == 0.0);
+  let past_pole = n.1 == 0.0
+    && n.0 > 1.0
+    && r.is_none_or(|r| r.0.abs() > (1.0 / n.0.sqrt()).asin());
+  if past_pole && real_path && m.1 == 0.0 {
+    let sign = if s.0 < 0.0 { -1.0 } else { 1.0 };
+    value.0 += sign * half_jump.0;
+    value.1 += sign * half_jump.1;
+  } else if past_pole && r.is_some() {
+    return None;
+  } else {
+    // The estimate on the pole's two sides, or beside a complex pole.
+    let shift = if past_pole { 1e-2 } else { 0.0 };
+    let above = elliptic_pi_estimate((n.0, n.1 + shift), s, m);
+    let below = elliptic_pi_estimate((n.0, n.1 - shift), s, m);
+    let off = (
+      f64::midpoint(above.0, below.0) - value.0,
+      f64::midpoint(above.1, below.1) - value.1,
+    );
+    let norm = half_jump.0 * half_jump.0 + half_jump.1 * half_jump.1;
+    let steps = ((off.0 * half_jump.0 + off.1 * half_jump.1) / norm).round();
+    if steps.is_finite() {
+      value.0 += steps * half_jump.0;
+      value.1 += steps * half_jump.1;
     }
   }
-  sum * h / 3.0
+  if k == 0.0 {
+    return Some(value);
+  }
+  let complete = elliptic_pi_c64(n, None, m)?;
+  Some((
+    value.0 + 2.0 * k * complete.0,
+    value.1 + 2.0 * k * complete.1,
+  ))
+}
+
+/// The same integral summed numerically, to a few digits: enough to tell on
+/// which sheet the duplication formula of R_J landed. With `u = s Sin[t]`
+/// the square roots stay off their branch cuts.
+fn elliptic_pi_estimate(n: C64, s: C64, m: C64) -> C64 {
+  let s2 = c_mul(s, s);
+  let square_root = |factor: C64, sin2: f64| {
+    let v = c_mul(factor, s2);
+    csqrt((1.0 - v.0 * sin2, 0.0 - v.1 * sin2))
+  };
+  let ns2 = c_mul(n, s2);
+  let density = |t: f64| {
+    let sin2 = t.sin().powi(2);
+    let pole = (1.0 - ns2.0 * sin2, 0.0 - ns2.1 * sin2);
+    let roots = c_mul(square_root((1.0, 0.0), sin2), square_root(m, sin2));
+    let d = c_mul(pole, roots);
+    let scale = t.cos() / (d.0 * d.0 + d.1 * d.1);
+    (d.0 * scale, -d.1 * scale)
+  };
+  let pieces = 16;
+  let width = std::f64::consts::FRAC_PI_2 / f64::from(pieces);
+  let mut sum = (0.0, 0.0);
+  for i in 0..pieces {
+    let middle = (f64::from(i) + 0.5) * width;
+    for (node, weight) in elliptic_gl_nodes_weights() {
+      let v = density(middle + node * width / 2.0);
+      sum.0 += v.0 * weight * width / 2.0;
+      sum.1 += v.1 * weight * width / 2.0;
+    }
+  }
+  c_mul(sum, s)
+}
+
+/// The machine value for real arguments where it is real.
+fn elliptic_pi_real(n: f64, phi: Option<f64>, m: f64) -> Option<f64> {
+  use crate::functions::math_ast::numerical::bigfloat_from_f64;
+  let bits = 192;
+  let mut cc = astro_float::Consts::new().ok()?;
+  let phi = phi.map(|p| bigfloat_from_f64(p, bits));
+  let value = elliptic_pi_bigfloat(
+    &bigfloat_from_f64(n, bits),
+    phi.as_ref(),
+    &bigfloat_from_f64(m, bits),
+    bits,
+    astro_float::RoundingMode::ToEven,
+    &mut cc,
+  )?;
+  crate::functions::math_ast::bigfloat_to_f64_approx(&value)
+}
+
+/// A closed form in `x` (the amplitude) and `m` (the parameter), evaluated.
+fn elliptic_pi_closed_form(
+  template: &str,
+  x: &Expr,
+  m: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let form = crate::syntax::string_to_expr(template)?;
+  let form = crate::syntax::substitute_variable(&form, "m$Ell", m);
+  let form = crate::syntax::substitute_variable(&form, "x$Ell", x);
+  crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&form))
+}
+
+/// The symbolic special values of `EllipticPi[n, m]` and
+/// `EllipticPi[n, x, m]`.
+fn elliptic_pi_special(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  const STRIP: &str = "(-Pi/2 < Re[x$Ell] < Pi/2 || (Re[x$Ell] == -Pi/2 \
+                       && Im[x$Ell] > 0) || (Re[x$Ell] == Pi/2 && \
+                       Im[x$Ell] < 0))";
+  let is_one = |e: &Expr| {
+    matches!(e, Expr::Integer(1)) || matches!(e, Expr::Real(f) if *f == 1.0)
+  };
+  let infinity = || Some(Ok(Expr::Identifier("ComplexInfinity".to_string())));
+  match args {
+    [n, m] => {
+      // At n = 1 the integrand is not integrable at Pi/2, whatever m is, and
+      // likewise at m = 1.
+      if is_one(n) || is_one(m) {
+        return infinity();
+      }
+      if [n, m]
+        .iter()
+        .any(|e| crate::functions::math_ast::contains_infinity(e))
+      {
+        return Some(Ok(Expr::Integer(0)));
+      }
+      if is_expr_zero(m)
+        && let Expr::Real(n) = n
+      {
+        let value = if *n > 1.0 {
+          0.0
+        } else {
+          std::f64::consts::FRAC_PI_2 / (1.0 - n).sqrt()
+        };
+        return Some(Ok(Expr::Real(value)));
+      }
+      if matches!(m, Expr::Integer(0)) && !expr_is_inexact(n) {
+        return Some(elliptic_pi_closed_form(
+          "Piecewise[{{Pi/(2 Sqrt[1 - x$Ell]), -Pi < Arg[1 - x$Ell] < Pi && \
+           x$Ell != 1}, {ComplexInfinity, x$Ell == 1}}, 0]",
+          n,
+          m,
+        ));
+      }
+      None
+    }
+    [n, x, m] => {
+      // Every quarter turn adds a complete integral.
+      if !expr_is_inexact(x) {
+        let turns = crate::evaluator::evaluate_expr_to_expr(&div2(
+          times2(Expr::Integer(2), x.clone()),
+          id_expr("Pi"),
+        ));
+        if let Ok(turns @ Expr::Integer(_)) = turns {
+          return Some(crate::evaluator::evaluate_expr_to_expr(&times2(
+            turns,
+            call("EllipticPi", vec![n.clone(), m.clone()]),
+          )));
+        }
+      }
+      // (Numbers go to the numeric code.)
+      if args.iter().any(expr_is_inexact)
+        && args.iter().all(|a| try_extract_complex_float(a).is_some())
+      {
+        return None;
+      }
+      if is_one(n) {
+        let log = "(Log[Sec[x$Ell] (1 + Sin[x$Ell])] + \
+                   Sec[x$Ell] Tan[x$Ell])/2";
+        if matches!(m, Expr::Integer(0 | 1)) {
+          let (value, strip) = if is_one(m) {
+            (log, STRIP)
+          } else {
+            (
+              "Tan[x$Ell]",
+              "(-Pi/2 < Re[x$Ell] < Pi/2 || (Re[x$Ell] == Pi/2 && \
+               Im[x$Ell] < 0) || (Re[x$Ell] == -Pi/2 && Im[x$Ell] > 0))",
+            )
+          };
+          return Some(elliptic_pi_closed_form(
+            &format!("Piecewise[{{{{{value}, {strip}}}}}, ComplexInfinity]"),
+            x,
+            m,
+          ));
+        }
+        let value = "EllipticF[x$Ell, m$Ell] + (-EllipticE[x$Ell, m$Ell] + \
+                     Sqrt[1 - m$Ell Sin[x$Ell]^2] Tan[x$Ell])/(1 - m$Ell)";
+        return Some(elliptic_pi_closed_form(
+          &format!(
+            "Piecewise[{{{{{value}, -Pi < Arg[1 - m$Ell] < Pi && m$Ell != 1 \
+             && {STRIP}}}, {{{log}, m$Ell == 1 && {STRIP}}}, {{{value}, \
+             Im[m$Ell] == 0 && Re[m$Ell] > 1 && {STRIP} && \
+             Arg[-1 + m$Ell Sin[x$Ell]^2] != 0}}}}, ComplexInfinity]"
+          ),
+          x,
+          m,
+        ));
+      }
+      if !is_expr_zero(m)
+        && crate::evaluator::pattern_matching::expr_equal(n, m)
+      {
+        let value = "(EllipticE[x$Ell, m$Ell] - m$Ell Cos[x$Ell] \
+                     Sin[x$Ell]/Sqrt[1 - m$Ell Sin[x$Ell]^2])/(1 - m$Ell)";
+        let log = "(Log[Sec[x$Ell] (1 + Sin[x$Ell])] + \
+                   Sec[x$Ell] Tan[x$Ell])/2";
+        return Some(elliptic_pi_closed_form(
+          &format!(
+            "Piecewise[{{{{{value}, -Pi < Arg[1 - m$Ell] < Pi && \
+             m$Ell != 1}}, {{{log}, m$Ell == 1 && {STRIP}}}, {{{value}, \
+             Im[m$Ell] == 0 && Re[m$Ell] > 1 && {STRIP} && \
+             Arg[-1 + m$Ell Sin[x$Ell]^2] != 0}}}}, ComplexInfinity]"
+          ),
+          x,
+          m,
+        ));
+      }
+      None
+    }
+    _ => None,
+  }
 }
 
 /// EllipticTheta[a, z, q] - Jacobi theta function

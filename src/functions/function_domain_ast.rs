@@ -104,14 +104,11 @@ impl Collector {
   /// `condition` in terms of the one variable.
   fn reduced(&self, condition: &Expr) -> Option<Expr> {
     crate::push_quiet();
-    let reduced = evaluate(&call(
-      "Reduce",
-      vec![
-        condition.clone(),
-        id_expr(self.vars.first()?),
-        id_expr("Reals"),
-      ],
-    ));
+    let reduced = crate::functions::polynomial_ast::reduce_ast(&[
+      condition.clone(),
+      id_expr(self.vars.first()?),
+      id_expr("Reals"),
+    ]);
     crate::pop_quiet();
     reduced.ok().filter(
       |r| !matches!(r, Expr::FunctionCall { name, .. } if name == "Reduce"),

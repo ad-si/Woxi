@@ -681,7 +681,7 @@ pub fn series_pairs_of(expr: &Expr) -> Option<Vec<(Expr, Expr)>> {
       _ => return None,
     }
   }
-  Some(out)
+  Some(uniform_stamps(out))
 }
 
 /// Wrap a path in the same head the source series had, so an EventSeries stays
@@ -1334,7 +1334,21 @@ pub fn time_series_pairs(expr: &Expr) -> Option<Vec<(Expr, Expr)>> {
     }
     return None;
   }
-  Some(out)
+  Some(uniform_stamps(out))
+}
+
+/// The pairs of a path with all time stamps machine numbers if one is.
+fn uniform_stamps(mut pairs: Vec<(Expr, Expr)>) -> Vec<(Expr, Expr)> {
+  if pairs.iter().any(|(t, _)| matches!(t, Expr::Real(_))) {
+    for (stamp, _) in &mut pairs {
+      if crate::functions::predicate_ast::is_numeric_q(stamp)
+        && let Some(t) = crate::functions::math_ast::try_eval_to_f64(stamp)
+      {
+        *stamp = Expr::Real(t);
+      }
+    }
+  }
+  pairs
 }
 
 /// `TemporalData[TimeSeries, {values, {spec}, ...}, ...]` →
@@ -1369,6 +1383,17 @@ pub fn temporal_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(pairs) = build_pairs_from_event_spec(fields)
   {
     return Ok(time_series(pairs));
+  }
+
+  // The pairs of the one path.
+  if let [Expr::List(pairs)] = args
+    && !pairs.is_empty()
+    && pairs.iter().all(|p| {
+      matches!(p, Expr::List(kv)
+        if kv.len() == 2 && to_time(&kv[0]).is_some())
+    })
+  {
+    return time_series_ast(args);
   }
 
   // Constructor form `TemporalData[values, times, …]`.
@@ -2025,6 +2050,9 @@ fn real_or_int(t: f64) -> Expr {
 pub fn to_time(e: &Expr) -> Option<f64> {
   if let Some(n) = as_f64(e) {
     return Some(n);
+  }
+  if crate::functions::predicate_ast::is_numeric_q(e) {
+    return crate::functions::math_ast::try_eval_to_f64(e);
   }
   let c = pad_components(&extract_date_components(e)?);
   Some(date_to_absolute_seconds(
