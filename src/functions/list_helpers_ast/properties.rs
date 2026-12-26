@@ -321,7 +321,15 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     else {
       return Ok(unevaluated());
     };
-    if i == j || i == 0 || j == 0 || i > rank || j > rank {
+    if i > rank || j > rank {
+      // The pair is reported by its place in the list.
+      crate::emit_message(&format!(
+        "TensorContract::contr: Invalid contraction {}.",
+        pairs.len() + 1
+      ));
+      return Ok(unevaluated());
+    }
+    if i == j || i == 0 || j == 0 {
       return Ok(unevaluated());
     }
     if used[i - 1] || used[j - 1] {
@@ -331,6 +339,12 @@ pub fn tensor_contract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     used[j - 1] = true;
     let (a, b) = if i < j { (i, j) } else { (j, i) };
     if shape[a - 1] != shape[b - 1] {
+      crate::emit_message(&format!(
+        "TensorContract::ctdims: Contraction levels {{{i}, {j}}} have \
+         different dimensions {{{}, {}}}.",
+        shape[i - 1],
+        shape[j - 1]
+      ));
       return Ok(unevaluated());
     }
     pairs.push((a, b));

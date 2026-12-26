@@ -576,7 +576,40 @@ fn reliability_distribution_pdf(
   }
 }
 
+/// Distributions on the integers.
+const INTEGER_DISTRIBUTIONS: &[&str] = &[
+  "BernoulliDistribution",
+  "BetaBinomialDistribution",
+  "BetaNegativeBinomialDistribution",
+  "BinomialDistribution",
+  "BorelTannerDistribution",
+  "DiscreteUniformDistribution",
+  "GeometricDistribution",
+  "HypergeometricDistribution",
+  "LogSeriesDistribution",
+  "NegativeBinomialDistribution",
+  "PascalDistribution",
+  "PoissonConsulDistribution",
+  "PoissonDistribution",
+  "PolyaAeppliDistribution",
+  "SkellamDistribution",
+  "WaringYuleDistribution",
+  "ZipfDistribution",
+];
+
+/// Is `x` a number that is no integer?
+fn is_fractional_number(x: &Expr) -> bool {
+  !matches!(x, Expr::Integer(_) | Expr::BigInteger(_))
+    && try_eval_to_f64(x).is_some_and(|v| v.is_finite() && v.fract() != 0.0)
+}
+
 pub fn pdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [Expr::FunctionCall { name, .. }, x] = args
+    && INTEGER_DISTRIBUTIONS.contains(&name.as_str())
+    && is_fractional_number(x)
+  {
+    return Ok(int(0));
+  }
   if let [dist, x] = args
     && let Some(value) =
       crate::functions::math_ast::process_slices::probability(dist, x, false)
@@ -1410,6 +1443,46 @@ pub fn quantile_distribution_closed_form(
         times2(beta, log(plus2(int(-1), div2(int(1), q.clone())))),
       ))
       .ok()
+    }
+    // b ((1 - p)^(-1/q) - 1)^(1/a)
+    "SinghMaddalaDistribution"
+      if dargs.len() == 3 && q_num > 0.0 && q_num < 1.0 =>
+    {
+      let tail = pow2(one_minus_q(), neg(pow2(dargs[0].clone(), int(-1))));
+      eval(&times2(
+        dargs[2].clone(),
+        pow2(plus2(int(-1), tail), pow2(dargs[1].clone(), int(-1))),
+      ))
+      .ok()
+    }
+    // (((1 - b) ProductLog[a E^(a/(1 - b)) (1 - p)^(b/(b - 1))/(1 - b)])/a)
+    //   ^(1/b), and 1 - Log[1 - p]/a for b == 1.
+    "BenktanderWeibullDistribution"
+      if dargs.len() == 2 && q_num > 0.0 && q_num < 1.0 =>
+    {
+      let (a, b) = (&dargs[0], &dargs[1]);
+      let exponential = minus2(int(1), div2(log(one_minus_q()), a.clone()));
+      if matches!(ms_numeric(b), Some(1.0)) {
+        return eval(&exponential).ok();
+      }
+      let rest = || minus2(int(1), b.clone());
+      let inner = div2(
+        times(vec![
+          pow2(one_minus_q(), neg(div2(b.clone(), rest()))),
+          a.clone(),
+          pow2(id_expr("E"), div2(a.clone(), rest())),
+        ]),
+        rest(),
+      );
+      let general = pow2(
+        div2(times2(rest(), call1("ProductLog", inner)), a.clone()),
+        pow2(b.clone(), int(-1)),
+      );
+      if ms_numeric(b).is_some() {
+        return eval(&general).ok();
+      }
+      let one = comparison(b.clone(), ComparisonOp::Equal, int(1));
+      eval(&piecewise(vec![(exponential, one)], general)).ok()
     }
     // Quantile[MaxStableDistribution[μ, σ, ξ], q] =
     //   μ - σ (1 - (-Log[q])^-ξ)/ξ   (μ - σ Log[-Log[q]] for ξ = 0),
@@ -4156,6 +4229,25 @@ fn cdf_inverse_gaussian(
 /// Probability[event, x \[Distributed] d1 && y \[Distributed] d2 && ...]
 /// event can be: x > a, x < a, x >= a, x <= a, x == k, a < x < b, etc.
 pub fn probability_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  probability_value(args).map(|p| half_gamma_as_erf(&p))
+}
+
+/// `GammaRegularized[1/2, 0, z]`, a chi-square or gamma probability, as
+/// `Erf[Sqrt[z]]`.
+fn half_gamma_as_erf(e: &Expr) -> Expr {
+  if let Expr::FunctionCall { name, args } = e
+    && name == "GammaRegularized"
+    && let [half, Expr::Integer(0), z] = args.as_slice()
+    && matches!(expr_to_num(half), Some(0.5))
+    && !matches!(half, Expr::Real(_))
+    && let Ok(erf) = eval(&call1("Erf", call1("Sqrt", z.clone())))
+  {
+    return erf;
+  }
+  e.clone()
+}
+
+fn probability_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
       "Probability expects 2 arguments".into(),
@@ -13381,6 +13473,22 @@ pub fn log_likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let n = data.len() as i128;
 
+  // A datum the distribution cannot produce makes the data impossible.
+  let mut densities = Vec::with_capacity(data.len());
+  if dist_name != "ARMAProcess" {
+    for x in data {
+      let density = pdf_ast(&[args[0].clone(), x.clone()])?;
+      if matches!(&density, Expr::Integer(0))
+        || INTEGER_DISTRIBUTIONS.contains(&dist_name)
+          && !matches!(x, Expr::Integer(_))
+        || matches!(&density, Expr::Real(v) if *v == 0.0)
+      {
+        return Ok(neg(id_expr("Infinity")));
+      }
+      densities.push(density);
+    }
+  }
+
   let log_of = |e: Expr| call1("Log", e);
   let sum_expr =
     || -> Result<Expr, InterpreterError> { eval(&unevaluated("Plus", data)) };
@@ -13442,6 +13550,42 @@ pub fn log_likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         times2(int(-1), times2(total, a.clone())),
         times2(int(n), log_of(a.clone())),
       ))
+    }
+    // Constant densities: n*Log[density]
+    ("UniformDistribution" | "DiscreteUniformDistribution", _)
+      if densities.iter().all(is_numeric)
+        && densities
+          .iter()
+          .all(|d| expr_to_string(d) == expr_to_string(&densities[0])) =>
+    {
+      eval(&times2(int(n), log_of(densities[0].clone())))
+    }
+    // Sum[x]*Log[1 - p] + n*Log[p]
+    ("GeometricDistribution", [p]) => {
+      let total = sum_expr()?;
+      eval(&plus2(
+        times2(total, log_of(minus2(int(1), p.clone()))),
+        times2(int(n), log_of(p.clone())),
+      ))
+    }
+    // Log[Product[Binomial[m, x]]] + (n*m - Sum[x])*Log[1 - p]
+    //   + Sum[x]*Log[p]
+    ("BinomialDistribution", [m @ Expr::Integer(_), p]) => {
+      let total = sum_expr()?;
+      let ways = times(
+        data
+          .iter()
+          .map(|x| call("Binomial", vec![m.clone(), x.clone()]))
+          .collect(),
+      );
+      eval(&plus(vec![
+        log_of(ways),
+        times2(
+          minus2(times2(int(n), m.clone()), total.clone()),
+          log_of(minus2(int(1), p.clone())),
+        ),
+        times2(total, log_of(p.clone())),
+      ]))
     }
     // -n*m + Sum[x]*Log[m] - Sum[Log[x!]]
     ("PoissonDistribution", [m]) => {
@@ -16114,12 +16258,22 @@ fn ms_numeric(e: &Expr) -> Option<f64> {
 
 /// Shared raw pieces for MinStableDistribution[a, b, g]: u(x) =
 /// 1 + g (a - x)/b and the (-a + x)/b argument of the Gumbel branch.
+/// `-e` with the sign of a number folded in (`2`, not `-(-2)`).
+fn negated(e: &Expr) -> Expr {
+  let negative = neg(e.clone());
+  if ms_numeric(e).is_some() {
+    eval(&negative).unwrap_or(negative)
+  } else {
+    negative
+  }
+}
+
 fn ms_u(a: &Expr, b: &Expr, g: &Expr, x: &Expr) -> Expr {
   // For numeric negative g wolframscript folds the sign into the
   // difference: 1 + |g| (x - a)/b prints "1 + (-1 + x)/4" rather than
   // "1 - (1 - x)/4"
   let (coef, diff) = if ms_numeric(g).is_some_and(|v| v < 0.0) {
-    (neg(g.clone()), plus(vec![neg(a.clone()), x.clone()]))
+    (neg(g.clone()), plus(vec![negated(a), x.clone()]))
   } else {
     (g.clone(), plus(vec![a.clone(), neg(x.clone())]))
   };
@@ -16127,7 +16281,7 @@ fn ms_u(a: &Expr, b: &Expr, g: &Expr, x: &Expr) -> Expr {
 }
 
 fn ms_z(a: &Expr, b: &Expr, x: &Expr) -> Expr {
-  div2(plus(vec![neg(a.clone()), x.clone()]), b.clone())
+  div2(plus(vec![negated(a), x.clone()]), b.clone())
 }
 
 /// PDF[MinStableDistribution[a, b, g], x] in wolframscript's forms:
@@ -16430,7 +16584,7 @@ fn msx_u(a: &Expr, b: &Expr, g: &Expr, x: &Expr) -> Expr {
   let (coef, diff) = if ms_numeric(g).is_some_and(|v| v < 0.0) {
     (neg(g.clone()), plus(vec![a.clone(), neg(x.clone())]))
   } else {
-    (g.clone(), plus(vec![neg(a.clone()), x.clone()]))
+    (g.clone(), plus(vec![negated(a), x.clone()]))
   };
   plus2(int(1), div2(times(vec![coef, diff]), b.clone()))
 }
@@ -16451,7 +16605,7 @@ fn pdf_max_stable(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   let gumbel = |at: &Expr| -> Expr {
     // E^(-E^((a - x)/b) - (-a + x)/b)/b
     let z = msx_z(&a, &b, at);
-    let neg_za = div2(plus(vec![neg(a.clone()), at.clone()]), b.clone());
+    let neg_za = div2(plus(vec![negated(&a), at.clone()]), b.clone());
     div2(
       pow2(e(), plus(vec![neg1(pow2(e(), z)), neg(neg_za)])),
       b.clone(),

@@ -348,8 +348,111 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[spec],
       ))
     }
+    ("Between", [_, bounds]) => {
+      let pair = |e: &Expr| matches!(e, Expr::List(p) if p.len() == 2);
+      let valid = match bounds {
+        Expr::List(items) => {
+          items.iter().all(pair)
+            || items.len() == 2
+              && !items.iter().any(|e| matches!(e, Expr::List(_)))
+        }
+        Expr::FunctionCall { name, args } if name == "CenteredInterval" => args
+          .iter()
+          .all(crate::functions::predicate_ast::is_numeric_q),
+        other => crate::functions::interval_ast::is_interval_like(other),
+      };
+      (!valid).then(|| {
+        format_message_slots(
+          "Between::pair: Argument {} is expected to be a pair, a list of \
+           pairs or an Interval object.",
+          &[bounds],
+        )
+      })
+    }
+    ("HermiteDecomposition" | "SmithDecomposition", [Expr::List(rows)]) => {
+      let width = |r: &Expr| match r {
+        Expr::List(row) if !row.is_empty() => Some(row.len()),
+        _ => None,
+      };
+      let first = rows.first().and_then(width);
+      let is_matrix = first.is_some() && rows.iter().all(|r| width(r) == first);
+      (!is_matrix).then(|| {
+        format_message_slots(
+          &format!(
+            "{name}::matrix: Argument {{}} at position 1 is not a nonempty \
+             rectangular matrix."
+          ),
+          &[&args[0]],
+        )
+      })
+    }
+    (
+      "GroupOrder" | "GroupElements" | "GroupOrbits" | "GroupGenerators",
+      [group, ..],
+    ) if is_invalid_named_group(group) => Some(format_message_slots(
+      &format!("{name}::grp: {{}} is not a valid group."),
+      &[group],
+    )),
+    ("RudinShapiro" | "ThueMorse", [index @ Expr::Constant(_)]) => {
+      Some(format_message_slots(
+        &format!(
+          "{name}::nnintprm: Parameter {{}} at position 1 in {{}} is expected \
+           to be a non-negative integer."
+        ),
+        &[index, &call()],
+      ))
+    }
+    ("Reduce", [_, vars, ..]) if !super::arg_count::is_option_arg(vars) => {
+      let listed = match vars {
+        Expr::List(items) => items.to_vec(),
+        one => vec![one.clone()],
+      };
+      let bad = listed
+        .iter()
+        .find(|v| crate::functions::calculus_ast::is_invalid_variable(v))?;
+      Some(format_message_slots(
+        "Reduce::ivar: {} is not a valid variable.",
+        &[bad],
+      ))
+    }
+    ("PolynomialReduce", [_, _, vars, ..])
+      if !super::arg_count::is_option_arg(vars) =>
+    {
+      let listed = match vars {
+        Expr::List(items) => items.to_vec(),
+        one => vec![one.clone()],
+      };
+      let bad = listed
+        .iter()
+        .find(|v| crate::functions::calculus_ast::is_invalid_variable(v))?;
+      Some(format_message_slots(
+        "General::ivar: {} is not a valid variable.",
+        &[bad],
+      ))
+    }
+    ("DiscreteRatio" | "DiscreteShift" | "DifferenceDelta", [_, vars @ ..]) => {
+      let bad = vars
+        .iter()
+        .find(|v| matches!(v, Expr::Identifier(s) if s == "I"))?;
+      Some(format_message_slots(
+        "General::ivar: {} is not a valid variable.",
+        &[bad],
+      ))
+    }
     _ => None,
   }
+}
+
+/// Is `group` a named group whose degree is no integer?
+fn is_invalid_named_group(group: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = group else {
+    return false;
+  };
+  matches!(
+    name.as_str(),
+    "SymmetricGroup" | "AlternatingGroup" | "CyclicGroup" | "DihedralGroup"
+  ) && matches!(args.as_slice(), [degree]
+    if !matches!(degree, Expr::Integer(_) | Expr::BigInteger(_)))
 }
 
 /// Whether `spec` is no sequence specification of the string functions: a

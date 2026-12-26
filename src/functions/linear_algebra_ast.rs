@@ -1423,6 +1423,71 @@ fn sparse_matrix_vector_dot(
   Some(Ok(Expr::List(out.into())))
 }
 
+/// Do the elements of a list mix rows with other elements, or rows of
+/// different lengths?
+fn is_ragged(items: &[Expr]) -> bool {
+  let width = |e: &Expr| match e {
+    Expr::List(row) => Some(row.len()),
+    _ => None,
+  };
+  items
+    .first()
+    .is_some_and(|first| items.iter().any(|e| width(e) != width(first)))
+}
+
+/// A decomposition of a matrix with rational entries through the integer
+/// matrix over their common denominator, which then divides the normal form
+/// (the second part). `None` for a matrix of integers or with other entries.
+fn rational_decomposition(
+  name: &str,
+  matrix: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::List(rows) = matrix else {
+    return Ok(None);
+  };
+  let mut common = BigInt::from(1);
+  for row in rows {
+    let Expr::List(cells) = row else {
+      return Ok(None);
+    };
+    for cell in cells {
+      match cell {
+        Expr::Integer(_) | Expr::BigInteger(_) => {}
+        Expr::FunctionCall { name, args }
+          if name == "Rational" && args.len() == 2 =>
+        {
+          let Some(d) = crate::functions::math_ast::expr_to_bigint(&args[1])
+          else {
+            return Ok(None);
+          };
+          let shared = num_integer_gcd(&common, &d);
+          common = common / shared * d;
+        }
+        _ => return Ok(None),
+      }
+    }
+  }
+  if common == BigInt::from(1) {
+    return Ok(None);
+  }
+  let common = crate::functions::math_ast::bigint_to_expr(common);
+  let scaled = crate::evaluator::evaluate_expr_to_expr(&times2(
+    common.clone(),
+    matrix.clone(),
+  ))?;
+  let whole = crate::evaluator::evaluate_function_call_ast(name, &[scaled])?;
+  let Expr::List(parts) = &whole else {
+    return Ok(None);
+  };
+  let mut parts = parts.to_vec();
+  if parts.len() < 2 {
+    return Ok(None);
+  }
+  parts[1] =
+    crate::evaluator::evaluate_expr_to_expr(&div2(parts[1].clone(), common))?;
+  Ok(Some(Expr::List(parts.into())))
+}
+
 pub fn dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
@@ -1547,6 +1612,14 @@ pub fn dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       args[1].clone(),
       Expr::Integer(1),
     ]);
+  }
+
+  // Lists of unequal rows, or of rows and other elements, are no tensors.
+  if let (Expr::List(a), Expr::List(b)) = (&args[0], &args[1])
+    && (is_ragged(a) || is_ragged(b))
+  {
+    crate::emit_message("Dot::rect: Nonrectangular tensor encountered.");
+    return Ok(unevaluated("Dot", args));
   }
 
   if let Some(product) = machine_dot(&args[0], &args[1]) {
@@ -17431,6 +17504,11 @@ pub fn smith_decomposition_ast(
     ));
   }
 
+  if let Some(rational) =
+    rational_decomposition("SmithDecomposition", &args[0])?
+  {
+    return Ok(rational);
+  }
   let Some(matrix) = expr_to_matrix(&args[0]) else {
     return Ok(unevaluated("SmithDecomposition", args));
   };
@@ -17442,12 +17520,9 @@ pub fn smith_decomposition_ast(
     .map(|row| row.iter().map(expr_to_bigint).collect::<Option<Vec<_>>>())
     .collect::<Option<Vec<Vec<BigInt>>>>()
   else {
-    // Matches wolframscript: emit SmithDecomposition::latm when an
-    // entry isn't a rational (integer-coefficient matrices satisfy
-    // this trivially; non-integer rationals would otherwise need a
-    // denominator-clearing step Woxi doesn't yet do).
     crate::emit_message(
-      "SmithDecomposition::latm: Matrix contains an entry that is not rational.",
+      "SmithDecomposition::latm: The matrix contains an entry that is not \
+       rational.",
     );
     return Ok(unevaluated("SmithDecomposition", args));
   };
@@ -20187,6 +20262,11 @@ pub fn hermite_decomposition_ast(
   use crate::functions::math_ast::{bigint_to_expr, expr_to_bigint};
   use num_traits::{One, Signed, Zero};
   let unevaluated = || unevaluated("HermiteDecomposition", args);
+  if let Some(rational) =
+    rational_decomposition("HermiteDecomposition", &args[0])?
+  {
+    return Ok(rational);
+  }
   // Parse an integer matrix; the elimination runs on BigInt because the
   // transformation matrix grows quickly.
   let rows = match &args[0] {
@@ -20208,7 +20288,13 @@ pub fn hermite_decomposition_ast(
         Expr::Integer(_) | Expr::BigInteger(_) => {
           row.push(expr_to_bigint(c).unwrap());
         }
-        _ => return Ok(unevaluated()),
+        _ => {
+          crate::emit_message(
+            "HermiteDecomposition::latm: The matrix contains an entry that \
+             is not rational.",
+          );
+          return Ok(unevaluated());
+        }
       }
     }
     m.push(row);

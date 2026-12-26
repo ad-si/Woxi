@@ -4240,6 +4240,13 @@ body,
           new_args[6] = Expr::List(summed.into());
           return Ok(call("BSplineFunction", new_args));
         }
+        // The zeroth derivative is the function itself.
+        if name == "Derivative"
+          && args.len() == 1
+          && matches!(func_args.as_slice(), [Expr::Integer(0)])
+        {
+          return Ok(args[0].clone());
+        }
         if name == "Derivative" && func_args.len() == 1 && args.len() == 1 {
           let arg0 = &args[0];
           let is_constant_arg = matches!(

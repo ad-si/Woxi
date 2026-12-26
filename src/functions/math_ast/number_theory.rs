@@ -453,9 +453,57 @@ pub(crate) fn expr_to_gaussian_int(expr: &Expr) -> Option<(i128, i128)> {
   }
 }
 
+/// `GCD` or `LCM` of numbers in Q(I) that are not all Gaussian integers:
+/// the value of the integer multiples by a common denominator, divided by
+/// it again.
+fn gaussian_rational_gcd_lcm(
+  name: &str,
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some(parts) = args
+    .iter()
+    .map(try_extract_complex_exact)
+    .collect::<Option<Vec<_>>>()
+  else {
+    return Ok(None);
+  };
+  let integral =
+    |((_, rd), (_, id)): &((i128, i128), (i128, i128))| *rd == 1 && *id == 1;
+  if parts.iter().all(|((_, _), (im, _))| *im == 0)
+    || parts.iter().all(integral)
+  {
+    return Ok(None);
+  }
+  let mut common = 1i128;
+  for ((_, rd), (_, id)) in &parts {
+    for d in [*rd, *id] {
+      let g = crate::functions::math_ast::gcd_i128(common, d);
+      let Some(next) = (common / g).checked_mul(d) else {
+        return Ok(None);
+      };
+      common = next;
+    }
+  }
+  let scaled = args
+    .iter()
+    .map(|a| {
+      crate::evaluator::evaluate_expr_to_expr(&times2(
+        Expr::Integer(common),
+        a.clone(),
+      ))
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+  let value = crate::evaluator::evaluate_function_call_ast(name, &scaled)?;
+  crate::evaluator::evaluate_expr_to_expr(&div2(value, Expr::Integer(common)))
+    .map(Some)
+}
+
 pub fn gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
     return Ok(Expr::Integer(0));
+  }
+  if let Some(value) = gaussian_rational_gcd_lcm("GCD", args)? {
+    return Ok(value);
   }
 
   // Gaussian-integer GCD: when at least one argument is a complex (Gaussian)
@@ -672,6 +720,10 @@ pub fn lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "LCM::argm: LCM called with 0 arguments; 1 or more arguments are expected.",
     );
     return Ok(call0("LCM"));
+  }
+
+  if let Some(value) = gaussian_rational_gcd_lcm("LCM", args)? {
+    return Ok(value);
   }
 
   // Gaussian-integer LCM: when at least one argument is a complex (Gaussian)
@@ -2917,6 +2969,14 @@ pub fn hyper_harmonic_number_ast(
   };
   if args.iter().any(contains_real) {
     return Ok(unevaluated);
+  }
+
+  // The first order is the harmonic number, of any index.
+  if (2..=3).contains(&args.len()) && matches!(&args[0], Expr::Integer(1)) {
+    return crate::evaluator::evaluate_function_call_ast(
+      "HarmonicNumber",
+      &args[1..],
+    );
   }
 
   // The order r and the index n must be concrete non-negative integers.

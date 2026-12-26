@@ -357,6 +357,24 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // cannot express, enumerate the interval and keep the integers for which
   // the whole constraint holds. Matches
   //   Reduce[Mod[x,3]==1 && 0<=x<=10, x, Integers] -> x==1||x==4||x==7||x==10.
+  //
+  // Bounds on absolute values are those of the reals, rounded.
+  if domain == Some("Integers")
+    && let [var] = vars.as_slice()
+    && crate::functions::dsolve_tools::mentions_head(expr, "Abs")
+    && mentions_inequality(expr, false)
+  {
+    let mut mentioned = Vec::new();
+    constraint_variables(expr, &mut mentioned);
+    if mentioned.iter().all(|v| v == var)
+      && let Ok(real) = crate::quietly(|| {
+        reduce_ast(&[expr.clone(), id_expr(var), id_expr("Reals")])
+      })
+      && let Some(listed) = integers_of_intervals(&real, var)
+    {
+      return Ok(listed);
+    }
+  }
   if domain == Some("Integers")
     && vars.len() == 1
     && let Some(out) = try_reduce_bounded_integer_filtered(expr, &vars[0])
@@ -399,6 +417,15 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(tightened) = tighten_integer_one_sided(&result, &vars[0])
   {
     return Ok(tightened);
+  }
+
+  // Several intervals: their integers.
+  if domain == Some("Integers")
+    && let [var] = vars.as_slice()
+    && !matches!(&result, Expr::Identifier(_))
+    && let Some(listed) = integers_of_intervals(&result, var)
+  {
+    return Ok(listed);
   }
 
   Ok(result)
@@ -621,6 +648,116 @@ fn tighten_integer_one_sided(result: &Expr, var: &str) -> Option<Expr> {
     operators: vec![out_op],
   };
   Some(and2(element, comp))
+}
+
+/// The integers of a disjunction of intervals of `var`: those of the bounded
+/// ones by name, then the rays with `Element[var, Integers]`. `None` when a
+/// part is no interval with exact ends, or holds too many integers.
+fn integers_of_intervals(result: &Expr, var: &str) -> Option<Expr> {
+  fn alternatives(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Or,
+        left,
+        right,
+      } => {
+        alternatives(left, out);
+        alternatives(right, out);
+      }
+      Expr::FunctionCall { name, args } if name == "Or" => {
+        args.iter().for_each(|a| alternatives(a, out));
+      }
+      _ => out.push(e.clone()),
+    }
+  }
+  let element = || call("Element", vec![id_expr(var), id_expr("Integers")]);
+  match result {
+    Expr::Identifier(s) if s == "False" => return Some(result.clone()),
+    Expr::Identifier(s) if s == "True" => return Some(element()),
+    Expr::FunctionCall { name, args }
+      if name == "Element"
+        && matches!(&args[..], [Expr::Identifier(v), Expr::Identifier(d)]
+          if v == var && d == "Reals") =>
+    {
+      return Some(element());
+    }
+    _ => {}
+  }
+  let mut parts = Vec::new();
+  alternatives(result, &mut parts);
+  if contains_inexact_literal(result) {
+    return None;
+  }
+  let compare = |op: ComparisonOp, n: i64| Expr::Comparison {
+    operands: vec![id_expr(var), Expr::Integer(i128::from(n))],
+    operators: vec![op],
+  };
+  let mut points = std::collections::BTreeSet::new();
+  let mut below: Option<i64> = None;
+  let mut above: Option<i64> = None;
+  for part in &parts {
+    if let Expr::Comparison {
+      operands,
+      operators,
+    } = part
+      && matches!(operators.as_slice(), [ComparisonOp::Equal])
+      && matches!(&operands[0], Expr::Identifier(s) if s == var)
+    {
+      match &operands[1] {
+        Expr::Integer(n) => {
+          points.insert(i64::try_from(*n).ok()?);
+        }
+        n if is_rational(n) => {}
+        _ => return None,
+      }
+      continue;
+    }
+    let mut conjuncts = Vec::new();
+    super::reduce_integer_box::flatten_conjuncts(part, &mut conjuncts);
+    let (mut lower, mut upper) = (None::<i64>, None::<i64>);
+    for conjunct in &conjuncts {
+      let (l, u) = numeric_var_bounds(conjunct, var)?;
+      lower = lower.max(l);
+      upper = match (upper, u) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+      };
+    }
+    match (lower, upper) {
+      (Some(l), Some(u)) => {
+        if i128::from(u) - i128::from(l) > 100_000 {
+          return None;
+        }
+        points.extend(l..=u);
+      }
+      (Some(l), None) => above = Some(above.map_or(l, |a| a.min(l))),
+      (None, Some(u)) => below = Some(below.map_or(u, |b| b.max(u))),
+      (None, None) => return None,
+    }
+  }
+  points
+    .retain(|n| below.is_none_or(|b| *n > b) && above.is_none_or(|a| *n < a));
+  let mut listed: Vec<Expr> = points
+    .into_iter()
+    .map(|n| compare(ComparisonOp::Equal, n))
+    .collect();
+  match (below, above) {
+    (Some(b), Some(a)) if a <= b + 1 => return Some(element()),
+    (None, None) => {}
+    _ => {
+      let rays: Vec<Expr> = below
+        .map(|b| compare(ComparisonOp::LessEqual, b))
+        .into_iter()
+        .chain(above.map(|a| compare(ComparisonOp::GreaterEqual, a)))
+        .collect();
+      listed.push(and2(element(), build_or(rays)));
+    }
+  }
+  Some(if listed.is_empty() {
+    bool_expr(false)
+  } else {
+    build_or(listed)
+  })
 }
 
 /// If `result` is a bounded two-sided interval `Inequality[lo, op1, var, op2,

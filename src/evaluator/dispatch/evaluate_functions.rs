@@ -6696,8 +6696,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let (n, k, opts_start) = match args.first() {
       None => (5usize, 2usize, 0),
       Some(Expr::Integer(n)) if *n > 0 => match args.get(1) {
-        Some(Expr::Integer(k)) if *k > 0 && (*k as usize) < *n as usize => {
-          (*n as usize, *k as usize, 2)
+        // Jumps around the ring count modulo its length.
+        Some(Expr::Integer(k)) if *k > 0 && *k % *n != 0 => {
+          (*n as usize, (*k % *n) as usize, 2)
         }
         _ => (*n as usize, 2, 1),
       },
@@ -7013,7 +7014,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           if !rows.is_empty()
             && rows.iter().all(|r| matches!(r, Expr::List(_))) =>
         {
-          crate::functions::graph::adjacency_matrix_to_graph(None, rows)
+          crate::functions::graph::adjacency_matrix_to_graph(None, rows, false)
         }
         _ => None,
       };
@@ -19347,7 +19348,20 @@ fn is_graph_argument(e: &Expr) -> bool {
         .take(2)
         .take_while(|a| matches!(a, Expr::List(_)))
         .count();
-      lists == 0 || args[lists..].iter().all(is_graph_option)
+      // A lone list holds edges, not vertices.
+      let is_atom = |e: &Expr| {
+        matches!(
+          e,
+          Expr::Integer(_)
+            | Expr::Real(_)
+            | Expr::String(_)
+            | Expr::Identifier(_)
+            | Expr::Constant(_)
+        )
+      };
+      let edges = lists != 1
+        || !matches!(&args[0], Expr::List(items) if items.iter().any(is_atom));
+      edges && (lists == 0 || args[lists..].iter().all(is_graph_option))
     }
     Expr::FunctionCall { name, .. } => name == "Graph" || name == "Graph3D",
     Expr::List(items) => items.iter().all(|i| match i {

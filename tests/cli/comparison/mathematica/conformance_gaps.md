@@ -16429,3 +16429,25 @@ Found by replacing one part of a test snippet by another value.
 - `Product[E^(-1/n), {n, 1, Infinity}]` is 0 in WL.
 - An unknown attribute in `Function[x, x, foo]` is not reported.
 - `FourierTransform[E^(-t^2), t, 2]` at a number stays unevaluated in WL.
+- `Between[x, CenteredInterval[c, r]]` of a symbol `x` stays unevaluated; WL
+  compares with the ends of the interval, rounded outward to dyadic numbers.
+- `Series` at a branch point ignores assumptions: `Series[Log[x], {x, 0, 3},
+  Assumptions -> x < 0]` reports `Power::infy`, and `Series[ExpIntegralEi[x],
+  {x, 0, 3}]` lacks the term `-I Pi Floor[(Pi + Arg[x])/(2 Pi)]`.
+- `Solve[Abs[x + 1]^3 == 8, x]` stays unevaluated,
+  `Solve[Abs[x]^3 == 4, x, Reals]` gives radicals instead of `Root` objects,
+  and `Solve[Sin[x] > 0, x, Reals]` reports `Solve::naqs`.
+- `SmithDecomposition[{{1, 1/2}, {2, 3}}]` differs in the signs of the
+  transformation matrices.
+- `Mean[UniformSumDistribution[3, {{1, 2}, {3, 4}}]]` and
+  `Integrate[Tan[x], {x, 0, 1}, Tan[x]]` do not report their arguments.
+- `Quantile[SinghMaddalaDistribution[q, a, b], p]` of a symbolic `p` stays
+  unevaluated.
+- `Simplify[-1/2 + 1/(2 x)]` is `(-1 + x^(-1))/2` in WL, and
+  `FullSimplify[(-2 - 4 x)/(1 + 5 x)]` is `-((2 + 4 x)/(1 + 5 x))`.
+- `Together[x/b^2 + x^2/b]` is `(x*(1 + b*x))/b^2` where WL keeps
+  `x + b*x^2`.
+- `E^(I Pi + I Log[2])` is `-2^I`; WL keeps the exponential.
+- `DiscreteRatio[n^2, n + 1]` is 1 in WL.
+- `Expand` of sums of lists of unequal length repeats `Thread::tdlen` a
+  different number of times.

@@ -174,6 +174,36 @@ pub fn cellular_automaton_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // its own: a bare list for a cyclic init, or the `{cells, {background}}`
   // pair that can be fed straight back in for a background init.
   if args.len() == 2 {
+    // A `{cells, bg}` init answers with every cell the step can reach (the
+    // cells grown by the range, whatever their values) and the background
+    // the step leaves behind.
+    if let Expr::List(init) = &args[1]
+      && let [Expr::List(cells), background] = init.as_slice()
+      && !matches!(background, Expr::List(_))
+    {
+      let two_d = matches!(cells.first(), Some(Expr::List(_)));
+      let list = |e: Expr| Expr::List(vec![e].into());
+      let once = list(list(Expr::Integer(1)));
+      let mut spec = vec![once.clone(), id_expr("All")];
+      let mut block = list(background.clone());
+      if two_d {
+        spec.push(id_expr("All"));
+        block = list(block);
+      }
+      let stepped = cellular_automaton_ast(&[
+        args[0].clone(),
+        args[1].clone(),
+        Expr::List(spec.into()),
+      ])?;
+      if !matches!(stepped, Expr::List(_)) {
+        return unevaluated();
+      }
+      let left = cellular_automaton_ast(&[args[0].clone(), block, list(once)])?;
+      if !matches!(left, Expr::List(_)) {
+        return unevaluated();
+      }
+      return Ok(Expr::List(vec![stepped, left].into()));
+    }
     let stepped = cellular_automaton_ast(&[
       args[0].clone(),
       args[1].clone(),
@@ -185,20 +215,6 @@ pub fn cellular_automaton_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let Some(Expr::List(cells)) = states.iter().next() else {
       return unevaluated();
     };
-    // A `{cells, bg}` init keeps its background in the answer.
-    if let Expr::List(init) = &args[1]
-      && init.len() == 2
-      && matches!(&init[0], Expr::List(_))
-      && !matches!(&init[1], Expr::List(_))
-    {
-      return Ok(Expr::List(
-        vec![
-          Expr::List(cells.clone()),
-          Expr::List(vec![init[1].clone()].into()),
-        ]
-        .into(),
-      ));
-    }
     return Ok(Expr::List(cells.clone()));
   }
 

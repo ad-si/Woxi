@@ -346,12 +346,82 @@ fn n_sparse_array(
 /// `expr` with every numeric subexpression free of slots and symbols
 /// numericized and everything else left unevaluated.
 fn n_held_numbers(expr: &Expr) -> Expr {
-  let numeric = matches!(expr, Expr::Integer(_) | Expr::BigInteger(_))
+  n_held_numbers_with(expr, &n_eval)
+}
+
+/// [`n_held_numbers`] with `convert` as the conversion of one number.
+/// Arguments that `N` leaves alone (`NHoldAll` and the like, exact
+/// exponents) stay exact here as well.
+fn n_held_numbers_with(
+  expr: &Expr,
+  convert: &dyn Fn(&Expr) -> Result<Expr, InterpreterError>,
+) -> Expr {
+  let numeric = matches!(
+    expr,
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Constant(_)
+  ) && !matches!(expr, Expr::Constant(c) if c == "I")
     || matches!(expr, Expr::FunctionCall { name, .. } if name == "Rational");
-  if numeric && let Ok(v) = n_eval(expr) {
+  if numeric && let Ok(v) = convert(expr) {
     return v;
   }
-  crate::syntax::map_children(expr, &n_held_numbers)
+  let walk = |e: &Expr| n_held_numbers_with(e, convert);
+  let number = |e: &Expr| is_exact_rational(e);
+  match expr {
+    // The imaginary unit is no number to convert.
+    Expr::FunctionCall { name, args }
+      if name == "Complex"
+        && matches!(args.as_slice(), [Expr::Integer(0), Expr::Integer(1)]) =>
+    {
+      expr.clone()
+    }
+    // A power is evaluated when its exponent is a number and its base has a
+    // value; a quotient is a product with the reciprocal.
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if number(right)
+      && crate::functions::predicate_ast::is_numeric_q(left) =>
+    {
+      convert(expr).unwrap_or_else(|_| expr.clone())
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left,
+      right,
+    } if number(right) => {
+      let reciprocal = pow2(right.as_ref().clone(), Expr::Integer(-1));
+      match crate::evaluator::evaluate_expr_to_expr(&reciprocal)
+        .and_then(|r| convert(&r))
+      {
+        Ok(r) => times2(walk(left), r),
+        Err(_) => expr.clone(),
+      }
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+          if n_holds_arg(name, args, i) || keeps_exact_power_arg(name, i, a) {
+            a.clone()
+          } else {
+            walk(a)
+          }
+        })
+        .collect(),
+    },
+    Expr::BinaryOp { op, left, right } if keeps_exact_exponent(*op, right) => {
+      binop(*op, walk(left), right.as_ref().clone())
+    }
+    _ => crate::syntax::map_children(expr, &walk),
+  }
+}
+
+/// Is this a head whose held arguments `N` enters without evaluating them?
+fn is_n_held_head(name: &str) -> bool {
+  matches!(name, "Hold" | "HoldForm" | "HoldComplete" | "HoldPattern")
 }
 
 /// Can `N` take the machine value `v` of a whole expression as is? Only a
@@ -419,6 +489,10 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       }
       if let Some(value) = user_n_value(expr, None)? {
         return n_eval(&value);
+      }
+      // Held arguments stay as written but for their numbers.
+      if is_n_held_head(name) {
+        return Ok(crate::syntax::map_children(expr, &n_held_numbers));
       }
       // First try to evaluate the whole expression to a number
       if let Some(v) = try_eval_to_f64(expr).filter(|v| is_normal_machine(*v)) {
@@ -3510,6 +3584,11 @@ fn n_eval_arbitrary_partial(
         return Ok(value);
       }
       n_eval_arbitrary(&value, precision)
+    }
+    Expr::FunctionCall { name, .. } if is_n_held_head(name) => {
+      Ok(crate::syntax::map_children(expr, &|e| {
+        n_held_numbers_with(e, &|x| n_eval_arbitrary(x, precision))
+      }))
     }
     Expr::FunctionCall { name, args } => {
       // Honor NHoldAll / NHoldFirst / NHoldRest so e.g. `N[Out[0], 50]`

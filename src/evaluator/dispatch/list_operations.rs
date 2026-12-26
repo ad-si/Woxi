@@ -8764,6 +8764,13 @@ pub fn dispatch_list_operations(
           return Some(Ok(call1("Cycles", Expr::List(cycles.into()))));
         }
       }
+      if left.is_some() && right.is_some() {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "FindPermutation::norel: Expressions {} and {} cannot be related \
+           by a permutation.",
+          &[&args[0], &args[1]],
+        ));
+      }
     }
     // KeyMemberQ[assoc, pattern] — True if some key matches the pattern;
     // KeyFreeQ is its negation.

@@ -18480,6 +18480,20 @@ fn compute_arc_length_curve(
   if spec.len() != 3 || !matches!(&spec[0], Expr::Identifier(_)) {
     return unevaluated();
   }
+  // The length does not depend on the direction: a range written backward is
+  // the forward one.
+  if let (Some(from), Some(to)) = (
+    crate::functions::math_ast::try_eval_to_f64(&spec[1]),
+    crate::functions::math_ast::try_eval_to_f64(&spec[2]),
+  ) && from > to
+  {
+    let forward = Expr::List(
+      vec![spec[0].clone(), spec[2].clone(), spec[1].clone()].into(),
+    );
+    let mut swapped = args.to_vec();
+    swapped[1] = forward.clone();
+    return compute_arc_length_curve(curve, &forward, &swapped);
+  }
   let t = &spec[0];
   // Evaluate each derivative to a concrete expression BEFORE squaring. Squaring
   // a still-unevaluated `D[…]` whose value is `-g(t)` mis-signs the result

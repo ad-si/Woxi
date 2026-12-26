@@ -10229,13 +10229,47 @@ pub fn adjacency_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated(args));
   }
   let (vertices, matrix) = match data {
-    [Expr::List(m)] => (None, m),
-    [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m),
+    [Expr::List(m)] => (None, m.clone()),
+    [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m.clone()),
+    [Expr::Identifier(a), Expr::List(m)] if a == "Automatic" => {
+      (None, m.clone())
+    }
+    [sparse] | [_, sparse]
+      if crate::functions::list_helpers_ast::is_sparse_array_object(sparse) =>
+    {
+      let dense = crate::evaluator::evaluate_function_call_ast(
+        "Normal",
+        std::slice::from_ref(sparse),
+      )?;
+      if !matches!(dense, Expr::List(_)) {
+        return Ok(unevaluated(args));
+      }
+      let mut again = args.to_vec();
+      again[n_data - 1] = dense;
+      return adjacency_graph_ast(&again);
+    }
+    // (A single symbol is reported like any other matrix that is none.)
+    [_] => {
+      let mut shown = vec![id_expr("Automatic")];
+      shown.extend_from_slice(args);
+      return Ok(invalid_adjacency_matrix(&shown));
+    }
     _ => return Ok(unevaluated(args)),
   };
-  let Some(graph) = adjacency_matrix_to_graph(vertices.as_deref(), matrix)
+  let directed = options.iter().any(|o| {
+    matches!(o, Expr::Rule { pattern, replacement }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "DirectedEdges")
+        && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "True"))
+  });
+  let Some(graph) =
+    adjacency_matrix_to_graph(vertices.as_deref(), &matrix, directed)
   else {
-    return Ok(unevaluated(args));
+    // The vertices left to the function are shown as `Automatic`.
+    let mut shown = args.to_vec();
+    if n_data == 1 {
+      shown.insert(0, id_expr("Automatic"));
+    }
+    return Ok(invalid_adjacency_matrix(&shown));
   };
   if options.is_empty() {
     return Ok(graph);
@@ -10255,14 +10289,49 @@ pub fn adjacency_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   })
 }
 
+/// The unevaluated `AdjacencyGraph[vertices, matrix, …]` with the message
+/// about its matrix: not square, of another size than the vertices, or with
+/// entries that count no edges.
+fn invalid_adjacency_matrix(args: &[Expr]) -> Expr {
+  let call = unevaluated("AdjacencyGraph", args);
+  let matrix = &args[1];
+  let square = matches!(matrix, Expr::List(rows)
+  if !rows.is_empty() && rows.iter().all(|r| {
+    matches!(r, Expr::List(cells) if cells.len() == rows.len())
+  }));
+  let message = match (&args[0], matrix) {
+    _ if !square => crate::syntax::format_message_slots(
+      "AdjacencyGraph::matsq: Argument {} at position 2 is not a nonempty \
+       square matrix.",
+      &[matrix],
+    ),
+    (vertices @ Expr::List(v), Expr::List(rows)) if v.len() != rows.len() => {
+      crate::syntax::format_message_slots(
+        "AdjacencyGraph::ndims: The arguments {} and {} have incorrect \
+         dimensions.",
+        &[vertices, matrix],
+      )
+    }
+    _ => crate::syntax::format_message_slots(
+      "AdjacencyGraph::inv: The argument {} in {} is not a valid adjacency \
+       matrix.",
+      &[matrix, &call],
+    ),
+  };
+  crate::emit_message(&message);
+  call
+}
+
 /// Shared conversion from a square adjacency matrix (list of rows) into a
 /// `Graph[{vertices}, {edges}]` expression. Returns `None` when `matrix`
 /// isn't a square list of lists, or `vertices` (when given) doesn't match
-/// its dimension. Used by `AdjacencyGraph` and by `GraphPlot[m]`, which
+/// its dimension, or an entry is no count of edges. `directed` asks for
+/// directed edges even when the matrix is symmetric. Used by `AdjacencyGraph` and by `GraphPlot[m]`, which
 /// accepts a bare adjacency matrix directly.
 pub fn adjacency_matrix_to_graph(
   vertices: Option<&[Expr]>,
   matrix: &[Expr],
+  directed: bool,
 ) -> Option<Expr> {
   let n = matrix.len();
   let rows: Option<Vec<&[Expr]>> = matrix
@@ -10278,31 +10347,29 @@ pub fn adjacency_matrix_to_graph(
     Some(_) => return None,
     None => (1..=n as i128).map(Expr::Integer).collect(),
   };
-  let is_edge = |e: &Expr| {
-    crate::functions::math_ast::try_eval_to_f64(e).is_some_and(|v| v != 0.0)
+  // Every entry counts the parallel edges between its two vertices.
+  let count = |e: &Expr| {
+    let value = crate::functions::math_ast::try_eval_to_f64(e)?;
+    (value >= 0.0 && value.fract() == 0.0 && value <= u32::MAX.into())
+      .then_some(value as usize)
   };
-  let symmetric = (0..n)
-    .all(|i| (0..n).all(|j| is_edge(&rows[i][j]) == is_edge(&rows[j][i])));
+  let counts = rows
+    .iter()
+    .map(|row| row.iter().map(count).collect::<Option<Vec<usize>>>())
+    .collect::<Option<Vec<_>>>()?;
+  let symmetric =
+    !directed && (0..n).all(|i| (0..n).all(|j| counts[i][j] == counts[j][i]));
 
   let mut edges: Vec<Expr> = Vec::new();
   for i in 0..n {
     let j_start = if symmetric { i } else { 0 };
     for j in j_start..n {
-      if symmetric && i == j {
-        continue;
-      }
-      if is_edge(&rows[i][j]) {
-        // A positive integer entry `k` joins the two vertices by `k`
-        // parallel edges, making the graph a multigraph.
-        let multiplicity = match &rows[i][j] {
-          Expr::Integer(k) if *k > 1 => usize::try_from(*k).unwrap_or(1),
-          _ => 1,
-        };
+      if counts[i][j] > 0 {
         let edge = call(
           edge_head(!symmetric),
           vec![verts[i].clone(), verts[j].clone()],
         );
-        edges.extend(std::iter::repeat_n(edge, multiplicity));
+        edges.extend(std::iter::repeat_n(edge, counts[i][j]));
       }
     }
   }
@@ -15237,7 +15304,7 @@ pub(crate) fn graph_coordinates(
       if !rows.is_empty()
         && rows.iter().all(|r| matches!(r, Expr::List(_))) =>
     {
-      adjacency_matrix_to_graph(None, rows)
+      adjacency_matrix_to_graph(None, rows, false)
     }
     _ => None,
   };

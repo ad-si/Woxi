@@ -756,10 +756,56 @@ pub fn map_at_ast_named(
   // operator form (Equal, Plus, …) prints the way wolframscript reports it:
   // MapAt[f, a == b, 1] is `f[a] == b`, not `Equal[f[a], b]`. An unevaluated
   // MapAt result would re-enter this function, so it is passed through.
-  if matches!(&result, Expr::FunctionCall { name, .. } if name == caller) {
+  if matches!(&result, Expr::FunctionCall { name, .. }
+    if name == caller || name == "MapAt")
+  {
     return Ok(result);
   }
   crate::evaluator::evaluate_expr_to_expr(&result)
+}
+
+/// The two ends of the range `m ;; n (;; s)` among `len` parts as 1-based
+/// positions with the step, or as the `Err` positions it cannot take. A
+/// range that ends right before it starts is empty but valid.
+fn span_positions(
+  span: &[Expr],
+  len: i128,
+) -> Option<Result<(i128, i128, i128), (i128, i128)>> {
+  let step = match span.get(2) {
+    Some(s) => expr_to_i128(s)?,
+    None => 1,
+  };
+  if step == 0 {
+    return None;
+  }
+  let end = |e: &Expr, last: i128| match e {
+    Expr::Identifier(s) if s == "All" => Some(last),
+    other => expr_to_i128(other),
+  };
+  let (first, last) = if step > 0 { (1, len) } else { (len, 1) };
+  let (from, to) = (end(&span[0], first)?, end(&span[1], last)?);
+  let at = |i: i128| if i < 0 { len + i + 1 } else { i };
+  let (m, n) = (at(from), at(to));
+  let inside = |i: i128| (1..=len).contains(&i);
+  let valid = if n == m - step.signum() {
+    inside(m) || inside(n) || len == 0
+  } else {
+    inside(m) && inside(n) && (n - m).signum() * step.signum() >= 0
+  };
+  Some(if valid {
+    Ok((m, n, step))
+  } else {
+    Err((from, to))
+  })
+}
+
+/// Reports a range of positions that a specification cannot take.
+fn emit_cannot_take(from: i128, to: i128, expr: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("MapAt::take: Cannot take positions {from} through {to} in "),
+    expr,
+    ".",
+  ));
 }
 
 fn map_at_rebuilt(
@@ -960,6 +1006,9 @@ fn map_at_rebuilt(
     }
   }
 
+  // The index standing for a range already reported as impossible.
+  const CANNOT_TAKE: i128 = i128::MIN;
+
   // The 1-based indices one level of a position specification selects.
   // `None` means the entry is not a usable position (→ ::psl).
   fn level_indices(expr: &Expr, entry: &Expr) -> Option<Vec<i128>> {
@@ -969,23 +1018,17 @@ fn map_at_rebuilt(
       Expr::FunctionCall { name, args }
         if name == "Span" && (args.len() == 2 || args.len() == 3) =>
       {
-        let len = len()?;
-        let resolve = |e: &Expr, dflt: i128| match e {
-          Expr::Identifier(s) if s == "All" => Some(dflt),
-          other => expr_to_i128(other),
-        };
-        let start = resolve(&args[0], 1)?;
-        let end = resolve(&args[1], len)?;
-        let step = match args.get(2) {
-          Some(s) => expr_to_i128(s)?,
-          None => 1,
-        };
-        if step <= 0 {
-          return None;
+        match span_positions(args, len()?)? {
+          Ok((from, to, step)) => Some(
+            std::iter::successors(Some(from), |i| Some(i + step))
+              .take_while(|i| (to - i) * step.signum() >= 0)
+              .collect(),
+          ),
+          Err((from, to)) => {
+            emit_cannot_take(from, to, expr);
+            Some(vec![CANNOT_TAKE])
+          }
         }
-        let norm = |i: i128| if i < 0 { len + i + 1 } else { i };
-        let (start, end) = (norm(start), norm(end));
-        Some((start..=end).step_by(step as usize).collect())
       }
       // On an association a level may also name a key.
       _ if matches!(expr, Expr::Association(_)) => {
@@ -1241,6 +1284,9 @@ fn map_at_rebuilt(
             psl();
             return Ok(unevaluated());
           }
+          if expanded.iter().any(|p| p.contains(&CANNOT_TAKE)) {
+            return Ok(unevaluated());
+          }
           let shown = spec_display(inner);
           paths.extend(expanded.into_iter().map(|p| (p, shown.clone())));
         }
@@ -1261,6 +1307,9 @@ fn map_at_rebuilt(
             .collect::<Vec<_>>()
         })
       } {
+        if paths.iter().any(|(p, _)| p.contains(&CANNOT_TAKE)) {
+          return Ok(unevaluated());
+        }
         match apply_paths(func, list, &paths)? {
           Ok(v) => Ok(v),
           Err(spec) => {
@@ -1278,34 +1327,22 @@ fn map_at_rebuilt(
       name,
       args: span_args,
     } if name == "Span" && (span_args.len() == 2 || span_args.len() == 3) => {
-      let start_raw = expr_to_i128(&span_args[0]).unwrap_or(1);
-      let step = if span_args.len() == 3 {
-        expr_to_i128(&span_args[2]).unwrap_or(1)
-      } else {
-        1
+      let (from, to, step) = match span_positions(span_args, len) {
+        Some(Ok(range)) => range,
+        Some(Err((from, to))) => {
+          emit_cannot_take(from, to, list);
+          return Ok(unevaluated());
+        }
+        None => {
+          psl();
+          return Ok(unevaluated());
+        }
       };
-      let end_raw = match &span_args[1] {
-        Expr::Identifier(s) if s == "All" => len,
-        other => expr_to_i128(other).unwrap_or(len),
-      };
-      let start_idx = if start_raw < 0 {
-        (len + start_raw) as usize
-      } else {
-        (start_raw - 1) as usize
-      };
-      let end_idx = if end_raw < 0 {
-        (len + end_raw) as usize
-      } else {
-        (end_raw - 1) as usize
-      };
-      if step <= 0 {
-        return Ok(unevaluated());
-      }
-      let step = step as usize;
       let mut new_items = items.to_vec();
-      let mut i = start_idx;
-      while i <= end_idx && i < new_items.len() {
-        new_items[i] = apply_func_ast(func, &items[i])?;
+      let mut i = from;
+      while (to - i) * step.signum() >= 0 {
+        let at = (i - 1) as usize;
+        new_items[at] = apply_func_ast(func, &items[at])?;
         i += step;
       }
       Ok(wrap(new_items))

@@ -121,6 +121,26 @@ pub(crate) fn emit_derivative_spec_message(spec: &Expr) {
   ]));
 }
 
+/// The head and the parts of `a && b && …` or `a || b || …`.
+fn logical_parts(e: &Expr) -> Option<(&'static str, Vec<Expr>)> {
+  match e {
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "And" => Some(("And", args.to_vec())),
+      "Or" => Some(("Or", args.to_vec())),
+      _ => None,
+    },
+    Expr::BinaryOp { op, left, right } => {
+      let head = match op {
+        BinaryOperator::And => "And",
+        BinaryOperator::Or => "Or",
+        _ => return None,
+      };
+      Some((head, vec![left.as_ref().clone(), right.as_ref().clone()]))
+    }
+    _ => None,
+  }
+}
+
 pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
@@ -246,6 +266,73 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map(|item| d_ast(&[item.clone(), args[1].clone()]))
       .collect();
     return Ok(Expr::List(results?.into()));
+  }
+
+  // A conjunction or disjunction is differentiated part by part.
+  if let Some((head, parts)) = logical_parts(&args[0]) {
+    let derived = parts
+      .iter()
+      .map(|part| {
+        let mut a = vec![part.clone()];
+        a.extend_from_slice(&args[1..]);
+        d_ast(&a)
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_function_call_ast(head, &derived);
+  }
+
+  // The gradient of a rule or an equation lists its derivatives, 0 for a
+  // variable it does not mention.
+  if let Expr::List(spec) = &args[1]
+    && let [Expr::List(vars)] = spec.as_slice()
+    && args.len() == 2
+    && matches!(
+      &args[0],
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::Comparison { .. }
+    )
+  {
+    let row = vars
+      .iter()
+      .map(|v| {
+        if matches!(v, Expr::Identifier(name)
+          if is_constant_wrt(&args[0], name))
+        {
+          Ok(Expr::Integer(0))
+        } else {
+          d_ast(&[args[0].clone(), v.clone()])
+        }
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    return Ok(Expr::List(row.into()));
+  }
+
+  // Rules are differentiated on both sides.
+  if let Expr::Rule {
+    pattern,
+    replacement,
+  }
+  | Expr::RuleDelayed {
+    pattern,
+    replacement,
+  } = &args[0]
+  {
+    let side = |e: &Expr| {
+      let mut a = vec![e.clone()];
+      a.extend_from_slice(&args[1..]);
+      d_ast(&a).map(Box::new)
+    };
+    let (pattern, replacement) = (side(pattern)?, side(replacement)?);
+    return Ok(if matches!(&args[0], Expr::Rule { .. }) {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+    } else {
+      Expr::RuleDelayed {
+        pattern,
+        replacement,
+      }
+    });
   }
 
   // Thread over equations: D[lhs == rhs, var] -> D[lhs, var] == D[rhs, var]
@@ -23019,6 +23106,21 @@ fn rewrite_pole_models(
   }
 }
 
+/// Does `e` contain a numeric function of a fixed number of arguments with
+/// another number of them (`Sin[x, 2]`)?
+fn calls_with_wrong_count(e: &Expr) -> bool {
+  if let Expr::FunctionCall { name, args } = e
+    && crate::evaluator::get_builtin_attributes(name)
+      .contains(crate::evaluator::attributes::Attributes::NumericFunction)
+    && !crate::evaluator::dispatch::arg_count::takes_arg_count(name, args.len())
+  {
+    return true;
+  }
+  crate::syntax::expr_children(e)
+    .into_iter()
+    .any(calls_with_wrong_count)
+}
+
 pub fn residue_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("Residue", args));
 
@@ -23039,7 +23141,7 @@ pub fn residue_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     },
     _ => return unevaluated(),
   };
-  if matches!(expr, Expr::List(_)) {
+  if matches!(expr, Expr::List(_)) || calls_with_wrong_count(expr) {
     return unevaluated();
   }
 

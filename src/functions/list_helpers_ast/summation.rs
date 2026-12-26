@@ -709,6 +709,11 @@ fn sum_from_offset(
   start: &Expr,
   step: &Expr,
 ) -> Result<Option<Expr>, InterpreterError> {
+  if matches!(step, Expr::Integer(1))
+    && let Some(tail) = power_series_tail(body, var, start)
+  {
+    return Ok(Some(tail));
+  }
   let index = plus2(start.clone(), times2(step.clone(), id_expr(var)));
   let reindexed = crate::evaluator::evaluate_expr_to_expr(&call1(
     "ExpandAll",
@@ -735,6 +740,159 @@ fn sum_from_offset(
   }
   crate::evaluator::evaluate_expr_to_expr(&times2(times(constant), sum))
     .map(Some)
+}
+
+/// `Sum[b^k k^p, {k, m, Infinity}]` and `Sum[b^k/k!, {k, m, Infinity}]` from
+/// a symbolic (or complex) `m`: the whole series without its first terms.
+fn power_series_tail(body: &Expr, var: &str, start: &Expr) -> Option<Expr> {
+  use crate::functions::integrate_kernels::as_power;
+  use crate::functions::primitive_rules::form;
+  if crate::functions::math_ast::try_eval_to_f64(start).is_some()
+    || crate::syntax::contains_inexact(body)
+    || crate::syntax::contains_inexact(start)
+  {
+    return None;
+  }
+  let is_index = |e: &Expr| matches!(e, Expr::Identifier(v) if v == var);
+  let contains =
+    |e: &Expr| crate::functions::polynomial_ast::contains_var(e, var);
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let body = &eval(body)?;
+  let mut scale = Vec::new();
+  let mut base = Vec::new();
+  let mut power = 0i128;
+  let mut factorial = false;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(body)
+  {
+    if !contains(&factor) {
+      scale.push(factor);
+      continue;
+    }
+    let (b, e) = as_power(&factor)
+      .map_or((factor.clone(), Expr::Integer(1)), |(b, e)| {
+        (b.clone(), e.clone())
+      });
+    if is_index(&b) && !contains(&e) {
+      power += expr_to_i128(&e)?;
+    } else if !contains(&b) {
+      // b^(c k) is (b^c)^k.
+      let (c, zero) = crate::functions::symbolic_sums::linear(&e, var)?;
+      if !matches!(zero, Expr::Integer(0)) {
+        return None;
+      }
+      base.push(eval(&pow2(b, c))?);
+    } else if matches!(e, Expr::Integer(-1))
+      && matches!(&b, Expr::FunctionCall { name, args }
+        if name == "Factorial" && args.len() == 1 && is_index(&args[0]))
+    {
+      factorial = true;
+    } else {
+      return None;
+    }
+  }
+  let base = eval(&times(base))?;
+  let slots = [("b$", &base), ("m$", start)];
+  let one = matches!(base, Expr::Integer(1));
+  let sum = match (power, factorial) {
+    (0, true) if one => {
+      let scale = eval(&times(scale))?;
+      return eval(&form(
+        "a$ E - a$ E Gamma[m$, 1]/Gamma[m$]",
+        &[slots[1], ("a$", &scale)],
+      ));
+    }
+    (0, true) => form("E^b$ (Gamma[m$] - Gamma[m$, b$])/Gamma[m$]", &slots),
+    (_, true) | (0, _) => return None,
+    _ if one => return None,
+    // Over a number the binomial expansion of (m + j)^p around m sums up.
+    (p, _)
+      if (1..=12).contains(&p)
+        && crate::functions::math_ast::try_eval_to_f64(&base).is_some() =>
+    {
+      let mut terms = Vec::new();
+      for j in 0..=p {
+        let index = || id_expr(var);
+        let moment = sum_ast(&[
+          times2(
+            if j == 0 {
+              Expr::Integer(1)
+            } else {
+              pow2(index(), Expr::Integer(j))
+            },
+            pow2(base.clone(), index()),
+          ),
+          Expr::List(
+            vec![index(), Expr::Integer(0), id_expr("Infinity")].into(),
+          ),
+        ])
+        .ok()?;
+        crate::functions::math_ast::try_eval_to_f64(&moment)?;
+        terms.push(times(vec![
+          call("Binomial", vec![Expr::Integer(p), Expr::Integer(j)]),
+          pow2(start.clone(), Expr::Integer(p - j)),
+          moment,
+        ]));
+      }
+      let sum = times(vec![
+        times(scale),
+        pow2(base.clone(), start.clone()),
+        plus(terms),
+      ]);
+      return eval(&call1("Simplify", sum));
+    }
+    (1, _) => {
+      let line = eval(&form("m$ + b$ - m$ b$", &slots))?;
+      form("b$^m$ s$/(b$ - 1)^2", &[slots[0], slots[1], ("s$", &line)])
+    }
+    (-1, _) if crate::functions::math_ast::try_eval_to_f64(&base).is_none() => {
+      form("-HarmonicNumber[m$ - 1, 1, b$] - Log[1 - b$]", &slots)
+    }
+    (p, _) if (2..=30).contains(&p) => {
+      // Sum[k^p b^k, {k, 1, Infinity}] over the Eulerian numbers.
+      let mut eulerian: Vec<i128> = vec![1];
+      for n in 2..=p {
+        eulerian = (0..n)
+          .map(|j| {
+            let at = |i: i128| {
+              usize::try_from(i)
+                .ok()
+                .and_then(|i| eulerian.get(i))
+                .copied()
+                .unwrap_or(0)
+            };
+            (j + 1) * at(j) + (n - j) * at(j - 1)
+          })
+          .collect();
+      }
+      let numerator = plus(
+        eulerian
+          .iter()
+          .zip(1..)
+          .map(|(a, j)| {
+            times2(Expr::Integer(*a), pow2(base.clone(), Expr::Integer(j)))
+          })
+          .collect(),
+      );
+      let whole = div2(
+        numerator,
+        pow2(minus2(Expr::Integer(1), base.clone()), Expr::Integer(p + 1)),
+      );
+      minus2(
+        whole,
+        call(
+          "HarmonicNumber",
+          vec![
+            minus2(start.clone(), Expr::Integer(1)),
+            Expr::Integer(-p),
+            base.clone(),
+          ],
+        ),
+      )
+    }
+    _ => return None,
+  };
+  eval(&times2(times(scale), sum))
 }
 
 /// `b^(u + v)` as the factors `b^u`, `b^v` where `u` is free of `var`.
@@ -1693,7 +1851,7 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
               if !crate::functions::polynomial_ast::contains_var(&c, &var_name)
               {
                 let c_is_one = matches!(&c, Expr::Integer(1));
-                let base = if c_is_one {
+                let base = if c_is_one || p < 0 {
                   call1("Factorial", max_expr.clone())
                 } else {
                   call1("Gamma", plus2(Expr::Integer(1), max_expr.clone()))
@@ -3198,6 +3356,11 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
             try_infinite_sum(&evaluated, &var_name, min_val)?
         {
           return Ok(result);
+        }
+        if min_int.is_none()
+          && let Some(tail) = power_series_tail(body, &var_name, &items[1])
+        {
+          return Ok(tail);
         }
         if let Some(result) = crate::functions::symbolic_sums::infinite_sum(
           body, &var_name, &items[1],
