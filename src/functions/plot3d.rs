@@ -303,6 +303,9 @@ pub(crate) struct Triangle {
   /// the triangle is filled with a gradient between them (see
   /// `smooth_shading`). `None` fills it flat in `color`.
   pub vertex_colors: Option<[(u8, u8, u8); 3]>,
+  /// How the flat face this triangle is cut from is lit, when that varies
+  /// across it (see [`FaceLight`]). The triangles of one face share it.
+  pub face_light: Option<std::sync::Arc<FaceLight>>,
   /// Whether the face is part of a `Polygon` rather than of the surface of
   /// a solid (a `Cylinder`, a `Sphere`, …): its outline edges are drawn
   /// with the depth offset of a `Line` (see `outline_draw_slots`).
@@ -513,6 +516,56 @@ fn segment_crosses_facet(s: &[(f64, f64); 2], t: &[(f64, f64); 3]) -> bool {
   true
 }
 
+/// Paint `facets` into `svg`. Each reaches a little across every edge it
+/// shares with another of them, so the two overlap there and no
+/// anti-aliasing seam traces the edge; an edge without a neighbor stays
+/// where it is. With `hairline` each facet is stroked in its own paint too.
+fn paint_facets(svg: &mut String, facets: &[LayerFacet], hairline: bool) {
+  let key = |a: (f64, f64), b: (f64, f64)| {
+    let q =
+      |p: (f64, f64)| ((p.0 * 1e6).round() as i64, (p.1 * 1e6).round() as i64);
+    let (a, b) = (q(a), q(b));
+    if a <= b { (a, b) } else { (b, a) }
+  };
+  let mut cuts: std::collections::HashMap<_, Vec<(f64, f64)>> =
+    std::collections::HashMap::new();
+  for f in facets {
+    for e in 0..3 {
+      cuts
+        .entry(key(f.corners[e], f.corners[(e + 1) % 3]))
+        .or_default()
+        .push(f.corners[(e + 2) % 3]);
+    }
+  }
+  for f in facets {
+    let neighbors: [Option<(f64, f64)>; 3] = std::array::from_fn(|e| {
+      let own = f.corners[(e + 2) % 3];
+      cuts
+        .get(&key(f.corners[e], f.corners[(e + 1) % 3]))?
+        .iter()
+        .find(|&&c| c != own)
+        .copied()
+    });
+    // Every edge counts as a cut: one with a neighbor reaches into that
+    // neighbor (never past the silhouette), one without stays where it is.
+    let points =
+      widen_across_internal_cuts(f.corners, [false; 3], neighbors, 0.5)
+        .iter()
+        .map(|(x, y)| format!("{x:.1},{y:.1}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let paint = &f.paint;
+    let stroke = if hairline {
+      format!("stroke=\"{paint}\" stroke-width=\"0.5\"")
+    } else {
+      "stroke=\"none\"".to_string()
+    };
+    svg.push_str(&format!(
+      "<polygon points=\"{points}\" fill=\"{paint}\" {stroke}/>\n"
+    ));
+  }
+}
+
 impl TranslucentLayers {
   /// Whether a facet with on-screen `corners` covers part of an open layer.
   /// One that does not may be painted before the layers instead of after.
@@ -553,58 +606,18 @@ impl TranslucentLayers {
     }
   }
 
-  /// Paint the open layers, back to front. Each facet reaches a little
-  /// across every edge it shares with a neighbor in its own layer, so the
-  /// two overlap there and no anti-aliasing seam traces the edge. That
-  /// includes the outlines of separate primitives meeting edge to edge,
-  /// such as the quads of a `Plot3D` or `ParametricPlot3D` surface: inside
-  /// the opaque layer the overlap paints nothing twice, and the strokes
-  /// of a visible `EdgeForm` are drawn on top afterwards. An edge shared
-  /// with a facet in another layer is left as it is: widened, the two
-  /// layers would both cover the band and darken it.
+  /// Paint the open layers, back to front. Neighboring facets of a layer
+  /// overlap a little (see [`paint_facets`]). That includes the outlines of
+  /// separate primitives meeting edge to edge, such as the quads of a
+  /// `Plot3D` or `ParametricPlot3D` surface: inside the opaque layer the
+  /// overlap paints nothing twice, and the strokes of a visible `EdgeForm`
+  /// are drawn on top afterwards. An edge shared with a facet in another
+  /// layer is left as it is: widened, the two layers would both cover the
+  /// band and darken it.
   fn close(&mut self, svg: &mut String) {
-    let key = |a: (f64, f64), b: (f64, f64)| {
-      let q = |p: (f64, f64)| {
-        ((p.0 * 1e6).round() as i64, (p.1 * 1e6).round() as i64)
-      };
-      let (a, b) = (q(a), q(b));
-      if a <= b { (a, b) } else { (b, a) }
-    };
     for (opacity, layer) in self.layers.drain(..) {
-      let mut cuts: std::collections::HashMap<_, Vec<(f64, f64)>> =
-        std::collections::HashMap::new();
-      for f in &layer {
-        for e in 0..3 {
-          cuts
-            .entry(key(f.corners[e], f.corners[(e + 1) % 3]))
-            .or_default()
-            .push(f.corners[(e + 2) % 3]);
-        }
-      }
       svg.push_str(&format!("<g opacity=\"{opacity}\">\n"));
-      for f in &layer {
-        let neighbors: [Option<(f64, f64)>; 3] = std::array::from_fn(|e| {
-          let own = f.corners[(e + 2) % 3];
-          cuts
-            .get(&key(f.corners[e], f.corners[(e + 1) % 3]))?
-            .iter()
-            .find(|&&c| c != own)
-            .copied()
-        });
-        // Every edge counts as a cut: one with a neighbor in this layer
-        // reaches into that neighbor (never past the silhouette), one
-        // without stays where it is.
-        let points =
-          widen_across_internal_cuts(f.corners, [false; 3], neighbors, 0.5)
-            .iter()
-            .map(|(x, y)| format!("{x:.1},{y:.1}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        svg.push_str(&format!(
-          "<polygon points=\"{points}\" fill=\"{}\" stroke=\"none\"/>\n",
-          f.paint
-        ));
-      }
+      paint_facets(svg, &layer, false);
       svg.push_str("</g>\n");
     }
     self.facets = 0;
@@ -2497,8 +2510,8 @@ fn painter_sorted(
   (triangles, worlds)
 }
 
-/// The translucent flat polygon each triangle is a piece of, as an id shared
-/// by its pieces: triangles that are cuts of one triangulated face (not
+/// The translucent flat polygon (or face lit by a [`FaceLight`], translucent
+/// or not) each triangle is a piece of, as an id shared by its pieces: triangles that are cuts of one triangulated face (not
 /// outlined on every edge), share a corner-exact edge, lie in one plane and
 /// are styled alike belong together. Every other triangle is its own face.
 fn translucent_faces(
@@ -2517,13 +2530,12 @@ fn translucent_faces(
   }
   let piece = |t: &Triangle| {
     t.opacity > 0.0
-      && t.opacity < 1.0
-      && paints_flat(t)
+      && (t.face_light.is_some() || t.opacity < 1.0 && paints_flat(t))
       && t.texture.is_none()
       && t.boundary != [true; 3]
   };
   let alike = |a: &Triangle, b: &Triangle| {
-    a.color == b.color
+    painted_alike(a, b)
       && a.opacity == b.opacity
       && a.edge_color == b.edge_color
       && a.edge_opacity == b.edge_opacity
@@ -5909,6 +5921,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           opacity,
           texture: None,
           vertex_colors: None,
+          face_light: None,
         });
       };
 
@@ -6073,6 +6086,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                     opacity,
                     texture: None,
                     vertex_colors: None,
+                    face_light: None,
                   });
                 }
               }
@@ -6234,6 +6248,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             opacity,
             texture: None,
             vertex_colors: None,
+            face_light: None,
           });
         }
       }
@@ -6741,9 +6756,19 @@ pub(crate) fn paints_flat(t: &Triangle) -> bool {
     .is_none_or(|corners| corners.iter().all(|&c| c == t.color))
 }
 
+/// Whether two triangles are filled the same way: as pieces of one face
+/// under the same [`FaceLight`], or in the same flat color.
+fn painted_alike(a: &Triangle, b: &Triangle) -> bool {
+  match (&a.face_light, &b.face_light) {
+    (Some(x), Some(y)) => std::sync::Arc::ptr_eq(x, y),
+    (None, None) => a.color == b.color,
+    _ => false,
+  }
+}
+
 /// The triangles from `tris[start]` on that are painted as one translucent
-/// flat face: each next triangle in the draw order has the same color,
-/// opacity and outline style, carries no gradient or texture, and shares
+/// flat face (or one face lit by a [`FaceLight`], translucent or not): each
+/// next triangle in the draw order has the same color or light, opacity and outline style, carries no gradient or texture, and shares
 /// a projected edge with a triangle already in the run (the pieces of a
 /// fan-triangulated polygon). A single triangle when nothing joins it.
 pub(crate) fn translucent_face_run(
@@ -6753,8 +6778,7 @@ pub(crate) fn translucent_face_run(
   let first = &tris[start];
   let flat = |t: &Triangle| {
     t.opacity > 0.0
-      && t.opacity < 1.0
-      && paints_flat(t)
+      && (t.face_light.is_some() || t.opacity < 1.0 && paints_flat(t))
       && t.texture.is_none()
       && t.boundary != [true; 3]
   };
@@ -6772,7 +6796,7 @@ pub(crate) fn translucent_face_run(
   while end < tris.len() {
     let t = &tris[end];
     let joins = flat(t)
-      && t.color == first.color
+      && painted_alike(t, first)
       && t.opacity == first.opacity
       && t.edge_color == first.edge_color
       && t.edge_opacity == first.edge_opacity
@@ -13235,6 +13259,159 @@ impl Scene {
     Scene {
       frame: camera.view_frame(),
       lighting: lighting_option(opts),
+    }
+  }
+}
+
+/// The lighting of a flat face under a `"Point"` or `"Spot"` light, whose
+/// direction and distance change from one spot of the face to the next, so
+/// that no single color fits it. Wolfram lights such a face pixel by pixel.
+pub(crate) struct FaceLight {
+  base_color: (u8, u8, u8),
+  style: std::sync::Arc<StyleState3D>,
+  normal: [f64; 3],
+  scene: std::sync::Arc<Scene>,
+}
+
+impl FaceLight {
+  /// The most pieces an edge of a triangle is cut into to follow the light.
+  const MAX_CUTS: usize = 16;
+  /// Pieces are not cut shorter than this on screen (in pixels).
+  const MIN_PIECE_PX: f64 = 8.0;
+  /// How far (of 255) the color blended across a piece may be off.
+  const TOLERANCE: f64 = 5.0;
+
+  fn color_at(&self, at: Point3D) -> (u8, u8, u8) {
+    shade_facet(
+      SurfaceDefault::Plain(self.base_color),
+      None,
+      Some(&self.style),
+      self.normal,
+      at,
+      &self.scene,
+    )
+    .0
+  }
+
+  /// The spot `i / n` of the way from the first to the second corner of
+  /// `world` and `j / n` of the way from the first to the third.
+  fn spot(world: &[Point3D; 3], i: usize, j: usize, n: usize) -> Point3D {
+    let (u, v) = (i as f64 / n as f64, j as f64 / n as f64);
+    let [a, b, c] = world;
+    let at = |a: f64, b: f64, c: f64| a + u * (b - a) + v * (c - a);
+    Point3D {
+      x: at(a.x, b.x, c.x),
+      y: at(a.y, b.y, c.y),
+      z: at(a.z, b.z, c.z),
+    }
+  }
+
+  /// The corners of the `n * n` equal pieces of a triangle, as the grid
+  /// positions [`Self::spot`] takes.
+  fn pieces(n: usize) -> impl Iterator<Item = [(usize, usize); 3]> {
+    (0..n).flat_map(move |i| {
+      (0..n - i).flat_map(move |j| {
+        let lower = [(i, j), (i + 1, j), (i, j + 1)];
+        let upper = [(i + 1, j), (i + 1, j + 1), (i, j + 1)];
+        std::iter::once(lower).chain((i + j + 2 <= n).then_some(upper))
+      })
+    })
+  }
+
+  /// How many pieces each edge of the triangle `world`, drawn at `screen`,
+  /// must be cut into for the colors blended across the pieces to follow
+  /// the light.
+  fn cuts(&self, world: &[Point3D; 3], screen: &[(f64, f64); 3]) -> usize {
+    let longest = (0..3)
+      .map(|k| {
+        let (a, b) = (screen[k], screen[(k + 1) % 3]);
+        (b.0 - a.0).hypot(b.1 - a.1)
+      })
+      .fold(0.0, f64::max);
+    let mut most = 1;
+    while most < Self::MAX_CUTS
+      && longest >= 2.0 * most as f64 * Self::MIN_PIECE_PX
+    {
+      most *= 2;
+    }
+    if most == 1 {
+      return 1;
+    }
+    let row = most + 1;
+    let mut colors = vec![[0.0; 3]; row * row];
+    for i in 0..=most {
+      for j in 0..=most - i {
+        let (r, g, b) = self.color_at(Self::spot(world, i, j, most));
+        colors[i * row + j] = [f64::from(r), f64::from(g), f64::from(b)];
+      }
+    }
+    let color = |(i, j): (usize, usize)| colors[i * row + j];
+    let mut n = 1;
+    // Cutting a piece in half adds the midpoints of its edges; every finer
+    // sample is compared with the blend across the piece it lies in.
+    while n < most {
+      let step = most / n;
+      let fits = Self::pieces(n).all(|corners| {
+        let [p, q, r] = corners.map(|(i, j)| (i * step, j * step));
+        let [cp, cq, cr] = [p, q, r].map(color);
+        Self::pieces(step).flatten().all(|(a, b)| {
+          let along = |p: usize, q: usize, r: usize| {
+            (p * (step - a - b) + q * a + r * b) / step
+          };
+          let c = color((along(p.0, q.0, r.0), along(p.1, q.1, r.1)));
+          let (u, v) = (a as f64 / step as f64, b as f64 / step as f64);
+          (0..3).all(|k| {
+            let blend = cp[k] + u * (cq[k] - cp[k]) + v * (cr[k] - cp[k]);
+            (c[k] - blend).abs() <= Self::TOLERANCE
+          })
+        })
+      });
+      if fits {
+        break;
+      }
+      n *= 2;
+    }
+    n
+  }
+
+  /// Fill the triangles `worlds` of the face, blending the lit colors
+  /// across pieces small enough to follow the light. All are cut alike, so
+  /// the pieces of neighbors meet corner to corner.
+  fn paint(
+    &self,
+    svg: &mut String,
+    worlds: &[[Point3D; 3]],
+    opacity: f64,
+    on_screen: &dyn Fn(Point3D) -> (f64, f64),
+    gradients: &mut crate::functions::smooth_shading::GradientDefs,
+  ) {
+    let n = worlds
+      .iter()
+      .map(|w| self.cuts(w, &w.map(on_screen)))
+      .max()
+      .unwrap_or(1);
+    let mut facets = Vec::with_capacity(worlds.len() * n * n);
+    for world in worlds {
+      for piece in Self::pieces(n) {
+        let spots = piece.map(|(i, j)| Self::spot(world, i, j, n));
+        let corners = spots.map(on_screen);
+        let colors = spots.map(|p| self.color_at(p));
+        let paint =
+          gradients.paint(svg, corners, colors).unwrap_or_else(|| {
+            let (r, g, b) = average_color(colors);
+            format!("rgb({r},{g},{b})")
+          });
+        facets.push(LayerFacet { corners, paint });
+      }
+    }
+    // A translucent face is painted opaque inside one translucent group, so
+    // the overlap of its pieces does not show.
+    if opacity < 1.0 {
+      svg.push_str(&format!("<g opacity=\"{opacity}\">\n"));
+      paint_facets(svg, &facets, false);
+      svg.push_str("</g>\n");
+    } else {
+      paint_facets(svg, &facets, true);
     }
   }
 }
@@ -22689,7 +22866,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A face without a color directive is white; the colored default
   // lights are what tint it.
   let base_color = (0xFF_u8, 0xFF_u8, 0xFF_u8);
-  let scene = {
+  let scene = std::sync::Arc::new({
     let mut frame = camera.view_frame();
     let bounds = primitives_bounds(&prims);
     if bounds
@@ -22708,7 +22885,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       frame,
       lighting: scene_lighting,
     }
-  };
+  });
 
   // Sphere-scene statistics for adaptive tessellation (see
   // `sphere_detail`): how many spheres there are and how large the
@@ -23201,6 +23378,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           opacity: prim_opacity,
           texture: None,
           vertex_colors: Some(lit),
+          face_light: None,
         });
       }
       continue;
@@ -23380,6 +23558,17 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         lit
       });
+    // A flat face under a light at a point is lit spot by spot (see
+    // `FaceLight`); its triangles, one after another, share the light.
+    let spot_lit_style = (!smooth_surface
+      && prim_style.texture.is_none()
+      && prim_style
+        .lighting
+        .as_ref()
+        .or(scene.lighting.as_ref())
+        .is_some_and(Lighting::varies_by_position))
+    .then(|| std::sync::Arc::new(prim_style.clone()));
+    let mut last_light: Option<std::sync::Arc<FaceLight>> = None;
     for (i, (v0, v1, v2)) in tris.into_iter().enumerate() {
       if let Some(inner) = closed_center {
         let n = triangle_normal(v0, v1, v2);
@@ -23449,6 +23638,20 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         &scene,
       );
       let vertex_colors = corner_colors.as_ref().map(|c| c[i]);
+      let face_light = spot_lit_style.as_ref().map(|style| {
+        last_light
+          .take()
+          .filter(|l| (0..3).all(|k| (l.normal[k] - normal[k]).abs() < 1e-9))
+          .unwrap_or_else(|| {
+            std::sync::Arc::new(FaceLight {
+              base_color,
+              style: style.clone(),
+              normal,
+              scene: scene.clone(),
+            })
+          })
+      });
+      last_light.clone_from(&face_light);
       let p0 = project(v0, &camera);
       let p1 = project(v1, &camera);
       let p2 = project(v2, &camera);
@@ -23491,6 +23694,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           },
         ),
         vertex_colors,
+        face_light,
       });
     }
   }
@@ -25088,7 +25292,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // neighboring triangles. Where the seam is an internal cut of a
       // fan-triangulated polygon it is stroked in the triangle's own
       // color instead, so the face reads as one flat surface.
-      if tri.boundary == [true; 3] && tri.edge_dashing.is_none() {
+      if tri.boundary == [true; 3]
+        && tri.edge_dashing.is_none()
+        && tri.face_light.is_none()
+      {
         svg.push_str(&format!(
           "<polygon points=\"{x0:.1},{y0:.1} {x1:.1},{y1:.1} {x2:.1},{y2:.1}\" fill=\"{paint}\" stroke=\"{edge_stroke}\" stroke-width=\"{edge_width}\"{fill_opacity_attr}/>\n"
         ));
@@ -25118,7 +25325,20 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         skip_until = pos + group.len();
         // A fully transparent face (`FaceForm[None]`, `Opacity[0]`) paints
         // nothing; only its outline below is drawn.
-        if group.len() > 1 {
+        if let Some(light) = &tri.face_light {
+          if tri.opacity > 0.0 {
+            light.paint(
+              &mut svg,
+              &triangle_vertices[pos..skip_until],
+              tri.opacity,
+              &|p| {
+                let (px, py) = project(p, &camera);
+                to_svg(px, py)
+              },
+              &mut gradients,
+            );
+          }
+        } else if group.len() > 1 {
           let d: Vec<String> = group
             .iter()
             .map(|t| {
@@ -27265,6 +27485,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         opacity,
         texture: None,
         vertex_colors: None,
+        face_light: None,
       });
     }
     shade_smoothly(&mut base, &base_facets, &scene.frame, |f, n, at| {
@@ -27420,6 +27641,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           opacity,
           texture: None,
           vertex_colors: None,
+          face_light: None,
         });
       }
     }
@@ -28513,6 +28735,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             opacity,
             texture: None,
             vertex_colors: None,
+            face_light: None,
           });
         }
 
@@ -28559,6 +28782,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             opacity,
             texture: None,
             vertex_colors: None,
+            face_light: None,
           });
         }
       }
@@ -29455,6 +29679,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               opacity: face_opacity,
               texture: None,
               vertex_colors: None,
+              face_light: None,
             });
           }
 
@@ -29482,6 +29707,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               opacity: face_opacity,
               texture: None,
               vertex_colors: None,
+              face_light: None,
             });
           }
         }
@@ -31506,6 +31732,7 @@ fn contour3d_render(
       opacity,
       texture: None,
       vertex_colors: None,
+      face_light: None,
     });
     facets.push(SmoothFacet {
       index: facets.len(),
@@ -38349,6 +38576,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           opacity,
           texture: None,
           vertex_colors: None,
+          face_light: None,
         });
       }
     };
@@ -39241,6 +39469,7 @@ mod painter_order_tests {
       edge_dashing: None,
       texture: None,
       vertex_colors: None,
+      face_light: None,
     }
   }
 

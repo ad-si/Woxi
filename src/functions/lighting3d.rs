@@ -93,6 +93,15 @@ fn gray(g: f64) -> Rgb {
 }
 
 impl Lighting {
+  /// Whether a light shines from a point, so a flat face is not lit the
+  /// same all over.
+  pub(crate) fn varies_by_position(&self) -> bool {
+    self
+      .lights
+      .iter()
+      .any(|l| matches!(l, Light::Point { .. } | Light::Spot { .. }))
+  }
+
   /// `Lighting -> Automatic` (also `"Standard"`): an ambient term and four
   /// colored directional lights fixed relative to the camera.
   pub(crate) fn standard() -> Self {

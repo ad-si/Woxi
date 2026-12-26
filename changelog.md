@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Graphics3D` lights a flat face under a `"Point"` or `"Spot"` light spot by
+    spot, instead of filling each of its triangles in one color, and shows no
+    diagonal seams across such a face when it is translucent.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
