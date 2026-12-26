@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- The constants `C[1]`, `C[2]`, … of a general solution are typeset c₁, c₂,
+    …, `Simplify` orders equations for unknown functions (`f[x] == 1 + x`)
+    like those for symbols, and `ToExpression` reads the `TemplateBox`es of
+    `Transpose`, `Superscript`, `C` and similar functions back. The integral
+    of a simplified quotient such as `Simplify[(3 + 2 x)/x^2]` has no stray
+    constant.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)

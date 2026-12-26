@@ -27091,6 +27091,21 @@ pub(crate) fn script_template_box(e: &Expr) -> Option<Expr> {
       ],
     ));
   }
+  // `TemplateBox[{n}, "C"]` (`"CTraditional"` in TraditionalForm), the
+  // generated constant `C[n]`: an upright c with the index as a subscript.
+  if matches!(&args[1], Expr::String(t) if t == "C" || t == "CTraditional") {
+    let [index] = template_box_items(&args[0])? else {
+      return None;
+    };
+    let letter = call(
+      "StyleBox",
+      vec![
+        str_expr("c"),
+        rule_expr(id_expr("FontSlant"), str_expr("Plain")),
+      ],
+    );
+    return Some(call("SubscriptBox", vec![letter, index.clone()]));
+  }
   let (head, arity) = match &args[1] {
     Expr::String(t) if t == "Superscript" => ("SuperscriptBox", 2),
     Expr::String(t) if t == "Subscript" => ("SubscriptBox", 2),

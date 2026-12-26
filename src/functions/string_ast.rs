@@ -9140,6 +9140,8 @@ fn tex_function_call(name: &str, args: &[Expr]) -> String {
         tex_paren_list(&args[1..=1])
       )
     }
+    // The generated constant C[1] -> c_1.
+    "C" if args.len() == 1 => format!("c_{}", tex_sub(&args[0])),
     // LegendreP[n, x] -> P_n(x).
     "LegendreP" if args.len() == 2 => {
       format!("P_{}{}", tex_sub(&args[0]), tex_paren_list(&args[1..=1]))
@@ -11628,6 +11630,7 @@ pub(crate) fn box_input_head(name: &str) -> bool {
       | "OverscriptBox"
       | "UnderscriptBox"
       | "UnderoverscriptBox"
+      | "TemplateBox"
   )
 }
 
@@ -11788,6 +11791,15 @@ pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
       _ => None,
     };
   };
+  let call = |head: &str, ps: &[String]| {
+    format!(
+      "{head}[{}]",
+      ps.iter()
+        .map(|p| format!("({p})"))
+        .collect::<Vec<_>>()
+        .join(",")
+    )
+  };
   let parts: Vec<String> = match name.as_str() {
     "RowBox" => {
       let [Expr::List(items)] = args.as_slice() else {
@@ -11802,19 +11814,24 @@ pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
     // Styling inside a row (a bold word, a comment set in a plain font)
     // reads as the boxes it styles; the style options are no input.
     "StyleBox" => return boxes_to_input(args.first()?),
+    // `TemplateBox[{"m"}, "Transpose", …]` reads as the call it typesets.
+    "TemplateBox" => {
+      let (Some(Expr::List(items)), Some(Expr::String(template))) =
+        (args.first(), args.get(1))
+      else {
+        return None;
+      };
+      let head = crate::notebook::template_box_head(template)?;
+      let operands = items
+        .iter()
+        .map(boxes_to_input)
+        .collect::<Option<Vec<_>>>()?;
+      return Some(call(head, &operands));
+    }
     _ => args
       .iter()
       .map(boxes_to_input)
       .collect::<Option<Vec<_>>>()?,
-  };
-  let call = |head: &str, ps: &[String]| {
-    format!(
-      "{head}[{}]",
-      ps.iter()
-        .map(|p| format!("({p})"))
-        .collect::<Vec<_>>()
-        .join(",")
-    )
   };
   Some(match (name.as_str(), parts.as_slice()) {
     ("SqrtBox", [_]) => call("Sqrt", &parts),

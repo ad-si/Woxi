@@ -7981,6 +7981,21 @@ pub(crate) fn wrap_pane_text(
   wrap_pane_text_at(content, width, font_size, None, false, false)
 }
 
+/// Whether `item` is a `Text[…]`, possibly under `Style` wrappers, and so
+/// set in the proportional text face.
+fn is_text_display(item: &Expr) -> bool {
+  match item {
+    Expr::FunctionCall { name, args } if name == "Style" => {
+      args.first().is_some_and(is_text_display)
+    }
+    Expr::FunctionCall { name, .. } => name == "Text",
+    _ => false,
+  }
+}
+
+/// The blank room, in points, a `Column` leaves on either side of an item.
+const COLUMN_CELL_MARGIN: f64 = 6.0;
+
 /// `wrap_pane_text`, which with `whole_words` gives up (`None`) rather than
 /// break a word too long for a line in two. `family` is the `FontFamily`
 /// an enclosing `Style` sets (`None`: the monospace default). With
@@ -8084,6 +8099,15 @@ fn wrap_pane_text_at(
       let wrapped: Vec<Expr> = items
         .iter()
         .map(|item| {
+          // A column sets its items after the left margin of its cells (the
+          // blank right margin may run past the edge). Monospace lines are
+          // counted in columns of the pane's whole width instead: Woxi's
+          // face is a little wider than the front end's.
+          let width = if proportional || is_text_display(item) {
+            width - COLUMN_CELL_MARGIN
+          } else {
+            width
+          };
           let flowed = if pane_row_piece(item).is_some() {
             wrap_pane_text_at(
               &call1("Row", Expr::List(vec![item.clone()].into())),

@@ -3301,6 +3301,15 @@ fn script_template(name: &str, parts: Vec<Expr>) -> Expr {
   )
 }
 
+/// The FrontEnd's template for a generated constant `C[index]`, shown as
+/// c₁: `"C"` in StandardForm and `"CTraditional"` in TraditionalForm.
+fn generated_constant_template(template: &str, index: Expr) -> Expr {
+  call(
+    "TemplateBox",
+    vec![Expr::List(vec![index].into()), str_expr(template)],
+  )
+}
+
 /// The box of an operator token of a display wrapper: an operator the
 /// FrontEnd recognizes is its bare text (`+`, `&&`), any other string a
 /// quoted literal (`"foo"`), anything else its own boxes.
@@ -6104,6 +6113,11 @@ fn default_box_form(expr: &Expr) -> Expr {
         "SubscriptBox",
         vec![expr_to_box_form(&args[0]), expr_to_box_form(&args[1])],
       )
+    }
+    // The constants `C[1]`, `C[2]`, … of a general solution are typeset
+    // c₁, c₂, … through a FrontEnd template (see `script_template_box`).
+    Expr::FunctionCall { name, args } if name == "C" && args.len() == 1 => {
+      generated_constant_template("C", expr_to_box_form(&args[0]))
     }
     // `Superscript[x, n]` sets `n` as a raised script — through the
     // FrontEnd's script template, `TemplateBox[{x, n}, "Superscript",
@@ -10999,6 +11013,9 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     "Subscript" if args.len() >= 2 => {
       let sub = tf_comma_seq(args[1..].iter().map(tf)).unwrap();
       tf_box("SubscriptBox", vec![tf(&args[0]), sub])
+    }
+    "C" if args.len() == 1 => {
+      generated_constant_template("CTraditional", tf(&args[0]))
     }
     "Superscript" if args.len() == 2 => {
       script_template(name, vec![tf(&args[0]), tf(&args[1])])

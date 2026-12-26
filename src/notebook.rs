@@ -598,6 +598,22 @@ fn format_part_access(base: &str, spec: &str) -> String {
   }
 }
 
+/// The function whose call a FrontEnd template typesets, its operands being
+/// the arguments: `TemplateBox[{"m"}, "Transpose"]` stands for
+/// `Transpose[m]`. `None` for a template that is no such call.
+pub(crate) fn template_box_head(template: &str) -> Option<&str> {
+  Some(match template {
+    "Transpose2" => "Transpose",
+    "ConjugateTranspose2" => "ConjugateTranspose",
+    // A generated constant, typeset c₁, is `C[1]` in either form.
+    "CTraditional" => "C",
+    "Superscript" | "Subscript" | "Subsuperscript" | "Mod" | "Transpose"
+    | "ConjugateTranspose" | "Conjugate" | "Floor" | "Ceiling" | "Abs"
+    | "Norm" | "Binomial" | "C" => template,
+    _ => return None,
+  })
+}
+
 /// Convert a bare box-expression source (`SubscriptBox[p, 0]`, as carried by
 /// an inline `\!\(\*…\)` segment inside a string) into the evaluable
 /// expression it typesets (`Subscript[p, 0]`), including the `RowBox[{…}]`
@@ -1173,26 +1189,7 @@ fn extract_typeset_box(s: &str) -> Option<String> {
     // The bracketing templates behave alike: `TemplateBox[{"x"}, "Floor"]`
     // (typeset as `⌊x⌋`) is `Floor[x]`, and `"Binomial"` the stacked pair.
     let name = args[1].trim().trim_matches('"');
-    let name = match name {
-      "Transpose2" => "Transpose",
-      "ConjugateTranspose2" => "ConjugateTranspose",
-      other => other,
-    };
-    if matches!(
-      name,
-      "Superscript"
-        | "Subscript"
-        | "Subsuperscript"
-        | "Mod"
-        | "Transpose"
-        | "ConjugateTranspose"
-        | "Conjugate"
-        | "Floor"
-        | "Ceiling"
-        | "Abs"
-        | "Norm"
-        | "Binomial"
-    ) {
+    if let Some(head) = template_box_head(name) {
       let items = args[0].trim();
       let items = match items.strip_prefix("List[") {
         Some(rest) => format!("{{{}}}", rest.strip_suffix(']').unwrap_or(rest)),
@@ -1202,7 +1199,7 @@ fn extract_typeset_box(s: &str) -> Option<String> {
         .iter()
         .map(|p| format!("({})", extract_cell_content(p.trim())))
         .collect();
-      return Some(format!("{name}[{}]", operands.join(", ")));
+      return Some(format!("{head}[{}]", operands.join(", ")));
     }
     // The typeset inactive vector operators: `TemplateBox[{f, vars,
     // "Inactive"}, "InactiveGrad"]` is `Inactive[Grad][f, vars]` (the

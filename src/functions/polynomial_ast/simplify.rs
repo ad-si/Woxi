@@ -11262,6 +11262,39 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
   }
 }
 
+/// Whether `expr` is a polynomial in the list `unknowns`, each of which counts
+/// as one opaque symbol. `PolynomialQ[f[x] - x, {x, f[x]}]` itself is `False`,
+/// since `f[x]` depends on `x`.
+fn is_polynomial_in_unknowns(expr: &Expr, unknowns: &Expr) -> bool {
+  use crate::functions::dsolve_tools::ev;
+  let Expr::List(items) = unknowns else {
+    return false;
+  };
+  let mut rules = Vec::new();
+  let mut symbols = Vec::new();
+  for (i, item) in items.iter().enumerate() {
+    if matches!(item, Expr::Identifier(_) | Expr::Constant(_)) {
+      symbols.push(item.clone());
+    } else {
+      let symbol = Expr::Identifier(format!("unknown${i}"));
+      rules.push(Expr::Rule {
+        pattern: Box::new(item.clone()),
+        replacement: Box::new(symbol.clone()),
+      });
+      symbols.push(symbol);
+    }
+  }
+  let opaque = if rules.is_empty() {
+    expr.clone()
+  } else {
+    ev("ReplaceAll", vec![expr.clone(), Expr::List(rules.into())])
+  };
+  matches!(
+    ev("PolynomialQ", vec![opaque, Expr::List(symbols.into())]),
+    Expr::Identifier(ref s) if s == "True"
+  )
+}
+
 /// Divide both sides of a polynomial equation by the nonzero constant
 /// content all their terms share, as `Simplify` does: `2 x == 4 y` becomes
 /// `x == 2 y` and `Pi x/2 == Pi^2` becomes `x == 2 Pi`. The content is the
@@ -11284,8 +11317,7 @@ fn cancel_equation_constant_factor(
   }
   let mut terms = Vec::new();
   for side in [lhs, rhs] {
-    let is_poly = eval(&call("PolynomialQ", vec![side.clone(), vars.clone()]));
-    if !matches!(is_poly, Ok(Expr::Identifier(ref s)) if s == "True") {
+    if !is_polynomial_in_unknowns(side, &vars) {
       return None;
     }
     match &eval(&call("Expand", vec![side.clone()])).ok()? {
@@ -11356,10 +11388,7 @@ fn equation_of_positive_terms(lhs: &Expr, rhs: &Expr) -> Option<(Expr, Expr)> {
     _ => false,
   };
   if !matches!(&variables, Expr::List(v) if !v.is_empty() && v.iter().all(is_unknown))
-    || !matches!(
-      ev("PolynomialQ", vec![difference.clone(), variables]),
-      Expr::Identifier(ref s) if s == "True"
-    )
+    || !is_polynomial_in_unknowns(&difference, &variables)
   {
     return None;
   }
