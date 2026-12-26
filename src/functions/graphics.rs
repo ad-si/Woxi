@@ -60472,6 +60472,26 @@ fn framed_box_to_svg(
     return framed_box_to_svg(&styled, default_background);
   }
 
+  // `Framed[EventHandler[content, events…], opts…]` frames `content`: the
+  // handler only says what mouse input does over it. A live widget gets
+  // the picture with its mouse events recorded, as for a top-level
+  // `EventHandler`, so a click on the framed cell still runs the action.
+  if let Expr::FunctionCall { name, args: inner } = &args[0]
+    && name == "EventHandler"
+    && !inner.is_empty()
+  {
+    let shown = if crate::is_visual_mode()
+      && !live_mouse_events(&inner[1..]).is_empty()
+    {
+      crate::render_event_handler_if_needed(args[0].clone())
+    } else {
+      inner[0].clone()
+    };
+    let mut framed_args = vec![shown];
+    framed_args.extend(args[1..].iter().cloned());
+    return framed_box_to_svg(&framed_args, default_background);
+  }
+
   let content = &args[0];
 
   // `Appearance -> Frameless` (or `"Frameless"`) leaves the box without
