@@ -1583,7 +1583,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Surd" => Some((2, 2)),
     "Symbol" => Some((1, 1)),
     "SymbolName" => Some((1, 1)),
-    "SymbolQ" => Some((1, 1)),
     "SymmetricMatrixQ" => Some((1, 1)),
     "SymmetricPolynomial" => Some((2, 2)),
     "SymmetricReduction" => Some((2, 3)),
@@ -2718,6 +2717,17 @@ pub fn is_option_arg(e: &Expr) -> bool {
 
 /// Functions whose valid argument counts are not one range: a region's
 /// measure takes the region alone, or a parametrization and its iterators.
+pub fn takes_arg_count(name: &str, count: usize) -> bool {
+  if let Some(counts) = discrete_arg_counts(name) {
+    return counts.contains(&count);
+  }
+  if ZERO_OR_TWO_PARAMETERS.contains(&name) {
+    return matches!(count, 0 | 2);
+  }
+  get_arg_count_range(name)
+    .is_none_or(|(min, max)| (min..=max).contains(&count))
+}
+
 fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
   match name {
     "Area" => Some(&[1, 3, 4]),
@@ -3214,6 +3224,13 @@ pub(crate) fn check_arg_count_with_message(
         ". An option must be a rule or a list of rules.".to_string(),
       ),
     ]));
+    // Roots goes on without what it has complained about.
+    if name == "Roots" {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &args[..max],
+      ));
+    }
     return Some(Ok(unevaluated(name, args)));
   }
 
@@ -5409,6 +5426,17 @@ pub fn check_argument_kind(
         Expr::Identifier(_) | Expr::Constant(_) | Expr::Pattern { .. } => true,
         // An option (`Heads -> True`).
         Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+        Expr::FunctionCall { name, args }
+          if name == "Alternatives"
+            && args.iter().any(|a| {
+              matches!(
+                a,
+                Expr::Integer(_) | Expr::Real(_) | Expr::String(_)
+              )
+            }) =>
+        {
+          false
+        }
         Expr::FunctionCall { name, .. } => matches!(
           name.as_str(),
           "Alternatives"

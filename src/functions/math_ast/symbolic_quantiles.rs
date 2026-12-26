@@ -99,6 +99,11 @@ pub fn symbolic_quantile(name: &str, dargs: &[Expr], q: &Expr) -> Option<Expr> {
     ("InverseGammaDistribution", 2) => {
       ("b$/InverseGammaRegularized[a$, q$]", "0", "Infinity")
     }
+    ("NakagamiDistribution", 2) => (
+      "Sqrt[b$ InverseGammaRegularized[a$, 0, q$]/a$]",
+      "0",
+      "Infinity",
+    ),
     ("BetaDistribution", 2) => ("InverseBetaRegularized[q$, a$, b$]", "0", "1"),
     ("LogisticDistribution", 2) => {
       ("a$ - b$ Log[-1 + 1/q$]", "-Infinity", "Infinity")

@@ -31,6 +31,8 @@ pub(crate) mod derived_distributions;
 pub(crate) mod digits;
 mod discrete_asymptotic;
 mod distribution_fit_test;
+mod distribution_forms;
+pub(crate) mod distribution_parameters;
 mod distributions;
 mod elementary;
 mod elliptic;

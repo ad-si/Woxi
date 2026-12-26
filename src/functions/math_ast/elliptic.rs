@@ -105,24 +105,26 @@ pub fn elliptic_nome_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, args: rargs }
       if name == "Rational" && rargs.len() == 2 =>
     {
-      if let (Expr::Integer(n), Expr::Integer(d)) = (&rargs[0], &rargs[1]) {
-        if *n == 1 && *d == 2 {
-          // q(1/2) = exp(-Pi * K(1/2) / K(1/2)) = exp(-Pi)
-          return Ok(pow(const_expr("E"), neg(const_expr("Pi"))));
-        }
-        // For other rationals, compute numerically
-        let f = *n as f64 / *d as f64;
-        if f > 0.0 && f < 1.0 {
-          let k_m = elliptic_k(f);
-          let k_1m = elliptic_k(1.0 - f);
-          let q = (-std::f64::consts::PI * k_1m / k_m).exp();
-          return Ok(Expr::Real(q));
-        }
+      if let (Expr::Integer(n), Expr::Integer(d)) = (&rargs[0], &rargs[1])
+        && *n == 1
+        && *d == 2
+      {
+        // q(1/2) = exp(-Pi * K(1/2) / K(1/2)) = exp(-Pi)
+        return Ok(pow(const_expr("E"), neg(const_expr("Pi"))));
       }
-      Ok(unevaluated("EllipticNomeQ", args))
+      Ok(exact_nome(&args[0]))
     }
+    Expr::Integer(_) => Ok(exact_nome(&args[0])),
     _ => Ok(unevaluated("EllipticNomeQ", args)),
   }
+}
+
+/// `E^(-Pi K(1 - m)/K(m))` for an exact `m`.
+fn exact_nome(m: &Expr) -> Expr {
+  crate::functions::primitive_rules::form(
+    "E^(-((Pi EllipticK[1 - m$])/EllipticK[m$]))",
+    &[("m$", m)],
+  )
 }
 
 /// Numeric inverse of the elliptic nome: the parameter m in [0, 1] with

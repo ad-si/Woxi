@@ -4030,17 +4030,18 @@ mod chained_order_comparisons {
     // The held prefix is dropped and the remainder is evaluated again.
     let (result, w) = run("1 < 2 < 1 + I");
     assert_eq!(result, "2 < 1 + I");
-    assert_eq!(w.len(), 2, "{w:?}");
-    // No numeric partner, or a contradiction found first: no message.
-    for (code, expected) in [
-      ("x < I", "x < I"),
-      ("I < x < 2", "I < x < 2"),
-      ("1 < I < 0", "False"),
-    ] {
-      let (result, w) = run(code);
-      assert_eq!(result, expected, "{code}");
-      assert!(w.is_empty(), "{code}: {w:?}");
-    }
+    assert_eq!(w.len(), 4, "{w:?}");
+    // A contradiction is reported as well.
+    let (result, w) = run("1 < I < 0");
+    assert_eq!(result, "False");
+    assert_eq!(w.len(), 4, "{w:?}");
+    // A symbolic partner makes no difference.
+    let (result, w) = run("x < I");
+    assert_eq!(result, "x < I");
+    assert_eq!(w.len(), 1, "{w:?}");
+    let (result, w) = run("I < x < 2");
+    assert_eq!(result, "I < x < 2");
+    assert_eq!(w.len(), 4, "{w:?}");
   }
 
   // A string term sorts after the numbers and before every symbolic term.

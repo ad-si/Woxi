@@ -972,6 +972,24 @@ pub fn continued_fraction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Only a number of terms cuts the expansion off.
+  if let Some(count) = args.get(1)
+    && !matches!(count, Expr::Integer(n) if *n > 0)
+    && !matches!(count, Expr::Identifier(s) if s == "Infinity")
+  {
+    if matches!(count, Expr::Integer(_) | Expr::Real(_))
+      || matches!(count, Expr::FunctionCall { name, .. } if name == "Rational")
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ContinuedFraction::intpm: Positive machine-sized integer expected at \
+         position 2 in ",
+        &unevaluated("ContinuedFraction", args),
+        ".",
+      ));
+    }
+    return Ok(unevaluated("ContinuedFraction", args));
+  }
+
   // Handle Rational[p, q] or Integer
   match &args[0] {
     Expr::Integer(n) => {

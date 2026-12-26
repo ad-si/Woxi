@@ -110,6 +110,144 @@ fn factor_in_constants(e: &Expr) -> Result<Option<Expr>, InterpreterError> {
   )?)?))
 }
 
+/// Does `Factor` write the polynomial `e` with a minus sign in front?
+pub(super) fn factors_with_minus(e: &Expr) -> bool {
+  let Ok(listed) = factor_list_ast(std::slice::from_ref(e)) else {
+    return false;
+  };
+  matches!(&listed, Expr::List(pairs) if matches!(pairs.first(),
+  Some(Expr::List(content)) if content.first().is_some_and(|c| {
+    crate::functions::math_ast::try_eval_to_f64(c).is_some_and(|v| v < 0.0)
+  })))
+}
+
+/// An expression with fractional powers of variables, factored in the root
+/// they have in common: `(x - 1)/Sqrt[x]` is
+/// `(Sqrt[x] - 1) (Sqrt[x] + 1)/Sqrt[x]`. `None` without such powers.
+fn factor_in_roots(e: &Expr) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::math_ast::gcd_i128;
+  fn exponent_parts(e: &Expr) -> Option<(i128, i128)> {
+    match e {
+      Expr::Integer(p) => Some((*p, 1)),
+      Expr::FunctionCall { name, args } if name == "Rational" => {
+        match args.as_slice() {
+          [Expr::Integer(p), Expr::Integer(q)] => Some((*p, *q)),
+          _ => None,
+        }
+      }
+      _ => None,
+    }
+  }
+  /// The greatest common divisor of the exponents of each variable.
+  fn scan(e: &Expr, found: &mut Vec<(String, (i128, i128))>) {
+    let power = match e {
+      Expr::Identifier(name) => Some((name.clone(), (1, 1))),
+      _ => crate::functions::integrate_kernels::as_power(e).and_then(
+        |(base, exponent)| match base {
+          Expr::Identifier(name) => {
+            Some((name.clone(), exponent_parts(&exponent)?))
+          }
+          _ => None,
+        },
+      ),
+    };
+    if let Some((name, (p, q))) = power {
+      match found.iter_mut().find(|(n, _)| *n == name) {
+        Some((_, (gp, gq))) => {
+          let l = *gq / gcd_i128(*gq, q) * q;
+          let g = gcd_i128(*gp * (l / *gq), p.abs() * (l / q));
+          let shared = gcd_i128(g, l);
+          (*gp, *gq) = (g / shared, l / shared);
+        }
+        None => found.push((name, (p.abs(), q))),
+      }
+      return;
+    }
+    for child in crate::syntax::expr_children(e) {
+      scan(child, found);
+    }
+  }
+  let mut roots = Vec::new();
+  scan(e, &mut roots);
+  roots.retain(|(_, (p, q))| *p != 0 && *q != 1);
+  if roots.is_empty() || roots.iter().any(|(_, (_, q))| *q > 60) {
+    return Ok(None);
+  }
+  /// `x^p` as a power of the root of `x`; `None` when a variable occurs in
+  /// another way (`x^y`, `Sin[x]`).
+  fn in_roots(e: &Expr, roots: &[(String, (i128, i128))]) -> Option<Expr> {
+    let power = |name: &str, p: i128, q: i128| {
+      roots.iter().find(|(n, _)| n == name).map(|(n, (gp, gq))| {
+        pow2(
+          Expr::Identifier(format!("{n}$root")),
+          Expr::Integer((p * gq) / (q * gp)),
+        )
+      })
+    };
+    if let Expr::Identifier(name) = e {
+      return Some(power(name, 1, 1).unwrap_or_else(|| e.clone()));
+    }
+    if let Some((base, exponent)) =
+      crate::functions::integrate_kernels::as_power(e)
+    {
+      let (p, q) = exponent_parts(&exponent)?;
+      if let Expr::Identifier(name) = &base
+        && let Some(root) = power(name, p, q)
+      {
+        return Some(root);
+      }
+      if q != 1 {
+        return None;
+      }
+      return Some(pow2(in_roots(base, roots)?, exponent));
+    }
+    match e {
+      Expr::Integer(_) | Expr::BigInteger(_) => Some(e.clone()),
+      Expr::FunctionCall { name, .. } if name == "Rational" => Some(e.clone()),
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Plus" | "Times") =>
+      {
+        let args = args
+          .iter()
+          .map(|a| in_roots(a, roots))
+          .collect::<Option<Vec<_>>>()?;
+        Some(call(name, args))
+      }
+      Expr::BinaryOp { op, left, right }
+        if matches!(
+          op,
+          BinaryOperator::Plus
+            | BinaryOperator::Minus
+            | BinaryOperator::Times
+            | BinaryOperator::Divide
+        ) =>
+      {
+        Some(binop(*op, in_roots(left, roots)?, in_roots(right, roots)?))
+      }
+      _ => None,
+    }
+  }
+  let Some(polynomial) = in_roots(e, &roots) else {
+    return Ok(None);
+  };
+  let polynomial = crate::evaluator::evaluate_expr_to_expr(&polynomial)?;
+  let factored = factor_ast(&[polynomial])?;
+  let factored =
+    super::together::signs_before_quotient(&factored).unwrap_or(factored);
+  let mut back = factored;
+  for (name, (p, q)) in &roots {
+    back = crate::syntax::substitute_variable(
+      &back,
+      &format!("{name}$root"),
+      &pow2(
+        Expr::Identifier(name.clone()),
+        crate::functions::math_ast::make_rational(*p, *q),
+      ),
+    );
+  }
+  crate::evaluator::evaluate_expr_to_expr(&back).map(Some)
+}
+
 /// The `Factor[…]` a user calls. A machine-coefficient polynomial comes
 /// back the way Wolfram leaves it, every coefficient written out and not
 /// evaluated again (`2.*(0.5 + 1.*x)`); internal callers of `factor_ast`
@@ -122,6 +260,12 @@ pub fn factor_builtin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let [e] = args
     && let Some(factored) = factor_in_constants(e)?
+  {
+    return Ok(factored);
+  }
+  if let [e] = args
+    && !matches!(e, Expr::List(_) | Expr::Comparison { .. })
+    && let Some(factored) = factor_in_roots(e)?
   {
     return Ok(factored);
   }
@@ -2515,6 +2659,10 @@ pub fn factor_terms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(results?.into()));
   }
 
+  if let Some(call) = invalid_factor_variable("FactorTerms", args) {
+    return Ok(call);
+  }
+
   // Expand to canonical form
   let expanded = expand_and_combine(&args[0]);
 
@@ -4483,11 +4631,33 @@ fn contains_numeric_constant(e: &Expr) -> bool {
   }
 }
 
+/// The call left as it is, with a message, when its second argument is no
+/// variable (a number does as one).
+fn invalid_factor_variable(head: &str, args: &[Expr]) -> Option<Expr> {
+  let given = args.get(1)?;
+  if matches!(given, Expr::List(_))
+    || crate::functions::predicate_ast::is_numeric_q(given)
+    || !crate::functions::calculus_ast::is_invalid_variable(given)
+  {
+    return None;
+  }
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::ivar: "),
+    given,
+    " is not a valid variable.",
+  ));
+  Some(unevaluated(head, args))
+}
+
 pub fn factor_terms_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
       "FactorTermsList expects 1 or 2 arguments".into(),
     ));
+  }
+
+  if let Some(call) = invalid_factor_variable("FactorTermsList", args) {
+    return Ok(call);
   }
 
   // A list is no polynomial: a vector says so, a matrix stays quietly.

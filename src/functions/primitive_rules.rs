@@ -183,10 +183,66 @@ pub(crate) fn primitive_by_family(f: &Expr, var: &str) -> Option<Expr> {
   Some(eval(&times2(parts.constant, found)))
 }
 
+/// `x^m LogIntegral[a x]`.
+fn logarithmic_integral(m: &Expr, argument: &Expr, var: &str) -> Option<Expr> {
+  let (a, offset) = linear(argument, var)?;
+  if !is_zero(&offset) {
+    return None;
+  }
+  let x = id_expr(var);
+  let parts = [("m$", m), ("a$", &a), ("x$", &x)];
+  let template = match as_int(m) {
+    Some(-1) => "Log[a$ x$] LogIntegral[a$ x$] - a$ x$",
+    Some(_) => {
+      "x$^(m$ + 1) LogIntegral[a$ x$]/(m$ + 1) \
+       - ExpIntegralEi[(m$ + 2) Log[a$ x$]]/((m$ + 1) a$^(m$ + 1))"
+    }
+    None if matches!(a, Expr::Integer(1)) => {
+      "(x$^(m$ + 1) LogIntegral[x$] - ExpIntegralEi[(m$ + 2) Log[x$]])\
+       /(m$ + 1)"
+    }
+    None => return None,
+  };
+  Some(form(template, &parts))
+}
+
+/// `x^m ExpIntegralE[order, a x]`.
+fn exponential_integral(
+  m: &Expr,
+  order: &Expr,
+  argument: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  let (_, offset) = linear(argument, var)?;
+  let divisor = eval(&plus2(m.clone(), order.clone()));
+  if !is_zero(&offset) || is_zero(&divisor) {
+    return None;
+  }
+  let x = id_expr(var);
+  let parts = [
+    ("m$", m),
+    ("n$", order),
+    ("u$", argument),
+    ("d$", &divisor),
+    ("x$", &x),
+  ];
+  let template = if as_int(&divisor).is_some() {
+    "x$^(m$ + 1) ExpIntegralE[n$, u$]/d$ - x$^(m$ + 1) ExpIntegralE[-m$, u$]/d$"
+  } else {
+    "x$^(m$ + 1) (ExpIntegralE[n$, u$] - ExpIntegralE[-m$, u$])/d$"
+  };
+  Some(form(template, &parts))
+}
+
 /// `x^m base^exponent`.
 fn single(m: &Expr, base: &Expr, exponent: &Expr, var: &str) -> Option<Expr> {
   if is_e(base) {
-    return gaussian(m, exponent, var);
+    return gaussian(m, exponent, var)
+      .or_else(|| exponential_of_power(m, exponent, var));
+  }
+  if is_constant_wrt(base, var) {
+    let exponent = eval(&times2(exponent.clone(), call1("Log", base.clone())));
+    return exponential_of_power(m, &exponent, var);
   }
   if is_polynomial(base, var) {
     return quadratic_with_parameters(m, base, exponent, var)
@@ -213,6 +269,12 @@ fn single(m: &Expr, base: &Expr, exponent: &Expr, var: &str) -> Option<Expr> {
         }
         ("PolyLog", Some(order)) if k == 1 => {
           polylogarithm(m, order, argument, var)
+        }
+        ("LogIntegral", None) if k == 1 && !is_zero(m) => {
+          logarithmic_integral(m, argument, var)
+        }
+        ("ExpIntegralE", Some(order)) if k == 1 && !is_zero(m) => {
+          exponential_integral(m, order, argument, var)
         }
         ("Gamma", Some(order)) if k == 1 => {
           incomplete_gamma(m, order, argument, var)
@@ -264,6 +326,70 @@ fn polynomial(c: &[Expr], var: &str) -> Expr {
 
 fn double_factorial(n: i128) -> i128 {
   (1..=n).rev().step_by(2).product()
+}
+
+/// `x^m E^(c x^n + b)` through the incomplete gamma function of order
+/// `(m + 1)/n`, unless the order is an integer or the exponent linear or
+/// quadratic with a numeric `m`, which have closed forms of their own.
+fn exponential_of_power(m: &Expr, exponent: &Expr, var: &str) -> Option<Expr> {
+  let (constants, terms): (Vec<_>, Vec<_>) = collect_additive_terms(exponent)
+    .into_iter()
+    .partition(|t| is_constant_wrt(t, var));
+  let [term] = &terms[..] else { return None };
+  let parts = Parts::of(term, var);
+  if !parts.rest.is_empty() || !parts.polynomial.is_empty() {
+    return None;
+  }
+  let (c, n) = (&parts.constant, &parts.m);
+  let shift = eval(&plus(constants));
+  let x = id_expr(var);
+  let scale = form("E^b$", &[("b$", &shift)]);
+  if let Some(n) = as_int(n) {
+    if n == -1 && is_zero(m) {
+      return Some(eval(&times2(
+        scale,
+        form(
+          "E^(c$/x$) x$ - c$ ExpIntegralEi[c$/x$]",
+          &[("c$", c), ("x$", &x)],
+        ),
+      )));
+    }
+    if n < 1 || n < 3 && expr_to_rational(m).is_some() {
+      return None;
+    }
+    if n == 1 {
+      let value = form(
+        "(x$^m$ Gamma[1 + m$, -(c$ x$)])/(c$ (-(c$ x$))^m$)",
+        &[("m$", m), ("c$", c), ("x$", &x)],
+      );
+      return with_cuts(eval(&times2(scale, value)));
+    }
+  } else if expr_to_rational(n).is_some() {
+    return None;
+  }
+  let order = eval(&div2(plus2(m.clone(), int(1)), n.clone()));
+  if as_int(&order).is_some() {
+    return None;
+  }
+  // A number in the coefficient leaves the power: `2^(1/3) (-x^3)^(1/3)`.
+  let (size, rest) = match try_eval_to_f64(c) {
+    Some(v) if v < 0.0 => (eval(&times2(int(-1), c.clone())), int(-1)),
+    Some(_) => (c.clone(), int(1)),
+    None => (int(1), c.clone()),
+  };
+  let value = form(
+    "-((x$^(m$ + 1) Gamma[o$, -(c$ x$^n$)])/(n$ k$^o$ (-(r$ x$^n$))^o$))",
+    &[
+      ("x$", &x),
+      ("m$", m),
+      ("n$", n),
+      ("o$", &order),
+      ("k$", &size),
+      ("r$", &rest),
+      ("c$", c),
+    ],
+  );
+  with_cuts(eval(&times2(scale, value)))
 }
 
 /// `x^m E^(a x² + b x + c)`.
@@ -715,6 +841,11 @@ fn wave_or_inverse(
   if head == "Log" {
     return (k == 1).then(|| logarithm_of(m, argument, var)).flatten();
   }
+  if k == 1
+    && let Some(value) = wave_about_a_point(m, head, argument, var)
+  {
+    return Some(value);
+  }
   let c = multiple(argument, var)?;
   let u = argument;
   let template = match (m, head, k) {
@@ -767,10 +898,168 @@ fn wave_or_inverse(
     (1, "ArcTan", 2) => {
       "(-2 u$ ArcTan[u$] + (1 + u$^2) ArcTan[u$]^2 + Log[1 + u$^2])/2"
     }
-    _ => return None,
+    _ => return wave_with_power(m, head, u, &c, k),
   };
   let value = form(template, &[("u$", u)]);
+  // The terms of the secant stay apart.
+  if head == "Sec" {
+    return with_cuts(eval(&call(
+      "Expand",
+      vec![div2(value, pow2(c, int(m + 1)))],
+    )));
+  }
   with_cuts(eval(&div2(value, pow2(c, int(m + 1)))))
+}
+
+/// `x^m Tan[a x + b]` and `x^m Coth[a x + b]`. With `e` the exponential
+/// `-E^(2 I u)` or `E^(2 u)`, whose logarithm has the slope `s`, the function
+/// is a constant plus a multiple of `PolyLog[0, e]`, and
+/// `PolyLog[j, e]/s` is an integral of `PolyLog[j - 1, e]`.
+fn wave_about_a_point(
+  m: i128,
+  head: &str,
+  u: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  if !(1..=MAX_POWER).contains(&m) {
+    return None;
+  }
+  let (a, _) = linear(u, var)?;
+  let (lead, weight, e, s) = match head {
+    "Tan" => ("I", "2 I", "-E^(2 I u$)", "2 I a$"),
+    "Coth" => ("-1", "-2", "E^Expand[2 u$]", "2 a$"),
+    _ => return None,
+  };
+  let mut terms = vec![format!("({lead}) x$^{}/{}", m + 1, m + 1)];
+  let mut falling = 1i128;
+  for j in 0..=m {
+    let sign = if j % 2 == 0 { "" } else { "-" };
+    let polylog = if j == 0 {
+      format!("(-Log[1 - ({e})])")
+    } else {
+      format!("PolyLog[{}, {e}]", j + 1)
+    };
+    terms.push(format!(
+      "({weight}) ({sign}{falling}) x$^{} {polylog}/({s})^{}",
+      m - j,
+      j + 1
+    ));
+    falling *= m - j;
+  }
+  with_cuts(form(
+    &terms.join(" + "),
+    &[("x$", &id_expr(var)), ("u$", u), ("a$", &a)],
+  ))
+}
+
+/// `u^m f[u]`, integrated by parts `m` times into polylogarithms of orders
+/// `2, …, m + 1`; `c` is the slope of `u`.
+fn wave_with_power(
+  m: i128,
+  head: &str,
+  u: &Expr,
+  c: &Expr,
+  k: i128,
+) -> Option<Expr> {
+  if k != 1 || !(2..=MAX_POWER).contains(&m) {
+    return None;
+  }
+  // The leading terms, and the coefficient and arguments of the polylogs of
+  // order j + 1, which m!/(m - j)! u^(m - j) multiplies.
+  let powers_of = |z: &str, j: i128| match j % 4 {
+    0 => "1".to_string(),
+    1 => z.to_string(),
+    2 => "-1".to_string(),
+    _ => format!("(-{z})"),
+  };
+  let alternating = |j: i128| if j % 2 == 0 { "1" } else { "-1" };
+  let (leading, tail): (&str, Box<dyn Fn(i128) -> String>) = match head {
+    "Sec" => (
+      "-2 I u$^m$ ArcTan[E^(I u$)]",
+      Box::new(move |j| {
+        let z = powers_of("I", j);
+        format!(
+          "{z} p$ PolyLog[{o}, -I E^(I u$)] - {z} p$ PolyLog[{o}, I E^(I u$)]",
+          o = j + 1
+        )
+      }),
+    ),
+    "Csc" if m == 2 => (
+      "u$^2 (Log[1 - E^(I u$)] - Log[1 + E^(I u$)])",
+      Box::new(move |j| {
+        if j == 1 {
+          "p$ I (PolyLog[2, -E^(I u$)] - PolyLog[2, E^(I u$)])".to_string()
+        } else {
+          "p$ (-PolyLog[3, -E^(I u$)] + PolyLog[3, E^(I u$)])".to_string()
+        }
+      }),
+    ),
+    "Csc" => (
+      "-I Pi^(m$ + 1)/(2 (m$ + 1)) + I u$^(m$ + 1)/(m$ + 1)
+        + u$^m$ Log[1 - E^(-I u$)] - u$^m$ Log[1 + E^(I u$)]",
+      Box::new(move |j| {
+        format!(
+          "-({}) p$ PolyLog[{o}, E^(-I u$)] + ({}) p$ PolyLog[{o}, -E^(I u$)]",
+          powers_of("(-I)", j),
+          powers_of("I", j),
+          o = j + 1
+        )
+      }),
+    ),
+    "Sech" => (
+      "u$^m$ Log[1 - I E^u$] - u$^m$ Log[1 + I E^u$]",
+      Box::new(move |j| {
+        format!(
+          "{s} p$ PolyLog[{o}, -I E^u$] - ({s}) p$ PolyLog[{o}, I E^u$]",
+          s = alternating(j),
+          o = j + 1
+        )
+      }),
+    ),
+    "Csch" => (
+      "u$^m$ Log[1 - E^u$] - u$^m$ Log[1 + E^u$]",
+      Box::new(move |j| {
+        format!(
+          "{s} p$ PolyLog[{o}, -E^u$] - ({s}) p$ PolyLog[{o}, E^u$]",
+          s = alternating(j),
+          o = j + 1
+        )
+      }),
+    ),
+    "Tanh" => (
+      "u$^(m$ + 1)/(m$ + 1) + u$^m$ Log[1 + E^(-2 u$)]",
+      Box::new(move |j| format!("-p$ PolyLog[{}, -E^(-2 u$)]/2^{j}", j + 1)),
+    ),
+    "Coth" => (
+      "-u$^(m$ + 1)/(m$ + 1) + u$^m$ Log[1 - E^(2 u$)]",
+      Box::new(move |j| {
+        format!(
+          "-({}) p$ PolyLog[{}, E^(2 u$)]/2^{j}",
+          alternating(j),
+          j + 1
+        )
+      }),
+    ),
+    _ => return None,
+  };
+  let mut terms = vec![form(leading, &[("u$", u), ("m$", &int(m))])];
+  let mut coefficient: i128 = 1;
+  for j in 1..=m {
+    coefficient = coefficient.checked_mul(m - j + 1)?;
+    let power = eval(&times2(int(coefficient), pow2(u.clone(), int(m - j))));
+    terms.push(form(&tail(j), &[("u$", u), ("p$", &power)]));
+  }
+  let mut value = eval(&plus(terms));
+  if head == "Sech" {
+    value = times2(Expr::Identifier("I".to_string()), value);
+  }
+  let whole = div2(value, pow2(c.clone(), int(m + 1)));
+  let separate = matches!(head, "Sec") || head == "Csc" && m > 2;
+  with_cuts(eval(&if separate {
+    call("Expand", vec![whole])
+  } else {
+    whole
+  }))
 }
 
 /// `Log[g]` for a circular or hyperbolic `g` or `x + Sqrt[x² + d]`.

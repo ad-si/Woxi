@@ -2037,8 +2037,8 @@ mod hazard_function {
   #[test]
   fn unsupported_stays_unevaluated() {
     assert_eq!(
-      interpret("HazardFunction[PoissonDistribution[2], x]").unwrap(),
-      "HazardFunction[PoissonDistribution[2], x]"
+      interpret("HazardFunction[BatesDistribution[n], x]").unwrap(),
+      "HazardFunction[BatesDistribution[n], x]"
     );
   }
 }

@@ -1319,7 +1319,8 @@ AssociationItem = { RuleOperand ~ ("->" | ":>") ~ RuleOperand }
 // as Association[a, b] and AssociationQ returns False.
 AssociationNonRuleItem = { Expression }
 AssociationElement     = _{ AssociationItem | AssociationNonRuleItem }
-Association     = { &BalancedAssociation ~ "<|" ~ ( AssociationElement ~ ("," ~ AssociationElement)* )? ~ "|>" }
+AssociationOmittedLast = { &"|>" }
+Association     = { &BalancedAssociation ~ "<|" ~ ( (AssociationElement | OmittedArg) ~ ("," ~ (AssociationElement | OmittedArg | AssociationOmittedLast))* )? ~ "|>" }
 // AssociationExtended handles bracket access on association literals:
 //   <|...|>["key"]      — key lookup (CurriedCall)
 //   <|...|>[["key"]]    — Part extraction

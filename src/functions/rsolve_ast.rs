@@ -2427,6 +2427,7 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let equations = match &args[0] {
     Expr::List(eqs) => eqs.clone(),
     Expr::FunctionCall { name, args: eqs } if name == "And" => eqs.clone(),
+    one @ Expr::Comparison { .. } => vec![one.clone()].into(),
     _ => return Ok(unevaluated()),
   };
 
@@ -2545,6 +2546,53 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     values.insert(key.clone(), val);
   }
 
+  // The furthest-back term of a single recurrence, for the values before the
+  // given ones, and the number of steps it reaches over: as many initial
+  // values are due.
+  let mut backward = None;
+  if let [name] = func_names.as_slice()
+    && !is_system
+    && let Some((lhs, rhs)) = equations.iter().find_map(|eq| {
+      extract_equation(eq).filter(|(lhs, rhs)| {
+        extract_func_at_integer(lhs).is_none()
+          && extract_func_at_integer(rhs).is_none()
+      })
+    })
+    && let Some((last, _)) = solve_for_leading_term(&lhs, &rhs, name, &var_name)
+    && let Some((first, expr)) =
+      solve_for_outer_term(&lhs, &rhs, name, &var_name, false)
+  {
+    let order = (last - first) as usize;
+    let given = values.len();
+    if given != order {
+      crate::emit_message(&format!(
+        "RecurrenceTable::rtnc: The number of constraints or initial \
+         conditions given, {given}, should be the same as the total order of \
+         the system, {order}."
+      ));
+      if given == 0 {
+        return Ok(unevaluated());
+      }
+    }
+    backward = Some((first, expr));
+  }
+  if let (Some((first, expr)), [name]) = (&backward, func_names.as_slice()) {
+    let earliest = values.keys().map(|(_, idx)| *idx).min().unwrap_or(nmin);
+    for n in (nmin..earliest).rev() {
+      let substituted = crate::syntax::substitute_variable(
+        expr,
+        &var_name,
+        &Expr::Integer(n - first),
+      );
+      let resolved = substitute_func_values(&substituted, &func_names, &values);
+      let value = crate::evaluator::evaluate_expr_to_expr(&resolved)?;
+      if crate::functions::dsolve_tools::mentions_head(&value, name) {
+        break;
+      }
+      values.insert((name.clone(), n), value);
+    }
+  }
+
   // Step through the range, computing every function at each index. A
   // system's equations refer to the previous step, so one pass in the
   // declared order resolves them. The walk starts at the earliest initial
@@ -2573,6 +2621,13 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
       let resolved = substitute_func_values(&substituted, &func_names, &values);
       let val = crate::evaluator::evaluate_expr_to_expr(&resolved)?;
+      // A value that is not determined ends the table.
+      if backward.is_some()
+        && n >= nmin
+        && crate::functions::dsolve_tools::mentions_head(&val, name)
+      {
+        return Ok(Expr::List(results.into()));
+      }
       values.insert((name.clone(), n), val.clone());
       row.push(val);
     }
@@ -2739,6 +2794,18 @@ fn solve_for_leading_term(
   name: &str,
   var: &str,
 ) -> Option<(i128, Expr)> {
+  solve_for_outer_term(lhs, rhs, name, var, true)
+}
+
+/// The furthest-forward (or, unless `leading`, furthest-back) term
+/// `name[var + k]` of a recurrence as `(k, expression)`.
+fn solve_for_outer_term(
+  lhs: &Expr,
+  rhs: &Expr,
+  name: &str,
+  var: &str,
+  leading: bool,
+) -> Option<(i128, Expr)> {
   fn offsets(e: &Expr, name: &str, var: &str, out: &mut Vec<i128>) {
     if let Some(k) = extract_single_func_offset(e, name, var) {
       out.push(k);
@@ -2750,7 +2817,11 @@ fn solve_for_leading_term(
   let mut found = Vec::new();
   offsets(lhs, name, var, &mut found);
   offsets(rhs, name, var, &mut found);
-  let k = *found.iter().max()?;
+  let k = if leading {
+    *found.iter().max()?
+  } else {
+    *found.iter().min()?
+  };
   let shift = Expr::FunctionCall {
     name: "Plus".to_string(),
     args: vec![Expr::Identifier(var.to_string()), Expr::Integer(k)].into(),

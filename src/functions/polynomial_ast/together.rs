@@ -2843,15 +2843,10 @@ pub fn together_expr(expr: &Expr) -> Expr {
     // without re-expanding the denominator (preserves factored form).
     let (mut simplified_num, simplified_den) =
       cancel_common_monomial_factors(&combined_num, &combined_den);
-    // When the denominator carries a non-trivial Power factor (e.g.
-    // `(y+1)^2`), wolframscript additionally factors any common monomial
-    // out of the numerator — `Together[x/(y+1) + x/(y+1)^2]` lands on
-    // `(x*(2+y))/(1+y)^2` rather than `(2*x + x*y)/(1+y)^2`. Apply that
-    // same hoist; for purely linear denominators the numerator stays
-    // expanded (matching wolframscript).
-    if denominator_has_power_factor(&simplified_den) {
-      simplified_num = factor_common_monomial_from_terms(&simplified_num);
-    }
+    // A factor all the fractions have in their numerators stays in front of
+    // what they add up to.
+    let untouched =
+      expr_to_string(&simplified_num) == expr_to_string(&combined_num);
     // A single (unfactored) polynomial denominator may still share a polynomial
     // factor with the numerator — e.g. (x^2+x)/(x^2-1) reduces to x/(x-1).
     // Monomial cancellation above misses this, so fall back to the full GCD
@@ -2887,6 +2882,10 @@ pub fn together_expr(expr: &Expr) -> Expr {
     }
     if matches!(&simplified_den, Expr::Integer(1)) {
       simplified_num
+    } else if untouched
+      && let Some(product) = shared_numerator_factor(&fractions, &base_exp_map)
+    {
+      div2(product, simplified_den)
     } else {
       // Over a pure integer denominator wolframscript factors the numeric
       // content out of the numerator: Together[3/2 - 3x/2] → (-3*(-1+x))/2,
@@ -2983,30 +2982,118 @@ fn is_plus_polynomial(expr: &Expr) -> bool {
     )
 }
 
-/// Returns `true` when `den` is a Power[base, n] with n ≥ 2 or a Times/Divide
-/// containing such a factor anywhere.
-fn denominator_has_power_factor(den: &Expr) -> bool {
-  match den {
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      right,
-      ..
-    } => matches!(right.as_ref(), Expr::Integer(n) if *n >= 2),
-    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
-      matches!(&args[1], Expr::Integer(n) if *n >= 2)
+/// The numerator over `base_exp_map`, the common denominator, as a product
+/// when the numerator of one fraction is a single factor (up to a number)
+/// that all the others contain as well: `x/b + x y` is `x (1 + b y)/b`.
+/// Fractions over the same denominator are one. The powers of a symbol are
+/// different factors, those of a sum are not.
+fn shared_numerator_factor(
+  fractions: &[(Expr, Expr)],
+  base_exp_map: &[(String, Expr, Rat)],
+) -> Option<Expr> {
+  let mut groups: Vec<(String, Expr, Vec<Expr>)> = Vec::new();
+  for (num, den) in fractions {
+    let key = expr_to_string(den);
+    match groups.iter_mut().find(|(k, ..)| *k == key) {
+      Some((.., nums)) => nums.push(num.clone()),
+      None => groups.push((key, den.clone(), vec![num.clone()])),
     }
-    Expr::FunctionCall { name, args } if name == "Times" => {
-      args.iter().any(denominator_has_power_factor)
-    }
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => {
-      denominator_has_power_factor(left) || denominator_has_power_factor(right)
-    }
-    _ => false,
   }
+  if groups.len() < 2 {
+    return None;
+  }
+  let is_number = crate::functions::predicate_ast::is_numeric_q;
+  // Each numerator as its number and its other factors with their powers.
+  let split = |num: &Expr| -> (Vec<Expr>, Vec<(Expr, i128)>) {
+    let mut numbers = Vec::new();
+    let mut others: Vec<(Expr, i128)> = Vec::new();
+    for factor in flatten_times_args(std::slice::from_ref(num)) {
+      if is_number(&factor) {
+        numbers.push(factor);
+        continue;
+      }
+      let (base, power) = match &factor {
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          right,
+        } if is_plus_polynomial(left) => match right.as_ref() {
+          Expr::Integer(n) if *n > 0 => (left.as_ref().clone(), *n),
+          _ => (factor.clone(), 1),
+        },
+        _ => (factor.clone(), 1),
+      };
+      others.push((base, power));
+    }
+    (numbers, others)
+  };
+  let mut parts = Vec::with_capacity(groups.len());
+  for (_, den, nums) in &groups {
+    let num = if let [one] = nums.as_slice() {
+      one.clone()
+    } else {
+      expand_and_combine(&build_sum(nums.clone()))
+    };
+    parts.push((den.clone(), split(&num)));
+  }
+  let shared = parts.iter().find_map(|(_, (_, others))| {
+    let [(base, power)] = others.as_slice() else {
+      return None;
+    };
+    let key = expr_to_string(base);
+    parts
+      .iter()
+      .all(|(_, (_, others))| {
+        others
+          .iter()
+          .any(|(b, p)| expr_to_string(b) == key && p >= power)
+      })
+      .then(|| (base.clone(), *power, key))
+  })?;
+  let (base, power, key) = shared;
+  let mut terms = Vec::with_capacity(parts.len());
+  for (den, (mut numbers, others)) in parts {
+    for (b, p) in others {
+      let left = if expr_to_string(&b) == key {
+        p - power
+      } else {
+        p
+      };
+      match left {
+        0 => {}
+        1 => numbers.push(b),
+        _ => numbers.push(pow2(b, Expr::Integer(left))),
+      }
+    }
+    let quotient = match numbers.len() {
+      0 => Expr::Integer(1),
+      1 => numbers.remove(0),
+      _ => build_product(numbers),
+    };
+    terms.push(multiply_exprs(
+      &quotient,
+      &compute_missing_factor(&den, base_exp_map),
+    ));
+  }
+  let rest = expand_and_combine(&build_sum(terms));
+  let summands = collect_additive_terms(&rest);
+  if summands.len() < 2 {
+    return None;
+  }
+  let rest = super::factor::factor_terms_numeric(&rest, &summands);
+  let mut factors = flatten_times_args(std::slice::from_ref(&rest));
+  // The sum starts with a positive leading term, as `Factor` writes it.
+  let sum = factors.iter().position(is_plus_polynomial)?;
+  if super::factor::factors_with_minus(&factors[sum]) {
+    factors[sum] = negate_expr(&factors[sum]);
+    factors.insert(0, Expr::Integer(-1));
+  }
+  factors.push(if power == 1 {
+    base
+  } else {
+    pow2(base, Expr::Integer(power))
+  });
+  crate::evaluator::evaluate_expr_to_expr(&build_product(factors)).ok()
 }
 
 /// Factor the largest common monomial out of a sum-of-products numerator.

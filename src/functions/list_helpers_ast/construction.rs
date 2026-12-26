@@ -1015,6 +1015,18 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }) {
     return Ok(range_bounds_failure(args));
   }
+  // An infinite step leaves the range at its start.
+  if let [min, max, step] = args
+    && let (Some(lo), Some(hi), Some(step)) = (
+      try_eval_to_f64(min),
+      try_eval_to_f64(max),
+      crate::functions::math_ast::try_eval_to_f64_with_infinity(step),
+    )
+    && step.is_infinite()
+    && (hi - lo) * step.signum() >= 0.0
+  {
+    return Ok(Expr::List(vec![min.clone()].into()));
+  }
   let numeric: Option<Vec<f64>> = args.iter().map(try_eval_to_f64).collect();
   if let Some(v) = numeric {
     let (min, max, step) = match v.as_slice() {
@@ -4947,6 +4959,74 @@ pub fn distance_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     return Ok(Expr::List(rows.into()));
   }
+  // Strings and truth values among numbers differ or do not: next to each
+  // other they are 0 and 1 apart.
+  let nominal = |e: &Expr| {
+    matches!(e, Expr::String(_))
+      || matches!(e, Expr::Identifier(s) if s == "True" || s == "False")
+  };
+  let has_nominal = |e: &Expr| match e {
+    Expr::List(v) => v.iter().any(nominal),
+    e => nominal(e),
+  };
+  let all_items = || us.iter().chain(vs.iter().flatten());
+  let has_number = all_items().any(|e| match e {
+    Expr::List(v) => v.iter().any(|e| !nominal(e)),
+    e => !nominal(e),
+  });
+  let truth =
+    |e: &Expr| matches!(e, Expr::Identifier(s) if s == "True" || s == "False");
+  let single_truths = all_items().all(truth);
+  if dist_fn.is_none()
+    && (has_number || single_truths)
+    && all_items().any(has_nominal)
+  {
+    let width = all_items()
+      .map(|e| if let Expr::List(v) = e { v.len() } else { 0 })
+      .min()
+      .unwrap_or(0);
+    let measured = (0..width).any(|k| {
+      all_items().all(|e| matches!(e, Expr::List(v) if !nominal(&v[k])))
+    });
+    let gap = |a: &Expr, b: &Expr| {
+      if nominal(a) || nominal(b) {
+        let differ = !crate::evaluator::pattern_matching::expr_equal(a, b);
+        Expr::Integer(i128::from(differ))
+      } else {
+        minus2(a.clone(), b.clone())
+      }
+    };
+    let entry = |a: &Expr, b: &Expr| {
+      let gaps = match (a, b) {
+        (Expr::List(a), Expr::List(b)) if a.len() == b.len() => {
+          a.iter().zip(b).map(|(a, b)| gap(a, b)).collect()
+        }
+        _ => vec![gap(a, b)],
+      };
+      let gaps = gaps
+        .iter()
+        .map(crate::evaluator::evaluate_expr_to_expr)
+        .collect::<Result<Vec<_>, _>>()?;
+      // With no numbers to measure the differences are counted.
+      let head = if measured { "Norm" } else { "Total" };
+      crate::evaluator::evaluate_function_call_ast(
+        head,
+        &[Expr::List(gaps.into())],
+      )
+    };
+    let rows = us
+      .iter()
+      .map(|u| {
+        vs.as_ref()
+          .unwrap_or(&us)
+          .iter()
+          .map(|v| entry(u, v))
+          .collect::<Result<Vec<_>, _>>()
+          .map(|r| Expr::List(r.into()))
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    return Ok(Expr::List(rows.into()));
+  }
   let dist_fn = if let Some(f) = dist_fn {
     f
   } else {
@@ -5039,6 +5119,13 @@ fn default_distance_function(items: &[&Expr]) -> &'static str {
     } else {
       "HammingDistance"
     };
+  }
+  let truths = lists.iter().all(|l| {
+    l.iter()
+      .all(|e| matches!(e, Expr::Identifier(s) if s == "True" || s == "False"))
+  });
+  if truths && !ragged {
+    return "JaccardDissimilarity";
   }
   let all_numeric = lists.iter().all(|l| {
     l.iter()

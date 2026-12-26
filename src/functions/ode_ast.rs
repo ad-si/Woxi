@@ -17806,6 +17806,30 @@ pub fn interpolation_ast(
     data_list = &normalized_rows;
   }
 
+  // Each abscissa may be given once.
+  if head != "ListInterpolation" {
+    let points: Option<Vec<(f64, &Expr)>> = data_list
+      .iter()
+      .map(|row| match row {
+        Expr::List(pair) if pair.len() == 2 => {
+          let x = crate::functions::math_ast::try_eval_to_f64(&pair[0])?;
+          Some((x, &pair[0]))
+        }
+        _ => None,
+      })
+      .collect();
+    if let Some(mut points) = points {
+      points.sort_by(|a, b| a.0.total_cmp(&b.0));
+      if let Some(pair) = points.windows(2).find(|p| p[0].0 == p[1].0) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Interpolation::inddp: The point {} in dimension 1 is duplicated.",
+          &[pair[0].1],
+        ));
+        return Ok(unevaluated(head, args));
+      }
+    }
+  }
+
   // ListInterpolation of a numeric array of depth two or more is a grid
   // with uniformly spaced coordinates on each axis (1, 2, …, n by default,
   // or spanning an explicit `{{xmin, xmax}, {ymin, ymax}, …}` domain); the
@@ -19861,10 +19885,10 @@ pub fn evaluate_interpolating_function(
   }
 
   if !(2..=4).contains(&func_args.len()) || call_args.len() != 1 {
-    return Err(InterpreterError::EvaluationError(
-      "InterpolatingFunction expects domain and data, called with one argument"
-        .into(),
-    ));
+    return Ok(Expr::CurriedCall {
+      func: Box::new(call("InterpolatingFunction", func_args.to_vec())),
+      args: call_args.to_vec(),
+    });
   }
 
   // Tensor-valued data: `{{x, {…}}, …}` interpolates component-wise.

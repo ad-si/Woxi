@@ -13387,7 +13387,10 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     if !complex_inf
       && !dirs.is_empty()
-      && general
+      && (general
+        || rest.iter().any(|r| {
+          matches!(try_extract_complex_float(r), Some((_, im)) if im != 0.0)
+        }))
       && (dirs.len() > 1 || !rest.is_empty())
       && rest_is_nonzero_numeric()
     {
@@ -13497,6 +13500,15 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
           left,
           right,
         } => Some(real_factor_sign(left)? * real_factor_sign(right)?),
+        // Any other exact real number (`Cot[2]`, `1 - Sqrt[2]`) has the sign
+        // of its value, as long as that is clear of rounding.
+        _ if crate::functions::predicate_ast::is_numeric_q(e) => {
+          match try_extract_complex_float(e) {
+            Some((re, 0.0)) if re > 1e-9 => Some(1),
+            Some((re, 0.0)) if re < -1e-9 => Some(-1),
+            _ => None,
+          }
+        }
         _ => None,
       }
     }
@@ -16534,11 +16546,12 @@ pub fn inner_exp_abs_lt_one(exp: &Expr) -> bool {
 fn emit_power_indet(tag: &str, base: &str, exp: &str) {
   // A base that is not a single positive atom is parenthesized, the way it
   // would be typeset: `(-1)^Infinity`, not `-1^Infinity`.
-  let needs_parens = base.starts_with('-')
-    || base.contains(' ')
-    || base.contains('+')
-    || base.contains('*')
-    || base.contains('/');
+  let needs_parens = !base.starts_with('(')
+    && (base.starts_with('-')
+      || base.contains(' ')
+      || base.contains('+')
+      || base.contains('*')
+      || base.contains('/'));
   let base = if needs_parens {
     format!("({base})")
   } else {
@@ -17151,6 +17164,26 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     };
     if super::numeric_utils::contains_inexact_real(&numeric) {
       return power_two(base, &numeric);
+    }
+  }
+  // A machine-number exponent makes an exact numeric base a machine number:
+  // `Sin[2]^2.` is `0.826821810431806`, `Sqrt[2]^2.` `2.0000000000000004`.
+  if matches!(exp, Expr::Real(e) if e.is_finite() && *e != 0.0)
+    && matches!(
+      base,
+      Expr::FunctionCall { .. } | Expr::BinaryOp { .. } | Expr::UnaryOp { .. }
+    )
+    && !matches!(base, Expr::FunctionCall { name, .. } if name == "Rational")
+    && !super::numeric_utils::contains_inexact_real(base)
+    && try_extract_complex_exact(base).is_none()
+    && crate::functions::predicate_ast::is_numeric_q(base)
+  {
+    let numeric = crate::evaluator::evaluate_function_call_ast(
+      "N",
+      std::slice::from_ref(base),
+    )?;
+    if super::numeric_utils::contains_inexact_real(&numeric) {
+      return power_two(&numeric, exp);
     }
   }
   // The machine complex zero, like any inexact zero, has no reciprocal and
@@ -17933,7 +17966,7 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     && !matches!(base, Expr::Identifier(s) if s == "Infinity"
       || s == "ComplexInfinity"
       || s == "Indeterminate")
-    && !is_neg_infinity(base)
+    && infinity_direction(base).is_none()
   {
     // A raw inexact numeric base gives an inexact 1: 2.0^0 -> 1. and an
     // inexact complex -> 1. + 0.*I. Symbolic expressions merely
@@ -17972,6 +18005,13 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     && (base_is_pos_inf || base_is_neg_inf || base_is_complex_inf)
   {
     emit_power_indet("Infinity", &expr_to_string(base), &expr_to_string(exp));
+    return Ok(id_expr("Indeterminate"));
+  }
+  if matches!(exp, Expr::Integer(0))
+    && let Some(Some(direction)) = infinity_direction(base)
+  {
+    let shown = format!("({} Infinity)", expr_to_string(&direction));
+    emit_power_indet("Infinity", &shown, "0");
     return Ok(id_expr("Indeterminate"));
   }
 
@@ -18727,6 +18767,12 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(plus(vec![cos_val, imag_term]));
   }
 
+  if matches!(base, Expr::Constant(c) if c == "E")
+    && let Some(turned) = exp_of_complex_turn(exp)?
+  {
+    return Ok(turned);
+  }
+
   // E^(a + k*I*Pi) → E^a * E^(k*I*Pi), when k*I*Pi appears as a Plus term
   // and has denominator 1 or 2 (so E^(k*I*Pi) evaluates to ±1 or ±I).
   // This keeps the non-Pi part symbolic rather than forcing a numeric f64 value
@@ -18764,7 +18810,15 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         && !other_terms.is_empty()
         // Only split when the remaining terms are fully numeric (matches
         // Wolfram): e.g. E^(2+I*Pi)→-E^2 but E^(a+I*Pi) stays unevaluated.
-        && other_terms.iter().all(|t| is_numeric_constant(t))
+        && other_terms.iter().all(|t| {
+          is_numeric_constant(t)
+            || crate::functions::predicate_ast::is_numeric_q(t)
+        })
+        // A second imaginary part keeps the exponent together
+        // (`E^(2 I + I Pi)`).
+        && !other_terms.iter().any(|t| {
+          crate::functions::assumed_sign::mentions_imaginary_unit(t)
+        })
       {
         let rest_exp = if other_terms.len() == 1 {
           other_terms[0].clone()
@@ -19557,6 +19611,11 @@ struct AroundNum {
   asym: bool,
 }
 
+/// Whether `e` is a number with an uncertainty.
+pub(crate) fn is_around(e: &Expr) -> bool {
+  as_around(e).is_some()
+}
+
 fn as_around(e: &Expr) -> Option<AroundNum> {
   let Expr::FunctionCall { name, args } = e else {
     return None;
@@ -20121,6 +20180,64 @@ fn try_extract_i_pi_rational_multiple(expr: &Expr) -> Option<(i128, i128)> {
   } else {
     None
   }
+}
+
+/// `E^(z Pi + rest)` for a complex rational `z = a + b I` with `a != 0` and
+/// a real numeric `rest`: a half-integer `b` turns the value by a power of
+/// `I`, and any other power of `E^Pi` alone is one of -1,
+/// `E^((1/2 + I/4) Pi)` = `(-1)^(1/4 - I/2)`.
+fn exp_of_complex_turn(exp: &Expr) -> Result<Option<Expr>, InterpreterError> {
+  let is_pi = |e: &Expr| matches!(e, Expr::Constant(s) | Expr::Identifier(s) if s == "Pi");
+  let terms = crate::functions::polynomial_ast::collect_additive_terms(exp);
+  let mut turn = None;
+  let mut rest = Vec::new();
+  for term in terms {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&term);
+    if turn.is_none()
+      && let [z, pi] = factors.as_slice()
+      && is_pi(pi)
+      && let Some(((an, ad), (bn, bd))) = try_extract_complex_exact(z)
+      && an != 0
+      && bn != 0
+    {
+      turn = Some(((an, ad), (bn, bd)));
+    } else {
+      rest.push(term);
+    }
+  }
+  let Some(((an, ad), (bn, bd))) = turn else {
+    return Ok(None);
+  };
+  if bd <= 2 {
+    if !rest.iter().all(|t| {
+      crate::functions::predicate_ast::is_numeric_q(t)
+        && !crate::functions::assumed_sign::mentions_imaginary_unit(t)
+    }) {
+      return Ok(None);
+    }
+    let unit = simplify_neg1_rational_power(bn, bd)?;
+    rest.push(times2(make_rational(an, ad), const_expr("Pi")));
+    let size = pow2(const_expr("E"), plus(rest));
+    return crate::evaluator::evaluate_expr_to_expr(&times2(unit, size))
+      .map(Some);
+  }
+  if !rest.is_empty() {
+    return Ok(None);
+  }
+  // b reduced modulo 2 to (-1, 1].
+  let mut p = bn.rem_euclid(2 * bd);
+  if p > bd {
+    p -= 2 * bd;
+  }
+  let exponent = plus2(
+    make_rational(p, bd),
+    times(vec![make_rational(-an, ad), id_expr("I")]),
+  );
+  Ok(Some(pow2(
+    Expr::Integer(-1),
+    crate::evaluator::evaluate_expr_to_expr(&exponent)?,
+  )))
 }
 
 /// Simplify (-1)^(p/q) where p and q are integers.

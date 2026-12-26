@@ -379,6 +379,21 @@ fn distribution_median(name: &str, dargs: &[Expr]) -> Option<Expr> {
     return r.ok();
   }
   match name {
+    "ErlangDistribution" => crate::functions::math_ast::quantile_ast(&[
+      call(name, dargs.to_vec()),
+      crate::functions::math_ast::make_rational(1, 2),
+    ])
+    .ok()
+    .filter(
+      |q| !matches!(q, Expr::FunctionCall { name, .. } if name == "Quantile"),
+    ),
+    "SinghMaddalaDistribution" | "BenktanderWeibullDistribution" => {
+      crate::functions::quantile_distribution_closed_form(
+        name,
+        dargs,
+        &crate::functions::math_ast::make_rational(1, 2),
+      )
+    }
     "PowerDistribution" if dargs.len() == 2 => {
       // Median[PowerDistribution[k, a]] = 1/(2^(1/a) k).
       let (k, a) = (dargs[0].clone(), dargs[1].clone());

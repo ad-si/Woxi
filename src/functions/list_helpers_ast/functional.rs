@@ -652,7 +652,10 @@ pub fn accumulate_ast(list: &Expr) -> Result<Expr, InterpreterError> {
     Expr::List(items) => (items.as_slice(), None),
     // Rational/Complex are atoms — their internal args must not accumulate.
     Expr::FunctionCall { name, args }
-      if !crate::functions::list_helpers_ast::sorting::is_atomic_arg(list) =>
+      if name != "NumericArray"
+        && !crate::functions::list_helpers_ast::sorting::is_atomic_arg(
+          list,
+        ) =>
     {
       (args.as_slice(), Some(name.clone()))
     }

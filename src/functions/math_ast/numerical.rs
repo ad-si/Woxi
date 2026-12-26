@@ -346,12 +346,82 @@ fn n_sparse_array(
 /// `expr` with every numeric subexpression free of slots and symbols
 /// numericized and everything else left unevaluated.
 fn n_held_numbers(expr: &Expr) -> Expr {
-  let numeric = matches!(expr, Expr::Integer(_) | Expr::BigInteger(_))
+  n_held_numbers_with(expr, &n_eval)
+}
+
+/// [`n_held_numbers`] with `convert` as the conversion of one number.
+/// Arguments that `N` leaves alone (`NHoldAll` and the like, exact
+/// exponents) stay exact here as well.
+fn n_held_numbers_with(
+  expr: &Expr,
+  convert: &dyn Fn(&Expr) -> Result<Expr, InterpreterError>,
+) -> Expr {
+  let numeric = matches!(
+    expr,
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Constant(_)
+  ) && !matches!(expr, Expr::Constant(c) if c == "I")
     || matches!(expr, Expr::FunctionCall { name, .. } if name == "Rational");
-  if numeric && let Ok(v) = n_eval(expr) {
+  if numeric && let Ok(v) = convert(expr) {
     return v;
   }
-  crate::syntax::map_children(expr, &n_held_numbers)
+  let walk = |e: &Expr| n_held_numbers_with(e, convert);
+  let number = |e: &Expr| is_exact_rational(e);
+  match expr {
+    // The imaginary unit is no number to convert.
+    Expr::FunctionCall { name, args }
+      if name == "Complex"
+        && matches!(args.as_slice(), [Expr::Integer(0), Expr::Integer(1)]) =>
+    {
+      expr.clone()
+    }
+    // A power is evaluated when its exponent is a number and its base has a
+    // value; a quotient is a product with the reciprocal.
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if number(right)
+      && crate::functions::predicate_ast::is_numeric_q(left) =>
+    {
+      convert(expr).unwrap_or_else(|_| expr.clone())
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left,
+      right,
+    } if number(right) => {
+      let reciprocal = pow2(right.as_ref().clone(), Expr::Integer(-1));
+      match crate::evaluator::evaluate_expr_to_expr(&reciprocal)
+        .and_then(|r| convert(&r))
+      {
+        Ok(r) => times2(walk(left), r),
+        Err(_) => expr.clone(),
+      }
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+          if n_holds_arg(name, args, i) || keeps_exact_power_arg(name, i, a) {
+            a.clone()
+          } else {
+            walk(a)
+          }
+        })
+        .collect(),
+    },
+    Expr::BinaryOp { op, left, right } if keeps_exact_exponent(*op, right) => {
+      binop(*op, walk(left), right.as_ref().clone())
+    }
+    _ => crate::syntax::map_children(expr, &walk),
+  }
+}
+
+/// Is this a head whose held arguments `N` enters without evaluating them?
+fn is_n_held_head(name: &str) -> bool {
+  matches!(name, "Hold" | "HoldForm" | "HoldComplete" | "HoldPattern")
 }
 
 /// Can `N` take the machine value `v` of a whole expression as is? Only a
@@ -419,6 +489,10 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       }
       if let Some(value) = user_n_value(expr, None)? {
         return n_eval(&value);
+      }
+      // Held arguments stay as written but for their numbers.
+      if is_n_held_head(name) {
+        return Ok(crate::syntax::map_children(expr, &n_held_numbers));
       }
       // First try to evaluate the whole expression to a number
       if let Some(v) = try_eval_to_f64(expr).filter(|v| is_normal_machine(*v)) {
@@ -3511,6 +3585,11 @@ fn n_eval_arbitrary_partial(
       }
       n_eval_arbitrary(&value, precision)
     }
+    Expr::FunctionCall { name, .. } if is_n_held_head(name) => {
+      Ok(crate::syntax::map_children(expr, &|e| {
+        n_held_numbers_with(e, &|x| n_eval_arbitrary(x, precision))
+      }))
+    }
     Expr::FunctionCall { name, args } => {
       // Honor NHoldAll / NHoldFirst / NHoldRest so e.g. `N[Out[0], 50]`
       // doesn't recurse into Out's slot and rewrite the index as a
@@ -5376,6 +5455,18 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Rescale", args));
   }
 
+  // Both ranges are a lower and an upper bound.
+  for (i, range) in args.iter().enumerate().skip(1) {
+    if !matches!(range, Expr::List(r) if r.len() == 2) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Rescale::rtwo: The argument {} at position {} is expected to be a \
+         list of a lower bound and an upper bound.",
+        &[range, &Expr::Integer(i as i128 + 1)],
+      ));
+      return Ok(unevaluated("Rescale", args));
+    }
+  }
+
   // Handle list first argument: Rescale[{x1, x2, ...}, range] maps over elements
   if let Expr::List(items) = &args[0] {
     let results: Result<Vec<Expr>, _> = items
@@ -6535,21 +6626,170 @@ fn try_complex_accuracy(expr: &Expr) -> Option<Expr> {
   Some(Expr::Real(combined))
 }
 
+/// How far `PowerExpand` goes.
+struct PowerExpansion {
+  /// `PowerExpand[expr, {x, …}]` expands only what contains one of these.
+  variables: Option<Vec<Expr>>,
+  /// `Assumptions -> a` keeps the phases, which `a` may then settle.
+  phases: bool,
+  /// That `a`, when it says something.
+  assumption: Option<Expr>,
+}
+
+/// The angle each factor of a product contributes.
+fn factor_angles(
+  factors: &[Expr],
+  power_parts: &dyn Fn(&Expr) -> Option<(Expr, Expr)>,
+) -> Vec<Expr> {
+  factors
+    .iter()
+    .filter(|f| !matches!(try_eval_to_f64(f), Some(v) if v > 0.0))
+    .map(|f| match power_parts(f) {
+      Some((base, exponent)) => power_angle(&base, &exponent),
+      None => call1("Arg", f.clone()),
+    })
+    .collect()
+}
+
+impl PowerExpansion {
+  /// The factors with those left alone taken together as one.
+  fn grouped(&self, factors: Vec<Expr>) -> Vec<Expr> {
+    if self.variables.is_none() {
+      return factors;
+    }
+    let (mut covered, rest): (Vec<Expr>, Vec<Expr>) =
+      factors.into_iter().partition(|f| self.covers(f));
+    if !covered.is_empty() && !rest.is_empty() {
+      covered.push(times(rest));
+    }
+    covered
+  }
+
+  fn covers(&self, base: &Expr) -> bool {
+    // The variable itself, or a power of it.
+    fn contains(e: &Expr, part: &Expr) -> bool {
+      let same = crate::evaluator::pattern_matching::expr_equal;
+      same(e, part)
+        || match e {
+          Expr::BinaryOp {
+            op: BinaryOperator::Power,
+            left,
+            ..
+          } => same(left, part),
+          Expr::FunctionCall { name, args } if name == "Power" => {
+            same(&args[0], part)
+          }
+          _ => false,
+        }
+    }
+    self
+      .variables
+      .as_ref()
+      .is_none_or(|variables| variables.iter().any(|v| contains(base, v)))
+  }
+}
+
+/// `Floor[1/2 - Σ angle/(2 Pi)]`: how often the angles, added up, pass the
+/// branch cut.
+fn branch_turns(angles: Vec<Expr>, scope: &PowerExpansion) -> Expr {
+  let refined = |e: Expr| match &scope.assumption {
+    Some(a) => crate::evaluator::evaluate_function_call_ast(
+      "Refine",
+      &[e.clone(), a.clone()],
+    )
+    .unwrap_or(e),
+    None => e,
+  };
+  let angles: Vec<Expr> = angles
+    .into_iter()
+    .map(&refined)
+    .filter(|angle| !matches!(angle, Expr::Integer(0)))
+    .collect();
+  // One angle by itself is on the principal branch.
+  if angles.is_empty()
+    || matches!(angles.as_slice(), [Expr::FunctionCall { name, .. }]
+      if name == "Arg")
+  {
+    return Expr::Integer(0);
+  }
+
+  let over_circle =
+    |angle: Expr| neg(div2(angle, times2(Expr::Integer(2), const_expr("Pi"))));
+  let mut terms =
+    vec![call("Rational", vec![Expr::Integer(1), Expr::Integer(2)])];
+  terms.extend(angles.into_iter().map(over_circle));
+  refined(call1("Floor", plus(terms)))
+}
+
+/// The angle of `base^exponent`, as `Log[base]` gives it.
+fn power_angle(base: &Expr, exponent: &Expr) -> Expr {
+  if matches!(exponent, Expr::Integer(_))
+    || expr_to_rational(exponent).is_some()
+  {
+    times2(exponent.clone(), call1("Arg", base.clone()))
+  } else {
+    call1("Im", times2(exponent.clone(), call1("Log", base.clone())))
+  }
+}
+
+/// `2 Pi I turns`.
+fn full_turns(turns: Expr) -> Expr {
+  times(vec![
+    Expr::Integer(2),
+    const_expr("Pi"),
+    id_expr("I"),
+    turns,
+  ])
+}
+
 /// PowerExpand[expr] - expand powers of products and powers
 /// Rules: (a^b)^c -> a^(b*c), (a*b)^c -> a^c * b^c
 pub fn power_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.is_empty() || args.len() > 2 {
-    return Err(InterpreterError::EvaluationError(
-      "PowerExpand expects 1 or 2 arguments".into(),
-    ));
+  if args.is_empty() || args.len() > 3 {
+    return Ok(unevaluated("PowerExpand", args));
   }
-  // Second argument (Assumptions) is accepted but not used.
+  let mut scope = PowerExpansion {
+    variables: None,
+    phases: false,
+    assumption: None,
+  };
+  for arg in &args[1..] {
+    match arg {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(o) if o == "Assumptions") => {
+        if !matches!(replacement.as_ref(), Expr::Identifier(a) if a == "Automatic")
+        {
+          scope.phases = true;
+          if !matches!(replacement.as_ref(), Expr::Identifier(t) if t == "True")
+          {
+            scope.assumption = Some(*replacement.clone());
+          }
+        }
+      }
+      Expr::Identifier(all) if all == "All" => {}
+      Expr::List(items) => scope.variables = Some(items.to_vec()),
+      single => scope.variables = Some(vec![single.clone()]),
+    }
+  }
   // The expanded factors are evaluated again so powers of a common base
   // that the expansion exposed combine (`(n^2)^(1/n)/n` is n^(-1 + 2/n)).
-  crate::evaluator::evaluate_expr_to_expr(&power_expand_recursive(&args[0]))
+  crate::evaluator::evaluate_expr_to_expr(&power_expand_recursive(
+    &args[0], &scope,
+  ))
 }
 
-fn power_expand_recursive(expr: &Expr) -> Expr {
+/// `f[g[x]]` with `g` the function whose inverse `f` is.
+fn undone_function(name: &str, arg: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name: inner, args } = arg else {
+    return None;
+  };
+  (args.len() == 1 && name.strip_prefix("Arc") == Some(inner.as_str()))
+    .then(|| args[0].clone())
+}
+
+fn power_expand_recursive(expr: &Expr, scope: &PowerExpansion) -> Expr {
   // Helper to extract (base, exponent) from any Power representation
   let extract_power = |e: &Expr| -> Option<(Expr, Expr)> {
     match e {
@@ -6618,18 +6858,28 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
   match expr {
     _ if extract_power(expr).is_some() => {
       let (raw_base, raw_exp) = extract_power(expr).unwrap();
-      let base = power_expand_recursive(&raw_base);
-      let exp = power_expand_recursive(&raw_exp);
+      let base = power_expand_recursive(&raw_base, scope);
+      let exp = power_expand_recursive(&raw_exp, scope);
 
       // (a^b)^c -> a^(b*c)
-      if let Some((inner_base, inner_exp)) = extract_power(&base) {
+      if let Some((inner_base, inner_exp)) = extract_power(&base)
+        && scope.covers(&inner_base)
+      {
+        let phase = scope.phases.then(|| {
+          let turns =
+            branch_turns(vec![power_angle(&inner_base, &inner_exp)], scope);
+          pow2(const_expr("E"), times2(exp.clone(), full_turns(turns)))
+        });
         let new_exp = match times_ast(&[inner_exp.clone(), exp.clone()]) {
           Ok(r) => r,
           Err(_) => times2(inner_exp, exp),
         };
-        return match crate::evaluator::evaluate_expr_to_expr(&pow2(
-          inner_base, new_exp,
-        )) {
+        let power = pow2(inner_base, new_exp);
+        let power = match phase {
+          Some(phase) => times2(phase, power),
+          None => power,
+        };
+        return match crate::evaluator::evaluate_expr_to_expr(&power) {
           Ok(r) => r,
           Err(_) => expr.clone(),
         };
@@ -6637,12 +6887,22 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
 
       // (a*b*...)^c -> a^c * b^c * ...
       // Also applies (a^r)^c -> a^(r*c) for each factor
-      if let Some(factors) = extract_times(&base) {
-        let expanded: Vec<Expr> = factors
+      if let Some(factors) = extract_times(&base)
+        && let factors = scope.grouped(factors)
+        && factors.len() >= 2
+      {
+        let phase = scope.phases.then(|| {
+          let turns =
+            branch_turns(factor_angles(&factors, &extract_power), scope);
+          pow2(const_expr("E"), times2(exp.clone(), full_turns(turns)))
+        });
+        let mut expanded: Vec<Expr> = factors
           .iter()
           .map(|factor| {
             // If factor is itself a power, apply (a^r)^c -> a^(r*c)
-            if let Some((inner_base, inner_exp)) = extract_power(factor) {
+            if let Some((inner_base, inner_exp)) = extract_power(factor)
+              && scope.covers(&inner_base)
+            {
               let new_exp = match times_ast(&[inner_exp.clone(), exp.clone()]) {
                 Ok(r) => r,
                 Err(_) => times2(inner_exp, exp.clone()),
@@ -6659,6 +6919,7 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
             }
           })
           .collect();
+        expanded.extend(phase);
         return match times_ast(&expanded) {
           Ok(r) => r,
           Err(_) => times(expanded),
@@ -6713,7 +6974,7 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
     // Log[a^b] -> b*Log[a]
     Expr::FunctionCall { name, args } if name == "Log" && args.len() == 1 => {
       // First, recursively expand the argument
-      let expanded_arg = power_expand_recursive(&args[0]);
+      let expanded_arg = power_expand_recursive(&args[0], scope);
 
       // Log of a quotient: Log[a/b] -> Log[a] - Log[b]
       // Convert a/b to Times[a, Power[b, -1]] and fall through to product rule
@@ -6729,11 +6990,26 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
       };
 
       // Log of a product: Log[a*b*...] -> Log[a] + Log[b] + ...
-      if let Some(factors) = extract_times(&expanded_arg) {
-        let log_terms: Vec<Expr> = factors
+      if let Some(factors) = extract_times(&expanded_arg)
+        && let factors = scope.grouped(factors)
+        && factors.len() >= 2
+      {
+        let plain = PowerExpansion {
+          variables: scope.variables.clone(),
+          phases: false,
+          assumption: None,
+        };
+        let turns = scope.phases.then(|| {
+          full_turns(branch_turns(
+            factor_angles(&factors, &extract_power),
+            scope,
+          ))
+        });
+        let mut log_terms: Vec<Expr> = factors
           .iter()
-          .map(|f| power_expand_recursive(&call1("Log", f.clone())))
+          .map(|f| power_expand_recursive(&call1("Log", f.clone()), &plain))
           .collect();
+        log_terms.extend(turns);
         return match plus_ast(&log_terms) {
           Ok(r) => r,
           Err(_) => plus(log_terms),
@@ -6741,14 +7017,22 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
       }
 
       // Log of a power: Log[a^b] -> b*Log[a]
-      if let Some((base, exp)) = extract_power(&expanded_arg) {
+      if let Some((base, exp)) = extract_power(&expanded_arg)
+        && scope.covers(&base)
+      {
+        let turns = scope.phases.then(|| {
+          full_turns(branch_turns(vec![power_angle(&base, &exp)], scope))
+        });
         let log_expr = call1("Log", base);
         // Evaluate Log[base] to simplify cases like Log[E] -> 1
         let log_base = crate::evaluator::evaluate_expr_to_expr(&log_expr)
           .unwrap_or(log_expr);
-        let log_base = power_expand_recursive(&log_base);
+        let log_base = power_expand_recursive(&log_base, scope);
         return match times_ast(&[exp, log_base]) {
-          Ok(r) => r,
+          Ok(r) => match turns {
+            Some(turns) => plus2(turns, r),
+            None => r,
+          },
           Err(_) => call1("Log", expanded_arg),
         };
       }
@@ -6757,9 +7041,52 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
       let log_expr = call1("Log", expanded_arg.clone());
       crate::evaluator::evaluate_expr_to_expr(&log_expr).unwrap_or(log_expr)
     }
+    // `f^(-1)[f[x]]` is `x`, wherever the branch cuts lie.
+    Expr::FunctionCall { name, args }
+      if !scope.phases
+        && args.len() == 1
+        && let Some(inner) = undone_function(name, &args[0]) =>
+    {
+      power_expand_recursive(&inner, scope)
+    }
+    // ProductLog[x E^x] is x.
+    Expr::FunctionCall { name, args }
+      if !scope.phases
+        && name == "ProductLog"
+        && args.len() == 1
+        && let factors = collect_times_factors(&args[0])
+        && let Some(at) = factors.iter().position(|f| {
+          extract_power(f).is_some_and(|(base, _)| {
+            matches!(&base, Expr::Constant(e) | Expr::Identifier(e) if e == "E")
+          })
+        })
+        && let Some((_, exponent)) = extract_power(&factors[at])
+        && let rest = factors
+          .iter()
+          .enumerate()
+          .filter(|(i, _)| *i != at)
+          .map(|(_, f)| f.clone())
+          .collect::<Vec<Expr>>()
+        && let Ok(rest) = times_ast(&rest)
+        && crate::evaluator::pattern_matching::expr_equal(&rest, &exponent) =>
+    {
+      power_expand_recursive(&exponent, scope)
+    }
+    Expr::Comparison {
+      operands,
+      operators,
+    } => Expr::Comparison {
+      operands: operands
+        .iter()
+        .map(|e| power_expand_recursive(e, scope))
+        .collect(),
+      operators: operators.clone(),
+    },
     Expr::FunctionCall { name, args } => {
-      let new_args: Vec<Expr> =
-        args.iter().map(power_expand_recursive).collect();
+      let new_args: Vec<Expr> = args
+        .iter()
+        .map(|e| power_expand_recursive(e, scope))
+        .collect();
       Expr::FunctionCall {
         name: name.clone(),
         args: new_args.into(),
@@ -6767,16 +7094,19 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
     }
     Expr::BinaryOp { op, left, right } => binop(
       *op,
-      power_expand_recursive(left),
-      power_expand_recursive(right),
+      power_expand_recursive(left, scope),
+      power_expand_recursive(right, scope),
     ),
     Expr::UnaryOp { op, operand } => Expr::UnaryOp {
       op: *op,
-      operand: Box::new(power_expand_recursive(operand)),
+      operand: Box::new(power_expand_recursive(operand, scope)),
     },
-    Expr::List(items) => {
-      Expr::List(items.iter().map(power_expand_recursive).collect())
-    }
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(|e| power_expand_recursive(e, scope))
+        .collect(),
+    ),
     _ => expr.clone(),
   }
 }
@@ -6823,6 +7153,17 @@ pub fn variables_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let mut vars = Vec::new();
   collect_variables(&args[0], &mut vars);
+  // A string on its own, or in a list, counts as one.
+  fn strings(e: &Expr, vars: &mut Vec<Expr>) {
+    match e {
+      Expr::String(_) => vars.push(e.clone()),
+      Expr::List(items) => items.iter().for_each(|i| strings(i, vars)),
+      _ => {}
+    }
+  }
+  strings(&args[0], &mut vars);
+  // A quantity such as `Log[3]` or `EulerGamma` is a coefficient.
+  vars.retain(|v| !crate::functions::predicate_ast::is_numeric_q(v));
   // Deduplicate while preserving order
   let mut seen = std::collections::HashSet::new();
   vars.retain(|v| seen.insert(expr_to_string(v)));
@@ -6834,26 +7175,31 @@ pub fn variables_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(Expr::List(vars.into()))
 }
 
+/// The variables of a list of polynomials together with the constants, such
+/// as `Log[3]`, that they are polynomials in as well.
+pub(crate) fn polynomial_kernels(polynomials: &[Expr]) -> Vec<Expr> {
+  let mut kernels = Vec::new();
+  for polynomial in polynomials {
+    collect_variables(polynomial, &mut kernels);
+  }
+  let mut seen = std::collections::HashSet::new();
+  kernels.retain(|v| seen.insert(expr_to_string(v)));
+  kernels.sort_by_key(expr_to_string);
+  kernels
+}
+
 fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
   match expr {
     Expr::Integer(_)
     | Expr::Real(_)
-    | Expr::String(_)
     | Expr::BigInteger(_)
     | Expr::BigFloat(_, _) => {}
+    Expr::String(_) => {}
     Expr::Identifier(s) => {
       // Skip built-in constants
       if !matches!(
         s.as_str(),
-        "True"
-          | "False"
-          | "Null"
-          | "Pi"
-          | "E"
-          | "I"
-          | "Infinity"
-          | "ComplexInfinity"
-          | "Indeterminate"
+        "Pi" | "E" | "I" | "Infinity" | "ComplexInfinity" | "Indeterminate"
       ) {
         vars.push(expr.clone());
       }

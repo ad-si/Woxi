@@ -24,6 +24,7 @@ pub fn dispatch_boolean_functions(
     expanded = args
       .iter()
       .map(crate::functions::boolean_ast::expand_boolean_function_objects)
+      .map(|e| crate::functions::boolean_ast::expand_conditionals(&e))
       .collect();
     &expanded[..]
   } else {

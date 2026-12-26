@@ -453,9 +453,57 @@ pub(crate) fn expr_to_gaussian_int(expr: &Expr) -> Option<(i128, i128)> {
   }
 }
 
+/// `GCD` or `LCM` of numbers in Q(I) that are not all Gaussian integers:
+/// the value of the integer multiples by a common denominator, divided by
+/// it again.
+fn gaussian_rational_gcd_lcm(
+  name: &str,
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some(parts) = args
+    .iter()
+    .map(try_extract_complex_exact)
+    .collect::<Option<Vec<_>>>()
+  else {
+    return Ok(None);
+  };
+  let integral =
+    |((_, rd), (_, id)): &((i128, i128), (i128, i128))| *rd == 1 && *id == 1;
+  if parts.iter().all(|((_, _), (im, _))| *im == 0)
+    || parts.iter().all(integral)
+  {
+    return Ok(None);
+  }
+  let mut common = 1i128;
+  for ((_, rd), (_, id)) in &parts {
+    for d in [*rd, *id] {
+      let g = crate::functions::math_ast::gcd_i128(common, d);
+      let Some(next) = (common / g).checked_mul(d) else {
+        return Ok(None);
+      };
+      common = next;
+    }
+  }
+  let scaled = args
+    .iter()
+    .map(|a| {
+      crate::evaluator::evaluate_expr_to_expr(&times2(
+        Expr::Integer(common),
+        a.clone(),
+      ))
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+  let value = crate::evaluator::evaluate_function_call_ast(name, &scaled)?;
+  crate::evaluator::evaluate_expr_to_expr(&div2(value, Expr::Integer(common)))
+    .map(Some)
+}
+
 pub fn gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
     return Ok(Expr::Integer(0));
+  }
+  if let Some(value) = gaussian_rational_gcd_lcm("GCD", args)? {
+    return Ok(value);
   }
 
   // Gaussian-integer GCD: when at least one argument is a complex (Gaussian)
@@ -674,6 +722,10 @@ pub fn lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(call0("LCM"));
   }
 
+  if let Some(value) = gaussian_rational_gcd_lcm("LCM", args)? {
+    return Ok(value);
+  }
+
   // Gaussian-integer LCM: when at least one argument is a complex (Gaussian)
   // integer, combine via (a/gcd)*b over Z[i] and return the canonical associate
   // (Re > 0, Im >= 0), e.g. LCM[1 + I, 1 - I] = 1 + I.
@@ -806,6 +858,9 @@ pub fn factorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "Factorial expects exactly 1 argument".into(),
     ));
+  }
+  if matches!(&args[0], Expr::Identifier(s) if s == "Infinity") {
+    return Ok(args[0].clone());
   }
   if let Some(n) = expr_to_i128(&args[0]) {
     if n < 0 {
@@ -2914,6 +2969,14 @@ pub fn hyper_harmonic_number_ast(
   };
   if args.iter().any(contains_real) {
     return Ok(unevaluated);
+  }
+
+  // The first order is the harmonic number, of any index.
+  if (2..=3).contains(&args.len()) && matches!(&args[0], Expr::Integer(1)) {
+    return crate::evaluator::evaluate_function_call_ast(
+      "HarmonicNumber",
+      &args[1..],
+    );
   }
 
   // The order r and the index n must be concrete non-negative integers.
@@ -7966,12 +8029,14 @@ fn bell_y_enumerate(
           coeff_den *= &i_fact;
         }
         // x_i^j_i (x is 0-indexed, x[0] = x_1 which corresponds to i=1)
-        if i - 1 < xs.len() {
-          if j_i == 1 {
-            factors.push(xs[i - 1].clone());
-          } else {
-            factors.push(pow(xs[i - 1].clone(), Expr::Integer(j_i as i128)));
-          }
+        // A variable that is not given is zero, and so is the term.
+        let Some(x) = xs.get(i - 1) else {
+          return Ok(());
+        };
+        if j_i == 1 {
+          factors.push(x.clone());
+        } else {
+          factors.push(pow(x.clone(), Expr::Integer(j_i as i128)));
         }
       }
       let coeff = coeff_num / coeff_den;
@@ -8252,6 +8317,39 @@ fn two_half_int(expr: &Expr) -> Option<i128> {
 /// - |j1 - j2| > j3 or j3 > j1 + j2 (triangle inequality)
 ///
 /// For all other (valid) cases the call is returned unchanged.
+/// Does a 3j symbol vanish by the triangle condition or for impossible
+/// projections? That is reported. (Twice the angular momenta are given.)
+fn three_j_vanishes(two_j: [i128; 3], two_m: [i128; 3]) -> bool {
+  let [j1, j2, j3] = two_j;
+  let (tag, fault) = if j3 < (j1 - j2).abs()
+    || j3 > j1 + j2
+    || (j1 + j2 + j3).rem_euclid(2) != 0
+  {
+    ("tri", "triangular")
+  } else if two_m.iter().sum::<i128>() != 0
+    || two_j
+      .iter()
+      .zip(&two_m)
+      .any(|(j, m)| m.abs() > *j || (j - m).rem_euclid(2) != 0)
+  {
+    ("phy", "physical")
+  } else {
+    return false;
+  };
+  let pairs = two_j
+    .iter()
+    .zip(&two_m)
+    .map(|(j, m)| {
+      Expr::List(vec![make_rational(*j, 2), make_rational(*m, 2)].into())
+    })
+    .collect();
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!("ClebschGordan::{tag}: {{}} is not {fault}."),
+    &[&call("ThreeJSymbol", pairs)],
+  ));
+  true
+}
+
 pub fn three_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
@@ -8273,11 +8371,11 @@ pub fn three_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     else {
       return Ok(unchanged());
     };
-    if j2 < 0 {
-      return Ok(unchanged());
-    }
     two_j[i] = j2;
     two_m[i] = m2;
+  }
+  if three_j_vanishes(two_j, two_m) {
+    return Ok(Expr::Integer(0));
   }
   // m1 + m2 + m3 must be 0
   if two_m[0] + two_m[1] + two_m[2] != 0 {
@@ -8790,9 +8888,6 @@ pub fn clebsch_gordan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let Some(tj) = two_half_int(&items[0]) else {
       return Ok(unchanged());
     };
-    if tj < 0 {
-      return Ok(unchanged());
-    }
     two_j[i] = tj;
     if let Some(tm) = two_half_int_signed(&items[1]) {
       two_m[i] = tm;
@@ -8856,6 +8951,9 @@ pub fn clebsch_gordan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (j1, j2, j3) = (two_j[0], two_j[1], two_j[2]);
   let (m1, m2, m3) = (two_m[0], two_m[1], two_m[2]);
 
+  if three_j_vanishes(two_j, [m1, m2, -m3]) {
+    return Ok(Expr::Integer(0));
+  }
   // m1 + m2 must equal m.
   if m1 + m2 != m3 {
     return Ok(Expr::Integer(0));
