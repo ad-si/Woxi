@@ -1843,6 +1843,18 @@ fn share_nested_result(mut result: Expr) -> Expr {
   result
 }
 
+/// Whether a call of `name` receives any of its arguments unevaluated,
+/// through an attribute or by name.
+pub(crate) fn holds_arguments(name: &str) -> bool {
+  use crate::evaluator::attributes::Attributes as A;
+  holds_arguments_by_name(name)
+    || [A::HoldFirst, A::HoldRest, A::HoldAll, A::HoldAllComplete]
+      .into_iter()
+      .any(|hold| {
+        crate::evaluator::definitions::attributes_of(name).contains(hold)
+      })
+}
+
 /// Heads that hold their arguments by name in the evaluator rather than
 /// through a Hold attribute (`Manipulate` reports none, as in Wolfram, yet
 /// holds its body and specs).

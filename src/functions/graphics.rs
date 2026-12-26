@@ -52868,6 +52868,94 @@ fn tooltip_content(item: &Expr) -> Option<&Expr> {
   }
 }
 
+/// A cell of a `GraphicsRow`, `GraphicsColumn` or `GraphicsGrid`.
+///
+/// Those layouts receive their cells unevaluated, so that the size of the
+/// cell can be passed to the call that draws it, and may measure and draw a
+/// cell several times. The cell's code must still run only once, as it does
+/// in Wolfram, where the cells are evaluated before the layout sees them: a
+/// second run of `ListPlot[Table[n++; …]]` would plot what the first one
+/// left behind. So the cell settles to its value when it is first drawn.
+struct HeldCell {
+  raw: Expr,
+  settled: std::cell::OnceCell<Expr>,
+}
+
+impl HeldCell {
+  fn list(items: &[Expr]) -> Vec<Self> {
+    items
+      .iter()
+      .map(|raw| Self {
+        raw: raw.clone(),
+        settled: std::cell::OnceCell::new(),
+      })
+      .collect()
+  }
+
+  /// The cell with its code run, which happens on the first call only.
+  fn value(&self) -> &Expr {
+    self.settled.get_or_init(|| {
+      crate::functions::plot3d::with_graphics_inset_cells(|| {
+        settle_layout_cell(&self.raw)
+      })
+    })
+  }
+}
+
+/// `item` with everything evaluated except the graphics call that draws it,
+/// which still has to be given its size. A call that holds its arguments
+/// (`Plot[…]`, a nested layout, a `Button`) stays as it is.
+fn settle_layout_cell(item: &Expr) -> Expr {
+  let evaluated =
+    |e: &Expr| evaluate_expr_to_expr(e).unwrap_or_else(|_| e.clone());
+  let Expr::FunctionCall { name, args } = item else {
+    return match item {
+      Expr::Graphics { .. } | Expr::Image { .. } => item.clone(),
+      _ => evaluated(item),
+    };
+  };
+  if name == "Tooltip" && !args.is_empty() {
+    let mut args = args.to_vec();
+    args[0] = settle_layout_cell(&args[0]);
+    return call(name.as_str(), args);
+  }
+  if name == "Show" {
+    let settle_picture = |e: &Expr| match e {
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::Identifier(_) => {
+        e.clone()
+      }
+      Expr::List(items) => {
+        Expr::List(items.iter().map(settle_layout_cell).collect())
+      }
+      other => settle_layout_cell(other),
+    };
+    return call(name.as_str(), args.iter().map(settle_picture).collect());
+  }
+  if matches!(
+    name.as_str(),
+    "Button"
+      | "Dynamic"
+      | "GraphicsRow"
+      | "GraphicsColumn"
+      | "GraphicsGrid"
+      | "GraphicsArray"
+      | "PlotGrid"
+  ) {
+    return item.clone();
+  }
+  if !is_graphics_producing_head(name) {
+    return evaluated(item);
+  }
+  if crate::evaluator::holds_arguments(name) {
+    return item.clone();
+  }
+  let args: Vec<Expr> = args.iter().map(evaluated).collect();
+  call(
+    name.as_str(),
+    crate::evaluator::flatten_sequences(name, &args).to_vec(),
+  )
+}
+
 /// The value a layout cell shows: a bare variable resolves to the picture
 /// it holds, and a user function returning a `Dynamic[…]` (a
 /// `DynamicModule` holding a clickable square) to the picture or `Button`
@@ -52963,7 +53051,7 @@ fn button_picture_cell_width(item: &Expr) -> Option<f64> {
 /// `{width, height}`, which is how an `AspectRatio -> Full` layout makes
 /// its cells fill the rectangle it was given.
 fn render_items_at_size(
-  items: &[Expr],
+  items: &[HeldCell],
   per_cell_w: i128,
   per_cell_h: Option<i128>,
   golden_cells: bool,
@@ -52972,13 +53060,13 @@ fn render_items_at_size(
   // columns they occupy, so it is rendered that many cells wide.
   let widths: Vec<i128> = (0..items.len())
     .map(|i| {
-      if CellPlaceholder::of_cell(&items[i]).is_some() {
+      if CellPlaceholder::of_cell(&items[i].raw).is_some() {
         return per_cell_w;
       }
       let span = 1
         + items[i + 1..]
           .iter()
-          .take_while(|c| is_span_from_left(c))
+          .take_while(|c| is_span_from_left(&c.raw))
           .count() as i128;
       per_cell_w * span
     })
@@ -52990,7 +53078,7 @@ fn render_items_at_size(
 /// (`widths[i]` for `items[i]`, a span marker's being the width it
 /// stands for).
 fn render_items_at_widths(
-  items: &[Expr],
+  items: &[HeldCell],
   widths: &[i128],
   per_cell_h: Option<i128>,
   golden_cells: bool,
@@ -53004,7 +53092,7 @@ fn render_items_at_widths(
       // of their own, and the grid layout stretches that cell across them.
       // A `Null` cell (`If[i == j, , …]` leaving a gap in a board) is blank
       // space, not the text "Null".
-      if let Some(placeholder) = CellPlaceholder::of_cell(item) {
+      if let Some(placeholder) = CellPlaceholder::of_cell(&item.raw) {
         // A near-zero height keeps this cell from inflating its row: the
         // placeholder holds no content of its own, so the row's height
         // should follow whatever real content sits beside it.
@@ -53017,7 +53105,7 @@ fn render_items_at_widths(
       // panel and reuses it) is not itself rewritable, so resolve it to its
       // value first — a `Graphics[…]` value keeps its built expression in
       // `structure` for exactly this.
-      let target = resolve_layout_cell(item);
+      let target = resolve_layout_cell(item.value());
       // A finished plot (`p = Plot[…]` collected into a layout) can't take
       // an `ImageSize` through its expression, but it keeps the sampled
       // curves and its options, so it is drawn again at the cell's size.
@@ -53181,7 +53269,7 @@ pub fn graphics_row_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(widths) = own_widths
       && widths.iter().sum::<f64>() <= GRAPHICS_ROW_AUTO_WIDTH
     {
-      let svgs: Vec<String> = items
+      let svgs: Vec<String> = HeldCell::list(items)
         .iter()
         .zip(&widths)
         .flat_map(|(item, w)| {
@@ -53213,7 +53301,12 @@ pub fn graphics_row_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let fit = (GRAPHICS_ROW_AUTO_WIDTH - fixed_gaps) / (n + (n - 1.0) * gap);
       per_cell_w = per_cell_w.min((fit.round() as i128).max(1));
     }
-    render_items_at_size(items, per_cell_w, per_cell_h, false)
+    render_items_at_size(
+      &HeldCell::list(items),
+      per_cell_w,
+      per_cell_h,
+      false,
+    )
   } else {
     let list_expr = evaluate_expr_to_expr(&args[0])?;
     let items = match &list_expr {
@@ -53485,7 +53578,7 @@ pub fn graphics_column_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     match own_width_column_widths(items, &opts) {
       Some(widths) => {
         opts.width_share = GRAPHICS_COLUMN_OWN_WIDTH_SHARE;
-        items
+        HeldCell::list(items)
           .iter()
           .zip(&widths)
           .flat_map(|(item, w)| {
@@ -53493,7 +53586,12 @@ pub fn graphics_column_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           })
           .collect()
       }
-      None => render_items_at_size(items, per_cell_w, per_cell_h, false),
+      None => render_items_at_size(
+        &HeldCell::list(items),
+        per_cell_w,
+        per_cell_h,
+        false,
+      ),
     }
   } else {
     let list_expr = evaluate_expr_to_expr(&args[0])?;
@@ -53789,21 +53887,20 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       },
     }
   }
-  if outer_items.iter().any(|row| !matches!(row, Expr::List(_))) {
+  let held_rows: Option<Vec<Vec<HeldCell>>> = outer_items
+    .iter()
+    .map(|row| match row {
+      Expr::List(cells) => Some(HeldCell::list(cells)),
+      _ => None,
+    })
+    .collect();
+  let Some(held_rows) = held_rows else {
     return not_a_grid(&Expr::List(outer_items.into()));
-  }
-  let outer_items = &outer_items;
+  };
 
   // Determine the widest row so every cell in the grid is re-rendered
   // at the same per-cell width (grids typically expect uniform cells).
-  let max_cols = outer_items
-    .iter()
-    .map(|item| match item {
-      Expr::List(row_items) => row_items.len(),
-      _ => 1,
-    })
-    .max()
-    .unwrap_or(0);
+  let max_cols = held_rows.iter().map(Vec::len).max().unwrap_or(0);
   if max_cols == 0 {
     return Ok(crate::graphics_result(
       "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string(),
@@ -53819,7 +53916,23 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // most 700 tall.
   let auto_size = opts.target_width.is_none() && !opts.aspect_full;
   if auto_size {
-    let natural_width = |item: &Expr| -> Option<f64> {
+    let has_image_size = |args: &[Expr]| {
+      args.iter().any(|a| {
+        matches!(a, Expr::Rule { pattern, .. }
+          if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize"))
+      })
+    };
+    let natural_width = |cell: &HeldCell| -> Option<f64> {
+      // A plot at its default size is not run before its turn to be drawn.
+      if let Expr::FunctionCall { name, args } =
+        tooltip_content(&cell.raw).unwrap_or(&cell.raw)
+        && name != "Graphics"
+        && is_graphics_producing_head(name)
+        && !has_image_size(args)
+      {
+        return None;
+      }
+      let item = cell.value();
       let item = tooltip_content(item).unwrap_or(item);
       // A pressable picture (`Button[Graphics[…], …]`, possibly behind a
       // `Dynamic`) is as wide as the button draws it.
@@ -53845,11 +53958,7 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // where one left at its default widens the row to the full 600.
       let explicit_size = matches!(
         &structure,
-        Expr::FunctionCall { args, .. } if args.iter().any(|a| matches!(
-          a,
-          Expr::Rule { pattern, .. }
-            if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize")
-        ))
+        Expr::FunctionCall { args, .. } if has_image_size(args)
       );
       if !explicit_size
         && !matches!(&structure, Expr::FunctionCall { name, .. } if name == "Graphics")
@@ -53860,23 +53969,19 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let (w, _) = parse_svg_wh(&crate::evaluator::expr_to_svg(&evaluated));
       (w > 0.0).then_some(w)
     };
-    let row_width = |item: &Expr| -> f64 {
-      let cells: &[Expr] = match item {
-        Expr::List(cells) => cells,
-        other => std::slice::from_ref(other),
-      };
+    let row_width = |cells: &Vec<HeldCell>| -> f64 {
       cells
         .iter()
-        .filter(|c| !is_span_placeholder(c))
+        .filter(|c| !is_span_placeholder(&c.raw))
         .map(|c| natural_width(c).unwrap_or(600.0))
         .sum()
     };
-    let widest = outer_items.iter().map(row_width).fold(0.0_f64, f64::max);
+    let widest = held_rows.iter().map(row_width).fold(0.0_f64, f64::max);
     opts.target_width = Some(widest.clamp(1.0, 600.0));
   }
   let render_rows = |opts: &LayoutOptions| -> Vec<Vec<String>> {
     let (mut per_cell_w, per_cell_h) =
-      layout_cell_size(opts, max_cols, outer_items.len(), max_cols);
+      layout_cell_size(opts, max_cols, held_rows.len(), max_cols);
     // Each picture is drawn at its share of the width, the gaps around it
     // taken out.
     if let (Some(total), None) = (opts.target_width, per_cell_h) {
@@ -53889,19 +53994,9 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       per_cell_w = (w.round() as i128).max(1);
     }
-    outer_items
+    held_rows
       .iter()
-      .map(|item| match item {
-        Expr::List(row_items) => {
-          render_items_at_size(row_items, per_cell_w, per_cell_h, false)
-        }
-        other => render_items_at_size(
-          std::slice::from_ref(other),
-          per_cell_w,
-          per_cell_h,
-          false,
-        ),
-      })
+      .map(|cells| render_items_at_size(cells, per_cell_w, per_cell_h, false))
       .collect()
   };
   let mut rows = render_rows(&opts);
@@ -53918,7 +54013,7 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // height) is drawn again at the size it is shown at, so its labels and
   // tick marks keep their point sizes instead of being scaled with it.
   if !opts.aspect_full
-    && let Some(resized) = redraw_at_layout_size(outer_items, &rows, &opts)
+    && let Some(resized) = redraw_at_layout_size(&held_rows, &rows, &opts)
   {
     rows = resized;
   }
@@ -53945,21 +54040,14 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// shows them at, or `None` when no cell is shown smaller than drawn (or the
 /// rendered cells cannot be matched up with the items).
 fn redraw_at_layout_size(
-  outer_items: &[Expr],
+  held_rows: &[Vec<HeldCell>],
   rows: &[Vec<String>],
   opts: &LayoutOptions,
 ) -> Option<Vec<Vec<String>>> {
   let layout = compute_grid_layout(rows, opts)?;
-  let row_items = |item: &Expr| -> Vec<Expr> {
-    match item {
-      Expr::List(cells) => cells.to_vec(),
-      other => vec![other.clone()],
-    }
-  };
   let mut widths: Vec<Vec<i128>> = Vec::with_capacity(rows.len());
   let mut changed = false;
-  for ((item, svgs), row) in outer_items.iter().zip(rows).zip(&layout.rows) {
-    let items = row_items(item);
+  for ((items, svgs), row) in held_rows.iter().zip(rows).zip(&layout.rows) {
     if items.len() != svgs.len() || svgs.len() != row.cells.len() {
       return None;
     }
@@ -53967,7 +54055,7 @@ fn redraw_at_layout_size(
     for ((cell, svg), laid) in items.iter().zip(svgs).zip(&row.cells) {
       let shown = (laid.w.round() as i128).max(1);
       let (drawn, _) = parse_svg_wh(svg);
-      if CellPlaceholder::of_cell(cell).is_none()
+      if CellPlaceholder::of_cell(&cell.raw).is_none()
         && drawn > 0.0
         && laid.w < 0.98 * drawn
       {
@@ -53977,13 +54065,13 @@ fn redraw_at_layout_size(
     }
     widths.push(row_widths);
   }
-  if !changed || outer_items.len() != rows.len() {
+  if !changed || held_rows.len() != rows.len() {
     return None;
   }
-  let resized: Vec<Vec<String>> = outer_items
+  let resized: Vec<Vec<String>> = held_rows
     .iter()
     .zip(&widths)
-    .map(|(item, w)| render_items_at_widths(&row_items(item), w, None, false))
+    .map(|(items, w)| render_items_at_widths(items, w, None, false))
     .collect();
   // Keep the first drawing if a cell drops out of the second.
   resized
