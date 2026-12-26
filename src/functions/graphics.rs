@@ -57036,6 +57036,26 @@ fn hyperlink_parts(expr: &Expr) -> Option<(&Expr, Option<&str>)> {
   }
 }
 
+/// A `Row` item that is a `Hyperlink[label, uri]`, possibly under `Style`
+/// or `Text` wrappers, with the hyperlink replaced by its label, together
+/// with the link target. `None` for an item holding no hyperlink.
+fn row_item_without_hyperlink(item: &Expr) -> Option<(Expr, Option<String>)> {
+  if let Some((label, href)) = hyperlink_parts(item) {
+    return Some((label.clone(), href.map(str::to_string)));
+  }
+  match item {
+    Expr::FunctionCall { name, args }
+      if (name == "Text" || is_style_wrapper(name)) && !args.is_empty() =>
+    {
+      let (label, href) = row_item_without_hyperlink(&args[0])?;
+      let mut new_args = args.to_vec();
+      new_args[0] = label;
+      Some((call(name, new_args), href))
+    }
+    _ => None,
+  }
+}
+
 pub fn column_to_svg(args: &[Expr]) -> Option<String> {
   with_column_text_alignment(args, || column_to_svg_with_text_items(args, None))
 }
@@ -59704,6 +59724,8 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
       background: Option<Color>,
       /// `Style[…, Opacity[a]]`: the text's opacity.
       opacity: f64,
+      /// The link target of a `Hyperlink[label, uri]` item.
+      href: Option<String>,
     },
   }
 
@@ -59715,6 +59737,13 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
     let (item, hidden) = match peel_invisible(item) {
       Some(inner) => (inner, true),
       None => (item, false),
+    };
+    // A `Hyperlink[label, uri]` item (also under `Style`/`Text`) sets its
+    // label, in the link color unless a `Style` colors it, linked to `uri`.
+    let unlinked = row_item_without_hyperlink(item);
+    let (item, href) = match &unlinked {
+      Some((label, href)) => (label, href.clone()),
+      None => (item, None),
     };
     // `Style[…, Opacity[a]]` fades the text, the way the directive fades
     // a graphics primitive.
@@ -59863,8 +59892,16 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
       fill: if hidden {
         "none".to_string()
       } else {
-        color
-          .map_or_else(|| theme().text_primary.to_string(), Color::to_svg_rgb)
+        color.map_or_else(
+          || {
+            if href.is_some() {
+              HYPERLINK_COLOR.to_string()
+            } else {
+              theme().text_primary.to_string()
+            }
+          },
+          Color::to_svg_rgb,
+        )
       },
       size: st.font_size,
       weight: st.font_weight,
@@ -59873,6 +59910,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
       decoration: st.text_decoration,
       background: st.text_background.filter(|_| !hidden),
       opacity,
+      href,
     }
   };
 
@@ -59938,6 +59976,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
                 decoration: TextDecoration::default(),
                 background: None,
                 opacity: 1.0,
+                href: None,
               }
             } else {
               let mut cell = make_text_cell(&resolved);
@@ -60099,9 +60138,16 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
         decoration,
         background,
         opacity,
+        href,
       } => {
         let cx = x + width / 2.0;
         let cy = cell_top(*height) + height / 2.0;
+        if let Some(href) = href {
+          svg.push_str(&format!(
+            "<a href=\"{}\" target=\"_blank\" rel=\"noopener\">\n",
+            svg_escape(href)
+          ));
+        }
         let mut deco_attr = decoration.svg_attrs();
         if *opacity < 1.0 {
           deco_attr.push_str(&format!(" opacity=\"{opacity}\""));
@@ -60189,6 +60235,9 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
           svg.push_str(&format!(
             "<text x=\"{tx:.1}\" y=\"{cy:.1}\" font-family=\"{ff}\" font-size=\"{size}\" fill=\"{fill}\"{weight_attr}{slant_attr}{deco_attr} text-anchor=\"{anchor}\" dominant-baseline=\"central\"{space_attr}>{markup}</text>\n"
           ));
+        }
+        if href.is_some() {
+          svg.push_str("</a>\n");
         }
         x += width;
       }

@@ -7862,6 +7862,37 @@ pub fn squared_euclidean_distance_ast(
 /// Core DFT computation shared by Fourier and InverseFourier.
 /// `sign` is +1 for Fourier, -1 for InverseFourier (before applying `b`).
 /// FourierParameters {a, b}: F_s = n^((a-1)/2) * sum_{r=0}^{n-1} u_r * exp(2*pi*i*b*(r*s)/n)
+/// The sine and cosine of the angle `2π k / n` (`k < n`), taken from the
+/// angle folded into the first octant by the symmetries of the circle, so
+/// each comes out as accurately as the functions are near 0.
+fn sin_cos_of_turn_fraction(k: usize, n: usize) -> (f64, f64) {
+  // The angle is `2π a / d`; every fold below keeps `a` an integer.
+  let d = 8 * n as u128;
+  let mut a = 8 * k as u128;
+  // Lower half → upper half: sin changes sign.
+  let neg_sin = 2 * a > d;
+  if neg_sin {
+    a = d - a;
+  }
+  // Second quadrant → first: cos changes sign.
+  let neg_cos = 4 * a > d;
+  if neg_cos {
+    a = d / 2 - a;
+  }
+  // Second octant → first: sin and cos trade places.
+  let swap = 8 * a > d;
+  if swap {
+    a = d / 4 - a;
+  }
+  let (sin_f, cos_f) =
+    (2.0 * std::f64::consts::PI * a as f64 / d as f64).sin_cos();
+  let (sin_q, cos_q) = if swap { (cos_f, sin_f) } else { (sin_f, cos_f) };
+  (
+    if neg_sin { -sin_q } else { sin_q },
+    if neg_cos { -cos_q } else { cos_q },
+  )
+}
+
 pub(crate) fn dft_core(
   data: &[(f64, f64)],
   param_a: f64,
@@ -7895,13 +7926,29 @@ pub(crate) fn dft_core(
 
   let two_pi_over_n = 2.0 * std::f64::consts::PI / nf;
   let mut result = Vec::with_capacity(n);
+  // With an integer exponent sign the twiddle factors are periodic in
+  // `r s` with period `n`: reducing the product first keeps the angle
+  // within one turn, so it loses no precision to a large multiple of 2π.
+  let integer_sign = exp_sign.fract() == 0.0;
 
   for s in 0..n {
     let mut sum_re = 0.0;
     let mut sum_im = 0.0;
     for r in 0..n {
-      let angle = two_pi_over_n * exp_sign * (r as f64) * (s as f64);
-      let (sin_a, cos_a) = angle.sin_cos();
+      let (sin_a, cos_a) = if integer_sign {
+        let (sin_t, cos_t) = sin_cos_of_turn_fraction((r * s) % n, n);
+        // An integer sign `b` turns the angle `b` times: `b = ±1` (the
+        // usual case) just mirrors it.
+        if exp_sign == 1.0 {
+          (sin_t, cos_t)
+        } else if exp_sign == -1.0 {
+          (-sin_t, cos_t)
+        } else {
+          (two_pi_over_n * exp_sign * (((r * s) % n) as f64)).sin_cos()
+        }
+      } else {
+        (two_pi_over_n * exp_sign * (r as f64) * (s as f64)).sin_cos()
+      };
       let (ur, ui) = data[r];
       // (ur + ui*i) * (cos_a + sin_a*i) = (ur*cos_a - ui*sin_a) + (ur*sin_a + ui*cos_a)*i
       sum_re += ur * cos_a - ui * sin_a;

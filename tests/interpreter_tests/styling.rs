@@ -1093,7 +1093,9 @@ mod hyperlink {
     .unwrap();
     assert!(svg.contains(">LinkLabel<"));
     assert!(!svg.contains("Hyperlink["));
-    assert!(!svg.contains("example.com"));
+    // The uri is the link target, never drawn as text.
+    assert!(svg.contains("<a href=\"http://example.com/x\""));
+    assert!(!svg.contains(">http://example.com"));
   }
 
   #[test]
