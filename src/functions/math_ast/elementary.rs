@@ -4792,6 +4792,10 @@ pub fn kronecker_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             return Ok(Expr::Integer(i128::from(m == 0.0)));
           }
         }
+        // An even function: of `n - 2` and `2 - n` it takes the latter.
+        if let Some(negated) = turned_around(x) {
+          return Ok(call1("KroneckerDelta", negated));
+        }
         Ok(unevaluated("KroneckerDelta", args))
       }
     };

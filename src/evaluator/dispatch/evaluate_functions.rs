@@ -11861,6 +11861,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
   }
   if name == "FunctionContinuous" && (args.len() == 2 || args.len() == 3) {
+    if matches!(&args[0], Expr::Identifier(s) if s == "Indeterminate") {
+      return Ok(unevaluated(name, args));
+    }
     // Helper: check if an expression is continuous over all reals w.r.t. given variables
     fn is_continuous_on_reals(expr: &Expr, vars: &[String]) -> Option<bool> {
       match expr {
@@ -11869,6 +11872,10 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         | Expr::BigInteger(_)
         | Expr::BigFloat(_, _)
         | Expr::Constant(_) => Some(true),
+        // An infinite value is nowhere continuous.
+        Expr::Identifier(s) if s == "Infinity" || s == "ComplexInfinity" => {
+          Some(false)
+        }
         // Continuous either way: as the identity when `s` is one of the
         // variables, and as a constant when it is not.
         Expr::Identifier(_) => Some(true),

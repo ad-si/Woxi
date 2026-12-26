@@ -1487,7 +1487,42 @@ pub fn lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(value) =
       crate::functions::infinite_sums::rational_alternating_zeta(*order, a)
   {
-    return Ok(value);
+    return if matches!(a, Expr::Integer(_)) {
+      crate::evaluator::evaluate_function_call_ast("Expand", &[value])
+    } else {
+      Ok(value)
+    };
+  }
+
+  // From an integer `a` on, the series is that of the polylogarithm without
+  // its first terms.
+  if let (Expr::Integer(order), Expr::Integer(start @ 2..=200)) = (s, a)
+    && *order != 0
+    && !contains_float(z)
+    && !matches!(z, Expr::Integer(1 | -1))
+  {
+    use crate::functions::primitive_rules::form;
+    let mut terms = vec![form("PolyLog[s$, z$]/z$", &[("s$", s), ("z$", z)])];
+    for k in 0..start - 1 {
+      terms.push(form(
+        "-z$^k$/(k$ + 1)^s$",
+        &[("s$", s), ("z$", z), ("k$", &Expr::Integer(k))],
+      ));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      pow2(z.clone(), Expr::Integer(1 - start)),
+      plus(terms),
+    ));
+  }
+  if matches!(s, Expr::Integer(1))
+    && matches!(z, Expr::Identifier(_))
+    && matches!(a, Expr::FunctionCall { name, args } if name == "Rational"
+      && matches!(args[..], [Expr::Integer(1), Expr::Integer(2)]))
+  {
+    return Ok(crate::functions::primitive_rules::form(
+      "2 ArcTanh[Sqrt[z$]]/Sqrt[z$]",
+      &[("z$", z)],
+    ));
   }
 
   // At a root of unity 1 or -1 and an integer order above 1, the Hurwitz zeta

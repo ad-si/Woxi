@@ -3705,6 +3705,27 @@ pub fn dispatch_list_operations(
           items.iter().skip(offset).step_by(n).cloned().collect();
         return Some(Ok(Expr::List(result.into())));
       }
+      // One factor for each of the leading levels.
+      if let [array @ Expr::List(_), Expr::List(factors)] = args
+        && factors
+          .iter()
+          .all(|f| matches!(f, Expr::Integer(n) if *n > 0))
+        && let Ok(Expr::List(ref dims)) =
+          crate::evaluator::evaluate_function_call_ast(
+            "Dimensions",
+            std::slice::from_ref(array),
+          )
+        && dims.len() == factors.len()
+      {
+        let steps = factors.iter().map(|f| {
+          call("Span", vec![Expr::Integer(1), id_expr("All"), f.clone()])
+        });
+        let mut part = vec![array.clone()];
+        part.extend(steps);
+        return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+          "Part", part,
+        )));
+      }
     }
     "BlockMap" if args.len() == 3 || args.len() == 4 => {
       return Some(block_map_ast(args));
@@ -11097,6 +11118,20 @@ fn compose_transformation_functions(parts: &[Expr]) -> Option<Expr> {
     })
     .collect::<Option<_>>()?;
   if matrices.len() < 2 {
+    return None;
+  }
+  let size = |m: &Expr| match m {
+    Expr::List(rows) => rows.len(),
+    _ => 0,
+  };
+  if let Some(k) =
+    (1..matrices.len()).find(|&k| size(&matrices[k - 1]) != size(&matrices[k]))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "TransformationFunction::comp: {} and {} in Composition have \
+       incompatible dimensions.",
+      &[&parts[k - 1], &parts[k]],
+    ));
     return None;
   }
   let product =

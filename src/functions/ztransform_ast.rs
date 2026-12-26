@@ -105,10 +105,10 @@ fn general_z_transform(f: &Expr, n: &str, z: &str) -> Option<Expr> {
   if let Expr::FunctionCall { name, args } = &rest
     && matches!(name.as_str(), "DiscreteDelta" | "KroneckerDelta")
     && let [argument] = &args[..]
-    && let Some((slope, offset)) = linear(argument, n)
-    && one(&slope)
-    && let Expr::Integer(offset) = offset
+    && let Some((Expr::Integer(slope @ (1 | -1)), Expr::Integer(offset))) =
+      linear(argument, n)
   {
+    let offset = slope * offset;
     // The only term is at `n = -offset`.
     return scaled(if offset > 0 {
       Expr::Integer(0)

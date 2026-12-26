@@ -423,6 +423,21 @@ fn extract_pi_phase(arg: &Expr) -> Option<(i64, bool, (i64, i64), Vec<Expr>)> {
   Some((k.rem_euclid(4), flip, (rpn, rpd), rest))
 }
 
+/// `-x` for a sum `x` whose leading term is negative, or a negated product:
+/// what an even function is taken of instead.
+pub(crate) fn turned_around(x: &Expr) -> Option<Expr> {
+  if let Some(negated) = try_extract_negated(x) {
+    return Some(negated);
+  }
+  let (_, flip, _, _) = extract_pi_phase(x)?;
+  flip
+    .then(|| {
+      crate::evaluator::evaluate_function_call_ast("Expand", &[neg(x.clone())])
+        .ok()
+    })
+    .flatten()
+}
+
 /// Apply Wolfram's trig-argument canonicalization: quarter-turn phase
 /// shifts (`Sin[x + Pi/2] -> Cos[x]`, `Sin[a + Pi/3] -> Cos[a - Pi/6]`,
 /// `Tan[x + Pi/2] -> -Cot[x]`) and leading-sign normalization
@@ -1606,7 +1621,49 @@ fn argument_reduction(
   arg: &Expr,
 ) -> Option<Result<Expr, InterpreterError>> {
   imaginary_arg_reduction(func, arg)
+    .or_else(|| of_degrees(func, arg))
     .or_else(|| of_reciprocal_inverse(func, arg).map(Ok))
+}
+
+/// `f[r Degree]` for a rational `r`: what `f` is of the angle in radians,
+/// with the angles that are left written in degrees again (`Cos[182 Degree]`
+/// is `-Cos[2*Degree]`). `None` when the angle is reduced already.
+fn of_degrees(
+  func: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  if !matches!(func, "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc") {
+    return None;
+  }
+  let is_degree = |e: &Expr| matches!(e, Expr::Constant(s) | Expr::Identifier(s) if s == "Degree");
+  let factors = crate::functions::collect_multiplicative_factors(arg);
+  if !factors.iter().any(is_degree) {
+    return None;
+  }
+  let (k, n) = try_symbolic_pi_fraction(arg)?;
+  let angle = make_rational_times_pi(k as i128, n as i128);
+  let value = match crate::evaluator::evaluate_function_call_ast(func, &[angle])
+  {
+    Ok(value) => value,
+    Err(e) => return Some(Err(e)),
+  };
+  fn in_degrees(e: &Expr) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && matches!(name.as_str(), "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc")
+      && let [angle] = &args[..]
+      && let Some((k, n)) = pi_fraction_wide(angle)
+    {
+      let degrees = times2(make_rational(180 * k, n), const_expr("Degree"));
+      return call1(
+        name,
+        crate::evaluator::evaluate_expr_to_expr(&degrees).unwrap_or(degrees),
+      );
+    }
+    crate::syntax::map_children(e, &in_degrees)
+  }
+  let value = in_degrees(&value);
+  let given = call1(func, arg.clone());
+  (!crate::evaluator::expr_equal(&value, &given)).then_some(Ok(value))
 }
 
 /// A (hyperbolic) trig function of `ArcCot`, `ArcSec`, `ArcCsc` (and the

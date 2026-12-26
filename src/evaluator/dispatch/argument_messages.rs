@@ -481,6 +481,27 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[&shown],
       ))
     }
+    ("SeriesData", [_, _, Expr::List(_), low, high, ..])
+      if args.len() <= 6
+        && let Some(bad) = [low, high]
+          .into_iter()
+          .find(|e| !matches!(e, Expr::Integer(_))) =>
+    {
+      Some(format_message_slots(
+        "SeriesData::sdatn: Order specification {} in {} is not a \
+         machine-sized integer.",
+        &[bad, &call()],
+      ))
+    }
+    ("SeriesData", [_, _, Expr::List(_), _, _, denominator])
+      if !matches!(denominator, Expr::Integer(1..)) =>
+    {
+      Some(format_message_slots(
+        "SeriesData::sdatd: Power denominator specification {} in {} is not \
+         a positive machine-sized integer.",
+        &[denominator, &call()],
+      ))
+    }
     ("SeriesData", [_, _, coefficients, ..])
       if args.len() <= 6 && !matches!(coefficients, Expr::List(_)) =>
     {
@@ -668,6 +689,109 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
            positive integer{or_infinity}."
         ),
         &[&spec[2]],
+      ))
+    }
+    ("Curl", [Expr::List(field), Expr::List(vars), Expr::String(_)])
+      if vars.len() == 2
+        && field.len() != 2
+        && !field.iter().any(|f| matches!(f, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "Curl::ndimv: There is no 2-dimensional curl for the \
+           {}-dimensional vector {{}}.",
+          field.len()
+        ),
+        &[&args[0]],
+      ))
+    }
+    ("Downsample" | "Upsample", [array @ Expr::List(_), factor, ..]) if !matches!(factor, Expr::Integer(n) if *n > 0) =>
+    {
+      let depth = match crate::evaluator::evaluate_function_call_ast(
+        "Dimensions",
+        std::slice::from_ref(array),
+      ) {
+        Ok(Expr::List(ref dims)) => dims.len(),
+        _ => 1,
+      };
+      if name == "Downsample"
+        && matches!(factor, Expr::List(factors) if factors.len() == depth
+          && factors.iter().all(|f| matches!(f, Expr::Integer(n) if *n > 0)))
+      {
+        return None;
+      }
+      Some(format_message_slots(
+        &format!(
+          "{name}::factor: {{}} is not a positive machine integer or a \
+           vector of such numbers of length {depth}."
+        ),
+        &[factor],
+      ))
+    }
+    ("DifferenceQuotient", [_, Expr::List(spec)])
+      if spec.first().is_some_and(|v| {
+        crate::functions::calculus_ast::is_invalid_variable(v)
+      }) =>
+    {
+      Some(format_message_slots(
+        "General::ivar: {} is not a valid variable.",
+        &[&spec[0]],
+      ))
+    }
+    ("CardinalBSplineBasis", [degree, _])
+      if matches!(degree, Expr::Real(_) | Expr::String(_) | Expr::List(_))
+        || matches!(degree, Expr::FunctionCall { name, .. }
+          if name == "Rational" || name == "Complex") =>
+    {
+      Some(format_message_slots(
+        "CardinalBSplineBasis::intnm: Non-negative machine-sized integer \
+         expected at position 1 in {}.",
+        &[&call()],
+      ))
+    }
+    ("PrimitiveRoot", [modulus, _])
+      if matches!(modulus, Expr::Integer(..=1) | Expr::Real(_))
+        || matches!(modulus, Expr::FunctionCall { name, .. }
+          if name == "Rational" || name == "Complex") =>
+    {
+      Some(format_message_slots(
+        "PrimitiveRoot::intg: Integer greater than 1 expected at position 1 \
+         in {}.",
+        &[&call()],
+      ))
+    }
+    ("RomanNumeral", [number])
+      if matches!(number, Expr::Real(_) | Expr::BigFloat(..))
+        || matches!(number, Expr::FunctionCall { name, .. }
+          if name == "Rational") =>
+    {
+      Some(format_message_slots(
+        "RomanNumeral::int: The numeric expression {} is not an integer.",
+        &[&call()],
+      ))
+    }
+    ("CategoricalDistribution", [Expr::List(classes), Expr::List(weights)])
+      if classes.len() != weights.len()
+        && !weights
+          .iter()
+          .any(|w| crate::functions::expr_form::rule_parts(w).is_some())
+        && !classes.iter().any(|c| matches!(c, Expr::List(_))) =>
+    {
+      Some(format!(
+        "CategoricalDistribution::mlwrgcatweightconf: Probabilities should \
+         be a numeric vector of length {} in order to conform with the \
+         domain specified.",
+        classes.len()
+      ))
+    }
+    (
+      "Root",
+      [f @ Expr::Function { .. }, index @ Expr::Function { .. }, ..],
+    ) => {
+      let _ = f;
+      Some(format_message_slots(
+        "Root::rnum: {} is not a valid root number.",
+        &[index],
       ))
     }
     ("VectorAngle", [u, v]) => {

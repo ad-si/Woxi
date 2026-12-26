@@ -1423,6 +1423,15 @@ fn zero_step_iteration(
     return Ok(None);
   };
   let step = crate::evaluator::evaluate_expr_to_expr(step)?;
+  // An infinite step leaves the first value alone.
+  if crate::functions::math_ast::try_eval_to_f64_with_infinity(&step)
+    .is_some_and(f64::is_infinite)
+  {
+    return crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_index_variable(body, var, min),
+    )
+    .map(Some);
+  }
   let is_zero =
     matches!(&step, Expr::Integer(0)) || matches!(&step, Expr::Real(0.0));
   if !is_zero {
@@ -3052,6 +3061,59 @@ fn has_sum_over(expr: &Expr, vars: &[String]) -> bool {
   }
 }
 
+/// `Sum[f[n] KroneckerDelta[a n + b], {n, from, Infinity}]`, which is `f` at
+/// the one index where the argument vanishes.
+fn sifted_sum(
+  body: &Expr,
+  var: &str,
+  from: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr as evaluate;
+  use crate::functions::integrate_kernels::linear;
+  if !crate::functions::dsolve_tools::mentions_head(body, "KroneckerDelta")
+    && !crate::functions::dsolve_tools::mentions_head(body, "DiscreteDelta")
+  {
+    return Ok(None);
+  }
+  let from = match from {
+    Expr::Integer(n) => Some(*n),
+    e if crate::functions::calculus_ast::is_negative_infinity(e) => None,
+    _ => return Ok(None),
+  };
+  let body = evaluate(body)?;
+  let mut factors = collect_multiplicative_factors(&body);
+  let argument = |f: &Expr| match f {
+    Expr::FunctionCall { name, args } => match (name.as_str(), &args[..]) {
+      ("KroneckerDelta" | "DiscreteDelta", [x]) => Some(x.clone()),
+      ("KroneckerDelta", [x, y]) => Some(minus2(x.clone(), y.clone())),
+      _ => None,
+    },
+    _ => None,
+  };
+  let Some((at, slope, offset)) =
+    factors.iter().enumerate().find_map(|(i, f)| {
+      let (slope, offset) = linear(&argument(f)?, var)?;
+      Some((i, slope, offset))
+    })
+  else {
+    return Ok(None);
+  };
+  factors.remove(at);
+  let index = evaluate(&div2(neg(offset), slope))?;
+  match &index {
+    Expr::Integer(n) if from.is_none_or(|from| *n >= from) => {
+      let rest =
+        crate::syntax::substitute_index_variable(&times(factors), var, &index);
+      evaluate(&rest).map(Some)
+    }
+    Expr::Integer(_) => Ok(Some(Expr::Integer(0))),
+    Expr::FunctionCall { name, .. } if name == "Rational" => {
+      Ok(Some(Expr::Integer(0)))
+    }
+    _ => Ok(None),
+  }
+}
+
 fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     // Sum requires at least 2 arguments
@@ -3083,6 +3145,14 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if let Some(result) = zero_step_iteration("Sum", args)? {
+    return Ok(result);
+  }
+
+  if let [body, Expr::List(spec)] = args
+    && let [Expr::Identifier(var), from, to] = &spec[..]
+    && matches!(to, Expr::Identifier(s) if s == "Infinity")
+    && let Some(result) = sifted_sum(body, var, from)?
+  {
     return Ok(result);
   }
 

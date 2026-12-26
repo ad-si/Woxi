@@ -1039,6 +1039,78 @@ fn try_pfq_regularized_with_b_poles(
 
 /// HypergeometricPFQRegularized[{a1,...,ap}, {b1,...,bq}, z]
 /// = HypergeometricPFQ[{a1,...,ap}, {b1,...,bq}, z] / (Gamma[b1] * ... * Gamma[bq])
+/// The regularized series with lower parameters among 0, -1, …: its first
+/// `n = 1 - Min[b]` terms vanish, and what is left is
+/// `z^n (a)_n` times the regularized series of `{a + n, 1}` over
+/// `{b + n, n + 1}`.
+fn regularized_past_poles(
+  upper: &Expr,
+  lower: &[Expr],
+  z: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::List(upper) = upper else {
+    return Ok(None);
+  };
+  let Some(n) = lower
+    .iter()
+    .filter_map(|b| match b {
+      Expr::Integer(b @ -200..=0) => Some(1 - b),
+      _ => None,
+    })
+    .max()
+  else {
+    return Ok(None);
+  };
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let shift = |e: &Expr| ev(&plus2(e.clone(), Expr::Integer(n)));
+  let mut factors = vec![pow2(z.clone(), Expr::Integer(n))];
+  for a in upper {
+    factors.extend((0..n).map(|k| plus2(a.clone(), Expr::Integer(k))));
+  }
+  let mut above = upper.iter().map(shift).collect::<Result<Vec<_>, _>>()?;
+  let mut below = lower.iter().map(shift).collect::<Result<Vec<_>, _>>()?;
+  below.push(Expr::Integer(n + 1));
+  // The 1 above cancels one below (the pole that gave `n`).
+  match below.iter().position(|b| matches!(b, Expr::Integer(1))) {
+    Some(k) => {
+      below.remove(k);
+    }
+    None => above.push(Expr::Integer(1)),
+  }
+  if above.is_empty()
+    && let [b] = &below[..]
+  {
+    let head = if n == 1 {
+      "Hypergeometric0F1"
+    } else {
+      "Hypergeometric0F1Regularized"
+    };
+    factors.push(call(head, vec![b.clone(), z.clone()]));
+    return ev(&times(factors)).map(Some);
+  }
+  let named = |head: &str| {
+    call(
+      head,
+      vec![
+        Expr::List(above.clone().into()),
+        Expr::List(below.clone().into()),
+        z.clone(),
+      ],
+    )
+  };
+  if below.iter().all(|b| matches!(b, Expr::Integer(_))) {
+    factors.push(named("HypergeometricPFQ"));
+    factors.extend(
+      below
+        .iter()
+        .map(|b| pow2(call1("Gamma", b.clone()), Expr::Integer(-1))),
+    );
+  } else {
+    factors.push(named("HypergeometricPFQRegularized"));
+  }
+  ev(&times(factors)).map(Some)
+}
+
 pub fn hypergeometric_pfq_regularized_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -1054,6 +1126,10 @@ pub fn hypergeometric_pfq_regularized_ast(
       return Ok(unevaluated("HypergeometricPFQRegularized", args));
     }
   };
+
+  if let Some(value) = regularized_past_poles(&args[0], &b_list, &args[2])? {
+    return Ok(value);
+  }
 
   // If b_list is empty, this is the same as HypergeometricPFQ
   if b_list.is_empty() {
@@ -3180,6 +3256,15 @@ pub fn hypergeometric_1f1_regularized_ast(
     || matches!(args[1], Expr::Real(_))
     || matches!(args[2], Expr::Real(_));
 
+  if let Expr::Integer(..=0) = &args[1]
+    && let Some(value) = regularized_past_poles(
+      &Expr::List(vec![args[0].clone()].into()),
+      &args[1..2],
+      &args[2],
+    )?
+  {
+    return Ok(value);
+  }
   if has_real && b_val.is_some_and(|b| b <= 0.0 && b.fract() == 0.0) {
     let result = hypergeometric_pfq_regularized_ast(&[
       Expr::List(vec![args[0].clone()].into()),

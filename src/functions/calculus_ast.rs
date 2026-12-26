@@ -2168,7 +2168,28 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         &var_name,
         lo,
         hi,
-        || definite_integral(args, &var_name, lo, hi),
+        || {
+          let reported = || {
+            crate::generated_message_count_of(
+              "Integrate::idiv",
+              crate::quiet_depth(),
+            )
+          };
+          let before = reported();
+          let value = definite_integral(args, &var_name, lo, hi)?;
+          if matches!(&value, Expr::FunctionCall { name, args: left }
+            if name == "Integrate" && left.len() == args.len())
+            && !crate::functions::integrate_poles::options().principal_value
+            && reported() == before
+            && !has_piecewise_switch(&args[0], &var_name)
+            && crate::functions::integrate_singular::diverges_inside(
+              &args[0], &var_name, lo, hi,
+            )
+          {
+            crate::functions::integrate_singular::emit_idiv(&args[0], lo, hi);
+          }
+          Ok(value)
+        },
       )?
       .unwrap_or_else(|| unevaluated("Integrate", args)),
     );
@@ -2254,6 +2275,16 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     )
   {
     return Ok(result);
+  }
+
+  // So is the constant sum in front of a power: `∫ (a + b) x dx` is
+  // `(a*x^2)/2 + (b*x^2)/2`.
+  if let Some(terms) = distribute_monomial_coefficients(&args[0], &var_name) {
+    let integrals: Vec<Expr> = terms
+      .iter()
+      .map(|t| call("Integrate", vec![t.clone(), args[1].clone()]))
+      .collect();
+    return crate::evaluator::evaluate_expr_to_expr(&plus(integrals));
   }
 
   // A constant multiple of a sum is integrated term by term with the
@@ -2559,6 +2590,69 @@ fn distribute_constant_over_sum(expr: &Expr, var: &str) -> Option<Expr> {
       .into(),
   };
   crate::evaluator::evaluate_expr_to_expr(&distributed).ok()
+}
+
+/// The terms of `expr` with the constant sums multiplied out that stand in
+/// front of a natural power of `var` (or make up a constant term), if there
+/// are any such.
+fn distribute_monomial_coefficients(
+  expr: &Expr,
+  var: &str,
+) -> Option<Vec<Expr>> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  let is_monomial = |t: &Expr| {
+    collect_multiplicative_factors(t).iter().all(|f| {
+      is_constant_wrt(f, var)
+        || matches!(f, Expr::Identifier(v) if v == var)
+        || crate::functions::integrate_kernels::as_power(f).is_some_and(
+          |(base, exponent)| {
+            matches!(base, Expr::Identifier(v) if v == var)
+              && matches!(exponent, Expr::Integer(0..))
+          },
+        )
+    })
+  };
+  let is_sum =
+    |e: &Expr| collect_additive_terms(e).len() > 1 && is_constant_wrt(e, var);
+  let mut found = false;
+  let mut terms = Vec::new();
+  let given = collect_additive_terms(expr);
+  for term in &given {
+    let factors = collect_multiplicative_factors(term);
+    if !is_monomial(term) || !factors.iter().any(is_sum) {
+      terms.push(term.clone());
+      continue;
+    }
+    found = true;
+    let mut products = vec![vec![]];
+    for factor in &factors {
+      let choices = if is_sum(factor) {
+        collect_additive_terms(factor)
+      } else {
+        vec![factor.clone()]
+      };
+      products = products
+        .into_iter()
+        .flat_map(|p: Vec<Expr>| {
+          choices.iter().map(move |c| {
+            let mut p = p.clone();
+            p.push(c.clone());
+            p
+          })
+        })
+        .collect();
+      if products.len() > 1000 {
+        return None;
+      }
+    }
+    for product in products {
+      terms
+        .push(crate::evaluator::evaluate_expr_to_expr(&times(product)).ok()?);
+    }
+  }
+  (found || given.len() > 1 && is_constant_wrt(expr, var)).then_some(terms)
 }
 
 /// A sum of antiderivative terms that all carry the same exponential of the
@@ -20923,6 +21017,26 @@ fn limit_head_is_continuous_safe(name: &str) -> bool {
       | "Complex"
       | "List"
   ) || crate::evaluator::get_builtin_function_info(name).is_some()
+    && !is_unordered_head(name)
+}
+
+/// Heads that no limit can be drawn into: those without a meaning of their
+/// own (`OverDot[x]`), and those that hold their arguments together as
+/// something else than a number.
+fn is_unordered_head(name: &str) -> bool {
+  crate::evaluator::dispatch::evaluation_control::is_inert_head(name)
+    || matches!(
+      name,
+      "Tooltip"
+        | "And"
+        | "Or"
+        | "Not"
+        | "Dot"
+        | "Cross"
+        | "Interval"
+        | "Around"
+        | "Element"
+    )
 }
 
 /// True when `expr` applies an unknown (non-built-in) function to a
@@ -20958,6 +21072,14 @@ fn contains_unknown_function_of_var(expr: &Expr, var: &str) -> bool {
     Expr::List(items) => items
       .iter()
       .any(|i| contains_unknown_function_of_var(i, var)),
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => contains_var(pattern, var) || contains_var(replacement, var),
     _ => false,
   }
 }
@@ -21616,10 +21738,20 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let mut limits = Vec::with_capacity(items.len());
     for item in items {
+      // Rules have no limits, and neither has a list with some in it.
+      if matches!(item, Expr::Rule { .. } | Expr::RuleDelayed { .. }) {
+        return Ok(unevaluated("Limit", args));
+      }
       let mut item_args = args.to_vec();
       item_args[0] = item.clone();
       CONDITIONAL_LIMIT.with(|c| c.set(conditional));
-      limits.push(limit_ast(&item_args)?);
+      let limit = limit_ast(&item_args)?;
+      if matches!(item, Expr::List(_))
+        && matches!(&limit, Expr::FunctionCall { name, .. } if name == "Limit")
+      {
+        return Ok(unevaluated("Limit", args));
+      }
+      limits.push(limit);
     }
     return Ok(Expr::List(limits.into()));
   }
@@ -21660,6 +21792,51 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       )
       .unwrap_or_else(|| unevaluated("Limit", args)),
     );
+  }
+  // A condition on the domain of the variable holds along the way; one
+  // without the variable stays on the limit of the value.
+  if let Some(Expr::FunctionCall { name, args: parts }) = args.first()
+    && name == "ConditionalExpression"
+    && let [value, condition] = &parts[..]
+    && let Some(Expr::Rule {
+      pattern,
+      replacement: point,
+    }) = args.get(1)
+    && let Expr::Identifier(var) = pattern.as_ref()
+  {
+    let free = is_constant_wrt(condition, var);
+    let on_domain = matches!(condition, Expr::FunctionCall { name, args }
+      if name == "Element"
+        && matches!(args.first(), Some(Expr::Identifier(v)) if v == var));
+    let fails = !free
+      && !on_domain
+      && crate::functions::math_ast::try_eval_to_f64(point).is_some_and(|p| {
+        [-1.0, 1.0].iter().all(|side| {
+          let near = Expr::Real(p + side * 1e-6 * (1.0 + p.abs()));
+          matches!(
+            crate::evaluator::evaluate_expr_to_expr(
+              &crate::syntax::substitute_variable(condition, var, &near),
+            ),
+            Ok(Expr::Identifier(ref f)) if f == "False"
+          )
+        })
+      });
+    if fails {
+      return Ok(id_expr("Undefined"));
+    }
+    if free || on_domain {
+      let mut of_value = args.to_vec();
+      of_value[0] = value.clone();
+      let limit = limit_ast(&of_value)?;
+      if matches!(&limit, Expr::FunctionCall { name, .. } if name == "Limit") {
+        return Ok(unevaluated("Limit", args));
+      }
+      return Ok(if free {
+        call("ConditionalExpression", vec![limit, condition.clone()])
+      } else {
+        limit
+      });
+    }
   }
   // `0^t` is a constant on either side of 0, which the strategies, taking
   // values at the point and close to it, would not tell from a singularity.
@@ -33400,8 +33577,8 @@ pub fn leading_series_term(
 ///
 /// Computes Sum[f /. n -> k, g /. m -> (m - k), {k, -Infinity, Infinity}]
 /// by building a Sum expression and evaluating it.
-/// If `kernel` is `KroneckerDelta[n + d]` with the coefficient of `n` equal to
-/// 1, return the constant offset `d` (which may itself be symbolic but must be
+/// If `kernel` is `KroneckerDelta[n + d]` or `KroneckerDelta[-n - d]`,
+/// return the constant offset `d` (which may itself be symbolic but must be
 /// free of `n`). Returns None for any other kernel.
 fn kronecker_delta_offset(kernel: &Expr, n_var: &str) -> Option<Expr> {
   let Expr::FunctionCall { name, args } = kernel else {
@@ -33421,10 +33598,15 @@ fn kronecker_delta_offset(kernel: &Expr, n_var: &str) -> Option<Expr> {
   let a1 = at(1)?; // arg(1) = 1 + d, so the coefficient of n is a1 - d
   let slope =
     crate::evaluator::evaluate_expr_to_expr(&plus2(a1, neg(d.clone()))).ok()?;
-  if matches!(slope, Expr::Integer(1)) && is_constant_wrt(&d, n_var) {
-    Some(d)
-  } else {
-    None
+  if !is_constant_wrt(&d, n_var) {
+    return None;
+  }
+  match slope {
+    Expr::Integer(1) => Some(d),
+    Expr::Integer(-1) => {
+      crate::evaluator::evaluate_function_call_ast("Expand", &[neg(d)]).ok()
+    }
+    _ => None,
   }
 }
 
@@ -34418,6 +34600,12 @@ pub fn discrete_shift_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Identifier(name) => {
         specs.push((name.clone(), Expr::Integer(1)));
       }
+      // (A compound expression is no name that could occur in `f`.)
+      Expr::FunctionCall { name, args: parts }
+        if matches!(name.as_str(), "Plus" | "Times" | "Power")
+          && !parts
+            .iter()
+            .all(crate::functions::predicate_ast::is_numeric_q) => {}
       Expr::List(items)
         if items.len() == 2 && matches!(&items[0], Expr::Identifier(_)) =>
       {

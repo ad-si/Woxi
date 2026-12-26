@@ -1568,6 +1568,10 @@ static INERT_HEADS: std::sync::LazyLock<
   include_str!("inert_heads.txt").split_whitespace().collect()
 });
 
+pub(crate) fn is_inert_head(name: &str) -> bool {
+  INERT_HEADS.contains(name)
+}
+
 /// What `ValueQ` tells: whether a symbol has a value, or the head of a call
 /// has definitions, whether or not one of them fits the call. A built-in
 /// function counts as having some, an inert head (`List`, `Hold`) does not.

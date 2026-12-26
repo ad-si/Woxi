@@ -1143,6 +1143,14 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ("GeometricDistribution", [p]) => {
       return on(p.clone(), "GreaterEqual", int(0));
     }
+    ("LogGammaDistribution", [a, b, m]) => {
+      let value = crate::functions::primitive_rules::form(
+        "(1 - m$ + x$)^(-1 - 1/b$) Log[1 - m$ + x$]^(a$ - 1)
+          /(b$^a$ Gamma[a$, Log[1 - m$ + x$]/b$])",
+        &[("a$", a), ("b$", b), ("m$", m), ("x$", &x)],
+      );
+      return on(value, "GreaterEqual", m.clone());
+    }
     ("GumbelDistribution", [a, b]) => {
       let phase = div2(minus2(x.clone(), a.clone()), b.clone());
       return eval(&div2(pow2(id_expr("E"), phase), b.clone()));

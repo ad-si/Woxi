@@ -4436,14 +4436,17 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           .unwrap_or_else(|_| imin_src.clone());
         let imax_expr = crate::evaluator::evaluate_expr_to_expr(&imax_src)
           .unwrap_or_else(|_| imax_src.clone());
-        // ContinuedFractionK[1, {n, 1, Infinity}] = -1 + GoldenRatio, the
-        // fixed point of x = 1/(1 + x).
-        if matches!(&args[0], Expr::Integer(1))
-          && matches!(&imin_expr, Expr::Integer(1))
-          && matches!(&imax_expr, Expr::Identifier(s) if s == "Infinity")
+        if matches!(&imax_expr, Expr::Identifier(s) if s == "Infinity")
+          && let Some(value) = periodic_continued_fraction(
+            &Expr::Integer(1),
+            &args[0],
+            &args[1],
+            var,
+          )
         {
-          let result = plus(vec![Expr::Integer(-1), id_expr("GoldenRatio")]);
-          return Some(crate::evaluator::evaluate_expr_to_expr(&result));
+          return Some(value.map(|v| {
+            v.unwrap_or_else(|| unevaluated("ContinuedFractionK", args))
+          }));
         }
         if let (Expr::Integer(imin), Expr::Integer(imax)) =
           (&imin_expr, &imax_expr)
@@ -4484,6 +4487,14 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           .unwrap_or_else(|_| nmin_src.clone());
         let nmax_expr = crate::evaluator::evaluate_expr_to_expr(&nmax_src)
           .unwrap_or_else(|_| nmax_src.clone());
+        if matches!(&nmax_expr, Expr::Identifier(s) if s == "Infinity")
+          && let Some(value) =
+            periodic_continued_fraction(&args[0], &args[1], &args[2], var)
+        {
+          return Some(value.map(|v| {
+            v.unwrap_or_else(|| unevaluated("ContinuedFractionK", args))
+          }));
+        }
         if let (Expr::Integer(nmin), Expr::Integer(nmax)) =
           (&nmin_expr, &nmax_expr)
         {
@@ -5105,16 +5116,6 @@ crate::syntax::MessagePiece::Text("].".to_string()),
               });
             }
           }
-          return Some(Ok(Expr::List(result.into())));
-        }
-      }
-    }
-    "Downsample" if args.len() == 2 => {
-      // Downsample[list, n] — take every n-th element
-      if let (Expr::List(elems), Some(n)) = (&args[0], expr_to_i128(&args[1])) {
-        let n = n as usize;
-        if n > 0 {
-          let result: Vec<Expr> = elems.iter().step_by(n).cloned().collect();
           return Some(Ok(Expr::List(result.into())));
         }
       }
@@ -10344,4 +10345,54 @@ fn beyond_the_numbers(
     }
     _ => None,
   })
+}
+
+/// The value `x = f/(g + x)` of the endless continued fraction
+/// `f/(g + f/(g + …))`: `None` unless both are exact and free of the index,
+/// `Some(None)` when it does not converge, which is reported.
+fn periodic_continued_fraction(
+  f: &Expr,
+  g: &Expr,
+  spec: &Expr,
+  var: &str,
+) -> Option<Result<Option<Expr>, InterpreterError>> {
+  use crate::functions::calculus_ast::is_constant_wrt;
+  use crate::functions::primitive_rules::form;
+  if ![f, g]
+    .into_iter()
+    .all(|e| is_constant_wrt(e, var) && !crate::syntax::contains_inexact(e))
+  {
+    return None;
+  }
+  let value = |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e);
+  let numeric = |e: &Expr| crate::functions::predicate_ast::is_numeric_q(e);
+  let parts = [("f$", f), ("g$", g)];
+  if numeric(f) && numeric(g) {
+    let (p, q) = (value(f)?, value(g)?);
+    if q <= 0.0 || p.mul_add(4.0, q * q) < 0.0 {
+      for _ in 0..3 {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "ContinuedFractionK::div: The continued fraction {} does not \
+           converge.",
+          &[&call(
+            "ContinuedFractionK",
+            vec![f.clone(), g.clone(), spec.clone()],
+          )],
+        ));
+      }
+      return Some(Ok(None));
+    }
+    // The golden ratio goes by its name.
+    if p == 1.0 && q == 1.0 {
+      return Some(Ok(Some(form("GoldenRatio - 1", &[]))));
+    }
+    return Some(Ok(Some(form(
+      "Simplify[(Sqrt[g$^2 + 4 f$] - g$)/2]",
+      &parts,
+    ))));
+  }
+  Some(Ok(Some(form(
+    "Simplify[2 f$/(g$ + Sqrt[Expand[g$^2 + 4 f$]])]",
+    &parts,
+  ))))
 }

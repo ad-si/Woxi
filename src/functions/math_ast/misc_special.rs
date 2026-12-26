@@ -305,8 +305,44 @@ fn mittag_leffler_two_arg(
   if let Some(v) = mittag_leffler_inexact(&[alpha.clone(), z.clone()]) {
     return Ok(v);
   }
+  // Machine arguments out of reach of the series stay.
+  if matches!(z, Expr::Real(x) if *x < 0.0) {
+    return Ok(mittag_leffler_unevaluated(vec![alpha.clone(), z.clone()]));
+  }
 
-  Ok(mittag_leffler_unevaluated(vec![alpha.clone(), z.clone()]))
+  // Integer orders are averages of exponentials of the roots of `z`, or a
+  // hypergeometric series from 7 on; order 1/2 is an error function.
+  let template = match alpha {
+    Expr::Integer(3) => {
+      "E^(z$^(1/3))/3 + 2 Cos[Sqrt[3] z$^(1/3)/2]/(3 E^(z$^(1/3)/2))"
+    }
+    Expr::Integer(4) => "(Cos[z$^(1/4)] + Cosh[z$^(1/4)])/2",
+    Expr::Integer(5) => {
+      "(E^(z$^(1/5))
+        + 2 E^((-1 - Sqrt[5]) z$^(1/5)/4) Cos[Sqrt[5/8 - Sqrt[5]/8] z$^(1/5)]
+        + 2 E^((-1 + Sqrt[5]) z$^(1/5)/4) Cos[Sqrt[5/8 + Sqrt[5]/8] z$^(1/5)]
+       )/5"
+    }
+    Expr::Integer(6) => {
+      "(E^(-z$^(1/6)) + E^(z$^(1/6))
+        + 2 Cos[Sqrt[3] z$^(1/6)/2]/E^(z$^(1/6)/2)
+        + 2 E^(z$^(1/6)/2) Cos[Sqrt[3] z$^(1/6)/2])/6"
+    }
+    Expr::Integer(7..=1000) => {
+      "HypergeometricPFQ[{}, Range[n$ - 1]/n$, z$/n$^n$]"
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Rational"
+        && matches!(args[..], [Expr::Integer(1), Expr::Integer(2)]) =>
+    {
+      "E^(z$^2) Erfc[-z$]"
+    }
+    _ => return Ok(mittag_leffler_unevaluated(vec![alpha.clone(), z.clone()])),
+  };
+  Ok(crate::functions::primitive_rules::form(
+    template,
+    &[("z$", z), ("n$", alpha)],
+  ))
 }
 
 fn mittag_leffler_three_arg(
@@ -419,8 +455,10 @@ fn mittag_leffler_small_order(a: f64, z: f64) -> Option<Expr> {
   if t < 700.0 {
     return None;
   }
-  // log10 of $MaxNumber, as in Power's overflow check.
-  if t * std::f64::consts::LOG10_E > 1.3557185762996092e15 {
+  // Past the arbitrary-precision range, as in Power's overflow check.
+  if t * std::f64::consts::LOG10_E
+    > super::numerical::MAX_BIGFLOAT_DECIMAL_EXPONENT
+  {
     crate::emit_message("General::ovfl: Overflow occurred in computation.");
     return Some(call0("Overflow"));
   }

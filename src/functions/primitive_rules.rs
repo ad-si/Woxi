@@ -183,6 +183,57 @@ pub(crate) fn primitive_by_family(f: &Expr, var: &str) -> Option<Expr> {
   Some(eval(&times2(parts.constant, found)))
 }
 
+/// `x^m LogIntegral[a x]`.
+fn logarithmic_integral(m: &Expr, argument: &Expr, var: &str) -> Option<Expr> {
+  let (a, offset) = linear(argument, var)?;
+  if !is_zero(&offset) {
+    return None;
+  }
+  let x = id_expr(var);
+  let parts = [("m$", m), ("a$", &a), ("x$", &x)];
+  let template = match as_int(m) {
+    Some(-1) => "Log[a$ x$] LogIntegral[a$ x$] - a$ x$",
+    Some(_) => {
+      "x$^(m$ + 1) LogIntegral[a$ x$]/(m$ + 1) \
+       - ExpIntegralEi[(m$ + 2) Log[a$ x$]]/((m$ + 1) a$^(m$ + 1))"
+    }
+    None if matches!(a, Expr::Integer(1)) => {
+      "(x$^(m$ + 1) LogIntegral[x$] - ExpIntegralEi[(m$ + 2) Log[x$]])\
+       /(m$ + 1)"
+    }
+    None => return None,
+  };
+  Some(form(template, &parts))
+}
+
+/// `x^m ExpIntegralE[order, a x]`.
+fn exponential_integral(
+  m: &Expr,
+  order: &Expr,
+  argument: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  let (_, offset) = linear(argument, var)?;
+  let divisor = eval(&plus2(m.clone(), order.clone()));
+  if !is_zero(&offset) || is_zero(&divisor) {
+    return None;
+  }
+  let x = id_expr(var);
+  let parts = [
+    ("m$", m),
+    ("n$", order),
+    ("u$", argument),
+    ("d$", &divisor),
+    ("x$", &x),
+  ];
+  let template = if as_int(&divisor).is_some() {
+    "x$^(m$ + 1) ExpIntegralE[n$, u$]/d$ - x$^(m$ + 1) ExpIntegralE[-m$, u$]/d$"
+  } else {
+    "x$^(m$ + 1) (ExpIntegralE[n$, u$] - ExpIntegralE[-m$, u$])/d$"
+  };
+  Some(form(template, &parts))
+}
+
 /// `x^m base^exponent`.
 fn single(m: &Expr, base: &Expr, exponent: &Expr, var: &str) -> Option<Expr> {
   if is_e(base) {
@@ -218,6 +269,12 @@ fn single(m: &Expr, base: &Expr, exponent: &Expr, var: &str) -> Option<Expr> {
         }
         ("PolyLog", Some(order)) if k == 1 => {
           polylogarithm(m, order, argument, var)
+        }
+        ("LogIntegral", None) if k == 1 && !is_zero(m) => {
+          logarithmic_integral(m, argument, var)
+        }
+        ("ExpIntegralE", Some(order)) if k == 1 && !is_zero(m) => {
+          exponential_integral(m, order, argument, var)
         }
         ("Gamma", Some(order)) if k == 1 => {
           incomplete_gamma(m, order, argument, var)

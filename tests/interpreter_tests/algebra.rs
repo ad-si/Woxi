@@ -19683,7 +19683,7 @@ mod function_expand {
     );
     assert_eq!(
       interpret("FunctionExpand[Gamma[-2, z]]").unwrap(),
-      "(1/(E^z*z^2) - 1/(E^z*z) - ExpIntegralEi[-z] \
+      "-((-1/2*z + z^2/2)/(E^z*z^3)) + (-ExpIntegralEi[-z] \
        + (-Log[-z^(-1)] + Log[-z])/2 - Log[z])/2"
     );
     // Each step is the recurrence applied to the one above it.
@@ -19721,7 +19721,7 @@ mod function_expand {
     );
     assert_eq!(
       interpret("FunctionExpand[Gamma[-1/2, z]]").unwrap(),
-      "-2*(-(1/(E^z*Sqrt[z])) + Sqrt[Pi]*(1 - Erf[Sqrt[z]]))"
+      "2/(E^z*Sqrt[z]) - 2*Sqrt[Pi]*(1 - Erf[Sqrt[z]])"
     );
     // Every step satisfies the recurrence it was built from.
     for numerator in [-5, -3, -1, 3, 5, 7] {

@@ -6552,7 +6552,7 @@ mod transformation_function_apply {
     assert_eq!(
       interpret("TranslationTransform[{1, 2}][Line[{{0, 0}, {1, 1}}]]")
         .unwrap(),
-      "Line[{{1, 2}, {2, 3}}]"
+      "Line[{{{1, 2}, {2, 3}}}]"
     );
     assert_eq!(
       interpret("RotationTransform[t][Point[{1, 0}]]").unwrap(),

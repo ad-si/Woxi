@@ -16493,3 +16493,19 @@ Found by replacing one part of a test snippet by another value.
 - `ExpandAll` does not report unknown options.
 - `Integrate[Log[2 x + 1]^2, x]` and `Integrate[ArcTan[2 x + 1], x]` are
   grouped differently.
+- `Exp[1.*^10]` and other results past about `10^(6 10^8)` are `Infinity` or
+  `Overflow[]`; WL has arbitrary-precision numbers up to `$MaxNumber`.
+- `Integrate[1/(Exp[x] - 3), {x, 2, Infinity}]` stays unevaluated.
+- A negative string term does not sort by its string (`"e" - "c"` is
+  `-"c" + "e"` in WL).
+- `ContinuedFractionK[n, {n, 1, Infinity}]` and other infinite continued
+  fractions with polynomial terms, and symbolic lengths, stay unevaluated.
+- `MittagLefflerE` of negative orders, of order `3/2` and with three
+  arguments has no closed forms.
+- `Asymptotic[f, {x, x0, n}]` is not expanded for `x0 != 0`.
+- `Reduce[E^x <= c, x]` and `Reduce[Abs[x]^3 <= 2, x]` treat `x` as real.
+- `Series[Sign[x + 1], {x, 0, 2}]` differentiates `Sign`.
+- `GaussianMatrix[{3, 0.7}, {3, 3, 1}]` (derivatives of higher rank) stays
+  unevaluated.
+- `Sum[KroneckerDelta[n - m], {n, 0, Infinity}]` is `UnitStep[m]` in WL.
+- `Solve[x^2 == 2, Modulus -> 7]` needs its variables named.

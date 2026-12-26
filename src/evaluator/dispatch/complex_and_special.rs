@@ -2446,6 +2446,16 @@ pub fn dispatch_complex_and_special(
           }
           return Some(Ok(call("Around", new_args)));
         }
+        // A fraction of a symbolic value.
+        if s_num.is_none_or(|s| s >= 0.0)
+          && x_num.is_none_or(|x| x >= 0.0)
+          && !matches!(&sargs[0], Expr::List(_))
+        {
+          let share =
+            crate::helpers::times2(new_args[0].clone(), sargs[0].clone());
+          new_args[1] =
+            crate::evaluator::evaluate_expr_to_expr(&share).unwrap_or(share);
+        }
       }
       // A zero uncertainty collapses to the bare value (Around[5, 0] -> 5,
       // Around[5., 0.] -> 5.), matching wolframscript. The asymmetric
@@ -2493,7 +2503,8 @@ pub fn dispatch_complex_and_special(
           _ => {}
         }
       }
-      for a in &mut new_args {
+      // (Anything beyond the uncertainty is carried along as it is.)
+      for a in new_args.iter_mut().take(2) {
         if let Expr::List(items) = a {
           if items.len() == 2 {
             let mut promoted = items.to_vec();

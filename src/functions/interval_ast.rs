@@ -755,6 +755,9 @@ pub fn interval_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && pair.len() == 2
     {
       spans.push((pair[0].clone(), pair[1].clone()));
+    } else if crate::functions::math_ast::is_real_numeric(arg) {
+      // A number is the interval of that one point.
+      spans.push((arg.clone(), arg.clone()));
     } else {
       // Invalid argument — return unevaluated
       return Ok(unevaluated("Interval", args));

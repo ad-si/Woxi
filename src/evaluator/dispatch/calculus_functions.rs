@@ -848,7 +848,7 @@ pub fn dispatch_calculus_functions(
         // target_n = q * den = (q_num * den) / q_den must be integer.
         let scaled = q_num * den;
         if scaled % q_den != 0 {
-          return Some(Ok(Expr::Integer(0)));
+          return Some(Ok(unevaluated("SeriesCoefficient", args)));
         }
         let target_n = scaled / q_den;
         let idx = target_n - nmin;
@@ -1339,6 +1339,24 @@ pub fn dispatch_calculus_functions(
       ));
     }
     "GeneratingFunction" if args.len() == 3 => {
+      // A sequence with one nonzero term is that term of the sum.
+      if let (Expr::Identifier(n), x) = (&args[1], &args[2])
+        && ["KroneckerDelta", "DiscreteDelta"].iter().any(|delta| {
+          crate::functions::dsolve_tools::mentions_head(&args[0], delta)
+        })
+        && let Ok(sum) = crate::functions::sum_ast(&[
+          crate::helpers::times2(
+            args[0].clone(),
+            crate::helpers::pow2(x.clone(), args[1].clone()),
+          ),
+          Expr::List(
+            vec![id_expr(n), Expr::Integer(0), id_expr("Infinity")].into(),
+          ),
+        ])
+        && !crate::functions::dsolve_tools::mentions_head(&sum, "Sum")
+      {
+        return Some(Ok(sum));
+      }
       return Some(generating_function(&args[0], &args[1], &args[2]));
     }
     "ExponentialGeneratingFunction" if args.len() == 3 => {

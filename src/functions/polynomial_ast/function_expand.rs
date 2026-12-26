@@ -842,7 +842,38 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
           );
           a -= 2;
         }
-        return Some(acc);
+        return if p < 0 {
+          // One term each: the elementary part, and the error function.
+          // (The elementary part as `-(polynomial) E^-z z^(p/2 - 1)`.)
+          let polynomial = (0..(1 - p) / 2).fold(mk_int(0), |acc, k| {
+            let a = -1 - 2 * k;
+            let power = pow(z.clone(), mk_int((a - p) / 2 + 1));
+            mk_div(mk_plus(acc, power), mk_ratio(a, 2))
+          });
+          let share = (0..(1 - p) / 2)
+            .fold(mk_int(1), |acc, k| mk_div(acc, mk_ratio(-1 - 2 * k, 2)));
+          let complement = mk_times(
+            call1("Sqrt", id_expr("Pi")),
+            mk_plus(
+              mk_int(1),
+              mk_times(mk_int(-1), call1("Erf", call1("Sqrt", z.clone()))),
+            ),
+          );
+          let expanded = crate::evaluator::evaluate_function_call_ast(
+            "Expand",
+            &[polynomial],
+          )
+          .ok()?;
+          let elementary_part = times(vec![
+            mk_int(-1),
+            expanded,
+            exp_neg_z,
+            pow(z.clone(), mk_ratio(p - 2, 2)),
+          ]);
+          Some(mk_plus(elementary_part, mk_times(share, complement)))
+        } else {
+          Some(acc)
+        };
       };
       // Order zero is the exponential integral rather than a polynomial:
       // `Gamma[0, z]` is `E1[z] = -Ei[-z] - Log[z] + (Log[-z] - Log[-1/z])/2`,
@@ -858,6 +889,43 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
           return None;
         }
         let z = &args[1];
+        // From order -2 on all at once:
+        // `(-1)^n/n! (Gamma[0, z] - E^-z Sum[(-1)^j j!/z^(j + 1)])`.
+        if *n <= -2 {
+          let n = -*n;
+          let head = try_expand_function("Gamma", &[mk_int(0), z.clone()])?;
+          let sign = if n % 2 == 0 { 1 } else { -1 };
+          let factorial = call1("Factorial", mk_int(n));
+          let share =
+            |k: i128| mk_div(call1("Factorial", mk_int(k)), factorial.clone());
+          let decay = pow(id_expr("E"), mk_times(mk_int(-1), z.clone()));
+          let terms = plus(
+            (0..n)
+              .map(|j| {
+                times(vec![
+                  mk_int(if (n + j) % 2 == 0 { 1 } else { -1 }),
+                  share(j),
+                  pow(z.clone(), mk_int(n - j)),
+                ])
+              })
+              .collect(),
+          );
+          let polynomial = times(vec![
+            mk_int(-1),
+            crate::evaluator::evaluate_expr_to_expr(&terms).ok()?,
+            decay,
+            pow(z.clone(), mk_int(-n - 1)),
+          ]);
+          let head = crate::evaluator::evaluate_expr_to_expr(&head).ok()?;
+          let head = match as_plus_terms(&head) {
+            Some(terms) if sign < 0 => {
+              plus(terms.into_iter().map(|t| mk_times(mk_int(-1), t)).collect())
+            }
+            _ => mk_times(mk_int(sign), head),
+          };
+          let rest = mk_div(head, factorial);
+          return Some(mk_plus(polynomial, rest));
+        }
         let mut acc = incomplete_gamma_zero(z);
         for a in (*n..0).rev() {
           acc = mk_div(

@@ -2659,6 +2659,10 @@ pub fn factor_terms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(results?.into()));
   }
 
+  if let Some(call) = invalid_factor_variable("FactorTerms", args) {
+    return Ok(call);
+  }
+
   // Expand to canonical form
   let expanded = expand_and_combine(&args[0]);
 
@@ -4627,11 +4631,33 @@ fn contains_numeric_constant(e: &Expr) -> bool {
   }
 }
 
+/// The call left as it is, with a message, when its second argument is no
+/// variable (a number does as one).
+fn invalid_factor_variable(head: &str, args: &[Expr]) -> Option<Expr> {
+  let given = args.get(1)?;
+  if matches!(given, Expr::List(_))
+    || crate::functions::predicate_ast::is_numeric_q(given)
+    || !crate::functions::calculus_ast::is_invalid_variable(given)
+  {
+    return None;
+  }
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::ivar: "),
+    given,
+    " is not a valid variable.",
+  ));
+  Some(unevaluated(head, args))
+}
+
 pub fn factor_terms_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
       "FactorTermsList expects 1 or 2 arguments".into(),
     ));
+  }
+
+  if let Some(call) = invalid_factor_variable("FactorTermsList", args) {
+    return Ok(call);
   }
 
   // A list is no polynomial: a vector says so, a matrix stays quietly.

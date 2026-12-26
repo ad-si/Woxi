@@ -2859,6 +2859,8 @@ body,
       let Expr::Integer(n) = &func_args[1] else {
         unreachable!()
       };
+      // (Arguments past the variables are dropped.)
+      let args = &args[..args.len().min(*n as usize)];
       let mut true_count = 0usize;
       let mut literal = true;
       for a in args {
@@ -4756,6 +4758,25 @@ fn evaluate_bspline_function(func_args: &[Expr], args: &[Expr]) -> Expr {
   let Some(params) = params else {
     return unevaluated();
   };
+  // A curve that is not closed has no points outside its domain.
+  if let (Expr::List(domain), Expr::List(closed)) =
+    (&func_args[1], &func_args[3])
+    && domain.len() == dim
+    && params
+      .iter()
+      .zip(domain)
+      .zip(closed)
+      .any(|((u, range), closed)| {
+        matches!(closed, Expr::Identifier(c) if c == "False")
+          && matches!(range, Expr::List(ends) if ends.len() == 2
+          && [(0, -1.0), (1, 1.0)].iter().any(|(k, side)| {
+            crate::functions::math_ast::try_eval_to_f64(&ends[*k])
+              .is_some_and(|end| (u - end) * side > 0.0)
+          }))
+      })
+  {
+    return unevaluated();
+  }
 
   // Degrees, control net and knot vectors from the structured form.
   let degrees: Vec<usize> = match &func_args[2] {
@@ -5144,6 +5165,10 @@ fn transform_geometric_region(
     evaluate_expr_to_expr(&times(vec![norm, r.clone()]))
   };
   match name {
+    // One line becomes a list of them.
+    "Line" if prim.len() == 1 && is_point_list(&prim[0]) => {
+      rebuild(vec![Expr::List(vec![map(&prim[0])?].into())])
+    }
     "Point" | "Line" | "Polygon" | "Triangle" | "Simplex" | "Tetrahedron"
       if prim.len() == 1 && (is_point(&prim[0]) || is_point_list(&prim[0])) =>
     {

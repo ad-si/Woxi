@@ -1015,6 +1015,18 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }) {
     return Ok(range_bounds_failure(args));
   }
+  // An infinite step leaves the range at its start.
+  if let [min, max, step] = args
+    && let (Some(lo), Some(hi), Some(step)) = (
+      try_eval_to_f64(min),
+      try_eval_to_f64(max),
+      crate::functions::math_ast::try_eval_to_f64_with_infinity(step),
+    )
+    && step.is_infinite()
+    && (hi - lo) * step.signum() >= 0.0
+  {
+    return Ok(Expr::List(vec![min.clone()].into()));
+  }
   let numeric: Option<Vec<f64>> = args.iter().map(try_eval_to_f64).collect();
   if let Some(v) = numeric {
     let (min, max, step) = match v.as_slice() {

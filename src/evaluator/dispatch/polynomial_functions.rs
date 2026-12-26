@@ -134,6 +134,48 @@ fn reject_invalid_constraints(
     matches!(e, Expr::Identifier(d)
       if matches!(d.as_str(), "Reals" | "Integers" | "Complexes"))
   };
+  // `Minimize[f, cons, vars, dom]`: the variables come third unless a domain
+  // does.
+  let named_domain = |e: &Expr| matches!(e, Expr::Identifier(d) if matches!(d.as_str(), "Reals" | "Integers"));
+  if exact
+    && let [_, _, .., last] = args
+    && args.len() == 4
+    && !named_domain(last)
+    && crate::functions::expr_form::rule_parts(last).is_none()
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::vdom: Variable domain "),
+      last,
+      " should be either Reals or Integers.",
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
+  if exact
+    && let [_, constraint, vars] = args
+    && !is_domain(vars)
+    && crate::functions::expr_form::rule_parts(vars).is_none()
+  {
+    let bad_variable =
+      crate::functions::polynomial_ast::solve::minimize_first_invalid_var(vars)
+        .is_some();
+    if bad_variable {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::ivar: "),
+        vars,
+        " is not a valid variable.",
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
+    if !is_valid_constraint(constraint) || is_domain(constraint) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::consf: Invalid constraint "),
+        constraint,
+        " encountered. Constraints should be equations, inequalities or \
+         variable domain specifications.",
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
+  }
   let is_option = |e: &Expr| {
     matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. })
       || matches!(e, Expr::List(items) if !items.is_empty()
@@ -1923,14 +1965,20 @@ pub fn dispatch_polynomial_functions(
       if let Some(result) = try_reduce_modulus(&args[0], &args[1], &args[2]) {
         return Some(Ok(result));
       }
-      return Some(crate::functions::polynomial_ast::reduce_ast(args));
+      return Some(
+        crate::functions::polynomial_ast::reduce_ast(args)
+          .map(|reduced| radical_borders_as_roots(args, reduced)),
+      );
     }
     // `Reduce[expr]` names no variables and eliminates all of them.
     "Reduce" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::reduce_ast(args).map(
         |reduced| {
-          crate::functions::polynomial_ast::solve::disjunction_without_cancellation(
-            args, reduced,
+          radical_borders_as_roots(
+            args,
+            crate::functions::polynomial_ast::solve::disjunction_without_cancellation(
+              args, reduced,
+            ),
           )
         },
       ));
@@ -3766,4 +3814,114 @@ fn non_assumption(assumption: &Expr) -> Option<&Expr> {
     Expr::List(items) => items.iter().find(|i| number(i)),
     other => number(other).then_some(other),
   }
+}
+
+/// `Reduce` writes the ends of the intervals that solve an inequality as
+/// `Root` objects once they are of degree 3 or more: `x^4 < 2` holds between
+/// `Root[-2 + #1^4 &, 1, 0]` and `Root[-2 + #1^4 &, 2, 0]`. Those that are
+/// already in the question stay as they are.
+fn radical_borders_as_roots(args: &[Expr], reduced: Expr) -> Expr {
+  use crate::syntax::{ComparisonOp as Op, map_children};
+  fn has_order(e: &Expr) -> bool {
+    let here = match e {
+      Expr::Comparison { operators, .. } => operators
+        .iter()
+        .any(|op| !matches!(op, Op::Equal | Op::SameQ)),
+      Expr::FunctionCall { name, .. } => matches!(
+        name.as_str(),
+        "Less"
+          | "LessEqual"
+          | "Greater"
+          | "GreaterEqual"
+          | "Unequal"
+          | "Inequality"
+      ),
+      _ => false,
+    };
+    here || crate::syntax::any_child(e, &mut has_order)
+  }
+  fn has_radical(e: &Expr) -> bool {
+    crate::functions::integrate_kernels::as_power(e).is_some_and(
+      |(_, exponent)| {
+        matches!(&exponent, Expr::FunctionCall { name, .. }
+          if name == "Rational")
+      },
+    ) || crate::functions::is_sqrt(e).is_some()
+      || crate::syntax::any_child(e, &mut has_radical)
+  }
+  // (With an equation in the question the solutions keep their radicals.)
+  if !has_order(&args[0]) || has_equation(&args[0]) {
+    return reduced;
+  }
+  // The numbers under the roots of `e`.
+  fn radicands(e: &Expr, out: &mut Vec<String>) {
+    let base = match crate::functions::is_sqrt(e) {
+      Some(base) => Some(base.clone()),
+      None => crate::functions::integrate_kernels::as_power(e)
+        .filter(|(_, exponent)| {
+          matches!(exponent, Expr::FunctionCall { name, .. }
+            if name == "Rational")
+        })
+        .map(|(base, _)| base.clone()),
+    };
+    if let Some(base) = base
+      && crate::functions::predicate_ast::is_numeric_q(&base)
+    {
+      out.push(crate::syntax::expr_to_string(&base));
+    }
+    crate::syntax::any_child(e, |c| {
+      radicands(c, out);
+      false
+    });
+  }
+  fn has_equation(e: &Expr) -> bool {
+    matches!(e, Expr::Comparison { operators, .. }
+      if operators.contains(&Op::Equal))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Equal")
+      || crate::syntax::any_child(e, &mut has_equation)
+  }
+  let mut given = Vec::new();
+  radicands(&args[0], &mut given);
+  let as_root = |e: &Expr| -> Expr {
+    if !has_radical(e)
+      || !crate::functions::predicate_ast::is_numeric_q(e)
+      || crate::syntax::contains_inexact(e)
+      || {
+        let mut own = Vec::new();
+        radicands(e, &mut own);
+        own.iter().any(|r| given.contains(r))
+      }
+    {
+      return e.clone();
+    }
+    match crate::evaluator::evaluate_function_call_ast(
+      "RootReduce",
+      std::slice::from_ref(e),
+    ) {
+      Ok(ref root @ Expr::FunctionCall { ref name, .. }) if name == "Root" => {
+        root.clone()
+      }
+      _ => e.clone(),
+    }
+  };
+  fn rewrite(e: &Expr, as_root: &dyn Fn(&Expr) -> Expr) -> Expr {
+    match e {
+      Expr::Comparison {
+        operands,
+        operators,
+      } => Expr::Comparison {
+        operands: operands.iter().map(as_root).collect(),
+        operators: operators.clone(),
+      },
+      Expr::FunctionCall { name, args } if name == "Inequality" => {
+        call(name, args.iter().map(as_root).collect())
+      }
+      Expr::FunctionCall { name, .. } if name == "And" || name == "Or" => {
+        map_children(e, &|c| rewrite(c, as_root))
+      }
+      Expr::BinaryOp { .. } => map_children(e, &|c| rewrite(c, as_root)),
+      other => other.clone(),
+    }
+  }
+  rewrite(&reduced, &as_root)
 }

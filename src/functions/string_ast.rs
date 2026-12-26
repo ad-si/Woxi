@@ -18328,7 +18328,12 @@ pub fn string_partition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // call unevaluated — matching wolframscript, rather than raising an error.
   // `UpTo[n]` takes blocks of n characters, or the fewer that remain at
   // the end (`StringPartition["abcdefg", UpTo[3]]` is `{abc, def, g}`).
+  let bad_offset = args
+    .get(2)
+    .is_some_and(|d| !matches!(d, Expr::Integer(d) if *d > 0));
   let (n, up_to) = match &args[1] {
+    // (An offset out of place is reported first.)
+    _ if bad_offset => (1, false),
     Expr::Integer(n) if *n > 0 && *n <= i64::MAX as i128 => {
       (*n as usize, false)
     }

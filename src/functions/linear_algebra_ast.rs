@@ -16571,6 +16571,26 @@ pub fn cholesky_decomposition_ast(
     eval_expr(&call1("Conjugate", e.clone()))
   };
 
+  for i in 0..n {
+    for j in 0..i {
+      let (a, b) = (&matrix[i][j], &matrix[j][i]);
+      if !crate::evaluator::expr_equal(a, b)
+        && !crate::evaluator::expr_equal(a, &conj(b)?)
+        && !matches!(
+          (try_eval_to_f64(a), try_eval_to_f64(b)),
+          (Some(x), Some(y)) if (x - y).abs() <= 1e-12 * x.abs().max(y.abs())
+        )
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "CholeskyDecomposition::herm: The matrix ",
+          &args[0],
+          " is not Hermitian or real and symmetric.",
+        ));
+        return Ok(unevaluated());
+      }
+    }
+  }
+
   for j in 0..n {
     // Diagonal: radicand = A[j][j] - sum_{k<j} |U[k][j]|^2
     let mut radicand = matrix[j][j].clone();
@@ -18753,19 +18773,11 @@ pub fn jordan_decomposition_ast(
     return Ok(Expr::List(vec![s, diag(l1, l2)].into()));
   }
 
+  // Distinct eigenvalues: the columns are the eigenvectors.
   if !repeated {
-    let s = if c_zero {
-      // Upper triangular: (1, 0) for λ = a, (b/(d - a), 1) for λ = d
-      let vd = (ev(div2(b.clone(), sub(d.clone(), a.clone())))?, one.clone());
-      let va = (one.clone(), zero.clone());
-      let (col1, col2) = if same(&l1, &a) { (va, vd) } else { (vd, va) };
-      matrix(col1, col2)
-    } else {
-      // ((λ - d)/c, 1) for both eigenvalues
-      let x1 = ev(div2(sub(l1.clone(), d.clone()), c.clone()))?;
-      let x2 = ev(div2(sub(l2.clone(), d.clone()), c.clone()))?;
-      matrix((x1, one.clone()), (x2, one.clone()))
-    };
+    let vectors =
+      evaluate_expr_to_expr(&call1("Eigenvectors", args[0].clone()))?;
+    let s = evaluate_expr_to_expr(&call1("Transpose", vectors))?;
     return Ok(Expr::List(vec![s, diag(l1, l2)].into()));
   }
 
