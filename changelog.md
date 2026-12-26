@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- Plots draw a function whose values are real only up to rounding: outside
+    the real domain of `Log`, `Plot[Exp[Log[x]], {x, -2, 2}]` samples
+    `-1.5 + 1.8*^-16 I`, which used to be left out, so half of the line was
+    missing.
 - A graphics `Text` offset is measured by the sizes nested `Style`s give the
     label's parts, and a label with a subscript by the height of its glyphs.
     A digit script beside a base with its own size

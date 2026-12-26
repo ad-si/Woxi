@@ -21773,6 +21773,50 @@ mod plot3d {
       );
     }
 
+    /// A function composed with its inverse goes through complex numbers
+    /// outside the inverse's real domain and comes back real up to rounding
+    /// (`Exp[Log[-1.5]]` is `-1.5 + 1.8*^-16 I`), so its curve covers the
+    /// whole plot range.
+    #[test]
+    fn plot_ignores_rounding_noise_in_the_imaginary_part() {
+      for body in [
+        "Exp[Log[x]]",
+        "Sin[ArcSin[x]]",
+        "Cosh[ArcCosh[x]]",
+        "outer[inner[x][[2]]][[1]]",
+      ] {
+        assert_eq!(
+          interpret(&format!(
+            "outer[x_] := {{Exp[x], x^2}}; inner[x_] := {{Sqrt[x], Log[x]}}; \
+             pts = Cases[Plot[{body}, {{x, -2, 2}}], \
+               Line[p_] :> p, Infinity]; \
+             {{Round[MinMax[Join @@ pts[[All, All, 1]]], 0.01], \
+              Max[Abs[#1 - #2] & @@@ Join @@ pts] < 10^-6}}"
+          ))
+          .unwrap(),
+          "{{-2., 2.}, True}",
+          "{body}"
+        );
+      }
+    }
+
+    /// An imaginary part that is no rounding noise still hides the curve,
+    /// however small the values are.
+    #[test]
+    fn plot_leaves_out_complex_values_of_any_magnitude() {
+      for body in ["Sqrt[x]", "10^-20 Sqrt[x]", "1 + Sqrt[x]/10^6"] {
+        assert_eq!(
+          interpret(&format!(
+            "Min[Cases[Plot[{body}, {{x, -2, 2}}], \
+               Line[p_] :> p[[All, 1]], Infinity]] >= 0"
+          ))
+          .unwrap(),
+          "True",
+          "{body}"
+        );
+      }
+    }
+
     /// The same holds for three curves of which two start late.
     #[test]
     fn none_slots_keep_the_full_first_curve() {
