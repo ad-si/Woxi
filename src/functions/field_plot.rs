@@ -883,6 +883,14 @@ fn parse_density_contour_options(
         v @ (Expr::Integer(_) | Expr::Real(_) | Expr::List(_)) => v.clone(),
         other => evaluate_expr_to_expr(other).unwrap_or_else(|_| other.clone()),
       };
+      // `ColorFunction -> {f}`: a function wrapped in a one-element list
+      // colors the plot as `f` itself does.
+      let resolved = match &resolved {
+        Expr::List(items) if name == "ColorFunction" && items.len() == 1 => {
+          items[0].clone()
+        }
+        _ => resolved,
+      };
       let replacement = &resolved;
       match name.as_str() {
         "ColorFunction" => {

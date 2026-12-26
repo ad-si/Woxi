@@ -46867,6 +46867,24 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// `ColorFunction -> {f}`: a color function wrapped in a one-element list
+    /// colors the plot as `f` does. The list itself was applied to each
+    /// value, which gives no color, so the plot fell back to gray.
+    #[test]
+    fn density_plot_color_function_in_one_element_list() {
+      for plot in ["DensityPlot", "ContourPlot"] {
+        let wrapped = export_svg(&format!(
+          "{plot}[Sin[x]^2, {{x, -Pi, Pi}}, {{y, 0, 1}}, \
+           ColorFunction -> {{Blend[{{White, Green, White}}, #] &}}]"
+        ));
+        let bare = export_svg(&format!(
+          "{plot}[Sin[x]^2, {{x, -Pi, Pi}}, {{y, 0, 1}}, \
+           ColorFunction -> (Blend[{{White, Green, White}}, #] &)]"
+        ));
+        assert_eq!(wrapped, bare, "{plot}");
+      }
+    }
+
     /// Contours -> {levels} draws exactly the requested levels.
     #[test]
     fn contour_plot_contours_list_option() {
