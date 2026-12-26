@@ -19712,7 +19712,7 @@ mod mutated_test_snippets {
   // Mutations of seed 7.
   #[test]
   fn seed_7_mutations() {
-    for (input, expected) in [
+    for (input, expected) in vec![
       ("Reverse[<|a->1,b->2|>,1]/.a->b", "<|b -> 2, a -> 1|>"),
       ("Reverse[<|a->1,b->2|>]/.a->b", "<|b -> 2, a -> 1|>"),
       ("<|a->1,b->2|>/.a->b", "<|a -> 1, b -> 2|>"),
