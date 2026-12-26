@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- Translucent polygons that pass through each other in `Graphics3D` are
+    drawn in as few pieces as their depth order allows, so light seams no
+    longer cross their faces.
 - Woxi Studio shows the choices of a `PopupMenu` over images as thumbnails
     and selects the one that was picked; every entry used to read `-Image-`
     and pick the first image.

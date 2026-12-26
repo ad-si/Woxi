@@ -19056,6 +19056,32 @@ mod plot3d {
       }
     }
 
+    /// Translucent polygons passing through each other cannot each be drawn
+    /// in one go, but only as many cuts as that takes may be left: every
+    /// further one shows as a light seam across a face. The larger polygon
+    /// stays whole and the smaller one falls into the half behind it and
+    /// the half in front, in whichever order the two are given.
+    #[test]
+    fn graphics3d_crossing_translucent_polygons_stay_in_few_pieces() {
+      let wall = "{Red, Polygon[{{0,-3,-2}, {0,3,-2}, {0,3,2}, {0,-3,2}}]}";
+      let floor = "{Blue, Polygon[{{-1,-2,0}, {1,-2,0}, {1,2,0}, {-1,2,0}}]}";
+      for scene in [format!("{wall}, {floor}"), format!("{floor}, {wall}")] {
+        let svg = export_svg(&format!(
+          "Graphics3D[{{Opacity[0.7], {scene}}}, Lighting -> None, \
+           Boxed -> False, ViewPoint -> {{4, 1, 1}}]"
+        ));
+        let mut fills: std::collections::BTreeMap<&str, usize> =
+          std::collections::BTreeMap::new();
+        for line in svg.lines().filter(|l| l.contains(" opacity=\"0.7\"")) {
+          let fill = line.split("fill=\"").nth(1).unwrap();
+          *fills.entry(fill.split('"').next().unwrap()).or_default() += 1;
+        }
+        let mut counts: Vec<usize> = fills.into_values().collect();
+        counts.sort_unstable();
+        assert_eq!(counts, [1, 2], "{svg}");
+      }
+    }
+
     // Part indexes the symbolic form of a rendered Graphics3D, as in
     // Wolfram where Graphics3D[…][[1]] returns the content.
     #[test]
