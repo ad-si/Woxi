@@ -89983,6 +89983,66 @@ mod wl_table_layout {
     assert!(svg.starts_with("<svg width=\"226\""), "{svg}");
   }
 
+  /// The cells of a graphics layout run once, however often the layout
+  /// measures and draws them.
+  #[test]
+  fn graphics_layout_runs_each_cell_once() {
+    for cell in [
+      "Graphics[{n++; Disk[]}]",
+      "ListPlot[{n++; 1, 2}]",
+      "ListPlot[{n++; 1, 2}, ImageSize -> 200]",
+      "BarChart[{n++; 1, 2}]",
+      "Graphics3D[{n++; Sphere[]}]",
+      "Show[ListPlot[{n++; 1, 2}]]",
+      "Show[{ListPlot[{n++; 1, 2}], Graphics[Disk[]]}]",
+      "Tooltip[Graphics[{n++; Disk[]}], 1]",
+      "Labeled[Graphics[{n++; Disk[]}], 1]",
+      "picture[n++]",
+      "(n++; ListPlot[{1, 2}])",
+      "If[True, n++; ListPlot[{1, 2}]]",
+      "Module[{q}, n++; Graphics[Disk[]]]",
+      "n++",
+    ] {
+      for layout in [
+        format!("GraphicsRow[{{{cell}}}]"),
+        format!("GraphicsRow[{{{cell}}}, ImageSize -> {{100, 50}}]"),
+        format!("GraphicsColumn[{{{cell}}}]"),
+        format!("GraphicsGrid[{{{{{cell}}}}}]"),
+        format!(
+          "GraphicsGrid[{{{{{cell}, SpanFromLeft}}, {{1, 2}}}}, \
+           ImageSize -> {{300, 100}}]"
+        ),
+      ] {
+        clear_state();
+        let code =
+          format!("picture[_] := Graphics[Disk[]]; n = 0; {layout}; n");
+        assert_eq!(interpret(&code).unwrap(), "1", "{layout}");
+      }
+    }
+  }
+
+  /// A plot spanning columns is drawn again at the size it is fitted into;
+  /// it still shows the data its code computed the first time.
+  #[test]
+  fn graphics_grid_redraws_the_data_of_the_first_run() {
+    let grid = |cell: &str| {
+      export_svg(&format!(
+        "last = 0; GraphicsGrid[{{{{Graphics[Disk[]], Graphics[Disk[]]}}, \
+         {{{cell}, SpanFromLeft}}}}, ImageSize -> {{300, 200}}]"
+      ))
+    };
+    assert_eq!(
+      grid(
+        "ListPlot[Table[If[i > 0, last = i]; {i, last}, {i, 0, 4}], \
+         Joined -> True, PlotRange -> {0, 5}]"
+      ),
+      grid(
+        "ListPlot[{{0, 0}, {1, 1}, {2, 2}, {3, 3}, {4, 4}}, \
+         Joined -> True, PlotRange -> {0, 5}]"
+      ),
+    );
+  }
+
   #[test]
   fn graphics_grid_row_of_sized_plots_keeps_their_width() {
     // Plots given their own `ImageSize` make a row only as wide as they
