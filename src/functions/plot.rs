@@ -7591,10 +7591,13 @@ fn generate_svg_with_options(
   let title_room = {
     let stacked =
       lone_title + stacked_title_room(opts.plot_label.as_ref(), sf) as f64 / sf;
-    // A lone `PlotLabel` sits above the padding: a top padding too small
-    // to hold it gives up plotting area instead of letting the title run
-    // into the frame (or, with no room at all, off the image).
-    if stacked_below == 0 {
+    // A `PlotLabel` sits above the padding: a top padding too small to
+    // hold it gives up plotting area instead of letting the title run into
+    // the frame (or, with no room at all, off the image). A top
+    // `FrameLabel` stays inside the padding, below the title, so in a
+    // fixed `ImageSize -> {w, h}` the title's band narrows the plot along
+    // with shortening it, keeping its `AspectRatio`.
+    if stacked_below == 0 || opts.image_size_explicit.1 {
       stacked.max(decorations.title)
     } else {
       stacked
