@@ -13351,9 +13351,9 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     && let Some(offset) = picture_offset
     && layout_holds_grid(&colored_body)
     && let Some((svg, w, h)) = with_text_display_grids(|| {
-      layout_grid_picture(&in_label_face(
-        &in_font_size(&colored_body, local_style.font_size),
-        &local_style,
+      layout_grid_picture(&in_font_size(
+        &in_label_face(&colored_body, &local_style),
+        local_style.font_size,
       ))
     })
     && let Some((x, y, scaled)) = match args.get(1) {
@@ -45401,7 +45401,7 @@ fn text_row_with_base_style_outside(cell: &Expr) -> Expr {
   let mut row = vec![items.clone()];
   for arg in &args[1..] {
     match option_name_value(arg) {
-      Some((option, value)) if option == "BaseStyle" => match value.as_ref() {
+      Some(("BaseStyle", value)) => match value.as_ref() {
         Expr::List(list) => directives.extend(list.iter().cloned()),
         single => directives.push(single.clone()),
       },
