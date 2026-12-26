@@ -69845,21 +69845,32 @@ fn collect_body_locator_callbacks(
                 }
               }
             }
-            // A `LocatorPane[Dynamic[{p1, p2, …}, {getter, setter…}], …]`
-            // pane: several proxy locators tracked jointly. Each names its
-            // own point independently (`makegraph[pt, pt2]` reads them
-            // apart), so each is promoted on its own rather than as one
-            // combined multi-point control; the joint setter can't be
-            // replayed per-point, so no write-back callback is carried
-            // (the promoted `Slider2D` falls back to the raw dragged
-            // position, same as a plain `LocatorPane[Dynamic[var], …]`
-            // with no callback).
+            // A `LocatorPane[Dynamic[{p1, p2, …}, setter], …]` pane:
+            // several (proxy) locators tracked jointly. Each names its own
+            // point independently (`makegraph[pt, pt2]` reads them apart),
+            // so each is promoted on its own rather than as one combined
+            // multi-point control. The joint setter is replayed per point
+            // (see `joint_locator_pane_callback`), so a setter snapping the
+            // points to a grid keeps doing so.
             Some(Expr::List(items)) if name == "LocatorPane" => {
-              for it in items {
+              let pairs: Option<Vec<(String, String)>> = items
+                .iter()
+                .map(|it| match it {
+                  Expr::Identifier(v) => Some((v.clone(), resolve(v))),
+                  _ => None,
+                })
+                .collect();
+              for (k, it) in items.iter().enumerate() {
                 if let Expr::Identifier(var) = it {
                   let var = resolve(var);
                   if !found.iter().any(|(n, _)| *n == var) {
-                    found.push((var, None));
+                    let callback = match (&pairs, dargs.get(1)) {
+                      (Some(pairs), Some(setter)) => {
+                        Some(joint_locator_pane_callback(pairs, k, setter))
+                      }
+                      _ => None,
+                    };
+                    found.push((var, callback));
                   }
                 }
               }
@@ -69887,6 +69898,57 @@ fn collect_body_locator_callbacks(
   let mut found = Vec::new();
   walk(expr, &resolve, &mut found);
   found
+}
+
+/// The write-back callback for point `k` of a jointly dragged
+/// `LocatorPane[Dynamic[{v1, v2, …}, setter], …]`. `pairs` holds each
+/// point's `(variable named in the pane, promoted state variable)`; they
+/// differ for a `DynamicModule[{v = s}, …]` proxy (see
+/// `collect_dynamic_module_proxies`).
+///
+/// Every stage of `setter` (a lone function, `{f, fend}` or `{fstart, f,
+/// fend}`) is wrapped to take the single dragged point: it is applied to the
+/// whole point list with point `k` replaced by it, with each proxy bound to
+/// its state variable, and whatever the setter leaves in the proxies is
+/// written back to the state variables afterwards.
+fn joint_locator_pane_callback(
+  pairs: &[(String, String)],
+  k: usize,
+  setter: &Expr,
+) -> String {
+  let proxies: Vec<&(String, String)> =
+    pairs.iter().filter(|(v, s)| v != s).collect();
+  let states: Vec<&str> = pairs.iter().map(|(_, s)| s.as_str()).collect();
+  let wrap = |stage: &Expr| -> String {
+    if matches!(stage, Expr::Identifier(s) if s == "None" || s == "Automatic") {
+      return crate::syntax::expr_to_source_form(stage);
+    }
+    let apply = format!(
+      "({})[ReplacePart[{{{}}}, {} -> woxiJointPoint]]",
+      crate::syntax::expr_to_source_form(stage),
+      states.join(", "),
+      k + 1
+    );
+    if proxies.is_empty() {
+      return format!("Function[woxiJointPoint, {apply}]");
+    }
+    let locals: Vec<String> =
+      proxies.iter().map(|(v, s)| format!("{v} = {s}")).collect();
+    let writes: Vec<String> =
+      proxies.iter().map(|(v, s)| format!("{s} = {v}")).collect();
+    format!(
+      "Function[woxiJointPoint, Block[{{{}}}, {apply}; {}]]",
+      locals.join(", "),
+      writes.join("; ")
+    )
+  };
+  match setter {
+    Expr::List(stages) if (2..=3).contains(&stages.len()) => format!(
+      "{{{}}}",
+      stages.iter().map(wrap).collect::<Vec<_>>().join(", ")
+    ),
+    other => wrap(other),
+  }
 }
 
 /// The axis (0 for x, 1 for y) at which `var` is one coordinate of a
@@ -89100,6 +89162,49 @@ mod manipulate_dynamic_control_list_tests {
         }
         other => panic!("expected a Slider2D, got {other:?}"),
       }
+    }
+  }
+
+  /// The joint setter of a `LocatorPane[Dynamic[{p, q}, {f, fend}], …]`
+  /// over `DynamicModule` proxies of hidden points is replayed for each
+  /// promoted point: dragging one point stores what the setter makes of it
+  /// (here snapped to the integer grid), and the other point stays put.
+  #[test]
+  fn joint_locator_pane_setter_snaps_each_promoted_point() {
+    let s = spec(
+      "Manipulate[DynamicModule[{p = a, q = b}, \
+       LocatorPane[Dynamic[{p, q}, {(p = Round[#[[1]]]; q = Round[#[[2]]]) &, \
+       (a = p; b = q) &}], Graphics[{Point[p], Point[q]}, \
+       PlotRange -> {{0, 4}, {0, 4}}]]], \
+       {{a, {1, 1}}, {0, 0}, {4, 4}, ControlType -> None}, \
+       {{b, {3, 3}}, {0, 0}, {4, 4}, ControlType -> None}]",
+    );
+    let bindings = vec![
+      ("a".to_string(), "{1, 1}".to_string()),
+      ("b".to_string(), "{3, 3}".to_string()),
+    ];
+    for (name, dragged, expected) in
+      [("a", "{1.4, 2.6}", "{1, 3}"), ("b", "{0.2, 3.7}", "{0, 4}")]
+    {
+      let callback = match s.controls.iter().find(|c| c.name() == name) {
+        Some(ManipulateControl::Slider2D { write_callback, .. }) => {
+          write_callback.clone().expect("joint setter callback")
+        }
+        other => panic!("expected a Slider2D for {name}, got {other:?}"),
+      };
+      let drag = split_dynamic_callbacks(&callback).drag.expect("drag stage");
+      assert_eq!(
+        apply_manipulate_callback(&bindings, &drag, dragged, name).as_deref(),
+        Some(expected),
+        "dragging {name}"
+      );
+      let other = if name == "a" { "b" } else { "a" };
+      let unchanged = bindings.iter().find(|(n, _)| n == other).unwrap();
+      assert_eq!(
+        apply_manipulate_callback(&bindings, &drag, dragged, other).as_deref(),
+        Some(unchanged.1.as_str()),
+        "dragging {name} must leave {other} in place"
+      );
     }
   }
 

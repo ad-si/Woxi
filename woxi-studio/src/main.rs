@@ -37004,6 +37004,53 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`count$$ = 3, $CellContext`offset$$ 
     assert_ne!(before, after, "dragging a point must change the picture");
   }
 
+  /// Dragging one point of a joint `LocatorPane[Dynamic[{a, b}, {fstart,
+  /// f, fend}], …]` over proxies of hidden points runs the pane's own
+  /// setter: a setter snapping to the half grid stores the snapped point,
+  /// and its end function writes it back to the persistent state.
+  #[test]
+  fn dynamic_module_proxy_locator_pair_drag_runs_the_joint_setter() {
+    let code = "Manipulate[\
+      DynamicModule[{a = startA, b = startB}, \
+        Column[{\
+          Dynamic[Text[a]], \
+          LocatorPane[\
+            Dynamic[{a, b}, \
+              {a = startA; b = startB, \
+               (a = Round[#[[1]], 0.5]; b = Round[#[[2]], 0.5]) &, \
+               (a = Round[#[[1]], 0.5]; b = Round[#[[2]], 0.5]) &; \
+               startA = a; startB = b}], \
+            Dynamic[Graphics[{Point[a], Point[b]}, \
+              PlotRange -> {{-5, 5}, {-5, 5}}]]]\
+        }]\
+      ], \
+      {{startA, {1, 1}}, {-5, -5}, {5, 5}, ControlType -> None}, \
+      {{startB, {-3, -1}}, {-5, -5}, {5, 5}, ControlType -> None}]";
+    let mut state = instantiate_stored_manipulate(code, "")
+      .expect("the DynamicModule-proxy Manipulate must build a widget");
+    let idx = state
+      .controls
+      .iter()
+      .position(|c| {
+        matches!(c, manipulate::ControlState::Slider2D { name, .. }
+          if name == "startA")
+      })
+      .expect("a draggable stand-in for startA");
+    state.slider2d_change(idx, 0, 2.3);
+    state.slider2d_change(idx, 1, 3.2);
+    assert!(state.slider2d_release(), "the end function must run");
+    state.reevaluate();
+    assert!(state.error.is_none(), "{:?}", state.error);
+    match &state.controls[idx] {
+      manipulate::ControlState::Slider2D { x, y, .. } => {
+        assert_eq!((*x, *y), (2.5, 3.0), "the setter snaps the point");
+      }
+      other => panic!("expected a Slider2D, got {other:?}"),
+    }
+    let stored = state.controls[idx].current_code();
+    assert_eq!(stored, "{2.5, 3.}");
+  }
+
   /// A randomly-sampled Wolfram Demonstrations Project notebook builds a
   /// `Flatten[Table[…], 1]` lattice of points, wraps it in
   /// `Nearest[lattice -> Automatic]`, and uses a `Locator` control (a bare
