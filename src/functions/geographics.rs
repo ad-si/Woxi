@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 static COUNTRIES_BIN: &[u8] = woxi_data::NE_110M_COUNTRIES_BIN;
 
 /// A polygon is a list of rings; each ring is a list of (lon, lat) degrees.
-type Ring = Vec<(f32, f32)>;
+pub type Ring = Vec<(f32, f32)>;
 type Polygon = Vec<Ring>;
 
 fn read_u32(buf: &[u8], i: &mut usize) -> u32 {
@@ -243,6 +243,30 @@ pub fn country_outline_rings(
     Some(name) => country_polygons(name)?.iter().collect(),
     None => world_polygons().collect(),
   };
+  Some(polys.iter().filter_map(|p| p.first()).collect())
+}
+
+/// The name of every country on the map (Natural Earth abbreviations
+/// written out), in alphabetical order.
+pub fn world_country_names() -> Vec<&'static str> {
+  let mut names: Vec<&'static str> = world_countries()
+    .iter()
+    .map(|c| fixup_ne_name(&c.name))
+    .collect();
+  names.sort_unstable();
+  names.dedup();
+  names
+}
+
+/// The outer ring of every landmass of the country called `name` on the map
+/// (as `world_country_names` spells it) or of the country `name` resolves to,
+/// as `(lon, lat)` degrees.
+pub fn named_country_rings(name: &str) -> Option<Vec<&'static Ring>> {
+  let polys = world_countries()
+    .iter()
+    .find(|c| c.name == name || fixup_ne_name(&c.name) == name)
+    .map(|c| c.polygons.as_slice())
+    .or_else(|| country_polygons(name))?;
   Some(polys.iter().filter_map(|p| p.first()).collect())
 }
 
