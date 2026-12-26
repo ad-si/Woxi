@@ -16,6 +16,16 @@ mod dot {
     );
   }
 
+  // An entry that comes out as the imaginary unit is a machine complex
+  // number like the others, not the exact `I`.
+  #[test]
+  fn unit_imaginary_entry_stays_machine_complex() {
+    assert_eq!(
+      interpret("{{0., 1.}, {1., 0.}} . {{I, 0.}, {-I, 1.}}").unwrap(),
+      "{{0. - 1.*I, 1. + 0.*I}, {0. + 1.*I, 0. + 0.*I}}"
+    );
+  }
+
   #[test]
   fn vector_dot_product() {
     assert_eq!(interpret("Dot[{1, 2, 3}, {4, 5, 6}]").unwrap(), "32");

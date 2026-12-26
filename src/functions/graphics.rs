@@ -44954,6 +44954,42 @@ pub fn with_text_display_grids<T>(f: impl FnOnce() -> T) -> T {
   f()
 }
 
+/// A number format around a styled value (`NumberForm[Style[x, 12], 4]`)
+/// with the style on the outside (`Style[NumberForm[x, 4], 12]`), which
+/// shows the same: a grid cell is measured and aligned by the size and
+/// weight its outermost `Style` sets. `None` for any other cell.
+fn style_outside_number_form(cell: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = cell else {
+    return None;
+  };
+  if !matches!(
+    name.as_str(),
+    "NumberForm"
+      | "PaddedForm"
+      | "ScientificForm"
+      | "EngineeringForm"
+      | "AccountingForm"
+  ) {
+    return None;
+  }
+  let Some(Expr::FunctionCall {
+    name: style,
+    args: style_args,
+  }) = args.first()
+  else {
+    return None;
+  };
+  if !is_style_wrapper(style) || style_args.len() < 2 {
+    return None;
+  }
+  let mut form_args = args.to_vec();
+  form_args[0] = style_args[0].clone();
+  let formatted = call(name, form_args);
+  let mut styled = style_args.to_vec();
+  styled[0] = style_outside_number_form(&formatted).unwrap_or(formatted);
+  Some(call(style, styled))
+}
+
 /// How wide a grid cell of plain text (a string or a number, possibly under
 /// `Style`/`NumberForm`) sets at `font_size` in the proportional text face of
 /// a `Text[…]` display. `None` outside such a display, or for a cell that is
@@ -46040,6 +46076,9 @@ fn grid_svg_styled_internal_reporting(
         }
       }
       *cell = resolve_display_item(cell);
+      if let Some(styled) = style_outside_number_form(cell) {
+        *cell = styled;
+      }
       *cell = framed_cell_in_grid_style(cell, default_style);
       *cell = column_cell_in_grid_style(cell, default_style);
       *cell = nested_grid_cell_in_grid_style(cell, default_style);
