@@ -20697,9 +20697,12 @@ pub(crate) fn primitives_svg_fragment(
   });
   let mut svg = String::new();
   let tiles = abutting_rectangles(&primitives, &bb, w, h);
+  let plain = plain_opaque_polygons(&primitives, &bb, w);
+  let underlays = polygon_seam_underlays(&primitives, &plain, &bb, w, h);
   let mut index = 0;
   while index < primitives.len() {
-    let end = emit_polygon_seam_run(&primitives, index, &bb, w, h, &mut svg);
+    let end =
+      emit_polygon_seam_run(&plain, &underlays, index, &bb, w, h, &mut svg);
     if end > index {
       index = end;
       continue;
@@ -20816,6 +20819,140 @@ fn plain_opaque_polygon<'a>(
   .then_some((color, points.as_slice()))
 }
 
+/// The `plain_opaque_polygon` reading of every primitive.
+fn plain_opaque_polygons<'a>(
+  primitives: &'a [Primitive],
+  bb: &BBox,
+  svg_w: f64,
+) -> Vec<Option<(Color, &'a [(f64, f64)])>> {
+  primitives
+    .iter()
+    .map(|p| plain_opaque_polygon(p, bb, svg_w))
+    .collect()
+}
+
+/// A stretch of a polygon's outline that a polygon drawn later shares.
+struct SeamEdge {
+  /// Index of the last primitive on the other side of the edge.
+  partner: usize,
+  from: (f64, f64),
+  to: (f64, f64),
+}
+
+/// For every primitive, the edges a plain opaque polygon shares with
+/// another one that is drawn later and lies on the other side of the edge.
+/// Both polygons cover the anti-aliased pixels along such an edge only
+/// partly, so the background shows through as a light seam, which
+/// Wolfram's renderer does not show. A band of the first polygon's color
+/// painted below both of them (see `emit_seam_underlay`) closes it, whatever
+/// the two colors are and whatever is drawn between the two.
+fn polygon_seam_underlays(
+  primitives: &[Primitive],
+  plain: &[Option<(Color, &[(f64, f64)])>],
+  bb: &BBox,
+  svg_w: f64,
+  svg_h: f64,
+) -> Vec<Vec<SeamEdge>> {
+  use std::collections::HashMap;
+  let mut underlays: Vec<Vec<SeamEdge>> = Vec::new();
+  underlays.resize_with(primitives.len(), Vec::new);
+  if plain.iter().flatten().nth(1).is_none() {
+    return underlays;
+  }
+  // Corners at the precision the SVG writes them in.
+  let q = |v: f64| (v * 100.0).round() as i64;
+  // Later polygons by their directed edges and the clip group they are in:
+  // a polygon cut off by another clip group may not cover the band.
+  type Corner = (i64, i64);
+  let mut later: HashMap<(usize, Corner, Corner), usize> = HashMap::new();
+  // Walking backwards, a clip group is entered at its end.
+  let mut clip_groups: Vec<usize> = Vec::new();
+  for (i, prim) in primitives.iter().enumerate().rev() {
+    match prim {
+      Primitive::ClipGroupEnd => clip_groups.push(i),
+      Primitive::ClipGroupStart { .. } => {
+        clip_groups.pop();
+      }
+      _ => {}
+    }
+    let Some((_, points)) = plain[i] else {
+      continue;
+    };
+    let clip = clip_groups.last().copied().unwrap_or(usize::MAX);
+    let mut ring: Vec<(f64, f64)> = points
+      .iter()
+      .map(|&(x, y)| (coord_x(x, bb, svg_w), coord_y(y, bb, svg_h)))
+      .collect();
+    if signed_ring_area(&ring) < 0.0 {
+      ring.reverse();
+    }
+    let n = ring.len();
+    // Turned the same way, neighbors run along a shared edge in opposite
+    // directions; polygons lying on top of each other do not.
+    for k in 0..n {
+      let (from, to) = (ring[k], ring[(k + 1) % n]);
+      let (a, b) = ((q(from.0), q(from.1)), (q(to.0), q(to.1)));
+      if a == b {
+        continue;
+      }
+      if let Some(&partner) = later.get(&(clip, b, a)) {
+        underlays[i].push(SeamEdge { partner, from, to });
+      }
+      later.entry((clip, a, b)).or_insert(i);
+    }
+  }
+  underlays
+}
+
+/// Paint the bands below the edges `edges` whose partner is drawn at or
+/// after `drawn_until` (the others are joined with the polygon already).
+/// The bands stop short of the edge's ends, so they do not stick out where
+/// the outline of the two polygons turns.
+fn emit_seam_underlay(
+  edges: &[SeamEdge],
+  drawn_until: usize,
+  color: &Color,
+  out: &mut String,
+) {
+  // Wide enough for the pixels a slanted edge crosses.
+  const WIDTH: f64 = 1.5;
+  const INSET: f64 = WIDTH / 2.0;
+  let mut d = String::new();
+  for edge in edges.iter().filter(|e| e.partner >= drawn_until) {
+    let (dx, dy) = (edge.to.0 - edge.from.0, edge.to.1 - edge.from.1);
+    let length = dx.hypot(dy);
+    if length <= 2.0 * INSET {
+      continue;
+    }
+    let (ux, uy) = (dx / length * INSET, dy / length * INSET);
+    d.push_str(&format!(
+      "M{:.2},{:.2} L{:.2},{:.2} ",
+      edge.from.0 + ux,
+      edge.from.1 + uy,
+      edge.to.0 - ux,
+      edge.to.1 - uy
+    ));
+  }
+  if !d.is_empty() {
+    out.push_str(&format!(
+      "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{WIDTH}\"/>\n",
+      d.trim_end(),
+      color.to_svg_rgb()
+    ));
+  }
+}
+
+/// Twice the signed area of a closed ring.
+fn signed_ring_area(ring: &[(f64, f64)]) -> f64 {
+  let n = ring.len();
+  (0..n)
+    .map(|i| {
+      let (a, b) = (ring[i], ring[(i + 1) % n]);
+      a.0 * b.1 - b.0 * a.1
+    })
+    .sum()
+}
+
 /// Opaque polygons of one color that are drawn one after another and
 /// touch along an edge (the unit squares a polyomino is built from) are
 /// filled as a single SVG `<path>`. Painted as separate elements, the
@@ -20823,20 +20960,21 @@ fn plain_opaque_polygon<'a>(
 /// seam, which Wolfram's renderer does not show. Each ring is turned the
 /// same way so the nonzero fill rule paints their union.
 ///
+/// The seams towards polygons drawn later are closed from below first (see
+/// `polygon_seam_underlays`), also when there is nothing to join.
+///
 /// Returns the index after the run when it emitted one (two or more
 /// polygons), or `start` when there was nothing to join.
 fn emit_polygon_seam_run(
-  primitives: &[Primitive],
+  plain: &[Option<(Color, &[(f64, f64)])>],
+  underlays: &[Vec<SeamEdge>],
   start: usize,
   bb: &BBox,
   svg_w: f64,
   svg_h: f64,
   out: &mut String,
 ) -> usize {
-  let Some((color, _)) = primitives
-    .get(start)
-    .and_then(|p| plain_opaque_polygon(p, bb, svg_w))
-  else {
+  let Some(&Some((color, _))) = plain.get(start) else {
     return start;
   };
   let screen = |ring: &[(f64, f64)]| -> Vec<String> {
@@ -20860,10 +20998,7 @@ fn emit_polygon_seam_run(
   };
   let mut rings: Vec<(Vec<String>, f64)> = Vec::new();
   let mut end = start;
-  while let Some((c, pts)) = primitives
-    .get(end)
-    .and_then(|p| plain_opaque_polygon(p, bb, svg_w))
-  {
+  while let Some(&Some((c, pts))) = plain.get(end) {
     if c != color {
       break;
     }
@@ -20871,15 +21006,11 @@ fn emit_polygon_seam_run(
     if end > start && !rings.iter().any(|(r, _)| shares_edge(r, &ring)) {
       break;
     }
-    let n = pts.len();
-    let area: f64 = (0..n)
-      .map(|i| {
-        let (a, b) = (pts[i], pts[(i + 1) % n]);
-        a.0 * b.1 - b.0 * a.1
-      })
-      .sum();
-    rings.push((ring, area));
+    rings.push((ring, signed_ring_area(pts)));
     end += 1;
+  }
+  for edges in &underlays[start..end] {
+    emit_seam_underlay(edges, end, &color, out);
   }
   if rings.len() < 2 {
     return start;
@@ -25119,17 +25250,15 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let saved_letterboxed_range =
     LETTERBOXED_RANGE.with(|c| c.replace(letterboxed_range));
   let tiles = abutting_rectangles(&primitives, &bb, svg_w, svg_h);
+  let plain = plain_opaque_polygons(&primitives, &bb, svg_w);
+  let underlays =
+    polygon_seam_underlays(&primitives, &plain, &bb, svg_w, svg_h);
   let mut prim_index = 0;
   // The group-opening primitives (with their indices) not yet closed.
   let mut open_groups: Vec<(Primitive, usize)> = Vec::new();
   while prim_index < primitives.len() {
     let end = emit_polygon_seam_run(
-      &primitives,
-      prim_index,
-      &bb,
-      svg_w,
-      svg_h,
-      &mut svg,
+      &plain, &underlays, prim_index, &bb, svg_w, svg_h, &mut svg,
     );
     if end > prim_index {
       prim_index = end;

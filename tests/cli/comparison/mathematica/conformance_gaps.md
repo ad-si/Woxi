@@ -12243,7 +12243,9 @@ Found comparing the graphics-tests renders (2026-11):
   `BarLegend` (wolframscript: `BarLegend[{f, roundedMinMax[…]}]`); an
   explicit `PlotLegends -> BarLegend[…]` is drawn.
 - Woxi's own SVG rasterizer (`Export[…png, Import[svg]]`) anti-aliases
-  each polygon on its own, so abutting opaque polygons show thin seams.
+  each polygon on its own, so abutting opaque polygons show thin seams
+  where only a part of an edge is shared (edges with both corners in common
+  are closed by a band of the first polygon's color below them).
   A function plot's `ColorFunction` curve and fill are now one element
   each, painted with a horizontal gradient through the vertex colors
   (Wolfram's `VertexColors`); a `ColorFunction` curve whose x does not
