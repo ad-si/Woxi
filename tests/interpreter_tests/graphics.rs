@@ -23653,6 +23653,33 @@ mod plot3d {
       }
     }
 
+    /// A sample one rounding error away from a removable singularity
+    /// (`-0.7 + 35 * 1.4/49` is `0.3` but for the last bit) evaluates to
+    /// noise as large as `10^14`; the curve is drawn smooth through it.
+    #[test]
+    fn plot_draws_no_spike_at_a_removable_singularity() {
+      let top = |code: &str| -> f64 {
+        interpret(&format!(
+          "Max[Cases[{code}, Line[p_] :> Max[p[[All, 2]]], Infinity]]"
+        ))
+        .unwrap()
+        .replace("*^", "e")
+        .parse()
+        .unwrap()
+      };
+      let smooth = top(
+        "Plot[Abs[2 x/(x^2 - 0.3^2) - 1/(x - 0.3) - 1/(x + 0.3) + Cos[x]], \
+         {x, -0.7, 0.7}, PlotRange -> All]",
+      );
+      assert!((0.9..1.1).contains(&smooth), "spike of height {smooth}");
+      // A pole and a needle that is really there keep their height.
+      let pole = top("Plot[1/Abs[x - 0.3], {x, -0.7, 0.7}, PlotRange -> All]");
+      assert!(pole > 1e6, "{pole}");
+      let needle =
+        top("Plot[Exp[-(10^4 (x - 0.3))^2], {x, -0.7, 0.7}, PlotRange -> All]");
+      assert!(needle > 0.99, "{needle}");
+    }
+
     /// `Ticks -> {f[len], …}`: a tick function may be a definition with
     /// several argument lists (`f[len_][min_, max_] := …`), applied to the
     /// displayed range like a plain function symbol.

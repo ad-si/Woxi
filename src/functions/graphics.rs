@@ -77877,7 +77877,7 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
         }]
       }
       "Plus" if contains_presentation_head(expr) => {
-        joined_label_runs(args, " + ", false, italic)
+        sum_label_runs(args, italic)
       }
       // Evaluated arithmetic (`Times[15, Degree]`, a choice list
       // `Manipulate` evaluated) typesets like its held form below.
@@ -78311,6 +78311,32 @@ fn joined_label_runs(
     } else {
       runs.extend(manipulate_label_runs(part, italic));
     }
+  }
+  runs
+}
+
+/// Runs for the terms of a sum: a negative term after the first is
+/// subtracted (`t - t₀`) rather than added with its sign (`t + -t₀`).
+fn sum_label_runs(terms: &[Expr], italic: bool) -> Vec<LabelRun> {
+  let mut runs: Vec<LabelRun> = Vec::new();
+  for (i, term) in terms.iter().enumerate() {
+    let mut term_runs = manipulate_label_runs(term, italic);
+    if i > 0 {
+      let unsigned = term_runs
+        .first()
+        .and_then(|r| r.text.strip_prefix('-'))
+        .map(str::to_string);
+      let separator = if unsigned.is_some() { " - " } else { " + " };
+      if let Some(text) = unsigned {
+        term_runs[0].text = text;
+      }
+      runs.push(LabelRun {
+        text: separator.to_string(),
+        italic: false,
+        ..Default::default()
+      });
+    }
+    runs.extend(term_runs.into_iter().filter(|r| !r.text.is_empty()));
   }
   runs
 }
@@ -88848,6 +88874,24 @@ mod manipulate_dynamic_control_list_tests {
         ("big".to_string(), "{r = 5}".to_string()),
       ]
     );
+  }
+
+  /// An evaluated difference of styled pieces reads as a subtraction in a
+  /// caption, `a - b2` and not `a + -b2`.
+  #[test]
+  fn styled_difference_in_a_caption_is_a_subtraction() {
+    for (code, text) in [
+      (
+        r#"Row[{Style["a", Italic] - Style["b", Italic] c}]"#,
+        "a - b c",
+      ),
+      (r#"Style["a", Bold] - Style["b", Bold]"#, "a - b"),
+      (r#"Style["a", Bold] + Style["b", Bold]"#, "a + b"),
+    ] {
+      let e = crate::interpret_to_expr(code).unwrap();
+      let runs = manipulate_label_runs(&e, false);
+      assert_eq!(manipulate_label_text(&runs), text, "{code}");
+    }
   }
 
   /// `Labeled[controls, label, position]` in a control layout, bare or
