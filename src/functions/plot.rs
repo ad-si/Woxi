@@ -20215,6 +20215,21 @@ pub(crate) fn parse_image_padding(value: &Expr) -> Option<[f64; 4]> {
   Some([l?, r?, b?, t?])
 }
 
+/// `ImagePadding` for a 3D picture as `[left, right, bottom, top]` points,
+/// its automatic sides (`{{30, Automatic}, {30, 30}}`) left at 0: the
+/// scene is fitted into the region inside the given band. Wolfram's
+/// snapshot of a Demonstration's sphere-framed `ParametricPlot3D` trajectory
+/// at `ImageSize -> {420, 420}` with that padding draws its box 300 px wide,
+/// as this gives (303 px), where dropping the padding drew it 341 px wide.
+/// `None` for a fully automatic or unreadable value.
+pub(crate) fn parse_image_padding_3d(value: &Expr) -> Option<[f64; 4]> {
+  let sides = parse_image_padding_sides(value)?.map(|s| s.unwrap_or(0.0));
+  sides
+    .iter()
+    .all(|v| v.is_finite() && *v >= 0.0)
+    .then_some(sides)
+}
+
 /// `ImagePadding` as (left, right, bottom, top) in points, each side
 /// `None` where it is automatic (`All`/`Automatic`, which may also be
 /// given per side: `{{40, All}, {All, 10}}`). `None` for a fully automatic
