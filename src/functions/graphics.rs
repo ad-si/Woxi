@@ -61384,6 +61384,18 @@ pub(crate) fn wrap_wide_grid_text(
 /// Unlike the layout of a `Pane` (which sets its prose itself), the area
 /// also breaks running text, a long string or a `Row` of words, and the
 /// items of a nested `Column`.
+/// Whether `e` is a `Column[{DisplayForm[…], …}]` of typeset lines, as
+/// [`wrap_list_text_in`] breaks a long expression.
+fn column_of_display_form_lines(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+    if name == "Column"
+      && matches!(args.first(), Some(Expr::List(lines))
+        if !lines.is_empty()
+          && lines.iter().all(|l| matches!(l,
+            Expr::FunctionCall { name, args }
+              if name == "DisplayForm" && args.len() == 1))))
+}
+
 pub fn wrap_wide_text_to_width(expr: &Expr, width: f64) -> Option<Expr> {
   wrap_wide_layout_text(expr, width, &[], false, true, &|c| {
     parse_svg_wh(&crate::evaluator::expr_to_svg(c)).0
@@ -61967,6 +61979,12 @@ fn wrap_list_text_in(
     {
       let content =
         wrap_list_text_in(&args[0], width, styles, false, cell_width, prose)?;
+      // Lines already typeset in the standard form (`DisplayForm` boxes)
+      // stack as a plain `Column`: under the `StandardForm` wrapper the
+      // column itself would be boxed and set glyph by glyph as one formula.
+      if column_of_display_form_lines(&content) {
+        return Some(content);
+      }
       Some(rebuilt(name, args, content))
     }
     Expr::FunctionCall { name, args }

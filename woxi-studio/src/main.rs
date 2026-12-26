@@ -23733,10 +23733,54 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       "no blue face may show through: {hidden:?}"
     );
     assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
+    // Outlines are placed in the draw order in pieces, cut where a face in
+    // front may hide part of them, so the same edge can be split at other
+    // points in the two pictures: compare the lines the pieces cover.
+    type Segment = ((String, String), (String, String));
+    let point = |p: &(String, String)| -> (f64, f64) {
+      (
+        p.0.parse().unwrap_or(f64::NAN),
+        p.1.parse().unwrap_or(f64::NAN),
+      )
+    };
+    let on_some = |q: (f64, f64), set: &std::collections::BTreeSet<Segment>| {
+      set.iter().any(|(a, b)| {
+        let (a, b) = (point(a), point(b));
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 == 0.0 {
+          0.0
+        } else {
+          (((q.0 - a.0) * dx + (q.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
+        };
+        let (px, py) = (a.0 + t * dx, a.1 + t * dy);
+        (q.0 - px).hypot(q.1 - py) <= 0.2
+      })
+    };
+    let covered_by =
+      |from: &std::collections::BTreeSet<Segment>,
+       by: &std::collections::BTreeSet<Segment>| {
+        from
+          .iter()
+          .find(|(a, b)| {
+            let (a, b) = (point(a), point(b));
+            !(0..=8).all(|k| {
+              let t = f64::from(k) / 8.0;
+              on_some((a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1)), by)
+            })
+          })
+          .cloned()
+      };
+    let (hollow_edges, sheet_edges) = (outlines(&hollow), outlines(&sheet));
     assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
+      covered_by(&sheet_edges, &hollow_edges),
+      None,
       "the transparent cells keep every edge they had"
+    );
+    assert_eq!(
+      covered_by(&hollow_edges, &sheet_edges),
+      None,
+      "the transparent cells draw no edge the opaque ones lacked"
     );
   }
 
