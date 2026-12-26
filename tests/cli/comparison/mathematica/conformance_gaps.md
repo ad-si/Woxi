@@ -14539,11 +14539,27 @@ Show[ParametricPlot3D[{(1 - v) Cos[t], (1 - v) Sin[t], v}, {t, 0, 2 Pi},
 
 shades the cone in exactly the proportions of `Lighter[Brown, .5]`
 (`RGBColor[102, 90, 77]/255` on its dark side), which only white light
-gives. So a `ParametricPlot3D` `PlotStyle` color with no lights of its own,
-in a plot with no `Lighting` option, carries no `Lighting` in Woxi and is
-relit by an enclosing `Show`. Whether `Plot3D` or `ContourPlot3D` differ
-from `ParametricPlot3D` here, or the first snapshot has another cause, was
-not checked.
+gives. A third snapshot, of a tube extracted into a `Graphics3D` with white
+lights, shows a plain `PlotStyle -> Gray` still tinted brown and blue by the
+default lights. So Woxi leaves a `ParametricPlot3D` color without `Lighting`
+only when it was given in a `FaceForm` (and neither style nor plot names
+lights); a plain color carries the default lights. That `FaceForm` is what
+tells the two apart was not checked, nor whether `Plot3D` or `ContourPlot3D`
+do the same.
+
+## Text outside the `PlotRange` of a `Graphics3D` (unverified)
+
+```wolfram
+Graphics3D[{Sphere[{0, 0, 0}, .3], Text["below", {0, 0, -.75}]},
+ PlotRange -> {{-2.5, 2.5}, {-.5, 2.5}, {-.5, .5}}, ViewPoint -> {1, -2, 2}]
+```
+
+In a published Demonstration's snapshots a label placed like this one, a
+quarter unit below the box, is missing, while one lying on the box's lower
+edge is drawn. Snapshots of another, unboxed (`Boxed -> False`) scene do show
+axis names just past the ends of the range. Woxi draws text wherever it is
+anchored. Which condition decides was not checked, since no wolframscript was
+available.
 
 ## Highlight of a `PlotStyle` color under a plot's `Lighting` option (unverified)
 

@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `"Directional"` light placed at a scene point shines toward the middle of
+    the `Graphics3D` box, a surface extracted from a 3D plot keeps its
+    `MeshStyle` lists and the default lights of its `PlotStyle` color, and
+    `GridLinesStyle -> {xstyle, ystyle}` also splits bare directives
+    (`{Thin, LightGray}`).
 - A `Manipulate` choice labeled with arithmetic around a `TraditionalForm`
     formula (`TraditionalForm[Log[x]]^2`) is typeset with italic letters like
     a bare `TraditionalForm` choice, instead of as upright text.
