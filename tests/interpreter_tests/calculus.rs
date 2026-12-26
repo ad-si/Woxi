@@ -7102,9 +7102,11 @@ mod nintegrate {
   }
 
   // Helper to extract (re, im) from a "k.kkk", "k.kkk*I" or
-  // "k.kkk + k.kkk*I" NIntegrate result string.
+  // "k.kkk + k.kkk*I" NIntegrate result string (parts may carry a
+  // "*^e" exponent).
   fn parse_complex(s: &str) -> (f64, f64) {
-    let s = s.trim();
+    let s = s.trim().replace("*^", "e");
+    let s = s.as_str();
     if let Some(stripped) = s.strip_suffix("*I") {
       if let Some(idx) = stripped.rfind(" + ") {
         return (
@@ -7163,6 +7165,30 @@ mod nintegrate {
   #[test]
   fn nintegrate_contour_starts_real() {
     assert_approx_complex("NIntegrate[z, {z, 2, 2 I}]", -4.0, 0.0, 1e-8);
+  }
+
+  // The quadrature samples only interior points of each segment, so an
+  // integrand that is 0/0 at a waypoint but finite next to it still
+  // integrates: (1/w - w)/(2 w (1/w^2 + w^2 + 1)) = (1 - w^2)/(2 (w^4 + w^2 + 1)),
+  // whose antiderivative is Log[(w^2 + w + 1)/(w^2 - w + 1)]/4.
+  #[test]
+  fn nintegrate_contour_removable_singularity_at_waypoint() {
+    let result = woxi::interpret_with_stdout(
+      "NIntegrate[(1/w - w)/(2 w (1/w^2 + w^2 + 1)), {w, 0, 1/2 + I/2}]",
+    )
+    .unwrap();
+    assert!(
+      result.warnings.is_empty(),
+      "unexpected messages: {:?}",
+      result.warnings
+    );
+    // Log[(z^2 + z + 1)/(z^2 - z + 1)]/4 at z = (1 + I)/2.
+    let (re, im) = parse_complex(&result.result);
+    assert!(
+      (re - 0.3206186696826921).abs() < 1e-9
+        && (im - 0.14700065088689188).abs() < 1e-9,
+      "got {re} + {im}*I"
+    );
   }
 
   // The argument principle: (1/(2 Pi I)) times the contour integral of
