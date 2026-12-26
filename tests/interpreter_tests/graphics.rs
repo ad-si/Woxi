@@ -23161,6 +23161,73 @@ mod plot3d {
       assert!(label("").contains("text-anchor=\"start\""));
     }
 
+    /// The `x` and `text-anchor` of every line of the label drawn by
+    /// `Text[label, {2, 1}, offset]` in a 400 points wide picture whose
+    /// range `{0, 4}` puts the anchor at its middle.
+    fn text_label_lines(label: &str, offset: &str) -> (String, Vec<f64>) {
+      let svg = export_svg(&format!(
+        "Graphics[{{Text[{label}, {{2, 1}}{offset}]}}, \
+         PlotRange -> {{{{0, 4}}, {{0, 2}}}}, ImageSize -> {{400, 200}}, \
+         AspectRatio -> Full]"
+      ));
+      let text = svg.split("<text ").nth(1).expect("a label").to_string();
+      let anchor = text
+        .split_once("text-anchor=\"")
+        .and_then(|(_, r)| r.split_once('"'))
+        .expect("an anchored label")
+        .0
+        .to_string();
+      let xs = text
+        .split("<tspan x=\"")
+        .skip(1)
+        .map(|t| t.split_once('"').unwrap().0.parse().unwrap())
+        .collect();
+      (anchor, xs)
+    }
+
+    /// Regression: a `Column` without an alignment of its own, set as a
+    /// `Text` label of a `Graphics`, centered its lines instead of setting
+    /// them flush left.
+    #[test]
+    fn text_column_label_sets_its_lines_flush_left_by_default() {
+      for label in [
+        "Column[{\"a long heading\", \"b\"}]",
+        "Style[Column[{\"a long heading\", \"b\"}], 20]",
+        "Column[{Row[{\"a long \", Style[\"heading\", Blue]}], \"b\"}]",
+      ] {
+        let (anchor, xs) = text_label_lines(label, "");
+        assert_eq!(anchor, "start", "{label}");
+        assert_eq!(xs.len(), 2, "{label}");
+        assert_eq!(xs[0], xs[1], "{label}");
+        assert!(xs[0] < 190.0, "the block stays centered: {label} {xs:?}");
+      }
+      let centered = "Column[{\"a long heading\", \"b\"}, Center]";
+      assert_eq!(text_label_lines(centered, "").0, "middle");
+      let right = "Column[{\"a long heading\", \"b\"}, Right]";
+      assert_eq!(text_label_lines(right, "").0, "end");
+    }
+
+    /// An offset of `-1` puts the left edge of the label's box on the
+    /// anchor, so that is where flush-left lines start (and flush-right
+    /// lines end for `1`), whatever sizes the lines are set in.
+    #[test]
+    fn text_column_label_offset_puts_its_edge_on_the_anchor() {
+      for items in [
+        "{\"a long heading\", \"b\"}",
+        "{Style[\"large\", 30], \"a small line\"}",
+      ] {
+        for (alignment, offset) in [("", ", {-1, 0}"), (", Right", ", {1, 0}")]
+        {
+          let label = format!("Column[{items}{alignment}]");
+          let (_, xs) = text_label_lines(&label, offset);
+          assert_eq!(xs.len(), 2, "{label}");
+          for x in xs {
+            assert!((x - 200.0).abs() < 1.0, "{label}{offset}: {x}");
+          }
+        }
+      }
+    }
+
     /// An Epilog may pin its overlay with `Scaled[{sx, sy}]` — a fraction
     /// of the plot range — and may inset a whole other picture, which
     /// keeps its own size. Neither used to draw anything.
@@ -85350,9 +85417,14 @@ mod list_plot_frame {
       r#"Graphics[Text[Column[{"ab", "abcdefgh"}, Alignment -> Right], {0, 0}]]"#,
     );
     assert!(right.contains("text-anchor=\"end\""), "{right}");
-    let centered =
-      export_svg(r#"Graphics[Text[Column[{"ab", "abcdefgh"}], {0, 0}]]"#);
+    let centered = export_svg(
+      r#"Graphics[Text[Column[{"ab", "abcdefgh"}, Center], {0, 0}]]"#,
+    );
     assert!(centered.contains("text-anchor=\"middle\""), "{centered}");
+    // Flush left is the default, as in Wolfram.
+    let default =
+      export_svg(r#"Graphics[Text[Column[{"ab", "abcdefgh"}], {0, 0}]]"#);
+    assert_eq!(default, left);
   }
 
   #[test]
