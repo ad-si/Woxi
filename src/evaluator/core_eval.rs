@@ -1443,6 +1443,25 @@ fn name_count_only_iterators(
 /// dropped, as by wolframscript; any other one is reported (`::itform`, or
 /// `::itfn` for `NSum`/`NProduct`) and the call stays unevaluated.
 fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
+  // With no iterator at all, the first option is taken for one.
+  if let [_, option @ Expr::Rule { .. }, rest @ ..] = args
+    && rest.iter().all(|a| matches!(a, Expr::Rule { .. }))
+  {
+    let (tag, text) = if matches!(name, "NSum" | "NProduct") {
+      ("itfn", "{} does not have the correct form for an iterator.")
+    } else {
+      (
+        "vloc",
+        "The variable {} cannot be localized so that it can be assigned to \
+         numerical values.",
+      )
+    };
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!("{name}::{tag}: {text}"),
+      &[option],
+    ));
+    return Some(crate::helpers::unevaluated(name, args));
+  }
   let is_empty = |e: &Expr| matches!(e, Expr::List(items) if items.is_empty());
   let iterator_end = args.iter().rposition(|a| {
     !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })

@@ -3646,6 +3646,9 @@ pub fn integer_exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Integer(b) => BigInt::from(*b),
       Expr::BigInteger(b) => b.clone(),
       // A non-integer base is invalid: emit IntegerExponent::ibase.
+      other if !crate::functions::predicate_ast::is_numeric_q(other) => {
+        return Ok(unevaluated("IntegerExponent", args));
+      }
       _ => {
         emit_integer_exponent_ibase(&args[1]);
         return Ok(unevaluated("IntegerExponent", args));

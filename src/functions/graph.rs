@@ -10450,6 +10450,13 @@ pub fn find_minimum_cost_flow_ast(
     Expr::List(rows) if !rows.is_empty() => rows,
     _ => return Ok(unevaluated(args)),
   };
+  // Nothing has to flow from a vertex to itself.
+  if let (Expr::Integer(s), Expr::Integer(t)) = (&args[1], &args[2])
+    && s == t
+    && (1..=matrix.len() as i128).contains(s)
+  {
+    return Ok(Expr::Integer(0));
+  }
   let n = matrix.len();
   let mut all_integer = true;
   let mut cost = vec![vec![0.0f64; n]; n];

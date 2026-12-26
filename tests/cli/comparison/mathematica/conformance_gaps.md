@@ -16526,3 +16526,23 @@ Found by replacing one part of a test snippet by another value.
 - `NIntegrate` complains once about symbolic limits or integrands, WL three
   times.
 - Messages about numbers as arguments (`Clip::rtwo`) are laid out in one line.
+
+Found with seed 10:
+
+- Calls that WL leaves unevaluated because an option does not fit, such as
+  `Graph[{1->2,2->3},EdgeWeight->{1}]`, still make a graph in Woxi.
+- `NumberForm`, `PaddedForm`, `ScientificForm` and `EngineeringForm` with an
+  unusable format print `::iprf` and the default format in WL; Woxi keeps the
+  call.
+- `Series[Sec[x+1],{x,0,3}]` (and `Csc`, `Tan`, `Sech`): WL factors the
+  coefficients, `Sec[1]*(1/2+Tan[1]^2)`.
+- `Integrate[Exp[-x^3],{x,-Infinity,Infinity}]` lacks `Integrate::idiv`.
+- `Series[a^2,{x,Infinity,3}]` is `a^2` in WL and a `SeriesData` in Woxi.
+- `Minimize[x^2,z,Integers]` is `{x^2,{z->-24}}` in WL.
+- `Roots` of a disjunction with a part that is no polynomial prints
+  `Roots::neq` twice.
+- `FactorSquareFreeList` with inexact or fractional powers, and
+  `MittagLefflerE` of orders above 2.
+- `Simplify` under assumptions that are `False`, and `Simplify[Sqrt[1/x],x>0]`.
+- `InverseFourier[{1.,2.,3.},{2}]` is an element of the forward transform in
+  WL.

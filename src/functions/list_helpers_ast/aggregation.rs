@@ -1621,16 +1621,26 @@ fn dimension_bins(
     }
     Some(Expr::List(outer))
       if outer.len() == 1
-        && matches!(&outer[0], Expr::List(edges) if edges.len() >= 2) =>
+        && matches!(&outer[0], Expr::List(edges) if edges.len() >= 2
+          || edges.iter().any(|e| edge_to_f64(e).is_none())) =>
     {
       let Expr::List(edges) = &outer[0] else {
         unreachable!()
       };
-      let edges: Vec<f64> =
-        edges.iter().map(edge_to_f64).collect::<Option<_>>()?;
-      return Some(DimBins::Edges(edges));
+      let values: Option<Vec<f64>> = edges.iter().map(edge_to_f64).collect();
+      if values.is_none() {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{head}::cvals: The bin specification "),
+          &Expr::List(outer.clone()),
+          " is not a list containing real values, Infinity and -Infinity.",
+        ));
+      }
+      return values.map(DimBins::Edges);
     }
-    Some(Expr::List(spec)) if spec.len() == 2 || spec.len() == 3 => {
+    Some(Expr::List(spec))
+      if (spec.len() == 2 || spec.len() == 3)
+        && spec.iter().all(|e| numeric_expr_to_f64(e).is_some()) =>
+    {
       let min_v = numeric_expr_to_f64(&spec[0])?;
       let max_v = numeric_expr_to_f64(&spec[1])?;
       let dx = match spec.get(2) {

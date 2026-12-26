@@ -88,7 +88,10 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else {
           crate::emit_message(&crate::syntax::format_message_with_expr(
             "N::precbd: Requested precision ",
-            other,
+            match other {
+              Expr::List(items) if items.len() == 2 => &items[0],
+              _ => other,
+            },
             " is not a machine-sized real number between $MinPrecision and $MaxPrecision.",
           ));
           return Ok(unevaluated("N", args));
@@ -7120,37 +7123,6 @@ pub fn variables_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Variables expects exactly 1 argument".into(),
     ));
   }
-  // Variables only applies to polynomials. A relational or logical expression
-  // (equation, inequality, And/Or/...) is not a polynomial, so wolframscript
-  // returns {} rather than treating the whole expression as one variable.
-  let head = crate::evaluator::evaluate_function_call_ast(
-    "Head",
-    std::slice::from_ref(&args[0]),
-  )?;
-  if let Expr::Identifier(h) = &head
-    && matches!(
-      h.as_str(),
-      "Equal"
-        | "Unequal"
-        | "Less"
-        | "Greater"
-        | "LessEqual"
-        | "GreaterEqual"
-        | "Inequality"
-        | "And"
-        | "Or"
-        | "Not"
-        | "Nand"
-        | "Nor"
-        | "Xor"
-        | "Implies"
-        | "Equivalent"
-        | "SameQ"
-        | "UnsameQ"
-    )
-  {
-    return Ok(Expr::List(vec![].into()));
-  }
   let mut vars = Vec::new();
   collect_variables(&args[0], &mut vars);
   // A string on its own, or in a list, counts as one.
@@ -7189,6 +7161,33 @@ pub(crate) fn polynomial_kernels(polynomials: &[Expr]) -> Vec<Expr> {
 }
 
 fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
+  // A rule, a relation or a logical expression is no part of a polynomial,
+  // and names no variable.
+  let head = crate::evaluator::pattern_matching::get_expr_head(expr);
+  if matches!(
+    head.as_str(),
+    "Rule"
+      | "RuleDelayed"
+      | "Equal"
+      | "Unequal"
+      | "Less"
+      | "Greater"
+      | "LessEqual"
+      | "GreaterEqual"
+      | "Inequality"
+      | "And"
+      | "Or"
+      | "Not"
+      | "Nand"
+      | "Nor"
+      | "Xor"
+      | "Implies"
+      | "Equivalent"
+      | "SameQ"
+      | "UnsameQ"
+  ) {
+    return;
+  }
   match expr {
     Expr::Integer(_)
     | Expr::Real(_)
@@ -8067,6 +8066,82 @@ fn fourier_impl(
     let mut dense_args = args.to_vec();
     dense_args[0] = dense;
     return fourier_impl(func_name, &dense_args, inverse);
+  }
+
+  // Fourier[list, positions] picks elements of the transform.
+  if let [data, positions, options @ ..] = args
+    && matches!(
+      positions,
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::List(_)
+    )
+  {
+    let mut whole_args = vec![data.clone()];
+    whole_args.extend_from_slice(options);
+    let whole = fourier_impl(func_name, &whole_args, inverse)?;
+    if !matches!(whole, Expr::List(_)) {
+      return Ok(unevaluated(func_name, args));
+    }
+    let paths: Vec<Vec<Expr>> = match positions {
+      Expr::List(ps) if ps.iter().all(|p| matches!(p, Expr::List(_))) => ps
+        .iter()
+        .map(|p| match p {
+          Expr::List(path) => path.to_vec(),
+          other => vec![other.clone()],
+        })
+        .collect(),
+      Expr::List(path) => vec![path.to_vec()],
+      other => vec![vec![other.clone()]],
+    };
+    // A list of positions of a vector goes a level too deep.
+    if matches!(positions, Expr::List(ps)
+        if matches!(ps.first(), Some(Expr::List(_))))
+      && matches!(&whole, Expr::List(items)
+        if !matches!(items.first(), Some(Expr::List(_))))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{func_name}::partd1: Depth of object "),
+        data,
+        " is not sufficient for the given part specification.",
+      ));
+      return Ok(unevaluated(func_name, args));
+    }
+    let mut values = Vec::with_capacity(paths.len());
+    for path in &paths {
+      let mut current = whole.clone();
+      for step in path {
+        let next = match (&current, expr_to_i128(step)) {
+          (Expr::List(items), Some(n)) if n != 0 => {
+            let i = if n > 0 {
+              n - 1
+            } else {
+              items.len() as i128 + n
+            };
+            usize::try_from(i).ok().and_then(|i| items.get(i)).cloned()
+          }
+          _ => None,
+        };
+        let Some(next) = next else {
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(format!(
+              "{func_name}::psl1: Position specification "
+            )),
+            crate::syntax::MessagePiece::Expr(positions),
+            crate::syntax::MessagePiece::Text(" in ".to_string()),
+            crate::syntax::MessagePiece::Expr(&unevaluated(func_name, args)),
+            crate::syntax::MessagePiece::Text(
+              " is not applicable.".to_string(),
+            ),
+          ]));
+          return Ok(unevaluated(func_name, args));
+        };
+        current = next;
+      }
+      values.push(match try_extract_complex_float(&current) {
+        Some((re, im)) if fourier_round(im) == 0.0 => Expr::Real(re),
+        _ => current,
+      });
+    }
+    return Ok(Expr::List(values.into()));
   }
 
   let items = match &args[0] {
