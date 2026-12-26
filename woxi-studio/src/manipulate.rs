@@ -110,8 +110,10 @@ pub enum ControlState {
     exact_value: Option<f64>,
     /// The InputForm of an exact initial value its `f64` position cannot
     /// reproduce (`Sqrt[3]`, see
-    /// `ManipulateControl::Continuous::exact_initial_code`), bound while
-    /// the slider still sits on `exact_value`.
+    /// `ManipulateControl::Continuous::exact_initial_code`), or of a value
+    /// with no position at all that the body or a button assigned (an
+    /// equation, a string). Bound and shown while the slider still sits on
+    /// `exact_value`.
     exact_code: Option<String>,
     /// `ControlType -> VerticalSlider`: rendered with `vertical_slider`
     /// instead of the default horizontal `slider`.
@@ -726,6 +728,7 @@ impl ControlState {
     };
     match self {
       ControlState::Continuous {
+        name,
         current,
         is_real,
         exact_value,
@@ -777,6 +780,16 @@ impl ControlState {
               *step = span / 100.0;
             }
           }
+        } else if *unit == SliderUnit::Plain
+          && !matches!(&expr, Expr::Identifier(s)
+            if s.trim_end_matches('$') == name.trim_end_matches('$'))
+        {
+          // A value that is no number (an equation, a string) has no place
+          // on the rail: the thumb stays put, while the variable holds the
+          // value and the readout shows it, as in Wolfram. The variable's
+          // own unset symbol is no value at all.
+          *exact_code = Some(woxi::syntax::expr_to_source_form(&expr));
+          *exact_value = Some(*current);
         }
       }
       ControlState::Trigger {
@@ -2375,6 +2388,15 @@ impl ManipulateState {
     }
     cache.push((key, icon.clone()));
     icon
+  }
+
+  /// The width (px) of a `Continuous` control's value readout: a fixed
+  /// column, widened for a typeset value (an equation) that outgrows it.
+  pub fn continuous_readout_width(&self, ctrl: &ControlState) -> f32 {
+    const COLUMN: f32 = 72.0;
+    self
+      .continuous_value_icon(ctrl)
+      .map_or(COLUMN, |icon| icon.width.max(COLUMN))
   }
 
   /// Which side of the output the control at `ctrl_idx` sits on: its own
@@ -17734,6 +17756,77 @@ mod repeated_option_tests {
     state.reevaluate();
     let svg = state.current_svg().expect("picture").to_string();
     assert!(svg.contains("v5.w5."), "picture after the drag: {svg}");
+  }
+
+  /// A body may assign a slider's variable something that is no number: a
+  /// disabled `"Labeled"` slider used as a display of an exact result that
+  /// is an equation for some settings. The readout then shows that value in
+  /// full instead of the last number, and the variable holds it; a numeric
+  /// result is shown as a number again.
+  #[test]
+  fn slider_shows_non_numeric_value_assigned_by_body() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[res = Switch[k, 1, 3/4, 2, Text[u^3 + 2 u + 7 == w], \
+         3, \"none\", _, 1.5]; k, {{k, 1}, {1, 2, 3, 4}}, \
+       {{res, 0}, 0, 2, Appearance -> \"Labeled\", Enabled -> False}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    state.reevaluate();
+    let slider = state
+      .controls
+      .iter()
+      .position(|c| matches!(c, ControlState::Continuous { .. }))
+      .expect("slider");
+    let setter = 1 - slider;
+    let pick = |state: &mut ManipulateState, choice: &str| {
+      assert!(state.select_discrete(setter, choice));
+      state.apply_tracking(setter);
+      state.reevaluate();
+    };
+    assert_eq!(state.controls[slider].current_code(), "3/4");
+    let column = state.continuous_readout_width(&state.controls[slider]);
+
+    pick(&mut state, "2");
+    let code = state.controls[slider].current_code();
+    assert!(code.starts_with("Text[") && code.contains("=="), "{code}");
+    assert!(
+      state
+        .continuous_value_icon(&state.controls[slider])
+        .is_some(),
+      "the equation is typeset"
+    );
+    assert!(
+      state.continuous_readout_width(&state.controls[slider]) > column,
+      "the readout makes room for the equation"
+    );
+
+    pick(&mut state, "3");
+    assert_eq!(state.controls[slider].current_code(), "\"none\"");
+    assert!(
+      state
+        .continuous_value_icon(&state.controls[slider])
+        .is_some()
+    );
+
+    pick(&mut state, "4");
+    assert_eq!(state.controls[slider].current_code(), "1.5");
+    assert!(
+      state
+        .continuous_value_icon(&state.controls[slider])
+        .is_none()
+    );
+  }
+
+  /// A variable that is still unset reads back as its own symbol, which
+  /// leaves the slider on its number.
+  #[test]
+  fn slider_ignores_its_own_unset_symbol() {
+    let expr = woxi::interpret_to_expr("Manipulate[q, {{q, 1}, 0, 2}]")
+      .expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    state.controls[0].set_current_from_code("q");
+    assert_eq!(state.controls[0].current_code(), "1");
   }
 
   /// A slider and a setter row sharing one variable: the slider starts on
