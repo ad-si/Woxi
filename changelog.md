@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `Dot` of integer vectors and matrices multiplies in plain integer
+    arithmetic, switching to big integers on overflow, instead of building a
+    symbolic sum per entry: a product of two 248 × 248 integer matrices
+    takes about 0.04 s instead of 1.5 s.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
