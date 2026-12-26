@@ -16971,6 +16971,32 @@ mod grad {
 mod recurrence_table {
   use super::*;
 
+  // The second argument may be an expression in the functions, such as
+  // `a[n]`, rather than only their names.
+  #[test]
+  fn expression_of_the_functions() {
+    assert_eq!(
+      interpret(
+        "{RecurrenceTable[{x[t + 1] == 4 x[t] (1 - x[t]), x[0] == 1/10}, x[t], {t, 3}], \
+          RecurrenceTable[{x[t + 1] == 4 x[t] (1 - x[t]), x[0] == 1/10}, x[t]^2, {t, 0, 2}], \
+          RecurrenceTable[{a[n + 1] == a[n] + b[n], b[n + 1] == b[n] + 1, a[1] == 1, b[1] == 0}, \
+            {a[n], b[n]}, {n, 4}], \
+          RecurrenceTable[{a[n + 1] == a[n] + 1, a[1] == 1}, a[n] + a[n - 1], {n, 2, 4}]}"
+      )
+      .unwrap(),
+      "{{9/25, 576/625, 112896/390625}, {1/100, 81/625, 331776/390625}, \
+       {{1, 0}, {1, 1}, {2, 2}, {4, 3}}, {3, 5, 7}}"
+    );
+    assert_eq!(
+      interpret(
+        "RecurrenceTable[{x[t + 1] == 1 - 7/5 x[t]^2 + 3/10 x[t - 1], x[0] == 4/5, x[1] == 3/10}, \
+          x[t], {t, 3}]"
+      )
+      .unwrap(),
+      "{3/10, 557/500, -809243/1250000}"
+    );
+  }
+
   // The equations may be joined with && instead of listed.
   #[test]
   fn conjunction_of_equations() {
