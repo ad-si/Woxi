@@ -692,8 +692,12 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       [equations, functions, variables, ..],
     ) => {
       let variables: Vec<Expr> = match variables {
+        // The numeric solvers take one range per variable, so in their
+        // `{t, end}` a symbolic `end` (it is still unevaluated here) is a
+        // bound, not a second variable.
         Expr::List(items)
-          if items.iter().all(|v| matches!(v, Expr::Identifier(_))) =>
+          if !matches!(name, "NDSolve" | "RecurrenceTable")
+            && items.iter().all(|v| matches!(v, Expr::Identifier(_))) =>
         {
           items.to_vec()
         }

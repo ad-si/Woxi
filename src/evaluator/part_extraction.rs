@@ -1017,7 +1017,7 @@ pub fn graphics_symbolic_form(expr: &Expr) -> Option<Expr> {
         // relative `Thickness[t]` stays relative, so the line scales with
         // the graphic it is placed in.
         if !s.is_scatter {
-          style.push(crate::functions::graphics::series_thickness_expr(s, 2.0));
+          style.push(crate::functions::graphics::series_thickness_expr(s));
           style.extend(crate::functions::graphics::series_dashing_expr(
             s,
             source.image_size.0,

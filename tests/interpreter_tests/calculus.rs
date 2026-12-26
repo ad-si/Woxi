@@ -11317,6 +11317,29 @@ Round[N[closed] - N[numeric], 10^-6]"
 mod ndsolve {
   use super::*;
 
+  /// Regression: the end of a `{t, end}` range given by a variable was
+  /// taken for a second independent variable (`NDSolve::dvlen`), since the
+  /// range is still unevaluated when the arguments are checked.
+  #[test]
+  fn range_end_held_by_a_variable() {
+    assert_eq!(
+      interpret(
+        "end = 2; s = NDSolve[{p'[t] == p[t], p[0] == 1}, p, {t, end}]; \
+         Abs[First[p[1.] /. s] - E] < 10^-5"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "last = 4; RecurrenceTable[{a[n + 1] == 2 a[n], a[1] == 1}, a, \
+         {n, last}]"
+      )
+      .unwrap(),
+      "{1, 2, 4, 8}"
+    );
+  }
+
   // A plot re-evaluates its held expression at every sample point; an
   // NDSolve call in it is solved once per plot (Demonstration
   // ReactionPathsOfWeiPraterComplexReactionNetworks plots 18 of them).

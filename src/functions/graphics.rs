@@ -39006,7 +39006,7 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
         }
       }
     } else {
-      series_prims.push(series_thickness_expr(sd, 1.5));
+      series_prims.push(series_thickness_expr(sd));
       // The series share one list, so a curve without `Arrowheads` resets
       // them when an earlier one set its own.
       if let Some(spec) = &sd.arrowheads {
@@ -39406,26 +39406,30 @@ fn continued_run_lines(
   lines
 }
 
-/// The `AbsoluteDashing[…]` of a dashed plot series. Relative lengths
-/// become pixels of the plot's image (`image_width` wide), so the dashes keep
-/// their size whatever picture the curve is drawn into.
 /// The weight directive of a plot series' curve: its relative
 /// `Thickness[t]` when `PlotStyle` gave one, so the weight follows the
 /// picture the curve is finally drawn in, else `AbsoluteThickness` of its
-/// pixels (`default` when it has no weight of its own).
+/// points ([`DEFAULT_CURVE_THICKNESS`] when it has no weight of its own).
+///
+/// [`DEFAULT_CURVE_THICKNESS`]: crate::functions::plot::DEFAULT_CURVE_THICKNESS
 pub(crate) fn series_thickness_expr(
   sd: &crate::syntax::PlotSeriesData,
-  default: f64,
 ) -> Expr {
   match sd.thickness_fraction {
     Some(f) => call1("Thickness", Expr::Real(f)),
     None => call1(
       "AbsoluteThickness",
-      Expr::Real(sd.thickness.unwrap_or(default)),
+      Expr::Real(
+        sd.thickness
+          .unwrap_or(crate::functions::plot::DEFAULT_CURVE_THICKNESS),
+      ),
     ),
   }
 }
 
+/// The `AbsoluteDashing[…]` of a dashed plot series. Relative lengths
+/// become pixels of the plot's image (`image_width` wide), so the dashes keep
+/// their size whatever picture the curve is drawn into.
 pub(crate) fn series_dashing_expr(
   sd: &crate::syntax::PlotSeriesData,
   image_width: u32,

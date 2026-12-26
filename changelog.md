@@ -2,6 +2,14 @@
 
 # Unreleased
 
+- `Show` keeps the 2 pt width of plot curves it combines with other
+    graphics; they used to come out 1.5 pt wide.
+- Woxi Studio places a caption written after a checkbox, setter bar or popup
+    in one `Row` right beside it instead of at the far end of the line, and
+    gives all buttons of a vertical setter bar the same width.
+- `NDSolve` and `RecurrenceTable` accept a variable holding a number as the
+    end of a `{t, end}` range, which they mistook for a second independent
+    variable (`NDSolve::dvlen`), leaving plots of the solution empty.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
