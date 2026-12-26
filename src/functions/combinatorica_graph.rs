@@ -93,6 +93,35 @@ impl CGraph {
     }
     (order, level, parent)
   }
+
+  /// Recursive depth-first search from `start`, neighbors taken in
+  /// increasing order: the visiting order and the tree edges in the order
+  /// they are discovered (as `(parent, child)` pairs).
+  fn dfs(&self, start: usize) -> (Vec<usize>, Vec<(usize, usize)>) {
+    let adj = self.adjacency();
+    let mut seen = vec![false; self.n];
+    let mut order = Vec::new();
+    let mut tree = Vec::new();
+    // An explicit stack of (vertex, index of the next neighbor to try),
+    // so deep paths cannot overflow the call stack.
+    let mut stack = vec![(start, 0usize)];
+    seen[start] = true;
+    order.push(start);
+    while let Some(&mut (u, ref mut next)) = stack.last_mut() {
+      if let Some(&w) = adj[u].get(*next) {
+        *next += 1;
+        if !seen[w] {
+          seen[w] = true;
+          order.push(w);
+          tree.push((u, w));
+          stack.push((w, 0));
+        }
+      } else {
+        stack.pop();
+      }
+    }
+    (order, tree)
+  }
 }
 
 fn int(i: usize) -> Expr {
@@ -1167,6 +1196,110 @@ fn random_tree(args: &[Expr]) -> Option<Expr> {
   radial_embedding(&[circular_graph(n, edges, false), Expr::Integer(1)])
 }
 
+/// `CompleteBinaryTree[n]`: the binary tree on `n` vertices in heap order
+/// (vertex `i` has children `2 i` and `2 i + 1`), its left-child edges
+/// listed before its right-child ones, in the rooted embedding from
+/// vertex 1.
+fn complete_binary_tree(args: &[Expr]) -> Option<Expr> {
+  let [Expr::Integer(n)] = args else {
+    return None;
+  };
+  let n = *n;
+  if !(1..=100_000).contains(&n) {
+    return None;
+  }
+  let edges: Vec<(i128, i128)> = (1..=n / 2)
+    .map(|i| (i, 2 * i))
+    .chain((1..=(n - 1) / 2).map(|i| (i, 2 * i + 1)))
+    .collect();
+  rooted_embedding(&[circular_graph(n, edges, false), Expr::Integer(1)])
+}
+
+/// `DeleteVertices[g, {v1, v2, …}]`: the subgraph induced by the vertices
+/// not named, renumbered in order.
+fn delete_vertices(args: &[Expr]) -> Option<Expr> {
+  let [graph, Expr::List(drop)] = args else {
+    return None;
+  };
+  let g = CGraph::parse(graph)?;
+  let drop: Vec<usize> = drop
+    .iter()
+    .map(|e| vertex_arg(&g, e))
+    .collect::<Option<_>>()?;
+  let keep: Vec<Expr> =
+    (0..g.n).filter(|v| !drop.contains(v)).map(int).collect();
+  induce_subgraph(&[graph.clone(), Expr::List(keep.into())])
+}
+
+/// `RootedEmbedding[g, v]`: the vertices placed in layers by their
+/// distance from `v` (the root on top at height 0, each layer one unit
+/// lower), the leaves of the breadth-first tree one unit apart from left to
+/// right and each parent centered above its outermost children.
+fn rooted_points(g: &CGraph, root: usize) -> Vec<(f64, f64)> {
+  let (order, level, parent) = g.bfs(root);
+  let mut children = vec![Vec::new(); g.n];
+  for &v in order.iter().skip(1) {
+    children[parent[v]].push(v);
+  }
+  let mut pos = vec![(0.0, 0.0); g.n];
+  // Assign x in a depth-first walk so leaves are numbered left to right.
+  let mut next_leaf = 0.0;
+  let mut stack = vec![(root, false)];
+  while let Some((v, done)) = stack.pop() {
+    let y = -(level[v].unwrap_or(0) as f64);
+    if children[v].is_empty() {
+      pos[v] = (next_leaf, y);
+      next_leaf += 1.0;
+    } else if done {
+      let first = pos[children[v][0]].0;
+      let last = pos[*children[v].last().unwrap()].0;
+      pos[v] = (f64::midpoint(first, last), y);
+    } else {
+      stack.push((v, true));
+      stack.extend(children[v].iter().rev().map(|&c| (c, false)));
+    }
+  }
+  // Center the root over the origin; unreachable vertices stay put.
+  let shift = pos[root].0;
+  for &v in &order {
+    pos[v].0 -= shift;
+  }
+  pos
+}
+
+fn rooted_embedding(args: &[Expr]) -> Option<Expr> {
+  let (graph, root) = match args {
+    [g] => (g, 0),
+    [g, Expr::Integer(v)] if *v >= 1 => (g, (*v - 1) as usize),
+    _ => return None,
+  };
+  let g = CGraph::parse(graph)?;
+  if root >= g.n {
+    return None;
+  }
+  let Expr::FunctionCall { args: gargs, .. } = graph else {
+    return None;
+  };
+  let mut parts = gargs.to_vec();
+  parts[1] = Expr::List(
+    rooted_points(&g, root)
+      .into_iter()
+      .map(|(x, y)| {
+        let coord = |c: f64| {
+          if c.fract() == 0.0 {
+            Expr::Integer(c as i128)
+          } else {
+            Expr::Real(c)
+          }
+        };
+        Expr::List(vec![Expr::List(vec![coord(x), coord(y)].into())].into())
+      })
+      .collect::<Vec<_>>()
+      .into(),
+  );
+  Some(crate::helpers::call(GRAPH, parts))
+}
+
 fn radial_embedding(args: &[Expr]) -> Option<Expr> {
   let (graph, center) = match args {
     [g] => (g, 0),
@@ -1266,6 +1399,25 @@ pub fn to_system_graph(expr: &Expr) -> Option<Expr> {
   })
 }
 
+/// The vertex `TreePlot` hangs a Combinatorica graph from when no root is
+/// named: the only vertex that is never the second entry of a stored edge
+/// `{u, v}`. Each edge is read as running from `u` to `v`, so a tree built
+/// from parent-child pairs (as `CompleteBinaryTree` builds one) is drawn
+/// from its root rather than from its center. `None` when no single vertex
+/// qualifies.
+pub fn tree_plot_root(expr: &Expr) -> Option<Expr> {
+  let g = CGraph::parse(expr)?;
+  let mut has_parent = vec![false; g.n];
+  for &(_, v) in &g.edges {
+    has_parent[v] = true;
+  }
+  let mut roots = (0..g.n).filter(|&v| !has_parent[v]);
+  match (roots.next(), roots.next()) {
+    (Some(r), None) if !g.edges.is_empty() => Some(int(r)),
+    _ => None,
+  }
+}
+
 pub fn combinatorica_graph_ast(
   name: &str,
   args: &[Expr],
@@ -1327,6 +1479,15 @@ fn evaluate(name: &str, args: &[Expr]) -> Option<Expr> {
   }
   if name == "Combinatorica`RandomTree" {
     return random_tree(args);
+  }
+  if name == "Combinatorica`CompleteBinaryTree" {
+    return complete_binary_tree(args);
+  }
+  if name == "Combinatorica`DeleteVertices" {
+    return delete_vertices(args);
+  }
+  if name == "Combinatorica`RootedEmbedding" {
+    return rooted_embedding(args);
   }
 
   if name == "Combinatorica`ShowGraph" {
@@ -1486,6 +1647,24 @@ fn evaluate(name: &str, args: &[Expr]) -> Option<Expr> {
     ("Combinatorica`BreadthFirstTraversal", 2) => {
       let start = vertex_arg(&g, &args[1])?;
       Some(int_list(g.bfs(start).0))
+    }
+    // The vertices in the order a depth-first search from `v` visits them
+    // (neighbors taken in increasing order); with `Edge`, the edges of the
+    // search tree in the order they are followed.
+    ("Combinatorica`DepthFirstTraversal", 2) => {
+      let start = vertex_arg(&g, &args[1])?;
+      Some(int_list(g.dfs(start).0))
+    }
+    ("Combinatorica`DepthFirstTraversal", 3) if symbol_is(&args[2], "Edge") => {
+      let start = vertex_arg(&g, &args[1])?;
+      Some(Expr::List(
+        g.dfs(start)
+          .1
+          .into_iter()
+          .map(|(u, w)| int_list([u, w]))
+          .collect::<Vec<_>>()
+          .into(),
+      ))
     }
     // The vertices within `d` edges of `v` (including `v`), in increasing
     // order.

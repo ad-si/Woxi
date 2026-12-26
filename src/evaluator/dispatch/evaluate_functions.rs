@@ -2249,13 +2249,28 @@ fn evaluate_function_call_ast_inner(
     // Wolfram Language 14 a bare `RandomTree` is still the System symbol.
     // Only `Combinatorica`RandomTree` spelled out — after which the bare
     // name reads as the package's symbol — is the package's tree.)
-    "CompleteGraph" | "EmptyGraph" | "GridGraph" | "InduceSubgraph"
-    | "ListGraphs" | "CodeToLabeledTree" | "RadialEmbedding" | "ConnectedQ"
-    | "BooleanAlgebra" | "Cycle"
+    "CompleteGraph"
+    | "EmptyGraph"
+    | "GridGraph"
+    | "InduceSubgraph"
+    | "ListGraphs"
+    | "CodeToLabeledTree"
+    | "RadialEmbedding"
+    | "ConnectedQ"
+    | "BooleanAlgebra"
+    | "Cycle"
+    | "CompleteBinaryTree"
+    | "DeleteVertices"
+    | "RootedEmbedding"
+    | "DepthFirstTraversal"
       if combinatorica_active() =>
     {
       match name {
         "CompleteGraph" => "Combinatorica`CompleteGraph",
+        "CompleteBinaryTree" => "Combinatorica`CompleteBinaryTree",
+        "DeleteVertices" => "Combinatorica`DeleteVertices",
+        "RootedEmbedding" => "Combinatorica`RootedEmbedding",
+        "DepthFirstTraversal" => "Combinatorica`DepthFirstTraversal",
         "Cycle" => "Combinatorica`Cycle",
         "EmptyGraph" => "Combinatorica`EmptyGraph",
         "GridGraph" => "Combinatorica`GridGraph",
@@ -6770,7 +6785,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     // Options may arrive as one list of rules, which is not a position.
     let mut args = crate::functions::graphics::splice_option_lists(args);
     // A Combinatorica graph is laid out like the built-in graph with the
-    // same vertices and edges.
+    // same vertices and edges; `TreePlot` hangs it from the vertex its
+    // stored edges lead away from.
+    let combinatorica_root = if name == "TreePlot" {
+      crate::functions::combinatorica_graph::tree_plot_root(&args[0])
+    } else {
+      None
+    };
     if let Some(g) =
       crate::functions::combinatorica_graph::to_system_graph(&args[0])
     {
@@ -6939,7 +6960,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         } else {
           "LayeredDigraphEmbedding"
         })];
-        let root = root_vertex.cloned().or_else(|| {
+        let root = root_vertex.cloned().or(combinatorica_root).or_else(|| {
           if radial {
             crate::functions::graph::unique_source_vertex(&args[0])
           } else if name == "TreePlot" {

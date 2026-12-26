@@ -77120,10 +77120,103 @@ fn is_traditional_relation(expr: &Expr) -> bool {
   }
 }
 
+/// `expr` with every held product of adjacent literal numbers marked to be
+/// set with a times sign, as a notebook draws it (`HoldForm[4*8 + 3]` reads
+/// `4×8 + 3`, not `4 8 + 3` whose digits run together). `None` when no
+/// product needs one.
+fn cross_adjacent_number_factors(expr: &Expr) -> Option<Expr> {
+  use crate::evaluator::dispatch::complex_and_special::{
+    canonical_operator_call, factors_need_times_sign,
+  };
+  let expr = canonical_operator_call(expr);
+  match &expr {
+    Expr::FunctionCall { name, args } => {
+      let mut changed = false;
+      let mut new_args: Vec<Expr> = args
+        .iter()
+        .map(|a| {
+          cross_adjacent_number_factors(a).map_or_else(
+            || a.clone(),
+            |c| {
+              changed = true;
+              c
+            },
+          )
+        })
+        .collect();
+      if name == "Times"
+        && args
+          .windows(2)
+          .any(|w| factors_need_times_sign(&w[0], &w[1]))
+      {
+        changed = true;
+        // Runs of literal numbers are joined by the sign; the other factors
+        // keep their spaces.
+        let mut grouped: Vec<Expr> = Vec::new();
+        let mut run: Vec<Expr> = Vec::new();
+        let flush =
+          |run: &mut Vec<Expr>, grouped: &mut Vec<Expr>| match run.len() {
+            0 => {}
+            1 => grouped.push(run.pop().unwrap()),
+            _ => grouped.push(Expr::FunctionCall {
+              name: "Infix".to_string(),
+              args: vec![
+                Expr::FunctionCall {
+                  name: "Times".to_string(),
+                  args: std::mem::take(run).into(),
+                },
+                Expr::String("\u{00d7}".to_string()),
+              ]
+              .into(),
+            }),
+          };
+        for arg in new_args.drain(..) {
+          if run
+            .last()
+            .is_some_and(|prev| !factors_need_times_sign(prev, &arg))
+          {
+            flush(&mut run, &mut grouped);
+          }
+          run.push(arg);
+        }
+        flush(&mut run, &mut grouped);
+        new_args = grouped;
+        if new_args.len() == 1 {
+          return new_args.pop();
+        }
+      }
+      changed.then(|| Expr::FunctionCall {
+        name: name.clone(),
+        args: new_args.into(),
+      })
+    }
+    Expr::List(items) => {
+      let mut changed = false;
+      let new_items: Vec<Expr> = items
+        .iter()
+        .map(|a| {
+          cross_adjacent_number_factors(a).map_or_else(
+            || a.clone(),
+            |c| {
+              changed = true;
+              c
+            },
+          )
+        })
+        .collect();
+      changed.then(|| Expr::List(new_items.into()))
+    }
+    _ => None,
+  }
+}
+
 fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
   let output_run = |italic: bool| {
-    let text =
-      crate::syntax::format_expr(expr, crate::syntax::ExprForm::Output);
+    let crossed = cross_adjacent_number_factors(expr);
+    let text = crate::syntax::format_expr(
+      crossed.as_ref().unwrap_or(expr),
+      crate::syntax::ExprForm::Output,
+    );
     if text.is_empty() {
       vec![]
     } else {
@@ -77952,9 +78045,11 @@ fn standard_form_text_runs(
   }
   // `ToString` spaces a product the way the notebook does (`15 Degree`);
   // a quotient it stacks over several lines keeps the one-line OutputForm
-  // (`Pi/2`) instead.
+  // (`Pi/2`) instead. Adjacent literal numbers keep a times sign between
+  // them (`4×8`).
+  let crossed = cross_adjacent_number_factors(expr);
   let mut runs = match crate::functions::string_ast::to_string_ast(
-    std::slice::from_ref(expr),
+    std::slice::from_ref(crossed.as_ref().unwrap_or(expr)),
   ) {
     Ok(Expr::String(ref s)) if !s.contains('\n') => vec![LabelRun {
       text: s.clone(),
