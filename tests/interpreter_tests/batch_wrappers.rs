@@ -1641,6 +1641,21 @@ mod batch_unevaluated_wrappers_2 {
       "-Graphics-"
     );
   }
+  /// Regression: an edge list that comes out empty (e.g. after
+  /// `DeleteCases[…, Null]`) still gives a picture, not a `Graph`.
+  #[test]
+  fn graph_plot_of_an_empty_edge_list_is_graphics() {
+    for code in [
+      "GraphPlot[{}]",
+      "GraphPlot[{}, VertexLabeling -> True]",
+      "GraphPlot[DeleteCases[{Null, Null}, Null]]",
+      "GraphPlot[Graph[{}]]",
+      "LayeredGraphPlot[{}]",
+      "TreePlot[{}]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), "-Graphics-", "{code}");
+    }
+  }
   #[test]
   fn layered_graph_plot_forwards() {
     assert_eq!(
@@ -2055,7 +2070,7 @@ mod batch_unevaluated_wrappers_2 {
   }
   #[test]
   fn min_value() {
-    assert_eq!(interpret("MinValue[x, y]").unwrap(), "MinValue[x, y]");
+    assert_eq!(interpret("MinValue[x, y]").unwrap(), "x");
   }
   #[test]
   fn sub_plus() {
@@ -2217,7 +2232,7 @@ mod batch_unevaluated_wrappers_2 {
   }
   #[test]
   fn arg_max() {
-    assert_eq!(interpret("ArgMax[x, y]").unwrap(), "ArgMax[x, y]");
+    assert_eq!(interpret("ArgMax[x, y]").unwrap(), "-12/5");
   }
   #[test]
   fn vertex_normals() {

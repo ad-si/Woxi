@@ -7286,8 +7286,12 @@ mod hypergeometric_pfq {
   #[test]
   fn two_one_unreducible_stays_pfq() {
     assert_eq!(
+      interpret("HypergeometricPFQ[{1/3, 1/2}, {3/2}, z]").unwrap(),
+      "HypergeometricPFQ[{1/3, 1/2}, {3/2}, z]"
+    );
+    assert_eq!(
       interpret("HypergeometricPFQ[{1/2, 1/2}, {3/2}, z]").unwrap(),
-      "HypergeometricPFQ[{1/2, 1/2}, {3/2}, z]"
+      "ArcSin[Sqrt[z]]/Sqrt[z]"
     );
   }
 
@@ -11136,7 +11140,7 @@ mod barnes_g {
     // Woxi's Plus canonicalization reorders the EulerGamma summand.
     assert_eq!(
       interpret("Series[BarnesG[x], {x, 0, 2}]").unwrap(),
-      "SeriesData[x, 0, {1, (-1 + Log[2*Pi])/2 + EulerGamma}, 1, 3, 1]"
+      "SeriesData[x, 0, {1, EulerGamma + (-1 + Log[2*Pi])/2}, 1, 3, 1]"
     );
   }
 

@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
+use crate::evaluator::evaluate_expr_to_expr;
 
 /// Compute Jacobi elliptic functions sn(u, m), cn(u, m), dn(u, m) numerically
 /// using the descending Landen (AGM) transformation.
@@ -333,7 +334,7 @@ pub fn jacobi_dn_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // JacobiDN[u, 1] = Sech[u] (a machine-number u and m are evaluated
   // numerically below instead).
   if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Sech", u.clone()));
+    return evaluate_expr_to_expr(&call1("Sech", u.clone()));
   }
 
   // JacobiDN[-u, m] = JacobiDN[u, m] (even function)
@@ -376,13 +377,13 @@ pub fn jacobi_sn_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // JacobiSN[u, 0] = Sin[u]
   if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Sin", u.clone()));
+    return evaluate_expr_to_expr(&call1("Sin", u.clone()));
   }
 
   // JacobiSN[u, 1] = Tanh[u] (a machine-number u and m are evaluated
   // numerically below instead).
   if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Tanh", u.clone()));
+    return evaluate_expr_to_expr(&call1("Tanh", u.clone()));
   }
 
   // JacobiSN[-u, m] = -JacobiSN[u, m] (odd function)
@@ -428,13 +429,13 @@ pub fn jacobi_cn_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // JacobiCN[u, 0] = Cos[u]
   if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Cos", u.clone()));
+    return evaluate_expr_to_expr(&call1("Cos", u.clone()));
   }
 
   // JacobiCN[u, 1] = Sech[u] (a machine-number u and m are evaluated
   // numerically below instead).
   if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Sech", u.clone()));
+    return evaluate_expr_to_expr(&call1("Sech", u.clone()));
   }
 
   // JacobiCN[-u, m] = JacobiCN[u, m] (even function)
@@ -820,11 +821,11 @@ pub fn jacobi_sc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // JacobiSC[u, 0] = Tan[u]
   if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Tan", u.clone()));
+    return evaluate_expr_to_expr(&call1("Tan", u.clone()));
   }
   // JacobiSC[u, 1] = Sinh[u]
   if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Sinh", u.clone()));
+    return evaluate_expr_to_expr(&call1("Sinh", u.clone()));
   }
 
   // Numeric evaluation only when an argument is inexact (a machine number);
@@ -863,7 +864,7 @@ pub fn jacobi_dc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // JacobiDC[u, 0] = Sec[u]
   if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Sec", u.clone()));
+    return evaluate_expr_to_expr(&call1("Sec", u.clone()));
   }
   // JacobiDC[u, 1] = 1
   if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
@@ -906,7 +907,7 @@ pub fn jacobi_cd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // JacobiCD[u, 0] = Cos[u]
   if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Cos", u.clone()));
+    return evaluate_expr_to_expr(&call1("Cos", u.clone()));
   }
   // JacobiCD[u, 1] = 1
   if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
@@ -948,10 +949,10 @@ pub fn jacobi_sd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(0));
   }
   if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Sin", u.clone()));
+    return evaluate_expr_to_expr(&call1("Sin", u.clone()));
   }
   if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Sinh", u.clone()));
+    return evaluate_expr_to_expr(&call1("Sinh", u.clone()));
   }
 
   if has_real_arg(u, m)
@@ -982,10 +983,10 @@ pub fn jacobi_cs_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(id_expr("ComplexInfinity"));
   }
   if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Cot", u.clone()));
+    return evaluate_expr_to_expr(&call1("Cot", u.clone()));
   }
   if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Csch", u.clone()));
+    return evaluate_expr_to_expr(&call1("Csch", u.clone()));
   }
 
   if has_real_arg(u, m)
@@ -1016,10 +1017,10 @@ pub fn jacobi_ds_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(id_expr("ComplexInfinity"));
   }
   if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Csc", u.clone()));
+    return evaluate_expr_to_expr(&call1("Csc", u.clone()));
   }
   if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Csch", u.clone()));
+    return evaluate_expr_to_expr(&call1("Csch", u.clone()));
   }
 
   if has_real_arg(u, m)
@@ -1050,10 +1051,10 @@ pub fn jacobi_ns_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(id_expr("ComplexInfinity"));
   }
   if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Csc", u.clone()));
+    return evaluate_expr_to_expr(&call1("Csc", u.clone()));
   }
   if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Coth", u.clone()));
+    return evaluate_expr_to_expr(&call1("Coth", u.clone()));
   }
 
   if has_real_arg(u, m)
@@ -1091,7 +1092,7 @@ pub fn jacobi_nd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(1));
   }
   if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Cosh", u.clone()));
+    return evaluate_expr_to_expr(&call1("Cosh", u.clone()));
   }
 
   if has_real_arg(u, m)
@@ -1126,10 +1127,10 @@ pub fn jacobi_nc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(1));
   }
   if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Sec", u.clone()));
+    return evaluate_expr_to_expr(&call1("Sec", u.clone()));
   }
   if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
-    return crate::evaluator::evaluate_expr_to_expr(&call1("Cosh", u.clone()));
+    return evaluate_expr_to_expr(&call1("Cosh", u.clone()));
   }
 
   if has_real_arg(u, m)

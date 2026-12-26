@@ -456,6 +456,18 @@ fn pairs_contain(pairs: &[(Expr, Expr)], k: &Expr, v: &Expr) -> bool {
     .any(|(k2, v2)| expr_to_string(k2) == ks && expr_to_string(v2) == vs)
 }
 
+/// Whether a machine real occurs anywhere in `e`: only then can two
+/// differently spelled expressions still be `SameQ`.
+fn contains_machine_real(e: &Expr) -> bool {
+  match e {
+    Expr::Real(_) => true,
+    Expr::Integer(_) | Expr::String(_) | Expr::Identifier(_) => false,
+    _ => crate::syntax::expr_children(e)
+      .iter()
+      .any(|c| contains_machine_real(c)),
+  }
+}
+
 pub fn union_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
   use std::collections::HashSet;
 
@@ -512,6 +524,18 @@ pub fn union_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Union sorts its result in Mathematica
   sort_canonical(&mut result);
+
+  // Distinct spellings can still be `SameQ`: machine reals one ulp apart
+  // (`Norm` of two vectors of the same length can land on neighboring
+  // floats) are one element. Sorting puts them side by side; each is
+  // compared with the last element kept.
+  if same_test.is_none() {
+    result.dedup_by(|item, kept| {
+      contains_machine_real(item)
+        && contains_machine_real(kept)
+        && crate::functions::boolean_ast::same_q_pair(kept, item)
+    });
+  }
 
   if let Some(test) = same_test {
     // Deduplicate by equivalence. Each sorted element is compared
@@ -911,30 +935,56 @@ pub fn delete_duplicates_by_ast(
   list: &Expr,
   func: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  // Any normal expression keeps its head (`f[1, 1]` becomes `f[1]`).
-  let (head, items) = match list {
-    Expr::List(items) => (None, items.as_slice()),
-    Expr::FunctionCall { name, args } => (Some(name), args.as_slice()),
-    _ => {
-      return Ok(call("DeleteDuplicatesBy", vec![list.clone(), func.clone()]));
-    }
-  };
-
   use std::collections::HashSet;
   let mut seen: HashSet<String> = HashSet::new();
+  let mut is_new = |item: &Expr| -> Result<bool, InterpreterError> {
+    Ok(seen.insert(expr_to_string(&apply_func_ast(func, item)?)))
+  };
+  // An association is thinned by its values.
+  if let Expr::Association(pairs) = list {
+    let mut kept = Vec::new();
+    for (key, value) in pairs {
+      if is_new(value)? {
+        kept.push((key.clone(), value.clone()));
+      }
+    }
+    return Ok(Expr::Association(kept));
+  }
+  let Some(items) = expr_children(list) else {
+    let held = call("DeleteDuplicatesBy", vec![list.clone(), func.clone()]);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DeleteDuplicatesBy::normal: Nonatomic expression expected at position \
+       1 in ",
+      &held,
+      ".",
+    ));
+    return Ok(held);
+  };
   let mut result = Vec::new();
-
-  for item in items {
-    let key = apply_func_ast(func, item)?;
-    let key_str = expr_to_string(&key);
-    if seen.insert(key_str) {
+  for item in &items {
+    if is_new(item)? {
       result.push(item.clone());
     }
   }
-
-  match head {
-    None => Ok(Expr::List(result.into())),
-    Some(h) => crate::evaluator::evaluate_function_call_ast(h, &result),
+  if matches!(list, Expr::List(_)) {
+    return Ok(Expr::List(result.into()));
+  }
+  // Any normal expression keeps its head (`f[1, 1]` becomes `f[1]`).
+  if result.len() == items.len() {
+    return Ok(list.clone());
+  }
+  let head = crate::evaluator::evaluate_function_call_ast(
+    "Head",
+    std::slice::from_ref(list),
+  )?;
+  match &head {
+    Expr::Identifier(h) => {
+      crate::evaluator::evaluate_function_call_ast(h, &result)
+    }
+    _ => crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new(head.clone()),
+      args: result,
+    }),
   }
 }
 
@@ -1154,9 +1204,6 @@ pub fn unique_elements_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Ok(unevaluated())
   };
   let Expr::List(lists) = &args[0] else {
-    if crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0]) {
-      return notnorm(&args[0]);
-    }
     return Ok(unevaluated());
   };
   if let Some(atom) = lists

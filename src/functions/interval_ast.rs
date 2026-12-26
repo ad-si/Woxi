@@ -353,18 +353,29 @@ pub fn tan_cot_interval(head: &str, expr: &Expr) -> Option<Expr> {
       out.push((neg_inf(), inf()));
       continue;
     }
-    let fa = crate::evaluator::evaluate_function_call_ast(
-      head,
-      std::slice::from_ref(a),
-    )
-    .ok()?;
-    let fb = crate::evaluator::evaluate_function_call_ast(
-      head,
-      std::slice::from_ref(b),
-    )
-    .ok()?;
-    expr_to_f64(&fa)?;
-    expr_to_f64(&fb)?;
+    // An end at a pole is the infinity that the branch inside runs to.
+    let at_pole = |x: f64| {
+      let turns = (x - offset) / period;
+      (turns - turns.round()).abs() < 1e-9
+    };
+    let image = |end: &Expr, x: f64, lower: bool| {
+      if af < bf && at_pole(x) {
+        return Some(if lower == increasing {
+          neg_inf()
+        } else {
+          inf()
+        });
+      }
+      let value = crate::evaluator::evaluate_function_call_ast(
+        head,
+        std::slice::from_ref(end),
+      )
+      .ok()?;
+      expr_to_f64(&value)?;
+      Some(value)
+    };
+    let fa = image(a, af, true)?;
+    let fb = image(b, bf, false)?;
     match count_poles_in(offset, period, af, bf) {
       0 => out.push((fa, fb)), // monotonic; normalize sorts the endpoints
       1 => {
@@ -744,6 +755,9 @@ pub fn interval_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && pair.len() == 2
     {
       spans.push((pair[0].clone(), pair[1].clone()));
+    } else if crate::functions::math_ast::is_real_numeric(arg) {
+      // A number is the interval of that one point.
+      spans.push((arg.clone(), arg.clone()));
     } else {
       // Invalid argument — return unevaluated
       return Ok(unevaluated("Interval", args));
