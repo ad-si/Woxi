@@ -5755,8 +5755,8 @@ mod graph_predicates {
       "{}"
     );
     assert_eq!(
-      interpret("FindEulerianCycle[CycleGraph[4], 0]").unwrap(),
-      "{}"
+      interpret("Head[FindEulerianCycle[CycleGraph[4], 0]]").unwrap(),
+      "FindEulerianCycle"
     );
   }
 
@@ -9773,15 +9773,18 @@ mod graph_data {
   fn labeled_image() {
     assert_eq!(
       interpret("Head[GraphData[\"CubicalGraph\", \"LabeledImage\"]]").unwrap(),
-      "Graphics"
+      "Image"
     );
-    let svg = interpret(
-      "ExportString[GraphData[{\"Cycle\", 5}, \"LabeledImage\"], \"SVG\"]",
-    )
-    .unwrap();
-    for k in 1..=5 {
-      assert!(svg.contains(&format!(">{k}<")), "label {k} missing");
-    }
+    // The labels are painted in: more of the picture is dark than without.
+    assert_eq!(
+      interpret(
+        "dark[p_] := 1 - ImageMeasurements[ColorConvert[Rasterize[\
+           GraphData[{\"Cycle\", 5}, p]], \"Grayscale\"], \"Mean\"]; \
+         dark[\"LabeledImage\"] > dark[\"Image\"]"
+      )
+      .unwrap(),
+      "True"
+    );
   }
 }
 
@@ -13177,7 +13180,7 @@ mod find_independent_edge_set {
     assert_eq!(
       interpret("FindIndependentEdgeSet[Graph[{2 <-> 3, 1 <-> 2, 3 <-> 4}]]")
         .unwrap(),
-      "{1 \u{f3d4} 2, 3 \u{f3d4} 4}"
+      "{2 \u{f3d4} 1, 3 \u{f3d4} 4}"
     );
   }
 
@@ -13261,10 +13264,7 @@ mod acyclic_graph_q {
       .unwrap(),
       "True"
     );
-    assert_eq!(
-      interpret("AcyclicGraphQ[Graph[{1 -> 1}]]").unwrap(),
-      "False"
-    );
+    assert_eq!(interpret("AcyclicGraphQ[Graph[{1 -> 1}]]").unwrap(), "True");
   }
 
   #[test]

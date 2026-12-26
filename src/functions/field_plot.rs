@@ -3841,10 +3841,8 @@ fn marching_squares_segments_excluding(
             p.x_edges[i][j + 1]
           } else if fx == 0.0 && fy > 0.0 && fy < 1.0 {
             p.y_edges[i][j]
-          } else if fx == 1.0 && fy > 0.0 && fy < 1.0 {
-            p.y_edges[i + 1][j]
           } else {
-            false
+            fx == 1.0 && fy > 0.0 && fy < 1.0 && p.y_edges[i + 1][j]
           }
         })
       };
@@ -10402,7 +10400,7 @@ fn parse_triples_to_grid(
         z_sum += w * pz;
       }
 
-      grid[i][j] = exact.unwrap_or_else(|| z_sum / w_sum);
+      grid[i][j] = exact.unwrap_or(z_sum / w_sum);
     }
   }
 

@@ -151,9 +151,19 @@ pub fn table_evaluate_iterators(iters: &[Expr]) -> Vec<Expr> {
       }
       Expr::List(_) => iter.clone(),
       other if expr_references_any(other, &bound_vars) => other.clone(),
-      other => eval(other),
+      // An iterator is a list as it is written: one that only evaluates to
+      // a list (`Range[2]`) is reported as `::nliter`.
+      other => match eval(other) {
+        Expr::List(_) if !written_as_evaluated(other) => other.clone(),
+        value => value,
+      },
     })
     .collect()
+}
+
+/// Whether `e` asks to be evaluated where it stands (`Evaluate[…]`).
+fn written_as_evaluated(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, .. } if name == "Evaluate")
 }
 
 pub fn table_iterators_invalid(name: &str, iters: &[Expr]) -> Option<String> {
@@ -828,7 +838,8 @@ fn table_over_iterator(
     for k in 0..count {
       // `min + k*step`: a machine-real step makes even the first value a
       // machine real (`{i, 1, 2, 1.}` starts at `1.`).
-      let current_expr = nth_iterator_value(&min_expr, &step_expr, k as usize)?;
+      let current_expr =
+        nth_iterator_value(&min_expr, &step_expr, max_num, k as usize)?;
       let val = eval_at(&current_expr)?;
       crate::evaluator::listable::push_list_element(&mut results, val);
     }
@@ -849,20 +860,21 @@ use crate::functions::math_ast::expr_to_rational;
 pub(crate) fn nth_iterator_value(
   min_expr: &Expr,
   step_expr: &Expr,
+  max: f64,
   k: usize,
 ) -> Result<Expr, InterpreterError> {
   // Machine reals: one fused multiply-add, as Wolfram computes it
   // (`{c, 0.1, 3.1, 0.1}` reaches 1.8, not 1.8000000000000003), an exact
-  // rational bound or step numericized first. A value that cancels to
-  // within the rounding error of `min` and `k*step` is zero: `{x, -1, 0,
-  // 0.01}` ends at `0.`, not at `2.0816681711721685*^-17` (whose `Sqrt[-x]`
-  // would turn complex), while `{t, 0.25, 0.95, 0.05}` still ends just past
-  // `max`, at `0.9500000000000001`.
+  // rational bound or step numericized first. An iterator that ends at zero
+  // ends there exactly: the last value of `{x, -1, 0, 0.01}` is `0.`, not
+  // `2.0816681711721685*^-17` (whose `Sqrt[-x]` would turn complex), while
+  // `{t, 0.25, 0.95, 0.05}` still ends just past `max`, at
+  // `0.9500000000000001`.
   let machine = super::utilities::numeric_expr_to_f64;
   if (matches!(min_expr, Expr::Real(_)) || matches!(step_expr, Expr::Real(_)))
     && let (Some(min), Some(step)) = (machine(min_expr), machine(step_expr))
   {
-    return Ok(Expr::Real(machine_iterator_value(min, step, k)));
+    return Ok(Expr::Real(machine_iterator_value(min, step, max, k)));
   }
   // Machine-size integers: `min + k*step` directly, without evaluating a
   // symbolic `Plus` per value (a million-step iterator with a real bound
@@ -890,14 +902,23 @@ pub(crate) fn nth_iterator_value(
 
 /// The machine-real `k`-th iterator value `min + k*step`, shared by `Range`
 /// and the `Table`/`Do`/`Sum` iterators: one fused multiply-add, except that
-/// a value cancelling to within the rounding error of `min` and `k*step` is
-/// exactly zero, as in Wolfram (`Range[-1, 1, 0.1][[11]]` is `0.`, not
-/// `5.551115123125783*^-17`).
-pub(crate) fn machine_iterator_value(min: f64, step: f64, k: usize) -> f64 {
+/// the last value of a range up to zero is exactly zero (`Range[-1, 0, 0.01]`).
+/// A zero crossed on the way keeps its rounding error, as in Wolfram:
+/// `Range[-1, 1, 0.1][[11]]` is `5.551115123125783*^-17`.
+pub(crate) fn machine_iterator_value(
+  min: f64,
+  step: f64,
+  max: f64,
+  k: usize,
+) -> f64 {
   let k = k as f64;
   let val = k.mul_add(step, min);
   let rounding = f64::EPSILON * min.abs().max((k * step).abs());
-  if val.abs() <= rounding { 0.0 } else { val }
+  if val.abs() <= rounding && max.abs() <= rounding {
+    0.0
+  } else {
+    val
+  }
 }
 
 /// Number of steps from `min` to `max` implied by `ratio = (max - min) /
@@ -1003,6 +1024,18 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => false,
   }) {
     return Ok(range_bounds_failure(args));
+  }
+  // An infinite step leaves the range at its start.
+  if let [min, max, step] = args
+    && let (Some(lo), Some(hi), Some(step)) = (
+      try_eval_to_f64(min),
+      try_eval_to_f64(max),
+      crate::functions::math_ast::try_eval_to_f64_with_infinity(step),
+    )
+    && step.is_infinite()
+    && (hi - lo) * step.signum() >= 0.0
+  {
+    return Ok(Expr::List(vec![min.clone()].into()));
   }
   let numeric: Option<Vec<f64>> = args.iter().map(try_eval_to_f64).collect();
   if let Some(v) = numeric {
@@ -1304,7 +1337,7 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Reserving the elements can already exceed a MemoryConstrained budget.
   crate::evaluator::check_limits()?;
   for k in 0..count {
-    let mut val = machine_iterator_value(min, step, k);
+    let mut val = machine_iterator_value(min, step, max, k);
     if (step > 0.0 && val > max) || (step < 0.0 && val < max) {
       val = max;
     }
@@ -4936,6 +4969,74 @@ pub fn distance_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     return Ok(Expr::List(rows.into()));
   }
+  // Strings and truth values among numbers differ or do not: next to each
+  // other they are 0 and 1 apart.
+  let nominal = |e: &Expr| {
+    matches!(e, Expr::String(_))
+      || matches!(e, Expr::Identifier(s) if s == "True" || s == "False")
+  };
+  let has_nominal = |e: &Expr| match e {
+    Expr::List(v) => v.iter().any(nominal),
+    e => nominal(e),
+  };
+  let all_items = || us.iter().chain(vs.iter().flatten());
+  let has_number = all_items().any(|e| match e {
+    Expr::List(v) => v.iter().any(|e| !nominal(e)),
+    e => !nominal(e),
+  });
+  let truth =
+    |e: &Expr| matches!(e, Expr::Identifier(s) if s == "True" || s == "False");
+  let single_truths = all_items().all(truth);
+  if dist_fn.is_none()
+    && (has_number || single_truths)
+    && all_items().any(has_nominal)
+  {
+    let width = all_items()
+      .map(|e| if let Expr::List(v) = e { v.len() } else { 0 })
+      .min()
+      .unwrap_or(0);
+    let measured = (0..width).any(|k| {
+      all_items().all(|e| matches!(e, Expr::List(v) if !nominal(&v[k])))
+    });
+    let gap = |a: &Expr, b: &Expr| {
+      if nominal(a) || nominal(b) {
+        let differ = !crate::evaluator::pattern_matching::expr_equal(a, b);
+        Expr::Integer(i128::from(differ))
+      } else {
+        minus2(a.clone(), b.clone())
+      }
+    };
+    let entry = |a: &Expr, b: &Expr| {
+      let gaps = match (a, b) {
+        (Expr::List(a), Expr::List(b)) if a.len() == b.len() => {
+          a.iter().zip(b).map(|(a, b)| gap(a, b)).collect()
+        }
+        _ => vec![gap(a, b)],
+      };
+      let gaps = gaps
+        .iter()
+        .map(crate::evaluator::evaluate_expr_to_expr)
+        .collect::<Result<Vec<_>, _>>()?;
+      // With no numbers to measure the differences are counted.
+      let head = if measured { "Norm" } else { "Total" };
+      crate::evaluator::evaluate_function_call_ast(
+        head,
+        &[Expr::List(gaps.into())],
+      )
+    };
+    let rows = us
+      .iter()
+      .map(|u| {
+        vs.as_ref()
+          .unwrap_or(&us)
+          .iter()
+          .map(|v| entry(u, v))
+          .collect::<Result<Vec<_>, _>>()
+          .map(|r| Expr::List(r.into()))
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    return Ok(Expr::List(rows.into()));
+  }
   let dist_fn = if let Some(f) = dist_fn {
     f
   } else {
@@ -5028,6 +5129,13 @@ fn default_distance_function(items: &[&Expr]) -> &'static str {
     } else {
       "HammingDistance"
     };
+  }
+  let truths = lists.iter().all(|l| {
+    l.iter()
+      .all(|e| matches!(e, Expr::Identifier(s) if s == "True" || s == "False"))
+  });
+  if truths && !ragged {
+    return "JaccardDissimilarity";
   }
   let all_numeric = lists.iter().all(|l| {
     l.iter()
