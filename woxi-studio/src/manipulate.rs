@@ -6097,6 +6097,38 @@ mod tests {
   /// the slider to a fixed value) runs again, so what it computed before
   /// the assignment is computed for the pinned value too — the front end
   /// re-evaluates a `Dynamic` whose tracked variable changed.
+  /// A slider whose upper bound follows another control can be left with
+  /// nothing to choose (`{k, 1, Floor[n/2]}` at `n = 1`); the body clamps
+  /// its values and plots a graph without vertices, which still has to
+  /// draw an (empty) picture rather than a `Graph[<0>, <0>]` summary.
+  #[test]
+  fn graph_plot_of_an_emptied_edge_list_still_draws() {
+    let code = r#"Manipulate[
+      k = Min[k, Floor[n/2]];
+      With[{sets = Subsets[Range[n], {k}]},
+        GraphPlot[Select[Flatten[Outer[Rule, sets, sets, 1]],
+          Length[Intersection @@ #] == k - 1 &&
+            Order[First[#], Last[#]] == 1 &],
+          VertexLabeling -> lab]],
+      {{n, 5, "points"}, 1, 8, 1},
+      {{k, 2, "subset size"}, 1, Floor[n/2], 1},
+      {{lab, False, "labels"}, {False, True}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let drawn = |s: &ManipulateState| match s.check_render() {
+      Ok(r) => r.graphics.is_some(),
+      Err(e) => panic!("render failed: {e}"),
+    };
+    assert!(drawn(&state));
+    state.controls[0].set_current_from_code("1");
+    state.apply_tracking(0);
+    if state.request_reeval(0) {
+      state.run_scheduled_reeval();
+    }
+    assert!(drawn(&state), "n = 1 leaves the plot without a picture");
+  }
+
   #[test]
   fn body_assigning_tracked_control_reruns_for_new_value() {
     let code = r#"Manipulate[
@@ -8396,6 +8428,54 @@ mod tests {
         assert!(!svg.contains(head), "head {head} shown in {svg}");
       }
     }
+  }
+
+  /// A choice labeled with arithmetic around a `TraditionalForm` formula
+  /// (`TraditionalForm[Cos[u]]^2`, or a power with an `Invisible` exponent
+  /// used to line up a row of buttons) is typeset with italic letters like a
+  /// bare `TraditionalForm` choice. It used to fall back to upright text.
+  #[test]
+  fn arithmetic_around_traditional_form_choice_labels_is_typeset() {
+    let code = r#"Manipulate[q,
+      {{q, 1, "term"}, {
+        1 -> TraditionalForm[Cos[u]],
+        2 -> TraditionalForm[Cos[u]]^2,
+        3 -> TraditionalForm[Cos[u - 2]]^Invisible[7],
+        4 -> 3 TraditionalForm[g[u]],
+        5 -> -TraditionalForm[g[u]],
+        6 -> TraditionalForm[g[u]] + 1,
+        7 -> Style[TraditionalForm[g[u]], Red]/5,
+        8 -> "plain"
+      }}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let spec = extract_manipulate_spec(&expr).expect("extract the spec");
+    let svgs = spec
+      .controls
+      .iter()
+      .find_map(|c| match c {
+        ManipulateControl::Discrete {
+          value_label_svgs, ..
+        } => Some(value_label_svgs.clone()),
+        _ => None,
+      })
+      .expect("discrete control");
+    assert_eq!(svgs.len(), 8);
+    for (i, svg) in svgs[..7].iter().enumerate() {
+      let svg = svg
+        .as_deref()
+        .unwrap_or_else(|| panic!("choice {} is not typeset", i + 1));
+      let letter = svg
+        .split("<text")
+        .find(|t| t.contains(">u</text>"))
+        .unwrap_or_else(|| panic!("choice {} has no u: {svg}", i + 1));
+      assert!(letter.contains("italic"), "choice {}: {svg}", i + 1);
+      assert!(!svg.contains("TraditionalForm"), "choice {}: {svg}", i + 1);
+    }
+    // The invisible exponent takes up room without showing its digit.
+    let hidden = svgs[2].as_deref().unwrap();
+    assert!(!hidden.contains(">7</text>"), "{hidden}");
+    assert!(svgs[7].is_none(), "words stay text");
   }
 
   /// A popup choice labeled with a matrix the body assigns (`Row[{"by ",
