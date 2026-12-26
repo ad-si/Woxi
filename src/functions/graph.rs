@@ -1189,7 +1189,7 @@ fn graph_render(
     layout_choice.plain_lines = !draw_directed || legacy_plot == Some(false);
     let (pts, routes) = layout_choice.positions_with_routes(&graph, &index_map);
     edge_routes = routes;
-    route_frame = pts.clone();
+    route_frame.clone_from(&pts);
     // `GraphPlot` reports its layout with edges 1 long on average, moved
     // to the origin; the drawing keeps the internal scale and maps back.
     // The components of a disconnected graph are packed in plot units
