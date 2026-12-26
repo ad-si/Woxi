@@ -294,10 +294,10 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[&call()],
       ))
     }
-    ("ArcCurvature" | "FrenetSerretSystem", [curve @ Expr::List(_), var])
-      if matches!(var, Expr::Identifier(v)
-        if !crate::functions::polynomial_ast::contains_var(curve, v)) =>
-    {
+    (
+      "ArcCurvature" | "FrenetSerretSystem",
+      [curve @ Expr::List(_), Expr::Identifier(v)],
+    ) if !crate::functions::polynomial_ast::contains_var(curve, v) => {
       Some(format_message_slots(
         &format!("{name}::sing: Input curve {{}} is singular."),
         &[curve],
@@ -1126,13 +1126,19 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           .to_string(),
       )
     }
-    ("Apart", [_, var]) if matches!(var, Expr::Identifier(s) if s == "I") => {
+    ("Apart", [_, Expr::Identifier(s)]) if s == "I" => {
       Some("General::ivar: I is not a valid variable.".to_string())
     }
-    ("Sort", [graph])
-      if matches!(graph, Expr::FunctionCall { name, args }
-        if name == "Graph"
-          && matches!(&args[..], [Expr::List(_), Expr::List(_), ..])) =>
+    (
+      "Sort",
+      [
+        Expr::FunctionCall {
+          name: graph_head,
+          args: graph_args,
+        },
+      ],
+    ) if graph_head == "Graph"
+      && matches!(&graph_args[..], [Expr::List(_), Expr::List(_), ..]) =>
     {
       Some(format_message_slots(
         "Sort::normal: Nonatomic expression expected at position 1 in {}.",
@@ -1254,14 +1260,17 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         classes.len()
       ))
     }
-    ("Root", [number @ (Expr::Integer(_) | Expr::Real(_)), f, ..])
-      if matches!(f, Expr::Function { .. }) =>
-    {
-      Some(format_message_slots(
-        "Root::nup: {} is not a univariate polynomial.",
-        &[number],
-      ))
-    }
+    (
+      "Root",
+      [
+        number @ (Expr::Integer(_) | Expr::Real(_)),
+        Expr::Function { .. },
+        ..,
+      ],
+    ) => Some(format_message_slots(
+      "Root::nup: {} is not a univariate polynomial.",
+      &[number],
+    )),
     (
       "Root",
       [f @ Expr::Function { .. }, index @ Expr::Function { .. }, ..],
