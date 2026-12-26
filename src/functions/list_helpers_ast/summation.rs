@@ -701,6 +701,86 @@ fn integer_roots_with_mult(mut c: Vec<i128>) -> Option<Vec<i128>> {
   Some(roots)
 }
 
+/// `Sum[body, {var, start, Infinity, step}]` as the sum over `j` from 0 of
+/// `body` at `start + step j`; `None` without a closed form.
+fn sum_from_offset(
+  body: &Expr,
+  var: &str,
+  start: &Expr,
+  step: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let index = plus2(start.clone(), times2(step.clone(), id_expr(var)));
+  let reindexed = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "ExpandAll",
+    crate::syntax::substitute_index_variable(body, var, &index),
+  ))?;
+  // What does not depend on the index stands in front.
+  let (constant, rest): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(
+      &reindexed,
+    )
+    .into_iter()
+    .flat_map(|f| split_exponent(f, var))
+    .partition(|f| !crate::functions::polynomial_ast::contains_var(f, var));
+  let sum = crate::quietly(|| {
+    sum_ast(&[
+      times(rest),
+      Expr::List(
+        vec![id_expr(var), Expr::Integer(0), id_expr("Infinity")].into(),
+      ),
+    ])
+  })?;
+  if has_sum_over(&sum, &[var.to_string()]) {
+    return Ok(None);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times2(times(constant), sum))
+    .map(Some)
+}
+
+/// `b^(u + v)` as the factors `b^u`, `b^v` where `u` is free of `var`.
+fn split_exponent(factor: Expr, var: &str) -> Vec<Expr> {
+  let contains = crate::functions::polynomial_ast::contains_var;
+  let Some((base, exponent)) =
+    crate::functions::integrate_kernels::as_power(&factor)
+      .map(|(b, e)| (b.clone(), e.clone()))
+  else {
+    return vec![factor];
+  };
+  let terms =
+    crate::functions::polynomial_ast::collect_additive_terms(&exponent);
+  let (free, bound): (Vec<Expr>, Vec<Expr>) =
+    terms.into_iter().partition(|t| !contains(t, var));
+  if contains(&base, var) || free.is_empty() || bound.is_empty() {
+    return vec![factor];
+  }
+  vec![pow2(base.clone(), plus(free)), pow2(base, plus(bound))]
+}
+
+/// Whether the infinite product of `body` is zero, its factors tending to a
+/// number below one in size, or diverges, the factors tending to infinity.
+/// `None` where the limit does not settle it. (Factors with `Gamma` that
+/// vanish are reported as divergent.)
+fn product_tail(body: &Expr, var: &str) -> Option<bool> {
+  if !crate::functions::polynomial_ast::contains_var(body, var) {
+    return None;
+  }
+  let limit = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "Limit",
+      vec![body.clone(), rule_expr(id_expr(var), id_expr("Infinity"))],
+    ))
+  })
+  .ok()?;
+  if matches!(&limit, Expr::Identifier(s) if s == "Infinity")
+    || crate::functions::math_ast::is_neg_infinity(&limit)
+  {
+    return Some(false);
+  }
+  let size = crate::functions::math_ast::try_eval_to_f64(&limit)?.abs();
+  (size < 1.0 - 1e-9)
+    .then(|| !crate::functions::dsolve_tools::mentions_head(body, "Gamma"))
+}
+
 /// Closed form for `Product[R(var), {var, n0, Infinity}]` where `R` is a
 /// rational function whose numerator and denominator both factor over the
 /// integers into linear factors. With equal degree and equal leading
@@ -1737,9 +1817,18 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
               return Ok(Expr::Integer(0));
             }
           }
+          let body = &crate::evaluator::evaluate_expr_to_expr(body)?;
+          if max_is_infinity
+            && let Some(vanishes) = product_tail(body, &var_name)
+          {
+            if vanishes {
+              return Ok(Expr::Integer(0));
+            }
+            crate::emit_message("Product::div: Product does not converge.");
+          }
 
           // For other symbolic cases, return unevaluated
-          return Ok(unevaluated("Product", args));
+          return Ok(call("Product", vec![body.clone(), iter_spec.clone()]));
         }
 
         let (min, max) = bounds.unwrap();
@@ -3122,6 +3211,15 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ) {
           return Ok(Expr::Integer(0));
         }
+        // From any other lower bound: over the distance to it, where that
+        // has a closed form.
+        if min_int.is_none()
+          && !crate::functions::math_ast::is_neg_infinity(&items[1])
+          && let Some(result) =
+            sum_from_offset(body, &var_name, &items[1], &Expr::Integer(1))?
+        {
+          return Ok(result);
+        }
         // Could not evaluate symbolically. wolframscript proves many of
         // these divergent and says so before leaving the sum unevaluated.
         // (A term that is switched off somewhere may leave a finite sum.)
@@ -3181,6 +3279,20 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // over {j, 0, (b - a)/s}, which the unit-step symbolic machinery
       // handles. Only done when the trip count simplifies to a
       // division-free expression, i.e. the step divides the span.
+      if items.len() == 4
+        && (expr_to_i128(&items[1]).is_none()
+          || expr_to_i128(&items[2]).is_none()
+          || expr_to_i128(&items[3]).is_none())
+        && !matches!(expr_to_i128(&items[3]), Some(0))
+        && matches!(&items[2], Expr::Identifier(s) if s == "Infinity")
+      {
+        return Ok(
+          match sum_from_offset(body, &var_name, &items[1], &items[3])? {
+            Some(result) => result,
+            None => unevaluated("Sum", args),
+          },
+        );
+      }
       if items.len() == 4
         && (expr_to_i128(&items[1]).is_none()
           || expr_to_i128(&items[2]).is_none()

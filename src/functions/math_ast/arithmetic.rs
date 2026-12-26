@@ -16546,11 +16546,12 @@ pub fn inner_exp_abs_lt_one(exp: &Expr) -> bool {
 fn emit_power_indet(tag: &str, base: &str, exp: &str) {
   // A base that is not a single positive atom is parenthesized, the way it
   // would be typeset: `(-1)^Infinity`, not `-1^Infinity`.
-  let needs_parens = base.starts_with('-')
-    || base.contains(' ')
-    || base.contains('+')
-    || base.contains('*')
-    || base.contains('/');
+  let needs_parens = !base.starts_with('(')
+    && (base.starts_with('-')
+      || base.contains(' ')
+      || base.contains('+')
+      || base.contains('*')
+      || base.contains('/'));
   let base = if needs_parens {
     format!("({base})")
   } else {
@@ -17945,7 +17946,7 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     && !matches!(base, Expr::Identifier(s) if s == "Infinity"
       || s == "ComplexInfinity"
       || s == "Indeterminate")
-    && !is_neg_infinity(base)
+    && infinity_direction(base).is_none()
   {
     // A raw inexact numeric base gives an inexact 1: 2.0^0 -> 1. and an
     // inexact complex -> 1. + 0.*I. Symbolic expressions merely
@@ -17984,6 +17985,13 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     && (base_is_pos_inf || base_is_neg_inf || base_is_complex_inf)
   {
     emit_power_indet("Infinity", &expr_to_string(base), &expr_to_string(exp));
+    return Ok(id_expr("Indeterminate"));
+  }
+  if matches!(exp, Expr::Integer(0))
+    && let Some(Some(direction)) = infinity_direction(base)
+  {
+    let shown = format!("({} Infinity)", expr_to_string(&direction));
+    emit_power_indet("Infinity", &shown, "0");
     return Ok(id_expr("Indeterminate"));
   }
 

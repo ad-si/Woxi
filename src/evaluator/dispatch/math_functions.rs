@@ -3402,8 +3402,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     // smallest m >= 1 for which k^m is congruent to one of the rᵢ modulo n.
     // Stays unevaluated when no power of k reaches any residue.
     "MultiplicativeOrder" if args.len() == 3 => {
-      if let (Expr::Integer(k), Expr::Integer(n), Expr::List(residues)) =
-        (&args[0], &args[1], &args[2])
+      // A single residue stands for the list of it.
+      let residues = match &args[2] {
+        Expr::List(residues) => &residues[..],
+        single => std::slice::from_ref(single),
+      };
+      if let (Expr::Integer(k), Expr::Integer(n)) = (&args[0], &args[1])
         && *n > 0
       {
         // Normalize the target residues into [0, n).

@@ -1490,6 +1490,25 @@ pub fn lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(value);
   }
 
+  // At a root of unity 1 or -1 and an integer order above 1, the Hurwitz zeta
+  // function without its singular term.
+  if let Expr::Integer(order) = s
+    && *order > 1
+    && matches!(a, Expr::Identifier(_))
+    && matches!(z, Expr::Integer(1 | -1))
+  {
+    let template = if matches!(z, Expr::Integer(1)) {
+      "Zeta[s$, a$, IncludeSingularTerm -> False]"
+    } else {
+      "Zeta[s$, a$/2, IncludeSingularTerm -> False]/2^s$
+        - Zeta[s$, (1 + a$)/2, IncludeSingularTerm -> False]/2^s$"
+    };
+    return Ok(crate::functions::primitive_rules::form(
+      template,
+      &[("s$", s), ("a$", a)],
+    ));
+  }
+
   // A negative integer s = -k and a non-integer a: the series
   // sum (n + a)^k z^n is rational in z,
   //   a^k + (sum_{j=1}^{k+1} c_j z^j) / (1 - z)^(k+1),

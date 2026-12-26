@@ -12946,9 +12946,15 @@ fn try_integration_by_parts(factors: &[&Expr], var: &str) -> Option<Expr> {
   // v = ∫ dv
   let v = integrate(&dv_expr, var)?;
   // (Primitives of these do not get simpler by another round.)
-  if ["Hypergeometric2F1", "EllipticE", "EllipticF"]
-    .iter()
-    .any(|h| expr_contains_head(&v, h) && !expr_contains_head(&dv_expr, h))
+  if [
+    "Hypergeometric2F1",
+    "EllipticE",
+    "EllipticF",
+    "Gamma",
+    "ExpIntegralEi",
+  ]
+  .iter()
+  .any(|h| expr_contains_head(&v, h) && !expr_contains_head(&dv_expr, h))
   {
     return None;
   }
@@ -24996,8 +25002,9 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       pattern,
       replacement,
     } = &args[1]
-    && !matches!(replacement.as_ref(), Expr::Identifier(s) if s == "Infinity")
   {
+    let at_infinity =
+      matches!(replacement.as_ref(), Expr::Identifier(s) if s == "Infinity");
     for n in 0..=24 {
       let spec = Expr::List(
         vec![
@@ -25034,6 +25041,48 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Expr::Integer(d) => *d,
           _ => 1,
         };
+        // Where the leading term is the value at the point, and at infinity,
+        // the order term is the next one that does not vanish
+        // (`Series[Cos[x], x -> 0]` is `1 + O[x]^2`).
+        let is_product = matches!(&args[0],
+          Expr::FunctionCall { name, .. } if name == "Times")
+          || matches!(
+            &args[0],
+            Expr::BinaryOp {
+              op: BinaryOperator::Times | BinaryOperator::Divide,
+              ..
+            }
+          );
+        let end = if at_infinity || order == 0 && !is_product {
+          let further = series_ast(&[
+            args[0].clone(),
+            Expr::List(
+              vec![
+                pattern.as_ref().clone(),
+                replacement.as_ref().clone(),
+                Expr::Integer(n + 6),
+              ]
+              .into(),
+            ),
+          ])?;
+          let next = match &further {
+            Expr::FunctionCall { args: more, .. } if more.len() == 6 => {
+              match (&more[2], &more[3]) {
+                (Expr::List(c), Expr::Integer(start)) => c
+                  .iter()
+                  .enumerate()
+                  .map(|(i, c)| (start + i as i128, c))
+                  .find(|(at, c)| *at > order && !matches!(c, Expr::Integer(0)))
+                  .map(|(at, _)| at),
+                _ => None,
+              }
+            }
+            _ => None,
+          };
+          next.unwrap_or(order + if at_infinity { 3 } else { den })
+        } else {
+          order + den
+        };
         return Ok(Expr::FunctionCall {
           name: "SeriesData".into(),
           args: vec![
@@ -25041,7 +25090,7 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             sd[1].clone(),
             Expr::List(vec![lead.clone()].into()),
             Expr::Integer(order),
-            Expr::Integer(order + den),
+            Expr::Integer(end),
             sd[5].clone(),
           ]
           .into(),
@@ -32623,6 +32672,8 @@ fn total_differentiate(
     Expr::Identifier(name) => {
       if name == var {
         Ok(Expr::Integer(1))
+      } else if matches!(name.as_str(), "I" | "Infinity") {
+        Ok(Expr::Integer(0))
       } else {
         // Other variables may depend on var: return Dt[y, x]
         Ok(call("Dt", vec![expr.clone(), id_expr(var)]))

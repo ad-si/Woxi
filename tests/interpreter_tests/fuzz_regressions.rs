@@ -15660,4 +15660,783 @@ mod mutated_test_snippets {
       &["Quotient::infy: Infinite expression Quotient[Pi, 0, 1] encountered."],
     );
   }
+
+  // Functions of inverse functions, TrigFactor, infinite products, geometric
+  // sums, conditions of Reduce and invalid graph arguments.
+  #[test]
+  fn closed_forms_of_inverse_functions_and_graph_arguments() {
+    for (input, expected) in [
+      ("BellY[7,1,{x1,x2}]", "0"),
+      ("BellY[4,2,{x1,x2}]", "3*x2^2"),
+      ("BellY[4,2,{x1,x2,x3}]", "3*x2^2 + 4*x1*x3"),
+      ("BellY[5,3,{x1}]", "0"),
+      ("BellY[3,3,{x1}]", "x1^3"),
+      ("Cos[ArcCot[3/5]]", "3/Sqrt[34]"),
+      ("Sin[ArcCot[3/5]]", "5/Sqrt[34]"),
+      ("Tan[ArcCot[3/5]]", "5/3"),
+      ("Cos[ArcCot[x]]", "1/Sqrt[1 + x^(-2)]"),
+      ("Sin[ArcCot[x]]", "1/(Sqrt[1 + x^(-2)]*x)"),
+      ("Cos[ArcCot[-3/5]]", "3/Sqrt[34]"),
+      ("Cos[ArcCsc[2y]]", "Sqrt[1 - 1/(4*y^2)]"),
+      ("Cos[ArcCsc[3]]", "(2*Sqrt[2])/3"),
+      ("Sin[ArcSec[3]]", "(2*Sqrt[2])/3"),
+      ("Sin[ArcSec[2y]]", "Sqrt[1 - 1/(4*y^2)]"),
+      ("Tan[ArcCsc[y]]", "1/(Sqrt[1 - y^(-2)]*y)"),
+      ("Tan[ArcSec[y]]", "Sqrt[1 - y^(-2)]*y"),
+      ("Cot[ArcSec[y]]", "1/(Sqrt[1 - y^(-2)]*y)"),
+      ("Cot[ArcSin[y]]", "Sqrt[1 - y^2]/y"),
+      ("Cos[ArcCot[2y]]", "1/Sqrt[1 + 1/(4*y^2)]"),
+      ("Sec[ArcCot[y]]", "Sqrt[1 + y^(-2)]"),
+      ("Csc[ArcSec[y]]", "1/Sqrt[1 - y^(-2)]"),
+      ("Reduce[(x-1) y==8,y]", "-1 + x != 0 && y == 8/(-1 + x)"),
+      ("Reduce[(x-1) y==8,{x,y}]", "-1 + x != 0 && y == 8/(-1 + x)"),
+      (
+        "Reduce[a y==b,y]",
+        "(b == 0 && a == 0) || (a != 0 && y == b/a)",
+      ),
+      ("Product[x^n/n!,{n,12,Infinity}]", "0"),
+      ("Product[1/n!,{n,1,Infinity}]", "0"),
+      ("Product[x^n/n!,{n,1,Infinity}]", "0"),
+      ("Product[2^n/n!,{n,1,Infinity}]", "0"),
+      ("Together[(1+a)^12,Modulus->3]", "(1 + a)^12"),
+      (
+        "Together[1/(1+a)+1/(2+a),Modulus->3]",
+        "(2*a)/((1 + a)*(2 + a))",
+      ),
+      ("Together[(1+a)^4,Modulus->3]", "(1 + a)^4"),
+      (
+        "Series[ArcCoth[x],x->Infinity]",
+        "SeriesData[x, Infinity, {1}, 1, 3, 1]",
+      ),
+      (
+        "Series[ArcCoth[x],{x,Infinity,4}]",
+        "SeriesData[x, Infinity, {1, 0, 1/3}, 1, 5, 1]",
+      ),
+      (
+        "Series[ArcTan[x],x->Infinity]",
+        "SeriesData[x, Infinity, {Pi/2}, 0, 1, 1]",
+      ),
+      (
+        "Series[ArcCot[x],{x,Infinity,4}]",
+        "SeriesData[x, Infinity, {1, 0, -1/3}, 1, 5, 1]",
+      ),
+      (
+        "Series[ArcCsc[x],{x,Infinity,4}]",
+        "SeriesData[x, Infinity, {1, 0, 1/6}, 1, 5, 1]",
+      ),
+      (
+        "Series[ArcSec[x],{x,Infinity,4}]",
+        "SeriesData[x, Infinity, {Pi/2, -1, 0, -1/6}, 0, 5, 1]",
+      ),
+      (
+        "Series[ArcSinh[1/x],{x,Infinity,4}]",
+        "SeriesData[x, Infinity, {1, 0, -1/6}, 1, 5, 1]",
+      ),
+      ("Dt[Sin[2 I],x]", "0"),
+      ("Dt[I,x]", "0"),
+      ("Dt[I x,x]", "I"),
+      ("Dt[2+3I]", "0"),
+      ("Dt[a I,x]", "I*Dt[a, x]"),
+      ("Dt[Exp[I x],x]", "I*E^(I*x)"),
+      (
+        "LerchPhi[1,3,a]",
+        "Zeta[3, a, IncludeSingularTerm -> False]",
+      ),
+      ("LerchPhi[1,s,a]", "LerchPhi[1, s, a]"),
+      ("LerchPhi[1,3,2]", "-1 + Zeta[3]"),
+      (
+        "LerchPhi[-1,3,a]",
+        "Zeta[3, a/2, IncludeSingularTerm -> False]/8 - Zeta[3, (1 + a)/2, IncludeSingularTerm -> False]/8",
+      ),
+      ("LerchPhi[z,1,1]", "-(Log[1 - z]/z)"),
+      (
+        "Integrate[Exp[a x^3],x]",
+        "-1/3*(x*Gamma[1/3, -(a*x^3)])/(-(a*x^3))^(1/3)",
+      ),
+      (
+        "Integrate[Exp[a x^2],x]",
+        "(Sqrt[Pi]*Erfi[Sqrt[a]*x])/(2*Sqrt[a])",
+      ),
+      (
+        "Integrate[Exp[-a x^4],x]",
+        "-1/4*(x*Gamma[1/4, a*x^4])/(a*x^4)^(1/4)",
+      ),
+      (
+        "Integrate[Exp[2 x^3],x]",
+        "-1/3*(x*Gamma[1/3, -2*x^3])/(2^(1/3)*(-x^3)^(1/3))",
+      ),
+      (
+        "Integrate[Exp[a x^n],x]",
+        "-((x*Gamma[n^(-1), -(a*x^n)])/(n*(-(a*x^n))^n^(-1)))",
+      ),
+      (
+        "Integrate[x Exp[a x^3],x]",
+        "-1/3*(x^2*Gamma[2/3, -(a*x^3)])/(-(a*x^3))^(2/3)",
+      ),
+      ("FourierTransform[1,t,2]", "FourierTransform[1, t, 2]"),
+      (
+        "FourierTransform[t,t,w]",
+        "-I*Sqrt[2*Pi]*Derivative[1][DiracDelta][w]",
+      ),
+      ("TrigFactor[-1-Cos[x]]", "-2*Cos[x/2]^2"),
+      ("TrigFactor[1+Cos[x]]", "2*Cos[x/2]^2"),
+      ("TrigFactor[1-Cos[x]]", "2*Sin[x/2]^2"),
+      ("TrigFactor[Cos[x]-1]", "-2*Sin[x/2]^2"),
+      ("TrigFactor[-1-Sin[x]]", "-2*Sin[Pi/4 + x/2]^2"),
+      ("TrigFactor[1+Sin[x]]", "2*Sin[Pi/4 + x/2]^2"),
+      ("TrigFactor[2+2Cos[x]]", "4*Cos[x/2]^2"),
+      ("TrigFactor[1+Cos[2x]]", "2*Cos[x]^2"),
+      (
+        "Sum[a^(k n),{n,2/3,Infinity,10}]",
+        "-(a^((2*k)/3)/(-1 + a^(10*k)))",
+      ),
+      ("Sum[a^n,{n,0,Infinity,2}]", "(1 - a^2)^(-1)"),
+      ("Sum[a^n,{n,1,Infinity,3}]", "a/(1 - a^3)"),
+      ("Sum[2^-n,{n,0,Infinity,2}]", "4/3"),
+      ("Sum[1/n^2,{n,1,Infinity,2}]", "Pi^2/8"),
+      (
+        "Apart[c (1/(a-I x)+1/(a+I x))]",
+        "(-I*c)/(-I*a + x) + (I*c)/(I*a + x)",
+      ),
+      (
+        "Apart[c (1/(a-I x)+1/(a+I x)),x]",
+        "(-I*c)/(-I*a + x) + (I*c)/(I*a + x)",
+      ),
+      ("Apart[1/(1+x^2)]", "(1 + x^2)^(-1)"),
+      ("Apart[2a/(a^2+x^2),x]", "(2*a)/(a^2 + x^2)"),
+      ("ArcCos[Cos[-I]]", "I"),
+      ("ArcCos[Cosh[1]]", "I"),
+      ("ArcCos[Cosh[2]]", "2*I"),
+      ("ArcCos[Cosh[x]]", "ArcCos[Cosh[x]]"),
+      ("ArcSin[I Sinh[1]]", "I"),
+      ("ArcTan[I Tanh[1]]", "I"),
+      ("ArcSinh[Sinh[2]]", "2"),
+      ("ArcCosh[Cosh[-2]]", "2"),
+      ("ArcTanh[Tanh[2]]", "2"),
+      ("ArcSin[Sin[2 I]]", "2*I"),
+      ("ArcTan[Tan[I]]", "I"),
+      ("Cot[Interval[{0,2Pi}]]", "Interval[{-Infinity, Infinity}]"),
+      ("Cot[Interval[{1,2}]]", "Interval[{Cot[2], Cot[1]}]"),
+      (
+        "Cot[Interval[{1,4}]]",
+        "Interval[{-Infinity, Cot[1]}, {Cot[4], Infinity}]",
+      ),
+      ("Tan[Interval[{0,2Pi}]]", "Interval[{-Infinity, Infinity}]"),
+      (
+        "Tan[Interval[{1,2}]]",
+        "Interval[{-Infinity, Tan[2]}, {Tan[1], Infinity}]",
+      ),
+      ("Sec[Interval[{0,1}]]", "Interval[{1, Sec[1]}]"),
+      (
+        "Sec[Interval[{0,2Pi}]]",
+        "Interval[{-Infinity, -1}, {1, Infinity}]",
+      ),
+      ("Csc[Interval[{1,2}]]", "Interval[{1, Csc[1]}]"),
+      ("Csc[Interval[{0,1}]]", "Interval[{Csc[1], Infinity}]"),
+      ("Coth[Interval[{1,2}]]", "Interval[{Coth[2], Coth[1]}]"),
+      (
+        "Coth[Interval[{-1,2}]]",
+        "Interval[{-Infinity, -Coth[1]}, {Coth[2], Infinity}]",
+      ),
+      ("Csch[Interval[{1,2}]]", "Interval[{Csch[2], Csch[1]}]"),
+      ("Sech[Interval[{-1,2}]]", "Interval[{Sech[2], 1}]"),
+      ("MannWhitneyTest[{{1,3,3},{1,2,3,4}}]", "0.8571428571428571"),
+      ("MannWhitneyTest[{{1,2,3},{1,2,3}}]", "0.7"),
+      ("MannWhitneyTest[{{1,2,3},{4,5,6}}]", "0."),
+      ("MannWhitneyTest[{{1,2,2},{2,3,4}}]", "0.1"),
+      ("MannWhitneyTest[{{1,5,6},{2,3,4,8}}]", "0.8571428571428571"),
+      (
+        "MannWhitneyTest[{{1,1,2},{2,2,5,7}}]",
+        "0.05714285714285714",
+      ),
+      ("MannWhitneyTest[{{1,2},{3,4}}]", "0."),
+      ("MultiplicativeOrder[2,9,2]", "1"),
+      ("MultiplicativeOrder[2,9,{2,4}]", "1"),
+      ("MultiplicativeOrder[2,9,3]", "MultiplicativeOrder[2, 9, 3]"),
+      ("MultiplicativeOrder[2,9,5]", "5"),
+      ("DirectedInfinity[I]^2", "-Infinity"),
+      ("DirectedInfinity[I]^-1", "0"),
+      ("DirectedInfinity[1+I]^2", "DirectedInfinity[I]"),
+      ("DiscreteConvolve[1,1,n,m]", "DiscreteConvolve[1, 1, n, m]"),
+      ("NearestTo[3][{1,5,8},2]", "NearestTo[3][{1, 5, 8}, 2]"),
+      ("NearestTo[3,2][{1,5,8}]", "{1, 5}"),
+      ("NearestTo[3][{1,5,8}]", "{1, 5}"),
+      (r#"Total[NumericArray[{1,2},"UnsignedInteger8"]]"#, "3"),
+      ("Function[x,x,Listable][{1,2}]", "{1, 2}"),
+      ("GraphQ[Graph[{1->2},100]]", "False"),
+      ("GraphQ[Graph[{1,2},{1->2,-1}]]", "False"),
+      ("GraphQ[Graph[{2,2},{1<->2}]]", "True"),
+      ("VertexList[Graph[{2,2},{1<->1,1<->2}]]", "{2, 1}"),
+      (
+        r#"MannWhitneyTest[{{1,3,3},{1,2,3,4}},0,AlternativeHypothesis->"Less"]"#,
+        "0.42857142857142855",
+      ),
+      (
+        r#"MannWhitneyTest[{{1,3,3},{1,2,3,4}},0,AlternativeHypothesis->"Greater"]"#,
+        "0.42857142857142855",
+      ),
+      (
+        r#"MannWhitneyTest[{{1,5,6},{2,3,4,8}},0,AlternativeHypothesis->"Less"]"#,
+        "0.42857142857142855",
+      ),
+      (
+        r#"MannWhitneyTest[{{1,5,6},{2,3,4,5}},0,AlternativeHypothesis->"Greater"]"#,
+        "0.2",
+      ),
+      ("MannWhitneyTest[{{1,5,6,7},{2,3,4,5}}]", "0.2"),
+      ("Cosh[ArcSech[x]]", "x^(-1)"),
+      ("Sinh[ArcSech[x]]", "(Sqrt[(1 - x)/(1 + x)]*(1 + x))/x"),
+      ("Sinh[ArcCsch[x]]", "x^(-1)"),
+      ("Cosh[ArcCsch[x]]", "Sqrt[1 + x^(-2)]"),
+      ("Tanh[ArcCoth[x]]", "x^(-1)"),
+      ("Sinh[ArcCoth[x]]", "1/(Sqrt[1 - x^(-2)]*x)"),
+      ("Cosh[ArcCoth[x]]", "1/Sqrt[1 - x^(-2)]"),
+      ("Tanh[ArcSech[x]]", "Sqrt[(1 - x)/(1 + x)]*(1 + x)"),
+      ("Coth[ArcCsch[x]]", "Sqrt[1 + x^(-2)]*x"),
+      ("Sinh[ArcTanh[x]]", "x/Sqrt[1 - x^2]"),
+      ("Sinh[ArcCosh[x]]", "Sqrt[(-1 + x)/(1 + x)]*(1 + x)"),
+      ("Cosh[ArcCoth[3]]", "3/(2*Sqrt[2])"),
+      ("Sin[ArcCot[2]]", "1/Sqrt[5]"),
+      ("Sin[2 ArcCot[x]]", "Sin[2*ArcCot[x]]"),
+      ("Product[1/n,{n,1,Infinity}]", "0"),
+      ("Product[1/n^2,{n,1,Infinity}]", "0"),
+      ("Product[x/n,{n,1,Infinity}]", "0"),
+      ("Product[1/(n^2+1),{n,1,Infinity}]", "0"),
+      ("Product[1/2,{n,1,Infinity}]", "0"),
+      ("Product[2^-n,{n,1,Infinity}]", "0"),
+      (
+        "Product[x^n,{n,1,Infinity}]",
+        "Product[x^n, {n, 1, Infinity}]",
+      ),
+      ("Product[1/(2n)!,{n,1,Infinity}]", "0"),
+      ("Product[1/n!,{n,m,Infinity}]", "0"),
+      ("Product[n/(n+1),{n,1,Infinity}]", "0"),
+      ("Product[3^n/n!,{n,0,Infinity}]", "0"),
+      ("Product[1/2+1/n,{n,1,Infinity}]", "0"),
+      ("Product[E^-n,{n,1,Infinity}]", "0"),
+      ("ArcCos[Cosh[1/2]]", "I/2"),
+      ("ArcCos[-Cosh[1]]", "-I + Pi"),
+      ("ArcCos[Cosh[Sqrt[2]]]", "I*Sqrt[2]"),
+      ("ArcCosh[Cosh[1/2]]", "1/2"),
+      ("ArcCosh[Cosh[x]]", "ArcCosh[Cosh[x]]"),
+      ("ArcSec[Sech[1]]", "I"),
+      ("ArcSech[Sech[2]]", "2"),
+      ("ArcCosh[Cos[1]]", "I"),
+      ("ArcCosh[Cos[5]]", "-5*I + (2*I)*Pi"),
+      ("ArcCosh[-Cosh[2]]", "2 + I*Pi"),
+      ("TrigFactor[-2-2Sin[x]]", "-4*Sin[Pi/4 + x/2]^2"),
+      ("TrigFactor[a+a Cos[x]]", "2*a*Cos[x/2]^2"),
+      ("TrigFactor[-1+Sin[x]]", "-2*Sin[Pi/4 - x/2]^2"),
+      ("TrigFactor[3-3Cos[2x]]", "6*Sin[x]^2"),
+      ("TrigFactor[-Sin[x]-Cos[x]]", "-(Sqrt[2]*Sin[Pi/4 + x])"),
+      ("TrigFactor[2Sin[x]+2Cos[x]]", "2*Sqrt[2]*Sin[Pi/4 + x]"),
+      ("TrigFactor[(1+Cos[x])/2]", "Cos[x/2]^2"),
+      (
+        "TrigFactor[-Sin[x]^2+Cos[x]^2]",
+        "2*Sin[Pi/4 - x]*Sin[Pi/4 + x]",
+      ),
+      ("TrigFactor[-1-Cos[2x]]", "-2*Cos[x]^2"),
+      ("TrigFactor[-1-Cos[3x+y]]", "-2*Cos[(3*x)/2 + y/2]^2"),
+      (
+        "Integrate[x^2 Exp[a x^5],x]",
+        "-1/5*(x^3*Gamma[3/5, -(a*x^5)])/(-(a*x^5))^(3/5)",
+      ),
+      (
+        "Integrate[Exp[x^3],x]",
+        "-1/3*(x*Gamma[1/3, -x^3])/(-x^3)^(1/3)",
+      ),
+      (
+        "Integrate[Exp[-x^3],x]",
+        "-1/3*(x*Gamma[1/3, x^3])/(x^3)^(1/3)",
+      ),
+      (
+        "Integrate[Exp[-2x^4],x]",
+        "-1/4*(x*Gamma[1/4, 2*x^4])/(2^(1/4)*(x^4)^(1/4))",
+      ),
+      (
+        "Integrate[Exp[-a x^3],x]",
+        "-1/3*(x*Gamma[1/3, a*x^3])/(a*x^3)^(1/3)",
+      ),
+      (
+        "Integrate[x^3 Exp[a x^2],x]",
+        "(E^(a*x^2)*(-1 + a*x^2))/(2*a^2)",
+      ),
+      (
+        "Integrate[Exp[-x^n],x]",
+        "-((x*Gamma[n^(-1), x^n])/(n*(x^n)^n^(-1)))",
+      ),
+      (
+        "Integrate[x^m Exp[-x^n],x]",
+        "-((x^(1 + m)*Gamma[(1 + m)/n, x^n])/(n*(x^n)^((1 + m)/n)))",
+      ),
+      ("Integrate[Exp[a/x],x]", "E^(a/x)*x - a*ExpIntegralEi[a/x]"),
+      (
+        "Integrate[Exp[a Sqrt[x]],x]",
+        "(2*E^(a*Sqrt[x])*(-1 + a*Sqrt[x]))/a^2",
+      ),
+      (
+        "Integrate[2^(x^3),x]",
+        "-1/3*(x*Gamma[1/3, -(x^3*Log[2])])/((-x^3)^(1/3)*Log[2]^(1/3))",
+      ),
+      (
+        "Integrate[x^m Exp[a x],x]",
+        "(x^m*Gamma[1 + m, -(a*x)])/(a*(-(a*x))^m)",
+      ),
+      (
+        "Integrate[Exp[a x^3+b],x]",
+        "-1/3*(E^b*x*Gamma[1/3, -(a*x^3)])/(-(a*x^3))^(1/3)",
+      ),
+      (
+        "Integrate[c Exp[4 x^3],x]",
+        "-1/3*(c*x*Gamma[1/3, -4*x^3])/(2^(2/3)*(-x^3)^(1/3))",
+      ),
+      (
+        "Integrate[Exp[3 x^4],x]",
+        "-1/4*(x*Gamma[1/4, -3*x^4])/(3^(1/4)*(-x^4)^(1/4))",
+      ),
+      (
+        "Integrate[Exp[8 x^3],x]",
+        "-1/6*(x*Gamma[1/3, -8*x^3])/(-x^3)^(1/3)",
+      ),
+      (
+        "Integrate[Exp[-x^4],x]",
+        "-1/4*(x*Gamma[1/4, x^4])/(x^4)^(1/4)",
+      ),
+      ("Together[(1+a)^12,Modulus->5]", "(1 + a)^12"),
+      (
+        "Together[(1+a)^2/(1+b)^2,Modulus->3]",
+        "(1 + a)^2/(1 + b)^2",
+      ),
+      ("Together[(1+a^3)/(1+a),Modulus->3]", "1 + 2*a + a^2"),
+      ("Together[(4+a)^2,Modulus->3]", "(1 + a)^2"),
+      ("Together[(1+a)(2+a),Modulus->3]", "(1 + a)*(2 + a)"),
+      ("Together[a+1/a,Modulus->3]", "(1 + a^2)/a"),
+      (
+        "Series[Sqrt[1+x^2],x->Infinity]",
+        "SeriesData[x, Infinity, {1}, -1, 1, 1]",
+      ),
+      (
+        "Series[1/(1+x^2),x->Infinity]",
+        "SeriesData[x, Infinity, {1}, 2, 4, 1]",
+      ),
+      (
+        "Series[Exp[1/x],x->Infinity]",
+        "SeriesData[x, Infinity, {1}, 0, 1, 1]",
+      ),
+      ("Series[Sin[x],x->0]", "SeriesData[x, 0, {1}, 1, 2, 1]"),
+      ("Series[Cos[x],x->0]", "SeriesData[x, 0, {1}, 0, 2, 1]"),
+      ("Series[Exp[x],x->1]", "SeriesData[x, 1, {E}, 0, 1, 1]"),
+      ("Series[ArcSin[x]/x,x->0]", "SeriesData[x, 0, {1}, 0, 1, 1]"),
+      (
+        "Series[ArcCsch[x],x->Infinity]",
+        "SeriesData[x, Infinity, {1}, 1, 3, 1]",
+      ),
+      ("Series[1/x,x->0]", "SeriesData[x, 0, {1}, -1, 0, 1]"),
+      ("Series[x^2,x->0]", "SeriesData[x, 0, {1}, 2, 3, 1]"),
+      ("Reduce[(x-1)y==0,y]", "x == 1 || y == 0"),
+      ("Reduce[(x-1)y==x-1,y]", "x == 1 || y == 1"),
+      (
+        "Reduce[(x^2-1)y==8,y]",
+        "-1 + x^2 != 0 && y == 8/(-1 + x^2)",
+      ),
+      ("Reduce[(a+b)y==1,y]", "a + b != 0 && y == (a + b)^(-1)"),
+      (
+        "Reduce[(x-1)y>8,y]",
+        "(x < 1 && y < 8/(-1 + x)) || (x > 1 && y > 8/(-1 + x))",
+      ),
+      ("Reduce[x y==8,y]", "x != 0 && y == 8/x"),
+      ("Reduce[2y==x,y]", "y == x/2"),
+      (
+        "Reduce[(x-1)y+z==8,y]",
+        "(z == 8 && x == 1) || (-1 + x != 0 && y == (8 - z)/(-1 + x))",
+      ),
+      ("Sum[a^n,{n,1/2,Infinity}]", "Sqrt[a]/(1 - a)"),
+      ("Sum[2^-n,{n,1/2,Infinity}]", "Sqrt[2]"),
+      ("Sum[a^n,{n,1/2,Infinity,2}]", "Sqrt[a]/(1 - a^2)"),
+      ("Sum[1/n^2,{n,1/2,Infinity}]", "Pi^2/2"),
+      ("Sum[a^n,{n,m,Infinity}]", "a^m/(1 - a)"),
+      ("Sum[a^(-n),{n,2/3,Infinity,10}]", "a^(28/3)/(-1 + a^10)"),
+      ("Dt[Pi x,x]", "Pi"),
+      ("Dt[Sqrt[-2] x,x]", "I*Sqrt[2]"),
+      ("Dt[(1+2I)x^2,x]", "(2 + 4*I)*x"),
+      ("Dt[I y]", "I*Dt[y]"),
+      ("Dt[Degree x,x]", "Degree"),
+      ("Dt[Infinity,x]", "0"),
+      ("Apart[1/((x+I)(x-I))]", "(-1/2*I)/(-I + x) + I/2/(I + x)"),
+      ("Apart[1/(x-I)+1/(x+I)]", "(-I + x)^(-1) + (I + x)^(-1)"),
+      (
+        "Apart[1/((a-I x)(a+I x))]",
+        "(-1/2*I)/(a*(-I*a + x)) + I/2/(a*(I*a + x))",
+      ),
+      ("Apart[c/(a^2+x^2)]", "c/(a^2 + x^2)"),
+      (
+        "Apart[1/((x-a)(x+a))]",
+        "1/(2*a*(-a + x)) - 1/(2*a*(a + x))",
+      ),
+      (
+        "Apart[2 a c/((a-I x)(a+I x)),x]",
+        "(-I*c)/(-I*a + x) + (I*c)/(I*a + x)",
+      ),
+      ("MultiplicativeOrder[2,9,0]", "MultiplicativeOrder[2, 9, 0]"),
+      ("MultiplicativeOrder[2,9,x]", "MultiplicativeOrder[2, 9, x]"),
+      ("MultiplicativeOrder[3,9]", "MultiplicativeOrder[3, 9]"),
+      ("Graph[{1,2,2},{1<->2}]//VertexCount", "2"),
+      ("VertexList[Graph[{1,1,2,3},{1->2}]]", "{1, 2, 3}"),
+      ("Graph[{1->2},x]//GraphQ", "False"),
+      ("PathGraph[{a}]//GraphQ", "True"),
+      ("PathGraph[{1,2,3,1}]//GraphQ", "True"),
+      ("PathGraph[{}]//GraphQ", "True"),
+      ("PathGraph[x]//GraphQ", "False"),
+      ("Cot[Interval[{0,Pi}]]", "Interval[{-Infinity, Infinity}]"),
+      ("Cot[Interval[{Pi/4,Pi/2}]]", "Interval[{0, 1}]"),
+      ("Cot[Interval[{1,5}]]", "Interval[{-Infinity, Infinity}]"),
+      (
+        "Csc[Interval[{0,2Pi}]]",
+        "Interval[{-Infinity, -1}, {1, Infinity}]",
+      ),
+      ("Tan[Interval[{0,Pi}]]", "Interval[{-Infinity, Infinity}]"),
+      ("Cot[Interval[{0,1}]]", "Interval[{Cot[1], Infinity}]"),
+      (
+        "Cot[Interval[{-1,1}]]",
+        "Interval[{-Infinity, -Cot[1]}, {Cot[1], Infinity}]",
+      ),
+      ("Series[Cos[x],{x,0,0}]", "SeriesData[x, 0, {1}, 0, 1, 1]"),
+      ("Series[Cos[x],{x,0,1}]", "SeriesData[x, 0, {1}, 0, 2, 1]"),
+      (
+        "Series[1-Cos[x],{x,0,2}]",
+        "SeriesData[x, 0, {1/2}, 2, 3, 1]",
+      ),
+      ("Series[1-Cos[x],x->0]", "SeriesData[x, 0, {1/2}, 2, 3, 1]"),
+      ("Series[Sin[x],{x,0,1}]", "SeriesData[x, 0, {1}, 1, 2, 1]"),
+      ("Series[Sin[x],{x,0,0}]", "SeriesData[x, 0, {}, 1, 1, 1]"),
+      (
+        "Series[1/(1+x^2),{x,Infinity,2}]",
+        "SeriesData[x, Infinity, {1}, 2, 3, 1]",
+      ),
+      (
+        "Series[1/(1+x^2),{x,Infinity,1}]",
+        "SeriesData[x, Infinity, {}, 2, 2, 1]",
+      ),
+      (
+        "Series[ArcCoth[x],{x,Infinity,1}]",
+        "SeriesData[x, Infinity, {1}, 1, 2, 1]",
+      ),
+      (
+        "Series[ArcCoth[x],{x,Infinity,0}]",
+        "SeriesData[x, Infinity, {}, 1, 1, 1]",
+      ),
+      (
+        "Series[Sqrt[1+x^2],{x,Infinity,0}]",
+        "SeriesData[x, Infinity, {1}, -1, 1, 1]",
+      ),
+      (
+        "Series[Sqrt[1+x^2],{x,Infinity,-1}]",
+        "SeriesData[x, Infinity, {1}, -1, 0, 1]",
+      ),
+      (
+        "Series[ArcTan[x],{x,Infinity,0}]",
+        "SeriesData[x, Infinity, {Pi/2}, 0, 1, 1]",
+      ),
+      (
+        "Series[Exp[1/x],{x,Infinity,0}]",
+        "SeriesData[x, Infinity, {1}, 0, 1, 1]",
+      ),
+      (
+        "Series[1/(1+x^2),{x,0,0}]",
+        "SeriesData[x, 0, {1}, 0, 1, 1]",
+      ),
+      ("Series[1/(1+x^2),x->0]", "SeriesData[x, 0, {1}, 0, 2, 1]"),
+      ("Series[Exp[-x^2],x->0]", "SeriesData[x, 0, {1}, 0, 2, 1]"),
+      ("Series[Cosh[x],{x,0,0}]", "SeriesData[x, 0, {1}, 0, 1, 1]"),
+      ("Series[Cosh[x],x->0]", "SeriesData[x, 0, {1}, 0, 2, 1]"),
+      ("Series[x^2/(1+x^4),x->0]", "SeriesData[x, 0, {1}, 2, 3, 1]"),
+      (
+        "Series[1/(1+x),x->Infinity]",
+        "SeriesData[x, Infinity, {1}, 1, 2, 1]",
+      ),
+      (
+        "Series[x^2+1,x->Infinity]",
+        "SeriesData[x, Infinity, {1}, -2, 0, 1]",
+      ),
+      (
+        "Series[x,x->Infinity]",
+        "SeriesData[x, Infinity, {1}, -1, 2, 1]",
+      ),
+      (
+        "Series[Log[x],x->Infinity]",
+        "SeriesData[x, Infinity, {Log[x]}, 0, 3, 1]",
+      ),
+      (
+        "Series[(1+1/x)^x,{x,Infinity,1}]",
+        "SeriesData[x, Infinity, {E, -1/2*E}, 0, 2, 1]",
+      ),
+      ("Series[Cos[2x],x->0]", "SeriesData[x, 0, {1}, 0, 2, 1]"),
+      ("Series[1/Cos[x],x->0]", "SeriesData[x, 0, {1}, 0, 2, 1]"),
+      ("Series[Cos[x]+x^3,x->0]", "SeriesData[x, 0, {1}, 0, 2, 1]"),
+      (
+        "Series[Cos[x]+x^3,{x,0,0}]",
+        "SeriesData[x, 0, {1}, 0, 1, 1]",
+      ),
+      ("Series[x^4,x->0]", "SeriesData[x, 0, {1}, 4, 5, 1]"),
+      ("Series[Sin[x]^2,x->0]", "SeriesData[x, 0, {1}, 2, 3, 1]"),
+      ("Series[Sin[x]/x,x->0]", "SeriesData[x, 0, {1}, 0, 1, 1]"),
+      ("Series[Tan[x],x->0]", "SeriesData[x, 0, {1}, 1, 2, 1]"),
+      ("Series[ArcTan[x],x->0]", "SeriesData[x, 0, {1}, 1, 2, 1]"),
+      ("Series[ArcSin[x],x->0]", "SeriesData[x, 0, {1}, 1, 2, 1]"),
+      ("Series[x Cos[x],x->0]", "SeriesData[x, 0, {1}, 1, 2, 1]"),
+      ("Series[x^2 Cos[x],x->0]", "SeriesData[x, 0, {1}, 2, 3, 1]"),
+      ("Series[Sinh[x]^3,x->0]", "SeriesData[x, 0, {1}, 3, 4, 1]"),
+      ("Series[Sinh[x],x->0]", "SeriesData[x, 0, {1}, 1, 2, 1]"),
+      ("Series[Exp[x]-1,x->0]", "SeriesData[x, 0, {1}, 1, 2, 1]"),
+      (
+        "Series[Exp[x]-1-x,x->0]",
+        "SeriesData[x, 0, {1/2}, 2, 3, 1]",
+      ),
+      ("Series[x+x^5,x->0]", "SeriesData[x, 0, {1}, 1, 2, 1]"),
+      ("Series[1+x^5,x->0]", "SeriesData[x, 0, {1}, 0, 5, 1]"),
+      ("Series[Cos[x^2],x->0]", "SeriesData[x, 0, {1}, 0, 4, 1]"),
+      ("Series[Cos[x^3],x->0]", "SeriesData[x, 0, {1}, 0, 6, 1]"),
+      ("Series[1/(1-x^3),x->0]", "SeriesData[x, 0, {1}, 0, 3, 1]"),
+      ("Series[Cos[x]/x,x->0]", "SeriesData[x, 0, {1}, -1, 0, 1]"),
+      ("Series[1/Sin[x],x->0]", "SeriesData[x, 0, {1}, -1, 0, 1]"),
+      (
+        "Series[1/Sin[x]^2,x->0]",
+        "SeriesData[x, 0, {1}, -2, -1, 1]",
+      ),
+      (
+        "Series[Sqrt[x] Cos[x],x->0]",
+        "SeriesData[x, 0, {1}, 1, 3, 2]",
+      ),
+      ("Series[Gamma[x],x->0]", "SeriesData[x, 0, {1}, -1, 0, 1]"),
+      ("Series[Zeta[x],x->1]", "SeriesData[x, 1, {1}, -1, 0, 1]"),
+      (
+        "Series[BesselJ[1,x],x->0]",
+        "SeriesData[x, 0, {1/2}, 1, 2, 1]",
+      ),
+      (
+        "Series[BesselJ[0,x],x->0]",
+        "SeriesData[x, 0, {1}, 0, 2, 1]",
+      ),
+      ("Series[Log[1+x^2],x->0]", "SeriesData[x, 0, {1}, 2, 3, 1]"),
+      (
+        "Series[Log[Cos[x]],x->0]",
+        "SeriesData[x, 0, {-1/2}, 2, 3, 1]",
+      ),
+      (
+        "Series[Cos[x],x->Pi/2]",
+        "SeriesData[x, Pi/2, {-1}, 1, 2, 1]",
+      ),
+      (
+        "Series[Sin[x],x->Pi/2]",
+        "SeriesData[x, Pi/2, {1}, 0, 2, 1]",
+      ),
+      ("Series[Exp[x],x->a]", "SeriesData[x, a, {E^a}, 0, 1, 1]"),
+      ("Series[x^2,x->3]", "SeriesData[x, 3, {9}, 0, 1, 1]"),
+      ("Series[(x-3)^2,x->3]", "SeriesData[x, 3, {1}, 2, 3, 1]"),
+      ("Product[1/(n+1),{n,1,Infinity}]", "0"),
+      ("Product[x/n^2,{n,1,Infinity}]", "0"),
+      ("Product[1/3+1/n^2,{n,1,Infinity}]", "0"),
+      ("Product[n/(2n+1),{n,1,Infinity}]", "0"),
+      ("Product[Sin[1/n],{n,1,Infinity}]", "0"),
+      ("Product[Exp[-n^2],{n,1,Infinity}]", "0"),
+      ("Product[Exp[-1/n^2],{n,1,Infinity}]", "E^(-1/6*Pi^2)"),
+      ("Product[n^2/2^n,{n,1,Infinity}]", "0"),
+      ("Product[1/Log[n],{n,2,Infinity}]", "0"),
+      ("Product[1/Binomial[2n,n],{n,1,Infinity}]", "0"),
+      ("Product[n!/n^n,{n,1,Infinity}]", "0"),
+      ("Product[a^n/n!,{n,0,Infinity}]", "0"),
+      (
+        "Product[1/f[n],{n,1,Infinity}]",
+        "Product[f[n]^(-1), {n, 1, Infinity}]",
+      ),
+      ("Product[(n-3)/2^n,{n,1,Infinity}]", "0"),
+      ("Product[-1/n,{n,1,Infinity}]", "0"),
+      (
+        "Product[-1/2,{n,1,Infinity}]",
+        "Product[-1/2, {n, 1, Infinity}]",
+      ),
+      ("Product[(-1)^n/n!,{n,1,Infinity}]", "0"),
+      ("Product[Tanh[n]/2,{n,1,Infinity}]", "0"),
+      (
+        "Integrate[x^m Exp[2x],x]",
+        "(2^(-1 - m)*x^m*Gamma[1 + m, -2*x])/(-x)^m",
+      ),
+      (
+        "Integrate[x^(2m) Exp[a x+b],x]",
+        "(E^b*x^(2*m)*Gamma[1 + 2*m, -(a*x)])/(a*(-(a*x))^(2*m))",
+      ),
+      (
+        "Integrate[x^m 2^x,x]",
+        "(x^m*Gamma[1 + m, -(x*Log[2])]*Log[2]^(-1 - m))/(-x)^m",
+      ),
+      (
+        "Integrate[x^m Exp[I x],x]",
+        "(-I*x^m*Gamma[1 + m, -I*x])/(-I*x)^m",
+      ),
+      (
+        "Integrate[x^m Exp[-a x],x]",
+        "-((x^m*Gamma[1 + m, a*x])/(a*(a*x)^m))",
+      ),
+      (
+        "Table[f[g[x]],{f,{Sinh,Cosh,Tanh,Coth,Sech,Csch}},{g,{ArcTanh,ArcCosh,ArcSinh}}]",
+        "{{x/Sqrt[1 - x^2], Sqrt[(-1 + x)/(1 + x)]*(1 + x), x}, {1/Sqrt[1 - x^2], x, Sqrt[1 + x^2]}, {x, (Sqrt[(-1 + x)/(1 + x)]*(1 + x))/x, x/Sqrt[1 + x^2]}, {x^(-1), x/(Sqrt[(-1 + x)/(1 + x)]*(1 + x)), Sqrt[1 + x^2]/x}, {Sqrt[1 - x^2], x^(-1), 1/Sqrt[1 + x^2]}, {Sqrt[1 - x^2]/x, 1/(Sqrt[(-1 + x)/(1 + x)]*(1 + x)), x^(-1)}}",
+      ),
+      (
+        "Table[f[g[x]],{f,{Sin,Cos,Tan,Cot,Sec,Csc}},{g,{ArcCot,ArcSec,ArcCsc}}]",
+        "{{1/(Sqrt[1 + x^(-2)]*x), Sqrt[1 - x^(-2)], x^(-1)}, {1/Sqrt[1 + x^(-2)], x^(-1), Sqrt[1 - x^(-2)]}, {x^(-1), Sqrt[1 - x^(-2)]*x, 1/(Sqrt[1 - x^(-2)]*x)}, {x, 1/(Sqrt[1 - x^(-2)]*x), Sqrt[1 - x^(-2)]*x}, {Sqrt[1 + x^(-2)], x, 1/Sqrt[1 - x^(-2)]}, {Sqrt[1 + x^(-2)]*x, 1/Sqrt[1 - x^(-2)], x}}",
+      ),
+      (
+        "Table[f[g[x]],{f,{Sinh,Cosh,Tanh,Coth,Sech,Csch}},{g,{ArcCoth,ArcSech,ArcCsch}}]",
+        "{{1/(Sqrt[1 - x^(-2)]*x), (Sqrt[(1 - x)/(1 + x)]*(1 + x))/x, x^(-1)}, {1/Sqrt[1 - x^(-2)], x^(-1), Sqrt[1 + x^(-2)]}, {x^(-1), Sqrt[(1 - x)/(1 + x)]*(1 + x), 1/(Sqrt[1 + x^(-2)]*x)}, {x, 1/(Sqrt[(1 - x)/(1 + x)]*(1 + x)), Sqrt[1 + x^(-2)]*x}, {Sqrt[1 - x^(-2)], x, 1/Sqrt[1 + x^(-2)]}, {Sqrt[1 - x^(-2)]*x, x/(Sqrt[(1 - x)/(1 + x)]*(1 + x)), x}}",
+      ),
+      ("VertexList[PathGraph[{1,2,3,1}]]", "{1, 2, 3}"),
+      ("VertexList[PathGraph[{a}]]", "{a}"),
+      ("EdgeList[PathGraph[{a}]]", "{}"),
+      ("FourierTransform[1,t,2.]", "FourierTransform[1, t, 2.]"),
+      (
+        "InverseFourierTransform[1,w,2]",
+        "InverseFourierTransform[1, w, 2]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+    reports(
+      "Interpolation[{{0,2.5},{1,2.5},{0,2.5}}]",
+      "Interpolation[{{0, 2.5}, {1, 2.5}, {0, 2.5}}]",
+      &["Interpolation::inddp: The point 0 in dimension 1 is duplicated."],
+    );
+    reports(
+      "Interpolation[{{0,1},{1,2},{1,3},{2,2}}]",
+      "Interpolation[{{0, 1}, {1, 2}, {1, 3}, {2, 2}}]",
+      &["Interpolation::inddp: The point 1 in dimension 1 is duplicated."],
+    );
+    reports(
+      r#"Accumulate[NumericArray[{1,2},"UnsignedInteger8"]]"#,
+      "Accumulate[NumericArray[<2>, UnsignedInteger8]]",
+      &[
+        "Accumulate::normal: Nonatomic expression expected at position 1 in Accumulate[NumericArray[<2>, UnsignedInteger8]].",
+      ],
+    );
+    reports(
+      "Inactivate[f[g[x]],g|4]",
+      "Inactivate[f[g[x]], g | 4]",
+      &[
+        "Inactivate::sympatt: Symbol or symbol pattern expected at position 2 in Inactivate[f[g[x]], g | 4].",
+      ],
+    );
+    reports(
+      "Inactivate[f[g[x]],4]",
+      "Inactivate[f[g[x]], 4]",
+      &[
+        "Inactivate::sympatt: Symbol or symbol pattern expected at position 2 in Inactivate[f[g[x]], 4].",
+      ],
+    );
+    reports(
+      "RadialityCentrality[Graph[{1->2},100]]",
+      "RadialityCentrality[Graph[{1 -> 2}, 100]]",
+      &[
+        "RadialityCentrality::graph: A graph object is expected at position 1 in RadialityCentrality[Graph[{1 -> 2}, 100]].",
+      ],
+    );
+    reports(
+      "VertexList[Graph[{1->2},100]]",
+      "VertexList[Graph[{1 -> 2}, 100]]",
+      &[
+        "VertexList::graph: A graph object is expected at position 1 in VertexList[Graph[{1 -> 2}, 100]].",
+      ],
+    );
+    reports(
+      "GraphQ[PathGraph[{a,b,b,c}]]",
+      "False",
+      &[
+        "PathGraph::inv: The argument {a, b, b, c} in PathGraph[{a, b, b, c}] is not a valid specification for a path.",
+      ],
+    );
+    reports(
+      "GraphQ[CompleteGraph[I]]",
+      "False",
+      &[
+        "CompleteGraph::ilsmp: Single or list of positive machine-sized integers expected at position 1 of CompleteGraph[I].",
+      ],
+    );
+    reports(
+      "EdgeCount[CompleteGraph[-1]]",
+      "EdgeCount[CompleteGraph[-1]]",
+      &[
+        "CompleteGraph::ilsmp: Single or list of positive machine-sized integers expected at position 1 of CompleteGraph[-1].",
+        "EdgeCount::graph: A graph object is expected at position 1 in EdgeCount[CompleteGraph[-1]].",
+      ],
+    );
+    reports(
+      "Product[n,{n,1,Infinity}]",
+      "Product[n, {n, 1, Infinity}]",
+      &["Product::div: Product does not converge."],
+    );
+    reports(
+      "Product[1/Gamma[n],{n,1,Infinity}]",
+      "Product[Gamma[n]^(-1), {n, 1, Infinity}]",
+      &["Product::div: Product does not converge."],
+    );
+    reports(
+      "Graph[{1,2},{1->2},3]//GraphQ",
+      "False",
+      &[
+        "Graph::nonopt: Options expected (instead of 3) beyond position 2 in Graph[{1, 2}, {1 -> 2}, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "PathGraph[{a,b,a}]//GraphQ",
+      "False",
+      &[
+        "PathGraph::inv: The argument {a, b, a} in PathGraph[{a, b, a}] is not a valid specification for a path.",
+      ],
+    );
+    reports(
+      "CycleGraph[I]//GraphQ",
+      "False",
+      &[
+        "CycleGraph::intpm: Positive machine-sized integer expected at position 1 in CycleGraph[I].",
+      ],
+    );
+    reports(
+      "CompleteGraph[{2,-1}]//GraphQ",
+      "False",
+      &[
+        "CompleteGraph::ilsmp: Single or list of positive machine-sized integers expected at position 1 of CompleteGraph[{2, -1}].",
+      ],
+    );
+    reports(
+      "Product[1/Gamma[n+1],{n,1,Infinity}]",
+      "Product[Gamma[1 + n]^(-1), {n, 1, Infinity}]",
+      &["Product::div: Product does not converge."],
+    );
+    reports(
+      "Product[n!,{n,1,Infinity}]",
+      "Product[n!, {n, 1, Infinity}]",
+      &["Product::div: Product does not converge."],
+    );
+    reports(
+      "Product[2^n,{n,1,Infinity}]",
+      "Product[2^n, {n, 1, Infinity}]",
+      &["Product::div: Product does not converge."],
+    );
+    reports(
+      "Product[-n,{n,1,Infinity}]",
+      "Product[-n, {n, 1, Infinity}]",
+      &["Product::div: Product does not converge."],
+    );
+    reports(
+      "Interpolation[{{0.5,1},{1,2},{0.5,3},{1,7},{3,3},{4,4}}]",
+      "Interpolation[{{0.5, 1}, {1, 2}, {0.5, 3}, {1, 7}, {3, 3}, {4, 4}}]",
+      &["Interpolation::inddp: The point 0.5 in dimension 1 is duplicated."],
+    );
+    reports(
+      "GraphQ[PathGraph[{1,2,3,4,2}]]",
+      "False",
+      &[
+        "PathGraph::inv: The argument {1, 2, 3, 4, 2} in PathGraph[{1, 2, 3, 4, 2}] is not a valid specification for a path.",
+      ],
+    );
+  }
 }

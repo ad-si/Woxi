@@ -5420,6 +5420,17 @@ pub fn check_argument_kind(
         Expr::Identifier(_) | Expr::Constant(_) | Expr::Pattern { .. } => true,
         // An option (`Heads -> True`).
         Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+        Expr::FunctionCall { name, args }
+          if name == "Alternatives"
+            && args.iter().any(|a| {
+              matches!(
+                a,
+                Expr::Integer(_) | Expr::Real(_) | Expr::String(_)
+              )
+            }) =>
+        {
+          false
+        }
         Expr::FunctionCall { name, .. } => matches!(
           name.as_str(),
           "Alternatives"

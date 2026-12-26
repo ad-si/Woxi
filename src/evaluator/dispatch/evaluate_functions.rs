@@ -147,16 +147,16 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         | Expr::BigInteger(_)
         | Expr::Real(_)
         | Expr::BigFloat(..)
-    )
+    ) || matches!(e, Expr::Identifier(s) if s == "I")
   };
   match rule {
     Rule::Positive | Rule::NonNegative => {
       let min = i64::from(matches!(rule, Rule::Positive));
       // Anything but a bare symbol (that may yet be a number) is checked:
       // `CycleGraph[1/2]`, `CycleGraph[{1}]`, `CycleGraph[f[x]]`.
-      if matches!(size, Expr::Identifier(_) | Expr::Pattern { .. })
-        || machine(size).is_some_and(|n| n >= min)
-      {
+      let symbolic = matches!(size, Expr::Pattern { .. })
+        || matches!(size, Expr::Identifier(s) if s != "I");
+      if symbolic || machine(size).is_some_and(|n| n >= min) {
         return None;
       }
       let (tag, what) = if min == 1 {
@@ -7709,6 +7709,26 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     } else {
       1
     };
+    if let Some(option) = args[options_start.min(args.len())..]
+      .iter()
+      .find(|a| !is_graph_option(a))
+      && matches!(args.first(), Some(Expr::List(_)))
+    {
+      if options_start == 2 {
+        // (The call is no graph and shows its arguments.)
+        crate::emit_message(&format!(
+          "Graph::nonopt: Options expected (instead of {}) beyond position 2 \
+           in {name}[{}]. An option must be a rule or a list of rules.",
+          expr_to_string(option),
+          args
+            .iter()
+            .map(expr_to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+        ));
+      }
+      return Ok(unevaluated(name, args));
+    }
     let trailing_options: Vec<Expr> = args[options_start..]
       .iter()
       .filter(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
@@ -7837,8 +7857,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           };
           crate::syntax::expr_to_string(crate::functions::graph::bare_vertex(v))
         };
-        let mut known: std::collections::HashSet<String> =
-          vertices.iter().map(vertex_name).collect();
+        let mut known = std::collections::HashSet::new();
+        let given: Vec<Expr> = vertices
+          .iter()
+          .filter(|v| known.insert(vertex_name(v)))
+          .cloned()
+          .collect();
+        let repeated = given.len() < vertices.len();
         let mut extra: Vec<Expr> = Vec::new();
         for e in edges.iter().filter(|e| is_graph_edge(e)) {
           if let Some((u, v)) = edge_vertices(e) {
@@ -7849,8 +7874,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
             }
           }
         }
-        if !extra.is_empty() {
-          let mut all = vertices.to_vec();
+        if repeated || !extra.is_empty() {
+          let mut all = given;
           all.extend(extra);
           new_args[0] = Expr::List(all.into());
         }
@@ -9071,8 +9096,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           [Expr::List(edges)] => edges.iter().all(is_valid_edge),
           // Graph[vertices, edges, ...] — vertices and edges lists,
           // every edge must be a valid edge expression
-          [Expr::List(_vertices), Expr::List(edges), ..] => {
+          [Expr::List(_vertices), Expr::List(edges), options @ ..] => {
             edges.iter().all(is_valid_edge)
+              && options.iter().all(is_graph_option)
           }
           _ => false,
         }
@@ -10859,18 +10885,35 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   if name == "PathGraph"
     && args.len() == 1
     && let Expr::List(verts) = &args[0]
-    && verts.len() >= 2
   {
-    let mut edges = Vec::new();
-    for i in 0..verts.len() - 1 {
-      edges.push(call(
-        "UndirectedEdge",
-        vec![verts[i].clone(), verts[i + 1].clone()],
+    // Each vertex is passed once; only a cycle ends where it began.
+    let distinct = crate::functions::list_helpers_ast::delete_duplicates_ast(
+      &args[0], None,
+    )?;
+    let Expr::List(ref names) = distinct else {
+      return Ok(unevaluated(name, args));
+    };
+    let closed = names.len() + 1 == verts.len()
+      && names.len() >= 3
+      && crate::evaluator::pattern_matching::expr_equal(
+        &verts[0],
+        &verts[verts.len() - 1],
+      );
+    if names.len() != verts.len() && !closed {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "PathGraph::inv: The argument {} in {} is not a valid specification \
+         for a path.",
+        &[&args[0], &unevaluated(name, args)],
       ));
+      return Ok(unevaluated(name, args));
+    }
+    let mut edges = Vec::new();
+    for pair in verts.windows(2) {
+      edges.push(call("UndirectedEdge", pair.to_vec()));
     }
     return Ok(call(
       "Graph",
-      vec![Expr::List(verts.clone()), Expr::List(edges.into())],
+      vec![distinct.clone(), Expr::List(edges.into())],
     ));
   }
 
@@ -19297,6 +19340,15 @@ fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
 /// stands for one.
 fn is_graph_argument(e: &Expr) -> bool {
   match e {
+    // (Lists followed by anything but options do not make a graph.)
+    Expr::FunctionCall { name, args } if name == "Graph" => {
+      let lists = args
+        .iter()
+        .take(2)
+        .take_while(|a| matches!(a, Expr::List(_)))
+        .count();
+      lists == 0 || args[lists..].iter().all(is_graph_option)
+    }
     Expr::FunctionCall { name, .. } => name == "Graph" || name == "Graph3D",
     Expr::List(items) => items.iter().all(|i| match i {
       Expr::Rule { .. } => true,
@@ -19308,6 +19360,15 @@ fn is_graph_argument(e: &Expr) -> bool {
       }
       _ => false,
     }),
+    _ => false,
+  }
+}
+
+/// A rule, or a list of rules.
+fn is_graph_option(e: &Expr) -> bool {
+  match e {
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+    Expr::List(items) => items.iter().all(is_graph_option),
     _ => false,
   }
 }

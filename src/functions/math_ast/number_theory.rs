@@ -7969,12 +7969,14 @@ fn bell_y_enumerate(
           coeff_den *= &i_fact;
         }
         // x_i^j_i (x is 0-indexed, x[0] = x_1 which corresponds to i=1)
-        if i - 1 < xs.len() {
-          if j_i == 1 {
-            factors.push(xs[i - 1].clone());
-          } else {
-            factors.push(pow(xs[i - 1].clone(), Expr::Integer(j_i as i128)));
-          }
+        // A variable that is not given is zero, and so is the term.
+        let Some(x) = xs.get(i - 1) else {
+          return Ok(());
+        };
+        if j_i == 1 {
+          factors.push(x.clone());
+        } else {
+          factors.push(pow(x.clone(), Expr::Integer(j_i as i128)));
         }
       }
       let coeff = coeff_num / coeff_den;

@@ -1660,7 +1660,7 @@ fn try_reduce_linear_parametric(
   // a single symbol `s`; wolframscript enumerates the sub-cases for products of
   // several symbols, which we do not attempt here.
   let Some(cond_var) = primitive_condition_var(&c1) else {
-    return Ok(None);
+    return reduce_linear_with_composite_slope(&c1, &c0, &var_expr);
   };
   // Solution branch: cond_var != 0 && var == -c0/c1  (the solution keeps the
   // full coefficient c1, e.g. b/(2*a)). Use the full evaluator so the quotient
@@ -1691,6 +1691,57 @@ fn try_reduce_linear_parametric(
     &make_equality(&cond_var, &Expr::Integer(0)),
   );
   Ok(Some(or_results(&degenerate, &solution)))
+}
+
+/// `c1 var + c0 == 0` with a sum `c1` of the other symbols: the solution
+/// where `c1` does not vanish, and the condition for any `var` where it does.
+fn reduce_linear_with_composite_slope(
+  c1: &Expr,
+  c0: &Expr,
+  var: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let zero = Expr::Integer(0);
+  let slope = simplify(crate::evaluator::evaluate_expr_to_expr(c1)?);
+  if crate::functions::polynomial_ast::collect_additive_terms(&slope).len() < 2
+  {
+    return Ok(None);
+  }
+  let zeros_of = |e: &Expr| -> Result<Option<Expr>, InterpreterError> {
+    let mut symbols = Vec::new();
+    constraint_variables(e, &mut symbols);
+    if symbols.len() != 1 {
+      return Ok(None);
+    }
+    reduce_expr(&make_equality(e, &zero), &symbols, None).map(Some)
+  };
+  let value = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Together",
+    div2(negate_expr(c0), slope.clone()),
+  ))?;
+  if is_reduce_number(&value) {
+    let Some(anywhere) = zeros_of(&slope)? else {
+      return Ok(None);
+    };
+    return Ok(Some(or_results(&anywhere, &make_equality(var, &value))));
+  }
+  let solution = and_results(
+    &make_comparison(&slope, &zero, CompOp::NotEqual),
+    &make_equality(var, &value),
+  );
+  if is_reduce_number(c0) {
+    return Ok(Some(solution));
+  }
+  let (Some(at), Some(anywhere)) = (zeros_of(c0)?, zeros_of(&slope)?) else {
+    return Ok(None);
+  };
+  if holds_unreduced(&at)
+    || holds_unreduced(&anywhere)
+    || is_or_expr(&at)
+    || is_or_expr(&anywhere)
+  {
+    return Ok(None);
+  }
+  Ok(Some(or_results(&and_results(&at, &anywhere), &solution)))
 }
 
 /// The solution `var == value` of `c1 var + c0 == 0` with a number `c1`

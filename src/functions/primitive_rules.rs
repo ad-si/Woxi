@@ -186,7 +186,12 @@ pub(crate) fn primitive_by_family(f: &Expr, var: &str) -> Option<Expr> {
 /// `x^m base^exponent`.
 fn single(m: &Expr, base: &Expr, exponent: &Expr, var: &str) -> Option<Expr> {
   if is_e(base) {
-    return gaussian(m, exponent, var);
+    return gaussian(m, exponent, var)
+      .or_else(|| exponential_of_power(m, exponent, var));
+  }
+  if is_constant_wrt(base, var) {
+    let exponent = eval(&times2(exponent.clone(), call1("Log", base.clone())));
+    return exponential_of_power(m, &exponent, var);
   }
   if is_polynomial(base, var) {
     return quadratic_with_parameters(m, base, exponent, var)
@@ -264,6 +269,70 @@ fn polynomial(c: &[Expr], var: &str) -> Expr {
 
 fn double_factorial(n: i128) -> i128 {
   (1..=n).rev().step_by(2).product()
+}
+
+/// `x^m E^(c x^n + b)` through the incomplete gamma function of order
+/// `(m + 1)/n`, unless the order is an integer or the exponent linear or
+/// quadratic with a numeric `m`, which have closed forms of their own.
+fn exponential_of_power(m: &Expr, exponent: &Expr, var: &str) -> Option<Expr> {
+  let (constants, terms): (Vec<_>, Vec<_>) = collect_additive_terms(exponent)
+    .into_iter()
+    .partition(|t| is_constant_wrt(t, var));
+  let [term] = &terms[..] else { return None };
+  let parts = Parts::of(term, var);
+  if !parts.rest.is_empty() || !parts.polynomial.is_empty() {
+    return None;
+  }
+  let (c, n) = (&parts.constant, &parts.m);
+  let shift = eval(&plus(constants));
+  let x = id_expr(var);
+  let scale = form("E^b$", &[("b$", &shift)]);
+  if let Some(n) = as_int(n) {
+    if n == -1 && is_zero(m) {
+      return Some(eval(&times2(
+        scale,
+        form(
+          "E^(c$/x$) x$ - c$ ExpIntegralEi[c$/x$]",
+          &[("c$", c), ("x$", &x)],
+        ),
+      )));
+    }
+    if n < 1 || n < 3 && expr_to_rational(m).is_some() {
+      return None;
+    }
+    if n == 1 {
+      let value = form(
+        "(x$^m$ Gamma[1 + m$, -(c$ x$)])/(c$ (-(c$ x$))^m$)",
+        &[("m$", m), ("c$", c), ("x$", &x)],
+      );
+      return with_cuts(eval(&times2(scale, value)));
+    }
+  } else if expr_to_rational(n).is_some() {
+    return None;
+  }
+  let order = eval(&div2(plus2(m.clone(), int(1)), n.clone()));
+  if as_int(&order).is_some() {
+    return None;
+  }
+  // A number in the coefficient leaves the power: `2^(1/3) (-x^3)^(1/3)`.
+  let (size, rest) = match try_eval_to_f64(c) {
+    Some(v) if v < 0.0 => (eval(&times2(int(-1), c.clone())), int(-1)),
+    Some(_) => (c.clone(), int(1)),
+    None => (int(1), c.clone()),
+  };
+  let value = form(
+    "-((x$^(m$ + 1) Gamma[o$, -(c$ x$^n$)])/(n$ k$^o$ (-(r$ x$^n$))^o$))",
+    &[
+      ("x$", &x),
+      ("m$", m),
+      ("n$", n),
+      ("o$", &order),
+      ("k$", &size),
+      ("r$", &rest),
+      ("c$", c),
+    ],
+  );
+  with_cuts(eval(&times2(scale, value)))
 }
 
 /// `x^m E^(a x² + b x + c)`.

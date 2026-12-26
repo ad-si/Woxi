@@ -16418,3 +16418,14 @@ Found by replacing one part of a test snippet by another value.
   is still applied.
 - Contradictions between `Element` and an order (`Element[x, Integers] &&
   1 < x < 2`) are not reported.
+- `Reduce` of `a x y == b` and of `y/(x - 1) == 8` for `y` leaves out the
+  conditions on the other symbols.
+- `Sum[n a^n, {n, 1/2, Infinity}]` stays unevaluated, and
+  `Sum[x^(2 n), {n, 1/2, Infinity}]` is written `x/(1 - x^2)`.
+- `Integrate[E^(a x^3), {x, 0, 1}]` stays unevaluated.
+- `Apart[1/((x - Sqrt[2]) (x + Sqrt[2]))]` is not split over the radicals.
+- `Series[f, x -> x0]` cuts off right after a leading term left by a
+  cancellation (`Sinh[x] - x`, `Cot[x] - 1/x`) where WL names the next one.
+- `Product[E^(-1/n), {n, 1, Infinity}]` is 0 in WL.
+- An unknown attribute in `Function[x, x, foo]` is not reported.
+- `FourierTransform[E^(-t^2), t, 2]` at a number stays unevaluated in WL.

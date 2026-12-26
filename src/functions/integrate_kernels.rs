@@ -1430,7 +1430,7 @@ pub fn kernel_integral(
   })
 }
 
-/// `-x^(p + 1) (r x)^(-p - 1) Gamma[p + 1, r x]` for the antiderivative of
+/// `-x^p (r x)^(-p) Gamma[p + 1, r x]/r` for the antiderivative of
 /// `x^p E^(-r x)` with a symbolic `p`.
 pub fn incomplete_gamma_primitive(f: &Expr, var: &str) -> Option<Expr> {
   let terms = terms_of(f, var)?;
@@ -1446,6 +1446,27 @@ pub fn incomplete_gamma_primitive(f: &Expr, var: &str) -> Option<Expr> {
   let argument = evaluate(&times2(decay.clone(), x.clone()));
   let scale = if matches!(decay, Expr::Integer(1)) {
     Expr::Integer(1)
+  } else if crate::functions::polynomial_ast::collect_additive_terms(&p)
+    .iter()
+    .any(|t| crate::functions::math_ast::expr_to_rational(t).is_some())
+  {
+    // One power of `x` cancels: `x^m/(r (r x)^m)` for `x^(m + 1)/(r x)^(m +
+    // 1)`; the size of a negative number `r` leaves the power.
+    let m = &t.power;
+    match crate::functions::math_ast::try_eval_to_f64(&decay) {
+      Some(r) if r < 0.0 => neg(times(vec![
+        pow2(negated(&decay), negated(&p)),
+        pow2(x.clone(), m.clone()),
+        pow2(negated(&x), negated(m)),
+      ])),
+      Some(_) => {
+        times2(pow2(x, p.clone()), pow2(argument.clone(), negated(&p)))
+      }
+      None => div2(
+        times2(pow2(x, m.clone()), pow2(argument.clone(), negated(m))),
+        decay.clone(),
+      ),
+    }
   } else {
     times2(pow2(x, p.clone()), pow2(argument.clone(), negated(&p)))
   };

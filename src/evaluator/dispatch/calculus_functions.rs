@@ -761,7 +761,10 @@ pub fn dispatch_calculus_functions(
       return Some(crate::functions::calculus_ast::asymptotic_ast(args));
     }
     "DiscreteConvolve" if args.len() == 4 => {
-      return Some(crate::functions::calculus_ast::discrete_convolve_ast(args));
+      // (The sum tried on the way reports nothing of its own.)
+      return Some(crate::quietly(|| {
+        crate::functions::calculus_ast::discrete_convolve_ast(args)
+      }));
     }
     // SeriesCoefficient[f, {x, x0, nx}, {y, y0, ny}, …] with integer
     // orders: the coefficient in x, then that coefficient's coefficient in
@@ -5192,7 +5195,17 @@ fn fourier_family(head: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
     one(&f, &args[1], &args[2])
   };
   match result {
-    Some(result) => crate::evaluator::evaluate_expr_to_expr(&result),
+    Some(result) => {
+      let value = crate::evaluator::evaluate_expr_to_expr(&result)?;
+      // (A delta function away from its point is no value of the transform.)
+      if matches!(value, Expr::Integer(0))
+        && !matches!(f, Expr::Integer(0))
+        && crate::functions::predicate_ast::is_numeric_q(&args[2])
+      {
+        return unevaluated();
+      }
+      Ok(value)
+    }
     None => unevaluated(),
   }
 }
