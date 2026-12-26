@@ -17,6 +17,231 @@ use crate::functions::calculus_ast::is_constant_wrt;
 use crate::functions::math_ast::{gcd_i128, rat_reduce};
 
 pub fn z_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // At anything but a symbol of its own, the transform is the one at a
+  // symbol with the point put in its place.
+  if let [f, n @ Expr::Identifier(index), point] = args
+    && (!matches!(point, Expr::Identifier(_))
+      || !is_constant_wrt(f, &expr_to_string(point)))
+    && !matches!(point, Expr::List(_) | Expr::String(_) | Expr::Rule { .. })
+    && !matches!(point, Expr::Identifier(z) if z == index)
+  {
+    let symbol = "System`Private`z";
+    let general = z_transform_ast(&[f.clone(), n.clone(), id_expr(symbol)])?;
+    return if is_z_transform(&general) {
+      Ok(unevaluated("ZTransform", args))
+    } else {
+      crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(&general, symbol, point),
+      )
+    };
+  }
+  let known = known_z_transform(args)?;
+  if !is_z_transform(&known) {
+    // (`Sin[Pi/2]` in it has a value.)
+    return if ["Sin", "Cos"]
+      .iter()
+      .any(|h| crate::functions::dsolve_tools::mentions_head(&known, h))
+    {
+      crate::evaluator::evaluate_expr_to_expr(&known)
+    } else {
+      Ok(known)
+    };
+  }
+  if let [f, Expr::Identifier(n), Expr::Identifier(z)] = args
+    && n != z
+    && let Some(result) = general_z_transform(f, n, z)
+  {
+    return Ok(result);
+  }
+  if let [f, Expr::Identifier(n), Expr::Identifier(z)] = args
+    && n != z
+    && !crate::syntax::contains_inexact(f)
+    && let Some(result) = crate::functions::ztransform_rules::transform(f, n, z)
+  {
+    return Ok(result);
+  }
+  Ok(known)
+}
+
+fn is_z_transform(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, .. } if name == "ZTransform")
+}
+
+/// The transform by its linearity and the rule
+/// `Z{a^n f[n]}(z) = Z{f[n]}(z/a)`.
+fn general_z_transform(f: &Expr, n: &str, z: &str) -> Option<Expr> {
+  use crate::functions::integrate_kernels::{evaluate, linear};
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  if !is_constant_wrt(f, z) {
+    return None;
+  }
+  let z_expr = id_expr(z);
+  let transform = |e: &Expr| {
+    let result =
+      z_transform_ast(&[e.clone(), id_expr(n), z_expr.clone()]).ok()?;
+    (!is_z_transform(&result)).then_some(result)
+  };
+  let expanded = evaluate(&call1("Expand", f.clone()));
+  let terms = collect_additive_terms(&expanded);
+  if terms.len() > 1 {
+    let sum = terms.iter().map(transform).collect::<Option<Vec<_>>>()?;
+    let sum = plus(sum);
+    // One fraction for numbers; symbols stay with their terms.
+    let variables = evaluate(&call1("Variables", sum.clone()));
+    let only_z = matches!(&variables, Expr::List(v) if v.len() == 1);
+    let combine = if only_z { "Factor" } else { "Simplify" };
+    return Some(evaluate(&call1(combine, sum)));
+  }
+
+  // `c b^(k n + m) rest`
+  let mut constant = Vec::new();
+  let mut bases = Vec::new();
+  let mut rest = Vec::new();
+  for factor in split_quotient(&expanded) {
+    if is_constant_wrt(&factor, n) {
+      constant.push(factor);
+      continue;
+    }
+    if let Some((base, exponent)) = as_power(&factor)
+      && is_constant_wrt(&base, n)
+      && let Some((slope, offset)) = linear(&exponent, n)
+    {
+      bases.push(pow(base.clone(), slope));
+      constant.push(pow(base, offset));
+      continue;
+    }
+    rest.push(factor);
+  }
+  let constant = evaluate(&times(constant));
+  let base = evaluate(&times(bases));
+  let rest = evaluate(&times(rest));
+  let scaled = |value: Expr| Some(evaluate(&times2(constant.clone(), value)));
+  let one = |e: &Expr| matches!(e, Expr::Integer(1));
+
+  if let Expr::FunctionCall { name, args } = &rest
+    && matches!(name.as_str(), "DiscreteDelta" | "KroneckerDelta")
+    && let [argument] = &args[..]
+    && let Some((Expr::Integer(slope @ (1 | -1)), Expr::Integer(offset))) =
+      linear(argument, n)
+  {
+    let offset = slope * offset;
+    // The only term is at `n = -offset`.
+    return scaled(if offset > 0 {
+      Expr::Integer(0)
+    } else {
+      evaluate(&pow(div2(z_expr, base), Expr::Integer(offset)))
+    });
+  }
+  if one(&rest) && !one(&base) {
+    let factors = collect_multiplicative_factors(&base);
+    let denominator = evaluate(&call1("Denominator", base.clone()));
+    let value = if !one(&denominator) {
+      // `(b*z)/(-a + b*z)` for the base `a/b`.
+      let numerator = evaluate(&call1("Numerator", base));
+      let bz = times2(denominator, z_expr);
+      div2(bz.clone(), minus2(bz, numerator))
+    } else if matches!(base, Expr::Integer(_))
+      || crate::functions::math_ast::term_is_negative(&base)
+      || factors.len() == 1
+        && as_power(&base)
+          .is_some_and(|(b, e)| !is_number(&b) || !is_number(&e))
+        && !contains_imaginary_unit(&base)
+    {
+      div2(z_expr.clone(), minus2(z_expr, base))
+    } else {
+      neg1(div2(z_expr.clone(), minus2(base, z_expr)))
+    };
+    return scaled(evaluate(&value));
+  }
+  if one(&base) {
+    return if one(&constant) || one(&rest) {
+      None
+    } else {
+      scaled(transform(&rest)?)
+    };
+  }
+
+  if is_inverse_factorial(&rest, n) {
+    return scaled(evaluate(&pow(const_expr("E"), div2(base, z_expr))));
+  }
+  if let Expr::FunctionCall { name, args } = &rest
+    && matches!(name.as_str(), "Sin" | "Cos")
+    && let [argument] = &args[..]
+    && let Some((angle, offset)) = linear(argument, n)
+    && matches!(offset, Expr::Integer(0))
+  {
+    let cosine = call1("Cos", angle.clone());
+    let denominator = plus(vec![
+      power(base.clone(), 2),
+      power(z_expr.clone(), 2),
+      times(vec![
+        Expr::Integer(-2),
+        base.clone(),
+        z_expr.clone(),
+        cosine.clone(),
+      ]),
+    ]);
+    let numerator = if name == "Sin" {
+      times(vec![base, z_expr, call1("Sin", angle)])
+    } else {
+      times2(z_expr.clone(), minus2(z_expr, times2(base, cosine)))
+    };
+    return scaled(evaluate(&div2(numerator, denominator)));
+  }
+  let shifted = crate::syntax::substitute_variable(
+    &transform(&rest)?,
+    z,
+    &div2(z_expr, base),
+  );
+  scaled(evaluate(&call1("Simplify", shifted)))
+}
+
+/// The factors of a product, those of a denominator as inverse powers.
+fn split_quotient(e: &Expr) -> Vec<Expr> {
+  crate::functions::polynomial_ast::collect_multiplicative_factors(e)
+    .into_iter()
+    .flat_map(|factor| match &factor {
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        left,
+        right,
+      } => {
+        let mut factors = split_quotient(left);
+        factors.extend(split_quotient(right).into_iter().map(|d| {
+          crate::functions::integrate_kernels::evaluate(&pow(
+            d,
+            Expr::Integer(-1),
+          ))
+        }));
+        factors
+      }
+      _ => vec![factor],
+    })
+    .collect()
+}
+
+fn is_number(e: &Expr) -> bool {
+  crate::functions::math_ast::try_eval_to_f64(e).is_some()
+    || contains_imaginary_unit(e)
+}
+
+fn contains_imaginary_unit(e: &Expr) -> bool {
+  crate::functions::assumed_sign::mentions_imaginary_unit(e)
+}
+
+fn is_inverse_factorial(e: &Expr, n: &str) -> bool {
+  as_power(e).is_some_and(|(base, exponent)| {
+    matches!(exponent, Expr::Integer(-1))
+      && matches!(&base, Expr::FunctionCall { name, args }
+        if name == "Factorial"
+          && matches!(&args[..], [Expr::Identifier(v)] if v == n))
+  })
+}
+
+/// The transforms with a closed form of their own.
+fn known_z_transform(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("ZTransform", args);
   if args.len() != 3 {
     return Ok(unevaluated(args));
@@ -589,6 +814,14 @@ pub fn inverse_z_transform_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let result = inverse_z_transform_closed_form(args)?;
+  if let [f, Expr::Identifier(z), Expr::Identifier(n)] = args
+    && matches!(&result, Expr::FunctionCall { name, .. }
+      if name == "InverseZTransform")
+    && !crate::syntax::contains_inexact(f)
+    && let Some(sequence) = crate::functions::ztransform_rules::inverse(f, z, n)
+  {
+    return Ok(sequence);
+  }
   // The closed forms cover exact inputs only; a rational function with
   // machine-number coefficients is inverted through its numeric poles.
   if let Expr::FunctionCall { name, .. } = &result
@@ -1157,13 +1390,30 @@ pub fn fourier_coefficient_ast(
   };
   let n_arg = args[2].clone();
 
-  // Polynomial in t with rational coefficients, degree <= 3
-  let Some(coeffs) = poly_coeffs(&args[0], &t_var) else {
-    return Ok(unevaluated(args));
+  // The mean over a period, whatever the function.
+  let mean = || -> Result<Expr, InterpreterError> {
+    let pi = || const_expr("Pi");
+    let range = Expr::List(vec![args[1].clone(), neg(pi()), pi()].into());
+    let integral = crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "Integrate",
+        vec![args[0].clone(), range],
+      ))
+    })?;
+    if crate::functions::dsolve_tools::mentions_head(&integral, "Integrate") {
+      return Ok(unevaluated(args));
+    }
+    crate::evaluator::evaluate_expr_to_expr(&div2(
+      integral,
+      times2(Expr::Integer(2), pi()),
+    ))
   };
-  if coeffs.len() > 4 {
-    return Ok(unevaluated(args));
-  }
+  // Polynomial in t with rational coefficients, degree <= 3
+  let coeffs = match poly_coeffs(&args[0], &t_var) {
+    Some(coeffs) if coeffs.len() <= 4 => coeffs,
+    _ if matches!(n_arg, Expr::Integer(0)) => return mean(),
+    _ => return Ok(unevaluated(args)),
+  };
   let coeff = |k: usize| *coeffs.get(k).unwrap_or(&(0, 1));
   let frac_expr = |f: Frac| -> Expr {
     let f = frac(f.0, f.1);

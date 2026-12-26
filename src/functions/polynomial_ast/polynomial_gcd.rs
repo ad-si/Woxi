@@ -172,6 +172,18 @@ fn gcd_of_rational_functions(
 
 /// Extract `Modulus -> n` (n > 1) from an option argument, in either the
 /// `Expr::Rule` or `Rule[...]` form.
+/// The arguments without a `Modulus -> 0`, which asks for no modulus.
+pub(super) fn without_zero_modulus(args: &[Expr]) -> Vec<Expr> {
+  args
+    .iter()
+    .filter(|a| {
+      !matches!(crate::functions::expr_form::rule_parts(a),
+        Some((Expr::Identifier(o), Expr::Integer(0), _)) if o == "Modulus")
+    })
+    .cloned()
+    .collect()
+}
+
 pub(super) fn extract_modulus_option(opt: &Expr) -> Option<i128> {
   if let Expr::Rule {
     pattern,
@@ -1153,17 +1165,11 @@ fn gcd_with_kernels_as_variables(
   polys: &[Expr],
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
-  let kernels = match crate::evaluator::evaluate_function_call_ast(
-    "Variables",
-    &[Expr::List(polys.to_vec().into())],
-  ) {
-    Ok(Expr::List(ref vs)) => vs
-      .iter()
+  let kernels: Vec<Expr> =
+    crate::functions::math_ast::polynomial_kernels(polys)
+      .into_iter()
       .filter(|v| !matches!(v, Expr::Identifier(_)))
-      .cloned()
-      .collect::<Vec<_>>(),
-    _ => return None,
-  };
+      .collect();
   // A string is a generator too, though Variables leaves it out: kept as a
   // coefficient, it swelled every Euclidean step (seconds for a gcd of a
   // sum of eight terms with two strings).

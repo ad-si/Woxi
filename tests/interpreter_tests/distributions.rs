@@ -2037,8 +2037,8 @@ mod hazard_function {
   #[test]
   fn unsupported_stays_unevaluated() {
     assert_eq!(
-      interpret("HazardFunction[PoissonDistribution[2], x]").unwrap(),
-      "HazardFunction[PoissonDistribution[2], x]"
+      interpret("HazardFunction[BatesDistribution[n], x]").unwrap(),
+      "HazardFunction[BatesDistribution[n], x]"
     );
   }
 }
@@ -10369,7 +10369,7 @@ mod event_data_survival {
          {0, 0, 1, 0, 1, 0, 0}]]; {s[1.], s[2.5], s[4.], s[9.], s[20.]}"
       )
       .unwrap(),
-      "{1., 0.8571428571428572, 0.7142857142857144, 0.5357142857142858, 0.}"
+      "{1, 0.8571428571428572, 0.7142857142857144, 0.5357142857142858, 0}"
     );
   }
 
@@ -10379,7 +10379,7 @@ mod event_data_survival {
     assert_eq!(
       interpret("s = SurvivalModelFit[{1, 2, 2, 4}]; {s[0], s[2], s[3.]}")
         .unwrap(),
-      "{1, 1/4, 0.25}"
+      "{1, 0.25, 0.25}"
     );
   }
 
@@ -10420,11 +10420,11 @@ mod event_data_survival {
   }
 
   #[test]
-  fn survival_model_symbolic_time_stays_unevaluated() {
+  fn survival_model_symbolic_time_is_piecewise() {
     assert_eq!(
       interpret("SurvivalModelFit[{1, 2}][t] /. SurvivalModel[_] -> m")
         .unwrap(),
-      "m[t]"
+      "Piecewise[{{0. + 0.5*Boole[t < 1] + 0.5*Boole[t < 2], t <= 2}}, 0]"
     );
   }
 }

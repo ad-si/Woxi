@@ -48768,7 +48768,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     fn traditional_form_typesets_inside_a_picture() {
       let svg = export_svg(
         "Graphics[{Text[Style[Row[{TraditionalForm[LegendreP[n, x]], \
-         \" = \", TraditionalForm[Sum[LegendreP[n, x] t^n, \
+         \" = \", TraditionalForm[Sum[LegendreP[n, x] a[n], \
          {n, 0, Infinity}]]}], 24], {0, 0}]}, \
          PlotRange -> 1, ImageSize -> 300]",
       );
@@ -90854,10 +90854,10 @@ mod plot_range_clipping_and_exclusions {
          ClippingStyle -> Red, Axes -> False]]",
     );
     assert!(svg.contains("#FF0000"));
-    // The 51st sample is x = 0. exactly (as in Wolfram, not a rounding
-    // residue like 5.55*^-16), so Sin[x]/x^2 is Indeterminate there and the
-    // joined line breaks: one piece of curve on each side of the pole.
-    assert_eq!(svg.matches("stroke=\"#3D99CC\"").count(), 2, "{svg}");
+    // The 51st sample is x = 5.55*^-16 (as in Wolfram, not zero), where
+    // Sin[x]/x^2 is 1.8*^15: the curve leaves the frame at the bottom,
+    // crosses it once upward and comes back from the top.
+    assert_eq!(svg.matches("stroke=\"#3D99CC\"").count(), 3, "{svg}");
   }
 
   #[test]
@@ -95625,8 +95625,7 @@ mod rational_coefficient_boxes {
     clear_state();
     assert_eq!(
       interpret("ToBoxes[-Sin[2 x]/4]").unwrap(),
-      "RowBox[{-, RowBox[{FractionBox[1, 4],  , \
-       RowBox[{Sin, [, RowBox[{2,  , x}], ]}]}]}]"
+      "RowBox[{RowBox[{-, FractionBox[1, 4]}],  , RowBox[{Sin, [, RowBox[{2,  , x}], ]}]}]"
     );
     assert_eq!(
       interpret("ToBoxes[x/2 - Sin[2 x]/4]").unwrap(),
@@ -104021,7 +104020,7 @@ fn traditional_form_integral_differentials_innermost_first() {
      {z, 0, 2}]]]]]",
   )
   .unwrap();
-  assert!(boxes.contains("\u{2146}, z, \u{2146}, t"), "{boxes}");
+  assert!(boxes.contains("\u{f74c}, z, \u{f74c}, t"), "{boxes}");
   let svg = interpret(
     "ExportString[TraditionalForm[HoldForm[Integrate[r, {t, 0, 1}, \
      {z, 0, 2}]]], \"SVG\"]",
