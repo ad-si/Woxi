@@ -1123,11 +1123,11 @@ AtomQ,"Tests if expression is an atom (not a compound expression)",✅,pure,1.0,
 VertexTextureCoordinates,"",🚫,,8.0,1076
 BarSpacing,"",🚫,,7.0,1077
 WeierstrassP,"Weierstrass elliptic function",✅,pure,1.0,1078
-StateSpaceModel,"Symbolic state-space control system object consumed by ObservabilityMatrix/ControllabilityMatrix",✅,unevaluated,8.0,1079
+StateSpaceModel,"State-space model of a linear control system; the companion form of a transfer function",✅,pure,8.0,1079
 LCM,"Returns the least common multiple of integers and rationals (and Gaussian integers)",✅,pure,1.0,1080
 Predict,"",🚫,,10.0,1081
 RomanNumeral,"Converts an integer to a Roman numeral string",✅,pure,10.2,1082
-FourierTrigSeries,"",🚫,,7.0,1085
+FourierTrigSeries,"Truncated Fourier expansion in sines and cosines",✅,pure,7.0,1085
 LabelingFunction,"Option specifying how chart and plot elements are labeled",✅,pure,7.0,1085
 MaxMemoryUsed,"Peak memory usage in the current session, or the bytes used while evaluating an expression",✅,pure,1.0,1085
 TextData,"Text content of a cell (stays symbolic)",✅,unevaluated,8.0,1086
@@ -1354,7 +1354,7 @@ ControlActive,"Represents an object displayed differently while a control is act
 ButtonBox,"Low-level box construct for a button (stays symbolic)",✅,unevaluated,3.0,1313
 RegionDistance,"Shortest distance from a point to a region (Point/Line/Disk/Ball/Circle/Sphere/Rectangle/Triangle/Polygon; numeric ImplicitRegion)",✅,pure,10.0,1314
 FirstPosition,"First position Position reports for a pattern; the head of an expression sits at position {0}",✅,pure,10.0,1317
-FourierSeries,"",🚫,,7.0,1317
+FourierSeries,"Truncated Fourier expansion in complex exponentials",✅,pure,7.0,1317
 Inactivate,"Wraps every head in an expression with Inactive so it is held unevaluated",✅,pure,10.0,1317
 RealAbs,"Returns the absolute value assuming real input",✅,pure,11.1,1318
 Deploy,"Deploy display wrapper (stays symbolic in script mode)",✅,unevaluated,6.0,1320
@@ -1531,7 +1531,7 @@ Quartiles,"Returns the quartiles of a list under optional Quantile parameters (o
 LegendFunction,"Option for legend formatting function",✅,pure,9.0,1499
 LengthWhile,"Returns the length of the longest initial run satisfying a test",✅,pure,6.0,1499
 RasterSize,"Option for raster resolution",✅,pure,6.0,1499
-TransformedField,"Transform vector or scalar field",✅,pure,9.0,1499
+TransformedField,"Transforms scalar, vector and tensor fields from one coordinate chart to another",✅,pure,9.0,1499
 Conditioned,"Symbolic conditional wrapper",✅,pure,8.0,1501
 GeoProjection,"Geographic projection specification",✅,pure,10.0,1503
 SoundVolume,"Sound volume specification",✅,pure,6.0,1503
@@ -1705,7 +1705,7 @@ MoonPhase,"Illuminated fraction of the Moon (Meeus ephemeris; ""Name"" gives the
 BubbleChart,"Creates a bubble chart from data",✅,pure,7.0,1679
 ContentSize,"Content size option",,unevaluated,7.0,1679
 HazardFunction,"Hazard function PDF/SurvivalFunction of a distribution",✅,pure,8.0,1679
-HornerForm,"Converts a polynomial to Horner (nested) form",✅,pure,6.0,1682
+HornerForm,"Nested (Horner) form of a polynomial, or of the numerator and denominator of a rational function",✅,pure,6.0,1682
 NExpectation,"Numerical expected value of a function of a random variable computed as N of Expectation",✅,pure,8.0,1682
 WordBoundary,"Represents a word boundary in string patterns (like regex \b)",✅,pure,5.1,1682
 Mouseover,"Mouseover display wrapper (stays symbolic)",✅,unevaluated,6.0,1683
@@ -1860,7 +1860,7 @@ FactorialMoment,"Computes the r-th factorial moment of data or a distribution (m
 WatershedComponents,"Label the basins of an image treated as a height field; watershed lines get 0",✅,pure,8.0,1836
 ViewCenter,"Option specifying the point of the displayed box a 3D camera looks at",✅,pure,2.0,1838
 FileType,"Returns the type of a file (File Directory or None)",✅,filesystem,2.0,1842
-FourierSinSeries,"Fourier sine series",,unevaluated,7.0,1842
+FourierSinSeries,"Truncated half-range Fourier expansion in sines",✅,pure,7.0,1842
 MathieuCharacteristicA,"Characteristic value a_r(q) of the Mathieu equation for integer r (machine-precision q)",✅,pure,3.0,1842
 QuantilePlot,"Plots dataset quantiles against standard normal quantiles (or against a second dataset) with a reference line",✅,pure,8.0,1842
 ResourceObject,"Resource object",,unevaluated,11.0,1844
@@ -1868,7 +1868,7 @@ StieltjesGamma,"Stieltjes constants (gamma_0 is EulerGamma; generalized order-0 
 DynamicWrapper,"Dynamic wrapper (stays symbolic in script mode)",✅,unevaluated,8.0,1846
 PolarTicks,"Polar ticks option",,unevaluated,7.0,1846
 BeckmannDistribution,"Beckmann distribution (numeric PDF and CDF and bisected Quantile)",✅,pure,8.0,1849
-CoordinateTransformData,"Mapping and Jacobian of the Polar/Spherical/Cylindrical/Cartesian coordinate transforms",✅,pure,9.0,1849
+CoordinateTransformData,"Mapping, Jacobians and orthonormal basis rotation of coordinate transforms",✅,pure,9.0,1849
 FirstCase,"First element matching a pattern",✅,pure,10.0,1849
 EndOfFile,"Symbol returned by Read at end of file",✅,pure,1.0,1852
 MathieuC,"Even Mathieu function (also for imaginary z; Floquet ODE integration with wolframscript's unit-norm Floquet normalization, also at characteristic values)",✅,pure,3.0,1852
@@ -1913,7 +1913,7 @@ DistributionChart,"Violin chart of the kernel density estimate of each dataset",
 IncidenceMatrix,"Builds the vertex-by-edge incidence matrix of a graph",✅,none,8.0,1880
 InverseZTransform,"Computes the inverse Z transform of rational and exponential forms",✅,pure,4.0,1880
 Notebooks,"List open notebooks",,unevaluated,3.0,1883
-ZTransform,"Computes the Z transform of sequences c*n^k*a^n and a^n/n! plus Sin/Cos[a*n] and UnitStep[n]",✅,pure,4.0,1883
+ZTransform,"Computes the Z transform of sums of sequences c*n^k*a^n, a^n/n!, a^n*Sin/Cos[b*n], UnitStep[n] and DiscreteDelta[n]",✅,pure,4.0,1883
 FeatureTypes,"Feature types option",,unevaluated,10.1,1885
 LeastSquares,"Least squares solution",✅,pure,6.0,1885
 CovarianceFunction,"Sample autocovariance of data at a lag; or the covariance function of ARMA and the common continuous/counting processes",✅,pure,9.0,1887
@@ -1981,7 +1981,7 @@ URLBuild,"Builds a URL from a path list or from an association of URLParse compo
 CellGroup,"Notebook structure element for grouping cells",🚫,,6.0,1954
 MultinomialDistribution,"Multivariate discrete distribution for modeling outcomes of n independent trials with m categories",✅,none,8.0,1954
 NonConstants,"Option for Simplify specifying which symbols are not constants",✅,pure,1.0,1954
-BooleanFunction,"Integer-indexed Boolean function; BooleanFunction[k n] is the opaque BooleanFunction[""BDD"" -> ...] object and BooleanFunction[k n vars] writes it out in those variables; BooleanFunction[{lhs -> v ...}] builds one from rules",✅,pure,7.0,1956
+BooleanFunction,"Integer-indexed Boolean function; BooleanFunction[k n] is the opaque BooleanFunction[""BDD"" -> ...] object and BooleanFunction[k n vars] writes it out in those variables and optionally in a form such as CNF; the function may also be given by rules or a truth table",✅,pure,7.0,1956
 ViewVector,"3D graphics option placing a perspective camera at a position and optionally its target",✅,pure,6.0,1956
 MathieuS,"Odd Mathieu function (also for imaginary z and negative characteristic values; Floquet ODE integration with wolframscript's unit-norm Floquet normalization)",✅,pure,3.0,1960
 NumberFormat,"Option for NumberForm specifying how mantissa/base/exponent are assembled",🚫,,2.0,1960
@@ -2019,7 +2019,7 @@ PeriodicBoundaryCondition,"PDE boundary condition specification",🚫,,11.0,1991
 OrderlessPatternSequence,"Matches the contiguous block of arguments at its position in any order",✅,pure,10.1,1992
 Character,"Symbol used in string patterns to represent a single character",✅,pure,1.0,1993
 EdgeAdd,"Add one or more edges to a graph adding any new endpoint vertices",✅,pure,8.0,1995
-FourierCosSeries,"Fourier cosine series expansion (requires symbolic integration)",🚫,,7.0,1995
+FourierCosSeries,"Truncated half-range Fourier expansion in cosines",✅,pure,7.0,1995
 DeclarePackage,"Declare package for autoloading (package management)",🚫,,2.0,1997
 FourierDCT,"Discrete cosine transform of a real list (DCT types 1-4; default type 2)",✅,pure,6.0,1997
 SqrtBox,"Low-level box construct for square root display",✅,pure,3.0,1999
@@ -2044,7 +2044,7 @@ FileByteCount,"Count bytes in file (file I/O)",✅,,2.0,2018
 NegativeBinomialDistribution,"Discrete distribution for number of failures before n successes",✅,none,6.0,2018
 RandomWord,"Generate random words (requires dictionary)",🚫,,10.3,2018
 NMaxValue,"Numerical maximum value optimization (numerical optimization)",✅,,7.0,2020
-UnitSimplify,"Simplify physical units (unit system)",🚫,,9.0,2020
+UnitSimplify,"Rewrites the unit of a quantity as a single named unit where one exists",✅,pure,9.0,2020
 AirTemperatureData,"",🚫,,10.0,2024
 ListVectorPlot,"Creates a vector field plot from position-vector pairs or an array of vectors",✅,pure,7.0,2024
 OrderDistribution,"Order statistic distribution (sampled by RandomVariate)",✅,pure,8.0,2024
@@ -2111,7 +2111,7 @@ SuperMinus,"Typesetting notation for superscript minus",✅,none,6.0,2087
 Symmetric,"Represents the symmetry of a tensor that is symmetric in the specified slots",✅,pure,9.0,2087
 AbortProtect,"Evaluates its argument and returns the result (abort protection during the body)",✅,pure,2.0,2089
 ConnectedGraphQ,"Test whether a graph is connected (strongly connected for directed graphs)",✅,pure,8.0,2089
-PowerSpectralDensity,"Power spectral density of signal",🚫,,9.0,2091
+PowerSpectralDensity,"Power spectral density of an autoregressive moving-average process",✅,pure,9.0,2091
 Thursday,"Day of the week symbol",✅,unevaluated,9.0,2091
 GeoEntities,"Geographic entities lookup",🚫,,10.0,2094
 HeavisidePi,"Rectangular pulse function: 1 for |x| < 1/2",✅,1,7.0,2094
@@ -2145,7 +2145,7 @@ Entropy,"Shannon information entropy of the categorical distribution of a list's
 IntegerExponent,"Returns the largest power of a base dividing n",✅,pure,4.0,2124
 PercentForm,"Formats a non-negative real number as a percentage",✅,pure,12.0,2124
 GroupOrder,"Order of a group",✅,pure,8.0,2129
-QueueingProcess,"Queueing theory process",🚫,,9.0,2129
+QueueingProcess,"M/M/c queue with an arrival and a service rate",✅,pure,9.0,2129
 RegionProduct,"Cartesian product of regions — named as a box cylinder prism or parallelotope where one exists",✅,pure,10.0,2129
 TrackingFunction,"Tracking callback option",✅,none,10.0,2129
 MathieuCharacteristicB,"Characteristic value b_r(q) of the Mathieu equation for integer r (machine-precision q)",✅,pure,3.0,2131
@@ -2158,7 +2158,7 @@ PacletInstall,"Install Wolfram paclet",🚫,,12.1,2138
 Parallelogram,"Parallelogram geometric region; symbolic region consumed by region functions and rendered in Graphics",✅,unevaluated,10.0,2138
 SectorChart,"Creates a sector chart from data",✅,pure,7.0,2138
 InexactNumberQ,"Tests if an expression is an inexact real number",✅,pure,4.0,2141
-RootSum,"Sum of form[r] over the roots r of a polynomial; numeric-coefficient polynomial f with polynomial form gives an exact power-sum value via Newton identities; other shapes stay symbolic",✅,pure,3.0,2141
+RootSum,"Sum of form[r] over the roots r of a polynomial: exact for rational summands, explicit roots up to degree 2, otherwise a RootSum of the square-free factors",✅,pure,3.0,2141
 ServiceExecute,"Execute external service",🚫,,10.0,2141
 ArgMin,"Exact argument that minimizes an expression (optionally subject to constraints and over a Reals or Integers domain)",✅,pure,7.0,2144
 LetterQ,"Tests if a string consists entirely of letters",✅,pure,2.0,2144
@@ -2227,7 +2227,7 @@ DropoutLayer,"Represents a dropout layer in a neural network",🚫,None,11.0,220
 RegionQ,"Geometric region predicate",✅,pure,10.0,2208
 ShearingTransform,"Shear transformation by an angle along a direction relative to a normal optionally centered at a point",✅,pure,6.0,2208
 ComplexContourPlot,"Contour plot of real functions of a complex variable over a region of the complex plane",✅,pure,12.1,2210
-GreenFunction,"Differential equation Green's function",🚫,None,10.4,2210
+GreenFunction,"Green's function of a linear ordinary differential operator with constant coefficients",✅,pure,10.4,2210
 ContinuedFractionK,"Evaluates a generalized continued fraction",✅,pure,7.0,2212
 InverseEllipticNomeQ,"Inverse of the elliptic nome giving the parameter m for a nome q",✅,pure,3.0,2212
 DoubleLongRightArrow,"Symbol notation",✅,None,3.0,2214
@@ -2259,17 +2259,17 @@ NotebookFileName,"Notebook UI",🚫,None,7.0,2240
 AppearanceRules,"UI styling",🚫,None,10.0,2243
 LowerCaseQ,"Tests if a string consists entirely of lowercase letters",✅,pure,2.0,2243
 StationaryWaveletTransform,"Undecimated (a trous) stationary wavelet transform",✅,pure,8.0,2243
-AlgebraicNumber,"An element c0 + c1 θ + … of a number field kept symbolic and read by N and RootReduce and ToRadicals",✅,pure,6.0,2246
+AlgebraicNumber,"An element c0 + c1 θ + … of a number field in the normal form with an integral generator θ",✅,pure,6.0,2246
 DateHistogram,"Date visualization",🚫,None,10.2,2246
 DirectedGraph,"Directed version of a graph with each undirected edge as two arcs",✅,pure,8.0,2246
 BooleanRegion,"Region built by combining regions with a Boolean function",✅,pure,10.0,2251
 GraphUnion,"Union of the vertices and edges of graphs",✅,pure,8.0,2251
-PrimeOmega,"Count prime factors with multiplicity (Listable)",✅,pure,7.0,2251
+PrimeOmega,"Count prime factors with multiplicity, also of Gaussian integers (Listable)",✅,pure,7.0,2251
 SubValues,"Returns the sub values of a symbol",✅,pure,2.0,2251
 ToDiscreteTimeModel,"Sampled model of a continuous transfer function (bilinear or rectangular rules)",✅,pure,8.0,2251
 FileNameSetter,"UI file picker",🚫,None,6.0,2254
 FindLinearRecurrence,"Finds a minimal linear recurrence for a sequence",✅,None,7.0,2254
-StateResponse,"Control systems",🚫,None,8.0,2254
+StateResponse,"States of a state-space model for an input",✅,pure,8.0,2254
 FullRegion,"Geometric region",🚫,None,10.0,2260
 PairedBarChart,"Two bar series drawn back to back as horizontal bars",✅,pure,8.0,2260
 Path,"Graph theory path",🚫,None,4.0,2260
@@ -2288,7 +2288,7 @@ EffectiveInterest,"Effective annual rate from nominal rate compounded over a per
 FindHamiltonianCycle,"Find a Hamiltonian cycle in a graph returning it as a list of edges or an empty list when none exists",✅,pure,8.0,2276
 GumbelDistribution,"Gumbel minimum extreme value distribution",✅,pure,6.0,2276
 LimitsPositioning,"Typesetting option",🚫,None,3.0,2276
-PrimeNu,"Count distinct prime factors of an integer (Listable)",✅,pure,7.0,2276
+PrimeNu,"Count distinct prime factors of an integer or a Gaussian integer (Listable)",✅,pure,7.0,2276
 SyntaxForm,"Typesetting",🚫,None,3.0,2276
 ProbabilityScalePlot,"Plots data on a Normal or Weibull probability scale with a fitted reference line",✅,pure,8.0,2278
 VectorDensityPlot,"Creates a density plot of a vector field's magnitude with its arrows",✅,pure,7.0,2278
@@ -2356,14 +2356,14 @@ ImageCorrelate,"Correlate image with kernel",✅,pure,7.0,2344
 ParameterEstimator,"statistical estimation",🚫,None,8.0,2344
 TransformationMatrix,"Gives the homogeneous matrix of a transformation function",✅,pure,6.0,2344
 VectorAspectRatio,"visualization option",🚫,None,12.1,2344
-CylindricalDecomposition,"Gives a cylindrical decomposition of the real solution set of a formula in the given variable order; exact affine formulas use Fourier-Motzkin elimination and other real formulas go through Reduce over the reals",✅,pure,5.0,2350
+CylindricalDecomposition,"Gives a cylindrical decomposition of the real solution set of a formula in the given variable order; polynomial formulas are decomposed by projection and lifting, affine ones in many variables by Fourier-Motzkin elimination",✅,pure,5.0,2350
 FindMinValue,"Finds the value at a local minimum of a function numerically",✅,pure,7.0,2350
 FromContinuedFraction,"Converts a continued fraction to a number",✅,pure,4.0,2350
 InverseSurvivalFunction,"Inverse survival function giving x where the survival probability equals q",✅,pure,8.0,2350
 WeierstrassInvariants,"Invariants {g2 g3} of the Weierstrass elliptic function for a lattice given by its half-periods (numeric via theta constants; exact closed forms for the square and hexagonal CM lattices)",✅,pure,3.0,2350
 ZipfDistribution,"Zipf distribution (Zeta and HarmonicNumber normalizations)",✅,pure,6.0,2350
 GeoBubbleChart,"geographic visualization",🚫,None,11.1,2355
-MixedUnit,"Compound unit list inside Quantity (inert canonical form)",✅,pure,10.4,2355
+MixedUnit,"Compound unit list inside Quantity; UnitConvert converts to and from it and arithmetic carries over",✅,pure,10.4,2355
 RankedMax,"k-th largest element",✅,pure,8.0,2355
 WindowFrame,"notebook UI",🚫,None,3.0,2355
 FindProcessParameters,"stochastic process fitting",🚫,None,9.0,2360
@@ -2443,7 +2443,7 @@ KolmogorovSmirnovTest,"Kolmogorov-Smirnov goodness-of-fit test with exact p-valu
 Arrays,"type system",🚫,None,9.0,2435
 ExpandDenominator,"Expands the denominator of a rational expression",✅,pure,1.0,2435
 KleinInvariantJ,"Normalized elliptic modular invariant J(tau) equal to j(tau)/1728 (exact at tau=I; numeric via theta ratio)",✅,pure,3.0,2435
-QueueProperties,"queueing theory",🚫,None,9.0,2435
+QueueProperties,"Steady-state properties of an M/M/c queue",✅,pure,9.0,2435
 Byte,"Symbol for byte type in BinaryRead/BinaryWrite",✅,pure,1.0,2438
 FeatureSpacePlot,"ML visualization",🚫,None,11.1,2438
 TakeSmallest,"Takes the n smallest elements from a list; supports the operator form TakeSmallest[n][list]",✅,pure,10.1,2438
@@ -2534,14 +2534,14 @@ VarianceEstimatorFunction,"",🚫,,7.0,2525
 DeviceOpen,"",🚫,,10.0,2528
 InverseWeierstrassP,"Inverse Weierstrass elliptic function",✅,pure,3.0,2528
 Upsample,"Upsample a list by inserting zeros",✅,none,9.0,2528
-DEigensystem,"",🚫,,10.3,2533
+DEigensystem,"Smallest eigenvalues and eigenfunctions of a differential operator",✅,pure,10.3,2533
 DiscreteWaveletPacketTransform,"Full-tree discrete wavelet packet transform",✅,pure,8.0,2533
 MengerMesh,"",🚫,,11.1,2533
 PolynomialLCM,"Least common multiple of polynomials",✅,pure,2.0,2533
 TensorWedge,"Antisymmetrized product of tensors as a SymmetrizedArray",✅,pure,9.0,2533
 SmithDecomposition,"gives the Smith normal form decomposition of an integer matrix",✅,none,10.2,2535
 SpheroidalPS,"",🚫,,6.0,2535
-AsymptoticSolve,"Find asymptotic solutions to equations near a point",✅,pure,12.0,2541
+AsymptoticSolve,"Series of the roots of an equation or of a regular system in a parameter, also Puiseux series and roots that go to infinity",✅,pure,12.0,2541
 CandlestickChart,"Open-high-low-close candles of dated financial data",✅,pure,8.0,2541
 ListFourierSequenceTransform,"Discrete-time Fourier transform of a list sequence",✅,pure,9.0,2541
 LogitModelFit,"Logistic regression model fitting via IRLS",✅,pure,7.0,2541
@@ -2564,7 +2564,7 @@ ArrayResample,"Resample every axis of an array to a given number of points by li
 RowLines,"option for grid formatting row lines",✅,Symbolic,3.0,2557
 Underflow,"Symbol representing arithmetic underflow",✅,pure,1.0,2557
 InterpretationFunction,"",🚫,,12.2,2561
-RandomWalkProcess,"",🚫,,9.0,2561
+RandomWalkProcess,"Random walk with steps up and down; its slices have a mean, variance, PDF and CDF",✅,pure,9.0,2561
 RegionEqual,"Tests whether geometric regions are equal by normalizing to canonical forms and comparing",✅,pure,11.1,2561
 SymmetricPolynomial,"Compute elementary symmetric polynomial",✅,none,6.0,2561
 CellFrameLabels,"",🚫,,4.0,2565
@@ -2754,7 +2754,7 @@ TimeSeriesRescale,"Carries the time stamps of a series linearly onto a given spa
 BreadthFirstScan,"",🚫,,8.0,2755
 CellGrouping,"",🚫,,3.0,2755
 ImageColorSpace,"Returns the color space of an image",✅,pure,8.0,2755
-MarkovProcessProperties,"",🚫,,9.0,2755
+MarkovProcessProperties,"Classes, periodicity and limits of a discrete Markov chain",✅,pure,9.0,2755
 SierpinskiMesh,"",🚫,,11.1,2755
 SubsetMap,"Map a function over a subset of a list at flat/deep/span/Part-style positions and recombine",✅,pure,12.0,2755
 XMLObject,"represents an XML object",✅,Symbolic,4.2,2755
@@ -2825,13 +2825,13 @@ Modal,"",🚫,,6.0,2821
 StackedListPlot,"Plots datasets with their values stacked cumulatively",✅,pure,11.2,2821
 AlphabeticSort,"Sorts strings alphabetically (lower case first), optionally for a language such as Swedish or Spanish",✅,pure,10.3,2828
 AlternatingGroup,"Symbolic alternating group A_n of degree n; stays unevaluated and is consumed by GroupOrder/GroupGenerators/GroupElements",✅,unevaluated,8.0,2828
-BoundedRegionQ,"",🚫,,10.0,2828
+BoundedRegionQ,"Tests whether an expression is a bounded region",✅,pure,10.0,2828
 CloudObjects,"",🚫,,10.0,2828
 Pruning,"Remove the outermost branches of thin objects in an image",✅,pure,8.0,2828
 SignPadding,"Option for the NumberForm family: True puts the sign before the field padding; False (the default) keeps it next to the digits",✅,pure,2.0,2828
 TransposeLayer,"",🚫,,11.1,2828
 ContainsOnly,"Tests if a list contains only specified elements",✅,pure,10.2,2837
-CoordinateChartData,"",🚫,,9.0,2837
+CoordinateChartData,"Metric, scale factors, volume factor and coordinate ranges of a coordinate chart",✅,pure,9.0,2837
 Dated,"Symbolic wrapper associating a value with a date",✅,pure,11.0,2837
 DisjointQ,"True if lists share no common elements",✅,pure,10.0,2837
 FormObject,"",🚫,,10.0,2837
@@ -2839,7 +2839,7 @@ ImageCorrespondingPoints,"",🚫,,8.0,2837
 PositiveSemidefiniteMatrixQ,"Test whether a matrix is positive semidefinite",✅,none,10.0,2837
 StringPadLeft,"Pads a string on the left to a specified length; a bare list of strings is padded to the longest",✅,pure,10.1,2837
 UniformPolyhedron,"",🚫,,12.0,2837
-ControllableModelQ,"",🚫,,8.0,2842
+ControllableModelQ,"Whether a state-space model is controllable",✅,pure,8.0,2842
 KeyUnion,"Extends associations to have the union of all keys with Missing for absent keys",✅,pure,10.0,2842
 LinkProtocol,"",🚫,,3.0,2842
 SpatialGraphDistribution,"Random geometric graphs on the unit cube of any dimension or on a region or with the points of a distribution (recognized by RandomGraph)",✅,pure,9.0,2842
@@ -2860,7 +2860,7 @@ ColumnWidths,"",🚫,,3.0,2867
 DayPlus,"Adds a number of days to a date returning a DateObject",✅,pure,9.0,2867
 DifferenceRootReduce,"",🚫,,7.0,2867
 GeoLabels,"",🚫,,10.0,2867
-HankelTransform,"",🚫,,11.1,2867
+HankelTransform,"Hankel transform of a function of the radius",✅,pure,11.1,2867
 MixedMagnitude,"Magnitude list paired with MixedUnit inside Quantity (inert canonical form)",✅,pure,10.4,2867
 NonNegativeIntegers,"Domain of non-negative integers",✅,pure,12.0,2867
 SARMAProcess,"Seasonal autoregressive moving-average process",✅,unevaluated,9.0,2867
@@ -2881,7 +2881,7 @@ PairedSmoothHistogram,"Two smooth kernel density histograms drawn back to back",
 PrimitiveRootList,"List of primitive roots modulo n",✅,none,10.0,2880
 RefreshRate,"",🚫,,6.0,2880
 AlphabeticOrder,"Compare strings in alphabetical order",✅,none,10.3,2889
-AsymptoticIntegrate,"Compute the asymptotic series of an integral or antiderivative",✅,pure,11.3,2889
+AsymptoticIntegrate,"Series of an integral in a variable or a parameter; at infinity by Watson lemma, integration by parts and the leading term of the Laplace method",✅,pure,11.3,2889
 DerivativeFilter,"",🚫,,8.0,2889
 DifferenceDelta,"Compute the forward difference of an expression",✅,pure,7.0,2889
 GraphPeriphery,"Vertices with maximum eccentricity",✅,1,8.0,2889
@@ -3360,7 +3360,7 @@ FunctionCompile,"",🚫,,12.0,3389
 KillProcess,"",🚫,,10.0,3389
 LyapunovSolve,"Solves a.x + x.aT == c (3-arg Sylvester a.x + x.b == c) exactly for real numeric matrices; diagonal symbolic a gives Conjugate closed forms",✅,pure,8.0,3389
 NotebookPrint,"",🚫,,3.0,3389
-ObservableModelQ,"",,,8.0,3389
+ObservableModelQ,"Whether a state-space model is observable",✅,pure,8.0,3389
 Permanent,"Permanent of a square matrix",✅,pure,10.2,3389
 PlaneCurveData,"",🚫,,10.0,3389
 WaveletBestBasis,"Entropy-optimal basis selection for wavelet packet data",✅,pure,8.0,3389
@@ -3390,7 +3390,7 @@ StratonovichProcess,"",🚫,,9.0,3413
 UnitVectorLayer,"",🚫,,11.1,3413
 WindowToolbars,"",🚫,,3.0,3413
 AndersonDarlingTest,"Anderson-Darling goodness-of-fit test",✅,pure,8.0,3427
-KnapsackSolve,"",,,11.0,3427
+KnapsackSolve,"Numbers of items with the greatest total payoff within a maximum total cost",✅,pure,11.0,3427
 LQRegulatorGains,"",,,8.0,3427
 MeanAbsoluteLossLayer,"",🚫,,11.0,3427
 NevilleThetaS,"Neville theta S function",✅,pure,3.0,3427
@@ -3618,7 +3618,7 @@ TravelDirections,"",🚫,,10.3,3656
 AirPressureData,"",🚫,,10.0,3678
 AroundReplace,"",,,12.0,3678
 AssessmentFunction,"Symbolic assessment object; AssessmentFunction[spec][answer] grades the answer against the answer key and returns an AssessmentResultObject",✅,pure,12.2,3678
-DEigenvalues,"",,,10.3,3678
+DEigenvalues,"Smallest eigenvalues of a differential operator",✅,pure,10.3,3678
 DeviceReadBuffer,"",🚫,,10.0,3678
 DirichletWindow,"Dirichlet rectangular window: 1 on [-1/2 1/2] and 0 outside",✅,pure,9.0,3678
 EdgeRules,"Returns the edges of a graph as a list of rules in edge order",✅,pure,8.0,3678
@@ -3729,7 +3729,7 @@ BuildingData,"",🚫,,10.0,3785
 ChampernowneNumber,"Champernowne constant in any base >= 2 (symbolic until N; exact big-integer digit generation; NumericQ True)",✅,pure,7.0,3785
 DynamicSetting,"",🚫,,6.0,3785
 EmptyGraphQ,"Tests whether a graph has no edges",✅,pure,8.0,3785
-FindVertexCover,"",,,8.0,3785
+FindVertexCover,"A smallest set of vertices that meets every edge of a graph",✅,pure,8.0,3785
 ImageFeatureTrack,"",🚫,,9.0,3785
 KendallTau,"Kendall rank-correlation coefficient of two lists",✅,pure,9.0,3785
 LogMultinormalDistribution,"",,,9.0,3785
@@ -3750,7 +3750,7 @@ FitRegularization,"",,,12.0,3803
 HumanGrowthData,"",🚫,,10.1,3803
 Iconize,"",🚫,,11.3,3803
 LandauDistribution,"Landau distribution (numeric PDF and CDF and bisected Quantile)",✅,pure,8.0,3803
-LinearOptimization,"Minimizes a linear objective over real vectors subject to linear constraints given in matrix form ({a; b} meaning a.x + b >= 0 and {aeq; beq} meaning aeq.x + beq == 0); symbolic constraint forms and solution properties are not supported",🚧,pure,12.0,3803
+LinearOptimization,"Minimizes a linear objective subject to linear constraints given as inequalities in variables (also integer ones) or as matrices; returns rules or the requested solution properties",✅,pure,12.0,3803
 LocatorRegion,"",🚫,,6.0,3803
 MatrixTDistribution,"",,,10.3,3803
 NetArrayLayer,"",🚫,,12.2,3803
@@ -3889,7 +3889,7 @@ PerfectNumber,"Gives the nth perfect number",✅,pure,10.4,3947
 PermutationSupport,"Elements moved by a permutation or a permutation group",✅,pure,8.0,3947
 RepairMesh,"",,,11.0,3947
 RootOfUnityQ,"Tests whether a number is exactly a root of unity",✅,pure,6.0,3947
-SystemsModelOrder,"",🚫,,8.0,3947
+SystemsModelOrder,"Number of states of a state-space model",✅,pure,8.0,3947
 TemplateExpression,"Embedded expression inside a TemplateObject evaluated at TemplateApply time",✅,pure,10.0,3947
 TimeSeriesInvertibility,"",🚫,,9.0,3947
 TimeZoneOffset,"UTC offset of a numeric or named IANA time zone (DST-aware via chrono-tz; 3-arg form takes a reference date)",✅,pure,10.3,3947
@@ -3975,7 +3975,7 @@ WindowStatusArea,"",🚫,,6.0,4027
 WinsorizedMean,"Mean after replacing the lowest and highest Floor[f n] values with the nearest retained value",✅,pure,11.1,4027
 AnglePath3D,"3D angle path from successive {roll pitch yaw} rotations with unit or {dist angles} steps (exact radicals for exact angles)",✅,pure,11.1,4052
 AudioPitchShift,"Shift audio pitch by a ratio or semitone quantity preserving duration",✅,pure,11.0,4052
-BaseEncode,"Base64-encode a ByteArray to a string",✅,pure,11.3,4052
+BaseEncode,"Encode a ByteArray as a Base64, Base16 or Base85ASCII string",✅,pure,11.3,4052
 ButtonMinHeight,"",🚫,,3.0,4052
 CanonicalWarpingDistance,"",,,11.0,4052
 ClassPriors,"",🚫,,10.0,4052
@@ -4021,7 +4021,7 @@ PacletUninstall,"",🚫,,12.1,4081
 ParagraphIndent,"",,,3.0,4081
 PartitionGranularity,"",,,11.0,4081
 SolarEclipse,"Time of greatest eclipse and ""Type"" of the next solar eclipse after a date",✅,contextual,10.0,4081
-SystemsModelDimensions,"",🚫,,8.0,4081
+SystemsModelDimensions,"Numbers of inputs and outputs of a state-space model",✅,pure,8.0,4081
 TrimmedVariance,"Variance after dropping the lowest and highest Floor[f n] values",✅,pure,11.1,4081
 URLDownloadSubmit,"",🚫,,11.2,4081
 UpperRightArrow,"Operator without built-in meaning displayed infix",✅,pure,3.0,4081
@@ -4052,7 +4052,7 @@ BottomHatTransform,"",🚫,,7.0,4138
 ContainsExactly,"Test if two lists contain exactly the same elements",✅,pure,10.2,4138
 ControllerMethod,"",,,6.0,4138
 CriticalityFailureImportance,"",,,9.0,4138
-DirichletTransform,"",,,7.0,4138
+DirichletTransform,"Dirichlet series of a sequence of arithmetic functions, powers and signs",✅,pure,7.0,4138
 DiscreteLyapunovSolve,"Solves a.x.aT - x == c (3-arg a.x.b - x == c) exactly for real numeric matrices; diagonal symbolic a gives Conjugate closed forms",✅,pure,8.0,4138
 EdgeTaggedGraph,"Graph whose edges all carry a tag; an untagged edge is tagged by how many copies of it came before",✅,pure,12.1,4138
 EstimatorRegulator,"",,,8.0,4138
@@ -4097,7 +4097,7 @@ KuwaharaFilter,"",,,8.0,4173
 MeshCellMarker,"",🚫,,10.0,4173
 PersistenceLocation,"",🚫,,11.1,4173
 PillaiTraceTest,"",,,9.0,4173
-PreviousDate,"Previous occurrence of a given day of the week before a date",✅,pure,11.1,4173
+PreviousDate,"Last unit of a granularity or day of a type before a date",✅,pure,11.1,4173
 PrivateNotebookOptions,"",🚫,,4.0,4173
 RegisterExternalEvaluator,"",🚫,,11.2,4173
 SASTriangle,"Triangle from two sides enclosing an angle via the law of cosines (symbolic angles and sides supported)",✅,pure,10.0,4173
@@ -4109,7 +4109,7 @@ AngleBisector,"Interior or exterior angle bisector at a vertex as an InfiniteLin
 AudioMeasurements,"Scalar measurements of audio (amplitude spectral and pitch properties)",✅,pure,11.0,4204
 BoxObject,"",🚫,,10.0,4204
 CloudExpressions,"",🚫,,10.4,4204
-ControllabilityGramian,"",,,8.0,4204
+ControllabilityGramian,"Controllability Gramian of a stable state-space model",✅,pure,8.0,4204
 CreateManagedLibraryExpression,"",🚫,,10.0,4204
 DiceDissimilarity,"Dice dissimilarity between binary vectors",✅,pure,6.0,4204
 DualPolyhedron,"",,,12.0,4204
@@ -4125,7 +4125,7 @@ ListFitPlot3D,"",,,14.0,4204
 ListFormat,"",,,10.0,4204
 Listen,"",,,8.0,4204
 MeanGraphDistance,"Average shortest-path distance (Infinity when disconnected)",✅,pure,9.0,4204
-NextDate,"Next occurrence of a given day of the week after a date",✅,pure,11.1,4204
+NextDate,"First unit of a granularity or day of a type after a date",✅,pure,11.1,4204
 PacletDirectoryLoad,"Registers directories in which the paclet manager looks for paclets and returns all loaded paclet directories",✅,effectful,12.1,4204
 ParallelAxisPlot,"",🚫,,12.2,4204
 ShowSelection,"",🚫,,4.0,4204
@@ -4178,7 +4178,7 @@ IsolatingInterval,"",,,6.0,4262
 MaxExtraBandwidths,"",,,8.0,4262
 MemoryConstraint,"",,,10.0,4262
 NondimensionalizationTransform,"",,,11.3,4262
-ObservabilityGramian,"",,,8.0,4262
+ObservabilityGramian,"Observability Gramian of a stable state-space model",✅,pure,8.0,4262
 OperatorApplied,"Builds an operator that applies a function to arguments supplied one at a time",✅,pure,12.1,4262
 OrderingBy,"Gives the positions that order a list by a function applied to each element",✅,pure,12.0,4262
 PoissonWindow,"Poisson window E^(-2 alpha abs x) on [-1/2 1/2] (default alpha 3; unfolded E powers)",✅,pure,9.0,4262
@@ -4413,7 +4413,7 @@ GeoContourPlot,"",🚫,,12.1,4527
 GroupElementFromWord,"",,,9.0,4527
 GroupSetwiseStabilizer,"",,,8.0,4527
 IndependentEdgeSetQ,"",,,8.0,4527
-InverseHankelTransform,"",,,11.1,4527
+InverseHankelTransform,"Inverse Hankel transform",✅,pure,11.1,4527
 KEdgeConnectedGraphQ,"",,,10.0,4527
 LinkRankCentrality,"",,,10.0,4527
 MathieuGroupM12,"Mathieu group M12 (order 95040) as a formal permutation group",✅,pure,8.0,4527
@@ -4432,7 +4432,7 @@ PrecedesTilde,"Operator without built-in meaning displayed infix",✅,pure,3.0,4
 ProcessParameterAssumptions,"",,,9.0,4527
 RightCosetRepresentative,"",,,8.0,4527
 SemidefiniteOptimization,"",,,12.0,4527
-SyntaxLength,"",,,2.0,4527
+SyntaxLength,"Number of characters of a string that are correct syntax; two more than the string has when it is incomplete",✅,pure,2.0,4527
 SystemsConnectionsModel,"",,,12.0,4527
 WilksW,"",,,9.0,4527
 Antonyms,"",🚫,,12.0,4567
@@ -5037,7 +5037,7 @@ AtomCoordinates,"",,,12.0,5390
 AtomCount,"Number of atoms in a molecule",✅,pure,12.0,5390
 AuthenticationDialog,"",🚫,,11.3,5390
 AutocompletionFunction,"",🚫,,10.2,5390
-BaseDecode,"Base64-decode a string to a ByteArray",✅,pure,11.3,5390
+BaseDecode,"Decode a Base64, Base16 or Base85ASCII string to a ByteArray",✅,pure,11.3,5390
 BinomialPointProcess,"",🚫,,12.2,5390
 BlockchainContractValue,"",🚫,,12.0,5390
 BondList,"List of bonds in a molecule",✅,pure,12.0,5390

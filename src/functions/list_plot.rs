@@ -1945,8 +1945,8 @@ fn parse_plot_options(args: &[Expr]) -> ParsedOptions {
 /// What `PlotRange` asks of the automatic range of each axis.
 #[derive(Clone, Copy)]
 struct RangeRequest {
-  /// The axis range is given explicitly.
-  explicit: (bool, bool),
+  /// The explicit axis ranges.
+  pinned: (Option<(f64, f64)>, Option<(f64, f64)>),
   /// `All`: the whole extent of the points, outliers included.
   keep_outliers: (bool, bool),
   /// An explicit `PlotRangePadding`, in place of the default padding.
@@ -1957,7 +1957,7 @@ impl ParsedOptions {
   /// What `PlotRange` fixes of the x and the y range.
   fn explicit_range(&self) -> RangeRequest {
     RangeRequest {
-      explicit: (self.plot_range_x.is_some(), self.plot_range_y.is_some()),
+      pinned: (self.plot_range_x, self.plot_range_y),
       keep_outliers: self.plot_range_all,
       padding: self.range_padding,
     }
@@ -2263,7 +2263,9 @@ enum ListAxis {
 /// 1/2 (y) of the farther one — is extended to 0; positive data farther
 /// away gets its lower end lowered by 1/48 (x) or 1/18 (y) of its span,
 /// which is where the axis then crosses; negative data keeps its range.
-/// `from_zero` (the positions of a plain value list) always starts at 0. A
+/// `from_zero` (the positions of a plain value list) always starts at 0. The
+/// 0 is where an automatic axis would cross, so an explicit `origin` takes its
+/// place: `ListPlot[{…}, AxesOrigin -> {0.9, 0}]` runs from 0.9, not 0. A
 /// single value `v` spans `0..2 v` (`-1..1` for 0). `whole` (`PlotRange ->
 /// All` on the x axis) reaches out to 0 neither way:
 /// `ListPlot[{1, …, 10}, PlotRange -> All]` runs from `1 - 9/48`. The
@@ -2304,7 +2306,7 @@ fn list_axis_extent(
     let lo = min - (max - min) * first;
     return (lo - (max - lo) * second, max);
   }
-  let from_zero = from_zero && !whole;
+  let from_zero = from_zero && !whole && origin.is_none();
   let (min, max) = if from_zero {
     (min.min(0.0), max.max(0.0))
   } else {
@@ -2321,9 +2323,13 @@ fn list_axis_extent(
     };
   }
   let (ratio, reach) = match axis {
-    ListAxis::X if whole => (0.0, 1.0 / 48.0),
     ListAxis::X => (1.0 / 6.0, 1.0 / 48.0),
     ListAxis::Y => (0.5, 1.0 / 18.0),
+  };
+  let ratio = if origin.is_some() || (whole && axis == ListAxis::X) {
+    0.0
+  } else {
+    ratio
   };
   if min > 0.0 {
     if min <= ratio * max {
@@ -2382,7 +2388,8 @@ fn list_plot_ranges(
   opts: &mut PlotOptions,
 ) -> ((f64, f64), (f64, f64)) {
   crate::functions::plot::resolve_bare_series_filling(opts, all_series.len());
-  let (explicit_x, explicit_y) = request.explicit;
+  let (explicit_x, explicit_y) =
+    (request.pinned.0.is_some(), request.pinned.1.is_some());
   // The points' extent, outliers clipped off an axis whose range is
   // automatic (WL does not on a logarithmic one).
   // A numeric `AxesOrigin` is part of the range, but not of the
@@ -2443,6 +2450,13 @@ fn list_plot_ranges(
     opts.axes_origin_low.1 = Some(y.0);
   }
   opts.grid_interior = (!explicit_x && !explicit_y).then_some((x, y));
+  // A pinned axis is unpadded as given, the other one before its padding.
+  opts.unpadded_range = (explicit_x || explicit_y).then(|| {
+    (
+      log_safe_range(request.pinned.0, x),
+      log_safe_range(request.pinned.1, y),
+    )
+  });
   let (x, y_padded) = match &request.padding {
     Some(spec) => (
       spec
@@ -3210,6 +3224,7 @@ fn finish_list_scaling(
   }
   if opts.log_x || opts.log_y {
     opts.grid_interior = None;
+    opts.unpadded_range = None;
   }
   (x, y)
 }
@@ -3375,7 +3390,7 @@ pub fn list_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::functions::plot::explicit_options(args),
   );
   crate::functions::plot::apply_filling_rules_to_source(&mut source, opts);
-  source.plot_range = opts.grid_interior;
+  source.plot_range = opts.grid_interior.or(opts.unpadded_range);
   source.log_x = opts.log_x;
   source.settles_all_range = true;
   source.aspect_ratio = source
@@ -3690,7 +3705,7 @@ pub fn list_line_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     parsed.opts.filling_style,
     crate::functions::plot::explicit_options(args),
   );
-  source.plot_range = parsed.opts.grid_interior;
+  source.plot_range = parsed.opts.grid_interior.or(parsed.opts.unpadded_range);
   source.log_x = parsed.opts.log_x;
   source.settles_all_range = true;
   source.aspect_ratio = source
@@ -3957,7 +3972,7 @@ pub fn list_polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     opts.filling_style,
     crate::functions::parametric_plot::source_options(args),
   );
-  source.plot_range = opts.grid_interior;
+  source.plot_range = opts.grid_interior.or(opts.unpadded_range);
   crate::functions::plot::apply_markers_to_source(
     &mut source,
     &opts.plot_markers,

@@ -595,8 +595,7 @@ mod city_data_tests {
     // The 50 U.S. states and the District of Columbia, alphabetically.
     assert_eq!(
       interpret("CountryData[\"UnitedStates\", \"Regions\"][[;; 2]]").unwrap(),
-      "{Entity[AdministrativeDivision, {Alabama, UnitedStates}], \
-       Entity[AdministrativeDivision, {Alaska, UnitedStates}]}"
+      "{Alabama, Alaska}"
     );
     assert_eq!(
       interpret("Length[CountryData[Entity[\"Country\", \"UnitedStates\"], \"Regions\"]]")
@@ -604,7 +603,7 @@ mod city_data_tests {
       "51"
     );
     // `{All, region, country}` lists the region's cities, largest first;
-    // the region may be a name or an AdministrativeDivision entity.
+    // the region is a name, an AdministrativeDivision entity matches none.
     assert_eq!(
       interpret("CityData[{All, \"NewHampshire\", \"UnitedStates\"}][[;; 2]]")
         .unwrap(),
@@ -614,8 +613,7 @@ mod city_data_tests {
     assert_eq!(
       interpret(
         "CityData[{All, Entity[\"AdministrativeDivision\", \
-           {\"Wyoming\", \"UnitedStates\"}], \"UnitedStates\"}] === \
-         CityData[{All, \"Wyoming\", \"UnitedStates\"}] && \
+           {\"Wyoming\", \"UnitedStates\"}], \"UnitedStates\"}] === {} && \
          AllTrue[CityData[{All, \"Wyoming\", \"UnitedStates\"}], \
            #[[2, 2]] === \"Wyoming\" &]"
       )
@@ -637,7 +635,7 @@ mod city_data_tests {
            \"UnitedStates\"}], \"FullName\"]"
       )
       .unwrap(),
-      "Nashua, New Hampshire, United States"
+      "Nashua, New Hampshire"
     );
     assert_eq!(
       interpret(
@@ -645,7 +643,7 @@ mod city_data_tests {
            \"UnitedStates\"}], \"FullName\"]"
       )
       .unwrap(),
-      "Washington, District of Columbia, United States"
+      "Washington, District of Columbia"
     );
     // A secondary identity without bundled data still has a full name.
     assert_eq!(
@@ -654,7 +652,7 @@ mod city_data_tests {
            \"UnitedStates\"}], \"FullName\"]"
       )
       .unwrap(),
-      "Washington, New Hampshire, United States"
+      "Washington, New Hampshire"
     );
   }
 
