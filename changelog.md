@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `Grid`'s `BaseStyle` reaches the text, numbers and nested layouts beside
+    a picture, and a `Column[{…}, Center]` cell is set in the grid's face:
+    both used to be drawn in the default monospace face.
+- `NDSolve[…, {t, end}]` with a symbol for the end of the range is solved
+    again instead of taking `end` for a second independent variable.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,

@@ -32246,6 +32246,25 @@ mod interpolation_of_constant_data_is_exact {
     );
   }
 
+  /// `{t, end}` is the range of `t` from the initial condition on, also when
+  /// `end` is a symbol that holds a number. It used to be read as two
+  /// independent variables, with `NDSolve::dvlen`.
+  #[test]
+  fn ndsolve_range_up_to_a_symbolic_end() {
+    for code in [
+      "end = 2; sol = NDSolve[{y'[t] == -y[t], y[0] == 1}, y, {t, end}]; \
+       Round[y[1] /. First[sol], 0.001]",
+      "Module[{sol, end = 2}, \
+       sol = NDSolve[{y'[t] == -y[t], y[0] == 1}, y, {t, end}]; \
+       Round[y[1] /. First[sol], 0.001]]",
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, "0.368", "{code}");
+      assert!(result.warnings.is_empty(), "{code}: {:?}", result.warnings);
+    }
+  }
+
   #[test]
   fn ndsolve_with_zero_derivative() {
     assert_eq!(
