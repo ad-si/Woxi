@@ -3070,6 +3070,7 @@ fn thaw_graphic(name: &str, value: &str) -> Option<syntax::Expr> {
 pub fn clear_state() {
   ENV.with(|e| e.borrow_mut().clear());
   FROZEN_GRAPHICS.with(|m| m.borrow_mut().clear());
+  functions::graphics::clear_display_pictures();
   FUNC_DEFS.with(|m| m.borrow_mut().clear());
   MEMO_VALUES.with(|m| m.borrow_mut().clear());
   FUNC_ATTRS.with(|m| m.borrow_mut().clear());

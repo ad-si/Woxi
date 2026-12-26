@@ -3762,9 +3762,12 @@ impl ManipulateState {
     let updated =
       apply_manipulate_mutations(&self.bindings(), &[mutation.to_string()]);
     for (name, value) in updated {
-      match self.state.iter_mut().find(|(n, _)| *n == name) {
-        Some(slot) => slot.1 = value,
-        None => self.state.push((name, value)),
+      if let Some(slot) = self.state.iter_mut().find(|(n, _)| *n == name) {
+        slot.1 = value;
+      } else if self.controls.iter().any(|c| c.name() == name) {
+        self.apply_variable_updates(vec![(name, value)]);
+      } else {
+        self.state.push((name, value));
       }
     }
     self.reevaluate();
@@ -9657,6 +9660,92 @@ mod tests {
         "V\u{00B2}"
       ]
     );
+  }
+
+  /// A radio bar in the panel whose choices are plots, under
+  /// `Evaluate@With[…]`, which draws the plots before the panel is built:
+  /// the pictures used to be lost with the whole bar. Its `Dynamic[var, f]`
+  /// setter used to be skipped for a plain assignment.
+  #[test]
+  fn radio_bar_of_drawn_plots_shows_them_and_runs_its_setter() {
+    use woxi::functions::graphics::DisplayNode;
+    fn togglers<'a>(node: &'a DisplayNode, out: &mut Vec<&'a DisplayNode>) {
+      match node {
+        DisplayNode::Toggler { .. } => out.push(node),
+        DisplayNode::Grid(rows, ..) => {
+          rows.iter().flatten().for_each(|c| togglers(c, out));
+        }
+        DisplayNode::Row(items) | DisplayNode::Column(items) => {
+          items.iter().for_each(|c| togglers(c, out));
+        }
+        DisplayNode::Panel(child) | DisplayNode::Backdrop { child, .. } => {
+          togglers(child, out);
+        }
+        _ => {}
+      }
+    }
+    woxi::clear_state();
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{kind, offset, presses}, \
+         Evaluate@With[{small = ImageSize -> 40}, \
+           Item[Grid[{{RadioButtonBar[Dynamic[kind, \
+             {kind = #; offset = kind + 10; presses++} &], \
+             {1 -> Plot[x, {x, 0, 1}, small], \
+              2 -> Plot[x^2, {x, 0, 1}, small]}]}}]]], \
+         {{kind, 1}, None}, {{offset, 0}, None}, {{presses, 0}, None}]",
+    )
+    .unwrap();
+    let mut state = ManipulateState::from_expr(&expr).expect("a widget");
+    let mut found = Vec::new();
+    for tree in &state.display_trees {
+      togglers(tree, &mut found);
+    }
+    assert_eq!(found.len(), 2);
+    let mut second = String::new();
+    for node in found {
+      let DisplayNode::Toggler {
+        label, mutation, ..
+      } = node
+      else {
+        unreachable!()
+      };
+      assert!(
+        matches!(&**label, DisplayNode::Static { svg: Some(svg), .. }
+          if svg.starts_with("<svg")),
+        "{label:?}"
+      );
+      second.clone_from(mutation);
+    }
+    state.apply_display_mutation(&second);
+    let value = |name: &str| {
+      let slot = state.state.iter().find(|(n, _)| n == name);
+      slot.map(|(_, v)| v.clone()).unwrap_or_default()
+    };
+    assert_eq!(value("kind"), "2");
+    assert_eq!(value("offset"), "12");
+    assert_eq!(value("presses"), "1");
+  }
+
+  /// The formula choices of a menu in the panel read as formulas rather
+  /// than as the values they stand for.
+  #[test]
+  fn panel_menu_lists_its_formula_choices() {
+    woxi::clear_state();
+    let node = woxi::functions::graphics::build_manipulate_display(
+      "PopupMenu[Dynamic[w], {1 -> Style[\"plain\", 12], \
+       2 -> Style[TraditionalForm[HoldForm[a Sin[b t]]], 12], \
+       3 -> Text[TraditionalForm[HoldForm[a + r^2]]]}]",
+      &[("w".to_string(), "2".to_string())],
+    );
+    let woxi::functions::graphics::DisplayNode::Popup { choices, .. } = &node
+    else {
+      panic!("expected a menu, got {node:?}");
+    };
+    let labels: Vec<String> = choices
+      .iter()
+      .map(|(_, label)| label.replace('\u{2009}', " "))
+      .collect();
+    assert_eq!(labels, ["plain", "a sin(b t)", "a + r²"]);
   }
 
   /// A popup choice labeled with a power whose exponent negates a styled
