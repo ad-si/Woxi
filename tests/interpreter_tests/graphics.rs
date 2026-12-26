@@ -516,6 +516,51 @@ mod graphics {
       );
     }
 
+    /// A rule reaches a rendered graphic nested inside a list or a call,
+    /// not only one at the top: `{plot, …} //. k -> v` is how layers
+    /// collected for `Show` get a symbolic tick position filled in.
+    #[test]
+    fn replace_all_reaches_nested_rendered_graphic() {
+      let setup = "p = Plot[x, {x, 0, 1}, Ticks -> {{{3 k, \"b\"}}, None}]; ";
+      for rule in [
+        "k -> 2",
+        "k :> 2",
+        "{k -> 2, m -> 3}",
+        "HoldPattern[k] -> 2",
+        "3 k -> 6",
+      ] {
+        for wrap in ["{p} /. ", "f[p] /. ", "{{p}, 1} //. "] {
+          let code = format!("{setup}FreeQ[{wrap}{rule}, k]");
+          assert_eq!(interpret(&code).unwrap(), "True", "{code}");
+        }
+      }
+    }
+
+    /// The tick a nested replacement fills in is drawn.
+    #[test]
+    fn nested_replace_all_fills_in_tick_position() {
+      let svg = export_svg(
+        "Show[{Plot[x, {x, 0, 10}, Frame -> True, FrameTicks -> \
+         {{None, None}, {{{2, \"a\"}, {3 k, \"b\"}}, Automatic}}]} /. k -> 2]",
+      );
+      assert!(svg.contains(">a</text>"), "{svg}");
+      assert!(svg.contains(">b</text>"), "{svg}");
+    }
+
+    /// An enclosing match still wins over the graphic inside it, as
+    /// ReplaceAll tries the outermost expression first.
+    #[test]
+    fn replace_all_prefers_enclosing_match_over_nested_graphic() {
+      assert_eq!(
+        interpret(
+          "p = Plot[x, {x, 0, 1}]; \
+           {Head /@ ({p} /. x_ :> f[x]), {p, 1} /. {a_, b_} :> a}"
+        )
+        .unwrap(),
+        "{f[List], -Graphics-}"
+      );
+    }
+
     #[test]
     fn graphics_with_text_primitive_text_output() {
       assert_eq!(
@@ -13272,11 +13317,12 @@ mod plot3d {
     );
     assert_eq!(apart, 24);
     assert_eq!(touching, 20);
-    // Translucent boxes keep every face.
+    // Translucent boxes keep the wall between them, drawn once: of its two
+    // coincident faces only the later one shows.
     let glass = polys(
       "Graphics3D[{Opacity[0.5], Cuboid[{0,0,0},{1,1,1}], Cuboid[{1,0,0},{2,1,1}]}]",
     );
-    assert_eq!(glass, 24);
+    assert_eq!(glass, 22);
   }
 
   /// `Glow[White]` makes a face plain white whatever its angle to the lamp.
@@ -15304,6 +15350,38 @@ mod plot3d {
       assert!(scaled.contains("stroke=\"#0000FF\""));
     }
 
+    /// Neighboring cells share their corners, so a region's `ColorFunction`
+    /// runs once per vertex. Regression: a cell's far corners were computed
+    /// as origin plus size, whose rounding differs from the neighbor's
+    /// origin, and most vertices were colored two to four times.
+    #[test]
+    fn parametric_plot_region_colors_each_vertex_once() {
+      assert_eq!(
+        interpret(
+          "n = 0; ParametricPlot[{u, v}, {u, -1/2, 1/2}, {v, -1/2, 1/2}, \
+           PlotPoints -> {20, 20}, Mesh -> None, \
+           ColorFunctionScaling -> False, \
+           ColorFunction -> Function[{x, y}, n++; \
+             RGBColor[Abs[x], Abs[y], 0]]]; n"
+        )
+        .unwrap(),
+        "400"
+      );
+      // The cells of a curved region are subdivided where it bends.
+      assert_eq!(
+        interpret(
+          "p = {}; ParametricPlot[{r Cos[t], r Sin[t]}, {r, 1, 2}, \
+           {t, 0, 3}, PlotPoints -> 10, ColorFunctionScaling -> False, \
+           ColorFunction -> Function[{x, y, u, v}, AppendTo[p, {u, v}]; \
+             Hue[u]]]; \
+           {Length[p] > 100, \
+            Length[p] == Length[DeleteDuplicates[Round[p, 10^-6]]]}"
+        )
+        .unwrap(),
+        "{True, True}"
+      );
+    }
+
     /// Regression: a `ColorFunction` returning `Directive[color,
     /// Opacity[a]]` was not read as a color, so the curve was drawn black
     /// and opaque. The color applies and the opacity makes it translucent,
@@ -15664,6 +15742,46 @@ mod plot3d {
       )
       .unwrap();
       assert_eq!(result, "True");
+    }
+
+    /// Regression: `Mesh -> n` of a `ParametricPlot3D` surface trimmed by
+    /// a `RegionFunction` spaced its lines over the whole parameter range,
+    /// so a surface cut down to a small part of it showed few or none of
+    /// them. Like Wolfram, the lines are spread over the range the region
+    /// keeps (and an edge of the range the region cuts is not drawn).
+    #[test]
+    fn parametric_surface_mesh_spans_region_kept_range() {
+      clear_state();
+      let levels = |region: &str| {
+        interpret(&format!(
+          "g = ParametricPlot3D[{{Cos[u], Sin[u], t}}, {{u, 0, 2 Pi}}, \
+           {{t, -10, 10}}, Mesh -> {{0, 4}}, RegionFunction -> ({region})]; \
+           pts = g[[1, 1]]; Union[Round[Flatten[Cases[g, Line[l_] :> \
+           Map[pts[[#, 3]] &, l, {{2}}], Infinity]], 0.01]]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(levels("Abs[#3] < 1 &"), "{-0.6, -0.2, 0.2, 0.6}");
+      // The region keeps the top edge, which is still drawn.
+      assert_eq!(levels("#3 > 0 &"), "{2., 4., 6., 8., 10.}");
+    }
+
+    /// Regression: the mesh lines of a `ParametricPlot3D` surface stopped
+    /// at the last sampling cell a `RegionFunction` kept whole, short of
+    /// the region's edge; they now run on across the cut cells to it.
+    #[test]
+    fn parametric_surface_mesh_reaches_region_edge() {
+      clear_state();
+      let result = interpret(
+        "g = ParametricPlot3D[{Cos[u], Sin[u], t}, {u, 0, 2 Pi}, \
+         {t, -2, 2}, Mesh -> {0, {0.9}}, \
+         RegionFunction -> (#3 < 1 + #1/2 &)]; pts = g[[1, 1]]; \
+         ring = Select[Flatten[Cases[g, Line[l_] :> Map[pts[[#]] &, l, \
+         {2}], Infinity], 2], Abs[#[[3]] - 0.9] < 10^-6 &]; \
+         {Length[ring] > 10, Abs[Min[ring[[All, 1]]] + 0.2] < 10^-3}",
+      )
+      .unwrap();
+      assert_eq!(result, "{True, True}");
     }
 
     /// Regression: `ParametricPlot3D` surfaces ignored `PlotPoints` and
@@ -42637,6 +42755,49 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.contains("font-size=\"160\""), "font size lost:\n{svg}");
     }
 
+    /// Regression: a field plot's `PlotLabel` sized by a named style
+    /// (`"Label"`, `"Section"`), by `FontSize -> n` or by a named size
+    /// (`Large`) left that size inside the label markup in unscaled units,
+    /// drawing the title ten times too small.
+    #[test]
+    fn field_plot_label_scales_named_and_rule_font_sizes() {
+      for (style, font, inner) in [
+        ("\"Label\"", "90", ">title</text>"),
+        ("FontSize -> 20", "200", ">title</text>"),
+        (
+          "Large, Bold",
+          "240",
+          "<tspan font-weight=\"bold\">title</tspan>",
+        ),
+        (
+          "\"Section\"",
+          "280",
+          "<tspan fill=\"rgb(202,81,25)\">title</tspan>",
+        ),
+        (
+          "\"Section\", Blue",
+          "280",
+          "<tspan fill=\"rgb(0,0,255)\">title</tspan>",
+        ),
+      ] {
+        for plot in ["ContourPlot[x y", "VectorPlot[{x, y}"] {
+          let svg = export_svg(&format!(
+            "{plot}, {{x, -1, 1}}, {{y, -1, 1}}, \
+             PlotLabel -> Style[\"title\", {style}]]"
+          ));
+          assert!(
+            svg.contains(&format!("font-size=\"{font}\""))
+              && svg.contains(inner),
+            "{plot} label with {style} mis-sized:\n{svg}"
+          );
+          assert!(
+            !svg.contains("<tspan font-size="),
+            "{plot} label with {style} kept an unscaled size:\n{svg}"
+          );
+        }
+      }
+    }
+
     /// Regression: a `Framed[…]` `PlotLabel` of a `ContourPlot` /
     /// `DensityPlot` lost its box (only `Plot`-style charts drew it), also
     /// when wrapped in a `Style`.
@@ -45093,6 +45254,94 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         )
         .unwrap(),
         "Graphics"
+      );
+    }
+
+    // `StreamPoints -> {pt1, …}` draws only the streamlines through the
+    // given points, each running both ways from its point to the edge.
+    #[test]
+    fn stream_plot_explicit_stream_points() {
+      // A uniform flow: one horizontal streamline per seed, across the plot.
+      assert_eq!(
+        interpret(
+          "s = StreamPlot[{1, 0}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{0, 0.5}, {0.25, -0.5}}, StreamScale -> None]; \
+           pts = Flatten[Cases[s[[1]], Line[p_] :> p, Infinity], 1]; \
+           {Union[Round[pts[[All, 2]], 0.01]], \
+            Round[{Min[pts[[All, 1]]], Max[pts[[All, 1]]]}, 0.01]}"
+        )
+        .unwrap(),
+        "{{-0.5, 0.5}, {-1., 1.}}"
+      );
+      // `{{pt, style}}` (also as the first of `{spec, …}`) styles its
+      // streamline, overriding the color of the flow speed.
+      for spec in ["{{{0, 0}, Red}}", "{{{{0, 0}, Red}}}"] {
+        assert_eq!(
+          interpret(&format!(
+            "s = StreamPlot[{{1, x}}, {{x, -1, 1}}, {{y, -1, 1}}, \
+               StreamPoints -> {spec}, StreamScale -> Full]; \
+             Cases[s[[1]], {{___, c_, Arrow[_]}} :> c, Infinity]"
+          ))
+          .unwrap(),
+          "{RGBColor[1, 0, 0]}"
+        );
+      }
+      // A seed outside the plot draws nothing.
+      assert_eq!(
+        interpret(
+          "Cases[StreamPlot[{1, 0}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{3, 3}}], _Arrow | _Line, Infinity]"
+        )
+        .unwrap(),
+        "{}"
+      );
+    }
+
+    // `StreamPlot[{{vx, vy}, {wx, wy}}, …]` draws the streamlines of each
+    // field, every field in its own plot color.
+    #[test]
+    fn stream_plot_several_fields() {
+      assert_eq!(
+        interpret(
+          "s = StreamPlot[{{1, 0}, {0, 1}}, {x, -1, 1}, {y, -1, 1}]; \
+           Length[Union[Cases[s[[1]], _RGBColor, Infinity]]]"
+        )
+        .unwrap(),
+        "2"
+      );
+      // Through one seed, a horizontal and a vertical streamline.
+      assert_eq!(
+        interpret(
+          "s = StreamPlot[{{1, 0}, {0, 1}}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{0.5, 0.25}}, StreamScale -> Full]; \
+           Sort[Cases[s[[1]], Arrow[p_] :> Round[Max /@ Transpose[p], 0.01], \
+             Infinity]]"
+        )
+        .unwrap(),
+        "{{0.5, 1.}, {1., 0.25}}"
+      );
+      // A body naming its fields indirectly is evaluated to find them.
+      assert_eq!(
+        interpret(
+          "fs = {{1, 0}, {0, 1}}; \
+           Length[Cases[StreamPlot[{fs[[1]], fs[[2]]}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{0, 0}}], _Arrow, Infinity]] > 2"
+        )
+        .unwrap(),
+        "True"
+      );
+    }
+
+    // `StreamScale -> Full` draws every streamline as one arrow.
+    #[test]
+    fn stream_plot_stream_scale_full() {
+      assert_eq!(
+        interpret(
+          "Length[Cases[StreamPlot[{1, 0}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{0, 0}}, StreamScale -> Full], _Arrow, Infinity]]"
+        )
+        .unwrap(),
+        "1"
       );
     }
 
@@ -51522,6 +51771,22 @@ mod pane_wrapper_display {
         "{code} typesets its relation traditionally"
       );
     }
+  }
+
+  // A `MatrixForm` item of a `TraditionalForm` layout typesets each of its
+  // entries traditionally: `-2 a = -1`, not the source text `-2 a == -1`.
+  #[test]
+  fn traditionalform_layout_typesets_matrix_entries() {
+    clear_state();
+    let svg = interpret_with_stdout(
+      "ExportString[Text@TraditionalForm@Column[{x/2, \
+         Row[{MatrixForm[{-2 a == -1, 3 a - b == 2}], \" \", a -> 1/2}]}], \"SVG\"]",
+    )
+    .unwrap()
+    .result;
+    assert!(svg.starts_with("<svg"), "{svg}");
+    assert!(!svg.contains("=="), "entries must be typeset: {svg}");
+    assert!(svg.contains(">=<"), "{svg}");
   }
 
   // A term whose leading number is negative carries its sign on the

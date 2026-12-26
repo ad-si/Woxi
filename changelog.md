@@ -2,6 +2,29 @@
 
 # Unreleased
 
+- `DistributionParameterAssumptions` covers over 90 distributions, including
+    those with list parameters (`DirichletDistribution`), bounds
+    (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
+    and `DistributionParameterQ` rejects values that violate them.
+- `Element` and `NotElement` are typeset infix with double-struck number
+    domains (`x ∈ ℝ`) in StandardForm, and the boxes read back as input.
+- `PDF` evaluates a `FisherHypergeometricDistribution` with explicit counts.
+- Woxi Studio shows the choices of a `PopupMenu` over images as thumbnails
+    and selects the one that was picked; every entry used to read `-Image-`
+    and pick the first image.
+- A two-parameter `ParametricPlot` evaluates its `ColorFunction` once per
+    vertex instead of up to four times, which makes slow ones up to about
+    2.5 times faster.
+- `Graphics3D` shows only the last drawn of several translucent faces lying
+    exactly on one another (a wall shared by two translucent cells), as
+    Wolfram does, instead of blending all of their colors.
+- `Clock[…]` runs in the widgets of Woxi Studio, redrawing the picture as
+    it goes, where it used to stand at its starting value.
+- `AngularGauge` takes `GaugeFaceStyle`, `GaugeFrameStyle` and a ring of
+    sectors (`GaugeMarkers -> Placed[ChartElementData["Sector"],
+    "DivisionInterval"]`), and `ThermometerGauge` takes `GaugeLabels`.
+- `StandardForm[a/b]` stacks its fraction in a `Row` or `Column`, and a
+    `Text[…]` in a fraction shows its words.
 - The outline of a `Polygon` in `Graphics3D` stops where a solid in front
     starts to hide it. The far edge of a floor passing behind a cylinder
     used to be drawn up to 23 pixels across it.
@@ -374,6 +397,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a slider whose variable the `Manipulate` body sets to
+    something that is no number (an equation, a string) shows that value in
+    full, instead of the last number it stood at.
 
 # 2026-12-07 - 0.5.0
 
