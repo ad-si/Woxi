@@ -72,11 +72,115 @@ pub fn refine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let info = extract_assumption_info(assumption);
 
   // Recursively simplify the expression under the assumption
-  let result = refine_expr(expr, &info, assumption);
+  let split = split_signed_powers(expr, &info);
+  let result = refine_expr(&split, &info, assumption);
 
   Ok(evaluate_refined(normalize_refined_arith(
     &fold_refine_zeros(&result),
   )))
+}
+
+/// Factors of known sign taken out of a power, as `Refine` does:
+/// `Sqrt[a x]` is `Sqrt[a] Sqrt[x]` for a nonnegative `x` and
+/// `Sqrt[-a] Sqrt[-x]` for a negative one, `Sqrt[1/x]` is `1/Sqrt[x]`.
+fn split_signed_powers(expr: &Expr, info: &AssumptionInfo) -> Expr {
+  let expr =
+    &crate::syntax::map_children(expr, &|c| split_signed_powers(c, info));
+  let Some((base, exponent)) =
+    crate::functions::integrate_kernels::as_power(expr)
+  else {
+    return expr.clone();
+  };
+  if matches!(exponent, Expr::Integer(_)) {
+    return expr.clone();
+  }
+  let factors = super::collect_multiplicative_factors(base);
+  let mut flips = false;
+  // The factors taken out with the powers they had.
+  let mut taken: Vec<(Expr, Option<Expr>)> = Vec::new();
+  let mut rest: Vec<Expr> = Vec::new();
+  let mut changed = false;
+  for factor in &factors {
+    if crate::functions::predicate_ast::is_numeric_q(factor) {
+      rest.push(factor.clone());
+      continue;
+    }
+    let (inner, k) = match crate::functions::integrate_kernels::as_power(factor)
+    {
+      Some((b, k)) => (b.clone(), Some(k)),
+      None => (factor.clone(), None),
+    };
+    let sign = get_sign_under_assumptions(&inner, info).or_else(|| {
+      (is_provably_nonneg_under_assumptions(&inner, info)
+        || matches!(&inner, Expr::FunctionCall { name, .. } if name == "Abs"))
+      .then_some(0)
+    });
+    match (sign, &k) {
+      (Some(0 | 1), Some(k)) if is_real_under_assumptions(k, info) => {
+        taken.push((inner, Some(k.clone())));
+        changed = true;
+      }
+      (Some(0 | 1), None) => {
+        taken.push((inner, None));
+        changed |= factors.len() > 1;
+      }
+      (Some(-1), None) if factors.len() > 1 => {
+        taken.push((neg(inner), None));
+        flips = !flips;
+        changed = true;
+      }
+      (Some(-1), Some(Expr::Integer(n))) if n % 2 != 0 => {
+        taken.push((neg(inner), Some(Expr::Integer(*n))));
+        flips = !flips;
+        changed = true;
+      }
+      _ => rest.push(factor.clone()),
+    }
+  }
+  if !changed {
+    return expr.clone();
+  }
+  if flips {
+    rest.push(Expr::Integer(-1));
+  }
+  // Factors with powers alike up to the sign stay together:
+  // `Sqrt[a x y]` is `Sqrt[a] Sqrt[x y]` and `Sqrt[x/y]` stays.
+  let mut together: std::collections::BTreeMap<i128, Vec<(Expr, bool)>> =
+    std::collections::BTreeMap::new();
+  let mut product = Vec::new();
+  for (inner, k) in taken {
+    match k {
+      None => together.entry(1).or_default().push((inner, false)),
+      Some(Expr::Integer(n)) => {
+        together.entry(n.abs()).or_default().push((inner, n < 0));
+      }
+      Some(k) => product.push(pow2(inner, times2(k, exponent.clone()))),
+    }
+  }
+  for (k, group) in together {
+    let power = times2(Expr::Integer(k), exponent.clone());
+    if let [(inner, inverted)] = group.as_slice() {
+      let sign = Expr::Integer(if *inverted { -1 } else { 1 });
+      product.push(pow2(inner.clone(), times2(sign, power)));
+    } else {
+      let whole = group
+        .into_iter()
+        .map(|(inner, inverted)| {
+          if inverted {
+            pow2(inner, Expr::Integer(-1))
+          } else {
+            inner
+          }
+        })
+        .collect();
+      product.push(pow2(times(whole), power));
+    }
+  }
+  if !rest.is_empty() {
+    product.push(pow2(times(rest), exponent));
+  }
+  let product = times(product);
+  crate::evaluator::evaluate_expr_to_expr(&product).unwrap_or(product)
 }
 
 /// Fold the trivial arithmetic identities that assumption substitutions can
@@ -5610,6 +5714,9 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   crate::evaluator::check_limits()?;
   let assumed = finishing_passes(assumed);
+  let assumed = current_assumptions()
+    .and_then(|a| merge_positive_logs(&assumed, &extract_assumption_info(&a)))
+    .unwrap_or(assumed);
   // If simplification exposed a singularity like `0^(-1)` (e.g. after
   // canceling `Sin[x]^2 + Cos[x]^2 − 1`), re-evaluate so it collapses to
   // `ComplexInfinity`. Limited to this pattern to avoid re-canonicalizing
@@ -5629,8 +5736,10 @@ fn finishing_passes(expr: Expr) -> Expr {
   // `2 Log[2]` -> `Log[4]` or summed like `Log[2]+Log[3]` -> `Log[6]`) into
   // a single Log when that reduces its digit-aware complexity measure.
   let expr = try_merge_logs(&expr).unwrap_or(expr);
+  let expr = merge_logs_in_factors(&expr);
   let expr = try_double_angles(&expr).unwrap_or(expr);
   let expr = try_radical_square_content(&expr).unwrap_or(expr);
+  let expr = minus_before_quotient(&expr).unwrap_or(expr);
   // Idempotence for And/Or of repeated predicates that BooleanMinimize leaves
   // opaque: Simplify[a > 2 && a > 2] -> a > 2, Simplify[a == 1 || a == 1] ->
   // a == 1. Only collapses when every operand of a connective is identical,
@@ -5641,6 +5750,169 @@ fn finishing_passes(expr: Expr) -> Expr {
   // Simplify[(a || b) && (a || !b)] -> a, but Xor/Implies stay because their
   // minimized (DNF) form is larger.
   try_boolean_minimize(&expr).unwrap_or(expr)
+}
+
+/// The logarithms of integers in `expr` merged as `Simplify` does.
+pub(crate) fn merge_integer_logarithms(expr: &Expr) -> Expr {
+  let expr = merge_logs_in_factors(expr);
+  try_merge_logs(&expr).unwrap_or(expr)
+}
+
+/// [`try_merge_logs`] in the factors and terms of `expr`, and an integer
+/// factor of a product with a single `Log[n]` as its power
+/// (`2 a Log[2]` is `a Log[4]`).
+fn merge_logs_in_factors(expr: &Expr) -> Expr {
+  let has_log =
+    |e: &Expr| crate::functions::math_ast::expr_contains_head(e, "Log");
+  let is_arithmetic = match expr {
+    Expr::FunctionCall { name, .. } => {
+      matches!(name.as_str(), "Plus" | "Times")
+    }
+    Expr::BinaryOp { op, .. } => matches!(
+      op,
+      BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide
+    ),
+    Expr::UnaryOp { op, .. } => matches!(op, UnaryOperator::Minus),
+    _ => false,
+  };
+  if !is_arithmetic || !has_log(expr) {
+    return expr.clone();
+  }
+  let mut inner = crate::syntax::map_children(expr, &|c| {
+    let c = merge_logs_in_factors(c);
+    if collect_additive_terms(&c).len() > 1 {
+      try_merge_logs(&c).unwrap_or(c)
+    } else {
+      c
+    }
+  });
+  let factors = collect_multiplicative_factors(&inner);
+  let number = factors.iter().position(|f| matches!(f, Expr::Integer(_)));
+  let logs: Vec<usize> = (0..factors.len())
+    .filter(|&i| {
+      matches!(&factors[i], Expr::FunctionCall { name, args }
+        if name == "Log" && matches!(args[..], [Expr::Integer(n)] if n > 1))
+    })
+    .collect();
+  if let (Some(i), [j]) = (number, &logs[..])
+    && factors.len() > 2
+    && let Expr::Integer(c) = factors[i]
+    && c.abs() > 1
+    && let Some(merged) =
+      parse_log_term(&times(vec![Expr::Integer(c.abs()), factors[*j].clone()]))
+        .filter(|(c, _)| *c < 10_000)
+  {
+    let mut rest: Vec<Expr> = (0..factors.len())
+      .filter(|k| *k != i && k != j)
+      .map(|k| factors[k].clone())
+      .collect();
+    rest.insert(0, Expr::Integer(c.signum()));
+    rest.push(call1("Log", bigint_to_expr(merged.1.pow(merged.0 as u32))));
+    if let Ok(candidate) = crate::evaluator::evaluate_expr_to_expr(&times(rest))
+      && complexity_digits(&candidate) <= complexity_digits(&inner)
+    {
+      inner = candidate;
+    }
+  }
+  if complexity_digits(&inner) <= complexity_digits(expr) {
+    crate::evaluator::evaluate_expr_to_expr(&inner).unwrap_or(inner)
+  } else {
+    expr.clone()
+  }
+}
+
+/// A sum of `Log[p]` and `-Log[q]` with positive arguments, some of them with
+/// parameters, as the logarithm of a quotient.
+fn merge_positive_logs(expr: &Expr, info: &AssumptionInfo) -> Option<Expr> {
+  let terms = collect_additive_terms(expr);
+  if terms.len() < 2 {
+    return None;
+  }
+  let mut symbolic = false;
+  let mut factors = Vec::new();
+  for term in &terms {
+    let (term, exponent) = match collect_multiplicative_factors(term).as_slice()
+    {
+      [log] => (log.clone(), 1),
+      [Expr::Integer(-1), log] => (log.clone(), -1),
+      _ => return None,
+    };
+    let Expr::FunctionCall { name, args } = &term else {
+      return None;
+    };
+    let [argument] = &args[..] else {
+      return None;
+    };
+    let number = is_positive_constant(argument);
+    if name != "Log" || !(number || is_known_positive(argument, info)) {
+      return None;
+    }
+    symbolic |= !number;
+    factors.push(pow2(argument.clone(), Expr::Integer(exponent)));
+  }
+  if !symbolic {
+    return None;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&call1("Log", times(factors))).ok()
+}
+
+/// `(-a - b)/c` as `-((a + b)/c)`, where the numerator saves more by that
+/// than the minus sign costs (`(1 - a)/c` stays). A quotient in a single
+/// variable has its sign settled by [`finish_quotient_sign`].
+fn minus_before_quotient(expr: &Expr) -> Option<Expr> {
+  let (num, den) = super::together::extract_num_den(expr);
+  if matches!(&den, Expr::Integer(_)) || collect_additive_terms(&num).len() < 2
+  {
+    return None;
+  }
+  // (A radical in the denominator keeps the sign where it is.)
+  if collect_multiplicative_factors(&den)
+    .iter()
+    .any(|f| crate::functions::math_ast::is_sqrt(f).is_some())
+  {
+    return None;
+  }
+  let variables = |e: &Expr| {
+    let mut vars = std::collections::HashSet::new();
+    collect_variables(e, &mut vars);
+    vars
+  };
+  let of_num = variables(&num);
+  if of_num.len() == 1
+    && of_num == variables(&den)
+    && ((polynomial_like(&num) && polynomial_like(&den))
+      || shares_exponential(&num, &den))
+  {
+    return None;
+  }
+  Some(neg1(div2(cheaper_negated(&num)?, den)))
+}
+
+/// Whether powers of `E` are in both parts of a quotient, with a positive one
+/// in the numerator: its sign stays.
+fn shares_exponential(num: &Expr, den: &Expr) -> bool {
+  let exponential = |f: &Expr| {
+    crate::functions::symbolic_sums::as_power(f)
+      .is_some_and(|(base, _)| matches!(&base, Expr::Constant(c) if c == "E"))
+  };
+  collect_multiplicative_factors(den).iter().any(exponential)
+    && collect_additive_terms(num).iter().any(|t| {
+      crate::functions::math_ast::strip_negation(t).is_none()
+        && collect_multiplicative_factors(t).iter().any(exponential)
+    })
+}
+
+/// `-sum` where that saves more than a minus sign in front costs.
+pub(crate) fn cheaper_negated(sum: &Expr) -> Option<Expr> {
+  let negated = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Expand",
+    neg1(sum.clone()),
+  ))
+  .ok()?;
+  (wl_simplify_count(sum) - wl_simplify_count(&negated) > 2).then_some(negated)
 }
 
 thread_local! {
@@ -9082,7 +9354,8 @@ fn simplify_with_assumptions(expr: &Expr, opts: &Expr, full: bool) -> Expr {
     }
   });
 
-  finishing_passes(evaluate_refined(result))
+  let result = finishing_passes(evaluate_refined(result));
+  merge_positive_logs(&result, &info).unwrap_or(result)
 }
 
 /// FullSimplify: more aggressive than Simplify.
@@ -11026,8 +11299,14 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
       "ConditionalExpression" if args.len() == 2 => {
         simplify_conditional_expression(&args[0], &args[1])
       }
+      "And" | "Or" | "Not" => simplify(with_simplified_relations(expr)),
       _ => expr.clone(),
     },
+
+    Expr::BinaryOp {
+      op: BinaryOperator::And | BinaryOperator::Or,
+      ..
+    } => simplify(with_simplified_relations(expr)),
 
     // Simplify equations: check if lhs - rhs expands to 0
     Expr::Comparison {
@@ -11037,8 +11316,8 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
       && operators.len() == 1
       && matches!(operators[0], ComparisonOp::Equal) =>
     {
-      let lhs = simplify_expr(&operands[0]);
-      let rhs = simplify_expr(&operands[1]);
+      let lhs = simplified_side(&operands[0]);
+      let rhs = simplified_side(&operands[1]);
       // Check lhs - rhs == 0 by expanding
       let diff = minus2(lhs.clone(), rhs.clone());
       let expanded_diff = super::expand_and_combine(&diff);
@@ -11057,21 +11336,112 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
         bool_expr(true)
       } else if sides_agree_after_identities(&lhs, &rhs) {
         bool_expr(true)
-      } else if let Some((l, r)) = cancel_equation_constant_factor(&lhs, &rhs) {
+      } else {
+        let (l, r) =
+          cancel_equation_constant_factor(&lhs, &rhs).unwrap_or((lhs, rhs));
+        let (l, r) = relation_of_positive_terms(&l, &r, false)
+          .map_or((l, r), |(l, r, _)| (l, r));
         Expr::Comparison {
           operands: vec![l, r],
-          operators: operators.clone(),
-        }
-      } else {
-        Expr::Comparison {
-          operands: vec![lhs, rhs],
           operators: operators.clone(),
         }
       }
     }
 
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operators[..] == [ComparisonOp::NotEqual] && operands.len() == 2 => {
+      let equation = simplify_expr(&Expr::Comparison {
+        operands: operands.clone(),
+        operators: vec![ComparisonOp::Equal],
+      });
+      match &equation {
+        Expr::Comparison { operands, .. } => Expr::Comparison {
+          operands: operands.clone(),
+          operators: operators.clone(),
+        },
+        decided => crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Not",
+          decided.clone(),
+        ))
+        .unwrap_or_else(|_| expr.clone()),
+      }
+    }
+
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operands.len() == 2
+      && let Some(reversed) = reversed_inequality(operators[0]) =>
+    {
+      let lhs = simplified_side(&operands[0]);
+      let rhs = simplified_side(&operands[1]);
+      let (l, r) =
+        cancel_equation_constant_factor(&lhs, &rhs).unwrap_or((lhs, rhs));
+      // (`4 > x` stays, `4 > 2 x` is `x < 2`.)
+      let atomic = |e: &Expr| {
+        crate::functions::math_ast::expr_to_rational(e).is_some()
+          || matches!(e, Expr::Identifier(_) | Expr::Constant(_))
+      };
+      if operands.iter().all(atomic) {
+        return expr.clone();
+      }
+      let (l, r, swapped) =
+        relation_of_positive_terms(&l, &r, true).unwrap_or((l, r, false));
+      let operator = if swapped { reversed } else { operators[0] };
+      crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
+        operands: vec![l, r],
+        operators: vec![operator],
+      })
+      .unwrap_or_else(|_| expr.clone())
+    }
+
     _ => simplify(expr.clone()),
   }
+}
+
+/// A side of an equation or inequality in simplest form. Machine numbers
+/// stay where they are.
+fn simplified_side(side: &Expr) -> Expr {
+  if crate::functions::math_ast::contains_inexact_real(side) {
+    side.clone()
+  } else {
+    simplify_expr(side)
+  }
+}
+
+/// A logical combination of equations and inequalities with each of those in
+/// simplest form.
+fn with_simplified_relations(condition: &Expr) -> Expr {
+  match condition {
+    Expr::Comparison { .. } => simplify_expr(condition),
+    Expr::BinaryOp {
+      op: BinaryOperator::And | BinaryOperator::Or,
+      ..
+    }
+    | Expr::UnaryOp {
+      op: UnaryOperator::Not,
+      ..
+    } => crate::syntax::map_children(condition, &with_simplified_relations),
+    Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "And" | "Or" | "Not") =>
+    {
+      crate::syntax::map_children(condition, &with_simplified_relations)
+    }
+    other => other.clone(),
+  }
+}
+
+/// The inequality that holds with the sides exchanged.
+fn reversed_inequality(op: ComparisonOp) -> Option<ComparisonOp> {
+  Some(match op {
+    ComparisonOp::Less => ComparisonOp::Greater,
+    ComparisonOp::Greater => ComparisonOp::Less,
+    ComparisonOp::LessEqual => ComparisonOp::GreaterEqual,
+    ComparisonOp::GreaterEqual => ComparisonOp::LessEqual,
+    _ => return None,
+  })
 }
 
 /// Divide both sides of a polynomial equation by the nonzero constant
@@ -11141,6 +11511,127 @@ fn cancel_equation_constant_factor(
     Some(simplify_expr(&quotient))
   };
   Some((reduce(lhs)?, reduce(rhs)?))
+}
+
+/// A polynomial equation or inequality with every term on the side where it is positive,
+/// as `Simplify` writes it: `x - 1 == 2 y` is `x == 1 + 2 y`, and
+/// `-x - y == 3` is `3 + x + y == 0`. `None` when that is no simpler than the
+/// relation as it stands; otherwise the sides and whether they have been
+/// exchanged.
+fn relation_of_positive_terms(
+  lhs: &Expr,
+  rhs: &Expr,
+  ordered: bool,
+) -> Option<(Expr, Expr, bool)> {
+  use crate::functions::dsolve_tools::ev;
+  use crate::functions::math_ast::{contains_inexact_real, term_is_negative};
+  use crate::functions::predicate_ast::is_numeric_q;
+  let difference = ev("Expand", vec![minus2(lhs.clone(), rhs.clone())]);
+  if crate::functions::assumed_sign::mentions_imaginary_unit(&difference) {
+    return None;
+  }
+  let variables = ev("Variables", vec![difference.clone()]);
+  // An equation in values of functions has to become simpler by it
+  // (`Arg[Conjugate[z]] == -Arg[z]` stays as it is).
+  let is_unknown = |v: &Expr| match v {
+    _ if is_numeric_q(v) => true,
+    Expr::FunctionCall { name, .. } => {
+      !crate::evaluator::is_builtin_symbol(name)
+    }
+    Expr::Identifier(_) | Expr::CurriedCall { .. } => true,
+    _ => false,
+  };
+  let Expr::List(kernels) = &variables else {
+    return None;
+  };
+  if is_numeric_q(&difference) {
+    return None;
+  }
+  let inexact = contains_inexact_real(&difference);
+  let over = if inexact {
+    Expr::Integer(1)
+  } else {
+    ev(
+      "Denominator",
+      vec![ev("Together", vec![difference.clone()])],
+    )
+  };
+  if !is_numeric_q(&over) {
+    return None;
+  }
+  let polynomial = kernels.iter().all(is_unknown)
+    && matches!(
+      ev("PolynomialQ", vec![difference.clone(), variables.clone()]),
+      Expr::Identifier(ref s) if s == "True"
+    );
+  let cleared = if inexact {
+    difference
+  } else {
+    ev("Expand", vec![times2(over, difference)])
+  };
+  let (negative, positive): (Vec<Expr>, Vec<Expr>) =
+    collect_additive_terms(&cleared)
+      .into_iter()
+      .partition(term_is_negative);
+  let negative: Vec<Expr> = negative
+    .into_iter()
+    .map(|t| ev("Times", vec![Expr::Integer(-1), t]))
+    .collect();
+
+  // The term that decides the side: the first in canonical order, a multiple
+  // before what it is a multiple of (`x^2 == x`), constants like Pi in front
+  // and integers not at all.
+  let precedes = |a: &Expr, b: &Expr| {
+    if is_numeric_q(a) != is_numeric_q(b) {
+      return is_numeric_q(a);
+    }
+    let quotient = ev("Cancel", vec![div2(a.clone(), b.clone())]);
+    let divides = |q: &Expr| {
+      !is_numeric_q(q)
+        && matches!(ev("Denominator", vec![q.clone()]), ref d if is_numeric_q(d))
+    };
+    if divides(&quotient) {
+      return true;
+    }
+    if divides(&ev("Cancel", vec![div2(b.clone(), a.clone())])) {
+      return false;
+    }
+    crate::functions::list_helpers_ast::compare_exprs(a, b) > 0
+  };
+  let leader = |side: &[Expr]| {
+    side
+      .iter()
+      .filter(|t| crate::functions::math_ast::expr_to_rational(t).is_none())
+      .cloned()
+      .reduce(|a, b| if precedes(&b, &a) { b } else { a })
+  };
+  let constant = |side: &[Expr]| side.iter().all(is_numeric_q);
+  let swap = match (leader(&positive), leader(&negative)) {
+    _ if constant(&negative) => false,
+    _ if constant(&positive) => true,
+    _ if ordered => false,
+    // Values of functions stay in the order given.
+    _ if !polynomial
+      && !kernels.iter().any(|k| matches!(k, Expr::Identifier(_))) =>
+    {
+      false
+    }
+    (Some(p), Some(n)) => precedes(&n, &p),
+    (p, _) => p.is_none(),
+  };
+  let (first, second) = if swap {
+    (negative, positive)
+  } else {
+    (positive, negative)
+  };
+  let side = |terms: Vec<Expr>| ev("Plus", terms);
+  let (left, right) = (side(first), side(second));
+  let count = |l: &Expr, r: &Expr| wl_simplify_count(l) + wl_simplify_count(r);
+  if !polynomial && is_zero_constant(&right) {
+    return None;
+  }
+  let (new, old) = (count(&left, &right), count(lhs, rhs));
+  (new < old || polynomial && new == old).then_some((left, right, swap))
 }
 
 /// Simplify ConditionalExpression[value, cond] under current $Assumptions.
@@ -15475,8 +15966,9 @@ fn simplify_piecewise_values(pw: &Expr, sort: bool) -> Expr {
   let mut new_cases: Vec<Expr> = Vec::with_capacity(cases.len());
   for case in cases {
     match case {
-      Expr::List(pair) if pair.len() == 2 => new_cases
-        .push(Expr::List(vec![simplify(&pair[0]), pair[1].clone()].into())),
+      Expr::List(pair) if pair.len() == 2 => new_cases.push(Expr::List(
+        vec![simplify(&pair[0]), with_simplified_relations(&pair[1])].into(),
+      )),
       other => new_cases.push(other.clone()),
     }
   }

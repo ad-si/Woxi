@@ -1529,11 +1529,11 @@ pub fn string_split_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Leading/trailing empty pieces are only dropped when no explicit
     // maximum number of pieces was requested.
     let parts = if max_parts.is_none() {
-      trim_empty_strings(&parts)
+      no_lone_empty_piece(trim_empty_strings(&parts))
     } else {
       parts
     };
-    return Ok(Expr::List(no_lone_empty_piece(parts).into()));
+    return Ok(Expr::List(parts.into()));
   }
 
   // Collect delimiters: either a single string or a list of strings
@@ -1602,15 +1602,15 @@ pub fn string_split_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Leading/trailing empty pieces are only dropped when no explicit maximum
   // number of pieces was requested.
   let parts = if max_parts.is_none() {
-    trim_empty_strings(&parts)
+    no_lone_empty_piece(trim_empty_strings(&parts))
   } else {
     parts
   };
-  Ok(Expr::List(no_lone_empty_piece(parts).into()))
+  Ok(Expr::List(parts.into()))
 }
 
-/// An empty string splits into no pieces at all: `StringSplit["", "a", 2]`
-/// is `{}`.
+/// Without a count of pieces an empty string splits into none at all:
+/// `StringSplit["", "a"]` is `{}`, but `StringSplit["", "a", 2]` is `{""}`.
 fn no_lone_empty_piece(parts: Vec<Expr>) -> Vec<Expr> {
   if matches!(parts.as_slice(), [Expr::String(p)] if p.is_empty()) {
     Vec::new()
@@ -4997,6 +4997,15 @@ pub(crate) fn scientific_form_parts(
   if let Expr::BigFloat(digits, _) = x {
     let (neg, sig, exp) = bigfloat_scientific_digits(digits, n)?;
     let sign = if neg { "-" } else { "" };
+    // Without an exponent the number keeps its places when rounding carries
+    // it to ten: `ScientificForm[9.996`20, 3]` is `10.0`.
+    let before_rounding =
+      bigfloat_scientific_digits(digits, digits.len() as i64)
+        .map_or(exp, |(_, _, e)| e);
+    if exp == 1 && before_rounding == 0 && !sig[1..].contains(|c| c != '0') {
+      let zeros = "0".repeat(sig.len().saturating_sub(2));
+      return Some((format!("{sign}10.{zeros}"), None));
+    }
     let mantissa = format!("{sign}{}.{}", &sig[..1], &sig[1..]);
     return Some((mantissa, (exp != 0).then_some(exp)));
   }
@@ -5730,64 +5739,82 @@ fn real_to_base_string(
 }
 
 /// Render `TableForm[matrix]` (or a 1D vector) as the aligned text grid that
-/// Wolfram produces under `ToString`. Columns are left-aligned and padded to the
-/// widest cell in the column, joined by three spaces; rows are separated by a
-/// blank line (`\n\n`); trailing whitespace is trimmed from every line.
+/// Wolfram produces under `ToString`. Columns are left-aligned and padded to
+/// the widest cell in the column.
 /// Returns `None` for arguments that are not lists.
 fn table_form_to_string(arg: &Expr) -> Option<String> {
-  let Expr::List(items) = arg else {
+  text_table(arg, (1, 3), false)
+}
+
+/// Lay a matrix (or a vector, one element per row) out as text with
+/// `row_gap` blank lines between its rows and `col_gap` spaces between its
+/// left-aligned columns. Each column is as wide as its widest cell, or all
+/// are as wide as the widest cell anywhere when `uniform`. Trailing
+/// whitespace is trimmed from every line.
+fn text_table(
+  data: &Expr,
+  (row_gap, col_gap): (usize, usize),
+  uniform: bool,
+) -> Option<String> {
+  let Expr::List(items) = data else {
     return None;
   };
+  let row_sep = "\n".repeat(row_gap + 1);
   // A matrix is a non-empty list whose every element is itself a list.
   let is_matrix =
     !items.is_empty() && items.iter().all(|it| matches!(it, Expr::List(_)));
-  if is_matrix {
-    let rows: Vec<Vec<String>> = items
-      .iter()
-      .map(|row| match row {
-        Expr::List(cells) => cells.iter().map(expr_to_output).collect(),
-        _ => vec![],
-      })
-      .collect();
-    let ncols = rows.iter().map(std::vec::Vec::len).max().unwrap_or(0);
-    let mut col_w = vec![0usize; ncols];
-    for row in &rows {
-      for (j, cell) in row.iter().enumerate() {
-        col_w[j] = col_w[j].max(cell.chars().count());
-      }
-    }
-    let lines: Vec<String> = rows
-      .iter()
-      .map(|row| {
-        let padded: Vec<String> = row
-          .iter()
-          .enumerate()
-          .map(|(j, cell)| {
-            let pad = col_w[j].saturating_sub(cell.chars().count());
-            format!("{}{}", cell, " ".repeat(pad))
-          })
-          .collect();
-        padded.join("   ").trim_end().to_string()
-      })
-      .collect();
-    Some(lines.join("\n\n"))
-  } else {
-    // A flat vector renders one element per row.
+  if !is_matrix {
     let lines: Vec<String> = items.iter().map(expr_to_output).collect();
-    Some(lines.join("\n\n"))
+    return Some(lines.join(&row_sep));
   }
+  let rows: Vec<Vec<String>> = items
+    .iter()
+    .map(|row| match row {
+      Expr::List(cells) => cells.iter().map(expr_to_output).collect(),
+      _ => vec![],
+    })
+    .collect();
+  let ncols = rows.iter().map(Vec::len).max().unwrap_or(0);
+  let mut widths = vec![0usize; ncols];
+  for row in &rows {
+    for (width, cell) in widths.iter_mut().zip(row) {
+      *width = (*width).max(cell.chars().count());
+    }
+  }
+  if uniform {
+    let widest = widths.iter().copied().max().unwrap_or(0);
+    widths.fill(widest);
+  }
+  let col_sep = " ".repeat(col_gap);
+  let lines: Vec<String> = rows
+    .iter()
+    .map(|row| {
+      let padded: Vec<String> = row
+        .iter()
+        .zip(&widths)
+        .map(|(cell, width)| {
+          let pad = width.saturating_sub(cell.chars().count());
+          format!("{}{}", cell, " ".repeat(pad))
+        })
+        .collect();
+      padded.join(&col_sep).trim_end().to_string()
+    })
+    .collect();
+  Some(lines.join(&row_sep))
 }
 
-/// The `{row gap, column gap}` that `TableSpacing` gives a matrix laid out
+/// The `{row gap, column gap}` that `TableSpacing` gives a table laid out
 /// as text: the number of blank lines between rows and of spaces between
-/// columns. A single number spaces both levels alike, and `Automatic` (or a
-/// missing entry) keeps the default `{1, 3}`. `None` when `opts` holds
-/// anything other than option rules, or a `TableSpacing` that is no such
-/// spacing, so the caller can leave the expression as written.
+/// columns. `Automatic` is `{1, 3}`; a level that a number or a shorter list
+/// leaves out gets no blank line or a single space, so `3` is `{3, 1}`. The
+/// columns are never set closer than one space by a single number. `None`
+/// when `opts` holds anything other than option rules, or a `TableSpacing`
+/// that is no such spacing (an `Automatic` inside a list included), so the
+/// caller can leave the expression as written.
 fn text_table_spacing(opts: &[Expr]) -> Option<(usize, usize)> {
-  let gap = |e: &Expr, default: usize| match e {
+  let gap = |e: &Expr| match e {
     Expr::Integer(n) => usize::try_from(*n).ok(),
-    Expr::Identifier(s) if s == "Automatic" => Some(default),
+    Expr::Real(x) if (0.0..1e6).contains(x) => Some(x.round() as usize),
     _ => None,
   };
   let mut spacing = (1, 3);
@@ -5807,15 +5834,12 @@ fn text_table_spacing(opts: &[Expr]) -> Option<(usize, usize)> {
     }
     spacing = match replacement.as_ref() {
       Expr::List(items) => match items.as_slice() {
-        [r] => (gap(r, 1)?, 3),
-        [r, c, ..] => (gap(r, 1)?, gap(c, 3)?),
-        [] => (1, 3),
+        [] => (0, 1),
+        [r] => (gap(r)?, 1),
+        [r, c, ..] => (gap(r)?, gap(c)?),
       },
       Expr::Identifier(s) if s == "Automatic" => (1, 3),
-      other => {
-        let n = gap(other, 0)?;
-        (n, n)
-      }
+      other => (gap(other)?, 1),
     };
   }
   Some(spacing)
@@ -5824,53 +5848,10 @@ fn text_table_spacing(opts: &[Expr]) -> Option<(usize, usize)> {
 /// Render `MatrixForm[matrix, opts…]` (given its arguments) to a text grid.
 /// Unlike `TableForm` (which sizes each column independently), every cell is
 /// padded to a single uniform width — the widest cell anywhere in the
-/// matrix — left-aligned. Columns are separated by three spaces and rows by
-/// a blank line unless a `TableSpacing` option says otherwise. A flat vector
-/// renders as a single column, one element per row.
+/// matrix. A flat vector renders as a single column, one element per row.
 pub(crate) fn matrix_form_to_string(args: &[Expr]) -> Option<String> {
   let (data, opts) = args.split_first()?;
-  let (row_gap, col_gap) = text_table_spacing(opts)?;
-  let Expr::List(items) = data else {
-    return None;
-  };
-  let row_sep = "\n".repeat(row_gap + 1);
-  let col_sep = " ".repeat(col_gap);
-  let is_matrix =
-    !items.is_empty() && items.iter().all(|it| matches!(it, Expr::List(_)));
-  if is_matrix {
-    let rows: Vec<Vec<String>> = items
-      .iter()
-      .map(|row| match row {
-        Expr::List(cells) => cells.iter().map(expr_to_output).collect(),
-        _ => vec![],
-      })
-      .collect();
-    // Single uniform column width: the widest cell anywhere in the matrix.
-    let width = rows
-      .iter()
-      .flat_map(|r| r.iter())
-      .map(|c| c.chars().count())
-      .max()
-      .unwrap_or(0);
-    let lines: Vec<String> = rows
-      .iter()
-      .map(|row| {
-        let padded: Vec<String> = row
-          .iter()
-          .map(|cell| {
-            let pad = width.saturating_sub(cell.chars().count());
-            format!("{}{}", cell, " ".repeat(pad))
-          })
-          .collect();
-        padded.join(&col_sep).trim_end().to_string()
-      })
-      .collect();
-    Some(lines.join(&row_sep))
-  } else {
-    // A flat vector renders one element per row (single column).
-    let lines: Vec<String> = items.iter().map(expr_to_output).collect();
-    Some(lines.join(&row_sep))
-  }
+  text_table(data, text_table_spacing(opts)?, true)
 }
 
 /// Recursively remove `HoldForm[x]` wrappers, replacing each with its content.
@@ -6073,8 +6054,13 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && name == "TableForm"
     && !is_input_form
     && !typesets
-    && inner_args.len() == 1
-    && let Some(rendered) = table_form_to_string(&inner_args[0])
+    && let Some((data, opts)) = inner_args.split_first()
+    && opts.iter().all(|opt| {
+      matches!(opt, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "TableSpacing"))
+    })
+    && let Some(spacing) = text_table_spacing(opts)
+    && let Some(rendered) = text_table(data, spacing, false)
   {
     return Ok(Expr::String(rendered));
   }
@@ -13014,6 +13000,10 @@ pub fn alphabet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect(),
     Some("Greek") => chars_to_list("αβγδεζηθικλμνξοπρστυφχψω"),
     Some(_) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Alphabet::noalpha: The alphabet {} is not known or not available.",
+        &[&args[0]],
+      ));
       return Ok(unevaluated("Alphabet", args));
     }
   };
@@ -13034,6 +13024,9 @@ pub fn from_letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let unevaluated = || Ok(unevaluated("FromLetterNumber", args));
     let alphabet = alphabet_ast(std::slice::from_ref(&args[1]))?;
     let Expr::List(letters) = &alphabet else {
+      if matches!(&args[1], Expr::String(_)) {
+        return Ok(unknown_alphabet("FromLetterNumber", &args[1]));
+      }
       return unevaluated();
     };
     let len = letters.len() as i128;
@@ -13113,6 +13106,15 @@ pub fn from_letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// The value of `head` for a letter of an alphabet nobody knows.
+fn unknown_alphabet(head: &str, alphabet: &Expr) -> Expr {
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!("{head}::nalph: The alphabet {{}} is not known or not available."),
+    &[alphabet],
+  ));
+  call1("Missing", str_expr("NotAvailable"))
+}
+
 /// Position of a character in the requested alphabet (1-indexed, 0 if not
 /// present). Supports English (default), Greek, Cyrillic, Russian.
 fn alphabet_position(ch: char, alphabet: &str) -> i128 {
@@ -13165,7 +13167,18 @@ fn alphabet_position(ch: char, alphabet: &str) -> i128 {
         _ => 0,
       }
     }
-    _ => 0,
+    other => {
+      let letter = Expr::String(ch.to_lowercase().collect());
+      match alphabet_ast(&[str_expr(other)]) {
+        Ok(Expr::List(ref letters)) => letters
+          .iter()
+          .position(|l| {
+            crate::evaluator::pattern_matching::expr_equal(l, &letter)
+          })
+          .map_or(0, |i| i as i128 + 1),
+        _ => 0,
+      }
+    }
   }
 }
 
@@ -13204,6 +13217,11 @@ pub fn letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   match &args[0] {
     Expr::String(s) => {
+      if args.len() == 2
+        && !matches!(alphabet_ast(&[str_expr(&alphabet)])?, Expr::List(_))
+      {
+        return Ok(unknown_alphabet("LetterNumber", &args[1]));
+      }
       let chars: Vec<char> = s.chars().collect();
       if chars.len() == 1 {
         Ok(Expr::Integer(alphabet_position(chars[0], &alphabet)))
@@ -13806,6 +13824,80 @@ pub fn string_delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 // ─── Capitalize ────────────────────────────────────────────────────
 
 /// Capitalize[string] - capitalizes the first letter of the string
+/// The articles, conjunctions and prepositions that a title leaves in lower
+/// case between its first and last word.
+const TITLE_MINOR_WORDS: &[&str] = &[
+  "a",
+  "about",
+  "above",
+  "across",
+  "after",
+  "against",
+  "along",
+  "although",
+  "among",
+  "an",
+  "and",
+  "around",
+  "as",
+  "at",
+  "because",
+  "before",
+  "behind",
+  "below",
+  "beneath",
+  "beside",
+  "between",
+  "beyond",
+  "but",
+  "by",
+  "down",
+  "during",
+  "except",
+  "for",
+  "from",
+  "if",
+  "in",
+  "inside",
+  "into",
+  "like",
+  "near",
+  "nor",
+  "of",
+  "off",
+  "on",
+  "onto",
+  "or",
+  "out",
+  "outside",
+  "over",
+  "past",
+  "per",
+  "since",
+  "so",
+  "than",
+  "that",
+  "the",
+  "though",
+  "through",
+  "throughout",
+  "till",
+  "to",
+  "toward",
+  "under",
+  "until",
+  "up",
+  "upon",
+  "via",
+  "vs",
+  "when",
+  "while",
+  "with",
+  "within",
+  "without",
+  "yet",
+];
+
 pub fn capitalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -13841,26 +13933,42 @@ pub fn capitalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::String(k) => k.clone(),
       _ => expr_to_string(&args[1]),
     };
-    if !matches!(kind.as_str(), "AllWords" | "FirstWord" | "LongWords") {
-      // "TitleCase" depends on part-of-speech data we do not model; any
-      // other value is invalid (Capitalize::nform). Leave unevaluated.
-      if kind != "TitleCase" {
-        crate::emit_message(&crate::syntax::format_message_with_expr(
-          "Capitalize::nform: Argument ",
-          &args[1],
-          " is not \"AllWords\", \"FirstWord\", \"LongWords\" or \"TitleCase\".",
-        ));
-      }
+    if !matches!(
+      kind.as_str(),
+      "AllWords" | "FirstWord" | "LongWords" | "TitleCase"
+    ) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Capitalize::nform: Argument ",
+        &args[1],
+        " is not \"AllWords\", \"FirstWord\", \"LongWords\" or \"TitleCase\".",
+      ));
       return Ok(unevaluated("Capitalize", args));
     }
     // Rebuild the string, capitalizing the selected words while preserving
     // the original whitespace runs.
     let mut result = String::new();
     let mut word_idx = 0usize;
+    let last_word = split_keep_whitespace(&s)
+      .iter()
+      .filter(|(is_ws, _)| !is_ws)
+      .count()
+      .saturating_sub(1);
     for (is_ws, seg) in split_keep_whitespace(&s) {
       if is_ws {
         result.push_str(&seg);
       } else {
+        if kind == "TitleCase" {
+          let minor = word_idx != 0
+            && word_idx != last_word
+            && TITLE_MINOR_WORDS.contains(&seg.as_str());
+          result.push_str(&if minor {
+            seg.clone()
+          } else {
+            seg.split('-').map(cap_word).collect::<Vec<_>>().join("-")
+          });
+          word_idx += 1;
+          continue;
+        }
         let cap = match kind.as_str() {
           "AllWords" => true,
           "FirstWord" => word_idx == 0,
@@ -14768,7 +14876,13 @@ pub fn string_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::List(items) = &args[0] {
     let mut per_string = Vec::with_capacity(items.len());
     for item in items {
-      per_string.push(string_part_ast(&[item.clone(), args[1].clone()])?);
+      let part = string_part_ast(&[item.clone(), args[1].clone()])?;
+      if matches!(&args[1], Expr::String(_))
+        && matches!(&part, Expr::FunctionCall { name, .. } if name == "StringPart")
+      {
+        return Ok(unevaluated("StringPart", args));
+      }
+      per_string.push(part);
     }
     return Ok(Expr::List(per_string.into()));
   }
@@ -14866,8 +14980,29 @@ pub fn string_take_drop_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(Expr::List(per_string.into()));
   }
-  let taken = string_take_ast(args)?;
-  let dropped = string_drop_ast(args)?;
+  let (taken, dropped) = crate::quietly(|| {
+    Ok::<_, InterpreterError>((string_take_ast(args)?, string_drop_ast(args)?))
+  })?;
+  let left = |e: &Expr, head: &str| matches!(e, Expr::FunctionCall { name, .. } if name == head);
+  if left(&taken, "StringTake") || left(&dropped, "StringDrop") {
+    let number = crate::functions::list_helpers_ast::expr_to_i128;
+    let span = match &args[1] {
+      Expr::List(items) => match items.as_slice() {
+        [m] => number(m).map(|m| (m, m)),
+        [m, n, ..] => number(m).zip(number(n)),
+        [] => None,
+      },
+      one => number(one).map(|n| if n < 0 { (n, -1) } else { (1, n) }),
+    };
+    match (&args[0], span) {
+      (Expr::String(s), Some((m, n))) => crate::emit_message(&format!(
+        "StringTakeDrop::take: Cannot take positions {m} through {n} in {s}."
+      )),
+      (Expr::String(_), None) => emit_seqs("StringTakeDrop", args),
+      _ => emit_strse("StringTakeDrop", args),
+    }
+    return Ok(unevaluated("StringTakeDrop", args));
+  }
   Ok(Expr::List(vec![taken, dropped].into()))
 }
 
@@ -16315,7 +16450,7 @@ fn uncompress_corrupt(s: &str, args: &[Expr]) -> Expr {
 /// CompressedData[str] — inert form holding a compressed expression; evaluates
 /// to the original expression (like `Uncompress`).
 pub fn compressed_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 1 {
+  if args.is_empty() || args.len() > 2 {
     return Ok(unevaluated("CompressedData", args));
   }
   let evaluated = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
@@ -16334,12 +16469,15 @@ pub fn compressed_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       other => other,
     },
     other => {
-      crate::emit_message(&crate::syntax::format_message_pieces(&[
-crate::syntax::MessagePiece::Text("CompressedData::string: String expected at position 1 in CompressedData[".to_string()),
-crate::syntax::MessagePiece::Expr(other),
-crate::syntax::MessagePiece::Text("].".to_string()),
-]));
-      Ok(call1("CompressedData", evaluated))
+      let mut held = args.to_vec();
+      held[0] = other.clone();
+      let held = unevaluated("CompressedData", &held);
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CompressedData::string: String expected at position 1 in ",
+        &held,
+        ".",
+      ));
+      Ok(held)
     }
   }
 }
@@ -18221,7 +18359,12 @@ pub fn string_partition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // call unevaluated — matching wolframscript, rather than raising an error.
   // `UpTo[n]` takes blocks of n characters, or the fewer that remain at
   // the end (`StringPartition["abcdefg", UpTo[3]]` is `{abc, def, g}`).
+  let bad_offset = args
+    .get(2)
+    .is_some_and(|d| !matches!(d, Expr::Integer(d) if *d > 0));
   let (n, up_to) = match &args[1] {
+    // (An offset out of place is reported first.)
+    _ if bad_offset => (1, false),
     Expr::Integer(n) if *n > 0 && *n <= i64::MAX as i128 => {
       (*n as usize, false)
     }
@@ -18736,6 +18879,9 @@ pub fn url_query_decode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("URLQueryDecode", args));
   };
   let evaluated = crate::evaluator::evaluate_expr_to_expr(arg)?;
+  if matches!(&evaluated, Expr::Identifier(s) if s == "None") {
+    return Ok(Expr::List(vec![].into()));
+  }
   let Expr::String(s) = &evaluated else {
     return Ok(unevaluated("URLQueryDecode", args));
   };
@@ -19159,62 +19305,241 @@ pub fn byte_array_bytes(expr: &Expr) -> Option<Vec<u8>> {
   None
 }
 
-/// BaseEncode[bytearray] — Base64-encode a ByteArray to a string.
-pub fn base_encode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let unevaluated = || Ok(unevaluated("BaseEncode", args));
-  if args.len() != 1 {
-    return unevaluated();
+/// The encodings of `BaseEncode` and `BaseDecode`.
+#[derive(Clone, Copy)]
+enum BaseEncoding {
+  Base16,
+  Base64,
+  Base85,
+}
+
+/// The encoding named at position 2 (`"Base64"` by default). `None` when
+/// there is no such encoding, which is reported.
+fn base_encoding(function: &str, args: &[Expr]) -> Option<BaseEncoding> {
+  let name = match args.get(1) {
+    None => return Some(BaseEncoding::Base64),
+    Some(Expr::String(name)) => name,
+    Some(other) => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{function}::strx: String expected instead of "),
+        other,
+        ".",
+      ));
+      return None;
+    }
+  };
+  match name.as_str() {
+    "Base16" => Some(BaseEncoding::Base16),
+    "Base64" => Some(BaseEncoding::Base64),
+    "Base85ASCII" => Some(BaseEncoding::Base85),
+    _ => {
+      crate::emit_message(&format!(
+        "{function}::invbase: Expecting \"Base16\", \"Base64\" or \
+         \"Base85ASCII\" instead of {name}."
+      ));
+      None
+    }
   }
-  if let Some(bytes) = byte_array_bytes(&args[0]) {
-    use base64::Engine;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    Ok(Expr::String(b64))
-  } else {
+}
+
+/// ASCII85: four bytes are five digits in base 85, counted from `!`, and four
+/// zero bytes are `z`. A shorter group at the end drops as many digits as it
+/// lacks bytes.
+fn base85_encode(bytes: &[u8]) -> String {
+  let mut encoded = String::new();
+  for group in bytes.chunks(4) {
+    let mut padded = [0; 4];
+    padded[..group.len()].copy_from_slice(group);
+    let mut value = u32::from_be_bytes(padded);
+    if value == 0 && group.len() == 4 {
+      encoded.push('z');
+      continue;
+    }
+    let mut digits = [0; 5];
+    for digit in digits.iter_mut().rev() {
+      *digit = b'!' + (value % 85) as u8;
+      value /= 85;
+    }
+    encoded.extend(
+      digits[..=group.len()]
+        .iter()
+        .map(|digit| char::from(*digit)),
+    );
+  }
+  encoded
+}
+
+fn base85_decode(text: &str) -> Option<Vec<u8>> {
+  let mut bytes = Vec::new();
+  let mut group = Vec::new();
+  let decode = |group: &[u8], bytes: &mut Vec<u8>| {
+    let digit = |i: usize| u32::from(group.get(i).copied().unwrap_or(84));
+    let value =
+      (0..5).try_fold(0u32, |v, i| v.checked_mul(85)?.checked_add(digit(i)))?;
+    bytes.extend(&value.to_be_bytes()[..group.len() - 1]);
+    Some(())
+  };
+  for c in text.bytes().filter(|c| !c.is_ascii_whitespace()) {
+    match c {
+      b'z' if group.is_empty() => bytes.extend([0; 4]),
+      b'!'..=b'u' => {
+        group.push(c - b'!');
+        if group.len() == 5 {
+          decode(&group, &mut bytes)?;
+          group.clear();
+        }
+      }
+      _ => return None,
+    }
+  }
+  match group.len() {
+    0 => {}
+    // A single digit holds no byte.
+    1 => return None,
+    _ => decode(&group, &mut bytes)?,
+  }
+  Some(bytes)
+}
+
+fn base16_decode(text: &str) -> Option<Vec<u8>> {
+  let digits = text
+    .chars()
+    .map(|c| c.to_digit(16))
+    .collect::<Option<Vec<u32>>>()?;
+  digits
+    .len()
+    .is_multiple_of(2)
+    .then(|| digits.chunks(2).map(|d| (d[0] * 16 + d[1]) as u8).collect())
+}
+
+/// BaseEncode[ByteArray[...], encoding] — a ByteArray as text, in Base64
+/// unless another encoding is named.
+pub fn base_encode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  use base64::Engine;
+  let unevaluated = || Ok(unevaluated("BaseEncode", args));
+  let Some(bytes) = byte_array_bytes(&args[0]) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "BaseEncode::barray: ",
       &args[0],
       " is not a ByteArray object.",
     ));
+    return unevaluated();
+  };
+  let Some(encoding) = base_encoding("BaseEncode", args) else {
+    return unevaluated();
+  };
+  Ok(Expr::String(match encoding {
+    BaseEncoding::Base16 => {
+      const DIGITS: [char; 16] = [
+        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D',
+        'E', 'F',
+      ];
+      let digit = |d: u8| DIGITS[usize::from(d)];
+      bytes
+        .iter()
+        .flat_map(|b| [digit(b >> 4), digit(b & 15)])
+        .collect()
+    }
+    BaseEncoding::Base64 => {
+      base64::engine::general_purpose::STANDARD.encode(&bytes)
+    }
+    BaseEncoding::Base85 => base85_encode(&bytes),
+  }))
+}
+
+/// BaseDecode["string", encoding] — decode a string to a ByteArray.
+pub fn base_decode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  use base64::Engine;
+  let unevaluated = || Ok(unevaluated("BaseDecode", args));
+  let Expr::String(text) = &args[0] else {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BaseDecode::strx: String expected instead of ",
+      &args[0],
+      ".",
+    ));
+    return unevaluated();
+  };
+  let Some(encoding) = base_encoding("BaseDecode", args) else {
+    return unevaluated();
+  };
+  let engine = base64::engine::general_purpose::STANDARD;
+  let (bytes, name) = match encoding {
+    BaseEncoding::Base16 => (base16_decode(text), "Base16"),
+    BaseEncoding::Base64 => (engine.decode(text).ok(), "Base64"),
+    BaseEncoding::Base85 => (base85_decode(text), "Base85ASCII"),
+  };
+  if let Some(bytes) = bytes {
+    // Base64 is Woxi's representation of a ByteArray.
+    Ok(call1("ByteArray", Expr::String(engine.encode(bytes))))
+  } else {
+    crate::emit_message(&format!(
+      "BaseDecode::decfail: Failed to decode {text} as {name}."
+    ));
     unevaluated()
   }
 }
 
-/// BaseDecode["string"] — Base64-decode a string to a ByteArray.
-pub fn base_decode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let unevaluated = || Ok(unevaluated("BaseDecode", args));
-  // The data and the encoding are strings.
-  if let Some(bad) = args.iter().find(|a| !matches!(a, Expr::String(_))) {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "BaseDecode::strx: String expected instead of ",
-      bad,
-      ".",
-    ));
-    return unevaluated();
+/// How much of `source` is correct syntax, in characters: all of it, or two
+/// more than there are when something has to follow (`SyntaxLength["1+"]` is
+/// 4), or the characters before the error.
+pub fn syntax_length(source: &str) -> usize {
+  let length = |s: &str| s.chars().count();
+  if source.trim().is_empty() || crate::parse(source).is_ok() {
+    return length(source);
   }
-  if args.len() != 1 {
-    return unevaluated();
-  }
-  match &args[0] {
-    Expr::String(s) => {
-      use base64::Engine;
-      let engine = base64::engine::general_purpose::STANDARD;
-      match engine.decode(s) {
-        // Store the (canonicalized) base64 — Woxi's ByteArray representation.
-        Ok(bytes) => {
-          Ok(call1("ByteArray", Expr::String(engine.encode(&bytes))))
-        }
-        Err(_) => unevaluated(),
+  // Scan for what is still open at the end.
+  let mut closers = String::new();
+  let mut chars = source.chars().peekable();
+  let mut comments = 0;
+  let mut in_string = false;
+  while let Some(c) = chars.next() {
+    let next = chars.peek().copied();
+    if in_string {
+      if c == '\\' {
+        chars.next();
       }
+      in_string = c != '"';
+      continue;
     }
-    other => {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "BaseDecode::strx: String expected instead of ",
-        other,
-        ".",
-      ));
-      unevaluated()
+    match c {
+      '(' if next == Some('*') => {
+        chars.next();
+        comments += 1;
+      }
+      '*' if comments > 0 && next == Some(')') => {
+        chars.next();
+        comments -= 1;
+      }
+      _ if comments > 0 => {}
+      '"' => in_string = true,
+      '(' => closers.insert(0, ')'),
+      '[' => closers.insert(0, ']'),
+      '{' => closers.insert(0, '}'),
+      ')' | ']' | '}' if closers.starts_with(c) => {
+        closers.remove(0);
+      }
+      _ => {}
     }
   }
+  if in_string || comments > 0 {
+    return length(source);
+  }
+  let continues = ["", " x"].iter().any(|operand| {
+    crate::parse(&format!("{source}{operand}{closers}")).is_ok()
+  });
+  if continues {
+    return length(source) + 2;
+  }
+  // The longest beginning that is correct or can be continued.
+  let mut end = source.len();
+  while let Some((i, _)) = source[..end].char_indices().next_back() {
+    end = i;
+    let beginning = &source[..end];
+    if syntax_length(beginning) >= length(beginning) {
+      return length(beginning);
+    }
+  }
+  0
 }
 
 /// TextSentences["string"] — split a string into sentences.
@@ -21095,10 +21420,18 @@ enum Pos {
 
 pub fn string_extract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("StringExtract", args);
-  // A list of strings maps the extraction over its elements
+  // A list of strings maps the extraction over its elements, once a trial
+  // on the empty string has shown the specification to be valid.
   if let Expr::List(items) = &args[0]
     && items.iter().all(|item| matches!(item, Expr::String(_)))
   {
+    let mut trial = args.to_vec();
+    trial[0] = str_expr("");
+    if matches!(string_extract_ast(&trial)?, Expr::FunctionCall { ref name, .. }
+      if name == "StringExtract")
+    {
+      return Ok(unevaluated());
+    }
     let mut out = Vec::with_capacity(items.len());
     for item in items {
       let mut sub_args = args.to_vec();
@@ -21284,6 +21617,10 @@ pub fn string_extract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             // Resolve each endpoint (negatives count from the end) and
             // clamp both into [1, len]; an empty/reversed range yields {}.
             let len = fields.len() as i64;
+            // Nothing is left right behind the last field.
+            if end.is_none() && *start == len + 1 {
+              return Expr::List(vec![].into());
+            }
             let resolve = |n: i64| -> i64 {
               let r = if n > 0 {
                 n

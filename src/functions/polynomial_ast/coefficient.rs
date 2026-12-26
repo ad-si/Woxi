@@ -59,6 +59,11 @@ pub fn coefficient_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   crate::evaluator::evaluate_expr_to_expr(&result)
 }
 
+/// Whether `Coefficient[f, form, e]` can take `e` for an exponent.
+fn is_exponent(e: &Expr) -> bool {
+  crate::functions::predicate_ast::is_numeric_q(e)
+}
+
 fn coefficient_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 || args.len() > 3 {
     return Err(InterpreterError::EvaluationError(
@@ -77,6 +82,9 @@ fn coefficient_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       | Expr::BigInteger(_)
       | Expr::BigFloat(_, _)
   ) || matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Rational");
+  if is_number_literal && args.len() == 3 && !is_exponent(&args[2]) {
+    return Ok(Expr::Integer(0));
+  }
   if is_number_literal {
     crate::emit_message(&format!(
       "Coefficient::ivar: {} is not a valid variable.",
@@ -615,17 +623,17 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A bare number in the variable slot (CoefficientList[x^2, 5]) is not a
   // valid variable: wolframscript emits CoefficientList::ivar and returns the
   // call unevaluated. Symbolic variables and forms stay valid.
-  let is_number_literal = matches!(
-    &args[1],
-    Expr::Integer(_)
-      | Expr::Real(_)
-      | Expr::BigInteger(_)
-      | Expr::BigFloat(_, _)
-  ) || matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Rational");
-  if is_number_literal {
+  let candidates = match &args[1] {
+    Expr::List(vars) => &vars[..],
+    var => std::slice::from_ref(var),
+  };
+  if let Some(bad) = candidates.iter().find(|v| {
+    crate::evaluator::pattern_matching::is_number(v)
+      || crate::functions::predicate_ast::is_complex_number(v)
+  }) {
     crate::emit_message(&format!(
       "CoefficientList::ivar: {} is not a valid variable.",
-      crate::syntax::expr_to_message_form(&args[1])
+      crate::syntax::expr_to_message_form(bad)
     ));
     return Ok(unevaluated("CoefficientList", args));
   }
@@ -681,6 +689,10 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Multivariate form: CoefficientList[poly, {x1, x2, …}]
   if let Expr::List(var_items) = &args[1] {
+    // The zero polynomial has no coefficients.
+    if matches!(normalized, Expr::Integer(0)) && !var_items.is_empty() {
+      return Ok(Expr::List(Vec::new().into()));
+    }
     let mut var_names: Vec<&str> = Vec::with_capacity(var_items.len());
     for item in var_items {
       match item {
@@ -1397,7 +1409,37 @@ pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   term_info.sort_by(|a, b| order.compare(&a.0, &b.0));
 
-  Ok(Expr::List(term_info.into_iter().map(|(_, t)| t).collect()))
+  // Terms with the same powers are one monomial, their coefficients added.
+  let mut monomials = Vec::new();
+  let mut rest = term_info.as_slice();
+  while let Some((exponents, first)) = rest.first() {
+    let same = rest.iter().take_while(|(e, _)| e == exponents).count();
+    let (group, others) = rest.split_at(same);
+    rest = others;
+    if same == 1 {
+      monomials.push(first.clone());
+      continue;
+    }
+    let powers = |sign: i128| {
+      vars
+        .iter()
+        .zip(exponents)
+        .map(|(v, e)| pow2(id_expr(v), Expr::Integer(sign * e)))
+        .collect::<Vec<_>>()
+    };
+    let coefficients = group.iter().map(|(_, term)| {
+      let mut quotient = powers(-1);
+      quotient.push(term.clone());
+      times(quotient)
+    });
+    let coefficient = crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&plus(coefficients.collect()))
+    })?;
+    let mut factors = powers(1);
+    factors.push(coefficient);
+    monomials.push(crate::evaluator::evaluate_expr_to_expr(&times(factors))?);
+  }
+  Ok(Expr::List(monomials.into()))
 }
 
 /// Get the power of a single variable in a term
@@ -1480,6 +1522,10 @@ pub fn coefficient_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // One-argument form: CoefficientRules[poly] auto-detects the variables via
   // Variables[poly] (whose ordering already matches Wolfram) and delegates to
   // the two-argument form.
+  // Each of a list of polynomials; none has no rules.
+  if matches!(&args[0], Expr::List(items) if items.is_empty()) {
+    return Ok(args[0].clone());
+  }
   // A string second argument names a monomial order, not a variable.
   if args.len() == 2 && matches!(&args[1], Expr::String(_)) {
     let vars = crate::evaluator::evaluate_expr_to_expr(&call1(
@@ -1690,8 +1736,20 @@ pub fn from_coefficient_rules_ast(
     let Expr::List(exp_items) = exps else {
       return Ok(unevaluated("FromCoefficientRules", args));
     };
+    if !exp_items.iter().all(|e| matches!(e, Expr::Integer(_))) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FromCoefficientRules::cstruct: The coefficient list ",
+        &args[0],
+        " does not have the correct structure.",
+      ));
+      return Ok(unevaluated("FromCoefficientRules", args));
+    }
     // The exponent vector length must match the variable count.
     if exp_items.len() != vars.len() {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "FromCoefficientRules::plen: Lists {} and {} must have the same length.",
+        &[exps, &Expr::List(vars.clone().into())],
+      ));
       return Ok(unevaluated("FromCoefficientRules", args));
     }
 

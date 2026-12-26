@@ -9,6 +9,122 @@
 - `Element` and `NotElement` are typeset infix with double-struck number
     domains (`x ∈ ℝ`) in StandardForm, and the boxes read back as input.
 - `PDF` evaluates a `FisherHypergeometricDistribution` with explicit counts.
+- Woxi Studio shows the choices of a `PopupMenu` over images as thumbnails
+    and selects the one that was picked; every entry used to read `-Image-`
+    and pick the first image.
+- A two-parameter `ParametricPlot` evaluates its `ColorFunction` once per
+    vertex instead of up to four times, which makes slow ones up to about
+    2.5 times faster.
+- `Graphics3D` shows only the last drawn of several translucent faces lying
+    exactly on one another (a wall shared by two translucent cells), as
+    Wolfram does, instead of blending all of their colors.
+- `Clock[…]` runs in the widgets of Woxi Studio, redrawing the picture as
+    it goes, where it used to stand at its starting value.
+- `AngularGauge` takes `GaugeFaceStyle`, `GaugeFrameStyle` and a ring of
+    sectors (`GaugeMarkers -> Placed[ChartElementData["Sector"],
+    "DivisionInterval"]`), and `ThermometerGauge` takes `GaugeLabels`.
+- `StandardForm[a/b]` stacks its fraction in a `Row` or `Column`, and a
+    `Text[…]` in a fraction shows its words.
+- The outline of a `Polygon` in `Graphics3D` stops where a solid in front
+    starts to hide it. The far edge of a floor passing behind a cylinder
+    used to be drawn up to 23 pixels across it.
+- The Jacobi elliptic functions (`JacobiSN`, `JacobiCN`, `JacobiDN` and their
+    quotients) evaluate at complex machine arguments and parameters, where
+    they used to stay unevaluated and could stall plots of their real part.
+    Their circular and hyperbolic limits are evaluated too:
+    `JacobiSN[Pi/6, 0]` is `1/2`, not `Sin[Pi/6]`.
+- Plots draw a function whose values are real only up to rounding: outside
+    the real domain of `Log`, `Plot[Exp[Log[x]], {x, -2, 2}]` samples
+    `-1.5 + 1.8*^-16 I`, which used to be left out, so half of the line was
+    missing.
+- A graphics `Text` offset is measured by the sizes nested `Style`s give the
+    label's parts, and a label with a subscript by the height of its glyphs.
+    A digit script beside a base with its own size
+    (`Subscript[Style["w", 20], 1]`) is drawn at the script size of the text
+    around it instead of as a much smaller Unicode glyph.
+- In dark mode, `Graphics` primitives and labels without a color directive
+    are drawn in the theme's light foreground instead of black, which was
+    almost unreadable on a dark page. A picture with its own `Background`
+    gets the ink that contrasts with it. Woxi Studio redraws `Manipulate`
+    widgets when the theme changes, and keeps PDF exports dark on white.
+- Inline box notation ignores the bare spaces typed around an infix operator
+    (`"\!\(a + b\)"`, the `\(n = 1\)` limit of a typeset sum), which used to
+    be drawn on top of the operator's own spacing. A script written as a
+    group (`x\^\(k + 1\)`) sets its one-letter symbols in italics.
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
+- `Plot3D` continues a surface over points where the function has no value
+    but a finite limit (`Plot3D[x + y^2 + 0./x, …]` along `x == 0`) instead
+    of slitting it open there, and always cuts a pole off at the automatic
+    vertical range, also when the plot is combined with others by `Show`.
+- `Plot` draws a curve up to the point where it stops being real, so the two
+    halves of a circle (`Plot[{Sqrt[1 - x^2], -Sqrt[1 - x^2]}, {x, -2, 2}]`)
+    meet instead of leaving a gap.
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
+- `Plot3D`, `ListPlot3D` and `RevolutionPlot3D` honor a height range with
+    one end left open (`PlotRange -> {0, Automatic}`), `Contours -> n`
+    spaces its levels over the outlier-clipped automatic range, contour lines
+    under `ContourShading -> False` are translucent, `GraphicsGrid` sizes a
+    `Tooltip[picture, tip]` cell like its picture, and a 3D cell of a
+    graphics layout inside a `Manipulate` is fitted to its box.
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
+- A `Manipulate` control without a caption shows a one-letter Latin variable
+    name (`k`) upright, as the front end does. Only lone lowercase Greek
+    letters (`θ`) are slanted.
+- The curves of `ParametricPlot3D` honor `Mesh`, `MeshFunctions`,
+    `MeshStyle` and `MeshShading`: mesh points mark the curve at values of
+    its parameter (or of the given `f[x, y, z, t]`), and the stretches
+    between them cycle through the shading styles. All four were ignored.
+- A `"Directional"` light placed at a scene point shines toward the middle of
+    the `Graphics3D` box, a surface extracted from a 3D plot keeps its
+    `MeshStyle` lists and the default lights of its `PlotStyle` color, and
+    `GridLinesStyle -> {xstyle, ystyle}` also splits bare directives
+    (`{Thin, LightGray}`).
+- A `Manipulate` choice labeled with arithmetic around a `TraditionalForm`
+    formula (`TraditionalForm[Log[x]]^2`) is typeset with italic letters like
+    a bare `TraditionalForm` choice, instead of as upright text.
+- `Integrate` gives up on integrals without a closed form about twice as
+    fast: an integrand reached along several paths is searched only once.
+- `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
+    or `k Sin[x]` over any range of whole quarter periods, and states when
+    they need a real `k`. (#4289)
+- `BesselJ`, `BesselY`, `BesselI`, `BesselK`, `HankelH1`, `HankelH2` and
+    their spherical variants evaluate for complex orders. They evaluate at
+    arbitrary precision for complex orders and arguments, are accurate for
+    arguments of any size, and give a big number past the machine range
+    (`BesselY[2, 3000. I]`). (#4295)
+- `LegendreP[ν, x]` and `LegendreQ[ν, x]` evaluate for a complex degree and
+    at arbitrary precision, and `LegendreQ` is accurate for large
+    non-integer degrees. (#4296)
+- `LegendreQ[n, m, x]` evaluates at integer orders, where it used to be
+    `Indeterminate`: with an inexact argument to a number, for integer
+    degrees otherwise to the closed form. The function types 2 and 3
+    (`LegendreQ[n, m, 3, x]`, also of `LegendreP`) evaluate for inexact
+    arguments. (#4286)
+- `LegendreP[ν, m, x]` evaluates at positive integer orders `m` with a
+    non-integer degree, where it used to be `Indeterminate`, at arbitrary
+    precision, and at `x = ±1`. (#4297)
+- `Hypergeometric2F1` is accurate for large parameters and everywhere in
+    the complex plane, evaluates at arbitrary precision
+    (`N[Hypergeometric2F1[1/3, 1/2, 3/2, 5], 20]`), and keeps the imaginary
+    part of its values past `z = 1`. `LegendreP` and the other functions
+    built on it gain the same accuracy. (#4287)
+- `NDSolve` honors `PrecisionGoal` and `AccuracyGoal` below its default
+    error, and `WorkingPrecision`: initial value problems with elementary
+    right-hand sides are solved in arbitrary precision. Unusable values of
+    these options are reported. (#4223)
+- `Series` expands `BesselJ`, `BesselY`, `BesselI` and `BesselK` at
+    `Infinity`, also in sums and in products with powers and exponentials.
+    Sums of oscillating or exponential terms (`Sin[x] + Cos[x]`,
+    `BesselJ[3/2, x]`) are expanded term by term there, where they used to
+    have wrong `Interval[…]` coefficients. (#4234)
+- `ExpIntegralE`, the incomplete `Gamma[a, z]` and `GammaRegularized`
+    evaluate at complex arguments and orders, at machine and at arbitrary
+    precision (`ExpIntegralE[1, 0.5 + 0.2 I]`, `N[Gamma[1/3, 2 + I], 25]`),
+    where they used to stay unevaluated. `ExpIntegralE[1, -1000.]` is a big
+    number, not `-Infinity`. (#4233)
 - `woxi lsp` provides signature help (`textDocument/signatureHelp`):
     inside a call's brackets it shows the forms of the function, from the
     file's own definitions or a built-in's argument counts and options,
@@ -32,6 +148,10 @@
     form integral (e.g. `1/12 + y^2` for `x^2`), and `Convolve` accepts
     options such as `Assumptions -> t > 0`, which used to leave it
     unevaluated.
+- The range of a `ListPlot` or `ListLinePlot` starts at an explicit
+    `AxesOrigin` below the data instead of reaching out to 0
+    (`ListPlot[{5, 6, 7}, AxesOrigin -> {0.9, 0}]`), so a framed plot has no
+    stray axis line inside its frame.
 - A `ContourPlot` with a list of `ContourStyle`s keeps each contour's own
     style when merged by `Show`; every contour used to take the last style.
 - `ContourLabels -> f` labels each contour with the primitive
@@ -271,6 +391,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a slider whose variable the `Manipulate` body sets to
+    something that is no number (an equation, a string) shows that value in
+    full, instead of the last number it stood at.
 
 # 2026-12-07 - 0.5.0
 

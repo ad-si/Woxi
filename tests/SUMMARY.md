@@ -1383,6 +1383,7 @@
     - [`PolynomialMod`](symbolic/PolynomialMod.md)
     - [`PolynomialQ`](symbolic/PolynomialQ.md)
     - [`PolynomialQuotientRemainder`](symbolic/PolynomialQuotientRemainder.md)
+    - [`RationalExpressionQ`](symbolic/RationalExpressionQ.md)
     - [`Product`](symbolic/Product.md)
     - [`RecurrenceTable`](symbolic/RecurrenceTable.md)
     - [`Reduce`](symbolic/Reduce.md)

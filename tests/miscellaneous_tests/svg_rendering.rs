@@ -2750,6 +2750,72 @@ mod tests {
       assert_eq!(graphics_fill(r#"ThemeColor["NoSuchName"]"#), "rgb(0,0,0)");
     }
 
+    fn dark_svg(code: &str) -> String {
+      woxi::set_dark_mode(true);
+      let svg = woxi::interpret(&format!(r#"ExportString[{code}, "SVG"]"#))
+        .expect("interpret should succeed");
+      woxi::set_dark_mode(false);
+      svg
+    }
+
+    const LIGHT_INK: &str = "rgb(224,224,224)";
+
+    #[test]
+    fn undirected_primitives_are_light_in_dark_mode() {
+      for primitive in [
+        "Circle[]",
+        "Disk[]",
+        "Line[{{0, 0}, {1, 1}}]",
+        "Point[{0, 0}]",
+        "Arrow[{{0, 0}, {1, 1}}]",
+        "Polygon[{{0, 0}, {1, 0}, {0, 1}}]",
+        r#"Text["label", {0, 0}]"#,
+        r#"Text[Style["label", 16], {0, 0}]"#,
+        "{EdgeForm[Thick], Red, Disk[]}",
+        r#"Inset[Graphics[Circle[]], {0, 0}]"#,
+      ] {
+        let svg = dark_svg(&format!("Graphics[{{{primitive}}}]"));
+        assert!(svg.contains(LIGHT_INK), "{primitive}: {svg}");
+        assert!(!svg.contains("rgb(0,0,0)"), "{primitive}: {svg}");
+      }
+      for option in ["Prolog", "Epilog"] {
+        let svg = dark_svg(&format!(
+          "Graphics[{{Red, Disk[]}}, {option} -> Circle[{{0, 0}}, 1/2]]"
+        ));
+        assert!(svg.contains(LIGHT_INK), "{option}: {svg}");
+      }
+    }
+
+    #[test]
+    fn explicit_black_stays_black_in_dark_mode() {
+      let svg = dark_svg("Graphics[{Black, Disk[]}]");
+      assert!(svg.contains("rgb(0,0,0)"), "{svg}");
+      assert!(!svg.contains(LIGHT_INK), "{svg}");
+    }
+
+    #[test]
+    fn default_ink_contrasts_with_an_explicit_background_in_dark_mode() {
+      let svg = dark_svg("Graphics[Circle[], Background -> LightYellow]");
+      assert!(svg.contains("stroke=\"rgb(0,0,0)\""), "{svg}");
+      let svg = dark_svg("Graphics[Circle[], Background -> Darker[Blue]]");
+      assert!(svg.contains(&format!("stroke=\"{LIGHT_INK}\"")), "{svg}");
+      // The choice ends with the picture it was made for.
+      let svg = dark_svg("Graphics[Circle[]]");
+      assert!(svg.contains(LIGHT_INK), "{svg}");
+    }
+
+    #[test]
+    fn default_ink_is_black_in_light_mode() {
+      woxi::set_dark_mode(false);
+      for options in ["", ", Background -> Black"] {
+        let svg = woxi::interpret(&format!(
+          r#"ExportString[Graphics[Circle[]{options}], "SVG"]"#
+        ))
+        .expect("interpret should succeed");
+        assert!(svg.contains("stroke=\"rgb(0,0,0)\""), "{svg}");
+      }
+    }
+
     #[test]
     fn switched_colors_work_in_edge_form() {
       woxi::set_dark_mode(false);

@@ -16,6 +16,7 @@ mod interpreter_tests {
   #[allow(unused_imports)]
   use path_helpers::*;
 
+  mod argument_fuzzing;
   mod association;
   mod functions;
   mod io;
