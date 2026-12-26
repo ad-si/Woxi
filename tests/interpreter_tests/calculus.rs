@@ -12457,6 +12457,22 @@ mod ndsolve {
     );
   }
 
+  /// `{t, T}` is a range up to the value of `T`, not two independent
+  /// variables, so a system of `t` alone must not report `dvlen`.
+  #[test]
+  fn ndsolve_range_ending_at_a_variable() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "tEnd = 2; s = NDSolve[{p'[t] == q[t], q'[t] == -p[t], p[0] == 1, \
+         q[0] == 0}, {p, q}, {t, tEnd}]; \
+         Max[Abs[({p[2], q[2]} /. First[s]) - {Cos[2.], -Sin[2.]}]] < 10^-5"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   /// A large linear system with a constant mass matrix factors it once,
   /// so the derivatives at every grid point cost a back substitution.
   #[test]

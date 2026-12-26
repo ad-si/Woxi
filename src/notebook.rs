@@ -3334,7 +3334,11 @@ fn group_script(script: &str) -> String {
   };
   if encloses_all
     || script.chars().count() <= 1
-    || script.chars().all(|c| c.is_alphanumeric() || c == '.')
+    || script.chars().all(|c| {
+      // A subscript digit marks a script of its own: `C_(p₁)`, not `C_p₁`.
+      (c.is_alphanumeric() && !('\u{2080}'..='\u{2089}').contains(&c))
+        || c == '.'
+    })
   {
     script.to_string()
   } else {
@@ -3345,8 +3349,8 @@ fn group_script(script: &str) -> String {
 /// Render a box expression as *display* text for a prose (Text) cell —
 /// the inline-formula counterpart of `extract_typeset_box`, preferring
 /// readable notation over evaluable InputForm: `SubscriptBox["D", "U"]` →
-/// `D_U`, `SuperscriptBox["V", "2"]` → `V²`, `FractionBox[a, b]` → `a/b`,
-/// and `GridBox` rows on separate lines. Named characters resolve to
+/// `D_U`, `SubscriptBox["c", "1"]` → `c₁`, `SuperscriptBox["V", "2"]` → `V²`,
+/// `FractionBox[a, b]` → `a/b`, and `GridBox` rows on separate lines. Named characters resolve to
 /// Unicode (`\[Del]` → `∇`), never to ASCII operator rewrites.
 /// `0.2\`` / `1.5\`20` — a number token carrying a precision or accuracy
 /// mark. The mark is input syntax only; the notebook shows the number the
@@ -3384,23 +3388,30 @@ pub(crate) fn render_traditional_boxes_text(s: &str) -> String {
 /// Superscripts of digits (and a sign) read best as Unicode superscript
 /// characters: `V²`, `∇²`, `10⁻³`. `None` when `s` holds anything else.
 pub fn superscript_unicode(s: &str) -> Option<String> {
+  digit_script_unicode(s, true)
+}
+
+/// The Unicode sub-/superscript form of a script made of digits and signs
+/// only. Letters are left out: most text fonts have no glyphs for theirs.
+fn digit_script_unicode(s: &str, superscript: bool) -> Option<String> {
   s.chars()
-    .map(|c| match c {
-      '0' => Some('⁰'),
-      '1' => Some('¹'),
-      '2' => Some('²'),
-      '3' => Some('³'),
-      '4' => Some('⁴'),
-      '5' => Some('⁵'),
-      '6' => Some('⁶'),
-      '7' => Some('⁷'),
-      '8' => Some('⁸'),
-      '9' => Some('⁹'),
-      '-' => Some('⁻'),
-      '+' => Some('⁺'),
-      _ => None,
+    .map(|c| {
+      (c.is_ascii_digit() || matches!(c, '+' | '-'))
+        .then(|| {
+          crate::functions::graphics::unicode_script_char(c, superscript)
+        })
+        .flatten()
     })
     .collect()
+}
+
+/// `base` with the subscript `sub` in display text: `c₁` for a script of
+/// digits and signs, `D_U` / `R_(a+b)` for any other.
+fn subscripted_text(base: &str, sub: &str) -> String {
+  match digit_script_unicode(sub.trim(), false) {
+    Some(script) if !script.is_empty() => format!("{base}{script}"),
+    _ => format!("{base}_{}", group_script(sub)),
+  }
 }
 
 pub(crate) fn render_boxes_text(s: &str) -> String {
@@ -3528,7 +3539,7 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
     if draws_nothing(&base) {
       return sub;
     }
-    return format!("{base}_{}", group_script(&sub));
+    return subscripted_text(&base, &sub);
   }
   if let Some(args) = positional_box_args("SuperscriptBox", s)
     && args.len() == 2
@@ -3551,11 +3562,10 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
     let base = render_boxes_text(&args[0]);
     let sub = render_boxes_text(&args[1]);
     let exp = render_boxes_text(&args[2]);
+    let base = subscripted_text(&base, &sub);
     return match superscript_unicode(&exp) {
-      Some(sup) if !sup.is_empty() => {
-        format!("{base}_{}{sup}", group_script(&sub))
-      }
-      _ => format!("{base}_{}^{}", group_script(&sub), group_script(&exp)),
+      Some(sup) if !sup.is_empty() => format!("{base}{sup}"),
+      _ => format!("{base}^{}", group_script(&exp)),
     };
   }
   if let Some(args) = positional_box_args("SqrtBox", s)
@@ -9369,7 +9379,7 @@ Cell["Chapter 2", "Chapter"]
     let s = r#"TextData[{"so ", Cell[BoxData[
  FormBox[RowBox[{"(", GridBox[{{SubscriptBox["m", "1"]}, {"2"}}], ")"}],
   TraditionalForm]], "InlineMath"], " follows"}]"#;
-    assert_eq!(extract_cell_content(s), "so C(m_1, 2) follows");
+    assert_eq!(extract_cell_content(s), "so C(m₁, 2) follows");
   }
 
   #[test]
@@ -9738,7 +9748,24 @@ Cell["Chapter 2", "Chapter"]
   "dfd0ccb6-6747-48f8-9a58-eb78bd009bbc"],
  " are the weights"
 }]"#;
-    assert_eq!(extract_cell_content(s), "m_1,m_2 are the weights");
+    assert_eq!(extract_cell_content(s), "m₁,m₂ are the weights");
+  }
+
+  #[test]
+  fn test_digit_subscripts_render_as_unicode_in_prose() {
+    for (boxes, text) in [
+      (r#"SubscriptBox["a", "10"]"#, "a₁₀"),
+      (r#"SubscriptBox["t", RowBox[{"-", "3"}]]"#, "t₋₃"),
+      (r#"SubsuperscriptBox["x", "0", "2"]"#, "x₀²"),
+      (r#"SubsuperscriptBox["x", "0", "n"]"#, "x₀^n"),
+      // Anything but digits and signs keeps the underscore notation.
+      (r#"SubscriptBox["R", "e"]"#, "R_e"),
+      (r#"SubscriptBox["k", RowBox[{"2", ",", "1"}]]"#, "k_(2,1)"),
+      // A nested subscript stays one script.
+      (r#"SubscriptBox["C", SubscriptBox["p", "1"]]"#, "C_(p₁)"),
+    ] {
+      assert_eq!(inline_math_text(boxes), text, "{boxes}");
+    }
   }
 
   #[test]
@@ -10858,7 +10885,7 @@ Cell[TextData[{
 
   #[test]
   fn test_padded_script_needs_no_parentheses() {
-    assert_eq!(inline_math_text(r#"SubscriptBox["a", "1 "]"#), "a_1");
+    assert_eq!(inline_math_text(r#"SubscriptBox["a", "1 "]"#), "a₁");
     assert_eq!(inline_math_text(r#"SuperscriptBox["x", "n "]"#), "x^n");
   }
 
@@ -11064,10 +11091,7 @@ Cell[TextData[{
     let parsed = parse_notebook(nb).unwrap();
     match &parsed.cells[0] {
       CellEntry::Single(cell) => {
-        assert_eq!(
-          cell.content,
-          "X⟺_(k_1^d)^(k_1^a)Y⟶^(k_2^a)Z is the scheme."
-        );
+        assert_eq!(cell.content, "X⟺_(k₁^d)^(k₁^a)Y⟶^(k₂^a)Z is the scheme.");
       }
       CellEntry::Group(_) => panic!("Expected single cell"),
     }

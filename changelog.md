@@ -8,6 +8,10 @@
     and `DistributionParameterQ` rejects values that violate them.
 - `Element` and `NotElement` are typeset infix with double-struck number
     domains (`x ∈ ℝ`) in StandardForm, and the boxes read back as input.
+- Numeric subscripts in the text cells of a notebook are shown as subscripts
+    (`c₁`, `x₀²`) instead of with an underscore (`c_1`).
+- `NDSolve` accepts a range `{t, T}` whose end is a variable; it used to take
+    `T` for a second independent variable.
 - `PDF` evaluates a `FisherHypergeometricDistribution` with explicit counts.
 - Woxi Studio shows the choices of a `PopupMenu` over images as thumbnails
     and selects the one that was picked; every entry used to read `-Image-`
