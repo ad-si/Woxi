@@ -68,9 +68,13 @@ pub fn svg_root_size(svg: &str) -> Option<(f32, f32)> {
   let root = &svg[svg.find("<svg")?..];
   let root = &root[..root.find('>')?];
   let attr = |key: &str| -> Option<f32> {
-    let start = root.find(&format!(" {key}=\""))? + key.len() + 3;
+    // Raster images are written with single-quoted attributes.
+    let (start, quote) = ['"', '\''].into_iter().find_map(|quote| {
+      let start = root.find(&format!(" {key}={quote}"))?;
+      Some((start + key.len() + 3, quote))
+    })?;
     let rest = &root[start..];
-    rest[..rest.find('"')?]
+    rest[..rest.find(quote)?]
       .trim_end_matches("px")
       .parse::<f32>()
       .ok()
@@ -110,8 +114,10 @@ pub enum ControlState {
     exact_value: Option<f64>,
     /// The InputForm of an exact initial value its `f64` position cannot
     /// reproduce (`Sqrt[3]`, see
-    /// `ManipulateControl::Continuous::exact_initial_code`), bound while
-    /// the slider still sits on `exact_value`.
+    /// `ManipulateControl::Continuous::exact_initial_code`), or of a value
+    /// with no position at all that the body or a button assigned (an
+    /// equation, a string). Bound and shown while the slider still sits on
+    /// `exact_value`.
     exact_code: Option<String>,
     /// `ControlType -> VerticalSlider`: rendered with `vertical_slider`
     /// instead of the default horizontal `slider`.
@@ -726,6 +732,7 @@ impl ControlState {
     };
     match self {
       ControlState::Continuous {
+        name,
         current,
         is_real,
         exact_value,
@@ -777,6 +784,16 @@ impl ControlState {
               *step = span / 100.0;
             }
           }
+        } else if *unit == SliderUnit::Plain
+          && !matches!(&expr, Expr::Identifier(s)
+            if s.trim_end_matches('$') == name.trim_end_matches('$'))
+        {
+          // A value that is no number (an equation, a string) has no place
+          // on the rail: the thumb stays put, while the variable holds the
+          // value and the readout shows it, as in Wolfram. The variable's
+          // own unset symbol is no value at all.
+          *exact_code = Some(woxi::syntax::expr_to_source_form(&expr));
+          *exact_value = Some(*current);
         }
       }
       ControlState::Trigger {
@@ -2003,6 +2020,8 @@ pub struct ManipulateState {
   /// Whether the body has been drawn as a picture yet; the first drawing
   /// starts an `Animator` in it that plays on its own.
   picture_drawn: bool,
+  /// The control whose dropdown of picture choices is unfolded, if any.
+  pub open_picture_menu: Option<usize>,
   /// The handler call a press would make on the `ClickPane` display
   /// element under the pointer (`None` while the pointer is off every
   /// pane, or outside a pane's clickable area).
@@ -2098,6 +2117,8 @@ pub struct ManipulateState {
   timed_refresh: Option<f64>,
   /// When the body last re-ran, so a timed refresh honors its interval.
   last_refresh: Option<std::time::Instant>,
+  /// When the widget was first shown, which its `Clock[…]`s run from.
+  clock_start: std::time::Instant,
   /// `ControlPlacement -> …`: which side of the output the control panel
   /// sits on. `Top` (Wolfram's default) stacks the controls above it.
   pub control_placement: ControlPlacement,
@@ -2373,6 +2394,15 @@ impl ManipulateState {
     }
     cache.push((key, icon.clone()));
     icon
+  }
+
+  /// The width (px) of a `Continuous` control's value readout: a fixed
+  /// column, widened for a typeset value (an equation) that outgrows it.
+  pub fn continuous_readout_width(&self, ctrl: &ControlState) -> f32 {
+    const COLUMN: f32 = 72.0;
+    self
+      .continuous_value_icon(ctrl)
+      .map_or(COLUMN, |icon| icon.width.max(COLUMN))
   }
 
   /// Which side of the output the control at `ctrl_idx` sits on: its own
@@ -2873,6 +2903,7 @@ impl ManipulateState {
       slider2d_held: None,
       picture_animation: None,
       picture_drawn: false,
+      open_picture_menu: None,
       display_pane_action: None,
       mouse_region: None,
       mouse_pressed: false,
@@ -2920,6 +2951,7 @@ impl ManipulateState {
       refresh_interval: spec.refresh_interval,
       timed_refresh: None,
       last_refresh: None,
+      clock_start: std::time::Instant::now(),
       tracking: spec.tracking,
       dynamic_bounds: spec.dynamic_bounds,
       default_step_controls,
@@ -3722,7 +3754,7 @@ impl ManipulateState {
   /// Wolfram's `Block` rejects a spec that names the same local twice
   /// (`Block::dup`) — so an un-deduplicated list there silently drops the
   /// action instead of running it.
-  fn bindings(&self) -> Vec<(String, String)> {
+  pub fn bindings(&self) -> Vec<(String, String)> {
     let push_or_update = |b: &mut Vec<(String, String)>,
                           name: String,
                           code: String| {
@@ -4071,7 +4103,15 @@ impl ManipulateState {
     }
     *current_index = idx;
     *overflow = None;
+    self.open_picture_menu = None;
     true
+  }
+
+  /// Unfold the picture dropdown of the control at `ctrl_idx`, or fold it
+  /// again; unfolding one folds any other.
+  pub fn toggle_picture_menu(&mut self, ctrl_idx: usize) {
+    self.open_picture_menu =
+      (self.open_picture_menu != Some(ctrl_idx)).then_some(ctrl_idx);
   }
 
   /// Whether moving the control at `ctrl_idx` re-runs the body. With
@@ -4861,6 +4901,7 @@ impl ManipulateState {
     let binding_names: Vec<String> =
       bindings.iter().map(|(n, _)| n.clone()).collect();
     woxi::take_timed_refresh();
+    woxi::set_clock_time(Some(self.clock_start.elapsed().as_secs_f64()));
     let (
       (render, raw_render),
       updated_bindings,
@@ -5100,6 +5141,7 @@ impl ManipulateState {
     // untaken `If` branch, e.g. a recorder that is switched off, does not
     // make the body re-run on its own).
     let ran_interval = woxi::take_timed_refresh();
+    woxi::set_clock_time(None);
     let refresh_ran = ran_interval.is_some();
     // The body's own `Refresh` interval is resolved against the values it
     // left behind; a `Refresh` reached only through a helper definition
@@ -13985,6 +14027,35 @@ mod tests {
     );
   }
 
+  /// A `Clock[…]` in the body runs from when the widget is shown: the timer
+  /// keeps redrawing the picture, which moves on. One standing in a branch
+  /// that is not taken needs no timer.
+  #[test]
+  fn clock_in_the_body_moves_the_picture() {
+    let code = r#"Manipulate[
+      If[run, Graphics[Disk[{Dynamic[Clock[{0, 5}, 2]], 0}, 1],
+        PlotRange -> {{-1, 6}, {-1, 1}}], Graphics[Disk[]]],
+      {run, {True, False}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.wants_tick(), "the clock is running");
+    let before = state.current_svg().expect("a picture").to_string();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    state.tick();
+    let after = state.current_svg().expect("a picture").to_string();
+    assert_ne!(before, after, "the disk should have moved");
+    assert!(state.wants_tick(), "the clock keeps running");
+
+    let stopped = code.replace("{run, {True, False}}", "{run, {False, True}}");
+    let expr = woxi::interpret_to_expr(&stopped).expect("should parse");
+    let state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(!state.wants_tick(), "no clock was drawn");
+    // Outside a widget a clock stands at its start.
+    assert_eq!(woxi::interpret("Clock[{2, 5}, 3]").unwrap(), "2");
+  }
+
   /// A timed `Refresh` reached only through a helper definition (a clock
   /// label `Dynamic[Refresh[…, UpdateInterval -> t]]` inside a graphic the
   /// body builds by calling the helper) is paced by the interval it ran
@@ -17700,6 +17771,77 @@ mod repeated_option_tests {
     state.reevaluate();
     let svg = state.current_svg().expect("picture").to_string();
     assert!(svg.contains("v5.w5."), "picture after the drag: {svg}");
+  }
+
+  /// A body may assign a slider's variable something that is no number: a
+  /// disabled `"Labeled"` slider used as a display of an exact result that
+  /// is an equation for some settings. The readout then shows that value in
+  /// full instead of the last number, and the variable holds it; a numeric
+  /// result is shown as a number again.
+  #[test]
+  fn slider_shows_non_numeric_value_assigned_by_body() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[res = Switch[k, 1, 3/4, 2, Text[u^3 + 2 u + 7 == w], \
+         3, \"none\", _, 1.5]; k, {{k, 1}, {1, 2, 3, 4}}, \
+       {{res, 0}, 0, 2, Appearance -> \"Labeled\", Enabled -> False}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    state.reevaluate();
+    let slider = state
+      .controls
+      .iter()
+      .position(|c| matches!(c, ControlState::Continuous { .. }))
+      .expect("slider");
+    let setter = 1 - slider;
+    let pick = |state: &mut ManipulateState, choice: &str| {
+      assert!(state.select_discrete(setter, choice));
+      state.apply_tracking(setter);
+      state.reevaluate();
+    };
+    assert_eq!(state.controls[slider].current_code(), "3/4");
+    let column = state.continuous_readout_width(&state.controls[slider]);
+
+    pick(&mut state, "2");
+    let code = state.controls[slider].current_code();
+    assert!(code.starts_with("Text[") && code.contains("=="), "{code}");
+    assert!(
+      state
+        .continuous_value_icon(&state.controls[slider])
+        .is_some(),
+      "the equation is typeset"
+    );
+    assert!(
+      state.continuous_readout_width(&state.controls[slider]) > column,
+      "the readout makes room for the equation"
+    );
+
+    pick(&mut state, "3");
+    assert_eq!(state.controls[slider].current_code(), "\"none\"");
+    assert!(
+      state
+        .continuous_value_icon(&state.controls[slider])
+        .is_some()
+    );
+
+    pick(&mut state, "4");
+    assert_eq!(state.controls[slider].current_code(), "1.5");
+    assert!(
+      state
+        .continuous_value_icon(&state.controls[slider])
+        .is_none()
+    );
+  }
+
+  /// A variable that is still unset reads back as its own symbol, which
+  /// leaves the slider on its number.
+  #[test]
+  fn slider_ignores_its_own_unset_symbol() {
+    let expr = woxi::interpret_to_expr("Manipulate[q, {{q, 1}, 0, 2}]")
+      .expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    state.controls[0].set_current_from_code("q");
+    assert_eq!(state.controls[0].current_code(), "1");
   }
 
   /// A slider and a setter row sharing one variable: the slider starts on
