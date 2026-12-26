@@ -13351,6 +13351,31 @@ mod zero_divisor {
 }
 
 // Binomial[k, k] = 1 (any k) and LCM[] identity, verified against wolframscript.
+// The factorial of a non-integer evaluates at arbitrary precision as
+// Gamma[z + 1], although it stays unevaluated when exact.
+mod factorial_arbitrary_precision {
+  use super::*;
+
+  #[test]
+  fn n_of_a_non_integer_factorial() {
+    for (code, expected) in [
+      ("(7/3)!", "(7/3)!"),
+      (
+        "Round[10^29 N[(7/3)!, 30]]",
+        "277815848043766421267997786471",
+      ),
+      ("Precision[N[(7/3)!, 30]]", "30."),
+      ("N[(7/3)!, 30] == N[Gamma[10/3], 30]", "True"),
+      ("N[(-7/3)!, 30] == N[Gamma[-4/3], 30]", "True"),
+      ("N[Pi!, 30] == N[Gamma[Pi + 1], 30]", "True"),
+      ("N[x + (7/3)!, 30] == x + N[Gamma[10/3], 30]", "True"),
+      ("N[(1/3 + I)!, 30] == N[Gamma[4/3 + I], 30]", "True"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 // Binomial and Multinomial of non-integer arguments evaluate at arbitrary
 // precision, under N[…, p] and with arbitrary-precision arguments (#3783).
 mod binomial_arbitrary_precision {
