@@ -8829,8 +8829,63 @@ pub fn find_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   ))
 }
 
+/// `FindShortestPath[g]`, `FindShortestPath[g, s, All]`,
+/// `FindShortestPath[g, All, t]` and `FindShortestPath[g, All, All]`: the
+/// `ShortestPathFunction[g, s, t]` that finds the paths for the endpoints
+/// left as `All` when applied to them (see `apply_shortest_path_function`).
+fn shortest_path_function(args: &[Expr]) -> Option<Expr> {
+  if !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Graph") {
+    return None;
+  }
+  let all = || Expr::Identifier("All".to_string());
+  let is_all = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "All");
+  let (source, target) = match args {
+    [_] => (all(), all()),
+    [_, s, t, ..] if is_all(s) || is_all(t) => (s.clone(), t.clone()),
+    _ => return None,
+  };
+  Some(Expr::FunctionCall {
+    name: "ShortestPathFunction".to_string(),
+    args: vec![args[0].clone(), source, target].into(),
+  })
+}
+
+/// `ShortestPathFunction[g, s, t][…]`: the applied arguments fill the
+/// endpoints left as `All`, in order (`spf[t]` for a fixed source, `spf[s]`
+/// for a fixed target, `spf[s, t]` when both are free). `None` when the
+/// arguments do not fit.
+pub fn apply_shortest_path_function(
+  func_args: &[Expr],
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let [graph, source, target] = func_args else {
+    return None;
+  };
+  let is_all = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "All");
+  let mut supplied = args.iter();
+  let mut endpoint = |e: &Expr| {
+    if is_all(e) {
+      supplied.next().cloned()
+    } else {
+      Some(e.clone())
+    }
+  };
+  let s = endpoint(source)?;
+  let t = endpoint(target)?;
+  if supplied.next().is_some() {
+    return None;
+  }
+  Some(find_shortest_path_ast(&[graph.clone(), s, t]))
+}
+
 pub fn find_shortest_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let inert = || Ok(unevaluated("FindShortestPath", args));
+  if args.is_empty() {
+    return inert();
+  }
+  if let Some(function) = shortest_path_function(args) {
+    return Ok(function);
+  }
   if args.len() < 3 {
     return inert();
   }

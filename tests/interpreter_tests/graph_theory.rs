@@ -3716,6 +3716,38 @@ mod find_shortest_path {
     );
   }
 
+  // An endpoint left as All (or both endpoints omitted) gives a
+  // ShortestPathFunction that finds the path once applied to it.
+  #[test]
+  fn shortest_path_function_forms() {
+    let g = "g = Graph[{1 -> 2, 2 -> 3, 1 -> 4, 4 -> 3, 3 -> 1}]; ";
+    assert_eq!(
+      interpret(&format!("{g}Head[FindShortestPath[g, 1, All]]")).unwrap(),
+      "ShortestPathFunction"
+    );
+    assert_eq!(
+      interpret(&format!("{g}FindShortestPath[g, 1, All][3]")).unwrap(),
+      "{1, 2, 3}"
+    );
+    assert_eq!(
+      interpret(&format!("{g}FindShortestPath[g, All, 1][2]")).unwrap(),
+      "{2, 3, 1}"
+    );
+    assert_eq!(
+      interpret(&format!("{g}FindShortestPath[g, All, All][4, 2]")).unwrap(),
+      "{4, 3, 1, 2}"
+    );
+    assert_eq!(
+      interpret(&format!("{g}f = FindShortestPath[g]; f[3, 4]")).unwrap(),
+      "{3, 1, 4}"
+    );
+    assert_eq!(
+      interpret("f = FindShortestPath[CycleGraph[6], 1, All]; Map[f, {4, 6}]")
+        .unwrap(),
+      "{{1, 2, 3, 4}, {1, 6}}"
+    );
+  }
+
   #[test]
   fn ties_favor_lower_numbered_vertices() {
     // Two equal-length paths exist around the cycle; wolframscript returns
