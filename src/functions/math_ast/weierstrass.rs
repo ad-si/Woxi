@@ -20,6 +20,28 @@ fn any_inexact(exprs: &[&Expr]) -> bool {
   exprs.iter().any(|e| contains_inexact_real(e))
 }
 
+/// True for an inexact complex zero such as `0. + 0. I`: the origin, where
+/// ℘, ℘′ and ζ have their poles (the lattice evaluation is not finite there).
+fn is_complex_float_zero(u: &Expr) -> bool {
+  !matches!(u, Expr::Integer(_) | Expr::Real(_))
+    && contains_inexact_real(u)
+    && try_extract_complex_float(u) == Some((0.0, 0.0))
+}
+
+/// The pole of a Weierstrass function at an inexact complex zero `u`:
+/// evaluate `u^exponent` for its `Power::infy` message and give
+/// `ComplexInfinity`.
+fn complex_zero_pole(
+  u: &Expr,
+  exponent: i128,
+) -> Result<Expr, InterpreterError> {
+  crate::evaluator::evaluate_expr_to_expr(&pow2(
+    u.clone(),
+    Expr::Integer(exponent),
+  ))?;
+  Ok(id_expr("ComplexInfinity"))
+}
+
 /// WeierstrassP[u, {g2, g3}] - Weierstrass elliptic function ℘(u; g₂, g₃)
 pub fn weierstrass_p_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
@@ -42,6 +64,9 @@ pub fn weierstrass_p_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_expr_zero(u) {
     crate::emit_message(&format_power_infy_2d("0", "-2"));
     return Ok(id_expr("ComplexInfinity"));
+  }
+  if is_complex_float_zero(u) {
+    return complex_zero_pole(u, -2);
   }
 
   // Numeric evaluation only when an argument is inexact; exact arguments stay
@@ -85,6 +110,9 @@ pub fn weierstrass_p_prime_ast(
   if is_expr_zero(u) {
     crate::emit_message(&format_power_infy_2d("0", "-3"));
     return Ok(id_expr("ComplexInfinity"));
+  }
+  if is_complex_float_zero(u) {
+    return complex_zero_pole(u, -3);
   }
 
   // Numeric evaluation only when an argument is inexact; exact arguments stay
@@ -375,6 +403,9 @@ pub fn weierstrass_zeta_sigma_ast(
       }
       _ => Ok(args[0].clone()),
     };
+  }
+  if kind == WeierstrassKind::Zeta && is_complex_float_zero(&args[0]) {
+    return complex_zero_pole(&args[0], -1);
   }
   if let Some(value) = complex_weierstrass(kind, &args[0], g2, g3) {
     return Ok(value);

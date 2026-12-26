@@ -13257,6 +13257,31 @@ mod weierstrass_lattice_functions {
   }
 
   #[test]
+  fn poles_at_inexact_complex_origin() {
+    // `0. + 0. I` is the origin too: ℘, ℘′ and ζ have their poles there
+    // instead of staying unevaluated.
+    assert_eq!(
+      interpret(
+        "Quiet[{WeierstrassP[0. + 0. I, {4., 0.01 I}], \
+         WeierstrassPPrime[0. + 0. I, {1., 2.}], \
+         WeierstrassZeta[0. + 0. I, {1. + I, 2.}]}]"
+      )
+      .unwrap(),
+      "{ComplexInfinity, ComplexInfinity, ComplexInfinity}"
+    );
+    // An escape-time iteration starting at the origin escapes at once.
+    assert_eq!(
+      interpret(
+        "Quiet[Length[NestWhileList[If[Abs[#] > 10., Indeterminate, \
+         (0.1 + 0.2 I) (WeierstrassP[#, {0.7, 0.8 I}] + 1.)] &, \
+         0. + 0. I, # =!= Indeterminate &, 1, 30]]]"
+      )
+      .unwrap(),
+      "3"
+    );
+  }
+
+  #[test]
   fn derivatives() {
     assert_eq!(
       interpret(
