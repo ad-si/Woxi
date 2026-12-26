@@ -5105,7 +5105,7 @@ fn derivative_at_boundary(
     }
   }
   let value_of =
-    |piece: Option<usize>| at(piece.map_or(default, |i| &pairs[i].0));
+    |piece: &Option<usize>| at(piece.map_or(default, |i| &pairs[i].0));
   let same = |a: &Expr, b: &Expr| {
     expr_str_eq(a, b)
       || matches!(
@@ -5116,10 +5116,10 @@ fn derivative_at_boundary(
         Ok(Expr::Integer(0))
       )
   };
-  let value = value_of(here)?;
+  let value = value_of(&here)?;
   let slope = at(right_derivative)?;
-  let smooth = same(&value, &value_of(left)?)
-    && same(&value, &value_of(right)?)
+  let smooth = same(&value, &value_of(&left)?)
+    && same(&value, &value_of(&right)?)
     && same(&at(left_derivative)?, &slope);
   Ok(smooth.then_some(slope))
 }

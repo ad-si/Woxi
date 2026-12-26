@@ -4534,6 +4534,20 @@ baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
     }
 
     #[test]
+    fn membership_in_a_number_domain_draws_its_letter() {
+      for code in [
+        "Element[a | b, Reals] && s > 0",
+        "TraditionalForm[Element[a | b, Reals]]",
+      ] {
+        let svg = tf_svg(code);
+        for glyph in [">(<", ">\u{2208}<", ">\u{211D}<"] {
+          assert!(svg.contains(glyph), "{code} lacks {glyph}: {svg}");
+        }
+        assert!(!svg.contains("Element"), "{code}: {svg}");
+      }
+    }
+
+    #[test]
     fn quantifiers_subscript_their_variables() {
       let boxes = tf("ForAll[x, x > 0, a && b]");
       assert!(boxes.contains("\u{2200}") && boxes.contains("SubscriptBox"));

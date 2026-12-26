@@ -9991,6 +9991,26 @@ mod tests {
     assert!(!dump.contains("Pi"), "{dump}");
   }
 
+  /// The conditions on a chosen distribution's parameters are typeset with
+  /// infix memberships and double-struck domains, not as `Element[…]`.
+  #[test]
+  fn distribution_conditions_are_typeset_infix() {
+    let code = "Manipulate[Pane[Style[DistributionParameterAssumptions[d], \
+      Bold], ImageSize -> {300, 80}], \
+      {{d, ParetoDistribution[k, a, m]}, {ParetoDistribution[k, a, m], \
+      BatesDistribution[n]}, ControlType -> PopupMenu}]";
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    state.reevaluate();
+    let svg = state.typeset_output.as_deref().expect("typeset conditions");
+    assert!(
+      svg.contains('\u{2208}') && svg.contains('\u{211D}'),
+      "{svg}"
+    );
+    assert!(!svg.contains("Element") && !svg.contains("Pareto"), "{svg}");
+  }
+
   /// A slider over a variable written with a private-use named character
   /// (`\\[DoubleStruckCapitalC]`, U+F7A6) is labeled with the glyph a
   /// normal font has (`ℂ`), not the blank box of the raw code point.

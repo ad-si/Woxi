@@ -3720,7 +3720,8 @@ fn needs_paren_in_product(expr: &Expr) -> bool {
       needs_paren_in_product(&args[0])
     }
     Expr::FunctionCall { name, args } => {
-      (name == "Plus" && args.len() >= 2)
+      (matches!(name.as_str(), "Plus" | "Element" | "NotElement")
+        && args.len() >= 2)
         // Negative term Times[-n, ...] renders with a leading minus sign
         // and also needs parens when used as a multiplicand/Power base.
         || (name == "Times"
@@ -4023,6 +4024,8 @@ fn infix_operator_symbol(head: &str) -> Option<&'static str> {
     "StringJoin" => "<>",
     "Alternatives" => "|",
     "Dot" => ".",
+    "Element" => "\u{2208}",
+    "NotElement" => "\u{2209}",
     _ => return None,
   })
 }
@@ -4033,12 +4036,26 @@ fn box_operator_precedence(head: &str) -> Option<u16> {
     "Alternatives" => 160,
     "And" | "Or" => 215,
     "Not" => 230,
+    "Element" | "NotElement" => 250,
     "Plus" => 310,
     "Times" => 400,
     "Dot" => 490,
     "StringJoin" => 600,
     _ => return None,
   })
+}
+
+/// The FrontEnd's template of a number domain, `TemplateBox[{}, "Reals"]`,
+/// which is drawn as its double-struck letter ℝ.
+fn number_domain_box(domain: &Expr) -> Option<Expr> {
+  let Expr::Identifier(name) = domain else {
+    return None;
+  };
+  crate::functions::graphics::number_domain_glyph(name)?;
+  Some(call(
+    "TemplateBox",
+    vec![Expr::List(Vec::new().into()), str_expr(name)],
+  ))
 }
 
 /// Box of an operand of the `parent` infix/prefix operator, parenthesized
@@ -4048,6 +4065,12 @@ fn box_operator_precedence(head: &str) -> Option<u16> {
 /// y}]}]`).
 fn box_infix_operand(operand: &Expr, parent: &str) -> Expr {
   let operand = canonical_operator_call(operand);
+  // The domain of a membership is set as its letter: `x ∈ ℝ`.
+  if matches!(parent, "Element" | "NotElement")
+    && let Some(domain) = number_domain_box(&operand)
+  {
+    return domain;
+  }
   let boxed = expr_to_box_form(&operand);
   let needs_paren = match (&operand, box_operator_precedence(parent)) {
     (Expr::FunctionCall { name, args }, Some(parent_prec))
@@ -9816,6 +9839,7 @@ fn tf_prec(expr: &Expr) -> f64 {
       "Plus" if args.len() >= 2 => of("Plus"),
       "Times" if args.len() >= 2 => of("Times"),
       "Power" if args.len() == 2 => of("Power"),
+      "Alternatives" if args.len() >= 2 => of("Alternatives"),
       "And" | "Or" | "Xor" | "Not" | "Equal" | "Unequal" | "Less"
       | "LessEqual" | "Greater" | "GreaterEqual" | "Inequality" | "ForAll"
       | "Exists" | "NotExists" | "Sum" | "Product" | "Integrate" | "Limit"
@@ -9897,6 +9921,13 @@ fn tf_infix(head: &str, args: &[Expr]) -> Expr {
     }
     let same_head =
       matches!(arg, Expr::FunctionCall { name, .. } if name == head);
+    if i > 0
+      && matches!(head, "Element" | "NotElement")
+      && let Some(domain) = number_domain_box(arg)
+    {
+      parts.push(domain);
+      continue;
+    }
     let p = tf_prec(arg);
     let bracket =
       p < prec || (p == prec && !(same_head && tf_infix_is_associative(head)));
