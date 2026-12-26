@@ -1491,3 +1491,61 @@ mod surface_plot_legends {
     assert!(!svg.contains("stroke-opacity=\"0.637\""), "{svg}");
   }
 }
+
+/// Directives of `Epilog` primitives grouped in a list.
+mod epilog_directive_lists {
+  use super::*;
+
+  // `Directive[{Red, Dashed}]` styles like `Directive[Red, Dashed]`.
+  #[test]
+  fn directive_of_a_list_is_spliced() {
+    let picture = |directive: &str| {
+      interpret(&format!(
+        "ExportString[ListLinePlot[{{1, 2, 3}}, Epilog -> \
+         {{{{{directive}, Line[{{{{1, 1}}, {{3, 2}}}}]}}}}], \"SVG\"]"
+      ))
+      .unwrap()
+    };
+    let plain = picture("Directive[Red, Dashed, Thick]");
+    assert!(plain.contains("stroke=\"rgb(255,0,0)\""), "{plain}");
+    assert_eq!(picture("Directive[{Red, Dashed, Thick}]"), plain);
+    assert_eq!(picture("Directive[{Red, {Dashed}}, Thick]"), plain);
+    assert_eq!(picture("Directive[Directive[{Red, Dashed}], Thick]"), plain);
+  }
+}
+
+/// `Graphics[img]` of an `Image`.
+mod graphics_of_an_image {
+  use super::*;
+
+  const IMAGE: &str = "Image[Table[{i/20., 0.5, j/40.}, {i, 20}, {j, 40}], ColorSpace -> \"RGB\"]";
+
+  fn svg(code: &str) -> String {
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  #[test]
+  fn shows_the_pixels_at_the_size_of_the_image() {
+    let svg = svg(&format!("Graphics[{IMAGE}]"));
+    assert!(svg.contains("<image "), "{svg}");
+    assert!(svg.starts_with("<svg width=\"40\" height=\"20\""), "{svg}");
+  }
+
+  #[test]
+  fn keeps_the_image_size_a_show_gave_the_image() {
+    for shown in [IMAGE.to_string(), format!("{{{IMAGE}}}")] {
+      let svg = svg(&format!(
+        "Graphics[Show[{shown}, ImageSize -> {{120, 60}}]]"
+      ));
+      assert!(svg.contains("<image "), "{svg}");
+      assert!(svg.starts_with("<svg width=\"120\" height=\"60\""), "{svg}");
+    }
+  }
+
+  #[test]
+  fn an_image_size_of_the_graphics_wins() {
+    let svg = svg(&format!("Graphics[{IMAGE}, ImageSize -> 200]"));
+    assert!(svg.contains("<image "), "{svg}");
+    assert!(svg.starts_with("<svg width=\"200\" "), "{svg}");
+  }
+}

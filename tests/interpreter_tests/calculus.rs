@@ -18798,6 +18798,82 @@ mod trig_to_exp {
 mod interpolation {
   use super::*;
 
+  // A solution applied to a symbol (`sol = x[t] /. NDSolve[…]`) stays as it
+  // is without its table being read, so looking it up does not get slower
+  // with the number of steps.
+  #[test]
+  fn long_table_at_a_symbol_is_not_read() {
+    clear_state();
+    interpret(
+      "f = Interpolation[Table[{{N[i]}, N[i]^2, 2. i}, {i, 0, 20000}]];",
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    assert_eq!(
+      interpret("Do[f[t], {5000}]; {Head[Head[f[t]]], f[t] /. t -> 2.5}")
+        .unwrap(),
+      "{InterpolatingFunction, 6.25}"
+    );
+    // Milliseconds against more than ten seconds when the table is parsed.
+    assert!(
+      started.elapsed().as_secs_f64() < 5.0,
+      "{:?}",
+      started.elapsed()
+    );
+    clear_state();
+  }
+
+  // An exact point reads the same machine numbers as its machine value,
+  // inside the data and outside of it, derivatives included.
+  #[test]
+  fn exact_point_of_machine_data() {
+    clear_state();
+    interpret(
+      "f = Interpolation[Table[{{N[i]}, N[i]^2, 2. i}, {i, 0, 10}]]; \
+       g = x /. First[NDSolve[{x'[t] == -x[t], x[0] == 1}, x, {t, 0, 2}]];",
+    )
+    .unwrap();
+    assert_eq!(
+      interpret("{f[2], f[5/2], f'[5/2], f[0], f[10]}").unwrap(),
+      "{4., 6.25, 5., 0., 100.}"
+    );
+    assert_eq!(
+      interpret("{g[1] === g[1.], g[1/2] === g[0.5], g'[1] === g'[1.]}")
+        .unwrap(),
+      "{True, True, True}"
+    );
+    assert_eq!(interpret("Quiet[f[12] === f[12.]]").unwrap(), "True");
+    assert_eq!(interpret("f[\"Domain\"]").unwrap(), "{{0., 10.}}");
+    clear_state();
+  }
+
+  // Exact data still gives exact values at exact points.
+  #[test]
+  fn exact_point_of_exact_data_with_derivatives() {
+    assert_eq!(
+      interpret("Interpolation[Table[{{i}, i^2, 2 i}, {i, 0, 5}]][5/2]")
+        .unwrap(),
+      "25/4"
+    );
+  }
+
+  // Solutions of a list-valued system keep their unknowns' rules.
+  #[test]
+  fn solutions_of_a_system_given_as_lists() {
+    assert_eq!(
+      interpret(
+        "u[t_] := {a[t], b[t]}; \
+         s = u[t] /. NDSolve[{D[u[t], t] == {b[t], -a[t]}, \
+           u[0] == {0, 1}}, {u[t]}, {t, 0, 2}][[1, 1]]; \
+         Round[Table[s /. t -> v, {v, 0, 2, 1}], 0.001]"
+      )
+      .unwrap(),
+      interpret("Round[Table[{Sin[v], Cos[v]}, {v, 0., 2., 1.}], 0.001]")
+        .unwrap()
+    );
+    clear_state();
+  }
+
   // Complex values interpolate their real and imaginary parts (a wave
   // function in RadioactiveDecayInTheCausalInterpretation...), derivatives
   // included; a spline falls back to the default method

@@ -3814,7 +3814,7 @@ fn needs_early_initialization(spec: &Expr) -> bool {
 /// `Style[x, {RGBColor[…], 15}]` and `Style[x, Directive[Red, 15]]` — lists
 /// and `Directive`s of directives are the same as the directives written out
 /// one by one, so splice (nested) ones in place.
-fn splice_directives(directives: &[Expr]) -> Vec<&Expr> {
+pub(crate) fn splice_directives(directives: &[Expr]) -> Vec<&Expr> {
   fn flatten<'a>(ds: &'a [Expr], out: &mut Vec<&'a Expr>) {
     for d in ds {
       match d {
@@ -23109,6 +23109,30 @@ pub fn graphics_option_args(args: &[Expr]) -> Vec<Expr> {
     .collect()
 }
 
+/// An `Image` as a primitive whose coordinates are its pixel grid: it fills
+/// `{0, w} × {0, h}`.
+fn image_pixel_raster(image: &Expr, w: f64, h: f64) -> Expr {
+  let corner =
+    |x: f64, y: f64| Expr::List(vec![Expr::Real(x), Expr::Real(y)].into());
+  call(
+    "Raster",
+    vec![
+      image.clone(),
+      Expr::List(vec![corner(0.0, 0.0), corner(w, h)].into()),
+    ],
+  )
+}
+
+/// The `PlotRange` that shows exactly the pixels of [`image_pixel_raster`].
+fn image_pixel_plot_range(w: f64, h: f64) -> Expr {
+  let range =
+    |hi: f64| Expr::List(vec![Expr::Integer(0), Expr::Real(hi)].into());
+  rule_expr(
+    id_expr("PlotRange"),
+    Expr::List(vec![range(w), range(h)].into()),
+  )
+}
+
 pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Math inside a picture keeps its italics even when the picture is drawn
   // as part of an SVG export of a larger expression.
@@ -23137,6 +23161,43 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       let inner: Vec<Expr> = inner.iter().cloned().collect();
       return graphics_ast(&inner);
+    }
+    // `Graphics[img]` for an `Image` shows its pixels, at the size the image
+    // itself is shown at unless the `Graphics` names an `ImageSize`.
+    Expr::Image {
+      width,
+      height,
+      display_size,
+      ..
+    } if *width > 0 && *height > 0 => {
+      let (w, h) = (*width as f64, *height as f64);
+      let (shown_w, shown_h) = display_size.unwrap_or((*width, *height));
+      let mut with_raster = vec![image_pixel_raster(&content, w, h)];
+      with_raster.extend(args[1..].iter().cloned());
+      for default in [
+        image_pixel_plot_range(w, h),
+        rule_expr(
+          id_expr("ImageSizeRaw"),
+          Expr::List(
+            vec![
+              Expr::Integer(shown_w as i128),
+              Expr::Integer(shown_h as i128),
+            ]
+            .into(),
+          ),
+        ),
+      ] {
+        let Some((name, _)) = option_name_value(&default) else {
+          continue;
+        };
+        if !args[1..]
+          .iter()
+          .any(|o| option_name_value(o).is_some_and(|(n, _)| n == name))
+        {
+          with_raster.push(default);
+        }
+      }
+      return graphics_ast(&with_raster);
     }
     _ => {}
   }
@@ -40475,26 +40536,9 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .push(rule_expr(id_expr("ImageSize"), Expr::Integer(*dw as i128)));
         }
         layers.push(Layer::Prims(merged_primitives.len()));
-        let corner = |x: f64, y: f64| {
-          Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
-        };
-        merged_primitives.push(call(
-          "Raster",
-          vec![
-            expr_ref.clone(),
-            Expr::List(vec![corner(0.0, 0.0), corner(w, h)].into()),
-          ],
-        ));
+        merged_primitives.push(image_pixel_raster(expr_ref, w, h));
         if graphic_count == 1 {
-          let range =
-            |hi: f64| Expr::List(vec![Expr::Integer(0), Expr::Real(hi)].into());
-          merge_option(
-            &mut merged_options,
-            &rule_expr(
-              id_expr("PlotRange"),
-              Expr::List(vec![range(w), range(h)].into()),
-            ),
-          );
+          merge_option(&mut merged_options, &image_pixel_plot_range(w, h));
         }
       }
       _ => {}

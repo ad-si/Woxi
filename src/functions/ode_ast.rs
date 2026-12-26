@@ -5346,7 +5346,11 @@ pub(crate) fn restore_compound_heads(
   expr: &Expr,
   renames: &[(Expr, String)],
 ) -> Expr {
-  if renames.is_empty() {
+  // An `InterpolatingFunction` holds numbers only.
+  if renames.is_empty()
+    || matches!(expr, Expr::FunctionCall { name, .. }
+      if name == "InterpolatingFunction")
+  {
     return expr.clone();
   }
   if let Expr::Identifier(name) = expr
@@ -8786,7 +8790,13 @@ fn ndsolve_system(
     }
   }
   ordered.append(&mut rules);
-  Ok(Some(Expr::List(vec![Expr::List(ordered.into())].into())))
+  let mut solution = Expr::List(vec![Expr::List(ordered.into())].into());
+  // The steps above this one (renamed heads, regrouped components, the
+  // caller's own `[[…]]` and `/.`) pass the solution on by copying it; with
+  // shared tables that copies pointers rather than every step of every
+  // unknown.
+  crate::evaluator::core_eval::share_large_lists(&mut solution, 0);
+  Ok(Some(solution))
 }
 
 /// The solution rules of an initial value problem integrated in arbitrary
@@ -20049,6 +20059,23 @@ fn evaluate_interpolating_function_values(
     _ => 0,
   };
 
+  // At an argument that is not a number (`f[t]`, before `t` gets its value)
+  // the call stays as it is, whatever the table holds, so the table is not
+  // read: a solution of a large system is evaluated in that form every time
+  // it is looked up.
+  let point = if matches!(&call_args[0], Expr::String(_)) {
+    None
+  } else {
+    let x = crate::evaluator::evaluate_expr_to_expr(&call_args[0])?;
+    let Ok(x) = interp_value_to_f64(&x) else {
+      return Ok(Expr::CurriedCall {
+        func: Box::new(unevaluated("InterpolatingFunction", func_args)),
+        args: call_args.to_vec(),
+      });
+    };
+    Some(x)
+  };
+
   // An interpolating B-spline (`Method -> "Spline"`).
   if let Some(sp) =
     crate::functions::spline_interpolation::Spline::from_data(data, order)
@@ -20073,15 +20100,16 @@ fn evaluate_interpolating_function_values(
   }
 
   // Values with derivatives: `{{x}, f, f', …}` rows, read straight from
-  // the table at a machine point inside it.
+  // the table at a point inside it when its coordinates are machine numbers
+  // (an exact point gives a machine number there, too).
   if let Expr::List(items) = data
-    && let Expr::Real(x) = &call_args[0]
+    && let Some(x) = point
     && let Some(v) =
       crate::functions::hermite_interpolation::evaluate_sorted_machine(
         items,
         order,
         derivative_order,
-        *x,
+        x,
       )
   {
     return Ok(Expr::Real(v));
