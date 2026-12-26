@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- Translucent polygons that pass through each other in `Graphics3D` are
+    drawn in as few pieces as their depth order allows, so light seams no
+    longer cross their faces.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,

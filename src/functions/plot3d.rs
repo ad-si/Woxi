@@ -1266,6 +1266,49 @@ fn join_outline_pieces(
   runs
 }
 
+/// Whether a triangle is a translucent facet of a smooth surface, painted
+/// in layers (see [`TranslucentLayers`]).
+fn painted_in_layers(t: &Triangle) -> bool {
+  t.opacity > 0.0
+    && t.opacity < 1.0
+    && t.texture.is_none()
+    && t.vertex_colors.is_some()
+    && t.boundary == [false; 3]
+}
+
+/// For each of the triangles `tris` (in draw order), the range of those
+/// filled together with it as one shape (see [`translucent_face_run`]).
+fn painted_run_bounds(tris: &[Triangle]) -> Vec<(usize, usize)> {
+  let mut bounds = Vec::with_capacity(tris.len());
+  while bounds.len() < tris.len() {
+    let start = bounds.len();
+    let count = if painted_in_layers(&tris[start]) {
+      1
+    } else {
+      translucent_face_run(tris, start).len()
+    };
+    bounds.extend(std::iter::repeat_n((start, start + count), count));
+  }
+  bounds
+}
+
+/// The slot and latest slot of an outline edge of the face `owner`, moved
+/// ahead of the whole run (`runs`, see [`painted_run_bounds`]) whose piece
+/// `latest` is the first to hide the edge. All pieces of a run are painted
+/// where its first one is, so an edge placed between them would show over
+/// the face hiding it.
+fn place_before_hiding_run(
+  runs: &[(usize, usize)],
+  owner: usize,
+  slot: usize,
+  latest: usize,
+) -> (usize, usize) {
+  match runs.get(latest) {
+    Some(&(start, _)) if owner < start => (slot.min(start), start),
+    _ => (slot, latest),
+  }
+}
+
 /// How far, in pixels, the fill of a face reaches past its outline: the
 /// band it is widened by plus half the hairline it is stroked with.
 const OUTLINE_HALO_PX: f64 = 0.75;
@@ -2718,7 +2761,7 @@ fn painter_sorted(
   let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
   let depths: Vec<_> = triangles.iter().map(|t| t.depth).collect();
   let opacities: Vec<_> = triangles.iter().map(|t| t.opacity).collect();
-  let faces = translucent_faces(&triangles, &worlds);
+  let links = translucent_face_links(&triangles, &worlds);
   let order = painter_order(
     &worlds,
     &projected,
@@ -2726,7 +2769,7 @@ fn painter_sorted(
     &opacities,
     camera,
     edges,
-    Some(&faces),
+    Some(&links),
   );
   let mut slots: Vec<Option<Triangle>> =
     triangles.into_iter().map(Some).collect();
@@ -2735,24 +2778,24 @@ fn painter_sorted(
   (triangles, worlds)
 }
 
-/// The translucent flat polygon each triangle is a piece of, as an id shared
-/// by its pieces: triangles that are cuts of one triangulated face (not
-/// outlined on every edge), share a corner-exact edge, lie in one plane and
-/// are styled alike belong together. Every other triangle is its own face.
-fn translucent_faces(
+/// The representative of `k`'s set in a union-find forest.
+fn find_root(parent: &mut [usize], mut k: usize) -> usize {
+  while parent[k] != k {
+    parent[k] = parent[parent[k]];
+    k = parent[k];
+  }
+  k
+}
+
+/// The pairs of triangles that are neighboring pieces of one translucent
+/// flat polygon, in ascending order: cuts of one triangulated face (not
+/// outlined on every edge) that share a corner-exact edge, lie in one plane
+/// and are styled alike.
+fn translucent_face_links(
   triangles: &[Triangle],
   worlds: &[[Point3D; 3]],
-) -> Vec<usize> {
+) -> Vec<(usize, usize)> {
   use std::collections::HashMap;
-  let n = triangles.len();
-  let mut parent: Vec<usize> = (0..n).collect();
-  fn find(parent: &mut [usize], mut k: usize) -> usize {
-    while parent[k] != k {
-      parent[k] = parent[parent[k]];
-      k = parent[k];
-    }
-    k
-  }
   let piece = |t: &Triangle| {
     t.opacity > 0.0
       && t.opacity < 1.0
@@ -2787,38 +2830,149 @@ fn translucent_faces(
         .push(k);
     }
   }
+  let mut links = Vec::new();
   for sharing in by_edge.values() {
     for (x, &i) in sharing.iter().enumerate() {
       for &j in &sharing[x + 1..] {
         if alike(&triangles[i], &triangles[j])
           && coplanar(&worlds[i], &worlds[j], tolerance)
         {
-          let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
-          parent[ri.max(rj)] = ri.min(rj);
+          links.push((i, j));
         }
       }
     }
   }
-  (0..n).map(|k| find(&mut parent, k)).collect()
+  links.sort_unstable();
+  links.dedup();
+  links
+}
+
+/// Most draw-order constraints `rejoin_face_pieces` may follow in all;
+/// pieces it has not come to by then stay apart.
+const REJOIN_PIECES_BUDGET: usize = 20_000_000;
+
+/// Joins neighboring pieces of a face (`links`, tried in the given order)
+/// into one node wherever the nodes can still be drawn back to front, each
+/// in one go. `node_after` lists the nodes to be drawn after each node.
+/// Returns the node each one was joined into (itself when left alone).
+fn rejoin_face_pieces(
+  node_after: &[Vec<usize>],
+  links: &[(usize, usize)],
+) -> Vec<usize> {
+  let n = node_after.len();
+  let mut parent: Vec<usize> = (0..n).collect();
+  let mut after = node_after.to_vec();
+  let mut seen = vec![usize::MAX; n];
+  let mut round = 0;
+  let mut budget = REJOIN_PIECES_BUDGET;
+  // Two nodes can be drawn in one go unless something has to be drawn
+  // between them. Once that holds it holds for good, since joining nodes
+  // only adds constraints, so each link needs to be tried just once.
+  for &(i, j) in links {
+    let (a, b) = (find_root(&mut parent, i), find_root(&mut parent, j));
+    if a == b {
+      continue;
+    }
+    let mut separated = false;
+    for (from, to) in [(a, b), (b, a)] {
+      round += 1;
+      seen[from] = round;
+      let mut stack = vec![from];
+      while let Some(k) = stack.pop() {
+        if after[k].len() >= budget {
+          return (0..n).map(|k| find_root(&mut parent, k)).collect();
+        }
+        budget -= after[k].len();
+        for &next in &after[k] {
+          let next = find_root(&mut parent, next);
+          if next == to {
+            // A constraint between the two themselves separates nothing.
+            separated |= k != from;
+          } else if seen[next] != round {
+            seen[next] = round;
+            stack.push(next);
+          }
+        }
+        if separated {
+          break;
+        }
+      }
+      if separated {
+        break;
+      }
+    }
+    if !separated {
+      let (keep, gone) = (a.min(b), a.max(b));
+      parent[gone] = keep;
+      let moved = std::mem::take(&mut after[gone]);
+      after[keep].extend(moved);
+    }
+  }
+  (0..n).map(|k| find_root(&mut parent, k)).collect()
+}
+
+/// `group` (pieces of one face) from its lowest `rank` on, each further
+/// piece bordering (`neighbors`) one already listed where there is such a
+/// piece: only bordering pieces are filled as one shape (see
+/// [`translucent_face_run`]).
+fn connected_piece_order(
+  group: &[usize],
+  rank: &[usize],
+  neighbors: &std::collections::HashMap<usize, Vec<usize>>,
+) -> Vec<usize> {
+  use std::cmp::Reverse;
+  let mut left: std::collections::BTreeSet<(usize, usize)> =
+    group.iter().map(|&k| (rank[k], k)).collect();
+  let mut bordering = std::collections::BinaryHeap::new();
+  let mut order = Vec::with_capacity(group.len());
+  while let Some(&lowest) = left.first() {
+    bordering.push(Reverse(lowest));
+    while let Some(Reverse(piece)) = bordering.pop() {
+      if !left.remove(&piece) {
+        continue;
+      }
+      order.push(piece.1);
+      for &k in neighbors.get(&piece.1).into_iter().flatten() {
+        if left.contains(&(rank[k], k)) {
+          bordering.push(Reverse((rank[k], k)));
+        }
+      }
+    }
+  }
+  order
 }
 
 /// Back-to-front order of the triangles under the draw-order constraints
 /// `after` (lowest `rank` first among those free to go), with the pieces of
-/// each translucent face (`faces`, see [`translucent_faces`]) drawn one
-/// after another: a face is ordered as one node carrying all its pieces'
+/// each translucent face (joined by `links`, see
+/// [`translucent_face_links`]) drawn one after another: a face is ordered as one node carrying all its pieces'
 /// constraints. Painted in a row, the pieces are filled as one shape, so no
 /// anti-aliasing seam traces the triangulation across the face (the two
 /// caps of a thin translucent disk otherwise interleave by depth). A face
-/// whose node would close a cycle of constraints, so that no order draws
-/// it in one go, is ordered piece by piece.
+/// whose node would close a cycle of constraints (two faces passing through
+/// each other) is ordered in as few parts as the constraints allow, the
+/// faces largest on screen (`projected`) first: the cut left in a smaller
+/// face mostly runs along the larger one it passes through, where no seam
+/// stands out.
 fn order_keeping_faces_together(
   after: &[Vec<usize>],
   rank: &[usize],
-  faces: &[usize],
+  links: &[(usize, usize)],
+  projected: &[[(f64, f64); 3]],
 ) -> Vec<usize> {
   let n = after.len();
+  let mut parent: Vec<usize> = (0..n).collect();
+  let mut neighbors: std::collections::HashMap<usize, Vec<usize>> =
+    std::collections::HashMap::new();
+  for &(i, j) in links {
+    let (a, b) = (find_root(&mut parent, i), find_root(&mut parent, j));
+    parent[a.max(b)] = a.min(b);
+    neighbors.entry(i).or_default().push(j);
+    neighbors.entry(j).or_default().push(i);
+  }
+  let faces: Vec<usize> = (0..n).map(|k| find_root(&mut parent, k)).collect();
   let mut size = vec![0usize; n];
-  for &f in faces {
+  for &f in &faces {
     size[f] += 1;
   }
   let mut whole: Vec<bool> = size.iter().map(|&c| c > 1).collect();
@@ -2872,17 +3026,53 @@ fn order_keeping_faces_together(
     if split_any {
       continue;
     }
+    // Put the faces that cannot stay whole back together in parts.
+    let mut split_links: Vec<(usize, usize)> = links
+      .iter()
+      .copied()
+      .filter(|&(i, _)| !whole[faces[i]])
+      .collect();
+    if !split_links.is_empty() {
+      let mut area = vec![0.0; n];
+      for (&f, [a, b, c]) in faces.iter().zip(projected) {
+        area[f] +=
+          ((b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1)).abs();
+      }
+      // Areas equal up to rounding are ties, kept in the given order.
+      let quantum = area.iter().copied().fold(0.0, f64::max) * 1e-9;
+      let key = |i: usize| (area[faces[i]] / quantum.max(1e-300)).round();
+      split_links.sort_by(|&(i, _), &(j, _)| {
+        key(j).total_cmp(&key(i)).then(faces[i].cmp(&faces[j]))
+      });
+      for link in &mut split_links {
+        *link = (node_of[link.0], node_of[link.1]);
+      }
+      let joined = rejoin_face_pieces(&node_after, &split_links);
+      for node in 0..members.len() {
+        let into = joined[node];
+        if into != node {
+          let moved = std::mem::take(&mut members[node]);
+          members[into].extend(moved);
+          let moved = std::mem::take(&mut node_after[node]);
+          node_after[into].extend(moved);
+        }
+      }
+      for (node, list) in node_after.iter_mut().enumerate() {
+        for next in list.iter_mut() {
+          *next = joined[*next];
+        }
+        list.retain(|&next| next != node);
+        list.sort_unstable();
+        list.dedup();
+      }
+    }
     let node_rank: Vec<usize> = members
       .iter()
       .map(|m| m.iter().map(|&k| rank[k]).min().unwrap_or(usize::MAX))
       .collect();
     return topological_order_breaking_cycles(&node_after, &node_rank)
       .into_iter()
-      .flat_map(|node| {
-        let mut group = members[node].clone();
-        group.sort_unstable_by_key(|&k| rank[k]);
-        group
-      })
+      .flat_map(|node| connected_piece_order(&members[node], rank, &neighbors))
       .collect();
   }
 }
@@ -2900,7 +3090,7 @@ fn painter_order(
   opacities: &[f64],
   camera: &Camera,
   edges: Option<Vec<Vec<usize>>>,
-  faces: Option<&[usize]>,
+  face_links: Option<&[(usize, usize)]>,
 ) -> Vec<usize> {
   let n = verts.len();
   // Depths that agree to within rounding noise are ties, kept in the order
@@ -2931,8 +3121,10 @@ fn painter_order(
   for (r, &k) in by_depth.iter().enumerate() {
     rank[k] = r;
   }
-  match faces {
-    Some(faces) => order_keeping_faces_together(&after, &rank, faces),
+  match face_links {
+    Some(links) => {
+      order_keeping_faces_together(&after, &rank, links, projected)
+    }
     None => topological_order_breaking_cycles(&after, &rank),
   }
 }
@@ -25377,6 +25569,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
+    let painted_runs = if outline_segs.is_empty() {
+      Vec::new()
+    } else {
+      painted_run_bounds(&all_triangles)
+    };
     let place_outlines = |segs: &[[Point3D; 2]], owners: &[usize]| {
       outline_draw_slots(
         &triangle_vertices,
@@ -25387,6 +25584,14 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         OUTLINE_HALO_PX / scale.abs().max(1e-300),
         depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
       )
+      .into_iter()
+      .zip(owners)
+      .map(|((slot, latest, partly), &owner)| {
+        let (slot, latest) =
+          place_before_hiding_run(&painted_runs, owner, slot, latest);
+        (slot, latest, partly)
+      })
+      .collect::<Vec<_>>()
     };
     let placed = place_outlines(&outline_segs, &outline_owners);
     let partly_hidden: Vec<bool> = placed
@@ -25523,15 +25728,6 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     > = std::collections::HashMap::new();
     let flat_color =
       |t: &Triangle| t.vertex_colors.is_none().then_some(t.color);
-    // The translucent facets of a smooth surface are painted in layers
-    // (see `TranslucentLayers`).
-    let layered = |t: &Triangle| {
-      t.opacity > 0.0
-        && t.opacity < 1.0
-        && t.texture.is_none()
-        && t.vertex_colors.is_some()
-        && t.boundary == [false; 3]
-    };
     let mut layer = TranslucentLayers::default();
     for t in all_triangles
       .iter()
@@ -25602,7 +25798,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       // A facet painted on its own goes before the open translucent
       // layers when it covers none of them, after them otherwise.
-      if !layered(tri) {
+      if !painted_in_layers(tri) {
         let corners = tri.projected.map(|(px, py)| to_svg(px, py));
         if tri.boundary != [false; 3] || layer.covers(&corners) {
           layer.close(&mut svg);
@@ -25685,7 +25881,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else {
           paint.as_str()
         };
-        if layered(tri) {
+        if painted_in_layers(tri) {
           let corners = [(x0, y0), (x1, y1), (x2, y2)];
           layer.admit(&mut svg, tri.opacity, LayerFacet { corners, paint });
           continue;
@@ -40531,6 +40727,24 @@ mod painter_order_tests {
       join_outline_pieces(&[(5, FREE), (3, 5), (7, FREE)]),
       vec![(0, 2, 5), (2, 3, 7)]
     );
+  }
+
+  /// The pieces of a translucent face are painted together where its first
+  /// piece is: an edge one of them hides goes ahead of all of them.
+  #[test]
+  fn outline_goes_before_the_whole_run_hiding_it() {
+    // Face 0, a run of the faces 1 to 3, and face 4.
+    let runs = [(0, 1), (1, 4), (1, 4), (1, 4), (4, 5)];
+    assert_eq!(place_before_hiding_run(&runs, 0, 2, 3), (1, 1));
+    assert_eq!(place_before_hiding_run(&runs, 0, 1, 2), (1, 1));
+    // Hidden by a later face only, or by none.
+    assert_eq!(place_before_hiding_run(&runs, 0, 2, 4), (2, 4));
+    assert_eq!(
+      place_before_hiding_run(&runs, 0, 2, usize::MAX),
+      (2, usize::MAX)
+    );
+    // An edge of the run itself stays where it is.
+    assert_eq!(place_before_hiding_run(&runs, 1, 2, 3), (2, 3));
   }
 
   /// A facet's tolerance for counting as in front of a line follows its
