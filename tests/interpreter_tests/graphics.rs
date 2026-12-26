@@ -16735,6 +16735,43 @@ mod plot3d {
       );
     }
 
+    /// A profile that bends between the samples of the default grid (a
+    /// bellows: a sine over several periods) gets a finer grid along `t`,
+    /// so its crests stay round and the facets do not fold over each other
+    /// along the silhouette. A straight profile keeps the default grid. The
+    /// mesh keeps the same number of lines either way.
+    #[test]
+    fn bending_profile_refines_the_t_grid() {
+      clear_state();
+      // Points of the surface, and the segments of the mesh.
+      let counts = |plot: &str| {
+        interpret(&format!(
+          "g = First[{plot}]; \
+           {{Length[g[[1]]], Length[Cases[g, Line[s_] :> s, Infinity][[-1]]]}}"
+        ))
+        .unwrap()
+      };
+      // 50 cells around, 200 along t; 18 mesh lines in each direction.
+      assert_eq!(
+        counts("RevolutionPlot3D[{Sin[t]/2 + 4, 0.3 t}, {t, 0, 30}]"),
+        format!("{{{}, {}}}", 201 * 51, 18 * 50 + 18 * 200)
+      );
+      assert_eq!(
+        counts("RevolutionPlot3D[{t + 1, t}, {t, 0, 30}]"),
+        format!("{{{}, {}}}", 51 * 51, 18 * 50 + 18 * 50)
+      );
+      // The 3-coordinate form with a camera of its own (drawn through
+      // `Graphics3D`) is refined the same way.
+      assert_eq!(
+        interpret(
+          "Length[First[RevolutionPlot3D[{Sin[t]/2 + 4, 0, 0.3 t}, \
+           {t, 0, 30}, ViewPoint -> {10, 10, 4}]][[1]]]"
+        )
+        .unwrap(),
+        (201 * 51).to_string()
+      );
+    }
+
     /// `ViewPoint` given to the plot itself turns the camera.
     #[test]
     fn view_point_turns_the_camera() {
