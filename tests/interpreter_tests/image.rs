@@ -12903,3 +12903,63 @@ mod combining_marks_in_text_runs {
     }
   }
 }
+
+/// usvg drops the leading space of a `<tspan>` nested in a line of text even
+/// when no space precedes it, so `k[A]` was drawn for `k [A]` with a styled
+/// `" [A]"`. Such runs are marked to keep it.
+#[cfg(not(target_arch = "wasm32"))]
+mod leading_spaces_of_text_runs {
+  use std::borrow::Cow;
+  use woxi::functions::image_ast::keep_leading_span_spaces;
+
+  #[test]
+  fn a_run_after_text_keeps_its_leading_space() {
+    assert_eq!(
+      keep_leading_span_spaces(
+        "<text x=\"5\">k<tspan fill=\"red\"> [A]</tspan>, \
+         <tspan>b</tspan><tspan> c</tspan></text>"
+      ),
+      "<text x=\"5\">k<tspan fill=\"red\" xml:space=\"preserve\"> [A]</tspan>, \
+       <tspan>b</tspan><tspan xml:space=\"preserve\"> c</tspan></text>"
+    );
+  }
+
+  #[test]
+  fn spaces_a_browser_collapses_are_left_alone() {
+    for svg in [
+      // After another space.
+      "<text x=\"5\">k <tspan> [A]</tspan></text>",
+      // At the start of the text or of a positioned line.
+      "<text x=\"5\"><tspan> [A]</tspan></text>",
+      "<text x=\"5\">k<tspan x=\"5\" dy=\"9\"> [A]</tspan></text>",
+      // Spaces are preserved already.
+      "<text x=\"5\" xml:space=\"preserve\">k<tspan> [A]</tspan></text>",
+      // The text after an empty run is not inside it.
+      "<text x=\"5\">k<tspan/> [A]</text>",
+      // Runs of blanks collapse.
+      "<text x=\"5\">k<tspan>  [A]</tspan></text>",
+      // Not text at all.
+      "<g><title>k</title></g>",
+    ] {
+      assert!(
+        matches!(keep_leading_span_spaces(svg), Cow::Borrowed(_)),
+        "{svg}"
+      );
+    }
+  }
+
+  /// The styled run is drawn exactly where the unstyled text puts it.
+  #[test]
+  fn a_styled_run_is_spaced_like_plain_text() {
+    let raster = |label: &str| {
+      super::interpret(&format!(
+        "ImageData[Rasterize[Graphics[{{Text[Row[{label}], {{0, 0}}]}}, \
+         ImageSize -> {{120, 40}}]]]"
+      ))
+      .unwrap()
+    };
+    let plain = raster("{\"k\", \" [A]\"}");
+    assert_eq!(raster("{\"k\", Style[\" [A]\", Black]}"), plain);
+    assert_ne!(raster("{\"k\", \"[A]\"}"), plain);
+  }
+}

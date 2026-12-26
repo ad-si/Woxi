@@ -12620,11 +12620,7 @@ fn framed_label_picture(
         start = end + 1;
       }
       // A `Column` sets its items flush left unless told otherwise.
-      if anchor.is_none()
-        && matches!(content, Expr::FunctionCall { name, .. } if name == "Column")
-      {
-        anchor = Some("start");
-      }
+      anchor = anchor.or_else(|| default_column_line_anchor(content));
     }
   }
   let ncols = rows
@@ -13370,9 +13366,11 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     None => text,
   };
   // A `Column`'s own alignment wins over a `TextAlignment` the label's
-  // `Style` wrapper gives its lines.
-  local_style.text_line_anchor =
-    column_line_anchor(content).or(style_line_anchor);
+  // `Style` wrapper gives its lines; a `Column` left without either sets its
+  // items flush left.
+  local_style.text_line_anchor = column_line_anchor(content)
+    .or(style_line_anchor)
+    .or_else(|| default_column_line_anchor(content));
   local_style.text_align_char = column_alignment_char(content);
 
   // `Offset[{dx, dy}, pos]` places the label `dx`, `dy` screen points from
@@ -13614,10 +13612,6 @@ fn split_framed_column_label(
   true
 }
 
-/// The horizontal alignment `Column[{…}, Left | Right]` (or
-/// `Alignment -> …`) gives the lines of a label, as the SVG `text-anchor` of
-/// the block's edge; `None` for centered lines and for anything but a
-/// `Column`.
 /// The SVG `text-anchor` a `TextAlignment -> …` style directive gives the
 /// lines of a multi-line label: `Some(Some("start"))` for `Left`,
 /// `Some(Some("end"))` for `Right`, `Some(None)` for `Center` (the default
@@ -13644,6 +13638,25 @@ fn text_alignment_line_anchor(d: &Expr) -> Option<Option<&'static str>> {
   }
 }
 
+/// The SVG `text-anchor` of the lines of a `Column` that names no alignment
+/// of its own: flush left, a `Column`'s default. `None` for a `Column` with
+/// an explicit alignment and for anything but a `Column`.
+fn default_column_line_anchor(content: &Expr) -> Option<&'static str> {
+  match content {
+    Expr::FunctionCall { name, args }
+      if name == "Column" && column_alignment(args).is_none() =>
+    {
+      Some("start")
+    }
+    _ => None,
+  }
+}
+
+/// The horizontal alignment `Column[{…}, Left | Right]` (or
+/// `Alignment -> …`) gives the lines of a label, as the SVG `text-anchor` of
+/// the block's edge; `None` for centered lines, for a `Column` that names no
+/// alignment (see [`default_column_line_anchor`]) and for anything but a
+/// `Column`.
 fn column_line_anchor(content: &Expr) -> Option<&'static str> {
   let Expr::FunctionCall { name, args } = content else {
     return None;
@@ -21920,6 +21933,12 @@ fn render_primitive_smoothing_as_given(
       // A label set in a box of fixed width (`Pane[…, w]`,
       // `Row[…, ImageSize -> w]`) is positioned by that box.
       let block_w = style.text_block_width.filter(|_| frame.is_none());
+      // The widest line's advance, each line at its own size.
+      let lines_w = text
+        .split('\n')
+        .zip(text_line_sizes(text, styled_ranges, fs))
+        .map(|(line, size)| label_line_width_em(line) * size)
+        .fold(0.0, f64::max);
       let box_w = if frame.is_some() {
         text_w
       } else if let Some(w) = block_w {
@@ -21927,11 +21946,7 @@ fn render_primitive_smoothing_as_given(
       } else if let Some((w, _)) = fraction_size {
         w
       } else {
-        text
-          .split('\n')
-          .map(label_line_width_em)
-          .fold(0.0, f64::max)
-          * fs
+        lines_w
       };
       // A single line flush with one edge of its box hangs from that edge,
       // just as the lines of a multi-line label do.
@@ -22096,7 +22111,7 @@ fn render_primitive_smoothing_as_given(
           LabelRow::Fraction(..) => 2.2 * fs,
         };
         let total: f64 = rows.iter().map(row_height).sum();
-        let half_width = longest * fs * 0.5 / 2.0;
+        let half_width = lines_w / 2.0;
         let mut y = sy - total / 2.0;
         out.push_str(&format!("<g{rotate_attr}>"));
         for row in &rows {
@@ -22168,11 +22183,9 @@ fn render_primitive_smoothing_as_given(
           let left_x = sx - block.width() / 2.0;
           (block, left_x)
         });
-        // Left/right-aligned lines hang from the block's edge, half of its
-        // (estimated) width either side of the anchor.
-        let half_width = style
-          .text_block_width
-          .map_or(longest * fs * 0.5 / 2.0, |w| w / 2.0);
+        // Left/right-aligned lines hang from the block's edge, half of the
+        // width the offset positions it by either side of its center.
+        let half_width = style.text_block_width.unwrap_or(lines_w) / 2.0;
         let (line_anchor, sx) = match style.text_line_anchor {
           Some("start") => ("start", sx - half_width),
           Some(_) => ("end", sx + half_width),

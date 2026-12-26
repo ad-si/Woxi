@@ -302,6 +302,11 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- A `Column` label of `Text` in a `Graphics` sets its lines flush left by
+    default, as in Wolfram, instead of centering them, and an offset such as
+    `{-1, 0}` puts the edge of the lines exactly on the anchor.
+- Woxi Studio, `Rasterize` and the PDF and PNG exports keep the leading space
+    of a styled part of a label (`Row[{"k", Style[" [A]", Blue]}]`).
 
 # 2026-12-07 - 0.5.0
 

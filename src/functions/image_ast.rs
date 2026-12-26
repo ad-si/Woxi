@@ -14961,7 +14961,8 @@ pub fn load_embedded_fonts(fontdb: &mut resvg::usvg::fontdb::Database) {
 /// Prepare the text of `svg` for usvg (rasterization or PDF export), so
 /// usvg lays it out the way a browser does: pin its script shifts
 /// ([`pin_script_baseline_shifts`]), keep combining marks in the run of
-/// their base ([`unwrap_spans_before_combining_marks`]) and slant italic
+/// their base ([`unwrap_spans_before_combining_marks`]), keep the blank a
+/// styled run starts with ([`keep_leading_span_spaces`]) and slant italic
 /// text whose face has no italic ([`synthesize_oblique_text`]).
 /// Call this on every SVG before it is parsed with usvg.
 #[cfg(not(target_arch = "wasm32"))]
@@ -14970,20 +14971,95 @@ pub fn prepare_svg_text<'a>(
   fontdb: &resvg::usvg::fontdb::Database,
 ) -> std::borrow::Cow<'a, str> {
   use std::borrow::Cow;
-  let pinned = pin_script_baseline_shifts(svg);
-  let unwrapped = match unwrap_spans_before_combining_marks(&pinned) {
-    Cow::Borrowed(_) => None,
-    Cow::Owned(s) => Some(s),
-  };
-  let text = unwrapped.as_deref().unwrap_or(&pinned);
-  match synthesize_oblique_text(text, fontdb) {
-    Cow::Owned(s) => Cow::Owned(s),
-    Cow::Borrowed(_) => match (unwrapped, pinned) {
-      (Some(s), _) => Cow::Owned(s),
-      (None, Cow::Owned(s)) => Cow::Owned(s),
-      (None, Cow::Borrowed(_)) => Cow::Borrowed(svg),
-    },
+  // Runs `pass` over `text`, holding on to the borrow when it changes nothing.
+  fn step(
+    text: Cow<'_, str>,
+    pass: impl Fn(&str) -> Cow<'_, str>,
+  ) -> Cow<'_, str> {
+    let changed = match pass(&text) {
+      Cow::Owned(s) => Some(s),
+      Cow::Borrowed(_) => None,
+    };
+    changed.map_or(text, Cow::Owned)
   }
+  let text = pin_script_baseline_shifts(svg);
+  let text = step(text, unwrap_spans_before_combining_marks);
+  let text = step(text, keep_leading_span_spaces);
+  step(text, |s| synthesize_oblique_text(s, fontdb))
+}
+
+/// Keep the blank a `<tspan>` starts with when text precedes it on the same
+/// line (`k<tspan fill="blue"> [A]</tspan>`).
+///
+/// usvg removes the leading space of every text node nested deeper than the
+/// one before it, whether or not that one ends in a space, where a browser
+/// only collapses the second of two adjacent spaces. Such a `<tspan>` is
+/// marked `xml:space="preserve"`; the spaces both of them drop (at the start
+/// of a line, or after another space) and text that already states its
+/// `xml:space` are left alone.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn keep_leading_span_spaces(svg: &str) -> std::borrow::Cow<'_, str> {
+  use std::borrow::Cow;
+  const MARK: &str = " xml:space=\"preserve\"";
+  // Where to insert the attribute: just inside the `>` of a start tag.
+  let mut inserts: Vec<usize> = Vec::new();
+  let mut pos = 0;
+  while let Some(found) = svg[pos..].find("<text") {
+    let start = pos + found;
+    pos = start + "<text".len();
+    if !svg[pos..].starts_with([' ', '>', '\n']) {
+      continue;
+    }
+    let Some(len) = svg[start..].find("</text>") else {
+      break;
+    };
+    let end = start + len;
+    if svg[start..end].contains("xml:space") {
+      pos = end;
+      continue;
+    }
+    // The last character drawn on the current line, if any.
+    let mut prev: Option<char> = None;
+    let mut at = start;
+    while at < end {
+      let Some(tag_len) = svg[at..end].find('>') else {
+        break;
+      };
+      let tag_end = at + tag_len;
+      let tag = &svg[at..tag_end];
+      let text_end = svg[tag_end..end].find('<').map_or(end, |i| tag_end + i);
+      let run = &svg[tag_end + 1..text_end];
+      // An absolute position starts a new line.
+      if tag.contains(" x=\"") || tag.contains(" y=\"") {
+        prev = None;
+      }
+      if tag.starts_with("<tspan")
+        && !tag.ends_with('/')
+        && run.starts_with(' ')
+        && prev.is_some_and(|c| !c.is_whitespace())
+        // Preserving would also keep the runs of blanks a browser collapses.
+        && !run.contains("  ")
+        && !run.contains(['\n', '\t', '\r'])
+      {
+        inserts.push(tag_end);
+      }
+      prev = run.chars().next_back().or(prev);
+      at = text_end;
+    }
+    pos = end;
+  }
+  if inserts.is_empty() {
+    return Cow::Borrowed(svg);
+  }
+  let mut out = String::with_capacity(svg.len() + inserts.len() * MARK.len());
+  let mut copied = 0;
+  for at in inserts {
+    out.push_str(&svg[copied..at]);
+    out.push_str(MARK);
+    copied = at;
+  }
+  out.push_str(&svg[copied..]);
+  Cow::Owned(out)
 }
 
 /// How far a subscript (`baseline-shift="sub"`) is lowered, in ems of the
