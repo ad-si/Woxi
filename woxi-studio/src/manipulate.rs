@@ -4904,7 +4904,7 @@ impl ManipulateState {
     woxi::set_clock_time(Some(self.clock_start.elapsed().as_secs_f64()));
     let (
       (render, raw_render),
-      updated_bindings,
+      (updated_bindings, display_assigned),
       display_trees,
       (enabled, faces, continuous),
       (visible, shown_parts),
@@ -5008,11 +5008,20 @@ impl ManipulateState {
       {
         render = Ok(fitted);
       }
-      let updated_bindings = read_manipulate_state(&binding_names);
+      let mut updated_bindings = read_manipulate_state(&binding_names);
       let trees: Vec<_> = displays
         .iter()
         .map(|d| build_manipulate_display(d, &[]))
         .collect();
+      // A `Dynamic` of the panel may assign to the widget's variables as it
+      // is displayed (`Animator[If[n > max, n = max]; Dynamic[n], …]` keeps
+      // `n` inside a range another control shrank).
+      let mut display_assigned = false;
+      if displays.iter().any(|d| d.contains('=')) {
+        let after_displays = read_manipulate_state(&binding_names);
+        display_assigned = after_displays != updated_bindings;
+        updated_bindings = after_displays;
+      }
       let enabled: Vec<bool> = control_enabled
         .iter()
         .map(|c| match c {
@@ -5123,7 +5132,7 @@ impl ManipulateState {
         .collect();
       (
         (render, raw_render),
-        updated_bindings,
+        (updated_bindings, display_assigned),
         trees,
         (enabled, faces, continuous),
         (visible, shown_parts),
@@ -5245,7 +5254,9 @@ impl ManipulateState {
     // rejects a move in steps (limit the move and flag the bad position,
     // put the control back, clear the flag) takes a pass per step. The
     // budget keeps a body that never settles from holding up the frame.
-    if retries_left > 0 && moved_tracked_control {
+    // The same goes for a variable a panel display assigned after the body
+    // had already drawn its old value.
+    if retries_left > 0 && (moved_tracked_control || display_assigned) {
       self.reevaluate_inner(retries_left - 1);
       return;
     }
@@ -6130,6 +6141,29 @@ fn holds_typeset_layout(expr: &woxi::syntax::Expr) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+  /// A panel `Dynamic` that assigns to a widget variable while it is
+  /// displayed moves that variable: an animator keeps its value inside a
+  /// range another control shrank. Regression: the assignment was dropped,
+  /// so the body kept taking more items than the list holds.
+  #[test]
+  fn panel_dynamic_assignment_updates_the_variable() {
+    let code = "Manipulate[Take[Range[top], n], \
+       Grid[{{\"top\", Dynamic@SetterBar[Dynamic[top], {4, 8}]}, \
+         {\"n\", Dynamic@Animator[If[n > top, n = top]; Dynamic[n], \
+           {1, top, 1}, AnimationRunning -> False]}}], \
+       {{top, 8}, None}, {{n, 6}, None}]";
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    state.reevaluate();
+    assert_eq!(state.check_render().unwrap().result, "{1, 2, 3, 4, 5, 6}");
+    state.apply_saved_variables(&[("top".to_string(), "4".to_string())]);
+    state.reevaluate();
+    assert_eq!(state.check_render().unwrap().result, "{1, 2, 3, 4}");
+    let n = state.bindings().into_iter().find(|(name, _)| name == "n");
+    assert_eq!(n.map(|(_, value)| value).as_deref(), Some("4"));
+  }
 
   /// A custom builder binding its slider through `Dynamic[t, {Automatic,
   /// Automatic, (t = #; r = #) &}]` keeps the hidden `r` in step with the

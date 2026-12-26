@@ -394,6 +394,13 @@
 - Woxi Studio: a slider whose variable the `Manipulate` body sets to
     something that is no number (an equation, a string) shows that value in
     full, instead of the last number it stood at.
+- A notebook string written as ``"\!\(TraditionalForm\`π\)"`` equals
+    `ToString[Pi, TraditionalForm]`, also when Woxi Studio restores it from a
+    saved widget, so controls and `Switch` recognize the choice it names.
+    Drawn as text it shows `π` instead of its source.
+- A control panel's `Dynamic` that assigns to a variable as it is displayed
+    (`Animator[If[n > max, n = max]; Dynamic[n], …]`) moves that variable in
+    Woxi Studio, and the picture follows.
 
 # 2026-12-07 - 0.5.0
 

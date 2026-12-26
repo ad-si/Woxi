@@ -22,6 +22,8 @@
 
 use std::fmt;
 
+use crate::syntax::Expr;
+
 /// A complete Mathematica notebook.
 #[derive(Debug, Clone)]
 pub struct Notebook {
@@ -3888,15 +3890,144 @@ fn string_literal_source(inner: &str) -> String {
   }
 }
 
+/// Spell out every ``\!\(TraditionalForm\`boxes\)`` region of a string
+/// literal's source as `\!\(\*FormBox[boxes, TraditionalForm]\)`.
+///
+/// The prefix is how a notebook file abbreviates the form box; the kernel
+/// receives the box itself, which is what `ToString[expr, TraditionalForm]`
+/// returns. A variable initialized with the abbreviated literal has to equal
+/// that value for a `Switch` or a `SetterBar` to recognize it. A region whose
+/// boxes cannot be read stays as written.
+fn expand_traditional_form_prefix(src: &str) -> String {
+  const PREFIX: &str = "\\!\\(TraditionalForm\\`";
+  let mut out = String::with_capacity(src.len());
+  let mut rest = src;
+  while let Some(start) = rest.find(PREFIX) {
+    out.push_str(&rest[..start]);
+    let body_and_rest = &rest[start + PREFIX.len()..];
+    let Some(end) = linear_syntax_group_end(body_and_rest) else {
+      out.push_str(&rest[start..]);
+      return out;
+    };
+    if let Some(boxes) = traditional_form_box_source(&body_and_rest[..end]) {
+      out.push_str("\\!\\(\\*FormBox[");
+      out.push_str(&boxes);
+      out.push_str(", TraditionalForm]\\)");
+    } else {
+      out.push_str(PREFIX);
+      out.push_str(&body_and_rest[..end + 2]);
+    }
+    rest = &body_and_rest[end + 2..];
+  }
+  out.push_str(rest);
+  out
+}
+
+/// The byte offset of the `\)` closing the linear-syntax group whose opening
+/// `\(` precedes `s`.
+fn linear_syntax_group_end(s: &str) -> Option<usize> {
+  let mut depth = 0usize;
+  let mut chars = s.char_indices();
+  while let Some((i, c)) = chars.next() {
+    if c != '\\' {
+      continue;
+    }
+    match chars.next()?.1 {
+      '(' => depth += 1,
+      ')' if depth == 0 => return Some(i),
+      ')' => depth -= 1,
+      _ => {}
+    }
+  }
+  None
+}
+
+/// The box source, escaped for a string literal, of a linear-syntax body
+/// written in TraditionalForm notation. `None` when it does not read as boxes.
+fn traditional_form_box_source(body: &str) -> Option<String> {
+  let body = body.replace("\\\n", "").replace("\\\"", "\"");
+  // A named character is one character of its token; spelled out, its
+  // backslash would be taken for text.
+  let mut code = String::from("\\(");
+  let mut rest = body.as_str();
+  while let Some(at) = rest.find("\\[") {
+    let (name, tail) = rest[at + 2..].split_once(']')?;
+    code.push_str(&rest[..at]);
+    code.push_str(crate::syntax::named_char_to_unicode(name)?);
+    rest = tail;
+  }
+  code.push_str(rest);
+  code.push_str("\\)");
+  let boxes = crate::syntax::string_to_expr(&code).ok()?;
+  match &boxes {
+    Expr::String(_) => {}
+    Expr::FunctionCall { name, .. }
+      if crate::functions::string_ast::box_input_head(name) => {}
+    _ => return None,
+  }
+  let text = crate::functions::string_ast::linear_syntax_box_text(
+    &join_traditional_calls(&boxes),
+  );
+  Some(escape_unescaped_quotes(&text))
+}
+
+/// TraditionalForm keeps a function call in one row, `{"log", "(", "2",
+/// ")"}`, where the box reader nests its parenthesized argument in a row of
+/// its own.
+fn join_traditional_calls(boxes: &Expr) -> Expr {
+  let is_function_name = |e: &Expr| {
+    matches!(e, Expr::String(s)
+      if s.chars().count() > 0 && s.chars().all(char::is_alphabetic))
+  };
+  match boxes {
+    Expr::List(items) => {
+      Expr::List(items.iter().map(join_traditional_calls).collect())
+    }
+    Expr::FunctionCall { name, args } => {
+      let args: Vec<Expr> = args.iter().map(join_traditional_calls).collect();
+      if name == "RowBox"
+        && let [Expr::List(items)] = args.as_slice()
+        && let [
+          head,
+          Expr::FunctionCall {
+            name: inner,
+            args: group,
+          },
+        ] = items.as_slice()
+        && inner == "RowBox"
+        && is_function_name(head)
+        && let [Expr::List(group)] = group.as_slice()
+        && matches!(group.first(), Some(Expr::String(s)) if s == "(")
+      {
+        let row: Vec<Expr> = std::iter::once(head.clone())
+          .chain(group.iter().cloned())
+          .collect();
+        return Expr::FunctionCall {
+          name: name.clone(),
+          args: vec![Expr::List(row.into())].into(),
+        };
+      }
+      Expr::FunctionCall {
+        name: name.clone(),
+        args: args.into(),
+      }
+    }
+    other => other.clone(),
+  }
+}
+
 /// The front end's spelling of the linear syntax (`\!\(…\)`) inside a
 /// string literal, which is what the kernel receives: a group mixing a plain
 /// token with nested groups has each token grouped too — `\(4\(-\)\)` is
 /// sent as `\(\(4\)\(-\)\)`. A control's saved value carries that spelling,
-/// so the literal has to as well for the two strings to be equal.
+/// so the literal has to as well for the two strings to be equal. A
+/// ``TraditionalForm\` `` prefix is spelled out first (see
+/// [`expand_traditional_form_prefix`]).
 fn canonical_linear_syntax(src: &str) -> String {
   if !src.contains("\\!\\(") {
     return src.to_string();
   }
+  let src = &expand_traditional_form_prefix(src);
   enum Node {
     Text(String),
     Group(Vec<Node>),
@@ -3920,7 +4051,7 @@ fn canonical_linear_syntax(src: &str) -> String {
       }
       ('\\', Some(')')) => {
         if stack.len() < 2 {
-          return src.to_string();
+          return src.clone();
         }
         let group = stack.pop().unwrap();
         stack.last_mut().unwrap().push(Node::Group(group));
@@ -3937,7 +4068,7 @@ fn canonical_linear_syntax(src: &str) -> String {
     }
   }
   if stack.len() != 1 {
-    return src.to_string();
+    return src.clone();
   }
   let simple = |t: &str| {
     t.chars().all(|c| c.is_alphanumeric() || c == '.') || matches!(t, "+" | "-")
@@ -4066,6 +4197,7 @@ fn unescape_code_outside_strings(s: &str) -> String {
     if c == '"' {
       out.push_str(&unescape_code_string(&segment));
       segment.clear();
+      let literal_start = out.len();
       out.push('"');
       while let Some(d) = chars.next() {
         if d == '\\' {
@@ -4105,6 +4237,10 @@ fn unescape_code_outside_strings(s: &str) -> String {
           }
         }
       }
+      // The cell's source spells its linear syntax canonically as well.
+      let literal = canonical_linear_syntax(&out[literal_start..]);
+      out.truncate(literal_start);
+      out.push_str(&literal);
     } else {
       segment.push(c);
     }
@@ -4527,7 +4663,8 @@ pub fn extract_saved_initialization(box_dump: &str) -> Option<String> {
         let cleaned = strip_uniquification_suffix(&strip_saved_contexts(
           &inner.replace("\\\n", ""),
         ));
-        let cleaned = rebuild_saved_images(&cleaned);
+        let cleaned =
+          expand_traditional_form_prefix(&rebuild_saved_images(&cleaned));
         let cleaned = cleaned.trim();
         if !cleaned.is_empty() && cleaned != "None" {
           return Some(cleaned.to_string());
@@ -4740,6 +4877,7 @@ pub fn reconstruct_manipulate_controls_from_box_dump(
 }
 
 fn reconstruct_manipulate(box_dump: &str, keep_body: bool) -> Option<String> {
+  let box_dump = &expand_traditional_form_prefix(box_dump);
   let box_dump = &separate_control_namesakes(box_dump);
   let clean = |s: &str| {
     strip_uniquification_suffix(&strip_saved_contexts(s).replace("\\\n", ""))
@@ -7718,6 +7856,35 @@ Cell["Chapter 2", "Chapter"]
   }
 
   #[test]
+  fn traditional_form_prefix_in_string_literals_equals_to_string() {
+    // The literal a notebook stores is the string `ToString` returns.
+    for (literal, expr) in [
+      (r#""\!\(TraditionalForm\`\[Pi]\)""#, "Pi"),
+      (r#""\!\(TraditionalForm\`\[ExponentialE]\)""#, "E"),
+      (r#""\!\(TraditionalForm\`\@q\)""#, "Sqrt[q]"),
+      (r#""\!\(TraditionalForm\`x\^3\)""#, "x^3"),
+      (r#""\!\(TraditionalForm\`\(log(5)\)\)""#, "Log[5]"),
+    ] {
+      let code = format!(
+        "SameQ[{}, ToString[{expr}, TraditionalForm]]",
+        canonical_linear_syntax(literal)
+      );
+      assert_eq!(
+        crate::interpret(&code).unwrap(),
+        "True",
+        "{literal}: {code}"
+      );
+    }
+    // Text around the region stays, and an unclosed one is left alone.
+    assert_eq!(
+      canonical_linear_syntax(r#""a \!\(TraditionalForm\`b\) c""#),
+      r#""a \!\(\*FormBox[\"b\", TraditionalForm]\) c""#
+    );
+    let open = r#""\!\(TraditionalForm\`b""#;
+    assert_eq!(canonical_linear_syntax(open), open);
+  }
+
+  #[test]
   fn test_unescape_line_continuation() {
     // `\` at end of line is a Wolfram line continuation: both the
     // backslash and the newline are dropped, joining the lines.
@@ -10382,6 +10549,23 @@ yf4GL4DwC5VA4w
         ("t".to_string(), "\"q\\\"\\[NoSuchName]\"".to_string()),
       ]
     );
+  }
+
+  #[test]
+  fn saved_traditional_form_strings_equal_the_ones_of_the_source() {
+    // A choice made with `ToString[…, TraditionalForm]` is saved in the
+    // abbreviated spelling, both as the control's value and in the saved
+    // definitions; each reads back as the string the cell's code computes.
+    let dump = r#"DynamicModuleBox[{$CellContext`c$$ = "\!\(TraditionalForm\`\[Pi]\)"},
+      DynamicBox[…], Initialization:>({$CellContext`list = {"\!\(TraditionalForm\`\@q\)"}})]"#;
+    let saved = extract_saved_manipulate_variables(dump);
+    assert_eq!(saved.len(), 1);
+    let code = format!("SameQ[{}, ToString[Pi, TraditionalForm]]", saved[0].1);
+    assert_eq!(crate::interpret(&code).unwrap(), "True", "{code}");
+    let init = extract_saved_initialization(dump).unwrap();
+    let code =
+      format!("{init}; SameQ[list, {{ToString[Sqrt[q], TraditionalForm]}}]");
+    assert_eq!(crate::interpret(&code).unwrap(), "True", "{code}");
   }
 
   #[test]
