@@ -3225,6 +3225,13 @@ pub(crate) fn check_arg_count_with_message(
         ". An option must be a rule or a list of rules.".to_string(),
       ),
     ]));
+    // Roots goes on without what it has complained about.
+    if name == "Roots" {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &args[..max],
+      ));
+    }
     return Some(Ok(unevaluated(name, args)));
   }
 

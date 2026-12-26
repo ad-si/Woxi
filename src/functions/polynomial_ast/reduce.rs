@@ -54,6 +54,45 @@ thread_local! {
 }
 
 fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // Real variables are their own conjugates and real parts.
+  if let [condition, variables, Expr::Identifier(domain)] = args
+    && domain == "Reals"
+    && ["Conjugate", "Re", "Im"]
+      .iter()
+      .any(|h| crate::functions::dsolve_tools::mentions_head(condition, h))
+  {
+    let variables = match variables {
+      Expr::List(items) => items.to_vec(),
+      single => vec![single.clone()],
+    };
+    fn real_parts(e: &Expr, variables: &[Expr]) -> Expr {
+      match e {
+        Expr::FunctionCall { name, args }
+          if args.len() == 1
+            && variables
+              .iter()
+              .any(|v| crate::evaluator::expr_equal(v, &args[0])) =>
+        {
+          match name.as_str() {
+            "Conjugate" | "Re" => args[0].clone(),
+            "Im" => Expr::Integer(0),
+            _ => e.clone(),
+          }
+        }
+        other => {
+          crate::syntax::map_children(other, &|c| real_parts(c, variables))
+        }
+      }
+    }
+    let real = crate::evaluator::evaluate_expr_to_expr(&real_parts(
+      condition, &variables,
+    ))?;
+    if !crate::evaluator::expr_equal(&real, condition) {
+      let mut rewritten = args.to_vec();
+      rewritten[0] = real;
+      return reduce_ast_unquieted(&rewritten);
+    }
+  }
   // The primes in a bounded range are listed.
   if let [condition, variable, Expr::Identifier(domain)] = args
     && domain == "Primes"

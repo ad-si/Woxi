@@ -618,7 +618,17 @@ pub(crate) fn evaluate_function_call_ast(
 
   let result = stacker::maybe_grow(2 * 1024 * 1024, 4 * 1024 * 1024, || {
     evaluate_function_call_ast_inner(name, args)
-  })?;
+  });
+  // Parameters of the wrong shape leave a question about a distribution
+  // open.
+  let result = match result {
+    Err(InterpreterError::EvaluationError(ref message))
+      if message.contains("Distribution expects") =>
+    {
+      return Ok(unevaluated(name, args));
+    }
+    other => other?,
+  };
   let result = in_normal_form(name, result)?;
   Ok(
     crate::functions::math_ast::numerical::continue_past_machine_range(
@@ -3035,7 +3045,7 @@ fn evaluate_function_call_ast_inner(
   let level_position = match name {
     "Map" | "Apply" | "Scan" | "MapIndexed" | "Cases" | "ParallelCases"
     | "Count" | "Position" | "Replace" | "FreeQ" | "MemberQ"
-    | "DeleteCases" => Some(2),
+    | "DeleteCases" | "TreeCases" | "TreeCount" | "TreePosition" => Some(2),
     "Level" | "Total" => Some(1),
     "FirstCase" | "FirstPosition" => Some(3),
     _ => None,
@@ -14182,6 +14192,17 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     if let Some(result) = compose_cycles_args(args) {
       return Ok(result);
     }
+    if let Some(bad) = args.iter().find(|a| {
+      matches!(a, Expr::List(_))
+        && compose_permutation_lists(std::slice::from_ref(a)).is_none()
+    }) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "PermutationProduct::perm: ",
+        bad,
+        " is not a valid permutation.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
     if let Some(result) = simplify_symbolic_permutation_product(args) {
       return Ok(result);
     }
@@ -18932,6 +18953,8 @@ fn simplify_symbolic_permutation_product(args: &[Expr]) -> Option<Expr> {
     matches!(e, Expr::FunctionCall { name, args }
       if name == "Cycles" && args.len() == 1
         && matches!(&args[0], Expr::List(c) if c.is_empty()))
+      || matches!(e, Expr::List(items) if items.iter().enumerate().all(
+        |(i, v)| matches!(v, Expr::Integer(n) if *n == i as i128 + 1)))
   };
   let inverse_of = |e: &Expr| -> Option<Expr> {
     match e {

@@ -708,14 +708,18 @@ impl Parameters {
           let numeric = matches!(&self.slots[*i].1, Expr::List(rows)
             if rows.iter().all(|r| matches!(r, Expr::List(row)
               if row.iter().all(is_numeric_q))));
+          let ragged = matches!(&self.slots[*i].1, Expr::List(rows)
+            if rows.iter().any(|r| matches!(r, Expr::List(row)
+              if row.len() != rows.len())));
           let refuted = numeric
-            && matches!(
-              crate::evaluator::evaluate_function_call_ast(
-                "PositiveDefiniteMatrixQ",
-                std::slice::from_ref(&self.slots[*i].1),
-              ),
-              Ok(Expr::Identifier(ref b)) if b == "False"
-            );
+            && (ragged
+              || matches!(
+                crate::evaluator::evaluate_function_call_ast(
+                  "PositiveDefiniteMatrixQ",
+                  std::slice::from_ref(&self.slots[*i].1),
+                ),
+                Ok(Expr::Identifier(ref b)) if b == "False"
+              ));
           (
             *i,
             "posdefprm",

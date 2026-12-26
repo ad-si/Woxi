@@ -804,7 +804,19 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "ProbabilityDistribution" => pdf_probability_distribution(dargs, x),
     "NormalDistribution" => pdf_normal(dargs, x),
     "MultinormalDistribution" => pdf_multinormal(dargs, &x),
-    "ProductDistribution" => Ok(pdf_product_distribution(dargs, &x)),
+    "ProductDistribution" => {
+      let density = pdf_product_distribution(dargs, &x);
+      // At a point with numbers in it the pieces fold.
+      let at_numbers = matches!(&x, Expr::List(vs)
+        if vs.iter().any(|v| try_eval_to_f64(v).is_some()));
+      if at_numbers
+        && !matches!(&density, Expr::FunctionCall { name, .. } if name == "PDF")
+      {
+        eval(&density)
+      } else {
+        Ok(density)
+      }
+    }
     "DataDistribution" => match histogram_pdf_cdf(dargs, &x, false)
       .or_else(|| kernel_mixture_pdf_cdf(dargs, &x, false))
       .or_else(|| data_distribution_pdf_cdf(dargs, &x, false).map(Ok))
@@ -1164,6 +1176,20 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &super::distribution_forms::Property::Hazard(&x),
   ) {
     return Ok(hazard);
+  }
+
+  // Where the density vanishes at a given point, so does the hazard.
+  let at_number = match &x {
+    Expr::List(xs) => {
+      !xs.is_empty() && xs.iter().all(|e| try_eval_to_f64(e).is_some())
+    }
+    e => try_eval_to_f64(e).is_some(),
+  };
+  if at_number
+    && dist_name != "ReliabilityDistribution"
+    && matches!(pdf_ast(args)?, Expr::Integer(0))
+  {
+    return Ok(int(0));
   }
 
   if !matches!(
@@ -3125,6 +3151,40 @@ pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "BenfordDistribution" => cdf_benford(dargs, x),
     "BenktanderWeibullDistribution" => cdf_benktander_weibull(dargs, x),
     "SinghMaddalaDistribution" => cdf_singh_maddala(dargs, x),
+    "HypergeometricDistribution"
+      if let (
+        [Expr::Integer(n), Expr::Integer(ns), Expr::Integer(nt)],
+        Some(at),
+      ) = (dargs, try_eval_to_f64(&x))
+        && 0 <= *n
+        && *n <= *nt
+        && *n <= 10_000
+        && (0..=*nt).contains(ns) =>
+    {
+      // The probabilities up to the point, from the smallest count on.
+      let least = (*n + *ns - *nt).max(0);
+      let most = (*n).min(*ns);
+      let last = at.floor();
+      if last < least as f64 {
+        return Ok(int(0));
+      }
+      if last >= most as f64 {
+        return Ok(int(1));
+      }
+      let choose = super::number_theory::binomial_coeff_big;
+      let total: BigInt = (least..=last as i128)
+        .map(|k| choose(*ns, k) * choose(*nt - *ns, *n - k))
+        .sum();
+      let value = crate::functions::math_ast::make_rational_expr(
+        &total,
+        &choose(*nt, *n),
+      );
+      if matches!(x, Expr::Real(_)) {
+        eval(&call1("N", value))
+      } else {
+        Ok(value)
+      }
+    }
     "UniformSumDistribution" => cdf_uniform_sum(dargs, x),
     "BetaBinomialDistribution" => cdf_beta_binomial(dargs, x),
     "BetaPrimeDistribution" => cdf_beta_prime(dargs, x),
@@ -11305,7 +11365,10 @@ fn hyperexponential_checked(dargs: &[Expr]) -> Option<(Vec<Expr>, Vec<Expr>)> {
     ]);
     return None;
   }
-  if rates.iter().any(|r| num(r).is_some_and(|v| v <= 0.0)) {
+  if rates.iter().any(|r| {
+    crate::functions::predicate_ast::is_numeric_q(r)
+      && !num(r).is_some_and(|v| v > 0.0)
+  }) {
     emit(&[
       T("HyperexponentialDistribution::vrpos: The value ".into()),
       E(&dargs[1]),
@@ -11493,7 +11556,10 @@ fn coxian_checked(dargs: &[Expr]) -> Option<(Vec<Expr>, Vec<Expr>)> {
     ]));
     return None;
   }
-  if rates.iter().any(|r| num(r).is_some_and(|v| v <= 0.0)) {
+  if rates.iter().any(|r| {
+    crate::functions::predicate_ast::is_numeric_q(r)
+      && !num(r).is_some_and(|v| v > 0.0)
+  }) {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       T("CoxianDistribution::vrpos: The value ".to_string()),
       E(&dargs[1]),
@@ -17519,7 +17585,10 @@ pub fn maxwell_mean_variance(
   } else {
     // wolframscript puts the Pi-sum factor first; assembled raw since
     // evaluation would reorder it
-    Expr::Raw(format!("((-8 + 3*Pi)*{}^2)/Pi", expr_to_string(s)))
+    Expr::Raw(format!(
+      "((-8 + 3*Pi)*{})/Pi",
+      expr_to_string(&pow2(s.clone(), int(2)))
+    ))
   };
   Ok((mean, var))
 }

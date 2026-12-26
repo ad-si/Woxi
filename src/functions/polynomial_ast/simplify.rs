@@ -11195,8 +11195,14 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
       "ConditionalExpression" if args.len() == 2 => {
         simplify_conditional_expression(&args[0], &args[1])
       }
+      "And" | "Or" | "Not" => simplify(with_simplified_relations(expr)),
       _ => expr.clone(),
     },
+
+    Expr::BinaryOp {
+      op: BinaryOperator::And | BinaryOperator::Or,
+      ..
+    } => simplify(with_simplified_relations(expr)),
 
     // Simplify equations: check if lhs - rhs expands to 0
     Expr::Comparison {
@@ -11206,8 +11212,8 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
       && operators.len() == 1
       && matches!(operators[0], ComparisonOp::Equal) =>
     {
-      let lhs = simplify_expr(&operands[0]);
-      let rhs = simplify_expr(&operands[1]);
+      let lhs = simplified_side(&operands[0]);
+      let rhs = simplified_side(&operands[1]);
       // Check lhs - rhs == 0 by expanding
       let diff = minus2(lhs.clone(), rhs.clone());
       let expanded_diff = super::expand_and_combine(&diff);
@@ -11229,7 +11235,8 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
       } else {
         let (l, r) =
           cancel_equation_constant_factor(&lhs, &rhs).unwrap_or((lhs, rhs));
-        let (l, r) = equation_of_positive_terms(&l, &r).unwrap_or((l, r));
+        let (l, r) = relation_of_positive_terms(&l, &r, false)
+          .map_or((l, r), |(l, r, _)| (l, r));
         Expr::Comparison {
           operands: vec![l, r],
           operators: operators.clone(),
@@ -11258,8 +11265,79 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
       }
     }
 
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operands.len() == 2
+      && let Some(reversed) = reversed_inequality(operators[0]) =>
+    {
+      let lhs = simplified_side(&operands[0]);
+      let rhs = simplified_side(&operands[1]);
+      let (l, r) =
+        cancel_equation_constant_factor(&lhs, &rhs).unwrap_or((lhs, rhs));
+      // (`4 > x` stays, `4 > 2 x` is `x < 2`.)
+      let atomic = |e: &Expr| {
+        crate::functions::math_ast::expr_to_rational(e).is_some()
+          || matches!(e, Expr::Identifier(_) | Expr::Constant(_))
+      };
+      if operands.iter().all(atomic) {
+        return expr.clone();
+      }
+      let (l, r, swapped) =
+        relation_of_positive_terms(&l, &r, true).unwrap_or((l, r, false));
+      let operator = if swapped { reversed } else { operators[0] };
+      crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
+        operands: vec![l, r],
+        operators: vec![operator],
+      })
+      .unwrap_or_else(|_| expr.clone())
+    }
+
     _ => simplify(expr.clone()),
   }
+}
+
+/// A side of an equation or inequality in simplest form. Machine numbers
+/// stay where they are.
+fn simplified_side(side: &Expr) -> Expr {
+  if crate::functions::math_ast::contains_inexact_real(side) {
+    side.clone()
+  } else {
+    simplify_expr(side)
+  }
+}
+
+/// A logical combination of equations and inequalities with each of those in
+/// simplest form.
+fn with_simplified_relations(condition: &Expr) -> Expr {
+  match condition {
+    Expr::Comparison { .. } => simplify_expr(condition),
+    Expr::BinaryOp {
+      op: BinaryOperator::And | BinaryOperator::Or,
+      ..
+    }
+    | Expr::UnaryOp {
+      op: UnaryOperator::Not,
+      ..
+    } => crate::syntax::map_children(condition, &with_simplified_relations),
+    Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "And" | "Or" | "Not") =>
+    {
+      crate::syntax::map_children(condition, &with_simplified_relations)
+    }
+    other => other.clone(),
+  }
+}
+
+/// The inequality that holds with the sides exchanged.
+fn reversed_inequality(op: ComparisonOp) -> Option<ComparisonOp> {
+  Some(match op {
+    ComparisonOp::Less => ComparisonOp::Greater,
+    ComparisonOp::Greater => ComparisonOp::Less,
+    ComparisonOp::LessEqual => ComparisonOp::GreaterEqual,
+    ComparisonOp::GreaterEqual => ComparisonOp::LessEqual,
+    _ => return None,
+  })
 }
 
 /// Divide both sides of a polynomial equation by the nonzero constant
@@ -11331,22 +11409,26 @@ fn cancel_equation_constant_factor(
   Some((reduce(lhs)?, reduce(rhs)?))
 }
 
-/// A polynomial equation with every term on the side where it is positive,
+/// A polynomial equation or inequality with every term on the side where it is positive,
 /// as `Simplify` writes it: `x - 1 == 2 y` is `x == 1 + 2 y`, and
 /// `-x - y == 3` is `3 + x + y == 0`. `None` when that is no simpler than the
-/// equation as it stands.
-fn equation_of_positive_terms(lhs: &Expr, rhs: &Expr) -> Option<(Expr, Expr)> {
+/// relation as it stands; otherwise the sides and whether they have been
+/// exchanged.
+fn relation_of_positive_terms(
+  lhs: &Expr,
+  rhs: &Expr,
+  ordered: bool,
+) -> Option<(Expr, Expr, bool)> {
   use crate::functions::dsolve_tools::ev;
   use crate::functions::math_ast::{contains_inexact_real, term_is_negative};
   use crate::functions::predicate_ast::is_numeric_q;
   let difference = ev("Expand", vec![minus2(lhs.clone(), rhs.clone())]);
-  if contains_inexact_real(&difference)
-    || crate::functions::assumed_sign::mentions_imaginary_unit(&difference)
-  {
+  if crate::functions::assumed_sign::mentions_imaginary_unit(&difference) {
     return None;
   }
   let variables = ev("Variables", vec![difference.clone()]);
-  // (`Arg[Conjugate[z]] == -Arg[z]` stays as it is.)
+  // An equation in values of functions has to become simpler by it
+  // (`Arg[Conjugate[z]] == -Arg[z]` stays as it is).
   let is_unknown = |v: &Expr| match v {
     _ if is_numeric_q(v) => true,
     Expr::FunctionCall { name, .. } => {
@@ -11355,19 +11437,34 @@ fn equation_of_positive_terms(lhs: &Expr, rhs: &Expr) -> Option<(Expr, Expr)> {
     Expr::Identifier(_) | Expr::CurriedCall { .. } => true,
     _ => false,
   };
-  if !matches!(&variables, Expr::List(v) if !v.is_empty() && v.iter().all(is_unknown))
-    || !matches!(
-      ev("PolynomialQ", vec![difference.clone(), variables]),
-      Expr::Identifier(ref s) if s == "True"
-    )
-  {
+  let Expr::List(kernels) = &variables else {
+    return None;
+  };
+  if is_numeric_q(&difference) {
     return None;
   }
-  let over = ev(
-    "Denominator",
-    vec![ev("Together", vec![difference.clone()])],
-  );
-  let cleared = ev("Expand", vec![times2(over, difference)]);
+  let inexact = contains_inexact_real(&difference);
+  let over = if inexact {
+    Expr::Integer(1)
+  } else {
+    ev(
+      "Denominator",
+      vec![ev("Together", vec![difference.clone()])],
+    )
+  };
+  if !is_numeric_q(&over) {
+    return None;
+  }
+  let polynomial = kernels.iter().all(is_unknown)
+    && matches!(
+      ev("PolynomialQ", vec![difference.clone(), variables.clone()]),
+      Expr::Identifier(ref s) if s == "True"
+    );
+  let cleared = if inexact {
+    difference
+  } else {
+    ev("Expand", vec![times2(over, difference)])
+  };
   let (negative, positive): (Vec<Expr>, Vec<Expr>) =
     collect_additive_terms(&cleared)
       .into_iter()
@@ -11408,6 +11505,13 @@ fn equation_of_positive_terms(lhs: &Expr, rhs: &Expr) -> Option<(Expr, Expr)> {
   let swap = match (leader(&positive), leader(&negative)) {
     _ if constant(&negative) => false,
     _ if constant(&positive) => true,
+    _ if ordered => false,
+    // Values of functions stay in the order given.
+    _ if !polynomial
+      && !kernels.iter().any(|k| matches!(k, Expr::Identifier(_))) =>
+    {
+      false
+    }
     (Some(p), Some(n)) => precedes(&n, &p),
     (p, _) => p.is_none(),
   };
@@ -11419,7 +11523,11 @@ fn equation_of_positive_terms(lhs: &Expr, rhs: &Expr) -> Option<(Expr, Expr)> {
   let side = |terms: Vec<Expr>| ev("Plus", terms);
   let (left, right) = (side(first), side(second));
   let count = |l: &Expr, r: &Expr| wl_simplify_count(l) + wl_simplify_count(r);
-  (count(&left, &right) <= count(lhs, rhs)).then_some((left, right))
+  if !polynomial && is_zero_constant(&right) {
+    return None;
+  }
+  let (new, old) = (count(&left, &right), count(lhs, rhs));
+  (new < old || polynomial && new == old).then_some((left, right, swap))
 }
 
 /// Simplify ConditionalExpression[value, cond] under current $Assumptions.
@@ -15754,8 +15862,9 @@ fn simplify_piecewise_values(pw: &Expr, sort: bool) -> Expr {
   let mut new_cases: Vec<Expr> = Vec::with_capacity(cases.len());
   for case in cases {
     match case {
-      Expr::List(pair) if pair.len() == 2 => new_cases
-        .push(Expr::List(vec![simplify(&pair[0]), pair[1].clone()].into())),
+      Expr::List(pair) if pair.len() == 2 => new_cases.push(Expr::List(
+        vec![simplify(&pair[0]), with_simplified_relations(&pair[1])].into(),
+      )),
       other => new_cases.push(other.clone()),
     }
   }

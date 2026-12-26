@@ -2049,16 +2049,16 @@ pub fn array_dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The contracted dimensions must line up.
   let a_contract = &da[da.len() - k..];
   let b_contract = &db[..k];
-  if a_contract != b_contract {
-    crate::emit_message(&crate::syntax::format_message_pieces(&[
-      crate::syntax::MessagePiece::Text("Dot::dotsh: Tensors ".to_string()),
-      crate::syntax::MessagePiece::Expr(a),
-      crate::syntax::MessagePiece::Text(" and ".to_string()),
-      crate::syntax::MessagePiece::Expr(b),
-      crate::syntax::MessagePiece::Text(
-        " have incompatible shapes.".to_string(),
+  if let Some((m, _)) = a_contract.iter().zip(b_contract).find(|(m, n)| m != n)
+  {
+    // (WL gives the dimension of the first array twice.)
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "ArrayDot::bdims: The dimensions {m} in {{}} and {m} in {{}} do not \
+         match."
       ),
-    ]));
+      &[a, b],
+    ));
     return unevaluated();
   }
 

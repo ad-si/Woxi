@@ -1728,8 +1728,20 @@ pub fn from_coefficient_rules_ast(
     let Expr::List(exp_items) = exps else {
       return Ok(unevaluated("FromCoefficientRules", args));
     };
+    if !exp_items.iter().all(|e| matches!(e, Expr::Integer(_))) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FromCoefficientRules::cstruct: The coefficient list ",
+        &args[0],
+        " does not have the correct structure.",
+      ));
+      return Ok(unevaluated("FromCoefficientRules", args));
+    }
     // The exponent vector length must match the variable count.
     if exp_items.len() != vars.len() {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "FromCoefficientRules::plen: Lists {} and {} must have the same length.",
+        &[exps, &Expr::List(vars.clone().into())],
+      ));
       return Ok(unevaluated("FromCoefficientRules", args));
     }
 

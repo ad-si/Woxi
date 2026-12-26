@@ -1548,6 +1548,23 @@ fn linear_solve_operator_args(
 /// subject *first* once applied: `f[spec][expr]` is `f[expr, spec]`
 /// (`Select[EvenQ][list]` → `Select[list, EvenQ]`). Both application paths
 /// consult this one list so they cannot drift apart.
+/// Did the call `name[args]` stay as it is?
+fn is_same_call(result: &Expr, name: &str, args: &[Expr]) -> bool {
+  matches!(result, Expr::FunctionCall { name: head, args: kept }
+  if head == name
+    && kept.len() == args.len()
+    && kept.iter().zip(args).all(|(a, b)| {
+      crate::evaluator::pattern_matching::expr_equal(a, b)
+    }))
+}
+
+fn curried_call(func: &Expr, args: &[Expr]) -> Expr {
+  Expr::CurriedCall {
+    func: Box::new(func.clone()),
+    args: args.to_vec(),
+  }
+}
+
 fn is_subject_first_operator(name: &str) -> bool {
   matches!(
     name,
@@ -3792,7 +3809,12 @@ body,
       if name == "AlphabeticOrder" && func_args.len() <= 1 && args.len() == 2 {
         let mut new_args = args.to_vec();
         new_args.extend(func_args.iter().cloned());
-        return evaluate_function_call_ast(name, &new_args);
+        let result = evaluate_function_call_ast(name, &new_args)?;
+        return Ok(if is_same_call(&result, name, &new_args) {
+          curried_call(func, args)
+        } else {
+          result
+        });
       }
       if is_subject_first_operator(name)
         && func_args.len() == 1
@@ -3801,7 +3823,14 @@ body,
       {
         // Operator form: prepend the argument instead of appending
         let new_args = vec![args[0].clone(), func_args[0].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        let result = evaluate_function_call_ast(name, &new_args)?;
+        Ok(
+          if name == "Delete" && is_same_call(&result, name, &new_args) {
+            curried_call(func, args)
+          } else {
+            result
+          },
+        )
       } else if name == "StringReplacePart"
         && func_args.len() == 2
         && args.len() == 1

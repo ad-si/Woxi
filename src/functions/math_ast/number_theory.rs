@@ -8317,6 +8317,39 @@ fn two_half_int(expr: &Expr) -> Option<i128> {
 /// - |j1 - j2| > j3 or j3 > j1 + j2 (triangle inequality)
 ///
 /// For all other (valid) cases the call is returned unchanged.
+/// Does a 3j symbol vanish by the triangle condition or for impossible
+/// projections? That is reported. (Twice the angular momenta are given.)
+fn three_j_vanishes(two_j: [i128; 3], two_m: [i128; 3]) -> bool {
+  let [j1, j2, j3] = two_j;
+  let (tag, fault) = if j3 < (j1 - j2).abs()
+    || j3 > j1 + j2
+    || (j1 + j2 + j3).rem_euclid(2) != 0
+  {
+    ("tri", "triangular")
+  } else if two_m.iter().sum::<i128>() != 0
+    || two_j
+      .iter()
+      .zip(&two_m)
+      .any(|(j, m)| m.abs() > *j || (j - m).rem_euclid(2) != 0)
+  {
+    ("phy", "physical")
+  } else {
+    return false;
+  };
+  let pairs = two_j
+    .iter()
+    .zip(&two_m)
+    .map(|(j, m)| {
+      Expr::List(vec![make_rational(*j, 2), make_rational(*m, 2)].into())
+    })
+    .collect();
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!("ClebschGordan::{tag}: {{}} is not {fault}."),
+    &[&call("ThreeJSymbol", pairs)],
+  ));
+  true
+}
+
 pub fn three_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
@@ -8338,11 +8371,11 @@ pub fn three_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     else {
       return Ok(unchanged());
     };
-    if j2 < 0 {
-      return Ok(unchanged());
-    }
     two_j[i] = j2;
     two_m[i] = m2;
+  }
+  if three_j_vanishes(two_j, two_m) {
+    return Ok(Expr::Integer(0));
   }
   // m1 + m2 + m3 must be 0
   if two_m[0] + two_m[1] + two_m[2] != 0 {
@@ -8855,9 +8888,6 @@ pub fn clebsch_gordan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let Some(tj) = two_half_int(&items[0]) else {
       return Ok(unchanged());
     };
-    if tj < 0 {
-      return Ok(unchanged());
-    }
     two_j[i] = tj;
     if let Some(tm) = two_half_int_signed(&items[1]) {
       two_m[i] = tm;
@@ -8921,6 +8951,9 @@ pub fn clebsch_gordan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (j1, j2, j3) = (two_j[0], two_j[1], two_j[2]);
   let (m1, m2, m3) = (two_m[0], two_m[1], two_m[2]);
 
+  if three_j_vanishes(two_j, [m1, m2, -m3]) {
+    return Ok(Expr::Integer(0));
+  }
   // m1 + m2 must equal m.
   if m1 + m2 != m3 {
     return Ok(Expr::Integer(0));

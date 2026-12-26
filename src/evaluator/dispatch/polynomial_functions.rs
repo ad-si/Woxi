@@ -1394,7 +1394,7 @@ pub fn dispatch_polynomial_functions(
     }
     // A number among the assumptions is no assumption: it is reported and
     // left out (`Simplify[x, 2]` is `x`).
-    "Simplify" | "FullSimplify" | "Refine"
+    "Simplify" | "FullSimplify" | "Refine" | "FunctionExpand"
       if args.len() >= 2 && non_assumption(&args[1]).is_some() =>
     {
       let culprit = non_assumption(&args[1]).unwrap();
@@ -3485,6 +3485,41 @@ fn is_logical_system(e: &Expr) -> bool {
   }
 }
 
+/// Is a term where a condition is due: a number, a string, a symbol or an
+/// arithmetic expression, or a combination of conditions with one of those?
+fn is_no_condition(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(t) => t != "True" && t != "False",
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..)
+    | Expr::String(_)
+    | Expr::Constant(_) => true,
+    Expr::List(items) => items.iter().any(is_no_condition),
+    Expr::BinaryOp { op, left, right } => match op {
+      crate::syntax::BinaryOperator::And
+      | crate::syntax::BinaryOperator::Or => {
+        is_no_condition(left) || is_no_condition(right)
+      }
+      _ => true,
+    },
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "And" | "Or" | "Not" | "Xor" | "Nand" | "Nor" | "Implies"
+      | "Equivalent" => args.iter().any(is_no_condition),
+      "Plus" | "Times" | "Power" | "Rational" => true,
+      _ => {
+        !crate::evaluator::is_builtin_symbol(name)
+          || crate::func_attrs_contains(
+            name,
+            crate::evaluator::Attributes::NumericFunction,
+          )
+      }
+    },
+    _ => false,
+  }
+}
+
 /// The domain and variable checks of `Reduce` and `Resolve`
 /// (wolframscript-verified). A domain argument that is none (`Reduce[e, x,
 /// Foo]`) is a variable to eliminate, with a warning; past the domain
@@ -3532,7 +3567,17 @@ fn reduce_argument_checks(
   }
   let no_variable = |v: &Expr| {
     crate::functions::predicate_ast::is_numeric_q(v)
-      || matches!(v, Expr::String(_))
+      || matches!(v, Expr::String(_) | Expr::Comparison { .. })
+      || matches!(v, Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "And" | "Or" | "Not"))
+      || matches!(
+        v,
+        Expr::BinaryOp {
+          op: crate::syntax::BinaryOperator::And
+            | crate::syntax::BinaryOperator::Or,
+          ..
+        }
+      )
   };
   let candidates = |e: &Expr| -> Vec<Expr> {
     match e {
@@ -3572,6 +3617,22 @@ fn reduce_argument_checks(
       &format!("{name}::ivar: "),
       bad,
       " is not a valid variable.",
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
+  if name == "Reduce" && positional.len() >= 2 && is_no_condition(&args[0]) {
+    let shown = match &args[0] {
+      Expr::List(items) if items.len() == 1 => items[0].clone(),
+      Expr::List(items) => Expr::FunctionCall {
+        name: "And".to_string(),
+        args: items.clone(),
+      },
+      other => other.clone(),
+    };
+    crate::emit_message(&with_expr(
+      "Reduce::naqs: ",
+      &shown,
+      " is not a quantified system of equations and inequalities.",
     ));
     return Some(Ok(unevaluated(name, args)));
   }

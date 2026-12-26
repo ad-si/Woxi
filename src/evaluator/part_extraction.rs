@@ -434,6 +434,17 @@ pub fn try_apply_part_indices(
     if rest.is_empty() {
       return take_part_step(expr, idx);
     }
+    // A position the expression lacks fails the whole list, which reports
+    // it.
+    if let Some(len) = positional_length(expr)
+      && let Some(positions) = sub_indices
+        .iter()
+        .map(simple_position)
+        .collect::<Option<Vec<i64>>>()
+      && positions.iter().any(|p| p.unsigned_abs() > len as u64)
+    {
+      return take_part_step(expr, idx);
+    }
     let mut results = Vec::with_capacity(sub_indices.len());
     for sub_idx in sub_indices {
       let extracted = match take_part_step(expr, sub_idx)? {

@@ -1456,6 +1456,9 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
     matches!(&args[i], Expr::List(items) if items.is_empty() || items.len() > 4)
   });
   let Some(i) = bad else {
+    if let Some(result) = unusable_sum_variable(name, args, end) {
+      return Some(result);
+    }
     if end == iterator_end {
       return None;
     }
@@ -1487,6 +1490,76 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
       )
     }),
   ]));
+  Some(crate::helpers::unevaluated(name, args))
+}
+
+/// A number or an arithmetic expression in place of the variable of `Sum` or
+/// `Product` cannot take values: the call stays as written.
+fn unusable_sum_variable(
+  name: &str,
+  args: &[Expr],
+  end: usize,
+) -> Option<Expr> {
+  if !matches!(name, "Sum" | "Product") {
+    return None;
+  }
+  let arithmetic = |e: &Expr| match e {
+    Expr::BinaryOp { op, .. } => {
+      use crate::syntax::BinaryOperator as B;
+      matches!(op, B::Plus | B::Minus | B::Times | B::Divide | B::Power)
+    }
+    Expr::FunctionCall { name, .. } => {
+      matches!(name.as_str(), "Plus" | "Times" | "Power")
+    }
+    _ => false,
+  };
+  let number = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
+  };
+  let mut found = None;
+  for spec in &args[1..end] {
+    match spec {
+      Expr::List(items) if items.len() >= 2 => {
+        if number(&items[0]) {
+          found = Some((
+            &items[0],
+            Some((
+              "itraw: Raw object ".to_string(),
+              " cannot be used as an iterator.",
+            )),
+          ));
+        } else if arithmetic(&items[0]) {
+          let head =
+            crate::functions::predicate_ast::head_ast(&[items[0].clone()])
+              .map_or_default(|h| crate::syntax::expr_to_string(&h));
+          found = Some((
+            &items[0],
+            Some((format!("write: Tag {head} in "), " is Protected.")),
+          ));
+        }
+      }
+      other if arithmetic(other) => found = Some((other, None)),
+      _ => {}
+    }
+    if found.is_some() {
+      break;
+    }
+  }
+  let (var, raw) = found?;
+  let report = |before: &str, after: &str| {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::{before}"),
+      var,
+      after,
+    ));
+  };
+  if let Some((before, after)) = raw {
+    report(&before, after);
+  }
+  report(
+    "vloc: The variable ",
+    " cannot be localized so that it can be assigned to numerical values.",
+  );
   Some(crate::helpers::unevaluated(name, args))
 }
 

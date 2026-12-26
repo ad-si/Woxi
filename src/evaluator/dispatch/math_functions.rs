@@ -1081,6 +1081,24 @@ pub fn dispatch_math_functions(
         args,
       ));
     }
+    // Sparse data are the list they stand for.
+    "Likelihood" | "LogLikelihood"
+      if matches!(args, [_, Expr::FunctionCall { name, .. }]
+        if name == "SparseArray") =>
+    {
+      let dense =
+        crate::evaluator::evaluate_function_call_ast("Normal", &args[1..]);
+      return Some(match dense {
+        Ok(ref data @ Expr::List(_)) => {
+          crate::evaluator::evaluate_function_call_ast(
+            name,
+            &[args[0].clone(), data.clone()],
+          )
+        }
+        Ok(_) => Ok(unevaluated(name, args)),
+        Err(e) => Err(e),
+      });
+    }
     "Likelihood" if args.len() == 2 => {
       return Some(crate::functions::math_ast::likelihood_ast(args));
     }

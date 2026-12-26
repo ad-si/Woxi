@@ -17955,6 +17955,33 @@ pub fn find_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // `{x, x0, xmin, xmax}` must start inside its range.
+  if let Expr::List(items) = arg1
+    && let [Expr::Identifier(_), rest @ ..] = items.as_slice()
+    && let [start, least, most] = rest
+      .iter()
+      .filter_map(crate::functions::math_ast::try_eval_to_f64)
+      .collect::<Vec<_>>()
+      .as_slice()
+    && !(least.min(*most)..=least.max(*most)).contains(start)
+  {
+    let shown = |v: f64| {
+      crate::syntax::expr_to_message_form(&Expr::List(
+        vec![Expr::Real(v)].into(),
+      ))
+    };
+    for _ in 0..4 {
+      crate::emit_message(&format!(
+        "FindRoot::streg: The starting point {} is not in the search region \
+         {{{}, {}}}.",
+        shown(*start),
+        shown(*least),
+        shown(*most)
+      ));
+    }
+    return Ok(unevaluated("FindRoot", args));
+  }
+
   // Multivariate form: FindRoot[{eqns}, {{x, x0}, {y, y0}, ...}] — every
   // variable spec is itself a {var, start} list, optionally {var, x0, x1}
   // for a per-variable secant hint. Solved with multidimensional Newton

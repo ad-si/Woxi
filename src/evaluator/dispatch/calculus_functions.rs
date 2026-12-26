@@ -1642,6 +1642,12 @@ fn depends_on(expr: &Expr, t: &str) -> bool {
       depends_on(left, t) || depends_on(right, t)
     }
     Expr::UnaryOp { operand, .. } => depends_on(operand, t),
+    Expr::CurriedCall { func, args } => {
+      depends_on(func, t) || args.iter().any(|a| depends_on(a, t))
+    }
+    Expr::Comparison { operands, .. } => {
+      operands.iter().any(|a| depends_on(a, t))
+    }
     _ => true, // conservative: assume depends
   }
 }
@@ -2574,6 +2580,57 @@ fn inverse_laplace_transform(
   s_expr: &Expr,
   t_expr: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // A number in place of `s` leaves `F` a constant.
+  let numbers = |e: &Expr| match e {
+    Expr::List(items) => {
+      !items.is_empty()
+        && items
+          .iter()
+          .all(crate::functions::predicate_ast::is_numeric_q)
+    }
+    _ => crate::functions::predicate_ast::is_numeric_q(e),
+  };
+  if numbers(s_expr) {
+    let targets = match (s_expr, t_expr) {
+      (Expr::List(s), Expr::List(t)) if s.len() == t.len() => t.to_vec(),
+      (Expr::List(_), _) | (_, Expr::List(_)) => Vec::new(),
+      (_, t) => vec![t.clone()],
+    };
+    let free =
+      |t: &Expr| matches!(t, Expr::Identifier(name) if !depends_on(expr, name));
+    if !targets.is_empty() && targets.iter().all(free) {
+      let mut factors = vec![expr.clone()];
+      factors.extend(targets.into_iter().map(|t| call1("DiracDelta", t)));
+      return crate::evaluator::evaluate_expr_to_expr(&times(factors));
+    }
+  }
+  // `F` must not mention the new variable; numbers still move out.
+  if let Expr::Identifier(target) = t_expr
+    && expr_to_string(s_expr) != *target
+    && depends_on(expr, target)
+  {
+    let (numbers, rest): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+        .into_iter()
+        .partition(crate::functions::predicate_ast::is_numeric_q);
+    let rest = match <[Expr; 1]>::try_from(rest) {
+      Ok([single]) => single,
+      Err(rest) => times(rest),
+    };
+    let kept = call(
+      "InverseLaplaceTransform",
+      vec![rest, s_expr.clone(), t_expr.clone()],
+    );
+    return Ok(if numbers.is_empty() {
+      call(
+        "InverseLaplaceTransform",
+        vec![expr.clone(), s_expr.clone(), t_expr.clone()],
+      )
+    } else {
+      times(numbers.into_iter().chain([kept]).collect())
+    });
+  }
+
   // Multi-variable form `InverseLaplaceTransform[F, {s1, s2, …}, {t1, t2, …}]`:
   // handle the 2-variable case via a small library of known F(p*q) and
   // F(p+q) shapes (Efros's theorem). Anything else stays unevaluated.
@@ -5120,6 +5177,13 @@ fn fourier_family(head: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::evaluator::evaluate_expr_to_expr(&flat).unwrap_or(flat)
   };
   let f = normalize(&args[0]);
+  // The function must not mention the new variable.
+  if let Expr::Identifier(target) = &args[2]
+    && expr_to_string(&args[1]) != *target
+    && depends_on(&f, target)
+  {
+    return unevaluated();
+  }
   let inverse = head.starts_with("Inverse");
   if head.ends_with("SinTransform") || head.ends_with("CosTransform") {
     // The sine and cosine transforms are involutions: the inverse is the

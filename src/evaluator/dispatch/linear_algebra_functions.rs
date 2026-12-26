@@ -1980,10 +1980,28 @@ pub fn dispatch_linear_algebra_functions(
       let Expr::List(mv) = &args[0] else {
         return None;
       };
-      return Some(crate::evaluator::evaluate_function_call_ast(
-        "LeastSquares",
-        &[mv[0].clone(), mv[1].clone()],
-      ));
+      let numbers = |e: &Expr| {
+        matches!(e, Expr::List(row) if !row.is_empty()
+        && row.iter().all(|x| {
+          crate::functions::math_ast::try_eval_to_f64(x).is_some()
+        }))
+      };
+      if !(numbers(&mv[1])
+        && matches!(&mv[0], Expr::List(rows) if rows.iter().all(numbers)))
+      {
+        crate::emit_message(
+          "Fit::dmrv: If the number of argument to Fit is fewer than 3, the \
+           first argument should be a list {designMatrix, response}.",
+        );
+        return Some(Ok(unevaluated("Fit", args)));
+      }
+      return Some(
+        crate::evaluator::evaluate_function_call_ast(
+          "LeastSquares",
+          &[mv[0].clone(), mv[1].clone()],
+        )
+        .and_then(|x| crate::evaluator::evaluate_function_call_ast("N", &[x])),
+      );
     }
     "DesignMatrix" if args.len() == 3 => {
       return Some(crate::functions::linear_algebra_ast::design_matrix_ast(

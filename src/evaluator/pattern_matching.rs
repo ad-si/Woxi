@@ -5762,17 +5762,21 @@ fn match_key_value_pattern(
     _ => return None,
   };
 
-  // For each required rule, find a subject pair whose key and value both match.
+  // For each required rule, take the first subject pair left whose key and
+  // value both match. An earlier choice is never revised.
+  let mut used = vec![false; subject.len()];
   let mut bindings: Vec<(String, Expr)> = Vec::new();
   for (key_pat, val_pat) in &required {
     let mut found = false;
-    for (k, v) in &subject {
-      if let Some(kb) = match_pattern(k, key_pat)
+    for (i, (k, v)) in subject.iter().enumerate() {
+      if !used[i]
+        && let Some(kb) = match_pattern(k, key_pat)
         && let Some(vb) = match_pattern(v, val_pat)
       {
         let mut trial = bindings.clone();
         if merge_bindings(&mut trial, kb) && merge_bindings(&mut trial, vb) {
           bindings = trial;
+          used[i] = true;
           found = true;
           break;
         }

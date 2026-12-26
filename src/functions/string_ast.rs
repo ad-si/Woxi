@@ -14866,7 +14866,13 @@ pub fn string_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::List(items) = &args[0] {
     let mut per_string = Vec::with_capacity(items.len());
     for item in items {
-      per_string.push(string_part_ast(&[item.clone(), args[1].clone()])?);
+      let part = string_part_ast(&[item.clone(), args[1].clone()])?;
+      if matches!(&args[1], Expr::String(_))
+        && matches!(&part, Expr::FunctionCall { name, .. } if name == "StringPart")
+      {
+        return Ok(unevaluated("StringPart", args));
+      }
+      per_string.push(part);
     }
     return Ok(Expr::List(per_string.into()));
   }

@@ -2708,6 +2708,14 @@ pub fn dispatch_list_operations(
     "FlattenAt" if args.len() == 2 => {
       return Some(flatten_at_unified(args));
     }
+    // (The invalid `Cycles` has given its message.)
+    "InversePermutation" | "PermutationPower"
+      if matches!(args.first(), Some(Expr::FunctionCall { name, args: c })
+        if name == "Cycles" && matches!(c.as_slice(), [Expr::List(_)]))
+        && valid_cycles(&args[0]).is_none() =>
+    {
+      return Some(Ok(unevaluated(name, args)));
+    }
     "InversePermutation" if args.len() == 1 => {
       // A list of integers is a permutation list; one with symbolic
       // entries is inverted as its power -1, like any other permutation.
@@ -3601,7 +3609,7 @@ pub fn dispatch_list_operations(
           // Level 0 means "no threading": f is applied directly to the
           // top-level arguments (handled inside map_thread_ast).
           Expr::Integer(n) if *n >= 0 => Some(*n as usize),
-          _ => None,
+          _ => return Some(Ok(intnm_message("MapThread", args, 3))),
         }
       } else {
         None
@@ -4305,6 +4313,24 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::peak_detect_ast(args));
     }
     "SparseArray" if !args.is_empty() => {
+      let is_dimension = |e: &Expr| matches!(e, Expr::Integer(n) if *n >= 0);
+      let valid_dimensions = |e: &Expr| match e {
+        Expr::Identifier(s) if s == "Automatic" => true,
+        Expr::List(dims) => dims.iter().all(is_dimension),
+        _ => is_dimension(e),
+      };
+      if let [rules, dims, ..] = args
+        && !matches!(rules, Expr::Identifier(s) if s == "Automatic")
+        && !valid_dimensions(dims)
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SparseArray::adims: Array dimension specification ",
+          dims,
+          " should be Automatic, a non-negative machine integer or a list of \
+           non-negative machine integers.",
+        ));
+        return Some(Ok(unevaluated("SparseArray", args)));
+      }
       // An integer position with an index past the machine integers names
       // no element of any array: SparseArray::posr, call unevaluated.
       if let Expr::List(rules) = &args[0]
@@ -4373,6 +4399,24 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::sparse_array_normalize_ast(args));
     }
     "Normal" if args.len() == 1 => {
+      // A conditional expression is stripped of its condition, wherever it
+      // stands.
+      if crate::functions::dsolve_tools::mentions_head(
+        &args[0],
+        "ConditionalExpression",
+      ) {
+        fn strip(e: &Expr) -> Expr {
+          match e {
+            Expr::FunctionCall { name, args }
+              if name == "ConditionalExpression" && args.len() == 2 =>
+            {
+              strip(&args[0])
+            }
+            other => crate::syntax::map_children(other, &strip),
+          }
+        }
+        return Some(evaluate_expr_to_expr(&call1("Normal", strip(&args[0]))));
+      }
       // Normal[RootSum[f, form]] writes the sum out over the roots.
       if let Expr::FunctionCall {
         name: head,
@@ -5349,6 +5393,7 @@ pub fn dispatch_list_operations(
         && matches!(&args[1], Expr::List(g)
           if g.len() == 2
             && matches!(&g[0], Expr::List(_) | Expr::FunctionCall { .. })
+            && !crate::functions::predicate_ast::is_numeric_q(&g[0])
             && !matches!(&g[1], Expr::List(_))) =>
     {
       let Expr::List(g) = &args[1] else {
@@ -5455,12 +5500,10 @@ pub fn dispatch_list_operations(
           unevaluated("TensorTranspose", args)
         }
         TensorTransposeResult::SymmPerm => {
-          let perm_str = match perm {
-            Some(p) => expr_to_string(&Expr::List(p.into())),
-            None => "{2, 1}".to_string(),
-          };
-          crate::emit_message(&format!(
-            "TensorTranspose::symmperm: Invalid permutation or symmetry generator {perm_str}."
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "TensorTranspose::symmperm: Invalid permutation or symmetry \
+             generator {}.",
+            &[&Expr::List(perm.unwrap_or_default().into())],
           ));
           unevaluated("TensorTranspose", args)
         }
@@ -10766,11 +10809,11 @@ fn nearest_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (n, radius) = if args.len() >= 3 {
     match &args[2] {
       Expr::Integer(k) => (Some(*k as usize), None),
-      Expr::Identifier(s) if s == "All" => (None, None),
+      Expr::Identifier(s) if s == "All" || s == "Infinity" => (None, None),
       Expr::List(pair) if pair.len() == 2 => {
         let count = match &pair[0] {
           Expr::Integer(k) if *k >= 1 => Some(*k as usize),
-          Expr::Identifier(s) if s == "All" => None,
+          Expr::Identifier(s) if s == "All" || s == "Infinity" => None,
           _ => {
             return Ok(unevaluated("Nearest", args));
           }
@@ -11710,13 +11753,13 @@ fn list_convolve_overhang(
     return Ok(Expr::List(vec![].into()));
   }
 
-  // Normalize a (possibly negative) kernel index into 1..=m.
-  let norm = |k: i128| -> Option<usize> {
-    let pos = if k < 0 { m as i128 + 1 + k } else { k };
-    if (1..=m as i128).contains(&pos) {
-      Some(pos as usize)
-    } else {
-      None
+  // Count a negative kernel index from the end. An index outside the kernel
+  // shifts the alignment past it.
+  let norm = |k: i128| -> Option<i128> {
+    match k {
+      0 => None,
+      k if k < 0 => Some(m as i128 + 1 + k),
+      k => Some(k),
     }
   };
   let (kl, kr) = match spec {
@@ -11733,6 +11776,16 @@ fn list_convolve_overhang(
       },
       _ => return unevaluated(),
     },
+    Expr::List(items)
+      if items.len() > 2 && !correlate_is_multidimensional(ker, data) =>
+    {
+      crate::emit_message(&format!(
+        "ListConvolve::depth: The dimension {} of the overhang parameters exceeds the \
+         rectangular rank of the kernel, 1.",
+        items.len()
+      ));
+      return unevaluated();
+    }
     _ => return unevaluated(),
   };
   if correlate_is_multidimensional(ker, data) {
@@ -11747,8 +11800,12 @@ fn list_convolve_overhang(
     return unevaluated();
   }
 
-  let out_len = n as i128 + kr as i128 - kl as i128;
+  let out_len = n as i128 + kr - kl;
   if out_len <= 0 {
+    crate::emit_message(
+      "ListConvolve::nlen: The end conditions cannot be satisfied. A zero-length \
+       list will be returned.",
+    );
     return Ok(Expr::List(vec![].into()));
   }
 
@@ -11760,7 +11817,7 @@ fn list_convolve_overhang(
     if g.is_none()
       && h.is_none()
       && let Some(v) = machine_dot((1..=m).rev().map(|i| {
-        let idx = t + kl as i128 - i as i128;
+        let idx = t + kl - i as i128;
         (&ker[i - 1], correlate_element(data, idx, padding))
       }))
     {
@@ -11769,7 +11826,7 @@ fn list_convolve_overhang(
     }
     let mut terms: Vec<(Expr, Expr)> = Vec::with_capacity(m);
     for i in 1..=m {
-      let idx = t + kl as i128 - i as i128; // 1-based index into data
+      let idx = t + kl - i as i128; // 1-based index into data
       terms.push((
         ker[i - 1].clone(),
         correlate_element(data, idx, padding).clone(),
@@ -11812,13 +11869,13 @@ fn list_correlate_overhang(
     return Ok(Expr::List(vec![].into()));
   }
 
-  // Normalize a (possibly negative) kernel index into 1..=m.
-  let norm = |k: i128| -> Option<usize> {
-    let pos = if k < 0 { m as i128 + 1 + k } else { k };
-    if (1..=m as i128).contains(&pos) {
-      Some(pos as usize)
-    } else {
-      None
+  // Count a negative kernel index from the end. An index outside the kernel
+  // shifts the alignment past it.
+  let norm = |k: i128| -> Option<i128> {
+    match k {
+      0 => None,
+      k if k < 0 => Some(m as i128 + 1 + k),
+      k => Some(k),
     }
   };
   let (kl, kr) = match spec {
@@ -11835,6 +11892,16 @@ fn list_correlate_overhang(
       },
       _ => return unevaluated(),
     },
+    Expr::List(items)
+      if items.len() > 2 && !correlate_is_multidimensional(ker, data) =>
+    {
+      crate::emit_message(&format!(
+        "ListCorrelate::depth: The dimension {} of the overhang parameters exceeds the \
+         rectangular rank of the kernel, 1.",
+        items.len()
+      ));
+      return unevaluated();
+    }
     _ => return unevaluated(),
   };
   if correlate_is_multidimensional(ker, data) {
@@ -11849,8 +11916,12 @@ fn list_correlate_overhang(
     return unevaluated();
   }
 
-  let out_len = n as i128 + kl as i128 - kr as i128;
+  let out_len = n as i128 + kl - kr;
   if out_len <= 0 {
+    crate::emit_message(
+      "ListCorrelate::nlen: The end conditions cannot be satisfied. A zero-length \
+       list will be returned.",
+    );
     return Ok(Expr::List(vec![].into()));
   }
 
@@ -11861,7 +11932,7 @@ fn list_correlate_overhang(
     if g.is_none()
       && h.is_none()
       && let Some(v) = machine_dot((1..=m).map(|i| {
-        let idx = t + i as i128 - kl as i128;
+        let idx = t + i as i128 - kl;
         (&ker[i - 1], correlate_element(data, idx, padding))
       }))
     {
@@ -11870,7 +11941,7 @@ fn list_correlate_overhang(
     }
     let mut terms: Vec<(Expr, Expr)> = Vec::with_capacity(m);
     for i in 1..=m {
-      let idx = t + i as i128 - kl as i128; // 1-based index into data
+      let idx = t + i as i128 - kl; // 1-based index into data
       terms.push((
         ker[i - 1].clone(),
         correlate_element(data, idx, padding).clone(),

@@ -1762,6 +1762,29 @@ fn boolean_table_levels(
 
 /// Read one variable-group argument: a list of variables, or a bare
 /// variable standing for a one-element group.
+/// Is `e` a combination of truth values rather than one of its own?
+fn is_connective(e: &Expr) -> bool {
+  match e {
+    Expr::BinaryOp { op, .. } => {
+      matches!(op, BinaryOperator::And | BinaryOperator::Or)
+    }
+    Expr::UnaryOp { op, .. } => matches!(op, UnaryOperator::Not),
+    Expr::FunctionCall { name, .. } => matches!(
+      name.as_str(),
+      "And"
+        | "Or"
+        | "Not"
+        | "Xor"
+        | "Nand"
+        | "Nor"
+        | "Xnor"
+        | "Implies"
+        | "Equivalent"
+    ),
+    _ => false,
+  }
+}
+
 fn boolean_table_group(spec: &Expr) -> Result<Vec<Expr>, InterpreterError> {
   // BooleanTable holds nothing, so a group given as an expression
   // (`Take[vars, 2]`, a symbol bound to a list, `Array[x, 3]`, …) is the list
@@ -1842,6 +1865,14 @@ pub fn boolean_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     for spec in &args[1..] {
       let mut names = Vec::new();
       for var in boolean_table_group(spec)? {
+        if is_connective(&var) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "BooleanTable::bvar: ",
+            &var,
+            " is not a valid Boolean variable.",
+          ));
+          return Ok(unevaluated("BooleanTable", args));
+        }
         match &var {
           Expr::Identifier(name) => names.push(name.clone()),
           other => {
@@ -5393,9 +5424,23 @@ pub fn satisfying_assignments(
   let mut table = vec![false; size];
   for idx in (0..size).rev() {
     let values = |i: usize| (idx >> (n - 1 - i)) & 1 == 1;
-    match boolean_value_under(expr, compiled.as_ref(), vars, &values)? {
-      Some(b) => table[idx] = b,
-      None => return Ok(Some(Err((0..n).map(values).collect()))),
+    if let Some(b) =
+      boolean_value_under(expr, compiled.as_ref(), vars, &values)?
+    {
+      table[idx] = b;
+    } else {
+      // The instances wanted may come before the first undecided one.
+      let found: Vec<Vec<bool>> = (idx + 1..size)
+        .rev()
+        .filter(|&i| table[i])
+        .take(limit)
+        .map(|i| (0..n).map(|k| (i >> (n - 1 - k)) & 1 == 1).collect())
+        .collect();
+      return Ok(Some(if found.len() == limit {
+        Ok(found)
+      } else {
+        Err((0..n).map(values).collect())
+      }));
     }
   }
 

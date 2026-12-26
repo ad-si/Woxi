@@ -86,7 +86,9 @@ fn rejects_estimation(head: &str, args: &[Expr]) -> bool {
     e if try_eval_to_f64(e).is_some() => Some(&[]),
     _ => None,
   };
-  let known = |name: &str| name.ends_with("Distribution");
+  let known = |name: &str| {
+    name.ends_with("Distribution") && crate::evaluator::is_builtin_symbol(name)
+  };
   match distribution {
     Expr::FunctionCall { name, .. } if known(name) => {}
     // Processes are fitted to paths.

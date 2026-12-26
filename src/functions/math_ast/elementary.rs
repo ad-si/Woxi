@@ -120,6 +120,12 @@ pub fn abs_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           simplified = true;
         } else if is_imaginary_unit(f) {
           simplified = true; // |I| = 1, drop it
+        } else if crate::functions::predicate_ast::is_numeric_q(f)
+          && let Ok(size) = abs_ast(&[(*f).clone()])
+          && !matches!(&size, Expr::FunctionCall { name, .. } if name == "Abs")
+        {
+          pulled.push(size);
+          simplified = true;
         } else {
           kept.push((*f).clone());
         }
@@ -2198,6 +2204,27 @@ fn is_integer_valued_rounding(e: &Expr) -> bool {
     && matches!(name.as_str(), "Floor" | "Ceiling" | "Round" | "IntegerPart"))
 }
 
+/// `Round[x, a]`, `Floor[x, a]` or `Ceiling[x, a]` with an infinite `a`: no
+/// multiple of it is near, which is `0 a`.
+fn rounded_to_infinite_step(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let infinite = |e: &Expr| {
+    matches!(e, Expr::Identifier(s) if s == "ComplexInfinity")
+      || infinity_passthrough(e).is_some()
+  };
+  match args {
+    [_, step] if infinite(step) => {
+      crate::evaluator::evaluate_function_call_ast(
+        "Times",
+        &[Expr::Integer(0), step.clone()],
+      )
+      .map(Some)
+    }
+    _ => Ok(None),
+  }
+}
+
 pub fn floor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -2206,6 +2233,9 @@ pub fn floor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if args.len() == 1 && is_integer_valued_rounding(&args[0]) {
     return Ok(args[0].clone());
+  }
+  if let Some(indeterminate) = rounded_to_infinite_step(args)? {
+    return Ok(indeterminate);
   }
   if let Some(inf) = infinity_passthrough(&args[0]) {
     return Ok(inf);
@@ -2294,6 +2324,9 @@ pub fn ceiling_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if args.len() == 1 && is_integer_valued_rounding(&args[0]) {
     return Ok(args[0].clone());
+  }
+  if let Some(indeterminate) = rounded_to_infinite_step(args)? {
+    return Ok(indeterminate);
   }
   if let Some(inf) = infinity_passthrough(&args[0]) {
     return Ok(inf);
@@ -2647,6 +2680,9 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if args.len() == 1 && is_integer_valued_rounding(&args[0]) {
     return Ok(args[0].clone());
+  }
+  if let Some(indeterminate) = rounded_to_infinite_step(args)? {
+    return Ok(indeterminate);
   }
   if let Some(inf) = infinity_passthrough(&args[0]) {
     return Ok(inf);

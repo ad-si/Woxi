@@ -1755,7 +1755,10 @@ pub fn dispatch_complex_and_special(
       return Some(Ok(bounds));
     }
     "Area" if args.len() == 1 => {
-      return Some(compute_area(strip_region_wrapper(&args[0])));
+      return Some(
+        compute_area(strip_region_wrapper(&args[0]))
+          .map(|measure| at_region_precision(measure, &args[0])),
+      );
     }
     // Area[{x[u, v], …}, {u, …}, {v, …}] and Volume[{x[u, v, w], …}, {u, …},
     // {v, …}, {w, …}]: the measure of a parametrized surface or solid
@@ -1767,7 +1770,10 @@ pub fn dispatch_complex_and_special(
     }
     // Volume[region] — n-dimensional measure of a geometric region
     "Volume" if args.len() == 1 => {
-      return Some(compute_volume(strip_region_wrapper(&args[0])));
+      return Some(
+        compute_volume(strip_region_wrapper(&args[0]))
+          .map(|measure| at_region_precision(measure, &args[0])),
+      );
     }
     // SurfaceArea[region] — total boundary area of a 3-D solid
     "SurfaceArea" if args.len() == 1 => {
@@ -1850,7 +1856,10 @@ pub fn dispatch_complex_and_special(
     }
     // RegionMeasure[region] — n-dim measure for explicit regions
     "RegionMeasure" if args.len() == 1 => {
-      return Some(compute_region_measure(strip_region_wrapper(&args[0])));
+      return Some(
+        compute_region_measure(strip_region_wrapper(&args[0]))
+          .map(|measure| at_region_precision(measure, &args[0])),
+      );
     }
     // RegionMoment[region, {i1, …, in}] — the polynomial moment
     // Integrate[x1^i1 ⋯ xn^in, region]
@@ -1970,7 +1979,10 @@ pub fn dispatch_complex_and_special(
       return Some(compute_region_centroid(strip_region_wrapper(&args[0])));
     }
     "ArcLength" if args.len() == 1 => {
-      return Some(compute_arc_length(strip_region_wrapper(&args[0])));
+      return Some(
+        compute_arc_length(strip_region_wrapper(&args[0]))
+          .map(|measure| at_region_precision(measure, &args[0])),
+      );
     }
     "ArcLength" if args.len() == 2 => {
       return Some(compute_arc_length_curve(&args[0], &args[1], args));
@@ -2549,7 +2561,12 @@ pub fn dispatch_complex_and_special(
     // specific multi-argument Default[f, n] DownValue, fall through to the
     // single-argument Default[f] (matching Wolfram's lookup chain).
     "Default" if (args.len() == 2 || args.len() == 3) => {
-      if let Expr::Identifier(sym) = &args[0] {
+      let positions = args[1..]
+        .iter()
+        .all(|p| matches!(p, Expr::Integer(n) if *n > 0));
+      if let Expr::Identifier(sym) = &args[0]
+        && positions
+      {
         // First try the position-less form.
         let one_arg_call = call1("Default", args[0].clone());
         if let Ok(result) = evaluate_expr_to_expr(&one_arg_call) {
@@ -13980,6 +13997,20 @@ fn polygon_coordinates(
   )
 }
 
+/// The measure of a region with machine numbers has machine numbers.
+fn at_region_precision(measure: Expr, region: &Expr) -> Expr {
+  let unevaluated = matches!(&measure, Expr::FunctionCall { name, .. }
+    if matches!(name.as_str(), "Area" | "Volume" | "ArcLength" | "RegionMeasure"));
+  if unevaluated
+    || !crate::functions::math_ast::contains_inexact_real(region)
+    || matches!(&measure, Expr::Integer(0) | Expr::Identifier(_))
+  {
+    return measure;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&call1("N", measure.clone()))
+    .unwrap_or(measure)
+}
+
 fn compute_region_measure(expr: &Expr) -> Result<Expr, InterpreterError> {
   // Ellipsoid[c, {r1, ..., rn}]:
   //   2D -> Pi * r1 * r2
@@ -15676,11 +15707,22 @@ fn compute_moment_of_inertia(
   let Some(dim) = moment_region_dim(region) else {
     return unevaluated();
   };
-  let pt: Vec<Expr> = if args.len() >= 2 {
-    match &args[1] {
-      Expr::List(p) if p.len() == dim => p.iter().cloned().collect(),
-      _ => return unevaluated(),
-    }
+  let vector = |e: &Expr| match e {
+    Expr::List(p) if p.len() == dim => Some(p.to_vec()),
+    _ => None,
+  };
+  if let Some(bad) = args[1..].iter().find(|v| vector(v).is_none()) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "MomentOfInertia::realnl: {{}} should be a real-valued point or list \
+         of points in dimension {dim}."
+      ),
+      &[bad],
+    ));
+    return unevaluated();
+  }
+  let pt: Vec<Expr> = if let Some(point) = args.get(1).and_then(vector) {
+    point
   } else {
     match compute_region_centroid(region)? {
       Expr::List(ref c) if c.len() == dim => c.iter().cloned().collect(),

@@ -986,7 +986,16 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
       } else if matches!(arg, Expr::Identifier(n) if n == "I") {
         i_count += 1;
       } else {
-        symbolic_factors.push(arg.clone());
+        // A factor that conjugates by itself moves out as well.
+        let conjugated = conjugate_one(arg)?;
+        if matches!(&conjugated, Expr::FunctionCall { name, args }
+          if name == "Conjugate"
+            && expr_to_string(&args[0]) == expr_to_string(arg))
+        {
+          symbolic_factors.push(arg.clone());
+        } else {
+          real_factors.push(conjugated);
+        }
       }
     }
 
@@ -1058,6 +1067,32 @@ fn conjugate_one(expr: &Expr) -> Result<Expr, InterpreterError> {
     let clean = |e: &Expr| !expr_to_string(e).contains("Conjugate[");
     if clean(&num) && clean(&den) {
       return crate::evaluator::evaluate_expr_to_expr(&div2(num, den));
+    }
+  }
+
+  if let Expr::BinaryOp {
+    op: BinaryOperator::Divide,
+    left,
+    right,
+  } = expr
+    && !crate::functions::predicate_ast::is_numeric_q(expr)
+  {
+    let mut factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(left);
+    for f in
+      crate::functions::polynomial_ast::collect_multiplicative_factors(right)
+    {
+      factors.push(crate::evaluator::evaluate_expr_to_expr(&pow2(
+        f,
+        Expr::Integer(-1),
+      ))?);
+    }
+    factors.retain(|f| !matches!(f, Expr::Integer(1)));
+    let conjugated = conjugate_one(&call("Times", factors.clone()))?;
+    if factors.len() > 1
+      && !matches!(&conjugated, Expr::FunctionCall { name, .. } if name == "Conjugate")
+    {
+      return Ok(conjugated);
     }
   }
 

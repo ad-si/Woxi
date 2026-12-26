@@ -16451,3 +16451,26 @@ Found by replacing one part of a test snippet by another value.
 - `DiscreteRatio[n^2, n + 1]` is 1 in WL.
 - `Expand` of sums of lists of unequal length repeats `Thread::tdlen` a
   different number of times.
+- The third and fourth moments of `SinghMaddalaDistribution` stay unevaluated.
+- `Simplify[1/x > 0]` is `x > 0` and `Simplify[1/x - 1 > 0]` is `x > x^2` in
+  WL. A conjunction of bounds is not joined to one chain
+  (`-7 < x < 1`), and the branches of a `Piecewise` keep their order.
+- `Simplify[2 Sqrt[2] - 4 Sqrt[3]]` takes out the 2 in WL, but
+  `FullSimplify[4 Sqrt[2] - 8 Sqrt[30]]` does not take out the 4.
+- `Abs[2^x a]` is `2^Re[x] Abs[a]` in WL.
+- `Roots[x^2 - 3 x + 2 == 0, x, 3]` lists the roots in the reverse order after
+  the complaint about its third argument.
+- `CharacterName[c, "UnicodeName"]`, `"TeXName"` and `"HTMLName"` stay
+  unevaluated.
+- `Nearest[{1, x, 3}, 2]` ignores the symbol instead of reporting
+  `Nearest::neard`.
+- An option given twice is not accepted by `Det` (`Modulus -> 47,
+  Modulus -> 47`).
+- `Solve[1/x == 16., x]` does not report `Solve::ratnz`.
+- Missing messages: `Tabular::ndata` and `Tabular::rlist`,
+  `FunctionMonotonicity::bcond`, `FunctionSign::bcond`,
+  `FunctionMeromorphic::nonopt`, `TopologicalSort::optrs`,
+  `CycleIndexPolynomial::permlist`, `CompleteGraph::ilsmp`,
+  `Cycles::intpoint`, and `CellularAutomaton::offts` for a list of steps.
+- `StringSplit["a1b2", {"1", Sqrt[2]}]` accepts the invalid pattern.
+- `AsymptoticLess[Sin[x], 1, a -> Infinity]` is `Sin[x] == 0` in WL.

@@ -7153,6 +7153,15 @@ pub fn variables_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let mut vars = Vec::new();
   collect_variables(&args[0], &mut vars);
+  // A string on its own, or in a list, counts as one.
+  fn strings(e: &Expr, vars: &mut Vec<Expr>) {
+    match e {
+      Expr::String(_) => vars.push(e.clone()),
+      Expr::List(items) => items.iter().for_each(|i| strings(i, vars)),
+      _ => {}
+    }
+  }
+  strings(&args[0], &mut vars);
   // A quantity such as `Log[3]` or `EulerGamma` is a coefficient.
   vars.retain(|v| !crate::functions::predicate_ast::is_numeric_q(v));
   // Deduplicate while preserving order
@@ -7183,22 +7192,14 @@ fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
   match expr {
     Expr::Integer(_)
     | Expr::Real(_)
-    | Expr::String(_)
     | Expr::BigInteger(_)
     | Expr::BigFloat(_, _) => {}
+    Expr::String(_) => {}
     Expr::Identifier(s) => {
       // Skip built-in constants
       if !matches!(
         s.as_str(),
-        "True"
-          | "False"
-          | "Null"
-          | "Pi"
-          | "E"
-          | "I"
-          | "Infinity"
-          | "ComplexInfinity"
-          | "Indeterminate"
+        "Pi" | "E" | "I" | "Infinity" | "ComplexInfinity" | "Indeterminate"
       ) {
         vars.push(expr.clone());
       }
