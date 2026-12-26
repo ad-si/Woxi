@@ -1471,10 +1471,10 @@ fn replaced_head(
 }
 
 /// Build `head[args]` for an arbitrary (possibly non-symbol) head.
-fn call_with_head(head: Expr, args: Vec<Expr>) -> Expr {
+pub fn call_with_head(head: Expr, args: Vec<Expr>) -> Expr {
   match &head {
     Expr::Identifier(name) if name == "List" => Expr::List(args.into()),
-    Expr::Identifier(name) => Expr::FunctionCall {
+    Expr::Identifier(name) | Expr::Constant(name) => Expr::FunctionCall {
       name: name.clone(),
       args: args.into(),
     },
