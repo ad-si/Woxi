@@ -972,6 +972,24 @@ pub fn continued_fraction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Only a number of terms cuts the expansion off.
+  if let Some(count) = args.get(1)
+    && !matches!(count, Expr::Integer(n) if *n > 0)
+    && !matches!(count, Expr::Identifier(s) if s == "Infinity")
+  {
+    if matches!(count, Expr::Integer(_) | Expr::Real(_))
+      || matches!(count, Expr::FunctionCall { name, .. } if name == "Rational")
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ContinuedFraction::intpm: Positive machine-sized integer expected at \
+         position 2 in ",
+        &unevaluated("ContinuedFraction", args),
+        ".",
+      ));
+    }
+    return Ok(unevaluated("ContinuedFraction", args));
+  }
+
   // Handle Rational[p, q] or Integer
   match &args[0] {
     Expr::Integer(n) => {
@@ -2496,7 +2514,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           digits.push(0);
         }
         if digits.len() + leading_pad > num_digits {
-          digits.truncate(num_digits - leading_pad);
+          digits.truncate(num_digits.saturating_sub(leading_pad));
         }
         let mut digit_exprs: Vec<Expr> =
           std::iter::repeat_n(0i128, leading_pad)
@@ -4326,8 +4344,8 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// an exact integer (zeros kept, each term carrying the sign of n);
 /// rationals come back as a one-element list, matching wolframscript.
 /// An integer base below 2 emits NumberExpand::rbase; symbolic input
-/// and machine reals stay unevaluated (the real-number expansion with
-/// its trailing machine-precision residual term is not implemented).
+/// stays unevaluated. A machine real gives its 15 decimal digits and what
+/// lies beyond them.
 pub fn number_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("NumberExpand", args);
   if args.is_empty() || args.len() > 3 {
@@ -4395,6 +4413,44 @@ pub fn number_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Expr::FunctionCall { name, .. } if name == "Rational" => {
       Ok(Expr::List(vec![args[0].clone()].into()))
+    }
+    Expr::Real(x) if base == 10 && x.is_finite() && *x != 0.0 => {
+      let written = format!("{:.14e}", x.abs());
+      let (mantissa, exponent) =
+        written.split_once('e').expect("written with an exponent");
+      let mut place: i32 = exponent.parse().expect("a decimal exponent");
+      if !(-20..=36).contains(&place) {
+        return Ok(unevaluated(args));
+      }
+      // Below one the expansion still starts at the units.
+      let mut digits = vec![0; usize::try_from(-place).unwrap_or(0)];
+      digits.extend(
+        mantissa
+          .bytes()
+          .filter(u8::is_ascii_digit)
+          .map(|d| d - b'0'),
+      );
+      place = place.max(0);
+      let total = digits.len() + 1;
+      let kept = len.unwrap_or(total).min(total);
+      let mut terms = Vec::with_capacity(total);
+      let mut rest = 0.0;
+      for (i, digit) in digits.into_iter().enumerate() {
+        let power = place - i as i32;
+        let digit = i128::from(digit) * x.signum() as i128;
+        if i + 1 >= kept {
+          rest += digit as f64 * 10f64.powi(power);
+          continue;
+        }
+        let scale = 10i128.pow(power.unsigned_abs());
+        terms.push(if power >= 0 {
+          Expr::Integer(digit * scale)
+        } else {
+          make_rational(digit, scale)
+        });
+      }
+      terms.push(Expr::Real(rest));
+      Ok(Expr::List(terms.into()))
     }
     _ => Ok(unevaluated(args)),
   }

@@ -356,6 +356,23 @@ pub fn mouse_position() -> Option<(f64, f64)> {
 }
 
 thread_local! {
+    static CLOCK_TIME: std::cell::Cell<Option<f64>> =
+      const { std::cell::Cell::new(None) };
+}
+
+/// Set (or clear) how many seconds the `Clock[…]`s of a live widget have been
+/// running. A widget sets it while evaluating its body; without it a clock
+/// stands at its starting value.
+pub fn set_clock_time(seconds: Option<f64>) {
+  CLOCK_TIME.with(|c| c.set(seconds));
+}
+
+/// The running time set by [`set_clock_time`].
+pub fn clock_time() -> Option<f64> {
+  CLOCK_TIME.with(std::cell::Cell::get)
+}
+
+thread_local! {
     static TIMED_REFRESH: std::cell::Cell<Option<f64>> =
       const { std::cell::Cell::new(None) };
 }
@@ -1168,12 +1185,15 @@ pub(crate) fn machine_underflow_is_silent() -> bool {
 /// `Quiet[…]`. For internal, speculative evaluations whose complaints are
 /// bookkeeping no front end should show (a solver probing a candidate, a
 /// held graphic drawn as an inline preview).
+///
+/// `push_quiet` marks the message buffers and `pop_quiet` truncates them back
+/// to that mark: a copy of the buffers saved and restored around the probe
+/// would make every probe cost as much as all the messages raised so far,
+/// which turns a probe per element of a large array quadratic.
 pub(crate) fn quietly<T>(probe: impl FnOnce() -> T) -> T {
-  let snapshot = snapshot_warnings();
   push_quiet();
   let result = probe();
   pop_quiet();
-  restore_warnings(snapshot);
   result
 }
 
