@@ -328,6 +328,13 @@ pub fn total_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(uneval());
   }
 
+  // Associations add up key by key, as in `Plus`.
+  if let [Expr::List(items)] = args
+    && items.iter().any(|i| matches!(i, Expr::Association(_)))
+  {
+    return crate::evaluator::evaluate_function_call_ast("Plus", items);
+  }
+
   // A SparseArray argument is summed over its dense form.
   if let Expr::FunctionCall { name, args: sa } = &args[0]
     && name == "SparseArray"
@@ -3173,6 +3180,16 @@ pub fn hoeffding_d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let is_matrix = |e: &Expr| matches!(e, Expr::List(rows) if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_))));
   match args {
+    // One vector is paired with itself.
+    [Expr::List(x)] if !is_matrix(&args[0]) => {
+      let Some(xf) = to_f64s(x) else {
+        return rctneqln();
+      };
+      if x.len() < 5 {
+        return dtlnth(1, &args[0]);
+      }
+      Ok(pair_d(&xf, &xf, !has_real(x)))
+    }
     // One n×k matrix → the k×k matrix of column-pairwise D values.
     [m] if is_matrix(m) => {
       let Expr::List(rows) = m else { unreachable!() };
@@ -3496,6 +3513,18 @@ fn correlation_from_covariance(cov_rows: &[Expr]) -> Option<Expr> {
   Some(Expr::List(result.into()))
 }
 
+/// Whether numeric data consists of at least two equal values.
+fn is_constant_data(data: &[Expr]) -> bool {
+  let values: Option<Vec<f64>> = data.iter().map(try_eval_to_f64).collect();
+  data.len() >= 2
+    && values.is_some_and(|v| v.iter().all(|x| *x == v[0]))
+    && data.iter().all(|x| {
+      contains_inexact_real(x)
+        || contains_inexact_real(&data[0])
+        || expr_to_string(x) == expr_to_string(&data[0])
+    })
+}
+
 pub fn correlation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // SparseArray arguments are handled via their dense forms.
   if args.iter().any(|a| {
@@ -3530,6 +3559,27 @@ pub fn correlation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // A data matrix → the p×p correlation matrix of its columns, which
       // equals Correlation[m, m].
       if items.iter().all(|r| matches!(r, Expr::List(_))) {
+        // A constant column correlates with nothing.
+        if let Some(columns) = transpose_rows(items)
+          && columns.iter().any(|c| is_constant_data(c))
+        {
+          let mut rows = Vec::with_capacity(columns.len());
+          for a in &columns {
+            let mut row = Vec::with_capacity(columns.len());
+            for b in &columns {
+              row.push(if is_constant_data(a) || is_constant_data(b) {
+                id_expr("Indeterminate")
+              } else {
+                correlation_ast(&[
+                  Expr::List(a.clone().into()),
+                  Expr::List(b.clone().into()),
+                ])?
+              });
+            }
+            rows.push(Expr::List(row.into()));
+          }
+          return Ok(Expr::List(rows.into()));
+        }
         return correlation_ast(&[args[0].clone(), args[0].clone()]);
       }
       // A flat vector is one variable, so it correlates perfectly with itself.
@@ -3555,6 +3605,21 @@ pub fn correlation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return uneval();
   }
   if args.len() != 2 {
+    return uneval();
+  }
+  // Constant data has no standard deviation to divide by.
+  let no_deviation = args.iter().any(|a| match a {
+    Expr::List(items) => match transpose_rows(items) {
+      Some(columns) => columns.iter().any(|c| is_constant_data(c)),
+      None => is_constant_data(items),
+    },
+    _ => false,
+  });
+  if no_deviation {
+    crate::emit_message(
+      "Correlation::zerosd: The standard deviation for one or more vectors \
+       or matrix columns is zero.",
+    );
     return uneval();
   }
   // Matrix form: Correlation[A, B] for m×n A and m×p B → cross-correlation
@@ -4934,6 +4999,25 @@ pub fn quantile_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       " should be a number or a list of numbers between 0 and 1.",
     ));
     return Ok(unevaluated("Quantile", args));
+  }
+  // The parameters are a 2 x 2 matrix or a pair of real numbers.
+  if let Some(parameters) = args.get(2) {
+    let real_pair = |e: &Expr| {
+      matches!(e, Expr::List(p) if p.len() == 2
+        && p.iter().all(|v| try_eval_to_f64(v).is_some()))
+    };
+    let valid = real_pair(parameters)
+      || matches!(parameters, Expr::List(rows)
+        if rows.len() == 2 && rows.iter().all(real_pair));
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Quantile::parm: The Quantile parameters ",
+        parameters,
+        " should be given as a 2 x 2 matrix of real numbers \
+         {{a,b},{c,d}} or as a pair of real plot point parameters {a,b}.",
+      ));
+      return Ok(unevaluated("Quantile", args));
+    }
   }
   // ErlangDistribution[k, λ] == GammaDistribution[k, 1/λ]
   if let Expr::FunctionCall { name, args: dargs } = &args[0]

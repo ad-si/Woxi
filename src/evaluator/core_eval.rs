@@ -2476,6 +2476,10 @@ fn evaluate_expr_to_expr_uncached(
             if !needs_reevaluation(&e, name) {
               return Ok(e);
             }
+            let _settled = crate::SettledMessages::new(
+              crate::evaluator::assignment::own_value_messages(name),
+              || crate::syntax::expr_to_string(&e),
+            );
             // A value that leads back to the symbol itself (`x = x + 1`
             // with `x` unbound, `z = {z}`) recurses until $RecursionLimit
             // terminates the evaluation, as in wolframscript.
@@ -5021,7 +5025,12 @@ fn evaluate_expr_to_expr_uncached(
         }
 
         // Evaluate arguments (respecting Hold attributes)
+        let shown = crate::shown_message_count();
         let evaluated_args = evaluate_args_with_hold(name, args)?;
+        let _dispatched = crate::DispatchedCall::new(name, &evaluated_args);
+        // (`DeleteDuplicates` and `Log` do evaluate their argument again.)
+        let _settled = (!matches!(name.as_str(), "DeleteDuplicates" | "Log"))
+          .then(|| crate::SettledMessages::since(shown, &evaluated_args));
         // Flatten Sequence arguments (unless function has SequenceHold
         // attribute), then dispatch to the function implementation. The
         // arguments are handed over owned when nothing was spliced, so an

@@ -25887,6 +25887,12 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let at_infinity =
       matches!(replacement.as_ref(), Expr::Identifier(s) if s == "Infinity");
+    if at_infinity
+      && let Expr::Identifier(var) = pattern.as_ref()
+      && !crate::functions::polynomial_ast::expr_mentions_symbol(&args[0], var)
+    {
+      return Ok(args[0].clone());
+    }
     for n in 0..=24 {
       let spec = Expr::List(
         vec![
@@ -25961,7 +25967,7 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
             _ => None,
           };
-          next.unwrap_or(order + if at_infinity { 3 } else { den })
+          next.unwrap_or(order + if at_infinity { 3 * den } else { den })
         } else {
           order + den
         };

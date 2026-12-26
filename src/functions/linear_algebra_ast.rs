@@ -17,7 +17,8 @@ pub use symmetrized::{
   curl_of_gradient, hodge_dual_ast, levi_civita_tensor_symmetrized_ast,
   map_symmetrized_array, symmetrize_ast, symmetrized_array_ast,
   symmetrized_array_part, symmetrized_array_property,
-  symmetrized_array_rules_ast, tensor_symmetry_ast, tensor_wedge_ast,
+  symmetrized_array_rules_ast, tensor_symmetry_ast,
+  tensor_symmetry_of_slots_ast, tensor_wedge_ast,
 };
 use symmetrized::{
   is_symmetrized_array, symmetrized_array_call, symmetrized_array_parts,
@@ -90,6 +91,31 @@ fn try_invert(matrix: &[Vec<Expr>]) -> Option<Vec<Vec<Expr>>> {
     }
     Err(_) => None,
   }
+}
+
+/// Reports a first argument that is a list but no nonempty rectangular matrix
+/// (`::matrix`) and tells whether it did.
+pub(crate) fn reports_no_matrix(name: &str, args: &[Expr]) -> bool {
+  let Expr::List(rows) = &args[0] else {
+    return false;
+  };
+  let width = |r: &Expr| match r {
+    Expr::List(cells) => Some(cells.len()),
+    _ => None,
+  };
+  if !rows.is_empty()
+    && rows
+      .iter()
+      .all(|r| width(r).is_some() && width(r) == width(&rows[0]))
+  {
+    return false;
+  }
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{name}::matrix: Argument "),
+    &args[0],
+    " at position 1 is not a nonempty rectangular matrix.",
+  ));
+  true
 }
 
 /// PseudoInverse[matrix] - Moore-Penrose pseudoinverse
@@ -17980,6 +18006,16 @@ pub fn design_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(0));
   }
 
+  // The data points have the same number of coordinates.
+  let size = |d: &Expr| match d {
+    Expr::List(items) => Some(items.len()),
+    _ => None,
+  };
+  if data.iter().any(|d| size(d) != size(&data[0])) {
+    emit_fit_data_failure("DesignMatrix", &args[0]);
+    return Ok(unevaluated("DesignMatrix", args));
+  }
+
   // Every data point needs one coordinate per variable (a 1-D list has
   // one, its position) besides the response.
   let var_count = match &args[2] {
@@ -19918,6 +19954,13 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     for item in rules {
       let Some((lhs, rhs)) = rule_parts(item) else {
+        // The matrix is looked at first.
+        let first = ldl_decomposition_ast(&args[..1])?;
+        if matches!(&first, Expr::FunctionCall { name, .. }
+          if name == "LDLDecomposition")
+        {
+          return Ok(unevaluated());
+        }
         crate::emit_message(&crate::syntax::format_message_pieces(&[
           crate::syntax::MessagePiece::Text(
             "LDLDecomposition::nonopt: Options expected (instead of "

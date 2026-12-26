@@ -6308,6 +6308,9 @@ pub fn arccsc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcCsc expects 1 argument".into(),
     ));
   }
+  if let Some(r) = interval_via_reciprocal("ArcSin", &args[0]) {
+    return r;
+  }
   if let Some(r) = imaginary_inverse_reduction("ArcCsc", &args[0]) {
     return r;
   }
@@ -6370,6 +6373,9 @@ pub fn arcsec_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcSec expects 1 argument".into(),
     ));
+  }
+  if let Some(r) = interval_via_reciprocal("ArcCos", &args[0]) {
+    return r;
   }
   if let Some(folded) = fold_inverse_of_hyperbolic("ArcSec", &args[0]) {
     return Ok(folded);
@@ -8788,4 +8794,30 @@ pub fn infinite_argument_value(name: &str, args: &[Expr]) -> Option<Expr> {
     _ => return None,
   };
   value(result)
+}
+
+/// `ArcSec` and `ArcCsc` of an interval that reaches into (-1, 1), where they
+/// have no real values: `inverse` (`ArcCos` or `ArcSin`) of its reciprocal,
+/// left as it is.
+fn interval_via_reciprocal(
+  inverse: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::FunctionCall { name, args: spans } = arg else {
+    return None;
+  };
+  let reaches_inside = name == "Interval"
+    && spans.iter().any(|span| {
+      matches!(span, Expr::List(ends) if ends.len() == 2
+      && ends.iter().any(|e| {
+        try_eval_to_f64(e).is_some_and(|v| v.abs() < 1.0)
+      }))
+    });
+  reaches_inside.then(|| {
+    crate::evaluator::evaluate_function_call_ast(
+      "Power",
+      &[arg.clone(), Expr::Integer(-1)],
+    )
+    .map(|reciprocal| call1(inverse, reciprocal))
+  })
 }

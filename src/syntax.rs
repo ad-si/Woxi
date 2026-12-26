@@ -10467,6 +10467,26 @@ fn format_percent_form(expr: &Expr, form: ExprForm) -> String {
   }
 }
 
+thread_local! {
+  /// Set while `ToString` or a message turns an expression into text.
+  static AS_TEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While this lives, expressions are rendered as the text of `ToString`.
+pub(crate) struct AsText(bool);
+
+impl AsText {
+  pub(crate) fn new() -> Self {
+    Self(AS_TEXT.with(|c| c.replace(true)))
+  }
+}
+
+impl Drop for AsText {
+  fn drop(&mut self) {
+    AS_TEXT.with(|c| c.set(self.0));
+  }
+}
+
 pub fn format_expr(expr: &Expr, form: ExprForm) -> String {
   // An OutputForm render is OutputForm all the way down, including the
   // operators whose 1D text reuses the InputForm renderer: their strings
@@ -10867,6 +10887,32 @@ fn prints_as_negation(e: &Expr) -> bool {
 /// of an infix shorthand (`@@`, `/@`, `@@@`, `.`) needs parentheses so the
 /// printed form re-parses to the same tree — e.g. `Plus @@ (x*y)` must not
 /// print as `Plus @@ x*y`, which re-parses as `(Plus @@ x)*y`.
+/// The operands and the glyph of `VectorLess[{a, b, …}]` and its relatives,
+/// which print as chains of an infix operator.
+/// (Only as text: a result that is printed keeps the call.)
+fn vector_order_operands(e: &Expr) -> Option<(&[Expr], &'static str)> {
+  if !AS_TEXT.with(std::cell::Cell::get) {
+    return None;
+  }
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  let [Expr::List(operands)] = &args[..] else {
+    return None;
+  };
+  if operands.len() < 2 {
+    return None;
+  }
+  let glyph = match name.as_str() {
+    "VectorGreater" => "\u{F434}",
+    "VectorGreaterEqual" => "\u{F435}",
+    "VectorLess" => "\u{F436}",
+    "VectorLessEqual" => "\u{F437}",
+    _ => return None,
+  };
+  Some((operands, glyph))
+}
+
 /// [`printed_infix_precedence`] on wolframscript's own scale, which tells
 /// `<->` (125) apart from `/;` (130) — the coarse scale puts both at 13.
 fn wl_infix_precedence(e: &Expr) -> Option<u16> {
@@ -10878,6 +10924,9 @@ fn wl_infix_precedence(e: &Expr) -> Option<u16> {
       "DirectedEdge" | "UndirectedEdge" => return Some(295),
       _ => {}
     }
+  }
+  if vector_order_operands(e).is_some() {
+    return Some(290);
   }
   printed_infix_precedence(e).map(|p| u16::from(p) * 10)
 }
@@ -12283,6 +12332,22 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
               }
             });
             if looser && !prints_as_call(&text) {
+              format!("({text})")
+            } else {
+              text
+            }
+          })
+          .collect();
+        return operands.join(&format!(" {glyph} "));
+      }
+      if let Some((operands, glyph)) = vector_order_operands(expr) {
+        let operands: Vec<String> = operands
+          .iter()
+          .map(|e| {
+            let text = fmt(e);
+            if wl_infix_precedence(e).is_some_and(|p| p <= 290)
+              && !prints_as_call(&text)
+            {
               format!("({text})")
             } else {
               text

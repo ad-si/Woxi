@@ -1251,7 +1251,11 @@ fn spherical_from_cylindrical(
   {
     return Ok(None);
   }
-  let value = crate::evaluator::evaluate_expr_to_expr(&times2(
+  // Sqrt[Pi/2]/Sqrt[z]: on the branch cut the sign differs from that of
+  // Sqrt[Pi/(2z)].
+  let on_cut = try_eval_to_f64(z).is_some_and(|z| z < 0.0);
+  let value = crate::evaluator::evaluate_expr_to_expr(&times(vec![
+    Expr::Integer(if on_cut { -1 } else { 1 }),
     call1(
       "Sqrt",
       div2(const_expr("Pi"), times2(Expr::Integer(2), z.clone())),
@@ -1260,7 +1264,7 @@ fn spherical_from_cylindrical(
       bessel,
       vec![plus2(n.clone(), make_rational(1, 2)), z.clone()],
     ),
-  ))?;
+  ]))?;
   Ok(
     try_extract_complex_float(&value)
       .filter(|(re, im)| re.is_finite() && im.is_finite())
@@ -1379,7 +1383,10 @@ pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(result));
   }
 
-  if has_real && let (Some(n_val), Some(z_val)) = (n_f64, z_f64) {
+  if has_real
+    && let (Some(n_val), Some(z_val)) = (n_f64, z_f64)
+    && z_val > 0.0
+  {
     let bessel_result = crate::evaluator::evaluate_expr_to_expr(&call(
       "BesselJ",
       vec![Expr::Real(n_val + 0.5), Expr::Real(z_val)],

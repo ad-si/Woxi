@@ -4550,19 +4550,16 @@ fn number_display_form_box(name: &str, args: &[Expr]) -> Option<Expr> {
       _ => return None,
     })
   };
-  // A specification that is no digit count (`{4, a}`) leaves the numbers as
-  // they are and stays in the tag.
+  // The numbers are formatted by the usable part of a specification, which
+  // stays as written in the tag.
   if name == "NumberForm"
-    && let [value, Expr::List(spec)] = args
-    && !matches!(&spec[..], [n, Expr::Integer(f)]
-      if *f >= 0 && string_ast::number_form_digit_budget(n).is_some())
+    && let [value, _] = args
+    && let Some(valid) = string_ast::with_valid_digit_spec(name, args)
   {
     let body = match value {
       Expr::String(_) => expr_to_box_form(value),
-      _ => number_display_form_box(name, std::slice::from_ref(value))
-        .or_else(|| {
-          symbolic_number_display_box(name, std::slice::from_ref(value))
-        })
+      _ => number_display_form_box(name, &valid)
+        .or_else(|| symbolic_number_display_box(name, &valid))
         .map(strip_number_display_tag)?,
     };
     return Some(call(
@@ -16259,9 +16256,52 @@ fn platonic_scaled_metric(
 /// SurfaceArea[reg] — the total boundary area of a 3-D solid. Regions of
 /// intrinsic dimension < 3 are Undefined (wolframscript-verified for
 /// Sphere, Disk, Triangle, and 2-D Cuboid/Ball).
+/// Whether the points of a `Tetrahedron`, `Prism` or `Pyramid` span no solid:
+/// the call is then no region at all.
+fn is_flat_solid(expr: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = expr else {
+    return false;
+  };
+  let [Expr::List(points)] = &args[..] else {
+    return false;
+  };
+  let Some(p) = points
+    .iter()
+    .map(|p| match p {
+      Expr::List(c) if c.len() == 3 => c
+        .iter()
+        .map(crate::functions::math_ast::try_eval_to_f64)
+        .collect::<Option<Vec<f64>>>(),
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()
+  else {
+    return false;
+  };
+  let flat = |ends: [usize; 3]| {
+    let [a, b, c] = ends.map(|i| [0, 1, 2].map(|axis| p[i][axis] - p[0][axis]));
+    let volume = a[0] * (b[1] * c[2] - b[2] * c[1])
+      - a[1] * (b[0] * c[2] - b[2] * c[0])
+      + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    let size: f64 = [a, b, c]
+      .iter()
+      .map(|v| v.iter().map(|x| x * x).sum::<f64>().sqrt())
+      .product();
+    volume.abs() <= 1e-12 * size
+  };
+  match (name.as_str(), p.len()) {
+    ("Tetrahedron", 4) | ("Prism", 6) => flat([1, 2, 3]),
+    ("Pyramid", 5) => (1..5).any(|i| p[..i].contains(&p[i])),
+    _ => false,
+  }
+}
+
 fn compute_surface_area(expr: &Expr) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(call1("SurfaceArea", expr.clone()));
   let undefined = || Ok(id_expr("Undefined"));
+  if is_flat_solid(expr) {
+    return unevaluated();
+  }
   let Expr::FunctionCall { name, args } = expr else {
     return unevaluated();
   };
@@ -16504,6 +16544,9 @@ fn cylinder_height_sq_radius(args: &[Expr]) -> Option<(Expr, Expr)> {
 }
 
 fn compute_volume(expr: &Expr) -> Result<Expr, InterpreterError> {
+  if is_flat_solid(expr) {
+    return Ok(call1("Volume", expr.clone()));
+  }
   // Cylinder[]/Cylinder[{p1, p2}]/Cylinder[{p1, p2}, r]:
   //   Volume = Pi * r^2 * Sqrt[Sum_i (p2_i - p1_i)^2].
   // Cone[]/Cone[{p1, p2}]/Cone[{p1, p2}, r]:
@@ -18954,6 +18997,18 @@ fn compute_arc_length(expr: &Expr) -> Result<Expr, InterpreterError> {
       }
       // Unbounded 1-D regions have infinite arc length.
       "HalfLine" | "InfiniteLine" if !args.is_empty() => {
+        // (Both points, or the point and the direction, in one space.)
+        let ends: &[Expr] = match &args[..] {
+          [Expr::List(points)] => points,
+          other => other,
+        };
+        let size = |e: &Expr| match e {
+          Expr::List(v) => v.len(),
+          _ => 0,
+        };
+        if ends.iter().any(|e| size(e) != size(&ends[0])) {
+          return unevaluated();
+        }
         Ok(id_expr("Infinity"))
       }
       // Line[{{x1,y1},{x2,y2},...}] -> sum of segment lengths

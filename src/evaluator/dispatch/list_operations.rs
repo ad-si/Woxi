@@ -44,7 +44,10 @@ fn listrp_invalid_atom(e: &Expr) -> bool {
     Expr::List(_) => false,
     Expr::String(_) | Expr::Association(_) => true,
     Expr::Identifier(s)
-      if matches!(s.as_str(), "True" | "False" | "ComplexInfinity") =>
+      if matches!(
+        s.as_str(),
+        "True" | "False" | "ComplexInfinity" | "Infinity"
+      ) =>
     {
       true
     }
@@ -6838,6 +6841,13 @@ pub fn dispatch_list_operations(
     "TensorRank" if args.len() == 1 => {
       return Some(list_helpers_ast::tensor_rank_ast(&args[0]));
     }
+    "TensorSymmetry" if args.len() == 2 => {
+      return Some(
+        crate::functions::linear_algebra_ast::tensor_symmetry_of_slots_ast(
+          args,
+        ),
+      );
+    }
     "TensorSymmetry" if args.len() == 1 => {
       return Some(crate::functions::linear_algebra_ast::tensor_symmetry_ast(
         &args[0],
@@ -8478,6 +8488,32 @@ pub fn dispatch_list_operations(
       return Some(Ok(Expr::List(result.into())));
     }
     // KeySortBy[assoc, f] — sort association by applying f to keys
+    "KeySortBy"
+      if args.len() == 2 && !matches!(&args[0], Expr::Association(_)) =>
+    {
+      let association = matches!(&args[0], Expr::List(items)
+        if items.iter().all(crate::syntax::is_rule_expr))
+      .then(|| {
+        crate::evaluator::evaluate_function_call_ast("Association", &args[..1])
+      });
+      return Some(match association {
+        Some(Ok(a @ Expr::Association(_))) => {
+          crate::evaluator::evaluate_function_call_ast(
+            name,
+            &[a, args[1].clone()],
+          )
+        }
+        Some(Err(e)) => Err(e),
+        _ => {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "KeySortBy::invrl: The argument ",
+            &args[0],
+            " is not a valid Association or a list of rules.",
+          ));
+          Ok(unevaluated(name, args))
+        }
+      });
+    }
     "KeySortBy" if args.len() == 2 => {
       if let Expr::Association(pairs) = &args[0] {
         let func = &args[1];

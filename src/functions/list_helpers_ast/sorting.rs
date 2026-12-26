@@ -1726,6 +1726,7 @@ pub fn ordering_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       fc_args.as_slice()
     }
     _ => {
+      emit_nonatomic_normal_message("OrderingBy", args);
       return Ok(unevaluated("OrderingBy", args));
     }
   };

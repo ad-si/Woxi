@@ -1402,6 +1402,15 @@ fn message_name(msg: &str) -> Option<String> {
 /// Returns whether the message was displayed and the General::stop line
 /// when one was announced, so `emit_message_to_stdout` can mirror both.
 fn emit_message_core(msg: &str) -> (bool, Option<String>) {
+  let as_written = message_of_operator_form(msg);
+  let msg = match &as_written {
+    Some(None) => return (false, None),
+    Some(Some(text)) => text,
+    None => msg,
+  };
+  if message_is_settled(msg) {
+    return (false, None);
+  }
   // Counted even when the message goes nowhere (`Off`, `Quiet`, past
   // `General::stop`): it is generated each time the expression is evaluated.
   epoch::note_side_effect();
@@ -1474,6 +1483,7 @@ fn emit_message_core(msg: &str) -> (bool, Option<String>) {
   if is_quiet() || filtered {
     return (false, None);
   }
+  SHOWN_MESSAGES.with(|log| log.borrow_mut().push(msg.to_string()));
   let to_stdout = MESSAGES_TO_STDOUT.with(|f| *f.borrow());
   let trace = format_stack_trace();
   if to_stdout {
@@ -1500,11 +1510,196 @@ fn emit_message_core(msg: &str) -> (bool, Option<String>) {
   (true, stop_line)
 }
 
+thread_local! {
+  /// The messages shown during the current calculation, in order.
+  static SHOWN_MESSAGES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+  /// The messages that belong to expressions which are already evaluated
+  /// (see [`SettledMessages`]), with the text of these expressions.
+  static SETTLED_MESSAGES: RefCell<Vec<(String, std::rc::Rc<str>)>> =
+    const { RefCell::new(Vec::new()) };
+  /// Is the call being applied not part of such an expression, but one that
+  /// was made since?
+  static CALL_IS_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+thread_local! {
+  /// The operator forms being applied, innermost last: the call each one
+  /// stands for (`Select[3, f]`) and the form as written (`Select[f][3]`).
+  static OPERATOR_FORMS: RefCell<Vec<(syntax::Expr, syntax::Expr)>> =
+    const { RefCell::new(Vec::new()) };
+}
+
+/// While this lives, messages show an operator form as it was written
+/// rather than the call that it stands for.
+pub(crate) struct OperatorFormMessages;
+
+impl OperatorFormMessages {
+  pub(crate) fn new(call: syntax::Expr, written: syntax::Expr) -> Self {
+    OPERATOR_FORMS.with(|f| f.borrow_mut().push((call, written)));
+    Self
+  }
+}
+
+impl Drop for OperatorFormMessages {
+  fn drop(&mut self) {
+    OPERATOR_FORMS.with(|f| f.borrow_mut().pop());
+  }
+}
+
+/// The text of a message about the operator form being applied. `None`
+/// outside of one, `Some(None)` for a message that only the direct call has.
+fn message_of_operator_form(msg: &str) -> Option<Option<String>> {
+  let (call, written) = OPERATOR_FORMS.with(|f| f.borrow().last().cloned())?;
+  let syntax::Expr::FunctionCall { name, .. } = &call else {
+    return None;
+  };
+  let tag = message_name(msg)?;
+  // `ContainsAll[{1}][3]` stays without a message.
+  if name.starts_with("Contains") && tag == format!("{name}::lsa") {
+    return Some(None);
+  }
+  // These name the call itself (wolframscript-verified).
+  if matches!(name.as_str(), "DeleteDuplicatesBy" | "FoldList" | "Fold") {
+    return None;
+  }
+  let mut text = msg.replace(
+    &syntax::format_message_with_expr("", &call, ""),
+    &syntax::format_message_with_expr("", &written, ""),
+  );
+  if let syntax::Expr::CurriedCall { func, .. } = &written
+    && let syntax::Expr::FunctionCall { name: head, .. } = func.as_ref()
+    && head != name
+  {
+    // (A wider tag shifts the lines above and below a fraction.)
+    let (old, new) = (format!("{name}::"), format!("{head}::"));
+    let shift = new.len().saturating_sub(old.len());
+    text = text
+      .lines()
+      .map(|line| match line.strip_prefix(&old) {
+        Some(rest) => format!("{new}{rest}"),
+        None if line.starts_with(' ') => {
+          format!("{}{line}", " ".repeat(shift))
+        }
+        None => line.to_string(),
+      })
+      .collect::<Vec<_>>()
+      .join("\n");
+  }
+  (text != msg).then_some(Some(text))
+}
+
+/// How many messages this calculation has shown so far.
+pub(crate) fn shown_message_count() -> usize {
+  SHOWN_MESSAGES.with(|log| log.borrow().len())
+}
+
+/// The messages shown since [`shown_message_count`] was `start`.
+pub(crate) fn messages_shown_since(start: usize) -> Vec<String> {
+  SHOWN_MESSAGES
+    .with(|log| log.borrow().get(start..).unwrap_or_default().to_vec())
+}
+
+/// While this lives, the given messages are not issued again.
+///
+/// An expression that evaluated to itself is not evaluated again in the
+/// Wolfram Language, so what it had to report is reported once. Woxi does
+/// evaluate the arguments of a call again inside of it (and the value of a
+/// symbol when it is read), which must not repeat their messages.
+pub(crate) struct SettledMessages(usize);
+
+impl SettledMessages {
+  pub(crate) fn new(
+    messages: Vec<String>,
+    evaluated: impl FnOnce() -> String,
+  ) -> Self {
+    let count = messages.len();
+    if count > 0 {
+      let text: std::rc::Rc<str> = evaluated().into();
+      SETTLED_MESSAGES.with(|s| {
+        s.borrow_mut()
+          .extend(messages.into_iter().map(|m| (m, text.clone())));
+      });
+      CALL_IS_NEW.with(|c| c.set(false));
+    }
+    Self(count)
+  }
+
+  /// Settles the messages shown since the count was `start`, which belong to
+  /// the arguments `evaluated`.
+  pub(crate) fn since(start: usize, evaluated: &[syntax::Expr]) -> Self {
+    if shown_message_count() <= start {
+      return Self(0);
+    }
+    Self::new(messages_shown_since(start), || {
+      let texts: Vec<String> =
+        evaluated.iter().map(syntax::expr_to_string).collect();
+      texts.join(", ")
+    })
+  }
+}
+
+impl Drop for SettledMessages {
+  fn drop(&mut self) {
+    if self.0 > 0 {
+      SETTLED_MESSAGES.with(|s| {
+        let mut s = s.borrow_mut();
+        let keep = s.len().saturating_sub(self.0);
+        s.truncate(keep);
+      });
+    }
+  }
+}
+
+/// While this lives, no message counts as settled.
+pub(crate) struct UnsettledMessages(Vec<(String, std::rc::Rc<str>)>);
+
+impl UnsettledMessages {
+  pub(crate) fn new() -> Self {
+    Self(SETTLED_MESSAGES.with(RefCell::take))
+  }
+}
+
+impl Drop for UnsettledMessages {
+  fn drop(&mut self) {
+    SETTLED_MESSAGES.with(|s| *s.borrow_mut() = std::mem::take(&mut self.0));
+  }
+}
+
+fn message_is_settled(msg: &str) -> bool {
+  !CALL_IS_NEW.with(std::cell::Cell::get)
+    && SETTLED_MESSAGES.with(|s| s.borrow().iter().any(|(m, _)| m == msg))
+}
+
+/// While this lives, the given call is applied to its arguments: unless it is
+/// part of an expression with settled messages, it reports its own.
+pub(crate) struct DispatchedCall(bool);
+
+impl DispatchedCall {
+  pub(crate) fn new(name: &str, args: &[syntax::Expr]) -> Self {
+    let is_new = SETTLED_MESSAGES.with(|s| {
+      let settled = s.borrow();
+      if settled.is_empty() {
+        return false;
+      }
+      let call = syntax::expr_to_string(&helpers::unevaluated(name, args));
+      !settled.iter().any(|(_, text)| text.contains(&call))
+    });
+    Self(CALL_IS_NEW.with(|c| c.replace(is_new)))
+  }
+}
+
+impl Drop for DispatchedCall {
+  fn drop(&mut self) {
+    CALL_IS_NEW.with(|c| c.set(self.0));
+  }
+}
+
 /// Reset the per-calculation General::stop counters (a new top-level
 /// evaluation is a new "calculation").
 fn reset_message_stop_counts() {
   MESSAGE_STOP_COUNTS.with(|m| m.borrow_mut().clear());
   MESSAGE_LIST.with(|m| m.borrow_mut().clear());
+  SHOWN_MESSAGES.with(|m| m.borrow_mut().clear());
 }
 
 /// Like [`emit_message`], but also mirrors the message — with wolframscript's

@@ -41,6 +41,12 @@ thread_local! {
     std::collections::HashMap<String, Vec<(Expr, Expr, bool)>>,
   > = crate::epoch::EpochCell::new(std::collections::HashMap::new());
 
+  /// The messages that evaluating the value of `x = value` showed: reading
+  /// `x` does not repeat them.
+  static OWN_VALUE_MESSAGES: std::cell::RefCell<
+    std::collections::HashMap<String, Vec<String>>,
+  > = std::cell::RefCell::new(std::collections::HashMap::new());
+
   /// The symbols defined with `x := value`, with that value. An own value
   /// itself does not tell which of `=` and `:=` gave it.
   pub static DELAYED_OWN_VALUES: crate::epoch::EpochCell<
@@ -4204,6 +4210,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       }
     }
 
+    let shown = crate::shown_message_count();
     let mut rhs_value = evaluate_expr_to_expr(rhs)?;
 
     // Check Protected attribute
@@ -4214,6 +4221,8 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       return Ok(rhs_value);
     }
     forget_old_value();
+    let messages = crate::messages_shown_since(shown);
+    note_own_value_messages(var_name, messages);
 
     // `$MessageList` (once unprotected) takes the list as its contents, and
     // the messages issued afterwards are appended to it.
@@ -5686,9 +5695,23 @@ fn store_definition(
 /// unconditional value.
 pub(crate) const CONDITIONAL_OWN_VALUES: &str = "Internal`ConditionalOwnValues";
 
+/// Remember the messages that evaluating the new value of a symbol showed.
+pub(crate) fn note_own_value_messages(name: &str, messages: Vec<String>) {
+  if !messages.is_empty() {
+    OWN_VALUE_MESSAGES
+      .with(|m| m.borrow_mut().insert(name.to_string(), messages));
+  }
+}
+
+/// The messages that evaluating the current value of a symbol showed.
+pub(crate) fn own_value_messages(name: &str) -> Vec<String> {
+  OWN_VALUE_MESSAGES.with(|m| m.borrow().get(name).cloned().unwrap_or_default())
+}
+
 /// Remember that `name := value` gave the own value, or with no `value` that
 /// the next one is given by `name = …`.
 pub(crate) fn note_delayed_own_value(name: &str, value: Option<&Expr>) {
+  OWN_VALUE_MESSAGES.with(|m| m.borrow_mut().remove(name));
   DELAYED_OWN_VALUES.with(|m| match value {
     Some(value) => {
       m.borrow_mut_unversioned()

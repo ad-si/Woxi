@@ -57,7 +57,10 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // can be a numeric expression (e.g. N[Pi, Pi] uses ≈3.14159… as
     // the precision marker); we preserve the full f64 value so the
     // emitted BigFloat carries the exact precision tag wolframscript
-    // shows.
+    // shows. Infinite precision leaves the expression as it is.
+    if matches!(&args[1], Expr::Identifier(s) if s == "Infinity") {
+      return Ok(args[0].clone());
+    }
     let precision_f64 = match &args[1] {
       Expr::Integer(n) if *n > 0 => *n as f64,
       other => {

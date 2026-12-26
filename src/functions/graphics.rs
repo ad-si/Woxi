@@ -87615,13 +87615,13 @@ fn space_filling_curve(
 fn curve_order(name: &str, args: &[Expr], max_n: i128) -> Option<i128> {
   match args.first() {
     Some(Expr::Integer(n)) if *n >= 1 && *n <= max_n => Some(*n),
-    Some(other) => {
+    Some(_) => {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         &format!(
-          "{name}::intpm: Positive machine-sized integer expected at position 1 in {name}["
+          "{name}::intpm: Positive machine-sized integer expected at position 1 in "
         ),
-        other,
-        "].",
+        &unevaluated(name, args),
+        ".",
       ));
       None
     }
@@ -87629,40 +87629,80 @@ fn curve_order(name: &str, args: &[Expr], max_n: i128) -> Option<i128> {
   }
 }
 
+/// The cells of the order `n` Hilbert curve in `d` dimensions, in order:
+/// the binary reflected Gray code walks the corners of each cube, and an
+/// entry corner and a direction turn the walk of each sub-cube. (Hamilton
+/// and Rau-Chaplin, "Compact Hilbert indices".)
+fn hilbert_points(n: u32, d: u32) -> impl Iterator<Item = Vec<i128>> {
+  let mask = (1u64 << d) - 1;
+  let rotate = move |x: u64, k: u32| {
+    let k = k % d;
+    ((x << k) | (x >> (d - k))) & mask
+  };
+  let gray = |i: u64| i ^ (i >> 1);
+  // In the plane the walk starts along the second axis, else the first.
+  let start = if d == 2 { 0 } else { d - 1 };
+  (0..1u64 << (n * d)).map(move |index| {
+    let (mut entry, mut direction) = (0u64, start);
+    let mut point = vec![0i128; d as usize];
+    for level in (0..n).rev() {
+      let w = (index >> (level * d)) & mask;
+      let corner = rotate(gray(w), direction + 1) ^ entry;
+      for (axis, coordinate) in point.iter_mut().enumerate() {
+        *coordinate |= (((corner >> axis) & 1) as i128) << level;
+      }
+      let (sub_entry, turn) = match w {
+        0 => (0, 0),
+        _ if w.is_multiple_of(2) => {
+          (gray(2 * ((w - 1) / 2)), (w - 1).trailing_ones() % d)
+        }
+        _ => (gray(2 * ((w - 1) / 2)), w.trailing_ones() % d),
+      };
+      entry ^= rotate(sub_entry, direction + 1);
+      direction = (direction + turn + 1) % d;
+    }
+    point
+  })
+}
+
 /// HilbertCurve[n] — one Line through all 4^n cells of the 2^n × 2^n grid
-/// in Hilbert order (the classic table-driven index-to-coordinate walk,
-/// which reproduces wolframscript's orientation exactly: order 1 runs
-/// (0,0) → (0,1) → (1,1) → (1,0)).
+/// in Hilbert order (order 1 runs (0,0) → (0,1) → (1,1) → (1,0));
+/// HilbertCurve[n, d] is the curve in d dimensions.
 pub fn hilbert_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("HilbertCurve", args));
   let Some(n) = curve_order("HilbertCurve", args, 10) else {
     return unevaluated();
   };
-  let n = n as u32;
-  let side = 1i64 << n;
-  let total = 1u64 << (2 * n);
-  let mut points = Vec::with_capacity(total as usize);
-  for d in 0..total {
-    let (mut x, mut y) = (0i64, 0i64);
-    let mut t = d;
-    let mut s = 1i64;
-    while s < side {
-      let rx = (1 & (t / 2)) as i64;
-      let ry = (1 & (t ^ (rx as u64))) as i64;
-      if ry == 0 {
-        if rx == 1 {
-          x = s - 1 - x;
-          y = s - 1 - y;
-        }
-        std::mem::swap(&mut x, &mut y);
-      }
-      x += s * rx;
-      y += s * ry;
-      t /= 4;
-      s *= 2;
+  // The dimension, 2 unless given.
+  let dimension = match args.get(1) {
+    None | Some(Expr::Rule { .. }) => 2,
+    Some(Expr::Integer(d)) if (1..=32).contains(d) => *d as u32,
+    Some(other) => {
+      use crate::syntax::MessagePiece;
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text("HilbertCurve::inv: The argument ".to_string()),
+        MessagePiece::Expr(other),
+        MessagePiece::Text(" in ".to_string()),
+        MessagePiece::Expr(&call("HilbertCurve", args.to_vec())),
+        MessagePiece::Text(" is not a valid parameter.".to_string()),
+      ]));
+      return unevaluated();
     }
-    points.push((x, y));
+  };
+  let n = n as u32;
+  if n * dimension > 24 {
+    return unevaluated();
   }
+  let side = 1i64 << n;
+  if dimension != 2 {
+    let points = hilbert_points(n, dimension)
+      .map(|p| Expr::List(p.into_iter().map(Expr::Integer).collect()))
+      .collect::<Vec<_>>();
+    return Ok(call1("Line", Expr::List(points.into())));
+  }
+  let points: Vec<(i64, i64)> = hilbert_points(n, 2)
+    .map(|p| (p[0] as i64, p[1] as i64))
+    .collect();
   Ok(space_filling_curve("HilbertCurve", args, side, &points))
 }
 

@@ -16889,7 +16889,7 @@ fn calls_user_function(expr: &Expr) -> bool {
   expr_children(expr).iter().any(|c| calls_user_function(c))
 }
 
-fn mentions_list(expr: &Expr) -> bool {
+pub(crate) fn mentions_list(expr: &Expr) -> bool {
   matches!(expr, Expr::List(_))
     || expr_children(expr).iter().any(|c| mentions_list(c))
 }
@@ -17765,6 +17765,39 @@ pub fn interpolation_ast(
        specified. It cannot be omitted or given as \"Automatic\"."
     ));
     return Ok(unevaluated(head, args));
+  }
+
+  // Abscissas are real numbers, or points of one space.
+  if head != "ListInterpolation"
+    && data_list
+      .iter()
+      .all(|row| matches!(row, Expr::List(p) if p.len() >= 2))
+  {
+    let abscissa = |row: &Expr| match row {
+      Expr::List(p) => p[0].clone(),
+      other => other.clone(),
+    };
+    let is_real =
+      |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e).is_some();
+    let dimension = data_list.iter().find_map(|row| match abscissa(row) {
+      Expr::List(ref p) if !p.is_empty() => Some(p.len()),
+      _ => None,
+    });
+    let invalid = data_list.iter().find(|row| match &abscissa(row) {
+      Expr::List(p) => Some(p.len()) != dimension || !p.iter().all(is_real),
+      x => dimension.is_some() || !is_real(x),
+    });
+    if let Some(row) = invalid {
+      use crate::syntax::MessagePiece;
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text("Interpolation::indat: Data point ".to_string()),
+        MessagePiece::Expr(row),
+        MessagePiece::Text(" contains abscissa ".to_string()),
+        MessagePiece::Expr(&abscissa(row)),
+        MessagePiece::Text(", which is not a real number.".to_string()),
+      ]));
+      return Ok(unevaluated(head, args));
+    }
   }
 
   // `{{x}, f, f', …}` rows: with any derivative given, Hermite interpolation;

@@ -95,6 +95,23 @@ pub fn polynomial_gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // With a modulus, compute the GCD over the field GF(p).
   if let Some(p) = modulus {
+    // Complex coefficients need a field of Gaussian integers mod p.
+    if polys.iter().any(has_imaginary_unit) {
+      if p % 4 != 3 || !crate::functions::math_ast::is_prime_i128(p) {
+        crate::emit_message(&format!(
+          "PolynomialGCD::modgp: The value of the option Modulus -> {p} \
+           should be a Gaussian prime number."
+        ));
+        return Ok(unevaluated("PolynomialGCD", args));
+      }
+      let gcd = (var_list.len() == 1)
+        .then(|| gaussian_gcd_mod(&polys, var, p))
+        .flatten();
+      return match gcd {
+        Some(g) => crate::evaluator::evaluate_expr_to_expr(&g),
+        None => Ok(unevaluated("PolynomialGCD", args)),
+      };
+    }
     if var_list.len() > 1 {
       return Ok(
         multivariate_gcd_mod(&polys, &var_list, p)
@@ -495,6 +512,115 @@ fn polynomial_gcd_mod(
     acc = poly_gcd_coeffs_mod(&acc, &b, p);
   }
   Ok(coeffs_to_poly(&acc, var, p))
+}
+
+fn has_imaginary_unit(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(s) => s == "I",
+    Expr::FunctionCall { name, args } => {
+      name == "Complex" || args.iter().any(has_imaginary_unit)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      has_imaginary_unit(left) || has_imaginary_unit(right)
+    }
+    Expr::UnaryOp { operand, .. } => has_imaginary_unit(operand),
+    _ => false,
+  }
+}
+
+/// The monic gcd of univariate polynomials over the Gaussian integers
+/// modulo a prime `p` that stays prime there (`p = 3 mod 4`). `None` for
+/// coefficients that are no Gaussian rationals or have no inverse mod `p`.
+fn gaussian_gcd_mod(polys: &[Expr], var: &str, p: i128) -> Option<Expr> {
+  type G = (i128, i128);
+  let inverse = |a: i128| {
+    let (mut base, mut e, mut acc) = (mod_norm(a, p), p - 2, 1i128);
+    while e > 0 {
+      if e & 1 == 1 {
+        acc = acc * base % p;
+      }
+      base = base * base % p;
+      e >>= 1;
+    }
+    acc
+  };
+  let mul = |a: G, b: G| -> G {
+    (
+      mod_norm(a.0 * b.0 - a.1 * b.1, p),
+      mod_norm(a.0 * b.1 + a.1 * b.0, p),
+    )
+  };
+  let invert = |a: G| -> G {
+    let n = inverse(mod_norm(a.0 * a.0 + a.1 * a.1, p));
+    (mod_norm(a.0 * n, p), mod_norm(-a.1 * n, p))
+  };
+  let trim = |v: &mut Vec<G>| {
+    while v.last() == Some(&(0, 0)) {
+      v.pop();
+    }
+  };
+  // Products of two residues have to fit.
+  if p > 1 << 62 {
+    return None;
+  }
+  let coefficients = |poly: &Expr| -> Option<Vec<G>> {
+    let expanded = expand_and_combine(poly);
+    let degree = max_power_int(&expanded, var)?;
+    let mut out = Vec::with_capacity(degree as usize + 1);
+    for i in 0..=degree {
+      let c =
+        coefficient_ast(&[expanded.clone(), id_expr(var), Expr::Integer(i)])
+          .ok()?;
+      let c = crate::evaluator::evaluate_expr_to_expr(&c).ok()?;
+      let ((a, b), (c, d)) =
+        crate::functions::math_ast::try_extract_complex_exact(&c)?;
+      if b % p == 0 || d % p == 0 {
+        return None;
+      }
+      out.push((
+        mod_norm(mod_norm(a, p) * inverse(b), p),
+        mod_norm(mod_norm(c, p) * inverse(d), p),
+      ));
+    }
+    trim(&mut out);
+    Some(out)
+  };
+  let mut acc: Vec<G> = Vec::new();
+  for poly in polys {
+    let mut a = std::mem::take(&mut acc);
+    let mut b = coefficients(poly)?;
+    while !b.is_empty() {
+      let lead = invert(*b.last()?);
+      while a.len() >= b.len() {
+        let q = mul(*a.last()?, lead);
+        let shift = a.len() - b.len();
+        for (i, c) in b.iter().enumerate() {
+          let t = mul(q, *c);
+          let slot = &mut a[shift + i];
+          *slot = (mod_norm(slot.0 - t.0, p), mod_norm(slot.1 - t.1, p));
+        }
+        trim(&mut a);
+      }
+      std::mem::swap(&mut a, &mut b);
+    }
+    acc = a;
+  }
+  let Some(&last) = acc.last() else {
+    return Some(Expr::Integer(0));
+  };
+  let lead = invert(last);
+  let terms = acc
+    .iter()
+    .enumerate()
+    .map(|(i, c)| {
+      let (re, im) = mul(*c, lead);
+      times(vec![
+        call("Complex", vec![Expr::Integer(re), Expr::Integer(im)]),
+        pow(id_expr(var), Expr::Integer(i as i128)),
+      ])
+    })
+    .collect();
+  Some(plus(terms))
 }
 
 /// Coefficient vector (low-to-high, reduced mod p) of a univariate polynomial.

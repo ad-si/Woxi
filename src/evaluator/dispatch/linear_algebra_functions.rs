@@ -698,6 +698,14 @@ pub fn dispatch_linear_algebra_functions(
     "Det" if args.len() == 1 => {
       return Some(crate::functions::linear_algebra_ast::det_ast(args));
     }
+    "RowReduce"
+      if !args.is_empty()
+        && crate::functions::linear_algebra_ast::reports_no_matrix(
+          name, args,
+        ) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
+    }
     "RowReduce" | "MatrixRank" | "NullSpace"
       if args.len() == 2
         && matches!(
@@ -1641,48 +1649,14 @@ pub fn dispatch_linear_algebra_functions(
         )));
       }
     }
-    // ScalingMatrix[s, v] → matrix scaling by factor s along direction v:
-    // entry[i, j] = δ_ij + (s − 1) v_i v_j / (v · v). Together-combines each
-    // entry so the symbolic form matches wolframscript.
-    "ScalingMatrix" if args.len() == 2 => {
-      // The factor of ScalingMatrix[s, v] is a scalar.
-      if matches!(&args[0], Expr::List(_)) {
-        crate::emit_message(&crate::syntax::format_message_with_expr(
-          "ScalingMatrix::inps: ",
-          &args[0],
-          " is not a scalar.",
-        ));
-        return Some(Ok(unevaluated(name, args)));
-      }
-      if let Expr::List(v) = &args[1] {
-        let n = v.len();
-        if n > 0 {
-          let s = &args[0];
-          let dot_vv = call("Dot", vec![args[1].clone(), args[1].clone()]);
-          let s_minus_1 = minus2(s.clone(), Expr::Integer(1));
-          let mut rows = Vec::with_capacity(n);
-          for i in 0..n {
-            let mut row = Vec::with_capacity(n);
-            for j in 0..n {
-              let delta = if i == j {
-                Expr::Integer(1)
-              } else {
-                Expr::Integer(0)
-              };
-              let vi_vj = times2(v[i].clone(), v[j].clone());
-              let numer = times2(s_minus_1.clone(), vi_vj);
-              let frac = div2(numer, dot_vv.clone());
-              let sum = plus2(delta, frac);
-              // Together so e.g. 1 + (s − 1)/2 renders as (1 + s)/2.
-              row.push(call1("Together", sum));
-            }
-            rows.push(Expr::List(row.into()));
-          }
-          return Some(crate::evaluator::evaluate_expr_to_expr(&Expr::List(
-            rows.into(),
-          )));
-        }
-      }
+    // The factor of ScalingMatrix[s, v] is a scalar.
+    "ScalingMatrix" if args.len() == 2 && matches!(&args[0], Expr::List(_)) => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ScalingMatrix::inps: ",
+        &args[0],
+        " is not a scalar.",
+      ));
+      return Some(Ok(unevaluated(name, args)));
     }
     // A list of ranks gives a list of tensors.
     "LeviCivitaTensor" if let Expr::List(ranks) = &args[0] => {
@@ -2952,6 +2926,21 @@ pub fn dispatch_linear_algebra_functions(
     }
     // TranslationTransform[{v1, v2, ...}] → TransformationFunction[augmented identity + translation]
     "TranslationTransform" if args.len() == 1 => {
+      let is_vector = match &args[0] {
+        Expr::List(v) => !v.iter().any(|x| matches!(x, Expr::List(_))),
+        e => {
+          !crate::functions::predicate_ast::is_numeric_q(e)
+            && !matches!(e, Expr::String(_))
+        }
+      };
+      if !is_vector {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "TranslationTransform::inpv: ",
+          &args[0],
+          " is not a vector.",
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       if let Expr::List(v) = &args[0] {
         let n = v.len();
         // Build (n+1)x(n+1) augmented identity matrix with translation in last column
@@ -4631,7 +4620,21 @@ pub fn dispatch_linear_algebra_functions(
       if let Expr::List(v) = &args[1]
         && !v.is_empty()
       {
-        let sq = |a: Expr| pow(a, Expr::Integer(2));
+        // (The squared length of a direction with other than real numbers
+        // takes the absolute values.)
+        let is_real =
+          |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e).is_some();
+        let sq = |a: Expr| {
+          let base = if is_real(&a) { a } else { call1("Abs", a) };
+          pow(base, Expr::Integer(2))
+        };
+        let conjugate = |a: &Expr| {
+          if is_real(a) {
+            a.clone()
+          } else {
+            call1("Conjugate", a.clone())
+          }
+        };
         let vdotv = plus(v.iter().cloned().map(sq).collect());
         let s_minus_1 = plus(vec![args[0].clone(), Expr::Integer(-1)]);
         let inv = pow(vdotv, Expr::Integer(-1));
@@ -4644,14 +4647,20 @@ pub fn dispatch_linear_algebra_functions(
                 .map(|j| {
                   let delta = Expr::Integer(i128::from(i == j));
                   let off =
-                    times(vec![factor.clone(), v[i].clone(), v[j].clone()]);
+                    times(vec![factor.clone(), v[i].clone(), conjugate(&v[j])]);
                   plus(vec![delta, off])
                 })
                 .collect(),
             )
           })
           .collect();
-        return Some(evaluate_expr_to_expr(&Expr::List(rows.into())));
+        let matrix = Expr::List(rows.into());
+        // Along a numeric direction the entries are single fractions.
+        return Some(evaluate_expr_to_expr(&if v.iter().all(is_real) {
+          call1("Together", matrix)
+        } else {
+          matrix
+        }));
       }
     }
     // CrossMatrix[r] / CrossMatrix[{r1, …, rn}] — the n-dimensional "cross"

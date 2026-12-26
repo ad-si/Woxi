@@ -468,6 +468,16 @@ pub fn gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Two-argument form: Gamma[a, z] = upper incomplete gamma function
   if args.len() == 2 {
+    let infinite = |e: &Expr| {
+      matches!(e, Expr::Identifier(s) if s == "Infinity")
+        || crate::functions::math_ast::is_neg_infinity(e)
+    };
+    if infinite(&args[0]) && infinite(&args[1]) {
+      return Ok(id_expr("Indeterminate"));
+    }
+    if matches!(&args[1], Expr::Identifier(s) if s == "Infinity") {
+      return Ok(Expr::Integer(0));
+    }
     return gamma_incomplete_upper(&args[0], &args[1]);
   }
 

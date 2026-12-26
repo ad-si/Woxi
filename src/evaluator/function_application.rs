@@ -1322,36 +1322,66 @@ pub fn apply_function_to_arg(
       // expression goes in the middle.
       if (name == "MapAt" || name == "SubsetMap") && args.len() == 2 {
         let new_args = vec![args[0].clone(), arg.clone(), args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(
+          func,
+          std::slice::from_ref(arg),
+          name,
+          &new_args,
+        );
       }
       // Insert[elem, pos] operator form: prepend the applied expression
       if name == "Insert" && args.len() == 2 {
         let new_args = vec![arg.clone(), args[0].clone(), args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(
+          func,
+          std::slice::from_ref(arg),
+          name,
+          &new_args,
+        );
       }
       // Nest[f, n][x] -> Nest[f, x, n]: the applied expression goes in the
       // middle (likewise NestList[f, n][x] -> NestList[f, x, n]).
       if (name == "Nest" || name == "NestList") && args.len() == 2 {
         let new_args = vec![args[0].clone(), arg.clone(), args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(
+          func,
+          std::slice::from_ref(arg),
+          name,
+          &new_args,
+        );
       }
       // StringReplacePart[snew, pos][s] -> StringReplacePart[s, snew, pos]
       if name == "StringReplacePart" && args.len() == 2 {
         let new_args = vec![arg.clone(), args[0].clone(), args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(
+          func,
+          std::slice::from_ref(arg),
+          name,
+          &new_args,
+        );
       }
       // Fold[f][list] -> Fold[f, list] (and likewise FoldList): the operator
       // form appends the applied list after the accumulating function.
       if (name == "Fold" || name == "FoldList") && args.len() == 1 {
         let new_args = vec![args[0].clone(), arg.clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(
+          func,
+          std::slice::from_ref(arg),
+          name,
+          &new_args,
+        );
       }
       // NearestTo[x][data] -> Nearest[data, x] (operator form of Nearest),
       // so `Map[NearestTo[x], lists]` finds the nearest in each list.
       if name == "NearestTo" && (args.len() == 1 || args.len() == 2) {
         let mut new_args = vec![arg.clone()];
         new_args.extend(args.iter().cloned());
-        return evaluate_function_call_ast("Nearest", &new_args);
+        return apply_operator_form(
+          func,
+          std::slice::from_ref(arg),
+          "Nearest",
+          &new_args,
+        );
       }
       // A wolframscript NearestFunction[…, Hold[Nearest[spec…]]] (as stored
       // in a notebook) is the NearestFunction of its recorded construction.
@@ -1411,7 +1441,7 @@ pub fn apply_function_to_arg(
       {
         // Operator form: prepend the argument instead of appending
         let new_args = vec![arg.clone(), args[0].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, std::slice::from_ref(arg), name, &new_args)
       } else {
         // A composite head h[…] applied to an argument is a curried call
         // h[…][arg] (e.g. `g[a] /@ {1, 2}` → {g[a][1], g[a][2]}), not the
@@ -1683,6 +1713,30 @@ fn linear_solve_operator_args(
 /// subject *first* once applied: `f[spec][expr]` is `f[expr, spec]`
 /// (`Select[EvenQ][list]` → `Select[list, EvenQ]`). Both application paths
 /// consult this one list so they cannot drift apart.
+/// Applies the operator form `func[args]`, which stands for the call
+/// `name[call_args]`. A call that stays as it is leaves the form as written.
+fn apply_operator_form(
+  func: &Expr,
+  args: &[Expr],
+  name: &str,
+  call_args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let _messages = crate::OperatorFormMessages::new(
+    call(name, call_args.to_vec()),
+    curried_call(func, args),
+  );
+  let result = evaluate_function_call_ast(name, call_args)?;
+  // (Exceptions are `Fold[f][{}]`, which leaves `Fold[f, {}]`, and `Between`.)
+  let leaves_call = name == "Between"
+    || name == "Fold"
+      && matches!(call_args.last(), Some(Expr::List(items)) if items.is_empty());
+  Ok(if !leaves_call && is_same_call(&result, name, call_args) {
+    curried_call(func, args)
+  } else {
+    result
+  })
+}
+
 /// Did the call `name[args]` stay as it is?
 fn is_same_call(result: &Expr, name: &str, args: &[Expr]) -> bool {
   matches!(result, Expr::FunctionCall { name: head, args: kept }
@@ -3919,12 +3973,12 @@ body,
       {
         let new_args =
           vec![func_args[0].clone(), args[0].clone(), func_args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(func, args, name, &new_args);
       }
       if name == "Insert" && func_args.len() == 2 && args.len() == 1 {
         let new_args =
           vec![args[0].clone(), func_args[0].clone(), func_args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(func, args, name, &new_args);
       }
       // TakeLargestBy[f, n][list] -> TakeLargestBy[list, f, n] (and likewise
       // TakeSmallestBy): the applied list becomes the first argument.
@@ -3934,7 +3988,7 @@ body,
       {
         let new_args =
           vec![args[0].clone(), func_args[0].clone(), func_args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(func, args, name, &new_args);
       }
       // NearestTo[x][data] -> Nearest[data, x];
       // NearestTo[x, n][data] -> Nearest[data, x, n].
@@ -3944,7 +3998,7 @@ body,
       {
         let mut new_args = args.to_vec();
         new_args.extend(func_args.iter().cloned());
-        return evaluate_function_call_ast("Nearest", &new_args);
+        return apply_operator_form(func, args, "Nearest", &new_args);
       }
       if let Some(nearest) = recorded_nearest(name, func_args) {
         return evaluate_expr_to_expr(&Expr::CurriedCall {
@@ -3986,14 +4040,7 @@ body,
       {
         // Operator form: prepend the argument instead of appending
         let new_args = vec![args[0].clone(), func_args[0].clone()];
-        let result = evaluate_function_call_ast(name, &new_args)?;
-        Ok(
-          if name == "Delete" && is_same_call(&result, name, &new_args) {
-            curried_call(func, args)
-          } else {
-            result
-          },
-        )
+        apply_operator_form(func, args, name, &new_args)
       } else if name == "StringReplacePart"
         && func_args.len() == 2
         && args.len() == 1
@@ -4001,7 +4048,7 @@ body,
         // StringReplacePart[snew, pos][s] -> StringReplacePart[s, snew, pos]
         let new_args =
           vec![args[0].clone(), func_args[0].clone(), func_args[1].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, args, name, &new_args)
       } else if (name == "Nest" || name == "NestList")
         && func_args.len() == 2
         && args.len() == 1
@@ -4009,7 +4056,7 @@ body,
         // Nest[f, n][x] -> Nest[f, x, n] (likewise NestList)
         let new_args =
           vec![func_args[0].clone(), args[0].clone(), func_args[1].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, args, name, &new_args)
       } else if (name == "Fold" || name == "FoldList")
         && func_args.len() == 1
         && (args.len() == 1 || args.len() == 2)
@@ -4018,7 +4065,7 @@ body,
         // Fold[f, x, list] (likewise FoldList)
         let mut new_args = vec![func_args[0].clone()];
         new_args.extend(args.iter().cloned());
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, args, name, &new_args)
       } else if name == "Composition" && !func_args.is_empty() {
         // Composition[f, g, h][x] applies functions right-to-left: f[g[h[x]]]
         Ok(compose_and_evaluate(func_args.iter().rev(), args)?)
@@ -4032,13 +4079,23 @@ body,
         // MapAt[f, pos][expr] -> MapAt[f, expr, pos] (likewise SubsetMap)
         let new_args =
           vec![func_args[0].clone(), args[0].clone(), func_args[1].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, args, name, &new_args)
       } else if name == "ReplaceAt" && func_args.len() == 2 && args.len() == 1 {
         // ReplaceAt[rules, pos][expr] -> ReplaceAt[expr, rules, pos]. Unlike
         // MapAt, ReplaceAt takes the subject as its FIRST argument.
         let new_args =
           vec![args[0].clone(), func_args[0].clone(), func_args[1].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, args, name, &new_args)
+      } else if name == "Key" && func_args.len() == 1 && args.len() != 1 {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Key::argx: ",
+          func,
+          &format!(
+            " called with {} arguments; 1 argument is expected.",
+            args.len()
+          ),
+        ));
+        Ok(curried_call(func, args))
       } else if name == "Key" && func_args.len() == 1 && args.len() == 1 {
         // Key[k][assoc] — extract value for key k from association
         let key = &func_args[0];
@@ -4480,7 +4537,12 @@ body,
         // Known operator-form functions: flatten curried call
         let mut new_args = func_args.clone();
         new_args.extend(args.iter().cloned());
-        evaluate_function_call_ast(name, &new_args)
+        if matches!(name.as_str(), "Derivative" | "Take" | "Drop" | "MapThread")
+        {
+          evaluate_function_call_ast(name, &new_args)
+        } else {
+          apply_operator_form(func, args, name, &new_args)
+        }
       } else if matches!(
         name.as_str(),
         "Replace" | "ReplaceAll" | "ReplaceRepeated"

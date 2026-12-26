@@ -1060,6 +1060,11 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     if all_pairs {
       let default = pargs.get(1).cloned().unwrap_or(int(0));
+      if let Some(result) =
+        survival_with_zero_default(&args[0], &args[1], &new_pieces, &default)?
+      {
+        return Ok(result);
+      }
       let new_default = complement_cdf_value(&default)?;
       return Ok(call(
         "Piecewise",
@@ -1077,6 +1082,96 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   complement_cdf_value(&cdf)
+}
+
+/// The survival function of a distribution on a bounded range. Its CDF ends
+/// with the piece that is 1 beyond the range and is 0 by default; here the
+/// default is 0 and the range below is the piece that is 1. `None` for a CDF
+/// of another shape.
+fn survival_with_zero_default(
+  dist: &Expr,
+  x: &Expr,
+  pieces: &[Expr],
+  default: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let part = |piece: &Expr| match piece {
+    Expr::List(pair) if pair.len() == 2 => {
+      Some((pair[0].clone(), pair[1].clone()))
+    }
+    _ => None,
+  };
+  let (Some(first), Some(last)) =
+    (pieces.first().and_then(part), pieces.last().and_then(part))
+  else {
+    return Ok(None);
+  };
+  if pieces.len() < 2
+    || !is_expr_zero(default)
+    || !is_expr_zero(&last.0)
+    || !matches!(&last.1, Expr::Comparison { operators, .. }
+      if matches!(operators.as_slice(),
+        [ComparisonOp::Greater | ComparisonOp::GreaterEqual]))
+  {
+    return Ok(None);
+  }
+  let (
+    Expr::FunctionCall { name, args: dargs },
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+  ) = (dist, &first.1)
+  else {
+    return Ok(None);
+  };
+  if name == "UniformDistribution" {
+    return Ok(None);
+  }
+  let mut kept = pieces[..pieces.len() - 1].to_vec();
+  let piece =
+    |value: Expr, condition: Expr| Expr::List(vec![value, condition].into());
+  // The range below is a piece of its own already.
+  if !matches!(&first.0, Expr::Integer(1)) {
+    let below = match (operands.as_slice(), operators.as_slice()) {
+      ([low, _, _], [ComparisonOp::Less, _]) => {
+        comparison(x.clone(), ComparisonOp::LessEqual, low.clone())
+      }
+      ([low, _, _], [ComparisonOp::LessEqual, _]) => {
+        comparison(x.clone(), ComparisonOp::Less, low.clone())
+      }
+      _ => return Ok(None),
+    };
+    if name == "WignerSemicircleDistribution" {
+      kept.insert(0, piece(int(1), below));
+    } else {
+      kept.push(piece(int(1), below));
+    }
+  }
+  match (name.as_str(), &dargs[..]) {
+    // (With an inexact point the upper tail form is the accurate one.)
+    ("BetaDistribution", [a, b]) if !matches!(x, Expr::Identifier(s) if s == "$WoxiSurvivalX$") =>
+    {
+      let value = eval(&call(
+        "BetaRegularized",
+        vec![x.clone(), int(1), a.clone(), b.clone()],
+      ))?;
+      kept[0] = piece(value, first.1.clone());
+    }
+    ("DiscreteUniformDistribution", [Expr::List(range)])
+      if range.len() == 2 && kept.len() == 2 =>
+    {
+      let count = plus(vec![int(1), neg(range[0].clone()), range[1].clone()]);
+      let above = minus2(range[1].clone(), call1("Floor", x.clone()));
+      if let Some((_, condition)) = part(&kept[1]) {
+        kept[1] = piece(eval(&div2(above, count))?, condition);
+      }
+    }
+    _ => {}
+  }
+  Ok(Some(call(
+    "Piecewise",
+    vec![Expr::List(kept.into()), int(0)],
+  )))
 }
 
 /// `1 - value` for a CDF value, written as the upper-tail closed form where
@@ -3245,6 +3340,7 @@ pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   match dist_name {
     "ProbabilityDistribution" => cdf_probability_distribution(dargs, x),
+    "MarchenkoPasturDistribution" => cdf_marchenko_pastur(dargs, x),
     "BenfordDistribution" => cdf_benford(dargs, x),
     "BenktanderWeibullDistribution" => cdf_benktander_weibull(dargs, x),
     "SinghMaddalaDistribution" => cdf_singh_maddala(dargs, x),
@@ -17690,6 +17786,138 @@ pub fn maxwell_mean_variance(
   Ok((mean, var))
 }
 
+/// The antiderivative of the density of [`pdf_marchenko_pastur`] with the
+/// atom of weight `1 - 1/l` at 0 that the distribution has for `l > 1`.
+fn cdf_marchenko_pastur(
+  dargs: &[Expr],
+  x: Expr,
+) -> Result<Expr, InterpreterError> {
+  let stays = |x: Expr| {
+    call(
+      "CDF",
+      vec![unevaluated("MarchenkoPasturDistribution", dargs), x],
+    )
+  };
+  let (l, sigma) = match dargs {
+    [l] => (l.clone(), int(1)),
+    [l, s] => (l.clone(), s.clone()),
+    _ => return Ok(stays(x)),
+  };
+  let (Some(lv), Some(sv)) = (try_eval_to_f64(&l), try_eval_to_f64(&sigma))
+  else {
+    return Ok(stays(x));
+  };
+  let numeric_point = try_eval_to_f64(&x);
+  if lv <= 0.0
+    || sv <= 0.0
+    || !matches!(&x, Expr::Identifier(_)) && numeric_point.is_none()
+  {
+    return Ok(stays(x));
+  }
+  let y = eval(&div2(x, pow2(sigma, int(2))))?;
+  let sum = |a: &Expr, b: Expr| plus2(a.clone(), b);
+  let product = |a: Expr, b: Expr| times2(a, b);
+  let root = call1("Sqrt", l.clone());
+  let edge = |sign: i128| {
+    eval(&pow2(
+      sum(&int(1), product(int(sign), root.clone())),
+      int(2),
+    ))
+  };
+  let (low, high) = (edge(-1)?, edge(1)?);
+  let at_one = lv == 1.0;
+  let center = sum(&int(1), l.clone());
+  let radical = call1(
+    "Sqrt",
+    if at_one {
+      product(minus2(int(4), y.clone()), y.clone())
+    } else {
+      minus2(
+        product(int(4), l.clone()),
+        pow2(minus2(y.clone(), center.clone()), int(2)),
+      )
+    },
+  );
+  let arc = |numerator: Expr, scale: Expr| {
+    call1("ArcTan", div2(numerator, product(scale, radical.clone())))
+  };
+  let first = product(
+    center.clone(),
+    arc(minus2(center.clone(), y.clone()), int(1)),
+  );
+  let denominator = times(vec![int(2), l.clone(), pi()]);
+  let value = if at_one {
+    div2(plus(vec![pi(), radical.clone(), neg(first)]), denominator)
+  } else {
+    let gap = if lv < 1.0 {
+      minus2(int(1), l.clone())
+    } else {
+      minus2(l.clone(), int(1))
+    };
+    let second = product(
+      gap.clone(),
+      arc(
+        minus2(
+          product(center, y.clone()),
+          pow2(minus2(l.clone(), int(1)), int(2)),
+        ),
+        gap,
+      ),
+    );
+    let start = if lv < 1.0 {
+      product(l.clone(), pi())
+    } else {
+      neg(pi())
+    };
+    let inner = div2(
+      plus(vec![start, radical.clone(), neg(first), neg(second)]),
+      denominator,
+    );
+    if lv < 1.0 { inner } else { sum(&int(1), inner) }
+  };
+  let value = eval(&value)?;
+  let atom = eval(&minus2(int(1), pow2(l, int(-1))))?;
+  if let (Some(yv), Some(a), Some(b)) = (
+    try_eval_to_f64(&y),
+    try_eval_to_f64(&low),
+    try_eval_to_f64(&high),
+  ) {
+    return Ok(if yv >= b {
+      int(1)
+    } else if yv > a {
+      value
+    } else if lv > 1.0 && yv >= 0.0 {
+      atom
+    } else {
+      int(0)
+    });
+  }
+  let mut pieces = vec![(
+    value,
+    comparison3(
+      low.clone(),
+      ComparisonOp::Less,
+      y.clone(),
+      ComparisonOp::Less,
+      high.clone(),
+    ),
+  )];
+  if lv > 1.0 {
+    pieces.push((
+      atom,
+      comparison3(
+        int(0),
+        ComparisonOp::LessEqual,
+        y.clone(),
+        ComparisonOp::LessEqual,
+        low,
+      ),
+    ));
+  }
+  pieces.push((int(1), comparison(y, ComparisonOp::GreaterEqual, high)));
+  Ok(piecewise(pieces, int(0)))
+}
+
 /// PDF[MarchenkoPasturDistribution[l], x] for 0 < l <= 1 =
 /// Piecewise[{{Sqrt[4 l - (x - (1 + l))^2]/(2 Pi l x), a <= x <= b}}, 0]
 /// with a = (1 - Sqrt[l])^2 and b = (1 + Sqrt[l])^2 — the semicircle form
@@ -18788,10 +19016,16 @@ fn cdf_zipf(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   };
   // Numeric argument: the support is the positive integers (bounded above by n
   // in the two-parameter form).
-  if let Some(xv) = ms_numeric(&x) {
+  if let Some(xv) = try_eval_to_f64(&x) {
     if xv < 1.0 {
       return Ok(int(0));
     }
+    // The steps are counted exactly at any numeric point.
+    let x = if matches!(&x, Expr::Integer(_) | Expr::Real(_)) {
+      x
+    } else {
+      eval(&call1("Floor", x))?
+    };
     if let Some(nv) = n.as_ref().and_then(ms_numeric)
       && xv >= nv
     {

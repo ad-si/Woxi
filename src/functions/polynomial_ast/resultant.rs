@@ -8,6 +8,14 @@ use crate::functions::math_ast::expr_to_i128;
 /// The resultant is the determinant of the Sylvester matrix built from
 /// the coefficients of the two polynomials.
 pub fn resultant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // An option in the place of the variable is none.
+  if args.len() == 3 && extract_modulus_option(&args[2]).is_some() {
+    crate::functions::calculus_ast::emit_invalid_variable(
+      "Resultant",
+      &args[2],
+    );
+    return Ok(unevaluated("Resultant", args));
+  }
   let args = &without_zero_modulus(args)[..];
   // `Method -> …` only picks the algorithm (subresultants, Sylvester or
   // Bezout matrix, modular), never the value.
@@ -61,6 +69,23 @@ pub fn resultant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Identifier(name) => name.clone(),
     _ => return Ok(unevaluated("Resultant", args)),
   };
+
+  // Only polynomials in the variable have a resultant.
+  for poly in [poly1, poly2] {
+    if !super::contains_var(poly, &var) || super::is_polynomial(poly, &var) {
+      continue;
+    }
+    let (_, den) =
+      super::together::extract_num_den(&super::together::together_expr(poly));
+    if !super::contains_var(&den, &var) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Resultant::poly2: ",
+        poly,
+        &format!(" is not a well-formed polynomial in {var}."),
+      ));
+    }
+    return Ok(unevaluated("Resultant", args));
+  }
 
   // Get degrees
   let Some(deg1) = max_power_int(poly1, &var) else {

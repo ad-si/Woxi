@@ -3162,6 +3162,32 @@ pub fn appell_f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(appell_f1_numeric(a, b1, b2, c, x, y)));
   }
 
+  let zero = |e: &Expr| matches!(e, Expr::Integer(0));
+  let same = exprs_structurally_equal;
+  let gauss = |a: &Expr, b: Expr, c: Expr, z: Expr| {
+    call("Hypergeometric2F1", vec![a.clone(), b, c, z])
+  };
+  let [a, b1, b2, c, x, y] = args else {
+    return Ok(unevaluated("AppellF1", args));
+  };
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  if zero(a) && zero(c) {
+    return Ok(unevaluated("AppellF1", args));
+  }
+  if matches!(a, Expr::Integer(0) | Expr::Real(0.0)) {
+    return Ok(match a {
+      Expr::Real(_) => Expr::Real(1.0),
+      _ => Expr::Integer(1),
+    });
+  }
+  // A variable or parameter that drops out leaves a Hypergeometric2F1.
+  if zero(b1) || zero(x) {
+    return eval(&gauss(a, b2.clone(), c.clone(), y.clone()));
+  }
+  if zero(b2) || zero(y) {
+    return eval(&gauss(a, b1.clone(), c.clone(), x.clone()));
+  }
+
   // Symbolic reduction: F1(a, b1, b2; a; x, y) = 1 / ((1-x)^b1 * (1-y)^b2)
   if exprs_structurally_equal(&args[0], &args[3]) {
     let one = Expr::Integer(1);
@@ -3172,6 +3198,24 @@ pub fn appell_f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let denom = times2(factor_x, factor_y);
     let result = div2(one, denom);
     return crate::evaluator::evaluate_expr_to_expr(&result);
+  }
+  if same(x, y) {
+    let b = plus2(b1.clone(), b2.clone());
+    return eval(&gauss(a, b, c.clone(), x.clone()));
+  }
+  if matches!(x, Expr::Integer(1)) {
+    return eval(&times2(
+      gauss(a, b1.clone(), c.clone(), Expr::Integer(1)),
+      gauss(a, b2.clone(), minus2(c.clone(), b1.clone()), y.clone()),
+    ));
+  }
+  if same(&eval(&plus2(b1.clone(), b2.clone()))?, c) {
+    let one_minus_y = minus2(Expr::Integer(1), y.clone());
+    let z = div2(minus2(x.clone(), y.clone()), one_minus_y.clone());
+    return eval(&div2(
+      gauss(a, b1.clone(), c.clone(), z),
+      pow(one_minus_y, a.clone()),
+    ));
   }
 
   // Unevaluated

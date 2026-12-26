@@ -23639,8 +23639,8 @@ mod function_range {
   #[test]
   fn unsupported_stays_unevaluated() {
     assert_eq!(
-      interpret("FunctionRange[Gamma[x], x, y]").unwrap(),
-      "FunctionRange[Gamma[x], x, y]"
+      interpret("FunctionRange[g[x], x, y]").unwrap(),
+      "FunctionRange[g[x], x, y]"
     );
   }
 }

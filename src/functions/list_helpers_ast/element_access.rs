@@ -801,16 +801,36 @@ pub fn take_multi_ast(
     return Ok(call("Take", all));
   }
 
-  match &result {
-    Expr::List(items) => {
-      let mut new_items = Vec::new();
+  // The first part whose take is refused leaves the whole call as written.
+  let take_parts =
+    |items: &[Expr]| -> Result<Option<Vec<Expr>>, InterpreterError> {
+      let mut taken = Vec::with_capacity(items.len());
       for item in items {
-        new_items.push(take_multi_ast(item, &specs[1..])?);
+        let part = take_multi_ast(item, &specs[1..])?;
+        if matches!(&part, Expr::FunctionCall { name, .. } if name == "Take") {
+          return Ok(None);
+        }
+        taken.push(part);
       }
-      Ok(Expr::List(new_items.into()))
+      Ok(Some(taken))
+    };
+  let refused = || {
+    let mut all = vec![list.clone()];
+    all.extend(specs.iter().cloned());
+    call("Take", all)
+  };
+  Ok(match &result {
+    Expr::List(items) => {
+      take_parts(items)?.map_or_else(refused, |parts| Expr::List(parts.into()))
     }
-    _ => Ok(result),
-  }
+    Expr::FunctionCall { name, args } if name != "SparseArray" => {
+      take_parts(args)?.map_or_else(refused, |parts| Expr::FunctionCall {
+        name: name.clone(),
+        args: parts.into(),
+      })
+    }
+    _ => result,
+  })
 }
 
 /// Convert a `Span[i, j]` / `Span[i, j, k]` sequence spec into the equivalent
@@ -1189,11 +1209,27 @@ pub fn drop_multi_ast(
     Expr::List(items) => {
       let mut result = Vec::with_capacity(items.len());
       for item in items {
-        result.push(drop_ast(item, cols)?);
+        let part = drop_ast(item, cols)?;
+        // The first refused part leaves the whole call as written.
+        if matches!(&part, Expr::FunctionCall { name, .. } if name == "Drop") {
+          return Ok(call(
+            "Drop",
+            vec![list.clone(), rows.clone(), cols.clone()],
+          ));
+        }
+        result.push(part);
       }
       Ok(Expr::List(result.into()))
     }
     _ => Ok(call("Drop", vec![list.clone(), rows.clone(), cols.clone()])),
+  }
+}
+
+/// A single position as the list of parts that `Insert::ins` shows.
+fn position_path(pos: &Expr) -> Expr {
+  match pos {
+    Expr::List(_) => pos.clone(),
+    _ => Expr::List(vec![pos.clone()].into()),
   }
 }
 
@@ -1449,7 +1485,7 @@ pub fn insert_ast(
       crate::syntax::MessagePiece::Text(
         "Insert::ins: Cannot insert at position ".to_string(),
       ),
-      crate::syntax::MessagePiece::Expr(pos),
+      crate::syntax::MessagePiece::Expr(&position_path(pos)),
       crate::syntax::MessagePiece::Text(" in ".to_string()),
       crate::syntax::MessagePiece::Expr(list),
     ]));
@@ -1525,7 +1561,7 @@ pub fn insert_ast(
       crate::syntax::MessagePiece::Text(
         "Insert::ins: Cannot insert at position ".to_string(),
       ),
-      crate::syntax::MessagePiece::Expr(pos),
+      crate::syntax::MessagePiece::Expr(&position_path(pos)),
       crate::syntax::MessagePiece::Text(" in ".to_string()),
       crate::syntax::MessagePiece::Expr(list),
     ]));

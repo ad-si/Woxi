@@ -4649,6 +4649,34 @@ fn invalid_factor_variable(head: &str, args: &[Expr]) -> Option<Expr> {
   Some(unevaluated(head, args))
 }
 
+/// The base and exponent of an integer power, `1/x` being `x^-1`.
+fn split_integer_power(e: &Expr) -> Option<(Expr, i128)> {
+  let (base, exponent) = match e {
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left,
+      right,
+    } if matches!(left.as_ref(), Expr::Integer(1)) => {
+      let (base, n) =
+        split_integer_power(right).unwrap_or(((**right).clone(), 1));
+      return Some((base, -n));
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => (left.as_ref(), right.as_ref()),
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      (&args[0], &args[1])
+    }
+    _ => return None,
+  };
+  match exponent {
+    Expr::Integer(n) => Some((base.clone(), *n)),
+    _ => None,
+  }
+}
+
 pub fn factor_terms_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -4755,8 +4783,29 @@ pub fn factor_terms_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let factors = collect_times_factors(&factored);
         let mut var_factors: Vec<Expr> = Vec::new();
         let mut non_var_factors: Vec<Expr> = Vec::new();
+        // A negative power of the variable is no polynomial to split.
+        let has_pole = |f: &Expr| {
+          collect_additive_terms(f).iter().any(|term| {
+            collect_times_factors(term).iter().any(|g| {
+              split_integer_power(g).is_some_and(|(base, e)| {
+                e < 0 && matches!(&base, Expr::Identifier(s) if *s == var)
+              })
+            })
+          })
+        };
+        if factors.iter().any(has_pole) {
+          return Ok(Expr::List(vec![content, primitive.clone()].into()));
+        }
+        // Neither is a function of it (`Sin[x]`, `x^y`): a constant factor.
+        let is_kernel = |f: &Expr| match f {
+          Expr::Identifier(_) => false,
+          _ => {
+            split_integer_power(f).is_none()
+              && collect_additive_terms(f).len() == 1
+          }
+        };
         for f in factors {
-          if contains_var(&f, &var) {
+          if contains_var(&f, &var) && !is_kernel(&f) {
             var_factors.push(f);
           } else {
             non_var_factors.push(f);

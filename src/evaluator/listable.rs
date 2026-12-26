@@ -632,6 +632,19 @@ fn thread_over_associations(
       " are incompatible.".into(),
     ));
     crate::emit_message(&crate::syntax::format_message_pieces(&pieces));
+    // What stays of an Orderless call is in canonical order.
+    if matches!(name, "Plus" | "Times") {
+      let sorted = crate::evaluator::evaluate_function_call_ast(
+        "Sort",
+        &[Expr::List(args.to_vec().into())],
+      )?;
+      if let Expr::List(items) = &sorted {
+        return Ok(Some(Expr::FunctionCall {
+          name: name.to_string(),
+          args: items.clone(),
+        }));
+      }
+    }
     return Ok(Some(call));
   }
   let mut result = Vec::with_capacity(keys.len());

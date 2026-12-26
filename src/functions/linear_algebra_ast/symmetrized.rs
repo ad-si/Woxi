@@ -773,6 +773,55 @@ fn detect_symmetry(flat: &[Expr], dims: &[usize]) -> Symmetry {
   Symmetry::generated(&generators, rank)
 }
 
+/// `TensorSymmetry[t, slots]`, the symmetry under permutations of the given
+/// slots alone.
+pub fn tensor_symmetry_of_slots_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let stays = || unevaluated("TensorSymmetry", args);
+  let dims = match &args[0] {
+    Expr::List(_) => tensor_dims(&args[0]),
+    _ => None,
+  };
+  let Some(dims) = dims else {
+    return Ok(stays());
+  };
+  let rank = dims.len();
+  let slots: Option<Vec<usize>> = match &args[1] {
+    Expr::List(items) => items
+      .iter()
+      .map(|i| match i {
+        Expr::Integer(n) if (1..=rank as i128).contains(n) => Some(*n as usize),
+        _ => None,
+      })
+      .collect(),
+    _ => None,
+  };
+  let slots = slots
+    .filter(|s| s.iter().enumerate().all(|(i, slot)| !s[..i].contains(slot)));
+  let Some(slots) = slots else {
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(
+        "TensorSymmetry::slrank: The second argument, ".to_string(),
+      ),
+      MessagePiece::Expr(&args[1]),
+      MessagePiece::Text(format!(
+        ", should be a list of different integers not greater than the \
+         tensor rank {rank}."
+      )),
+    ]));
+    return Ok(stays());
+  };
+  if slots.len() < 2 {
+    return Ok(Expr::List(Vec::new().into()));
+  }
+  if slots.len() == rank {
+    return tensor_symmetry_ast(&args[0]);
+  }
+  Ok(stays())
+}
+
 /// `TensorSymmetry[t]`.
 pub fn tensor_symmetry_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(array) = Symmetrized::parse(expr) {

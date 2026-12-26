@@ -216,21 +216,23 @@ pub fn module_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // dynamically). Initializers evaluate first, in the enclosing scope
   // and before any renaming — Module[{a = 1, b = a}, ...] takes the
   // OUTER a for b.
-  let mut init_values: Vec<Option<Expr>> = Vec::new();
+  let mut init_values: Vec<(Option<Expr>, Vec<String>)> = Vec::new();
   for var in &local_vars {
-    init_values.push(match (&var.init, var.delayed) {
+    let shown = crate::shown_message_count();
+    let init = match (&var.init, var.delayed) {
       // `Module[{x := f[]}, …]` keeps the right-hand side unevaluated, the
       // way SetDelayed does; it is evaluated when the body reads `x`.
       (Some(expr), false) => Some(evaluate_expr_to_expr(expr)?),
       (Some(expr), true) => Some(expr.clone()),
       (None, _) => None,
-    });
+    };
+    init_values.push((init, crate::messages_shown_since(shown)));
   }
   let local_names: Vec<String> =
     local_vars.iter().map(|v| v.name.clone()).collect();
   let (mut body_owned, shadowed) =
     shield_nested_scopes(body_expr, &local_names);
-  for (var, init) in local_vars.iter().zip(init_values) {
+  for (var, (init, messages)) in local_vars.iter().zip(init_values) {
     let var_name = &var.name;
     let fresh = crate::functions::scoping::unique_symbol(var_name);
     body_owned = crate::syntax::rename_symbol(&body_owned, var_name, &fresh);
@@ -243,6 +245,7 @@ pub fn module_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         e.borrow_mut_own_value(&fresh)
           .insert(fresh.clone(), StoredValue::ExprVal(value))
       });
+      crate::evaluator::assignment::note_own_value_messages(&fresh, messages);
     }
   }
   let body_owned = restore_shadowed_names(body_owned, &shadowed);
@@ -308,6 +311,8 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // neutralize a function (`Block[{Simp}, SetAttributes[Simp, HoldAll]; …]`
   // in Rubi) instead of running it.
   let mut prev: Vec<crate::evaluator::symbol_values::SymbolValues> = Vec::new();
+  let shown = crate::shown_message_count();
+  let mut initial_values: Vec<Expr> = Vec::new();
 
   for var in &local_vars {
     let var_name = &var.name;
@@ -324,6 +329,9 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     if let Some(evaluated) = init {
       let evaluated = crate::evaluator::assignment::own_value_expr(&evaluated);
+      if crate::shown_message_count() > shown {
+        initial_values.push(evaluated.clone());
+      }
       ENV.with(|e| {
         e.borrow_mut_own_value(var_name)
           .insert(var_name.clone(), StoredValue::ExprVal(evaluated))
@@ -335,6 +343,7 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // into a literal `Return[val]` Expr so the symbolic value matches
   // wolframscript: `Block[{}, Return[42]]` ⇒ `Return[42]`. The top-level
   // display path unwraps it for the REPL.
+  let _settled = crate::SettledMessages::since(shown, &initial_values);
   let result = match evaluate_expr_to_expr(body_expr) {
     Err(InterpreterError::ReturnValue(val)) => Ok(call1("Return", *val)),
     other => other,
@@ -1357,6 +1366,7 @@ pub fn with_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let resolved_vars = resolve_var_spec(vars_expr)?;
 
   // Parse variable declarations from the first argument (should be a List)
+  let shown = crate::shown_message_count();
   let bindings: Vec<(String, Expr)> = match &resolved_vars {
     Expr::List(items) => {
       let locals = match parse_local_vars(items, true) {
@@ -1401,6 +1411,11 @@ pub fn with_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Large arrays in the body are shared, so the loops and functions that
   // copy it (Table, Map) copy pointers.
   share_large_lists(&mut substituted, 0);
+
+  let _settled = (crate::shown_message_count() > shown).then(|| {
+    let values: Vec<Expr> = bindings.iter().map(|(_, v)| v.clone()).collect();
+    crate::SettledMessages::since(shown, &values)
+  });
 
   // Evaluate the substituted body. Like Module and Block, With leaves a
   // Return that reaches its boundary standing as `Return[val]`.

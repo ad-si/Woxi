@@ -610,7 +610,7 @@ BracketGroupScan = _{ BalancedAssociation | BalancedBraces | BalancedParens }
 // the (slower) ImplicitTimes path rather than being mis-rejected.
 GroupTerminator = _{
     EOI | "," | "]" | "}" | ")" | "|>" | ";" | "&"
-  | "+" | "-" | "\u{2212}" | "*" | "/" | "<" | ">" | "=" | "@" | "~" | "|"
+  | "+" | "-" | "\u{2212}" | "*" | "/" | !"<|" ~ "<" | ">" | "=" | "@" | "~" | "|"
 }
 // A symbol, slot or literal followed only by bracket groups (`a[[b[[1]]]]`)
 // is the same situation: `PartExtract` parses it again after `ImplicitTimes`.
@@ -981,6 +981,8 @@ SimpleTerm = _{
   | List
   | StringCall
   | String
+  | AssociationExtended
+  | Association
   // A parenthesized group applied to arguments / parts / a prime is one
   // factor: `a (f)[x]` is `a f[x]`, not a parse error.
   | ParenExtended

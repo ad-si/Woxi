@@ -19318,6 +19318,7 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "ReverseGraph",
   "UndirectedGraph",
   "VertexAdd",
+  "VertexComponent",
   "VertexConnectivity",
   "VertexContract",
   "VertexCount",
@@ -19441,9 +19442,32 @@ fn is_graph_argument(e: &Expr) -> bool {
             | Expr::Constant(_)
         )
       };
-      let edges = lists != 1
-        || !matches!(&args[0], Expr::List(items) if items.iter().any(is_atom));
-      edges && (lists == 0 || args[lists..].iter().all(is_graph_option))
+      // Nor does it hold any other call than edges and what wraps them.
+      let is_other_call = |e: &Expr| {
+        matches!(e, Expr::FunctionCall { name, .. } if !matches!(
+          name.as_str(),
+          "DirectedEdge"
+            | "UndirectedEdge"
+            | "TwoWayRule"
+            | "Rule"
+            | "Labeled"
+            | "Style"
+            | "Property"
+            | "Annotation"
+            | "Tooltip"
+            | "Button"
+            | "EventHandler"
+            | "Hyperlink"
+            | "Mouseover"
+            | "PopupWindow"
+            | "StatusArea"
+            | "Legended"
+        ))
+      };
+      let edges = lists > 1
+        || matches!(&args[0], Expr::List(items)
+          if !items.iter().any(|e| is_atom(e) || is_other_call(e)));
+      lists > 0 && edges && args[lists..].iter().all(is_graph_option)
     }
     Expr::FunctionCall { name, .. } => name == "Graph" || name == "Graph3D",
     Expr::List(items) => items.iter().all(|i| match i {

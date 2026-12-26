@@ -1286,6 +1286,11 @@ pub fn dispatch_polynomial_functions(
       return dispatch_polynomial_functions(name, &args[..1]);
     }
     "Expand" if args.len() == 1 || args.len() == 2 => {
+      // A sum with lists in it is put together anew, and reports again what
+      // does not fit.
+      let _unsettled =
+        crate::functions::ode_ast::mentions_list(&args[0])
+          .then(crate::UnsettledMessages::new);
       return Some(crate::functions::polynomial_ast::expand_ast(args));
     }
     // Decompose[poly, x, Modulus -> p]: the decomposition over GF(p).
@@ -1595,6 +1600,18 @@ pub fn dispatch_polynomial_functions(
     }
     "PolynomialQ" if !args.is_empty() && args.len() <= 2 => {
       return Some(crate::functions::polynomial_ast::polynomial_q_ast(args));
+    }
+    // A third argument that is neither a domain nor a symbol holds variables
+    // to eliminate: a list quietly, anything else after bdomv.
+    "Solve"
+      if args.get(2).is_some_and(|d| {
+        !matches!(
+          d,
+          Expr::Identifier(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
+        ) && !crate::functions::predicate_ast::is_numeric_q(d)
+      }) && eliminates_invalid_variable(&args[2]) =>
+    {
+      return Some(Ok(unevaluated("Solve", args)));
     }
     // Solve[eqns, vars, (dom,) opts…]: `WorkingPrecision -> p` solves
     // exactly and numericizes to p digits; a third argument that is no
@@ -2386,6 +2403,14 @@ pub fn dispatch_polynomial_functions(
       return Some(
         crate::functions::polynomial_ast::minimal_polynomial_pure_ast(&args[0]),
       );
+    }
+    "MinimalPolynomial" if args.len() == 3 => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "MinimalPolynomial::elem: ",
+        &args[0],
+        " is not a valid FiniteFieldElement object.",
+      ));
+      return Some(Ok(unevaluated(name, args)));
     }
     "MinimalPolynomial" if args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::minimal_polynomial_ast(
@@ -3966,4 +3991,33 @@ fn radical_borders_as_roots(args: &[Expr], reduced: Expr) -> Expr {
     }
   }
   rewrite(&reduced, &as_root)
+}
+
+/// Reports `Solve::bdomv` for a third argument that is no list, and
+/// `Solve::ivar` for the first item that is no variable. Is there one?
+fn eliminates_invalid_variable(eliminated: &Expr) -> bool {
+  let head = crate::functions::polynomial_ast::solve::solver_head();
+  let items = match eliminated {
+    Expr::List(items) => &items[..],
+    other => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{head}::bdomv: Warning: "),
+        other,
+        " is not a valid domain specification. Assuming it is a variable to eliminate.",
+      ));
+      std::slice::from_ref(other)
+    }
+  };
+  let invalid = items.iter().find(|v| {
+    matches!(v, Expr::Comparison { .. })
+      || crate::functions::calculus_ast::is_invalid_variable(v)
+  });
+  if let Some(bad) = invalid {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::ivar: "),
+      bad,
+      " is not a valid variable.",
+    ));
+  }
+  invalid.is_some()
 }

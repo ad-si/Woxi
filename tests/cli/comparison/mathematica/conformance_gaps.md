@@ -16621,13 +16621,9 @@ Found with seed 10:
 
 - Calls that WL leaves unevaluated because an option does not fit, such as
   `Graph[{1->2,2->3},EdgeWeight->{1}]`, still make a graph in Woxi.
-- `NumberForm`, `PaddedForm`, `ScientificForm` and `EngineeringForm` with an
-  unusable format print `::iprf` and the default format in WL; Woxi keeps the
-  call.
 - `Series[Sec[x+1],{x,0,3}]` (and `Csc`, `Tan`, `Sech`): WL factors the
   coefficients, `Sec[1]*(1/2+Tan[1]^2)`.
 - `Integrate[Exp[-x^3],{x,-Infinity,Infinity}]` lacks `Integrate::idiv`.
-- `Series[a^2,{x,Infinity,3}]` is `a^2` in WL and a `SeriesData` in Woxi.
 - `Minimize[x^2,z,Integers]` is `{x^2,{z->-24}}` in WL.
 - `Roots` of a disjunction with a part that is no polynomial prints
   `Roots::neq` twice.
@@ -16648,3 +16644,33 @@ Found with seed 10:
   so no general algorithm matches it bit for bit.
 - `InverseFourier[{1.,2.,3.},{2}]` is an element of the forward transform in
   WL.
+
+Found with seeds 1101 and 1102:
+
+- `TrigReduce[(1 - y)/(1 + x - 2 x^2)]` is `(-1 + y)/(-1 - x + 2 x^2)` in WL,
+  and `TrigReduce[1/(1 - x^2)]` keeps its form.
+- Text of sums, products and powers of `VectorLess[{x, y}]` and its relatives
+  lacks the parentheses around the comparison, and an invalid cone lacks
+  `::pconef`.
+- `CDF[MarchenkoPasturDistribution[l], x]` with a symbolic `l` stays
+  unevaluated.
+- `SurvivalFunction` of `ArcSinDistribution`, `HypergeometricDistribution`,
+  `EmpiricalDistribution`, `BatesDistribution`, `UniformSumDistribution` and
+  `BetaBinomialDistribution` in WL's form; that of `ZipfDistribution` uses
+  `x` instead of `Floor[x]`.
+- `DSolve` lacks `::bvnul` for branches without a solution.
+- `DigitBlock` with an invalid value lacks `NumberForm::dblk`, and
+  `PaddedForm[x, 7, y]` lacks `::argct`.
+- `Volume[Pyramid[…]]` with a base whose vertices cross.
+- `Resultant[x, 1/x, x]` is `ComplexInfinity` and `Resultant[x, 1/(x+1), x]`
+  is `1` in WL.
+- `LaguerreL[-1/2, 2, 1/4]` in terms of `BesselI`; the series of `x!!`.
+- `FunctionRange` with a variable of the function in the place of the value.
+- `Abs[a, a]` and `Sqrt[2, 2]` print their `::argx` twice in WL.
+- `GatherBy[g][3]` lacks `::outlen`.
+- `DirichletConvolve[f[n], g[n], 4, n]`.
+- An assignment to a missing part such as `w[[3]] += 5` prints `Part::partw`
+  once in WL.
+- `ToBoxes[TraditionalForm[NumberForm[7, x]]]` prints `NumberForm::iprf` once
+  in WL.
+- `NumberForm[12345.678, Infinity]` shows all digits in WL.

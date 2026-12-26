@@ -647,6 +647,10 @@ fn quadratic_spline_peaks(vals: &[f64]) -> Vec<(f64, f64)> {
 }
 
 pub fn accumulate_ast(list: &Expr) -> Result<Expr, InterpreterError> {
+  // (`Infinity` is `DirectedInfinity[1]`, an expression with one part.)
+  if matches!(list, Expr::Identifier(s) if s == "Infinity") {
+    return Ok(list.clone());
+  }
   // Determine the head to wrap the result in and the items to accumulate over.
   let (items, head): (&[Expr], Option<String>) = match list {
     Expr::List(items) => (items.as_slice(), None),
