@@ -19712,7 +19712,7 @@ mod mutated_test_snippets {
   // Mutations of seed 7.
   #[test]
   fn seed_7_mutations() {
-    for (input, expected) in [
+    static CASES: &[(&str, &str)] = &[
       ("Reverse[<|a->1,b->2|>,1]/.a->b", "<|b -> 2, a -> 1|>"),
       ("Reverse[<|a->1,b->2|>]/.a->b", "<|b -> 2, a -> 1|>"),
       ("<|a->1,b->2|>/.a->b", "<|a -> 1, b -> 2|>"),
@@ -21066,7 +21066,8 @@ mod mutated_test_snippets {
         "(a &&  !c) || (a &&  !d) || ( !a && d)",
       ),
       ("FindIntegerNullVector[{2,4,6}]", "{1, 1, -1}"),
-    ] {
+    ];
+    for &(input, expected) in CASES {
       clear_state();
       assert_eq!(interpret(input).unwrap(), expected, "{input}");
     }

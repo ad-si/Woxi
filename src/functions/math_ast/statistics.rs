@@ -667,14 +667,14 @@ pub(crate) fn mixture_weighted_component_quantity(
   // rather than dividing the summed numerator, so the result matches
   // wolframscript's form (e.g. `1/(2 Sqrt[2 Pi]) + …` instead of `(… )/2`).
   let inv_w = pow(plus(weights.to_vec()), Expr::Integer(-1));
-  mixture_total(dargs, Some(inv_w), quantity)
+  mixture_total(dargs, Some(&inv_w), quantity)
 }
 
 /// Σ s w_i q(d_i) for a mixture's arguments, with the factor `s`, if any, in
 /// each term.
 fn mixture_total(
   dargs: &[Expr],
-  scale: Option<Expr>,
+  scale: Option<&Expr>,
   quantity: impl Fn(&Expr) -> Result<Expr, InterpreterError>,
 ) -> Result<Option<Expr>, InterpreterError> {
   let (Expr::List(weights), Expr::List(dists)) = (&dargs[0], &dargs[1]) else {
@@ -694,7 +694,7 @@ fn mixture_total(
       return Ok(None);
     }
     let mut factors = vec![w.clone()];
-    factors.extend(scale.clone());
+    factors.extend(scale.cloned());
     factors.push(q);
     terms.push(times(factors));
   }
