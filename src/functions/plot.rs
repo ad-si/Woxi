@@ -32,7 +32,7 @@ fn stacked_title_room(label: Option<&StyledLabel>, sf: f64) -> i32 {
 }
 
 /// Extra top room, in render pixels, a `PlotLabel` needs when a top
-/// `FrameLabel` or a y `AxesLabel` shares the top margin with it. The title
+/// `FrameLabel` shares the top margin with it. The title
 /// is drawn above whatever it stacks on, so with a tight explicit
 /// `ImagePadding` its baseline would land above the canvas; this is the
 /// shortfall between the padding and the room title and label need.
@@ -1256,6 +1256,10 @@ fn adaptive_sample(
     });
   }
 
+  if monitor.is_none() {
+    settle_isolated_samples(&mut points, &sample);
+  }
+
   if let Some((lo, hi)) = visible_y
     && lo.is_finite()
     && hi.is_finite()
@@ -1265,6 +1269,48 @@ fn adaptive_sample(
   }
 
   points
+}
+
+/// Give a sample that hits a removable singularity the value the curve has
+/// around it. A rounding error away from `x0`, `Sin[x - x0]/(x - x0)`-like
+/// differences of diverging terms cancel to noise of any size, which would
+/// draw a spike where the curve is smooth. Such a sample towers over both
+/// of its neighbors while the curve just left and right of it agrees with
+/// itself and not with the sample; at a pole or a narrow peak the values
+/// next to the sample follow it instead.
+fn settle_isolated_samples(
+  points: &mut [(f64, f64)],
+  sample: &dyn Fn(f64) -> f64,
+) {
+  let mut ys: Vec<f64> = points
+    .iter()
+    .map(|p| p.1)
+    .filter(|y| y.is_finite())
+    .collect();
+  if ys.len() < 3 {
+    return;
+  }
+  ys.sort_by(f64::total_cmp);
+  let height = sorted_quantile(&ys, 0.95) - sorted_quantile(&ys, 0.05);
+  for i in 1..points.len() - 1 {
+    let ((x0, y0), (x, y), (x1, y1)) =
+      (points[i - 1], points[i], points[i + 1]);
+    let (rise, fall) = (y - y0, y - y1);
+    let prominence = rise.abs().min(fall.abs());
+    // Written so that a non-finite neighbor fails the test.
+    if !(rise * fall > 0.0 && prominence.is_finite())
+      || prominence <= 0.05 * height
+    {
+      continue;
+    }
+    let reach = (x - x0).min(x1 - x) * 1e-3;
+    let (before, after) = (sample(x - reach), sample(x + reach));
+    let around = f64::midpoint(before, after);
+    let off = (y - around).abs();
+    if off > 0.5 * prominence && (before - after).abs() < 0.1 * off {
+      points[i].1 = around;
+    }
+  }
 }
 
 /// Where two neighboring samples lie far past opposite edges of the
@@ -7574,7 +7620,6 @@ fn generate_svg_with_options(
   let lone_title = if opts.image_padding.is_some()
     && !opts.image_size_explicit.1
     && !has_top_label
-    && axes_label_y.is_none()
     && plot_label_extra_lines(opts.plot_label.as_ref()) == 0
   {
     decorations.title
@@ -7586,8 +7631,9 @@ fn generate_svg_with_options(
   // costs the area its `AspectRatio`: a two-line `PlotLabel` over a square
   // plot in a fixed `ImageSize -> {w, h}` narrows the plot along with
   // shortening it instead of squashing it.
-  let stacked_below =
-    usize::from(has_top_label) + usize::from(axes_label_y.is_some());
+  // A y `AxesLabel` stands at the end of its axis, beside the title rather
+  // than below it, so it takes no room of its own here.
+  let stacked_below = usize::from(has_top_label);
   let title_room = {
     let stacked =
       lone_title + stacked_title_room(opts.plot_label.as_ref(), sf) as f64 / sf;

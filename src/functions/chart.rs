@@ -1127,6 +1127,14 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
 /// larger legend size, and so is a title holding a `Piecewise`, whose cases
 /// stack behind a brace; any other title as `parse_styled_label` reads it.
 pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
+  // `PlotLabel -> Null` (what `If[cond, title]` leaves when `cond` fails) is
+  // a blank title: nothing is drawn, but its band above the plot is kept.
+  let blank = Expr::String(" ".to_string());
+  let expr = if matches!(expr, Expr::Identifier(s) if s == "Null") {
+    &blank
+  } else {
+    expr
+  };
   // A plot title is set inline, as Wolfram sets text in a graphic: `∑`,
   // `∏` and `lim` carry their limits as scripts beside the sign.
   crate::functions::graphics::with_box_inline_limits(|| {

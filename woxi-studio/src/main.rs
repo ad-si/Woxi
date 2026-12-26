@@ -40996,6 +40996,44 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`a$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     }
   }
 
+  /// A control panel hand-built from `Panel[Labeled[…, title, Top]]`
+  /// sections yields its sliders under their titles, and a tick function
+  /// with leading arguments labels the axis of the picture.
+  #[test]
+  fn titled_control_panels_drive_a_plot_with_its_own_tick_function() {
+    let code = r#"Manipulate[
+      wavePlot[amp, freq],
+      Panel[Labeled[Grid[{
+        {Control[{{amp, 1, "amplitude"}, 0, 2, 0.1}]},
+        {Control[{{freq, 2, "frequency"}, 1, 5, 1}]}}],
+        Style["wave", 10], {{Top, Center}}], ImageSize -> 190],
+      ControlPlacement -> Left,
+      Initialization :> {
+        turns[len_][lo_, hi_] :=
+          Table[{k, k "turn", len}, {k, Ceiling[lo], Floor[hi]}];
+        wavePlot[a_, f_] := Plot[a Sin[f u], {u, 0, 3},
+          Ticks -> {turns[0.05], Automatic}]}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut widget =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    let kinds: Vec<String> = widget
+      .controls
+      .iter()
+      .map(|c| match c {
+        manipulate::ControlState::Continuous { name, .. } => name.clone(),
+        manipulate::ControlState::Heading { label, .. } => {
+          format!("heading:{label}")
+        }
+        other => format!("other:{}", other.name()),
+      })
+      .collect();
+    assert_eq!(kinds, ["heading:wave", "amp", "freq"]);
+    widget.reevaluate();
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    let svg = widget.current_svg().expect("the plot must draw");
+    assert!(svg.contains(">2 turn<"), "{svg}");
+  }
+
   /// Controls written as `Labeled[Control[…], …]` and a `TabView` whose panes
   /// are `{value, label -> content}` lists (bound to `Dynamic[v]`) must both
   /// contribute real controls instead of being treated as static display.

@@ -23618,6 +23618,95 @@ mod plot3d {
       assert!(svg.starts_with("<svg width=\"500\" height=\"328\""));
     }
 
+    /// A y `AxesLabel` stands beside the `PlotLabel`, so the image still
+    /// grows by the title's band and the plotting area keeps its shape. A
+    /// `Null` title (a one-armed `If`) draws nothing but keeps the band,
+    /// which leaves the axis label its room above a tight top padding.
+    #[test]
+    fn plot_label_band_over_image_padding_holds_the_y_axes_label() {
+      let height = |svg: &str| -> f64 {
+        let rest = svg.split_once(" height=\"").unwrap().1;
+        rest.split_once('"').unwrap().0.parse().unwrap()
+      };
+      let plot = |label: &str| {
+        export_svg(&format!(
+          "Plot[Sin[u], {{u, 0, 6}}, PlotRange -> {{{{0, 6}}, {{-2, 2}}}}, \
+           ImageSize -> 370, AspectRatio -> 1/3, \
+           ImagePadding -> {{{{30, 40}}, {{6, 6}}}}, \
+           AxesLabel -> {{\"u\", \"wave\"}}{label}]"
+        ))
+      };
+      let bare = plot("");
+      // 300 * 1/3 plus the padding.
+      assert_eq!(height(&bare), 112.0);
+      let titled = plot(", PlotLabel -> \"title\"");
+      let null = plot(", PlotLabel -> If[1 > 2, \"title\"]");
+      assert!(height(&titled) > 122.0, "{}", height(&titled));
+      assert_eq!(height(&null), height(&titled));
+      assert!(!null.contains("Null") && !null.contains("title"));
+      for svg in [&titled, &null] {
+        let tag = svg.split_once(">wave").unwrap().0;
+        let tag = &tag[tag.rfind("<text").unwrap()..];
+        let y = tag.split_once(" y=\"").unwrap().1;
+        let y: f64 = y.split_once('"').unwrap().0.parse().unwrap();
+        assert!(y > 0.0, "the axis label is off the image: {tag}");
+      }
+    }
+
+    /// A sample one rounding error away from a removable singularity
+    /// (`-0.7 + 35 * 1.4/49` is `0.3` but for the last bit) evaluates to
+    /// noise as large as `10^14`; the curve is drawn smooth through it.
+    #[test]
+    fn plot_draws_no_spike_at_a_removable_singularity() {
+      let top = |code: &str| -> f64 {
+        interpret(&format!(
+          "Max[Cases[{code}, Line[p_] :> Max[p[[All, 2]]], Infinity]]"
+        ))
+        .unwrap()
+        .replace("*^", "e")
+        .parse()
+        .unwrap()
+      };
+      let smooth = top(
+        "Plot[Abs[2 x/(x^2 - 0.3^2) - 1/(x - 0.3) - 1/(x + 0.3) + Cos[x]], \
+         {x, -0.7, 0.7}, PlotRange -> All]",
+      );
+      assert!((0.9..1.1).contains(&smooth), "spike of height {smooth}");
+      // A pole and a needle that is really there keep their height.
+      let pole = top("Plot[1/Abs[x - 0.3], {x, -0.7, 0.7}, PlotRange -> All]");
+      assert!(pole > 1e6, "{pole}");
+      let needle =
+        top("Plot[Exp[-(10^4 (x - 0.3))^2], {x, -0.7, 0.7}, PlotRange -> All]");
+      assert!(needle > 0.99, "{needle}");
+    }
+
+    /// `Ticks -> {f[len], …}`: a tick function may be a definition with
+    /// several argument lists (`f[len_][min_, max_] := …`), applied to the
+    /// displayed range like a plain function symbol.
+    #[test]
+    fn ticks_accept_a_function_with_leading_arguments() {
+      let define = "marks[len_][lo_, hi_] := \
+        Table[{k, 2 k \"q\", len}, {k, Ceiling[lo], Floor[hi]}]; ";
+      for plot in [
+        "Plot[Sin[x], {x, 0, 3}, Ticks -> {marks[0.04], None}]",
+        "Plot[Sin[x], {x, 0, 3}, Ticks -> {marks[0.04], Automatic}]",
+        "ListPlot[{1, 2, 3}, Ticks -> {marks[0.04], None}]",
+        "Graphics[Line[{{0, 0}, {3, 1}}], Axes -> True, \
+         Ticks -> {marks[0.04], None}]",
+      ] {
+        interpret(define).unwrap();
+        let svg = export_svg(plot);
+        assert!(svg.contains(">4 q<"), "{plot}: {svg}");
+        assert!(svg.contains(">6 q<"), "{plot}: {svg}");
+      }
+      // A call that is no tick function leaves the automatic ticks.
+      let plain = export_svg("Plot[Sin[x], {x, 0, 3}]");
+      let unknown = export_svg(
+        "Plot[Sin[x], {x, 0, 3}, Ticks -> {undefined[1], Automatic}]",
+      );
+      assert_eq!(plain, unknown);
+    }
+
     /// `Graphics[…, ImageSize -> {w, h}, AspectRatio -> r]` centers a
     /// drawing area of ratio `r` in the image instead of stretching it to
     /// the full height and width.
