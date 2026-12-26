@@ -35,6 +35,14 @@ fn formula(template: &str, x: &Expr) -> Expr {
   }
 }
 
+/// A formula taken at a number is a machine number.
+fn numeric_at_numbers(x: &Expr, value: Expr) -> Expr {
+  if num(x).is_none() {
+    return value;
+  }
+  eval(call1("N", value))
+}
+
 fn wrap_real_if_numeric(x: &Expr, v: f64) -> Expr {
   // Match precision behavior: numeric input gives machine reals.
   let _ = x;
@@ -79,12 +87,18 @@ fn wavelet_phi_psi_ast(args: &[Expr], phi: bool) -> Expr {
       ));
       return unevaluated(fname, args);
     }
-    let result = continuous_psi(&cspec, x);
-    // Inexact input gives a fully numeric result.
-    if num(x).is_some() && matches!(x, Expr::Real(_) | Expr::BigFloat(_, _)) {
-      return eval(call1("N", result.clone()));
+    if let ContinuousWaveletSpec::MexicanHat(width) = &cspec
+      && !num(width).is_some_and(|w| w > 0.0)
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "MexicanHatWavelet::width: The specified width parameter ",
+        width,
+        " should be a positive machine number.",
+      ));
+      return unevaluated(fname, args);
     }
-    return result;
+    let result = continuous_psi(&cspec, x);
+    return numeric_at_numbers(x, result);
   }
 
   let Some(spec) = parse_discrete_wavelet(wave) else {
@@ -100,8 +114,8 @@ fn wavelet_phi_psi_ast(args: &[Expr], phi: bool) -> Expr {
   };
 
   match &spec {
-    WaveletSpec::Haar => haar_phi_psi(x, phi),
-    WaveletSpec::Shannon(_) => shannon_phi_psi(x, phi),
+    WaveletSpec::Haar => numeric_at_numbers(x, haar_phi_psi(x, phi)),
+    WaveletSpec::Shannon(_) => numeric_at_numbers(x, shannon_phi_psi(x, phi)),
     WaveletSpec::Meyer(n, _) => match num(x) {
       Some(t) => wrap_real_if_numeric(x, meyer_phi_psi_numeric(*n, t, phi)),
       None => unevaluated(fname, args),
@@ -129,7 +143,7 @@ fn haar_phi_psi(x: &Expr, phi: bool) -> Expr {
   if phi {
     formula("Piecewise[{{1, 0 <= #x# < 1}}]", x)
   } else {
-    formula("Piecewise[{{1, 0 <= #x# < 1/2}, {-1, 1/2 <= #x# < 1}}]", x)
+    formula("Piecewise[{{-1, 1/2 < #x# < 1}, {1, 0 < #x# < 1/2}}]", x)
   }
 }
 
@@ -149,30 +163,30 @@ fn continuous_psi(spec: &ContinuousWaveletSpec, x: &Expr) -> Expr {
     ContinuousWaveletSpec::MexicanHat(sigma) => {
       let s = expr_to_string(sigma);
       let template = format!(
-        "(2 (({s})^2 - #x#^2))/(Sqrt[3] ({s})^(5/2) Pi^(1/4)) * Exp[-#x#^2/(2 ({s})^2)]"
+        "-2/(Sqrt[3 ({s})] Pi^(1/4)) (-1 + #x#^2/({s})^2) Exp[-#x#^2/(2 ({s})^2)]"
       );
       formula(&template, x)
     }
-    ContinuousWaveletSpec::Morlet => formula(
-      "(Cos[Pi Sqrt[2/Log[2]] #x#] - E^(-Pi^2/Log[2]))/(E^(#x#^2/2) Pi^(1/4))",
-      x,
-    ),
+    ContinuousWaveletSpec::Morlet => {
+      formula("Cos[Pi Sqrt[2/Log[2]] #x#]/(E^(#x#^2/2) Pi^(1/4))", x)
+    }
     ContinuousWaveletSpec::Gabor(omega) => {
       let w = expr_to_string(omega);
       let template = format!("Exp[I ({w}) #x# - #x#^2/2]/Pi^(1/4)");
       formula(&template, x)
     }
     ContinuousWaveletSpec::DGaussian(order) => {
-      // (-1)^(n+1)/Sqrt[Gamma[n + 1/2]] D[Exp[-t^2/2], {t, n}]; the
-      // derivative needs an explicit integer order.
+      // (-1)^(n+1)/Sqrt[Gamma[n + 1/2]] D[Exp[-t^2/2], {t, n}], the
+      // derivative being a Hermite polynomial times the exponential.
       let Expr::Integer(n) = order else {
         return call(
           "WaveletPsi",
           vec![call1("DGaussianWavelet", order.clone()), x.clone()],
         );
       };
+      let odd = n.rem_euclid(2);
       let template = format!(
-        "(-1)^({n}+1)/Sqrt[Gamma[{n} + 1/2]] * (D[Exp[-wpsivar^2/2], {{wpsivar, {n}}}] /. wpsivar -> #x#)"
+        "-1/Sqrt[Gamma[{n} + 1/2]] ((wpsivar^{odd} Expand[2^(-{n}/2) HermiteH[{n}, wpsivar/Sqrt[2]]/wpsivar^{odd}]) /. wpsivar -> #x#) Exp[-#x#^2/2]"
       );
       formula(&template, x)
     }

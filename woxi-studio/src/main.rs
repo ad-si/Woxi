@@ -840,7 +840,10 @@ impl WoxiStudio {
                 // Run the earlier Input cells (helper definitions) before
                 // the widget's body first evaluates; the dump's saved
                 // Initialization (SaveDefinitions -> True) then runs on
-                // top of them inside instantiate_stored_manipulate.
+                // top of them inside instantiate_stored_manipulate. A
+                // helper named like a built-in (`Cube`) is defined by
+                // those cells too, so its name is released first.
+                release_saved_context_symbols(output.as_deref().unwrap_or(""));
                 evaluate_pending_initialization(&mut pending_init);
                 instantiate_stored_manipulate(
                   &cell.content,
@@ -7802,6 +7805,25 @@ fn evaluate_pending_initialization(pending: &mut Vec<String>) {
   }
 }
 
+/// Unprotect the names the stored widget dump's saved initialization kept
+/// in the DynamicModule's private `$CellContext``. They lived there,
+/// isolated from anything of the same name elsewhere, including a built-in
+/// a later Wolfram Language version introduces (a Demonstration's own
+/// pre-10.0 `Activate` or `Cube` helper, a pre-12.0 `Midpoint`). The prefix
+/// is stripped so bare references resolve, which reopens exactly that
+/// collision: unprotecting them lets the notebook's own definition still
+/// win, as it does in Wolfram. This must happen before the notebook's
+/// initialization cells run as well, since they make the same definitions.
+fn release_saved_context_symbols(stored_output: &str) {
+  let names =
+    woxi::notebook::saved_initialization_context_symbols(stored_output);
+  if !names.is_empty() {
+    let unprotect = format!("Unprotect[{}]", names.join(", "));
+    manipulate::trace_evaluation(&unprotect);
+    let _ = woxi::interpret(&unprotect);
+  }
+}
+
 /// Rebuild the interactive widget for a loaded Input cell whose stored
 /// output was a dynamic-widget dump. Only a cell that is exactly one held
 /// interactive expression (`Manipulate[…]`, `Animate[…]`, …) is
@@ -7854,22 +7876,9 @@ fn instantiate_stored_manipulate(
   let has_own_initialization = parsed_source.as_ref().is_some_and(|parsed| {
     woxi::functions::graphics::manipulate_has_own_initialization(parsed)
   });
-  // The names the dump's saved initialization kept in the DynamicModule's
-  // private `$CellContext`` lived there, isolated from anything of the same
-  // name elsewhere, including a built-in a later Wolfram Language version
-  // introduces (a Demonstration's own pre-10.0 `Activate` helper, a
-  // pre-12.0 `Midpoint`). The prefix is stripped so bare references
-  // resolve, which reopens exactly that collision: unprotect them first so
-  // the notebook's own definition can still win, as it does in Wolfram.
   // This holds whether the stored copy or the live source's own
   // `Initialization` runs the definitions.
-  let names =
-    woxi::notebook::saved_initialization_context_symbols(stored_output);
-  if !names.is_empty() {
-    let unprotect = format!("Unprotect[{}]", names.join(", "));
-    manipulate::trace_evaluation(&unprotect);
-    let _ = woxi::interpret(&unprotect);
-  }
+  release_saved_context_symbols(stored_output);
   if let Some(init) =
     woxi::notebook::extract_saved_initialization(stored_output)
   {
@@ -16449,6 +16458,35 @@ Cell[BoxData["standalone output"], "Output"]
       state.text_output.as_deref(),
       Some("5"),
       "the notebook's own Midpoint must win over the built-in"
+    );
+  }
+
+  #[test]
+  fn initialization_cell_may_shadow_a_builtin_saved_in_cell_context() {
+    // A Demonstration written before Wolfram shipped a built-in `Cube`
+    // defines its own `Cube` helper in an initialization cell, and the
+    // stored widget's saved initialization keeps it in the private
+    // `$CellContext``. Regression: the initialization cells ran before the
+    // saved context's names were unprotected, so their `SetDelayed` failed
+    // with `Cube is Protected` and only the saved copy's rules existed.
+    let nb_src = r#"Notebook[{
+Cell[BoxData["Cube[a_] := a + 100"], "Input", InitializationCell->True],
+Cell[CellGroupData[{
+Cell[BoxData["Manipulate[Cube[x], {{x, 3}, 0, 10}]"], "Input"],
+Cell[BoxData["DynamicModuleBox[{$CellContext`x$$ = 3}, DynamicBox[\"\"], Initialization:>($CellContext`Cube[Pattern[$CellContext`a, Blank[]], Pattern[$CellContext`b, Blank[]]] := $CellContext`a $CellContext`b; Typeset`initDone$$ = True), SynchronousInitialization->True]"], "Output"]
+}, Open]]
+}]"#;
+    let nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let widget = editors
+      .iter()
+      .find_map(|e| e.manipulate_state.as_ref())
+      .expect("the stored Manipulate must instantiate on load");
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    assert_eq!(
+      widget.text_output.as_deref(),
+      Some("103"),
+      "the initialization cell's own Cube must win over the built-in"
     );
   }
 
