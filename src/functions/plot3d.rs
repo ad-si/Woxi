@@ -1266,6 +1266,49 @@ fn join_outline_pieces(
   runs
 }
 
+/// Whether a triangle is a translucent facet of a smooth surface, painted
+/// in layers (see [`TranslucentLayers`]).
+fn painted_in_layers(t: &Triangle) -> bool {
+  t.opacity > 0.0
+    && t.opacity < 1.0
+    && t.texture.is_none()
+    && t.vertex_colors.is_some()
+    && t.boundary == [false; 3]
+}
+
+/// For each of the triangles `tris` (in draw order), the range of those
+/// filled together with it as one shape (see [`translucent_face_run`]).
+fn painted_run_bounds(tris: &[Triangle]) -> Vec<(usize, usize)> {
+  let mut bounds = Vec::with_capacity(tris.len());
+  while bounds.len() < tris.len() {
+    let start = bounds.len();
+    let count = if painted_in_layers(&tris[start]) {
+      1
+    } else {
+      translucent_face_run(tris, start).len()
+    };
+    bounds.extend(std::iter::repeat_n((start, start + count), count));
+  }
+  bounds
+}
+
+/// The slot and latest slot of an outline edge of the face `owner`, moved
+/// ahead of the whole run (`runs`, see [`painted_run_bounds`]) whose piece
+/// `latest` is the first to hide the edge. All pieces of a run are painted
+/// where its first one is, so an edge placed between them would show over
+/// the face hiding it.
+fn place_before_hiding_run(
+  runs: &[(usize, usize)],
+  owner: usize,
+  slot: usize,
+  latest: usize,
+) -> (usize, usize) {
+  match runs.get(latest) {
+    Some(&(start, _)) if owner < start => (slot.min(start), start),
+    _ => (slot, latest),
+  }
+}
+
 /// How far, in pixels, the fill of a face reaches past its outline: the
 /// band it is widened by plus half the hairline it is stroked with.
 const OUTLINE_HALO_PX: f64 = 0.75;
@@ -3029,9 +3072,7 @@ fn order_keeping_faces_together(
       .collect();
     return topological_order_breaking_cycles(&node_after, &node_rank)
       .into_iter()
-      .flat_map(|node| {
-        connected_piece_order(&members[node], rank, &neighbors)
-      })
+      .flat_map(|node| connected_piece_order(&members[node], rank, &neighbors))
       .collect();
   }
 }
@@ -25528,6 +25569,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
+    let painted_runs = if outline_segs.is_empty() {
+      Vec::new()
+    } else {
+      painted_run_bounds(&all_triangles)
+    };
     let place_outlines = |segs: &[[Point3D; 2]], owners: &[usize]| {
       outline_draw_slots(
         &triangle_vertices,
@@ -25538,6 +25584,14 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         OUTLINE_HALO_PX / scale.abs().max(1e-300),
         depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
       )
+      .into_iter()
+      .zip(owners)
+      .map(|((slot, latest, partly), &owner)| {
+        let (slot, latest) =
+          place_before_hiding_run(&painted_runs, owner, slot, latest);
+        (slot, latest, partly)
+      })
+      .collect::<Vec<_>>()
     };
     let placed = place_outlines(&outline_segs, &outline_owners);
     let partly_hidden: Vec<bool> = placed
@@ -25674,15 +25728,6 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     > = std::collections::HashMap::new();
     let flat_color =
       |t: &Triangle| t.vertex_colors.is_none().then_some(t.color);
-    // The translucent facets of a smooth surface are painted in layers
-    // (see `TranslucentLayers`).
-    let layered = |t: &Triangle| {
-      t.opacity > 0.0
-        && t.opacity < 1.0
-        && t.texture.is_none()
-        && t.vertex_colors.is_some()
-        && t.boundary == [false; 3]
-    };
     let mut layer = TranslucentLayers::default();
     for t in all_triangles
       .iter()
@@ -25753,7 +25798,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       // A facet painted on its own goes before the open translucent
       // layers when it covers none of them, after them otherwise.
-      if !layered(tri) {
+      if !painted_in_layers(tri) {
         let corners = tri.projected.map(|(px, py)| to_svg(px, py));
         if tri.boundary != [false; 3] || layer.covers(&corners) {
           layer.close(&mut svg);
@@ -25836,7 +25881,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else {
           paint.as_str()
         };
-        if layered(tri) {
+        if painted_in_layers(tri) {
           let corners = [(x0, y0), (x1, y1), (x2, y2)];
           layer.admit(&mut svg, tri.opacity, LayerFacet { corners, paint });
           continue;
@@ -40682,6 +40727,24 @@ mod painter_order_tests {
       join_outline_pieces(&[(5, FREE), (3, 5), (7, FREE)]),
       vec![(0, 2, 5), (2, 3, 7)]
     );
+  }
+
+  /// The pieces of a translucent face are painted together where its first
+  /// piece is: an edge one of them hides goes ahead of all of them.
+  #[test]
+  fn outline_goes_before_the_whole_run_hiding_it() {
+    // Face 0, a run of the faces 1 to 3, and face 4.
+    let runs = [(0, 1), (1, 4), (1, 4), (1, 4), (4, 5)];
+    assert_eq!(place_before_hiding_run(&runs, 0, 2, 3), (1, 1));
+    assert_eq!(place_before_hiding_run(&runs, 0, 1, 2), (1, 1));
+    // Hidden by a later face only, or by none.
+    assert_eq!(place_before_hiding_run(&runs, 0, 2, 4), (2, 4));
+    assert_eq!(
+      place_before_hiding_run(&runs, 0, 2, usize::MAX),
+      (2, usize::MAX)
+    );
+    // An edge of the run itself stays where it is.
+    assert_eq!(place_before_hiding_run(&runs, 1, 2, 3), (2, 3));
   }
 
   /// A facet's tolerance for counting as in front of a line follows its
