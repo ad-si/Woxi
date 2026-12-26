@@ -2244,6 +2244,40 @@ mod text_display_face {
     assert!(text.contains("<text x=\"80.7\""), "{text}");
   }
 
+  /// A number format around a styled value (`NumberForm[Style[x, 10], 4]`)
+  /// shows the value at the style's size, so its column is sized by that
+  /// too, exactly as with the style on the outside.
+  #[test]
+  fn number_form_of_styled_cell_is_measured_at_its_size() {
+    clear_state();
+    let svg_of = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    for (inner, outer) in [
+      (
+        "NumberForm[Style[\"Dirichlet\", FontSize -> 10], 4]",
+        "Style[\"Dirichlet\", FontSize -> 10]",
+      ),
+      (
+        "NumberForm[Style[0.123456, FontSize -> 24], 4]",
+        "Style[NumberForm[0.123456, 4], FontSize -> 24]",
+      ),
+      (
+        "PaddedForm[Style[1.5, Red, 9], {5, 2}]",
+        "Style[PaddedForm[1.5, {5, 2}], Red, 9]",
+      ),
+    ] {
+      for wrap in ["Grid[{{@, 1}}]", "TableForm[{{@, 1}}]", "Text[Grid[{{@}}]]"]
+      {
+        assert_eq!(
+          svg_of(&wrap.replace('@', inner)),
+          svg_of(&wrap.replace('@', outer)),
+          "{wrap}: {inner}"
+        );
+      }
+    }
+  }
+
   /// A `Text@Grid` cell that is a `Row` of plain items (a bold number
   /// between strings) or a bold `Style` string is measured in the text face
   /// too, glyph by glyph, as its plain-string neighbors are — not at the

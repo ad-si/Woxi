@@ -1956,28 +1956,43 @@ pub fn machine_complex_parts(expr: &Expr) -> Option<(f64, f64)> {
   (im != 0.0 || has_inexact_imag_term(expr)).then_some((re, im))
 }
 
-/// A machine complex result: a zero imaginary part stays as `re + 0.*I`.
+/// A machine complex result: both parts stay, so a zero imaginary part shows
+/// as `re + 0.*I` and a unit imaginary number as `0. + 1.*I`, not `I`.
 pub fn machine_complex_result(re: f64, im: f64) -> Expr {
   if re.is_nan() || im.is_nan() {
     return id_expr("Indeterminate");
   }
-  if im == 0.0 {
-    // What `Complex[re, 0.]` evaluates to, built directly: a product of
-    // complex matrices makes one per element.
-    Expr::FunctionCall {
-      name: "Plus".to_string(),
-      args: vec![
-        Expr::Real(re),
-        Expr::FunctionCall {
-          name: "Times".to_string(),
-          args: vec![Expr::Real(0.0), Expr::Identifier("I".to_string())].into(),
-        },
-      ]
-      .into(),
-    }
+  if re.is_finite() && im.is_finite() {
+    machine_complex_expr(re, im)
   } else {
     build_complex_float_expr(re, im)
   }
+}
+
+/// The expression `Complex[re, im]` evaluates to for machine numbers, built
+/// directly rather than through the evaluator: both parts are kept, also
+/// when one is zero (`0. + 1.*I`, `2. + 0.*I`).
+pub fn machine_complex_expr(re: f64, im: f64) -> Expr {
+  // A part that is not finite takes the evaluator's own path.
+  if !(re.is_finite() && im.is_finite()) {
+    return crate::evaluator::evaluate_function_call_ast(
+      "Complex",
+      &[Expr::Real(re), Expr::Real(im)],
+    )
+    .unwrap_or(Expr::Real(f64::NAN));
+  }
+  // A zero imaginary part is written as a plain zero, and so is a zero real
+  // part beside it.
+  let (re, im) = if im == 0.0 {
+    (if re == 0.0 { 0.0 } else { re }, 0.0)
+  } else {
+    (re, im)
+  };
+  let imaginary = crate::helpers::call(
+    "Times",
+    vec![Expr::Real(im), Expr::Identifier("I".to_string())],
+  );
+  crate::helpers::call("Plus", vec![Expr::Real(re), imaginary])
 }
 
 /// Try to extract float complex parts (re, im) from an expression.

@@ -194,20 +194,20 @@ struct Comp {
   /// compiled function by itself.
   self_params: Vec<(String, Ty, usize)>,
   self_body: Expr,
+  /// The global symbols read while translating, with their values then:
+  /// what the program depends on besides the body (see [`cached_program`]).
+  globals: Vec<(String, Option<Expr>)>,
 }
 
 impl Comp {
   /// Whether `name[…]` with `argc` arguments calls the compiled function
   /// being compiled: `name`'s value is a `CompiledFunction` with the same
   /// body and argument signature.
-  fn is_self(&self, name: &str, argc: usize) -> bool {
+  fn is_self(&mut self, name: &str, argc: usize) -> bool {
     if argc != self.self_params.len() || self.lookup(name).is_some() {
       return false;
     }
-    let value = crate::ENV.with(|e| match e.borrow().get(name) {
-      Some(crate::StoredValue::ExprVal(v)) => Some(v.clone()),
-      _ => None,
-    });
+    let value = self.read_global(name);
     let Some(Expr::FunctionCall { name: head, args }) = &value else {
       return false;
     };
@@ -226,6 +226,16 @@ impl Comp {
     };
     crate::evaluator::function_application::compile_vm_params(&specs, &args[1])
       .is_some_and(|p| p == self.self_params)
+  }
+
+  /// The current value of a global symbol, noted as read.
+  fn read_global(&mut self, name: &str) -> Option<Expr> {
+    if let Some((_, value)) = self.globals.iter().find(|(n, _)| n == name) {
+      return value.clone();
+    }
+    let value = global_expr(name);
+    self.globals.push((name.to_string(), value.clone()));
+    value
   }
 
   fn new_slot(&mut self) -> usize {
@@ -489,7 +499,8 @@ impl Comp {
         _ => match self.lookup(n) {
           Some(s) => N::Var(s),
           None => {
-            if let Some(v) = global_value(n) {
+            // A machine number (or a list of them) is read as it is now.
+            if let Some(v) = self.read_global(n).as_ref().and_then(from_expr) {
               N::Const(v)
             } else if crate::evaluator::is_builtin_symbol(n) {
               N::Const(V::Sym(Rc::from(n.as_str())))
@@ -899,14 +910,23 @@ fn trace() -> bool {
   std::env::var_os("WOXI_COMPILE_TRACE").is_some()
 }
 
-/// The current value of a global symbol the body reads, if it is a
-/// machine number (or a list of them).
-fn global_value(name: &str) -> Option<V> {
-  let value = crate::ENV.with(|e| match e.borrow().get(name) {
+/// The expression a global symbol currently has as its own value.
+fn global_expr(name: &str) -> Option<Expr> {
+  crate::ENV.with(|e| match e.borrow().get(name) {
     Some(crate::StoredValue::ExprVal(v)) => Some(v.clone()),
     _ => None,
-  })?;
-  from_expr(&value)
+  })
+}
+
+/// Whether a global symbol still has the value (or lack of one) noted.
+fn global_unchanged(name: &str, noted: Option<&Expr>) -> bool {
+  crate::ENV.with(|e| match (e.borrow().get(name), noted) {
+    (Some(crate::StoredValue::ExprVal(v)), Some(noted)) => {
+      crate::evaluator::core_eval::identical_exprs(v, noted)
+    }
+    (Some(crate::StoredValue::ExprVal(_)), None) => false,
+    (_, noted) => noted.is_none(),
+  })
 }
 
 fn flatten_part(e: &Expr) -> (&Expr, Vec<&Expr>) {
@@ -999,11 +1019,11 @@ pub(crate) fn to_expr(v: &V) -> Expr {
   match v {
     V::I(n) => Expr::Integer(*n as i128),
     V::R(x) => Expr::Real(*x),
-    V::Z(z) => crate::evaluator::evaluate_function_call_ast(
-      "Complex",
-      &[Expr::Real(z.re), Expr::Real(z.im)],
-    )
-    .unwrap_or(Expr::Real(f64::NAN)),
+    // What `Complex[re, im]` evaluates to, built directly: a compiled
+    // transfer matrix makes several per call, in a loop of thousands.
+    V::Z(z) => crate::functions::math_ast::numeric_utils::machine_complex_expr(
+      z.re, z.im,
+    ),
     V::B(b) => Expr::Identifier(if *b { "True" } else { "False" }.to_string()),
     // A tensor holds one kind of number: integers alongside reals are
     // reals, anything alongside a complex is complex.
@@ -1062,6 +1082,8 @@ pub(crate) struct Program {
   node: N,
   nslots: usize,
   args: Vec<(usize, Ty, usize)>,
+  /// The global symbols the translation read, with their values then.
+  globals: Vec<(String, Option<Expr>)>,
 }
 
 impl Program {
@@ -1075,6 +1097,7 @@ impl Program {
       nslots: 0,
       self_params: params.to_vec(),
       self_body: body.clone(),
+      globals: Vec::new(),
     };
     let names: Vec<String> = params.iter().map(|(n, _, _)| n.clone()).collect();
     let slots = comp.push_scope(&names);
@@ -1087,6 +1110,7 @@ impl Program {
         .zip(params)
         .map(|(s, (_, ty, rank))| (s, *ty, *rank))
         .collect(),
+      globals: comp.globals,
     })
   }
 
@@ -1144,6 +1168,68 @@ impl Program {
   }
 }
 
+/// A program kept for the next call of the same compiled function.
+struct CachedProgram {
+  params: Vec<(String, Ty, usize)>,
+  body: Expr,
+  /// The definitions (of functions, attributes, …) it was translated under.
+  epoch: u64,
+  program: Rc<Program>,
+}
+
+/// How many compiled functions keep their program at a time.
+const PROGRAM_CACHE_LEN: usize = 8;
+
+thread_local! {
+  /// The most recently translated programs, oldest first.
+  static PROGRAM_CACHE: std::cell::RefCell<Vec<CachedProgram>> =
+    const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The program of a compiled function's body. A function called in a loop
+/// (the transfer matrix of each layer of a stack) is translated once, and
+/// again only when a definition changed or a global symbol its body reads
+/// got another value.
+fn cached_program(
+  params: &[(String, Ty, usize)],
+  body: &Expr,
+) -> Option<Rc<Program>> {
+  let epoch = crate::epoch::current_protected_epoch();
+  let known = PROGRAM_CACHE.with(|cache| {
+    let mut cache = cache.borrow_mut();
+    cache.retain(|c| c.epoch == epoch);
+    cache
+      .iter()
+      .find(|c| {
+        c.params == params
+          && crate::evaluator::core_eval::identical_exprs(&c.body, body)
+          && c
+            .program
+            .globals
+            .iter()
+            .all(|(name, value)| global_unchanged(name, value.as_ref()))
+      })
+      .map(|c| Rc::clone(&c.program))
+  });
+  if known.is_some() {
+    return known;
+  }
+  let program = Rc::new(Program::compile(params, body)?);
+  PROGRAM_CACHE.with(|cache| {
+    let mut cache = cache.borrow_mut();
+    if cache.len() == PROGRAM_CACHE_LEN {
+      cache.remove(0);
+    }
+    cache.push(CachedProgram {
+      params: params.to_vec(),
+      body: body.clone(),
+      epoch,
+      program: Rc::clone(&program),
+    });
+  });
+  Some(program)
+}
+
 /// Run `body` with the arguments bound per `params` (name, type, rank);
 /// `None` when the body or a value at run time is outside the evaluator.
 pub(crate) fn run(
@@ -1154,7 +1240,7 @@ pub(crate) fn run(
   if params.len() != args.len() {
     return None;
   }
-  let program = Program::compile(params, body)?;
+  let program = cached_program(params, body)?;
   let values: Vec<V> = args
     .iter()
     .zip(params)
@@ -2378,5 +2464,54 @@ fn same_value(a: &V, b: &V) -> bool {
       }
       _ => false,
     },
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// A complex result is built directly rather than by evaluating
+  /// `Complex[re, im]`, and must be the very expression that gives.
+  #[test]
+  fn complex_results_match_evaluated_complex() {
+    let parts = [0.0, -0.0, 1.0, -1.0, 2.5, -2.5, 1e-300, 1e300];
+    for re in parts {
+      for im in parts {
+        let evaluated = crate::evaluator::evaluate_function_call_ast(
+          "Complex",
+          &[Expr::Real(re), Expr::Real(im)],
+        )
+        .unwrap();
+        assert_eq!(
+          format!("{:?}", to_expr(&V::Z(C::new(re, im)))),
+          format!("{evaluated:?}"),
+          "Complex[{re}, {im}]"
+        );
+      }
+    }
+  }
+
+  /// A compiled function called again with nothing it depends on changed
+  /// runs the program it has, also with other symbols assigned in between.
+  #[test]
+  fn repeated_calls_share_one_program() {
+    crate::clear_state();
+    crate::interpret("scale = 2.").unwrap();
+    let held = crate::interpret_to_expr(
+      "Hold[Module[{a, v}, a = x scale; v = Table[a j, {j, 3}]; \
+       v[[2]] + Total[Map[# + 1 &, v]]]]",
+    )
+    .unwrap();
+    let Expr::FunctionCall { args, .. } = &held else {
+      panic!("{held:?}");
+    };
+    let params = [("x".to_string(), Ty::Real, 0)];
+    let program = || cached_program(&params, &args[0]).unwrap();
+    let first = program();
+    crate::interpret("other = 7").unwrap();
+    assert!(Rc::ptr_eq(&first, &program()));
+    crate::interpret("scale = 3.").unwrap();
+    assert!(!Rc::ptr_eq(&first, &program()));
   }
 }

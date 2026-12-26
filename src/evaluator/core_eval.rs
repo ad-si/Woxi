@@ -2288,6 +2288,38 @@ pub(crate) fn identical_exprs(a: &Expr, b: &Expr) -> bool {
         bracketed: k2,
       },
     ) => p1 == p2 && k1 == k2 && identical_exprs(b1, b2),
+    // The held forms of a program's body (as in a compiled function).
+    (Expr::CompoundExpr(x), Expr::CompoundExpr(y)) => {
+      x.len() == y.len()
+        && x.iter().zip(y.iter()).all(|(p, q)| identical_exprs(p, q))
+    }
+    (
+      Expr::Part {
+        expr: e1,
+        index: i1,
+      },
+      Expr::Part {
+        expr: e2,
+        index: i2,
+      },
+    ) => identical_exprs(e1, e2) && identical_exprs(i1, i2),
+    (Expr::Map { func: f1, list: l1 }, Expr::Map { func: f2, list: l2 })
+    | (
+      Expr::Apply { func: f1, list: l1 },
+      Expr::Apply { func: f2, list: l2 },
+    ) => identical_exprs(f1, f2) && identical_exprs(l1, l2),
+    (
+      Expr::Pattern {
+        name: n1,
+        head: h1,
+        blank_type: b1,
+      },
+      Expr::Pattern {
+        name: n2,
+        head: h2,
+        blank_type: b2,
+      },
+    ) => n1 == n2 && h1 == h2 && b1 == b2,
     _ => false,
   }
 }
