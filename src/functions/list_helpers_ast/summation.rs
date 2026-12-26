@@ -2552,6 +2552,123 @@ fn expand_index_dependent_symbols(args: &[Expr]) -> Option<Vec<Expr>> {
 }
 
 pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let depth = SUM_DEPTH.get();
+  if depth == 0 {
+    DIVERGENCE_REPORTED.set(false);
+  }
+  SUM_DEPTH.set(depth + 1);
+  let result = sum_ast_nested(args);
+  SUM_DEPTH.set(depth);
+  result
+}
+
+thread_local! {
+  /// How many `Sum` calls are being worked out inside each other.
+  static SUM_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+  /// Whether the outermost of them has reported that it diverges.
+  static DIVERGENCE_REPORTED: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Says that a sum diverges, once for all the sums it is worked out through.
+fn report_divergent_sum() {
+  if !DIVERGENCE_REPORTED.replace(true) {
+    crate::emit_message("Sum::div: Sum does not converge.");
+  }
+}
+
+/// Whether the terms of an infinite series are seen not to tend to zero:
+/// numeric terms (up to factors and addends free of the index) that are as
+/// large far out as they are early on.
+fn terms_stay_away_from_zero(body: &Expr, var: &str) -> bool {
+  let Ok(term) =
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body))
+  else {
+    return false;
+  };
+  // Symbolic addends cannot make up for a term that does not vanish.
+  let term = match &term {
+    Expr::FunctionCall { name, args } if name == "Plus" => plus(
+      args
+        .iter()
+        .filter(|a| {
+          crate::functions::polynomial_ast::contains_var(a, var)
+            || crate::functions::predicate_ast::is_numeric_q(a)
+        })
+        .cloned()
+        .collect(),
+    ),
+    _ => term,
+  };
+  // Symbolic factors free of the index do not matter.
+  let factors = match &term {
+    Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+    _ => vec![term.clone()],
+  };
+  let (dependent, _): (Vec<Expr>, Vec<Expr>) = factors
+    .into_iter()
+    .partition(|f| crate::functions::polynomial_ast::contains_var(f, var));
+  if dependent.is_empty() {
+    return false;
+  }
+  // (wolframscript has no word on some series that compare to the harmonic
+  // one, nor on those of arc tangents.)
+  let logarithm = dependent
+    .iter()
+    .any(|f| matches!(f, Expr::FunctionCall { name, .. } if name == "Log"));
+  let term = times(dependent);
+  let mentions =
+    |f: &str| crate::functions::dsolve_tools::mentions_head(&term, f);
+  if mentions("ArcTan") || mentions("Boole") {
+    return false;
+  }
+  let compared = !logarithm && !mentions("Sin");
+  // The largest |a(n)|, the smallest and largest n a(n) of some indices.
+  let window = |from: i128| -> Option<(f64, f64, f64)> {
+    let (mut size, mut low, mut high) = (0.0_f64, f64::MAX, f64::MIN);
+    for n in from..from + 12 {
+      let at =
+        crate::syntax::substitute_index_variable(&term, var, &Expr::Integer(n));
+      let value =
+        crate::evaluator::evaluate_function_call_ast("N", &[at]).ok()?;
+      let (re, im) =
+        crate::functions::math_ast::try_extract_complex_f64(&value)?;
+      if re.is_nan() || im.is_nan() {
+        return None;
+      }
+      size = size.max(re.hypot(im));
+      let scaled = if im == 0.0 { re * n as f64 } else { 0.0 };
+      low = low.min(scaled);
+      high = high.max(scaled);
+    }
+    Some((size, low, high))
+  };
+  crate::quietly(|| {
+    let mut before: Option<(f64, f64, f64)> = None;
+    for from in [40, 150, 600] {
+      let Some(now) = window(from) else {
+        return false;
+      };
+      if let Some(before) = before {
+        // Once the terms overflow they have grown.
+        if now.0.is_infinite() {
+          return before.0 >= 1.0;
+        }
+        // Terms of one sign no smaller than some c/n add up to infinity.
+        let like_harmonic = compared
+          && (before.1 > 0.0 && now.1 >= before.1 * (1.0 - 1e-12)
+            || before.2 < 0.0 && now.2 <= before.2 * (1.0 - 1e-12));
+        if now.0 == 0.0 || now.0 < 0.98 * before.0 && !like_harmonic {
+          return false;
+        }
+      }
+      before = Some(now);
+    }
+    true
+  })
+}
+
+fn sum_ast_nested(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = trivial_iteration(args, "Sum")? {
     return Ok(result);
   }
@@ -2931,11 +3048,48 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(result);
       }
 
+      // A sum from -Infinity runs over the negated index from the other end.
+      if items.len() == 3
+        && crate::functions::math_ast::is_neg_infinity(&items[1])
+        && !matches!(&items[2], Expr::Identifier(s) if s == "Infinity")
+      {
+        let negate = |e: Expr| times2(Expr::Integer(-1), e);
+        let reflected = crate::syntax::substitute_index_variable(
+          body,
+          &var_name,
+          &negate(id_expr(&var_name)),
+        );
+        let result = sum_ast(&[
+          reflected,
+          Expr::List(
+            vec![
+              items[0].clone(),
+              crate::evaluator::evaluate_expr_to_expr(&negate(
+                items[2].clone(),
+              ))?,
+              id_expr("Infinity"),
+            ]
+            .into(),
+          ),
+        ])?;
+        return Ok(if has_sum_over(&result, std::slice::from_ref(&var_name)) {
+          unevaluated("Sum", args)
+        } else {
+          result
+        });
+      }
+
       // Check for infinite sum: {i, min, Infinity}
       if items.len() == 3
         && let Expr::Identifier(s) = &items[2]
         && s == "Infinity"
       {
+        // No closed form of a series is its value where the terms do not
+        // vanish (`Sum[I^n, {n, 0, Infinity}]`).
+        if terms_stay_away_from_zero(body, &var_name) {
+          report_divergent_sum();
+          return Ok(unevaluated("Sum", args));
+        }
         // The closed forms below are for an integer lower bound; a symbolic
         // or infinite one (a bilateral sum from -Infinity) is not the sum
         // from 1.
@@ -2970,8 +3124,11 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         // Could not evaluate symbolically. wolframscript proves many of
         // these divergent and says so before leaving the sum unevaluated.
-        if sum_term_provably_divergent(body, &var_name) {
-          crate::emit_message("Sum::div: Sum does not converge.");
+        // (A term that is switched off somewhere may leave a finite sum.)
+        if !crate::functions::dsolve_tools::mentions_head(body, "Boole")
+          && sum_term_provably_divergent(body, &var_name)
+        {
+          report_divergent_sum();
         }
         return Ok(unevaluated("Sum", args));
       }
@@ -4177,7 +4334,15 @@ fn geometric_series(body: &Expr, var_name: &str, min: i128) -> Option<Expr> {
   }
   let (constant, ratio) = constant_and_ratio(&split);
   let numeric = crate::functions::math_ast::try_eval_to_f64(&ratio);
-  if numeric.is_some_and(|r| r.abs() >= 1.0) {
+  if numeric.is_some_and(|r| r.abs() >= 1.0)
+    || crate::evaluator::evaluate_function_call_ast(
+      "N",
+      std::slice::from_ref(&ratio),
+    )
+    .ok()
+    .and_then(|r| crate::functions::math_ast::try_extract_complex_f64(&r))
+    .is_some_and(|(re, im)| re.hypot(im) >= 1.0 - 1e-14)
+  {
     return None;
   }
   let first = match min {
@@ -4549,7 +4714,8 @@ impl SummandFactors {
     let [power] = self.powers.as_slice() else {
       return None;
     };
-    if crate::functions::math_ast::try_eval_to_f64(&power.base).is_some()
+    // (A rational ratio gives a number either way.)
+    if expr_to_rational(&power.base).is_some()
       && crate::functions::math_ast::try_eval_to_f64(&power.slope).is_some()
       || !expr_to_string(&sum_ev(power.slope.clone())).starts_with('-')
     {

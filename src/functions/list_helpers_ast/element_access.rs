@@ -2548,6 +2548,16 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `x^2` are decomposed to their full-form parts (Power[x, 2]) so integer
   // positions address them like Wolfram's FullForm.
   let Some((items_owned, head_owned)) = parts_and_head(&args[0]) else {
+    if matches!(&args[1], Expr::Identifier(_) | Expr::Real(_))
+      || matches!(&args[1], Expr::FunctionCall { name, .. } if name != "Key")
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Delete::pkspec: The expression {} cannot be used as a part \
+         specification. Use Key[{}] instead.",
+        &[&args[1], &args[1]],
+      ));
+      return Ok(unevaluated("Delete", args));
+    }
     // Atomic subject: wolframscript shows the scalar position without
     // braces here (Part 1 of y does not exist.)
     crate::emit_message(&crate::syntax::format_message_pieces(&[
@@ -2587,6 +2597,21 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let is_multiple_positions =
         pos_list.iter().all(|p| matches!(p, Expr::List(_)));
 
+      if is_multiple_positions
+        && let Some(bad) = pos_list.iter().find_map(|p| match p {
+          Expr::List(path) => path
+            .iter()
+            .find(|i| matches!(i, Expr::Identifier(_) | Expr::Real(_))),
+          _ => None,
+        })
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Delete::psl: Position specification {} in {} is not a \
+           machine-sized integer or a list of machine-sized integers.",
+          &[bad, &args[0]],
+        ));
+        return Ok(unevaluated("Delete", args));
+      }
       if is_multiple_positions && !pos_list.is_empty() {
         // Multiple positions: Delete[expr, {{p1}, {p2}, ...}]. Positions
         // refer to the original expression: normalize negatives against

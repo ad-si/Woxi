@@ -16394,3 +16394,27 @@ Found by replacing one part of a test snippet by another value.
   as `InverseJacobiNS[0.5, -1]`, are the conjugate value or a period away.
 - `Variables[x Sin[1] + x Cos[1] + y]` is `{y, x}`: terms with a constant
   function value come after a plain symbol.
+- Convergent geometric sums over square roots are not split:
+  `Sum[2^(-n/2), {n, 0, Infinity}]` is `2 + Sqrt[2]` in WL and
+  `Sum[E^(-n/2), {n, 0, Infinity}]` is `1 + (-1 + Sqrt[E])^(-1)`.
+- `Sum::div` is missing for `Prime[n]`, `Tan[n]`, `1/Prime[n]` and
+  `1/(n Log[n])`; `Sum[Sqrt[n + 1] - Sqrt[n], {n, 1, Infinity}]` is reported
+  as divergent where WL gives -1. Sums to infinity with a factor `Boole[n < 3]`
+  stay unevaluated.
+- `Product[Sin[n], {n, 1, Infinity}]` and that of `Cos[n]` are 0 in WL.
+- `FunctionExpand` of `Sin`, `Cos` and `Tan` of a multiple of `ArcTan[x]`
+  stays unevaluated.
+- `Integrate` of a power of `x` times `Sec`, `Csc`, … of `a x + b` stays
+  unevaluated, and `x^2 Csc[2 x]` keeps a common factor of 2.
+- `PseudoInverse` of a symbolic matrix that is neither a row nor a column
+  stays unevaluated.
+- `Decompose[x^2 + y]` with other symbols in the coefficients stays
+  unevaluated.
+- `D[UnitTriangle[x], x]` stays a `Derivative`.
+- `SetPrecision[1.5, -2]` is a number without precision in WL.
+- `Floor[z, z]` of an inexact complex `z` falls one step short in WL
+  (`4.2 + 1.2 I` for `1.5 + 2.7 I`).
+- A pure function with an invalid parameter (`Function[{x, 7}, x + y][1, 2]`)
+  is still applied.
+- Contradictions between `Element` and an order (`Element[x, Integers] &&
+  1 < x < 2`) are not reported.

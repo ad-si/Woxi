@@ -807,6 +807,9 @@ pub fn factorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Factorial expects exactly 1 argument".into(),
     ));
   }
+  if matches!(&args[0], Expr::Identifier(s) if s == "Infinity") {
+    return Ok(args[0].clone());
+  }
   if let Some(n) = expr_to_i128(&args[0]) {
     if n < 0 {
       // Factorial of negative integers is ComplexInfinity

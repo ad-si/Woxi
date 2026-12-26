@@ -275,59 +275,8 @@ pub fn dispatch_math_functions(
     "Min" => {
       return Some(crate::functions::math_ast::min_ast(args));
     }
-    "RankedMax" if args.len() == 2 => {
-      // Lists rank their elements; associations rank their values.
-      let items: Option<Vec<Expr>> = match &args[0] {
-        Expr::List(items) => Some(items.to_vec()),
-        Expr::Association(pairs) => {
-          Some(pairs.iter().map(|(_, v)| v.clone()).collect())
-        }
-        _ => None,
-      };
-      if let Some(mut sorted) = items {
-        // Ascending sort; positive k picks from the high end, negative k
-        // from the low end. `RankedMax[list, -n]` = n-th smallest.
-        sorted.sort_by(|a, b| {
-          let fa = crate::functions::math_ast::try_eval_to_f64(a);
-          let fb = crate::functions::math_ast::try_eval_to_f64(b);
-          fa.partial_cmp(&fb).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        if let Some(k) = expr_to_i128(&args[1]) {
-          let len = sorted.len() as i128;
-          let idx = if k > 0 { len - k } else { -k - 1 };
-          if (0..len).contains(&idx) {
-            return Some(Ok(sorted[idx as usize].clone()));
-          }
-        }
-      }
-      return Some(Ok(unevaluated("RankedMax", args)));
-    }
-    "RankedMin" if args.len() == 2 => {
-      // Lists rank their elements; associations rank their values.
-      let items: Option<Vec<Expr>> = match &args[0] {
-        Expr::List(items) => Some(items.to_vec()),
-        Expr::Association(pairs) => {
-          Some(pairs.iter().map(|(_, v)| v.clone()).collect())
-        }
-        _ => None,
-      };
-      if let Some(mut sorted) = items {
-        // Ascending sort; positive k picks from the low end, negative k
-        // from the high end. `RankedMin[list, -n]` = n-th largest.
-        sorted.sort_by(|a, b| {
-          let fa = crate::functions::math_ast::try_eval_to_f64(a);
-          let fb = crate::functions::math_ast::try_eval_to_f64(b);
-          fa.partial_cmp(&fb).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        if let Some(k) = expr_to_i128(&args[1]) {
-          let len = sorted.len() as i128;
-          let idx = if k > 0 { k - 1 } else { len + k };
-          if (0..len).contains(&idx) {
-            return Some(Ok(sorted[idx as usize].clone()));
-          }
-        }
-      }
-      return Some(Ok(unevaluated("RankedMin", args)));
+    "RankedMax" | "RankedMin" if args.len() == 2 => {
+      return Some(ranked_element(name, args));
     }
     "Quantile" | "Quartiles" | "InterquartileRange" | "QuartileDeviation"
     | "QuartileSkewness" | "MedianDeviation"
@@ -10169,4 +10118,59 @@ fn apply_sides(f: &Expr, rel: &Expr) -> Option<Expr> {
       })
     }
   }
+}
+
+/// `RankedMax[data, n]` and `RankedMin[data, n]`: the `n`-th largest or
+/// smallest element, counted from the other end for a negative `n`. An
+/// association ranks its values. What is no real number has no place among
+/// the others, except that the extreme ranks are `Max` and `Min`.
+fn ranked_element(name: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let stay = || Ok(unevaluated(name, args));
+  let items: Vec<Expr> = match &args[0] {
+    Expr::List(items) => items.to_vec(),
+    Expr::Association(pairs) => pairs.iter().map(|(_, v)| v.clone()).collect(),
+    _ => return stay(),
+  };
+  let Some(rank) = expr_to_i128(&args[1]) else {
+    return stay();
+  };
+  let count = items.len() as i128;
+  if rank == 0 {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{name}::intnz: Nonzero integer expected at position {{}} in 2."
+      ),
+      &[&unevaluated(name, args)],
+    ));
+    return stay();
+  }
+  if rank.abs() > count {
+    crate::emit_message(&format!(
+      "{name}::rank: The rank {rank} is not an integer between 1 and {count}."
+    ));
+    return stay();
+  }
+  // The position in ascending order.
+  let from_low = (name == "RankedMin") == (rank > 0);
+  let position = if from_low {
+    rank.abs() - 1
+  } else {
+    count - rank.abs()
+  };
+  let mut values = Vec::with_capacity(items.len());
+  for item in &items {
+    match crate::functions::math_ast::try_eval_to_f64(item) {
+      Some(v) => values.push((v, item)),
+      None if position == 0 || position == count - 1 => {
+        let head = if position == 0 { "Min" } else { "Max" };
+        return crate::evaluator::evaluate_function_call_ast(
+          head,
+          &[Expr::List(items.clone().into())],
+        );
+      }
+      None => return stay(),
+    }
+  }
+  values.sort_by(|a, b| a.0.total_cmp(&b.0));
+  Ok(values[position as usize].1.clone())
 }

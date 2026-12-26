@@ -4824,7 +4824,7 @@ pub fn quantile_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let q_invalid = |e: &Expr, data_is_list: bool| -> bool {
     match try_eval_to_f64(e) {
       Some(v) => !(0.0..=1.0).contains(&v),
-      None => data_is_list,
+      None => data_is_list || crate::functions::predicate_ast::is_numeric_q(e),
     }
   };
   let data_is_list = matches!(&args[0], Expr::List(_));
@@ -4832,6 +4832,21 @@ pub fn quantile_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(ps) => ps.iter().any(|p| q_invalid(p, data_is_list)),
     other => q_invalid(other, data_is_list),
   };
+  if invalid && !data_is_list {
+    // A distribution has no quantile there; the others of a list do.
+    return match &args[1] {
+      Expr::List(ps) => Ok(Expr::List(
+        ps.iter()
+          .map(|p| {
+            let mut one = args.to_vec();
+            one[1] = p.clone();
+            quantile_ast(&one)
+          })
+          .collect::<Result<_, _>>()?,
+      )),
+      _ => Ok(unevaluated("Quantile", args)),
+    };
+  }
   if invalid {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "Quantile::nquan: The Quantile specification ",

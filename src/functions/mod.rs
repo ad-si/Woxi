@@ -15,6 +15,7 @@ pub mod assessment_ast;
 pub mod assessment_render;
 pub mod association_ast;
 pub mod assumed_sign;
+pub mod assumption_conflicts;
 pub mod astronomy_ast;
 pub mod asymptotic_integrate;
 pub mod asymptotic_solve;

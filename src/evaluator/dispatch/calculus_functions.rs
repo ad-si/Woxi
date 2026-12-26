@@ -655,6 +655,19 @@ pub fn dispatch_calculus_functions(
     "Wronskian" if args.len() == 2 => {
       return Some(crate::functions::calculus_ast::wronskian_ast(args));
     }
+    // Nothing is integrated or taken to a limit under assumptions that
+    // cannot hold.
+    "Integrate" | "Limit"
+      if args.len() >= 3
+        && args[2..].iter().any(|a| {
+          matches!(a, Expr::Rule { pattern, .. }
+            if matches!(pattern.as_ref(), Expr::Identifier(o)
+              if o == "Assumptions"))
+        })
+        && crate::functions::assumption_conflicts::report_conflicting_assumptions(name, args) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
+    }
     "Integrate" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::integrate_ast(args));
     }

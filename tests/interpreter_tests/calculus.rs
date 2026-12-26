@@ -24190,6 +24190,8 @@ mod infinite_log_series {
       "Sum[n^(3/2), {n, 1, Infinity}]",
       "Sum[1/n, {n, 5, Infinity}]",
       "Sum[1/n + 1/(n + 1), {n, 1, Infinity}]",
+      "Sum[2^n, {n, 1, Infinity}]",
+      "Sum[(-1)^n, {n, 1, Infinity}]",
     ] {
       clear_state();
       interpret(call).unwrap();
@@ -24201,11 +24203,9 @@ mod infinite_log_series {
         "expected Sum::div for {call}, got {msgs:?}"
       );
     }
-    // Silent classes: exponential/oscillating/Log-mixed terms, plus the
-    // telescoping sum whose combined form is convergent
+    // Silent: a logarithm over the index, and the telescoping sum whose
+    // combined form is convergent
     for call in [
-      "Sum[2^n, {n, 1, Infinity}]",
-      "Sum[(-1)^n, {n, 1, Infinity}]",
       "Sum[Log[n]/n, {n, 1, Infinity}]",
       "Sum[1/n - 1/(n + 1), {n, 1, Infinity}]",
     ] {

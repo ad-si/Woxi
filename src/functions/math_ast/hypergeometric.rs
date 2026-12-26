@@ -105,19 +105,38 @@ pub fn hypergeometric_0f1_regularized_ast(
   let a_expr = &args[0];
   let z_expr = &args[1];
 
-  // Hypergeometric0F1Regularized[a, 0] = 1/Gamma(a)
-  // For non-negative integer a=0: 1/Gamma(0) = 0
-  // For positive integer a: 1/Gamma(a) is well-defined
-  if is_expr_zero(z_expr)
-    && let Some(a_val) = try_eval_to_f64(a_expr)
-  {
-    let ga = gamma_fn(a_val);
-    if ga.is_infinite() || ga == 0.0 {
+  // The first term alone is left at 0: 1/Gamma[a].
+  if is_expr_zero(z_expr) {
+    if matches!(a_expr, Expr::Integer(n) if *n <= 0) {
       return Ok(Expr::Integer(0));
     }
-    if a_val == a_val.floor() && a_val > 0.0 {
-      // 1/Gamma(a) for positive integer a — return exact integer if possible
-      return Ok(Expr::Integer(1));
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      Expr::Integer(1),
+      call1("Gamma", a_expr.clone()),
+    ));
+  }
+  if !matches!(z_expr, Expr::Real(_)) {
+    // The first terms vanish at a non-positive integer a = 1 - m, leaving
+    // z^m times the function of 1 + m.
+    if let Expr::Integer(a) = a_expr
+      && *a <= 0
+    {
+      let m = 1 - a;
+      return crate::evaluator::evaluate_expr_to_expr(&times2(
+        pow2(z_expr.clone(), Expr::Integer(m)),
+        call(
+          "Hypergeometric0F1Regularized",
+          vec![Expr::Integer(m + 1), z_expr.clone()],
+        ),
+      ));
+    }
+    if try_eval_to_f64(z_expr).is_none()
+      && matches!(expr_to_rational(a_expr), Some((1 | 3, 2)))
+    {
+      return crate::evaluator::evaluate_expr_to_expr(&div2(
+        call("Hypergeometric0F1", args.to_vec()),
+        call1("Gamma", a_expr.clone()),
+      ));
     }
   }
 

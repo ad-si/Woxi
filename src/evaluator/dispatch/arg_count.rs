@@ -2718,6 +2718,17 @@ pub fn is_option_arg(e: &Expr) -> bool {
 
 /// Functions whose valid argument counts are not one range: a region's
 /// measure takes the region alone, or a parametrization and its iterators.
+pub fn takes_arg_count(name: &str, count: usize) -> bool {
+  if let Some(counts) = discrete_arg_counts(name) {
+    return counts.contains(&count);
+  }
+  if ZERO_OR_TWO_PARAMETERS.contains(&name) {
+    return matches!(count, 0 | 2);
+  }
+  get_arg_count_range(name)
+    .is_none_or(|(min, max)| (min..=max).contains(&count))
+}
+
 fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
   match name {
     "Area" => Some(&[1, 3, 4]),

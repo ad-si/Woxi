@@ -4620,7 +4620,7 @@ fn differentiate_piecewise_on_intervals(
     };
     let value = derivative_of(*piece)?;
     values.push(value.clone());
-    out.push(Expr::List(vec![value, cond].into()));
+    out.push(cond);
   }
   // The same derivative everywhere is just that derivative.
   if values
@@ -4629,10 +4629,131 @@ fn differentiate_piecewise_on_intervals(
   {
     return Ok(Some(values.swap_remove(0)));
   }
+  // Where the function is smooth across a boundary the derivative exists
+  // there too. A constant piece with that value takes the point in;
+  // otherwise the point is a piece of its own.
+  let mut points: Vec<Option<(Expr, Expr)>> = Vec::new();
+  for k in 0..spans.len() - 1 {
+    let boundary = &roots[spans[k].2.unwrap_or(0)].1;
+    points.push(
+      derivative_at_boundary(
+        pairs,
+        default,
+        var,
+        boundary,
+        &spans[k].0,
+        &spans[k + 1].0,
+        &values[k],
+        &values[k + 1],
+      )?
+      .map(|v| {
+        (
+          v,
+          Expr::Comparison {
+            operands: vec![x.clone(), boundary.clone()],
+            operators: vec![ComparisonOp::Equal],
+          },
+        )
+      }),
+    );
+  }
+  let everywhere = points.iter().all(Option::is_some);
+  let mut pieces: Vec<(Expr, Vec<Expr>)> = Vec::new();
+  for (k, (value, cond)) in values.into_iter().zip(out).enumerate() {
+    let mut conditions = Vec::new();
+    if k > 0
+      && let Some((v, _)) = &points[k - 1]
+      && expr_str_eq(v, &value)
+      && let Some((_, at)) = points[k - 1].take()
+    {
+      conditions.push(at);
+    } else if k > 0
+      && let Some((v, at)) = points[k - 1].take()
+    {
+      match pieces.last_mut() {
+        Some((left, conditions)) if expr_str_eq(left, &v) => {
+          conditions.push(at);
+        }
+        _ => pieces.push((v, vec![at])),
+      }
+    }
+    conditions.push(cond);
+    pieces.push((value, conditions));
+  }
+  // With every boundary covered the last piece is what is left.
+  let otherwise = if everywhere {
+    pieces.pop().map(|(value, _)| value)
+  } else {
+    None
+  };
+  let listed: Vec<Expr> = pieces
+    .into_iter()
+    .map(|(value, mut conditions)| {
+      let condition = if conditions.len() == 1 {
+        conditions.swap_remove(0)
+      } else {
+        call("Or", conditions)
+      };
+      Expr::List(vec![value, condition].into())
+    })
+    .collect();
   Ok(Some(eval(call(
     "Piecewise",
-    vec![Expr::List(out.into()), id_expr("Indeterminate")],
+    vec![
+      Expr::List(listed.into()),
+      otherwise.unwrap_or_else(|| id_expr("Indeterminate")),
+    ],
   ))?))
+}
+
+/// The derivative of a `Piecewise` at the boundary between two of its
+/// pieces, given with their derivatives; `None` where the function is not
+/// continuous or has a corner.
+#[allow(clippy::too_many_arguments)]
+fn derivative_at_boundary(
+  pairs: &[(Expr, Expr)],
+  default: &Expr,
+  var: &str,
+  boundary: &Expr,
+  left: &Option<usize>,
+  right: &Option<usize>,
+  left_derivative: &Expr,
+  right_derivative: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let at = |e: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(e, var, boundary),
+    )
+  };
+  let mut here = None;
+  for (i, (_, cond)) in pairs.iter().enumerate() {
+    match at(cond)? {
+      Expr::Identifier(ref t) if t == "True" => {
+        here = Some(i);
+        break;
+      }
+      Expr::Identifier(ref t) if t == "False" => {}
+      _ => return Ok(None),
+    }
+  }
+  let value_of =
+    |piece: &Option<usize>| at(piece.map_or(default, |i| &pairs[i].0));
+  let same = |a: &Expr, b: &Expr| {
+    expr_str_eq(a, b)
+      || matches!(
+        crate::evaluator::evaluate_function_call_ast(
+          "Simplify",
+          &[minus2(a.clone(), b.clone())],
+        ),
+        Ok(Expr::Integer(0))
+      )
+  };
+  let value = value_of(&here)?;
+  let slope = at(right_derivative)?;
+  let smooth = same(&value, &value_of(left)?)
+    && same(&value, &value_of(right)?)
+    && same(&at(left_derivative)?, &slope);
+  Ok(smooth.then_some(slope))
 }
 
 /// A kept `Piecewise` condition in the form wolframscript gives it after
@@ -5124,8 +5245,8 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
         // `Max`/`Min` of real arguments: the derivative of their piecewise
         // form, as wolframscript gives it (`D[Max[x, 1 - x], x]` is
         // `Piecewise[{{-1, x < 1/2}, {1, x > 1/2}}, Indeterminate]`).
-        "Max" | "Min"
-          if args.len() >= 2
+        "Max" | "Min" | "Clip"
+          if (args.len() >= 2 || name == "Clip")
             && args.iter().any(|a| !is_constant_wrt(a, var))
             && let Ok(expanded @ Expr::FunctionCall { .. }) =
               crate::evaluator::evaluate_function_call_ast(
@@ -6626,6 +6747,33 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
             .unwrap_or(raw_dirac);
           Ok(simplify(times2(dz, dirac)))
         }
+        "UnitBox" if args.len() == 1 && !is_constant_wrt(&args[0], var) => {
+          let slope = differentiate(&args[0], var)?;
+          let edge = |sign: i128| Expr::Comparison {
+            operands: vec![
+              args[0].clone(),
+              crate::functions::math_ast::make_rational(sign, 2),
+            ],
+            operators: vec![ComparisonOp::Equal],
+          };
+          let flat = call(
+            "Piecewise",
+            vec![
+              Expr::List(
+                vec![Expr::List(
+                  vec![
+                    id_expr("Indeterminate"),
+                    call("Or", vec![edge(1), edge(-1)]),
+                  ]
+                  .into(),
+                )]
+                .into(),
+              ),
+              Expr::Integer(0),
+            ],
+          );
+          crate::evaluator::evaluate_expr_to_expr(&times2(slope, flat))
+        }
         "UnitStep" if args.len() == 1 => {
           let dz = differentiate(&args[0], var)?;
           if matches!(dz, Expr::Integer(0)) {
@@ -7292,16 +7440,42 @@ fn try_integrate_exp_trig_product(
     let times = |x: Expr, y: Expr| times(vec![x, y]);
     let cos = call1("Cos", arg.clone());
     let sin = call1("Sin", arg.clone());
+    let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
     // Numerator combination (Cos term first, matching wolframscript):
     //   Sin → -b Cos + a Sin ; Cos → a Cos + b Sin
-    let combo = if trig == "Sin" {
-      plus(vec![
-        times(times(Expr::Integer(-1), b.clone()), cos),
-        times(a.clone(), sin),
-      ])
+    // with a sign before it when it would lead with a negative number.
+    let (of_cos, of_sin) = if trig == "Sin" {
+      (times(Expr::Integer(-1), b.clone()), a.clone())
     } else {
-      plus(vec![times(a.clone(), cos), times(b.clone(), sin)])
+      (a.clone(), b.clone())
     };
+    // Rational coefficients are written as integers.
+    let scale = match (
+      expr_to_rational(&eval(of_cos.clone())?),
+      expr_to_rational(&eval(of_sin.clone())?),
+    ) {
+      (Some((_, p)), Some((_, q))) => {
+        p / crate::functions::math_ast::gcd_i128(p, q) * q
+      }
+      _ => 1,
+    };
+    let of_cos = eval(times(Expr::Integer(scale), of_cos))?;
+    let of_sin = eval(times(Expr::Integer(scale), of_sin))?;
+    let value = |e: &Expr| {
+      crate::functions::math_ast::try_eval_to_f64(e).map(|v| v / scale as f64)
+    };
+    let negative = match (value(&of_cos), value(&of_sin)) {
+      (Some(c), Some(s)) => c < 0.0 && (s < 0.0 || c == -1.0 && s != 1.0),
+      _ => false,
+    };
+    let sign = |c: Expr| {
+      if negative {
+        times(Expr::Integer(-1), c)
+      } else {
+        c
+      }
+    };
+    let combo = plus(vec![times(sign(of_cos), cos), times(sign(of_sin), sin)]);
     // Denominator a^2 + b^2.
     let denom = plus(vec![
       pow2(a.clone(), Expr::Integer(2)),
@@ -7314,7 +7488,11 @@ fn try_integrate_exp_trig_product(
     ) {
       return None;
     }
-    let result = div2(times(ef.clone(), combo), denom);
+    let combo = crate::evaluator::evaluate_expr_to_expr(&combo).ok()?;
+    let result = sign(div2(
+      times(ef.clone(), combo),
+      times(Expr::Integer(scale), denom),
+    ));
     return crate::evaluator::evaluate_expr_to_expr(&result).ok();
   }
   None
@@ -20684,6 +20862,81 @@ thread_local! {
 
 /// The `Limit` of a user expression: `limit_ast` under its options, with
 /// conditions on the parameters where the limit depends on them.
+/// The limit of a condition in one variable: the truth value it keeps on
+/// the way to the point, `Indeterminate` when it differs between the sides.
+/// `None` when neither is seen, or for anything but a condition.
+fn limit_of_condition(args: &[Expr]) -> Option<Expr> {
+  let [
+    condition,
+    Expr::Rule {
+      pattern,
+      replacement,
+    },
+  ] = args
+  else {
+    return None;
+  };
+  let relation = |e: &Expr| {
+    matches!(e, Expr::Comparison { .. })
+      || matches!(e, Expr::FunctionCall { name, .. } if matches!(
+        name.as_str(),
+        "And" | "Or" | "Not" | "Inequality" | "Less" | "LessEqual"
+          | "Greater" | "GreaterEqual" | "Equal" | "Unequal"
+      ))
+  };
+  let Expr::Identifier(var) = pattern.as_ref() else {
+    return None;
+  };
+  if !relation(condition)
+    || !crate::functions::polynomial_ast::contains_var(condition, var)
+  {
+    return None;
+  }
+  // The one value on a side, sampled ever closer to the point.
+  let settled = |points: &[f64]| -> Option<bool> {
+    let mut seen = None;
+    for x in points {
+      let at =
+        crate::syntax::substitute_variable(condition, var, &Expr::Real(*x));
+      let value =
+        match crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&at)) {
+          Ok(Expr::Identifier(ref t)) if t == "True" => true,
+          Ok(Expr::Identifier(ref t)) if t == "False" => false,
+          _ => return None,
+        };
+      if seen.is_some_and(|s| s != value) {
+        return None;
+      }
+      seen = Some(value);
+    }
+    seen
+  };
+  let far = |sign: f64| -> Vec<f64> {
+    (0..24)
+      .map(|k| sign * 1.0e6 * (1.0 + f64::from(k) * 1.618_033_988_7))
+      .collect()
+  };
+  let truth = |b: bool| crate::helpers::bool_expr(b);
+  if matches!(replacement.as_ref(), Expr::Identifier(s) if s == "Infinity") {
+    return settled(&far(1.0)).map(truth);
+  }
+  if is_negative_infinity(replacement) {
+    return settled(&far(-1.0)).map(truth);
+  }
+  let point = crate::functions::math_ast::try_eval_to_f64(replacement)?;
+  let near = |sign: f64| -> Vec<f64> {
+    (0..24)
+      .map(|k| point + sign * 1.0e-6 / (1.0 + f64::from(k) * 1.618_033_988_7))
+      .collect()
+  };
+  let (below, above) = (settled(&near(-1.0))?, settled(&near(1.0))?);
+  Some(if below == above {
+    truth(below)
+  } else {
+    id_expr("Indeterminate")
+  })
+}
+
 pub fn limit_call_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !valid_limit_specification("Limit", &args[1])
     || !args[2..].iter().all(|a| {
@@ -20694,6 +20947,9 @@ pub fn limit_call_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     })
   {
     return Ok(unevaluated("Limit", args));
+  }
+  if let Some(settled) = limit_of_condition(args) {
+    return Ok(settled);
   }
   let limit = limit_under_options("Limit", args, |effective, _| {
     conditional_limit_ast(effective)
@@ -24324,7 +24580,9 @@ pub fn normalize_series_data(args: &[Expr]) -> Option<Expr> {
     Expr::Integer(n) => *n,
     _ => return None,
   };
-  let mut coeffs: Vec<Expr> = items.to_vec();
+  // No coefficient reaches beyond the order of the remainder.
+  let kept = usize::try_from(nmax.saturating_sub(nmin)).unwrap_or(0);
+  let mut coeffs: Vec<Expr> = items.iter().take(kept).cloned().collect();
   let mut new_nmin = nmin;
   while !coeffs.is_empty() && matches!(&coeffs[0], Expr::Integer(0)) {
     coeffs.remove(0);

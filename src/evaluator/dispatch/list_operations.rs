@@ -4360,7 +4360,7 @@ pub fn dispatch_list_operations(
              of an element in an array with dimensions "
               .into(),
           ),
-          MessagePiece::Expr(&sparse_array_message_dims(bad, &args[1])),
+          MessagePiece::Expr(&sparse_array_message_dims(&args[0], &args[1])),
           MessagePiece::Text(".".into()),
         ]));
         return Some(Ok(Expr::FunctionCall {
@@ -5468,24 +5468,31 @@ pub fn dispatch_list_operations(
     }
     "Diagonal" if args.len() == 1 || args.len() == 2 => {
       let offset = if args.len() == 2 {
-        match &args[1] {
-          Expr::Integer(n) => *n as i64,
-          _ => {
-            return Some(Ok(unevaluated("Diagonal", args)));
-          }
+        if let Expr::Integer(n) = &args[1] {
+          *n as i64
+        } else {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "Diagonal::intm: Machine-sized integer expected at position 2 \
+             in {}.",
+            &[&unevaluated("Diagonal", args)],
+          ));
+          return Some(Ok(unevaluated("Diagonal", args)));
         }
       } else {
         0
       };
       if let Expr::List(rows) = &args[0] {
         let mut result = Vec::new();
-        let nrows = rows.len() as i64;
+        // It ends at the first row that does not reach it.
         for (i, row) in rows.iter().enumerate() {
-          if let Expr::List(cols) = row {
-            let j = i as i64 + offset;
-            if j >= 0 && (j as usize) < cols.len() && (i as i64) < nrows {
-              result.push(cols[j as usize].clone());
+          let Ok(j) = usize::try_from(i as i64 + offset) else {
+            continue;
+          };
+          match row {
+            Expr::List(cols) if j < cols.len() => {
+              result.push(cols[j].clone());
             }
+            _ => break,
           }
         }
         return Some(Ok(Expr::List(result.into())));
@@ -12703,8 +12710,11 @@ fn sparse_array_misplaced_rule<'a>(
   };
   let index_ok =
     |i: i128, d: i128| (1..=d).contains(&i) || (-d..=-1).contains(&i);
+  let rank = sparse_rules_rank(&rules);
   let position_bad = |position: &Expr| match position {
-    Expr::Integer(i) => dims.len() != 1 || !index_ok(*i, dims[0]),
+    Expr::Integer(i) => dims.len() != 1 || !index_ok(*i, dims[0]) || rank > 1,
+    // No other number is a position.
+    e if crate::functions::predicate_ast::is_numeric_q(e) => true,
     Expr::List(position) if let Some(d) = scalar_dim => position
       .iter()
       .any(|p| matches!(p, Expr::Integer(i) if !index_ok(*i, d))),
@@ -12736,21 +12746,36 @@ fn sparse_array_misplaced_rule<'a>(
   })
 }
 
-/// The dimensions `SparseArray::posd` reports for `rule`: a scalar
-/// dimension is spelled out to the rank of the rule's position (`{4, 4}`
+/// The number of indices in the first explicit position of the rules of a
+/// sparse array, which sets the rank when its dimension is a single number.
+fn sparse_rules_rank(rules: &[&Expr]) -> usize {
+  rules
+    .iter()
+    .find_map(|rule| match rule {
+      Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+        match pattern.as_ref() {
+          Expr::List(p) if !matches!(p.first(), Some(Expr::List(_))) => {
+            Some(p.len())
+          }
+          Expr::Integer(_) => Some(1),
+          _ => None,
+        }
+      }
+      _ => None,
+    })
+    .unwrap_or(1)
+}
+
+/// The dimensions `SparseArray::posd` reports: a scalar dimension is
+/// spelled out to the rank of the rules' positions (`{4, 4}`
 /// for `{5, 1} -> 1` with dimension 4).
-fn sparse_array_message_dims(rule: &Expr, dims: &Expr) -> Expr {
+fn sparse_array_message_dims(rules: &Expr, dims: &Expr) -> Expr {
   let Expr::Integer(_) = dims else {
     return dims.clone();
   };
-  let rank = match rule {
-    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
-      match pattern.as_ref() {
-        Expr::List(position) => position.len(),
-        _ => 1,
-      }
-    }
-    _ => 1,
+  let rank = match rules {
+    Expr::List(rules) => sparse_rules_rank(&rules.iter().collect::<Vec<_>>()),
+    rule => sparse_rules_rank(&[rule]),
   };
   Expr::List(vec![dims.clone(); rank].into())
 }

@@ -441,7 +441,10 @@ pub(crate) fn reliability_distribution_mean_exponential(
 /// where it is `0` anyway are dropped — `Piecewise[{{0, t < 0}, {-3/E^(3
 /// t), t > 0}}, Indeterminate]` gives `Piecewise[{{3/E^(3 t), t > 0}}, 0]`,
 /// as wolframscript gives the PDF of a `ReliabilityDistribution`.
-fn density_from_derivative(deriv: Expr) -> Result<Expr, InterpreterError> {
+fn density_from_derivative(
+  deriv: Expr,
+  time: &Expr,
+) -> Result<Expr, InterpreterError> {
   if let Expr::FunctionCall { name, args } = &deriv
     && name == "Piecewise"
     && args.len() == 2
@@ -467,6 +470,19 @@ fn density_from_derivative(deriv: Expr) -> Result<Expr, InterpreterError> {
       Expr::Identifier(s) if s == "Indeterminate" => int(0),
       other => eval(&neg1(other.clone()))?,
     };
+    // Where `S` is smooth at the origin its derivative vanishes up to there
+    // and is the default beyond.
+    if kept.is_empty() && !matches!(default, Expr::Integer(0)) {
+      let after = Expr::Comparison {
+        operands: vec![time.clone(), int(0)],
+        operators: vec![ComparisonOp::Greater],
+      };
+      let piece = Expr::List(vec![default, after].into());
+      return eval(&call(
+        "Piecewise",
+        vec![Expr::List(vec![piece].into()), int(0)],
+      ));
+    }
     return eval(&call("Piecewise", vec![Expr::List(kept.into()), default]));
   }
   eval(&neg1(deriv))
@@ -547,7 +563,7 @@ fn reliability_distribution_pdf(
   // One piecewise function rather than a combination of the components'.
   let s = eval(&call1("PiecewiseExpand", s))?;
   let deriv = crate::functions::calculus_ast::d_ast(&[s, dummy.clone()])?;
-  let pdf = density_from_derivative(deriv)?;
+  let pdf = density_from_derivative(deriv, &dummy)?;
   if is_var {
     Ok(Some(pdf))
   } else {

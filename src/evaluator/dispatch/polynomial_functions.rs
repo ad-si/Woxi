@@ -1262,6 +1262,26 @@ pub fn dispatch_polynomial_functions(
         &args[0], &args[1], p,
       ));
     }
+    // Without a variable, in the first of the polynomial.
+    "Decompose" if args.len() == 1 => {
+      let variables =
+        crate::evaluator::evaluate_function_call_ast("Variables", args);
+      return Some(match variables {
+        Ok(Expr::List(ref vars)) => match vars.first() {
+          Some(var) => crate::evaluator::evaluate_function_call_ast(
+            name,
+            &[args[0].clone(), var.clone()],
+          )
+          .map(|parts| match parts {
+            Expr::List(_) => parts,
+            _ => unevaluated(name, args),
+          }),
+          None => Ok(Expr::List(args.to_vec().into())),
+        },
+        Ok(_) => Ok(unevaluated(name, args)),
+        Err(e) => Err(e),
+      });
+    }
     "Decompose" if args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::decompose_ast(args));
     }
@@ -1411,6 +1431,14 @@ pub fn dispatch_polynomial_functions(
       let mut kept = args.to_vec();
       kept[0] = replaced;
       return Some(crate::evaluator::evaluate_function_call_ast(name, &kept));
+    }
+    // Contradictory assumptions are reported; Refine does nothing then.
+    "Simplify" | "FullSimplify" | "Refine"
+      if !args.is_empty()
+        && crate::functions::assumption_conflicts::report_conflicting_assumptions(name, args)
+        && name == "Refine" =>
+    {
+      return Some(Ok(args[0].clone()));
     }
     // The complexity Simplify and FullSimplify minimize.
     "Simplify`SimplifyCount" if args.len() == 1 => {
@@ -1811,6 +1839,12 @@ pub fn dispatch_polynomial_functions(
     }
     "RootSum" if args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::root_sum_ast(args));
+    }
+    "FunctionExpand"
+      if args.len() == 2
+        && crate::functions::assumption_conflicts::report_conflicting_assumptions(name, args) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(name, &args[..1]));
     }
     "FunctionExpand" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::function_expand_ast(args));

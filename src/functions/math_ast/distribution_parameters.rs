@@ -854,6 +854,12 @@ pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
   let Expr::FunctionCall { name, args } = dist else {
     return false;
   };
+  // (The distribution itself has reported a wrong number of parameters.)
+  if name.ends_with("Distribution")
+    && !crate::evaluator::dispatch::arg_count::takes_arg_count(name, args.len())
+  {
+    return true;
+  }
   if name == "TruncatedDistribution"
     && let [_, inner] = args.as_slice()
     && has_bad_parameters(inner)

@@ -2993,7 +2993,9 @@ fn evaluate_function_call_ast_inner(
       return Ok(unevaluated(name, args));
     }
   }
-  if let Some(message) = argument_shape_message(name, args) {
+  if let Some(message) = argument_shape_message(name, args)
+    .or_else(|| argument_messages::argument_message(name, args))
+  {
     crate::emit_message(&message);
     return Ok(unevaluated(name, args));
   }
@@ -8546,6 +8548,19 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       && let Some(result) = crate::functions::graph::graph_reciprocity(edges)
     {
       return Ok(result);
+    }
+    if let Expr::FunctionCall {
+      name: gname,
+      args: gargs,
+    } = &args[0]
+      && gname == "Graph"
+      && let Some(Expr::List(edges)) = gargs.get(1)
+      && !edges.is_empty()
+    {
+      crate::emit_message(
+        "GraphReciprocity::supp: Mixed graphs and multigraphs are not \
+         supported.",
+      );
     }
     return Ok(unevaluated(name, args));
   }

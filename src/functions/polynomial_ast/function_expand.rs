@@ -638,9 +638,18 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
   {
     let trig = call1("TrigExpand", call1(name, args[0].clone()));
     let expanded = call1("Expand", trig);
-    if let Ok(result) = crate::evaluator::evaluate_expr_to_expr(&expanded) {
+    if let Ok(mut result) = crate::evaluator::evaluate_expr_to_expr(&expanded) {
       if is_clean_polynomial(&result) {
         return Some(result);
+      }
+      // Higher powers of the radical are a polynomial times the radical,
+      // and the numeric content comes to the front.
+      if matches!(name, "Sin" | "Cos") {
+        result = crate::functions::primitive_rules::form(
+          "FactorTerms[Expand[e$ /. Power[b_, r_Rational] :>
+            root$[b] Expand[b^(r - 1/2)]]] /. root$ -> Sqrt",
+          &[("e$", &result)],
+        );
       }
       if let Ok(split) = function_expand_inner(&result)
         && expr_to_string(&split) != expr_to_string(&result)

@@ -173,6 +173,37 @@ pub fn pseudo_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(matrix_to_expr(inv));
   }
 
+  // A symbolic row or column v: its conjugate over |v|^2.
+  if nrows == 1 || ncols == 1 {
+    let entries: Vec<Expr> = matrix.iter().flatten().cloned().collect();
+    let symbolic = !entries
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q);
+    if symbolic {
+      let eval = crate::evaluator::evaluate_expr_to_expr;
+      let conjugates = entries
+        .iter()
+        .map(|e| eval(&call1("Conjugate", e.clone())))
+        .collect::<Result<Vec<_>, _>>()?;
+      let square = eval(&plus(
+        entries
+          .iter()
+          .zip(&conjugates)
+          .map(|(e, c)| times2(e.clone(), c.clone()))
+          .collect(),
+      ))?;
+      let quotients = conjugates
+        .into_iter()
+        .map(|c| eval(&call1("Together", div2(c, square.clone()))))
+        .collect::<Result<Vec<_>, _>>()?;
+      return Ok(matrix_to_expr(if nrows == 1 {
+        quotients.into_iter().map(|q| vec![q]).collect()
+      } else {
+        vec![quotients]
+      }));
+    }
+  }
+
   // Complex matrices need the conjugate transpose throughout — with the
   // plain transpose the Gram products degenerate (C.Transpose[C] of the
   // row (1, I) is 1 + I² = 0) and rank-deficient complex matrices stayed
@@ -200,14 +231,15 @@ pub fn pseudo_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       (&right, &left)
     };
-  if let Some(result) = first().or_else(second) {
+  // (A singular product of symbolic rows is no news to the caller.)
+  if let Some(result) = crate::quietly(|| first().or_else(second)) {
     return Ok(result);
   }
 
   // Rank-deficient matrices: compute the Moore-Penrose pseudoinverse exactly
   // via a rank factorization A = B·C (B = pivot columns of A, C = the non-zero
   // RREF rows), giving A+ = Cᵀ (C Cᵀ)⁻¹ (Bᵀ B)⁻¹ Bᵀ.
-  if let Some(result) = rank_factor_pseudoinverse(&matrix) {
+  if let Some(result) = crate::quietly(|| rank_factor_pseudoinverse(&matrix)) {
     return Ok(result);
   }
 

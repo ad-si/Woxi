@@ -2461,7 +2461,10 @@ fn floor_ceil_two_arg(
 ) -> Result<Expr, InterpreterError> {
   // A complex step and a numeric x: a Floor[x/a], rounding the Gaussian
   // quotient.
-  if is_complex_number(a)
+  let complex_step = is_complex_number(a)
+    || crate::functions::predicate_ast::is_numeric_q(a)
+      && complex_parts_for_rounding(a).is_some();
+  if complex_step
     && matches!(
       crate::evaluator::evaluate_function_call_ast("NumericQ", std::slice::from_ref(x)),
       Ok(Expr::Identifier(ref t)) if t == "True"
@@ -3278,6 +3281,13 @@ pub fn quotient_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   //   Quotient[n, 0]    -> ComplexInfinity   (Quotient[0, 0] -> Indeterminate)
   //   Quotient[n, 0, d] -> ComplexInfinity   ((n - d) == 0 -> Indeterminate)
   // A symbolic numerator is treated as non-zero, hence ComplexInfinity.
+  if args.len() == 3
+    && is_literal_zero(&args[1])
+    && !crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && crate::functions::predicate_ast::is_numeric_q(&args[2])
+  {
+    return Ok(unevaluated("Quotient", args));
+  }
   if is_literal_zero(&args[1]) {
     let numerator_is_zero = if args.len() == 3 {
       exact_rational_equal(&args[0], &args[2])

@@ -143,6 +143,19 @@ pub fn map_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
       // Rank >= 2 (or an unrecognized structure): densify and map as a list.
       let dense =
         crate::functions::list_helpers_ast::sparse_array_ast(sa_args)?;
+      // What is no array (`SparseArray[3]`) is an expression like any other.
+      if matches!(&dense, Expr::FunctionCall { name, .. }
+        if name == "SparseArray")
+      {
+        let mapped = sa_args
+          .iter()
+          .map(|a| apply_func_ast(func, a))
+          .collect::<Result<Vec<_>, _>>()?;
+        return crate::evaluator::evaluate_function_call_ast(
+          "SparseArray",
+          &mapped,
+        );
+      }
       map_ast(func, &dense)
     }
     // Rational / Complex are atoms: Map at level 1 returns them unchanged.

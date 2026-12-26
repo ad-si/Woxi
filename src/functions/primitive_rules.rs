@@ -767,10 +767,127 @@ fn wave_or_inverse(
     (1, "ArcTan", 2) => {
       "(-2 u$ ArcTan[u$] + (1 + u$^2) ArcTan[u$]^2 + Log[1 + u$^2])/2"
     }
-    _ => return None,
+    _ => return wave_with_power(m, head, u, &c, k),
   };
   let value = form(template, &[("u$", u)]);
+  // The terms of the secant stay apart.
+  if head == "Sec" {
+    return with_cuts(eval(&call(
+      "Expand",
+      vec![div2(value, pow2(c, int(m + 1)))],
+    )));
+  }
   with_cuts(eval(&div2(value, pow2(c, int(m + 1)))))
+}
+
+/// `u^m f[u]`, integrated by parts `m` times into polylogarithms of orders
+/// `2, …, m + 1`; `c` is the slope of `u`.
+fn wave_with_power(
+  m: i128,
+  head: &str,
+  u: &Expr,
+  c: &Expr,
+  k: i128,
+) -> Option<Expr> {
+  if k != 1 || !(2..=MAX_POWER).contains(&m) {
+    return None;
+  }
+  // The leading terms, and the coefficient and arguments of the polylogs of
+  // order j + 1, which m!/(m - j)! u^(m - j) multiplies.
+  let powers_of = |z: &str, j: i128| match j % 4 {
+    0 => "1".to_string(),
+    1 => z.to_string(),
+    2 => "-1".to_string(),
+    _ => format!("(-{z})"),
+  };
+  let alternating = |j: i128| if j % 2 == 0 { "1" } else { "-1" };
+  let (leading, tail): (&str, Box<dyn Fn(i128) -> String>) = match head {
+    "Sec" => (
+      "-2 I u$^m$ ArcTan[E^(I u$)]",
+      Box::new(move |j| {
+        let z = powers_of("I", j);
+        format!(
+          "{z} p$ PolyLog[{o}, -I E^(I u$)] - {z} p$ PolyLog[{o}, I E^(I u$)]",
+          o = j + 1
+        )
+      }),
+    ),
+    "Csc" if m == 2 => (
+      "u$^2 (Log[1 - E^(I u$)] - Log[1 + E^(I u$)])",
+      Box::new(move |j| {
+        if j == 1 {
+          "p$ I (PolyLog[2, -E^(I u$)] - PolyLog[2, E^(I u$)])".to_string()
+        } else {
+          "p$ (-PolyLog[3, -E^(I u$)] + PolyLog[3, E^(I u$)])".to_string()
+        }
+      }),
+    ),
+    "Csc" => (
+      "-I Pi^(m$ + 1)/(2 (m$ + 1)) + I u$^(m$ + 1)/(m$ + 1)
+        + u$^m$ Log[1 - E^(-I u$)] - u$^m$ Log[1 + E^(I u$)]",
+      Box::new(move |j| {
+        format!(
+          "-({}) p$ PolyLog[{o}, E^(-I u$)] + ({}) p$ PolyLog[{o}, -E^(I u$)]",
+          powers_of("(-I)", j),
+          powers_of("I", j),
+          o = j + 1
+        )
+      }),
+    ),
+    "Sech" => (
+      "u$^m$ Log[1 - I E^u$] - u$^m$ Log[1 + I E^u$]",
+      Box::new(move |j| {
+        format!(
+          "{s} p$ PolyLog[{o}, -I E^u$] - ({s}) p$ PolyLog[{o}, I E^u$]",
+          s = alternating(j),
+          o = j + 1
+        )
+      }),
+    ),
+    "Csch" => (
+      "u$^m$ Log[1 - E^u$] - u$^m$ Log[1 + E^u$]",
+      Box::new(move |j| {
+        format!(
+          "{s} p$ PolyLog[{o}, -E^u$] - ({s}) p$ PolyLog[{o}, E^u$]",
+          s = alternating(j),
+          o = j + 1
+        )
+      }),
+    ),
+    "Tanh" => (
+      "u$^(m$ + 1)/(m$ + 1) + u$^m$ Log[1 + E^(-2 u$)]",
+      Box::new(move |j| format!("-p$ PolyLog[{}, -E^(-2 u$)]/2^{j}", j + 1)),
+    ),
+    "Coth" => (
+      "-u$^(m$ + 1)/(m$ + 1) + u$^m$ Log[1 - E^(2 u$)]",
+      Box::new(move |j| {
+        format!(
+          "-({}) p$ PolyLog[{}, E^(2 u$)]/2^{j}",
+          alternating(j),
+          j + 1
+        )
+      }),
+    ),
+    _ => return None,
+  };
+  let mut terms = vec![form(leading, &[("u$", u), ("m$", &int(m))])];
+  let mut coefficient: i128 = 1;
+  for j in 1..=m {
+    coefficient = coefficient.checked_mul(m - j + 1)?;
+    let power = eval(&times2(int(coefficient), pow2(u.clone(), int(m - j))));
+    terms.push(form(&tail(j), &[("u$", u), ("p$", &power)]));
+  }
+  let mut value = eval(&plus(terms));
+  if head == "Sech" {
+    value = times2(Expr::Identifier("I".to_string()), value);
+  }
+  let whole = div2(value, pow2(c.clone(), int(m + 1)));
+  let separate = matches!(head, "Sec") || head == "Csc" && m > 2;
+  with_cuts(eval(&if separate {
+    call("Expand", vec![whole])
+  } else {
+    whole
+  }))
 }
 
 /// `Log[g]` for a circular or hyperbolic `g` or `x + Sqrt[x² + d]`.
