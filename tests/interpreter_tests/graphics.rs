@@ -39900,6 +39900,16 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.contains("<line") || svg.contains("<path"));
     }
 
+    /// Bars that are all of height 0 leave a degenerate value range,
+    /// widened to -1 .. 1 around the axis.
+    #[test]
+    fn bar_chart_all_zero_values_span_minus_one_to_one() {
+      let svg = export_svg("BarChart[{0, 0, 0}]");
+      for label in [">-1.0</text>", ">0.0</text>", ">1.0</text>"] {
+        assert!(svg.contains(label), "missing tick {label}");
+      }
+    }
+
     /// PlotRange -> {ymin, ymax} should override only the y-axis; the
     /// categorical x-axis stays on its auto 0..n range.
     #[test]

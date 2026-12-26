@@ -10485,10 +10485,31 @@ pub fn format_expr(expr: &Expr, form: ExprForm) -> String {
     // outermost call, keeps every renderer consistent without each of them
     // having to know about contexts. Formatting re-enters this function for
     // sub-expressions, so the guard keeps it to a single pass.
+    let shown_graphs = if form == ExprForm::Output {
+      combinatorica_graph_display(expr)
+    } else {
+      None
+    };
+    let expr = shown_graphs.as_ref().unwrap_or(expr);
     with_display_names(expr, |e| {
       with_complex_display(e, |e| format_expr_impl(e, form))
     })
   })
+}
+
+/// `expr` with every Combinatorica graph in it shown under the package's
+/// own format, which applies everywhere but InputForm
+/// (`⁃Graph:<3, 4, Undirected>⁃`); `None` when there is none to show, or
+/// when an enclosing call already did this. Done before the symbols get
+/// their display names, which drop the package context of the head.
+fn combinatorica_graph_display(expr: &Expr) -> Option<Expr> {
+  use crate::functions::combinatorica_graph::{
+    mentions_graph, with_display_forms,
+  };
+  if DISPLAY_PASS.with(std::cell::Cell::get) || !mentions_graph(expr) {
+    return None;
+  }
+  with_display_forms(expr)
 }
 
 thread_local! {
@@ -22470,6 +22491,8 @@ pub fn expr_to_output_form_2d(expr: &Expr) -> String {
   if one_line(expr) {
     return expr_to_output(expr);
   }
+  let shown_graphs = combinatorica_graph_display(expr);
+  let expr = shown_graphs.as_ref().unwrap_or(expr);
   with_display_names(expr, |e| {
     with_complex_display(e, |e| expr_to_textbox(e).to_string())
   })

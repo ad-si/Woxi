@@ -14531,6 +14531,21 @@ square about a third of the image high, larger than both the 0.07 square
 picks for a single vertex probably differs. No wolframscript was available to
 measure these.
 
+## Combinatorica graph summary and all-zero `BarChart` range (unverified)
+
+```wolfram
+Needs["Combinatorica`"]; FromUnorderedPairs[{{1, 2}, {2, 3}}]
+BarChart[{0, 0, 0}]
+```
+
+Woxi prints a Combinatorica graph as `⁃Graph:<2, 3, Undirected>⁃` (edge
+count, vertex count, direction) outside `InputForm`, the package's `Format`.
+A Demonstration snapshot shows that text in a popup menu, but whether
+wolframscript writes the `\[SkeletonIndicator]` around it as `⁃` or as an
+ASCII `-` was not checked. The same snapshot draws bars that are all 0 on a
+value axis from -1 to 1, which Woxi follows; it predates the current
+`BarChart`. No wolframscript was available to measure either.
+
 ## `Mesh -> All` on scattered list-plot data (unverified)
 
 ```wolfram

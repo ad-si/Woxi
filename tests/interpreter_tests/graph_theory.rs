@@ -509,6 +509,41 @@ mod adjacency_matrix {
   }
 }
 
+mod combinatorica_graph_display {
+  use super::*;
+
+  /// A Combinatorica graph displays under the package's format, edges
+  /// first, then vertices, and whether it is directed; `InputForm` and
+  /// `FullForm` still show the expression itself.
+  #[test]
+  fn output_form_shows_the_summary() {
+    assert_eq!(
+      interpret(
+        "Quiet[Get[\"Combinatorica`\"]]; \
+         g = FromUnorderedPairs[{{1, 2}, {2, 3}, {3, 4}}]; \
+         {g, ToString[g], {a -> g}, FromOrderedPairs[{{1, 2}, {2, 1}, {2, 3}}]}"
+      )
+      .unwrap(),
+      "{\u{2043}Graph:<3, 4, Undirected>\u{2043}, \
+       \u{2043}Graph:<3, 4, Undirected>\u{2043}, \
+       {a -> \u{2043}Graph:<3, 4, Undirected>\u{2043}}, \
+       \u{2043}Graph:<3, 3, Directed>\u{2043}}"
+    );
+  }
+
+  #[test]
+  fn input_form_keeps_the_expression() {
+    assert_eq!(
+      interpret(
+        "Quiet[Get[\"Combinatorica`\"]]; \
+         ToString[FromUnorderedPairs[{{1, 2}}], InputForm]"
+      )
+      .unwrap(),
+      "Graph[{{{1, 2}}}, {{{-1., 0}}, {{1., 0}}}]"
+    );
+  }
+}
+
 mod incidence_matrix {
   use super::*;
 

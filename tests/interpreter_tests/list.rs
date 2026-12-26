@@ -27152,7 +27152,8 @@ mod combinatorica_show_graph {
     assert_eq!(
       interpret(
         "Needs[\"Combinatorica`\"]; \
-         {FromUnorderedPairs[{}], V[FromOrderedPairs[{}]], \
+         {ToString[FromUnorderedPairs[{}], InputForm], \
+          V[FromOrderedPairs[{}]], \
           IsomorphicQ[FromUnorderedPairs[{}], First[ListGraphs[1, 0]]]}"
       )
       .unwrap(),
