@@ -6923,7 +6923,7 @@ pub fn loop_result(
 
 /// The `::nord` message for the first of `values` that has no order.
 fn unorderable_message(
-  op: crate::syntax::ComparisonOp,
+  op: &crate::syntax::ComparisonOp,
   values: &[Expr],
 ) -> Option<String> {
   use crate::syntax::{ComparisonOp, MessagePiece};
@@ -7044,7 +7044,7 @@ pub fn compare_values(
       if !ok {
         // Numbers without an order are reported in each pair up to the
         // one that fails, or three times when that takes the whole chain.
-        if let Some(message) = unorderable_message(*op, &values) {
+        if let Some(message) = unorderable_message(op, &values) {
           let count = if w[1].0 == w[0].0 + 1 {
             values[..=w[0].0]
               .windows(2)
@@ -7052,7 +7052,7 @@ pub fn compare_values(
                 pair
                   .iter()
                   .all(crate::functions::predicate_ast::is_numeric_q)
-                  && unorderable_message(*op, pair).is_some()
+                  && unorderable_message(op, pair).is_some()
               })
               .count()
           } else {
@@ -7231,7 +7231,7 @@ pub fn compare_values(
   // A chain of three or more with a number in it that has no order is
   // reported three times over, and loses the ends that are known to hold.
   if let Some(op) = monotone_op
-    && let Some(message) = unorderable_message(*op, &values)
+    && let Some(message) = unorderable_message(op, &values)
   {
     for _ in 0..if operators.len() == 1 { 1 } else { 3 } {
       crate::emit_message(&message);

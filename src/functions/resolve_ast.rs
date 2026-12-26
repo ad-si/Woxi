@@ -9,7 +9,7 @@
 use super::*;
 use crate::functions::math_ast::rat_reduce;
 
-fn relation_name(op: ComparisonOp) -> Option<&'static str> {
+fn relation_name(op: &ComparisonOp) -> Option<&'static str> {
   match op {
     ComparisonOp::Less => Some("Less"),
     ComparisonOp::LessEqual => Some("LessEqual"),
@@ -94,7 +94,7 @@ fn attained_values(var: &str, cond: &Expr, over_reals: bool) -> Option<Expr> {
     && let ([low, middle, high], [first, second]) =
       (operands.as_slice(), operators.as_slice())
     && let (Some(first), Some(second)) =
-      (relation_name(*first), relation_name(*second))
+      (relation_name(first), relation_name(second))
   {
     return Some(call(
       "Inequality",
