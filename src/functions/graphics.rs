@@ -31856,7 +31856,10 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
             };
             let sep_markup = if sep_gap.is_none() {
               separator.map(|s| {
-                let markup = expr_to_svg_markup(s);
+                // A relation separator (`"="`) is spaced as an operator,
+                // as the front end sets it (`Row[{θ, 1.5}, "="]` reads
+                // `θ = 1.5`).
+                let markup = expr_to_svg_markup(&spaced_row_separator(s));
                 if is_bare_comma_separator(s) {
                   format!("{markup} ")
                 } else {
@@ -32471,7 +32474,7 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
               }
               // A bare comma is followed by the front end's comma space.
               other if is_bare_comma_separator(other) => 2.0,
-              other => estimate_display_width(other),
+              other => estimate_display_width(&spaced_row_separator(other)),
             });
           // A line break inside a part (`Row[{"a\n", "b"}]`) starts a new
           // line: the row is as wide as its widest line, not as all of its
@@ -45129,7 +45132,7 @@ fn text_cell_runs(
         if k > 0
           && let Some(sep) = args.get(1)
         {
-          text_cell_runs(sep, bold, runs)?;
+          text_cell_runs(&spaced_row_separator(sep), bold, runs)?;
         }
         // An item at its own size would need its own scale; the cell's
         // scale only covers a size set around the whole cell.
@@ -46039,10 +46042,34 @@ fn grid_svg_styled_internal_reporting(
           continue;
         }
       }
+      // A `Text[Grid[…]]` item (a framed table of values beside a picture)
+      // is set exactly as the same `Text` display is on its own: in the
+      // text face, with math one script level down and a lone lowercase
+      // Greek letter of its strings in italics. Resolving the item takes
+      // the `Text` off, so the table is drawn here, inside that scope.
+      let text_grid = !BOX_INLINE_TEXT_MATH.with(std::cell::Cell::get)
+        && text_layout_face(cell).is_some_and(|(layout, _)| {
+          matches!(layout, Expr::FunctionCall { name, .. } if name == "Grid")
+        });
       *cell = resolve_display_item(cell);
       *cell = framed_cell_in_grid_style(cell, default_style);
       *cell = column_cell_in_grid_style(cell, default_style);
       *cell = nested_grid_cell_in_grid_style(cell, default_style);
+      if text_grid {
+        let svg = with_inline_text_math(|| {
+          with_text_display_grids(|| crate::evaluator::expr_to_svg(cell))
+        });
+        if svg.starts_with("<svg") {
+          *cell = Expr::Graphics {
+            svg,
+            is_3d: false,
+            source: None,
+            head: None,
+            structure: None,
+          };
+          continue;
+        }
+      }
       // A string with inline box notation, or an arithmetic cell that
       // typesets as a built-up fraction (`"ab"/"cd"`), is typeset at the
       // grid's size, like the plain text cells around it.
