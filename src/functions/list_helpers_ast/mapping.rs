@@ -848,6 +848,35 @@ fn map_at_rebuilt(
     ]));
   };
 
+  // A path with a step that is no part specification, or that names a key
+  // where there is no association.
+  let unusable = |path: &[Expr]| {
+    let odd = path.iter().find(|e| {
+      expr_to_i128(e).is_none()
+        && !matches!(e, Expr::String(_))
+        && !matches!(e, Expr::Identifier(s) if s == "All")
+        && !matches!(e, Expr::FunctionCall { name, .. }
+          if name == "Key" || name == "Span")
+    });
+    match odd {
+      Some(step) => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{caller}::pkspec1: The expression "),
+          step,
+          " cannot be used as a part specification.",
+        ));
+      }
+      None => partw_parts(
+        &path
+          .iter()
+          .map(|e| {
+            crate::syntax::format_expr(e, crate::syntax::ExprForm::Output)
+          })
+          .collect::<Vec<_>>(),
+      ),
+    }
+  };
+
   // An integer beyond machine size is no part specification (within a
   // path it is a part that does not exist).
   let oversized = match pos_spec {
@@ -1281,7 +1310,7 @@ fn map_at_rebuilt(
           let mut expanded = Vec::new();
           if expand_spec(list, inner, &mut Vec::new(), &mut expanded).is_none()
           {
-            psl();
+            unusable(inner);
             return Ok(unevaluated());
           }
           if expanded.iter().any(|p| p.contains(&CANNOT_TAKE)) {
@@ -1318,7 +1347,7 @@ fn map_at_rebuilt(
           }
         }
       } else {
-        psl();
+        unusable(pos_list);
         Ok(unevaluated())
       }
     }

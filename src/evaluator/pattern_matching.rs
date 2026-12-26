@@ -256,17 +256,21 @@ pub(crate) fn merge_bindings(
 /// to it the way `f[a][b]` does, which is where the Wolfram Language leaves
 /// them: `<|"a" -> {1, 2}|>["a", 3]` is `{1, 2}[3]`.
 pub fn association_lookup_chain(pairs: &[(Expr, Expr)], keys: &[Expr]) -> Expr {
-  lookup_chain_from(Expr::Association(pairs.to_vec()), keys)
+  lookup_chain_from(Expr::Association(pairs.to_vec()), keys).unwrap_or_else(
+    || Expr::CurriedCall {
+      func: Box::new(Expr::Association(pairs.to_vec())),
+      args: keys.to_vec(),
+    },
+  )
 }
 
 /// [`association_lookup_chain`] continued from a value already in hand.
-fn lookup_chain_from(mut current: Expr, keys: &[Expr]) -> Expr {
-  for (i, key) in keys.iter().enumerate() {
+/// `None` when the keys go on past the innermost association, which leaves
+/// the whole call as it is.
+fn lookup_chain_from(mut current: Expr, keys: &[Expr]) -> Option<Expr> {
+  for key in keys {
     let Expr::Association(items) = &current else {
-      return keys[i..].iter().fold(current, |acc, k| Expr::CurriedCall {
-        func: Box::new(acc),
-        args: vec![k.clone()],
-      });
+      return None;
     };
     let key_str = expr_to_string(key);
     match items.iter().find(|(k, _)| expr_to_string(k) == key_str) {
@@ -275,11 +279,11 @@ fn lookup_chain_from(mut current: Expr, keys: &[Expr]) -> Expr {
           crate::functions::association_ast::assoc_entry_value(k, value);
       }
       None => {
-        return call("Missing", vec![str_expr("KeyAbsent"), key.clone()]);
+        return Some(call("Missing", vec![str_expr("KeyAbsent"), key.clone()]));
       }
     }
   }
-  current
+  Some(current)
 }
 
 /// How far [`association_nested_access`] got while the store was borrowed.
@@ -370,6 +374,14 @@ pub fn association_nested_access(
   });
   // The borrow is released before anything is evaluated: a delayed entry
   // (`a["k"] := …`) runs arbitrary code, which reads the store again.
+  let whole_call = || {
+    Ok(Expr::CurriedCall {
+      func: Box::new(crate::evaluator::evaluate_expr_to_expr(
+        &Expr::Identifier(var_name.to_string()),
+      )?),
+      args: keys.to_vec(),
+    })
+  };
   match step {
     ChainStep::NotAnAssociation => Err(InterpreterError::EvaluationError(
       format!("{var_name} is not an association"),
@@ -379,12 +391,12 @@ pub fn association_nested_access(
       vec![str_expr("KeyAbsent"), keys[i].clone()],
     )),
     ChainStep::Value { value, next } => {
-      Ok(lookup_chain_from(value, &keys[next..]))
+      lookup_chain_from(value, &keys[next..]).map_or_else(whole_call, Ok)
     }
     ChainStep::Delayed { key, value, next } => {
       let current =
         crate::functions::association_ast::assoc_entry_value(&key, &value);
-      Ok(lookup_chain_from(current, &keys[next..]))
+      lookup_chain_from(current, &keys[next..]).map_or_else(whole_call, Ok)
     }
   }
 }

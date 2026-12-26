@@ -1001,9 +1001,11 @@ pub fn dispatch_evaluation_control(
                 raw_bytes.push(*n as u8);
               }
               _ => {
-                crate::emit_message(
-                  "ByteArray::lend: The argument at position 1 in ByteArray[...] should be a vector of unsigned byte values or a Base64-encoded string.",
-                );
+                crate::emit_message(&crate::syntax::format_message_with_expr(
+                  "ByteArray::batd: Elements in ",
+                  &args[0],
+                  " are not unsigned byte values.",
+                ));
                 return Some(Ok(unevaluated("ByteArray", args)));
               }
             }
@@ -1018,9 +1020,9 @@ pub fn dispatch_evaluation_control(
           if engine.decode(s).is_ok() {
             return Some(Ok(call1("ByteArray", Expr::String(s.clone()))));
           }
-          crate::emit_message(
-            "ByteArray::lend: The argument at position 1 in ByteArray[...] should be a vector of unsigned byte values or a Base64-encoded string.",
-          );
+          crate::emit_message(&format!(
+            "ByteArray::lend: The argument at position 1 in ByteArray[{s}] should be a vector of unsigned byte values or a Base64-encoded string."
+          ));
           return Some(Ok(unevaluated("ByteArray", args)));
         }
         _ => {

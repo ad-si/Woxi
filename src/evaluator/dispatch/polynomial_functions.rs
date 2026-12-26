@@ -1958,6 +1958,26 @@ pub fn dispatch_polynomial_functions(
         other => other,
       });
     }
+    // A condition on a single other symbol is reduced for that one.
+    "Reduce"
+      if args.len() == 3
+        && matches!(&args[2], Expr::Identifier(d) if d == "Reals")
+        && matches!(&args[0], Expr::Comparison { .. }
+          | Expr::FunctionCall { .. } | Expr::BinaryOp { .. })
+        && let Expr::Identifier(var) = &args[1]
+        && let Some(only) = {
+          let mut names = std::collections::BTreeSet::new();
+          crate::functions::assumed_sign::parameters(&args[0], &mut names);
+          (names.len() == 1 && !names.contains(var))
+            .then(|| names.into_iter().next())
+            .flatten()
+        } =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        "Reduce",
+        &[args[0].clone(), Expr::Identifier(only), args[2].clone()],
+      ));
+    }
     "Reduce" if args.len() == 3 => {
       // Reduce[expr, vars, Modulus -> n]: brute-force enumerate
       // solutions in Z/nZ. Falls through to the generic reduce_ast
@@ -2280,6 +2300,23 @@ pub fn dispatch_polynomial_functions(
       return Some(crate::functions::polynomial_ast::cancel_ast(args));
     }
     "Collect" if args.len() == 2 || args.len() == 3 => {
+      // A series is collected as the polynomial it holds.
+      if matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name == "SeriesData")
+      {
+        let normal = match crate::evaluator::evaluate_function_call_ast(
+          "Normal",
+          std::slice::from_ref(&args[0]),
+        ) {
+          Ok(normal) => normal,
+          Err(e) => return Some(Err(e)),
+        };
+        let mut of_normal = args.to_vec();
+        of_normal[0] = normal;
+        return Some(crate::functions::polynomial_ast::collect_ast(
+          &of_normal,
+        ));
+      }
       return Some(crate::functions::polynomial_ast::collect_ast(args));
     }
     "Together" if args.len() == 1 || args.len() == 2 => {

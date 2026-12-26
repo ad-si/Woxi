@@ -2771,7 +2771,7 @@ mod differentiate_piecewise {
     clear_state();
     let result =
       interpret_with_stdout("D[Piecewise[{{s t^2, t < 0.2}}, 3], s]").unwrap();
-    assert_eq!(result.result, "Piecewise[{{t^2, t < 0.2}}, 0]");
+    assert_eq!(result.result, "Piecewise[{{0, t >= 0.2}}, t^2]");
     assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     clear_state();
     let result = interpret_with_stdout(

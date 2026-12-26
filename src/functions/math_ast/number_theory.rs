@@ -5366,6 +5366,16 @@ pub fn binomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if matches!(&args[1], Expr::Real(k) if *k == 0.0) {
     return Ok(Expr::Real(1.0));
   }
+  // Binomial[k + m, k] with a symbolic k is Binomial[k + m, m] for a small m.
+  if !crate::functions::predicate_ast::is_numeric_expr(&args[0])
+    && !crate::functions::predicate_ast::is_numeric_expr(&args[1])
+    && !matches!(&args[1], Expr::List(_))
+    && let Expr::Integer(m @ 1..=5) = crate::evaluator::evaluate_expr_to_expr(
+      &minus2(args[0].clone(), args[1].clone()),
+    )?
+  {
+    return binomial_ast(&[args[0].clone(), Expr::Integer(m)]);
+  }
   match (expr_to_i128(&args[0]), expr_to_i128(&args[1])) {
     // One factor per step again: a value that takes more steps than a
     // machine integer counts, or a negative argument past those, stays.

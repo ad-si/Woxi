@@ -1890,6 +1890,20 @@ pub fn extract_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       ExtractOutcome::Found(part, _) => Ok(Some(wrap(part)?)),
       ExtractOutcome::Partw => {
+        // A path through the keys of an association is walked part by part
+        // up to the last of them; what is left is taken as one.
+        let keys = path
+          .iter()
+          .rposition(|c| matches!(c, ExtractComp::Key(_)))
+          .map_or(0, |i| i + 1);
+        let walked = match extract_resolve(subject, &path[..keys]) {
+          ExtractOutcome::Found(part, _) if keys < path.len() => Some(part),
+          _ => None,
+        };
+        let (subject, path) = match &walked {
+          Some(part) => (part, &path[keys..]),
+          None => (subject, &path[..]),
+        };
         let first = match path.first() {
           Some(ExtractComp::Idx(n)) => Expr::Integer(*n),
           Some(ExtractComp::Key(k)) => call1("Key", k.clone()),

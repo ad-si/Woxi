@@ -1664,7 +1664,11 @@ fn is_one_subject_operator(name: &str) -> bool {
     ))
     || matches!(
       name,
-      "Map"
+      "GreaterThan"
+        | "LessThan"
+        | "GreaterEqualThan"
+        | "LessEqualThan"
+        | "Map"
         | "Apply"
         | "MapIndexed"
         | "MapApply"
@@ -2240,7 +2244,7 @@ pub fn apply_curried_call(
     args: func_args,
   } = func
     && func_args.len() == 1
-    && args.len() == 1
+    && (args.len() == 1 || matches!(name.as_str(), "EqualTo" | "UnequalTo"))
   {
     use crate::syntax::ComparisonOp;
     let op = match name.as_str() {
@@ -2252,6 +2256,18 @@ pub fn apply_curried_call(
       "LessEqualThan" => Some(ComparisonOp::LessEqual),
       _ => None,
     };
+    if args.len() != 1 {
+      let mut operands = args.to_vec();
+      operands.push(func_args[0].clone());
+      return crate::evaluator::evaluate_function_call_ast(
+        if name == "EqualTo" {
+          "Equal"
+        } else {
+          "Unequal"
+        },
+        &operands,
+      );
+    }
     if let Some(op) = op {
       return crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
         operands: vec![args[0].clone(), func_args[0].clone()],

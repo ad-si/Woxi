@@ -203,12 +203,21 @@ fn split_total_options(args: &[Expr]) -> (Vec<Expr>, Vec<Expr>) {
   for (i, arg) in args.iter().enumerate() {
     let option = i >= 1
       && match arg {
-        Expr::List(items) => !items.is_empty() && items.iter().all(&is_rule),
+        // (Past the level, an empty list is a list of no options.)
+        Expr::List(items) => {
+          (i >= 2 || !items.is_empty())
+            && items.iter().all(|e| {
+              is_rule(e)
+                || i >= 2 && matches!(e, Expr::List(inner) if inner.is_empty())
+            })
+        }
         other => is_rule(other),
       };
     if option {
       match arg {
-        Expr::List(items) => options.extend(items.iter().cloned()),
+        Expr::List(items) => {
+          options.extend(items.iter().filter(|e| is_rule(e)).cloned());
+        }
         other => options.push(other.clone()),
       }
     } else {
@@ -277,7 +286,7 @@ pub fn total_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // descended through; the rest do not change the answer here.
   {
     let (positional, options) = split_total_options(args);
-    if !options.is_empty() {
+    if !options.is_empty() || positional.len() < args.len() {
       let heads = allowed_heads_option(&options);
       if heads == AllowedHeads::Unsupported {
         return Ok(uneval());
@@ -356,6 +365,22 @@ pub fn total_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // levels (counted from the deepest level: -1 is the last level, matching
   // wolframscript — Total[{{1,2},{3,4}}, {-1}] sums the innermost lists).
   let depth = list_total_depth(&args[0]) as i64;
+  // A single negative level above the top one is no level at all: nothing
+  // is added (`Total[{1, 2}, {-3}]`).
+  if let Some(Expr::List(items)) = args.get(1)
+    && let [Expr::Integer(n)] = &items[..]
+    && *n < 0
+    && (*n as i64) + depth + 1 < 0
+    && total_parts(&args[0]).is_some()
+  {
+    return Ok(
+      if depth == 1 && matches!(&args[0], Expr::List(l) if l.is_empty()) {
+        Expr::Integer(0)
+      } else {
+        args[0].clone()
+      },
+    );
+  }
   let resolve_level = |e: &Expr| -> Option<usize> {
     if matches!(e, Expr::Identifier(s) if s == "Infinity") {
       return Some(usize::MAX);
@@ -4433,6 +4458,30 @@ fn standardized_moment_data(
 }
 
 /// Kurtosis[list] - CentralMoment[list, 4] / CentralMoment[list, 2]^2
+/// `Skewness` and `Kurtosis` known without the moments: of multivariate
+/// normal distributions, of the symmetric von Mises distribution, and of
+/// noncentral F-ratio distributions with too few degrees of freedom.
+fn known_shape_moment(which: &str, dist: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = dist else {
+    return None;
+  };
+  let skewness = which == "Skewness";
+  match (name.as_str(), &args[..]) {
+    ("MultinormalDistribution", [Expr::List(mean), Expr::List(_)]) => {
+      let each = Expr::Integer(if skewness { 0 } else { 3 });
+      Some(Expr::List(vec![each; mean.len()].into()))
+    }
+    ("VonMisesDistribution", [_, _]) if skewness => Some(Expr::Integer(0)),
+    ("NoncentralFRatioDistribution", [_, m, _]) => {
+      let least = if skewness { 6.0 } else { 8.0 };
+      try_eval_to_f64(m)
+        .is_some_and(|m| m > 0.0 && m <= least)
+        .then(|| id_expr("Indeterminate"))
+    }
+    _ => None,
+  }
+}
+
 pub fn kurtosis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("Kurtosis", args));
@@ -4442,6 +4491,9 @@ pub fn kurtosis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(result) = standardized_moment_data("Kurtosis", &args[0]) {
     return result;
+  }
+  if let Some(value) = known_shape_moment("Kurtosis", &args[0]) {
+    return Ok(value);
   }
   // Only data (a list) and distributions (calls) have moments.
   if !matches!(&args[0], Expr::List(_) | Expr::Association(_))
@@ -4552,6 +4604,9 @@ pub fn skewness_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(result) = standardized_moment_data("Skewness", &args[0]) {
     return result;
+  }
+  if let Some(value) = known_shape_moment("Skewness", &args[0]) {
+    return Ok(value);
   }
   // Only data (a list) and distributions (calls) have moments.
   if !matches!(&args[0], Expr::List(_) | Expr::Association(_))

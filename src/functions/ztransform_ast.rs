@@ -17,6 +17,24 @@ use crate::functions::calculus_ast::is_constant_wrt;
 use crate::functions::math_ast::{gcd_i128, rat_reduce};
 
 pub fn z_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // At anything but a symbol of its own, the transform is the one at a
+  // symbol with the point put in its place.
+  if let [f, n @ Expr::Identifier(index), point] = args
+    && (!matches!(point, Expr::Identifier(_))
+      || !is_constant_wrt(f, &expr_to_string(point)))
+    && !matches!(point, Expr::List(_) | Expr::String(_) | Expr::Rule { .. })
+    && !matches!(point, Expr::Identifier(z) if z == index)
+  {
+    let symbol = "System`Private`z";
+    let general = z_transform_ast(&[f.clone(), n.clone(), id_expr(symbol)])?;
+    return if is_z_transform(&general) {
+      Ok(unevaluated("ZTransform", args))
+    } else {
+      crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(&general, symbol, point),
+      )
+    };
+  }
   let known = known_z_transform(args)?;
   if !is_z_transform(&known) {
     // (`Sin[Pi/2]` in it has a value.)

@@ -2373,6 +2373,83 @@ fn build_solution(
 /// and the coupled form `RecurrenceTable[{…}, {x, y, …}, {n, …}]` where each
 /// function has its own recurrence and the table lists one tuple per step.
 /// Iteratively evaluates the relations.
+/// What is wrong with the unknown functions of a `RecurrenceTable`: one
+/// that stands without an argument, or an argument other than an integer
+/// and `n + integer`.
+fn recurrence_argument_message(
+  equations: &[Expr],
+  functions: &[String],
+  var: &str,
+) -> Option<String> {
+  fn bare(e: &Expr, functions: &[String]) -> Option<String> {
+    if let Expr::Identifier(s) = e
+      && functions.contains(s)
+    {
+      return Some(s.clone());
+    }
+    let mut found = None;
+    crate::syntax::any_child(e, &mut |child: &Expr| {
+      found = bare(child, functions);
+      found.is_some()
+    });
+    found
+  }
+  if let Some(name) = equations.iter().find_map(|e| bare(e, functions)) {
+    return Some(format!(
+      "RecurrenceTable::dvnoarg: The function {name} appears with no \
+       arguments."
+    ));
+  }
+  let shifted = |argument: &Expr| {
+    matches!(argument, Expr::Integer(_))
+      || matches!(
+        crate::evaluator::evaluate_expr_to_expr(&minus2(
+          argument.clone(),
+          Expr::Identifier(var.to_string()),
+        )),
+        Ok(Expr::Integer(_))
+      )
+  };
+  // (A multiple of the index is another kind of equation.)
+  let multiple = |argument: &Expr| {
+    crate::functions::integrate_kernels::linear(argument, var).is_some_and(
+      |(slope, _)| {
+        !matches!(slope, Expr::Integer(0 | 1))
+          && crate::functions::predicate_ast::is_numeric_q(&slope)
+      },
+    )
+  };
+  for equation in equations {
+    let mut stack = vec![equation.clone()];
+    while let Some(e) = stack.pop() {
+      if let Expr::FunctionCall { name, args } = &e
+        && functions.contains(name)
+        && let [argument] = &args[..]
+        && !shifted(argument)
+      {
+        return Some(if multiple(argument) {
+          crate::syntax::format_message_slots(
+            "RecurrenceTable::rtde: Equations {} are not recognized as \
+             simple difference equations.",
+            &[equation],
+          )
+        } else {
+          crate::syntax::format_message_slots(
+            "RecurrenceTable::piarg: All arguments in position 1 of {} \
+             should be in the form {} + integer.",
+            &[equation, &Expr::Identifier(var.to_string())],
+          )
+        });
+      }
+      crate::syntax::any_child(&e, &mut |child: &Expr| {
+        stack.push(child.clone());
+        false
+      });
+    }
+  }
+  None
+}
+
 pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("RecurrenceTable", args);
   if args.len() != 3 {
@@ -2437,6 +2514,13 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     std::collections::HashMap::new();
   let mut values: std::collections::HashMap<(String, i128), Expr> =
     std::collections::HashMap::new();
+
+  if let Some(message) =
+    recurrence_argument_message(&equations, &func_names, &var_name)
+  {
+    crate::emit_message(&message);
+    return Ok(unevaluated());
+  }
 
   // A machine real anywhere in the equations makes the whole table machine
   // precision: wolframscript numericizes the initial values too, so
