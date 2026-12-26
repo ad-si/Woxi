@@ -10231,11 +10231,31 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
         } else {
           Vec::new()
         };
-        crate::functions::graphics::combine_layout_svgs(
+        // A `Grid` lines up a `Labeled` picture with its neighbors on the
+        // picture, not on the middle of picture and caption together.
+        let cell_anchors: Vec<Vec<f64>> = if name == "Grid" {
+          layout_rows(name, args)
+            .iter()
+            .zip(&rows)
+            .map(|(cells, svgs)| {
+              cells
+                .iter()
+                .zip(svgs)
+                .map(|(c, svg)| {
+                  crate::functions::graphics::grid_cell_anchor(c, svg)
+                })
+                .collect()
+            })
+            .collect()
+        } else {
+          Vec::new()
+        };
+        crate::functions::graphics::combine_layout_svgs_anchored(
           &rows,
           option_args,
           gap,
           row_align,
+          cell_anchors,
         )
         .map_or_else(
           || expr_text_svg(expr),
