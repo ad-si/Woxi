@@ -2402,6 +2402,11 @@ pub fn is_complex_number(expr: &Expr) -> bool {
   if !shaped_like_number(expr, 0) {
     return false;
   }
+  // A real rational has no imaginary part to look for; the extraction below
+  // would reduce it again, which is slow for huge numerators.
+  if super::math_ast::is_exact_rational(expr) {
+    return false;
+  }
   // Check exact complex extraction (integer/rational components)
   if let Some((_, (im_num, _))) =
     super::math_ast::try_extract_complex_exact(expr)

@@ -13351,6 +13351,39 @@ mod zero_divisor {
 }
 
 // Binomial[k, k] = 1 (any k) and LCM[] identity, verified against wolframscript.
+// Powers of a reduced fraction are reduced: no GCD of the huge powers.
+mod large_rational_powers {
+  use super::*;
+
+  #[test]
+  fn stay_in_lowest_terms() {
+    for (code, expected) in [
+      ("(-2/3)^3", "-8/27"),
+      ("(-2/3)^-3", "-27/8"),
+      ("(1/3)^-4", "81"),
+      ("(-1/3)^-3", "-27"),
+      (
+        "With[{r = (194/77)^5999}, \
+         {Numerator[r] == 194^5999, Denominator[r] == 77^5999}]",
+        "{True, True}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // Took 36 s when the powers were reduced again.
+  #[test]
+  fn n_of_a_huge_power_is_fast() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret("Floor[Log10[N[(194/77)^59999, 30]]] > 24000").unwrap(),
+      "True"
+    );
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+  }
+}
+
 // Binomial and Multinomial of non-integer arguments evaluate at arbitrary
 // precision, under N[…, p] and with arbitrary-precision arguments (#3783).
 mod binomial_arbitrary_precision {

@@ -268,7 +268,7 @@ fn keeps_exact_power_arg(name: &str, index: usize, arg: &Expr) -> bool {
 
 /// Is this an exact rational literal (integer, big integer, `p/q`, or a
 /// negation of one)?
-fn is_exact_rational(expr: &Expr) -> bool {
+pub(crate) fn is_exact_rational(expr: &Expr) -> bool {
   match expr {
     Expr::Integer(_) | Expr::BigInteger(_) => true,
     Expr::FunctionCall { name, args } if name == "Rational" => {
