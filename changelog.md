@@ -2,6 +2,14 @@
 
 # Unreleased
 
+- `DSolve` solves coupled linear systems with constant coefficients exactly
+    for a forcing that depends on the variable, and for boundary conditions
+    at several points or relating several unknowns (`p[1] == w'[1]`), which
+    used to stay unevaluated or give rounded coefficients. Contradictory
+    conditions give `{}` with `DSolve::bvnul`.
+- `NMaxValue`, `NMinimize` and `Minimize` look for the critical points of a
+    function of one variable with machine arithmetic, more than ten times as
+    fast for long expressions.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,

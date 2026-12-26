@@ -22504,6 +22504,19 @@ fn minimize_find_critical_points_newton(
 ) -> Result<Vec<Expr>, InterpreterError> {
   let df =
     simplify(crate::functions::calculus_ast::differentiate_expr(f, var)?);
+  // Thousands of probes: machine arithmetic, with the evaluator only for
+  // what does not compile or is not real there.
+  let vars = [var.to_string()];
+  let probe = |expr: &Expr| {
+    let compiled = crate::functions::ode_ast::CompiledReal::new(expr, &vars);
+    let expr = expr.clone();
+    move |x: f64| match compiled.as_ref().and_then(|c| c.sample(&[x])) {
+      Some(Some(value)) => Ok(value),
+      _ => find_root_eval_at(&expr, var, x),
+    }
+  };
+  let slope_at = probe(&df);
+  let height_at = probe(f);
 
   // A coarse sweep of starting points, so a periodic or oscillating
   // objective does not have its true optimum missed because every start
@@ -22516,7 +22529,7 @@ fn minimize_find_critical_points_newton(
   for &x0 in &starts {
     let mut x = x0;
     for _ in 0..100 {
-      let gval = find_root_eval_at(&df, var, x).unwrap_or(f64::NAN);
+      let gval = slope_at(x).unwrap_or(f64::NAN);
       if gval.is_nan() || gval.is_infinite() {
         break;
       }
@@ -22525,7 +22538,7 @@ fn minimize_find_critical_points_newton(
       }
       let hval = {
         let h = 1e-7;
-        let g1 = find_root_eval_at(&df, var, x + h).unwrap_or(f64::NAN);
+        let g1 = slope_at(x + h).unwrap_or(f64::NAN);
         if g1.is_nan() {
           break;
         }
@@ -22540,10 +22553,10 @@ fn minimize_find_critical_points_newton(
       }
     }
     if x.is_finite() {
-      let gval = find_root_eval_at(&df, var, x).unwrap_or(f64::INFINITY);
+      let gval = slope_at(x).unwrap_or(f64::INFINITY);
       // The slope of `Log[x]` is small far out, but not compared with what
       // a step of the size of `x` still changes.
-      let height = find_root_eval_at(f, var, x).unwrap_or(0.0).abs();
+      let height = height_at(x).unwrap_or(0.0).abs();
       if gval.abs() * x.abs().max(1.0) < 1e-6 * height.max(1.0) {
         // Check if this root is already found
         if !roots.iter().any(|&r| (r - x).abs() < 1e-6) {
