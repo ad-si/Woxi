@@ -347,10 +347,20 @@ pub(crate) fn split_graph_operands(
   }
 }
 
+/// How far apart, in edge lengths, the control points of neighboring curves
+/// joining the same two vertices sit in a `GraphPlot`: two edges bow out
+/// into a lens 0.18 edge lengths wide.
+const MULTIEDGE_SPREAD: f64 = 0.36;
+
+/// The farthest a control point of such a bundle gets from the straight
+/// edge, in edge lengths.
+const MULTIEDGE_MAX_BOW: f64 = 0.6;
+
 /// The symbolic picture a plain `GraphPlot[…]` evaluates to in Wolfram:
 /// `Graphics[GraphicsComplex[coords, {edges, vertices}], {FormatType ->
 /// TraditionalForm, FrameTicks -> None}]`, with the edges as one indexed
-/// `Arrow` and every vertex as an indexed `Disk`. Demonstrations take it
+/// `Arrow` (repeated ones each as a curved `Arrow[BezierCurve[…]]`) and every
+/// vertex as an indexed `Disk`. Demonstrations take it
 /// apart (`GraphPlot[g][[1, 1]]` for the vertex positions), so the shape
 /// matters, not just the picture. `None` when an edge names an unknown
 /// vertex or the coordinates do not cover every vertex.
@@ -382,6 +392,50 @@ pub fn legacy_graph_plot(
   if !directed {
     pairs.sort_unstable();
   }
+  // Edges joining the same two vertices (either way round) are drawn as
+  // curves bowed apart by their place in the bundle, each its own `Arrow`.
+  let mut bundles: std::collections::HashMap<(usize, usize), usize> =
+    std::collections::HashMap::new();
+  for &(i, j) in pairs.iter().filter(|(i, j)| i != j) {
+    *bundles.entry((i.min(j), i.max(j))).or_default() += 1;
+  }
+  let mut drawn: std::collections::HashMap<(usize, usize), usize> =
+    std::collections::HashMap::new();
+  let mut curves: Vec<Expr> = Vec::new();
+  pairs.retain(|&(i, j)| {
+    let key = (i.min(j), i.max(j));
+    let total = bundles.get(&key).copied().unwrap_or(1);
+    if total < 2 {
+      return true;
+    }
+    let place = drawn.entry(key).or_default();
+    let offset = *place as f64 - (total as f64 - 1.0) / 2.0;
+    *place += 1;
+    // The middle edge of an odd bundle runs straight.
+    if offset == 0.0 {
+      return true;
+    }
+    // The control points sit `MULTIEDGE_SPREAD` edge lengths apart, closer
+    // in a large bundle so that its outermost curves stay near the edge.
+    let outer = (total as f64 - 1.0) / 2.0;
+    let bow = offset * MULTIEDGE_SPREAD.min(MULTIEDGE_MAX_BOW / outer);
+    let ((x1, y1), (x2, y2)) = (coords[key.0 - 1], coords[key.1 - 1]);
+    let control = Expr::List(
+      vec![
+        Expr::Real(f64::midpoint(x1, x2) - (y2 - y1) * bow),
+        Expr::Real(f64::midpoint(y1, y2) + (x2 - x1) * bow),
+      ]
+      .into(),
+    );
+    curves.push(crate::helpers::call1(
+      "BezierCurve",
+      Expr::List(
+        vec![Expr::Integer(i as i128), control, Expr::Integer(j as i128)]
+          .into(),
+      ),
+    ));
+    false
+  });
   // The marker radius scales with the drawing: 71/6280 of its larger
   // extent (Wolfram's value for a two-vertex path of length 2 is 71/3140).
   let extent = |f: fn(&(f64, f64)) -> f64| {
@@ -415,26 +469,33 @@ pub fn legacy_graph_plot(
   );
   let arrow =
     |spec: Expr| crate::helpers::call("Arrow", vec![spec, radius.clone()]);
+  let curved_arrows: Vec<Expr> = curves.into_iter().map(arrow).collect();
   let edge_group = if directed {
     let spec = match pairs.as_slice() {
-      [single] => pair(single),
-      _ => Expr::List(pairs.iter().map(pair).collect()),
+      [single] => Some(pair(single)),
+      [] if !curved_arrows.is_empty() => None,
+      _ => Some(Expr::List(pairs.iter().map(pair).collect())),
     };
-    vec![
+    let mut group = vec![
       crate::helpers::call1(
         "Arrowheads",
         Expr::Identifier("Medium".to_string()),
       ),
       edge_style,
-      arrow(spec),
-    ]
+    ];
+    group.extend(spec.map(arrow));
+    group.extend(curved_arrows);
+    group
   } else {
+    let mut arrows = Vec::with_capacity(curved_arrows.len() + 1);
+    if !pairs.is_empty() || curved_arrows.is_empty() {
+      arrows.push(arrow(Expr::List(pairs.iter().map(pair).collect())));
+    }
+    arrows.extend(curved_arrows);
     vec![
       edge_style,
       crate::helpers::call1("Arrowheads", Expr::Real(0.0)),
-      Expr::List(
-        vec![arrow(Expr::List(pairs.iter().map(pair).collect()))].into(),
-      ),
+      Expr::List(arrows.into()),
     ]
   };
   let mut vertex_group = vec![crate::helpers::call(

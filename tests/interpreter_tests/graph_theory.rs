@@ -13792,3 +13792,58 @@ mod independent_components {
     );
   }
 }
+
+/// Regression: `GraphPlot` drew the edges joining the same two vertices on
+/// top of each other instead of as separate curves.
+mod graph_plot_multiedges {
+  use super::super::case_helpers::assert_case;
+  use super::*;
+
+  #[test]
+  fn repeated_edges_are_curves_of_their_own() {
+    assert_case(
+      "count[g_, opts___] := With[{p = GraphPlot[g, opts]}, \
+       {Length[Cases[p, _BezierCurve, Infinity]], \
+       Cases[p, Arrow[l_List, _] :> l, Infinity]}]; \
+       {count[{1 -> 2, 2 -> 3}], count[{1 -> 2, 2 -> 3, 2 -> 1}], \
+       count[{1 -> 2, 1 -> 2}], count[{1 -> 2, 1 -> 2, 1 -> 2}], \
+       count[{1 -> 2, 2 -> 1}, DirectedEdges -> True]}",
+      "{{0, {{{1, 2}, {2, 3}}}}, {2, {{{2, 3}}}}, {2, {}}, \
+       {2, {{{1, 2}}}}, {2, {}}}",
+    );
+  }
+
+  #[test]
+  fn curves_bow_to_opposite_sides_of_the_edge() {
+    assert_case(
+      "Cases[GraphPlot[{a -> b, b -> a}, VertexCoordinates -> \
+       {{0, 0}, {2, 0}}], BezierCurve[{i_, {x_, y_}, j_}] :> \
+       {i, Round[x, 0.01], Sign[y], j}, Infinity]",
+      "{{1, 1., -1, 2}, {1, 1., 1, 2}}",
+    );
+  }
+
+  #[test]
+  fn curved_edges_are_drawn() {
+    let polylines = |edges: &str| {
+      let svg =
+        interpret(&format!("ExportString[GraphPlot[{edges}], \"SVG\"]"))
+          .unwrap();
+      assert!(!svg.contains("<title>"), "{svg}");
+      svg.matches("<polyline").count()
+    };
+    assert_eq!(polylines("{1 -> 2, 2 -> 3}"), 2);
+    assert_eq!(polylines("{1 -> 2, 2 -> 3, 1 -> 2, 3 -> 2}"), 4);
+  }
+
+  #[test]
+  fn graphics_complex_indices_inside_a_nested_curve() {
+    assert_case(
+      "Normal[GraphicsComplex[{{0, 0}, {4, 0}, {2, 3}}, \
+       {Arrow[BezierCurve[{1, 3, 2}]], Arrow[BSplineCurve[{1, {5, 5}, 2}], \
+       1]}]]",
+      "{Arrow[BezierCurve[{{0, 0}, {2, 3}, {4, 0}}]], \
+       Arrow[BSplineCurve[{{0, 0}, {5, 5}, {4, 0}}], 1]}",
+    );
+  }
+}

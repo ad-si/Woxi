@@ -84710,13 +84710,14 @@ fn pane_resize_to_fit_rewraps_text_at_the_scaled_width() {
   assert!(!svg.contains("paneClip"), "{svg}");
   // Scaled up past the 16pt size, so the 26 letters take three lines.
   assert_eq!(svg.matches("<text ").count(), 3, "{svg}");
-  let prefix = "<svg width=\"200.0\" height=\"";
-  let inner = svg.find(prefix).expect(&svg);
-  let height: f64 = svg[inner + prefix.len()..]
-    .split('"')
-    .next()
-    .and_then(|h| h.parse().ok())
-    .expect(&svg);
+  // The scaled text fills the box's height without leaving its width.
+  let scaled = svg.split("<svg ").nth(2).expect(&svg);
+  let size = |name: &str| -> f64 {
+    let value = scaled.split(&format!("{name}=\"")).nth(1).expect(&svg);
+    value.split('"').next().unwrap().parse().expect(&svg)
+  };
+  let (width, height) = (size("width"), size("height"));
+  assert!(width > 180.0 && width <= 200.0, "{svg}");
   assert!(height > 80.0 && height <= 100.0, "{svg}");
   // Text without `ResizeToFit` keeps its size and breaks at the box width.
   let plain = export_svg(

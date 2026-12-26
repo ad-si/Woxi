@@ -6653,25 +6653,26 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
       }
       _ => false,
     };
-  let expr = pane_width
-    .and_then(|w| {
-      let flowed = if shown_as_text {
-        helpers::call1("Text", expr.clone())
-      } else {
-        expr.clone()
-      };
-      let lines =
-        evaluator::dispatch::io_functions::wrap_pane_text(&flowed, w, 14.0)?;
-      Some(match pane_box {
-        Some((_, _, align, _)) => {
-          evaluator::dispatch::io_functions::align_pane_lines(
-            &expr, lines, align,
-          )
-        }
-        None => lines,
-      })
+  let flowed_lines = pane_width.and_then(|w| {
+    let flowed = if shown_as_text {
+      helpers::call1("Text", expr.clone())
+    } else {
+      expr.clone()
+    };
+    let lines =
+      evaluator::dispatch::io_functions::wrap_pane_text(&flowed, w, 14.0)?;
+    Some(match pane_box {
+      Some((_, _, align, _)) => {
+        evaluator::dispatch::io_functions::align_pane_lines(&expr, lines, align)
+      }
+      None => lines,
     })
-    .unwrap_or(expr);
+  });
+  // The lines start at the pane's very edge, as text on one line does.
+  let flush_lines = flowed_lines.as_ref().is_some_and(|lines| {
+    evaluator::dispatch::io_functions::pane_lines_are_inset(&expr, lines)
+  });
+  let expr = flowed_lines.unwrap_or(expr);
   // A table wider than a width-only pane wraps the text of its widest
   // column to fit (a fixed `{w, h}` box does so in `keep_fixed_pane_box`).
   let expr = pane_width
@@ -6777,7 +6778,10 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
   let expr = render_captioned_panel_if_needed(expr);
   let expr = render_framed_if_needed(expr);
   let expr = render_rotate_if_needed(expr);
-  let result = render_highlighted_if_needed(expr);
+  let mut result = render_highlighted_if_needed(expr);
+  if flush_lines && let syntax::Expr::Graphics { svg, .. } = &mut result {
+    *svg = functions::graphics::without_text_column_inset(svg);
+  }
   match (pane_box, &result) {
     (Some((w, h, align, shrink)), syntax::Expr::Graphics { svg, .. }) => {
       let clipped = functions::graphics::clip_svg_to_pane_box(
