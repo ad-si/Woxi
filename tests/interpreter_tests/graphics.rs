@@ -19067,7 +19067,7 @@ mod plot3d {
       let floor = "{Blue, Polygon[{{-1,-2,0}, {1,-2,0}, {1,2,0}, {-1,2,0}}]}";
       for scene in [format!("{wall}, {floor}"), format!("{floor}, {wall}")] {
         let svg = export_svg(&format!(
-          "Graphics3D[{{Opacity[0.7], {scene}}}, Lighting -> None, \
+          "Graphics3D[{{Opacity[0.7], {scene}}}, \
            Boxed -> False, ViewPoint -> {{4, 1, 1}}]"
         ));
         let mut fills: std::collections::BTreeMap<&str, usize> =
