@@ -1994,6 +1994,23 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Integrate", args));
   }
 
+  // Erf[a, b] is Erf[b] - Erf[a].
+  if let Expr::FunctionCall { name, args: ends } = &args[0]
+    && name == "Erf"
+    && let [from, to] = ends.as_slice()
+    && let [_, Expr::Identifier(var)] = args
+    && !is_constant_wrt(&args[0], var)
+  {
+    let split = minus2(call1("Erf", to.clone()), call1("Erf", from.clone()));
+    let result = integrate_ast(&[split, args[1].clone()])?;
+    if !crate::functions::math_ast::numeric_utils::expr_contains_head(
+      &result,
+      "Integrate",
+    ) {
+      return Ok(result);
+    }
+  }
+
   // `Integrate[f, {x, y} ∈ region]`, or `p ∈ region` for the whole point.
   if let Expr::FunctionCall { name, args: parts } = &args[1]
     && name == "Element"
@@ -22078,21 +22095,85 @@ fn limit_along_direction(
   }))
 }
 
+/// Whether the sum `e` has a term like `Tan[x]/x` that is singular at
+/// arbitrarily large values of `var`, so that it has no limit there whatever
+/// the other factors and terms do. `false` where poles could cancel: with
+/// other trigonometric functions in the term, or poles in several terms.
+fn has_poles_towards_infinity(e: &Expr, var: &str) -> bool {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors, max_power_int,
+  };
+  let is_real_polynomial = |u: &Expr| {
+    let mut names = std::collections::HashSet::new();
+    crate::functions::polynomial_ast::collect_variables(u, &mut names);
+    names.len() == 1
+      && names.contains(var)
+      && max_power_int(u, var).is_some_and(|degree| degree >= 1)
+      && !crate::functions::assumed_sign::mentions_imaginary_unit(u)
+  };
+  let is_pole_factor = |factor: &Expr| {
+    let base = match factor {
+      Expr::FunctionCall { name, args } if name == "Power" => match &args[..] {
+        [base, Expr::Integer(1..)] => base,
+        _ => return false,
+      },
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } if matches!(right.as_ref(), Expr::Integer(1..)) => left.as_ref(),
+      _ => factor,
+    };
+    matches!(base, Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Tan" | "Cot" | "Sec" | "Csc")
+        && args.len() == 1
+        && is_real_polynomial(&args[0]))
+  };
+  let mentions_trig = |factor: &Expr| {
+    ["Sin", "Cos", "Tan", "Cot", "Sec", "Csc"]
+      .iter()
+      .any(|head| crate::functions::math_ast::expr_contains_head(factor, head))
+  };
+  let mut singular_terms = 0;
+  for term in collect_additive_terms(e) {
+    let factors = collect_multiplicative_factors(&term);
+    let poles = factors.iter().filter(|f| is_pole_factor(f)).count();
+    let trig = factors.iter().filter(|f| mentions_trig(f)).count();
+    if poles == 0 {
+      continue;
+    }
+    if poles > 1 || trig > 1 {
+      return false;
+    }
+    singular_terms += 1;
+  }
+  singular_terms == 1
+}
+
 pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(limit) = limit_along_direction(args)? {
     return Ok(limit);
   }
   // A series has the limit of its polynomial away from its own point.
-  fn series_away_from(e: &Expr, point: &str) -> bool {
+  fn series_away_from(e: &Expr, var: &str, point: &str) -> bool {
     matches!(e, Expr::FunctionCall { name, args } if name == "SeriesData"
       && args.len() == 6
+      && crate::syntax::expr_to_string(&args[0]) == var
       && crate::syntax::expr_to_string(&args[1]) != point)
       || crate::syntax::expr_children(e)
         .into_iter()
-        .any(|c| series_away_from(c, point))
+        .any(|c| series_away_from(c, var, point))
   }
-  if let [f, Expr::Rule { replacement, .. }, ..] = args
-    && series_away_from(f, &crate::syntax::expr_to_string(replacement))
+  if let [
+    f,
+    Expr::Rule {
+      pattern,
+      replacement,
+    },
+    ..,
+  ] = args
+    && let var = crate::syntax::expr_to_string(pattern)
+    && series_away_from(f, &var, &crate::syntax::expr_to_string(replacement))
   {
     let mut of_polynomial = args.to_vec();
     of_polynomial[0] = crate::evaluator::evaluate_expr_to_expr(&call1(
@@ -22105,6 +22186,33 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ) {
       return limit_ast(&of_polynomial);
     }
+  }
+  // A series in another variable is no function of this one.
+  if let [
+    Expr::FunctionCall { name, args: parts },
+    Expr::Rule { pattern, .. },
+  ] = args
+    && name == "SeriesData"
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && parts.iter().all(|p| is_constant_wrt(p, var))
+  {
+    return Ok(args[0].clone());
+  }
+  if let [
+    f,
+    Expr::Rule {
+      pattern,
+      replacement,
+    },
+    ..,
+  ] = args
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && (matches!(replacement.as_ref(), Expr::Identifier(i) | Expr::Constant(i)
+      if i == "Infinity")
+      || crate::functions::math_ast::is_neg_infinity(replacement))
+    && has_poles_towards_infinity(f, var)
+  {
+    return Ok(id_expr("Indeterminate"));
   }
   let conditional = CONDITIONAL_LIMIT.with(|c| c.replace(false));
   // Limit[f, {x1 -> a1, …, xn -> an}] is the nested limit

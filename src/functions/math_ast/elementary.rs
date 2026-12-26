@@ -126,6 +126,11 @@ pub fn abs_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           pulled.push(size);
           simplified = true;
+        } else if let Some((base, exponent)) = as_power(f)
+          && is_strictly_positive_real(base)
+        {
+          pulled.push(pow(base.clone(), call1("Re", exponent.clone())));
+          simplified = true;
         } else {
           kept.push((*f).clone());
         }
@@ -3962,6 +3967,12 @@ pub fn fractional_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "FractionalPart expects exactly 1 argument".into(),
     ));
+  }
+  if let Some(r) = crate::functions::interval_ast::map_monotonic_interval(
+    "FractionalPart",
+    &args[0],
+  ) {
+    return Ok(r);
   }
   // FractionalPart of an integer-valued expression is 0. IntegerPart, Floor,
   // Ceiling, and Round always return integers, so the fractional part of any

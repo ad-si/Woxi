@@ -1163,6 +1163,91 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[var],
       ))
     }
+    ("RotationMatrix", [Expr::List(pair)] | [_, Expr::List(pair)])
+    | ("RotationTransform", [_, Expr::List(pair), ..])
+      if pair.len() == 2
+        && let [Expr::List(u), Expr::List(v)] = &pair[..]
+        && u.len() == v.len()
+        && let Some(zero) = pair.iter().find(|v| is_zero_vector(v)) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::idir: Direction vector {{}} has zero magnitude."),
+        &[zero],
+      ))
+    }
+    ("RotationMatrix", [_, axis @ Expr::List(items)])
+      if items.len() == 3 && is_zero_vector(axis) =>
+    {
+      Some(format_message_slots(
+        "RotationMatrix::idir: Direction vector {} has zero magnitude.",
+        &[axis],
+      ))
+    }
+    (
+      "ShearingTransform" | "ShearingMatrix",
+      [_, direction @ Expr::List(v), normal @ Expr::List(n), ..],
+    ) if v.len() == n.len()
+      && let Some(zero) =
+        [direction, normal].into_iter().find(|v| is_zero_vector(v)) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::idir: Direction vector {{}} has zero magnitude."),
+        &[zero],
+      ))
+    }
+    (
+      "ShearingTransform",
+      [_, direction @ Expr::List(v), normal @ Expr::List(n), ..],
+    ) if v.len() == n.len()
+      && v.len() > 1
+      && crate::functions::linear_algebra_ast::are_parallel(v, n) =>
+    {
+      Some(format_message_slots(
+        "ShearingTransform::proj: The projection of {} onto the plane \
+         defined by {} has zero magnitude.",
+        &[direction, normal],
+      ))
+    }
+    (
+      "SymmetricGroup" | "AlternatingGroup" | "CyclicGroup" | "DihedralGroup",
+      [Expr::Integer(degree)],
+    ) if *degree < 0 => Some(format_message_slots(
+      &format!(
+        "{name}::intnm: Non-negative machine-sized integer expected at \
+         position 1 in {{}}."
+      ),
+      &[&call()],
+    )),
+    ("LUDecomposition", [matrix])
+      if crate::functions::predicate_ast::is_numeric_q(matrix) =>
+    {
+      Some(format_message_slots(
+        "LUDecomposition::matrix: Argument {} at position 1 is not a \
+         nonempty rectangular matrix.",
+        &[matrix],
+      ))
+    }
+    ("DigitSum", [number, ..])
+      if matches!(number, Expr::Real(_))
+        || matches!(number, Expr::FunctionCall { name, .. }
+          if name == "Rational") =>
+    {
+      Some(format_message_slots(
+        "DigitSum::int: Integer expected at position 1 in {}.",
+        &[number],
+      ))
+    }
+    ("DigitSum", [Expr::Integer(_) | Expr::BigInteger(_), base, ..])
+      if matches!(base, Expr::Integer(b) if *b < 2)
+        || matches!(base, Expr::Real(_))
+        || matches!(base, Expr::FunctionCall { name, .. }
+          if name == "Rational") =>
+    {
+      Some(format_message_slots(
+        "DigitSum::ibase: Base {} is not an integer greater than 1.",
+        &[base],
+      ))
+    }
     ("RotationTransform", [Expr::List(pair)] | [Expr::List(pair), _])
       if pair.len() == 2
         && pair.iter().all(|v| matches!(v, Expr::List(_)))
@@ -1173,12 +1258,13 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[zero],
       ))
     }
-    ("RotationTransform", [_, axis])
+    ("RotationTransform" | "RotationMatrix", [_, axis])
       if crate::functions::predicate_ast::is_numeric_q(axis) =>
     {
       Some(format_message_slots(
-        "RotationTransform::inpf2: {} is not a vector or a list of two \
-         vectors.",
+        &format!(
+          "{name}::inpf2: {{}} is not a vector or a list of two vectors."
+        ),
         &[axis],
       ))
     }
@@ -1459,6 +1545,20 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[&spec[0]],
       ))
     }
+    ("Drop" | "Take", [_, _, _, ..])
+      if let Some(position) = args.iter().skip(1).position(|spec| {
+        !crate::functions::list_helpers_ast::seq_spec_shape_ok(spec)
+      }) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::seqs: Sequence specification (+n, -n, {{+n}}, {{-n}}, \
+           {{m, n}} or {{m, n, s}}) expected at position {} in {{}}.",
+          position + 2
+        ),
+        &[&call()],
+      ))
+    }
     ("BernsteinBasis", [degree, _, _])
       if matches!(degree, Expr::Integer(..=-1) | Expr::Real(_))
         || matches!(degree, Expr::FunctionCall { name, .. }
@@ -1470,6 +1570,24 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[&call()],
       ))
     }
+    ("BernsteinBasis", [_, index, _])
+      if crate::functions::predicate_ast::is_numeric_q(index)
+        && !matches!(index, Expr::Integer(0..)) =>
+    {
+      Some(format_message_slots(
+        "BernsteinBasis::intnm: Non-negative machine-sized integer expected \
+         at position 2 in {}.",
+        &[&call()],
+      ))
+    }
+    (
+      "BernsteinBasis",
+      [Expr::Integer(degree), index @ Expr::Integer(i), _],
+    ) if i > degree => Some(format_message_slots(
+      "BernsteinBasis::invidx2: Index {} should be a machine-sized integer \
+         between 0 and {}.",
+      &[index, &Expr::Integer(*degree)],
+    )),
     ("CardinalBSplineBasis", [degree, _])
       if matches!(degree, Expr::Real(_) | Expr::String(_) | Expr::List(_))
         || matches!(degree, Expr::FunctionCall { name, .. }

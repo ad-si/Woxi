@@ -307,7 +307,11 @@ fn validate_take_extreme(name: &str, args: &[Expr]) -> Option<TakeExtreme> {
   let Expr::List(items) = &args[0] else {
     return None;
   };
-  let len = items.len() as i128;
+  // Entries like `Missing[…]` are not counted.
+  let len = items
+    .iter()
+    .filter(|item| !list_helpers_ast::is_excluded_by_default(item))
+    .count() as i128;
   let spec = &args[1];
 
   // UpTo[k] with a non-negative k clamps to the available length.

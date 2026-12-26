@@ -689,46 +689,11 @@ fn dispatch_resolved(
     }
     "NumericalSort" if args.len() == 1 => {
       if let Expr::List(ref elems) = args[0] {
-        // The real value of an expression, evaluating constants and exact
-        // forms (Pi, Sqrt[2], 1/3, …) via N; None for non-numeric atoms.
-        fn num_val(e: &Expr) -> Option<f64> {
-          match e {
-            Expr::Identifier(i) if i == "Infinity" => {
-              return Some(f64::INFINITY);
-            }
-            _ if crate::functions::math_ast::is_neg_infinity(e) => {
-              return Some(f64::NEG_INFINITY);
-            }
-            _ => {}
-          }
-          if let Some(v) = crate::functions::math_ast::expr_to_f64(e) {
-            return Some(v);
-          }
-          let n =
-            crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone()))
-              .ok()?;
-          crate::functions::math_ast::expr_to_f64(&n)
-        }
-        // Compare by numeric value; vectors compare component-wise. Non-numeric
-        // elements (strings, free symbols) fall back to canonical order.
-        fn cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
-          use std::cmp::Ordering;
-          if let (Expr::List(la), Expr::List(lb)) = (a, b) {
-            for (x, y) in la.iter().zip(lb.iter()) {
-              let c = cmp(x, y);
-              if c != Ordering::Equal {
-                return c;
-              }
-            }
-            return la.len().cmp(&lb.len());
-          }
-          match (num_val(a), num_val(b)) {
-            (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
-            _ => expr_to_string(a).cmp(&expr_to_string(b)),
-          }
-        }
         let mut items: Vec<Expr> = elems.to_vec();
-        crate::functions::list_helpers_ast::sort_by_tolerant(&mut items, cmp);
+        crate::functions::list_helpers_ast::sort_by_tolerant(
+          &mut items,
+          crate::functions::list_helpers_ast::numerical_cmp,
+        );
         return Some(Ok(Expr::List(items.into())));
       }
     }

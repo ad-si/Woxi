@@ -211,6 +211,18 @@ pub(crate) fn vector_argument_depth_check(
   None
 }
 
+/// The Bray-Curtis distance `num/den`, infinite when the total vanishes.
+fn quotient_or_infinity(
+  num: Expr,
+  den: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let den = evaluate_expr_to_expr(den)?;
+  if matches!(den, Expr::Integer(0)) || matches!(den, Expr::Real(0.0)) {
+    return Ok(id_expr("Infinity"));
+  }
+  evaluate_expr_to_expr(&div2(num, den))
+}
+
 pub fn dispatch_math_functions(
   name: &str,
   args: &[Expr],
@@ -4220,7 +4232,10 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         _ => vec![],
       };
       let substituted = substitute_complex_vars(&args[0], &vars);
-      return Some(Ok(complex_expand_with_expand(&substituted)));
+      let outer = COMPLEX_VARIABLES.with(|v| v.replace(vars));
+      let expanded = complex_expand_with_expand(&substituted);
+      COMPLEX_VARIABLES.with(|v| v.replace(outer));
+      return Some(Ok(expanded));
     }
     "TrigReduce" if args.len() == 1 => {
       return Some(crate::functions::math_ast::trig_reduce_ast(args));
@@ -5016,8 +5031,7 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           plus2(args[0].clone(), times2(Expr::Integer(-1), args[1].clone())),
         );
         let den = call1("Abs", plus2(args[0].clone(), args[1].clone()));
-        let result = div2(num, den);
-        return Some(evaluate_expr_to_expr(&result));
+        return Some(quotient_or_infinity(num, &den));
       }
       if let (Expr::List(a), Expr::List(b)) = (&args[0], &args[1])
         && a.len() == b.len()
@@ -5032,10 +5046,7 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           ));
           den_terms.push(call1("Abs", plus2(ai.clone(), bi.clone())));
         }
-        let num = plus(num_terms);
-        let den = plus(den_terms);
-        let result = div2(num, den);
-        return Some(evaluate_expr_to_expr(&result));
+        return Some(quotient_or_infinity(plus(num_terms), &plus(den_terms)));
       }
     }
     "CanberraDistance" if args.len() == 2 => {
@@ -6123,6 +6134,20 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           None => return nodim(),
         },
       };
+      let mut lengths = Vec::with_capacity(rank);
+      let mut level = &args[0];
+      while let Expr::List(items) = level {
+        lengths.push(items.len());
+        let Some(first) = items.first() else { break };
+        level = first;
+      }
+      if lengths.iter().chain(&dims).any(|&count| count < 2) {
+        crate::emit_message(
+          "ArrayResample::minpts: The \"Point\" scheme requires at least two \
+           samples per dimension.",
+        );
+        return Some(Ok(unevaluated("ArrayResample", args)));
+      }
       return Some(Ok(resample_array(&args[0], &dims)));
     }
     // PolynomialLCM[p1, p2, ...] — least common multiple of polynomials
@@ -6810,6 +6835,13 @@ fn substitute_complex_vars(expr: &Expr, vars: &[String]) -> Expr {
     ),
     _ => expr.clone(),
   }
+}
+
+thread_local! {
+  /// The variables that the running `ComplexExpand[expr, vars]` takes to be
+  /// complex.
+  static COMPLEX_VARIABLES: std::cell::RefCell<Vec<String>> =
+    const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// ComplexExpand[expr] — expand complex-valued functions assuming all
@@ -7883,6 +7915,15 @@ fn complex_fractional_power(base: &Expr, exp: &Expr) -> Option<Expr> {
 
 fn complex_expand_recursive(expr: &Expr) -> Expr {
   match expr {
+    // The parts of a complex variable are the atoms of the expansion.
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Re" | "Im")
+        && let [Expr::Identifier(variable)] = &args[..]
+        && COMPLEX_VARIABLES
+          .with(|vars| vars.borrow().iter().any(|v| v == variable)) =>
+    {
+      expr.clone()
+    }
     Expr::FunctionCall { name, args } if args.len() == 1 => {
       let arg = &args[0];
       // ComplexExpand distributes Abs across multiplicative factors:

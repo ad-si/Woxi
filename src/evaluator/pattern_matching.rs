@@ -6035,7 +6035,45 @@ fn canonical_arithmetic_form(expr: &Expr) -> Option<Expr> {
   }
   let (head, args) =
     crate::functions::list_helpers_ast::expr_to_head_args(expr)?;
-  Some(crate::functions::expr_form::compose_expr(&head, &args))
+  // `a - b c` is `Plus[a, Times[-1, b, c]]` and `a - 2` is `Plus[a, -2]`:
+  // the minus joins the product or the number it stands before.
+  let args: Vec<Expr> = args.iter().map(join_minus).collect();
+  let joined =
+    join_minus(&crate::functions::expr_form::compose_expr(&head, &args));
+  Some(joined)
+}
+
+/// `Times[-1, e]` with `e` a product or a number as a single product or
+/// number; every other expression as it is.
+fn join_minus(expr: &Expr) -> Expr {
+  let factors = match expr {
+    Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      left,
+      right,
+    } => vec![left.as_ref().clone(), right.as_ref().clone()],
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      operand,
+    } => vec![Expr::Integer(-1), operand.as_ref().clone()],
+    _ => return expr.clone(),
+  };
+  let [Expr::Integer(-1), operand] = factors.as_slice() else {
+    return expr.clone();
+  };
+  match operand {
+    Expr::Integer(n) if *n != i128::MIN => Expr::Integer(-n),
+    Expr::Real(x) => Expr::Real(-x),
+    _ => match crate::functions::list_helpers_ast::expr_to_head_args(operand) {
+      Some((head, inner)) if head == "Times" => {
+        let mut joined = vec![Expr::Integer(-1)];
+        joined.extend(inner);
+        crate::helpers::call("Times", joined)
+      }
+      _ => expr.clone(),
+    },
+  }
 }
 
 fn match_pattern_impl(
@@ -7113,7 +7151,9 @@ pub fn get_expr_head(expr: &Expr) -> String {
     {
       "NearestFunction"
     }
-    Expr::FunctionCall { name, .. } => name.as_str(),
+    Expr::FunctionCall { name, .. } => name
+      .strip_prefix(super::assignment::FROZEN_HEAD)
+      .unwrap_or(name.as_str()),
     Expr::Association(_) => "Association",
     Expr::BinaryOp { op, .. } => match op {
       BinaryOperator::Plus | BinaryOperator::Minus => "Plus",

@@ -137,9 +137,10 @@ fn reject_invalid_constraints(
   // `Minimize[f, cons, vars, dom]`: the variables come third unless a domain
   // does.
   let named_domain = |e: &Expr| matches!(e, Expr::Identifier(d) if matches!(d.as_str(), "Reals" | "Integers"));
+  let other_domain = |e: &Expr| matches!(e, Expr::Identifier(d) if matches!(d.as_str(), "Rationals" | "Primes" | "Algebraics" | "Booleans"));
   if exact
     && let [_, _, .., last] = args
-    && args.len() == 4
+    && (args.len() == 4 || args.len() == 3 && other_domain(last))
     && !named_domain(last)
     && crate::functions::expr_form::rule_parts(last).is_none()
   {

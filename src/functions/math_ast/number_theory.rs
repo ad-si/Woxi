@@ -1413,14 +1413,13 @@ pub fn bernoulli_b_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(n) if n >= 0 => n as usize,
     _ => {
       let call = unevaluated("BernoulliB", args);
-      // A concrete first argument that isn't a non-negative integer (a
-      // negative integer, a real, or a rational) emits intnm; a symbolic
-      // argument stays unevaluated silently. The two-argument polynomial
-      // form never emits this message.
-      if args.len() == 1 && is_concrete_number(&args[0]) {
-        crate::emit_message(&format!(
-          "BernoulliB::intnm: Non-negative machine-sized integer expected at position 1 in {}.",
-          crate::syntax::expr_to_message_form(&call)
+      // Anything numeric but a non-negative integer is reported.
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "BernoulliB::intnm: Non-negative machine-sized integer expected at \
+           position 1 in ",
+          &call,
+          ".",
         ));
       }
       return Ok(call);
@@ -1674,13 +1673,13 @@ pub fn euler_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(n) if n >= 0 => n as usize,
     _ => {
       let call = unevaluated("EulerE", args);
-      // As with BernoulliB: a concrete non-(non-negative-integer) first
-      // argument emits intnm; symbolic stays silent; the polynomial form
-      // never emits it.
-      if args.len() == 1 && is_concrete_number(&args[0]) {
-        crate::emit_message(&format!(
-          "EulerE::intnm: Non-negative machine-sized integer expected at position 1 in {}.",
-          crate::syntax::expr_to_message_form(&call)
+      // Anything numeric but a non-negative integer is reported.
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "EulerE::intnm: Non-negative machine-sized integer expected at \
+           position 1 in ",
+          &call,
+          ".",
         ));
       }
       return Ok(call);
@@ -2378,7 +2377,7 @@ fn harmonic_number_decorated(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map(|i| {
         times2(
           pow2(s.clone(), Expr::Integer(i)),
-          pow2(Expr::Integer(i), neg(r.clone())),
+          pow2(pow2(Expr::Integer(i), r.clone()), Expr::Integer(-1)),
         )
       })
       .collect();
@@ -2556,8 +2555,14 @@ pub fn harmonic_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // symbolic.
       if n <= 4 {
         let mut terms: Vec<Expr> = Vec::with_capacity(n as usize);
+        let unbounded = matches!(order, Expr::Identifier(o) if o == "Infinity");
         for i in 1..=n {
-          if i == 1 {
+          if unbounded {
+            terms.push(pow2(
+              pow2(Expr::Integer(i), order.clone()),
+              Expr::Integer(-1),
+            ));
+          } else if i == 1 {
             terms.push(Expr::Integer(1));
           } else {
             let neg_order = neg(order.clone());

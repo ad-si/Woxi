@@ -2070,6 +2070,9 @@ pub fn marcum_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // a = 0: GammaRegularized[m, b^2/2]
   if is_expr_zero(a) {
+    if matches!(m, Expr::Integer(v) if *v <= 0) {
+      return Ok(Expr::Integer(0));
+    }
     return crate::evaluator::evaluate_expr_to_expr(&call(
       "GammaRegularized",
       vec![
@@ -2091,12 +2094,50 @@ pub fn marcum_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// Q_m(a, b) = sum_n Poisson(n; a^2/2) Q(m + n, b^2/2)
+/// `1 - MarcumQ[s, Sqrt[2 p], Sqrt[2 y]]`: the Poisson mixture of lower
+/// regularized gamma functions, each from its own power series. The order
+/// `s` is a positive integer.
+fn marcum_p_numeric(s: f64, p: f64, y: f64) -> f64 {
+  if y <= 0.0 {
+    return 0.0;
+  }
+  let lower_gamma = |s: f64| {
+    let mut term = if s <= 150.0 && y < 500.0 {
+      (1..=s as i32).fold((-y).exp(), |t, i| t * y / f64::from(i))
+    } else {
+      (s * y.ln() - y - lgamma(s + 1.0)).exp()
+    };
+    let mut sum = 0.0;
+    let mut k = s;
+    while term > sum * 1e-18 {
+      sum += term;
+      k += 1.0;
+      term *= y / k;
+    }
+    sum
+  };
+  let mut sum = 0.0;
+  let mut pois = (-p).exp();
+  for n in 0..4000 {
+    sum += pois * lower_gamma(s + n as f64);
+    pois *= p / (n + 1) as f64;
+    if pois < 1e-18 && n as f64 > p {
+      break;
+    }
+  }
+  sum
+}
+
 fn marcum_q_numeric(m: f64, a: f64, b: f64) -> f64 {
   if b <= 0.0 {
     return 1.0;
   }
   let p = a * a / 2.0;
   let y = b * b / 2.0;
+  // Q_m(a, b) = 1 - Q_(1-m)(b, a) for the orders 0, -1, -2, …
+  if m <= 0.0 && m.fract() == 0.0 {
+    return marcum_p_numeric(1.0 - m, y, p);
+  }
   if p == 0.0 {
     return gamma_regularized_numeric(m, y);
   }

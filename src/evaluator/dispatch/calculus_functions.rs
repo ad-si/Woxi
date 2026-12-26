@@ -7862,7 +7862,10 @@ fn fourier_sin_cos_transform_inner(
         if n == "Power" && a.len() == 2
           && matches!(&a[0], Expr::Identifier(v) if v == t)
           && matches!(&a[1], Expr::Integer(2)));
-      if tsq_ok && !depends_on(c, t) {
+      // (A negative constant puts poles on the real line.)
+      let negative = crate::functions::math_ast::try_eval_to_f64(c)
+        .is_some_and(|v| v <= 0.0);
+      if tsq_ok && !negative && !depends_on(c, t) {
         let inv_amp = make_sqrt(make_power((*c).clone(), Expr::Integer(-1)));
         let decay = make_power(
           const_expr("E"),

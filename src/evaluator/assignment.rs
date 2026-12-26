@@ -693,14 +693,26 @@ fn pattern_specificity_score(
         && matches!(operands.first(),
           Some(Expr::FunctionCall { name, .. }) if name == "Length") =>
       {
-        2
+        // `{___}` takes any list, `{__}` leaves out the empty one.
+        if matches!(operands.get(1), Some(Expr::Integer(0))) {
+          3
+        } else {
+          2
+        }
       }
       _ => 0,
     };
-    crate::syntax::expr_children(e)
+    let nested = crate::syntax::expr_children(e)
       .into_iter()
       .map(nested_max_blank)
-      .fold(own, u8::max)
+      .fold(own, u8::max);
+    // What follows the first entries of a list (`y___` in `{x_, y___}`):
+    // the length of the list already tells how general the pattern is.
+    let is_list_rest = matches!(e, Expr::FunctionCall { name, args }
+      if name == "MatchQ"
+        && matches!(args.first(), Some(Expr::FunctionCall { name, .. })
+          if name == "Drop"));
+    if is_list_rest { nested.min(2) } else { nested }
   }
   // A slot holding a structure (`{a, ___}`, `g[x_]`) is more specific than
   // a plain blank in that slot however general the blanks inside it are:
@@ -973,6 +985,12 @@ fn slot_patterns(
       out.push(operands[1].clone());
       continue;
     }
+    // An anonymous blank is stored under a made-up name.
+    let name = if name.starts_with(ANONYMOUS_BLANK) {
+      String::new()
+    } else {
+      name.clone()
+    };
     let head = heads.get(i).cloned().flatten();
     let blank_type = blank_types.get(i).copied().unwrap_or(1);
     out.push(match defaults.get(i).and_then(|d| d.as_ref()) {
@@ -1146,8 +1164,12 @@ fn freeze_patterns(patterns: &[Expr]) -> Option<Vec<Expr>> {
   patterns.iter().map(|p| freeze(p, &unnamed)).collect()
 }
 
+/// What precedes the head of a frozen `x_h`: `_h` matches an expression with
+/// this head, but no pattern like `h[___]` does.
+pub(crate) const FROZEN_HEAD: &str = "Woxi`FrozenHead`";
+
 /// The frozen form of `pattern`. `x_` becomes `Woxi`Frozen[x]`, `x_h` becomes
-/// `h[x]`, and the tests of `x_h?t` follow as `h[x, t]`, where
+/// `Woxi`FrozenHead`h[x]`, and the tests of `x_h?t` follow as in `h[x, t]`, where
 /// [`accept_frozen`] looks for them. Only `x_Symbol` is a symbol. The same
 /// variable freezes to the same expression, so a pattern that repeats it
 /// (`x_` twice in `(c_.+d_.*x_)^m_ sin[e_.+f_.*x_]`) can still be matched by
@@ -1174,7 +1196,10 @@ fn freeze(pattern: &Expr, unnamed: &Cell<usize>) -> Option<Expr> {
       }
       let mut parts = vec![symbol];
       parts.extend(test.cloned());
-      Some(call(head.unwrap_or("Woxi`Frozen"), parts))
+      Some(match head {
+        Some(head) => call(&format!("{FROZEN_HEAD}{head}"), parts),
+        None => call("Woxi`Frozen", parts),
+      })
     };
   let blank_head = |args: &[Expr]| match args {
     [Expr::Identifier(head)] => Some(head.clone()),
@@ -1551,6 +1576,21 @@ fn count_specificity_clauses(c: &Expr) -> u32 {
       // checks count instead.
       u32::from(matches!(operands.get(1), Some(Expr::Integer(0))))
     }
+    // `{_, __}` asks for one entry more than `{__}`.
+    Expr::Comparison {
+      operators,
+      operands,
+    } if operators.first() == Some(&ComparisonOp::GreaterEqual)
+      && matches!(
+        operands.first(),
+        Some(Expr::FunctionCall { name, .. }) if name == "Length"
+      ) =>
+    {
+      match operands.get(1) {
+        Some(Expr::Integer(n)) if *n > 1 => (*n - 1).min(3) as u32,
+        _ => 0,
+      }
+    }
     // A nested structural pattern (`f[g[x_]]`) is stored as
     // `__StructuralPattern__[param, patternAST]`. Score it by how constrained
     // the pattern AST is, so a tighter inner pattern (`g[x_Integer]`) outranks a
@@ -1629,6 +1669,20 @@ fn collect_binary_children(
   }
 }
 
+/// The name of an argument slot for a blank without a name (`_`, `_h`) is
+/// this followed by its position. Only a slot that merely holds a guard has
+/// no name at all.
+const ANONYMOUS_BLANK: &str = "_blank";
+
+/// The name under which the `position`-th argument pattern is stored.
+pub(crate) fn slot_name(pattern_name: &str, position: usize) -> String {
+  if pattern_name.is_empty() {
+    format!("{ANONYMOUS_BLANK}{position}")
+  } else {
+    pattern_name.to_string()
+  }
+}
+
 /// Whether `name` is a synthetic parameter slot invented while lowering a
 /// definition (list destructuring, structural patterns, options, pattern
 /// tests, upvalue/downvalue placeholders) rather than a pattern variable the
@@ -1680,6 +1734,7 @@ pub fn pattern_blank_type(pattern: &Expr) -> u8 {
 
 fn is_synthetic_param(name: &str) -> bool {
   name.is_empty()
+    || name.starts_with(ANONYMOUS_BLANK)
     || name.starts_with("_lp")
     || name.starts_with("__sp")
     || name.starts_with("__opts")
@@ -3728,7 +3783,7 @@ fn downvalue_arg_info(
           && head.is_none()
           && matches!(arg, Expr::Identifier(name) if name.starts_with('_'));
         if is_anonymous_pattern {
-          let param_name = format!("_dv{i}");
+          let param_name = format!("{ANONYMOUS_BLANK}{i}");
           params.push(param_name);
           conditions.push(None);
           blank_types.push(blank_type);
@@ -3782,7 +3837,7 @@ fn downvalue_arg_info(
             blank_types.push(1);
           }
         } else {
-          params.push(pat_name);
+          params.push(slot_name(&pat_name, i));
           conditions.push(None);
           blank_types.push(blank_type);
         }
@@ -6879,7 +6934,7 @@ pub fn tag_set_delayed_ast(
           }
           params.push(param_name);
         } else {
-          params.push(pat_name);
+          params.push(slot_name(&pat_name, i));
           conditions.push(None);
         }
         heads.push(head);

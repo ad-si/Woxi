@@ -2680,7 +2680,11 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let len = items.len() as i128;
       if pos != 0 && (pos > len || pos < -len) {
         crate::emit_message(&crate::syntax::format_message_with_expr(
-          &format!("Delete::partw: Part {{{pos}}} of "),
+          &if matches!(args[0], Expr::List(_)) {
+            format!("Delete::partw: Part {{{pos}}} of ")
+          } else {
+            format!("Delete::partw: Part {pos} of ")
+          },
           &args[0],
           " does not exist.",
         ));
@@ -2799,7 +2803,8 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Multi-part position: Delete[expr, {i, j, ...}]
       let pos: Vec<i128> = pos_list.iter().filter_map(expr_to_i128).collect();
       if pos.len() == pos_list.len() {
-        if pos.len() == 1 {
+        let len = items.len() as i128;
+        if pos.len() == 1 && (-len..=len).contains(&pos[0]) {
           let deleted = delete_at_position_general(items, pos[0], head_name);
           return crate::evaluator::evaluate_expr_to_expr(&deleted);
         }

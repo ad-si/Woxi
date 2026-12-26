@@ -5001,7 +5001,10 @@ pub fn quantile_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Quantile", args));
   }
   // The parameters are a 2 x 2 matrix or a pair of real numbers.
-  if let Some(parameters) = args.get(2) {
+  if let Some(parameters) = args.get(2)
+    && !matches!(&args[0], Expr::FunctionCall { name, .. }
+      if name.ends_with("Distribution"))
+  {
     let real_pair = |e: &Expr| {
       matches!(e, Expr::List(p) if p.len() == 2
         && p.iter().all(|v| try_eval_to_f64(v).is_some()))

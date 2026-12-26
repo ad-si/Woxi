@@ -54,7 +54,34 @@ pub fn polynomial_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Integer(n) => numeric_gcd = gcd_i128(numeric_gcd, *n),
       _ => {
         if crate::functions::math_ast::expr_to_f64(&modulus).is_some() {
-          // A non-integer numeric modulus is not supported.
+          // A numeric modulus has to be an integer.
+          let shown = match &modulus {
+            Expr::Real(_) => crate::evaluator::evaluate_function_call_ast(
+              "Rationalize",
+              std::slice::from_ref(&modulus),
+            )?,
+            _ => modulus.clone(),
+          };
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "PolynomialMod::polym: Modulus ",
+            &shown,
+            " is not a positive integer.",
+          ));
+          return Ok(unevaluated("PolynomialMod", args));
+        }
+        let mut names = std::collections::HashSet::new();
+        super::collect_variables(&modulus, &mut names);
+        let mut is_quotient = false;
+        for name in &names {
+          is_quotient |=
+            super::polynomial_division::has_denominator_in(&modulus, name)?;
+        }
+        if is_quotient {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "PolynomialMod::npoly: ",
+            &modulus,
+            " is not a polynomial with rational number coefficients.",
+          ));
           return Ok(unevaluated("PolynomialMod", args));
         }
         polynomial_moduli.push(modulus);

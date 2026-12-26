@@ -93,6 +93,25 @@ fn try_invert(matrix: &[Vec<Expr>]) -> Option<Vec<Vec<Expr>>> {
   }
 }
 
+/// Whether two vectors of numbers have only vanishing 2×2 minors.
+pub(crate) fn are_parallel(u: &[Expr], v: &[Expr]) -> bool {
+  let product = |a: &Expr, b: &Expr| times2(a.clone(), b.clone());
+  u.iter()
+    .chain(v)
+    .all(crate::functions::predicate_ast::is_numeric_q)
+    && (0..u.len()).all(|i| {
+      (0..i).all(|j| {
+        matches!(
+          crate::evaluator::evaluate_expr_to_expr(&minus2(
+            product(&u[i], &v[j]),
+            product(&u[j], &v[i]),
+          )),
+          Ok(Expr::Integer(0) | Expr::Real(0.0))
+        )
+      })
+    })
+}
+
 /// Reports a first argument that is a list but no nonempty rectangular matrix
 /// (`::matrix`) and tells whether it did.
 pub(crate) fn reports_no_matrix(name: &str, args: &[Expr]) -> bool {
@@ -3444,6 +3463,7 @@ pub fn tr_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // level is rejected with Tr::intnz, matching wolframscript.
   let level: Option<usize> = if args.len() == 3 {
     match expr_to_i128(&args[2]) {
+      _ if matches!(&args[2], Expr::Identifier(i) if i == "Infinity") => None,
       Some(n) if n >= 1 => Some(n as usize),
       Some(_) => {
         crate::emit_message(&crate::syntax::format_message_with_expr(

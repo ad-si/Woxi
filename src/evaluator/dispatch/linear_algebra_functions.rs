@@ -2922,6 +2922,9 @@ pub fn dispatch_linear_algebra_functions(
       ));
     }
     "LUDecomposition" if args.len() == 1 => {
+      if crate::functions::linear_algebra_ast::reports_no_matrix(name, args) {
+        return Some(Ok(unevaluated(name, args)));
+      }
       return Some(lu_decomposition_ast(&args[0]));
     }
     // TranslationTransform[{v1, v2, ...}] → TransformationFunction[augmented identity + translation]
@@ -3657,62 +3660,31 @@ pub fn dispatch_linear_algebra_functions(
         };
         let phi = &args[0];
         let d = e.len();
-        // Norm[v] = Sqrt[Plus @@ (v^2)]
-        let norm = |v: &[Expr]| -> Expr {
-          let squares: Vec<Expr> =
-            v.iter().map(|c| pow(c.clone(), Expr::Integer(2))).collect();
-          call1("Sqrt", plus(squares))
+        // The linear part is ShearingMatrix[phi, e, n].
+        let linear = match crate::evaluator::evaluate_function_call_ast(
+          "ShearingMatrix",
+          &[phi.clone(), args[1].clone(), args[2].clone()],
+        ) {
+          Ok(matrix) => matrix,
+          Err(e) => return Some(Err(e)),
         };
-        let recip = |x: Expr| pow(x, Expr::Integer(-1));
-        // nhat = n / Norm[n]
-        let norm_n = norm(n);
-        let nhat: Vec<Expr> = n
-          .iter()
-          .map(|c| times(vec![c.clone(), recip(norm_n.clone())]))
-          .collect();
-        // e·nhat
-        let e_dot_nhat = plus(
-          e.iter()
-            .zip(nhat.iter())
-            .map(|(ei, ni)| times(vec![ei.clone(), ni.clone()]))
-            .collect::<Vec<_>>(),
-        );
-        // eperp = e - (e·nhat) nhat ; ep = eperp / Norm[eperp]
-        let eperp: Vec<Expr> = e
-          .iter()
-          .zip(nhat.iter())
-          .map(|(ei, ni)| {
-            plus(vec![
-              ei.clone(),
-              times(vec![Expr::Integer(-1), e_dot_nhat.clone(), ni.clone()]),
-            ])
-          })
-          .collect();
-        let norm_eperp = norm(&eperp);
-        let ep: Vec<Expr> = eperp
-          .iter()
-          .map(|c| times(vec![c.clone(), recip(norm_eperp.clone())]))
-          .collect();
-        let tan_phi = call1("Tan", phi.clone());
-        // Build (d+1)x(d+1) homogeneous matrix.
-        let m_entry = |i: usize, j: usize| {
-          // off[i][j] = Tan[phi] * ep[i] * nhat[j]
-          let off =
-            times(vec![tan_phi.clone(), ep[i].clone(), nhat[j].clone()]);
-          if i == j {
-            plus(vec![Expr::Integer(1), off])
-          } else {
-            off
-          }
+        let entries: Vec<Vec<Expr>> = match &linear {
+          Expr::List(rows) => rows
+            .iter()
+            .filter_map(|r| match r {
+              Expr::List(cells) => Some(cells.to_vec()),
+              _ => None,
+            })
+            .collect(),
+          _ => return Some(Ok(unevaluated("ShearingTransform", args))),
         };
+        let m_entry = |i: usize, j: usize| entries[i][j].clone();
         let simplify = |e: Expr| call1("Simplify", e);
         let mut rows = Vec::with_capacity(d + 1);
         for i in 0..d {
           let mut row = Vec::with_capacity(d + 1);
           for j in 0..d {
-            // Simplify so that e.g. 1 + (-1/2) collapses to 1/2 (matching
-            // Wolfram), while symbolic forms like Sqrt[3/5] are preserved.
-            row.push(simplify(m_entry(i, j)));
+            row.push(m_entry(i, j));
           }
           // Translation column p - M·p, zero when there is no center.
           row.push(match &center {
@@ -6389,11 +6361,32 @@ fn rotation_matrix_plane(
     Expr::List(items) => items.len(),
     _ => return Ok(Expr::Integer(0)),
   };
+  let theta = &evaluate_expr_to_expr(theta)?;
   // Orthonormal frame {e1, e2} spanning the rotation plane.
   let e1 = evaluate_expr_to_expr(&call1("Normalize", u.clone()))?;
   let vdot = evaluate_expr_to_expr(&call("Dot", vec![v.clone(), e1.clone()]))?;
   let proj = times(vec![vdot, e1.clone()]);
   let w = evaluate_expr_to_expr(&call("Subtract", vec![v.clone(), proj]))?;
+  // Parallel vectors span no plane; the second direction is then the first
+  // one orthogonal to them.
+  let is_zero =
+    |e: &Expr| matches!(e, Expr::Integer(0)) || matches!(e, Expr::Real(0.0));
+  let parallel = matches!(&w, Expr::List(items) if items.iter().all(is_zero));
+  let w = if parallel {
+    if !matches!(theta, Expr::Integer(0)) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "RotationMatrix::spln: Vectors {} and {} do not define a plane.",
+        &[u, v],
+      ));
+    }
+    let row = Expr::List(vec![u.clone()].into());
+    match evaluate_expr_to_expr(&call1("NullSpace", row))? {
+      Expr::List(ref basis) if !basis.is_empty() => basis[0].clone(),
+      _ => w,
+    }
+  } else {
+    w
+  };
   let e2 = evaluate_expr_to_expr(&call1("Normalize", w))?;
 
   let outer = |a: &Expr, b: &Expr| {

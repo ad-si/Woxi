@@ -5659,7 +5659,10 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           simplify_piecewise_values(&folded, true)
         } else {
-          finishing_passes(simplify_expr_with_together(item))
+          settle_quotient_form(
+            item,
+            finishing_passes(simplify_expr_with_together(item)),
+          )
         }
       })
       .collect();
@@ -5717,6 +5720,7 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   crate::evaluator::check_limits()?;
   let assumed = finishing_passes(assumed);
+  let assumed = settle_quotient_form(&args[0], assumed);
   let assumed = current_assumptions()
     .and_then(|a| merge_positive_logs(&assumed, &extract_assumption_info(&a)))
     .unwrap_or(assumed);
@@ -5728,6 +5732,187 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&assumed).or(Ok(assumed));
   }
   Ok(assumed)
+}
+
+/// The form of the quotient `result` that `Simplify[input]` gives when the
+/// denominator is the one of `input` up to factoring: of the factored and the
+/// expanded denominator, and of the numerator and the denominator as they were
+/// written, the one with the smallest `SimplifyCount`.
+fn settle_quotient_form(input: &Expr, result: Expr) -> Expr {
+  use super::coefficient::collect_additive_terms;
+  use super::factor::factor_ast;
+  use super::together::{extract_num_den, flatten_times_args};
+  use std::slice::from_ref;
+  let factors_of = |e: &Expr| flatten_times_args(from_ref(e));
+  let is_number =
+    |e: &Expr| crate::functions::math_ast::expr_to_rational(e).is_some();
+  let has_number = |e: &Expr| factors_of(e).iter().any(is_number);
+  let non_numeric =
+    |e: &Expr| factors_of(e).iter().filter(|f| !is_number(f)).count();
+  let is_polynomial = |e: &Expr| {
+    let mut vars = std::collections::HashSet::new();
+    collect_variables(e, &mut vars);
+    !vars.is_empty()
+      && vars
+        .iter()
+        .all(|v| super::polynomial_q::is_polynomial(e, v))
+  };
+  let same = |a: &Expr, b: &Expr| {
+    matches!(
+      expand_and_combine(&minus2(a.clone(), b.clone())),
+      Expr::Integer(0)
+    )
+  };
+  let starts_negative = |e: &Expr| {
+    collect_additive_terms(e).first().is_some_and(|term| {
+      matches!(
+        term,
+        Expr::UnaryOp {
+          op: UnaryOperator::Minus,
+          ..
+        }
+      ) || factors_of(term).iter().any(|f| {
+        crate::functions::math_ast::expr_to_rational(f)
+          .is_some_and(|(n, _)| n < 0)
+      })
+    })
+  };
+  let count = wl_quotient_simplify_count;
+
+  let (input_num, input_den) = extract_num_den(input);
+  let (num, den) = extract_num_den(&result);
+  if !is_polynomial(&den)
+    || !is_polynomial(&input_den)
+    || collect_additive_terms(&expand_and_combine(&den)).len() < 2
+  {
+    return result;
+  }
+  let quotient = |num: &Expr, den: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&crate::helpers::div2(
+      num.clone(),
+      den.clone(),
+    ))
+    .unwrap_or_else(|_| result.clone())
+  };
+  let same_quotient = same(&den, &input_den) && same(&num, &input_num);
+  let written_factored = non_numeric(&input_den) > 1;
+
+  if has_number(&den) || (has_number(&input_den) && !written_factored) {
+    let Ok(factored) = factor_ast(from_ref(&den)) else {
+      return result;
+    };
+    // `4 (x + x^2)` is no form that is tried, only `4 x + 4 x^2` and
+    // `4 x (1 + x)` are.
+    let expanded = expand_and_combine(&den);
+    if non_numeric(&factored) > 1
+      && (!is_number(&num) || matches!(num, Expr::Integer(1)))
+      && !collect_additive_terms(&expanded).iter().any(is_number)
+      && !(non_numeric(&den) > 1 && starts_negative(&expanded))
+    {
+      let shorter = if count(&num, &expanded) <= count(&num, &factored) {
+        &expanded
+      } else {
+        &factored
+      };
+      let chosen = quotient(&num, shorter);
+      // A factor that both parts still shared is gone now.
+      return if same(&extract_num_den(&chosen).1, &den) {
+        chosen
+      } else {
+        settle_quotient_form(&chosen, chosen.clone())
+      };
+    }
+    // `1/(4 x + 4 y)` counts as much as `1/(4 (x + y))` and stays.
+    if !written_factored {
+      return if !same_quotient
+        || has_number(&input_den)
+        || count(&num, &input_den) > count(&num, &factored)
+      {
+        result
+      } else {
+        quotient(&num, &input_den)
+      };
+    }
+  }
+  if !same_quotient {
+    return result;
+  }
+
+  // A numerator that is a sum (or a power of one) as written stays a sum
+  // unless a product is simpler, and the other way round.
+  let (written, given) = (non_numeric(&input_num), non_numeric(&num));
+  let num_changed = if written == 1 && given > 1 {
+    count(&input_num, &den) <= count(&num, &den)
+  } else if written > 1 && given == 1 && is_polynomial(&input_num) {
+    let saved = count(&num, &den) - count(&input_num, &den);
+    saved > 0 || (saved == 0 && !starts_negative(&num))
+  } else {
+    false
+  };
+  let num = if num_changed { input_num } else { num };
+
+  // A numeric factor that was written in front of the others stays there.
+  let (content, den_factors): (Vec<Expr>, Vec<Expr>) =
+    factors_of(if written_factored { &input_den } else { &den })
+      .into_iter()
+      .partition(is_number);
+  let factored = if den_factors.len() > 1 {
+    times(den_factors)
+  } else {
+    match factor_ast(from_ref(&den)) {
+      Ok(f) if non_numeric(&f) > 1 => f,
+      _ if num_changed => return quotient(&num, &den),
+      _ => return result,
+    }
+  };
+  let expanded = expand_and_combine(&factored);
+  // `x + x^2` is weighed against `x (1 + x)` where the sign is settled.
+  if !written_factored
+    && !collect_additive_terms(&expanded).iter().any(is_number)
+  {
+    return if num_changed {
+      quotient(&num, &den)
+    } else {
+      result
+    };
+  }
+  let saved = count(&num, &factored) - count(&num, &expanded);
+  // A numerator that is a product with a sum in it, or a sum that starts with
+  // a negative term, has to save more, as has such a denominator.
+  let num_factors = factors_of(&num);
+  let is_sum = |e: &Expr| collect_additive_terms(e).len() > 1;
+  let demanding_num =
+    if num_factors.iter().filter(|f| !is_number(f)).count() > 1 {
+      num_factors.iter().any(is_sum)
+    } else {
+      is_sum(&num) && starts_negative(&num)
+    };
+  let expand = if !written_factored {
+    saved >= 0
+  } else if starts_negative(&expanded) {
+    let terms = collect_additive_terms(&expanded);
+    saved >= 3 && terms.len() <= 3 && terms.first().is_some_and(is_number)
+  } else if demanding_num {
+    saved >= 3
+  } else if saved == 0 {
+    // On a tie the denominator as written wins over the expanded one, which
+    // wins over the factors that `Factor` finds.
+    factor_ast(from_ref(&factored))
+      .is_ok_and(|f| non_numeric(&f) == non_numeric(&factored))
+  } else {
+    saved > 0
+  };
+  if expand && !num_changed && content.is_empty() && non_numeric(&den) == 1 {
+    return result;
+  }
+  let chosen = if expand { expanded } else { factored };
+  let mut factors = content;
+  factors.push(chosen);
+  let chosen = times(factors);
+  if !num_changed && expr_to_string(&chosen) == expr_to_string(&den) {
+    return result;
+  }
+  quotient(&num, &chosen)
 }
 
 /// The whole-expression rewrites that close every `Simplify` and

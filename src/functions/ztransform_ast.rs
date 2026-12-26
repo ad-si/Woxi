@@ -981,42 +981,16 @@ fn inverse_z_transform_closed_form(
     && (matches!(&base, Expr::Identifier(e) if e == "E")
       || matches!(&base, Expr::Constant(e) if e == "E"))
   {
-    // exponent 1/z
-    let c: Option<i128> = match &exp {
-      _ if matches!(as_power(&exp), Some((b, Expr::Integer(-1)))
-        if matches!(&b, Expr::Identifier(v) if *v == z_var)) =>
-      {
-        Some(1)
-      }
-      Expr::BinaryOp {
-        op: BinaryOperator::Divide,
-        left,
-        right,
-      } if matches!(right.as_ref(), Expr::Identifier(v) if *v == z_var) => {
-        match left.as_ref() {
-          Expr::Integer(c) if *c >= 1 => Some(*c),
-          _ => None,
-        }
-      }
-      Expr::FunctionCall { name, args: targs }
-        if name == "Times" && targs.len() == 2 =>
-      {
-        match (&targs[0], as_power(&targs[1])) {
-          (Expr::Integer(c), Some((b, Expr::Integer(-1))))
-            if *c >= 1 && matches!(&b, Expr::Identifier(v) if *v == z_var) =>
-          {
-            Some(*c)
-          }
-          _ => None,
-        }
-      }
-      _ => None,
-    };
-    return Ok(match c {
-      Some(1) => pow2(factorial_n, Expr::Integer(-1)),
-      Some(c) => div2(pow2(Expr::Integer(c), n.clone()), factorial_n),
-      None => unevaluated(args),
-    });
+    // exponent c/z
+    let c =
+      crate::evaluator::evaluate_expr_to_expr(&times2(exp, args[1].clone()))?;
+    if !is_constant_wrt(&c, &z_var) {
+      return Ok(unevaluated(args));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      pow2(c, n),
+      factorial_n,
+    ));
   }
 
   // Constant with respect to z: c → c*DiscreteDelta[n]

@@ -349,6 +349,11 @@ fn blend_positioned(items: &[Expr], t: &Expr, list: &Expr) -> Option<Expr> {
     colors.push(c);
   }
   let colors = common_space(&colors)?;
+  // The pairs are taken in the order of their positions.
+  let mut order: Vec<usize> = (0..colors.len()).collect();
+  order.sort_by(|&i, &j| positions[i].1.total_cmp(&positions[j].1));
+  let positions: Vec<_> = order.iter().map(|&i| positions[i].clone()).collect();
+  let colors: Vec<Color> = order.iter().map(|&i| colors[i].clone()).collect();
   let Some(tf) = crate::functions::math_ast::try_eval_to_f64(t) else {
     emit_bad_weights(t, list);
     return None;

@@ -3099,6 +3099,10 @@ pub fn construct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn leap_year_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A bare symbol or arbitrary function call cannot be interpreted as a date;
   // Wolfram emits LeapYearQ::date and leaves the call unevaluated.
+  // Neither is a fraction a date, but it is only no leap year.
+  if matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational") {
+    return Ok(bool_expr(false));
+  }
   if let Some(unevaluated) =
     crate::functions::datetime_ast::date_spec_error("LeapYearQ", args, args)
   {

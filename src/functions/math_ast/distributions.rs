@@ -931,6 +931,10 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "NoncentralFRatioDistribution" => pdf_noncentral_f(dargs, x),
     "FRatioDistribution" => pdf_f_ratio(dargs, x),
     "WaringYuleDistribution" => pdf_waring_yule(dargs, x),
+    "BetaNegativeBinomialDistribution" if dargs.len() == 3 => {
+      pdf_beta_negative_binomial(dargs, x)
+    }
+    "PolyaAeppliDistribution" if dargs.len() == 2 => pdf_polya_aeppli(dargs, x),
     "JohnsonDistribution" => pdf_johnson(dargs, x),
     _ => Ok(unevaluated("PDF", args)),
   }
@@ -1049,6 +1053,13 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       vec![(value, comparison(x.clone(), op, start.clone()))],
       int(1),
     ));
+  }
+
+  if let Expr::FunctionCall { name, args: dargs } = &args[0]
+    && name == "JohnsonDistribution"
+    && let Some(survival) = survival_johnson(dargs, &args[1])?
+  {
+    return Ok(survival);
   }
 
   let cdf = cdf_ast(args)?;
@@ -2026,6 +2037,10 @@ pub fn quantile_distribution_closed_form(
       );
       eval(&div2(times2(m, plus2(int(-1), pow(ibr, int(-1)))), n)).ok()
     }
+    // (An exact probability leaves this one alone.)
+    "BorelTannerDistribution" if !is_exact_q => {
+      quantile_discrete(dist_name, dargs, q, q_num)
+    }
     "BinomialDistribution"
     | "PoissonDistribution"
     | "GeometricDistribution"
@@ -2035,6 +2050,11 @@ pub fn quantile_distribution_closed_form(
     | "WaringYuleDistribution"
     | "BenfordDistribution"
     | "BernoulliDistribution"
+    | "BetaNegativeBinomialDistribution"
+    | "HypergeometricDistribution"
+    | "LogSeriesDistribution"
+    | "PolyaAeppliDistribution"
+    | "SkellamDistribution"
     | "DiscreteUniformDistribution" => {
       quantile_discrete(dist_name, dargs, q, q_num)
     }
@@ -2170,8 +2190,19 @@ pub(super) fn discrete_support(
     "BetaBinomialDistribution" if dargs.len() == 3 => {
       Some((0, Some(as_int(&dargs[2])?)))
     }
-    // One-argument Yule distribution: unbounded support 0..∞.
-    "WaringYuleDistribution" if dargs.len() == 1 => Some((0, None)),
+    // Yule and Waring distributions: unbounded support 0..∞.
+    "WaringYuleDistribution" if matches!(dargs.len(), 1 | 2) => Some((0, None)),
+    "BetaNegativeBinomialDistribution" if dargs.len() == 3 => Some((0, None)),
+    "PolyaAeppliDistribution" if dargs.len() == 2 => Some((0, None)),
+    "LogSeriesDistribution" if dargs.len() == 1 => Some((1, None)),
+    "BorelTannerDistribution" if dargs.len() == 2 => {
+      Some((as_int(&dargs[1])?, None))
+    }
+    // n draws from m successes among t objects.
+    "HypergeometricDistribution" if dargs.len() == 3 => {
+      let (n, m) = (as_int(&dargs[0])?, as_int(&dargs[1])?);
+      Some(((n + m - as_int(&dargs[2])?).max(0), Some(n.min(m))))
+    }
     // BenfordDistribution[b] ranges over the leading digits 1..b-1.
     "BenfordDistribution" if dargs.len() == 1 => {
       Some((1, Some(as_int(&dargs[0])? - 1)))
@@ -2196,25 +2227,56 @@ fn quantile_discrete(
   q: &Expr,
   q_num: f64,
 ) -> Option<Expr> {
-  let (kmin, kmax) = discrete_support(dist_name, dargs)?;
+  // The Skellam distribution lives on all the integers.
+  let two_sided = dist_name == "SkellamDistribution" && dargs.len() == 2;
+  let (kmin, kmax) = if two_sided {
+    (0, None)
+  } else {
+    discrete_support(dist_name, dargs)?
+  };
   if q_num <= 0.0 {
-    return Some(int(kmin));
+    return Some(if two_sided { neg_infinity() } else { int(kmin) });
   }
   if q_num >= 1.0 {
     return Some(kmax.map_or_else(infinity, int));
   }
   let dist = unevaluated(dist_name, dargs);
+  // Without a closed CDF the probabilities are added up.
+  let mut totals: Vec<f64> = Vec::new();
+  let mut summed = |k: i128| -> Option<bool> {
+    const LONGEST_SUM: i128 = 20_000;
+    if two_sided || k - kmin > LONGEST_SUM {
+      return None;
+    }
+    while (totals.len() as i128) <= k - kmin {
+      let at = kmin + totals.len() as i128;
+      let p = eval(&call1("N", call("PDF", vec![dist.clone(), int(at)])))
+        .ok()
+        .and_then(|p| try_eval_to_f64(&p))?;
+      totals.push(totals.last().copied().unwrap_or(0.0) + p);
+    }
+    Some(totals[(k - kmin) as usize] >= q_num * (1.0 - 1e-14))
+  };
   // Whether CDF[dist, k] >= q; None when that is undecided.
-  let reached = |k: i128| -> Option<bool> {
+  let mut reached = |k: i128| -> Option<bool> {
     let cdf_k = eval(&call("CDF", vec![dist.clone(), int(k)])).ok()?;
     match &eval(&comparison(cdf_k, ComparisonOp::GreaterEqual, q.clone()))
       .ok()?
     {
       Expr::Identifier(s) if s == "True" => Some(true),
       Expr::Identifier(s) if s == "False" => Some(false),
-      _ => None,
+      _ => summed(k),
     }
   };
+  // Below zero, start from a point that is not reached yet.
+  let mut kmin = kmin;
+  if two_sided && reached(kmin)? {
+    let mut step: i128 = 1;
+    while reached(-step)? {
+      step = step.checked_mul(2).filter(|&s| s < 1 << 60)?;
+    }
+    kmin = -step;
+  }
   // The smallest k with CDF[dist, k] >= q. The CDF is non-decreasing, so
   // gallop up from kmin and then bisect: O(log k) CDF evaluations instead
   // of one per integer (Median[PoissonDistribution[10^6]] took 10^6 of
@@ -3537,6 +3599,20 @@ pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "NoncentralStudentTDistribution" => Ok(cdf_noncentral_student_t(dargs, x)),
     "FRatioDistribution" => cdf_f_ratio(dargs, x),
     "WaringYuleDistribution" => cdf_waring_yule(dargs, x),
+    "BetaNegativeBinomialDistribution" | "PolyaAeppliDistribution"
+      if discrete_support(dist_name, dargs).is_some()
+        && dargs.iter().all(|a| try_eval_to_f64(a).is_some())
+        && matches!(x, Expr::Integer(k) if k <= 200) =>
+    {
+      let Expr::Integer(last) = x else {
+        unreachable!()
+      };
+      let dist = unevaluated(dist_name, dargs);
+      let terms = (0..=last)
+        .map(|k| pdf_ast(&[dist.clone(), int(k)]))
+        .collect::<Result<Vec<_>, _>>()?;
+      eval(&plus(terms))
+    }
     "ZipfDistribution" => cdf_zipf(dargs, x),
     "JohnsonDistribution" => cdf_johnson(dargs, x),
     "MultinormalDistribution" => cdf_multinormal(dargs, &x),
@@ -8747,6 +8823,56 @@ fn cdf_f_ratio(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
 ///   Piecewise[{{a Pochhammer[b, k] / Pochhammer[a + b, 1 + k], k >= 0}}, 0].
 /// The one-argument Yule form is
 ///   PDF[WaringYuleDistribution[a], k] = Piecewise[{{a Beta[1 + a, 1 + k], k >= 0}}, 0].
+/// PDF[BetaNegativeBinomialDistribution[a, b, n], k] =
+///   Piecewise[{{Pochhammer[a, n] Pochhammer[b, k] Pochhammer[n, k]/
+///     (k! Pochhammer[a + b, n] Pochhammer[a + b + n, k]), k >= 0}}, 0].
+fn pdf_beta_negative_binomial(
+  dargs: &[Expr],
+  x: Expr,
+) -> Result<Expr, InterpreterError> {
+  let (a, b, n) = (&dargs[0], &dargs[1], &dargs[2]);
+  let poch = |of: Expr, k: &Expr| call("Pochhammer", vec![of, k.clone()]);
+  let ab = plus2(a.clone(), b.clone());
+  let pmf = div2(
+    times(vec![
+      poch(a.clone(), n),
+      poch(b.clone(), &x),
+      poch(n.clone(), &x),
+    ]),
+    times(vec![
+      call1("Factorial", x.clone()),
+      poch(ab.clone(), n),
+      poch(plus2(ab, n.clone()), &x),
+    ]),
+  );
+  let within = comparison(x, ComparisonOp::GreaterEqual, int(0));
+  eval(&piecewise(vec![(pmf, within)], int(0)))
+}
+
+/// PDF[PolyaAeppliDistribution[m, p], k], a Poisson number of geometric
+/// variables added up.
+fn pdf_polya_aeppli(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
+  let (m, p) = (&dargs[0], &dargs[1]);
+  let rate = || times2(m.clone(), minus2(int(1), p.clone()));
+  let none = pow(id_expr("E"), neg1(m.clone()));
+  let some = times(vec![
+    none.clone(),
+    rate(),
+    pow(p.clone(), plus2(int(-1), x.clone())),
+    call(
+      "Hypergeometric1F1",
+      vec![
+        minus2(int(1), x.clone()),
+        int(2),
+        neg1(div2(rate(), p.clone())),
+      ],
+    ),
+  ]);
+  let at_zero = comparison(x.clone(), ComparisonOp::Equal, int(0));
+  let positive = comparison(x, ComparisonOp::Greater, int(0));
+  eval(&piecewise(vec![(none, at_zero), (some, positive)], int(0)))
+}
+
 fn pdf_waring_yule(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   // A negative *integer* point sits left of the support {0, 1, 2, ...}. Unlike a
   // non-integer point (which gives 0), Wolfram leaves the PDF unevaluated there,
@@ -13485,6 +13611,56 @@ fn pdf_johnson(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
 }
 
 /// CDF[JohnsonDistribution["type", gamma, delta, mu, sigma], x]
+/// The survival function of a Johnson distribution, the normal one of
+/// `(gamma + delta h(t))/Sqrt[2]`.
+fn survival_johnson(
+  dargs: &[Expr],
+  x: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let [Expr::String(kind), gamma, delta, mu, sigma] = dargs else {
+    return Ok(None);
+  };
+  let offset = plus2(neg1(mu.clone()), x.clone());
+  let end = plus2(mu.clone(), sigma.clone());
+  let t = div2(offset.clone(), sigma.clone());
+  let h = match kind.as_str() {
+    "SN" => t,
+    "SL" => call1("Log", t),
+    "SU" => call1("ArcSinh", t),
+    "SB" => call1("Log", div2(offset, plus2(end.clone(), neg1(x.clone())))),
+    _ => return Ok(None),
+  };
+  let argument =
+    div2(plus2(gamma.clone(), times2(delta.clone(), h)), sqrt(int(2)));
+  let lower = div2(call1("Erfc", argument.clone()), int(2));
+  let upper = div2(minus2(int(1), call1("Erf", argument)), int(2));
+  let between =
+    |from: Expr, op1, op2, to: Expr| comparison3(from, op1, x.clone(), op2, to);
+  use ComparisonOp::{Greater, GreaterEqual, Less, LessEqual};
+  let survival = match kind.as_str() {
+    "SL" => piecewise(
+      vec![
+        (lower, between(mu.clone(), Less, LessEqual, end.clone())),
+        (upper, comparison(x.clone(), Greater, end)),
+      ],
+      int(1),
+    ),
+    "SB" => {
+      let middle = plus2(mu.clone(), div2(sigma.clone(), int(2)));
+      piecewise(
+        vec![
+          (lower, between(mu.clone(), Less, Less, middle.clone())),
+          (upper, between(middle, LessEqual, Less, end.clone())),
+          (int(0), comparison(x.clone(), GreaterEqual, end)),
+        ],
+        int(1),
+      )
+    }
+    _ => lower,
+  };
+  eval(&survival).map(Some)
+}
+
 fn cdf_johnson(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   if dargs.len() != 5 {
     return Err(InterpreterError::EvaluationError(

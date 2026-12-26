@@ -10556,6 +10556,10 @@ fn store_function_definition(
     raw_body_expr
   };
 
+  for (position, name) in params.iter_mut().enumerate() {
+    *name = evaluator::assignment::slot_name(name, position);
+  }
+
   // A pattern variable repeated across the argument list (`f[i_, i_] := …`)
   // constrains the arguments to be identical; lower it before the definition
   // is filed so dispatch enforces it.

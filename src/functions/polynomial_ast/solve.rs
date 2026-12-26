@@ -20911,6 +20911,7 @@ fn minimize_ast_inner(
 
   if vars.len() == 1
     && let Some(result) = optimize_parametric_quadratic(
+      args,
       &objective,
       &constraints,
       &vars[0],
@@ -20988,15 +20989,14 @@ fn minimize_ast_inner(
 /// under them: `{Piecewise[{{max, cond}}, -Infinity], {var ->
 /// Piecewise[{{x*, cond}}, Indeterminate]}}`. `None` for anything else.
 fn optimize_parametric_quadratic(
+  args: &[Expr],
   objective: &Expr,
   constraints: &[Expr],
   var: &str,
   maximize: bool,
 ) -> Result<Option<Expr>, InterpreterError> {
   use crate::functions::polynomial_ast::eliminate::contains_var;
-  if !contains_var(objective, var)
-    || constraints.iter().any(|c| contains_var(c, var))
-  {
+  if !contains_var(objective, var) {
     return Ok(None);
   }
   let x = Expr::Identifier(var.to_string());
@@ -21021,8 +21021,41 @@ fn optimize_parametric_quadratic(
   let Expr::List(coeffs) = &coefficient_list else {
     return Ok(None);
   };
+  let mut undecided = false;
+  let stays = || {
+    let name = if maximize { "Maximize" } else { "Minimize" };
+    Ok(Some(unevaluated(name, args)))
+  };
+  // Without constraints, an odd degree or a leading coefficient of the
+  // wrong sign leaves the objective unbounded.
+  let degree = coeffs.len() - 1;
+  if constraints.is_empty()
+    && let Some(leading) = try_eval_to_f64(&coeffs[degree])
+    && leading != 0.0
+    && (degree % 2 == 1 || (leading > 0.0) == maximize)
+  {
+    let value = if maximize {
+      id_expr("Infinity")
+    } else {
+      crate::helpers::neg(id_expr("Infinity"))
+    };
+    return Ok(Some(eval(&Expr::List(
+      vec![
+        value,
+        Expr::List(vec![rule_expr(x, id_expr("Indeterminate"))].into()),
+      ]
+      .into(),
+    ))?));
+  }
+  // The optimum depends on the sign of an unknown leading coefficient.
+  if try_eval_to_f64(&coeffs[degree]).is_none() {
+    undecided = true;
+  }
+  if constraints.iter().any(|c| contains_var(c, var)) {
+    return if undecided { stays() } else { Ok(None) };
+  }
   if coeffs.len() != 3 {
-    return Ok(None);
+    return if undecided { stays() } else { Ok(None) };
   }
   let (c, b, a) = (&coeffs[0], &coeffs[1], &coeffs[2]);
   let bounding_sign = call(
@@ -21039,7 +21072,7 @@ fn optimize_parametric_quadratic(
     Some(cond) => eval(&call("Simplify", vec![bounding_sign, cond.clone()]))?,
   };
   if !matches!(sign_holds, Expr::Identifier(ref t) if t == "True") {
-    return Ok(None);
+    return if undecided { stays() } else { Ok(None) };
   }
   let int = Expr::Integer;
   let pow = |e: &Expr, k: i128| call("Power", vec![e.clone(), int(k)]);
@@ -27549,8 +27582,12 @@ fn specialize_periodic_solution(
     }
     return Some(vec![member(k.round() as i64)?]);
   }
-  if b.abs() < 1e-12 || a_im.abs() > 1e-12 {
+  if b.abs() < 1e-12 {
     return None;
+  }
+  // No member of the family is real.
+  if a_im.abs() > 1e-12 {
+    return Some(vec![]);
   }
 
   let x_lo = x_bounds.iter().copied().fold(f64::INFINITY, f64::min);
@@ -28626,6 +28663,14 @@ pub fn nminimize_ast(
         Some(o) => o.clone(),
         None => Expr::Integer(0),
       };
+      if matches!(objective, Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{func_name}::objfs: The objective function "),
+          &objective,
+          " should be scalar valued.",
+        ));
+        return Ok(unevaluated(func_name, args));
+      }
       let probe: Vec<Expr> = vars.iter().map(|_| Expr::Real(0.5)).collect();
       let mut value = objective;
       for (v, p) in vars.iter().zip(&probe) {

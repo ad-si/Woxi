@@ -4526,6 +4526,17 @@ body,
             });
           }
         }
+        // A single order differentiates a single function.
+        if name == "Derivative"
+          && func_args.len() == 1
+          && args.len() > 1
+          && matches!(&func_args[0], Expr::Integer(_))
+        {
+          return Ok(Expr::CurriedCall {
+            func: Box::new(func.clone()),
+            args: args.to_vec(),
+          });
+        }
         // `Derivative[n][f][a]` is held flat as `Derivative[n, f, a]`; a
         // further application (`Derivative[1][f][a][x]`, the derivative of
         // a curried function) is a new call, not more arguments of `f'`.

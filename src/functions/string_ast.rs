@@ -6224,7 +6224,10 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !inner_args.is_empty()
     && let Expr::List(items) = &inner_args[0]
   {
-    let lines: Vec<String> = items.iter().map(expr_to_output).collect();
+    let lines: Vec<String> = items
+      .iter()
+      .map(crate::syntax::expr_to_output_form_2d)
+      .collect();
     return Ok(Expr::String(lines.join("\n")));
   }
 
@@ -13762,14 +13765,13 @@ pub fn string_replace_part_ast(
   let chars: Vec<char> = s.chars().collect();
   let len = chars.len() as i128;
 
-  // Resolve a position index (1-based, negative from the end). `None` when it
-  // falls outside the string.
-  let resolve_index = |n: i128| -> Option<usize> {
-    let idx = if n > 0 { n - 1 } else { len + n };
-    if idx < 0 || idx >= len {
-      return None;
-    }
-    Some(idx as usize)
+  // The span {m, n} (1-based, negative from the end) as the half-open range
+  // of the characters it replaces; {m, m - 1} inserts before character m.
+  let resolve_span = |m: i128, n: i128| -> Option<(usize, usize)> {
+    let start = if m > 0 { m - 1 } else { len + m };
+    let end = if n >= 0 { n } else { len + n + 1 };
+    (m != 0 && 0 <= start && start <= end && end <= len)
+      .then_some((start as usize, end as usize))
   };
 
   // A span the string does not have is reported and the call left alone; it
@@ -13784,7 +13786,7 @@ pub fn string_replace_part_ast(
     ));
   };
 
-  // Parse a range {m, n} into (start, end) 0-based inclusive. `None` means the
+  // Parse a range {m, n} into (start, end), 0-based half-open. `None` means the
   // span is unusable and the message has already been emitted.
   let parse_range = |elems: &[Expr]| -> Option<(usize, usize)> {
     if elems.len() != 2 {
@@ -13792,12 +13794,11 @@ pub fn string_replace_part_ast(
     }
     let m = expr_to_int(&elems[0]).ok()?;
     let n = expr_to_int(&elems[1]).ok()?;
-    if let (Some(start), Some(end)) = (resolve_index(m), resolve_index(n)) {
-      Some((start, end))
-    } else {
+    let span = resolve_span(m, n);
+    if span.is_none() {
       repart(m, n);
-      None
     }
+    span
   };
 
   // Determine ranges and replacements
@@ -13829,9 +13830,7 @@ pub fn string_replace_part_ast(
       let mut result = String::new();
       result.extend(&chars[..start]);
       result.push_str(&replacement);
-      if end + 1 < chars.len() {
-        result.extend(&chars[end + 1..]);
-      }
+      result.extend(&chars[end..]);
       Ok(Expr::String(result))
     }
     // Multiple ranges: {{m1,n1}, {m2,n2}, ...}
@@ -13880,7 +13879,7 @@ pub fn string_replace_part_ast(
           result.extend(&chars[pos..*start]);
         }
         result.push_str(repl);
-        pos = end + 1;
+        pos = *end;
       }
       if pos < chars.len() {
         result.extend(&chars[pos..]);

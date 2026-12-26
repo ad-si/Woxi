@@ -19888,6 +19888,19 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("MinLimit" | "MaxLimit", [_, spec, ..])
+      if let Expr::Rule { pattern, .. } = match spec {
+        Expr::List(items) if items.len() == 1 => &items[0],
+        one => one,
+      } && !matches!(pattern.as_ref(), Expr::List(_))
+        && crate::functions::calculus_ast::is_invalid_variable(pattern) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        &format!("{name}::ivar: "),
+        pattern,
+        " is not a valid variable.",
+      ))
+    }
+    ("MinLimit" | "MaxLimit", [_, spec, ..])
       if !matches!(spec, Expr::Rule { .. } | Expr::List(_)) =>
     {
       Some(crate::syntax::format_message_with_expr(

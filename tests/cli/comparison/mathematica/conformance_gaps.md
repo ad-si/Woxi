@@ -16712,3 +16712,30 @@ Found with seed 1103:
   `DayRange::date` and `DayCount::date` for a fractional month, and
   `VertexList::graph` for a graph with `Labeled` edges between two labels.
 - `FiniteGroupData[]`, its classes and the groups of an order.
+
+Found with seeds 1104 and 1105:
+
+- `Simplify` of `1/(4 x + 4 y)^2`, `1 + 1/(4 x + 4 y)`,
+  `1 + x/((x + 1) (x + 3))`, `y (x^2 - 3 x + 2)` and `3/(4 x (1 + x))`.
+- The order of definitions for `x_Plus` against `a_ + b_.`, and for `x_g?h`
+  against `g[1]?h`.
+- `Hold[a - 2 c] === Hold[a + -2 c]` is `False` in WL.
+- `Limit` at infinity of `1/(2 + Tan[x])`, `ArcTan[Tan[x]]`,
+  `Sin[x] Cos[x^2]`, `Tan[a x]` and `Tan[x] Sin[x^2]/x`.
+- `Apart` with machine numbers normalizes the denominators in WL.
+- `Minimize` and `Maximize` of a quadratic or linear polynomial whose leading
+  coefficient has an unknown sign are `Piecewise` in WL, and
+  `Minimize[x^4 + a, x]` is `{a, {x -> 0}}`. `Maximize[a + x^2, x]` stays
+  unevaluated.
+- `SolveAlways[Sin[a] x == 0, x]` is `{{Sin[a] -> 0}}` in WL.
+- `InverseZTransform[E^(1/z^2), z, n]`, and
+  `FourierSinTransform[1/(t^2 - 1), t, w]`.
+- `CDF[BetaNegativeBinomialDistribution[a, b, n], k]` with symbols.
+- `GroebnerBasis` of polynomials in `Tan[x]`, `FactorSquareFree` with machine
+  numbers or irrational exponents, and `Round[0.5, 2.6 + 3.4 I]`.
+- `HarmonicNumber[3, -Infinity]` is `Indeterminate` in WL.
+- `SquareFreeQ[x^3 - x, x^3 - x]`, `PolynomialMod[1/x + 5, 3]`.
+- `FindRoot::nlnum1`, `ShortestCurveDistance::realnl`, `Lookup::luarg`,
+  `DiscreteWaveletTransform::maxl`, `CellularAutomaton::offtg` and
+  `MaxDetect::invh`.
+- The block order of `JordanReduce`.

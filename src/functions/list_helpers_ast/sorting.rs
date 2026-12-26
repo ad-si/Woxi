@@ -474,6 +474,57 @@ fn atomic_object_order(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
   }
 }
 
+/// The order of `NumericalSort`: numbers and numeric expressions by their
+/// value (complex ones by their real part) before everything else, lists by
+/// their length and then entry by entry, and the rest in canonical order.
+pub fn numerical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  use std::cmp::Ordering;
+  // The real part, then the imaginary part by size and by sign.
+  type Value = (f64, f64, f64);
+  fn value(e: &Expr) -> Option<Value> {
+    let real = |v: f64| Some((v, 0.0, 0.0));
+    match e {
+      Expr::Identifier(i) | Expr::Constant(i) if i == "Infinity" => {
+        return real(f64::INFINITY);
+      }
+      _ if crate::functions::math_ast::is_neg_infinity(e) => {
+        return real(f64::NEG_INFINITY);
+      }
+      Expr::Identifier(i) if i != "I" => return None,
+      Expr::String(_) | Expr::List(_) => return None,
+      _ => {}
+    }
+    if let Some(v) = crate::functions::math_ast::expr_to_f64(e) {
+      return real(v);
+    }
+    let n = crate::evaluator::evaluate_expr_to_expr(&crate::helpers::call(
+      "N",
+      vec![e.clone()],
+    ))
+    .ok()?;
+    if let Some(v) = crate::functions::math_ast::expr_to_f64(&n) {
+      return real(v);
+    }
+    crate::functions::math_ast::try_extract_complex_f64(&n)
+      .map(|(re, im)| (re, im.abs(), im))
+  }
+  if let (Expr::List(la), Expr::List(lb)) = (a, b) {
+    return la.len().cmp(&lb.len()).then_with(|| {
+      la.iter()
+        .zip(lb.iter())
+        .map(|(x, y)| numerical_cmp(x, y))
+        .find(|order| *order != Ordering::Equal)
+        .unwrap_or(Ordering::Equal)
+    });
+  }
+  match (value(a), value(b)) {
+    (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+    (Some(_), None) => Ordering::Less,
+    (None, Some(_)) => Ordering::Greater,
+    (None, None) => canonical_cmp(a, b),
+  }
+}
+
 pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   if let Some(order) = atomic_object_order(a, b) {
     return order;

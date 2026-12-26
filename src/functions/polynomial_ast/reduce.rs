@@ -5303,7 +5303,18 @@ fn try_reduce_linear_diophantine(
         moduli.push((matrix.len(), m));
         expand_and_combine(&minus2(e, Expr::Integer(r)))
       }
-      None => expand_and_combine(&minus2(lhs, rhs_side)),
+      // Rational coefficients are cleared: `x/2 + y == 1` is `x + 2 y == 2`.
+      None => {
+        let difference = expand_and_combine(&minus2(lhs, rhs_side));
+        let together =
+          super::together::together_ast(std::slice::from_ref(&difference))?;
+        match super::together::extract_num_den(&together) {
+          (numerator, Expr::Integer(d)) if d > 1 => {
+            expand_and_combine(&numerator)
+          }
+          _ => difference,
+        }
+      }
     };
     let mut row: Vec<i128> = Vec::with_capacity(vars.len());
     for v in vars {
