@@ -503,7 +503,7 @@ pub(super) fn dsolve_exact_linear_system(
           ]));
         }
         None => {
-          forcing[row].push(times(vec![Expr::Integer(-1), term.coefficient]))
+          forcing[row].push(times(vec![Expr::Integer(-1), term.coefficient]));
         }
       }
     }
