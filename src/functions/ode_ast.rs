@@ -10670,13 +10670,17 @@ crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity 
 const ADAPTIVE_INTERIOR_POINTS: usize = 3;
 
 /// Local-error tolerances for the step-doubling refinement below, applied
-/// to the Richardson estimate `|full - two halves| / 15` of the two-half-step
-/// result. RK4's local error at the nominal step size is far below them for
-/// a smooth problem, so an ordinary integration keeps exactly the grid — and
+/// to the Richardson estimate `16 |full - two halves| / 15` of the error of
+/// the whole step, which is the one kept. They are the default goals of
+/// NDSolve (half the machine precision, about 8 digits): a chaotic system
+/// (a pair of coupled Lorenz convection cells) amplifies a looser local
+/// error into a visibly different trajectory within a few dozen time units.
+/// RK4's local error at the nominal step size is far below them for a
+/// smooth problem, so an ordinary integration keeps exactly the grid — and
 /// the values — the fixed-step integrator produced, while a close encounter
 /// (an eccentric orbit's pericentre) is still subdivided.
-const STEP_REFINE_RTOL: f64 = 1e-7;
-const STEP_REFINE_ATOL: f64 = 1e-9;
+const STEP_REFINE_RTOL: f64 = 1e-8;
+const STEP_REFINE_ATOL: f64 = 1e-10;
 
 /// How many times a failing nominal step is halved while creeping up to a
 /// singularity that a watched event may stop the integration before.
@@ -10693,8 +10697,9 @@ const MAX_STALLED_BISECTIONS: u32 = 4;
 
 /// A stalled refinement whose error estimate is still this many times the
 /// tolerance is a candidate for divergence rather than a jump in the
-/// right-hand side (see [`Refinement::run_error`]).
-const DIVERGING_STALL_ERROR: f64 = 1e4;
+/// right-hand side (see [`Refinement::run_error`]). It is measured in units
+/// of the tolerances above: about 10^-3 of the solution's scale.
+const DIVERGING_STALL_ERROR: f64 = 1.6e6;
 
 /// A bisection that shrinks the error estimate by less than this factor
 /// leaves it flat (see [`Refinement::flat`]).
@@ -10809,7 +10814,7 @@ fn rk4_step_refined(
     .iter()
     .zip(&two)
     .map(|(a, b)| {
-      let diff = (a - b).abs() / 15.0;
+      let diff = (a - b).abs() * (16.0 / 15.0);
       let scale = STEP_REFINE_ATOL + STEP_REFINE_RTOL * a.abs().max(b.abs());
       if diff.is_finite() { diff / scale } else { 0.0 }
     })
