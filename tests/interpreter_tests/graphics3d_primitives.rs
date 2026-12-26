@@ -7957,3 +7957,114 @@ mod translucent_surface_seams {
     );
   }
 }
+
+mod dynamic_options {
+  use super::*;
+
+  /// `Graphics3D` reads an option given as `Dynamic[x]`, or with `:>`, as
+  /// its current value, like `Graphics` does. Regression: a
+  /// `PlotRange -> Dynamic[r]` was ignored, so the box hugged the contents
+  /// and nothing outside the range was cut off.
+  #[test]
+  fn options_show_the_current_value_of_a_dynamic() {
+    let scene = |range: &str, background: &str| {
+      svg(&format!(
+        "(r = 4; c = Black; Graphics3D[{{Red, Point[{{0, 0, 0}}], \
+         Point[{{1, 2, 3}}], Blue, Point[{{9, 0, 0}}]}}, \
+         PlotRange {range}, Background {background}])"
+      ))
+    };
+    let plain = scene("-> 4", "-> Black");
+    assert_eq!(plain.matches("<circle").count(), 2);
+    assert_eq!(scene("-> Dynamic[r]", "-> Dynamic[c]"), plain);
+    assert_eq!(scene(":> r", ":> c"), plain);
+    assert_eq!(
+      scene("-> Dynamic[{{-r, r}, {-r, r}, {-r, r}}]", "-> Black"),
+      plain
+    );
+  }
+}
+
+mod tooltips {
+  use super::*;
+  use woxi::functions::graphics::{
+    TOOLTIP_HIT_ID_PREFIX, tooltip_text_from_hit_id,
+  };
+
+  /// The labels of the hover areas in drawing order, each with its
+  /// rectangle `[x, y, width, height]`.
+  fn areas(svg: &str) -> Vec<(String, [f64; 4])> {
+    svg
+      .split("<g id=\"")
+      .skip(1)
+      .filter(|g| g.starts_with(TOOLTIP_HIT_ID_PREFIX))
+      .map(|g| {
+        let label =
+          tooltip_text_from_hit_id(g.split('"').next().unwrap()).unwrap();
+        let rect = ["x", "y", "width", "height"].map(|name| {
+          let value = g.split(&format!(" {name}=\"")).nth(1).unwrap();
+          value.split('"').next().unwrap().parse().unwrap()
+        });
+        (label, rect)
+      })
+      .collect()
+  }
+
+  /// `Tooltip[g, label]` in a `Graphics3D` marks where `g` is drawn with
+  /// the label's text; a point outside the `PlotRange` has no area.
+  /// Regression: the label was dropped.
+  #[test]
+  fn a_tooltip_on_a_point_covers_its_dot() {
+    let s = svg(
+      "Graphics3D[{Tooltip[Point[{1, 2, 3}], Column[{\"a\", \"b\"}]], \
+       Tooltip[Point[{9, 0, 0}], \"far\"], Point[{0, 0, 0}]}, \
+       PlotRange -> 4, Boxed -> False]",
+    );
+    let areas = areas(&s);
+    assert_eq!(areas.len(), 1, "{areas:?}");
+    let (label, [x, y, w, h]) = &areas[0];
+    assert_eq!(label, "a\nb");
+    let found = s.split("<circle").skip(1).any(|c| {
+      let get = |name: &str| -> f64 {
+        let value = c.split(&format!(" {name}=\"")).nth(1).unwrap();
+        value.split('"').next().unwrap().parse().unwrap()
+      };
+      (get("cx") - (x + w / 2.0)).abs() < 0.2
+        && (get("cy") - (y + h / 2.0)).abs() < 0.2
+        && (w - 2.0 * get("r")).abs() < 0.2
+    });
+    assert!(found, "no dot under {areas:?}");
+  }
+
+  /// Every kind of primitive gets an area, and of two that overlap the
+  /// nearer one comes last, on top.
+  #[test]
+  fn tooltip_areas_run_far_to_near() {
+    let s = svg(
+      "Graphics3D[{Tooltip[Sphere[{0, -3, 0}, 1], \"near\"], \
+       Tooltip[Cuboid[{-1, 2, -1}, {1, 4, 1}], \"far\"], \
+       Tooltip[Line[{{-1, 0, 0}, {1, 0, 0}}], \"middle\"], \
+       Tooltip[Text[\"note\", {0, 6, 0}], \"text\"]}, \
+       ViewPoint -> {0, -10, 0}]",
+    );
+    let areas = areas(&s);
+    let labels: Vec<&str> = areas.iter().map(|(l, _)| l.as_str()).collect();
+    assert_eq!(labels, ["far", "middle", "near", "text"]);
+    assert!(areas.iter().all(|(_, [.., w, h])| *w > 0.0 && *h > 0.0));
+    // The sphere's area is as wide as it is tall.
+    let [.., w, h] = areas[2].1;
+    assert!((w - h).abs() < 0.03 * w, "{w} x {h}");
+  }
+
+  /// Only `g` of `Tooltip[g, label]`, `Mouseover[g, hover]` and
+  /// `StatusArea[g, text]` is part of the scene.
+  #[test]
+  fn hover_content_is_not_drawn() {
+    for wrapper in ["Tooltip", "Mouseover", "StatusArea"] {
+      let s = svg(&format!(
+        "Graphics3D[{wrapper}[Point[{{0, 0, 0}}], Point[{{1, 1, 1}}]]]"
+      ));
+      assert_eq!(s.matches("<circle").count(), 1, "{wrapper}");
+    }
+  }
+}
