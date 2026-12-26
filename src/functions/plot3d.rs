@@ -206,6 +206,18 @@ impl Default for Camera {
   }
 }
 
+/// What lies across an edge of a triangle that is an internal cut, for
+/// `widen_across_internal_cuts`.
+#[derive(Clone, Copy)]
+pub(crate) enum CutNeighbor {
+  /// No other drawn face of the surface shares the cut.
+  Unshared,
+  /// The face sharing the cut, with this far corner, is still to be drawn.
+  Later((f64, f64)),
+  /// The face sharing the cut has been drawn already.
+  Earlier,
+}
+
 /// The outline of a projected triangle's fill, widened by a band of
 /// `overlap` pixels across internal cuts (`boundary[i] == false`), so
 /// neighboring pieces of one surface overlap and no anti-aliasing seam
@@ -216,14 +228,20 @@ impl Default for Camera {
 /// outline, which an outline stroke at least `2 * overlap` wide covers.
 /// A triangle with no outline edge (a facet of a smooth surface drawn
 /// without edges) has nothing to cover a band leaving the surface:
-/// it is widened only across the cuts another drawn face shares, whose
-/// far corner `neighbors[i]` gives, and only into that face — the band
-/// narrows toward the ends of the cut. Its unshared internal edges lie on
-/// the surface's silhouette and stay where they are.
+/// its unshared internal edges lie on the surface's silhouette and stay
+/// where they are.
+///
+/// Across a cut another drawn face shares (`neighbors[i]`), a triangle is
+/// widened only into that face — the band narrows toward the ends of the
+/// cut — and only when that face is drawn later. It then paints over the
+/// band, which shows nowhere but in the anti-aliased seam. A band laid over
+/// a neighbor drawn earlier would stay visible, and would also cover
+/// whatever was drawn in front of that neighbor in the meantime: a rod
+/// piercing a ring got a saw-toothed end where the facets of the two met.
 pub(crate) fn widen_across_internal_cuts(
   corners: [(f64, f64); 3],
   boundary: [bool; 3],
-  neighbors: [Option<(f64, f64)>; 3],
+  neighbors: [CutNeighbor; 3],
   overlap: f64,
 ) -> Vec<(f64, f64)> {
   let signed_area = (corners[1].0 - corners[0].0)
@@ -231,7 +249,12 @@ pub(crate) fn widen_across_internal_cuts(
     - (corners[2].0 - corners[0].0) * (corners[1].1 - corners[0].1);
   let outlined = boundary.contains(&true);
   let widen: [bool; 3] = std::array::from_fn(|i| {
-    !boundary[i] && (outlined || neighbors[i].is_some())
+    !boundary[i]
+      && match neighbors[i] {
+        CutNeighbor::Unshared => outlined,
+        CutNeighbor::Later(_) => true,
+        CutNeighbor::Earlier => false,
+      }
   });
   if !widen.contains(&true) || overlap <= 0.0 || signed_area.abs() < 1e-9 {
     return corners.to_vec();
@@ -243,7 +266,7 @@ pub(crate) fn widen_across_internal_cuts(
     if !widen[i] {
       continue;
     }
-    if let (false, Some(c)) = (outlined, neighbors[i]) {
+    if let CutNeighbor::Later(c) = neighbors[i] {
       // Into the neighbor: the band's ends slide along its other edges.
       let len = (b.0 - a.0).hypot(b.1 - a.1);
       let height =
@@ -583,13 +606,12 @@ impl TranslucentLayers {
       }
       svg.push_str(&format!("<g opacity=\"{opacity}\">\n"));
       for f in &layer {
-        let neighbors: [Option<(f64, f64)>; 3] = std::array::from_fn(|e| {
+        let neighbors: [CutNeighbor; 3] = std::array::from_fn(|e| {
           let own = f.corners[(e + 2) % 3];
           cuts
-            .get(&key(f.corners[e], f.corners[(e + 1) % 3]))?
-            .iter()
-            .find(|&&c| c != own)
-            .copied()
+            .get(&key(f.corners[e], f.corners[(e + 1) % 3]))
+            .and_then(|corners| corners.iter().find(|&&c| c != own))
+            .map_or(CutNeighbor::Unshared, |&c| CutNeighbor::Later(c))
         });
         // Every edge counts as a cut: one with a neighbor in this layer
         // reaches into that neighbor (never past the silhouette), one
@@ -988,8 +1010,8 @@ fn line_draw_slots(
 /// lie beside it within that reach.
 ///
 /// `lift` is the depth offset toward the viewer the edges of opaque
-/// polygons (see `Triangle::polygon`) are drawn with, as `line_draw_slots`
-/// lifts a line: the Wolfram front end draws the outline of a `Polygon`
+/// polygons (see `Triangle::polygon`) are drawn with, much as
+/// `line_draw_slots` lifts a line: the Wolfram front end draws the outline of a `Polygon`
 /// like a `Line`, so an edge lying just behind a thin solid in front of it
 /// (the rim of a panel sunk a little into the rod laid along it) is still
 /// drawn over it. The outlines of solids (the rim of a roller tucked just
@@ -1210,8 +1232,13 @@ const OUTLINE_HALO_PX: f64 = 0.75;
 /// plot box (see `line_draw_slots`). A profile curve through a stack of
 /// disks approximating its solid of revolution is drawn whole by the
 /// Wolfram front end wherever it lies less than about this far inside the
-/// disks, and hidden where it lies deeper.
-const LINE_DEPTH_OFFSET: f64 = 1.5e-2;
+/// disks, and hidden where it lies deeper: an axis running 1.4 hundredths
+/// of the diagonal behind the front of a ring does not show over it.
+const LINE_DEPTH_OFFSET: f64 = 1e-2;
+
+/// The depth offset, as a fraction of the diagonal of the plot box, that
+/// the edges of opaque polygons are drawn with (see `outline_draw_slots`).
+const OUTLINE_DEPTH_OFFSET: f64 = 1.5e-2;
 
 /// The most a line is lifted (see `line_draw_slots`) over a translucent
 /// face, or a translucent line over any face, as a fraction of the face's
@@ -24855,7 +24882,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &outline_owners,
       &camera,
       OUTLINE_HALO_PX / scale.abs().max(1e-300),
-      depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
+      depth_quantum * 1e3 * OUTLINE_DEPTH_OFFSET,
     );
     let outline_slot = |pos: usize, e: usize| {
       outline_index
@@ -24931,15 +24958,15 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let (a, b) = (q(a), q(b));
       if a <= b { (a, b) } else { (b, a) }
     };
-    // Each cut maps to the far corners of the faces on it, with the flat
-    // color of each (`None` for a smoothly shaded facet). A flat face is
+    // Each cut maps to the far corners of the faces on it, with the place
+    // in the draw order and the flat color of each (`None` for a smoothly shaded facet). A flat face is
     // widened only into a neighbor of the same flat color, the other half
     // of the same face (the diagonal of a `Cuboid` side drawn without
     // edges): the band then vanishes into it, so the face keeps its exact
     // outline and area while the cut leaves no anti-aliasing seam.
     let mut cut_faces: std::collections::HashMap<
       _,
-      Vec<((f64, f64), Option<(u8, u8, u8)>)>,
+      Vec<((f64, f64), usize, Option<(u8, u8, u8)>)>,
     > = std::collections::HashMap::new();
     let flat_color =
       |t: &Triangle| t.vertex_colors.is_none().then_some(t.color);
@@ -24953,29 +24980,40 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && t.boundary == [false; 3]
     };
     let mut layer = TranslucentLayers::default();
-    for t in all_triangles
+    for (pos, t) in all_triangles
       .iter()
-      .filter(|t| t.opacity >= 1.0 && t.texture.is_none())
+      .enumerate()
+      .filter(|(_, t)| t.opacity >= 1.0 && t.texture.is_none())
     {
       for e in 0..3 {
         if !t.boundary[e] {
           let key = cut_key(t.projected[e], t.projected[(e + 1) % 3]);
-          cut_faces
-            .entry(key)
-            .or_default()
-            .push((t.projected[(e + 2) % 3], flat_color(t)));
+          cut_faces.entry(key).or_default().push((
+            t.projected[(e + 2) % 3],
+            pos,
+            flat_color(t),
+          ));
         }
       }
     }
-    // The far corner of the other face on edge `e` of `tri`, if any.
-    let neighbor_corner = |tri: &Triangle, e: usize| {
+    // The other face on edge `e` of `tri`, drawn at `pos`.
+    let cut_neighbor = |tri: &Triangle, pos: usize, e: usize| {
       let own = tri.projected[(e + 2) % 3];
       let color = flat_color(tri);
       cut_faces
-        .get(&cut_key(tri.projected[e], tri.projected[(e + 1) % 3]))?
-        .iter()
-        .find(|&&(c, other)| c != own && other == color)
-        .map(|&((x, y), _)| to_svg(x, y))
+        .get(&cut_key(tri.projected[e], tri.projected[(e + 1) % 3]))
+        .and_then(|faces| {
+          faces
+            .iter()
+            .find(|&&(c, _, other)| c != own && other == color)
+        })
+        .map_or(CutNeighbor::Unshared, |&((x, y), other_pos, _)| {
+          if other_pos > pos {
+            CutNeighbor::Later(to_svg(x, y))
+          } else {
+            CutNeighbor::Earlier
+          }
+        })
     };
     for (pos, tri) in all_triangles.iter().enumerate() {
       // Emit the edge segments that belong behind this triangle
@@ -25142,7 +25180,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           // The band may leave the face by up to its own width, which the
           // solid outline drawn over it covers.
           let fill = if tri.opacity >= 1.0 && tri.edge_dashing.is_none() {
-            let neighbors = std::array::from_fn(|e| neighbor_corner(tri, e));
+            let neighbors = std::array::from_fn(|e| cut_neighbor(tri, pos, e));
             widen_across_internal_cuts(
               corners,
               tri.boundary,
@@ -40292,6 +40330,39 @@ mod triangle_intersection_tests {
 #[cfg(test)]
 mod cylinder_sides_tests {
   use super::*;
+
+  /// A facet reaches across a cut only into a neighbor drawn after it,
+  /// which paints over the band. Regression: the later facet of a pair
+  /// was widened too, over whatever had been drawn in front of the earlier
+  /// one, so a rod piercing a ring got a saw-toothed end.
+  #[test]
+  fn facets_are_widened_only_under_later_neighbors() {
+    let corners = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)];
+    let far = (10.0, -10.0);
+    let widen = |boundary, across| {
+      widen_across_internal_cuts(
+        corners,
+        boundary,
+        [across, CutNeighbor::Unshared, CutNeighbor::Unshared],
+        0.5,
+      )
+    };
+    let smooth = [false; 3];
+    let outlined = [false, true, true];
+    for boundary in [smooth, outlined] {
+      assert_eq!(widen(boundary, CutNeighbor::Earlier), corners.to_vec());
+      // The band's ends slide along the neighbor's other two edges.
+      let band = widen(boundary, CutNeighbor::Later(far));
+      assert_eq!(band.len(), 5, "{band:?}");
+      for (got, want) in band[1..3].iter().zip([(0.5, -0.5), (10.0, -0.5)]) {
+        assert!((got.0 - want.0).abs() < 1e-9, "{band:?}");
+        assert!((got.1 - want.1).abs() < 1e-9, "{band:?}");
+      }
+    }
+    // A silhouette edge of a smooth surface stays where it is.
+    assert_eq!(widen(smooth, CutNeighbor::Unshared), corners.to_vec());
+    assert_eq!(widen(outlined, CutNeighbor::Unshared).len(), 5);
+  }
 
   /// A crowd of cylinders gets facets around the axis in proportion to
   /// the square root of each one's share of the scene; a few cylinders,

@@ -1490,6 +1490,27 @@ mod line_depth_offset {
     assert_eq!(covered, total, "{s}");
   }
 
+  /// Regression: the offset was half again as large as Wolfram's, so an
+  /// axis running through the middle of a ring was drawn over the ring,
+  /// while it should only show over a rod too thin to hide it.
+  #[test]
+  fn axis_shows_over_a_thin_rod_but_not_a_thick_one() {
+    let axis_in_rod = |radius: &str| {
+      let s = svg(&format!(
+        "Graphics3D[{{Red, Line[{{{{0, -8, 0}}, {{0, 8, 0}}}}], White, \
+         Cylinder[{{{{0, -10, 0}}, {{0, 10, 0}}}}, {radius}]}}, \
+         PlotRange -> {{{{-20, 20}}, {{-20, 20}}, {{-20, 20}}}}, \
+         ViewPoint -> {{0, 0.3, -3}}, Boxed -> False]"
+      ));
+      let (covered, total) = red_pieces_covered(&s);
+      assert!(total > 0, "{s}");
+      (covered, total)
+    };
+    assert_eq!(axis_in_rod("0.3").0, 0);
+    let (covered, total) = axis_in_rod("1");
+    assert_eq!(covered, total);
+  }
+
   /// A profile curve along the edge of its surface of revolution, cut
   /// through by a disk it dips into, is drawn over both.
   #[test]
@@ -3023,7 +3044,7 @@ mod ticks {
       .position(|l| {
         // Its fill may reach across the internal cut by extra corners.
         l.starts_with("<polygon points=\"134.1,170.5 ")
-          && l.contains(" 245.4,196.0 247.0,32.6 ")
+          && l.contains(" 245.4,196.0 247.0,32.6")
       })
       .expect("hiding face");
     assert!(last_red < hiding_face, "{s}");
@@ -5490,25 +5511,27 @@ mod internal_cut_seams {
 
   const SQUARE: &str = "Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}]";
 
-  /// Each half of a fan-triangulated face reaches across the diagonal it
-  /// was split along with a thin band, so the halves overlap and no
-  /// anti-aliasing seam traces the cut.
+  /// The half of a fan-triangulated face drawn first reaches across the
+  /// diagonal it was split along with a thin band, so the halves overlap
+  /// and no anti-aliasing seam traces the cut. The other half paints over
+  /// the band. Regression: both halves were widened, and the later one
+  /// covered whatever lay in front of the first.
   #[test]
   fn fan_halves_overlap_across_the_cut() {
     let s = svg(&format!("Graphics3D[{SQUARE}, Boxed -> False]"));
-    assert_eq!(polygon_point_counts(&s), vec![5, 5], "{s}");
+    assert_eq!(polygon_point_counts(&s), vec![5, 3], "{s}");
   }
 
-  /// Every triangle of a hexagon fan widens across each of its cuts: the
-  /// end triangles have one, the middle ones two.
+  /// Each of the three cuts of a hexagon fan is widened across once, by
+  /// two corners.
   #[test]
   fn every_cut_of_a_larger_fan_widens() {
     let s = svg(
       "Graphics3D[Polygon[Table[{Cos[t], Sin[t], 0}, {t, 0, 5 Pi/3, Pi/3}]], Boxed -> False]",
     );
-    let mut counts = polygon_point_counts(&s);
-    counts.sort_unstable();
-    assert_eq!(counts, vec![5, 5, 7, 7], "{s}");
+    let counts = polygon_point_counts(&s);
+    assert_eq!(counts.len(), 4, "{s}");
+    assert_eq!(counts.iter().sum::<usize>(), 4 * 3 + 3 * 2, "{s}");
   }
 
   /// Cube faces are fan-triangulated quads as well.
@@ -5517,7 +5540,9 @@ mod internal_cut_seams {
     let s = svg("Graphics3D[Cuboid[], Boxed -> False]");
     let counts = polygon_point_counts(&s);
     assert_ne!(counts, [] as [usize; 0]);
-    assert!(counts.iter().all(|&n| n == 5), "{counts:?}");
+    let widened = counts.iter().filter(|&&n| n == 5).count();
+    let plain = counts.iter().filter(|&&n| n == 3).count();
+    assert_eq!((widened, plain), (6, 6), "{counts:?}");
   }
 
   /// A lone triangle has no internal cut to widen.
@@ -5559,8 +5584,8 @@ mod internal_cut_seams {
       .collect()
   }
 
-  /// Without a drawn outline, each opaque half of a flat face still
-  /// reaches across the diagonal, but only into the other half (the band
+  /// Without a drawn outline, the opaque half of a flat face drawn first
+  /// still reaches across the diagonal, but only into the other half (the band
   /// slides along its edges), so the face keeps its exact outline.
   #[test]
   fn edgeless_flat_halves_overlap_within_the_face() {
@@ -5568,7 +5593,7 @@ mod internal_cut_seams {
       "Graphics3D[{{EdgeForm[], {SQUARE}}}, Boxed -> False]"
     ));
     let halves = polygon_points(&s);
-    assert_eq!(halves.iter().map(Vec::len).collect::<Vec<_>>(), [5, 5]);
+    assert_eq!(halves.iter().map(Vec::len).collect::<Vec<_>>(), [5, 3]);
     // The diagonal's ends are the corners both halves share; each half's
     // own corner is the point farthest from that diagonal.
     let diagonal: Vec<(f64, f64)> = halves[0]
@@ -5606,9 +5631,9 @@ mod internal_cut_seams {
   }
 
   /// The halves of a side of an edgeless `Cuboid` overlap each other, but
-  /// never the neighboring sides, which are lit in other colors: each
-  /// triangle gains exactly the two corners of the band across its one
-  /// diagonal.
+  /// never the neighboring sides, which are lit in other colors: the
+  /// triangle of each side drawn first gains exactly the two corners of
+  /// the band across its one diagonal.
   #[test]
   fn edgeless_cuboid_sides_overlap_only_their_own_halves() {
     for scene in [
@@ -5616,7 +5641,9 @@ mod internal_cut_seams {
       "{EdgeForm[], Red, Cuboid[{0, 0, 0}, {2, 1, 3}]}",
     ] {
       let s = svg(&format!("Graphics3D[{scene}, Boxed -> False]"));
-      assert_eq!(polygon_point_counts(&s), vec![5; 12], "{s}");
+      let mut counts = polygon_point_counts(&s);
+      counts.sort_unstable();
+      assert_eq!(counts, [[3; 6], [5; 6]].concat(), "{s}");
       assert!(!s.contains("<line "), "{s}");
     }
   }
