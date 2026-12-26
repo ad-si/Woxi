@@ -23752,13 +23752,17 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
     };
     let kept = points(outlines(&hollow));
-    for piece in points(outlines(&sheet)) {
-      assert!(
-        kept
-          .iter()
-          .any(|&edge| piece.iter().all(|&p| distance(p, edge) < 0.2)),
-        "the transparent cells lost the edge {piece:?}"
-      );
+    // A piece may run on over the edges of several cells in a row, so it is
+    // checked point by point.
+    for [a, b] in points(outlines(&sheet)) {
+      for k in 0..=10 {
+        let t = f64::from(k) / 10.0;
+        let p = (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
+        assert!(
+          kept.iter().any(|&edge| distance(p, edge) < 0.2),
+          "the transparent cells lost the edge {a:?} to {b:?}"
+        );
+      }
     }
   }
 
