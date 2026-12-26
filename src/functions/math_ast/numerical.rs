@@ -3526,6 +3526,25 @@ pub fn n_eval_arbitrary(
   }
 }
 
+/// The value of a fully numeric `expr` at `precision` digits from the
+/// arbitrary-precision cores alone, without `N`'s fallback that re-evaluates
+/// the call on arbitrary-precision arguments: a function evaluating such
+/// arguments through this cannot recurse into itself. `None` when a core
+/// has no value there.
+pub(crate) fn n_eval_arbitrary_direct(
+  expr: &Expr,
+  precision: f64,
+) -> Option<Expr> {
+  crate::evaluator::reserve_memory(
+    (precision * std::f64::consts::LOG2_10 / 8.0) as u128,
+  )
+  .ok()?;
+  let mut cc = astro_consts().ok()?;
+  let rm = astro_float::RoundingMode::ToEven;
+  let bits = nominal_bits(precision.floor().max(1.0) as usize) + 64;
+  wl_bigfloat_expr(expr, precision, bits, rm, &mut cc).ok()
+}
+
 /// Recursively apply arbitrary-precision evaluation to sub-expressions.
 /// Numeric parts are converted to BigFloat; symbolic parts are left as-is.
 fn n_eval_arbitrary_partial(

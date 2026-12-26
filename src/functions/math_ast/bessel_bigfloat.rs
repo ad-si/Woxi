@@ -119,6 +119,9 @@ pub(crate) fn bessel_bigfloat(
       hankel_asymptotic(kind, nu, x, w, rm, cc).add(&zero, bits, rm),
     );
   }
+  if let Some(value) = forward_recurrence(kind, nu, x, xf, nuf, bits, rm, cc) {
+    return Some(value.add(&zero, bits, rm));
+  }
 
   // The J and Y series sum terms near e^x to a result near 1/√x; K's
   // formulas cancel growing I's (~e^x) down to K (~e^(−x)).
@@ -165,6 +168,58 @@ pub(crate) fn bessel_bigfloat(
     },
   };
   Some(value.add(&zero, bits, rm))
+}
+
+/// `J_ν(x)` or `Y_ν(x)` for a large `x` past the order (`2 ≤ ν < x`), where
+/// the power series would cancel terms near `e^x` and Hankel's expansion
+/// diverges for the large order: Hankel's expansion gives the orders `μ` and
+/// `μ + 1` with `μ = ν − ⌊ν⌋`, and the three-term recurrence
+/// `C_{k+1} = (2k/x) C_k − C_{k−1}` (DLMF 10.6.1) climbs to `ν`. Below the
+/// turning point `k = x` both solutions oscillate with comparable size, so
+/// the recurrence is stable for J and Y alike and only loses about
+/// `log2(ν)` bits, which the guard covers.
+#[allow(clippy::too_many_arguments)]
+fn forward_recurrence(
+  kind: BesselKind,
+  nu: &BigFloat,
+  x: &BigFloat,
+  xf: f64,
+  nuf: f64,
+  bits: usize,
+  rm: RoundingMode,
+  cc: &mut Consts,
+) -> Option<BigFloat> {
+  if !matches!(kind, BesselKind::J | BesselKind::Y)
+    || !(2.0..xf).contains(&nuf)
+    || nuf > 1.0e6
+  {
+    return None;
+  }
+  let guard = 32 + nuf.log2().ceil() as usize;
+  // The starting orders are below 2, so Hankel's expansion reaches
+  // `bits + guard` once `x` is past the same bound the direct use needs.
+  if xf <= 0.35 * ((bits + guard) as f64 + 20.0) {
+    return None;
+  }
+  let w = bits + guard + 64 + bf_exp(x).max(0) as usize;
+  let steps = nuf.floor() as u64;
+  let mu = nu.sub(&BigFloat::from_u64(steps, w), w, rm);
+  let one = BigFloat::from_i32(1, w);
+  let mu1 = mu.add(&one, w, rm);
+  let mut prev = hankel_asymptotic(kind, &mu, x, w, rm, cc);
+  let mut curr = hankel_asymptotic(kind, &mu1, x, w, rm, cc);
+  let two_over_x = BigFloat::from_i32(2, w).div(x, w, rm);
+  let mut order = mu1;
+  for _ in 1..steps {
+    let next = two_over_x
+      .mul(&order, w, rm)
+      .mul(&curr, w, rm)
+      .sub(&prev, w, rm);
+    prev = curr;
+    curr = next;
+    order = order.add(&one, w, rm);
+  }
+  Some(curr)
 }
 
 /// `J_ν(x) = Σ (−1)^k (x/2)^(2k+ν)/(k! Γ(k+ν+1))` or the same series without
