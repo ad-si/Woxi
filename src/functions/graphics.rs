@@ -53301,12 +53301,7 @@ pub fn graphics_row_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let fit = (GRAPHICS_ROW_AUTO_WIDTH - fixed_gaps) / (n + (n - 1.0) * gap);
       per_cell_w = per_cell_w.min((fit.round() as i128).max(1));
     }
-    render_items_at_size(
-      &HeldCell::list(items),
-      per_cell_w,
-      per_cell_h,
-      false,
-    )
+    render_items_at_size(&HeldCell::list(items), per_cell_w, per_cell_h, false)
   } else {
     let list_expr = evaluate_expr_to_expr(&args[0])?;
     let items = match &list_expr {
