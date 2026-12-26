@@ -105665,3 +105665,124 @@ mod derivative_prime_marks {
     );
   }
 }
+
+mod bar_chart_option_lists_and_datum_labels {
+  use super::*;
+
+  /// The `y` of the first `<text>` whose content is `content`.
+  fn text_y(svg: &str, content: &str) -> f64 {
+    let line = svg
+      .lines()
+      .find(|l| {
+        l.starts_with("<text") && l.ends_with(&format!(">{content}</text>"))
+      })
+      .unwrap_or_else(|| panic!("no text {content:?} in {svg}"));
+    let at = line.find(" y=\"").unwrap() + 4;
+    line[at..].split('"').next().unwrap().parse().unwrap()
+  }
+
+  fn has_text(svg: &str, content: &str) -> bool {
+    svg.contains(&format!(">{content}</text>"))
+  }
+
+  #[test]
+  fn chart_options_may_be_grouped_in_a_list() {
+    for (grouped, flat) in [
+      (
+        "BarChart[{1, 2, 3}, {ChartStyle -> {Red, Green}, PlotLabel -> \"t\"}]",
+        "BarChart[{1, 2, 3}, ChartStyle -> {Red, Green}, PlotLabel -> \"t\"]",
+      ),
+      (
+        "BarChart[{1, 2}, {{ChartLabels -> {\"a\", \"b\"}}, Axes -> False}]",
+        "BarChart[{1, 2}, ChartLabels -> {\"a\", \"b\"}, Axes -> False]",
+      ),
+      (
+        "PieChart[{1, 2, 3}, {PlotLabel -> \"t\"}]",
+        "PieChart[{1, 2, 3}, PlotLabel -> \"t\"]",
+      ),
+      (
+        "Histogram[{1, 2, 2, 3, 3, 3}, {PlotLabel -> \"t\"}]",
+        "Histogram[{1, 2, 2, 3, 3, 3}, PlotLabel -> \"t\"]",
+      ),
+    ] {
+      assert_eq!(export_svg(grouped), export_svg(flat), "{grouped}");
+    }
+  }
+
+  #[test]
+  fn hidden_value_axis_drops_its_tick_labels() {
+    let shown = export_svg("BarChart[{1, 2, 3}]");
+    assert!(has_text(&shown, "2.0"), "{shown}");
+    for options in ["Axes -> {True, False}", "Ticks -> {Automatic, None}"] {
+      let svg = export_svg(&format!("BarChart[{{1, 2, 3}}, {options}]"));
+      assert!(!has_text(&svg, "2.0"), "{options}: {svg}");
+      assert!(svg.len() < shown.len(), "{options}");
+    }
+  }
+
+  #[test]
+  fn labeled_positions_set_labels_on_the_bars() {
+    let svg = export_svg(
+      "BarChart[{Labeled[2, \"top\", Above], Labeled[2, \"mid\", Center], \
+       Labeled[2, \"axis\"]}]",
+    );
+    let (top, mid, axis) = (
+      text_y(&svg, "top"),
+      text_y(&svg, "mid"),
+      text_y(&svg, "axis"),
+    );
+    assert!(top < mid && mid < axis, "{top} {mid} {axis}: {svg}");
+  }
+
+  /// The contents of the `<text>` lines of `svg`, in order.
+  fn text_lines(svg: &str) -> Vec<String> {
+    svg
+      .lines()
+      .filter(|l| l.starts_with("<text") && l.ends_with("</text>"))
+      .map(|l| {
+        let start = l.find('>').unwrap() + 1;
+        l[start..l.len() - "</text>".len()].to_string()
+      })
+      .collect()
+  }
+
+  #[test]
+  fn pane_wraps_named_styles_at_their_own_size() {
+    let pane = |style: &str| {
+      text_lines(&export_svg(&format!(
+        "Pane[Style[StringJoin[Table[\"word \", {{200}}]], {style}], \
+         ImageSize -> {{600, 200}}]"
+      )))
+    };
+    let label = pane("\"Label\"");
+    assert!(label.len() > 3, "{label:?}");
+    assert_eq!(label, pane("9, FontFamily -> \"sans-serif\""));
+    assert_eq!(pane("Medium"), pane("12"));
+  }
+
+  #[test]
+  fn pane_text_wraps_beside_a_vertical_scrollbar() {
+    let longest = |options: &str| {
+      text_lines(&export_svg(&format!(
+        "Pane[StringJoin[Table[\"a \", {{400}}]], \
+         ImageSize -> {{300, 100}}{options}]"
+      )))
+      .iter()
+      .map(|l| l.trim_end().len())
+      .max()
+      .unwrap()
+    };
+    let plain = longest("");
+    assert!(longest(", Scrollbars -> {False, True}") < plain);
+    assert!(longest(", Scrollbars -> Automatic") < plain);
+    assert_eq!(longest(", Scrollbars -> {True, False}"), plain);
+  }
+
+  #[test]
+  fn arbitrary_precision_label_keeps_its_digits() {
+    let svg = export_svg(
+      "BarChart[{Labeled[1, Row[{SetPrecision[2.5, 4], \"%\"}], Center]}]",
+    );
+    assert!(has_text(&svg, "2.500%"), "{svg}");
+  }
+}

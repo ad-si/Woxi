@@ -3668,7 +3668,7 @@ pub(crate) fn named_style_appearance(
 /// text (the face of menus and panels) and `"GenericButton"` text (button
 /// labels) are set in a proportional sans-serif face, not the monospace of
 /// plain output text.
-fn named_style_font_family(name: &str) -> Option<&'static str> {
+pub(crate) fn named_style_font_family(name: &str) -> Option<&'static str> {
   match name {
     "Label" | "Menu" | "GenericButton" => Some("sans-serif"),
     _ => None,

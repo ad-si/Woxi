@@ -8701,6 +8701,11 @@ fn style_font_family(directives: &[Expr]) -> Option<String> {
         _ => None,
       }
     }
+    // A named style (`"Label"`) sets its stylesheet face.
+    Expr::String(name) => {
+      crate::functions::graphics::named_style_font_family(name)
+        .map(str::to_string)
+    }
     _ => None,
   })
 }
@@ -8710,6 +8715,15 @@ fn style_font_size(directives: &[Expr]) -> Option<f64> {
   directives.iter().find_map(|d| match d {
     Expr::Integer(n) => Some(*n as f64),
     Expr::Real(r) => Some(*r),
+    // A named style (`"Label"`) or size (`Medium`) sets its stylesheet size.
+    Expr::String(name) => {
+      crate::functions::graphics::named_style_appearance(name)
+        .map(|(size, _)| size)
+    }
+    Expr::Identifier(name) => {
+      crate::functions::graphics::named_font_size(name, 0.0)
+        .filter(|size| *size > 0.0)
+    }
     // A directive list (`Style[text, {11, Bold}]`) holds the size too.
     Expr::List(items) => style_font_size(items),
     Expr::Rule {
@@ -8843,6 +8857,40 @@ pub(crate) fn pane_overflow(
 /// at that scale, so the largest scale is sought at which the text, broken
 /// to `w / scale`, is still no taller than `h` once scaled. `None` for any other
 /// Pane, or content that does not break into lines.
+/// The text of `Pane[text, {w, h}, opts…]` broken into lines (see
+/// `wrap_pane_text`). A vertical scrollbar takes its thickness out of the
+/// width the lines have: always with `Scrollbars -> {_, True}`, and with
+/// `Automatic` once the lines run past the Pane's height `h`.
+fn wrap_pane_text_beside_scrollbar(
+  args: &[Expr],
+  w: f64,
+  h: Option<f64>,
+) -> Option<Expr> {
+  use crate::functions::graphics::{
+    PANE_SCROLLBAR_SIZE, PaneOverflow, ScrollbarMode,
+  };
+  let PaneOverflow::Scroll { vertical, .. } = pane_overflow(&args[1..]) else {
+    return wrap_pane_text(&args[0], w, 14.0);
+  };
+  let beside_bar = || wrap_pane_text(&args[0], w - PANE_SCROLLBAR_SIZE, 14.0);
+  match vertical {
+    ScrollbarMode::Never => wrap_pane_text(&args[0], w, 14.0),
+    ScrollbarMode::Always => beside_bar(),
+    ScrollbarMode::WhenNeeded => {
+      let lines = wrap_pane_text(&args[0], w, 14.0);
+      let natural_h = crate::functions::graphics::parse_svg_wh(&expr_to_svg(
+        lines.as_ref().unwrap_or(&args[0]),
+      ))
+      .1;
+      if h.is_some_and(|h| natural_h > h) {
+        beside_bar()
+      } else {
+        lines
+      }
+    }
+  }
+}
+
 fn resize_to_fit_wrap_width(args: &[Expr], w: f64, h: f64) -> Option<f64> {
   if pane_overflow(&args[1..])
     != crate::functions::graphics::PaneOverflow::ResizeToFit
@@ -9361,7 +9409,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
               .and_then(|h| resize_to_fit_wrap_width(args, w, h))
               .unwrap_or(w)
           })
-          .and_then(|w| wrap_pane_text(&args[0], w, 14.0))
+          .and_then(|w| {
+            wrap_pane_text_beside_scrollbar(
+              args,
+              w,
+              pane_size_component(&size[1]),
+            )
+          })
           .map(|lines| {
             align_pane_lines(&args[0], lines, pane_alignment(&args[1..]))
           }),

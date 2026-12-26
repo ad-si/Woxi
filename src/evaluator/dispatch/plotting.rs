@@ -1007,11 +1007,22 @@ pub fn dispatch_plotting(
   {
     return Some(Ok(unevaluated));
   }
-  if (name.ends_with("Plot") || name.ends_with("Plot3D"))
+  // Charts and histograms take grouped options the same way, as in
+  // `BarChart[data, {ChartStyle -> Red, PlotLabel -> "x"}]`; the paired
+  // ones have two datasets before them.
+  let is_chart = name.ends_with("Chart")
+    || name.ends_with("Chart3D")
+    || name.ends_with("Histogram")
+    || name.ends_with("Histogram3D");
+  if (name.ends_with("Plot") || name.ends_with("Plot3D") || is_chart)
     && args.len() >= 2
     && let Some(spliced) = with_spliced_option_lists(
       args,
-      if PLLD_HEADS.contains(&name) { 2 } else { 1 },
+      if PLLD_HEADS.contains(&name) || name.starts_with("Paired") {
+        2
+      } else {
+        1
+      },
     )
   {
     // A call that stays unevaluated keeps its option lists as written.
