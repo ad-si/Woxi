@@ -13931,8 +13931,8 @@ fraction (`LINE_DEPTH_OFFSET`) of the scene's diagonal, so an edge running
 into a solid stays drawn for a short stretch past the point where it enters.
 A saved snapshot of large polygons whose corners sit inside smaller
 polyhedra, seen with `ViewPoint -> {0, 0, 100}` and `ViewAngle -> 0.01`,
-shows no such stubs (Woxi: about 7 px in a 400 px picture), so the offset
-seems to depend on the camera. How is not known from this one picture.
+shows no such stubs (Woxi: dashes of a few pixels along the cuts in a 400 px
+picture), so the offset seems to depend on the camera. How is not known from this one picture.
 
 ### `ViewAngle` with `SphericalRegion -> True`
 
