@@ -16,6 +16,7 @@ mod cse;
 mod curve;
 mod dde;
 mod fem_stationary;
+mod linear;
 mod param_family;
 mod pde_mol;
 mod pde_mol2d;
@@ -2905,7 +2906,10 @@ fn ndsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     other => other,
   };
   match solved {
-    Ok(Some(result)) => {
+    Ok(Some(mut result)) => {
+      // The solution's tables are finished data: shared, they are neither
+      // walked nor copied by the renamings and by whoever reads them.
+      crate::evaluator::share_large_lists(&mut result, 0);
       let result = restore_compound_heads(&result, &renames);
       Ok(restore_indexed_vars(&result, &idx_renames))
     }
@@ -5339,6 +5343,13 @@ fn rename_keyed_heads(
   mapped
 }
 
+/// Whether `expr` is a solution's table, which holds numbers only and so none
+/// of the names a renamed system is restored from.
+fn is_solution_table(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { name, .. }
+    if name == "InterpolatingFunction")
+}
+
 /// The inverse of [`rename_compound_heads`], applied to the solution rules:
 /// `NDSolve$fn$1 -> InterpolatingFunction[…]` becomes
 /// `Subscript[c, 1] -> InterpolatingFunction[…]`.
@@ -5346,7 +5357,7 @@ pub(crate) fn restore_compound_heads(
   expr: &Expr,
   renames: &[(Expr, String)],
 ) -> Expr {
-  if renames.is_empty() {
+  if renames.is_empty() || is_solution_table(expr) {
     return expr.clone();
   }
   if let Expr::Identifier(name) = expr
@@ -5493,7 +5504,7 @@ fn rename_indexed_vars(expr: &Expr, renames: &[IndexedRename]) -> Expr {
 /// `NDSolve$idx$x$1 -> InterpolatingFunction[…][t]` becomes
 /// `x[1, t] -> InterpolatingFunction[…][t]`.
 fn restore_indexed_vars(expr: &Expr, renames: &[IndexedRename]) -> Expr {
-  if renames.is_empty() {
+  if renames.is_empty() || is_solution_table(expr) {
     return expr.clone();
   }
   // `Derivative[k][fresh][x]` (a requested derivative's rule) back to
@@ -7066,6 +7077,15 @@ fn reduce_index(
   // The constraints differentiated below, with their original form.
   let mut reduced: Vec<(usize, Expr)> = Vec::new();
   for (ode_idx, ode) in odes.iter_mut().enumerate() {
+    // An equation with any derivative in it (of a mentioned unknown or not:
+    // `x'[t] == y[t]` mentions only `y` as a call) is no constraint.
+    let own = derivative_orders(ode);
+    if funcs
+      .iter()
+      .any(|f| own.get(&f.name).is_some_and(|&k| k > 0))
+    {
+      continue;
+    }
     let mentioned: Vec<&SysFunc> = funcs
       .iter()
       .filter(|f| expr_mentions_function(ode, &f.name))
@@ -7081,16 +7101,8 @@ fn reduce_index(
         ode, &call_at_x,
       )
     };
-    // An equation with any derivative in it (of a mentioned unknown or not:
-    // `x'[t] == y[t]` mentions only `y` as a call) is no constraint.
     if mentioned.is_empty()
       || !mentioned.iter().all(at_variable)
-      || {
-        let own = derivative_orders(ode);
-        funcs
-          .iter()
-          .any(|f| own.get(&f.name).is_some_and(|&k| k > 0))
-      }
       || mentioned.iter().any(|f| !differentiated.contains(&f.name))
     {
       continue;
@@ -7620,9 +7632,9 @@ fn ndsolve_system(
   // Determine each function's order from the equations — needed both to
   // classify the conditions below and to lay out the state vector.
   for ode in &odes {
+    let orders = derivative_orders(ode);
     for f in &mut funcs {
-      let order = max_derivative_order(ode, &f.name);
-      f.order = f.order.max(order);
+      f.order = f.order.max(orders.get(&f.name).copied().unwrap_or(0));
     }
   }
   // An unknown that is never differentiated is algebraic: it has no state
@@ -11438,10 +11450,11 @@ fn constant_mass_matrix(
   let m: Option<Vec<Vec<f64>>> = residual_exprs
     .iter()
     .map(|r| {
+      let mentioned = mentioned_names(r);
       h_names
         .iter()
         .map(|h| {
-          if !mentions_symbol(r, h) {
+          if !mentioned.contains(h.as_str()) {
             return Some(0.0);
           }
           let d = differentiate_expr(r, h).ok()?;
@@ -11568,8 +11581,9 @@ impl MassLu {
         residuals
           .iter()
           .map(|r| {
+            let mentioned = mentioned_names(r);
             (0..n_state)
-              .filter(|&s| mentions_symbol(r, &names[1 + s]))
+              .filter(|&s| mentioned.contains(names[1 + s].as_str()))
               .map(|s| {
                 let d = differentiate_expr(r, &names[1 + s]).ok()?;
                 Some((s, compile_shared(&d, names)?))
@@ -11672,9 +11686,10 @@ fn highest_derivative_coefficients(
   if names.len() < 8 {
     return None;
   }
+  let mentioned = mentioned_names(residual);
   let mut out = Vec::new();
   for (j, name) in names.iter().enumerate() {
-    if !mentions_symbol(residual, name) {
+    if !mentioned.contains(name.as_str()) {
       continue;
     }
     let coeff = differentiate_expr(residual, name).ok()?;
@@ -11684,6 +11699,23 @@ fn highest_derivative_coefficients(
     out.push((first + j, compile(&coeff)?));
   }
   Some(out)
+}
+
+/// Every symbol and function head in `expr`, in one walk: asking
+/// `mentions_symbol` for each unknown of a large system walks each of its
+/// equations as many times.
+fn mentioned_names(expr: &Expr) -> std::collections::HashSet<&str> {
+  fn go<'a>(e: &'a Expr, out: &mut std::collections::HashSet<&'a str>) {
+    if let Expr::Identifier(name) | Expr::FunctionCall { name, .. } = e {
+      out.insert(name);
+    }
+    for child in expr_children(e) {
+      go(child, out);
+    }
+  }
+  let mut out = std::collections::HashSet::new();
+  go(expr, &mut out);
+  out
 }
 
 /// The synthesized variable name standing for the k-th derivative of `f`
@@ -12442,6 +12474,12 @@ enum NExpr {
   Mul(Vec<Self>),
   Pow(Box<Self>, Box<Self>),
   Neg(Box<Self>),
+  /// `constant + Σ coefficient·vars[index]`, the collected linear part of a
+  /// large residual (see [`linear::collect`]).
+  Linear {
+    constant: f64,
+    terms: Vec<(usize, f64)>,
+  },
   Fn1(fn(f64) -> f64, Box<Self>),
   Fn2(fn(f64, f64) -> f64, Box<Self>, Box<Self>),
   /// `If[cond, then, otherwise]` on a numeric condition — a right-hand
@@ -13060,6 +13098,10 @@ impl NExpr {
         }
         true
       }
+      Self::Linear { terms, .. } => {
+        out.extend(terms.iter().map(|(i, _)| *i).filter(|i| *i >= from));
+        true
+      }
       Self::Add(items) | Self::Mul(items) => {
         items.iter().all(|e| e.collect_vars_from(from, out))
       }
@@ -13141,6 +13183,7 @@ impl NExpr {
       }
       Self::Const(_)
       | Self::Var(_)
+      | Self::Linear { .. }
       | Self::External { .. }
       | Self::ComplexReal(_)
       | Self::Delayed { .. } => false,
@@ -13192,6 +13235,9 @@ impl NExpr {
         }
       }
       Self::Neg(e) => -e.eval(vars),
+      Self::Linear { constant, terms } => terms
+        .iter()
+        .fold(*constant, |sum, (i, c)| sum + c * vars[*i]),
       Self::Fn1(f, a) => f(a.eval(vars)),
       Self::Fn2(f, a, b) => f(a.eval(vars), b.eval(vars)),
       Self::If {
@@ -13840,9 +13886,11 @@ impl NExpr {
 /// Returns `None` for any construct outside the supported numeric subset
 /// (the caller then falls back to symbolic evaluation).
 /// [`compile_numeric`] for a large expression evaluated many times (a DAE
-/// residual): its repeated subexpressions are evaluated once each.
+/// residual): its linear parts are collected into dot products and its
+/// repeated subexpressions evaluated once each.
 fn compile_shared(expr: &Expr, var_names: &[String]) -> Option<NExpr> {
-  compile_numeric(expr, var_names).map(|e| cse::share(e, var_names.len()))
+  compile_numeric(expr, var_names)
+    .map(|e| cse::share(linear::collect(e), var_names.len()))
 }
 
 fn compile_numeric(expr: &Expr, var_names: &[String]) -> Option<NExpr> {
