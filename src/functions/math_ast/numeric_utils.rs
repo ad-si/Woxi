@@ -653,6 +653,12 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
           _ => None,
         }
       }
+      "RootSum" if args.len() == 2 => {
+        match super::numerical::root_sum_n_eval(&args[0], &args[1])? {
+          Expr::Real(v) => Some(v),
+          _ => None,
+        }
+      }
       // `Re`/`Im` of a non-real `Root[f, k]` are real numbers (NumericQ),
       // so e.g. `Point[ReIm[root]]` has numeric coordinates.
       "Re" | "Im"
@@ -1891,19 +1897,27 @@ pub fn big_complex_to_expr(c: &BigComplex) -> Expr {
 }
 
 /// Like [`try_eval_to_f64`], but also accepts a machine `Complex[re, im]`
-/// whose imaginary part is exactly zero as the real number `re`. Scoped to
-/// samplers — a plot's per-point evaluator, say — where an expression that
-/// is mathematically real (e.g. a `SphericalHarmonicY` combination whose
-/// imaginary parts cancel) can still evaluate through complex
+/// whose imaginary part is zero, or no more than rounding noise beside the
+/// real part, as the real number `re`. Scoped to samplers — a plot's
+/// per-point evaluator, say — where an expression that is mathematically
+/// real (a `SphericalHarmonicY` combination whose imaginary parts cancel,
+/// `Exp[Log[x]]` at a negative `x`) can still evaluate through complex
 /// intermediates and come out in that shape. `try_eval_to_f64` itself stays
 /// strict: many callers rely on it rejecting a genuine `Complex[…]`.
+///
+/// The noise is measured against the real part alone, so that a complex
+/// value of tiny magnitude (`1.*^-20 (1 + I)`) is not taken for a real one.
 pub fn try_eval_to_f64_lenient(expr: &Expr) -> Option<f64> {
   if let Some(v) = try_eval_to_f64(expr) {
     return Some(v);
   }
   let (re, im) = try_extract_complex_float(expr)?;
-  (im == 0.0).then_some(re)
+  (im.abs() <= IMAGINARY_NOISE * re.abs()).then_some(re)
 }
+
+/// The largest imaginary part, relative to the real one, that
+/// [`try_eval_to_f64_lenient`] takes for rounding noise.
+const IMAGINARY_NOISE: f64 = 1e-10;
 
 /// True when `e` is a machine complex number `re + im*I` with an inexact
 /// imaginary part, including a `0.` one (`-2.2 + 0.*I`), which
