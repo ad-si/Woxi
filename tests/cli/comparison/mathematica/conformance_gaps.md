@@ -16674,3 +16674,27 @@ Found with seeds 1101 and 1102:
 - `ToBoxes[TraditionalForm[NumberForm[7, x]]]` prints `NumberForm::iprf` once
   in WL.
 - `NumberForm[12345.678, Infinity]` shows all digits in WL.
+
+Found with seed 1103:
+
+- Radicals of general cubics and quartics (`Roots`, `ToRadicals`,
+  `Solve[…, Cubics -> True]`) in WL's form, and `Simplify` of sums of `Root`
+  objects.
+- Series at `-Infinity` of functions such as `Log[-x]`, `Log[x^2 + 1]` and
+  `Sqrt[x^2 + 1]`.
+- `DifferenceDelta` with a symbolic step of polynomials, of `x 2^x` and of
+  `1/x!`.
+- `Apart[1/(x + 0.5)]` and `Apart[1/(x + Sqrt[2]/2)]` keep the factor in WL.
+- `Sum[0^n, {n, 0, Infinity}]` and `Sum[0^n/n, {n, 1, Infinity}]`.
+- `Decompose` with symbolic coefficients of an inner polynomial that is no
+  power.
+- `Reduce` over the integers with a parameter, an inequality or two
+  different transcendental numbers as coefficients, such as
+  `Sqrt[2] x == a`, and `Solve` of an underdetermined system or an equation
+  with a symbolic coefficient modulo a prime.
+- `Element[2 x, PositiveReals]` is `Element[x, Reals] && 2 x > 0` in WL.
+- `ToString` of held `~~`, `<>` and `>>`, and of a vector comparison.
+- `Circumsphere` of points with complex coordinates lacks `::spec`.
+- `Quantile[ExponentialPowerDistribution[…], q]` with a symbolic `q` and
+  `InverseCDF[BetaDistribution[2, 3], 1/2]` stay unevaluated.
+- `Groupings` with functions of one argument in WL's order.

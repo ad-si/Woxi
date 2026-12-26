@@ -8531,17 +8531,82 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     } = &args[0]
       && gname == "Graph"
     {
-      let to_contract: Vec<Expr> = match &args[1] {
-        Expr::List(vs) => vs.iter().cloned().collect(),
-        other => vec![other.clone()],
+      let Expr::List(vertices) = &args[1] else {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "VertexContract::inv: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid set of vertices.".to_string(),
+          ),
+        ]));
+        return Ok(unevaluated(name, args));
       };
-      return Ok(
-        crate::functions::graph::contract_vertices_in_graph(
-          gargs,
-          &to_contract,
-        )
-        .unwrap_or_else(|| args[0].clone()),
-      );
+      // Vertices that the graph does not have are left out. A list of lists
+      // contracts one set after another.
+      let known = |set: &[Expr], graph: &[Expr]| -> Vec<Expr> {
+        let Some(Expr::List(present)) = graph.first() else {
+          return Vec::new();
+        };
+        set
+          .iter()
+          .filter(|v| {
+            present
+              .iter()
+              .any(|p| crate::evaluator::pattern_matching::expr_equal(p, v))
+          })
+          .cloned()
+          .collect()
+      };
+      let sets: Vec<Vec<Expr>> = if vertices
+        .iter()
+        .any(|v| matches!(v, Expr::List(_)))
+        && known(vertices, gargs).is_empty()
+        || vertices.iter().any(|v| {
+          matches!(v, Expr::List(_))
+            && known(std::slice::from_ref(v), gargs).is_empty()
+        }) {
+        vertices
+          .iter()
+          .map(|v| match v {
+            Expr::List(set) => set.to_vec(),
+            other => vec![other.clone()],
+          })
+          .collect()
+      } else {
+        vec![vertices.to_vec()]
+      };
+      // (Sets that share a vertex are one.)
+      let mut merged: Vec<Vec<Expr>> = Vec::new();
+      for set in sets {
+        let set = known(&set, gargs);
+        let shares = |other: &Vec<Expr>| {
+          other.iter().any(|v| {
+            set
+              .iter()
+              .any(|w| crate::evaluator::pattern_matching::expr_equal(v, w))
+          })
+        };
+        match merged.iter().position(shares) {
+          Some(k) => merged[k].extend(set),
+          None => merged.push(set),
+        }
+      }
+      let mut graph = args[0].clone();
+      for set in merged {
+        let Expr::FunctionCall { args: parts, .. } = &graph else {
+          break;
+        };
+        if let Some(contracted) =
+          crate::functions::graph::contract_vertices_in_graph(parts, &set)
+        {
+          graph = contracted;
+        }
+      }
+      return Ok(graph);
     }
     return Ok(unevaluated(name, args));
   }

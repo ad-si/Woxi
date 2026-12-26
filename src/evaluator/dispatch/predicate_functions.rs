@@ -1120,6 +1120,20 @@ pub fn dispatch_predicate_functions(
       // Between[x, Interval[…]] (or a CenteredInterval) is membership of the
       // number, or the whole sub-interval, x in the interval.
       if crate::functions::interval_ast::is_interval_like(range_expr) {
+        let within = crate::functions::interval_ast::is_interval(x)
+          .and(crate::functions::interval_ast::is_interval(range_expr));
+        if let Some(spans) = within {
+          let clauses = spans
+            .iter()
+            .map(|(lo, hi)| Expr::Comparison {
+              operands: vec![(*lo).clone(), x.clone(), (*hi).clone()],
+              operators: vec![ComparisonOp::LessEqual, ComparisonOp::LessEqual],
+            })
+            .collect();
+          return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+            "Or", clauses,
+          )));
+        }
         if crate::functions::interval_ast::member_q_decidable(range_expr, x) {
           return Some(crate::functions::interval_ast::interval_member_q_ast(
             &[range_expr.clone(), x.clone()],

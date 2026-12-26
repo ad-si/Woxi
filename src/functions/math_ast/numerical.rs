@@ -11198,23 +11198,9 @@ pub fn bohman_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Integer(0)
     });
   }
-  if inexact {
-    let arg = 2.0 * std::f64::consts::PI * ax;
-    let v = (1.0 - 2.0 * ax) * arg.cos() + arg.sin() / std::f64::consts::PI;
-    return Ok(Expr::Real(v));
-  }
-  // Exact: (1 - 2 Abs[x]) Cos[2 Pi Abs[x]] + Sin[2 Pi Abs[x]] / Pi.
-  let abs_x = call1("Abs", x.clone());
-  let two_pi_absx = times(vec![Expr::Integer(2), id_expr("Pi"), abs_x.clone()]);
-  let one_minus_2ax = plus(vec![
-    Expr::Integer(1),
-    times(vec![Expr::Integer(-2), abs_x]),
-  ]);
-  let cos = call1("Cos", two_pi_absx.clone());
-  let sin = call1("Sin", two_pi_absx);
-  let term1 = times(vec![one_minus_2ax, cos]);
-  let term2 = div2(sin, id_expr("Pi"));
-  crate::evaluator::evaluate_expr_to_expr(&plus(vec![term1, term2]))
+  let exact =
+    crate::functions::window_expand::window_piecewise("BohmanWindow", args);
+  crate::evaluator::evaluate_expr_to_expr(&exact.unwrap_or_else(unevaluated))
 }
 
 /// BandpassFilter[data, {omega1, omega2}] or BandpassFilter[data, {omega1, omega2}, n]

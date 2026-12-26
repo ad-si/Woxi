@@ -352,6 +352,11 @@ fn extract_pi_phase(arg: &Expr) -> Option<(i64, bool, (i64, i64), Vec<Expr>)> {
   }
   let mut terms = Vec::new();
   collect_plus_terms(arg, &mut terms);
+  // The terms are in canonical order: does the phase lead?
+  let pi_leads = terms
+    .first()
+    .and_then(try_symbolic_pi_fraction)
+    .is_some_and(|(a, _)| a != 0);
   // Sum all rational-multiple-of-Pi terms into pn/pd; keep the others.
   let (mut pn, mut pd): (i64, i64) = (0, 1);
   let mut rest: Vec<Expr> = Vec::new();
@@ -371,23 +376,9 @@ fn extract_pi_phase(arg: &Expr) -> Option<(i64, bool, (i64, i64), Vec<Expr>)> {
     return None;
   }
   // Sign-normalize: Wolfram flips the whole argument when the leading term
-  // of the WL-canonical sum is negative. Pi-multiples sort alphabetically
-  // as the symbol "Pi" among the other monomials (numbers still lead), so
-  // the phase term itself leads when every rest term sorts after "Pi"
-  // (`Sin[x - Pi/8] -> -Sin[Pi/8 - x]` but `Sin[a - Pi/4]` stays).
-  let rest0_is_number = matches!(
-    &rest[0],
-    Expr::Integer(_)
-      | Expr::Real(_)
-      | Expr::BigInteger(_)
-      | Expr::BigFloat(_, _)
-  ) || matches!(&rest[0], Expr::FunctionCall { name, .. } if name == "Rational");
-  let pi_leads = pn != 0 && !rest0_is_number && {
-    let key =
-      crate::functions::list_helpers_ast::sorting::expr_sort_key(&rest[0]);
-    crate::functions::list_helpers_ast::rendered_form_order("Pi", &key) > 0
-  };
-  let flip = if pi_leads {
+  // of the WL-canonical sum is negative (`Sin[x - Pi/8] -> -Sin[Pi/8 - x]`
+  // but `Sin[a - Pi/4]` stays).
+  let flip = if pi_leads && pn != 0 {
     pn < 0
   } else {
     term_is_negative(&rest[0]) && !negation_leads_negative(&rest)
@@ -1411,22 +1402,15 @@ fn imaginary_pi_coeff(term: &Expr) -> Option<(i128, i128)> {
   Some(rat_reduce(num, den))
 }
 
-/// If `arg` is a sum `rest + c Pi I` whose imaginary-`Pi` coefficient `c` is a
-/// half-integer, return `(k, rest)` where `k = 2 c` is the number of quarter
-/// turns. Drives the hyperbolic imaginary-period reductions
-/// (`Cosh[z + Pi I] = -Cosh[z]`, `Cosh[z + Pi I/2] = I Sinh[z]`, …).
-fn extract_imaginary_pi_period(arg: &Expr) -> Option<(i64, Expr)> {
-  let ((num, den), rest_expr) = extract_imaginary_pi_shift(arg)?;
-  // k = 2 * (num/den) quarter turns; require it to be an integer.
-  let k2 = num.checked_mul(2)?;
-  if k2 % den != 0 {
-    return None;
-  }
-  let k = k2 / den;
-  if k == 0 {
-    return None;
-  }
-  Some((i64::try_from(k).ok()?, rest_expr))
+fn is_sum(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+    || matches!(
+      e,
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus,
+        ..
+      }
+    )
 }
 
 /// Split a sum `rest + c Pi I` into the reduced rational `c` (numerator,
@@ -1494,73 +1478,42 @@ fn hyperbolic_quarter_turn(func: &str, k: i64) -> Option<(&'static str, u8)> {
   })
 }
 
-/// Hyperbolic imaginary-period reduction over quarter turns of `Pi I`, e.g.
-/// `Cosh[z + 2 Pi I] = Cosh[z]`, `Cosh[z + Pi I] = -Cosh[z]`,
-/// `Cosh[z + Pi I/2] = I Sinh[z]`, `Tanh[z + Pi I/2] = Coth[z]`. Returns None
-/// when `arg` has no half-integer `Pi I` term.
-fn hyperbolic_imaginary_period(
-  func: &str,
-  arg: &Expr,
-) -> Option<Result<Expr, InterpreterError>> {
-  let (k, rest) = extract_imaginary_pi_period(arg)?;
-  let (target, phase) = hyperbolic_quarter_turn(func, k)?;
-  let reduced =
-    match crate::evaluator::evaluate_function_call_ast(target, &[rest]) {
-      Ok(v) => v,
-      Err(e) => return Some(Err(e)),
-    };
-  let with_phase = match phase {
-    0 => reduced,
-    1 => negate_expr(reduced),
-    2 => times(vec![id_expr("I"), reduced]),
-    _ => times(vec![Expr::Integer(-1), id_expr("I"), reduced]),
-  };
-  Some(crate::evaluator::evaluate_expr_to_expr(&with_phase))
-}
-
-/// Rewrite a hyperbolic function of `rest + c Pi I` — with a rational `c` that
-/// is *not* a half-integer, so the quarter-turn table above doesn't apply — as
-/// the circular function of `c Pi - I rest`, the way wolframscript does:
-/// `Cosh[x + Pi I/4]` → `Cos[Pi/4 - I x]`, `Sinh[x + Pi I/4]` →
-/// `I Sin[Pi/4 - I x]`. Follows from `Cosh[z] = Cos[I z]` and its siblings;
-/// the circular evaluation then applies the usual `Pi`-phase canonicalization.
+/// `func[z + c Pi I]` for a rational `c` outside of [-1/4, 1/4], reduced into
+/// this range by quarter turns (an even number of them where two would do):
+/// `Cosh[a + Pi I/3]` is `I Sinh[a - Pi I/6]` and `Cosh[a + 3 Pi I/4]` is
+/// `-Cosh[a - Pi I/4]`, and `Tanh[z + Pi I/2]` is `Coth[z]`. (Sums that lead with the shift are functions of
+/// `Pi c - I z`, see `imaginary_arg_reduction`.)
 fn hyperbolic_rational_pi_shift(
   func: &str,
   arg: &Expr,
 ) -> Option<Result<Expr, InterpreterError>> {
-  // (circular counterpart, leading factor): 0 = 1, 1 = I, -1 = -I.
-  let (target, factor): (&str, i8) = match func {
-    "Cosh" => ("Cos", 0),
-    "Sinh" => ("Sin", 1),
-    "Tanh" => ("Tan", 1),
-    "Coth" => ("Cot", -1),
-    "Sech" => ("Sec", 0),
-    "Csch" => ("Csc", -1),
-    _ => return None,
-  };
   let ((num, den), rest) = extract_imaginary_pi_shift(arg)?;
-  // Half-integer shifts stay with the quarter-turn reduction.
-  if (num * 2) % den == 0 {
+  let twice = num.checked_mul(2)?;
+  let (div, rem) = (twice.div_euclid(den), twice.rem_euclid(den));
+  let up = 2 * rem > den || (2 * rem == den && div % 2 != 0);
+  let turns = div + i128::from(up);
+  if turns == 0 {
     return None;
   }
-  let c_pi = mk_times(vec![mk_rational(num, den), id_expr("Pi")]);
-  let minus_i_rest = mk_times(vec![Expr::Integer(-1), id_expr("I"), rest]);
-  let inner = plus(vec![c_pi, minus_i_rest]);
-  let inner = match crate::evaluator::evaluate_expr_to_expr(&inner) {
-    Ok(v) => v,
-    Err(e) => return Some(Err(e)),
+  let (target, phase) =
+    hyperbolic_quarter_turn(func, i64::try_from(turns).ok()?)?;
+  let residue = twice - turns * den;
+  let inner = if residue == 0 {
+    rest
+  } else {
+    let shift = make_rational(residue, 2 * den);
+    plus(vec![rest, times(vec![shift, id_expr("I"), id_expr("Pi")])])
   };
-  let reduced =
-    match crate::evaluator::evaluate_function_call_ast(target, &[inner]) {
-      Ok(v) => v,
-      Err(e) => return Some(Err(e)),
-    };
-  let with_factor = match factor {
-    0 => reduced,
-    1 => mk_times(vec![id_expr("I"), reduced]),
-    _ => mk_times(vec![Expr::Integer(-1), id_expr("I"), reduced]),
-  };
-  Some(crate::evaluator::evaluate_expr_to_expr(&with_factor))
+  let reduced = crate::evaluator::evaluate_expr_to_expr(&inner)
+    .and_then(|z| crate::evaluator::evaluate_function_call_ast(target, &[z]));
+  Some(reduced.and_then(|value| {
+    crate::evaluator::evaluate_expr_to_expr(&match phase {
+      0 => value,
+      1 => negate_expr(value),
+      2 => times(vec![id_expr("I"), value]),
+      _ => times(vec![Expr::Integer(-1), id_expr("I"), value]),
+    })
+  }))
 }
 
 /// `Times[factors…]`, collapsing the single-factor case.
@@ -1569,15 +1522,6 @@ fn mk_times(factors: Vec<Expr>) -> Expr {
     factors.into_iter().next().unwrap()
   } else {
     times(factors)
-  }
-}
-
-/// The exact rational `num/den`, collapsing an integral value to an `Integer`.
-fn mk_rational(num: i128, den: i128) -> Expr {
-  if den == 1 {
-    Expr::Integer(num)
-  } else {
-    call("Rational", vec![Expr::Integer(num), Expr::Integer(den)])
   }
 }
 
@@ -1736,12 +1680,17 @@ fn of_reciprocal_inverse(func: &str, arg: &Expr) -> Option<Expr> {
 ///   Cos[I z]=Cosh[z], Sin[I z]=I Sinh[z], Tan[I z]=I Tanh[z],
 ///   Cot[I z]=-I Coth[z], Sec[I z]=Sech[z], Csc[I z]=-I Csch[z], and the
 ///   hyperbolic duals Cosh[I z]=Cos[z], Sinh[I z]=I Sin[z], etc.
-/// Returns None when the argument is not of the form `I*z`.
+/// A sum is of the form `I*z` when its leading term is, `Cosh[I + x]` being
+/// `Cos[1 - I x]`. Returns None for any other argument.
 fn imaginary_arg_reduction(
   func: &str,
   arg: &Expr,
 ) -> Option<Result<Expr, InterpreterError>> {
-  let z = extract_imaginary_factor(arg)?;
+  let z = match extract_imaginary_factor(arg) {
+    Some(z) => z,
+    None if is_sum(arg) => imaginary_cofactor(arg).ok()??,
+    None => return None,
+  };
   // (counterpart, leading factor): 0 = none, 1 = I, -1 = -I.
   let (target, factor): (&str, i8) = match func {
     "Cos" => ("Cosh", 0),
@@ -3106,11 +3055,18 @@ fn imaginary_cofactor(arg: &Expr) -> Result<Option<Expr>, InterpreterError> {
     return Ok(None);
   }
   let parts = terms.iter().map(over_i).collect::<Result<Vec<_>, _>>()?;
-  Ok(Some(if parts.len() == 1 {
-    parts.into_iter().next().unwrap()
-  } else {
-    crate::evaluator::evaluate_function_call_ast("Plus", &parts)?
-  }))
+  if parts.len() == 1 {
+    return Ok(parts.into_iter().next());
+  }
+  let term_count = |e: &Expr| {
+    let mut terms = Vec::new();
+    collect_plus_terms(e, &mut terms);
+    terms.len()
+  };
+  let separate: usize = parts.iter().map(term_count).sum();
+  let sum = crate::evaluator::evaluate_function_call_ast("Plus", &parts)?;
+  // (An argument whose terms would merge is left alone.)
+  Ok((term_count(&sum) == separate).then_some(sum))
 }
 
 pub fn erf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -5346,9 +5302,6 @@ pub fn sinh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(r) = argument_reduction("Sinh", &args[0]) {
     return r;
   }
-  if let Some(r) = hyperbolic_imaginary_period("Sinh", &args[0]) {
-    return r;
-  }
   if let Some(r) = hyperbolic_rational_pi_shift("Sinh", &args[0]) {
     return r;
   }
@@ -5442,9 +5395,6 @@ pub fn cosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(r) = argument_reduction("Cosh", &args[0]) {
     return r;
   }
-  if let Some(r) = hyperbolic_imaginary_period("Cosh", &args[0]) {
-    return r;
-  }
   if let Some(r) = hyperbolic_rational_pi_shift("Cosh", &args[0]) {
     return r;
   }
@@ -5509,9 +5459,6 @@ pub fn tanh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(r) = argument_reduction("Tanh", &args[0]) {
     return r;
   }
-  if let Some(r) = hyperbolic_imaginary_period("Tanh", &args[0]) {
-    return r;
-  }
   if let Some(r) = hyperbolic_rational_pi_shift("Tanh", &args[0]) {
     return r;
   }
@@ -5566,9 +5513,6 @@ pub fn coth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if let Some(r) = argument_reduction("Coth", &args[0]) {
-    return r;
-  }
-  if let Some(r) = hyperbolic_imaginary_period("Coth", &args[0]) {
     return r;
   }
   if let Some(r) = hyperbolic_rational_pi_shift("Coth", &args[0]) {
@@ -5631,9 +5575,6 @@ pub fn sech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(r) = argument_reduction("Sech", &args[0]) {
     return r;
   }
-  if let Some(r) = hyperbolic_imaginary_period("Sech", &args[0]) {
-    return r;
-  }
   if let Some(r) = hyperbolic_rational_pi_shift("Sech", &args[0]) {
     return r;
   }
@@ -5685,9 +5626,6 @@ pub fn csch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(id_expr("ComplexInfinity"));
   }
   if let Some(r) = argument_reduction("Csch", &args[0]) {
-    return r;
-  }
-  if let Some(r) = hyperbolic_imaginary_period("Csch", &args[0]) {
     return r;
   }
   if let Some(r) = hyperbolic_rational_pi_shift("Csch", &args[0]) {

@@ -5105,7 +5105,7 @@ fn derivative_at_boundary(
     }
   }
   let value_of =
-    |piece: &Option<usize>| at(piece.map_or(default, |i| &pairs[i].0));
+    |piece: Option<usize>| at(piece.map_or(default, |i| &pairs[i].0));
   let same = |a: &Expr, b: &Expr| {
     expr_str_eq(a, b)
       || matches!(
@@ -5116,7 +5116,7 @@ fn derivative_at_boundary(
         Ok(Expr::Integer(0))
       )
   };
-  let value = value_of(&here)?;
+  let value = value_of(here)?;
   let slope = at(right_derivative)?;
   let smooth = same(&value, &value_of(&left)?)
     && same(&value, &value_of(&right)?)
@@ -22082,6 +22082,30 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(limit) = limit_along_direction(args)? {
     return Ok(limit);
   }
+  // A series has the limit of its polynomial away from its own point.
+  fn series_away_from(e: &Expr, point: &str) -> bool {
+    matches!(e, Expr::FunctionCall { name, args } if name == "SeriesData"
+      && args.len() == 6
+      && crate::syntax::expr_to_string(&args[1]) != point)
+      || crate::syntax::expr_children(e)
+        .into_iter()
+        .any(|c| series_away_from(c, point))
+  }
+  if let [f, Expr::Rule { replacement, .. }, ..] = args
+    && series_away_from(f, &crate::syntax::expr_to_string(replacement))
+  {
+    let mut of_polynomial = args.to_vec();
+    of_polynomial[0] = crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Normal",
+      args[0].clone(),
+    ))?;
+    if !crate::functions::dsolve_tools::mentions_head(
+      &of_polynomial[0],
+      "SeriesData",
+    ) {
+      return limit_ast(&of_polynomial);
+    }
+  }
   let conditional = CONDITIONAL_LIMIT.with(|c| c.replace(false));
   // Limit[f, {x1 -> a1, …, xn -> an}] is the nested limit
   // lim_{x1 -> a1} ⋯ lim_{xn -> an} f: the last rule is taken first.
@@ -25885,8 +25909,10 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       replacement,
     } = &args[1]
   {
-    let at_infinity =
-      matches!(replacement.as_ref(), Expr::Identifier(s) if s == "Infinity");
+    let at_infinity = matches!(
+      crate::syntax::expr_to_string(replacement).as_str(),
+      "Infinity" | "-Infinity"
+    );
     if at_infinity
       && let Expr::Identifier(var) = pattern.as_ref()
       && !crate::functions::polynomial_ast::expr_mentions_symbol(&args[0], var)
@@ -26497,6 +26523,19 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // it in the coefficients (`Series[x Log[x], {x, Infinity, 1}]` has the
   // coefficient Log[x] at x^1). Expand with Log[x] standing in as a
   // constant, then put it back.
+  // Algebraic functions and logarithms have the same expansion in 1/x on
+  // both sides.
+  if crate::syntax::expr_to_string(&x0) == "-Infinity"
+    && same_series_at_both_infinities(&args[0], &var_name)
+    && let Some(series) = series_at_infinity_of(&args[0], &var_name, order)?
+    && let Expr::FunctionCall { name, args: parts } = &series
+    && name == "SeriesData"
+    && parts.len() == 6
+  {
+    let mut parts = parts.to_vec();
+    parts[1] = x0;
+    return Ok(call("SeriesData", parts));
+  }
   if matches!(&x0, Expr::Identifier(s) if s == "Infinity") {
     let log_x = call1("Log", id_expr(&var_name));
     let mut found = false;
@@ -35493,6 +35532,11 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(0));
   }
 
+  if let Some(result) = rational_function_delta(expr, &var_name, order, &step)?
+  {
+    return Ok(result);
+  }
+
   // Apply forward difference operator n times
   let mut current = expr.clone();
   for _ in 0..order {
@@ -35517,6 +35561,11 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let x_plus_h = plus2(Expr::Identifier(var_name.clone()), step.clone());
     let shifted =
       crate::syntax::substitute_variable(&current, &var_name, &x_plus_h);
+    let shifted = if matches!(step, Expr::Integer(1)) {
+      factorials_one_further(&shifted, &var_name)
+    } else {
+      shifted
+    };
     // f(x + h) - f(x)
     let diff = minus2(shifted, current.clone());
     // wolframscript canonicalizes with a numeric step by factoring (which also
@@ -35532,7 +35581,127 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     current = crate::evaluator::evaluate_expr_to_expr(&canonicalized)?;
   }
 
-  Ok(current)
+  Ok(sign_into_numerator_sum(current))
+}
+
+/// `(x + 1)!` as `(x + 1) x!` and `Gamma[x + 1]` as `x Gamma[x]`.
+fn factorials_one_further(e: &Expr, var: &str) -> Expr {
+  crate::functions::string_ast::map_expr_tree(e, &|node| {
+    let Expr::FunctionCall { name, args } = node else {
+      return None;
+    };
+    let [argument] = &args[..] else {
+      return None;
+    };
+    if name != "Factorial" && name != "Gamma" {
+      return None;
+    }
+    let before = crate::evaluator::evaluate_expr_to_expr(&minus2(
+      argument.clone(),
+      Expr::Integer(1),
+    ))
+    .ok()?;
+    matches!(&before, Expr::Identifier(v) if v == var).then(|| {
+      let factor = if name == "Gamma" {
+        before.clone()
+      } else {
+        argument.clone()
+      };
+      times2(factor, call1(name, before))
+    })
+  })
+}
+
+/// Differences of a rational function that is no polynomial: the higher
+/// ones term by term, `1/x - 2/(1 + x) + 1/(2 + x)`, and those with a
+/// symbolic step as one fraction.
+fn rational_function_delta(
+  expr: &Expr,
+  var: &str,
+  order: usize,
+  step: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let numeric_step = matches!(step, Expr::Integer(_));
+  let variable = Expr::Identifier(var.to_string());
+  let is_polynomial = |e: &Expr| {
+    let test = call("PolynomialQ", vec![e.clone(), variable.clone()]);
+    matches!(
+      crate::evaluator::evaluate_expr_to_expr(&test),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  };
+  if (order == 1) == numeric_step || is_polynomial(expr) {
+    return Ok(None);
+  }
+  let (num, den) = crate::functions::polynomial_ast::together::extract_num_den(
+    &crate::evaluator::evaluate_expr_to_expr(&call1("Together", expr.clone()))?,
+  );
+  if !is_polynomial(&num) || !is_polynomial(&den) {
+    return Ok(None);
+  }
+  // `a g + b` with `a` and `b` free of the variable.
+  let varying: Vec<Expr> =
+    crate::functions::polynomial_ast::coefficient::collect_additive_terms(expr)
+      .into_iter()
+      .filter(|t| !is_constant_wrt(t, var))
+      .collect();
+  let (constant, function) = match &varying[..] {
+    [term] => {
+      let (free, rest): (Vec<Expr>, Vec<Expr>) =
+        crate::functions::polynomial_ast::collect_multiplicative_factors(term)
+          .into_iter()
+          .partition(|f| is_constant_wrt(f, var));
+      (times(free), times(rest))
+    }
+    _ => (Expr::Integer(1), plus(varying)),
+  };
+  let mut terms = Vec::with_capacity(order + 1);
+  for k in 0..=order {
+    let point = plus2(
+      variable.clone(),
+      times2(Expr::Integer(k as i128), step.clone()),
+    );
+    let binomial = call(
+      "Binomial",
+      vec![Expr::Integer(order as i128), Expr::Integer(k as i128)],
+    );
+    let sign = if (order - k).is_multiple_of(2) { 1 } else { -1 };
+    terms.push(times(vec![
+      Expr::Integer(sign),
+      binomial,
+      crate::syntax::substitute_variable(&function, var, &point),
+    ]));
+  }
+  let mut sum = plus(terms);
+  if !numeric_step {
+    sum = call1("Together", sum);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times2(constant, sum)).map(Some)
+}
+
+/// A quotient `-(a + b)/c` with its sign in the sum: `(-a - b)/c`.
+fn sign_into_numerator_sum(e: Expr) -> Expr {
+  use crate::functions::polynomial_ast::together::extract_num_den;
+  let (num, den) = extract_num_den(&e);
+  if matches!(den, Expr::Integer(_)) {
+    return e;
+  }
+  let Some(positive) = crate::functions::math_ast::strip_negation(&num) else {
+    return e;
+  };
+  if !matches!(&positive, Expr::FunctionCall { name, .. } if name == "Plus")
+    && !matches!(
+      &positive,
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus,
+        ..
+      }
+    )
+  {
+    return e;
+  }
+  let negated = call1("Expand", times2(Expr::Integer(-1), positive));
+  crate::evaluator::evaluate_expr_to_expr(&div2(negated, den)).unwrap_or(e)
 }
 
 /// DifferenceQuotient[f, {x, h}] = (f(x+h) - f(x)) / h
@@ -36737,6 +36906,58 @@ fn gamma_product_series_at_infinity(
       Expr::Integer(2),
     ],
   )))
+}
+
+/// Whether `e` is made of sums, products, powers of linear functions of `var`
+/// with a positive slope, and logarithms of those.
+fn same_series_at_both_infinities(e: &Expr, var: &str) -> bool {
+  if is_constant_wrt(e, var) {
+    return true;
+  }
+  let rising = |e: &Expr| {
+    matches!(e, Expr::Identifier(v) if v == var)
+      || matches!(
+        crate::evaluator::evaluate_expr_to_expr(&call(
+          "Coefficient",
+          vec![e.clone(), id_expr(var)],
+        )),
+        Ok(Expr::Integer(1..))
+      ) && matches!(
+        crate::evaluator::evaluate_expr_to_expr(&call(
+          "Exponent",
+          vec![e.clone(), id_expr(var)],
+        )),
+        Ok(Expr::Integer(1))
+      )
+  };
+  let (name, args) = match e {
+    Expr::Identifier(_) => return true,
+    Expr::FunctionCall { name, args } => (name.as_str(), args.to_vec()),
+    Expr::BinaryOp { op, left, right } => (
+      match op {
+        BinaryOperator::Plus | BinaryOperator::Minus => "Plus",
+        BinaryOperator::Times | BinaryOperator::Divide => "Times",
+        BinaryOperator::Power => "Power",
+        _ => return false,
+      },
+      vec![left.as_ref().clone(), right.as_ref().clone()],
+    ),
+    _ => return false,
+  };
+  match (name, &args[..]) {
+    ("Plus" | "Times", _) => {
+      args.iter().all(|a| same_series_at_both_infinities(a, var))
+    }
+    ("Power", [base, Expr::Integer(_)]) => {
+      same_series_at_both_infinities(base, var)
+    }
+    ("Power", [base, exponent]) => {
+      crate::functions::math_ast::expr_to_rational(exponent).is_some()
+        && rising(base)
+    }
+    ("Sqrt" | "Log", [argument]) => rising(argument),
+    _ => false,
+  }
 }
 
 /// `Series[e, {var, Infinity, order}]` as an expression, or `None` when it

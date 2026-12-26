@@ -6721,10 +6721,8 @@ pub fn has_free_symbols(expr: &Expr) -> bool {
     | Expr::PatternTest { .. } => true,
     // Compound heads: `Subscript[c, 1][0]` is as symbolic as `f[0]`, so
     // `Subscript[c, 1][0] == 0` must stay unevaluated rather than collapse
-    // to False. Both the head and the arguments can carry free symbols.
-    Expr::CurriedCall { func, args } => {
-      has_free_symbols(func) || args.iter().any(has_free_symbols)
-    }
+    // to False. So is `0[0]`, whose head may be anything.
+    Expr::CurriedCall { .. } => true,
     Expr::Part { expr, index } => {
       has_free_symbols(expr) || has_free_symbols(index)
     }
@@ -7117,6 +7115,33 @@ pub fn compare_values(
           operands: kept,
         });
       }
+    }
+  }
+
+  // Relations with intervals that hold are left out at both ends of a
+  // chain: `2 <= Interval[{3, 6}] <= 5` is `Interval[{3, 6}] <= 5`.
+  if let Some(op) = monotone_op
+    && operators.len() >= 2
+    && values
+      .iter()
+      .any(|v| crate::functions::interval_ast::is_interval(v).is_some())
+  {
+    let verdicts: Vec<Option<bool>> = values
+      .windows(2)
+      .map(|pair| interval_compare(*op, &pair[0], &pair[1]))
+      .collect();
+    if verdicts.contains(&Some(false)) {
+      return Ok(bool_expr(false));
+    }
+    let Some(first) = verdicts.iter().position(Option::is_none) else {
+      return Ok(bool_expr(true));
+    };
+    let last = verdicts.iter().rposition(Option::is_none).unwrap_or(first);
+    if last - first + 1 < operators.len() {
+      return Ok(Expr::Comparison {
+        operands: values[first..=last + 1].to_vec(),
+        operators: operators[first..=last].to_vec(),
+      });
     }
   }
 

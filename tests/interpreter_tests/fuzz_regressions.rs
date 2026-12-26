@@ -28889,4 +28889,2999 @@ mod mutated_test_snippets {
       ],
     );
   }
+
+  #[test]
+  fn seed_1103_1() {
+    for (input, expected) in [
+      ("Cosh[a + 2 Pi I/5]", "I*Sinh[a - I/10*Pi]"),
+      ("Sinh[a + Pi I/4]", "Sinh[a + I/4*Pi]"),
+      ("Sinh[a + -Pi I/4]", "Sinh[a - I/4*Pi]"),
+      ("Tanh[a + Pi I/3]", "Coth[a - I/6*Pi]"),
+      ("Tanh[a + 3 Pi I/4]", "Tanh[a - I/4*Pi]"),
+      ("Coth[a + 2 Pi I/5]", "Tanh[a - I/10*Pi]"),
+      ("Sech[a + Pi I/4]", "Sech[a + I/4*Pi]"),
+      ("Sech[a + -Pi I/4]", "Sech[a - I/4*Pi]"),
+      ("Csch[a + Pi I/3]", "-I*Sech[a - I/6*Pi]"),
+      ("Csch[a + 3 Pi I/4]", "-Csch[a - I/4*Pi]"),
+      ("Cos[I (a) - Pi/4]", "Cosh[a + I/4*Pi]"),
+      ("Sin[Pi/4 + I (a)]", "I*Sinh[a - I/4*Pi]"),
+      ("Tan[Pi/4 - I (a)]", "-I*Tanh[a + I/4*Pi]"),
+      ("Tan[Pi/5 - I (a)]", "-I*Tanh[a + I/5*Pi]"),
+      ("Sec[I (a) - Pi/4]", "Sech[a + I/4*Pi]"),
+      ("Cosh[x + Pi I/3]", "Sin[Pi/6 + I*x]"),
+      ("Cosh[x + 3 Pi I/4]", "-Cos[Pi/4 + I*x]"),
+      ("Sinh[x + 2 Pi I/5]", "I*Cos[Pi/10 + I*x]"),
+      ("Tanh[x + Pi I/4]", "I*Tan[Pi/4 - I*x]"),
+      ("Tanh[x + -Pi I/4]", "-I*Tan[Pi/4 + I*x]"),
+      ("Coth[x + Pi I/3]", "-I*Tan[Pi/6 + I*x]"),
+      ("Coth[x + 3 Pi I/4]", "I*Cot[Pi/4 + I*x]"),
+      ("Sech[x + 2 Pi I/5]", "Csc[Pi/10 + I*x]"),
+      ("Csch[x + Pi I/4]", "-I*Csc[Pi/4 - I*x]"),
+      ("Csch[x + -Pi I/4]", "I*Csc[Pi/4 + I*x]"),
+      ("Cos[Pi/4 + I (x)]", "Cos[Pi/4 + I*x]"),
+      ("Sin[Pi/4 - I (x)]", "Sin[Pi/4 - I*x]"),
+      ("Sin[Pi/5 - I (x)]", "Sin[Pi/5 - I*x]"),
+      ("Tan[I (x) - Pi/4]", "-Tan[Pi/4 - I*x]"),
+      ("Sec[Pi/4 + I (x)]", "Sec[Pi/4 + I*x]"),
+      ("Cosh[2 a + Pi I/4]", "Cosh[2*a + I/4*Pi]"),
+      ("Cosh[2 a + -Pi I/4]", "Cosh[2*a - I/4*Pi]"),
+      ("Sinh[2 a + Pi I/3]", "I*Cosh[2*a - I/6*Pi]"),
+      ("Sinh[2 a + 3 Pi I/4]", "-Sinh[2*a - I/4*Pi]"),
+      ("Tanh[2 a + 2 Pi I/5]", "Coth[2*a - I/10*Pi]"),
+      ("Coth[2 a + Pi I/4]", "Coth[2*a + I/4*Pi]"),
+      ("Coth[2 a + -Pi I/4]", "Coth[2*a - I/4*Pi]"),
+      ("Sech[2 a + Pi I/3]", "-I*Csch[2*a - I/6*Pi]"),
+      ("Sech[2 a + 3 Pi I/4]", "-Sech[2*a - I/4*Pi]"),
+      ("Csch[2 a + 2 Pi I/5]", "-I*Sech[2*a - I/10*Pi]"),
+      ("Cos[Pi/4 - I (2 a)]", "Cosh[2*a + I/4*Pi]"),
+      ("Cos[Pi/5 - I (2 a)]", "Cosh[2*a + I/5*Pi]"),
+      ("Sin[I (2 a) - Pi/4]", "I*Sinh[2*a + I/4*Pi]"),
+      ("Tan[Pi/4 + I (2 a)]", "I*Tanh[2*a - I/4*Pi]"),
+      ("Sec[Pi/4 - I (2 a)]", "Sech[2*a + I/4*Pi]"),
+      ("Sec[Pi/5 - I (2 a)]", "Sech[2*a + I/5*Pi]"),
+      ("Cosh[-a + 2 Pi I/5]", "-I*Sinh[a + I/10*Pi]"),
+      ("Sinh[-a + Pi I/4]", "-Sinh[a - I/4*Pi]"),
+      ("Sinh[-a + -Pi I/4]", "-Sinh[a + I/4*Pi]"),
+      ("Tanh[-a + Pi I/3]", "-Coth[a + I/6*Pi]"),
+      ("Tanh[-a + 3 Pi I/4]", "-Tanh[a + I/4*Pi]"),
+      ("Coth[-a + 2 Pi I/5]", "-Tanh[a + I/10*Pi]"),
+      ("Sech[-a + Pi I/4]", "Sech[a - I/4*Pi]"),
+      ("Sech[-a + -Pi I/4]", "Sech[a + I/4*Pi]"),
+      ("Csch[-a + Pi I/3]", "-I*Sech[a + I/6*Pi]"),
+      ("Csch[-a + 3 Pi I/4]", "Csch[a + I/4*Pi]"),
+      ("Cos[I (-a) - Pi/4]", "Cosh[a - I/4*Pi]"),
+      ("Sin[Pi/4 + I (-a)]", "-I*Sinh[a + I/4*Pi]"),
+      ("Tan[Pi/4 - I (-a)]", "I*Tanh[a - I/4*Pi]"),
+      ("Tan[Pi/5 - I (-a)]", "I*Tanh[a - I/5*Pi]"),
+      ("Sec[I (-a) - Pi/4]", "Sech[a - I/4*Pi]"),
+      ("Cosh[a b + Pi I/3]", "I*Sinh[a*b - I/6*Pi]"),
+      ("Cosh[a b + 3 Pi I/4]", "-Cosh[a*b - I/4*Pi]"),
+      ("Sinh[a b + 2 Pi I/5]", "I*Cosh[a*b - I/10*Pi]"),
+      ("Tanh[a b + Pi I/4]", "Tanh[a*b + I/4*Pi]"),
+      ("Tanh[a b + -Pi I/4]", "Tanh[a*b - I/4*Pi]"),
+      ("Coth[a b + Pi I/3]", "Tanh[a*b - I/6*Pi]"),
+      ("Coth[a b + 3 Pi I/4]", "Coth[a*b - I/4*Pi]"),
+      ("Sech[a b + 2 Pi I/5]", "-I*Csch[a*b - I/10*Pi]"),
+      ("Csch[a b + Pi I/4]", "Csch[a*b + I/4*Pi]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_2() {
+    for (input, expected) in [
+      ("Csch[a b + -Pi I/4]", "Csch[a*b - I/4*Pi]"),
+      ("Cos[Pi/4 + I (a b)]", "Cosh[a*b - I/4*Pi]"),
+      ("Sin[Pi/4 - I (a b)]", "-I*Sinh[a*b + I/4*Pi]"),
+      ("Sin[Pi/5 - I (a b)]", "-I*Sinh[a*b + I/5*Pi]"),
+      ("Tan[I (a b) - Pi/4]", "I*Tanh[a*b + I/4*Pi]"),
+      ("Sec[Pi/4 + I (a b)]", "Sech[a*b - I/4*Pi]"),
+      ("Cosh[Pi a + Pi I/4]", "Cos[Pi/4 - I*a*Pi]"),
+      ("Cosh[Pi a + -Pi I/4]", "Cos[Pi/4 + I*a*Pi]"),
+      ("Sinh[Pi a + Pi I/3]", "I*Cos[Pi/6 + I*a*Pi]"),
+      ("Sinh[Pi a + 3 Pi I/4]", "I*Sin[Pi/4 + I*a*Pi]"),
+      ("Tanh[Pi a + 2 Pi I/5]", "I*Cot[Pi/10 + I*a*Pi]"),
+      ("Coth[Pi a + Pi I/4]", "-I*Cot[Pi/4 - I*a*Pi]"),
+      ("Coth[Pi a + -Pi I/4]", "I*Cot[Pi/4 + I*a*Pi]"),
+      ("Sech[Pi a + Pi I/3]", "Csc[Pi/6 + I*a*Pi]"),
+      ("Sech[Pi a + 3 Pi I/4]", "-Sec[Pi/4 + I*a*Pi]"),
+      ("Csch[Pi a + 2 Pi I/5]", "-I*Sec[Pi/10 + I*a*Pi]"),
+      ("Cos[Pi/4 - I (Pi a)]", "Cos[Pi/4 - I*a*Pi]"),
+      ("Cos[Pi/5 - I (Pi a)]", "Cos[Pi/5 - I*a*Pi]"),
+      ("Sin[I (Pi a) - Pi/4]", "-Sin[Pi/4 - I*a*Pi]"),
+      ("Tan[Pi/4 + I (Pi a)]", "Tan[Pi/4 + I*a*Pi]"),
+      ("Sec[Pi/4 - I (Pi a)]", "Sec[Pi/4 - I*a*Pi]"),
+      ("Sec[Pi/5 - I (Pi a)]", "Sec[Pi/5 - I*a*Pi]"),
+      ("Cosh[t^2 + 2 Pi I/5]", "Sin[Pi/10 + I*t^2]"),
+      ("Sinh[t^2 + Pi I/4]", "I*Sin[Pi/4 - I*t^2]"),
+      ("Sinh[t^2 + -Pi I/4]", "-I*Sin[Pi/4 + I*t^2]"),
+      ("Tanh[t^2 + Pi I/3]", "I*Cot[Pi/6 + I*t^2]"),
+      ("Tanh[t^2 + 3 Pi I/4]", "-I*Tan[Pi/4 + I*t^2]"),
+      ("Coth[t^2 + 2 Pi I/5]", "-I*Tan[Pi/10 + I*t^2]"),
+      ("Sech[t^2 + Pi I/4]", "Sec[Pi/4 - I*t^2]"),
+      ("Sech[t^2 + -Pi I/4]", "Sec[Pi/4 + I*t^2]"),
+      ("Csch[t^2 + Pi I/3]", "-I*Sec[Pi/6 + I*t^2]"),
+      ("Csch[t^2 + 3 Pi I/4]", "-I*Csc[Pi/4 + I*t^2]"),
+      ("Cos[I (t^2) - Pi/4]", "Cos[Pi/4 - I*t^2]"),
+      ("Sin[Pi/4 + I (t^2)]", "Sin[Pi/4 + I*t^2]"),
+      ("Tan[Pi/4 - I (t^2)]", "Tan[Pi/4 - I*t^2]"),
+      ("Tan[Pi/5 - I (t^2)]", "Tan[Pi/5 - I*t^2]"),
+      ("Sec[I (t^2) - Pi/4]", "Sec[Pi/4 - I*t^2]"),
+      ("Cosh[a + y + Pi I/4]", "Cosh[a + I/4*Pi + y]"),
+      ("Cos[I a + b]", "Cosh[a - I*b]"),
+      ("Cos[I x + y]", "Cosh[x - I*y]"),
+      ("Cosh[2 I + x]", "Cos[2 - I*x]"),
+      ("Sinh[I x - y]", "I*Sin[x + I*y]"),
+      ("Cosh[2 + I + x]", "Cosh[(2 + I) + x]"),
+      ("Cos[I x + y + I z]", "Cosh[x - I*y + z]"),
+      ("ArcSin[I x + y]", "I*ArcSinh[x - I*y]"),
+      ("Sin[-I x + y]", "-I*Sinh[x + I*y]"),
+      ("Sin[I x y + z]", "I*Sinh[x*y - I*z]"),
+      ("Sinc[I x + y]", "Sinc[I*x + y]"),
+      ("Sin[I x + Pi]", "-I*Sinh[x]"),
+      ("Sinh[I a + Pi I]", "-I*Sin[a]"),
+      ("Sinh[a + 3 Pi I/2]", "-I*Cosh[a]"),
+      ("Sinh[a + 3 Pi I]", "-Sinh[a]"),
+      ("Cos[-a + Pi/4]", "Cos[a - Pi/4]"),
+      ("Cos[-Pi a + Pi/4]", "Cos[Pi/4 - a*Pi]"),
+      ("Sin[x - Pi/4]", "-Sin[Pi/4 - x]"),
+      ("Sin[Pi x - 1/4]", "-Sin[1/4 - Pi*x]"),
+      ("FullForm[a Pi - Pi/4]", "FullForm[-1/4*Pi + a*Pi]"),
+      ("FullForm[b/4 + a b]", "FullForm[b/4 + a*b]"),
+      ("FullForm[a Pi - Pi]", "FullForm[-Pi + a*Pi]"),
+      ("Cos[b/4 - a b]", "Cos[b/4 - a*b]"),
+      ("Sin[a b - b]", "-Sin[b - a*b]"),
+      ("ArcSec[I x + y]", "ArcSec[I*x + y]"),
+      ("ArcCoth[I x + y]", "-I*ArcCot[x - I*y]"),
+      ("ArcTan[I + x]", "I*ArcTanh[1 - I*x]"),
+      ("ArcSin[a + I b]", "ArcSin[a + I*b]"),
+      ("Sinh[Pi I]", "0"),
+      ("OwenT[a, -x]", "-OwenT[a, x]"),
+      ("OwenT[-a, -x]", "-OwenT[a, x]"),
+      ("OwenT[x, -2]", "-OwenT[x, 2]"),
+      ("OwenT[-2, x]", "OwenT[2, x]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_3() {
+    for (input, expected) in [
+      ("PolynomialLCM[0]", "0"),
+      ("PolynomialLCM[0, x]", "0"),
+      ("PolynomialLCM[x, 0]", "0"),
+      ("PolynomialLCM[-x]", "x"),
+      (
+        "DirectedInfinity[(2/3 + 2 I)/Sqrt[5]]",
+        "DirectedInfinity[(1 + 3*I)/Sqrt[10]]",
+      ),
+      (
+        "DirectedInfinity[2/3 + 2 I]",
+        "DirectedInfinity[(1 + 3*I)/Sqrt[10]]",
+      ),
+      (
+        "DirectedInfinity[Sqrt[2] + I]",
+        "DirectedInfinity[(I + Sqrt[2])/Sqrt[3]]",
+      ),
+      (
+        "DirectedInfinity[(1 + I)/2]",
+        "DirectedInfinity[(1 + I)/Sqrt[2]]",
+      ),
+      ("DirectedInfinity[3 I/Sqrt[5]]", "DirectedInfinity[I]"),
+      (
+        "DirectedInfinity[(2 + 2 I) Pi]",
+        "DirectedInfinity[(1 + I)/Sqrt[2]]",
+      ),
+      (
+        "DirectedInfinity[1 + Sqrt[3] I]",
+        "DirectedInfinity[(1 + I*Sqrt[3])/2]",
+      ),
+      ("DirectedInfinity[E^(I/3)]", "DirectedInfinity[E^(I/3)]"),
+      (
+        "DirectedInfinity[(1/2 + 3 I) a]",
+        "DirectedInfinity[((1 + 6*I)*Sign[a])/Sqrt[37]]",
+      ),
+      ("InverseLaplaceTransform[4/(p q), {p, q}, {x, y}]", "4"),
+      (
+        "InverseLaplaceTransform[1/(p + q), {p, q}, {x, y}]",
+        "DiracDelta[-x + y]",
+      ),
+      (
+        "InverseLaplaceTransform[1/((p - 1) (q + 2)^2), {p, q}, {x, y}]",
+        "E^(x - 2*y)*y",
+      ),
+      ("LaplaceTransform[x y, {x, y}, {p, q}]", "1/(p^2*q^2)"),
+      (
+        "HazardFunction[ParetoDistribution[k, a, m], x]",
+        "Piecewise[{{a/(k - m + x), x > m}}, 0]",
+      ),
+      (
+        "HazardFunction[ParetoDistribution[k, a], x]",
+        "Piecewise[{{a/x, x >= k}}, 0]",
+      ),
+      (
+        "HazardFunction[ParetoDistribution[1, 2, 3, 4], x]",
+        "Piecewise[{{2/(3*(1 + (-4 + x)^(1/3))*(-4 + x)^(2/3)), x >= 4}}, 0]",
+      ),
+      ("Decompose[x^6, x^2]", "{x^6}"),
+      ("Decompose[x^6 + y, y]", "{x^6 + y}"),
+      ("Decompose[x^6 + x^3, f[x]]", "{x^3 + x^6}"),
+      (
+        "VertexCount[VertexContract[CompleteGraph[6], {1, 2, 7, 4}]]",
+        "4",
+      ),
+      (
+        "VertexList[VertexContract[CompleteGraph[6], {1, 2, 7, 4}]]",
+        "{1, 3, 5, 6}",
+      ),
+      (
+        "VertexList[VertexContract[CompleteGraph[6], {7, 4}]]",
+        "{1, 2, 3, 4, 5, 6}",
+      ),
+      ("Rationalize[1.5, Pi]", "1"),
+      ("Rationalize[2.7, Sqrt[12]]", "2"),
+      ("Rationalize[2.7, 3]", "2"),
+      ("Rationalize[2.7, 2]", "2"),
+      ("Rationalize[2.7, 1]", "2"),
+      ("Rationalize[2.7, 0.8]", "2"),
+      ("Rationalize[0.3, 1]", "0"),
+      ("Rationalize[0.3, 5]", "0"),
+      ("Rationalize[-2.7, 1]", "-2"),
+      ("Rationalize[5.7, 3]", "5"),
+      ("Rationalize[5.7, 10]", "5"),
+      ("Rationalize[1.5, 0.5]", "3/2"),
+      ("Rationalize[1.5, 0.6]", "1"),
+      ("Rationalize[1.4, 0.6]", "1"),
+      ("Rationalize[3.3, 0.4]", "3"),
+      (
+        "CDF[ExponentialPowerDistribution[2, 0, 1], 12]",
+        "1 - GammaRegularized[1/2, 72]/2",
+      ),
+      (
+        "CDF[ExponentialPowerDistribution[2, 0, 1], -1]",
+        "GammaRegularized[1/2, 1/2]/2",
+      ),
+      (
+        "CDF[ExponentialPowerDistribution[k, m, s], x]",
+        "Piecewise[{{GammaRegularized[k^(-1), ((m - x)/s)^k/k]/2, x < m}}, 1 - GammaRegularized[k^(-1), ((-m + x)/s)^k/k]/2]",
+      ),
+      (
+        "CDF[ExponentialPowerDistribution[3, 1, 2], x]",
+        "Piecewise[{{GammaRegularized[1/3, (1 - x)^3/24]/2, x < 1}}, 1 - GammaRegularized[1/3, (-1 + x)^3/24]/2]",
+      ),
+      ("CDF[ExponentialPowerDistribution[3, 1, 2], 1]", "1/2"),
+      (
+        "SurvivalFunction[ExponentialPowerDistribution[3, 1, 2], x]",
+        "Piecewise[{{1 - GammaRegularized[1/3, (1 - x)^3/24]/2, x < 1}}, GammaRegularized[1/3, (-1 + x)^3/24]/2]",
+      ),
+      (
+        "Quantile[ExponentialPowerDistribution[3, 1, 2], 1/4]",
+        "1 - 2*(3*InverseGammaRegularized[1/3, 1/2])^(1/3)",
+      ),
+      (
+        "DihedralAngle[{{1,1,0},{1,1,2}},{{2,10,0},{1,2,1}}]",
+        "2*Pi - ArcCos[11/Sqrt[130]]",
+      ),
+      ("DihedralAngle[{{0,0,0},{0,0,1}},{{1,0,0},{0,1,0}}]", "Pi/2"),
+      (
+        "DihedralAngle[{{0,0,0},{0,0,1}},{{0,1,0},{1,0,0}}]",
+        "(3*Pi)/2",
+      ),
+      (
+        "DihedralAngle[{{0,0,0},{0,0,1}},{{1,0,0},{-1,-1,0}}]",
+        "(5*Pi)/4",
+      ),
+      (
+        "DihedralAngle[{{0,0,0},{0,0,1}},{{1,0,0},{-1,1,0}}]",
+        "(3*Pi)/4",
+      ),
+      ("DihedralAngle[{{0,0,0},{0,0,1}},{{1,0,0},{-1,0,0}}]", "Pi"),
+      (
+        "Roots[x^3 - 2 == 0, x]",
+        "x == (-1)^(2/3)*2^(1/3) || x == -(-2)^(1/3) || x == 2^(1/3)",
+      ),
+      (
+        "Roots[x^3 + a x + 1 == 0, x]",
+        "x == -(((2/3)^(1/3)*a)/(-9 + Sqrt[3]*Sqrt[27 + 4*a^3])^(1/3)) + (-9 + Sqrt[3]*Sqrt[27 + 4*a^3])^(1/3)/(2^(1/3)*3^(2/3)) || x == ((1 + I*Sqrt[3])*a)/(2^(2/3)*3^(1/3)*(-9 + Sqrt[3]*Sqrt[27 + 4*a^3])^(1/3)) - ((1 - I*Sqrt[3])*(-9 + Sqrt[3]*Sqrt[27 + 4*a^3])^(1/3))/(2*2^(1/3)*3^(2/3)) || x == ((1 - I*Sqrt[3])*a)/(2^(2/3)*3^(1/3)*(-9 + Sqrt[3]*Sqrt[27 + 4*a^3])^(1/3)) - ((1 + I*Sqrt[3])*(-9 + Sqrt[3]*Sqrt[27 + 4*a^3])^(1/3))/(2*2^(1/3)*3^(2/3))",
+      ),
+      (
+        "Roots[x^4 - 10 x^2 + 1 == 0, x]",
+        "x == Sqrt[5 - 2*Sqrt[6]] || x == -Sqrt[5 - 2*Sqrt[6]] || x == Sqrt[5 + 2*Sqrt[6]] || x == -Sqrt[5 + 2*Sqrt[6]]",
+      ),
+      (
+        "Roots[x^3 + x + 1 == 0, x, Cubics -> False]",
+        "x == Root[1 + #1 + #1^3 & , 1, 0] || x == Root[1 + #1 + #1^3 & , 2, 0] || x == Root[1 + #1 + #1^3 & , 3, 0]",
+      ),
+      (
+        "Zeta[50]",
+        "(39604576419286371856998202*Pi^50)/285258771457546764463363635252374414183254365234375",
+      ),
+      (
+        "Zeta[100]",
+        "(189196075638244250590454866138987443745405683066133872266771392408622790830394495422*Pi^100)/9815205420757514710108178059369553458327392260750404049930407987933582359080767225644716670683512153512547802166033089160919189453125",
+      ),
+      (
+        "Zeta[200]",
+        "(996768098856666829529857264280799324216991774914413349936111645234527339243047375137731604604421998265202825395226558782117309054290681031680198580956052700765605768743424718675968548245722319600560038220395777111787342302*Pi^200)/2682678748792657844957504192313280657551803049278355275671666881580642758576467817615493645217977237214155689404787155170845497733836863647685885197919191727452679238952541411298115541287013688972773507748859386210346035176197388875022427877722880764252312145081723341902733317236524547144682628641021437942981719970703125",
+      ),
+      ("Zeta[22]", "(155366*Pi^22)/13447856940643125"),
+      (
+        "Zeta[2, 50]",
+        "-15604058017022744466148977281125827189188161/9604076839297315498002557630759647800960000 + Pi^2/6",
+      ),
+      (
+        "PolyLog[50, 1]",
+        "(39604576419286371856998202*Pi^50)/285258771457546764463363635252374414183254365234375",
+      ),
+      (
+        "InverseCDF[WakebyDistribution[1, 2, 3, 1/2, 0], 1/2]",
+        "3/8 - 6*(1 - Sqrt[2])",
+      ),
+      (
+        "InverseCDF[WakebyDistribution[a, b, c, d, e], q]",
+        "ConditionalExpression[Piecewise[{{e + (a*(1 - (1 - q)^b))/b - (c*(1 - (1 - q)^(-d)))/d, 0 < q < 1}, {e, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      ("InverseCDF[NormalDistribution[], 1/2]", "0"),
+      ("InverseCDF[LaplaceDistribution[1, 2], 1/4]", "1 - 2*Log[2]"),
+      (
+        "CDF[HypoexponentialDistribution[{2, 2}], x]",
+        "Piecewise[{{1 - E^(-2*x) - (2*x)/E^(2*x), x > 0}}, 0]",
+      ),
+      (
+        "CDF[HypoexponentialDistribution[{2, 2, 3}], x]",
+        "Piecewise[{{1 - E^(-2*x) - (2*x)/E^(2*x) - (4*(1 - E^x + E^x*x))/E^(3*x), x > 0}}, 0]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_4() {
+    for (input, expected) in [
+      (
+        "PDF[HypoexponentialDistribution[{2, 2}], x]",
+        "Piecewise[{{(4*x)/E^(2*x), x > 0}}, 0]",
+      ),
+      (
+        "PDF[HypoexponentialDistribution[{2, 2, 3}], x]",
+        "Piecewise[{{(12*(1 - E^x + E^x*x))/E^(3*x), x > 0}}, 0]",
+      ),
+      ("Sum[0^n, {n, 3, Infinity}]", "0"),
+      ("Sum[0^n, {n, 1, Infinity}]", "0"),
+      ("Sum[0^k, {k, 2, 7}]", "0"),
+      ("Limit[Series[1/x^2, {x, 0, 3}], x -> Infinity]", "0"),
+      ("Limit[Series[Sin[x], {x, 0, 3}], x -> 0]", "0"),
+      ("Limit[Series[Exp[x], {x, 0, 3}], x -> 1]", "8/3"),
+      ("Apart[(5 + 2 x)/(2/3 + x)]", "2 + 11/(2 + 3*x)"),
+      ("Apart[1/(x (1/2 + x))]", "2/x - 4/(1 + 2*x)"),
+      ("Apart[x/(1/3 + 2 x)]", "1/2 - 1/(2*(1 + 6*x))"),
+      (
+        "Apart[1/((1/2 + x) (x - 1/3))]",
+        "-12/(5*(1 + 2*x)) + 18/(5*(-1 + 3*x))",
+      ),
+      ("Apart[1/(a + x/2)]", "2/(2*a + x)"),
+      ("FullSimplify[Root[1 + #1^4 &, 1]]", "-(-1)^(1/4)"),
+      ("FullSimplify[Root[1 + #1^4 &, 2]]", "(-1)^(3/4)"),
+      ("FullSimplify[Root[#^3 - 2 &, 1]]", "2^(1/3)"),
+      (
+        "FullSimplify[Root[#^3 - # - 1 &, 1]]",
+        "Root[-1 - #1 + #1^3 & , 1, 0]",
+      ),
+      ("FullSimplify[Root[#^2 - # - 1 &, 1]]", "(1 - Sqrt[5])/2"),
+      ("Simplify[Root[1 + #1^4 &, 1]]", "-(-1)^(1/4)"),
+      (
+        "FullSimplify[Root[#^4 - 10 #^2 + 1 &, 1]]",
+        "-Sqrt[5 + 2*Sqrt[6]]",
+      ),
+      ("FullSimplify[Root[#^5 - 3 &, 1]]", "3^(1/5)"),
+      ("FullSimplify[Root[#^5 - 3 &, 2]]", "-(-3)^(1/5)"),
+      ("Reduce[Pi x == 4 y, {x, y}, Integers]", "x == 0 && y == 0"),
+      (
+        "Reduce[Sqrt[2] x == y, {x, y}, Integers]",
+        "x == 0 && y == 0",
+      ),
+      (
+        "Reduce[Sqrt[2] x == y + 1, {x, y}, Integers]",
+        "x == 0 && y == -1",
+      ),
+      (
+        "Reduce[Sqrt[2] x == Sqrt[2] y, {x, y}, Integers]",
+        "Element[C[1], Integers] && x == C[1] && y == C[1]",
+      ),
+      (
+        "Array[(x/2), {2, 3}, {4, 6}]",
+        "{{(x/2)[4, 6], (x/2)[4, 7], (x/2)[4, 8]}, {(x/2)[5, 6], (x/2)[5, 7], (x/2)[5, 8]}}",
+      ),
+      ("Array[x/2, 2]", "{(x/2)[1], (x/2)[2]}"),
+      ("Array[a + b, 2]", "{(a + b)[1], (a + b)[2]}"),
+      ("Map[a b, {1, 2}]", "{(a*b)[1], (a*b)[2]}"),
+      ("(x/2)[1]", "(x/2)[1]"),
+      ("(a^b)[1]", "(a^b)[1]"),
+      ("(x/2)[1] + (a b)[2]", "(a*b)[2] + (x/2)[1]"),
+      (
+        "Groupings[3, f -> 2, 3/2]",
+        "{(3/2)[f[f[1, 2], 3]], (3/2)[f[1, f[2, 3]]]}",
+      ),
+      (
+        "Groupings[3, f -> 2, g]",
+        "{g[f[f[1, 2], 3]], g[f[1, f[2, 3]]]}",
+      ),
+      (
+        "Groupings[{a, b, c}, f -> 2, h]",
+        "{h[f[f[a, b], c]], h[f[a, f[b, c]]]}",
+      ),
+      ("Signature[{10, 2}, {10, 2}]", "-1"),
+      ("Signature[{2, 10}, {10, 2}]", "-1"),
+      ("Signature[{a, b, c}, {c, a, b}]", "-1"),
+      ("Signature[{a, b, c}, {c, a, d}]", "-1"),
+      ("Signature[{a, a}, {a, a}]", "0"),
+      (
+        "Between[Interval[{3, 6}], Interval[{2, 5}]]",
+        "Interval[{3, 6}] <= 5",
+      ),
+      ("Between[Interval[{3, 6}], {2, 5}]", "Interval[{3, 6}] <= 5"),
+      ("Between[Interval[{3, 6}], {2, 8}]", "True"),
+      (
+        "Between[Interval[{3, 6}], {4, 5}]",
+        "4 <= Interval[{3, 6}] <= 5",
+      ),
+      ("Between[x, Interval[{2, 5}]]", "2 <= x <= 5"),
+      (
+        "Between[Interval[{3, 6}], {{2, 5}, {7, 8}}]",
+        "Interval[{3, 6}] <= 5",
+      ),
+      (
+        r#"{0[0] == 1, 5[x] == 5, "a"[1] == 2, 0[0] == 0[0], f[1] == 1, True[1] == 1}"#,
+        "{0[0] == 1, 5[x] == 5, a[1] == 2, True, f[1] == 1, True[1] == 1}",
+      ),
+      (
+        "LaplaceTransform[s, t, Exp[-a t]]",
+        "LaplaceTransform[s, t, E^(-(a*t))]",
+      ),
+      ("LaplaceTransform[s, t, 2]", "s/2"),
+      ("LaplaceTransform[s, t, f[x]]", "s/f[x]"),
+      ("LaplaceTransform[t, t, x + 1]", "(1 + x)^(-2)"),
+      ("LaplaceTransform[t, t, 2 x]", "1/(4*x^2)"),
+      ("LaplaceTransform[t, t, x^2]", "x^(-4)"),
+      ("Head[Dendrogram[{1, 2, 5}]]", "Graphics"),
+      (
+        "DifferenceDelta[x^(-3), x]",
+        "(-1 - 3*x - 3*x^2)/(x^3*(1 + x)^3)",
+      ),
+      ("DifferenceDelta[1/x, x]", "-(1/(x*(1 + x)))"),
+      ("DifferenceDelta[1/x^2, x]", "(-1 - 2*x)/(x^2*(1 + x)^2)"),
+      ("DifferenceDelta[1/(x + 1), x]", "-(1/((1 + x)*(2 + x)))"),
+      (
+        "Series[Sqrt[x^2], {x, 0, 2}]",
+        "SeriesData[x, 0, {Sqrt[x^2]/x}, 1, 3, 1]",
+      ),
+      (
+        "Series[Sqrt[x^2]/x, {x, 0, 2}]",
+        "SeriesData[x, 0, {Sqrt[x^2]/x}, 0, 3, 1]",
+      ),
+      (
+        "Series[Log[x]/x, x -> -Infinity]",
+        "SeriesData[x, -Infinity, {Log[x]}, 1, 4, 1]",
+      ),
+      (
+        "Series[Log[x]/x, x -> Infinity]",
+        "SeriesData[x, Infinity, {Log[x]}, 1, 4, 1]",
+      ),
+      (
+        "Series[Log[x]/x, {x, -Infinity, 3}]",
+        "SeriesData[x, -Infinity, {Log[x]}, 1, 4, 1]",
+      ),
+      (
+        "Series[Log[x], x -> 0]",
+        "SeriesData[x, 0, {Log[x]}, 0, 1, 1]",
+      ),
+      (
+        "Reduce[k^2 == 4, x, Modulus -> 32]",
+        "k == 2 || k == 6 || k == 10 || k == 14 || k == 18 || k == 22 || k == 26 || k == 30",
+      ),
+      (
+        "Reduce[k^2 == 4, k, Modulus -> 32]",
+        "k == 2 || k == 6 || k == 10 || k == 14 || k == 18 || k == 22 || k == 26 || k == 30",
+      ),
+      ("Reduce[k^2 == 4, x, Modulus -> 7]", "k == 2 || k == 5"),
+      ("Reduce[k == 4, x, Modulus -> 8]", "k == 4 && x == C[1]"),
+      (
+        "Reduce[2 k == 4, x, Modulus -> 8]",
+        "k == 2 + 4*C[1] && x == C[2]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_5() {
+    for (input, expected) in [
+      (
+        "Solve[x^2 - 2 == 0, x, Modulus -> 7^3]",
+        "{{x -> 108}, {x -> 235}}",
+      ),
+      (
+        "Solve[17 x - 3 == 0, x, Modulus -> 7^12]",
+        "{{x -> 4070966824}}",
+      ),
+      (
+        "Solve[x^2 == 4, x, Modulus -> 32]",
+        "{{x -> 2}, {x -> 6}, {x -> 10}, {x -> 14}, {x -> 18}, {x -> 22}, {x -> 26}, {x -> 30}}",
+      ),
+      ("BohmanWindow[1/8]", "(1/Sqrt[2] + (3*Pi)/(4*Sqrt[2]))/Pi"),
+      ("BohmanWindow[1/6]", "(Sqrt[3]/2 + Pi/3)/Pi"),
+      ("BohmanWindow[1/4]", "Pi^(-1)"),
+      (
+        "BohmanWindow[1/5]",
+        "(Sqrt[5/8 + Sqrt[5]/8] + (3*(-1 + Sqrt[5])*Pi)/20)/Pi",
+      ),
+      ("BohmanWindow[1/3]", "(Sqrt[3]/2 - Pi/6)/Pi"),
+      ("Mod[-2, Infinity]", "-2"),
+      ("Mod[2, Infinity]", "2"),
+      ("Mod[2.5, Infinity]", "2.5"),
+      ("Mod[2, -Infinity]", "2"),
+      ("Quotient[-2, Infinity]", "0"),
+      ("Table[t, {f[x], 3}]", "{t, t, t}"),
+      ("ZetaZero[x]", "ZetaZero[x]"),
+      (
+        "EdgeList[IncidenceGraph[{{2, 1, 0}, {0, 1, 2}}]]",
+        "{1  2, 1  1, 2  2}",
+      ),
+      (
+        "EdgeList[IncidenceGraph[{{1, 1, 0}, {-1, 0, 1}, {0, -1, -1}}]]",
+        "{2  1, 3  1, 3  2}",
+      ),
+      (
+        r#"MakeExpression["f[x, y]", StandardForm]"#,
+        "HoldComplete[f[x, y]]",
+      ),
+      ("MaxValue[{x, x < 1}, x]", "1"),
+      ("MinValue[{x, x > 1}, x]", "1"),
+      ("CompleteGraph[0]", "Graph[<0>, <0>]"),
+      ("CompleteGraph[{2, x}]", "CompleteGraph[{2, x}]"),
+      ("CompleteGraph[x]", "CompleteGraph[x]"),
+      ("PathGraph[Infinity]", "PathGraph[Infinity]"),
+      ("Sum[k, {f[x], 1, 3}]", "3*k"),
+      (
+        "Graph[{Labeled[1 -> 2], 2 -> 3}]",
+        "Graph[{Labeled[1 -> 2], 2 -> 3}]",
+      ),
+      ("BooleanFunction[7, 1][a, b]", "True"),
+      (
+        "DMSString[{30.264, -87.155}]",
+        r#"30°15'50.400"N  87°9'18.000"W"#,
+      ),
+      (
+        "DayPlus[{2024, 0, 15}, 10]",
+        "DateObject[{2023, 12, 25}, Day]",
+      ),
+      ("Reduce[x == 2 I && x > 1, x]", "False"),
+      ("NumberFieldClassNumber[2]", "1"),
+      (
+        "MandelbrotSetIterationCount[x]",
+        "MandelbrotSetIterationCount[x]",
+      ),
+      ("Rationalize[0.7, 3]", "0"),
+      ("Rationalize[1.2, 3]", "1"),
+      ("Rationalize[1.6, 3]", "1"),
+      ("Rationalize[1.5, 3]", "1"),
+      ("Rationalize[2.5, 3]", "2"),
+      ("Rationalize[-1.6, 3]", "-1"),
+      ("Rationalize[-5.7, 10]", "-5"),
+      ("Rationalize[5.2, 10]", "5"),
+      ("Rationalize[0.4, 10]", "0"),
+      ("Rationalize[5.7, 0.71]", "5"),
+      ("Rationalize[5.7, 0.5]", "6"),
+      ("Rationalize[5.7, 0.3]", "6"),
+      ("Rationalize[5.7, 0.25]", "11/2"),
+      ("Rationalize[Pi, 1]", "3"),
+      ("Rationalize[Pi, 2]", "3"),
+      ("Rationalize[Pi, 0.5]", "3"),
+      ("Rationalize[17/10, 1]", "17/10"),
+      ("Rationalize[17/10, 1/2]", "17/10"),
+      ("Rationalize[1.7, 7/10]", "2"),
+      ("Rationalize[1.7, 6/10]", "2"),
+      ("OwenT[-a, b]", "OwenT[a, b]"),
+      ("OwenT[2 a, -3 b]", "-OwenT[2*a, 3*b]"),
+      ("OwenT[a - b, b - a]", "-OwenT[a - b, a - b]"),
+      ("OwenT[b - a, 2]", "OwenT[a - b, 2]"),
+      ("OwenT[1, -1]", "-1/8*(Erfc[-(1/Sqrt[2])]*Erfc[1/Sqrt[2]])"),
+      ("OwenT[-1.5, -2]", "-0.03338324536216734"),
+      (
+        "DirectedInfinity[a (1 + I)]",
+        "DirectedInfinity[((1 + I)*Sign[a])/Sqrt[2]]",
+      ),
+      ("DirectedInfinity[2 a]", "DirectedInfinity[a]"),
+      ("DirectedInfinity[-2 a b]", "DirectedInfinity[-Sign[a*b]]"),
+      ("DirectedInfinity[Pi a]", "DirectedInfinity[a]"),
+      ("DirectedInfinity[Sqrt[2] a]", "DirectedInfinity[a]"),
+      ("DirectedInfinity[I a]", "DirectedInfinity[I*Sign[a]]"),
+      (
+        "DirectedInfinity[(3 + 4 I) a]",
+        "DirectedInfinity[(3/5 + (4*I)/5)*Sign[a]]",
+      ),
+      (
+        "DirectedInfinity[(3 + 4 I) Sqrt[a]]",
+        "DirectedInfinity[(3/5 + (4*I)/5)*Sqrt[Sign[a]]]",
+      ),
+      (
+        "DirectedInfinity[(3 + 4 I) (a + b)]",
+        "DirectedInfinity[(3/5 + (4*I)/5)*Sign[a + b]]",
+      ),
+      ("DirectedInfinity[a + b]", "DirectedInfinity[a + b]"),
+      ("DirectedInfinity[2 (a + b)]", "DirectedInfinity[a + b]"),
+      (
+        "DirectedInfinity[(1 + I) E]",
+        "DirectedInfinity[(1 + I)/Sqrt[2]]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_6() {
+    for (input, expected) in [
+      (
+        "DirectedInfinity[(1 + I) x y]",
+        "DirectedInfinity[((1 + I)*Sign[x*y])/Sqrt[2]]",
+      ),
+      (
+        "DirectedInfinity[1.5 + 2 I]",
+        "DirectedInfinity[0.6 + 0.8*I]",
+      ),
+      (
+        "(1/2 + 3 I) a Infinity",
+        "a*DirectedInfinity[(1 + 6*I)/Sqrt[37]]",
+      ),
+      ("(1 + I) Infinity/2", "DirectedInfinity[(1 + I)/Sqrt[2]]"),
+      ("InverseLaplaceTransform[1/(p^2 q), {p, q}, {x, y}]", "x"),
+      (
+        "InverseLaplaceTransform[1/(p q r), {p, q, r}, {x, y, z}]",
+        "1",
+      ),
+      ("InverseLaplaceTransform[1/p, {p}, {x}]", "1"),
+      (
+        "InverseLaplaceTransform[1/p, {p, q}, {x}]",
+        "InverseLaplaceTransform[p^(-1), {p, q}, {x}]",
+      ),
+      (
+        "LaplaceTransform[Sin[x] y, {x, y}, {p, q}]",
+        "1/((1 + p^2)*q^2)",
+      ),
+      (
+        "LaplaceTransform[x y z, {x, y, z}, {p, q, r}]",
+        "1/(p^2*q^2*r^2)",
+      ),
+      (
+        "LaplaceTransform[Exp[-x - y], {x, y}, {p, q}]",
+        "1/((1 + p)*(1 + q))",
+      ),
+      ("LaplaceTransform[x, {x}, {p}]", "p^(-2)"),
+      (
+        "LaplaceTransform[f[x, y], {x, y}, {p, q}]",
+        "LaplaceTransform[f[x, y], {x, y}, {p, q}]",
+      ),
+      ("LaplaceTransform[1, {x, y}, {p, q}]", "1/(p*q)"),
+      (
+        "FourierTransform[Exp[-x^2 - y^2], {x, y}, {p, q}]",
+        "E^((-p^2 - q^2)/4)/2",
+      ),
+      (
+        "InverseFourierTransform[Exp[-x^2 - y^2], {x, y}, {p, q}]",
+        "E^((-p^2 - q^2)/4)/2",
+      ),
+      (
+        "ZTransform[2^n 3^m, {n, m}, {z, w}]",
+        "(w*z)/((-3 + w)*(-2 + z))",
+      ),
+      ("InverseZTransform[z/(z - 2), z, n]", "2^n"),
+      (r#"Decompose[x^4, "a"]"#, "{x^4}"),
+      ("Decompose[x^4, 2 x]", "{x^4}"),
+      ("Decompose[x^4, x + 1]", "{x^4}"),
+      ("Decompose[x^4 y, y]", "{x^4*y}"),
+      ("Decompose[x^4 y^2 + 1, y]", "{1 + x^4*y, y^2}"),
+      ("Decompose[y^4 + y^2, y]", "{y + y^2, y^2}"),
+      (
+        "VertexContract[PathGraph[{1, 2, 3, 4}], {2, 3, 9}] // EdgeList",
+        "{1  2, 2  4}",
+      ),
+      (
+        "VertexContract[PathGraph[{1, 2, 3, 4}], {8, 9}] // EdgeList",
+        "{1  2, 2  3, 3  4}",
+      ),
+      (
+        "VertexContract[PathGraph[{1, 2, 3, 4}], {{1, 2}, {3, 9}}] // EdgeList",
+        "{1  3, 3  4}",
+      ),
+      (
+        "HazardFunction[ParetoDistribution[2, 3], x]",
+        "Piecewise[{{3/x, x >= 2}}, 0]",
+      ),
+      (
+        "HazardFunction[ParetoDistribution[2, 3, 1], x]",
+        "Piecewise[{{3/(1 + x), x > 1}}, 0]",
+      ),
+      (
+        "HazardFunction[ParetoDistribution[2, 3, 2], x]",
+        "Piecewise[{{3/x, x > 2}}, 0]",
+      ),
+      (
+        "HazardFunction[ParetoDistribution[2, 3, 2, 1], x]",
+        "Piecewise[{{3/(2*(Sqrt[2] + Sqrt[-1 + x])*Sqrt[-1 + x]), x >= 1}}, 0]",
+      ),
+      (
+        "PDF[ParetoDistribution[k, a, m], x]",
+        "Piecewise[{{(a*((k - m + x)/k)^(-1 - a))/k, x >= m}}, 0]",
+      ),
+      (
+        "PDF[ParetoDistribution[k, a], x]",
+        "Piecewise[{{a*k^a*x^(-1 - a), x >= k}}, 0]",
+      ),
+      (
+        "SurvivalFunction[ParetoDistribution[k, a, m], x]",
+        "Piecewise[{{(1 + (-m + x)/k)^(-a), x > m}}, 1]",
+      ),
+      ("CDF[ExponentialPowerDistribution[2, 0, 1], 0]", "1/2"),
+      (
+        "CDF[ExponentialPowerDistribution[2, 0, 1], x]",
+        "Piecewise[{{GammaRegularized[1/2, x^2/2]/2, x < 0}}, 1 - GammaRegularized[1/2, x^2/2]/2]",
+      ),
+      (
+        "CDF[ExponentialPowerDistribution[1, 0, 1], x]",
+        "Piecewise[{{E^x/2, x < 0}}, 1 - 1/(2*E^x)]",
+      ),
+      (
+        "CDF[ExponentialPowerDistribution[k, 0, 1], x]",
+        "Piecewise[{{GammaRegularized[k^(-1), (-x)^k/k]/2, x < 0}}, 1 - GammaRegularized[k^(-1), x^k/k]/2]",
+      ),
+      (
+        "SurvivalFunction[ExponentialPowerDistribution[2, 0, 1], x]",
+        "Piecewise[{{1 - GammaRegularized[1/2, x^2/2]/2, x < 0}}, GammaRegularized[1/2, x^2/2]/2]",
+      ),
+      (
+        "SurvivalFunction[ExponentialPowerDistribution[2, 0, 1], 1]",
+        "GammaRegularized[1/2, 1/2]/2",
+      ),
+      ("Quantile[ExponentialPowerDistribution[3, 1, 2], 1/2]", "1"),
+      (
+        "Quantile[ExponentialPowerDistribution[3, 1, 2], 3/4]",
+        "1 + 2*(3*InverseGammaRegularized[1/3, 1/2])^(1/3)",
+      ),
+      (
+        "InverseCDF[ExponentialPowerDistribution[3, 1, 2], 3/4]",
+        "1 + 2*(3*InverseGammaRegularized[1/3, 1/2])^(1/3)",
+      ),
+      ("Median[ExponentialPowerDistribution[3, 1, 2]]", "1"),
+      ("DihedralAngle[{{0,0,0},{0,0,1}},{{1,0,0},{1,1,0}}]", "Pi/4"),
+      (
+        "DihedralAngle[{{0,0,0},{0,0,1}},{{1,0,0},{1,-1,0}}]",
+        "(7*Pi)/4",
+      ),
+      ("DihedralAngle[{{0,0,0},{0,0,1}},{{1,0,0},{2,0,3}}]", "0"),
+      (
+        "DihedralAngle[{{0,0,0},{0,0,1}},{{1.,0,0},{0,-1,0}}]",
+        "4.71238898038469",
+      ),
+      (
+        "DihedralAngle[{{0,0,0},{1,1,1}},{{1,0,0},{0,1,0}}]",
+        "(2*Pi)/3",
+      ),
+      (
+        "DihedralAngle[{{0,0,0},{1,1,1}},{{0,1,0},{1,0,0}}]",
+        "(4*Pi)/3",
+      ),
+      ("Zeta[20]", "(174611*Pi^20)/1531329465290625"),
+      ("Zeta[24]", "(236364091*Pi^24)/201919571963756521875"),
+      (
+        "Zeta[30]",
+        "(6892673020804*Pi^30)/5660878804669082674070015625",
+      ),
+      ("Zeta[2, 3]", "-5/4 + Pi^2/6"),
+      ("Zeta[2, 10]", "-9778141/6350400 + Pi^2/6"),
+      ("Zeta[4, 5]", "-22369/20736 + Pi^4/90"),
+      ("Zeta[3, 5]", "Zeta[3, 5]"),
+      (
+        "Zeta[2, 20]",
+        "-86364397717734821/54192375991353600 + Pi^2/6",
+      ),
+      (
+        "Zeta[2, 100]",
+        "-7947057377592972175046194813599432986939836504926551426326272813841737896458766881/4860930722171905152948289883363115720809877919978731208913601773527589930826240000 + Pi^2/6",
+      ),
+      (
+        "Zeta[4, 30]",
+        "-31849053555641132918559230532734590991881046241361/29426916495084282975449380314372734289945600000000 + Pi^4/90",
+      ),
+      ("Zeta[-7, 30]", "-17160603317999/240"),
+      (
+        "Zeta[300]",
+        "(7455515980819436047980181367392624264728767386543623750074861282623103832697442092539963027689213643241930402115077918568084004873663516024657211821481843316585739231858870948781427740576606333699332617000190989734302339996116507100745173554886059880733404519239907886412910535721739695375939318321246373490261594299051520113156670542280049662427765471982808848846078246828186021894300964*Pi^300)/1040973116127485603754955830675905988114672036751053853877640305177784416212580813113502398603934820962997748761392745799359713333753474215777029708560323930764571987974597489728456368625635086034217836376561293842789370545560822416332293883891958802702204303684392374285337403346536026803922487814715989299431161325337508870150678414423627771554591908887765295366810297433809938527010801437984564725710321690156667923277901578656811343023440115236604605730076599816807592682600095956752115887726690968140275117548299022018909454345703125",
+      ),
+      (
+        "Zeta[1000]",
+        "(2918896758185901960731622441097246220694133898726864968351545305222580201161998578538519561237137115353847838794039928366529399812792631283020669708131586482669588315590695862419588127729528987357807879443602785566706501956217828534844887835360364967274449350585819576111507235218599068668170884201632313924164092640934664628341325644896015466055482225093494762209124721961772986665876505307451237779022885869066943870650207629420455310418374899640548388300894687981404840854124586332585634960734335402727072183098085143364151788234788998991917696868828248918802193840341441681693453887799626164724398685975957882975735532198210615400235438390802060510491891765007851265108849516382280278192866828904498938371031230283611623135193436153611285356281366236318797722095567423962183731908229620195318174048177170463732959708089240217612977873276200095571672209421584107218134266822712607039121980417648991748689749299434114266936681723946259713437677041034066073544591958089732102860831655855835682653230094725688049108553843067311144971612225838699516241744882554694449985895286984094883424455875470614696451166597374288319056196668375068704439897194430096950916391909665475711278308491873095563433908707413497687378360647788618101200183039490452405178286865001454945760062618933809942226499472245752770253473407078666478767083323735616894054652254841312227435625357155783099061029857561121367573673344015977464304934475740694930075743045428351326550393347700394938993871479965833746145899604346718407540195537495349415577427876952274940781398921015447801666725057238700067883361044317091049460347051127146141377925992408824427341149414394128262725445971784533363392541235234111548805759075273439180233602936043261701458849242999225859669413450103280899505696075704474276672793262416*Pi^1000)/412184283624505112626419023013951471471007257128422946623543712995451714765187916151617628029984792322661359126952066636715537087258812061162670872836486173140073096654086661579538629980794855783087106398721974944118091729043771938225744861195984152012033170093974426811540575725472991409537550898327335292372898588440412973528550878730263868450814463186377857888344969552271448048255318425950744652467811955855481957515756243021610807279866563850502337111936779214869405443342667213186621699275767006407957848613230256088582573439304227661398397732618589925356888868372675422878586172571762311047191783066033528405635432203005162466375922467404109277105525038781980278062672307051859128813569736271106448193637041921718428649291912186243591691598298449586591462752439931038847136956800501981054872399666703287033498565847885110497953877524562018767133114539901290455496047516880966533237476258740931026823059322206746688903248757218812068990871689222515382640629237104318585045824680753727845172074331282142917425040083212128441189365401612902571892391678160417692181744824163695556936190866931502329199419310442737516572369435319164132018967730299470980120677404242860655759820528429542255862383023223294286964344398791212813702583012872079344654252770473198062556633589416926621035713796337775382194103269810382984458582963012124675016644929391927442435375572852310823835159673588872185908572358183848045623357976620286043763562328040257864299695313713276926766428715710945868213101946553776118988276731460015466628638363203703187219711326284691274616200022841736840535573090737251369862410481506463040413765483160302040175679517906567208451449925595777310937339519112972108722671610851133353166226919242322753485309215205814204205386676822199806112509532849610611281775993023831721080723547106522741374289581905046733695656971037130825083200667963813913865021154011927228369326340081426082466950472821417126669458726397101345901046706255365283677096273186645450402514364068019414664521506565810276835284734367982105175568048663223095373172603532877846250419663073089170846660385394619328196931019181794933516763080974383453323639148580011641045042760524438957114621810377141659676921210708580825635355096013998391744045426630306430508532411494115876848809421062469482421875",
+      ),
+      ("Zeta[251]", "Zeta[251]"),
+      ("PolyLog[3, 1]", "Zeta[3]"),
+      ("PolyLog[4, 1]", "Pi^4/90"),
+      (
+        "PolyLog[30, 1]",
+        "(6892673020804*Pi^30)/5660878804669082674070015625",
+      ),
+      (
+        "PolyLog[30, -1]",
+        "(-925118910976041358111*Pi^30)/759790291646040068357842010112000000",
+      ),
+      (
+        "DirichletEta[30]",
+        "(925118910976041358111*Pi^30)/759790291646040068357842010112000000",
+      ),
+      (
+        "DirichletBeta[31]",
+        "(441543893249023104553682821*Pi^31)/1139252358063833298946563279767470080000000",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_7() {
+    for (input, expected) in [
+      (
+        "DirichletLambda[30]",
+        "(86125672563201181*Pi^30)/70734095949917615636348928000000",
+      ),
+      (
+        "InverseCDF[WakebyDistribution[1, 2, 3, 1/2, 0], 1/4]",
+        "7/32 - 6*(1 - 2/Sqrt[3])",
+      ),
+      ("InverseCDF[WakebyDistribution[1, 2, 3, 1/2, 0], 0]", "0"),
+      (
+        "InverseCDF[WakebyDistribution[1, 2, 3, 1/2, 0], 1]",
+        "Infinity",
+      ),
+      (
+        "Quantile[WakebyDistribution[1, 2, 3, 1/2, 0], 1/2]",
+        "3/8 - 6*(1 - Sqrt[2])",
+      ),
+      (
+        "Quantile[WakebyDistribution[1, 2, 3, 1/2, 0], q]",
+        "ConditionalExpression[Piecewise[{{-6*(1 - 1/Sqrt[1 - q]) + (1 - (1 - q)^2)/2, 0 < q < 1}, {0, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      (
+        "InverseCDF[WakebyDistribution[1, 2, 3, 1/2, 0], q]",
+        "ConditionalExpression[Piecewise[{{-6*(1 - 1/Sqrt[1 - q]) + (1 - (1 - q)^2)/2, 0 < q < 1}, {0, q <= 0}}, Infinity], 0 <= q <= 1]",
+      ),
+      (
+        "InverseCDF[WakebyDistribution[a, b, c, d, e], 1/2]",
+        "((1 - 2^(-b))*a)/b - ((1 - 2^d)*c)/d + e",
+      ),
+      (
+        "InverseCDF[NormalDistribution[0, 1], q]",
+        "ConditionalExpression[-(Sqrt[2]*InverseErfc[2*q]), 0 <= q <= 1]",
+      ),
+      (
+        "InverseCDF[ExponentialDistribution[3], q]",
+        "ConditionalExpression[Piecewise[{{-1/3*Log[1 - q], q < 1}}, Infinity], 0 <= q <= 1]",
+      ),
+      (
+        "CDF[HypoexponentialDistribution[{1, 1, 1}], x]",
+        "Piecewise[{{1 - E^(-x) - x/E^x - x^2/(2*E^x), x > 0}}, 0]",
+      ),
+      (
+        "CDF[HypoexponentialDistribution[{1, 1, 2, 2}], x]",
+        "Piecewise[{{1 - E^(-x) - x/E^x - (1 - E^x + E^x*x)/E^(2*x) - (2*(2 - 2*E^x + x + E^x*x))/E^(2*x), x > 0}}, 0]",
+      ),
+      (
+        "CDF[HypoexponentialDistribution[{2, 3, 2}], x]",
+        "Piecewise[{{1 - E^(-2*x) - (2*(-1 + E^x))/E^(3*x) - (6*(1 - E^x + E^x*x))/E^(3*x), x > 0}}, 0]",
+      ),
+      (
+        "CDF[HypoexponentialDistribution[{a, a}], x]",
+        "Piecewise[{{1 - E^(-(a*x)) - (a*x)/E^(a*x), x > 0}}, 0]",
+      ),
+      (
+        "CDF[HypoexponentialDistribution[{a, b}], x]",
+        "Piecewise[{{1 - b/((-a + b)*E^(a*x)) - a/((a - b)*E^(b*x)), x > 0}}, 0]",
+      ),
+      ("CDF[HypoexponentialDistribution[{2, 2}], 3]", "1 - 7/E^6"),
+      (
+        "PDF[HypoexponentialDistribution[{1, 1, 1}], x]",
+        "Piecewise[{{x^2/(2*E^x), x > 0}}, 0]",
+      ),
+      (
+        "PDF[HypoexponentialDistribution[{2, 3, 2}], x]",
+        "Piecewise[{{(12*(1 - E^x + E^x*x))/E^(3*x), x > 0}}, 0]",
+      ),
+      (
+        "PDF[HypoexponentialDistribution[{2, 3}], x]",
+        "Piecewise[{{-6/E^(3*x) + 6/E^(2*x), x > 0}}, 0]",
+      ),
+      ("Mean[HypoexponentialDistribution[{2, 2}]]", "1"),
+      (
+        "Reduce[Pi x == y + 2 z, {x, y, z}, Integers]",
+        "Element[C[1], Integers] && x == 0 && y == 2*C[1] && z == -C[1]",
+      ),
+      (
+        "Reduce[Sqrt[2] x + Sqrt[3] y == 0, {x, y}, Integers]",
+        "x == 0 && y == 0",
+      ),
+      (
+        "Reduce[Sqrt[2] x + 2 Sqrt[2] y == 0, {x, y}, Integers]",
+        "Element[C[1], Integers] && x == 2*C[1] && y == -C[1]",
+      ),
+      ("Reduce[Sqrt[2] x == 1/2, x, Integers]", "False"),
+      ("Reduce[E x == y, {x, y}, Integers]", "x == 0 && y == 0"),
+      ("Reduce[Pi x == 3, x, Integers]", "False"),
+      ("Reduce[Pi x == 2 Pi, x, Integers]", "x == 2"),
+      (
+        "Reduce[Sqrt[2] x + x == y, {x, y}, Integers]",
+        "x == 0 && y == 0",
+      ),
+      (
+        "Reduce[2^(1/3) x + 2^(2/3) y == z, {x, y, z}, Integers]",
+        "x == 0 && y == 0 && z == 0",
+      ),
+      (
+        "Solve[Sqrt[2] x == y, {x, y}, Integers]",
+        "{{x -> 0, y -> 0}}",
+      ),
+      ("Solve[Pi x == y, {x, y}, Integers]", "{{x -> 0, y -> 0}}"),
+      ("Signature[{a, b, c}, {c, b, a}]", "-1"),
+      ("Signature[{a, b, c}, {b, c, a}]", "-1"),
+      ("Signature[{a, b, c}, {b, a}]", "-1"),
+      ("Signature[{3, 1, 2}, {1, 2, 3}]", "-1"),
+      ("Signature[{3, 1, 2}, {2, 1, 3}]", "-1"),
+      ("Signature[{b, a}, {b, a}]", "-1"),
+      ("Signature[{b, a}, {a, b}]", "-1"),
+      ("Signature[{c, a, b}, {a, b, c}]", "-1"),
+      ("Signature[{1, 2}, x]", "-1"),
+      ("Between[Interval[{3, 6}], {7, 8}]", "False"),
+      ("Between[Interval[{3, 6}], {3, 6}]", "True"),
+      ("Between[Interval[{3, 6}], {1, 4}]", "Interval[{3, 6}] <= 4"),
+      ("Between[Interval[{3, 6}], {4, 8}]", "4 <= Interval[{3, 6}]"),
+      ("Between[Interval[{3, 6}], {{7, 8}, {1, 2}}]", "False"),
+      ("Between[2, Interval[{1, 3}, {5, 6}]]", "True"),
+      (
+        "Between[x, Interval[{1, 3}, {5, 6}]]",
+        "1 <= x <= 3 || 5 <= x <= 6",
+      ),
+      ("Between[x, {{1, 3}, {5, 6}}]", "1 <= x <= 3 || 5 <= x <= 6"),
+      ("Interval[{3, 6}] <= 5", "Interval[{3, 6}] <= 5"),
+      ("2 <= Interval[{3, 6}] <= 5", "Interval[{3, 6}] <= 5"),
+      ("2 <= Interval[{3, 6}] <= 7", "True"),
+      ("4 <= Interval[{3, 6}] <= 7", "4 <= Interval[{3, 6}]"),
+      ("4 <= Interval[{3, 6}] <= 5", "4 <= Interval[{3, 6}] <= 5"),
+      ("0[0] == 1", "0[0] == 1"),
+      ("1[x] == 1", "1[x] == 1"),
+      (r#""a" == "b"[1]"#, "a == b[1]"),
+      ("0[x] == 0", "0[x] == 0"),
+      ("a == 0[1]", "a == 0[1]"),
+      ("1/2 == (1/2)[x]", "1/2 == (1/2)[x]"),
+      ("0[0] === 1", "False"),
+      ("0[0] != 1", "0[0] != 1"),
+      ("Groupings[2, f -> 2, g]", "{g[f[1, 2]]}"),
+      ("Groupings[1, f -> 2, g]", "{g[1]}"),
+      ("Groupings[3, 2, g]", "{g[{{1, 2}, 3}], g[{1, {2, 3}}]}"),
+      ("Groupings[{a, b}, Plus -> 2, h]", "{h[a + b]}"),
+      (
+        "Groupings[3, f -> 2, List]",
+        "{{f[f[1, 2], 3]}, {f[1, f[2, 3]]}}",
+      ),
+      ("Groupings[{}, f -> 2, g]", "{}"),
+      ("Signature[{1, 2, 3}, Order]", "-1"),
+      ("Signature[{1, 2, 3}, Greater]", "1"),
+      ("Signature[{1, 2, 3}, Less]", "1"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_8() {
+    for (input, expected) in [
+      ("Signature[{3, 1, 2}, Less]", "1"),
+      ("Signature[{3, 1, 2}, Greater]", "1"),
+      ("Signature[{3, 1, 2}, Order]", "-1"),
+      ("Signature[{1, 2, 3, 4}, x]", "1"),
+      ("Signature[{3, 1, 2, 4}, x]", "1"),
+      ("Signature[{3, 1, 2, 4}, True &]", "1"),
+      ("Signature[{3, 1, 2, 4}, False &]", "1"),
+      ("Signature[{3, 1, 2, 4}, 1 &]", "1"),
+      ("Signature[{3, 1, 2, 4}, 0 &]", "1"),
+      ("Signature[{3, 1, 2, 4}, -1 &]", "1"),
+      ("Signature[{2, 1, 1}, Greater]", "1"),
+      ("Signature[{2, 1}, Greater]", "1"),
+      ("Signature[{2, 1}, Less]", "1"),
+      ("Signature[{2, 1}, LessEqual]", "1"),
+      ("Signature[{2, 2}, LessEqual]", "1"),
+      (r#"Signature[{"b", "a"}, AlphabeticOrder]"#, "-1"),
+      ("Signature[f[2, 1], Less]", "1"),
+      ("DirectedInfinity[-a]", "DirectedInfinity[-Sign[a]]"),
+      ("DirectedInfinity[-a b]", "DirectedInfinity[-Sign[a*b]]"),
+      ("DirectedInfinity[-(a + b)]", "DirectedInfinity[-a - b]"),
+      ("DirectedInfinity[a - b]", "DirectedInfinity[a - b]"),
+      ("DirectedInfinity[-2 a]", "DirectedInfinity[-Sign[a]]"),
+      ("DirectedInfinity[-Pi a]", "DirectedInfinity[-Sign[a]]"),
+      ("DirectedInfinity[a/2]", "DirectedInfinity[a]"),
+      ("DirectedInfinity[2. a]", "DirectedInfinity[a]"),
+      ("DirectedInfinity[a^2]", "DirectedInfinity[Sign[a]^2]"),
+      ("DirectedInfinity[2 a^2]", "DirectedInfinity[Sign[a]^2]"),
+      ("DirectedInfinity[-a^2]", "DirectedInfinity[-Sign[a]^2]"),
+      ("DirectedInfinity[Abs[a]]", "DirectedInfinity[Abs[a]]"),
+      ("DirectedInfinity[Sin[a]]", "DirectedInfinity[Sin[a]]"),
+      (
+        "DirectedInfinity[-Sin[a]]",
+        "DirectedInfinity[-Sign[Sin[a]]]",
+      ),
+      ("DirectedInfinity[E^a]", "DirectedInfinity[E^(I*Im[a])]"),
+      ("DirectedInfinity[-E^a]", "DirectedInfinity[-E^(I*Im[a])]"),
+      ("DirectedInfinity[Sign[a]]", "DirectedInfinity[a]"),
+      ("DirectedInfinity[-Sign[a]]", "DirectedInfinity[-Sign[a]]"),
+      ("DirectedInfinity[I Sign[a]]", "DirectedInfinity[I*Sign[a]]"),
+      ("DirectedInfinity[a/b]", "DirectedInfinity[Sign[a]/Sign[b]]"),
+      (
+        "DirectedInfinity[I a/b]",
+        "DirectedInfinity[(I*Sign[a])/Sign[b]]",
+      ),
+      (r#"DirectedInfinity["a"]"#, "DirectedInfinity[a]"),
+      (r#"DirectedInfinity[-"a"]"#, "DirectedInfinity[-Sign[a]]"),
+      (
+        "DirectedInfinity[(1 + I) Sqrt[3]]",
+        "DirectedInfinity[(1 + I)/Sqrt[2]]",
+      ),
+      ("DirectedInfinity[I Sqrt[3]]", "DirectedInfinity[I]"),
+      ("DirectedInfinity[-I Pi/2]", "DirectedInfinity[-I]"),
+      (
+        "DirectedInfinity[(1 + 2 I) (1 + Sqrt[2])]",
+        "DirectedInfinity[(1 + 2*I)/Sqrt[5]]",
+      ),
+      (
+        "DirectedInfinity[(-1)^(1/3)]",
+        "DirectedInfinity[(-1)^(1/3)]",
+      ),
+      (
+        "DirectedInfinity[(-1)^(1/3) a]",
+        "DirectedInfinity[(-1)^(1/3)*Sign[a]]",
+      ),
+      (
+        "DirectedInfinity[(1 + I) (-1)^(1/3)]",
+        "DirectedInfinity[((1 + I)*(-1)^(1/3))/Sqrt[2]]",
+      ),
+      ("DirectedInfinity[I + a]", "DirectedInfinity[I + a]"),
+      ("DirectedInfinity[2 I + 2 a]", "DirectedInfinity[2*I + 2*a]"),
+      (
+        "DirectedInfinity[(5 + 12 I) Pi]",
+        "DirectedInfinity[5/13 + (12*I)/13]",
+      ),
+      (
+        "DirectedInfinity[(2 + 4 I)/3]",
+        "DirectedInfinity[(1 + 2*I)/Sqrt[5]]",
+      ),
+      (
+        "DirectedInfinity[(2 - 4 I)/3]",
+        "DirectedInfinity[(1 - 2*I)/Sqrt[5]]",
+      ),
+      (
+        "DirectedInfinity[(-2 - 4 I)/3]",
+        "DirectedInfinity[(-1 - 2*I)/Sqrt[5]]",
+      ),
+      ("I a Infinity", "a*DirectedInfinity[I]"),
+      ("Infinity (a + b)", "(a + b)*Infinity"),
+      ("2 (a + b) Infinity", "(a + b)*Infinity"),
+      ("Limit[a x, x -> Infinity]", "a*Infinity"),
+      ("Limit[-a x, x -> Infinity]", "a*-Infinity"),
+      ("LaplaceTransform[t, t, t]", "LaplaceTransform[t, t, t]"),
+      (
+        "LaplaceTransform[f[t], t, t]",
+        "LaplaceTransform[f[t], t, t]",
+      ),
+      ("LaplaceTransform[1, t, t]", "LaplaceTransform[1, t, t]"),
+      ("LaplaceTransform[1, t, t^2]", "LaplaceTransform[1, t, t^2]"),
+      (
+        "LaplaceTransform[a, t, t + 1]",
+        "LaplaceTransform[a, t, 1 + t]",
+      ),
+      (
+        "LaplaceTransform[{s, t}, t, Exp[-a t]]",
+        "{LaplaceTransform[s, t, E^(-(a*t))], LaplaceTransform[t, t, E^(-(a*t))]}",
+      ),
+      (
+        "LaplaceTransform[s, t, Sin[t]]",
+        "LaplaceTransform[s, t, Sin[t]]",
+      ),
+      (
+        "LaplaceTransform[2, t, Exp[t]]",
+        "LaplaceTransform[2, t, E^t]",
+      ),
+      (
+        "LaplaceTransform[f[x] y, {x, y}, {p, q}]",
+        "LaplaceTransform[f[x], x, p]/q^2",
+      ),
+      (
+        "LaplaceTransform[x y, {x, y}, {p}]",
+        "LaplaceTransform[x*y, {x, y}, {p}]",
+      ),
+      (
+        "LaplaceTransform[{x, y}, {x, y}, {p, q}]",
+        "{1/(p^2*q), 1/(p*q^2)}",
+      ),
+      (
+        "LaplaceTransform[x y == 1, {x, y}, {p, q}]",
+        "1/(p^2*q^2) == 1/(p*q)",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_9() {
+    for (input, expected) in [
+      (
+        "LaplaceTransform[x, {x, x}, {p, q}]",
+        "LaplaceTransform[x, {x, x}, {p, q}]",
+      ),
+      (
+        "InverseLaplaceTransform[f[p]/q, {p, q}, {x, y}]",
+        "InverseLaplaceTransform[f[p], p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[{1/p, 1/q}, {p, q}, {x, y}]",
+        "{DiracDelta[y], DiracDelta[x]}",
+      ),
+      (
+        "InverseLaplaceTransform[1/(p^2 + q), {p, q}, {x, y}]",
+        "InverseLaplaceTransform[Sin[Sqrt[q]*x]/Sqrt[q], q, y]",
+      ),
+      (
+        "InverseLaplaceTransform[p/(p^2 + 1)/(q - 1), {p, q}, {x, y}]",
+        "E^y*Cos[x]",
+      ),
+      (
+        "InverseLaplaceTransform[1/(1 + p q), {p, q}, {x, y}]",
+        "BesselJ[0, 2*Sqrt[x]*Sqrt[y]]",
+      ),
+      (
+        "InverseLaplaceTransform[E^(-p)/(p q), {p, q}, {x, y}]",
+        "HeavisideTheta[-1 + x]",
+      ),
+      (
+        "ZTransform[n m, {n, m}, {z, w}]",
+        "(w*z)/((-1 + w)^2*(-1 + z)^2)",
+      ),
+      (
+        "ZTransform[f[n, m], {n, m}, {z, w}]",
+        "ZTransform[f[n, m], {n, m}, {z, w}]",
+      ),
+      (
+        "ZTransform[f[n] m, {n, m}, {z, w}]",
+        "ZTransform[m*f[n], {n, m}, {z, w}]",
+      ),
+      ("ZTransform[1, {n}, {z}]", "z/(-1 + z)"),
+      (
+        "InverseZTransform[z w/((z - 1) (w - 2)), {z, w}, {n, m}]",
+        "2^m",
+      ),
+      ("InverseZTransform[z/(z - 1), {z}, {n}]", "1"),
+      (
+        "Groupings[3, {2, 3}, g]",
+        "{g[{1, 2, 3}], g[{{1, 2}, 3}], g[{1, {2, 3}}]}",
+      ),
+      ("Groupings[3, f -> 2, Length]", "{2, 2}"),
+      ("Between[Interval[{3, 4}], Interval[{2, 5}]]", "True"),
+      ("Between[Interval[{7, 8}], Interval[{2, 5}]]", "False"),
+      (
+        "Between[Interval[{3, 4}], Interval[{2, 5}, {7, 8}]]",
+        "True",
+      ),
+      (
+        "Between[Interval[{3, 6}], Interval[{2, 5}, {7, 8}]]",
+        "Interval[{3, 6}] <= 5",
+      ),
+      (
+        "Between[Interval[{1, 3}], Interval[{2, 5}]]",
+        "2 <= Interval[{1, 3}]",
+      ),
+      (
+        "Between[Interval[{1, 6}], Interval[{2, 5}]]",
+        "2 <= Interval[{1, 6}] <= 5",
+      ),
+      (
+        "Between[Interval[{1, 2}, {3, 4}], Interval[{0, 5}]]",
+        "True",
+      ),
+      ("Interval[{1, 2}] < 5 < x", "5 < x"),
+      ("1 < Interval[{1, 2}] < 5", "1 < Interval[{1, 2}]"),
+      ("0 < Interval[{1, 2}] < 5", "True"),
+      ("0 < x < Interval[{1, 2}]", "0 < x < Interval[{1, 2}]"),
+      ("0 < 1 < Interval[{3/2, 2}] < x", "Interval[{3/2, 2}] < x"),
+      ("5 > Interval[{3, 6}] > 2", "5 > Interval[{3, 6}]"),
+      (
+        "VertexContract[CompleteGraph[4], {}] // VertexList",
+        "{1, 2, 3, 4}",
+      ),
+      (
+        "VertexContract[Graph[{a -> b, b -> c}], {a, b}] // EdgeList",
+        "{a  c}",
+      ),
+      (
+        "VertexContract[Graph[{a -> b, b -> c}], {b, a}] // EdgeList",
+        "{b  c}",
+      ),
+      (
+        "VertexContract[CompleteGraph[4], {{1, 2}, 3}] // VertexList",
+        "{1, 3, 4}",
+      ),
+      (
+        "VertexContract[CompleteGraph[4], {{1, 2}, {2, 3}}] // VertexList",
+        "{1, 4}",
+      ),
+      ("Decompose[x^4 y^2 + y^4, y]", "{x^4*y + y^2, y^2}"),
+      ("Decompose[a y^6 + b y^3, y]", "{b*y + a*y^2, y^3}"),
+      ("Decompose[a y^6 + b y^3 + c, y]", "{c + b*y + a*y^2, y^3}"),
+      (
+        "Decompose[a^2 y^4 + 2 a b y^2 + b^2, y]",
+        "{b^2 + 2*a*b*y + a^2*y^2, y^2}",
+      ),
+      (
+        "Decompose[(y^2 + a)^2 + 1, y]",
+        "{1 + a^2 + 2*a*y + y^2, y^2}",
+      ),
+      ("Decompose[y^2 x, y]", "{x*y^2}"),
+      ("Decompose[y x, y]", "{x*y}"),
+      ("Decompose[y, y]", "{y}"),
+      ("Decompose[x, y]", "{x}"),
+      (
+        "Decompose[Sin[x]^4 + Sin[x]^2, Sin[x]]",
+        "{Sin[x] + Sin[x]^2, Sin[x]^2}",
+      ),
+      ("Decompose[Sin[x], x]", "{Sin[x]}"),
+      ("Decompose[5, x]", "{5}"),
+      (
+        "DifferenceDelta[x^(-2) + 1, x]",
+        "(-1 - 2*x)/(x^2*(1 + x)^2)",
+      ),
+      ("DifferenceDelta[a/x, x]", "-(a/(x*(1 + x)))"),
+      ("DifferenceDelta[-1/x^2, x]", "(1 + 2*x)/(x^2*(1 + x)^2)"),
+      (
+        "DifferenceDelta[2/x^2, x]",
+        "(-2*(1 + 2*x))/(x^2*(1 + x)^2)",
+      ),
+      (
+        "DifferenceDelta[1/(2 x + 1), x]",
+        "-2/((1 + 2*x)*(3 + 2*x))",
+      ),
+      (
+        "DifferenceDelta[1/(x^2 + 1), x]",
+        "(-1 - 2*x)/((1 + x^2)*(2 + 2*x + x^2))",
+      ),
+      ("DifferenceDelta[x/(x + 1), x]", "1/((1 + x)*(2 + x))"),
+      ("DifferenceDelta[1/x!, x]", "-(x/((1 + x)*x!))"),
+      ("DifferenceDelta[-x^2, x]", "-1 - 2*x"),
+      (
+        "DifferenceDelta[1/x, {x, 2}]",
+        "x^(-1) - 2/(1 + x) + (2 + x)^(-1)",
+      ),
+      (
+        "DifferenceDelta[1/x^2, {x, 2}]",
+        "x^(-2) - 2/(1 + x)^2 + (2 + x)^(-2)",
+      ),
+      ("DifferenceDelta[1/x, {x, 1, h}]", "-(h/(x*(h + x)))"),
+      (
+        "DifferenceDelta[1/x^2, {x, 1, h}]",
+        "(-h^2 - 2*h*x)/(x^2*(h + x)^2)",
+      ),
+      (
+        "PDF[HypoexponentialDistribution[{a, b}], x]",
+        "Piecewise[{{(a*b)/((-a + b)*E^(a*x)) + (a*b)/((a - b)*E^(b*x)), x > 0}}, 0]",
+      ),
+      (
+        "PDF[HypoexponentialDistribution[{a, a, a}], x]",
+        "Piecewise[{{(a^3*x^2)/(2*E^(a*x)), x > 0}}, 0]",
+      ),
+      (
+        "PDF[HypoexponentialDistribution[{1, 2}], x]",
+        "Piecewise[{{-2/E^(2*x) + 2/E^x, x > 0}}, 0]",
+      ),
+      (
+        "CDF[HypoexponentialDistribution[{1, 2}], x]",
+        "Piecewise[{{1 + E^(-2*x) - 2/E^x, x > 0}}, 0]",
+      ),
+      (
+        "CDF[HypoexponentialDistribution[{1/2, 1/2, 1/3}], x]",
+        "Piecewise[{{1 - E^(-1/2*x) - (3*(-6 + 6*E^(x/6) - x))/(2*E^(x/2)) - x/(2*E^(x/2)), x > 0}}, 0]",
+      ),
+      (
+        "PDF[HypoexponentialDistribution[{1/2, 1/2, 1/3}], x]",
+        "Piecewise[{{(-6 + 6*E^(x/6) - x)/(2*E^(x/2)), x > 0}}, 0]",
+      ),
+      (
+        "PDF[HypoexponentialDistribution[{1, 1, 2, 2}], x]",
+        "Piecewise[{{(4*(2 - 2*E^x + x + E^x*x))/E^(2*x), x > 0}}, 0]",
+      ),
+      ("CDF[HypoexponentialDistribution[{2, 2}], -1]", "0"),
+      (
+        "CDF[HypoexponentialDistribution[{1., 1.}], 2]",
+        "0.5939941502901619",
+      ),
+      (
+        "CDF[HypoexponentialDistribution[{2, 2, 2, 3}], x]",
+        "Piecewise[{{1 - E^(-2*x) - (2*x)/E^(2*x) - (2*x^2)/E^(2*x) - (4*(-2 + 2*E^x - 2*E^x*x + E^x*x^2))/E^(3*x), x > 0}}, 0]",
+      ),
+      (
+        "CDF[HypoexponentialDistribution[{3, 2, 2, 5}], x]",
+        "Piecewise[{{1 - E^(-3*x) - (3*(-1 + E^x))/E^(3*x) - (6*(1 - E^x + E^x*x))/E^(3*x) - (2*(-1 + 9*E^(2*x) - 8*E^(3*x) + 6*E^(3*x)*x))/(3*E^(5*x)), x > 0}}, 0]",
+      ),
+      (
+        "CDF[HypoexponentialDistribution[{2}], x]",
+        "Piecewise[{{1 - E^(-2*x), x > 0}}, 0]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_10() {
+    for (input, expected) in [
+      (
+        "SurvivalFunction[HypoexponentialDistribution[{2, 2}], x]",
+        "Piecewise[{{E^(-2*x) + (2*x)/E^(2*x), x > 0}}, 1]",
+      ),
+      (
+        "SurvivalFunction[ParetoDistribution[k, a], x]",
+        "Piecewise[{{(x/k)^(-a), x >= k}}, 1]",
+      ),
+      (
+        "SurvivalFunction[ParetoDistribution[k, a, g, m], x]",
+        "Piecewise[{{(1 + ((-m + x)/k)^g^(-1))^(-a), x >= m}}, 1]",
+      ),
+      (
+        "SurvivalFunction[ParetoDistribution[1, 2, 3], x]",
+        "Piecewise[{{(-2 + x)^(-2), x > 3}}, 1]",
+      ),
+      (
+        "HazardFunction[ParetoDistribution[k, a, g, m], x]",
+        "Piecewise[{{(a*(-m + x)^(-1 + g^(-1)))/(g*(k^g^(-1) + (-m + x)^g^(-1))), x >= m}}, 0]",
+      ),
+      (
+        "HazardFunction[ParetoDistribution[1, 2, 1, 4], x]",
+        "Piecewise[{{2/(-3 + x), x >= 4}}, 0]",
+      ),
+      (
+        "Zeta[10000]",
+        "(6656573748998535296006063328068866241932500447931053678097681716868705543416363658861533257181755387440446905564105755564955677336226385140428971362505955747666961636611234412333535414146637230959740331896858315520152323581730019509016864884018783039080739760039022509233368072773391353558970499631865704445450001649800887168637901959230078844977247003130514916627136933970291842288788739852432121365013965312829016615723024362938187421778745956382563843067232511199548891041545441418653237755082051694827481710647246308983660861733043073682181129182164514445750534867815862410580431095517303589777734569374030899665393934312573133639120589149446302061692926784128860073928863333202070782647263243285614645409676023740897264865833459408356446185885774348732246962798677386305131038961431080059013931745824070229518815040558292742849960539785982871297798094783914483729081079936835354029316922143353169526258172147132244237875814079259989503346682981492453154335582429745550639786868801247209483121763087828988427546467401221155533671825593771210932373682041182831431545064878882390597231192226640625592057021337623024712819042228640317504966835804691529262149119558065192541744297551405905733299060695065404169797679981689405206701417318156466799461305033721350179403652845552463547158199141290416876447945704131033167653937098490704692567885477974591840382751361477082108668046980780607471540594003096068822691310253755558024343604200832426604450591372210677262005132081095368100202010009713128982603875885978363308550700351069221183037251645869230747350055871150275070654543796307839014412525099155567121634576604275778172937709938538558109891751281474707402788080098594433691226736579431324473552415188406453708907398616278521356407437482807105296710263524302295100848442795713656034966149960882107138592510074175544040384115785420707898179208890466310963559639991152690736895977060094613100000899084498474997885073781642473397283928826522325527826524606105695332577894479976588643515687549301950801068852200721982240420613561974789383803757520780281451524314055187587658787723926369189704309479041108906717247019188366236327049172941186084423826558707164537600925599451603509894156015735550131865249827899714976647997874814207781742548659653555357615324627908336481766746456266349199332931302231390460433030872617742313924064645942132231424653611796821671893058397541889376162774074531664238214091557735439698433629426570923414253901584948940419470512010453753832897486618735285236545158012926182409754962267209998838646886976202785739012606433151553279252923088886824645995101054527588358200848294776063014691971180099968730387255443380884514630965287684258654497145095262972825599863236022408898167543186849831437983792219094066351854067315583093001154388593496987663651362968618316662379545696471235354461388687909683906066340598846878438593532310526858092729568269005322866414622101545511066339465751274358310083114045858208681263985509825592932686407613378192051028445641134380109963996310786284722059948213697521207504392014003857344159912674007374249576763610238284904133218407475485088236111741684040426454646242829619132928529568100154952275902250207692772672310273887290426393957715714490691174254283002390053260837220308195968652405711196203964816509301242465733686479390764012863593078618973068160266693409245344338244808836535078061820224401836748018992678315925845578378265338830638652233065867984867407527808655437500478144702046490075135482150099128590202041408421075206220620358082614400474641459729107413663390982048719025899750697204901858594841247416468639704207498301361417223121897078578970553062639106084277768786769566659730402871241558717387075395795391795194343774219263484056636476270347442151989437590371518697637979544974521025008437802462213423936505873139425945541981256464404271333556957040062363192071360447997724517286987234910347763786497543195310801523940878098317837331329640757878714950227941845212183102442644200767519486905688663188902144030110384865071305316971183267444974950958294818583361100149501330622023939429294874554324319838210668125952678594934521854374081414762618243808189956627439853541678407051912074518189898993999648790261155993722796815726234338424540581755676898879489810757353422837847745402415570248389942545387245567904960492060365248515768495314783836081219554494621126038738496795670227320231520934831320112178352038088735675846168016237838977181652312936758066107602440308692625076607500755133487673634367864463398174679924209819144539916078216389697973817950401029704238701684920441129079582347867490702513630740521784138589468835084796957356971467159721986750615544247684010595143163190378703631421378081130904085527944445111867654491474360286374112865664457958233538393551097455553135526782817143117002785279696630885679417796557914249287385324151856507557671576081236495285981137797564012172520684659623024197942215551785188397745743192108496350761335975117967978892801488891547654742936713768005712853956555201823754180605517085987625618363946922867138621069889152750328986775256120881830534387858842174489484931658959494354816891250199832056526378159488930657204186138712332547357169638324211487553328641722776947417565438207029853395063479363379381744821388085524708171774286333800579113167380382377127057644078637018673504629927514094774557784376974754260251862717642038704324124320728679334855065741252664325761764446305895308498908272408117776521550321065206029998605546537548744314546173853309714221590641369604757100434971884683532991424949100123222665011095260978038007684211806680409217402300292395064822827055251533727436806416689293030348818275705507370398699833121795496591482425978082637032819809310381210769158031778972818773901716513712092882941142933279578685550966471865112433176500124428338445230928318148869854498903778503485944086995579669048565143427178042617631558132405090711571874525201753298481278771735290588110877376934225591428430528735217161696966301884350032737022259724490464386739293659144240003440907040246485372775353703896796349890714105375016076006957235470979666105607444886211026158124330869501929427309330084177046555329119891168537276888875842139005236750089513593954706073607572984708228438519096556655999223449277532254340912442138642412852416309433800691902970596774886282706463845934256076967796939140342893911198089504578035447972817831234963569388935329168537272961924554912739293603589202193193412738539378893926705044422442014935131853469910661586917501817133356060130100643448085693658248139327000736491711941463360486112981599171122215656109927089225094305339637037480537236287769736553143191575715531282055661446456266413929078863222705927773271133852655622333919940002941053855829057497660591215642236657741531001025941818239597562668643231173594678139338763601151956779734217904450767753083875370138837427305385646247749133882558888363181825964140291909362611079580557253484178161412491384085486766935128163432194850000224471779187773478182692295915511880443032155939432025159805510315897699198385806548815379789434028057417539160174045202106858868934126956759559953561371424087551569703168515706237639601052016968054338402996223833345034131754806990916280995606039072011837871915578129461605876270388158568379067397079768309397572891488995629514688212753020570777515834919470984790438958279283699472067334358294614802182272250184754231621864350873071426413034253247002576008643974222073168552751877555592626616646257011108997382370577996165847720099613036403860376328952756857299479144328551713459885271390485871519998595129479317359246843640999558986560369951058573646769526612376297720145623654319174200314643824812856379887813895041795210910427485900891863209852268767363871723052198799572648783697708843875795199284436610847990041531177400189388075315290261749696741652488759342564273287192888266222629625364993938115156581499658356437968026415249726260555332162845839752750285645428728268863374222980297346586783140892302965053727832532044233497878375868683942008800710083467616215269526516978113055145472985911286603456527318219042467104229948548310734354155537539403163156183680792858615961678006313125062191203533777786245390908716215286283245323054555788619233565394752356161120072678441076179526267736078558722643261471328015262237868809885659857824328782334874794301316292273558770997469985025461009674665704985603526348735341351335862983485723545138470197293032831731384820049780389154857591984662207818778088993022701237386351159009271981175517823756893419089017761871115257523194609246331565505039421053850128711606962894389302044568791803948210170610196008042647148362253582546366338561729513772472094508734632609479586445231791478375660438162699211812225423374464535731630973549811148306940092287612364541902591305048180534797574903978044918541752151340320525224221168910242892991894941436741783900062177321933257014932132207265385010237295087013303939850367340961279670332379052655284559931928418533786739085932367626020878152555198562394512485442649087367453530243243794689102351548156369672948706047806347327171452926723525353874306187330314475828967374131626936695998031915941123886259620060529291494436456009755242636084082778074971781516073022395167255707657405314607927636568232700361937918996807136222738957197835512772592973787882551350891716637347094555999347282758064629252497241986202784568351216070102924271354142448842360061058869102186762370850559257332540740000618985433041520033313878265178955121877764403738557314618735403535150771484475657071015156643449684624951816466615138124608974752244137274412810125378119963785016811063765957156130143610173284883073169024052157850303221036679915070918451391112460938120380490012001351162647180690534185437944522783458049075748922937344049356777017280437769992995399815018067587395101589436787726215229788869347495975597815910334012611122228513765419497584526041979459229983990071652942331506223711613570731129480147011870666471602794247182553459068991663357480921107046302929942809140476638679028082233943844045029503226055289763298126382359110622806600149915290313632776410608059098679627254649972657367414010613019515707605927222414428972113755172041518563811751561441141636593425262990113972581901889497516048959781498378153475626465786832483206994107839470919336273879872855286550590981944378478417826433375591204612050078900793665737462903020367856335715126185686460625682585444587162601055658473474171369877394000818320156464661096509781070765965080622234845976774232221161357419093601291283896845022715779323373118701309195590704501514084415796330829084734158391558164700640602410219849976989071951199054554278506470972600996225647402600803506258957450396942367937000377821466380549679551204176646965226198834266539680394669197113873845319598069302333610210892548701580671304775099620527868938142121628251139505094765076400188792821388489812222107190226112037631803674795059148694577825429959750589132318869137005467660958743999916372419016520540460183200042667961106347847948083253441607044587161008743600755848826921332082525067625019629070192787790281041125420459508362272371505707268924758710118218287407515655627210618586961379139832379888537211959576459290145232752577098665013858575562569626404009589506966611717419848398386968064655312810124996132634956293712900039310243959252101935030789416941124122798506023176063759752684740944858192834030822943112891769519080118937387253794277782906336019163902980005459350559329957744730500903232514648138048706071376078793248432632074799756840305621139446057220542859529974813803489030596642950384005387100885935203734960700708131092157561432868766260679475930152574727012746001617304908328041752176022364292867210450140280673385869979824604382083466853871918783257597697892887380936655422803655161801737797387051927518897173280570354628268846074610605748498803615938861891783116297434627141810529548518845374951821310735174462401213803901194727131553836579099393301406655191484193856919861711693859444465709601810038057163716043321239402531172911751711085240675035961308449358931783679098647397784770385490407660389591850084847796922416132821965727297058174411349603019973117729441120778551409871897239185761982507225035498065608969878149192343180605358590515691339010281008571368337340298946488797412029329965442121954812821301112385459466312252924964245753541888843994917092636962047001830726995710541971028746883605456298048496147712172521543649174656395680332134308261410820400614091327679685721389403361191899325655391480481403903243355609346439495518710055643376257938367622446996891523975643172154328115506526002035570111665920679847697834964054003054019906548519367530801443091829801585024456249111422179190153980844290878858619196841850525642755234000825700721271900258830077651065093870089216258915054344978978905980584979741778885519868088577916794542545056502772542692999108526419306363810128292487709253669547619909949749782825674016335043833164232669681041587683739754674249928926646276883265435252650545837619475535288954341744948134789077702249206595916845417601212424213960464519266704218680657392451814750149418831203865199935508317413267447484284802840434901893269674444097544326176267753016605855675202359093981478686907441213851928415922531962294322870254258626688626298349157425101551832071599413936760167753806481510456298303455369245341657020162407109683274778288331277093239518235527074653190885553228538687191464871475689307474518241362100672852209448207051198378747956061803499463332524439391319125339787487598275349176222083424223903522955052648169660303963974451923160526925785682691548111400930580084284820510303173344391448842739214882170597946652776408339215394413701407184179742531255808741106746290968079164564515487546838561696591474200064262617744622142858218342133095112528327393245401781145091407104147235482374221934031732886145622050101929592492514561105168088796731203396512143158925007875640479600501338182987417494132864064925183804798934494184844746933120977729123874798018206596221926194641444179557214488441155572857636814744548391361556041304036122517974789391178065723472912130483677763008692498254508660315797213637108623886317162403544445219090375823672502372343350808186126110239374353058689361946460160412475417355258322939373945278050875867195794644237656899945628401879668566719174683425891964170594234406827979898821664114472885937897410848569973854537404576730391938289342069063149106443680893480067455478427548066520806782270722160617054009762038318020658186303487834570745639495525946249780586955086278264995184284736489890439574829487652387967898574324221070004076743104487568263527953540710401920169767936555150718707432629190808798466700016443350610607117913192874770819092637040221129080193750141108782755266827000790625788780707219920791037551089689455325533525561027435954001892415427227714704919818440945728005650136566078002037597832857339313197648185772366464166289594518883613708275381936743454602009425407919965852415244059842576909933109629099742524477555361327775284796760665670843679234156888760518313799736610693655388754709640448063105607525610929284801597797175047288234803454689035922348680463772943685414627256259600353520002257515073589649945366255049625680969900099951733873007452258117245261555814295011629287750423315537980753333818802111814936393192190229280665446390084550711750375051218436332005776697226325349086838615523733868552898488444502362912035085058673695660556490887629171165543692205572743510715672274984475197827151464445464470211038512480282050590328095569088451876078618798110682956811034443128112291932965414011485599215563987246778469911183668791631749147929118847697720953239380634195657709814969337576391660949388771123710221415204342597542095913421908063395092727582937690881973212942700175297397039315607253018993301700276131809321592441674389448159157863672107828411935659208793415240695418786430922116928872132805086958769434959045981158986240060000943497903576545795158116403083974418154695112492506902759571237728579885395298409016641727782455858693209222466373543487577100873737488661279244254888219018823209795217042339647956853539048169004822474555539462541748320431794121269056109808714677511390841932980535513467827370223819751307876308732482821731538533872290075947145488801942286604781273219442923719488242374758529337677670884819850879009896318236202914643068517228498702473754132537435648712217033687607082655258271163357626428265304355365696157587468629167819369601013388141375368692597892435724318359808278217822899372714245166251879740891924353009053441352039476088688709258365053121908213724617689396926632536340845075543573924104795123113782057297754217477564721149391888752282012917574668591587697958896292753272338665497101268014388215254543876522125581635581260708302474683552033261037079635456687098708771405878370530579829349880002904914392993134449165360603301233704523723185413241024164300889838975995132409554518440402417116294224826989733303443848151003937102194933919266053344214795489040737134543710511941393630833032287429857545671246971009648326933088389071470292923857674536434630710801436311165194207706813661855100151587204461641824068810909047016681246895066964154809231412453733417927619319982742099331614220988108816759894655384017347970455758259815459008732652340805684294225516198795231408166351574544064958700128980659462608816682841242247908868808963482959937920816223372123728075247534162867307217011568916565483828629293831032669778047071264870271068958121108746224328963410001021714341211423037925160154046097903751529623899035304896936869377759138586228541632415266524192417577964103364226961482324971515285007720894029564065471578533564435731159509074375521994107168513857843000552766546501620561108661055547091936043674731835059208106270656247098342014675495704658220796613633536426120864125203739891122680984033405658620824108047039958663985729405971023116018259709201235599724733221397479312141245925639322399047216168301598888379346627316736157813402483177924011537029498381710250667220179217760168532898322415815866055506568538835619956046564875911295830862722494420654437934339424091691133716364059738918915081382013130218251009443235758766558468100264461472700485368344568517334786005190870659135706450141584729083153029850824733062416918103999189413941839268941325570319326700205319698908522158497477092901124052371517212391409617986535261444099341241752009434050586060845457275443311074937402364863427181721281682783546134153073720950961873993687933189234888748934162481275543128307474540105770266527692027158911666109481790981541661417241105030929910146080607561330958633189624995105628913703792616127487878672163437729635215756815388138946760480813976994751521267370813892533444269300565200999071383810211960181671061482333319273572800651581845206411688942076163059143783462323096218151138263160059874579776628432748373131643767417090968122780068032473058008470316275261443300574245997842618759485524246765037210948174073880769272192704453378312627622669475662520082815103772025790610115915428840306695786285906342298333442209769337496256801986739916685163945418430132850567100117841950002878700270512667510747138960668912292210294299773633524410886035595665672353083325654003155923084745597679827199227465905616999756322007836936017049655862525568493428225278913450344882315123408936489040058458878724681933478000507118413236179962378585931245084440689227371896873823934693316888967648927408411691530272573206387376237129634858363981607208888544801734871663258853317501905145350090340813865537856317701286721308390670866251125627142689293161555025728429686869576625240414024030451906936301285770383735878234226256374205389119727826388354958825572941347509604693700494382988904408668712039700311900478681281690655776350812475167225591632448300512059920463866891981011984266423472925400734876058132211302102293258132722511135671196137798046911150239853337709755578145876290477343627819751868046777084336915607820670899770019870880244761559054695449592640673888185013648340000635147711202631222667723040269477368121620079329120245016421731667922158744051758135149836843619722680273550275839583765630420391825584310515836462863208956540742584657796545315977219352558865690205883153349982312280411291088471753329649725765724948039801341088236112674975065601676922099741986707837604872001321023494762083025970684116298698700379045097928610000710677898092697451636705858446967862700720524343192042209421614729535509630988107206272240161476097178105679949924576713170481500826871353384797076220103198207329527396523137455929234048117395128386257950266227132535719053712289037853776197543620133769437089438797059408134094869024286624459176483033124888646993739698790589641656308014979785246191159451331255362517166322370645195649200097559999035435265273812570561803588320180748598700390341205818150195190653227942467618533873848260477100945430878493685143306303151248512561396948136726460725342252847869323963449712678306780819879254539402920832090443864993059504712804565314448699220897658331061750976316350975758358971005584610743154647137302095612878061377062848723272577044828103201503127410153384099024889717431382979295285037785680659255569755872008553291440348884633257857575262536647022303019411162479728976674891409122920083053035953168454054609624766921561140233360702967697347061540781749410132031950723320250402819305148445831455365240520290094908771995511154322449647070633856636010423440485277089250214308744340711815780770269484328594976895899912993813004821548739660523504952639638891698612204008682596614162060138360622318959272853365984054141734158924146267655615592558186155033000176569822578749214833315652412539139950124197305276412718424830552435738650451273038580974331244966662991766081051088376240792226001156399963601369379922565236977841520938847518290423042801556611724670514267169571403961040515631289982918811667093977180306734682120902637713740104121821862282282926918661559454444835436434460568949096948771370934735164953761660338260151821031664590791243839180880722185454227129375514474076978408763451134759812752738659773019458437844513849265718976095696346578772397881865109668470757177208871087315453019159532587631504416408988582834205945286354514318008938042479735113587917745608400978643220418004470901442940681843048020448138032404935256283897328315759344439135785438009767761304326374811239679901569254994571650312659340331526500573848347575346923234685615006697861091293947753223447127883151684817047031218288432185952638113702564241405109247187189141933053918381942533791000867823224092087507889267549797847531374373406917830961247667704755912648187290204783947009530722675650489219761060938580525916475474237735614485212757214274946796061360535441629367726105256164868331338600669212604673471299416692313699022687748974325034333509984312390482096890034599119063514505502613460515604930305927416408540161168317792980274266685967062249721990527541993212385789389366399340509516775038119825553419738921453446889033531621590660096992370768630840592824022702427384525754761666636499772338234517749468770127030567710905594115351198769106452281883644063913048079386429006601205409292030787416260632766307785071451125579546177834744779640910718918394883136393282625516421003654015200748004811226114443127447984917442608639247366225586336709639218437327252583221703433836842986185863324586965681496454561170465838416647730284108254357724947492263812116322419590897361666998577356732674916158347431294592941502900966726918200240977916842526633105916984507719527353333615772558019824488984264057921402682098080294682622361243534113558258947835144624990401439226211688867692625375718530093268934109598183692413879073492281797643305959152151277713884329121545625778333579590953949174900096015094397662517325558241380229018243322544291241122177086910077986684563953646665975103370746454667650980513828820259240311481706549145257073082725419537709667891202627528609877744340446692381101327230172858204303090014063219878100292529912632366870286549851452272387019148020622014448257379821957394263351494564431958919196098674548048641090844384347812455376838103900582811165338383612487250899990621124949294240614605814857195643701836563449143594460892139501734673585201294246084396046422035646530880269777069018963237833444000462701079667045816315540245072589915233071067646512108446598260915747996205318868324249201096212185052597532410160807346029102847280060281952557682614734789117557261409395412081527766133445045123769873510651564487487051931066065986128621159898243210843161975308674065502843072399583989804050060600495094563398759161200245225092448025652829963786071219193741164801103731232287245536402336142693707366920225812896285018868523192157015393720788030982876846462762097575312957073665819064653242175297662401252943399447799056799548960295768843247324348640540862281606972173621563568527918417241513737455732909164939637456050727073772216267690944846533273212771876028675942949482818103971367580167333496184644690626310461955785462936218191008156991043217601149970624696154824805025549100064164088187961575180797599651517852409176944785091642460122490793304882131269378116791905419407319427439558864469827850521465693920244900378747179955402519934855804521915138638095200969354242117816560596872045546345251059960225703476306657829251342330326747746414337483016452889699766308142292965405045333921084027981412925758462283287484808057784853720719482276270760743521983903657429298464748471627839356262652387470678172019074419906580043561175603819986395892946398780679872265965880443390953671241344757801355315605357680709501512729895585680653913146791834108553662867570282749374810966206099706795822066025291506567726607501858501229861855165158621103723495201097164926880297223866617610316949198646167354001589532436855141210769947469512870562560686305106391661489482679637199457351122813346652523545428184911383329986172607248403249508059197015851151419081285870949918938002740253390189303293244408610488929845962083970785172850926664588541909947898307736089759416209686784514264397088697621453303665646284319267601880426219482127124212742036542218141224553564098586837255389656257939685228583747617577420039566185018047151633343836786633680747761541646350604975068371191633844984819609342194278316854378045712813194561869886282882597884909511644712191257430408176609582775009849580077196065861156607760772830434086807892669791518294670148384943927499862434382430534308084381781916714135156036868616967273942022935555720249372825185966508399430959553176121988155855749908837491524979984301459333581004116433401849806049823036318507033946783344165922797890915857555165246425469114369301651283255456325190472293238030193871872617063447408065543454011073073492136534891078942067903656404843062517508788230950951524344304616629568672359901028255867324445204479142915100543918019697120784116615684953792052458189914152503270927254198365339968271799084077547893463937169707221448964601546168509591569445388432498987732474501244459564798946921325462808680642393183106874611397298632298459057362486660514222090625866343389816945116933279092918833998042666852174602084149044784280227991221928191418455916314784540627976910703430152425420333788468769774111623512079050059080325506461066567105481943649012623449510239489057610336259620906229868661622721258488867820559963277587087822287089673118391658720377416431671953724642180729448960137116286074280995314443362239403799981006497280615310679399825104984525622328878851365067978368513965324614796665045893424685657025265164254296285079016325048094963812442840857363281115277859883426520465362649748641809131494511617172853253501226676572857613890253767485288328644560825056756813612962468952*Pi^10000)/20988320591005974545240808036446842437048212613136720424912866515824947477650296954114460955347677332410439119128878865558549292876243079758287154888105626554363483093058703894390622001254422463362128638036218401235000256529702329965385192199022896682280025702199293069547186158192731091499795493694011475199966267950075356850550863404464592513649196392745512102390333293972132718319570964526271161287884170189758524859617368420714181787932560137928033959441479149731267039406412169844455942989924742002287414079372318200469646944097828745790225416024763378489783344186672221588465630953295165647503897187791458722771859499301457868543302858064202321017547569559680637049734392584952520856003895245810722787647854407113350721006726794930961528781323422395453476401270892108405257118233896506948845504239250137549103904412163303464847083031338088424817236706247628421210539453699653427078610734475589161161013326557060806699046916853897288563998317589428058251049875374719464734909664548728689443725078609601343360966262552865793225134088161339981745329993149386502060014961549326416958591792039354628116192895031443813891697902700425577783439799379921832568244820880991438416086370160963098821984822909631158119200768876582527049577132505902437832869671371160853656610734431568605577509349054150681923047877351196235309764261954706509041204942112125646516561893669209925916066440752106900690928275976759938055134997972687028995617138387777664961962086169523467859391638294375794946123624156827553296645547764712485268760065824652689304927107897433798221067611830739837910846209455998782641706858692043290901720187080758459598025919294811799807501454179923200179054624810308222611501763261450278321223693519890283476054227579448998025762904515137616297533464544384189828017267279736320035266712749315404009567988747829456190847684722936216863553602007228584171892926866089457975512985900813058302513569298144918434517567632171917444574439327967091150183244153365550571109272622465731117695888784227438049395698657720702688211659111229998710973597104257007672947227527185746522706964558109284670239042724060943138562643757426656382699424034190625398057593373032637527199899450520817948189216202743784110256743699962279873253835494301334839065197211890959633819641138508147495357301717882995340943684380972111683816121554131463130896098087414143063491527928241872231257384880756290220025370345644730514275929387997570816438013306643157966147004552085310903158289032178511091403890089395511984448333697364732120698501624361114771685364139143227017709706899328627664732708561213709067646061771855703517426818390754674521136773523754005019815535208009278511420688027319161472018724678541324035515836564821858523107618315829315954576721226198027314902425227451665919236897346806989213285382248652860390137922735970471356150281580576566399505543114111490853775142318535241904659553963454669219248866413589019632405360559802559379770259075898317787052697816760590046573956891283160784950899692508383795863092696210572185356223398415275337796146488089979058933085616340578781389163887017735063706735962905461906362017972786803422175929979672491546694956404646226987288830195868991547611447142487644115812352625105941805091396042615817413004299912654383852950288842350364879960666761502959506544266192514560425390906632027432738607913635979998152580373083437251135774225230925201485597279722071774469723536310979102370858716866433838249479405788293323282699734682491878773394310864614373332428044282929445616018667750690456723790583750908783627914440454591254414712468723155466725909366139193784203774698532425296943193946940710240083356447468453653331902163165195556618311584689072304615201291129455873491202046680532290281163839938036687570022555119052906864088507573319165961184094895438827668506595323033401064894868611409630830006437533356249138307969297216434690488051859436829434270411810279361823131118303168347208413023489054034896530221609546316679790739478339885556124762200040772778036593707367770687363172995008048082489733906285825321615151785940150549202587885829158710198471551285681050253192177842092086151699624104978676704561779596875741433478829421637439144956195088614068891618731555523421123049389513335555402272870761711013029929677420891514623645457220603543720084802011076596634793401299250438177130995964243293416535419289661768194738237308398053333633965414907994455470466437083298576431749474842137476838971513908484250090862046442151563829140636803142862709448593612573240260433846454428390084125753062181335788074388775515479788997853685948787958316230400382413270732031908016941529861555197963372320123613483325231009030335255991966951299807406659077502266706533796354465610539963071172609188602009177104130169150347181266477724404849449932784973207168314748616077845992003372546499876695670397527163109157534180918931259673634022435786368174369275379264985435469368981726676802553748914832793490397804927374231508145154826059705688614381082218028000646998731661163984206526395867164672471342866958407855808262872999299389009393508280701624541453094099868684663243338297693164287596343508626736768900654894511583281086849686907754018846326734615792655048933138621807970439329546069661991805546220970549807936769704696865102181857449116129134205399318049503732960957706217569454671631191759760820251608043118934167390482592339290634685054746890510636216521923663624099371151319569339729388692566630438471593185735879508912194150117931153921487050107231553849351546286586719779220969695345462077558519126990180865873104657139862843704332137596313762131517857784047851584511841908666322987857696987721345974999570579484536823900852898611777390073123463931471945768276724784915841589293274156993643961993277750090729153313891769555672425565720429805197660589948450088592703578015449954761333317012769754447416328753050087114486946930076686103171363617840633728536161488958608394318762861680436729023976502705211234400880029059319856711426966516558793454549569503369064867130744649702310117808466169765729198308712207962049110138767849300554599865332474041884253457300222137831628305108982636044852165424681543839287982946908860933377023361798494305974225402183373776437009882840904354728218732601203317986006706877763822467832468178899554137730920096748963511763502542532038969689328473027536710227813686427482998567644407377825518017908327749591678771384820539830960955776615052897477287278057444509987772204681939800701057479749708492819412551581452345616247524807955971500647845081799843508434694341385259733428104938086867023966342652879922408279517202816431006580025748791293041186253534099468248025480056375539439728322030893645376018989698533974326769583033911897550698981314519651865873899677471136398292973319285297802738875164673604932879841388960916582224128728037740921570678374592190126323391365711354878987753727747930553199441599921376878538015620646484047976254321983904868166393264841731462456352920716922554194299545985297142961834865070444084622507152534972740402596534608973141271617684457439896693607594249968317479601220819743093758511334426087513507897024933104204859559004231467071381731626040959996555932573620188923832666245339639113958452686029876903545486678156462459022242637394232385785268042566644458314797229945220608466483915216712867765357517931101942416615872308639389403646842902963174272739115271216770413186721821068471147960710574242482840262611779826123376527216644371430084898762929169263522121056788726924150786979973944897707200228410077886186034576860092690130120063011919873202142654281738329064047385390586136683496713799627234682044503628338628714714421369890484195184372339043310212296773585413852408082637812647869416558047070023829677882506483164342743302915415980933728294509667436463611858366485968773454081968399463250244941236927078206648246645892791437787031583746413520465858025614871185372263748788385674477485903379714871429437633189181384441832472342031508253469361708310084126688018071033391428434556538511870571519590430956570769338159260315791339638050874905070959397053534415258066154028115586988565575462151745876866277747756460112602438981595278468899308770554889458832797598788982348578881749201239508870122852027397206751685825730760889860101912620793837102895143883103291672402847456577286514697348494819261455585276693764666146121192213433375807988316968067294619237635235923064750434632604600737153469667196826963597066487048526008940922043916388077514991092423201332260801035994039302096389999996292188710444128775219249674630113875695939945520603869217320149483277213310500530851223432021619230740902671987683830126081463649239478796931894978183960656390924236310417321543095932414282731038436952086454510486085744250539925743853724061513175731955585144377898179598624463171599897831821025615943358366571646793263057666426163024320456538693907368325231821680310511930593587601166970614534499369299495667604874663173664557863993750749867218845629506103520027512700052604834463290440056679098572090830446897331569241705065474649153790550974665629068509475875331856710778574375228626521014798264025679201942576225328387620532444169862201344488837461229693395793476374900459338530174545118023120558754356787206571302146851153426245756155292314615844985977538085989296772839910426842051034605099335115236130740207858949398646761261843290799458878612642042258447394908388633302156414632198831868765416081978071456075947830654271710329620853293033345170064640884329831829437590989526646180714349359700260737166243679036807429617566807357048628803387447657633066230458206314982580898910924793526846816478761144057152340923660073295760213726536183004318721810392216203259121700846523833276899790921155351486667267264710420330571189204534170524938322547821945163067230350720649256450283512925413935095144701638138932770410414630773209631440770174284872478479440392312816244907998691508832423923144963407458701527560932325579579212058302211286240178254261016826985031282619332789164930898518886740698609821275589533313640744677313866245546221140730011475151058672293771789263703066755450822303867424530646275164018538251520048200567111968473047038186046019530382426908731432274853759320772293754859025876862100029900762207551559759294098420856919984472075042732328665728763202376581166799766863867538876807075465885544188829411127988391052171094929829224395931734005347927712516766828736547273789961650472209549869099076684888654831065891188818667829703580816309618961982145698930861424077336967877393013011408388236504406311993711096098701183074441300671614331376665994764735694618348626982938811486275760073592946480868690649611888450843593917277802117876879683574902961750461055483941962869808239787326944734583766405352794575698233417051709990502946815395801855968871104280850949666929705784578027315264761708472101661870852717173239843545548463448942326803908779784420957599306582994115404438015550825441297232674993218607763862029865794846509956363212566014999190242575754426036629542660638829044466190619917214336255376339608648689112408424705874679081971470012295367241095006005638334915934761053742175370495806877035096101470810507571779011162482183626852063831518257524807617273408157457272658138334627579098008891189570300254239285935712317360976055273874015809233693260783862733903964819632646262870223632608103411998359839043791543424063576986484377656642493469555178654710282771023147136024418405294605256531156209554689036442651333588369767512298974068730196791675061428243693648476867367982114654275225998555555120407202225480222575462630197102925111171219296744290164849807885129203538246085634406410460983496685243754383859028619599884109129429912902147354569093262132015647097035841740795721637940679584459628190086727055774576283494489879584710515412005283050286244305298737372897799772891155628086710038797856462641814734202553490032316418821549152992113159777206506731214700363203302542834343977298171625916804179575252980731234562156853043576161700337284139524932647390404937389906544016443214272857733432584183634546358727539853843047543631573226728677364398762484914907575485379804694471567398406738553034920195388332515008568584321353304935170563966497065563315109356721107738288068801403619978561284479254500510064347824344367408147956917549827379284549995149333992182318173061239339331397759403252937142554319435181224708058838716051049682249757223816895007098959311047147059870287455944932287381704802145309418267874637881351930347754195277194062647357084208467806017969457921318655058515964071504941370194060283086467486960510347678781121737015635524570382652357124296816336122836854793555711618124146642364622295282662751262693185136364440053824485487495693020966163901719813235086598055763469150987995199691457982593911506122819212813111254395311396118300589000503528750198787623439473900387942118458697126758332835864947409715404805293049380708281699100455954705729444484266372898267716868695597684274683034045042430399593570765420667261940458185509269311425892852373094342809630642237506710563761471186296317477241739775225613815870064728114995186751659352155911482654043769991278250450318549231506360562006336160989951367867778562347028033275299000468377480928811801394056526840156536906165991509391012082698280677777756493406837869958358265290724479199015879282036532829200633582285355021592791839075391409475706940789512556006175463423483133186337850837093911124612801341314514850148728123784627938747301436859235474317431680057753656185408950206921487202380692584431792085584310392100115659502962822158907285067249404296412129941050071844462414738503388336030037591363682784306817380474815778341868603899051019617584903286467282147101163423756075421194520912602825373471375791369090372549310051145169953146553894356009215935758454390658759953284062838167749701293642908104296431713578599268826203399290114109474863043480231840146389524277878428003520738478566188193360110080188765974243381224966479060904576430656799725531582348337275484514498412894122618245363455054218279904323061037708253190449729959137433211950029081111525924048325883867127900953779346842223355152464041071577885648535477500896092204614286565608430139694234477172284443866751089698765484244683530909581551572250657113351422610148504307410115433309638945927963931192808974505851337696458493468266335662559090511803526066273089246083116463900296686867092172046848316637364230532873905206654856127993929588302016502342120036166719968531325345461452825505637989652810943179160911446948121304818109142580569998210108536205159016554776372084891722949997427050906626595430546999605172003281887231266482810784610439622296925398144541690414186449462226932137958739458286156298630833315445070296714541909570081484596448204712058928765374442879597103904816762165773406484005639714474524181082983159045961265897146337414266649332380917244183094287102499850852762837330058126567749340499506133121017854071257835911195967006203906197449712380644272819552653431557512060626470778521028203082923895123339737552454963068232866819340070019809897319176767909167622653831402410141608253459175497948791821979135864278747239510166148329977521076197219371379902939180447430256596207395730495169216281954607159385441938336094269655198205576422864159256958585924662820007104086449005615398523171673197427686210830636241136655118349046185313973065193699837023784815323982722310467735593899803591742946223602357760268819053966870915135348705200177836649834361106462109691881479857654012814069312772707719261765210717848953550893168735326026641357145666534970103652433310714571022844371346630289465605004865550061895073063561259199781670191132280455826887301443667141990939972219868408855124625893481221878357712937766447189299959860638392572894539796841838803002426383579173193034510393684316630971699584277284116589596929951604053232665976221967033171217895391674484437421007566917769448093206412215418769771389527651742361591752407423543261140452512363299248935810782595120394297712531985574104101304100361324388284752671497544725756890818384483120362933750574570291190914673084775394359246391316044982984903611834206066830266605970404879928306958697861858025075606157235421247976714041478235652188342502974235622366392556004602790889702705083215927639573865107403919428111719001994713809559093819261693270148692881296387756866019002625718512764930356362347531955764899991486073867639530129778289376375876480351535627672046381240966193616989621765800373865810185929471348816261992483459804304245946467361051379696584741562448498671505471967928826500159507418593241961573409119021429624881030668420610261244357178018857250613709229257251817305579121968448648968311320300695291625213828856243349023669245496052394198273869041782730345065725508815710053593724264298445213450278470353869541813883948079375542267784637551269864417560132899824483255935115159955225981036974075668554923469093459379559812954229798421727731506691267784080210036083498215024156884895949196061875643226085787742744193752967231570094682203073309810963242488170258463752732947656524174916726166146206915782986097347555848959688342734860031505433588469806151223485137957726813406114220910603907670677682918525881332164690561817531691376653929831132926291958847624839852060224390556129920546558921020485389967556526281196006941758918111451571879799272756939061325766529218021752599030891256960120456671161931507811653393616329689737600753323294828788677009613956381846584865261870137719954120276520910481166426599108894722238646798741755097690287277013420567037653612738617458766022695030874382991303076918357783976876092835479548927136407779732457969448732117838276394313120264915407886811626165904573211967652848667180746379465258760535391720129195679987957352478554051874225258305893138744768908530370917138393541225593765694536723686531350651274735397576739358335435158650160649868228480657807780517363813869401184971337767529550325292086234881325466857614098377867183608025840855860634585056909828577924105852816465734631296321471941925875678059936531306368716810076074232449438786283609543535503077508319268334112001395672803181012501899209783051818865980864566546901591537357035882554118595171492059057736116225567691954411103821582707704511420054899204560738977297235598705759098673156991385490910121762930453209103403944901847142423744999514624424327146362688864184004966220874654217175973411645821331835408774936509535611794640799492072411550823135926203535558293726897350371106020417907774240402480770273316808292438980650702248538346478033084058049172052247067191405235158266366214801288301910875112032050843425267653675944246893554862616817625877442077146132492049098305952429396652028386900017288021815564175311607259588698526378859294802485739610461682582155709602930435411822553281137716126059970259999219968111151151984142577684320512871984449343711388207643761923098439091561866350870150007616232293175542720898608980713879886719649750084930477556198052968360340669344078683659147679522239100867809414100673008830934882716669765886275728017930093065476374173240816408804785414455398063311330759713165850038600868968505591774133071267230534485399708717718018851324775445654564210781029676414341300870887438417115526500642462761180203959278721823264658724933089512629139014484602328111416117909879138851545804977767305078782216170420605486433824257524250080919549101697127573570325467999220405961339883510982531833435235435240185877940397933728484637893466990227989669188945946275916950061326056480667181430823389061781927339297354709695455140493676446325754967011174020629584626816574789099467072229430577107837589999677661076403036534327769029378524294133264684613949744231406081341907091449720443679879724162020395967063626497712771201302846899016988251608010048407095153954684993667645385638430224866615632778390061260131940378170276516571786533814646003963954785947459871110822838079622735171572278856911844921908632073994784629655256031577421217016921951705196250499388020425515630045598008879636327768204108310319612264772503871548647069713735533237343738437998633626658529423824280024245133104037169409333029652123496053149967835521049570403884160890683309737186908465516782564734209159928985224503521167636759554405376261445538179685698792651537635136607232406036092743201617254514621390350717835956614495173696063774011751728116873563371012578475919938617321324700253035963567599711739348309510678535796216842892268589180545962273266321494554496867248659275695652317201124057717909459400022936350956712819352695321976787414012120088933101431609001850696098194446238306678857080582444341451369259100915252788198536928760715317101940874993867006222751709314779470174474673113657449087658153854391276937107998508895585370309735055647324989874937794492450799592126444961003628334556308135424830667750130429926344641785871111563981072643568214983359036646725726773287415066143612379242256011501009393540159318548932282441902009630043929884911332072906546376376246737657682820542338151001353096026794796387048870562982918138561436373506442836540034434715970310877818389756973887806688835609283905262624708159555763966363059629704650861592108686894070787083023922799331943830950294957727074511901256874763724812310956716492802013571368688852424810966116196793520418924630220695355273849678593038641936866973825499128660951143104677677749633464885054613776080964211387117570942050122486465134809963778488978557271594802376609857068673954681694086378029160712049561618571797143990877579750996148409361294694961898002651599983595656978889627423593878061538798540676572358774496010545993653088301591041350134346760267999740308398984959220095066692267805208196881294887585157631629421321635306709444466406238495952741547829010171746339137983395975791146935515162580772029206916500433408584628225038196905375637181395171161366038813191508696955163998004895149988475167275282133775935748354702801561568182750228162092883150126760315229916923808815193721967866067273377340456520338263727614102112392971833163713900965774512295654744117678960419218829000949766178101650633670880870889574305445629215399187049815699421118626076164665301161035179475901411314046461969153224717818760708759270826145394559282174871548039803496135789913005152146608976707745531456560479486774729280599168849280177215342618290080960897164638304106202099009573417820582659870317615588660941067052609884344316576141128284036742694401165029827635175993205926710249794219311094808553072340008481961288826031897546693906330133188482137954918874139342026993450029270034948009062327192713567186527331277518495223874700952342701843087033590370503370937544006397396221536212989880735708356610295672938925420260424408321770290313120561124763986605848321516636418265458143094709936385659565111666274538169133903389194354803202817583248009010501796853008820437078462000459656750782219005299309717901734051548957315933656656074268646929927342209167594523356516097003362100271098738444760473478849166913671287394291973991180144177301612085418400497077474024473167511007271826527047058101943149434436402944940165786078692629344931718102071074046949235682058881584983152320126833109335252364427040950952536094211704700697502517338074743822658234616816835404492166210050988707407561790230774137663942998418377941550397536334493087549365535095574390186024065499034046040592663863100315479360071285680622211251548164797696677824383980376897185453304682116558722075568173092036658624359728453176052754202352285711230105369876777806392336626525560691754287742326985364434440354814582978662695262332695422198781555036368643028422211157491118111811572695218482230707682418928460794555820096948499483183317361175534074229665680124809345961980567796700785326184010163509552324269259464320701528259413681087815634179912698958166531548585916386427798059506408446855788453083519992215323996058563635961011292406530057505781445112692926032157285759908643905746919824113673670815146017387630562082182134986370436440067724124321195732015123004661759484235213852517040596301866391007459822842876196396055931871169862513172043342409595952718473296890098363955679619441825526562132257076144390005417079667769365482673011599505812898085579342736154117399967214385401802743566467400242389387992586632456356136748691366146777389209151754389371241561412248782326123964261263334548766589832827310871522785758217555241899740960695166854274143627087858654243522055133107191249434997369169988085894101275296444214638892592388077622113840614395738277774957219248517410968201043025398599698798155220001855887257187142376398296455675612074241804832512743119835969333007624271866990496871963684556776643533072475000362886689475130365190875932788621997528153786700008450594684345295638894335005330205540042950965530162258483624248853708152658506991069421207045842994097823197140203189630615086694149067601733352965144503816533762664204912016188179027744554429886493533323571124083924172809867845952842502519416568396333735398487484786536348308684504249992261604617828564168259027727278652946761434464230561584647146275436358316706741933474467408916843198783662797422431141352408973610245190141963872713370903770779465726056032970906395717326369560308659707119944141579693091680629273963250516662737189182562374577301446690323475781427077912565449848905219449365707328022542493508754666284259076919734203781509875734103100376030688427274429694790055155110069409451238684899893407681931426868431800241719758925805497878109161829086100325447731133663747325639379077028409781605946553033387379932182365998950884329805165615783516655638368246258965343200932568022576427475594096741656933661330317518716793896125880958082912856694909375371070525877210974539287940211157853222072247067953558119538649703966088311647338859874680488858640039914582759562001409208838344577242278989301784126040775492188477234047159859174114892683901819555551057931884091430754263006895797532562917400724073320486510799371561737869123208020860734636395504474039475134026406160803290045244825989285646578260843014688640403767395679812202609580387155015626722723240939103031182941768078410708791258124128813271770183569860660064841664733822074874395375559609467651373254019442774140934742724496294171025508820761523393834850979187284339927399535956222052522944109658196250058774156328599392016258761902033778220501832001961024729568837003312618518061796677944368358174832928155495858080998450140545024441903529014632806572060185313295855478206024346566340578665100052453422015534929026281639750649811310777540602326857386666406211600421940166214733752881656531884428873155540913500445321839731212178934868360439031726669248893846659704369219124607576891637907603553865149511132463810345075520635031893656385630866612161350770944692713558485572963909383697702681669342068485807283087181303421915524159512257992659992174846931618200222967665175406774368193318260677000197470542773700601918320927771210615191807765175894559123700976556999186488985406443672305057636748046385992246654748441132531465198283249462994165498841439061947627498915327724060982662516713839050959028837752513026572859385936700532233256294628771299429431714623670213212452040784087467343880464863943814903099583350123294958388463499456519786030528167510175745973026881257942553732404631669185743173568454902657379397486154219491778199836772905101962907366230149424817302984224183706956314506725698692164206682030202270468345143621170604127586025361886524320630821853313052080505629184986496581934632043970996745800232991162356388953164492163253399440342008622458716045389043620262206796936438342678706142502794631975904193806643619660288545392406144566032282506642442882161282762856566582131606820179562969319628434993011384396234054694371650996260899944264704426681964137089265023259129346393576829545435383756439215899160984257990988663443828404795073662819673801598765954065130736029250826851968535647070845884432607335728794414054555500316911725349942953623998271353611538060103880387441512802836948125246179736560361110085699437827329883697600376915984379179367912210308251266452870259201008513335557577985108131172138070727152865854997781783514538512519480239235773333921509809527562984125033794851699015088704113941976568191431579691115647073995966776667664130312859142706762694308040944592654977807661421035707280635222483223392362235671757951849175691909691505907612294651948412755725451716745019396499744085236451527389102260389124970774542685144024303425042162386501695754975745988393389071402283506072878929644545325971540461814258678093868760640419698762384204685523686459176181672637197236224464014906624311842032056929934749144899840676638742899364969063403610510244430225554649669448535650022664729301719225332230871024765270988038363166062717202969950051762921955301316541785211555271172842415382904708349322349057014689335722856395417975327716783516287282979962079925177461534389119171609715619411177769843386627989606907837548995042298221742999806731800830757469732230980481298203921993663246047930362677435401082183176295214240102759324975597462593848139434431295289254003116133034496787703462558250578707340823877544553827878678672142144410501653453311258316128330729791511038299819277290147959688395973000684354784495718053063079071789253575928071372556859549490895472943251131349342966259576889725344045940778660815398338020716767045026323179994910877606948392618745358447336158140701251026072845449663828249897576293737046059232332880823457787860445683022752608273468750269733275526861674786432227690326258168092282409542130122088134647291059850337917262654891271386485155220354123562071070767400910422251379285333484274854098159344640264031769068278770443310687772736224546056748602462070365071215028217999155967925360564631042311343260434834686623458175256042167743823178959800991302436999722916852194923718386820881854353914705516260186454115650002423701214544104830667426028164748383244243441798375735657200214931005297940999249114603997045268784862922123464062762976840945653632062033350321208802833648069470535796786258079830808300845812426932496591233535889212677719702056217694289588337349799824159426358397917281762417048024318001744899689765678685707134347239434105958531727736197237252480365099261843982414607852352070950666229559593894834025312943240427719205330973692002196095001366968255587389564744231813009896186980394589479523705181917113706370804744804837893860032271690177825777923289118597222675028712291281369350871919492519634969962375365349701650054593430573335952625952488771798855999832188666434147178343684342629567804255175580104163616898451175569924381723304979646589695065805691491451719797471946310236363841170031653835608682770830283661836503419676419956819412332224442913810668972181713247488234389939025901646245655796761817182224822182743149394769047816794888713878815737195540627947334225224943211937444302612589239939150159708731904517286442410265147152327662225224711304442640540277374766539837317412592201991661513047499256479623545511836622139630981966610804600873156847504207782598459390809160495847801646196140752981047574252051122473965391298757971304652963107999380216478049264017015344888216381300748699119131747062809266131328366951189397993460016693839969049189516338523400491148898881686646824451402326768393248852150099304958612255013492936267566683536048114968487360579114594799739211856481131745619113212971121126035362496299172827806771588806705613781113414165169088015291537272581120435602315145930542736163081609338047193340887504993865784305592577726703149869315255915959341141958591402776282507510178685822618768922502209977627584686578601687287576817485429792504217996216872264024754177337276271433454160940628668187975415457369590182737782090614521476211764375721844548812768545614266454562640939112944136289566575429172648168078854345400609316479000996102715949471863030573585564542752725835859372942200304407290175632135803436316752647297269254974796910264904981465130312070668929176330006050866990327813542855549625768336406543284733363129791587467683975818670951332015837726419526516797001518597331818612474995962493520765016159815855383286595395063101002531654446068215805170657230752094702795565148357380214002680191894547024922351344290857411064362216665037744842463618576118929605517724714273319165980957397408932850039537891756323704706310013593078251046224101559128945126726881016331382064687740694261410209907089349538941727213170562161192643214082535166945845307978657306367140442258620158758632921035727524095665633443487211082187417243212560756476325647776256272387198335003134762053419245358163179922095559444384443009686508848009357707000397156058963653000364583680331467943962440383060073186531408942499243581829293514573464563000015914440155029296875",
+      ),
+      (
+        "Zeta[5000]",
+        "(7907946059339407687404719870978790756663574093931449700744533009374794321431519216126541745935870743857462589798657655424590488573520020841133120349177988120504421672244041955170663771025608890271517197040551540031903682157475975298216036816447068437908585152152852380976456028428548695681885764381420729794538185769139430832642751520271073861620865714702746996142819835771559453668298490524073028464218731679196916363152021853389058767106103276897394989532859785396690913772614067016810429370223743254834135472209422106191322762812328024137923939715008998195330202750512522210704461096249538549119998791610978395424618553491551858335666948148806479236051956939396235589942755837848702958602911125180149050251307851536694632450881284270916877258400989952419304403354444786224489136308962079833749662970472843522848229421652384582922541015578905759327955548974889617916004261384777641263532426705378208524228771960438709614567721851019309359598477258006273241593786601770267949032908717702204871907992995748292781852103398720511111523292315325087179250120182434512812637435941006972004619048940029926817150132720013187647448317652292761902093459201621574490532142858815651389411332561260101415076513921304989369339529148887146912828198971179096176685174345384934377076426817805484032018569345964306326311892689876829897609005779055824191375687744474954813094511832346369834564334717893117389620291670915803715332640347969153134590898612494831251388642068841987161907009469295631155106093967415712898367590590490930314709023597440591556658632590501480806752444008154680556186608352274561593656852118809658795934443325430775886550537339248906049635169827772171084077019215893080221077338235745103899046981234102352602711319729989135325873030494386676222083895901252393646981225209838900887167604769147025140114641441416294588502028036712341244859744592394511794991489883878979716568845993575764737596298658046252631529824649670365781292414311651783680783682591922353304106056610416515185614888219769824409355561250613800702673299812452228319689622011755845657804210291334092965361602732334896020927051286122682016172609873372023232030190717847525598695279628632841209040706147663987974881605307709922764100796269801596861245044295298715285974558402339435790265255593790079337749639849906009292379827318338477512318794488935863894183597752204990020193115847831597176899578504631588748388320170446050326215344683178832033943929249543721209334279363153660151680394785298888112510791016256790774174515234299833247969207158495442339816692845342690532765898489327303021399871001601868722053295974359331691911251567498422935059746279691980262621667753706406875708482364208180788253386063141340215442941645317749296763990507392746489541523198656571643545908024255750661184670046829138109967301850219116239945414639305015715972583078129936975349469271284702488195819237928712883464336403258858594699927018535560838824964194131782389148653613249471768962884777688842325148713204986762671149486282809971259656644939110029947829278729643139985322793942202123107096590613123856629683857518579003322283350867884820414867392194591412159705683084471856022967815992457344841328723479917358129050784935041628104864513759247216258904482050748960018721168809001451009755531103774246066428153731860624483985908705890101104520914470230386499897853765178831827502821005265526475732134135446744623625930983311342967558117244061084347802417699514613875398221010261958686612151804711242880296670508154880810449402230399676751457354016445914248190767418284154326180647789519856626100128356097864046302422563891706373885029151001334548994443996589035372349162754209371694859043121371986654766609979707766514589958056929477513026927192692789789970551330659279889838480663310955964495109633498299771667171637977631876232852227548841295718599149002104500352519846914481926428876100068460500089051345370220714223410502675954062859750730792430103496979413428397464682446093997263010132232752478551962301904781086511083844501430897494188549398049174702195834733041217053917756308059036313331079908597863545854617566081051758320395297290017170920370550432495423058766926575858681971099078076512147149945462375629064861707194472604390238046779827751564598729660367937855964814332881731523740770625596630160492124580877081915125494570049475241637969751356133465663263849906342831620658825453924089182847707147651719362787252907561969635250290216390211284690470753983564873505303641746555942891022347096006248299907813878965803100727562504787405945623988608762246933698532243491994199432956753147203642530393013708926215820565524231608564679123294757386626657100066214365335948955270888550172530527057718938930899276367169557187771057271572202103806952512223317555517808242874812713163278528984182640275369381664922073511611687046899237764275771869365533935358499774839163733074424323066356088110212894324334060634840639315969567311689857329535986910940895836402456875064024529874161233160797179454049561376259811050763423376734477743354521975701631935330650052701448211992745620227953949934342392986539468850782452127897916511906258782875905921030324597125518779700665159514858684440031786181731837601168995249668235700134489551168968586576595740490575329609854130180209553305241971371291776831725973130795841866261292206414990839970120199977333586252794974997965494802418697444619910654584900925421054496951343428408918655716199856766832527219073978860699531415009252639958461351137491759021622941086454426215220586875317278426370285637123560835533179096927924596321798986792848927960023544280959893839871787342185511369399836472663264690908566711402337983155683745479204235320037431192659838929233818743338904219686653017977129996779799879206015632800982440827113626828440504396983081033158999138607288160196425097392429649418387449702147055958423053265946120582342535650718320426547354794282337935036384932451900491974119386114842258775422669915589013491925492544297610953307740457141327662334412753425615819185396949619068134510515070224884133498121091634349608129802041513850228096427776041745761562483197200614962797515009047758672782320794120622522093559573867413182558480226423745182317792642846449243331598879345589875957639739384056195907997943781377493364349420937363926510679025192218813603051207246465673167897308454754478856198128299579318442302430847403985068711704976470438432458278469156360915349711181527677909970286712114938767577494900103369238750677504580923227554544314612104199172055947653465474785490956027339502956550544196623586804511714715413667029118389576540927524081506040865189040385054752767827949929683200531527513455472241321249714154174494460425026447927017769736333548193044996355693819371678166812954460222843485051077643358910991167086613266070231161464707033599378602378838677858954550477215179626400813471290379059827380153795643869946482655698015476692797884162253442416772187216878994265223808211874982889628801046940415997944879292365962249619088549683955828024252656093468892848022213119170152387115758501542864891514106772349885333741946601235340687035742984562485739386758623315285810377376342505497631586922530060150317707756661990700410555684275424816893969791479801581111179057091327874329688816308649814449753133207738282752028641040036423956554903214885942457481186809588479139850700903977015028989090500275382019111353004912850629813189627864240771053445659537246986024729680613848655008382294684275781386002147254784591180578957460465068643766462535752603233025160670422232785015831075591595925207890158753474520744490275856384658171509175062390516834056986943668348537938586509039230911174026189305789765656794229113707546361371654341550552582948029264360913184727561674253829376524875666199654187843931532754283514404468964465586815107321801467804425419876884512430905599271611495371285425600840129544423857386693361479909562297167482077586339220798676613050779774243036643679054158452810315254110663380337826125926184570668075762682625956455271601358774819456882075030629530649128159259935158618868324876535158433830585115655876423909014964986758564061335111226761002075687838323617632413798762365819803259050943538401361585918560064640947471444355554354459354410673241311586652650638138463694333527075340316397789831437205219662049314729189604298248179267640150275802462466963526962441411864411317564289978392527092599662872380071082130043147203684600490689227255868849026832517270002500067853604825204759714096688499864803772169263749796634666843543201467100337225797704446290931208586136130049178508562300716937742162332538527860633933650901967013171542363007678892504200408996414510609401707366022728054825371296777129783963770549821238674510811477599599853982450320272206575530835157163609317823527497912481145402233009602341868967361681434594060268892593760827225071874296138322734044271661796649232963985903545652082079040924206488900567438892846485484804801974155570410319802768925853138737074464569236906189590294362837993003602388169393500946096434456053975691218251110706089539691708660380547887934613720048314053415860489046593465958101448030382717792075809934590321303272500949270906807114264660252288942381397942459919624820565877655070108918298729974640838991803465976345326135340516309792656478565205687992225999801237898079036475716669093964852524341552024058994976227366890215903219429817220534725272097745545797892466596157023134644840748247538372047639406405143111339327931378036956639147096887058081065762332775584199772052481335992750588728221660594044077529063973417563962011776351937686162930362439590203578958353721647123472471301803095821802358092637776832346562178191295181966346274998782826748977083508450777486069250942497963695078512014670933565438004931600039714816870808920312066382032897500148586007453219884760356981285465184665047404558294369346885662160404152469499849757641343376205012585525614944111632865263657646186603712145016805457147023878612808821278610826667643866739616609559277812728443065444295075392651460273506258974852233914797408726485105759784923396076390123081952645626940586273971600071464320940911383659890827724492590940867718940138734992355125089486691347599260362791454185394790897120367800049267698857646581476297233356775691215898198026043494696801678689065397891632064037240337079363280837668234259624715902550715716204124896537162579051602915379472634959757662045726415873440276970452407946924760706366119857164764157309916644026947381769331688235151148327618438224912636667228845973907983449227582705838462222109153493657111834219598339868869692293078101063733225644552906517563958662535566794368887302698632180786758684096102839025129993861144765245924725281495950025132630544786816352014075606205128157087495299512186047366323751391256029064856695355709539837352568325009492511684424296843808062665252953994168355520118494096554347589097062815033389832019983276304236520027135890142721465168666830757972245185407622991864356365058145469207745587943565476380975883046226233259783863905830506468177072923116927043084831903946107300529754484813186698183747665055596514172254090405031868549191881163099032979338686334471505314955251646228109630679695614418983640137543185455222812088883016406110461676859827806116412838444051559785569882087363657335110394012625757756981955932152865645708200678457217128238801078350585286800807771177477310399201922693625176292430309445292186315117599009501501383726166440562746008134758435773690728023525785297355122449246520980832549267229712165764122004112836804721467880074775052963731185425270067910926468643454844536791510714099997458311446610918985187776858530449831642062518071130850810847603302823657096386835140783284815772713230694256497435530290127842346798022713207170937251668197290807865980722581849751498833775323364091006714998928461953322611179393069932078661680665375479837640412607402390479667694942955181657019318576045499524356353327933154913929998744732467256077423710132099038779936295347725046046354324692247179454131543366879168130221101842673965446054312059801286880633278442597088926624744325145351703117940470796957045805819581470357234468927598121140387109720697374452604491534106601988510744721487658943623678736687357428137817655345345858815287771629431876137248617136782335117724912777038077416431062576466757980199236630073509539071929503592927785625528977714304834628112892338964133233108302741384*Pi^5000)/444045188898679158307704485334276751544962505166333050409098785162474592540057789708105700504966330902617060351791336907392203624590610243904607089363604837847674861912866663076867089641575829954675848745557101840131502236528491034005345468703356350387076050987665947431959434798103166161139782500567084669181457273155831760833111919042391013692223768219442700641197033733485435953694104743815980643559175160370563639417218398601134411719352101108467581713296929901051506190815024192797333187514999780989160864346334089455386667740436326746241169996649509289551016417225751162320401973909952413251125579355140428068706549041360290798466098310689889262031304524578023434497009549790922895160247044113461178673188886702894190492481805452036681098005794520208454241388358486343643850999392730428898727853512376614410638013054398239925066546033346096731425649746658865025346873138819634422691466842260093419316366415150918542250095185836617058695706610987375410774623599809131826080528681180551652345194349016340216670854268857724292010943355246363745184708585399446234291815143183333245299059602966826569972453064781704531402298415340856546985977391280698401101836306403750988116949223481386692331431242484800677317770974862909512695392836694302152154109844079566632539620926039661857530980008080541401342633854698286657936293061901289135290416558827224961354393310418280145811738244000501900934743189900078038753952559274265617136152435867095088154929371302058444949576915157752910850785283201585671524839256239390231688155301781230180476303001921882274528737916063638971430127218164823456313478450482407064400616692163774479985651832407337535654581018412522163373821050880499200951356253420904750000374003008418912347043113585701831437564618007575120879236619685477077584490923482782832489057873748813553736259665218724767162113507985779713096357632190033318243751766697889298772165428178088781423980320412162937145896910173985784217559498984901750769661935028456540934024017304589768731079580049705436754083924397127346084674609290230987138375543224136771774808843799562164768180935855515354931550940478538014093200836702702157325002772322549612605771574063218919728403330170453418539924582282224943951077107260813391426636730982766209759038397578649860119787082576604518752149856997561723434538839532875111587761361226805767513205792589128952294281531810124722317238723342263051517091337264090451020048002546666192360109719206606920696983313493423660727780370409050366398082900612360396446198908664431173064704032860804072293001353226603723550098532737926342890487610742297334349833037250073542797154610455992152533908676824862543018978523323738055328707370484223263053162186387269340631624055952136928019014923906805519387987740132106929711352239260297669278305334640469695752851408473146452000428610733443401568950879013962290083734280406546160836029793730445273724016179510817403058853970862869203121508296648799320471130915831465566101329199999658710364212139679117629379611917418420597097123425199576213942955302261526557453926307086254063920268013209980619399668270862298284488165975526843685846147962023465791879633871988674033005825266715155732486929767773298876714046847700927593144726082484184052816819922643737780771202379373267744984064567746182481975535199360963402002961574394364671609720192438308722073184125320297355420671237215619868757499796950881191659415163505498461394758235865453902760024228639033798187184364123988263276028638509380241808942611506319962366390215349749345269485879083226776719476801777135122258515025321760770545334466564634765689226348129447202249428387209975086362696506393692361437871628004802878621114033035906373513599176584013763029451493465259469768976083269548841970611820678818770844842091557280094425455732955805612733656210165651681863406505633306354877984316916320140527388078924223105843926628720418026906254648288061156968858368525159651365022112531832632544443411229548902340782350572257447551509216572007479628020652127528270936633940446446315765786909337350032277841478205761428081450918041408634673183497907075560668640612548228095161355091548610829756032011147589912715944924704975022763651493543405200217348800347005415167848213670076245744293567907779387721372553004361797170711332469837340551534317459259395292343452478707043932989387255453670389403003034107862424034156543800862357165238971897673254154383616577108267781949020627796364656809936352625976065257831991946492412285050005722987406942050756529605147046861923783928621905263038533490200854711382689234328902189466226543820858674272555105464156391307147182301651800763195057609766258680406256683900213349085520453121757346259700276302728108082819182046279971285216703144910542781911919451438021608808187289004925063610999848669115462759607273498218336624803438840768490128920142437018962988630308954357962196529130499000366081800196094009830225449090642114608987975683034432061206246732647407006019316786266526519613128694534067623447725888620504368969417684971635182769363664499670432136847666472527306137417733259812466213034869439293130666460064283292915811846127838413561092836371217936643520484152448537392892533777114375098858686370526819380698130392262321777275460022802967167878034488151026729977746783271098618053572597434733646848076510754156646750126331618895814265838797288427680490334775241370680670159736561032527835584269262672874599275486595367612558807673060130230528411869483958804690337125597941557034254902698077551046533798378153217239716863362716059951252571961969314693388027922898479187578118065817049063624318279642117591427734617673552346227810709414822035071259898485278284992433306879565338615447527560163219294620865153909979756863360319135696124044434128828360071202437692397033725949897544946577420892039147887786737841836633975571613191092207856102020370471427675342165998466501910153201117133979788503389947493530925331018147019250938817933922117537924469111681303159120223869354065741900609776730738932996767713095939489989163861564709017778470168734888821831568685520858865065496917184684144191633442146036355197291830438331352202491186498258192067360887003244528119697861075518011220155648230155563750026249295078368301247760328921478066571391676882199447244618980252090093452993533805393248948461375641124327113491300188938882191203922588266284845247477014099019102137140312847894522529359141323192846755523608775502969481164213203197890857653078915274986052998943744521760989267932790979587304650431583797347054415897582951773356421222344190230944056847821692923433923074949205531826524035536752416169680165923705890537717024560656106512224168605051560915756430789664778489037222031375664479967335937324932357452726318850284208662569807082001403227069377576611115312442710803377657337861146324276984375476665426091191608695262337612782409513240304650057597867683694913286380567878407378631167935697970568412586658173529899776602523228683999257877871610809400420115676710423506088546072170887520147632744672553318688406509046765388348861144671357428939736470658279471690505561025110542572859235597857175575615970528652910892496049722591637344426018294166945826792652404564578720285648065613015546129053780275726091793091142949727837385357670791644691425101125875631036808248922456160954359160426619212602297334636374135273018805393944078154564950019507787827221084733871743207451575400439049156453799521136875236697869623978716042685300693542667289709538172058273918708046572162625622640150345375807223790350352448251387222362943519073389980860280295719835482842863334029143807017346176181928572661829212878155022617283237673761259624135634712217539239800802109215090204642331692071661937179235858960598056513683139649528973560311893927221252401714067890460534383562341487020342239682085686423632966611458394870104101370228313734740423561953162606059511761642254955328889863050865699246287529490590890773261892062924298136394531707816875600136152177708134021304882902842876603344987898389719884584338615774069535502627779342817315455238632775575819169290200625403529870864005819780553906836139937873746440887337584716669171117957129975793565741988863582576215353249185206442396693836623656929592540751199647525823330156150893778733206847775350842496493201870511855998704672820648748564602424628123899302165909022027560627432739496215522967629834048512289057705571863670643277315560277535222634394751479860642220338910154542301334671891454603069999185553683837537725132040807941073131574689324093415540852436656580307307316845856969662711501904922814090308464945151843841737840378448052579748749923372877260779193858985144220023168683375319239238801137339818898540000999279329074008129852869561592161039857735145206173420788394234188108142832662153206770587335639564189693053612582178420359938298898282786279926963415056314450792821625487945151064187533139189743581364264833875965613956572686558143383341608079686574721728489770248711366650561555885690295736854623216446279177747554116602985344571702747237933647536826636147364084277921304031508312418374677480813906179931752233479418826693500317029665832560780362939733477550218338808911509897834680269051322435507839834043868783561449637871242935760224628508312042346673119607504302701742501419095735639714104997879917319881981361162458243621202710357857399204985622606536281823918654085885421637036260122123836547160824915654926525705019820595928608879291817406633527644531583260519228055708250558469609431458962469092751482315519937124724756314297247954671962900193812262244670817565981298347445954994322103119399105198758450414609555165915257735483903322502275096305742085453293510940027571002155879075929252789498248560586570579369141447411904957395131265528624433670743661347708901391018486719465321904829026584001326951859078726285845286671967029012084762567745366812264065157991998090402988338473191180857034659375748337416254792225037042655303170196497377497304416338135996900392401011453484724849696082236770411323808609892891152518341211453454306622940800334424419177616012842607298098285588853284007584488294023484720961250244822463981250957689430162429571013828460390321419604706380948201178378959961188447111442744727484767865007827418128403907576429549577001177802598789248135297902110602001505464218821440271190672695936416311454481111738240852235198326080531109556053497185962718380878407559513744528052717312470315222623668855558950386828766726143613499375721044998599033726497754979346290838187370118652507826212705533889370899516073576756495026605619713011875545537611781281154341964672034382440631240575458016694207557420890028099767656988837653941751596008799839349646262010845433583947468820832698228974689278224763381184954177699459285093127286496394134023041746717730649730455223444648065445433682595856655077667822227408294734006336904809190991628871653898429507829907141867971611172310737519159614783055021867942293727430112302400378047672891663144777957382611374595750249882127781501513506901891566603660356314701530798204175047444713497660389694455345944840980538418106147896050499124239066244483928396267844992003310817767170368305646491255001915767286598712339596291796951272270887281089979814283808805244544218328890613003025845359943020917042307176473960316164240091246861078852804642680038173998757472429595213589974774333411333729771726176640264838679496323742352418651009476891178361992331541328754297182926291646173882367217403680348336580766385677055110070744224380230097612816708258693456398716464990392030454717928212793989944794963015745264470774025187641498399169796189527895010831324173775924302983651632632821432988570050471389581929579083764893718101237467387224301858189760593186159251867183930202588701412072480385175861706324000435887435081827217027255063338600712530621165223695069966777035451649898935430777411417317240238396686427615621462456886170860114624171153098845450163999148444942521217533445690009763381324270195977546664696338104658365947543088858347555034992611924469725239944766457880200530385724935221572442518246517544272462643474723778719366210744154800219466279290180832744265334849336490797291076547749334424125845888522499775547924259140721694705567120212111760654185250305532057017639852119754323094029556294197109206450630317318716843462454042317674816657656072540719833748971855019113494932083214132379562658743020424315282903471336716547212376568367827171824203974986477555629860018071364470946075838238149222347858266309263152205588215434537443141287911900823468137320906841630121185285451371979291194369470818632528952195628523345024788264634996201790005318167719099524280054445973966539643423481048970996851182037336166874539251541404101216538755641975124792965542657575802213399327903380190255484261690918983384881281212931936841817158159355128393874981719907547463554464654723544881979789506839606496367466911490709974939603552631543348820545201439349327322401212023113071333004061148691703247061858954244572797296165777395745441718990652414608258012415189166612273910330366582746281076878166020779569440941178060203953926375563427279954662351138916639057408158088547672684606700893343061042243665555734315547062367515703192194931241345710810740784390086176414935077678152279612236894442868246411712848717614830569148929705227313544303054875108323372371694467314305221961058094202347395474247360199783004874643553080089599884651680257967417957270428868374415799546577416365223029671759940094108071403898662797186726696107865566712704054461254196412074863510242082004496973546198959104785724774599927633006103251715102269475561019821835955298910860611662683194964381790156581008058886908338590339161764184669989167192278086712835516181429307322216154197194375902799296046801096694611390884845353067093276216140599607727938610962064669719972906531059973894183287841327485732312386530463863657911936736776807697153526444630275889505611039994663532502065223332538930480854525677349003319611005932956925006247098848761244666999167052515697086145222087337369342771956800992473460343401550345517873099358676154713465443968420909788805000195793083146167022816693826427090128722409016242957000204184729121788104840902435078185635665616709612914343785226470442598556732426676175080021487578942110943892329170573126153688110558181062578807633616648504167981892636693009880581292982093405682077495284728207024516768531462774556666781586949079471111577177148018355683555311008361658218141811659605533159562993021810377328225889929405325644763273723512343139305877305800363888651995793560256879303021532384217658321255843181714165705658550191218051802314690260444120550723531145371054384192051118860635139830706371057115713269196224730317866190699983442886644308763846781655391468947873521689195827534896150186591049657762285001408480184337100397928393938035737162581298142975935396582674968335892551058227608546725463656290600056308903731405735015869140625",
+      ),
+      (
+        "Zeta[-1001]",
+        "-3398448877218723887616567813275531475832774456269908733642461993627241615513644377836936286740366377722942238175060962053029375201708580602374022121214444949814261445621369334860808998472471849026717915795031672016898628249665547840293043624523458999733257421192526105752231758515621353361480252782774251185163724950301880534496164102405681875543366358219054865797986435832251938906476652951218186284155229316719803467757905201751702005762913611606280040407802088939425820915824483193944610375645424776612350337346334840025929868097873933061244174155757883710066074756585397309176644280850914994221676873817942157758773832384770969942026568673114004863317857637264682449603972917231448648296696897562827406328790854368136600302193938796314450702264918808933845129070878645090170825387571325494987325138756717697529028776118592229000054794821306267820906983208781217782821932429095479217732612406587470133998074967265489647896550656082203246348173965399623047449478333075972252489404516799972680250654742679827271716499976618135428809551113622797865896865248940843632711010799856166336648726162817278239013943547126169787631860756767938681735906312466451078634175292360992401738154811686225243267984033843163243203342139204436317630589340452080991917219209223690484945761337569313006601695839941653099818479801172408486565341709285241003149726620335536897395029161093055072777341076113013514584768295401368712145000993930061456843212377102529847062815994141676178606215561498978577074247023526648979164689479549583660965688332144802802065066135529134031163770534990582565015023618689598302707410943408249395790172462052201368634664021664659136188409564283704094019764000759262957829484714284503046123258427627972964511062113539989696549756875316646297591442009576927455011791/252",
+      ),
+      (
+        "Zeta[-201]",
+        "-22282428972151134117828856045830545899416341035160862536857736749322275054754787287821361726678959629497926813667599211071639813105803064102414731266778335073650479206785100534015593646287343714020990663317192252842371/12",
+      ),
+      (
+        "Zeta[2, 1000]",
+        "-83545887662429585152375236429562611385283972474295718555911136297147752298626835391426283379439143495747721849406341096951977283937381780843972482080190592108695090317641746986265060393631159546275272984407455386300656137546863404766989638800348203056708808535816443024965513526864935941646253443224821845700781187326168553756696314181704012952551363855934778386899537618260299167759304438751566379880053654531346899248490044366384417059859334437191968066233519797243142380841017366505683760599772534217675365166810071639781730500651589897869407320410402360812238139780563748001492814434125176672254323832079286442734452946324315764763368635302419092977806095973600999850205981634667168697072691315584457829389966733615078519733586692951132769181340736102098654289932711958404383767756987725925508600599911843857108516744109439812490872559790972161992787089336376049/50820720104325812617835292273000760481839790754374852703215456050992581046448162621598030244504097240825920773913981926305208272518886258627010933716354037062979680120674828102224650586465553482032614190502746121717248161892239954030493982549422690846180552358769564169076876408783086920322038142618269982747137757706040198826719424371333781947889528085329853597116893889786983109597085041878513917342099206896166585859839289193299599163669641323895022932959750057616390808553697984192067774252834860398458100840611325353202165675189472559524948330224159123505567527375848194800452556940453530457590024173749704941834382709198515664897344438584947842793131829050180589581507273988682409028088248800576590497216884808783192565859896957125449502802395453976401743504938336291933628859306247684023233969172475385327442707968328512729836445886537101453118476390400000000 + Pi^2/6",
+      ),
+      (
+        "Zeta[2, 3000]",
+        "-1352007521571895331449654539965185485456535374304641416062140856235657565629233111639895837588343295806391739803125576848419916043838161063899630221276924570288963173034565718463196044880922684160650251069282369045114840300895830720369908282457005324600406606247640601826762645859092944749578334901232811127931084403128859324947308562203641688160448419180353106801269007944562847914850178579371977284104832235049015857436789453076565771782742419137021275664573188775174813487882273834548443916127722042361329483023788863603369457450537597092749395200170528346223343788073335442889622973902538319596730619977779759633983133463016431019234677274677466642981985558956705106373843268018314540521741409377821459890627745904119024892550517335402948328895025243817740832724526077176043566845116370605367239027256474750405727683057476747290063748205616131893717735937571901145000785470971074353541753648797674231500355912913638095583570078105580974904794360621172069363142840552350636827177043393717075551997730751945929036149181438697013639437028965229175044805268575404030249228690714581519698410825380830102076966756260569003921160815693742384306052997672912095434137115682711860826086120259436955230972918531827359583434329783980093702129630997473566288563211268747690615489776206684512870185228933820300257642350782473355889869924617688299452511619764445355928458229707015183095921762887005396901343849467063694860114586662532564160120160131385771298540996276942971280866448147026295094450428998158098832476060049788792330125510996657979890615076610982698113412915450845150124736248048167070933553646616138941926955727947841599506487656625494066916107590839491756674638387233701953228231466376963555702382723645077830679099091389173243540147541903689853027913574311378941049139643950026504795169095906241593807217197931958418362855003748215161817724318129939707829147295835519979024322496163656854205279335802155276773362808363941240128317556230185753149175612740759884828273137604731780746233864873451850843080379107068036467148891173144842418428706315749862522540107345716541091736911370368850467342191975800939466479458150873002398347201673246965430369327029308208576833467139238569888305801117040916651398560478737924634389415989760549655378964373231576822301781740632790630383319669563423673394734047045533074233520429777020652594005213462355971368777843901203720988183644618074405026353770625460140466721824274695388787208502081268778526935041868968122267224490834153561393497468316119221139882799117302090775267700805039285857657967924895550940777631344151461918712043889447213605403578921860154455143/822088632028642573868764898026359020029001395375843180533573377662439340030801942335870981844851521789553300410024110476775616514200474634277059872891316643307996716212287933787961647528482709210211670636774713271357253412406461028918855807177406646866163637271223131226135357716248386155932731178415809224388373965202144108556749547632828211518705886287804300735837354268650805038854396603735242645475363466205071909346217457867643563271646693409096401477841361234080085463813175388496203410810540287415144608142485341436703930639596821970750617214434876431530471536479617192539605908927972400427437157967314968226313755652361881582526543742677877365997151540815625375325531276571685401068343000716515032199268237595501719613596694928450174452251323150685826754603252645453222303584788916247135189693413784278470543005525644032638787799653471521671779043387387544246611391580291874821512822895327435723140145387960663647532018445112027644290898907879655843256936255990386545029141859269375336004234776013141997752005072757226182907499358517430500662624261307227549951381182900740830775561157872368807254696545851896883520474610858862903918043601578878754766645486842181506386036109206145836092372115863387116695720238834468366018106427373113856659110921515466669779605742056197266470084134902346399260044828057076023913625984711216427200391726881278205163737141674873764033187332469449332727947034666010867076826096353119754784306040075914196743447882499716142751526025323269349786703761249299078401711827659566645467771417580855874813571691818412054705291384890981189668853955585741759432798653934245007513973374449909904795479090249700661730346989119140752190061768003492710910512357158855302753664495138244053309730326523708063344745208506767305718095160389139253161194457363658074312509129675412136205688870762626509194319733317471881752910641782163679250369562864775758381212852604015187951998927854063520879384287846258021956947152217770063696863792664381503258585002679437301825362884196376185733455556185338983692121177639960699037586701250740466101832682449261915445654556213380797695588787227540139164782294873857884092449785697378885758537501577807088259631515411789990248935004303855728009105786793497377136343085964659852523882377352448150436637349958263535673027257524399388214066063786786524921687797494415062060533590469498749678292933890549245041338136730624477013054799129525324696197616774100004259286656709236575797300879301519950145220255967263774752710124953547233602680045210942393757750232862366934077168589202872547703340023608409103009547619303470257714624695856746659840000000 + Pi^2/6",
+      ),
+      (
+        "Zeta[2, 100001]",
+        "-795188555733961793223970176779958033871168380979429309788885872722998851091988084776325100830097846170201674791711675017379140601027944026395536502956914678421164471944934704166300384796210517245966510758606138402917349300480602535255230866912706349270543604784133297170854701273654154534272104869453293331752983816642786294408325625234043571510709580783175173271098408787152824178955770951489883912268661764363570007666051256459836259170135178906726228590394501500586749267811228750453305547836325684865156496151478137397917536552710796495244951932837987023511675909751337716775264456118337564876315108762302379088392667526158286355968003574047747147770923960768955219324729463648888663599521499605494963697578139743287785562893946497124841976615917179083933572849510346694098724060862305519671451328458165521279124598932316207069922040784821952166147984468895510614744768822228668885124313138360263767834510056926363645858910650018592371863588304529044550297064728282418329751703628326528809755814298062366208847195280521199885835595399223093104918953058726245758986753113969968153055647006712368987265774119644141399328795584531791457657779783802635828004043119083996722964766286961348675387970780758744645833971572080424105497352911523112055719005514553833064209024051834920407871419885227942849858320555361247712043052669356779205828900117174929625819114812740471631044813373874590509050100102968287306605718527533157751168253638049065787159855635616602204637718173280256022702304215623384454905580056666426780098096588137396009866107483320128280924907413051430126820857682735336251462671953094680085014149585882380662382288021445766634048558829934654140852114923601888529507865721209909573117820995806368536357694459034448781560036135462490941192516419189945518180917743655267361257931952285597246878342389236156286221796353936231745183165445044810035498170287426612203915639148984920703515056387947135449413819772648733041197422436314429804254229237831618652091565611527157415369709647331344684556812809678011692582040555625245494553766160579312792271660426244047958654503562148354452176975770988600504815811842707892839953022695907107419511235779716148212782859335652505166851389943607524676677043111410246620381722533728302181938560496282866992871025897087550892732554934278122457624993365754008405222831092277527566783394905440445542386709692035759636260134866810907829200710409141993054367428773677296853209567407299250885265390300458484115365153616154669895690231548342361881099887906790553680257023878145985405912207512780354722644015378240589576887616867859025417106736509690926403112479997868685336452794084300312820941513075448287601900497705985349506879585558723725656679463584351941922691927893501470939331468926237208217631025592558462277066628371982662169602540135608061603460804482208133331600700007567809695997277576753797886349876145193583900167029315840076465992259427192117503050780379789149102858437126925652700980867629560777452867490571632052012451323306420456835361685211003169931965392419596297506333975246047613883351592599027632583858957503967296130119906569355542406238732564050126317049066108587970785507233426661274127781832819967776822346615198390515944948100488984107335716862078658990529104402289674494773332804603644629308770969558019147174406806700976230513822723481003065318015067935388731481456661610564945879569646347054054313176443214833767069037000710537049425871800587203630651144903367752729674849183160806179363183684952956755007749296268243538914894615933481680926109570494101491314247593259947709583851674850629742594005593049259661143845546172587695483147779502645409204598008119151309533871268924065002869157965447142081936240473853272342210967447946207488883643055001117757285452471072824595965460224980329905170861811419151428931241782784993799890433841561374264542613244326780046102529939906956800523479071335194548424760390111120990046493357205743811514353312258968853012335565812313548413746870793222318915170145557677139160675578934218957507459642979603560608444476135133569098416586554474455881186063418407269032414271269693100072748421184683100786489972867402130385462258093377946409386653606918620811657338593965607208065625077202508198972074983807821151442065509351565791903825559690201929736096306757345683115716466972450072478687283041917158022704158381361930999654459592665752196875958556291254454208160305105615956728169280528836045376556704461874518775056528396420740951850855076289124346725112873357951391206634779775866925495114406546533768792881198856365348686829590538609305475440683819726147267624671928710962339461100538064448865865547930270521237594874571748974554876431324504424157446167764825053002401178977135454297749249053088874287655931776837358517009737519814055812440840025794459597413534609933391604030914827463278933971629293839446544886910188079311200784774586659858168030799247886453523260186723033058310284950863238951750405026163390729492212289670311076434671386196988179670884869589277108074743237569911548833341667601489643941861526242769383526040406458089675401434363923371795630837912059038160760477952212853875817197767483301891742303146479398378958387625512684163408115658771728972207876118227109907186823899486209210781534373850920866256323035000581929023577460549233710771311206581002247529269297101458955457837090754697124834246107915804626917488427142441474037285077477161274469251096654901079023836532778807498085481576768975174128531431365635126237548268418696224419980724074629815284427628306224039669715922922033939576563170053438777256574930801603558453365476479808898926116972883284328234631119056302900756544490441390601702196414934705697645861537568927498628208401757685757570173534468462343989285469916974475999006824693951106602040775007572019631453987638753310378509878344898980594736605411765387728047328836015487130520928506505571420449578082728206791417535236204798145369343908897091113717239723759607211612155166948108686774456147338833590639599001768160770426263576486686516599476016430631796988899255183106177647443734151049329267146924385253719434449348746437092511774183877158330715335815105839251395321417183236962843322073800404627872862122186228488280203434362429141413759453171263093490385319653126467919529905345639245717242664074412863478166716881661195915833491740435863143762349007855077529788268927292753649319403368315382612446687205312033805390863979615059370530629153143542631187294985974868717698467190893338368178176994111034587541489673380370683280746226185568242762124256514935305174615879087161024108406976547141014135920363459871499628555424080036319041369391279812713608894675073818703806346517168032388025239405864470466534877402488217645613062810577070571311972189872882284471894923632563602070579197668028753387488905799891500811790180601956872250171308137072090794557142122447296745082491390700525546548879374789463634198117439094658493592363393501334942858930898385986451669660110206372701814481850356467995279834009794758052333496024032061903695084966394250415036256341442435880126286916183466941563357155013329204001075491313812908871682113478671811662157202592252577268741438231206063065351256835159935220470900182421277020486977933080576531553405938186991067753833512214084467374633104799774507339497562085456208098006060755863357760347480319093386114180183573042053843988270380149026631363144810190963741250755445459706623296524914489426669619681979649889563840732145857636283426053795977920432679154735159795607009286788507625984032044533033763012320200347355557670049526590820145271888062053046459697552983069170498127289719557596504733577036990965940141063604387017121677809762480365245397968387239502089009442966814077775838027118881522288385405808275505110678576595480469699142000386809474254563048273719544553191001105219753870579170416705049304284733786515650938992590695847901978198160676432285391334847663693842823099268341181071256892408288285899867560092352002335115126129190743497551773761155548357887968521288667286463260584550715528498755915274429682066269356268055832465899326538100339612015492218443592003037324812766194739143351053483217411852724663228811737417435526470626080004263568405995148620460633005930815761366093748262675426726536799781565673325140168997580588790942494012837593481473752444380033525647752600777999346605301821418448031560447648859510542316600997935713324175478043507617761903486823003094975270913900526533835136632746506561837617444971161444051398610057749293493970066110252780794324692185166600101689807855294510571413238538292414762137038059482356743257232207018754549443798277989956902226676086312652055990632129161586889512092132410965295179207686452201774928907407500366511899003388217321183179316286583586559047604414142561169564064231348190862480184711715777803919528115505551104242302293221002595134199041304122614160320771631260477632094010653977402100396791236018272781092304784840518729902150700309816559088272977433465931034073786523687882233954977616059164355763544723524641880382404488100028427182748746189724722764311389045174457738032404732696643036311735149640510851097650851820671289140717167804496135190825791587837142635987028060596061302753350486904402839426187008054125765288122999483806966583672742621051284605610734162583903440207484343305271696004340544609108393512025530458461951395687619626225688409794794788003946934597040623562420903550183232980309402369299038069988191723762237970199217670729876990399852448546595952763373216724148095793939921786961787824675241326924127371355477266950165655168873642237526690880502471792449627295369288390930493362229722982515283802485498963103905932908475607967636542940693295822982881891652166935649437132808298327119704849258127269516308631846048218263678646459328738110973813552331060504777934570389456838902688130633701046491835769808245999005317141734350136569974658437412152563216597240866863307352991269320826242844227833666365215093932581426405366821797694620686629325608621271743627994092545958956173169614521736901790033416698890241844690669804151029419999520610117566603243312245692394668930925361062452206769360258524086344184223362855588505381451405342084193020612565358047931635812234744193790336323134541035142737811531917180625170175386669064775117264822449562540186657292197815453105600499762381046015850413868791279814390167907941166606242950123870368858488567149702977411002209241892737293791049244278670289152787827412934836292548864113553767205243539025218987492945371361776174667537408809411235805118105954458070958190477347730814524176514626524156304288813792525203095166298322769876709915588884635595283772654667424180359439267076672420928646701752352793855446406144154737675896225384559159720809039111542174662197196861653030814013313771774319577159447928950724115044446591131018636019505588704427155601570958946235681966407884421822427040594550958758926286076806621364440634274162325715940129553814290890243169415995745339125118093972389011955413656144606908774704793353940131063697150126130880909624415014733206472262364229726373675066032241998647712081311446245776532549153467821412814372077575661728393974569587570446028064428166170436750593661208286450577821180253580571156670180752569890025569437323299733205235599312122439819035812210813135547493621765814838661585588079640901943990254424105587553336639320903110981052966334064493933936926193182059180753242287730255602587396099620850844436516632155827804413198276554055602703730772740148797166425251513558196519831749259320860462186285582031561359032153009608773463587565731113885107472796369698638692917436475973465392141613633670519529245850704197344328947550708585996911352813753896363932869214817390371247409442708216287252610891570709685848927223677924787177639121510459903107124178729350379095225265868470696636050980839842609640107770423479224035812955968888643463888165570397492787958827782380692577562113963634507253168034805958679111577792477381390115907874045579166476558281717945733254483678023237357980735197321223728923196661751306453941005520095551281822610661286897350587467759706054550708851638936863904327209880697828862032798595749962401298136277967065787389962783523335806105402067942278091574072009079983583513869098868897257908120045342969678455391456208264390064861884135807479628926313716206756752655783815107173562560664736568813775921834925208479350074446113028480492803289866065613397971515434695950614680855212647381206360243360634505103880990101161247902723773853895029448745509437464936928505229055434016417337406983549006261519929275070122997493724140813066148125296942893361607639164498655990954304003036651909939399168736249314010421225889439957043038272561134776220961097488094701300678207431477435663858662236717086261341395735404216343767378700745566900020381564386353715564119854476985391787781917834963485532597244121263237280467443699938861102572351818286044638397784172724434103532411981681685197759359509308480625838274675553031218244406065754919019189734880704088444132863664564132119238775944194356655345812047815252019014824562351284479776147916508820222344334639164405793258575919030639520435674916744472577368514421280704092206100196937082854137224950628288563034865221996079982508083387624406603357527653827015898066446966228625036509902029317732151134999178698223419787220319848464279446141599273508158144159596476054825301846464953395829591468669915562715444950534074390073895610751053071310273165273065186900939662451935246692027816658755895716786338493109242246188500566484250103276700300896851913417708552644411820593289410419559458491108291591689942612346430539214932789535157770716485277255373698794464520558171116146805413326978488484539871043678141048185827742203641959466474230084634397844104934208068178834511847787525332280215315772866894183979221500170349722654416496916819062987657610749349043203668027154779389582508032002864124464758797962893152452768198686520968412306524279888649574232736392263529339857587405556944678987133066198360702455534731209242259150817342376865174386412130050687442210558406797738356197288658921416919131686252467554724314138918870565412652469427176166463007628922574785804853568099874178150703413425188515220822734051463145621695104656256969841328590980022827404031749858946149218323843135345718014107534054222602096986175187173663067420912039004973736456233349777319470327920196397891636563777291457748374375003954028593464584869763585275587230927546409607235628660739232869894018020863343582142335952904983176400025640999322116108792075425467018406607856049493036236090170822257468318280073016005541604051024557853604760175676777856657158825482867817007468736472354496445217536561283710660231107532612687176885912193879590248962883864242202388513424529226884246177121857721558166376671036808598049663532571183025857670368827968237299921899582844017641003363477357215126037138697867237242865285457440531681873677562935616902579189110436025587440932055118937573986586260843828898305894242114572825318119847978250207582226216088049658891839370478409749046709754271872428265639445124629832527385444431405441235546974110807022169312958031888661987989875184678668281523333338554280729741767353327989223812902327765759895163392848561510367917451426880347647107943626707809596917196760837713078516620598183944679877189368584889571634550654166933816538266428340877386893955374768069355619850903349403147284645144948479310253595320691388263911436509887086515279098258380948950552817361666966238125923872476470232576587801379041259167891305195470578806117098130232602282128176290183044435210113918056546140873188170459093978582635820000021797527125459026412622886160330844165200059586686200162174559073603868228489451084570676456124955138389092081089799756761420681810369144047272309137620336259018035574923279042555162422346988356793498562579077522377184490517420765726967991208667742347475140541181840429063069172686269872646742226389347554454109193373156168405447662045623677640518923948343425933493262654714978662633673284694593788073104865996474797310645720873869999254645895633624174559705578390419761716831281618566568672964909613045279396311430969376490021201375872502143135205713549465067470008975626498472759477274651158645519258568210528969284639786511411256193444108604682376485554773304783229109043989955662157918355896071825944222176677691828787333791553067646875941931495714836520650419971202536601602993643864943681145148043496673454220718383922987658669859033925479718353181462389579190258071443193857906135857821988177333105466562203473800881700068357022985925728391802681518729771446358518885278529686571942634924009013392637450461899842198138324044834029857162120805834611128440433335184393997780904318761670715061784027122534444676011365961041791076289349396907181739021060697512043657565890302930535532934657831148313305005125750402572173555078431566357372079306315603239174646794576699919045542313546484486250909029378221479817873299926080507282459604549766601900021460483303566052040168670324798556000976637457895408046618955803301838922202017134336288062244992865672470150802651498276009739439631497933787660159087506144490383718857585774809928795777680683718867377340805166142141910223665928080680638806732915613563749844824145603229602705662001298132218980956895591389878735828576152942627154240968180166212400858551796912445328865508335725316803932003870960837249764837090637172897939319823876589230855542196194879636517353322319864709568804831266665562752372825219866727350140492098699283860410695914288539322589188528476869459044979531034151242352044643376080502661799889254813770433106040222005203860392261564336609086074429894235409764626776551176451918884319367192441581723955757506526490307927805253064525914124690472951552753287213694644644898833528875731819974514212537995182204185792993926396526607707762246804111992298236563902153064189641721140770557250898315718563050888579593491840322733948391655194798499049434692516678973822579936543479254436923238148803766610681314013468459563127745820063335162884956794469245335631922555840212865472167092443867595515532722785609927475458879138444216300632990028377528900704075898241281713984168123777214404479372953327544250200460723711408175628605600025775360051292987952150453895722643295519496351021186241836944690269843299346225509749932258356661953326736151714765879305822149999903309984256310648743307072716451834198482068783299043903953954561589686855364834739469540617361569557970665592277397350205234953309030231290871073337445777305954205998944595270967948426122022715558283183520793415206268214250782876359640946377239185007556605853462262485994198962273806661534181587182402636788970458586102597730514159147832544448550700206771986042427272122929710559272700699389873110811060601834043270383398060910828424175902037718327209233292144522998022165869925860889398476102068030651613680629918186537919795333580637542857896579039044115753382049356204869883552436200173522590282943832898799424396224149110615580766860231404818451871607062704192047202668225687509825880522915139650171094753772349880006286889506625765650714480995243239049818877005753012448037745187338085477114003296200466736597179529209725531780613902164176926554670139597277878680077819203076659424972153928265364083701619653082290519521773183968414319617539631562316118223253221222486070698090901261866820189606946260264432381723387302993603828769845568616837992565072409017820690431556557829243459673321134568515741844981201957148077817016298738729578125000575906895872340322808768266191194789916750857774847517173471432917564974312329634515223528260206554089651643136177657305414443791247369440878082893572197868035390760499179911921322942845587457358874867483807146038841507179527758438281724072934307848523955018464426473346381363042748130990936431800415254055914590091890247263253580193842726088302896000814565246360959939949716639854713321981842275916878646944697800899471404469066766343061397497336656003951685615886021765345567405836682037865840152916865426117029400438317245012574357017932059531304134228678059847878483078087950907375167403417754120714468872331272383457632776512660837841474797804428500263537177132190107253235533852299382755805225198370714712590048713509622790559338243608648060039988990425045922874049350499094811607914122847341232444591919045827711930680083796633534547134285184047462736705511340071092336088369282198194884920571860985568960151057546261408952583893200978417839944924258377346825453984966477640891647588048233920001562058657787593469634111273879310120196125162013833224495201311712501688369193040375013650797731391947284660968769400222871784735452450517958552070710596158373296266455670042071121865377078316864006573361903381806192353822077277315224593360218237111604392919374405708793165854487966086788637089128385102547218127523364633223111539687765162540623053127020915284426044853128210973061391294824703600577534585576198545377955652715387958900997624606719221536823537278747999378679618819441480222571928512478483217131712290145751027020261388305045518550935529065536664447165502362581137682124308970759148881016261763545720193741173417373449072744558953401639032846265862483244640664191550112891128765245152791300233834515665634843587298353473029074406939402308721012458745166267144632104375963213799435741505385330326081154875038633549996669540452683287390966927276956233089063002897590541833525837352499418386350429704042377176658344971643206750235738136399174649656052345594733801518465745141383489930311046139194056818243394790468764802137091542058693382039716493302106408965546444383352163299162128341445116203386443508926319166917820953648727289871990128018840488760401921521133570290168846155447798483929388622676133012524020948216155059843465585997849554440260078922435380319282113947468086708742828728451012185675781483617285528144167878236504315407129670543626555769260793073106884031523380594225640018523757127285820351799358634205083724856120219386174420587048413623820811510297993028426769913534598568402122830575875142012326858174239900336143936175144638728175550148580638396427289760599795901259600929122123762967558112405805302100979663629575814134114904924301789863202655321866606749192383486169610911061735263441562665762475072791990599085605418928003778416207521848057357092722279186501883864332431278605598078308737362298570604970814663505282165104527270100631488019088156995150239622909119017347050777761813253829245384683356970554281074586321942104973339898879862813252512069007767920272844190493127325654758383276476794674977382233871424361370337799407012916752365032331847022563176899642291818815514127486753211570041764671437303541569793047301671324813815437300502421881934542575115632501461749511806088095433097733658112181297355854916061592351169558722952510461491707249760270520090081000945591908975117331656694274130410070323826516308854988255127298546151752229357324305196070273758779866618878589936501276253161404826466397337799335997691959194148644622012883890719000071336923790589824172427860580056982497558553147962668188427093240463492459772267992681191394035053995241059700445903344268486203358667687390381190145238384454970345058263289373966686104178923141288713319981009794947389339364410762002901567930997088345019970200325289364047372548218399547321742577772179394164696601670140166573816232636228883742460535712633305533979041851527672792240460542619759086122781064894643538268313167842901261396507691093826828189126511182457294201429357936307790750066853304786173338675978868124557644561325872533763562019085654555147167853668474669024651026932040575550606951124684780283941288783464815038636203716482873856317871953961736740657392847691037678658855906184679330988845750340781146002915958968397421322362339053066027937155735755535855701904288971478717096153873900920064454879125275329754663137652893748418801854936419469604060915527589973592723470419496061831059491010432815470027624774498732523268777318850788736101959093978129195541261292059019206778240562684576485628599044884705079867142546577925251011469591881512557960530364552308393819435400871359889104661796950591554131359610031598651647002629771782381338482134223860160449187522913856175174702330253118588516993866889063014677904715291725740657633125506355262106492994087754986211730848969442703093825344118106066671596446185635883825273906040933922965094549703661891823060839395345688648559434201778006885362346547350366182946574277919864910405369237352824607656481046260515368297629001997349027016262782268521534591635710925267884993800894582312814768434243946409722098553612209358873268977897611826878416791293052351537851052450088073506583479040165458216653281788600262282883445816528233343657365074824539987783891478086344557812302355558611410931478102618578178616903319272222124996826174052532050248879494320419430050574250256094923117151263517466015226472620789198896857918902859283148153010296888825619306421947458352402469920482510350627800969359831165309452204577529583268989447266816535079812152048593122935754055163286235602841696624937675624944343519574262089160292800779233191328222019874234203889740284822771309872354500700962317349398919021148063429531492314249840364912102203471326195078677828630284954829562639165198489829464618203092745037424915608899531046240100374988454147722820990050265213650421456781014264589982293815756302368016954671682519040853667304486734038766127204012164339265256395129760178164602507676398427754767491164958547556352842970534935164096094615558308870160291167232230294507593792892532923604482650196076570110610854625908240970704433111679958685480952396516419413900137079304125419777990140332845970663512901161213880795961019360716128227346403704374985103246968889639821130024008998199380936292930412913596270471441823082637378000256572335140275073370068431328577768257714647954113919159924589551838921073582883570228961345458601951778454305618185378044123948547595903005270236827911828862984685794061083653472640448116175022204211993884534707536396350321556405055087515036803559409855392299608720700003013428295218972736515546141562829392541306836721896352200433378610813351991958168986631279839020632144743514286792082016938342303674407474526201676034950335459619887828638162971274814055072044829800833668954875149694807619175558177478678121284967959948024742424252988275461613638041145503796805612821476209185756941351550046785278525729806499184014021956817407559670508152761175837866703013352845278552187232739452045888203495739296580246262372690115457378957029900855333449587153636873942675970462157240548387014533482867086160953062629810275033209922392791021103604875312968629632869361129278359145476820029330981082761594341934402632140942628099887324572542767113884773269003914135210345870538278609519069828620021303642495069116517007920446871437157418170085514345893722000880863446329374495126504524801581697960387247908266169281362309978277147367162647319327894288394393895644328566748751289770486637004438934111536977454095550122195174436604407283089584821646781323461639729510429113896207280473204648336884681189300688613724165366511391084165012182654967129065359312857986648630144873008547854579702845895394283908177228818731409218069996743272366913483154665978873434495057250602423585908952919652320096860312442928117281566592170743805561823929405385261675172625402827786191220909154643547659251880055537195653581047322596345224543356668881959513916040540121601183060484492826360631231024053871686857340752035409791695748452440594932298957946443756764940293064257350280706950913154513831445798735920817313571140639920108410209776793629883905501000581230788739683744206323831495115616933923225795251036173384000427552493145153285408130986250938017803522567839644780601531535148055923362949597129819348896963841008020348304917306177222958032681164891466870510618477618753585261184935732408743134876116575827463142720365465662802787521639020122995582767639379859209286471232595578097718047756142204368954237647418849829214207457921744944380147670919706660502440338466211998289501490174936992155181423196533566901232832486046760533349664004234982286202060427463347774005502388327530283584315302621262156461490082079344717531652284845960140241642125248625955077921368648997886324903617105076800586769755220880534298055184411686512468437628892606984157745974426496543031528290823845140543442747006325988211814074712714960685430395769962909452375393501576592636800762889692178830034476990329648077864394751574619413133731916319873141031736762153543116957182080621451856654417659588859448448473054177613966035383293462921511650188857064811283541359978221181453109429173449459017308762338221744788040445106786599863328562220924488416056599704719047196524204113660120303939971933143284420443908400505127301538043641449564776312778380705557014792828506456159326145235026571886013666512555181220630428782128747975667455131009272312507287894108723579056465797318819205796875885301964727815798141739998625978995793652827473613674523715222189077372852061272264244868076479095110114335769262011171983696349446283934877472917803219373286993565448466314687012728919614531776636681972240377932132153457188558803220476889756699903177353072385067751572148676751806915475788339874846562257201833690647368319432667303332720471692058441793575265952457936925830065651490660851548337941925112224640992708502074508163943097882077829628088597364929366559833329495283930870056132141409545161904223732367713915006645640306224959209359896382712985496393578988127081479310833138448080602183003826811947386724082335263866747184835025431068177780595392600816646259570453260115713080408108214916658387838245287748533728734737726388681524338880615292870426632434806145801670437375002625470734465980798127756840884234012477839953046865179913683874924334458894843997443376751391237222040164503401497732467239608517213916047731583242955564926439632915597473085360186733708433519961625973610477667070029169739230026828646452625143231272151698489276540841446453485511438027613226822330521980606391632519649811352076126076237794281679100927131004275161978923034414110064933493255657679601183483413283203472528628587925846119194294732215586805155723088142685078090323466341530169507457213739870004373405126313736796322023864389965623497281142291800108405352198341032488746435732456128389469251587011213808244967651233658304707081329449698814936347542011277834160837279827287172218525200291566466791257831434631430993899530996753459475824157036117848541270848860023817472698425824256318093113323652105407927970043886222063044431285438766681653592995029361024365981203191047010293279368112239311054385874264250427096541508043381769321217709902498612654196673447092345078744126916428493303011575207999984743305079749044739078667735766128563836097645599149580476905654210463047925080776883629954605319993647226106046248752702125764285088763784465581067241716645367886653161360961854118698765515523592683020567068825272383781547753927770489361964497444957542773087038627348756141760684196364518950073254768387151174752189030549776265731894050286279409381107214844328594894279486785539735082370662263690353006002661072653785264844499597998930901321594215771848696277695030197422012447414105516538129932498655280373800434923371858756952768276646000806351734185545559900490236872355977623570072923249119575573864467489153853658105759794326884955507907853459430825335593892086850931234808030515089693767584074041391596353268293059415605121809916137178423080613064101800417097814534430075639834968650607212660780262559016023643600192011110487182178722718850012463929925603866258587899950912648810756962320928317379784119701399722804649365649191956889778012616295171574669182356104800302295971307992530392956796681153572487492082656250743076768195046324823483861256187881052970467284613588004022515298524440656430102374681481650327654084337543605216574263107958049148232189570570072693620999775465570333498692943916127636011924252787083198558262808877331467316365620892651161947602657835179327358050458623483266545316621851852957128293583239579524290660904588099324633811220278813335262708780006024155698743591030621114089325534538164547613406624344846793358885571013107250200806150358628880404166986759584950865280079505021388982823028520269075836222198548174635036174527117268851666850983025318031851104529744587062178585700631632286538264928205373051768344617829477433962512883511085325819928274842254805360560644565655827957776431305132738493885799709858977208520248808641549958774957666830905356878607978638348007172561657415295329525736148415840640225831822473821051702070446430554857758202140591477383246844534328093978628488961908467196226259973919621327522563937253162597391011610426619512825970481961664846715936836641857981280708457013820473412108843148613858287717926758211533059602039877993713866016361589321036577747598637134445110182236020808235333621853579106056463286428728026006239015037143202654181033996005753842445278317007151363304913202329377321981193714892583360824526294310226135429827255461019237340069177905888806987769708931949375476488626133766762581526067739113894624238428566931724928037385575017618107763671551431377016214455015355392103712242178317665572081415149822424844603352924806709277738189839267279968747882291301724937508615207658705226470950104308069713101455484706044318004203759415352442158866345601206713393098722670434900550106308963061535812295524427314874948098912542990830553268453741624216505724488241877846427432156747051013905809933061789689684689314861650867108929453120153519479893457255774278567270542463724831971438476446225450702029306224565223113234252330212965220827318185546721298414509266321683667867696773948923242726350733326741217277863608793718655185332267469149347006333667151883590912925961909435433290182593909848092344826020069471319435539381075698612520800424193591272288602133825025751261917715816944680346358883753840173854287360043917576673895877031854121552275054538203360577992661961875044655504063204960370418854672527843592319542652724984270568992830919375546579106921608791203251667461767174332510225157141974604028555521396198472725750010843172336523554868509059010607225626054970264980610968254086554270654671390140540118451491635006431695026807682327159634793057722846049043564869119974415120064263536417928411179515994914857109700591900996178714520509170954262754817995505134685748024782445805967908126812582564658075356703824495857483364387138051457193983703267970140733254191645155134838302964629708296605121974025363300059544644893316065942017699783402997020662995112494749003896172767825997778453350180917743925068969189093050571684110666826022212717729218579349754678704545325861102758508851442429126250715519337194057545043078035642999369914099500867998001302896662715893497020581461498842149993441091924692278711002803806397245228068761298375397196929092376256524355560188649550117036641136873718236583448333438795206049616363642042937038293621982055176814297104328226316402935149046998391049010259822608133777609851531255649983842373299478527169414879882172576587062838579623862368998284308329115352807702274384142112283562188172510578503394991574851050859614097550037504701303649289634629134427311480141311709169805836131083441503002715746206047022386141638414753574672398621860855229984219311991501831999267990042276090701812850171803103912928383047270106660392802850966910287245288263319318388125238942360895772966853983138704506998674897732232242896427428803390593670492711306688735408909369423984943336807253423053687343330510929503561608439431395369395343497860296304281248501990693398455297380685339405928722564469892366872184171667736702843828840573279142106540098023260641530739223862953259931124476206222648863791698753937624128508869892228322849950642248189081444826636453098103048183068093237987056952106509381111618016674363500897089642428361552892537469878685757132511703938140199887037029403167946634153707827139813947185968171160481247591551294052483795139953651935022673884819385673789328712577312295426520258527561716372304418225365290683633649374980753727565637158506542517202299848562105610703518289497856577306782673825990057901161011840360340785178561594885740010838353257674162948315395459409384678693742589007223410081767361239260587909551696746966588249687744169398005747699033493232392139034922623658643456595332542087942784903965509659779244134918630983815266356096526152327584483539403967047306128188342260115946704763530507597810425442827772320877613108055021788942952415469882449969388062902062171914109769619948757288831531208973464278809418578846590165037247455645507968160340945685323403387567303823370632460158386145084280707155912269945843659470881689540006179355241193509491958136765734883802813292570539789542348325420517901529298319912847071846344178059843482063612941203512237082178585091943511382515151677924020463324447338657295866022265645907086712731867162923378448519419240365495085464052101459008613434059277020849382411239820928250925262758900665807936369123018916934694308864143074092174512040333533953717159798834042324053733706588251743302801396544429368064616455283527566995614420223227401482932388092260421063917055535713148052190017130290074496223866726279096329264826634226544671010293088890120449018492315141081347672896314647635260985305005453520585657705895288129775326485049206461067156830049316457959701675387455100972317309411207818875718203164998267513357498030003744398823275190514276727480477100152157684947741970263183323260803930946843372620314129754014954917053898818981934054216597083886955764431605655670937001764036088219573646178977580071788422850367872587389170057985769224144067666138425385170746564890083246445191290929072135693502120527392529096714460551564185168079591530460498654184201442079204355514123687757318332945506619478233432017014985078716500210183167935809380997491046014328312909235313858662188338414615812351631477050739111308750814038765240360074949633107876742991509987862961676016348276258979624168463503699560720751893424312457318796439825544893092005916908845514405779212444305855083214967657356677548196183957958336581786152288872656848768945628935657102716431233612176109850109217934290487936376280726081163552550665747503901444078811673345762015406703587769312133970542136654852290136899159425424410270160906141659309076155858614034416049097741168373551037134447691404328512222553663476138452967957123760775202128807646483015467644250288688453863312207522572358695084383821969114585027050639166467288076989858912881947503127897907833010646555315056566075647180318436356048741953276480270803982645770518047380584457711530381905858411777906820420325121386212131485649382116575473727936114494145616380491334596027554095241941096955712648439203929237135332363019310856778843520007284511040967872155018516388308281443405976725396397206216541057841932048674607677246022775822618850800586042715711216906944357618405166111333396919414545661371963782672011012595969548738186654465520253158045274875894402021112871206909339309320176767806137922924173561405686930677228656161548115432844379345541106192941478423913665983428736221654088095627475686962704810727949854933433562933342191444185134422982211087922871970300980525023036545073916763251547633036375785673285292203669211294407857805596093379160968412260100315653066556192666158040869892120137140840198471085318685110881724809804480748151358006706794249372880611223413626750244733087015108937603215168546241405289387762103087986457938769838099315002101227754745771454507301796461328174052009705815482944116297701684870291407351144618908807080595819004354281591093354545343819207902082128780510161595705859109756155047417985971412031792726525772221873603839761712443540320723196429678071611400398966775145615286116891242432676314171702012173348978806287728411753104380249238279903957557829781694840451649656677415202740559739800796919829272338389568816311263882951284972170046997341469115479968797931340712428976834415100751310385008483696262183970419290610514686543988388151908746807983612034048903825137058415801017534953858695336293791393180163430543756451229237364431904961684646933358029882012760958535359632800559466215503415381161146039591046928766518934355359821051550143862163648203237680995082974220416596799457069981638311044441383652727040880673225574541612647343130639829452665339605344183622121195254243082902020278192414795672927767535839446744521909722049468493693178113503510395594482750290996078090239781747817229554250046102330864145681788266497957511271931642303028570321060823363841851529232622694053339756749480978042331820795327594286558764266148548297836993909983325325688621716989285353650101598510089367559753399895068220095696290809188961023155224196017557653778314320501412863277321132322270577550233982823170390184646662224846229778619915431902699471345037773401108666366317101166362188143590527594458781845886856782773958031437415473496099533114685335946446690556059079410546316953802407065431309040996742255145546691235710360527825170006349135152305622181694985084828896092110617685276262730072443737113483784557138498205642239646927859646528658259668833082326494773476497962444708443913198695965812265736281004832549614946509952008094747323831748981051216435508923365408636935814242661912703980768228037187501883215489509884838545652674216237745647320613929966507772004884736206345789506966557934052958332273409023511002205351116770852936687515998600321763785023362054589991828157707117632084329932034241621794080361121025475801161829951420993446085764629410104204637276531240642498585939581287680080078847990973607533250016115972605990069712765172175958571884644541253694986065441924448853745891211718590703297417564554036885526581183324288499837639725500547199127592227311670486498396703448475102299932476411600405347518220415236255913003331921973188913010862677440608004720855454631012517177245718163660264902585471552058369581901603016957809410345090615681774122262052146479465236520199938690201043317266034522825071224867187344252924604193500867338750357968129832143817092308271150780455923736736911380965817438213425562820057728537993796114489444429279557712549047742731329948797668501397146929586520877343404962801672012999314581924493874798637632905762267993223619912094210490346988488624109289143887284757367320158717135620604606942263208264212912100394183308980845272230092868719299196064038362663455215723880090999630802757856675685548880776952465719976713425474759161765425033509207637330172077343380831975660195701296875284342512004942683987118245743972817836588587884980688854927144296276236157097098001721863868356713142783392154369666635048713460445109494925746746478252642583846755526132044507973932449266464060733488274505574038136342434214482050846171708741484443932545019873835019945589665011638059885314338712618248105562843720070881871649603346898562503325080055955652454362774340367412375102906133559669930341303941717149213310624597200057392404079490427605258460169068766452046644620437088784151309362590606482777526854009741424938351341123469860910940156136884521203146673665378951833108317558023626094411218022160560672337443897176196590900839724658713733204222287137426646248998733893173237547145572646017305910328607136859506842526386793371136311979394799706119137019634228582421622840290450146963930290716156201852942420152842936079050653906454346289342282664187815244732837304876362172655240727510196280598351689729082778518634207983628466031129011605414294342458121583632249143528919636757314806307741136956776358159416328114971422956827213933397341910499889927819139060885647451881306221978972874071900748395991675776107505739810705831753801358399870967405742544433153644832064992900205353486757983625321807641918240672258795373524314506947437723053189538472613100621751878940708730845932667966475172042077506281378022987644570404166236825699698319463658450450293701201699008960391852379798076901285272629429711441524920412617496549321829521804433177360622698154621810478085491056599909102468626365594038186910586377320720473938118138968487202622823174655357377700772216411472388778923241556223182400609029249492376282748135488131053125240598957500611980268265906346479177931995284563462680021179354444931939126667896542371856965186342109529072481705335635773321047214526437291989773531574842202156036483960061388746630251606488315010585383237811772892378809248248190750549452722159662665765533901249974818468064654616461543324624743112906029788133438562601497220152950007804905049474463481672439234845198418673200336803509448176057805453164638601248798777992026480388251078519366839560801176906129946304604964503375605060483414717288407361905061197174371287440314634463411459756955383197559882832139104231408108867649994503382342364278648552051439320089938632429580997558404990834613721785311581933049065949858005108246894948492556813914630919104864835051781579197137916461145511397509517724788754749632587361315887541615095275297737586978541622933153472553847463827695726811187556023230066072828812248243259661209244995788297376150251283144299390831282567938770757604386141708895978555792109120332769219842811372106709331070311485935782025409352787719824385944450214416881005978621407382292671061446206392192170340678823959454852818244075046759722229411301372329763453647653837453386162576519004954750653231376516185796283275838267284524359067082456130074127862969976364269383001109425350072285153519614130718734831977214703082965509368030776248893635439998984147126321308236071730509693631229677540494342217667935149883803065923184834759188022383396153745074224545729072185855129897784157207396313864573772290750346220037826448670870411252597562894206136264819326271089904405419163524130235374869043893856433372548616359373348093402594367752578805394810220727658619414041017073005068215800423741720501568646039424211810797298532485362339037918065013149866080625247673860766913427318154094107673709042432871491839544749917911092800420264959089983515751081060747825098809376811222670429480724628344933136490953845899120682604452985676067620701876918349617471668147435039224332126645706140199817298118503962752553121984085326344089407243016662927438268551009882343964780897410049775635579707423862052830469897987131866863537252816100119729388006079774942793796934170920276077228633930907237183348150849873877265291496235336889969312406636672286870205443290781584229718060095152093895359584420763073628544869871718351085571945205103224221230273495883176740545634269303917635761581165365855786512835698962898855087119102544455597197035538763768681670656217760448810201850279205528622238836912663040979169279901632591143325573413553309004468959779966401873513692734611556014715666061500719798671997829712387091384018891161941497184242794080642171352902403441438345913392629327454171430176878546275042797496343817889178004854732504901957196911866637712349770859536032009862492842248927706113539413879739970561247581352885190277276154261933685029626309908024684169447264917200910528251241331509518902503134852878130211653765974691793426598502706773215718695576819709462404970663402335224773668005820257245902599483058920644795195195208150416082636888095771465730205644566106255873449614525369530491466088894517684701556442619001449143136962856458201248844086921310806698842480402099255620656240657488951700717439236771117107592558237483218533126272936240015284239176834296550108406695114443664403231197042141084137571928915108270522545883684693754466997316938779952666641629557725458012225709000384677789768734254189574204083535342101594317320905521309184277547492030716770074171520462260368616461296484359484878478347596058468013754009033652895461605655786656004352087048735878068623483964921882193486016996670183547962051706112342111130806682926804235636150392983645469561287292901598664927485516436953982392655036996951152023523776302350095003443801149492278132673677864527482631307038058456897697571780867281964501321342329603343566482057923639867938735039864577956968161707473403392916873917994037286717763580073503559510960175426652745300535893177060121711141231369666686120011739365780341334701414921834944203597772408613735066116583993772462073688227211576406130291604815332028352561626581270061669684187362327573203357173878180630351578591476450718669956242484083254196735545197425528107186011018788852847674995083861658648935891055211253703532353221074535836845898164257030606129563105726353549607182324203423113085056036426831813702024801952678641017219022648256454363816775186596254024651512465151808354930595717947470533571116358336167508815889093331780672196657383360075823818525529876133111825942719276635262042415203887905212759897161989907026853877278902639559885617146885929563072507644884484940238295105698361698368038207190619760803426144621136375438041671339461078955008754326199343334211241468247218056287212341355877939926735519177769192508352261707537149080908857060920356572633351467063020466163541387934538804378268952471004727638900488841922073120383172889126314203695670046122209675996059301186102136582993852419102231606885217156946005486697345009515196419607710311865135628475677981582275949306583605028197683834530434614640857318469884502043191564901966317150597634667517287861726050672682140364673578735167151432433777360229464437023481658146807072655574496608680021475086741211349669380510417610339436233436174133901636345717466240151874509675474596677449608036548532420635630704534271790804378138014491223622636172554862382871515399102100568484217141485707581377306241368188214077653832225255604098862192552459569732070905080360790013320074333598894318212186657749774248950679965413903220352492545943846830161680170297743103952696487378252238667832781596544503022100045286184345987179057300534858656115745031116663798331435756594001098521846125607195639061287367400271674882807980342398331216097675170673167999870658360945445196542766795227001392582086910534361052388466180765217705274004203654433896007361739441467129359233321357469768104759630220318659118238695678886541296686778063356494944629411063296537901353857868921642869328363906765803374866786602942424401090955661604890826024997199605123751272363289343261386003875261668489753435067854219098580049911846877818598742387350934847688218666025696055099845539714844439357754441332448929103801785019596305254455947391085727176359240178437599070757606102050199213388882652967656379215328801185533937550583645065744542741336824189889427625690270641515026989937978401465142733421660078125319934480946235151300159756655277075005297593730153690432073085304428872044631861407484857805321154089124786508436606571436838906952544319443665064483667584307215942798770648397436334340278474880907268621445664207841877115701393567900351841183002039805679079637200160001996092263347569158622137326827039001188783967828833429277407024280554807497768576738736043193796288642552025746078417662514953337810733068628617369565801580589887072582571237612502402108578940777559070330076274316667788130557499936246229943259404110149008483853877990750753346958451583595822939235367351811758902442330028241744647373760979134138995342128022865069813386794662835170241345884532082568908033879013907616420566182492196880389404371407356673615134726123877057623859387137918296368102840754502716134537821112500253921365629570425658221704361864398312052715710823769681219467325132360224021140058115176921762472390739001817333463740231833402345349671597972711992900775583237345612559111583238943650590558251220218820450650450341698415746388827235761693358178220548415767649113522575629176783680081388619638945748372416721660522390595279807220009860446934645148370814710008631043455364428109740585464950519210277329383619212107282362101204745230553011853851565646894727550223236847768723795075524789017463682148307085585351957030380293847450304594029518609433925970291195707342321802541815904999194316687604047422908712100880502529743671903856152800073216113468796107734466641527405825312690255672778327880135191598303502689536073713393576357913651374962531657909352070373065394158420474616283250073190434179668830690405554522716684497485032116120470478131024493253654289994167459646703873261840390216268356062064779817256246397589669823373718008661848727295790358287180413793431629344463576022035552210014420413232007201869295084723559508082253467439587773031508137909547779801717124851537333990907501110351515907519462230496494342309028655909535692065350613669409029330482962665627074899278572395270526366256316350490248719392871160433471898246429818298292544821092881202242935202927313759581048733751967411192895787801036373366126947214518167621029439058800842092304518294844584762417406008371610882037014920335825079122168549354825721673982229696818883193652509166669871906255868889212690727494698045008526042533532804345747739475139037506588310954759674591616933267508811732915368974096433804963709936720577941887493897508409121595821041781566276405044828826060736223291455516282787249875073926890314248782603551734250033046460551284771050907488425518963905707275006591524845033996984298187932279274121230963231335737018000344871587900113800885312066097302978323179875765954773578993564737077814072276895662818227146607695708414003572495327325216263350771110338703307518539565736708600467141125861250918213226081680864608877587453319321041778132755784249503866827203395496913565790532106086399989502180622295551344331304627535333054527196852784723957039845062299653805130402109744858546093497430663258896021732420818650023526877641040857029501538878279632512319008144306876398714527595742228449465676490412283921174793015232845334407995104645530166363320617234666548316737560785968338490441204433258880732116699719540590806278788701294861361817792741632526678512313042000728873402600759812339349854286183227485157919416783520173338358891826907760821785226072055839727641021307046873535568963810085454855381113959244991354350916607895292876995929373883167523035258402527065346058802182677706939834959654498438129379920724502696177082800323535935964617781404636378440976384851191802926104222336115015041608531098002128508845014065368010336381435639320613631068972216493121371059080378383243679023712073216788815885612978378540257058460107431959008589452545210887877205426713657154114118887355677410412211028618535225018326814100300947190138979337423389634022578120800958211603978584646868977137425675387347601200797369262586849846762232144961934972286715340675924409449183159687846380857638653911056925174113705253501468620808438423257819143965314545656540252187521007549476296745665806746490970182540634792033638996570613173081100022200358051426983855458638754232253402236151607472607629385409330151797510370163085995743351840020442368433105163196540426364605393040366023962260209223745547182012595169592457206815379610241170252525447697341208658752820729985707715120320668573351748526291534798912499692401758663859107904405845564130782378775351491556513055675277898046610936277022000961500387295356426608753926003722835620510073462758615098927989642792892789069958478646508046140513424906165053630023282763289712453237102862705529059087547186992928051470292997871351820048995487769410821090571376439923154203187113829165482291977895155787559834032938317567317099449661307243992268914013253327146912815164699656666846683292994562095903367676643752653698314664804284252451325464855561358604471642301845815947097405435339864239839616652457356778575365591209264263295888184640925955042515966540894501070599072272046076951234071940518483037220408639144555675365638989010538294410580392883827781653746349882890974484736029337078748424005840686757298266212119007724542042546674926131938702249399436606626810394964168647442264719172615827636273459942812048010430501104230897531816767030536278622017465436365618340692200370430783129628387458837361053729976900674363773436034683811001148618129617246386037108249722318077327472161230147461575021018286199950424716471341397026060495216406756442336475310120174267471538810877509289589183896375547128345533870564816672163352210869351117231366426818835997815504118117590758555949806525883839389962762900843303775361425838318054899248396425469711999886074650563589110705852880871477536594857433769221914864464801485396448135526119136385415375062737898095073973507635869332429107068419888290693804906742866860344974810560543027070746009736957382793014295653699678797115093977236788294637250220372027911055098923553148207925124145329687247635749556458883510787959232797216241137029761341397820011235217347228187429175113671171510345671786994210331003865311075660496992333016243464945909164965205798042374869237867637334566013585481548403740724421156228138697057379192051604731618943673423498590657852240997219231799540152028143960181027473548024735724095610969736324045415783056686470845597441473707959409688036460276696473699931182412050771409615188487857245833753017540359262566600891310000844624574857769411102345206549348876262979187730827454778678504598043593717778517435131338439563609343808955035522246722152154766135368199682294892041967585674673891267647434151609167677502461465033086426993076725167622524292058722969632993325264395764700559882756896466460532178838820582946661708500450735636360579773062711559069593172961763150472925867732724523296352343317784864740776642438879968623298780006192620078280614944600073692432880904678440441785947613065969571752783917777119614987727080112570431108320559869549731606290609941922501740209864720425646206032528910667041011261251385394793709586942531971181608188606643993934979174879565992802076888525036522009580082290610647093781482599470694168300627284473787561494365436731948390338255767640178231240756679414241061050886411934573003242083298057329687606665549652920298837927033171465690348444785411466615934717897358429229231810419044478183944585945856259888223303926374411561856624907093736005789920613022617592223533573869756594946179593194860305772727067012473765774035634791400159511885280113339888571499308032714863261287427391308934533707081126915441367423428096843598116150785579920720802547863519643440750566587783510877427183466577119883975935576768043410328013195898897963044772804230361326155448909047724998222374177459670299065977218470831451898183356411648731771855743200062045366014894606849052051971849341743972325482742141626066406998085907936060452605414354614078185128589147460649820579250170778857904368713345297880782086831483234974654704117105399832975032453057924706418061663975589135102982500609430869804123207575746822543607650910539157243860858545400022023711932584961230282147003722600840627455739497060657968831281251946768411544857184265789038498979629647973748119280078742983778826597161866371105208716357867878618821878273812375189939157641643197398508744560422993384048013567989165004993517456636392415343232433985232210467372599388327388467679659070792892444421328968734297858738970076419472724396781455927261206443615462156027958446419091953453721315650343604314417609166693148297987951484909636353406590800358471802093911503689867833264553706776227352675786570559482673881225533515828761742231382928529798225239167175457999582513882805690136430552691704824955163273044869487563051966368314722407059209320063407664205500087458813179282926235653350206297644017175707868603760974397367963290082973503990908919220979141167754706823083007396865865208373231933920980683942916954448241529791420507844923523365761734181680863229053177265203226345519467022475294204788935312108988298345216081647731223460093396026414692195879616457916410454275224244997835418489637962820804348334866613085861646676051657768856291790080319999468207625839534650215539207287863285850183945683273471218243340902979979308807075629362580952399978056866280787501736078402388857467999409512045002100045670942865241866626595789684754755054787003507439332948102160232130037308354311922249164703346577595033002505017040631581411337135315897529825019437986120920314121246132187953567746137954391396164031178687125624750860225518034454181991100279962018767862802749319792050247053138978463813376380903731934417732026285783055960381546347045232558429653469603329956648174782350091940430000405905148827651006425859395176373280721077302257830852128274643131001722205536571753887537539652503404325675711833497955587517890542210346993342993361042008526326563473133392902854239021987688257742739330078463761281287113795827945094488898531119093383496405084023639121898642218024780088467184925259759552357929733298511185753812579750156365008729276620187390425486115318697344075983131461140959618880288263610016056145236733234692094502609239194757456515183923717820601297373415827797188084650074716994056184979571862154632690589351308042629872050368070454658927531979753968933501568588279746019641260943029512856764224081905830945879531856216360888579995782386353350618549570820398945157604230673998599467966869179361338494918855105331526582993123177945188809586750325302241963221961763183970753323895608036196044047211169171577200204134585921528071655505779999921560581307640549224089363039291516387989243888078594223825800717202513005991173348517254780383937430891432071998048924918034807310538202183953247982748222716651524595956297126897540078429757563103535148266781667907819501017764379469101849522432126806494075517579757369756632375626203541058822821917492038750374578106253452180694506201081839792653941544383550751646115732460207211287207340787211912615072308755865499934555127523621668785094589467040331237764946894951961676753023597571948377710874227732169155780165592135815799233735803756657805769973444330905025589161788116009441552098588207182306694201049509113097625295934505630638659445191283130238494231124253333017948727356024940797150953123504665973668999717401680898679957145349321740950622494771308066978394112045304785821302313601931554359970177385173296899780745964989565317379749016514218350516367668853345440243327588812350879359219188067524864931163900569199121357829191760818078793513021949927017713817491171102453492622482351579975294782668356513798360421921839451374449003329538611536303666803675208787825386693360410501862947520962366628345260739559629895600606774916944969548021753283626087607833103572960232331540390421048936565244840678218997692930831108739312001771920199403030046787420180392543914968170014936695194477968098483159417179477227388999227124333598520694009241887403032877048599220509287291398889899553983330082782869407685730537783418679817310199532949993884776035841136481632022636766331558980332018398192461354904860516010990957033688335861427614922245760519198557002750122703509236824723176798289235874399466636979563701259857709075025060973175556644919510447314009337291395451430585316125472457016050608748488387449599147538207453581194281244031203841018320708557648297840557988550167727991961185908530229578477521424340762349111255084701736922721074997963395056502555483894858664792346202369574222590938505851387870924060846679538418315326786719900149257751254670176044148347386937795235664133379045548271742846920023815686474005500177312609638780408590867146665579200506626628421633993363154269186158567699940427375870932941377209212280457270769739103960875596358128600491884837562638834549046961410966144237502014029574968903215348042870821496280639630590453687942013694328523553156965344609050605311239224276902470110817432118328619320272431622674772012945776824943362999629358677436615760010413195245545722490872699820783451015648625141975666531810152267346828515863496289488161680613629816220379011602463629350249204444614643262869294541869967488085704747539130287323244098184561190129886819711202875657582624212133273154595850303821301357985236264434230588741617663427033871820451437695508994325576788766380566777496750284341875426074643618287214718040746749659944853487771128684596336550743575774749144749180620898436332500168103416812181412785733975252665695477482518105129330512415437489680808388356093897099837329872786464008986057229736778301105262705132484386231411304726135857768061702385364827400002837499978895997856185329280824416896037116108102808128625644356042937950180149859063062324667296700610324915176035113491450628174158334588576359589968043828501919551897897078085554729393655955528749644337136144975189397161697551408615985527728229698008621653195782637351704653155067204309270389900351503946302244833587372265039716030902730353154820452661230619178097166566568642605495628801788979957327068406845760437207279151553825263038957400036008424066160817377176268483894036556696814817656577360086777069367143914648533706337050521939251267459354111016499340211099064846492066347659527602313128234410252979739104068443447321617633653236596605646236982177270191487651375105062043506775252190342952963764410777296163463217875610699521907638671329406559617723039404078470723014317953145075152558509728413602366322203781792126342966499400805607657155183995314052682419398362778741616514939369928406519632484372020290353034051467399586699094540246266706217129722440327090445273808940931576409167125512845825234283462905129645481875225432755704996176742085124599876507834047442065096591048453620213160837840833827316906770010079967834524779636855197960854754190134644282013496333286911185492937003170940858371989941321734043541934962484045461220884252845483237746616904946482278284422067397598787039404450044038315338564076074894312176130498052593588938979882234968344248514294177283209409847001495451356293904450188041410457981871397152381175895200863673274467436831770270301319339856533906188007661452973455905695911857248962693883808129105662919311708767132378126755313039759746914892840611726570027302296007260427385207841375850735070707759849326020437847440677125997288055141830374363075688439553707585828569131585711298287382236843017047696670565407544568139996674873079088551614703841883423055503117764017926096308846588430183438784806567629647480739191305541893839385770802429990035612135947533195503383154226378165988695623611199196289560790412120155342144641251188607893274945864955969222412756024159550016441184286031197749760132403644354671745692342845643001697227564364431380255985987777773319372128253827141499922482685247333894058135069452996178416941054088054652216606677288270034019674207615037040774071373420025403776630315354004798807317523898739489556626834544219003619053162069804791758643975377915046104566426140532029561037238749220270328315182068436300392411024301651766886705508291878368539771223751981182137918493357037476148634608935976063450898901884476708435330997974508048360316552214526180848090463446405174821585085899852697130984391166444727009098234616185548321990796450101177696267345922622156030731865092593004951032834401318447016181317026118914641751929631178208255875134909859987137903717262212151192530305723629905033713221181796758366985477035235278323282711310393758727443502872439043120625623955121081660576169741299122550285394827909227354960549432562205361247725991347462719820149118425914167498005394781481450433727898485956611772902955762038272503085416188290567917762878949279649973372627387049104795662297065541398809804100879843684535367253442408012704669108367735033762311561519134821170933452349050995179598392231471883191130253393160686477220955223207922564545802289221498542195044003485613167265076198097117927248072096530570774527745741811278289333005561384883010243267259754659025902704732791773150016108920633919164355531706615393504925706940740677022899376318671332629671655084130760997506153832739293718284424682168532479882847468699981501211808132645809589967884303590781261606645202106489464791348526224378218612572076686393978046757579222461663671471766622133243934090592571065183458130124856476526409199960659763537787830023142905882338588616089634185526020764399966142512649345502856942139984437971028633418253532693990011087588601105415506131721702605991678794449410470127189907240834513575133815816029432397141477274241808386231784970763160218458167292626319278797875339430359610238144338293023564301501580489850772042592662828126918422291836819085190672396378332749739353232474674472425622415383065944602018294408285381481455760067045836465776735113339467191763412684736955006731552639129724747321895349180194341684821082654652377495086798565480750189605329948594067933948118728411452788439589284352723781837936757549267968840849713499234036291923542363321191223133964071699568430137804554349579957971898799058984529592994351417710510833888602756351766794402945457582617168259398720242591520503931882979453868405374941307382275885016120099081930346583418198703904270617598818912784704547390474212442738365011725807140142580107568067794784856239580152602939489699757102379790746551987829351429322585102473515549134432055757923041914608646511305794305138282167543242014565447363740375573905297375079096669419207645949925080555695181326308755984827479039796504356544421143661338226761015139399345220201516601528713728356713182715961146247602453894975045538677685939177088406056074656463520682176565759987871375089659629408171159822469969695798201605713233490775245882270570817495885590836037167671072881651269741190700639171030372615822352272750254578928764040103721835205374821124383915406404643982347941512928300409352370914986007796265733123912307335469365368342756691840366958955867213615588378531901783042330047272146299308637603519102579592770950823593161900169315897158965062574209757906097029092500825345483720601669940262801078848626225581573563087659155254717745711461814872238639255593239568622745561633587031622666476970582374074041917067259567433065511252579087490270131406469579677653900834321612097043290503855562714502557519335995691833720196402328157073859365353921228470727158867778248145763113302587533454838815792557140745801487841817799124561576031160903124293179015989168795166706942019487125127514826383367262558219359929528897799119454601859413396160211161752830223350872201243901259020537455424848516691311619653802905353135972643888287718952783141783236869614625114581099203780192904721134273295730391800107513173352039704223372255770743372933663362421810362092969367278578088472458290475969332367160924247129934116851599935083486854772363504293717321529794060320884852202549945656751494270268351263587489142833671044164434456893975074887037153567660569787158889042384985934985052701488748575347843835635871347536025858698832479717359297886389622408114207615312501145703720690767450852325102840843045957680220248314059993845836271868007907986654758488903583138969696023222854065498943693137999300689839614775878210005123856634226191440369128551946281210274506630696999678892383038882482126600291849338477736238393672612546641566099186643120993990499615063753331367751555010272903660478943909522614683318186255003096099898898874209083593822684156691655573981045223867928107696066366006254447190788218547047540270108018423731283423123186381566665142532589518438981855427326965207439742541740856519064523807330913583509407025542092280935428068894625930265507839631676143303384631597392359078815948379944974533080649646856922187046790395535790900699207941803055273558996334829564518010427075636713483809111647431198015162943013430122235967695490620394394163064144137937600256327047296984922733249022393899242636213415403724657882665123493712930505488914001702075878263360188972176882960574312790022666775353946891942897042653031327145566734480497455747657789706356743974363631965378801865769705598661035636024276142169208228719498727492268725502546265302031294735418655378035971751366536188991267579373569308311362593983345892341048839531160901627742423991393481003954128187033942486422796309122260817056966688671710135231532819705672207785189892212766389527315179066245567601291726926512249639245520444711974539940442783156573632163234552582942944320704254112954458489555126989220419696401412955428862162221926908223033695535034424777843051436879616197985349844144363877410309560366861493966095149416660993736420037383181076999290788524506862777323989456335767336281209945991296261480528603615903942260395992228209302201485501827183072676080031238235159956655041606283886177523888033030469031420120253455206647605581096187551977866708911547291363170888495964181616682875677537042518920726622260754483945768747429009466413498813794127627443923464726555549701215976796014245755609732906406941126693424319099747259425483576931866594711284594711945376414658824427230626389477809640009306752758588696442170007776071505266422656000213560766985815480221035631241107129639812794726094920992590695674614119920332001493071423806757320189811374443427465815011086756862234505509379655095868581800478418059261035400640830532158915736584785817385838829950033085251039177167538859460860189057451881942507043246952611848314603486131481042454972746341880278517429993543239776016507036392784638052224258862852107400501144838008734545034683802443921359711716432752066304340415782705867394785462592208080590071012466834772687007413279660743823130776981300698332632436898743307189751588860332771270225772662110782397678038991693013628009175236971171288597823517998739852444492240878075607568560130147856012827836693162240658482282366544435582661663682806990018518707048748150037125817141189851064251052237689980471825176958019543686709346659375382472912230187154095400035301307709215718469804235680717893150022121688308930222659912558434164576023061009216777683338178956412733577725853289147839804945414644115060256765117440149175929204953789439240483047294647666991173672628944345330512695288447728990110543897486880355677301605470867190144965979712014948963656849716087740578843037631347573771436134648663863706482643261943414421602257255645123136706287572411330125913588303107960379281218112328519123350548812019529140159536847830224600386072927064108409505954863289718840155548023983219442320877094571498588514586146032179670208232516963269570777816329873795637758953393178575153908462142039524117784604857527416451695402406751007220671691861107780545106445851212140821051465286533046171442411111686435150396032840812355283344115442024589364919322723562643713816914610297311332270019580850975214371584026661886212537343959973865007156482393378097033552960914766144623339254970098902457658699335388049937336296380547372103998854527493733877851579858932185523376766560144272697190579054109170637764965524729810730158511160543822830681485004919935468683363743472419878515390033676996208085559520968088558975748635464074312152844677053209002513419119399373593572194358633792379686778962938442541040606841903413607512346244065477333449717896467947621162467019198755550562343305545787672829680021471842929644513625228336766914142500388457506613523570776817807532026527091034813792447042873472006919714504528900868597081855417953558204245521446750477954757187577848341450714534065852803737266985910442663230956364670052795729673672139116827810014975293626485861207195073428092711992649625317450799558418953456024063756464884422625815466455490450830987042387633644227211644556283606258561783691759257452504290253012271274795916478606396661189143183970435644490202458737849242913233579803344395348946388086241332485484353013168704910394878256924106132103047820319737386425971641029615650946173460843834843833081391915755167947453392074882767969506348933475035815327890184164816949744805405387957593391142194950931461554510570475438298412080336507658406071800918661265727102629926634627430284378529469843523737023523358878280010178196654744564568595993295485506183056560041034803641682449816918539353743476412079817573685175645313875296680614679355971031009652171068413257472628811011998088193482166355049166964834646989741135135821285240249586462639777214409923165108790559374517762808659318751508412162692438689453112560838356973370162487778703538244069607623379898170033062144258230374765966124807347832568158150692603088477638475199514424935392841869819733621045812979541227502214421798156920602524575019527253311369026411653863586874252573543596161828194327924095496467763723132139998708972898692740263083759568113922121183805916804374787709501868737373212812135408959769268278318493762414927519249903500485787201824679944922439608754563080412187885544350520226652824564887631296898080416336700149362933957677247350714319579622601064790458241430944516515271045407776912986463768177184637268724675338877711019074137495537119359079399486999089256976261348444244187668713017907700232324982448742640480491951551400494534535740810972882898241094407168436135224496364227000660044691010664719658543500286898203140155939820142418803331170578751841216199082472364495453996412227981257194105244890166245208085261101836110838124390137960173377971700965699738862103486096865598107412914448590810119184361479294501393561301552734798492329075262716924203417585174280427112540237199992326200299941769632679710113096491516756485396421750155607473754902287753973292075674466337514795048638796851693971122789322519160591022398840993006237350195589358058765635145677200719438930680785749456720917615896556004436778785012053316730837292913462847948772286097730051504468887695118091184286730391313862459285829116602248384639167401825466281040349163896327338420473928585029472050079974078703979668544810801202254278560341531754152892873193597391262099642106155541549451080129363047831324175606752382987412416137759497527122029956877872687006228692252404381249359623755675183572112466186862295743066918635838316833307126047535157703873583594029194257233555575352714570798068134857319637364582592854122331868182654902626589188575734172595590167277073798362840393117511903923676937007544203262466738289493087513928911591807165337785972038402125764529601003625729465024562182468175482888553743486779447166947823447921102561848503311049750697229225181099203416184933730576154554077939454669176817564052463112742379162762499081700852997214382671973465162914679974515162091276949237736602427986905818477450177019185181700862875063038572336190218722436434011131213285023844914905007180814193252078013468546735552501842015294222058751588774774320637816008016364089649979877986628380731833378876467176955936335418982914433652015140392045039637969416006709977788976477420620351535091853207603392564702406729700001740485227026987691505944129620034566242356488577679946854919311580427515749845154429818427665040337340086419337663557265269970367135000540403980440606964479466235346835329785594143651721421866425785303834162616272618823449471527867035305232270912514239239663541356058638194586776855653439910729433470019340079195607891649861716380748122843817939885400207514873730814241681033107161361213783937725541166549360105389927977610214637504170491424264051592048538593502870125605492627524801420715577823392696141508374697508701854152652895744741999298210562970854847662899098773044628353599192844260191095551972316783780923641681577115556699843177715654353667703869725968808640331550718442292901626695143400712809250137656813407339406861688720943776600642479717356065332510027885515277607988708259411031385261234553131166239244627492826620925093669968054768044287495628973464066307978824159940897253830539926251867098399346308528708425845054841676543525722910822296785823360946480654725454911235480574865842836546805127461323600722405476919205928911155224283514569283024706110292025553545300984630035854684972115450302338100043093271765408701270766829607102807033520181560884195640343652765394126202468868426651187643539557898598644069927026040785161302522425086154307285810727673111225061989294329092612848242136080458974128012747158925130115950476059552948957310026343749780662397443286471064944574169436760327209657891036749773800353530696164773353859878393673489500055659572990218559115077326036266333572748423359245511752358506067127348784376882251943342849411796428506804237266763130592454346138036949921983972247737909989817542995713256111020252755790031344566917519060326029787144485033955867995542745072138570664957296530438062434580433410815848775555452534526915342055597936920437807675822652438625616747926112107296283904513318408525403541920473691146943263282446733296333459846822285141389921004910985118063106981392535392286668499008732779130558005860036263765702795432989934684860334640242779825997108402934980106672857244306106602713387918803158644310517369902069397470953165358465208203979495151707096555249356223827081985652809154725569227807393457710514155802585521388678379837957334080025411247510239060726366112628297430519377795974552648664878437115572655454616082811794803253016269369084060573646832880466064827903169570904770101007602190488609170479401808620296699468695882169987293425046778532235307550663456911425841256313291653957129077057790197924968118207122123642319596042898941408661897521735166527584173571800097485592082280494933090605585633382911057581310242366969506397861938107036097101895532196480471208398982479121599107454667588607025717372106685852739826030862828453364906572044227871740141892185941069447973371286443930723788741266682934613394682171356875667733298379079743598584371249796486603099540340224919654965477346242817602253507730794347732120034006909097518634897911696913289198674355325685773701930996932269778771051214278166087499765952766535400053817580766348928161377902798284336129992220437357941600129209464233657356825801600318101377227656061854725337402158322700404505813666045681613817309168507632093076428073462066229590251484331281340513723606078086311880948552049412528482069616745422447976964211338349375040280207625058597784293584154090208679124476440246384358424578154399827593013532418859407219888338453459310658243183152518563785327970970004479855635214139821521145874396385048702333479839688672210047607963493354567997672571773794084132894539512032752687319971828958214902178936942863686492415189297449617615639219751048001755345940125172307089581290326670361101487918768248228463316688821463489664402933580246755895761002037697635140178894781472442207329533886190572742608245705369588539676285403109965423336211723533605659489943305010553463740535856703494597727147021439585571151881833961858780998524453647643151053547524134120858723326570329228422124769820697531885399077115628575213986055170533322966261241627810223325750613227256539930765436675415015962489422843529284691766992290024745924663805040016822203294304944492741044712393579903444827344742519315401837829224011813435485809085901993742042413093297052861118975891204837087325030874217744268232354693757047919201804956834297991037919323142865172648940329938884540714664301182383591263041180104790401009707250533999924337983544441605687439171337365477665837558160824107517150583221518952256772297768885599769620351118982539865803776306639652335043714310514704077103647240367210604860536031514214090499214586380156115755000064031748666481794191686903971241963369983395191373451740577017369814111250193624175738110720220767692880818997238603295844129393034108087060301181608735155616129220704801836688313399169324019822127839323053219542954377220257300059285767651471085234757142976319961596985920051007583558268024356140845146281209506042202027122544232517107392466588064570995070262415715095958007455755180095123730469525805714168865545059481616042641323392721919293642179755861789533031849566513181801766589051945966950611574704924588144922466966726391134805982173515587873270098152836699520866165570652469862942096177835808956069151320392939844814051827429023977447846935572211404180083592112358883821849996101840655634735219748007985590638875398705757956803494637107100604436425071788704634522997927058258971425786443666890250552898749478740908571416285085445019527806536393775552806202878587527675647449221945676004484064661033723882092033799153163272885493040699588392747533950386771123642694046468036346294582059968513466302509774949820375844875837908889583825791078714373472536377645114932826345612588773900654936206651367952632389282978587200406934528062879559843043057045470179438810707704647642563090716343240648577372285698320271792394076195608839457150397933328166464874881993021906130282979816622081741561857850375886342229100217532941251157129298047648287996780827224370544273911316527816078789928433996042109984523250808208655287111321019772816029815669428913649972089736249606807134815180263051061904163598961570388089808006494358580511144281311999538736350226572901857038040681064143825763710132761704740773423107960738952146448681799004077704713132615964397463345502479195028285765137815703893445527093495015282528242957148575908191635906129654059246316116128882317780548361975931981559185815291711112181293437205500797273364755853363358958519342697636097581618187488016934266744562253440550716037567548489721184855726245002812456914522080308531828405872183618913327785753420654192119027566408584803176668717087128845913543633536058362968729940659760292717489648622080219372763387437396489337605058437493883643460062610274261202657754512897667752384667760758017627262880650526878911332127262875433386230039046278974987219135384365129790883196040298942926706200057598176319902357753907390362742860498386300378012057063079559788280156853720657345854820264285491992169091185698503372541080328175226011542896035949671942714588770155140238986394727763353238216688871864282133303439539364098219207590159728965251833969343836317689094098310549498690245723285900233280161067737699111983094606735457302328891040822809849659022240742558905904335428879465155693624678782083036680874986254482454534728402514452145812684612208212162128698296292081920625174337414522179595090606144683831575886691872976777405318618370355708115141546604497598092604187295864740126247572149652470232589496630739441168139756244785912311647811290099146603033027605093735546522542409966093855137828681236453214132775580349536742988689723939294963062736209105146111820880920222816513149931896817695437245985104776130812798674959020993659950227483613756298434064088483524552866349408010801087105536181946700647620381436867539992965277705693601734535526076054790158931199095071932043850181651722720779381757975997113246415608869529474879809934997411800962625627972654288558613018320635555185237140843153644807761251883745084926897160628032628697187236310491601165896531092647355812958025220441476580089818258037811780059664140928025839469380836183578357452840478874093037898644497651324386960285590022244844761840882084655445021914732452677638201462234888145925521286961999214611289989454324316860476748769192512241920518696244916063610810195145093180401079308341524705354649048007895421653133068950887281270104320903232052725082042121557327158488714626837294053281607220697447220345812170779834068463885859266914486564283054795443081293346113709887517501015017412651951931153949184328017906150847961833747359038562793214202829830889116224111807395789316674610323165129949577987460105906110200554754541639525363752709562414718889412829322026368346659148636700726430449157532190982451217820971543278240332929802889111455611189776594704028740585327505273420130009040578362181518757240606120865173913747807637562397651271432582038655592691569/483419612938985110296785472961725685526042143475773582765181520745699547283211101611581457827268513168097649230844750854093164724026812061427260063192062855933495202423226712273108555222473091879501192753407489018696846618412833716367893405250578253689937903066247174277262468917333422350806143552653198900968385486846157595887775701324724110369445093879836470633491798142336788953336083550155429621252149597866043950700759404249157348400755223249585721987990088551647401109765004157219478403642519103523158227219779858500178762200904491019449734790319786298083473407051943222092935154436312160032207493489307192473581682174312290250589318812363323997475031904030403838888475848970947394971888945766575299410640632720222126686911553794086511615475178430863997624080740681745785480814041957526111451933235847026373166647448098443099515878925738548049771752631702278309160025359529827850775713062351536279893181793659550352391047038084133535012824774508814208225467612031673825027999361270641007081670535312338585004519610228337795033636365036496134199888714322795357570059197289535441369586945550795598314465472160002693516922386073851550231366256667062490172058496389030607811933050334276999254150067747031993991578173859383620077911200972603876653812494094780257234305314493635451766689600791826929697820450751209179410618299052342442964184907501220797258805210470636207058163328785526663209585791076785584857661349214830264793958214888487883804679015284865180073356555975733343493553190019411480586629062225811323493589084137302430260950259419421934102035561732989350154981752899796371861885811749968056327259531441597681874064593805219476289754156592724269914484877319360604854629216582138379098240964455129747979645080034459659368904486799251190043264164608623729345648494600950590263648259909702970798014209322678565124508603874058490161764734884098750906840571944556727444025086744318428271416724839555359377522482526846853174729804678969603689563200838667179709559768028175160267428751111359646800676847375408656565117009131669538496597542608102570251169527528121043410762045028588756423457662365978917396434421600061143290484223657569966912202750527411794357223009169076505172940370089095786467798990657761069110871271047060686787961475974098846171479173277593247578825944059358693980626938343927638371576986254736304282127349090260009408268834649045122423652583756455785251185101445331118052775605643342417736664854918332402300590066470451879368307713560708489083656120769628584728729649434988641378091366486625690938871097008256435092261136244364789101615100372314142830188851967852432052815042251423718142125578643387884233433279616471576070499568849503029749922166151887758111421204064006839940794381096769874558277211851194479623927738191900738945430640941157837879948487298638888692754699916026528228090686084856805522851855824426434664615867222802567110344866624978092168340293721341584803436177431504449470508509160951806167152727402502192702834338056443466890508571974932858204119735689972034831146485640236450542078362735199976990668700156986706899929168543487363394114943915768588987377729555851400954937118667898878090421838830112392389831520352562019826940672192703676095006410141033785030419789762964827612279735860997837413370376617197650218659712461304761109266677663673285939556698902768413245033317337909717321888643856331506541082370068022734991304389906999292563491250984094168988241817801791003780835084387190503255806029094309512173810381588852221075729451340988891598304470768383423727425283038069197756652987084337818169684716889403782230252417851744615036804959549703245205079490687915512091349400092709253241533122746083598841394085281456206139297633820150674020508451589578792360527173303855491315831316544582522451793627667353071068458828675801488092817452496556486019500194445104862163122124915346878711648241270173292515718836291777313727163005914784308416295604300178473036552162261616418792740512711041425590626341317587863543260315887445496144273010274983074780761659960879516883537657763010692899858615305399786502936543064789070677084203583077851541607901918235747869851105482854301965249731965896218685007043991094600300569507983123897805105934709596824730303890414517440512324947258245005362754790960270514400296919380354969829182037616923601652156261872771797114876102294484708079468153925775579321786037134175336999005093840007478943532671657091889203809107637594868774950517845250166642322560562382865622765050641404465760397175411927747793475865907791410777679693524385838781017724195802855183699459463038303808604756552258637687435206802583651047189590775228138320161271346863355503829529719410218455469405034586305995291896646702598796224951831774196095030897079244994068411289883020861789794745298165352471138229298829545685734992323561855502120257407201281470878622864889791495131316998046180904793730637419688416037561940285345739506178730250513765075374418710279012503536503414065503876466817463049008171954336228742582037220494728224800305036761445573544930852075713116816169367280814525948826948876988642342677112063140606043514171924820932924101731885080484293624487072554977507543479689190754321261307578100764640949900362297316229084697336162831029862966347079081960916482068003829632969776490711990383804566791572953742289946218070716554180123596777260935150583511910056142184030989286268744073782629220103411185789876926976889656006118737445970621354128432427805285739917102459242925317924252125199503498096187441768706417472707026366647502373717154647728789894245332510817357823029702675955172673148505023382245229490223157411955844317311589833926890092981763850899524102666074803596886555116669898197856721982298268916597088893203451816653784252479791153133750333905378778602695091798853759684404333562131353939198820889680751592157113165606642883463126079420309467138136261102260321941096719900293522180993024414128453448725663048408532077939319029403292599812675689782689822111152699195358224980631178222496901133989142727460339130528181765114963071102500979779706738957099164507852299495137999948886295895081722097994256276488400910053669740973870670202944916363713265555798356894390394698563669953710288945002989046849278686152921649113539450922691726801552056310217560544248400364894822288869573954430445257381022596309857069846001155495223111139814644945112278157751612024897268162916091240293831600076431620910335674600308885057401136167045907114979284625294497194114942459636887968825634288554762776698873422963997552425069831156835833482428910567695150614796723599461037788179995695667055311052086903744436167749334014930009617162799249700768266331378451831166757901684394153065668499855959193897298572137526258433964793020019443523505003315152717203033240432202602918731288693878860564136225018186359206915802095653306254674765950610754117457626594614238938528810771856565973708008214980987083684073109898970469493565469156187573944159361115404347632832068716907584449536164130338719671644514604041564792368688841379719542404142313279501642156205211337583938194448897207277764504789005865014187983345268915954332211253834182594478251959450439859796564141441413473119783771778999359577598818403763714967812626950757247413651141875052308140283952621413706204783551415893601088980167274864825900089602568684029819891457695414896132121625371669693044233394351266601144527683839364795512806083826598258123267450415524031352525464899314702103001252123580479738913762767216076994602497637176743108243268396312376107499320995702521524327068957902292486282607899624880168913309002801303207177842130424884955792291620116456350114387012518408625305601247545531626294228597973571647217852971680477509727210983054043930701396037590865106011711166881730113335302830681966727086698510012788655829776811577626332705391969929516574243642421136187138715530996759195533988973198097850296517625167289456230895621487707542604603435242366112214348575548870162721101728702114386613037667742410342038389921015015061347573960186856619876761592347693160702871220441275381289643627800904796637423131663397691027204296781234108443270073892825336042208774190519477751196441104587829138477305198078657095686076886503324242332473669581415418344890064249857721218279289442373758151840240437154093124136886676057479259717589702986198819098508449576269766072819090042403256823865578405284049034783025616817104988398285856890667539500387265316522027228963440894195437502333478288255955569509194222962673732028471091989147751407463550275717821984958671342223671819944930399220600987529707767244402840065018381019471010391847332601583480264340200127434181771768374937317438197633934206236926971122552060969316240496504961860204646631758866119634066838367575770433055897864746380270192126128939981248485574454404505216711280911143981754543529791836883611382352551788392145834478646230552121352563486386179541780148532691774132813543347347497135640635129261769260121310077009977610647010998681943009812764924646214501567464694295427662195571227794867306821441831640093218775746135949776793412031736413159158160256850902587424173097837026668125480064154163829303005341776700259632307361960191686876967568460686927276473200768153640976593546182767505164694857814700109124617366413364691154918793380390361601395967474741829089919160283818554384929216218792158172837933569864625644458321830839223063527602250899928353780803320248212198711859074754376653805662982491013522127927204706227663812281720372541166039519099713751306425412042902947671116274062481301240470042991080405360610862914738518299651054133458836128295010044535142477758311500802049212587161680143049805812633116022465482318023595258803299822143088991753032713021802681865023957335709308028205368167961894618893482242923556003387969062503864007647686728916703415541056539932481905309056400414727304070570325339049259384830192987034160929464808031055339426457195558520738877462118535356924893638230512928085442644502927425117948829562737590419038644992396832219843784268950617545697944673079051998075896856017860695253054962467433821326186503169319295709430850450814121207075432822634587280708278653510987077155932417242694342626275560820382383929691494522715375595185000129093041174527021500688385582603009305773158288468358257298428772488303381891899731291291304955144538904159467717196506201212766792166981238084831663351462953672314925358830330001736687103501793130434900771066562544799926813783597648036411475472841310233720280116679953351531899261695123784264369637407080601931611199055192328936122495639794380027848563882880789979306849899959653536597649678196609744972763533765084099884464193303708327126947658620168016258641903191205092284512139990652705772071644678859662383823852271015014490595752351496969866641754923280134683451515623954856119038005419480214138205031884913006156264178077047080736772969643706469487472679229725254939856181097222306194525026313051683783191443380002166778670019047552481866989786978280202904652622521399948839722531938962296367025541217137617548323074656719632297541329374264718576376094135878304396899903544454778173785553275562127995106635398594761125661038480840995792545982724683638240817139329642439234142399173507254601244043793341859222044976250756427288370175415807831298235934801858692660992337645349813121515708756434837703011829908530891322978070258059371407354914405751495459149366505469975129616750899779557632277092697336135953384765180163095527195025049012337204737239335855854164290117747747342483995907307568065373603257143680082123683272082103405161694577856088496412935344560812525689996870020077191605352747646308269704601624308913440073439071199791623586059663746406150633052300461457873295140175764058393388929121336695659643907338974087261259849859544375799958989237714703407902366316189272396967167577945041787440451727250811499208896613748998077450294812216021477734511098597319873875736371778885478517338755137784471598820611200450440170416492110555732811130607695879729806986631458286158116676210008594422160471920767757493894489781215396247561180564167249071341261315964471898669554050885748481435758150648720573117258047685144587645106347536766099229376812821136540878194059657929690951931929140843138813278173963202094488363956905121485411110408804393941323161081097299685882371156156848793402933997903158713954150891703104184884124181882624651463751542735670586044359478332076274235255828156334573848595754839985847940268489042688096747156567980704406889535244997735412283257186534923382362852404038749862104922614268502120610523931754254331967373050382131248938906714854328559245986170709427835416402769401960348729185722949494997583686617974115790894285558951495507809956999006720727439262545202980407140538677514603893282591163981751890381488071849684604010098309939501427165064487731088887186658093796947170849196173791128161414600141159172236142384582760344936293162259758666370049611399711527426467162224137310352547301661753987012723230756378325673179385866900518154713550711243965189513774061860726101675385769739383027428405887939922972192782954023610015533891996203330992018363282812980712117244345690161926611778109832895454125643946141639028103112660770694987170277787530228874619177521818787157572980761847077131175601484694103715550654027231139788138645811851425499464232770161912983383877916062162434609032927404722420542587037394715609195198209011007941801075816093221264439712271148143653057581974342982862055958305792936469400496132344306897576638008859728234602445886948141868183509816450105734363820350496701656724393110097560128680314311282589571867299411128702604032631175638667752013755511762310909572556583856653461277288747939415310379646152909154477410818704455578250691751572583787292898878768347265693371728182060690873737818259008954399051377942936766162104067342607186992251514967085815071463447568968124797531082552720261477116992593457077940411216753205915399976585363524112630184894414672861533771222500433293182140190002585875481891664544603185632988619967527874625974533811722811934273984895973683554507087046231635285425179470630517362238948661070780913107513906688987152652214847327324054611430665729056868872259953885072421679631653500343842903196639440034471513575179575909762338752382099984298731176809199518827337016378266306490342798036418251806658905007764734458336798931788436312579158108192253120115750258841510009089539466902316172036740526926007235531030538987102804090187815741595207750205476684523598566896578029162532295475326235060397021857991027472747599280838279996974438703184286368430129311817042408626575303632814266921964016097189379411860138412782462616504187598356968555789661329855533676400358011322840516429601617819470126305241035681721400438055394924960024039728062241303689394932559290660871632506532212824210491422370679916455669900904804908578596940891099175590208662068240173763615995012465370313925325769361825028550590737126105064768817254980043319643854979955005469996791923321099619730573501242924714941755676586617423436367637664158833206606275431155208214317402140239984337910927358295664218839217823517749525297293935447217657804451064549573948137172547647198767331915797453323825431269232266899086815762606611269531916057894684648924034135709116831561858830372343011396337602069022287875969200478716207546673117570299783056519916233796699804310314876178429043827782611377900655305600920755790555490237194736667463031327344958226702569899768736360385068935275540664070572346676552551838393598099991777867642328621671471560868091458089535577809506700837424338421793634054834987633797026489099210657652774616985779938147794759801245644513036258838147574635645050444267033469321999782460925322324730143019899792998619558393254684953518056615771903128023091332092479728407866342553647744308151197288113023375300630559559795810926707120468273163632999311553175765361188767170812255282126870178807826055154559530070346416110083336929378710302309961780203855931414428686281320149671425014055962512729843921440143622615110973414218547034962544141250580752629230126828523657796683917315855699914512256176887632336173061919227932629642098904788580325258090594415982117367078259953066831617166943636052699561744737203632123550494623193150527301579711347403256528905213682147734244875898415774340895649848448312979086470227493255388512683998413046453594489372912803885998286783353827893475192220141259833759442194699152161155260783681751782667150600733104712889154095267929787086923531254963377780411970608995763533574158810175955737044270574149416264900320833584764101703978953470907862901511016871017329097513591249667388732351017763327782636702016476004815195876586702059994252592702522421377991319032545061932454364365339257024101919215554849474230999232462517598001273025940562059227818973264532576235279525384180379178018617355488256919877854276863823153342392690170216499087751963248586181426721209895516429934645322504413581138316073366938109278399383931141496625084017010382126318230429945574678460740333285614343888450664679341282029387621592038966261145149668155214710293114679329777411831664491717602610311513963583810886600192296241385535490021579492473010403224170311405584005657021359685944716441889034260911874117684087381296738236646115681775750512347040732116738156977193961231417362903653556680883330779198318604783686020313759504395715178339345042020083331650052179416734875082307414534047993471875583054707662145725823911939050193408203837410059617158291724924042029819251910269300121176426963519676961286083514177079809720620621237633919852054165531367380659633285002896792600881725398504259552032158718391740074349907303313962271231335772916891357890593221421828056625473509021932160880497162775134993453976684118083726110139373150443787537540547394795097018866693345809566007216766806444313843287193157911591427697991064084149640354826235049936770346054470104319113547686184009138632502857786808724752407038633348111682726480772959592113244695609274000770852865357187182347369618509119984556791115711505321222304709204868108726447910545042376719962929525619362670766415230736724148765171814725551202338872819125040422465931573415768563457531715521165776841283542394633920293790686031238743067512829762137544638584981677935679618963405401288546046077097687781419162096359513707531834002986692001751254160957689118397006777781301628252615651245581409207738095837349040825413418133187313563214736253999407805899459119494114079545850518505153662557408954961780644609584030133576073077571123282481439821912365520354778018594997874441759203770509538127796007907259869396150452775961329385973477198463551766720104865885771123579669697042104390520069243252866664366907748248072048055077438950313404718893659895560667065343010779661002069493283857535264639363776252982783372322980689771191449392313785157240171280045010696739502043273656331280611030227917420399153063034760008107149429314236099623170130718873819829968809549859373676165161468645913983675912428531014551640110703099709941417431104921227723228771013782729890999259938656011650448094643348117723691524598190993088248631329799718691772350631752684887576626155957704943189581521108073093274960881045025049398422812812390431121019120403621490415706411646756488809807808981221919413460453899795366602421572702386471559269649380517168720353417070529313310081466744590591854037042438408197190788551741303326799294263879296420358352098431193152629824414739003047630619535499000384074638068924462715277832578319007669196282562704297461183963081616708842554642493853956497092467400327312515346560995438920388699564794758053765678390951659674214260126842947746631784766236192013543463140263301502917996963000061296117311415651049659956305535765067448633607490708114809443262926840269161451483825278591295960032040242257599313990042199653839738604509577918845170294085567564337330160028016822187849524514068604084368669134344193971464187529365109497848966199425135437036422085865204655465013371024973959417438683291285711566212882961760681677679556289412216692461759819017215560374650286603113971774132367184290887572395369929943859867910058118597736276828985791708203175473209064451910879960191987247454085226352521301241794808457806177221010062243201120483453175927429728891231715393115025645274139834577490890451239573311334451563701131421560739912865103568226830996296117022305989672098209554302549053708428115380088940336563620366685253168656647059819842814935824755201889482986803119078335426659487656170805412677188109709940025020611984152194747375680006162272281917352582884661571842349232521727389978983461096274185156729675276618159679164985278488458661150944327581205475956320198228161994247625427583217400284376466599462538356150748156209480067015112177178848208868906959664860002916463846306068037873547887430818065380061032186754183526697692383089612100807152986328946275136757284317919329779423587494139965493918074685665277693675827066783688565632761561216605399135484431472476649797229215223569814934322357168957988603949356506049663167742281851924943582556157853243234665925353035179029016272588843296527200168241970119294382556091492044538506666057931279288211953344148895001986168209344985431204293401732159736831598336462148208877697941846614303623714513917243725126105386231379976882119246542202436045917043935683956379950923752093202518556676597802607681884268707949007381366988279108425168860727848905465417030078190467330727562763840495480913332771527528759665732146422107048813309072877244693303771418136088966122952057059976161861391639738496103957702695798738581553796516064864384941858110788693664338580038606250058344971649132672751814686773630934484258458497960605640125799709593813201040293317909560071929082892721959452966776804434504249427502892521575445057979140372800550534804645432137602942630335164025021555508175363355959773072578196744985431638722301109995838567796627152085980114409888768807846473105936129522480874252579851319070946338585579633294279285310845402748857157322166679252653005258905158339556729696802752087248557593885226927235033505283282908127324256269889048364747059478573846953338751335941493188031455018034896618021739575022590094270899841008579616602181829113060056956556236418435833907531879847435299862366534606690667604733859302776316325348759302327721008828272107167409733031313400619250181655169774908371544566307542668706345090051010492062686657501868755963332082141503166430600175667086436236671766500669791519986542470371929965403438563192568046592200770798218617278518097704923119993098346693689549090600466802851708633776173572704836724315711011449297363006738145567408842656224471488370281797058705779027847524896463290293165335849472809745525981451211131339850130260264028569185941008761128473922883906801745088269131877166333865456841805193881681851549552007810419948768669858327267908678424032492145224103165475943178262069401532388050597308935101368089361385253129678507475187846426088190213670381184235111268884019690307369862936689417627270103806035732832754142505484914352681665513045574474581375029763188474843118542456470925224140835921862616137776763201021327850951009767174044017535132265085755338764541137384290171078940302315561976386698394716405105815649330072596930071889544188111735461170382769168071355762911364756887600482486904268875232971953087778055654891589309259173271286305244293715155683657317697385884914562588697539847447473835476400527995188723452346887053741243184954222579046372191256892436623852996965261400976872036177953430310623864809448026771623401741865958583955315574010202903803668196810561223437086276273678779790546416359829076452504895259090102957020961518737580011896050249405810859002042281296845611369007197798715834683458334935561371748068237194740216234154239729899595264325579645152721171232561763908791174543603771270174155855723656101544897990684590728211079128506502124322781019884459261301784781609706762478573137117089381356256518534119359616279432494121728339749196463560995184248075590468124030014207029020638750450410974796465475467672696483233628873271041126536686356434513861747398455121662205526005373211098467983889948727050399058208507318821021652323776332917060094394371660988943530739826062323377192438411421064907756249257760972086080393235146858233815799075079511918101213486570726186206633974922454242996851180924840866643982258860241753753629944360357000079994903977061920155188313971150695780918267262719615045296587009490166719388527197390577571893688445162003966285844336539094360985311493804630880861320568471119381356547813561190285395160803141818133944363805940784993465430380240716642285149694864490991482671417143475023855134802589856547832299002803131762373157950567521173252141233321347352453126209481377587014741829892037889137528370517286819138212517055945672653678856451190086808758856360301233972765088409085083760669345997115329543829792858322746623304769956640284284404019942331265520698332524339944310322140210828412671136725861964505297070181229831629812718776835476016465160122424304627656076448965949397152809386859452575956155033930568551765534278735556465406700007459546651444062486812211268482873033812497600151185546153688080988741702522726606130937348755282675230384345172779279462125375270109840031517184557343429521397646184597023741220534734372743755983526186550858510686317930746316503232188801097746543894280246923330639686960881692548702537968857737755141289699061231429861670780672264943115882509602758133072743228305258536339321894102832237936463483146296937096902495342556894511800254532857724565283008454166112873434430841218728269504050075234809943100716867221357171715883239004249895205695300687057462085678475312468144512457706808577099048261471806631451731067214475179605709966172279573992716037474736077865876766652170641842613229074292539973916774830391540070915666176288410974915449847452601540855894731012771648392163953353600479239485655125716598182610167188639844227492025549419898378027425876542266567552410994985832054511417513724285070423628461547538621875708385024257206459183392305755593842644107522285050347800802017775693205573894566010993408605379082822090073200077114017718905557460994336330510718147171861216011821128372591983317794326111017739126051483874193701065495223988370548308256126497914750642075186481854928068963493299435562595997113493662970580373501200150772252755588824779835277137296579955479456745569502782065442132186667167764554055296915545705650350923627909369640865514730331929877682789151274577012326655497673615661103820194753832882627604413591341713746515394750113521449939033292762215113323607008514819763587136534049841038212352344103620119937823942727122588744896977440387651317082490334483659523389483484544458829047358358090710442562600605961949098970532347983646512531870081892605286490180847011392947412718718555971158062128528806552879418526198239246696914745638370960166684100808093659635778825686217609141017760573419293691851342824443984613617782512542153320424409868651910568457986008313854413532742504417261658350203818014499971278907472260671125739692050841526298842388131599932803794790814229689631989004279402155530685591700860449810114561614892394172383184061618951181141777735515517621788171846369412051264071593172813476817834783934857263276269379243074218044716360053199496263346897402380741563933336975199868290740431393993058710135434973896535079681514414153631880065165703196492814374012935625619983381602895400969819068978400912843865988856879474796477142315377687324958619006277231121825092030416287555101925179742035712725046794818039307138408358315415998434570469106791093694060371513257376946358880387242983206254611363971591774609140211740910538741656847517852636049673102830521868378648477306514304742855205150261773649069731707306844902440517408733181763495296066867193903036009637821106814027337184492589586449754376901325818674854899044911594978192018692481611948352180561951165329344359255090849271851956082181919358526323912780477359354231124324241654823299438107928946256325195051170296542469915365490535517692517404170730108385126020269032369616697235239040781264061470102560468224394502956635395658051028606146766996401966230746393902374736968068954962074680911648416038206051916797283581391675075661144355373799226404753275778266415289776462290239956238665907251677269582224978696711444732514291699644803079125026182864931129652145342386900558901925034812965195684282593461140258500599370990803768312585082667067740238836620493941191852938829219041461967391064298961853561246612670238062904661295656099666290835208349177953009926585371300787965404450302188167467807418180044751989894736430962129013323242779185250402251717997527410360788017931342764702781413452947956272675276185848861587514253743758746132060757830788696314861498406225948151841891596100394325149814423033476526315958859389427048197999717455079115740236796244426667907057210256122226866074216893516621426797632488041992066534743434901691988588997781772648147942604303808843208314290284081024168996489163282655553459075250322939596794911783995410878357811765913137537996708675451980836983187078248689603317281122206150834994550769461261416764812333389844379832374035814489575776213464396677827871277668152519271601816942182186060785958770251326554670387850756026275623709513899687159670639762479168798970659740759888711605202665454474801884207314737809169331262880239428518611746751591047683262135582821867105795501066951981789159311964153955161886111191708948884294781031652656775803281172886021852339155430939676092723820844205695779138274772951525145725448200956822444759933263917623716006833117719745860461660270947985653706695543295886561842637782857009477531332807859096350835794565281263590368523052442704590924769818977271291699717183796234534226195460334678886100801500703274410212947741995704403236245579574491448879207741191327788697043916601704243138897957219647426015486465207397037344607829178740336785968132277524787453695127466363825856381159537265786704896794764484495342876048356428155644892323327717534023631378374946839196950820547457144251767181942903529239344902492410411601127519017941061256137865317015837322614675443610154143985074434403370288278847627955435650991148701055368533071061172208090301625525427989310495570453428678102640408563438278352509058590027615886415966914360339735614800849327920049920368331294686121236477739497692964788607345105585395218345113648111283204214894048684791737616092369595854214671709615288086962843174627158108685103620962438607172273472652324811351330542524862777345562981806886594056504818549116597667077291106367912746244713773223817649069697656762349226772779094000421443099230944738251607609718998580338964423640317965653646023510940449128907034489527802481917474200971263475784428651680342990264588098308039813496665108692607723580236087262846660911728989318568238738730988762871952231015535010453397850699192800929779546176767149879915677327901719290956924365443792443038569228252636299505521502700354521616125996388504865440361423089088403778197515858844469071440439138122247989392311025114048679413830564720575240482875864313667289254357637787641733861502395418957379065314976396304761051460740340881892084478114133960838513409674648357176346526276016111853571271175692702588719266712221695523576720564751253112192781558273579623733404314150289903101767695220106792017850454092542780254340205626286267995425146820356048214956228248922338147035270110032001670973341274215805388867238849857490857158360346661106441031768829431764673353484607671238301363611423330354186527662928087584578112649102955582918675159741707089754456744151204875339905436886211456955022819260245783041511417396687077053812442776709125446536549018755325502924002203382643558794135802262617836031448734151346593466233570231950825718154219363362648810232995165107003090012651416689419116174768670238447171063695627307250570232466265311086377567119613119045208414071623074767967743035873625657721063496931644090311120242539330296356571521862864626972194055447274409526659635329014655039646173084070961426407643622684433116601114987607880675603376772756664923860896141179880853160652954577507277211909315364779526095098669874730263539000446197284163250499107860161282350718613184368086104229865158668234234119368274582546549542712331183308525372358361450951838127761143908019137457844092567806323965018076839542205712962594978197253137632163798538725825687950982727662263659835545829417856067327415634406413296402734526130085446226570054217017935085049134973367528197975038790572480616646361309959832602839773317161340521242769813979280054871117943147310232226951777338385544081568136794984995108516159117763373962450166532219777715267465420865139148480080301319759711095772655311009408863019439505570312616058623984521361538641712107964522676997986941802426843838595685393437074896507122643786091029726425939815471512437436118335922109094903170613078701970095400481327498820413581092323687513787061294108956764746575964252635020438230103429318512426560784210348046950280992174476500778276245706294659741585199614785257796519716761547153226371172215572700309067733857386074020864393921159937301126983344856368337763829182247180617532941947359727431074070767874406378357125271226652481560704247993037857394417123172965570728910508683554034246431422617263301449864732965112933685658096043532974868701423070378607716612436438027465012730761706085621118906660890658315448229207901877586856964803545092580401848554293643262515486083802201224937314458339219756883426521681736423950299243573552442490132727518258623901602168131282774663319020407349874723733764709562144736781765986537056162718275541822601543434077308282369768065487546768135158604268345548303868717832702099971300322919592365485047878131922809395546271793936795318568608590449502297284673206633634707821949642854998647316345704213874250993867686419566376419760369167058679517056971625450490301828575351852763314818758039196752132244428649655883798782233937337082870230920691038922833897550014899423684888412124894153853371505379995129353144990652093913993057291168659070260185783263621609954268917300215765320063662157146650985192611151491535671629370994932116537540900770416937872598434201588174608926193228984402379394986663476683058622436783086621468905086355834337934713662840639810388779454396236865445649501640544900443950704686067205452596307104172609085924230933630094447745123138530364705635051648605894592105912616542084040458980114365474479636013699390177692196763391316782435325726694924334311900166168361059036241215390406827106186801391276559484292056981476581143385357330753007180726276984063049038413127216085731522092647842992227540684523520798971762033620132086934301668367123939617767487779900849946103776272643171016615266598448573368488335172449491893075594292979996592429065113242296895567654154479740923063402876832688989246552562623331531776003227990843099146362558280361046459855816648235941872737004827735840530469801430472540365079819828666448180663164404689276942985109803754766692674359164211219286747073835747063242811133628846360792352647873454975625676655525737597096043297936158985051600543327574176004050431558192309220238978248621505984708408695079464824024001927563527286356169037338432817108068303682395172207952581896485657053301814655942563323165861984476630411043559807619086125796211807366405166757946466120801229997719031455796663459258219483253082361540253679338304161751645509863525588034997675209144933771855837368400890194767004488984966099896650052420750214945148684390061018669346664939438718897472419218817986594530289473783469310981162442451991096891885503826442040005035531357498577477638653959551915334819700636368473240316876700784806510247569378892725941554603434883913313506563502059823384307185607624317794764156829821002829175550645577226662446163519727891833545122708887694397995401743773956952252393996779769962578359390978211169008336288320143724499294968024402361652467403505516130884017431567156533600171766207737963596679534569637825893323870696596183557569018956595686886380537399209229172314784114281496921604701868163552808895412951197016885813353581977382624215033618478847995265561110432408437704721098390875787038095644624319244048882587593413331028234505576847001206274736632264914230713963883426026865000657643683860952926814596404967763045921743514265873079956522585154491438443932680561749834733321725742061650884489763116699720783643723579225215245057682185391180090905879245239191849460479328698844521717375460221891300126183811591151159710826560358546319953054583294630177227242295685337482272360797586694020542233751952780726291201725591373182185852009440975165144738727705992346203326351355064799202655721612830621913445207097079374639655761294449550087988992928740983495658989435704823237559143651900399193155474088925483362766286550052823946520028291043758002760328987907433831800530337228747713352884917638038046165023260317600343282400229236708075449429813074732160251428146825752673885152526859227730794671502593334106278091109601160392247034280217344203598277335654386405477442104180584523555828466916077613029545286872663953485339463819610236142161852611875630236835421360839444172781245490337310986568862046878356119660372290472507151710708904268883758785695459569370596192902083458633978067760088857176401064020246694225676297563743925305980854341891850413797137662376133985980284140095996916464225373416090306721237884010218159831225071174975862726590939129255407110667431988104890528710734848437829276902259074540685517946207813807319041387447233405587835131105004028233194731124309076755441562259488414663303073432945367693223400269286342160321829553387537026932341808392817873611378520730633326476318488141294243197238228276208923399290654183973679831952537546460944804189342884987838718663853142231500349978501186460231101210593553178435560178572592767782518892721696063656473044204218167292650986868419124021072279291113415551596642057647319242755179993247157227099005601823949602922814294056762282743794719984239987381711383338704040379062208860900589851840125031377718614283621829174745886012945192254257328847225085548173824464202970786066732720445229360258342747809526953501403033068092753759065900881324815715109649165868948286452775200672812058359313252082547677821574821931727162933316546931369605290651352450779002941662864199482576463841883321403672666520843729906199217317050277133719196879697160146291751343843310887622980119675978342668486909842478743096755509825685298863725555599361812755457007349351657545992848444166016803825564595168283777430453631269682820003389288148402414482704182083945271875499323581492750440833754891388214535314583262172129800267090672614972935662335063161677564840599981331349035058658638422039777670605874545351409137096774194874218974302461257688395477011281757091851802047902252792023528919535895541036429591049204741300104932255352401443231748251091685599788247780773481199366008068274432963978589355496273341514354810828561801891760731450200070777093799640198038822065153612354462843525552402420275257980043154008313382306786174415410714202530617342404134748477696724257782030961600678695832585550788710331909873892849305723147663958358278567970416993636629527738575898136062515409321189349134922866293705444743570780971499367000717315931853512384097628386323077135379980925446343294131663903030566491804995533274561566268651344543522823595956850208503982701418037848505873312844268851057020957635961318707508370335341293472060566291621220655029884518974874108752149462944784971943320156252037386225052768851686652579705836853309330001040041954907504307611718219901956418622508563194264630586907204388822767438596745608301871318177605208125411468985970635866946232396498041348326963391021626389031863457616617104506591840458215105468460249157414909248944995277951420922427695437648603189995554762016441742118018269434144683058952086820777858751604142465815685743736262159049630885397034548387467693209395785184605600503661654501807683528823751884417725435366173962658691805068595896859579339172147732274379023247882719806731961260011274172798758639377665521720466690769113419536355891734165269294323086820844595868815756716070794572612878701921498331554999631236295954032305879088294491399211468191153614630926795415075196859468456336022436405998776490954427646499069498959643919919538971858416035065107114803784942529128057173168366230248853746064907633142958115614578601565478227964814613941828381233584642402192109368244051251734110251613374169351745490284657085070725357102219540083771821452728982556642503880605364714146932066490197553121220948562656301764625237006310045425126492941309748670645812196624152573598339750482231180452402586727458383350192999562258988270374832139050234848684704253022238168754381526280971683248633456725579754415122558187147690875262804742485915554365927667167156246352671003948516186205110903623598056168413577092014519182556503964713183558572211030815223055337513293314058970415082784070737720723468893918873891348604077158205935043521862795919919830330276326785216504018199412733207390164777444655773680040235027238432388059546004444285730752809340181579064885259092237915946799842342323066873035934794596967406803112021835738570710673102044640302414283791102115351669203316587531243293346326468644860774142937176684129325095594558805702086760380603302885219857048908162836339509156982450985376489158272023059734902966711462734592869168311560659509222136064374054638836453140363683321715500373112642002794884302438086423281123572986211189368706671073342639215196689786327193727429681225105620956377553987787763007669493984458389756037140262930297551215230326781048693042364578849632114962882654492449414672054106049603012360045300414312526113351955791844634979046437566906194092828412000931002011907026270194398059852853270226565284836699501899355252880899609886820558581007010389331827489470898845509874155669620011806214597386341154374624753315787278298960319321332188666356563983343805203059182425675767977825416793136366061741554250927730440278484167721596949436934329253154774886580201995437766057375282710894729256941312833291460370814717577001481519049641335310039867012194939594017491581624180220445056472742419455489956604932751165511750780708880645596409502670640926670045460138923253230985338744798886740915726065537502880673456418316149099371899110079705190292948812631449194954187099891207932417680857768600904301584722966877828065156052124248266753280121307340665136048760092411711098345832147609999150887730144883072502459029555902508881315602856826885811570046608821724227772515568133150785048344081964930396195653164547352511603790099304187767504747482268035013250108760643660440783067326033040449698835594235756008465562543599073742178555862153476198362077743080669206299309414000544636671771855242331597995053102560993350376180956477064450060963718561958402171639028167502649805189400689333014494389551157690594169642006004501103306980539998734330621429986545011272081798627236116984226690153444404699413053734224622662779623829429977956209288727600916427355791534171593430553826359562502931598639918766496293956675094717149359887971592859115614516470825636838625092728934731716895943135983521461840315919481236973122700301252779681815074154498210434187587967803282458704147674762784327462166426450708856205897480847655969071268314117478065001499186565682905810454665908462287961767969220757674856907567777241866306626163117623909381409489222507227640279612973959853028643526795138038076336989872808256801290417548258183616947240039776871683253688050426761307383389122986444039934696307195670602083264353977918008323954645799281595908858951432359010407475336989450923319952037216355977790768373588236451555266988702715834196474274851002733808922365608317545720670884582496686431651625897306871319041541498484281314381959956447348067049182323365117197663571724290484310581284749919945043439616897030901343991003653402789300192034225996940241792415935867711828700942924973125557745030096425715199346868889267467906663605753621159868104871394538421010962563271035147612449535811927672702640980886665424480452138009983560994895207803874605516884089601014333499478787549355439139939671467724849971423875144857429238269182849488737879048433462648487476460811007582476721228284080212492688964967739338128695234485068447806013211367294480475984147986673629122224762364662680025578302959277967851086731828797686130045689160105559664504025193682079328984364005057824427961212251560582026136606359205797622883318928366496952381254768333519082838194276718361014046597465435916144341919999435289569817288890241858092988486832908171403220188304556873482137071029885392378723222477103038079846691085951321452850926643149814137122270126757416978326141128475522287684372538643980222858247482034194863061594035382083435464788814131216971077387720039859086764249066684332912749260695995318736499637364628960189971275164611209043666958078268034259456259004101112351091663091140355242601949397730156372644983306693450289467042261550092889822592866540562802723405569464216522788399002049528536726396128964391561745285519171083130469862153844379700336710861656885912239260519833188755091913476496969315328781293026581740518629863667424743868523677722969517162260524598458868365483385206858118933341789548034292607355387213679183801366911643899149170762533668863188223393948499304422846617486731130495010205912170979600818914600406120478044193035176224397501753378813377207148916473610892556259858358820691496904543225951066404476300832104994564606864400354958699526956181033725401647965476392588343461488616749329694256987483848321034860496598714144999615412425722103812635250199940404262228435067785043546253466465030403247033059052019209523481096448517547458648887691030886416085584150952630614474212548817632392259132104455256501683702792686970677323793456147727190453336937316014001365650075695050879251317584097500276300079897164985670794802566577469890473405776846019873332628202597858032188685744272646052646257839518990393904843844751824192628788517288907106308060262880169077110639727452994255143224440981357950486471531054824811778240785133040686501844522930550388432139887347205361895375487833139173727620155783577011779190166325635090220070420910319773841162709411762706915563156301068672774331433013488220321849892289158886888832982456887906437008398290443970672339484994849987158791897679279723253146464165445484209213079537060540278453526297366002350241818311101718095737784940787224738635238167110664147693914515508434904499622933834746360259302429501016624258293210169846631510942950148131687784164527749993911971844592904957984021750476625286373180899769716155508180907577765918728839625348587324579655729452687626431014382021894747958700790692344550132447278929967786389828987088376012269690068793794610788726326707300956712054315652815292038259036025823813054767701638148590579925076521196968421192691853999595816775704515131145942064017429727217330081637486604554010453941268511090182544758141440665047166680707342537084003283915371129885232101881218992881989692911160997069156654324836295855326162748207818323059122577043438942805861649956048812296588421500853812019468561167473998880974893003110794231263695867389990670806986976438241484361924767526156320955338771787214341882334168049818967295875915824218354426357308814493357766132997264743000068699564147962560698263299207555505423015321998961743030518678856922668130419508074286666404830384076201476294585035584632115991264105626608955911214174072542983431243857914910729113412679498033452594932406828877562179853084806446831348920620170739974494722674756972367452156137787766558476554754073225275824480832240527641565650170572094283011197145479089935256580211895536118218943605502625264282851546856009526497440757726391019309173329128826554842680493800407480083727069150295893212078996418163355674202147633815293217232587343780666819810035711138449917308132655802878543098352479560787410116981377342403053206590238853714201227334834425762732845352128914539778430822505550386906379105814323676202713687496216801880821125816705619091665903049862838405286522627584519664784997743020528137788267748777006289728429398148950976173521474423233474321139671572258595531369129175303923430875523546000834931402869360371511160513776054631513004464817918584859508151102026322610182430343064332363071771237712852140513921578971560400325458864325798538231439975458221729357028478737633330539833326585763393254555195876697981875424729009320370354129450113799189228845695637031583415639216276384855006597666601998811981386633325978965848641187335543530243901137404908802833744738494762939711561496990029136579615158251396798180327052300116853184020557323610747556764427432588209960385280949129595168150585020698267353598731546334860527136523866272784000661377895806193748238448044147312647731776957960692723784182100462311726070842137992981339755212929247108331876798667086906119380460905418027378620745052282026267576514886404384171953562767679885912463964598566334729858313505321756982446895541405900350208741892241602888563901674050254228854432204526568604551681566756002620233508065066381719596519382011662225885938343103656400185408056860596986426272859974289358986320806969223164729006109639248059689493738619015037279877066246989155859043352426586984186167641083417474572977640770699714232962401955118051550877935859370159846056441576905393040242459819792364505135015695184519565594318816935593139815443083249661235575026566876986995313280233431113003429087106283660471675684835073989242161678241335133268909784111423294867851133730905474466717388659769728508692410130039447805642770486194630197624936748718897000817320444059426477357383622504687033733843486557228071361495055282797328591827390636825312012218565452914692081464449326645768344597477040688141604685936363708113521055963019069371385103878101095902992375031759523607821525401501879506573248691516744892555297991195904154652932276710974427930516223966000529045301121372461215912264836785255964994391280583812124073790571917873697146998390511507148595651991990403155418708543471997113612392580571319379529373914029077846112188322609934840975012865144307500410625598177132965551972227292667077616886027425577234343898746567857202308621218743339718487747468540331519015399255260046976586499989058448320388508927347325215730887844525700568012360363441881369470546979310454685520754060385459552765353775340958656701047208074233430416400647459022604604745893799897863801015996287620275672165541098962611788888089986183539928595667151333549510863459116565168739349837099912863497796890081144484077677689019080767601396927101594713496954399523582618333548190367816511879797482945281405639777531727908329765600645949724153066585580533995805724040791905423268752997897431993940846096833448040548696612932046049419023652752970129463464832769088976934097958233350206892887033017813878248363162017148286535900399625837354155693620190581379990253883316922571933736291531534622771408209296266194860216166751231284536646940287513648702376597260250829833170216114706537928349257685721909072045969198660083611387933112012907753355626393086872716522662465521543632296050127261360010189870873411479194433371982707962414073939147779528721379298802853257123875003229187847247430120902191806485206821442761465673408302286264965720784610611114607536547431077083205742220622147276847678184222893033274501366786144296264854103808504838326005249816062551487926595653086611315400451293321348838710191266240496872177018908334364293160571874548845075495775148863073013036456188048929121961994715414355542199732624067210351508860323718774350700997939669305604294295066156288170193725421955642952210393193772174237747059219247221654670253538662063023675326192940773130406462242610406306054420884008756125734319636091591272208368663613542702221997689845588965023079108354452920412843629742888769828978414122313320489765960460229542272767779006452890567740870978706802821597885144648330157797916986390956345678037703307528369697039070269047373991340800729184791064374020124176726349611658747902321736328830954260992365286587917695697799010168456785287664284886494706519599075224664829524674718021979474504048706983066857271096859249607505200610774540895243957154928151651488460098387023907981506427542475050021520813359640442057740157039168224280167559996082733194404675560868134115883291790071499925177214458210481056594039948264966077853862978009468539877070388299498485071991847419167204135650541126200375086012383138244308110366983928725130390222699089952722425719069143809997397643187530442102728022865765048425453570814255591300242285397600791414022763574918975572014265049198204660664191966824801145875430988513948178414732590694210515531039833499566833410914995590534571455674187212581674563966787724658006655124155286666852696387669487841913037565872968336903477365029117491560055496487500459508044787229247508684347184917146844078218133935031446895125218432741991790929129004899478999043559121925797114456068423398603141672674734319115376031610544781479747477462628068227832181456664402618057729357702857559228455606488922600717990537262026312236434561310085564687271303863716629307912116184472660665541777312453624102876711823260652907538373445764462006547219938658367746342452848087405681446805418400960511059535418561765268026725354552509243438737906498408317925989852766888006119638814905782018486269722691737304637703859935495429295602418470121041734386327064046424372633406059219023441270910952990721382014325001450743205794579046917215839468874030354361596365616224270985420455330005425082943808121280641258574826280406981234440953294461288554659902532168488255980078614763423619564762602980663849565293709876319693573265219395706458576088156671221647856034507278017205150658580936873465922591402272680537700572613340389686171865841342356141355271334562303489824624454339266595047000182711648234504372140856882594342350195918021569843494807327687449339714286969413850956699025551686236681389708413121765737902801362272485476580148988062928923198874256105725319170831529908060727813532165744233007478317562720459545633854038770039797993306133503282107271785953481390306946401106612901432766865040465924744591704840032895966275665419975815600978384534610810630772173594590623512005152562804142799584201227585557363623660938075177974450236272158872226962381087966565589314612739795483900372979189955593020658208838990603615571039259724155961675121230076683282113820101341245379721210382321976068752103323666444651582822049916048884405059537952655055240965259694508922871780728416008388085746328603969023937735600711677473095670282134154616531834121984242156157630765176866235012151221012866316397896583007975243263469531507173500931781410342858246057930277104445305537132663299758968407939602833348981638003595964943520879146775427099567253464497869370879556658599404003848281153294759675075319769235785501122930701164561837871176699108714692687034783832647144401575873015477696864950032180098030146058546612660483790503651988398675810471341660769892097336778449450817355646768402580878995686799899601154074187218957210454520595591593353537065797916611242969364261348702454397110063788858491471941697614778283838244252146012787251381040764386192333222544988382467873232456219275880963608348037505567934807726046648662551903155194182741387397555327865982101048448399160104273244711094779050407323697709271733779913924091624083897368208805644229986931497000366190366054276853152879680782640387747173668543848650032164848483041703490505464221565408887266371773174698875769927681708512369022940192964206276764832714289796125905376488153886793450551080245737008760668888881657182989511390439281296648227779112401235558453255650411834452339880204091884510839743862046146897714289793908649757800752594535010203039245596004873115893278245996822071889629352426731937235910760812940047394942739406792629548813256190604832310200781847351435608115538847206316353119560780511085224519529999074596122678139708342107950498481919609199974350136467949620399010961337571353206795621354070694646347397994419647319980212676767345337837279272361061816758720070742765887967062489426549098406418348447992975234294872584124208585012826955033398953215945149278599904855324158811327990412611680528041666024316655991892875354603726261669684597042041539286292948189540928281660795087339516960697437990648522479489563992794954543044804506260347635470964286613278629616399542858777149111657401089176554658918913990606746527196928957243271032176304164160617995080184175937490392368820704767122084005281352791702478629857768294301987215324519056906341783624407856198263469794571293140242039799751572951051962721231950556125871537036827665764642995115482935091337477499588485784758400274639776158612005004674141226893269739482328781138002376414350250596986483405867083185620045776604115243129555170122036699487538556963332696522812772976544585268330179926527183283623475975528540276090924684075782046454835238261927215993775090380224184114540503413046632590140729661166864517356342001501440400235982878118531455471030286491175484992082474139867418464989341744312551297981791087410444679235853265451896062027215907267936083775389530504759230566566634649591180791372594640955469637218664208058444859291267446446692734149245110424590236423863537884979048796490164572535828152771268558762815646344862837849967082121962724177396769865975500774396143944532190259268921988950614188801774186949846000695322526866660949101440092483341436825888939436686812335225103027961359611707598369227038580407818641300878096093682543357920735457449600883842416404520908614871492520750938016383273628522090116797069214293184495424936651468755934268203470335886711450817532091281243614166201646493569990739923184487224771424781938822608433993437593126127943772668857526870256750198788588791758686528173891583919398205614283496107355711603355465112632420019397422397513975294777049702465579193012623727884416027999439050596797700465548568478960904835733039558106860454473667444355997761443918002442820349040176288319287978812453382368088085976336118062549876081586019835052985865338410809571966843644812014297271812378627055021143659688122460083472877640930260818694463433662732170850608386115029060250761419307486873596166436880378486059062176641906949047540032602802594131264967087876012879411580075652465367200418704072461937989280026089962612562230203984146454009595299522511746437685579996910776389106351644409547268911814770670066933977088861462119902610872228404286097246902474851045265833526094700018416640671921514648091224809725161249167566774800007157893514135399224901350744798597780069649143694350874511681626971761318542421728123313149852324204539066121316937525986213840852029280568985787912887473730778487165931357961974383307300633671400245315043487679198401614102755793516173994053083073323317812615866828736055343019046390852166091973352025913755544816413557348452287534719868592658264825274558325297322093602093146867317730549962418524966790764387361330128594875552059049926584024477287777585147131455598149737533473036658677003667483010675660362285396136276339160126952001673302623194128959534018112954689028014425227273833913676599218804436211387570609532701841450362970504534503033855763882106587744029871193686106280301014773221780890107355341485145868686380703936237967062700906128134837150470910191938412140304618679173586660700312665229146543454176770616181803092908526382790094228518607986621887451935796678731065767839653778877662484694307393147296864122433698283868066552960156739687863320558925995982344979005692203706539685757768254390860446100934138031863781990977765595987089980658313584831213700956319205567312794165064990714198391193018610095580481617793761585743245131972099836127274260647007992876641859680273762697486723162640255018980426111459222101204330300988078904491910194031748865402315770843936134574201397712048357091546557957864550041169533955156603355643082833521451522919790286671472585066753361913944523121791560587584222755062043282634773095125292408789547549727387087353497832271974844313088598781693360734553233464809783160924680845379460079559130872081503674539818886327577242020641514407276188759204079610151671035873661781499364235625226936541746113516060329467095939835993208906676615414657565637459513342869060319152653089861918846597752991114315263981595591776575203009730651669445173869072315757182349811371894133838356042360788974122643579310507032394744271978381065439985554092118635046596109580694867352468420621680974374055715019755240602957280601818211074167940507625220303839074705232475337834068479909781549825983641975206962545810804092777955109960507735399663310311489730062558573777048863941102322343845275907782547530885650366068446115929763559616348138562534128807458076303886900592821208191216131534387520309784509465821326665042140142718694317135454729541419197301304736892408905200753665527627022863928083973163994739388172385702680929673652114469328283264731863231182557595520671886824976869460583032416074049951449610624448143974477123713466304156147110988446351438068272664028322999681352200908232666169249905145606255078730523537069496649131231105646593125140960394790668847870767284542421577484294932155199806526371346543467741110363334849983054961061751488928201574955522308656006396499699222012822293642701946392566727289369095863364324796705309001777320458115193983933216389114337744170656714647804565127407383993476660056067273366575841659565927020328559603327342693910884444762842496198534633101252765801597178695639928072362274453340293452479089134580233623413554586633913369832075861956792887665905289177104155688848901027426824335880154147053171083639061153776638360951552811182350862719787224928903289079276208310037322939362210450394750219329341035594843008284573239851682187350146166155794209576894812745547541591563821457465317418476817166668718506058508981247352971676658172904608480484407224819483844547486163247042954462050825370216084816019491834031577827531555270296828347541496621309790301545806508808001091190575282989954578724267892874074653996828721668736095057288600842542442939613382669167605930580711006989897322139019106082166992075920462213143099630422400236995748968269500224592754517550977552642498351343762031007921392714392023457390614527333649438371688534637139790578710691810459808317165945659513915596958492659833578189181766441138167161729738821409246140168415090030657529735393686122503711668253920602513700863898762416116282182587114507317943444305225021961563822255517443966367555860210486266390943794482900856273269216205064986463073929174517596551546682924170812180232255734402573841688747610242902712222338140392686610517962633714647501349629834917753332829199897371251465775646109659970446089669965408406926332520667999247901999520768215071581770514328282005198761142754922914587543579837411358277649300374711813374017933043590308667783549910861129489647388664412080789457477540783181863834052947242373892202029782332065357079954830468471783253946254182339413130295551496736222372079092969513996579667269980114496465350008918505247604715606505660301219497518591530075821041026313095011598515716211184771759260108323770600486208780904741478662659083784505904721380271436487594805499103601772262644918147651614131366644920184928341203554816001674574133115079832351244866450503928570027670029626606935890083910098709696169491640275301139492353880717222345139473797135687949847994535888244567585113528133268317244943583399318293254794628660967476349351505165311143184667205271875913764462532578877613598860443698256605887549904783948857855368249351084255698934636363854690918946912440203347703091813069419242128796261984104432498709314005860482331767616276917900283429109358735872589614192438250578861142061821210284104415226621469900371558117380257964528650665737147675736636920232072496167498118420977653712240069641441200764708923614642601625366621374756640965878604623287698877942299601503214410198599549375951195144417149780503348902106090802739500837944890373138058502143015808324954483027300004400064734905239979713194643723313583325618421449925178226099682794759334733401185101567182063572339316969414935577074518351689333082119678074314855669919984095356367563536424148300317683256757217808526755038346897983037866637301676589071173848201803046560894965894258886951439683925526798080069584034392742350909698828854930165903621650588113063192547531911470228484440525041030218431993621774785272982976650123926325471980624212147776177025911249180919995723617148588831349377704775368425945688468677427247340107357371341143096112702248221146941417418827042326582568220614795538940788233132194811889845109255785760528945130533056311325920938958620144383476853761365140880392506725630346620961241044505921883087843793007905787002504719653714975074632757330028945963797723501475702810583812536955899330550470959251435954329357133967569625479376381022749822509366394062522689715091939294598716798297178833117377477182017775332407100993099291487484671319577558868171197188199795915025973140704663934852525957623161255684877081800726897605353896660755635372160784754082845141649491067708001994893197175876445195948345504199697350276769678201187820052419606974371430493952777307771415337434215202516155604402875483150712856807872714769319427869874761251732631043628484564371013728172022010896320369281011656836108692125232418820712710862482535465635231234285724017896350147529549316996149011383157440531747952262731925102634526387738404022852245044123919382265126372500198251225839879325536323702774813016114051157389549903891140727791088897952480958544955108426138343165942368153757583241693776682026257033714795431471885077491479637560689817187628345161111030640966082568368475604359280018875314110654917772641207928566703230942009924449993229955934619150559771636257298837394827140080286129933908037805775201583246338158982689026197326522000529788100320641883138376818998068806781162953800948369851806204014522444809007948790042240091076961356323276044831876045000425607411031560756015110097192210662450623411314695524749372750367762618942083425887354394349205546444123977903906969938173512883710586732511162361263821180277328865850631587490044212639760213460077003252666229823664725563457706575666432576415608804942745818368708611755086853600105495001296327213208145801071933666775593091355020062355020487112239752598839750810936535250648499217170595655547076457138714759997244558658381953115733986490028322294312953735302936973554803424117534373553140704396570112233585615193234992898674209987011446481370695617181733076197043922100548651912238376273435759765740340110249536317649502365385355945493638811387262476397809162245903368831456780148036838098503483487843052851368716862381662238861410612300842841702299228968363210387781831541760967560302166206209799771488032501260997877236698095665209087488483109136887503566348431135173323688387311206129487174455837280226723931304163153921921374960715592527722770193270570929897660059042232790387973103460248950084550636142955680417184435403600908194440694881102291178375286195424650873624292197744915324929499524220734838372701773052985440766440365960758952807275893187565961930603904745002214038689855613234790949329598232319424355997412257455233097879847116216000652865860329185088920449127781258760520840890668203532027292190141218731427992374456481855563119516827646367780387067080519923394323351831277975245946439608308190206697399777651450470620465745644430854638578835047321017532439984773251644395313754968628172458609336004650823858208813843612323546482883208624013168015767793858767325597126657579183628105005108810485058446874851353378624519772399566231465028792092260273428417665973134429449533351295708832132025315767264855207725714150945791576072396771779912723407312473511297998116963572806919684977674222165296003316968765521356980587170579369280643247292950359211520234153383207708018268137307065571044898982731020522129041078019422387751768221766318563042089612250307768505518905555062163098609496966589322410097134665669762929560662452460843238126110008409880050909652532706493935722184480583205722985743017050612999103749875033620895341899659721246060411149150614989139004714570197154424121893780588267683465028523218882909281261963912127991938794391619751942969608668652965412016858329244068203864930917139038432417728738885098258365807311560379145915899642804067387954383887326140602471252333161610958583044298083891104821500073002424500417470597025184003956818214643706804850439679405267906847758016892193280545430645427682112414137217940872901549551482883851702017042349560124910012504539997698871325865789862791694892066900511421930754623583272199439241039035044617729959022373606763076907551476491699838597900524340588954495265811496968270427434692871632785278814875423433695130391823831393544147485687748254908873022656834675931588499763066179298625477012841633371873079398790799632931601952911174010313907094047815751229207673050995351788013500082465347235522055005699123796347425337508040849126493428020102220914556616677271501990514694529562739845595501557800759780474079485705840766622649970496794312729843852497954293273783311864126684801430218892352820354150136344197626346454522641999516923608550919849701601190087203394056687796442181444746860642804889042756513494995206844720472177045779088293285790597332812177119571884906908903314914117628853885770258594786411467382596576807229546876276890222970872731009747448079780193945212249114047956617360945891302395743666611026379604728078326886787410535702283667539577894534220647698792079388486251703199055475535284388306401105906735211198569841471242700960511664587427475920093738397613407588283430393745421544849375184851412249257255779674066206557231590828409201487025881434044699149620307289572655623227851384754011913850749095097688896296775563720971398389922978178437544332906345793254461975763708334517445406418686535581163748575690223124411415851590858479340143726378507495165303904023583242085474705207385030692183188866871440255101994618064439233964260703245798078694208645217014081177848041541505197253107014861197736016141448670532932199423045987052834954680921540051652362452462833361426407261171823431915131342203580178647762097371156252486900193759713208677383849641483174522059625175280303387195713252890372763090134371584119257677845355966495700412735855469151309261178476452903767276763604177045014946038847215932333606596742002918381151542348643106420581872029532771576189538924328425417945886567588568459825523530045240460089312874794955405984083573701177209937488342778323070415791875756062495084224094281003942137483291510717503970161313609514010950569731876873817316013042968808719289369351760600875217091460764293163355517449372194072855485663500570507266023090534730095963236520267690935798786466702539893066761454321271176906099070960735423974989484574197711336045916923831808257926294281624383352837078320777074633856688225384989147168372720747916763848697426742351179206520771516538427422686542735171973481769484494224033809652599999251972188179732920002510586428519023492651732153354312518610309091463485568998710188042451449302340640852029114820992875770480807308598643461247055686907637000774109534448462777044737281301571699236244186619969774790239195823552250991992849614203286655140346703504559735827736715443231232433966518278959449367673982925336844044082900637400118692214433171950636553609944358780477982955352599511459927192048892188008495885364677175406496770207103321312993152327356562991773597204611775587696939073391032474866659652873147322189129729572769620050185804350343510550758197537355941203942895363057383617370773436353677896887357722525262270907963306366288362419798885844560088618936228593236964738915128556500251655646544097956249777137284513637761254826233592420909279650249810203489799787182550114398293429178257768480841267743573620070626255355004581038948315194697192643416149989705681795533524808646592684472387978086653296092520482718705727786785752829636203887451208311748094618850835280739594421256299506169558951704640879810644766392359438056034141994431904076000519795821620441559032247477606255611923157463888652678274819378552296343928878592537393318340673293700909100720273090956931871973114728447942546592592792458808065066578626573224874622257279944608096414199814949390168787184284867008417467631530843984952637416591801884735749360300037926240176553958852086106513265113399221149301999305310651356488445018549572595959190888343427026043822926970642879839758273978544267204890218603437772781369190167540475048617416818966368296526306271390105203901283892337609090581961074174803525063982411809878543533400508582363561902746497109291554847861119768662219203711933925533581318068829261461556032394772437354767415133367610709990791803942073829773713464439652789068257420316745106302434411427798912542206978416454083979214652632730773258522147298182336748832804048425741957335466135122293009047005958451105953499502843273701755102923688090499948384160617455147968897153370942672958103290581126758672790074284553294547963488186072065094200961413816088907609207884279497308142600067640135279739272988912903588003481920360584960112559311018905103950594449638639957199481089986015259292504591533188722547086339470708300094723286389524450145896772723885136923732504944559285274111404107519793544081916316777822392872529464024752383754554654868163013834041139997012498361630136912973034800134349561940335954686961630506864004169816742864827248096336666662102374734552316369522496672827407950938622009370889065966330783170370786784945673596507988164934486517960946907579514372218703793840508133639470887019163552024904320877873448906122826479379709930148096313890432811568627693190301170071382089520218638953259560735859021689158520532860140398742910634823750739331735042237248745078162257144416689463905278686183919585724731151475492833015461409141919004097344802975335923003214270227454542858401437926009149772138524905779555535518598208470346731031734456930939647769600199795151672138805071545432156248680869507922103373954063742964371086408855896683838748993133166875788219104464108892016483641256103060294341163646088664669586750006406950462435178654391572217059407854953625143812635248722313307672964065939760833990865783669636047248790076742897594520343034923320180848358238205598167146142630600850835527589087431341011619441731215644668884536499354622452470299438794884454161887485809578461737350350675228327212177688949670857415942758924807280535200079976062488962200146296315778035998087212269484970761544356478429196876298020850179720546607794532209446065824302497865143230081255397099929243259427694217989965429742092772313153365914519417042232218048928479825803302568659383757108324071960223414427619969680742041099263066895836013815521980182069293345480964809233212343716549888082455509102225485864673187921630782554123388713882263611399911535405714074289097054272247341779598730591678376023786438688882057879301990956323033132577699524669946653190828740666594089738542600600645793700254001412061430867187699653852141233967512829295691758613176920238472935372210192144408726171003332494468389238591526971038138919818720991220935794836846390638089497907255329070166171907037693588704699678361866484426563620898444053726293663975792226344080864241426392849779597253683700946174610911467343624701435322307325429757001427805637935590008332371766722640689207976469495126828505686856813439407227475474455955701003538133498210023779639219079167543183453600747803591571294423690532443075219259578106229468871117671171807680546818949540148625626879632498358947883822012241031665902809311228402597585129054620539686866535753290531313024336041464877959425070372185375531595141304130212808979363283450042640397234182089352716534929618915302390344983604605694509404775063954003546507905378859797457068331398228906239851122528704361690251257191408662573564630327755974660914772944082846329610149827329188686278244033465861616666263870672785276232107965592053409440014424772132816297717655029832637531036090070632861250411873164553824926685981486079364066816162756800753030290535296584130916277870536646907961281368542234948601850644414324154229202633202339573045710675119839942578065832859553329132429207837757510607077531828487145695539779345233559134516245381977695014090028847298411660657034583189331942106937240654848784687642078292619076065058519521013191418839911223795007025243001215455221338755099167979676669005193995777276060776799161509560312380541108545238392622767391418122567792136380836862051935290601345971781015944507732653408710789189687347366794933061646851521546118240766288463287881701047685732512138989656226333827136508978785114613871343599994351904433703303989690507279775226598037606501778797272727739042913187470971847700451167002255282935777152821846909605718123791275553328359762170069924148596636289803582786337801950309779585295920896541343115235084918106473372914678604910833366115110493256175174194708940995719488414146788178765708334030083021037972574753247364011394148703914689219188373429639552845915970930829988529098125439441738548802254477787403984476219191144424289526114663478086646095870695488748635357375406917998765748133139509505895737085780091040055441997745104120228308810047795818069135677527264326601474924340235520558495834229958976286127745756728770688750024992569348935413397245889914693051082510322215768825965263593645409723900605730726245370842137102840586153501955757666987302614069660342059611451769391751094199926086368975629125999150577302787731384262521307119330910405029846009733521422834536090684826158788654953177260302754352210247443744965046379611035716648623703751254630004146389732145820103486568624163485162457821061164868185042688851686498498103682499793781863288572554505942092667445762061454473857529518334335222476947483609383885797203025161082701956228469553654630678734614165364219333883874870752826985191156537127158614210341315120536732578791786188462211561474816436358852618253497896905098204994753752779296730868964837717601909432709549033189953379091472791020191879337946199356187761536349365503952640922205165022472381381179767732074724160025058199114099676113566348259661499428429681839265037610181026406044983604639199603099286007426709295652025987545829991348557342758687286591314106257366307586744914509980387022023162559946047361220204024222150007256080096148300117789769247192221058183069593861082200746584588225600129482851173155602222693352999175707276058225761496573866477644841241076119128089034128265457733304215406739127314933572963873122455838552023174390123024592995425688337070946745405992328863168032251033782911039553554867117195924330692265619392526332607257590727342154519799814311436943609634048353578724270503092020646282232466326810167560023623447047650387445079175428000334722502591595786050465960363812894373133801231948359691399308362543921805595461833940486367857494440118851919930877987935455990404735670877187351679998941828391279912307313300203848020593758824474835307991572155281783237082939916263138100007227949469732288888455338127096657049991161820104748563018612543968270457866135820508805895718560000243671408735456305859666076079478987928257441710122842356719736790743803335404117114306160043087359400763745176525260468422009658541775791112222757396884025152307622875002683913123090803211776380227761468748126825910032396529872399331949668743849970791109099623669578179723394951292574097354977968952034781113155658050755454922062140737154499838749709959158127046953557100807520429154961369835395699991846520031591542363834880807372513904950894139093607416064140370608742037218899597225447625171123717753219911349194295770620939448090419060790077079184404763017190926506038493462598712216212751176631828462351892059513091737895742014897154633034443313442249582268943536496000101630089952487394663815817665619495217466757500975313292353898277596178968294236558097777645405570284550370120018994607233704348462923489206247656820893244667125563802702282083101710520321313564448943845570038118645451455781416602781113019107313864761618380674927529635995181522525982739016683513052335867262782401562826419772572336162123389713523921606633013174057112623708290007102886079403425433639180225353555373459864454764404889522458785507796196350981183716234286832626145897766268973524654623621843930627701454944538885063129447803063794134592230025624202469327219615861719133118485959383939882494489778738208440839118521105286602170568462414951739436107560550460271223767920803131877280415887876702171832955761529932619312605760922726228054407020973594899190867487335335405225537186704471961262735967776426158786711614590616361134490922040629784988121064161533821230284296378286117140227389422357515322640126900349546009724736783552334118676039787750356557005676144807363851429315249324539385861383580271847178542397562118500765972634021948305833797739431263584689440997935614701642424597624256340606444205817088243099110419587080760471520130608886127323944460194668382670588069380623147900662662979092905384467022153928802276391204120183573659819781342898226387786804721717462118631012174124357829891501349599990768451969508939637872932507426147992109123587726925736199586612596799553701801116703796560746112040390766702540288293922648257199306739391501836438244708604418976334631564581627299953617132889666466873690276507695346674247663907006489615366264471945309383446845188841152153333802729082612138638571833190956236101049928573103417475407784195634001084140061157871163096654206561070932242047002978398239200410951327382618758577862201138310283844784198578373352662938945302161019762996479662517251843843953960831582008017801588106539055858912034622575465571756477444693315057561706610630516396871696479016185548209305323185441415789408821192590002415184370523366835565730018086987169303440706345055730412820794867364151359923771335437834813379853213186648419131970956826955219714646635544312342642013159403349777567331678546807828895111947073571148031552681048997781132283338432164413516354221511974957751656419229410057064551251459830483131256606603138781730810643331118494382886843363787991175466153391548837060733583055883699898452582393182140092966174156056416844989186284164240913076335262902882151113089751312304387130911615424837639783629652887526907429935293935389485161183522392659537723203706960235915086188442104036188374130881245496224800733914011032550561629479071736070321728390846304127055001458751316955148637331238714564866561381798190937056279553185537070891931368574291141544687598496574830586431117955948306492941783944181258794450189194724489499736685215085172156395922339754337765421386408760260069049910764156985587121389072668059138698183527099611021219000895669688574344346669528587420249682828866588591736735416641059548722412238742825556370321754557610405228667659714269224098221378896736863014982256862989755801051194520087953781082136770676808132147365913750648424539355814325412455521984058874899604723490759774178058312953599805604673258508168160275764619056950033428366477941809776915567344890208131853571185603913868423216466635646949119597110045176727842987410539667005190482276934653506277941217349555521120946035169394324714374850645866365009501140485385208666481879089102628662694883341387728108546087342326472348132678442266174500443388357129472265885672592349839589510040310417219830484572582887130382577550961838517844708400109872351520630894403111659825230372405228381215052215585766958462865767644823517213244795066824679946715878302404803981597286497581486651055202577484589701912298206923108781472094825213863447161264372857055780573753354701961644238691821776463270670189715197181187074085830415189814513512255669309586677413987631397372388584074955445452857104935196158039888960552954884083887873044883387631497768950282434009018291868683458616701055097628224066585056805381193170262041915626940270895315311555565236858685155856897703521609375305560330696130987709991834446161410261815511635066408530039247664776081548095981895181864010430542350144442769881171641647418878644328632362066962297910413296962852288277248047925826118631528025002507871020245054109976322678375932047780176043667858131715709574537257911171444483391038680185026599349921395315147737900785669247243668789077346237206355807578441427961159006095244369615472658175227648770320852707911246913549373049548834198628216420522215963082082295451085278513055083343700591432720425085291070426372283708941777215542962843605920587012607333503504271037440743333357525235466210758337269993872816792633557724478625093255067357203654574674906543975323970045241717519722835264480803040043427619734012215679739008685126073957034785415453853892205875041625782707607606335317237399944114108841750951568713836798777922513788292782531167477532841855380512717135100961379581202952201892835443713057949025781904316814240530791427366984242439774042462648054137652636729505921114089271524072784649757078599674530074051262361391557765000911335300393664916745834972977987747952603379558476304682753860980209633628086709648396287808326113269083352959693932790832902309772302202149470790833913497223984185043938908016916934517295402523995885532866893417221437720758918276253749482347222001132206609832512718763061328042336612047255987855993035777770006733171447008240194251951374432431679569181504674731012150986724006733503461960236200309050961275822118860456252904355956783651050993492657757999121493486929276388082329089362113500811092443787634239022269888169775432711567351314264440239623738308020293325216643877306760733521134049862385591225776540785560305342811686708310866958524572307108003505687176051727835805746606385695132978150730240997095250015814451349083281255823846297899302865829043453072067227550384244855217162808891301054518359810574738875553491466128783551133783084929198914532216807193722572402742340417571213850832737177011562792868890104494564168920881759577088869244472226076079091205893611479689559610112946427692199141600133169598316656776439081866186450428519618941956802660163659586925211957642738730414425192296224755711043760127897977598580154878742327530660387578574838324756955915863603335167489223011346093885879424047270633656171924632739085309746076943652234150223623457346801779094436243994312035374072187810358798599872474947226312108692584181396321326662218579936445137040369201423368638814113871046800790890664509056163636688655533786469907037067711677695816916881607222428361506466407191436972157191321480461375722990765109350517232734292304446357754206593928601954127378398240681964657397356463675627367151062552933635502997873251674627355871967220994772073574714317019657108756059058733948020448156174082974170968662569069042029176281603812949982689634635632939056450135571149348458551119897679553947891467495517841555010880843212108829258783754058936941663354704101837215582057981133195013752842062525329398218291129446506218203504729329243442637592559536979590276809361014938751153406662121881600000000000000 + Pi^2/6",
+      ),
+      (
+        "Zeta[60, 3]",
+        "-1152921504606846977/1152921504606846976 + (4860932561935022288161219976319280984165964*Pi^60)/3278777586273629598615520165380455583231003564645636125000418914794921875",
+      ),
+      ("Zeta[0, 1000]", "-1999/2"),
+      ("Zeta[-3, 1000]", "-29940029999999/120"),
+      (
+        "Zeta[2, 101/2]",
+        "-106048101252630746734150722051911982075840900928531888287043246007064912564568/21577284810777277845118474269189966800469983664678316800930405599820622917375 + Pi^2/2",
+      ),
+      (
+        "Zeta[2, 201/2]",
+        "-924236911085659877622696717709821849998277548536488124321668744371918831373052777835281212568523826695315903355688411091460854435786640960224026768884617567116883478498277648/187669851054085596648562922457407353583664056617776242719303452183895759812853055561940924862083239762455097400197629818659409654731885171035809245583146928205994355481828125 + Pi^2/2",
+      ),
+      (
+        "HurwitzZeta[2, 50]",
+        "-15604058017022744466148977281125827189188161/9604076839297315498002557630759647800960000 + Pi^2/6",
+      ),
+      (
+        "HurwitzZeta[2, 100]",
+        "-7947057377592972175046194813599432986939836504926551426326272813841737896458766881/4860930722171905152948289883363115720809877919978731208913601773527589930826240000 + Pi^2/6",
+      ),
+      (
+        "PolyGamma[1, 50]",
+        "-15604058017022744466148977281125827189188161/9604076839297315498002557630759647800960000 + Pi^2/6",
+      ),
+      (
+        "PolyGamma[1, 100]",
+        "-7947057377592972175046194813599432986939836504926551426326272813841737896458766881/4860930722171905152948289883363115720809877919978731208913601773527589930826240000 + Pi^2/6",
+      ),
+      (
+        "PolyGamma[3, 30]",
+        "6*(-31849053555641132918559230532734590991881046241361/29426916495084282975449380314372734289945600000000 + Pi^4/90)",
+      ),
+      (
+        "HarmonicNumber[50, 2]",
+        "3121579929551692678469635660835626209661709/1920815367859463099600511526151929560192000",
+      ),
+      ("Sign[2 a]", "Sign[a]"),
+      ("Sign[-a]", "-Sign[a]"),
+      ("Sign[-2 a b]", "-Sign[a*b]"),
+      ("Sign[a b]", "Sign[a*b]"),
+      ("Sign[a^2]", "Sign[a]^2"),
+      ("Sign[-a^2]", "-Sign[a]^2"),
+      ("Sign[a/b]", "Sign[a]/Sign[b]"),
+      ("Sign[I a/b]", "(I*Sign[a])/Sign[b]"),
+      ("Sign[(1 + I) a]", "((1 + I)*Sign[a])/Sqrt[2]"),
+      ("Sign[(3 + 4 I) Sqrt[a]]", "(3/5 + (4*I)/5)*Sqrt[Sign[a]]"),
+      ("Sign[(1/2 + 3 I) a]", "((1 + 6*I)*Sign[a])/Sqrt[37]"),
+      ("Sign[(1 + I) x y]", "((1 + I)*Sign[x*y])/Sqrt[2]"),
+      ("Sign[2. a]", "Sign[a]"),
+      ("Sign[I + a]", "Sign[I + a]"),
+      ("Sign[2 I + 2 a]", "Sign[2*I + 2*a]"),
+      ("Sign[2 (a + b)]", "Sign[a + b]"),
+      ("Sign[E^a]", "E^(I*Im[a])"),
+      ("Sign[-E^a]", "-E^(I*Im[a])"),
+      ("Sign[Sin[a]]", "Sign[Sin[a]]"),
+      ("Sign[-Sin[a]]", "-Sign[Sin[a]]"),
+      (r#"Sign["a"]"#, "Sign[a]"),
+      (r#"Sign[-"a"]"#, "-Sign[a]"),
+      ("Sign[Sign[a]]", "Sign[a]"),
+      ("Sign[-Sign[a]]", "-Sign[a]"),
+      ("Sign[I Sign[a]]", "I*Sign[a]"),
+      ("Sign[Abs[a]]", "Sign[Abs[a]]"),
+      ("Sign[(2/3 + 2 I)/Sqrt[5]]", "(1 + 3*I)/Sqrt[10]"),
+      ("Sign[(2 + 2 I) Pi]", "(1 + I)/Sqrt[2]"),
+      ("Sign[(1 + I)/2]", "(1 + I)/Sqrt[2]"),
+      ("Sign[(1 + I) E]", "(1 + I)/Sqrt[2]"),
+      ("Sign[(1 + I) Sqrt[3]]", "(1 + I)/Sqrt[2]"),
+      ("Sign[(1 + 2 I) (1 + Sqrt[2])]", "(1 + 2*I)/Sqrt[5]"),
+      ("Sign[(-1)^(1/3)]", "(-1)^(1/3)"),
+      ("Sign[(-1)^(1/3) a]", "(-1)^(1/3)*Sign[a]"),
+      ("Sign[(1 + I) (-1)^(1/3)]", "((1 + I)*(-1)^(1/3))/Sqrt[2]"),
+      ("Sign[(5 + 12 I) Pi]", "5/13 + (12*I)/13"),
+      ("Sign[(-2 - 4 I)/3]", "(-1 - 2*I)/Sqrt[5]"),
+      ("Sign[1 + Sqrt[3] I]", "(1 + I*Sqrt[3])/2"),
+      ("Sign[Sqrt[2] + I]", "(I + Sqrt[2])/Sqrt[3]"),
+      ("Sign[E^(I/3)]", "E^(I/3)"),
+      ("Sign[Pi + 2 I]", "(2*I + Pi)/Sqrt[4 + Pi^2]"),
+      ("Sign[a^3]", "Sign[a]^3"),
+      ("Sign[a^b]", "Sign[a^b]"),
+      ("Sign[2^a]", "2^(I*Im[a])"),
+      ("Sign[a^(1/2)]", "Sqrt[Sign[a]]"),
+      ("Sign[1/a]", "Sign[a]^(-1)"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_11() {
+    for (input, expected) in [
+      ("Sign[a^2 b]", "Sign[a]^2*Sign[b]"),
+      ("Sign[-a - b]", "Sign[-a - b]"),
+      ("Sign[-2 a - 2 b]", "Sign[-2*a - 2*b]"),
+      ("Sign[a^(-2)]", "Sign[a]^(-2)"),
+      ("DirectedInfinity[a b]", "DirectedInfinity[a*b]"),
+      ("DirectedInfinity[a^3]", "DirectedInfinity[Sign[a]^3]"),
+      ("DirectedInfinity[a^b]", "DirectedInfinity[a^b]"),
+      ("DirectedInfinity[1/a]", "DirectedInfinity[Sign[a]^(-1)]"),
+      ("DirectedInfinity[2^a]", "DirectedInfinity[2^(I*Im[a])]"),
+      ("DirectedInfinity[-a - b]", "DirectedInfinity[-a - b]"),
+      (
+        "DirectedInfinity[a^2 b]",
+        "DirectedInfinity[Sign[a]^2*Sign[b]]",
+      ),
+      (
+        "DirectedInfinity[-2 a - 2 b]",
+        "DirectedInfinity[-2*a - 2*b]",
+      ),
+      ("DirectedInfinity[2 a b]", "DirectedInfinity[a*b]"),
+      (
+        "DirectedInfinity[Sqrt[a]]",
+        "DirectedInfinity[Sqrt[Sign[a]]]",
+      ),
+      ("2 a Infinity", "a*Infinity"),
+      ("a^2 Infinity", "a^2*Infinity"),
+      ("a^2 DirectedInfinity[b]", "a^2*DirectedInfinity[b]"),
+      ("a Infinity", "a*Infinity"),
+      ("a b Infinity", "a*b*Infinity"),
+      ("Infinity/a", "Infinity/a"),
+      ("DifferenceDelta[x^3, {x, 2}]", "6*(1 + x)"),
+      ("DifferenceDelta[x^4, {x, 2}]", "2*(7 + 12*x + 6*x^2)"),
+      (
+        "DifferenceDelta[1/(x + 1), {x, 2}]",
+        "(1 + x)^(-1) - 2/(2 + x) + (3 + x)^(-1)",
+      ),
+      (
+        "DifferenceDelta[1/x, {x, 3}]",
+        "-x^(-1) + 3/(1 + x) - 3/(2 + x) + (3 + x)^(-1)",
+      ),
+      (
+        "DifferenceDelta[Sqrt[x], {x, 2}]",
+        "Sqrt[x] - 2*Sqrt[1 + x] + Sqrt[2 + x]",
+      ),
+      (
+        "DifferenceDelta[f[x], {x, 2}]",
+        "f[x] - 2*f[1 + x] + f[2 + x]",
+      ),
+      (
+        "DifferenceDelta[f[x], {x, 2, h}]",
+        "f[x] - 2*f[h + x] + f[2*h + x]",
+      ),
+      (
+        "DifferenceDelta[x^2/(x + 1), {x, 2}]",
+        "x^2/(1 + x) - (2*(1 + x)^2)/(2 + x) + (2 + x)^2/(3 + x)",
+      ),
+      ("DifferenceDelta[Log[x], x]", "-Log[x] + Log[1 + x]"),
+      (
+        "DifferenceDelta[Log[x], {x, 2}]",
+        "Log[x] - 2*Log[1 + x] + Log[2 + x]",
+      ),
+      (
+        "DifferenceDelta[a/x + b, {x, 2}]",
+        "a*(x^(-1) - 2/(1 + x) + (2 + x)^(-1))",
+      ),
+      (
+        "DifferenceDelta[1/(x + a), {x, 1, h}]",
+        "-(h/((a + x)*(a + h + x)))",
+      ),
+      ("DifferenceDelta[x!, x]", "x*x!"),
+      ("DifferenceDelta[Gamma[x], x]", "(-1 + x)*Gamma[x]"),
+      ("DifferenceDelta[Binomial[x, 3], x]", "((-1 + x)*x)/2"),
+      ("DifferenceDelta[1/Gamma[x], x]", "(1 - x)/(x*Gamma[x])"),
+      ("ToRadicals[Root[1 + #^4 & , 1]]", "-(-1)^(1/4)"),
+      (
+        "Roots[x^4 + x^3 + 1 == 0, x, Quartics -> False]",
+        "x == Root[1 + #1^3 + #1^4 & , 1, 0] || x == Root[1 + #1^3 + #1^4 & , 2, 0] || x == Root[1 + #1^3 + #1^4 & , 3, 0] || x == Root[1 + #1^3 + #1^4 & , 4, 0]",
+      ),
+      (
+        "Roots[x^5 - x + 1 == 0, x]",
+        "x == Root[1 - #1 + #1^5 & , 1, 0] || x == Root[1 - #1 + #1^5 & , 2, 0] || x == Root[1 - #1 + #1^5 & , 3, 0] || x == Root[1 - #1 + #1^5 & , 4, 0] || x == Root[1 - #1 + #1^5 & , 5, 0]",
+      ),
+      (
+        "Roots[x^4 + 2 x^2 + 3 == 0, x]",
+        "x == Sqrt[-1 - I*Sqrt[2]] || x == -Sqrt[-1 - I*Sqrt[2]] || x == Sqrt[-1 + I*Sqrt[2]] || x == -Sqrt[-1 + I*Sqrt[2]]",
+      ),
+      ("Simplify[Root[#^3 - 2 &, 1]]", "2^(1/3)"),
+      (
+        "Simplify[Root[#^4 - 10 #^2 + 1 &, 1]]",
+        "-Sqrt[5 + 2*Sqrt[6]]",
+      ),
+      ("Simplify[Root[#^5 - 3 &, 2]]", "-(-3)^(1/5)"),
+      (
+        "Simplify[Root[#^3 - # - 1 &, 1]]",
+        "Root[-1 - #1 + #1^3 & , 1, 0]",
+      ),
+      ("Simplify[Root[#^2 - 3 &, 1] + 1]", "1 - Sqrt[3]"),
+      (
+        "FullSimplify[Root[#^6 - 2 #^3 + 3 &, 1]]",
+        "Root[3 - 2*#1^3 + #1^6 & , 1, 0]",
+      ),
+      (
+        "FullSimplify[Root[#^4 + 2 #^2 + 3 &, 1]]",
+        "Root[3 + 2*#1^2 + #1^4 & , 1, 0]",
+      ),
+      (
+        "FullSimplify[Root[#^3 - 3 # + 1 &, 1]]",
+        "Root[1 - 3*#1 + #1^3 & , 1, 0]",
+      ),
+      ("FullSimplify[Root[2 #^3 - 5 &, 1]]", "(5/2)^(1/3)"),
+      (
+        "FullSimplify[Root[#^7 + 3 &, 3]]",
+        "Root[3 + #1^7 & , 3, 0]",
+      ),
+      (
+        "FullSimplify[Root[#^4 + # + 1 &, 1]]",
+        "Root[1 + #1 + #1^4 & , 1, 0]",
+      ),
+      ("Root[#^4 + 1 &, 1]", "Root[1 + #1^4 & , 1, 0]"),
+      ("Root[#^3 - 2 &, 1]", "Root[-2 + #1^3 & , 1, 0]"),
+      ("Apart[1/(2 x - 1/3)]", "3/(-1 + 6*x)"),
+      ("Apart[1/((x/2 + 1) (x/3 + 1))]", "6/(2 + x) - 6/(3 + x)"),
+      ("Apart[x^2/(x + 1/2)]", "-1/2 + x + 1/(2*(1 + 2*x))"),
+      ("Apart[1/(x/2 + 1/3)^2]", "36/(2 + 3*x)^2"),
+      ("Apart[(x + 1/2)/(x^2 - 1/4)]", "2/(-1 + 2*x)"),
+      ("Apart[a/(x + 1/2)]", "(2*a)/(1 + 2*x)"),
+      ("Apart[1/(x^2 + 1/2)]", "2/(1 + 2*x^2)"),
+      ("Apart[1/(x (x^2 + 1/2))]", "2/x - (4*x)/(1 + 2*x^2)"),
+      ("Apart[1/(1/2 + 1/x)]", "2 - 4/(2 + x)"),
+      ("Apart[1/(x/a + 1)]", "a/(a + x)"),
+      ("Apart[1/(3 + 3 x)]", "1/(3*(1 + x))"),
+      ("Apart[1/(1/2 + x), x]", "2/(1 + 2*x)"),
+      ("Apart[y/(x/2 + y/3)]", "3 - (9*x)/(3*x + 2*y)"),
+      ("Sum[0^n x, {n, 1, Infinity}]", "0"),
+      ("Sum[0^n, {n, 1, m}]", "0"),
+      ("Limit[Series[1/x, {x, 0, 3}], x -> 0]", "Infinity"),
+      (
+        "Limit[Series[f[x], {x, 0, 1}], x -> 2]",
+        "f[0] + 2*Derivative[1][f][0]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_12() {
+    for (input, expected) in [
+      ("Limit[Series[Log[x], {x, 0, 1}], x -> 1]", "0"),
+      ("Limit[Series[Sin[x], {x, Infinity, 1}], x -> 0]", "0"),
+      ("Limit[Series[Exp[x], {x, 0, 2}]/x, x -> 1]", "5/2"),
+      ("Limit[1 + O[x], x -> 1]", "1"),
+      ("Limit[O[x], x -> 0]", "0"),
+      (
+        "InverseLaplaceTransform[f[p]/q, p, x]",
+        "InverseLaplaceTransform[f[p], p, x]/q",
+      ),
+      (
+        "InverseLaplaceTransform[2 f[p], p, x]",
+        "2*InverseLaplaceTransform[f[p], p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[a f[p] b, p, x]",
+        "a*b*InverseLaplaceTransform[f[p], p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[f[p] + g[p], p, x]",
+        "InverseLaplaceTransform[f[p], p, x] + InverseLaplaceTransform[g[p], p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[f[p] + 1/p, p, x]",
+        "1 + InverseLaplaceTransform[f[p], p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[f[p]/p, p, x]",
+        "InverseLaplaceTransform[f[p]/p, p, x]",
+      ),
+      (
+        "LaplaceTransform[f[t]/q, t, p]",
+        "LaplaceTransform[f[t], t, p]/q",
+      ),
+      ("Reduce[k^2 == 4, k, Modulus -> 7]", "k == 2 || k == 5"),
+      (
+        "Reduce[k^2 + y == 4, x, Modulus -> 3]",
+        "(k == 0 && y == 1) || (k == 1 && y == 0) || (k == 2 && y == 0)",
+      ),
+      (
+        "Reduce[a k == 4, x, Modulus -> 7]",
+        "(a == 1 && k == 4) || (a == 2 && k == 2) || (a == 3 && k == 6) || (a == 4 && k == 1) || (a == 5 && k == 5) || (a == 6 && k == 3)",
+      ),
+      (
+        "Reduce[k == 4 && x == 2, x, Modulus -> 7]",
+        "k == 4 && x == 2",
+      ),
+      ("Reduce[x == 2, x, Modulus -> 7]", "x == 2"),
+      (
+        "Reduce[x == 2, {x, y}, Modulus -> 7]",
+        "x == 2 && y == C[1]",
+      ),
+      (
+        "Reduce[k x == 1, x, Modulus -> 5]",
+        "(k == 1 && x == 1) || (k == 2 && x == 3) || (k == 3 && x == 2) || (k == 4 && x == 4)",
+      ),
+      ("Reduce[True, x, Modulus -> 3]", "True"),
+      ("BohmanWindow[-1/6]", "(Sqrt[3]/2 + Pi/3)/Pi"),
+      ("BohmanWindow[0]", "1"),
+      ("BohmanWindow[1/2]", "0"),
+      ("BohmanWindow[0.3]", "0.1791238937062839"),
+      ("BohmanWindow[x]", "BohmanWindow[x]"),
+      (
+        "BohmanWindow[Pi/10]",
+        "(Pi*Cos[Pi^2/5] - (Pi^2*Cos[Pi^2/5])/5 + Sin[Pi^2/5])/Pi",
+      ),
+      ("BohmanWindow[3/8]", "(1/Sqrt[2] - Pi/(4*Sqrt[2]))/Pi"),
+      (
+        "BohmanWindow[1/12]",
+        "(1/2 - Pi/(4*Sqrt[3]) + (Sqrt[3]*Pi)/2)/Pi",
+      ),
+      ("BohmanWindow[3/7]", "(-1/7*(Pi*Cos[Pi/7]) + Sin[Pi/7])/Pi"),
+      ("Array[x/2, 2, 0]", "{(x/2)[0], (x/2)[1]}"),
+      (
+        "Array[x + y, {2, 2}]",
+        "{{(x + y)[1, 1], (x + y)[1, 2]}, {(x + y)[2, 1], (x + y)[2, 2]}}",
+      ),
+      ("Array[a b, 2]", "{(a*b)[1], (a*b)[2]}"),
+      ("Array[-a, 2]", "{(-a)[1], (-a)[2]}"),
+      ("Array[1/2, 2]", "{(1/2)[1], (1/2)[2]}"),
+      ("Array[f[x], 2]", "{f[x][1], f[x][2]}"),
+      (r#"Array["a", 2]"#, "{a[1], a[2]}"),
+      ("Array[{a, b}, 2]", "{{a, b}[1], {a, b}[2]}"),
+      ("Table[(x/2)[i], {i, 2}]", "{(x/2)[1], (x/2)[2]}"),
+      ("Map[x/2, {1, 2}]", "{(x/2)[1], (x/2)[2]}"),
+      ("Outer[x/2, {1, 2}, {3}]", "{{(x/2)[1, 3]}, {(x/2)[2, 3]}}"),
+      ("Nest[x/2, 1, 2]", "(x/2)[(x/2)[1]]"),
+      ("Fold[x/2, 1, {2, 3}]", "(x/2)[(x/2)[1, 2], 3]"),
+      ("MapIndexed[x/2, {a}]", "{(x/2)[a, {1}]}"),
+      (
+        "Series[Log[x]/x^2, {x, Infinity, 3}]",
+        "SeriesData[x, Infinity, {Log[x]}, 2, 4, 1]",
+      ),
+      (
+        "Series[Log[x]/x^2, {x, -Infinity, 3}]",
+        "SeriesData[x, -Infinity, {Log[x]}, 2, 4, 1]",
+      ),
+      (
+        "Series[Log[x], {x, -Infinity, 3}]",
+        "SeriesData[x, -Infinity, {Log[x]}, 0, 4, 1]",
+      ),
+      (
+        "Series[Log[x + 1], {x, -Infinity, 2}]",
+        "SeriesData[x, -Infinity, {Log[x], 1, -1/2}, 0, 3, 1]",
+      ),
+      (
+        "Series[1/x, x -> -Infinity]",
+        "SeriesData[x, -Infinity, {1}, 1, 4, 1]",
+      ),
+      (
+        "Series[Log[x]/x, {x, 0, 2}]",
+        "SeriesData[x, 0, {Log[x]}, -1, 3, 1]",
+      ),
+      (
+        "Series[(x + 1)/(x - 1), {x, -Infinity, 2}]",
+        "SeriesData[x, -Infinity, {1, 2, 2}, 0, 3, 1]",
+      ),
+      (
+        "HarmonicNumber[1000, 2]",
+        "83545938483149689478187854264854884386044454314086472930763839512603803291207881839588904977469387999844962675327115010933903589145654299730231109091124308462732153297321867661093162618281746011828755017021645889046777854795025297006943669294330752479399654716368801794529682603741344724733173765262964463970763934463926259796895140901128384286333311745462863716753134735154188954742414035836608258393970996630553795415075904205673610359458498106833291961256452756993199997231825920203667952667546787052535763624910912251107083702817265087341966845358732584971361645348091123849687614886682117125784781422103460192439394780707024963279033532646857677925648889105430050030795563141941157379481719403833258405980463950499887302926152552848089894630843538497552630691676216896740675701385847032173192623833881016332493844186817408141003602396236858699094240207812766449/50820720104325812617835292273000760481839790754374852703215456050992581046448162621598030244504097240825920773913981926305208272518886258627010933716354037062979680120674828102224650586465553482032614190502746121717248161892239954030493982549422690846180552358769564169076876408783086920322038142618269982747137757706040198826719424371333781947889528085329853597116893889786983109597085041878513917342099206896166585859839289193299599163669641323895022932959750057616390808553697984192067774252834860398458100840611325353202165675189472559524948330224159123505567527375848194800452556940453530457590024173749704941834382709198515664897344438584947842793131829050180589581507273988682409028088248800576590497216884808783192565859896957125449502802395453976401743504938336291933628859306247684023233969172475385327442707968328512729836445886537101453118476390400000000",
+      ),
+      (
+        "HarmonicNumber[20000, 2]",
+        "391611014736641421201349093917457714893109675321536093089462449856299007402926748105478859357717426563474009712113326804764975938630690742158704323785901681016965510360615449183628338604858589438848034078152827605235079153912601519988988181488034451112557018792315960097293658502043955208977242267950507093739644569213213443732735250297329386285800635181912977050839715891476588482396255802885108847772346818412962080905392151885820025336654523493332379891265189076558376870331594574193658351668319250654663122754546680385320699073365760584398359099549775410725852615252743251367304101853036508747917350831785094417449844534687906340593730082571884301185872555560605296392020734590094866695710450044879899894970275091976016575714121350351926426355269049770774552336654517943492579947382276416424800467614562390115527165852553283330736012521667538726467017847074107907452330650049906608639130684799120716005564043412658832167934845220794507773999247381412152246212014453992892822279591375471040461027208648823485949872577702727112115888328271094577672541970540253933885286650468513744872091958543660773667552250086671374853207997880874560873553300718714505897830249680470602734718575798590076906012908303527113209339529697310240424779139500939059837479045409923746471744890537473652240059762032927669965496799429645767241021145993542286510500461610205712427287632578427169938987571127164704306475499906635166963943867829476612444887081715023053521802759983524573472053522028009896718459963904116700095599441644847844244372558185435021578354979455148080983368584002302942966412259773118113253210429012611939925047407244508717605642896486437927097285340796288276325732322331951169392999775239513825941381622937937470171161952759332311759888736282181396045376590119044828161329084893490265143226945658288940146114333246222551776199768411117931284828875625577580681183812660260101687199115976183201583509629104733808554929867753353903357085850487711176909066559582472417697299119000443085532759659013269079829085728190215160582714422406008989063641602954213575425769143002155798297006478264980282648452810073997890331772586471396614753448753314259447495533705686719693302237486463649291444726697731295425546124749983358375013794433179831373510378080069560385924510823923651214359572426321273738642285255596477205217626507654489149662138860677447427460584664616784603860932856668213370815878246107323950426383861312505089420248076327671024572340155658227034777079731632555371799435201075763926813216454942555909859252358177859846008179026555918868788764380150965954359666730800954646460124974858648632013732850451635664539384630003095779509577358206377683945647305843078500397789827997979956790440241033239990114404436042478323314695954938799134983303225974396547467950043189638340371597785305313241683816667345895521285898179113457610366670816136877172186641991058972536102099440770821889152475710352190790261228135355731378247254891162434191267753895438511751768908060980865666027957890675212797354839441994319926789626812051174402559861644364429088093703478206705852345837775601931758303767257744398119107977690927255655120836454092234845998983267246904777832684493721309046516931168699893075105621129829980309583687105631317377496082660911369111059748990175849857741528792051045761858934797242376075049025270455229277182254586090907988094271366933771730160955697504247336115213723839620133733946545869896852931564750118577756912930232302548000255632735350268749943692219060617382970282277752130624964439789596723836253827981858176610500477532054905935263096314617082752329085404784839948589838560382897966642995985761178558186053376789459850393377210543802184213282613305146727305804514610994086954951292840180854823792881152883528239818614765929631288692189514613437050441661214300786068488560250853819500733899367605329213760491925287317447621199783987269671572770938715324898257765710709048787406480086082315645271152384005280476431683322712332147989105328362087995801990858619465815897439888784312130788455164775368040888434295012248288407617143350322524699955340977146053501121053063639745409103926613991100270691059665821407566681918561936837874218301216322392548720082799528171812603982907323815501431524283531555205797007732199484553282484513670973089144745045832582689110448778150360610739760804080342085062123416389865564632764228509411356230070925217318242424658937298139514573735378926882087306384155877822593841852270384290441277789184943557721310380471334731902903022198540541969256862708325496638623641311394495401054521604210212636326897429724036413943790825554350868273482728130331261038616681441073946709814653763981334209083002716736234496874178085152775087801342618633201457980887249676504050326422515348208023333073913099977172533660283917343949857094883229555334130748075758567162982831647228600705151542686001059877752273310990149765673819949995703756769279970219806636051479313912481415906534894736689812656257343369390996259475661262172095095148246526317918369939523587653242542823342584479112853912080178064903222274668017175090569197955814115385047729897641184226367782033928308510598107618005750884137668057708212392846279203020405996230103451093237337040291715233598083799195989698905572406683144723085847303335121682923890997341274187859734009321223674349122735592505574042520672495807462952749336164498869469079143361991659880232442902690232505135830858791362038661631522319565462899758301090992883593246846383363375266360672300394643647874518977944127119025901946919170633214739906419088317230486816941943731010733834273118632757074943625634114607335659512026715658100796199892510961391995868479627906763491312947749627097961938495174513757638506915719921398489042515053439493204091112841268647715555287180472915801382191521030192333363383359594989683684694397452203186679355646494709064630273497833060201716010760183729654024833537671076899050986242461444224095709465367735146387720542824182018309353955905706161383845086459236328199597283284368359388222172127530945725839676610736029036171892698610783820751790904222700970380428142896424669926935250077717258826090073137878409153848406040871668163568498566640654911962889733561754128653167632050047370049252360909590734307750598433354866805215015691827298366069846091579034485270727135613067805428829437716835045495821673975053449543292039842852527088237203972149926902949636261732750717838000117396343032637591619963646782771164047091351576594535557428174484130389897088079595585897538486386732432301196332472726867906493333646627292048312071769733378763313120926928519574220504137573565218401628943969344705972652565349420623898638427955105888394931218533274096870352746199772317639736661345075801531482275190288716552448668684823950331086460922999467839922911163341262945585482596839959499883902786009330959382197508303907646646623771375798936313029630358940328384447149320182074765174731574179340894013897972225028871249294114190966178588405165027696754022198876710357209441956283503281731897042125176401589805841611798207141580252716926278507294397426434731573916414307996203170820825024458467289511822947991364244378011041727943084187523224898064692040463161269424672015170950505509224036348191426517662002775187905876298489489504650476432967730825646355988322954242228012866850692149775079470476814589687956710726874098227192527405834367010608188482532692046949336929227637389472282856691160452262288901431714176416821380865948103557361530244870034843319493931039181592884280886151209496810304479181826152861559212050513188447517823235458746505428288194659108858511144980437844881927002699737217622103418853111060467373659370955974682765315738004451788794855263997274936058171536993772478810720290395301713821980185751365735564586842399184129753575591620750894106192012531357843958915998743681674407886550134736255753245816260413736505420584471087886541512569108153508303673041600508965820648711268727954749111244547708239919129792994719449435588579366973374412038410747716859744115114959498436878331112156518637515430051496113741061917235505937705294342874198718658634618523211087031037754570722412735563826573902488706428723400971876604586339420497778926409012301748783995325586428837002499038031002652350372913552408073677564044745037216225929791475524380958775899618698339202652319744700938619782872489475644205876644186228515053221340288308872863851415652787128948467986023569936858916032212772056922004883611755565009603066832768861054335367266378635184541373151316674280367573801363312373680219188604109846083077731665193119980413806163550847453400750797766946605807605544495619184274165893795404635320902568515009294644305275790236319673856267375278041159541263789501423626896939348680001846674465177816662469170240057825802686625987832435789785472559471333643853796359311173712091543775900502708263373989694668660270200452096306113402485428016254121170745682024117693092383377122682606676545708401209802468972820426514266803840275395907697233449254071953992973150820451595390502228536096756020530175415149475719231591488276201743533842627339602710313732294351439758286164893655011195983774722242288272305175142016802723525404586675949913235983109496305930571887239484821247546073667924890501933752878840200121514099955442629603880385208633522320152900935403670406542745394870844156620880698562289084039122209582561405090632469817240880271030959794033643208506980180324660049295542881616674782247673098302190647285098994195567174073607426625017298211169329449459000317945079448508032953622842763276946848223928868056828331363580815614546628139807254414494090384898578093877141239857243832767677837796215159624303666773722585190165207135247078034133751594931553867060999386651827202096090433263550098372472345942459733927051005992510056077100658515317108502273600628761830585776347424174882651402017686181715254624411543364122294417180155531231979182302963515919301248835650912445133372713015330406438109552387552747383991208904889391211421764132533304569882982434737937103444026112382311795055558426504517780362004008988065195268128746137568342286417090925878712349594271647595044568860035390190552989807570307164940111129892473718465305139772476562472834470877067328623605288136934199260155320570004001219543263504656099631979282947936836772705659706249112184004767183108766428469120759019892041582612769728807583362168484609043026021168667368386031323966353697222419141595913096434662264415628684010463382433922351777911083525903094766396660458801322604428551983597627071713670517359317907260515113568987000118402526074831516132483538998060897898769301722723294532806580567306508503166303592691477859289795686981543953830556827705486215502291475467624378138902786703390916465125231003761170870372433558303381751404251032719670646518888218938814645388163546942762908164270308182829237377101280545348735747775304777617288813650114111388291586274157833956961176965049821104526389437613262086839795157462098138319763603226640546738483832620099188633240684907790453044317463160618184863708546124218463512231569714473791545778482807242228308801520773638109720171428556922498215489245077473615714208746183590401510108280610477753536335613146076773993868945978279185892368249181020243468360400603514879107828031316390704002527873243985676695039315903624972880190759197202750520644553511068829530191329481163504436379949177572930438447332962813721597886915896337102900822861798907351126684509848696785331418593183036214064954712757594199289406866218777998150153765263176027867596908759744966099253479026044026778909920281162730606140983597970897391277427196712543228863998970924572023588788987011261599931679893568285436463961101672151853160651210819237922666129233172075765505584976451308429158695385624506655088386408041611618574261982186869474100083543351192019325540198279412392876178628366794585487169163571848731180607255541099578483892681300847413925285649380801724089435264817388302233590539254303188294695911909817795746185904155898452861230153854986362124609381566058520678847318773154334026963722126310713252839619639119690320888449096375238216435515413856429623081626769164179849221049491467688504004513010875966951521426942711433014890877379242648960895609579162367493039078865335588240839961863821674826702999130485977171155703216325138388257246361636953485298193150799755617507817883951111335304734592166191917377706868494653598723060400077941600497175148829567303240156232188577408105313427179984781628495089584301042121603705072374411694458090775731456561963292368792899946635732522497324435532895756336788469165277131081661966660124811770898100394878539845883823254463342050616228320433165530179316161754195195867955918929151892970941296453239375264957009341908675448110994891175184836317596863770814532130711266099739401240983975816698101955158016169289943258632535633877348883828405879150262482008324033148705528351658353684991062685653274399342303040688822538772583377188295463089744870841658553835845908897699155445906840032577616636046738257950132194798781587799050447116508699035850955162546533311065107578419015631427306574476652093950755398345456124277863143070683913117250544909455938902790841762206210956103928909382029829539168318795844760384295217357195839143045002776754908868572416357988114689604504241851559761568245363206368404554818360360748257280601108184582393754621321900071455872240047745668533876968779903731736958073407616922960593887865239762388355987244867843237699446098857379223833690691626624771515772188113163305184981824618332104259618550472863993059459706192570736548421162748254952774274188839733438125679835154381135972744514697110573726879827428082705051261001972421043822240775501203445047954930309505236442926541985035201532674586387670917067808185618921703734355128838253312977639731266449118194877931787202018808408666822419111825755998134171409098913177857886277805445928642411708658495712033950348842621482155120354167102996088344466397582379896917867486829356044586878652425741695068910968368752792065951668087305831167519441068570899379493677961201180072859148665723702828453593427016181410948475551115747871789165897464574689633052686019855474531194843730521559843028909403750102905813669537137781950770422448084707072613094253799296656462793749294339968620551763483159519391827551971683359596046622757083696166853513228595137029161956014467241999320649585196256180096771959505111964906574762856805471613536272690619326274005838970004129725134243910557880848753945677113817457720023869315108231394621158462014780845369829605171003332591448074031458660646546193085416419089454176053692624133359857231825703078042301084594522718820327102777169378578975251031072876981288358103621638637158656704267222962471449258751685160446059789925859655905266437525841833367180766038453791428040985840997068364627644490394077360109294389957594438734712195007730299879174121797497279197844369915686639534239707342709070953592092260096788655500247840971071431363498352316180525631084457656727832003303848269237455975746544237174742491611995391275387399412419920069556809326320902183553587911228066909091950729180336850774384513085496743207739898549084379521752379935336648576647639554378347400043513249184819520805430195316732144866549521908582635539025387282181359559196988856273646116588410936928316632097218687660124694387331816390170379492088033619063996763850780948774951478034945493299728306753700709188067418410017449255654540629626907180348691938082593546659204705174427880603174636980917158499001321128387895682086803677201490856315185597491954755394253738479350512130716503485806656354087645219072885266466606967424178964823809620691538735190025020655028084454801134965275399071985750664734250703783594772920112517079288191175972913144482100403298344908618696200719871217169527633098336979616041684546538685318031420844894284193207726865704281564113258024761333103114011739499445627569834750803394100281081860476578471182780874994422428267260031681018535194856482291413242591688470331707036844084690405729006423333411129092112363177943476129970528847564403687502859516684383294775487718836516316937978535750675267454066922162531809434446060019642961629392389894907146651383500574849596426718313342311326582870235758972219167098715523514087591384018844240928678036314078680615030953012835657452605787817793114095993141459160045686553372103899024401899759789331112575596426863760677618632945504165552234869841889885879784727573991109019729172545654606323418756670102969942147045937537010990999991185132394504182816130306352285620123095891369454593436865824218883602737745087783019784354090429988722292386262937631937713807616716135245429704699282887526172555296334682217036050913017315866401508064571524190557271209896281073092441679768002317802092068701700072025060188994617417566557580875858154200956386133524282460858590910838059934599150843496407174162007643274784406115909789255689138286757548589823079317359291411799001168804042577688211386232452471563252110971056313365755631507364926279670814927191851524411709316894981916472350828143467587805915826057515607435400017001868735498887600364680335426336009888977873795932371839833186827951411365337343989668565623864669867776126880731485365625399865410883014661615192086207870303334946537132488470011513929625449624054644498251606736816439978417842568071969454604520786213554216556043798990484943282733046675969221587619927622314004138140108891480242311949/238078185771120745862458758129524750169040564823334337483148376140868832668505941450438887554928889442633687882504925826498514628649572895028539036781963995037699299773799738769884675748044618751933985078622157134283743834930358249232029630116777230871420375375406129006908135385242570258196796385102714651116064312903887562632837803589550903000407400456715956961971422802137569267886635147812997916110082588146523057937178206436557118837071133804104646563640287299921124160350775540096128944291746286120157039130062575446590829665165071908984188806587734312120844920500420892299047199581811919410364329407284137233848606396797013133948350190939942230206618338165011592419301462809937041176765167811514621666535656961681803729094476209436662728796160463966946377182014356612834225221631990027042476861601389480353303344967043951419412916801600929540778989688990565648370315437924827291793014158622324391430118431915141190817259217011800974835135222308265521633765191164462243299761016244615988536230321404855846235357485125207943355857985804983314292374553539971662922356331252825092331230321345717810958539652640158772226471659509477518865427195541527243094954507614714468421268874187625903204129149838513800496275179900868096198553297706840655257230448153004135306221093833687581407855403901146577011121601214233811396235598665137699951254492632894822330050750069484266556679006940266858918107384425858781283202421523758445110471252956018183416371103628632096731610771340920086285105037158578790981765805532861729178215650377962194537283588291598396012036595815473096746463274321398876945128397695983721557298209500481256925901232635902059194355588941777265277896681072121153782794804376443051669024490465518045551069086733036952304000144630875813746959133761956166543197515102259182059202523180436939133143731721478958793369605918993583319409934733695771475813396467495591402121199821861923998654409799127235056538435904281487364826412907995584830556264084081317468837056691929706368937268107038927905685664645926363050196819268552050332583755784519847626508355231055894370117272689132412352872700647167596516657679234165240560820609943851474808586217469391294398383054767182465776490005233898422876360346272366178871099191207474072473385651372412120548193878401642676604889217669777826161344310404381996171234838856466077293632923565384973647266324011404015093798684334023161126275051604131353899910770923774970559139957531756289643130239034534067785109052108839944654393489572553975583425544502519078231075687602202224088422101925340179039140364644101128758676636012448159520465826039365193467245280026096357321364005528230914104030051318900432932881328488220227397939372511950446949381472696262953267484911328125216322228583418560269051266885292951141555470511639714092888677878433591508002186570751571699312316645324633723054060393536284872499990885012102683808885389072565090026696172694263929706313658184708982330565268937840862791187902321226951060516817910286875624294874710747558312033306977818905104184009614526537780601518492087210488560378347239984959883693728366079512451489148678342179399992165202839542184572421510791112748114794148330770797508888181038592133361206536371420087948622605525204551934989397749277991982186341057552140037759628998550203069098405747590613331159067187199761234281813870800762219224222534542452359885933657824095681232762302199136156434000801039115270169915219340488618382966349986114288160588225392318312367342612558511081699728555602882758688488034902882792195645992834739962676740738089486701040827163623796697027307897567911221434843048377480017047249670837223857149028982992286178280969592131291533413516198467665473146229933170356650007555628606986099085193852454849322274806685459107633233484673067074384687402684661297372559911130789987517969970144864472751952807876726765338234922656021311014200984903132098869316893531276474374393029008059541072747711501084408105415167938521535139951272626966752769611181029356990504247381104205033271551253828659656397537258940424909461785933948665746544671454413831702447899553947068352368582679852940649822310427753195945872468592987759234061037053258292235558206350393774255125668838075227256299429169711344046884490473350012242013751283059422391493550806313077564416090897253374709438728320972507559292886886985262130474928063514944868222801871829702722820184377271423576989226071359140625521639062854939445872590730359215870222357844503909861793853451665991793314568953344087547464721970899803525289871170573412246995186654152518428168837559663091447424803473731189380651521705507630762836770155146325219333935784678982559615284629482659626855067599046116393510060632036001096016209051490933614836032936733260707739496659148948447223442509502702504199755529844196791742275120601270181131383197770163079465597141462829006722892960471774558780716384949007433839156059174049540438793756797731398512043448169804326344531218426973664549185306389800797227620465322336819483554391935394175980982310906311256771566576781290845448478542227932921784685063883405469815914513058753234446767496622912803299856575443243183290967597704810500453067760260704218573841515661046224532806819902213835446935978252423342388137344409475057719886558956646435422601380173136447237937304120968757197700377376427858443683639422730508875942437474744764991163821361239223720855415260088532094655055222795210655247931899169099405921165018034903251254407333012622296015598426744568656352777678663490479334530736530368678305379503801709188305358694756261872314492744385858632921651562910422939683018347828239296162416148487126586851036835024189537042805815792840605714013877493026227487092808531072464282294630044282601234946098783889778516925446053041451405388320743354132207107783791317229961935040137989770217873111647669514239360730852479253435985767435134334504625564056802465346770431926838420890513977390790686054658258896722831186528914550624041151331576487647743911956339661120162808403616861299212489247560070947394339399077117050451575595196103467742441237811736700118624030346543799397640654148958906399097921983862527753388158430887326561388423522151550386917631212871317639345818246099440855294875389460043194542326600353033676471569193341460973929901923047094901052147385753342124911243670283529712841858939324235090923518979215461629953232614865950920814155656751048160720817825167785187606982688356216074534285622106812115137086315710497343090314950597069612952396648764777537470785921758441259153087924715280392464746351776783725031957893218749217735124107509082853147912945481336910483854311714586334824886574208993234001394835400906228955747883935021795183710456704169128028856708903168144766276145869789618249389750805601373451294046234837137141271123948765151545874493627794226586470227047110173544137213562542162703207857732906759406309451062187881170473689826556591536589110641548924866584914050139287767386753257274335579695755837707104929287557181158216548929548619316789432291208728688405558929618523561710947834346104578237087176963055253591364190831688703846765262242894792451240018778357858126057604028300192951965714821018108636182222935576979908731095320640371714819089040460853401676222725660583448396249153932827187915559512759899275250467079297212463743895420519468682608282152845825720357881531156687137928149764534120244323480821736573802764818778319819756283094353371341060387545741764119636429317182004663462626761367450018327748348537947538042162880020657573233249922721024381304182919904001793399872503812204085307094359802971812081296446720297540993868242643641373918861744923035918119457781333439616086737847086607421169961573138188915392633193722156196467899649040536773270815264356263192245102486845877681870426010875141318038823148445082378853784453215865751594018715228642242356660832511786053764489529599881470687186527933456174328437734560458326236173721891382687793793068244918743205539676946287237790762680178544985305122214103214213936587240997130378369568938243336498470545990706796299948008541370792081457530049956799762339745688909069034818181285823745362300308688543845328639199664988791544562846442216281792086229801874725211763047229341946430411059146924451964131057806452323279306082611269934467791792496213507861833373823043211685567905997590478302998966604829308568248872503753746252306356722851631168782812058651391838388144953258193577663518766779039034598228478714854320239222523612521259438115190097093568096332475388174696044909361100058480672566399179622441094581539511861154639670394304304211125625118153478337990496171424779056799466191771310749372429149494153938641658865341655678580976722554772794151687177127626176548258415375502504512160056996195938152422372930068281154506729129923999327564639070508405419656775940423765122137114479204184262619726791683571718833552026902597306421755962580316914389799125106371014581923554359982217012697470785939950561213845643655182210767060178237417436346363878891833665060668542285437161624010011465337808732079494912134566398991646610828379183516111321019252307213173160184214891843509388874057873940807198714885452290590223878589036208178892863238145465201742164861251219164021069919914133839051483505056851644207820983718052384491064134231269901398082410795904832438930274208127671111667907374443422224712211899015711398170900462506553289562269854809194794654883125240533035574360303601471525919860675592254715095893512613564576514608172167247843544111357047012612296982551056623318607526221504442061813491075578144901533114707474493004844572564419852879604507144718687539610387330232282970122849108834634621352048092778297021152312873927177548304571141338560540816183747857573668997885014727594380484199859439287467497543084996833324954709756335376274801353087774973654919696724436440005383778119746735209803962536677328659716216280157317149742448176736071206915804157455038795468018529035177602162607278871432395451329767744693651280000699022663674016346024325936024435214860824833941353236125490672045172296415351525230577674819882100010304235595230191128550099011896438931072736488269807372151207534535775695639491329577927588819330389912622333515903620748474176574202067077473303831002090457313581825212237167239316619628332558171942408391242216104432134145488925978954719109740844928311583743396445956289150261249649150500012628793660595303141914043872869529987906188613088761421055353905764137123068282619582398410958627017036898448776872840460883544768060968653525677651040540204123186339130420452182987305832172821790703736342351496292259163872762951658962388719382894429296810901615330552072274389282479888156510710007085715369316714910586679671128623490536915023773213927427501550178872198459328887536193694059235032496538198532115879579128651065622950697217626300080157756924375938531890323907958207925812237288677248412834089893822144171478620981742469350646146169273232334834604048744915570643046831882764174528004131877719323030710443115926533527179807598898421135348251174350146288960408735688330375005018558483348388875008260531900864126476633552800598213184073958794067355318739715221129288339173784271541454824678685698728034315297520568578637377869038687225460855556793671214488611394541749891264792403195338969831905999679647652007368315542892933327553267195865541103340749384054940741108066464817298912288138140411926501681239975554608910829932465937878784652636388320771984067653425370477873398284677359922166153594522757469167447746667753572526666423971303435278452923702749075680964519130423035671677044047089691830954790687370844944949912426871354497647589853232216411671436130299881373849441776930510984792011137577877759140848406439958617689014528500654505419008248298178348843625254996808395676167384605041500997952436197518481099376987341702551570524296370961427859134086560369180125475230069769967404831062320594725190722156111542675605787215274482030969792553299443591438401702784107103966533345425497844764087907120205453359533405228616963688761226906674619944772173219629721632390595873186965607938209429158601653424492489505904804749885927496119105816927569546025460759496848795822801005194407123089394510159407703586030454324204845369570182117618885401515629373228633404041795718389502877607620892119458128028860605715020319637207441489919251196426654478221067293041640612280066698421271653816005306470646262378385800382221360613555834480989453924127653685046244011779594617591078568438949126069880645195903995811275207850675453661916665245363466146808124321369927844595834244972538764386789978066620179520241037053580905623205384281703502102952450346098569373387177147694866006976618025118394549740444857595473553768203928361737990932601951130747584584032513282339772661788276181239310265534954718126418147047110930978014225744875016397511777332225993916976728182745295665826293263122205297558113969646213449493533605787418390819844365131712416091656660313927593742130970417386030960472540439269723502880532435749992234270480851488210262841603947213061311794645038774924640417802192573573495930976411139583582318680883751679966957199321916911319934083052954026381756766782441662863324424496174499119443948405296968339684213623857593252060224479215412185921646294846528375292489711194991862360712521946882016431631473751344354005188788464485657040641900667840732641867974440826304042746659262092627768529769280123136586555972088127436782414406872846504584096647450624057900196563208256336131515013672096714508753259872598516614060431516233324075997706198598196163634136969007708637904716170882777205433101440148264994459648442767129346175838222044869805353956981772277995197732391242658324861570906590705813459453977154932937707737827263445825904014339359113814644118700318473881751581481824456925474879648321160428730408707358834783802364632057480050661574758410817025951693574100740747866231332840879554730584821634304516839113986876158322271893051372004984378695946829255335375803886302640862155254582249415321018263272089497121135276472686583640804536495709629598362159996216451052858147090735830782529764732674682759623450062100764303248929954749564899184960358484961391693097181751605072361573709258369211089768289925892428303104750506535685020689394301292039094975487610725081090296002459829709865706922617941311024556360332764245854021792074070899369649161656850779105331580816979181531969853822675436079490884124131014603675398276337178709522719430229078578339207796706435122674900732592070121216693295705530452212066118532277237479505243029531686801349289483543255633161828374574967260970062946167110838580537516058145599800915922623432133578343137602523157248717447822385021114295444574442578133517339120287765335556108024523205447726803867122157883804926884987864143657196123367637679783151151785043258074952640401812068447276306137718230831872850761521556265076302089944698400342413492482104644287477250774492987534701272142523365123370831458273116898064973838573507365907516177109684270535678090705147983229451955494484569159625869112071972139240240655403808428495026465322647349276011411482641881728410648899811505934070261996991230663224301352978495204496153312165537050200723069577064714717135949378964148248325852894625879281908519390448803278730600662278708744455761749999480474167648592125609485345792774603559078861221352315745693307468633425766947252114737577429994869131455531153805148440957655840554857006637920341692781463879395945486438872740384108399181864914752907986129050479039187651640878946038464919417065919577802580217247881471491864614694605456467528623992504485370220869826582322504372838791261444103457932097780907431360566204704970676533400317728643968070571244690826175669250025573431987265417568004250262108963094474309999457173270340379560906361627761133077436680471114517462510572651975382080022558652500715002328965351852577683692339887848528051056502076159460724178545563775023952565879346121689384847640739411216782779974760764404413825526123034351240327220025588245816260535500917726258464612894196643821742570450934855963758244124214568360132370017578706554661984168473568769820410209883010367694313860462248095082359543514252196260344834276796548248073425318093936029501820388228099470941355092852649426399447719821531970282269452486634903120678651022790213185682153315157177131058494224671361385119130233255776056103888322942839907091147211513224261114866262113763452775784157920191912964562721586750823972369136094403605871986782466052418648217850399053216981715231279632580921469551090879163446871941010943786230900476460432772643554753778409685656108020353709975375041640876099968766641671358115142596959542069891778218131882304049026925664979557586856896009845639483463785270593331793959913271368375385789620463391498575070808178326322038977484965244978395133607211286867533456614086384400043433392268152757870702055191510331267371755180413961954590072546439111679423139096456325043352099303668178805969184317349596335647570094415913885434799630632749040841896669361767064108609288042975829394838503892716773024465498506522586324114587120424862192099461633581916337623621333555283965758960974918735612651544328675528697065438885663597604841170508544633720227930218388140850129849987056389119130603354942905784043142186759393769561609246250004792074716364949088305632542535580556928304745502421845663292475437383814468442997661636912144793919296897008429969248258959705964544000000000000",
+      ),
+      (
+        "HarmonicNumber[50000]",
+        "125794039228052305177790319661349059565863023488278920865235632714696973577861625149689869560687841096978063630804673925189201964543981099711283699188947307769025000067114843994850094560814216328601678795801861869894025840297256252466051803202905925363623037964115327907572080895518593444953464552033403707176145588189697301728546778847191403201535899573267575067511932064292987453406600826715479846058603162908652900507050498914133791886088762466517683465493240583532362105649840462171632712648344283598591472344632318663684712246189166607769686443322765735032598200237288790321442932905068230478717073154085220640073600143571684751074204067442428633037727923402548667174445215756574262675696388157559794841673684705155177659561920959037689082057368203576955176012118608206037305045314558139629942756805609765954868862261105656928013623999756613404653469355648998332605960805156410553387770933807590337163422114032161969235156488483331986822976263017381409153808894351044303330703139260166604676212217596859171758555198187945416268337374194811049242373946132939404011976631266022782385036359941550435563369844046795756593057190739510482164097363385796645710801486738575284246665301443949465059600783273111569082942519944580035838308827537931060308884448306795669361905267645917848896975476517451053051504191420302534391505469153259240431660077534851718057986839759578872055120802683982622673592567775590133527404977968397694558218446908008005872643309601091148468864647388081510246860443588407272803703046064026528243744846869484323877430366903849305230841296360156610647508966684561178965585775540742830268637589045787334236803530764413617698346950297697447586926609304702889313065624102055786517551468238080322032337100860703406247774059789248251548782648878291592502713324340418731004365536478191844963689067246571648968611005102239679387439392079769967097902247396604195861725043975105419179857677533488796394608477536782525324106357814385392131497791547146232596268668383358777040037160679169374894604632109449150333022824718122243584912047544035810447182694570921181224629329134376775462174978411605798662302739330060959234526264107527732697290531568435969995702331084737055273456877557589050834216423826884824475309530605970824684159034525910079709343963048931156152354065583217870238430089794234602824798221897091055180601544452792918150602046825168750494266272691238046381876442908369197434723096971041067622662125118032017649085407173730340130591084037706707585109620862088656724075291553139783289950252245011624854042582717001676623355617229812520205388124172206179571336344414264685980420147928539121883991165404319544825985780755350804203528164722698118037916380260047495522892864637775869168830099581021120186467305324884287695313301871138189225361843600824886568781442247099956889195074571215259311705732929568790342198007454646879421081702809652619609998571431512246613381927497181639214423495999693417073241169511923870991304164282303462019056791002078665681457143225852952568418719770130107717822128803224682685142256695216944620121596602373831398984866619207345889595787768245420512140970956510027494305259887662665431681939471710384498599678406215619019787625808525113548680805123642268897577114065073534472129877560933334969229706863998509965347315995654598859304967943331210646827367062868815059330963708562967699753991068193428109644925955542477792473366406961928370219658932502363368163204071158663269803032647947926277918908221405180996603120630122541736662199471845759683168773084233696576005250595587729750597127648370769194778182916657549511236640949597743032086175880791975612444451960091197686112976076046611459310669102696750275808379094203325220723712041684691662971347717120346827367400558191075009654228999827335520055291600968198048328613892002058356609178442031329306106792966842808124998893486306469481374837164031072885460505492303187469155440090780536455475880414252747416765805888931347349899622727105749070811397058408050333286330845948488915517315413582829670946435146729556309159363230257168861744084880615627759524194558487933366567121077739370007546762535003343425236824638577037526152863850816934200715019598300062828693657003771924562705987309821786270725322066821691726579279389072441310837619919900364724148408362037136196636960164753507239124391294538572101133787051818454985787196700809920030468740722461938074088033926607446078578802624768055334093518423201162410272414276896584769015684344629216112139114770502616204786931967311892349851349672896411356942964657570732042976126975538100136534154080315997804655631583779963006159900664696928973361455930696792055146208830685697335002164908082880063442691224484027914787434414341210279811920052184438264701701135510070617213069052791183174339129835954548103439713062705519854052679055615541760998529575591428389773935086374271561840742108767212301940004919885085404323900262899624231255227028851609155195607853152477603000806164227980075284627845895273259222235674338029030481072768149022539202180659912628703742530060714984180344104348224924428977618002113450465283374604544509890517853716039462158714806957554988557222037930969596066062651366344042060362196176964619761702995905151376803110698856179043398770837605554841620467354076741750641118165838060616028373426744865833249270814826554895454617301775275231176320155959824632842925100632968897087530484999104824732649595896930513050986452512055018601793375372600541231020851332920605023389973742795655653596612278717898372620318369612669100904321019031931885122039320034729373030259990816204447748264978939413051006062671170181311717555463210787894483904593513706345879753462481183832737118564750863904053596533049774098751124725551158250603168576440408926328345450954311228244455576080714964481908633767941044704310250356945608580725652555195411209183096707246243515918655244726853386860159534889849768383995746328437439307098960562634487362806252163216825303879783535521533921322972935587845714499790309960991757223375948845722828312575907892698250283932858856066213596610643264947471576654552205188572619366041535864875992433484445172485212415115150151828117891681592200500787317238883916007120314684572248098895031298882173666765473663993039425966186097014085718438709940306350253913343315013237457174848790989082018061275405976843883300919491764032777440135642528649519026407971116265621979183371256339416583706261348090397339424927840499823932761203553020887171932276460694001763512378592820973449723140964175873364144617531548599254123919027510886466554626060630175022360167087500785400272209053728871005847254929332346533485344782687982682320190028503371470154178287499614084793630611868970045901117529157554214847948068404954891680200698489574672534422186805377302600846540348185327097606891608142998367167839436803159822146108884972742305967647807060904139725435236049949395962151940469611024347418513447215889789930814029000015986295647617335483051858360620862051380583634311263132553385597209990074925818074562309912639713632401624338348113740637610407486981701941494116848361208947177539030801819364265310503107137095625394924686503994412041623175226698840510751549997806243761965062164779118991510646260132710654684274926862052742416666190317450206348404251035413515014415427466706241768490540170806960280538373487901324553591818014713670349166970086264138023952826017311689506466334287338177361417991946999103947092141988166429134234753522715903014124225502225481825578452399947582961991293708347175955537865565894790917127444036192443206440184377346483261085125402444003149430185022903794835219936496890114376124828631199102864513699952592544179696811131602293757692289341749155024235919317358600771420870311481820157491690785923554271671800817434039680309867727222517164876343400760845965929801470494507393679522269528799955346373547630497116164105799095996343605969113499922645683731961588695218947122576265315931701462329071175555924967647371548031564751060824993863215186391762916929468418374809113106504593722910467130152359713780466513457418090075468743106756315753528703057389650916118095870858509506984030619958785970922718496940846690188716189014593422095921642730010625684800048592168015168377115755983870756636467165877316640465702103942560813828727599206984726164592115995481124184125299684582165834458965916746913076284124099227789375701386319825910453722627256969070438484297642181643601217936003098185526351582575715114658203341525075928840515947920928468641945256869865560304707111236840213398293021236229076660830072612162486276905467607121278925912033026105600240969080825122897325334727466034193187851621870857305573240100539311898914690333098326855865429864837411739398553187735941996533920974008355780053816424797893488626186936908862476594480084051692947419305620412304171587683664108049019375868426455708811390588356423132813122551416801125268604427027161490749853881191585335333864620349760787756610349167221424474478686481307306993803365380856648260973290079151085030480813266204532251873467525504539499636411021757287117616170317977843423580229036281013243998507261607895836757880582023247685506518660355725162611696685313986551057947723206454297374290534110513834132140616787662286345688455909204454660422008397926227348187075273368251086499385035420176269081650278395843693481638087479480005492243738495797321584040387130978624659165552421749270433297941841630766413830911941475384221199316303615329776698497758158054866346556353783387548378442851496552663027654257683184124052662537316038345258300519673495933275392107143798619720593199168260108243762499365269054074077729372204850747111181901197287312776088123494413621988360591406362746552683149601524486512258293564160795913598456700569687332944254681598993124178024975243038496071911400408783428890046074677683307766889475883538444908168673300293943178571427501246790668820432763913657294637559348008837619151298334661358860737897232588668596904219414404591635499889630242429901272426035231523238284711656091563746541984865086949264142837362142244630593722473867137933792396779234276238348092487421744390247898996162240361287664917153350277192744946529639757105522496170913700649036292284575582392112248436991180139980065283152250029696144216247440924416645592171839328363719525109001455509913687353761276072746573618971662385813707063223068927242611125776862936889984551243891217022236257502803286849466705004860560000141628276127567089160788930741214920399656719901499308795716546325887555045736639974805072554637362533530850786429741661115378507522270885666984639993388480287913223626264647803158589955920196165989408535184468610573270488754345810578133666102796964722740681923004884157887739077566377112760863576967856472181773139229764125757307532128990495347115627584651052856538716979905720409562166486981715531078384172535248830841167315658299393575369474728490896215628581684302568188885821818429230656391940738023702645118585531855323703181170048935747181755735644492618774456109873560294475006907953924392916745392825514697277337174665565133477872635354995787793735624641584759039777199194695243477046003251307014810461923073279502702736928053319403746045879474771220412323217692206444505197280635842674432909434801758378329075477727330130090762659301524476701675321077552574189825849764824748047020889042945484547490942468077202886579325854834272766764718502260592246148145521389953382150587739367518405683467597896074034561209209143357329936873355164540882160111936836883889212443256204602989463953429639745389138540422780340285552203633700294939499021538795273747640386105615813562849136755431988766727877286019398111265357008710961080669807728089778307750506774513401859534312008709178135226693090548124596759574768376603121856916961673648850756098740168240099152525453096941147146960919380831533037393732510257737667025989551779335242721205583355432488428134616110123989555048543107500514200309261230294733814990461363314680453769221474322866221255206002907315676421551635751971275520481813418645146176148568819643617564124972898348955151199379224473394936042322945957025475690313554179999259455340447243716245796133573833134374214882521962299872059591913978762413384613327103715226441606974714407188238364692864247454017987017827862737580466147327307743892545243540218005444321996739154033767770750002491121730545826399972804315630312986400437721092391575414423996136593541045042918454821852713501811348595614644827909661080365169515097541547848236255209194369227669665161426553045939349845726193644258474519885715394098467961157032766477250966435750480482007737195118921831314420500061987982492977912834758443225648754729792798734864743112574508761199851460858656380855219393280700584648654500074290755190265614076663804555108229942352142515630634234302300000836840820324109232762435744287354729007260665640691321094559651741641911449724829287401952413013857612742108396718879401548660349215107464215150135961914052420286912644365192604453396495949721050919788854624525868813052426405718059136778479176767274319088799291627865683764204562397686188123232217885095353613932955217149594504324596254084113582524751472856055473472336353931533240055128675572385967435729186551761161959328226968136248006733620307157877271899891492039992414944901357301712421598094642898279511956564508064094166490084472139583856987163315521726621004973833142778980801257079373378596790284696373894880130466598205365083386205235072207433222807443837035567635215275976746765958536910087591114767436332247706425648882857446868913526509026898092793962969278780781743143906165561815228344034228976196883765842726347066832554225330956544254701316592141354777395455256054335061401186792913308039206819974301115565293460859467942675077444996572346223142415648228919181721278363295650251234483598629420415485409487689303483906599733369722820914823569627168015077393698078111918958221067881391479606668346873611903326150799960132341483787992961575467262649962570771431087465247703003808241324081123815003410099851799245567825906773772120177004818537673891534445946866283840650989498661352878267820545680638758590034891106548231739245645180628097110274801634636787899281829744002087796099903707952101915890906596125710478773865236281527987716087686289181906757267195578389349805603409187241207162713765726593538956795726683745605911184134313784095356592055280291326318769220585352377121115337394401221103427151080958630249346601412556415469224724207754924579932905282707965453945309840049927160132810439515845638983907208495999253810787531262853069261163508973145499634558238310662934398147060030792818647887058026524840741899531015388314588010645190697384856202890341800638598232762098665625627525554425501493750506523725714063168236837444897439201715681989139019760437707891968739791146277591736321144793144336909562535612680364395689809600786728615347183449971474262435136705712782338132138523494629393894328389721418606995769243168751875571670316904180176927324148323313872687955950127757391410100062423429901709509168663907236682001667324266219421350287358385449615151956668521593925661487028574001645457621388186078155615869169589766924885782294190808572338277958818107837830482763496257704678749690942279217450963004712581063595776097988966015782632604013490049481222240821021430682733842610395523063250730846174683804651346178585973640075860795815059341996828344684526618927073996319420943253135842056283934877904138740029991021087718801634812752207432536659998667673774149498307644465961408897776502897430436957384773314608923266297394870996105870550849973112767185130323509660908239237167680905846828668109363717920226448645508049393571891206530598580202544707948999877205413071859052876099950766438982706670549838465052174100282409413336246650612511912392221170360814784533468498012505088761194835538279054571645614449256165041438974425576816095061397724231583168424257951625280467754521183105748983566042975691201087324565994720099772754213165771072900262369528536218453869937620263497306909688452421044059341807118939409165675734004307638934405759937052135613462788616020983293867470907957892532825375990451648149978958043318231650934869444577380882825718229135156492129333582267503336358501522660991897536882437274465202006900125329041468613895541913407529307194415269726575467905932425880946400179842137986117317475809738668210857822525921220547570215778997392869257109903835202139121195591842870938699130047012417276185436928710191661918076064971105091939230534726089400134545074424664729466013083892407398891831333850117475155288590797455074457636055907479553220708090785303483933521453935206936386744491008773612314999034663539707726141962644997251674368180107148383856726088172182248670388344504612851962960828212824941083379321413879470450689054383106293891870458164185742572144036749207810856297876516098064934197804596328969992101588877895152277379569298401782651079693000240861188349303497263755794596968312732763305795362859946718233198897424069945280765560158678613019112183060958924641286110498955875569043290947465197361721156000781458296839975376648684583453283951995579422827605194128293226551121569010794499347494780376888267097830340201362273949807787565148523377122638744715917973264520294482803053007449589400966584601745712548776743421792702966711427553590957340944472895362084985281196274244929151858680653280840915443846188213208752232175875143338396931571736430472101511662895133452931611098537840838524420489292464536950665565111661307575361897371668614552588550279939333107963486369275130691890101398746312049013406208018723491156869398410290697669474525633442103392033737720783040362951454680362202266412358025223942989286211557725902786829478107415280747305623543969373557094580564280403176846658872406289915040216768130117891253152100239397914663867958368411633373340937284536229593422789960178633011583540112912477477678375852318735820482437787663975793173917961822646874458503230230280721541624356764303620553894167088536633176978934857482033745853356304910383841847251157231667944850279259672709927709454724050435769478871246960599486768909759937218756733166078188993892156007933399485036549409776042952374697488570155439169315916259959531983174477971418199882213095083554864101011527593284672675814537974549415239317772914190911661555346627969137747836401684250312353108054166244755456870192684515420194041422232549385962271487249271167654855595327113865016269709494468943547856197561155031696806758806384118007586117065595499555634550917436696160949764153631120050074580602658516856402874005767359753333451582958636900147106197441764447816099654219680585824767771943639552566289943837781234577249943037136307354091085800055870235449022525964391747226111885666930519845035334285798118521506232606608316884916979224601203400190815901645341578929881785066869205210710467415773862820879276294427070207969048586759893968034808191687929923344088211783782594190422351561190768622045151998302854660980862833053916333362404390595258629193514257851045967316097192497799203631172332288447743040765694859486227777888750411903843059466924966405588218018735615119969544709841935935566869250256763746662094622714295112483690924228049055421604788333834291583248115805890696104342338269470995168878817933270852491519662263471779617869738303952812268781916931076011723536953588538588315467614457256407005348942956332808271480894248526363961991692322677707018288584555561303483140470771607337029546299905155690342035939386879478618876938543505205703064178849783761140677931122998050663535476119149358494099257876709001831496662273423886021109026217743943976728514543518845659001969081005681867085465277100397351679896251050472187803483650132090183503793821675425681495901050953753489124332854238439651176887820432695385948161228452467261614411829584058028703693128893977735791650660566469754824871794647327962744985888952790846214718925941168050543472712262803773961861461093168899109435550563622083516005317596082821699731705632329503216349981804383916211403276638078539282483568296777964290114301025512490112312433637032638971017775961118390225336787217975034648823820342728405319334219403576769383752055025268110409038250587392918276796702469507903359101240218820276958667165108425818287988508237998014447890894227284601818764020434686165642439421865117678013264384042190466107027894043604485870888647347126749405535152930815267650718799264698458170586001255529144749388137855111281791929579996071239278246202620878553245511248601533339000985849692847554555113328890062233795462427497126278331904003472736948904939202658399864899281967019662237325733529251168124147427997773936258676925732064105541742066146873619898771745222266484514862215309290132400025794417189686872107890428288620401269669035931676631148283901969337679213395935960949622492470653386920734354266723406320212096454143910712533406345784071606366098960480836696555924512671797192734626008600295468257494064129494553528125730892156268840795506394504747234542126292667462993533601534871090066951171653590694576078073578635008276815001692491607810879193602996478855659495535869047670127653082919224492676400627089402419967309652594174197976367279629179786337256613770025101878904296475433431400108961386725256610239100820767796231000486839835892015202007074820467165441332216793797960569209595368027299777962168236964905707419887612418410869061873743847750915409783170574019083631511311596846800050370990022753237414431665491831171172847308019237496005602348705630214038393111753387136567935871271322007377644054583005752930666988175498118825703348719452937223033596638724316934074827966939379443484698351848755105653510215066164858992619457940197241828650003117324298101076457706941973623471461076607379719415676141504197896879265461589892838226132300172621649306817/11037465617094572319910836278416134961041622486938557457418716754394265725021995626181362410076407640808401866060903008815355197222218615423245572101005913069461195812580579132537987633737240451814892808714451190410291368406775276599909636036217786124842545750329040124332252152604005513266433644453171580997782488794954514210062204737879673116440370948709055202320659435881140024735771046325932499596678946311001889773618034238364634368815914435905443575863652292549821234786636785510673094966036241910745411063675657249491419660902508582147581263119230379736285086736279759756910110461368683961255020952425074174016047435048864172402762870573434351166407473752014513862155634809139235158374567364533783842380142218714328176612654309081382613327421992958220323407815515585951112489440153854839609173691944003964939222537850825148976776974939471364980443555456953363694346747138995136194656256784237054440092411789456189670773332646338531381795944213807326496062521569104942539538385420801827368776198519924202876543166620387269859077773663245744342915186295154119251251466793798882326278091847159562847616033780837589318528556184581536954362447550285427287564019306058915993495822646055221892342228929669832023866847820533964800234919444460715947078088305733394745647130364622531134287911206831590064915399737450797859833598345050754293665794295061567799865112836189911819629718805112437827229563761295067229374517798461905099675273399653815349884328880112741219895077670306742739548075696497984560945536111903414134651332774671974048450492890625059614912869458498491635609750710772227633901649970592566116065767375388333516608683595497285030406418006543931794097017325792039541965254455861768112700217005036339165705987802531850826280706075196247335892201574352364305109631187131030053761409600993866495628343610136459375248392666711712877379229318460310728467665580379266560683328834777791254321865386502068639121423943388251385808558308497043993230372240671301445381786636857194293878446799102592554007614650397669020191621240558597283536108977717330277812858132445469996766136078045488979194869721994588074787215330867417395860496235287971646147994574125331191413838222119993388423183305573917645786088171579003959062283625644693838039215361876324243331587171256705616912443082722614610092602858585622645299033744864623134464007521641501222228261066104514177149029919465293549012448047122578298246562024487508072370115920759068906625880227894473677550933930839095372311003895322636518810400005797356556753344664290132469507684848184732176056944542913695715108518547686193281545439868071801220322586524817666659509624310762064456379573814502466897147518911785723063626122093614233061056979133986079451571976974402737078035669995943184016811000783967216258970660692031214107847212212565630456225343633824062339427423219473342497457496128592068178219350659846561260823321452593786405573434389330842688792978282441257275521578166570194401253323822930418426510533520871348020543391128996472292194911753222262410414308542725158651463975914996788595068390289085780582520379935855454140165648699722855239607633309475990297556174745760285484005237711301041951977193385218169234776707287443864757906508426507671646975436160357189694140242887315356860031089856353722717475126180094637810423867497831047656081131921649543272139763184870632397620635980133367794319886872084423083783913903250532853391625125442392256863006270754973818380575817148503859600291786623978721189575106590611719200711837570612475130318326128271249762217235017267001467556593123480463634732939514844660837975799392545928072955693426094313876562202107125759965428960383970002152773513130201931895267120968737744622001614114573719657405803927422896126796065885833692687599335906224873010154652302075510669097014919859929109476022040555646337989562869993409338744543095685634813903837654962285994676286652953912415363837841931317341601723155696623793448119394043623142874127216077896589722520990400218383479541973078841653698744924836177688483772575172555696863376404848606146860108089388385042680870552153804906910085283094445089132133946002305756063511529542693436594451800452797586148955590615432078906004711096695985370330970038089405303013680770627867137262458031533897719410867861384068648883350708877893119374710299497526731313391056461327383230904182137221589583020863599927289024404223316862262196092544023193874467634021773741374394890091536271630486728490846029430119729110787204301439857665274608019073525737310563940908607258717868984680927683198834461536156187613996187039144570267467436887669989360859429220366131839954434293155561433780921756823995986906588612401561496718179889811504888559589917323314307155643977271164003418549021787130227404104263459928626347114327351790561203299021081748780916132636629388467566011789488333604330256941906087895422257971393592752287902545366973857873949372005552522919123943903553019308265478386185673597264666000824217951953909010818076895022484823910641451453185705539366885565546938569114274643876430516032863625008685259443318482844741021273695964464794958392847261998723013654325312295042423688876202250893579897553386785398797363793547276610774241616945571825289532794924907885224465477518788064061559560546566202152662106013271295161762371993543775395522531187443550382858377800559113702380489766410267104551055455899472183298982760522791413399627682565991592982254335224399781890071958917304633864000378378205875214618997086734394498874792852499229394731221686713433609463948866238943327252385574949940496529507536205681789418167743383637542088335929813971203361821534824986252513978745824948660573920448143927772758239048982682483531907517471576425841478148378446192761775415613031019212348761489139192309391949716521793591286772197360647434604088895856623383904372334031490634434274414983892626628620235091539603470388431523702145821661525178293664642529083133253487662222410066788738663047624200407723044997877898791483210523648686674032018212113393697582591533896549903821659066067956047855540408740951313983657543905289657871882896767465863315530728426804548828407767646866347487996245736041943273504200629344080267205807625936117074175017164520535494514706940914404645627347894321986955660030887264027933634911522367726350582081381555080666002148248345215775216145535372351558073988391585857974152754002072310472364849885486560080253960318303512407107902085702258442585923574267619180225050692659666280481097670636151252548574055991486463204123538838203475497024204959102431213604911632316352759536183999570984028053789776286209091934372638220199106942000463956118982922177232934633403089377084211783023573652373029443061619432258464012239506089185912375981991975184473324364748434843142395872577239209884061747297042318577779812153804562111172665565358771138916240616929439685546849986489576371144667882278172616686596821953021621015482329877857656186161361862933745474863125661120486872116018688649063446049207199144433307225329151120105847265466266694295543420796606244546466964028217460453126694733523694422708236841711721223629873560868259714262031205478895217169179365577379656769708339315007640025012041448040789458896929766246959453717628518616976635014591488917935815170291420965100003955297341653386252871897900391568651351417261696567685716401276480182412861700695553209350116582850134532891162367161457313459702928142710805192608882416646213947075809477468540008794148135824901678331973418213951736071210320675913239080363571202101621219198856827169659208014843139338996121010612104716835154184413350434037353765366439909864884750396967970686306657410736008048767752687932142486910932481057642589569293705042848121263524639965460533493049571225057610663787730337976366760465584185870213617621256587036515730416809134660795571716812848822920198445096929355195239514623870907102361425513789524174333130941952246366848390493010636337321736157005021951280732849324368023105561763017524811694284252870769825954782868156501844163848553436874083133322422132868641958608616229217629100646944301798208864313555041863564313407189870400262076581962538802386790079032298582154811175767604005610689953121732161673882775469749395392838138446581954292291050548852336620606576684274568436633281359259076919444623024717688964049348630255494902088761825219089501004952013005275744538166296009904190372687477624409280731588020741416786172943388492610107381019584837808682303580439116512724178671770507668655162885456015716789850329951247754868721911012793981262508441473969769383536131460183888363105688961179434932401922316879534825468404184787442130957476329100693702035710535124847331042274678870801237082172380748193271032689470081614225330085035961688990320154944032826502988485713656590685121249240164931694853631303426281331596784277278235522098688957031732603754417225000095314166381678307177850868063346072310981985260682169185343426250041867204392579253070502860125980925237782989318830263228735530331886556411349334239701679723060271383860273363708372011344540831343061969572526975407051134705001175226674863320909669557552758619891757202727288596520639312353636302207303931986415444582457844782575933996108577074802423865887083740823898766857584619894212751902975771373152317588430555403843643251555320506454312959038781173353609812464014564984061628869486615250130074741526746236081953350595018643726995377599326757602988654626697522769687487133938006765387256431476746736334032904539195209676408682673304632631277929298272304103201805336187594188843829354093108300436552999610815973816384848528611669175430707062204744607907911564610421961899342084712997288844461005500704957593079644771142080497997494994946509378676868358125096156265724648499533623974532158486693371933060900207801448647973386020217543693143623910982456686326184591230663893242417166252942776348725461489273015999638502001320712268742852171550852619213569184660934278015293725540961007331491276371883230682317593093300648038158099929053139447210082658105591258930846392850766135550983939365209688020659646421530303567188922643116531705788985184367809502525727988898556559046771353751206519042907323673256155889072484652534680767831857401313266388097724090622663699471631808316280158455026919249275497337212494293577663790049759661369167186350725914688752976285299527884738071514540348986063091216920409175987338504565267944531699922314022619467794299213984951138615023345073258214137100775860998542962695276234437913767685767001741266443131460128517593778056192026957057235960453235304656746376520571815182926611759497998119639508415703321119377561120483688086246059565385010972862563838329754210867144704362689576221893373889797781332650512801499931356912800918184813536463170345240855998660896604315019248022176390529396401035138819750162550568118787173095786676362656489048652441509083283763245556578228686188765724518558778918539300630471003552658654167178630105132372319811211018399268140181906679937692757080492636328369752074087622508738494563167434701446319042069200796234336528103927617916084215589923147860970116474610030963749424730583915577293200493045368153963841498239912539456870459608769727668946588866895701082815983554917849343098210631484728392444278310741721741923733465941679350898653467199167755005313890383390920416136637392540732776344790044596741003325069111176503264065885226827832579506474067167193635257956328181076445214948593350829452118112604236474170284348580023375202932606007758157466420287364731140918631227019986683389308069181150559302567111852161972742626804834473018524137192950525740296731350316088972947640990430298125411563603053247800101588229583038993681647885803716809369696039046015573065696894096767277982863447072226872334741541075467912466562541352178523058658240271776250844707903368370663711232977138876553128142448936786622539401346107504368269989273731927217019341113507234252297532389002462155727444827217734652191677721094669191924045716316514167053158171677528125573939169452960101436146283754640703535802874142293157325927700558174053160592554244654094309775619785469007413697353566405574553324999110750472149070988425422018164447631545213051538573183999970916784898961109341373310692570643691182225717739619157347312309065756581285247255296378067532624874225446782213865211479038859644199219343634009969488473292102635732268860901750890198598615670769128784466647741232930477475496607243002511057689396117305291174849385623063004828021412251454041939598038869525429860434115429600007635430403288252012656332508838765079349730764615461840576150611036351287099317220221923527421381924365865836092168024810943233985352756324485874105416609048193607627502416840038287295913389001486759851673813485976235639366296774359324587909774963699427732094035344598965233818944359850616172108653609435200923512388511129986199330666438933113276044763053430169578633132981494542083886287556373061396142806544231753489541972822796328419161115082447516944261554484706117754354964792495070598267836475797252401289238772474405144957759695853254290619559851793485058937888187607887475701419253040061952478518924574166818092886540280896190786864387007732133069047619635106407310156252903367386501274126889181967044448584528181192214972165955046822626871562092043745507172421519829016509941476696757264736635210137231109737755998463525513049322264033000525981405299151279308042702874201930475780689097628282759018063522600780961936165663245614347453548206105027751055989471586098211764222120163271054015565285995301860732475418464320340944700511372699245758130340775162286256454618285268696308578326366049717655083876475997509769616809585482424516471233608815277740452388130427787832204110178019241873247643732867663646577233752432752524886329788250737524461898334225554041536732991017241428383322464292358313251779311088707902373452114247933587777819461441860379881798633727497490976193734174379110148077573225487887276009062358867049128320101465845889356914868524436954337746615070889559977773317954440103499868417939376280062847607007375565298544694508821913094384089508892702017792501064817942168117275288975490607946542699730204140582956713472893056502495551296558225315554172867099382824588954833784605934739247157212783017844819803030493390345060485992881194920774449955697854588657697585385010283072197065895086360690850399941328713285306227453264655724242745339633569517006164416429821074062151192230962634495095240952093887876503051509121483737729353136385753436131427221110951669187098014478000600947602836229608231878786028627686571499711033180809951985881039147474922630134253244713419515090334636777001478603314435172838889607233896254847634411885907549284222045300686607640174857270688746211063463536768620140337095059646749827137252653061082862696524102966610755273167747633328950961554550837835029711567321383279438592403610041009779346326153739569295687384872039992949240856825315943378219817303036121610517696421548239630331583232799641155198538818384835020391050868246807162781663239429107401850383571280353874953426618693854017583946366506696975175256930272521621572700110829980110035203625902442127001797417803088044325542329189772195444310985658676212574163116034815793017847909161553347068615911772889131448529441429824630772778003654884178679918569621899241103341331690171266261272194486027466544096768764794183436435954397748642485595539598401133978421040448164582604368338871088919508805521008858566280726037846423690879982278493918776127855241467485552732698881425476167175369808144468031770979505021755968050451610809447751903719079872999652529739193237826443914492385240991248206759075280577756625851155946251451939007392227185003544925016670079340378354753492129478308863756774691285010329912537639463994783864300574829112274660820539072954080084188170083387047664881848805450653476151150267321937456479826285068084899446084912954230753007998593828890082094596467199706044558890230485781909375737263417560004763949656922892422309885954739430108827809384048252732181473514900484670649588248578424491610705201548958690182101618134073610843377573679909666569669400257709010308086485601874891640937324905455075126905690441789951693330357799122704173688500178340412800412987575820782231433382760805211089293463145083757682821211710578136633714721004342888510105705730178527433850472924473050413255419144878941840442456782950412662745271212096159045148938985691976989932752074088884354256434137700666710552172191516503635006349841538173258349982378555246025020396197603095147701499995897611889562302225505865023488305706427652972298305439194951399579463036401527496136513266203078250300057092425354905858349959517036063533566652346724705600698468670095080712532441210702304998113530920797022492510342196978505125217950145172576630410541252511745377241754723894440063699320675644295312726603340378584633871198989097649195133059411192526483777469402615193296250363082564256617930330572371070928210384668689442426663692418724402230720733814931154673122509679422820936030721902021629491800733262709149328376095454482796139534298223431800746169160571178440225526885199794927930604767442722844419398114751668251904098116686046259050226801161824531325321917759001286491872731613522533862724058019244848389819645103113515682182178908209744833297047756326112055731696661450872215012910016320853855817121432444970933718605555001907107651772611679690906004551732569585536649138337340837121427404902789128137979644717974165414394190917561662577985254326243637524034904489152947999507989897777997348139526775413391216827175946800737561145703252456631302012256038529213807588257705506392277928295993555710777967118540486756889103338120044245811585017358165489921736494694524542892814568634303352252602356160864474277693570233414267649535387010560984571633094471544725104172614628452286287509607042046755206397930100602425900102247243302324888216602557406369063581788088418646261979991260286119695690729994099522438437574318172652768986981908393237657936651214656465253423361042856361634229395314842868967893113391122666804882691700499601670560252178172266345559864842501725372731527885957482582398570052858595059474871318182395779134915973984139916565936731026703117951126734098028284028972525572125322402264075075894308832077113541664777362582102283189022278382793563570491183816149017084207730667325152359532973515101126096083428069435343394207237630788312434316406245018914891746363305773406040601336247918786281738995506110888223917248595405895076700795571655016665632313275113858357785112839644494491299568419857969614536905188557210490503252665635907240714094661754503649819017113127122022302702770823151019183650033911202239049525662217766432083726861422840180143697062105421142414195692065302382934081421249421118648432778936753028069568151387078116064135603582434018860307280687317621658479446854841411940057382788898579142631122589505211710206793531074990221913899743136249346964879275093825231463997961264385898560879493426104880419148187288855362471741218264260121638789749151479833755824510704332822193045089290448977268162228737467529825594109310510803197287674232918576730121124778066438341968342598644389219304572290090721287491408084340616263658617516995342313571332594363765871339880947863708308350283723725655724861636523952325367035118250144425806871521556976816125626136939550757716791969003822744288236140210094220508012633959523355908738988611099167973727787091448229588759778174624436544632440429787820981756741356485936297744861577785993419538488361318929781422333387631473149682200573417465921681740681303667144114744985705857835050022282769688680905963347468452499408113775424375093497647718745694363709437428561574750795054292164034999901756743786265036507421240800306967902549931890933389584307877624510641800534976368022998818832723500631663836399947709159216061962006867847371588449624413867639984280819614978261384043242328972129974112548360905254033815310437704557922493761826240226088606654914882367097483815391723855365375845420350803410100467361528032417382675183249579144455505059694235982697720884716384052958975851907606308579816107274296095373198448780688884332718444854934223524159210326368898450719619719653182643049421484158115315281835923118500871046270126352327782268631267036532939144996331974903354200131861768843152097305495579222974287488495769424111641728470494869597085770504485492924858543073734677691940464632696109968455873676387894451351692837327660908177398922666959675768365005327359103964858654039340195015899469953842798413627558307025515467894691762963507681105273579159980140214023392477848447839006644392378230168088717619110917559119022205761648618095344229829244374182226663253501259074614556052666486984949106884915618667834805324210923644319434698018346261042933726062264259752599169436608359961383002923762944404043592573910706981653485448045507143671931215638691591785517734184679365674237982767628667737624490239051977272622473853996921946223422981977043554976735058967622859079312769360259953620096547961243905232861839999365463132628897271802223658693647130623769935260048626996676989764426390949449834358086977079962136799557499402068344820473571677591328134841069384077804548940200013451007326788260743494046012768510229466889994880275485712503227121750890848287208024372621436849746105393659055575838069102456211544277495839298797326544910173598766404246452473843862692638915368393808542709150494592443618733412813372845024028506683905127897412917238600061976684434739627777644027911527955674172991689642085484335365221427650224825130965945115908651951195862319077467717097073746964820697490703627162999066192328363276829442120701323677950230355747166000568958412901731316664767416333126942274332723399781666075234101034249309839251992718340319282130580036389713320448000000",
+      ),
+      (
+        "Decompose[(y^3 + a y)^2 + 1, y]",
+        "{1 + a^2*y + 2*a*y^2 + y^3, y^2}",
+      ),
+      ("Decompose[Sqrt[2] y^4 + y^2, y]", "{y + Sqrt[2]*y^2, y^2}"),
+      ("Decompose[Pi y^4 + y^2, y]", "{y + Pi*y^2, y^2}"),
+      ("Decompose[0.5 y^4 + y^2, y]", "Decompose[y^2 + 0.5*y^4, y]"),
+      ("Decompose[I y^4 + y^2, y]", "{y + I*y^2, y^2}"),
+      ("Decompose[a y^8 + b y^4 + c, y]", "{c + b*y + a*y^2, y^4}"),
+      ("Decompose[a y^4, y]", "{a*y^4}"),
+      ("Decompose[a y^4 + b, y]", "{b + a*y, y^4}"),
+      ("Decompose[a y^2 + b y + c, y]", "{c + b*y + a*y^2}"),
+      ("Decompose[x^4 + Sin[x], x]", "{x + Sin[x], x^4}"),
+      ("Decompose[x^y, x]", "{x^y}"),
+      (
+        "Decompose[Sin[y]^4 + Sin[y]^2, Sin[y]]",
+        "{Sin[y] + Sin[y]^2, Sin[y]^2}",
+      ),
+      ("Decompose[y/(1 + x), y]", "{y/(1 + x)}"),
+      ("Decompose[x^4 + x^2, Pi]", "{x^2 + x^4}"),
+      ("Decompose[x^4 + x^2, x y]", "{x^2 + x^4}"),
+      ("Decompose[x^4 + x^2, {x}]", "{{x + x^2, x^2}}"),
+      ("Decompose[0, x]", "{0}"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_13() {
+    for (input, expected) in [
+      ("Reduce[2 x == 4, x, Modulus -> 8]", "x == 2 + 4*C[1]"),
+      ("Reduce[2 x == 3, x, Modulus -> 8]", "False"),
+      ("Reduce[3 x == 6, x, Modulus -> 9]", "x == 2 + 3*C[1]"),
+      (
+        "Reduce[2 x^2 == 0, x, Modulus -> 8]",
+        "x == 0 || x == 2 || x == 4 || x == 6",
+      ),
+      (
+        "Reduce[x + y == 1, {x, y}, Modulus -> 3]",
+        "x == 1 + 2*C[1] && y == C[1]",
+      ),
+      (
+        "Reduce[x + 2 y == 1, {x, y}, Modulus -> 4]",
+        "x == 1 + 2*C[1] && y == C[1] + 2*C[2]",
+      ),
+      (
+        "Reduce[2 x + 2 y == 2, {x, y}, Modulus -> 4]",
+        "x == C[1] && y == 1 + C[1] + 2*C[2]",
+      ),
+      (
+        "Reduce[2 x + y == 1, x, Modulus -> 4]",
+        "y == 1 + 2*C[1] && x == C[1] + 2*C[2]",
+      ),
+      (
+        "Reduce[x y == 1, {x, y}, Modulus -> 5]",
+        "(x == 1 && y == 1) || (x == 2 && y == 3) || (x == 3 && y == 2) || (x == 4 && y == 4)",
+      ),
+      (
+        "Reduce[x y == 0, {x, y}, Modulus -> 4]",
+        "(x == 0 && y == 0) || (x == 0 && y == 1) || (x == 0 && y == 2) || (x == 0 && y == 3) || (x == 1 && y == 0) || (x == 2 && y == 0) || (x == 2 && y == 2) || (x == 3 && y == 0)",
+      ),
+      (
+        "Reduce[x^2 == 1, {x, y}, Modulus -> 8]",
+        "x == 1 || x == 3 || x == 5 || x == 7",
+      ),
+      (
+        "Reduce[{x + y == 1, x - y == 1}, {x, y}, Modulus -> 5]",
+        "x == 1 && y == 0",
+      ),
+      (
+        "Reduce[{x + y == 1, x - y == 1}, {x, y}, Modulus -> 4]",
+        "x == 1 + 2*C[1] && y == 2*C[1]",
+      ),
+      (
+        "Reduce[{x + y == 1, x + z == 1}, {x, y, z}, Modulus -> 3]",
+        "x == 1 + 2*C[1] && y == C[1] && z == C[1]",
+      ),
+      (
+        "Reduce[x^2 + y^2 == 1, {x, y}, Modulus -> 3]",
+        "(x == 0 && y == 1) || (x == 0 && y == 2) || (x == 1 && y == 0) || (x == 2 && y == 0)",
+      ),
+      ("Reduce[x == x, x, Modulus -> 3]", "True"),
+      ("Reduce[2 x == 0, x, Modulus -> 4]", "x == 2*C[1]"),
+      ("Reduce[4 x == 0, x, Modulus -> 4]", "True"),
+      ("Reduce[4 x == 0, {x, y}, Modulus -> 4]", "True"),
+      (
+        "Reduce[x^2 == y, {x, y}, Modulus -> 3]",
+        "(x == 0 && y == 0) || (x == 1 && y == 1) || (x == 2 && y == 1)",
+      ),
+      ("Reduce[6 x == 4, x, Modulus -> 10]", "x == 4 + 5*C[1]"),
+      (
+        "Reduce[(x == 1 || x == 2), x, Modulus -> 5]",
+        "x == 1 || x == 2",
+      ),
+      (
+        "Reduce[Pi x + Pi^2 y == 0, {x, y}, Integers]",
+        "x == 0 && y == 0",
+      ),
+      (
+        "Reduce[Sqrt[2] x + Sqrt[3] y == Sqrt[2] + 2 Sqrt[3], {x, y}, Integers]",
+        "x == 1 && y == 2",
+      ),
+      ("Reduce[Sqrt[2] x == 3, x, Integers]", "False"),
+      ("Reduce[Sqrt[2] x == 3 Sqrt[2], x, Integers]", "x == 3"),
+      (
+        "Reduce[Log[2] x == y, {x, y}, Integers]",
+        "x == 0 && y == 0",
+      ),
+      (
+        "Reduce[GoldenRatio x == y, {x, y}, Integers]",
+        "x == 0 && y == 0",
+      ),
+      ("Reduce[Sqrt[2] x == y && x > 0, {x, y}, Integers]", "False"),
+      (
+        "Reduce[Sqrt[2] x == Sqrt[8] y, {x, y}, Integers]",
+        "Element[C[1], Integers] && x == 2*C[1] && y == C[1]",
+      ),
+      (
+        "Reduce[Sqrt[2] x^2 == y, {x, y}, Integers]",
+        "x == 0 && y == 0",
+      ),
+      (
+        "Solve[Sqrt[2] x == Sqrt[2] y, {x, y}, Integers]",
+        "{{x -> ConditionalExpression[C[1], Element[C[1], Integers]], y -> ConditionalExpression[C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sqrt[2] x == y + 1, {x, y}, Integers]",
+        "{{x -> 0, y -> -1}}",
+      ),
+      (
+        "Solve[Sqrt[2] x + Sqrt[3] y == z, {x, y, z}, Integers]",
+        "{{x -> 0, y -> 0, z -> 0}}",
+      ),
+      (
+        "FindInstance[Sqrt[2] x == y, {x, y}, Integers]",
+        "{{x -> 0, y -> 0}}",
+      ),
+      ("Zeta[3, 50]", "Zeta[3, 50]"),
+      (
+        "Series[Log[x]^2/x, {x, -Infinity, 3}]",
+        "SeriesData[x, -Infinity, {Log[x]^2}, 1, 4, 1]",
+      ),
+      (
+        "Series[x Log[x], {x, -Infinity, 1}]",
+        "SeriesData[x, -Infinity, {Log[x]}, -1, 2, 1]",
+      ),
+      (
+        "Series[Log[x]/(x + 1), {x, -Infinity, 3}]",
+        "SeriesData[x, -Infinity, {Log[x], -Log[x], Log[x]}, 1, 4, 1]",
+      ),
+      (
+        "Series[Log[2 x], {x, -Infinity, 1}]",
+        "SeriesData[x, -Infinity, {Log[2] + Log[x]}, 0, 2, 1]",
+      ),
+      (
+        "Series[Log[1 + 1/x], {x, -Infinity, 3}]",
+        "SeriesData[x, -Infinity, {1, -1/2, 1/3}, 1, 4, 1]",
+      ),
+      (
+        "Series[Sqrt[x], {x, -Infinity, 1}]",
+        "SeriesData[x, -Infinity, {1}, -1, 3, 2]",
+      ),
+      (
+        "Series[Exp[x], {x, -Infinity, 1}]",
+        "E^SeriesData[x, -Infinity, {1}, -1, 2, 1]",
+      ),
+      (
+        "Series[Log[x]/x, {x, Infinity, 3}]",
+        "SeriesData[x, Infinity, {Log[x]}, 1, 4, 1]",
+      ),
+      (
+        "Series[Log[x + 1], {x, Infinity, 2}]",
+        "SeriesData[x, Infinity, {Log[x], 1, -1/2}, 0, 3, 1]",
+      ),
+      (
+        "InverseLaplaceTransform[f[p]^2, p, x]",
+        "InverseLaplaceTransform[f[p]^2, p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[p f[p], p, x]",
+        "InverseLaplaceTransform[p*f[p], p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[f[p]/p^2, p, x]",
+        "InverseLaplaceTransform[f[p]/p^2, p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[Exp[-p] f[p], p, x]",
+        "InverseLaplaceTransform[f[p]/E^p, p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[f[p + 1], p, x]",
+        "InverseLaplaceTransform[f[1 + p], p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[2 f[p] + 3 g[p] + 1/p^2, p, x]",
+        "x + 2*InverseLaplaceTransform[f[p], p, x] + 3*InverseLaplaceTransform[g[p], p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[Tan[p], p, x]",
+        "InverseLaplaceTransform[Tan[p], p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[2 Tan[p], p, x]",
+        "2*InverseLaplaceTransform[Tan[p], p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[Tan[p] + 1/p, p, x]",
+        "1 + InverseLaplaceTransform[Tan[p], p, x]",
+      ),
+      (
+        "InverseLaplaceTransform[a Tan[p] b, p, x]",
+        "a*b*InverseLaplaceTransform[Tan[p], p, x]",
+      ),
+      (
+        "Table[ToRadicals[Root[1 + #^3 &, k]], {k, 3}]",
+        "{-1, (1 - I*Sqrt[3])/2, (1 + I*Sqrt[3])/2}",
+      ),
+      (
+        "Table[FullSimplify[Root[1 + #^3 &, k]], {k, 3}]",
+        "{-1, (1 - I*Sqrt[3])/2, (1 + I*Sqrt[3])/2}",
+      ),
+      (
+        "Table[Simplify[Root[1 + #^3 &, k]], {k, 3}]",
+        "{-1, (1 - I*Sqrt[3])/2, (1 + I*Sqrt[3])/2}",
+      ),
+      (
+        "Table[ToRadicals[Root[-2 + #^3 &, k]], {k, 3}]",
+        "{2^(1/3), -(-2)^(1/3), (-1)^(2/3)*2^(1/3)}",
+      ),
+      (
+        "Table[FullSimplify[Root[-2 + #^3 &, k]], {k, 3}]",
+        "{2^(1/3), -(-2)^(1/3), Root[-2 + #1^3 & , 3, 0]}",
+      ),
+      (
+        "Table[Simplify[Root[-2 + #^3 &, k]], {k, 3}]",
+        "{2^(1/3), -(-2)^(1/3), Root[-2 + #1^3 & , 3, 0]}",
+      ),
+      (
+        "Table[ToRadicals[Root[2 + #^3 &, k]], {k, 3}]",
+        "{-2^(1/3), -((-1)^(2/3)*2^(1/3)), (-2)^(1/3)}",
+      ),
+      (
+        "Table[FullSimplify[Root[2 + #^3 &, k]], {k, 3}]",
+        "{-2^(1/3), Root[2 + #1^3 & , 2, 0], (-2)^(1/3)}",
+      ),
+      (
+        "Table[Simplify[Root[2 + #^3 &, k]], {k, 3}]",
+        "{-2^(1/3), Root[2 + #1^3 & , 2, 0], (-2)^(1/3)}",
+      ),
+      (
+        "Table[ToRadicals[Root[5 + #^3 &, k]], {k, 3}]",
+        "{-5^(1/3), -((-1)^(2/3)*5^(1/3)), (-5)^(1/3)}",
+      ),
+      (
+        "Table[FullSimplify[Root[5 + #^3 &, k]], {k, 3}]",
+        "{-5^(1/3), Root[5 + #1^3 & , 2, 0], (-5)^(1/3)}",
+      ),
+      (
+        "Table[Simplify[Root[5 + #^3 &, k]], {k, 3}]",
+        "{-5^(1/3), Root[5 + #1^3 & , 2, 0], (-5)^(1/3)}",
+      ),
+      (
+        "Table[ToRadicals[Root[-9 + #^3 &, k]], {k, 3}]",
+        "{3^(2/3), -((-1)^(1/3)*3^(2/3)), (-3)^(2/3)}",
+      ),
+      (
+        "Table[FullSimplify[Root[-9 + #^3 &, k]], {k, 3}]",
+        "{3^(2/3), Root[-9 + #1^3 & , 2, 0], (-3)^(2/3)}",
+      ),
+      (
+        "Table[Simplify[Root[-9 + #^3 &, k]], {k, 3}]",
+        "{3^(2/3), Root[-9 + #1^3 & , 2, 0], (-3)^(2/3)}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_14() {
+    for (input, expected) in [
+      (
+        "Table[ToRadicals[Root[1 + #^4 &, k]], {k, 4}]",
+        "{-(-1)^(1/4), (-1)^(3/4), -(-1)^(3/4), (-1)^(1/4)}",
+      ),
+      (
+        "Table[FullSimplify[Root[1 + #^4 &, k]], {k, 4}]",
+        "{-(-1)^(1/4), (-1)^(3/4), -(-1)^(3/4), (-1)^(1/4)}",
+      ),
+      (
+        "Table[Simplify[Root[1 + #^4 &, k]], {k, 4}]",
+        "{-(-1)^(1/4), (-1)^(3/4), -(-1)^(3/4), (-1)^(1/4)}",
+      ),
+      (
+        "Table[ToRadicals[Root[-2 + #^4 &, k]], {k, 4}]",
+        "{-2^(1/4), 2^(1/4), -I*2^(1/4), I*2^(1/4)}",
+      ),
+      (
+        "Table[FullSimplify[Root[-2 + #^4 &, k]], {k, 4}]",
+        "{-2^(1/4), 2^(1/4), -I*2^(1/4), I*2^(1/4)}",
+      ),
+      (
+        "Table[Simplify[Root[-2 + #^4 &, k]], {k, 4}]",
+        "{-2^(1/4), 2^(1/4), -I*2^(1/4), I*2^(1/4)}",
+      ),
+      (
+        "Table[ToRadicals[Root[3 + #^4 &, k]], {k, 4}]",
+        "{-(-3)^(1/4), I*(-3)^(1/4), -I*(-3)^(1/4), (-3)^(1/4)}",
+      ),
+      (
+        "Table[FullSimplify[Root[3 + #^4 &, k]], {k, 4}]",
+        "{-(-3)^(1/4), Root[3 + #1^4 & , 2, 0], Root[3 + #1^4 & , 3, 0], (-3)^(1/4)}",
+      ),
+      (
+        "Table[Simplify[Root[3 + #^4 &, k]], {k, 4}]",
+        "{-(-3)^(1/4), Root[3 + #1^4 & , 2, 0], Root[3 + #1^4 & , 3, 0], (-3)^(1/4)}",
+      ),
+      (
+        "Table[ToRadicals[Root[-3 + #^4 &, k]], {k, 4}]",
+        "{-3^(1/4), 3^(1/4), -I*3^(1/4), I*3^(1/4)}",
+      ),
+      (
+        "Table[FullSimplify[Root[-3 + #^4 &, k]], {k, 4}]",
+        "{-3^(1/4), 3^(1/4), -I*3^(1/4), I*3^(1/4)}",
+      ),
+      (
+        "Table[Simplify[Root[-3 + #^4 &, k]], {k, 4}]",
+        "{-3^(1/4), 3^(1/4), -I*3^(1/4), I*3^(1/4)}",
+      ),
+      (
+        "Table[ToRadicals[Root[1 + #^5 &, k]], {k, 5}]",
+        "{-1, -(-1)^(2/5), (-1)^(3/5), -(-1)^(4/5), (-1)^(1/5)}",
+      ),
+      (
+        "Table[FullSimplify[Root[1 + #^5 &, k]], {k, 5}]",
+        "{-1, -(-1)^(2/5), (-1)^(3/5), -(-1)^(4/5), (-1)^(1/5)}",
+      ),
+      (
+        "Table[Simplify[Root[1 + #^5 &, k]], {k, 5}]",
+        "{-1, -(-1)^(2/5), (-1)^(3/5), -(-1)^(4/5), (-1)^(1/5)}",
+      ),
+      (
+        "Table[ToRadicals[Root[-1 + #^5 &, k]], {k, 5}]",
+        "{1, -(-1)^(1/5), (-1)^(4/5), -(-1)^(3/5), (-1)^(2/5)}",
+      ),
+      (
+        "Table[FullSimplify[Root[-1 + #^5 &, k]], {k, 5}]",
+        "{1, -(-1)^(1/5), (-1)^(4/5), -(-1)^(3/5), (-1)^(2/5)}",
+      ),
+      (
+        "Table[Simplify[Root[-1 + #^5 &, k]], {k, 5}]",
+        "{1, -(-1)^(1/5), (-1)^(4/5), -(-1)^(3/5), (-1)^(2/5)}",
+      ),
+      (
+        "Table[ToRadicals[Root[-3 + #^5 &, k]], {k, 5}]",
+        "{3^(1/5), -(-3)^(1/5), (-1)^(4/5)*3^(1/5), -((-1)^(3/5)*3^(1/5)), (-1)^(2/5)*3^(1/5)}",
+      ),
+      (
+        "Table[FullSimplify[Root[-3 + #^5 &, k]], {k, 5}]",
+        "{3^(1/5), -(-3)^(1/5), Root[-3 + #1^5 & , 3, 0], Root[-3 + #1^5 & , 4, 0], Root[-3 + #1^5 & , 5, 0]}",
+      ),
+      (
+        "Table[Simplify[Root[-3 + #^5 &, k]], {k, 5}]",
+        "{3^(1/5), -(-3)^(1/5), Root[-3 + #1^5 & , 3, 0], Root[-3 + #1^5 & , 4, 0], Root[-3 + #1^5 & , 5, 0]}",
+      ),
+      (
+        "Table[ToRadicals[Root[3 + #^5 &, k]], {k, 5}]",
+        "{-3^(1/5), -((-1)^(2/5)*3^(1/5)), (-1)^(3/5)*3^(1/5), -((-1)^(4/5)*3^(1/5)), (-3)^(1/5)}",
+      ),
+      (
+        "Table[FullSimplify[Root[3 + #^5 &, k]], {k, 5}]",
+        "{-3^(1/5), Root[3 + #1^5 & , 2, 0], Root[3 + #1^5 & , 3, 0], Root[3 + #1^5 & , 4, 0], (-3)^(1/5)}",
+      ),
+      (
+        "Table[Simplify[Root[3 + #^5 &, k]], {k, 5}]",
+        "{-3^(1/5), Root[3 + #1^5 & , 2, 0], Root[3 + #1^5 & , 3, 0], Root[3 + #1^5 & , 4, 0], (-3)^(1/5)}",
+      ),
+      (
+        "Table[ToRadicals[Root[4 + #^5 &, k]], {k, 5}]",
+        "{-2^(2/5), -(-2)^(2/5), (-1)^(3/5)*2^(2/5), -((-1)^(4/5)*2^(2/5)), (-1)^(1/5)*2^(2/5)}",
+      ),
+      (
+        "Table[FullSimplify[Root[4 + #^5 &, k]], {k, 5}]",
+        "{-2^(2/5), -(-2)^(2/5), Root[4 + #1^5 & , 3, 0], Root[4 + #1^5 & , 4, 0], Root[4 + #1^5 & , 5, 0]}",
+      ),
+      (
+        "Table[Simplify[Root[4 + #^5 &, k]], {k, 5}]",
+        "{-2^(2/5), -(-2)^(2/5), Root[4 + #1^5 & , 3, 0], Root[4 + #1^5 & , 4, 0], Root[4 + #1^5 & , 5, 0]}",
+      ),
+      (
+        "Table[ToRadicals[Root[1 + #^6 &, k]], {k, 6}]",
+        "{-(-1)^(1/6), (-1)^(5/6), -I, I, -(-1)^(5/6), (-1)^(1/6)}",
+      ),
+      (
+        "Table[FullSimplify[Root[1 + #^6 &, k]], {k, 6}]",
+        "{-(-1)^(1/6), (-1)^(5/6), -I, I, -(-1)^(5/6), (-1)^(1/6)}",
+      ),
+      (
+        "Table[Simplify[Root[1 + #^6 &, k]], {k, 6}]",
+        "{-(-1)^(1/6), (-1)^(5/6), -I, I, -(-1)^(5/6), (-1)^(1/6)}",
+      ),
+      (
+        "Table[ToRadicals[Root[2 + #^6 &, k]], {k, 6}]",
+        "{-(-2)^(1/6), (-2)^(1/6)*(-1)^(2/3), -((-2)^(1/6)*(-1)^(1/3)), (-2)^(1/6)*(-1)^(1/3), -((-2)^(1/6)*(-1)^(2/3)), (-2)^(1/6)}",
+      ),
+      (
+        "Table[Simplify[Root[2 + #^6 &, k]], {k, 6}]",
+        "{-(-2)^(1/6), Root[2 + #1^6 & , 2, 0], Root[2 + #1^6 & , 3, 0], Root[2 + #1^6 & , 4, 0], Root[2 + #1^6 & , 5, 0], (-2)^(1/6)}",
+      ),
+      (
+        "Table[ToRadicals[Root[-2 + #^6 &, k]], {k, 6}]",
+        "{-2^(1/6), 2^(1/6), -((-1)^(1/3)*2^(1/6)), (-1)^(2/3)*2^(1/6), -((-1)^(2/3)*2^(1/6)), (-1)^(1/3)*2^(1/6)}",
+      ),
+      (
+        "Table[FullSimplify[Root[-2 + #^6 &, k]], {k, 6}]",
+        "{-2^(1/6), 2^(1/6), Root[-2 + #1^6 & , 3, 0], Root[-2 + #1^6 & , 4, 0], Root[-2 + #1^6 & , 5, 0], Root[-2 + #1^6 & , 6, 0]}",
+      ),
+      (
+        "Table[Simplify[Root[-2 + #^6 &, k]], {k, 6}]",
+        "{-2^(1/6), 2^(1/6), Root[-2 + #1^6 & , 3, 0], Root[-2 + #1^6 & , 4, 0], Root[-2 + #1^6 & , 5, 0], Root[-2 + #1^6 & , 6, 0]}",
+      ),
+      (
+        "Table[ToRadicals[Root[3 + #^7 &, k]], {k, 7}]",
+        "{-3^(1/7), -((-1)^(2/7)*3^(1/7)), (-1)^(5/7)*3^(1/7), -((-1)^(4/7)*3^(1/7)), (-1)^(3/7)*3^(1/7), -((-1)^(6/7)*3^(1/7)), (-3)^(1/7)}",
+      ),
+      (
+        "Table[FullSimplify[Root[3 + #^7 &, k]], {k, 7}]",
+        "{-3^(1/7), Root[3 + #1^7 & , 2, 0], Root[3 + #1^7 & , 3, 0], Root[3 + #1^7 & , 4, 0], Root[3 + #1^7 & , 5, 0], Root[3 + #1^7 & , 6, 0], (-3)^(1/7)}",
+      ),
+      (
+        "Table[Simplify[Root[3 + #^7 &, k]], {k, 7}]",
+        "{-3^(1/7), Root[3 + #1^7 & , 2, 0], Root[3 + #1^7 & , 3, 0], Root[3 + #1^7 & , 4, 0], Root[3 + #1^7 & , 5, 0], Root[3 + #1^7 & , 6, 0], (-3)^(1/7)}",
+      ),
+      (
+        "ToRadicals[Root[3 + 2*#^2 + #^4 &, 1]]",
+        "-Sqrt[-1 + I*Sqrt[2]]",
+      ),
+      (
+        "ToRadicals[Root[1 - 10*#^2 + #^4 &, 1]]",
+        "-Sqrt[5 + 2*Sqrt[6]]",
+      ),
+      (
+        "ToRadicals[Root[-1 - #^2 + #^4 &, 1]]",
+        "-Sqrt[(1 + Sqrt[5])/2]",
+      ),
+      (
+        "FullSimplify[Root[-1 - #^2 + #^4 &, 1]]",
+        "Root[-1 - #1^2 + #1^4 & , 1, 0]",
+      ),
+      (
+        "FullSimplify[Root[-1 - #^2 + #^4 &, 3]]",
+        "Root[-1 - #1^2 + #1^4 & , 3, 0]",
+      ),
+      (
+        "FullSimplify[Root[2 - 4 #^2 + #^4 &, 4]]",
+        "Sqrt[2 + Sqrt[2]]",
+      ),
+      ("Simplify[Root[2 - 4 #^2 + #^4 &, 4]]", "Sqrt[2 + Sqrt[2]]"),
+      ("FullSimplify[Root[-5 + 2 #^3 &, 2]]", "-(-5/2)^(1/3)"),
+      (
+        "FullSimplify[Root[-1 - #^3 + #^6 &, 1]]",
+        "Root[-1 - #1^3 + #1^6 & , 1, 0]",
+      ),
+      ("Solve[2 x == 4, x, Modulus -> 8]", "{{x -> 2}, {x -> 6}}"),
+      (
+        "Solve[2 x + 2 y == 2, {x, y}, Modulus -> 4]",
+        "{{x -> C[1], y -> 1 + C[1] + 2*C[2]}}",
+      ),
+      (
+        "Reduce[2 x + 3 y == 1, {x, y}, Modulus -> 6]",
+        "x == 2 + 3*C[1] && y == 1 + 2*C[2]",
+      ),
+      (
+        "Reduce[2 x + 4 y == 2, {x, y}, Modulus -> 6]",
+        "x == C[1] && y == 2 + C[1] + 3*C[2]",
+      ),
+      (
+        "Reduce[3 x + 2 y + z == 1, {x, y, z}, Modulus -> 5]",
+        "x == 2 + 3*C[1] + C[2] && y == C[2] && z == C[1]",
+      ),
+      (
+        "Reduce[3 x + 2 y + z == 1, {x, y, z}, Modulus -> 6]",
+        "x == C[1] && y == C[2] && z == 1 + 3*C[1] + 4*C[2]",
+      ),
+      (
+        "Reduce[{2 x + y == 1, x + 3 z == 2}, {x, y, z}, Modulus -> 6]",
+        "x == 2 + 3*C[1] && y == 3 && z == C[1] + 2*C[2]",
+      ),
+      (
+        "Reduce[x + y == 1 && z == 2, {x, y, z}, Modulus -> 5]",
+        "x == 1 + 4*C[1] && y == C[1] && z == 2",
+      ),
+      (
+        "Reduce[y == 1, {x, y}, Modulus -> 5]",
+        "x == C[1] && y == 1",
+      ),
+      (
+        "Reduce[y == 1, {x, y}, Modulus -> 6]",
+        "x == C[1] && y == 1",
+      ),
+      ("Reduce[5 x == 0, x, Modulus -> 10]", "x == 2*C[1]"),
+      (
+        "Reduce[a x == 1, x, Modulus -> 3]",
+        "(a == 1 && x == 1) || (a == 2 && x == 2)",
+      ),
+      (
+        "Reduce[x + a == 1, x, Modulus -> 3]",
+        "a == 1 + 2*C[1] && x == C[1]",
+      ),
+      (
+        "Reduce[x + a == 1, x, Modulus -> 4]",
+        "a == C[1] && x == 1 + 3*C[1]",
+      ),
+      (
+        "Reduce[3 x + 6 y == 3, {x, y}, Modulus -> 9]",
+        "x == C[1] && y == 2 + C[1] + 3*C[2]",
+      ),
+      (
+        "HazardFunction[ParetoDistribution[1, 2], x]",
+        "Piecewise[{{2/x, x >= 1}}, 0]",
+      ),
+      ("HazardFunction[ParetoDistribution[1, 2], 3]", "2/3"),
+      ("HazardFunction[ParetoDistribution[2, 3], 1]", "0"),
+      ("Simplify`SimplifyCount[-I 2^(1/4)]", "10"),
+      ("Simplify`SimplifyCount[I 2^(1/4)]", "9"),
+      ("Simplify`SimplifyCount[I 2^(1/6)]", "9"),
+      ("Simplify`SimplifyCount[-I]", "4"),
+      ("Simplify`SimplifyCount[I]", "3"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_15() {
+    for (input, expected) in [
+      ("Simplify`SimplifyCount[2 - 3 I]", "4"),
+      ("Simplify`SimplifyCount[-2^(1/4)]", "8"),
+      ("Simplify`SimplifyCount[-(-2)^(1/3)]", "9"),
+      ("Simplify`SimplifyCount[Root[-2 + #^4 &, 3, 0]]", "11"),
+      ("Simplify`SimplifyCount[Root[2 + #^6 &, 4, 0]]", "10"),
+      ("Simplify`SimplifyCount[Root[2 + #^6 &, 3, 0]]", "10"),
+      ("Simplify`SimplifyCount[Root[-2 + #^3 &, 3, 0]]", "11"),
+      ("Simplify`SimplifyCount[(-1)^(2/3) 2^(1/3)]", "12"),
+      (
+        "Simplify`SimplifyCount[Root[2 - 4 #^2 + #^4 &, 4, 0]]",
+        "17",
+      ),
+      ("Root[1 + #^3 &, 2]", "(1 - I*Sqrt[3])/2"),
+      ("Root[1 + #^3 &, 3]", "(1 + I*Sqrt[3])/2"),
+      ("Root[-1 + #^3 &, 2]", "(-1 - I*Sqrt[3])/2"),
+      ("Root[8 + #^3 &, 2]", "1 - I*Sqrt[3]"),
+      ("Root[1 + # + #^2 &, 1]", "(-1 - I*Sqrt[3])/2"),
+      ("Root[1 - #^6 &, 3]", "(-1 - I*Sqrt[3])/2"),
+      ("Root[1 + #^6 &, 3]", "-I"),
+      ("BohmanWindow[0.1]", "0.8343114522576858"),
+      ("BohmanWindow[-0.2]", "0.4881408880812313"),
+      ("BohmanWindow[0.01]", "0.998053036984503"),
+      ("BohmanWindow[0.6]", "0."),
+      (
+        "Series[1/(1 + x), {x, -Infinity, 3}]",
+        "SeriesData[x, -Infinity, {1, -1, 1}, 1, 4, 1]",
+      ),
+      (
+        "Series[x^2/(1 + x), {x, -Infinity, 3}]",
+        "SeriesData[x, -Infinity, {1, -1, 1, -1, 1}, -1, 4, 1]",
+      ),
+      (
+        "Series[Sqrt[x + 1], {x, -Infinity, 2}]",
+        "SeriesData[x, -Infinity, {1, 0, 1/2, 0, -1/8}, -1, 5, 2]",
+      ),
+      (
+        "Series[Sqrt[x + 1], {x, Infinity, 2}]",
+        "SeriesData[x, Infinity, {1, 0, 1/2, 0, -1/8}, -1, 5, 2]",
+      ),
+      (
+        "Series[Log[x] + 1/x, {x, -Infinity, 2}]",
+        "SeriesData[x, -Infinity, {Log[x], 1}, 0, 3, 1]",
+      ),
+      (
+        "Series[Log[2 x + 3], {x, -Infinity, 2}]",
+        "SeriesData[x, -Infinity, {Log[2] + Log[x], 3/2, -9/8}, 0, 3, 1]",
+      ),
+      (
+        "Series[a/x + b, {x, -Infinity, 2}]",
+        "SeriesData[x, -Infinity, {b, a}, 0, 3, 1]",
+      ),
+      ("Series[x^a, {x, -Infinity, 2}]", "x^a"),
+      (
+        "Series[ArcTan[x], {x, -Infinity, 2}]",
+        "SeriesData[x, -Infinity, {-1/2*Pi, -1}, 0, 3, 1]",
+      ),
+      ("Solve[4 x == 2, x, Modulus -> 6]", "{{x -> 2}, {x -> 5}}"),
+      ("Solve[2 x == 0, x, Modulus -> 4]", "{{x -> 0}, {x -> 2}}"),
+      ("Solve[4 x == 0, x, Modulus -> 4]", "{{}}"),
+      ("Solve[x + a == 0, x, Modulus -> 5]", "{{x -> 4*a}}"),
+      ("Solve[x + a == 0, x, Modulus -> 6]", "{{x -> 5*a}}"),
+      (
+        "Solve[x y == 1, {x, y}, Modulus -> 3]",
+        "{{x -> 1, y -> 1}, {x -> 2, y -> 2}}",
+      ),
+      ("FindInstance[2 x == 4, x, Modulus -> 8]", "{{x -> 2}}"),
+      (
+        "FindInstance[x + y == 4, {x, y}, Modulus -> 8]",
+        "{{x -> 0, y -> 4}}",
+      ),
+      ("ToString[2 x == y && x > 0]", "2 x == y && x > 0"),
+      ("ToString[!(a b)]", "!a b"),
+      ("ToString[a b && c]", "a b && c"),
+      ("ToString[Implies[2 a, b]]", "Implies[2 a, b]"),
+      ("ToString[f[2 x == y && z]]", "f[2 x == y && z]"),
+      ("ToString[{2 x == y && z}]", "{2 x == y && z}"),
+      ("ToString[Element[2 x, Reals]]", "x ∈ Reals"),
+      ("ToString[2 x -> y z]", "2 x -> y z"),
+      ("ToString[Xor[2 a,b]]", "Xor[2 a, b]"),
+      ("ToString[Not[2 a]]", "!2 a"),
+      ("ToString[2 a /; b c]", "2 a /; b c"),
+      ("ToString[2 a | b]", "2 a | b"),
+      ("ToString[2 a == b c]", "2 a == b c"),
+      ("ToString[2 a < b c <= 3]", "2 a < b c <= 3"),
+      (
+        "ToString[Inequality[2 a, Less, b c, LessEqual, 3]]",
+        "2 a < b c <= 3",
+      ),
+      ("ToString[Hold[2 a && b]]", "Hold[2 a && b]"),
+      (r#"ToString[2 a \[Implies] b]"#, "Implies[2 a, b]"),
+      (r#"ToString[2 a \[Element] b]"#, "2 a ∈ b"),
+      ("ToString[Nand[2 a,b]]", "Nand[2 a, b]"),
+      ("ToString[Equivalent[2 a,b]]", "2 a ⧦ b"),
+      ("ToString[a . (2 b)]", "a . (2 b)"),
+      ("ToString[x_ /; 2 x > 1]", "x_ /; 2 x > 1"),
+      ("ToString[a = 2 b c; d e]", "d e"),
+      ("ToString[Hold[a = 2 b c; d e]]", "Hold[a = 2 b c; d e]"),
+      ("ToString[Hold[x := 2 b c]]", "Hold[x := 2 b c]"),
+      ("ToString[Hold[2 x /. 2 y -> z]]", "Hold[2 x /. 2 y -> z]"),
+      (
+        "ToString[ForAll[x, 2 x > 0 && y]]",
+        "ForAll[x, 2 x > 0 && y]",
+      ),
+      ("ToString[(2 a || b) && c]", "(2 a || b) && c"),
+      ("ToString[!(2 a && b)]", "!(2 a && b)"),
+      ("ToString[Hold[a -> 2 b && c]]", "Hold[a -> 2 b && c]"),
+      ("ToString[Hold[x /; 2 y && z]]", "Hold[x /; 2 y && z]"),
+      ("ToString[Hold[f @@ (2 a)]]", "Hold[f @@ (2 a)]"),
+      ("ToString[Hold[f /@ (2 a)]]", "Hold[f /@ (2 a)]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_16() {
+    for (input, expected) in [
+      ("ToString[Hold[2 x &]]", "Hold[2 x & ]"),
+      ("ToString[2 # + #2 &]", "2 #1 + #2 & "),
+      ("ToString[Function[x, 2 x y]]", "Function[x, 2 x y]"),
+      ("ToString[Hold[If[2 a, b c]]]", "Hold[If[2 a, b c]]"),
+      ("ToString[Hold[a[[2 b]]]]", "Hold[a[[2 b]]]"),
+      ("ToString[Hold[(2 a)[[1]]]]", "Hold[(2 a)[[1]]]"),
+      ("ToString[Hold[x = 2 y]]", "Hold[x = 2 y]"),
+      ("ToString[Hold[x += 2 y]]", "Hold[x += 2 y]"),
+      ("ToString[Hold[2 a = b]]", "Hold[2 a = b]"),
+      ("ToString[Hold[f[x_] := 2 x]]", "Hold[f[x_] := 2 x]"),
+      (
+        "ToString[Hold[f[x_] := 2 x; f[2 y]]]",
+        "Hold[f[x_] := 2 x; f[2 y]]",
+      ),
+      ("ToString[Hold[a;; 2 b]]", "Hold[a ;; 2 b]"),
+      (
+        "ToString[Hold[2 a ;; 2 b ;; 3 c]]",
+        "Hold[2 a ;; 2 b ;; 3 c]",
+      ),
+      (r#"ToString[Hold[2 a \[Union] b]]"#, "Hold[Union[2 a, b]]"),
+      (r#"ToString[(2 a) \[CircleTimes] b]"#, "(2 a) ⊗ b"),
+      (r#"ToString[(2 a) \[CirclePlus] b]"#, "2 a ⊕ b"),
+      ("ToString[(2 a) ** b]", "(2 a) ** b"),
+      ("ToString[a ** (2 b)]", "a ** (2 b)"),
+      ("ToString[Hold[(2 a)!]]", "Hold[(2 a)!]"),
+      ("ToString[(2 a)!]", "(2 a)!"),
+      (
+        r#"ToString[Hold[2 a \[Intersection] b c]]"#,
+        "Hold[Intersection[2 a, b c]]",
+      ),
+      (r#"ToString[(2 a)\[Conjugate]]"#, "2 Conjugate[a]"),
+      ("ToString[x:(2 y)]", "x:2 y"),
+      ("ToString[Hold[2 a @* b]]", "Hold[2 a @* b]"),
+      ("ToString[(2 a) @* b]", "(2 a) @* b"),
+      ("ToString[2 a <-> b c]", "2 a <-> b c"),
+      ("ToString[2 a -> b c]", "2 a -> b c"),
+      ("ToString[2 a :> b c]", "2 a :> b c"),
+      ("ToString[Hold[2 a === b c]]", "Hold[2 a === b c]"),
+      ("ToString[Hold[2 a =!= b c]]", "Hold[2 a =!= b c]"),
+      ("ToString[2 a != b c]", "2 a != b c"),
+      (r#"ToString[2 a \[NotElement] b]"#, "2 a ∉ b"),
+      (r#"ToString[(2 a) \[Cross] b]"#, "Cross[2 a, b]"),
+      ("ToString[<|a -> 2 b && c|>]", "<|a -> 2 b && c|>"),
+      ("ToString[f[2 a][3 b]]", "f[2 a][3 b]"),
+      ("ToString[(2 a)[b]]", "(2 a)[b]"),
+      ("ToString[(2 a && b)[c]]", "(2 a && b)[c]"),
+      ("ToString[a - 2 b && -3 c]", "a - 2 b && -3 c"),
+      ("ToString[Hold[!! 2 a]]", "Hold[!(!2 a)]"),
+      (r#"ToString[2 a \[Implies] b c]"#, "Implies[2 a, b c]"),
+      (r#"ToString[2 a \[Xor] b c]"#, "Xor[2 a, b c]"),
+      ("ToString[Repeated[2 a]]", "2 a.."),
+      ("ToString[2 a ..]", "2 a.."),
+      ("ToString[Hold[g::h]]", "Hold[g::h]"),
+      ("Element[2 x, Reals]", "Element[x, Reals]"),
+      ("Element[2 x, Integers]", "Element[2*x, Integers]"),
+      ("Element[2 x, Rationals]", "Element[x, Rationals]"),
+      ("Element[2 x, Algebraics]", "Element[x, Algebraics]"),
+      ("Element[2 x, Complexes]", "Element[2*x, Complexes]"),
+      ("Element[Pi x, Reals]", "Element[x, Reals]"),
+      ("Element[Pi x, Algebraics]", "Element[Pi*x, Algebraics]"),
+      ("Element[Pi x, Rationals]", "Element[Pi*x, Rationals]"),
+      ("Element[x + 1, Reals]", "Element[x, Reals]"),
+      ("Element[x + 1, Integers]", "Element[x, Integers]"),
+      ("Element[x + 1/2, Integers]", "Element[1/2 + x, Integers]"),
+      ("Element[x/2, Integers]", "Element[x/2, Integers]"),
+      ("Element[x y, Reals]", "Element[x*y, Reals]"),
+      ("Element[x + y, Reals]", "Element[x + y, Reals]"),
+      ("Element[-x, Integers]", "Element[x, Integers]"),
+      ("Element[x^2, Reals]", "Element[x^2, Reals]"),
+      ("Element[I x, Reals]", "Element[I*x, Reals]"),
+      (
+        "Element[Sqrt[2] x, Rationals]",
+        "Element[Sqrt[2]*x, Rationals]",
+      ),
+      (
+        "Element[x + Sqrt[2], Rationals]",
+        "Element[Sqrt[2] + x, Rationals]",
+      ),
+      ("Element[2 x + 3, Reals]", "Element[x, Reals]"),
+      ("Element[2 x | 3 y, Reals]", "Element[x | y, Reals]"),
+      ("Element[{2 x, 3 y}, Reals]", "Element[x | y, Reals]"),
+      ("Element[f[2 x], Reals]", "Element[f[2*x], Reals]"),
+      ("Element[2 x, Primes]", "Element[2*x, Primes]"),
+      ("Element[2 x, Booleans]", "Element[2*x, Booleans]"),
+      ("Element[1.5 x, Reals]", "Element[x, Reals]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_17() {
+    for (input, expected) in [
+      ("Element[0.5 + x, Reals]", "Element[x, Reals]"),
+      ("Element[I + x, Reals]", "Element[I + x, Reals]"),
+      ("Element[I + x, Complexes]", "Element[I + x, Complexes]"),
+      ("NotElement[2 x, Reals]", "NotElement[x, Reals]"),
+      ("Element[-x, Reals]", "Element[x, Reals]"),
+      (
+        "Sin[-2 (1 - t) + I (-2 (1 - t) - 2 t)]",
+        "Sin[I*(-2*(1 - t) - 2*t) - 2*(1 - t)]",
+      ),
+      ("Head[Sin[-2 (1 - t) + I (-2 (1 - t) - 2 t)]]", "Sin"),
+      ("ToString[(2 x)[a]]", "(2 x)[a]"),
+      ("ToString[Sqrt[x][a]]", "Sqrt[x][a]"),
+      ("Sin[-2 (1 - t) + 3 a]", "Sin[3*a - 2*(1 - t)]"),
+      ("Sin[-2 (1 - t) - 2 t]", "-Sin[2*(1 - t) + 2*t]"),
+      (
+        "Sin[-2 (1 - t) + I (-2 (1 - t))]",
+        "-Sin[(2 + 2*I)*(1 - t)]",
+      ),
+      ("Sin[-2 (1 - t) - 3 I t]", "-Sin[2*(1 - t) + (3*I)*t]"),
+      ("Sin[I (-2 (1 - t) - 2 t)]", "-I*Sinh[2*(1 - t) + 2*t]"),
+      ("Sin[(-2 (1 - t) - 2 t)a]", "Sin[a*(-2*(1 - t) - 2*t)]"),
+      (
+        "Sin[-2 (1 - t) + a (-2 (1 - t) - 2 t)]",
+        "Sin[a*(-2*(1 - t) - 2*t) - 2*(1 - t)]",
+      ),
+      ("Sin[-2 (1 - t) - a (1 + t)]", "-Sin[2*(1 - t) + a*(1 + t)]"),
+      (
+        "Sin[-2 (1 - t) + a (-1 - t)]",
+        "Sin[a*(-1 - t) - 2*(1 - t)]",
+      ),
+      (
+        "Sin[-2 (1 - t) + I (-1 - t)]",
+        "-I*Sinh[1 - (2*I)*(1 - t) + t]",
+      ),
+      (
+        "Sinh[-2 (1 - t) + I (-2 (1 - t) - 2 t)]",
+        "Sinh[I*(-2*(1 - t) - 2*t) - 2*(1 - t)]",
+      ),
+      (
+        "Tan[-2 (1 - t) + I (-2 (1 - t) - 2 t)]",
+        "Tan[I*(-2*(1 - t) - 2*t) - 2*(1 - t)]",
+      ),
+      ("Sin[-x + I (-y - z)]", "-Sin[x - I*(-y - z)]"),
+      ("Sin[-x - I (y + z)]", "-Sin[x + I*(y + z)]"),
+      ("Sin[-(1-t) + I (-y - z)]", "-Sin[1 - t - I*(-y - z)]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1103_messages_1() {
+    reports(
+      "Decompose[x^6, 5]",
+      "Decompose[x^6, 5]",
+      &["General::ivar: 5 is not a valid variable."],
+    );
+    reports(
+      "Mod[Infinity, 4]",
+      "Indeterminate",
+      &[
+        "Infinity::indet: Indeterminate expression Infinity - Infinity encountered.",
+      ],
+    );
+    reports(
+      "Table[t, {2, 3}]",
+      "Table[t, {2, 3}]",
+      &["Table::itraw: Raw object 2 cannot be used as an iterator."],
+    );
+    reports(
+      "ZetaZero[0]",
+      "ZetaZero[0]",
+      &["ZetaZero::intnz: Nonzero integer expected at position 1 in ZetaZero."],
+    );
+    reports(
+      "EdgeList[IncidenceGraph[{{1, 1, 0}, {1, 0, 2}}]]",
+      "EdgeList[IncidenceGraph[{{1, 1, 0}, {1, 0, 2}}]]",
+      &[
+        "IncidenceGraph::inv: The argument {{1, 1, 0}, {1, 0, 2}} in IncidenceGraph[{{1, 1, 0}, {1, 0, 2}}] is not a valid incidence matrix.",
+        "EdgeList::graph: A graph object is expected at position 1 in EdgeList[IncidenceGraph[{{1, 1, 0}, {1, 0, 2}}]].",
+      ],
+    );
+    reports(
+      "FixedPoint[Cot, 1.0, 100, Cot]",
+      "FixedPoint[Cot, 1., 100, Cot]",
+      &["FixedPoint::argct: FixedPoint called with 4 arguments."],
+    );
+    reports(
+      "FixedPoint[Cos, 1.0, 10, 3]",
+      "FixedPoint[Cos, 1., 10, 3]",
+      &["FixedPoint::argct: FixedPoint called with 4 arguments."],
+    );
+    reports(
+      "FixedPointList[Cos, 1.0, 10, 3]",
+      "FixedPointList[Cos, 1., 10, 3]",
+      &["FixedPointList::argct: FixedPointList called with 4 arguments."],
+    );
+    reports(
+      "PrimePowerQ[5, 1]",
+      "PrimePowerQ[5, 1]",
+      &[
+        "PrimePowerQ::nonopt: Options expected (instead of 1) beyond position 1 in PrimePowerQ. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "PrimeQ[5, GaussianIntegers -> True, 1]",
+      "PrimeQ[5, GaussianIntegers -> True, 1]",
+      &[
+        "PrimeQ::nonopt: Options expected (instead of 1) beyond position 1 in PrimeQ[5, GaussianIntegers -> True, 1]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "PrimeQ[5, 1]",
+      "PrimeQ[5, 1]",
+      &[
+        "PrimeQ::nonopt: Options expected (instead of 1) beyond position 1 in PrimeQ[5, 1]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "Minimize[x, x]",
+      "{-Infinity, {x -> -Infinity}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    reports(
+      "Maximize[{x, x < 1}, x]",
+      "{1, {x -> 1}}",
+      &[
+        "Maximize::wksol: Warning: there is no maximum in the region in which the objective function is defined and the constraints are satisfied; a result on the boundary will be returned.",
+      ],
+    );
+    reports(
+      "Minimize[{x, x > 1}, x]",
+      "{1, {x -> 1}}",
+      &[
+        "Minimize::wksol: Warning: there is no minimum in the region in which the objective function is defined and the constraints are satisfied; returning a result on the boundary.",
+      ],
+    );
+    reports(
+      "ArgMax[{x, x < 1}, x]",
+      "1",
+      &[
+        "ArgMax::wksol: Warning: there is no maximum in the region in which the objective function is defined and the constraints are satisfied; a result on the boundary will be returned.",
+      ],
+    );
+    reports(
+      "CompleteGraph[-2]",
+      "CompleteGraph[-2]",
+      &[
+        "CompleteGraph::ilsmp: Single or list of positive machine-sized integers expected at position 1 of CompleteGraph[-2].",
+      ],
+    );
+    reports(
+      "CycleGraph[-1]",
+      "CycleGraph[-1]",
+      &[
+        "CycleGraph::intpm: Positive machine-sized integer expected at position 1 in CycleGraph[-1].",
+      ],
+    );
+    reports(
+      "NullSpace[{{1, 2}, 5}]",
+      "NullSpace[{{1, 2}, 5}]",
+      &[
+        "NullSpace::matrix: Argument {{1, 2}, 5} at position 1 is not a nonempty rectangular matrix.",
+      ],
+    );
+    reports(
+      "Circumsphere[{{0,0},{2,0},{4,0}}]",
+      "Circumsphere[{{0, 0}, {2, 0}, {4, 0}}]",
+      &[
+        "Circumsphere::indep: Circumsphere does not exist for {{0, 0}, {2, 0}, {4, 0}}.",
+      ],
+    );
+    reports(
+      "Product[k + 2, {2, 1, n}]",
+      "Product[k + 2, {2, 1, n}]",
+      &[
+        "Product::itraw: Raw object 2 cannot be used as an iterator.",
+        "Product::vloc: The variable 2 cannot be localized so that it can be assigned to numerical values.",
+      ],
+    );
+    reports(
+      "Product[k + 2, x -> 2]",
+      "Product[k + 2, x -> 2]",
+      &[
+        "Product::vloc: The variable x -> 2 cannot be localized so that it can be assigned to numerical values.",
+      ],
+    );
+    reports(
+      "Sum[k + 2, {2, 1, n}]",
+      "Sum[k + 2, {2, 1, n}]",
+      &[
+        "Sum::itraw: Raw object 2 cannot be used as an iterator.",
+        "Sum::vloc: The variable 2 cannot be localized so that it can be assigned to numerical values.",
+      ],
+    );
+    reports(
+      "Sum[k + 2, x -> 2]",
+      "Sum[k + 2, x -> 2]",
+      &[
+        "Sum::vloc: The variable x -> 2 cannot be localized so that it can be assigned to numerical values.",
+      ],
+    );
+    reports(
+      "Sum[k, {a + b, 1, 3}]",
+      "Sum[k, {a + b, 1, 3}]",
+      &[
+        "Sum::write: Tag Plus in a + b is Protected.",
+        "Sum::vloc: The variable a + b cannot be localized so that it can be assigned to numerical values.",
+      ],
+    );
+    reports(
+      "SparseArray[{{1, 2} -> 2, {1, 2, 3} -> 3}, {3, 3}]",
+      "SparseArray[{{1, 2} -> 2, {1, 2, 3} -> 3}, {3, 3}]",
+      &[
+        "SparseArray::posd: The left-hand side of {1, 2, 3} -> 3 in {{1, 2} -> 2, {1, 2, 3} -> 3} is not a position or a pattern that will match the position of an element in an array with dimensions {3, 3}.",
+      ],
+    );
+    reports(
+      "BooleanFunction[7, 3][a]",
+      "BooleanFunction[BDD -> {-3, 0, 1, 2, 1, 3, -1, 2, 1, -1}][a]",
+      &[
+        "BooleanFunction::argr: BooleanFunction[<3>] called with 1 argument; 3 arguments are expected.",
+      ],
+    );
+    reports(
+      "DMSString[{x, 1}]",
+      "DMSString[{x, 1}]",
+      &[
+        "DMSString::dms: {x, 1} cannot be interpreted as a degree-minute-second list specification.",
+      ],
+    );
+    reports(
+      "DMSString[x]",
+      "DMSString[x]",
+      &[
+        "DMSString::ang: x cannot be interpreted as a degree-minute-second angle specification.",
+      ],
+    );
+    reports(
+      "Reduce[f[x], x]",
+      "Reduce[f[x], x]",
+      &[
+        "Reduce::naqs: f[x] is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "Reduce[f[x], x, Integers]",
+      "Reduce[f[x], x, Integers]",
+      &[
+        "Reduce::naqs: f[x] is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "Reduce[x + 1, x, Reals]",
+      "Reduce[1 + x, x, Reals]",
+      &[
+        "Reduce::naqs: 1 + x is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "Reduce[x > 2 I, x, Reals]",
+      "Reduce[x > 2*I, x, Reals]",
+      &[
+        "Greater::nord: Invalid comparison with 2 I attempted.",
+        "Reduce::nddc: The system x > 2 I contains a nonreal constant 2 I. With the domain Reals specified, all constants should be real.",
+      ],
+    );
+    reports(
+      "Insphere[Disk[]]",
+      "Insphere[Disk[{0, 0}]]",
+      &["Insphere::indep: Insphere does not exist for Disk[{0, 0}]."],
+    );
+    reports(
+      "{a, b}[[1, 1]]",
+      "{a, b}[[1,1]]",
+      &[
+        "Part::partd: Part specification {a, b}[[1,1]] is longer than depth of object.",
+      ],
+    );
+    reports(
+      "VertexContract[PathGraph[{1, 2, 3, 4}], 9] // EdgeList",
+      "EdgeList[VertexContract[Graph[<4>, <3>], 9]]",
+      &[
+        "VertexContract::inv: The argument 9 in VertexContract[Graph[<4>, <3>], 9] is not a valid set of vertices.",
+        "EdgeList::graph: A graph object is expected at position 1 in EdgeList[VertexContract[Graph[<4>, <3>], 9]].",
+      ],
+    );
+    reports(
+      "Signature[x, y]",
+      "Signature[x, y]",
+      &[
+        "Signature::normal: Nonatomic expression expected at position 1 in Signature[x, y].",
+      ],
+    );
+    reports(
+      "Signature[{1, 2}, f, g]",
+      "Signature[{1, 2}, f, g]",
+      &[
+        "Signature::argt: Signature called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "Signature[]",
+      "Signature[]",
+      &[
+        "Signature::argt: Signature called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "Groupings[3, f -> 2, g, h]",
+      "Groupings[3, f -> 2, g, h]",
+      &[
+        "Groupings::argt: Groupings called with 4 arguments; 2 or 3 arguments are expected.",
+      ],
+    );
+    reports(
+      "Groupings[x, f -> 2, g]",
+      "Groupings[x, f -> 2, g]",
+      &[
+        "Groupings::ilst: Argument 1 of Groupings[x, f -> 2, g] is expected to be a non-negative integer, a list or a list of lists.",
+      ],
+    );
+    reports(
+      "VertexContract[CompleteGraph[4], x] // Head",
+      "VertexContract",
+      &[
+        "VertexContract::inv: The argument x in VertexContract[Graph[<4>, <6>], x] is not a valid set of vertices.",
+      ],
+    );
+    reports(
+      "VertexContract[Graph[{a -> b, b -> c}], a] // EdgeList",
+      "EdgeList[VertexContract[Graph[<3>, <2>], a]]",
+      &[
+        "VertexContract::inv: The argument a in VertexContract[Graph[<3>, <2>], a] is not a valid set of vertices.",
+        "EdgeList::graph: A graph object is expected at position 1 in EdgeList[VertexContract[Graph[<3>, <2>], a]].",
+      ],
+    );
+    reports(
+      "Decompose[x^4 + x^2, I]",
+      "Decompose[x^2 + x^4, I]",
+      &["General::ivar: I is not a valid variable."],
+    );
+    reports(
+      "Decompose[x^4 + x^2, 1.5]",
+      "Decompose[x^2 + x^4, 1.5]",
+      &["General::ivar: 1.5 is not a valid variable."],
+    );
+    reports(
+      "Reduce[I x == y, {x, y}, Integers]",
+      "Reduce[I*x == y, {x, y}, Integers]",
+      &[
+        "Reduce::nddc: The system I x == y contains a nonreal constant I. With the domain Integers specified, all constants should be real.",
+      ],
+    );
+    reports(
+      "Reduce[(1 + I) x == y, {x, y}, Integers]",
+      "Reduce[(1 + I)*x == y, {x, y}, Integers]",
+      &[
+        "Reduce::nddc: The system (1 + I) x == y contains a nonreal constant 1 + I. With the domain Integers specified, all constants should be real.",
+      ],
+    );
+    reports(
+      "Solve[x + y == 1, {x, y}, Modulus -> 3]",
+      "{{y -> 1 + 2*x}}",
+      &[
+        r#"Solve::svars: Equations may not give solutions for all "solve" variables."#,
+      ],
+    );
+    reports(
+      "Solve[x == 2, {x, y}, Modulus -> 7]",
+      "{{x -> 2}}",
+      &[
+        r#"Solve::svars: Equations may not give solutions for all "solve" variables."#,
+      ],
+    );
+    reports(
+      "Reduce[x == I, x, Reals]",
+      "Reduce[x == I, x, Reals]",
+      &[
+        "Reduce::nddc: The system x == I contains a nonreal constant -I. With the domain Reals specified, all constants should be real.",
+      ],
+    );
+    reports(
+      "Reduce[I x == y && x > 0, {x, y}, Integers]",
+      "Reduce[I*x == y && x > 0, {x, y}, Integers]",
+      &[
+        "Reduce::nddc: The system I x == y && x > 0 contains a nonreal constant I. With the domain Integers specified, all constants should be real.",
+      ],
+    );
+    reports(
+      "Reduce[2 x == I + 1, x, Integers]",
+      "Reduce[2*x == 1 + I, x, Integers]",
+      &[
+        "Reduce::nddc: The system 2 x == 1 + I contains a nonreal constant -1 - I. With the domain Integers specified, all constants should be real.",
+      ],
+    );
+    reports(
+      "Reduce[Sqrt[-2] x == y, {x, y}, Integers]",
+      "Reduce[I*Sqrt[2]*x == y, {x, y}, Integers]",
+      &[
+        "Reduce::nddc: The system I Sqrt[2] x == y contains a nonreal constant I. With the domain Integers specified, all constants should be real.",
+      ],
+    );
+    reports(
+      "Reduce[I x == I, x, Reals]",
+      "Reduce[I*x == I, x, Reals]",
+      &[
+        "Reduce::nddc: The system I x == I contains a nonreal constant -I. With the domain Reals specified, all constants should be real.",
+      ],
+    );
+    reports(
+      "Solve[2 x + y == 1, {x, y}, Modulus -> 4]",
+      "{{y -> 1 + 2*x}}",
+      &[
+        r#"Solve::svars: Equations may not give solutions for all "solve" variables."#,
+      ],
+    );
+    reports(
+      "Solve[2 x + y == 1, {x, y}, Modulus -> 5]",
+      "{{y -> 1 + 3*x}}",
+      &[
+        r#"Solve::svars: Equations may not give solutions for all "solve" variables."#,
+      ],
+    );
+    reports(
+      "Solve[2 x + y + z == 1, {x, y, z}, Modulus -> 5]",
+      "{{z -> 1 + 3*x + 4*y}}",
+      &[
+        r#"Solve::svars: Equations may not give solutions for all "solve" variables."#,
+      ],
+    );
+    reports(
+      "Solve[x^2 == 4, {x, y}, Modulus -> 5]",
+      "{{x -> 2}, {x -> 3}}",
+      &[
+        r#"Solve::svars: Equations may not give solutions for all "solve" variables."#,
+      ],
+    );
+    reports(
+      "Solve[x == 1, {x, y}, Modulus -> 6]",
+      "{{x -> 1}}",
+      &[
+        r#"Solve::svars: Equations may not give solutions for all "solve" variables."#,
+      ],
+    );
+    reports(
+      "{1,2}[[1,2]]",
+      "{1, 2}[[1,2]]",
+      &[
+        "Part::partd: Part specification {1, 2}[[1,2]] is longer than depth of object.",
+      ],
+    );
+    reports(
+      "x[[1,2]]",
+      "x[[1,2]]",
+      &[
+        "Part::partd: Part specification x[[1,2]] is longer than depth of object.",
+      ],
+    );
+    reports(
+      "(1/2)[[1,a]]",
+      "(1/2)[[1,a]]",
+      &[
+        "Part::pkspec1: The expression a cannot be used as a part specification.",
+      ],
+    );
+  }
 }

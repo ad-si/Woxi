@@ -15,6 +15,9 @@ fn contains_float(expr: &Expr) -> bool {
   }
 }
 
+/// The largest `n` for which `Zeta[n]` and `Zeta[-n]` are written out.
+const MAX_EXACT_ZETA: i128 = 20_000;
+
 /// Zeta[s] - Riemann zeta function
 /// Zeta[s, a] - Hurwitz zeta function
 pub fn zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -81,20 +84,15 @@ pub fn zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       if n > 0 && n % 2 == 0 {
         // Positive even integer: Zeta[2n] = |B_{2n}| * 2^{2n-1} * Pi^{2n} / (2n)!
-        if let Some(expr) = zeta_positive_even(n as usize) {
-          return Ok(expr);
+        // (Beyond the limit the numbers have hundreds of thousands of
+        // digits.)
+        if n <= MAX_EXACT_ZETA {
+          return Ok(zeta_positive_even(n as usize));
         }
       }
-      if n < 0 {
-        let abs_n = (-n) as usize;
-        if abs_n.is_multiple_of(2) {
-          // Negative even integer: Zeta[-2k] = 0 (trivial zeros)
-          return Ok(Expr::Integer(0));
-        }
+      if n < 0 && -n <= MAX_EXACT_ZETA {
         // Negative odd integer: Zeta[-n] = (-1)^n * B_{n+1} / (n+1)
-        if let Some(expr) = zeta_negative_odd(abs_n) {
-          return Ok(expr);
-        }
+        return Ok(zeta_negative_odd((-n) as usize));
       }
       // Positive odd integer >= 3 or overflow: return unevaluated
       Ok(unevaluated("Zeta", args))
@@ -496,29 +494,17 @@ fn hurwitz_zeta_ast_inner(
         && a_int >= 2
       {
         let zeta_s = zeta_ast(&[Expr::Integer(s)])?;
-        // Compute sum_{k=1}^{a-1} 1/k^s as exact rational
-        let mut sum_num: i128 = 0;
-        let mut sum_den: i128 = 1;
-        for k in 1..a_int {
-          // Add 1/k^s to sum
-          let k_pow = k.checked_pow(s as u32);
-          if let Some(k_pow) = k_pow {
-            // sum_num/sum_den + 1/k_pow
-            let new_num = sum_num
-              .checked_mul(k_pow)
-              .and_then(|v| v.checked_add(sum_den));
-            let new_den = sum_den.checked_mul(k_pow);
-            if let (Some(new_num), Some(new_den)) = (new_num, new_den) {
-              (sum_num, sum_den) = rat_reduce(new_num, new_den);
-            } else {
-              return Ok(unevaluated("Zeta", args));
-            }
-          } else {
-            return Ok(unevaluated("Zeta", args));
-          }
-        }
-        let sum_rational = make_rational(sum_num, sum_den);
-        return Ok(plus2(times2(Expr::Integer(-1), sum_rational), zeta_s));
+        let Some(sum) = (a_int.saturating_mul(s) <= 1_000_000)
+          .then(|| harmonic_number(a_int as usize - 1, s as usize))
+          .flatten()
+        else {
+          return Ok(unevaluated("Zeta", args));
+        };
+        let sum_rational = crate::evaluator::evaluate_expr_to_expr(&times2(
+          Expr::Integer(-1),
+          sum,
+        ))?;
+        return Ok(plus2(sum_rational, zeta_s));
       }
 
       // If a is a float, evaluate numerically
@@ -749,54 +735,33 @@ pub fn bernoulli_number(n: usize) -> Option<(i128, i128)> {
 
 /// Compute Zeta[2n] for positive even integer 2n.
 /// Returns the exact expression |B_{2n}| * 2^(2n-1) * Pi^(2n) / (2n)!
-fn zeta_positive_even(two_n: usize) -> Option<Expr> {
-  let (b_num, b_den) = bernoulli_number(two_n)?;
-  if b_num == 0 {
-    return None;
-  }
-
-  // Compute coefficient: |B_{2n}| * 2^(2n-1) / (2n)!
-  let mut num = b_num.abs();
-  let mut den = b_den.abs();
-
-  // Multiply by 2^(2n-1)
-  for _ in 0..(two_n - 1) {
-    num = num.checked_mul(2)?;
-    (num, den) = rat_reduce(num, den);
-  }
-
-  // Divide by (2n)!
-  for k in 1..=two_n {
-    den = den.checked_mul(k as i128)?;
-    (num, den) = rat_reduce(num, den);
-  }
-
-  // Build: num * Pi^(2n) / den
+fn zeta_positive_even(two_n: usize) -> Expr {
+  let (b_num, b_den) = super::number_theory::bernoulli_big(two_n);
+  // |B_{2n}| * 2^(2n-1) / (2n)!
+  let factorial: BigInt = (1..=two_n as u64).product();
+  let (num, den) = super::rat_reduce_bigint(
+    &(num_traits::Signed::abs(&b_num) * (BigInt::from(1) << (two_n - 1))),
+    &(b_den * factorial),
+  );
+  let one = BigInt::from(1);
   let pi_power = pow2(id_expr("Pi"), Expr::Integer(two_n as i128));
-
-  if num == 1 && den == 1 {
-    Some(pi_power)
-  } else if num == 1 {
-    Some(div2(pi_power, Expr::Integer(den)))
-  } else if den == 1 {
-    Some(times2(Expr::Integer(num), pi_power))
+  let numerator = if num == one {
+    pi_power
   } else {
-    Some(div2(
-      times2(Expr::Integer(num), pi_power),
-      Expr::Integer(den),
-    ))
+    times2(bigint_to_expr(num), pi_power)
+  };
+  if den == one {
+    numerator
+  } else {
+    div2(numerator, bigint_to_expr(den))
   }
 }
 
 /// Compute Zeta[-n] for negative odd integer -n.
 /// Returns (-1)^n * B_{n+1} / (n+1)
-fn zeta_negative_odd(abs_n: usize) -> Option<Expr> {
-  let (b_num, b_den) = bernoulli_number(abs_n + 1)?;
-  // (-1)^n * B_{n+1} / (n+1)
-  let sign: i128 = if abs_n.is_multiple_of(2) { 1 } else { -1 };
-  let result_num = sign.checked_mul(b_num)?;
-  let result_den = b_den.checked_mul((abs_n + 1) as i128)?;
-  Some(make_rational(result_num, result_den))
+fn zeta_negative_odd(abs_n: usize) -> Expr {
+  let (num, den) = super::number_theory::bernoulli_big(abs_n + 1);
+  make_rational_expr(&-num, &(den * BigInt::from(abs_n as u64 + 1)))
 }
 
 /// Compute Zeta(s) numerically for real s using Euler-Maclaurin formula.
@@ -1366,7 +1331,7 @@ fn harmonic_number(n: usize, r: usize) -> Option<Expr> {
 /// Returns n! * (zeta(n+1) - partial_sum)
 fn polygamma_odd_integer(n: usize, z: usize) -> Option<Expr> {
   // Get zeta(n+1) as a symbolic expression (raw, not multiplied by n!)
-  let zeta_expr = zeta_positive_even(n + 1)?;
+  let zeta_expr = zeta_positive_even(n + 1);
 
   // Compute n!
   let mut nfact: i128 = 1;

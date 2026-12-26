@@ -1293,6 +1293,48 @@ pub fn dispatch_polynomial_functions(
           .then(crate::UnsettledMessages::new);
       return Some(crate::functions::polynomial_ast::expand_ast(args));
     }
+    // Over the reals and integers, no constant may be complex.
+    "Reduce"
+      if args.len() == 3
+        && let Expr::Identifier(domain) = &args[2]
+        && (domain == "Reals" || domain == "Integers")
+        && let Some(constant) =
+          crate::functions::polynomial_ast::nonreal_constant(&args[0]) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "Reduce::nddc: The system {{}} contains a nonreal constant {{}}. \
+           With the domain {domain} specified, all constants should be real."
+        ),
+        &[&args[0], &constant],
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
+    "FindInstance"
+      if args.len() == 3
+        && let Some(reduced) =
+          try_reduce_modulus(&args[0], &args[1], &args[2])
+        && let Some(instance) = modular_instance(&reduced, &args[1]) =>
+    {
+      return Some(Ok(instance));
+    }
+    // Over the integers, the parts of an equation that go with different
+    // irrational numbers hold by themselves: `Sqrt[2] x == y` means
+    // `x == 0 && y == 0`.
+    "Reduce" | "Solve" | "FindInstance"
+      if args.len() >= 3
+        && matches!(&args[2], Expr::Identifier(d) if d == "Integers")
+        && let Some(parts) =
+          crate::functions::polynomial_ast::split_irrational_equations(
+            &args[0], &args[1],
+          ) =>
+    {
+      let mut rational = args.to_vec();
+      rational[0] = parts;
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name, &rational,
+      ));
+    }
     // Decompose[poly, x, Modulus -> p]: the decomposition over GF(p).
     "Decompose"
       if args.len() == 3
@@ -2806,6 +2848,133 @@ fn mod_inverse_i128(a: i128, m: i128) -> Option<i128> {
   (old_r == 1).then(|| old_s.rem_euclid(m))
 }
 
+/// The first solution of a modular system, with all parameters zero.
+fn modular_instance(reduced: &Expr, vars: &Expr) -> Option<Expr> {
+  if matches!(reduced, Expr::Identifier(s) if s == "False") {
+    return Some(Expr::List(Vec::new().into()));
+  }
+  let first = match reduced {
+    Expr::FunctionCall { name, args } if name == "Or" => &args[0],
+    other => other,
+  };
+  let clauses = match first {
+    Expr::FunctionCall { name, args } if name == "And" => args.to_vec(),
+    other => vec![other.clone()],
+  };
+  let vars = match vars {
+    Expr::List(items) => items.to_vec(),
+    single => vec![single.clone()],
+  };
+  let mut rules = Vec::new();
+  for clause in &clauses {
+    let Expr::Comparison { operands, .. } = clause else {
+      return None;
+    };
+    let [var, value] = &operands[..] else {
+      return None;
+    };
+    if !vars.iter().any(|v| crate::evaluator::expr_equal(v, var)) {
+      return None;
+    }
+    let point = crate::functions::string_ast::map_expr_tree(value, &|e| {
+      matches!(e, Expr::FunctionCall { name, .. } if name == "C")
+        .then_some(Expr::Integer(0))
+    });
+    rules.push(crate::helpers::rule_expr(
+      var.clone(),
+      crate::evaluator::evaluate_expr_to_expr(&point).ok()?,
+    ));
+  }
+  Some(Expr::List(vec![Expr::List(rules.into())].into()))
+}
+
+/// The solutions of linear equations modulo `m`, with parameters `C[i]` for
+/// what is free: `x == 1 + 2 C[1] && y == C[1]` for `x + y == 1` modulo 3.
+fn reduce_linear_modulus(
+  equations: &[(Expr, Expr)],
+  vars: &[String],
+  m: i128,
+) -> Option<Expr> {
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let mut matrix = Vec::with_capacity(equations.len());
+  let mut rhs = Vec::with_capacity(equations.len());
+  for (left, right) in equations {
+    let difference = call(
+      "Expand",
+      vec![plus(vec![
+        left.clone(),
+        times(vec![Expr::Integer(-1), right.clone()]),
+      ])],
+    );
+    let poly = eval(&difference)?;
+    // The value where all variables vanish but at most one, which is 1.
+    let value = |one: Option<usize>| -> Option<i128> {
+      let at = vars.iter().enumerate().fold(poly.clone(), |e, (i, v)| {
+        crate::syntax::substitute_variable(
+          &e,
+          v,
+          &Expr::Integer(i128::from(one == Some(i))),
+        )
+      });
+      match crate::quietly(|| eval(&at))? {
+        Expr::Integer(n) => Some(n),
+        _ => None,
+      }
+    };
+    let constant = value(None)?;
+    let row: Vec<i128> = (0..vars.len())
+      .map(|i| value(Some(i))?.checked_sub(constant))
+      .collect::<Option<_>>()?;
+    let linear = plus(
+      std::iter::once(Expr::Integer(constant))
+        .chain(row.iter().zip(vars).map(|(c, v)| {
+          times(vec![Expr::Integer(*c), Expr::Identifier(v.clone())])
+        }))
+        .collect(),
+    );
+    let rest = call(
+      "Expand",
+      vec![plus(vec![poly, times(vec![Expr::Integer(-1), linear])])],
+    );
+    if !matches!(eval(&rest)?, Expr::Integer(0)) {
+      return None;
+    }
+    matrix.push(row.iter().map(|c| c.rem_euclid(m)).collect::<Vec<_>>());
+    rhs.push((-constant).rem_euclid(m));
+  }
+  if matrix.iter().flatten().all(|c| *c == 0) {
+    return Some(bool_expr(rhs.iter().all(|r| *r == 0)));
+  }
+  let Some((point, basis)) =
+    crate::functions::polynomial_ast::linear_congruence_lattice(
+      &matrix, &rhs, m,
+    )?
+  else {
+    return Some(bool_expr(false));
+  };
+  let clauses: Vec<Expr> = vars
+    .iter()
+    .enumerate()
+    .map(|(i, v)| {
+      let mut terms = vec![Expr::Integer(point[i])];
+      terms.extend(basis.iter().enumerate().map(|(k, row)| {
+        times(vec![
+          Expr::Integer(row[i]),
+          call("C", vec![Expr::Integer(k as i128 + 1)]),
+        ])
+      }));
+      Some(Expr::Comparison {
+        operands: vec![Expr::Identifier(v.clone()), eval(&plus(terms))?],
+        operators: vec![ComparisonOp::Equal],
+      })
+    })
+    .collect::<Option<_>>()?;
+  Some(match <[Expr; 1]>::try_from(clauses) {
+    Ok([single]) => single,
+    Err(clauses) => call("And", clauses),
+  })
+}
+
 /// `Reduce[equation, vars, Modulus -> n]` — enumerate all integer
 /// solutions in `[0, n)^k`. The third argument must be a `Modulus -> n`
 /// Rule with a positive integer modulus; otherwise returns None and the
@@ -2852,6 +3021,31 @@ fn try_reduce_modulus(expr: &Expr, vars: &Expr, opt: &Expr) -> Option<Expr> {
   // equation has to hold at once. Anything else (Or, an inequality) is left
   // for the generic reducer.
   let equations = modulus_equation_system(expr)?;
+  // Symbols that are no variables are solved for as well, before the others.
+  let mut mentioned = std::collections::HashSet::new();
+  for (lhs, rhs) in &equations {
+    crate::functions::polynomial_ast::collect_variables(lhs, &mut mentioned);
+    crate::functions::polynomial_ast::collect_variables(rhs, &mut mentioned);
+  }
+  let mut parameters: Vec<String> = mentioned
+    .iter()
+    .filter(|name| !var_names.contains(name) && *name != "I")
+    .cloned()
+    .collect();
+  parameters.sort();
+  let var_names: Vec<String> =
+    parameters.into_iter().chain(var_names).collect();
+  if let Some(result) = reduce_linear_modulus(&equations, &var_names, modulus) {
+    return Some(result);
+  }
+  // Variables no equation mentions are left out.
+  let var_names: Vec<String> = var_names
+    .into_iter()
+    .filter(|name| mentioned.contains(name))
+    .collect();
+  if var_names.is_empty() || var_names.len() > 4 {
+    return None;
+  }
 
   // One polynomial equation in one variable: roots modulo each prime
   // power by lifting the roots modulo the prime, then combined — instead

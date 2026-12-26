@@ -1015,15 +1015,15 @@ fn parse_single_rule(pattern: &Expr, replacement: &Expr) -> Option<GroupingOp> {
 /// Groupings[n, k], Groupings[list, k], Groupings[list, f -> k],
 /// Groupings[list, {f -> k, ...}].
 pub fn groupings_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 2 {
-    return Err(InterpreterError::EvaluationError(
-      "Groupings expects 2 arguments".into(),
-    ));
+  if args.len() < 2 {
+    return Ok(unevaluated("Groupings", args));
   }
 
   let Some(ops) = parse_grouping_ops(&args[1]) else {
     let message = match &args[1] {
-      Expr::Integer(_) => "arity: Invalid arity specification {}.",
+      e if crate::functions::math_ast::is_number_literal(e) => {
+        "arity: Invalid arity specification {}."
+      }
       Expr::List(_) => "arities: Invalid list of arity specifications {}.",
       _ => return Ok(unevaluated("Groupings", args)),
     };
@@ -1038,6 +1038,11 @@ pub fn groupings_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Integer(n) if *n >= 1 => (1..=*n).map(Expr::Integer).collect(),
     Expr::List(items) => items.to_vec(),
     _ => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Groupings::ilst: Argument 1 of ",
+        &unevaluated("Groupings", args),
+        " is expected to be a non-negative integer, a list or a list of lists.",
+      ));
       return Ok(unevaluated("Groupings", args));
     }
   };

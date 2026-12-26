@@ -3113,6 +3113,9 @@ pub fn dispatch_list_operations(
       // A trailing `SameTest -> f` option replaces the default SameQ
       // convergence test.
       let (pos, same_test) = split_same_test_option(args);
+      if pos.len() > 3 {
+        return Some(Ok(argument_count_refused(name, args)));
+      }
       // The optional third argument accepts Infinity (the default) or a
       // non-negative machine integer; anything else emits ::intnm.
       let max_iter = if pos.len() == 3 {
@@ -4196,6 +4199,48 @@ pub fn dispatch_list_operations(
       }
       return Some(Ok(unevaluated("Signature", args)));
     }
+    // Signature[list, p] counts the pairs that p does not decide with True
+    // or False as inversions.
+    "Signature" if args.len() == 2 => {
+      let children = match &args[0] {
+        Expr::Association(_) | Expr::String(_) => None,
+        other => crate::functions::list_helpers_ast::expr_children(other),
+      };
+      let Some(items) = children else {
+        if !matches!(&args[0], Expr::Pattern { .. }) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Signature::normal: Nonatomic expression expected at position 1 in ",
+            &unevaluated("Signature", args),
+            ".",
+          ));
+        }
+        return Some(Ok(unevaluated("Signature", args)));
+      };
+      let mut inversions: u64 = 0;
+      for (i, a) in items.iter().enumerate() {
+        for b in &items[i + 1..] {
+          let decided =
+            match crate::functions::list_helpers_ast::apply_func_to_args(
+              &args[1],
+              &[a.clone(), b.clone()],
+            ) {
+              Ok(v) => {
+                matches!(&v, Expr::Identifier(s) if s == "True" || s == "False")
+              }
+              Err(e) => return Some(Err(e)),
+            };
+          if decided {
+            continue;
+          }
+          if crate::evaluator::pattern_matching::expr_equal(a, b) {
+            return Some(Ok(Expr::Integer(0)));
+          }
+          inversions += 1;
+        }
+      }
+      let sign = if inversions.is_multiple_of(2) { 1 } else { -1 };
+      return Some(Ok(Expr::Integer(sign)));
+    }
     "Subsets" if !args.is_empty() && args.len() <= 3 => {
       return Some(list_helpers_ast::subsets_ast(args));
     }
@@ -4374,6 +4419,17 @@ pub fn dispatch_list_operations(
     }
     "Groupings" if args.len() == 2 => {
       return Some(list_helpers_ast::groupings_ast(args));
+    }
+    // Groupings[n, ops, h] puts h around each grouping.
+    "Groupings" if args.len() == 3 => {
+      return Some(match list_helpers_ast::groupings_ast(args) {
+        Ok(Expr::List(ref groupings)) => groupings
+          .iter()
+          .map(|g| crate::evaluator::apply_function_to_arg(&args[2], g))
+          .collect::<Result<Vec<_>, _>>()
+          .map(|v| Expr::List(v.into())),
+        other => other,
+      });
     }
     "PeakDetect" if !args.is_empty() && args.len() <= 5 => {
       return Some(list_helpers_ast::peak_detect_ast(args));
@@ -5294,6 +5350,9 @@ pub fn dispatch_list_operations(
     }
     "FixedPointList" if args.len() >= 2 => {
       let (pos, same_test) = split_same_test_option(args);
+      if pos.len() > 3 {
+        return Some(Ok(argument_count_refused(name, args)));
+      }
       let max_iter = if pos.len() == 3 {
         // The iteration bound must be a non-negative integer; anything else
         // (e.g. All) is rejected with intnm rather than silently ignored,
@@ -12990,4 +13049,14 @@ fn sort_atom_normal(name: &str, args: &[Expr]) -> Option<Expr> {
     ".",
   ));
   Some(call)
+}
+
+/// A call with more arguments than the function takes, reported with
+/// `::argct`.
+fn argument_count_refused(name: &str, args: &[Expr]) -> Expr {
+  crate::emit_message(&format!(
+    "{name}::argct: {name} called with {} arguments.",
+    args.len()
+  ));
+  unevaluated(name, args)
 }

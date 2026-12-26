@@ -2282,36 +2282,20 @@ pub fn owen_t_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let (re, im) = owen_t_complex(hz, av);
     return Ok(build_complex_float_expr(re, im));
   }
-  // T is even in h.
-  if let Some(inner) = negated_operand(h) {
-    return Ok(call("OwenT", vec![inner, a.clone()]));
+  // T is even in h and odd in a.
+  let flipped =
+    |e: &Expr| strip_negation(e).or_else(|| negated_leading_negative_sum(e));
+  if let Some(inner) = flipped(h) {
+    return owen_t_ast(&[inner, a.clone()]);
+  }
+  if let Some(inner) = flipped(a) {
+    let value = owen_t_ast(&[h.clone(), inner])?;
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      Expr::Integer(-1),
+      value,
+    ));
   }
   unevaluated()
-}
-
-/// `x` for an expression of the form `-x` (`Times[-1, x]`).
-fn negated_operand(e: &Expr) -> Option<Expr> {
-  match e {
-    Expr::FunctionCall { name, args }
-      if name == "Times"
-        && args.len() == 2
-        && matches!(args[0], Expr::Integer(-1)) =>
-    {
-      Some(args[1].clone())
-    }
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } if matches!(left.as_ref(), Expr::Integer(-1)) => {
-      Some(right.as_ref().clone())
-    }
-    Expr::UnaryOp {
-      op: UnaryOperator::Minus,
-      operand,
-    } => Some(operand.as_ref().clone()),
-    _ => None,
-  }
 }
 
 /// Compute Q(a, z) = 1 - P(a, z) numerically

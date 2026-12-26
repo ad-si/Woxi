@@ -893,7 +893,10 @@ pub fn element_ast(x: &Expr, domain: &Expr) -> Result<Expr, InterpreterError> {
     }
   ) || matches!(x, Expr::FunctionCall { name, .. } if name == "Alternatives");
   if is_alternatives {
-    let alts = collect_alternatives(x);
+    let alts: Vec<Expr> = collect_alternatives(x)
+      .into_iter()
+      .map(|alt| without_unit_factors(&alt, domain_name).unwrap_or(alt))
+      .collect();
     let mut remaining = Vec::new();
     for alt in &alts {
       match is_member_of_domain(alt, domain_name) {
@@ -922,13 +925,17 @@ pub fn element_ast(x: &Expr, domain: &Expr) -> Result<Expr, InterpreterError> {
     return element_ast(&flat_alternatives(items.to_vec()), domain);
   }
 
+  if let Some(reduced) = without_unit_factors(x, domain_name) {
+    return element_ast(&reduced, domain);
+  }
+
   // Element[Plus[a, b, c, ...], Reals] / Integers / Rationals: drop any
   // summands already known to be in the domain — the remainder is in the
   // domain iff the original sum is. If everything drops out, the result is
   // True; if a single term remains, re-emit `Element[term, dom]`.
   if matches!(
     domain_name,
-    "Reals" | "Integers" | "Rationals" | "Algebraics" | "Complexes"
+    "Reals" | "Integers" | "Rationals" | "Algebraics"
   ) && let Expr::FunctionCall { name, args } = x
     && name == "Plus"
     && args.len() >= 2
@@ -988,6 +995,37 @@ pub fn element_ast(x: &Expr, domain: &Expr) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// `x` without the numeric factors that do not matter for whether it is in
+/// the domain: `2 x` is real when `x` is.
+fn without_unit_factors(x: &Expr, domain: &str) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = x else {
+    return None;
+  };
+  if name != "Times"
+    || !matches!(domain, "Reals" | "Integers" | "Rationals" | "Algebraics")
+  {
+    return None;
+  }
+  let unit = |f: &Expr| {
+    if domain == "Integers" {
+      matches!(f, Expr::Integer(-1))
+    } else {
+      crate::functions::predicate_ast::is_numeric_q(f)
+        && is_member_of_domain(f, domain) == Some(true)
+        && crate::functions::math_ast::try_eval_to_f64(f)
+          .is_some_and(|v| v != 0.0)
+    }
+  };
+  let rest: Vec<Expr> = args.iter().filter(|f| !unit(f)).cloned().collect();
+  if rest.is_empty() || rest.len() == args.len() {
+    return None;
+  }
+  Some(match <[Expr; 1]>::try_from(rest) {
+    Ok([single]) => single,
+    Err(rest) => call("Times", rest),
+  })
+}
+
 /// NotElement[x, domain] - Test non-membership of an expression in a mathematical domain
 pub fn not_element_ast(
   x: &Expr,
@@ -999,6 +1037,14 @@ pub fn not_element_ast(
     Expr::Identifier(name) if name == "False" => Ok(bool_expr(true)),
     _ => {
       // Element returned unevaluated, so NotElement stays unevaluated too
+      let x = match &result {
+        Expr::FunctionCall { name, args }
+          if name == "Element" && args.len() == 2 =>
+        {
+          &args[0]
+        }
+        _ => x,
+      };
       Ok(call("NotElement", vec![x.clone(), domain.clone()]))
     }
   }

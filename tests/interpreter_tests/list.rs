@@ -25539,7 +25539,7 @@ mod atomic_numbers_have_no_parts {
       assert_eq!(result.result, format!("(1/2)[[{spec}]]"));
       assert!(
         result.warnings.iter().any(|w| w.contains(&format!(
-          "Part::partd: Part specification (1/2)[[{spec}]] is longer than depth of object."
+          "Part::partd: Part specification (-)[[{spec}]] is longer than depth of object."
         ))),
         "expected partd for [[{spec}]], got {:?}",
         result.warnings

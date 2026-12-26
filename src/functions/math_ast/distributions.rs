@@ -1031,6 +1031,26 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  if let Expr::FunctionCall { name, args: dargs } = &args[0]
+    && name == "ParetoDistribution"
+    && let [k, a] | [k, a, _] = &dargs[..]
+  {
+    let x = &args[1];
+    let (scaled, start, op) = match dargs.get(2) {
+      Some(m) => (
+        plus2(int(1), div2(minus2(x.clone(), m.clone()), k.clone())),
+        m,
+        ComparisonOp::Greater,
+      ),
+      None => (div2(x.clone(), k.clone()), k, ComparisonOp::GreaterEqual),
+    };
+    let value = pow2(scaled, neg(a.clone()));
+    return eval(&piecewise(
+      vec![(value, comparison(x.clone(), op, start.clone()))],
+      int(1),
+    ));
+  }
+
   let cdf = cdf_ast(args)?;
   if matches!(&cdf, Expr::FunctionCall { name, .. } if name == "CDF") {
     return Ok(unevaluated("SurvivalFunction", args));
@@ -1257,6 +1277,29 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         b.clone(),
       );
       return on(value, "Greater", start);
+    }
+    ("ParetoDistribution", [k, a]) => {
+      return on(div2(a.clone(), x.clone()), "GreaterEqual", k.clone());
+    }
+    ("ParetoDistribution", [k, a, m]) => {
+      let value =
+        div2(a.clone(), plus(vec![k.clone(), neg(m.clone()), x.clone()]));
+      return on(value, "Greater", m.clone());
+    }
+    ("ParetoDistribution", [k, a, g, m]) => {
+      let shifted = minus2(x.clone(), m.clone());
+      let inverse = pow2(g.clone(), int(-1));
+      let value = div2(
+        times2(
+          a.clone(),
+          pow2(shifted.clone(), plus2(int(-1), inverse.clone())),
+        ),
+        times2(
+          g.clone(),
+          plus2(pow2(k.clone(), inverse.clone()), pow2(shifted, inverse)),
+        ),
+      );
+      return on(value, "GreaterEqual", m.clone());
     }
     ("RayleighDistribution", [s]) => {
       return on(div2(x.clone(), pow2(s.clone(), int(2))), "Greater", int(0));
@@ -1525,6 +1568,33 @@ pub fn quantile_distribution_closed_form(
       let neg_log = times2(int(-1), log_term);
       let expr = div2(neg_log, lambda);
       eval(&expr).ok()
+    }
+    // Quantile[ExponentialPowerDistribution[k, m, s], q] =
+    // m ± s (k InverseGammaRegularized[1/k, 2 Min[q, 1 - q]])^(1/k)
+    "ExponentialPowerDistribution" if dargs.len() == 3 => {
+      let (k, m, s) = (dargs[0].clone(), dargs[1].clone(), dargs[2].clone());
+      if q_num == 0.0 || q_num == 1.0 {
+        return Some(if q_num == 0.0 {
+          neg_infinity()
+        } else {
+          infinity()
+        });
+      }
+      if q_num == 0.5 {
+        return eval(&m).ok();
+      }
+      let (tail, side) = if q_num < 0.5 {
+        (q.clone(), int(-1))
+      } else {
+        (one_minus_q(), int(1))
+      };
+      let inverse = eval(&call(
+        "InverseGammaRegularized",
+        vec![pow(k.clone(), int(-1)), times2(int(2), tail)],
+      ))
+      .ok()?;
+      let distance = pow(times2(k.clone(), inverse), pow(k, int(-1)));
+      eval(&plus2(m, times(vec![side, s, distance]))).ok()
     }
     // Quantile[CauchyDistribution[a, b], q] = a + b*Tan[Pi*(q - 1/2)]
     "CauchyDistribution" if dargs.len() == 2 => {
@@ -12042,36 +12112,109 @@ fn cdf_coxian(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   eval(&piecewise(vec![(value, cond)], default))
 }
 
-/// The rates of a HypoexponentialDistribution[{λ1, …, λn}] when all are
-/// concrete and pairwise distinct — the precondition for the
-/// distinct-rate closed forms below. (Repeated rates need Erlang-style
-/// terms wolframscript produces, e.g. 4 x E^(-2 x) for {2, 2}; those and
-/// symbolic rates stay unevaluated.)
-fn hypoexponential_distinct_rates(dargs: &[Expr]) -> Option<Vec<(Expr, f64)>> {
+/// The rates of a HypoexponentialDistribution[{λ1, …, λn}]: `None` unless
+/// each two of them are known to be the same or known (or taken) to differ.
+fn hypoexponential_rates(dargs: &[Expr]) -> Option<Vec<Expr>> {
   match dargs {
-    [Expr::List(rates)] if !rates.is_empty() => {
-      let keyed: Option<Vec<(Expr, f64)>> = rates
-        .iter()
-        .map(|r| try_eval_to_f64(r).map(|f| (r.clone(), f)))
-        .collect();
-      let keyed = keyed?;
-      for i in 0..keyed.len() {
-        for j in 0..i {
-          if keyed[i].1 == keyed[j].1 {
-            return None;
-          }
-        }
-      }
-      Some(keyed)
+    [Expr::List(rates)]
+      if !rates.is_empty()
+        && rates.iter().all(|r| !matches!(r, Expr::List(_))) =>
+    {
+      Some(rates.to_vec())
     }
     _ => None,
   }
 }
 
+fn same_rate(a: &Expr, b: &Expr) -> bool {
+  match (try_eval_to_f64(a), try_eval_to_f64(b)) {
+    (Some(x), Some(y)) => x == y,
+    _ => expr_to_string(a) == expr_to_string(b),
+  }
+}
+
+/// The density of a sum of exponential variables of the given rates, some of
+/// them the same: over each rate `λ` with multiplicity `r`,
+/// `E^(-λ x)` times a polynomial of degree `r - 1`, the residue of
+/// `E^(s x) Product[λi/(s + λi)]` at `-λ`.
+fn repeated_rates_density(
+  rates: &[Expr],
+  x: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let mut groups: Vec<(Expr, usize)> = Vec::new();
+  for rate in rates {
+    match groups.iter_mut().find(|(r, _)| same_rate(r, rate)) {
+      Some(group) => group.1 += 1,
+      None => groups.push((rate.clone(), 1)),
+    }
+  }
+  if let [(rate, count)] = groups.as_slice() {
+    let k = *count as i128;
+    return eval(&div2(
+      times(vec![
+        pow2(rate.clone(), int(k)),
+        pow2(x.clone(), int(k - 1)),
+      ]),
+      times(vec![
+        eval(&factorial(int(k - 1)))?,
+        pow2(e(), times2(rate.clone(), x.clone())),
+      ]),
+    ));
+  }
+  let slowest = groups
+    .iter()
+    .map(|(r, _)| r.clone())
+    .max_by(|a, b| {
+      try_eval_to_f64(a)
+        .partial_cmp(&try_eval_to_f64(b))
+        .unwrap_or(std::cmp::Ordering::Equal)
+    })
+    .unwrap_or(int(0));
+  let mut terms: Vec<Expr> = Vec::new();
+  for (i, (rate, order)) in groups.iter().enumerate() {
+    // The coefficients of `Product[(λj/(u + λj - λ))^rj]` in powers of `u`.
+    let mut series: Vec<Expr> = vec![int(1)];
+    series.resize(*order, int(0));
+    for (j, (other, count)) in groups.iter().enumerate() {
+      if i == j {
+        continue;
+      }
+      let distance = minus2(other.clone(), rate.clone());
+      for _ in 0..*count {
+        // Divide by `(distance + u)/other`.
+        let mut quotient: Vec<Expr> = Vec::with_capacity(*order);
+        for c in &series {
+          let scaled = times2(other.clone(), c.clone());
+          let rest = match quotient.last() {
+            Some(previous) => minus2(scaled, previous.clone()),
+            None => scaled,
+          };
+          quotient.push(eval(&div2(rest, distance.clone()))?);
+        }
+        series = quotient;
+      }
+    }
+    for (k, c) in series.into_iter().enumerate() {
+      let power = (*order - 1 - k) as i128;
+      terms.push(times(vec![
+        c,
+        pow2(rate.clone(), int(*order as i128)),
+        div2(pow2(x.clone(), int(power)), factorial(int(power))),
+        pow2(
+          e(),
+          times2(minus2(slowest.clone(), rate.clone()), x.clone()),
+        ),
+      ]));
+    }
+  }
+  let combined = eval(&call1("Factor", plus(terms)))?;
+  eval(&div2(combined, pow2(e(), times2(slowest, x.clone()))))
+}
+
 /// The distinct-rate mixture coefficients c_i = Π_{j≠i} λj/(λj − λi),
 /// as exact expressions.
 fn hypoexponential_coefficients(
-  rates: &[(Expr, f64)],
+  rates: &[Expr],
 ) -> Result<Vec<Expr>, InterpreterError> {
   let mut coeffs = Vec::with_capacity(rates.len());
   for i in 0..rates.len() {
@@ -12081,8 +12224,8 @@ fn hypoexponential_coefficients(
       if j == i {
         continue;
       }
-      num.push(rates[j].0.clone());
-      den.push(minus2(rates[j].0.clone(), rates[i].0.clone()));
+      num.push(rates[j].clone());
+      den.push(minus2(rates[j].clone(), rates[i].clone()));
     }
     let product = |fs: Vec<Expr>| -> Expr {
       match fs.len() {
@@ -12096,63 +12239,84 @@ fn hypoexponential_coefficients(
   Ok(coeffs)
 }
 
-/// PDF[HypoexponentialDistribution[{λ1, …}], x] for distinct concrete
-/// rates: Piecewise[{{Σ c_i λ_i E^(-λ_i x), x > 0}}, 0].
+/// PDF[HypoexponentialDistribution[{λ1, …}], x]: for distinct rates
+/// Piecewise[{{Σ c_i λ_i E^(-λ_i x), x > 0}}, 0].
 fn pdf_hypoexponential(
   dargs: &[Expr],
   x: Expr,
 ) -> Result<Expr, InterpreterError> {
-  let unevaluated = |x: Expr| {
-    Ok(call(
+  let Some(rates) = hypoexponential_rates(dargs) else {
+    return Ok(call(
       "PDF",
       vec![unevaluated("HypoexponentialDistribution", dargs), x],
-    ))
+    ));
   };
-  let Some(rates) = hypoexponential_distinct_rates(dargs) else {
-    return unevaluated(x);
+  let value = if has_repeated_rate(&rates) {
+    let symbol = id_expr("System`Private`x");
+    let density = repeated_rates_density(&rates, &symbol)?;
+    crate::syntax::substitute_variable(&density, "System`Private`x", &x)
+  } else {
+    let coeffs = hypoexponential_coefficients(&rates)?;
+    plus(
+      rates
+        .iter()
+        .zip(coeffs.iter())
+        .map(|(rate, c)| {
+          times2(
+            times2(c.clone(), rate.clone()),
+            pow2(e(), times2(times2(int(-1), rate.clone()), x.clone())),
+          )
+        })
+        .collect(),
+    )
   };
-  let coeffs = hypoexponential_coefficients(&rates)?;
-  let terms: Vec<Expr> = rates
-    .iter()
-    .zip(coeffs.iter())
-    .map(|((rate, _), c)| {
-      times2(
-        times2(c.clone(), rate.clone()),
-        pow2(e(), times2(times2(int(-1), rate.clone()), x.clone())),
-      )
-    })
-    .collect();
-  let value = plus(terms);
   let cond = comparison(x, ComparisonOp::Greater, int(0));
   eval(&piecewise(vec![(value, cond)], int(0)))
 }
 
-/// CDF[HypoexponentialDistribution[{λ1, …}], x] for distinct concrete
-/// rates: Piecewise[{{1 - Σ c_i E^(-λ_i x), x > 0}}, 0].
+fn has_repeated_rate(rates: &[Expr]) -> bool {
+  rates
+    .iter()
+    .enumerate()
+    .any(|(i, a)| rates[..i].iter().any(|b| same_rate(a, b)))
+}
+
+/// CDF[HypoexponentialDistribution[{λ1, …}], x]: for distinct rates
+/// Piecewise[{{1 - Σ c_i E^(-λ_i x), x > 0}}, 0], and otherwise 1 less the
+/// densities of the sums of the first variables, each over its last rate.
 fn cdf_hypoexponential(
   dargs: &[Expr],
   x: Expr,
 ) -> Result<Expr, InterpreterError> {
-  let unevaluated = |x: Expr| {
-    Ok(call(
+  let Some(rates) = hypoexponential_rates(dargs) else {
+    return Ok(call(
       "CDF",
       vec![unevaluated("HypoexponentialDistribution", dargs), x],
-    ))
-  };
-  let Some(rates) = hypoexponential_distinct_rates(dargs) else {
-    return unevaluated(x);
-  };
-  let coeffs = hypoexponential_coefficients(&rates)?;
-  let mut terms: Vec<Expr> = vec![int(1)];
-  for ((rate, _), c) in rates.iter().zip(coeffs.iter()) {
-    terms.push(times2(
-      times2(int(-1), c.clone()),
-      pow2(e(), times2(times2(int(-1), rate.clone()), x.clone())),
     ));
+  };
+  let mut terms: Vec<Expr> = vec![int(1)];
+  if has_repeated_rate(&rates) {
+    let symbol = id_expr("System`Private`x");
+    for k in 1..=rates.len() {
+      let density = repeated_rates_density(&rates[..k], &symbol)?;
+      let term = eval(&div2(density, neg(rates[k - 1].clone())))?;
+      terms.push(crate::syntax::substitute_variable(
+        &term,
+        "System`Private`x",
+        &x,
+      ));
+    }
+  } else {
+    let coeffs = hypoexponential_coefficients(&rates)?;
+    for (rate, c) in rates.iter().zip(coeffs.iter()) {
+      terms.push(times2(
+        times2(int(-1), c.clone()),
+        pow2(e(), times2(times2(int(-1), rate.clone()), x.clone())),
+      ));
+    }
   }
-  let value = plus(terms);
   let cond = comparison(x, ComparisonOp::Greater, int(0));
-  eval(&piecewise(vec![(value, cond)], int(0)))
+  eval(&piecewise(vec![(plus(terms), cond)], int(0)))
 }
 
 /// Parses `NegativeMultinomialDistribution[n, {p1, …, pk}]` arguments into
@@ -16246,7 +16410,11 @@ fn cdf_exponential_power(
       vec![unevaluated("ExponentialPowerDistribution", dargs), x],
     )
   };
-  if dargs.len() != 3 || !matches!(&x, Expr::Identifier(_)) {
+  let below = match (try_eval_to_f64(&x), dargs.get(1)) {
+    (Some(point), Some(m)) => try_eval_to_f64(m).map(|m| point < m),
+    _ => None,
+  };
+  if dargs.len() != 3 || !matches!(&x, Expr::Identifier(_)) && below.is_none() {
     return Ok(unevaluated(dargs, x));
   }
   let (k, m, s) = (dargs[0].clone(), dargs[1].clone(), dargs[2].clone());
@@ -16259,8 +16427,14 @@ fn cdf_exponential_power(
   };
   let diff_plus = plus(vec![neg(m.clone()), x.clone()]);
   let diff_minus = plus(vec![m.clone(), neg(x.clone())]);
-  let piece = half_reg(diff_minus)?;
+  if below == Some(true) {
+    return half_reg(diff_minus);
+  }
   let default = eval(&plus2(int(1), times2(int(-1), half_reg(diff_plus)?)))?;
+  if below == Some(false) {
+    return Ok(default);
+  }
+  let piece = half_reg(diff_minus)?;
   let cond = comparison(x, ComparisonOp::Less, m);
   Ok(piecewise(vec![(piece, cond)], default))
 }

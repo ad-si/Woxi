@@ -3044,6 +3044,42 @@ fn terms_stay_away_from_zero(body: &Expr, var: &str) -> bool {
   })
 }
 
+/// Whether the terms are `c 0^n` for `n` from a positive integer on.
+fn is_sum_of_zero_powers(args: &[Expr]) -> bool {
+  let [body, Expr::List(spec)] = args else {
+    return false;
+  };
+  let [Expr::Identifier(var), Expr::Integer(1..), _] = &spec[..] else {
+    return false;
+  };
+  let mut powers = 0;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(body)
+  {
+    let (base, exponent) = match &factor {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        (&args[0], &args[1])
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => (left.as_ref(), right.as_ref()),
+      other => (other, other),
+    };
+    if matches!(base, Expr::Integer(0))
+      && matches!(exponent, Expr::Identifier(e) if e == var)
+    {
+      powers += 1;
+    } else if crate::functions::polynomial_ast::contains_var(&factor, var) {
+      return false;
+    }
+  }
+  powers > 0
+}
+
 fn sum_ast_nested(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = trivial_iteration(args, "Sum")? {
     return Ok(result);
@@ -3053,6 +3089,9 @@ fn sum_ast_nested(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(value) = with_distinct_indices(args, sum_ast)? {
     return Ok(value);
+  }
+  if is_sum_of_zero_powers(args) {
+    return Ok(Expr::Integer(0));
   }
   if let Some(expanded) = expand_index_dependent_symbols(args) {
     return sum_ast(&expanded);

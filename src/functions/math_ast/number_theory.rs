@@ -1451,6 +1451,88 @@ thread_local! {
     RefCell::new(vec![(BigInt::from(1), BigInt::from(1))]);
 }
 
+/// The Bernoulli number B_n for an even `n` from
+/// `|B_n| = 2 n! Zeta[n]/(2 Pi)^n`: the denominator is the product of the
+/// primes `p` with `p - 1` dividing `n` (von Staudt-Clausen), so the
+/// numerator is the integer nearest to the denominator times that.
+fn bernoulli_from_zeta(n: usize) -> (BigInt, BigInt) {
+  let one = BigInt::from(1);
+  let primes = primes_below(n + 2);
+  let denominator: BigInt = primes
+    .iter()
+    .filter(|&&p| n.is_multiple_of(p as usize - 1))
+    .product();
+  let factorial: BigInt = (1..=n as u64).product();
+  let numerator: BigInt = factorial * &denominator * 2;
+  // The bits of the result, with some to spare for the rounding errors.
+  let two_pi_bits = (2.0 * std::f64::consts::PI).log2() * n as f64;
+  let bits = (numerator.bits() as f64 - two_pi_bits).max(0.0) as u64 + 128;
+
+  // `Pi 2^bits` by Machin's formula `16 ArcTan[1/5] - 4 ArcTan[1/239]`.
+  let arctan_inverse = |k: u32| -> BigInt {
+    let mut power = (&one << bits) / k;
+    let mut sum = power.clone();
+    let square = k * k;
+    let mut j = 1u32;
+    while !power.is_zero() {
+      power /= square;
+      j += 2;
+      let term = &power / j;
+      if j % 4 == 3 {
+        sum -= term;
+      } else {
+        sum += term;
+      }
+    }
+    sum
+  };
+  let pi: BigInt = arctan_inverse(5) * 16 - arctan_inverse(239) * 4;
+
+  // `(2 Pi)^n` as `mantissa 2^exponent`.
+  type Float = (BigInt, i64);
+  let product = |a: &Float, b: &Float| -> Float {
+    let mantissa = &a.0 * &b.0;
+    let surplus = mantissa.bits().saturating_sub(bits);
+    (mantissa >> surplus, a.1 + b.1 + surplus as i64)
+  };
+  let mut power: Float = (one.clone(), 0);
+  let mut square: Float = (pi, 1 - bits as i64);
+  let mut rest = n;
+  while rest > 0 {
+    if rest & 1 == 1 {
+      power = product(&power, &square);
+    }
+    rest >>= 1;
+    if rest > 0 {
+      square = product(&square, &square);
+    }
+  }
+
+  // Zeta[n] as the product of `1/(1 - p^-n)` over the primes.
+  const GUARD: u64 = 64;
+  let shift = GUARD as i64 - power.1;
+  let scaled = if shift >= 0 {
+    numerator << shift as u64
+  } else {
+    numerator >> (-shift) as u64
+  };
+  let mut value = scaled / &power.0;
+  for p in primes {
+    let below = num_traits::pow(BigInt::from(p), n) - &one;
+    let correction = &value / below;
+    if correction.is_zero() {
+      break;
+    }
+    value += correction;
+  }
+  let magnitude = (value + (&one << (GUARD - 1))) >> GUARD;
+  if n.is_multiple_of(4) {
+    (-magnitude, denominator)
+  } else {
+    (magnitude, denominator)
+  }
+}
+
 /// The Bernoulli number B_n as a reduced (numerator, denominator) pair.
 /// Even ones are cached, so asking for B_2, B_4, … in turn (as asymptotic
 /// series do) costs one recurrence step each.
@@ -1460,6 +1542,10 @@ pub fn bernoulli_big(n: usize) -> (BigInt, BigInt) {
   }
   if !n.is_multiple_of(2) {
     return (BigInt::from(0), BigInt::from(1));
+  }
+  // Far beyond what is known, a single number is faster from its closed form.
+  if n >= 100 && EVEN_BERNOULLI.with(|cache| cache.borrow().len() + 8 < n / 2) {
+    return bernoulli_from_zeta(n);
   }
   EVEN_BERNOULLI.with(|cache| {
     let mut b = cache.borrow_mut();
@@ -2511,15 +2597,19 @@ pub fn harmonic_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Use BigInt numerator and denominator
   let (mut num, mut den) = (BigInt::from(0), BigInt::from(1));
   if r >= 0 {
-    // Standard case: sum of 1/k^r
-    for k in 1..=n {
-      let k_big = BigInt::from(k);
-      let k_pow = num_traits::pow::pow(k_big, r as usize);
-      // Add 1/k_pow to num/den: num/den + 1/k_pow = (num*k_pow + den) / (den*k_pow)
-      (num, den) = (&num * &k_pow + &den, &den * &k_pow);
-      // Reduce
-      (num, den) = rat_reduce_bigint(&num, &den);
+    // Standard case: sum of 1/k^r, by halves so that the products stay
+    // balanced.
+    fn halves(from: i128, to: i128, r: usize) -> (BigInt, BigInt) {
+      if from == to {
+        return (BigInt::from(1), num_traits::pow::pow(BigInt::from(from), r));
+      }
+      let middle = from + (to - from) / 2;
+      let (n1, d1) = halves(from, middle, r);
+      let (n2, d2) = halves(middle + 1, to, r);
+      let sum = &n1 * &d2 + &n2 * &d1;
+      rat_reduce_bigint(&sum, &(d1 * d2))
     }
+    (num, den) = halves(1, n, r as usize);
   } else {
     // Negative r: sum of k^|r| (each term is an integer, result is integer)
     let abs_r = r.unsigned_abs() as usize;

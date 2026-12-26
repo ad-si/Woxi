@@ -2499,6 +2499,21 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       {
         return Some(Ok(result));
       }
+      if let Expr::FunctionCall { name, args: dargs } = &args[0]
+        && name == "WakebyDistribution"
+        && dargs.len() == 5
+      {
+        let result =
+          crate::functions::math_ast::wakeby_quantile(dargs, &args[1]);
+        return Some(result.map(|value| {
+          if matches!(&value, Expr::FunctionCall { name, .. } if name == "Quantile")
+          {
+            unevaluated("InverseCDF", args)
+          } else {
+            value
+          }
+        }));
+      }
       return Some(Ok(unevaluated("InverseCDF", args)));
     }
     "InverseSurvivalFunction" if args.len() == 2 => {

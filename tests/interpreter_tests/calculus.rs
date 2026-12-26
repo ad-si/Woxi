@@ -34633,7 +34633,7 @@ mod find_search_specification_checks {
       ),
       (
         "FindMinimum[x^2, {1, 2}, {3, 4}]",
-        "FindMinimum::nrnum1: The function value (x^2)[1., 3.] is not a real number when the arguments are {1., 3.}.",
+        "                                          2\nFindMinimum::nrnum1: The function value (x )[1., 3.] is not a real number when the arguments are {1., 3.}.",
       ),
       (
         "FindArgMax[Sin, {1, 2}]",
@@ -34641,7 +34641,7 @@ mod find_search_specification_checks {
       ),
       (
         "FindMaxValue[#^2 &, {1, 2}]",
-        "FindMaxValue::nrnum1: The function value (-(#1^2 & ))[1.] is not a real number when the arguments are {1.}.",
+        "                                              2\nFindMaxValue::nrnum1: The function value (-(#1  & ))[1.] is not a real number when the arguments are {1.}.",
       ),
     ] {
       message_and_unevaluated(code, message);
@@ -34763,7 +34763,7 @@ mod find_search_specification_checks {
     );
     check(
       "FindRoot[x^2 - 2, {0}]",
-      "FindRoot::nlnum1: The function value {(-2. + x^2)[0.]} is not a list of numbers with dimensions {1} when the arguments are {0.}.",
+      "                                              2\nFindRoot::nlnum1: The function value {(-2. + x )[0.]} is not a list of numbers with dimensions {1} when the arguments are {0.}.",
     );
     check(
       "FindRoot[{{1, 2}, {3, 4}}, {{1, 2}}]",

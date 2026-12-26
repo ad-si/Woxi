@@ -29421,7 +29421,7 @@ fn solve_rejects_non_relational_system_parts() {
     let r = woxi::interpret_with_stdout(code).unwrap();
     assert_eq!(r.result, code, "{code}");
     assert_eq!(r.warnings.len(), 1, "{code}");
-    assert!(r.warnings[0].starts_with("Solve::naqs: "), "{code}");
+    assert!(r.warnings[0].contains("Solve::naqs: "), "{code}");
   }
   assert_eq!(interpret("Solve[{x == 1, True}, x]").unwrap(), "{{x -> 1}}");
   assert_eq!(

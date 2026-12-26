@@ -2320,12 +2320,7 @@ pub fn array_multi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               crate::syntax::substitute_variables(body, &bindings);
             crate::evaluator::evaluate_expr_to_expr(&substituted)
           }
-          _ => {
-            // Fall back to invoking the function via the standard call form
-            // (e.g. Composition, named symbols stored as values, …).
-            let func_str = expr_to_string(func);
-            crate::evaluator::evaluate_function_call_ast(&func_str, &index_args)
-          }
+          _ => crate::evaluator::apply_curried_call(func, &index_args),
         }
       }
     } else {

@@ -21415,8 +21415,10 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       }
       indices.reverse();
       let flat = expr_to_output(expr);
+      let bracketed = flat.starts_with(&format!("({})", expr_to_output(base)));
+      let (open, close) = if bracketed { ("(", ")") } else { ("", "") };
       let default_flat = format!(
-        "{}[[{}]]",
+        "{open}{}{close}[[{}]]",
         expr_to_output(base),
         indices
           .iter()
@@ -21426,9 +21428,15 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       );
       // A chain the 1D form writes another way (a span) keeps that form.
       if flat != default_flat {
-        return TextBox::atom(&flat);
+        return aligned_textbox(expr, &flat);
       }
-      let mut parts = vec![expr_to_textbox(base), TextBox::atom("[[")];
+      let object = expr_to_textbox(base);
+      let object = if bracketed {
+        parenthesize(&object)
+      } else {
+        object
+      };
+      let mut parts = vec![object, TextBox::atom("[[")];
       for (i, index) in indices.iter().enumerate() {
         if i > 0 {
           parts.push(TextBox::atom(","));
@@ -21455,7 +21463,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
           .join(", ")
       );
       if flat != default_flat {
-        return TextBox::atom(&flat);
+        return aligned_textbox(expr, &flat);
       }
       let mut parts: Vec<TextBox> = Vec::new();
       parts.push(TextBox::atom(&format!("{name}[")));
@@ -21475,7 +21483,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       let flat = expr_to_output(expr);
       let body_flat = expr_to_output(body);
       let Some(at) = flat.rfind(&body_flat) else {
-        return TextBox::atom(&flat);
+        return aligned_textbox(expr, &flat);
       };
       TextBox::hconcat(&[
         TextBox::atom(&flat[..at]),
@@ -21499,7 +21507,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
           .join(", ")
       );
       if flat != default_flat {
-        return TextBox::atom(&flat);
+        return aligned_textbox(expr, &flat);
       }
       let mut parts: Vec<TextBox> = Vec::new();
       let head = expr_to_textbox(func);
@@ -21524,15 +21532,44 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     }
 
     // For everything else, fall back to 1D rendering
-    _ => TextBox::atom(&expr_to_output(expr)),
+    _ => aligned_textbox(expr, &expr_to_output(expr)),
   }
+}
+
+/// The 1D text `flat` of an expression with its operands laid out in 2D,
+/// where only operators and brackets stand between them: `2 a && b/c`.
+fn aligned_textbox(expr: &Expr, flat: &str) -> TextBox {
+  let mut parts = Vec::new();
+  let mut rest = flat;
+  let push_operator = |parts: &mut Vec<TextBox>, text: &str| {
+    let operator = !text.contains(|c: char| c.is_alphanumeric() || c == '"');
+    if operator && !text.is_empty() {
+      parts.push(TextBox::atom(text));
+    }
+    operator
+  };
+  for child in expr_children(expr) {
+    let text = expr_to_output(child);
+    let Some(at) = (!text.is_empty()).then(|| rest.find(&text)).flatten()
+    else {
+      return TextBox::atom(flat);
+    };
+    if !push_operator(&mut parts, &rest[..at]) {
+      return TextBox::atom(flat);
+    }
+    parts.push(expr_to_textbox(child));
+    rest = &rest[at + text.len()..];
+  }
+  if parts.is_empty() || !push_operator(&mut parts, rest) {
+    return TextBox::atom(flat);
+  }
+  TextBox::hconcat(&parts)
 }
 
 /// The 2D layout of an infix comparison (`a == b`, `a < b < c`), rule
 /// (`a -> b`, `a :> b`) or assignment (`a = b`, `a := b`): each operand is
 /// laid out in 2D and joined by the operator on the shared baseline. The
-/// bracketing follows the 1D renderer. `None` for anything else, and for a
-/// chain of differing comparison operators (printed as `Inequality[…]`).
+/// bracketing follows the 1D renderer. `None` for anything else.
 fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
   let paren_if = |e: &Expr, needs: bool| {
     let tb = expr_to_textbox(e);
@@ -21632,11 +21669,8 @@ fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
     Expr::Comparison {
       operands,
       operators,
-    } if !operators.is_empty()
-      && operands.len() == operators.len() + 1
-      && operators.windows(2).all(|w| w[0] == w[1]) =>
-    {
-      let op = match &operators[0] {
+    } if !operators.is_empty() && operands.len() == operators.len() + 1 => {
+      let symbol = |op: &ComparisonOp| match op {
         ComparisonOp::Equal => "==",
         ComparisonOp::NotEqual => "!=",
         ComparisonOp::Less => "<",
@@ -21649,6 +21683,7 @@ fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
       let mut parts = Vec::with_capacity(2 * operands.len());
       for (i, e) in operands.iter().enumerate() {
         if i > 0 {
+          let op = symbol(&operators[i - 1]);
           parts.push(TextBox::atom(&format!(" {op} ")));
         }
         parts.push(paren_if(

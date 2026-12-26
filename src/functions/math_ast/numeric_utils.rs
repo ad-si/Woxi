@@ -1312,6 +1312,34 @@ pub fn gcd_bigint(a: &BigInt, b: &BigInt) -> BigInt {
       return BigInt::from(1) << tp.min(tq);
     }
   }
+  // Lehmer's algorithm: the quotients of a run of Euclidean steps follow
+  // from the leading bits of both numbers, and are applied at once.
+  if a < b {
+    std::mem::swap(&mut a, &mut b);
+  }
+  const LEADING: u64 = 62;
+  while b.bits() > LEADING {
+    let shift = a.bits() - LEADING;
+    let leading = |v: &BigInt| i128::try_from(v >> shift).unwrap_or(0);
+    let (mut x, mut y) = (leading(&a), leading(&b));
+    // a' = p a + q b and b' = r a + s b.
+    let (mut p, mut q, mut r, mut s) = (1i128, 0i128, 0i128, 1i128);
+    while y + r != 0 && y + s != 0 {
+      let quotient = (x + p) / (y + r);
+      if quotient != (x + q) / (y + s) {
+        break;
+      }
+      (p, r) = (r, p - quotient * r);
+      (q, s) = (s, q - quotient * s);
+      (x, y) = (y, x - quotient * y);
+    }
+    (a, b) = if q == 0 {
+      let rest = &a % &b;
+      (b, rest)
+    } else {
+      (&a * p + &b * q, &a * r + &b * s)
+    };
+  }
   while !b.is_zero() {
     let r = &a % &b;
     (a, b) = (b, r);

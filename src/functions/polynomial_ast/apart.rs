@@ -181,6 +181,16 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       den_check = den;
     }
   }
+  // Fractions inside of the denominator are cleared: `1/(1/2 + x)` is
+  // `2/(1 + 2 x)`.
+  if has_fraction_in_sum(&den_check) && !crate::syntax::contains_inexact(&expr)
+  {
+    let together = crate::evaluator::evaluate_expr_to_expr(
+      &crate::helpers::call("Together", vec![expr.clone()]),
+    )?;
+    den_check = super::together::extract_num_den(&together).1;
+    expr = together;
+  }
   let args: Vec<Expr> = std::iter::once(expr)
     .chain(args.iter().skip(1).cloned())
     .collect();
@@ -305,6 +315,34 @@ fn has_nested_fraction(expr: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// Whether a term of a sum in `expr`, itself a factor or a power of one, has
+/// a denominator.
+fn has_fraction_in_sum(expr: &Expr) -> bool {
+  use super::coefficient::collect_additive_terms;
+  super::collect_multiplicative_factors(expr)
+    .iter()
+    .any(|factor| {
+      let base = match factor {
+        Expr::FunctionCall { name, args }
+          if name == "Power" && args.len() == 2 =>
+        {
+          args[0].clone()
+        }
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          ..
+        } => left.as_ref().clone(),
+        _ => factor.clone(),
+      };
+      let terms = collect_additive_terms(&base);
+      terms.len() > 1
+        && terms.iter().any(|term| {
+          !matches!(super::together::extract_num_den(term).1, Expr::Integer(1))
+        })
+    })
 }
 
 /// Evaluate the Wolfram Language `template`, with each placeholder

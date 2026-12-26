@@ -11169,11 +11169,10 @@ mod standby_distribution {
       interpret("CDF[HypoexponentialDistribution[{2, 3}], x]").unwrap(),
       "Piecewise[{{1 + 2/E^(3*x) - 3/E^(2*x), x > 0}}, 0]"
     );
-    // Repeated rates need Erlang-style terms (wolframscript gives
-    // 4 x E^(-2 x) for {2, 2}) — unevaluated here.
+    // Repeated rates give Erlang-style terms.
     assert_eq!(
       interpret("PDF[HypoexponentialDistribution[{2, 2}], x]").unwrap(),
-      "PDF[HypoexponentialDistribution[{2, 2}], x]"
+      "Piecewise[{{(4*x)/E^(2*x), x > 0}}, 0]"
     );
   }
 }

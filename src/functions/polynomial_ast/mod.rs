@@ -47,6 +47,7 @@ mod reduce_integer_box;
 mod resultant;
 mod root_sum;
 mod simplify;
+pub(crate) use simplify::collect_variables;
 pub mod solve;
 mod solve_logarithmic;
 mod solve_periodic;

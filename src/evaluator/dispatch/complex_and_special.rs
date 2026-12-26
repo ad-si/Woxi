@@ -369,119 +369,28 @@ pub fn dispatch_complex_and_special(
             }
             return Some(Ok(id_expr("ComplexInfinity")));
           }
-          // Try to normalize: DirectedInfinity[z] -> DirectedInfinity[z/Abs[z]]
-          if let Some(((re_n, re_d), (im_n, im_d))) =
-            crate::functions::math_ast::try_extract_complex_exact(&args[0])
-          {
-            if im_n == 0 {
-              // Pure real: just check sign
-              if re_n > 0 {
-                return Some(Ok(id_expr("Infinity")));
-              } else if re_n < 0 {
-                return Some(Ok(neg1(id_expr("Infinity"))));
-              }
-              return Some(Ok(id_expr("ComplexInfinity")));
+          // A direction is given by its sign: DirectedInfinity[(1 + I) a] is
+          // DirectedInfinity[((1 + I) Sign[a])/Sqrt[2]]. Where only the sign
+          // of something is left, that stands for it: DirectedInfinity[2 a]
+          // is DirectedInfinity[a].
+          let sign = match crate::functions::math_ast::sign_ast(
+            std::slice::from_ref(&args[0]),
+          ) {
+            Ok(sign) => sign,
+            Err(e) => return Some(Err(e)),
+          };
+          let direction = match &sign {
+            Expr::FunctionCall { name, args } if name == "Sign" => {
+              args[0].clone()
             }
-            // Compute magnitude squared: (re_n/re_d)^2 + (im_n/im_d)^2
-            let mag_sq_num = re_n
-              .checked_mul(re_n)
-              .and_then(|a| {
-                im_d.checked_mul(im_d).and_then(|b| a.checked_mul(b))
-              })
-              .and_then(|a| {
-                im_n
-                  .checked_mul(im_n)
-                  .and_then(|c| {
-                    re_d.checked_mul(re_d).and_then(|d| c.checked_mul(d))
-                  })
-                  .and_then(|b| a.checked_add(b))
-              });
-            let mag_sq_den = re_d.checked_mul(re_d).and_then(|a| {
-              im_d.checked_mul(im_d).and_then(|b| a.checked_mul(b))
-            });
-
-            if let (Some(msn), Some(msd)) = (mag_sq_num, mag_sq_den) {
-              // Build z/Abs[z] = z / Sqrt[msn/msd]
-              let sqrt_arg = if msd == 1 {
-                Expr::Integer(msn)
-              } else {
-                call("Rational", vec![Expr::Integer(msn), Expr::Integer(msd)])
-              };
-              let normalized = div2(args[0].clone(), make_sqrt(sqrt_arg));
-              let normalized = match evaluate_expr_to_expr(&normalized) {
-                Ok(v) => v,
-                Err(e) => return Some(Err(e)),
-              };
-              // Check if normalized reduced to 1 or -1
-              if matches!(&normalized, Expr::Integer(1)) {
-                return Some(Ok(id_expr("Infinity")));
-              }
-              if matches!(&normalized, Expr::Integer(-1)) {
-                return Some(Ok(neg1(id_expr("Infinity"))));
-              }
-              return Some(Ok(call1("DirectedInfinity", normalized)));
-            }
-          }
-          // Symbolic complex with real-valued numeric components (e.g.
-          // `-1 + 2*Pi*I`). When neither part is identically zero and both
-          // are real-valued, normalize to `DirectedInfinity[z/Sqrt[Re^2+Im^2]]`
-          // — matching wolframscript's `(-1 + 2*Pi*I)*Infinity` →
-          // `DirectedInfinity[(-1 + 2*I*Pi)/Sqrt[1 + 4*Pi^2]]`.
-          if !expr_contains_real(&args[0])
-            && let Some((re, im)) = split_real_imag_symbolic(&args[0])
-            && !is_zero_expr(&im)
-          {
-            let re_sq = pow2(re.clone(), Expr::Integer(2));
-            let im_sq = pow2(im.clone(), Expr::Integer(2));
-            let mag_sq = plus2(re_sq, im_sq);
-            let mag_sq = match evaluate_expr_to_expr(&mag_sq) {
-              Ok(v) => v,
-              Err(e) => return Some(Err(e)),
-            };
-            let direction = div2(args[0].clone(), make_sqrt(mag_sq));
-            let direction = match evaluate_expr_to_expr(&direction) {
-              Ok(v) => v,
-              Err(e) => return Some(Err(e)),
-            };
-            return Some(Ok(call1("DirectedInfinity", direction)));
-          }
-          // Floating-point complex direction: normalize numerically so
-          // `DirectedInfinity[1. + 2. I]` displays as
-          // `DirectedInfinity[0.4472… + 0.8944…*I]`, matching Wolfram.
-          // Only apply when the input is genuinely inexact — an exact
-          // symbolic expression like `(1 + 2 I)/Sqrt[5]` should keep
-          // its closed form, even though `try_extract_complex_f64`
-          // could compute a float for it.
-          if expr_contains_real(&args[0])
-            && let Some((re, im)) =
-              crate::functions::math_ast::try_extract_complex_f64(&args[0])
-            && (re != 0.0 || im != 0.0)
-            && (re.is_finite() && im.is_finite())
-          {
-            let mag = (re * re + im * im).sqrt();
-            if mag.is_finite() && mag > 0.0 {
-              let nre = re / mag;
-              let nim = im / mag;
-              if nim == 0.0 {
-                if nre > 0.0 {
-                  return Some(Ok(id_expr("Infinity")));
-                }
-                if nre < 0.0 {
-                  return Some(Ok(neg1(id_expr("Infinity"))));
-                }
-              }
-              // Build `re + im*I` so the regular Times printer handles
-              // sign placement and `0. + r*I` Re/Im split.
-              let im_term = times2(Expr::Real(nim), id_expr("I"));
-              let direction = plus2(Expr::Real(nre), im_term);
-              let direction = match evaluate_expr_to_expr(&direction) {
-                Ok(v) => v,
-                Err(e) => return Some(Err(e)),
-              };
-              return Some(Ok(call1("DirectedInfinity", direction)));
-            }
-          }
-          return Some(Ok(unevaluated("DirectedInfinity", args)));
+            _ => sign,
+          };
+          return Some(match &direction {
+            Expr::Integer(1) => Ok(id_expr("Infinity")),
+            Expr::Integer(-1) => Ok(neg1(id_expr("Infinity"))),
+            Expr::Integer(0) => Ok(id_expr("ComplexInfinity")),
+            _ => Ok(call1("DirectedInfinity", direction)),
+          });
         }
       }
     }
@@ -21636,14 +21545,6 @@ fn region_within(
   }
 
   unevaluated()
-}
-
-/// `true` if `expr` is structurally zero (e.g. `Integer(0)`). Used to
-/// short-circuit the symbolic-complex DirectedInfinity normalization when
-/// the imaginary part collapses to zero — that's the pure-real case
-/// already handled above.
-fn is_zero_expr(expr: &Expr) -> bool {
-  matches!(expr, Expr::Integer(0))
 }
 
 /// Split a complex-shaped expression into its real and imaginary parts as

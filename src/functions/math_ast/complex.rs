@@ -2214,6 +2214,12 @@ fn find_rational_smallest_denom(x: f64, tolerance: f64) -> (i64, i64) {
   let sign: i64 = if x < 0.0 { -1 } else { 1 };
   let x = x.abs();
 
+  // Any whole number will do: the one on the side of 0.
+  let whole = x.floor();
+  if whole < i64::MAX as f64 && x - whole < tolerance {
+    return (sign * whole as i64, 1);
+  }
+
   // p0, q0 = p_{n-2}, q_{n-2}; p1, q1 = p_{n-1}, q_{n-1}
   let mut p0: i64 = 0;
   let mut q0: i64 = 1;

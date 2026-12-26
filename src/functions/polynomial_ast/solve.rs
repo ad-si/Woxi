@@ -8896,14 +8896,32 @@ fn solve_modular(
   if vars.is_empty() {
     return Ok(unevaluated("Solve", original));
   }
+  if let Some(solution) = solve_linear_modular(&positional[0], &vars, n)? {
+    return Ok(solution);
+  }
+  // (Variables that occur nowhere get no value.)
+  let mut mentioned = std::collections::HashSet::new();
+  crate::syntax::collect_identifier_names(&positional[0], &mut mentioned);
+  let occurring: Vec<Expr> = vars
+    .iter()
+    .filter(|v| mentioned.contains(*v))
+    .map(|v| Expr::Identifier(v.clone()))
+    .collect();
   let reduced = crate::evaluator::evaluate_expr_to_expr(&call(
     "Reduce",
     vec![
       positional[0].clone(),
-      positional[1].clone(),
+      if occurring.is_empty() {
+        positional[1].clone()
+      } else {
+        Expr::List(occurring.into())
+      },
       rule_expr(id_expr("Modulus"), Expr::Integer(n)),
     ],
   ))?;
+  if matches!(&reduced, Expr::Identifier(s) if s == "True") {
+    return Ok(Expr::List(vec![Expr::List(vec![].into())].into()));
+  }
   // `False` means no solutions; `True` means every value works, which Reduce
   // does not report for a modular system, so anything else unrecognized leaves
   // the call alone rather than guessing.
@@ -8919,12 +8937,48 @@ fn solve_modular(
   // Every value of a modular solution has to be a residue. `Reduce` still
   // ignores `Modulus` for a multivariate *nonlinear* system and answers over the
   // rationals, so refuse rather than dress that up as a modular solution.
+  let parametrized =
+    |value: &Expr| crate::functions::dsolve_tools::mentions_head(value, "C");
   if branches.iter().any(|assignment| {
-    assignment.iter().any(
-      |(_, value)| !matches!(value, Expr::Integer(k) if (0..n).contains(k)),
-    )
+    assignment.iter().any(|(_, value)| {
+      !parametrized(value)
+        && !matches!(value, Expr::Integer(k) if (0..n).contains(k))
+    })
   }) {
     return Ok(unevaluated("Solve", original));
+  }
+  // One variable takes all the values of its residue class.
+  if let [assignment] = &branches[..]
+    && let [(name, value)] = &assignment[..]
+    && parametrized(value)
+  {
+    let at = |k: i128| -> Option<i128> {
+      let value = substitute_expr(
+        value,
+        &call("C", vec![Expr::Integer(1)]),
+        &Expr::Integer(k),
+      );
+      match crate::evaluator::evaluate_expr_to_expr(&value).ok()? {
+        Expr::Integer(v) => Some(v),
+        _ => None,
+      }
+    };
+    if let (Some(first), Some(second)) = (at(0), at(1))
+      && second > first
+      && n / (second - first) <= 100_000
+    {
+      return Ok(Expr::List(
+        (first..n)
+          .step_by((second - first) as usize)
+          .map(|v| {
+            Expr::List(
+              vec![rule_expr(Expr::Identifier(name.clone()), Expr::Integer(v))]
+                .into(),
+            )
+          })
+          .collect(),
+      ));
+    }
   }
   Ok(Expr::List(
     branches
@@ -8945,6 +8999,61 @@ fn solve_modular(
       })
       .collect(),
   ))
+}
+
+/// One linear equation modulo `n`, solved for the last of the variables
+/// whose coefficient is a unit: `{{y -> 1 + 2 x}}` for `x + y == 1` modulo 3.
+fn solve_linear_modular(
+  equation: &Expr,
+  vars: &[String],
+  n: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some((left, right, CompOp::Equal)) = extract_comparison(equation) else {
+    return Ok(None);
+  };
+  let poly = expand_and_combine(&minus2(left, right));
+  let mut mentioned = std::collections::HashSet::new();
+  super::simplify::collect_variables(&poly, &mut mentioned);
+  // (An equation in one variable alone has its residues listed.)
+  if mentioned.len() < 2 {
+    return Ok(None);
+  }
+  for var in vars.iter().rev().filter(|v| mentioned.contains(*v)) {
+    if max_power_int(&poly, var) != Some(1) {
+      return Ok(None);
+    }
+    let at_zero =
+      crate::syntax::substitute_variable(&poly, var, &Expr::Integer(0));
+    let coefficient =
+      crate::evaluator::evaluate_expr_to_expr(&expand_and_combine(&minus2(
+        crate::syntax::substitute_variable(&poly, var, &Expr::Integer(1)),
+        at_zero.clone(),
+      )))?;
+    let Expr::Integer(coefficient) = coefficient else {
+      return Ok(None);
+    };
+    let Some(inverse) = (1..n.min(1_000_000))
+      .find(|k| (k * coefficient.rem_euclid(n)).rem_euclid(n) == 1)
+    else {
+      continue;
+    };
+    let value = call(
+      "PolynomialMod",
+      vec![
+        times(vec![Expr::Integer(-inverse), at_zero]),
+        Expr::Integer(n),
+      ],
+    );
+    let value =
+      crate::evaluator::evaluate_expr_to_expr(&call1("FactorTerms", value))?;
+    return Ok(Some(Expr::List(
+      vec![Expr::List(
+        vec![rule_expr(Expr::Identifier(var.clone()), value)].into(),
+      )]
+      .into(),
+    )));
+  }
+  Ok(None)
 }
 
 /// Split a modular `Reduce` result into one `(variable, value)` assignment list
@@ -17110,7 +17219,7 @@ pub fn root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(hit);
   }
   let side_effects = crate::epoch::side_effect_count();
-  let result = root_ast_uncached(args)?;
+  let result = cube_root_of_unity(&root_ast_uncached(args)?);
   if crate::epoch::side_effect_count() == side_effects {
     ROOT_FORMS.with(|c| {
       let mut c = c.borrow_mut();
@@ -17121,6 +17230,71 @@ pub fn root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     });
   }
   Ok(result)
+}
+
+/// `±(-1)^(1/3)` and `±(-1)^(2/3)` with their real and imaginary parts, as
+/// `Root` gives the roots of a quadratic polynomial.
+fn cube_root_of_unity(value: &Expr) -> Expr {
+  let form = match expr_to_string(value).as_str() {
+    "(-1)^(1/3)" => (1, 1),
+    "-(-1)^(1/3)" => (-1, -1),
+    "(-1)^(2/3)" => (-1, 1),
+    "-(-1)^(2/3)" => (1, -1),
+    _ => return value.clone(),
+  };
+  let sum = plus(vec![
+    Expr::Integer(form.0),
+    times(vec![
+      Expr::Integer(form.1),
+      id_expr("I"),
+      call1("Sqrt", Expr::Integer(3)),
+    ]),
+  ]);
+  crate::evaluator::evaluate_expr_to_expr(&div2(sum, Expr::Integer(2)))
+    .unwrap_or_else(|_| value.clone())
+}
+
+/// The k-th root of a product, as a root of the factor it belongs to.
+fn root_of_factor(
+  factors: &[Expr],
+  var: &str,
+  k: usize,
+) -> Result<Option<Expr>, InterpreterError> {
+  let mut roots = Vec::new();
+  for factor in factors {
+    let (base, multiplicity) = match factor {
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => (left.as_ref(), right.as_ref()),
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        (&args[0], &args[1])
+      }
+      other => (other, &Expr::Integer(1)),
+    };
+    let Expr::Integer(multiplicity @ 1..) = multiplicity else {
+      return Ok(None);
+    };
+    let Some(degree) = max_power_int(base, var) else {
+      return Ok(None);
+    };
+    let function = Expr::Function {
+      body: Box::new(crate::syntax::substitute_variable(
+        base,
+        var,
+        &Expr::Slot(1),
+      )),
+    };
+    for j in 1..=degree {
+      let root = root_ast(&[function.clone(), Expr::Integer(j)])?;
+      roots.extend(std::iter::repeat_n(root, *multiplicity as usize));
+    }
+  }
+  roots.sort_by(root_order);
+  Ok(roots.into_iter().nth(k - 1))
 }
 
 fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -17346,8 +17520,10 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if matches!(max_power_int(&expanded_poly, var_name), Some(d) if d >= 3) {
+    let primitive = primitive_root_polynomial(&expanded_poly, var_name)
+      .unwrap_or_else(|| expanded_poly.clone());
     let factors = crate::functions::polynomial_ast::factor_ast(
-      std::slice::from_ref(&expanded_poly),
+      std::slice::from_ref(&primitive),
     )
     .map_or_default(|factored| extract_times_factors(&factored));
     let irreducible = factors.is_empty()
@@ -17407,6 +17583,17 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if !collected.is_empty() {
         factored_roots = Some(collected);
       }
+    }
+    if irreducible
+      && factors
+        .iter()
+        .filter(|f| matches!(factor_degree(f), Some(1..)))
+        .count()
+        > 1
+      && matches!(max_power_int(&expanded_poly, var_name), Some(d) if d <= 24)
+      && let Some(root) = root_of_factor(&factors, var_name, k as usize)?
+    {
+      return Ok(root);
     }
     if irreducible {
       let canonical_body = match &args[0] {

@@ -4688,6 +4688,278 @@ fn canonicalize_lattice(solution: &[Affine]) -> (Vec<i128>, Vec<Vec<i128>>) {
   (offset, rows)
 }
 
+/// The solutions of `matrix . v == rhs` modulo `m`: a point, and what may be
+/// added to it any number of times. Modulo a prime the last variables are
+/// the free ones; else the basis is in Hermite normal form. `Some(None)` when
+/// there are none.
+#[allow(clippy::type_complexity)]
+pub(crate) fn linear_congruence_lattice(
+  matrix: &[Vec<i128>],
+  rhs: &[i128],
+  m: i128,
+) -> Option<Option<(Vec<i128>, Vec<Vec<i128>>)>> {
+  let n = matrix.first()?.len();
+  if m > i128::from(u32::MAX) {
+    return None;
+  }
+  let prime = crate::functions::math_ast::is_prime_i128(m);
+  if !prime {
+    let extended: Vec<Vec<i128>> = matrix
+      .iter()
+      .enumerate()
+      .map(|(i, row)| {
+        row
+          .iter()
+          .copied()
+          .chain((0..matrix.len()).map(|j| if i == j { m } else { 0 }))
+          .collect()
+      })
+      .collect();
+    let Some(mut solution) = solve_linear_diophantine_system(&extended, rhs)
+    else {
+      return Some(None);
+    };
+    solution.truncate(n);
+    let (point, basis) = canonicalize_lattice(&solution);
+    let basis = basis
+      .into_iter()
+      .map(|row| row.iter().map(|c| c.rem_euclid(m)).collect::<Vec<_>>())
+      .filter(|row| row.iter().any(|c| *c != 0))
+      .collect();
+    return Some(Some((
+      point.into_iter().map(|c| c.rem_euclid(m)).collect(),
+      basis,
+    )));
+  }
+  // Row reduction over the field.
+  let mut rows: Vec<Vec<i128>> = matrix
+    .iter()
+    .zip(rhs)
+    .map(|(row, b)| row.iter().copied().chain([*b]).collect())
+    .collect();
+  let mut pivots = Vec::new();
+  for column in 0..n {
+    let top = pivots.len();
+    let Some(k) = (top..rows.len()).find(|&k| rows[k][column] != 0) else {
+      continue;
+    };
+    rows.swap(top, k);
+    let (_, inverse, _) = extended_gcd_i128(rows[top][column], m);
+    for c in &mut rows[top] {
+      *c = (*c * inverse).rem_euclid(m);
+    }
+    let pivot = rows[top].clone();
+    for (k, row) in rows.iter_mut().enumerate() {
+      let factor = row[column];
+      if k != top && factor != 0 {
+        for (c, p) in row.iter_mut().zip(&pivot) {
+          *c = (*c - factor * p).rem_euclid(m);
+        }
+      }
+    }
+    pivots.push(column);
+  }
+  if rows[pivots.len()..].iter().any(|row| row[n] != 0) {
+    return Some(None);
+  }
+  let mut point = vec![0; n];
+  for (row, &column) in rows.iter().zip(&pivots) {
+    point[column] = row[n];
+  }
+  let basis = (0..n)
+    .rev()
+    .filter(|column| !pivots.contains(column))
+    .map(|free| {
+      let mut direction = vec![0; n];
+      direction[free] = 1;
+      for (row, &column) in rows.iter().zip(&pivots) {
+        direction[column] = (-row[free]).rem_euclid(m);
+      }
+      direction
+    })
+    .collect();
+  Some(Some((point, basis)))
+}
+
+/// Polynomial equations with irrational coefficients between integers, split
+/// into the equations between their parts that are linearly independent over
+/// the rationals. `None` when there is nothing to split, a coefficient is
+/// not understood, or a symbol is not one of `vars`.
+pub(crate) fn split_irrational_equations(
+  condition: &Expr,
+  vars: &Expr,
+) -> Option<Expr> {
+  let vars: Vec<&str> = match vars {
+    Expr::Identifier(v) => vec![v.as_str()],
+    Expr::List(items) => items
+      .iter()
+      .map(|v| match v {
+        Expr::Identifier(v) => Some(v.as_str()),
+        _ => None,
+      })
+      .collect::<Option<_>>()?,
+    _ => return None,
+  };
+  let mut constraints = Vec::new();
+  match condition {
+    Expr::List(items) => {
+      for item in items {
+        collect_and_constraints(item, &mut constraints);
+      }
+    }
+    other => collect_and_constraints(other, &mut constraints),
+  }
+  let mut split = false;
+  let mut parts = Vec::new();
+  for constraint in &constraints {
+    let equations = match extract_comparison(constraint) {
+      Some((left, right, CompOp::Equal)) => {
+        crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Expand",
+          minus2(left, right),
+        ))
+        .ok()
+        .and_then(|difference| irrational_parts(&difference, &vars))
+      }
+      _ => None,
+    };
+    if let Some(equations) = equations {
+      split = true;
+      parts.extend(equations.into_iter().map(|e| Expr::Comparison {
+        operands: vec![e, Expr::Integer(0)],
+        operators: vec![ComparisonOp::Equal],
+      }));
+    } else {
+      parts.push(constraint.clone());
+    }
+  }
+  split.then(|| and_chain(&parts))
+}
+
+/// A complex coefficient in a polynomial equation or inequality of
+/// `condition`: `I` in `I x == y`.
+pub(crate) fn nonreal_constant(condition: &Expr) -> Option<Expr> {
+  if !super::contains_var(condition, "I") {
+    return None;
+  }
+  let mut constraints = Vec::new();
+  collect_and_constraints(condition, &mut constraints);
+  constraints.iter().find_map(|constraint| {
+    let (left, right, op) = extract_comparison(constraint)?;
+    let difference = if matches!(op, CompOp::Greater | CompOp::GreaterEqual) {
+      minus2(right, left)
+    } else {
+      minus2(left, right)
+    };
+    let difference =
+      crate::evaluator::evaluate_expr_to_expr(&expand_and_combine(&difference))
+        .ok()?;
+    let mut constant = Vec::new();
+    let mut coefficients = Vec::new();
+    for term in super::coefficient::collect_additive_terms(&difference) {
+      if crate::functions::predicate_ast::is_numeric_q(&term) {
+        constant.push(term);
+        continue;
+      }
+      coefficients.extend(
+        super::collect_multiplicative_factors(&term)
+          .into_iter()
+          .filter(|f| {
+            crate::functions::predicate_ast::is_complex_number(f)
+              || crate::functions::math_ast::expr_to_rational(f).is_some()
+          })
+          .reduce(times2)
+          .into_iter()
+          .collect::<Vec<_>>(),
+      );
+    }
+    std::iter::once(plus(constant))
+      .chain(coefficients)
+      .filter_map(|c| crate::evaluator::evaluate_expr_to_expr(&c).ok())
+      .find(crate::functions::predicate_ast::is_complex_number)
+  })
+}
+
+/// The rational polynomials that go with each irrational number in `poly`.
+fn irrational_parts(poly: &Expr, vars: &[&str]) -> Option<Vec<Expr>> {
+  let mut groups: Vec<(String, bool, Vec<Expr>)> = Vec::new();
+  for term in super::coefficient::collect_additive_terms(poly) {
+    let mut rest = Vec::new();
+    let mut irrational = Vec::new();
+    let mut radical = true;
+    for factor in super::collect_multiplicative_factors(&term) {
+      let mut names = std::collections::HashSet::new();
+      super::simplify::collect_variables(&factor, &mut names);
+      if crate::functions::predicate_ast::is_numeric_q(&factor) {
+        if crate::syntax::contains_inexact(&factor) || names.contains("I") {
+          return None;
+        }
+        if crate::functions::math_ast::expr_to_rational(&factor).is_some() {
+          rest.push(factor);
+          continue;
+        }
+        // Radicals of different primes are independent of each other.
+        let base = match &factor {
+          Expr::FunctionCall { name, args }
+            if name == "Power" || name == "Sqrt" =>
+          {
+            args.first()
+          }
+          Expr::BinaryOp {
+            op: BinaryOperator::Power,
+            left,
+            ..
+          } => Some(left.as_ref()),
+          _ => None,
+        };
+        radical &= matches!(base, Some(Expr::Integer(p))
+          if crate::functions::math_ast::is_prime_i128(*p));
+        irrational.push(crate::syntax::expr_to_string(&factor));
+      } else if names.iter().all(|n| vars.contains(&n.as_str())) {
+        rest.push(factor);
+      } else {
+        return None;
+      }
+    }
+    irrational.sort();
+    let key = irrational.join("*");
+    let rest = times(rest);
+    match groups.iter_mut().find(|(k, ..)| *k == key) {
+      Some((_, _, terms)) => terms.push(rest),
+      None => groups.push((key, radical, vec![rest])),
+    }
+  }
+  let irrational: Vec<_> =
+    groups.iter().filter(|(k, ..)| !k.is_empty()).collect();
+  // (Different powers of a transcendental number are independent as well.)
+  let powers_of = |base: &str| {
+    irrational.iter().all(|(key, ..)| {
+      key == base
+        || key.strip_prefix(base).is_some_and(|rest| {
+          rest
+            .strip_prefix('^')
+            .is_some_and(|n| n.parse::<u32>().is_ok())
+        })
+    })
+  };
+  if irrational.is_empty()
+    || irrational.len() > 1
+      && irrational.iter().any(|(_, radical, _)| !radical)
+      && !powers_of("Pi")
+      && !powers_of("E")
+  {
+    return None;
+  }
+  // The equations with the irrational numbers come first.
+  groups.sort_by_key(|(key, ..)| key.is_empty());
+  Some(
+    groups
+      .into_iter()
+      .map(|(_, _, terms)| plus(terms))
+      .collect(),
+  )
+}
+
 /// Solve[eqs, vars, Integers] for a system of linear equations with integer
 /// coefficients: the lattice `Reduce` finds, as rules. A value that involves
 /// the parameters is a `ConditionalExpression` under every `Element`

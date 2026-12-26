@@ -5631,6 +5631,9 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return simplify_ast(&[evaluated]);
     }
   }
+  if let Some(radical) = root_as_radical(&args[0]) {
+    return Ok(radical);
+  }
   if let Expr::Rule {
     pattern,
     replacement,
@@ -8425,6 +8428,16 @@ pub(crate) fn wl_simplify_count(e: &Expr) -> i64 {
     Expr::BinaryOp { left, right, .. } => {
       1 + wl_simplify_count(left) + wl_simplify_count(right)
     }
+    // `-I a` is Times[Complex[0, -1], a].
+    Expr::FunctionCall { name, args }
+      if name == "Times"
+        && args.len() > 2
+        && matches!(args[0], Expr::Integer(_))
+        && matches!(&args[1], Expr::Identifier(i) if i == "I") =>
+    {
+      let number = 2 + wl_simplify_count(&args[0]);
+      1 + number + args[2..].iter().map(wl_simplify_count).sum::<i64>()
+    }
     Expr::FunctionCall { args, .. } | Expr::List(args) => {
       1 + args.iter().map(wl_simplify_count).sum::<i64>()
     }
@@ -8609,8 +8622,38 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   ))))
 }
 
+/// A `Root` object by itself as a radical, when that is simpler:
+/// `Root[-2 + #^3 &, 1]` is `2^(1/3)`. (Square roots of numbers that are not
+/// real are not looked at.)
+fn root_as_radical(result: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = result else {
+    return None;
+  };
+  if name != "Root" || !matches!(args.first(), Some(Expr::Function { .. })) {
+    return None;
+  }
+  let radical =
+    super::to_radicals::to_radicals_ast(std::slice::from_ref(result)).ok()?;
+  fn has_complex_sum(e: &Expr) -> bool {
+    (matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+      && super::contains_var(e, "I"))
+      || crate::syntax::expr_children(e)
+        .into_iter()
+        .any(has_complex_sum)
+  }
+  let is_root =
+    matches!(&radical, Expr::FunctionCall { name, .. } if name == "Root");
+  (!is_root
+    && !has_complex_sum(&radical)
+    && wl_simplify_count(&radical) < wl_simplify_count(result))
+  .then_some(radical)
+}
+
 /// The final result, or the radical of its square when that is cheaper.
 fn with_square_radical(result: Expr) -> Expr {
+  if let Some(radical) = root_as_radical(&result) {
+    return radical;
+  }
   // The result is measured as it evaluates.
   let evaluated = crate::evaluator::evaluate_expr_to_expr(&result)
     .unwrap_or_else(|_| result.clone());

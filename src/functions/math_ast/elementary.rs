@@ -751,6 +751,27 @@ pub fn sign_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
   }
+  // An exact number with a real and an imaginary part, such as `Pi + 2 I`:
+  // z / Abs[z].
+  if crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && !contains_inexact_real(&args[0])
+    && let Some((re, im)) =
+      crate::evaluator::dispatch::complex_and_special::split_real_imag_symbolic(
+        &args[0],
+      )
+    && numeric_real_sign(&re).is_some()
+    && matches!(numeric_real_sign(&im), Some(NumericSign::Known(s)) if s != 0)
+  {
+    let square = |e: Expr| pow(e, Expr::Integer(2));
+    let norm = crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+      square(re),
+      square(im),
+    ]))?;
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      args[0].clone(),
+      make_sqrt(norm),
+    ));
+  }
   // An arbitrary-precision complex number is z / Abs[z] at its precision,
   // and an imaginary one exactly `I` or `-I` (`Sign[3.`20 I]` is `I`).
   if !crate::functions::math_ast::jacobi::contains_machine_real(&args[0])
@@ -836,9 +857,46 @@ pub fn sign_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else if is_imaginary_unit(f) {
           pulled.push(id_expr("I"));
           simplified = true;
+        } else if crate::functions::predicate_ast::is_numeric_q(f)
+          || power_with_real_exponent(f).is_some()
+        {
+          // (A number whose sign is not known stays with the rest.)
+          let sign = sign_ast(std::slice::from_ref(*f))?;
+          if matches!(&sign, Expr::FunctionCall { name, .. } if name == "Sign")
+          {
+            kept.push((*f).clone());
+          } else {
+            pulled.push(sign);
+            simplified = true;
+          }
         } else {
           kept.push((*f).clone());
         }
+      }
+      // With a machine number, `I` is the machine complex `0. + 1.*I`.
+      let machine = factors.iter().any(|f| matches!(f, Expr::Real(_)));
+      let is_i = |e: &Expr| matches!(e, Expr::Identifier(n) if n == "I");
+      if machine
+        && !kept.is_empty()
+        && pulled.iter().filter(|e| is_i(e)).count() == 1
+        && pulled
+          .iter()
+          .all(|e| is_i(e) || matches!(e, Expr::Integer(_)))
+      {
+        let negative = pulled
+          .iter()
+          .filter(|e| matches!(e, Expr::Integer(-1)))
+          .count();
+        let im = if negative % 2 == 1 { -1.0 } else { 1.0 };
+        let sign = crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Sign",
+          if kept.len() == 1 {
+            kept.remove(0)
+          } else {
+            times(kept)
+          },
+        ))?;
+        return Ok(times(vec![machine_complex_result(0.0, im), sign]));
       }
       if simplified {
         let mut all = pulled;

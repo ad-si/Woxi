@@ -14105,7 +14105,19 @@ pub fn dihedral_angle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let v1p = perp(&v1)?;
   let v2p = perp(&v2)?;
-  vector_angle_ast(&[v1p, v2p])
+  let angle = vector_angle_ast(&[v1p, v2p])?;
+  // It is the angle from v1 to v2 around the edge, up to a full turn.
+  let volume = evaluate_expr_to_expr(&call1(
+    "Det",
+    Expr::List(vec![edge, v1, v2].into()),
+  ))?;
+  if crate::functions::math_ast::try_eval_to_f64(&volume)
+    .is_some_and(|v| v < 0.0)
+  {
+    let turn = times2(Expr::Integer(2), id_expr("Pi"));
+    return evaluate_expr_to_expr(&minus2(turn, angle));
+  }
+  Ok(angle)
 }
 
 /// SolidAngle[p, {u1, …, ud}] — the solid angle at point `p` spanned by the
