@@ -4931,6 +4931,111 @@ baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
       );
     }
 
+    /// The point lists of every `<polyline>` in `svg`.
+    fn polylines(svg: &str) -> Vec<Vec<(f64, f64)>> {
+      svg
+        .split("<polyline points=\"")
+        .skip(1)
+        .map(|tag| {
+          tag
+            .split('"')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .filter_map(|pair| {
+              let (x, y) = pair.split_once(',')?;
+              Some((x.parse().ok()?, y.parse().ok()?))
+            })
+            .collect()
+        })
+        .collect()
+    }
+
+    /// The distance from `p` to the segment from `a` to `b`.
+    fn segment_distance(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+      let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+      let len2 = dx * dx + dy * dy;
+      let t = if len2 > 0.0 {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
+      } else {
+        0.0
+      };
+      (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+    }
+
+    /// An edge spanning several layers runs around the vertices of the
+    /// layers in between instead of straight through them: `1 -> 4` would
+    /// cross vertex 2, which sits in the same column, so it is drawn as a
+    /// curve through the route its dummy vertices took.
+    #[test]
+    fn layered_graph_plot_routes_long_edges_around_vertices() {
+      let svg =
+        svg_of(r#"LayeredGraphPlot[{1 -> 2, 2 -> 3, 3 -> 4, 1 -> 4, 2 -> 5}]"#);
+      let centers = circle_centers(&svg);
+      assert_eq!(centers.len(), 5, "one vertex circle each: {svg}");
+      let lines = polylines(&svg);
+      assert_eq!(lines.len(), 5, "one line per edge: {svg}");
+      assert!(
+        lines.iter().any(|l| l.len() > 2),
+        "the long edge is drawn as a curve: {lines:?}"
+      );
+      // No edge passes over a vertex: each comes no closer to any vertex
+      // center than its own end points (which sit on the vertex rims).
+      for line in &lines {
+        let (first, last) = (line[0], line[line.len() - 1]);
+        for &c in &centers {
+          let rim = |p: (f64, f64)| (p.0 - c.0).hypot(p.1 - c.1);
+          if rim(first) < 6.0 || rim(last) < 6.0 {
+            continue;
+          }
+          let closest = line
+            .windows(2)
+            .map(|w| segment_distance(c, w[0], w[1]))
+            .fold(f64::INFINITY, f64::min);
+          assert!(
+            closest > 3.0,
+            "an edge runs through the vertex at {c:?}: {line:?}"
+          );
+        }
+      }
+    }
+
+    /// With an `AspectRatio`, the window cut around the layout keeps a
+    /// routed edge in view where it swings out past every vertex: in a
+    /// diamond, `1 -> 4` goes around the vertex between its ends.
+    #[test]
+    fn layered_graph_plot_window_keeps_routed_edges_in_view() {
+      // Read with its `<defs>`, where the clip path is.
+      let svg = woxi::interpret(
+        r#"ExportString[LayeredGraphPlot[{1 -> 2, 1 -> 3, 2 -> 4, 3 -> 4,
+           1 -> 4}, AspectRatio -> 1.5, ImageSize -> {300, 300}], "SVG"]"#,
+      )
+      .expect("interpret should succeed");
+      // The plot area the drawing is clipped to.
+      let clip = |name: &str| -> f64 {
+        let rect = &svg[svg.find("<clipPath").expect("a clip path")..];
+        let at = rect.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+        rect[at..].split('"').next().unwrap().parse().unwrap()
+      };
+      let (width, height) = (clip("width"), clip("height"));
+      let right = circle_centers(&svg)
+        .iter()
+        .map(|c| c.0)
+        .fold(f64::NEG_INFINITY, f64::max);
+      let points: Vec<(f64, f64)> =
+        polylines(&svg).into_iter().flatten().collect();
+      assert!(
+        points.iter().any(|p| p.0 > right + 10.0),
+        "the long edge swings out past the vertices: {svg}"
+      );
+      for (x, y) in points {
+        assert!(
+          (0.0..=width).contains(&x) && (0.0..=height).contains(&y),
+          "edge point ({x}, {y}) is cut off: {svg}"
+        );
+      }
+    }
+
     /// `DirectedEdges -> False` draws the edges as plain lines. The arrow
     /// heads are filled polygons, so their absence is the test.
     #[test]
