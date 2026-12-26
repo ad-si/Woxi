@@ -13561,51 +13561,53 @@ fn arma_autocovariance(
 /// The Gaussian log-likelihood of `x` (one joint observation) under
 /// `Sigma[i, j] = gamma[|i - j|]` — a symmetric Toeplitz covariance matrix,
 /// as a zero-mean stationary process's finite-dimensional distribution
-/// always is. Factors `Sigma = L L^T` (Cholesky) to get both `log(det
-/// Sigma) = 2 sum(log(L[i][i]))` and `x^T Sigma^-1 x = y . y` where `L y =
-/// x` (forward substitution) — `L^-1` itself is never formed. `None` if
-/// `Sigma` is not numerically positive definite (a diagonal pivot comes out
-/// <= 0), which a caller should treat as "leave the call unevaluated"
-/// rather than a hard error, since it can happen from ordinary floating
-/// point roundoff right at the edge of the parameter space.
+/// always is. The Durbin-Levinson recursion gives the best linear predictor
+/// of each `x[t]` from the values before it together with the variance `v[t]`
+/// of its error `e[t]`; those errors are independent, so `log(det Sigma)` is
+/// `sum(log(v[t]))` and `x^T Sigma^-1 x` is `sum(e[t]^2/v[t])`. That takes
+/// O(n^2) steps and O(n) memory, where factoring `Sigma` takes O(n^3) and
+/// O(n^2). `None` if `Sigma` is not numerically positive definite (an error
+/// variance comes out <= 0), which a caller should treat as "leave the call
+/// unevaluated" rather than a hard error, since it can happen from ordinary
+/// floating point roundoff right at the edge of the parameter space.
 fn toeplitz_gaussian_log_likelihood(gamma: &[f64], x: &[f64]) -> Option<f64> {
   let n = x.len();
   if n == 0 || gamma.len() != n {
     return None;
   }
-  let sigma = |i: usize, j: usize| gamma[i.abs_diff(j)];
-  let mut l = vec![vec![0.0f64; n]; n];
-  for i in 0..n {
-    for j in 0..=i {
-      let mut sum = sigma(i, j);
-      for k in 0..j {
-        sum -= l[i][k] * l[j][k];
+  // `coeffs[j]` weighs `x[t - 1 - j]` in the prediction of `x[t]`.
+  let mut coeffs: Vec<f64> = Vec::with_capacity(n);
+  let mut previous: Vec<f64> = Vec::with_capacity(n);
+  let mut variance = gamma[0];
+  let mut logdet = 0.0f64;
+  let mut quad = 0.0f64;
+  for t in 0..n {
+    if t > 0 {
+      let known: f64 = coeffs
+        .iter()
+        .zip(gamma[1..t].iter().rev())
+        .map(|(c, g)| c * g)
+        .sum();
+      let reflection = (gamma[t] - known) / variance;
+      previous.clone_from(&coeffs);
+      for (c, p) in coeffs.iter_mut().zip(previous.iter().rev()) {
+        *c -= reflection * p;
       }
-      if i == j {
-        if sum.is_nan() || sum <= 0.0 {
-          return None;
-        }
-        l[i][j] = sum.sqrt();
-      } else {
-        l[i][j] = sum / l[j][j];
-      }
+      coeffs.push(reflection);
+      variance *= (1.0 - reflection) * (1.0 + reflection);
     }
-  }
-  let logdet: f64 = 2.0
-    * l
+    if variance.is_nan() || variance <= 0.0 {
+      return None;
+    }
+    let predicted: f64 = coeffs
       .iter()
-      .enumerate()
-      .map(|(i, row)| row[i].ln())
-      .sum::<f64>();
-  let mut y = vec![0.0f64; n];
-  for i in 0..n {
-    let mut sum = x[i];
-    for (k, yk) in y.iter().enumerate().take(i) {
-      sum -= l[i][k] * yk;
-    }
-    y[i] = sum / l[i][i];
+      .zip(x[..t].iter().rev())
+      .map(|(c, v)| c * v)
+      .sum();
+    let error = x[t] - predicted;
+    logdet += variance.ln();
+    quad += error * error / variance;
   }
-  let quad: f64 = y.iter().map(|v| v * v).sum();
   Some(-0.5 * (n as f64 * (2.0 * std::f64::consts::PI).ln() + logdet + quad))
 }
 

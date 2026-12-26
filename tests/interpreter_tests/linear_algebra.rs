@@ -3458,6 +3458,69 @@ mod linear_solve {
     );
   }
 
+  // Sums of sparse arrays, `LinearSolve[sparse, Method -> …]` and its
+  // application work on the stored entries: written out in full, each of
+  // these steps took seconds for a 3000 x 3000 tridiagonal matrix.
+  #[test]
+  fn solve_sparse_cholesky_operator_without_densifying() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "n = 3000; a = SparseArray[{{i_, i_} -> 2.5, {i_, j_} /; \
+         Abs[i - j] == 1 -> -1.}, {n, n}]; \
+         m = 0.5 a + SparseArray[{{i_, i_} -> 1}, {n, n}]; \
+         f = LinearSolve[m, Method -> \"Cholesky\"]; SeedRandom[1]; \
+         v = RandomReal[1, n]; w = RandomReal[1, {n, 3}]; x = f[w]; \
+         {Max[Abs[m . f[v] - v]] < 10^-12, Dimensions[x], \
+         Table[Max[Abs[m . x[[All, k]] - w[[All, k]]]] < 10^-12, {k, 3}]}"
+      )
+      .unwrap(),
+      "{True, {3000, 3}, {True, True, True}}"
+    );
+    assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
+  }
+
+  // A sparse matrix that is not positive definite (or not symmetric) is
+  // still turned down by the "Cholesky" method.
+  #[test]
+  fn solve_sparse_cholesky_rejects_unsuitable_matrices() {
+    for (rules, tag) in [
+      ("{i_, i_} -> 1., {i_, j_} /; Abs[i - j] == 1 -> 3.", "npdef"),
+      ("{i_, i_} -> 5., {i_, j_} /; j == i + 1 -> 1.", "herm"),
+    ] {
+      let r = interpret_with_stdout(&format!(
+        "Head[LinearSolve[SparseArray[{{{rules}}}, {{4, 4}}, 0.], \
+         Method -> \"Cholesky\"][{{1., 2., 3., 4.}}]]"
+      ))
+      .unwrap();
+      assert!(
+        r.warnings
+          .iter()
+          .any(|w| w.starts_with(&format!("LinearSolve::{tag}"))),
+        "{rules}: {:?}",
+        r.warnings
+      );
+    }
+  }
+
+  // Sparse arithmetic takes the union of the stored positions, whatever the
+  // backgrounds, and drops entries that cancel.
+  #[test]
+  fn sparse_array_sums_keep_backgrounds_and_drop_cancelled_entries() {
+    assert_eq!(
+      interpret(
+        "a = SparseArray[{{1, 1} -> 2, {2, 3} -> x}, {2, 3}]; \
+         b = SparseArray[{{1, 1} -> -2, {1, 2} -> 5}, {2, 3}]; \
+         c = SparseArray[{{2, 1} -> 4}, {2, 3}, 7]; \
+         {Normal[a + b], (a + b)[\"NonzeroPositions\"], Normal[a + c], \
+         Normal[a c], (a + c)[\"Background\"]}"
+      )
+      .unwrap(),
+      "{{{0, 5, 0}, {0, 0, x}}, {{1, 2}, {2, 3}}, \
+       {{9, 7, 7}, {4, 7, 7 + x}}, {{14, 0, 0}, {0, 0, 7*x}}, 7}"
+    );
+  }
+
   // A machine matrix is checked by one Cholesky factorization rather than
   // a determinant per leading minor (a 512 x 512 tridiagonal system took
   // 2.4 s to set up and 9.5 s per solve in Demonstration

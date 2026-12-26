@@ -10653,6 +10653,9 @@ pub fn linear_solve_method_ok(
       ));
     }
   };
+  if name == "Cholesky" && sparse_is_positive_definite(matrix) == Some(true) {
+    return true;
+  }
   let Some(rows) = expr_to_matrix(matrix) else {
     return true;
   };
@@ -10965,25 +10968,9 @@ fn linear_solve_machine_columns(
 /// system is factored by Gaussian elimination with partial pivoting (the
 /// LAPACK `gbsv` scheme). `None` for small, exact, symbolic or singular
 /// systems and for ones whose band stays too wide, which the dense solver
-/// handles.
+/// handles. A matrix `b` is solved for each of its columns at once.
 pub(crate) fn sparse_linear_solve(a: &Expr, b: &Expr) -> Option<Expr> {
-  // A machine sparse matrix has the background `0.`; it reads like `0`.
-  let a = match a {
-    Expr::FunctionCall { name, args }
-      if name == "SparseArray"
-        && args.len() == 4
-        && matches!(&args[2], Expr::Real(z) if *z == 0.0) =>
-    {
-      let mut args = args.to_vec();
-      args[2] = Expr::Integer(0);
-      Expr::FunctionCall {
-        name: name.clone(),
-        args: args.into(),
-      }
-    }
-    other => other.clone(),
-  };
-  let ([n, m], entries) = sparse_matrix_parts(&a)?;
+  let ([n, m], entries) = zero_background_matrix_parts(a)?;
   if n != m || n < 100 {
     return None;
   }
@@ -11002,8 +10989,24 @@ pub(crate) fn sparse_linear_solve(a: &Expr, b: &Expr) -> Option<Expr> {
   if rhs.len() != n {
     return None;
   }
+  // The right-hand side row by row, a vector being a single column.
+  let is_matrix = matches!(rhs.first(), Some(Expr::List(_)));
+  let rhs: Vec<&[Expr]> = rhs
+    .iter()
+    .map(|row| match row {
+      Expr::List(items) if is_matrix => Some(&items[..]),
+      Expr::List(_) => None,
+      item => (!is_matrix).then_some(std::slice::from_ref(item)),
+    })
+    .collect::<Option<_>>()?;
+  let k_rhs = rhs[0].len();
+  if k_rhs == 0 || rhs.iter().any(|row| row.len() != k_rhs) {
+    return None;
+  }
   let machine = entries.iter().any(|(_, v)| matches!(v, Expr::Real(_)))
-    || rhs.iter().any(|v| matches!(v, Expr::Real(_)));
+    || rhs
+      .iter()
+      .any(|row| row.iter().any(|v| matches!(v, Expr::Real(_))));
   if !machine {
     return None;
   }
@@ -11018,7 +11021,10 @@ pub(crate) fn sparse_linear_solve(a: &Expr, b: &Expr) -> Option<Expr> {
     }
     _ => None,
   };
-  let rhs: Vec<f64> = rhs.iter().map(number).collect::<Option<_>>()?;
+  let rhs: Vec<Vec<f64>> = rhs
+    .iter()
+    .map(|row| row.iter().map(number).collect())
+    .collect::<Option<_>>()?;
   let mut triplets: Vec<(usize, usize, f64)> =
     Vec::with_capacity(entries.len());
   for (pos, v) in &entries {
@@ -11090,13 +11096,6 @@ pub(crate) fn sparse_linear_solve(a: &Expr, b: &Expr) -> Option<Expr> {
     .into_iter()
     .map(|(i, j, x)| (col_of_row[i].unwrap(), j, x))
     .collect();
-  let rhs: Vec<f64> = {
-    let mut r = vec![0.0; n];
-    for (i, v) in rhs.iter().enumerate() {
-      r[col_of_row[i].unwrap()] = *v;
-    }
-    r
-  };
   // Reverse Cuthill-McKee on the symmetrized pattern.
   let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
   for &(i, j, _) in &triplets {
@@ -11162,9 +11161,9 @@ pub(crate) fn sparse_linear_solve(a: &Expr, b: &Expr) -> Option<Expr> {
     let k = at(position[i], position[j])?;
     band[k] += x;
   }
-  let mut y: Vec<f64> = vec![0.0; n];
-  for (i, v) in rhs.iter().enumerate() {
-    y[position[i]] = *v;
+  let mut y: Vec<Vec<f64>> = vec![Vec::new(); n];
+  for (i, row) in rhs.into_iter().enumerate() {
+    y[position[col_of_row[i].unwrap()]] = row;
   }
   for k in 0..n {
     let last = (k + kl).min(n - 1);
@@ -11198,21 +11197,140 @@ pub(crate) fn sparse_linear_solve(a: &Expr, b: &Expr) -> Option<Expr> {
           band[at(r, c)?] -= factor * src;
         }
       }
-      y[r] -= factor * y[k];
+      let (upper, lower) = y.split_at_mut(r);
+      for (v, pivot_v) in lower[0].iter_mut().zip(&upper[k]) {
+        *v -= factor * pivot_v;
+      }
     }
   }
-  let mut x = vec![0.0f64; n];
+  // Back substitution, overwriting `y` with the solution.
   for k in (0..n).rev() {
     let hi = (k + kl + ku).min(n - 1);
-    let mut sum = y[k];
+    let (upper, lower) = y.split_at_mut(k + 1);
+    let row = &mut upper[k];
     for c in k + 1..=hi {
-      sum -= band[at(k, c).unwrap()] * x[c];
+      let factor = band[at(k, c).unwrap()];
+      if factor != 0.0 {
+        for (v, known) in row.iter_mut().zip(&lower[c - k - 1]) {
+          *v -= factor * known;
+        }
+      }
     }
-    x[k] = sum / band[at(k, k).unwrap()];
+    let pivot = band[at(k, k).unwrap()];
+    for v in row.iter_mut() {
+      *v /= pivot;
+    }
   }
   Some(Expr::List(
-    (0..n).map(|i| Expr::Real(x[position[i]])).collect(),
+    (0..n)
+      .map(|i| {
+        let row = &y[position[i]];
+        if is_matrix {
+          Expr::List(row.iter().copied().map(Expr::Real).collect())
+        } else {
+          Expr::Real(row[0])
+        }
+      })
+      .collect(),
   ))
+}
+
+/// [`sparse_matrix_parts`] of a matrix whose background is `0` or, as for a
+/// machine-number one, `0.`.
+fn zero_background_matrix_parts(
+  a: &Expr,
+) -> Option<([usize; 2], Vec<(Vec<i128>, Expr)>)> {
+  if let Expr::FunctionCall { name, args } = a
+    && name == "SparseArray"
+    && args.len() == 4
+    && matches!(&args[2], Expr::Real(z) if *z == 0.0)
+  {
+    let mut args = args.to_vec();
+    args[2] = Expr::Integer(0);
+    return sparse_matrix_parts(&call("SparseArray", args));
+  }
+  sparse_matrix_parts(a)
+}
+
+/// Whether the `LinearSolve` options `opts` only name a method that is known
+/// to handle the sparse matrix `m`: `Automatic`, or `"Cholesky"` for a
+/// symmetric positive definite matrix of machine reals. `false` also when
+/// that cannot be told from the stored entries alone, which leaves the
+/// verdict (and its message) to [`linear_solve_method_ok`].
+pub(crate) fn sparse_method_applies(m: &Expr, opts: &[Expr]) -> bool {
+  opts.iter().all(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Method") => {
+      match replacement.as_ref() {
+        Expr::Identifier(a) => a == "Automatic",
+        Expr::String(s) => {
+          s == "Cholesky" && sparse_is_positive_definite(m) == Some(true)
+        }
+        _ => false,
+      }
+    }
+    _ => false,
+  })
+}
+
+/// Whether a sparse matrix of machine reals is symmetric and positive
+/// definite, by a Cholesky factorization that keeps each row from its first
+/// nonzero on (where all of the fill-in lands). `None` for any other matrix
+/// and for one whose rows reach too far from the diagonal for that to be
+/// cheap.
+fn sparse_is_positive_definite(m: &Expr) -> Option<bool> {
+  const MAX_STEPS: usize = 200_000_000;
+  let ([n, cols], entries) = zero_background_matrix_parts(m)?;
+  if n != cols || n == 0 {
+    return None;
+  }
+  let mut values = std::collections::HashMap::with_capacity(entries.len());
+  for (pos, v) in &entries {
+    let Expr::Real(x) = v else { return None };
+    values.insert((pos[0] as usize - 1, pos[1] as usize - 1), *x);
+  }
+  let mut first: Vec<usize> = (0..n).collect();
+  for (&(i, j), x) in &values {
+    if values.get(&(j, i)).copied().unwrap_or(0.0) != *x {
+      return Some(false);
+    }
+    first[i] = first[i].min(j);
+  }
+  let steps = (0..n).try_fold(0usize, |total, i| {
+    let width = i - first[i] + 1;
+    total.checked_add(width.checked_mul(width)?)
+  })?;
+  if steps > MAX_STEPS {
+    return None;
+  }
+  let mut l: Vec<Vec<f64>> = Vec::with_capacity(n);
+  for i in 0..n {
+    let start = first[i];
+    let mut row: Vec<f64> = Vec::with_capacity(i - start + 1);
+    for j in start..=i {
+      let a = values.get(&(i, j)).copied().unwrap_or(0.0);
+      if j == i {
+        let d = a - row.iter().map(|v| v * v).sum::<f64>();
+        if d.is_nan() || d <= 0.0 {
+          return Some(false);
+        }
+        row.push(d.sqrt());
+      } else {
+        let other = &l[j];
+        let from = start.max(first[j]);
+        let s: f64 = row[from.min(j) - start..]
+          .iter()
+          .zip(&other[from.min(j) - first[j]..])
+          .map(|(a, b)| a * b)
+          .sum();
+        row.push((a - s) / other[j - first[j]]);
+      }
+    }
+    l.push(row);
+  }
+  Some(true)
 }
 
 pub fn linear_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {

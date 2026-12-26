@@ -493,14 +493,24 @@ pub fn dispatch_linear_algebra_functions(
   {
     return Some(result);
   }
-  // A large machine sparse system is solved without densifying it.
+  // A large machine sparse system is solved without densifying it, and so
+  // is its operator form `LinearSolve[m, Method -> …]` set up.
   if name == "LinearSolve"
-    && args.len() == 2
-    && let Some(x) = crate::functions::linear_algebra_ast::sparse_linear_solve(
-      &args[0], &args[1],
-    )
+    && args.len() >= 2
+    && matches!(&args[0], Expr::FunctionCall { name, .. } if name == "SparseArray")
   {
-    return Some(Ok(x));
+    use crate::functions::linear_algebra_ast::{
+      sparse_linear_solve, sparse_method_applies,
+    };
+    if matches!(&args[1], Expr::Rule { .. }) {
+      if sparse_method_applies(&args[0], &args[1..]) {
+        return Some(Ok(unevaluated(name, args)));
+      }
+    } else if sparse_method_applies(&args[0], &args[2..])
+      && let Some(x) = sparse_linear_solve(&args[0], &args[1])
+    {
+      return Some(Ok(x));
+    }
   }
   // Several matrix routines below only understand dense nested lists. When a
   // SparseArray is passed, densify it to its Normal form and retry, matching

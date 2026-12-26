@@ -2,6 +2,15 @@
 
 # Unreleased
 
+- `TableHeadings` laid out as a `Column` take the font of their table, a
+    `TableForm` in an `Inset` is set in the graphic's font size, and a plot
+    in a `Framed` or `Panel` inside an `Inset` is drawn at the reduced size
+    it has in a table instead of covering the picture around it.
+- `Inset[…, Background -> color]` paints its background in a plot's `Epilog`,
+    and `Background -> Directive[Opacity[a], color]` is a translucent one.
+- `LinearSolve[sparse, Method -> "Cholesky"]`, its application to vectors and
+    matrices, and sums of sparse arrays work on the stored entries, and the
+    `LogLikelihood` of an `ARMAProcess` takes quadratic instead of cubic time.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
