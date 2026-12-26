@@ -80,6 +80,12 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
           overrides.x = overrides.y;
         }
       }
+      if name == "PlotRangePadding" {
+        let val = evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| replacement.clone());
+        overrides.range_padding =
+          Some(crate::functions::graphics::parse_plot_range_padding(&val));
+      }
     }
   }
   // Only a fully explicit range applies to the parametric plots.
@@ -93,14 +99,41 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
 /// image aspect follows the displayed data (so circles render round) unless
 /// an explicit AspectRatio was given (or `AspectRatio -> Full`, which
 /// stretches the plotting area over the whole image).
+///
+/// An explicit `PlotRangePadding` pads the ends an explicit `PlotRange`
+/// pins, and replaces the default `Scaled[0.05]` margin around the
+/// `unpadded` data extents of an automatic axis (its `Automatic` sides
+/// keep the default margin).
 fn apply_ranges_and_aspect(
   plot_opts: &mut PlotOptions,
   overrides: &PlotRangeOverrides,
   data_x: (f64, f64),
   data_y: (f64, f64),
+  unpadded: Option<((f64, f64), (f64, f64))>,
 ) -> ((f64, f64), (f64, f64)) {
-  let x_range = overrides.x.unwrap_or(data_x);
-  let y_range = overrides.y.unwrap_or(data_y);
+  let pad = |axis: Option<crate::functions::graphics::AxisPadding>,
+             explicit: Option<(f64, f64)>,
+             default: (f64, f64),
+             unpadded: Option<(f64, f64)>| {
+    match (axis, explicit, unpadded) {
+      (Some(axis), Some(range), _) => axis.pad_over(range, range),
+      (Some(axis), None, Some(range)) => axis.pad_over(range, default),
+      (_, explicit, _) => explicit.unwrap_or(default),
+    }
+  };
+  let spec = overrides.range_padding;
+  let x_range = pad(
+    spec.map(|s| s.x),
+    overrides.x,
+    data_x,
+    unpadded.map(|u| u.0),
+  );
+  let y_range = pad(
+    spec.map(|s| s.y),
+    overrides.y,
+    data_y,
+    unpadded.map(|u| u.1),
+  );
 
   if let Some(ar) = overrides.aspect_ratio {
     // Explicit AspectRatio sizes the plotting area; the total height is
@@ -1450,8 +1483,14 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
   }
   let data_y = adjust_y_range_for_filling_opts(&plot_opts, data_y);
-  let (x_range, y_range) =
-    apply_ranges_and_aspect(&mut plot_opts, &overrides, data_x, data_y);
+  let unpadded = unpadded_data_extents(&all_points, &plot_opts);
+  let (x_range, y_range) = apply_ranges_and_aspect(
+    &mut plot_opts,
+    &overrides,
+    data_x,
+    data_y,
+    unpadded,
+  );
   let plot_range = unpadded_plot_range(&all_points, &plot_opts, &overrides);
 
   render_curves(
@@ -1477,9 +1516,19 @@ fn unpadded_plot_range(
   plot_opts: &PlotOptions,
   overrides: &PlotRangeOverrides,
 ) -> Option<((f64, f64), (f64, f64))> {
+  let (x, y) = unpadded_data_extents(all_points, plot_opts)?;
+  Some((overrides.x.unwrap_or(x), overrides.y.unwrap_or(y)))
+}
+
+/// The extent of the curves (stretched to the levels they are filled to),
+/// before any padding.
+fn unpadded_data_extents(
+  all_points: &[Vec<(f64, f64)>],
+  plot_opts: &PlotOptions,
+) -> Option<((f64, f64), (f64, f64))> {
   let (x0, x1, y0, y1) = crate::functions::plot::data_extents(all_points)?;
   let y = crate::functions::plot::include_filling_levels(plot_opts, (y0, y1));
-  Some((overrides.x.unwrap_or((x0, x1)), overrides.y.unwrap_or(y)))
+  Some(((x0, x1), y))
 }
 
 /// Draw sampled parametric curves and attach them as a `PlotSource`.
@@ -3277,8 +3326,19 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
   }
   let data_y = adjust_y_range_for_filling_opts(&plot_opts, data_y);
-  let (x_range, y_range) =
-    apply_ranges_and_aspect(&mut plot_opts, &overrides, data_x, data_y);
+  // Polar axes already span a square of their own around the curve.
+  let unpadded = if polar_axes {
+    None
+  } else {
+    unpadded_data_extents(&all_points, &plot_opts)
+  };
+  let (x_range, y_range) = apply_ranges_and_aspect(
+    &mut plot_opts,
+    &overrides,
+    data_x,
+    data_y,
+    unpadded,
+  );
   // Polar axes span their own unpadded square, which is the range itself.
   let plot_range = if polar_axes {
     Some((x_range, y_range))

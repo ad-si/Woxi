@@ -20987,6 +20987,8 @@ pub(crate) struct PlotRangeOverrides {
   pub aspect_ratio: Option<f64>,
   /// `AspectRatio -> Automatic`.
   pub aspect_automatic: bool,
+  /// An explicit `PlotRangePadding`, for the plots that apply it here.
+  pub range_padding: Option<crate::functions::graphics::PlotRangePaddingSpec>,
 }
 
 /// The color function a `ColorFunction -> value` option selects, or
