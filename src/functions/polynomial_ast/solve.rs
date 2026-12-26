@@ -18398,6 +18398,17 @@ pub fn find_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         break;
       }
       let step = f_curr * (x_curr - x_prev) / denom;
+      // As in wolframscript, whose default step control for the secant
+      // method is a line search, a step that does not decrease the merit
+      // `f^2/2` enough is cut back along the secant direction (with the
+      // secant slope standing in for the derivative). Without it, a residual
+      // that is far from linear between the starting values (a steep wall on
+      // one side of the root) sends the iterates bouncing over the root
+      // indefinitely.
+      let secant_slope = denom / (x_curr - x_prev);
+      let damped =
+        find_root_line_search(&func, &var, x_curr, f_curr, secant_slope, -step);
+      let step = x_curr - damped;
       // A step can overshoot out of the function's real domain — e.g. a
       // fractional power's base going negative — where evaluating the
       // residual there yields a complex number rather than a real one.
