@@ -1055,6 +1055,20 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Student's t is symmetric: its survival function is the CDF of the
+  // mirrored distribution at the mirrored point.
+  if let Expr::FunctionCall { name, args: dargs } = &args[0]
+    && name == "StudentTDistribution"
+    && matches!(dargs.len(), 1 | 3)
+    && matches!(&args[1], Expr::Identifier(_))
+  {
+    let mut mirrored = dargs.to_vec();
+    if mirrored.len() == 3 {
+      mirrored[0] = eval(&neg(mirrored[0].clone()))?;
+    }
+    return cdf_student_t(&mirrored, eval(&neg(args[1].clone()))?);
+  }
+
   if let Expr::FunctionCall { name, args: dargs } = &args[0]
     && name == "JohnsonDistribution"
     && let Some(survival) = survival_johnson(dargs, &args[1])?
@@ -16454,11 +16468,13 @@ fn pdf_noncentral_chi_square(
       None => Ok(unevaluated(dargs, x)),
     };
   }
-  if !matches!(&x, Expr::Identifier(_)) {
-    return Ok(unevaluated(dargs, x));
-  }
   match body_at(&x)? {
     Some(body) => {
+      let body = if matches!(&x, Expr::Identifier(_)) {
+        body
+      } else {
+        eval(&body)?
+      };
       let cond = comparison(x, ComparisonOp::Greater, int(0));
       Ok(piecewise(vec![(body, cond)], int(0)))
     }

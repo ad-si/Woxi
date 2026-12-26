@@ -2284,6 +2284,21 @@ fn rounded_to_infinite_step(
       )
       .map(Some)
     }
+    // `x/0` is infinite and `0 ComplexInfinity` indeterminate.
+    [x, step]
+      if crate::functions::predicate_ast::is_numeric_q(x)
+        && matches!(try_eval_to_f64(step), Some(s) if s == 0.0) =>
+    {
+      let quotient = crate::evaluator::evaluate_function_call_ast(
+        "Divide",
+        &[x.clone(), step.clone()],
+      )?;
+      crate::evaluator::evaluate_function_call_ast(
+        "Times",
+        &[step.clone(), quotient],
+      )
+      .map(Some)
+    }
     _ => Ok(None),
   }
 }

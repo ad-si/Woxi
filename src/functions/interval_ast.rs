@@ -1333,6 +1333,10 @@ pub fn try_interval_power(
         }
       }
     } else {
+      // A root of a negative number is not real, so the image is no interval.
+      if exp_int.is_none() && expr_to_f64(lo)? < 0.0 {
+        return None;
+      }
       // Odd power or non-integer: lo^n .. hi^n (preserves order)
       match (eval_binop(lo, exp, "Power"), eval_binop(hi, exp, "Power")) {
         (Ok(r_lo), Ok(r_hi)) => {

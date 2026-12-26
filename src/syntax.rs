@@ -21152,7 +21152,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     // `ToString[OutputForm[Hold[HoldForm[1/3]]]]` sets `Hold[1/3]` as a
     // fraction without the wrapper.
     Expr::FunctionCall { name, args }
-      if name == "HoldForm" && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "HoldCompleteForm") && args.len() == 1 =>
     {
       expr_to_textbox(&args[0])
     }

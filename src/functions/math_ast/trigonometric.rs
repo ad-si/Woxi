@@ -4306,16 +4306,34 @@ fn fold_inverse_of_forward(name: &str, arg: &Expr) -> Option<Expr> {
   let Expr::FunctionCall { name: inner, args } = arg else {
     return None;
   };
-  if inner != forward || args.len() != 1 {
+  if args.len() != 1 || contains_inexact_real(&args[0]) {
     return None;
   }
-  let u = &args[0];
-  if contains_inexact_real(u) {
-    return None;
-  }
-
   let pi = || const_expr("Pi");
   let half = || call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]);
+  let cofunction = match forward {
+    "Sin" => "Cos",
+    "Cos" => "Sin",
+    "Tan" => "Cot",
+    "Cot" => "Tan",
+    "Sec" => "Csc",
+    _ => "Sec",
+  };
+  let complementary;
+  let u = if inner == forward {
+    &args[0]
+  } else if inner == cofunction {
+    // `Sin[u]` is `Cos[Pi/2 - u]`, and so for the other pairs.
+    complementary = crate::evaluator::evaluate_expr_to_expr(&minus2(
+      times2(half(), pi()),
+      args[0].clone(),
+    ))
+    .ok()?;
+    &complementary
+  } else {
+    return None;
+  };
+
   // How many half turns to take off `u`, as an exact integer. Each range
   // wants its own half-open period:
   //   `[-Pi/2, Pi/2)` for Sin/Tan — `Floor[u/Pi + 1/2]`

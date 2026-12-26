@@ -163,6 +163,12 @@ fn coefficient_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           return coefficient_of_kernel(&args[0], kernel, &args[2]);
         }
+        // A numeric multiple of a variable is no power of anything.
+        if matches!(&args[2], Expr::Integer(_))
+          && form_factors.iter().any(is_numeric_factor)
+        {
+          return Ok(Expr::Integer(0));
+        }
         return Ok(unevaluated("Coefficient", args));
       }
       return Ok(coefficient_of_general_form(&args[0], &form_factors));

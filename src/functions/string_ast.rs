@@ -5881,7 +5881,8 @@ pub(crate) fn matrix_form_to_string(args: &[Expr]) -> Option<String> {
 fn strip_hold_form(e: &Expr) -> Expr {
   match e {
     Expr::FunctionCall { name, args }
-      if name == "HoldForm" && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "HoldCompleteForm")
+        && args.len() == 1 =>
     {
       strip_hold_form(&args[0])
     }
@@ -7349,7 +7350,7 @@ fn expr_to_tex_inner(expr: &Expr) -> String {
   // HoldForm[x] is a display wrapper; render its content transparently —
   // but as written, without the reordering an evaluated sum gets.
   if let Expr::FunctionCall { name, args } = expr
-    && name == "HoldForm"
+    && matches!(name.as_str(), "HoldForm" | "HoldCompleteForm")
     && args.len() == 1
   {
     let was_held = TEX_HELD.with(|h| h.replace(true));
@@ -11252,8 +11253,8 @@ fn box_function_call(name: &str, args: &[Expr]) -> String {
     // (as Woxi Studio's Manipulate widget does with its body every frame),
     // the reader had no function call left to typeset traditionally, only
     // the flattened text.
-    "HoldForm" if args.len() == 1 => {
-      format!("TagBox[{}, HoldForm]", expr_to_boxes(&args[0]))
+    "HoldForm" | "HoldCompleteForm" if args.len() == 1 => {
+      format!("TagBox[{}, {name}]", expr_to_boxes(&args[0]))
     }
 
     // `PolynomialForm[p, opts]` sets `p` in standard order unless
@@ -20302,7 +20303,9 @@ fn text_string_compound(expr: &Expr) -> Option<String> {
       ));
     }
     Expr::FunctionCall { name, args } => match (name.as_str(), &args[..]) {
-      ("HoldForm", [held]) => return Some(held_part(true, held)),
+      ("HoldForm" | "HoldCompleteForm", [held]) => {
+        return Some(held_part(true, held));
+      }
       ("Row", [Expr::List(items)]) => {
         return Some(items.iter().map(text_string_part).collect());
       }

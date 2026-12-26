@@ -1131,11 +1131,6 @@ pub fn hypergeometric_pfq_regularized_ast(
     return Ok(value);
   }
 
-  // If b_list is empty, this is the same as HypergeometricPFQ
-  if b_list.is_empty() {
-    return hypergeometric_pfq_ast(args);
-  }
-
   // Try to evaluate the underlying HypergeometricPFQ first
   let pfq_result = hypergeometric_pfq_ast(args)?;
 

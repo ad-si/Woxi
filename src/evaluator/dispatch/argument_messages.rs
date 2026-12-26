@@ -534,7 +534,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("SetAccuracy", [_, accuracy])
-      if symbol(accuracy)
+      if (symbol(accuracy) || matches!(accuracy, Expr::List(_)))
         && !matches!(accuracy, Expr::Identifier(s) | Expr::Constant(s)
           if s == "Infinity" || s == "MachinePrecision")
         && try_eval_to_f64(accuracy).is_none() =>
@@ -685,7 +685,10 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         )
       })
     }
-    ("HermiteDecomposition" | "SmithDecomposition", [Expr::List(rows)]) => {
+    (
+      "HermiteDecomposition" | "SmithDecomposition" | "QRDecomposition",
+      [Expr::List(rows)],
+    ) => {
       let width = |r: &Expr| match r {
         Expr::List(row) if !row.is_empty() => Some(row.len()),
         _ => None,
@@ -777,6 +780,164 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         .find(|v| crate::functions::calculus_ast::is_invalid_variable(v))?;
       Some(format_message_slots(
         "Reduce::ivar: {} is not a valid variable.",
+        &[bad],
+      ))
+    }
+    ("FindInstance", [_, vars, ..]) => {
+      let listed = match vars {
+        Expr::List(items) => &items[..],
+        one => std::slice::from_ref(one),
+      };
+      let bad = listed
+        .iter()
+        .find(|v| crate::functions::calculus_ast::is_invalid_variable(v))?;
+      Some(format_message_slots(
+        "FindInstance::ivar: {} is not a valid variable.",
+        &[bad],
+      ))
+    }
+    (
+      "AlphabeticOrder",
+      [Expr::String(_), Expr::String(_), language] | [language],
+    ) if matches!(language, Expr::String(name)
+        if name != "English"
+          && crate::quietly(|| {
+            crate::functions::string_ast::language_alphabet(name)
+          })
+          .is_none()) =>
+    {
+      Some(format_message_slots(
+        "AlphabeticOrder::nalph: The alphabet {} is not known or not \
+         available.",
+        &[language],
+      ))
+    }
+    ("DiagonalMatrix", [_, _, _, structure])
+      if !matches!(structure, Expr::Rule { .. } | Expr::RuleDelayed { .. }) =>
+    {
+      Some(format_message_slots(
+        "DiagonalMatrix::targ: Argument {} at position 4 should be a list or \
+         sparse array.",
+        &[structure],
+      ))
+    }
+    ("Comap", [_, _, level])
+      if !matches!(
+        level,
+        Expr::List(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
+      ) && !matches!(level, Expr::Identifier(s)
+        if s == "Infinity" || s == "All")
+        && !matches!(level, Expr::Integer(_) | Expr::UnaryOp { .. })
+        || matches!(level, Expr::List(l) if !matches!(l.len(), 1 | 2)) =>
+    {
+      Some(format_message_slots(
+        "Comap::level: Level specification {} is not of the form n, {n} or \
+         {m, n}.",
+        &[level],
+      ))
+    }
+    ("RealDigits", [_, _, count, ..])
+      if !matches!(count, Expr::Integer(n) if *n >= 0)
+        && !matches!(count, Expr::Identifier(s) if s == "Automatic") =>
+    {
+      Some(format_message_slots(
+        "RealDigits::intnm: Non-negative machine-sized integer expected at \
+         position 3 in {}.",
+        &[&call()],
+      ))
+    }
+    ("DiscreteLimit", [_, spec, ..])
+      if elements(spec).iter().any(|rule| {
+        matches!(rule, Expr::Rule { pattern, replacement }
+        if crate::functions::predicate_ast::is_numeric_q(pattern)
+          || !(crate::functions::calculus_ast::is_infinity(replacement)
+            || crate::functions::calculus_ast::is_negative_infinity(
+              replacement,
+            )))
+      }) =>
+    {
+      Some("DiscreteLimit::lim: Limit specification is not valid.".to_string())
+    }
+    ("NSum" | "NProduct", [_, Expr::List(spec), ..])
+      if spec.first().is_some_and(|v| {
+        crate::functions::calculus_ast::is_invalid_calculus_variable(v)
+      }) =>
+    {
+      Some(
+        crate::functions::list_helpers_ast::iterator_variable_message(
+          name, &spec[0],
+        ),
+      )
+    }
+    ("InsertLinebreaks", [Expr::String(_), width])
+      if !matches!(width, Expr::Integer(n) if *n > 0)
+        && !matches!(width, Expr::BigInteger(n)
+          if n.sign() == num_bigint::Sign::Plus) =>
+    {
+      Some(format_message_slots(
+        "InsertLinebreaks::intp: Positive integer expected at position 2 in \
+         {}.",
+        &[&call()],
+      ))
+    }
+    ("CoplanarPoints" | "CollinearPoints", [points @ Expr::List(rows)])
+      if rows.iter().any(|r| {
+        matches!((r, &rows[0]),
+        (Expr::List(a), Expr::List(b)) if a.len() != b.len())
+      }) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::pts: {{}} should be a nonempty list of points."),
+        &[points],
+      ))
+    }
+    ("Outer", [_, _, lists @ ..])
+      if let Some(position) = {
+        // Levels follow the arrays.
+        let first_atom = lists.iter().position(|l| {
+          !matches!(l, Expr::List(_) | Expr::Association(_))
+            && !matches!(l, Expr::FunctionCall { name, .. }
+              if name != "Rational" && name != "Complex")
+        });
+        first_atom.filter(|&i| {
+          args.get(1).is_some_and(|first| {
+            matches!(first, Expr::List(_) | Expr::FunctionCall { .. })
+          }) && !matches!(&lists[i], Expr::Integer(n) if *n > 0)
+            && !matches!(&lists[i], Expr::Identifier(s) if s == "Infinity")
+        })
+      } =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "Outer::ipnfm: Positive machine-sized integer or Infinity expected \
+           at position {} in {{}}.",
+          position + 3
+        ),
+        &[&call()],
+      ))
+    }
+    ("Conjunction" | "Disjunction", [_, vars]) => {
+      let listed = match vars {
+        Expr::List(items) => &items[..],
+        one => std::slice::from_ref(one),
+      };
+      let bad = listed.iter().find(|v| match v {
+        Expr::Identifier(s) => s == "True" || s == "False",
+        _ => matches!(
+          crate::evaluator::pattern_matching::get_expr_head(v).as_str(),
+          "And"
+            | "Or"
+            | "Not"
+            | "Xor"
+            | "Nand"
+            | "Nor"
+            | "Implies"
+            | "Equivalent"
+            | "Xnor"
+        ),
+      })?;
+      Some(format_message_slots(
+        &format!("{name}::bvar: {{}} is not a valid Boolean variable."),
         &[bad],
       ))
     }
@@ -2032,8 +2193,7 @@ fn is_invalid_named_group(group: &Expr) -> bool {
   matches!(
     name.as_str(),
     "SymmetricGroup" | "AlternatingGroup" | "CyclicGroup" | "DihedralGroup"
-  ) && matches!(args.as_slice(), [degree]
-    if !matches!(degree, Expr::Integer(_) | Expr::BigInteger(_)))
+  ) && !matches!(args.as_slice(), [Expr::Integer(degree)] if *degree >= 0)
 }
 
 /// Whether `spec` is no sequence specification of the string functions: a

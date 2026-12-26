@@ -13578,9 +13578,9 @@ pub fn graph_accessor_ast(
     let mut out: Vec<usize> = pairs
       .iter()
       .filter_map(|&(a, b)| {
-        if a == v && b != v {
+        if a == v {
           Some(b)
-        } else if b == v && a != v {
+        } else if b == v {
           Some(a)
         } else {
           None

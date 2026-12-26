@@ -363,6 +363,14 @@ pub fn bessel_j_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "BesselJZero expects 2 or 3 arguments".into(),
     ));
   }
+  // Orders n and -n share their zeros.
+  if let Expr::Integer(n) = &args[0]
+    && *n < 0
+  {
+    let mut positive = args.to_vec();
+    positive[0] = Expr::Integer(-n);
+    return bessel_j_zero_ast(&positive);
+  }
 
   // Extract numeric values, accepting Integer / Real / BigFloat (so that
   // N[BesselJZero[n, k], precision] flows through after N propagates the
@@ -420,6 +428,14 @@ pub fn bessel_y_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "BesselYZero expects exactly 2 arguments".into(),
     ));
+  }
+  // Orders n and -n share their zeros.
+  if let Expr::Integer(n) = &args[0]
+    && *n < 0
+  {
+    let mut positive = args.to_vec();
+    positive[0] = Expr::Integer(-n);
+    return bessel_y_zero_ast(&positive);
   }
   // Same Integer/Real/BigFloat extraction as bessel_j_zero_ast so that
   // N[BesselYZero[n, k], precision] flows through to the numeric path.

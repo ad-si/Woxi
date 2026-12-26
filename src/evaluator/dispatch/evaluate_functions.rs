@@ -12003,12 +12003,49 @@ crate::syntax::MessagePiece::Text(".".to_string()),
                 None
               }
             }
-            "Abs" | "RealAbs" => {
+            "Abs" | "RealAbs" | "Re" | "Ramp" | "UnitTriangle"
+            | "TriangleWave" | "HeavisideLambda" | "LogisticSigmoid"
+            | "AiryAi" | "AiryBi" | "FresnelS" | "FresnelC" | "SinIntegral"
+            | "Fibonacci" | "Haversine" | "Gudermannian" => {
               if args.len() == 1 {
                 is_continuous_on_reals(&args[0], vars)
               } else {
                 None
               }
+            }
+            "Clip" if !args.is_empty() => {
+              if args[1..].iter().any(|a| expr_mentions_vars(a, vars)) {
+                None
+              } else {
+                is_continuous_on_reals(&args[0], vars)
+              }
+            }
+            "Max" | "Min" => {
+              let parts: Vec<Option<bool>> = args
+                .iter()
+                .map(|a| is_continuous_on_reals(a, vars))
+                .collect();
+              if parts.contains(&Some(false)) {
+                Some(false)
+              } else {
+                parts.iter().all(|p| *p == Some(true)).then_some(true)
+              }
+            }
+            "Surd" if matches!(args.get(1), Some(Expr::Integer(n)) if *n > 0 && n % 2 == 1) => {
+              is_continuous_on_reals(&args[0], vars)
+            }
+            // Steps, jumps and poles along the variable itself.
+            "IntegerPart" | "FractionalPart" | "Mod" | "Quotient"
+            | "UnitStep" | "HeavisideTheta" | "HeavisidePi" | "UnitBox"
+            | "PrimePi" | "SawtoothWave" | "SquareWave" | "KroneckerDelta"
+            | "DiracDelta" | "Zeta" | "ArcSin" | "ArcCot"
+              if matches!(args.first(), Some(Expr::Identifier(s)) if vars.contains(s))
+                && args[1..].iter().all(|a| {
+                  !expr_mentions_vars(a, vars)
+                    || matches!(a, Expr::Identifier(_))
+                }) =>
+            {
+              Some(false)
             }
             // Functions not continuous on all reals
             "Tan" | "Cot" | "Sec" | "Csc" | "Log" | "Sqrt" | "Floor"

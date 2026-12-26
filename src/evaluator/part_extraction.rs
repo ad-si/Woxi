@@ -1768,9 +1768,16 @@ fn extract_part_ast_rest(
           &args[0],
           &args[1],
           args.get(2),
-          |selected| Expr::FunctionCall {
-            name: name.clone(),
-            args: selected.into(),
+          |mut selected| {
+            // A single term or factor stands for itself.
+            if selected.len() == 1 && matches!(name.as_str(), "Plus" | "Times")
+            {
+              return selected.remove(0);
+            }
+            Expr::FunctionCall {
+              name: name.clone(),
+              args: selected.into(),
+            }
           },
         );
       }

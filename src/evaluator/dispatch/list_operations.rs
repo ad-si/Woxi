@@ -4507,8 +4507,11 @@ pub fn dispatch_list_operations(
           match pattern.as_ref() {
             Expr::Integer(_) => depth != 1,
             Expr::List(p) => {
-              p.iter().all(|i| matches!(i, Expr::Integer(_)))
-                && p.len() != depth
+              // (A sequence pattern may stand for any number of indices.)
+              p.iter().all(|i| {
+                matches!(i, Expr::Integer(_) | Expr::Real(_))
+                  || matches!(i, Expr::Pattern { blank_type: 1, .. })
+              }) && p.len() != depth
             }
             _ => false,
           }
@@ -7321,6 +7324,14 @@ pub fn dispatch_list_operations(
             crate::emit_message(
               "Indexed::ind: The index 0 is not a nonzero integer.",
             );
+            return Some(Ok(unevaluated("Indexed", args)));
+          }
+          other if crate::functions::predicate_ast::is_numeric_q(other) => {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "Indexed::ind: The index ",
+              other,
+              " is not a nonzero integer.",
+            ));
             return Some(Ok(unevaluated("Indexed", args)));
           }
           _ => {

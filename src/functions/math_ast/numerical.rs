@@ -2167,7 +2167,6 @@ pub fn set_precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A precision is a real number.
   if !matches!(target, Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity")
-    && !matches!(target, Expr::List(_))
     && !crate::functions::predicate_ast::is_numeric_q(target)
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(

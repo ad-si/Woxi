@@ -26,6 +26,7 @@ mod quantity_functions;
 mod string_functions;
 pub(crate) mod structural;
 mod timeseries_functions;
+mod trace;
 pub(crate) mod unknown_options;
 mod wavelet_functions;
 

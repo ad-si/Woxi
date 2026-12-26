@@ -636,6 +636,10 @@ pub fn dispatch_linear_algebra_functions(
   }
 
   match name {
+    // The exponent is a single number.
+    "MatrixPower" if args.len() >= 2 && matches!(&args[1], Expr::List(_)) => {
+      return Some(Ok(unevaluated(name, args)));
+    }
     "Dot" if args.len() == 2 => {
       return Some(crate::functions::linear_algebra_ast::dot_ast(args));
     }

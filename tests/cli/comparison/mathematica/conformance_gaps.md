@@ -11951,8 +11951,7 @@ These reference-page examples still time out or diverge in Woxi:
   OverwriteTarget -> False]`) fails as documented ("file2 must not exist");
   the message text (`RenameFile::eexist` / `RenameFile::filex`) is inferred
   from `CopyFile`'s and unverified.
-- `Trace[expr, form, TraceAbove -> …]`: `Trace` only records the input and the
-  result, so patterns and `TraceAbove` are not implemented.
+- The options of `Trace` (`TraceAbove`, `TraceDepth`, …) are not implemented.
 - `FindMinimumCostFlow` (and its `EdgeCost` / `EdgeCapacity` options) is not
   implemented.
 ## Wavelets (parameter sweep, round 5)
@@ -16606,7 +16605,6 @@ Found by replacing one part of a test snippet by another value.
   `Reduce[E^b > 12, b]` treats `b` as real.
 - `Solve[E^b == 12 a, b, Reals]` does not state the condition `a > 0`.
 - `Series[EllipticE[m], {m, 1, 1}]` (logarithmic terms) stays unevaluated.
-- `Trace[expr, form]` is not implemented.
 - `Integrate[x^2 Cot[2 x], x]` keeps its factors apart, and
   `Integrate[x^3 Tanh[2 x + 1], x]` stays unevaluated.
 - `Sum[1/2^k, {k, 1, Infinity}, {k, 1, Infinity}]` (an index given twice) is 1
@@ -16739,3 +16737,44 @@ Found with seeds 1104 and 1105:
   `DiscreteWaveletTransform::maxl`, `CellularAutomaton::offtg` and
   `MaxDetect::invh`.
 - The block order of `JordanReduce`.
+
+Found with seed 1106:
+
+- `Trace` leaves out the steps inside of `Table`, `Module` and other scoping
+  constructs, and those of numbers like `1/2` and `2 + 3 I`.
+- `FindInstance` picks other solutions: WL prefers 0, then a rational root,
+  then the first root, as a `Root` object from degree 3 on. A periodic
+  equation gives a parametric solution instead of a number.
+- `InverseSeries` of a series that starts with a power above 1.
+- `Integrate` of a rational function over the square of a linear polynomial
+  gives `Log[1 + 2 t + t^2]/2` instead of `Log[1 + t]` and other constants;
+  `ArcCos[x]/x^2`, `Cos[x^2.5]/x` and `Log[Cos[x]]` over an interval.
+- `Sum[(1/2)^k/k, {k, 2, Infinity}]` and similar logarithmic series are not
+  brought over a common denominator, and `2 Log[2]` is `Log[4]` in WL.
+- `AsymptoticLess` and its relatives with symbolic exponents or bounded
+  oscillations such as `Sin[x]` against 2.
+- `FunctionContinuous` with steps of parameters (`Floor[y]`, conditional in
+  WL), products like `Sin[Pi x] Floor[x]`, `UnitStep[x^2]`, `Boole`,
+  `BesselJ` and conditions other than `x > 0`.
+- `Exponent` with functions of the variable (`Exponent[x Sin[x], x]` is 1 in
+  WL), and of `1/(1 + x)`.
+- `PolyGamma` of fractional order, `GroebnerBasis` with complex coefficients,
+  `SmithWatermanSimilarity` and `NeedlemanWunschSimilarity` with a negative
+  `GapPenalty`.
+- `PolygonAngle` of self-intersecting polygons or repeated points.
+- `SurvivalFunction[StudentTDistribution[3], x]` in closed form, and
+  `PDF[NoncentralChiSquareDistribution[3, 2], 4]`.
+- `NSolve` drops the multiplicity of the solutions of a system.
+- `-Sequence[1, 2]` is `Times[-1, 1, 2]` in WL.
+- `Solve[False, Reals]`, `Solve[True, Integers]`.
+- `Normal` of an invalid `SparseArray` still expands it, and
+  `(a*b*c)[[{2}]]` keeps the head `Times`.
+- `BesselJZero[-2, x]` with a symbolic index stays as it is in WL.
+- Lags of `CorrelationFunction`, `CovarianceFunction` and
+  `PartialCorrelationFunction` that are lists, and `::bdlag` for lags that are
+  no integers.
+- Messages: `ReplacePart::pkspec1` and `::int`, `Repeated::range` and
+  `::order`, `NSum::itraw` and `::write`, `TakeList::seqs`, `Volume::reg`,
+  `EdgeList::graph` of an invalid graph, `MovingMap::wsizen`,
+  `ReverseGraph::argx`, `CrossingDetect::arg1`, and `Reduce::bdomv` before
+  `Reduce::disj`.

@@ -3124,10 +3124,18 @@ pub fn leap_year_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(bool_expr(false));
     }
     // Accept list format: LeapYearQ[{year}] or LeapYearQ[{year, month, day}]
-    Expr::List(items) if !items.is_empty() => match extract_year(&items[0]) {
-      Some(y) => y,
-      None => return Ok(bool_expr(false)),
-    },
+    Expr::List(items) if !items.is_empty() => {
+      if let Some(y) = extract_year(&items[0]) {
+        y
+      } else {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LeapYearQ::date: Expression ",
+          &args[0],
+          " cannot be interpreted as a date specification.",
+        ));
+        return Ok(unevaluated("LeapYearQ", args));
+      }
+    }
     // Accept DateObject: LeapYearQ[DateObject[{year, ...}]]
     Expr::FunctionCall { name, args: dargs }
       if name == "DateObject" && !dargs.is_empty() =>

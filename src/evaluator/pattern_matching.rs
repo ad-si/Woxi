@@ -1373,7 +1373,7 @@ pub fn try_replace_top(
     };
     let (pat_expr, condition) = extract_pattern_and_condition(pattern);
     let pat_expr = canonical_pattern(&pat_expr);
-    if contains_pattern(&pat_expr) {
+    if has_pattern_construct(&pat_expr) {
       if let Some(result) = try_ast_pattern_replace_single(
         expr,
         &pat_expr,
@@ -1385,8 +1385,8 @@ pub fn try_replace_top(
       continue;
     }
     // Simple string-based matching at top level
-    if expr_to_string(expr) == expr_to_string(pattern)
-      && crate::syntax::same_imaginary_units(expr, pattern)
+    if expr_to_string(expr) == expr_to_string(&pat_expr)
+      && crate::syntax::same_imaginary_units(expr, &pat_expr)
     {
       return Ok(Some((**replacement).clone()));
     }

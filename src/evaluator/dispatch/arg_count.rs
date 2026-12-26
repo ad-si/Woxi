@@ -3884,7 +3884,10 @@ pub fn check_machine_int_args(
     };
   // A matrix order or a vector length counts from 1.
   let below_one = matches!(name, "ToeplitzMatrix" | "UnitVector")
-    && matches!(arg, Expr::Integer(n) if *n < 1);
+    && matches!(arg, Expr::Integer(n) if *n < 1)
+    || matches!(name, "ToeplitzMatrix" | "HankelMatrix")
+      && !positive(arg)
+      && numeric(arg);
   // A transform matrix size is a positive integer, never a symbol.
   let not_positive = matches!(name, "FourierDCTMatrix" | "FourierDSTMatrix")
     && !matches!(arg, Expr::Integer(n) if *n >= 1);

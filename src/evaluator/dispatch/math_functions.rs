@@ -9736,9 +9736,18 @@ fn pairwise_column_statistic(
     })
     .collect();
   let mut out = Vec::with_capacity(width);
-  for ci in &columns {
-    let mut row = Vec::with_capacity(width);
-    for cj in &columns {
+  // The matrix is symmetric, and every column agrees with itself.
+  for (i, ci) in columns.iter().enumerate() {
+    let mut row: Vec<Expr> = Vec::with_capacity(width);
+    for (j, cj) in columns.iter().enumerate() {
+      if i == j {
+        row.push(Expr::Integer(1));
+        continue;
+      }
+      if let Some(Expr::List(above)) = out.get(j) {
+        row.push(above[i].clone());
+        continue;
+      }
       row.push(crate::evaluator::evaluate_expr_to_expr(&call(
         name,
         vec![ci.clone(), cj.clone()],

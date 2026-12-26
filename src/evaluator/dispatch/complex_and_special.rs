@@ -3624,7 +3624,8 @@ fn needs_paren_in_product(expr: &Expr) -> bool {
   match expr {
     // A held term draws as its content and is bracketed like it.
     Expr::FunctionCall { name, args }
-      if matches!(name.as_str(), "HoldForm" | "Defer") && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "HoldCompleteForm" | "Defer")
+        && args.len() == 1 =>
     {
       needs_paren_in_product(&args[0])
     }
@@ -3848,7 +3849,7 @@ fn box_signed_operand(expr: &Expr) -> Expr {
 /// negative numbers do: `(1+x)^2`, `(x y)^z`, `(-x)^y`, `(-2)^y`.
 fn needs_paren_as_power_base(base: &Expr) -> bool {
   if let Expr::FunctionCall { name, args } = base
-    && matches!(name.as_str(), "HoldForm" | "Defer")
+    && matches!(name.as_str(), "HoldForm" | "HoldCompleteForm" | "Defer")
     && args.len() == 1
   {
     return needs_paren_as_power_base(&args[0]);
@@ -6328,12 +6329,10 @@ fn default_box_form(expr: &Expr) -> Expr {
     // `HoldForm[expr]` draws as its content but marks the box tree with a
     // `TagBox` naming it, as the TraditionalForm boxes do.
     Expr::FunctionCall { name, args }
-      if name == "HoldForm" && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "HoldCompleteForm")
+        && args.len() == 1 =>
     {
-      call(
-        "TagBox",
-        vec![expr_to_box_form(&args[0]), id_expr("HoldForm")],
-      )
+      call("TagBox", vec![expr_to_box_form(&args[0]), id_expr(name)])
     }
     // `PolynomialForm[p, opts]` sets `p` in standard order unless
     // `TraditionalOrder -> True` asks for the descending one, tagged with
@@ -7657,7 +7656,8 @@ fn tf_needs_paren_factor(expr: &Expr) -> bool {
     Expr::Comparison { .. } => true,
     // A held term draws as its content and is bracketed like it.
     Expr::FunctionCall { name, args }
-      if matches!(name.as_str(), "HoldForm" | "Defer") && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "HoldCompleteForm" | "Defer")
+        && args.len() == 1 =>
     {
       tf_needs_paren_factor(&args[0])
     }
@@ -9857,7 +9857,7 @@ fn tf_script_base(expr: &Expr) -> Expr {
 fn tf_script_needs_parens(expr: &Expr) -> bool {
   // `HoldForm` draws nothing, so what it holds decides.
   if let Expr::FunctionCall { name, args } = expr
-    && matches!(name.as_str(), "HoldForm" | "Defer")
+    && matches!(name.as_str(), "HoldForm" | "HoldCompleteForm" | "Defer")
     && args.len() == 1
   {
     return tf_script_needs_parens(&args[0]);
@@ -10221,7 +10221,7 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     }
     // `HoldForm` leaves a mark on the box tree — a `TagBox` naming it — so
     // the boxes still say the expression was held; it draws as its content.
-    "HoldForm" if args.len() == 1 => {
+    "HoldForm" | "HoldCompleteForm" if args.len() == 1 => {
       struct Reset(bool);
       impl Drop for Reset {
         fn drop(&mut self) {
@@ -10232,11 +10232,11 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
         let _reset = Reset(TF_HELD.replace(true));
         tf(&args[0])
       };
-      call("TagBox", vec![inner, id_expr("HoldForm")])
+      call("TagBox", vec![inner, id_expr(name)])
     }
     // Wrappers that only hold or re-label their content: typeset what is
     // inside them.
-    "HoldComplete" | "HoldCompleteForm" | "Defer" | "Identity"
+    "HoldComplete" | "Defer" | "Identity"
     | "TraditionalForm" | "StandardForm" | "DisplayForm" | "OutputForm"
     | "Text"
       if args.len() == 1 =>

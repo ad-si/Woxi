@@ -2274,14 +2274,24 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // -Infinity must be returned through the evaluator so it gets
       // canonicalized to the same form `DirectedInfinity[-1]` / unary-minus
       // that the REPL displays as `-Infinity`.
-      let return_neg_infinity = || -> Result<Expr, InterpreterError> {
-        crate::evaluator::evaluate_expr_to_expr(&neg1(Expr::Identifier(
-          "Infinity".to_string(),
-        )))
+      // Integrating backwards changes the sign.
+      let backwards = match (
+        crate::functions::math_ast::try_eval_to_f64(lo),
+        crate::functions::math_ast::try_eval_to_f64(hi),
+      ) {
+        (Some(from), Some(to)) => from > to,
+        _ => false,
+      };
+      let signed_infinity = |negative: bool| -> Result<Expr, InterpreterError> {
+        let infinity = id_expr("Infinity");
+        if negative == backwards {
+          return Ok(infinity);
+        }
+        crate::evaluator::evaluate_expr_to_expr(&neg1(infinity))
       };
       match &args[0] {
         Expr::Identifier(s) if s == "Infinity" && lo_ne_hi => {
-          return Ok(id_expr("Infinity"));
+          return signed_infinity(false);
         }
         Expr::UnaryOp {
           op: UnaryOperator::Minus,
@@ -2289,7 +2299,7 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } if matches!(operand.as_ref(), Expr::Identifier(s) if s == "Infinity")
           && lo_ne_hi =>
         {
-          return return_neg_infinity();
+          return signed_infinity(true);
         }
         Expr::FunctionCall { name, args: da }
           if name == "DirectedInfinity"
@@ -2297,7 +2307,7 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             && matches!(&da[0], Expr::Integer(-1))
             && lo_ne_hi =>
         {
-          return return_neg_infinity();
+          return signed_infinity(true);
         }
         _ => {}
       }
@@ -25954,13 +25964,25 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Rule { pattern, .. } => pattern.as_ref(),
       _ => continue,
     };
+    let ivar = || {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Series::ivar: ",
+        var,
+        " is not a valid variable.",
+      ));
+    };
     if is_invalid_calculus_variable(var) {
-      for _ in 0..2 {
-        crate::emit_message(&format!(
-          "Series::ivar: {} is not a valid variable.",
-          crate::syntax::expr_to_message_form(var)
-        ));
-      }
+      ivar();
+      ivar();
+      return Ok(unevaluated("Series", args));
+    }
+    if matches!(var, Expr::List(_)) {
+      ivar();
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Series::sspec: ",
+        spec,
+        " is not a valid expansion point specification.",
+      ));
       return Ok(unevaluated("Series", args));
     }
   }

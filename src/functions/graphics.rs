@@ -31740,7 +31740,9 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
         {
           svg_escape(&graphics_text_content(expr))
         }
-        "HoldForm" if args.len() == 1 => expr_to_svg_markup(&args[0]),
+        "HoldForm" | "HoldCompleteForm" if args.len() == 1 => {
+          expr_to_svg_markup(&args[0])
+        }
         // `Defer[expr]` is typeset as `expr` alone, exactly like `HoldForm`.
         "Defer" if args.len() == 1 => {
           expr_to_svg_markup(&call1("HoldForm", args[0].clone()))

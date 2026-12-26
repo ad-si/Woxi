@@ -2886,6 +2886,18 @@ pub fn spearman_rho_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (Some(rx), Some(ry)) = (average_ranks(x), average_ranks(y)) else {
     return rctneqln();
   };
+  let constant = |ranks: &[Expr]| {
+    ranks
+      .iter()
+      .all(|r| crate::evaluator::pattern_matching::expr_equal(r, &ranks[0]))
+  };
+  if constant(&rx) || constant(&ry) {
+    crate::emit_message(
+      "SpearmanRho::zrvr: The input data has zero variance. The statistic \
+       cannot be computed.",
+    );
+    return Ok(id_expr("Indeterminate"));
+  }
   crate::evaluator::evaluate_function_call_ast(
     "Correlation",
     &[Expr::List(rx.into()), Expr::List(ry.into())],

@@ -872,6 +872,33 @@ pub fn symmetrize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     None => args[0].clone(),
   };
   let Some(dims) = tensor_dims(&dense) else {
+    if let Expr::List(rows) = &dense {
+      crate::emit_message(
+        "Symmetrize::rect: Nonrectangular array encountered.",
+      );
+      // Only the levels at which it is an array have slots.
+      let widths: Vec<Option<usize>> = rows
+        .iter()
+        .map(|r| match r {
+          Expr::List(row) => Some(row.len()),
+          _ => None,
+        })
+        .collect();
+      let rank = if widths.windows(2).all(|w| w[0] == w[1]) {
+        2
+      } else {
+        1
+      };
+      if let Some(spec) = args.get(1)
+        && let Err(SymmetryError::BeyondRank(slot)) =
+          Symmetry::parse(spec, rank)
+      {
+        crate::emit_message(&format!(
+          "Symmetrize::symmrank: Symmetry specification moves index {slot} \
+           beyond tensor rank {rank}."
+        ));
+      }
+    }
     return Ok(unevaluated());
   };
   // A scalar has no slots to permute, and no symmetry asks for nothing.
