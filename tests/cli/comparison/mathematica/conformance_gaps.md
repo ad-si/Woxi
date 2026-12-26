@@ -32,6 +32,18 @@ a flat surface at height 0 over the unit square, inside a unit box, whatever
 the data is. Woxi draws the data as usual, over its default index ranges.
 The rule behind Mathematica's degenerate surface is unknown.
 
+### StandardForm boxes of `Column` with a spacing, options or `Frame`
+
+`ToBoxes[Column[{a, b}]]` and `ToBoxes[Column[{a, b}, Center]]` give the
+`TagBox[GridBox[{{a}, {b}}, GridBoxAlignment -> …, DefaultBaseStyle ->
+"Column", GridBoxItemSize -> …], "Column"]` that notebooks store. The forms
+Woxi gives for a spacing (`GridBoxSpacings -> {"Columns" -> {{Automatic}},
+"Rows" -> {{s}}}`) and an `ItemStyle` (`GridBoxItemStyle -> {"Columns" ->
+{{s}}, "Rows" -> {{s}}}`), and their position among the options, are not
+verified against wolframscript. Any other option (`Frame`, `Background`,
+`Dividers`, …) leaves the boxes as the plain call `RowBox[{"Column", "[",
+…, "]"}]`.
+
 ### StandardForm boxes of `Piecewise` are its plain call
 
 `ToBoxes[Piecewise[{{a, b}, {c, d}}, 0]]` is
@@ -90,7 +102,8 @@ holds the scripts of a graphics `Text` primitive to that minimum
 (`Graphics[Text[Subscript["F", "net"], {0, 0}]]` sets `net` at 90 % of
 `F`), but tick labels (`10^5`), plot and axes labels, legends and control
 labels still set every script at 70 % of its base, and a digit script
-folded into a Unicode glyph (`x₂`) keeps that glyph's own size. The widths
+folded into a Unicode glyph (`x₂`) keeps that glyph's own size, unless the
+base or the script has a size of its own. The widths
 used to place an offset `Text` also still count a script at 70 %.
 
 ### Inline box code in a graphics `Text` is never italic
@@ -8791,6 +8804,13 @@ point positions, counts, colors and radii, except for:
   plots full size, so the mesh points look much smaller when the picture is
   scaled down.
 
+### Mesh points of a `ParametricPlot3D` curve lie over the line
+
+A Demonstration's snapshots of a `ParametricPlot3D` curve with
+`PlotStyle -> Thick, Mesh -> 20` and `MeshShading` show the black mesh points
+mostly hidden by the line, only their edges sticking out beside it. Woxi draws
+the points over the line, so they stand out more.
+
 ### Side-by-side comparison with wolframscript: remaining differences
 
 Found comparing the pictures of the Wolfram-Language-Graphics-Tests suite
@@ -9708,6 +9728,12 @@ internal hash order. Woxi keeps input order.
   notebook pictures show; only `VertexRenderingFunction -> f` is applied.
   Whether the other legacy rendering options behave the same when delayed
   is not verified.
+- **`GraphPlot[…, VertexLabeling -> True, VertexRenderingFunction -> f]`**:
+  the name labels are set up and to the right of each vertex next to what
+  `f` draws, as stored notebook pictures show. That the labels stay with
+  `VertexRenderingFunction -> None` is taken over from `GraphPlot3D`
+  (verified there), not verified for `GraphPlot`. The exact color WL gives
+  a `Text` that `f` draws without a color of its own is not verified.
 - **`GraphPlot` `PlotStyle`**: Woxi applies `PlotStyle -> s` to the edges
   only (unless `EdgeStyle` is given); how WL combines it with the default
   vertex style is not verified.
@@ -12492,6 +12518,13 @@ so its wording can differ from WL's older curated text, and territories the
 Factbook does not describe (French overseas departments, the Gaza Strip, the
 West Bank, Western Sahara, the Aland Islands) give `Missing["NotAvailable",
 "FlagDescription"]`.
+`"InternationalOrganizations"` lists the memberships of the current CIA World
+Factbook "International organization participation" entry (see
+`scripts/gen_country_organizations.py`), named with WL's organization names.
+Only organizations WL has a name for are listed, observers, partners and
+candidates are left out, and memberships that changed since WL's curated data
+differ; territories the Factbook has no entry for give
+`Missing["NotAvailable", "InternationalOrganizations"]`.
 
 ### CityData beyond the verified cities
 
@@ -12649,6 +12682,15 @@ internal heuristic); Woxi gives the nearest integers `1001` and `-1001`.
 
 ## `CylindricalDecomposition` and `Reduce` of polynomial inequalities
 
+Linear formulas are decomposed exactly, but where two bounds of a variable
+tie (`y > x && y > -x` at `x == 0`) the tie goes to the cell of the bound
+listed later (`(x < 0 && y > -x) || (x >= 0 && y > x)`), and cells from
+different disjuncts are merged only when they are adjacent pieces of the
+same cell. A closed interval whose ends meet somewhere stays one closed
+cell (`x >= 0 && 0 <= y <= x`, as `Reduce` writes it), and is a point only
+where its ends meet everywhere. Wolfram may attach the boundary to the other side, split it
+into a cell of its own, or merge cells differently. Nonlinear formulas go
+through `Reduce` over the reals and stay unevaluated where it does.
 Polynomial inequalities in two to four real variables are decomposed when
 every later variable enters with degree one or two or as `a y^n + b` with an
 even `n`. A boundary point goes to the cell on its left whose description
@@ -13886,6 +13928,18 @@ picture's top and bottom edges. With an explicit `ViewAngle` the scale comes
 from the view volume alone (calibrated without `SphericalRegion`); how
 wolframscript combines the two has not been measured.
 
+### Which 3D scenes an explicit `AspectRatio` stretches
+
+Woxi stretches a scene to an explicit `AspectRatio -> r` only when its box is
+not drawn (`Boxed -> False`). The rule is inferred from snapshots: every
+stretched one is unboxed, while four of a boxed `SphericalPlot3D` at
+`AspectRatio -> 1`, `ImageSize -> {325, 325}` (bodies from flat to three times
+as tall as wide) keep the data's proportions. The web page of the same
+Demonstration, drawn by the Wolfram Cloud's own renderer, does stretch the
+boxed scene to a square. None of this has been checked with `wolframscript`,
+nor has a boxed scene with `AspectRatio -> Full` or an explicit `ViewAngle`,
+which Woxi still stretches.
+
 ### `ViewAngle` with an explicit `AspectRatio`
 
 With an explicit `ViewAngle`, Woxi stretches the square view volume to the
@@ -14539,11 +14593,27 @@ Show[ParametricPlot3D[{(1 - v) Cos[t], (1 - v) Sin[t], v}, {t, 0, 2 Pi},
 
 shades the cone in exactly the proportions of `Lighter[Brown, .5]`
 (`RGBColor[102, 90, 77]/255` on its dark side), which only white light
-gives. So a `ParametricPlot3D` `PlotStyle` color with no lights of its own,
-in a plot with no `Lighting` option, carries no `Lighting` in Woxi and is
-relit by an enclosing `Show`. Whether `Plot3D` or `ContourPlot3D` differ
-from `ParametricPlot3D` here, or the first snapshot has another cause, was
-not checked.
+gives. A third snapshot, of a tube extracted into a `Graphics3D` with white
+lights, shows a plain `PlotStyle -> Gray` still tinted brown and blue by the
+default lights. So Woxi leaves a `ParametricPlot3D` color without `Lighting`
+only when it was given in a `FaceForm` (and neither style nor plot names
+lights); a plain color carries the default lights. That `FaceForm` is what
+tells the two apart was not checked, nor whether `Plot3D` or `ContourPlot3D`
+do the same.
+
+## Text outside the `PlotRange` of a `Graphics3D` (unverified)
+
+```wolfram
+Graphics3D[{Sphere[{0, 0, 0}, .3], Text["below", {0, 0, -.75}]},
+ PlotRange -> {{-2.5, 2.5}, {-.5, 2.5}, {-.5, .5}}, ViewPoint -> {1, -2, 2}]
+```
+
+In a published Demonstration's snapshots a label placed like this one, a
+quarter unit below the box, is missing, while one lying on the box's lower
+edge is drawn. Snapshots of another, unboxed (`Boxed -> False`) scene do show
+axis names just past the ends of the range. Woxi draws text wherever it is
+anchored. Which condition decides was not checked, since no wolframscript was
+available.
 
 ## Highlight of a `PlotStyle` color under a plot's `Lighting` option (unverified)
 
@@ -15682,6 +15752,12 @@ The principal value does not exist. Both report `NIntegrate::ncvb`, but the
 meaningless estimate returned with it differs (Wolfram about `2.29*^158`,
 Woxi about `2490`).
 
+## Escaped spaces beside operators in inline box notation
+
+Not verified against `wolframscript`. In a string, Woxi reads the escaped
+space of `"\!\(a\ +\ b\)"` as a plain space, so the box renderer cannot tell
+it from the insignificant space of `"\!\(a + b\)"` and drops both. The front
+end is expected to keep the escaped one as extra room.
 ## Hypergeometric2F1 with large machine parameters
 
 Verified 2026-12-24 against mpmath at 60 digits. Wolfram's machine values

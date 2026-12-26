@@ -6147,6 +6147,12 @@ fn default_box_form(expr: &Expr) -> Expr {
       };
       grid_tag_box(rows, expr_to_box_form)
     }
+    // `Column[{a, b}, …]` is a one-column grid box tagged "Column".
+    Expr::FunctionCall { name, args }
+      if name == "Column" && column_tag_box(args).is_some() =>
+    {
+      column_tag_box(args).unwrap()
+    }
     Expr::FunctionCall { name, args }
       if name == "Subscript" && args.len() == 2 =>
     {
@@ -11382,6 +11388,126 @@ fn grid_tag_box(rows: &[Expr], cell: impl Fn(&Expr) -> Expr) -> Expr {
       str_expr("Grid"),
     ],
   )
+}
+
+/// The FrontEnd's box for `Column[{a, b, …}, alignment, spacing, opts]`: a
+/// one-column grid box in the "Column" base style, tagged so it reads back
+/// as a `Column`:
+/// `TagBox[GridBox[{{a}, {b}, …}, GridBoxAlignment -> {"Columns" ->
+/// {{Left}}}, DefaultBaseStyle -> "Column", GridBoxItemSize -> {…}],
+/// "Column"]`. A spacing becomes the rows' `GridBoxSpacings` and an
+/// `ItemStyle` the `GridBoxItemStyle`. `None` for arguments `Column` leaves
+/// as they are (no list, an option it does not box).
+fn column_tag_box(args: &[Expr]) -> Option<Expr> {
+  let Some(Expr::List(items)) = args.first() else {
+    return None;
+  };
+  let is_option =
+    |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  let positional: Vec<&Expr> =
+    args[1..].iter().take_while(|a| !is_option(a)).collect();
+  let options = &args[1 + positional.len()..];
+  if positional.len() > 2 || !options.iter().all(is_option) {
+    return None;
+  }
+  let rule = |k: Expr, v: Expr| Expr::Rule {
+    pattern: Box::new(k),
+    replacement: Box::new(v),
+  };
+  // `{"Columns" -> {{v}}}`-style specs, the value repeated for every one.
+  let cyclic = |v: Expr| Expr::List(vec![Expr::List(vec![v].into())].into());
+  let mut alignment = positional
+    .first()
+    .map_or_else(|| Expr::Identifier("Left".into()), |a| (*a).clone());
+  let mut spacing = positional.get(1).map(|s| (*s).clone());
+  let mut item_style = None;
+  for option in options {
+    let (Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = option
+    else {
+      return None;
+    };
+    match pattern.as_ref() {
+      Expr::Identifier(k) if k == "Alignment" => {
+        alignment = replacement.as_ref().clone();
+      }
+      Expr::Identifier(k) if k == "Spacings" => {
+        spacing = Some(replacement.as_ref().clone());
+      }
+      Expr::Identifier(k) if k == "ItemStyle" => {
+        item_style = Some(replacement.as_ref().clone());
+      }
+      _ => return None,
+    }
+  }
+  let rows: Vec<Expr> = items
+    .iter()
+    .map(|item| Expr::List(vec![expr_to_box_form(item)].into()))
+    .collect();
+  let mut grid_args = vec![
+    Expr::List(rows.into()),
+    rule(
+      Expr::Identifier("GridBoxAlignment".into()),
+      Expr::List(vec![rule(str_expr("Columns"), cyclic(alignment))].into()),
+    ),
+    rule(
+      Expr::Identifier("DefaultBaseStyle".into()),
+      str_expr("Column"),
+    ),
+    rule(
+      Expr::Identifier("GridBoxItemSize".into()),
+      Expr::List(
+        vec![
+          rule(
+            str_expr("Columns"),
+            cyclic(Expr::Identifier("Automatic".into())),
+          ),
+          rule(
+            str_expr("Rows"),
+            cyclic(Expr::Identifier("Automatic".into())),
+          ),
+        ]
+        .into(),
+      ),
+    ),
+  ];
+  if let Some(style) = item_style {
+    grid_args.push(rule(
+      Expr::Identifier("GridBoxItemStyle".into()),
+      Expr::List(
+        vec![
+          rule(str_expr("Columns"), cyclic(style.clone())),
+          rule(str_expr("Rows"), cyclic(style)),
+        ]
+        .into(),
+      ),
+    ));
+  }
+  if let Some(spacing) = spacing {
+    grid_args.push(rule(
+      Expr::Identifier("GridBoxSpacings".into()),
+      Expr::List(
+        vec![
+          rule(
+            str_expr("Columns"),
+            cyclic(Expr::Identifier("Automatic".into())),
+          ),
+          rule(str_expr("Rows"), cyclic(spacing)),
+        ]
+        .into(),
+      ),
+    ));
+  }
+  Some(call(
+    "TagBox",
+    vec![call("GridBox", grid_args), str_expr("Column")],
+  ))
 }
 
 /// Convert an expression to its TraditionalForm box tree for typeset SVG
