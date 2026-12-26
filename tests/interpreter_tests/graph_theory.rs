@@ -2964,6 +2964,23 @@ mod two_way_rule {
   }
 
   #[test]
+  fn disconnected_small_cycles_keep_medium_heads() {
+    // Packing the components of a disconnected graph side by side widens
+    // the drawing, which shrinks its vertices against the whole width;
+    // the arrows of its small cycles still get `Arrowheads[Medium]`.
+    assert_eq!(
+      interpret(
+        "g=Normal[GraphPlot[{1->5,5->1,2->14,14->13,13->10,10->4,4->2, \
+         3->9,9->7,7->16,16->3,6->11,11->8,8->6,12->17,17->12,15->15}, \
+         DirectedEdges->True]]; \
+         First[Cases[g,Arrowheads[a_]:>a,Infinity]]"
+      )
+      .unwrap(),
+      "Medium"
+    );
+  }
+
+  #[test]
   fn many_vertex_graph_heads_are_two_and_a_half_vertex_radii() {
     // A graph of more than 20 vertices draws every arrowhead the same
     // size, 2.5 vertex radii long (`Arrowheads[2.5 r / width]`), as
