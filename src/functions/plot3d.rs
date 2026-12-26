@@ -3109,7 +3109,7 @@ fn styled_mesh_segment(
 
 /// The default mesh of a surface sampled on a `[i][j]` grid of heights
 /// (`ListPlot3D`'s data): `count` lines evenly spaced across each
-/// direction plus the outline. `to_box` maps fractional grid indices and a
+/// direction plus (with `outline`) the outline. `to_box` maps fractional grid indices and a
 /// height into the normalized box. Each cell is drawn as two triangles cut
 /// along its diagonal from `(i, j)` to `(i + 1, j + 1)`, so a line crossing
 /// a cell bends where it crosses that diagonal: it lies on the triangles
@@ -3117,6 +3117,7 @@ fn styled_mesh_segment(
 fn grid_mesh_lines(
   grid: &[Vec<f64>],
   count: usize,
+  outline: bool,
   to_box: &dyn Fn(f64, f64, f64) -> Point3D,
   camera: &Camera,
 ) -> Vec<MeshLine> {
@@ -3145,7 +3146,8 @@ fn grid_mesh_lines(
       }
     }
   };
-  for k in 0..=count + 1 {
+  let lines_drawn = if outline { 0..=count + 1 } else { 1..=count };
+  for k in lines_drawn {
     // The line at fractional row `fi`, across every column cell.
     let fi = k as f64 / (count + 1) as f64 * (rows - 1) as f64;
     let (i0, t) = cell(fi, rows);
@@ -3430,6 +3432,7 @@ fn parameter_grid_mesh_polylines_bent<P: Copy>(
 fn triangle_mesh_lines(
   tris: &[[(f64, f64, f64); 3]],
   count: usize,
+  outline: bool,
   extent: (f64, f64),
   to_box: &dyn Fn(f64, f64, f64) -> Point3D,
   camera: &Camera,
@@ -3463,6 +3466,9 @@ fn triangle_mesh_lines(
         }
       }
     }
+  }
+  if !outline {
+    return lines;
   }
   // The outline: edges used by a single triangle, in triangle order (not
   // the hash map's, which changes from run to run).
@@ -5337,22 +5343,8 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             let facet_style = cell_color_style(grid, i, j);
             // Color and polygon travel in a sublist so the directive does
             // not leak onto the quads drawn after it.
-            let mut quad: Vec<Expr> = Vec::new();
-            if let Some(style) = &facet_style {
-              if style.opacity < 1.0 {
-                quad.push(call1("Opacity", Expr::Real(style.opacity)));
-              }
-              if let Some((cr, cg, cb)) = style.color {
-                quad.push(call(
-                  "RGBColor",
-                  vec![
-                    Expr::Real(cr as f64 / 255.0),
-                    Expr::Real(cg as f64 / 255.0),
-                    Expr::Real(cb as f64 / 255.0),
-                  ],
-                ));
-              }
-            }
+            let mut quad: Vec<Expr> =
+              facet_style.as_ref().map_or_default(facet_directives);
             let cell = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
             if cell.iter().all(|&(p, q)| in_range(grid[p][q])) {
               quad.push(call1(
@@ -26428,25 +26420,23 @@ pub(crate) fn resample_scattered(
   Some(grid)
 }
 
-/// A polygon preceded by its `ColorFunction` color, if it has one.
-fn colored_polygon(color: Option<(u8, u8, u8)>, polygon: Expr) -> Expr {
-  match color {
-    Some((cr, cg, cb)) => Expr::List(
-      vec![
-        call(
-          "RGBColor",
-          vec![
-            Expr::Real(cr as f64 / 255.0),
-            Expr::Real(cg as f64 / 255.0),
-            Expr::Real(cb as f64 / 255.0),
-          ],
-        ),
-        polygon,
-      ]
-      .into(),
-    ),
-    None => polygon,
+/// The directives a `ColorFunction` style puts ahead of the facet it
+/// colors: its opacity, when translucent, and its color.
+fn facet_directives(style: &StyleState3D) -> Vec<Expr> {
+  let mut out = Vec::new();
+  if style.opacity < 1.0 {
+    out.push(call1("Opacity", Expr::Real(style.opacity)));
   }
+  if let Some((r, g, b)) = style.color {
+    out.push(call(
+      "RGBColor",
+      [r, g, b]
+        .iter()
+        .map(|&c| Expr::Real(c as f64 / 255.0))
+        .collect(),
+    ));
+  }
+  out
 }
 
 /// The part of `polygon` inside the convex polygon `hull` (counter-clockwise
@@ -26713,11 +26703,21 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut svg_height = DEFAULT_SIZE;
   let mut full_width = false;
   let mut mesh_mode = MeshMode::Default;
-  // `ColorFunction -> "SouthwestColors"` (or `ColorData["…"]`): colors the
-  // surface by height through the same named gradient `ColorFunction` uses
-  // for `Plot3D`-family density/contour plots, instead of the fixed
-  // blue-green-orange default.
-  let mut color_function: Option<String> = None;
+  // `ColorFunction` (and `ColorFunctionScaling`): colors the surface as
+  // `Plot3D`'s does, by a named gradient or a color head over the height or
+  // by a function of `x`, `y` and `z`.
+  let mut color_fn = FacetColorFunction::default();
+  // `BoundaryStyle`: the outline along the surface's edges, black by
+  // default; `None` turns it off. The default mesh draws its own outline,
+  // which a given style replaces.
+  let mut boundary_style = Some((
+    call1("GrayLevel", Expr::Integer(0)),
+    StyleState3D {
+      color: Some((0, 0, 0)),
+      ..StyleState3D::default()
+    },
+  ));
+  let mut boundary_explicit = false;
   // `PlotRange -> {zmin, zmax}`: clips (and re-normalizes the height color
   // of) the surface to that vertical range instead of the raw data extent,
   // same as `Plot3D`.
@@ -26742,6 +26742,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       replacement,
     } = opt
     {
+      color_fn.read_option(pattern, replacement);
       match pattern.as_ref() {
         Expr::Identifier(name) if name == "ImageSize" => {
           if let Some((w, h, fw)) =
@@ -26776,11 +26777,13 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             other => vec![other.clone()],
           });
         }
-        Expr::Identifier(name) if name == "ColorFunction" => {
-          color_function =
-            crate::functions::field_plot::color_function_scheme_name(
-              replacement,
-            );
+        Expr::Identifier(name)
+          if name == "BoundaryStyle"
+            && !matches!(replacement.as_ref(),
+              Expr::Identifier(n) if n == "Automatic") =>
+        {
+          boundary_style = parse_surface_boundary_style(replacement);
+          boundary_explicit = true;
         }
         // `PlotRange -> {zmin, zmax}`, or the z part of a per-axis
         // `{{xmin, xmax}, {ymin, ymax}, {zmin, zmax}}` (with `All` or
@@ -26803,21 +26806,6 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
   }
-
-  // The color a normalized height `t` (0 at the low end, 1 at the high end)
-  // is drawn in: a recognized `ColorFunction` scheme, or the surface's
-  // default height gradient when none was given (or it named a scheme Woxi
-  // does not have swatches for).
-  // `None` leaves the surface in the default theme's first material.
-  let color_at = |t: f64| -> Option<StyleState3D> {
-    let name = color_function.as_ref()?;
-    Some(StyleState3D {
-      color: Some(crate::functions::field_plot::apply_named_color_function(
-        name, t,
-      )),
-      ..StyleState3D::default()
-    })
-  };
 
   // Evaluate the data argument
   let evaled_data = evaluate_expr_to_expr(data)?;
@@ -27015,6 +27003,14 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let coord = |k: usize, n: usize, lo: f64, hi: f64| {
       lo + k as f64 * (hi - lo) / (n - 1).max(1) as f64
     };
+    let order0_heights = grid
+      .iter()
+      .flatten()
+      .filter(|z| z.is_finite())
+      .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &z| {
+        (lo.min(z), hi.max(z))
+      });
+    let order0_heights = z_clip.unwrap_or(order0_heights);
     let mut plates = Vec::new();
     for i in 0..rows.saturating_sub(1) {
       for j in 0..cols.saturating_sub(1) {
@@ -27031,13 +27027,15 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           coord(j + 1, cols, y_min, y_max),
         );
         let point = |x, y| point3d_expr([x, y, z]);
-        let mut content = surface_style_directives(
-          0,
-          surface_style,
-          color_function.is_some(),
-          &scene,
-        );
+        let mut content =
+          surface_style_directives(0, surface_style, color_fn.is_set(), &scene);
         content.push(call0("EdgeForm"));
+        if let Some(style) = color_fn.style_at(
+          [f64::midpoint(x0, x1), f64::midpoint(y0, y1), z],
+          [(x_min, x_max), (y_min, y_max), order0_heights],
+        ) {
+          content.extend(facet_directives(&style));
+        }
         content.push(call1(
           "Polygon",
           Expr::List(
@@ -27073,7 +27071,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     let mut render = vec![Expr::List(plates.into())];
     render.extend(args[1..].iter().filter(|o| !matches!(o, Expr::Rule { pattern, .. }
-      if matches!(&**pattern, Expr::Identifier(n) if matches!(n.as_str(), "InterpolationOrder"|"Mesh"|"MeshStyle"|"PlotStyle")))).cloned());
+      if matches!(&**pattern, Expr::Identifier(n) if matches!(n.as_str(), "InterpolationOrder"|"Mesh"|"MeshStyle"|"PlotStyle"|"ColorFunction"|"ColorFunctionScaling")))).cloned());
     render.push(crate::helpers::rule_expr(id_expr("Axes"), id_expr("True")));
     render.push(crate::helpers::rule_expr(
       id_expr("BoxRatios"),
@@ -27129,6 +27127,35 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let pad = [pad_of(false), pad_of(false), pad_of(z_clip.is_some())];
   let fill = pad.map(|s| 1.0 - 2.0 * s);
+
+  // The style `ColorFunction` gives the surface at a point of the
+  // normalized box, remembered by point: every sample is a corner of up to
+  // six triangles, each of which asks for it.
+  let color_cache: std::cell::RefCell<
+    std::collections::HashMap<(i64, i64, i64), Option<StyleState3D>>,
+  > = Default::default();
+  let color_at = |p: Point3D| -> Option<StyleState3D> {
+    if !color_fn.is_set() {
+      return None;
+    }
+    let key = grid_point_key(p);
+    if let Some(style) = color_cache.borrow().get(&key) {
+      return style.clone();
+    }
+    let along = |v: f64, half: f64, (lo, hi): (f64, f64)| {
+      lo + f64::midpoint(v / half, 1.0) * (hi - lo)
+    };
+    let style = color_fn.style_at(
+      [
+        along(p.x, fill[0], (x_min, x_max)),
+        along(p.y, fill[1], (y_min, y_max)),
+        along(p.z, fill[2] * Z_SCALE, (z_lo, z_lo + z_range)),
+      ],
+      [(x_min, x_max), (y_min, y_max), (z_lo, z_hi)],
+    );
+    color_cache.borrow_mut().insert(key, style.clone());
+    style
+  };
 
   // The surface's triangles in data coordinates: the two halves of each
   // grid cell, or the triangulation of scattered points.
@@ -27191,7 +27218,9 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     let mut segments =
       surface_level_lines(&surface_triangles, &fns, mesh_levels.as_deref());
-    segments.extend(triangulation_outline(&surface_triangles));
+    if !boundary_explicit {
+      segments.extend(triangulation_outline(&surface_triangles));
+    }
     segments
   });
 
@@ -27232,15 +27261,11 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             * fill[2],
         }
       });
-      let avg = t
-        .iter()
-        .map(|&k| (points[k].2.clamp(z_lo, z_hi) - z_lo) / z_range)
-        .sum::<f64>()
-        / 3.0;
       let [v0, v1, v2] = verts;
+      let facet_style = color_at(tri_center(v0, v1, v2));
       let (color, opacity) = shade_facet(
         SurfaceDefault::Theme(0),
-        color_at(avg).as_ref(),
+        facet_style.as_ref(),
         surface_style,
         triangle_normal(v0, v1, v2),
         tri_center(v0, v1, v2),
@@ -27249,7 +27274,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       base_facets.push(SmoothFacet {
         index: base.len(),
         world: verts,
-        style: color_at(avg),
+        style: facet_style,
         plot_style: None,
       });
       base.push(Triangle {
@@ -27270,7 +27295,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     shade_smoothly(&mut base, &base_facets, &scene.frame, |f, n, at| {
       shade_facet(
         SurfaceDefault::Theme(0),
-        f.style.as_ref(),
+        color_at(at).as_ref().or(f.style.as_ref()),
         surface_style,
         n,
         at,
@@ -27380,15 +27405,11 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           z: nz(zs[k]),
         });
 
-        let avg = zs
-          .iter()
-          .map(|z| (z.clamp(z_lo, z_hi) - z_lo) / z_range)
-          .sum::<f64>()
-          / 3.0;
+        let facet_style = color_at(tri_center(v0, v1, v2));
         let normal = triangle_normal(v0, v1, v2);
         let (color, opacity) = shade_facet(
           SurfaceDefault::Theme(0),
-          color_at(avg).as_ref(),
+          facet_style.as_ref(),
           surface_style,
           normal,
           tri_center(v0, v1, v2),
@@ -27398,7 +27419,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         facets.push(SmoothFacet {
           index: all_triangles.len(),
           world: [v0, v1, v2],
-          style: color_at(avg),
+          style: facet_style,
           plot_style: None,
         });
         let center = tri_center(v0, v1, v2);
@@ -27459,6 +27480,8 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .copied()
       .unwrap_or([0.0; 3])
   };
+  // A `ColorFunction` colors the surface at its vertices, so each facet
+  // blends between the colors of its corners, as in `Plot3D`.
   shade_smoothly_with(
     &mut all_triangles,
     &facets,
@@ -27467,7 +27490,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     |facet, normal, at| {
       shade_facet(
         SurfaceDefault::Theme(0),
-        facet.style.as_ref(),
+        color_at(at).as_ref().or(facet.style.as_ref()),
         surface_style,
         normal,
         at,
@@ -27520,15 +27543,24 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     z: (((z.clamp(z_lo, z_hi) - z_lo) / z_range) * 2.0 * Z_SCALE - Z_SCALE)
       * fill[2],
   };
+  let box_point = |p: &[f64; 3]| {
+    let (fi, fj) = frac(p[0], p[1]);
+    to_box(fi, fj, p[2])
+  };
+  // The outline is drawn where no mesh brings its own (`Mesh -> None`), and
+  // whenever a `BoundaryStyle` asks for it.
+  let boundary: Option<(&Expr, &StyleState3D, Vec<[[f64; 3]; 2]>)> =
+    boundary_style
+      .as_ref()
+      .filter(|_| boundary_explicit || mesh_mode == MeshMode::None)
+      .map(|(expr, style)| {
+        (expr, style, triangulation_outline(&surface_triangles))
+      });
   let mut mesh_lines = if let Some(segments) = &level_mesh {
     segments
       .iter()
       .map(|[a, b]| {
-        let point = |p: &[f64; 3]| {
-          let (fi, fj) = frac(p[0], p[1]);
-          to_box(fi, fj, p[2])
-        };
-        let line = mesh_segment(point(a), point(b), &camera);
+        let line = mesh_segment(box_point(a), box_point(b), &camera);
         match &mesh_style {
           Some(style) => styled_line_like(&line, style),
           None => line,
@@ -27550,6 +27582,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       triangle_mesh_lines(
         &corners,
         15,
+        !boundary_explicit,
         ((rows - 1).max(1) as f64, (cols - 1).max(1) as f64),
         &to_box,
         &camera,
@@ -27557,7 +27590,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       let rows_of: Vec<Vec<f64>> =
         (0..rows).map(|i| grid[i][..cols].to_vec()).collect();
-      grid_mesh_lines(&rows_of, 15, &to_box, &camera)
+      grid_mesh_lines(&rows_of, 15, !boundary_explicit, &to_box, &camera)
     };
     if let Some(style) = &mesh_style {
       for line in &mut lines {
@@ -27603,6 +27636,18 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
+  }
+
+  if let Some((_, style, segments)) = &boundary {
+    mesh_lines.extend(segments.iter().map(|[a, b]| {
+      styled_mesh_segment(
+        box_point(a),
+        box_point(b),
+        &camera,
+        Some(*style),
+        ("rgb(0,0,0)", SURFACE_BOUNDARY_THICKNESS),
+      )
+    }));
   }
 
   let svg = generate_svg(
@@ -27683,9 +27728,22 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   complex_content.extend(surface_style_directives(
     0,
     surface_style,
-    color_function.is_some(),
+    color_fn.is_set(),
     &scene,
   ));
+  // A facet under a `ColorFunction` carries the style at its center and the
+  // colors of its corners, in a sublist so neither leaks onto the next.
+  let colored_facet = |polygon: Expr, points: &[Expr], center: [f64; 3]| {
+    let Some(style) = color_at(box_point(&center)) else {
+      return polygon;
+    };
+    let mut items = facet_directives(&style);
+    items.push(polygon);
+    attach_vertex_colors(&mut items, points, &|p| {
+      color_at(box_point(&p)).and_then(|s| s.color)
+    });
+    Expr::List(items.into())
+  };
   // Scattered points cover only their convex hull: a grid cell the hull's
   // edge cuts through is clipped to it, so a slanted edge stays straight
   // rather than stepping along the sampling grid.
@@ -27755,15 +27813,13 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                   .into(),
               ),
             );
-            let avg_z_norm = zs
-              .iter()
-              .map(|z| (z.clamp(z_lo, z_hi) - z_lo) / z_range)
-              .sum::<f64>()
-              / zs.len() as f64;
-            complex_content.push(colored_polygon(
-              color_at(avg_z_norm).and_then(|st| st.color),
-              polygon,
-            ));
+            let n = zs.len() as f64;
+            let center = [
+              piece.iter().map(|p| p[0]).sum::<f64>() / n,
+              piece.iter().map(|p| p[1]).sum::<f64>() / n,
+              zs.iter().map(|z| z.clamp(z_lo, z_hi)).sum::<f64>() / n,
+            ];
+            complex_content.push(colored_facet(polygon, &point_exprs, center));
           }
         }
         continue;
@@ -27781,22 +27837,27 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .into(),
         ),
       );
-      let avg_z_norm = [
+      let z = [
         grid[i][j],
         grid[i + 1][j],
         grid[i + 1][j + 1],
         grid[i][j + 1],
       ]
       .iter()
-      .map(|z| (z.clamp(z_lo, z_hi) - z_lo) / z_range)
+      .map(|z| z.clamp(z_lo, z_hi))
       .sum::<f64>()
         / 4.0;
+      let middle = |k, n, lo, hi| {
+        f64::midpoint(coord(k, n, lo, hi), coord(k + 1, n, lo, hi))
+      };
+      let center = [
+        middle(i, rows, x_min, x_max),
+        middle(j, cols, y_min, y_max),
+        z,
+      ];
       // A `ColorFunction` colors each quad; otherwise the surface's
       // directives above do.
-      complex_content.push(colored_polygon(
-        color_at(avg_z_norm).and_then(|st| st.color),
-        polygon,
-      ));
+      complex_content.push(colored_facet(polygon, &point_exprs, center));
     }
   }
   // The level-line mesh: its points join the complex's vertex list.
@@ -27844,12 +27905,19 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
       }
     };
-    for j in (0..cols).step_by(MESH_STEP) {
+    let on_outline = |k: usize, n: usize| k == 0 || k + 1 == n;
+    for j in (0..cols)
+      .step_by(MESH_STEP)
+      .filter(|&j| !boundary_explicit || !on_outline(j, cols))
+    {
       for i in 0..rows.saturating_sub(1) {
         push_segment(index_of[i][j], index_of[i + 1][j]);
       }
     }
-    for i in (0..rows).step_by(MESH_STEP) {
+    for i in (0..rows)
+      .step_by(MESH_STEP)
+      .filter(|&i| !boundary_explicit || !on_outline(i, rows))
+    {
       for j in 0..cols.saturating_sub(1) {
         push_segment(index_of[i][j], index_of[i][j + 1]);
       }
@@ -27868,6 +27936,31 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .into(),
       ));
     }
+  }
+  // The outline goes along too, so a shown surface keeps its rim.
+  if let Some((expr, _, segments)) = &boundary
+    && !segments.is_empty()
+  {
+    let lines: Vec<Expr> = segments
+      .iter()
+      .map(|ends| {
+        Expr::List(
+          ends
+            .iter()
+            .map(|p| point3d_expr([p[0], p[1], p[2].clamp(z_lo, z_hi)]))
+            .collect::<Vec<_>>()
+            .into(),
+        )
+      })
+      .collect();
+    complex_content.push(Expr::List(
+      vec![
+        boundary_thickness_expr(),
+        (*expr).clone(),
+        call1("Line", Expr::List(lines.into())),
+      ]
+      .into(),
+    ));
   }
   let complex = call(
     "GraphicsComplex",

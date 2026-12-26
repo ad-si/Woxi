@@ -53937,6 +53937,125 @@ mod list_plot_3d {
     assert!(standalone.contains("<polygon"));
   }
 
+  /// The distinct colors the surface of `code`'s `Graphics3D` is given at
+  /// its vertices (`{}` when it has none of its own).
+  fn list_plot3d_vertex_colors(code: &str) -> String {
+    clear_state();
+    interpret(&format!(
+      "Union[Flatten[Cases[{code}, \
+       Rule[VertexColors, c_] :> c, Infinity]]]"
+    ))
+    .unwrap()
+  }
+
+  // Regression: `ListPlot3D` read only named gradients as `ColorFunction`,
+  // so a color head or a function left the surface in its default orange.
+  #[test]
+  fn list_plot3d_color_function_heads_and_functions() {
+    // The height runs over 0, 1/2 and 1 once scaled.
+    let data = "{{0, 0, 0, 0}, {5, 5, 5, 5}, {10, 10, 10, 10}}";
+    let gray = "{RGBColor[0., 0., 0.], \
+                RGBColor[0.5019607843137255, 0.5019607843137255, \
+                0.5019607843137255], RGBColor[1., 1., 1.]}";
+    for f in ["GrayLevel", "(GrayLevel[#3] &)", "(GrayLevel[#2] &)"] {
+      assert_eq!(
+        list_plot3d_vertex_colors(&format!(
+          "ListPlot3D[{data}, ColorFunction -> {f}]"
+        )),
+        gray,
+        "{f}"
+      );
+    }
+    // The hue runs once around the color wheel.
+    assert_eq!(
+      list_plot3d_vertex_colors(&format!(
+        "ListPlot3D[{data}, ColorFunction -> Hue]"
+      )),
+      "{RGBColor[0., 1., 1.], RGBColor[1., 0., 0.]}"
+    );
+    // `ColorFunctionScaling -> False` hands over the heights themselves.
+    assert_eq!(
+      list_plot3d_vertex_colors(&format!(
+        "ListPlot3D[{data}, ColorFunctionScaling -> False, \
+         ColorFunction -> Function[{{x, y, z}}, If[z > 7, Red, Blue]]]"
+      )),
+      "{RGBColor[0., 0., 1.], RGBColor[1., 0., 0.]}"
+    );
+  }
+
+  #[test]
+  fn list_plot3d_color_function_colors_every_rendering() {
+    // Gray facets have equal channels; the default orange never does.
+    let has_only_gray_facets = |code: &str| {
+      let svg = export_svg(code);
+      let mut facets = 0;
+      for part in svg.split("fill=\"rgb(").skip(1) {
+        let channels: Vec<&str> =
+          part.split(')').next().unwrap().split(',').collect();
+        assert!(
+          channels[0] == channels[1] && channels[1] == channels[2],
+          "{code}: {channels:?}"
+        );
+        facets += 1;
+      }
+      facets > 0
+    };
+    clear_state();
+    let grid = "Table[x + y, {x, 5}, {y, 5}]";
+    let scattered = "{{0, 0, 1}, {4, 0, 2}, {0, 4, 3}, {4, 4, 5}, {1, 2, 9}}";
+    let options = "ColorFunction -> GrayLevel, Mesh -> None";
+    for code in [
+      format!("ListPlot3D[{grid}, {options}]"),
+      format!("ListPlot3D[{scattered}, {options}]"),
+      format!("ListPlot3D[{grid}, {options}, InterpolationOrder -> 0]"),
+      format!("Show[ListPlot3D[{grid}, {options}], Graphics3D[{{}}]]"),
+      format!("Show[ListPlot3D[{scattered}, {options}], Graphics3D[{{}}]]"),
+    ] {
+      assert!(has_only_gray_facets(&code), "{code}");
+    }
+  }
+
+  // Regression: a `ListPlot3D` without a mesh lost its outline, and
+  // `BoundaryStyle` was ignored.
+  #[test]
+  fn list_plot3d_boundary_style() {
+    // The segments of the lines drawn in each style of the structure.
+    let outline = |options: &str, style: &str| {
+      clear_state();
+      interpret(&format!(
+        "Total[Cases[ListPlot3D[Table[x y, {{x, 4}}, {{y, 5}}], {options}], \
+         {{___, {style}, Line[l_]}} :> Length[l], Infinity]]"
+      ))
+      .unwrap()
+    };
+    // Four sides of 3 or 4 cells each.
+    assert_eq!(outline("Mesh -> None", "GrayLevel[0]"), "14");
+    assert_eq!(
+      outline("Mesh -> None, BoundaryStyle -> Automatic", "GrayLevel[0]"),
+      "14"
+    );
+    assert_eq!(outline("Mesh -> None, BoundaryStyle -> None", "_"), "0");
+    assert_eq!(outline("Mesh -> None, BoundaryStyle -> Red", "Red"), "14");
+    assert_eq!(outline("BoundaryStyle -> Red", "Red"), "14");
+
+    // The picture strokes it as well, once, also when `Show` redraws it.
+    clear_state();
+    let grid = "Table[x y, {x, 4}, {y, 5}]";
+    let red = |code: &str| export_svg(code).matches("rgb(255,0,0)").count();
+    let styled =
+      format!("ListPlot3D[{grid}, Mesh -> None, BoundaryStyle -> Red]");
+    assert!(red(&styled) > 0);
+    assert!(red(&format!("Show[{styled}, Graphics3D[{{}}]]")) > 0);
+    assert_eq!(red(&format!("ListPlot3D[{grid}, Mesh -> None]")), 0);
+    // `None` also takes the outline off the default mesh.
+    let lines = |options: &str| {
+      export_svg(&format!("ListPlot3D[{grid}{options}]"))
+        .matches("<line")
+        .count()
+    };
+    assert!(lines(", BoundaryStyle -> None") < lines(""));
+  }
+
   // Regression (Wolfram Demonstrations Project: a mixing-cell transport
   // model): its `Manipulate` draws a `ListPlot3D` surface with an explicit
   // `PlotRange -> {zmin, zmax}` meant to clip a numerically unstable
