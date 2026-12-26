@@ -45188,17 +45188,36 @@ fn labeled_cell_in_grid_family(cell: &Expr, style: &GridStyle) -> Expr {
 
 /// [`labeled_cell_in_grid_family`] for a cell of a grid written with the
 /// options `grid_opts`, for layouts that compose the grid's pictures
-/// without the table engine.
+/// without the table engine. A cell that is no picture (text, or a typeset
+/// `MatrixForm[m]`) is set in the grid's `BaseStyle` size, weight, slant,
+/// color and family, as the table engine sets its text cells.
 pub(crate) fn labeled_cell_in_grid_options(
   cell: &Expr,
   grid_opts: &[Expr],
 ) -> Expr {
   let style = grid_base_style(grid_opts, &GridStyle::default());
-  labeled_cell_in_grid_family(cell, &style)
+  let cell = labeled_cell_in_grid_family(cell, &style);
+  if (crate::evaluator::dispatch::io_functions::lays_out_a_graphic(&cell)
+    && !is_typeset_grid_item(&cell))
+    || matches!(&cell, Expr::FunctionCall { name, .. } if name == "Labeled")
+  {
+    return cell;
+  }
+  let mut directives = grid_style_directives(&style);
+  if let Some(family) = &style.font_family {
+    directives.push(rule_expr(id_expr("FontFamily"), str_expr(family)));
+  }
+  if directives.is_empty() {
+    return cell;
+  }
+  call(
+    "Style",
+    std::iter::once(cell).chain(directives).collect::<Vec<_>>(),
+  )
 }
 
-/// A `Grid` nested in a cell of a styled grid (`Style[Grid[{{Grid[…]},
-/// {Grid[…]}}], 16]`) inherits the outer grid's size, weight, slant, color
+/// A `Grid` (or a `MatrixForm`/`TableForm`) nested in a cell of a styled
+/// grid (`Style[Grid[{{Grid[…]}, {Grid[…]}}], 16]`) inherits the outer grid's size, weight, slant, color
 /// and family, just like the plain text cells beside it: the nested grid is
 /// wrapped in the same `Style` so it is drawn whole in that style (its own
 /// `BaseStyle` still takes precedence). Without this the nested grid's text
@@ -45223,7 +45242,9 @@ fn nested_grid_cell_in_grid_style(cell: &Expr, style: &GridStyle) -> Expr {
       if matches!(args.first(), Some(Expr::List(_))) =>
     {
       match name.as_str() {
-        "Grid" | "TextGrid" => true,
+        // A typeset matrix or table (`MatrixForm[m]`) sets its entries in
+        // the surrounding grid's style just as a nested grid does.
+        "Grid" | "TextGrid" | "MatrixForm" | "TableForm" => true,
         "Row" | "Column" => {
           own_directives.is_empty() && grid_cell_graphic(cell).is_some()
         }

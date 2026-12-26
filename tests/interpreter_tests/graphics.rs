@@ -56224,6 +56224,53 @@ mod graphics_grid {
     assert!(svg.contains("font-size=\"20\""), "{svg}");
   }
 
+  /// A typeset `MatrixForm`/`TableForm` in a cell of a styled grid sets its
+  /// entries in the grid's size, weight and color, like the text beside it,
+  /// whether the style comes from an outer `Style` or the grid's `BaseStyle`.
+  #[test]
+  fn typeset_matrix_cell_inherits_grid_style() {
+    for code in [
+      "Style[Grid[{{MatrixForm[{{1, 2}, {3, 4}}], \"x\"}}], 26]",
+      "Style[Grid[{{TableForm[{{1, 2}, {3, 4}}], \"x\"}}], 26]",
+      "Style[Grid[{{MatrixForm[{1, 2, 3, 4}], \"x\"}}], 26]",
+      "Grid[{{MatrixForm[{{1, 2}, {3, 4}}], \"x\"}}, \
+       BaseStyle -> {FontSize -> 26}]",
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      assert_eq!(
+        svg.matches("font-size=\"26\"").count(),
+        5,
+        "{code}: every entry and the text cell should be 26 points: {svg}"
+      );
+      assert!(!svg.contains("font-size=\"14"), "{code}: {svg}");
+    }
+    clear_state();
+    let svg = interpret_with_stdout(
+      "Style[Grid[{{MatrixForm[{{1, 2}, {3, 4}}]}}], Red, Bold]",
+    )
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert_eq!(svg.matches("fill=\"rgb(255,0,0)\"").count(), 4, "{svg}");
+    assert_eq!(svg.matches("font-weight=\"bold\"").count(), 4, "{svg}");
+  }
+
+  /// A grid composed around a picture still sets its text cells in its
+  /// `BaseStyle`, while the picture keeps its own look.
+  #[test]
+  fn picture_grid_text_cells_take_base_style() {
+    clear_state();
+    let svg = interpret_with_stdout(
+      "Grid[{{\"x\", Graphics[Circle[]]}}, BaseStyle -> {FontSize -> 26, Red}]",
+    )
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert_eq!(svg.matches("font-size=\"26\"").count(), 1, "{svg}");
+    assert_eq!(svg.matches("fill=\"rgb(255,0,0)\"").count(), 1, "{svg}");
+  }
+
   /// `BaseStyle -> {size, FontFamily -> …}` styles every cell of the grid,
   /// and a cell's own `Style` still wins over it.
   #[test]
