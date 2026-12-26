@@ -2639,24 +2639,16 @@ fn recurrence_table_of_expr(args: &[Expr]) -> Result<Expr, InterpreterError> {
       out.push((name.clone(), off));
       return;
     }
-    match expr {
-      Expr::FunctionCall { args, .. } => {
-        args.iter().for_each(|a| collect_shifted(a, var_name, out));
-      }
-      Expr::List(items) => {
-        items.iter().for_each(|a| collect_shifted(a, var_name, out));
-      }
-      Expr::BinaryOp { left, right, .. } => {
-        collect_shifted(left, var_name, out);
-        collect_shifted(right, var_name, out);
-      }
-      Expr::UnaryOp { operand, .. } => collect_shifted(operand, var_name, out),
-      Expr::Comparison { operands, .. } => {
-        operands
-          .iter()
-          .for_each(|a| collect_shifted(a, var_name, out));
-      }
-      _ => {}
+    let children: Vec<&Expr> = match expr {
+      Expr::FunctionCall { args, .. } => args.iter().collect(),
+      Expr::List(items) => items.iter().collect(),
+      Expr::BinaryOp { left, right, .. } => vec![left, right],
+      Expr::UnaryOp { operand, .. } => vec![operand],
+      Expr::Comparison { operands, .. } => operands.iter().collect(),
+      _ => vec![],
+    };
+    for child in children {
+      collect_shifted(child, var_name, out);
     }
   }
   let mut in_equations = Vec::new();
