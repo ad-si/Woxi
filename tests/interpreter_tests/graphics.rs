@@ -35184,7 +35184,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
       assert!((left[0].0 - left[1].0).abs() < 0.11, "{left:?}");
       assert!((right[0].1 - right[1].1).abs() < 0.21, "{right:?}");
-      let mid = |(a, b): (f64, f64)| (a + b) / 2.0;
+      let mid = |(a, b): (f64, f64)| f64::midpoint(a, b);
       assert!((mid(center[0]) - mid(center[1])).abs() < 0.11, "{center:?}");
     }
 
