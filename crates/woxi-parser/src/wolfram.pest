@@ -661,7 +661,7 @@ LeadingMinus = @{ "-" ~ !"-" ~ ((!ASCII_DIGIT) | &(PrecisionRealBody ~ NegLitera
 // LeadingPlus marks a leading "+" in an expression: +x, +f[x], +(a+b), etc.
 // Only matches when NOT followed by a digit or "+" (so +3 parses as positive Integer,
 // ++ would be Increment). Semantically +expr is just expr.
-LeadingPlus = { "+" ~ !"+" ~ !"=" }
+LeadingPlus = @{ "+" ~ !"+" ~ !"=" }
 // An operator or suffix that binds tighter than a unary minus (`-a^2` is
 // `-(a^2)`). `!-x` negates `x` directly, which is only right when nothing
 // like this follows `x`.
@@ -696,7 +696,7 @@ TermSuffix = _{ TransposeSuffix | ConjugateSuffix | ConjugateTransposeSuffix | P
 // the suffixes that bind to it. Spelled out as one alternative per prefix
 // rather than `(LeadingNot | LeadingPlus | LeadingMinus)? ~ Term ~ …` because
 // a PEG never backtracks into a `?` it has already matched.
-ExprOperand = _{ LeadingNot+ ~ LeadingMinus ~ Term ~ !TighterThanMinus ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? | LeadingNot+ ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? | LeadingPlus ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? | LeadingMinus ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? | Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? }
+ExprOperand = _{ LeadingNot+ ~ LeadingMinus ~ Term ~ !TighterThanMinus ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? | LeadingNot+ ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? | LeadingPlus+ ~ LeadingMinus ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? | LeadingPlus+ ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? | LeadingMinus ~ LeadingPlus+ ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? | LeadingMinus ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? | Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? }
 // The same operand with `;;`'s omitted left one allowed in front of it, so
 // `x = ;; 3` reads as `Set[x, Span[1, 3]]`.
 SpanOrExprOperand = _{ SpanNoLhsSep ~ ExprOperand | SpanNoOperandSep | ExprOperand }
@@ -1229,7 +1229,7 @@ ScanString = @{ "\"" ~ ("\\" ~ ANY | !"\"" ~ ANY)* ~ "\"" }
 RuleOperatorTerm = _{
     LeadingNot+ ~ LeadingMinus ~ Term ~ !TighterThanMinus ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)?
   | LeadingNot+ ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)?
-  | LeadingPlus ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)?
+  | LeadingPlus+ ~ LeadingMinus ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? | LeadingPlus+ ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)? | LeadingMinus ~ LeadingPlus+ ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)?
   | LeadingMinus ~ Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)?
   | Term ~ FactorialSuffix? ~ TermSuffix* ~ (RepeatedNullSuffix | RepeatedSuffix)?
 }
@@ -1319,7 +1319,8 @@ AssociationItem = { RuleOperand ~ ("->" | ":>") ~ RuleOperand }
 // as Association[a, b] and AssociationQ returns False.
 AssociationNonRuleItem = { Expression }
 AssociationElement     = _{ AssociationItem | AssociationNonRuleItem }
-Association     = { &BalancedAssociation ~ "<|" ~ ( AssociationElement ~ ("," ~ AssociationElement)* )? ~ "|>" }
+AssociationOmittedLast = { &"|>" }
+Association     = { &BalancedAssociation ~ "<|" ~ ( (AssociationElement | OmittedArg) ~ ("," ~ (AssociationElement | OmittedArg | AssociationOmittedLast))* )? ~ "|>" }
 // AssociationExtended handles bracket access on association literals:
 //   <|...|>["key"]      — key lookup (CurriedCall)
 //   <|...|>[["key"]]    — Part extraction

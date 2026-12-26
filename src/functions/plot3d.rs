@@ -6484,8 +6484,12 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             vec![Expr::Real(0.0), Expr::Real(0.0), Expr::Real(0.0)],
           ));
         }
-        group.extend(mesh_style_expr);
-        group.extend(level_style.map(|k| level_styles[k].clone()));
+        // A list of directives is spliced in: nested in the group it would
+        // be a scope of its own that leaves the lines unstyled.
+        let level_expr = level_style.map(|k| level_styles[k].clone());
+        for style in mesh_style_expr.iter().chain(&level_expr) {
+          push_plot_style(&mut group, style);
+        }
         group.push(call1("Line", Expr::List(segments.into())));
         Expr::List(group.into())
       })
@@ -22694,7 +22698,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let base_color = (0xFF_u8, 0xFF_u8, 0xFF_u8);
   let scene = {
     let mut frame = camera.view_frame();
-    let bounds = primitives_bounds(&prims);
+    // Lights are placed about the middle of the box the picture shows,
+    // which an explicit `PlotRange` pins.
+    let bounds = plot_range.unwrap_or_else(|| primitives_bounds(&prims));
     if bounds
       .iter()
       .all(|(lo, hi)| lo.is_finite() && hi.is_finite())
@@ -31949,7 +31955,7 @@ fn contour3d_render(
         group.push(call1("Opacity", Expr::Real(0.63)));
         group.push(call1("GrayLevel", Expr::Integer(0)));
       } else {
-        group.push(mesh_styles[axis % mesh_styles.len()].clone());
+        push_plot_style(&mut group, &mesh_styles[axis % mesh_styles.len()]);
       }
       group.push(call1("Line", Expr::List(lines.into())));
       content.push(Expr::List(group.into()));
@@ -37891,16 +37897,19 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let colored = surface_color_fn.is_some() || surface_color_scheme.is_some();
           let mut directives =
             surface_style_directives(surface_idx, style, colored, &scene);
-          // A `PlotStyle` color with no lights of its own, in a plot with no
-          // `Lighting` option, is lit by whatever lights the enclosing
-          // graphics has: `Show[ParametricPlot3D[…, PlotStyle -> c],
-          // Lighting -> "Neutral"]` shades the surface in neutral light (a
-          // Demonstration snapshot shows `Lighter[Brown, .5]` in exactly
-          // those proportions). Standalone, that is the default lights
-          // anyway.
+          // A `PlotStyle -> FaceForm[c]` with no lights of its own, in a plot
+          // with no `Lighting` option, is lit by whatever lights the
+          // enclosing graphics has: under `Show[…, Lighting -> "Neutral"]` a
+          // Demonstration snapshot shows `FaceForm[{Lighter[Brown, .5]}]` in
+          // exactly those proportions. Standalone, that is the default lights
+          // anyway. A plain color keeps the default lights: a gray tube
+          // extracted into a `Graphics3D` with white lights is still tinted
+          // brown and blue in another snapshot.
           let relightable = !colored
             && scene.lighting.is_none()
-            && style.is_some_and(|s| s.color.is_some() && s.lighting.is_none());
+            && style.is_some_and(|s| {
+              s.color.is_some() && s.lighting.is_none() && s.face_form.is_some()
+            });
           if relightable {
             directives.retain(|d| {
               !matches!(d, Expr::Rule { pattern, .. }
@@ -38185,13 +38194,12 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             // A `MeshStyle` replaces the default translucent black, on top
             // of the default hairline width.
             for (axis, lines) in [(1, constant_v), (0, constant_u)] {
-              push_lines(
-                vec![
-                  call1("AbsoluteThickness", Expr::Real(0.5)),
-                  mesh_styles[axis % mesh_styles.len()].0.clone(),
-                ],
-                lines,
+              let mut style = vec![call1("AbsoluteThickness", Expr::Real(0.5))];
+              push_plot_style(
+                &mut style,
+                &mesh_styles[axis % mesh_styles.len()].0,
               );
+              push_lines(style, lines);
             }
           }
         }

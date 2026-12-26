@@ -563,6 +563,47 @@ fn examine_point(
   }
 }
 
+/// Whether the antiderivative of an integrand with parameters has a tangent
+/// with a pole inside of the range that the integrand has not: its jump
+/// there depends on the parameters.
+fn tangent_breaks(
+  f: &Expr,
+  antideriv: &Expr,
+  var: &str,
+  map: &RangeMap,
+) -> bool {
+  fn tangents(e: &Expr, var: &str, out: &mut Vec<Expr>) {
+    if let Expr::FunctionCall { name, args } = e
+      && args.len() == 1
+      && crate::functions::polynomial_ast::contains_var(&args[0], var)
+    {
+      let u = args[0].clone();
+      match name.as_str() {
+        "Tan" | "Sec" => out.push(call("Cos", vec![u])),
+        "Cot" | "Csc" => out.push(call("Sin", vec![u])),
+        _ => {}
+      }
+    }
+    for child in crate::syntax::expr_children(e) {
+      tangents(child, var, out);
+    }
+  }
+  let (mut ours, mut theirs) = (Vec::new(), Vec::new());
+  tangents(antideriv, var, &mut ours);
+  tangents(f, var, &mut theirs);
+  let margin = 1e-9 * (1.0 + (map.h - map.l).abs().min(1e6));
+  ours
+    .iter()
+    .filter(|g| !theirs.iter().any(|t| crate::evaluator::expr_equal(t, g)))
+    .any(|g| {
+      real_zeros(g, var, map).is_none_or(|zeros| {
+        zeros
+          .iter()
+          .any(|x| *x > map.l + margin && *x < map.h - margin)
+      })
+    })
+}
+
 /// Check the singular points of `[lo, hi]` for the integrand `f` and its
 /// antiderivative `antideriv`.
 pub fn check_singular_points(
@@ -611,7 +652,11 @@ pub fn check_singular_points(
       .any(|t| value_at(e, var, map.at(*t)).is_some())
   };
   if !numeric(f) || !numeric(antideriv) {
-    return SingularCheck::Continuous;
+    return if tangent_breaks(f, antideriv, var, &map) {
+      SingularCheck::Unknown
+    } else {
+      SingularCheck::Continuous
+    };
   }
   let mut zeros: Vec<(f64, Expr)> = Vec::new();
   for g in &candidates {
@@ -710,6 +755,42 @@ pub fn emit_idiv(f: &Expr, lo: &Expr, hi: &Expr) {
       &[even_powers_turned(f), range],
     )
   });
+}
+
+/// Whether the integral of `f`, which depends on nothing but `var`, diverges
+/// at a pole of the first order or higher inside its range.
+pub fn diverges_inside(f: &Expr, var: &str, lo: &Expr, hi: &Expr) -> bool {
+  use crate::functions::math_ast::try_eval_to_f64_with_infinity;
+  /// How far an infinite range is searched.
+  const REACH: f64 = 40.0;
+  let mut names = std::collections::BTreeSet::new();
+  crate::functions::assumed_sign::parameters(f, &mut names);
+  names.remove(var);
+  if !names.is_empty() || crate::syntax::contains_inexact(f) {
+    return false;
+  }
+  let (Some(l), Some(h)) = (
+    try_eval_to_f64_with_infinity(lo),
+    try_eval_to_f64_with_infinity(hi),
+  ) else {
+    return false;
+  };
+  let (l, h) = match (l.is_finite(), h.is_finite()) {
+    (true, true) => (l, h),
+    (true, false) => (l, l + REACH),
+    (false, true) => (h - REACH, h),
+    (false, false) => (-REACH, REACH),
+  };
+  let size = |x: f64| real_at(f, var, x).map(f64::abs);
+  interior_poles(f, var, l, h).into_iter().any(|p| {
+    // `|f|` grows tenfold each time the distance shrinks to a tenth.
+    [-1.0, 1.0].iter().any(|side| {
+      match (size(p + side * 1e-4), size(p + side * 1e-5)) {
+        (Some(far), Some(near)) => far > 0.0 && near / far > 9.0,
+        _ => false,
+      }
+    })
+  })
 }
 
 /// The points strictly inside the finite range `(l, h)` where the integrand
