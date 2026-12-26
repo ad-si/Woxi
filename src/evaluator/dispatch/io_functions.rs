@@ -11244,6 +11244,7 @@ fn embed_used_fonts(svg: &str) -> String {
   if !svg.contains("<svg") || !svg.contains("<text") {
     return svg.to_string();
   }
+  let svg = &*crate::functions::graphics::pin_outlined_letter_colors(svg);
 
   // Sans-serif (Atkinson Hyperlegible Next) is the default for every text
   // element, so it is always embedded once there is any text.

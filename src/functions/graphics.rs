@@ -26141,6 +26141,118 @@ fn double_struck_tspan(letter: char) -> String {
   )
 }
 
+/// `svg` with the `color` of every text run holding an outlined letter
+/// ([`double_struck_tspan`]) set to the run's `fill`. The outline is stroked
+/// in `currentColor`, which follows `color` rather than `fill`: without it
+/// the `ⅇ` of a red label is drawn in black. Letters a label still spells
+/// with their own codepoint, which the embedded fonts lack, are outlined
+/// first ([`outline_letterlike_glyphs`]).
+pub(crate) fn pin_outlined_letter_colors(
+  svg: &str,
+) -> std::borrow::Cow<'_, str> {
+  use std::borrow::Cow;
+  if svg.contains(|c| letter_for_double_struck_glyph(c).is_some()) {
+    let outlined = outline_letterlike_glyphs(svg);
+    return Cow::Owned(pin_outlined_run_colors(&outlined).into_owned());
+  }
+  pin_outlined_run_colors(svg)
+}
+
+/// `svg` with every differential/exponential/imaginary-unit glyph inside a
+/// `<text>` drawn as its double-struck letter
+/// ([`render_math_letterlike_glyphs`]).
+fn outline_letterlike_glyphs(svg: &str) -> String {
+  let mut out = String::with_capacity(svg.len() + 128);
+  let mut rest = svg;
+  while let Some(start) = rest.find("<text") {
+    let end = rest[start..]
+      .find("</text>")
+      .map_or(rest.len(), |at| start + at);
+    out.push_str(&rest[..start]);
+    let mut run = &rest[start..end];
+    // Only the character data is rewritten, never an attribute.
+    while let Some(tag_end) = run.find('>') {
+      let (tag, tail) = run.split_at(tag_end + 1);
+      out.push_str(tag);
+      let text_end = tail.find('<').unwrap_or(tail.len());
+      out.push_str(&render_math_letterlike_glyphs(&tail[..text_end]));
+      run = &tail[text_end..];
+    }
+    out.push_str(run);
+    rest = &rest[end..];
+  }
+  out.push_str(rest);
+  out
+}
+
+/// The coloring step of [`pin_outlined_letter_colors`].
+fn pin_outlined_run_colors(svg: &str) -> std::borrow::Cow<'_, str> {
+  use std::borrow::Cow;
+  const OUTLINE: &str = "fill=\"none\" stroke=\"currentColor\"";
+  if !svg.contains(OUTLINE) {
+    return Cow::Borrowed(svg);
+  }
+  fn attr<'t>(tag: &'t str, name: &str) -> Option<&'t str> {
+    let marker = format!(" {name}=\"");
+    let start = tag.find(&marker)? + marker.len();
+    let end = tag[start..].find('"')?;
+    Some(&tag[start..start + end])
+  }
+  // Where attributes are added (just before a tag's `>`), and which.
+  let mut additions: Vec<(usize, String)> = Vec::new();
+  // The `<text>`/`<tspan>` elements open around the current position, as the
+  // range of their opening tag.
+  let mut open: Vec<(usize, usize)> = Vec::new();
+  let mut pos = 0;
+  while let Some(start) = svg[pos..].find('<').map(|at| pos + at) {
+    let Some(end) = svg[start..].find('>').map(|at| start + at) else {
+      break;
+    };
+    pos = end + 1;
+    let tag = &svg[start..end];
+    if tag.starts_with("</tspan") || tag.starts_with("</text") {
+      open.pop();
+      continue;
+    }
+    let is_run = tag.starts_with("<tspan") || tag.starts_with("<text");
+    if !is_run || tag.ends_with('/') {
+      continue;
+    }
+    if tag.starts_with("<tspan")
+      && tag.contains(OUTLINE)
+      && attr(tag, "color").is_none()
+    {
+      // The innermost run around the letter that sets a color decides.
+      let colored = open.iter().rev().find_map(|&(from, to)| {
+        attr(&svg[from..to], "fill")
+          .filter(|fill| *fill != "none")
+          .map(|fill| (from, to, fill))
+      });
+      if let Some((from, to, fill)) = colored
+        && fill != "currentColor"
+        && attr(&svg[from..to], "color").is_none()
+        && !additions.iter().any(|(at, _)| *at == to)
+      {
+        additions.push((to, format!(" color=\"{fill}\"")));
+      }
+    }
+    open.push((start, end));
+  }
+  if additions.is_empty() {
+    return Cow::Borrowed(svg);
+  }
+  additions.sort_by_key(|(at, _)| *at);
+  let mut out = String::with_capacity(svg.len() + additions.len() * 32);
+  let mut copied = 0;
+  for (at, added) in additions {
+    out.push_str(&svg[copied..at]);
+    out.push_str(&added);
+    copied = at;
+  }
+  out.push_str(&svg[copied..]);
+  Cow::Owned(out)
+}
+
 /// The set of single-character bracket/bar glyphs that can be vertically
 /// stretched to enclose tall content.
 fn stretchy_delim_kind(s: &str) -> Option<char> {
@@ -30562,6 +30674,19 @@ fn merge_tspan_attrs(outer: &str, inner: &str) -> String {
     .chain(inner.iter())
   {
     merged.push_str(&format!(" {name}=\"{value}\""));
+  }
+  // An outlined run ([`double_struck_tspan`]) is stroked in `currentColor`
+  // and has no fill of its own, so the outer fill becomes its color.
+  let has = |name: &str, value: &str| {
+    inner.iter().any(|(n, v)| n == name && v == value)
+  };
+  if has("fill", "none")
+    && has("stroke", "currentColor")
+    && !merged.contains(" color=\"")
+    && let Some((_, fill)) = outer.iter().find(|(n, _)| n == "fill")
+    && fill != "none"
+  {
+    merged.push_str(&format!(" color=\"{fill}\""));
   }
   merged
 }
