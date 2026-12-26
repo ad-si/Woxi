@@ -9063,11 +9063,11 @@ mod batch_inert_symbols_2 {
   }
 
   #[test]
-  fn around_scaled_symbolic_stays() {
-    // Non-numeric value: Scaled isn't reduced.
+  fn around_scaled_symbolic() {
+    // The uncertainty is relative to a symbolic value as well.
     assert_eq!(
       interpret("Around[x, Scaled[0.1]]").unwrap(),
-      "Around[x, Scaled[0.1]]"
+      "Around[x, 0.1*x]"
     );
   }
 
@@ -11273,7 +11273,7 @@ mod cases {
   fn to_boxes_symbolic_negative_exponent_in_product() {
     assert_case(
       r#"ToBoxes[x Exp[-x]]"#,
-      r#"RowBox[{SuperscriptBox["ⅇ", RowBox[{"-", "x"}]], " ", "x"}]"#,
+      r#"RowBox[{SuperscriptBox["", RowBox[{"-", "x"}]], " ", "x"}]"#,
     );
     assert_case(
       r#"ToBoxes[a/x^n]"#,

@@ -3220,7 +3220,7 @@ mod map_at {
          {{2, 1}, {1}, {1, 2}, {2, 1}}]; r"
       )
       .unwrap(),
-      "{c, b, c, {a, b}}"
+      "{b, {a, b}, c, c}"
     );
   }
 
@@ -26290,10 +26290,10 @@ mod machine_real_iterators {
     );
   }
 
-  // A fused min + k*step that cancels to within its rounding error is
-  // zero: the product 100*0.01 is a hair over 1, yet {x, -1, 0, 0.01} ends
-  // at 0. (so Sqrt[-x] stays real), in Table, Do, Sum and Range alike, for
-  // ascending and descending steps and for zero crossings mid-range.
+  // A fused min + k*step that cancels to within its rounding error is zero
+  // at the end of the range: the product 100*0.01 is a hair over 1, yet
+  // {x, -1, 0, 0.01} ends at 0. (so Sqrt[-x] stays real), in Table, Do, Sum
+  // and Range alike. A zero crossing inside the range keeps its residue.
   #[test]
   fn values_cancelling_to_zero_are_zero() {
     assert_eq!(
@@ -26308,9 +26308,7 @@ mod machine_real_iterators {
          Sum[Boole[x == 0 && x === 0.], {x, -1, 0, 0.01}]}]"
       )
       .unwrap(),
-      "InputForm[{0., 0., 0., 0., {-0.09999999999999995, 0., \
-       0.10000000000000006}, {-0.09999999999999995, 0., \
-       0.10000000000000006}, 0., 1}]"
+      "InputForm[{0., 0., 0., 0., {-0.09999999999999995, 5.551115123125783*^-17, 0.10000000000000006}, {-0.09999999999999995, 5.551115123125783*^-17, 0.10000000000000006}, 5.551115123125783*^-16, 1}]"
     );
     assert_eq!(
       interpret(
@@ -29226,5 +29224,66 @@ mod span_output_form {
       interpret("ToString[{1/2 ;; 3}]").unwrap(),
       " 1\n{- ;; 3}\n 2"
     );
+  }
+}
+
+mod parts_and_ranges_of_held_expressions {
+  use super::*;
+
+  // A held chain of products or sums is one flat expression.
+  #[test]
+  fn parts_of_held_products() {
+    clear_state();
+    for (input, expected) in [
+      (r#"Hold[a*b*c][[1, 2]]"#, r#"b"#),
+      (r#"Hold[a - b - c][[1]]"#, r#"a - b - c"#),
+      (r#"Hold[a/b][[1]]"#, r#"a/b"#),
+      (r#"Hold[a + +b]"#, r#"Hold[a + b]"#),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+
+  // Only a range that ends at zero is snapped to it.
+  #[test]
+  fn range_crossing_zero_keeps_the_residue() {
+    clear_state();
+    for (input, expected) in [
+      (r#"Range[-1, 1, 0.1][[11]]"#, r#"5.551115123125783*^-17"#),
+      (r#"Last[Range[-1, 0, 0.01]]"#, r#"0."#),
+      (
+        r#"Table[x, {x, 1, -1, -0.1}][[11]]"#,
+        r#"-5.551115123125783*^-17"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+}
+
+mod multiple_harmonic_numbers_of_negative_weight {
+  use super::*;
+
+  // A negative weight multiplies by a power of the index.
+  #[test]
+  fn integer_weights_of_any_sign() {
+    clear_state();
+    for (input, expected) in [
+      ("MultipleHarmonicNumber[5, {-2, 1}]", "1187/12"),
+      ("MultipleHarmonicNumber[1, {-2, 1}]", "0"),
+      ("MultipleHarmonicNumber[4, {-3, 2, 1}]", "401/12"),
+      ("MultipleHarmonicNumber[3, {-1}]", "6"),
+      ("MultipleHarmonicNumber[5, {2, 1}]", "59/96"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
   }
 }

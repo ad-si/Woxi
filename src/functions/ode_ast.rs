@@ -9,6 +9,7 @@ use crate::functions::math_ast::{make_sqrt, rat_reduce};
 use crate::syntax::{expr_children, map_children, mentions_symbol};
 use std::cell::Cell;
 
+mod bignum;
 mod complex_ode;
 mod complex_pde;
 mod cse;
@@ -2065,6 +2066,27 @@ pub fn ndsolve_ast_with_head(
       args: args.to_vec().into(),
     });
   }
+  let options: Vec<Expr> =
+    evaluated.iter().filter(|e| is_rule(e)).cloned().collect();
+  if !accuracy_options_are_valid(head, &options) {
+    return Ok(unevaluated(head, &evaluated));
+  }
+  if let Some(precision) = arbitrary_working_precision(&options)
+    && lowest_precision(&evaluated[0]) < precision
+  {
+    let shown =
+      |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
+    let equations = match &evaluated[0] {
+      list @ Expr::List(_) => list.clone(),
+      single => Expr::List(vec![single.clone()].into()),
+    };
+    crate::emit_message(&format!(
+      "{head}::precw: The precision of the differential equation ({{{}, {{}}, \
+       {{}}, {{}}, {{}}}}) is less than WorkingPrecision ({}).",
+      shown(&equations),
+      shown(&Expr::Real(precision))
+    ));
+  }
   // While a plot samples its function, the same NDSolve call (held in the
   // plotted expression, re-run at every point) is solved once.
   let memo_key = (NDSOLVE_MEMO_DEPTH.with(std::cell::Cell::get) > 0
@@ -2303,6 +2325,165 @@ impl Drop for ErrorGoalsScope {
   fn drop(&mut self) {
     ERROR_GOALS.with(|c| c.set(self.0));
   }
+}
+
+/// The value given for the option `name` among `opts`.
+fn option_value<'a>(opts: &'a [Expr], name: &str) -> Option<&'a Expr> {
+  opts.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == name) => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  })
+}
+
+/// The local-error tolerances `(absolute, relative)` the options ask for.
+///
+/// `AccuracyGoal -> a` and `PrecisionGoal -> p` bound the local error by
+/// `10^-a + 10^-p |y|` (`Infinity` dropping that term). A goal left out is
+/// half the `WorkingPrecision` when that is given and keeps the adaptive
+/// steps' default otherwise. Machine steps cannot do better than about 14
+/// digits.
+fn requested_error_goals(
+  opts: &[Expr],
+  working_precision: Option<f64>,
+) -> Option<(f64, f64)> {
+  let goal = |name: &str| {
+    let value = option_value(opts, name)?;
+    if is_infinity(value) {
+      return Some(0.0);
+    }
+    nval_to_f64(value)
+      .filter(|g| g.is_finite())
+      .map(|g| 10f64.powf(-g))
+      .or_else(|| working_precision.map(|p| 10f64.powf(-p / 2.0)))
+  };
+  let half = working_precision.map(|p| 10f64.powf(-p / 2.0));
+  match (
+    goal("AccuracyGoal").or(half),
+    goal("PrecisionGoal").or(half),
+  ) {
+    (None, None) => None,
+    (a, p) => Some((a.unwrap_or(1e-10), p.unwrap_or(1e-8).max(1e-14))),
+  }
+}
+
+/// The numeric `WorkingPrecision` asked for, unless it is machine precision.
+fn arbitrary_working_precision(opts: &[Expr]) -> Option<f64> {
+  let value = option_value(opts, "WorkingPrecision")?;
+  if matches!(value, Expr::Identifier(n) if n == "MachinePrecision") {
+    return None;
+  }
+  nval_to_f64(value).filter(|p| {
+    p.is_finite() && *p > 0.0 && (p - MACHINE_PRECISION_DIGITS).abs() > 1e-9
+  })
+}
+
+/// `$MachinePrecision`.
+const MACHINE_PRECISION_DIGITS: f64 = 53.0 * std::f64::consts::LOG10_2;
+
+thread_local! {
+  /// The numeric `WorkingPrecision` of the NDSolve call that runs.
+  static WORKING_PRECISION: std::cell::Cell<Option<f64>> =
+    const { std::cell::Cell::new(None) };
+}
+
+struct WorkingPrecisionScope(Option<f64>);
+
+impl WorkingPrecisionScope {
+  fn new(precision: Option<f64>) -> Self {
+    Self(WORKING_PRECISION.with(|c| c.replace(precision)))
+  }
+}
+
+impl Drop for WorkingPrecisionScope {
+  fn drop(&mut self) {
+    WORKING_PRECISION.with(|c| c.set(self.0));
+  }
+}
+
+/// Report an accuracy option whose value is not one NDSolve takes, or goals
+/// that leave no error at all. Such a call stays unevaluated.
+fn accuracy_options_are_valid(head: &str, opts: &[Expr]) -> bool {
+  let number = |v: &Expr| nval_to_f64(v).filter(|x| x.is_finite());
+  let symbol = |v: &Expr, names: &[&str]| matches!(v, Expr::Identifier(n) if names.contains(&n.as_str()));
+  let complain = |tag: &str, name: &str, value: &Expr, wanted: &str| {
+    crate::emit_message(&format!(
+      "{head}::{tag}: The value of the option {name} -> {} is not {wanted}.",
+      crate::syntax::format_expr(value, crate::syntax::ExprForm::Output)
+    ));
+    false
+  };
+  if let Some(value) = option_value(opts, "WorkingPrecision")
+    && !symbol(value, &["MachinePrecision"])
+    && number(value).is_none_or(|p| p <= 0.0)
+  {
+    return complain(
+      "wprec",
+      "WorkingPrecision",
+      value,
+      "a positive machine-sized real or integer",
+    );
+  }
+  for (name, tag, wanted) in [
+    (
+      "PrecisionGoal",
+      "precg",
+      "Automatic, Infinity or a positive machine-sized integer or real",
+    ),
+    (
+      "AccuracyGoal",
+      "accg",
+      "Automatic, Infinity or a machine-sized real or integer",
+    ),
+  ] {
+    if let Some(value) = option_value(opts, name)
+      && !symbol(value, &["Automatic", "MachinePrecision"])
+      && !is_infinity(value)
+      && number(value).is_none()
+    {
+      return complain(tag, name, value, wanted);
+    }
+  }
+  let unlimited =
+    |name: &str| option_value(opts, name).is_some_and(is_infinity);
+  if unlimited("PrecisionGoal") && unlimited("AccuracyGoal") {
+    crate::emit_message(&format!(
+      "{head}::agpginf: Both Accuracy and Precision goals are sufficiently \
+       large to allow effectively zero tolerance. The numerical algorithm \
+       cannot solve the problem exactly."
+    ));
+    return false;
+  }
+  true
+}
+
+/// The lowest precision of the inexact numbers in `e` (infinite when it has
+/// none).
+fn lowest_precision(e: &Expr) -> f64 {
+  match e {
+    Expr::Real(_) => MACHINE_PRECISION_DIGITS,
+    Expr::BigFloat(_, p) => *p,
+    _ => expr_children(e)
+      .into_iter()
+      .map(lowest_precision)
+      .fold(f64::INFINITY, f64::min),
+  }
+}
+
+/// Whether the options ask for a smaller local error than the fixed grid's
+/// step refinement gives.
+fn goals_beat_the_grid() -> bool {
+  ERROR_GOALS
+    .with(std::cell::Cell::get)
+    .is_some_and(|(a, p)| a < STEP_REFINE_ATOL || p < STEP_REFINE_RTOL)
 }
 
 /// The absolute and relative tolerances of an adaptive leg: those
@@ -2706,38 +2887,9 @@ fn ndsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   });
   let _step_hint = StepHintScope::new(step_hint);
-  // `AccuracyGoal -> a` and `PrecisionGoal -> p` bound the local error of
-  // the adaptive steps by `10^-a + 10^-p |y|` (`Infinity` dropping that
-  // term); a goal left out keeps its default of 8 digits.
-  let goal = |name: &str| {
-    opts.iter().find_map(|o| {
-      let (Expr::Rule {
-        pattern,
-        replacement,
-      }
-      | Expr::RuleDelayed {
-        pattern,
-        replacement,
-      }) = o
-      else {
-        return None;
-      };
-      if !matches!(pattern.as_ref(), Expr::Identifier(n) if n == name) {
-        return None;
-      }
-      if matches!(replacement.as_ref(), Expr::Identifier(i) if i == "Infinity")
-      {
-        return Some(0.0);
-      }
-      nval_to_f64(replacement)
-        .filter(|g| g.is_finite())
-        .map(|g| 10f64.powf(-g))
-    })
-  };
-  let goals = match (goal("AccuracyGoal"), goal("PrecisionGoal")) {
-    (None, None) => None,
-    (a, p) => Some((a.unwrap_or(1e-8), p.unwrap_or(1e-8))),
-  };
+  let working_precision = arbitrary_working_precision(opts);
+  let _working_precision = WorkingPrecisionScope::new(working_precision);
+  let goals = requested_error_goals(opts, working_precision);
   let _error_goals = ErrorGoalsScope::new(goals);
   // A system of algebraic equations plus unit-speed conditions on the
   // derivatives is an implicit curve rather than an initial value problem.
@@ -7236,6 +7388,13 @@ fn ndsolve_system(
     }
   }
   let eq_items = eq_items_no_events;
+  // The conditions as written, for the arbitrary-precision integrator.
+  let working_precision = WORKING_PRECISION.with(std::cell::Cell::get);
+  let written_conditions: Vec<Expr> = if working_precision.is_some() {
+    eq_items.clone()
+  } else {
+    Vec::new()
+  };
   if let Some(ev) = event {
     raw_state_events.push(RawStateEvent {
       condition: ev.condition.clone(),
@@ -7759,6 +7918,28 @@ fn ndsolve_system(
       (NumFn::Compiled(e, memo, _), coeffs) => NumFn::Compiled(e, memo, coeffs),
       (symbolic, _) => symbolic,
     });
+  }
+  // A plain initial value problem with a numeric `WorkingPrecision` is
+  // integrated in arbitrary precision.
+  if let Some(precision) = working_precision
+    && matches!(kind, ProblemKind::Initial { .. })
+    && time_events_empty
+    && !is_dae
+    && hidden.is_empty()
+    && deriv_requests.is_empty()
+    && delay_found.borrow().is_empty()
+    && x_max.is_finite()
+    && let Some(rules) = arbitrary_precision_rules(
+      precision,
+      &residual_exprs,
+      &funcs,
+      &var_names,
+      &written_conditions,
+      domain_items,
+      x_name,
+    )
+  {
+    return Ok(Some(rules));
   }
   // A given full-order initial derivative of a DAE that differs from the
   // one the system determines is replaced by it, which Wolfram reports.
@@ -8606,6 +8787,102 @@ fn ndsolve_system(
   }
   ordered.append(&mut rules);
   Ok(Some(Expr::List(vec![Expr::List(ordered.into())].into())))
+}
+
+/// The solution rules of an initial value problem integrated in arbitrary
+/// precision (see [`bignum`]), or `None` when that integrator does not take
+/// the problem.
+fn arbitrary_precision_rules(
+  precision: f64,
+  residuals: &[Expr],
+  funcs: &[SysFunc],
+  var_names: &[String],
+  conditions: &[Expr],
+  domain: &[Expr],
+  x_name: &str,
+) -> Option<Expr> {
+  // The components of a vector unknown are put back together as machine
+  // numbers.
+  if funcs.iter().any(|f| f.name.contains("$vec")) {
+    return None;
+  }
+  let orders: Vec<usize> = funcs.iter().map(|f| f.order).collect();
+  let n_state: usize = orders.iter().sum();
+  // The exact initial point and values, `f^(k)[x0] == value`.
+  let mut initial: Vec<Option<Expr>> = vec![None; n_state];
+  let mut x0: Option<Expr> = None;
+  for condition in conditions {
+    let mut offset = 0;
+    for f in funcs {
+      if is_initial_condition(condition, &f.name, x_name) {
+        let (lhs, value) = as_equal_pair(condition)?;
+        let (k, point) = match lhs {
+          Expr::FunctionCall { name, args } if name == &f.name => {
+            (0, args[0].clone())
+          }
+          _ => extract_derivative_order_and_point(lhs, &f.name)?,
+        };
+        if k >= f.order {
+          return None;
+        }
+        initial[offset + k] = Some(value.clone());
+        x0 = Some(point);
+      }
+      offset += f.order;
+    }
+  }
+  let initial: Vec<Expr> = initial.into_iter().collect::<Option<_>>()?;
+  let x0 = x0?;
+  let (mut lo, mut hi) = match domain {
+    [_, lo, hi] => (lo.clone(), hi.clone()),
+    [_, end] => (x0.clone(), end.clone()),
+    _ => return None,
+  };
+  if nval_to_f64(&lo)? > nval_to_f64(&hi)? {
+    std::mem::swap(&mut lo, &mut hi);
+  }
+  let solution = bignum::solve(
+    &bignum::Problem {
+      residuals,
+      x_name,
+      state: &var_names[1..=n_state],
+      highest: &var_names[1 + n_state..],
+      orders: &orders,
+      initial,
+      x0,
+      lo,
+      hi,
+    },
+    precision,
+  )?;
+  let domain =
+    Expr::List(vec![Expr::List(vec![solution.lo, solution.hi].into())].into());
+  let rules: Vec<Expr> = funcs
+    .iter()
+    .zip(solution.rows)
+    .map(|(f, rows)| {
+      let interp = call(
+        "InterpolatingFunction",
+        vec![
+          domain.clone(),
+          rows,
+          Expr::Integer(NDSOLVE_INTERPOLATION_ORDER),
+        ],
+      );
+      if f.function_form {
+        rule_expr(Expr::Identifier(f.name.clone()), interp)
+      } else {
+        rule_expr(
+          call(&f.name, vec![Expr::Identifier(x_name.to_string())]),
+          Expr::CurriedCall {
+            func: Box::new(interp),
+            args: vec![Expr::Identifier(x_name.to_string())],
+          },
+        )
+      }
+    })
+    .collect();
+  Some(Expr::List(vec![Expr::List(rules.into())].into()))
 }
 
 /// How many times [`integrate_leg_until_event`] doubles its search window
@@ -9994,10 +10271,12 @@ fn integrate_leg(
   // ends at the first step a state event fires in, so that an event that
   // stops the integration (before a singularity, say) is found before the
   // steps run into the trouble beyond it.
+  // So is a leg whose goals ask for more than the grid's refinement gives,
+  // which would need many times the grid's points for them.
   if can_go_adaptive
     && !adaptive_tried
     && !costly
-    && residuals.iter().any(NumFn::is_interpreted)
+    && (residuals.iter().any(NumFn::is_interpreted) || goals_beat_the_grid())
   {
     adaptive_tried = true;
     let crossing = |x0: f64, y0: &[f64], x1: f64, y1: &[f64]| {
@@ -10121,8 +10400,12 @@ crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity 
       // runs into a singularity there (a particle falling into an
       // attracting center). The adaptive steps up to it are the solution,
       // while the grid's diverging steps would carry on past it with a
-      // state that has nothing to do with it.
-      if diverging && stepped.is_some() {
+      // state that has nothing to do with it. (Where not even the grid's
+      // first step can be taken, they are the only solution there is, if they
+      // get further than that step.)
+      if (diverging && stepped.is_some())
+        || (stepped.is_none() && points.len() == 1)
+      {
         let from_grid = !state_events.events.is_empty() && event_fired;
         let (from_state, from_x) = if from_grid {
           (state.clone(), x)
@@ -10138,8 +10421,10 @@ crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity 
           &|_, _, _, _| false,
           0,
         )?;
-        if end == stiff::LegEnd::Failed && leg.len() > 1 {
-          let reached = leg.last().map_or(from_x, |p| p.0);
+        let reached = leg.last().map_or(from_x, |p| p.0);
+        let far_enough =
+          stepped.is_some() || (reached - from_x).abs() > h.abs();
+        if end == stiff::LegEnd::Failed && leg.len() > 1 && far_enough {
           let (leg, stopped) = if state_events.events.is_empty() {
             (leg, false)
           } else {
@@ -14738,10 +15023,17 @@ fn solve_constant_coefficient_ode(
 ) -> Result<Expr, InterpreterError> {
   // Symbolic coefficients (`y'' + k^2 y == 0`) have symbolic roots.
   if max_order == 2
-    && terms
+    && (terms
       .iter()
       .filter(|t| t.order >= 0)
       .any(|t| eval_to_f64(&t.coefficient).is_err())
+      || has_irrational_roots(terms)
+        && terms.iter().filter(|t| t.order < 0).all(|t| {
+          crate::functions::calculus_ast::is_constant_wrt(
+            &t.coefficient,
+            x_name,
+          )
+        }))
     && let Some(solution) = solve_symbolic_second_order(terms, x_name)?
   {
     return Ok(solution);
@@ -15286,7 +15578,8 @@ fn exact_constant_coefficient_solution(
   }
   let symbolic = coefficients
     .iter()
-    .any(|c| crate::functions::math_ast::try_eval_to_f64(c).is_none());
+    .any(|c| crate::functions::math_ast::try_eval_to_f64(c).is_none())
+    || has_irrational_roots(terms);
   if order != 2 || forcing_is_constant || !symbolic {
     return None;
   }
@@ -15301,6 +15594,53 @@ fn exact_constant_coefficient_solution(
   let general = solve_symbolic_second_order(&homogeneous, x_name).ok()??;
   let part = constant::particular_solution(&coefficients, &forcing, x_name)?;
   Some(plus2(general, part))
+}
+
+/// The sum of the coefficients of the `order`th derivative.
+fn total_coefficient(terms: &[OdeTerm], order: i32) -> Option<Expr> {
+  crate::evaluator::evaluate_expr_to_expr(&plus(
+    terms
+      .iter()
+      .filter(|t| t.order == order)
+      .map(|t| t.coefficient.clone())
+      .chain(std::iter::once(Expr::Integer(0)))
+      .collect(),
+  ))
+  .ok()
+}
+
+/// Whether `a2 y'' + a1 y' + a0 y` has exact numeric coefficients, a nonzero
+/// `a0`, and characteristic roots whose real or imaginary parts are not
+/// rational.
+fn has_irrational_roots(terms: &[OdeTerm]) -> bool {
+  let coefficients: Option<Vec<Expr>> =
+    (0..=2).map(|k| total_coefficient(terms, k)).collect();
+  let Some([a0, a1, a2]) = coefficients.as_deref() else {
+    return false;
+  };
+  let exact = |c: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(c)
+      && crate::functions::math_ast::try_eval_to_f64(c).is_some()
+      && !crate::functions::math_ast::numeric_utils::contains_inexact_real(c)
+  };
+  if matches!(a0, Expr::Integer(0)) || ![a0, a1, a2].into_iter().all(exact) {
+    return false;
+  }
+  let root = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Sqrt",
+    call1(
+      "Abs",
+      plus2(
+        pow2(a1.clone(), Expr::Integer(2)),
+        times(vec![Expr::Integer(-4), a2.clone(), a0.clone()]),
+      ),
+    ),
+  ));
+  !root.is_ok_and(|r| {
+    [&r, a0, a1, a2]
+      .into_iter()
+      .all(|c| crate::functions::math_ast::expr_to_rational(c).is_some())
+  })
 }
 
 /// Build homogeneous solution from characteristic roots
@@ -15346,7 +15686,52 @@ fn solve_symbolic_second_order(
     pow2(a1.clone(), Expr::Integer(2)),
     times(vec![Expr::Integer(-4), a2.clone(), a0.clone()]),
   ))?;
-  let homogeneous = if matches!(disc, Expr::Integer(0)) {
+  let value = crate::functions::math_ast::try_eval_to_f64;
+  let homogeneous = if let (Some(d), Some(_), Some(_), true) = (
+    value(&disc),
+    value(&a1),
+    value(&a2),
+    !matches!(disc, Expr::Integer(0)),
+  ) {
+    // Numbers: the sign of the discriminant is known.
+    let half = |e: Expr| eval(&div2(e, times2(Expr::Integer(2), a2.clone())));
+    let center = half(neg(a1.clone()))?;
+    if d < 0.0 {
+      let frequency = if matches!(a1, Expr::Integer(0)) {
+        eval(&call1("Sqrt", div2(a0.clone(), a2.clone())))?
+      } else {
+        half(call1("Sqrt", neg(disc)))?
+      };
+      let wave = |head: &str| call1(head, times2(frequency.clone(), x.clone()));
+      if matches!(a1, Expr::Integer(0)) {
+        plus2(times2(c(1), wave("Cos")), times2(c(2), wave("Sin")))
+      } else {
+        let ratio =
+          |e: &Expr| value(&div2(e.clone(), a2.clone())).unwrap_or_default();
+        let (cos, sin) = if damped_pair_swaps_constants(ratio(&a1), ratio(&a0))
+        {
+          (2, 1)
+        } else {
+          (1, 2)
+        };
+        plus2(
+          times(vec![exp_of(&center), c(cos), wave("Cos")]),
+          times(vec![exp_of(&center), c(sin), wave("Sin")]),
+        )
+      }
+    } else if matches!(a1, Expr::Integer(0)) {
+      let rate = eval(&call1("Sqrt", neg(div2(a0.clone(), a2.clone()))))?;
+      plus2(
+        times2(exp_of(&rate), c(1)),
+        times2(exp_of(&neg(rate)), c(2)),
+      )
+    } else {
+      let spread = half(call1("Sqrt", disc))?;
+      let low = eval(&minus2(center.clone(), spread.clone()))?;
+      let high = eval(&plus2(center, spread))?;
+      plus2(times2(exp_of(&low), c(1)), times2(exp_of(&high), c(2)))
+    }
+  } else if matches!(disc, Expr::Integer(0)) {
     let root = simplify(div2(
       times2(Expr::Integer(-1), a1),
       times2(Expr::Integer(2), a2),
@@ -17411,6 +17796,30 @@ pub fn interpolation_ast(
     data_list = &normalized_rows;
   }
 
+  // Each abscissa may be given once.
+  if head != "ListInterpolation" {
+    let points: Option<Vec<(f64, &Expr)>> = data_list
+      .iter()
+      .map(|row| match row {
+        Expr::List(pair) if pair.len() == 2 => {
+          let x = crate::functions::math_ast::try_eval_to_f64(&pair[0])?;
+          Some((x, &pair[0]))
+        }
+        _ => None,
+      })
+      .collect();
+    if let Some(mut points) = points {
+      points.sort_by(|a, b| a.0.total_cmp(&b.0));
+      if let Some(pair) = points.windows(2).find(|p| p[0].0 == p[1].0) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Interpolation::inddp: The point {} in dimension 1 is duplicated.",
+          &[pair[0].1],
+        ));
+        return Ok(unevaluated(head, args));
+      }
+    }
+  }
+
   // ListInterpolation of a numeric array of depth two or more is a grid
   // with uniformly spaced coordinates on each axis (1, 2, …, n by default,
   // or spanning an explicit `{{xmin, xmax}, {ymin, ymax}, …}` domain); the
@@ -19466,10 +19875,10 @@ pub fn evaluate_interpolating_function(
   }
 
   if !(2..=4).contains(&func_args.len()) || call_args.len() != 1 {
-    return Err(InterpreterError::EvaluationError(
-      "InterpolatingFunction expects domain and data, called with one argument"
-        .into(),
-    ));
+    return Ok(Expr::CurriedCall {
+      func: Box::new(call("InterpolatingFunction", func_args.to_vec())),
+      args: call_args.to_vec(),
+    });
   }
 
   // Tensor-valued data: `{{x, {…}}, …}` interpolates component-wise.
@@ -20838,8 +21247,27 @@ fn try_second_order_constant_pde_body(
   };
   // `λ*x + y`, with the coefficient folded in by the evaluator so that
   // λ = 1 leaves a bare `x`.
-  let arg_of =
-    |lambda: Expr| eval(plus2(times2(lambda, id_expr(xn)), id_expr(yn)));
+  // An imaginary λ stays one coefficient in the unevaluated body of the
+  // solution's `Function`: `(-I)*x + y`.
+  let arg_of = |lambda: Expr| {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&lambda);
+    match &factors[..] {
+      [
+        Expr::Integer(n),
+        Expr::Identifier(unit) | Expr::Constant(unit),
+      ] if unit == "I" => {
+        let coefficient = match n {
+          1 => "I".to_string(),
+          -1 => "(-I)".to_string(),
+          n => format!("({n}*I)"),
+        };
+        crate::syntax::string_to_expr(&format!("{coefficient}*{xn} + {yn}"))
+          .expect("a multiple of one variable plus another parses")
+      }
+      _ => eval(plus2(times2(lambda, id_expr(xn)), id_expr(yn))),
+    }
+  };
   let c_of = |k: i128, arg: Expr| Expr::CurriedCall {
     func: Box::new(call1("C", Expr::Integer(k))),
     args: vec![arg],
