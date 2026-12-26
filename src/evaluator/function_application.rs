@@ -564,6 +564,141 @@ fn compile_param_used_as_integer_count(name: &str, expr: &Expr) -> bool {
   }
 }
 
+/// The names of a compiled function's integer-typed arguments: declared
+/// `_Integer`, or undeclared and used as a repetition count.
+fn compile_integer_params(specs: &[&Expr], body: &Expr) -> Vec<String> {
+  specs
+    .iter()
+    .filter_map(|spec| {
+      let (name, real) = compile_arg_spec(spec, body)?;
+      (!real
+        && !compile_spec_declares(spec, "Complex")
+        && !compile_spec_declares(spec, "True")
+        && !compile_spec_declares(spec, "False"))
+      .then_some(name)
+    })
+    .collect()
+}
+
+/// Whether Compile's type inference gives `expr` an integer type (a
+/// machine integer, or a tensor of them) whatever the types of the real
+/// arguments, with `ints` the names known to be integer-typed. A compiled
+/// result of integer type stays exact even when some arguments are real:
+/// `Compile[{x}, If[x < 2, 1, 0]][1.]` is `1`, not `1.`. Conservative: an
+/// expression it cannot type is not integer.
+fn compiled_expr_is_integer(expr: &Expr, ints: &[String]) -> bool {
+  let int = |e: &Expr| compiled_expr_is_integer(e, ints);
+  // The variables a Table/Do/Sum iterator spec binds to integers, with the
+  // iterator's own bounds integer-typed.
+  let iterator_var = |it: &Expr| -> Option<String> {
+    let Expr::List(items) = it else { return None };
+    match items.as_slice() {
+      [Expr::Identifier(v), bounds @ ..]
+        if !bounds.is_empty()
+          && bounds.len() <= 3
+          && bounds.iter().all(int) =>
+      {
+        Some(v.clone())
+      }
+      _ => None,
+    }
+  };
+  match expr {
+    Expr::Integer(_) | Expr::BigInteger(_) => true,
+    Expr::Identifier(n) => ints.iter().any(|i| i == n),
+    Expr::List(items) => items.iter().all(int),
+    Expr::BinaryOp { op, left, right } => match op {
+      BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times => {
+        int(left) && int(right)
+      }
+      BinaryOperator::Power => {
+        int(left) && matches!(**right, Expr::Integer(k) if k >= 0)
+      }
+      _ => false,
+    },
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => int(operand),
+    Expr::CompoundExpr(items) => items.last().is_some_and(int),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Plus" | "Times" | "Subtract" | "Minus" | "Max" | "Min" | "Abs"
+      | "Mod" | "Quotient" => !args.is_empty() && args.iter().all(int),
+      "Power" => {
+        args.len() == 2
+          && int(&args[0])
+          && matches!(args[1], Expr::Integer(k) if k >= 0)
+      }
+      // `NestWhileList` is not compiled: it is evaluated outside the
+      // compiled code, whose results come back typed real (as in the
+      // machine evaluator).
+      "Length" => {
+        args.len() == 1
+          && !matches!(&args[0], Expr::FunctionCall { name, .. }
+            if name == "NestWhileList")
+      }
+      "Floor" | "Ceiling" | "Round" | "IntegerPart" | "Boole" => {
+        args.len() == 1
+      }
+      "If" => args.len() == 3 && int(&args[1]) && int(&args[2]),
+      "Which" => args.len() % 2 == 0 && args.iter().skip(1).step_by(2).all(int),
+      "Total" | "Reverse" | "First" | "Last" | "Rest" | "Most" => {
+        args.len() == 1 && int(&args[0])
+      }
+      "Table" | "Sum" | "Product" if args.len() >= 2 => {
+        let mut scope = ints.to_vec();
+        for it in &args[1..] {
+          match it {
+            Expr::List(items) if items.len() == 1 && int(&items[0]) => {}
+            _ => match iterator_var(it) {
+              Some(v) => scope.push(v),
+              None => {
+                // A variable over non-integer bounds is real; the body
+                // may still not depend on it.
+                if let Expr::List(items) = it
+                  && let Some(Expr::Identifier(v)) = items.first()
+                {
+                  scope.retain(|n| n != v);
+                } else {
+                  return false;
+                }
+              }
+            },
+          }
+        }
+        compiled_expr_is_integer(&args[0], &scope)
+      }
+      "Module" | "Block" | "With" if args.len() == 2 => {
+        let Expr::List(locals) = &args[0] else {
+          return false;
+        };
+        let mut scope = ints.to_vec();
+        for local in locals {
+          match local {
+            Expr::Identifier(v) => scope.retain(|n| n != v),
+            Expr::FunctionCall { name, args: set }
+              if name == "Set" && set.len() == 2 =>
+            {
+              let Expr::Identifier(v) = &set[0] else {
+                return false;
+              };
+              let init_int = compiled_expr_is_integer(&set[1], &scope);
+              scope.retain(|n| n != v);
+              if init_int {
+                scope.push(v.clone());
+              }
+            }
+            _ => return false,
+          }
+        }
+        compiled_expr_is_integer(&args[1], &scope)
+      }
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
 /// Convert exact numbers to machine reals, descending into lists so a
 /// rank-n `_Real` argument arrives numeric throughout — the sample grid a
 /// compiled Mandelbrot iteration is handed is full of exact rationals.
@@ -3591,7 +3726,10 @@ body,
         let real_arg = specs.iter().any(|spec| {
           matches!(compile_arg_spec(spec, body), Some((_, true)))
             && !compile_spec_declares(spec, "Complex")
-        });
+        }) && !compiled_expr_is_integer(
+          body,
+          &compile_integer_params(&specs, body),
+        );
         return Ok(if real_arg {
           coerce_to_real(&result)
         } else {
@@ -3622,11 +3760,18 @@ body,
       // back inexact: `Compile[{{x, _Real, 0}}, Clip[x, {-4, 4}]][-5.]` is
       // `-4.`, not the exact bound. An all-integer signature keeps its exact
       // result.
-      Ok(if any_real {
-        coerce_to_real(&result)
-      } else {
-        result
-      })
+      Ok(
+        if any_real
+          && !compiled_expr_is_integer(
+            body,
+            &compile_integer_params(&specs, body),
+          )
+        {
+          coerce_to_real(&result)
+        } else {
+          result
+        },
+      )
     }
     Expr::FunctionCall {
       name,
