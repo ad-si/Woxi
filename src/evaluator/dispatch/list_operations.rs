@@ -1,6 +1,6 @@
 use super::*;
 use crate::functions::list_helpers_ast;
-use crate::functions::string_ast::{Overlaps, parse_overlaps_option};
+use crate::functions::sequence_match;
 
 /// Parse the `m` argument of NestWhile[f, x, test, m, ...]. Returns `All` for
 /// the symbol `All`, `Last(n)` for a positive integer, and `None` otherwise.
@@ -1966,6 +1966,91 @@ fn with_held_default(
   })
 }
 
+/// `BlockMap[f, list, n, d]`: `f` applied to every block of the partition of
+/// `list` into blocks of size `n` (or `{n1, n2, …}` over the leading levels)
+/// at offset `d`.
+fn block_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let echo = || Ok(unevaluated("BlockMap", args));
+  let positive = |e: &Expr| matches!(e, Expr::Integer(n) if (1..=i64::MAX as i128).contains(n));
+  for spec in &args[2..] {
+    let valid = match spec {
+      Expr::List(sizes) => !sizes.is_empty() && sizes.iter().all(positive),
+      other => positive(other),
+    };
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "BlockMap::ilsmp: The specified argument ",
+        spec,
+        " should be a single or a list of positive machine-sized integers.",
+      ));
+      return echo();
+    }
+  }
+  let depth = |spec: &Expr| match spec {
+    Expr::List(sizes) => sizes.len(),
+    _ => 1,
+  };
+  let levels = depth(&args[2]);
+  if !matches!(&args[1], Expr::List(_) | Expr::FunctionCall { .. }) {
+    crate::emit_message(
+      "BlockMap::ldep: The expression has insufficient depth 1.",
+    );
+    return echo();
+  }
+  if let Some(offset) = args.get(3)
+    && matches!(offset, Expr::List(_))
+    && depth(offset) != levels
+  {
+    crate::emit_message(&format!(
+      "BlockMap::dncpat: The specified arguments {} and {} should have the same length.",
+      crate::syntax::expr_to_output(&args[2]),
+      crate::syntax::expr_to_output(offset)
+    ));
+    return echo();
+  }
+  // The array depth of the subject bounds the number of block levels.
+  let dimensions = crate::evaluator::evaluate_function_call_ast(
+    "Dimensions",
+    std::slice::from_ref(&args[1]),
+  )?;
+  if let Expr::List(dims) = &dimensions
+    && levels > dims.len().max(1)
+  {
+    crate::emit_message(&format!(
+      "BlockMap::ndep: The length {levels} of the specified block size should not be greater than {}.",
+      dims.len()
+    ));
+    return echo();
+  }
+  let blocks =
+    crate::evaluator::evaluate_function_call_ast("Partition", &args[1..])?;
+  // `Partition` keeps the head of its subject; the blocks are collected in
+  // lists down to the last block level.
+  fn apply(
+    f: &Expr,
+    blocks: &Expr,
+    level: usize,
+  ) -> Result<Expr, InterpreterError> {
+    let items = match blocks {
+      Expr::List(items) => items,
+      Expr::FunctionCall { args, .. } => args,
+      other => return Ok(other.clone()),
+    };
+    let mapped: Result<Vec<Expr>, InterpreterError> = items
+      .iter()
+      .map(|b| {
+        if level > 1 {
+          apply(f, b, level - 1)
+        } else {
+          crate::evaluator::apply_function_to_arg(f, b)
+        }
+      })
+      .collect();
+    Ok(Expr::List(mapped?.into()))
+  }
+  apply(&args[0], &blocks, levels)
+}
+
 pub fn dispatch_list_operations(
   name: &str,
   args: &[Expr],
@@ -2016,8 +2101,15 @@ pub fn dispatch_list_operations(
       args: children.into(),
     };
     return Some(
-      crate::evaluator::evaluate_function_call_ast(name, &directed)
-        .and_then(|r| crate::evaluator::evaluate_expr_to_expr(&r)),
+      crate::evaluator::evaluate_function_call_ast(name, &directed).and_then(
+        |r| match &r {
+          // Unevaluated: `SortBy[Infinity]` is an operator.
+          Expr::FunctionCall { name: head, .. } if head == name => {
+            Ok(unevaluated(name, args))
+          }
+          _ => crate::evaluator::evaluate_expr_to_expr(&r),
+        },
+      ),
     );
   }
   // The parallel functions' options (Method, DistributedContexts,
@@ -2616,6 +2708,14 @@ pub fn dispatch_list_operations(
     "FlattenAt" if args.len() == 2 => {
       return Some(flatten_at_unified(args));
     }
+    // (The invalid `Cycles` has given its message.)
+    "InversePermutation" | "PermutationPower"
+      if matches!(args.first(), Some(Expr::FunctionCall { name, args: c })
+        if name == "Cycles" && matches!(c.as_slice(), [Expr::List(_)]))
+        && valid_cycles(&args[0]).is_none() =>
+    {
+      return Some(Ok(unevaluated(name, args)));
+    }
     "InversePermutation" if args.len() == 1 => {
       // A list of integers is a permutation list; one with symbolic
       // entries is inverted as its power -1, like any other permutation.
@@ -2694,6 +2794,43 @@ pub fn dispatch_list_operations(
       )));
     }
     "MovingMedian" if args.len() == 2 => {
+      use crate::functions::predicate_ast::is_numeric_q;
+      // (A time series is left to its own rules.)
+      let real_data =
+        |e: &Expr| match e {
+          Expr::List(items) => items.iter().all(is_numeric_q)
+            || items.iter().all(
+              |row| matches!(row, Expr::List(r) if r.iter().all(is_numeric_q)),
+            ),
+          Expr::FunctionCall { .. } => true,
+          _ => false,
+        };
+      if !real_data(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MovingMedian::arg1: The first argument ",
+          &args[0],
+          " must be a vector or matrix of real values.",
+        ));
+        return Some(Ok(unevaluated("MovingMedian", args)));
+      }
+      if let Expr::List(items) = &args[0]
+        && !matches!(&args[1], Expr::Integer(n)
+          if (1..=items.len() as i128).contains(n))
+      {
+        use crate::syntax::MessagePiece;
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(
+            "MovingMedian::arg2: The second argument ".to_string(),
+          ),
+          MessagePiece::Expr(&args[1]),
+          MessagePiece::Text(format!(
+            " must be a positive integer less than or equal to the length {} \
+             of the first argument.",
+            items.len()
+          )),
+        ]));
+        return Some(Ok(unevaluated("MovingMedian", args)));
+      }
       if let Expr::List(items) = &args[0]
         && let Some(r) = match &args[1] {
           Expr::Integer(n) if *n >= 1 => Some(*n as usize),
@@ -3147,7 +3284,10 @@ pub fn dispatch_list_operations(
         other => other,
       });
     }
-    "SymmetricDifference" if !args.is_empty() => {
+    "SymmetricDifference" if args.is_empty() => {
+      return Some(Ok(Expr::List(vec![].into())));
+    }
+    "SymmetricDifference" => {
       return Some(list_helpers_ast::symmetric_difference_ast(args));
     }
     "UniqueElements" if args.len() == 1 || args.len() == 2 => {
@@ -3469,7 +3609,7 @@ pub fn dispatch_list_operations(
           // Level 0 means "no threading": f is applied directly to the
           // top-level arguments (handled inside map_thread_ast).
           Expr::Integer(n) if *n >= 0 => Some(*n as usize),
-          _ => None,
+          _ => return Some(Ok(intnm_message("MapThread", args, 3))),
         }
       } else {
         None
@@ -3565,27 +3705,30 @@ pub fn dispatch_list_operations(
           items.iter().skip(offset).step_by(n).cloned().collect();
         return Some(Ok(Expr::List(result.into())));
       }
+      // One factor for each of the leading levels.
+      if let [array @ Expr::List(_), Expr::List(factors)] = args
+        && factors
+          .iter()
+          .all(|f| matches!(f, Expr::Integer(n) if *n > 0))
+        && let Ok(Expr::List(ref dims)) =
+          crate::evaluator::evaluate_function_call_ast(
+            "Dimensions",
+            std::slice::from_ref(array),
+          )
+        && dims.len() == factors.len()
+      {
+        let steps = factors.iter().map(|f| {
+          call("Span", vec![Expr::Integer(1), id_expr("All"), f.clone()])
+        });
+        let mut part = vec![array.clone()];
+        part.extend(steps);
+        return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+          "Part", part,
+        )));
+      }
     }
     "BlockMap" if args.len() == 3 || args.len() == 4 => {
-      // BlockMap[f, list, n] or BlockMap[f, list, n, offset]. A single-element
-      // block specification {n} is equivalent to the integer n (non-overlapping
-      // blocks of size n), matching wolframscript.
-      let block_size = match &args[2] {
-        Expr::List(spec) if spec.len() == 1 => expr_to_i128(&spec[0]),
-        other => expr_to_i128(other),
-      };
-      if let Some(n) = block_size {
-        let d = if args.len() == 4 {
-          expr_to_i128(&args[3])
-        } else {
-          None
-        };
-        return Some(
-          list_helpers_ast::partition_ast(&args[1], n, d, None, None).and_then(
-            |partitioned| list_helpers_ast::map_ast(&args[0], &partitioned),
-          ),
-        );
-      }
+      return Some(block_map_ast(args));
     }
     // Partition[list, n, d, {kL, kR}, padding, h] wraps every output block in
     // the head h instead of List.
@@ -4053,6 +4196,39 @@ pub fn dispatch_list_operations(
     "Subsets" if !args.is_empty() && args.len() <= 3 => {
       return Some(list_helpers_ast::subsets_ast(args));
     }
+    // SubsetPosition[list, sub, n] gives the first n.
+    "SubsetPosition"
+      if (3..=4).contains(&args.len())
+        && !matches!(
+          &args[2],
+          Expr::Rule { .. } | Expr::RuleDelayed { .. }
+        ) =>
+    {
+      let limit = match &args[2] {
+        Expr::Integer(n) if *n >= 0 => *n as usize,
+        Expr::Identifier(s) if s == "Infinity" => usize::MAX,
+        _ => {
+          let held = unevaluated(name, args);
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "SubsetPosition::innf: Non-negative integer or Infinity \
+             expected at position 3 in ",
+            &held,
+            ".",
+          ));
+          return Some(Ok(held));
+        }
+      };
+      let mut without = args.to_vec();
+      without.remove(2);
+      return Some(evaluate_function_call_ast(name, &without).map(|all| {
+        match &all {
+          Expr::List(found) => {
+            Expr::List(found.iter().take(limit).cloned().collect())
+          }
+          _ => unevaluated(name, args),
+        }
+      }));
+    }
     "SubsetPosition" if args.len() == 2 => {
       return Some(list_helpers_ast::subset_position_ast(&args[0], &args[1]));
     }
@@ -4133,23 +4309,65 @@ pub fn dispatch_list_operations(
     "Subsequences" if !args.is_empty() && args.len() <= 2 => {
       return Some(list_helpers_ast::subsequences_ast(args));
     }
-    // Subsequences[list, nspec, s]: only the first s subsequences.
+    // Subsequences[list, nspec, s]: the subsequences that Take picks by s.
     "Subsequences" if args.len() == 3 => {
-      let Expr::Integer(limit) = &args[2] else {
-        return Some(Ok(unevaluated(name, args)));
+      let all = match list_helpers_ast::subsequences_ast(&args[..2]) {
+        Ok(all @ Expr::List(_)) => all,
+        Ok(_) => return Some(Ok(unevaluated(name, args))),
+        Err(e) => return Some(Err(e)),
       };
-      if *limit < 0 {
-        return Some(Ok(unevaluated(name, args)));
+      let taken = crate::quietly(|| {
+        crate::evaluator::evaluate_function_call_ast(
+          "Take",
+          &[all.clone(), args[2].clone()],
+        )
+      });
+      if let Ok(Expr::List(_)) = taken {
+        return Some(taken);
       }
-      let limit = *limit as usize;
-      return Some(list_helpers_ast::subsequences_ast(&args[..2]).map(
-        |r| match r {
-          Expr::List(ref items) if items.len() > limit => {
-            Expr::List(items[..limit].to_vec().into())
+      if matches!(&args[2], Expr::List(p)
+        if matches!(p.as_slice(), [Expr::Integer(0)]))
+      {
+        return Some(Ok(Expr::List(vec![].into())));
+      }
+      let Expr::List(items) = &all else {
+        unreachable!()
+      };
+      let span: Option<Vec<i128>> = match &args[2] {
+        Expr::Integer(n) if *n >= 0 => Some(vec![1, *n, 1]),
+        Expr::Integer(n) => Some(vec![*n, -1, 1]),
+        Expr::List(parts) => {
+          let given: Option<Vec<i128>> =
+            parts.iter().map(expr_to_i128).collect();
+          match given.as_deref() {
+            Some([m]) => Some(vec![*m, *m, 1]),
+            Some([m, n]) => Some(vec![*m, *n, 1]),
+            Some([_, _, _]) => given,
+            _ => None,
           }
-          other => other,
-        },
-      ));
+        }
+        _ => None,
+      };
+      if let Some(span) = span {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "Subsequences::take: Not all elements were found when attempting \
+             to take the sequence {{}} from {{}}, which has length {}.",
+            items.len()
+          ),
+          &[
+            &Expr::List(
+              span
+                .into_iter()
+                .map(Expr::Integer)
+                .collect::<Vec<_>>()
+                .into(),
+            ),
+            &unevaluated(name, &args[..2]),
+          ],
+        ));
+      }
+      return Some(Ok(unevaluated(name, args)));
     }
     "Groupings" if args.len() == 2 => {
       return Some(list_helpers_ast::groupings_ast(args));
@@ -4158,6 +4376,24 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::peak_detect_ast(args));
     }
     "SparseArray" if !args.is_empty() => {
+      let is_dimension = |e: &Expr| matches!(e, Expr::Integer(n) if *n >= 0);
+      let valid_dimensions = |e: &Expr| match e {
+        Expr::Identifier(s) if s == "Automatic" => true,
+        Expr::List(dims) => dims.iter().all(is_dimension),
+        _ => is_dimension(e),
+      };
+      if let [rules, dims, ..] = args
+        && !matches!(rules, Expr::Identifier(s) if s == "Automatic")
+        && !valid_dimensions(dims)
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SparseArray::adims: Array dimension specification ",
+          dims,
+          " should be Automatic, a non-negative machine integer or a list of \
+           non-negative machine integers.",
+        ));
+        return Some(Ok(unevaluated("SparseArray", args)));
+      }
       // An integer position with an index past the machine integers names
       // no element of any array: SparseArray::posr, call unevaluated.
       if let Expr::List(rules) = &args[0]
@@ -4213,7 +4449,7 @@ pub fn dispatch_list_operations(
              of an element in an array with dimensions "
               .into(),
           ),
-          MessagePiece::Expr(&sparse_array_message_dims(bad, &args[1])),
+          MessagePiece::Expr(&sparse_array_message_dims(&args[0], &args[1])),
           MessagePiece::Text(".".into()),
         ]));
         return Some(Ok(Expr::FunctionCall {
@@ -4226,6 +4462,37 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::sparse_array_normalize_ast(args));
     }
     "Normal" if args.len() == 1 => {
+      // A conditional expression is stripped of its condition, wherever it
+      // stands.
+      if crate::functions::dsolve_tools::mentions_head(
+        &args[0],
+        "ConditionalExpression",
+      ) {
+        fn strip(e: &Expr) -> Expr {
+          match e {
+            Expr::FunctionCall { name, args }
+              if name == "ConditionalExpression" && args.len() == 2 =>
+            {
+              strip(&args[0])
+            }
+            other => crate::syntax::map_children(other, &strip),
+          }
+        }
+        return Some(evaluate_expr_to_expr(&call1("Normal", strip(&args[0]))));
+      }
+      // Normal[RootSum[f, form]] writes the sum out over the roots.
+      if let Expr::FunctionCall {
+        name: head,
+        args: sum,
+      } = &args[0]
+        && head == "RootSum"
+      {
+        match crate::functions::polynomial_ast::root_sum_terms(sum) {
+          Ok(Some(terms)) => return Some(Ok(terms)),
+          Ok(None) => {}
+          Err(e) => return Some(Err(e)),
+        }
+      }
       // Normal[TemporalData[{p1, …}, tspec]] is the list of its paths.
       if let Some(paths) =
         crate::functions::timeseries_ast::temporal_data_normal(&args[0])
@@ -4687,6 +4954,9 @@ pub fn dispatch_list_operations(
           Expr::FunctionCall { args: a, .. } => a.len(),
           _ => return Some(Ok(unevaluated("TakeDrop", args))),
         };
+        if let Some(refused) = invalid_seq_spec("TakeDrop", args) {
+          return Some(refused);
+        }
         crate::emit_message(&crate::syntax::format_message_pieces(&[
           crate::syntax::MessagePiece::Text(
             "TakeDrop::iseq: Invalid sequence specification ".to_string(),
@@ -5186,6 +5456,7 @@ pub fn dispatch_list_operations(
         && matches!(&args[1], Expr::List(g)
           if g.len() == 2
             && matches!(&g[0], Expr::List(_) | Expr::FunctionCall { .. })
+            && !crate::functions::predicate_ast::is_numeric_q(&g[0])
             && !matches!(&g[1], Expr::List(_))) =>
     {
       let Expr::List(g) = &args[1] else {
@@ -5292,12 +5563,10 @@ pub fn dispatch_list_operations(
           unevaluated("TensorTranspose", args)
         }
         TensorTransposeResult::SymmPerm => {
-          let perm_str = match perm {
-            Some(p) => expr_to_string(&Expr::List(p.into())),
-            None => "{2, 1}".to_string(),
-          };
-          crate::emit_message(&format!(
-            "TensorTranspose::symmperm: Invalid permutation or symmetry generator {perm_str}."
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "TensorTranspose::symmperm: Invalid permutation or symmetry \
+             generator {}.",
+            &[&Expr::List(perm.unwrap_or_default().into())],
           ));
           unevaluated("TensorTranspose", args)
         }
@@ -5305,24 +5574,31 @@ pub fn dispatch_list_operations(
     }
     "Diagonal" if args.len() == 1 || args.len() == 2 => {
       let offset = if args.len() == 2 {
-        match &args[1] {
-          Expr::Integer(n) => *n as i64,
-          _ => {
-            return Some(Ok(unevaluated("Diagonal", args)));
-          }
+        if let Expr::Integer(n) = &args[1] {
+          *n as i64
+        } else {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "Diagonal::intm: Machine-sized integer expected at position 2 \
+             in {}.",
+            &[&unevaluated("Diagonal", args)],
+          ));
+          return Some(Ok(unevaluated("Diagonal", args)));
         }
       } else {
         0
       };
       if let Expr::List(rows) = &args[0] {
         let mut result = Vec::new();
-        let nrows = rows.len() as i64;
+        // It ends at the first row that does not reach it.
         for (i, row) in rows.iter().enumerate() {
-          if let Expr::List(cols) = row {
-            let j = i as i64 + offset;
-            if j >= 0 && (j as usize) < cols.len() && (i as i64) < nrows {
-              result.push(cols[j as usize].clone());
+          let Ok(j) = usize::try_from(i as i64 + offset) else {
+            continue;
+          };
+          match row {
+            Expr::List(cols) if j < cols.len() => {
+              result.push(cols[j].clone());
             }
+            _ => break,
           }
         }
         return Some(Ok(Expr::List(result.into())));
@@ -5462,6 +5738,12 @@ pub fn dispatch_list_operations(
     {
       let (data, weights) = weighted_data_parts(&args[0]).unwrap();
       return Some(weighted_data_stat(name, &data, &weights));
+    }
+    "Median"
+      if matches!(args, [Expr::List(rows)]
+        if crate::functions::math_ast::holds_only_empty_rows(rows)) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
     }
     "Median" if args.len() == 1 => {
       // Median of an empirical DataDistribution is its 1/2 quantile
@@ -7998,6 +8280,19 @@ pub fn dispatch_list_operations(
     }
     // CountDistinctBy[list, f] — count distinct values of f applied to each
     // element.
+    // An association's values count.
+    "CountDistinctBy"
+      if args.len() == 2 && matches!(&args[0], Expr::Association(_)) =>
+    {
+      let Expr::Association(pairs) = &args[0] else {
+        unreachable!()
+      };
+      let values: Vec<Expr> = pairs.iter().map(|(_, v)| v.clone()).collect();
+      return Some(evaluate_function_call_ast(
+        name,
+        &[Expr::List(values.into()), args[1].clone()],
+      ));
+    }
     "CountDistinctBy" if args.len() == 2 => {
       // Any head's arguments count, like CountDistinct's.
       if let Expr::List(elems) | Expr::FunctionCall { args: elems, .. } =
@@ -8014,729 +8309,20 @@ pub fn dispatch_list_operations(
         return Some(Ok(Expr::Integer(seen.len() as i128)));
       }
     }
-    // SequencePosition[list, sublist] — find positions of subsequence (overlapping)
     "SequencePosition" if (2..=4).contains(&args.len()) => {
-      if !matches!(&args[0], Expr::List(_)) {
-        crate::emit_message(&crate::syntax::format_message_pieces(&[
-crate::syntax::MessagePiece::Text("SequencePosition::list: List expected at position 1 in SequencePosition[".to_string()),
-crate::syntax::MessagePiece::Expr(&args[0]),
-crate::syntax::MessagePiece::Text(", ".to_string()),
-crate::syntax::MessagePiece::Expr(&args[1]),
-crate::syntax::MessagePiece::Text("].".to_string()),
-]));
-        return Some(Ok(unevaluated("SequencePosition", args)));
-      }
-      // Trailing arguments: an optional count limit (Integer/Infinity) and an
-      // `Overlaps -> True | False | All` option. Unlike SequenceCases,
-      // SequencePosition reports overlapping matches by default.
-      let mut max_count: usize = usize::MAX;
-      let mode = parse_overlaps_option(&args[2..], Overlaps::Yes);
-      let overlaps = mode.overlapping();
-      for a in &args[2..] {
-        match a {
-          Expr::Integer(n) if *n >= 0 => max_count = *n as usize,
-          Expr::Identifier(id) if id == "Infinity" => max_count = usize::MAX,
-          _ => {}
-        }
-      }
-      if let Expr::List(list) = &args[0] {
-        // The pattern may be wrapped in `Pattern[name, …]` (from `name : …`)
-        // or `Condition[…, test]`; unwrap to the inner list for length
-        // calculations while keeping the full pattern for matching.
-        let match_pat = &args[1];
-        let mut list_pat = match_pat;
-        loop {
-          match list_pat {
-            Expr::FunctionCall {
-              name,
-              args: inner_args,
-            } if name == "Pattern" && inner_args.len() == 2 => {
-              list_pat = &inner_args[1];
-            }
-            Expr::FunctionCall {
-              name,
-              args: cond_args,
-            } if name == "Condition" && cond_args.len() == 2 => {
-              list_pat = &cond_args[0];
-            }
-            _ => break,
-          }
-        }
-        let Expr::List(sub) = list_pat else {
-          return Some(Ok(Expr::List(vec![].into())));
-        };
-        if sub.is_empty() {
-          return Some(Ok(Expr::List(vec![].into())));
-        }
-
-        let has_patterns = sub.iter().any(has_pattern_element);
-        let has_sequence = sub.iter().any(has_sequence_pattern);
-        let mut results: Vec<Expr> = Vec::new();
-        let pos = |start: usize, len: usize| -> Expr {
-          Expr::List(
-            vec![
-              Expr::Integer((start + 1) as i128),
-              Expr::Integer((start + len) as i128),
-            ]
-            .into(),
-          )
-        };
-
-        if has_patterns {
-          let mut i = 0;
-          while i < list.len() && results.len() < max_count {
-            let mut matched = false;
-            let remaining = list.len() - i;
-            let min_len = if has_sequence { 1 } else { sub.len() };
-            let try_max = if has_sequence { remaining } else { sub.len() };
-            if remaining < min_len {
-              break;
-            }
-            let try_max = try_max.min(remaining);
-            for len in (min_len..=try_max).rev() {
-              let subseq = Expr::List(list[i..i + len].to_vec().into());
-              if crate::evaluator::pattern_matching::match_pattern(
-                &subseq, match_pat,
-              )
-              .is_some()
-              {
-                results.push(pos(i, len));
-                matched = true;
-                // `Overlaps -> All` keeps looking for shorter matches at this
-                // same start position instead of moving on.
-                if mode == Overlaps::All {
-                  if results.len() >= max_count {
-                    break;
-                  }
-                  continue;
-                }
-                i += if overlaps { 1 } else { len };
-                break;
-              }
-            }
-            if !matched || mode == Overlaps::All {
-              i += 1;
-            }
-          }
-        } else {
-          // Literal subsequence match.
-          let sub_len = sub.len();
-          let sub_strs: Vec<String> = sub.iter().map(expr_to_string).collect();
-          let mut i = 0;
-          while i + sub_len <= list.len() && results.len() < max_count {
-            let mut is_match = true;
-            for j in 0..sub_len {
-              if expr_to_string(&list[i + j]) != sub_strs[j] {
-                is_match = false;
-                break;
-              }
-            }
-            if is_match {
-              results.push(pos(i, sub_len));
-              i += if overlaps { 1 } else { sub_len };
-            } else {
-              i += 1;
-            }
-          }
-        }
-        return Some(Ok(Expr::List(results.into())));
-      }
+      return Some(sequence_match::sequence_position_ast(args));
     }
-    // SequenceCases[list, sublist] — find matching subsequences
-    // Supports: plain list, Condition[list, test], Rule/RuleDelayed[list, rhs]
     "SequenceCases" if (2..=4).contains(&args.len()) => {
-      if !matches!(&args[0], Expr::List(_)) {
-        crate::emit_message(&crate::syntax::format_message_with_expr(
-          "SequenceCases::list: List expected at position 1 in ",
-          &unevaluated("SequenceCases", args),
-          ".",
-        ));
-        return Some(Ok(unevaluated("SequenceCases", args)));
-      }
-      // Trailing arguments: an optional count limit (Integer/Infinity) and an
-      // `Overlaps -> True | False | All` option (default: non-overlapping).
-      let mut max_count: usize = usize::MAX;
-      let mode = parse_overlaps_option(&args[2..], Overlaps::No);
-      let overlaps = mode.overlapping();
-      for a in &args[2..] {
-        match a {
-          Expr::Integer(n) if *n >= 0 => max_count = *n as usize,
-          Expr::Identifier(id) if id == "Infinity" => max_count = usize::MAX,
-          _ => {}
-        }
-      }
-      if let Expr::List(list) = &args[0] {
-        // Extract the list pattern and optional replacement from
-        // Condition, Rule, or RuleDelayed wrappers
-        let (match_pat, replacement) = match &args[1] {
-          Expr::Rule {
-            pattern,
-            replacement,
-          }
-          | Expr::RuleDelayed {
-            pattern,
-            replacement,
-          } => (pattern.as_ref(), Some(replacement.as_ref())),
-          _ => (&args[1], None),
-        };
-
-        // Unwrap `Pattern[name, inner]` (from `name : inner` binding) so the
-        // inner list-pattern controls length calculations; `match_pat` keeps
-        // the Pattern so bindings still flow through `match_pattern`.
-        let mut list_pat = match_pat;
-        loop {
-          match list_pat {
-            Expr::FunctionCall {
-              name,
-              args: inner_args,
-            } if name == "Pattern" && inner_args.len() == 2 => {
-              list_pat = &inner_args[1];
-            }
-            Expr::FunctionCall {
-              name,
-              args: cond_args,
-            } if name == "Condition" && cond_args.len() == 2 => {
-              list_pat = &cond_args[0];
-            }
-            _ => break,
-          }
-        }
-
-        // Get the sub-elements for length calculations
-        let Expr::List(sub) = list_pat else {
-          return Some(Ok(Expr::List(vec![].into())));
-        };
-
-        if sub.is_empty() {
-          return Some(Ok(Expr::List(vec![].into())));
-        }
-
-        let has_patterns = sub.iter().any(has_pattern_element);
-        let has_sequence = sub.iter().any(has_sequence_pattern);
-
-        if has_patterns {
-          let mut results: Vec<Expr> = Vec::new();
-          let mut i = 0;
-          while i < list.len() && results.len() < max_count {
-            let mut matched = false;
-            let remaining = list.len() - i;
-            let min_len = if has_sequence { 1 } else { sub.len() };
-            let try_max = if has_sequence { remaining } else { sub.len() };
-            if remaining < min_len {
-              break;
-            }
-            let try_max = try_max.min(remaining);
-            let range: Vec<usize> = (min_len..=try_max).rev().collect();
-            for len in range {
-              let subseq = Expr::List(list[i..i + len].to_vec().into());
-              // Use match_pattern which handles Condition properly
-              if let Some(bindings) =
-                crate::evaluator::pattern_matching::match_pattern(
-                  &subseq, match_pat,
-                )
-              {
-                // Rule/RuleDelayed: instantiate the replacement; a failing
-                // `/;` guard on it means this subsequence is not a match.
-                let produced = match replacement {
-                  Some(repl) => {
-                    match crate::evaluator::pattern_matching::instantiate_replacement(
-                      repl, &bindings,
-                    ) {
-                      Ok(r) => r,
-                      Err(_) => Some(subseq),
-                    }
-                  }
-                  None => Some(subseq),
-                };
-                let Some(produced) = produced else {
-                  continue;
-                };
-                results.push(produced);
-                matched = true;
-                // `Overlaps -> All` keeps looking for shorter matches at this
-                // same start position instead of moving on.
-                if mode == Overlaps::All {
-                  if results.len() >= max_count {
-                    break;
-                  }
-                  continue;
-                }
-                // Overlapping matches advance one element past the start; the
-                // default skips the whole matched subsequence.
-                i += if overlaps { 1 } else { len };
-                break;
-              }
-            }
-            if !matched || mode == Overlaps::All {
-              i += 1;
-            }
-          }
-          return Some(Ok(Expr::List(results.into())));
-        }
-        // Literal subsequence match
-        let sub_len = sub.len();
-        let sub_strs: Vec<String> = sub.iter().map(expr_to_string).collect();
-        let mut results: Vec<Expr> = Vec::new();
-        let mut i = 0;
-        while i + sub_len <= list.len() && results.len() < max_count {
-          let mut matches = true;
-          for j in 0..sub_len {
-            if expr_to_string(&list[i + j]) != sub_strs[j] {
-              matches = false;
-              break;
-            }
-          }
-          if matches {
-            results.push(Expr::List(list[i..i + sub_len].to_vec().into()));
-            i += if overlaps { 1 } else { sub_len };
-          } else {
-            i += 1;
-          }
-        }
-        return Some(Ok(Expr::List(results.into())));
-      }
+      return Some(sequence_match::sequence_cases_ast(args));
     }
-    // SequenceSplit[list, patt] — split list into segments separated by the
-    // (non-overlapping, left-to-right) subsequences matching patt. The
-    // separators are dropped; empty segments are dropped too, except that when
-    // patt matches nothing the whole list is returned as a single segment.
-    //
-    // `patt -> rhs` / `patt :> rhs` (or a list of such rules) keeps `rhs` at
-    // the position of each match instead of dropping it, and the optional
-    // third argument caps the number of sublists.
     "SequenceSplit" if args.len() == 2 || args.len() == 3 => {
-      if !matches!(&args[0], Expr::List(_)) {
-        crate::emit_message(&crate::syntax::format_message_with_expr(
-          "SequenceSplit::list: List expected at position 1 in ",
-          &unevaluated("SequenceSplit", args),
-          ".",
-        ));
-        return Some(Ok(unevaluated("SequenceSplit", args)));
-      }
-      // Maximum number of sublists; Infinity means unlimited.
-      let n_limit: Option<usize> = match args.get(2) {
-        None => None,
-        Some(Expr::Integer(n)) if *n >= 1 => Some(*n as usize),
-        Some(Expr::Identifier(s)) if s == "Infinity" => None,
-        Some(_) => {
-          let call = unevaluated("SequenceSplit", args);
-          crate::emit_message(&crate::syntax::format_message_with_expr(
-            "SequenceSplit::ipnf: Positive integer or Infinity expected at position 3 in ",
-            &call,
-            ".",
-          ));
-          return Some(Ok(call));
-        }
-      };
-      if let Expr::List(list) = &args[0] {
-        // A list every element of which is a rule is a list of delimiter
-        // rules; anything else is a single delimiter (rule or bare pattern).
-        let is_rule = |e: &Expr| {
-          matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. })
-            || matches!(e, Expr::FunctionCall { name, args }
-              if (name == "Rule" || name == "RuleDelayed") && args.len() == 2)
-        };
-        let rules: Vec<SeqRule> = match &args[1] {
-          Expr::List(items)
-            if !items.is_empty() && items.iter().all(is_rule) =>
-          {
-            items.iter().filter_map(parse_seq_rule).collect()
-          }
-          // Alternatives of sequence patterns: split at any of them.
-          Expr::FunctionCall { name, args: alts }
-            if name == "Alternatives"
-              && !alts.is_empty()
-              && alts.iter().all(|a| matches!(a, Expr::List(_))) =>
-          {
-            alts.iter().filter_map(parse_seq_pattern).collect()
-          }
-          single => parse_seq_rule(single)
-            .or_else(|| parse_seq_pattern(single))
-            .into_iter()
-            .collect(),
-        };
-        if rules.is_empty() {
-          return Some(Ok(unevaluated("SequenceSplit", args)));
-        }
-
-        // Collect non-overlapping matches left to right with the replacement
-        // each one produces. At a given position the rules are tried in order
-        // and the longest subsequence first within a rule — wolframscript
-        // prefers the earlier rule even when a later one would match more.
-        let mut matches: Vec<(usize, usize, Option<Expr>)> = Vec::new();
-        let mut i = 0usize;
-        while i < list.len() {
-          let mut hit: Option<(usize, Option<Expr>)> = None;
-          'rules: for rule in &rules {
-            if rule.sub.is_empty() {
-              continue;
-            }
-            let has_seq = rule.sub.iter().any(has_sequence_pattern);
-            let has_pat = rule.sub.iter().any(has_pattern_element);
-            let remaining = list.len() - i;
-            let min_len = if has_seq { 1 } else { rule.sub.len() };
-            let max_len = if has_seq {
-              remaining
-            } else {
-              rule.sub.len().min(remaining)
-            };
-            if remaining < min_len {
-              continue;
-            }
-            for len in (min_len..=max_len).rev() {
-              let subseq = Expr::List(list[i..i + len].to_vec().into());
-              let bindings = if has_pat {
-                crate::evaluator::pattern_matching::match_pattern(
-                  &subseq,
-                  rule.match_pat,
-                )
-              } else if len == rule.sub.len()
-                && (0..len).all(|j| {
-                  expr_to_string(&list[i + j]) == expr_to_string(&rule.sub[j])
-                })
-              {
-                Some(Vec::new())
-              } else {
-                None
-              };
-              if let Some(bindings) = bindings {
-                let repl = match rule.replacement {
-                  Some(repl) => {
-                    match crate::evaluator::pattern_matching::instantiate_replacement(
-                      repl, &bindings,
-                    ) {
-                      // A failing `/;` guard on the replacement: no match.
-                      Ok(None) => continue,
-                      Ok(Some(r)) => Some(
-                        evaluate_expr_to_expr(&r)
-                          .unwrap_or_else(|_| subseq.clone()),
-                      ),
-                      Err(_) => Some(subseq.clone()),
-                    }
-                  }
-                  None => None,
-                };
-                hit = Some((i + len, repl));
-                break 'rules;
-              }
-            }
-          }
-          match hit {
-            Some((end, repl)) => {
-              matches.push((i, end, repl));
-              i = end;
-            }
-            None => i += 1,
-          }
-        }
-
-        // No match: the whole list is a single segment (kept even if empty).
-        if matches.is_empty() {
-          return Some(Ok(Expr::List(vec![Expr::List(list.clone())].into())));
-        }
-
-        // Emit the non-empty segments between separators, interleaved with the
-        // replacements. `n` caps the number of sublists, the last of which is
-        // the unsplit remainder; an empty *leading* sublist is skipped without
-        // counting toward it, while later empty ones count but are dropped.
-        let mut segments: Vec<Expr> = Vec::new();
-        let mut prev = 0usize;
-        let mut committed = 0usize;
-        let mut leading = true;
-        for (s, e, repl) in &matches {
-          if n_limit == Some(committed + 1) {
-            break;
-          }
-          if *s > prev {
-            segments.push(Expr::List(list[prev..*s].to_vec().into()));
-            committed += 1;
-          } else if !leading {
-            committed += 1;
-          }
-          leading = false;
-          if let Some(r) = repl
-            && !matches!(r, Expr::Identifier(s) if s == "Nothing")
-          {
-            segments.push(r.clone());
-          }
-          prev = *e;
-        }
-        if prev < list.len() {
-          segments.push(Expr::List(list[prev..].to_vec().into()));
-        }
-        return Some(Ok(Expr::List(segments.into())));
-      }
+      return Some(sequence_match::sequence_split_ast(args));
     }
-    // SequenceCount[list, sublist] — count non-overlapping occurrences. The
-    // sublist elements may be patterns (e.g. `_Symbol`, `{__Symbol}`).
     "SequenceCount" if args.len() == 2 || args.len() == 3 => {
-      // Unlike SequenceCases/SequencePosition/SequenceReplace, SequenceCount
-      // has no max-count argument: any third argument must be an option (a
-      // rule, or a list of rules). A bare non-rule value is rejected with
-      // nonopt and the call stays unevaluated, matching wolframscript.
-      if let Some(opt) = args.get(2)
-        && !matches!(opt, Expr::Rule { .. } | Expr::List(_))
-      {
-        let call = unevaluated("SequenceCount", args);
-        crate::emit_message(&crate::syntax::format_message_pieces(&[
-          crate::syntax::MessagePiece::Text(
-            "SequenceCount::nonopt: Options expected (instead of ".to_string(),
-          ),
-          crate::syntax::MessagePiece::Expr(opt),
-          crate::syntax::MessagePiece::Text(
-            ") beyond position 2 in ".to_string(),
-          ),
-          crate::syntax::MessagePiece::Expr(&call),
-          crate::syntax::MessagePiece::Text(
-            ". An option must be a rule or a list of rules.".to_string(),
-          ),
-        ]));
-        return Some(Ok(call));
-      }
-      if let (Expr::List(list), Expr::List(sub)) = (&args[0], &args[1]) {
-        if sub.is_empty() {
-          return Some(Ok(Expr::Integer(0)));
-        }
-        use crate::evaluator::pattern_matching::match_pattern;
-
-        // A single-element-version of a BlankSequence pattern (`__h` -> `_h`),
-        // or None if the pattern is not a one-or-more sequence pattern.
-        fn single_of_blank_sequence(p: &Expr) -> Option<Expr> {
-          match p {
-            Expr::Pattern {
-              name,
-              head,
-              blank_type: 2,
-            } => Some(Expr::Pattern {
-              name: name.clone(),
-              head: head.clone(),
-              blank_type: 1,
-            }),
-            Expr::PatternTest {
-              name,
-              head,
-              blank_type: 2,
-              test,
-            } => Some(Expr::PatternTest {
-              name: name.clone(),
-              head: head.clone(),
-              blank_type: 1,
-              test: test.clone(),
-            }),
-            _ => None,
-          }
-        }
-        let is_seq_pattern = |p: &Expr| {
-          matches!(
-            p,
-            Expr::Pattern { blank_type, .. }
-              | Expr::PatternTest { blank_type, .. }
-              if *blank_type == 2 || *blank_type == 3
-          )
-        };
-
-        // Optional `Overlaps -> True | All` option (default: non-overlapping).
-        let mode = parse_overlaps_option(&args[2..], Overlaps::No);
-        let overlaps = mode.overlapping();
-
-        // Overlapping counts of a variable-length pattern need the general
-        // start-position scan below rather than either of the shortcuts: the
-        // greedy-run count collapses a whole run into one match, and the
-        // fixed-length window assumes one length per start position.
-        if overlaps && sub.iter().any(is_seq_pattern) {
-          let mut count = 0i128;
-          for i in 0..list.len() {
-            for len in (1..=list.len() - i).rev() {
-              let subseq = Expr::List(list[i..i + len].to_vec().into());
-              if match_pattern(&subseq, &args[1]).is_some() {
-                count += 1;
-                if mode == Overlaps::Yes {
-                  break;
-                }
-              }
-            }
-          }
-          return Some(Ok(Expr::Integer(count)));
-        }
-
-        // Special case: the pattern is exactly one BlankSequence (`{__h}`) —
-        // count maximal greedy runs of consecutive matching elements.
-        if sub.len() == 1
-          && let Some(single) = single_of_blank_sequence(&sub[0])
-        {
-          let mut count = 0i128;
-          let mut i = 0;
-          while i < list.len() {
-            if match_pattern(&list[i], &single).is_some() {
-              count += 1;
-              while i < list.len() && match_pattern(&list[i], &single).is_some()
-              {
-                i += 1;
-              }
-            } else {
-              i += 1;
-            }
-          }
-          return Some(Ok(Expr::Integer(count)));
-        }
-
-        // General fixed-length window matching (no variable-length sequence
-        // patterns). Each sublist element matches exactly one list element.
-        if !sub.iter().any(is_seq_pattern) {
-          let sub_len = sub.len();
-          let mut count = 0i128;
-          let mut i = 0;
-          while i + sub_len <= list.len() {
-            let matches = (0..sub_len)
-              .all(|j| match_pattern(&list[i + j], &sub[j]).is_some());
-            if matches {
-              count += 1;
-              i += if overlaps { 1 } else { sub_len };
-            } else {
-              i += 1;
-            }
-          }
-          return Some(Ok(Expr::Integer(count)));
-        }
-        // Otherwise (mixed variable-length sequence patterns) — leave the call
-        // unevaluated rather than return a wrong count.
-      }
+      return Some(sequence_match::sequence_count_ast(args));
     }
-    // SequenceReplace[list, rule] / SequenceReplace[list, rule, n] —
-    // replace non-overlapping subsequences matching the rule LHS with its RHS.
-    // `rule` may be a single Rule/RuleDelayed or a list of them (tried in order).
     "SequenceReplace" if args.len() == 2 || args.len() == 3 => {
-      if !matches!(&args[0], Expr::List(_)) {
-        crate::emit_message(&crate::syntax::format_message_with_expr(
-          "SequenceReplace::list: List expected at position 1 in ",
-          &unevaluated("SequenceReplace", args),
-          ".",
-        ));
-        return Some(Ok(unevaluated("SequenceReplace", args)));
-      }
-
-      // Optional max-replacement count.
-      let max_reps: Option<usize> = if args.len() == 3 {
-        match &args[2] {
-          Expr::Integer(n) if *n >= 0 => Some(*n as usize),
-          // Infinity / All → unlimited (None below). Anything else → bail out.
-          Expr::Identifier(s) if s == "Infinity" || s == "All" => None,
-          _ => {
-            return Some(Ok(unevaluated("SequenceReplace", args)));
-          }
-        }
-      } else {
-        None
-      };
-
-      // Collect the rules: either a list of rules, or a single rule.
-      let rule_exprs: Vec<&Expr> = match &args[1] {
-        Expr::List(items)
-          if !items.is_empty()
-            && items.iter().all(|it| {
-              matches!(
-                it,
-                Expr::Rule { .. } | Expr::RuleDelayed { .. }
-              ) || matches!(
-                it,
-                Expr::FunctionCall { name, args }
-                  if (name == "Rule" || name == "RuleDelayed") && args.len() == 2
-              )
-            }) =>
-        {
-          items.iter().collect()
-        }
-        single => vec![single],
-      };
-
-      let rules: Vec<SeqRule> = rule_exprs
-        .iter()
-        .filter_map(|r| parse_seq_rule(r))
-        .collect();
-
-      // If no parseable rules, return unevaluated.
-      if rules.is_empty() {
-        return Some(Ok(unevaluated("SequenceReplace", args)));
-      }
-
-      let Expr::List(list) = &args[0] else {
-        unreachable!()
-      };
-
-      let mut result: Vec<Expr> = Vec::new();
-      let mut reps_done: usize = 0;
-      let mut i = 0;
-      while i < list.len() {
-        let mut matched = false;
-        if max_reps.is_none_or(|m| reps_done < m) {
-          'rules: for rule in &rules {
-            // Empty list pattern never matches (WL leaves the list unchanged).
-            if rule.sub.is_empty() {
-              continue;
-            }
-            let has_seq = rule.sub.iter().any(has_sequence_pattern);
-            let has_pat = rule.sub.iter().any(has_pattern_element);
-            let remaining = list.len() - i;
-            let min_len = if has_seq { 1 } else { rule.sub.len() };
-            let max_len = if has_seq {
-              remaining
-            } else {
-              rule.sub.len().min(remaining)
-            };
-            if remaining < min_len {
-              continue;
-            }
-            // Greedy: try the longest subsequence first.
-            for len in (min_len..=max_len).rev() {
-              let subseq = Expr::List(list[i..i + len].to_vec().into());
-              let bindings = if has_pat {
-                crate::evaluator::pattern_matching::match_pattern(
-                  &subseq,
-                  rule.match_pat,
-                )
-              } else {
-                // Literal subsequence: compare element-by-element.
-                if len == rule.sub.len()
-                  && (0..len).all(|j| {
-                    expr_to_string(&list[i + j]) == expr_to_string(&rule.sub[j])
-                  })
-                {
-                  Some(Vec::new())
-                } else {
-                  None
-                }
-              };
-              if let Some(bindings) = bindings {
-                let replaced = match rule.replacement {
-                  Some(repl) => {
-                    match crate::evaluator::pattern_matching::instantiate_replacement(
-                      repl, &bindings,
-                    ) {
-                      // A failing `/;` guard on the replacement: no match.
-                      Ok(None) => continue,
-                      Ok(Some(r)) => {
-                        evaluate_expr_to_expr(&r).unwrap_or(subseq)
-                      }
-                      Err(_) => subseq,
-                    }
-                  }
-                  None => subseq,
-                };
-                result.push(replaced);
-                i += len;
-                reps_done += 1;
-                matched = true;
-                break 'rules;
-              }
-            }
-          }
-        }
-        if !matched {
-          result.push(list[i].clone());
-          i += 1;
-        }
-      }
-      return Some(Ok(Expr::List(result.into())));
+      return Some(sequence_match::sequence_replace_ast(args));
     }
     // SubsetReplace[rule] — operator form, kept symbolic so it can later be
     // applied to a list (handled in function_application as f[rule][list]).
@@ -9284,6 +8870,13 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           return Some(Ok(call1("Cycles", Expr::List(cycles.into()))));
         }
       }
+      if left.is_some() && right.is_some() {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "FindPermutation::norel: Expressions {} and {} cannot be related \
+           by a permutation.",
+          &[&args[0], &args[1]],
+        ));
+      }
     }
     // KeyMemberQ[assoc, pattern] — True if some key matches the pattern;
     // KeyFreeQ is its negation.
@@ -9339,7 +8932,44 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     // structurally distinct inputs like Cycles[{{4, 10, 2, 5}, {9}}]
     // and Cycles[{{2, 5, 4, 10}}] compare equal.
     "Cycles" if args.len() == 1 => {
-      if let Some(cycles) = cycles_arg(&unevaluated("Cycles", args)) {
+      let held = unevaluated("Cycles", args);
+      let refuse = |tag: &str, text: &str| {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("Cycles::{tag}: "),
+          &held,
+          text,
+        ));
+        Some(Ok(held.clone()))
+      };
+      let cycles = cycles_arg(&held);
+      // (Symbols may still become points.)
+      if cycles.is_none()
+        && let Expr::List(items) = &args[0]
+        && items.iter().all(|item| {
+          use crate::evaluator::pattern_matching::is_number;
+          match item {
+            Expr::List(points) => points.iter().all(is_number),
+            point => is_number(point),
+          }
+        })
+      {
+        return refuse(
+          "intpoint",
+          " is expected to contain a list of lists of integers.",
+        );
+      }
+      if let Some(cycles) = &cycles {
+        if cycles.iter().flatten().any(|&point| point < 1) {
+          return refuse(
+            "pospoint",
+            " contains integers that are not positive.",
+          );
+        }
+        if valid_cycles(&held).is_none() {
+          return refuse("reppoint", " contains repeated integers.");
+        }
+      }
+      if let Some(cycles) = cycles {
         let mut canonical: Vec<Vec<i128>> = Vec::with_capacity(cycles.len());
         for cycle in &cycles {
           if cycle.len() <= 1 {
@@ -9369,7 +8999,7 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     // PermutationOrder[perm] — order (smallest n such that perm^n = identity)
     "PermutationOrder" if args.len() == 1 => {
       // Cycles[{cycle1, ...}] form: order is LCM of cycle lengths.
-      if let Some(cycles) = cycles_arg(&args[0]) {
+      if let Some(cycles) = valid_cycles(&args[0]) {
         let mut order: i128 = 1;
         for cycle in cycles {
           let len = cycle.len() as i128;
@@ -11242,11 +10872,11 @@ fn nearest_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (n, radius) = if args.len() >= 3 {
     match &args[2] {
       Expr::Integer(k) => (Some(*k as usize), None),
-      Expr::Identifier(s) if s == "All" => (None, None),
+      Expr::Identifier(s) if s == "All" || s == "Infinity" => (None, None),
       Expr::List(pair) if pair.len() == 2 => {
         let count = match &pair[0] {
           Expr::Integer(k) if *k >= 1 => Some(*k as usize),
-          Expr::Identifier(s) if s == "All" => None,
+          Expr::Identifier(s) if s == "All" || s == "Infinity" => None,
           _ => {
             return Ok(unevaluated("Nearest", args));
           }
@@ -11530,6 +11160,20 @@ fn compose_transformation_functions(parts: &[Expr]) -> Option<Expr> {
     })
     .collect::<Option<_>>()?;
   if matrices.len() < 2 {
+    return None;
+  }
+  let size = |m: &Expr| match m {
+    Expr::List(rows) => rows.len(),
+    _ => 0,
+  };
+  if let Some(k) =
+    (1..matrices.len()).find(|&k| size(&matrices[k - 1]) != size(&matrices[k]))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "TransformationFunction::comp: {} and {} in Composition have \
+       incompatible dimensions.",
+      &[&parts[k - 1], &parts[k]],
+    ));
     return None;
   }
   let product =
@@ -12186,13 +11830,13 @@ fn list_convolve_overhang(
     return Ok(Expr::List(vec![].into()));
   }
 
-  // Normalize a (possibly negative) kernel index into 1..=m.
-  let norm = |k: i128| -> Option<usize> {
-    let pos = if k < 0 { m as i128 + 1 + k } else { k };
-    if (1..=m as i128).contains(&pos) {
-      Some(pos as usize)
-    } else {
-      None
+  // Count a negative kernel index from the end. An index outside the kernel
+  // shifts the alignment past it.
+  let norm = |k: i128| -> Option<i128> {
+    match k {
+      0 => None,
+      k if k < 0 => Some(m as i128 + 1 + k),
+      k => Some(k),
     }
   };
   let (kl, kr) = match spec {
@@ -12209,6 +11853,16 @@ fn list_convolve_overhang(
       },
       _ => return unevaluated(),
     },
+    Expr::List(items)
+      if items.len() > 2 && !correlate_is_multidimensional(ker, data) =>
+    {
+      crate::emit_message(&format!(
+        "ListConvolve::depth: The dimension {} of the overhang parameters exceeds the \
+         rectangular rank of the kernel, 1.",
+        items.len()
+      ));
+      return unevaluated();
+    }
     _ => return unevaluated(),
   };
   if correlate_is_multidimensional(ker, data) {
@@ -12223,8 +11877,12 @@ fn list_convolve_overhang(
     return unevaluated();
   }
 
-  let out_len = n as i128 + kr as i128 - kl as i128;
+  let out_len = n as i128 + kr - kl;
   if out_len <= 0 {
+    crate::emit_message(
+      "ListConvolve::nlen: The end conditions cannot be satisfied. A zero-length \
+       list will be returned.",
+    );
     return Ok(Expr::List(vec![].into()));
   }
 
@@ -12236,7 +11894,7 @@ fn list_convolve_overhang(
     if g.is_none()
       && h.is_none()
       && let Some(v) = machine_dot((1..=m).rev().map(|i| {
-        let idx = t + kl as i128 - i as i128;
+        let idx = t + kl - i as i128;
         (&ker[i - 1], correlate_element(data, idx, padding))
       }))
     {
@@ -12245,7 +11903,7 @@ fn list_convolve_overhang(
     }
     let mut terms: Vec<(Expr, Expr)> = Vec::with_capacity(m);
     for i in 1..=m {
-      let idx = t + kl as i128 - i as i128; // 1-based index into data
+      let idx = t + kl - i as i128; // 1-based index into data
       terms.push((
         ker[i - 1].clone(),
         correlate_element(data, idx, padding).clone(),
@@ -12288,13 +11946,13 @@ fn list_correlate_overhang(
     return Ok(Expr::List(vec![].into()));
   }
 
-  // Normalize a (possibly negative) kernel index into 1..=m.
-  let norm = |k: i128| -> Option<usize> {
-    let pos = if k < 0 { m as i128 + 1 + k } else { k };
-    if (1..=m as i128).contains(&pos) {
-      Some(pos as usize)
-    } else {
-      None
+  // Count a negative kernel index from the end. An index outside the kernel
+  // shifts the alignment past it.
+  let norm = |k: i128| -> Option<i128> {
+    match k {
+      0 => None,
+      k if k < 0 => Some(m as i128 + 1 + k),
+      k => Some(k),
     }
   };
   let (kl, kr) = match spec {
@@ -12311,6 +11969,16 @@ fn list_correlate_overhang(
       },
       _ => return unevaluated(),
     },
+    Expr::List(items)
+      if items.len() > 2 && !correlate_is_multidimensional(ker, data) =>
+    {
+      crate::emit_message(&format!(
+        "ListCorrelate::depth: The dimension {} of the overhang parameters exceeds the \
+         rectangular rank of the kernel, 1.",
+        items.len()
+      ));
+      return unevaluated();
+    }
     _ => return unevaluated(),
   };
   if correlate_is_multidimensional(ker, data) {
@@ -12325,8 +11993,12 @@ fn list_correlate_overhang(
     return unevaluated();
   }
 
-  let out_len = n as i128 + kl as i128 - kr as i128;
+  let out_len = n as i128 + kl - kr;
   if out_len <= 0 {
+    crate::emit_message(
+      "ListCorrelate::nlen: The end conditions cannot be satisfied. A zero-length \
+       list will be returned.",
+    );
     return Ok(Expr::List(vec![].into()));
   }
 
@@ -12337,7 +12009,7 @@ fn list_correlate_overhang(
     if g.is_none()
       && h.is_none()
       && let Some(v) = machine_dot((1..=m).map(|i| {
-        let idx = t + i as i128 - kl as i128;
+        let idx = t + i as i128 - kl;
         (&ker[i - 1], correlate_element(data, idx, padding))
       }))
     {
@@ -12346,7 +12018,7 @@ fn list_correlate_overhang(
     }
     let mut terms: Vec<(Expr, Expr)> = Vec::with_capacity(m);
     for i in 1..=m {
-      let idx = t + i as i128 - kl as i128; // 1-based index into data
+      let idx = t + i as i128 - kl; // 1-based index into data
       terms.push((
         ker[i - 1].clone(),
         correlate_element(data, idx, padding).clone(),
@@ -12887,14 +12559,15 @@ enum JoinKeys {
   Test(Expr),
 }
 
-/// A `JoinAcross` key: `Key[k]` stands for `k`, a string for itself.
+/// A `JoinAcross` key: `Key[k]` stands for `k`, any other for itself.
 fn join_key(e: &Expr) -> Option<Expr> {
   match e {
     Expr::String(_) => Some(e.clone()),
     Expr::FunctionCall { name, args } if name == "Key" && args.len() == 1 => {
       Some(args[0].clone())
     }
-    _ => None,
+    Expr::List(_) | Expr::Rule { .. } | Expr::Function { .. } => None,
+    _ => Some(e.clone()),
   }
 }
 
@@ -12928,7 +12601,10 @@ fn join_across(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
     [keyspec, Expr::String(j)] => (keyspec, j.as_str()),
     // The keyspec may itself be a rule, which split_trailing_options takes
     // for an option.
-    [] if args.len() >= 3 => (&args[2], "Inner"),
+    [] if args.len() >= 3 => match args.get(3) {
+      Some(Expr::String(j)) => (&args[2], j.as_str()),
+      _ => (&args[2], "Inner"),
+    },
     _ => return None,
   };
   let opts = if positional.is_empty() {
@@ -12936,8 +12612,10 @@ fn join_across(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
   } else {
     &opts[..]
   };
-  // Right and Outer joins are not implemented yet.
-  if !matches!(join_type, "Inner" | "Left") {
+  if !matches!(join_type, "Inner" | "Left" | "Right" | "Outer") {
+    crate::emit_message(&format!(
+      "JoinAcross::jbspc: The join method {join_type} is not \"Inner\", \"Outer\", \"Left\" or \"Right\"."
+    ));
     return None;
   }
   let mut collision = Expr::Identifier("Left".to_string());
@@ -12969,6 +12647,15 @@ fn join_across(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
     }
     Expr::FunctionCall { name, .. } if name == "Key" => {
       JoinKeys::Keys(vec![join_key_pair(keyspec)?])
+    }
+    // Any other expression that is a key of a row names it.
+    key
+      if left
+        .iter()
+        .chain(&right)
+        .any(|row| assoc_lookup(row, key).is_some()) =>
+    {
+      JoinKeys::Keys(vec![(key.clone(), key.clone())])
     }
     f => JoinKeys::Test(f.clone()),
   };
@@ -13042,24 +12729,29 @@ fn join_across(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
     Ok(Expr::Association(out))
   };
 
-  // The keys of the right associations, which an unmatched left row of a
-  // "Left" join is padded with.
-  let mut right_keys: Vec<Expr> = Vec::new();
-  for b in &right {
-    for (k, _) in b {
-      if !right_keys.iter().any(|r| same_q_pair(r, k)) {
-        right_keys.push(k.clone());
+  // The keys of all rows of a side, which the unmatched rows of the other
+  // are padded with.
+  let keys_of = |rows: &[Vec<(Expr, Expr)>]| {
+    let mut found: Vec<Expr> = Vec::new();
+    for (k, _) in rows.iter().flatten() {
+      if !found.iter().any(|r| same_q_pair(r, k)) {
+        found.push(k.clone());
       }
     }
-  }
+    found
+  };
+  let right_keys = keys_of(&right);
+  let unmatched = || call1("Missing", str_expr("Unmatched"));
+  let mut right_matched = vec![false; right.len()];
 
   let mut results = Vec::new();
   for a in &left {
     let mut matched = false;
-    for b in &right {
+    for (b, seen) in right.iter().zip(&mut right_matched) {
       match matches(a, b) {
         Ok(true) => {
           matched = true;
+          *seen = true;
           match merge(a, b) {
             Ok(m) => results.push(m),
             Err(e) => return Some(Err(e)),
@@ -13069,17 +12761,33 @@ fn join_across(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
         Err(e) => return Some(Err(e)),
       }
     }
-    if !matched && join_type == "Left" {
+    if !matched && matches!(join_type, "Left" | "Outer") {
       let mut row = a.clone();
       for k in &right_keys {
         if assoc_lookup(a, k).is_none() {
-          row.push((
-            k.clone(),
-            Expr::FunctionCall {
-              name: "Missing".to_string(),
-              args: vec![Expr::String("Unmatched".to_string())].into(),
-            },
-          ));
+          row.push((k.clone(), unmatched()));
+        }
+      }
+      results.push(Expr::Association(row));
+    }
+  }
+  if matches!(join_type, "Right" | "Outer") {
+    let left_keys = keys_of(&left);
+    let from_right = matches!(&collision, Expr::Identifier(c) if c == "Right");
+    for (b, _) in right.iter().zip(right_matched).filter(|(_, seen)| !seen) {
+      let mut row: Vec<(Expr, Expr)> = left_keys
+        .iter()
+        .map(|k| {
+          let value = assoc_lookup(b, k)
+            .filter(|_| from_right || is_shared(k))
+            .cloned()
+            .unwrap_or_else(unmatched);
+          (k.clone(), value)
+        })
+        .collect();
+      for (k, v) in b {
+        if !left_keys.iter().any(|l| same_q_pair(l, k)) {
+          row.push((k.clone(), v.clone()));
         }
       }
       results.push(Expr::Association(row));
@@ -13157,8 +12865,11 @@ fn sparse_array_misplaced_rule<'a>(
   };
   let index_ok =
     |i: i128, d: i128| (1..=d).contains(&i) || (-d..=-1).contains(&i);
+  let rank = sparse_rules_rank(&rules);
   let position_bad = |position: &Expr| match position {
-    Expr::Integer(i) => dims.len() != 1 || !index_ok(*i, dims[0]),
+    Expr::Integer(i) => dims.len() != 1 || !index_ok(*i, dims[0]) || rank > 1,
+    // No other number is a position.
+    e if crate::functions::predicate_ast::is_numeric_q(e) => true,
     Expr::List(position) if let Some(d) = scalar_dim => position
       .iter()
       .any(|p| matches!(p, Expr::Integer(i) if !index_ok(*i, d))),
@@ -13190,21 +12901,36 @@ fn sparse_array_misplaced_rule<'a>(
   })
 }
 
-/// The dimensions `SparseArray::posd` reports for `rule`: a scalar
-/// dimension is spelled out to the rank of the rule's position (`{4, 4}`
+/// The number of indices in the first explicit position of the rules of a
+/// sparse array, which sets the rank when its dimension is a single number.
+fn sparse_rules_rank(rules: &[&Expr]) -> usize {
+  rules
+    .iter()
+    .find_map(|rule| match rule {
+      Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+        match pattern.as_ref() {
+          Expr::List(p) if !matches!(p.first(), Some(Expr::List(_))) => {
+            Some(p.len())
+          }
+          Expr::Integer(_) => Some(1),
+          _ => None,
+        }
+      }
+      _ => None,
+    })
+    .unwrap_or(1)
+}
+
+/// The dimensions `SparseArray::posd` reports: a scalar dimension is
+/// spelled out to the rank of the rules' positions (`{4, 4}`
 /// for `{5, 1} -> 1` with dimension 4).
-fn sparse_array_message_dims(rule: &Expr, dims: &Expr) -> Expr {
+fn sparse_array_message_dims(rules: &Expr, dims: &Expr) -> Expr {
   let Expr::Integer(_) = dims else {
     return dims.clone();
   };
-  let rank = match rule {
-    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
-      match pattern.as_ref() {
-        Expr::List(position) => position.len(),
-        _ => 1,
-      }
-    }
-    _ => 1,
+  let rank = match rules {
+    Expr::List(rules) => sparse_rules_rank(&rules.iter().collect::<Vec<_>>()),
+    rule => sparse_rules_rank(&[rule]),
   };
   Expr::List(vec![dims.clone(); rank].into())
 }

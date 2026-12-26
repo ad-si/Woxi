@@ -76,6 +76,20 @@ pub fn function_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         vec![ComparisonOp::Greater],
       ));
     }
+    // x^-k misses 0, and the negative values for an even k.
+    if is_x(&base)
+      && let Expr::Integer(k @ ..=-1) = &exp
+    {
+      let against = |op| cmp(vec![y.clone(), Expr::Integer(0)], vec![op]);
+      return Ok(if k % 2 == 0 {
+        against(ComparisonOp::Greater)
+      } else {
+        call(
+          "Or",
+          vec![against(ComparisonOp::Less), against(ComparisonOp::Greater)],
+        )
+      });
+    }
     // Sqrt[x] evaluates to Power[x, 1/2] before dispatch
     if is_x(&base)
       && matches!(&exp, Expr::FunctionCall { name, args: ra }

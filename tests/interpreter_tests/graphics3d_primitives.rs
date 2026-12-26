@@ -2018,6 +2018,92 @@ mod framing {
     );
   }
 
+  /// Regression: an explicit `AspectRatio` stretched a scene whose box is
+  /// drawn, so a tall body and a flat one both filled a square picture.
+  /// The box keeps the data's proportions; only `Boxed -> False` scenes are
+  /// stretched to the picture's shape.
+  #[test]
+  fn explicit_aspect_ratio_keeps_the_proportions_of_a_boxed_scene() {
+    let shape = |code: &str| {
+      let s = svg(code);
+      let (x0, x1, y0, y1) = s
+        .split("<polygon points=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .flat_map(str::split_whitespace)
+        .filter_map(|pair| {
+          let (x, y) = pair.split_once(',')?;
+          Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?))
+        })
+        .fold(
+          (f64::MAX, f64::MIN, f64::MAX, f64::MIN),
+          |(x0, x1, y0, y1), (x, y)| {
+            (x0.min(x), x1.max(x), y0.min(y), y1.max(y))
+          },
+        );
+      ((y1 - y0) / (x1 - x0), size(&s))
+    };
+    for plot in [
+      // Tall and narrow, then wide and flat.
+      "SphericalPlot3D[1 + 3 Cos[t]^2, {t, 0, Pi}, {p, 0, 2 Pi}, \
+       PlotPoints -> 12",
+      "SphericalPlot3D[1 + 3 Sin[t]^2, {t, 0, Pi}, {p, 0, 2 Pi}, \
+       PlotPoints -> 12",
+      "Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 4}]",
+      "Graphics3D[Cuboid[{0, 0, 0}, {4, 4, 1}]",
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> None, PlotPoints -> 8",
+    ] {
+      let (natural, _) = shape(&format!("{plot}, Axes -> False]"));
+      for ratio in [0.5, 1.0, 1.5] {
+        let height = 300.0 * ratio;
+        for image_size in ["300".to_string(), format!("{{300, {height}}}")] {
+          let options = format!(
+            "Axes -> False, AspectRatio -> {ratio}, ImageSize -> {image_size}"
+          );
+          let (boxed, picture) = shape(&format!("{plot}, {options}]"));
+          assert_eq!(picture, (300.0, height), "{plot} {options}");
+          assert!(
+            (boxed / natural - 1.0).abs() < 0.03,
+            "{plot} {options}: {natural} became {boxed}"
+          );
+          // Without the box the same scene takes the picture's shape.
+          let (unboxed, _) =
+            shape(&format!("{plot}, Boxed -> False, {options}]"));
+          assert!(
+            (unboxed / boxed - 1.0).abs() > 0.05,
+            "{plot} {options}: unboxed scene kept {boxed}"
+          );
+        }
+      }
+    }
+  }
+
+  /// Regression: a surface plot given an `AspectRatio` drew a square
+  /// picture whatever the ratio, even for `AspectRatio -> Automatic`.
+  #[test]
+  fn aspect_ratio_sets_the_height_of_surface_plots() {
+    for plot in [
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, PlotPoints -> 8",
+      "ListPlot3D[{{1, 2}, {3, 5}}",
+      "ParametricPlot3D[{u, v, u v}, {u, 0, 1}, {v, 0, 1}, PlotPoints -> 8",
+      "RevolutionPlot3D[t^2, {t, 0, 1}, PlotPoints -> 8",
+      "ContourPlot3D[x + y + z, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, \
+       PlotPoints -> 6",
+    ] {
+      let picture = |options: &str| {
+        size(&svg(&format!("{plot}, ImageSize -> 300{options}]")))
+      };
+      for (ratio, height) in [("1/2", 150.0), ("1", 300.0), ("3/2", 450.0)] {
+        assert_eq!(
+          picture(&format!(", AspectRatio -> {ratio}")),
+          (300.0, height),
+          "{plot} {ratio}"
+        );
+      }
+      assert_eq!(picture(", AspectRatio -> Automatic"), picture(""), "{plot}");
+    }
+  }
+
   /// Regression: with an explicit `AspectRatio` the tick labels' reach was
   /// measured at the unstretched scale, so a box stretched taller than its
   /// natural shape pushed the labels at its top and bottom corners past
@@ -2027,6 +2113,7 @@ mod framing {
     for ratio in ["1", "1.2", "3/2"] {
       let s = svg(&format!(
         "Graphics3D[Arrow[{{{{0, 0, 0}}, {{5, 5, 0}}}}], Axes -> True, \
+         Boxed -> False, \
          PlotRange -> {{{{-10, 10}}, {{-10, 10}}, {{-5, 10}}}}, \
          AspectRatio -> {ratio}]"
       ));
@@ -7955,5 +8042,82 @@ mod translucent_surface_seams {
       line < last_layer,
       "the line is painted over the front facets"
     );
+  }
+}
+
+mod extracted_plot_styles {
+  use super::*;
+
+  /// A `MeshStyle` of directive lists (`{{Red, Thin}, {Blue, Thin}}`) keeps
+  /// styling the mesh of a surface drawn by another graphic. Regression:
+  /// each list went into the primitives as a group of its own, which left
+  /// the mesh lines in the default color.
+  #[test]
+  fn mesh_style_lists_survive_extraction() {
+    let options = "Mesh -> 2, PlotPoints -> 8, \
+                   MeshStyle -> {{RGBColor[0.6, 0, 0], Thin}, \
+                   {RGBColor[0, 0.2, 0.8], Thin}}";
+    for plot in [
+      format!(
+        "ParametricPlot3D[{{u, v, u v}}, {{u, 0, 1}}, {{v, 0, 1}}, {options}]"
+      ),
+      format!("Plot3D[x y, {{x, 0, 1}}, {{y, 0, 1}}, {options}]"),
+      format!(
+        "ContourPlot3D[x + y + z, {{x, 0, 1}}, {{y, 0, 1}}, {{z, 0, 1}}, \
+         Contours -> {{1.5}}, {options}]"
+      ),
+    ] {
+      let s = svg(&format!("Graphics3D[{plot}[[1]]]"));
+      for color in ["153,0,0", "0,51,204"] {
+        assert!(
+          s.contains(&format!("stroke=\"rgb({color})\"")),
+          "{color}: {plot}"
+        );
+      }
+    }
+  }
+
+  /// A surface with a plain `PlotStyle` color keeps the default lights when
+  /// it is drawn inside a graphic lit otherwise, as a Demonstration's gray
+  /// tube does. Regression: `ParametricPlot3D` left it to the outer lights.
+  #[test]
+  fn plain_plot_style_color_keeps_the_default_lights() {
+    let plot = "ParametricPlot3D[{u, v, 0}, {u, 0, 1}, {v, 0, 1}, \
+                PlotStyle -> Gray, Mesh -> None, PlotPoints -> 4]";
+    let default = fills(&svg(&format!("Graphics3D[{plot}[[1]]]")));
+    let relit = fills(&svg(&format!(
+      "Graphics3D[{plot}[[1]], Lighting -> {{{{\"Ambient\", White}}}}]"
+    )));
+    assert_eq!(default, relit);
+    assert!(!relit.contains("128,128,128"), "{relit:?}");
+  }
+}
+
+mod directional_light_target {
+  use super::*;
+
+  /// The fills of a white square facing -y, lit from `light` in a scene
+  /// whose `PlotRange` is centered on `{0, 1, 0}`.
+  fn lit(light: &str) -> std::collections::BTreeSet<String> {
+    fills(&svg(&format!(
+      "Graphics3D[{{White, EdgeForm[], \
+       Polygon[{{{{0, 0, 0}}, {{1, 0, 0}}, {{1, 0, 1}}, {{0, 0, 1}}}}]}}, \
+       PlotRange -> {{{{-2, 2}}, {{0, 2}}, {{-1, 1}}}}, Boxed -> False, \
+       Lighting -> {{{{\"Directional\", White, {light}}}}}]"
+    )))
+  }
+
+  /// A `"Directional"` light at one scene point shines toward the middle of
+  /// the scene's box: from `{0, 0, 2}` along `{0, 1, -2}`, so the square gets
+  /// 1/Sqrt[5] of it. Regression: it shone toward the origin, straight down,
+  /// and left the square black.
+  #[test]
+  fn a_single_point_shines_toward_the_middle_of_the_box() {
+    let toward_middle = lit("{0, 0, 2}");
+    assert!(toward_middle.contains("114,114,114"), "{toward_middle:?}");
+    assert_eq!(toward_middle, lit("{{0, 0, 2}, {0, 1, 0}}"));
+    // An explicit target is kept.
+    let down = lit("{{0, 0, 2}, {0, 0, 0}}");
+    assert!(down.contains("0,0,0"), "{down:?}");
   }
 }

@@ -1343,6 +1343,19 @@ pub(crate) fn plot_title_glyph_font(
   })
 }
 
+/// The room a `Framed` title claims on top of its lines: the frame's 6pt
+/// margin above and below and its stroke, so its box does not reach into
+/// the plot. 0 for an unframed title.
+pub(crate) fn title_frame_room(
+  sl: &crate::functions::chart::StyledLabel,
+) -> f64 {
+  if sl.frame.is_some() {
+    2.0 * 6.0 + 1.0
+  } else {
+    0.0
+  }
+}
+
 /// Height of a plot's `PlotLabel` band, 0 without one.
 pub(crate) fn plot_title_band(
   opts: &crate::functions::plot::PlotOptions,
@@ -1350,13 +1363,7 @@ pub(crate) fn plot_title_band(
   match &opts.plot_label {
     Some(sl) if !sl.text.is_empty() => {
       let lines = 1 + sl.extra_line_count().max(label_lines(&sl.text) - 1);
-      // A `Framed` title also claims the frame's 6pt margin above and
-      // below and its stroke, so its box does not reach into the plot.
-      let frame = if sl.frame.is_some() {
-        2.0 * 6.0 + 1.0
-      } else {
-        0.0
-      };
+      let frame = title_frame_room(sl);
       let size = plot_title_glyph_font(opts);
       // A subscript (`Subscript[x, p]`) hangs below the line's
       // descenders; the band grows by it so that the script stays clear
@@ -1370,6 +1377,10 @@ pub(crate) fn plot_title_band(
         + stacked_script_room(&sl.text, size)
         + subscript
     }
+    // An empty title (`PlotLabel -> ""`) draws nothing but still claims
+    // its line above the plot, as Wolfram sets an empty label like any
+    // other one-line label.
+    Some(_) => block_height(1, plot_title_glyph_font(opts)),
     _ => 0.0,
   }
 }
