@@ -84,58 +84,6 @@ pub fn erlang_gamma_dargs(
 
 /// PDF[dist, x] - Probability density function
 /// PDF[dist] - Pure function form (returns unevaluated for now)
-/// The 1-based argument positions a distribution requires to be strictly
-/// positive. Read off wolframscript, which reports `<Dist>::posprm` naming
-/// the first offending one and refuses to compute with it.
-/// The location–scale `StudentTDistribution[μ, σ, ν]` (`arity` 3) requires
-/// σ and ν, not μ, to be positive.
-pub(crate) fn positive_param_positions_for(
-  name: &str,
-  arity: usize,
-) -> &'static [usize] {
-  match name {
-    "StudentTDistribution" if arity == 3 => &[2, 3],
-    "WakebyDistribution" if arity == 5 => &[1, 3],
-    "BetaDistribution" | "GammaDistribution" | "WeibullDistribution" => &[1, 2],
-    "NormalDistribution" | "LogNormalDistribution" | "CauchyDistribution" => {
-      &[2]
-    }
-    "ExponentialDistribution"
-    | "PoissonDistribution"
-    | "ChiSquareDistribution"
-    | "StudentTDistribution"
-    | "RayleighDistribution" => &[1],
-    _ => &[],
-  }
-}
-
-/// Report and refuse a distribution whose parameters are out of range, the
-/// way Wolfram does: a scale or shape that is not strictly positive gets a
-/// `<Dist>::posprm` message naming the first offending parameter, and the
-/// call that would have used it stays unevaluated. Returns `true` when the
-/// caller should hand back its own arguments unevaluated.
-pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
-  let Expr::FunctionCall { name, args } = dist else {
-    return false;
-  };
-  for &pos in positive_param_positions_for(name, args.len()) {
-    let Some(arg) = args.get(pos - 1) else {
-      continue;
-    };
-    // Only a value that is *known* to be non-positive is refused; a
-    // symbolic parameter says nothing either way.
-    let Some(v) = crate::functions::math_ast::try_eval_to_f64(arg) else {
-      continue;
-    };
-    if v > 0.0 {
-      continue;
-    }
-    emit_posprm(dist, pos);
-    return true;
-  }
-  false
-}
-
 /// `posprm`: the parameter at (1-based) position `pos` of the distribution
 /// `dist` is not positive.
 pub(crate) fn emit_posprm(dist: &Expr, pos: usize) {
@@ -493,7 +441,10 @@ pub(crate) fn reliability_distribution_mean_exponential(
 /// where it is `0` anyway are dropped — `Piecewise[{{0, t < 0}, {-3/E^(3
 /// t), t > 0}}, Indeterminate]` gives `Piecewise[{{3/E^(3 t), t > 0}}, 0]`,
 /// as wolframscript gives the PDF of a `ReliabilityDistribution`.
-fn density_from_derivative(deriv: Expr) -> Result<Expr, InterpreterError> {
+fn density_from_derivative(
+  deriv: Expr,
+  time: &Expr,
+) -> Result<Expr, InterpreterError> {
   if let Expr::FunctionCall { name, args } = &deriv
     && name == "Piecewise"
     && args.len() == 2
@@ -519,6 +470,19 @@ fn density_from_derivative(deriv: Expr) -> Result<Expr, InterpreterError> {
       Expr::Identifier(s) if s == "Indeterminate" => int(0),
       other => eval(&neg1(other.clone()))?,
     };
+    // Where `S` is smooth at the origin its derivative vanishes up to there
+    // and is the default beyond.
+    if kept.is_empty() && !matches!(default, Expr::Integer(0)) {
+      let after = Expr::Comparison {
+        operands: vec![time.clone(), int(0)],
+        operators: vec![ComparisonOp::Greater],
+      };
+      let piece = Expr::List(vec![default, after].into());
+      return eval(&call(
+        "Piecewise",
+        vec![Expr::List(vec![piece].into()), int(0)],
+      ));
+    }
     return eval(&call("Piecewise", vec![Expr::List(kept.into()), default]));
   }
   eval(&neg1(deriv))
@@ -599,7 +563,7 @@ fn reliability_distribution_pdf(
   // One piecewise function rather than a combination of the components'.
   let s = eval(&call1("PiecewiseExpand", s))?;
   let deriv = crate::functions::calculus_ast::d_ast(&[s, dummy.clone()])?;
-  let pdf = density_from_derivative(deriv)?;
+  let pdf = density_from_derivative(deriv, &dummy)?;
   if is_var {
     Ok(Some(pdf))
   } else {
@@ -612,7 +576,46 @@ fn reliability_distribution_pdf(
   }
 }
 
+/// Distributions on the integers.
+const INTEGER_DISTRIBUTIONS: &[&str] = &[
+  "BernoulliDistribution",
+  "BetaBinomialDistribution",
+  "BetaNegativeBinomialDistribution",
+  "BinomialDistribution",
+  "BorelTannerDistribution",
+  "DiscreteUniformDistribution",
+  "GeometricDistribution",
+  "HypergeometricDistribution",
+  "LogSeriesDistribution",
+  "NegativeBinomialDistribution",
+  "PascalDistribution",
+  "PoissonConsulDistribution",
+  "PoissonDistribution",
+  "PolyaAeppliDistribution",
+  "SkellamDistribution",
+  "WaringYuleDistribution",
+  "ZipfDistribution",
+];
+
+/// Is `x` a number that is no integer?
+fn is_fractional_number(x: &Expr) -> bool {
+  !matches!(x, Expr::Integer(_) | Expr::BigInteger(_))
+    && try_eval_to_f64(x).is_some_and(|v| v.is_finite() && v.fract() != 0.0)
+}
+
 pub fn pdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [Expr::FunctionCall { name, .. }, x] = args
+    && INTEGER_DISTRIBUTIONS.contains(&name.as_str())
+    && is_fractional_number(x)
+  {
+    return Ok(int(0));
+  }
+  if let [dist, x] = args
+    && let Some(value) =
+      crate::functions::math_ast::process_slices::probability(dist, x, false)
+  {
+    return Ok(value);
+  }
   // The factors of a density can leave the machine range where the density
   // itself is an ordinary number (`x^999 E^-x/999!` at 1000), so a machine
   // value of zero or none is taken again from the exact parameters.
@@ -654,11 +657,6 @@ pub fn pdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if let Some(dist) = args.first()
-    && reject_bad_distribution_params(dist)
-  {
-    return Ok(unevaluated("PDF", args));
-  }
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
       "PDF expects 1 or 2 arguments".into(),
@@ -670,6 +668,12 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let dist = &args[0];
+  if let Expr::FunctionCall { name, args: params } = dist
+    && let Some(found) =
+      super::derived_distributions::derived_density(name, params, &args[1])
+  {
+    return Ok(found);
+  }
 
   if let Some(r) =
     crate::functions::math_ast::categorical::categorical_pdf(dist, &args[1])
@@ -776,6 +780,11 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return pdf_ast(&[gamma, args[1].clone()]);
   }
 
+  if let Some(sides) = uniform_box(dist_name, dargs) {
+    return uniform_box_value(&sides, &args[1], false)
+      .unwrap_or_else(|| Ok(unevaluated("PDF", args)));
+  }
+
   // Thread a univariate PDF over a list of points (discrete PDFs otherwise leak
   // the list into a Piecewise condition). Multivariate distributions take a
   // list as a single point, so they are excluded.
@@ -795,7 +804,19 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "ProbabilityDistribution" => pdf_probability_distribution(dargs, x),
     "NormalDistribution" => pdf_normal(dargs, x),
     "MultinormalDistribution" => pdf_multinormal(dargs, &x),
-    "ProductDistribution" => Ok(pdf_product_distribution(dargs, &x)),
+    "ProductDistribution" => {
+      let density = pdf_product_distribution(dargs, &x);
+      // At a point with numbers in it the pieces fold.
+      let at_numbers = matches!(&x, Expr::List(vs)
+        if vs.iter().any(|v| try_eval_to_f64(v).is_some()));
+      if at_numbers
+        && !matches!(&density, Expr::FunctionCall { name, .. } if name == "PDF")
+      {
+        eval(&density)
+      } else {
+        Ok(density)
+      }
+    }
     "DataDistribution" => match histogram_pdf_cdf(dargs, &x, false)
       .or_else(|| kernel_mixture_pdf_cdf(dargs, &x, false))
       .or_else(|| data_distribution_pdf_cdf(dargs, &x, false).map(Ok))
@@ -976,7 +997,40 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let Expr::FunctionCall { name, args: dargs } = &args[0]
+    && name == "LogLogisticDistribution"
+    && let [g, s] = &dargs[..]
+  {
+    let x = &args[1];
+    let value = pow2(
+      plus2(int(1), pow2(div2(x.clone(), s.clone()), g.clone())),
+      int(-1),
+    );
+    return eval(&call(
+      "Piecewise",
+      vec![
+        Expr::List(
+          vec![Expr::List(
+            vec![
+              value,
+              Expr::Comparison {
+                operands: vec![x.clone(), int(0)],
+                operators: vec![ComparisonOp::Greater],
+              },
+            ]
+            .into(),
+          )]
+          .into(),
+        ),
+        int(1),
+      ],
+    ));
+  }
+
   let cdf = cdf_ast(args)?;
+  if matches!(&cdf, Expr::FunctionCall { name, .. } if name == "CDF") {
+    return Ok(unevaluated("SurvivalFunction", args));
+  }
 
   // A Piecewise CDF complements piece by piece (with the pieces folded
   // individually — evaluating the assembled Piecewise would mangle the
@@ -1086,6 +1140,94 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         call("Erfc", vec![div2(x.clone(), sqrt(int(2)))]),
       ]),
     ));
+  }
+
+  // Closed forms where the density over the survival function simplifies.
+  let on = |value: Expr, condition: &str, border: Expr| {
+    eval(&piecewise(
+      vec![(value, call(condition, vec![x.clone(), border]))],
+      int(0),
+    ))
+  };
+  match (dist_name, dargs) {
+    ("WeibullDistribution", [a, b, rest @ ..]) if rest.len() < 2 => {
+      let start = rest.first().cloned().unwrap_or(int(0));
+      let scaled = div2(minus2(x.clone(), start.clone()), b.clone());
+      let value = div2(
+        times2(a.clone(), pow2(scaled, minus2(a.clone(), int(1)))),
+        b.clone(),
+      );
+      return on(value, "Greater", start);
+    }
+    ("RayleighDistribution", [s]) => {
+      return on(div2(x.clone(), pow2(s.clone(), int(2))), "Greater", int(0));
+    }
+    ("GompertzMakehamDistribution", [a, b]) => {
+      let growth = pow2(id_expr("E"), times2(a.clone(), x.clone()));
+      return on(
+        times(vec![a.clone(), b.clone(), growth]),
+        "GreaterEqual",
+        int(0),
+      );
+    }
+    ("GeometricDistribution", [p]) => {
+      return on(p.clone(), "GreaterEqual", int(0));
+    }
+    ("LogGammaDistribution", [a, b, m]) => {
+      let value = crate::functions::primitive_rules::form(
+        "(1 - m$ + x$)^(-1 - 1/b$) Log[1 - m$ + x$]^(a$ - 1)
+          /(b$^a$ Gamma[a$, Log[1 - m$ + x$]/b$])",
+        &[("a$", a), ("b$", b), ("m$", m), ("x$", &x)],
+      );
+      return on(value, "GreaterEqual", m.clone());
+    }
+    ("GumbelDistribution", [a, b]) => {
+      let phase = div2(minus2(x.clone(), a.clone()), b.clone());
+      return eval(&div2(pow2(id_expr("E"), phase), b.clone()));
+    }
+    ("NormalDistribution", [m, s]) => {
+      let shifted = eval(&minus2(x.clone(), m.clone()))?;
+      let root = |e: Expr| call1("Sqrt", e);
+      let bell = pow2(
+        id_expr("E"),
+        div2(
+          pow2(shifted.clone(), int(2)),
+          times2(int(2), pow2(s.clone(), int(2))),
+        ),
+      );
+      let tail = call1("Erfc", div2(shifted, times2(root(int(2)), s.clone())));
+      return eval(&div2(
+        root(div2(int(2), pi())),
+        times(vec![bell, s.clone(), tail]),
+      ));
+    }
+    ("LogisticDistribution", [m, b]) => {
+      let phase = div2(minus2(m.clone(), x.clone()), b.clone());
+      let one = plus2(int(1), pow2(id_expr("E"), phase));
+      return eval(&div2(int(1), times2(b.clone(), one)));
+    }
+    _ => {}
+  }
+
+  if let Some(hazard) = super::distribution_forms::closed_form(
+    &args[0],
+    &super::distribution_forms::Property::Hazard(&x),
+  ) {
+    return Ok(hazard);
+  }
+
+  // Where the density vanishes at a given point, so does the hazard.
+  let at_number = match &x {
+    Expr::List(xs) => {
+      !xs.is_empty() && xs.iter().all(|e| try_eval_to_f64(e).is_some())
+    }
+    e => try_eval_to_f64(e).is_some(),
+  };
+  if at_number
+    && dist_name != "ReliabilityDistribution"
+    && matches!(pdf_ast(args)?, Expr::Integer(0))
+  {
+    return Ok(int(0));
   }
 
   if !matches!(
@@ -1366,6 +1508,46 @@ pub fn quantile_distribution_closed_form(
       ))
       .ok()
     }
+    // b ((1 - p)^(-1/q) - 1)^(1/a)
+    "SinghMaddalaDistribution"
+      if dargs.len() == 3 && q_num > 0.0 && q_num < 1.0 =>
+    {
+      let tail = pow2(one_minus_q(), neg(pow2(dargs[0].clone(), int(-1))));
+      eval(&times2(
+        dargs[2].clone(),
+        pow2(plus2(int(-1), tail), pow2(dargs[1].clone(), int(-1))),
+      ))
+      .ok()
+    }
+    // (((1 - b) ProductLog[a E^(a/(1 - b)) (1 - p)^(b/(b - 1))/(1 - b)])/a)
+    //   ^(1/b), and 1 - Log[1 - p]/a for b == 1.
+    "BenktanderWeibullDistribution"
+      if dargs.len() == 2 && q_num > 0.0 && q_num < 1.0 =>
+    {
+      let (a, b) = (&dargs[0], &dargs[1]);
+      let exponential = minus2(int(1), div2(log(one_minus_q()), a.clone()));
+      if matches!(ms_numeric(b), Some(1.0)) {
+        return eval(&exponential).ok();
+      }
+      let rest = || minus2(int(1), b.clone());
+      let inner = div2(
+        times(vec![
+          pow2(one_minus_q(), neg(div2(b.clone(), rest()))),
+          a.clone(),
+          pow2(id_expr("E"), div2(a.clone(), rest())),
+        ]),
+        rest(),
+      );
+      let general = pow2(
+        div2(times2(rest(), call1("ProductLog", inner)), a.clone()),
+        pow2(b.clone(), int(-1)),
+      );
+      if ms_numeric(b).is_some() {
+        return eval(&general).ok();
+      }
+      let one = comparison(b.clone(), ComparisonOp::Equal, int(1));
+      eval(&piecewise(vec![(exponential, one)], general)).ok()
+    }
     // Quantile[MaxStableDistribution[μ, σ, ξ], q] =
     //   μ - σ (1 - (-Log[q])^-ξ)/ξ   (μ - σ Log[-Log[q]] for ξ = 0),
     // and for MinStableDistribution the mirror image in 1 - q:
@@ -1568,6 +1750,21 @@ pub fn quantile_distribution_closed_form(
       let igr =
         call("InverseGammaRegularized", vec![half_v, int(0), q.clone()]);
       eval(&times2(int(2), igr)).ok()
+    }
+    // Quantile[NakagamiDistribution[m, w], q]
+    //   = Sqrt[w InverseGammaRegularized[m, 0, q]/m].
+    "NakagamiDistribution" if dargs.len() == 2 && is_exact_q => {
+      if q_num == 0.0 {
+        return Some(int(0));
+      }
+      if q_num == 1.0 {
+        return Some(infinity());
+      }
+      let igr = call(
+        "InverseGammaRegularized",
+        vec![dargs[0].clone(), int(0), q.clone()],
+      );
+      eval(&sqrt(div2(times2(dargs[1].clone(), igr), dargs[0].clone()))).ok()
     }
     // Quantile[BetaDistribution[a, b], q] = InverseBetaRegularized[q, a, b].
     // For an exact interior q wolframscript returns an algebraic Root object,
@@ -1780,7 +1977,7 @@ pub fn inverse_survival_closed_form(
 
 /// The integer support `(min, max)` of a discrete distribution; `max` is `None`
 /// for unbounded support.
-fn discrete_support(
+pub(super) fn discrete_support(
   dist_name: &str,
   dargs: &[Expr],
 ) -> Option<(i128, Option<i128>)> {
@@ -2766,6 +2963,95 @@ fn cdf_log_logistic(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
 /// CDF[dist, x] - Cumulative distribution function
 /// Distributions whose sample value is itself a list (a single multivariate
 /// point), so a list argument to PDF/CDF must NOT be threaded over.
+/// The sides `(min, max)` of `UniformDistribution[{{a, b}, …}]` over a box.
+fn uniform_box(name: &str, dargs: &[Expr]) -> Option<Vec<(Expr, Expr)>> {
+  let ("UniformDistribution", [Expr::List(sides)]) = (name, dargs) else {
+    return None;
+  };
+  if sides.is_empty() {
+    return None;
+  }
+  sides
+    .iter()
+    .map(|side| match side {
+      Expr::List(ends) if ends.len() == 2 => {
+        Some((ends[0].clone(), ends[1].clone()))
+      }
+      _ => None,
+    })
+    .collect()
+}
+
+/// The independent components of a multivariate distribution made of such: a
+/// uniform one over a box, or a product.
+pub fn independent_components(dist: &Expr) -> Option<Vec<Expr>> {
+  let Expr::FunctionCall { name, args } = dist else {
+    return None;
+  };
+  if let Some(sides) = uniform_box(name, args) {
+    let side =
+      |(a, b)| call1("UniformDistribution", Expr::List(vec![a, b].into()));
+    return Some(sides.into_iter().map(side).collect());
+  }
+  // (A factor `{dist, n}` stands for n of them.)
+  (name == "ProductDistribution"
+    && !args.is_empty()
+    && args.iter().all(|a| {
+      matches!(a, Expr::FunctionCall { name, args }
+        if name.ends_with("Distribution")
+          && uniform_box(name, args).is_none()
+          && !is_multivariate_distribution(name))
+    }))
+  .then(|| args.to_vec())
+}
+
+/// The density (or, if `cumulative`, the distribution function) of the
+/// uniform distribution over a box at a point.
+fn uniform_box_value(
+  sides: &[(Expr, Expr)],
+  point: &Expr,
+  cumulative: bool,
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::List(xs) = point else {
+    return None;
+  };
+  if xs.len() != sides.len() {
+    return None;
+  }
+  let not_negative = |hi: &Expr, lo: &Expr| {
+    comparison(
+      minus2(hi.clone(), lo.clone()),
+      ComparisonOp::GreaterEqual,
+      int(0),
+    )
+  };
+  let mut conditions: Vec<Expr> = xs
+    .iter()
+    .zip(sides)
+    .map(|(x, (a, _))| not_negative(x, a))
+    .collect();
+  let volume = times(
+    sides
+      .iter()
+      .map(|(a, b)| minus2(b.clone(), a.clone()))
+      .collect(),
+  );
+  let value = if cumulative {
+    let covered = xs.iter().zip(sides).map(|(x, (a, b))| {
+      minus2(call("Min", vec![b.clone(), x.clone()]), a.clone())
+    });
+    div2(times(covered.collect()), volume)
+  } else {
+    conditions
+      .extend(xs.iter().zip(sides).map(|(x, (_, b))| not_negative(b, x)));
+    div2(int(1), volume)
+  };
+  Some(eval(&piecewise(
+    vec![(value, call("And", conditions))],
+    int(0),
+  )))
+}
+
 fn is_multivariate_distribution(name: &str) -> bool {
   matches!(
     name,
@@ -2781,10 +3067,11 @@ fn is_multivariate_distribution(name: &str) -> bool {
 }
 
 pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if let Some(dist) = args.first()
-    && reject_bad_distribution_params(dist)
+  if let [dist, x] = args
+    && let Some(value) =
+      crate::functions::math_ast::process_slices::probability(dist, x, true)
   {
-    return Ok(unevaluated("CDF", args));
+    return Ok(value);
   }
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -2797,6 +3084,12 @@ pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let dist = &args[0];
+  if let Expr::FunctionCall { name, args: params } = dist
+    && let Some(found) =
+      super::derived_distributions::derived_cumulative(name, params, &args[1])
+  {
+    return Ok(found);
+  }
 
   // CDF over process time slices delegates to the slice distribution.
   if args.len() == 2
@@ -2885,6 +3178,11 @@ pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return cdf_ast(&[gamma, args[1].clone()]);
   }
 
+  if let Some(sides) = uniform_box(dist_name, dargs) {
+    return uniform_box_value(&sides, &args[1], true)
+      .unwrap_or_else(|| Ok(unevaluated("CDF", args)));
+  }
+
   // For a univariate distribution, a list of values means "evaluate the CDF at
   // each point" — thread over it. (Multivariate distributions take a list as a
   // single point, so they are excluded.) Without this, discrete CDFs built as
@@ -2906,6 +3204,40 @@ pub fn cdf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "BenfordDistribution" => cdf_benford(dargs, x),
     "BenktanderWeibullDistribution" => cdf_benktander_weibull(dargs, x),
     "SinghMaddalaDistribution" => cdf_singh_maddala(dargs, x),
+    "HypergeometricDistribution"
+      if let (
+        [Expr::Integer(n), Expr::Integer(ns), Expr::Integer(nt)],
+        Some(at),
+      ) = (dargs, try_eval_to_f64(&x))
+        && 0 <= *n
+        && *n <= *nt
+        && *n <= 10_000
+        && (0..=*nt).contains(ns) =>
+    {
+      // The probabilities up to the point, from the smallest count on.
+      let least = (*n + *ns - *nt).max(0);
+      let most = (*n).min(*ns);
+      let last = at.floor();
+      if last < least as f64 {
+        return Ok(int(0));
+      }
+      if last >= most as f64 {
+        return Ok(int(1));
+      }
+      let choose = super::number_theory::binomial_coeff_big;
+      let total: BigInt = (least..=last as i128)
+        .map(|k| choose(*ns, k) * choose(*nt - *ns, *n - k))
+        .sum();
+      let value = crate::functions::math_ast::make_rational_expr(
+        &total,
+        &choose(*nt, *n),
+      );
+      if matches!(x, Expr::Real(_)) {
+        eval(&call1("N", value))
+      } else {
+        Ok(value)
+      }
+    }
     "UniformSumDistribution" => cdf_uniform_sum(dargs, x),
     "BetaBinomialDistribution" => cdf_beta_binomial(dargs, x),
     "BetaPrimeDistribution" => cdf_beta_prime(dargs, x),
@@ -4010,6 +4342,25 @@ fn cdf_inverse_gaussian(
 /// Probability[event, x \[Distributed] d1 && y \[Distributed] d2 && ...]
 /// event can be: x > a, x < a, x >= a, x <= a, x == k, a < x < b, etc.
 pub fn probability_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  probability_value(args).map(|p| half_gamma_as_erf(&p))
+}
+
+/// `GammaRegularized[1/2, 0, z]`, a chi-square or gamma probability, as
+/// `Erf[Sqrt[z]]`.
+fn half_gamma_as_erf(e: &Expr) -> Expr {
+  if let Expr::FunctionCall { name, args } = e
+    && name == "GammaRegularized"
+    && let [half, Expr::Integer(0), z] = args.as_slice()
+    && matches!(expr_to_num(half), Some(0.5))
+    && !matches!(half, Expr::Real(_))
+    && let Ok(erf) = eval(&call1("Erf", call1("Sqrt", z.clone())))
+  {
+    return erf;
+  }
+  e.clone()
+}
+
+fn probability_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
       "Probability expects 2 arguments".into(),
@@ -4044,10 +4395,16 @@ pub fn probability_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   //   x \[Distributed] d1 && y \[Distributed] d2 && ...
   // Handle it by enumerating the finite discrete support of every variable.
   if let Some(pairs) = collect_distributed_pairs(dist_spec)
+    .or_else(|| super::derived_distributions::distributed_list(dist_spec))
     && pairs.len() >= 2
   {
     if let Some(result) = try_joint_probability_discrete(event, &pairs)? {
       return eval(&call1("Together", result));
+    }
+    if let Some(result) =
+      super::derived_distributions::joint_probability(event, &pairs)
+    {
+      return Ok(result);
     }
     return unevaluated();
   }
@@ -4149,8 +4506,106 @@ pub fn probability_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(result);
   }
+  // Sums of symbolic point probabilities are in their final form.
+  if let Expr::FunctionCall { args, .. } = dist
+    && is_discrete
+    && !super::exact_expectation::is_numeric(args)
+  {
+    return Ok(result);
+  }
+  if let Expr::FunctionCall { name, .. } = dist
+    && matches!(
+      name.as_str(),
+      "NormalDistribution" | "LogNormalDistribution"
+    )
+    && let Expr::Comparison { operands, .. } = event
+  {
+    let absolute = operands
+      .iter()
+      .any(|o| crate::functions::dsolve_tools::mentions_head(o, "Abs"));
+    if absolute
+      || operands
+        .iter()
+        .any(|o| matches!(o, Expr::Identifier(v) if v == var_name))
+    {
+      return normal_probability(&result, absolute);
+    }
+  }
   // Apply Together to normalize fractions (e.g. 1 - E^(-2) → (-1 + E^2)/E^2)
   eval(&call1("Together", result))
+}
+
+/// A probability under a normal distribution in the functions
+/// wolframscript writes it in: `Erf` of positive numbers, and `Erfc` for
+/// symbolic bounds and for bounds on `Abs[x]`.
+fn normal_probability(
+  value: &Expr,
+  bounds_absolute: bool,
+) -> Result<Expr, InterpreterError> {
+  fn numbers(e: &Expr) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Erfc"
+      && args.len() == 1
+      && let Some(z) = crate::functions::math_ast::try_eval_to_f64(&args[0])
+      && !matches!(args[0], Expr::Real(_))
+    {
+      return if z < 0.0 {
+        let opposite = times2(int(-1), args[0].clone());
+        plus2(int(1), call1("Erf", opposite))
+      } else {
+        minus2(int(1), call1("Erf", args[0].clone()))
+      };
+    }
+    crate::syntax::map_children(e, &|c| numbers(c))
+  }
+  let numeric = numbers(value);
+  // Two symbolic tails share the factor 1/2.
+  if matches!(value, Expr::FunctionCall { name, args }
+  if name == "Plus" && args.len() == 2
+    && args.iter().all(|t| {
+      crate::functions::dsolve_tools::mentions_head(t, "Erfc")
+    }))
+    && crate::evaluator::pattern_matching::expr_equal(&numeric, value)
+  {
+    return eval(&call1("Together", value.clone()));
+  }
+  if !crate::evaluator::pattern_matching::expr_equal(&numeric, value) {
+    let together = eval(&call1("Together", numeric))?;
+    if !bounds_absolute {
+      return Ok(together);
+    }
+    let complementary = eval(&call(
+      "ReplaceAll",
+      vec![
+        together,
+        crate::syntax::string_to_expr("Erf[z_] :> 1 - Erfc[z]")?,
+      ],
+    ))?;
+    return Ok(complementary);
+  }
+  // 1 - Erfc[-z]/2 is Erfc[z]/2, written that way when z is the simpler.
+  if let Some(z) = upper_tail(value)
+    && crate::functions::math_ast::strip_negation(&z).is_some()
+  {
+    let opposite = eval(&times2(int(-1), z))?;
+    return eval(&div2(call1("Erfc", opposite), int(2)));
+  }
+  Ok(value.clone())
+}
+
+/// The `z` of `1 - Erfc[z]/2`.
+fn upper_tail(value: &Expr) -> Option<Expr> {
+  let double = eval(&call1(
+    "Expand",
+    times2(int(-2), plus2(value.clone(), int(-1))),
+  ))
+  .ok()?;
+  match &double {
+    Expr::FunctionCall { name, args } if name == "Erfc" && args.len() == 1 => {
+      Some(args[0].clone())
+    }
+    _ => None,
+  }
 }
 
 /// True when `event` is a comparison chain (inequality/equality) or a logical
@@ -4223,6 +4678,21 @@ fn probability_from_event(
     }
   }
 
+  // 1 - CDF, for the gamma family as the upper incomplete function.
+  let above = |cdf: Expr, bound: &Expr| match &cdf {
+    // At a symbolic bound, as the survival function is written.
+    Expr::FunctionCall { name, .. }
+      if !is_discrete
+        && try_eval_to_f64(bound).is_none()
+        && (name == "Piecewise" || match_erfc_half(&cdf).is_some()) =>
+    {
+      survival_function_ast(&[dist.clone(), bound.clone()])
+    }
+    Expr::FunctionCall { name, .. } if name == "GammaRegularized" => {
+      eval(&call1("FunctionExpand", complement_cdf_value(&cdf)?))
+    }
+    _ => eval(&minus2(int(1), cdf)),
+  };
   // Handle Comparison: a < x, x > a, a <= x <= b, etc.
   if let Expr::Comparison {
     operands,
@@ -4234,16 +4704,28 @@ fn probability_from_event(
       let op = &operators[0];
       let (left, right) = (&operands[0], &operands[1]);
 
-      let is_left_var = matches!(left, Expr::Identifier(n) if n == var);
-      let is_right_var = matches!(right, Expr::Identifier(n) if n == var);
+      // The other side is a bound only when it is free of the variable.
+      let is_left_var = matches!(left, Expr::Identifier(n) if n == var)
+        && !contains_variable(right, var);
+      let is_right_var = matches!(right, Expr::Identifier(n) if n == var)
+        && !contains_variable(left, var);
 
       // x == k → PDF[dist, k] for discrete distributions
       if *op == ComparisonOp::Equal {
-        if is_left_var {
-          return pdf_ast(&[dist.clone(), right.clone()]);
+        // A single value of a continuous variable has no probability.
+        if (is_left_var || is_right_var)
+          && distribution_kind(dist) == Some(DistributionKind::Continuous)
+        {
+          return Ok(int(0));
         }
-        if is_right_var {
-          return pdf_ast(&[dist.clone(), left.clone()]);
+        let value = if is_left_var { right } else { left };
+        if is_left_var || is_right_var {
+          let point = pdf_ast(&[dist.clone(), value.clone()])?;
+          return Ok(if is_discrete && matches!(value, Expr::Identifier(_)) {
+            super::derived_distributions::probability_of_symbol(point, value)
+          } else {
+            point
+          });
         }
       }
 
@@ -4251,8 +4733,7 @@ fn probability_from_event(
       if is_left_var
         && (*op == ComparisonOp::Greater || *op == ComparisonOp::GreaterEqual)
       {
-        let cdf_val = cdf_ast(&[dist.clone(), right.clone()])?;
-        return eval(&minus2(int(1), cdf_val));
+        return above(cdf_ast(&[dist.clone(), right.clone()])?, right);
       }
       // x < a → CDF[dist, a]
       if is_left_var
@@ -4270,8 +4751,7 @@ fn probability_from_event(
       if is_right_var
         && (*op == ComparisonOp::Less || *op == ComparisonOp::LessEqual)
       {
-        let cdf_val = cdf_ast(&[dist.clone(), left.clone()])?;
-        return eval(&minus2(int(1), cdf_val));
+        return above(cdf_ast(&[dist.clone(), left.clone()])?, left);
       }
     }
 
@@ -4411,6 +4891,34 @@ fn probability_of_real_cells(
     return Ok(None);
   };
   let cdf = |x: &Expr| cdf_ast(&[dist.clone(), x.clone()]);
+  if kind == DistributionKind::Discrete {
+    let whole = |end: &Option<(Expr, bool)>, lower: bool| {
+      let Some((value, closed)) = end else {
+        return Some(None);
+      };
+      let next = match (lower, closed) {
+        (true, true) => call1("Ceiling", value.clone()),
+        (true, false) => plus2(call1("Floor", value.clone()), int(1)),
+        (false, true) => call1("Floor", value.clone()),
+        (false, false) => plus2(call1("Ceiling", value.clone()), int(-1)),
+      };
+      match eval(&next) {
+        Ok(Expr::Integer(n)) => Some(Some(n)),
+        _ => None,
+      }
+    };
+    let ends: Option<Vec<_>> = cells
+      .intervals()
+      .iter()
+      .map(|i| Some((whole(&i.lower, true)?, whole(&i.upper, false)?)))
+      .collect();
+    if let Some(ends) = ends
+      && let Some(found) =
+        super::derived_distributions::probability_of_values(dist, &ends)
+    {
+      return Ok(Some(found));
+    }
+  }
   // A discrete distribution lives on the integers: P[x <= u] is the CDF at
   // Floor[u], P[x < u] the CDF at Ceiling[u] - 1.
   let below = |x: &Expr, inclusive: bool| -> Result<Expr, InterpreterError> {
@@ -4426,6 +4934,23 @@ fn probability_of_real_cells(
   };
   let mut terms = Vec::new();
   for interval in cells.intervals() {
+    if interval.upper.is_none()
+      && let Some((l, closed)) = &interval.lower
+    {
+      let cdf = below(l, !closed)?;
+      if match_erfc_half(&cdf).is_some()
+        || matches!(&cdf, Expr::FunctionCall { name, .. }
+          if name == "GammaRegularized")
+          && kind == DistributionKind::Discrete
+      {
+        terms.push(if kind == DistributionKind::Discrete {
+          complement_cdf_value(&cdf)?
+        } else {
+          survival_function_ast(&[dist.clone(), l.clone()])?
+        });
+        continue;
+      }
+    }
     let upper = match &interval.upper {
       None => int(1),
       Some((u, closed)) => below(u, *closed)?,
@@ -4810,7 +5335,12 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some((mean, variance)) = &mean_variance {
     // Check if expr is just the variable (E[x] = mean)
     if matches!(expr, Expr::Identifier(n) if *n == var_name) {
-      return eval(mean);
+      let mean = eval(mean)?;
+      return if matches!(&mean, Expr::Identifier(n) if n == "Indeterminate") {
+        unevaluated()
+      } else {
+        Ok(mean)
+      };
     }
 
     // Check if expr is x^2 (E[x^2] = Var + Mean^2)
@@ -4827,8 +5357,18 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         return Ok(raw);
       }
-      let result = plus2(variance.clone(), pow2(mean.clone(), int(2)));
-      return eval(&result);
+      // A mean that exists only for some parameters is zero there.
+      let result = if dist_name == "StudentTDistribution" && dargs.len() == 1 {
+        variance.clone()
+      } else {
+        plus2(variance.clone(), pow2(mean.clone(), int(2)))
+      };
+      let result = eval(&result)?;
+      return if matches!(&result, Expr::Identifier(n) if n == "Indeterminate") {
+        unevaluated()
+      } else {
+        Ok(result)
+      };
     }
 
     // Check for linear expressions: a*x + b
@@ -4836,24 +5376,6 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // E[a*x + b] = a*E[x] + b
       let result = plus2(times2(a, mean.clone()), b);
       return eval(&result);
-    }
-
-    // MGF identity: E[c · Exp[t·x]] = c · MGF_X(t). Recognized for normal
-    // distributions where MGF(t) = exp(μ t + σ² t²/2), giving exact
-    // symbolic results like `3 Sqrt[E]` instead of numerical surrogates.
-    if dist_name == "NormalDistribution"
-      && let Some((c, t)) = extract_mgf_pattern(expr, &var_name)
-    {
-      let mu = mean.clone();
-      let sigma_sq = variance.clone();
-      // exponent = μ t + σ² t² / 2
-      let mu_t = times2(mu, t.clone());
-      let half = call("Rational", vec![int(1), int(2)]);
-      let sigma_sq_t_sq_half =
-        times2(times2(sigma_sq.clone(), pow2(t.clone(), int(2))), half);
-      let exponent = plus2(mu_t, sigma_sq_t_sq_half);
-      let mgf = pow2(id_expr("E"), exponent);
-      return eval(&times2(c, mgf));
     }
   }
 
@@ -4874,7 +5396,12 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && bargs.len() == 1
   {
     let prob = call("Probability", vec![bargs[0].clone(), dist_spec.clone()]);
-    return crate::evaluator::evaluate_expr_to_expr(&prob);
+    let prob = eval(&prob)?;
+    return if distribution_kind(dist) == Some(DistributionKind::Discrete) {
+      eval(&call1("Together", prob))
+    } else {
+      Ok(prob)
+    };
   }
 
   // An indicator or piecewise integrand: integrate (or sum) it against the
@@ -4891,14 +5418,36 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // before falling back to quadrature, so e.g.
   // Expectation[Sin[x], x ∈ UniformDistribution[{0, Pi}]] = 2/Pi rather than a
   // numerical surrogate.
+  let expanded = eval(&call1("Expand", expr.clone()))?;
+  if !crate::evaluator::pattern_matching::expr_equal(&expanded, expr)
+    && let Some(result) =
+      polynomial_expectation(&expanded, &var_name, dist_name, dargs)
+  {
+    return eval(&call1("Factor", result));
+  }
+  if !super::exact_expectation::is_numeric(dargs)
+    && let Some(result) = super::exact_expectation::exact_expectation(
+      expr, &var_name, dist_name, dargs,
+    )
+  {
+    return Ok(result);
+  }
   if let Some(result) =
     try_symbolic_expectation(expr, &var_name, dist_name, dargs)
   {
     return Ok(result);
   }
 
-  // For more complex expressions, use numerical integration
-  Ok(expectation_numerical(expr, &var_name, dist_name, dargs))
+  if let Some(result) = super::exact_expectation::exact_expectation(
+    expr, &var_name, dist_name, dargs,
+  ) {
+    return Ok(result);
+  }
+  // Only machine numbers call for quadrature.
+  if contains_inexact_real(expr) || dargs.iter().any(contains_inexact_real) {
+    return Ok(expectation_numerical(expr, &var_name, dist_name, dargs));
+  }
+  unevaluated()
 }
 
 /// Attempt an exact expectation via symbolic definite integration of
@@ -4929,55 +5478,16 @@ fn try_symbolic_expectation(
   if expr_contains_head(&result, "Integrate") {
     return None;
   }
+  // The value for general exponents.
+  if let Expr::FunctionCall { name, args } = &result
+    && name == "ConditionalExpression"
+  {
+    return args.first().cloned();
+  }
   Some(result)
 }
 
 use crate::functions::math_ast::expr_contains_head;
-
-/// Match expressions of the form `c · Exp[t·x]` (with `c`, `t`
-/// constant w.r.t. `x`) and return `(c, t)`. Handles bare `Exp[x]`
-/// (c = 1, t = 1) and `Exp[x]^k` shapes too via the parser's standard
-/// `E^…` rewrites.
-fn extract_mgf_pattern(expr: &Expr, var: &str) -> Option<(Expr, Expr)> {
-  // Strip a leading constant multiplier: extract `c` and remainder.
-  let (c, rest) = strip_constant_multiplier(expr, var);
-  // `rest` should now be `Exp[t · x]` (i.e. `Power[E, t·x]`).
-  let exponent = match &rest {
-    Expr::FunctionCall { name, args } if name == "Exp" && args.len() == 1 => {
-      args[0].clone()
-    }
-    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
-      let base_is_e =
-        matches!(&args[0], Expr::Identifier(n) | Expr::Constant(n) if n == "E");
-      if !base_is_e {
-        return None;
-      }
-      args[1].clone()
-    }
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      left,
-      right,
-    } => {
-      let base_is_e = matches!(left.as_ref(), Expr::Identifier(n) | Expr::Constant(n) if n == "E");
-      if !base_is_e {
-        return None;
-      }
-      *right.clone()
-    }
-    _ => return None,
-  };
-  // exponent must be linear in `var`: a·var + b with b independent of var.
-  let (a, b) = extract_linear(&exponent, var)?;
-  // We only handle the homogeneous case b = 0; otherwise the factor
-  // exp(b) would multiply through and that's better folded into `c`.
-  let b_is_zero = matches!(&b, Expr::Integer(0))
-    || matches!(&b, Expr::Real(v) if v.abs() < 1e-300);
-  if !b_is_zero {
-    return None;
-  }
-  Some((c, a))
-}
 
 /// Split `expr` into `(c, rest)` where `c` is constant w.r.t. `var`.
 /// Pulls out a single Times-factor or returns `(1, expr)`.
@@ -5357,6 +5867,19 @@ pub fn probability_family_arguments(head: &str, args: &[Expr]) -> Option<Expr> {
 pub fn n_expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let exp = expectation_ast(args)?;
   if matches!(&exp, Expr::FunctionCall { name, .. } if name == "Expectation") {
+    if let [expr, Expr::FunctionCall { name, args: spec }] = args
+      && name == "Distributed"
+      && let [
+        Expr::Identifier(var),
+        Expr::FunctionCall { name, args: params },
+      ] = spec.as_slice()
+      && super::exact_expectation::is_numeric(params)
+    {
+      let value = expectation_numerical(expr, var, name, params);
+      if !expr_contains_head(&value, "Expectation") {
+        return Ok(value);
+      }
+    }
     return Ok(unevaluated("NExpectation", args));
   }
   eval(&call1("N", exp))
@@ -5548,6 +6071,23 @@ pub fn distribution_mean_variance(
   dist_name: &str,
   dargs: &[Expr],
 ) -> Result<(Expr, Expr), InterpreterError> {
+  // Over a box the components are taken one by one.
+  if let Some(sides) = uniform_box(dist_name, dargs) {
+    let mut means = Vec::with_capacity(sides.len());
+    let mut variances = Vec::with_capacity(sides.len());
+    for (a, b) in sides {
+      let side = [Expr::List(vec![a, b].into())];
+      let (mean, variance) = distribution_mean_variance(dist_name, &side)?;
+      means.push(mean);
+      variances.push(variance);
+    }
+    return Ok((Expr::List(means.into()), Expr::List(variances.into())));
+  }
+  if let Some(found) =
+    super::derived_distributions::mean_and_variance(dist_name, dargs)
+  {
+    return Ok(found);
+  }
   match dist_name {
     "SmoothKernelDistribution" => smooth_kernel_mean_variance(dargs)
       .ok_or_else(|| {
@@ -7162,7 +7702,7 @@ fn is_power_of_var(expr: &Expr, var: &str, n: i128) -> bool {
 
 /// Try to extract a linear expression a*x + b from expr.
 /// Returns Some((a, b)) if expr is linear in var.
-fn extract_linear(expr: &Expr, var: &str) -> Option<(Expr, Expr)> {
+pub(super) fn extract_linear(expr: &Expr, var: &str) -> Option<(Expr, Expr)> {
   match expr {
     // Pure variable: x → (1, 0)
     Expr::Identifier(n) if n == var => Some((int(1), int(0))),
@@ -9382,8 +9922,7 @@ pub fn dmp_stationary_mean(
   Ok(Some(eval(&plus(terms))?))
 }
 
-/// Validation for WakebyDistribution[α, β, γ, δ, μ]: α and γ positive
-/// (posprm at positions 1 and 3), arity 5 (argrx).
+/// The arguments of WakebyDistribution[α, β, γ, δ, μ], arity 5 (argrx).
 fn wakeby_checked(dargs: &[Expr]) -> Option<()> {
   if dargs.len() != 5 {
     let word = if dargs.len() == 1 {
@@ -9397,13 +9936,6 @@ fn wakeby_checked(dargs: &[Expr]) -> Option<()> {
       word
     ));
     return None;
-  }
-  let num = try_eval_to_f64;
-  for pos in [0usize, 2] {
-    if num(&dargs[pos]).is_some_and(|v| v <= 0.0) {
-      emit_posprm(&unevaluated("WakebyDistribution", dargs), pos + 1);
-      return None;
-    }
   }
   Some(())
 }
@@ -9646,8 +10178,7 @@ fn compound_poisson_mean_variance(
   Ok((mean, variance))
 }
 
-/// Validation for HoytDistribution[q, ω]: q in (0, 1] (pprobprm),
-/// ω positive (posprm), arity 2 (argr).
+/// The arguments of HoytDistribution[q, ω], arity 2 (argr).
 fn hoyt_checked(dargs: &[Expr]) -> Option<()> {
   if dargs.len() != 2 {
     let word = if dargs.len() == 1 {
@@ -9660,20 +10191,6 @@ fn hoyt_checked(dargs: &[Expr]) -> Option<()> {
       dargs.len(),
       word
     ));
-    return None;
-  }
-  let num = try_eval_to_f64;
-  if num(&dargs[0]).is_some_and(|v| !(v > 0.0 && v <= 1.0)) {
-    emit_parameter_message(
-      &unevaluated("HoytDistribution", dargs),
-      "pprobprm",
-      1,
-      "be positive and less than or equal to 1",
-    );
-    return None;
-  }
-  if num(&dargs[1]).is_some_and(|v| v <= 0.0) {
-    emit_posprm(&unevaluated("HoytDistribution", dargs), 2);
     return None;
   }
   Some(())
@@ -9759,8 +10276,7 @@ fn hoyt_mean_variance(
   Ok((eval(&mean)?, eval(&variance)?))
 }
 
-/// Validation for VarianceGammaDistribution[λ, α, β, μ]: λ, α positive
-/// (posprm); numeric |β| >= α → bprm; arity 4 (argrx).
+/// The arguments of VarianceGammaDistribution[λ, α, β, μ], arity 4 (argrx).
 fn variance_gamma_checked(dargs: &[Expr]) -> Option<()> {
   if dargs.len() != 4 {
     let word = if dargs.len() == 1 {
@@ -9772,24 +10288,6 @@ fn variance_gamma_checked(dargs: &[Expr]) -> Option<()> {
       "VarianceGammaDistribution::argrx: VarianceGammaDistribution called with {} {}; 4 arguments are expected.",
       dargs.len(),
       word
-    ));
-    return None;
-  }
-  let num = try_eval_to_f64;
-  for pos in 0..2 {
-    if num(&dargs[pos]).is_some_and(|v| v <= 0.0) {
-      emit_posprm(&unevaluated("VarianceGammaDistribution", dargs), pos + 1);
-      return None;
-    }
-  }
-  if let (Some(a), Some(b)) = (num(&dargs[1]), num(&dargs[2]))
-    && b.abs() >= a
-  {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "VarianceGammaDistribution::bprm: The parameters of distribution ",
-      &unevaluated("VarianceGammaDistribution", dargs),
-      " are not valid. Use DistributionParameterAssumptions to obtain the \
-       parameter assumptions.",
     ));
     return None;
   }
@@ -9917,8 +10415,7 @@ fn variance_gamma_mean_variance(
   Ok((eval(&mean)?, eval(&variance)?))
 }
 
-/// Validation for TsallisQGaussianDistribution[μ, β, q]: β positive
-/// (posprm, position 2), q < 3 (lss, position 3), arity 3 (argrx).
+/// The arguments of TsallisQGaussianDistribution[μ, β, q], arity 3 (argrx).
 fn tsallis_checked(dargs: &[Expr]) -> Option<()> {
   if dargs.len() != 3 {
     let word = if dargs.len() == 1 {
@@ -9931,20 +10428,6 @@ fn tsallis_checked(dargs: &[Expr]) -> Option<()> {
       dargs.len(),
       word
     ));
-    return None;
-  }
-  let num = try_eval_to_f64;
-  if num(&dargs[1]).is_some_and(|v| v <= 0.0) {
-    emit_posprm(&unevaluated("TsallisQGaussianDistribution", dargs), 2);
-    return None;
-  }
-  if num(&dargs[2]).is_some_and(|v| v >= 3.0) {
-    emit_parameter_message(
-      &unevaluated("TsallisQGaussianDistribution", dargs),
-      "lss",
-      3,
-      "be less than 3",
-    );
     return None;
   }
   Some(())
@@ -10452,9 +10935,8 @@ fn tukey_lambda_mean_variance(
   }
 }
 
-/// Validation for HotellingTSquareDistribution[p, m]: both parameters
-/// must be positive numbers (posprm); wrong arity emits argr. Messages
-/// come from consuming functions.
+/// The arguments of HotellingTSquareDistribution[p, m]; a wrong arity emits
+/// argr.
 fn hotelling_checked(dargs: &[Expr]) -> Option<()> {
   if dargs.len() != 2 {
     let word = if dargs.len() == 1 {
@@ -10468,13 +10950,6 @@ fn hotelling_checked(dargs: &[Expr]) -> Option<()> {
       word
     ));
     return None;
-  }
-  let num = try_eval_to_f64;
-  for pos in 0..2 {
-    if num(&dargs[pos]).is_some_and(|v| v <= 0.0) {
-      emit_posprm(&unevaluated("HotellingTSquareDistribution", dargs), pos + 1);
-      return None;
-    }
   }
   Some(())
 }
@@ -10675,9 +11150,7 @@ fn piecewise_with_default(cases: Vec<(Expr, Expr)>, default: Expr) -> Expr {
   call("Piecewise", vec![Expr::List(pairs.into()), default])
 }
 
-/// Validation for BeniniDistribution[α, β, σ]: α and β must be
-/// non-negative (nnegprm), σ positive (posprm); wrong arity emits argrx.
-/// All messages come from consuming functions.
+/// The arguments of BeniniDistribution[α, β, σ]; a wrong arity emits argrx.
 fn benini_checked(dargs: &[Expr]) -> Option<()> {
   if dargs.len() != 3 {
     let word = if dargs.len() == 1 {
@@ -10690,22 +11163,6 @@ fn benini_checked(dargs: &[Expr]) -> Option<()> {
       dargs.len(),
       word
     ));
-    return None;
-  }
-  let num = try_eval_to_f64;
-  for pos in 0..2 {
-    if num(&dargs[pos]).is_some_and(|v| v < 0.0) {
-      emit_parameter_message(
-        &unevaluated("BeniniDistribution", dargs),
-        "nnegprm",
-        pos + 1,
-        "be non-negative",
-      );
-      return None;
-    }
-  }
-  if num(&dargs[2]).is_some_and(|v| v <= 0.0) {
-    emit_posprm(&unevaluated("BeniniDistribution", dargs), 3);
     return None;
   }
   Some(())
@@ -10961,7 +11418,10 @@ fn hyperexponential_checked(dargs: &[Expr]) -> Option<(Vec<Expr>, Vec<Expr>)> {
     ]);
     return None;
   }
-  if rates.iter().any(|r| num(r).is_some_and(|v| v <= 0.0)) {
+  if rates.iter().any(|r| {
+    crate::functions::predicate_ast::is_numeric_q(r)
+      && !num(r).is_some_and(|v| v > 0.0)
+  }) {
     emit(&[
       T("HyperexponentialDistribution::vrpos: The value ".into()),
       E(&dargs[1]),
@@ -11149,7 +11609,10 @@ fn coxian_checked(dargs: &[Expr]) -> Option<(Vec<Expr>, Vec<Expr>)> {
     ]));
     return None;
   }
-  if rates.iter().any(|r| num(r).is_some_and(|v| v <= 0.0)) {
+  if rates.iter().any(|r| {
+    crate::functions::predicate_ast::is_numeric_q(r)
+      && !num(r).is_some_and(|v| v > 0.0)
+  }) {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       T("CoxianDistribution::vrpos: The value ".to_string()),
       E(&dargs[1]),
@@ -13129,6 +13592,22 @@ pub fn log_likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let n = data.len() as i128;
 
+  // A datum the distribution cannot produce makes the data impossible.
+  let mut densities = Vec::with_capacity(data.len());
+  if dist_name != "ARMAProcess" {
+    for x in data {
+      let density = pdf_ast(&[args[0].clone(), x.clone()])?;
+      if matches!(&density, Expr::Integer(0))
+        || INTEGER_DISTRIBUTIONS.contains(&dist_name)
+          && !matches!(x, Expr::Integer(_))
+        || matches!(&density, Expr::Real(v) if *v == 0.0)
+      {
+        return Ok(neg(id_expr("Infinity")));
+      }
+      densities.push(density);
+    }
+  }
+
   let log_of = |e: Expr| call1("Log", e);
   let sum_expr =
     || -> Result<Expr, InterpreterError> { eval(&unevaluated("Plus", data)) };
@@ -13190,6 +13669,42 @@ pub fn log_likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         times2(int(-1), times2(total, a.clone())),
         times2(int(n), log_of(a.clone())),
       ))
+    }
+    // Constant densities: n*Log[density]
+    ("UniformDistribution" | "DiscreteUniformDistribution", _)
+      if densities.iter().all(is_numeric)
+        && densities
+          .iter()
+          .all(|d| expr_to_string(d) == expr_to_string(&densities[0])) =>
+    {
+      eval(&times2(int(n), log_of(densities[0].clone())))
+    }
+    // Sum[x]*Log[1 - p] + n*Log[p]
+    ("GeometricDistribution", [p]) => {
+      let total = sum_expr()?;
+      eval(&plus2(
+        times2(total, log_of(minus2(int(1), p.clone()))),
+        times2(int(n), log_of(p.clone())),
+      ))
+    }
+    // Log[Product[Binomial[m, x]]] + (n*m - Sum[x])*Log[1 - p]
+    //   + Sum[x]*Log[p]
+    ("BinomialDistribution", [m @ Expr::Integer(_), p]) => {
+      let total = sum_expr()?;
+      let ways = times(
+        data
+          .iter()
+          .map(|x| call("Binomial", vec![m.clone(), x.clone()]))
+          .collect(),
+      );
+      eval(&plus(vec![
+        log_of(ways),
+        times2(
+          minus2(times2(int(n), m.clone()), total.clone()),
+          log_of(minus2(int(1), p.clone())),
+        ),
+        times2(total, log_of(p.clone())),
+      ]))
     }
     // -n*m + Sum[x]*Log[m] - Sum[Log[x!]]
     ("PoissonDistribution", [m]) => {
@@ -13641,6 +14156,15 @@ pub fn transformed_distribution_ast(
     |args: &[Expr]| unevaluated("TransformedDistribution", args);
   if args.len() != 2 {
     return Ok(unevaluated(args));
+  }
+  let single = Expr::List(vec![args[1].clone()].into());
+  if let Some(pairs) = super::derived_distributions::distributed_list(&args[1])
+    .or_else(|| super::derived_distributions::distributed_list(&single))
+    && !pairs.is_empty()
+    && let Some(found) =
+      super::derived_distributions::named_transform(&args[0], &pairs)
+  {
+    return Ok(found);
   }
   let (var, dist) = match &args[1] {
     Expr::FunctionCall { name, args: dargs }
@@ -14657,6 +15181,12 @@ fn pdf_product_distribution(dargs: &[Expr], x: &Expr) -> Expr {
 fn uniform_sum_n(dargs: &[Expr]) -> Option<i128> {
   match dargs {
     [Expr::Integer(n)] if *n >= 1 && *n <= 25 => Some(*n),
+    // The default range written out.
+    [n, Expr::List(range)]
+      if matches!(range[..], [Expr::Integer(0), Expr::Integer(1)]) =>
+    {
+      uniform_sum_n(std::slice::from_ref(n))
+    }
     _ => None,
   }
 }
@@ -15847,12 +16377,22 @@ fn ms_numeric(e: &Expr) -> Option<f64> {
 
 /// Shared raw pieces for MinStableDistribution[a, b, g]: u(x) =
 /// 1 + g (a - x)/b and the (-a + x)/b argument of the Gumbel branch.
+/// `-e` with the sign of a number folded in (`2`, not `-(-2)`).
+fn negated(e: &Expr) -> Expr {
+  let negative = neg(e.clone());
+  if ms_numeric(e).is_some() {
+    eval(&negative).unwrap_or(negative)
+  } else {
+    negative
+  }
+}
+
 fn ms_u(a: &Expr, b: &Expr, g: &Expr, x: &Expr) -> Expr {
   // For numeric negative g wolframscript folds the sign into the
   // difference: 1 + |g| (x - a)/b prints "1 + (-1 + x)/4" rather than
   // "1 - (1 - x)/4"
   let (coef, diff) = if ms_numeric(g).is_some_and(|v| v < 0.0) {
-    (neg(g.clone()), plus(vec![neg(a.clone()), x.clone()]))
+    (neg(g.clone()), plus(vec![negated(a), x.clone()]))
   } else {
     (g.clone(), plus(vec![a.clone(), neg(x.clone())]))
   };
@@ -15860,7 +16400,7 @@ fn ms_u(a: &Expr, b: &Expr, g: &Expr, x: &Expr) -> Expr {
 }
 
 fn ms_z(a: &Expr, b: &Expr, x: &Expr) -> Expr {
-  div2(plus(vec![neg(a.clone()), x.clone()]), b.clone())
+  div2(plus(vec![negated(a), x.clone()]), b.clone())
 }
 
 /// PDF[MinStableDistribution[a, b, g], x] in wolframscript's forms:
@@ -16163,7 +16703,7 @@ fn msx_u(a: &Expr, b: &Expr, g: &Expr, x: &Expr) -> Expr {
   let (coef, diff) = if ms_numeric(g).is_some_and(|v| v < 0.0) {
     (neg(g.clone()), plus(vec![a.clone(), neg(x.clone())]))
   } else {
-    (g.clone(), plus(vec![neg(a.clone()), x.clone()]))
+    (g.clone(), plus(vec![negated(a), x.clone()]))
   };
   plus2(int(1), div2(times(vec![coef, diff]), b.clone()))
 }
@@ -16184,7 +16724,7 @@ fn pdf_max_stable(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   let gumbel = |at: &Expr| -> Expr {
     // E^(-E^((a - x)/b) - (-a + x)/b)/b
     let z = msx_z(&a, &b, at);
-    let neg_za = div2(plus(vec![neg(a.clone()), at.clone()]), b.clone());
+    let neg_za = div2(plus(vec![negated(&a), at.clone()]), b.clone());
     div2(
       pow2(e(), plus(vec![neg1(pow2(e(), z)), neg(neg_za)])),
       b.clone(),
@@ -17098,7 +17638,10 @@ pub fn maxwell_mean_variance(
   } else {
     // wolframscript puts the Pi-sum factor first; assembled raw since
     // evaluation would reorder it
-    Expr::Raw(format!("((-8 + 3*Pi)*{}^2)/Pi", expr_to_string(s)))
+    Expr::Raw(format!(
+      "((-8 + 3*Pi)*{})/Pi",
+      expr_to_string(&pow2(s.clone(), int(2)))
+    ))
   };
   Ok((mean, var))
 }
@@ -18865,6 +19408,12 @@ fn truncated_normalization(
   base: &Expr,
 ) -> Result<Expr, InterpreterError> {
   let at = |x: &Expr| -> Result<Expr, InterpreterError> {
+    if is_infinite_bound(x, true) {
+      return Ok(int(1));
+    }
+    if is_infinite_bound(x, false) {
+      return Ok(int(0));
+    }
     cdf_ast(&[base.clone(), x.clone()])
   };
   crate::evaluator::evaluate_expr_to_expr(&call(
@@ -18896,6 +19445,10 @@ pub fn truncated_mean_variance(
       vec![
         integrand,
         Expr::List(vec![x.clone(), lo.clone(), hi.clone()].into()),
+        rule_expr(
+          id_expr("Assumptions"),
+          call1("DistributionParameterAssumptions", base.clone()),
+        ),
       ],
     ))?;
     if matches!(&integral, Expr::FunctionCall { name, .. } if name == "Integrate")
@@ -18915,7 +19468,15 @@ pub fn truncated_mean_variance(
     "Subtract",
     vec![m2, pow(m1.clone(), Expr::Integer(2))],
   ))?;
-  Ok(Some((m1, variance)))
+  Ok(Some((simplest(m1)?, simplest(variance)?)))
+}
+
+/// An exact moment in its simplest form.
+fn simplest(moment: Expr) -> Result<Expr, InterpreterError> {
+  if contains_inexact_real(&moment) {
+    return Ok(moment);
+  }
+  eval(&call1("Simplify", moment))
 }
 
 /// `PDF`/`CDF`/`Quantile` of a truncated distribution, each expressed through
@@ -18962,7 +19523,9 @@ pub fn truncated_distribution_value(
         Ok(Some(eval("Divide", vec![pdf_ast(&[base, x.clone()])?, z])?))
       }
       Some(false) => Ok(Some(Expr::Integer(0))),
-      None => Ok(None),
+      None => Ok(super::derived_distributions::truncated_density(
+        &lo, &hi, &base, x,
+      )),
     },
     "CDF" => match inside(x) {
       Some(true) => Ok(Some(eval(

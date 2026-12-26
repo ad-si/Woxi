@@ -2180,22 +2180,24 @@ pub fn subset_position_ast(
     &mut index_combos,
   );
 
-  let mut results = Vec::new();
+  let mut results: Vec<Vec<usize>> = Vec::new();
   for indices in &index_combos {
     if let Some(perm) =
       find_matching_permutation(items, indices, pattern, is_list)
     {
       // Return 1-indexed positions in the matching permutation order
-      results.push(Expr::List(
-        perm
-          .iter()
-          .map(|&i| Expr::Integer((i + 1) as i128))
-          .collect(),
-      ));
+      results.push(perm.iter().map(|&i| i + 1).collect());
     }
   }
-
-  Ok(Expr::List(results.into()))
+  results.sort();
+  Ok(Expr::List(
+    results
+      .into_iter()
+      .map(|ps| {
+        Expr::List(ps.into_iter().map(|p| Expr::Integer(p as i128)).collect())
+      })
+      .collect(),
+  ))
 }
 
 /// SubsetCases[list, pattern] — find non-overlapping subsets matching pattern (greedy).

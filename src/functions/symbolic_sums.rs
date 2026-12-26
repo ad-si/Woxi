@@ -25,27 +25,30 @@ struct Range<'a> {
   max: &'a Expr,
 }
 
-fn int(n: i128) -> Expr {
+pub(super) fn int(n: i128) -> Expr {
   Expr::Integer(n)
 }
 
-fn ratio(p: i128, q: i128) -> Expr {
+pub(super) fn ratio(p: i128, q: i128) -> Expr {
   crate::functions::math_ast::make_rational(p, q)
 }
 
-fn eval(e: &Expr) -> Option<Expr> {
+pub(super) fn eval(e: &Expr) -> Option<Expr> {
   crate::evaluator::evaluate_expr_to_expr(e).ok()
 }
 
-fn by(head: &str, e: Expr) -> Option<Expr> {
+pub(super) fn by(head: &str, e: Expr) -> Option<Expr> {
+  if head == "Factor" {
+    return crate::functions::polynomial_ast::factored(&e).ok();
+  }
   eval(&call1(head, e))
 }
 
-fn is_int(e: &Expr, n: i128) -> bool {
+pub(super) fn is_int(e: &Expr, n: i128) -> bool {
   matches!(e, Expr::Integer(m) if *m == n)
 }
 
-fn as_int(e: &Expr) -> Option<i128> {
+pub(super) fn as_int(e: &Expr) -> Option<i128> {
   match e {
     Expr::Integer(n) => Some(*n),
     _ => None,
@@ -62,7 +65,7 @@ fn is_infinite(e: &Expr) -> bool {
 }
 
 /// The base and exponent of a power, a quotient `1/b` included.
-fn as_power(e: &Expr) -> Option<(Expr, Expr)> {
+pub(crate) fn as_power(e: &Expr) -> Option<(Expr, Expr)> {
   match e {
     Expr::BinaryOp {
       op: BinaryOperator::Power,
@@ -80,7 +83,7 @@ fn as_power(e: &Expr) -> Option<(Expr, Expr)> {
 }
 
 /// `(a, b)` for `e == a var + b`.
-fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
+pub(super) fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
   let coefficients = polynomial(e, var)?;
   match coefficients.as_slice() {
     [b, a] => Some((a.clone(), b.clone())),
@@ -89,7 +92,7 @@ fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
 }
 
 /// The coefficients of a polynomial in `var`, the constant one first.
-fn polynomial(e: &Expr, var: &str) -> Option<Vec<Expr>> {
+pub(super) fn polynomial(e: &Expr, var: &str) -> Option<Vec<Expr>> {
   if !crate::functions::polynomial_ast::is_polynomial(e, var) {
     return None;
   }
@@ -935,20 +938,20 @@ impl Range<'_> {
   }
 }
 
-struct Pole {
+pub(super) struct Pole {
   /// `1/(k + shift)^order`
-  shift: Expr,
-  order: i128,
-  residue: Expr,
+  pub(super) shift: Expr,
+  pub(super) order: i128,
+  pub(super) residue: Expr,
 }
 
-struct PartialFractions {
-  polynomial: Expr,
-  poles: Vec<Pole>,
+pub(super) struct PartialFractions {
+  pub(super) polynomial: Expr,
+  pub(super) poles: Vec<Pole>,
 }
 
 impl PartialFractions {
-  fn of(f: &Expr, var: &str) -> Option<Self> {
+  pub(super) fn of(f: &Expr, var: &str) -> Option<Self> {
     let apart = eval(&call("Apart", vec![f.clone(), id_expr(var)]))?;
     let mut polynomial_terms = Vec::new();
     let mut poles = Vec::new();
@@ -1076,6 +1079,7 @@ pub fn indefinite_sum(f: &Expr, var: &str) -> Option<Expr> {
         .or_else(|| range.sinusoidal_antidifference(f))
         .or_else(|| range.rational_antidifference(f))
         .or_else(|| range.factorial_antidifference(f))
+        .or_else(|| range.polygamma_antidifference(f))
     };
     let sum = whole(&f).or_else(|| {
       let expanded = by("Expand", f.clone())?;
@@ -1212,6 +1216,97 @@ impl Range<'_> {
     eval(&plus(psi))
   }
 
+  /// `Σ p(k) ψ^(m)(k)` for a polynomial `p`, by parts: with
+  /// `S(k) = p(1) + ... + p(k-1)` it is
+  /// `S(k) ψ^(m)(k) - (-1)^m m! Σ S(k+1)/k^(m+1)`. `HarmonicNumber[k]` goes
+  /// the same way.
+  fn polygamma_antidifference(&self, f: &Expr) -> Option<Expr> {
+    let var = self.var;
+    let k = || id_expr(var);
+    let is_index = |e: &Expr| matches!(e, Expr::Identifier(v) if v == var);
+    let mut order = None;
+    let mut weight = Vec::new();
+    for factor in collect_multiplicative_factors(f) {
+      match &factor {
+        Expr::FunctionCall { name, args }
+          if name == "PolyGamma" && order.is_none() =>
+        {
+          order = match &args[..] {
+            [Expr::Integer(m @ 0..=20), at] if is_index(at) => Some(*m),
+            _ => return None,
+          };
+        }
+        Expr::FunctionCall { name, args }
+          if name == "HarmonicNumber"
+            && order.is_none()
+            && args.len() == 1
+            && is_index(&args[0]) =>
+        {
+          order = Some(-1);
+        }
+        _ => weight.push(factor),
+      }
+    }
+    let order = order?;
+    let weight = eval(&times(weight))?;
+    if contains_inexact_real(&weight) {
+      return None;
+    }
+    if order < 0 {
+      // Σ H(k) = k H(k) - k
+      return is_constant_wrt(&weight, var).then(|| {
+        let value = times2(k(), call1("HarmonicNumber", k()));
+        eval(&plus2(
+          neg(times2(weight.clone(), k())),
+          times2(weight.clone(), value),
+        ))
+      })?;
+    }
+    let antidifference = self.polynomial_antidifference(&weight)?;
+    // S has S(1) = 0.
+    let start =
+      eval(&substitute_index_variable(&antidifference, var, &int(1)))?;
+    let shifted =
+      substitute_index_variable(&antidifference, var, &plus2(k(), int(1)));
+    let next = polynomial(&by("Expand", minus2(shifted, start.clone()))?, var)?;
+    let factorial: i128 = (1..=order).product();
+    let scale = if order % 2 == 0 {
+      -factorial
+    } else {
+      factorial
+    };
+    let psi = |m: i128| call("PolyGamma", vec![int(m), k()]);
+    let mut powers = Vec::new();
+    let mut terms = Vec::new();
+    for (i, c) in next.iter().enumerate() {
+      if is_int(c, 0) {
+        continue;
+      }
+      let exponent = i as i128 - order - 1;
+      if exponent >= 0 {
+        powers.push(times2(c.clone(), pow(k(), int(exponent))));
+      } else {
+        // Σ 1/k^r = (-1)^(r-1)/(r-1)! ψ^(r-1)(k)
+        let r = -exponent;
+        let denominator: i128 = (1..r).product();
+        let sign = if r % 2 == 1 { 1 } else { -1 };
+        terms.push(times(vec![
+          ratio(scale * sign, denominator),
+          c.clone(),
+          psi(r - 1),
+        ]));
+      }
+    }
+    if !powers.is_empty() {
+      let sum = self.polynomial_antidifference(&eval(&plus(powers))?)?;
+      terms.push(by("Factor", eval(&times2(int(scale), sum))?)?);
+    }
+    // The constant of S stands on its own.
+    terms.push(times2(neg(start), psi(order)));
+    terms.push(times2(antidifference, psi(order)));
+    eval(&plus(terms))
+  }
+
   fn factorial_antidifference(&self, f: &Expr) -> Option<Expr> {
     let (constants, antidifference) = self.factorial_parts(f)?;
     eval(&times2(constants, antidifference))
@@ -1254,7 +1349,48 @@ pub fn infinite_sum(f: &Expr, var: &str, min: &Expr) -> Option<Expr> {
     return None;
   }
   localized(f, var, |f, var| {
-    square_pole_sum(f, var, min).or_else(|| digamma_sum(f, var, as_int(min)?))
+    square_pole_sum(f, var, min)
+      .or_else(|| {
+        crate::functions::calculus_ast::is_negative_infinity(min)
+          .then(|| super::infinite_sums::bilateral_sum(f, var))
+          .flatten()
+      })
+      .or_else(|| digamma_sum(f, var, as_int(min)?))
+      .or_else(|| super::infinite_sums::infinite_sum(f, var, as_int(min)?))
+      .or_else(|| {
+        super::generating_sums::generating_sum(
+          f,
+          var,
+          as_int(min)?,
+          super::generating_sums::Waves::Exponential,
+        )
+      })
+  })
+}
+
+/// `Sum[f, {var, 0, Infinity}]` as the generating functions write it.
+pub(crate) fn power_series_sum(f: &Expr, var: &str) -> Option<Expr> {
+  if contains_inexact_real(f) {
+    return None;
+  }
+  localized(f, var, |f, var| {
+    super::generating_sums::generating_sum(
+      f,
+      var,
+      0,
+      super::generating_sums::Waves::Real,
+    )
+  })
+}
+
+/// `DirichletTransform[f, var, s]`
+pub(crate) fn dirichlet_transform(
+  f: &Expr,
+  var: &str,
+  s: &Expr,
+) -> Option<Expr> {
+  localized(f, var, |f, var| {
+    super::generating_sums::dirichlet_transform(f, var, s)
   })
 }
 
@@ -1374,7 +1510,7 @@ fn digamma_sum(f: &Expr, var: &str, min: i128) -> Option<Expr> {
 
 /// `PolyGamma[0, p/q]` for `p/q > 0`, by Gauss' digamma theorem where the
 /// sines and cosines are square roots.
-fn digamma_at(p: i128, q: i128) -> Option<Expr> {
+pub(crate) fn digamma_at(p: i128, q: i128) -> Option<Expr> {
   if p <= 0 {
     return None;
   }
@@ -1481,9 +1617,42 @@ fn power_product(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
   eval(&pow(base, sum))
 }
 
+/// `Product[c k^p, {k, m, n}]` from a symbolic `m`.
+fn monomial_product(
+  f: &Expr,
+  var: &str,
+  min: &Expr,
+  max: &Expr,
+) -> Option<Expr> {
+  if try_eval_to_f64(min).is_some() {
+    return None;
+  }
+  let mut scale = Vec::new();
+  let mut power = None;
+  for factor in collect_multiplicative_factors(f) {
+    if is_constant_wrt(&factor, var) {
+      scale.push(factor);
+      continue;
+    }
+    let (base, e) = as_power(&factor).unwrap_or((factor.clone(), int(1)));
+    if power.is_some() || !matches!(&base, Expr::Identifier(v) if v == var) {
+      return None;
+    }
+    power = Some(as_int(&e)?);
+  }
+  let count = eval(&minus2(plus2(int(1), max.clone()), min.clone()))?;
+  eval(&times2(
+    pow(times(scale), count.clone()),
+    pow(call("Pochhammer", vec![min.clone(), count]), int(power?)),
+  ))
+}
+
 /// A rational function with linear factors, as a quotient of `Gamma`s.
 fn gamma_product(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
   let infinite = crate::functions::calculus_ast::is_infinity(max);
+  if !infinite && as_int(min).is_none() {
+    return monomial_product(f, var, min, max);
+  }
   let mut min = as_int(min)?;
   let factored = by("Factor", by("Together", f.clone())?)?;
   let mut scale = Vec::new();
@@ -1545,10 +1714,13 @@ fn gamma_product(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
     } else if any_symbolic && is_int(&first, 1) {
       call1("Factorial", count.clone())
     } else {
-      div2(
-        call1("Gamma", plus2(first.clone(), count.clone())),
-        call1("Gamma", first),
-      )
+      // The index alone below the fraction line leaves a factorial.
+      let top = if *e < 0 && roots.len() == 1 && is_int(shift, 0) {
+        call1("Factorial", max.clone())
+      } else {
+        call1("Gamma", plus2(first.clone(), count.clone()))
+      };
+      div2(top, call1("Gamma", first))
     };
     eval(&pow(part, int(*e)))
   });
