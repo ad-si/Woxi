@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `Plot3D` continues a surface over points where the function has no value
+    but a finite limit (`Plot3D[x + y^2 + 0./x, …]` along `x == 0`) instead
+    of slitting it open there, and always cuts a pole off at the automatic
+    vertical range, also when the plot is combined with others by `Show`.
 - `Plot` draws a curve up to the point where it stops being real, so the two
     halves of a circle (`Plot[{Sqrt[1 - x^2], -Sqrt[1 - x^2]}, {x, -2, 2}]`)
     meet instead of leaving a gap.

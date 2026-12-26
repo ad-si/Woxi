@@ -1534,13 +1534,29 @@ pub(crate) fn list_value_extent(
   values: impl IntoIterator<Item = f64>,
   keep_outliers: bool,
 ) -> Option<(f64, f64)> {
+  list_value_extent_reaching(values, &[], keep_outliers)
+}
+
+/// [`list_value_extent`] of `values` that are known to reach the heights
+/// `reached` between them: those count as extremes, but not toward the
+/// quantiles that decide which extremes are outliers.
+pub(crate) fn list_value_extent_reaching(
+  values: impl IntoIterator<Item = f64>,
+  reached: &[f64],
+  keep_outliers: bool,
+) -> Option<(f64, f64)> {
   let mut sorted: Vec<f64> =
     values.into_iter().filter(|v| v.is_finite()).collect();
   if sorted.is_empty() {
     return None;
   }
   sorted.sort_by(f64::total_cmp);
-  let extent = (sorted[0], sorted[sorted.len() - 1]);
+  let extent = reached
+    .iter()
+    .filter(|v| v.is_finite())
+    .fold((sorted[0], sorted[sorted.len() - 1]), |(lo, hi), &v| {
+      (lo.min(v), hi.max(v))
+    });
   if keep_outliers {
     return Some(extent);
   }

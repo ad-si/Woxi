@@ -4442,6 +4442,165 @@ fn surface_branch_cut_fields(body: &Expr, xvar: &str, yvar: &str) -> Vec<Expr> {
   out.into_iter().map(|(_, field)| field).collect()
 }
 
+/// How a `Plot3D` surface is continued over the points its function has no
+/// value at but a finite limit (`Sin[x]/x` or `0/x` at `x == 0`): the
+/// sampling grid often runs exactly through them, and dropping those samples
+/// would slit the surface open there.
+#[derive(Clone, Copy)]
+struct RemovableGaps {
+  /// The distance to the probes along each axis, far below the grid spacing.
+  reach: [f64; 2],
+  /// How far apart the probed values may lie to count as one limit.
+  tolerance: f64,
+}
+
+impl RemovableGaps {
+  fn new(x_step: f64, y_step: f64, height_span: f64) -> Self {
+    RemovableGaps {
+      reach: [1e-3 * x_step, 1e-3 * y_step],
+      tolerance: 1e-3 * height_span,
+    }
+  }
+
+  /// The limit of `body` at `(x, y)`, or `None` where it has none: at a
+  /// pole, a jump, or the edge of the function's domain. Every line through
+  /// the point the function is defined along has to lead to the same value,
+  /// from both sides and from two distances (a pole keeps growing between
+  /// them).
+  fn limit(
+    &self,
+    body: &crate::functions::plot::PlotBody2,
+    x: f64,
+    y: f64,
+  ) -> Option<f64> {
+    let [dx, dy] = self.reach;
+    let value = |sx: f64, sy: f64| {
+      body
+        .at(x + sx * dx, y + sy * dy)
+        .filter(|z: &f64| z.is_finite())
+    };
+    let mut found: Option<f64> = None;
+    for (sx, sy) in [(1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, -1.0)] {
+      // Undefined on both sides: the line runs along the gap itself.
+      let (ahead, behind) = (value(sx, sy), value(-sx, -sy));
+      if ahead.is_none() && behind.is_none() {
+        continue;
+      }
+      let (ahead, behind) = (ahead?, behind?);
+      let near = 1.0 / 16.0;
+      let limit = f64::midpoint(ahead, behind);
+      let tolerance = self.tolerance.max(1e-9 * limit.abs());
+      let agrees = |z: f64| (z - limit).abs() <= tolerance;
+      if !(agrees(ahead)
+        && agrees(value(near * sx, near * sy)?)
+        && agrees(value(-near * sx, -near * sy)?)
+        && found.is_none_or(agrees))
+      {
+        return None;
+      }
+      found = found.or(Some(limit));
+    }
+    found
+  }
+
+  /// Fills the undefined samples of `grid` next to a defined one that have
+  /// a limit. Returns whether there were any.
+  fn fill(
+    &self,
+    grid: &mut [Vec<f64>],
+    body: &crate::functions::plot::PlotBody2,
+    point: &dyn Fn(usize, usize) -> (f64, f64),
+  ) -> bool {
+    let defined = |i: usize, j: usize| {
+      grid
+        .get(i)
+        .and_then(|row| row.get(j))
+        .is_some_and(|z| z.is_finite())
+    };
+    let mut filled: Vec<(usize, usize, f64)> = Vec::new();
+    for (i, row) in grid.iter().enumerate() {
+      for (j, z) in row.iter().enumerate() {
+        // Diagonal neighbors count too: where two lines of gaps cross,
+        // they are the only defined ones.
+        let beside_surface = || {
+          (i.saturating_sub(1)..=i + 1)
+            .any(|a| (j.saturating_sub(1)..=j + 1).any(|b| defined(a, b)))
+        };
+        if !z.is_finite() && beside_surface() {
+          let (x, y) = point(i, j);
+          if let Some(limit) = self.limit(body, x, y) {
+            filled.push((i, j, limit));
+          }
+        }
+      }
+    }
+    for &(i, j, z) in &filled {
+      grid[i][j] = z;
+    }
+    !filled.is_empty()
+  }
+}
+
+/// The heights a `Plot3D` surface reaches right beside the undefined samples
+/// of its `grid`: next to a pole they are far beyond every sample, and the
+/// automatic vertical range has to cut the surface off there. `step` is the
+/// grid spacing and `drawn` tells whether a surface point is part of the
+/// picture.
+fn heights_beside_gaps(
+  grid: &[Vec<f64>],
+  body: &crate::functions::plot::PlotBody2,
+  point: &dyn Fn(usize, usize) -> (f64, f64),
+  step: (f64, f64),
+  drawn: &dyn Fn(f64, f64, f64) -> bool,
+) -> Vec<f64> {
+  // As close as `bisect_region_edge` brings the surface's rim to the gap.
+  const REACH: f64 = 1.0 / 4096.0;
+  let mut heights = Vec::new();
+  for (i, row) in grid.iter().enumerate() {
+    for (j, z) in row.iter().enumerate() {
+      if z.is_finite() {
+        continue;
+      }
+      let (x, y) = point(i, j);
+      for (di, dj) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+        let beside_sample = i
+          .checked_add_signed(di)
+          .zip(j.checked_add_signed(dj))
+          .and_then(|(a, b)| grid.get(a)?.get(b))
+          .is_some_and(|z| z.is_finite());
+        if !beside_sample {
+          continue;
+        }
+        let (px, py) = (
+          x + REACH * di as f64 * step.0,
+          y + REACH * dj as f64 * step.1,
+        );
+        heights.extend(
+          body
+            .at(px, py)
+            .filter(|z| z.is_finite() && drawn(px, py, *z)),
+        );
+      }
+    }
+  }
+  heights
+}
+
+/// The point of a `Plot3D` surface over `(x, y)`, or `None` where it is
+/// undefined. `gaps` is set for a surface continued over removable gaps.
+fn plot3d_surface_point(
+  body: &crate::functions::plot::PlotBody2,
+  gaps: Option<RemovableGaps>,
+  x: f64,
+  y: f64,
+) -> Option<[f64; 3]> {
+  body
+    .at(x, y)
+    .filter(|z| z.is_finite())
+    .or_else(|| gaps?.limit(body, x, y))
+    .map(|z| [x, y, z])
+}
+
 /// Where the surface of a `Plot3D` jumps across a branch cut (`Exclusions
 /// -> Automatic`): the side of each branch-cut field a point lies on, and
 /// whether the surface's values jump where such a field flips between two
@@ -5060,9 +5219,13 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut grids: Vec<Vec<Vec<f64>>> = Vec::with_capacity(bodies.len());
   let mut global_z_min = f64::INFINITY;
   let mut global_z_max = f64::NEG_INFINITY;
+  // Set for each surface that is continued over removable gaps.
+  let mut surface_gaps: Vec<Option<RemovableGaps>> =
+    Vec::with_capacity(bodies.len());
 
   for func_body in &bodies {
     let mut grid = vec![vec![f64::NAN; grid_n + 1]; grid_n + 1];
+    let (mut surface_lo, mut surface_hi) = (f64::INFINITY, f64::NEG_INFINITY);
     let compiled =
       crate::functions::plot::PlotBody2::new(func_body, &xvar, &yvar);
     for i in 0..=grid_n {
@@ -5073,11 +5236,18 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           && z.is_finite()
         {
           grid[i][j] = z;
-          global_z_min = global_z_min.min(z);
-          global_z_max = global_z_max.max(z);
+          surface_lo = surface_lo.min(z);
+          surface_hi = surface_hi.max(z);
         }
       }
     }
+    global_z_min = global_z_min.min(surface_lo);
+    global_z_max = global_z_max.max(surface_hi);
+    let gaps = RemovableGaps::new(x_step, y_step, surface_hi - surface_lo);
+    let filled = gaps.fill(&mut grid, &compiled, &|i, j| {
+      (x_min + i as f64 * x_step, y_min + j as f64 * y_step)
+    });
+    surface_gaps.push(filled.then_some(gaps));
     grids.push(grid);
   }
 
@@ -5131,7 +5301,10 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  let (sampled_z_min, sampled_z_max) = (global_z_min, global_z_max);
+  let (mut sampled_z_min, mut sampled_z_max) = (global_z_min, global_z_max);
+  // How far apart the values on the two sides of a branch cut have to be to
+  // count as a jump.
+  let jump_tolerance = 1e-4 * (sampled_z_max - sampled_z_min).max(1e-8);
   // The automatic vertical range drops outlying heights, as WL's does: a
   // pole or a jump at the domain's edge is cut off instead of squashing
   // the rest of the surface into a sliver of the box.
@@ -5144,11 +5317,37 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         })
       })
     });
+    let drawn = |x: f64, y: f64, z: f64| {
+      region_test.as_ref().is_none_or(|rf| rf.allows(x, y, z))
+    };
+    // An explicit vertical range cuts the surface off by itself.
+    let reached: Vec<f64> = if z_clip.is_some() {
+      Vec::new()
+    } else {
+      grids
+        .iter()
+        .zip(&bodies)
+        .filter(|(grid, _)| grid.iter().flatten().any(|z| !z.is_finite()))
+        .flat_map(|(grid, body)| {
+          heights_beside_gaps(
+            grid,
+            &crate::functions::plot::PlotBody2::new(body, &xvar, &yvar),
+            &|i, j| (x_min + i as f64 * x_step, y_min + j as f64 * y_step),
+            (x_step, y_step),
+            &drawn,
+          )
+        })
+        .collect()
+    };
     if let Some((lo, hi)) =
-      crate::functions::plot::list_value_extent(kept, false)
+      crate::functions::plot::list_value_extent_reaching(kept, &reached, false)
     {
       global_z_min = lo;
       global_z_max = hi;
+      for z in reached {
+        sampled_z_min = sampled_z_min.min(z);
+        sampled_z_max = sampled_z_max.max(z);
+      }
     }
   }
 
@@ -5419,10 +5618,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             &yvar,
           );
           let surface_at = |x: f64, y: f64| -> Option<[f64; 3]> {
-            compiled
-              .at(x, y)
-              .filter(|z| z.is_finite())
-              .map(|z| [x, y, z])
+            plot3d_surface_point(&compiled, surface_gaps[surface_idx], x, y)
           };
           let inside = |p: &[f64; 3]| {
             region_test
@@ -5713,8 +5909,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   // The branch-cut fields of each surface that `Exclusions -> Automatic`
-  // cuts it open along (`None` without any), and how far apart the values
-  // on the two sides of a cut have to be to count as a jump.
+  // cuts it open along (`None` without any).
   let all_jump_fields: Vec<Option<Vec<Expr>>> =
     if crate::functions::plot::automatic_exclusions_enabled(&args[3..]) {
       bodies
@@ -5727,7 +5922,6 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       vec![None; bodies.len()]
     };
-  let jump_tolerance = 1e-4 * (sampled_z_max - sampled_z_min).max(1e-8);
 
   let nx = |x: f64| -> f64 { box_coord(0, x) };
   let ny = |y: f64| -> f64 { box_coord(1, y) };
@@ -5759,10 +5953,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::functions::plot::PlotBody2::new(bodies[surface_idx], &xvar, &yvar);
     // The surface point over (x, y), or `None` where it is undefined.
     let surface_at = |x: f64, y: f64| -> Option<[f64; 3]> {
-      compiled
-        .at(x, y)
-        .filter(|z| z.is_finite())
-        .map(|z| [x, y, z])
+      plot3d_surface_point(&compiled, surface_gaps[surface_idx], x, y)
     };
     let inside = |p: &[f64; 3]| {
       region_test
@@ -6391,10 +6582,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           &yvar,
         );
         let surface_at = |x: f64, y: f64| -> Option<[f64; 3]> {
-          compiled
-            .at(x, y)
-            .filter(|z| z.is_finite())
-            .map(|z| [x, y, z])
+          plot3d_surface_point(&compiled, surface_gaps[surface_idx], x, y)
         };
         let inside = |p: &[f64; 3]| rf.allows(p[0], p[1], p[2]);
         let raw = &grids[surface_idx];

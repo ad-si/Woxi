@@ -12380,6 +12380,83 @@ mod plot3d {
     }
   }
 
+  // The sampling grid of a range symmetric around 0 runs exactly through
+  // `x == 0`, where a term like `0./x` has no value but a limit. Dropping
+  // those samples slit the surface open there, with a black outline along
+  // the cut; Wolfram draws it whole.
+  #[test]
+  fn plot3d_continues_a_surface_over_a_removable_gap() {
+    clear_state();
+    let plot = |body: &str| {
+      format!("Plot3D[{body}, {{x, -2, 2}}, {{y, -2, 2}}, Mesh -> False]")
+    };
+    let standalone = |body: &str| export_svg(&plot(body));
+    let shown = |body: &str| {
+      export_svg(&format!(
+        "Show[{}, Graphics3D[Point[{{0, 0, 1}}]]]",
+        plot(body)
+      ))
+    };
+    for (gapped, whole) in [
+      // A line of gaps, along either axis and along both.
+      ("x + y^2 + 0./x", "x + y^2"),
+      ("x + y^2 + 0./y", "x + y^2"),
+      ("x + y^2 + 0./x + 0./y", "x + y^2"),
+      // A single gap.
+      ("If[x == 0 && y == 0, Indeterminate, x + y^2]", "x + y^2"),
+    ] {
+      assert!(standalone(gapped) == standalone(whole), "{gapped}");
+      assert!(shown(gapped) == shown(whole), "shown {gapped}");
+    }
+    // A gap line through a pole, which stays cut off: the refined rim beyond
+    // the cut may differ, but no outline is added.
+    let strokes = |svg: String| {
+      svg.matches("<line ").count() + svg.matches("<polyline").count()
+    };
+    let (gapped, whole) = ("1/Sqrt[x^2 + y^2] + 0./x", "1/Sqrt[x^2 + y^2]");
+    assert_eq!(strokes(standalone(gapped)), strokes(standalone(whole)));
+  }
+
+  // The pole of a surface that otherwise spans a range comparable to the
+  // samples beside the pole: none of those is an outlier, so the vertical
+  // range ignored the pole and a `Show` of the plot drew it to its full
+  // height, flattening the rest of the surface.
+  #[test]
+  fn plot3d_cuts_a_pole_off_that_no_sample_reveals() {
+    clear_state();
+    let svg = export_svg(
+      "Show[Plot3D[x^2/2 + 1.3 y^2 + 1/Sqrt[x^2 + y^2], {x, -2, 2}, \
+       {y, -2, 2}, Mesh -> False], Graphics3D[Point[{1, 1, 2}]]]",
+    );
+    let highest = svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| t.split_once('>')?.1.split_once('<'))
+      .filter_map(|(label, _)| {
+        label.replace(char::is_whitespace, "").parse::<f64>().ok()
+      })
+      .fold(0.0, f64::max);
+    assert!((4.0..20.0).contains(&highest), "highest tick {highest}");
+  }
+
+  // Only a point with a limit is filled: a jump, a pole and the edge of the
+  // function's domain still end the surface.
+  #[test]
+  fn plot3d_ends_a_surface_where_it_has_no_limit() {
+    clear_state();
+    let polygons = |body: &str| {
+      export_svg(&format!(
+        "Plot3D[{body}, {{x, -2, 2}}, {{y, -2, 2}}, Mesh -> False, \
+         BoundaryStyle -> Red]"
+      ))
+    };
+    // The outline along the two sides of the jump.
+    assert_ne!(polygons("y + Abs[x]/x"), polygons("y + Sign[x]"));
+    // Undefined for x <= 0, so half the surface is missing.
+    let half = polygons("If[x > 0, y, Indeterminate]");
+    assert!(half.len() < polygons("y").len());
+  }
+
   #[test]
   fn plot3d_view_point_turns_the_standalone_surface() {
     let default_view = plot3d_svg("");
