@@ -13209,14 +13209,38 @@ fn find_fit_weighted(
     let mut param_values = params.to_vec();
     let mut residuals = vec![0.0f64; n_data];
     let mut jacobian = vec![vec![0.0f64; n_params]; n_data];
+    // The slope of `f` in the `j`-th parameter by a central difference.
+    let central_difference =
+      |values: &mut [f64], j: usize, f: &dyn Fn(&[f64]) -> f64| -> f64 {
+        let orig = values[j];
+        let h = 1e-6 * orig.abs().max(1.0);
+        values[j] = orig + h;
+        let up = f(values);
+        values[j] = orig - h;
+        let down = f(values);
+        values[j] = orig;
+        (up - down) / (2.0 * h)
+      };
     for i in 0..n_data {
       if let Some(node) = &compiled_model {
         let (val, grad) = node.eval_dual(&compiled_point(i, &param_values));
         residuals[i] = (y_vals[i] - val) * scale[i];
         for (k, d) in grad {
-          if k >= n_vars {
-            jacobian[i][k - n_vars] = d * scale[i];
+          if k < n_vars {
+            continue;
           }
+          let j = k - n_vars;
+          // A derivative may be singular where the model is not: that of
+          // `(t/b)^c` in `c` is `0 Log[0]` at `t = 0`. A single such entry
+          // would spoil the whole step and leave the fit at its start.
+          let slope = if d.is_finite() || !val.is_finite() {
+            d
+          } else {
+            central_difference(&mut param_values, j, &|values| {
+              node.eval(&compiled_point(i, values))
+            })
+          };
+          jacobian[i][j] = slope * scale[i];
         }
         continue;
       }
@@ -13260,14 +13284,9 @@ fn find_fit_weighted(
         let slope = if let Some(v) = exact {
           v
         } else {
-          let orig = param_values[j];
-          let h = 1e-6 * orig.abs().max(1.0);
-          param_values[j] = orig + h;
-          let up = with_params(&point, &param_values);
-          param_values[j] = orig - h;
-          let down = with_params(&point, &param_values);
-          param_values[j] = orig;
-          (up - down) / (2.0 * h)
+          central_difference(&mut param_values, j, &|values| {
+            with_params(&point, values)
+          })
         };
         jacobian[i][j] = slope * scale[i];
       }
