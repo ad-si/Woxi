@@ -221,6 +221,11 @@
     `PlotRange` keeps its texture. Several textured graphics combined in
     one picture (a `Grid` or `GraphicsRow`) no longer share image and
     clip ids, which used to cut parts of their faces away.
+- `ListPlot3D` colors its surface with any `ColorFunction` that `Plot3D`
+    takes: a color head (`Hue`, `GrayLevel`) or a function of `x`, `y` and
+    `z`, scaled per `ColorFunctionScaling`. Only named gradients had an
+    effect. It also draws the surface's outline without a mesh
+    (`Mesh -> None`) and supports `BoundaryStyle`.
 - A `Plot3D` surface drawn without a mesh (`Mesh -> None` or
     `Mesh -> False`) keeps its black `BoundaryStyle` outline when shown
     with other graphics (`Show[{Plot3D[…], Graphics3D[…]}]`), as in
