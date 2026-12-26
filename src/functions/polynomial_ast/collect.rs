@@ -3,6 +3,17 @@ use crate::functions::calculus_ast::simplify;
 use crate::functions::math_ast::times_ast;
 use crate::functions::polynomial_ast::expand::is_sum;
 
+/// Whether a factor of `term` is a negative integer power of a sum in `var`.
+fn has_sum_denominator(term: &Expr, var: &str) -> bool {
+  collect_multiplicative_factors(term).iter().any(|factor| {
+    power_parts(factor).is_some_and(|(base, exponent)| {
+      matches!(exponent, Expr::Integer(n) if *n < 0)
+        && is_sum(base)
+        && contains_var(base, var)
+    })
+  })
+}
+
 // ─── Collect ────────────────────────────────────────────────────────
 
 /// Collect[expr, x] - Collects terms by powers of x
@@ -192,19 +203,6 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         buckets.push((p, vec![c]));
       }
     }
-    // wolframscript orders the result Plus by descending power of `var`
-    // when at least one var-power bucket has more than one coefficient
-    // term (so the outer-Plus coefficient stays grouped); otherwise it
-    // orders ascending. This matches both
-    //   Collect[2*(x+y^2), y] → 2*x + 2*y^2  (ascending)
-    //   Collect[2*Sin[x*z]*(x+2*y^2+Sin[y]*x), y]
-    //     → 4*y^2*Sin[x*z] + 2*(x + x*Sin[y])*Sin[x*z]  (descending).
-    let any_multi = buckets.iter().any(|(_, c)| c.len() > 1);
-    if any_multi {
-      buckets.sort_by_key(|(p, _)| -*p);
-    } else {
-      buckets.sort_by_key(|(p, _)| *p);
-    }
     let mut result_terms: Vec<Expr> = Vec::new();
     for (power, coeffs) in buckets {
       let coeff = if coeffs.len() == 1 {
@@ -240,11 +238,22 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       result_terms.push(term);
     }
-    return Ok(build_sum(result_terms));
+    // The collected terms stand in canonical order:
+    // `2*Sqrt[x]*Sin[z] + 2*x*(1 + y)*Sin[z]`.
+    return crate::functions::math_ast::plus_ast(&result_terms);
   }
   // Expand and collect terms by power of var
   let expanded = expand_and_combine(&args[0]);
   let terms = collect_additive_terms(&expanded);
+
+  // A sum over a denominator that depends on `var` is no polynomial to
+  // collect: `1/(1 + x) + x + a x` is only expanded.
+  if head.is_none()
+    && terms.len() > 1
+    && terms.iter().any(|t| has_sum_denominator(t, var))
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&expanded);
+  }
 
   // Group terms by power of var
   let mut power_groups: Vec<(i128, Vec<Expr>)> = Vec::new();

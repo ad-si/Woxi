@@ -19,22 +19,35 @@ fn later_variable_is_bounded_by_earlier_ones() {
 fn competing_bounds_split_the_earlier_variable() {
   assert_reduces(
     "CylindricalDecomposition[y > x && y > -x, {x, y}]",
-    "(x < 0 && y > -x) || (x >= 0 && y > x)",
+    "(x <= 0 && y > -x) || (x > 0 && y > x)",
   );
   assert_reduces(
     "CylindricalDecomposition[(a > b + 1 && b < 3 && c > a) || \
      (a < -5 && c == 2), {a, b, c}]",
-    "(a < -5 && c == 2) || (a < 4 && b < -1 + a && c > a) || \
-     (a >= 4 && b < 3 && c > a)",
+    "(a < -5 && ((b < -1 + a && c > a) || (b >= -1 + a && c == 2))) || \
+     (Inequality[-5, LessEqual, a, LessEqual, 4] && b < -1 + a && c > a) || \
+     (a > 4 && b < 3 && c > a)",
   );
 }
 
 #[test]
-fn closed_bounds_that_meet_give_a_point_cell() {
+fn closed_bounds_that_meet_stay_one_closed_cell() {
   assert_reduces(
     "CylindricalDecomposition[x >= 0 && x <= 1 && y >= x && y <= 1, {x, y}]",
-    "(Inequality[0, LessEqual, x, Less, 1] && \
-     Inequality[x, LessEqual, y, LessEqual, 1]) || (x == 1 && y == 1)",
+    "Inequality[0, LessEqual, x, LessEqual, 1] && \
+     Inequality[x, LessEqual, y, LessEqual, 1]",
+  );
+}
+
+#[test]
+fn closed_bounds_that_always_meet_give_a_point() {
+  assert_reduces(
+    "CylindricalDecomposition[y >= x && y <= x, {x, y}]",
+    "y == x",
+  );
+  assert_reduces(
+    "CylindricalDecomposition[x >= 1 && x <= y <= 2 - x, {x, y}]",
+    "x == 1 && y == 1",
   );
 }
 
