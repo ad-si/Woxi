@@ -36,7 +36,8 @@ mod density_plot3d {
       "ExportString[DensityPlot3D[x y z, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, PlotPoints -> 5], \"SVG\"]",
     )
     .unwrap();
-    assert!(svg.starts_with("<svg") && svg.contains("<polygon"));
+    // The two triangles of a translucent cell face are filled as one shape.
+    assert!(svg.starts_with("<svg") && svg.contains("<path d="));
   }
 }
 
