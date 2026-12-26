@@ -2449,6 +2449,8 @@ impl ManipulateState {
     let takes_turn = |idx: usize| {
       !matches!(self.controls[idx], ControlState::Divider)
         && !self.joins_previous_control(idx)
+        && !self.stacks_under_previous_control(idx)
+        && !self.joins_previous_in_stack(idx)
     };
     // The item whose turn decides the side: this one, or the closest one
     // before it that takes a turn.
@@ -2487,8 +2489,16 @@ impl ManipulateState {
   /// `ControlType -> TogglerBar` bar drawn just before `ctrl_idx`), so even
   /// the first declared control can join a line. A button joins the line
   /// of the control its `Row` places it after (a run of buttons is drawn
-  /// as one item, so a button after a button is not a line item itself).
+  /// as one item, so a button after a button is not a line item itself),
+  /// or that of the stacked block it is written beside.
   pub fn joins_previous_control(&self, ctrl_idx: usize) -> bool {
+    if self.button_beside_block(ctrl_idx) {
+      return true;
+    }
+    // A button on a row of a stacked block belongs to that block's item.
+    if self.joins_previous_in_stack(ctrl_idx) {
+      return false;
+    }
     if let Some(ControlState::Button { joins_previous, .. }) =
       self.controls.get(ctrl_idx)
     {
@@ -2517,6 +2527,65 @@ impl ManipulateState {
         })
   }
 
+  /// Whether the control at `ctrl_idx` is a button on the line of a stacked
+  /// block of controls, beside the whole block, because a
+  /// `Row[{Column[{Control[…], …}], Button[…]}]` argument places it there.
+  pub fn button_beside_block(&self, ctrl_idx: usize) -> bool {
+    ctrl_idx > 0
+      && matches!(
+        self.controls.get(ctrl_idx),
+        Some(ControlState::Button { .. })
+      )
+      && self
+        .stack_key(ctrl_idx)
+        .is_some_and(|key| self.row_joined_controls.contains(&key))
+  }
+
+  /// The name the control at `ctrl_idx` goes by in
+  /// `column_stacked_controls`: its variable, or a button's
+  /// `column_button_key`. `None` for a control that has neither.
+  fn stack_key(&self, ctrl_idx: usize) -> Option<String> {
+    match self.controls.get(ctrl_idx)? {
+      ControlState::Button { label, action, .. } => {
+        Some(woxi::functions::graphics::column_button_key(label, action))
+      }
+      ctrl => Some(ctrl.name().to_string()).filter(|name| !name.is_empty()),
+    }
+  }
+
+  /// Whether the control at `ctrl_idx` is a button sharing its row with
+  /// the button before it, so that both are drawn as one item.
+  fn continues_button_run(&self, ctrl_idx: usize) -> bool {
+    ctrl_idx > 0
+      && matches!(
+        (self.controls.get(ctrl_idx - 1), self.controls.get(ctrl_idx)),
+        (
+          Some(ControlState::Button { .. }),
+          Some(ControlState::Button {
+            joins_previous: true,
+            ..
+          })
+        )
+      )
+  }
+
+  /// The last button of the run the button at `ctrl_idx` starts: the
+  /// visible buttons after it that share its row are drawn along with it.
+  /// Any other control is a run of its own.
+  pub fn button_run_end(&self, ctrl_idx: usize) -> usize {
+    let mut end = ctrl_idx;
+    while self.continues_button_run(end + 1)
+      && self
+        .control_is_visible
+        .get(end + 1)
+        .copied()
+        .unwrap_or(true)
+    {
+      end += 1;
+    }
+    end
+  }
+
   /// Whether the control at `ctrl_idx` sits directly below the control
   /// before it inside one item of a panel line, because a
   /// `Row[{Column[{Control[…], Control[…]}], Control[…]}]` argument stacks
@@ -2534,50 +2603,49 @@ impl ManipulateState {
       return self.column_stacked_controls.contains(&key);
     }
     // So is a button (with the buttons of its `Row` beside it).
-    if let Some(ControlState::Button { label, action, .. }) =
-      self.controls.get(ctrl_idx)
-    {
-      let key = woxi::functions::graphics::column_button_key(label, action);
-      return self.column_stacked_controls.contains(&key);
-    }
     self
-      .controls
-      .get(ctrl_idx)
-      .map(|c| c.name())
-      .is_some_and(|name| {
-        !name.is_empty()
-          && self.column_stacked_controls.iter().any(|n| n == name)
-      })
+      .stack_key(ctrl_idx)
+      .is_some_and(|key| self.column_stacked_controls.contains(&key))
   }
 
   /// Whether the control at `ctrl_idx` shares a row with the control
   /// before it inside one stacked block of a panel line, because a
   /// `Column[{…, Row[{Control[…], Control[…]}]}]` places both side by side
-  /// within that column (see
+  /// within that column; either may also be a button (see
   /// `woxi::functions::graphics::column_row_joined_key`).
   pub fn joins_previous_in_stack(&self, ctrl_idx: usize) -> bool {
     if ctrl_idx == 0 {
       return false;
     }
     let (Some(this), Some(previous)) =
-      (self.controls.get(ctrl_idx), self.controls.get(ctrl_idx - 1))
+      (self.stack_key(ctrl_idx), self.stack_key(ctrl_idx - 1))
     else {
       return false;
     };
-    if this.name().is_empty() || previous.name().is_empty() {
-      return false;
-    }
-    let key = woxi::functions::graphics::column_row_joined_key(
-      this.name(),
-      previous.name(),
-    );
+    let key =
+      woxi::functions::graphics::column_row_joined_key(&this, &previous);
     self.column_stacked_controls.contains(&key)
   }
 
   /// The index of the framed group of the panel (a `Column[{Control[…],
   /// …}, Frame -> True]`) that the control at `ctrl_idx` belongs to, if
-  /// any. The panel draws one box around each group's rows.
+  /// any. The panel draws one box around each group's rows, so a button on
+  /// a row of a stacked block is in the group of that row's controls.
   pub fn framed_group_of(&self, ctrl_idx: usize) -> Option<usize> {
+    if !matches!(self.controls.get(ctrl_idx)?, ControlState::Button { .. }) {
+      return self.framed_group_of_variable(ctrl_idx);
+    }
+    let shares_row = |idx: usize| {
+      self.joins_previous_in_stack(idx) || self.continues_button_run(idx)
+    };
+    let start = (0..=ctrl_idx).rev().find(|idx| !shares_row(*idx))?;
+    std::iter::once(start)
+      .chain((start + 1..self.controls.len()).take_while(|i| shares_row(*i)))
+      .find_map(|idx| self.framed_group_of_variable(idx))
+  }
+
+  /// The framed group listing the variable of the control at `ctrl_idx`.
+  fn framed_group_of_variable(&self, ctrl_idx: usize) -> Option<usize> {
     let name = self.controls.get(ctrl_idx)?.name();
     if name.is_empty() {
       return None;
@@ -2620,7 +2688,11 @@ impl ManipulateState {
     let mut lines: Vec<Vec<Vec<usize>>> = Vec::new();
     for idx in 0..self.controls.len() {
       match lines.last_mut() {
-        Some(line) if self.stacks_under_previous_control(idx) => {
+        Some(line)
+          if self.stacks_under_previous_control(idx)
+            || self.joins_previous_in_stack(idx)
+            || self.continues_button_run(idx) =>
+        {
           line.last_mut().expect("a line holds an item").push(idx);
         }
         Some(line) if self.joins_previous_control(idx) => line.push(vec![idx]),
@@ -7321,6 +7393,101 @@ mod tests {
         ..
       }
     ));
+  }
+
+  /// The panel layout of each control of the Manipulate `code`: its name
+  /// (`button …` for a button), whether it joins the line of the control
+  /// before it, stacks below it, or shares its row of a stacked block.
+  fn panel_layout(
+    code: &str,
+  ) -> (ManipulateState, Vec<(String, bool, bool, bool)>) {
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let layout = (0..state.controls.len())
+      .map(|i| {
+        let key = match &state.controls[i] {
+          ControlState::Button { label, .. } => format!("button {label}"),
+          other => other.name().to_string(),
+        };
+        (
+          key,
+          state.joins_previous_control(i),
+          state.stacks_under_previous_control(i),
+          state.joins_previous_in_stack(i),
+        )
+      })
+      .collect();
+    (state, layout)
+  }
+
+  /// Each slider of a column keeps the button of its own `Row` beside it,
+  /// and a button written after the column sits beside the whole block.
+  /// Regression: the first button became a line item of its own with the
+  /// second slider stacked below it, and the last button dropped to a line
+  /// of its own.
+  #[test]
+  fn rows_of_a_slider_and_a_button_stack_beside_the_rows_last_button() {
+    let (state, layout) = panel_layout(
+      r#"Manipulate[
+        {u, v, w, k},
+        Row[{
+          Column[{
+            Row[{Control[{{u, 1, "u"}, 0, 2}], Spacer[4],
+              Button["zero u", u = 0]}],
+            Row[{Control[{{v, 1, "v"}, 0, 2}], Spacer[4],
+              Button["zero v", v = 0], Button["one v", v = 1]}]}],
+          Spacer[4],
+          Button["zero all", u = 0; v = 0]}],
+        {w, 0, 1},
+        {{k, 0}, ControlType -> None}
+      ]"#,
+    );
+    let expected: Vec<(String, bool, bool, bool)> = vec![
+      ("u".into(), false, false, false),
+      ("button zero u".into(), false, false, true),
+      ("v".into(), false, true, false),
+      ("button zero v".into(), false, false, true),
+      ("button one v".into(), false, false, false),
+      ("button zero all".into(), true, false, false),
+      ("w".into(), false, false, false),
+    ];
+    assert_eq!(layout, expected);
+    assert_eq!(state.button_run_end(3), 4);
+    assert_eq!(state.button_run_end(4), 4, "the last button is not in it");
+    assert!(state.button_beside_block(5));
+    assert_eq!(
+      state.panel_lines(),
+      vec![vec![vec![0, 1, 2, 3, 4], vec![5]], vec![vec![6]]]
+    );
+  }
+
+  /// A control written after buttons on a row of a stacked block shares
+  /// that row too, and a framed block keeps such a row in its one box.
+  #[test]
+  fn row_of_buttons_and_a_slider_stacks_in_its_framed_block() {
+    let (state, layout) = panel_layout(
+      r#"Manipulate[
+        {u, v, w},
+        Row[{
+          Column[{
+            Control[{{u, 1, "u"}, 0, 2}],
+            Row[{Button["a", v = 0], Button["b", v = 1],
+              Control[{{v, 1, "v"}, 0, 2}]}]}, Frame -> True],
+          Control[{{w, 1, "w"}, 0, 2}]}]
+      ]"#,
+    );
+    let expected: Vec<(String, bool, bool, bool)> = vec![
+      ("u".into(), false, false, false),
+      ("button a".into(), false, true, false),
+      ("button b".into(), false, false, false),
+      ("v".into(), false, false, true),
+      ("w".into(), true, false, false),
+    ];
+    assert_eq!(layout, expected);
+    let groups: Vec<_> = (0..5).map(|i| state.framed_group_of(i)).collect();
+    assert_eq!(groups, [Some(0), Some(0), Some(0), Some(0), None]);
   }
 
   /// Columns of a `Row` that mix captions with their controls (a `"speed"`
