@@ -68,9 +68,13 @@ pub fn svg_root_size(svg: &str) -> Option<(f32, f32)> {
   let root = &svg[svg.find("<svg")?..];
   let root = &root[..root.find('>')?];
   let attr = |key: &str| -> Option<f32> {
-    let start = root.find(&format!(" {key}=\""))? + key.len() + 3;
+    // Raster images are written with single-quoted attributes.
+    let (start, quote) = ['"', '\''].into_iter().find_map(|quote| {
+      let start = root.find(&format!(" {key}={quote}"))?;
+      Some((start + key.len() + 3, quote))
+    })?;
     let rest = &root[start..];
-    rest[..rest.find('"')?]
+    rest[..rest.find(quote)?]
       .trim_end_matches("px")
       .parse::<f32>()
       .ok()
@@ -2016,6 +2020,8 @@ pub struct ManipulateState {
   /// Whether the body has been drawn as a picture yet; the first drawing
   /// starts an `Animator` in it that plays on its own.
   picture_drawn: bool,
+  /// The control whose dropdown of picture choices is unfolded, if any.
+  pub open_picture_menu: Option<usize>,
   /// The handler call a press would make on the `ClickPane` display
   /// element under the pointer (`None` while the pointer is off every
   /// pane, or outside a pane's clickable area).
@@ -2897,6 +2903,7 @@ impl ManipulateState {
       slider2d_held: None,
       picture_animation: None,
       picture_drawn: false,
+      open_picture_menu: None,
       display_pane_action: None,
       mouse_region: None,
       mouse_pressed: false,
@@ -3747,7 +3754,7 @@ impl ManipulateState {
   /// Wolfram's `Block` rejects a spec that names the same local twice
   /// (`Block::dup`) — so an un-deduplicated list there silently drops the
   /// action instead of running it.
-  fn bindings(&self) -> Vec<(String, String)> {
+  pub fn bindings(&self) -> Vec<(String, String)> {
     let push_or_update = |b: &mut Vec<(String, String)>,
                           name: String,
                           code: String| {
@@ -4096,7 +4103,15 @@ impl ManipulateState {
     }
     *current_index = idx;
     *overflow = None;
+    self.open_picture_menu = None;
     true
+  }
+
+  /// Unfold the picture dropdown of the control at `ctrl_idx`, or fold it
+  /// again; unfolding one folds any other.
+  pub fn toggle_picture_menu(&mut self, ctrl_idx: usize) {
+    self.open_picture_menu =
+      (self.open_picture_menu != Some(ctrl_idx)).then_some(ctrl_idx);
   }
 
   /// Whether moving the control at `ctrl_idx` re-runs the body. With

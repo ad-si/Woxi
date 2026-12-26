@@ -54976,6 +54976,27 @@ pub(crate) fn traditionalize_layout_items(expr: &Expr) -> Expr {
         args: new_args,
       }
     }
+    // A matrix or table keeps its own layout and typesets each of its
+    // entries traditionally (`-2 a = 1`, not `-2 a == 1`).
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "MatrixForm" | "TableForm")
+        && matches!(args.first(), Some(Expr::List(_))) =>
+    {
+      fn map_entries(e: &Expr) -> Expr {
+        match e {
+          Expr::List(items) => {
+            Expr::List(items.iter().map(map_entries).collect())
+          }
+          other => traditionalize_layout_items(other),
+        }
+      }
+      let mut new_args = args.clone();
+      new_args[0] = map_entries(&args[0]);
+      Expr::FunctionCall {
+        name: name.clone(),
+        args: new_args,
+      }
+    }
     // A `Spacer` is a gap in the layout, not an expression to typeset.
     Expr::FunctionCall { name, .. }
       if matches!(name.as_str(), "Grid" | "TraditionalForm" | "Spacer") =>

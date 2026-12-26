@@ -7851,6 +7851,7 @@ fn is_written_out_atom(expr: &Expr) -> bool {
     Expr::Integer(_)
     | Expr::BigInteger(_)
     | Expr::Real(_)
+    | Expr::BigFloat(_, _)
     | Expr::Identifier(_) => true,
     Expr::List(items) => items.iter().all(is_written_out_atom),
     _ => false,
@@ -8372,11 +8373,14 @@ fn wrap_pane_text_at(
           && let Some(atom) = atoms[u.idx].as_ref()
           && is_written_out_atom(atom)
         {
-          u.width = crate::syntax::expr_to_output(atom)
-            .chars()
-            .map(crate::functions::plot_padding::char_width_em)
-            .sum::<f64>()
-            * line_size;
+          // An arbitrary-precision real shows the digits of its precision,
+          // not the full mantissa and backtick marker of its OutputForm.
+          u.width =
+            crate::syntax::expr_to_output(&crate::to_display_precision(atom))
+              .chars()
+              .map(crate::functions::plot_padding::char_width_em)
+              .sum::<f64>()
+              * line_size;
           continue;
         }
         // An item that is no plain text is as wide as it is drawn: a

@@ -107,6 +107,36 @@ fn simplify_keeps_distinct_denominator_sum_bases_expanded() {
   }
 }
 
+mod rational_expression_q {
+  use super::*;
+
+  #[test]
+  fn rational_functions() {
+    for code in [
+      "RationalExpressionQ[(x^2 + 3 x + 1)/(x - 2), x]",
+      "RationalExpressionQ[(Sin[y] x + E)/(x - Pi), x]",
+      "RationalExpressionQ[1/(1 + 1/x), x]",
+      "RationalExpressionQ[5, x]",
+      "RationalExpressionQ[(x + y)/(x - y), {x, y}]",
+      "RationalExpressionQ[(f[a]^2 + 1)/f[a], f[a]]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), "True", "{code}");
+    }
+  }
+
+  #[test]
+  fn non_rational_functions() {
+    for code in [
+      "RationalExpressionQ[Sqrt[x]/(x + 1), x]",
+      "RationalExpressionQ[Sin[x], x]",
+      "RationalExpressionQ[x^y, x]",
+      "RationalExpressionQ[(x + Sqrt[y])/(x - y), {x, y}]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), "False", "{code}");
+    }
+  }
+}
+
 mod polynomial_q {
   use super::*;
 
@@ -3303,6 +3333,31 @@ mod cancel {
     );
   }
 
+  // A sum with fractions in the numerator of a product or quotient is
+  // combined, so its denominators cancel against the other factors.
+  // Multiplying a partial fraction form by its denominator gives back a
+  // polynomial (a Demonstration's step-by-step partial fractions rely on
+  // it). A sum with fractions in the denominator stays, see
+  // `unit_numerator_returns_input_unchanged`.
+  #[test]
+  fn cancel_combines_fractions_inside_a_product() {
+    assert_eq!(
+      interpret("Cancel[x (2 + x) (a/x + b/(2 + x))]").unwrap(),
+      "2*a + a*x + b*x"
+    );
+    assert_eq!(interpret("Cancel[x (1/x + 1)]").unwrap(), "1 + x");
+    assert_eq!(
+      interpret(
+        "Collect[Cancel[(a/x + b/(2 + x) + c/(-1 + 2 x)) \
+         x (2 + x) (-1 + 2 x)], x]"
+      )
+      .unwrap(),
+      "-2*a + (3*a - b + 2*c)*x + (2*a + 2*b + c)*x^2"
+    );
+    // A fraction inside a function is no part of the rational structure.
+    assert_eq!(interpret("Cancel[x Sin[1/x]]").unwrap(), "x*Sin[x^(-1)]");
+  }
+
   #[test]
   fn cancel_simple() {
     assert_eq!(interpret("Cancel[(x^2 - 1)/(x - 1)]").unwrap(), "1 + x");
@@ -3791,6 +3846,21 @@ mod collect_tests {
     assert_eq!(
       interpret("Collect[{a x + b x, x^2 + c x^2}, x, Simplify]").unwrap(),
       "{(a + b)*x, (1 + c)*x^2}"
+    );
+  }
+
+  // A term with a factor that is no power of the variable is kept whole:
+  // its power of the variable used to be dropped, so `x^2/(2 + x)` and
+  // `x/(2 + x)` both became `1/(2 + x)` and were added up.
+  #[test]
+  fn collect_keeps_power_beside_non_polynomial_factor() {
+    assert_eq!(
+      interpret("Collect[x/(2 + x) + x^2/(2 + x), x]").unwrap(),
+      "x/(2 + x) + x^2/(2 + x)"
+    );
+    assert_eq!(
+      interpret("Collect[a x^2 + b x^2/(1 + x), x]").unwrap(),
+      "a*x^2 + (b*x^2)/(1 + x)"
     );
   }
 
