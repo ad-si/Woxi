@@ -77,7 +77,6 @@ pub use coordinate_arrays::*;
 pub use digits::*;
 pub use discrete_asymptotic::*;
 pub use distribution_fit_test::*;
-pub(crate) use distribution_parameters::*;
 pub use distributions::*;
 pub use elementary::*;
 pub use elliptic::*;
