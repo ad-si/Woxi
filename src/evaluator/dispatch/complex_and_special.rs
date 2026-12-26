@@ -1755,7 +1755,10 @@ pub fn dispatch_complex_and_special(
       return Some(Ok(bounds));
     }
     "Area" if args.len() == 1 => {
-      return Some(compute_area(strip_region_wrapper(&args[0])));
+      return Some(
+        compute_area(strip_region_wrapper(&args[0]))
+          .map(|measure| at_region_precision(measure, &args[0])),
+      );
     }
     // Area[{x[u, v], …}, {u, …}, {v, …}] and Volume[{x[u, v, w], …}, {u, …},
     // {v, …}, {w, …}]: the measure of a parametrized surface or solid
@@ -1767,7 +1770,10 @@ pub fn dispatch_complex_and_special(
     }
     // Volume[region] — n-dimensional measure of a geometric region
     "Volume" if args.len() == 1 => {
-      return Some(compute_volume(strip_region_wrapper(&args[0])));
+      return Some(
+        compute_volume(strip_region_wrapper(&args[0]))
+          .map(|measure| at_region_precision(measure, &args[0])),
+      );
     }
     // SurfaceArea[region] — total boundary area of a 3-D solid
     "SurfaceArea" if args.len() == 1 => {
@@ -1850,7 +1856,10 @@ pub fn dispatch_complex_and_special(
     }
     // RegionMeasure[region] — n-dim measure for explicit regions
     "RegionMeasure" if args.len() == 1 => {
-      return Some(compute_region_measure(strip_region_wrapper(&args[0])));
+      return Some(
+        compute_region_measure(strip_region_wrapper(&args[0]))
+          .map(|measure| at_region_precision(measure, &args[0])),
+      );
     }
     // RegionMoment[region, {i1, …, in}] — the polynomial moment
     // Integrate[x1^i1 ⋯ xn^in, region]
@@ -1970,7 +1979,10 @@ pub fn dispatch_complex_and_special(
       return Some(compute_region_centroid(strip_region_wrapper(&args[0])));
     }
     "ArcLength" if args.len() == 1 => {
-      return Some(compute_arc_length(strip_region_wrapper(&args[0])));
+      return Some(
+        compute_arc_length(strip_region_wrapper(&args[0]))
+          .map(|measure| at_region_precision(measure, &args[0])),
+      );
     }
     "ArcLength" if args.len() == 2 => {
       return Some(compute_arc_length_curve(&args[0], &args[1], args));
@@ -2367,6 +2379,28 @@ pub fn dispatch_complex_and_special(
           }
           unevaluated()
         }
+        // Repeated measurements: their mean and how far they scatter.
+        Expr::List(items) if items.len() == 1 => {
+          Some(crate::evaluator::evaluate_function_call_ast(
+            "Around",
+            items.as_slice(),
+          ))
+        }
+        Expr::List(items) if items.len() > 1 => {
+          let statistic = |head: &str| {
+            crate::evaluator::evaluate_function_call_ast(head, args)
+          };
+          Some(statistic("Mean").and_then(|mean| {
+            crate::evaluator::evaluate_function_call_ast(
+              "Around",
+              &[mean, statistic("StandardDeviation")?],
+            )
+          }))
+        }
+        // A number alone is taken to be exact.
+        number if crate::functions::predicate_ast::is_numeric_q(number) => {
+          Some(Ok(number.clone()))
+        }
         _ => unevaluated(),
       };
     }
@@ -2411,6 +2445,16 @@ pub fn dispatch_complex_and_special(
             new_args[0] = Expr::Real(x);
           }
           return Some(Ok(call("Around", new_args)));
+        }
+        // A fraction of a symbolic value.
+        if s_num.is_none_or(|s| s >= 0.0)
+          && x_num.is_none_or(|x| x >= 0.0)
+          && !matches!(&sargs[0], Expr::List(_))
+        {
+          let share =
+            crate::helpers::times2(new_args[0].clone(), sargs[0].clone());
+          new_args[1] =
+            crate::evaluator::evaluate_expr_to_expr(&share).unwrap_or(share);
         }
       }
       // A zero uncertainty collapses to the bare value (Around[5, 0] -> 5,
@@ -2459,7 +2503,8 @@ pub fn dispatch_complex_and_special(
           _ => {}
         }
       }
-      for a in &mut new_args {
+      // (Anything beyond the uncertainty is carried along as it is.)
+      for a in new_args.iter_mut().take(2) {
         if let Expr::List(items) = a {
           if items.len() == 2 {
             let mut promoted = items.to_vec();
@@ -2527,7 +2572,12 @@ pub fn dispatch_complex_and_special(
     // specific multi-argument Default[f, n] DownValue, fall through to the
     // single-argument Default[f] (matching Wolfram's lookup chain).
     "Default" if (args.len() == 2 || args.len() == 3) => {
-      if let Expr::Identifier(sym) = &args[0] {
+      let positions = args[1..]
+        .iter()
+        .all(|p| matches!(p, Expr::Integer(n) if *n > 0));
+      if let Expr::Identifier(sym) = &args[0]
+        && positions
+      {
         // First try the position-less form.
         let one_arg_call = call1("Default", args[0].clone());
         if let Ok(result) = evaluate_expr_to_expr(&one_arg_call) {
@@ -13660,6 +13710,20 @@ fn compute_find_shortest_curve(
     return unevaluated();
   };
 
+  // Points of another dimension than the curve's.
+  if name == "Circle"
+    && let Some(bad) = [s, t]
+      .into_iter()
+      .find(|p| matches!(p, Expr::List(c) if c.len() != 2))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindShortestCurve::realnl: ",
+      bad,
+      " should be a real-valued point or list of points in dimension 2.",
+    ));
+    return unevaluated();
+  }
+
   match name.as_str() {
     "Circle" => {
       let Some((center, radius)) = circle_center_radius(args, 2) else {
@@ -13956,6 +14020,20 @@ fn polygon_coordinates(
     "Sort",
     &[Expr::List(pts.clone())],
   )
+}
+
+/// The measure of a region with machine numbers has machine numbers.
+fn at_region_precision(measure: Expr, region: &Expr) -> Expr {
+  let unevaluated = matches!(&measure, Expr::FunctionCall { name, .. }
+    if matches!(name.as_str(), "Area" | "Volume" | "ArcLength" | "RegionMeasure"));
+  if unevaluated
+    || !crate::functions::math_ast::contains_inexact_real(region)
+    || matches!(&measure, Expr::Integer(0) | Expr::Identifier(_))
+  {
+    return measure;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&call1("N", measure.clone()))
+    .unwrap_or(measure)
 }
 
 fn compute_region_measure(expr: &Expr) -> Result<Expr, InterpreterError> {
@@ -15654,11 +15732,22 @@ fn compute_moment_of_inertia(
   let Some(dim) = moment_region_dim(region) else {
     return unevaluated();
   };
-  let pt: Vec<Expr> = if args.len() >= 2 {
-    match &args[1] {
-      Expr::List(p) if p.len() == dim => p.iter().cloned().collect(),
-      _ => return unevaluated(),
-    }
+  let vector = |e: &Expr| match e {
+    Expr::List(p) if p.len() == dim => Some(p.to_vec()),
+    _ => None,
+  };
+  if let Some(bad) = args[1..].iter().find(|v| vector(v).is_none()) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "MomentOfInertia::realnl: {{}} should be a real-valued point or list \
+         of points in dimension {dim}."
+      ),
+      &[bad],
+    ));
+    return unevaluated();
+  }
+  let pt: Vec<Expr> = if let Some(point) = args.get(1).and_then(vector) {
+    point
   } else {
     match compute_region_centroid(region)? {
       Expr::List(ref c) if c.len() == dim => c.iter().cloned().collect(),
@@ -18458,6 +18547,20 @@ fn compute_arc_length_curve(
   if spec.len() != 3 || !matches!(&spec[0], Expr::Identifier(_)) {
     return unevaluated();
   }
+  // The length does not depend on the direction: a range written backward is
+  // the forward one.
+  if let (Some(from), Some(to)) = (
+    crate::functions::math_ast::try_eval_to_f64(&spec[1]),
+    crate::functions::math_ast::try_eval_to_f64(&spec[2]),
+  ) && from > to
+  {
+    let forward = Expr::List(
+      vec![spec[0].clone(), spec[2].clone(), spec[1].clone()].into(),
+    );
+    let mut swapped = args.to_vec();
+    swapped[1] = forward.clone();
+    return compute_arc_length_curve(curve, &forward, &swapped);
+  }
   let t = &spec[0];
   // Evaluate each derivative to a concrete expression BEFORE squaring. Squaring
   // a still-unevaluated `D[…]` whose value is `-g(t)` mis-signs the result
@@ -18739,16 +18842,38 @@ fn compute_perimeter(expr: &Expr) -> Result<Expr, InterpreterError> {
           times(vec![Expr::Integer(2), const_expr("Pi"), r]),
         ]))
       }
-      // DiskSegment (circular only) — chord + arc:
-      // 2 r Sin[Δθ/2] + r Δθ. Elliptical segments need elliptic
-      // integrals and stay unevaluated.
+      // DiskSegment — chord + arc: 2 r Sin[Δθ/2] + r Δθ.
       "DiskSegment" => {
-        let Some((_, rx, _ry, th1, th2, d)) = disk_segment_parts(args) else {
+        let Some((_, rx, ry, th1, th2, d)) = disk_segment_parts(args) else {
           return unevaluated();
         };
-        // Elliptical case: the radius argument is a list.
-        if matches!(&args[1], Expr::List(_)) || d < 0.0 {
+        if d < 0.0 {
           return unevaluated();
+        }
+        // Elliptical case (the radius argument is a list): the elliptic arc
+        // and, as wolframscript has it, the distances of its ends from the
+        // center in place of the chord.
+        if matches!(&args[1], Expr::List(_)) {
+          let squared = |e: Expr| pow2(e, Expr::Integer(2));
+          let distance = |theta: &Expr| {
+            call1(
+              "Sqrt",
+              plus2(
+                squared(times2(rx.clone(), call1("Cos", theta.clone()))),
+                squared(times2(ry.clone(), call1("Sin", theta.clone()))),
+              ),
+            )
+          };
+          let m =
+            minus2(Expr::Integer(1), squared(div2(rx.clone(), ry.clone())));
+          let arc_to =
+            |theta: &Expr| call("EllipticE", vec![theta.clone(), m.clone()]);
+          let arc = times2(ry.clone(), minus2(arc_to(&th2), arc_to(&th1)));
+          return crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+            distance(&th1),
+            distance(&th2),
+            arc,
+          ]));
         }
         let dt = disk_segment_dtheta(&th1, &th2)?;
         let half_dt = div2(dt.clone(), Expr::Integer(2));

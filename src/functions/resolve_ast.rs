@@ -9,6 +9,108 @@
 use super::*;
 use crate::functions::math_ast::rat_reduce;
 
+fn relation_name(op: &ComparisonOp) -> Option<&'static str> {
+  match op {
+    ComparisonOp::Less => Some("Less"),
+    ComparisonOp::LessEqual => Some("LessEqual"),
+    ComparisonOp::Greater => Some("Greater"),
+    ComparisonOp::GreaterEqual => Some("GreaterEqual"),
+    _ => None,
+  }
+}
+
+/// `Exists[x, f[x] == c]` for a symbol `c`: the condition on `c` for being a
+/// value of `f`.
+fn attained_values(var: &str, cond: &Expr, over_reals: bool) -> Option<Expr> {
+  use crate::evaluator::evaluate_function_call_ast as call_fn;
+  use crate::functions::polynomial_ast::{is_polynomial, max_power_int};
+  let Expr::Comparison {
+    operands,
+    operators,
+  } = cond
+  else {
+    return None;
+  };
+  let ([lhs, rhs], [ComparisonOp::Equal]) =
+    (operands.as_slice(), operators.as_slice())
+  else {
+    return None;
+  };
+  let (f, c) = match (lhs, rhs) {
+    (f, c @ Expr::Identifier(name)) | (c @ Expr::Identifier(name), f)
+      if name != var && !has_free_symbol(f, var) =>
+    {
+      (f, c)
+    }
+    _ => return None,
+  };
+  let zero = Expr::Integer(0);
+  let unequal = |lhs: Expr| Expr::Comparison {
+    operands: vec![lhs, zero.clone()],
+    operators: vec![ComparisonOp::NotEqual],
+  };
+  let together = call_fn("Together", std::slice::from_ref(f)).ok()?;
+  let num = call_fn("Numerator", std::slice::from_ref(&together)).ok()?;
+  let den = call_fn("Denominator", std::slice::from_ref(&together)).ok()?;
+  if is_polynomial(&num, var) && is_polynomial(&den, var) {
+    let degree = |e: &Expr| max_power_int(e, var).unwrap_or(0);
+    let (n, d) = (degree(&num), degree(&den));
+    // Every value but the one at infinity.
+    if d == 1 && n <= 1 {
+      let lead = |e: &Expr| {
+        call_fn("Coefficient", &[e.clone(), id_expr(var), Expr::Integer(1)])
+          .ok()
+      };
+      let limit = crate::evaluator::evaluate_expr_to_expr(&div2(
+        lead(&num)?,
+        lead(&den)?,
+      ))
+      .ok()?;
+      return crate::evaluator::evaluate_expr_to_expr(&unequal(minus2(
+        c.clone(),
+        limit,
+      )))
+      .ok();
+    }
+    if !over_reals {
+      return match (n, d) {
+        (1.., 0) => Some(bool_expr(true)),
+        (0, 1..) => Some(unequal(c.clone())),
+        _ => None,
+      };
+    }
+  } else if !over_reals {
+    return None;
+  }
+  let range = crate::quietly(|| {
+    call_fn("FunctionRange", &[f.clone(), id_expr(var), c.clone()])
+  })
+  .ok()?;
+  // A chain is written as `Inequality[-1, LessEqual, c, LessEqual, 1]`.
+  if let Expr::Comparison {
+    operands,
+    operators,
+  } = &range
+    && let ([low, middle, high], [first, second]) =
+      (operands.as_slice(), operators.as_slice())
+    && let (Some(first), Some(second)) =
+      (relation_name(first), relation_name(second))
+  {
+    return Some(call(
+      "Inequality",
+      vec![
+        low.clone(),
+        id_expr(first),
+        middle.clone(),
+        id_expr(second),
+        high.clone(),
+      ],
+    ));
+  }
+  (!matches!(&range, Expr::FunctionCall { name, .. } if name == "FunctionRange"))
+    .then_some(range)
+}
+
 pub fn resolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("Resolve", args);
   if args.is_empty() || args.len() > 2 {
@@ -85,6 +187,12 @@ pub fn resolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Parametrized templates
   if let Some(result) = parametric_template(head, &var, &cond) {
+    return Ok(result);
+  }
+
+  if head == "Exists"
+    && let Some(result) = attained_values(&var, &cond, over_reals)
+  {
     return Ok(result);
   }
 

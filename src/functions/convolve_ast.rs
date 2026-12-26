@@ -69,6 +69,33 @@ pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && matches!(&args[0], Expr::Identifier(v) if *v == x_var))
   };
 
+  // A constant leaves the integral of the other function.
+  for (f, g) in [(&args[0], &args[1]), (&args[1], &args[0])] {
+    if crate::functions::calculus_ast::is_constant_wrt(f, &x_var)
+      && !crate::functions::calculus_ast::is_constant_wrt(g, &x_var)
+    {
+      let range = Expr::List(
+        vec![
+          args[2].clone(),
+          neg(id_expr("Infinity")),
+          id_expr("Infinity"),
+        ]
+        .into(),
+      );
+      let whole = crate::evaluator::evaluate_function_call_ast(
+        "Integrate",
+        &[g.clone(), range],
+      )?;
+      if crate::functions::dsolve_tools::mentions_head(&whole, "Integrate") {
+        break;
+      }
+      return crate::evaluator::evaluate_expr_to_expr(&times2(
+        f.clone(),
+        whole,
+      ));
+    }
+  }
+
   // DiracDelta[x] ⊛ g → g(y) (convolution is commutative; try both sides)
   for (f, g) in [(&args[0], &args[1]), (&args[1], &args[0])] {
     if is_call_on_x(f, "DiracDelta") {

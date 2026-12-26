@@ -340,6 +340,12 @@ fn dispatch_resolved(
     "CharacterName" if args.len() == 1 => {
       return Some(crate::functions::string_ast::character_name_ast(args));
     }
+    "CharacterName" if matches!(args.get(1), Some(Expr::String(k)) if k == "LongName") =>
+    {
+      return Some(crate::functions::string_ast::character_name_ast(
+        &args[..1],
+      ));
+    }
     // A name type must be a string; another names nothing.
     "CharacterName"
       if args.len() == 2 && !matches!(&args[1], Expr::String(_)) =>

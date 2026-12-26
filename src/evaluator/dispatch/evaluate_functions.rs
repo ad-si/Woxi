@@ -45,11 +45,13 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
     let ok = matches!(a, Expr::Identifier(_))
       || matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
     if !ok {
-      return Some(format!(
-        "{name}::intpm: Positive machine-sized integer expected at position \
-         {} in {}.",
-        i + 1,
-        call_str()
+      return Some(crate::syntax::format_message_slots(
+        &format!(
+          "{name}::intpm: Positive machine-sized integer expected at position \
+           {} in {{}}.",
+          i + 1
+        ),
+        &[&unevaluated(name, args)],
       ));
     }
   }
@@ -147,16 +149,16 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         | Expr::BigInteger(_)
         | Expr::Real(_)
         | Expr::BigFloat(..)
-    )
+    ) || matches!(e, Expr::Identifier(s) if s == "I")
   };
   match rule {
     Rule::Positive | Rule::NonNegative => {
       let min = i64::from(matches!(rule, Rule::Positive));
       // Anything but a bare symbol (that may yet be a number) is checked:
       // `CycleGraph[1/2]`, `CycleGraph[{1}]`, `CycleGraph[f[x]]`.
-      if matches!(size, Expr::Identifier(_) | Expr::Pattern { .. })
-        || machine(size).is_some_and(|n| n >= min)
-      {
+      let symbolic = matches!(size, Expr::Pattern { .. })
+        || matches!(size, Expr::Identifier(s) if s != "I");
+      if symbolic || machine(size).is_some_and(|n| n >= min) {
         return None;
       }
       let (tag, what) = if min == 1 {
@@ -618,7 +620,17 @@ pub(crate) fn evaluate_function_call_ast(
 
   let result = stacker::maybe_grow(2 * 1024 * 1024, 4 * 1024 * 1024, || {
     evaluate_function_call_ast_inner(name, args)
-  })?;
+  });
+  // Parameters of the wrong shape leave a question about a distribution
+  // open.
+  let result = match result {
+    Err(InterpreterError::EvaluationError(ref message))
+      if message.contains("Distribution expects") =>
+    {
+      return Ok(unevaluated(name, args));
+    }
+    other => other?,
+  };
   let result = in_normal_form(name, result)?;
   Ok(
     crate::functions::math_ast::numerical::continue_past_machine_range(
@@ -2993,7 +3005,9 @@ fn evaluate_function_call_ast_inner(
       return Ok(unevaluated(name, args));
     }
   }
-  if let Some(message) = argument_shape_message(name, args) {
+  if let Some(message) = argument_shape_message(name, args)
+    .or_else(|| argument_messages::argument_message(name, args))
+  {
     crate::emit_message(&message);
     return Ok(unevaluated(name, args));
   }
@@ -3033,7 +3047,7 @@ fn evaluate_function_call_ast_inner(
   let level_position = match name {
     "Map" | "Apply" | "Scan" | "MapIndexed" | "Cases" | "ParallelCases"
     | "Count" | "Position" | "Replace" | "FreeQ" | "MemberQ"
-    | "DeleteCases" => Some(2),
+    | "DeleteCases" | "TreeCases" | "TreeCount" | "TreePosition" => Some(2),
     "Level" | "Total" => Some(1),
     "FirstCase" | "FirstPosition" => Some(3),
     _ => None,
@@ -3112,6 +3126,45 @@ fn evaluate_function_call_ast_inner(
       &renamed,
       || evaluate_function_call_ast(name, &rewritten),
     );
+  }
+
+  // The properties of a distribution with an invalid parameter stay
+  // unevaluated under its message.
+  if matches!(
+    name,
+    "PDF"
+      | "CDF"
+      | "SurvivalFunction"
+      | "HazardFunction"
+      | "InverseCDF"
+      | "InverseSurvivalFunction"
+      | "Quantile"
+      | "Quartiles"
+      | "InterquartileRange"
+      | "QuartileSkewness"
+      | "QuartileDeviation"
+      | "Mean"
+      | "Median"
+      | "Variance"
+      | "StandardDeviation"
+      | "Skewness"
+      | "Kurtosis"
+      | "Moment"
+      | "CentralMoment"
+      | "FactorialMoment"
+      | "Cumulant"
+      | "CharacteristicFunction"
+      | "MomentGeneratingFunction"
+      | "CentralMomentGeneratingFunction"
+      | "CumulantGeneratingFunction"
+      | "FactorialMomentGeneratingFunction"
+      | "DistributionDomain"
+      | "Likelihood"
+      | "LogLikelihood"
+  ) && let Some(dist @ Expr::FunctionCall { .. }) = args.first()
+    && crate::functions::math_ast::distribution_parameters::reject_bad_distribution_params(dist)
+  {
+    return Ok(crate::helpers::unevaluated(name, args));
   }
 
   // Several statistics functions operate on an association's values: replace
@@ -6655,8 +6708,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let (n, k, opts_start) = match args.first() {
       None => (5usize, 2usize, 0),
       Some(Expr::Integer(n)) if *n > 0 => match args.get(1) {
-        Some(Expr::Integer(k)) if *k > 0 && (*k as usize) < *n as usize => {
-          (*n as usize, *k as usize, 2)
+        // Jumps around the ring count modulo its length.
+        Some(Expr::Integer(k)) if *k > 0 && *k % *n != 0 => {
+          (*n as usize, (*k % *n) as usize, 2)
         }
         _ => (*n as usize, 2, 1),
       },
@@ -6972,7 +7026,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           if !rows.is_empty()
             && rows.iter().all(|r| matches!(r, Expr::List(_))) =>
         {
-          crate::functions::graph::adjacency_matrix_to_graph(None, rows)
+          crate::functions::graph::adjacency_matrix_to_graph(None, rows, false)
         }
         _ => None,
       };
@@ -7668,6 +7722,26 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     } else {
       1
     };
+    if let Some(option) = args[options_start.min(args.len())..]
+      .iter()
+      .find(|a| !is_graph_option(a))
+      && matches!(args.first(), Some(Expr::List(_)))
+    {
+      if options_start == 2 {
+        // (The call is no graph and shows its arguments.)
+        crate::emit_message(&format!(
+          "Graph::nonopt: Options expected (instead of {}) beyond position 2 \
+           in {name}[{}]. An option must be a rule or a list of rules.",
+          expr_to_string(option),
+          args
+            .iter()
+            .map(expr_to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+        ));
+      }
+      return Ok(unevaluated(name, args));
+    }
     let trailing_options: Vec<Expr> = args[options_start..]
       .iter()
       .filter(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
@@ -7796,8 +7870,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           };
           crate::syntax::expr_to_string(crate::functions::graph::bare_vertex(v))
         };
-        let mut known: std::collections::HashSet<String> =
-          vertices.iter().map(vertex_name).collect();
+        let mut known = std::collections::HashSet::new();
+        let given: Vec<Expr> = vertices
+          .iter()
+          .filter(|v| known.insert(vertex_name(v)))
+          .cloned()
+          .collect();
+        let repeated = given.len() < vertices.len();
         let mut extra: Vec<Expr> = Vec::new();
         for e in edges.iter().filter(|e| is_graph_edge(e)) {
           if let Some((u, v)) = edge_vertices(e) {
@@ -7808,8 +7887,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
             }
           }
         }
-        if !extra.is_empty() {
-          let mut all = vertices.to_vec();
+        if repeated || !extra.is_empty() {
+          let mut all = given;
           all.extend(extra);
           new_args[0] = Expr::List(all.into());
         }
@@ -8508,6 +8587,19 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     {
       return Ok(result);
     }
+    if let Expr::FunctionCall {
+      name: gname,
+      args: gargs,
+    } = &args[0]
+      && gname == "Graph"
+      && let Some(Expr::List(edges)) = gargs.get(1)
+      && !edges.is_empty()
+    {
+      crate::emit_message(
+        "GraphReciprocity::supp: Mixed graphs and multigraphs are not \
+         supported.",
+      );
+    }
     return Ok(unevaluated(name, args));
   }
 
@@ -9017,8 +9109,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           [Expr::List(edges)] => edges.iter().all(is_valid_edge),
           // Graph[vertices, edges, ...] — vertices and edges lists,
           // every edge must be a valid edge expression
-          [Expr::List(_vertices), Expr::List(edges), ..] => {
+          [Expr::List(_vertices), Expr::List(edges), options @ ..] => {
             edges.iter().all(is_valid_edge)
+              && options.iter().all(is_graph_option)
           }
           _ => false,
         }
@@ -10805,18 +10898,35 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   if name == "PathGraph"
     && args.len() == 1
     && let Expr::List(verts) = &args[0]
-    && verts.len() >= 2
   {
-    let mut edges = Vec::new();
-    for i in 0..verts.len() - 1 {
-      edges.push(call(
-        "UndirectedEdge",
-        vec![verts[i].clone(), verts[i + 1].clone()],
+    // Each vertex is passed once; only a cycle ends where it began.
+    let distinct = crate::functions::list_helpers_ast::delete_duplicates_ast(
+      &args[0], None,
+    )?;
+    let Expr::List(ref names) = distinct else {
+      return Ok(unevaluated(name, args));
+    };
+    let closed = names.len() + 1 == verts.len()
+      && names.len() >= 3
+      && crate::evaluator::pattern_matching::expr_equal(
+        &verts[0],
+        &verts[verts.len() - 1],
+      );
+    if names.len() != verts.len() && !closed {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "PathGraph::inv: The argument {} in {} is not a valid specification \
+         for a path.",
+        &[&args[0], &unevaluated(name, args)],
       ));
+      return Ok(unevaluated(name, args));
+    }
+    let mut edges = Vec::new();
+    for pair in verts.windows(2) {
+      edges.push(call("UndirectedEdge", pair.to_vec()));
     }
     return Ok(call(
       "Graph",
-      vec![Expr::List(verts.clone()), Expr::List(edges.into())],
+      vec![distinct.clone(), Expr::List(edges.into())],
     ));
   }
 
@@ -11751,6 +11861,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
   }
   if name == "FunctionContinuous" && (args.len() == 2 || args.len() == 3) {
+    if matches!(&args[0], Expr::Identifier(s) if s == "Indeterminate") {
+      return Ok(unevaluated(name, args));
+    }
     // Helper: check if an expression is continuous over all reals w.r.t. given variables
     fn is_continuous_on_reals(expr: &Expr, vars: &[String]) -> Option<bool> {
       match expr {
@@ -11759,6 +11872,10 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         | Expr::BigInteger(_)
         | Expr::BigFloat(_, _)
         | Expr::Constant(_) => Some(true),
+        // An infinite value is nowhere continuous.
+        Expr::Identifier(s) if s == "Infinity" || s == "ComplexInfinity" => {
+          Some(false)
+        }
         // Continuous either way: as the identity when `s` is one of the
         // variables, and as a constant when it is not.
         Expr::Identifier(_) => Some(true),
@@ -14083,6 +14200,17 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
     if let Some(result) = compose_cycles_args(args) {
       return Ok(result);
+    }
+    if let Some(bad) = args.iter().find(|a| {
+      matches!(a, Expr::List(_))
+        && compose_permutation_lists(std::slice::from_ref(a)).is_none()
+    }) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "PermutationProduct::perm: ",
+        bad,
+        " is not a valid permutation.",
+      ));
+      return Ok(unevaluated(name, args));
     }
     if let Some(result) = simplify_symbolic_permutation_product(args) {
       return Ok(result);
@@ -18834,6 +18962,8 @@ fn simplify_symbolic_permutation_product(args: &[Expr]) -> Option<Expr> {
     matches!(e, Expr::FunctionCall { name, args }
       if name == "Cycles" && args.len() == 1
         && matches!(&args[0], Expr::List(c) if c.is_empty()))
+      || matches!(e, Expr::List(items) if items.iter().enumerate().all(
+        |(i, v)| matches!(v, Expr::Integer(n) if *n == i as i128 + 1)))
   };
   let inverse_of = |e: &Expr| -> Option<Expr> {
     match e {
@@ -19243,6 +19373,28 @@ fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
 /// stands for one.
 fn is_graph_argument(e: &Expr) -> bool {
   match e {
+    // (Lists followed by anything but options do not make a graph.)
+    Expr::FunctionCall { name, args } if name == "Graph" => {
+      let lists = args
+        .iter()
+        .take(2)
+        .take_while(|a| matches!(a, Expr::List(_)))
+        .count();
+      // A lone list holds edges, not vertices.
+      let is_atom = |e: &Expr| {
+        matches!(
+          e,
+          Expr::Integer(_)
+            | Expr::Real(_)
+            | Expr::String(_)
+            | Expr::Identifier(_)
+            | Expr::Constant(_)
+        )
+      };
+      let edges = lists != 1
+        || !matches!(&args[0], Expr::List(items) if items.iter().any(is_atom));
+      edges && (lists == 0 || args[lists..].iter().all(is_graph_option))
+    }
     Expr::FunctionCall { name, .. } => name == "Graph" || name == "Graph3D",
     Expr::List(items) => items.iter().all(|i| match i {
       Expr::Rule { .. } => true,
@@ -19254,6 +19406,15 @@ fn is_graph_argument(e: &Expr) -> bool {
       }
       _ => false,
     }),
+    _ => false,
+  }
+}
+
+/// A rule, or a list of rules.
+fn is_graph_option(e: &Expr) -> bool {
+  match e {
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+    Expr::List(items) => items.iter().all(is_graph_option),
     _ => false,
   }
 }

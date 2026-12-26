@@ -1966,6 +1966,91 @@ fn with_held_default(
   })
 }
 
+/// `BlockMap[f, list, n, d]`: `f` applied to every block of the partition of
+/// `list` into blocks of size `n` (or `{n1, n2, …}` over the leading levels)
+/// at offset `d`.
+fn block_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let echo = || Ok(unevaluated("BlockMap", args));
+  let positive = |e: &Expr| matches!(e, Expr::Integer(n) if (1..=i64::MAX as i128).contains(n));
+  for spec in &args[2..] {
+    let valid = match spec {
+      Expr::List(sizes) => !sizes.is_empty() && sizes.iter().all(positive),
+      other => positive(other),
+    };
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "BlockMap::ilsmp: The specified argument ",
+        spec,
+        " should be a single or a list of positive machine-sized integers.",
+      ));
+      return echo();
+    }
+  }
+  let depth = |spec: &Expr| match spec {
+    Expr::List(sizes) => sizes.len(),
+    _ => 1,
+  };
+  let levels = depth(&args[2]);
+  if !matches!(&args[1], Expr::List(_) | Expr::FunctionCall { .. }) {
+    crate::emit_message(
+      "BlockMap::ldep: The expression has insufficient depth 1.",
+    );
+    return echo();
+  }
+  if let Some(offset) = args.get(3)
+    && matches!(offset, Expr::List(_))
+    && depth(offset) != levels
+  {
+    crate::emit_message(&format!(
+      "BlockMap::dncpat: The specified arguments {} and {} should have the same length.",
+      crate::syntax::expr_to_output(&args[2]),
+      crate::syntax::expr_to_output(offset)
+    ));
+    return echo();
+  }
+  // The array depth of the subject bounds the number of block levels.
+  let dimensions = crate::evaluator::evaluate_function_call_ast(
+    "Dimensions",
+    std::slice::from_ref(&args[1]),
+  )?;
+  if let Expr::List(dims) = &dimensions
+    && levels > dims.len().max(1)
+  {
+    crate::emit_message(&format!(
+      "BlockMap::ndep: The length {levels} of the specified block size should not be greater than {}.",
+      dims.len()
+    ));
+    return echo();
+  }
+  let blocks =
+    crate::evaluator::evaluate_function_call_ast("Partition", &args[1..])?;
+  // `Partition` keeps the head of its subject; the blocks are collected in
+  // lists down to the last block level.
+  fn apply(
+    f: &Expr,
+    blocks: &Expr,
+    level: usize,
+  ) -> Result<Expr, InterpreterError> {
+    let items = match blocks {
+      Expr::List(items) => items,
+      Expr::FunctionCall { args, .. } => args,
+      other => return Ok(other.clone()),
+    };
+    let mapped: Result<Vec<Expr>, InterpreterError> = items
+      .iter()
+      .map(|b| {
+        if level > 1 {
+          apply(f, b, level - 1)
+        } else {
+          crate::evaluator::apply_function_to_arg(f, b)
+        }
+      })
+      .collect();
+    Ok(Expr::List(mapped?.into()))
+  }
+  apply(&args[0], &blocks, levels)
+}
+
 pub fn dispatch_list_operations(
   name: &str,
   args: &[Expr],
@@ -2622,6 +2707,14 @@ pub fn dispatch_list_operations(
     }
     "FlattenAt" if args.len() == 2 => {
       return Some(flatten_at_unified(args));
+    }
+    // (The invalid `Cycles` has given its message.)
+    "InversePermutation" | "PermutationPower"
+      if matches!(args.first(), Some(Expr::FunctionCall { name, args: c })
+        if name == "Cycles" && matches!(c.as_slice(), [Expr::List(_)]))
+        && valid_cycles(&args[0]).is_none() =>
+    {
+      return Some(Ok(unevaluated(name, args)));
     }
     "InversePermutation" if args.len() == 1 => {
       // A list of integers is a permutation list; one with symbolic
@@ -3516,7 +3609,7 @@ pub fn dispatch_list_operations(
           // Level 0 means "no threading": f is applied directly to the
           // top-level arguments (handled inside map_thread_ast).
           Expr::Integer(n) if *n >= 0 => Some(*n as usize),
-          _ => None,
+          _ => return Some(Ok(intnm_message("MapThread", args, 3))),
         }
       } else {
         None
@@ -3612,27 +3705,30 @@ pub fn dispatch_list_operations(
           items.iter().skip(offset).step_by(n).cloned().collect();
         return Some(Ok(Expr::List(result.into())));
       }
+      // One factor for each of the leading levels.
+      if let [array @ Expr::List(_), Expr::List(factors)] = args
+        && factors
+          .iter()
+          .all(|f| matches!(f, Expr::Integer(n) if *n > 0))
+        && let Ok(Expr::List(ref dims)) =
+          crate::evaluator::evaluate_function_call_ast(
+            "Dimensions",
+            std::slice::from_ref(array),
+          )
+        && dims.len() == factors.len()
+      {
+        let steps = factors.iter().map(|f| {
+          call("Span", vec![Expr::Integer(1), id_expr("All"), f.clone()])
+        });
+        let mut part = vec![array.clone()];
+        part.extend(steps);
+        return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+          "Part", part,
+        )));
+      }
     }
     "BlockMap" if args.len() == 3 || args.len() == 4 => {
-      // BlockMap[f, list, n] or BlockMap[f, list, n, offset]. A single-element
-      // block specification {n} is equivalent to the integer n (non-overlapping
-      // blocks of size n), matching wolframscript.
-      let block_size = match &args[2] {
-        Expr::List(spec) if spec.len() == 1 => expr_to_i128(&spec[0]),
-        other => expr_to_i128(other),
-      };
-      if let Some(n) = block_size {
-        let d = if args.len() == 4 {
-          expr_to_i128(&args[3])
-        } else {
-          None
-        };
-        return Some(
-          list_helpers_ast::partition_ast(&args[1], n, d, None, None).and_then(
-            |partitioned| list_helpers_ast::map_ast(&args[0], &partitioned),
-          ),
-        );
-      }
+      return Some(block_map_ast(args));
     }
     // Partition[list, n, d, {kL, kR}, padding, h] wraps every output block in
     // the head h instead of List.
@@ -4213,23 +4309,65 @@ pub fn dispatch_list_operations(
     "Subsequences" if !args.is_empty() && args.len() <= 2 => {
       return Some(list_helpers_ast::subsequences_ast(args));
     }
-    // Subsequences[list, nspec, s]: only the first s subsequences.
+    // Subsequences[list, nspec, s]: the subsequences that Take picks by s.
     "Subsequences" if args.len() == 3 => {
-      let Expr::Integer(limit) = &args[2] else {
-        return Some(Ok(unevaluated(name, args)));
+      let all = match list_helpers_ast::subsequences_ast(&args[..2]) {
+        Ok(all @ Expr::List(_)) => all,
+        Ok(_) => return Some(Ok(unevaluated(name, args))),
+        Err(e) => return Some(Err(e)),
       };
-      if *limit < 0 {
-        return Some(Ok(unevaluated(name, args)));
+      let taken = crate::quietly(|| {
+        crate::evaluator::evaluate_function_call_ast(
+          "Take",
+          &[all.clone(), args[2].clone()],
+        )
+      });
+      if let Ok(Expr::List(_)) = taken {
+        return Some(taken);
       }
-      let limit = *limit as usize;
-      return Some(list_helpers_ast::subsequences_ast(&args[..2]).map(
-        |r| match r {
-          Expr::List(ref items) if items.len() > limit => {
-            Expr::List(items[..limit].to_vec().into())
+      if matches!(&args[2], Expr::List(p)
+        if matches!(p.as_slice(), [Expr::Integer(0)]))
+      {
+        return Some(Ok(Expr::List(vec![].into())));
+      }
+      let Expr::List(items) = &all else {
+        unreachable!()
+      };
+      let span: Option<Vec<i128>> = match &args[2] {
+        Expr::Integer(n) if *n >= 0 => Some(vec![1, *n, 1]),
+        Expr::Integer(n) => Some(vec![*n, -1, 1]),
+        Expr::List(parts) => {
+          let given: Option<Vec<i128>> =
+            parts.iter().map(expr_to_i128).collect();
+          match given.as_deref() {
+            Some([m]) => Some(vec![*m, *m, 1]),
+            Some([m, n]) => Some(vec![*m, *n, 1]),
+            Some([_, _, _]) => given,
+            _ => None,
           }
-          other => other,
-        },
-      ));
+        }
+        _ => None,
+      };
+      if let Some(span) = span {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "Subsequences::take: Not all elements were found when attempting \
+             to take the sequence {{}} from {{}}, which has length {}.",
+            items.len()
+          ),
+          &[
+            &Expr::List(
+              span
+                .into_iter()
+                .map(Expr::Integer)
+                .collect::<Vec<_>>()
+                .into(),
+            ),
+            &unevaluated(name, &args[..2]),
+          ],
+        ));
+      }
+      return Some(Ok(unevaluated(name, args)));
     }
     "Groupings" if args.len() == 2 => {
       return Some(list_helpers_ast::groupings_ast(args));
@@ -4238,6 +4376,24 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::peak_detect_ast(args));
     }
     "SparseArray" if !args.is_empty() => {
+      let is_dimension = |e: &Expr| matches!(e, Expr::Integer(n) if *n >= 0);
+      let valid_dimensions = |e: &Expr| match e {
+        Expr::Identifier(s) if s == "Automatic" => true,
+        Expr::List(dims) => dims.iter().all(is_dimension),
+        _ => is_dimension(e),
+      };
+      if let [rules, dims, ..] = args
+        && !matches!(rules, Expr::Identifier(s) if s == "Automatic")
+        && !valid_dimensions(dims)
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SparseArray::adims: Array dimension specification ",
+          dims,
+          " should be Automatic, a non-negative machine integer or a list of \
+           non-negative machine integers.",
+        ));
+        return Some(Ok(unevaluated("SparseArray", args)));
+      }
       // An integer position with an index past the machine integers names
       // no element of any array: SparseArray::posr, call unevaluated.
       if let Expr::List(rules) = &args[0]
@@ -4293,7 +4449,7 @@ pub fn dispatch_list_operations(
              of an element in an array with dimensions "
               .into(),
           ),
-          MessagePiece::Expr(&sparse_array_message_dims(bad, &args[1])),
+          MessagePiece::Expr(&sparse_array_message_dims(&args[0], &args[1])),
           MessagePiece::Text(".".into()),
         ]));
         return Some(Ok(Expr::FunctionCall {
@@ -4306,6 +4462,24 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::sparse_array_normalize_ast(args));
     }
     "Normal" if args.len() == 1 => {
+      // A conditional expression is stripped of its condition, wherever it
+      // stands.
+      if crate::functions::dsolve_tools::mentions_head(
+        &args[0],
+        "ConditionalExpression",
+      ) {
+        fn strip(e: &Expr) -> Expr {
+          match e {
+            Expr::FunctionCall { name, args }
+              if name == "ConditionalExpression" && args.len() == 2 =>
+            {
+              strip(&args[0])
+            }
+            other => crate::syntax::map_children(other, &strip),
+          }
+        }
+        return Some(evaluate_expr_to_expr(&call1("Normal", strip(&args[0]))));
+      }
       // Normal[RootSum[f, form]] writes the sum out over the roots.
       if let Expr::FunctionCall {
         name: head,
@@ -5282,6 +5456,7 @@ pub fn dispatch_list_operations(
         && matches!(&args[1], Expr::List(g)
           if g.len() == 2
             && matches!(&g[0], Expr::List(_) | Expr::FunctionCall { .. })
+            && !crate::functions::predicate_ast::is_numeric_q(&g[0])
             && !matches!(&g[1], Expr::List(_))) =>
     {
       let Expr::List(g) = &args[1] else {
@@ -5388,12 +5563,10 @@ pub fn dispatch_list_operations(
           unevaluated("TensorTranspose", args)
         }
         TensorTransposeResult::SymmPerm => {
-          let perm_str = match perm {
-            Some(p) => expr_to_string(&Expr::List(p.into())),
-            None => "{2, 1}".to_string(),
-          };
-          crate::emit_message(&format!(
-            "TensorTranspose::symmperm: Invalid permutation or symmetry generator {perm_str}."
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "TensorTranspose::symmperm: Invalid permutation or symmetry \
+             generator {}.",
+            &[&Expr::List(perm.unwrap_or_default().into())],
           ));
           unevaluated("TensorTranspose", args)
         }
@@ -5401,24 +5574,31 @@ pub fn dispatch_list_operations(
     }
     "Diagonal" if args.len() == 1 || args.len() == 2 => {
       let offset = if args.len() == 2 {
-        match &args[1] {
-          Expr::Integer(n) => *n as i64,
-          _ => {
-            return Some(Ok(unevaluated("Diagonal", args)));
-          }
+        if let Expr::Integer(n) = &args[1] {
+          *n as i64
+        } else {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "Diagonal::intm: Machine-sized integer expected at position 2 \
+             in {}.",
+            &[&unevaluated("Diagonal", args)],
+          ));
+          return Some(Ok(unevaluated("Diagonal", args)));
         }
       } else {
         0
       };
       if let Expr::List(rows) = &args[0] {
         let mut result = Vec::new();
-        let nrows = rows.len() as i64;
+        // It ends at the first row that does not reach it.
         for (i, row) in rows.iter().enumerate() {
-          if let Expr::List(cols) = row {
-            let j = i as i64 + offset;
-            if j >= 0 && (j as usize) < cols.len() && (i as i64) < nrows {
-              result.push(cols[j as usize].clone());
+          let Ok(j) = usize::try_from(i as i64 + offset) else {
+            continue;
+          };
+          match row {
+            Expr::List(cols) if j < cols.len() => {
+              result.push(cols[j].clone());
             }
+            _ => break,
           }
         }
         return Some(Ok(Expr::List(result.into())));
@@ -8690,6 +8870,13 @@ pub fn dispatch_list_operations(
           return Some(Ok(call1("Cycles", Expr::List(cycles.into()))));
         }
       }
+      if left.is_some() && right.is_some() {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "FindPermutation::norel: Expressions {} and {} cannot be related \
+           by a permutation.",
+          &[&args[0], &args[1]],
+        ));
+      }
     }
     // KeyMemberQ[assoc, pattern] — True if some key matches the pattern;
     // KeyFreeQ is its negation.
@@ -10685,11 +10872,11 @@ fn nearest_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (n, radius) = if args.len() >= 3 {
     match &args[2] {
       Expr::Integer(k) => (Some(*k as usize), None),
-      Expr::Identifier(s) if s == "All" => (None, None),
+      Expr::Identifier(s) if s == "All" || s == "Infinity" => (None, None),
       Expr::List(pair) if pair.len() == 2 => {
         let count = match &pair[0] {
           Expr::Integer(k) if *k >= 1 => Some(*k as usize),
-          Expr::Identifier(s) if s == "All" => None,
+          Expr::Identifier(s) if s == "All" || s == "Infinity" => None,
           _ => {
             return Ok(unevaluated("Nearest", args));
           }
@@ -10973,6 +11160,20 @@ fn compose_transformation_functions(parts: &[Expr]) -> Option<Expr> {
     })
     .collect::<Option<_>>()?;
   if matrices.len() < 2 {
+    return None;
+  }
+  let size = |m: &Expr| match m {
+    Expr::List(rows) => rows.len(),
+    _ => 0,
+  };
+  if let Some(k) =
+    (1..matrices.len()).find(|&k| size(&matrices[k - 1]) != size(&matrices[k]))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "TransformationFunction::comp: {} and {} in Composition have \
+       incompatible dimensions.",
+      &[&parts[k - 1], &parts[k]],
+    ));
     return None;
   }
   let product =
@@ -11629,13 +11830,13 @@ fn list_convolve_overhang(
     return Ok(Expr::List(vec![].into()));
   }
 
-  // Normalize a (possibly negative) kernel index into 1..=m.
-  let norm = |k: i128| -> Option<usize> {
-    let pos = if k < 0 { m as i128 + 1 + k } else { k };
-    if (1..=m as i128).contains(&pos) {
-      Some(pos as usize)
-    } else {
-      None
+  // Count a negative kernel index from the end. An index outside the kernel
+  // shifts the alignment past it.
+  let norm = |k: i128| -> Option<i128> {
+    match k {
+      0 => None,
+      k if k < 0 => Some(m as i128 + 1 + k),
+      k => Some(k),
     }
   };
   let (kl, kr) = match spec {
@@ -11652,6 +11853,16 @@ fn list_convolve_overhang(
       },
       _ => return unevaluated(),
     },
+    Expr::List(items)
+      if items.len() > 2 && !correlate_is_multidimensional(ker, data) =>
+    {
+      crate::emit_message(&format!(
+        "ListConvolve::depth: The dimension {} of the overhang parameters exceeds the \
+         rectangular rank of the kernel, 1.",
+        items.len()
+      ));
+      return unevaluated();
+    }
     _ => return unevaluated(),
   };
   if correlate_is_multidimensional(ker, data) {
@@ -11666,8 +11877,12 @@ fn list_convolve_overhang(
     return unevaluated();
   }
 
-  let out_len = n as i128 + kr as i128 - kl as i128;
+  let out_len = n as i128 + kr - kl;
   if out_len <= 0 {
+    crate::emit_message(
+      "ListConvolve::nlen: The end conditions cannot be satisfied. A zero-length \
+       list will be returned.",
+    );
     return Ok(Expr::List(vec![].into()));
   }
 
@@ -11679,7 +11894,7 @@ fn list_convolve_overhang(
     if g.is_none()
       && h.is_none()
       && let Some(v) = machine_dot((1..=m).rev().map(|i| {
-        let idx = t + kl as i128 - i as i128;
+        let idx = t + kl - i as i128;
         (&ker[i - 1], correlate_element(data, idx, padding))
       }))
     {
@@ -11688,7 +11903,7 @@ fn list_convolve_overhang(
     }
     let mut terms: Vec<(Expr, Expr)> = Vec::with_capacity(m);
     for i in 1..=m {
-      let idx = t + kl as i128 - i as i128; // 1-based index into data
+      let idx = t + kl - i as i128; // 1-based index into data
       terms.push((
         ker[i - 1].clone(),
         correlate_element(data, idx, padding).clone(),
@@ -11731,13 +11946,13 @@ fn list_correlate_overhang(
     return Ok(Expr::List(vec![].into()));
   }
 
-  // Normalize a (possibly negative) kernel index into 1..=m.
-  let norm = |k: i128| -> Option<usize> {
-    let pos = if k < 0 { m as i128 + 1 + k } else { k };
-    if (1..=m as i128).contains(&pos) {
-      Some(pos as usize)
-    } else {
-      None
+  // Count a negative kernel index from the end. An index outside the kernel
+  // shifts the alignment past it.
+  let norm = |k: i128| -> Option<i128> {
+    match k {
+      0 => None,
+      k if k < 0 => Some(m as i128 + 1 + k),
+      k => Some(k),
     }
   };
   let (kl, kr) = match spec {
@@ -11754,6 +11969,16 @@ fn list_correlate_overhang(
       },
       _ => return unevaluated(),
     },
+    Expr::List(items)
+      if items.len() > 2 && !correlate_is_multidimensional(ker, data) =>
+    {
+      crate::emit_message(&format!(
+        "ListCorrelate::depth: The dimension {} of the overhang parameters exceeds the \
+         rectangular rank of the kernel, 1.",
+        items.len()
+      ));
+      return unevaluated();
+    }
     _ => return unevaluated(),
   };
   if correlate_is_multidimensional(ker, data) {
@@ -11768,8 +11993,12 @@ fn list_correlate_overhang(
     return unevaluated();
   }
 
-  let out_len = n as i128 + kl as i128 - kr as i128;
+  let out_len = n as i128 + kl - kr;
   if out_len <= 0 {
+    crate::emit_message(
+      "ListCorrelate::nlen: The end conditions cannot be satisfied. A zero-length \
+       list will be returned.",
+    );
     return Ok(Expr::List(vec![].into()));
   }
 
@@ -11780,7 +12009,7 @@ fn list_correlate_overhang(
     if g.is_none()
       && h.is_none()
       && let Some(v) = machine_dot((1..=m).map(|i| {
-        let idx = t + i as i128 - kl as i128;
+        let idx = t + i as i128 - kl;
         (&ker[i - 1], correlate_element(data, idx, padding))
       }))
     {
@@ -11789,7 +12018,7 @@ fn list_correlate_overhang(
     }
     let mut terms: Vec<(Expr, Expr)> = Vec::with_capacity(m);
     for i in 1..=m {
-      let idx = t + i as i128 - kl as i128; // 1-based index into data
+      let idx = t + i as i128 - kl; // 1-based index into data
       terms.push((
         ker[i - 1].clone(),
         correlate_element(data, idx, padding).clone(),
@@ -12636,8 +12865,11 @@ fn sparse_array_misplaced_rule<'a>(
   };
   let index_ok =
     |i: i128, d: i128| (1..=d).contains(&i) || (-d..=-1).contains(&i);
+  let rank = sparse_rules_rank(&rules);
   let position_bad = |position: &Expr| match position {
-    Expr::Integer(i) => dims.len() != 1 || !index_ok(*i, dims[0]),
+    Expr::Integer(i) => dims.len() != 1 || !index_ok(*i, dims[0]) || rank > 1,
+    // No other number is a position.
+    e if crate::functions::predicate_ast::is_numeric_q(e) => true,
     Expr::List(position) if let Some(d) = scalar_dim => position
       .iter()
       .any(|p| matches!(p, Expr::Integer(i) if !index_ok(*i, d))),
@@ -12669,21 +12901,36 @@ fn sparse_array_misplaced_rule<'a>(
   })
 }
 
-/// The dimensions `SparseArray::posd` reports for `rule`: a scalar
-/// dimension is spelled out to the rank of the rule's position (`{4, 4}`
+/// The number of indices in the first explicit position of the rules of a
+/// sparse array, which sets the rank when its dimension is a single number.
+fn sparse_rules_rank(rules: &[&Expr]) -> usize {
+  rules
+    .iter()
+    .find_map(|rule| match rule {
+      Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+        match pattern.as_ref() {
+          Expr::List(p) if !matches!(p.first(), Some(Expr::List(_))) => {
+            Some(p.len())
+          }
+          Expr::Integer(_) => Some(1),
+          _ => None,
+        }
+      }
+      _ => None,
+    })
+    .unwrap_or(1)
+}
+
+/// The dimensions `SparseArray::posd` reports: a scalar dimension is
+/// spelled out to the rank of the rules' positions (`{4, 4}`
 /// for `{5, 1} -> 1` with dimension 4).
-fn sparse_array_message_dims(rule: &Expr, dims: &Expr) -> Expr {
+fn sparse_array_message_dims(rules: &Expr, dims: &Expr) -> Expr {
   let Expr::Integer(_) = dims else {
     return dims.clone();
   };
-  let rank = match rule {
-    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
-      match pattern.as_ref() {
-        Expr::List(position) => position.len(),
-        _ => 1,
-      }
-    }
-    _ => 1,
+  let rank = match rules {
+    Expr::List(rules) => sparse_rules_rank(&rules.iter().collect::<Vec<_>>()),
+    rule => sparse_rules_rank(&[rule]),
   };
   Expr::List(vec![dims.clone(); rank].into())
 }

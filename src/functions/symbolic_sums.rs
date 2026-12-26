@@ -1617,9 +1617,42 @@ fn power_product(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
   eval(&pow(base, sum))
 }
 
+/// `Product[c k^p, {k, m, n}]` from a symbolic `m`.
+fn monomial_product(
+  f: &Expr,
+  var: &str,
+  min: &Expr,
+  max: &Expr,
+) -> Option<Expr> {
+  if try_eval_to_f64(min).is_some() {
+    return None;
+  }
+  let mut scale = Vec::new();
+  let mut power = None;
+  for factor in collect_multiplicative_factors(f) {
+    if is_constant_wrt(&factor, var) {
+      scale.push(factor);
+      continue;
+    }
+    let (base, e) = as_power(&factor).unwrap_or((factor.clone(), int(1)));
+    if power.is_some() || !matches!(&base, Expr::Identifier(v) if v == var) {
+      return None;
+    }
+    power = Some(as_int(&e)?);
+  }
+  let count = eval(&minus2(plus2(int(1), max.clone()), min.clone()))?;
+  eval(&times2(
+    pow(times(scale), count.clone()),
+    pow(call("Pochhammer", vec![min.clone(), count]), int(power?)),
+  ))
+}
+
 /// A rational function with linear factors, as a quotient of `Gamma`s.
 fn gamma_product(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
   let infinite = crate::functions::calculus_ast::is_infinity(max);
+  if !infinite && as_int(min).is_none() {
+    return monomial_product(f, var, min, max);
+  }
   let mut min = as_int(min)?;
   let factored = by("Factor", by("Together", f.clone())?)?;
   let mut scale = Vec::new();
@@ -1681,10 +1714,13 @@ fn gamma_product(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
     } else if any_symbolic && is_int(&first, 1) {
       call1("Factorial", count.clone())
     } else {
-      div2(
-        call1("Gamma", plus2(first.clone(), count.clone())),
-        call1("Gamma", first),
-      )
+      // The index alone below the fraction line leaves a factorial.
+      let top = if *e < 0 && roots.len() == 1 && is_int(shift, 0) {
+        call1("Factorial", max.clone())
+      } else {
+        call1("Gamma", plus2(first.clone(), count.clone()))
+      };
+      div2(top, call1("Gamma", first))
     };
     eval(&pow(part, int(*e)))
   });

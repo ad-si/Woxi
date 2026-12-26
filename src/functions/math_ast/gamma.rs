@@ -12,6 +12,14 @@ pub fn pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if matches!(&args[1], Expr::Integer(0)) {
     return Ok(Expr::Integer(1));
   }
+  // A falling factorial through 0 divides by it.
+  if let (Expr::Real(a), Some(n)) = (&args[0], expr_to_i128(&args[1]))
+    && n < 0
+    && a.fract() == 0.0
+    && (1.0..=-(n as f64)).contains(a)
+  {
+    return Ok(id_expr("ComplexInfinity"));
+  }
   // Both arguments are numeric integers → compute directly
   if let (Some(a), Some(n)) = (expr_to_i128(&args[0]), expr_to_i128(&args[1])) {
     // |n| factors of about log2(|a| + |n|) bits each.
@@ -25,6 +33,9 @@ pub fn pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let mut denom = BigInt::from(1);
       for i in 1..=abs_n as i128 {
         denom *= BigInt::from(a - i);
+      }
+      if denom == BigInt::from(0) {
+        return Ok(id_expr("ComplexInfinity"));
       }
       let denom_expr = bigint_to_expr(denom);
       let result = div2(Expr::Integer(1), denom_expr);
@@ -203,10 +214,26 @@ pub fn factorial_power_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  let h_expr = args.get(2).cloned().unwrap_or(Expr::Integer(1));
   let Some(k) = expr_to_i128(&args[1]) else {
+    // An order between the integers of exact numbers goes over the Gamma
+    // function: h^k Gamma[x/h + 1]/Gamma[x/h - k + 1].
+    let exact = |e: &Expr| {
+      crate::functions::predicate_ast::is_numeric_q(e)
+        && !crate::syntax::contains_inexact(e)
+    };
+    if args.iter().all(exact)
+      && !matches!(h_expr, Expr::Integer(0))
+      && matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Rational")
+    {
+      let form = crate::functions::primitive_rules::form(
+        "h$^k$ Gamma[x$/h$ + 1]/Gamma[x$/h$ - k$ + 1]",
+        &[("x$", &args[0]), ("k$", &args[1]), ("h$", &h_expr)],
+      );
+      return crate::evaluator::evaluate_expr_to_expr(&form);
+    }
     return Ok(unevaluated(args));
   };
-  let h_expr = args.get(2).cloned().unwrap_or(Expr::Integer(1));
 
   // All-integer fast path with BigInt products (no i128 overflow)
   if let (Some(n), Some(h)) = (expr_to_i128(&args[0]), expr_to_i128(&h_expr)) {
@@ -1036,6 +1063,10 @@ fn incomplete_beta_ast(
   a: &Expr,
   b: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // The integrand t^(-1) (1 - t)^(b - 1) diverges at 0.
+  if matches!(a, Expr::Integer(0)) && !matches!(z, Expr::Integer(0 | 1)) {
+    return Ok(id_expr("ComplexInfinity"));
+  }
   // Special case: Beta[1, a, b] = Beta[a, b] (complete). wolframscript only
   // performs this reduction when both parameters are numeric; for a symbolic a
   // or b it keeps the three-argument form (e.g. Beta[1, 2, b] stays held).

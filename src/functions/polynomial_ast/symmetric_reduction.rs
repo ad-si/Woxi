@@ -162,6 +162,10 @@ pub fn power_symmetric_polynomial_ast(
       if negative_numeric(r) {
         return unevaluated();
       }
+      // The zeroth power sum counts the variables.
+      if matches!(r, Expr::Integer(0)) {
+        return Ok(Expr::Integer(data.len() as i128));
+      }
       let terms: Vec<Expr> = data.iter().map(|e| power(e, r)).collect();
       eval(&sum(terms))
     }

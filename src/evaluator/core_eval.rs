@@ -1456,6 +1456,9 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
     matches!(&args[i], Expr::List(items) if items.is_empty() || items.len() > 4)
   });
   let Some(i) = bad else {
+    if let Some(result) = unusable_sum_variable(name, args, end) {
+      return Some(result);
+    }
     if end == iterator_end {
       return None;
     }
@@ -1487,6 +1490,76 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
       )
     }),
   ]));
+  Some(crate::helpers::unevaluated(name, args))
+}
+
+/// A number or an arithmetic expression in place of the variable of `Sum` or
+/// `Product` cannot take values: the call stays as written.
+fn unusable_sum_variable(
+  name: &str,
+  args: &[Expr],
+  end: usize,
+) -> Option<Expr> {
+  if !matches!(name, "Sum" | "Product") {
+    return None;
+  }
+  let arithmetic = |e: &Expr| match e {
+    Expr::BinaryOp { op, .. } => {
+      use crate::syntax::BinaryOperator as B;
+      matches!(op, B::Plus | B::Minus | B::Times | B::Divide | B::Power)
+    }
+    Expr::FunctionCall { name, .. } => {
+      matches!(name.as_str(), "Plus" | "Times" | "Power")
+    }
+    _ => false,
+  };
+  let number = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
+  };
+  let mut found = None;
+  for spec in &args[1..end] {
+    match spec {
+      Expr::List(items) if items.len() >= 2 => {
+        if number(&items[0]) {
+          found = Some((
+            &items[0],
+            Some((
+              "itraw: Raw object ".to_string(),
+              " cannot be used as an iterator.",
+            )),
+          ));
+        } else if arithmetic(&items[0]) {
+          let head =
+            crate::functions::predicate_ast::head_ast(&[items[0].clone()])
+              .map_or_default(|h| crate::syntax::expr_to_string(&h));
+          found = Some((
+            &items[0],
+            Some((format!("write: Tag {head} in "), " is Protected.")),
+          ));
+        }
+      }
+      other if arithmetic(other) => found = Some((other, None)),
+      _ => {}
+    }
+    if found.is_some() {
+      break;
+    }
+  }
+  let (var, raw) = found?;
+  let report = |before: &str, after: &str| {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::{before}"),
+      var,
+      after,
+    ));
+  };
+  if let Some((before, after)) = raw {
+    report(&before, after);
+  }
+  report(
+    "vloc: The variable ",
+    " cannot be localized so that it can be assigned to numerical values.",
+  );
   Some(crate::helpers::unevaluated(name, args))
 }
 
@@ -4349,6 +4422,24 @@ fn evaluate_expr_to_expr_uncached(
               _ => {}
             }
           }
+          // What names no message leaves the call as it stands.
+          fn misnamed(e: &Expr) -> Option<&Expr> {
+            match e {
+              Expr::FunctionCall { name, .. } if name == "MessageName" => None,
+              // (Groups of messages go by the name of one.)
+              Expr::String(_) | Expr::Identifier(_) => None,
+              Expr::List(items) => items.iter().find_map(misnamed),
+              other => Some(other),
+            }
+          }
+          if let Some(bad) = args[2..].iter().find_map(misnamed) {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "Message::name: Message name ",
+              bad,
+              " is not of the form symbol::name or symbol::name::language.",
+            ));
+            return Ok(unevaluated("Check", args));
+          }
           // A message counts as soon as it is generated, even when
           // `General::stop` withholds it from the output — so the counters
           // rather than the captured-message buffer are what is compared.
@@ -6811,6 +6902,28 @@ pub fn loop_result(
   }
 }
 
+/// The `::nord` message for the first of `values` that has no order.
+fn unorderable_message(
+  op: &crate::syntax::ComparisonOp,
+  values: &[Expr],
+) -> Option<String> {
+  use crate::syntax::{ComparisonOp, MessagePiece};
+  let culprit = values
+    .iter()
+    .find_map(crate::functions::math_ast::unorderable_display)?;
+  let head = match op {
+    ComparisonOp::Less => "Less",
+    ComparisonOp::LessEqual => "LessEqual",
+    ComparisonOp::Greater => "Greater",
+    _ => "GreaterEqual",
+  };
+  Some(crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!("{head}::nord: Invalid comparison with ")),
+    culprit,
+    MessagePiece::Text(" attempted.".to_string()),
+  ]))
+}
+
 /// Decides a comparison chain whose operands are already evaluated: the
 /// operator form `a < b` after evaluating its operands, and `Less[a, b]`
 /// and its relatives, whose arguments the evaluator has evaluated before.
@@ -6910,6 +7023,26 @@ pub fn compare_values(
         _ => true,
       };
       if !ok {
+        // Numbers without an order are reported in each pair up to the
+        // one that fails, or three times when that takes the whole chain.
+        if let Some(message) = unorderable_message(op, &values) {
+          let count = if w[1].0 == w[0].0 + 1 {
+            values[..=w[0].0]
+              .windows(2)
+              .filter(|pair| {
+                pair
+                  .iter()
+                  .all(crate::functions::predicate_ast::is_numeric_q)
+                  && unorderable_message(op, pair).is_some()
+              })
+              .count()
+          } else {
+            3
+          };
+          for _ in 0..count {
+            crate::emit_message(&message);
+          }
+        }
         return Ok(bool_expr(false));
       }
     }
@@ -7074,6 +7207,29 @@ pub fn compare_values(
       });
     }
     return Ok(result);
+  }
+
+  // A chain of three or more with a number in it that has no order is
+  // reported three times over, and loses the ends that are known to hold.
+  if let Some(op) = monotone_op
+    && let Some(message) = unorderable_message(op, &values)
+  {
+    for _ in 0..if operators.len() == 1 { 1 } else { 3 } {
+      crate::emit_message(&message);
+    }
+    let decided = |k: usize| {
+      try_eval_to_f64(&values[k]).is_some()
+        && try_eval_to_f64(&values[k + 1]).is_some()
+    };
+    let start = (0..operators.len()).find(|&k| !decided(k)).unwrap_or(0);
+    let end = (0..operators.len())
+      .rev()
+      .find(|&k| !decided(k))
+      .unwrap_or(operators.len() - 1);
+    return Ok(Expr::Comparison {
+      operands: values[start..=end + 1].to_vec(),
+      operators: operators[start..=end].to_vec(),
+    });
   }
 
   // Evaluate comparison chain

@@ -1,3 +1,4 @@
+use super::distribution_forms::{Property, closed_form};
 use super::*;
 use crate::syntax::{ExprForm, format_expr};
 
@@ -659,16 +660,29 @@ pub(crate) fn mixture_weighted_component_quantity(
   dargs: &[Expr],
   quantity: impl Fn(&Expr) -> Result<Expr, InterpreterError>,
 ) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::List(weights) = &dargs[0] else {
+    return Ok(None);
+  };
+  // Distribute the normalizing weight into every term — Σ (w_i/W) q(d_i) —
+  // rather than dividing the summed numerator, so the result matches
+  // wolframscript's form (e.g. `1/(2 Sqrt[2 Pi]) + …` instead of `(… )/2`).
+  let inv_w = pow(plus(weights.to_vec()), Expr::Integer(-1));
+  mixture_total(dargs, Some(inv_w), quantity)
+}
+
+/// Σ s w_i q(d_i) for a mixture's arguments, with the factor `s`, if any, in
+/// each term.
+fn mixture_total(
+  dargs: &[Expr],
+  scale: Option<Expr>,
+  quantity: impl Fn(&Expr) -> Result<Expr, InterpreterError>,
+) -> Result<Option<Expr>, InterpreterError> {
   let (Expr::List(weights), Expr::List(dists)) = (&dargs[0], &dargs[1]) else {
     return Ok(None);
   };
   if weights.is_empty() || weights.len() != dists.len() {
     return Ok(None);
   }
-  // Distribute the normalizing weight into every term — Σ (w_i/W) q(d_i) —
-  // rather than dividing the summed numerator, so the result matches
-  // wolframscript's form (e.g. `1/(2 Sqrt[2 Pi]) + …` instead of `(… )/2`).
-  let inv_w = pow(plus(weights.to_vec()), Expr::Integer(-1));
   let mut terms: Vec<Expr> = Vec::with_capacity(weights.len());
   for (w, d) in weights.iter().zip(dists.iter()) {
     let q = quantity(d)?;
@@ -679,7 +693,10 @@ pub(crate) fn mixture_weighted_component_quantity(
     {
       return Ok(None);
     }
-    terms.push(times(vec![w.clone(), inv_w.clone(), q]));
+    let mut factors = vec![w.clone()];
+    factors.extend(scale.clone());
+    factors.push(q);
+    terms.push(times(factors));
   }
   let result = plus(terms);
   Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?))
@@ -722,13 +739,6 @@ fn mixture_variance(dargs: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
 }
 
 pub fn mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if let Some(dist) = args.first()
-    && crate::functions::math_ast::distributions::reject_bad_distribution_params(
-      dist,
-    )
-  {
-    return Ok(unevaluated("Mean", args));
-  }
   if let [dist] = args
     && let Some(value) =
       crate::functions::math_ast::process_slices::moment(dist, false)
@@ -1050,10 +1060,14 @@ pub fn mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } if dist_name == "MixtureDistribution" && dargs.len() == 2 => {
       // Mean of a mixture is the weight-normalized average of the component
       // means: Σ w_i Mean[dist_i] / Σ w_i.
-      match mixture_weighted_component_quantity(dargs, |d| {
-        mean_ast(std::slice::from_ref(d))
-      })? {
-        Some(mean) => Ok(mean),
+      let Expr::List(weights) = &dargs[0] else {
+        return Ok(unevaluated("Mean", args));
+      };
+      match mixture_total(dargs, None, |d| mean_ast(std::slice::from_ref(d)))? {
+        Some(total) => crate::evaluator::evaluate_expr_to_expr(&div2(
+          total,
+          plus(weights.to_vec()),
+        )),
         None => Ok(unevaluated("Mean", args)),
       }
     }
@@ -1264,13 +1278,6 @@ pub(crate) fn holds_only_empty_rows(rows: &[Expr]) -> bool {
 }
 
 pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if let Some(dist) = args.first()
-    && crate::functions::math_ast::distributions::reject_bad_distribution_params(
-      dist,
-    )
-  {
-    return Ok(unevaluated("Variance", args));
-  }
   if let [dist] = args
     && let Some(value) =
       crate::functions::math_ast::process_slices::moment(dist, true)
@@ -3310,6 +3317,11 @@ fn rank_statistic_forms(
         _ => rctneqln(),
       }
     }
+    // A vector goes with itself.
+    [Expr::List(x)] if x.len() > 1 => match to_f64s(x) {
+      Some(values) => pair(&values, &values, !has_real(x)),
+      None => rctneqln(),
+    },
     [_] | [_, _] => rctneqln(),
     _ => unevaluated(),
   }
@@ -4042,6 +4054,17 @@ pub fn central_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return central_moment_ast(&new_args);
   }
   // Distribution form: CentralMoment[dist, n].
+  if let [dist, order] = args
+    && let Some(property) = match order {
+      Expr::Integer(2) => Some(Property::SecondCentralMoment),
+      Expr::Integer(3) => Some(Property::ThirdCentralMoment),
+      Expr::Integer(4) => Some(Property::FourthCentralMoment),
+      _ => None,
+    }
+    && let Some(result) = closed_form(dist, &property)
+  {
+    return Ok(result);
+  }
   if args.len() == 2
     && let Some(dist) = as_distribution(&args[0])
     && let Some(result) = distribution_moment(dist, &args[1], true)?
@@ -4492,7 +4515,14 @@ pub fn kurtosis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return crate::evaluator::evaluate_expr_to_expr(&result);
     }
   }
+  if let Some(result) = closed_form(&args[0], &Property::Kurtosis) {
+    return Ok(result);
+  }
   let m4 = central_moment_ast(&[args[0].clone(), Expr::Integer(4)])?;
+  // Without the moments there is no quotient to show.
+  if matches!(&m4, Expr::FunctionCall { name, .. } if name == "CentralMoment") {
+    return Ok(unevaluated("Kurtosis", args));
+  }
   let m2 = central_moment_ast(&[args[0].clone(), Expr::Integer(2)])?;
   // Compute m4 / m2^2 symbolically
   let m2_squared = pow2(m2, Expr::Integer(2));
@@ -4620,7 +4650,13 @@ pub fn skewness_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return crate::evaluator::evaluate_expr_to_expr(&result);
     }
   }
+  if let Some(result) = closed_form(&args[0], &Property::Skewness) {
+    return Ok(result);
+  }
   let m3 = central_moment_ast(&[args[0].clone(), Expr::Integer(3)])?;
+  if matches!(&m3, Expr::FunctionCall { name, .. } if name == "CentralMoment") {
+    return Ok(unevaluated("Skewness", args));
+  }
   let m2 = central_moment_ast(&[args[0].clone(), Expr::Integer(2)])?;
   // Skewness = m3 * m2^(-3/2). For a numeric list wolframscript evaluates the
   // reciprocal power *directly* (m2^(-3/2) via powf(-1.5)), not as the two-step
@@ -4778,13 +4814,6 @@ pub fn rational_ceil(num: i128, den: i128) -> i128 {
 /// Quantile[list, q] - the q-th quantile of the list
 /// Quantile[list, {q1, q2, ...}] - multiple quantiles
 pub fn quantile_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if let Some(dist) = args.first()
-    && crate::functions::math_ast::distributions::reject_bad_distribution_params(
-      dist,
-    )
-  {
-    return Ok(unevaluated("Quantile", args));
-  }
   if args.len() != 2 && args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
       "Quantile expects 2 or 3 arguments".into(),
@@ -4820,7 +4849,7 @@ pub fn quantile_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let q_invalid = |e: &Expr, data_is_list: bool| -> bool {
     match try_eval_to_f64(e) {
       Some(v) => !(0.0..=1.0).contains(&v),
-      None => data_is_list,
+      None => data_is_list || crate::functions::predicate_ast::is_numeric_q(e),
     }
   };
   let data_is_list = matches!(&args[0], Expr::List(_));
@@ -4828,6 +4857,21 @@ pub fn quantile_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(ps) => ps.iter().any(|p| q_invalid(p, data_is_list)),
     other => q_invalid(other, data_is_list),
   };
+  if invalid && !data_is_list {
+    // A distribution has no quantile there; the others of a list do.
+    return match &args[1] {
+      Expr::List(ps) => Ok(Expr::List(
+        ps.iter()
+          .map(|p| {
+            let mut one = args.to_vec();
+            one[1] = p.clone();
+            quantile_ast(&one)
+          })
+          .collect::<Result<_, _>>()?,
+      )),
+      _ => Ok(unevaluated("Quantile", args)),
+    };
+  }
   if invalid {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "Quantile::nquan: The Quantile specification ",
@@ -10552,6 +10596,40 @@ fn erlang_common(
     }
     _ => return unevaluated(),
   };
+  let positive_expected = || {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{name}::posprm: Parameter {{}} at position 2 in {{}} is expected to \
+         be positive."
+      ),
+      &[&args[1], &crate::helpers::unevaluated(name, args)],
+    ));
+  };
+  // Exact traffic that is no rational number, or a symbol.
+  if !contains_inexact_real(&args[1])
+    && crate::functions::math_ast::expr_to_rational(&args[1]).is_none()
+  {
+    let traffic = &args[1];
+    if crate::functions::predicate_ast::is_numeric_q(traffic) {
+      return match try_eval_to_f64(traffic) {
+        Some(value) if value > 0.0 => {
+          erlang_of_exact_traffic(c, traffic, value, waiting)
+        }
+        _ => {
+          positive_expected();
+          unevaluated()
+        }
+      };
+    }
+    if waiting && matches!(traffic, Expr::Identifier(_)) {
+      return Ok(crate::functions::primitive_rules::form(
+        "Piecewise[{{0, a$ == 0}, {(1 + ((c$ - a$)*E^a$*Gamma[c$, a$])/a$^c$)^(-1), \
+         Element[a$, Reals] && 0 < a$ < c$}, {1, Element[a$, Reals] && c$ <= a$}}, \
+         Indeterminate]",
+        &[("c$", &Expr::Integer(c as i128)), ("a$", traffic)],
+      ));
+    }
+  }
   // a: exact or machine-real traffic.
   let mut is_real = false;
   let a: Q = match &args[1] {
@@ -10601,17 +10679,7 @@ fn erlang_common(
 
   // Positivity: ErlangB needs a > 0; ErlangC accepts a = 0 (giving 0).
   if a.n < 0 || (!waiting && a.n == 0) {
-    crate::emit_message(&crate::syntax::format_message_pieces(&[
-      crate::syntax::MessagePiece::Text(format!("{name}::posprm: Parameter ")),
-      crate::syntax::MessagePiece::Expr(&args[1]),
-      crate::syntax::MessagePiece::Text(format!(" at position 2 in {name}[")),
-      crate::syntax::MessagePiece::Expr(&args[0]),
-      crate::syntax::MessagePiece::Text(", ".to_string()),
-      crate::syntax::MessagePiece::Expr(&args[1]),
-      crate::syntax::MessagePiece::Text(
-        "] is expected to be positive.".to_string(),
-      ),
-    ]));
+    positive_expected();
     return unevaluated();
   }
 
@@ -10660,6 +10728,49 @@ fn erlang_common(
     Some(q) => Ok(finish(q)),
     None => unevaluated(),
   }
+}
+
+/// The Erlang formulas for `c` servers under a traffic given exactly, such
+/// as `Sqrt[2]`.
+fn erlang_of_exact_traffic(
+  c: u32,
+  traffic: &Expr,
+  value: f64,
+  waiting: bool,
+) -> Result<Expr, InterpreterError> {
+  if waiting && value >= c as f64 {
+    return Ok(Expr::Integer(1));
+  }
+  // The chances of k < c busy servers and of c, up to a common factor.
+  let weight = |k: u32| {
+    div2(
+      pow2(traffic.clone(), Expr::Integer(k as i128)),
+      call1("Factorial", Expr::Integer(k as i128)),
+    )
+  };
+  let below = plus((0..c).map(weight).collect());
+  let servers = Expr::Integer(c as i128);
+  let top = if waiting {
+    div2(
+      times2(weight(c), servers.clone()),
+      minus2(servers, traffic.clone()),
+    )
+  } else {
+    weight(c)
+  };
+  let quotient = div2(top.clone(), plus2(below.clone(), top.clone()));
+  let reciprocal =
+    pow2(plus2(Expr::Integer(1), div2(below, top)), Expr::Integer(-1));
+  let mut simplest: Option<(usize, Expr)> = None;
+  for form in [reciprocal, quotient] {
+    let form =
+      crate::evaluator::evaluate_expr_to_expr(&call1("FullSimplify", form))?;
+    let size = expr_to_string(&form).len();
+    if simplest.as_ref().is_none_or(|(best, _)| size < *best) {
+      simplest = Some((size, form));
+    }
+  }
+  Ok(simplest.expect("two forms were tried").1)
 }
 
 pub fn erlang_b_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {

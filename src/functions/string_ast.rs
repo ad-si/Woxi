@@ -12990,6 +12990,10 @@ pub fn alphabet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect(),
     Some("Greek") => chars_to_list("αβγδεζηθικλμνξοπρστυφχψω"),
     Some(_) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Alphabet::noalpha: The alphabet {} is not known or not available.",
+        &[&args[0]],
+      ));
       return Ok(unevaluated("Alphabet", args));
     }
   };
@@ -13010,6 +13014,9 @@ pub fn from_letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let unevaluated = || Ok(unevaluated("FromLetterNumber", args));
     let alphabet = alphabet_ast(std::slice::from_ref(&args[1]))?;
     let Expr::List(letters) = &alphabet else {
+      if matches!(&args[1], Expr::String(_)) {
+        return Ok(unknown_alphabet("FromLetterNumber", &args[1]));
+      }
       return unevaluated();
     };
     let len = letters.len() as i128;
@@ -13089,6 +13096,15 @@ pub fn from_letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// The value of `head` for a letter of an alphabet nobody knows.
+fn unknown_alphabet(head: &str, alphabet: &Expr) -> Expr {
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!("{head}::nalph: The alphabet {{}} is not known or not available."),
+    &[alphabet],
+  ));
+  call1("Missing", str_expr("NotAvailable"))
+}
+
 /// Position of a character in the requested alphabet (1-indexed, 0 if not
 /// present). Supports English (default), Greek, Cyrillic, Russian.
 fn alphabet_position(ch: char, alphabet: &str) -> i128 {
@@ -13141,7 +13157,18 @@ fn alphabet_position(ch: char, alphabet: &str) -> i128 {
         _ => 0,
       }
     }
-    _ => 0,
+    other => {
+      let letter = Expr::String(ch.to_lowercase().collect());
+      match alphabet_ast(&[str_expr(other)]) {
+        Ok(Expr::List(ref letters)) => letters
+          .iter()
+          .position(|l| {
+            crate::evaluator::pattern_matching::expr_equal(l, &letter)
+          })
+          .map_or(0, |i| i as i128 + 1),
+        _ => 0,
+      }
+    }
   }
 }
 
@@ -13180,6 +13207,11 @@ pub fn letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   match &args[0] {
     Expr::String(s) => {
+      if args.len() == 2
+        && !matches!(alphabet_ast(&[str_expr(&alphabet)])?, Expr::List(_))
+      {
+        return Ok(unknown_alphabet("LetterNumber", &args[1]));
+      }
       let chars: Vec<char> = s.chars().collect();
       if chars.len() == 1 {
         Ok(Expr::Integer(alphabet_position(chars[0], &alphabet)))
@@ -14834,7 +14866,13 @@ pub fn string_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::List(items) = &args[0] {
     let mut per_string = Vec::with_capacity(items.len());
     for item in items {
-      per_string.push(string_part_ast(&[item.clone(), args[1].clone()])?);
+      let part = string_part_ast(&[item.clone(), args[1].clone()])?;
+      if matches!(&args[1], Expr::String(_))
+        && matches!(&part, Expr::FunctionCall { name, .. } if name == "StringPart")
+      {
+        return Ok(unevaluated("StringPart", args));
+      }
+      per_string.push(part);
     }
     return Ok(Expr::List(per_string.into()));
   }
@@ -14932,8 +14970,29 @@ pub fn string_take_drop_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(Expr::List(per_string.into()));
   }
-  let taken = string_take_ast(args)?;
-  let dropped = string_drop_ast(args)?;
+  let (taken, dropped) = crate::quietly(|| {
+    Ok::<_, InterpreterError>((string_take_ast(args)?, string_drop_ast(args)?))
+  })?;
+  let left = |e: &Expr, head: &str| matches!(e, Expr::FunctionCall { name, .. } if name == head);
+  if left(&taken, "StringTake") || left(&dropped, "StringDrop") {
+    let number = crate::functions::list_helpers_ast::expr_to_i128;
+    let span = match &args[1] {
+      Expr::List(items) => match items.as_slice() {
+        [m] => number(m).map(|m| (m, m)),
+        [m, n, ..] => number(m).zip(number(n)),
+        [] => None,
+      },
+      one => number(one).map(|n| if n < 0 { (n, -1) } else { (1, n) }),
+    };
+    match (&args[0], span) {
+      (Expr::String(s), Some((m, n))) => crate::emit_message(&format!(
+        "StringTakeDrop::take: Cannot take positions {m} through {n} in {s}."
+      )),
+      (Expr::String(_), None) => emit_seqs("StringTakeDrop", args),
+      _ => emit_strse("StringTakeDrop", args),
+    }
+    return Ok(unevaluated("StringTakeDrop", args));
+  }
   Ok(Expr::List(vec![taken, dropped].into()))
 }
 
@@ -18290,7 +18349,12 @@ pub fn string_partition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // call unevaluated — matching wolframscript, rather than raising an error.
   // `UpTo[n]` takes blocks of n characters, or the fewer that remain at
   // the end (`StringPartition["abcdefg", UpTo[3]]` is `{abc, def, g}`).
+  let bad_offset = args
+    .get(2)
+    .is_some_and(|d| !matches!(d, Expr::Integer(d) if *d > 0));
   let (n, up_to) = match &args[1] {
+    // (An offset out of place is reported first.)
+    _ if bad_offset => (1, false),
     Expr::Integer(n) if *n > 0 && *n <= i64::MAX as i128 => {
       (*n as usize, false)
     }

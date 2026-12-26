@@ -423,6 +423,21 @@ fn extract_pi_phase(arg: &Expr) -> Option<(i64, bool, (i64, i64), Vec<Expr>)> {
   Some((k.rem_euclid(4), flip, (rpn, rpd), rest))
 }
 
+/// `-x` for a sum `x` whose leading term is negative, or a negated product:
+/// what an even function is taken of instead.
+pub(crate) fn turned_around(x: &Expr) -> Option<Expr> {
+  if let Some(negated) = try_extract_negated(x) {
+    return Some(negated);
+  }
+  let (_, flip, _, _) = extract_pi_phase(x)?;
+  flip
+    .then(|| {
+      crate::evaluator::evaluate_function_call_ast("Expand", &[neg(x.clone())])
+        .ok()
+    })
+    .flatten()
+}
+
 /// Apply Wolfram's trig-argument canonicalization: quarter-turn phase
 /// shifts (`Sin[x + Pi/2] -> Cos[x]`, `Sin[a + Pi/3] -> Cos[a - Pi/6]`,
 /// `Tan[x + Pi/2] -> -Cot[x]`) and leading-sign normalization
@@ -1599,6 +1614,123 @@ fn extract_imaginary_factor(arg: &Expr) -> Option<Expr> {
   None
 }
 
+/// A (hyperbolic) trig function of an argument that rewrites it as a whole:
+/// an imaginary one, or a call of an inverse function.
+fn argument_reduction(
+  func: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  imaginary_arg_reduction(func, arg)
+    .or_else(|| of_degrees(func, arg))
+    .or_else(|| of_reciprocal_inverse(func, arg).map(Ok))
+}
+
+/// `f[r Degree]` for a rational `r`: what `f` is of the angle in radians,
+/// with the angles that are left written in degrees again (`Cos[182 Degree]`
+/// is `-Cos[2*Degree]`). `None` when the angle is reduced already.
+fn of_degrees(
+  func: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  if !matches!(func, "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc") {
+    return None;
+  }
+  let is_degree = |e: &Expr| matches!(e, Expr::Constant(s) | Expr::Identifier(s) if s == "Degree");
+  let factors = crate::functions::collect_multiplicative_factors(arg);
+  if !factors.iter().any(is_degree) {
+    return None;
+  }
+  let (k, n) = try_symbolic_pi_fraction(arg)?;
+  let angle = make_rational_times_pi(k as i128, n as i128);
+  let value = match crate::evaluator::evaluate_function_call_ast(func, &[angle])
+  {
+    Ok(value) => value,
+    Err(e) => return Some(Err(e)),
+  };
+  fn in_degrees(e: &Expr) -> Expr {
+    if let Expr::FunctionCall { name, args } = e
+      && matches!(name.as_str(), "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc")
+      && let [angle] = &args[..]
+      && let Some((k, n)) = pi_fraction_wide(angle)
+    {
+      let degrees = times2(make_rational(180 * k, n), const_expr("Degree"));
+      return call1(
+        name,
+        crate::evaluator::evaluate_expr_to_expr(&degrees).unwrap_or(degrees),
+      );
+    }
+    crate::syntax::map_children(e, &in_degrees)
+  }
+  let value = in_degrees(&value);
+  let given = call1(func, arg.clone());
+  (!crate::evaluator::expr_equal(&value, &given)).then_some(Ok(value))
+}
+
+/// A (hyperbolic) trig function of `ArcCot`, `ArcSec`, `ArcCsc` (and the
+/// hyperbolic duals) as the algebraic function that it is, through the
+/// inverse function of the reciprocal: `Cos[ArcCot[x]]` is
+/// `Cos[ArcTan[1/x]]`, `1/Sqrt[1 + x^(-2)]`. `Coth`, `Sech` and `Csch` of any
+/// inverse hyperbolic function are the reciprocals of `Tanh`, `Cosh` and
+/// `Sinh` of it.
+fn of_reciprocal_inverse(func: &str, arg: &Expr) -> Option<Expr> {
+  use crate::functions::primitive_rules::form;
+  let Expr::FunctionCall {
+    name: inverse,
+    args,
+  } = arg
+  else {
+    return None;
+  };
+  let [x] = &args[..] else { return None };
+  if inverse.strip_prefix("Arc") == Some(func) {
+    return Some(x.clone());
+  }
+  let hyperbolic = func.ends_with('h');
+  if hyperbolic != inverse.ends_with('h') {
+    return None;
+  }
+  let through = match inverse.as_str() {
+    "ArcCot" => "ArcTan",
+    "ArcSec" => "ArcCos",
+    "ArcCsc" => "ArcSin",
+    "ArcCoth" => "ArcTanh",
+    "ArcCsch" => "ArcSinh",
+    // (`Sqrt[(1 - x)/(1 + x)]` has the fractions of `1/x` cleared.)
+    "ArcSech" => {
+      let template = match func {
+        "Sinh" => "Sqrt[(1 - x$)/(1 + x$)] (1 + x$)/x$",
+        "Cosh" => "1/x$",
+        "Tanh" => "Sqrt[(1 - x$)/(1 + x$)] (1 + x$)",
+        "Coth" => "1/(Sqrt[(1 - x$)/(1 + x$)] (1 + x$))",
+        "Csch" => "x$/(Sqrt[(1 - x$)/(1 + x$)] (1 + x$))",
+        _ => return None,
+      };
+      return Some(form(template, &[("x$", x)]));
+    }
+    "ArcTanh" | "ArcCosh" | "ArcSinh" => {
+      let reciprocal = match func {
+        "Coth" => "Tanh",
+        "Sech" => "Cosh",
+        "Csch" => "Sinh",
+        _ => return None,
+      };
+      let value = crate::evaluator::evaluate_function_call_ast(
+        reciprocal,
+        std::slice::from_ref(arg),
+      )
+      .ok()?;
+      return Some(form("1/v$", &[("v$", &value)]));
+    }
+    _ => return None,
+  };
+  let reciprocal = form("1/x$", &[("x$", x)]);
+  crate::evaluator::evaluate_expr_to_expr(&call1(
+    func,
+    call1(through, reciprocal),
+  ))
+  .ok()
+}
+
 /// Reduce a (hyperbolic) trig function of an imaginary argument `I*z` to its
 /// counterpart, matching wolframscript:
 ///   Cos[I z]=Cosh[z], Sin[I z]=I Sinh[z], Tan[I z]=I Tanh[z],
@@ -1924,7 +2056,7 @@ pub fn sin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Sin expects 1 argument".into(),
     ));
   }
-  if let Some(r) = imaginary_arg_reduction("Sin", &args[0]) {
+  if let Some(r) = argument_reduction("Sin", &args[0]) {
     return r;
   }
   // Sin[Interval[...]] → range over the interval.
@@ -2097,7 +2229,7 @@ pub fn cos_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Cos expects 1 argument".into(),
     ));
   }
-  if let Some(r) = imaginary_arg_reduction("Cos", &args[0]) {
+  if let Some(r) = argument_reduction("Cos", &args[0]) {
     return r;
   }
   // Cos[Interval[...]] → range over the interval.
@@ -2473,7 +2605,7 @@ pub fn tan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Tan expects 1 argument".into(),
     ));
   }
-  if let Some(r) = imaginary_arg_reduction("Tan", &args[0]) {
+  if let Some(r) = argument_reduction("Tan", &args[0]) {
     return r;
   }
   // Tan[Interval[...]] — range over each span, accounting for poles.
@@ -2573,7 +2705,7 @@ pub fn sec_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Sec expects 1 argument".into(),
     ));
   }
-  if let Some(r) = imaginary_arg_reduction("Sec", &args[0]) {
+  if let Some(r) = argument_reduction("Sec", &args[0]) {
     return r;
   }
   // Sec[Interval[...]] — range over each span, accounting for poles and extrema.
@@ -2637,7 +2769,7 @@ pub fn csc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Csc expects 1 argument".into(),
     ));
   }
-  if let Some(r) = imaginary_arg_reduction("Csc", &args[0]) {
+  if let Some(r) = argument_reduction("Csc", &args[0]) {
     return r;
   }
   // Csc[Interval[...]] — range over each span, accounting for poles and extrema.
@@ -2700,7 +2832,7 @@ pub fn cot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Cot expects 1 argument".into(),
     ));
   }
-  if let Some(r) = imaginary_arg_reduction("Cot", &args[0]) {
+  if let Some(r) = argument_reduction("Cot", &args[0]) {
     return r;
   }
   // Cot[Interval[...]] — range over each span, accounting for poles.
@@ -4281,25 +4413,44 @@ fn fold_inverse_of_forward(name: &str, arg: &Expr) -> Option<Expr> {
   crate::evaluator::evaluate_expr_to_expr(&result).ok()
 }
 
-/// `ArcSinh[Sinh[u]]` and `ArcTanh[Tanh[u]]` at an exact real `u` fold to
-/// `u`: `Sinh` and `Tanh` are bijections of the real line, so unlike the
-/// circular case there is no range to reduce into. `None` for a symbolic,
-/// inexact or complex argument.
+/// An inverse hyperbolic function of its forward function at an exact real
+/// `u`: `ArcSinh[Sinh[u]]` is `u` (and so for `Tanh`, `Coth`, `Csch`, which
+/// are one-to-one), `ArcCosh[Cosh[u]]` and `ArcSech[Sech[u]]` are `Abs[u]`.
+/// Beyond the range of the real inverse, `ArcCos[Cosh[u]]` is `I Abs[u]`, a
+/// negated argument reflects at `Pi` (`ArcCos[-Cosh[u]]`) or shifts by `I Pi`
+/// (`ArcCosh[-Cosh[u]]`), and `ArcCosh[Cos[u]]` is `I ArcCos[Cos[u]]`. `None`
+/// for a symbolic, inexact or complex argument.
 fn fold_inverse_of_hyperbolic(name: &str, arg: &Expr) -> Option<Expr> {
-  let forward = match name {
-    "ArcSinh" => "Sinh",
-    "ArcTanh" => "Tanh",
+  use crate::functions::primitive_rules::form;
+  let (negated, inner) = match try_extract_negated(arg) {
+    Some(inner) => (true, inner),
+    None => (false, arg.clone()),
+  };
+  let Expr::FunctionCall {
+    name: ref forward,
+    ref args,
+  } = inner
+  else {
+    return None;
+  };
+  let [u] = &args[..] else { return None };
+  let template = match (name, forward.as_str(), negated) {
+    ("ArcSinh", "Sinh", false)
+    | ("ArcTanh", "Tanh", false)
+    | ("ArcCoth", "Coth", false)
+    | ("ArcCsch", "Csch", false) => "u$",
+    ("ArcCosh", "Cosh", false) | ("ArcSech", "Sech", false) => "Abs[u$]",
+    ("ArcCosh", "Cosh", true) | ("ArcSech", "Sech", true) => "Abs[u$] + I Pi",
+    ("ArcCos", "Cosh", false) | ("ArcSec", "Sech", false) => "I Abs[u$]",
+    ("ArcCos", "Cosh", true) | ("ArcSec", "Sech", true) => "Pi - I Abs[u$]",
+    ("ArcCosh", "Cos", false) => "Expand[I ArcCos[Cos[u$]]]",
+    ("ArcSech", "Sec", false) => "Expand[I ArcSec[Sec[u$]]]",
     _ => return None,
   };
-  let Expr::FunctionCall { name: inner, args } = arg else {
-    return None;
-  };
-  if inner != forward || args.len() != 1 || contains_inexact_real(&args[0]) {
+  if contains_inexact_real(u) || !try_eval_to_f64(u)?.is_finite() {
     return None;
   }
-  try_eval_to_f64(&args[0])?
-    .is_finite()
-    .then(|| args[0].clone())
+  Some(form(template, &[("u$", u)]))
 }
 
 pub fn arcsin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -4463,6 +4614,9 @@ pub fn arccos_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcCos expects exactly 1 argument".into(),
     ));
+  }
+  if let Some(folded) = fold_inverse_of_hyperbolic("ArcCos", &args[0]) {
+    return Ok(folded);
   }
   if let Some(folded) = fold_inverse_of_forward("ArcCos", &args[0]) {
     return Ok(folded);
@@ -5189,7 +5343,7 @@ pub fn sinh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Sinh expects 1 argument".into(),
     ));
   }
-  if let Some(r) = imaginary_arg_reduction("Sinh", &args[0]) {
+  if let Some(r) = argument_reduction("Sinh", &args[0]) {
     return r;
   }
   if let Some(r) = hyperbolic_imaginary_period("Sinh", &args[0]) {
@@ -5285,7 +5439,7 @@ pub fn cosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Cosh expects 1 argument".into(),
     ));
   }
-  if let Some(r) = imaginary_arg_reduction("Cosh", &args[0]) {
+  if let Some(r) = argument_reduction("Cosh", &args[0]) {
     return r;
   }
   if let Some(r) = hyperbolic_imaginary_period("Cosh", &args[0]) {
@@ -5352,7 +5506,7 @@ pub fn tanh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Tanh expects 1 argument".into(),
     ));
   }
-  if let Some(r) = imaginary_arg_reduction("Tanh", &args[0]) {
+  if let Some(r) = argument_reduction("Tanh", &args[0]) {
     return r;
   }
   if let Some(r) = hyperbolic_imaginary_period("Tanh", &args[0]) {
@@ -5411,7 +5565,7 @@ pub fn coth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Coth expects 1 argument".into(),
     ));
   }
-  if let Some(r) = imaginary_arg_reduction("Coth", &args[0]) {
+  if let Some(r) = argument_reduction("Coth", &args[0]) {
     return r;
   }
   if let Some(r) = hyperbolic_imaginary_period("Coth", &args[0]) {
@@ -5474,7 +5628,7 @@ pub fn sech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Sech expects 1 argument".into(),
     ));
   }
-  if let Some(r) = imaginary_arg_reduction("Sech", &args[0]) {
+  if let Some(r) = argument_reduction("Sech", &args[0]) {
     return r;
   }
   if let Some(r) = hyperbolic_imaginary_period("Sech", &args[0]) {
@@ -5530,7 +5684,7 @@ pub fn csch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if matches!(&args[0], Expr::Integer(0)) {
     return Ok(id_expr("ComplexInfinity"));
   }
-  if let Some(r) = imaginary_arg_reduction("Csch", &args[0]) {
+  if let Some(r) = argument_reduction("Csch", &args[0]) {
     return r;
   }
   if let Some(r) = hyperbolic_imaginary_period("Csch", &args[0]) {
@@ -5639,6 +5793,9 @@ pub fn arccosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcCosh expects 1 argument".into(),
     ));
+  }
+  if let Some(folded) = fold_inverse_of_hyperbolic("ArcCosh", &args[0]) {
+    return Ok(folded);
   }
   if let Some(r) = try_complex_inverse_trig("ArcCosh", &args[0]) {
     return r;
@@ -5896,6 +6053,9 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcCoth expects 1 argument".into(),
     ));
   }
+  if let Some(folded) = fold_inverse_of_hyperbolic("ArcCoth", &args[0]) {
+    return Ok(folded);
+  }
   if let Some(r) = on_real_axis_via_reciprocal("ArcCoth", "ArcTanh", &args[0]) {
     return r;
   }
@@ -6035,6 +6195,9 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcSech expects 1 argument".into(),
     ));
+  }
+  if let Some(folded) = fold_inverse_of_hyperbolic("ArcSech", &args[0]) {
+    return Ok(folded);
   }
   if let Some(r) = on_real_axis_via_reciprocal("ArcSech", "ArcCosh", &args[0]) {
     return r;
@@ -6208,6 +6371,9 @@ pub fn arcsec_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcSec expects 1 argument".into(),
     ));
   }
+  if let Some(folded) = fold_inverse_of_hyperbolic("ArcSec", &args[0]) {
+    return Ok(folded);
+  }
   if let Some(folded) = fold_inverse_of_forward("ArcSec", &args[0]) {
     return Ok(folded);
   }
@@ -6260,6 +6426,9 @@ pub fn arccsch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcCsch expects 1 argument".into(),
     ));
+  }
+  if let Some(folded) = fold_inverse_of_hyperbolic("ArcCsch", &args[0]) {
+    return Ok(folded);
   }
   if let Some(r) = on_real_axis_via_reciprocal("ArcCsch", "ArcSinh", &args[0]) {
     return r;

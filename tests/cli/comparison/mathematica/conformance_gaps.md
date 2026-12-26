@@ -16373,3 +16373,156 @@ The pictures agree, their expressions do not:
   `BellY` of a 2×4 matrix differs.
 - `FactorialPower[5, 2^63]` exhausts the memory of the reference kernel.
 - `Speak` returns `Null` only where speech can be played.
+
+## Mutated test snippets
+
+Found by replacing one part of a test snippet by another value.
+
+- `FindDivisions[{x1, x2}, n, k]` for a base `k` other than 10 picks finer
+  steps than WL: `FindDivisions[{0, 7}, 5, 2]` has step 1 instead of 2, and
+  `FindDivisions[{0, 10}, 10, 3]` step 1 instead of 3/2. WL also divides
+  powers of the base by 2, 4 and 5 (6/5 in base 6, 16/5 in base 16).
+- Messages about a wrong number of parameters of a distribution come once per
+  internal use (`Skewness[UniformDistribution[{a, b}, {a, b}]]`), and WL
+  repeats some about their values (`CDF[NormalDistribution[0, 0], x]`).
+- `HazardFunction` of `HypergeometricDistribution` and higher central moments
+  of `HypergeometricDistribution`, `TsallisQGaussianDistribution` and
+  `GompertzMakehamDistribution` with symbolic parameters stay unevaluated.
+- `ErlangC[c, a]` with a symbolic number of servers stays unevaluated.
+- `Sign` and `Arg` of an `Around` stay unevaluated.
+- `FindInstance` names other instances over the integers and none on a circle
+  over the rationals (`x^2 + y^2 == 1 && x > 0 && y > 0`).
+- Inverse Jacobi functions of real arguments outside their real range, such
+  as `InverseJacobiNS[0.5, -1]`, are the conjugate value or a period away.
+- `Variables[x Sin[1] + x Cos[1] + y]` is `{y, x}`: terms with a constant
+  function value come after a plain symbol.
+- Convergent geometric sums over square roots are not split:
+  `Sum[2^(-n/2), {n, 0, Infinity}]` is `2 + Sqrt[2]` in WL and
+  `Sum[E^(-n/2), {n, 0, Infinity}]` is `1 + (-1 + Sqrt[E])^(-1)`.
+- `Sum::div` is missing for `Prime[n]`, `Tan[n]`, `1/Prime[n]` and
+  `1/(n Log[n])`; `Sum[Sqrt[n + 1] - Sqrt[n], {n, 1, Infinity}]` is reported
+  as divergent where WL gives -1. Sums to infinity with a factor `Boole[n < 3]`
+  stay unevaluated.
+- `Product[Sin[n], {n, 1, Infinity}]` and that of `Cos[n]` are 0 in WL.
+- `FunctionExpand` of `Sin`, `Cos` and `Tan` of a multiple of `ArcTan[x]`
+  stays unevaluated.
+- `Integrate` of a power of `x` times `Sec`, `Csc`, … of `a x + b` stays
+  unevaluated, and `x^2 Csc[2 x]` keeps a common factor of 2.
+- `PseudoInverse` of a symbolic matrix that is neither a row nor a column
+  stays unevaluated.
+- `Decompose[x^2 + y]` with other symbols in the coefficients stays
+  unevaluated.
+- `D[UnitTriangle[x], x]` stays a `Derivative`.
+- `SetPrecision[1.5, -2]` is a number without precision in WL.
+- `Floor[z, z]` of an inexact complex `z` falls one step short in WL
+  (`4.2 + 1.2 I` for `1.5 + 2.7 I`).
+- A pure function with an invalid parameter (`Function[{x, 7}, x + y][1, 2]`)
+  is still applied.
+- Contradictions between `Element` and an order (`Element[x, Integers] &&
+  1 < x < 2`) are not reported.
+- `Reduce` of `a x y == b` and of `y/(x - 1) == 8` for `y` leaves out the
+  conditions on the other symbols.
+- `Sum[n a^n, {n, 1/2, Infinity}]` stays unevaluated, and
+  `Sum[x^(2 n), {n, 1/2, Infinity}]` is written `x/(1 - x^2)`.
+- `Integrate[E^(a x^3), {x, 0, 1}]` stays unevaluated.
+- `Apart[1/((x - Sqrt[2]) (x + Sqrt[2]))]` is not split over the radicals.
+- `Series[f, x -> x0]` cuts off right after a leading term left by a
+  cancellation (`Sinh[x] - x`, `Cot[x] - 1/x`) where WL names the next one.
+- `Product[E^(-1/n), {n, 1, Infinity}]` is 0 in WL.
+- An unknown attribute in `Function[x, x, foo]` is not reported.
+- `FourierTransform[E^(-t^2), t, 2]` at a number stays unevaluated in WL.
+- `Between[x, CenteredInterval[c, r]]` of a symbol `x` stays unevaluated; WL
+  compares with the ends of the interval, rounded outward to dyadic numbers.
+- `Series` at a branch point ignores assumptions: `Series[Log[x], {x, 0, 3},
+  Assumptions -> x < 0]` reports `Power::infy`, and `Series[ExpIntegralEi[x],
+  {x, 0, 3}]` lacks the term `-I Pi Floor[(Pi + Arg[x])/(2 Pi)]`.
+- `Solve[Abs[x + 1]^3 == 8, x]` stays unevaluated,
+  `Solve[Abs[x]^3 == 4, x, Reals]` gives radicals instead of `Root` objects,
+  and `Solve[Sin[x] > 0, x, Reals]` reports `Solve::naqs`.
+- `SmithDecomposition[{{1, 1/2}, {2, 3}}]` differs in the signs of the
+  transformation matrices.
+- `Mean[UniformSumDistribution[3, {{1, 2}, {3, 4}}]]` and
+  `Integrate[Tan[x], {x, 0, 1}, Tan[x]]` do not report their arguments.
+- `Quantile[SinghMaddalaDistribution[q, a, b], p]` of a symbolic `p` stays
+  unevaluated.
+- `Simplify[-1/2 + 1/(2 x)]` is `(-1 + x^(-1))/2` in WL, and
+  `FullSimplify[(-2 - 4 x)/(1 + 5 x)]` is `-((2 + 4 x)/(1 + 5 x))`.
+- `Together[x/b^2 + x^2/b]` is `(x*(1 + b*x))/b^2` where WL keeps
+  `x + b*x^2`.
+- `E^(I Pi + I Log[2])` is `-2^I`; WL keeps the exponential.
+- `DiscreteRatio[n^2, n + 1]` is 1 in WL.
+- `Expand` of sums of lists of unequal length repeats `Thread::tdlen` a
+  different number of times.
+- The third and fourth moments of `SinghMaddalaDistribution` stay unevaluated.
+- `Simplify[1/x > 0]` is `x > 0` and `Simplify[1/x - 1 > 0]` is `x > x^2` in
+  WL. A conjunction of bounds is not joined to one chain
+  (`-7 < x < 1`), and the branches of a `Piecewise` keep their order.
+- `Simplify[2 Sqrt[2] - 4 Sqrt[3]]` takes out the 2 in WL, but
+  `FullSimplify[4 Sqrt[2] - 8 Sqrt[30]]` does not take out the 4.
+- `Abs[2^x a]` is `2^Re[x] Abs[a]` in WL.
+- `Roots[x^2 - 3 x + 2 == 0, x, 3]` lists the roots in the reverse order after
+  the complaint about its third argument.
+- `CharacterName[c, "UnicodeName"]`, `"TeXName"` and `"HTMLName"` stay
+  unevaluated.
+- `Nearest[{1, x, 3}, 2]` ignores the symbol instead of reporting
+  `Nearest::neard`.
+- An option given twice is not accepted by `Det` (`Modulus -> 47,
+  Modulus -> 47`).
+- `Solve[1/x == 16., x]` does not report `Solve::ratnz`.
+- Missing messages: `Tabular::ndata` and `Tabular::rlist`,
+  `FunctionMonotonicity::bcond`, `FunctionSign::bcond`,
+  `FunctionMeromorphic::nonopt`, `TopologicalSort::optrs`,
+  `CycleIndexPolynomial::permlist`, `CompleteGraph::ilsmp`,
+  `Cycles::intpoint`, and `CellularAutomaton::offts` for a list of steps.
+- `StringSplit["a1b2", {"1", Sqrt[2]}]` accepts the invalid pattern.
+- `AsymptoticLess[Sin[x], 1, a -> Infinity]` is `Sin[x] == 0` in WL.
+- `BooleanConvert`, `BooleanMinterms` and `BooleanMinimize` choose another of
+  the minimal forms for some functions of four or more variables
+  (`BooleanConvert[BooleanFunction[51569, 4][a, b, c, d]]`).
+- `SatisfiabilityInstances[If[a, b, c], {a, b, c}]` finds another instance.
+- `Divisible[6, 2, 2]` is `True` and `Divisible[7, 2, 1]` is `False` in WL,
+  which accepts more than two arguments.
+- `GegenbauerC[1/2, 2, x]` and other half-integer degrees stay unevaluated.
+- `FindFit` and `NonlinearModelFit` with symbolic data stay unevaluated where
+  WL solves for the parameters; the property argument of `FindFit` is ignored.
+- `RomanNumeral[5000]` stays unevaluated.
+- `Integrate[Sin[x^3], x]`, `Integrate[x LogIntegral[x], x]` and
+  `ContinuedFractionK[k, {k, a}]` stay unevaluated.
+- `FourierCoefficient[t^4, t, n]` stays unevaluated for degrees above 3
+  unless `n` is 0.
+- `Sum[n, {n, Infinity, 3}]` is `-Infinity` and stays unevaluated in WL, as
+  does `Sum[n, {n, Sqrt[-2], 4}]`.
+- `ExpandAll` does not report unknown options.
+- `Integrate[Log[2 x + 1]^2, x]` and `Integrate[ArcTan[2 x + 1], x]` are
+  grouped differently.
+- `Exp[1.*^10]` and other results past about `10^(6 10^8)` are `Infinity` or
+  `Overflow[]`; WL has arbitrary-precision numbers up to `$MaxNumber`.
+- A negative string term does not sort by its string (`"e" - "c"` is
+  `-"c" + "e"` in WL).
+- `ContinuedFractionK[n, {n, 1, Infinity}]` and other infinite continued
+  fractions with polynomial terms, and symbolic lengths, stay unevaluated.
+- `MittagLefflerE` of negative orders, of order `3/2` and with three
+  arguments has no closed forms.
+- `Reduce[E^x <= c, x]` and `Reduce[Abs[x]^3 <= 2, x]` treat `x` as real.
+- `Series[Sign[x + 1], {x, 0, 2}]` differentiates `Sign`.
+- `GaussianMatrix[{3, 0.7}, {3, 3, 1}]` (derivatives of higher rank) stays
+  unevaluated.
+- `Sum[KroneckerDelta[n - m], {n, 0, Infinity}]` is `UnitStep[m]` in WL.
+- `Solve[x^2 == 2, Modulus -> 7]` needs its variables named.
+- `Reduce[x^3 + x == y && y > 0, x]` gives the radicals instead of `Root`
+  objects of the real and imaginary parts, and `Reduce[x^6 + x^3 == y, x]`
+  stays unevaluated.
+- `Reduce[x^4 - y^2 == 0, x]` has roots of `y^2` instead of `Sqrt[y]`, and
+  `Reduce[E^b > 12, b]` treats `b` as real.
+- `Solve[E^b == 12 a, b, Reals]` does not state the condition `a > 0`.
+- `Series[EllipticE[m], {m, 1, 1}]` (logarithmic terms) stays unevaluated.
+- `Trace[expr, form]` is not implemented.
+- `Integrate[x^2 Cot[2 x], x]` keeps its factors apart, and
+  `Integrate[x^3 Tanh[2 x + 1], x]` stays unevaluated.
+- `Sum[1/2^k, {k, 1, Infinity}, {k, 1, Infinity}]` (an index given twice) is 1
+  in WL and diverges here.
+- `FourierCosTransform[Exp[-t^3], t, w]` stays unevaluated.
+- `AdjacencyMatrix` of a graph with loops gives a list, not a `SparseArray`.
+- `NIntegrate` complains once about symbolic limits or integrands, WL three
+  times.
+- Messages about numbers as arguments (`Clip::rtwo`) are laid out in one line.

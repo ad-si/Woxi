@@ -65,7 +65,13 @@ fn parse_color(e: &Expr) -> Option<Color> {
   // `Opacity[a, color]` is that color with alpha `a`.
   if name == "Opacity" && args.len() == 2 && is_number(&args[0]) {
     let mut color = parse_color(&args[1])?;
-    color.alpha = Some(args[0].clone());
+    // (Between 0 and 1.)
+    let alpha = match crate::functions::math_ast::try_eval_to_f64(&args[0]) {
+      Some(a) if a > 1.0 => Expr::Integer(1),
+      Some(a) if a < 0.0 => Expr::Integer(0),
+      _ => args[0].clone(),
+    };
+    color.alpha = Some(alpha);
     return Some(color);
   }
   let n = component_count(name)?;

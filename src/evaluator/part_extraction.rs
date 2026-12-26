@@ -97,6 +97,27 @@ fn extract_span_from_items(
   step_expr: Option<&Expr>,
   rebuild: impl FnOnce(Vec<Expr>) -> Expr,
 ) -> Result<Expr, InterpreterError> {
+  let whole = |e: &Expr| match e {
+    Expr::Integer(_) | Expr::BigInteger(_) => true,
+    Expr::Real(f) => f.fract() == 0.0,
+    Expr::Identifier(s) => s == "All",
+    Expr::FunctionCall { name, .. } => name == "UpTo",
+    _ => false,
+  };
+  if [Some(start_expr), Some(end_expr), step_expr]
+    .into_iter()
+    .flatten()
+    .any(|e| !whole(e))
+  {
+    crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+      "Part::span: ",
+      index,
+      " is not a valid Span specification. A Span specification should be 1, \
+       2 or 3 machine-sized integers separated by ;;. (Any of the integers \
+       can be omitted or replaced with All.)",
+    ));
+    return Ok(part_take_unevaluated(expr, index));
+  }
   let len = items.len() as i64;
   let start_raw = if matches!(start_expr, Expr::Identifier(s) if s == "All") {
     1
@@ -432,6 +453,17 @@ pub fn try_apply_part_indices(
     // Part[expr, {i1, i2, ...}, rest...] → {Part[expr, i1, rest...], ...}
     // (map remaining indices over each extracted element, like All does)
     if rest.is_empty() {
+      return take_part_step(expr, idx);
+    }
+    // A position the expression lacks fails the whole list, which reports
+    // it.
+    if let Some(len) = positional_length(expr)
+      && let Some(positions) = sub_indices
+        .iter()
+        .map(simple_position)
+        .collect::<Option<Vec<i64>>>()
+      && positions.iter().any(|p| p.unsigned_abs() > len as u64)
+    {
       return take_part_step(expr, idx);
     }
     let mut results = Vec::with_capacity(sub_indices.len());

@@ -3323,7 +3323,15 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
       named_char_to_expr(s)
     }
     // An omitted element or argument (`{a,,b}`, `f[a,]`) is `Null`.
-    Rule::OmittedArg | Rule::OmittedTrailingArg => null_expr(),
+    Rule::OmittedArg
+    | Rule::OmittedTrailingArg
+    | Rule::AssociationOmittedLast => {
+      crate::emit_message(
+        "Syntax::com: Warning: comma encountered with no adjacent \
+         expression. The expression will be treated as Null. .",
+      );
+      null_expr()
+    }
     Rule::Identifier
       if pair.as_str().starts_with(HOISTED_PREFIX)
         && let Some(literal) =
@@ -6479,8 +6487,10 @@ fn parse_association(pair: Pair<Rule>) -> Expr {
     let args: Vec<Expr> = inner_pairs
       .into_iter()
       .map(|p| match p.as_rule() {
-        Rule::AssociationItem => parse_association_item(p),
-        _ => pair_to_expr(p.into_inner().next().unwrap()),
+        Rule::AssociationNonRuleItem => {
+          pair_to_expr(p.into_inner().next().unwrap())
+        }
+        _ => pair_to_expr(p),
       })
       .collect();
     call("Association", args)
@@ -11904,6 +11914,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         && args.len() == 2
         && is_output
         && let Expr::List(_) = &args[0]
+        && matches!(&args[1], Expr::String(t)
+          if crate::evaluator::dispatch::argument_messages::
+            numeric_array_holds(t, &args[0]))
         && !matches!(&args[1], Expr::String(t)
           if !crate::evaluator::dispatch::evaluation_control::NUMERIC_ARRAY_TYPES
             .contains(&t.as_str()))
@@ -12234,17 +12247,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if (name == "Factorial" || name == "Factorial2") && args.len() == 1 {
         let suffix = if name == "Factorial2" { "!!" } else { "!" };
         let arg_str = fmt(&args[0]);
-        // `!` (610) binds tighter than every operator but the application
-        // shorthands and compositions: `(a^b)!`, `(a . b)!`, `(-2)!`,
-        // `(2/3)!`, `(a!)!`, `(x_)!`, but `a /@ b!`.
-        let needs_parens = printed_infix_precedence(&args[0])
-          .is_some_and(|p| p < 49)
-          || prints_as_not(&args[0])
-          || is_negative_or_fraction_literal(&args[0])
-          || matches!(&args[0], Expr::FunctionCall { name: n, args: a }
-            if (n == "Factorial" || n == "Factorial2") && a.len() == 1);
-        let needs_parens = needs_parens && !prints_as_call(&arg_str);
-        if needs_parens {
+        if factorial_operand_needs_parens(&args[0], &arg_str) {
           return format!("({arg_str}){suffix}");
         }
         return format!("{arg_str}{suffix}");
@@ -20955,6 +20958,19 @@ fn scientific_textbox(text: &str) -> TextBox {
 }
 
 fn expr_to_textbox(expr: &Expr) -> TextBox {
+  if let Expr::FunctionCall { name, args } = expr
+    && is_factorial_call(expr)
+  {
+    let operand = expr_to_textbox(&args[0]);
+    let operand =
+      if factorial_operand_needs_parens(&args[0], &expr_to_output(&args[0])) {
+        parenthesize(&operand)
+      } else {
+        operand
+      };
+    let suffix = if name == "Factorial2" { "!!" } else { "!" };
+    return TextBox::hconcat(&[operand, TextBox::atom(suffix)]);
+  }
   // Derivative[n][f][args] → f'[args], f''[args], ... in OutputForm.
   if let Some(short) = derivative_shorthand(expr) {
     return TextBox::atom(&short);
@@ -22242,6 +22258,18 @@ fn is_infix_display_call(e: &Expr) -> bool {
     ))
     // The prefix `±a` binds looser than `^` as well: `(±a)^2`.
     || (args.len() == 1 && matches!(name.as_str(), "PlusMinus" | "MinusPlus")))
+}
+
+/// Whether the operand of `!`, printed as `text`, is bracketed: `!` (610)
+/// binds tighter than every operator but the application shorthands and
+/// compositions: `(a^b)!`, `(a . b)!`, `(-2)!`, `(2/3)!`, `(a!)!`, `(x_)!`,
+/// but `a /@ b!`.
+fn factorial_operand_needs_parens(operand: &Expr, text: &str) -> bool {
+  (printed_infix_precedence(operand).is_some_and(|p| p < 49)
+    || prints_as_not(operand)
+    || is_negative_or_fraction_literal(operand)
+    || is_factorial_call(operand))
+    && !prints_as_call(text)
 }
 
 /// Wrap a box in parentheses on the baseline row.
