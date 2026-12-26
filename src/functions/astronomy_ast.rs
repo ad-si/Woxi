@@ -1908,19 +1908,88 @@ impl Star {
     }
   }
 
-  /// A classic (pre-Entity) property value: plain numbers in the
-  /// catalog's units — right ascension in decimal hours, declination in
-  /// degrees.
+  /// A property value: a right ascension in decimal hours and a declination
+  /// in degrees to six digits, the magnitude to three.
   fn property(&self, property: &str) -> Option<Expr> {
+    let digits = |v: f64, precision: i32| {
+      // Rounded to that many significant digits.
+      let shown = format!("{:.*e}", precision as usize - 1, v);
+      let v: f64 = shown.parse().unwrap_or(v);
+      Expr::BigFloat(v.to_string(), f64::from(precision))
+    };
     match property {
-      "Name" => Some(Expr::String(self.canonical_name())),
-      "RightAscension" => Some(Expr::Real(self.ra_hours)),
-      "Declination" => Some(Expr::Real(self.dec_deg)),
-      "ApparentMagnitude" => Some(Expr::Real(self.vmag)),
+      "Name" => Some(Expr::String(spelled_star_name(&self.canonical_name()))),
+      "RightAscension" => Some(call(
+        "Quantity",
+        vec![digits(self.ra_hours, 6), str_expr("HoursOfRightAscension")],
+      )),
+      "Declination" => Some(call(
+        "Quantity",
+        vec![digits(self.dec_deg, 6), str_expr("AngularDegrees")],
+      )),
+      "ApparentMagnitude" => Some(digits(self.vmag, 3)),
       "HipparcosNumber" => Some(Expr::Integer(self.hip as i128)),
       _ => None,
     }
   }
+}
+
+/// A star's identifier as its name is written: `"RigelKentaurusA"` is
+/// `"Rigel Kentaurus A"` and `"Pi4Orionis"` is `"\u{3c0} 4 Orionis"`.
+fn spelled_star_name(id: &str) -> String {
+  const LETTERS: [(&str, char); 24] = [
+    ("Alpha", '\u{3b1}'),
+    ("Beta", '\u{3b2}'),
+    ("Gamma", '\u{3b3}'),
+    ("Delta", '\u{3b4}'),
+    ("Epsilon", '\u{3b5}'),
+    ("Zeta", '\u{3b6}'),
+    ("Eta", '\u{3b7}'),
+    ("Theta", '\u{3b8}'),
+    ("Iota", '\u{3b9}'),
+    ("Kappa", '\u{3ba}'),
+    ("Lambda", '\u{3bb}'),
+    ("Mu", '\u{3bc}'),
+    ("Nu", '\u{3bd}'),
+    ("Xi", '\u{3be}'),
+    ("Omicron", '\u{3bf}'),
+    ("Pi", '\u{3c0}'),
+    ("Rho", '\u{3c1}'),
+    ("Sigma", '\u{3c3}'),
+    ("Tau", '\u{3c4}'),
+    ("Upsilon", '\u{3c5}'),
+    ("Phi", '\u{3c6}'),
+    ("Chi", '\u{3c7}'),
+    ("Psi", '\u{3c8}'),
+    ("Omega", '\u{3c9}'),
+  ];
+  if id.starts_with("HIP") {
+    return id.to_string();
+  }
+  let mut words: Vec<String> = Vec::new();
+  let mut previous: Option<char> = None;
+  for c in id.chars() {
+    let starts = match previous {
+      None => true,
+      Some(p) => {
+        (c.is_uppercase() && !p.is_whitespace())
+          || (c.is_ascii_digit() && !p.is_ascii_digit())
+      }
+    };
+    if starts {
+      words.push(String::new());
+    }
+    if let Some(word) = words.last_mut() {
+      word.push(c);
+    }
+    previous = Some(c);
+  }
+  if words.len() > 1
+    && let Some((_, letter)) = LETTERS.iter().find(|(n, _)| *n == words[0])
+  {
+    words[0] = letter.to_string();
+  }
+  words.join(" ")
 }
 
 struct StarCatalog {

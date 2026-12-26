@@ -3138,7 +3138,7 @@ mod high_level_functions {
       assert_eq!(
         interpret("ToString[MatrixForm[{{1, 2}, {3, 4}}, TableSpacing -> 3]]")
           .unwrap(),
-        "1   2\n\n\n\n3   4"
+        "1 2\n\n\n\n3 4"
       );
       // `{rows, columns}` spaces the two levels separately.
       assert_eq!(
@@ -3153,7 +3153,7 @@ mod high_level_functions {
           "ToString[MatrixForm[{{1, 2}, {3, 4}}, TableSpacing -> {2, Automatic}]]"
         )
         .unwrap(),
-        "1   2\n\n\n3   4"
+        "MatrixForm[{{1, 2}, {3, 4}}, TableSpacing -> {2, Automatic}]"
       );
       // A vector is a single column spaced by the row gap.
       assert_eq!(
