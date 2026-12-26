@@ -13038,6 +13038,33 @@ mod tests {
     assert!(dump.contains("label: \"σ₁₂= \""), "{dump}");
   }
 
+  /// A slider label with a letter subscript (`Subscript[Style["T", Italic],
+  /// "min"]`) lowers the script as a real subscript run, the same as one
+  /// whose letters have no Unicode subscript form (`"ref"`), rather than
+  /// folding it into the Unicode letter subscripts `ₘᵢₙ` most fonts lack.
+  /// Digit subscripts still use their reliable Unicode glyphs.
+  #[test]
+  fn control_label_lowers_letter_subscript_as_script_run() {
+    let code = r#"Manipulate[a + b + c, {{a, 0, Subscript[Style["T", Italic], "min"]}, 0, 1},
+      {{b, 0, Subscript[Style["T", Italic], "ref"]}, 0, 1},
+      {{c, 0, Subscript["x", 2]}, 0, 1}]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let state = ManipulateState::from_expr(&expr).expect("widget should build");
+    for (i, script) in [(0, "min"), (1, "ref")] {
+      let ControlState::Continuous { label_runs, .. } = &state.controls[i]
+      else {
+        panic!("expected a slider: {:?}", state.controls[i]);
+      };
+      assert_eq!(label_runs.len(), 2, "runs: {label_runs:?}");
+      assert!(label_runs[0].italic && !label_runs[0].subscript);
+      assert_eq!(label_runs[1].text, script, "runs: {label_runs:?}");
+      assert!(label_runs[1].subscript, "runs: {label_runs:?}");
+    }
+    let dump = format!("{:?}", state.controls[2]);
+    assert!(dump.contains("label: \"x₂\""), "{dump}");
+  }
+
   /// A toggle captioned with a typeset derivative operator
   /// (`\!\(\*FractionBox[\(\[DifferentialD]\), \(\[DifferentialD]x\)]\)`)
   /// reads `ⅆ/ⅆx`, not the evaluated `ⅆ/DifferentialD[x]` source.
