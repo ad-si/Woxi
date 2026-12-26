@@ -12491,7 +12491,10 @@ primitives, so their Graphics expressions and `Cases` over them differ.
 The linear gauges' `GaugeMarkers -> "BarMarker"` (parallel bars from the
 start of the scale, one strip per value) and `GaugeLabels` placement (a
 text beside the scale, `Placed[label, side]` picking the side) approximate
-WL's look rather than reproduce its geometry.
+WL's look rather than reproduce its geometry. `ThermometerGauge`'s bare
+`GaugeLabels -> "Value"` tag rounds the value to the decimals of the
+scale's minor tick gap (`4.06133` on `{0, 10}` shows `4.1`); WL's exact
+rounding rule is inferred from rendered output, not verified.
 `AngularGauge` takes only one marker other than its needle, `GaugeMarkers ->
 Placed[ChartElementData["Sector"], "DivisionInterval"]`, always as a ring of
 20 sectors.
