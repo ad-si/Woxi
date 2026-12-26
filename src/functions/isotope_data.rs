@@ -2740,7 +2740,6 @@ fn chart_property(iso: &Isotope, property: &str) -> Option<Expr> {
         .collect::<Vec<_>>()
         .into(),
     ),
-    "BranchingRatios" if row.half_life.is_none() => missing("NotApplicable"),
     "BranchingRatios" => Expr::List(
       modes
         .iter()
@@ -2751,15 +2750,13 @@ fn chart_property(iso: &Isotope, property: &str) -> Option<Expr> {
         .collect::<Vec<_>>()
         .into(),
     ),
-    "DecayModeSymbols" if row.half_life.is_none() => missing("NotApplicable"),
     "DecayModeSymbols" => Expr::List(
       modes
         .iter()
-        .map(|(c, _, m)| str_expr(&decay_mode_symbol(c, *m)))
+        .map(|(c, _, m)| decay_mode_symbol(c, *m))
         .collect::<Vec<_>>()
         .into(),
     ),
-    "DecayEnergies" if row.half_life.is_none() => missing("NotApplicable"),
     "DecayEnergies" => Expr::List(
       modes
         .iter()
@@ -2793,19 +2790,63 @@ fn chart_property(iso: &Isotope, property: &str) -> Option<Expr> {
   })
 }
 
-/// The short symbol of a NUBASE decay code: `α`, `β-`, `β+`, `EC`, `SF`,
-/// `2β-`, `β-n`, … — the Greek letters spelled out, everything else (the
-/// emitted nucleons, a cluster's `14C`) kept as NUBASE writes it.
+/// The short symbol of a NUBASE decay code as wolframscript typesets it:
+/// `α`, `SF`, `ϵ` for an electron capture, `Superscript["β", "-"]`,
+/// `Row[{2, Superscript["β", "-"]}]`, a delayed emission as
+/// `Row[{Superscript["β", "-"], "n"}]`, and a cluster as
+/// `Row[{Superscript["", "14"], "C"}]`.
 fn decay_mode_symbol(
   code: &str,
   mode: Option<(&'static str, Option<(i128, i128)>)>,
-) -> String {
+) -> Expr {
+  let row = |parts: Vec<Expr>| call("Row", vec![Expr::List(parts.into())]);
+  let superscript = |base: &str, sign: &str| {
+    call("Superscript", vec![str_expr(base), str_expr(sign)])
+  };
+  let cluster = |code: &str| {
+    let digits: String =
+      code.chars().take_while(char::is_ascii_digit).collect();
+    let symbol = &code[digits.len()..];
+    row(vec![superscript("", &digits), str_expr(symbol)])
+  };
   if matches!(mode, Some(("cluster emission", _))) {
-    return code.to_string();
+    return cluster(code);
   }
-  match code {
-    "e+" => "β+".to_string(),
-    _ => code.replace('B', "β").replace('A', "α"),
+  if let Some((first, second)) = code.split_once('+')
+    && code.starts_with(|c: char| c.is_ascii_digit())
+    && !second.is_empty()
+  {
+    return row(vec![cluster(first), str_expr(" +"), cluster(second)]);
+  }
+  let greek = |s: &str| s.replace('A', "\u{3b1}");
+  let (code, twice) = match code.strip_prefix('2') {
+    Some(rest) if rest.starts_with(['B', 'E']) => (rest, true),
+    _ => (code, false),
+  };
+  let (particle, emitted) = match code {
+    "EC" => (str_expr("\u{3f5}"), ""),
+    "e+" => (superscript("\u{3b2}", "+"), ""),
+    _ => match code
+      .strip_prefix("B-")
+      .map(|rest| ("-", rest))
+      .or_else(|| code.strip_prefix("B+").map(|rest| ("+", rest)))
+    {
+      Some((sign, rest)) => (superscript("\u{3b2}", sign), rest),
+      None => return str_expr(&greek(code)),
+    },
+  };
+  let mut parts = Vec::new();
+  if twice {
+    parts.push(Expr::Integer(2));
+  }
+  parts.push(particle);
+  if !emitted.is_empty() {
+    parts.push(str_expr(&greek(emitted)));
+  }
+  if parts.len() == 1 {
+    parts.pop().unwrap()
+  } else {
+    row(parts)
   }
 }
 
@@ -3042,8 +3083,7 @@ fn get_isotope_property(iso: &Isotope, property: &str) -> Expr {
       None => missing_not_available(),
     },
     // A two-row grid: the mass number above and the atomic number below on
-    // the left, the element symbol spanning both rows, and the neutron
-    // number below on the right — the way wolframscript returns it.
+    // the left, the element symbol spanning both rows.
     "FullSymbol" => {
       match crate::functions::element_data::element_symbol_and_name(
         iso.atomic_number,
@@ -3058,67 +3098,52 @@ fn get_isotope_property(iso: &Isotope, property: &str) -> Expr {
 }
 
 /// The isotope's common English name: the lowercase element name followed
-/// by the mass number (`"carbon 12"`), except for the hydrogen isotopes,
-/// which have names of their own (`"hydrogen"`, `"deuterium"`,
+/// by the mass number (`"carbon-12"`), except for the hydrogen isotopes,
+/// which have names of their own (`"protium"`, `"deuterium"`,
 /// `"tritium"`).
 fn isotope_common_name(iso: &Isotope) -> String {
   match (iso.atomic_number, iso.mass_number) {
-    (1, 1) => "hydrogen".to_string(),
+    (1, 1) => "protium".to_string(),
     (1, 2) => "deuterium".to_string(),
     (1, 3) => "tritium".to_string(),
-    _ => format!("{} {}", iso.element_name.to_lowercase(), iso.mass_number),
+    _ => format!("{}-{}", iso.element_name.to_lowercase(), iso.mass_number),
   }
 }
 
-/// `Grid[{{Style[A, Smaller], sym, ""}, {Style[Z, Smaller], SpanFromAbove,
-/// Style[N, Smaller]}}, Alignment -> …, Spacings -> {0, 0}]`.
+/// `Grid[{{Style[A, Smaller, …], sym}, {Style[Z, Smaller, …],
+/// SpanFromAbove}}, Alignment -> …, Spacings -> {0, 0}]`.
 fn full_symbol_grid(iso: &Isotope, sym: &str) -> Expr {
+  let ident = |s: &str| Expr::Identifier(s.to_string());
+  let list = |items: Vec<Expr>| Expr::List(items.into());
   let smaller = |n: i128| {
     call(
       "Style",
-      vec![Expr::Integer(n), Expr::Identifier("Smaller".to_string())],
+      vec![
+        Expr::Integer(n),
+        ident("Smaller"),
+        crate::helpers::rule_expr(
+          ident("LightDarkAutoColorRules"),
+          Expr::Association(vec![(str_expr("MarkedColors"), ident("True"))]),
+        ),
+      ],
     )
   };
-  let ident = |s: &str| Expr::Identifier(s.to_string());
-  let rule = |name: &str, value: Expr| Expr::Rule {
-    pattern: Box::new(ident(name)),
-    replacement: Box::new(value),
-  };
-  let rows = Expr::List(
-    vec![
-      Expr::List(
-        vec![smaller(iso.mass_number), str_expr(sym), str_expr("")].into(),
-      ),
-      Expr::List(
-        vec![
-          smaller(iso.atomic_number),
-          ident("SpanFromAbove"),
-          smaller(iso.mass_number - iso.atomic_number),
-        ]
-        .into(),
-      ),
-    ]
-    .into(),
-  );
+  let rows = list(vec![
+    list(vec![smaller(iso.mass_number), str_expr(sym)]),
+    list(vec![smaller(iso.atomic_number), ident("SpanFromAbove")]),
+  ]);
+  let alignment = list(vec![
+    list(vec![ident("Right"), ident("Center")]),
+    list(vec![ident("Center")]),
+  ]);
   call(
     "Grid",
     vec![
       rows,
-      rule(
-        "Alignment",
-        Expr::List(
-          vec![
-            Expr::List(
-              vec![ident("Right"), ident("Center"), ident("Left")].into(),
-            ),
-            Expr::List(vec![ident("Center")].into()),
-          ]
-          .into(),
-        ),
-      ),
-      rule(
-        "Spacings",
-        Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()),
+      crate::helpers::rule_expr(ident("Alignment"), alignment),
+      crate::helpers::rule_expr(
+        ident("Spacings"),
+        list(vec![Expr::Integer(0), Expr::Integer(0)]),
       ),
     ],
   )

@@ -1548,12 +1548,12 @@ mod cases {
     );
   }
   #[test]
-  fn r_solve_inhomogeneous_stays_unevaluated() {
+  fn r_solve_inhomogeneous() {
     // Regression: the constant/`n` forcing term used to be silently
     // dropped, returning the (wrong) homogeneous solution {{a[n] -> C[1]}}.
     assert_case(
       r#"RSolve[a[n] == a[n+1] + n, a[n], n]"#,
-      r#"RSolve[a[n] == n + a[1 + n], a[n], n]"#,
+      r#"{{a[n] -> -1/2*((-1 + n)*n) + C[1]}}"#,
     );
   }
   #[test]
