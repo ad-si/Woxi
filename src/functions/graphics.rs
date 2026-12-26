@@ -7709,9 +7709,14 @@ fn grid_wrapped_to_pane_width_in(
     match e {
       Expr::String(s) => s.clone(),
       Expr::FunctionCall { name, args }
-        if is_style_wrapper(name) && !args.is_empty() =>
+        if (is_style_wrapper(name) || name == "Tooltip")
+          && !args.is_empty() =>
       {
         atom_text(&args[0])
+      }
+      Expr::FunctionCall { name, .. } if name == "Entity" => {
+        crate::functions::entity_ast::entity_label(e)
+          .map_or_else(|| crate::syntax::expr_to_string(e), |(label, _)| label)
       }
       // A nested text `Row` shows its items joined by its separator.
       Expr::FunctionCall { name, args } if name == "Row" => {
@@ -7731,15 +7736,37 @@ fn grid_wrapped_to_pane_width_in(
       other => crate::syntax::expr_to_string(other),
     }
   }
-  // The items of a one-line text `Row` cell.
+  // The items of a one-line text `Row` cell. With a separator each item
+  // but the last carries it along (`Row[{item, sep}]`), so a line breaks
+  // after a separator, never before one.
   let row_items = |cell: &Expr| -> Option<Vec<Expr>> {
     one_line_text_row(cell)?;
-    match cell {
-      Expr::FunctionCall { name, args } if name == "Row" && args.len() == 1 => {
-        match &args[0] {
-          Expr::List(items) => Some(items.to_vec()),
-          _ => None,
-        }
+    let Expr::FunctionCall { name, args } = cell else {
+      return None;
+    };
+    let (Some(Expr::List(items)), true) = (args.first(), name == "Row") else {
+      return None;
+    };
+    match args.get(1) {
+      None => Some(items.to_vec()),
+      Some(separator @ Expr::String(_)) if args.len() == 2 => {
+        let last = items.len().saturating_sub(1);
+        Some(
+          items
+            .iter()
+            .enumerate()
+            .map(|(k, item)| {
+              if k < last {
+                call1(
+                  "Row",
+                  Expr::List(vec![item.clone(), separator.clone()].into()),
+                )
+              } else {
+                item.clone()
+              }
+            })
+            .collect(),
+        )
       }
       _ => None,
     }
@@ -7764,6 +7791,11 @@ fn grid_wrapped_to_pane_width_in(
   // `Text[…]` display or in a serif face the cell or the grid's
   // `BaseStyle` names, at the fixed advance of the label font otherwise.
   let base_style = grid_base_style(&args[1..], &GridStyle::default());
+  // The fixed advance of the label font, which scales with the size the
+  // grid's `BaseStyle` sets its text at (`"Small"` text takes 9/14 of the
+  // room).
+  let scale = base_style.font_size.map_or(1.0, |size| size / font_size);
+  let fixed_advance = |s: &str| s.chars().count() as f64 * 8.4 * scale;
   let shown_width = |cell: &Expr| {
     if let Some(w) = proportional_family_cell_width(
       cell,
@@ -7774,7 +7806,7 @@ fn grid_wrapped_to_pane_width_in(
     } else if in_text {
       cell_width(cell)
     } else {
-      cell_width_by(cell, &|s: &str| s.chars().count() as f64 * 8.4)
+      cell_width_by(cell, &fixed_advance)
     }
   };
   // The column whose widest text cell is the widest of the table.
@@ -7799,8 +7831,11 @@ fn grid_wrapped_to_pane_width_in(
     return None;
   }
   // A `Row` broken at the spaces of its strings into lines of at most
-  // `target` points, each word keeping the style of its item.
-  let wrap_row = |items: &[Expr]| -> Option<Expr> {
+  // `limit` points in `measure`, each word keeping the style of its item.
+  let wrap_row = |items: &[Expr],
+                  measure: &dyn Fn(&str) -> f64,
+                  limit: f64|
+   -> Option<Expr> {
     let mut lines: Vec<Vec<Expr>> = vec![Vec::new()];
     let mut line_w = 0.0;
     for item in items {
@@ -7827,8 +7862,8 @@ fn grid_wrapped_to_pane_width_in(
           )
         }
         other => {
-          let w = em(&atom_text(other));
-          if line_w > 0.0 && line_w + w > target {
+          let w = measure(&atom_text(other));
+          if line_w > 0.0 && line_w + w > limit {
             lines.push(Vec::new());
             line_w = 0.0;
           }
@@ -7840,8 +7875,8 @@ fn grid_wrapped_to_pane_width_in(
       // Words after the first follow a space, which a line break replaces.
       for (k, word) in words.into_iter().enumerate() {
         let lead = if k > 0 { " " } else { "" };
-        let w = em(&word);
-        if line_w > 0.0 && line_w + em(lead) + w > target {
+        let w = measure(&word);
+        if line_w > 0.0 && line_w + measure(lead) + w > limit {
           lines.push(Vec::new());
           line_w = 0.0;
           if !word.is_empty() {
@@ -7849,7 +7884,7 @@ fn grid_wrapped_to_pane_width_in(
           }
         } else if !word.is_empty() || k > 0 {
           lines.last_mut()?.push(restyle(format!("{lead}{word}")));
-          line_w += em(lead);
+          line_w += measure(lead);
         }
         line_w += w;
       }
@@ -7897,7 +7932,54 @@ fn grid_wrapped_to_pane_width_in(
               )
             })
           }
-          other => row_items(other).and_then(|items| wrap_row(&items)),
+          // Outside a `Text[…]` display a row is set at the fixed advance
+          // of the label font, at the size of the grid's `BaseStyle`, so it
+          // breaks where that width reaches the room the pane leaves it.
+          other => row_items(other).and_then(|items| {
+            if in_text
+              || proportional_family_cell_width(
+                other,
+                &base_style,
+                base_style.font_size.unwrap_or(font_size),
+              )
+              .is_some()
+            {
+              wrap_row(&items, &em, target)
+            } else {
+              // The width `cell` is drawn at alone in a table of the
+              // same style.
+              let drawn_alone = |cell: &Expr| {
+                let mut alone = vec![Expr::List(
+                  vec![Expr::List(vec![cell.clone()].into())].into(),
+                )];
+                alone.extend(args[1..].iter().cloned());
+                parse_svg_wh(
+                  &crate::evaluator::dispatch::io_functions::expr_to_svg(
+                    &call("Grid", alone),
+                  ),
+                )
+                .0
+              };
+              let natural = drawn_alone(other);
+              let room = natural - overflow;
+              (natural > 0.0 && room > 0.0).then_some(())?;
+              // The row's share of the pane sets the first limit; while
+              // the spacing around its items still makes a line too wide,
+              // the limit narrows by the excess.
+              let mut limit =
+                cell_width_by(other, &fixed_advance)? * room / natural;
+              let mut wrapped = wrap_row(&items, &fixed_advance, limit)?;
+              for _ in 0..3 {
+                let width = drawn_alone(&wrapped);
+                if width <= room + 0.5 {
+                  break;
+                }
+                limit *= room / width;
+                wrapped = wrap_row(&items, &fixed_advance, limit)?;
+              }
+              Some(wrapped)
+            }
+          }),
         };
         if let Some(wrapped) = wrapped {
           *cell = wrapped;
@@ -8295,6 +8377,14 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
       runs.map_or_else(|| s.clone(), |runs| flatten_label_runs(&runs))
     }
     Expr::String(s) => s.clone(),
+    // An entity whose name is known reads as that name.
+    Expr::FunctionCall { name, .. }
+      if name == "Entity"
+        && let Some((label, _)) =
+          crate::functions::entity_ast::entity_label(expr) =>
+    {
+      label
+    }
     // `Null` typesets as nothing (a `Row` part, a Manipulate readout).
     Expr::Identifier(n) if n == "Null" => String::new(),
     // Text inside a picture is typeset, not printed: a mathematical
@@ -30876,6 +30966,11 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
   if let Some(text) = input_form_display_text(expr) {
     return svg_escape(&text);
   }
+  // An entity whose name is known (a country of `CountryData[]`) is set as
+  // that name, as in its notebook icon, also inside a `Style` or `Row`.
+  if let Some((label, _)) = crate::functions::entity_ast::entity_label(expr) {
+    return svg_escape(&label);
+  }
   // `StringForm["template", args…]` substitutes its placeholders wherever
   // it is *typeset* — a graphic's label is exactly that (unlike
   // `Print`/OutputForm in a script, which show the literal wrapper because
@@ -32251,6 +32346,10 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
   // format hoisted out of its `Style`/`Text`), not the raw wrapper text.
   if let Some(styled) = normalize_display_style(expr) {
     return estimate_display_width(&styled);
+  }
+  // A named entity is as wide as the name it is set as.
+  if let Some((label, _)) = crate::functions::entity_ast::entity_label(expr) {
+    return estimate_display_width(&Expr::String(label));
   }
   if let Some((base, exp)) = as_power(expr) {
     // `Subscript[x, i]^k` stacks the exponent over the index.
@@ -57621,6 +57720,16 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
         ) && !args.is_empty() =>
       {
         is_text_atom(&args[0])
+      }
+      // A `Tooltip` shows its content on the line.
+      Expr::FunctionCall { name, args }
+        if name == "Tooltip" && !args.is_empty() =>
+      {
+        is_text_atom(&args[0])
+      }
+      // An entity whose name is known is set as that name.
+      Expr::FunctionCall { name, .. } if name == "Entity" => {
+        crate::functions::entity_ast::entity_label(e).is_some()
       }
       // A list of text atoms is written out in braces on the same line.
       Expr::List(items) => items.iter().all(is_text_atom),
