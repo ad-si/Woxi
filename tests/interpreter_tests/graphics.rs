@@ -20307,6 +20307,51 @@ mod plot3d {
       }
     }
 
+    // Regression: an `ImagePadding` with an automatic side
+    // (`{{30, Automatic}, {30, 30}}`) was dropped altogether, drawing a
+    // sphere-framed curve or surface as if no padding were given. The given
+    // sides are a band the scene stays out of; the automatic ones add none.
+    #[test]
+    fn graphics3d_partly_automatic_image_padding_keeps_the_given_band() {
+      fn ink_extent(svg: &str) -> (f64, f64, f64, f64) {
+        let mut ext = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+        for tag in ["<polyline points=\"", "<polygon points=\""] {
+          for chunk in svg.split(tag).skip(1) {
+            let points = chunk.split('"').next().unwrap();
+            for pair in points.split_whitespace() {
+              let (x, y) = pair.split_once(',').unwrap();
+              let (x, y): (f64, f64) = (x.parse().unwrap(), y.parse().unwrap());
+              ext = (ext.0.min(x), ext.1.max(x), ext.2.min(y), ext.3.max(y));
+            }
+          }
+        }
+        ext
+      }
+      for plot in [
+        "ParametricPlot3D[{Cos[t], Sin[t], Sin[2 t]}, {t, 0, 2 Pi}",
+        "Plot3D[Sin[x y], {x, 0, 2}, {y, 0, 2}",
+      ] {
+        let extent = |padding: &str| {
+          ink_extent(&export_svg(&format!(
+            "{plot}, BoxRatios -> 1, SphericalRegion -> True, \
+             ImageSize -> {{420, 420}}, ImagePadding -> {padding}]"
+          )))
+        };
+        let partial = extent("{{30, Automatic}, {30, 30}}");
+        let explicit = extent("{{30, 0}, {30, 30}}");
+        let close = |a: f64, b: f64| (a - b).abs() < 0.15;
+        assert!(
+          close(partial.0, explicit.0)
+            && close(partial.1, explicit.1)
+            && close(partial.2, explicit.2)
+            && close(partial.3, explicit.3),
+          "{plot}: {partial:?} {explicit:?}"
+        );
+        // The band keeps the scene out of the left 30 points.
+        assert!(partial.0 > 30.0, "{plot}: {partial:?}");
+      }
+    }
+
     // `PlotRegion -> {{sx0, sx1}, {sy0, sy1}}` confines the scene to that
     // scaled part of the picture: it is laid out as in a picture of the
     // region's size and moved into place, the picture keeping its full

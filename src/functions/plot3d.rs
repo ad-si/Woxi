@@ -7402,8 +7402,7 @@ fn generate_svg(
       let value = evaluate_expr_to_expr(replacement)
         .unwrap_or_else(|_| (**replacement).clone());
       Some(
-        crate::functions::plot::parse_image_padding(&value)
-          .filter(|p| p.iter().all(|v| v.is_finite() && *v >= 0.0)),
+        crate::functions::plot::parse_image_padding_3d(&value),
       )
     }
     _ => None,
@@ -22341,8 +22340,8 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         "ImagePadding" => {
           let value = evaluate_expr_to_expr(replacement)
             .unwrap_or_else(|_| replacement.as_ref().clone());
-          image_padding = crate::functions::plot::parse_image_padding(&value)
-            .filter(|p| p.iter().all(|v| v.is_finite() && *v >= 0.0));
+          image_padding =
+            crate::functions::plot::parse_image_padding_3d(&value);
         }
         "PlotRegion" => {
           let value = evaluate_expr_to_expr(replacement)

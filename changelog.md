@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- 3D plots and `Graphics3D` keep an `ImagePadding` that leaves some sides
+    automatic (`{{30, Automatic}, {30, 30}}`), fitting the scene inside the
+    given band, instead of ignoring the whole option.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
