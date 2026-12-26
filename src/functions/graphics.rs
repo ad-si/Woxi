@@ -64743,6 +64743,10 @@ pub enum ManipulateControl {
     /// `Tooltip[label, tip]` (`1 -> Tooltip["string", "a fixed-fixed
     /// string"]`), parallel to `values`. `None` for a choice without one.
     value_tooltips: Vec<Option<String>>,
+    /// Where a bare `Delimiter` in the choice list draws a separator line in
+    /// the menu: each entry `k` puts one before choice `k` (see
+    /// [`menu_separators`]).
+    value_separators: Vec<usize>,
     initial_index: usize,
     /// The initial value's InputForm, kept only when it is *not* one of
     /// `values` — e.g. a shared variable with several disjoint SetterBar
@@ -75369,9 +75373,11 @@ fn expr_references_any(expr: &Expr, names: &[String]) -> bool {
     .any(|n| crate::functions::plot::expr_mentions_var(expr, n))
 }
 
-/// Split a discrete control's choice list into the three parallel columns
-/// the frontends consume: the value bound to the variable, its display
-/// label, and (for a rule label that is itself a graphic) a rendered icon.
+/// Split a discrete control's choice list into the parallel columns the
+/// frontends consume: the value bound to the variable, its display label,
+/// (for a rule label that is itself a graphic) a rendered icon, the styled
+/// label runs and the hover text. The last column is not parallel to the
+/// others: it holds the separator positions (see [`menu_separators`]).
 ///
 /// A choice may be given as a rule `value -> "label"` (e.g. a SetterBar
 /// spec `{True -> "Yin-Yang", False -> "alternate image"}`). In that case
@@ -75383,7 +75389,46 @@ type DiscreteChoiceColumns = (
   Vec<Option<String>>,
   Vec<Vec<LabelRun>>,
   Vec<Option<String>>,
+  Vec<usize>,
 );
+
+/// The positions at which bare `Delimiter`s in a menu's item list draw a
+/// separator line. Position `k` means before the `k`-th (0-based) entry, and
+/// the number of entries means after the last one. Only items satisfying
+/// `is_entry` count as entries; consecutive `Delimiter`s draw one line.
+fn menu_separators(
+  items: &[Expr],
+  is_entry: impl Fn(&Expr) -> bool,
+) -> Vec<usize> {
+  let mut entries = 0;
+  let mut separators = Vec::new();
+  for item in items {
+    if is_delimiter(item) {
+      if separators.last() != Some(&entries) {
+        separators.push(entries);
+      }
+    } else if is_entry(item) {
+      entries += 1;
+    }
+  }
+  separators
+}
+
+fn is_delimiter(item: &Expr) -> bool {
+  matches!(item, Expr::Identifier(s) if s == "Delimiter")
+}
+
+/// The `,"separators":[…]` JSON member of a menu, empty without separators.
+fn menu_separators_json(separators: &[usize]) -> String {
+  if separators.is_empty() {
+    return String::new();
+  }
+  let parts: Vec<String> = separators
+    .iter()
+    .map(std::string::ToString::to_string)
+    .collect();
+  format!(r#","separators":[{}]"#, parts.join(","))
+}
 
 /// The hover text a choice label wrapped in `Tooltip[label, tip]` shows,
 /// or `None` for a label without a tooltip. A `Style[…]` around the
@@ -75447,8 +75492,8 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
     // grouped into sections) draws a separator line between the choices
     // around it — it is never itself a selectable value, so it contributes
     // no value/label/svg row rather than becoming a literal "Delimiter"
-    // entry.
-    if matches!(item, Expr::Identifier(s) if s == "Delimiter") {
+    // entry; `menu_separators` records where the line goes.
+    if is_delimiter(item) {
       continue;
     }
     if let Some((value, label)) = discrete_choice_rule(item) {
@@ -75527,7 +75572,8 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
       tooltips.push(None);
     }
   }
-  (values, labels, svgs, label_runs, tooltips)
+  let separators = menu_separators(items, |_| true);
+  (values, labels, svgs, label_runs, tooltips, separators)
 }
 
 /// Re-resolve a discrete control's choice-list code against the
@@ -76210,6 +76256,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     name: var.clone(),
     value_label_svgs: vec![None; n],
     value_tooltips: vec![None; n],
+    value_separators: Vec::new(),
     value_label_runs: values
       .iter()
       .map(|v| {
@@ -81068,6 +81115,7 @@ fn parse_manipulate_control(
         value_label_svgs,
         value_label_runs,
         value_tooltips,
+        value_separators,
       ) = discrete_choice_columns(&value_items);
       if values.is_empty() {
         return None;
@@ -81152,6 +81200,7 @@ fn parse_manipulate_control(
           value_label_svgs,
           value_label_runs,
           value_tooltips,
+          value_separators,
           initial_index,
           initial_overflow,
           label,
@@ -83611,6 +83660,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
         value_label_svgs,
         value_label_runs,
         value_tooltips: _,
+        value_separators,
         initial_index,
         initial_overflow: _,
         label,
@@ -83676,7 +83726,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
           String::new()
         };
         ctrl_parts.push(format!(
-          r#"{{"kind":"discrete","name":"{}","label":"{}","labelRuns":{},"values":[{}],"valueLabels":[{}],"initialIndex":{}{}{}{}{}{}{}{}{}}}"#,
+          r#"{{"kind":"discrete","name":"{}","label":"{}","labelRuns":{},"values":[{}],"valueLabels":[{}],"initialIndex":{}{}{}{}{}{}{}{}{}{}}}"#,
           json_escape_manipulate(name),
           json_escape_manipulate(label),
           label_runs_to_json(label_runs),
@@ -83691,6 +83741,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
           checkbox_json,
           svg_json,
           runs_json,
+          menu_separators_json(value_separators),
         ));
       }
       ManipulateControl::Slider2D {
@@ -84233,6 +84284,8 @@ pub enum DisplayNode {
     label: Box<Self>,
     /// Each item's `(display label, held action InputForm)`.
     items: Vec<(String, String)>,
+    /// The separator lines of `Delimiter` items (see [`menu_separators`]).
+    separators: Vec<usize>,
   },
   /// A `PopupMenu[Dynamic[lval], choices]` drawn as a display element (not a
   /// top-level Manipulate control): a dropdown whose selection writes back
@@ -84259,6 +84312,8 @@ pub enum DisplayNode {
     target: String,
     current: String,
     choices: Vec<(String, String)>,
+    /// The separator lines of `Delimiter` choices (see [`menu_separators`]).
+    separators: Vec<usize>,
     enabled: bool,
     setter: Option<String>,
   },
@@ -86516,6 +86571,9 @@ fn action_menu_node(
   Some(DisplayNode::ActionMenu {
     label: Box::new(display_expr_to_node(&args[0], bindings, probes, ons)),
     items: entries,
+    separators: menu_separators(items, |item| {
+      matches!(item, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+    }),
   })
 }
 
@@ -86695,7 +86753,7 @@ fn popup_node(args: &[Expr]) -> Option<DisplayNode> {
   if items.is_empty() {
     return None;
   }
-  let (values, labels, ..) = discrete_choice_columns(items);
+  let (values, labels, .., separators) = discrete_choice_columns(items);
   // The value currently held at `lval`, to preselect its choice.
   let current = crate::evaluator::evaluate_expr_to_expr(lval).map_or_else(
     |_| target.clone(),
@@ -86708,6 +86766,7 @@ fn popup_node(args: &[Expr]) -> Option<DisplayNode> {
     target,
     current,
     choices: values.into_iter().zip(labels).collect(),
+    separators,
     enabled,
     setter: dynamic_setter_code(args.first()),
   })
@@ -87436,7 +87495,11 @@ fn display_node_to_json(node: &DisplayNode) -> String {
         None => "null".to_string(),
       },
     ),
-    DisplayNode::ActionMenu { label, items } => {
+    DisplayNode::ActionMenu {
+      label,
+      items,
+      separators,
+    } => {
       let items_json: Vec<String> = items
         .iter()
         .map(|(item_label, action)| {
@@ -87448,15 +87511,17 @@ fn display_node_to_json(node: &DisplayNode) -> String {
         })
         .collect();
       format!(
-        r#"{{"kind":"actionmenu","label":{},"items":[{}]}}"#,
+        r#"{{"kind":"actionmenu","label":{},"items":[{}]{}}}"#,
         display_node_to_json(label),
         items_json.join(","),
+        menu_separators_json(separators),
       )
     }
     DisplayNode::Popup {
       target,
       current,
       choices,
+      separators,
       enabled,
       setter,
     } => {
@@ -87471,12 +87536,13 @@ fn display_node_to_json(node: &DisplayNode) -> String {
         })
         .collect();
       format!(
-        r#"{{"kind":"popup","target":"{}","current":"{}","choices":[{}],"enabled":{},"setter":{}}}"#,
+        r#"{{"kind":"popup","target":"{}","current":"{}","choices":[{}],"enabled":{},"setter":{}{}}}"#,
         json_escape_manipulate(target),
         json_escape_manipulate(current),
         choices_json.join(","),
         enabled,
         json_optional_string(setter.as_deref()),
+        menu_separators_json(separators),
       )
     }
     DisplayNode::InputField {
@@ -89848,7 +89914,7 @@ mod manipulate_display_action_menu_tests {
     let code = r#"ActionMenu["rotate", {"piece 1" :> (t1 = t1 + 1), "piece 2" :> (t2 = t2 + 1)}]"#;
     let node = build_manipulate_display(code, &[]);
     match node {
-      DisplayNode::ActionMenu { label, items } => {
+      DisplayNode::ActionMenu { label, items, .. } => {
         match *label {
           DisplayNode::Text { runs } => {
             assert_eq!(flatten_label_runs(&runs), "rotate");

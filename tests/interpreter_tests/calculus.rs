@@ -12810,6 +12810,22 @@ mod ndsolve {
     );
   }
 
+  /// The end of a `{t, tmax}` range may be a variable holding a number: it
+  /// was mistaken for a second independent variable, leaving the call
+  /// unevaluated with an `NDSolve::dvlen` message.
+  #[test]
+  fn ndsolve_two_element_range_takes_a_symbolic_end() {
+    assert_eq!(
+      interpret(
+        "span = 1/2; NDSolve[{p'[t] == q[t], q'[t] == -p[t], p[0] == 1, \
+         q[0] == 0}, {p, q}, {t, span}]"
+      )
+      .unwrap(),
+      "{{p -> InterpolatingFunction[{{0., 0.5}}, <>], \
+       q -> InterpolatingFunction[{{0., 0.5}}, <>]}}"
+    );
+  }
+
   // A derivative of an interpolating function displays like the function,
   // its data hidden (wolframscript: ToString of it is 40 characters).
   #[test]

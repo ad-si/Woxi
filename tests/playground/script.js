@@ -432,6 +432,18 @@ const enabledRequests = new Map()
 const visibleRequests = new Map()
 let manipulateRequestCounter = 0
 
+// Draw the lines of a menu's `Delimiter`s: each position in `separators`
+// puts an `<hr>` before that option of `select` (or after the last one).
+function insertMenuSeparators(select, separators) {
+  const options = Array.from(select.options)
+  for (const position of separators || []) {
+    select.insertBefore(
+      document.createElement("hr"),
+      options[position] ?? null,
+    )
+  }
+}
+
 function renderManipulate(item) {
   const box = document.createElement("div")
   box.className = "output-box manipulate-box"
@@ -818,6 +830,7 @@ function renderManipulate(item) {
           }
           select.appendChild(option)
         }
+        insertMenuSeparators(select, node.separators)
         // A `<select>` defaults to its first `<option>` when none is marked
         // `selected` — clear that explicitly so an unresolved/out-of-range
         // `current` shows no selection instead of a fabricated one (and so
@@ -1129,6 +1142,7 @@ function renderManipulate(item) {
           if (idx === ctrl.initialIndex) opt.selected = true
           select.appendChild(opt)
         }
+        insertMenuSeparators(select, ctrl.separators)
         row.appendChild(select)
         select.addEventListener("change", () => {
           current[ctrl.name] = select.value

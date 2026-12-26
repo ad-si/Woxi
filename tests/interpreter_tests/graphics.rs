@@ -74632,6 +74632,57 @@ mod manipulate {
     );
   }
 
+  /// A bare `Delimiter` in a menu's item list is no choice but a separator
+  /// line, reported by the position of the entry it precedes. Holds for a
+  /// `PopupMenu` control, an embedded `PopupMenu` and an `ActionMenu`.
+  #[test]
+  fn menu_delimiters_are_reported_as_separator_positions() {
+    use woxi::functions::graphics::render_manipulate_display;
+    let expr = interpret_to_expr(
+      "Manipulate[n, \
+       {{n, 2}, {1, Delimiter, 2 -> \"two\", 3, Delimiter, Delimiter, 4}, \
+        ControlType -> PopupMenu}, \
+       {{m, 1}, {1, 2}, ControlType -> PopupMenu}, \
+       Dynamic[PopupMenu[Dynamic[n], {1, 2, Delimiter, 3}]], \
+       Dynamic[ActionMenu[\"act\", \
+         {\"up\" :> (n = n + 1), Delimiter, \"down\" :> (n = n - 1)}]]]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("menus");
+    match &spec.controls[0] {
+      ManipulateControl::Discrete {
+        values,
+        value_separators,
+        initial_index,
+        ..
+      } => {
+        assert_eq!(values, &["1", "2", "3", "4"]);
+        assert_eq!(value_separators, &[1, 3]);
+        assert_eq!(*initial_index, 1);
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+    let json = manipulate_spec_to_json(&spec);
+    assert_eq!(json.matches(r#""separators":[1,3]"#).count(), 1, "{json}");
+
+    let bindings = manipulate_initial_bindings(&spec);
+    let displays: Vec<String> = woxi::with_scoped_globals(&bindings, || {
+      spec
+        .displays
+        .iter()
+        .map(|d| render_manipulate_display(d, &[]))
+        .collect()
+    });
+    assert_eq!(displays.len(), 2, "{displays:?}");
+    assert!(displays[0].contains(r#""kind":"popup""#), "{displays:?}");
+    assert!(displays[0].contains(r#""separators":[2]"#), "{displays:?}");
+    assert!(
+      displays[1].contains(r#""kind":"actionmenu""#),
+      "{displays:?}"
+    );
+    assert!(displays[1].contains(r#""separators":[1]"#), "{displays:?}");
+  }
+
   // ── Standalone Control[…] extraction (Playground / Studio) ──
 
   #[test]
