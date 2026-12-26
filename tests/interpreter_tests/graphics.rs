@@ -48265,7 +48265,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         let shown = text(&format!(
           "\\!\\(\\*SuperscriptBox[\\\"y\\\", \\\"\\[Prime]\\\", {option}]\\)"
         ));
-        assert!(shown.ends_with(&format!("y{}", sup("\u{2032}"))), "{shown}");
+        // A derivative's prime is set inline, not raised.
+        assert!(shown.ends_with("y\u{2032}"), "{shown}");
       }
     }
 
@@ -80362,7 +80363,8 @@ mod demonstration_plot_layout {
   }
 
   /// A label written as a function of the plot variable typesets the way a
-  /// graphic's labels do: `y[t]` reads `y(t)` and `y'[t]` reads `y′(t)`.
+  /// graphic's labels do: `y[t]` reads `y(t)` and `y'[t]` reads `y′(t)`,
+  /// its prime inline.
   /// They used to be dropped entirely.
   #[test]
   fn function_labels_typeset_with_parentheses_and_primes() {
@@ -80383,10 +80385,8 @@ mod demonstration_plot_layout {
       "the bottom frame label: {svg}"
     );
     assert!(
-      svg.contains(&format!(
-        ">{y}<tspan baseline-shift=\"super\" font-size=\"70%\">\u{2032}</tspan>{of_t}"
-      )),
-      "the left frame label needs its prime: {svg}"
+      svg.contains(&format!(">{y}\u{2032}{of_t}")),
+      "the left frame label needs its prime, set inline: {svg}"
     );
   }
 
@@ -104561,5 +104561,35 @@ mod tables_inside_brackets_and_stirling_numbers {
     );
     let texts = drawn_texts(&svg);
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
+  }
+}
+
+mod derivative_prime_marks {
+  use super::*;
+
+  /// The primes of a derivative typeset inline at full size: a plot label
+  /// `Row[{Style["n", Italic]', …}]` reads `n′`, not an `n` with a shrunken
+  /// prime raised above the top of the letter.
+  #[test]
+  fn plot_label_primes_stay_inline() {
+    let svg = export_svg(
+      "Graphics[{}, PlotLabel -> Row[{Style[\"n\", Italic]', \" = \", f''}]]",
+    );
+    assert!(
+      svg.contains("<tspan font-style=\"italic\">n</tspan>\u{2032} = "),
+      "{svg}"
+    );
+    assert!(svg.contains("\u{2032}\u{2032}</text>"), "{svg}");
+    assert!(!svg.contains("baseline-shift=\"super\""), "{svg}");
+  }
+
+  /// A number's exponent in the same kind of label is still raised.
+  #[test]
+  fn plot_label_powers_stay_raised() {
+    let svg = export_svg("Graphics[{}, PlotLabel -> x^2]");
+    assert!(
+      svg.contains("<tspan baseline-shift=\"super\" font-size=\"70%\">2"),
+      "{svg}"
+    );
   }
 }
