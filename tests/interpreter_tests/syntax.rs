@@ -5506,6 +5506,16 @@ mod needs_function {
     // `VectorFieldPlots` is the legacy package Demonstrations load via
     // `Get["VectorFieldPlots`"]` before calling `ListVectorFieldPlot`.
     assert_eq!(interpret("Get[\"VectorFieldPlots`\"]").unwrap(), "\0");
+    // `DemonstrationsTools` is the Demonstrations authoring package; many
+    // Demonstration bodies call `Needs["DemonstrationsTools`"]` on every
+    // re-evaluation, which must neither fail nor print `Get::noopen`.
+    assert_eq!(
+      woxi::interpret_with_stdout("Needs[\"DemonstrationsTools`\"]; 1 + 1")
+        .map(|r| (r.result, r.stdout))
+        .unwrap(),
+      ("2".to_string(), String::new())
+    );
+    assert_eq!(interpret("Get[\"DemonstrationsTools`\"]").unwrap(), "\0");
   }
 
   #[test]
