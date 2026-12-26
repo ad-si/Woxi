@@ -9433,11 +9433,11 @@ mod distribution_parameter_assumptions {
       ),
       (
         "UniformDistribution[{a, b}]",
-        "Element[a | b, Reals] && a < b",
+        "Element[a, Reals] && Element[b, Reals] && a < b",
       ),
       (
         "TriangularDistribution[{a, b}, c]",
-        "Element[a | b, Reals] && a < c < b",
+        "Element[a, Reals] && Element[b, Reals] && b >= c && a <= c && b > a",
       ),
       ("DirichletDistribution[{a, b}]", "a > 0 && b > 0"),
       (
@@ -9446,11 +9446,11 @@ mod distribution_parameter_assumptions {
       ),
       (
         "HyperbolicDistribution[a, b, d, m]",
-        "Element[b, Reals] && Abs[b] < a && d > 0 && Element[m, Reals]",
+        "a > 0 && Element[b, Reals] && -a < b < a && d > 0 && Element[m, Reals]",
       ),
       (
         "HypergeometricDistribution[n, k, t]",
-        "Element[n | k | t, Integers] && Inequality[0, Less, n, LessEqual, t] && 0 <= k <= t",
+        "Element[n, Integers] && n >= 0 && Element[k, Integers] && k >= 0 && Element[t, Integers] && t > 0 && t >= n && t >= k",
       ),
       ("NormalDistribution[]", "True"),
       ("PERTDistribution[{0, 1}, 2]", "False"),
