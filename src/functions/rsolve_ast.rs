@@ -2383,17 +2383,21 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // system whose equations refer to each other.
   let func_names: Vec<String> = match &args[1] {
     Expr::Identifier(name) => vec![name.clone()],
-    Expr::List(items) if !items.is_empty() => {
-      let mut names = Vec::with_capacity(items.len());
-      for item in items {
-        match item {
-          Expr::Identifier(name) => names.push(name.clone()),
-          _ => return Ok(unevaluated()),
-        }
-      }
-      names
+    Expr::List(items)
+      if !items.is_empty()
+        && items.iter().all(|i| matches!(i, Expr::Identifier(_))) =>
+    {
+      items
+        .iter()
+        .filter_map(|i| match i {
+          Expr::Identifier(name) => Some(name.clone()),
+          _ => None,
+        })
+        .collect()
     }
-    _ => return Ok(unevaluated()),
+    // Any other expression (`x[n]`, `x[n]^2`, `{x[n], y[n]}`) is
+    // tabulated from the values of the functions it refers to.
+    _ => return recurrence_table_of_expr(args),
   };
   let is_system = matches!(&args[1], Expr::List(_));
 
@@ -2586,6 +2590,134 @@ pub fn recurrence_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     });
   }
 
+  Ok(Expr::List(results.into()))
+}
+
+/// `RecurrenceTable[eqns, expr, {n, …}]` for an `expr` that is not just the
+/// names of the functions, such as `a[n]` or `a[n] + b[n - 1]`: the
+/// functions the equations define are tabulated over the indices `expr`
+/// reaches, and `expr` is evaluated at every `n` from those values.
+fn recurrence_table_of_expr(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let unevaluated = || Ok(unevaluated("RecurrenceTable", args));
+  let Expr::List(iter) = &args[2] else {
+    return unevaluated();
+  };
+  if iter.len() != 2 && iter.len() != 3 {
+    return unevaluated();
+  }
+  let Expr::Identifier(var_name) = &iter[0] else {
+    return unevaluated();
+  };
+  let mut bounds = Vec::with_capacity(2);
+  for b in &iter[1..] {
+    match crate::evaluator::evaluate_expr_to_expr(b)? {
+      Expr::Integer(n) => bounds.push(n),
+      _ => return unevaluated(),
+    }
+  }
+  let (nmin, nmax) = if bounds.len() == 1 {
+    (1, bounds[0])
+  } else {
+    (bounds[0], bounds[1])
+  };
+  let equations = match &args[0] {
+    Expr::List(eqs) => eqs.to_vec(),
+    Expr::FunctionCall { name, args: eqs } if name == "And" => eqs.to_vec(),
+    _ => return unevaluated(),
+  };
+
+  // The functions are the heads applied to a shift of the index variable.
+  fn collect_shifted(
+    expr: &Expr,
+    var_name: &str,
+    out: &mut Vec<(String, i128)>,
+  ) {
+    if let Expr::FunctionCall { name, args } = expr
+      && args.len() == 1
+      && let Some(off) = extract_var_offset(&args[0], var_name)
+    {
+      out.push((name.clone(), off));
+      return;
+    }
+    let children: Vec<&Expr> = match expr {
+      Expr::FunctionCall { args, .. } => args.iter().collect(),
+      Expr::List(items) => items.iter().collect(),
+      Expr::BinaryOp { left, right, .. } => vec![left, right],
+      Expr::UnaryOp { operand, .. } => vec![operand],
+      Expr::Comparison { operands, .. } => operands.iter().collect(),
+      _ => vec![],
+    };
+    for child in children {
+      collect_shifted(child, var_name, out);
+    }
+  }
+  let mut in_equations = Vec::new();
+  for eq in &equations {
+    collect_shifted(eq, var_name, &mut in_equations);
+  }
+  let mut names: Vec<String> = Vec::new();
+  for (name, _) in &in_equations {
+    if !names.contains(name) {
+      names.push(name.clone());
+    }
+  }
+  if names.is_empty() {
+    return unevaluated();
+  }
+  let mut in_expr = Vec::new();
+  collect_shifted(&args[1], var_name, &mut in_expr);
+  in_expr.retain(|(name, _)| names.contains(name));
+  let min_off = in_expr.iter().map(|(_, o)| *o).min().unwrap_or(0).min(0);
+  let max_off = in_expr.iter().map(|(_, o)| *o).max().unwrap_or(0).max(0);
+
+  // The table can reach back no further than the first initial value.
+  let earliest = equations
+    .iter()
+    .filter_map(extract_equation)
+    .flat_map(|(l, r)| {
+      [extract_func_at_integer(&l), extract_func_at_integer(&r)]
+    })
+    .flatten()
+    .filter(|(name, _)| names.contains(name))
+    .map(|(_, idx)| idx)
+    .min();
+  let lo = match earliest {
+    Some(first) => (nmin + min_off).max(first).min(nmin),
+    None => nmin,
+  };
+  let hi = nmax + max_off;
+
+  let name_list =
+    Expr::List(names.iter().map(|n| Expr::Identifier(n.clone())).collect());
+  let range = Expr::List(
+    vec![
+      Expr::Identifier(var_name.clone()),
+      Expr::Integer(lo),
+      Expr::Integer(hi),
+    ]
+    .into(),
+  );
+  let table = recurrence_table_ast(&[args[0].clone(), name_list, range])?;
+  let Expr::List(rows) = &table else {
+    return unevaluated();
+  };
+  let mut values = std::collections::HashMap::new();
+  for (k, row) in (lo..=hi).zip(rows.iter()) {
+    let Expr::List(row) = row else {
+      return unevaluated();
+    };
+    for (name, val) in names.iter().zip(row.iter()) {
+      values.insert((name.clone(), k), val.clone());
+    }
+  }
+
+  let mut results = Vec::new();
+  for n in nmin..=nmax {
+    let at_n =
+      crate::syntax::substitute_variable(&args[1], var_name, &Expr::Integer(n));
+    let resolved = substitute_func_values(&at_n, &names, &values);
+    results.push(crate::evaluator::evaluate_expr_to_expr(&resolved)?);
+  }
   Ok(Expr::List(results.into()))
 }
 

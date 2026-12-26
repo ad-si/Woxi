@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- `RecurrenceTable[eqns, expr, {n, …}]` tabulates any expression in the
+    functions, such as `x[n]` or `{a[n], b[n]}`, not only their names.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
