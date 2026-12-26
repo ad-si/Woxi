@@ -2413,7 +2413,7 @@ mod list {
     // form symbolic since InverseGammaRegularized isn't fully evaluated.
     assert_eq!(
       interpret("Median[ChiDistribution[3]]").unwrap(),
-      "Sqrt[2]*Sqrt[InverseGammaRegularized[3/2, 0, 1/2]]"
+      "Sqrt[2*InverseGammaRegularized[3/2, 0, 1/2]]"
     );
   }
 

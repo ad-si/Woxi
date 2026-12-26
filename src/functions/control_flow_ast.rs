@@ -386,14 +386,9 @@ pub fn quiet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // - If suppress_all and enable is Some(specific): suppress all except those in enable
   // - If suppress specific: suppress those, minus any in enable
 
-  let effective_suppress_all = if suppress_all {
-    match &enable_spec {
-      None => false, // Quiet[expr, All, All] = everything re-enabled
-      Some(enables) => enables.is_empty(), // No re-enables: suppress all
-    }
-  } else {
-    false
-  };
+  // (An `enable_spec` of None is Quiet[expr, All, All]: everything re-enabled.)
+  let effective_suppress_all =
+    suppress_all && enable_spec.as_ref().is_some_and(Vec::is_empty);
 
   // If None suppression (suppress nothing), just evaluate normally
   if suppress_msgs.is_empty() && !suppress_all {
