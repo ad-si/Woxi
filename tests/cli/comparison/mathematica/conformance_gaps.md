@@ -8584,14 +8584,16 @@ the two, and `StreamPoints` settings keep Wolfram's proportions to it.
 ### `VectorPlot3D` lays its arrows out differently
 
 Woxi centers one arrow in each cell of an `n`×`n`×`n` grid
-(`VectorPoints -> n`), the longest `0.7 / n` of the box side. wolframscript
+(`VectorPoints -> n`). wolframscript
 samples a staggered lattice with spacing `1 / (2 (n - 1))` of the side and
 drops some of its points (4, 18, 49, 100, 221 arrows for `n = 2 … 6` of a
-uniform field), its longest arrow `0.225, 0.18, 0.164, 0.155, 0.15` of the
-side for `n = 2 … 6` and `0.9 / n` from there on, and widens the range (to
-`±1.222` for `{x, -1, 1}` at `n = 4`). Both size the heads
-(`Arrowheads[{{0.3 L, 1.}}]`) and tubes (`L / 20`) by the longest arrow `L`,
-so only the layout and `L` differ.
+uniform field). Both make the longest arrow `L` `0.225, 0.18, 0.164, 0.155,
+0.15` of the side for `n = 2 … 6` and `0.9 / n` from there on, draw all
+arrows equally long by default, size the heads (`Arrowheads[{{0.3 L, 1.}}]`)
+and tubes (`L / 20`) by `L` and widen the range (to `±1.222` for `{x, -1, 1}`
+at `n = 4`, `±1.2` at `n = 6`), so only the layout differs. The widening for
+other `n` (`1 / (0.9 / L - 1)` half sides) is fitted to those two values, the
+second read off a Mathematica 14.1 rendering.
 
 ### `VectorPlot3D` `VectorScale` arrow lengths (unverified)
 
