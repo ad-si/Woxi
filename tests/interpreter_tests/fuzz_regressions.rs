@@ -19712,7 +19712,7 @@ mod mutated_test_snippets {
   // Mutations of seed 7.
   #[test]
   fn seed_7_mutations() {
-    for (input, expected) in [
+    for (input, expected) in vec![
       ("Reverse[<|a->1,b->2|>,1]/.a->b", "<|b -> 2, a -> 1|>"),
       ("Reverse[<|a->1,b->2|>]/.a->b", "<|b -> 2, a -> 1|>"),
       ("<|a->1,b->2|>/.a->b", "<|a -> 1, b -> 2|>"),
@@ -26242,4 +26242,21 @@ mod mutated_test_snippets {
       &["NDSolve::dsvar: Pi cannot be used as a variable."],
     );
   }
+}
+
+/// `{t, tmax}` in `NDSolve` is a range of the one variable `t`, also when
+/// its end is a symbol with a value. Regression: it was taken for two
+/// independent variables, so `NDSolve::dvlen` refused the equations.
+#[test]
+fn ndsolve_range_with_a_symbolic_end_is_one_variable() {
+  clear_state();
+  assert_eq!(
+    interpret(
+      "tmax = 2; sol = NDSolve[{p'[t] == q[t], q'[t] == -p[t], \
+       p[0] == 1, q[0] == 0}, {p, q}, {t, tmax}]; \
+       Abs[(p[1] /. First[sol]) - Cos[1]] < 10^-4"
+    )
+    .unwrap(),
+    "True"
+  );
 }

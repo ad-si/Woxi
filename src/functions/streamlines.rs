@@ -334,7 +334,7 @@ pub(crate) fn seeded_streamlines(
     let (vx, vy) = field.at(x, y)?;
     let (du, dv) = (vx / xr, vy / yr);
     let speed = (du * du + dv * dv).sqrt();
-    (speed > 1e-12).then(|| (du / speed, dv / speed))
+    (speed > 1e-12).then_some((du / speed, dv / speed))
   };
   let max_steps = (16.0 / step) as usize;
   // A return to the seed closes the line only after it has gone a fifth

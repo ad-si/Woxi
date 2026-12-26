@@ -18713,6 +18713,51 @@ mod tooltip_region_tests {
     assert!(note.y + note.height < 100.0, "{note:?}");
   }
 
+  /// The labels of tooltipped `Point`s in a `Graphics3D` show on hover, and
+  /// a slider driving `PlotRange -> Dynamic[r]` zooms the scene, dropping
+  /// the points (and their hover regions) that leave it. Regression: 3D
+  /// scenes had no hover regions and ignored a dynamic range.
+  #[test]
+  fn tooltip_points_of_a_3d_scene_follow_a_dynamic_plot_range() {
+    let code = r#"Manipulate[
+      Graphics3D[{PointSize[0.02],
+        Tooltip[Point[{0, 0, 0}], "center"],
+        Tooltip[Point[{1, 1, 1}], Column[{"inner", "size: 1"}]],
+        Tooltip[Point[{6, 0, 0}], "outer"]},
+        PlotRange -> Dynamic[r], SphericalRegion -> True, ImageSize -> 300],
+      {{r, 8, "range"}, 2, 8}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    // The distance on screen between the two points shown at any range.
+    let labels_and_distance = |state: &ManipulateState| {
+      let mut labels: Vec<String> = state
+        .tooltip_regions
+        .iter()
+        .map(|r| r.text.clone())
+        .collect();
+      labels.sort();
+      let at = |text: &str| {
+        let region = state.tooltip_regions.iter().find(|r| r.text == text);
+        let r = region.expect("region");
+        (r.x + r.width / 2.0, r.y + r.height / 2.0)
+      };
+      let (a, b) = (at("center"), at("inner\nsize: 1"));
+      (labels, (a.0 - b.0).hypot(a.1 - b.1))
+    };
+    let (labels, wide) = labels_and_distance(&state);
+    assert_eq!(labels, ["center", "inner\nsize: 1", "outer"]);
+
+    state.slide_continuous(0, 2.0);
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let (labels, close) = labels_and_distance(&state);
+    assert_eq!(labels, ["center", "inner\nsize: 1"]);
+    assert!(close > 3.0 * wide, "{close} vs {wide}");
+  }
+
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
   /// randomly sampled Wolfram Demonstration notebook (a ring of sites
   /// stepped by nested `For` loops). Its body defines `f[t_, i_] = …` from
