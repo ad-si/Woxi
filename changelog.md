@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `Clock[…]` runs in the widgets of Woxi Studio, redrawing the picture as
+    it goes, where it used to stand at its starting value.
+- `AngularGauge` takes `GaugeFaceStyle`, `GaugeFrameStyle` and a ring of
+    sectors (`GaugeMarkers -> Placed[ChartElementData["Sector"],
+    "DivisionInterval"]`), and `ThermometerGauge` takes `GaugeLabels`.
+- `StandardForm[a/b]` stacks its fraction in a `Row` or `Column`, and a
+    `Text[…]` in a fraction shows its words.
 - The outline of a `Polygon` in `Graphics3D` stops where a solid in front
     starts to hide it. The far edge of a floor passing behind a cylinder
     used to be drawn up to 23 pixels across it.
