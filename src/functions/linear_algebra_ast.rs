@@ -1894,7 +1894,7 @@ fn integer_dot(a: &Expr, b: &Expr) -> Option<Expr> {
     _ => false,
   };
   if let Some(product) =
-    integer_dot_in(a, b, 0i128, machine, machine_mul_add, Expr::Integer)
+    integer_dot_in(a, b, &0i128, machine, machine_mul_add, Expr::Integer)
   {
     return product;
   }
@@ -1906,7 +1906,7 @@ fn integer_dot(a: &Expr, b: &Expr) -> Option<Expr> {
   integer_dot_in(
     a,
     b,
-    BigInt::from(0),
+    &BigInt::from(0),
     big,
     |acc: &mut BigInt, x: &BigInt, y: &BigInt| {
       *acc += x * y;
@@ -1922,7 +1922,7 @@ fn integer_dot(a: &Expr, b: &Expr) -> Option<Expr> {
 fn integer_dot_in<T: Clone + PartialEq>(
   a: &Expr,
   b: &Expr,
-  zero: T,
+  zero: &T,
   entry: impl Fn(&Expr) -> Option<T>,
   mul_add: impl Fn(&mut T, &T, &T) -> bool,
   to_expr: impl Fn(T) -> Expr,
@@ -2002,7 +2002,7 @@ fn integer_dot_in<T: Clone + PartialEq>(
       let row = &mut out[i * m..(i + 1) * m];
       for k in 0..inner {
         let x = &ma[i * inner + k];
-        if *x == zero {
+        if x == zero {
           continue;
         }
         for (acc, y) in row.iter_mut().zip(&mb[k * m..(k + 1) * m]) {
