@@ -21085,17 +21085,13 @@ mod cases {
   // test timeout then.
   #[test]
   fn nmaxvalue_of_a_long_objective_is_fast() {
-    clear_state();
-    assert_eq!(
-      interpret(
-        "g[k_] := 0.3 (k x - 3 x^2 + 5 x^3 - 7 x Cos[1] - 2 x^2 Cos[1] + \
+    assert_case(
+      "g[k_] := 0.3 (k x - 3 x^2 + 5 x^3 - 7 x Cos[1] - 2 x^2 Cos[1] + \
 9 Sin[x]) + 0.7 (4 - 6 x - 2 x^2 + 3 x^3 + 5 Cos[1] - x Cos[1] + 4 Sin[x]); \
 grid = Range[0., 1, 0.001]; \
 Table[Abs[NMaxValue[{Abs[g[k]], 0 <= x <= 1}, x] - \
-Max[Abs[g[k]] /. x -> grid]] < 10^-4, {k, 12}] // Union"
-      )
-      .unwrap(),
-      "{True}"
+Max[Abs[g[k]] /. x -> grid]] < 10^-4, {k, 12}] // Union",
+      "{True}",
     );
   }
 
