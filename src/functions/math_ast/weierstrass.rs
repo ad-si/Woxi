@@ -31,7 +31,10 @@ fn is_complex_float_zero(u: &Expr) -> bool {
 /// The pole of a Weierstrass function at an inexact complex zero `u`:
 /// evaluate `u^exponent` for its `Power::infy` message and give
 /// `ComplexInfinity`.
-fn complex_zero_pole(u: &Expr, exponent: i128) -> Result<Expr, InterpreterError> {
+fn complex_zero_pole(
+  u: &Expr,
+  exponent: i128,
+) -> Result<Expr, InterpreterError> {
   crate::evaluator::evaluate_expr_to_expr(&pow2(
     u.clone(),
     Expr::Integer(exponent),
