@@ -144,6 +144,13 @@ pub fn dispatch_evaluation_control(
       {
         return Some(r);
       }
+      if let Some(found) =
+        crate::functions::math_ast::derived_distributions::marginal_distribution(
+          &args[0], &args[1],
+        )
+      {
+        return Some(Ok(found));
+      }
     }
     "RegularExpression" if args.len() == 1 => {
       return Some(Ok(unevaluated("RegularExpression", args)));
@@ -493,6 +500,52 @@ pub fn dispatch_evaluation_control(
     | "SARIMAProcess" => {
       return Some(Ok(unevaluated(name, args)));
     }
+    "RandomWalkProcess" if matches!(args.len(), 1 | 2) => {
+      return Some(Ok(unevaluated(name, args)));
+    }
+    // QueueingProcess[l, m] is a single server without a limit that starts
+    // empty.
+    "QueueingProcess" if (2..=5).contains(&args.len()) => {
+      let defaults = [Expr::Integer(1), id_expr("Infinity"), Expr::Integer(0)];
+      let mut full = args.to_vec();
+      full.extend(defaults[args.len() - 2..].iter().cloned());
+      return Some(Ok(call(name, full)));
+    }
+    "QueueProperties" | "MarkovProcessProperties" => {
+      use crate::functions::math_ast::process_slices;
+      let value = match args {
+        [process, Expr::String(property)] if name == "QueueProperties" => {
+          process_slices::queue_property(process, property)
+        }
+        [process, Expr::String(property)] => {
+          process_slices::markov_property(process, property)
+        }
+        _ => None,
+      };
+      return Some(Ok(value.unwrap_or_else(|| unevaluated(name, args))));
+    }
+    "PowerSpectralDensity" if args.len() == 2 => {
+      let value =
+        crate::functions::math_ast::process_slices::power_spectral_density(
+          &args[0], &args[1],
+        );
+      return Some(Ok(value.unwrap_or_else(|| unevaluated(name, args))));
+    }
+    "StateResponse" => {
+      let states = crate::functions::state_space::response(args, false);
+      return Some(Ok(states.unwrap_or_else(|| unevaluated(name, args))));
+    }
+    "ControllableModelQ"
+    | "ObservableModelQ"
+    | "ControllabilityGramian"
+    | "ObservabilityGramian"
+    | "SystemsModelOrder"
+    | "SystemsModelDimensions"
+      if args.len() == 1 =>
+    {
+      let value = crate::functions::state_space::property(name, &args[0]);
+      return Some(Ok(value.unwrap_or_else(|| unevaluated(name, args))));
+    }
     // RandomFunction[proc, {t0, t1, dt}] simulates one realization of the
     // process, returned as a TemporalData object. Only WienerProcess and
     // OrnsteinUhlenbeckProcess are simulated (see
@@ -512,6 +565,12 @@ pub fn dispatch_evaluation_control(
     // it echoes unevaluated and is consumed by ObservabilityMatrix /
     // ControllabilityMatrix.
     "StateSpaceModel" => {
+      if let [model] = args
+        && let Some(realized) =
+          crate::functions::state_space::realization(model)
+      {
+        return Some(Ok(realized));
+      }
       return Some(Ok(unevaluated("StateSpaceModel", args)));
     }
     // FailureDistribution[bexpr, {{x1, d1}, …}] normalizes the event
@@ -672,7 +731,10 @@ pub fn dispatch_evaluation_control(
     // {r/2, r} — except for `Torus`, where wolframscript leaves `Torus[r]`
     // alone. `Annulus` is the 2-D member, so its origin has two coordinates.
     // (wolframscript-verified, symbolic radii included.)
-    "SphericalShell" | "Annulus" | "Torus" if args.len() <= 2 => {
+    "SphericalShell" | "Annulus" | "Torus" | "FilledTorus"
+      if args.len() <= 2
+        && !matches!(args.first(), Some(Expr::Rule { .. })) =>
+    {
       let dimension = if name == "Annulus" { 2 } else { 3 };
       let origin = || Expr::List(vec![Expr::Integer(0); dimension].into());
       let normalized = match args {
@@ -689,7 +751,22 @@ pub fn dispatch_evaluation_control(
         [Expr::List(radii)] if radii.len() == 2 => {
           Some((origin(), args[0].clone()))
         }
-        [r] if name != "Torus" && !matches!(r, Expr::List(_)) => {
+        // The solid and the surface keep their default radii for a center.
+        [Expr::List(center)]
+          if center.len() == 3 && name.ends_with("Torus") =>
+        {
+          Some((
+            args[0].clone(),
+            Expr::List(
+              vec![
+                call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]),
+                Expr::Integer(1),
+              ]
+              .into(),
+            ),
+          ))
+        }
+        [r] if !name.ends_with("Torus") && !matches!(r, Expr::List(_)) => {
           let half = crate::evaluator::evaluate_expr_to_expr(&div2(
             r.clone(),
             Expr::Integer(2),
@@ -719,6 +796,27 @@ pub fn dispatch_evaluation_control(
         Some((center, radii)) => call(name, vec![center, radii]),
         None => unevaluated(name, args),
       }));
+    }
+    // Options after nothing leave the defaults in place.
+    "Sphere" | "Ball" | "Cuboid" | "Cylinder" | "Cone" | "Tube" | "Pyramid"
+    | "Prism" | "Hexahedron" | "CapsuleShape" | "StadiumShape" | "Disk"
+    | "Rectangle" | "Torus" | "FilledTorus" | "SphericalShell" | "Annulus"
+      if !args.is_empty()
+        && args.iter().all(|a| {
+          matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        }) =>
+    {
+      let default =
+        match crate::evaluator::evaluate_function_call_ast(name, &[]) {
+          Ok(default) => default,
+          Err(e) => return Some(Err(e)),
+        };
+      let mut with_options = match &default {
+        Expr::FunctionCall { name: n, args } if n == name => args.to_vec(),
+        _ => Vec::new(),
+      };
+      with_options.extend(args.iter().cloned());
+      return Some(Ok(call(name, with_options)));
     }
     // A region primitive called with no arguments is not left as written:
     // wolframscript fills in the default its documentation names, so
@@ -874,35 +972,19 @@ pub fn dispatch_evaluation_control(
     }
     // DistributionParameterQ[dist] — test if a distribution's parameters are valid
     "DistributionParameterQ" if args.len() == 1 => {
-      if let Expr::FunctionCall {
-        name: dist_name,
-        args: dist_args,
-      } = &args[0]
-      {
-        let result = validate_distribution_params(dist_name, dist_args);
-        return Some(Ok(bool_expr(result)));
-      }
-      // Not a recognized distribution — return unevaluated
-      return Some(Ok(unevaluated("DistributionParameterQ", args)));
+      return Some(Ok(
+        match crate::functions::math_ast::distribution_parameters::distribution_parameter_q(&args[0]) {
+          Some(valid) => bool_expr(valid),
+          None => unevaluated("DistributionParameterQ", args),
+        },
+      ));
     }
     // DistributionParameterAssumptions[dist] — conditions on the parameters
     // under which `dist` is a valid distribution
     "DistributionParameterAssumptions" if args.len() == 1 => {
-      if let Expr::FunctionCall {
-        name: dist_name,
-        args: dist_args,
-      } = &args[0]
-        && let Some(conds) =
-          distribution_parameter_assumptions(dist_name, dist_args)
-      {
-        let result = if conds.len() == 1 {
-          conds.into_iter().next().unwrap()
-        } else {
-          call("And", conds)
-        };
-        return Some(crate::evaluator::evaluate_expr_to_expr(&result));
-      }
-      return Some(Ok(unevaluated("DistributionParameterAssumptions", args)));
+      return Some(
+        crate::functions::math_ast::distribution_parameters::distribution_parameter_assumptions(args),
+      );
     }
     // ByteArray[{b1, b2, ...}] — create a byte array from a list of unsigned bytes
     // ByteArray["base64string"] — create a byte array from base64
@@ -919,9 +1001,11 @@ pub fn dispatch_evaluation_control(
                 raw_bytes.push(*n as u8);
               }
               _ => {
-                crate::emit_message(
-                  "ByteArray::lend: The argument at position 1 in ByteArray[...] should be a vector of unsigned byte values or a Base64-encoded string.",
-                );
+                crate::emit_message(&crate::syntax::format_message_with_expr(
+                  "ByteArray::batd: Elements in ",
+                  &args[0],
+                  " are not unsigned byte values.",
+                ));
                 return Some(Ok(unevaluated("ByteArray", args)));
               }
             }
@@ -936,9 +1020,9 @@ pub fn dispatch_evaluation_control(
           if engine.decode(s).is_ok() {
             return Some(Ok(call1("ByteArray", Expr::String(s.clone()))));
           }
-          crate::emit_message(
-            "ByteArray::lend: The argument at position 1 in ByteArray[...] should be a vector of unsigned byte values or a Base64-encoded string.",
-          );
+          crate::emit_message(&format!(
+            "ByteArray::lend: The argument at position 1 in ByteArray[{s}] should be a vector of unsigned byte values or a Base64-encoded string."
+          ));
           return Some(Ok(unevaluated("ByteArray", args)));
         }
         _ => {
@@ -1149,29 +1233,7 @@ pub fn dispatch_evaluation_control(
       )));
     }
     "ValueQ" if args.len() == 1 => {
-      // ValueQ[head[args...]] is True iff `head` has any OwnValues or
-      // DownValues (matching wolframscript). For a bare symbol the same
-      // rule applies. Note: this does NOT require the specific
-      // call-site to match an existing rule — any definition on the head
-      // is enough.
-      let head_name: Option<&str> = match &args[0] {
-        Expr::Identifier(sym) | Expr::Constant(sym) => Some(sym.as_str()),
-        Expr::FunctionCall { name, .. } => Some(name.as_str()),
-        _ => None,
-      };
-      if let Some(sym) = head_name {
-        if sym == "I" || super::predicate_functions::has_system_own_value(sym) {
-          return Some(Ok(bool_expr(true)));
-        }
-        let has_value = ENV.with(|e| e.borrow().contains_key(sym));
-        let has_func = crate::FUNC_DEFS.with(|m| m.borrow().contains_key(sym));
-        // Memoized literal definitions (e.g. `Foo[5] = "five"`) live in
-        // MEMO_VALUES, not FUNC_DEFS, but still count as a DownValue.
-        let has_memo =
-          crate::MEMO_VALUES.with(|m| m.borrow().contains_key(sym));
-        return Some(Ok(bool_expr(has_value || has_func || has_memo)));
-      }
-      return Some(Ok(bool_expr(false)));
+      return Some(Ok(bool_expr(has_definition(&args[0]))));
     }
     "Piecewise" if !args.is_empty() && args.len() <= 2 => {
       return Some(crate::functions::control_flow_ast::piecewise_ast(args));
@@ -1328,43 +1390,6 @@ fn detect_numeric_array_dtype(e: &Expr) -> Option<String> {
   }
 }
 
-/// Helper to check if a numeric expression is positive.
-fn is_positive(expr: &Expr) -> bool {
-  match expr {
-    Expr::Integer(n) => *n > 0,
-    Expr::Real(f) => *f > 0.0,
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
-    {
-      if let (Expr::Integer(n), Expr::Integer(d)) = (&args[0], &args[1]) {
-        (*n > 0 && *d > 0) || (*n < 0 && *d < 0)
-      } else {
-        false
-      }
-    }
-    _ => false,
-  }
-}
-
-/// Helper to check if a numeric expression is a probability (in [0, 1]).
-fn is_probability(expr: &Expr) -> bool {
-  match expr {
-    Expr::Integer(n) => *n == 0 || *n == 1,
-    Expr::Real(f) => (0.0..=1.0).contains(f),
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
-    {
-      if let (Expr::Integer(n), Expr::Integer(d)) = (&args[0], &args[1]) {
-        let val = *n as f64 / *d as f64;
-        (0.0..=1.0).contains(&val)
-      } else {
-        false
-      }
-    }
-    _ => false,
-  }
-}
-
 /// Helper to check if a numeric expression is a positive integer.
 /// `QuantityDistribution[dist[magnitudes…], unit]` for a distribution whose
 /// dimensional parameters (location and scale; `UniformDistribution`'s
@@ -1424,231 +1449,6 @@ fn common_unit_magnitudes(args: &[Expr]) -> Option<(Vec<Expr>, Expr)> {
     magnitudes.push(q[0].clone());
   }
   Some((magnitudes, unit?.clone()))
-}
-
-fn is_positive_integer(expr: &Expr) -> bool {
-  matches!(expr, Expr::Integer(n) if *n > 0)
-}
-
-/// Validate distribution parameters. Returns true if valid.
-/// Parameter constraints of the common continuous distributions: `true`
-/// means the parameter must be a positive real, `false` any real.
-fn distribution_parameter_kinds(
-  name: &str,
-  n: usize,
-) -> Option<&'static [bool]> {
-  Some(match (name, n) {
-    ("NormalDistribution" | "LogNormalDistribution", 2) => &[false, true],
-    (
-      "CauchyDistribution" | "LaplaceDistribution" | "LogisticDistribution",
-      2,
-    ) => &[false, true],
-    ("GumbelDistribution" | "LevyDistribution", 2) => &[false, true],
-    ("StudentTDistribution", 3) => &[false, true, true],
-    (
-      "GammaDistribution"
-      | "InverseGammaDistribution"
-      | "WeibullDistribution"
-      | "BetaDistribution"
-      | "ParetoDistribution"
-      | "FrechetDistribution"
-      | "NakagamiDistribution",
-      2,
-    ) => &[true, true],
-    (
-      "ExponentialDistribution"
-      | "PoissonDistribution"
-      | "ChiSquareDistribution"
-      | "RayleighDistribution"
-      | "HalfNormalDistribution"
-      | "ChiDistribution"
-      | "StudentTDistribution",
-      1,
-    ) => &[true],
-    _ => return None,
-  })
-}
-
-/// `DistributionParameterAssumptions` conditions, one per parameter.
-fn distribution_parameter_assumptions(
-  name: &str,
-  args: &[Expr],
-) -> Option<Vec<Expr>> {
-  let kinds = distribution_parameter_kinds(name, args.len())?;
-  Some(
-    kinds
-      .iter()
-      .zip(args)
-      .map(|(positive, p)| {
-        if *positive {
-          call("Greater", vec![p.clone(), Expr::Integer(0)])
-        } else {
-          call("Element", vec![p.clone(), id_expr("Reals")])
-        }
-      })
-      .collect(),
-  )
-}
-
-fn validate_distribution_params(name: &str, args: &[Expr]) -> bool {
-  match name {
-    "NormalDistribution" => {
-      // NormalDistribution[mu, sigma] — sigma must be positive
-      if args.len() == 2 {
-        is_positive(&args[1])
-      } else {
-        args.is_empty() // NormalDistribution[] uses defaults
-      }
-    }
-    "ExponentialDistribution" => {
-      // ExponentialDistribution[lambda] — lambda must be positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "PoissonDistribution" => {
-      // PoissonDistribution[mu] — mu must be positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "BernoulliDistribution" => {
-      // BernoulliDistribution[p] — p must be in [0, 1]
-      args.len() == 1 && is_probability(&args[0])
-    }
-    "BinomialDistribution" => {
-      // BinomialDistribution[n, p] — n positive integer, p in [0, 1]
-      args.len() == 2
-        && is_positive_integer(&args[0])
-        && is_probability(&args[1])
-    }
-    "UniformDistribution" => {
-      // UniformDistribution[{a, b}] — a < b
-      if args.is_empty() {
-        return true;
-      }
-      if args.len() == 1 {
-        if let Expr::List(bounds) = &args[0]
-          && bounds.len() == 2
-        {
-          // Check a < b
-          match (&bounds[0], &bounds[1]) {
-            (Expr::Integer(a), Expr::Integer(b)) => a < b,
-            (Expr::Real(a), Expr::Real(b)) => a < b,
-            (Expr::Integer(a), Expr::Real(b)) => (*a as f64) < *b,
-            (Expr::Real(a), Expr::Integer(b)) => *a < (*b as f64),
-            _ => false,
-          }
-        } else {
-          false
-        }
-      } else {
-        false
-      }
-    }
-    "GeometricDistribution" => {
-      // GeometricDistribution[p] — p in (0, 1]
-      args.len() == 1 && is_probability(&args[0]) && is_positive(&args[0])
-    }
-    "BenfordDistribution" => {
-      // BenfordDistribution[b] — integer base b >= 2
-      args.len() == 1 && matches!(&args[0], Expr::Integer(b) if *b >= 2)
-    }
-    "BenktanderWeibullDistribution" => {
-      // BenktanderWeibullDistribution[a, b] — a > 0 and 0 < b <= 1
-      args.len() == 2
-        && is_positive(&args[0])
-        && is_positive(&args[1])
-        && is_probability(&args[1])
-    }
-    "SinghMaddalaDistribution" => {
-      // SinghMaddalaDistribution[q, a, b] — all parameters positive
-      args.len() == 3 && args.iter().all(is_positive)
-    }
-    "LogSeriesDistribution" => {
-      // LogSeriesDistribution[theta] — theta in (0, 1)
-      args.len() == 1 && is_probability(&args[0]) && is_positive(&args[0])
-    }
-    "NakagamiDistribution" => {
-      // NakagamiDistribution[m, w] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "LogLogisticDistribution" => {
-      // LogLogisticDistribution[g, s] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "GammaDistribution" => {
-      // GammaDistribution[alpha, beta] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "BetaDistribution" => {
-      // BetaDistribution[alpha, beta] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "ChiSquareDistribution" => {
-      // ChiSquareDistribution[k] — k positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "StudentTDistribution" => {
-      // StudentTDistribution[nu] — nu positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "WeibullDistribution" => {
-      // WeibullDistribution[alpha, beta] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "CauchyDistribution" => {
-      // CauchyDistribution[a, b] — b positive
-      args.len() == 2 && is_positive(&args[1])
-    }
-    "LogNormalDistribution" => {
-      // LogNormalDistribution[mu, sigma] — sigma positive
-      args.len() == 2 && is_positive(&args[1])
-    }
-    "NegativeBinomialDistribution" => {
-      // NegativeBinomialDistribution[n, p] — n positive, p in (0, 1]
-      args.len() == 2
-        && is_positive(&args[0])
-        && is_probability(&args[1])
-        && is_positive(&args[1])
-    }
-    "HalfNormalDistribution" => {
-      // HalfNormalDistribution[theta] — theta positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "ChiDistribution" => {
-      // ChiDistribution[k] — k positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "FRatioDistribution" => {
-      // FRatioDistribution[n, m] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "LaplaceDistribution" => {
-      // LaplaceDistribution[mu, beta] — beta positive
-      if args.is_empty() {
-        true
-      } else {
-        args.len() == 2 && is_positive(&args[1])
-      }
-    }
-    // Recognize as a distribution but with symbolic params — assume valid
-    _ => {
-      // Check if it's a known distribution name
-      let known = [
-        "DiscreteUniformDistribution",
-        "MultinormalDistribution",
-        "DirichletDistribution",
-        "InverseGaussianDistribution",
-        "RayleighDistribution",
-        "MaxwellDistribution",
-        "GumbelDistribution",
-        "StableDistribution",
-        "TruncatedDistribution",
-        "CensoredDistribution",
-        "MixtureDistribution",
-        "ParameterMixtureDistribution",
-        "TransformedDistribution",
-      ];
-      known.contains(&name) || name.ends_with("Distribution")
-    }
-  }
 }
 
 /// The payload of `NumericArray[data, ty, "Clip…"]`: every number clipped
@@ -1761,3 +1561,65 @@ pub(crate) const NUMERIC_ARRAY_TYPES: &[&str] = &[
   "ComplexReal64",
   "Real16",
 ];
+
+/// Heads of `System`` that no code of the kernel acts on, options and
+/// typesetting symbols among them.
+static INERT_HEADS: std::sync::LazyLock<
+  std::collections::HashSet<&'static str>,
+> = std::sync::LazyLock::new(|| {
+  include_str!("inert_heads.txt").split_whitespace().collect()
+});
+
+pub(crate) fn is_inert_head(name: &str) -> bool {
+  INERT_HEADS.contains(name)
+}
+
+/// What `ValueQ` tells: whether a symbol has a value, or the head of a call
+/// has definitions, whether or not one of them fits the call. A built-in
+/// function counts as having some, an inert head (`List`, `Hold`) does not.
+fn has_definition(expr: &Expr) -> bool {
+  let defined = |sym: &str| {
+    ENV.with(|e| e.borrow().contains_key(sym))
+      || crate::FUNC_DEFS.with(|m| m.borrow().contains_key(sym))
+      // Literal definitions (`Foo[5] = "five"`) are kept apart.
+      || crate::MEMO_VALUES.with(|m| m.borrow().contains_key(sym))
+  };
+  match expr {
+    Expr::Identifier(sym) | Expr::Constant(sym) => {
+      sym == "I"
+        || super::predicate_functions::has_system_own_value(sym)
+        || crate::evaluator::listable::is_system_variable_name(sym)
+        || defined(sym)
+        // `Red`, `Thick`, …
+        || crate::evaluator::functions::is_builtin_symbol(sym)
+          && evaluate_expr_to_expr(expr).is_ok_and(|value| {
+            !crate::evaluator::pattern_matching::expr_equal(expr, &value)
+          })
+    }
+    Expr::CurriedCall { func, .. } => {
+      let mut head = func.as_ref();
+      while let Expr::CurriedCall { func, .. } = head {
+        head = func;
+      }
+      match head {
+        Expr::Identifier(sym) | Expr::FunctionCall { name: sym, .. } => {
+          defined(sym)
+            || crate::evaluator::assignment::SUB_VALUES
+              .with(|m| m.borrow().contains_key(sym))
+        }
+        _ => false,
+      }
+    }
+    _ => {
+      let head = match expr {
+        Expr::FunctionCall { name, .. } => name.clone(),
+        _ => crate::evaluator::pattern_matching::get_expr_head(expr),
+      };
+      defined(&head)
+        || crate::evaluator::assignment::SUB_VALUES
+          .with(|m| m.borrow().contains_key(&head))
+        || crate::evaluator::functions::is_builtin_symbol(&head)
+          && !INERT_HEADS.contains(head.as_str())
+    }
+  }
+}

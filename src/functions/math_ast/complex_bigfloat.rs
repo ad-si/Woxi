@@ -7,6 +7,7 @@
 
 use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
 use astro_float::{BigFloat, Consts, RoundingMode};
+use std::rc::Rc;
 
 use crate::functions::math_ast::numerical::bigfloat_from_f64;
 
@@ -383,27 +384,17 @@ impl Cbf {
     let wp = w + (a as f64 * std::f64::consts::LOG2_E * 1.5) as usize + 64;
     let z = self.sub(&Cbf::from_f64((1.0, 0.0), wp), wp);
     let af = BigFloat::from_i64(a, wp);
-    let two_pi = cc.pi(wp, RM).mul(&BigFloat::from_i32(2, wp), wp, RM);
-    // c0 = Sqrt[2 Pi]
-    let mut sum = Cbf::real(two_pi.sqrt(wp, RM), wp);
-    // c_k = (-1)^(k-1) / (k-1)! (a - k)^(k - 1/2) e^(a - k)
-    let mut factorial = BigFloat::from_i32(1, wp);
-    for k in 1..a {
-      if k > 1 {
-        factorial = factorial.mul(&BigFloat::from_i64(k - 1, wp), wp, RM);
-      }
-      let base = af.sub(&BigFloat::from_i64(k, wp), wp, RM);
-      let power = base
-        .ln_fast(wp, RM, cc)
-        .mul(&BigFloat::from_f64(k as f64 - 0.5, wp), wp, RM)
-        .add(&base, wp, RM)
-        .exp_fast(wp, RM, cc);
-      let mut c = power.div(&factorial, wp, RM);
-      if k % 2 == 0 {
-        c = c.neg();
-      }
-      let denominator = z.add(&Cbf::from_f64((k as f64, 0.0), wp), wp);
-      sum = sum.add(&Cbf::real(c, wp).div(&denominator, wp), wp);
+    let coefficients = spouge_coefficients(a, wp, cc);
+    let mut sum = Cbf::real(coefficients[0].clone(), wp);
+    for (k, c) in coefficients.iter().enumerate().skip(1) {
+      // c / (z + k) for a real c.
+      let re = z.re.add(&BigFloat::from_i64(k as i64, wp), wp, RM);
+      let norm = re.mul(&re, wp, RM).add(&z.im.mul(&z.im, wp, RM), wp, RM);
+      let scale = c.div(&norm, wp, RM);
+      sum = Cbf::new(
+        sum.re.add(&re.mul(&scale, wp, RM), wp, RM),
+        sum.im.sub(&z.im.mul(&scale, wp, RM), wp, RM),
+      );
     }
     let za = z.add(&Cbf::real(af, wp), wp);
     let exponent = z.add(&Cbf::from_f64((0.5, 0.0), wp), wp);
@@ -411,4 +402,53 @@ impl Cbf {
     let prefactor = exponent.mul(&za.ln(wp, cc), wp).sub(&za, wp).exp(wp, cc);
     prefactor.mul(&sum, w)
   }
+}
+
+thread_local! {
+  /// The coefficients of Spouge's approximation by `(a, wp)`: they do not
+  /// depend on the argument and cost far more than the rest of `gamma`.
+  static SPOUGE: std::cell::RefCell<Vec<(i64, usize, Rc<[BigFloat]>)>> =
+    const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// How many precisions [`SPOUGE`] keeps.
+const SPOUGE_ENTRIES: usize = 12;
+
+/// `c0 = Sqrt[2 Pi]` and
+/// `c_k = (-1)^(k-1) / (k-1)! (a - k)^(k - 1/2) e^(a - k)` for `0 < k < a`.
+fn spouge_coefficients(a: i64, wp: usize, cc: &mut Consts) -> Rc<[BigFloat]> {
+  let cached = SPOUGE.with(|cache| {
+    let cache = cache.borrow();
+    let hit = cache.iter().find(|(ka, kw, _)| (*ka, *kw) == (a, wp));
+    hit.map(|(_, _, c)| Rc::clone(c))
+  });
+  if let Some(c) = cached {
+    return c;
+  }
+  let two_pi = cc.pi(wp, RM).mul(&BigFloat::from_i32(2, wp), wp, RM);
+  let mut coefficients = vec![two_pi.sqrt(wp, RM)];
+  let af = BigFloat::from_i64(a, wp);
+  let mut factorial = BigFloat::from_i32(1, wp);
+  for k in 1..a {
+    if k > 1 {
+      factorial = factorial.mul(&BigFloat::from_i64(k - 1, wp), wp, RM);
+    }
+    let base = af.sub(&BigFloat::from_i64(k, wp), wp, RM);
+    let power = base
+      .ln_fast(wp, RM, cc)
+      .mul(&BigFloat::from_f64(k as f64 - 0.5, wp), wp, RM)
+      .add(&base, wp, RM)
+      .exp_fast(wp, RM, cc);
+    let c = power.div(&factorial, wp, RM);
+    coefficients.push(if k % 2 == 0 { c.neg() } else { c });
+  }
+  let coefficients: Rc<[BigFloat]> = coefficients.into();
+  SPOUGE.with(|cache| {
+    let mut cache = cache.borrow_mut();
+    if cache.len() == SPOUGE_ENTRIES {
+      cache.remove(0);
+    }
+    cache.push((a, wp, Rc::clone(&coefficients)));
+  });
+  coefficients
 }

@@ -7,6 +7,13 @@ $ wo 'Head[GraphPlot[{1 -> 2, 2 -> 3, 3 -> 1}]]'
 Graphics
 ```
 
+An empty edge list still gives a (blank) picture:
+
+```scrut
+$ wo 'Head[GraphPlot[{}]]'
+Graphics
+```
+
 A square matrix is taken directly as an adjacency matrix — symmetric
 matrices give undirected edges, anything else gives directed edges:
 
@@ -74,6 +81,14 @@ Graphics
 ```scrut
 $ wo 'Head[GraphPlot[{1 -> 2, 2 -> 3}, VertexRenderingFunction -> (Text[#2, #] &)]]'
 Graphics
+```
+
+With `VertexLabeling -> True` each vertex keeps its name label beside
+whatever the rendering function draws:
+
+```scrut
+$ wo 'Length[Cases[GraphPlot[{1 -> 2, 2 -> 3}, VertexLabeling -> True, VertexRenderingFunction -> (Point[#] &)], _Text, Infinity]]'
+3
 ```
 
 Given as a delayed rule the setting is not read, and the default
