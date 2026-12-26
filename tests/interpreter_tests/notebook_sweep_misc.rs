@@ -875,7 +875,7 @@ mod worked_solutions_of_linear_odes {
     let boxes =
       interpret("ToBoxes[(6 + x)/3 + C[1]/x, TraditionalForm]").unwrap();
     let constant = boxes.find("CTraditional").unwrap();
-    let polynomial = boxes.find("6").unwrap();
+    let polynomial = boxes.find('6').unwrap();
     assert!(polynomial < constant, "{boxes}");
   }
 
