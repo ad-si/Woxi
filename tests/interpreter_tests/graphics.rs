@@ -39289,6 +39289,60 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       ));
     }
 
+    /// `ChartLabels -> {groupLabels, Placed[barLabels, Center]}` on a
+    /// stacked chart names the groups and centers each bar's label inside
+    /// its segment, in every group.
+    #[test]
+    fn bar_chart_stacked_element_labels_centered() {
+      let svg = interpret(
+        r#"ExportString[BarChart[{{1, 2}, {3, 4, 5}}, ChartLayout -> "Stacked", ChartLabels -> {Placed[{"g1", "g2"}, Above], Placed[{"a", "b", "c"}, Center]}], "SVG"]"#,
+      )
+      .unwrap();
+      let count =
+        |label: &str| svg.matches(&format!(">{label}</text>")).count();
+      assert_eq!(count("g1"), 1);
+      assert_eq!(count("g2"), 1);
+      assert_eq!(count("a"), 2);
+      assert_eq!(count("b"), 2);
+      assert_eq!(count("c"), 1);
+      // Each label sits between the top and bottom of its segment.
+      let y_of = |label: &str| -> Vec<f64> {
+        svg
+          .lines()
+          .filter(|l| l.contains(&format!(">{label}</text>")))
+          .map(|l| {
+            let rest = &l[l.find(" y=\"").unwrap() + 4..];
+            rest[..rest.find('"').unwrap()].parse().unwrap()
+          })
+          .collect()
+      };
+      let (a, b, c) = (y_of("a"), y_of("b"), y_of("c"));
+      assert!(a[0] > b[0] && a[1] > b[1] && b[1] > c[0]);
+    }
+
+    /// A grouped chart with element labels placed above each bar.
+    #[test]
+    fn bar_chart_grouped_element_labels_above() {
+      let svg = interpret(
+        r#"ExportString[BarChart[{{1, 2}, {3, 4}}, ChartLabels -> {{"x", "y"}, Placed[{"p", "q"}, Above]}], "SVG"]"#,
+      )
+      .unwrap();
+      assert_eq!(svg.matches(">p</text>").count(), 2);
+      assert_eq!(svg.matches(">q</text>").count(), 2);
+      assert_eq!(svg.matches(">x</text>").count(), 1);
+    }
+
+    /// `Background -> color` fills the whole bar chart image.
+    #[test]
+    fn bar_chart_background() {
+      let svg = interpret(
+        r#"ExportString[BarChart[{1, 2, 3}, Background -> LightYellow], "SVG"]"#,
+      )
+      .unwrap();
+      assert!(svg.contains(r##"fill="#FFFFD9" stroke="none""##));
+      assert!(!svg.contains(r##"fill="#FFFFFF" stroke="none""##));
+    }
+
     #[test]
     fn bar_chart_labels_placed_center() {
       insta::assert_snapshot!(export_svg(

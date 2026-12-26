@@ -1609,6 +1609,50 @@ pub(crate) enum LabelPosition {
   Center, // Vertically centered within the bar
 }
 
+/// The two levels of `ChartLabels -> {groupLabels, Placed[barLabels,
+/// pos]}`, each with the position it is placed at.
+#[derive(Clone)]
+pub(crate) struct ChartLabelLevels {
+  pub groups: (Vec<ChartLabel>, LabelPosition),
+  pub bars: (Vec<ChartLabel>, LabelPosition),
+}
+
+/// One level of chart labels: `Placed[labels, pos]`, `Placed[labels, pos,
+/// styleFn]` (whose function may rotate the labels) or a plain list, which
+/// sits at the default position (below the bars).
+fn chart_label_level(e: &Expr) -> Option<(Vec<ChartLabel>, LabelPosition)> {
+  let (position, rotation, labels) = match e {
+    Expr::FunctionCall { name, args } if name == "Placed" => {
+      let position = match args.get(1) {
+        Some(Expr::Identifier(s)) => match s.as_str() {
+          "Above" | "Top" => LabelPosition::Above,
+          "Center" => LabelPosition::Center,
+          _ => LabelPosition::Below,
+        },
+        _ => LabelPosition::Below,
+      };
+      let rotation = args.get(2).and_then(find_rotate_angle).unwrap_or(0.0);
+      (position, rotation, args.first()?)
+    }
+    _ => (LabelPosition::Below, 0.0, e),
+  };
+  let labels = evaluate_expr_to_expr(labels).unwrap_or_else(|_| labels.clone());
+  let Expr::List(items) = &labels else {
+    return None;
+  };
+  let labels = items
+    .iter()
+    .filter_map(|item| {
+      let mut cl = expr_to_chart_label(item)?;
+      if cl.rotation.abs() < 1e-9 {
+        cl.rotation = rotation;
+      }
+      Some(cl)
+    })
+    .collect();
+  Some((labels, position))
+}
+
 /// Parsed chart options.
 // Each flag is an independent Wolfram option (ImageSize's full-width mode,
 // Ticks, …), not a state machine, so they do not collapse into an enum —
@@ -1624,6 +1668,11 @@ pub(crate) struct ChartOptions {
   /// (repeated in every group) when a `BarChart` groups its data.
   pub chart_labels_group_level: bool,
   pub chart_label_position: LabelPosition,
+  /// `ChartLabels -> {groupLabels, Placed[barLabels, pos]}`: both levels
+  /// (each with its position) when the bar level is `Placed`. A `BarChart`
+  /// of grouped data labels its groups with the first and each bar of a
+  /// group with the second.
+  pub chart_label_levels: Option<ChartLabelLevels>,
   pub plot_label: Option<StyledLabel>,
   pub axes_label: Option<(String, String)>,
   /// `FrameLabel -> {bottom, left}`: centered outside the plot area, where an
@@ -4042,6 +4091,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     chart_labels: Vec::new(),
     chart_labels_group_level: false,
     chart_label_position: LabelPosition::Below,
+    chart_label_levels: None,
     plot_label: None,
     axes_label: None,
     frame_label: None,
@@ -4129,6 +4179,18 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
           // function, and pull a rotation out of the styling function so
           // vertical labels (`Rotate[#, Pi/2]`) render rotated.
           let raw = replacement;
+          opts.chart_label_levels = match raw {
+            Expr::List(levels)
+              if levels.len() == 2
+                && matches!(&levels[1], Expr::FunctionCall { name, .. }
+                  if name == "Placed") =>
+            {
+              chart_label_level(&levels[0])
+                .zip(chart_label_level(&levels[1]))
+                .map(|(groups, bars)| ChartLabelLevels { groups, bars })
+            }
+            _ => None,
+          };
           if let Some(Expr::FunctionCall {
             name: wrapper,
             args,
@@ -4808,6 +4870,17 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // bar. With a flat list each value is its own bar (color keyed by group
   // index); with grouped data colors cycle within each group.
   let bars_per_group = groups.iter().map(Vec::len).max().unwrap_or(1);
+  // `ChartLabels -> {groupLabels, Placed[barLabels, pos]}` on grouped data:
+  // the first level names the groups, the second each bar of a group.
+  let mut element_labels = None;
+  if bars_per_group > 1
+    && let Some(levels) = opts.chart_label_levels.clone()
+  {
+    opts.chart_labels = levels.groups.0;
+    opts.chart_label_position = levels.groups.1;
+    opts.chart_labels_group_level = true;
+    element_labels = Some(levels.bars);
+  }
   let color_count = if bars_per_group > 1 {
     bars_per_group
   } else {
@@ -4926,6 +4999,10 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let mut look = bar_chart_look(args);
   look.bar_label_rotations = bar_label_rotations;
+  if let Some((labels, position)) = element_labels {
+    look.element_labels = labels;
+    look.element_label_position = position;
+  }
   if look.element_function.is_some() {
     look.element_values = extract_grouped(&args[0], |datum| {
       chart_datum_value(datum).map(|_| chart_datum_expr(datum).clone())
@@ -5168,6 +5245,10 @@ fn bar_chart_look(args: &[Expr]) -> crate::functions::plot::BarChartLook {
     let value =
       evaluate_expr_to_expr(&value).unwrap_or_else(|_| (*value).clone());
     match name {
+      "Background" => {
+        look.background =
+          crate::functions::plot::parse_background_option(&value);
+      }
       "Axes" => {
         if let Some((x, y)) = crate::functions::plot::parse_axes_option(&value)
         {
