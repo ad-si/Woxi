@@ -41,7 +41,7 @@ pub fn polylog_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let (Some(sf), Some(zf)) =
       (try_eval_to_f64(s_expr), try_eval_to_f64(z_expr))
   {
-    return Ok(Expr::Real(polylog_numeric(sf, zf)));
+    return Ok(polylog_fractional_order(sf, zf));
   }
 
   match s_expr {
@@ -51,14 +51,9 @@ pub fn polylog_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Real(sf)
       if sf.fract() != 0.0
         && let Some(z) = try_extract_complex_float(z_expr)
-        && (z.1 != 0.0 || z.0 < -0.5)
+        && z.1 != 0.0
         && let Some((re, im)) = polylog_complex(*sf, z) =>
     {
-      // A complex argument, or one near -1 where the power series stops
-      // converging fast enough.
-      if z.1 == 0.0 {
-        return Ok(Expr::Real(re));
-      }
       return Ok(build_complex_float_expr(re, im));
     }
     Expr::Real(sf) => {
@@ -67,8 +62,18 @@ pub fn polylog_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // expression like Pi/4) — not only Integer/Real. `PolyLog[2., 1/2]` must
       // evaluate, matching wolframscript.
       if let Some(zf) = try_eval_to_f64(z_expr) {
-        if sf.fract() == 0.0
-          && (2.0..=200.0).contains(sf)
+        if sf.fract() != 0.0 {
+          return Ok(polylog_fractional_order(*sf, zf));
+        }
+        // The logarithm -Log[1 - z] at its singularity, and its derivatives.
+        if *sf <= 1.0 && zf == 1.0 {
+          return Ok(id_expr(if *sf == 1.0 {
+            "Indeterminate"
+          } else {
+            "ComplexInfinity"
+          }));
+        }
+        if (2.0..=200.0).contains(sf)
           && let Some((re, im)) = polylog_integer_real_f64(*sf as usize, zf)
         {
           return Ok(if im == 0.0 {
@@ -463,6 +468,23 @@ fn unevaluated_polylog(s: i128, z: i128) -> Expr {
   call("PolyLog", vec![Expr::Integer(s), Expr::Integer(z)])
 }
 
+/// `PolyLog[s, z]` for a machine order `s` that is not a whole number and a
+/// real `z`: complex on the branch cut `z > 1`.
+fn polylog_fractional_order(s: f64, z: f64) -> Expr {
+  if z == 1.0 {
+    return if s > 1.0 {
+      Expr::Real(super::zeta_functions::zeta_real_f64(s))
+    } else {
+      id_expr("ComplexInfinity")
+    };
+  }
+  match polylog_complex(s, (z, 0.0)) {
+    Some((re, im)) if z > 1.0 => build_complex_float_expr(re, im),
+    Some((re, _)) => Expr::Real(re),
+    None => Expr::Real(polylog_numeric(s, z)),
+  }
+}
+
 /// Compute polylogarithm numerically using series summation
 fn polylog_numeric(s: f64, z: f64) -> f64 {
   if z == 0.0 {
@@ -620,7 +642,7 @@ fn gauss_legendre_nodes(n: usize) -> (Vec<f64>, Vec<f64>) {
   (xs, ws)
 }
 
-/// Li_s(z) for a real non-integer order `s` and complex `z` with |z| ≤ 1:
+/// Li_s(z) for a real non-integer order `s` and complex `z` with |Log[z]| ≤ 5:
 /// the power series near the origin, and otherwise the expansion in
 /// μ = Log[z],  Li_s(e^μ) = Γ(1-s) (-μ)^(s-1) + Σ_k ζ(s-k) μ^k / k!,
 /// which converges for |μ| < 2π and so covers the unit circle.
@@ -628,7 +650,7 @@ pub(crate) fn polylog_complex(s: f64, z: (f64, f64)) -> Option<(f64, f64)> {
   type C = (f64, f64);
   let mul = |a: C, b: C| (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0);
   let r = z.0.hypot(z.1);
-  if s.fract() == 0.0 || r > 1.0 + 1e-12 {
+  if s.fract() == 0.0 {
     return None;
   }
   if r <= 0.5 {
@@ -649,7 +671,8 @@ pub(crate) fn polylog_complex(s: f64, z: (f64, f64)) -> Option<(f64, f64)> {
     return None;
   }
   // Γ(1-s) (-μ)^(s-1) with the principal power.
-  let neg_mu = (-mu.0, -mu.1);
+  // (Adding 0 turns -0 into 0: on the cut z > 1 the argument is +π.)
+  let neg_mu = (-mu.0, -mu.1 + 0.0);
   let (m, arg) = (neg_mu.0.hypot(neg_mu.1), neg_mu.1.atan2(neg_mu.0));
   let mag = super::gamma::gamma_fn(1.0 - s) * m.powf(s - 1.0);
   let mut sum = (mag * ((s - 1.0) * arg).cos(), mag * ((s - 1.0) * arg).sin());

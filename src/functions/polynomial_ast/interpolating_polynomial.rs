@@ -17,11 +17,16 @@ pub fn interpolating_polynomial_ast(
     return Ok(unevaluated("InterpolatingPolynomial", args));
   }
 
-  let data = match &args[0] {
-    Expr::List(items) => items.clone(),
-    _ => {
-      return Ok(unevaluated("InterpolatingPolynomial", args));
-    }
+  let data = if let Expr::List(items) = &args[0] {
+    items.clone()
+  } else {
+    let call = unevaluated("InterpolatingPolynomial", args);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "InterpolatingPolynomial::list: List expected at position 1 in ",
+      &call,
+      ".",
+    ));
+    return Ok(call);
   };
 
   if data.is_empty() {

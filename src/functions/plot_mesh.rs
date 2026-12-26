@@ -1,5 +1,6 @@
 //! `Mesh`, `MeshFunctions`, `MeshStyle` and `MeshShading` along the curves
-//! of `Plot`, joined `ListPlot` and `ListLinePlot`.
+//! of `Plot`, joined `ListPlot`, `ListLinePlot` and `ParametricPlot`, and
+//! along the space curves of `ParametricPlot3D`.
 //!
 //! A curve's mesh points are where a mesh function `f[x, y]` crosses one of
 //! its mesh values, found by linear interpolation of `f` between the curve's
@@ -15,13 +16,38 @@ use crate::functions::math_ast::try_eval_to_f64;
 use crate::functions::plot::{SeriesStyle, apply_style_directive};
 use crate::syntax::Expr;
 
-/// The mesh values of one mesh function.
+/// A point of a curve that can be cut at a mesh value.
+pub(crate) trait MeshPoint: Copy {
+  /// The point a fraction `t` of the way from `self` to `other`.
+  fn lerp(self, other: Self, t: f64) -> Self;
+}
+
+impl MeshPoint for (f64, f64) {
+  fn lerp(self, other: Self, t: f64) -> Self {
+    (
+      self.0 + t * (other.0 - self.0),
+      self.1 + t * (other.1 - self.1),
+    )
+  }
+}
+
+/// A point `{x, y, z, t}` of a space curve, with its curve parameter.
+pub(crate) type SpacePoint = [f64; 4];
+
+impl MeshPoint for SpacePoint {
+  fn lerp(self, other: Self, t: f64) -> Self {
+    std::array::from_fn(|k| self[k] + t * (other[k] - self[k]))
+  }
+}
+
+/// The mesh values of one mesh function, whose styles are kept as `S`:
+/// parsed for the 2D plots, as directives for a `Graphics3D`.
 #[derive(Clone, Debug)]
-pub(crate) enum MeshLevels {
+pub(crate) enum MeshLevels<S = SeriesStyle> {
   /// `n` values equally spaced over the function's range along the curve.
   Count(usize),
   /// Explicit values, each with an optional style of its own.
-  Values(Vec<(f64, Option<SeriesStyle>)>),
+  Values(Vec<(f64, Option<S>)>),
 }
 
 /// `Mesh -> …` for a curve. `All` marks every point of the drawn curve,
@@ -29,17 +55,17 @@ pub(crate) enum MeshLevels {
 /// data points — the two differ from `All` when the curve is refined or
 /// interpolated).
 #[derive(Clone, Debug, Default)]
-pub(crate) enum Mesh {
+pub(crate) enum Mesh<S = SeriesStyle> {
   #[default]
   None,
   All,
   Full,
   /// One entry per mesh function; a single entry (`Mesh -> n`) applies to
   /// every mesh function.
-  Levels(Vec<MeshLevels>),
+  Levels(Vec<MeshLevels<S>>),
 }
 
-impl Mesh {
+impl<S> Mesh<S> {
   pub(crate) fn is_none(&self) -> bool {
     matches!(self, Mesh::None)
   }
@@ -47,14 +73,14 @@ impl Mesh {
 
 /// One `MeshShading` entry.
 #[derive(Clone, Debug)]
-pub(crate) enum MeshShade {
+pub(crate) enum MeshShade<S = SeriesStyle> {
   /// `Automatic`: the curve's own style (PlotStyle / ColorFunction).
   Automatic,
   /// `None`: the stretch is not drawn.
   Hidden,
-  Style(Box<SeriesStyle>),
+  Style(Box<S>),
   /// A further array level, for the next mesh function.
-  List(Vec<MeshShade>),
+  List(Vec<MeshShade<S>>),
 }
 
 /// A style from a directive or a list of directives, keeping every field it
@@ -75,20 +101,35 @@ pub(crate) fn parse_mesh_style_entry(value: &Expr) -> Option<SeriesStyle> {
   Some(style)
 }
 
+/// A mesh style kept as the directive (or list of directives) it is written
+/// as, for the primitives of a `Graphics3D`.
+fn mesh_directive(value: &Expr) -> Option<Expr> {
+  (!matches!(value, Expr::Identifier(s) if s == "Automatic" || s == "None"))
+    .then(|| value.clone())
+}
+
 /// `MeshStyle -> s` (one style for every mesh function) or
 /// `MeshStyle -> {s1, s2, …}` (cycled over the mesh functions). WL 15 still
 /// draws the points of `MeshStyle -> None` in the curve's style.
 pub(crate) fn parse_mesh_styles(value: &Expr) -> Vec<Option<SeriesStyle>> {
+  mesh_styles_with(value, parse_mesh_style_entry)
+}
+
+fn mesh_styles_with<S>(
+  value: &Expr,
+  style: fn(&Expr) -> Option<S>,
+) -> Vec<Option<S>> {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   match &val {
-    Expr::List(items) if !items.is_empty() => {
-      items.iter().map(parse_mesh_style_entry).collect()
-    }
-    other => vec![parse_mesh_style_entry(other)],
+    Expr::List(items) if !items.is_empty() => items.iter().map(style).collect(),
+    other => vec![style(other)],
   }
 }
 
-fn parse_levels(spec: &Expr) -> Option<MeshLevels> {
+fn parse_levels<S>(
+  spec: &Expr,
+  style: fn(&Expr) -> Option<S>,
+) -> Option<MeshLevels<S>> {
   match spec {
     Expr::Integer(n) if *n >= 0 => Some(MeshLevels::Count(*n as usize)),
     Expr::Identifier(s) if s == "None" => Some(MeshLevels::Count(0)),
@@ -97,10 +138,7 @@ fn parse_levels(spec: &Expr) -> Option<MeshLevels> {
       for v in values {
         match v {
           Expr::List(pair) if pair.len() == 2 => {
-            out.push((
-              try_eval_to_f64(&pair[0])?,
-              parse_mesh_style_entry(&pair[1]),
-            ));
+            out.push((try_eval_to_f64(&pair[0])?, style(&pair[1])));
           }
           _ => out.push((try_eval_to_f64(v)?, None)),
         }
@@ -114,6 +152,10 @@ fn parse_levels(spec: &Expr) -> Option<MeshLevels> {
 /// Parse the value of `Mesh -> …`. Specifications Wolfram rejects (with
 /// `Mesh::ilevels`) leave the curve without a mesh.
 pub(crate) fn parse_mesh(value: &Expr) -> Mesh {
+  mesh_with(value, parse_mesh_style_entry)
+}
+
+fn mesh_with<S>(value: &Expr, style: fn(&Expr) -> Option<S>) -> Mesh<S> {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   match &val {
     Expr::Identifier(v) if v == "All" => Mesh::All,
@@ -123,7 +165,7 @@ pub(crate) fn parse_mesh(value: &Expr) -> Mesh {
     }
     Expr::List(per_function) if !per_function.is_empty() => per_function
       .iter()
-      .map(parse_levels)
+      .map(|spec| parse_levels(spec, style))
       .collect::<Option<Vec<_>>>()
       .map_or(Mesh::None, Mesh::Levels),
     _ => Mesh::None,
@@ -140,14 +182,14 @@ pub(crate) fn parse_mesh_functions(value: &Expr) -> Vec<Expr> {
   }
 }
 
-fn parse_shade(value: &Expr) -> MeshShade {
+fn parse_shade<S>(value: &Expr, style: fn(&Expr) -> Option<S>) -> MeshShade<S> {
   match value {
     Expr::Identifier(s) if s == "Automatic" => MeshShade::Automatic,
     Expr::Identifier(s) if s == "None" => MeshShade::Hidden,
     Expr::List(items) => {
-      MeshShade::List(items.iter().map(parse_shade).collect())
+      MeshShade::List(items.iter().map(|i| parse_shade(i, style)).collect())
     }
-    other => parse_mesh_style_entry(other)
+    other => style(other)
       .map_or(MeshShade::Automatic, |st| MeshShade::Style(Box::new(st))),
   }
 }
@@ -155,16 +197,23 @@ fn parse_shade(value: &Expr) -> MeshShade {
 /// `MeshShading -> {s1, s2, …}` (or a nested array for several mesh
 /// functions). `None`/`Automatic` at the top level shade nothing.
 pub(crate) fn parse_mesh_shading(value: &Expr) -> Option<MeshShade> {
+  mesh_shading_with(value, parse_mesh_style_entry)
+}
+
+fn mesh_shading_with<S>(
+  value: &Expr,
+  style: fn(&Expr) -> Option<S>,
+) -> Option<MeshShade<S>> {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   match &val {
-    Expr::List(items) if !items.is_empty() => Some(parse_shade(&val)),
+    Expr::List(items) if !items.is_empty() => Some(parse_shade(&val, style)),
     _ => None,
   }
 }
 
 /// Whether `shade` is an array of rank exactly `rank` with no empty level
 /// (Wolfram's `MeshShading::colshd` otherwise, and the curve stays plain).
-fn shading_has_rank(shade: &MeshShade, rank: usize) -> bool {
+fn shading_has_rank<S>(shade: &MeshShade<S>, rank: usize) -> bool {
   match shade {
     MeshShade::List(items) => {
       rank > 0
@@ -175,7 +224,10 @@ fn shading_has_rank(shade: &MeshShade, rank: usize) -> bool {
   }
 }
 
-fn shading_pick<'a>(shade: &'a MeshShade, regions: &[usize]) -> &'a MeshShade {
+fn shading_pick<'a, S>(
+  shade: &'a MeshShade<S>,
+  regions: &[usize],
+) -> &'a MeshShade<S> {
   let mut node = shade;
   for &r in regions {
     if let MeshShade::List(items) = node {
@@ -188,18 +240,18 @@ fn shading_pick<'a>(shade: &'a MeshShade, regions: &[usize]) -> &'a MeshShade {
 /// A mesh point of a curve: where mesh function `func` takes one of its
 /// values, with that value's own style (`Mesh -> {{{v, style}, …}}`).
 #[derive(Clone, Debug)]
-pub(crate) struct MeshDot {
-  pub pos: (f64, f64),
+pub(crate) struct MeshDot<P = (f64, f64), S = SeriesStyle> {
+  pub pos: P,
   pub func: usize,
-  pub style: Option<SeriesStyle>,
+  pub style: Option<S>,
 }
 
 /// The mesh of one curve: its mesh points and, under `MeshShading`, the
 /// curve cut into stretches with the shading entry of each (`Hidden`
 /// stretches omitted).
-pub(crate) struct CurveMesh {
-  pub dots: Vec<MeshDot>,
-  pub pieces: Option<Vec<(MeshShade, Vec<(f64, f64)>)>>,
+pub(crate) struct CurveMesh<P = (f64, f64), S = SeriesStyle> {
+  pub dots: Vec<MeshDot<P, S>>,
+  pub pieces: Option<Vec<(MeshShade<S>, Vec<P>)>>,
 }
 
 /// `#1 &` and `#2 &` (and `Function[{x, y}, x]`-style projections) are read
@@ -260,6 +312,9 @@ fn parameter_at(
   best.1
 }
 
+/// Per mesh function, per curve segment, the function's value at each point.
+type FunctionValues = Vec<Vec<Vec<Option<f64>>>>;
+
 /// The values of each mesh function at each point of a curve, segment by
 /// segment. `functions` are the mesh functions (empty: `{#1 &}`);
 /// `by_parameter` makes the default mesh function the position along the
@@ -269,7 +324,7 @@ fn function_values(
   functions: &[Expr],
   by_parameter: bool,
   parameters: &[(f64, f64, f64)],
-) -> Vec<Vec<Vec<Option<f64>>>> {
+) -> FunctionValues {
   (0..functions.len().max(1))
     .map(|k| {
       let mut counter = 0.0;
@@ -321,7 +376,7 @@ pub(crate) fn mesh_levels(
     return None;
   };
   let needs_range = specs.iter().any(|s| matches!(s, MeshLevels::Count(_)));
-  let values: Vec<Vec<Vec<Vec<Option<f64>>>>> = if needs_range {
+  let values: Vec<FunctionValues> = if needs_range {
     curves
       .iter()
       .enumerate()
@@ -337,38 +392,46 @@ pub(crate) fn mesh_levels(
   } else {
     Vec::new()
   };
-  Some(
-    (0..functions.len().max(1))
-      .map(|k| {
-        let spec = if specs.len() == 1 {
-          specs.first()
-        } else {
-          specs.get(k)
-        };
-        let mut lv = match spec {
-          Some(MeshLevels::Count(n)) if *n > 0 => {
-            let (lo, hi) = values
-              .iter()
-              .flat_map(|curve| curve[k].iter().flatten().flatten())
-              .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
-                (lo.min(v), hi.max(v))
-              });
-            if hi > lo {
-              (1..=*n)
-                .map(|i| (lo + (hi - lo) * i as f64 / (*n + 1) as f64, None))
-                .collect()
-            } else {
-              Vec::new()
-            }
+  Some(levels_over(specs, &values, functions.len().max(1)))
+}
+
+/// The sorted mesh values of each of `n_funcs` mesh functions, given the
+/// values they take on every curve.
+fn levels_over<S: Clone>(
+  specs: &[MeshLevels<S>],
+  values: &[FunctionValues],
+  n_funcs: usize,
+) -> Vec<Vec<(f64, Option<S>)>> {
+  (0..n_funcs)
+    .map(|k| {
+      let spec = if specs.len() == 1 {
+        specs.first()
+      } else {
+        specs.get(k)
+      };
+      let mut lv = match spec {
+        Some(MeshLevels::Count(n)) if *n > 0 => {
+          let (lo, hi) = values
+            .iter()
+            .flat_map(|curve| curve[k].iter().flatten().flatten())
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
+              (lo.min(v), hi.max(v))
+            });
+          if hi > lo {
+            (1..=*n)
+              .map(|i| (lo + (hi - lo) * i as f64 / (*n + 1) as f64, None))
+              .collect()
+          } else {
+            Vec::new()
           }
-          Some(MeshLevels::Values(vs)) => vs.clone(),
-          _ => Vec::new(),
-        };
-        lv.sort_by(|a, b| a.0.total_cmp(&b.0));
-        lv
-      })
-      .collect(),
-  )
+        }
+        Some(MeshLevels::Values(vs)) => vs.clone(),
+        _ => Vec::new(),
+      };
+      lv.sort_by(|a, b| a.0.total_cmp(&b.0));
+      lv
+    })
+    .collect()
 }
 
 /// The mesh of a curve drawn as `segments` (its finite, in-view pieces),
@@ -385,9 +448,18 @@ pub(crate) fn curve_mesh(
   open_ends: bool,
   parameters: &[(f64, f64, f64)],
 ) -> CurveMesh {
-  let n_funcs = functions.len().max(1);
   let values = function_values(segments, functions, by_parameter, parameters);
+  mesh_from_values(segments, &values, levels, shading, open_ends)
+}
 
+/// [`curve_mesh`] for the values the mesh functions take on `segments`.
+fn mesh_from_values<P: MeshPoint, S: Clone>(
+  segments: &[Vec<P>],
+  values: &FunctionValues,
+  levels: &[Vec<(f64, Option<S>)>],
+  shading: Option<&MeshShade<S>>,
+  open_ends: bool,
+) -> CurveMesh<P, S> {
   // Mesh points: a value is met on the half-open stretch [va, vb) of each
   // pair of points, and at the last point of a segment, so a value taken
   // exactly at a vertex is marked once.
@@ -412,9 +484,8 @@ pub(crate) fn curve_mesh(
             continue;
           }
           let t = if vb == va { 0.0 } else { (l - va) / (vb - va) };
-          let (a, b) = (seg[i], seg[i + 1]);
           dots.push(MeshDot {
-            pos: (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1)),
+            pos: seg[i].lerp(seg[i + 1], t),
             func: k,
             style: style.clone(),
           });
@@ -424,24 +495,24 @@ pub(crate) fn curve_mesh(
   }
 
   let pieces = shading
-    .filter(|sh| shading_has_rank(sh, n_funcs))
-    .map(|sh| shade_pieces(segments, &values, levels, sh));
+    .filter(|sh| shading_has_rank(sh, values.len()))
+    .map(|sh| shade_pieces(segments, values, levels, sh));
   CurveMesh { dots, pieces }
 }
 
 /// Cut the curve where any mesh function crosses one of its values and give
 /// each stretch its `MeshShading` entry, from the mesh regions at its
 /// middle. Consecutive stretches in the same region form one polyline.
-fn shade_pieces(
-  segments: &[Vec<(f64, f64)>],
-  values: &[Vec<Vec<Option<f64>>>],
-  levels: &[Vec<(f64, Option<SeriesStyle>)>],
-  shading: &MeshShade,
-) -> Vec<(MeshShade, Vec<(f64, f64)>)> {
+fn shade_pieces<P: MeshPoint, S: Clone>(
+  segments: &[Vec<P>],
+  values: &FunctionValues,
+  levels: &[Vec<(f64, Option<S>)>],
+  shading: &MeshShade<S>,
+) -> Vec<(MeshShade<S>, Vec<P>)> {
   let region = |k: usize, v: f64| levels[k].iter().filter(|l| v > l.0).count();
-  let mut out: Vec<(Vec<usize>, Vec<(f64, f64)>)> = Vec::new();
+  let mut out: Vec<(Vec<usize>, Vec<P>)> = Vec::new();
   for (s, seg) in segments.iter().enumerate() {
-    let mut current: Option<(Vec<usize>, Vec<(f64, f64)>)> = None;
+    let mut current: Option<(Vec<usize>, Vec<P>)> = None;
     for i in 0..seg.len().saturating_sub(1) {
       let vals: Option<Vec<(f64, f64)>> = values
         .iter()
@@ -468,7 +539,7 @@ fn shade_pieces(
       ts.sort_by(f64::total_cmp);
       ts.dedup();
       let (a, b) = (seg[i], seg[i + 1]);
-      let at = |t: f64| (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
+      let at = |t: f64| a.lerp(b, t);
       for w in ts.windows(2) {
         let mid = f64::midpoint(w[0], w[1]);
         let r: Vec<usize> = vals
@@ -495,4 +566,92 @@ fn shade_pieces(
       shade => Some((shade.clone(), pts)),
     })
     .collect()
+}
+
+/// The mesh options of the curves of `ParametricPlot3D`, with their styles
+/// kept as directives.
+#[derive(Default)]
+pub(crate) struct SpaceMesh {
+  pub mesh: Mesh<Expr>,
+  functions: Vec<Expr>,
+  styles: Vec<Option<Expr>>,
+  shading: Option<MeshShade<Expr>>,
+}
+
+impl SpaceMesh {
+  /// Reads the option `name -> value` if it is one of the mesh options.
+  pub(crate) fn read_option(&mut self, name: &str, value: &Expr) -> bool {
+    match name {
+      "Mesh" => self.mesh = mesh_with(value, mesh_directive),
+      "MeshFunctions" => self.functions = parse_mesh_functions(value),
+      "MeshStyle" => self.styles = mesh_styles_with(value, mesh_directive),
+      "MeshShading" => self.shading = mesh_shading_with(value, mesh_directive),
+      _ => return false,
+    }
+    true
+  }
+
+  /// The `MeshStyle` of the mesh points of mesh function `func`.
+  pub(crate) fn style(&self, func: usize) -> Option<&Expr> {
+    self
+      .styles
+      .get(func % self.styles.len().max(1))
+      .and_then(|s| s.as_ref())
+  }
+
+  /// `f[x, y, z, t]` for each mesh function along a curve; the default one
+  /// is the parameter, `#4 &`.
+  fn values(&self, segments: &[Vec<SpacePoint>]) -> FunctionValues {
+    let along = |f: Option<&Expr>| {
+      segments
+        .iter()
+        .map(|seg| seg.iter().map(|p| space_function_value(f, p)).collect())
+        .collect()
+    };
+    if self.functions.is_empty() {
+      vec![along(None)]
+    } else {
+      self.functions.iter().map(|f| along(Some(f))).collect()
+    }
+  }
+
+  /// The mesh of each of `curves`, or `None` when `Mesh` asks for no mesh
+  /// values. A value met exactly at an end of a curve is not marked.
+  pub(crate) fn curve_meshes(
+    &self,
+    curves: &[Vec<Vec<SpacePoint>>],
+  ) -> Option<Vec<CurveMesh<SpacePoint, Expr>>> {
+    let Mesh::Levels(specs) = &self.mesh else {
+      return None;
+    };
+    let values: Vec<FunctionValues> =
+      curves.iter().map(|c| self.values(c)).collect();
+    let levels = levels_over(specs, &values, self.functions.len().max(1));
+    Some(
+      curves
+        .iter()
+        .zip(&values)
+        .map(|(c, v)| {
+          mesh_from_values(c, v, &levels, self.shading.as_ref(), true)
+        })
+        .collect(),
+    )
+  }
+}
+
+fn space_function_value(f: Option<&Expr>, p: &SpacePoint) -> Option<f64> {
+  let Some(f) = f else {
+    return Some(p[3]);
+  };
+  if let Expr::Function { body } = f
+    && let Expr::Slot(n @ 1..=4) = body.as_ref()
+  {
+    return Some(p[*n - 1]);
+  }
+  let result = crate::evaluator::function_application::apply_curried_call(
+    f,
+    &p.map(Expr::Real),
+  )
+  .ok()?;
+  try_eval_to_f64(&result).filter(|v| v.is_finite())
 }
