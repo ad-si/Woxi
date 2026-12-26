@@ -34521,6 +34521,70 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// An explicit `PlotRangePadding` of a parametric plot widens an
+    /// explicit `PlotRange` by that amount, so primitives drawn just
+    /// outside the range (e.g. a dial in a `Prolog`) stay visible.
+    #[test]
+    fn parametric_plot_plot_range_padding_widens_explicit_range() {
+      let svg = export_svg(
+        "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}, PlotRange -> 1, \
+         PlotRangePadding -> 1]",
+      );
+      let xs = x_tick_labels(&svg);
+      assert!(
+        xs.iter().any(|l| l == "2") && xs.iter().any(|l| l == "-2"),
+        "expected the padded -2..2 x axis to carry ±2 tick labels: {xs:?}"
+      );
+      // `PolarPlot` shares the range handling.
+      let svg = export_svg(
+        "PolarPlot[1, {t, 0, 2 Pi}, PlotRange -> 1, PlotRangePadding -> 1]",
+      );
+      let xs = x_tick_labels(&svg);
+      assert!(
+        xs.iter().any(|l| l == "2") && xs.iter().any(|l| l == "-2"),
+        "expected the padded -2..2 x axis of PolarPlot: {xs:?}"
+      );
+      // The reported `PlotRange` stays the unpadded one.
+      assert_eq!(
+        interpret(
+          "AbsoluteOptions[ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}, \
+           PlotRange -> 1, PlotRangePadding -> 1], PlotRange]"
+        )
+        .unwrap(),
+        "{PlotRange -> {{-1., 1.}, {-1., 1.}}}"
+      );
+    }
+
+    /// Without an explicit `PlotRange`, `PlotRangePadding` replaces the
+    /// default margin around the curve, per axis and per side; an
+    /// `Automatic` side keeps the default margin.
+    #[test]
+    fn parametric_plot_plot_range_padding_replaces_automatic_margin() {
+      let svg = export_svg(
+        "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}, \
+         PlotRangePadding -> {None, 2}]",
+      );
+      let ys = y_tick_labels(&svg);
+      assert!(
+        ys.iter().any(|l| l == "3") && ys.iter().any(|l| l == "-3"),
+        "expected the y axis padded to -3..3: {ys:?}"
+      );
+      let xs = x_tick_labels(&svg);
+      assert!(
+        !xs.iter().any(|l| l == "2" || l == "1.5"),
+        "expected the x axis to stay within -1..1: {xs:?}"
+      );
+      let svg = export_svg(
+        "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}, \
+         PlotRangePadding -> {{Automatic, 2}, None}]",
+      );
+      let xs = x_tick_labels(&svg);
+      assert!(
+        xs.iter().any(|l| l == "3") && !xs.iter().any(|l| l == "-2"),
+        "expected only the right end of the x axis padded: {xs:?}"
+      );
+    }
+
     /// `Axes -> False` must hide the axes AND the light-gray origin lines.
     #[test]
     fn parametric_plot_axes_false_hides_origin_lines() {

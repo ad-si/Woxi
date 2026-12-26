@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `ParametricPlot` and `PolarPlot` honor an explicit `PlotRangePadding`:
+    it widens an explicit `PlotRange` and replaces the default margin
+    around the curve, so primitives drawn just outside the range stay
+    visible.
+- `Fourier` of lists whose length is no power of two takes its roots of
+    unity from reduced angles, so the transform of real data is exactly
+    conjugate-symmetric and matches Wolfram to the last digit.
 - Plots draw a function whose values are real only up to rounding: outside
     the real domain of `Log`, `Plot[Exp[Log[x]], {x, -2, 2}]` samples
     `-1.5 + 1.8*^-16 I`, which used to be left out, so half of the line was
