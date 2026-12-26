@@ -12539,7 +12539,9 @@ enum Primitive3D {
   Polygon3D {
     points: Vec<Point3D>,
     /// Boundaries cut out of the face (`Polygon[outer -> holes]`). Empty
-    /// for an ordinary polygon.
+    /// for an ordinary polygon. A "hole" of just two corners is a slit: an
+    /// edge of the outline running across the face to a hole, which cuts
+    /// nothing out but is stroked like the rest of the outline.
     holes: Vec<Vec<Point3D>>,
     style: StyleState3D,
   },
@@ -16021,13 +16023,7 @@ fn collect_3d_primitives_styled(
             {
               (pts, Vec::new())
             } else {
-              let (points, holes, filled) = split_nested_loops(pts);
-              // Loops that retrace each other cancel under the even-odd
-              // rule: only their outline is left.
-              if !filled {
-                style.faces = false;
-              }
-              (points, holes)
+              split_nested_loops(pts)
             };
             prims.push(Primitive3D::Polygon3D {
               points,
@@ -17933,18 +17929,19 @@ fn resolve_named_gradients(expr: &Expr) -> Expr {
 /// inside the first one is a hole; any loop that does not is kept as part
 /// of the outline, leaving the polygon untouched.
 ///
-/// The even-odd rule also decides the degenerate cases a "perforated
-/// face" (`Join[pts, {p1}, inner, {q1}]` with `inner` shrunk toward the
-/// center) runs into at its extremes:
-/// - a loop that retraces an earlier one encloses its area twice, so the
-///   pair cancels; when nothing else is left, the face is empty and only
-///   its outline is drawn (the third result is `false`);
+/// The edges leading from one loop to the next are part of the outline and
+/// stroked with it, so they follow the holes as two-cornered slits.
+///
+/// A "perforated face" (`Join[pts, {p1}, inner, {q1}]` with `inner` shrunk
+/// toward the center) runs into degenerate cases at its extremes:
+/// - a loop that retraces an earlier one adds nothing: the face is filled
+///   as if it were traced once;
 /// - pieces enclosing no area (a hole collapsed onto one point, and the
 ///   bridge leading to it) fill nothing and are dropped, so the bridge is
 ///   not stroked across the face.
 fn split_nested_loops(
   points: Vec<Point3D>,
-) -> (Vec<Point3D>, Vec<Vec<Point3D>>, bool) {
+) -> (Vec<Point3D>, Vec<Vec<Point3D>>) {
   let same = |a: &Point3D, b: &Point3D| {
     (a.x - b.x).abs() < 1e-12
       && (a.y - b.y).abs() < 1e-12
@@ -17988,30 +17985,17 @@ fn split_nested_loops(
         || (0..n).all(|i| same(&a[i], &b[(shift + n - i) % n]))
     })
   };
-  let mut cancelled = vec![false; loops.len()];
-  for i in 0..loops.len() {
-    if cancelled[i] {
-      continue;
-    }
-    if let Some(j) = (i + 1..loops.len())
-      .find(|&j| !cancelled[j] && same_cycle(&loops[i], &loops[j]))
-    {
-      cancelled[i] = true;
-      cancelled[j] = true;
+  let traced = loops.len();
+  let mut kept: Vec<Vec<Point3D>> = Vec::new();
+  for ring in loops {
+    if !kept.iter().any(|k| same_cycle(k, &ring)) {
+      kept.push(ring);
     }
   }
-  if cancelled.iter().all(|&c| c) {
-    return match loops.into_iter().next() {
-      Some(outline) => (outline, Vec::new(), false),
-      None => (points, Vec::new(), true),
-    };
+  let loops = kept;
+  if loops.is_empty() {
+    return (points, Vec::new());
   }
-  let had_cancelled = cancelled.iter().any(|&c| c);
-  let loops: Vec<Vec<Point3D>> = loops
-    .into_iter()
-    .zip(cancelled)
-    .filter_map(|(ring, c)| (!c).then_some(ring))
-    .collect();
   if loops.len() < 2 {
     // Only one loop encloses area: it alone is the face. The polygon's
     // own point list is kept when it visits no corner off that loop (an
@@ -18019,10 +18003,10 @@ fn split_nested_loops(
     // data still lines up.
     let ring = loops.into_iter().next().unwrap_or_default();
     let on_ring = |p: &Point3D| ring.iter().any(|q| same(q, p));
-    return if !had_cancelled && points.iter().all(on_ring) {
-      (points, Vec::new(), true)
+    return if traced == 1 && points.iter().all(on_ring) {
+      (points, Vec::new())
     } else {
-      (ring, Vec::new(), true)
+      (ring, Vec::new())
     };
   }
   // Drop the axis the outer loop's normal points along; containment is
@@ -18060,11 +18044,31 @@ fn split_nested_loops(
     .iter()
     .all(|l| l.iter().all(|p| inside(&loops[0], p)))
   {
-    return (points, Vec::new(), true);
+    return (points, Vec::new());
+  }
+  // The polygon's edges from a corner of one loop to a corner of another.
+  let corner = |p: &Point3D| {
+    loops
+      .iter()
+      .enumerate()
+      .find_map(|(k, ring)| ring.iter().find(|q| same(q, p)).map(|q| (k, *q)))
+  };
+  let mut slits: Vec<Vec<Point3D>> = Vec::new();
+  for (i, p) in points.iter().enumerate() {
+    if let (Some((k, a)), Some((l, b))) =
+      (corner(p), corner(&points[(i + 1) % points.len()]))
+      && k != l
+      && !slits.iter().any(|s| {
+        (same(&s[0], &a) && same(&s[1], &b))
+          || (same(&s[0], &b) && same(&s[1], &a))
+      })
+    {
+      slits.push(vec![a, b]);
+    }
   }
   let mut it = loops.into_iter();
   let outer = it.next().unwrap_or_default();
-  (outer, it.collect(), true)
+  (outer, it.chain(slits).collect())
 }
 
 /// The (unnormalized) Newell normal of a polygon: twice its vector area,
@@ -18227,13 +18231,16 @@ fn triangulate_face3d(points: &[Point3D]) -> Vec<(Point3D, Point3D, Point3D)> {
 ///
 /// The face is flattened onto its own plane, triangulated there, and the
 /// triangles are lifted back to 3D. The second result marks, per triangle,
-/// which of its three edges lie on the outer boundary or on a hole
-/// boundary — the rest are internal cuts that must not be stroked.
+/// which of its three edges lie on the outer boundary, on a hole boundary
+/// or on a slit (a two-cornered "hole") — the rest are internal cuts that
+/// must not be stroked.
 fn tessellate_polygon_with_holes(
   outer: &[Point3D],
   holes: &[Vec<Point3D>],
 ) -> (Vec<(Point3D, Point3D, Point3D)>, Vec<[bool; 3]>) {
-  use crate::functions::polygon_holes::triangulate_with_holes;
+  use crate::functions::polygon_holes::{
+    triangulate_with_holes, triangulate_with_slits,
+  };
 
   if outer.len() < 3 {
     return (Vec::new(), Vec::new());
@@ -18289,11 +18296,23 @@ fn tessellate_polygon_with_holes(
   let mut verts3: Vec<Point3D> = outer.to_vec();
   let outer_idx: Vec<usize> = (0..outer.len()).collect();
   let mut hole_idx: Vec<Vec<usize>> = Vec::with_capacity(holes.len());
+  let (slits, holes): (Vec<_>, Vec<_>) =
+    holes.iter().partition(|hole| hole.len() == 2);
   for hole in holes {
     let start = verts3.len();
     verts3.extend(hole.iter().copied());
     hole_idx.push((start..verts3.len()).collect());
   }
+  // A slit's ends are corners of the rings it joins.
+  let index = |p: &Point3D| {
+    verts3
+      .iter()
+      .position(|q| q.x == p.x && q.y == p.y && q.z == p.z)
+  };
+  let slits: Vec<(usize, usize)> = slits
+    .iter()
+    .filter_map(|s| Some((index(&s[0])?, index(&s[1])?)))
+    .collect();
   let verts2: Vec<(f64, f64)> = verts3.iter().map(flatten).collect();
 
   // An outline that crosses itself (a pentagram face of a star
@@ -18335,7 +18354,7 @@ fn tessellate_polygon_with_holes(
     return (tris, flags);
   }
 
-  let result = triangulate_with_holes(&verts2, &outer_idx, &hole_idx);
+  let result = triangulate_with_slits(&verts2, &outer_idx, &hole_idx, &slits);
   let tris = result
     .triangles
     .iter()

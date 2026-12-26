@@ -5711,8 +5711,8 @@ mod internal_cut_seams {
 
 /// A "perforated" face is one polygon running round its outline, across a
 /// bridge to an inner copy shrunk toward the center, and round that copy
-/// (`Join[pts, {p1}, inner, {q1}]`). Wolfram fills it with the even-odd
-/// rule, which also settles the two extremes of the shrink factor.
+/// (`Join[pts, {p1}, inner, {q1}]`). Wolfram cuts the copy out as a hole and
+/// strokes the bridge along with the rest of the outline.
 mod perforated_faces {
   use super::*;
 
@@ -5759,28 +5759,51 @@ mod perforated_faces {
   }
 
   /// With the inner ring on the outline itself (`d = 0`) the face is
-  /// enclosed twice, so the even-odd rule leaves it unfilled and only its
-  /// outline is drawn — as `FaceForm[None]` draws it.
+  /// traced twice, and Wolfram fills it like the plain polygon.
   #[test]
-  fn retraced_outline_leaves_the_face_empty() {
+  fn retraced_outline_draws_the_plain_face() {
     for outline in [&SQUARE[..], &TRIANGLE[..]] {
-      let hollow = format!("FaceForm[None], Polygon[{}]", coords(outline));
+      let plain = format!("Polygon[{}]", coords(outline));
       for d in ["0", "0.0"] {
-        let s = scene(&perforated(outline, d));
-        assert_eq!(s, scene(&hollow), "d = {d} for {hollow}");
-        // Any polygon left is an unfilled outline.
-        assert!(
-          s.lines()
-            .filter(|l| l.starts_with("<polygon"))
-            .all(|l| l.contains("fill-opacity=\"0\"")),
-          "face still filled: {s}"
-        );
-        assert!(
-          s.contains("stroke=\"rgb(64,64,64)\""),
-          "outline missing: {s}"
+        assert_eq!(
+          scene(&perforated(outline, d)),
+          scene(&plain),
+          "d = {d} for {plain}"
         );
       }
     }
+  }
+
+  /// The bridge from the outline to the hole is stroked: one line more than
+  /// the same face given as `outer -> hole`, also on a transformed face, and
+  /// none without edges.
+  #[test]
+  fn bridge_to_the_hole_is_stroked() {
+    let ends = |s: &str| -> std::collections::BTreeSet<String> {
+      s.lines()
+        .filter(|l| l.starts_with("<line "))
+        .map(|l| l.split(" stroke=").next().unwrap().to_string())
+        .collect()
+    };
+    let face = "Polygon[{{0, 0, 0}, {4, 0, 0}, {4, 4, 0}, {0, 4, 0}, \
+                {0, 0, 0}, {1, 1, 0}, {3, 1, 0}, {3, 3, 0}, {1, 3, 0}, \
+                {1, 1, 0}}]";
+    let ruled = "Polygon[{{0, 0, 0}, {4, 0, 0}, {4, 4, 0}, {0, 4, 0}} -> \
+                 {{1, 1, 0}, {3, 1, 0}, {3, 3, 0}, {1, 3, 0}}]";
+    let top = |prims: &str| {
+      svg(&format!(
+        "Graphics3D[{{{prims}}}, Boxed -> False, ViewPoint -> {{0, 0, 100}}, \
+         ImageSize -> 200]"
+      ))
+    };
+    for wrap in ["#", "Scale[Rotate[#, 0.3, {0, 0, 1}], 1.7]"] {
+      let with_bridge = ends(&top(&wrap.replace('#', face)));
+      let without = ends(&top(&wrap.replace('#', ruled)));
+      assert_eq!(without.len(), 8, "{wrap}: {without:?}");
+      assert!(with_bridge.is_superset(&without), "{wrap}: {with_bridge:?}");
+      assert_eq!(with_bridge.len(), 9, "{wrap}: {with_bridge:?}");
+    }
+    assert!(ends(&top(&format!("EdgeForm[], {face}"))).is_empty());
   }
 
   /// In between, the inner ring is a hole: the face stays filled but
