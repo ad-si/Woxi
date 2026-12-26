@@ -6461,7 +6461,11 @@ fn render_manipulate_widget<'a>(
       Some(viewport) => scroll_pane_element(picture, viewport),
       None => picture,
     };
-    output_col = output_col.push(container(picture).padding(4));
+    output_col = output_col.push(content_area_container(
+      picture,
+      state.content_area(),
+      4.0,
+    ));
   } else if let Some(ref handle) = state.typeset_handle {
     // A textual result is shown typeset, as an ordinary output cell shows
     // it: `TraditionalForm` math keeps its subscripts and font size.
@@ -6470,7 +6474,11 @@ fn render_manipulate_widget<'a>(
     if stale {
       svg_widget = svg_widget.opacity(0.3_f32);
     }
-    output_col = output_col.push(container(svg_widget).padding(6));
+    output_col = output_col.push(content_area_container(
+      svg_widget,
+      state.content_area(),
+      6.0,
+    ));
   } else if let Some(ref txt) = state.text_output {
     let mut output_text = text(txt.clone()).size(12).font(Font::MONOSPACE);
     if stale {
@@ -6523,6 +6531,38 @@ fn render_manipulate_widget<'a>(
   }
 
   container(widget).padding(6).width(Fill).into()
+}
+
+/// A Manipulate's output with `padding` around it, placed inside its
+/// `ContentSize` area when the widget has an `Alignment`.
+fn content_area_container<'a>(
+  output: impl Into<Element<'a, Message>>,
+  area: Option<manipulate::ContentArea>,
+  padding: f32,
+) -> container::Container<'a, Message> {
+  let output = container(output).padding(padding);
+  let Some(area) = area else {
+    return output;
+  };
+  let side = |size: Option<f32>| {
+    size.map_or(iced::Length::Shrink, |s| {
+      iced::Length::Fixed(s + 2.0 * padding)
+    })
+  };
+  let align = |fraction: f32| {
+    if fraction <= 0.0 {
+      iced::Alignment::Start
+    } else if fraction >= 1.0 {
+      iced::Alignment::End
+    } else {
+      Center
+    }
+  };
+  output
+    .width(side(area.width))
+    .height(side(area.height))
+    .align_x(align(area.x))
+    .align_y(align(area.y))
 }
 
 /// One choice of a `DisplayNode::Popup` dropdown, as an iced `pick_list`
@@ -7555,7 +7595,9 @@ fn stored_output_editor(cell: &Cell) -> Option<CellEditor> {
 /// themes.
 fn plain_text_svg(text: &str) -> String {
   let lines: Vec<&str> = text.lines().collect();
-  let char_w = 8.4_f64;
+  let font_size = 14.0_f64;
+  // The card is drawn in the monospace face, so size it by that advance.
+  let char_w = font_size * woxi::functions::graphics::MONOSPACE_ADVANCE_EM;
   let line_h = 20.0_f64;
   let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64
     * char_w
@@ -7574,7 +7616,7 @@ fn plain_text_svg(text: &str) -> String {
     let y = 6.0 + i as f64 * line_h + 14.0;
     svg.push_str(&format!(
       "<text x=\"8\" y=\"{y:.0}\" font-family=\"monospace\" \
-       font-size=\"14\" fill=\"#333\">{escaped}</text>\n"
+       font-size=\"{font_size}\" fill=\"#333\">{escaped}</text>\n"
     ));
   }
   svg.push_str("</svg>");
@@ -17441,6 +17483,33 @@ Cell[TextData[{
     );
     let svg = editors[2].graphics_svg.as_deref().expect("the picture");
     assert!(svg.contains("data:image/png;base64,"), "{svg}");
+  }
+
+  /// The card of a stored checkbox grid is as wide as its longest line
+  /// drawn in the monospace face; the ends of long captions used to be cut
+  /// off at its right edge.
+  #[test]
+  fn plain_text_card_is_wide_enough_for_its_text() {
+    let svg = plain_text_svg(
+      "[ ] short\n[x] a much longer caption, with (parentheses) & symbols",
+    );
+    let mut db = resvg::usvg::fontdb::Database::new();
+    woxi::functions::image_ast::load_embedded_fonts(&mut db);
+    let opts = woxi::functions::image_ast::svg_render_options(Arc::new(db));
+    let tree = resvg::usvg::Tree::from_str(&svg, &opts).expect("valid SVG");
+    let mut lines = 0;
+    for node in tree.root().children() {
+      if let resvg::usvg::Node::Text(text) = node {
+        lines += 1;
+        let right = text.abs_bounding_box().right();
+        assert!(
+          right <= tree.size().width(),
+          "text ends at {right}, the card at {}",
+          tree.size().width()
+        );
+      }
+    }
+    assert_eq!(lines, 2);
   }
 
   #[test]

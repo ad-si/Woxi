@@ -5260,9 +5260,7 @@ pub fn date_object_panel_svg(expr: &Expr) -> Option<String> {
 
   let theme = crate::functions::graphics::theme();
   let font_size = 14.0;
-  // Atkinson Hyperlegible Mono (the monospace face all visual hosts map
-  // `monospace` to) advances 0.632 em per glyph.
-  let char_w = font_size * 0.632;
+  let char_w = font_size * crate::functions::graphics::MONOSPACE_ADVANCE_EM;
   let tz_font_size = 11.0;
   let tz_char_w = char_w * tz_font_size / font_size;
   let pad_x = 10.0;
