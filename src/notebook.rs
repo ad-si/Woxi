@@ -1736,10 +1736,19 @@ fn extract_typeset_box(s: &str) -> Option<String> {
               .into_iter()
               .map(|cell| {
                 let cell = cell.trim();
-                if cell.starts_with('"') {
+                let source = if cell.starts_with('"') {
                   box_part_source(cell)
                 } else {
                   extract_cell_content(cell)
+                };
+                // A blank entry (`" "`, a placeholder left empty in a
+                // typed matrix) reads back as `Null`, as `MakeExpression`
+                // does, instead of a gap in the list that the parser
+                // warns about.
+                if source.trim().is_empty() {
+                  "Null".to_string()
+                } else {
+                  source
                 }
               })
               .collect();
@@ -8107,6 +8116,14 @@ Cell["Chapter 2", "Chapter"]
     // A grid with more than one column stays a matrix.
     let s = r#"BoxData[TagBox[GridBox[{{"1", "2"}, {"3", "4"}}], Column]]"#;
     assert_eq!(extract_cell_content(s), "{{1, 2}, {3, 4}}");
+  }
+
+  /// Blank entries of a typed `GridBox` (`" "`, `"  "`) read back as
+  /// `Null` rather than leaving empty slots in the list literal.
+  #[test]
+  fn test_grid_blank_entries_are_null() {
+    let s = r#"BoxData[RowBox[{"t", "=", GridBox[{{"1", " ", "2"}, {"  ", "3", RowBox[{"a", "+", "b"}]}}]}]]"#;
+    assert_eq!(extract_cell_content(s), "t={{1, Null, 2}, {Null, 3, a+b}}");
   }
 
   /// A two-row, one-column `GridBox` in bare parentheses reads back as the
