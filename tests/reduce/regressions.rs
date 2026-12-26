@@ -39,17 +39,17 @@ fn real_domain_filters_high_degree_polynomial_roots() {
 }
 
 #[test]
-fn closed_interval_bounds_keep_the_point_where_they_meet() {
-  // At x == 0 the bounds of y meet; that point stays in the closed cell
-  // instead of becoming a cell of its own.
+fn closed_interval_bounds_split_off_the_point_where_they_meet() {
+  // At x == 0 the bounds of y meet; that point is a cell of its own, as in
+  // wolframscript's `Reduce[x y>=2&&x+y<=3,{x,y},Reals]`.
   assert_reduces(
     "Reduce[0 <= y <= x, {x, y}, Reals]",
-    "x >= 0 && Inequality[0, LessEqual, y, LessEqual, x]",
+    "(x == 0 && y == 0) || (x > 0 && Inequality[0, LessEqual, y, LessEqual, x])",
   );
   assert_reduces(
     "Reduce[b >= 5/6 && c >= 1/2 && b + c <= 2, {b, c}, Reals]",
-    "Inequality[5/6, LessEqual, b, LessEqual, 3/2] && \
-     Inequality[1/2, LessEqual, c, LessEqual, 2 - b]",
+    "(Inequality[5/6, LessEqual, b, Less, 3/2] && \
+     Inequality[1/2, LessEqual, c, LessEqual, 2 - b]) || (b == 3/2 && c == 1/2)",
   );
 }
 
@@ -57,8 +57,8 @@ fn closed_interval_bounds_keep_the_point_where_they_meet() {
 fn inequalities_make_their_variables_real_without_a_domain() {
   assert_reduces(
     "Reduce[x >= 0 && y >= 0 && x + y <= 1, {x, y}]",
-    "Inequality[0, LessEqual, x, LessEqual, 1] && \
-     Inequality[0, LessEqual, y, LessEqual, 1 - x]",
+    "(Inequality[0, LessEqual, x, Less, 1] && \
+     Inequality[0, LessEqual, y, LessEqual, 1 - x]) || (x == 1 && y == 0)",
   );
   assert_reduces(
     "Reduce[x > 0 && y > 0 && x + y < 1, {x, y}]",
@@ -66,8 +66,8 @@ fn inequalities_make_their_variables_real_without_a_domain() {
   );
   assert_reduces(
     "Reduce[{x >= 0 && y >= 0 && x + y <= 1}, {x, y}]",
-    "Inequality[0, LessEqual, x, LessEqual, 1] && \
-     Inequality[0, LessEqual, y, LessEqual, 1 - x]",
+    "(Inequality[0, LessEqual, x, Less, 1] && \
+     Inequality[0, LessEqual, y, LessEqual, 1 - x]) || (x == 1 && y == 0)",
   );
 }
 

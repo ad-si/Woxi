@@ -16634,5 +16634,17 @@ Found with seed 10:
 - `FactorSquareFreeList` with inexact or fractional powers, and
   `MittagLefflerE` of orders above 2.
 - `Simplify` under assumptions that are `False`, and `Simplify[Sqrt[1/x],x>0]`.
+- Not verified against `wolframscript`: `DistributionParameterAssumptions`
+  writes each real or integer parameter in its own `Element` and spells
+  bounds as separate comparisons (`HyperbolicDistribution[a, b, d, m]` gives
+  `a > 0 && Element[b, Reals] && -a < b < a && …`). Wolfram may group them
+  (`Element[n | k | t, Integers]`, `Abs[b] < a`); the recorded
+  `TriangularDistribution` output keeps them apart.
+- `Fourier` of a list whose length is not a power of two can differ from
+  wolframscript's FFTW result in the last bit: `Fourier[{1,2,3,4,5},{2}]` is
+  `{-1.1180339887498951 - 1.5388417685876266*I}`, wolframscript
+  `{-1.118033988749895 - 1.5388417685876266*I}`. FFTW is not correctly
+  rounded either (the exact imaginary part rounds to `-1.5388417685876268`),
+  so no general algorithm matches it bit for bit.
 - `InverseFourier[{1.,2.,3.},{2}]` is an element of the forward transform in
   WL.

@@ -704,29 +704,12 @@ impl Parameters {
           let bound = crate::syntax::expr_to_output(&bound);
           return Some((Some(*i), tag, format!("{words} {bound}")));
         }
-        PosDef(i) => {
-          let numeric = matches!(&self.slots[*i].1, Expr::List(rows)
-            if rows.iter().all(|r| matches!(r, Expr::List(row)
-              if row.iter().all(is_numeric_q))));
-          let ragged = matches!(&self.slots[*i].1, Expr::List(rows)
-            if rows.iter().any(|r| matches!(r, Expr::List(row)
-              if row.len() != rows.len())));
-          let refuted = numeric
-            && (ragged
-              || matches!(
-                crate::evaluator::evaluate_function_call_ast(
-                  "PositiveDefiniteMatrixQ",
-                  std::slice::from_ref(&self.slots[*i].1),
-                ),
-                Ok(Expr::Identifier(ref b)) if b == "False"
-              ));
-          (
-            *i,
-            "posdefprm",
-            !refuted,
-            "a symmetric positive definite matrix",
-          )
-        }
+        PosDef(i) => (
+          *i,
+          "posdefprm",
+          !self.not_positive_definite(*i),
+          "a symmetric positive definite matrix",
+        ),
         Drawn(count, population) => {
           let total = match &self.slots[*population].1 {
             Expr::List(items) => items
@@ -756,6 +739,27 @@ impl Parameters {
       }
     }
     None
+  }
+
+  /// Whether the matrix in slot `i` is numeric and not symmetric positive
+  /// definite (a ragged one included).
+  fn not_positive_definite(&self, i: usize) -> bool {
+    let matrix = &self.slots[i].1;
+    let numeric = matches!(matrix, Expr::List(rows)
+      if rows.iter().all(|r| matches!(r, Expr::List(row)
+        if row.iter().all(is_numeric_q))));
+    let ragged = matches!(matrix, Expr::List(rows)
+      if rows.iter().any(|r| matches!(r, Expr::List(row)
+        if row.len() != rows.len())));
+    numeric
+      && (ragged
+        || matches!(
+          crate::evaluator::evaluate_function_call_ast(
+            "PositiveDefiniteMatrixQ",
+            std::slice::from_ref(matrix),
+          ),
+          Ok(Expr::Identifier(ref b)) if b == "False"
+        ))
   }
 
   fn assumptions(&self) -> Result<Expr, InterpreterError> {
@@ -841,7 +845,11 @@ impl Parameters {
         Drawn(count, population) => {
           vec![call("GreaterEqual", vec![sum(population), value(count)])]
         }
-        // No condition on the entries is spelled out.
+        // No condition on the entries is spelled out; a numeric matrix
+        // that is not positive definite makes the assumptions `False`.
+        PosDef(i) if self.not_positive_definite(*i) => {
+          vec![id_expr("False")]
+        }
         PosDef(_) => vec![],
         Real2(i) => element(alternatives(i), "Reals"),
       });
