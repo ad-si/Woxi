@@ -1353,7 +1353,47 @@ fn definite_integral(
   {
     return Ok(result);
   }
+  if unresolved
+    && symbols.is_empty()
+    && let Some(value) = numeric_integral_by_exact_coefficients(args)?
+  {
+    return Ok(value);
+  }
   Ok(result)
+}
+
+/// A definite integral with machine-number coefficients (`v^2 E^(-0.5 v^2)`)
+/// whose machine form none of the methods resolve: the same integral with
+/// the coefficients made exact, if it has a closed form, gives the machine
+/// value. `None` when the integral has no inexact number or no closed form.
+fn numeric_integral_by_exact_coefficients(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::math_ast::numeric_utils::contains_inexact_real;
+  if !args.iter().any(contains_inexact_real) {
+    return Ok(None);
+  }
+  let exact = |e: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "Rationalize",
+      vec![e.clone(), Expr::Integer(0)],
+    ))
+  };
+  let exact_args = args.iter().map(exact).collect::<Result<Vec<_>, _>>()?;
+  if exact_args.iter().any(contains_inexact_real) {
+    return Ok(None);
+  }
+  let value =
+    crate::evaluator::evaluate_expr_to_expr(&call("Integrate", exact_args))?;
+  if expr_contains_head(&value, "Integrate") {
+    return Ok(None);
+  }
+  let numeric = crate::evaluator::evaluate_expr_to_expr(&call1("N", value))?;
+  Ok(
+    crate::functions::math_ast::try_extract_complex_float(&numeric)
+      .is_some()
+      .then_some(numeric),
+  )
 }
 
 /// Whether the value of a definite integral is that of `NIntegrate`.
