@@ -17126,10 +17126,19 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
-    let lines = svg.matches("<text").count();
-    assert!(lines > 3, "the list spans too few lines: {svg}");
+    // The list is typeset in boxes, one text element per token.
+    let texts: String = svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| t.split_once('>')?.1.split('<').next())
+      .flat_map(str::chars)
+      .filter(|c| !c.is_whitespace())
+      .collect();
+    assert!(texts.contains("{{1,2},{2,3},"), "{svg}");
+    assert!(texts.contains("{40,41}}"), "{svg}");
+    // On one line it is far wider than tall; broken, it fills the area.
+    let (_, height) = woxi::functions::graphics::parse_svg_wh(&svg);
+    assert!(height > 60.0, "the list spans too few lines: {svg}");
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a

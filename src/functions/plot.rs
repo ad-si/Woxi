@@ -10525,11 +10525,18 @@ pub(crate) fn collapse_style_for_single_series(
   vec![merged]
 }
 
-/// Get the (r, g, b) color for a series, using custom plot_style if available.
+/// Whether `cf` is a bare color head given as a `ColorFunction`
+/// (`ColorFunction -> Hue`). Like a named gradient, it colors a curve or
+/// surface by its height rather than by its first coordinate.
+pub(crate) fn is_height_color_head(cf: &Expr) -> bool {
+  matches!(cf, Expr::Identifier(head) if head == "Hue" || head == "GrayLevel")
+}
+
 /// The color `ColorFunction -> cf` assigns at `(x, y)`, or `None` when `cf`
 /// does not evaluate to a color. A two-parameter function receives `x` and
-/// `y`; anything else just `x`. With scaling on, both are first rescaled to
-/// 0..1 over the plot range.
+/// `y`, a bare color head (see [`is_height_color_head`]) just `y`, anything
+/// else just `x`. With scaling on, both are first rescaled to 0..1 over the
+/// plot range.
 pub(crate) fn color_function_rgb(
   cf: &Expr,
   scaling: (bool, bool),
@@ -10575,7 +10582,9 @@ pub(crate) fn color_function_color(
       f64::from(b) / 255.0,
     ));
   }
-  let mut args = vec![Expr::Real(ax)];
+  // As for a named gradient, a caller without a y extent is colored by x.
+  let by_height = y_max > y_min && is_height_color_head(cf);
+  let mut args = vec![Expr::Real(if by_height { ay } else { ax })];
   let two_params = match cf {
     Expr::NamedFunction { params, .. } => params.len() >= 2,
     Expr::FunctionCall { name, args } if name == "Function" => {
@@ -10917,6 +10926,7 @@ fn dense_color_function_segments(
   Some(out)
 }
 
+/// Get the (r, g, b) color for a series, using custom plot_style if available.
 fn series_color(plot_style: &[SeriesStyle], idx: usize) -> (u8, u8, u8) {
   if plot_style.is_empty() {
     PLOT_COLORS[idx % PLOT_COLORS.len()]

@@ -23703,7 +23703,8 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
     // faces, and an opaque face covered by an identical later one is left
     // out, so the opaque sheet draws each shared edge once while the
     // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
+    // each segment's ends taken in either order. An opaque cell also hides
+    // part of an outline behind it, which leaves a piece of that edge.
     let outlines = |svg: &str| {
       let attr = |l: &str, name: &str| -> String {
         l.split(&format!(" {name}=\""))
@@ -23733,11 +23734,36 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       "no blue face may show through: {hidden:?}"
     );
     assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
-    assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
-      "the transparent cells keep every edge they had"
-    );
+    let points = |edges: std::collections::BTreeSet<(
+      (String, String),
+      (String, String),
+    )>| {
+      let num = |s: &str| s.parse::<f64>().expect("a coordinate");
+      edges
+        .iter()
+        .map(|(a, b)| [(num(&a.0), num(&a.1)), (num(&b.0), num(&b.1))])
+        .collect::<Vec<_>>()
+    };
+    let distance = |p: (f64, f64), [a, b]: [(f64, f64); 2]| {
+      let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+      let along = ((p.0 - a.0) * dx + (p.1 - a.1) * dy)
+        / (dx * dx + dy * dy).max(f64::MIN_POSITIVE);
+      let t = along.clamp(0.0, 1.0);
+      (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+    };
+    let kept = points(outlines(&hollow));
+    // A piece may run on over the edges of several cells in a row, so it is
+    // checked point by point.
+    for [a, b] in points(outlines(&sheet)) {
+      for k in 0..=10 {
+        let t = f64::from(k) / 10.0;
+        let p = (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
+        assert!(
+          kept.iter().any(|&edge| distance(p, edge) < 0.2),
+          "the transparent cells lost the edge {a:?} to {b:?}"
+        );
+      }
+    }
   }
 
   /// End-to-end regression for the "Constant Price Elasticity of Demand"

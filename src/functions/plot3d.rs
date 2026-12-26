@@ -13531,12 +13531,16 @@ fn is_function_value(expr: &Expr) -> bool {
 /// as `Hue[#3] &`, so the hue runs once around the color wheel from the
 /// lowest point to the highest.
 fn height_color_head(expr: &Expr) -> Option<Expr> {
-  let Expr::Identifier(head) = expr else {
-    return None;
-  };
-  matches!(head.as_str(), "Hue" | "GrayLevel").then(|| Expr::Function {
-    body: Box::new(call1(head, Expr::Slot(3))),
-  })
+  match expr {
+    Expr::Identifier(head)
+      if crate::functions::plot::is_height_color_head(expr) =>
+    {
+      Some(Expr::Function {
+        body: Box::new(call1(head, Expr::Slot(3))),
+      })
+    }
+    _ => None,
+  }
 }
 
 /// `ColorFunction -> Function[{x, y, z}, …]` of a `Plot3D`/`RegionPlot3D`:

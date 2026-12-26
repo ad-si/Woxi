@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `NDSolve[…, {t, tmax}]` accepts a variable holding a number as `tmax`; it
+    was taken for a second independent variable.
+- A bare `ColorFunction -> Hue` (or `GrayLevel`) colors the curves and points
+    of `Plot`, `ListPlot` and `ListLinePlot` by height, as Wolfram does and as
+    `Plot3D` already did, instead of by `x`.
+- The colors of a `DensityPlot` span the values on the boundary of its domain
+    too, so a field that is steepest in the corners gets Wolfram's colors.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
