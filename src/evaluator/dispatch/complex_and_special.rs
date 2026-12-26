@@ -1341,21 +1341,15 @@ pub fn dispatch_complex_and_special(
         _ => None,
       };
       if let Some((pattern, replacement)) = rule_top {
-        match crate::evaluator::pattern_matching::match_pattern(
-          &args[0], &pattern,
-        ) {
-          Some(bindings) => {
-            // A failing `/;` guard on the replacement is no match.
-            return Some(
-              crate::evaluator::pattern_matching::instantiate_replacement(
-                &replacement,
-                &bindings,
-              )
-              .map(|r| Expr::List(r.into_iter().collect::<Vec<_>>().into())),
-            );
-          }
-          None => return Some(Ok(Expr::List(vec![].into()))),
-        }
+        // A failing `/;` guard on the replacement is no match.
+        return Some(
+          crate::evaluator::pattern_matching::match_rule(
+            &args[0],
+            &pattern,
+            &replacement,
+          )
+          .map(|r| Expr::List(r.into_iter().collect::<Vec<_>>().into())),
+        );
       }
       // Second argument is not a rule — leave unevaluated.
       return Some(Ok(unevaluated("ReplaceList", args)));

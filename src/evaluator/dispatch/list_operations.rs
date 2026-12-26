@@ -8406,43 +8406,39 @@ pub fn dispatch_list_operations(
           if !combo.iter().any(|&idx| consumed[idx]) {
             let values =
               Expr::List(combo.iter().map(|&idx| list[idx].clone()).collect());
-            let bindings = if has_pat {
-              crate::evaluator::pattern_matching::match_pattern(
-                &values,
-                rule.match_pat,
-              )
-            } else if combo.iter().enumerate().all(|(j, &idx)| {
-              expr_to_string(&list[idx]) == expr_to_string(&rule.sub[j])
-            }) {
-              Some(Vec::new())
-            } else {
-              None
+            use crate::evaluator::pattern_matching::{
+              instantiate_replacement, match_pattern, match_rule,
             };
-            if let Some(bindings) = bindings {
-              let replaced = match rule.replacement {
-                Some(repl) => {
-                  match crate::evaluator::pattern_matching::instantiate_replacement(
-                    repl, &bindings,
-                  ) {
-                    // A failing `/;` guard on the replacement: no match.
-                    Ok(None) => None,
-                    Ok(Some(r)) => {
-                      Some(evaluate_expr_to_expr(&r).unwrap_or(values.clone()))
-                    }
-                    Err(_) => Some(values.clone()),
-                  }
-                }
-                None => Some(values.clone()),
-              };
-              if let Some(replaced) = replaced {
-                replacement_at[combo[0]] = Some(replaced);
-                for &idx in &combo {
-                  consumed[idx] = true;
-                }
-                replacements_done += 1;
-                if replacements_done >= max_replacements {
-                  break;
-                }
+            let literal_match = || {
+              combo.iter().enumerate().all(|(j, &idx)| {
+                expr_to_string(&list[idx]) == expr_to_string(&rule.sub[j])
+              })
+            };
+            // `None` for no match, a failing `/;` guard included.
+            let replaced = match rule.replacement {
+              Some(repl) if has_pat => {
+                match_rule(&values, rule.match_pat, repl)
+              }
+              Some(repl) if literal_match() => {
+                instantiate_replacement(repl, &[])
+              }
+              None if has_pat => Ok(
+                match_pattern(&values, rule.match_pat).map(|_| values.clone()),
+              ),
+              None if literal_match() => Ok(Some(values.clone())),
+              _ => Ok(None),
+            };
+            let replaced = replaced
+              .unwrap_or_else(|_| Some(values.clone()))
+              .map(|r| evaluate_expr_to_expr(&r).unwrap_or(values.clone()));
+            if let Some(replaced) = replaced {
+              replacement_at[combo[0]] = Some(replaced);
+              for &idx in &combo {
+                consumed[idx] = true;
+              }
+              replacements_done += 1;
+              if replacements_done >= max_replacements {
+                break;
               }
             }
           }

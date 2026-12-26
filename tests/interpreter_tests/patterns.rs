@@ -8528,3 +8528,123 @@ fn full_form_of_held_complex_numbers() {
     assert_eq!(interpret(code).unwrap(), expected, "{code}");
   }
 }
+
+/// A failing `/;` makes the matcher look for another reading of an
+/// `Orderless` or `Flat` call, wherever the condition is written. Only the
+/// first reading used to be tested.
+mod conditions_backtrack_through_readings {
+  use super::*;
+
+  #[test]
+  fn condition_on_the_right_of_a_rule() {
+    for (code, expected) in [
+      ("p + q /. u_ + v_ :> {u, v} /; u === q", "{q, p}"),
+      ("p + q + r /. u_ + v_ :> {u, v} /; u === q", "{q, p + r}"),
+      ("p + q + r /. {u_ + v_ :> {u, v} /; u === q}", "{q, p + r}"),
+      ("Replace[p + q, u_ + v_ :> {u, v} /; u === q]", "{q, p}"),
+      (
+        "Hold[p + q] /. (u_ + v_ :> g[u, v] /; u === q)",
+        "Hold[g[q, p]]",
+      ),
+      (
+        "{1, 5, 2} /. {u___, v_, w___} :> {{u}, v, {w}} /; v > 3",
+        "{{1}, 5, {2}}",
+      ),
+      ("p + q + r /. u_ + v_ :> {u, v} /; u === s", "p + q + r"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn condition_on_the_pattern() {
+    for (code, expected) in [
+      ("p + q + r /. (u_ + v_ /; u === q) :> {u, v}", "{q, p + r}"),
+      (
+        "p + q + r /. {(u_ + v_ /; u === q) :> {u, v}}",
+        "{q, p + r}",
+      ),
+      ("MatchQ[p + q + r, u_ + v_ /; u === r]", "True"),
+      ("MatchQ[p + q + r, u_ + v_ /; u === s]", "False"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn flat_head_without_orderless() {
+    assert_eq!(
+      interpret(
+        "SetAttributes[h, Flat]; \
+         h[1, 2, 3, 4] /. h[u_, v_] :> {u, v} /; Length[v] == 2"
+      )
+      .unwrap(),
+      "{h[1, 2], h[3, 4]}"
+    );
+  }
+
+  /// A test that stays symbolic for one reading is as much a failure as
+  /// `False`: the next reading gets its turn.
+  #[test]
+  fn undecided_condition_tries_the_next_reading() {
+    assert_eq!(
+      interpret("x^k + x^2 /. x^n_ + x^m_ :> {n, m} /; n > 1").unwrap(),
+      "{2, k}"
+    );
+  }
+
+  #[test]
+  fn functions_taking_rules() {
+    for (code, expected) in [
+      (
+        "Cases[{p + q, r}, u_ + v_ :> {u, v} /; u === q]",
+        "{{q, p}}",
+      ),
+      (
+        "FirstCase[{p + q, r}, u_ + v_ :> {u, v} /; u === q]",
+        "{q, p}",
+      ),
+      (
+        "Cases[{{1, 5, 2}}, {u___, v_, w___} :> {{u}, v, {w}} /; v > 3]",
+        "{{{1}, 5, {2}}}",
+      ),
+      (
+        "SubsetReplace[{p + q, r}, {u_ + v_} :> {u, v} /; u === q]",
+        "{{q, p}, r}",
+      ),
+      (
+        "SequenceCases[{p + q, r}, {u_ + v_} :> {u, v} /; u === q]",
+        "{{q, p}}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  /// Every reading is tested once, however many paths lead to it.
+  #[test]
+  fn condition_runs_once_per_reading() {
+    assert_eq!(
+      interpret("n = 0; p + q /. u_ + v_ :> {u, v} /; (n++; u === s); n")
+        .unwrap(),
+      "2"
+    );
+  }
+
+  /// Splitting off the leading term repeatedly lists a polynomial's terms
+  /// by falling degree.
+  #[test]
+  fn split_polynomial_by_degree() {
+    for rules in ["r", "{r}"] {
+      assert_eq!(
+        interpret(&format!(
+          "r = c_. t^k_. + rest_ :> {{c t^k, rest}} /; \
+             k > Exponent[rest, t]; \
+           Flatten[{{7 - 2 t + 5 t^2 - t^4}} //. {rules}]"
+        ))
+        .unwrap(),
+        "{-t^4, 5*t^2, -2*t, 7}"
+      );
+    }
+  }
+}

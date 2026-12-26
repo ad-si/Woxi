@@ -3767,12 +3767,8 @@ pub(crate) fn user_n_value(
         name: "N".to_string(),
         args: vec![args[0].clone(), machine_symbol_to_value(&args[1])].into(),
       };
-      if let Some(bindings) =
-        crate::evaluator::pattern_matching::match_pattern(&call, &pattern)
-        && let Some(value) =
-          crate::evaluator::pattern_matching::instantiate_replacement(
-            rhs, &bindings,
-          )?
+      if let Some(value) =
+        crate::evaluator::pattern_matching::match_rule(&call, &pattern, rhs)?
       {
         return Ok(Some(value));
       }

@@ -5,7 +5,7 @@
 
 use crate::InterpreterError;
 use crate::evaluator::pattern_matching::{
-  contains_pattern, instantiate_replacement, match_pattern,
+  contains_pattern, instantiate_replacement, match_pattern, match_rule,
 };
 use crate::functions::string_ast::{Overlaps, parse_overlaps_option};
 use crate::helpers::*;
@@ -189,26 +189,32 @@ fn matches_in(
           continue;
         }
         let run = &list[start..start + len];
-        let bindings = match literal {
-          Some(literal) => run
+        let run_list = || Expr::List(run.to_vec().into());
+        if let Some(literal) = literal
+          && !run
             .iter()
             .zip(literal)
             .all(|(e, l)| expr_to_string(e) == *l)
-            .then(Vec::new),
-          None => match_pattern(&Expr::List(run.to_vec().into()), rule.pattern),
-        };
-        let Some(bindings) = bindings else {
+        {
           continue;
-        };
+        }
         let value = match rule.replacement {
           Some(replacement) => {
-            match instantiate_replacement(replacement, &bindings)? {
-              Some(value) => {
-                Some(crate::evaluator::evaluate_expr_to_expr(&value)?)
-              }
-              // A condition on the right side failed: no match.
-              None => continue,
-            }
+            let value = match literal {
+              Some(_) => instantiate_replacement(replacement, &[])?,
+              None => match_rule(&run_list(), rule.pattern, replacement)?,
+            };
+            // No match, or a condition on the right side failed.
+            let Some(value) = value else {
+              continue;
+            };
+            Some(crate::evaluator::evaluate_expr_to_expr(&value)?)
+          }
+          None
+            if literal.is_none()
+              && match_pattern(&run_list(), rule.pattern).is_none() =>
+          {
+            continue;
           }
           None => None,
         };

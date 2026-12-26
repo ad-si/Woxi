@@ -19667,3 +19667,39 @@ mod module_button_variable_tests {
     );
   }
 }
+
+#[cfg(test)]
+mod guarded_rule_table_tests {
+  use super::*;
+
+  /// A table of a polynomial's terms, split off one by one with a rule that
+  /// only accepts the leading term (`… /; k > Exponent[rest, t]`).
+  ///
+  /// Regression: the guard was tested on a single reading of the sum, so the
+  /// polynomial was split at the wrong places and cells held partial sums.
+  #[test]
+  fn polynomial_terms_get_a_cell_each() {
+    let code = r"Manipulate[
+      Text@Grid[{Map[TraditionalForm, Flatten[{c + 5 t - 4 t^2 + t^3} //.
+        a_. t^k_. + rest_ :> {a t^k, rest} /; k > Exponent[rest, t]]]},
+        Dividers -> {{False, True}, {False}}],
+      {{c, 7}, 1, 9, 1}
+    ]";
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let terms = woxi::interpret(
+      "c = 7; Flatten[{c + 5 t - 4 t^2 + t^3} //. \
+         a_. t^k_. + rest_ :> {a t^k, rest} /; k > Exponent[rest, t]]",
+    )
+    .unwrap();
+    assert_eq!(terms, "{t^3, -4*t^2, 5*t, 7}");
+    let svg = state.current_svg().expect("the grid is drawn");
+    assert_eq!(
+      svg.matches("<svg x=").count(),
+      4,
+      "one cell per term, got: {svg}"
+    );
+  }
+}

@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A failing `/;` makes the matcher try the other readings of a sum, a product
+    or any other `Orderless` or `Flat` call, on either side of a rule:
+    `p + q /. u_ + v_ :> {u, v} /; u === q` is `{q, p}`, where it used to give
+    up after the first reading. `Cases`, `FirstCase`, `SequenceCases` and
+    `SubsetReplace` do the same.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
