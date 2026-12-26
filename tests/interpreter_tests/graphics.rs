@@ -82597,6 +82597,21 @@ mod grid_text_in_graphics {
   }
 
   #[test]
+  fn text_label_with_a_popup_menu_draws_the_menu_plate() {
+    // Regression: the menu was printed as its `PopupMenu[…]` source.
+    let svg = export_svg(
+      r#"Graphics[Text[Row[{PopupMenu[2, {1, 2, 3}], " of 3"}], {0, 0}]]"#,
+    );
+    assert!(!svg.contains("PopupMenu"), "{svg}");
+    assert!(svg.contains("<rect"), "{svg}");
+    assert!(svg.contains(">2</text>"), "{svg}");
+    assert!(svg.contains("> of 3</text>"), "{svg}");
+    let svg = export_svg(r#"Graphics[Text[PopupMenu[3, {1, 2, 3}], {0, 0}]]"#);
+    assert!(!svg.contains("PopupMenu"), "{svg}");
+    assert!(svg.contains(">3</text>"), "{svg}");
+  }
+
+  #[test]
   fn text_label_table_honors_span_from_left() {
     let svg = export_svg(
       r#"Graphics[Text[Column[{Grid[{{"a", "wide", SpanFromLeft}}]}], {0, 0}]]"#,
