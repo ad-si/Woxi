@@ -26228,13 +26228,12 @@ fn pin_outlined_run_colors(svg: &str) -> std::borrow::Cow<'_, str> {
           .filter(|fill| *fill != "none")
           .map(|fill| (from, to, fill))
       });
-      if let Some((from, to, fill)) = colored {
-        if fill != "currentColor"
-          && attr(&svg[from..to], "color").is_none()
-          && !additions.iter().any(|(at, _)| *at == to)
-        {
-          additions.push((to, format!(" color=\"{fill}\"")));
-        }
+      if let Some((from, to, fill)) = colored
+        && fill != "currentColor"
+        && attr(&svg[from..to], "color").is_none()
+        && !additions.iter().any(|(at, _)| *at == to)
+      {
+        additions.push((to, format!(" color=\"{fill}\"")));
       }
     }
     open.push((start, end));
