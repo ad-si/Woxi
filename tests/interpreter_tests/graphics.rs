@@ -46649,6 +46649,64 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// The share of the pixels of a `ListDensityPlot`'s embedded image that
+    /// are left transparent (values clipped by the plot's value range).
+    fn list_density_blank_share(code: &str) -> f64 {
+      let svg = export_svg(code);
+      let i = svg.find("base64,").unwrap() + 7;
+      let j = i + svg[i..].find('"').unwrap();
+      use base64::Engine;
+      let png = base64::engine::general_purpose::STANDARD
+        .decode(&svg[i..j])
+        .unwrap();
+      let img = ::image::load_from_memory(&png).unwrap().to_rgba8();
+      let blank = img.pixels().filter(|p| p.0[3] == 0).count();
+      blank as f64 / (img.width() * img.height()) as f64
+    }
+
+    /// Regression: `ListDensityPlot` colored over the full extent of its
+    /// data, so a few extreme values (e.g. the escape counts at a Julia
+    /// set's border) flattened the rest into one color. Like
+    /// `ListContourPlot`, its automatic value range now fences off the
+    /// outliers and leaves them blank (`ClippingStyle -> None`), while
+    /// `PlotRange -> All` keeps every value and `PlotRange -> {zmin, zmax}`
+    /// fixes the range.
+    #[test]
+    fn list_density_plot_clips_outliers() {
+      let data = "Table[If[i == 10 && j == 10, 1000, Sin[i/3.] + Cos[j/4.]], \
+                  {i, 20}, {j, 20}]";
+      let default =
+        list_density_blank_share(&format!("ListDensityPlot[{data}]"));
+      assert!(default > 0.0 && default < 0.05, "{default}");
+      let all = list_density_blank_share(&format!(
+        "ListDensityPlot[{data}, PlotRange -> All]"
+      ));
+      assert_eq!(all, 0.0);
+      let saturated = list_density_blank_share(&format!(
+        "ListDensityPlot[{data}, ClippingStyle -> Automatic]"
+      ));
+      assert_eq!(saturated, 0.0);
+      // An explicit value range blanks every value outside it: here the
+      // upper half of a linear ramp.
+      let ramp = list_density_blank_share(
+        "ListDensityPlot[Table[i, {j, 2}, {i, 0, 10}], PlotRange -> {0, 5}]",
+      );
+      assert!((ramp - 0.5).abs() < 0.05, "{ramp}");
+      // The Voronoi cells of scattered triples with `InterpolationOrder ->
+      // 0` follow it too: the cells beyond the range are not drawn.
+      let cells = |range: &str| {
+        export_svg(&format!(
+          "ListDensityPlot[{{{{0, 0, 0}}, {{1, 0, 2}}, {{0, 1, 4}}, \
+           {{1, 1, 8}}, {{0.5, 0.5, 6}}}}, InterpolationOrder -> 0, \
+           PlotRange -> {range}]"
+        ))
+        .matches("stroke-linejoin=\"round\"")
+        .count()
+      };
+      assert_eq!(cells("All"), 5);
+      assert_eq!(cells("{0, 5}"), 3);
+    }
+
     #[test]
     fn list_density_plot_matrix() {
       insta::assert_snapshot!(export_svg(
