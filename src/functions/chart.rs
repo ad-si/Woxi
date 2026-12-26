@@ -3948,7 +3948,8 @@ pub(crate) fn apply_color_function(opts: &mut ChartOptions, values: &[f64]) {
 /// [`apply_color_function`] for elements described by two values — a
 /// `SectorChart` sector's `{angle, radius}` — which a two-argument
 /// function receives as its two arguments (each rescaled over the
-/// elements). A named gradient colors by the first value.
+/// elements). A named gradient or a bare color head colors by the first
+/// value.
 pub(crate) fn apply_color_function_2d(
   opts: &mut ChartOptions,
   points: &[(f64, f64)],
@@ -3969,7 +3970,9 @@ pub(crate) fn apply_color_function_2d(
   };
   let (lo, hi) = extent(|p| p.0);
   let (y_lo, y_hi) =
-    if crate::functions::field_plot::color_function_scheme_name(&cf).is_some() {
+    if crate::functions::field_plot::color_function_scheme_name(&cf).is_some()
+      || crate::functions::plot::is_height_color_head(&cf)
+    {
       (0.0, 0.0)
     } else {
       extent(|p| p.1)

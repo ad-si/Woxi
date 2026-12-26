@@ -47489,6 +47489,83 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_ne!(strokes.first(), strokes.last(), "{svg}");
     }
 
+    /// Regression: a bare color head (`ColorFunction -> Hue`) colored a
+    /// curve by `x`, where Wolfram colors it by height, like a named
+    /// gradient.
+    #[test]
+    fn bare_color_head_colors_curves_and_points_by_height() {
+      for plot in [
+        "Plot[x^2, {x, -1, 2}",
+        "Plot[x^2, {x, -1, 2}, Filling -> Axis",
+        "Plot[x^2/9, {x, -1, 2}, ColorFunctionScaling -> False",
+        "ListPlot[{1, 3, 2, 5}",
+        "ListLinePlot[{1, 3, 2, 5}",
+      ] {
+        for head in ["Hue", "GrayLevel"] {
+          let colored =
+            |f: &str| export_svg(&format!("{plot}, ColorFunction -> {f}]"));
+          let bare = colored(head);
+          assert_eq!(bare, colored(&format!("({head}[#2] &)")), "{plot}");
+          assert_ne!(bare, colored(&format!("({head}[#1] &)")), "{plot}");
+        }
+      }
+    }
+
+    /// A chart's elements have no height besides the value the color
+    /// function already receives, so a bare color head keeps coloring by it.
+    #[test]
+    fn bare_color_head_colors_chart_elements_by_value() {
+      for chart in
+        ["BarChart[{1, 3, 2}", "SectorChart[{{1, 3}, {2, 1}, {4, 2}}"]
+      {
+        let colored =
+          |f: &str| export_svg(&format!("{chart}, ColorFunction -> {f}]"));
+        assert_eq!(colored("Hue"), colored("(Hue[#1] &)"), "{chart}");
+      }
+    }
+
+    /// Regression: the color scale of a `DensityPlot` ended at the largest
+    /// value at a cell center, half a cell short of the domain's boundary,
+    /// so a field rising steeply toward it was colored too high up the scale.
+    #[test]
+    fn density_plot_colors_span_the_boundary_values() {
+      let rightmost_gray = |plot: &str| {
+        let svg = export_svg(&format!("{plot}, ColorFunction -> GrayLevel]"));
+        let b64 = svg
+          .split("data:image/png;base64,")
+          .nth(1)
+          .and_then(|t| t.split('"').next())
+          .expect("embedded image");
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD
+          .decode(b64)
+          .unwrap();
+        let img = ::image::load_from_memory(&bytes).unwrap().to_rgba8();
+        let (w, h) = img.dimensions();
+        img.get_pixel(w - 1, h / 2)[0]
+      };
+      // The last cell center is at x = 0.995, the scale ends at x = 1.
+      let gray = |power: i32| (0.995_f64.powi(power) * 255.0).round() as u8;
+      assert_eq!(
+        rightmost_gray("DensityPlot[x^5, {x, 0, 1}, {y, 0, 1}"),
+        gray(5)
+      );
+      assert_eq!(
+        rightmost_gray(
+          "DensityPlot[x^20, {x, 0, 1}, {y, 0, 1}, PlotRange -> All"
+        ),
+        gray(20)
+      );
+      // The boundary of a part a `RegionFunction` removes does not count.
+      assert_eq!(
+        rightmost_gray(
+          "DensityPlot[x^5 + 2 Boole[y == 1], {x, 0, 1}, {y, 0, 1}, \
+           RegionFunction -> Function[{x, y, z}, y < 1]"
+        ),
+        gray(5)
+      );
+    }
+
     /// A `ColorFunction` returning a list of graphics directives (`{Hue[h],
     /// Opacity[o]}`, as a Demonstration commonly writes to fade a plot
     /// toward the background) picks the color out of the list instead of

@@ -5080,6 +5080,37 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
   }
+  // The grid samples cell centers, which stop half a cell short of the
+  // domain's boundary, where a steep field reaches its extremes. Wolfram's
+  // mesh has vertices on the boundary, so the values there widen the range
+  // the colors span. (An unrefined mesh is known by its own vertices.)
+  let mut reached: Vec<f64> = Vec::new();
+  if opts.value_range.is_none() {
+    if let Some(coarse_grid) = &coarse {
+      reached.extend(coarse_grid.iter().flatten().copied());
+    } else {
+      let mut reach = |x: f64, y: f64| {
+        if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
+          && v.is_finite()
+          && opts
+            .region_function
+            .as_ref()
+            .is_none_or(|r| region_allows(r, x, y, v))
+        {
+          reached.push(v);
+        }
+      };
+      for k in 0..FIELD_GRID {
+        let f = k as f64 / FIELD_GRID as f64;
+        let (dx, dy) = (f * (x_max - x_min), f * (y_max - y_min));
+        // Once around the boundary, each corner visited once.
+        reach(x_min + dx, y_min);
+        reach(x_max, y_min + dy);
+        reach(x_max - dx, y_max);
+        reach(x_min, y_max - dy);
+      }
+    }
+  }
   // An explicit `PlotRange -> {zmin, zmax}` fixes the values the colors
   // span; otherwise they span the sampled values with WL's automatic
   // outlier rule (the peaks near a pole are cut off, as in `Plot3D`).
@@ -5087,8 +5118,9 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // default, as Wolfram leaves the clipped peaks of an automatic range
   // unpainted.
   let (v_min, v_max) = opts.value_range.unwrap_or_else(|| {
-    crate::functions::plot::list_value_extent(
+    crate::functions::plot::list_value_extent_reaching(
       samples.iter().copied(),
+      &reached,
       opts.full_value_range,
     )
     .unwrap_or((f64::INFINITY, f64::NEG_INFINITY))
