@@ -2202,6 +2202,35 @@ mod text_display_face {
     assert!(!out.contains("Hyperlegible Mono"), "{out}");
   }
 
+  /// An arbitrary-precision real in a `Text` row is measured by the digits
+  /// of its precision, not by the longer mantissa and backtick marker of
+  /// its OutputForm: a label that runs past a sized `Pane` moves the number
+  /// onto a line of its own instead of leaving the row uncut at the edge.
+  #[test]
+  fn sized_pane_wraps_text_row_before_arbitrary_precision_real() {
+    clear_state();
+    let out = interpret(
+      "ExportString[Pane[Column[{Text[Style[Row[{\"x = \", N[Pi, 52]}], \
+       20]]}], ImageSize -> {600, 450}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(out.contains(">x =</text>"), "{out}");
+    assert!(
+      out.contains(
+        ">3.141592653589793238462643383279502884197169399375106</text>"
+      ),
+      "{out}"
+    );
+    // The two pieces are set on separate lines.
+    let y = |needle: &str| {
+      let at = out.find(needle).unwrap();
+      let tag = &out[out[..at].rfind("<text").unwrap()..at];
+      let y = &tag[tag.find(" y=\"").unwrap() + 4..];
+      y[..y.find('"').unwrap()].parse::<f64>().unwrap()
+    };
+    assert!(y(">x =</text>") < y(">3.14159265358979"), "{out}");
+  }
+
   /// A `Column` sizes a plain `Text` string glyph by glyph: narrow letters
   /// take less room than wide ones.
   #[test]
