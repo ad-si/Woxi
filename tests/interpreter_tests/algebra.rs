@@ -9332,6 +9332,57 @@ mod reduce_univariate_polynomial_inequalities {
       "{msgs:?}"
     );
   }
+
+  // A linear system with machine bounds, negated chains among them, is
+  // solved by the exact linear engine and numericized with Reduce::ratnz.
+  // It used to stay unevaluated with Reduce::nsmet, or to keep an
+  // inconsistent conjunction.
+  #[test]
+  fn inexact_linear_systems() {
+    for (input, expected) in [
+      (
+        "Reduce[!(x < 0) && !(0.5 > x > 0) && x > 0.5, x, Reals]",
+        "x > 0.5",
+      ),
+      (
+        "Reduce[!(0.25 < x < 0.5), x, Reals]",
+        "x <= 0.25 || x >= 0.5",
+      ),
+      ("Reduce[0.5 > x > 0 && x < 0, x]", "False"),
+      (
+        "Reduce[0.5 > x > 0 && y > x, {x, y}]",
+        "Inequality[0, Less, x, Less, 0.5] && y > x",
+      ),
+    ] {
+      clear_state();
+      let result = woxi::interpret_with_stdout(input).unwrap();
+      assert_eq!(result.result, expected, "{input}");
+      assert!(
+        result
+          .warnings
+          .iter()
+          .any(|m| m.starts_with("Reduce::ratnz"))
+          && !result
+            .warnings
+            .iter()
+            .any(|m| m.starts_with("Reduce::nsmet")),
+        "{input}: {:?}",
+        result.warnings
+      );
+    }
+  }
+
+  // Without a domain, a system of order comparisons alone is over the
+  // reals, so the exact linear engine takes it. It used to stay
+  // unevaluated with Reduce::nsmet.
+  #[test]
+  fn order_comparisons_without_domain() {
+    clear_state();
+    assert_eq!(
+      interpret("Reduce[1/2 > x > 0 && y > x, {x, y}]").unwrap(),
+      "Inequality[0, Less, x, Less, 1/2] && y > x"
+    );
+  }
 }
 
 // `Element[Piecewise[…], Reals]` holds where the applicable branch is real;
