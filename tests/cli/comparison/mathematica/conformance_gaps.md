@@ -32,6 +32,18 @@ a flat surface at height 0 over the unit square, inside a unit box, whatever
 the data is. Woxi draws the data as usual, over its default index ranges.
 The rule behind Mathematica's degenerate surface is unknown.
 
+### StandardForm boxes of `Column` with a spacing, options or `Frame`
+
+`ToBoxes[Column[{a, b}]]` and `ToBoxes[Column[{a, b}, Center]]` give the
+`TagBox[GridBox[{{a}, {b}}, GridBoxAlignment -> …, DefaultBaseStyle ->
+"Column", GridBoxItemSize -> …], "Column"]` that notebooks store. The forms
+Woxi gives for a spacing (`GridBoxSpacings -> {"Columns" -> {{Automatic}},
+"Rows" -> {{s}}}`) and an `ItemStyle` (`GridBoxItemStyle -> {"Columns" ->
+{{s}}, "Rows" -> {{s}}}`), and their position among the options, are not
+verified against wolframscript. Any other option (`Frame`, `Background`,
+`Dividers`, …) leaves the boxes as the plain call `RowBox[{"Column", "[",
+…, "]"}]`.
+
 ### StandardForm boxes of `Piecewise` are its plain call
 
 `ToBoxes[Piecewise[{{a, b}, {c, d}}, 0]]` is
