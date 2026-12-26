@@ -1941,6 +1941,7 @@ fn integrate_iterated(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let _nesting = crate::functions::integrate_refusals::Nesting::enter();
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
       "Integrate expects at least 2 arguments".into(),
@@ -14705,7 +14706,23 @@ fn try_integrate_rational_times_sqrt_quadratic(
   eval(plus(terms)).or(Some(result))
 }
 
+/// The depths the running search for a primitive is nested at.
+pub fn integration_depths() -> crate::functions::integrate_refusals::Depths {
+  crate::functions::integrate_refusals::Depths {
+    by_parts: IBP_DEPTH.with(std::cell::Cell::get),
+    substitution: crate::functions::integrate_substitution::depth(),
+  }
+}
+
+/// A primitive of `expr` in `var`, if the rules find one.
 pub(crate) fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
+  use crate::functions::integrate_refusals::{Search, unless_refused};
+  unless_refused(Search::Rules, expr, var, integration_depths(), || {
+    search_primitive(expr, var)
+  })
+}
+
+fn search_primitive(expr: &Expr, var: &str) -> Option<Expr> {
   use crate::functions::integrate_kernels::{
     exponential_primitive, incomplete_gamma_primitive,
     is_exponential_times_wave,
