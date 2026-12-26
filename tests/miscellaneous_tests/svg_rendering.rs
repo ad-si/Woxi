@@ -4589,10 +4589,15 @@ baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
     }
 
     #[test]
-    fn quotient_exponent_is_linear() {
-      let boxes = tf("x^(1/p)");
+    fn rational_exponent_is_linear_and_symbolic_quotient_stacked() {
+      let boxes = tf("x^Rational[3, 2]");
       assert!(
         boxes.contains("\"/\"") && !boxes.contains("FractionBox"),
+        "{boxes}"
+      );
+      let boxes = tf("x^(1/p)");
+      assert!(
+        !boxes.contains("\"/\"") && boxes.contains("FractionBox"),
         "{boxes}"
       );
     }
