@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Graphics3D` shows only the last drawn of several translucent faces lying
+    exactly on one another (a wall shared by two translucent cells), as
+    Wolfram does, instead of blending all of their colors.
 - `Clock[…]` runs in the widgets of Woxi Studio, redrawing the picture as
     it goes, where it used to stand at its starting value.
 - `AngularGauge` takes `GaugeFaceStyle`, `GaugeFrameStyle` and a ring of

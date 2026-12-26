@@ -280,6 +280,10 @@ pub(crate) struct Triangle {
   pub depth: f64,
   pub color: (u8, u8, u8),
   pub opacity: f64,
+  /// Whether an `Opacity` directive set that opacity. Even `Opacity[1]`
+  /// moves a face from the opaque pass of Wolfram's renderer to its
+  /// translucent one (see `hide_covered_coincident_faces`).
+  pub explicit_opacity: bool,
   /// Whether edge *i* (from vertex `i` to vertex `i + 1`) is an outline of
   /// the primitive rather than an internal cut of its triangulation. Only
   /// outline edges are stroked, so a face with more than three corners
@@ -2444,34 +2448,174 @@ fn apply_split_planes(
       continue;
     };
     for poly in pieces {
-      let m = poly.len();
-      for c in 1..m - 1 {
-        let (v0, v1, v2) = (poly[0].0, poly[c].0, poly[c + 1].0);
-        let center = Point3D {
-          x: (v0.x + v1.x + v2.x) / 3.0,
-          y: (v0.y + v1.y + v2.y) / 3.0,
-          z: (v0.z + v1.z + v2.z) / 3.0,
-        };
-        let mut piece = tri.clone();
-        piece.projected = [
-          project(v0, camera),
-          project(v1, camera),
-          project(v2, camera),
-        ];
-        piece.depth = depth(center, camera);
-        piece.vertex_colors = tri.vertex_colors.map(|colors| {
-          [v0, v1, v2]
-            .map(|p| interpolate_corner_color(&original[k], colors, p))
-        });
-        piece.boundary =
-          [c == 1 && poly[0].1, poly[c].1, c + 2 == m && poly[m - 1].1];
-        new_verts.push([v0, v1, v2]);
-        new_tris.push(piece);
-      }
+      push_piece(
+        &tri,
+        &original[k],
+        &poly,
+        camera,
+        &mut new_verts,
+        &mut new_tris,
+      );
     }
   }
   *verts = new_verts;
   *triangles = new_tris;
+}
+
+/// Appends the convex piece `poly` (corner, flag of the edge to the next
+/// corner) of triangle `tri` with the corners `corners`, triangulated, to
+/// `verts` and `triangles`.
+fn push_piece(
+  tri: &Triangle,
+  corners: &[Point3D; 3],
+  poly: &[(Point3D, bool)],
+  camera: &Camera,
+  verts: &mut Vec<[Point3D; 3]>,
+  triangles: &mut Vec<Triangle>,
+) {
+  let m = poly.len();
+  for c in 1..m - 1 {
+    let piece_corners = [poly[0].0, poly[c].0, poly[c + 1].0];
+    let [v0, v1, v2] = piece_corners;
+    let mut piece = tri.clone();
+    piece.projected = piece_corners.map(|p| project(p, camera));
+    piece.depth = depth(tri_center(v0, v1, v2), camera);
+    piece.vertex_colors = tri.vertex_colors.map(|colors| {
+      piece_corners.map(|p| interpolate_corner_color(corners, colors, p))
+    });
+    piece.boundary =
+      [c == 1 && poly[0].1, poly[c].1, c + 2 == m && poly[m - 1].1];
+    verts.push(piece_corners);
+    triangles.push(piece);
+  }
+}
+
+/// Splits the convex polygon `poly` into the parts outside triangle `cover`,
+/// which lies in its plane, and the part inside it, if any.
+fn split_off_covered(
+  poly: &[(Point3D, bool)],
+  cover: &[Point3D; 3],
+) -> (Vec<Vec<(Point3D, bool)>>, Option<Vec<(Point3D, bool)>>) {
+  let n = triangle_normal(cover[0], cover[1], cover[2]);
+  let mut outside = Vec::new();
+  let mut inside = poly.to_vec();
+  for e in 0..3 {
+    let (a, b, c) = (cover[e], cover[(e + 1) % 3], cover[(e + 2) % 3]);
+    // The plane through this edge, square to the triangle.
+    let len = v_len([b.x - a.x, b.y - a.y, b.z - a.z]);
+    let above = Point3D {
+      x: a.x + n[0] * len,
+      y: a.y + n[1] * len,
+      z: a.z + n[2] * len,
+    };
+    let plane = [a, b, above];
+    let side = v_dot(
+      triangle_normal(a, b, above),
+      [c.x - a.x, c.y - a.y, c.z - a.z],
+    );
+    let (pos, neg) = clip_polygon_by_plane(&inside, &plane);
+    let (inner, outer) = if side > 0.0 { (pos, neg) } else { (neg, pos) };
+    if inner.len() < 3 {
+      // Clear of the triangle after all: the piece stays whole.
+      return (vec![poly.to_vec()], None);
+    }
+    if outer.len() >= 3 {
+      outside.push(outer);
+    }
+    inside = inner;
+  }
+  (outside, Some(inside))
+}
+
+/// Unfills each face of the translucent pass where a later face of that pass
+/// lies exactly on it, cutting it where it is only partly covered.
+///
+/// Wolfram draws translucent faces by depth peeling: every layer is the next
+/// strictly farther one, so of several faces at one depth a single one is
+/// seen, the last drawn. Two translucent polygons on top of each other (the
+/// wall shared by two cells) therefore show the color of the second alone
+/// rather than a blend of both. A face given an explicit `Opacity[1]` takes
+/// part in that pass, so it too vanishes under a translucent face on top of
+/// it, while a plainly opaque one is drawn beforehand and stays (see
+/// `depth_order_edges`). The covered part is kept as a fully transparent
+/// face, as `FaceForm[None]` leaves one, so its outline is still drawn.
+fn hide_covered_coincident_faces(
+  verts: &mut Vec<[Point3D; 3]>,
+  triangles: &mut Vec<Triangle>,
+  camera: &Camera,
+  limit: usize,
+) {
+  let peeled: Vec<usize> = (0..triangles.len())
+    .filter(|&k| {
+      let t = &triangles[k];
+      t.opacity > 0.0
+        && (t.opacity < 1.0 || t.explicit_opacity)
+        && t.texture.is_none()
+    })
+    .collect();
+  if !(2..=SPLIT_MAX_TRIANGLES).contains(&peeled.len()) {
+    return;
+  }
+  let projected: Vec<_> =
+    peeled.iter().map(|&k| triangles[k].projected).collect();
+  let mut covers: Vec<Vec<usize>> = vec![Vec::new(); triangles.len()];
+  for_each_overlapping_pair(&projected, |i, j| {
+    let (under, over) = (peeled[i.min(j)], peeled[i.max(j)]);
+    if coplanar(&verts[under], &verts[over], 0.0) {
+      covers[under].push(over);
+    }
+  });
+  if covers.iter().all(std::vec::Vec::is_empty) {
+    return;
+  }
+  let original = std::mem::take(verts);
+  let mut total = original.len();
+  let mut kept = Vec::with_capacity(total);
+  for (k, mut tri) in std::mem::take(triangles).into_iter().enumerate() {
+    let mut visible: Vec<Vec<(Point3D, bool)>> =
+      vec![(0..3).map(|c| (original[k][c], tri.boundary[c])).collect()];
+    let mut covered = Vec::new();
+    for &over in &covers[k] {
+      if visible.len() + covered.len() >= MAX_PIECES_PER_TRIANGLE {
+        break;
+      }
+      let mut rest = Vec::with_capacity(visible.len());
+      for piece in visible {
+        let (outside, inside) = split_off_covered(&piece, &original[over]);
+        rest.extend(outside);
+        covered.extend(inside);
+      }
+      visible = rest;
+    }
+    if covered.is_empty() || visible.is_empty() {
+      if visible.is_empty() {
+        tri.opacity = 0.0;
+      }
+      verts.push(original[k]);
+      kept.push(tri);
+      continue;
+    }
+    let pieces: usize = visible
+      .iter()
+      .chain(&covered)
+      .map(|poly| poly.len() - 2)
+      .sum();
+    // A scene at its split budget keeps the face as it is.
+    if total + pieces > limit {
+      verts.push(original[k]);
+      kept.push(tri);
+      continue;
+    }
+    total += pieces - 1;
+    for poly in &visible {
+      push_piece(&tri, &original[k], poly, camera, verts, &mut kept);
+    }
+    tri.opacity = 0.0;
+    for poly in &covered {
+      push_piece(&tri, &original[k], poly, camera, verts, &mut kept);
+    }
+  }
+  *triangles = kept;
 }
 
 /// Most rounds of cutting `split_depth_cycles` makes: each round cuts the
@@ -2568,6 +2712,7 @@ fn painter_sorted(
   camera: &Camera,
 ) -> (Vec<Triangle>, Vec<[Point3D; 3]>) {
   let limit = split_result_limit(worlds.len());
+  hide_covered_coincident_faces(&mut worlds, &mut triangles, camera, limit);
   split_interpenetrating(&mut worlds, &mut triangles, camera, limit);
   let edges = split_depth_cycles(&mut worlds, &mut triangles, camera, limit);
   let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
@@ -6199,6 +6344,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         });
         all_triangles.push(Triangle {
           polygon: false,
+          explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -6363,6 +6509,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                   };
                   all_triangles.push(Triangle {
                     polygon: false,
+                    explicit_opacity: false,
                     boundary: [true; 3],
                     edge_color: None,
                     edge_opacity: 1.0,
@@ -6524,6 +6671,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
           all_triangles.push(Triangle {
             polygon: false,
+            explicit_opacity: false,
             boundary: [false; 3],
             edge_color: None,
             edge_opacity: 1.0,
@@ -12404,6 +12552,7 @@ enum TubeCaps {
 
 /// A 3D primitive for Graphics3D
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 struct StyleState3D {
   color: Option<(u8, u8, u8)>,
   /// `FaceForm[front, back]`: the color of faces turned away from the
@@ -12413,6 +12562,9 @@ struct StyleState3D {
   /// undrawn, so a see-through solid shows its near wall alone.
   back_faces: bool,
   opacity: f64,
+  /// Whether an `Opacity` directive (or a translucent color) set the
+  /// opacity faces are drawn with, even if only to 1.
+  opacity_given: bool,
   /// Stroke width in pixels for Line3D primitives. None means
   /// [`DEFAULT_LINE_3D_WIDTH`].
   thickness: Option<f64>,
@@ -12561,6 +12713,7 @@ impl StyleState3D {
       }
       None => self.opacity = opacity,
     }
+    self.opacity_given = true;
   }
 }
 
@@ -12571,6 +12724,7 @@ impl Default for StyleState3D {
       back_color: None,
       back_faces: true,
       opacity: 1.0,
+      opacity_given: false,
       thickness: None,
       caps: TubeCaps::Round,
       edges: true,
@@ -12931,6 +13085,7 @@ fn apply_3d_directive(expr: &Expr, style: &mut StyleState3D) -> bool {
     }
     style.color = front.color.or(base_color);
     style.opacity = face_opacity.unwrap_or(base_opacity);
+    style.opacity_given |= front.opacity_given;
     style.face_form = Some(FaceFormOverride {
       color: front.color,
       opacity: face_opacity,
@@ -23263,6 +23418,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             back_color: None,
             back_faces: true,
             opacity: 1.0,
+            opacity_given: false,
             thickness: None,
             caps: TubeCaps::Round,
             edges: true,
@@ -23556,6 +23712,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         triangle_vertices.push([v0, v1, v2]);
         all_triangles.push(Triangle {
           polygon: matches!(prim, Primitive3D::Polygon3D { .. }),
+          explicit_opacity: prim_style.opacity_given,
           boundary,
           edge_color: prim_style.edge_color,
           edge_opacity: prim_style.edge_opacity,
@@ -23826,6 +23983,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       triangle_vertices.push([v0, v1, v2]);
       all_triangles.push(Triangle {
         polygon: matches!(prim, Primitive3D::Polygon3D { .. }),
+        explicit_opacity: prim_style.opacity_given,
         boundary,
         edge_color: prim_style.edge_color,
         edge_opacity: prim_style.edge_opacity,
@@ -27754,6 +27912,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       });
       base.push(Triangle {
         polygon: false,
+        explicit_opacity: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -27909,6 +28068,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         mesh_world.push([v0, v1, v2]);
         all_triangles.push(Triangle {
           polygon: false,
+          explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -29007,6 +29167,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
           all_triangles.push(Triangle {
             polygon: false,
+            explicit_opacity: false,
             boundary: [true; 3],
             edge_color: None,
             edge_opacity: 1.0,
@@ -29053,6 +29214,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
           all_triangles.push(Triangle {
             polygon: false,
+            explicit_opacity: false,
             boundary: [true; 3],
             edge_color: None,
             edge_opacity: 1.0,
@@ -29951,6 +30113,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             };
             all_triangles.push(Triangle {
               polygon: false,
+              explicit_opacity: false,
               boundary: [true; 3],
               edge_color: None,
               edge_opacity: 1.0,
@@ -29978,6 +30141,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             };
             all_triangles.push(Triangle {
               polygon: false,
+              explicit_opacity: false,
               boundary: [true; 3],
               edge_color: None,
               edge_opacity: 1.0,
@@ -32002,6 +32166,7 @@ fn contour3d_render(
     };
     all_triangles.push(Triangle {
       polygon: false,
+      explicit_opacity: false,
       boundary: [mesh_all; 3],
       edge_color: style.and_then(|s| s.edge_color),
       edge_opacity: style.map_or(1.0, |s| s.edge_opacity),
@@ -39119,6 +39284,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         all_triangles.push(Triangle {
           polygon: false,
+          explicit_opacity: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -40037,6 +40203,7 @@ mod painter_order_tests {
   fn flat_triangle(verts: [Point3D; 3], camera: &Camera) -> Triangle {
     Triangle {
       polygon: false,
+      explicit_opacity: false,
       projected: std::array::from_fn(|i| project(verts[i], camera)),
       depth: 0.0,
       color: (0, 0, 0),
