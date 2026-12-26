@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Plot` draws a curve up to the point where it stops being real, so the two
+    halves of a circle (`Plot[{Sqrt[1 - x^2], -Sqrt[1 - x^2]}, {x, -2, 2}]`)
+    meet instead of leaving a gap.
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
 - `Plot3D`, `ListPlot3D` and `RevolutionPlot3D` honor a height range with
     one end left open (`PlotRange -> {0, Automatic}`), `Contours -> n`
     spaces its levels over the outlier-clipped automatic range, contour lines

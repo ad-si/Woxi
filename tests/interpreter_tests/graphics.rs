@@ -31629,6 +31629,44 @@ mod plot3d {
       ));
     }
 
+    // A curve that stops being real inside the plot domain is drawn up to
+    // the very edge of its own domain. The two halves of a circle meet
+    // there with a vertical tangent, so stopping at the last regular
+    // sample left a visible gap between them.
+    #[test]
+    fn plot_draws_a_curve_up_to_the_edge_of_its_real_domain() {
+      for (center, radius) in [("0", "1"), ("7/3", "1"), ("-5", "5/2")] {
+        assert_eq!(
+          interpret(&format!(
+            "Module[{{lines, ends}}, \
+             lines = Cases[Plot[{{Sqrt[({radius})^2 - (x - ({center}))^2], \
+             -Sqrt[({radius})^2 - (x - ({center}))^2]}}, {{x, -20, 20}}], \
+             Line[p_] :> p, Infinity]; \
+             ends = Join[First /@ lines, Last /@ lines]; \
+             {{Length[lines], Max[Abs[ends[[All, 2]]]] < 0.01, \
+             Max[Abs[Abs[ends[[All, 1]] - ({center})] - ({radius})]] < 0.0001}}]"
+          ))
+          .unwrap(),
+          "{2, True, True}",
+          "center {center}, radius {radius}"
+        );
+      }
+    }
+
+    // A curve diverging where it stops being real has no end point there:
+    // chasing it would stretch the automatic plot range.
+    #[test]
+    fn plot_does_not_chase_a_curve_diverging_at_its_domain_edge() {
+      assert_eq!(
+        interpret(
+          "Max[Abs[Cases[Plot[1/Sqrt[x], {x, -1, 1}], \
+           Line[p_] :> p[[All, 2]], Infinity]]] < 1000"
+        )
+        .unwrap(),
+        "True"
+      );
+    }
+
     // A plot's primitives (as `Part`, `Show` and `ReplaceAll` see them)
     // list every fill before any curve, as Wolfram does: the area between
     // curves 1 and 2 must not be layered over the line of curve 1, which
