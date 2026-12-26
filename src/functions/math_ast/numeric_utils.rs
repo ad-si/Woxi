@@ -653,6 +653,12 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
           _ => None,
         }
       }
+      "RootSum" if args.len() == 2 => {
+        match super::numerical::root_sum_n_eval(&args[0], &args[1])? {
+          Expr::Real(v) => Some(v),
+          _ => None,
+        }
+      }
       // `Re`/`Im` of a non-real `Root[f, k]` are real numbers (NumericQ),
       // so e.g. `Point[ReIm[root]]` has numeric coordinates.
       "Re" | "Im"

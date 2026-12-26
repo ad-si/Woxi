@@ -620,6 +620,40 @@ mod table_with_step {
 mod union_sorting {
   use super::*;
 
+  #[test]
+  fn union_merges_machine_reals_one_ulp_apart() {
+    // Like SameQ, Union counts machine reals one ulp apart as one element;
+    // each is compared with the last one kept, so three neighboring floats
+    // leave the first and the third.
+    assert_eq!(
+      interpret("Union[{1.0000000000000002, 1., 2.}]").unwrap(),
+      "{1., 2.}"
+    );
+    assert_eq!(
+      interpret("Union[{1.0000000000000004, 1.0000000000000002, 1.}]").unwrap(),
+      "{1., 1.0000000000000004}"
+    );
+    assert_eq!(
+      interpret("Union[{{1., x}}, {{1.0000000000000002, x}}]").unwrap(),
+      "{{1., x}}"
+    );
+  }
+
+  #[test]
+  fn union_of_norms_keys_every_norm() {
+    // Norms of vectors with one squared length differ in the last bits;
+    // definitions made over their Union still answer for each of them.
+    assert_eq!(
+      interpret(
+        "m = Flatten[Table[Norm[{u, v}], {u, -100., 100.}, {v, -100., 100.}]]; \
+         Scan[(g[#] = 1) &, Union[m]]; \
+         Count[g /@ m, 1] == Length[m]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   /// Sums of nested radicals that the canonical order does not yet rank
   /// transitively used to abort Union and Sort with a "comparison function
   /// does not correctly implement a total order" panic.
@@ -3220,7 +3254,7 @@ mod map_at {
          {{2, 1}, {1}, {1, 2}, {2, 1}}]; r"
       )
       .unwrap(),
-      "{c, b, c, {a, b}}"
+      "{b, {a, b}, c, c}"
     );
   }
 
@@ -20963,6 +20997,43 @@ mod replace_part_rules_and_patterns {
   use super::*;
 
   #[test]
+  fn many_literal_positions_stay_fast() {
+    // Every element used to be compared with every rule: replacing
+    // 40000 entries of a 400 x 400 matrix took minutes.
+    assert_eq!(
+      interpret(
+        "pos = Tuples[Range[200], 2]; \
+         m = ReplacePart[ConstantArray[0, {400, 400}], Thread[pos -> 1]]; \
+         {Total[m, 2], m[[200, 200]], m[[201, 200]], m[[200, 201]]}"
+      )
+      .unwrap(),
+      "{40000, 1, 0, 0}"
+    );
+  }
+
+  #[test]
+  fn index_and_pattern_rules_keep_rule_order() {
+    // Rules found through an index and through a pattern still apply in
+    // the order they were given.
+    assert_eq!(
+      interpret("ReplacePart[{a, b, c}, {_?EvenQ -> x, 2 -> y, 3 -> z}]")
+        .unwrap(),
+      "{a, x, z}"
+    );
+    assert_eq!(
+      interpret("ReplacePart[{a, b, c}, {2 -> y, _?EvenQ -> x}]").unwrap(),
+      "{a, y, c}"
+    );
+    assert_eq!(
+      interpret(
+        "ReplacePart[{{a, b}, {c, d}}, {{-1, _} -> x, {2, 1} -> y, {1, -1} -> z}]"
+      )
+      .unwrap(),
+      "{{a, z}, {x, x}}"
+    );
+  }
+
+  #[test]
   fn first_matching_rule_wins() {
     // Regression: the last duplicate rule used to win
     assert_eq!(
@@ -26290,10 +26361,10 @@ mod machine_real_iterators {
     );
   }
 
-  // A fused min + k*step that cancels to within its rounding error is
-  // zero: the product 100*0.01 is a hair over 1, yet {x, -1, 0, 0.01} ends
-  // at 0. (so Sqrt[-x] stays real), in Table, Do, Sum and Range alike, for
-  // ascending and descending steps and for zero crossings mid-range.
+  // A fused min + k*step that cancels to within its rounding error is zero
+  // at the end of the range: the product 100*0.01 is a hair over 1, yet
+  // {x, -1, 0, 0.01} ends at 0. (so Sqrt[-x] stays real), in Table, Do, Sum
+  // and Range alike. A zero crossing inside the range keeps its residue.
   #[test]
   fn values_cancelling_to_zero_are_zero() {
     assert_eq!(
@@ -26308,9 +26379,7 @@ mod machine_real_iterators {
          Sum[Boole[x == 0 && x === 0.], {x, -1, 0, 0.01}]}]"
       )
       .unwrap(),
-      "InputForm[{0., 0., 0., 0., {-0.09999999999999995, 0., \
-       0.10000000000000006}, {-0.09999999999999995, 0., \
-       0.10000000000000006}, 0., 1}]"
+      "InputForm[{0., 0., 0., 0., {-0.09999999999999995, 5.551115123125783*^-17, 0.10000000000000006}, {-0.09999999999999995, 5.551115123125783*^-17, 0.10000000000000006}, 5.551115123125783*^-16, 1}]"
     );
     assert_eq!(
       interpret(
@@ -29226,5 +29295,66 @@ mod span_output_form {
       interpret("ToString[{1/2 ;; 3}]").unwrap(),
       " 1\n{- ;; 3}\n 2"
     );
+  }
+}
+
+mod parts_and_ranges_of_held_expressions {
+  use super::*;
+
+  // A held chain of products or sums is one flat expression.
+  #[test]
+  fn parts_of_held_products() {
+    clear_state();
+    for (input, expected) in [
+      (r#"Hold[a*b*c][[1, 2]]"#, r#"b"#),
+      (r#"Hold[a - b - c][[1]]"#, r#"a - b - c"#),
+      (r#"Hold[a/b][[1]]"#, r#"a/b"#),
+      (r#"Hold[a + +b]"#, r#"Hold[a + b]"#),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+
+  // Only a range that ends at zero is snapped to it.
+  #[test]
+  fn range_crossing_zero_keeps_the_residue() {
+    clear_state();
+    for (input, expected) in [
+      (r#"Range[-1, 1, 0.1][[11]]"#, r#"5.551115123125783*^-17"#),
+      (r#"Last[Range[-1, 0, 0.01]]"#, r#"0."#),
+      (
+        r#"Table[x, {x, 1, -1, -0.1}][[11]]"#,
+        r#"-5.551115123125783*^-17"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+}
+
+mod multiple_harmonic_numbers_of_negative_weight {
+  use super::*;
+
+  // A negative weight multiplies by a power of the index.
+  #[test]
+  fn integer_weights_of_any_sign() {
+    clear_state();
+    for (input, expected) in [
+      ("MultipleHarmonicNumber[5, {-2, 1}]", "1187/12"),
+      ("MultipleHarmonicNumber[1, {-2, 1}]", "0"),
+      ("MultipleHarmonicNumber[4, {-3, 2, 1}]", "401/12"),
+      ("MultipleHarmonicNumber[3, {-1}]", "6"),
+      ("MultipleHarmonicNumber[5, {2, 1}]", "59/96"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
   }
 }

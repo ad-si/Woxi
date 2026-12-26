@@ -60,6 +60,12 @@ fn to_radicals_inner(
     {
       Ok(expr.clone())
     }
+    Expr::FunctionCall { name, args } if name == "RootSum" => {
+      match super::root_sum_terms(args)? {
+        Some(sum) => recurse(&sum),
+        None => Ok(expr.clone()),
+      }
+    }
     // Root[f&, k] or Root[f&, k, type] — evaluate to get the radical form.
     // Wolfram canonicalizes 2-arg Root to a 3-arg form with type 0; treat
     // both shapes the same here.
