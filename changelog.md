@@ -5,6 +5,41 @@
 - `Graphics3D` shows the labels of `Tooltip[g, label]` on hover in Woxi
     Studio, and takes options given as `Dynamic[x]` or with `:>`
     (`PlotRange -> Dynamic[r]`) at their current values.
+- Inline box notation ignores the bare spaces typed around an infix operator
+    (`"\!\(a + b\)"`, the `\(n = 1\)` limit of a typeset sum), which used to
+    be drawn on top of the operator's own spacing. A script written as a
+    group (`x\^\(k + 1\)`) sets its one-letter symbols in italics.
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
+- `Plot3D` continues a surface over points where the function has no value
+    but a finite limit (`Plot3D[x + y^2 + 0./x, …]` along `x == 0`) instead
+    of slitting it open there, and always cuts a pole off at the automatic
+    vertical range, also when the plot is combined with others by `Show`.
+- `Plot` draws a curve up to the point where it stops being real, so the two
+    halves of a circle (`Plot[{Sqrt[1 - x^2], -Sqrt[1 - x^2]}, {x, -2, 2}]`)
+    meet instead of leaving a gap.
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
+- `Plot3D`, `ListPlot3D` and `RevolutionPlot3D` honor a height range with
+    one end left open (`PlotRange -> {0, Automatic}`), `Contours -> n`
+    spaces its levels over the outlier-clipped automatic range, contour lines
+    under `ContourShading -> False` are translucent, `GraphicsGrid` sizes a
+    `Tooltip[picture, tip]` cell like its picture, and a 3D cell of a
+    graphics layout inside a `Manipulate` is fitted to its box.
+- `NIntegrate` over a region bounded by quadratic comparisons
+    (`Boole[x^2 + 2 y^2 + 3 z^2 < 1]`) is about three times as fast.
+- A `Manipulate` control without a caption shows a one-letter Latin variable
+    name (`k`) upright, as the front end does. Only lone lowercase Greek
+    letters (`θ`) are slanted.
+- The curves of `ParametricPlot3D` honor `Mesh`, `MeshFunctions`,
+    `MeshStyle` and `MeshShading`: mesh points mark the curve at values of
+    its parameter (or of the given `f[x, y, z, t]`), and the stretches
+    between them cycle through the shading styles. All four were ignored.
+- A `"Directional"` light placed at a scene point shines toward the middle of
+    the `Graphics3D` box, a surface extracted from a 3D plot keeps its
+    `MeshStyle` lists and the default lights of its `PlotStyle` color, and
+    `GridLinesStyle -> {xstyle, ystyle}` also splits bare directives
+    (`{Thin, LightGray}`).
 - A `Manipulate` choice labeled with arithmetic around a `TraditionalForm`
     formula (`TraditionalForm[Log[x]]^2`) is typeset with italic letters like
     a bare `TraditionalForm` choice, instead of as upright text.

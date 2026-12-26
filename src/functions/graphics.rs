@@ -14832,9 +14832,12 @@ pub(crate) fn locator_markers(args: &[Expr]) -> Vec<LocatorMark> {
   // The appearance graphic, pre-rendered at its own ImageSize. `Automatic`
   // (or no appearance) uses the default crosshair marker; `None` hides the
   // marker entirely.
-  let appearance = args
-    .get(1)
-    .filter(|a| !matches!(a, Expr::Identifier(s) if s == "Automatic"));
+  // Options (`Background -> Yellow`, `LocatorRegion -> …`) follow the
+  // position directly when no appearance is given; they are not one.
+  let appearance = args.get(1).filter(|a| {
+    !matches!(a, Expr::Identifier(s) if s == "Automatic")
+      && !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+  });
   if appearance.is_some_and(|a| matches!(a, Expr::Identifier(s) if s == "None"))
   {
     crate::truncate_captured_graphics(captured);
@@ -19307,18 +19310,6 @@ fn frame_tick_label(
 
 /// Wolfram's grid lines: mid gray, 0.2 points wide, under whatever
 /// `GridLinesStyle` and per-line styles add.
-/// Whether one entry of a `{xstyle, ystyle}` option value is a style of its
-/// own — a list or `Directive` of directives, or `None`/`Automatic` — as
-/// opposed to a bare directive of a single style (`{Red, Dashed}`).
-pub(crate) fn is_axis_style_entry(entry: &Expr) -> bool {
-  match entry {
-    Expr::List(_) => true,
-    Expr::FunctionCall { name, .. } => name == "Directive",
-    Expr::Identifier(s) => s == "None" || s == "Automatic",
-    _ => false,
-  }
-}
-
 fn default_grid_line_style() -> StyleState {
   StyleState {
     color: Color::gray(0.5),
@@ -23349,6 +23340,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                       .map_or_default(|sl| sl.line_alignment);
                 }
                 plot_label = Some(lines);
+              } else {
+                // An empty label (`PlotLabel -> ""`) draws nothing, but it
+                // still takes up the title's line, as `Null` does.
+                plot_label = Some(vec![String::new()]);
               }
             }
           }
@@ -23504,9 +23499,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
           // `{xstyle, ystyle}` styles the two sets of lines apart.
           grid_style = match replacement {
-            Expr::List(items)
-              if items.len() == 2 && items.iter().all(is_axis_style_entry) =>
-            {
+            Expr::List(items) if items.len() == 2 => {
               (styled(&items[0]), styled(&items[1]))
             }
             other => (styled(other), styled(other)),
@@ -27886,16 +27879,29 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       "FractionBox"
         if crate::functions::graphics::is_fraction_box_args(args) =>
       {
-        let size = if BOX_SCRIPT_LEVEL.with(std::cell::Cell::get) == 0
-          && !BOX_INLINE_TEXT_MATH.with(std::cell::Cell::get)
-        {
+        let display = BOX_SCRIPT_LEVEL.with(std::cell::Cell::get) == 0
+          && !BOX_INLINE_TEXT_MATH.with(std::cell::Cell::get);
+        let size = if display {
           font_size
         } else {
           let floor = 0.75 * BOX_ROOT_FONT_SIZE.with(std::cell::Cell::get);
           (font_size * 0.75).max(floor).min(font_size)
         };
-        let num = layout_box_nested(&args[0], size);
-        let den = layout_box_nested(&args[1], size);
+        // A fraction set inline (in a grid cell, in running text, inside
+        // another fraction or a script) is a script level down, where
+        // Wolfram sets binary operators tight, as in a script: `(s−a)`,
+        // not `(s − a)`. A displayed fraction keeps the medium spaces.
+        let (num, den) = if display {
+          (
+            layout_box_nested(&args[0], size),
+            layout_box_nested(&args[1], size),
+          )
+        } else {
+          (
+            layout_script_box(&args[0], size),
+            layout_script_box(&args[1], size),
+          )
+        };
         let frac_w = num.width.max(den.width) + 4.0;
         // The rule and the space around it grow with large type: a 14 pt
         // (or smaller) fraction has a 0.8 pt rule with 3 pt gaps, an 80 pt
@@ -33839,7 +33845,7 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
               && cs.get(i + 3) == Some(&'(')
               && let Some(close) = find_box_group_close(cs, i + 4)
             {
-              (parse_box_to_expr(&cs[i + 4..close]), close + 2)
+              (parse_box_group(&cs[i + 4..close]), close + 2)
             } else {
               let mut j = i + 2;
               while j < cs.len() && (cs[j].is_alphanumeric() || cs[j] == '.') {
@@ -34013,14 +34019,20 @@ fn linear_text_tokens(s: &str) -> Vec<String> {
 /// A `\(…\)` group's code with each run of bare spaces outside string
 /// literals cut to one: the front end reads the group as input, where the
 /// gap between two tokens (`\(4  R\)`) is a single space however many
-/// were typed. An escape (`\ `, `\(`) passes through untouched.
+/// were typed. Beside an infix operator (`\(n = 1\)`) the bare spaces mean
+/// nothing and go entirely: the renderers set the operator's own spacing.
+/// An escape (`\ `, `\(`) passes through untouched.
 fn collapse_box_group_spaces(cs: &[char]) -> Vec<char> {
   let mut out: Vec<char> = Vec::with_capacity(cs.len());
   let mut in_string = false;
+  let mut in_escaped_string = false;
   let mut i = 0;
   while i < cs.len() {
     let c = cs[i];
     if c == '\\' && i + 1 < cs.len() {
+      if cs[i + 1] == '"' {
+        in_escaped_string = !in_escaped_string;
+      }
       out.push(c);
       out.push(cs[i + 1]);
       i += 2;
@@ -34028,18 +34040,48 @@ fn collapse_box_group_spaces(cs: &[char]) -> Vec<char> {
     }
     if c == '"' {
       in_string = !in_string;
-    } else if c == ' '
-      && !in_string
-      && out.last() == Some(&' ')
-      && !(out.len() >= 2 && out[out.len() - 2] == '\\')
-    {
-      i += 1;
+    } else if c == ' ' && !in_string && !in_escaped_string {
+      let start = i;
+      while i < cs.len() && cs[i] == ' ' {
+        i += 1;
+      }
+      // An escaped space already emitted (`\ `) stays apart from the run.
+      if !(start > 0 && is_infix_operator_at(cs, start - 1)
+        || is_infix_operator_at(cs, i))
+      {
+        out.push(' ');
+      }
       continue;
     }
     out.push(c);
     i += 1;
   }
   out
+}
+
+/// Whether the character at `i` of a linear-syntax group is an infix
+/// operator that every box renderer sets its own space around: it has
+/// something on both sides and is not part of a longer operator (`==`,
+/// `->`) or an escape (`\+`). A bar is left out, as it may be a delimiter.
+fn is_infix_operator_at(cs: &[char], i: usize) -> bool {
+  let is_operator = |c: char| {
+    let token = c.to_string();
+    c != '|'
+      && is_spaced_infix_box_token(&token)
+      && operator_space(&token) > 0.0
+  };
+  let part_of_longer = |c: Option<&char>| {
+    c.is_some_and(|c| {
+      is_operator(*c) || matches!(c, '\\' | ':' | '*' | '/' | '^' | '|' | '!')
+    })
+  };
+  cs.get(i).is_some_and(|c| is_operator(*c))
+    && !part_of_longer(i.checked_sub(1).and_then(|k| cs.get(k)))
+    && !cs
+      .get(i + 1)
+      .is_some_and(|c| *c != '\\' && part_of_longer(Some(c)))
+    && cs[..i].iter().any(|c| *c != ' ')
+    && cs[i + 1..].iter().any(|c| *c != ' ')
 }
 
 /// Parse box-notation content into a single box Expr (wrapping multiple units
@@ -36769,6 +36811,16 @@ fn box_expr_to_plain_in(e: &Expr, spaced: bool) -> String {
                 | "\u{2264}"
                 | "\u{2265}"
             ) =>
+        {
+          format!(" {op} ")
+        }
+        // A binary sign or an arrow between two operands, as `boxes_to_svg`
+        // draws it.
+        Expr::String(op)
+          if spaced
+            && i > 0
+            && i + 1 < items.len()
+            && is_spaced_infix_box_token(op) =>
         {
           format!(" {op} ")
         }
@@ -44045,6 +44097,15 @@ fn decimal_split_width(cell: &Expr, ch: char) -> Option<(f64, f64)> {
   {
     cell = &args[0];
   }
+  // A picture (graphic, image, nested grid) or a `Spacer` is not a line of
+  // text: it has no characters to line up and keeps its own width, even
+  // when the markup standing in for it has no tags.
+  if matches!(cell, Expr::FunctionCall { name, .. } if name == "Spacer")
+    || grid_cell_graphic(cell).is_some()
+    || grid_image_shown_size(cell).is_some()
+  {
+    return None;
+  }
   let s = expr_to_svg_markup(cell);
   if s.contains('<') {
     return None;
@@ -47138,6 +47199,11 @@ fn grid_svg_styled_internal_reporting(
   // wraps to a fixed `ItemSize` width, but a picture cannot, so such a
   // column still grows to hold it.
   let mut rigid_widths: Vec<f64> = vec![0.0; num_cols];
+  // Each single-column cell's measured width, by position, so a column
+  // aligned on a character still holds the items that have no characters
+  // to align (pictures, spacers), which keep their own width.
+  let mut cell_widths: std::collections::HashMap<(usize, usize), f64> =
+    std::collections::HashMap::new();
   // A `BaseForm` cell shows its digits in the fixed-width face, unless a
   // `Text[…]` wrapper (on it, or on the whole grid) sets it in the
   // proportional text face as it does any other text.
@@ -47178,8 +47244,11 @@ fn grid_svg_styled_internal_reporting(
       let cols = span_width(row, j);
       if cols > 1 {
         spans.push((j, cols, w));
-      } else if w > col_widths[j] {
-        col_widths[j] = w;
+      } else {
+        cell_widths.insert((i, j), w);
+        if w > col_widths[j] {
+          col_widths[j] = w;
+        }
       }
     }
   }
@@ -47225,7 +47294,20 @@ fn grid_svg_styled_internal_reporting(
     .collect();
   for (j, dims) in col_decimal_dims.iter().enumerate() {
     if let Some((max_int, max_frac)) = dims {
-      col_widths[j] = (max_int + max_frac) * char_width + col_pad(j);
+      // The items without characters to align are centered in the column
+      // (see the render pass), so it is at least as wide as the widest.
+      let unaligned_w = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| {
+          row.get(j).is_some_and(|cell| {
+            decimal_split_width(cell, col_char(j)).is_none()
+          })
+        })
+        .filter_map(|(i, _)| cell_widths.get(&(i, j)).copied())
+        .fold(0.0_f64, f64::max);
+      col_widths[j] =
+        ((max_int + max_frac) * char_width + col_pad(j)).max(unaligned_w);
     }
   }
   // `ItemSize` fixes a column's width at `w` of the front end's item-size
@@ -52361,11 +52443,27 @@ impl CellPlaceholder {
   }
 }
 
+/// What a `Tooltip[content, tip]` cell draws; the tip only shows on hover.
+fn tooltip_content(item: &Expr) -> Option<&Expr> {
+  match item {
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && !args.is_empty() =>
+    {
+      Some(tooltip_content(&args[0]).unwrap_or(&args[0]))
+    }
+    _ => None,
+  }
+}
+
 /// The value a layout cell shows: a bare variable resolves to the picture
 /// it holds, and a user function returning a `Dynamic[…]` (a
 /// `DynamicModule` holding a clickable square) to the picture or `Button`
 /// inside it now.
 fn resolve_layout_cell(item: &Expr) -> Expr {
+  // `Tooltip[picture, tip]` takes up its cell like the picture itself.
+  if let Some(content) = tooltip_content(item) {
+    return resolve_layout_cell(content);
+  }
   // An inline call (`GraphicsGrid[{{Plot[…], Plot[…]}}]`) gets its
   // `ImageSize` injected before it ever evaluates. A bare variable
   // holding an already-rendered picture (`g1 = Graphics[…];
@@ -52597,7 +52695,11 @@ fn render_items_at_widths(
           with_cell_image_size_shaped(&target, widths[item_idx], golden_cells)
         }
       };
-      let evaluated = evaluate_expr_to_expr(&rewritten).ok()?;
+      let evaluated =
+        crate::functions::plot3d::with_graphics_inset_cells(|| {
+          evaluate_expr_to_expr(&rewritten)
+        })
+        .ok()?;
       let mut svg = layout_cell_svg(&evaluated);
       if svg.is_empty() {
         return None;
@@ -53305,6 +53407,7 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let auto_size = opts.target_width.is_none() && !opts.aspect_full;
   if auto_size {
     let natural_width = |item: &Expr| -> Option<f64> {
+      let item = tooltip_content(item).unwrap_or(item);
       // A pressable picture (`Button[Graphics[…], …]`, possibly behind a
       // `Dynamic`) is as wide as the button draws it.
       if let Some(w) = button_picture_cell_width(item) {
@@ -67099,6 +67202,9 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       Expr::FunctionCall { name, args }
         if name == "ButtonBar" && !args.is_empty() =>
       {
+        // `ButtonBar[…, Enabled -> cond]` gates every button of the bar.
+        let enabled = extract_enabled_condition(&args[1..])
+          .map(crate::syntax::expr_to_source_form);
         // `Dynamic[ButtonBar[Which[n == 2, {…}, n == 3, {…}]]]`: the set of
         // buttons follows another control. Every branch's buttons join the
         // panel, each shown only while a branch that offers it is selected.
@@ -67140,7 +67246,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
                     label,
                     label_runs,
                     action,
-                    enabled: None,
+                    enabled: enabled.clone(),
                     label_code: dynamic_button_label_code(pattern),
                     joins_previous,
                     background: None,
@@ -67190,7 +67296,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
               label: flatten_label_runs(&label_runs),
               label_runs,
               action: crate::syntax::expr_to_source_form(replacement),
-              enabled: None,
+              enabled: enabled.clone(),
               label_code: dynamic_button_label_code(pattern),
               // A `ButtonBar` is one line of buttons.
               joins_previous: any,
@@ -79521,14 +79627,13 @@ fn parse_manipulate_control(
   }
 
   // Head can be either a plain symbol `u` or `{u, uinit}` / `{u, uinit, ulbl}`.
-  // A control without a caption is labeled with its variable, typeset the
-  // way the FrontEnd sets a symbol in a Manipulate panel: a one-letter
-  // name (`t`, `θ`, `μ`) in italics, a longer one (`m1`, `speed`) upright.
+  // A control without a caption is labeled with its variable, upright like
+  // any plain caption (`k`, `m1`, `speed`). The FrontEnd slants only a lone
+  // lowercase Greek letter (`θ`, `μ`), which `italicize_label_greek` does
+  // for every control label.
   let default_run = |n: &str| {
-    let s = default_control_label(n);
     vec![LabelRun {
-      italic: is_single_letter_symbol(&s),
-      text: s,
+      text: default_control_label(n),
       ..Default::default()
     }]
   };
@@ -87652,6 +87757,58 @@ baseline-shift=\"sub\" font-size=\"90%\">m</tspan>)"
       text_markup(r#""\!\(\*SuperscriptBox[\(x\), \(*\)]\)""#),
       "<tspan font-style=\"italic\">x</tspan>\
 <tspan baseline-shift=\"super\" font-size=\"90%\">*</tspan>"
+    );
+  }
+
+  /// A `\(…\)` group is read as input, so the bare spaces around its infix
+  /// operators mean nothing: `\(k = 2\)` is drawn exactly like `\(k=2\)`.
+  /// Juxtaposition and string literals keep theirs.
+  #[test]
+  fn bare_spaces_around_box_group_operators_are_ignored() {
+    let svg = |label: &str| {
+      crate::interpret(&format!(
+        "ExportString[Graphics[{{}}, PlotLabel -> {label}], \"SVG\"]"
+      ))
+      .unwrap()
+    };
+    for (typed, tight) in [
+      // The limits of a typeset sum.
+      (
+        r#""\!\(\*UnderoverscriptBox[\(\[Sum]\), \(k = 2\), \(m\)]\)""#,
+        r#""\!\(\*UnderoverscriptBox[\(\[Sum]\), \(k=2\), \(m\)]\)""#,
+      ),
+      (
+        r#""\!\(\*FractionBox[\(u  -  v\), \(w\)]\)""#,
+        r#""\!\(\*FractionBox[\(u-v\), \(w\)]\)""#,
+      ),
+      (r#""\!\(u + v\)""#, r#""\!\(u+v\)""#),
+      (r#""\!\(z\^\(j + 3\)\)""#, r#""\!\(z\^\(j+3\)\)""#),
+    ] {
+      assert_eq!(svg(typed), svg(tight), "{typed}");
+    }
+    for (spaced, tight) in [
+      (r#""\!\(4 u\)""#, r#""\!\(4u\)""#),
+      (r#""\!\(\"u + v\"\)""#, r#""\!\(\"u+v\"\)""#),
+    ] {
+      assert_ne!(svg(spaced), svg(tight), "{spaced}");
+    }
+    assert!(svg(r#""\!\(u + v\)""#).contains(
+      "<tspan font-style=\"italic\">u</tspan> + \
+<tspan font-style=\"italic\">v</tspan>"
+    ));
+  }
+
+  /// A script written as a group (`z\^\(j + 3\)`) is read as input like any
+  /// other group: its one-letter symbols are italic.
+  #[test]
+  fn linear_script_group_is_split_into_tokens() {
+    let svg = crate::interpret(
+      r#"ExportString[Graphics[{}, PlotLabel -> "\!\(z\^\(j + 3\)\)"], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(
+      svg.contains("<tspan font-style=\"italic\">j</tspan> + 3"),
+      "{svg}"
     );
   }
 

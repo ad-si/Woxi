@@ -8791,6 +8791,13 @@ point positions, counts, colors and radii, except for:
   plots full size, so the mesh points look much smaller when the picture is
   scaled down.
 
+### Mesh points of a `ParametricPlot3D` curve lie over the line
+
+A Demonstration's snapshots of a `ParametricPlot3D` curve with
+`PlotStyle -> Thick, Mesh -> 20` and `MeshShading` show the black mesh points
+mostly hidden by the line, only their edges sticking out beside it. Woxi draws
+the points over the line, so they stand out more.
+
 ### Side-by-side comparison with wolframscript: remaining differences
 
 Found comparing the pictures of the Wolfram-Language-Graphics-Tests suite
@@ -9708,6 +9715,12 @@ internal hash order. Woxi keeps input order.
   notebook pictures show; only `VertexRenderingFunction -> f` is applied.
   Whether the other legacy rendering options behave the same when delayed
   is not verified.
+- **`GraphPlot[…, VertexLabeling -> True, VertexRenderingFunction -> f]`**:
+  the name labels are set up and to the right of each vertex next to what
+  `f` draws, as stored notebook pictures show. That the labels stay with
+  `VertexRenderingFunction -> None` is taken over from `GraphPlot3D`
+  (verified there), not verified for `GraphPlot`. The exact color WL gives
+  a `Text` that `f` draws without a color of its own is not verified.
 - **`GraphPlot` `PlotStyle`**: Woxi applies `PlotStyle -> s` to the edges
   only (unless `EdgeStyle` is given); how WL combines it with the default
   vertex style is not verified.
@@ -12649,6 +12662,15 @@ internal heuristic); Woxi gives the nearest integers `1001` and `-1001`.
 
 ## `CylindricalDecomposition` and `Reduce` of polynomial inequalities
 
+Linear formulas are decomposed exactly, but where two bounds of a variable
+tie (`y > x && y > -x` at `x == 0`) the tie goes to the cell of the bound
+listed later (`(x < 0 && y > -x) || (x >= 0 && y > x)`), and cells from
+different disjuncts are merged only when they are adjacent pieces of the
+same cell. A closed interval whose ends meet somewhere stays one closed
+cell (`x >= 0 && 0 <= y <= x`, as `Reduce` writes it), and is a point only
+where its ends meet everywhere. Wolfram may attach the boundary to the other side, split it
+into a cell of its own, or merge cells differently. Nonlinear formulas go
+through `Reduce` over the reals and stay unevaluated where it does.
 Polynomial inequalities in two to four real variables are decomposed when
 every later variable enters with degree one or two or as `a y^n + b` with an
 even `n`. A boundary point goes to the cell on its left whose description
@@ -14539,11 +14561,27 @@ Show[ParametricPlot3D[{(1 - v) Cos[t], (1 - v) Sin[t], v}, {t, 0, 2 Pi},
 
 shades the cone in exactly the proportions of `Lighter[Brown, .5]`
 (`RGBColor[102, 90, 77]/255` on its dark side), which only white light
-gives. So a `ParametricPlot3D` `PlotStyle` color with no lights of its own,
-in a plot with no `Lighting` option, carries no `Lighting` in Woxi and is
-relit by an enclosing `Show`. Whether `Plot3D` or `ContourPlot3D` differ
-from `ParametricPlot3D` here, or the first snapshot has another cause, was
-not checked.
+gives. A third snapshot, of a tube extracted into a `Graphics3D` with white
+lights, shows a plain `PlotStyle -> Gray` still tinted brown and blue by the
+default lights. So Woxi leaves a `ParametricPlot3D` color without `Lighting`
+only when it was given in a `FaceForm` (and neither style nor plot names
+lights); a plain color carries the default lights. That `FaceForm` is what
+tells the two apart was not checked, nor whether `Plot3D` or `ContourPlot3D`
+do the same.
+
+## Text outside the `PlotRange` of a `Graphics3D` (unverified)
+
+```wolfram
+Graphics3D[{Sphere[{0, 0, 0}, .3], Text["below", {0, 0, -.75}]},
+ PlotRange -> {{-2.5, 2.5}, {-.5, 2.5}, {-.5, .5}}, ViewPoint -> {1, -2, 2}]
+```
+
+In a published Demonstration's snapshots a label placed like this one, a
+quarter unit below the box, is missing, while one lying on the box's lower
+edge is drawn. Snapshots of another, unboxed (`Boxed -> False`) scene do show
+axis names just past the ends of the range. Woxi draws text wherever it is
+anchored. Which condition decides was not checked, since no wolframscript was
+available.
 
 ## Highlight of a `PlotStyle` color under a plot's `Lighting` option (unverified)
 
@@ -15682,6 +15720,12 @@ The principal value does not exist. Both report `NIntegrate::ncvb`, but the
 meaningless estimate returned with it differs (Wolfram about `2.29*^158`,
 Woxi about `2490`).
 
+## Escaped spaces beside operators in inline box notation
+
+Not verified against `wolframscript`. In a string, Woxi reads the escaped
+space of `"\!\(a\ +\ b\)"` as a plain space, so the box renderer cannot tell
+it from the insignificant space of `"\!\(a + b\)"` and drops both. The front
+end is expected to keep the escaped one as extra room.
 ## Hypergeometric2F1 with large machine parameters
 
 Verified 2026-12-24 against mpmath at 60 digits. Wolfram's machine values

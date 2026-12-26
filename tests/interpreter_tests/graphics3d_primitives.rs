@@ -7958,6 +7958,83 @@ mod translucent_surface_seams {
   }
 }
 
+mod extracted_plot_styles {
+  use super::*;
+
+  /// A `MeshStyle` of directive lists (`{{Red, Thin}, {Blue, Thin}}`) keeps
+  /// styling the mesh of a surface drawn by another graphic. Regression:
+  /// each list went into the primitives as a group of its own, which left
+  /// the mesh lines in the default color.
+  #[test]
+  fn mesh_style_lists_survive_extraction() {
+    let options = "Mesh -> 2, PlotPoints -> 8, \
+                   MeshStyle -> {{RGBColor[0.6, 0, 0], Thin}, \
+                   {RGBColor[0, 0.2, 0.8], Thin}}";
+    for plot in [
+      format!(
+        "ParametricPlot3D[{{u, v, u v}}, {{u, 0, 1}}, {{v, 0, 1}}, {options}]"
+      ),
+      format!("Plot3D[x y, {{x, 0, 1}}, {{y, 0, 1}}, {options}]"),
+      format!(
+        "ContourPlot3D[x + y + z, {{x, 0, 1}}, {{y, 0, 1}}, {{z, 0, 1}}, \
+         Contours -> {{1.5}}, {options}]"
+      ),
+    ] {
+      let s = svg(&format!("Graphics3D[{plot}[[1]]]"));
+      for color in ["153,0,0", "0,51,204"] {
+        assert!(
+          s.contains(&format!("stroke=\"rgb({color})\"")),
+          "{color}: {plot}"
+        );
+      }
+    }
+  }
+
+  /// A surface with a plain `PlotStyle` color keeps the default lights when
+  /// it is drawn inside a graphic lit otherwise, as a Demonstration's gray
+  /// tube does. Regression: `ParametricPlot3D` left it to the outer lights.
+  #[test]
+  fn plain_plot_style_color_keeps_the_default_lights() {
+    let plot = "ParametricPlot3D[{u, v, 0}, {u, 0, 1}, {v, 0, 1}, \
+                PlotStyle -> Gray, Mesh -> None, PlotPoints -> 4]";
+    let default = fills(&svg(&format!("Graphics3D[{plot}[[1]]]")));
+    let relit = fills(&svg(&format!(
+      "Graphics3D[{plot}[[1]], Lighting -> {{{{\"Ambient\", White}}}}]"
+    )));
+    assert_eq!(default, relit);
+    assert!(!relit.contains("128,128,128"), "{relit:?}");
+  }
+}
+
+mod directional_light_target {
+  use super::*;
+
+  /// The fills of a white square facing -y, lit from `light` in a scene
+  /// whose `PlotRange` is centered on `{0, 1, 0}`.
+  fn lit(light: &str) -> std::collections::BTreeSet<String> {
+    fills(&svg(&format!(
+      "Graphics3D[{{White, EdgeForm[], \
+       Polygon[{{{{0, 0, 0}}, {{1, 0, 0}}, {{1, 0, 1}}, {{0, 0, 1}}}}]}}, \
+       PlotRange -> {{{{-2, 2}}, {{0, 2}}, {{-1, 1}}}}, Boxed -> False, \
+       Lighting -> {{{{\"Directional\", White, {light}}}}}]"
+    )))
+  }
+
+  /// A `"Directional"` light at one scene point shines toward the middle of
+  /// the scene's box: from `{0, 0, 2}` along `{0, 1, -2}`, so the square gets
+  /// 1/Sqrt[5] of it. Regression: it shone toward the origin, straight down,
+  /// and left the square black.
+  #[test]
+  fn a_single_point_shines_toward_the_middle_of_the_box() {
+    let toward_middle = lit("{0, 0, 2}");
+    assert!(toward_middle.contains("114,114,114"), "{toward_middle:?}");
+    assert_eq!(toward_middle, lit("{{0, 0, 2}, {0, 1, 0}}"));
+    // An explicit target is kept.
+    let down = lit("{{0, 0, 2}, {0, 0, 0}}");
+    assert!(down.contains("0,0,0"), "{down:?}");
+  }
+}
+
 mod dynamic_options {
   use super::*;
 
