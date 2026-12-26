@@ -23702,26 +23702,29 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
     // nothing at all), but every outline survives. Neighboring cells share
     // faces, and an opaque face covered by an identical later one is left
     // out, so the opaque sheet draws each shared edge once while the
-    // transparent one may draw it twice: compare the distinct edges, with
-    // each segment's ends taken in either order.
+    // transparent one may draw it twice. An edge is also cut where a solid
+    // starts to hide it, and the transparent cells hide nothing: compare
+    // what the segments cover, not the segments.
     let outlines = |svg: &str| {
-      let attr = |l: &str, name: &str| -> String {
+      let attr = |l: &str, name: &str| -> f64 {
         l.split(&format!(" {name}=\""))
           .nth(1)
           .and_then(|r| r.split('"').next())
-          .unwrap_or("")
-          .to_string()
+          .and_then(|v| v.parse().ok())
+          .expect("a line has numeric ends")
       };
       svg
         .lines()
         .filter(|l| l.starts_with("<line"))
         .filter(|l| l.contains("stroke=\"rgb(64,64,64)\""))
-        .map(|l| {
-          let a = (attr(l, "x1"), attr(l, "y1"));
-          let b = (attr(l, "x2"), attr(l, "y2"));
-          if a <= b { (a, b) } else { (b, a) }
-        })
-        .collect::<std::collections::BTreeSet<_>>()
+        .map(|l| [attr(l, "x1"), attr(l, "y1"), attr(l, "x2"), attr(l, "y2")])
+        .collect::<Vec<[f64; 4]>>()
+    };
+    let distance = |(px, py): (f64, f64), [x1, y1, x2, y2]: [f64; 4]| {
+      let (dx, dy) = (x2 - x1, y2 - y1);
+      let len2 = (dx * dx + dy * dy).max(1e-12);
+      let t = (((px - x1) * dx + (py - y1) * dy) / len2).clamp(0.0, 1.0);
+      (px - x1 - t * dx).hypot(py - y1 - t * dy)
     };
     set(&mut widget, 4, 0.0);
     widget.reevaluate();
@@ -23733,10 +23736,21 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       "no blue face may show through: {hidden:?}"
     );
     assert!(!outlines(&sheet).is_empty(), "the cells are outlined");
-    assert_eq!(
-      outlines(&hollow),
-      outlines(&sheet),
-      "the transparent cells keep every edge they had"
+    let (hollow_edges, sheet_edges) = (outlines(&hollow), outlines(&sheet));
+    let lost: Vec<_> = sheet_edges
+      .iter()
+      .filter(|[x1, y1, x2, y2]| {
+        (0..=20).any(|i| {
+          let t = f64::from(i) / 20.0;
+          let point = (x1 + t * (x2 - x1), y1 + t * (y2 - y1));
+          // The ends are printed to a tenth of a pixel.
+          !hollow_edges.iter().any(|e| distance(point, *e) < 0.2)
+        })
+      })
+      .collect();
+    assert!(
+      lost.is_empty(),
+      "the transparent cells keep every edge they had, lost: {lost:?}"
     );
   }
 
