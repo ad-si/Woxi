@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- `NDSolve` and `RecurrenceTable` accept a range `{t, tmax}` whose bound is
+    a symbol holding a number again, instead of reading it as two variables.
 - An `AxesLabel` keeps runs of blanks (`Row[{"V", "  units"}]`).
 - Woxi Studio gives each point of a multi-point `Locator` sliders over the
     picture's own range; a few points placed far outside it used to stretch

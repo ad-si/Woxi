@@ -17260,8 +17260,20 @@ mod repeated_option_tests {
          {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
     );
     assert!(svg.contains(">Positions<"), "{svg}");
-    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
-    assert!(svg.contains("{40, 41}}"), "{svg}");
+    // The brackets, numbers and commas are typeset as boxes of their own:
+    // read the text across them.
+    let mut text = String::new();
+    let mut in_tag = false;
+    for c in svg.chars() {
+      match c {
+        '<' => in_tag = true,
+        '>' => in_tag = false,
+        c if !in_tag && !c.is_whitespace() => text.push(c),
+        _ => {}
+      }
+    }
+    assert!(text.contains("{{1,2},{2,3},"), "{text}");
+    assert!(text.contains("{40,41}}"), "{text}");
     let lines = svg.matches("<text").count();
     assert!(lines > 3, "the list spans too few lines: {svg}");
   }
