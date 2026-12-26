@@ -4634,3 +4634,34 @@ mod pure_function_unevaluated_argument {
     );
   }
 }
+
+mod symbolic_range_bounds {
+  use super::*;
+
+  /// The range `{t, tmax}` of a numeric solver is a range even while `tmax`
+  /// is a symbol: it holds a number once evaluated, and is never a second
+  /// independent variable.
+  #[test]
+  fn ndsolve_range_bound_may_be_a_symbol() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "span = 2; sol = NDSolve[{f'[t] == g[t], g'[t] == -f[t], f[0] == 1, \
+         g[0] == 0}, {f, g}, {t, span}]; \
+       Round[1000 (f[1.5] /. First[sol])]",
+    )
+    .unwrap();
+    assert_eq!(result.result, "71");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
+  #[test]
+  fn recurrence_table_range_bound_may_be_a_symbol() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "last = 4; RecurrenceTable[{b[n + 1] == 2 b[n], b[1] == 3}, b, {n, last}]",
+    )
+    .unwrap();
+    assert_eq!(result.result, "{3, 6, 12, 24}");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+}

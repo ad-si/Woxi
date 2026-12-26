@@ -105665,3 +105665,41 @@ mod derivative_prime_marks {
     );
   }
 }
+
+mod axes_label_blanks {
+  use super::*;
+
+  /// The run of blanks a label asks for (`Row[{a, "  units"}]`) is kept by
+  /// every kind of axes label instead of collapsing to a single blank.
+  #[test]
+  fn axes_labels_keep_runs_of_blanks() {
+    for code in [
+      "Plot[Sin[t], {t, 0, 1}, AxesLabel -> LABELS]",
+      "Show[Plot[Sin[t], {t, 0, 1}, AxesLabel -> LABELS], Graphics[{}]]",
+      "Graphics[Circle[], Axes -> True, AxesLabel -> LABELS]",
+      "Plot3D[s t, {s, 0, 1}, {t, 0, 1}, AxesLabel -> LABELS]",
+    ] {
+      let svg = export_svg(&code.replace(
+        "LABELS",
+        "{\"time   axis\", Row[{Style[\"E\", Italic], \"  units\"}]}",
+      ));
+      for text in ["time   axis</text>", "</tspan>  units</text>"] {
+        let end = svg.find(text).unwrap_or_else(|| panic!("{code}: {svg}"));
+        let start = svg[..end].rfind("<text ").expect("a text element");
+        assert!(
+          svg[start..end].contains("xml:space=\"preserve\""),
+          "{code}: {}",
+          &svg[start..end]
+        );
+      }
+    }
+  }
+
+  /// A label without such blanks carries no attribute.
+  #[test]
+  fn plain_axes_label_needs_no_attribute() {
+    let svg =
+      export_svg("Plot[Sin[t], {t, 0, 1}, AxesLabel -> {\"time\", None}]");
+    assert!(svg.contains("fill=\"#404040\">time</text>"), "{svg}");
+  }
+}

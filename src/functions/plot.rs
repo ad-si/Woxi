@@ -2986,11 +2986,12 @@ pub(crate) fn axes_label_svg_at(
     let first_baseline = axis_y + plot_padding::ascent(label_font)
       - plot_padding::line_height(label_font) / 2.0
       - (lines.len() - 1) as f64 * pitch / 2.0;
+    let markup = join_label_lines(&lines, label_x, pitch);
+    let blanks = preserve_blanks_attr(&markup);
     svg.push_str(&format!(
       "<text x=\"{label_x:.1}\" y=\"{first_baseline:.1}\" \
        text-anchor=\"start\" font-family=\"sans-serif\" \
-       font-size=\"{label_font:.0}\"{weight} fill=\"{label_fill}\">{}</text>\n",
-      join_label_lines(&lines, label_x, pitch)
+       font-size=\"{label_font:.0}\"{weight} fill=\"{label_fill}\"{blanks}>{markup}</text>\n"
     ));
   }
   if show_y_axis && let Some((pw, ph)) = picture_size(y_label) {
@@ -3019,11 +3020,12 @@ pub(crate) fn axes_label_svg_at(
       - plot_padding::descent(font_size)
       - subscript
       - (lines.len() - 1) as f64 * pitch;
+    let markup = join_label_lines(&lines, lx, pitch);
+    let blanks = preserve_blanks_attr(&markup);
     svg.push_str(&format!(
       "<text x=\"{lx:.1}\" y=\"{first_baseline:.1}\" \
        text-anchor=\"middle\" font-family=\"sans-serif\" \
-       font-size=\"{font_size:.0}\"{weight} fill=\"{label_fill}\">{}</text>\n",
-      join_label_lines(&lines, lx, pitch)
+       font-size=\"{font_size:.0}\"{weight} fill=\"{label_fill}\"{blanks}>{markup}</text>\n"
     ));
   }
   svg

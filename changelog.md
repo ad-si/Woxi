@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- `NDSolve` and `RecurrenceTable` accept a range `{t, tmax}` whose bound is
+    a symbol holding a number again, instead of reading it as two variables.
+- An `AxesLabel` keeps runs of blanks (`Row[{"V", "  units"}]`).
+- Woxi Studio gives each point of a multi-point `Locator` sliders over the
+    picture's own range; a few points placed far outside it used to stretch
+    and coarsen the sliders of all the others.
 - `DistributionParameterAssumptions` covers over 90 distributions, including
     those with list parameters (`DirichletDistribution`), bounds
     (`UniformDistribution[{a, b}]`) and parameters that restrict each other,
