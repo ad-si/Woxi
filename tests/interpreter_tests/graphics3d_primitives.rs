@@ -2103,6 +2103,51 @@ mod framing {
     );
   }
 
+  // An absolute `PlotRangePadding` is a length in plot coordinates even
+  // when `BoxRatios` reshapes the box, and the ratios are those of the
+  // padded box: the square still spans 7/12 of the picture, where padding
+  // the rescaled coordinates by 2 shrank it to 7/30.
+  #[test]
+  fn plot_range_padding_is_in_plot_coordinates_under_box_ratios() {
+    let span = |extra: &str| {
+      let s = svg(&format!(
+        "Graphics3D[{{EdgeForm[Black], FaceForm[None], \
+         Cuboid[{{-7, -7, 0}}, {{7, 7, 1}}]}}, \
+         PlotRange -> {{{{-10, 10}}, {{-10, 10}}, {{0, 2}}}}, \
+         Boxed -> False, ViewPoint -> {{0, 0, 100}}, ImageSize -> 400, \
+         PlotRangePadding -> 2{extra}]"
+      ));
+      let (lo, hi) = line_x_extent(&s);
+      (hi - lo) / 400.0
+    };
+    let close = |a: f64, b: f64| (a - b).abs() < 0.01;
+    for ratios in [", BoxRatios -> {1, 1, 1}", ", BoxRatios -> {1, 1, 0.4}"] {
+      assert!(
+        close(span(ratios), 7.0 / 12.0),
+        "{ratios}: {}",
+        span(ratios)
+      );
+    }
+  }
+
+  // `Show` of a `Plot3D` (which carries `BoxRatios -> {1, 1, 0.4}`) under
+  // an absolute `PlotRangePadding` widens each axis by that many units, not
+  // by that many units of the rescaled box: no ticks far outside the range.
+  #[test]
+  fn show_plot3d_with_absolute_padding_keeps_the_axis_ranges() {
+    let s = svg(
+      "Show[Plot3D[x, {x, 0, 100}, {y, 0, 10}], \
+       PlotRange -> {{0, 100}, {0, 10}, {0, 180}}, \
+       PlotRangePadding -> {10, 1, 0}, Boxed -> False]",
+    );
+    for bad in [">-100<", ">200<", ">-50<"] {
+      assert!(!s.contains(bad), "unexpected tick {bad}");
+    }
+    for good in [">50<", ">100<", ">150<", ">5<", ">10<"] {
+      assert!(s.contains(good), "missing tick {good}");
+    }
+  }
+
   // wolframscript draws the unit cube 360 x 391: the height follows the
   // box projected in perspective from the default ViewPoint.
   #[test]
