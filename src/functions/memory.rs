@@ -246,7 +246,7 @@ pub fn memory_in_use() -> i128 {
 }
 
 /// Returns the total CPU time used by the current process in seconds
-/// (user + system). Falls back to 0.0 on platforms without `getrusage`.
+/// (user + system). 0.0 on platforms that do not count it.
 pub fn cpu_time_used() -> f64 {
   #[cfg(unix)]
   {
@@ -263,7 +263,11 @@ pub fn cpu_time_used() -> f64 {
     }
     0.0
   }
-  #[cfg(not(unix))]
+  #[cfg(windows)]
+  {
+    process_cpu_time().unwrap_or(0.0)
+  }
+  #[cfg(not(any(unix, windows)))]
   {
     0.0
   }

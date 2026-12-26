@@ -7591,10 +7591,13 @@ fn generate_svg_with_options(
   let title_room = {
     let stacked =
       lone_title + stacked_title_room(opts.plot_label.as_ref(), sf) as f64 / sf;
-    // A lone `PlotLabel` sits above the padding: a top padding too small
-    // to hold it gives up plotting area instead of letting the title run
-    // into the frame (or, with no room at all, off the image).
-    if stacked_below == 0 {
+    // A `PlotLabel` sits above the padding: a top padding too small to
+    // hold it gives up plotting area instead of letting the title run into
+    // the frame (or, with no room at all, off the image). A top
+    // `FrameLabel` stays inside the padding, below the title, so in a
+    // fixed `ImageSize -> {w, h}` the title's band narrows the plot along
+    // with shortening it, keeping its `AspectRatio`.
+    if stacked_below == 0 || opts.image_size_explicit.1 {
       stacked.max(decorations.title)
     } else {
       stacked
@@ -19102,19 +19105,16 @@ pub(crate) fn parse_axes_option(value: &Expr) -> Option<(bool, bool)> {
 /// its built-in look. Shared by `GridLinesStyle`, `ContourStyle` and the
 /// other single-style options.
 /// `GridLinesStyle -> style` styles the x and the y grid lines alike;
-/// `GridLinesStyle -> {xstyle, ystyle}` — two entries that are each a style
-/// of their own (a list or `Directive` of directives, or `None`/`Automatic`)
-/// — styles them apart, as `{{Black, Dashed}, {Red, Dashed}}` draws black
-/// vertical and red horizontal lines.
+/// any list of two entries is `{xstyle, ystyle}` and styles them apart, as
+/// `{{Black, Dashed}, {Red, Dashed}}` draws black vertical and red
+/// horizontal lines. Bare directives are no exception: `{Thin, LightGray}`
+/// draws thin gray vertical and light gray horizontal lines.
 pub(crate) fn parse_grid_lines_style(
   value: &Expr,
 ) -> (Option<SeriesStyle>, Option<SeriesStyle>) {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   if let Expr::List(items) = &val
     && items.len() == 2
-    && items
-      .iter()
-      .all(crate::functions::graphics::is_axis_style_entry)
   {
     return (
       parse_style_directives(&items[0]),

@@ -219,7 +219,69 @@ fn same(a: &Expr, b: &Expr) -> bool {
   expr_to_string(a) == expr_to_string(b)
 }
 
+/// `c T1 ± c T2` as `c` times the factored `T1 ± T2`, each `T` a trig call
+/// or 1, and a product as the product of its factored sums.
+fn factor_with_content(expr: &Expr) -> Option<Expr> {
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Times"
+  {
+    let mut changed = false;
+    let parts = args
+      .iter()
+      .map(|a| match a {
+        Expr::FunctionCall { name, .. } if name == "Plus" => factor(a)
+          .inspect(|_f| {
+            changed = true;
+          })
+          .unwrap_or_else(|| a.clone()),
+        _ => a.clone(),
+      })
+      .collect();
+    return changed.then(|| eval(&times(parts))).flatten();
+  }
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  let ("Plus", [a, b]) = (name.as_str(), &args[..]) else {
+    return None;
+  };
+  let split = |e: &Expr| -> (Expr, Expr) {
+    let factors = collect_multiplicative_factors(e);
+    match factors
+      .iter()
+      .position(|f| trig_of(f).is_some() || hyp_of(f).is_some())
+    {
+      Some(i) => {
+        let mut rest = factors.clone();
+        let call = rest.remove(i);
+        (times(rest), call)
+      }
+      None => (e.clone(), Expr::Integer(1)),
+    }
+  };
+  let (ca, ta) = split(a);
+  let (cb, tb) = split(b);
+  if matches!((&ta, &tb), (Expr::Integer(1), Expr::Integer(1))) {
+    return None;
+  }
+  let content = eval(&ca)?;
+  if matches!(content, Expr::Integer(1)) {
+    return None;
+  }
+  let ratio = eval(&div2(cb, content.clone()))?;
+  if !matches!(ratio, Expr::Integer(1 | -1)) {
+    return None;
+  }
+  let normal = eval(&plus(vec![ta, times2(ratio, tb)]))?;
+  eval(&times2(content, factor(&normal)?))
+}
+
 fn factor(expr: &Expr) -> Option<Expr> {
+  factor_plain(expr).or_else(|| factor_with_content(expr))
+}
+
+fn factor_plain(expr: &Expr) -> Option<Expr> {
   // Double angles: Sin[2 u] and Cos[2 u]
   if let Some((is_sin, arg)) = trig_of(expr)
     && let Some(u) = halved(&arg)
@@ -266,7 +328,14 @@ fn factor(expr: &Expr) -> Option<Expr> {
 
   // 1 +- Cos[u] / 1 +- Sin[u]
   if matches!(a, Expr::Integer(1)) {
-    let half = |u: &Expr| halved(u).unwrap_or_else(|| div(u.clone(), 2));
+    let half = |u: &Expr| {
+      halved(u).unwrap_or_else(|| match u {
+        Expr::FunctionCall { name, args } if name == "Plus" => {
+          plus(args.iter().map(half).collect())
+        }
+        _ => half(u),
+      })
+    };
     if let Some((is_sin, u)) = trig_of(b) {
       let h = half(&u);
       return Some(if is_sin {

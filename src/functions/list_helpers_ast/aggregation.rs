@@ -73,18 +73,18 @@ fn collect_at_level(expr: &Expr, level: usize, result: &mut Vec<Expr>) {
         collect_at_level(item, level - 1, result);
       }
     }
-    Expr::FunctionCall { args, .. } => {
-      for item in args {
-        collect_at_level(item, level - 1, result);
-      }
-    }
     Expr::Association(pairs) => {
       // Association level 1 parts are the values
       for (_key, value) in pairs {
         collect_at_level(value, level - 1, result);
       }
     }
-    _ => {}
+    // The parts of any other head (`x -> 1`, `x^2`), atoms having none.
+    _ => {
+      for item in expr_children(expr).unwrap_or_default() {
+        collect_at_level(&item, level - 1, result);
+      }
+    }
   }
 }
 
@@ -379,6 +379,21 @@ fn distribution_median(name: &str, dargs: &[Expr]) -> Option<Expr> {
     return r.ok();
   }
   match name {
+    "ErlangDistribution" => crate::functions::math_ast::quantile_ast(&[
+      call(name, dargs.to_vec()),
+      crate::functions::math_ast::make_rational(1, 2),
+    ])
+    .ok()
+    .filter(
+      |q| !matches!(q, Expr::FunctionCall { name, .. } if name == "Quantile"),
+    ),
+    "SinghMaddalaDistribution" | "BenktanderWeibullDistribution" => {
+      crate::functions::quantile_distribution_closed_form(
+        name,
+        dargs,
+        &crate::functions::math_ast::make_rational(1, 2),
+      )
+    }
     "PowerDistribution" if dargs.len() == 2 => {
       // Median[PowerDistribution[k, a]] = 1/(2^(1/a) k).
       let (k, a) = (dargs[0].clone(), dargs[1].clone());
@@ -714,6 +729,7 @@ pub fn median_ast(list: &Expr) -> Result<Expr, InterpreterError> {
   }
   // Distribution-form input: Median[dist] → quantile at p = 1/2.
   if let Expr::FunctionCall { name, args } = list
+    && independent_components(list).is_none()
     && let Some(med) = distribution_median(name, args)
   {
     return Ok(med);
@@ -1605,16 +1621,26 @@ fn dimension_bins(
     }
     Some(Expr::List(outer))
       if outer.len() == 1
-        && matches!(&outer[0], Expr::List(edges) if edges.len() >= 2) =>
+        && matches!(&outer[0], Expr::List(edges) if edges.len() >= 2
+          || edges.iter().any(|e| edge_to_f64(e).is_none())) =>
     {
       let Expr::List(edges) = &outer[0] else {
         unreachable!()
       };
-      let edges: Vec<f64> =
-        edges.iter().map(edge_to_f64).collect::<Option<_>>()?;
-      return Some(DimBins::Edges(edges));
+      let values: Option<Vec<f64>> = edges.iter().map(edge_to_f64).collect();
+      if values.is_none() {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{head}::cvals: The bin specification "),
+          &Expr::List(outer.clone()),
+          " is not a list containing real values, Infinity and -Infinity.",
+        ));
+      }
+      return values.map(DimBins::Edges);
     }
-    Some(Expr::List(spec)) if spec.len() == 2 || spec.len() == 3 => {
+    Some(Expr::List(spec))
+      if (spec.len() == 2 || spec.len() == 3)
+        && spec.iter().all(|e| numeric_expr_to_f64(e).is_some()) =>
+    {
       let min_v = numeric_expr_to_f64(&spec[0])?;
       let max_v = numeric_expr_to_f64(&spec[1])?;
       let dx = match spec.get(2) {
@@ -2873,17 +2899,22 @@ pub fn all_same_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Under any head the elements are compared.
   let children = match &args[0] {
     Expr::List(items) => items.to_vec(),
-    Expr::FunctionCall { .. }
-      if !crate::functions::list_helpers_ast::sorting::is_atomic_arg(
-        &args[0],
-      ) =>
-    {
-      match crate::functions::list_helpers_ast::expr_children(&args[0]) {
-        Some(c) => c,
-        None => return Ok(unevaluated("AllSameBy", args)),
-      }
+    Expr::Association(pairs) => pairs.iter().map(|(_, v)| v.clone()).collect(),
+    // (The numerator and denominator of a fraction are compared, too.)
+    Expr::FunctionCall { name, args: parts } if name == "Rational" => {
+      parts.to_vec()
     }
-    _ => return Ok(unevaluated("AllSameBy", args)),
+    // (As are the real and imaginary part of a complex number.)
+    other if crate::functions::predicate_ast::is_complex_number(other) => {
+      let part = |head: &str| {
+        crate::evaluator::evaluate_expr_to_expr(&call1(head, other.clone()))
+      };
+      vec![part("Re")?, part("Im")?]
+    }
+    other => match crate::functions::list_helpers_ast::expr_children(other) {
+      Some(c) => c,
+      None => return Ok(unevaluated("AllSameBy", args)),
+    },
   };
   let items = &children;
   if items.is_empty() {

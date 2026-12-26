@@ -8,6 +8,7 @@ use crate::functions::math_ast::expr_to_i128;
 /// The resultant is the determinant of the Sylvester matrix built from
 /// the coefficients of the two polynomials.
 pub fn resultant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let args = &without_zero_modulus(args)[..];
   // `Method -> …` only picks the algorithm (subresultants, Sylvester or
   // Bezout matrix, modular), never the value.
   if let Some(i) = args.iter().position(|a| {
@@ -33,6 +34,9 @@ pub fn resultant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     if let Some(p) = modulus {
+      if !crate::functions::math_ast::is_prime_i128(p) {
+        return Ok(unevaluated("Resultant", args));
+      }
       let base = resultant_ast(&pos)?;
       return reduce_coeffs_modulus(&base, p);
     }

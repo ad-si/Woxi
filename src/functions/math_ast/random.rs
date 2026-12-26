@@ -2097,10 +2097,9 @@ fn reject_symbolic_variate_params(dist: &Expr) -> bool {
     ]));
     true
   };
-  for &pos in
-    crate::functions::math_ast::distributions::positive_param_positions_for(
-      name,
-      args.len(),
+  for pos in
+    crate::functions::math_ast::distribution_parameters::positive_param_positions(
+      name, args,
     )
   {
     if args
@@ -2372,7 +2371,10 @@ pub fn random_variate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let args = &*integral_dims(args);
   if let Some(dist) = args.first()
     && (reject_symbolic_variate_params(dist)
-      || crate::functions::math_ast::distributions::reject_bad_distribution_params(
+      // Numbers are drawn between two bounds in either order.
+      || !matches!(dist, Expr::FunctionCall { name, .. }
+        if name == "UniformDistribution")
+        && crate::functions::math_ast::distribution_parameters::reject_bad_distribution_params(
         dist,
       ))
   {
