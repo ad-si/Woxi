@@ -6955,6 +6955,34 @@ mod grid_item_style_tests {
   }
 
   #[test]
+  fn test_grid_row_cell_with_radical_draws_its_vinculum() {
+    // Regression: a `Row` cell holding a radical but no quotient was
+    // written as one line of text, its bar an overline decoration detached
+    // from the sign, while the same row outside a grid was typeset.
+    for row in [
+      r#"Row[{Sqrt[x], " = r"}]"#,
+      r#"Row[{"r = ", Sqrt[Style["x y", Italic]]}]"#,
+      r#"Row[{"r = ", x^(1/3)}]"#,
+      r#"Style[Row[{Sqrt[u + v], " = r"}], Red, 18]"#,
+    ] {
+      for code in [
+        format!(r#"ExportString[Grid[{{{{{row}, 1}}}}], "SVG"]"#),
+        format!(
+          r#"ExportString[Text[Style[Grid[{{{{{row}}}, {{2}}}}, Frame -> All], 16]], "SVG"]"#
+        ),
+      ] {
+        let svg = woxi::interpret(&code).unwrap();
+        assert!(
+          !svg.contains("text-decoration=\"overline\"")
+            && !svg.contains('\u{221A}'),
+          "radical written as text: {code}\n{svg}"
+        );
+        assert!(svg.contains("<path"), "missing radical: {code}\n{svg}");
+      }
+    }
+  }
+
+  #[test]
   fn test_grid_row_cell_with_inline_fraction_box_string_stacks_it() {
     // A `Row` item that is a string of inline `\!\(\*FractionBox[…]\)`
     // notation is typeset as its boxes (a fraction bar), whatever items sit

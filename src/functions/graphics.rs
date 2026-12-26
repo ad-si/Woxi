@@ -43006,6 +43006,8 @@ fn traditional_inline_box_content_svg(
   // A `Row[{…}]` cell with a quotient in it (`Row[{2 a b/(a + b), S}]`, a
   // Demonstration's formula readout) is typeset 2-D, the fraction stacked,
   // rather than printed as the one-line `2 a b/(a + b)S` text.
+  // So is one with a radical (`Row[{Sqrt[x], " = r"}]`), whose bar has to
+  // join the sign and span the radicand.
   // A `TraditionalForm` string of stacked box code in it is a formula of
   // its own (see [`layout_inline_box_string`]), which the row renderer
   // typesets.
@@ -43023,7 +43025,7 @@ fn traditional_inline_box_content_svg(
     // (`Row[{"2 d + ", "\!\(\*FractionBox[…]\)"}]`) is drawn as its boxes,
     // so its fraction stacks like a quotient item's would.
     let boxes = expand_stacked_inline_box_strings(&boxes);
-    if !box_needs_typesetting(&boxes) {
+    if !box_has_stacked_math(&boxes) {
       return None;
     }
     let boxes = crate::strip_number_precision_markers(&boxes);
