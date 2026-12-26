@@ -41379,7 +41379,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         ))
         .unwrap()
       };
-      let (blue, red) = ("{46, 78, 238, 255}", "{208, 34, 42, 255}");
+      // The scale ends at the crest itself (x = 5), just above its cell.
+      let (blue, red) = ("{46, 78, 238, 255}", "{209, 39, 42, 255}");
       assert_eq!(
         cells(""),
         format!(
@@ -41388,7 +41389,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         )
       );
       let full = format!(
-        "{{{blue}, {red}, {{253, 253, 205, 255}}, {{115, 144, 242, 255}}}}"
+        "{{{blue}, {red}, {{253, 253, 207, 255}}, {{115, 144, 242, 255}}}}"
       );
       assert_eq!(cells(", PlotRange -> All"), full);
       assert_eq!(cells(", PlotRange -> {Full, Full, All}"), full);

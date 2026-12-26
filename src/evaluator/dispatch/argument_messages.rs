@@ -691,9 +691,12 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       | "RecurrenceTable",
       [equations, functions, variables, ..],
     ) => {
+      // `NDSolve` holds its range, so the end of `{t, tmax}` is still a
+      // symbol here: only the first item is a variable.
       let variables: Vec<Expr> = match variables {
         Expr::List(items)
-          if items.iter().all(|v| matches!(v, Expr::Identifier(_))) =>
+          if name != "NDSolve"
+            && items.iter().all(|v| matches!(v, Expr::Identifier(_))) =>
         {
           items.to_vec()
         }

@@ -11367,6 +11367,21 @@ mod issue_4223_ndsolve_accuracy_options {
     );
   }
 
+  /// Regression: `NDSolve` holds `{t, tmax}`, and a symbol holding the
+  /// number `tmax` was taken for a second independent variable
+  /// (`NDSolve::dvlen`).
+  #[test]
+  fn ndsolve_range_end_held_by_a_symbol() {
+    let solve = |range: &str| {
+      interpret(&format!(
+        "end = 2; y[1.] /. NDSolve[{{y'[t] == y[t], y[0] == 1}}, y, {range}]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(solve("{t, end}"), solve("{t, 2}"));
+    assert!(solve("{t, end}").starts_with("{2.7182"));
+  }
+
   #[test]
   fn imprecise_equations_are_reported() {
     clear_state();
