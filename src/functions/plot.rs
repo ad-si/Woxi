@@ -11849,6 +11849,15 @@ pub(crate) struct BarChartLook {
   /// An explicit `PlotRangePadding`, padding the bars' extent (or the
   /// explicit `PlotRange`); its `Automatic` sides keep the default padding.
   pub plot_range_padding: Option<Expr>,
+  /// `Background -> color`: fills the whole image in place of the theme
+  /// background.
+  pub background: Option<RGBColor>,
+  /// The second level of `ChartLabels -> {groupLabels, Placed[barLabels,
+  /// pos]}`: one label per bar position of a group, repeated in every
+  /// group, drawn at `pos` of each bar (e.g. centered inside each segment
+  /// of a stacked bar).
+  pub element_labels: Vec<crate::functions::chart::ChartLabel>,
+  pub element_label_position: crate::functions::chart::LabelPosition,
 }
 
 /// A `ChartElements` bar: copies of the rendered picture `svg`, each as
@@ -11923,6 +11932,9 @@ impl Default for BarChartLook {
       axes_label_fonts: [None, None],
       image_padding: None,
       plot_range_padding: None,
+      background: None,
+      element_labels: Vec::new(),
+      element_label_position: crate::functions::chart::LabelPosition::Center,
     }
   }
 }
@@ -12659,8 +12671,16 @@ pub(crate) fn generate_bar_svg(
     4 * RESOLUTION_SCALE
   };
 
-  let (bg_color, dark_gray, _light_gray, label_fill, title_default_fill) =
+  let (theme_bg, dark_gray, _light_gray, label_fill, title_default_fill) =
     plot_theme();
+  // `Background -> color` replaces the theme background for the whole
+  // image, and the text then keeps the default (black) color on it.
+  let bg_color = look.background.unwrap_or(theme_bg);
+  let (label_fill, title_default_fill) = if look.background.is_some() {
+    ("#000000", "#000000")
+  } else {
+    (label_fill, title_default_fill)
+  };
   let label_fill: &str = label_style_fill.as_deref().unwrap_or(label_fill);
   let title_default_fill: &str =
     label_style_fill.as_deref().unwrap_or(title_default_fill);
@@ -13472,6 +13492,57 @@ pub(crate) fn generate_bar_svg(
              fill=\"{fill}\">{content}</text>\n",
           ));
         }
+      }
+    }
+
+    // Element labels (`ChartLabels -> {…, Placed[barLabels, pos]}`): the
+    // label of each bar's position within its group, at `pos` of that bar —
+    // centered inside it (also inside each segment of a stacked bar), over
+    // its end, or under its base.
+    if !look.element_labels.is_empty() {
+      let map_y = |v: f64| plot_y0 + (y_max - v) / (y_max - y_min) * plot_h;
+      for rect in &rects {
+        let Some(label) = look.element_labels.get(rect.index) else {
+          continue;
+        };
+        if label.text.is_empty() {
+          continue;
+        }
+        let size = label.font_size.map_or(font_size, |f| f * sf);
+        let fill = label.color.as_ref().map_or_else(
+          || title_default_fill.to_string(),
+          |c| {
+            let ch = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+            format!("rgb({},{},{})", ch(c.r), ch(c.g), ch(c.b))
+          },
+        );
+        let weight = format!(
+          "{}{}",
+          if label.bold {
+            " font-weight=\"bold\""
+          } else {
+            ""
+          },
+          if label.italic {
+            " font-style=\"italic\""
+          } else {
+            ""
+          }
+        );
+        let cx = map_x_val(f64::midpoint(rect.x0, rect.x1));
+        let (top, bottom) =
+          (map_y(rect.y0.max(rect.y1)), map_y(rect.y0.min(rect.y1)));
+        let ly = match look.element_label_position {
+          LabelPosition::Center => f64::midpoint(top, bottom) + size * 0.35,
+          LabelPosition::Above => top - size * 0.4,
+          LabelPosition::Below => bottom + size * 1.1,
+        };
+        labels_svg.push_str(&format!(
+          "<text x=\"{cx:.1}\" y=\"{ly:.1}\" text-anchor=\"middle\" \
+           font-family=\"sans-serif\" font-size=\"{size:.0}\"{weight} \
+           fill=\"{fill}\">{}</text>\n",
+          crate::functions::graphics::box_string_to_svg(&label.text)
+        ));
       }
     }
 
