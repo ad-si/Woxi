@@ -7882,6 +7882,8 @@ With the same scene both engines place every primitive identically, but:
   - Woxi shades each facet flat with its face normal; WL interpolates vertex
     normals per pixel, so curved surfaces read smooth there and faceted here,
     and a highlight smaller than a facet is lost or smeared.
+    (The flat faces of a `Graphics3D` primitive under a `"Point"` or
+    `"Spot"` light are lit spot by spot, to within a few levels of 255.)
   - WL's camera is perspective, so its specular half vector varies across a
     face (local viewer); Woxi's is the same everywhere. A highlight on a large
     flat face can sit a little off (up to a few levels of 255).

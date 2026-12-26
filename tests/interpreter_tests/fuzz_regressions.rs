@@ -19712,7 +19712,7 @@ mod mutated_test_snippets {
   // Mutations of seed 7.
   #[test]
   fn seed_7_mutations() {
-    for (input, expected) in [
+    static CASES: &[(&str, &str)] = &[
       ("Reverse[<|a->1,b->2|>,1]/.a->b", "<|b -> 2, a -> 1|>"),
       ("Reverse[<|a->1,b->2|>]/.a->b", "<|b -> 2, a -> 1|>"),
       ("<|a->1,b->2|>/.a->b", "<|a -> 1, b -> 2|>"),
@@ -21066,7 +21066,8 @@ mod mutated_test_snippets {
         "(a &&  !c) || (a &&  !d) || ( !a && d)",
       ),
       ("FindIntegerNullVector[{2,4,6}]", "{1, 1, -1}"),
-    ] {
+    ];
+    for &(input, expected) in CASES {
       clear_state();
       assert_eq!(interpret(input).unwrap(), expected, "{input}");
     }
@@ -24754,6 +24755,30 @@ mod mutated_test_snippets {
     );
   }
 
+  /// The end of the range of `NDSolve` and `RecurrenceTable` may be a
+  /// symbol. Regression: `{t, end}` was read as a list of two variables and
+  /// the functions of one variable reported with `::dvlen`.
+  #[test]
+  fn ranges_with_a_symbolic_end_are_not_lists_of_variables() {
+    for (input, expected) in [
+      (
+        "end = 1; Round[p[1] /. First[NDSolve[{p'[t] == q[t], \
+         q'[t] == 0, p[0] == 1, q[0] == 2}, {p, q}, {t, end}]], 0.001]",
+        "3.",
+      ),
+      (
+        "end = 4; RecurrenceTable[{a[n + 1] == 2 a[n], a[1] == 1}, a, \
+         {n, end}]",
+        "{1, 2, 4, 8}",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(input).unwrap();
+      assert_eq!(result.result, expected, "{input}");
+      assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+  }
+
   // Mutations of seed 10.
   #[test]
   fn seed_10_mutations() {
@@ -25272,8 +25297,9 @@ mod mutated_test_snippets {
       ("Fourier[{{1.,2.},{3.,4.}},{{1,2},{2,2}}]", "{-1., 0.}"),
       ("Fourier[{1.,2.,3.,4.},{3}]", "{-1.}"),
       (
-        "Fourier[{1,2,3,4,5},{2}]",
-        "{-1.118033988749895 - 1.5388417685876266*I}",
+        // The last digit depends on the platform's `sin` and `cos`.
+        "Max[Abs[Fourier[{1,2,3,4,5},{2}]+{Sqrt[5]+I Sqrt[5+2Sqrt[5]]}/2]]<10^-12",
+        "True",
       ),
       ("Graph[{1->2,2->3,3->1},{1->2}]", "Graph[<5>, <1>]"),
       ("EdgeList[Graph[{1->2,2->3},{1->2,2->3}]]", "{1  2, 2  3}"),
