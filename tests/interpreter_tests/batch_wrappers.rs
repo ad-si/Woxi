@@ -3317,7 +3317,7 @@ mod batch_unevaluated_wrappers_2 {
     assert!(attr(inset, "x") > attr(&four, "x"), "{inset}");
     assert!(center_y < attr(&four, "y"), "{inset}");
     assert!(
-      center_y > (attr(&four, "y") + attr(&six, "y")) / 2.0,
+      center_y > f64::midpoint(attr(&four, "y"), attr(&six, "y")),
       "{inset}"
     );
     // Whole values keep the scale's decimal; coarse scales round to units.
