@@ -211,7 +211,7 @@ fn clip_ring(ring: &[LonLat], range: Range) -> Vec<Vec<LonLat>> {
       pts.iter().map(|&(lon, lat)| (lon - shift, lat)).collect();
     let clipped = clip_to_box(shifted, (lon_lo, lon_hi), range.lat);
     if clipped.len() >= 3 && area(&clipped).abs() > 1e-12 {
-      out.push(densify_box_edges(clipped, (lon_lo, lon_hi), range.lat));
+      out.push(densify_box_edges(&clipped, (lon_lo, lon_hi), range.lat));
     }
   }
   out
@@ -285,7 +285,7 @@ fn clip_to_box(
 /// Points every degree along the parts of a clipped ring that follow the
 /// box's edges, so they keep their shape under a curved projection.
 fn densify_box_edges(
-  pts: Vec<LonLat>,
+  pts: &[LonLat],
   lon: (f64, f64),
   lat: (f64, f64),
 ) -> Vec<LonLat> {
@@ -555,7 +555,7 @@ fn world_plot(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
           let mut drawn: Vec<Expr> = ranges
             .iter()
             .map(|r| {
-              if let Some(_) = c.color {
+              if c.color.is_some() {
                 call1("Polygon", pts(r))
               } else {
                 let mut ring = projected[r.clone()].to_vec();
