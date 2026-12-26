@@ -5468,6 +5468,9 @@ fn substitute_indices_in_points(pts: &[Expr], expr: &Expr) -> Expr {
         .collect::<Vec<_>>()
         .into(),
     ),
+    // A curve standing in for the points (`Arrow[BezierCurve[{1, 3, 2}]]`)
+    // names its own points by index.
+    Expr::FunctionCall { .. } => substitute_complex_indices(pts, expr, &[]),
     _ => expr.clone(),
   }
 }
@@ -57335,6 +57338,9 @@ fn is_typeset_table_item(item: &Expr) -> bool {
   }
 }
 
+/// The blank a `Column` of text keeps on either side of its lines.
+const TEXT_COLUMN_INSET: f64 = 6.0;
+
 fn column_layout_svg(
   args: &[Expr],
   text_items: Option<&[ColumnItemKind]>,
@@ -57417,7 +57423,7 @@ fn column_layout_svg(
 
   let char_width: f64 = 14.0 * MONO_ADVANCE;
   let font_size: f64 = 14.0;
-  let pad_x: f64 = 12.0;
+  let pad_x: f64 = 2.0 * TEXT_COLUMN_INSET;
   let pad_y: f64 = 8.0;
 
   let frame_all = args[1..].iter().filter_map(option_kv).any(|(k, v)| {
@@ -62529,6 +62535,19 @@ pub(crate) fn clip_svg_to_pane_box(
   };
   format!(
     "<svg width=\"{width:.0}\" height=\"{height:.0}\" viewBox=\"0 0 {width:.0} {height:.0}\" xmlns=\"http://www.w3.org/2000/svg\">\n<defs><clipPath id=\"{clip_id}\"><rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\"/></clipPath></defs>\n<g clip-path=\"url(#{clip_id})\">\n{inner}\n</g>\n</svg>"
+  )
+}
+
+/// The drawn `Column` of lines a `Pane` broke its text into, without the
+/// blank inset a column of text keeps at its left and right edges: the
+/// lines are the pane's own text, so they start at its very edge and have
+/// its whole width, as text that fits on one line does.
+pub(crate) fn without_text_column_inset(svg: &str) -> String {
+  let (w, h) = parse_svg_wh(svg);
+  let w = (w - 2.0 * TEXT_COLUMN_INSET).max(1.0);
+  format!(
+    "<svg width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\">\n<g transform=\"translate(-{TEXT_COLUMN_INSET} 0)\">\n{}\n</g>\n</svg>",
+    strip_svg_wrapper(svg)
   )
 }
 

@@ -1059,6 +1059,62 @@ mod column_visual_mode {
     }
   }
 
+  /// Regression: a row of long numbers under `Text` was broken into lines by
+  /// metrics narrower than the numbers are drawn at (without the gaps
+  /// between their digit groups), so the lines ran past the pane's edge.
+  #[test]
+  fn sized_pane_breaks_rows_of_long_numbers_within_its_width() {
+    clear_state();
+    for (digits, width) in [(6, 200), (9, 320), (12, 450)] {
+      let svg = interpret(&format!(
+        "ExportString[Pane[Text[Row[Table[7*10^{digits} + 13 k, {{k, 30}}], \
+         \"; \"]], {{{width}, 400}}], \"SVG\"]"
+      ))
+      .unwrap();
+      let lines: Vec<f64> = svg
+        .match_indices("<svg x=\"")
+        .map(|(i, _)| {
+          let tag = &svg[i..];
+          let tag = &tag[..tag.find('>').unwrap()];
+          let width = tag.split("width=\"").nth(1).unwrap();
+          width[..width.find('"').unwrap()].parse().unwrap()
+        })
+        .collect();
+      assert!(lines.len() > 1, "{svg}");
+      assert!(
+        lines.iter().all(|w| *w <= f64::from(width) + 1.0),
+        "{lines:?} in {width}"
+      );
+      // The lines are filled, not broken early.
+      assert!(lines[0] > 0.6 * f64::from(width), "{lines:?} in {width}");
+    }
+  }
+
+  /// Regression: the lines a `Pane` broke its text into were inset from its
+  /// left edge, while text fitting on one line starts at the edge.
+  #[test]
+  fn sized_pane_sets_wrapped_lines_flush_with_its_edge() {
+    clear_state();
+    for size in ["{120, 90}", "120"] {
+      let pane =
+        format!("Pane[\"some words that need several lines\", {size}]");
+      let exported =
+        interpret(&format!("ExportString[{pane}, \"SVG\"]")).unwrap();
+      let shown = interpret_with_stdout(&pane).unwrap().graphics.unwrap();
+      for svg in [exported, shown] {
+        assert!(svg.contains("<g transform=\"translate(-6 0)\">"), "{svg}");
+        assert!(svg.contains("<text x=\"6.0\""), "{svg}");
+      }
+    }
+    // A `Column` of its own keeps its layout.
+    let svg = interpret(
+      "ExportString[Pane[Column[{\"some words that need several lines\", \
+       \"b\"}], {120, 90}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("translate(-6 0)"), "{svg}");
+  }
+
   /// A fixed-size `Pane` re-flows prose built from a `Row` that mixes strings,
   /// numbers and `Style`d words — even through a nested size-less `Pane` and
   /// `Text` — breaking at spaces and at explicit newlines instead of running
