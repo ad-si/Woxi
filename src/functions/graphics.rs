@@ -40056,6 +40056,65 @@ fn plot_source_range_padding(ps: &crate::syntax::PlotSource) -> Option<Expr> {
   ))
 }
 
+/// Settle the range of a `Show` led by a histogram. WL gives a histogram
+/// `PlotRange -> {{first edge, last edge}, {All, All}}`, also when it was
+/// asked for `All` or `Automatic`: horizontally the picture keeps the bins,
+/// vertically it spans everything shown, so a density curve rising above
+/// the tallest bar is not cut off. A vertical range the histogram was given
+/// in numbers stands.
+fn settle_leading_histogram_range(
+  plot_sources: &mut [crate::syntax::PlotSource],
+  primitives: &[Expr],
+  options: &mut Vec<Expr>,
+) {
+  let own_range = options.iter().find_map(|o| match option_name_value(o) {
+    Some(("PlotRange", v)) => Some(v.into_owned()),
+    _ => None,
+  });
+  let (pin_x, pin_y) = own_range
+    .as_ref()
+    .map_or((false, false), plot_range_pinned_axes);
+  let Some((first, others)) = plot_sources.split_first_mut() else {
+    return;
+  };
+  let Some((x_data, y_data)) = first.plot_range.filter(|_| !pin_y) else {
+    return;
+  };
+  // Curves are drawn within the range of their own plot only.
+  let curves = others.iter().flat_map(|ps| {
+    let (lo, hi) = plot_source_clip_y_range(ps);
+    ps.series
+      .iter()
+      .flat_map(|s| &s.points)
+      .map(|p| p.1)
+      .filter(move |y| (lo..=hi).contains(y))
+  });
+  let drawn = (!primitives.is_empty())
+    .then(|| primitives_extent(&Expr::List(primitives.to_vec().into())))
+    .flatten()
+    .map(|bb| [bb.y_min, bb.y_max]);
+  let y_data = curves
+    .chain(drawn.into_iter().flatten())
+    .filter(|y| y.is_finite())
+    .fold(y_data, |(lo, hi), y| (lo.min(y), hi.max(y)));
+  first.y_range = crate::functions::plot::histogram_padded_range(
+    y_data,
+    crate::functions::plot::HISTOGRAM_Y_PADDING,
+  );
+  first.plot_range = Some((x_data, y_data));
+
+  options.retain(|o| !matches!(option_name_value(o), Some(("PlotRange", _))));
+  if pin_x
+    && let Some(Expr::List(axes)) = &own_range
+    && let Some(x) = axes.first()
+  {
+    options.push(rule_expr(
+      id_expr("PlotRange"),
+      Expr::List(vec![x.clone(), id_expr("Automatic")].into()),
+    ));
+  }
+}
+
 /// Which of the x and y axes a `PlotRange` value pins to numbers: both for
 /// `n` and `{{x0, x1}, {y0, y1}}`, the y axis alone for a bare `{y0, y1}`
 /// or `{All, {y0, y1}}`, neither for `All` or `Automatic`.
@@ -40548,6 +40607,18 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       merged_options.push(opt);
     }
+  }
+
+  if !show_sets_plot_range
+    && !is_3d
+    && first_graphic_is_plot == Some(true)
+    && plot_sources[0].axes_layout == crate::syntax::AxesLayout::Chart
+  {
+    settle_leading_histogram_range(
+      &mut plot_sources,
+      &merged_primitives,
+      &mut merged_options,
+    );
   }
 
   // The result keeps the leading plot's options, its `PlotRangePadding`
@@ -50985,6 +51056,9 @@ pub(crate) fn is_graphics_producing_head(name: &str) -> bool {
       | "LogLinearPlot"
       | "ParametricPlot"
       | "ParametricPlot3D"
+      | "RevolutionPlot3D"
+      | "SphericalPlot3D"
+      | "ReImPlot"
       | "PolarPlot"
       | "ContourPlot"
       | "ContourPlot3D"
@@ -50995,8 +51069,15 @@ pub(crate) fn is_graphics_producing_head(name: &str) -> bool {
       | "DiscretePlot"
       | "DiscretePlot3D"
       | "StreamPlot"
+      | "StreamPlot3D"
+      | "StreamDensityPlot"
       | "VectorPlot"
       | "VectorPlot3D"
+      | "VectorDensityPlot"
+      | "LineIntegralConvolutionPlot"
+      | "SliceContourPlot3D"
+      | "SliceDensityPlot3D"
+      | "JuliaSetPlot"
       | "NumberLinePlot"
       | "TimelinePlot"
       | "Dendrogram"
@@ -51023,14 +51104,22 @@ pub(crate) fn is_graphics_producing_head(name: &str) -> bool {
       | "TernaryListPlot"
       | "ListStreamPlot"
       | "ListVectorPlot"
+      | "ListFitPlot"
+      | "QuantilePlot"
+      | "ProbabilityPlot"
+      | "ProbabilityScalePlot"
       | "ListPlot3D"
       | "ListLinePlot3D"
+      | "ListPointPlot3D"
+      | "ListSurfacePlot3D"
+      | "ListContourPlot3D"
       | "ListDensityPlot3D"
       | "ListSliceDensityPlot3D"
       | "ListSliceContourPlot3D"
       | "DateListPlot"
       | "DateListLogPlot"
       | "DateListStepPlot"
+      | "StackedDateListPlot"
       // Charts
       | "BarChart"
       | "BarChart3D"
@@ -51041,6 +51130,13 @@ pub(crate) fn is_graphics_producing_head(name: &str) -> bool {
       | "DensityHistogram"
       | "SmoothDensityHistogram"
       | "DateHistogram"
+      | "SmoothHistogram"
+      | "SmoothHistogram3D"
+      | "PairedHistogram"
+      | "PairedSmoothHistogram"
+      | "PairedBarChart"
+      | "RectangleChart"
+      | "RectangleChart3D"
       | "BubbleChart"
       | "BubbleChart3D"
       | "BubbleHistogram"
@@ -52878,15 +52974,17 @@ fn own_sized_row(
 }
 
 /// The width an inline graphics call (`Plot[…, ImageSize -> {w, h}]`,
-/// `Show[…, ImageSize -> w]`) asks for through a positive numeric
-/// `ImageSize` of its own; `None` for anything else.
+/// `Show[…, ImageSize -> w]`), or the picture one evaluated to, asks for
+/// through a positive numeric `ImageSize` of its own; `None` for anything
+/// else.
 fn own_image_width(item: &Expr) -> Option<f64> {
-  let Expr::FunctionCall { name, args } = item else {
-    return None;
+  let args: Vec<Expr> = match item {
+    Expr::FunctionCall { name, args } if is_graphics_producing_head(name) => {
+      args.to_vec()
+    }
+    Expr::Graphics { .. } => graphics_options(item)?,
+    _ => return None,
   };
-  if !is_graphics_producing_head(name) {
-    return None;
-  }
   // The first of several `ImageSize` options is the one in effect.
   let size = args.iter().find_map(|a| match a {
     Expr::Rule {
@@ -52896,7 +52994,25 @@ fn own_image_width(item: &Expr) -> Option<f64> {
       Some(replacement.as_ref())
     }
     _ => None,
-  })?;
+  });
+  let Some(size) = size else {
+    // A `Show` that sets none keeps the options of its first graphic.
+    return match item {
+      Expr::FunctionCall { name, args } if name == "Show" => {
+        let first = match args.first()? {
+          Expr::List(items) => items.first()?,
+          first => first,
+        };
+        match first {
+          Expr::Identifier(_) => {
+            own_image_width(&evaluate_expr_to_expr(first).ok()?)
+          }
+          _ => own_image_width(first),
+        }
+      }
+      _ => None,
+    };
+  };
   let width = match size {
     Expr::List(dims) if dims.len() == 2 || dims.len() == 1 => {
       if dims.len() == 2 {
@@ -52961,6 +53077,9 @@ pub fn graphics_column_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string(),
       ));
     }
+    if let Some(svgs) = natural_width_column_svgs(items, &opts) {
+      return Ok(finish_graphics_column(svgs, &opts));
+    }
     let (per_cell_w, per_cell_h) = layout_cell_size(&opts, 1, items.len(), 1);
     match own_width_column_widths(items, &opts) {
       Some(widths) => {
@@ -52989,24 +53108,119 @@ pub fn graphics_column_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     extract_svgs_from_list(&items)
   };
+  Ok(finish_graphics_column(svgs, &opts))
+}
 
-  if svgs.is_empty() {
-    return Ok(crate::graphics_result(
-      "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string(),
-    ));
-  }
-
+/// Lay the rendered cells of a `GraphicsColumn` out below each other.
+fn finish_graphics_column(svgs: Vec<String>, opts: &LayoutOptions) -> Expr {
   // Each SVG becomes its own row (single-column layout)
   let rows: Vec<Vec<String>> = svgs.into_iter().map(|s| vec![s]).collect();
-  match combine_svgs_grid(&rows, &opts) {
+  let combined = if rows.is_empty() {
+    None
+  } else {
+    combine_svgs_grid(&rows, opts)
+  };
+  match combined {
     Some(combined) => {
       crate::clear_captured_graphics();
-      Ok(crate::graphics_result(combined))
+      crate::graphics_result(combined)
     }
-    None => Ok(crate::graphics_result(
+    None => crate::graphics_result(
       "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string(),
-    )),
+    ),
   }
+}
+
+/// The cells of a `GraphicsColumn` without an `ImageSize` in which some
+/// picture sets a width of its own; `None` for any other column.
+///
+/// Wolfram draws such a column in the units of those sizes, a picture
+/// without one counting as the default width: three plots of
+/// `ImageSize -> {240, 148}` make a column 240 wide, and one of them above
+/// an unsized `Graphics` stays 240/360 as wide as it. How a cell comes by
+/// its picture (a plot call, a variable, `If[cond, Plot[…], …]`) makes no
+/// difference, so computed cells are evaluated first.
+fn natural_width_column_svgs(
+  items: &[Expr],
+  opts: &LayoutOptions,
+) -> Option<Vec<String>> {
+  if opts.target_width.is_some()
+    || opts.target_height.is_some()
+    || opts.frame != FrameSetting::None
+    || opts.aspect_full
+  {
+    return None;
+  }
+  let is_picture_call = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if is_graphics_producing_head(name))
+  };
+  // A column whose calls all draw pictures of the default width needs no
+  // evaluation to tell.
+  if items
+    .iter()
+    .all(|e| is_picture_call(e) && own_image_width(e).is_none())
+  {
+    return None;
+  }
+  let cells: Vec<Expr> = items
+    .iter()
+    .map(|item| {
+      if is_picture_call(item) {
+        return item.clone();
+      }
+      match evaluate_expr_to_expr(item) {
+        Ok(value)
+          if matches!(value, Expr::Graphics { .. })
+            || is_picture_call(&value) =>
+        {
+          value
+        }
+        _ => item.clone(),
+      }
+    })
+    .collect();
+  let own: Vec<Option<f64>> = cells.iter().map(own_image_width).collect();
+  if own.iter().all(Option::is_none) {
+    return None;
+  }
+  let default_width = DEFAULT_WIDTH as f64;
+  let widths: Vec<Option<f64>> = cells
+    .iter()
+    .zip(&own)
+    .map(|(cell, own)| {
+      own.or_else(|| {
+        (is_picture_call(cell) || matches!(cell, Expr::Graphics { .. }))
+          .then_some(default_width)
+      })
+    })
+    .collect();
+  // Cells that are no pictures (captions) do not set the column's width.
+  let widest = widths.iter().flatten().copied().fold(0.0, f64::max);
+  Some(
+    cells
+      .iter()
+      .zip(&widths)
+      .flat_map(|(cell, width)| {
+        let width = width.unwrap_or(widest);
+        // A finished picture is at its natural size already.
+        if matches!(cell, Expr::Graphics { .. }) {
+          let svg = layout_cell_svg(cell);
+          if svg_natural_size(&svg)
+            .is_some_and(|(w, _)| (w - width).abs() < 1.0)
+          {
+            return vec![svg];
+          }
+        }
+        render_items_at_size(
+          std::slice::from_ref(cell),
+          (width.round() as i128).max(1),
+          None,
+          false,
+        )
+      })
+      .collect(),
+  )
 }
 
 /// The share of a `GraphicsColumn`'s `ImageSize` width its widest picture
@@ -92300,22 +92514,12 @@ pub fn absolute_plot_range(g: &Expr) -> Option<((f64, f64), (f64, f64))> {
         return Some((x, y));
       }
       let content = evaluate_expr_to_expr(&args[0]).ok()?;
-      let mut style = StyleState::default();
-      let mut primitives = Vec::new();
-      let mut errors = Vec::new();
-      collect_primitives(&content, &mut style, &mut primitives, &mut errors);
-      let mut bb = BBox::empty();
-      for prim in &primitives {
-        bb.merge(&primitive_bbox(prim));
-      }
-      if bb.is_empty() {
-        bb = BBox {
-          x_min: -1.0,
-          x_max: 1.0,
-          y_min: -1.0,
-          y_max: 1.0,
-        };
-      }
+      let bb = primitives_extent(&content).unwrap_or(BBox {
+        x_min: -1.0,
+        x_max: 1.0,
+        y_min: -1.0,
+        y_max: 1.0,
+      });
       let data_x = (bb.x_min, bb.x_max);
       let data_y = (bb.y_min, bb.y_max);
       Some((
@@ -92331,6 +92535,20 @@ pub fn absolute_plot_range(g: &Expr) -> Option<((f64, f64), (f64, f64))> {
     }
     _ => None,
   }
+}
+
+/// The box around the evaluated 2D primitives `content`; `None` when they
+/// take up no room in data coordinates.
+fn primitives_extent(content: &Expr) -> Option<BBox> {
+  let mut style = StyleState::default();
+  let mut primitives = Vec::new();
+  let mut errors = Vec::new();
+  collect_primitives(content, &mut style, &mut primitives, &mut errors);
+  let mut bb = BBox::empty();
+  for prim in &primitives {
+    bb.merge(&primitive_bbox(prim));
+  }
+  (!bb.is_empty()).then_some(bb)
 }
 
 /// `{{xmin, xmax}, {ymin, ymax}}` for [`absolute_plot_range`].

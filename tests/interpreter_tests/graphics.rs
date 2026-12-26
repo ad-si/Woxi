@@ -53349,6 +53349,53 @@ mod show {
     assert!(svg.contains(">outer</text>") && !svg.contains(">inner</text>"));
   }
 
+  /// A histogram's `PlotRange` is `{{first edge, last edge}, {All, All}}`:
+  /// what `Show` lays over it widens the vertical range but not the
+  /// horizontal one. Regression: a density curve rising above the tallest
+  /// bar was cut off at the bar's height.
+  #[test]
+  fn show_histogram_spans_everything_shown_vertically() {
+    clear_state();
+    // `{x0, x1, y0, y1}`, up to the few percent of padding an overlay of
+    // primitives reports along with its range.
+    let assert_range = |code: &str, expected: [f64; 4]| {
+      let range = interpret(&format!("Flatten[PlotRange[{code}]]")).unwrap();
+      let range: Vec<f64> = range
+        .trim_matches(['{', '}'])
+        .split(", ")
+        .map(|v| v.parse().unwrap())
+        .collect();
+      let slack = [
+        0.03 * (expected[1] - expected[0]),
+        0.06 * (expected[3] - expected[2]),
+      ];
+      for (i, (got, want)) in range.iter().zip(expected).enumerate() {
+        assert!((got - want).abs() <= slack[i / 2], "{code}: {range:?}");
+      }
+    };
+    let bars = |opts: &str| {
+      format!("Histogram[{{0.5, 1.5, 1.6, 2.5}}, {{0, 4, 1}}, \"PDF\"{opts}]")
+    };
+    let curve = "Plot[2 - x/4, {x, 0, 8}]";
+    for opts in ["", ", PlotRange -> All", ", PlotRange -> {{0, 4}, All}"] {
+      for over in [
+        curve,
+        "Graphics[Line[{{0, 0}, {8, 2}}]]",
+        "Plot[1/2, {x, 0, 8}], Graphics[Point[{1, 2}]]",
+      ] {
+        let shown = format!("Show[{}, {over}]", bars(opts));
+        assert_range(&shown, [0.0, 4.0, 0.0, 2.0]);
+      }
+    }
+    // A vertical range the histogram was given stands.
+    let fixed = format!("Show[{}, {curve}]", bars(", PlotRange -> {0, 1}"));
+    assert_range(&fixed, [0.0, 4.0, 0.0, 1.0]);
+    // A graphic without data coordinates of its own widens nothing.
+    let label = "Graphics[Text[\"a\", Scaled[{0.5, 0.5}]]]";
+    let labeled = format!("Show[{}, {label}]", bars(""));
+    assert_range(&labeled, [0.0, 4.0, 0.0, 0.5]);
+  }
+
   /// A bare `PlotRange -> {min, max}` given to `Show` on top of a plot is the
   /// y range: the plotted x domain (here -7..7) stays fully visible.
   #[test]
@@ -55227,6 +55274,84 @@ mod graphics_grid {
     assert_eq!(cells.len(), 2, "{svg}");
     assert!((cells[0][2] - 300.0).abs() <= 1.0, "{svg}");
     assert!((cells[1][2] - 300.0).abs() <= 1.0, "{svg}");
+  }
+
+  /// Every plot head sizes its cell like `Plot` does. Regression: the
+  /// picture of a head the layout did not know (`QuantilePlot`, …) ignored
+  /// its `ImageSize` there and was drawn at the default width, half again
+  /// as large as its equally sized neighbor.
+  #[test]
+  fn graphics_column_sizes_statistical_plots_like_their_neighbors() {
+    for plot in [
+      "QuantilePlot[{1, 2, 4, 7}, ExponentialDistribution[0.3], SIZE]",
+      "ProbabilityPlot[{1, 2, 4, 7}, SIZE]",
+      "ProbabilityScalePlot[{1, 2, 4, 7}, SIZE]",
+      "SmoothHistogram[{1, 2, 4, 7}, SIZE]",
+      "PairedHistogram[{1, 2, 2, 3}, {2, 3, 4}, SIZE]",
+      "RectangleChart[{{1, 2}, {2, 3}}, SIZE]",
+      "ReImPlot[Sqrt[x], {x, -2, 2}, SIZE]",
+    ] {
+      let plot = plot.replace("SIZE", "ImageSize -> {200, 120}");
+      let svg = export_svg(&format!(
+        "GraphicsColumn[{{Plot[x, {{x, 0, 1}}, ImageSize -> {{200, 120}}], \
+         {plot}, Graphics[Disk[]]}}, ImageSize -> 396]"
+      ));
+      let cells = layout_cells(&svg);
+      assert_eq!(cells.len(), 3, "{plot}: {svg}");
+      assert!((cells[0][2] - 200.0).abs() <= 1.0, "{plot}: {cells:?}");
+      assert!(
+        (cells[1][2] - cells[0][2]).abs() <= 1.0
+          && (cells[1][3] - cells[0][3]).abs() <= 1.0,
+        "{plot}: {cells:?}"
+      );
+    }
+  }
+
+  /// A `GraphicsColumn` without an `ImageSize` keeps the widths its
+  /// pictures set, however a cell comes by its picture. Regression: a plot
+  /// call was stretched to the default width while the same plot behind an
+  /// `If` or in a variable kept its own, so equally sized plots came out in
+  /// different sizes.
+  #[test]
+  fn graphics_column_without_image_size_keeps_own_widths() {
+    clear_state();
+    let sized = |head: &str| format!("{head}, ImageSize -> {{240, 148}}]");
+    let plot = sized("Plot[x, {x, 0, 1}");
+    let disk = sized("Graphics[Disk[]");
+    let quantiles = sized("QuantilePlot[{1, 2, 4, 7}");
+    let overlay = sized("Show[Histogram[{1, 2, 2, 3}], Plot[x, {x, 0, 4}]");
+    let column = |cells: &[String]| {
+      let svg =
+        export_svg(&format!("GraphicsColumn[{{{}}}]", cells.join(", ")));
+      (picture_size(&svg), layout_cells(&svg))
+    };
+    for picture in [&plot, &disk, &quantiles, &overlay] {
+      for cell in [
+        picture.clone(),
+        format!("If[1 < 2, {picture}, 0]"),
+        format!("If[1 < 2, held = {picture}; held]"),
+      ] {
+        let (size, cells) = column(&[plot.clone(), cell.clone()]);
+        assert!((size.0 - 240.0).abs() <= 1.0, "{cell}: {size:?}");
+        assert_eq!(cells.len(), 2, "{cell}");
+        for c in &cells {
+          assert!((c[2] - 240.0).abs() <= 1.0, "{cell}: {cells:?}");
+          assert!((c[3] - 148.0).abs() <= 1.0, "{cell}: {cells:?}");
+        }
+      }
+    }
+    // An unsized picture counts as the default width; the narrower one is
+    // centered above it.
+    for (cell, unsized_disk) in [
+      (plot.clone(), "Graphics[Disk[]]"),
+      (format!("If[1 < 2, {plot}]"), "If[1 < 2, Graphics[Disk[]]]"),
+    ] {
+      let (size, cells) = column(&[cell, unsized_disk.to_string()]);
+      assert!((size.0 - 360.0).abs() <= 1.0, "{size:?}");
+      assert!((cells[0][2] - 240.0).abs() <= 1.0, "{cells:?}");
+      assert!((cells[0][0] - 60.0).abs() <= 1.0, "{cells:?}");
+      assert!((cells[1][2] - 360.0).abs() <= 1.0, "{cells:?}");
+    }
   }
 
   /// `GraphicsColumn[list, alignment, spacing]` takes the spacing as its

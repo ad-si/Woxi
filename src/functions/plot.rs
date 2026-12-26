@@ -16081,11 +16081,11 @@ pub(crate) fn histogram_plot_source(
 /// Scaled[0.02]}, {Scaled[0.02], Scaled[0.05]}}`: the fractions of the
 /// padded span added below and above the x and the y range.
 const HISTOGRAM_X_PADDING: (f64, f64) = (0.02, 0.02);
-const HISTOGRAM_Y_PADDING: (f64, f64) = (0.02, 0.05);
+pub(crate) const HISTOGRAM_Y_PADDING: (f64, f64) = (0.02, 0.05);
 
 /// `(lo, hi)` widened by the `Scaled` fractions `(below, above)` of the
 /// padded span.
-fn histogram_padded_range(
+pub(crate) fn histogram_padded_range(
   (lo, hi): (f64, f64),
   (below, above): (f64, f64),
 ) -> (f64, f64) {
