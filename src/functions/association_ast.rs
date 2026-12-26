@@ -504,6 +504,12 @@ pub fn key_exists_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// Lookup[assoc, key] - Returns the value for a key or Missing["KeyAbsent", key]
+/// A list of associations or rule lists, nested to any depth.
+fn is_table_list(e: &Expr) -> bool {
+  matches!(e, Expr::List(items)
+    if items.iter().all(|i| rule_table(i).is_some() || is_table_list(i)))
+}
+
 pub fn lookup_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
@@ -555,6 +561,29 @@ pub fn lookup_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(Expr::List(results.into()));
       }
       Ok(lookup_key(&pairs, &args[1], args.get(2)))
+    }
+    // Neither a table nor a list of tables: the first element decides
+    // whether it was meant as one.
+    Expr::List(items)
+      if items
+        .iter()
+        .any(|item| rule_table(item).is_none() && !is_table_list(item)) =>
+    {
+      let first = &items[0];
+      let silent = matches!(
+        first,
+        Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_)
+      );
+      if silent {
+        return Ok(unevaluated("Lookup", args));
+      }
+      Ok(invalid_subject_message(
+        "Lookup",
+        "invrl",
+        "Association or a list of rules",
+        &args[0],
+        args,
+      ))
     }
     Expr::List(items) => {
       // Thread Lookup over a list of associations

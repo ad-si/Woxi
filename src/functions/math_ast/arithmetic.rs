@@ -3706,7 +3706,6 @@ fn is_indexed_variable(e: &Expr) -> bool {
         | "Complex"
         | "List"
         | "Sequence"
-        | "Slot"
         | "Cycles"
         | "Missing"
         | "Span"
@@ -4487,7 +4486,67 @@ fn contains_string(e: &Expr) -> bool {
       .any(contains_string)
 }
 
+/// An expression with `#n`, rules and the like as the calls they are
+/// (`Slot[n]`, `Rule[a, b]`), at every level.
+fn as_calls(e: &Expr) -> Expr {
+  use crate::functions::list_helpers_ast::sorting::{
+    rule_as_call, slot_as_call,
+  };
+  if let Some(c) = slot_as_call(e).or_else(|| rule_as_call(e)) {
+    return match &c {
+      Expr::FunctionCall { name, args } => Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(as_calls).collect(),
+      },
+      _ => c,
+    };
+  }
+  match e {
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(as_calls).collect(),
+    },
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(as_calls(left)),
+      right: Box::new(as_calls(right)),
+    },
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(as_calls(operand)),
+    },
+    _ => e.clone(),
+  }
+}
+
+/// Whether a slot, or a power of one, is among the factors of a term.
+fn has_slot_factor(e: &Expr) -> bool {
+  match e {
+    Expr::Slot(_) => true,
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Times" => args.iter().any(has_slot_factor),
+      "Power" => args.first().is_some_and(has_slot_factor),
+      _ => false,
+    },
+    Expr::BinaryOp {
+      op: BinaryOperator::Times | BinaryOperator::Divide,
+      left,
+      right,
+    } => has_slot_factor(left) || has_slot_factor(right),
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      ..
+    } => has_slot_factor(left),
+    _ => false,
+  }
+}
+
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // `#n` orders as the call `Slot[n]` it is: `-#1 + x*#1^3`.
+  if has_slot_factor(a) || has_slot_factor(b) {
+    return compare_plus_terms(&as_calls(a), &as_calls(b));
+  }
   // An infinite factor orders as the `DirectedInfinity[…]` call it is:
   // `y + x*Infinity`, `x*Infinity + f[x]`.
   {
@@ -4720,7 +4779,22 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     }
     _ => {}
   }
-  if has_call_sum_factor(a) || has_call_sum_factor(b) {
+  // (`x + (-1 + Log[x])/2`.)
+  let scaled_call_sum = |e: &Expr| {
+    let factors = plus_term_factors(std::slice::from_ref(e));
+    let mut symbolic = factors.iter().filter(|f| {
+      plus_call_args(f).is_some()
+        || !crate::functions::predicate_ast::is_numeric_q(f)
+    });
+    matches!((symbolic.next().map(AsRef::as_ref), symbolic.next()),
+      (Some(Expr::FunctionCall { name, args }), None)
+        if name == "Plus" && args.iter().any(|a| !is_purely_algebraic(a)))
+  };
+  if has_call_sum_factor(a)
+    || has_call_sum_factor(b)
+    || is_purely_algebraic(a) && scaled_call_sum(b)
+    || is_purely_algebraic(b) && scaled_call_sum(a)
+  {
     match (is_purely_algebraic(a), is_purely_algebraic(b)) {
       (true, false) => return std::cmp::Ordering::Less,
       (false, true) => return std::cmp::Ordering::Greater,
@@ -4791,15 +4865,25 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     if let ([pa], [pb]) = (fa.as_slice(), fb.as_slice()) {
       let ((base_a, exp_a), (base_b, exp_b)) =
         (wl_base_exp(pa), wl_base_exp(pb));
-      let numeric = |e: &Expr| expr_to_f64(e).is_some();
-      if numeric(&exp_a) != numeric(&exp_b)
-        && crate::evaluator::pattern_matching::expr_equal(base_a, base_b)
-      {
-        return if numeric(&exp_a) {
-          std::cmp::Ordering::Less
-        } else {
-          std::cmp::Ordering::Greater
-        };
+      let number = crate::functions::math_ast::is_concrete_number;
+      if crate::evaluator::pattern_matching::expr_equal(base_a, base_b) {
+        match (number(&exp_a), number(&exp_b)) {
+          (true, false) => return std::cmp::Ordering::Less,
+          (false, true) => return std::cmp::Ordering::Greater,
+          // `Sqrt[f[x]] + f[x]`, `Sin[x] + Sin[x]^(3/2)`.
+          (true, true)
+            if matches!(base_a, Expr::FunctionCall { name, .. }
+              if !is_arithmetic_head(name)) =>
+          {
+            if let (Some(ea), Some(eb)) =
+              (expr_to_f64(&exp_a), expr_to_f64(&exp_b))
+              && ea != eb
+            {
+              return ea.total_cmp(&eb);
+            }
+          }
+          _ => {}
+        }
       }
     }
   }
@@ -4894,6 +4978,38 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     let product_led = |f: &[std::borrow::Cow<Expr>]| {
       f.len() >= 2 && f.last().is_some_and(|l| sum_power(l))
     };
+    // And for a power of a sum alone against calls and their products:
+    // `f[1] + (f[1] + f[2])^2`, `(1 + f[1])^2 + f[1]*f[2]`.
+    let call_term = |f: &[std::borrow::Cow<Expr>]| {
+      !f.is_empty()
+        && f.iter().all(|x| {
+          let (base, exp) = wl_base_exp(x);
+          matches!(exp.as_ref(), Expr::Integer(_))
+            && match base {
+              Expr::Identifier(_) => true,
+              Expr::FunctionCall { name, .. } => {
+                !matches!(name.as_str(), "Plus" | "Times" | "Power")
+              }
+              _ => false,
+            }
+        })
+        && f
+          .iter()
+          .any(|x| matches!(wl_base_exp(x).0, Expr::FunctionCall { .. }))
+    };
+    let lone_sum_power = |f: &[std::borrow::Cow<Expr>]| {
+      matches!(f, [x] if sum_power(x)
+        && matches!(wl_base_exp(x).1.as_ref(), Expr::Integer(_)))
+    };
+    if (lone_sum_power(&fa) && call_term(&fb))
+      || (lone_sum_power(&fb) && call_term(&fa))
+    {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
     // Two terms ending in sums, one in a power of a sum, too:
     // `(b + E^y)^2 + a (c + E^(3 y))`.
     let sum_led = |f: &[std::borrow::Cow<Expr>]| {
@@ -5662,7 +5778,6 @@ fn is_arithmetic_head(name: &str) -> bool {
       | "Alternatives"
       | "HoldPattern"
       | "List"
-      | "Slot"
       | "Sequence"
       | "Underflow"
       | "Overflow"
@@ -8404,6 +8519,33 @@ fn negative_numeric_coefficient(e: &Expr) -> bool {
     && expr_to_coeff(coeffs[0]).is_some_and(|c| c.is_negative())
 }
 
+/// A product `c*rest` of a number `c` whose real part is less than 1 and a
+/// single other factor: `-2*x`, `0.5*x`, `x^2/2`, `I*x`, but not `b*x/2`.
+fn numeric_coefficient_below_one(e: &Expr) -> bool {
+  let (product, sign) = match e {
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => (operand.as_ref(), -1.0),
+    other => (other, 1.0),
+  };
+  let factors = crate::functions::collect_multiplicative_factors(product);
+  let is_number = |f: &Expr| {
+    expr_to_coeff(f).is_some()
+      || matches!(f, Expr::Real(_) | Expr::BigFloat(..))
+      || matches!(f, Expr::Constant(s) | Expr::Identifier(s) if s == "I")
+      || matches!(f, Expr::FunctionCall { name, .. } if name == "Complex")
+  };
+  let (numbers, rest): (Vec<Expr>, Vec<Expr>) =
+    factors.into_iter().partition(is_number);
+  let coefficient = match numbers.as_slice() {
+    [] => Some((1.0, 0.0)),
+    [number] => try_extract_complex_f64(number),
+    _ => try_extract_complex_f64(&times(numbers)),
+  };
+  rest.len() == 1 && coefficient.is_some_and(|(re, _)| sign * re < 1.0)
+}
+
 fn collect_multiplicative_factors_count(e: &Expr) -> usize {
   crate::functions::collect_multiplicative_factors(e)
     .iter()
@@ -8822,14 +8964,15 @@ fn order_factor_vs_additive(
   if ord < 0 {
     return Ordering::Greater;
   }
-  // A top term with a negative numeric coefficient decides by its own
+  // A top term with a numeric coefficient below 1 decides by its own
   // exponent, whatever the factor's: the sum leads when that is at most 1,
-  // the factor when it is larger — `(a - x)*Sqrt[x]`, `(a - x^(4/5))*x^3`,
+  // the factor when it is larger — `(a - x)*Sqrt[x]`, `(a + 0.5*x)*x`,
+  // `(a + I*x)*x`, `(a - x^(4/5))*x^3`,
   // `(a - Sqrt[x])*x^(1/3)`, but `x^3*(a - x^2)`, `x^(1/4)*(a - x^(5/4))`
   // (wolframscript-verified). A symbolic coefficient is another factor
   // (`Sqrt[x]*(a - b*x)`), handled below.
   if let (Some(_), Some(h)) = (fe, he)
-    && negative_numeric_coefficient(top)
+    && numeric_coefficient_below_one(top)
   {
     return if h <= 1.0 {
       Ordering::Greater
@@ -8837,20 +8980,20 @@ fn order_factor_vs_additive(
       Ordering::Less
     };
   }
-  if let (Some(f), Some(h)) = (fe, he)
-    && f < h
-  {
-    return Ordering::Less;
-  }
   // A top term under a root (exponent strictly between 0 and 1) puts the
   // sum first, whatever its coefficient: `(a + Sqrt[y])*y`,
-  // `(a + Sqrt[y])*Sqrt[y]`, `(a + b*y^(1/3))*Sqrt[y]` — but
+  // `(a + Sqrt[y])*y^(1/3)`, `(a + b*y^(1/3))*Sqrt[y]` — but
   // `y^2*(a + y)` (wolframscript-verified).
   if let (Some(_), Some(h)) = (fe, he)
     && h > 0.0
     && h < 1.0
   {
     return Ordering::Greater;
+  }
+  if let (Some(f), Some(h)) = (fe, he)
+    && f < h
+  {
+    return Ordering::Less;
   }
   // A sum topped by a reciprocal power of a positive power's base leads
   // it: `(a + b/k)*k`, `(a + (b*c)/Sqrt[k])*Sqrt[k]`, `(a + b/k)*Sqrt[k]`
@@ -9031,36 +9174,6 @@ pub fn sort_symbolic_factors(symbolic_args: &mut [Expr]) {
       _ => false,
     }
   }
-  fn as_calls(e: &Expr) -> Expr {
-    use crate::functions::list_helpers_ast::sorting::{
-      rule_as_call, slot_as_call,
-    };
-    if let Some(c) = slot_as_call(e).or_else(|| rule_as_call(e)) {
-      return match &c {
-        Expr::FunctionCall { name, args } => Expr::FunctionCall {
-          name: name.clone(),
-          args: args.iter().map(as_calls).collect(),
-        },
-        _ => c,
-      };
-    }
-    match e {
-      Expr::FunctionCall { name, args } => Expr::FunctionCall {
-        name: name.clone(),
-        args: args.iter().map(as_calls).collect(),
-      },
-      Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
-        op: *op,
-        left: Box::new(as_calls(left)),
-        right: Box::new(as_calls(right)),
-      },
-      Expr::UnaryOp { op, operand } => Expr::UnaryOp {
-        op: *op,
-        operand: Box::new(as_calls(operand)),
-      },
-      _ => e.clone(),
-    }
-  }
   if !symbolic_args.iter().any(has_special) {
     sort_symbolic_factors_inner(symbolic_args);
     return;
@@ -9129,6 +9242,12 @@ fn sum_constant_and_rest(e: &Expr) -> Option<((f64, f64), Vec<&Expr>)> {
   (any_constant && !rest.is_empty()).then_some(((re, im), rest))
 }
 
+/// Whether `e` is a power whose exponent is no number.
+fn symbolic_exponent(e: &Expr) -> bool {
+  let (_, exponent) = extract_base_exponent_ref(e);
+  !crate::functions::predicate_ast::is_numeric_q(exponent.as_ref())
+}
+
 pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // Strings and their powers order as Sort orders them: the rules below
   // are for algebraic factors, and mixing them with the string order made
@@ -9186,6 +9305,59 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       }
     }
   }
+  // A power of a named constant, or of a product, against a sum or
+  // a power of a sum orders as in Sort: `(1 - E^(-1))^(-1)*E^(-x)`,
+  // `1/(Sqrt[2*Pi]*(f[1] - f[2]))`.
+  {
+    let constant_power = |e: &Expr| {
+      let (base, exponent) = extract_base_exponent_ref(e);
+      !matches!(exponent.as_ref(), Expr::Integer(1))
+        && match base.as_ref() {
+          Expr::Constant(_) => true,
+          Expr::FunctionCall { name, .. } => name == "Times",
+          Expr::BinaryOp { op, .. } => *op == BinaryOperator::Times,
+          _ => false,
+        }
+    };
+    let sum_power = |e: &Expr| {
+      plus_call_args(extract_base_exponent_ref(e).0.as_ref()).is_some()
+    };
+    if (constant_power(a) && sum_power(b))
+      || (constant_power(b) && sum_power(a))
+    {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+  }
+  // The root of a product with numeric calls or sums orders as in Sort, by
+  // the last factor under it: `Erf[x]*Sqrt[2*Log[2]]`,
+  // `Sqrt[Pi/Log[2]]*Zeta[x]`, `x*Sqrt[2*(1 + Log[2])]`.
+  {
+    fn holds_call(e: &Expr) -> bool {
+      is_positive_numeric_call(e)
+        || matches!(e, Expr::FunctionCall { name, args }
+          if name == "Plus" && args.iter().any(holds_call))
+    }
+    let numeric_root = |e: &Expr| {
+      let (base, exponent) = extract_base_exponent_ref(e);
+      matches!(exponent.as_ref(), Expr::FunctionCall { name, .. }
+        if name == "Rational")
+        && matches!(base.as_ref(), Expr::FunctionCall { name, args }
+          if name == "Times"
+            && args.iter().any(holds_call)
+            && crate::functions::predicate_ast::is_numeric_q(base.as_ref()))
+    };
+    if numeric_root(a) || numeric_root(b) {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+  }
   // A power of a named constant compares with a polynomial in that
   // constant by the same coefficient-vector rule as a plain symbol.
   for (factor, sum, reverse) in [(a, b, false), (b, a, true)] {
@@ -9220,6 +9392,8 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     let symbol_base = |e: &Expr| {
       matches!(extract_base_exponent_ref(e).0.as_ref(), Expr::Identifier(_))
     };
+    // (So do those with a symbolic exponent: `x*(a + b*x^n)^p`.)
+    let negative_power = |e: &Expr| negative_power(e) || symbolic_exponent(e);
     if (negative_power(a) && sum_base(a) && symbol_base(b))
       || (negative_power(b) && sum_base(b) && symbol_base(a))
     {
@@ -9298,17 +9472,16 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // A power of a power against (a power of) a symbol orders by the bases, as
   // in Sort: `x*Sqrt[x^2]`, `Sqrt[x^2]*x^3`.
   {
+    let is_atom_or_call = |e: &Expr| {
+      matches!(e, Expr::Identifier(_)) || call_factor_parts(e).is_some()
+    };
     let nested = |e: &Expr| {
       let (base, _) = extract_base_exponent_ref(e);
       is_power_call(base.as_ref())
-        && matches!(
-          extract_base_exponent_ref(base.as_ref()).0.as_ref(),
-          Expr::Identifier(_)
-        )
+        && is_atom_or_call(extract_base_exponent_ref(base.as_ref()).0.as_ref())
     };
-    let symbolic = |e: &Expr| {
-      matches!(extract_base_exponent_ref(e).0.as_ref(), Expr::Identifier(_))
-    };
+    let symbolic =
+      |e: &Expr| is_atom_or_call(extract_base_exponent_ref(e).0.as_ref());
     if (nested(a) && symbolic(b)) || (nested(b) && symbolic(a)) {
       let ord =
         crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
@@ -9484,6 +9657,18 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   }
   if call_head(b).is_some()
     && let Some(pargs) = plus_call_args(a)
+  {
+    return order_factor_vs_additive(b, pargs).reverse();
+  }
+  // The same against a power of the sum: `Cos[t]*(a + Sin[t])^2` but
+  // `(a + Cos[t])^2*Sin[t]`, `1/(f[x]*(1 + f[x]))`.
+  if call_head(a).is_some()
+    && let Some(pargs) = plus_call_args(&base_b)
+  {
+    return order_factor_vs_additive(a, pargs);
+  }
+  if call_head(b).is_some()
+    && let Some(pargs) = plus_call_args(&base_a)
   {
     return order_factor_vs_additive(b, pargs).reverse();
   }
@@ -10137,8 +10322,33 @@ fn is_numeric_like(expr: &Expr) -> bool {
       left,
       right,
     } => is_numeric_like(left) && is_numeric_like(right),
-    _ => false,
+    _ => is_positive_numeric_call(expr),
   }
+}
+
+/// Whether `e` is a function at numbers with a positive value (`Log[2]`,
+/// `Gamma[1/3]`), or an integer power of one. Under a radical it is a
+/// constant like `Pi`: `Sqrt[2] Sqrt[Log[2]]` is `Sqrt[2 Log[2]]`.
+fn is_positive_numeric_call(e: &Expr) -> bool {
+  let (base, exp) = match e {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      (&args[0], Some(&args[1]))
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => (left.as_ref(), Some(right.as_ref())),
+    _ => (e, None),
+  };
+  exp.is_none_or(|k| matches!(k, Expr::Integer(_)))
+    && matches!(base, Expr::FunctionCall { name, .. } if !matches!(
+      name.as_str(),
+      "Plus" | "Times" | "Power" | "Sqrt" | "Rational" | "Complex"
+        | "Root" | "AlgebraicNumber" | "Quantity"
+    ))
+    && crate::functions::predicate_ast::is_numeric_q(base)
+    && try_eval_to_f64(base).is_some_and(|v| v > 0.0)
 }
 
 thread_local! {
@@ -10382,7 +10592,8 @@ fn combine_reciprocal_trig(
   let negate_exp = |e: &Expr| -> Expr {
     match e {
       Expr::Integer(n) => Expr::Integer(-n),
-      _ => neg(e.clone()),
+      _ => times_ast(&[Expr::Integer(-1), e.clone()])
+        .unwrap_or_else(|_| neg(e.clone())),
     }
   };
 
@@ -10539,6 +10750,7 @@ fn split_positive_rational_and_constants(
       Expr::Identifier(name) | Expr::Constant(name)
         if is_pos_real_const(name))
       || reciprocal_pos_real_const(factor).is_some()
+      || is_positive_numeric_call(factor)
     {
       constants.push(factor.clone());
     } else {
@@ -10563,7 +10775,8 @@ fn reciprocal_pos_real_const(e: &Expr) -> Option<&Expr> {
     _ => return None,
   };
   (matches!(exp, Expr::Integer(-1))
-    && matches!(base, Expr::Identifier(n) | Expr::Constant(n) if is_pos_real_const(n)))
+    && (matches!(base, Expr::Identifier(n) | Expr::Constant(n) if is_pos_real_const(n))
+      || is_positive_numeric_call(base)))
   .then_some(base)
 }
 
@@ -10657,7 +10870,7 @@ pub fn is_pos_numeric(e: &Expr) -> bool {
       left,
       right,
     } => is_pos_numeric(left) && is_real_numeric(right),
-    _ => false,
+    _ => is_positive_numeric_call(e),
   }
 }
 
@@ -11328,6 +11541,102 @@ fn absorb_powers_into_their_radicals(
   Ok(args)
 }
 
+/// A radical of a product gives up a constant that is a factor of its own as
+/// well, so that their exponents add up: `Pi Sqrt[2 Pi]` is
+/// `Sqrt[2] Pi^(3/2)`, `Log[2]/Sqrt[2 Log[2]]` is `Sqrt[Log[2]/2]`.
+fn split_radicals_sharing_a_constant(
+  mut args: Vec<Expr>,
+) -> Result<Vec<Expr>, InterpreterError> {
+  let is_rational = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Rational");
+  let radical = |e: &Expr| -> Option<Vec<Expr>> {
+    let (base, exp) = extract_base_exponent_ref(e);
+    if !is_rational(exp.as_ref()) {
+      return None;
+    }
+    match base.as_ref() {
+      Expr::FunctionCall { name, args }
+        if name == "Times" && args.iter().all(is_pos_numeric) =>
+      {
+        Some(args.to_vec())
+      }
+      _ => None,
+    }
+  };
+  let named = |e: &Expr| matches!(e, Expr::Identifier(n) | Expr::Constant(n) if is_pos_real_const(n));
+  let mut i = 0;
+  while i < args.len() {
+    let Some(factors) = radical(&args[i]) else {
+      i += 1;
+      continue;
+    };
+    let found = factors.iter().enumerate().find_map(|(k, f)| {
+      let (inner, power) = extract_base_exponent_ref(f);
+      let Expr::Integer(power) = *power else {
+        return None;
+      };
+      let constant = named(&inner);
+      if !constant && !is_positive_numeric_call(&inner) {
+        return None;
+      }
+      let shared = args.iter().enumerate().any(|(j, g)| {
+        let (outer, outside) = extract_base_exponent_ref(g);
+        j != i
+          && (constant
+            || matches!(*outside, Expr::Integer(o)
+              if o == 1 || o == -1 && power == 1))
+          && crate::evaluator::pattern_matching::expr_equal(&outer, &inner)
+      });
+      shared.then(|| (k, inner.into_owned(), power))
+    });
+    let Some((k, inner, power)) = found else {
+      i += 1;
+      continue;
+    };
+    let (_, exp) = extract_base_exponent(&args[i]);
+    let mut rest = factors.clone();
+    rest.remove(k);
+    args[i] = power_two(&times_ast(&rest)?, &exp)?;
+    let own = multiply_exponents(&exp, &Expr::Integer(power));
+    args.push(power_two(&inner, &own)?);
+  }
+  Ok(args)
+}
+
+/// The root of a product of constants takes their higher powers out:
+/// `Sqrt[2 Pi^3]` is `Sqrt[2] Pi^(3/2)`, `(2 Log[2]^3)^(1/3)` is
+/// `2^(1/3) Log[2]`. `None` when there is none.
+pub(crate) fn root_of_constant_powers(
+  base: &Expr,
+  exp: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::FunctionCall { name, args } = base else {
+    return Ok(None);
+  };
+  if name != "Times"
+    || !matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational")
+  {
+    return Ok(None);
+  }
+  let higher = |f: &Expr| {
+    let (inner, power) = extract_base_exponent_ref(f);
+    matches!(*power, Expr::Integer(k) if k.abs() > 1)
+      && (matches!(&*inner, Expr::Identifier(n) | Expr::Constant(n)
+        if is_pos_real_const(n))
+        || is_positive_numeric_call(&inner))
+  };
+  if !args.iter().any(higher) || !args.iter().all(is_pos_numeric) {
+    return Ok(None);
+  }
+  let (powers, rest): (Vec<Expr>, Vec<Expr>) =
+    args.iter().cloned().partition(higher);
+  let mut parts = vec![power_two(&times_ast(&rest)?, exp)?];
+  for f in powers {
+    let (inner, power) = extract_base_exponent(&f);
+    parts.push(power_two(&inner, &multiply_exponents(exp, &power))?);
+  }
+  times_ast(&parts).map(Some)
+}
+
 /// Whether `e` is a power, however it is written.
 fn is_power_call(e: &Expr) -> bool {
   matches!(e, Expr::FunctionCall { name, args }
@@ -11355,7 +11664,9 @@ fn combine_like_bases_depth(
     return Ok(args);
   }
   let args = if depth == 0 {
-    split_scaled_powers_sharing_a_prime(split_shared_prime_radicals(args)?)?
+    split_radicals_sharing_a_constant(split_scaled_powers_sharing_a_prime(
+      split_shared_prime_radicals(args)?,
+    )?)?
   } else {
     args
   };
@@ -11541,17 +11852,7 @@ fn combine_like_bases_depth(
       continue;
     }
     let (base_i, exp_i) = extract_base_exponent_ref(&result[i]);
-    let is_negative_exp = matches!(
-      exp_i.as_ref(),
-      Expr::FunctionCall { name, args }
-        if name == "Rational" && args.len() == 2
-          && matches!(&args[0], Expr::Integer(n) if *n < 0)
-    );
-    // Numeric-like base products of identifier constants (Pi as an
-    // Identifier rather than Constant). wolframscript merges these when
-    // they sit in a DENOMINATOR (1/(Sqrt[Pi] Sqrt[4 Pi]) → 1/(2 Pi)),
-    // but numerator radicals prefer the coefficient-folding route
-    // (Sqrt[2] Sqrt[Pi]/2 stays for Sqrt[Pi/2]).
+    // Pi and the other constants may be identifiers rather than `Constant`s.
     fn numeric_like_with_idents(e: &Expr) -> bool {
       match e {
         Expr::Identifier(name) => matches!(
@@ -11584,7 +11885,7 @@ fn combine_like_bases_depth(
     }
     let is_combinable_base = is_numeric_like(&base_i)
       || positive_numeric_sum(&base_i)
-      || (is_negative_exp && numeric_like_with_idents(&base_i));
+      || numeric_like_with_idents(&base_i);
     let is_rational_exp = matches!(
       exp_i.as_ref(),
       Expr::FunctionCall { name, args } if name == "Rational" && args.len() == 2
@@ -11671,7 +11972,7 @@ fn combine_like_bases_depth(
       let (base_j, exp_j) = extract_base_exponent(&result[j]);
       let combinable_j = is_numeric_like(&base_j)
         || positive_numeric_sum(&base_j)
-        || (is_negative_exp && numeric_like_with_idents(&base_j));
+        || numeric_like_with_idents(&base_j);
       if combinable_j && expr_to_string(&exp_j) == exp_key {
         if negative_number_magnitude(&base_j).is_some() {
           if negative_bases > 0 {
@@ -12547,25 +12848,26 @@ pub fn times_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       other => expr_to_coeff(other).is_some(),
     })
   {
+    // The product of machine numbers is good to the machine mantissa,
+    // whatever its size (`Precision[1.*^200 * 1.*^200]` is
+    // `15.954589770191005`).
     let promoted: Vec<Expr> = args
       .iter()
       .map(|a| match a {
+        // The binary value itself, not its shortest decimal digits.
         Expr::Real(r) => {
-          Expr::BigFloat(format!("{r}"), MACHINE_PRECISION_DIGITS)
+          let decimals = if r.abs() >= 2f64.powi(53) { 0 } else { 1074 };
+          let digits = format!("{r:.decimals$}");
+          let digits = match digits.split_once('.') {
+            Some(_) => digits.trim_end_matches('0').to_string(),
+            None => digits + ".",
+          };
+          Expr::BigFloat(digits, MACHINE_PRECISION_DIGITS)
         }
         other => other.clone(),
       })
       .collect();
-    // The product of machine numbers is good to the machine mantissa,
-    // whatever its size (`Precision[1.*^200 * 1.*^200]` is
-    // `15.954589770191005`).
-    return bigfloat_times(&promoted).map(|p| match &p {
-      Expr::BigFloat(digits, _) => Expr::BigFloat(
-        digits.clone(),
-        super::numerical::MACHINE_OVERFLOW_PRECISION,
-      ),
-      _ => p,
-    });
+    return bigfloat_times(&promoted).map(with_machine_overflow_precision);
   }
   if let Expr::Real(r) = product
     && r.abs() < f64::MIN_POSITIVE
@@ -13085,7 +13387,10 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     if !complex_inf
       && !dirs.is_empty()
-      && general
+      && (general
+        || rest.iter().any(|r| {
+          matches!(try_extract_complex_float(r), Some((_, im)) if im != 0.0)
+        }))
       && (dirs.len() > 1 || !rest.is_empty())
       && rest_is_nonzero_numeric()
     {
@@ -13195,6 +13500,15 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
           left,
           right,
         } => Some(real_factor_sign(left)? * real_factor_sign(right)?),
+        // Any other exact real number (`Cot[2]`, `1 - Sqrt[2]`) has the sign
+        // of its value, as long as that is clear of rounding.
+        _ if crate::functions::predicate_ast::is_numeric_q(e) => {
+          match try_extract_complex_float(e) {
+            Some((re, 0.0)) if re > 1e-9 => Some(1),
+            Some((re, 0.0)) if re < -1e-9 => Some(-1),
+            _ => None,
+          }
+        }
         _ => None,
       }
     }
@@ -15158,6 +15472,11 @@ fn divide_two_head(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(r) = direct_real_divide(a, b) {
     return Ok(r);
   }
+  if let (Expr::Real(x), Expr::Real(y)) = (a, b)
+    && let Some(r) = super::numerical::machine_quotient_overflow(*x, *y)
+  {
+    return Ok(r);
+  }
   // An exact symbolic numerator over a machine real is the quotient the
   // `/` operator builds, `Times[a, Power[b, -1]]`, rounded the same way:
   // wolframscript's `Divide[-46/Pi, 11.7]` and `(-46/Pi)/11.7` agree in
@@ -16227,11 +16546,12 @@ pub fn inner_exp_abs_lt_one(exp: &Expr) -> bool {
 fn emit_power_indet(tag: &str, base: &str, exp: &str) {
   // A base that is not a single positive atom is parenthesized, the way it
   // would be typeset: `(-1)^Infinity`, not `-1^Infinity`.
-  let needs_parens = base.starts_with('-')
-    || base.contains(' ')
-    || base.contains('+')
-    || base.contains('*')
-    || base.contains('/');
+  let needs_parens = !base.starts_with('(')
+    && (base.starts_with('-')
+      || base.contains(' ')
+      || base.contains('+')
+      || base.contains('*')
+      || base.contains('/'));
   let base = if needs_parens {
     format!("({base})")
   } else {
@@ -16844,6 +17164,26 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     };
     if super::numeric_utils::contains_inexact_real(&numeric) {
       return power_two(base, &numeric);
+    }
+  }
+  // A machine-number exponent makes an exact numeric base a machine number:
+  // `Sin[2]^2.` is `0.826821810431806`, `Sqrt[2]^2.` `2.0000000000000004`.
+  if matches!(exp, Expr::Real(e) if e.is_finite() && *e != 0.0)
+    && matches!(
+      base,
+      Expr::FunctionCall { .. } | Expr::BinaryOp { .. } | Expr::UnaryOp { .. }
+    )
+    && !matches!(base, Expr::FunctionCall { name, .. } if name == "Rational")
+    && !super::numeric_utils::contains_inexact_real(base)
+    && try_extract_complex_exact(base).is_none()
+    && crate::functions::predicate_ast::is_numeric_q(base)
+  {
+    let numeric = crate::evaluator::evaluate_function_call_ast(
+      "N",
+      std::slice::from_ref(base),
+    )?;
+    if super::numeric_utils::contains_inexact_real(&numeric) {
+      return power_two(&numeric, exp);
     }
   }
   // The machine complex zero, like any inexact zero, has no reciprocal and
@@ -17626,7 +17966,7 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     && !matches!(base, Expr::Identifier(s) if s == "Infinity"
       || s == "ComplexInfinity"
       || s == "Indeterminate")
-    && !is_neg_infinity(base)
+    && infinity_direction(base).is_none()
   {
     // A raw inexact numeric base gives an inexact 1: 2.0^0 -> 1. and an
     // inexact complex -> 1. + 0.*I. Symbolic expressions merely
@@ -17665,6 +18005,13 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     && (base_is_pos_inf || base_is_neg_inf || base_is_complex_inf)
   {
     emit_power_indet("Infinity", &expr_to_string(base), &expr_to_string(exp));
+    return Ok(id_expr("Indeterminate"));
+  }
+  if matches!(exp, Expr::Integer(0))
+    && let Some(Some(direction)) = infinity_direction(base)
+  {
+    let shown = format!("({} Infinity)", expr_to_string(&direction));
+    emit_power_indet("Infinity", &shown, "0");
     return Ok(id_expr("Indeterminate"));
   }
 
@@ -17835,6 +18182,27 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return power_two(b, &make_rational(-p, *q));
   }
 
+  if let Some(split) = root_of_constant_powers(base, exp)? {
+    return Ok(split);
+  }
+
+  // A negative root of a quotient of constants is the root of the inverse:
+  // `1/Sqrt[2/Pi]` is `Sqrt[Pi/2]`, while `1/Sqrt[2 Pi]` stays.
+  if let Expr::FunctionCall { name, args: parts } = exp
+    && name == "Rational"
+    && let [Expr::Integer(p), Expr::Integer(q)] = parts.as_slice()
+    && *p < 0
+    && let Some((_, d, constants)) = split_positive_rational_and_constants(base)
+    && !constants.is_empty()
+    && (d > 1
+      || constants
+        .iter()
+        .any(|c| reciprocal_pos_real_const(c).is_some()))
+  {
+    let inverse = power_two(base, &Expr::Integer(-1))?;
+    return power_two(&inverse, &make_rational(-p, *q));
+  }
+
   // (c * rest)^(p/q) → c^(p/q) * rest^(p/q) when c is a positive numeric
   // factor (Integer ≥ 2 or positive Rational) and `rest` contains at least
   // one non-numeric factor. This matches Wolfram's behavior of pulling
@@ -17947,7 +18315,7 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
             } => {
               is_numeric_like_extended(left) && is_numeric_like_extended(right)
             }
-            _ => false,
+            _ => is_positive_numeric_call(e),
           }
         }
         // A fully numeric radicand containing a sum (e.g. 5*(5 + 2*Sqrt[5]))
@@ -18028,7 +18396,9 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
           && p <= 1_000_000_000_000
           && q <= 1_000_000_000_000
           && rest.iter().all(is_numeric_with_sums)
-          && rest.iter().any(contains_sum)
+          && rest
+            .iter()
+            .any(|f| contains_sum(f) || is_positive_numeric_call(f))
         {
           // Largest s with s^d | c, and the residue.
           let extract = |c: i128| -> (i128, i128) {
@@ -18397,6 +18767,12 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(plus(vec![cos_val, imag_term]));
   }
 
+  if matches!(base, Expr::Constant(c) if c == "E")
+    && let Some(turned) = exp_of_complex_turn(exp)?
+  {
+    return Ok(turned);
+  }
+
   // E^(a + k*I*Pi) → E^a * E^(k*I*Pi), when k*I*Pi appears as a Plus term
   // and has denominator 1 or 2 (so E^(k*I*Pi) evaluates to ±1 or ±I).
   // This keeps the non-Pi part symbolic rather than forcing a numeric f64 value
@@ -18434,7 +18810,15 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
         && !other_terms.is_empty()
         // Only split when the remaining terms are fully numeric (matches
         // Wolfram): e.g. E^(2+I*Pi)→-E^2 but E^(a+I*Pi) stays unevaluated.
-        && other_terms.iter().all(|t| is_numeric_constant(t))
+        && other_terms.iter().all(|t| {
+          is_numeric_constant(t)
+            || crate::functions::predicate_ast::is_numeric_q(t)
+        })
+        // A second imaginary part keeps the exponent together
+        // (`E^(2 I + I Pi)`).
+        && !other_terms.iter().any(|t| {
+          crate::functions::assumed_sign::mentions_imaginary_unit(t)
+        })
       {
         let rest_exp = if other_terms.len() == 1 {
           other_terms[0].clone()
@@ -19227,6 +19611,11 @@ struct AroundNum {
   asym: bool,
 }
 
+/// Whether `e` is a number with an uncertainty.
+pub(crate) fn is_around(e: &Expr) -> bool {
+  as_around(e).is_some()
+}
+
 fn as_around(e: &Expr) -> Option<AroundNum> {
   let Expr::FunctionCall { name, args } = e else {
     return None;
@@ -19791,6 +20180,64 @@ fn try_extract_i_pi_rational_multiple(expr: &Expr) -> Option<(i128, i128)> {
   } else {
     None
   }
+}
+
+/// `E^(z Pi + rest)` for a complex rational `z = a + b I` with `a != 0` and
+/// a real numeric `rest`: a half-integer `b` turns the value by a power of
+/// `I`, and any other power of `E^Pi` alone is one of -1,
+/// `E^((1/2 + I/4) Pi)` = `(-1)^(1/4 - I/2)`.
+fn exp_of_complex_turn(exp: &Expr) -> Result<Option<Expr>, InterpreterError> {
+  let is_pi = |e: &Expr| matches!(e, Expr::Constant(s) | Expr::Identifier(s) if s == "Pi");
+  let terms = crate::functions::polynomial_ast::collect_additive_terms(exp);
+  let mut turn = None;
+  let mut rest = Vec::new();
+  for term in terms {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&term);
+    if turn.is_none()
+      && let [z, pi] = factors.as_slice()
+      && is_pi(pi)
+      && let Some(((an, ad), (bn, bd))) = try_extract_complex_exact(z)
+      && an != 0
+      && bn != 0
+    {
+      turn = Some(((an, ad), (bn, bd)));
+    } else {
+      rest.push(term);
+    }
+  }
+  let Some(((an, ad), (bn, bd))) = turn else {
+    return Ok(None);
+  };
+  if bd <= 2 {
+    if !rest.iter().all(|t| {
+      crate::functions::predicate_ast::is_numeric_q(t)
+        && !crate::functions::assumed_sign::mentions_imaginary_unit(t)
+    }) {
+      return Ok(None);
+    }
+    let unit = simplify_neg1_rational_power(bn, bd)?;
+    rest.push(times2(make_rational(an, ad), const_expr("Pi")));
+    let size = pow2(const_expr("E"), plus(rest));
+    return crate::evaluator::evaluate_expr_to_expr(&times2(unit, size))
+      .map(Some);
+  }
+  if !rest.is_empty() {
+    return Ok(None);
+  }
+  // b reduced modulo 2 to (-1, 1].
+  let mut p = bn.rem_euclid(2 * bd);
+  if p > bd {
+    p -= 2 * bd;
+  }
+  let exponent = plus2(
+    make_rational(p, bd),
+    times(vec![make_rational(-an, ad), id_expr("I")]),
+  );
+  Ok(Some(pow2(
+    Expr::Integer(-1),
+    crate::evaluator::evaluate_expr_to_expr(&exponent)?,
+  )))
 }
 
 /// Simplify (-1)^(p/q) where p and q are integers.
