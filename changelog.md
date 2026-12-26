@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- The outline of a `Polygon` in `Graphics3D` stops where a solid in front
+    starts to hide it. The far edge of a floor passing behind a cylinder
+    used to be drawn up to 23 pixels across it.
 - The Jacobi elliptic functions (`JacobiSN`, `JacobiCN`, `JacobiDN` and their
     quotients) evaluate at complex machine arguments and parameters, where
     they used to stay unevaluated and could stall plots of their real part.

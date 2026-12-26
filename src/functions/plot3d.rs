@@ -975,7 +975,7 @@ fn line_draw_slots(
 ) -> Vec<usize> {
   line_draw_bounds(verts, tris, segs, dots, camera, None, end_zones, lifts, 0.0)
     .into_iter()
-    .map(|(slot, _)| slot)
+    .map(|bounds| bounds.slot)
     .collect()
 }
 
@@ -1000,7 +1000,9 @@ fn line_draw_slots(
 ///
 /// Each edge gets its slot and the latest slot it could be drawn at
 /// instead without showing over a face that hides it: the index of that
-/// first face in front (never before the slot itself).
+/// first face in front (never before the slot itself). The last entry says
+/// whether the edge is only partly hidden, so that no single slot may be
+/// right for all of it (see `split_partly_hidden_pieces`).
 fn outline_draw_slots(
   verts: &[[Point3D; 3]],
   tris: &[Triangle],
@@ -1009,7 +1011,7 @@ fn outline_draw_slots(
   camera: &Camera,
   halo: f64,
   lift: f64,
-) -> Vec<(usize, usize)> {
+) -> Vec<(usize, usize, bool)> {
   let lifts: Vec<(f64, bool)> = owners
     .iter()
     .map(|&k| {
@@ -1031,9 +1033,25 @@ fn outline_draw_slots(
   )
   .into_iter()
   .zip(owners)
-  .map(|((slot, first_front), &owner)| {
+  .zip(&lifts)
+  .map(|((bounds, &owner), &(lift, _))| {
+    let DrawBounds {
+      slot,
+      mut first_front,
+      hider,
+      mixed,
+    } = bounds;
+    // A face in front of a point of a lifted edge lies in front of it by
+    // more than the lift, so it is no neighbor that merely touches the
+    // edge, however narrow it is on screen: it hides the edge there. The
+    // edges of solids and translucent faces are not lifted and stay whole.
+    let mut partly_hidden = false;
+    if lift > 0.0 {
+      first_front = first_front.min(hider);
+      partly_hidden = mixed || slot > first_front;
+    }
     let slot = slot.min(first_front).max(owner + 1);
-    (slot, first_front.max(slot))
+    (slot, first_front.max(slot), partly_hidden)
   })
   .collect()
 }
@@ -1176,6 +1194,46 @@ fn point_along(a: Point3D, b: Point3D, t: f64) -> Point3D {
   }
 }
 
+/// Longest stretch, in pixels, of a piece of an outline edge that is only
+/// partly hidden (see `split_partly_hidden_pieces`).
+const FINE_OUTLINE_PIECE_PX: f64 = 2.0;
+
+/// Splits every piece `segs[i]` of an outline edge flagged in `partly_hidden`
+/// into pieces at most `max_piece` long on screen (in projected units), so
+/// the edge can stop where the face hiding it begins: the far edge of a
+/// floor passing behind a roller would otherwise be drawn a whole piece far
+/// across it. Returns the new pieces and, for each piece passed in, the
+/// index of the first piece it became (with the total count at the end).
+fn split_partly_hidden_pieces(
+  segs: &[[Point3D; 2]],
+  partly_hidden: &[bool],
+  camera: &Camera,
+  max_piece: f64,
+) -> (Vec<[Point3D; 2]>, Vec<usize>) {
+  let mut pieces = Vec::with_capacity(segs.len());
+  let mut starts = Vec::with_capacity(segs.len() + 1);
+  for (&[a, b], &split) in segs.iter().zip(partly_hidden) {
+    starts.push(pieces.len());
+    let n = if split {
+      outline_piece_count(a, b, camera, max_piece)
+    } else {
+      1
+    };
+    if n == 1 {
+      pieces.push([a, b]);
+      continue;
+    }
+    pieces.extend((0..n).map(|i| {
+      [
+        point_along(a, b, i as f64 / n as f64),
+        point_along(a, b, (i + 1) as f64 / n as f64),
+      ]
+    }));
+  }
+  starts.push(pieces.len());
+  (pieces, starts)
+}
+
 /// Joins the neighboring pieces of an outline edge that can share a slot
 /// in the draw order, so the edge is drawn in as few lines as its
 /// visibility allows. `ranges[i]` is the earliest and the latest slot of
@@ -1223,11 +1281,27 @@ const LINE_DEPTH_OFFSET: f64 = 1.5e-2;
 /// surface by a small fraction of their size), but no more.
 const TRANSLUCENT_LIFT: f64 = 0.05;
 
+/// Where `line_draw_bounds` finds a piece may go in the draw order.
+#[derive(Clone, Copy)]
+struct DrawBounds {
+  /// The slot `line_draw_slots` describes.
+  slot: usize,
+  /// The first face that hides the piece, `usize::MAX` for none.
+  first_front: usize,
+  /// The first face lying in front of any one of the points the piece is
+  /// sampled at, `usize::MAX` for none. It may merely touch the piece.
+  hider: usize,
+  /// Whether some of those points have a face in front of them and others,
+  /// away from the ends of the piece, have none. (An end may merely sit on
+  /// a corner of the face that hides the rest.)
+  mixed: bool,
+}
+
 /// For each piece `segs[k]`: the slot `line_draw_slots` describes, and the
 /// index of the first triangle that covers the piece on screen and lies in
 /// front of it. That first face is only looked for when `owners` gives
 /// the face each piece belongs to, and only among the faces drawn after
-/// it; otherwise it is `usize::MAX`.
+/// it; otherwise it is `usize::MAX`. See `DrawBounds`.
 fn line_draw_bounds(
   verts: &[[Point3D; 3]],
   tris: &[Triangle],
@@ -1238,9 +1312,15 @@ fn line_draw_bounds(
   end_zones: Option<&[[f64; 2]]>,
   lifts: Option<&[(f64, bool)]>,
   halo: f64,
-) -> Vec<(usize, usize)> {
+) -> Vec<DrawBounds> {
   if tris.is_empty() || verts.len() != tris.len() {
-    return vec![(0, usize::MAX); segs.len()];
+    let anywhere = DrawBounds {
+      slot: 0,
+      first_front: usize::MAX,
+      hider: usize::MAX,
+      mixed: false,
+    };
+    return vec![anywhere; segs.len()];
   }
   // The screen grid that narrows down the faces near a point: finer for a
   // crowded scene, so a cell does not hold thousands of faces.
@@ -1315,6 +1395,7 @@ fn line_draw_bounds(
       // paint a stub of the hidden line over that face.
       let mut end_slot = 0;
       let mut cap = usize::MAX;
+      let (mut any_hidden, mut any_clear) = (false, false);
       // Just past the last face that lies beside an outline edge on
       // screen, within the reach of its widened fill.
       let mut touch_slot = 0;
@@ -1376,6 +1457,7 @@ fn line_draw_bounds(
         if pm.0 < lo.0 || pm.0 > hi.0 || pm.1 < lo.1 || pm.1 > hi.1 {
           continue;
         }
+        let mut hidden = false;
         let (c, r) = cell(pm.0, pm.1);
         // Each cell lists its faces in draw order.
         let near = &grid[r * cells + c];
@@ -1476,6 +1558,7 @@ fn line_draw_bounds(
             }
             if inset >= -margin * 1e-3 {
               cap = cap.min(k);
+              hidden = true;
             }
             if inset > margin && floor.is_some() {
               // Only a face that really covers the piece hides it: the
@@ -1490,6 +1573,8 @@ fn line_draw_bounds(
             slot = slot.max(k + 1);
           }
         }
+        any_hidden |= hidden;
+        any_clear |= !hidden && !at_end;
       }
       // The samples are a few pixels apart, so a narrow face in front
       // (one triangle of a face split along its diagonal) can hide a
@@ -1530,7 +1615,12 @@ fn line_draw_bounds(
         }
       }
       let slot = slot.max(end_slot.max(touch_slot).min(cap));
-      (slot.max(ring_slot.min(center_front)), first_front)
+      DrawBounds {
+        slot: slot.max(ring_slot.min(center_front)),
+        first_front,
+        hider: cap,
+        mixed: any_hidden && any_clear,
+      }
     })
     .collect()
 }
@@ -25129,15 +25219,66 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
-    let outline_slots = outline_draw_slots(
-      &triangle_vertices,
-      &all_triangles,
-      &outline_segs,
-      &outline_owners,
-      &camera,
-      OUTLINE_HALO_PX / scale.abs().max(1e-300),
-      depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
-    );
+    let place_outlines = |segs: &[[Point3D; 2]], owners: &[usize]| {
+      outline_draw_slots(
+        &triangle_vertices,
+        &all_triangles,
+        segs,
+        owners,
+        &camera,
+        OUTLINE_HALO_PX / scale.abs().max(1e-300),
+        depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
+      )
+    };
+    let placed = place_outlines(&outline_segs, &outline_owners);
+    let partly_hidden: Vec<bool> = placed
+      .iter()
+      .zip(&outline_owners)
+      .map(|(&(.., partly), &k)| {
+        partly && all_triangles[k].edge_dashing.is_none()
+      })
+      .collect();
+    let mut outline_slots: Vec<(usize, usize)> = placed
+      .iter()
+      .map(|&(slot, latest, _)| (slot, latest))
+      .collect();
+    if partly_hidden.contains(&true) {
+      let (segs, starts) = split_partly_hidden_pieces(
+        &outline_segs,
+        &partly_hidden,
+        &camera,
+        FINE_OUTLINE_PIECE_PX / scale.abs().max(1e-300),
+      );
+      // Only the new pieces need placing.
+      let mut fine_segs = Vec::new();
+      let mut fine_owners = Vec::new();
+      for (i, &owner) in outline_owners.iter().enumerate() {
+        let range = starts[i]..starts[i + 1];
+        if range.len() > 1 {
+          fine_owners.extend(range.clone().map(|_| owner));
+          fine_segs.extend_from_slice(&segs[range]);
+        }
+      }
+      let mut fine = place_outlines(&fine_segs, &fine_owners).into_iter();
+      let mut slots = Vec::with_capacity(segs.len());
+      for (i, &whole) in outline_slots.iter().enumerate() {
+        let n = starts[i + 1] - starts[i];
+        if n > 1 {
+          slots.extend(fine.by_ref().take(n).map(|(s, latest, _)| (s, latest)));
+        } else {
+          slots.push(whole);
+        }
+      }
+      for (first, pieces) in outline_index.iter_mut().zip(&mut outline_pieces) {
+        if *first != usize::MAX {
+          let end = starts[*first + *pieces];
+          *first = starts[*first];
+          *pieces = end - *first;
+        }
+      }
+      outline_segs = segs;
+      outline_slots = slots;
+    }
     let outline_slot = |pos: usize, e: usize| {
       outline_index
         .get(pos * 3 + e)
@@ -39725,7 +39866,7 @@ mod painter_order_tests {
     let seg = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0)];
     let slots =
       outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0, 0.0);
-    let (slot, latest) = slots[0];
+    let (slot, latest, _) = slots[0];
     assert!(
       slot <= 1,
       "edge drawn after the face in front (slot {slot})"
@@ -39740,7 +39881,7 @@ mod painter_order_tests {
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
     let slots =
       outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0, 0.0);
-    assert_eq!(slots[0], (3, usize::MAX));
+    assert_eq!(slots[0], (3, usize::MAX, false));
   }
 
   /// A line traced on a sharply bent surface (an orbit on a contour
@@ -39808,10 +39949,11 @@ mod painter_order_tests {
     };
     // Rising in front of the edge away from the shared corner.
     let in_front = [p(10.0, 0.0, 0.0), p(9.0, -0.05, 1.0), p(9.0, 0.05, 1.0)];
-    assert_eq!(slots_with(in_front), (1, 1), "edge drawn over the face");
+    let (slot, latest, _) = slots_with(in_front);
+    assert_eq!((slot, latest), (1, 1), "edge drawn over the face");
     // Sinking behind the edge, the face hides nothing.
     let behind = [p(10.0, 0.0, 0.0), p(9.0, -0.05, -1.0), p(9.0, 0.05, -1.0)];
-    assert_eq!(slots_with(behind), (3, usize::MAX));
+    assert_eq!(slots_with(behind), (3, usize::MAX, false));
   }
 
   /// A hidden outline edge running along the seam between two faces in
@@ -40090,6 +40232,51 @@ mod painter_order_tests {
         "lift {lift}"
       );
     }
+  }
+
+  /// An edge hidden along only part of its length is flagged as such, and
+  /// the pieces it is split into are placed each on its own: under the
+  /// face in front where that covers them, over the later faces elsewhere.
+  #[test]
+  fn partly_hidden_edge_is_split_where_the_face_in_front_ends() {
+    // Looking straight down the z axis: screen position is (x, y), and a
+    // larger z is nearer.
+    let camera = Camera {
+      azimuth: 0.0,
+      elevation: std::f64::consts::FRAC_PI_2,
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let verts = vec![
+      // The face owning the edge from (0, 0, 0) to (10, 0, 0).
+      [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(5.0, -3.0, 0.0)],
+      // In front of the edge up to about x = 4.
+      [p(-2.0, -4.0, 1.0), p(4.0, 0.0, 1.0), p(-2.0, 4.0, 1.0)],
+      // Behind the rest of the edge, drawn later.
+      [p(5.0, -4.0, -1.0), p(12.0, -4.0, -1.0), p(8.5, 4.0, -1.0)],
+    ];
+    let mut tris: Vec<Triangle> =
+      verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+    tris[0].polygon = true;
+    let place = |segs: &[[Point3D; 2]]| {
+      let owners = vec![0; segs.len()];
+      outline_draw_slots(&verts, &tris, segs, &owners, &camera, 0.0, 0.1)
+    };
+    let segs = [[p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0)]];
+    assert!(place(&segs)[0].2, "edge not flagged as partly hidden");
+
+    let (pa, pb) = (project(segs[0][0], &camera), project(segs[0][1], &camera));
+    let len = ((pb.0 - pa.0).powi(2) + (pb.1 - pa.1).powi(2)).sqrt();
+    let (whole, starts) =
+      split_partly_hidden_pieces(&segs, &[false], &camera, len / 9.5);
+    assert_eq!((whole.len(), starts), (1, vec![0, 1]));
+    let (pieces, starts) =
+      split_partly_hidden_pieces(&segs, &[true], &camera, len / 9.5);
+    assert_eq!((pieces.len(), starts), (10, vec![0, 10]));
+    let slots = place(&pieces);
+    assert!(slots[..3].iter().all(|s| s.0 == 1), "{slots:?}");
+    assert!(slots[6..].iter().all(|s| s.0 == 3), "{slots:?}");
   }
 
   #[test]
