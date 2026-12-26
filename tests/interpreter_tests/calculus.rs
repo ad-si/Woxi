@@ -37715,3 +37715,38 @@ mod exponentials_and_error_functions {
     }
   }
 }
+
+mod integrate_machine_coefficients_by_exact_form {
+  use super::*;
+
+  // A definite integral with machine-number coefficients that has a
+  // closed form once the coefficients are exact (a Gaussian moment) takes
+  // the machine value of that closed form.
+  #[test]
+  fn gaussian_moments() {
+    for (input, expected) in [
+      (
+        "Integrate[v^2 Exp[-0.5 v^2], {v, 1, 2}]",
+        0.6765237146698675,
+      ),
+      ("Integrate[2.5 v^2 Exp[-v^2/4], {v, 0, 3}]", 6.98089557),
+      ("Integrate[v^4 Exp[-0.25 v^2], {v, -1, 1.5}]", 1.19129478),
+    ] {
+      let value: f64 = interpret(input).unwrap().parse().expect(input);
+      let numeric: f64 =
+        interpret(&input.replacen("Integrate", "NIntegrate", 1))
+          .unwrap()
+          .parse()
+          .unwrap();
+      assert!((value - numeric).abs() < 1e-8, "{input}: {value} {numeric}");
+      assert!((value - expected).abs() < 1e-6, "{input}: {value}");
+    }
+  }
+
+  // Symbolic parameters stay symbolic: the result is no number.
+  #[test]
+  fn symbolic_parameters_stay() {
+    let out = interpret("Integrate[v^2 Exp[-0.5 a v^2], {v, 1, 2}]").unwrap();
+    assert!(!out.starts_with("0."), "{out}");
+  }
+}

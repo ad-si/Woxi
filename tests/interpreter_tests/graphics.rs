@@ -104563,3 +104563,30 @@ mod tables_inside_brackets_and_stirling_numbers {
     assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
   }
 }
+
+mod show_keeps_each_plot_filling_style {
+  use super::*;
+
+  /// `Show` of filled plots keeps each plot's own fill style: a plot
+  /// without a `FillingStyle` is filled in its default translucent color,
+  /// not in the `FillingStyle` of the first plot.
+  #[test]
+  fn later_plot_keeps_default_fill() {
+    let svg = export_svg(
+      "Show[{Plot[x, {x, 0.4, 0.5}, Filling -> Axis, FillingStyle -> Orange], \
+       Plot[x^2, {x, 0, 1}, Filling -> Axis]}]",
+    );
+    let fills: Vec<&str> = svg
+      .split("<polygon ")
+      .skip(1)
+      .map(|p| p.split('>').next().unwrap())
+      .collect();
+    assert_eq!(fills.len(), 2, "{svg}");
+    assert!(fills[0].contains("fill=\"#FF8000\""), "{fills:?}");
+    assert!(
+      fills[1].contains("fill=\"#3D99CC\"")
+        && fills[1].contains("opacity=\"0.2\""),
+      "{fills:?}"
+    );
+  }
+}

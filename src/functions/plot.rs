@@ -11418,6 +11418,10 @@ pub(crate) fn render_merged_plot_source(
   // The first plot's `Filling` option is therefore not applied wholesale:
   // a line shown over filled points stays unfilled.
   opts.filling = Filling::None;
+  // Nor is its `FillingStyle`: a curve whose own plot set no fill style is
+  // filled in its default style, not in the first plot's.
+  opts.filling_style = None;
+  opts.filling_style_rules.clear();
   opts.series_layers = drawn.iter().map(|s| s.layer).collect();
   opts.filling_rules = drawn
     .iter()
