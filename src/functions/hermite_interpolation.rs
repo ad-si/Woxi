@@ -282,14 +282,15 @@ fn big_piece_value(
   .map(|s| Expr::BigFloat(s, precision))
 }
 
-/// The rows the piece around `x` is built from (see the module docs).
+/// The rows the piece around `x` is built from (see the module docs), given
+/// how many values each row holds and the rows' coordinates.
 fn stencil(
-  rows: &[Row],
+  value_counts: &[usize],
   xs: &[f64],
   x: f64,
   order: usize,
 ) -> std::ops::Range<usize> {
-  let n = rows.len();
+  let n = value_counts.len();
   if n == 1 {
     return 0..1;
   }
@@ -300,9 +301,8 @@ fn stencil(
     .unwrap_or(n - 2)
     .min(n - 2);
   let (mut lo, mut hi) = (idx, idx + 1);
-  let conds = |lo: usize, hi: usize| -> usize {
-    rows[lo..=hi].iter().map(|r| r.values.len()).sum()
-  };
+  let conds =
+    |lo: usize, hi: usize| -> usize { value_counts[lo..=hi].iter().sum() };
   // A repeated abscissa (where an NDSolve solution has a kink, at a
   // switch of a `Piecewise` right-hand side) ends one piece and starts the
   // next: the stencil does not grow across it.
@@ -398,7 +398,8 @@ pub fn evaluate(
   ) {
     crate::functions::ode_ast::emit_dmval(std::slice::from_ref(x_expr));
   }
-  let piece = &rows[stencil(rows, &xs, x, order)];
+  let counts: Vec<usize> = rows.iter().map(|r| r.values.len()).collect();
+  let piece = &rows[stencil(&counts, &xs, x, order)];
   let exact = is_exact_number(x_expr)
     && piece
       .iter()
@@ -469,9 +470,16 @@ pub fn evaluate_sorted_machine(
   if xs.windows(2).any(|w| w[0] > w[1]) {
     return None;
   }
-  let rows = parse_rows(window)?;
-  let piece = &rows[stencil(&rows, &xs, x, order)];
-  piece_value(piece, &x, derivative)
+  let counts: Vec<usize> = window
+    .iter()
+    .map(|item| match item {
+      Expr::List(parts) if parts.len() >= 2 => Some(parts.len() - 1),
+      _ => None,
+    })
+    .collect::<Option<_>>()?;
+  // Only the rows the piece is built from are read.
+  let piece = parse_rows(&window[stencil(&counts, &xs, x, order)])?;
+  piece_value(&piece, &x, derivative)
 }
 
 /// `"Domain"`, `"Grid"`, `"ValuesOnGrid"`, `"Coordinates"` and

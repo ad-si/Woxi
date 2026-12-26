@@ -49,7 +49,7 @@ pub(super) fn share(expr: NExpr, base: usize) -> NExpr {
 /// node it leaves whole (a lazily evaluated `If`, an opaque leaf).
 fn arithmetic_children(e: &NExpr) -> Option<Vec<&NExpr>> {
   match e {
-    NExpr::Const(_) | NExpr::Var(_) => Some(Vec::new()),
+    NExpr::Const(_) | NExpr::Var(_) | NExpr::Linear { .. } => Some(Vec::new()),
     NExpr::Add(items) | NExpr::Mul(items) => Some(items.iter().collect()),
     NExpr::Pow(a, b) | NExpr::Fn2(_, a, b) => Some(vec![a, b]),
     NExpr::Neg(a) | NExpr::Fn1(_, a) => Some(vec![a]),
@@ -78,6 +78,12 @@ fn hash_post_order(e: &NExpr, out: &mut Vec<(u64, bool)>) -> u64 {
     NExpr::Mul(_) => 3u8.hash(&mut h),
     NExpr::Pow(..) => 4u8.hash(&mut h),
     NExpr::Neg(_) => 5u8.hash(&mut h),
+    NExpr::Linear { constant, terms } => {
+      (8u8, constant.to_bits()).hash(&mut h);
+      for (i, c) in terms {
+        (*i, c.to_bits()).hash(&mut h);
+      }
+    }
     NExpr::Fn1(f, _) => (6u8, *f as usize).hash(&mut h),
     NExpr::Fn2(f, ..) => (7u8, *f as usize).hash(&mut h),
     _ => unreachable!(),
@@ -150,6 +156,16 @@ fn same(a: &NExpr, b: &NExpr) -> bool {
     }
     (NExpr::Pow(a1, b1), NExpr::Pow(a2, b2)) => same(a1, a2) && same(b1, b2),
     (NExpr::Neg(x), NExpr::Neg(y)) => same(x, y),
+    (
+      NExpr::Linear {
+        constant: a,
+        terms: x,
+      },
+      NExpr::Linear {
+        constant: b,
+        terms: y,
+      },
+    ) => a.to_bits() == b.to_bits() && x == y,
     (NExpr::Fn1(f, x), NExpr::Fn1(g, y)) => {
       std::ptr::fn_addr_eq(*f, *g) && same(x, y)
     }

@@ -26466,6 +26466,58 @@ mod parametric_ndsolve {
     );
   }
 
+  /// Regression: a `ParametricFunction` read inside a definition that takes
+  /// a part of its value reported `ParametricFunction::argr`, as if it were
+  /// a malformed call.
+  #[test]
+  fn parametric_function_in_a_definition_is_silent() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "pf = ParametricNDSolveValue[{u'[t] == -a u[t], u[0] == 1, \
+         v'[t] == a u[t], v[0] == 0}, {u, v}, {t, 0, 1}, {a}]; \
+       m[a_][i_, t_] := Through[pf[a][t], List][[i]] /; NumericQ[a]; \
+       Round[{m[2.][1, 0.5], m[2.][2, 0.5]}, 0.0001]",
+    )
+    .unwrap();
+    assert_eq!(result.result, "{0.3679, 0.6321}");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
+  /// A diffusion-reaction equation discretized on Chebyshev points, its two
+  /// boundary values algebraic unknowns, fitted to samples of three of its
+  /// unknowns at once. Every step of the fit solves the system several
+  /// times over; the solver used to evaluate each entry of the
+  /// differentiation matrices as a term of its own and to copy the whole
+  /// solution several times per solve, which made such a fit take minutes.
+  #[test]
+  fn fit_through_a_discretized_boundary_value_system() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "n = 8; z[i_] := N[Cos[i Pi/n]]; w[i_] := If[i == 0 || i == n, 2, 1]; \
+         m1 = Table[If[i == j, 0., \
+           w[i]/w[j] (-1)^(i + j)/(z[i] - z[j])], {i, 0, n}, {j, 0, n}]; \
+         Do[m1[[i, i]] = -Total[m1[[i]]], {i, n + 1}]; m2 = m1.m1; \
+         vals = Table[c[i][t], {i, n + 1}]; \
+         eqs = Join[{c[1][t] == 0, c[n + 1][t] - m1[[n + 1]].vals/5 == 1}, \
+           Table[c[i]'[t] == p m2[[i]].vals - q c[i][t]^2, {i, 2, n}], \
+           Table[c[i][0] == 0, {i, n + 1}]]; \
+         pf = ParametricNDSolveValue[eqs, Table[c[i], {i, n + 1}], \
+           {t, 0, 2}, {p, q}]; \
+         model[p_, q_][k_, t_] := Through[pf[p, q][t], List][[k]] /; \
+           And @@ NumericQ /@ {p, q, k, t}; \
+         sol = pf[0.3, 1.5]; \
+         data = Flatten[Table[{k, x, sol[[k]][x]}, {k, {3, 5, 7}}, \
+           {x, 0.1, 1.9, 0.3}], 1]; \
+         fit = NonlinearModelFit[data, model[p, q][k, t], \
+           {{p, 0.4}, {q, 1.2}}, {k, t}]; \
+         Round[{p, q} /. fit[\"BestFitParameters\"], 0.0001]"
+      )
+      .unwrap(),
+      "{0.3, 1.5}"
+    );
+  }
+
   /// Regression: the functions `ParametricNDSolve` returns for the unknowns
   /// of one system each integrated the whole system again, so reading all
   /// the unknowns at one set of parameter values cost one solve apiece.
