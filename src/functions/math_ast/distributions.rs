@@ -870,6 +870,10 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "BernoulliDistribution" => pdf_bernoulli(dargs, x),
     "BinomialDistribution" => pdf_binomial(dargs, x),
     "HypergeometricDistribution" => pdf_hypergeometric(dargs, x),
+    "FisherHypergeometricDistribution" => Ok(
+      pdf_fisher_hypergeometric(dargs, &x)
+        .unwrap_or_else(|| unevaluated("PDF", args)),
+    ),
     "BinormalDistribution" => pdf_binormal(dargs, x),
     "InverseGammaDistribution" => pdf_inverse_gamma(dargs, x),
     "GammaDistribution" => pdf_gamma(dargs, x),
@@ -2702,6 +2706,46 @@ fn pdf_hypergeometric(
     operators: vec![ComparisonOp::LessEqual, ComparisonOp::LessEqual],
   };
   eval(&piecewise(vec![(density, cond)], int(0)))
+}
+
+/// PDF[FisherHypergeometricDistribution[n, ns, nt, w], k] for explicit
+/// counts and a numeric point k: the hypergeometric weight of k successes
+/// times the odds ratio w^k, normalized over the possible k. `None` for
+/// symbolic counts or a symbolic k.
+fn pdf_fisher_hypergeometric(dargs: &[Expr], x: &Expr) -> Option<Expr> {
+  /// Largest sample size whose normalizing sum is written out.
+  const MAX_DRAWS: i128 = 1000;
+  let [Expr::Integer(n), Expr::Integer(ns), Expr::Integer(nt), odds] = dargs
+  else {
+    return None;
+  };
+  let (n, ns, nt) = (*n, *ns, *nt);
+  if n < 1 || n > nt || n > MAX_DRAWS || ns < 0 || ns > nt {
+    return None;
+  }
+  if try_eval_to_f64(odds).is_some_and(|w| w <= 0.0) {
+    return None;
+  }
+  let point = try_eval_to_f64(x)?;
+  let low = (n + ns - nt).max(0);
+  let high = n.min(ns);
+  if point.fract() != 0.0 || point < low as f64 || point > high as f64 {
+    return Some(int(0));
+  }
+  let k = point as i128;
+  // The common factor w^low is left out of every weight, so the ratio is in
+  // lowest terms.
+  let weight = |j: i128| {
+    times2(
+      times2(
+        call("Binomial", vec![int(ns), int(j)]),
+        call("Binomial", vec![int(nt - ns), int(n - j)]),
+      ),
+      pow2(odds.clone(), int(j - low)),
+    )
+  };
+  let total = call("Plus", (low..=high).map(weight).collect());
+  eval(&div2(weight(k), total)).ok()
 }
 
 /// PDF[BinormalDistribution[rho], {x, y}],
