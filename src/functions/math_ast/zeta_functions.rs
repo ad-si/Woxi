@@ -1002,6 +1002,11 @@ pub fn log_gamma_complex(re: f64, im: f64) -> (f64, f64) {
   (result.0 - acc_log.0, result.1 - acc_log.1)
 }
 
+/// `Zeta[s]` for a complex machine `s`, as (re, im).
+pub(crate) fn zeta_complex_f64(s_re: f64, s_im: f64) -> (f64, f64) {
+  zeta_numeric_complex(s_re, s_im)
+}
+
 /// Compute Zeta(s) numerically for complex s using Euler-Maclaurin formula
 /// with functional equation for Re(s) < 0.5.
 fn zeta_numeric_complex(s_re: f64, s_im: f64) -> (f64, f64) {
@@ -1097,9 +1102,279 @@ pub fn hurwitz_zeta_complex(
   if a.0 <= 0.0 || (s.0 == 1.0 && s.1 == 0.0) {
     return None;
   }
+  // Far left of the critical strip the sum and the Euler–Maclaurin tail
+  // nearly cancel: |a + n|^(1 - Re s) dwarfs the result, so machine
+  // arithmetic loses those digits. Sum with enough extra bits instead.
+  if s.0 < -1.0 {
+    if let Some(z) = hurwitz_zeta_taylor(s, a) {
+      return Some(z);
+    }
+    if let Some(z) = hurwitz_zeta_em_complex_bigfloat(s, a) {
+      return Some(z);
+    }
+  }
   let target = 25.0 + (s.0 * s.0 + s.1 * s.1).sqrt();
   let n = (target - a.0).ceil().max(0.0) as usize;
   Some(hurwitz_zeta_em_complex(s, a, n))
+}
+
+/// `Zeta[s, a]` for complex `s` and `a` with `0 < Re(a)` and small
+/// `Im(a)`, by the Taylor series in `a` about `a0 = 1` or `a0 = 1/2`:
+/// `Zeta[s, a0 + h] = Σ_n Pochhammer[s, n]/n! (-h)^n Zeta[s + n, a0]`, with
+/// `Zeta[s, 1] = Zeta[s]` and `Zeta[s, 1/2] = (2^s - 1) Zeta[s]`. For
+/// `Re(s) << 0` its terms stay close to the result, unlike the
+/// Euler–Maclaurin sum. `None` when the series converges slowly or its terms
+/// grow far beyond the result.
+fn hurwitz_zeta_taylor(s: (f64, f64), a: (f64, f64)) -> Option<(f64, f64)> {
+  type C = (f64, f64);
+  if s.1 == 0.0 && s.0.fract() == 0.0 {
+    // Zeta[s + n] would meet its pole.
+    return None;
+  }
+  let mut a = a;
+  let mut extra: C = (0.0, 0.0);
+  if a.0 < 0.25 {
+    // Zeta[s, a] = a^(-s) + Zeta[s, a + 1]
+    extra = cpow(a, (-s.0, -s.1));
+    a.0 += 1.0;
+  }
+  let half = a.0 < 0.75;
+  let a0 = if half { 0.5 } else { 1.0 };
+  let h: C = (a.0 - a0, a.1);
+  if h.0.hypot(h.1) > 0.6 * a0 {
+    return None;
+  }
+  let minus_h = (-h.0, -h.1);
+  let mut sum: C = (0.0, 0.0);
+  let mut largest = extra.0.hypot(extra.1);
+  let mut coeff: C = (1.0, 0.0);
+  let mut small = 0;
+  let mut n = 0usize;
+  loop {
+    if n > 3000 {
+      return None;
+    }
+    let zeta = riemann_zeta_shifted(s, n, half);
+    let term = cmul(coeff, zeta);
+    sum = (sum.0 + term.0, sum.1 + term.1);
+    let size = term.0.hypot(term.1);
+    largest = largest.max(size);
+    if n > 4 && size <= 1e-17 * sum.0.hypot(sum.1) {
+      small += 1;
+      if small >= 3 {
+        break;
+      }
+    } else {
+      small = 0;
+    }
+    // Pochhammer[s, n+1]/(n+1)! (-h)^(n+1)
+    coeff = cmul(cmul(coeff, (s.0 + n as f64, s.1)), minus_h);
+    coeff = (coeff.0 / (n + 1) as f64, coeff.1 / (n + 1) as f64);
+    n += 1;
+  }
+  let result = (sum.0 + extra.0, sum.1 + extra.1);
+  let size = result.0.hypot(result.1);
+  // Accept a loss of at most two digits to cancellation.
+  (size.is_finite() && largest <= 100.0 * size).then_some(result)
+}
+
+/// `Zeta[s + n]`, times `2^(s + n) - 1` when `half` (giving
+/// `Zeta[s + n, 1/2]`). The values for the most recent `s` are cached,
+/// since a plot asks for the same order at many arguments.
+fn riemann_zeta_shifted(s: (f64, f64), n: usize, half: bool) -> (f64, f64) {
+  type C = (f64, f64);
+  thread_local! {
+    static CACHE: std::cell::RefCell<((u64, u64), Vec<(C, C)>)> =
+      const { std::cell::RefCell::new(((0, 0), Vec::new())) };
+  }
+  CACHE.with(|cache| {
+    let mut cache = cache.borrow_mut();
+    let key = (s.0.to_bits(), s.1.to_bits());
+    if cache.0 != key {
+      *cache = (key, Vec::new());
+    }
+    while cache.1.len() <= n {
+      let k = cache.1.len() as f64;
+      let w = (s.0 + k, s.1);
+      let zeta = zeta_numeric_complex(w.0, w.1);
+      // 2^w - 1 = Expm1[w Log[2]], without cancellation near w = 0.
+      let (x, y) = (w.0 * std::f64::consts::LN_2, w.1 * std::f64::consts::LN_2);
+      let factor = (
+        x.exp_m1() * y.cos() - 2.0 * (y / 2.0).sin().powi(2),
+        x.exp() * y.sin(),
+      );
+      cache.1.push((zeta, cmul(zeta, factor)));
+    }
+    let (full, halved) = cache.1[n];
+    if half { halved } else { full }
+  })
+}
+
+/// `B_2p/(2p)!` for p = 1..=terms as `bits`-bit numbers, cached per
+/// precision.
+fn em_bernoulli_bigfloat(
+  terms: usize,
+  bits: usize,
+) -> std::rc::Rc<Vec<astro_float::BigFloat>> {
+  use crate::functions::math_ast::numerical::bigint_to_bigfloat;
+  thread_local! {
+    static CACHE: std::cell::RefCell<
+      std::collections::HashMap<(usize, usize), std::rc::Rc<Vec<astro_float::BigFloat>>>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+  }
+  CACHE.with(|cache| {
+    cache
+      .borrow_mut()
+      .entry((terms, bits))
+      .or_insert_with(|| {
+        let rm = astro_float::RoundingMode::ToEven;
+        let mut factorial = num_bigint::BigInt::from(2);
+        let mut out = Vec::with_capacity(terms);
+        for p in 1..=terms {
+          let (num, den) = super::number_theory::bernoulli_big(2 * p);
+          out.push(bigint_to_bigfloat(&num, bits, rm).div(
+            &bigint_to_bigfloat(&(den * &factorial), bits, rm),
+            bits,
+            rm,
+          ));
+          factorial *= (2 * p + 1) * (2 * p + 2);
+        }
+        std::rc::Rc::new(out)
+      })
+      .clone()
+  })
+}
+
+/// `Zeta[s, a]` for complex `s` and `a` with `Re(a) > 0` by Euler–Maclaurin
+/// summation in BigFloat arithmetic, with the working precision raised by
+/// the bits the sum and its tail cancel, so the result has full machine
+/// accuracy also for `Re(s) << 0`.
+fn hurwitz_zeta_em_complex_bigfloat(
+  s: (f64, f64),
+  a: (f64, f64),
+) -> Option<(f64, f64)> {
+  use crate::functions::math_ast::numerical::{
+    astro_consts, bigfloat_from_f64,
+  };
+  use astro_float::{BigFloat, RoundingMode};
+  type Bc = (BigFloat, BigFloat);
+  let rm = RoundingMode::ToEven;
+  let s_abs = s.0.hypot(s.1);
+  // Cut-off n and number of Bernoulli terms: the p-th tail term shrinks by
+  // about ((|s| + 2p) / (2π |a + n|))^2 per step.
+  const TERMS: usize = 40;
+  let mut n = 0usize;
+  loop {
+    let an = (a.0 + n as f64).hypot(a.1);
+    let ratio =
+      (s_abs + 2.0 * TERMS as f64) / (2.0 * std::f64::consts::PI * an);
+    let cancel = (1.0 - s.0) * an.log2();
+    if ratio < 0.6 && (2 * TERMS) as f64 * ratio.log2() < -(cancel + 64.0) {
+      break;
+    }
+    n += 1;
+    if n > 10_000 {
+      return None;
+    }
+  }
+  let an_abs = (a.0 + n as f64).hypot(a.1);
+
+  // Extra bits: the cancellation, the phase s.1 Log|a + n| reduced mod 2π,
+  // and a margin.
+  let bits = 64
+    + ((1.0 - s.0) * an_abs.log2()).max(0.0).ceil() as usize
+    + (s.1.abs() * an_abs.ln()).max(1.0).log2().ceil() as usize
+    + 32;
+  // Whole words, and room for the 128-bit integers of `bigint_to_bigfloat`.
+  let bits = bits.max(128).div_ceil(64) * 64;
+  let mut cc = astro_consts().ok()?;
+  let bf = |x: f64| bigfloat_from_f64(x, bits);
+  let add = |x: &Bc, y: &Bc| (x.0.add(&y.0, bits, rm), x.1.add(&y.1, bits, rm));
+  let mul = |x: &Bc, y: &Bc| {
+    (
+      x.0
+        .mul(&y.0, bits, rm)
+        .sub(&x.1.mul(&y.1, bits, rm), bits, rm),
+      x.0
+        .mul(&y.1, bits, rm)
+        .add(&x.1.mul(&y.0, bits, rm), bits, rm),
+    )
+  };
+  let scale =
+    |x: &Bc, c: &BigFloat| (x.0.mul(c, bits, rm), x.1.mul(c, bits, rm));
+  // Log[w] for Re(w) > 0, where Arg[w] = ArcTan[Im w / Re w].
+  let ln = |w: &Bc, cc: &mut astro_float::Consts| -> Bc {
+    let r2 = w
+      .0
+      .mul(&w.0, bits, rm)
+      .add(&w.1.mul(&w.1, bits, rm), bits, rm);
+    let half = BigFloat::from_f64(0.5, bits);
+    (
+      r2.ln_fast(bits, rm, cc).mul(&half, bits, rm),
+      w.1.div(&w.0, bits, rm).atan(bits, rm, cc),
+    )
+  };
+  let exp = |w: &Bc, cc: &mut astro_float::Consts| -> Bc {
+    let m = w.0.exp_fast(bits, rm, cc);
+    (
+      m.mul(&w.1.cos(bits, rm, cc), bits, rm),
+      m.mul(&w.1.sin(bits, rm, cc), bits, rm),
+    )
+  };
+  let neg = |x: &Bc| (x.0.neg(), x.1.neg());
+  let sb: Bc = (bf(s.0), bf(s.1));
+  let ab: Bc = (bf(a.0), bf(a.1));
+  let one = BigFloat::from_i32(1, bits);
+  let mut sum: Bc = (BigFloat::from_i32(0, bits), BigFloat::from_i32(0, bits));
+  for k in 0..n {
+    let base = (
+      ab.0.add(&BigFloat::from_u64(k as u64, bits), bits, rm),
+      ab.1.clone(),
+    );
+    let l = ln(&base, &mut cc);
+    sum = add(&sum, &exp(&neg(&mul(&sb, &l)), &mut cc));
+  }
+  let an: Bc = (
+    ab.0.add(&BigFloat::from_u64(n as u64, bits), bits, rm),
+    ab.1.clone(),
+  );
+  let l = ln(&an, &mut cc);
+  // (a+n)^(-s)
+  let pow_s = exp(&neg(&mul(&sb, &l)), &mut cc);
+  // (a+n)^(1-s) / (s-1) = (a+n) (a+n)^(-s) / (s-1)
+  let s1: Bc = (sb.0.sub(&one, bits, rm), sb.1.clone());
+  let d = s1
+    .0
+    .mul(&s1.0, bits, rm)
+    .add(&s1.1.mul(&s1.1, bits, rm), bits, rm);
+  let inv_s1: Bc = (s1.0.div(&d, bits, rm), s1.1.neg().div(&d, bits, rm));
+  sum = add(&sum, &mul(&mul(&an, &pow_s), &inv_s1));
+  sum = add(&sum, &scale(&pow_s, &BigFloat::from_f64(0.5, bits)));
+  // Σ_p B_2p/(2p)! (s)_(2p-1) (a+n)^(-s-2p+1)
+  let a2 = mul(&an, &an);
+  let ad = a2
+    .0
+    .mul(&a2.0, bits, rm)
+    .add(&a2.1.mul(&a2.1, bits, rm), bits, rm);
+  let inv_a2: Bc = (a2.0.div(&ad, bits, rm), a2.1.neg().div(&ad, bits, rm));
+  let ad1 = an
+    .0
+    .mul(&an.0, bits, rm)
+    .add(&an.1.mul(&an.1, bits, rm), bits, rm);
+  let inv_an: Bc = (an.0.div(&ad1, bits, rm), an.1.neg().div(&ad1, bits, rm));
+  let mut rising = sb.clone();
+  let mut power = mul(&pow_s, &inv_an);
+  let coeffs = em_bernoulli_bigfloat(TERMS, bits);
+  for (p, coeff) in (1..=TERMS).zip(coeffs.iter()) {
+    sum = add(&sum, &scale(&mul(&rising, &power), coeff));
+    let next1: Bc = (sb.0.add(&bf((2 * p - 1) as f64), bits, rm), sb.1.clone());
+    let next2: Bc = (sb.0.add(&bf((2 * p) as f64), bits, rm), sb.1.clone());
+    rising = mul(&mul(&rising, &next1), &next2);
+    power = mul(&power, &inv_a2);
+  }
+  let re = bigfloat_to_f64_nearest(&sum.0);
+  let im = bigfloat_to_f64_nearest(&sum.1);
+  (re.is_finite() && im.is_finite()).then_some((re, im))
 }
 
 /// PolyGamma[z] - digamma function (equivalent to PolyGamma[0, z])

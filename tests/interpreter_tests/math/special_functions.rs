@@ -13796,3 +13796,193 @@ mod equality_of_special_function_values {
     }
   }
 }
+
+mod polylog_complex_order_and_argument {
+  use super::*;
+
+  fn close(expr: &str, re: f64, im: f64, tol: f64) {
+    let v = interpret(&format!("N[{{Re[#], Im[#]}} &[{expr}]]")).unwrap();
+    let parts: Vec<f64> = v
+      .trim_matches(|c| c == '{' || c == '}')
+      .split(", ")
+      .map(|x| x.replace("*^", "e").parse().unwrap())
+      .collect();
+    let scale = re.hypot(im);
+    assert!(
+      (parts[0] - re).hypot(parts[1] - im) < tol * scale,
+      "{expr}: {v}"
+    );
+  }
+
+  // Reference values from mpmath.
+
+  #[test]
+  fn non_real_order_inside_the_unit_disk() {
+    close(
+      "PolyLog[0.5 + 25 I, 0.2 + 0.1 I]",
+      0.17706195460072313,
+      0.11613442033069314,
+      1e-13,
+    );
+    close(
+      "PolyLog[0.5 + 25 I, 0.3 + 0.86 I]",
+      0.04488802524661276,
+      1.3453323884517356,
+      1e-12,
+    );
+    close(
+      "PolyLog[-10. + 100 I, 0.5 + 0.5 I]",
+      6760236568.475422,
+      -5291610453.948699,
+      1e-12,
+    );
+  }
+
+  #[test]
+  fn non_real_order_outside_the_unit_disk() {
+    close(
+      "PolyLog[0.5 + 25 I, -1.5 + 0.86 I]",
+      34.01314060789473,
+      263.71452744688827,
+      1e-12,
+    );
+    close(
+      "PolyLog[7. + I, 1.6 + 0.4 I]",
+      1.6234627452667039,
+      0.3947565778505063,
+      1e-12,
+    );
+  }
+
+  #[test]
+  fn non_real_order_far_right_of_the_critical_strip() {
+    // Jonquière's Hurwitz zetas have Re(1 - s) << 0 here, where their
+    // Euler–Maclaurin sum cancels badly in machine arithmetic.
+    close(
+      "PolyLog[5. + I, -0.7 + 0.4 I]",
+      -0.7016796555444623,
+      0.38101756170308615,
+      1e-12,
+    );
+    close(
+      "PolyLog[10. - 10 I, -1.9 + 0.1 I]",
+      -1.8969457964650316,
+      0.10195268038708213,
+      1e-12,
+    );
+    close(
+      "PolyLog[10. + 25 I, 1.9 - 1.9 I]",
+      1.9070999049002288,
+      -1.9000257453248144,
+      1e-12,
+    );
+  }
+
+  #[test]
+  fn non_real_order_with_real_argument() {
+    close(
+      "PolyLog[-3. + 2 I, 0.4]",
+      -4.613729080885851,
+      -1.7094373569246104,
+      1e-12,
+    );
+  }
+
+  #[test]
+  fn integer_order_with_non_real_argument() {
+    close(
+      "PolyLog[2, 0.3 + 0.86 I]",
+      0.09778866742794898,
+      0.9147006496146308,
+      1e-13,
+    );
+    close(
+      "PolyLog[2., 0.3 + 0.86 I]",
+      0.09778866742794898,
+      0.9147006496146308,
+      1e-13,
+    );
+    close(
+      "PolyLog[5, 1.3 + 0.86 I]",
+      1.318929550137782,
+      0.9473287388208833,
+      1e-13,
+    );
+    close(
+      "PolyLog[3, -2.5 - 0.1 I]",
+      -2.0178496880366064,
+      -0.06795206079494935,
+      1e-13,
+    );
+    close(
+      "PolyLog[4, 0.9 - 0.3 I]",
+      0.951124508054063,
+      -0.347462784557492,
+      1e-13,
+    );
+  }
+
+  #[test]
+  fn order_with_zero_imaginary_part() {
+    close(
+      "PolyLog[1. + 0. I, 0.3 + 0.86 I]",
+      -0.10334445662112453,
+      0.8876048815047018,
+      1e-13,
+    );
+    close(
+      "PolyLog[2. + 0. I, 0.3 + 0.86 I]",
+      0.09778866742794898,
+      0.9147006496146308,
+      1e-13,
+    );
+    close(
+      "PolyLog[-3. + 0. I, 0.3 + 0.86 I]",
+      2.445130885080028,
+      -0.7572395030466402,
+      1e-13,
+    );
+    close(
+      "PolyLog[0.5 + 0. I, 1.5 + 0.86 I]",
+      -0.8185199999406917,
+      1.77861366011956,
+      1e-13,
+    );
+  }
+
+  #[test]
+  fn lerch_phi_through_polylog() {
+    close(
+      "LerchPhi[0.3 + 0.86 I, 0.5 + 25 I, 1]",
+      1.410863381921982,
+      0.4399662666627697,
+      1e-12,
+    );
+  }
+
+  #[test]
+  fn hurwitz_zeta_far_left_of_the_critical_strip() {
+    close(
+      "HurwitzZeta[-9. + 10 I, 0.98 + 0.12 I]",
+      -371.0003746670979,
+      -414.14846840271015,
+      1e-13,
+    );
+    close(
+      "HurwitzZeta[-4. - I, 0.25 + 0.1 I]",
+      0.00619130330806534,
+      -0.002025523745689609,
+      1e-13,
+    );
+  }
+
+  #[test]
+  fn plots_of_complex_order_polylog_have_points() {
+    let svg = interpret(
+      "StringLength[ExportString[Plot[Arg[PolyLog[0.5 + 25 I, x + 0.86 I]], \
+       {x, -2, 2}], \"SVG\"]] > 10000",
+    )
+    .unwrap();
+    assert_eq!(svg, "True");
+  }
+}
