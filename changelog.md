@@ -5,6 +5,21 @@
 - A `Grid`'s `BaseStyle` reaches the text, numbers and nested layouts beside
     a picture, and a `Column[{…}, Center]` cell is set in the grid's face:
     both used to be drawn in the default monospace face.
+- `Clock[…]` runs in the widgets of Woxi Studio, redrawing the picture as
+    it goes, where it used to stand at its starting value.
+- `AngularGauge` takes `GaugeFaceStyle`, `GaugeFrameStyle` and a ring of
+    sectors (`GaugeMarkers -> Placed[ChartElementData["Sector"],
+    "DivisionInterval"]`), and `ThermometerGauge` takes `GaugeLabels`.
+- `StandardForm[a/b]` stacks its fraction in a `Row` or `Column`, and a
+    `Text[…]` in a fraction shows its words.
+- The outline of a `Polygon` in `Graphics3D` stops where a solid in front
+    starts to hide it. The far edge of a floor passing behind a cylinder
+    used to be drawn up to 23 pixels across it.
+- The Jacobi elliptic functions (`JacobiSN`, `JacobiCN`, `JacobiDN` and their
+    quotients) evaluate at complex machine arguments and parameters, where
+    they used to stay unevaluated and could stall plots of their real part.
+    Their circular and hyperbolic limits are evaluated too:
+    `JacobiSN[Pi/6, 0]` is `1/2`, not `Sin[Pi/6]`.
 - Plots draw a function whose values are real only up to rounding: outside
     the real domain of `Log`, `Plot[Exp[Log[x]], {x, -2, 2}]` samples
     `-1.5 + 1.8*^-16 I`, which used to be left out, so half of the line was
@@ -363,6 +378,9 @@
     `RegionFunction` leaves part of the domain empty keeps the full axes.
 - `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
     right frame edges carry unlabeled tick marks instead of staying bare.
+- Woxi Studio: a slider whose variable the `Manipulate` body sets to
+    something that is no number (an equation, a string) shows that value in
+    full, instead of the last number it stood at.
 
 # 2026-12-07 - 0.5.0
 

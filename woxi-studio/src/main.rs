@@ -4964,9 +4964,9 @@ fn fixed_slider_line_item_width(
   label_width: f32,
 ) -> Option<f32> {
   let slider = fixed_slider_width(state, ctrl_idx)?;
-  // The row is `label, slider, value` with 8px gaps; the value readout is
-  // 72px wide.
-  Some(label_width + 8.0 + slider + 8.0 + 72.0)
+  let readout = state.continuous_readout_width(state.controls.get(ctrl_idx)?);
+  // The row is `label, slider, value` with 8px gaps.
+  Some(label_width + 8.0 + slider + 8.0 + readout)
 }
 
 /// Track length (px) of a `ControlType -> VerticalSlider` control without
@@ -5381,6 +5381,7 @@ fn render_manipulate_widget<'a>(
         };
         // An exact value (`-7/6` on a `1/6`-step slider) reads as a
         // stacked fraction, the way the FrontEnd typesets it.
+        let readout_width = state.continuous_readout_width(ctrl);
         let value_widget: Element<Message> =
           match state.continuous_value_icon(ctrl) {
             Some(icon) => container(
@@ -5388,12 +5389,12 @@ fn render_manipulate_widget<'a>(
                 .width(iced::Length::Fixed(icon.width))
                 .height(iced::Length::Fixed(icon.height)),
             )
-            .width(iced::Length::Fixed(72.0))
+            .width(iced::Length::Fixed(readout_width))
             .into(),
             None => text(slider_value_text(*current, *is_real, *exact_value))
               .size(11)
               .font(Font::MONOSPACE)
-              .width(iced::Length::Fixed(72.0))
+              .width(iced::Length::Fixed(readout_width))
               .into(),
           };
         let slider_width =

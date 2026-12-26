@@ -33561,22 +33561,54 @@ mod nintegrate_box_cubature {
   }
 
   // A region bounded by quadratic comparisons has its crossings solved
-  // for, not scanned: the ball's volume took 7 s of 400-point scans.
-  // Solved, it takes 4 to 5 s on a CI runner; scanning takes over a minute
-  // there, so the limit leaves room for a loaded machine.
+  // for, not scanned: the ball's volume took 7 s of 400-point scans. The
+  // same region written with `Abs` is no polynomial and still scanned, so
+  // it tells the two apart however fast the machine is (about 10 to 1).
   #[test]
   fn quadric_region_crossings_are_solved() {
-    let start = std::time::Instant::now();
     assert_rel(
       "NIntegrate[Boole[x^2 + 2 y^2 + 3 z^2 < 1 && x > 0.2], \
        {x, -1, 1}, {y, -1, 1}, {z, -1, 1}]",
       0.601_943_386_955_968_2,
       1e-8,
     );
+    let fastest = |region: &str| {
+      let code =
+        format!("NIntegrate[Boole[{region}], {{x, -1, 1}}, {{y, -1, 1}}]");
+      (0..3)
+        .map(|_| {
+          let start = std::time::Instant::now();
+          assert_rel(&code, 0.829_775_118_697_608_4, 1e-8);
+          start.elapsed()
+        })
+        .min()
+        .unwrap()
+    };
+    let solved = fastest("x^2 + 2 y^2 < 1 && x > 0.2");
+    let scanned = fastest("Abs[x^2 + 2 y^2] < 1 && x > 0.2");
     assert!(
-      start.elapsed() < std::time::Duration::from_secs(15),
-      "took {:?}",
-      start.elapsed()
+      solved * 2 < scanned,
+      "solved in {solved:?}, scanned in {scanned:?}"
+    );
+  }
+
+  // Only comparisons that are visibly polynomials of degree at most 2 in
+  // the inner variable have their crossings solved; a function of it
+  // (`Exp[y] > 1`) or a product of degree 3 is left to the scan and still
+  // gives the exact region.
+  #[test]
+  fn non_quadric_region_crossings_are_scanned() {
+    // Half the ellipse x^2 + y^2/2 < 1: Pi/Sqrt[2].
+    assert_rel(
+      "NIntegrate[Boole[x^2 + y^2/2 < 1 && Exp[y] > 1], {x, -2, 2}, {y, -2, 2}]",
+      std::f64::consts::PI / std::f64::consts::SQRT_2,
+      1e-6,
+    );
+    // A cubic in the inner variable y: the area under x^(1/3) is 3/4.
+    assert_rel(
+      "NIntegrate[Boole[y y y < x], {x, 0, 1}, {y, 0, 1}]",
+      0.75,
+      1e-6,
     );
   }
 

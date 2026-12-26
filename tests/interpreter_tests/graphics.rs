@@ -42637,6 +42637,49 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.contains("font-size=\"160\""), "font size lost:\n{svg}");
     }
 
+    /// Regression: a field plot's `PlotLabel` sized by a named style
+    /// (`"Label"`, `"Section"`), by `FontSize -> n` or by a named size
+    /// (`Large`) left that size inside the label markup in unscaled units,
+    /// drawing the title ten times too small.
+    #[test]
+    fn field_plot_label_scales_named_and_rule_font_sizes() {
+      for (style, font, inner) in [
+        ("\"Label\"", "90", ">title</text>"),
+        ("FontSize -> 20", "200", ">title</text>"),
+        (
+          "Large, Bold",
+          "240",
+          "<tspan font-weight=\"bold\">title</tspan>",
+        ),
+        (
+          "\"Section\"",
+          "280",
+          "<tspan fill=\"rgb(202,81,25)\">title</tspan>",
+        ),
+        (
+          "\"Section\", Blue",
+          "280",
+          "<tspan fill=\"rgb(0,0,255)\">title</tspan>",
+        ),
+      ] {
+        for plot in ["ContourPlot[x y", "VectorPlot[{x, y}"] {
+          let svg = export_svg(&format!(
+            "{plot}, {{x, -1, 1}}, {{y, -1, 1}}, \
+             PlotLabel -> Style[\"title\", {style}]]"
+          ));
+          assert!(
+            svg.contains(&format!("font-size=\"{font}\""))
+              && svg.contains(inner),
+            "{plot} label with {style} mis-sized:\n{svg}"
+          );
+          assert!(
+            !svg.contains("<tspan font-size="),
+            "{plot} label with {style} kept an unscaled size:\n{svg}"
+          );
+        }
+      }
+    }
+
     /// Regression: a `Framed[…]` `PlotLabel` of a `ContourPlot` /
     /// `DensityPlot` lost its box (only `Plot`-style charts drew it), also
     /// when wrapped in a `Style`.
@@ -45093,6 +45136,94 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         )
         .unwrap(),
         "Graphics"
+      );
+    }
+
+    // `StreamPoints -> {pt1, …}` draws only the streamlines through the
+    // given points, each running both ways from its point to the edge.
+    #[test]
+    fn stream_plot_explicit_stream_points() {
+      // A uniform flow: one horizontal streamline per seed, across the plot.
+      assert_eq!(
+        interpret(
+          "s = StreamPlot[{1, 0}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{0, 0.5}, {0.25, -0.5}}, StreamScale -> None]; \
+           pts = Flatten[Cases[s[[1]], Line[p_] :> p, Infinity], 1]; \
+           {Union[Round[pts[[All, 2]], 0.01]], \
+            Round[{Min[pts[[All, 1]]], Max[pts[[All, 1]]]}, 0.01]}"
+        )
+        .unwrap(),
+        "{{-0.5, 0.5}, {-1., 1.}}"
+      );
+      // `{{pt, style}}` (also as the first of `{spec, …}`) styles its
+      // streamline, overriding the color of the flow speed.
+      for spec in ["{{{0, 0}, Red}}", "{{{{0, 0}, Red}}}"] {
+        assert_eq!(
+          interpret(&format!(
+            "s = StreamPlot[{{1, x}}, {{x, -1, 1}}, {{y, -1, 1}}, \
+               StreamPoints -> {spec}, StreamScale -> Full]; \
+             Cases[s[[1]], {{___, c_, Arrow[_]}} :> c, Infinity]"
+          ))
+          .unwrap(),
+          "{RGBColor[1, 0, 0]}"
+        );
+      }
+      // A seed outside the plot draws nothing.
+      assert_eq!(
+        interpret(
+          "Cases[StreamPlot[{1, 0}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{3, 3}}], _Arrow | _Line, Infinity]"
+        )
+        .unwrap(),
+        "{}"
+      );
+    }
+
+    // `StreamPlot[{{vx, vy}, {wx, wy}}, …]` draws the streamlines of each
+    // field, every field in its own plot color.
+    #[test]
+    fn stream_plot_several_fields() {
+      assert_eq!(
+        interpret(
+          "s = StreamPlot[{{1, 0}, {0, 1}}, {x, -1, 1}, {y, -1, 1}]; \
+           Length[Union[Cases[s[[1]], _RGBColor, Infinity]]]"
+        )
+        .unwrap(),
+        "2"
+      );
+      // Through one seed, a horizontal and a vertical streamline.
+      assert_eq!(
+        interpret(
+          "s = StreamPlot[{{1, 0}, {0, 1}}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{0.5, 0.25}}, StreamScale -> Full]; \
+           Sort[Cases[s[[1]], Arrow[p_] :> Round[Max /@ Transpose[p], 0.01], \
+             Infinity]]"
+        )
+        .unwrap(),
+        "{{0.5, 1.}, {1., 0.25}}"
+      );
+      // A body naming its fields indirectly is evaluated to find them.
+      assert_eq!(
+        interpret(
+          "fs = {{1, 0}, {0, 1}}; \
+           Length[Cases[StreamPlot[{fs[[1]], fs[[2]]}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{0, 0}}], _Arrow, Infinity]] > 2"
+        )
+        .unwrap(),
+        "True"
+      );
+    }
+
+    // `StreamScale -> Full` draws every streamline as one arrow.
+    #[test]
+    fn stream_plot_stream_scale_full() {
+      assert_eq!(
+        interpret(
+          "Length[Cases[StreamPlot[{1, 0}, {x, -1, 1}, {y, -1, 1}, \
+             StreamPoints -> {{0, 0}}, StreamScale -> Full], _Arrow, Infinity]]"
+        )
+        .unwrap(),
+        "1"
       );
     }
 
@@ -58484,6 +58615,50 @@ mod grid_frame_and_background {
     assert!(
       ((xs[1] - xs[0]) - (xs[2] - xs[1])).abs() < 0.01,
       "equal column pitch: {xs:?}"
+    );
+  }
+
+  fn text_ys(svg: &str) -> Vec<f64> {
+    svg
+      .lines()
+      .filter(|l| l.starts_with("<text "))
+      .filter_map(|l| {
+        l.split(" y=\"")
+          .nth(1)
+          .and_then(|t| t.split('"').next())
+          .and_then(|v| v.parse().ok())
+      })
+      .collect()
+  }
+
+  /// A lone `Spacings -> h` is the horizontal spec only, `{h, Automatic}`
+  /// (like `ItemSize -> w`): it widens the column gaps but leaves the rows
+  /// at their default spacing, whatever `h` is. `{h, v}` still spaces the
+  /// rows.
+  #[test]
+  fn scalar_spacings_leaves_row_spacing_alone() {
+    let rows = r#"{{"ab", 1}, {"cd", 2}, {"ef", 3}}"#;
+    let default_ys =
+      text_ys(&export_svg(&format!("Grid[{rows}, Alignment -> Left]")));
+    for s in ["1", "2.5", "0"] {
+      let svg = export_svg(&format!(
+        "Grid[{rows}, Alignment -> Left, Spacings -> {s}]"
+      ));
+      assert_eq!(text_ys(&svg), default_ys, "Spacings -> {s}: {svg}");
+    }
+    // The horizontal gap still follows the lone value.
+    let narrow = text_xs(&export_svg(&format!("Grid[{rows}, Spacings -> 0]")));
+    let wide = text_xs(&export_svg(&format!("Grid[{rows}, Spacings -> 3]")));
+    assert!(
+      wide[1] - wide[0] > narrow[1] - narrow[0] + 20.0,
+      "{narrow:?} vs {wide:?}"
+    );
+    // An explicit vertical spacing moves the rows apart.
+    let spaced =
+      text_ys(&export_svg(&format!("Grid[{rows}, Spacings -> {{1, 2}}]")));
+    assert!(
+      spaced[2] - spaced[0] > default_ys[2] - default_ys[0] + 20.0,
+      "{default_ys:?} vs {spaced:?}"
     );
   }
 
