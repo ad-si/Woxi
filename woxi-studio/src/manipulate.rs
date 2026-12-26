@@ -2553,29 +2553,35 @@ impl ManipulateState {
     }
   }
 
+  /// Whether the control at `ctrl_idx` is a button sharing its row with
+  /// the button before it, so that both are drawn as one item.
+  fn continues_button_run(&self, ctrl_idx: usize) -> bool {
+    ctrl_idx > 0
+      && matches!(
+        (self.controls.get(ctrl_idx - 1), self.controls.get(ctrl_idx)),
+        (
+          Some(ControlState::Button { .. }),
+          Some(ControlState::Button {
+            joins_previous: true,
+            ..
+          })
+        )
+      )
+  }
+
   /// The last button of the run the button at `ctrl_idx` starts: the
   /// visible buttons after it that share its row are drawn along with it.
   /// Any other control is a run of its own.
   pub fn button_run_end(&self, ctrl_idx: usize) -> usize {
     let mut end = ctrl_idx;
-    if matches!(
-      self.controls.get(ctrl_idx),
-      Some(ControlState::Button { .. })
-    ) {
-      while matches!(
-        self.controls.get(end + 1),
-        Some(ControlState::Button {
-          joins_previous: true,
-          ..
-        })
-      ) && self
+    while self.continues_button_run(end + 1)
+      && self
         .control_is_visible
         .get(end + 1)
         .copied()
         .unwrap_or(true)
-      {
-        end += 1;
-      }
+    {
+      end += 1;
     }
     end
   }
@@ -2630,14 +2636,7 @@ impl ManipulateState {
       return self.framed_group_of_variable(ctrl_idx);
     }
     let shares_row = |idx: usize| {
-      self.joins_previous_in_stack(idx)
-        || matches!(
-          self.controls.get(idx),
-          Some(ControlState::Button {
-            joins_previous: true,
-            ..
-          })
-        )
+      self.joins_previous_in_stack(idx) || self.continues_button_run(idx)
     };
     let start = (0..=ctrl_idx).rev().find(|idx| !shares_row(*idx))?;
     std::iter::once(start)
@@ -2691,7 +2690,8 @@ impl ManipulateState {
       match lines.last_mut() {
         Some(line)
           if self.stacks_under_previous_control(idx)
-            || self.joins_previous_in_stack(idx) =>
+            || self.joins_previous_in_stack(idx)
+            || self.continues_button_run(idx) =>
         {
           line.last_mut().expect("a line holds an item").push(idx);
         }
